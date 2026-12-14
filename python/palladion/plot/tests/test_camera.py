@@ -137,8 +137,30 @@ ANIMATED = [
 
 @pytest.mark.parametrize("case", range(len(ANIMATED)))
 def test_animate_is_frame_changes(case, one_site) -> None:
+    """The two write the same wire on the tree's presence. On the default (C3 AD17 stage C) the
+    scene-list model decides the scene of `Frame` and stops on the camera's `.animate`
+    (`FrameAnimation`, a class no recorded case plays), so their presence is drawn by the two
+    arms and their wires differ: `test_animate_draws_as_frame_changes` holds the default's
+    frames equal."""
+    from palladion.timeline.listpresence import TREE
+
     ours, theirs = ANIMATED[case]
-    assert scene(items=lambda s: [ours(s)]).to_wire() == scene(items=lambda s: [theirs(s)]).to_wire()
+    assert scene(items=lambda s: [ours(s)])._to_wire(TREE) == scene(items=lambda s: [theirs(s)])._to_wire(TREE)
+
+
+@pytest.mark.parametrize("case", range(len(ANIMATED)))
+def test_animate_draws_as_frame_changes(case, one_site, pld_ir_build) -> None:
+    """On the default writer (C3 AD17 stage C) the frame's `.animate` and the stated frame
+    changes, each built by the engine, draw the same at every frame (`pld-ir keys`), at one
+    shutter step and at eight, so a difference of rate or interpolation inside a frame shows."""
+    ours, theirs = ANIMATED[case]
+    got = []
+    for make in (ours, theirs):
+        built = pld_ir_build(scene(items=lambda s, make=make: [make(s)]))
+        assert built.returncode == 0, built.stderr
+        got.append({n: pld_ir_build.keys(steps=n) for n in (1, 8)})
+    for n in (1, 8):
+        assert got[0][n] == got[1][n] and len(got[0][n]) > 1, f"at {n} steps"
 
 
 # The pinned Manim (0.20.1), a frame moved to (1, -0.5) at height 6, then the chain played

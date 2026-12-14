@@ -8,11 +8,17 @@ With $FAKE_MACHINES set, each host is a machine of its own at $FAKE_MACHINES/<ho
   <host>.prompt  its login asks for a second factor, which BatchMode refuses (255)
   <host>.wake    holds seconds: the first contact waits that long (a machine booting),
                  then the marker goes
+  <host>.fail-next  holds a count: that many next connections time out (255), as a flaky
+                 link's do, one less each time
+and $FAKE_MACHINES/inject.json, faults at a call site (inject.py).
 """
 import os
 import subprocess
 import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import inject  # noqa: E402
 
 args = sys.argv[1:]
 while args and args[0].startswith("-"):
@@ -23,10 +29,36 @@ home = os.path.join(machines, host) if machines else os.environ["HOME"]
 with open(os.path.join(machines or home, "ssh.log"), "a") as f:
     f.write(f"{host} {cmd}\n")
 env = dict(os.environ)
+fault = inject.take("ssh", host, cmd)
+if fault == "delay":
+    time.sleep(6)
+if fault in ("capture-drop", "capture-drop+signal"):  # kept, never made: the link fails as with "255"
+    inject.capture(sys.argv, sys.stdin.buffer.read())
+    fault = "255+signal" if fault.endswith("signal") else "255"
+if fault in ("signal", "255+signal"):
+    inject.signal_driver()
+stdin = None
+if fault == "capture":  # what the call reads goes to the command, and into the record
+    stdin = sys.stdin.buffer.read()
+    inject.capture(sys.argv, stdin)
+if fault in ("255", "255+signal"):
+    print(f"ssh: connect to host {host} port 22: Connection timed out", file=sys.stderr)
+    sys.exit(255)
+if fault == "stall":
+    inject.stall_forever()
 if machines:
     mark = os.path.join(machines, host)
     if os.path.exists(mark + ".prompt"):
         print(f"{host}: Permission denied (keyboard-interactive).", file=sys.stderr)
+        sys.exit(255)
+    try:
+        flaky = int(open(mark + ".fail-next").read() or 0)
+    except (OSError, ValueError):
+        flaky = 0
+    if flaky > 0:
+        with open(mark + ".fail-next", "w") as f:
+            f.write(str(flaky - 1))
+        print(f"ssh: connect to host {host} port 22: Connection timed out", file=sys.stderr)
         sys.exit(255)
     if os.path.exists(mark + ".down") or not os.path.isdir(home):
         print(f"ssh: connect to host {host} port 22: Connection refused", file=sys.stderr)
@@ -35,7 +67,12 @@ if machines:
         time.sleep(float(open(mark + ".wake").read() or 0))
         os.unlink(mark + ".wake")
     env["HOME"] = home
-    p = subprocess.Popen(["bash", "-c", cmd], cwd=home, env=env, start_new_session=True)
+    env.pop("PALLADION_BLOB_ROOT", None)  # the driver's store, never the machine's
+    p = subprocess.Popen(["bash", "-c", cmd], cwd=home, env=env, start_new_session=True,
+                         stdin=subprocess.PIPE if stdin is not None else None)
+    if stdin is not None:
+        p.stdin.write(stdin)
+        p.stdin.close()
     while p.poll() is None:
         if os.path.exists(mark + ".down"):
             os.killpg(p.pid, 9)

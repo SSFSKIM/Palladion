@@ -14,6 +14,11 @@ from palladion.ir import schema_fb as fb
 from palladion.rate import linear, smooth
 from palladion.theme import constants as C
 from palladion.timeline.animation import Animation, Change
+from palladion.timeline.listpresence import TREE
+
+# Tests on `TREE` read how the tree's presence writes ranks and steps (it draws every scene the
+# scene-list model stops on, AD17 binding 2); on the default, the model's arm, those scenes draw
+# the same frames (the engine's keys at every frame, compared when stage C was built).
 
 from .test_animate import Played
 from .wiremodel import Model
@@ -110,8 +115,8 @@ class Hide(Animation):
         return list(self.mobjects)
 
 
-def root_order(s: TL.Scene) -> list:
-    model = Model(s.to_wire())
+def root_order(s: TL.Scene, arm=None) -> list:
+    model = Model(s._to_wire(arm))
     return [model.keys[i] for i in range(model.comp.NodesLength()) if model.parents[i] == 0]
 
 
@@ -289,7 +294,7 @@ def test_a_clean_up_places_a_node_on_screen_again_at_its_end(how) -> None:
     (t0, ts), (o0, os_) = z_writes(model, target.key), z_writes(model, other.key)
     assert os_ == [] and len(ts) == 1  # one step, the target's
     assert (t0 < o0 and ts[0] > o0) if how == "front" else (t0 > o0 and ts[0] < o0)
-    (clip,) = model.clips(model.node(target.key), P.ZIndex)  # a step pinned to the clean-up's end edge
+    (clip,) = model.clips(model.node(target.key), P.PaintRank)  # a step pinned to the clean-up's end edge
     t, K = model.comp.Timing(), fb.TimeAnchorKind
     pins = {(t.Constraints(j).A().Kind(), t.Constraints(j).A().Index())
             for j in range(t.ConstraintsLength())
@@ -362,7 +367,7 @@ def test_a_clean_up_of_a_node_drawn_inside_an_owner_leaves_it_in_its_owners_plac
     s.add(w, c)
     s.timeline = TL.Sequential(TL.Wait(1), CleanUp(a, "front"), TL.Wait(1))
     model = Model(s.to_wire())
-    assert all(model.clips(model.node(k), P.ZIndex) == [] for k in ("a", "b", "c", "w"))
+    assert all(model.clips(model.node(k), P.PaintRank) == [] for k in ("a", "b", "c", "w"))
 
 
 class FadeLike(Animation):
@@ -388,7 +393,7 @@ class MatchingLike(FadeLike):
 
 
 def _no_z_clips(model) -> bool:
-    return all(not model.clips(i, P.ZIndex) for i in range(model.comp.NodesLength()))
+    return all(not model.clips(i, P.PaintRank) for i in range(model.comp.NodesLength()))
 
 
 def _fake_tex():
@@ -686,8 +691,12 @@ def paint_order(pld_ir, frame: int) -> list[str]:
 
 
 def z_writes(model, key: str) -> tuple:
+    """A node's rank as presence writes it (AD17 stage B': `paint_rank`, the engine's order
+    after `z_index`): its base value and each step's value; no rank is ever folded into
+    `z_index`."""
     i = model.node(key)
-    return model.base.get((i, P.ZIndex), (0.0,))[0], [c.end[0] for c in model.clips(i, P.ZIndex)]
+    assert not model.clips(i, P.ZIndex)
+    return model.base.get((i, P.PaintRank), (0.0,))[0], [c.end[0] for c in model.clips(i, P.PaintRank)]
 
 
 def test_a_node_placed_again_writes_its_new_rank_at_that_instant() -> None:
@@ -695,7 +704,7 @@ def test_a_node_placed_again_writes_its_new_rank_at_that_instant() -> None:
     s = TL.Scene(fps=30)
     s.add(x, y)
     s.timeline = TL.Sequential(TL.Wait(1), Hide(x), Show(x))
-    model = Model(s.to_wire())
+    model = Model(s._to_wire(TREE))
     (x0, xs), (y0, ys) = z_writes(model, "x"), z_writes(model, "y")
     assert x0 < y0 and ys == [] and len(xs) == 1 and xs[0] > y0
     assert x.z_index == 0  # the handle reads back what its author wrote
@@ -712,15 +721,15 @@ def test_introducing_what_is_on_screen_keeps_its_paint_place() -> None:
     s = TL.Scene(fps=30)
     s.add(a, b)
     s.timeline = TL.Sequential(TL.Wait(1 / 30), FadeIn(a), TL.Wait(1 / 30))
-    model = Model(s.to_wire())
-    assert root_order(s) == ["a", "b"]
+    model = Model(s._to_wire(TREE))
+    assert root_order(s, TREE) == ["a", "b"]
     assert z_writes(model, "a") == (0.0, []) and z_writes(model, "b") == (0.0, [])  # a below b at every frame
     x, y, z = subject("x"), subject("y"), subject("z")
     s = TL.Scene(fps=30)
     s.add(x, y)
     s.timeline = TL.Sequential(TL.Wait(1), Show(z), Show(x), Show(z), TL.Wait(1))
-    model = Model(s.to_wire())
-    assert root_order(s) == ["x", "y", "z"] and all(z_writes(model, k)[1] == [] for k in "xyz")
+    model = Model(s._to_wire(TREE))
+    assert root_order(s, TREE) == ["x", "y", "z"] and all(z_writes(model, k)[1] == [] for k in "xyz")
 
 
 def test_a_members_introduction_is_ordered_before_its_groups_cleanup() -> None:
@@ -730,8 +739,8 @@ def test_a_members_introduction_is_ordered_before_its_groups_cleanup() -> None:
     s = TL.Scene(fps=30)
     s.add(x, y)
     s.timeline = TL.Succession(Show(x), Hide(x))
-    model = Model(s.to_wire())
-    assert root_order(s) == ["x", "y"] and z_writes(model, "x") == (0.0, []) and z_writes(model, "y") == (0.0, [])
+    model = Model(s._to_wire(TREE))
+    assert root_order(s, TREE) == ["x", "y"] and z_writes(model, "x") == (0.0, []) and z_writes(model, "y") == (0.0, [])
 
 
 def test_introductions_at_one_instant_are_taken_in_authored_order() -> None:
@@ -739,8 +748,8 @@ def test_introductions_at_one_instant_are_taken_in_authored_order() -> None:
     x, y = subject("x"), subject("y")
     s = TL.Scene(fps=30)
     s.timeline = TL.AnimationGroup(Show(x), Show(y), Show(x))
-    model = Model(s.to_wire())
-    assert root_order(s) == ["x", "y"] and z_writes(model, "x") == (0.0, []) and z_writes(model, "y") == (0.0, [])
+    model = Model(s._to_wire(TREE))
+    assert root_order(s, TREE) == ["x", "y"] and z_writes(model, "x") == (0.0, []) and z_writes(model, "y") == (0.0, [])
 
 
 def test_repeated_introductions_in_a_sequence_cost_work_linear_in_their_number(monkeypatch) -> None:
@@ -775,20 +784,27 @@ def test_a_scene_placed_once_writes_no_ranks() -> None:
     s = TL.Scene(fps=30)
     s.add(x)
     s.timeline = TL.Sequential(Show(y))
-    model = Model(s.to_wire())
-    assert all((model.node(k), P.ZIndex) not in model.base and not model.clips(model.node(k), P.ZIndex)
+    model = Model(s._to_wire(TREE))
+    assert all((model.node(k), P.PaintRank) not in model.base and not model.clips(model.node(k), P.PaintRank)
                for k in ("x", "y"))
 
 
-def test_placing_again_a_node_whose_z_index_is_an_expression_is_refused() -> None:
-    t = M.ValueTracker(0)
-    x, y = subject("x"), subject("y")
-    x.node.z_index = t.value
+@pytest.mark.parametrize("z", ["expression", "number"])
+def test_placing_again_a_node_whose_z_index_is_an_expression_orders_as_its_value(pld_ir, z) -> None:
+    """Ranks are written into `paint_rank` (AD17 stage B'), so an expression `z_index` is the
+    author's and is never crossed by a rank: the scene builds, and paints as the same
+    `z_index` given as a number does."""
+    from palladion.theme.colors import BLUE, GREEN, RED
+
+    t = M.ValueTracker(1.0)
+    r, g, b = painted(RED), painted(GREEN), painted(BLUE)
+    r.node.z_index = t.value if z == "expression" else 1.0
     s = TL.Scene(fps=30)
-    s.add(x, y)
-    s.timeline = TL.Sequential(TL.Wait(1), Hide(y), Show(y))
-    with pytest.raises(NotImplementedError, match="z_index"):
-        s.to_wire()
+    s.add(r, g, b, t)
+    s.timeline = TL.Sequential(TL.Wait(1), Hide(g), Show(g), TL.Wait(1))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    assert {f: "".join(paint_order(pld_ir, f)) for f in (15, 75)} == {15: "gbr", 75: "bgr"}
 
 
 @pytest.mark.parametrize("case", ["again", "after removal", "z_index", "to back", "tree order", "batch to back",
@@ -851,6 +867,27 @@ def test_the_engine_paints_in_the_order_of_latest_placement(pld_ir, case) -> Non
     assert b.z_index == (-1 if case == "z_index" else 0)
 
 
+@pytest.mark.parametrize("fg", ["placed before", "placed again"])
+def test_a_foreground_mobject_stays_above_ranked_nodes_of_its_z_index(pld_ir, fg) -> None:
+    """A foreground mobject paints above the rest of its `z_index` (Manim's foreground list)
+    whatever presence ranks below it: its `paint_rank` is above every rank of the nodes that
+    are not foreground (AD17 stage B'), whether it is placed again itself or not."""
+    from palladion.theme.colors import BLUE, GREEN, RED
+
+    r, g, b = painted(RED), painted(GREEN), painted(BLUE)
+    s = TL.Scene(fps=30)
+    s.add(g, b)
+    s.add_foreground_mobjects(r)
+    again = (Hide(r), Show(r)) if fg == "placed again" else ()
+    s.timeline = TL.Sequential(TL.Wait(1), Hide(g), Show(g), *again, TL.Wait(1))
+    model = Model(s.to_wire())
+    assert any(model.clips(i, P.PaintRank) for i in range(model.comp.NodesLength()))  # ranks are written
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    end = 135 if again else 75
+    assert {f: "".join(paint_order(pld_ir, f)) for f in (15, end)} == {15: "gbr", end: "bgr"}
+
+
 def test_until_stretches_elastic_content_to_its_point(pld_ir) -> None:
     from palladion.animation import SpringTo
 
@@ -886,7 +923,7 @@ def test_introductions_pinned_to_two_items_ends_write_two_steps() -> None:
     x, y = TL.Wait(0).at(1.0), TL.Wait(0).at(3.0)
     s = TL.Scene(fps=30)
     s.timeline = TL.Parallel(x, y, Show(a).at(y.end), Show(a).at(x.end))
-    model = Model(s.to_wire())
+    model = Model(s._to_wire(TREE))
     assert len(model.clips(model.node("a"), P.Visible)) == 2
 
 
@@ -1217,8 +1254,8 @@ def test_introductions_of_a_parallels_members_at_one_instant_are_taken_in_author
     x, y = subject("x"), subject("y")
     s = TL.Scene(fps=30)
     s.timeline = TL.Parallel(Show(x), Show(y), Show(x))
-    model = Model(s.to_wire())
-    assert root_order(s) == ["x", "y"] and z_writes(model, "x") == (0.0, []) and z_writes(model, "y") == (0.0, [])
+    model = Model(s._to_wire(TREE))
+    assert root_order(s, TREE) == ["x", "y"] and z_writes(model, "x") == (0.0, []) and z_writes(model, "y") == (0.0, [])
 
 
 def test_a_replacement_right_after_a_succession_that_introduces_its_source_builds(pld_ir) -> None:
@@ -1825,7 +1862,9 @@ def test_a_folded_finish_that_reads_its_own_object_is_refused_whatever_the_other
 def test_a_cleanup_at_a_folded_frame_comes_after_the_members_introductions(pld_ir) -> None:
     """Manim's Succession cleans its members up when the play ends, after every finish:
     a FadeIn then a remover at one frame leave the object off screen (pinned with FadeOut,
-    Manim 0.20.1)."""
+    Manim 0.20.1). The play's group holds the remover's subject, so Manim's play adds it at
+    the play's start and draws it from there (C3 AD17's release fact L4, run `succession` in
+    docs/doperpowers/ledgers/2026-12-12-p1-c3-v3-lift/)."""
     from palladion.animation import FadeIn
 
     from .test_animate import square
@@ -1839,7 +1878,9 @@ def test_a_cleanup_at_a_folded_frame_comes_after_the_members_introductions(pld_i
     assert p.returncode == 0, p.stderr
     model = Model(s.to_wire())
     steps = model.clips(model.node("a"), P.Visible)
-    assert [c.end for c in steps] == [(0.0,)]  # one step at the play's end, off
+    assert [c.end for c in steps] == [(1.0,), (0.0,)]  # on at the play's start (L4), off at its end
+    tree = Model(s._to_wire(TREE))
+    assert [c.end for c in tree.clips(tree.node("a"), P.Visible)] == [(0.0,)]  # the tree's: from the end alone
 
 
 class Swap(Animation):
