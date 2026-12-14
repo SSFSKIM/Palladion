@@ -142,6 +142,26 @@ def test_an_ssh_killed_by_a_signal_exits_as_a_broken_connection(machine, tmp_pat
     assert r.returncode == 255, r.stdout + r.stderr
 
 
+def test_a_sync_whose_ssh_is_killed_by_a_signal_exits_as_a_broken_connection(machine, tmp_path):
+    """Every ssh a sync makes (its look at the checkout's processes first) reports a client killed by
+    a signal as ssh's 255, so the gate tries the sync again rather than failing it."""
+    checkout, home, env, on = machine
+    stub = tmp_path / "killed/ssh"
+    stub.parent.mkdir()
+    stub.write_text("#!/bin/sh\nkill -9 $$\n")
+    stub.chmod(0o755)
+    r = run_group([str(checkout / "tools/on"), "fakehost", "true"], cwd=checkout,
+                  env={**env, "PATH": f"{stub.parent}:{env['PATH']}"}, timeout=60)
+    assert r.returncode == 255, r.stdout + r.stderr
+
+
+def test_a_syncs_copy_keeps_its_connection_alive_as_the_gates_do(machine):
+    checkout, home, env, on = machine
+    assert on("fakehost", "true").returncode == 0
+    copies = [x for x in (home / "rsync.log").read_text().splitlines() if "--files-from" in x]
+    assert copies and "ServerAliveInterval=15" in copies[-1] and "ServerAliveCountMax=4" in copies[-1], copies[-1:]
+
+
 def test_a_process_is_a_runs_own_only_by_its_run_id_or_a_daemons_socket_in_its_runtime_directory():
     import sys
     sys.path.insert(0, str(REPO / "tools/lib"))

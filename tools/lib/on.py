@@ -38,10 +38,18 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=30"]
+# keepalives as the gate's (tools/lib/gate.py ALIVE_S): a link that dies under a session is seen in a minute
+SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=15",
+       "-o", "ServerAliveCountMax=4"]
 MANIFEST = ".pld-sync-manifest"
 SSH_LOST = 255  # ssh's own exit status: the machine did not answer or the connection broke
 #   (a sync that meets it exits with it too, so the gate can tell a lost machine from a failure)
+
+
+def ssh_status(rc: int) -> int:
+    """A status from ssh (or rsync over it) as tools/on reports it: one killed by a signal is a
+    connection that broke, as ssh's own 255 says."""
+    return SSH_LOST if rc < 0 else rc
 
 
 def machine_spec(host: str) -> tuple[str, dict]:
@@ -259,11 +267,11 @@ def sync(target: str, commit: str | None) -> None:
                              "yours, or run beside them with --no-sync")
         if r.returncode:
             sys.stderr.write(r.stderr)
-            raise SystemExit(SSH_LOST if r.returncode == SSH_LOST else 1)
+            raise SystemExit(SSH_LOST if ssh_status(r.returncode) == SSH_LOST else 1)
         # -r -l -p without -t: content decides what is written (-c), unchanged files keep their mtimes.
-        r = subprocess.run(["rsync", "-rlpc", f"--files-from={lst}", f"{src}/", f"{target}:{rdir}/"])
+        r = subprocess.run(["rsync", "-rlpc", "-e", " ".join(SSH), f"--files-from={lst}", f"{src}/", f"{target}:{rdir}/"])
         if r.returncode:
-            raise SystemExit(SSH_LOST if r.returncode == SSH_LOST else r.returncode)
+            raise SystemExit(ssh_status(r.returncode))
         prune = (f"cd {shlex.quote(rdir)} && cat > {MANIFEST}.new && "
                  f"if [ -f {MANIFEST} ]; then sort {MANIFEST} > {MANIFEST}.old.s; sort {MANIFEST}.new > {MANIFEST}.new.s; "
                  f"comm -23 {MANIFEST}.old.s {MANIFEST}.new.s | while IFS= read -r f; do rm -f -- \"$f\"; done; "
@@ -271,7 +279,7 @@ def sync(target: str, commit: str | None) -> None:
                  f"printf '%s\\n' {shlex.quote(commit or 'worktree')} > .pld-sync-commit")
         r = subprocess.run([*SSH, target, prune], input=lst.read_bytes())
         if r.returncode:
-            raise SystemExit(SSH_LOST if r.returncode == SSH_LOST else 1)
+            raise SystemExit(SSH_LOST if ssh_status(r.returncode) == SSH_LOST else 1)
 
 
 def main(argv: list[str]) -> int:
@@ -314,8 +322,7 @@ def main(argv: list[str]) -> int:
     if spec.get("test_workers"):
         load += f"export PYTEST_XDIST_AUTO_NUM_WORKERS={int(spec['test_workers'])}; "
     remote = f"{load}cd {shlex.quote(remote_dir())} && exec tools/env bash -c {shlex.quote(line)}"
-    rc = subprocess.run([*SSH, target, remote]).returncode
-    return SSH_LOST if rc < 0 else rc  # an ssh killed by a signal is a connection that broke
+    return ssh_status(subprocess.run([*SSH, target, remote]).returncode)
 
 
 if __name__ == "__main__":

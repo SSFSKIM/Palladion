@@ -8,6 +8,8 @@ With $FAKE_MACHINES set, each host is a machine of its own at $FAKE_MACHINES/<ho
   <host>.prompt  its login asks for a second factor, which BatchMode refuses (255)
   <host>.wake    holds seconds: the first contact waits that long (a machine booting),
                  then the marker goes
+  <host>.fail-next  holds a count: that many next connections time out (255), as a flaky
+                 link's do, one less each time
 """
 import os
 import subprocess
@@ -27,6 +29,15 @@ if machines:
     mark = os.path.join(machines, host)
     if os.path.exists(mark + ".prompt"):
         print(f"{host}: Permission denied (keyboard-interactive).", file=sys.stderr)
+        sys.exit(255)
+    try:
+        flaky = int(open(mark + ".fail-next").read() or 0)
+    except (OSError, ValueError):
+        flaky = 0
+    if flaky > 0:
+        with open(mark + ".fail-next", "w") as f:
+            f.write(str(flaky - 1))
+        print(f"ssh: connect to host {host} port 22: Connection timed out", file=sys.stderr)
         sys.exit(255)
     if os.path.exists(mark + ".down") or not os.path.isdir(home):
         print(f"ssh: connect to host {host} port 22: Connection refused", file=sys.stderr)
