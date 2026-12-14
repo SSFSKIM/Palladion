@@ -1,5 +1,5 @@
-pld_library(pld_regions SOURCES src/regions.cpp src/mesh.cpp PUBLIC_DEPS pld_scene)
-pld_test(pld_regions_test SOURCES tests/regions_test.cpp tests/mesh_test.cpp DEPS pld_regions)
+pld_library(pld_regions SOURCES src/regions.cpp src/mesh.cpp src/submission.cpp PUBLIC_DEPS pld_scene)
+pld_test(pld_regions_test SOURCES tests/regions_test.cpp tests/mesh_test.cpp tests/submission_test.cpp DEPS pld_regions)
 
 pld_library(pld_motion_composite SOURCES src/composite.cpp PUBLIC_DEPS pld_regions pld_graph)
 pld_test(pld_motion_composite_test SOURCES tests/composite_test.cpp DEPS pld_motion_composite)
