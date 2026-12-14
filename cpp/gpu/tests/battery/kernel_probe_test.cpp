@@ -1,21 +1,25 @@
-// The on-demand kernel-length probe (PALLADION_GPU_KERNEL_PROBE=1; never in gpu-battery, which does not set it): how
-// long one dispatch, or one submission, may run on this device before the system ends it. On the mini a single
-// dispatch of 0.1 to 0.5 s was ended with MTL4CommandQueueErrorDomain error 1 in 15 to 50 per cent of runs under the
-// debug layer, and KosmicKrisp lost its device on the same kernel (2026-12-14, M3's span). The probe measures it, per
-// form and length, so that a case that must hold a flight pending picks a form that is reliable here, and so that the
-// design has the figure (how long any one dispatch may run on an Apple GPU).
+// The on-demand kernel-length probe, v2 (PALLADION_GPU_KERNEL_PROBE=1; never in gpu-battery, which does not set it):
+// how long one dispatch may run on this device before the system ends it, against the same work cut into short
+// dispatches in one submission. On the mini a single dispatch meant for 0.5 to 1 s was ended with
+// MTL4CommandQueueErrorDomain error 1 in 15 to 50 per cent of runs under the debug layer, and KosmicKrisp lost its
+// device on the same kernel (2026-12-14, M3's span). v1 calibrated a single dispatch from a short one and undershot
+// by about 3.3 times at length (its "500 ms" dispatch ran 150 ms), so it never reached that regime.
 //
-// One process runs one form (PALLADION_GPU_KERNEL_PROBE_FORM: a, b or c):
-//   a  one dispatch of the target length;
-//   b  the same work as dispatches of about 5 ms each, in one pass of one submission;
-//   c  the same as b, one submission per dispatch, all in flight together.
-// For each target length (5, 20, 50, 100, 200, 500 ms) it makes 20 runs and prints one line: completed, failed (with
-// the first failure's text) and the GPU interval. A lost device ends the process (the layer's loss rule); the line
-// printed before each length says where. It runs under the executor's validation as the process sets it.
+// v2 calibrates each length at scale: a single dispatch is measured and its iterations rescaled until it reads within
+// 15 per cent of the target (at most five rounds; a calibration dispatch the system ends is printed and the length
+// keeps its last estimate). Then, for each length (PALLADION_GPU_KERNEL_PROBE_LENGTHS, milliseconds, default
+// 200,500,1000), 20 runs of form a (one dispatch) and 20 runs of form b (the same iterations as about 5 ms dispatches
+// in one pass of one submission), each length printing one line per form: completed, failed (with the first failure's
+// text) and the interval. Where the device reports no timestamps (KosmicKrisp) the interval is wall time from submit
+// to the wait's return, and the line says so. A lost device ends the process (the layer's loss rule); the line printed
+// before each length says where. It runs under the executor's validation as the process sets it.
 #include "flow.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstdlib>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -27,13 +31,19 @@ namespace shaders = palladion::gpu::battery;
 constexpr uint32_t kThreads = 1u << 16;
 constexpr uint32_t kRuns = 20;
 constexpr double kChunkMs = 5.0;
-const double kLengthsMs[] = {5, 20, 50, 100, 200, 500};
 
-std::string probeForm() {
+bool probeOn() {
     const char* on = std::getenv("PALLADION_GPU_KERNEL_PROBE");
-    if (!on || std::string(on) != "1") return {};
-    const char* f = std::getenv("PALLADION_GPU_KERNEL_PROBE_FORM");
-    return f ? std::string(f) : std::string("a");
+    return on && std::string(on) == "1";
+}
+
+std::vector<double> probeLengths() {
+    const char* s = std::getenv("PALLADION_GPU_KERNEL_PROBE_LENGTHS");
+    std::vector<double> out;
+    std::stringstream in(s ? s : "200,500,1000");
+    for (std::string x; std::getline(in, x, ',');)
+        if (!x.empty()) out.push_back(std::atof(x.c_str()));
+    return out;
 }
 
 // One submission: `count` dispatches of csWrite at `iters` over a scratch slot of its own, in one pass.
@@ -68,96 +78,113 @@ Sub submitLoad(Device& d, Pipeline& write, uint32_t iters, uint32_t count) {
 struct Waited {
     bool ok = false;
     std::string what;
-    uint64_t gpuStart = 0, gpuEnd = 0;
+    double ms = 0;  // the GPU interval, or wall time where the device has no timestamps
 };
-Waited waitFor(Device& d, Serial s) {
+Waited run(Device& d, Pipeline& write, uint32_t iters, uint32_t count, bool wall) {
     Waited r;
+    const auto t0 = std::chrono::steady_clock::now();
+    const Sub s = submitLoad(d, write, iters, count);
+    if (!s.serial) {
+        r.what = "not submitted";
+        return r;
+    }
     try {
-        const Completion c = d.wait(s);
+        const Completion c = d.wait(s.serial);
+        const auto t1 = std::chrono::steady_clock::now();
         r.ok = c.outcome == Outcome::Completed;
-        r.gpuStart = c.gpuStartNs, r.gpuEnd = c.gpuEndNs;
         if (!r.ok) r.what = c.what;
+        r.ms = wall ? std::chrono::duration<double, std::milli>(t1 - t0).count()
+                    : double(c.gpuEndNs - c.gpuStartNs) / 1e6;
     } catch (const SubmissionFailed& e) {
         r.what = e.what();
     }
     return r;
 }
 
+void row(const std::string& ex, const char* form, double len, uint32_t dispatches, const std::vector<double>& ms,
+         uint32_t completed, uint32_t failed, const std::string& first, bool wall) {
+    std::vector<double> v = ms;
+    std::sort(v.begin(), v.end());
+    const double med = v.empty() ? 0 : v[v.size() / 2];
+    std::printf("[kernel-probe] %s form %s %.0f ms (%u dispatch%s): %u runs, completed %u, failed %u; %s median %.2f ms "
+                "[%.2f, %.2f]%s%s\n",
+                ex.c_str(), form, len, dispatches, dispatches == 1 ? "" : "es", kRuns, completed, failed,
+                wall ? "wall time" : "GPU interval", med, v.empty() ? 0 : v.front(), v.empty() ? 0 : v.back(),
+                first.empty() ? "" : "; first failure: ", first.c_str());
+    std::fflush(stdout);
+}
+
 TEST(KernelLimit, Probe) {
-    const std::string form = probeForm();
-    if (form.empty()) GTEST_SKIP() << "the on-demand kernel-length probe (PALLADION_GPU_KERNEL_PROBE=1)";
-    ASSERT_TRUE(form == "a" || form == "b" || form == "c") << "PALLADION_GPU_KERNEL_PROBE_FORM is a, b or c";
+    if (!probeOn()) GTEST_SKIP() << "the on-demand kernel-length probe (PALLADION_GPU_KERNEL_PROBE=1)";
     DeviceOptions o = testkit::options();
     o.submissionTiming = true;
     PLD_GPU_OPEN(d, o);
-    if (!testkit::runsKernels(*d)) GTEST_SKIP() << "no kernels on this executor";
-    if (!d->facts().timestamps) GTEST_SKIP() << "no timestamps";
+    const std::string ex = testkit::executor();
+    if (!testkit::runsKernels(*d)) {
+        std::printf("[kernel-probe] %s: skipped: no kernels on this executor\n", ex.c_str());
+        GTEST_SKIP() << "no kernels on this executor";
+    }
+    const bool wall = !d->facts().timestamps;
     testkit::Drained drained(d);
     auto write = d->computePipeline({shaders::basics(), "csWrite", "probe"});
     ASSERT_TRUE(write);
-    const std::string ex = testkit::executor();
-    std::printf("[kernel-probe] %s form %s: %s\n", ex.c_str(), form.c_str(), testkit::validationTag(*d).c_str());
+    std::printf("[kernel-probe] %s: %s; intervals are %s\n", ex.c_str(), testkit::validationTag(*d).c_str(),
+                wall ? "wall time (the device reports no timestamps)" : "the GPU's timestamps");
 
-    // Calibrated: the iterations for one dispatch of about 5 ms, from one that reads 1 ms or more.
+    // A first estimate from a dispatch that reads 5 ms or more.
     uint32_t it = 256;
     double ms = 0;
     for (; it <= (1u << 24); it *= 2) {
-        const Sub s = submitLoad(*d, *write, it, 1);
-        ASSERT_NE(s.serial, 0u);
-        const Waited w = waitFor(*d, s.serial);
-        ASSERT_TRUE(w.ok) << "a calibration dispatch of " << it << " iterations failed: " << w.what;
-        ms = double(w.gpuEnd - w.gpuStart) / 1e6;
-        if (ms >= 1.0) break;
+        const Waited w = run(*d, *write, it, 1, wall);
+        ASSERT_TRUE(w.ok) << "a first-estimate dispatch of " << it << " iterations failed: " << w.what;
+        ms = w.ms;
+        if (ms >= 5.0) break;
     }
-    ASSERT_GE(ms, 1.0) << "no dispatch up to " << (1u << 24) << " iterations read 1 ms";
-    const double perMs = double(it) / ms;
-    const uint32_t chunk = uint32_t(perMs * kChunkMs);
-    std::printf("[kernel-probe] %s form %s: calibrated %u iterations in %.3f ms; a 5 ms dispatch is %u iterations\n",
-                ex.c_str(), form.c_str(), it, ms, chunk);
+    ASSERT_GE(ms, 5.0) << "no dispatch up to " << (1u << 24) << " iterations read 5 ms";
+    double perMs = double(it) / ms;
+    const uint32_t chunk = std::max<uint32_t>(1, uint32_t(perMs * kChunkMs));
+    std::printf("[kernel-probe] %s: first estimate %u iterations in %.3f ms\n", ex.c_str(), it, ms);
 
-    for (const double len : kLengthsMs) {
-        const uint32_t pieces = std::max<uint32_t>(1, uint32_t(len / kChunkMs + 0.5));
-        std::printf("[kernel-probe] %s form %s %.0f ms: starting %u runs\n", ex.c_str(), form.c_str(), len, kRuns);
-        uint32_t completed = 0, failed = 0;
-        std::string first;
-        std::vector<double> gpu;
-        for (uint32_t run = 0; run < kRuns; ++run) {
-            Waited w;
-            if (form == "a" || form == "b") {
-                const uint32_t iters = form == "a" ? uint32_t(std::min(perMs * len, double(UINT32_MAX))) : chunk;
-                const Sub s = submitLoad(*d, *write, iters, form == "a" ? 1 : pieces);
-                ASSERT_NE(s.serial, 0u);
-                w = waitFor(*d, s.serial);
-            } else {
-                std::vector<Serial> serials;
-                for (uint32_t p = 0; p < pieces; ++p) {
-                    const Sub s = submitLoad(*d, *write, chunk, 1);
-                    ASSERT_NE(s.serial, 0u);
-                    serials.push_back(s.serial);
-                }
-                w.ok = true;
-                for (const Serial s : serials) {
-                    const Waited one = waitFor(*d, s);
-                    if (!one.ok && w.ok) w.ok = false, w.what = one.what;
-                    if (one.ok && !w.gpuStart) w.gpuStart = one.gpuStart;
-                    if (one.ok) w.gpuEnd = std::max(w.gpuEnd, one.gpuEnd);
-                }
+    for (const double len : probeLengths()) {
+        // Calibrated at scale: one dispatch measured, its iterations rescaled toward the target.
+        uint32_t iters = uint32_t(std::min(perMs * len, double(UINT32_MAX)));
+        double got = 0;
+        for (int round = 0; round < 5; ++round) {
+            const Waited w = run(*d, *write, iters, 1, wall);
+            if (!w.ok) {
+                std::printf("[kernel-probe] %s %.0f ms: calibration round %d at %u iterations failed: %s\n", ex.c_str(),
+                            len, round, iters, w.what.c_str());
+                break;
             }
-            if (w.ok) {
-                ++completed;
-                if (w.gpuEnd > w.gpuStart) gpu.push_back(double(w.gpuEnd - w.gpuStart) / 1e6);
-            } else {
-                ++failed;
-                if (first.empty()) first = w.what;
-            }
+            got = w.ms;
+            std::printf("[kernel-probe] %s %.0f ms: calibration round %d, %u iterations read %.2f ms\n", ex.c_str(), len,
+                        round, iters, got);
+            if (got > 0 && std::abs(got - len) <= 0.15 * len) break;
+            if (got > 0) iters = uint32_t(std::min(double(iters) * len / got, double(UINT32_MAX)));
         }
-        std::sort(gpu.begin(), gpu.end());
-        const double med = gpu.empty() ? 0 : gpu[gpu.size() / 2];
-        std::printf("[kernel-probe] %s form %s %.0f ms (%u dispatch%s): %u runs, completed %u, failed %u; GPU interval "
-                    "median %.2f ms [%.2f, %.2f]%s%s\n",
-                    ex.c_str(), form.c_str(), len, form == "a" ? 1 : pieces, (form == "a" ? 1 : pieces) == 1 ? "" : "es",
-                    kRuns, completed, failed, med, gpu.empty() ? 0 : gpu.front(), gpu.empty() ? 0 : gpu.back(),
-                    first.empty() ? "" : "; first failure: ", first.c_str());
+        if (got > 0) perMs = double(iters) / std::max(got, 1e-3);
+        const uint32_t pieces = std::max<uint32_t>(1, uint32_t(double(iters) / chunk + 0.5));
+        std::printf("[kernel-probe] %s %.0f ms: %u iterations a run; form b as %u dispatches of %u; starting %u runs of "
+                    "each\n",
+                    ex.c_str(), len, iters, pieces, chunk, kRuns);
+        std::fflush(stdout);
+        for (const char* form : {"a", "b"}) {
+            const bool single = std::string(form) == "a";
+            uint32_t completed = 0, failed = 0;
+            std::string first;
+            std::vector<double> got_ms;
+            for (uint32_t r = 0; r < kRuns; ++r) {
+                const Waited w = run(*d, *write, single ? iters : chunk, single ? 1 : pieces, wall);
+                if (w.ok) {
+                    ++completed;
+                    got_ms.push_back(w.ms);
+                } else {
+                    ++failed;
+                    if (first.empty()) first = w.what;
+                }
+            }
+            row(ex, form, len, single ? 1 : pieces, got_ms, completed, failed, first, wall);
+        }
     }
 }
 
