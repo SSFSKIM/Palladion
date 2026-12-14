@@ -282,7 +282,14 @@ bool ends_close(const std::array<double, 2>& a, const std::array<double, 2>& b, 
 /// image sums. The step's error is a few float32 roundings (2^-24 each) of those magnitudes and of
 /// the frame's half (the device origin's offset), and an image beyond `beyond` sums at least that
 /// half; at the largest output, 16384x16384 (3840x2160 the largest built-in), the read of
-/// 6a4a9b8fb puts it under 0.0069 px against the margin's 0.0234 px. A margin of `beyond` too
+/// 6a4a9b8fb puts it under 0.0069 px against the margin's 0.0234 px. For a draw in view, N1's
+/// description writes not narrowed_transform(world) but the view group's world times the draw's
+/// placement in binary64, narrowed once (scene/compose.h). That is within compare.h's bound of it:
+/// 2^-23 of the value plus 2 gamma_4n of the product of the absolute values (n the locals below the
+/// group), which a chain that cancels can carry past the margin. The exemption does not rest on the
+/// margin there: `beyond` keeps the chord a quarter frame outside the frame's half plus the reach,
+/// and the bound reaches a quarter frame only where that product is about 2^50/n quarter frames.
+/// A margin of `beyond` too
 /// would open a weld whose chord lies just beyond it, which the stroker then draws as two chords
 /// through the frame (TheMarginIsTheImagesMagnitudesAlone). The guard assumes the output's aspect
 /// matches the frame's, enforced by #360. The caller's
