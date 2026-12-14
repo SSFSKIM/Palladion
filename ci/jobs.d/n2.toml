@@ -61,3 +61,16 @@ hosts = ["linux"]
 needs = ["build"]
 run = 'tools/bootstrap --require-extra cpu-vulkan && PALLADION_MUTATION_VALIDATION=1 PALLADION_BATTERY_EXECUTORS=lavapipe cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
 timeout = 30
+
+[[job]]
+# On demand, on the coordinator's line only, on the mini (no group: `tools/gate run gpu-mtl-heap-repro --host mac`;
+# never in gpu-battery): the bare Metal 4 program battery/mtl_heap_validation_repro.mm (in no CMake target; Metal and
+# Foundation only), built with the mac's compiler and run as a driver that runs each case in its own process under the
+# case's environment (GPU validation, API validation only, none, zombies). Each child has a 60 s watchdog, each waited
+# command buffer a 20 s bound, and the driver kills a child by its pid past 75 s. A faulting child's crash report (the
+# .ips for its pid) is copied into the artifacts, not printed. The driver exits 1 when a case faults or hangs: a
+# failure of the job by design; the log's lines are the result.
+name = "gpu-mtl-heap-repro"
+hosts = ["mac"]
+run = 'mkdir -p build/repro && /usr/bin/clang++ -std=c++17 -fobjc-arc -O1 cpp/gpu/tests/battery/mtl_heap_validation_repro.mm -framework Metal -framework Foundation -o build/repro/mtl_heap_validation_repro && build/repro/mtl_heap_validation_repro "$PALLADION_ARTIFACTS"'
+timeout = 15
