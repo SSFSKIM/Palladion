@@ -133,6 +133,7 @@ struct Plan {
     // write-after-read rows: X's old bytes written before the plan).
     std::vector<CB> before;
     bool imageOther = false;  // the source image cleared to kOther, not the run's word
+    uint32_t imageDim = 16;   // the images' side in texels (R32_UINT): imageDim^2 * 4 bytes must be one slot
     bool layerDevice = false;      // the device opened with the layer's features and extensions
     bool devicePerRun = false;     // a device opened for each run, as the layer's triage did
 };
@@ -549,12 +550,12 @@ struct Image {
     VkDeviceMemory mem = VK_NULL_HANDLE;
 };
 
-Image makeImage(const Device& d) {
+Image makeImage(const Device& d, uint32_t dim = 16) {
     Image im;
     VkImageCreateInfo ici{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ici.imageType = VK_IMAGE_TYPE_2D;
     ici.format = VK_FORMAT_R32_UINT;
-    ici.extent = {16, 16, 1};
+    ici.extent = {dim, dim, 1};
     ici.mipLevels = 1;
     ici.arrayLayers = 1;
     ici.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -582,6 +583,7 @@ struct Run {
     Image target;          // the target image (ImageTarget's)
     bool usesImage = false, usesTarget = false;
     VkDeviceSize scale = 1;
+    uint32_t imageDim = 16;
     VkSemaphore timeline = VK_NULL_HANDLE;
     uint64_t signalled = 0;
     std::vector<VkCommandPool> pools;
@@ -666,18 +668,18 @@ struct Run {
             }
             case Op::ImageToBuffer: {
                 VkBufferImageCopy rg{};
-                rg.bufferOffset = c.dstOff;
+                rg.bufferOffset = c.dstOff * k;
                 rg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-                rg.imageExtent = {16, 16, 1};
+                rg.imageExtent = {imageDim, imageDim, 1};
                 vkCmdCopyImageToBuffer(cb, c.img ? target.img : image.img, VK_IMAGE_LAYOUT_GENERAL, bufs[c.dst].buf, 1,
                                        &rg);
                 break;
             }
             case Op::BufferToImage: {
                 VkBufferImageCopy rg{};
-                rg.bufferOffset = c.srcOff;
+                rg.bufferOffset = c.srcOff * k;
                 rg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-                rg.imageExtent = {16, 16, 1};
+                rg.imageExtent = {imageDim, imageDim, 1};
                 vkCmdCopyBufferToImage(cb, bufs[c.src].buf, c.img == 2 ? image.img : target.img, VK_IMAGE_LAYOUT_GENERAL, 1,
                                        &rg);
                 break;
@@ -827,7 +829,9 @@ RunResult runOnce(const Device& d, const Plan& p, uint32_t firstWord) {
     for (Buf b : p.prefill) r.used[b] = true;
     if (p.stagingT) r.used[T] = true;
     if (!probeCmd) throw VkFailure("the plan has no probe");
-    if (p.scale != 1 && (r.usesImage || r.usesTarget)) throw VkFailure("a scaled plan with an image");
+    if ((r.usesImage || r.usesTarget) && VkDeviceSize(p.imageDim) * p.imageDim * 4 != slotBytes)
+        throw VkFailure("the image is not one slot");
+    r.imageDim = p.imageDim;
     if (p.earlier == Plan::Earlier::FreedMemory) {
         // The earlier buffer, filled by a waited submission, then destroyed and its memory freed, before S exists.
         r.makeTimeline();
@@ -847,8 +851,8 @@ RunResult runOnce(const Device& d, const Plan& p, uint32_t firstWord) {
                                                        : Kind::Scratch;
         r.bufs[b] = makeBuffer(d, k, bufferBytes);
     }
-    if (r.usesImage) r.image = makeImage(d);
-    if (r.usesTarget) r.target = makeImage(d);
+    if (r.usesImage) r.image = makeImage(d, p.imageDim);
+    if (r.usesTarget) r.target = makeImage(d, p.imageDim);
     if (!r.timeline) r.makeTimeline();
     if (p.earlier == Plan::Earlier::RecycledMemory) {
         // S's memory first bound to an earlier VkBuffer that a waited submission fills; that buffer destroyed, the
@@ -937,7 +941,7 @@ RunResult runOnce(const Device& d, const Plan& p, uint32_t firstWord) {
             const VkMappedMemoryRange mr{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, dst.mem, 0, VK_WHOLE_SIZE};
             VKC(vkInvalidateMappedMemoryRanges(d.dev, 1, &mr));
         }
-        const VkDeviceSize probeOff = probeCmd->op == Op::ImageToBuffer ? probeCmd->dstOff : probeCmd->dstOff * p.scale;
+        const VkDeviceSize probeOff = probeCmd->dstOff * p.scale;
         const auto* w = static_cast<const uint32_t*>(dst.map) + probeOff / 4;
         uint32_t bad = 0;
         for (VkDeviceSize i = 0; i < slotBytes / 4; ++i) bad += w[i] == word ? 0 : 1;
@@ -1616,13 +1620,13 @@ TEST(VkCopyOrder, IWOneTwoBetween) {
 // before its writer's barrier. B's barrier is COPY alone, as the graph's. `imageSource`: U low written by the
 // image-to-buffer copy (else by a fill); `toImage`: the buffer-to-image copy present (its image moved to GENERAL in a
 // head command buffer, as the layer).
-Plan twoImageCopies(bool imageSource, bool toImage) {
+Plan twoImageCopies(bool imageSource, bool toImage, Bar bBar = kCopyOnlyBar) {
     CB a = {fill(S, 0), imageSource ? imageToBuffer(U, 0) : fill(U, 0, kOther)};
     if (toImage) a.push_back(barrier()), a.push_back(bufferToTarget(U, 0));
     a.push_back(barrier());
     a.push_back(copy(S, 0, S, kSlot));
     Plan p;
-    p.cbs = {a, {copy(U, 0, R, 0), barrier(kCopyOnlyBar), probe(S, kSlot, R, kSlot)}, {barrier(kHostBar)}};
+    p.cbs = {a, {copy(U, 0, R, 0), barrier(bBar), probe(S, kSlot, R, kSlot)}, {barrier(kHostBar)}};
     if (toImage) p.cbs.insert(p.cbs.begin(), CB{imageInit()});
     p.submits = {{}};
     for (int i = 0; i < int(p.cbs.size()); ++i) p.submits[0].push_back(i);
@@ -1809,6 +1813,94 @@ TEST(VkCopyOrder, WarOneImageFull) {
 }
 TEST(VkCopyOrder, WarTwoImageFull) {
     runVariant("WarTwoImageFull", "control: WarTwoImage with the full barrier", warTwoImage(&kWideBar), E::Right, E::Right);
+}
+
+// ---- Round 6, a long reader of the old lifetime: registered before its first run (2026-12-14), 615 then 570 ----------
+// At 1 KiB no write overtook its read even with no barrier, on either driver, so those rows had no power. Here X is
+// 16 MiB and read five times before the write (into S low, S high, S2 low, S2 high, then the judged read into R low,
+// last, so it is the read most likely still in flight), then an unbarriered buffer copy of another buffer, then the
+// write-after-read barrier (the layer's form: only reads precede it) and the write of X's new bytes (kOther). In the
+// image form X is a 2048 x 2048 R32_UINT image (the old bytes cleared in an earlier waited submission) read by
+// image-to-buffer copies, as #343 shows reading late, and written by a copy from U. Each row has its no-barrier
+// control beside it (a designed hazard: no prediction on a GPU), so its power is read from its own control.
+constexpr uint32_t kLongDim = 2048;
+constexpr VkDeviceSize kLongScale = VkDeviceSize(kLongDim) * kLongDim * 4 / kSlot;  // 16 MiB slots
+Plan warLong(bool image, bool two, const Bar* b) {
+    CB reads = image ? CB{imageToBuffer(S, 0), imageToBuffer(S, kSlot), imageToBuffer(S2, 0), imageToBuffer(S2, kSlot), probeImage(R, 0)}
+                     : CB{copy(S3, 0, S, 0), copy(S3, 0, S, kSlot), copy(S3, 0, S2, 0), copy(S3, 0, S2, kSlot), probe(S3, 0, R, 0)};
+    const Cmd other = image ? copy(S3, 0, R2, 0) : copy(U, kSlot, R2, 0);  // the unbarriered copy of another buffer
+    const Cmd write = image ? bufferToSourceImage(U, 0) : copy(U, 0, S3, 0);
+    CB tail = {other};
+    if (b) tail.push_back(barrier(*b));
+    tail.push_back(write);
+    Plan p;
+    if (two) {
+        CB a = {image ? fill(S3, 0, kOther) : fill(U, kSlot, kOther), barrier()};  // 615's A: [fill; barrier; ...; read last]
+        a.insert(a.end(), reads.begin(), reads.end());
+        p.cbs = {a, tail};
+    } else {
+        reads.insert(reads.end(), tail.begin(), tail.end());
+        p.cbs = {reads};
+    }
+    p.cbs.push_back({barrier(kHostBar)});
+    p.submits = {{}};
+    for (int i = 0; i < int(p.cbs.size()); ++i) p.submits[0].push_back(i);
+    p.before = image ? std::vector<CB>{{fill(U, 0, kOther), barrier(kFillToWriter)}}
+                     : std::vector<CB>{{fill(S3, 0), fill(U, 0, kOther), barrier(kFillToWriter)}};
+    p.scale = kLongScale;
+    if (image) p.imageDim = kLongDim;
+    return p;
+}
+TEST(VkCopyOrder, WarLongImageOne) {
+    runVariant("WarLongImageOne", "one command buffer: [image X -> S, S, S2, S2, R (judged, last), 16 MiB each; copy S3 -> R2 (no barrier); barrier COPY|CLEAR, none -> COPY|CLEAR, TRANSFER_WRITE; copy U -> X]", warLong(true, false, &kWarBar),
+               E::Right, E::Wrong);  // 570: low
+}
+TEST(VkCopyOrder, WarLongImageOneNoBarrier) {
+    runVariant("WarLongImageOneNoBarrier", "control: WarLongImageOne with no barrier (a designed hazard)", warLong(true, false, nullptr), E::Unknown, E::Unknown);
+}
+TEST(VkCopyOrder, WarLongImageOneComputeSrc) {
+    runVariant("WarLongImageOneComputeSrc", "WarLongImageOne with compute-src", warLong(true, false, &kWarC), E::Right, E::Right);  // 570: low
+}
+TEST(VkCopyOrder, WarLongImageTwo) {
+    runVariant("WarLongImageTwo", "615's split: A = [fill S3; barrier; the five image reads, the judged one last], B = [copy S3 -> R2; barrier COPY|CLEAR, none -> COPY|CLEAR, TRANSFER_WRITE; copy U -> X]", warLong(true, true, &kWarBar),
+               E::Wrong, E::Wrong);  // low on both
+}
+TEST(VkCopyOrder, WarLongImageTwoNoBarrier) {
+    runVariant("WarLongImageTwoNoBarrier", "control: WarLongImageTwo with no barrier (a designed hazard)", warLong(true, true, nullptr), E::Unknown, E::Unknown);
+}
+TEST(VkCopyOrder, WarLongImageTwoComputeSrc) {
+    runVariant("WarLongImageTwoComputeSrc", "WarLongImageTwo with compute-src", warLong(true, true, &kWarC), E::Right, E::Right);  // low on both
+}
+TEST(VkCopyOrder, WarLongBufOne) {
+    runVariant("WarLongBufOne", "the buffer form: X = S3 low (16 MiB, old bytes from an earlier waited submission); one command buffer [copy X -> S, S, S2, S2, R (judged, last); copy U high -> R2 (no barrier); barrier; copy U low -> X]", warLong(false, false, &kWarBar),
+               E::Right, E::Right);
+}
+TEST(VkCopyOrder, WarLongBufOneNoBarrier) {
+    runVariant("WarLongBufOneNoBarrier", "control: WarLongBufOne with no barrier (a designed hazard)", warLong(false, false, nullptr), E::Unknown, E::Unknown);
+}
+TEST(VkCopyOrder, WarLongBufTwo) {
+    runVariant("WarLongBufTwo", "the buffer form split as 615's: A = [fill U high; barrier; the five reads of X, the judged one last], B = [copy U high -> R2; barrier; copy U low -> X]", warLong(false, true, &kWarBar),
+               E::Wrong, E::Right);  // low on both
+}
+TEST(VkCopyOrder, WarLongBufTwoNoBarrier) {
+    runVariant("WarLongBufTwoNoBarrier", "control: WarLongBufTwo with no barrier (a designed hazard)", warLong(false, true, nullptr), E::Unknown, E::Unknown);
+}
+
+// The TwoImageCopies confound: those rows differ from the base also in B's barrier, COPY alone, not COPY|CLEAR. The same
+// rows with COPY|CLEAR, and the base with COPY alone, otherwise identical.
+TEST(VkCopyOrder, TwoImageCopiesCopyClear) {
+    runVariant("TwoImageCopiesCopyClear", "TwoImageCopies with B's barrier COPY|CLEAR (the base's) instead of COPY alone", twoImageCopies(true, true, kLayerBar), E::Right, E::Right);  // 570: low
+}
+TEST(VkCopyOrder, TwoImageCopiesSourceOnlyCopyClear) {
+    runVariant("TwoImageCopiesSourceOnlyCopyClear", "TwoImageCopiesSourceOnly with B's barrier COPY|CLEAR", twoImageCopies(true, false, kLayerBar), E::Wrong, E::Right);  // 570: low
+}
+TEST(VkCopyOrder, TwoImageCopiesToImageOnlyCopyClear) {
+    runVariant("TwoImageCopiesToImageOnlyCopyClear", "TwoImageCopiesToImageOnly with B's barrier COPY|CLEAR", twoImageCopies(false, true, kLayerBar), E::Right, E::Right);  // 570: low
+}
+TEST(VkCopyOrder, BaseBarrierCopyOnly) {
+    Plan p = base();
+    p.cbs[kB][1] = barrier(kCopyOnlyBar);
+    runVariant("BaseBarrierCopyOnly", "the base with B's barrier COPY alone (COPY, TRANSFER_WRITE -> COPY, TRANSFER_READ) instead of COPY|CLEAR", p, E::Wrong, E::Wrong);  // 570: low
 }
 
 }  // namespace
