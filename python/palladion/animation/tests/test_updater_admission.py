@@ -584,6 +584,57 @@ def test_c3_an_authors_list_of_handles_on_an_attribute_is_refused(suspending):
     assert len(d.targets) == 40
 
 
+@pytest.mark.parametrize("form", ["moved to each", "an identity test", "members' views"])
+def test_c3_an_authors_private_list_of_handles_on_an_attribute_is_refused(suspending, form):
+    """Held state whatever the attribute's spelling: a leading underscore is the author's too
+    where palladion's own code sets no such attribute (`_sdk_attribute`). Moved to each popped
+    target the read of a real handle refused already (clause 4); tested by identity, or holding
+    the object's members, which a private attribute holds as views, it built, each frame
+    stepping the trace's one pop."""
+    d, a, b = dot("d"), dot("a", (1.0, 0.0, 0.0)), dot("b", (2.0, 0.0, 0.0))
+    if form == "members' views":
+        d.add(a, b)
+    d._targets = [a, b] * 20
+    d.add_updater({"moved to each": lambda m, dt: m.move_to(m._targets.pop()),
+                   "an identity test": lambda m, dt: m.set_x(1 if m._targets.pop() is a else 2),
+                   "members' views": lambda m, dt: m._targets.pop().set_y(1.0)}[form])
+    refused(scene(*([d] if form == "members' views" else [d, a, b]), timeline=Sequential(Wait(1))), 3,
+            r"it holds <Dot key='d'>\._targets, a list holding handles, at .*, Python state that a step or the "
+            r"script can change between frames\.$")
+    assert len(d._targets) == 40
+
+
+@pytest.mark.parametrize("form", ["an author's private tuple", "the view's own bookkeeping"])
+def test_c3_a_private_tuple_of_handles_and_the_views_bookkeeping_build(suspending, form):
+    d, a, b = dot("d"), dot("a", (1.0, 0.0, 0.0)), dot("b", (2.0, 0.0, 0.0))
+    if form == "an author's private tuple":
+        d._pair = (a, b)
+        d.add_updater(lambda m: m.set_x(1 if m._pair[0] is a else 2))
+    else:
+        d.add(dot("e"))
+        d.add_updater(lambda m: m.set_x(len(m._submobjects)))
+    scene(d, a, b, timeline=Sequential(Wait(1))).to_wire()
+
+
+def test_c3_held_state_read_only_by_the_emitted_trace_is_refused(suspending):
+    """Only the trace with the first parameter the object itself, as the plan emits it, reads
+    the author's list (`m is d`): it is held state there as in the admitted trace."""
+    d, a, b = dot("d"), dot("a", (1.0, 0.0, 0.0)), dot("b", (2.0, 0.0, 0.0))
+    d.targets = [a, b] * 20
+    d.add_updater(lambda m, dt: m.move_to(m.targets.pop() if m is d else b))
+    refused(scene(d, a, b, timeline=Sequential(Wait(1))), 3,
+            r"it holds <Dot key='d'>\.targets, a list holding handles, at .*, Python state that a step or the "
+            r"script can change between frames\.$")
+    assert len(d.targets) == 40
+
+
+def test_c3_a_tuple_read_only_by_the_emitted_trace_builds(suspending):
+    d, a, b = dot("d"), dot("a", (1.0, 0.0, 0.0)), dot("b", (2.0, 0.0, 0.0))
+    d.pair = (b, a)
+    d.add_updater(lambda m, dt: m.move_to(m.pair[0] if m is d else b))
+    scene(d, a, b, timeline=Sequential(Wait(1))).to_wire()
+
+
 @pytest.mark.parametrize("form", ["submobjects", "indexing", "an author's tuple"])
 def test_c3_members_and_a_tuple_of_handles_build(suspending, form):
     a, c, b = dot("a"), dot("c"), dot("b")
@@ -668,6 +719,35 @@ def test_c4_a_test_of_a_views_class_is_refused(suspending, form):
     refused(scene(d, timeline=Sequential(Wait(1))), 4,
             rf"it reads {what} at test_updater_admission\.py:\d+, the class of the trace's view of it \(Dot_View\), "
             r"not Dot")
+
+
+@pytest.mark.parametrize("form", ["type through map", "isinstance through map", "id as a key", "hash through map",
+                                  "type under another name"])
+def test_c4_a_class_or_identity_test_passed_as_a_value_is_refused(suspending, form):
+    """`map` calls `type` from C, where no call event shows it, on the trace's views
+    (`Dot_View`): passed as a value, each of these reads the view's class or identity. Under
+    another name it is seen handed to `map`."""
+    kind = type
+    d = dot("d")
+    d.add(dot("e"))
+    fn, name = {
+        "type through map": (lambda m, dt: m.set_x(1 if Dot in map(type, m.submobjects) else 2), "type"),
+        "isinstance through map": (lambda m, dt: m.set_x(1 if all(map(isinstance, m.submobjects, [Dot])) else 2),
+                                   "isinstance"),
+        "id as a key": (lambda m, dt: m.set_x(len(sorted(m.submobjects, key=id))), "id"),
+        "hash through map": (lambda m, dt: m.set_x(len(set(map(hash, m.submobjects)))), "hash"),
+        "type under another name": (lambda m, dt: m.set_x(1 if Dot in map(kind, m.submobjects) else 2), "type"),
+    }[form]
+    d.add_updater(fn)
+    refused(scene(d, timeline=Sequential(Wait(1))), 4,
+            rf"it reads {name} passed as a value( \(\w+\))? at test_updater_admission\.py:\d+, ")
+
+
+def test_c4_isinstance_called_on_each_member_builds(suspending):
+    d = dot("d")
+    d.add(dot("e"))
+    d.add_updater(lambda m, dt: m.set_x(1 if all([isinstance(x, Dot) for x in m.submobjects]) else 2))
+    scene(d, timeline=Sequential(Wait(1))).to_wire()
 
 
 def test_c4_isinstance_on_a_view_builds(suspending):

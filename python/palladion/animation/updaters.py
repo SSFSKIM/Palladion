@@ -47,7 +47,9 @@ written to evade the watch, not an authoring idiom (root I1: residue, below).
    call changes (`_Capture.kept`: its copies, and a library's constant it passes through as
    it is, by value), every mutable value it holds (`_Capture.mutables`, `_mutable`: anything
    not proved immutable, an author's object and a library's object among them, a builtin
-   method by its receiver, which the trace binds to its copy of a container, a container of handles the author set on a handle), a callable
+   method by its receiver, which the trace binds to its copy of a container, a container of
+   handles the author set on a handle, whatever the attribute's spelling; read in the trace
+   alone and in the trace the plan emits, `_emitted`), a callable
    read from a handle's attribute that is not palladion's own method, met as a captured value
    (`_Capture.view_callable`), a draw or a
    read of the clock (`_c_unshown`: a call into `random`, `numpy.random`, the system's
@@ -62,8 +64,11 @@ written to evade the watch, not an authoring idiom (root I1: residue, below).
    refuses: a real handle the author's code touches, itself or through palladion's code it
    called, or a node it touches itself (`_RealReads`), the node behind a view, a handle's
    plain attribute that is not a callable, an expression, a handle or None (`_classified`),
-   and a view's concrete class (`type(m)`, `m.__class__`: the trace's view's, `_typed`;
-   `isinstance` is left as it is).
+   a view's concrete class (`type(m)`, `m.__class__`: the trace's view's, `_typed`;
+   `isinstance` called is left as it is), and `type`, `isinstance`, `id` or `hash` passed as a
+   value (`map(type, ms)`; `_refuse_passed_tests`: loaded other than to call it, held under a
+   name of the author's, or handed to code that is not the author's Python), which C code may
+   apply to views where no call is seen.
 5. A stateful updater (it takes `dt`, read as Manim 0.20.1 reads it, `_takes_dt`; or a step
    reads a property it writes other than passing it through or cancelling it exactly,
    `_reads_own`, read of it alone and of a handle's updaters in force together, as Manim runs
@@ -74,7 +79,11 @@ written to evade the watch, not an authoring idiom (root I1: residue, below).
    the scene's lifecycle read (V3's) does not cover (`_refuse_unread_hold`; an item read
    inside a group covers it only where the tree proves it starts and ends with it): the emitter
    splits a write only around the holds the read places, so it refuses every write on that
-   carrier, until V3's read covers the walk.
+   carrier, until V3's read covers the walk. A write the handle's updaters make stateful
+   together is traced only where they are in force together over the whole of each one's
+   attachment window (`_refuse_partly_together`), and no stateful write reads or writes a value
+   that a write emitted while its object is not proved on the lists wrote before it starts
+   (`_refuse_seeded`; a constant write whose object is on over part of that span aside).
 6. An updater whose family a suspender holds (its writes may be split around holds) runs
    on a timeline with no `.at` or `.until` (`_pinned`).
 
@@ -117,7 +126,9 @@ Residue (#2), each needing code written to evade the watch, not an authoring idi
   (`palladion.expr`'s `_INTERN`, `UFUNCS`) change as any step makes expressions.
 - The clock or a draw reached through C code calling C code (`map(operator.call,
   [time.time])`, a callable taken during the step and handed inside data): Python's call
-  events report calls made from Python code only.
+  events report calls made from Python code only. So too `type`, `isinstance`, `id` or `hash`
+  fetched by name during the step (`getattr(builtins, "type")`) and handed on other than as a
+  C callable's first argument.
 - A node taken from palladion's private module state and handed to palladion's own code,
   which reads or writes it unwatched (the watch sees nodes touched by the author's code
   itself; palladion's code touches nodes for every view).
@@ -175,10 +186,12 @@ shows only in a stateful write: each one, per property, is cut to where its obje
 the lists, as V3's scene-list model gives it (`on_lists`, every edge taken from the read,
 `_Lists`): a window that meets no span the model knows emits and declares nothing for it;
 one that meets one steps over the two's intersection; one that covers a return (two spans)
-is refused. Where the model stops before the object first comes on, a call on the handle is
+is refused. A segment never spans two attachment windows (a clear and a reattachment at one
+point stay two). Where the model stops before the object first comes on, a call on the handle is
 refused and an `AddUpdater` item is taken where it stands. A stateless write is the same
 whenever it is made: it is emitted over the whole window, whether its object enters late,
-leaves, returns or the model stops; while the object is off it is not drawn. Its last write
+leaves, returns or the model stops; while the object is off it is not drawn, and a stateful
+write that would start from what it wrote there is refused (`_refuse_seeded`). Its last write
 stays in force after the window, so a window that ends before the scene's end with its object
 not proved on over its last frame, the object then possibly coming on, is refused
 (`_refuse_stranded`).
@@ -910,8 +923,9 @@ def _logged_class(cls):
                     fam.log.append((self, name, site, fam.current))
                 if cap is not None and callable(val) and not _sdk_method(val, self):
                     return cap.view_callable(self, name, val, site)
-                if name[:1] != "_" and cap is not None and _held(val):
-                    return cap.view_held(self, name, val, fam)
+                if cap is not None and _held(val) and not (name[:1] == "_" and _sdk_attribute(
+                        object.__getattribute__(self, "__dict__")["_real"], name)):
+                    return cap.view_held(self, name, val, fam)  # held state whatever its spelling
             return val
 
         def __setattr__(self, name, value):
@@ -1275,10 +1289,12 @@ def _refusing_draws(fn):
         if threading.get_ident() != thread:
             return None
         if got is None:
-            if callee is type and _author_file(code.co_filename) and _view_of_trace(first) is not None:
-                frame = sys._getframe(1)
-                _typed(first, f"the type of {object.__getattribute__(first, '__dict__')['_real']!r}",
-                       (code.co_filename, frame.f_lineno))
+            if _author_file(code.co_filename):
+                if callee is type and _view_of_trace(first) is not None:
+                    frame = sys._getframe(1)
+                    _typed(first, f"the type of {object.__getattribute__(first, '__dict__')['_real']!r}",
+                           (code.co_filename, frame.f_lineno))
+                _refuse_passed_tests(code, callee, first)
             if not _internal(code.co_filename):
                 why = _c_unshown(callee, first)
                 if why is not None:
@@ -1712,6 +1728,10 @@ class _Capture:
         self.check(v, label, site)
         if isinstance(v, Mobject):
             return self.family.viewed(v)
+        test = next((k for k, x in _VIEW_TESTS.items() if v is x), None)
+        if test is not None and self.unclassified is None:  # held under a name of the author's (`_refuse_passed_tests`)
+            where = (site() if callable(site) else site) or (_site_of(self.current) if self.current else None)
+            self.unclassified = (f"{test} passed as a value ({label})", where, _PASSED_WHY)
         got = self.made.get(id(v))
         if got is not None:
             return got[1]
@@ -2004,6 +2024,53 @@ def _view_of_trace(v):
     except (AttributeError, TypeError):
         return None
     return fam.capture if _Family is not None and isinstance(fam, _Family) else None
+
+
+# Python's builtins whose answer for a view is the trace's view's, not the object's: its
+# class (`type`, `isinstance` asks it from C) and its identity (`id`, `hash`). Called directly
+# from the author's code, `type` is watched (`_typed`) and `isinstance` is left as it is; passed
+# as a value, C code may call one on views where no call event shows it (`map(type, ms)`).
+_VIEW_TESTS = {"type": type, "isinstance": isinstance, "id": id, "hash": hash}
+_PASSED_TESTS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_PASSED_WHY = ("which the code it is handed to may apply to the trace's views, where its answer is the view's class "
+               "or identity, not the object's, and no call of it is seen")
+
+
+def _passed_tests(code) -> tuple:
+    """`(name, line)` of each load of one of `_VIEW_TESTS`'s names by `code` that is not the
+    callee of a call there: a global load with no NULL pushed for a call, or a name load not
+    after a `PUSH_NULL`."""
+    got = _PASSED_TESTS.get(code)
+    if got is None:
+        found, last = [], None
+        for i in dis.get_instructions(code):
+            if i.argval in _VIEW_TESTS and (i.opname == "LOAD_GLOBAL" and not i.arg & 1 or
+                                            i.opname == "LOAD_NAME" and (last is None or last.opname != "PUSH_NULL")):
+                found.append((i.argval, i.positions.lineno if i.positions else None))
+            last = i
+        got = _PASSED_TESTS[code] = tuple(found)
+    return got
+
+
+def _refuse_passed_tests(code, callee, first) -> None:
+    """Records, as a read the trace cannot classify (clause 4), one of `_VIEW_TESTS` that the
+    author's `code` passes as a value: handed as the first argument to a callable that is not
+    the author's Python function (whose own calls are watched), or loaded by `code` other than
+    to call it (`_passed_tests`). One held under a name of the author's is met by the capture
+    (`_Capture.value`)."""
+    caps = getattr(_STEPPING, "traces", ())
+    cap = caps[-1] if caps else None
+    if cap is None or cap.unclassified is not None:
+        return
+    fn = callee.__func__ if isinstance(callee, types.MethodType) else callee
+    code_of = getattr(fn, "__code__", None)
+    seen = isinstance(fn, types.FunctionType) and code_of is not None and _author_file(code_of.co_filename)
+    name = None if seen else next((k for k, v in _VIEW_TESTS.items() if first is v), None)
+    line = sys._getframe(2).f_lineno if name is not None else None
+    if name is None:
+        name, line = next(iter(_passed_tests(code)), (None, None))
+    if name is not None:
+        cap.unclassified = (f"{name} passed as a value", (code.co_filename, line), _PASSED_WHY)
 
 
 def _typed(view, what: str, site) -> None:
@@ -3522,15 +3589,61 @@ def _plan(compiler, handles, items: list, admission) -> _Plan:
     segmented = [(h, *_segments(compiler, clock, h, timed[id(h)])) for h in handles if timed.get(id(h))]
     together = _admit_together(compiler, clock, segmented, admission, dt)
     ranks: dict = {}
+    lists_of: dict = {}
     for h, segments, windows in segmented:
         if segments:
             _refuse_blocked(h, handles, windows)
-        lists = _Lists(compiler, clock, h, windows)
+        lists = lists_of[id(h)] = _Lists(compiler, clock, h, windows)
         for seg_start, seg_end, entries in segments:
             ranks.setdefault(id(h), len(ranks))
             _plan_segment(compiler, clock, h, ranks[id(h)], seg_start, seg_end, entries, dt, lists, out.planned,
                           admission, together[(id(h), tuple(id(e[1]) for e in entries))])
+    _refuse_seeded(clock, out.planned, lists_of)
     return out
+
+
+def _constant(w: Write) -> bool:
+    """Whether stateless write `w` gives the same value whenever it is made: it advances no
+    component and reads nothing, but, for a translation, its own node's box or place, which a
+    placement (`set_x`, `move_to`) reads to set itself outright."""
+    return not w.incremental and all(n is w.node and w.prop == "translation" and ch != "property"
+                                     for n, ch, _ in _reads(w))
+
+
+def _refuse_seeded(clock: _Clock, planned: list, lists_of: dict) -> None:
+    """Clause 5: a stateful write, cut to the lists, starts from the values in force where it
+    starts. One written earlier by a write emitted while its object is not proved on the lists
+    (a stateless write is emitted over its whole window) is not Manim's, which calls no updater
+    of an object off the lists: refused where the stateful write reads it or writes it (a read
+    of a node's box or place counts every write of the node, of one below it or of one above
+    it). A constant write (`_constant`) gives the same value whenever it is made, so one whose
+    object is on over some of that span, where Manim makes it too, seeds nothing."""
+    for pw in planned:
+        if not pw.stateful:
+            continue
+        w = pw.write
+        reads = _reads(w)
+        props = {(id(n), p) for n, ch, p in reads if ch == "property"} | {(id(w.node), w.prop)}
+        near: set = set()
+        for n, ch, _ in reads:
+            if ch != "property":
+                near |= {id(x) for x in _subtree(n)}
+                while n is not None:
+                    near.add(id(n))
+                    n = n.parent
+        for q in planned:
+            x = q.write
+            if q is pw or not ((id(x.node), x.prop) in props or id(x.node) in near) or clock.le(pw.start, q.start):
+                continue
+            end = q.end if clock.le(q.end, pw.start) else pw.start
+            lists = lists_of[id(q.h)]
+            if lists.on_over(q.start, end) or _constant(x) and lists.meets(q.start, end):
+                continue  # covered, or a constant write Manim makes too while its object is on in that span
+            raise _inadmissible(5, f"{_who(w, pw.fns)}, attached to {pw.h!r} at {_where(pw.site)}",
+                                f"it is stateful, and its write of {_node_name(w.node)}'s {w.prop} (at "
+                                f"{_lines(w.lines)}) reads {_node_name(x.node)}'s {x.prop}, which {_who(x, q.fns)} "
+                                f"writes (at {_lines(x.lines)}) from {_point_text(q.start)} while {q.h!r} is not "
+                                f"proved on the scene's lists, where Manim calls none of {q.h!r}'s updaters")
 
 
 @dataclass
@@ -3601,14 +3714,20 @@ def _admit_together(compiler, clock: _Clock, segmented: list, admission, dt: flo
 
 def _emitted(fns, h, dt: float, split: bool, who) -> Trace:
     """`fns` traced together on `h` as the plan emits them (`trace`), what the admission
-    refuses in a trace alone refused here too: state kept in Python (clause 3) and a read the
-    trace cannot classify (clause 4), each naming the updater by `who`."""
+    refuses in a trace alone refused here too: state kept or held in Python (clause 3, `kept`
+    and `mutables`) and a read the trace cannot classify (clause 4), each naming the updater by
+    `who`."""
     run = _run(fns, h, dt, split)
     capture = run[2]
     kept = capture.kept()
     if kept:
         raise _inadmissible(3, who(kept[0][4] or fns[0]),
                             f"it changes {kept[0][1]} from call to call, state kept in Python")
+    if capture.mutables:
+        label, what, site = capture.mutables[0]
+        raise _inadmissible(3, who(next((f for f in fns if site and _site_of(f) == site), fns[0])),
+                            f"it holds {label}, {what}{f', at {_where(site)}' if site else ''}, Python state that a "
+                            "step or the script can change between frames")
     if capture.unclassified:
         what, site, why = capture.unclassified
         fn = max((f for f in fns if site and (_site_of(f) or ("", 0))[0] == site[0] and _site_of(f)[1] <= site[1]),
@@ -3758,16 +3877,23 @@ def _segments(compiler, clock: _Clock, h, timed: list) -> list:
     def index(p):
         return next(k for k, q in enumerate(pts) if clock.same(p, q))
 
-    runs = [(key, fn, index(a), index(b), site) for key, fn, a, b, site, _ in windows]
+    runs = [(key, fn, index(a), index(b), site, j) for j, (key, fn, a, b, site, _) in enumerate(windows)]
     out: list = []
+    last = None  # the windows in force over the segment `out[-1]`
     for k in range(len(pts) - 1):
-        entries = sorted(((key, fn, site) for key, fn, a, b, site in runs if a <= k < b), key=lambda e: e[0])
-        if not entries:
+        here = [r for r in runs if r[2] <= k < r[3]]
+        if not here:
+            last = None
             continue
-        if out and out[-1][1] is pts[k] and [e[1] for e in out[-1][2]] == [e[1] for e in entries]:
+        entries = sorted(((key, fn, site) for key, fn, _, _, site, _ in here), key=lambda e: e[0])
+        ws = frozenset(r[5] for r in here)
+        # one segment only over the same attachment windows: a clear and a reattachment at one
+        # point are two windows, so each segment lies inside a window of each of its updaters
+        if out and out[-1][1] is pts[k] and ws == last:
             out[-1] = (out[-1][0], pts[k + 1], entries)
         else:
             out.append((pts[k], pts[k + 1], entries))
+        last = ws
     return out, windows
 
 
@@ -3790,16 +3916,42 @@ class _Lists:
         """[s0, s1), a segment of `fn`'s window, cut to the lists: `(start, end)`, or None."""
         clock = self.clock
         w = next((w for w in self.windows if w[1] is fn and clock.le(w[2], s0) and clock.le(s1, w[3])), None)
-        if w is None:
-            return s0, s1
-        if id(w) not in self.cuts:
-            self.cuts[id(w)] = self._window(w)
-        got = self.cuts[id(w)]
+        if w is None:  # not reached (`_segments`): the segment itself cut to the lists, never the whole span
+            got = self._window((None, fn, s0, s1, next((x[4] for x in self.windows if x[1] is fn), None), True))
+        else:
+            if id(w) not in self.cuts:
+                self.cuts[id(w)] = self._window(w)
+            got = self.cuts[id(w)]
         if got is None:
             return None
         start = got[0] if clock.le(s0, got[0]) else s0
         end = got[1] if clock.le(got[1], s1) else s1
         return None if clock.le(end, start) else (start, end)
+
+    def on_over(self, a: _Pt, b: _Pt) -> bool:
+        """Whether `h` is proved on the lists over [a, b) (one span of the model's covers it; a
+        span open at the model's stop runs to the scene's end, as `cut` takes it)."""
+        clock = self.clock
+        if clock.le(b, a):
+            return True
+        if self.got is None:
+            self.got = on_lists(self.c, self.h)
+        return any(clock.le(_edge_pt(self.c, x.on), a) and clock.le(b, _edge_pt(self.c, x.off) if _is_edge(x.off)
+                                                                     else END) for x in self.got.spans)
+
+    def meets(self, a: _Pt, b: _Pt) -> bool:
+        """Whether a span of `h` on the lists is proved to overlap [a, b) (as `on_over` reads
+        the spans)."""
+        clock = self.clock
+        if self.got is None:
+            self.got = on_lists(self.c, self.h)
+        for x in self.got.spans:
+            on, off = _edge_pt(self.c, x.on), _edge_pt(self.c, x.off) if _is_edge(x.off) else END
+            lo = a if clock.le(on, a) else on if clock.le(a, on) else None
+            hi = b if clock.le(b, off) else off if clock.le(off, b) else None
+            if lo is not None and hi is not None and clock.le(lo, hi) and not clock.same(lo, hi):
+                return True
+        return False
 
     def stranded(self, fn, s0: _Pt, s1: _Pt):
         """For a stateless write of `fn` over [s0, s1): `(the window's end, what follows)` where
@@ -3963,7 +4115,10 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
     for w in t.writes.values():
         fn = w.origin if w.origin is not None else fns[0]
         site = next((e[2] for e in entries if e[1] is fn), entries[0][2])
-        stateful = admission.stateful(h, fns, w) or (id(w.node), w.prop) in together.stateful
+        alone = admission.stateful(h, fns, w)
+        stateful = alone or (id(w.node), w.prop) in together.stateful
+        if stateful and not alone:
+            _refuse_partly_together(clock, lists, h, w, entries, s0, s1)
         p0, p1 = s0, s1
         if stateful or _replaced_before(compiler, clock, h, s1):
             got = lists.cut(fn, s0, s1)
@@ -3989,6 +4144,24 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
         out.append(_Planned(w, h, p0, p1, rank, fns, list(frozen), dropped, live, stateful, site))
     for it, _ in live:  # the carrier's updaters run through live copies: no write of theirs stops there
         _declare_live(compiler, it, h.node, None)
+
+
+def _refuse_partly_together(clock: _Clock, lists: _Lists, h, w: Write, entries: list, s0: _Pt, s1: _Pt) -> None:
+    """Clause 5: a write the handle's updaters make stateful together (each stateless alone) is
+    traced only where they are in force together over the whole of each one's attachment window:
+    one that runs alone before or after the segment writes, while its object may be off the
+    lists, the values the recurrence starts from, or carries it across the segment's edge."""
+    for _, f, site in entries:
+        win = next((x for x in lists.windows if x[1] is f and clock.le(x[2], s0) and clock.le(s1, x[3])), None)
+        if win is not None and clock.same(win[2], s0) and clock.same(win[3], s1):
+            continue
+        others = _and([_updater_name(e[1]) for e in entries if e[1] is not f])
+        span = "" if win is None else f" ({_point_text(win[2])} to {_point_text(win[3])})"
+        raise _inadmissible(5, f"{_updater_name(f)}, attached to {h!r} at {_where(site)}",
+                            f"traced with {others}, in force with it on {h!r} as Manim runs them together, it is "
+                            f"stateful (together they read {_node_name(w.node)}'s {w.prop}, which they write), and "
+                            f"they are in force together over part of its attachment only: from {_point_text(s0)} to "
+                            f"{_point_text(s1)}, of its attachment{span}")
 
 
 _AXES = "xyz"
