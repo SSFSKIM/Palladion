@@ -530,6 +530,7 @@ struct FramePool {
     Idle idle;
     uint64_t held = 0, chunks = 0;
     uint64_t made = 0, freed = 0, reused = 0;
+    uint64_t backendHeld = 0;  // its chunks on the retire list that the backend held until a serial (not teardown)
 };
 
 class BudgetImpl final : public Budget {
@@ -1209,18 +1210,12 @@ public:
     std::vector<Retired> freeNow(const std::vector<Retired>& rs);
     bool takeable(const Retired& r) const { return r.after <= delivered_; }  // under the lock
     // Under the lock: an entry the backend held whose serial has been delivered (the step frees it now, idle or not).
-    bool dueHeldLocked() const {
-        if (lost_.load()) return false;  // nothing is freed after a loss
-        for (const Retired& r : retired_)
-            if (r.after && r.after != kHeldUntilTeardown && r.after <= delivered_) return true;
-        return false;
-    }
+    // Set by the delivery that reaches heldNext_ and by keepHeld for an answer already due; the step clears it as it
+    // takes the list.
+    bool dueHeld_ = false;
+    bool dueHeldLocked() const { return dueHeld_ && !lost_.load(); }  // nothing is freed after a loss
     // Under the lock: a chunk of `root`'s pool the backend still holds, which can come back.
-    bool heldChunkLocked(const BudgetImpl* root) const {
-        for (const Retired& r : retired_)
-            if (r.pool == root && r.after != kHeldUntilTeardown) return true;
-        return false;
-    }
+    bool heldChunkLocked(const BudgetImpl* root) const;
     // After a loss, nothing native is freed or returned to a pool for reuse until teardown (gpu.h, Device::wait):
     // what is let go is parked on the retire list, held until teardown. Set under the lock before backendLost pumps.
     std::atomic<bool> lost_{false};
@@ -3081,11 +3076,17 @@ std::vector<DeviceImpl::Retired> DeviceImpl::freeNow(const std::vector<Retired>&
     return left;
 }
 
+bool DeviceImpl::heldChunkLocked(const BudgetImpl* root) const { return root->pool.backendHeld != 0; }
+
 // Under the lock: what the backend still held goes back on the retire list, asked again once its `after` is delivered.
 void DeviceImpl::keepHeld(const Retired& r) {
     retired_.push_back(r);
     if (r.after == kHeldUntilTeardown) return;
-    if (r.after <= delivered_) return reclaimCv_.notify_all();  // already due: the step frees it, idle or not
+    if (r.pool) ++r.pool->pool.backendHeld;
+    if (r.after <= delivered_) {  // already due: the step frees it, idle or not
+        dueHeld_ = true;
+        return reclaimCv_.notify_all();
+    }
     if (!heldNext_ || r.after < heldNext_) heldNext_ = r.after;
 }
 
@@ -3119,9 +3120,19 @@ void DeviceImpl::reclaimStep(bool idle) {
             if (idle) idleStepDone_ = true;
             return;
         }
-        // What the backend still holds stays (Retired::after) until its serial is delivered: one pass.
+        // What the backend still holds stays (Retired::after) until its serial is delivered: one pass, which also finds
+        // the next serial a held entry waits for (the delivery that reaches it marks the list due again).
         std::vector<Retired> stay;
-        for (Retired& r : retired_) (takeable(r) ? todo : stay).push_back(r);
+        heldNext_ = 0, dueHeld_ = false;
+        for (Retired& r : retired_) {
+            if (!takeable(r)) {
+                if (r.after != kHeldUntilTeardown && (!heldNext_ || r.after < heldNext_)) heldNext_ = r.after;
+                stay.push_back(r);
+                continue;
+            }
+            if (r.pool && r.after) --r.pool->pool.backendHeld;  // a held chunk, taken to be asked again
+            todo.push_back(r);
+        }
         retired_.swap(stay);
         // Idle chunks: all under pressure; at an idle point those beyond the floor (the most recently used stay).
         if (pressure || idle)
@@ -3349,11 +3360,14 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
         if (!makeChunk(need)) {
             DeviceLock l(m_);
             // What was made for it stays idle, and the reclaim step frees it under the pressure the refusal marked.
+            // The wait keeps admitOnce's epoch: room that came back while the chunk was asked for outside the lock is
+            // not missed (whenRoom calls at once), and it is no reason to answer never.
+            const uint64_t since = out.roomEpoch;
             out = {};
-            out.roomEpoch = b->epochLocked();
+            out.roomEpoch = since;
             out.what = std::string("the device refused ") + std::to_string(need.size) + " bytes of " +
                        memKindName(need.kind);
-            out.never = !canComeBack(b);
+            out.never = b->epochLocked() == since && !canComeBack(b);
             if (lost_.load()) out.never = true, out.what = kLostAnswer;
             return counted(out);
         }
@@ -4376,10 +4390,8 @@ void DeviceImpl::pump() {
         if (idleLocked()) becameIdle();
         delivered_ = serial;
         if (heldNext_ && serial >= heldNext_) {  // the backend lets go of what it held until here: the step may free it
-            heldNext_ = 0;
-            for (const Retired& r : retired_)
-                if (r.after > serial && r.after != kHeldUntilTeardown && (!heldNext_ || r.after < heldNext_))
-                    heldNext_ = r.after;
+            heldNext_ = 0;  // found again by the step's pass over the list
+            dueHeld_ = true;
             reclaimCv_.notify_all();
         }
         backend_->delivery.delivered.store(serial, std::memory_order_release);
