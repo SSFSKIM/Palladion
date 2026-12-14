@@ -36,7 +36,8 @@ int main(){
   schema::PresetSettingsT s;
   s.output_width=3840;s.output_height=2160;s.samples_3d=4;s.shutter_steps=8;s.view_transform="AgX";
   for(int mode=0; mode<3; mode++){
-    Work full,visible,local,coarse,coarser;
+    Work full,visible,local,coarse,coarser,packed;
+    std::uint64_t bytes=0;
     double mb=0;
     unsigned frames=0;
     for(U j: {0,17,34,51,68,85,102,119}) {
@@ -88,11 +89,22 @@ int main(){
         count(local,preserved.draw(i,k),0);
         count(coarse,preserved.draw(i,k),512);
         count(coarser,preserved.draw(i,k),2048);
+        const auto& selection=preserved.draw(i,k);
+        auto map=pack_draw(selection.ranges);
+        if(map.vertices)++packed.commands;
+        packed.triangles+=map.vertices/3;
+        if(selection.ranges.size()>1)bytes+=map.blocks.size()*4;
+        U vid=0;
+        for(auto r:selection.ranges)for(U t=0;t<r.index_count;t+=3,vid+=3){
+          if(map.blocks[vid/192]+vid%192!=r.first_index+t)throw std::runtime_error("changed primitive identity");
+        }
+        if(vid!=map.vertices)throw std::runtime_error("missing vertices");
       }
       ++frames;
     }
     std::printf("%s run=%.1f MiB per frame; ",mode==0?"camera":mode==1?"objects":"torus",mb/frames);
-    for(auto stats:{full,visible,local,coarse,coarser})
+    std::printf("map %.1f KiB unshared; full, visible, local, gap512, gap2048, packed: ",double(bytes)/1024/frames);
+    for(auto stats:{full,visible,local,coarse,coarser,packed})
       std::printf("%.1f tris/%.1f cmds (%.2f%%)  ",double(stats.triangles)/frames,double(stats.commands)/frames,100.*stats.triangles/full.triangles);
     puts("");
   }
