@@ -2186,10 +2186,12 @@ void VkBackend::complete() {
         bool isLost, runLoss;
         {
             std::unique_lock<std::mutex> l(m);
-            cv.wait(l, [&] { return stopping || !flights.empty(); });
-            if (flights.empty()) return;
+            // A loss another thread published (the observer's, with nothing outstanding) wakes it too, and its routine
+            // runs before an empty queue lets the thread end.
+            cv.wait(l, [&] { return stopping || !flights.empty() || (lost && !lossRun); });
             runLoss = lost && !lossRun;
-            f = &flights.front();
+            if (!runLoss && flights.empty()) return;
+            if (!runLoss) f = &flights.front();
             isLost = lost;
         }
         if (runLoss) {
