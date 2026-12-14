@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "neutral.h"
 #include "palladion/graph/key.h"
 #include "support.h"
 
@@ -246,6 +247,15 @@ void register_run_kinds(Registry& r) {
   plain("t.badcut.extent", false, [](Fragment& f) { f.passes[0].cut = CutAxis{"", 1, std::nullopt}; });
   plain("t.badcut.finest", false, [](Fragment& f) { f.passes[0].cut = CutAxis{"items", 0, std::nullopt}; });
   plain("t.badcut.combine", false, [](Fragment& f) { f.passes[1].cut = CutAxis{"items", 1, 0}; });
+  // Two passes cut on axes of their own, "main" and "more", each naming "combine" as theirs.
+  plain("t.badcut.twocombines", false, [](Fragment& f) {
+    f.slots.push_back(bytes("more"));
+    f.passes.insert(f.passes.begin() + 1,
+                    pass("more", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(1), W, kC)}));
+    f.passes[2].uses.push_back(use(SlotRef::own(1), R, kC));
+    f.passes[0].cut = CutAxis{"items", 1, 2};
+    f.passes[1].cut = CutAxis{"items", 1, 2};
+  });
 
   bad("t.rbad.render", [] {
     Fragment f;
@@ -891,43 +901,68 @@ TEST(RecordsRuns, ARegionalConsumerReadsItsRecordsTableWholeInEveryBand) {
   EXPECT_EQ(check_unit(u, w.cls), "");
 }
 
-// ---- The bound on one dispatch (Cost, Cut axis, dispatch_ns) -------------------------------------------------------
-
-/// Whether the cut lowering of a unit is output-neutral against its whole lowering, structurally: the same slots,
-/// declared with the same bytes; and per work, template and repetition, the passes' rectangles (rows) or chunks (an
-/// axis of its own) disjoint and covering the whole. "" or what breaks it.
-std::string neutral(const Unit& cut, const Unit& whole) {
-  const auto slots = [](const Unit& u) {
-    std::multiset<std::string> out;
-    for (std::size_t i = 0; i < u.graph.slots.size(); ++i) {
-      const gpu::SlotDecl& d = u.graph.slots[i];
-      out.insert(u.labels.slots[i] + " kind " + std::to_string(int(d.kind)) + " bytes " + std::to_string(d.bytes) +
-                 " tex " + std::to_string(d.texture.width) + "x" + std::to_string(d.texture.height) + " fmt " +
-                 std::to_string(int(d.texture.format)));
-    }
-    return out;
-  };
-  if (slots(cut) != slots(whole)) return "the slots or their bytes differ";
-  std::map<std::array<std::uint32_t, 3>, std::vector<std::array<std::uint64_t, 3>>> spans;  // -> (begin, end, extent)
-  for (const PassSite& s : cut.passes) {
-    if (s.kind != PassSite::Kind::Work) continue;
-    const std::array<std::uint32_t, 3> k{s.work, s.tmpl, s.repetition};
-    if (s.chunk.count > 1 && s.chunk.end - s.chunk.begin != 0 && s.run < 0)
-      spans[k].push_back({s.chunk.begin, s.chunk.end, 0});
-    else
-      spans[k].push_back({s.region.y, std::uint64_t(s.region.y) + s.region.height, 1});
+// (c) A node that writes Records whose group mixes a regional member and one that is not: with the regional one chosen
+// it still has no rows, so the time rule makes no run of it, under any bound, and the plan's print names why.
+TEST(RecordsRuns, AMixedGroupsRegionalMemberThatWritesRecordsIsNeverCutByRows) {
+  RecordRuns w;
+  NodeKind k;
+  k.id = "t.rrec.mixed";
+  k.stage = Stage::Data;
+  k.params = {u32("rows")};
+  k.output = fixed(records());
+  w.r.add_kind(std::move(k));
+  for (const bool regional : {false, true}) {
+    Implementation i = impl("t.rrec.mixed", regional ? "rmix.rows" : "rmix.plain", "rmix", {"t.rrows", "", {}},
+                            [](std::span<const NodeShape> s, const PlanContext& c) {
+                              Fragment f = generic(s, c);
+                              f.passes[0].cost = Cost{1'000'000, 1'000'000, {}};  // 1 us and 1 us a row
+                              return f;
+                            });
+    i.exec.regional = regional;
+    i.exec.outputs = [](const SizeContext& c) {
+      return std::vector<std::vector<std::uint64_t>>{{std::uint64_t(c.nodes[0]->params[0].u) * 16}};
+    };
+    add(w.r, std::move(i));
   }
-  for (auto& [k, v] : spans) {
-    std::sort(v.begin(), v.end());
-    std::uint64_t at = 0;
-    for (const auto& x : v) {
-      if (x[0] != at) return "work " + std::to_string(k[0]) + " template " + std::to_string(k[1]) + ": a gap or overlap at " +
-                             std::to_string(at);
-      at = x[1];
-    }
+  line(w.r, "t.rrec.mixed", {"rmix"});
+  GraphBuilder b(*w.snapshot());
+  const NodeRef use = b.add("t.rrec.use", {}, {{Input::of(b.add("t.fill", den1()))}, {Input::of(b.add("t.rrec.mixed", {Value::u32(64)}))}});
+  b.picture(use);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(use)}}));
+  const Graph g = built(b.build());
+  for (const std::uint64_t band_bytes : {std::uint64_t(0), std::uint64_t(4096)}) {
+    const ResolvedPreset pr = w.preset({{"band_bytes", band_bytes}, {"dispatch_ns", 17'000}});
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    const std::string print = p.plan->print();
+    const std::size_t at = print.find(" t.rrec.mixed ");
+    ASSERT_NE(at, std::string::npos) << print;
+    EXPECT_NE(print.substr(at, print.find('\n', at) - at).find("writes Records"), std::string::npos) << print;
+    PickChooser ch(1);
+    FixedResolver res(w.td->device(), Answer::Keep);
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res, &ch));
+    ASSERT_TRUE(in.instance) << in.error;
+    const Instance& I = *in.instance;
+    const Unit& u = I.units.back();
+    std::optional<std::uint32_t> mixed;
+    for (std::uint32_t wk : u.works)
+      if (p.plan->nodes[I.works[wk].node].shape.kind == "t.rrec.mixed") mixed = wk;
+    ASSERT_TRUE(mixed);
+    ASSERT_EQ(I.works[*mixed].implementation, "rmix.rows") << "the regional member is chosen";
+    for (const PassCut& c : I.works[*mixed].cuts) EXPECT_NE(c.axis, PassCut::Axis::Rows) << "a table has no rows";
+    for (const RunSite& x : u.runs)
+      EXPECT_EQ(std::count(x.works.begin(), x.works.end(), *mixed), 0) << "band_bytes " << band_bytes << "\n" << I.print();
+    std::size_t passes = 0;
+    for (const PassSite& s : u.passes)
+      if (s.kind == PassSite::Kind::Work && s.work == *mixed) {
+        ++passes;
+        EXPECT_LT(s.run, 0);
+      }
+    EXPECT_EQ(passes, 1u) << "the table is written once, whole\n" << I.print();
   }
-  return {};
 }
+
+// ---- The bound on one dispatch (Cost, Cut axis, dispatch_ns) -------------------------------------------------------
 
 Params costed(std::uint32_t reach, std::uint32_t items = 0, std::uint32_t worst = 0) {
   return {Value::u32(reach), Value::u32(items), Value::u32(worst)};
@@ -974,6 +1009,13 @@ TEST(DispatchBound, ARegionalNodeAloneIsCutIntoTheFewestRowChunksWithinTheBoundE
     for (PassSite& s : gap.passes)
       if (s.run >= 0 && s.band == 2) s.region.y += 1;
     EXPECT_NE(neutral(gap, frame_unit(*whole)), "");
+    // Nor does it miss the last band, or every pass of one work's template and repetition.
+    Unit no_last = u;
+    std::erase_if(no_last.passes, [&](const PassSite& s) { return s.run >= 0 && s.band + 1 == u.runs[0].bands; });
+    EXPECT_NE(neutral(no_last, frame_unit(*whole)), "") << "the last band removed";
+    Unit no_work = u;
+    std::erase_if(no_work.passes, [&](const PassSite& s) { return s.run >= 0 && s.work == u.runs[0].works[0]; });
+    EXPECT_NE(neutral(no_work, frame_unit(*whole)), "") << "every pass of t.rcost's template removed";
     Runner run(*w.td);
     std::string e;
     handed().clear();
@@ -1112,6 +1154,16 @@ TEST(DispatchBound, APassOnAnAxisOfItsOwnIsCutAtMultiplesOfItsFinestChunkAndItsC
   ASSERT_TRUE(whole->in.instance);
   ASSERT_EQ(sites_of(frame_unit(*whole), "t.list", 0).size(), 1u);
   EXPECT_EQ(sites_of(frame_unit(*whole), "t.list", 0)[0]->chunk, (Chunk{0, 100, 0, 1}));
+  // Output-neutral against it; and the check sees the last chunk missing, or the combine's every pass.
+  EXPECT_EQ(neutral(u, frame_unit(*whole)), "");
+  const std::uint32_t list_work = chunks[0]->work;
+  Unit no_last = u;
+  std::erase_if(no_last.passes,
+                [&](const PassSite& s) { return s.work == list_work && s.tmpl == 0 && s.chunk.index == 3; });
+  EXPECT_NE(neutral(no_last, frame_unit(*whole)), "") << "the last chunk removed";
+  Unit no_combine = u;
+  std::erase_if(no_combine.passes, [&](const PassSite& s) { return s.work == list_work && s.tmpl == 1; });
+  EXPECT_NE(neutral(no_combine, frame_unit(*whole)), "") << "the combine removed";
 }
 
 TEST(DispatchBound, OnAppleTileAComputePassAboveTheBoundAtItsFinestCutIsRefusedByName) {
@@ -1196,6 +1248,85 @@ TEST(DispatchBound, ARegionalWorkInPartsIsRefusedOnlyWhereTheTimeRuleWouldCutIt)
   }
 }
 
+// An ids-only production (a shadow: the main product is read, its ids are still demanded) writes the main product at
+// this frame's own split, not the stored product's: whether the time rule may cut it by rows is judged on that split.
+// Stored whole (its capacity at 16, 4 KiB), read by a frame that counts 64 (16 KiB under a 4 KiB slot limit): the
+// shadow's own main product is in four parts, so it is not cut into a run of one node, and the bound it cannot hold is
+// reported.
+TEST(DispatchBound, AShadowProductionIsJudgedInPartsAtItsOwnSplitNotTheStoredOne) {
+  Runs w;
+  NodeKind k = reaching("t.rshadow");
+  k.params = {};
+  k.reach = nullptr;
+  k.reuse = Reuse::Shared;
+  k.ids = true;
+  w.r.add_kind(std::move(k));
+  Implementation i = impl("t.rshadow", "t.rshadow", "", {"t.readback8", "t.ids", {}},
+                          [](std::span<const NodeShape> s, const PlanContext& c) {
+                            Fragment f = generic(s, c);
+                            f.passes[0].cost = Cost{1'000'000, 1'000'000, {}};  // 1 us and 1 us a row
+                            f.capacities = {"n"};
+                            return f;
+                          });
+  i.exec.regional = true;
+  i.exec.outputs = [](const SizeContext& c) {
+    return std::vector<std::vector<std::uint64_t>>{{c.learned[0].value_or(16) * 256}, {0}};
+  };
+  add(w.r, std::move(i));
+  line(w.r, "t.rshadow", {"t.rshadow"});
+  const auto graph = [&](bool ids) {
+    GraphBuilder b(*w.snapshot());
+    const NodeRef x = b.add("t.rshadow", {}, {{Input::of(b.add("t.fill", den1()))}});
+    b.picture(x);
+    if (ids) b.root(RootKind::Ids, x);
+    return built(b.build());
+  };
+  LocalResolver res(w.td->device(), w.td->device().derivedBudget());
+  // Produced and stored whole, with no bound.
+  const Graph g0 = graph(false);
+  const ResolvedPreset p0 = w.preset({{"slot_bytes_limit", 4096}});
+  const Planned pl0 = plan_of(g0, p0, w.r);
+  ASSERT_TRUE(pl0.plan) << pl0.error;
+  const InstanceContext c0 = w.context(g0, pl0.canonical, *pl0.plan, p0, res);
+  const Instantiated made = instantiate(c0);
+  ASSERT_TRUE(made.instance) << made.error;
+  LocalCapacityTable big;
+  for (const CapacityId& id : made.instance->capacities)
+    if (id.kind == "t.rshadow" && id.role == "n") big.learn(id, 64);
+  ASSERT_EQ(big.size(), 1u);
+  Runner run(*w.td);
+  std::string e;
+  ASSERT_FALSE(run.run(*made.instance, c0, &e).empty()) << e;
+  // Read, with its ids demanded, under the same slot limit and a bound that wants rows of 16.
+  const Graph g1 = graph(true);
+  const ResolvedPreset p1 = w.preset({{"slot_bytes_limit", 4096}, {"dispatch_ns", 17'000}});
+  const Planned pl1 = plan_of(g1, p1, w.r);
+  ASSERT_TRUE(pl1.plan) << pl1.error;
+  const Instantiated read = instantiate(w.context(g1, pl1.canonical, *pl1.plan, p1, res, nullptr, &big));
+  ASSERT_TRUE(read.instance) << read.error;
+  const Instance& I = *read.instance;
+  std::optional<std::uint32_t> node;
+  for (std::uint32_t v = 0; v < pl1.plan->nodes.size(); ++v)
+    if (pl1.plan->nodes[v].shape.kind == "t.rshadow") node = v;
+  ASSERT_TRUE(node);
+  ASSERT_EQ(I.answers[*pl1.plan->nodes[*node].main].answer, Answer::Read) << I.print();
+  const Unit& u = I.units.back();
+  std::optional<std::uint32_t> shadow;
+  for (std::uint32_t wk : u.works)
+    if (I.works[wk].node == *node && I.works[wk].shadow) shadow = wk;
+  ASSERT_TRUE(shadow) << I.print();
+  std::size_t own_parts = 0;
+  for (std::size_t sl = 0; sl < u.labels.slots.size(); ++sl)
+    if (u.labels.slots[sl].find("t.rshadow#" + std::to_string(*node) + ".shadow.t.readback8") != std::string::npos) ++own_parts;
+  EXPECT_EQ(own_parts, 4u) << "the shadow's main product, at this frame's split\n" << I.print();
+  for (const RunSite& x : u.runs)
+    EXPECT_EQ(std::count(x.works.begin(), x.works.end(), *shadow), 0) << "no rows over parts\n" << I.print();
+  bool reported = false;
+  for (const std::string& r : I.reports) reported |= r.find("t.rshadow") != std::string::npos && r.find("in parts") != std::string::npos;
+  EXPECT_TRUE(reported) << I.print();
+  run.release();
+}
+
 TEST(DispatchBound, OnAppleTileAComputePassWithNoEstimateIsRefusedWhenLowered) {
   Runs apple(DeviceClass::AppleTile), vulkan;
   const Graph g = chain(*apple.snapshot(), {{"t.nocost", reach(0)}});
@@ -1247,6 +1378,45 @@ TEST(DispatchBound, AMalformedCutAxisIsRefusedByNameWhenLowered) {
     EXPECT_NE(p.error.find(kind), std::string::npos) << p.error;
     EXPECT_NE(p.error.find(what), std::string::npos) << kind << ": " << p.error;
   }
+}
+
+// A registry that never registered the graph tuning still holds apple_tile's bound: an absent dispatch_ns there is the
+// class's default (kAppleTileDispatchNs), the value resolution would give, not "no bound".
+TEST(DispatchBound, OnAppleTileAnAbsentDispatchNsIsTheClassDefault) {
+  ExecOptions o = Runs::options(true, true);
+  o.tuning = false;
+  World w(false, DeviceClass::AppleTile, o);
+  register_run_kinds(w.r);
+  // The worst row holds 2,000 items: 1 us + r * (1 + 200) us <= 8 ms takes 39 rows, so two chunks of 64 rows.
+  const auto m = make(w, chain(*w.snapshot(), {{"t.rcost", costed(0, 100'000, 2'000)}}));
+  ASSERT_TRUE(m->in.instance);
+  EXPECT_TRUE(m->p.plan->context.tuning.empty()) << "no tuning field is registered";
+  const Unit& u = frame_unit(*m);
+  ASSERT_EQ(u.runs.size(), 1u) << m->instance().print();
+  EXPECT_EQ(u.runs[0].run, RunSite::kAlone);
+  EXPECT_EQ(u.runs[0].band_rows, 39u);
+  for (const PassSite* s : sites_of(u, "t.rcost")) EXPECT_LE(s->estimate_ps, kAppleTileDispatchNs * 1000);
+  // Above the default at its finest cut (one row of 1 + 1 + 10,000 us): refused by name.
+  const auto over = chain(*w.snapshot(), {{"t.rcost", costed(0, 6'400'000, 100'000)}});
+  const ResolvedPreset pr = w.preset();
+  const Planned p = plan_of(over, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(w.context(over, p.canonical, *p.plan, pr, res));
+  EXPECT_FALSE(in.instance);
+  EXPECT_NE(in.error.find("dispatch_ns 8000000"), std::string::npos) << in.error;
+}
+
+// A combine is handed the extent and count of the one pass it combines: two passes naming the same combine are refused
+// by name, both named, rather than the later silently taking it.
+TEST(DispatchBound, TwoPassesNamingOneCombineAreRefusedByName) {
+  Runs w;
+  const Planned p = plan_of(chain(*w.snapshot(), {{"t.badcut.twocombines", reach(0)}}), w.preset(), w.r);
+  ASSERT_FALSE(p.plan);
+  EXPECT_NE(p.error.find("t.badcut.twocombines"), std::string::npos) << p.error;
+  EXPECT_NE(p.error.find("'main'"), std::string::npos) << p.error;
+  EXPECT_NE(p.error.find("'more'"), std::string::npos) << p.error;
+  EXPECT_NE(p.error.find("'combine'"), std::string::npos) << p.error;
 }
 
 TEST(DispatchBound, DispatchNsMovesThePlansMemoKeyAndNoOtherKey) {

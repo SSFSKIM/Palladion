@@ -9,6 +9,7 @@
 #include <set>
 
 #include "palladion/graph/key.h"
+#include "palladion/graph/registry.h"
 #include "palladion/scene/encoder.h"
 
 namespace palladion::graph {
@@ -258,7 +259,11 @@ class Build {
     no_reuse_ = pc.tuning_value("no_reuse") != 0;
     limit_ = pc.tuning_value("slot_bytes_limit");
     dispatch_ = pc.tuning_value("dispatch_limit");
-    bound_ps_ = std::min<std::uint64_t>(pc.tuning_value("dispatch_ns"), std::numeric_limits<std::uint64_t>::max() / 1000) * 1000;
+    // An absent dispatch_ns (a registry without the graph tuning) is the class's default, which resolution would give:
+    // apple_tile always holds a bound (design 4.6).
+    const std::uint64_t bound_ns =
+        pc.tuning_value("dispatch_ns", cls_ == gpu::DeviceClass::AppleTile ? kAppleTileDispatchNs : 0);
+    bound_ps_ = std::min<std::uint64_t>(bound_ns, std::numeric_limits<std::uint64_t>::max() / 1000) * 1000;
     caps_on_ = pc.tuning_value("capacities", 1) != 0;
     if (ctx_.preset->table.settings) {
       width_ = ctx_.preset->table.settings->output_width;
@@ -423,7 +428,7 @@ class Build {
       PassCut& c = w.cuts[t];
       if (pt.kind == gpu::PassKind::Copy || pt.kind == gpu::PassKind::Fill) continue;  // no dispatch
       const std::string pass = where + ", pass " + std::to_string(t) + " '" + pt.name + "'";
-      if (w.exec->regional && ctx_.plan->nodes[w.node].outside_runs.empty()) {  // a Records table has no rows
+      if (by_rows(w)) {
         c.axis = PassCut::Axis::Rows;
         c.extent = w.height;
       } else if (pt.cut) {
@@ -493,6 +498,12 @@ class Build {
     return {};
   }
 
+  /// Whether a work is cut by rows: it is regional, and its main output is not Records (a table has no rows, whichever
+  /// member of its group is chosen; the type decides, not the group's declarations).
+  bool by_rows(const Work& w) const {
+    return w.exec->regional && ctx_.plan->nodes[w.node].shape.type.structure != Structure::Records;
+  }
+
   /// Whether a Native pass template is a render encoder (gpu::nativeIsRender's rule, on its declared stages).
   static bool native_render(const PassTemplate& pt) {
     for (const UseTemplate& u : pt.uses)
@@ -519,10 +530,12 @@ class Build {
     for (const RunSite& x : u.runs) in_run.insert(x.works.begin(), x.works.end());
     for (std::uint32_t w : u.works) {
       const Work& W = I_.works[w];
-      if (in_run.count(w) || !W.exec->regional) continue;
+      if (in_run.count(w) || !by_rows(W)) continue;
       const std::uint32_t rows = cut_rows(W);
       if (rows >= W.height) continue;
-      bool whole = whole_pieces(*P.nodes[W.node].main);
+      // A shadow production writes the main product at this frame's own split (pieces_of), which the stored one's may
+      // not be; ids keep their usual layout.
+      bool whole = whole_pieces(*P.nodes[W.node].main, W.shadow);
       if (W.ids)
         for (std::uint32_t x : W.links)
           if (P.nodes[x].ids) whole = whole && whole_pieces(*P.nodes[x].ids);
@@ -1098,8 +1111,8 @@ class Build {
 
   // ---- The runs a unit takes (L8): each plan run's consecutive stages that are works of the unit, regional, written
   // here and in one slot per component; two or more make a run.
-  bool whole_pieces(std::uint32_t q) const {
-    for (const Piece& pc : layout_[q])
+  bool whole_pieces(std::uint32_t q, bool shadow = false) const {
+    for (const Piece& pc : pieces_of(q, shadow))
       if (pc.parts != 1) return false;
     return true;
   }

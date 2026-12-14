@@ -132,8 +132,9 @@ struct PlanNode {
   std::vector<Fragment> fragments;   // per member, without its ids
   std::vector<Fragment> ids_fragments;  // per member, writing its ids too, when they are demanded
   std::optional<std::uint32_t> main, ids;  // its products
-  /// Why a node whose members all declare themselves regional is in no run and is not cut by rows ("" otherwise):
-  /// "writes Records" (a table has no rows). Printed beside the node, so a declaration that cannot take effect is seen.
+  /// Why a node any of whose members declares itself regional is in no run and is not cut by rows ("" otherwise):
+  /// "writes Records" (a table has no rows). Printed beside the node, so a declaration that cannot take effect is seen;
+  /// what excludes the node is its output's structure, not this note.
   std::string outside_runs;
   bool operator==(const PlanNode&) const = default;
 };

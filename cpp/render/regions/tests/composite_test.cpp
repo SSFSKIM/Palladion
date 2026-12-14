@@ -12,6 +12,8 @@
 #include "palladion/graph/preset.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/regions/composite.h"
+// The structural output-neutrality check graph's run_test uses, by its path (no test target exports it).
+#include "../../../graph/tests/neutral.h"
 
 namespace palladion::render::regions {
 namespace {
@@ -260,34 +262,6 @@ std::shared_ptr<const graph::RegistrySnapshot> world(std::optional<Cost> composi
   return r.freeze();
 }
 
-/// Whether a unit's cuts are output-neutral against its whole lowering, structurally (as cpp/graph's run_test checks):
-/// the same slots and bytes, and each work's passes of a template and repetition disjoint and covering the whole.
-std::string neutral(const graph::Unit& cut, const graph::Unit& whole) {
-  const auto slots = [](const graph::Unit& u) {
-    std::multiset<std::string> out;
-    for (std::size_t i = 0; i < u.graph.slots.size(); ++i)
-      out.insert(u.labels.slots[i] + " " + std::to_string(u.graph.slots[i].bytes) + " " +
-                 std::to_string(u.graph.slots[i].texture.width) + "x" + std::to_string(u.graph.slots[i].texture.height));
-    return out;
-  };
-  if (slots(cut) != slots(whole)) return "the slots or their bytes differ";
-  std::map<std::array<std::uint32_t, 3>, std::vector<std::pair<std::uint64_t, std::uint64_t>>> spans;
-  for (const graph::PassSite& s : cut.passes)
-    if (s.kind == graph::PassSite::Kind::Work)
-      spans[{s.work, s.tmpl, s.repetition}].push_back(
-          s.chunk.count > 1 && s.run < 0 ? std::pair{s.chunk.begin, s.chunk.end}
-                                         : std::pair{std::uint64_t(s.region.y), std::uint64_t(s.region.y) + s.region.height});
-  for (auto& [k, v] : spans) {
-    std::sort(v.begin(), v.end());
-    std::uint64_t at = 0;
-    for (const auto& [b, e] : v) {
-      if (b != at) return "work " + std::to_string(k[0]) + ": a gap or overlap at " + std::to_string(at);
-      at = e;
-    }
-  }
-  return {};
-}
-
 struct Lowered {
   std::string error;  // the plan's or the instance's refusal
   std::optional<graph::Instance> instance;
@@ -417,7 +391,14 @@ TEST(DispatchBound, TodaysGraphWithTheMotionCompositeOnAppleTileAtTheDefaultBoun
       ASSERT_TRUE(whole.instance) << where << ": " << whole.error;
       ASSERT_EQ(cut.instance->units.size(), whole.instance->units.size());
       for (std::size_t k = 0; k < cut.instance->units.size(); ++k) {
-        EXPECT_EQ(neutral(cut.instance->units[k], whole.instance->units[k]), "") << where;
+        EXPECT_EQ(graph::test::neutral(cut.instance->units[k], whole.instance->units[k]), "") << where;
+        // The check sees a cut that misses its last band.
+        const Unit& cu = cut.instance->units[k];
+        if (!cu.runs.empty()) {
+          Unit no_last = cu;
+          std::erase_if(no_last.passes, [&](const PassSite& s) { return s.run == 0 && s.band + 1 == cu.runs[0].bands; });
+          EXPECT_NE(graph::test::neutral(no_last, whole.instance->units[k]), "") << where << ": the last band removed";
+        }
         for (const PassSite& s : cut.instance->units[k].passes)
           if (s.kind == PassSite::Kind::Work) EXPECT_LE(s.estimate_ps, 8'000'000'000u) << where;
       }

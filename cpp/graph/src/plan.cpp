@@ -270,9 +270,11 @@ bool dispatches(const PassTemplate& pt) {
 
 /// What a fragment's estimates and cut axes break (exec.h, Cost and CutAxis), or "": an own axis names its count and a
 /// finest chunk of at least 1, is declared by no pass of a regional fragment (whose passes are cut by rows) and by no
-/// Copy or Fill pass, and its combine is a later template with no axis of its own; a cost names no count twice. On
+/// Copy or Fill pass, and its combine is a later template with no axis of its own that no other pass names; a cost names
+/// no count twice. On
 /// apple_tile, where a bound is always held, a compute pass with no estimate is refused (design 4.6).
 std::string check_cost(const Fragment& f, bool regional, gpu::DeviceClass cls) {
+  std::map<std::uint32_t, std::size_t> combined_by;  // a combine template -> the one pass whose partials it combines
   for (std::size_t p = 0; p < f.passes.size(); ++p) {
     const PassTemplate& pt = f.passes[p];
     const std::string where = "pass " + std::to_string(p) + " '" + pt.name + "'";
@@ -299,6 +301,10 @@ std::string check_cost(const Fragment& f, bool regional, gpu::DeviceClass cls) {
       if (f.passes[c].cut) return where + "'s combine, template " + std::to_string(c) + ", is cut on an axis of its own";
       if (f.passes[c].repeat != pt.repeat)
         return where + "'s combine, template " + std::to_string(c) + ", repeats on another axis";
+      // A combine is handed one pass's extent and chunk count: a second pass naming it would silently replace the first.
+      if (const auto [it, fresh] = combined_by.emplace(c, p); !fresh)
+        return where + "'s combine, template " + std::to_string(c) + " '" + f.passes[c].name + "', is also the combine of " +
+               "pass " + std::to_string(it->second) + " '" + f.passes[it->second].name + "': a combine combines one pass";
     }
   }
   return {};
@@ -634,7 +640,7 @@ void runs(Plan& P, const GraphShape& s, const std::vector<const NodeKind*>& kind
     bool all = !impls[i].empty();
     for (const Implementation* impl : impls[i]) all &= impl->exec.regional;
     const Form* form = reg.form(P.products[*P.nodes[i].main].form);
-    regional[i] = all && form && !form->surface && P.nodes[i].outside_runs.empty();
+    regional[i] = all && form && !form->surface && s.nodes[i].type.structure != Structure::Records;
   }
   // b continues a run at a: it reads a's main product through a single port of its own frame, not resampled, at a's
   // raster.
@@ -976,11 +982,12 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
         return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + " with ids: " + e);
     }
   }
-  // A regional declaration that cannot take effect is named beside its node: a node that writes Records has no rows.
+  // A regional declaration that cannot take effect is named beside its node: a node that writes Records has no rows,
+  // whichever member of its group declares itself regional.
   for (std::uint32_t i = 0; i < N; ++i) {
-    bool all = !impls[i].empty();
-    for (const Implementation* impl : impls[i]) all &= impl->exec.regional;
-    if (all && s.nodes[i].type.structure == Structure::Records) P.nodes[i].outside_runs = "writes Records";
+    bool any = false;
+    for (const Implementation* impl : impls[i]) any |= impl->exec.regional;
+    if (any && s.nodes[i].type.structure == Structure::Records) P.nodes[i].outside_runs = "writes Records";
   }
   // A regional declaration holds of every fragment it covers, whatever the tuning (refused by name otherwise).
   for (std::uint32_t i = 0; i < N; ++i) {

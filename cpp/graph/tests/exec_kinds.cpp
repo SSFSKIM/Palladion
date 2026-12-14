@@ -321,7 +321,7 @@ void register_exec(Registry& r, const ExecOptions& o) {
   register_test_forms(r);
   register_test_kinds(r);
   register_exec_kinds(r);
-  register_graph_tuning(r);
+  if (o.tuning) register_graph_tuning(r);
   // Every implementation registered here goes through `wrap` first.
   const auto add = [&](Registry& into, Implementation i) {
     if (o.wrap) o.wrap(i.id, i.exec);
