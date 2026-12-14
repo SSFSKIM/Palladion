@@ -438,6 +438,12 @@ public:
     id<MTLEvent> tsEvent;
     bool apiValidation = false;
     bool submissionTiming = false;  // DeviceOptions::submissionTiming: off, no interval is read from the feedback
+    uint64_t removalsHeld() const override {
+        std::lock_guard<std::mutex> pl(parkM);
+        uint64_t n = removed.size();
+        for (const auto& [s, v] : parked) n += v.size();
+        return n;
+    }
     uint64_t commandBuffersRecycledUncommitted() const override {
         std::lock_guard<std::mutex> l(m);
         return recycledUncommitted;
@@ -488,7 +494,7 @@ private:
     // `removing` under resM (its removal not yet committed); `removed` and `parked` under parkM (committed; then
     // claimed by the next submission, whose completion releases them). The close releases what is left.
     std::vector<id> removing;
-    std::mutex parkM;
+    mutable std::mutex parkM;
     std::vector<id> removed;
     std::vector<std::pair<Serial, std::vector<id>>> parked;
     // A submission about to be committed claims every removal committed before it (under parkM).

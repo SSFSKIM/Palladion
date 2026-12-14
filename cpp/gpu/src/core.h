@@ -419,6 +419,8 @@ public:
     virtual std::vector<std::pair<double, double>> commitTimes(Serial) const { return {}; }
     // The submissions it has recorded timing work for (Vulkan: a submission's own timestamp writes; testkit.h).
     virtual uint64_t submissionTimingWork() const { return 0; }
+    // Objects removed from the residency set and still held by the backend (Metal, item G; testkit.h).
+    virtual uint64_t removalsHeld() const { return 0; }
     // Command buffers it put back for reuse that were never committed (Metal; testkit.h): 0 unless a defect.
     virtual uint64_t commandBuffersRecycledUncommitted() const { return 0; }
     // The message id of each validation error the backend raised, in the order raised, the first 16 kept (Vulkan's

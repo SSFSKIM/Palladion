@@ -283,6 +283,9 @@ uint64_t submissionTimingWork(Device&);
 // The command buffers the device put back for reuse that were never committed (Metal; 0 elsewhere): a reused one that
 // was never committed runs its next commit zero-length.
 uint64_t commandBuffersRecycledUncommitted(Device&);
+// Objects removed from the residency set that the device still holds (Metal, item G; 0 elsewhere): released once the
+// work submitted before their removal's commit has completed, at once when none was in flight.
+uint64_t removalsHeld(Device&);
 
 // Vulkan: the objects a Native pass records against (the validation control's classic descriptor set). Null on Metal.
 struct VulkanObjects {

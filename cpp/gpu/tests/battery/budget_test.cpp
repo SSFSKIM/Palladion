@@ -278,5 +278,44 @@ TEST(Budget, TwoFramesThatFillABudgetAndBothGrowTheYoungerIsRefusedAndTheElderGr
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
+// Memory an owner drops is released by the reclaim step that frees it, not held for a submission that may never come
+// (Metal: what leaves the residency set, item G). With nothing in flight, the step that commits the removal releases
+// it; with a submission in flight, that submission's completion does. No later submission is made in either.
+TEST(Budget, MemoryDroppedIsReleasedWithoutALaterSubmission) {
+    DeviceOptions o = testkit::options();
+    o.reclaimThread = false;  // the owner's reclaim decides when the step runs
+    PLD_GPU_OPEN(d, o);
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    const Busy warm = submitBusy(*d, *write, 1u << 12, 10);  // a serial on the queue before any removal
+    ASSERT_NE(warm.serial, 0u);
+    d->wait(warm.serial);
+    const ComponentDesc bytes{SlotKind::Bytes, 4ull << 20, {}, "dropped"};
+    auto p = d->product(d->derivedBudget(), {bytes}, "nothing in flight");
+    ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
+    p.reset();
+    ASSERT_TRUE(d->reclaim());
+    EXPECT_EQ(testkit::removalsHeld(*d), 0u) << "dropped with nothing in flight, and held after the reclaim step";
+    auto again = d->product(d->derivedBudget(), {bytes}, "again");
+    EXPECT_EQ(again->state(), ProductState::Empty) << again->refusal();
+    again.reset();
+    // A submission in flight as it is dropped: held until it completes, then released with no submission after.
+    auto q = d->product(d->derivedBudget(), {bytes}, "in flight");
+    ASSERT_EQ(q->state(), ProductState::Empty) << q->refusal();
+    const Busy busy = submitBusy(*d, *write, 1u << 16, 2000);
+    ASSERT_NE(busy.serial, 0u);
+    q.reset();
+    ASSERT_TRUE(d->reclaim());
+    d->wait(busy.serial);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (testkit::removalsHeld(*d) && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    ASSERT_TRUE(d->reclaim());
+    EXPECT_EQ(testkit::removalsHeld(*d), 0u) << "held after the submission in flight at its removal completed";
+    std::printf("[gpu-battery] %s: memory dropped was released with no later submission\n", testkit::executor().c_str());
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
 }  // namespace
 }  // namespace palladion::gpu::battery
