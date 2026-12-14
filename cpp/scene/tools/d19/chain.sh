@@ -19,7 +19,7 @@ if [ "$(uname -s)" = Darwin ]; then  # the mini: no taskset; its gate is the lin
   load_now() { sysctl -n vm.loadavg | awk '{print $2}'; }
   free_now() { df -g "$ROOT" | tail -1 | awk '{print $4}'; }
 else
-  TS="taskset -c 0-15"; LIMIT=32
+  TS="taskset -c 0-15"; LIMIT=${M3C_LOAD_LIMIT:-32}
   load_now() { cut -d' ' -f1 /proc/loadavg; }
   free_now() { df -BG --output=avail "$ROOT" | tail -1 | tr -dc 0-9; }
 fi
@@ -39,6 +39,19 @@ gate() {  # waits up to 30 minutes for a one-minute load below LIMIT and 40 GB f
 TARGETS="pld_scene_test pld_scene_key_contract_test pld_scene_corpus_test pld_scene_sparse_test pld_scene_tool_test pld_scene_math_census_test pld-scene"
 step() {
   case "$1" in
+    scene-build)  # N1's targets only, incremental (the first run configures)
+      gate; log "scene-build: $TARGETS"
+      { [ -f build/release/build.ninja ] || $TS cmake --preset release > "$OUT/release-configure.log" 2>&1; } &&
+      $TS cmake --build --preset release --target $TARGETS -- -j16 -l 48 > "$OUT/scene-build.log" 2>&1
+      rc=$?; echo "  rc $rc"; grep -c "warning:" "$OUT/scene-build.log" | sed 's/^/  warning lines: /'
+      [ $rc = 0 ] || { grep -E "error:|FAILED" "$OUT/scene-build.log" | head -30; return 1; } ;;
+    scene-test)  # N1's tests, the self-check off then on
+      gate; log "scene-test"
+      (cd build/release && $TS ctest -R "pld_scene" -LE gpu -j8 --output-on-failure) > "$OUT/scene-test.log" 2>&1
+      grep -E "tests passed|tests failed|Total Test|\*\*\*Failed|Exception|Subprocess" "$OUT/scene-test.log" | head -20
+      gate; log "scene-test, self-check on"
+      (cd build/release && $TS env PALLADION_SELF_CHECK=1 ctest -R "pld_scene" -LE gpu -j8 --output-on-failure) > "$OUT/scene-test-sc.log" 2>&1
+      grep -E "tests passed|tests failed|Total Test|\*\*\*Failed|Exception|Subprocess" "$OUT/scene-test-sc.log" | head -20 ;;
     release)
       gate; log "release build"
       $TS cmake --preset release > "$OUT/release-configure.log" 2>&1 &&
