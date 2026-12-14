@@ -99,7 +99,7 @@ def test_the_ordinal_advances_per_draw_and_a_call_restarts_it():
 # -- condition 1: in force only inside a call, restored on every exit -----------------------------------
 
 def _globals():
-    return random._urandom, os.urandom, random.Random.seed.__code__
+    return random._urandom, os.urandom, random.Random.seed.__code__, getattr(os, "getrandom", None)
 
 
 def test_the_patches_are_restored_after_a_call_that_raised():
@@ -235,3 +235,29 @@ def test_two_threads_each_draw_from_their_own_key_and_the_patches_are_restored(t
     assert r["got"]["A"] == r["alone"]["A"] and r["got"]["B"] == r["alone"]["B"]
     assert r["got"]["A"] != r["got"]["B"]
     assert r["restored"]
+
+
+def test_a_draw_with_no_call_open_passes_through_to_what_the_patch_replaced(monkeypatch):
+    """What `_install` replaced is what it gives back, and what a thread with no call open
+    draws from: a wrapper installed after import (a mock) is neither bypassed nor removed."""
+    import threading
+
+    real, seen = os.urandom, []
+
+    def wrapper(n):
+        seen.append(n)
+        return real(n)
+
+    monkeypatch.setattr(os, "urandom", wrapper)
+    with entropy.serving(("scene:x", 0, "p", 0, 0)):
+        assert os.urandom is not wrapper
+        t = threading.Thread(target=lambda: os.urandom(5))
+        t.start()
+        t.join(10)
+    assert os.urandom is wrapper
+    assert seen == [5]
+
+
+@pytest.mark.skipif(not hasattr(os, "getrandom"), reason="the system has no os.getrandom")
+def test_os_getrandom_in_a_call_is_served_from_the_stream():
+    assert _drawn(lambda: os.getrandom(8)) == _drawn(lambda: os.getrandom(8))

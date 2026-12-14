@@ -4,20 +4,23 @@ A step or a `Do` that makes a generator with no seed (`random.Random()`, `random
 `numpy.random.default_rng()`, `RandomState()`, `np.random.seed()`, a bit generator), or that
 reads `secrets.randbits`, `random.SystemRandom` or `os.urandom`, draws from the operating
 system in Manim. Inside a baked call the draw is served instead from a stream keyed by the
-scene (`"scene:" + its name, or its class's`), the frame, the call's place among the frame's
-calls, the callout (0 until a frame has more than one) and the draw's ordinal in the call: the
-same scene builds to the same bytes on every run, a draw added in one call shifts no other
+scene (`bake.scene_seed`: its lock directory, relative to its repository), the frame, the
+call's place among the frame's calls, the place's occurrence in the frame, the callout (0
+until a frame has more than one) and the draw's ordinal in the call: the same scene builds to
+the same bytes on every run and in every checkout, a draw added in one call shifts no other
 call's, and two calls in different frames draw differently (main's ruling of 2026-12-14 on
 the bake speed page). Manim draws anew on every render; an author who wants a different draw
 seeds the generator explicitly.
 
-Three patches, in force only while a baked call runs in some thread (`serving`), restored on
-every exit, exceptions included; a thread with no call open passes through to the system:
+Four patches, in force only while a baked call runs in some thread (`serving`), and on every
+exit, exceptions included, given back what they replaced; a thread with no call open passes
+through to what was there:
 
 - `random._urandom`: `SystemRandom`'s `getrandbits`, `random` and `randbytes` read it at each
   call, so it serves `secrets` (its module-level `SystemRandom`) and every numpy entropy draw
   (numpy takes it through `secrets.randbits`);
-- `os.urandom`, the module attribute: any `os.urandom(...)` looked up at the call;
+- `os.urandom` and `os.getrandom` (where the system has it), the module attributes: a call
+  that looks them up when it runs;
 - `random.Random.seed`'s code, swapped in place, so every reference runs it (`random.seed`,
   bound at import, and `from random import seed` included): a seed of None takes the stream.
 
@@ -25,14 +28,22 @@ Identity values stay the system's: `uuid.uuid4()`, `secrets.token_bytes`/`token_
 `token_urlsafe` and `tempfile`'s names. They name things rather than move them, and two builds
 of one scene at once (two agents, one temp directory) would otherwise make the same names.
 
-Known limits, none caught before either: an `os.urandom` captured before the call (`from os
-import urandom` at import) reads the system; a C library that seeds itself from the system;
-a seed taken from the clock (`default_rng(int(time.time()))`), which is a seed, so it is
-used as given (seed from the scene instead: a fixed number, or one derived from the frame);
-two unnamed scenes of one class share a stream (give each scene a `name`), and renaming a
-scene changes its draws, as a seed keyed by the scene does. numpy's legacy `seed()` with no
-seed sets the generator's key and keeps its position, so a draw after it also follows the
-module generator's earlier draws, as many on every run of the script."""
+Known limits, none caught before either:
+- an `os.urandom` captured before the call (`from os import urandom` at import) reads the
+  system;
+- a C library that seeds itself from the system;
+- a seed taken from the clock (`default_rng(int(time.time()))`) is a seed, so it is used as
+  given: seed from the scene instead (a fixed number, or one derived from the frame);
+- `_random.Random()` made directly, and a `Random` subclass whose `seed` never reaches
+  `Random.seed`, seed themselves from the system;
+- a thread the step starts has no call open, so it draws from the system;
+- the scenes one script constructs share its lock directory, so they share a stream (two
+  scenes of one script whose steps draw alike draw the same values); moving or renaming the
+  script changes its draws, as a seed keyed by the scene does;
+- numpy's legacy `seed()` with no seed sets the generator's key and keeps its position, so a
+  draw after it also follows the module generator's earlier draws, as many on every run of
+  the script."""
+
 
 from __future__ import annotations
 
@@ -51,9 +62,10 @@ _SEP = b"\x1f"
 
 
 def stream(key: tuple, ordinal: int, n: int) -> bytes:
-    """`n` bytes of draw `ordinal` under `key` (scene, frame, place, callout): SHAKE-256 of the
-    key's parts, each as UTF-8 text, then the ordinal as 8 little-endian bytes, the parts
-    separated by 0x1F. Pinned by a test: a change here changes every served draw."""
+    """`n` bytes of draw `ordinal` under `key` (scene, frame, place, the place's occurrence in
+    the frame, callout: `bake.Builder._key`): SHAKE-256 of the key's parts, each as UTF-8 text,
+    then the ordinal as 8 little-endian bytes, the parts separated by 0x1F. Pinned by a test: a
+    change here changes every served draw."""
     head = _SEP.join(str(part).encode("utf-8") for part in key)
     return hashlib.shake_256(head + _SEP + ordinal.to_bytes(8, "little")).digest(n)
 
@@ -76,11 +88,16 @@ _THREAD = threading.local()  # .open: the thread's _Key while a baked call runs
 _LOCK = threading.Lock()
 _USERS = [0]  # the baked calls open in any thread: the patches are in force while it is above 0
 
-_SYSTEM_URANDOM = os.urandom  # the system's, as the patches found it at import
-_RANDOM_URANDOM = random._urandom
 _SEED_CODE = random.Random.seed.__code__
 _SYSTEM_SEED = types.FunctionType(_SEED_CODE, random.__dict__, "seed", random.Random.seed.__defaults__,
                                   random.Random.seed.__closure__)  # the original, callable beside the swap
+_HAS_GETRANDOM = hasattr(os, "getrandom")
+# what `_install` replaced, given back by `_restore`, and what a draw passes through to: the
+# values there when the first call opened (a wrapper or a mock installed since import
+# included); kept after a restore, for a thread that looked a patch up just before it
+_REPLACED: dict = {"random._urandom": random._urandom, "os.urandom": os.urandom, "seed": _SEED_CODE,
+                   **({"os.getrandom": os.getrandom} if _HAS_GETRANDOM else {})}
+_INSTALLED = [False]
 
 
 def _identities() -> frozenset:
@@ -105,11 +122,27 @@ def _for_identity(depth: int) -> bool:
 
 
 def _urandom(n: int) -> bytes:
-    """`os.urandom` and `random._urandom` while the patches are in force."""
+    """`os.urandom` while the patches are in force."""
     k = getattr(_THREAD, "open", None)
     if k is None or _for_identity(1):
-        return _SYSTEM_URANDOM(n)
+        return _REPLACED["os.urandom"](n)
     return k.take(n)
+
+
+def _random_urandom(n: int) -> bytes:
+    """`random._urandom` while the patches are in force."""
+    k = getattr(_THREAD, "open", None)
+    if k is None or _for_identity(1):
+        return _REPLACED["random._urandom"](n)
+    return k.take(n)
+
+
+def _getrandom(size: int, flags: int = 0) -> bytes:
+    """`os.getrandom` while the patches are in force (where the system has it)."""
+    k = getattr(_THREAD, "open", None)
+    if k is None or _for_identity(1):
+        return _REPLACED["os.getrandom"](size, flags)
+    return k.take(size)
 
 
 def seed_value():
@@ -139,15 +172,31 @@ _SWAPPED_SEED = _swapped_seed_code()
 
 
 def _install() -> None:
-    random._urandom = _urandom
+    """Under `_LOCK`: keeps what is there, then patches it."""
+    global _SYSTEM_SEED
+    _INSTALLED[0] = True
+    _REPLACED.update({"random._urandom": random._urandom, "os.urandom": os.urandom,
+                      "seed": random.Random.seed.__code__})
+    _SYSTEM_SEED = types.FunctionType(_REPLACED["seed"], random.__dict__, "seed", random.Random.seed.__defaults__,
+                                      random.Random.seed.__closure__)
+    if _HAS_GETRANDOM:
+        _REPLACED["os.getrandom"] = os.getrandom
+        os.getrandom = _getrandom
+    random._urandom = _random_urandom
     os.urandom = _urandom
     random.Random.seed.__code__ = _SWAPPED_SEED
 
 
 def _restore() -> None:
-    random._urandom = _RANDOM_URANDOM
-    os.urandom = _SYSTEM_URANDOM
-    random.Random.seed.__code__ = _SEED_CODE
+    """Under `_LOCK`: gives back what `_install` replaced."""
+    if not _INSTALLED[0]:
+        return
+    _INSTALLED[0] = False
+    random._urandom = _REPLACED["random._urandom"]
+    os.urandom = _REPLACED["os.urandom"]
+    random.Random.seed.__code__ = _REPLACED["seed"]
+    if "os.getrandom" in _REPLACED:
+        os.getrandom = _REPLACED["os.getrandom"]
 
 
 @contextlib.contextmanager
