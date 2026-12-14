@@ -28,6 +28,17 @@ bool mutationValidation() {
     return v && std::string(v) == "1";
 }
 
+// A long or validated run (PALLADION_MUTATION_VALIDATION=1, or more seeds than the default 16) names every device of
+// the case before it opens, and every pack of the validated diagnostic before its first submission, each line flushed,
+// so a run the watchdog ends says where it was; at the defaults the log is as it was. (The generator's unvalidated
+// devices and packs are named always: generatorShows, PackOptions::log.)
+bool namedRun(uint32_t seeds) { return mutationValidation() || seeds > 16; }
+void named(bool on, const std::string& what) {
+    if (!on) return;
+    std::printf("[gpu-battery] %s, %s: opens\n", testkit::executor().c_str(), what.c_str());
+    std::fflush(stdout);
+}
+
 bool mutationsAllowed() {
     const char* v = std::getenv("PALLADION_GPU_MUTATIONS");
     return v && std::string(v) == "1";
@@ -84,13 +95,23 @@ bool writerThenReaderRight(const Captures& c, uint32_t n, uint32_t iters) {
 // own, mutated by `mm` (a reported hazard fails its submission and invalidates the recording's later segments): how
 // many seeds validation rejected or counted an error against, and the errors, printed. Its captures are not compared:
 // the counts the case requires come from the unvalidated run alone.
-void validatedSeeds(const std::vector<GenGraph>& graphs, const PackOptions& po, Mutation mm) {
+void validatedSeeds(const std::vector<GenGraph>& graphs, PackOptions po, Mutation arm, Mutation mm) {
     DeviceOptions o = testkit::options();
     o.sync = SyncMode::Derived, o.mutation = mm;
+    const bool name = namedRun(uint32_t(graphs.size()));
+    const std::string device = std::string("mutation ") + mutationName(arm) +
+                               "'s generator, a validated Derived device" +
+                               (mm == Mutation::None ? "" : std::string(" mutated ") + mutationName(mm));
+    const uint32_t base = po.firstSeed;
     uint32_t rejected = 0, flagged = 0;
     uint64_t errors = 0;
     std::string first;
-    for (const GenGraph& g : graphs) {
+    for (size_t i = 0; i < graphs.size(); ++i) {
+        const GenGraph& g = graphs[i];
+        const uint32_t seed = base + uint32_t(i);
+        named(name, device + ", seed " + std::to_string(seed));
+        po.log = name ? testkit::executor() + ", " + device : std::string();
+        po.firstSeed = seed;  // its one graph is this seed's
         auto d = testkit::open(o);
         testkit::Drained drained(d);  // at the end of the seed, after its counts: a rejection leaves work in flight
         if (!d) {
@@ -122,19 +143,26 @@ void validatedSeeds(const std::vector<GenGraph>& graphs, const PackOptions& po, 
 
 // Fixed seeds of the generator, heavier than the differential's own. The unmutated Derived device must equal Oracle on
 // every seed (else a difference on the mutated one says nothing about the mutation); then the number of seeds whose
-// captures on the mutated device differ from Oracle's.
-uint32_t generatorShows(Mutation m, uint32_t seeds, bool oneList) {
+// captures on the mutated device differ from Oracle's, and which (`which`). Each device is named before it opens, and
+// each pack before its first submission (PackOptions::log).
+uint32_t generatorShows(Mutation m, uint32_t seeds, bool oneList, std::vector<uint32_t>& which) {
     GenOptions go;
     go.width = 64, go.maxIters = 64, go.gpuArgs = false, go.oneList = oneList;
     std::vector<GenGraph> graphs;
     for (uint32_t s = 0; s < seeds; ++s) graphs.push_back(generate(1000 + s, go));
     PackOptions po;
+    po.firstSeed = 1000;
     // The unmutated Derived baseline runs under the mutated run's options (validation off: a mutated device's hazards
     // are what it is for), so the two differ only in the mutation; Oracle under the battery's own.
     auto run = [&](SyncMode sync, Mutation mm) -> std::vector<Captures> {
         DeviceOptions o = testkit::options();
         o.sync = sync, o.mutation = mm;
         if (sync == SyncMode::Derived) o.validation = false;
+        po.log = testkit::executor() + ", mutation " + mutationName(m) + "'s generator, the " +
+                 (sync == SyncMode::Oracle ? "Oracle" : "Derived") + " device" +
+                 (mm == Mutation::None ? "" : std::string(" mutated ") + mutationName(mm));
+        std::printf("[gpu-battery] %s: opens, seeds 1000 to %u\n", po.log.c_str(), 999 + seeds);
+        std::fflush(stdout);
         auto d = testkit::open(o);
         testkit::Drained drained(d);
         if (!d) {
@@ -158,13 +186,104 @@ uint32_t generatorShows(Mutation m, uint32_t seeds, bool oneList) {
         }
     const auto got = run(SyncMode::Derived, m);
     uint32_t incomplete = 0;
-    const uint32_t differ = differingCaptures(want, got, incomplete);
+    std::vector<uint32_t> at;
+    const uint32_t differ = differingCaptures(want, got, incomplete, &at);
+    for (uint32_t i : at) which.push_back(1000 + i);
     if (incomplete)
         std::printf("[gpu-battery] %s, mutation %s: %u of %zu seeds captured incompletely (not counted)\n",
                     testkit::executor().c_str(), mutationName(m), incomplete, graphs.size());
+    po.log.clear();
     if (mutationValidation())
-        for (Mutation mm : {Mutation::None, m}) validatedSeeds(graphs, po, mm);
+        for (Mutation mm : {Mutation::None, m}) validatedSeeds(graphs, po, m, mm);
     return differ;
+}
+
+// ---- The earlier-list arm's constructed pair (the plan's #343 item, ruling 5, its ruled form) -----------------------
+
+// The named case's graph (copy_order_343_test.cpp's minimal graph): list 0 fills S0 and copies it to S1, list 1 copies
+// S0 and S1 out. Under the earlier-list mutation list 1 loses its dependency on list 0's writes, its barrier and, with
+// the fix, its head; the bare form on the L4 read wrong 4 of 4 without that barrier and right 8 of 8 with it first.
+constexpr uint64_t kPairBytes = 256 * 4;
+PassGraph namedCaseGraph(uint32_t& r2, uint32_t& r3) {
+    Builder b;
+    const uint32_t S0 = b.scratch(kPairBytes), S1 = b.scratch(kPairBytes);
+    r2 = b.readback(kPairBytes), r3 = b.readback(kPairBytes);
+    b.fill(S0), b.copy(S0, S1), b.copy(S0, r2), b.copy(S1, r3);
+    return b.lists({2}).build();
+}
+// One execution of the named case's graph as the first graph of a device opened for it: whether both reads hold the
+// run's word (false, with a failure added, when it could not run).
+bool namedCaseRight(Mutation m, uint32_t run, bool& ran) {
+    uint32_t r2 = 0, r3 = 0;
+    const PassGraph g = namedCaseGraph(r2, r3);
+    DeviceOptions o = testkit::options();
+    o.mutation = m, o.validation = false;  // the pair differs only in the mutation, as the generator's arms do
+    auto d = testkit::open(o);
+    testkit::Drained drained(d);
+    ran = false;
+    if (!d) {
+        ADD_FAILURE() << "no device for the constructed pair";
+        return false;
+    }
+    const uint32_t word = 0x34300000u + 0x01010101u * (run + 1);
+    const Captures out = runGraph(
+        *d, g,
+        [&g, word](List& l, uint32_t p, Frame&) {
+            return g.passes[p].kind == PassKind::Fill ? l.fill(p, 0, kPairBytes, word) : l.copy(p, 0, 0, kPairBytes);
+        },
+        {r2, r3});
+    if (out.size() != 2 || out[0].size() != kPairBytes || out[1].size() != kPairBytes) return false;
+    ran = true;
+    for (const auto& c : out)
+        for (uint32_t w : words(c))
+            if (w != word) return false;
+    return true;
+}
+// The constructed pair `runs` times, control and mutant each on a device of its own: how many mutant runs read wrong.
+// The control must read right every time.
+uint32_t constructedPairShows(Mutation m, uint32_t runs) {
+    uint32_t wrong = 0;
+    for (uint32_t run = 0; run < runs; ++run) {
+        bool ran = false;
+        EXPECT_TRUE(namedCaseRight(Mutation::None, run, ran) && ran)
+            << "the constructed pair's control (the named case, unmutated, on a new device) read wrong in run " << run;
+        const bool right = namedCaseRight(m, run, ran);
+        EXPECT_TRUE(ran) << "the constructed pair's mutant did not run whole in run " << run;
+        wrong += ran && !right;
+    }
+    return wrong;
+}
+
+// The generator's seeds under mutation `m`, each graph alone as the first graph of a mutated device opened for it,
+// against one Oracle device's captures: how many seeds differ. Measured, never required.
+uint32_t generatorFreshShows(Mutation m, uint32_t seeds, bool oneList) {
+    GenOptions go;
+    go.width = 64, go.maxIters = 64, go.gpuArgs = false, go.oneList = oneList;
+    std::vector<GenGraph> graphs;
+    for (uint32_t s = 0; s < seeds; ++s) graphs.push_back(generate(1000 + s, go));
+    PackOptions po;
+    po.firstSeed = 1000;
+    DeviceOptions oo = testkit::options();
+    oo.sync = SyncMode::Oracle;
+    std::vector<Captures> want;
+    {
+        auto oracle = testkit::open(oo);
+        testkit::Drained drained(oracle);
+        if (!oracle) return 0;
+        want = runPacks(*oracle, graphs, po);
+    }
+    std::vector<Captures> got;
+    for (size_t i = 0; i < graphs.size(); ++i) {
+        DeviceOptions o = testkit::options();
+        o.mutation = m, o.validation = false;
+        auto d = testkit::open(o);
+        testkit::Drained drained(d);
+        std::vector<GenGraph> alone{graphs[i]};
+        std::vector<Captures> one = d ? runPacks(*d, alone, po) : std::vector<Captures>{};
+        got.push_back(one.empty() ? Captures{} : one[0]);
+    }
+    uint32_t incomplete = 0;
+    return want.size() == got.size() ? differingCaptures(want, got, incomplete, nullptr) : 0;
 }
 
 // The writer-reader pair on `d`, `runs` times: how many captures differ from `baseline` (each must be full-size).
@@ -182,8 +301,9 @@ uint32_t pairDiffers(Device& d, bool twoLists, uint32_t n, uint32_t iters, uint3
 }
 
 // Each mutation: the writer-reader pair, against its unmutated baseline (every run right and full-size first), then
-// the generator's fixed seeds against Oracle. The plan: each mutation that can show on a GPU changes at least one
-// fixed-seed graph on the mini's Metal and on the L4; so one of InList and EarlierList must change one there. On an
+// the generator's fixed seeds against Oracle, the seeds that differ named. The plan: each mutation that can show on a
+// GPU changes at least one fixed-seed graph on the mini's Metal and on the L4; so each of InList and EarlierList that
+// runs there must change one, arm by arm (C12's writer, 2026-12-12: a sum let one arm's power fall to zero unseen). On an
 // executor that is not hardware (a CPU driver, or a translated one such as KosmicKrisp: the plan's residue 17) the
 // counts are recorded and not required. A mutation that changes nothing on an executor is reported
 // here, and the checker's witness (tests/symcheck_test.cpp) stands for it.
@@ -191,7 +311,8 @@ TEST(Mutations, InListAndEarlierListShow) {
     if (!mutationsAllowed()) GTEST_SKIP() << "mutations need PALLADION_GPU_MUTATIONS=1 (run_battery.sh)";
     constexpr uint32_t n = 1u << 16, iters = 4000, runs = 8;
     const uint32_t seeds = envOr("PALLADION_MUTATION_SEEDS", 16);
-    uint32_t generatorDiffer = 0;
+    std::vector<std::pair<Mutation, uint32_t>> armDiffer;  // per arm run: seeds that differ (earlier-list: any detection)
+    constexpr uint32_t kConstructedRuns = 4;  // the bare case's count on the L4
     Executor kind = Executor::Hardware;
     std::string oneList;  // the manifest's leadingBarrier: the earlier-list form skipped, the generator one list a graph
     {
@@ -205,7 +326,9 @@ TEST(Mutations, InListAndEarlierListShow) {
             continue;
         }
         Captures baseline;
+        const bool name = namedRun(seeds);
         {
+            named(name, std::string("mutation ") + mutationName(m) + ", the pair's unmutated device");
             PLD_GPU_OPEN(d, testkit::options());
             uint32_t right = 0;
             for (uint32_t i = 0; i < runs; ++i) {
@@ -221,12 +344,14 @@ TEST(Mutations, InListAndEarlierListShow) {
             DeviceOptions o = testkit::options();
             o.mutation = m;
             o.validation = false;
+            named(name, std::string("mutation ") + mutationName(m) + ", the pair's mutated device");
             PLD_GPU_OPEN(d, o);
             pair = pairDiffers(*d, twoLists, n, iters, runs, baseline);
         }
         if (mutationValidation()) {  // the diagnostic beside it, on a validated mutated device; its result not counted
             DeviceOptions o = testkit::options();
             o.mutation = m;
+            named(name, std::string("mutation ") + mutationName(m) + ", the pair's validated mutated device");
             auto v = testkit::open(o);
             testkit::Drained drained(v);
             ASSERT_TRUE(v);
@@ -242,17 +367,54 @@ TEST(Mutations, InListAndEarlierListShow) {
             std::printf("[gpu-battery] %s, mutation %s, pair under validation: %llu error(s) counted in %u runs\n",
                         testkit::executor().c_str(), mutationName(m), (unsigned long long)v->errorCount(), runs);
         }
-        const uint32_t differ = generatorShows(m, seeds, !oneList.empty());
-        generatorDiffer += differ;
+        std::vector<uint32_t> which;
+        const uint32_t differ = generatorShows(m, seeds, !oneList.empty(), which);
+        armDiffer.push_back({m, differ});
+        std::string named;
+        for (uint32_t s : which) named += " " + std::to_string(s);
         std::printf("[gpu-battery] %s, mutation %s: the writer-reader pair differs from its baseline in %u of %u runs; "
-                    "%u of %u generator seeds differ from Oracle\n",
-                    testkit::executor().c_str(), mutationName(m), pair, runs, differ, seeds);
+                    "%u of %u generator seeds differ from Oracle%s%s\n",
+                    testkit::executor().c_str(), mutationName(m), pair, runs, differ, seeds,
+                    named.empty() ? "" : ": seeds", named.c_str());
         RecordProperty(std::string(mutationName(m)) + "_pair_differs", int(pair));
         RecordProperty(std::string(mutationName(m)) + "_seeds_differ", int(differ));
+        if (m == Mutation::EarlierList) {
+            // The ruled form: a constructed pair beside the seeded ones, each execution on a new device; the arm
+            // detects when any pair, seeded or constructed, does. The seeded rate on new devices is measured beside.
+            const uint32_t constructed = constructedPairShows(m, kConstructedRuns);
+            const uint32_t fresh = generatorFreshShows(m, seeds, !oneList.empty());
+            std::printf("[gpu-battery] %s, mutation %s: the constructed pair (the named case, list 1's dependency on "
+                        "list 0's writes dropped; control and mutant each on a new device) reads wrong in %u of %u "
+                        "runs, the control right in every run; %u of %u generator seeds differ from Oracle on new "
+                        "devices (measured, not required)\n",
+                        testkit::executor().c_str(), mutationName(m), constructed, kConstructedRuns, fresh, seeds);
+            RecordProperty("EarlierList_constructed_wrong", int(constructed));
+            RecordProperty("EarlierList_seeds_differ_fresh", int(fresh));
+            armDiffer.back().second = differ + pair + constructed;
+        }
     }
     if (kind != Executor::Hardware) return;  // recorded, not required (residue 17)
-    EXPECT_GT(generatorDiffer, 0u) << "neither InList nor EarlierList changed a fixed-seed graph on "
-                                   << testkit::executor();
+    // Each arm that ran on its own: a mutation that changes no fixed-seed graph here has no negative control here.
+    // The earlier-list arm counts every pair, seeded or constructed; its failure text is binding (the plan's #343
+    // item, ruling 5).
+    std::string adapter, driver;
+    {
+        PLD_GPU_OPEN(d, testkit::options());
+        adapter = d->facts().adapter, driver = d->facts().driver;
+    }
+    for (const auto& [m, detected] : armDiffer) {
+        if (m == Mutation::EarlierList)
+            EXPECT_GT(detected, 0u)
+                << "the earlier-list mutation was detected by no pair, seeded or constructed, on " << testkit::executor()
+                << " (" << adapter << ", driver " << driver << "). This is not a defect of the layer: the unmutated "
+                << "runs and the constructed pair's control read right every time. Without a pair this device is "
+                   "sensitive to, Derived equal to Oracle says nothing about cross-list barriers on it. The two ways "
+                   "out: another pair this device is sensitive to, or the looser form for this device (detected, or "
+                   "caught by the checker's witness), brought to the composite's writer.";
+        else
+            EXPECT_GT(detected, 0u) << mutationName(m) << " changed no fixed-seed graph of the generator on "
+                                    << testkit::executor();
+    }
 }
 
 // The upload dependency dropped: a kernel reads a range whose staged copy is at the head of the same submission. The
