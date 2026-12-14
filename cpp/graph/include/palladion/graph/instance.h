@@ -478,8 +478,9 @@ struct Refusal {
     DispatchBound,
     /// An implementation's `sizes` gave an error on a work the instance records: this frame's data cannot be sized.
     Unsizable,
-    /// A programming or registration error found at instantiation (a check of L5, a form mismatch, an unregistered
-    /// implementation, a Records output that is no whole number of records, ...): a defect to report.
+    /// A programming or registration error found at instantiation (a check of L5, a stored product whose form differs
+    /// from this frame's, an unregistered implementation, a Records output that is no whole number of records, ...): a
+    /// defect to report.
     Defect,
   };
   static constexpr std::uint32_t kUnknown = ~0u;
@@ -496,7 +497,8 @@ struct Instantiated {
   std::string error;  // "L5.<check>: ..." for a check, else what could not be instantiated
   /// The refusal's type, by which the loop routes it; none on success, and on a refusal of none of the kinds (the
   /// caller's own wiring: a context lacking a field or mismatched with its plan, pipelines not warmed for it, the
-  /// resolver's or chooser's answer out of contract, a root with no surface bound; a frame past the slot key's room).
+  /// resolver's or chooser's answer out of contract (a Read whose split does not describe its product, a product to
+  /// publish into other than the request's), a root with no surface bound; a frame past the slot key's room).
   std::optional<Refusal> refusal;
 };
 

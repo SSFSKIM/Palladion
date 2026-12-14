@@ -868,11 +868,11 @@ class Build {
     a.asked = true;
     a.answer = r.answer;
     a.product = r.product;
-    // A form mismatch between what the store holds (or the resolver made to publish into) and this frame's layout.
-    std::string e = r.answer == Answer::Read      ? adopt(q, r.split.empty() ? req.split : r.split)
-                    : r.answer == Answer::Publish ? check_published(q)
-                                                  : std::string();
-    return e.empty() ? e : refuse(Refusal::Kind::Defect, pp.node, std::move(e));
+    // adopt types a stored form that differs from this frame's (a Defect); a reply out of the resolver's contract (a
+    // split that does not describe its product, a product to publish into other than the request's) is untyped.
+    if (r.answer == Answer::Read) return adopt(q, r.split.empty() ? req.split : r.split);
+    if (r.answer == Answer::Publish) return check_published(q);
+    return {};
     return {};
   }
 
@@ -887,7 +887,9 @@ class Build {
 
   /// A product read from the store: its pieces become the stored product's, at the split it was stored with (the part
   /// count follows from bytes, so a reader's own count may differ), each checked against this frame's: a texture's
-  /// format and extent (the preset's), and every component's kind. A mismatch is refused by name, before recording.
+  /// format and extent (the preset's), and every component's kind. A mismatch is refused by name, before recording: a
+  /// split that does not describe the product returned is the resolver's reply out of contract (untyped); a stored
+  /// component that differs from this frame's form is a Defect.
   std::string adopt(std::uint32_t q, const std::vector<std::uint32_t>& split) {
     const PlanProduct& pp = ctx_.plan->products[q];
     const Form* form = ctx_.registry->form(pp.form);
@@ -912,16 +914,20 @@ class Build {
       for (std::uint32_t part = 0; part < split[c]; ++part, ++k) {
         const gpu::ComponentDesc& d = prod.component(k);
         if (d.kind != comp.kind)
-          return what + ": " + cname + " is stored as " + (d.kind == gpu::SlotKind::Texture ? "a texture" : "bytes") +
-                 ", and this frame reads " + (comp.kind == gpu::SlotKind::Texture ? "a texture" : "bytes");
+          return refuse(Refusal::Kind::Defect, pp.node,
+                        what + ": " + cname + " is stored as " + (d.kind == gpu::SlotKind::Texture ? "a texture" : "bytes") +
+                            ", and this frame reads " + (comp.kind == gpu::SlotKind::Texture ? "a texture" : "bytes"));
         if (comp.kind == gpu::SlotKind::Texture) {
           if (!(d.texture == own->desc.texture))
-            return what + ": " + cname + " is stored as " + texture_text(d.texture) + ", and this frame reads it as " +
-                   texture_text(own->desc.texture) + " (the extent is the preset's output size, in its key)";
+            return refuse(Refusal::Kind::Defect, pp.node,
+                          what + ": " + cname + " is stored as " + texture_text(d.texture) +
+                              ", and this frame reads it as " + texture_text(own->desc.texture) +
+                              " (the extent is the preset's output size, in its key)");
         } else if (!d.bytes || d.bytes % comp.record_bytes || (split[c] > 1 && (!limit_ || d.bytes > limit_))) {
-          return what + ": part " + std::to_string(part) + " of " + cname + " holds " + std::to_string(d.bytes) +
-                 " bytes, which are not whole records of " + std::to_string(comp.record_bytes) +
-                 (split[c] > 1 ? " within slot_bytes_limit" : "");
+          return refuse(Refusal::Kind::Defect, pp.node,
+                        what + ": part " + std::to_string(part) + " of " + cname + " holds " + std::to_string(d.bytes) +
+                            " bytes, which are not whole records of " + std::to_string(comp.record_bytes) +
+                            (split[c] > 1 ? " within slot_bytes_limit" : ""));
         }
         Piece pc;
         pc.component = c;

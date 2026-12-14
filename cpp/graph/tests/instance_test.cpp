@@ -1625,6 +1625,65 @@ TEST(Verdict, AnOverflowThatAddsPartsToAPublishedProductPublishesANewOne) {
   run.release();
 }
 
+// A malformed resolver reply (a product to publish into whose components are not the request's, a Read whose split
+// does not describe the product it returns) is the resolver's, outside its contract: untyped. A stored product whose
+// form differs from this frame's (a texture's format or extent, a component's kind) is a Defect.
+TEST(Refusals, AMalformedResolverReplyIsUntypedAndAStoredFormMismatchIsADefect) {
+  World w;  // 64x64
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.2f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  const std::uint32_t usage = w.r.form("t.rgba16")->components[0].usage;
+  struct Stored final : Resolver {
+    gpu::Device* d = nullptr;
+    Answer a = Answer::Read;
+    gpu::ComponentDesc c;
+    std::vector<std::uint32_t> split;
+    Resolution resolve(const ProductRequest& r) override {
+      return {a, d->product(d->derivedBudget(), {c}, r.label), split};
+    }
+  };
+  const auto tex = [&](gpu::Format f, std::uint32_t wd, std::uint32_t ht) {
+    gpu::ComponentDesc c;
+    c.kind = gpu::SlotKind::Texture;
+    c.texture = {f, wd, ht, 1, 1, 1, usage};
+    c.label = "t.rgba16.rgba";
+    return c;
+  };
+  gpu::ComponentDesc bytes;
+  bytes.kind = gpu::SlotKind::Bytes;
+  bytes.bytes = 64 * 64 * 8;
+  bytes.label = "t.rgba16.rgba";
+  const gpu::ComponentDesc right = tex(gpu::Format::RGBA16Float, 64, 64);
+  struct Case {
+    const char* what;
+    Answer a;
+    gpu::ComponentDesc c;
+    std::vector<std::uint32_t> split;
+    std::optional<Refusal::Kind> kind;
+  };
+  const std::vector<Case> cases = {
+      {"read at another extent", Answer::Read, tex(gpu::Format::RGBA16Float, 32, 32), {}, Refusal::Kind::Defect},
+      {"read in another format", Answer::Read, tex(gpu::Format::R32Float, 64, 64), {}, Refusal::Kind::Defect},
+      {"read as bytes", Answer::Read, bytes, {}, Refusal::Kind::Defect},
+      {"read, a split of two slots for its one", Answer::Read, right, {2}, std::nullopt},
+      {"read, a split of two components for its form's one", Answer::Read, right, {1, 1}, std::nullopt},
+      {"published into at another extent", Answer::Publish, tex(gpu::Format::RGBA16Float, 32, 32), {}, std::nullopt},
+  };
+  for (const Case& c : cases) {
+    Stored res;
+    res.d = &w.td->device();
+    res.a = c.a;
+    res.c = c.c;
+    res.split = c.split;
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+    ASSERT_FALSE(in.instance) << c.what;
+    ASSERT_EQ(in.refusal.has_value(), c.kind.has_value()) << c.what;
+    if (c.kind) EXPECT_EQ(in.refusal->kind, *c.kind) << c.what;
+  }
+}
+
 TEST(Reads, AStoredProductOfAnotherDescriptionIsRefusedByName) {
   // Every frame's extent is the preset's output size, which the preset key holds, so a product of one key is at this
   // frame's extent. One the store gives at another extent, format or kind is refused by name before recording,
