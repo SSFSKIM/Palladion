@@ -233,7 +233,8 @@ class Record:
     `CopyRef`; `dt`, Manim's double (None for an updater without `dt`); `item`, the release's
     item number (i during the i-th play or wait, i − 0.5 in the body before it) and `role`
     (`original`, or the copy's class and attribute, `" member"` inside it), as the updater-calls
-    golden writes them."""
+    golden writes them; `maker`, the root child index of the body item that makes the call (an
+    `AddUpdater` with `call_updater`, a `ResumeUpdating`), None for a call no body item makes."""
 
     frame: int
     at: int
@@ -245,6 +246,7 @@ class Record:
     dt: float | None
     item: float
     role: str
+    maker: int | None = None
 
 
 class _Trace:
@@ -270,7 +272,7 @@ class _Trace:
                 continue
             key = next(k for k, f, _ in run.entries if f == rec.fn)
             out = self.frames.setdefault(rec.frame, [])
-            out.append((run, Call(rec.dt, rec.bound, rec.phase, rec.side, key, len(out))))
+            out.append((run, Call(rec.dt, rec.bound, rec.phase, rec.side, key, len(out), rec.maker)))
 
     def _range(self, run) -> tuple[int, int]:
         def index(pt) -> int:
@@ -353,6 +355,7 @@ class _Loop:
         self.frame = 0
         self.at = 0
         self.item = -0.5
+        self.maker = None  # the root child index of the body item being run (`body`)
         self.phase, self.side = None, None
         self.ups: dict = {}  # id(object) -> its updaters in Manim's list order
         self.susp: dict = {}  # id(object) -> Manim's `updating_suspended`
@@ -410,7 +413,7 @@ class _Loop:
         from .updaters import _takes_dt
 
         self.records.append(Record(self.frame, self.at, self.phase, self.side, handle, fn, bound,
-                                   float(dt) if _takes_dt(fn) else None, self.item, role))
+                                   float(dt) if _takes_dt(fn) else None, self.item, role, self.maker))
 
     def update(self, obj, dt: float) -> None:
         """Manim's `Mobject.update(dt)` on an object: nothing while it is suspended, else its
@@ -706,7 +709,9 @@ class _Loop:
             if self._zero(child):
                 self.at = self._next_positive(i)
                 self.item = n_item - 0.5
+                self.maker = i
                 self.body(child)
+                self.maker = None
                 continue
             self.at, self.item = i, float(n_item)
             self.child_frames[i] = self.frame

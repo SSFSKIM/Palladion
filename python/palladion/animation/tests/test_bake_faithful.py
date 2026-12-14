@@ -935,6 +935,68 @@ def trace(monkeypatch):
     return got
 
 
+def test_a_group_resume_calls_its_member_twice_both_at_the_resume_item(pld_ir, trace):
+    """A recursive `ResumeUpdating` of a group calls its member's updater twice (the member's
+    own resume, then the group's update of its family), both at the resume's place among the
+    instant's items: before the instant edit of d after it, so both read d's x from before it."""
+    d, e, f = dot("d"), dot("e", 1.0), dot("f", 2.0)
+    g = VGroup(e)
+    d.add_updater(shift_right)
+    calls, seen = [], []
+
+    def follow(m):
+        calls.append(None)
+        if len(calls) in (5, 6):  # the resume's two calls
+            seen.append(d.get_x())
+            m.set_y(seen[-1])
+
+    def tick(m, dt):
+        m.shift(C.UP * dt)
+
+    e.add_updater(follow)
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(d, g, f)
+    s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, shift_right), SuspendUpdating(g), Wait(0.2),
+                            ResumeUpdating(g), d.animate(run_time=0).set_x(4.0),
+                            AddUpdater(f, tick, call_updater=True), Wait(0.2))
+    with bake.forced(s):
+        got = baked(s)
+    assert [c[1:] for c in trace if c[0] is e][4:6] == [(4, BODY_RESUME)] * 2
+    d_x = [t for t in got.tracks if t.prop == "translation" and t.frames[0] == 0 and t.values[0][0] != 1.0]
+    assert d_x and seen == [pytest.approx(d_x[0].values[-1][0])] * 2  # d's x before the edit, twice
+
+
+@pytest.mark.parametrize("reader", [5, 6], ids=["first-resume", "second-resume"])
+def test_two_resumes_around_an_instant_edit_keep_their_own_places(pld_ir, trace, reader):
+    """Manim's clock: `ResumeUpdating(e)`, the instant edit of d, `ResumeUpdating(e)` again (a
+    resume of an object not suspended still updates it). The first resume's call stands before
+    the edit and reads d's x from before it; the second's stands after it, where d's x is the
+    edited, animated value, which the bake refuses: it is not served the x from before the edit."""
+    d, e = dot("d"), dot("e", 1.0)
+    d.add_updater(shift_right)
+    calls, seen = [], []
+
+    def follow(m):
+        calls.append(None)
+        if len(calls) == reader:  # e's calls: four in the first wait, then the two resumes
+            seen.append(d.get_x())
+            m.set_y(seen[-1])
+
+    e.add_updater(follow)
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(d, e)
+    s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, shift_right), SuspendUpdating(e), Wait(0.2),
+                            ResumeUpdating(e), d.animate(run_time=0).set_x(4.0), ResumeUpdating(e), Wait(0.2))
+    with bake.forced(s):
+        if reader == 6:
+            with pytest.raises(DiagnosticError, match=ANIMATED_READ):
+                bake.record(s)
+        else:
+            baked(s)
+            assert seen == [pytest.approx(0.1)]  # d's x before the edit
+    assert [c[1:] for c in trace if c[0] is e][4:6] == [(4, BODY_RESUME)] * 2
+
+
 # -- a generator's seed: the call's own arguments over a partial's ------------------------------------
 
 @pytest.mark.parametrize("make", [

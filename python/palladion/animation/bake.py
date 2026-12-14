@@ -1730,17 +1730,6 @@ def _unplaced(what: str, cause) -> UpdaterRefused:
 BEFORE, AFTER = -math.inf, math.inf  # a call before every instant of its frame, or after every one
 
 
-def _makes(item, handle, fn, phase) -> bool:
-    """Whether the body item `item` makes a call of `fn` on `handle` (`phase` CALL_UPDATER: its
-    own attachment with `call_updater`; BODY_RESUME: a resume of a family holding `handle`)."""
-    if phase == CALL_UPDATER:
-        return item.kind != "resume" and item.mobject is handle and item.update_function is fn
-    if item.kind != "resume":
-        return False
-    top = item.mobject
-    return handle is top or (item.recursive and any(x is handle for x in top.get_family()))
-
-
 def _precedes(i, at):
     """Whether the instant at root child `i` comes before a call standing at `at` (`_Working.side`):
     True, False, or None where the order is not known."""
@@ -1980,10 +1969,9 @@ class _Loop:
 
     def _calls(self, calls, index, k, side) -> None:
         def at(c):  # a call an item makes at the instant stands where that item stands among the boundary's
-            body = c.side is None and c.phase in (CALL_UPDATER, BODY_RESUME) and self._body_item(k, run_of[id(c)], c)
-            return ("body", body) if body else side
-
-        run_of = {id(c): r for r, c in calls}
+            if c.side is not None or c.phase not in (CALL_UPDATER, BODY_RESUME):
+                return side
+            return ("body", (c.maker,) if c.maker is not None else self._body_items(k))
 
         j = 0
         while j < len(calls):
@@ -2021,24 +2009,6 @@ class _Loop:
                 self.working.write(node, key[1], value, k)
                 self.writers.setdefault(key, set()).add(index[id(run)])
                 self.sites[key] = _site(fn)
-
-    def _body_item(self, k: int, run, c) -> tuple:
-        """The root child index of the item at frame `k`'s instant that makes call `c` of `run`
-        (an `AddUpdater` with `call_updater` of that updater on that handle, a `ResumeUpdating`
-        of a family holding it), as a one-index tuple: the n-th such call at the instant is the
-        n-th such item's. Every calling item's index where none or several stand for it."""
-        memo = self.__dict__.setdefault("_body_of", {})
-        got = memo.get((k, id(c)))
-        if got is not None:
-            return got
-        kids, _ = self.compiler._root_children()
-        fn = next((f for key, f, _ in run.entries if key == c.key), None)
-        mine = [j for j in self._body_items(k) if _makes(kids[j], run.handle, fn, c.phase)]
-        used = self.__dict__.setdefault("_body_used", {})
-        n = used.get((k, id(run), c.key), 0)
-        used[(k, id(run), c.key)] = n + 1
-        got = memo[(k, id(c))] = (mine[n],) if n < len(mine) else self._body_items(k)
-        return got
 
     def _body_items(self, k: int) -> tuple:
         """The root child indices of the items that make calls at frame `k`'s instant (an

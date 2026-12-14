@@ -533,7 +533,9 @@ class Call:
     handle, or a `CopyRef`); `phase`, the release's call site (`PHASES`); `side`, at a
     boundary, the side of the body it falls on ("before" or "after"), else None; `key`, the
     updater's key as `Run.entries` gives it (a handle's two updaters are two calls); `seq`, the
-    call's place among every call of its frame, across all runs (`Schedule.frame_calls`)."""
+    call's place among every call of its frame, across all runs (`Schedule.frame_calls`);
+    `maker`, under Manim's frame clock, the root child index of the body item that makes the
+    call (`calls.Record.maker`)."""
 
     dt: float | None
     bound: object
@@ -541,6 +543,7 @@ class Call:
     side: str | None = None
     key: object = None
     seq: int = 0
+    maker: int | None = None
 
     def __post_init__(self):
         if self.phase not in PHASES:
