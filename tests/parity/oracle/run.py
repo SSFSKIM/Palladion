@@ -430,8 +430,10 @@ def replay(a, goldens_dir: Path | None = None) -> list:
 GOLDENS = HERE / "goldens"
 MANIFEST = HERE / "manifest.json"
 REPO = HERE.parents[2]
-# what a host path leaves behind: a home, a temporary or a mount's root at a path's start (refused in a golden)
-_LEAK = re.compile(r"(?:^|[\s\"'(\[=:,])/(?:home|Users|root|tmp|private|srv|opt|var|mnt|Volumes|data|scratch)/", re.M)
+# what a host path leaves behind, by its shape, not its first directory's name (refused in a golden): an absolute
+# path of two segments or more after a boundary (a space, a quote, a backtick, a bracket, `=`, `:`, `,`, `;`), a
+# home-relative one, a file:// URI. A ratio `a/b` or a URL's `//host/...` is not one.
+_LEAK = re.compile(r"(?:(?:^|(?<=[\s\"'`(\[{=:,;]))(?:/[^\s/\"'`]+/|~/)[^\s\"'`]*)|file://[^\s\"'`]*", re.M)
 _SEG = r"(?:[^\s/\"'()]+/)*?"  # a path's leading segments (no spaces: a root with spaces is named in `roots`)
 _START = r"(?:(?<![\w.~/-])/|^)"  # a path's start, or the text's start where a diagnostic was cut from its front
 _GENERIC = [

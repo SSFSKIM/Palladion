@@ -329,3 +329,26 @@ def test_replay_reports_each_goldens_row_then_and_now(tmp_path, monkeypatch, cap
     assert sorted(c[c.index("--clock") + 1] for c in calls) == ["exact", "manim"]
     assert all(c[:2] == ["env", "python3"] and c[c.index("--head") + 1] == a.head and "--pld-ir" in c for c in calls)
     assert '"changed": 1' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("leak", [
+    "pld-ir: /workspace/build/s.wire: rejected",  # a root no list of home directories names
+    "see `/home/someone/x.py`",  # backtick-delimited
+    "at '/srv/build/a.py'",  # quote-delimited
+    "from file:///Users/example/build/a.py",
+    "under ~/Developer/x/y",
+])
+def test_write_goldens_refuses_any_absolute_path_shape(tmp_path, leak) -> None:
+    pk = run.signature({"row": "failure", "key": "failure:RuntimeError", "phase": "compile", "msg": leak})
+    a = _goldens_inputs(tmp_path, leak, pk)
+    with pytest.raises(SystemExit, match="host path"):
+        run.write_goldens(a, tmp_path / "goldens", tmp_path / "manifest.json")
+    assert not (tmp_path / "goldens").exists()
+
+
+@pytest.mark.parametrize("text", [
+    "a ratio 3/4 and N/N", "https://example.com/a/b", "tests/parity/oracle/run.py:3", "<tmp>/s.wire",
+    "Div(Mul(N, …), N)", "at /s alone", "python/palladion/timeline/compile.py",
+])
+def test_the_host_path_check_passes_ordinary_text(text) -> None:
+    assert run.host_path(text) is None
