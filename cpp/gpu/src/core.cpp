@@ -255,6 +255,7 @@ struct Growth {
     BudgetImpl* root = nullptr;
     MemKind kind = MemKind::Scratch;
     uint64_t size = 0;
+    uint64_t mark = 0;  // the pool's waitedBesideGrowth when it began
     explicit operator bool() const { return size != 0; }
 };
 
@@ -531,12 +532,13 @@ struct FramePool {
     Idle idle;
     uint64_t held = 0, chunks = 0;
     // Chunks counted in `held` while they are made outside the lock (makeChunk): room that can come back (canComeBack),
-    // as the grower's frame goes, or at once if the device refuses the chunk. `waitedOnGrowth`: an admission was told
-    // to wait while one was in progress, so a refused growth calls the waiters (the grower itself is not one: its own
-    // refusal moving the epoch would call it at once, again and again). Cleared by the refusal that calls them, and
-    // when the last growth outstanding is made (makeChunk).
+    // as the grower's frame goes, or at once if the device refuses the chunk. `waitedBesideGrowth`: the admissions told
+    // to wait while one was in progress. A refused growth calls the waiters when one was told to wait after it began
+    // (Growth::mark), and not otherwise: a refusal before it began, or beside another growth only, was not for its
+    // bytes, and its call would reach every waiter with nothing returned (and, with the waiter retrying on it beside
+    // a growth still held, again and again). The grower itself is not called by it (admit).
     uint64_t growing = 0;
-    bool waitedOnGrowth = false;
+    uint64_t waitedBesideGrowth = 0;
     uint64_t made = 0, freed = 0, reused = 0;
     uint64_t textureMade = 0, textureFreed = 0;  // of made and freed, the chunks of texture memory
     uint64_t backendHeld = 0;  // its chunks on the retire list that the backend held until a serial (not teardown)
@@ -2998,7 +3000,7 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
         if (need) {
             p.held += size;  // counted from now: no other growth takes the room while this one is made
             ++p.growing;
-            *need = {root, kind, size};
+            *need = {root, kind, size, p.waitedBesideGrowth};
             return false;
         }
         parkAt(ParkPoint::Growth);
@@ -3026,15 +3028,13 @@ bool DeviceImpl::makeChunk(const Growth& g, bool* woke) {
         notePressure();
         // An admission told to wait beside this growth (canComeBack): the room it reserved came back. A growth made
         // needs no call: its chunk is the grower's, and comes back as that frame goes.
-        if (std::exchange(p.waitedOnGrowth, false)) {
+        if (p.waitedBesideGrowth != g.mark) {
             g.root->roomCameBack();
             if (woke) *woke = true;
         }
         return false;
     }
-    // Made: an admission told to wait beside it waits for the grower's frame, whose going calls it. With no growth left
-    // outstanding the mark stands for nothing, and a later refusal must not call anyone for it.
-    if (!p.growing) p.waitedOnGrowth = false;
+    // Made: an admission told to wait beside it waits for the grower's frame, whose going calls it.
     a.kind = g.kind;
     ++p.chunks, ++p.made, p.textureMade += g.kind == MemKind::Textures;
     p.idle.push(a, true);
@@ -3441,7 +3441,7 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
             out.what = std::string("the device refused ") + std::to_string(need.size) + " bytes of " +
                        memKindName(need.kind);
             out.never = b->epochLocked() == since && !canComeBack(b);
-            if (!out.never && b->root()->pool.growing) b->root()->pool.waitedOnGrowth = true;
+            if (!out.never && b->root()->pool.growing) ++b->root()->pool.waitedBesideGrowth;
             return counted(out);
         }
     }
@@ -3517,7 +3517,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
             // A wait when memory under this budget's root may come back (whenRoom is called as it does, on any budget
             // under the root); never when nothing could then wake the waiter.
             out.never = !canComeBack(b);
-            if (!out.never && b->root()->pool.growing) b->root()->pool.waitedOnGrowth = true;
+            if (!out.never && b->root()->pool.growing) ++b->root()->pool.waitedBesideGrowth;
             // At the bound, the chunks this one took went back idle: none of them may be under the floor the reclaim
             // step keeps at an idle point, and no frame owes a credit, so only a pressure step makes the room.
             if (bound && !b->root()->pool.idle.empty()) notePressure();
