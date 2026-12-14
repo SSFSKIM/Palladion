@@ -391,14 +391,14 @@ public:
     DeviceFacts facts() const override { return facts_; }
     bool allocate(MemKind, uint64_t bytes, Allocation& out) override;
     bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
-    void free(const Allocation&) override;
+    Serial free(const Allocation&) override;
     void reuseTexture(uint64_t) override;
     std::shared_ptr<NativeUpload> recordUpload(const UploadRec&, std::span<const Command> lowered) override;
     // The head's copies and dependencies (Command::Upload, Command::Barrier) into `cb`.
     void recordCopies(VkCommandBuffer cb, std::span<const Command> cmds, std::span<const UploadRec> ups);
     TextureFootprint footprint(const TextureDesc&) override;
     uint64_t placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc&) override;
-    void unplaceTexture(uint64_t) override;
+    Serial unplaceTexture(uint64_t) override;
     TableIndex tableEntry(const Allocation&) override;
     void releaseTableEntry(TableIndex) override {}  // the texture's own slot, freed with it
     std::unique_ptr<NativeList> list(const ListContext& c) override { return std::make_unique<VkList>(*this, c); }
@@ -1228,28 +1228,29 @@ bool VkBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
     return true;
 }
 
-void VkBackend::free(const Allocation& a) {
+Serial VkBackend::free(const Allocation& a) {
     if (a.texture) {
         std::unique_ptr<VkTex> t;
         {
             std::lock_guard<std::mutex> l(m);
             auto it = textures.find(a.texture);
-            if (it == textures.end()) return;
+            if (it == textures.end()) return 0;
             t = std::move(it->second);
             textures.erase(it);
         }
         destroyTexture(*t);
-        return;
+        return 0;
     }
     VkBuf b;
     {
         std::lock_guard<std::mutex> l(m);
         auto it = buffers.find(a.id);
-        if (it == buffers.end()) return;
+        if (it == buffers.end()) return 0;
         b = it->second;
         buffers.erase(it);
     }
     destroyBuffer(b);
+    return 0;
 }
 
 // A kept image bound again: its contents are dead, so its first use in the frame starts from UNDEFINED (a transition
@@ -1410,16 +1411,17 @@ uint64_t VkBackend::placeTexture(const Allocation& arena, uint64_t offset, const
     return id;
 }
 
-void VkBackend::unplaceTexture(uint64_t id) {
+Serial VkBackend::unplaceTexture(uint64_t id) {
     std::unique_ptr<VkTex> t;
     {
         std::lock_guard<std::mutex> l(m);
         auto it = textures.find(id);
-        if (it == textures.end()) return;
+        if (it == textures.end()) return 0;
         t = std::move(it->second);
         textures.erase(it);
     }
     destroyTexture(*t);
+    return 0;
 }
 
 bool VkBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out) {

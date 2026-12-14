@@ -128,6 +128,11 @@ public:
     void timestampChecks(bool held, bool refused = false);
     // The device grants `count` more allocations and refuses every one after (~0: all; the default).
     void refuseAllocationsAfter(uint64_t count);
+    // Testing: every free and unplacing answers `until` (does nothing) while submission `until` has not completed, as
+    // a backend whose own queued work still names what it was asked to free answers (BackendImpl::free); 0 ends it.
+    // And how many it answered so.
+    void holdFrees(Serial until);
+    uint64_t heldFrees() const;
     // The device refuses an allocation that would take the bytes of its live allocations past `bytes` (~0: none; the
     // default): a device whose memory is shared with others. And those bytes now.
     void capMemory(uint64_t bytes);
