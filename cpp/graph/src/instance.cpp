@@ -2458,7 +2458,8 @@ namespace detail {
 /// never reaches the layer.
 class CheckedEncoder final : public gpu::PassEncoder {
  public:
-  CheckedEncoder(gpu::PassEncoder& in, const Unit& u, const RecordContext& c) : in_(&in), u_(&u), c_(&c) {}
+  CheckedEncoder(gpu::PassEncoder& in, const Unit& u, std::uint32_t pass, const RecordingReach& reach)
+      : in_(&in), u_(&u), pass_(pass), reach_(&reach) {}
   std::uint64_t address(std::uint32_t use) const override { return in_->address(use); }
   std::uint64_t handle(std::uint32_t use) const override { return in_->handle(use); }
   gpu::Location location(std::uint32_t use) const override { return in_->location(use); }
@@ -2480,14 +2481,13 @@ class CheckedEncoder final : public gpu::PassEncoder {
   }
   void bump(const gpu::BumpPool& pool) override {
     const gpu::PassGraph& g = u_->graph;
-    const std::uint32_t pass = c_->pass;
-    if (pass < g.passes.size() && pool.use < g.passes[pass].useCount) {
-      const std::uint32_t s = g.uses[g.passes[pass].firstUse + pool.use].slot;
+    if (pass_ < g.passes.size() && pool.use < g.passes[pass_].useCount) {
+      const std::uint32_t s = g.uses[g.passes[pass_].firstUse + pool.use].slot;
       if (s < u_->no_header.size() && u_->no_header[s]) {
-        if (c_->recording.refusal_.empty())
-          c_->recording.refusal_ = "its bump of a pool at use " + std::to_string(pool.use) + " names " + slot_name(*u_, s) +
-                                   ", which is declared lifetime-local (SlotTemplate::lifetime_local), so it holds no "
-                                   "bump pool's header";
+        if (reach_->refusal_.empty())
+          reach_->refusal_ = "its bump of a pool at use " + std::to_string(pool.use) + " names " + slot_name(*u_, s) +
+                             ", which is declared lifetime-local (SlotTemplate::lifetime_local), so it holds no bump "
+                             "pool's header";
         return;
       }
     }
@@ -2499,20 +2499,45 @@ class CheckedEncoder final : public gpu::PassEncoder {
  private:
   gpu::PassEncoder* in_;
   const Unit* u_;
-  const RecordContext* c_;
+  std::uint32_t pass_;
+  const RecordingReach* reach_;
 };
 
-class Checked {
+/// The list a unit with a slot that holds no header hands its record callbacks (RecordContext::list): its compute,
+/// render and native passes open a CheckedEncoder over the layer's; every other call is the layer's list's.
+class CheckedList final : public gpu::List {
  public:
-  explicit Checked(const Unit& u) : unit(&u) {}
-  const Unit* unit;
-  std::optional<CheckedEncoder> encoder;  // the pass open now: passes of a list are opened one at a time
-};
+  CheckedList(gpu::List& in, const Unit& u) : in_(&in), u_(&u) {}
+  /// The context of the pass being recorded, whose refusal a refused bump is.
+  const RecordingReach* reach = nullptr;
+  gpu::PassEncoder* compute(std::uint32_t pass) override { return checked(in_->compute(pass), pass); }
+  gpu::PassEncoder* render(std::uint32_t pass, std::span<const gpu::Attachment> a, gpu::RenderArea area) override {
+    return checked(in_->render(pass, a, area), pass);
+  }
+  gpu::PassEncoder* native(std::uint32_t pass, gpu::NativeSafety safety) override {
+    return checked(in_->native(pass, safety), pass);
+  }
+  bool copy(std::uint32_t pass, std::uint64_t src, std::uint64_t dst, std::uint64_t size, std::uint32_t level,
+            std::uint32_t bytesPerRow) override {
+    return in_->copy(pass, src, dst, size, level, bytesPerRow);
+  }
+  bool fill(std::uint32_t pass, std::uint64_t offset, std::uint64_t size, std::uint32_t value) override {
+    return in_->fill(pass, offset, size, value);
+  }
+  bool handOff(std::uint32_t pass) override { return in_->handOff(pass); }
+  bool timestamp(std::uint32_t pass) override { return in_->timestamp(pass); }
+  bool end() override { return in_->end(); }
 
-gpu::PassEncoder* open_checked(Checked& checked, gpu::PassEncoder& inner, const RecordContext& context) {
-  checked.encoder.emplace(inner, *checked.unit, context);
-  return &*checked.encoder;
-}
+ private:
+  gpu::PassEncoder* checked(gpu::PassEncoder* e, std::uint32_t pass) {
+    if (!e || !reach) return e;
+    encoder_.emplace(*e, *u_, pass, *reach);  // a list's passes are open one at a time
+    return &*encoder_;
+  }
+  gpu::List* in_;
+  const Unit* u_;
+  std::optional<CheckedEncoder> encoder_;
+};
 
 }  // namespace detail
 
@@ -2532,9 +2557,10 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
   if (l >= g.lists.size()) return fail("list " + std::to_string(l) + " is not one of the unit's " + std::to_string(g.lists.size()));
   gpu::List* list = rec.list(l);
   if (!list) return fail("list " + std::to_string(l) + " is not open");
-  // Only a unit with a slot that holds no header checks its encoders; any other records straight into the layer's.
-  std::optional<detail::Checked> checked;
-  if (!u.no_header.empty()) checked.emplace(u);
+  // Only a unit with a slot that holds no header hands its callbacks a checking list; any other, the layer's.
+  std::optional<detail::CheckedList> checked;
+  if (!u.no_header.empty()) checked.emplace(*list, u);
+  gpu::List& handed = checked ? static_cast<gpu::List&>(*checked) : *list;
   for (std::uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p) {
     const PassSite& site = u.passes[p];
     if (site.kind == PassSite::Kind::HandOff) {
@@ -2552,12 +2578,12 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
       if (!work.warmed)
         return fail(pass_name(u, p) + ": implementation '" + work.implementation +
                     "' is not in the instance's warmed pipelines (Pipelines::warm), and a record callback creates nothing");
-      RecordContext rc{*list,     device,           work.pipelines,           g,           p,          pt,
+      RecordContext rc{handed,    device,           work.pipelines,           g,           p,          pt,
                        site.tmpl, site.repetition,  site.count,               site.uses,   work.nodes, work.sizes,
                        work.width, work.height,     work.frame,               RecordingReach(rec)};
       rc.region = site.region;
       rc.chunk = site.chunk;
-      rc.checked = checked ? &*checked : nullptr;
+      if (checked) checked->reach = &rc.recording;
       work.exec->record(rc);
       if (!rc.refusal().empty()) {
         if (refusal) *refusal = Refusal{Refusal::Kind::Defect, work.node};
@@ -2573,12 +2599,12 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
         if (!list->fill(p, 0, 4, 0)) return fail(pass_name(u, p) + " was refused");
         break;
       default: {
-        RecordContext rc{*list,     device,          {},         g,         p,          pt,
+        RecordContext rc{handed,    device,          {},         g,         p,          pt,
                          site.tmpl, site.repetition, site.count, site.uses, work.nodes, work.sizes,
                          work.width, work.height,    work.frame, RecordingReach(rec)};
         rc.region = site.region;
         rc.chunk = site.chunk;
-        rc.checked = checked ? &*checked : nullptr;
+        if (checked) checked->reach = &rc.recording;
         gpu::PassEncoder* enc = rc.open();
         if (!enc) return fail(pass_name(u, p) + " was refused");
         enc->end();

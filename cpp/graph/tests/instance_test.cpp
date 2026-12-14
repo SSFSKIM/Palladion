@@ -396,10 +396,11 @@ TEST(LifetimeLocal, ADeclaredSlotWhoseFirstUseIsNotAWholeWriteIsRefusedByName) {
 }
 
 /// t.pool as BumpHeadersWithDifferentCapacitiesRecordSeparately has it (a Fill clears the header, a compute pass bumps
-/// it), its header declared lifetime-local when `declare`: the only record callback that calls bump.
-ExecOptions bumping_pool(bool declare) {
+/// it), its header declared lifetime-local when `declare`: the only record callback that calls bump. With `direct` it
+/// opens its compute pass on RecordContext::list itself rather than through open().
+ExecOptions bumping_pool(bool declare, bool direct = false) {
   ExecOptions opts;
-  opts.replace = [declare](const std::string& kind) -> std::optional<Implementation> {
+  opts.replace = [declare, direct](const std::string& kind) -> std::optional<Implementation> {
     if (kind != "t.pool") return std::nullopt;
     auto i = impl(kind, kind, "", {"t.rgba16", "", {}}, [declare](std::span<const NodeShape>, const PlanContext&) {
       Fragment f;
@@ -411,10 +412,10 @@ ExecOptions bumping_pool(bool declare) {
                         use(SlotRef::output(), gpu::Access::Write, kC)})};
       return f;
     });
-    i.exec.record = [](RecordContext& c) {
+    i.exec.record = [direct](RecordContext& c) {
       if (c.tmpl.kind == gpu::PassKind::Fill) {
         c.list.fill(c.pass, 0, sizeof(gpu::BumpCounterWords), 0);
-      } else if (auto* enc = c.open()) {
+      } else if (auto* enc = direct ? c.list.compute(c.pass) : c.open()) {
         enc->bump({.use = 0, .capacity = c.nodes[0]->params[0].u, .maxRequest = 1});
         enc->dispatch(c.pipelines[0], nullptr, 0, 1);
         enc->end();
@@ -428,10 +429,13 @@ ExecOptions bumping_pool(bool declare) {
 // A bump pool's header is identified by (slot, offset) for the whole recording, so a slot declared lifetime-local holds
 // none: a record callback's bump that names one is refused, typed Defect, naming the slot and the pass, through the
 // context's refusal (the recording fails). With reuse on (the two headers share a slot) and off alike: the declaration,
-// not the merge, is what it contradicts.
+// not the merge, is what it contradicts. Whether the callback opens its pass through open() or on RecordContext::list
+// itself: the list it is handed is the checking one.
 TEST(LifetimeLocal, ABumpNamingADeclaredSlotIsRefusedByName) {
+  for (const bool direct : {false, true})
   for (const bool reuse : {false, true}) {
-    World w(false, DeviceClass::AppleTile, bumping_pool(true));
+    SCOPED_TRACE(std::string(direct ? "opened on the list" : "opened through open()") + (reuse ? ", reuse on" : ", reuse off"));
+    World w(false, DeviceClass::AppleTile, bumping_pool(true, direct));
     const auto pr = w.preset();
     const auto g = chain(*w.snapshot(), {{"t.pool", seed(256)}, {"t.pool", seed(512)}});
     const auto p = plan_of(g, pr, w.r);
@@ -461,6 +465,51 @@ TEST(LifetimeLocal, ABumpNamingADeclaredSlotIsRefusedByName) {
     rec->drop();
     adm.frame->release();
   }
+}
+
+/// t.pool with engine.view3d's Build call shape: its render pass is opened on RecordContext::list with an attachment
+/// span the callback builds (a transient extent: discard, no store), never through open(), and bumps a guarded pool
+/// at own slot `bumped` (0 "counters", undeclared; 1 "scratch", declared lifetime-local). Both are cleared whole first.
+ExecOptions view_build_shape(std::uint32_t bumped) {
+  ExecOptions opts;
+  opts.replace = [bumped](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.pool") return std::nullopt;
+    auto i = impl(kind, kind, "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      const std::uint32_t fr = gpu::kStageFragment;
+      Fragment f;
+      f.slots = {bytes("counters"), bytes("scratch"),
+                 texture("extent", gpu::Format::R32Uint, gpu::kTexColorTarget | gpu::kTexTransient)};
+      f.slots[1].lifetime_local = true;
+      f.passes = {pass("clear_counters", gpu::PassKind::Fill, {use(SlotRef::own(0), gpu::Access::Write, gpu::kStageCopy)}),
+                  pass("clear_scratch", gpu::PassKind::Fill, {use(SlotRef::own(1), gpu::Access::Write, gpu::kStageCopy)}),
+                  pass("build", gpu::PassKind::Render,
+                       {use(SlotRef::own(2), gpu::Access::Write, gpu::kStageColorTarget),
+                        use(SlotRef::own(0), gpu::Access::ReadWrite, fr), use(SlotRef::own(1), gpu::Access::ReadWrite, fr)}),
+                  pass("resolve", gpu::PassKind::Compute,
+                       {use(SlotRef::own(1), gpu::Access::Read, kC), use(SlotRef::input(0), gpu::Access::Read, kC),
+                        use(SlotRef::output(), gpu::Access::Write, kC)})};
+      return f;
+    });
+    i.exec.record = [bumped](RecordContext& c) {
+      if (c.tmpl.kind == gpu::PassKind::Fill) {
+        c.list.fill(c.pass, 0, sizeof(gpu::BumpCounterWords), 0);
+      } else if (c.tmpl.kind == gpu::PassKind::Render) {
+        gpu::Attachment extent;
+        extent.use = c.uses[0][0];
+        extent.discard = true;
+        extent.store = false;
+        if (auto* enc = c.list.render(c.pass, {&extent, 1})) {
+          enc->bump({.use = c.uses[1 + bumped][0], .capacity = 256, .maxRequest = 1, .form = gpu::BumpForm::Guarded});
+          enc->end();
+        }
+      } else if (auto* enc = c.open()) {
+        enc->dispatch(c.pipelines[0], nullptr, 0, 1);
+        enc->end();
+      }
+    };
+    return i;
+  };
+  return opts;
 }
 
 /// What a record hands the layer, call by call, as text: every List and PassEncoder call with its arguments (a
@@ -618,6 +667,51 @@ TEST(LifetimeLocal, TheCheckingEncoderHandsTheLayerTheSameCallsAsTheLayersOwn) {
   EXPECT_NE(through.find("dispatch "), std::string::npos);
   EXPECT_NE(through.find("render "), std::string::npos);
   EXPECT_EQ(through, straight);
+}
+
+// engine.view3d's Build shape (view_build_shape): a render pass opened on RecordContext::list with the callback's own
+// attachment span, in a unit with a declared slot. Its bump of the undeclared "counters" is accepted and hands the
+// layer the same calls through the checking list as the same instance recorded directly; its bump of the declared
+// "scratch" is refused by name, typed Defect.
+TEST(LifetimeLocal, ARenderPassOpenedOnTheListIsCheckedToo) {
+  for (const std::uint32_t bumped : {0u, 1u}) {
+    SCOPED_TRACE(bumped ? "bumps the declared scratch" : "bumps the undeclared counters");
+    World w(false, DeviceClass::AppleTile, view_build_shape(bumped));
+    const auto pr = w.preset();
+    const auto g = chain(*w.snapshot(), {{"t.pool", seed(1)}, {"t.pool", seed(2)}});
+    const auto p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    const auto ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    const auto in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    const std::uint32_t ui = std::uint32_t(in.instance->units.size() - 1);
+    const Unit& u = in.instance->units[ui];
+    ASSERT_FALSE(u.no_header.empty());
+    if (!bumped) {
+      Instance direct = *in.instance;
+      for (Unit& x : direct.units) x.no_header.clear();
+      const std::string through = tapped(w, *in.instance, ctx), straight = tapped(w, direct, ctx);
+      EXPECT_NE(through.find("render "), std::string::npos) << through;
+      EXPECT_NE(through.find("bump "), std::string::npos) << through;
+      EXPECT_EQ(through, straight);
+      continue;
+    }
+    gpu::Admission adm = w.td->device().admit(w.td->device().frameBudget(), u.reservation);
+    ASSERT_TRUE(adm.frame) << adm.what;
+    std::string e;
+    ASSERT_TRUE(prepare(*in.instance, ui, *adm.frame, ctx, &e)) << e;
+    auto rec = w.td->device().record(adm.frame, u.graph, u.bindings, u.labels);
+    std::optional<Refusal> refusal;
+    EXPECT_FALSE(record(*in.instance, ui, *rec, w.td->device(), ctx, &e, &refusal));
+    ASSERT_TRUE(refusal) << e;
+    EXPECT_EQ(refusal->kind, Refusal::Kind::Defect);
+    EXPECT_NE(e.find(".build'"), std::string::npos) << e;
+    EXPECT_NE(e.find(".scratch"), std::string::npos) << e;
+    EXPECT_NE(e.find("lifetime-local"), std::string::npos) << e;
+    rec->drop();
+    adm.frame->release();
+  }
 }
 
 TEST(ShutterStorage, JudgedAccumulatorNeverStraddlesItsProducersVerdict) {
