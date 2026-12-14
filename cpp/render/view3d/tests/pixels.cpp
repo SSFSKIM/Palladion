@@ -15,6 +15,7 @@
 #include "closedform_render.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
+#include "scratch.h"
 #include "store.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
@@ -377,6 +378,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   }
   std::cout << "composite: " << view.active() << " active tiles, " << view.run_bytes()
             << " run bytes, unit reservation " << u.reservation.total() << "\n";
+  if (trace) ASSERT_NO_FATAL_FAILURE(testing::check_scratch(*inst.instance));
   auto a = d.admit(d.frameBudget(), u.reservation);
   ASSERT_TRUE(a.frame) << a.what;
   ASSERT_TRUE(prepare(*inst.instance, 0, *a.frame, ctx, &why)) << why;

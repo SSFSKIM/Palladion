@@ -8,6 +8,7 @@
 
 #include "palladion/gpu/trace.h"
 #include "pressure_graph.h"
+#include "scratch.h"
 #include "store.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
@@ -449,7 +450,7 @@ TEST(View3dRecord, ConcentratedAndHiddenStacksUseBoundedIndirectPages) {
 void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split) {
   const auto& unit = instance.units.front();
   ASSERT_FALSE(unit.judged.empty());
-  U pool = UINT32_MAX;
+  ASSERT_NO_FATAL_FAILURE(testing::check_scratch(instance));
   for (const auto& judge : unit.judged) {
     const auto& work = instance.works[judge.work];
     ASSERT_EQ(work.sizes.link_output_bytes.size(), 1u);
@@ -477,16 +478,6 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split) {
           continue;
         }
         EXPECT_EQ(site.chunk.begin, row);
-        if (!chunks) {
-          const U idx = U(&site - unit.passes.data());
-          const auto slot = unit.graph.uses.at(unit.graph.passes.at(idx).firstUse + site.uses.at(3).at(0)).slot;
-          const auto& slots = work.fragment->slots;
-          const auto nodes = std::ranges::find(slots, "nodes", &SlotTemplate::role);
-          ASSERT_NE(nodes, slots.end());
-          ASSERT_EQ(unit.graph.slots.at(slot).bytes, work.sizes.slots.at(nodes - slots.begin()));
-          if (pool == UINT32_MAX) pool = slot;
-          ASSERT_EQ(slot, pool) << "the next view kept another private node pool";
-        }
         EXPECT_EQ(site.chunk.index, chunks++);
         EXPECT_GT(site.chunk.end, row);
         longest = std::max(longest, site.chunk.end - row);
