@@ -303,6 +303,18 @@ struct Fragment {
   /// role, preset key), so what one frame needed serves the next, whose node has another hash.
   std::vector<std::string> capacities;
   bool cpu = false;  // it has CPU work (Executable::cpu)
+  /// Declares its main product recyclable: private per view, so that where one work reads a list of such products a
+  /// step at a time (a shutter's fold), each step's product may take the storage of the step before it once that one
+  /// has been read (instance.cpp, L4's recycling rule; Unit::recycling says whether it applied, or why not). The property
+  /// it states, as SlotTemplate::lifetime_local does of an own slot:
+  ///   - each of its components begins its lifetime with a whole Write by this work (a Write the time rule cuts counts
+  ///     when its chunks cover the cut axis exactly, the proof reuse makes of a cut whole Write);
+  ///   - nothing past the product's last read identifies its words, so no component of it holds a bump pool's header.
+  /// The plan marks the product "recyclable" where a member of its node's group declares it, so the flag moves the
+  /// hash of the plans that use it and of no other. Whether it applies is the instance's to decide, structurally: the
+  /// product is private with one reader, neither it nor its reader is fused or a stage of a run of several, and its
+  /// reader is not judged; one that is not is printed in the instance as declined, by name, never dropped silently.
+  bool recyclable = false;
   bool operator==(const Fragment&) const = default;
 };
 
