@@ -29,7 +29,7 @@ using U = std::uint32_t;
 
 // The prefix survives as complete Y10 inputs, not as the previous accumulator.
 // Check what each pass actually reads, not just the logical graph's wiring.
-void check_fold(const Instance& instance, const Plan& plan, bool replay) {
+void check_fold(const Instance& instance, const Plan& plan, U carried_views) {
   const auto& u = instance.units.front();
   const auto& views = plan.nodes[plan.picture].wiring.front();
   ASSERT_EQ(views.size(), 8u);
@@ -56,7 +56,7 @@ void check_fold(const Instance& instance, const Plan& plan, bool replay) {
       if (slot.role != SlotSite::Role::Product || plan.products[slot.index].form != kY10) continue;
       EXPECT_EQ(use.access, gpu::Access::Read);
       EXPECT_EQ(slot.node, views[next].node) << "step " << next;
-      EXPECT_EQ(u.graph.slots[use.slot].carried, replay && next < 3);
+      EXPECT_EQ(u.graph.slots[use.slot].carried, next < carried_views);
       mask |= 1u << slot.component;
     }
     EXPECT_EQ(mask, 0b10111u);  // OW, S, edge and store, not depth
@@ -682,9 +682,13 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split, bo
 }
 
 enum class Schedule { Default, Tight, Large };
+struct Cut {
+  bool recycle = false;
+  U step = 3;
+};
 void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool control = false,
-                  int restart_at = -1) {
-  const bool restart = restart_at >= 0;
+                  Cut cut = {}) {
+  const auto [restart, failed_step] = cut;
   const bool edges_only = fault == Fault::Edge;
   const bool large = schedule == Schedule::Large;
   const bool tight = schedule == Schedule::Tight;
@@ -815,18 +819,19 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
                 << (8ull << 30) / inst.instance->units.front().reservation.total() << " frames\n";
       continue;
     }
-    if (!restart || !restart_at) ASSERT_NO_FATAL_FAILURE(check_pick(*trace, ctx, *desc));
+    if (!failed_step || (!restart && failed_step == 3)) ASSERT_NO_FATAL_FAILURE(check_pick(*trace, ctx, *desc));
     auto inst = instantiate(ctx);
     ASSERT_TRUE(inst.instance) << inst.error;
     ASSERT_EQ(inst.instance->units.size(), 1u);
     auto a = d.admit(d.frameBudget(), inst.instance->units.front().reservation);
     ASSERT_TRUE(a.frame) << a.what;
-    Pools pools{fault, restart ? U(restart_at) : 3u, restart};
+    Pools pools{fault, failed_step, restart};
     for (bool replay : {false, true}) {
       SCOPED_TRACE(replay ? "replay" : "original");
       const auto& instance = *inst.instance;
       const auto& u = instance.units.front();
-      ASSERT_EQ(u.judged.size(), replay && !restart ? 5u : 8u);
+      const U prefix = replay && !restart ? failed_step : 0;
+      ASSERT_EQ(u.judged.size(), 8 - prefix);
       if (replay) {
         ASSERT_EQ(u.continues, 0u);
         if (auto more = growth(u, *a.frame)) {
@@ -842,8 +847,8 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       const auto each = sizeof(StepUniforms) + sizeof(DrawRecord) * view.record_count +
                         sizeof(CardGlyph) * view.glyphs.size() + sizeof(float) * view.curves.size() +
                         sizeof(U) * view.words.size() + 26 * sizeof(U);  // six guarded counters and diagnostics
-      EXPECT_EQ(attempt.view_stream_bytes, each * (replay && !restart ? 5 : 8) +
-                (edges_only || (replay && (!restart || restart_at > 0)) ? 0 : sizeof(U) * view.entities.size()));
+      EXPECT_EQ(attempt.view_stream_bytes, each * (8 - prefix) +
+                (edges_only || (replay && failed_step > 0) ? 0 : sizeof(U) * view.entities.size()));
       EXPECT_EQ(attempt.view_prepares, 0u);
       EXPECT_EQ(attempt.mesh_upload_bytes, 0u);
       // With IDs, the retry can carry the opening pick and lose its IDs
@@ -851,6 +856,19 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       if (edges_only) EXPECT_EQ(attempt.composite_stream_bytes == 0, replay);
       auto rec = d.record(a.frame, u.graph, u.bindings, u.labels);
       ASSERT_TRUE(record(instance, 0, *rec, d, ctx, &why)) << why;
+
+      // The retry may record the same geometry without preparing it again.
+      // Count actual calls including the single batched draw of all glyphs.
+      std::uint64_t triangles = 2 * view.glyphs.size();
+      for (U draw = 0; draw < view.meshes.size(); ++draw)
+        triangles += frame->producers.view->mesh(draw).index_count / 3;
+      EXPECT_EQ(attempt.view_draws, (view.meshes.size() + !view.glyphs.empty()) * (8 - prefix));
+      EXPECT_EQ(attempt.view_triangles, triangles * (8 - prefix));
+      if (fault == Fault::Queue && tight)
+        std::cout << gpu::className(cls) << (restart ? " recycle" : " store") << " cut=" << failed_step
+                  << " replay=" << replay << " views=" << u.judged.size()
+                  << " draws=" << attempt.view_draws << " triangles=" << attempt.view_triangles
+                  << " stream=" << attempt.view_stream_bytes << " charge=" << a.frame->reserved() << "\n";
 
       if (tight) ASSERT_NO_FATAL_FAILURE(check_rows(instance, 50'000'000, true));
       if (restart) {
@@ -880,17 +898,17 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
               if (slot.index == *view_ids) {
                 ++read;
                 EXPECT_EQ(use.access, gpu::Access::Read);
-                EXPECT_EQ(u.graph.slots[use.slot].carried, restart_at == 1);
+                EXPECT_EQ(u.graph.slots[use.slot].carried, failed_step == 1);
               }
               if (slot.index == *pick && use.access != gpu::Access::Read) ++written;
             }
           }
-          EXPECT_EQ(carried_pick, U(restart_at >= 2));
-          EXPECT_EQ(read > 0, restart_at < 2);
+          EXPECT_EQ(carried_pick, U(failed_step >= 2));
+          EXPECT_EQ(read > 0, failed_step < 2);
           EXPECT_EQ(written, read);
         }
       } else {
-        ASSERT_NO_FATAL_FAILURE(check_fold(instance, *ctx.plan, replay));
+        ASSERT_NO_FATAL_FAILURE(check_fold(instance, *ctx.plan, prefix));
       }
       ASSERT_NO_FATAL_FAILURE(pools.inject(*trace, *rec, instance, frame->producers.view->view3d, replay));
       std::vector<gpu::SegmentRef> refs;
@@ -947,12 +965,19 @@ TEST(View3dRecord, QueueOverflowAloneRegrowsTheTicketStoreAndKeepsThreeViews) {
 }
 
 TEST(View3dRecord, RecycleOnlyAfterTheFinalBandAndRestartEveryOverflowFromZero) {
-  check_replay(Fault::Queue, Schedule::Large, false, 0);
-  ASSERT_NO_FATAL_FAILURE(check_replay(Fault::Edge, Schedule::Tight, false, 3));
-  ASSERT_NO_FATAL_FAILURE(check_replay(Fault::NodeAndEdge, Schedule::Tight, false, 3));
-  for (int k = 0; k < 8; ++k) {
+  check_replay(Fault::Queue, Schedule::Large, false, {true, 0});
+  ASSERT_NO_FATAL_FAILURE(check_replay(Fault::Edge, Schedule::Tight, false, {true, 3}));
+  ASSERT_NO_FATAL_FAILURE(check_replay(Fault::NodeAndEdge, Schedule::Tight, false, {true, 3}));
+  for (U k = 0; k < 8; ++k) {
     SCOPED_TRACE(k);
-    ASSERT_NO_FATAL_FAILURE(check_replay(Fault::Queue, Schedule::Tight, false, k));
+    ASSERT_NO_FATAL_FAILURE(check_replay(Fault::Queue, Schedule::Tight, false, {true, k}));
+  }
+}
+
+TEST(View3dRecord, StoredRetryKeepsExactlyThePrefixAtEveryCut) {
+  for (U k = 0; k < 8; ++k) {
+    SCOPED_TRACE(k);
+    ASSERT_NO_FATAL_FAILURE(check_replay(Fault::Queue, Schedule::Tight, false, {false, k}));
   }
 }
 

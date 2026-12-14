@@ -413,6 +413,14 @@ void record(RecordContext& c) {
     push.nodes = addr(9);
     e->bump({8, 0, U(c.sizes.slots[Nodes] / 4), 8, 0, gpu::BumpForm::Guarded});
   }
+  auto* counts = regions::CounterScope::current();
+  auto emit = [&](Pipeline pipeline, U vertices) {
+    e->draw(c.pipelines[pipeline], &push, sizeof push, vertices);
+    if (counts) {
+      ++counts->view_draws;
+      counts->view_triangles += vertices / 3;
+    }
+  };
   for (U draw : build ? v.translucent : v.opaque) {
     const auto& mesh = f.mesh(draw);
     const auto pin = mesh.entry->pin(c);
@@ -421,14 +429,14 @@ void record(RecordContext& c) {
     push.indices = pin.address + mesh.index_offset;
     push.draw = draw;
     push.double_sided = v.double_sided[draw];
-    e->draw(c.pipelines[build ? BuildMesh : OpaqueMesh], &push, sizeof push, mesh.index_count);
+    emit(build ? BuildMesh : OpaqueMesh, mesh.index_count);
   }
   if (build && !v.glyphs.empty()) {
     push.glyphs = addr(2);
     push.curves = addr(3);
     push.words = addr(4);
     push.draw = 0;
-    e->draw(c.pipelines[BuildCards], &push, sizeof push, U(v.glyphs.size() * 6));
+    emit(BuildCards, U(v.glyphs.size() * 6));
   }
   e->end();
 }
