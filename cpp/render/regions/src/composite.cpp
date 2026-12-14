@@ -8,6 +8,7 @@
 #include "ocio_views.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
+#include "palladion/render/regions/counters.h"
 #include "palladion/shaders/pld_motion_shaders.h"
 
 namespace palladion::render::regions {
@@ -100,9 +101,13 @@ void upload(const CpuContext& c) {
   }
   auto* stream = c.stream[0].data();
   std::memcpy(stream, background, sizeof background);
-  if (f.view() >= 2) std::memcpy(stream + sizeof background, kOcio.table, kOcio.table_floats * sizeof(float));
-  if (f.local()) std::memcpy(c.stream[1].data(), f.tiles().data(), f.tiles().size_bytes());
-  else std::memset(c.stream[1].data(), 0, sizeof(U));
+  const auto lut_bytes = f.view() >= 2 ? kOcio.table_floats * sizeof(float) : 0;
+  if (lut_bytes) std::memcpy(stream + sizeof background, kOcio.table, lut_bytes);
+  const auto tile_bytes = f.local() ? f.tiles().size_bytes() : sizeof(U);
+  if (f.local()) std::memcpy(c.stream[1].data(), f.tiles().data(), tile_bytes);
+  else std::memset(c.stream[1].data(), 0, tile_bytes);
+  if (auto* counts = CounterScope::current())
+    counts->composite_stream_bytes += sizeof background + lut_bytes + tile_bytes;
 }
 
 void record(RecordContext& c) {
