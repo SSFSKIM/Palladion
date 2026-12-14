@@ -97,3 +97,20 @@ void csLinear(uint3 t : SV_DispatchThreadID) {
     uint2 p = c.origin + t.xy;
     c.pixels[p.y * c.pitch + p.x] = c.picture.Load(int3(p, 0));
 }
+
+[shader("compute")]
+[numthreads(32, 1, 1)]
+void csWarp(uint3 t : SV_DispatchThreadID) {
+    if (any(t.xy >= c.extent)) return;
+    uint2 p = c.origin + t.xy;
+    c.pixels[p.y * c.pitch + p.x] = c.picture.Load(int3(p, 0));
+}
+
+// Full 3840 x 2160. Flatten 120 tile columns to 64,800 groups in
+// X so consecutive X workgroups write consecutive 512-byte spans.
+[shader("compute")]
+[numthreads(32, 1, 1)]
+void csFlat(uint3 t : SV_DispatchThreadID) {
+    uint i = t.y * (64800u * 32u) + t.x;
+    c.pixels[i] = c.picture.Load(int3(i % 3840u, i / 3840u, 0));
+}

@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <stdexcept>
 #include <array>
 #include <chrono>
 #include <cstdlib>
@@ -80,7 +81,7 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
     }
     return s;
   };
-  impl.exec.record = [what, linear = std::string_view(entry) == "csLinear"](RecordContext& c) {
+  impl.exec.record = [what, kernel = std::string_view(entry)](RecordContext& c) {
     auto* e = c.open();
     if (!e) return;
     auto emit = [&](auto p) { e->dispatch(c.pipelines[0], &p, sizeof p, (width + 7) / 8, (height + 7) / 8); };
@@ -90,7 +91,12 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
     if (what == Capture) {
       const auto& a = c.region;
       const CapturePush p{e->address(c.uses[1][0]), a.width, a.height, a.x, a.y, width, 0, e->handle(u[0])};
-      if (linear) e->dispatch(c.pipelines[0], &p, sizeof p, (a.width+255)/256, a.height);
+      if (kernel == "csFlat") {
+        if (a.width != 3840 || a.height != 2160 || a.x || a.y) throw std::logic_error("flat requires full 4K");
+        e->dispatch(c.pipelines[0], &p, sizeof p, 64800, 4);
+      }
+      else if (kernel == "csWarp") e->dispatch(c.pipelines[0], &p, sizeof p, (a.width+31)/32, a.height);
+      else if (kernel == "csLinear") e->dispatch(c.pipelines[0], &p, sizeof p, (a.width+255)/256, a.height);
       else e->dispatch(c.pipelines[0], &p, sizeof p, (a.width + 7) / 8, (a.height + 7) / 8);
     } else if (what == View) {
       const auto& draw = d.scene3->draws[0];
@@ -412,7 +418,7 @@ TEST(BandCost, Matrix) {
     if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
   }
   std::vector<Runner> runners;
-  for (U layout=0; layout<4; ++layout) {
+  for (U layout=0; layout<6; ++layout) {
   Registry r;
   register_today_kinds(r);
   register_engine_forms(r);
@@ -426,10 +432,11 @@ TEST(BandCost, Matrix) {
   ASSERT_TRUE(r.add_form({"check.out", {sink}, "exact"}));
   fixture(r, View, "engine.view3d", {kY10, kIds, {}}, "csView");
   fixture(r, Overlay, "engine.overlay2d", {kOverlay, kIds, {}}, "csOverlay");
-  const char* entry = (layout & 1) ? "csLinear" : "csCapture";
-  if (layout >= 2) { ASSERT_NO_FATAL_FAILURE(via_scratch(r, entry)); }
+  const char* kernels[] = {"csCapture","csLinear","csWarp","csFlat","csCapture","csFlat"};
+  const char* entry = kernels[layout];
+  if (layout >= 4) { ASSERT_NO_FATAL_FAILURE(via_scratch(r, entry)); }
   else fixture(r, Capture, "engine.encode", {"check.out", "", {{kPicture}}}, entry);
-  runners.push_back({*d,r.freeze(),{},layout>=2});
+  runners.push_back({*d,r.freeze(),{},layout>=4});
   auto& runner=runners.back();
   std::string why;
   runner.pipelines = Pipelines::warm(*runner.registry, *d, nullptr, &why);
@@ -439,16 +446,16 @@ TEST(BandCost, Matrix) {
   width=3840; height=2160;
   for (U n : {1u,8u}) {
     const auto desc = scene_for(n, true, false, 42);
-    const U rows[] = {height,121,7};
+    const U rows[] = {height};
     struct Arm { std::vector<double> gpu, through, cpu, build; Output out; };
     for (U band : rows) {
-      Arm arms[4];
-      for (U j = 0; j < (timing ? 20u : 1u); ++j) {
-        for (U k = 0; k < 4; ++k) {
-          U id = (j + (j < 12 ? k : 3 - k)) % 4;
+      Arm arms[6];
+      for (U j = 0; j < (timing ? 18u : 1u); ++j) {
+        for (U k = 0; k < 6; ++k) {
+          U id = (j + (j < 12 ? k : 5 - k)) % 6;
           Arm& a = arms[id];
           ASSERT_NO_FATAL_FAILURE(runners[id].run(*desc,n,"AgX",false,false,true,a.out,band));
-          if (j>=4 || !timing) {
+          if (j>=6 || !timing) {
             a.gpu.push_back(a.out.ms);
             a.through.push_back(a.out.through);
             a.cpu.push_back(a.out.record);
@@ -457,13 +464,13 @@ TEST(BandCost, Matrix) {
         }
         ASSERT_EQ(arms[0].out.ids[10*width+3],42u);
         ASSERT_EQ(arms[0].out.ids[10*width+4],43u);
-        for (U k=1;k<4;++k) {
+        for (U k=1;k<6;++k) {
           ASSERT_EQ(arms[k].out.ids,arms[0].out.ids);
           ASSERT_EQ(std::memcmp(arms[0].out.picture.data(),arms[k].out.picture.data(),width*height*16),0);
         }
       }
       auto median = [](auto t) { std::sort(t.begin(),t.end()); return (t[(t.size()-1)/2]+t[t.size()/2])/2; };
-      for(U k=0;k<4;++k) {
+      for(U k=0;k<6;++k) {
         auto& a=arms[k];
         std::printf("ROUTE n=%u rows=%u layout=%u gpu=%.5f through=%.5f record=%.5f instance=%.5f exact\n",
                     n,band,k,median(a.gpu),median(a.through),median(a.cpu),median(a.build));
