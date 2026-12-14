@@ -837,6 +837,7 @@ class Builder:
             self.targets({(id(c.node), c.prop): c.node for _, cs in changes for c in cs}, self.origin)
         written = _written(call, changes, self.origin, frame)
         call.check_unserved()
+        _merge(self.carried, call.carry)  # once nothing more refuses the call
         return written
 
     def run_do(self, item) -> None:
@@ -857,6 +858,7 @@ class Builder:
                               "a handle the timeline took; a Do changes only the Python state a bake reads.",
                               item.site)
         call.check_unserved()
+        _merge(self.carried, call.carry)
 
 
 @contextlib.contextmanager
@@ -867,7 +869,8 @@ def _context(source, who, handle, carried=None):
     raised whether or not the author's code caught it). The SDK's own state of `handle`'s family
     is as it was before the call, on an exception too (`_restore_sdk`); its undrawn state
     (`_UNDRAWN`) is `carried` from call to call, a working value, and on the handles only
-    while a call runs."""
+    while a call runs: what the call left is staged on it (`Call.carry`), and the builder
+    merges it once nothing more refuses the call (`_merge`)."""
     from palladion.core.nodes import _STEPPING as STEPPING
     from palladion.mobject.stepping import CALL
 
@@ -907,7 +910,7 @@ def _context(source, who, handle, carried=None):
         _active(-1)  # after the reset
         _CALL.family = None
         _STEP.fn = None
-        _carry_out(before, carried)
+        _carry_out(before, call)
         written = _restore_sdk(before)  # on an exception too
         _carry_back(applied)
     _refuse_sdk_writes(written, who)
@@ -991,13 +994,20 @@ def _carry_in(carried) -> list:
     return applied
 
 
-def _carry_out(before, carried) -> None:
-    """Keeps the undrawn state the call changed (`_UNDRAWN`) for the calls after it."""
+def _carry_out(before, call) -> None:
+    """Stages on the call (`Call.carry`) the undrawn state it changed (`_UNDRAWN`) for the calls
+    after it."""
     for h, state in before:
         d = h.__dict__
         for n in _UNDRAWN:
             if n in state and d.get(n, _MISSING) is not state[n] and n in d:
-                carried.setdefault(id(h), (h, {}))[1][n] = d[n]
+                call.carry.setdefault(id(h), (h, {}))[1][n] = d[n]
+
+
+def _merge(carried, staged) -> None:
+    """The undrawn state a call left (`Call.carry`), into the builder's (`Builder.carried`)."""
+    for key, (h, values) in staged.items():
+        carried.setdefault(key, (h, {}))[1].update(values)
 
 
 def _carry_back(applied) -> None:

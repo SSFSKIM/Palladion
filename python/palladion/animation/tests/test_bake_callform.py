@@ -813,3 +813,35 @@ def test_a_dashed_lines_end_read_after_a_shift_in_the_call_has_the_shift():
     line, seen = make(), []
     step(line, lambda m: seen.append(m.shift(C.UP).get_end()))
     np.testing.assert_allclose(np.asarray(seen[0], dtype=float), np.asarray(want, dtype=float))
+
+
+def test_a_refused_call_leaves_the_builders_carried_state_as_it_was():
+    """What a call leaves for later calls (a turned sheen) is kept only once nothing more refuses
+    it: a refusal after the steps ran (an unserved read, the loop's targets, a Do's base edit)
+    leaves the builder as it was."""
+    from palladion.animation.do import Do
+
+    d, f = dot("d"), dot("f")
+
+    def turn_then_read(m):
+        m.rotate(0.5)
+        m.set_x(1.0 if isinstance(d.get_x(), float) else -1.0)  # unserved: noted, refused after the values
+
+    b = bake.Builder(_Unknown("d"))
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ"):
+        b.call(f, [(turn_then_read, None)], 0)
+    assert b.carried == {}
+
+    def no(written, origin):
+        raise UpdaterRefused("the loop's refusal")
+
+    b = bake.Builder(bake._Working(None), targets=no)
+    with pytest.raises(UpdaterRefused, match="the loop's refusal"):
+        b.call(f, [(lambda m: m.rotate(0.5), None)], 0)
+    assert b.carried == {}
+
+    b = bake.Builder(bake._Working(None))
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
+        b.run_do(Do(lambda: f.rotate(0.5)))
+    assert b.carried == {}
+

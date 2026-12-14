@@ -79,6 +79,7 @@ class Call:
         self.unserved: BaseException | None = None  # the first read the source did not serve
         self.order = itertools.count()
         self.lowering = False  # the bake's own lowering of the call's changes (`lowered`)
+        self.carry: dict = {}  # id(handle) -> (handle, {name: value}): undrawn state left for later calls
 
     # -- the journal --------------------------------------------------------------------
     def view(self, h) -> _Record:
