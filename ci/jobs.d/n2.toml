@@ -17,6 +17,19 @@ run = 'cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_batter
 timeout = 30
 
 [[job]]
+# On demand, timed (no group: `tools/gate run gpu-pipelined-rate`): the pipelined-rate row (battery/rate_test.cpp, the
+# plan's M3) alone, on each executor of the host but lavapipe (Vulkan on the L4; Metal and KosmicKrisp on the mini).
+# First one pass of PipelinedRate.* under the executor's validation; then, only if it passed, the timed run of them
+# without validation (PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1), five repetitions, as run_battery.sh's cost
+# run makes its own. The job's output is the rows in the log. Run alone in a GPU-only window: nothing else on the GPU.
+name = "gpu-pipelined-rate"
+hosts = ["l4", "mac"]
+needs = ["build"]
+timed = true
+run = 'PALLADION_GPU_PIPELINED_RATE=1 PALLADION_GPU_RATE_REPEATS=5 cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 60
+
+[[job]]
 # On demand (no group: `tools/gate run gpu-fuzz`): the differential generator beyond its fixed seeds, Derived against
 # Oracle on every capture, on every executor of the host under its validation, as gpu-battery runs them. Seeds
 # 25..1024 by default; another window by PALLADION_DIFFERENTIAL_FIRST_SEED and PALLADION_DIFFERENTIAL_SEEDS on the
