@@ -228,6 +228,8 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
   const std::string who = "fused form '" + f.id + "'";
   if (fused_.count(f.id)) return fail(error, who + " is registered already");
   if (f.chain.size() < 2) return fail(error, who + " has a chain of fewer than two links");
+  if (f.reduction_steps && (f.reduction_steps < 2 || f.chain.size() != 2))
+    return fail(error, who + ": a reduction needs a producer, a consumer and at least two steps");
   if (f.classes.empty()) return fail(error, who + " runs on no class");
   if (!f.exec.plan) return fail(error, who + " has no plan fragment");
   const auto unmarked = [](const Executable& e) -> std::string {
@@ -251,13 +253,15 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
     if (l > 0 && (link.port >= k->inputs.size() || k->inputs[link.port].other_frames))
       return fail(error, who + ": link " + std::to_string(l) + " reads the previous link on port " +
                              std::to_string(link.port) + ", which kind '" + link.kind + "' has not as a same-frame port");
+    if (l == 1 && f.reduction_steps && !k->inputs[link.port].list)
+      return fail(error, who + ": a reduction must consume a list");
     for (const Implementation* m : ms)
       if (std::string u = unmarked(m->exec); !u.empty())
         return fail(error, who + ": member '" + m->id + "' of group '" + link.group + "' it replaces has module '" + u +
                                "' without the noContract mark");
   }
   Item item(5);
-  item.text(f.id).u8(f.ids).u32(std::uint32_t(f.chain.size()));
+  item.text(f.id).u8(f.ids).u32(f.reduction_steps).u32(std::uint32_t(f.chain.size()));
   for (const ChainLink& l : f.chain) item.text(l.kind).text(l.group).u32(l.port);
   item.u32(std::uint32_t(f.classes.size()));
   for (gpu::DeviceClass c : f.classes) item.u32(std::uint32_t(c));
@@ -324,6 +328,7 @@ void register_graph_tuning(Registry& r) {
   const auto constant = [](std::uint64_t v) { return [v](const gpu::DeviceFacts&) { return v; }; };
   r.add_tuning({"unfused", constant(0), {0, 1}});
   r.add_tuning({"no_reuse", constant(0), {0, 1}});
+  r.add_tuning({"stream_steps", constant(0), {0, 1}});
   r.add_tuning({"timed", constant(0), {0, 1}});
   r.add_tuning({"lists_per_frame", constant(1), {1, 2, 3, 4}});
   r.add_tuning({"slot_bytes_limit", [](const gpu::DeviceFacts& f) { return f.limits.maxSlotBytes; },

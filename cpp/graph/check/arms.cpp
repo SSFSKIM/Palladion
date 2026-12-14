@@ -458,15 +458,16 @@ void shutter_arm(const Exec& base, std::vector<std::vector<std::uint8_t>>* captu
     const auto graph = [steps](const RegistrySnapshot& r) {
       GraphBuilder b(r);
       std::vector<Input> layers;
-      for (std::uint32_t i = 0; i < steps; ++i) layers.push_back(Input::of(b.add("g.layers", {Value::u32(i)})));
+      for (std::uint32_t i = 0; i < steps; ++i) layers.push_back(Input::of(b.add("g.layers", {Value::u32((i * 5) % steps)})));
       encode(b, b.add("g.shutter", {}, {layers}));
       return b.build();
     };
     const auto reference = [steps](int x, int y) {
       int red = 0, blue = 0;
       for (int i = 0; i < int(steps); ++i) {
-        const int r = 3 * std::clamp(97 + 36 * i - 4 * x, 0, 4);
-        const int b = 2 * std::clamp(387 - 28 * i - 4 * y, 0, 4);
+        const int phase = (i * 5) % int(steps);  // deliberately not the sample's index
+        const int r = 3 * std::clamp(97 + 36 * phase - 4 * x, 0, 4);
+        const int b = 2 * std::clamp(387 - 28 * phase - 4 * y, 0, 4);
         red += (2 * i + 1) * r * (16 - b);
         blue += (2 * i + 1) * b * 16;
       }
@@ -474,11 +475,10 @@ void shutter_arm(const Exec& base, std::vector<std::vector<std::uint8_t>>* captu
       return std::array<float, 4>{red * scale, 1 - (red + blue) * scale, blue * scale, 1};
     };
     std::vector<std::uint8_t> control;
-    for (const std::string mode : {"private", "reuse", "fused"}) {
+    for (const std::string mode : {"private", "reuse", "stream", "fused"}) {
       const bool fused = mode == "fused";
-      if (fused && steps != 1) continue;
       Run r = run("shutter." + std::to_string(steps) + "." + mode, graph,
-                  {{"unfused", steps == 1 && !fused}, {"lists_per_frame", 4}});
+                  {{"unfused", !fused}, {"lists_per_frame", 4}, {"stream_steps", mode == "stream"}});
       r.shutter_steps = steps;
       r.reuse_scratch = mode != "private";
       SCOPED_TRACE(r.name);
@@ -487,8 +487,8 @@ void shutter_arm(const Exec& base, std::vector<std::vector<std::uint8_t>>* captu
       EXPECT_EQ(o.own_textures, fused ? 0u : r.reuse_scratch ? 1u : steps);
       EXPECT_EQ(o.count(".resolve"), fused ? 0u : steps);
       if (fused) {
-        EXPECT_EQ(o.chains, std::vector<std::string>{"g.fuse.shutter"});
-        EXPECT_EQ(o.count(".singleton"), 1u);
+        EXPECT_EQ(o.chains, std::vector<std::string>{steps == 1 ? "g.fuse.shutter" : "g.fold.shutter"});
+        EXPECT_EQ(o.count(steps == 1 ? ".singleton" : ".fold"), 1u);
       } else {
         EXPECT_TRUE(o.chains.empty());
       }

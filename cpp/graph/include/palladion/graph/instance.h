@@ -30,11 +30,11 @@
 //     nor read; it comes before every unit that reads the product (units are listed in admission order, producers
 //     first). The frame's own work is the last unit. Inside a unit the passes take a deterministic topological order
 //     of their slots' dependencies: work that no judged point precedes first (so the segments a retry would carry come
-//     before a segment that can be judged to have overflowed), then ready unjudged Step accumulations, then
+//     before a segment that can be judged to have overflowed), then (with stream_steps) ready unjudged Step accumulations, then
 //     on apple_tile the current encoder kind, then program order (canonical node order, production before shadow,
 //     fragment order). A judged work writes all its judged readbacks before another judged work's pass is taken.
-//     With `timed`, program order, with a
-//     timestamp before and after each node's passes. A segment ends after the last write of each judged point's
+//     With `timed`, program order, with a timestamp before and after each node's passes.
+//     A segment ends after the last write of each judged point's
 //     readbacks (in a Producer unit, no later than its product's last write, so the product's last write lies in its
 //     last segment); lists follow `lists_per_frame` inside segments. A product slot whose last write lies before the
 //     unit's last segment, and a root's, is kept, so a retry can carry it; a shadow slot never is.

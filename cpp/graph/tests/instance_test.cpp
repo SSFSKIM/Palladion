@@ -116,7 +116,7 @@ TEST(ShutterStorage, ViewsShareOnlyDeadScratchAndConsumeInOrder) {
     w.width = 3840;
     w.height = 2160;
     const Graph g = built(today_3d(*w.snapshot(), 8));
-    const ResolvedPreset pr = w.preset({{"lists_per_frame", 4}}, 8);
+    const ResolvedPreset pr = w.preset({{"lists_per_frame", 4}, {"stream_steps", 1}}, 8);
     const Planned p = plan_of(g, pr, w.r);
     ASSERT_TRUE(p.plan) << p.error;
     FixedResolver res(w.td->device(), Answer::Keep);
@@ -236,7 +236,7 @@ TEST(ShutterStorage, JudgedAccumulatorNeverStraddlesItsProducersVerdict) {
     });
   };
   World w(false, DeviceClass::VulkanCore, opts);
-  const auto pr = w.preset();
+  const auto pr = w.preset({{"stream_steps", 1}});
   const auto g = three_segments(*w.snapshot());
   const auto p = plan_of(g, pr, w.r);
   ASSERT_TRUE(p.plan) << p.error;

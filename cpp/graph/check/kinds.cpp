@@ -965,7 +965,9 @@ void register_shutter(Registry& r) {
       gpu::Pipeline* pl = pipe(c, c.template_index);
       with_pass(c, pl, [&](Pass& p) {
         const auto step = c.tmpl.repeat == Axis::Step ? c.repetition : c.nodes[0]->params[0].u;
-        ShutterPush push{{c.width, c.height}, step, c.count, p.has(1) ? p.handle(0) : 0, p.handle(c.uses.size() - 1)};
+        ShutterPush push{{c.width, c.height}, step, c.count, {}, p.has(1) ? p.handle(0) : 0, p.handle(c.uses.size() - 1)};
+        if (c.nodes.size() == 9)
+          for (unsigned i = 0; i < 8; ++i) push.phase[i] = c.nodes[i]->params[0].u;
         dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
       });
     };
@@ -1012,6 +1014,17 @@ void register_shutter(Registry& r) {
   const std::vector<PipelineDecl> single{{module, "csSingleton"}};
   f.exec.record = record(single);
   g.fused(std::move(f), single);
+
+  FusedForm fold;
+  fold.id = "g.fold.shutter";
+  fold.chain = {{"g.layers", "g.layers", 0}, {"g.shutter", "g.shutter", 0}};
+  fold.reduction_steps = 8;
+  fold.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+    return one(pass("fold", gpu::PassKind::Compute, {use(SlotRef::output(Port::Main, SlotRef::kAll, 8), W, kC)}));
+  };
+  const std::vector<PipelineDecl> local{{module, "csFold"}};
+  fold.exec.record = record(local);
+  g.fused(std::move(fold), local);
 }
 
 }  // namespace palladion::graph::check

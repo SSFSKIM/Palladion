@@ -3,14 +3,16 @@ struct ShutterPush {
     uint2 extent;
     uint step;
     uint count;
+    uint4 first;
+    uint4 last;
     DescriptorHandle<Texture2D<float4>> input;
     DescriptorHandle<RWTexture2D<float4>> output;
 };
 [[vk::push_constant]] ConstantBuffer<ShutterPush> g;
 
-float2 coverage(uint2 xy) {
+float2 coverage(uint2 xy, uint phase) {
     // A red vertical edge sweeping right and a blue horizontal edge sweeping up.
-    const float2 edge = float2(24.25, 96.75) + float(g.step) * float2(9, -7);
+    const float2 edge = float2(24.25, 96.75) + float(phase) * float2(9, -7);
     return saturate(edge - float2(xy));
 }
 
@@ -25,7 +27,7 @@ float4 over(float2 area) {
 [numthreads(8, 8, 1)]
 void csCoverage(uint3 t : SV_DispatchThreadID) {
     if (any(t.xy >= g.extent)) return;
-    g.output[t.xy] = float4(coverage(t.xy), 0, 0);
+    g.output[t.xy] = float4(coverage(t.xy, g.step), 0, 0);
 }
 
 [shader("compute")]
@@ -50,5 +52,18 @@ void csResolve(uint3 t : SV_DispatchThreadID) {
 [numthreads(8, 8, 1)]
 void csSingleton(uint3 t : SV_DispatchThreadID) {
     if (any(t.xy >= g.extent)) return;
-    g.output[t.xy] = over(coverage(t.xy));
+    g.output[t.xy] = over(coverage(t.xy, g.step));
+}
+
+// All phases are graph values in list order, not the invocation or frame index.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csFold(uint3 t : SV_DispatchThreadID) {
+    if (any(t.xy >= g.extent)) return;
+    float4 sum = 0;
+    [ForceUnroll] for (uint i = 0; i < 8; ++i) {
+        const uint phase = i < 4 ? g.first[i & 3] : g.last[i & 3];
+        sum += (float(2 * i + 1) / 64.0) * over(coverage(t.xy, phase));
+    }
+    g.output[t.xy] = sum;
 }

@@ -24,10 +24,10 @@ struct SourcePush {
 };
 static_assert(sizeof(SourcePush) == 32);
 struct ShutterPush {
-  std::uint32_t extent[2], step, count;
+  std::uint32_t extent[2], step, count, phase[8];
   std::uint64_t input, output;
 };
-static_assert(sizeof(ShutterPush) == 32);
+static_assert(sizeof(ShutterPush) == 64);
 struct ShapesPush {
   std::uint64_t ids;
   std::uint32_t extent[2], seed, cell, hasIds, pad;
