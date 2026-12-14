@@ -785,18 +785,24 @@ TEST(Roots, ANodeAskedForIdsIsAskedOfTheResolverAndItsIdsAreFrameLocal) {
 
 // ---- Which elements' ids a node reads ------------------------------------------------------------------------
 
-/// The hash of a plan's print without the tuning field `band_bytes` (L8), which a plan lowered before the field existed
-/// did not print: with no regional implementation registered, nothing else of a plan changes with it.
+/// The hash of a plan's print without what a plan lowered before them did not print: the tuning fields `band_bytes`
+/// (L8) and `dispatch_ns`, and each pass's estimate and cut axis (Cost, CutAxis), printed at the end of its line. With
+/// no regional implementation registered and no bound on vulkan_core, nothing else of a plan changes with them.
 std::string hash_before_band_bytes(const Plan& p) {
   std::string s = p.print();
-  const std::size_t at = s.find(" band_bytes=");
-  if (at != std::string::npos) s.erase(at, s.find_first_of(" \n", at + 1) - at);
+  for (const char* field : {" band_bytes=", " dispatch_ns="}) {
+    const std::size_t at = s.find(field);
+    if (at != std::string::npos) s.erase(at, s.find_first_of(" \n", at + 1) - at);
+  }
+  for (const char* tail : {" cost ", " cut "})
+    for (std::size_t at = s.find(tail); at != std::string::npos; at = s.find(tail, at)) s.erase(at, s.find('\n', at) - at);
   return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}).hex().substr(0, 16);
 }
 
 /// The shape's hash and the plan's hash of each graph whose kinds read every element's ids, or whose ports read one
 /// element each: pinned at the commit before a kind could declare which elements' ids it reads. A compatibility test,
-/// which passes there as here (the plan's hash taken without band_bytes, which came later).
+/// which passes there as here (the plan's hash taken without band_bytes, dispatch_ns and the estimates, which came
+/// later).
 TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
   std::vector<std::string> got;
   const auto pin = [&](const std::string& name, World& w, const Graph& g, const ResolvedPreset& pr) {
@@ -1079,12 +1085,14 @@ TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   }
   // Merged with #387 (runs of regional nodes): `band_bytes` joined the tuning (the memo key's tuning part moved, and
   // the plan print's tuning line, so the plan hash is taken as before band_bytes) and the runs kinds joined the
-  // registry (its part moved). The shape hashes and preset parts hold.
+  // registry (its part moved). The shape hashes and preset parts hold. Merged with the bound on one dispatch:
+  // `dispatch_ns` joined the tuning and the registry's tuning names (the memo key's tuning and registry parts moved);
+  // the plan hash is taken without it and without the passes' estimates, and holds, as do the shape and preset parts.
   EXPECT_EQ(got, (std::vector<std::string>{
-                     "moving overlay, one view f4f088f3d615f1ee key f4f088f3e4aebcc2abe6388f610f0bc9 2592f3e07942f590",
-                     "today 3d at eight steps c67dbe50fc668952 key c67dbe50e4aebcc2abe6388f610f0bc9 9ea84dd0e1a344fb",
-                     "partial repeat 531a2013bb549ff9 key 531a2013e4aebcc2abe6388f610f0bc9 db9f088d8c0f4c7e",
-                     "other frames, still 373907566b37022b key 373907566313b7bdabe6388f557c7d54 839c7032862f8dd7",
+                     "moving overlay, one view f4f088f3d615f1ee key f4f088f3e4aebcc27aa385d3a7bdc828 2592f3e07942f590",
+                     "today 3d at eight steps c67dbe50fc668952 key c67dbe50e4aebcc27aa385d3a7bdc828 9ea84dd0e1a344fb",
+                     "partial repeat 531a2013bb549ff9 key 531a2013e4aebcc27aa385d3a7bdc828 db9f088d8c0f4c7e",
+                     "other frames, still 373907566b37022b key 373907566313b7bd7aa385d35691c4dc 839c7032862f8dd7",
                  }));
 }
 

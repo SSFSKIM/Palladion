@@ -28,6 +28,13 @@ std::shared_ptr<const gpu::ShaderModule> module(const std::string& id, bool no_c
 
 UseTemplate use(SlotRef s, gpu::Access a, std::uint32_t stages, std::uint16_t parts = 0, bool accumulate = false,
                 std::uint16_t part = 0);
+/// PLACEHOLDER estimate, not measured (the plan's Cost row): 10 us a dispatch and 0.5 ns a texel of the work's raster
+/// (the lowering's count `texels`). Every test implementation and stand-in declares it on each pass that dispatches or
+/// draws, so apple_tile, which refuses a compute dispatch with no estimate, lowers them; real coefficients come from
+/// graph-cost's sweep of an engine implementation, and none of these is one. The fixed term stays under the smallest
+/// value of dispatch_ns's sweep (100 us), with room for 64 by 64 to 160 by 160 rasters.
+Cost placeholder_cost();
+/// A pass template; one that is no Copy or Fill carries placeholder_cost().
 PassTemplate pass(std::string name, gpu::PassKind k, std::vector<UseTemplate> uses, Axis repeat = Axis::None);
 SlotTemplate bytes(std::string role, gpu::Memory m = gpu::Memory::Scratch);
 SlotTemplate texture(std::string role, gpu::Format f, std::uint32_t usage, std::uint32_t samples = 1);
@@ -83,6 +90,9 @@ struct ExecOptions {
   /// A third member of group "grade", "grade.need", with this need (registered for both classes).
   std::optional<Need> grade_two_need;
   bool fused_ids = false;         // t.fuse.ids_shared_offset writes ids
+  /// t.ids_shared and t.ids_offset write their ids in t.ids.hits (an entity texture and "hits", 4-byte records, a byte
+  /// component), its size laid out by `outputs` from their capacity "hits" (first size 64 records).
+  bool ids_bytes = false;
   /// L8: t.blur, t.tint, t.offset, t.mix, t.tint_shared and t.ids_offset declare themselves regional (their generic
   /// fragments compute any rectangle), and so does t.fuse.tint_offset unless `regional_fused` is false.
   bool regional = false;

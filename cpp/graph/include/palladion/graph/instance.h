@@ -77,9 +77,18 @@
 //     component, and each stage reading the previous one's main product from this unit's own slot (not the store, not
 //     carried). Its stages are then lowered band by band in lagged row bands (RunSite), each pass handed its rectangle,
 //     with no pixel of a product computed twice; the passes of the unit's other works keep their order around the run.
-//     The band height is `band_bytes` (per class, tuning) over the bytes a row of the run's products holds, at least
-//     one row; a band's uses carry their rows (UsePart), and L5.parts checks reads by rows against the writes before
-//     them. Where the answers or the picks leave fewer than two stages, the stages lower whole-extent.
+//     The band height is the smaller of the bytes rule, `band_bytes` (per class, tuning) over the bytes a row of the
+//     run's products holds, and the time rule, the most rows one dispatch of each stage may compute within
+//     `dispatch_ns` (exec.h, Cost), at least one row; the last band's rectangle of a lagged stage is cut again to the
+//     time rule. A band's uses carry their rows (UsePart), and L5.parts checks reads by rows against the writes before
+//     them. Where the answers or the picks leave fewer than two stages, the stages lower whole-extent, except that a
+//     regional work the time rule cuts is a run of one node (RunSite::kAlone), whatever `band_bytes` is.
+// The bound on one dispatch (exec.h, Cost and CutAxis; tuning `dispatch_ns`). When a work is sized, each pass's
+//     estimate is made from its counts; a pass on an axis of its own is cut into the fewest chunks whose estimates stay
+//     within the bound, at multiples of its finest chunk, each one dispatch handed its range (PassSite::chunk), a later
+//     chunk's Write kept as a ReadWrite. On apple_tile a compute dispatch above the bound at its finest cut fails the
+//     frame by name; a render pass, or anything on another class, is reported (Instance::reports). Every pass carries
+//     its estimate (PassSite::estimate_ps), which graph-check compares with its timestamps.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -261,6 +270,22 @@ struct InstanceContext {
   bool reuse_scratch = true;
 };
 
+/// How one pass template of a work is cut under dispatch_ns (Cost, CutAxis): the extent of its axis (rows of the
+/// raster for a regional work, its CutAxis's count otherwise, 1 with no axis) and the most units one chunk may hold.
+struct PassCut {
+  enum class Axis : std::uint8_t { None, Rows, Own };
+  Axis axis = Axis::None;
+  std::uint64_t extent = 1;
+  std::uint64_t most = 1;   // the most units one chunk may hold within the bound (the extent where nothing bounds it)
+  bool estimated = false;   // the template declares a Cost
+  bool over = false;        // above the bound at its finest chunk (refused for a compute pass on apple_tile)
+  /// Its estimate: fixed, unit, and per count (coefficient, total, per unit), in picoseconds (Cost).
+  std::uint64_t fixed_ps = 0, unit_ps = 0;
+  std::vector<std::array<std::uint64_t, 3>> terms;
+  /// The estimate of a chunk of `units` units of its axis, in picoseconds (saturating).
+  std::uint64_t at(std::uint64_t units) const;
+};
+
 /// A node of the instance's own lowering, or a fused form's chain.
 struct Work {
   std::uint32_t node = 0;  // canonical; a chain: its last link
@@ -279,6 +304,8 @@ struct Work {
   std::vector<std::uint32_t> capacities;  // per fragment capacity: its index in Instance::capacities
   bool warmed = false;                    // its pipelines were found in the instance's set
   std::vector<gpu::Pipeline*> pipelines;  // its declared pipelines, from the set, in order
+  /// Per fragment pass template, how the bound on one dispatch (dispatch_ns) cuts it, made when the work is sized.
+  std::vector<PassCut> cuts;
 };
 
 struct PassSite {
@@ -292,6 +319,12 @@ struct PassSite {
   Region region;
   std::int32_t run = -1;   // inside a run: its index in Unit::runs
   std::uint32_t band = 0;  // inside a run: its band
+  /// Its range of its template's own cut axis, or a combine's count (RecordContext::chunk).
+  Chunk chunk;
+  /// Its template's estimate of this dispatch's GPU time (Cost), at its rectangle's rows or its chunk's extent, in
+  /// picoseconds; `estimated` false where the template declares none (a Copy or Fill pass declares none).
+  std::uint64_t estimate_ps = 0;
+  bool estimated = false;
 };
 
 /// A frame-local slot's key (gpu::SlotDecl::key) names its node and what it is, so it is the same in every instance and
@@ -334,12 +367,19 @@ struct UsePart {
 /// (the sum of the vertical reaches of the stages after the first up to k), clipped at the raster; the last band carries
 /// each stage to the raster's end. A pass of an empty rectangle is not made.
 struct RunSite {
-  std::uint32_t run = 0;                // the plan's run
+  /// `run` of a run of one node: a regional work outside any run whose passes the time rule cuts (dispatch_ns), lowered
+  /// rectangle by rectangle as a run's stage is, whatever band_bytes is.
+  static constexpr std::uint32_t kAlone = ~0u;
+  std::uint32_t run = 0;                // the plan's run, or kAlone
   std::vector<std::uint32_t> works;     // its stages, in chain order (a fused form taken inside it is one)
   std::vector<std::uint32_t> reaches;   // per stage: its vertical reach in rows (a fused stage: its links' summed)
   std::vector<std::uint32_t> lags;      // per stage: rows behind the band (0 for the first)
   std::uint32_t width = 0, height = 0;  // the stages' raster
   std::uint32_t band_rows = 0, bands = 0;
+  /// Per stage: the most rows one dispatch of it may compute within dispatch_ns (the time rule; the raster's height
+  /// where nothing bounds it). band_rows is at most each; a stage's rectangle of the last band, which carries its lag, is
+  /// cut again into rectangles of at most this many rows.
+  std::vector<std::uint32_t> cut_rows;
   std::vector<std::uint32_t> order;     // of the plan's `order` products this unit writes, those kept in run order
 };
 
@@ -400,11 +440,16 @@ struct ProductAnswer {
 
 struct Instance {
   std::vector<Unit> units;  // in admission and submission order: producers first, the frame last
-  std::vector<Work> works;              // what its units hold: nothing under a read
+  /// What its units hold: nothing under a read. It also holds inactive works (drafted, then replaced by an ids variant
+  /// or never recorded), whose sizes are empty, so a reader finds a unit's works through that unit's `works`.
+  std::vector<Work> works;
   std::vector<ProductAnswer> answers;  // per plan product
   std::vector<std::uint32_t> chains;   // the plan's matches it took, in the plan's order
   std::vector<std::uint32_t> picks;    // per canonical node: the plan's member the chooser picked (0 where not asked)
   std::vector<CapacityId> capacities;
+  /// What the bound on one dispatch reports and does not refuse, one line each: a render pass, or anything on a class
+  /// other than apple_tile, with no estimate or above dispatch_ns at the finest cut its axis allows.
+  std::vector<std::string> reports;
   std::map<CapacityId, std::uint64_t> demands;  // what retries asked for, carried into later retries
   std::shared_ptr<const Pipelines> pipelines;   // the set it was instantiated against (InstanceContext::pipelines)
   /// The registry snapshot it was made against, which its works' executables (their record callbacks and judges) live

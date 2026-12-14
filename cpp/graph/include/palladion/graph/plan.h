@@ -31,7 +31,8 @@
 // carries). With no product of `shared` storage in any match, that is a function of the shape.
 //
 // Runs (L8). The plan also holds every run of regional nodes: a maximal chain of consecutive nodes, each of whose
-// group's members on the class declares itself regional (Executable::regional), each after the first reading the
+// group's members on the class declares itself regional (Executable::regional) and none of which writes Records (a
+// table has no rows: such a node is in no run, and PlanNode::outside_runs says so), each after the first reading the
 // previous one's main product through a single port of its own frame that is not resampled, at the same raster. A run
 // is cut before a node that reads, through a node outside the run, anything an earlier node of the run wrote (its
 // rows could not be complete when its band runs), and a run of one node is none. Tuning `band_bytes` 0 holds none (the
@@ -131,6 +132,9 @@ struct PlanNode {
   std::vector<Fragment> fragments;   // per member, without its ids
   std::vector<Fragment> ids_fragments;  // per member, writing its ids too, when they are demanded
   std::optional<std::uint32_t> main, ids;  // its products
+  /// Why a node whose members all declare themselves regional is in no run and is not cut by rows ("" otherwise):
+  /// "writes Records" (a table has no rows). Printed beside the node, so a declaration that cannot take effect is seen.
+  std::string outside_runs;
   bool operator==(const PlanNode&) const = default;
 };
 

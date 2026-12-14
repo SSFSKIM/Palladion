@@ -39,12 +39,15 @@ UseTemplate use(SlotRef s, Access a, std::uint32_t stages, std::uint16_t parts, 
   return u;
 }
 
+Cost placeholder_cost() { return Cost{10'000'000, 0, {{std::string(kTexels), 500}}}; }
+
 PassTemplate pass(std::string name, gpu::PassKind k, std::vector<UseTemplate> uses, Axis repeat) {
   PassTemplate p;
   p.name = std::move(name);
   p.kind = k;
   p.uses = std::move(uses);
   p.repeat = repeat;
+  if (k != gpu::PassKind::Copy && k != gpu::PassKind::Fill) p.cost = placeholder_cost();
   return p;
 }
 
@@ -426,11 +429,32 @@ void register_exec(Registry& r, const ExecOptions& o) {
     line(r, "t.encode_surface", {"t.encode_surface"});
   }
 
-  const PortForms with_ids{"t.rgba16", "t.ids", {}};
+  if (o.ids_bytes) {
+    Component entity;
+    entity.name = "entity";
+    entity.format = gpu::Format::R32Uint;
+    entity.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexColorTarget | gpu::kTexCopySrc;
+    Component hits;
+    hits.name = "hits";
+    hits.kind = gpu::SlotKind::Bytes;
+    hits.record_bytes = 4;
+    r.add_form({"t.ids.hits", {entity, hits}, "exact", false});
+  }
+  const PortForms with_ids{"t.rgba16", o.ids_bytes ? "t.ids.hits" : "t.ids", {}};
   for (const char* k : {"t.ids_shared", "t.ids_offset"}) {
     if (!usual(k)) continue;
     Implementation i = impl(k, k, "", with_ids, generic);
     i.exec.regional = o.regional && regional.count(k);
+    if (o.ids_bytes) {
+      i.exec.plan = [](std::span<const NodeShape> s, const PlanContext& c) {
+        Fragment f = generic(s, c);
+        f.capacities = {"hits"};
+        return f;
+      };
+      i.exec.outputs = [](const SizeContext& c) {
+        return std::vector<std::vector<std::uint64_t>>{{0}, {0, c.learned[0].value_or(64) * 4}};
+      };
+    }
     add(r, std::move(i));
     line(r, k, {k});
   }
