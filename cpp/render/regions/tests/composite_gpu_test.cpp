@@ -70,6 +70,14 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
     f.passes.push_back(p);
     return f;
   };
+  if (what == View) impl.exec.sizes = [](const SizeContext& c) {
+    Sizes s;
+    if (c.width >= 1920) {
+      if (c.width % 16 || c.height < 10) s.error = "unexpected benchmark dimensions";
+      else s.outputs = {{0,0,0,0,64ull * (2*c.width + (c.height-2)*(c.width/16))}};
+    }
+    return s;
+  };
   impl.exec.record = [what](RecordContext& c) {
     auto* e = c.open();
     if (!e) return;
