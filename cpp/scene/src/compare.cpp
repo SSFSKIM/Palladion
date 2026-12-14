@@ -52,15 +52,24 @@ void RangeCost::add(double x) {
 }
 
 void RangeCost::add_largest(std::span<const double> xs) {
-  int u = 0, d = 0;
+  // An entry's up cost never falls as |x| grows and its down cost never rises (exponent_cost), so the
+  // largest up is the largest finite magnitude's and the largest down the smallest nonzero finite
+  // one's (0 costs nothing). A finite double's magnitude orders as its bits with the sign cleared, so
+  // the two are found by integer comparison and costed once each; the same result as costing every
+  // entry (compose_test.cpp checks it against that form).
+  constexpr std::uint64_t kMagnitude = ~(std::uint64_t{1} << 63), kInfinity = std::uint64_t{0x7ff} << 52;
+  std::uint64_t largest = 0, smallest = kInfinity;
   for (double x : xs) {
-    const ExponentCost c = exponent_cost(x);
-    finite = finite && c.finite;
-    u = std::max(u, c.up);
-    d = std::max(d, c.down);
+    const std::uint64_t m = std::bit_cast<std::uint64_t>(x) & kMagnitude;
+    if (m >= kInfinity) {
+      finite = false;
+      continue;
+    }
+    largest = std::max(largest, m);
+    if (m != 0) smallest = std::min(smallest, m);
   }
-  up += u;
-  down += d;
+  up += exponent_cost(std::bit_cast<double>(largest)).up;
+  if (smallest != kInfinity) down += exponent_cost(std::bit_cast<double>(smallest)).down;
 }
 
 HeaderRange header_in_range(std::span<const double, 16> w, double stroke_scale) {
