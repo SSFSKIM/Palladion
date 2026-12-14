@@ -4,7 +4,7 @@ Automated AI-studio 2D/3D/math/generative-media animation engine: agents write d
 
 ## Layout
 
-- `docs/doperpowers/specs/` — composite living specs (root 5-phase architecture and active phase cuts).
+- `docs/doperpowers/specs/` — composite living specs (the root architecture of Phases 1–5, Characters and Acting, and the active phase cuts), and the map of crossings between phases.
 - `docs/doperpowers/plans/` — standalone execution plans for leaf children of composite specs.
 - `docs/doperpowers/ledgers/` — execution ledgers and spike findings.
 - `cpp/` — the engine in C++23: `ir/`, `eval/` (IR, evaluation, keys), `scene/` (frame values: the resident scene, a frame's description and its hashes), `curve/` (2D geometry), `rhi/` (RHI with Vulkan and Metal 4 backends), `gpu/` (the GPU layer that replaces the RHI: pass graph, derivation, backends as they land), `render/{tier0,tier1,frame,expr,delegate}/`, `media/`, `daemon/{core,ipc,jobs,lint,cli}/`. Each directory builds a library and its tests.
