@@ -304,7 +304,9 @@ public:
     // the call has changed so that its retry gets further (its budget has room, its surface is free, the pool or the
     // device has the memory its parts need), or when nothing outstanding can change its answer (an admission's retry
     // then answers never); not on a rollback, the caller's own refusal or another root's change. A bare roomEpoch()
-    // read before the attempt is called on any real return under the root since it was read. Either way: before this
+    // read before the attempt is called on any real return under the root since it was read. A ticket the layer no
+    // longer keeps a record of (many refusals came since), or passed to another root's budget, is called at once: its
+    // retry leaves a fresh one. Each wait registered with one ticket is answered. Either way: before this
     // call returns, on the calling thread, when that is so already (so a release between the refusal and this call is
     // never missed); else on the thread whose call made it so (the completer's, or an owner's whose list end, drop,
     // resize or release gave it back), before that call returns. Never under the layer's lock, so never under a mutex

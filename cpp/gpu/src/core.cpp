@@ -1211,10 +1211,14 @@ public:
     // wait on ends (DeviceMutex::changed), it walks only the registered waiters (and the frames whose growth waits) and
     // answers each grant (its retry gets further now), never (nothing outstanding can change its answer) or stays,
     // calling only those answered grant or never, once each. A waiter is registered with what it waits for: the record
-    // its refusal left (a ticket: the epoch in the high bits of the value the caller passes back, the record's id in
-    // the low ones), or, for a bare roomEpoch(), any real return under its root (the epoch moving). No call reaches a
-    // waiter by a rollback, an own refusal or another root's change unless its own predicate now holds.
+    // its refusal left (a ticket: kRecordTicket and the record's sequence number, which does not wrap), or, for a bare
+    // roomEpoch() (the epoch shifted by kTicketBits, kRecordTicket clear), any real return under its root (the epoch
+    // moving). No call reaches a waiter by a rollback, an own refusal or another root's change unless its own predicate
+    // now holds. A record is not consumed by its registration (two callbacks on one ticket each wait on it); one the
+    // ring has since reused, or of another root, is answered "retry now" (called at once): the retry's refusal leaves
+    // a fresh ticket. Never silently another wait.
     static constexpr int kTicketBits = 16;
+    static constexpr uint64_t kRecordTicket = uint64_t(1) << 63;
     enum class Why : uint8_t { Budget, Bound, Surface, Growth, Device };
     struct Need {
         BudgetImpl* budget = nullptr;  // where it was refused
@@ -1247,7 +1251,7 @@ public:
     void decide();
     static void decideHook(void* d) { static_cast<DeviceImpl*>(d)->decide(); }
     std::vector<Waiter> waiters_;
-    static constexpr size_t kNeeds = 1024;  // refusals whose ticket is not yet passed back: a ring (an old one is generic)
+    static constexpr size_t kNeeds = 1024;  // the latest refusals' records: a ring (an older ticket answers "retry now")
     std::vector<Need> needs_ = std::vector<Need>(kNeeds);
     std::vector<uint64_t> needIds_ = std::vector<uint64_t>(kNeeds, 0);
     uint64_t needSeq_ = 0;
@@ -1598,23 +1602,26 @@ void BudgetImpl::whenRoom(uint64_t since, std::function<void()> fn) {
 
 uint64_t DeviceImpl::ticket(BudgetImpl* b, Need n) {
     n.budget = b;
-    const uint64_t id = needSeq_++ % ((uint64_t(1) << kTicketBits) - 1) + 1;  // never 0: 0 is a bare epoch
-    needs_[id % kNeeds] = std::move(n);
-    needIds_[id % kNeeds] = id;
-    return (b->epochLocked() << kTicketBits) | id;
+    const uint64_t seq = ++needSeq_;  // never 0; 2^63 refusals do not happen
+    needs_[seq % kNeeds] = std::move(n);
+    needIds_[seq % kNeeds] = seq;
+    return kRecordTicket | seq;
 }
 
 void DeviceImpl::registerWaiter(BudgetImpl* b, uint64_t since, std::function<void()> fn) {
     Waiter w;
     w.root = b->root();
-    w.epoch = since >> kTicketBits;  // the "already moved" test compares epochs only
     w.fn = std::move(fn);
-    const uint64_t id = since & ((uint64_t(1) << kTicketBits) - 1);
-    const size_t slot = id % kNeeds;
-    if (id && needIds_[slot] == id && needs_[slot].budget && needs_[slot].budget->root() == w.root) {
-        w.need = std::move(needs_[slot]);
+    if (since & kRecordTicket) {
+        const uint64_t seq = since & ~kRecordTicket;
+        const size_t slot = seq % kNeeds;
+        // Its record gone (the ring reused its slot) or another root's: retry now, never another wait.
+        if (needIds_[slot] != seq || !needs_[slot].budget || needs_[slot].budget->root() != w.root)
+            return m_.defer(std::move(w.fn));
+        w.need = needs_[slot];  // kept: another registration with the ticket waits on it too
         w.generic = false;
-        needIds_[slot] = 0;
+    } else {
+        w.epoch = since >> kTicketBits;  // the "already moved" test compares epochs only
     }
     // Answered now, against the state now: room that came back between the refusal and this call is not missed.
     if (answer(w) != Answer::Stays) return m_.defer(std::move(w.fn));

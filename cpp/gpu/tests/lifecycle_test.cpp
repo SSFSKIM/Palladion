@@ -3043,6 +3043,69 @@ const Named kNamed[] = {
     {"D2", residentWorld, {"range(R1)", "cap", "range-made(R2)", "release-range(R1)", "resume(R2)"}, false},
 };
 void PrintTo(const Named& n, std::ostream* os) { *os << n.name; }
+
+// D1: a refusal's record is a ring's slot. A ticket passed back after the ring reused its slot, or after its sequence
+// wrapped onto a later refusal's, or registered twice, is never silently another wait: it waits on its own record, or
+// is called at once ("retry now").
+struct D1Device {
+    std::unique_ptr<TraceDevice> t;
+    D1Device() {
+        DeviceOptions o;
+        o.reclaimThread = false;
+        o.budgets.resident = 64 * KiB;
+        t = TraceDevice::create(DeviceClass::VulkanCore, trace::factsFor(DeviceClass::VulkanCore), o);
+    }
+    Device& d() { return t->device(); }
+    std::shared_ptr<ResidentRange> range(uint64_t bytes) { return d().allocate(d().residentBudget(), bytes, "r"); }
+};
+// A 64 KiB range's reservation held while its memory is made; an 8 KiB range refused by the budget beside it; then
+// `more` refusals before its ticket is registered (`twice`: registered twice); then the held range refused by the
+// device, its reservation rolled back: the 8 KiB retry fits, so every registration is called.
+int d1HeldRollback(int more, bool twice) {
+    D1Device x;
+    detail::Core& core = detail::coreOf(x.d());
+    core.armPark(detail::Core::ParkPoint::Create);
+    std::shared_ptr<ResidentRange> held;
+    std::thread th([&] { held = x.range(64 * KiB); });
+    if (!core.waitParked(detail::Core::ParkPoint::Create, 5000)) {
+        core.releasePark(detail::Core::ParkPoint::Create);
+        th.join();
+        return -1;
+    }
+    auto first = x.range(8 * KiB);
+    const uint64_t ticket = first->roomEpoch();
+    for (int i = 0; i < more; ++i) (void)x.range(8 * KiB);
+    std::atomic<int> calls{0};
+    x.d().residentBudget().whenRoom(ticket, [&] { ++calls; });
+    if (twice) x.d().residentBudget().whenRoom(ticket, [&] { ++calls; });
+    x.t->capMemory(0);
+    core.releasePark(detail::Core::ParkPoint::Create);
+    th.join();
+    const bool rolledBack = held->state() == RangeState::Refused;
+    held.reset();
+    return rolledBack ? calls.load() : -2;
+}
+TEST(Pressure, D1ATicketPassedBackAfterTheRingReusedItsSlot) {
+    EXPECT_EQ(d1HeldRollback(1024, false), 1);
+}
+TEST(Pressure, D1TwoWaitsOnOneTicket) {
+    EXPECT_EQ(d1HeldRollback(0, true), 2);
+}
+// A ticket passed back after 65,535 more refusals, the last of a size its budget never fits: it is not that refusal's
+// wait. Its own (8 KiB) fits once the 64 KiB range is released.
+TEST(Pressure, D1ATicketPassedBackAfterItsIdWrapped) {
+    D1Device x;
+    auto full = x.range(64 * KiB);
+    ASSERT_NE(full->state(), RangeState::Refused);
+    auto first = x.range(8 * KiB);
+    ASSERT_EQ(first->state(), RangeState::Refused);
+    const uint64_t ticket = first->roomEpoch();
+    for (int i = 0; i < 65535; ++i) (void)x.range(72 * KiB);
+    std::atomic<int> calls{0};
+    x.d().residentBudget().whenRoom(ticket, [&] { ++calls; });
+    full.reset();
+    EXPECT_EQ(calls.load(), 1);
+}
 class Named_ : public ::testing::TestWithParam<Named> {};
 TEST_P(Named_, Replays) {
     const Named& n = GetParam();
