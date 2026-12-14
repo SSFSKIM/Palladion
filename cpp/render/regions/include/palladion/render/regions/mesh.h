@@ -14,6 +14,15 @@ struct IndexRange {
   bool operator==(const IndexRange&) const = default;
 };
 
+// For many short runs, one vertex-pulling draw per mesh instead of one per run.
+// Each block of 64 consecutive triangles names one first index in the original
+// stream. Only the last block may be partial. See shaders/regions/mesh.slang.
+struct PackedDraw {
+  U vertices = 0;
+  std::vector<U> blocks;
+};
+PackedDraw pack_draw(std::span<const IndexRange> ranges);
+
 class MeshClusters {
  public:
   // Build once from the actual uploaded triangle list. XYZ starts each vertex; stride is

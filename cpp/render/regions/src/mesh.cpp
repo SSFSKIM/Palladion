@@ -93,6 +93,23 @@ struct Projection {
 
 }  // namespace
 
+PackedDraw pack_draw(std::span<const IndexRange> ranges) {
+  PackedDraw draw;
+  U end = 0;
+  for (auto r : ranges) {
+    if (draw.vertices % kLeafIndices || !r.index_count || r.index_count % 3 || r.first_index % 3 ||
+        r.first_index < end || r.index_count > UINT32_MAX - r.first_index)
+      throw std::invalid_argument("invalid order, alignment or extent of mesh runs");
+    end = r.first_index + r.index_count;
+    draw.vertices += r.index_count;
+  }
+  if (draw.vertices) draw.blocks.reserve(1 + (draw.vertices - 1) / kLeafIndices);
+  for (auto r : ranges)
+    for (std::uint64_t i = 0; i < r.index_count; i += kLeafIndices)
+      draw.blocks.push_back(r.first_index + U(i));
+  return draw;
+}
+
 MeshClusters::MeshClusters(std::span<const float> vertices, std::span<const U> indices, U stride)
     : index_count_(U(indices.size())) {
   if (stride < 3 || vertices.size() % stride || indices.size() % 3 || indices.size() > UINT32_MAX)

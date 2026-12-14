@@ -36,6 +36,21 @@ struct Surface {
   }
 };
 
+TEST(MeshClusters, PackingKeepsEveryIndexAndPrimitiveAcrossGapsAndTheShortTail) {
+  const IndexRange runs[] = {{192, 384}, {960, 192}, {1536, 9}};
+  auto packed = pack_draw(runs);
+  ASSERT_EQ(packed.vertices, 585u);
+  ASSERT_EQ(packed.blocks, (std::vector<U>{192, 384, 960, 1536}));
+  U vid = 0;
+  for (auto r : runs)
+    for (U j = 0; j < r.index_count; ++j, ++vid) {
+      U at = packed.blocks[vid / 192] + vid % 192;
+      ASSERT_EQ(at, r.first_index + j);
+      ASSERT_EQ(at / 3, r.first_primitive() + j / 3);
+    }
+  EXPECT_THROW(pack_draw(std::array<IndexRange, 2>{{{0, 3}, {384, 192}}}), std::invalid_argument);
+}
+
 TEST(MeshClusters, AThinObliqueMeshDoesNotInvalidateTheWholeView) {
   std::vector<float> vertices;
   std::vector<U> indices;
