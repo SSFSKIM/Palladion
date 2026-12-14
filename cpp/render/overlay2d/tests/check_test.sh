@@ -64,7 +64,7 @@ expect() {
   : > "$tmp/calls"
   local got=0
   (cd "$tmp" && env "$@" PALLADION_GATE_HOST="$host" MODE="$mode" CALLS="$tmp/calls" \
-    bash cpp/render/overlay2d/check.sh "$tmp/out-$host-$mode" > "$tmp/log" 2>&1) || got=$?
+    bash cpp/render/overlay2d/check.sh "$tmp/out-$host-$mode" ${part-} > "$tmp/log" 2>&1) || got=$?
   if [[ $got != "$want" ]]; then
     echo "FAIL: $host $mode $*: exit $got, wanted $want"; cat "$tmp/log"; exit 1
   fi
@@ -80,6 +80,11 @@ expect 1 mac dropcase
 [[ $(calls) == "metal cover skipped=|kosmickrisp cover skipped=|kosmickrisp all skipped=" ]] ||
   { echo "FAIL: a failed covering battery must keep its executor's identity arms from running: $(calls)"; exit 1; }
 grep -q "AnOverlayThatDrawsNothingWritesZeros did not pass once" "$tmp/log" || { echo "FAIL: dropcase not named"; exit 1; }
+part=cover expect 0 mac ok
+[[ $(calls) == "metal cover skipped=|kosmickrisp cover skipped=" ]] || { echo "FAIL: mac cover runs: $(calls)"; exit 1; }
+part=identity expect 0 mac ok
+[[ $(calls) == "metal all skipped=|kosmickrisp all skipped=" ]] || { echo "FAIL: mac identity runs: $(calls)"; exit 1; }
+part=covering expect 2 mac ok
 expect 1 mac missingcase
 expect 1 mac skip
 expect 1 l4 skip

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # The n4-2d job (C12 N4's 2D nodes): run from the checkout root, inside tools/env.
-#   cpp/render/overlay2d/check.sh <artifacts> [cpu]
+#   cpp/render/overlay2d/check.sh <artifacts> [cpu|cover|identity]
+#   (cover runs part 2's (a) alone; identity its (b) alone, which is launched only once (a)'s result at the same head
+#   has been read as passed on every executor; no argument runs both, (b) gated on (a) per executor.)
 # 1. The CPU part, on every host: every supported scene built into a package (the daemon's build job: no GPU) and the
 #    adapter's strips compared with today's on every frame, under 1 and 8 shutter steps, at every wide-tile width (D4).
 #    On mac and l4, which carry the narrated scenes' blobs, every scene must build (--require-all); on linux a scene
@@ -18,6 +20,7 @@
 set -euo pipefail
 out=${1:?missing artifact directory}
 mode=${2:-gpu}
+case $mode in gpu|cpu|cover|identity) ;; *) echo "n4-2d: unknown mode $mode" >&2; exit 2 ;; esac
 bin=build/release/bin
 blobs=0
 case "${PALLADION_GATE_HOST-}" in
@@ -130,11 +133,13 @@ battery() {
 
 rc=0
 for executor in ${executors//,/ }; do
-  if ! battery "$PWD/$bin/pld-overlay2d-check" "$executor" cover "$covering" PLD_OVERLAY2D_FRAMES=cover; then
+  if [[ $mode != identity ]] &&
+     ! battery "$PWD/$bin/pld-overlay2d-check" "$executor" cover "$covering" PLD_OVERLAY2D_FRAMES=cover; then
     echo "n4-2d: $executor: the validated covering battery failed; its identity arms do not run"
     rc=1
     continue
   fi
+  [[ $mode == cover ]] && continue
   battery "$(unvalidated_bin "$executor")" "$executor" identity "$identity" PLD_OVERLAY2D_FRAMES=all \
     PALLADION_GPU_NO_VALIDATION=1 || rc=1
 done
