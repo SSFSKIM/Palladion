@@ -994,6 +994,82 @@ TEST(SceneCorpus, ASeamsClosingPieceCountsInTheAnchorAndTheCullWhateverItsDecisi
   EXPECT_GT(c->past_switch_world, 0u);
 }
 
+/// C3 V7's A2 below K5.d's switch: the clip keeps a closed subpath's weld only where the chord the
+/// stroker closes stays off the frame through narrowed_transform(world), while a draw in view is
+/// placed by its step's header times its placement (compose.h), which associates otherwise. The
+/// medium read of d364e1259's scene: a 4 x 4 frame, the view group at scale 2^32 and y 512, a group
+/// below it at y 2^31, and a plot at y -2^31 and scale 2^-32 through (0, 0), (-2, -1024),
+/// (2, -1024) and back. Production composes 2^63 + 512 to 2^63, so the plot's world is the
+/// identity; the placement cancels first (2^31 - 2^31) and the header keeps its 512. The clip cuts
+/// the loop at the box's edge, y -512, and welds it through its seam; the run's ends lie about
+/// 2^-31 apart in scene units, so the stroker closes them, with a chord beyond three quarters of
+/// the box at production's transform and through the frame at the composed one. So the plot, whose
+/// cut holds a seam, is written own (Writer::weld_placed_apart): every draw of it is placed as
+/// production places it, bit for bit. The same plot left open holds no seam, and stays in view,
+/// composed apart from production's transform (compare.h's bound admits it).
+TEST(SceneCorpus, AWeldInViewIsPlacedWhereTheGuardTestedItsChord) {
+  for (const bool closed : {true, false}) {
+    const char* name = closed ? "weld-in-view-placed-closed" : "weld-in-view-placed-open";
+    Package s;
+    s.pkg->composition->frame_size = std::make_unique<S::Vec2>(4, 4);
+    s.t().root = s.frames(2);
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    s.base(view, P::Scale, constant({0x1p32, 0x1p32, 1}));
+    s.base(view, P::Translation, constant({0, 512, 0}));
+    const auto mid = s.group(view);
+    s.base(mid, P::Translation, constant({0, 0x1p31, 0}));
+    const auto plot = s.sampled(mid, 0, 1, 2, {0, 0, -2, -1024, 2, -1024, 0, closed ? 0.0 : -0.5});
+    s.base(plot, P::Translation, constant({0, -0x1p31, 0}));
+    s.base(plot, P::Scale, constant({0x1p-32, 0x1p-32, 1}));
+    styled(s, plot, 0.04, 0);
+    auto built = build(s);
+    ASSERT_TRUE(built) << name;
+    expect_same(name, *built);
+    ir::Diagnostics d;
+    auto e = eval::SceneEvaluator::create(*built->container, d);
+    ASSERT_TRUE(e) << messages(d);
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    std::size_t placed = 0, apart = 0, in_view = 0;
+    for (std::int64_t f = 0; f < e->duration(); ++f) {
+      const auto desc = w.describe(f, 1, d);
+      ASSERT_TRUE(desc) << name << " frame " << f << "\n" << messages(d);
+      const std::vector<std::uint8_t> bytes = snapshot_of(*e, f);
+      ASSERT_FALSE(bytes.empty()) << name << " frame " << f;
+      const S::FrameSnapshot& snap = eval::test::root(bytes);
+      ASSERT_TRUE(snap.overlay() && snap.overlay()->steps() && snap.overlay()->steps()->size() == 1) << name;
+      const auto* want = snap.overlay()->steps()->Get(0)->draws();
+      const OverlayStep& step = *desc->overlay[0];
+      std::vector<const Draw2*> shown;  // as to_snapshot writes them: those that show after composing
+      for (const Draw2* r : step.draws)
+        if (r->place != Place::InView || composed_shows(*r, step.header)) shown.push_back(r);
+      ASSERT_TRUE(want) << name << " frame " << f;
+      ASSERT_EQ(shown.size(), want->size()) << name << " frame " << f;
+      for (std::size_t j = 0; j < shown.size(); ++j) {
+        const Affine2 got = composed_transform(*shown[j], step.header);
+        const auto* m = want->Get(flatbuffers::uoffset_t(j))->transform()->m();
+        bool same = true;
+        for (std::size_t k = 0; k < 6; ++k)
+          same = same && std::bit_cast<std::uint32_t>(got[k]) == std::bit_cast<std::uint32_t>(m->Get(flatbuffers::uoffset_t(k)));
+        ++placed;
+        apart += !same;
+        in_view += shown[j]->place == Place::InView;
+      }
+    }
+    EXPECT_GT(placed, 0u) << name;
+    if (closed) {
+      EXPECT_EQ(apart, 0u) << name;  // written own: production's transform, which the guard read
+      EXPECT_GT(w.counts().own_by_range, 0u) << name;
+    } else {
+      // No seam: A2 leaves its placement to N1, in view, where the scene composes apart.
+      EXPECT_EQ(in_view, placed) << name;
+      EXPECT_GT(apart, 0u) << name;
+    }
+  }
+}
+
 TEST(SceneCorpus, AnInWorldCardWhoseContentHoldsWhileItMoves) {
   Package s;
   Spans span{s, {}};

@@ -195,6 +195,13 @@ class Writer {
                                       const curve::Affine& map);
   std::optional<GeometryRef> narrowed(const EvaluatedNode& n, std::uint32_t i, const ir::Hash& identity,
                                       bool clipped, const curve::Affine& map);
+  /// C3 V7's A2: whether node i's plot, in view in scene `k` and below K5.d's switch, is placed
+  /// apart from where the clip's weld took it. Its stroke's closing chords were kept off the frame
+  /// through narrowed_transform(world) (eval::chord_stays_off); the consumers compose its step's
+  /// header with its placement instead (compose.h composed_transform). True where the two differ in
+  /// any bit and its cut, by `map`, holds a seam. `relative`: its view map (view_map).
+  bool weld_placed_apart(const EvaluatedNode& n, std::uint32_t i, std::size_t k, const Scene& sc,
+                         const eval::Mat4& relative, const curve::Affine& map);
   void lattice(const EvaluatedNode& n, std::uint32_t i, std::vector<Draw2>& out, const Scene* scene, std::size_t k);
   /// Realizer::draws: node i's draws from scene `k` of the frame (or the resident scene, or a
   /// card's content) into `out`.

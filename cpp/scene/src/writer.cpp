@@ -25,6 +25,7 @@
 #include "palladion/eval/curve_clip.h"
 #include "palladion/eval/lattice_lines.h"
 #include "palladion/eval/trail.h"
+#include "palladion/scene/compose.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
 #include "compare.h"
@@ -368,6 +369,25 @@ std::optional<GeometryRef> Writer::narrowed(const EvaluatedNode& n, std::uint32_
   return out;
 }
 
+bool Writer::weld_placed_apart(const EvaluatedNode& n, std::uint32_t i, std::size_t k, const Scene& sc,
+                               const eval::Mat4& relative, const curve::Affine& map) {
+  // The transform every consumer takes (the step's header, header_of, times the placement), and the
+  // one the guard imaged the chords through, compared by their float32 bits at each step the plot is
+  // written: a clipped plot is written again whenever its header or a local below the group moves
+  // (still_holds), and past the switch it is re-based, which writes exactly the guard's transform.
+  const EvaluatedNode& g = node(sc, e_.view_group);
+  Draw2 d;
+  d.place = Place::InView;
+  d.placement = eval::affine2(relative);
+  const Affine2 composed = composed_transform(d, OverlayHeader{eval::affine2(g.world), g.stroke_scale});
+  const curve::Affine w = eval::narrowed_transform(n.world);
+  const Affine2 guarded{w.a, w.b, w.c, w.d, w.e, w.f};
+  if (same_bits(composed, guarded)) return false;
+  const std::vector<eval::CutSeam>* seams = nullptr;  // the frame's cut, reused (rebased_draws made it)
+  drawn_once(n, i, map, nullptr, source_identity(i, k), &seams);
+  return !seams->empty();
+}
+
 const ConstantGeometry& Writer::constant_geometry(const EvaluatedNode& n, std::uint32_t i) {
   Slot<ConstantGeometry>& slot = ctx_.resident->geometry[i];
   if (const ConstantGeometry* g = slot.get()) {
@@ -598,6 +618,23 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
                     eval::stroke_shows(eval::stroke_width(n), alpha) ? std::optional(stroke) : std::nullopt, width,
                     opacity, map, *relative))
     return;
+  // C3 V7's A2: a plot cut to the view keeps a closed subpath's weld only where the chord the
+  // stroker closes stays off the frame through the transform production writes for the draw. Where
+  // its composed placement differs from that transform in any bit and its cut holds a seam
+  // (weld_placed_apart), the draw is written own as at exceptional values: production's transform,
+  // scene map and width, so every weld written is placed where the guard tested it.
+  if (place == Place::InView && !by_range && prep(i).clipped_curve &&
+      weld_placed_apart(n, i, k, *scene, *relative, map)) {
+    place = Place::Own;
+    by_range = true;
+    if (!stroke_by_range) {
+      stroke_by_range = true;
+      ++ctx_.counts->own_by_range;
+      drew_by_range_ = true;
+      strokes = eval::stroke_shows(eval::stroke_width(n), alpha);
+      if (!fills && !strokes) return;
+    }
+  }
   const auto geom = geometry(n, i, k, map);
   if (!geom) return;
   // A draw in view: its placement in the group's coordinates, binary64 (the locals below the
