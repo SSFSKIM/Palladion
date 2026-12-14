@@ -2413,6 +2413,9 @@ def _exported_fixtures(a, b, line, arrow):
         "LaggedStartMap": P.LaggedStartMap(P.Rotate, P.VGroup(a)),
         "ChangeSpeed": P.ChangeSpeed(P.Rotate(a), speedinfo={0.5: 2.0}),
         "AnimationBuilder": a.animate.next_to(b, P.LEFT),
+        "AddUpdater": P.AddUpdater(a, lambda m, dt: m.shift(P.RIGHT * dt)),
+        "RemoveUpdater": P.RemoveUpdater(a, lambda m, dt: m.shift(P.RIGHT * dt)),
+        "ClearUpdaters": P.ClearUpdaters(a),
         "ChangingDecimal": _on_a_number(lambda d: P.ChangingDecimal(d, lambda t: 5 * t)),
         "ChangeDecimalToValue": _on_a_number(lambda d: P.ChangeDecimalToValue(d, 5)),
     }
@@ -2462,6 +2465,9 @@ _RECEIVERS = {
     "Circumscribe": ("own",),  # a frame it makes around a when made
     "Broadcast": ("own",),  # copies of a made when made
     "ShowPassingFlashWithThinningStrokeWidth": ("own",),  # copies of a made when made
+    # An updater item writes no property and stands only between the root Sequential's children:
+    # its footprint is its handle's.
+    "AddUpdater": ("a",), "RemoveUpdater": ("a",), "ClearUpdaters": ("a",),
     # V6: the number's value tracker (its one key) and the number it puts on screen, both of its own
     "ChangingDecimal": ("own",),
     "ChangeDecimalToValue": ("own",),
@@ -2474,6 +2480,7 @@ def test_every_exported_animation_writes_exactly_what_its_class_declares() -> No
     footprints (`_footprint`), read as the pass reads them, touch exactly the
     declared objects' families (and nodes of its own only where `own` is declared for writes). A
     new class fails until it is declared, whatever objects it takes, directly or in a group."""
+    from palladion.animation.updaters import UpdaterRefused
     from palladion.timeline.compile import Compiler
 
     def leaves(x):
@@ -2503,8 +2510,8 @@ def test_every_exported_animation_writes_exactly_what_its_class_declares() -> No
             s.timeline = TL.Sequential(x)
             try:
                 s.to_wire()
-            except NotImplementedError:  # a refusal after the pass read them (Blink), or before it
-                pass
+            except (NotImplementedError, UpdaterRefused):  # a refusal after the pass read them (Blink, an
+                pass  # updater item under this clock), or before it
         if not W:  # refused before the pass (ChangeSpeed, an elastic Hold): read on its own
             for leaf in leaves(x):
                 W.update(fp(leaf))
