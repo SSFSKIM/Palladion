@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "palladion/ir/snapshot.h"
+#include "palladion/ir/hash.h"
 #include "palladion/render/frame/view_transform.h"
 #include "ocio_views.h"
 #include "palladion/render/tier0/overlay.h"
@@ -35,13 +36,14 @@ constexpr uint32_t kFlagRuns = 1, kFlagOverlayEntity = 4;
 
 // The composite's variants, one per kind of step (composite_common.slang's COMPOSITE_STEP and
 // COMPOSITE_ENTITY), so that each pipeline declares exactly what its step writes.
-enum StepKind : uint32_t { kOne, kOneEntity, kRun, kRunEntity, kLast, kStepKinds };
+enum StepKind : uint32_t { kOne, kOneEntity, kRun, kRunEntity, kLast, kFold, kTileFold, kTileRunEntity, kTileRun, kTileLast, kStepKinds };
 using SourceFn = const ShaderSource& (*)();
 constexpr SourceFn kCompositeSources[2][kStepKinds] = {
     {shaders::composite_2d_one, shaders::composite_2d_one_entity, shaders::composite_2d_run, shaders::composite_2d_run_entity,
      shaders::composite_2d_last},
     {shaders::composite_3d_one, shaders::composite_3d_one_entity, shaders::composite_3d_run, shaders::composite_3d_run_entity,
-     shaders::composite_3d_last}};
+     shaders::composite_3d_last,shaders::composite_3d_fold,shaders::composite_3d_tiles_fold,shaders::composite_3d_tiles_run_entity,
+     shaders::composite_3d_tiles_run,shaders::composite_3d_tiles_last}};
 
 struct CompositeUniforms {  // composite_common.slang
   uint32_t size[4];
@@ -211,6 +213,9 @@ struct FrameRenderer::Impl {
   S::PresetSettingsT settings;
   std::string variant;
   uint32_t width, height, steps;
+  // Only this spike's immutable resources, single slot, no captures or overlapping submissions.
+  bool reuse = false;
+  std::optional<std::pair<ir::Hash,ir::Hash>> ready, pending;
   FrameOptions opt;
   bool profile = false;    // FrameOptions::profile on a device whose timestamps bracket work
   uint32_t passes = 0;     // FrameOptions::passes on such a device, else 0
@@ -290,7 +295,7 @@ struct FrameRenderer::Impl {
         opt(o),
         pool(threads_of(p, o)),
         builder(pool),
-        overlay(d, slots_of(p, o), o.overlay_binding_limit),
+        overlay(d, slots_of(p, o), o.overlay_binding_limit,o.sparse),
         frame_slots(d, slots_of(p, o)) {
     if (!p.table.settings) throw std::invalid_argument("FrameRenderer: the resolved preset has no settings");
     settings = *p.table.settings;
@@ -312,7 +317,7 @@ struct FrameRenderer::Impl {
       dummy_ro = buffer(16, kBufStorage, "frame.dummy");
       view_tables = buffer(detail::kOcio.table_floats * 4, kBufStorage | kBufCopyDst, "frame.view_tables");
       if (detail::kOcio.table_floats) dev.writeBuffer(view_tables, 0, detail::kOcio.table, detail::kOcio.table_floats * 4);
-      if (steps > 1) {
+      if (steps > 1 && !o.fold) {
         const uint64_t bytes = uint64_t(width) * height * 16;
         run_ow = buffer(bytes, kBufStorage, "frame.run.ow");
         run_s = buffer(bytes, kBufStorage, "frame.run.s");
@@ -494,7 +499,9 @@ struct FrameRenderer::Impl {
   void composite(CommandEncoder& enc, Slot& s, uint32_t k) {
     const bool three_d = s.stats.tier1;
     const tier0::GpuOutput& y5 = s.y5;
-    const StepKind kind = step_kind(k, s.entity_requested);
+    StepKind kind = step_kind(k, s.entity_requested);
+    if(opt.fold) kind=opt.sparse?kTileFold:kFold;
+    else if(opt.sparse) kind=k==0?kTileRunEntity:(k+1==steps?kTileLast:kTileRun);
     Composite& comp = composite_of(three_d, kind);
     // CompositeParams' fields in order: those a variant lacks are not bound (composite_common.slang).
     BindGroupEntry e0[9];
@@ -504,15 +511,15 @@ struct FrameRenderer::Impl {
       e0[n++] = e;
     };
     add({0, s.uniforms, uint64_t(k) * kUniformStride, sizeof(CompositeUniforms)});
-    add({0, y5.overlay ? y5.overlay : dummy_ro, 0, y5.overlay ? uint64_t(y5.steps) * width * height * 16 : 0});
+    add({0, y5.overlay ? y5.overlay : dummy_ro, 0, y5.overlay ? (opt.sparse ? y5.overlay->desc.size : uint64_t(y5.steps) * width * height * 16) : 0});
     if (three_d) add({0, view_tables});
-    if (kind != kRun && kind != kRunEntity) add({0, nullptr, 0, 0, s.target});
-    if (kind == kRun || kind == kRunEntity || kind == kLast) {
+    if (kind != kRun && kind != kRunEntity && kind != kTileRun && kind != kTileRunEntity) add({0, nullptr, 0, 0, s.target});
+    if (kind == kRun || kind == kRunEntity || kind == kLast || kind >= kTileRunEntity) {
       add({0, run_ow});
       add({0, run_s});
       add({0, frame_out});
     }
-    const bool entity = kind == kOneEntity || kind == kRunEntity;
+    const bool entity = kind == kOneEntity || kind == kRunEntity || kind == kFold || kind == kTileFold || kind == kTileRunEntity;
     if (entity) {
       add({0, y5.entity ? y5.entity : dummy_ro, 0, y5.entity ? uint64_t(width) * height * 4 : 0});
       add({0, s.entity});
@@ -557,6 +564,7 @@ struct FrameRenderer::Impl {
       u.overlay[3] = (ov == steps && steps > 1 ? kFlagRuns : 0u) | (s.y5.entity ? kFlagOverlayEntity : 0u);
       for (int c = 0; c < 3; ++c) u.background[c] = s.background[size_t(c)];
       u.view[0] = s.view_id;
+      if(opt.sparse) u.view[1]=s.y5.stride;
       std::memcpy(&bytes[k * kUniformStride], &u, sizeof u);
     }
     dev.writeBuffer(s.uniforms, 0, bytes.data(), bytes.size());
@@ -566,11 +574,12 @@ struct FrameRenderer::Impl {
   void record_frame(CommandEncoder& enc, uint32_t index, Slot& s) {
     for (BindGroup* g : s.groups) dev.destroy(g);
     s.groups.clear();
-    if (s.stats.tier1) tier1->begin(index, *s.prepared);
+    if (s.stats.tier1 && !reuse) tier1->begin(index, *s.prepared);
     s.stats.composites = s.stats.views = 0;
     Tier1Timer timer(*this, s.stamps);
     for (uint32_t k = 0; k < steps; ++k) {
-      if (s.stats.tier1 && k < s.stats.steps_3d) {
+      if (k && opt.fold) break;
+      if (s.stats.tier1 && !reuse && k < s.stats.steps_3d) {
         const size_t step = open(enc, s.stamps, Pass::Step3D);
         ++s.stats.views;
         tier1->record(enc, index, *s.prepared, k, passes ? &timer : nullptr);
@@ -629,10 +638,19 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
       const expr::Evaluator ev = I.settings.expr_evaluator == S::ExprEvaluator::Kernel ? expr::Evaluator::Kernel : expr::Evaluator::Tape;
       I.tier1 = std::make_unique<tier1::Tier1Pass>(I.dev, I.width, I.height, uint32_t(I.slot.size()), lim, I.variant, ev);
     }
-    prepared = I.tier1->prepare(snap, I.steps, in.resources);
-    stats.steps_3d = tier1::Tier1Pass::steps_3d(*prepared);
+    if(I.opt.hold_view) {
+      I.pending=std::pair(ir::canonical_hash(*snap.view()),ir::canonical_hash(*snap.tier1()));
+      I.reuse=I.ready==I.pending;
+      if(!I.reuse) I.ready.reset();
+    }
+    if(!I.reuse) prepared = I.tier1->prepare(snap, I.steps, in.resources);
+    stats.steps_3d = I.reuse ? 1 : tier1::Tier1Pass::steps_3d(*prepared);
   }
 
+  if ((I.opt.fold || I.opt.sparse || I.opt.hold_view) &&
+      (I.slot.size()!=1 || in.capture || !in.entity || I.steps!=8 || !stats.tier1 ||
+       ((I.opt.hold_view || I.opt.fold) && stats.steps_3d!=1) || snap.overlay()->steps()->size()!=8))
+    throw std::logic_error("spike shape");
   const tier0::PathResource paths = [&](const S::Hash256& h) -> std::span<const uint8_t> {
     if (!in.resources) return {};
     ir::Hash k;
@@ -726,7 +744,7 @@ FrameOutput FrameRenderer::finish(Ticket t) {
   // device's error nested; any other in the window, from failedBetween.
   try {
     I.dev.wait(s.serial);
-    if (s.stats.tier1) {
+    if (s.stats.tier1 && !I.reuse) {
       for (;;) {
         tier1::Usage u;
         try {
@@ -770,6 +788,7 @@ FrameOutput FrameRenderer::finish(Ticket t) {
   end();
   // By the indices the recording's own writes returned: a capture may write timestamps between them.
   I.read_times(s);
+  if(I.opt.hold_view && !I.dev.errorCount()) I.ready=I.pending;
   if (I.tier1) s.stats.tier1_bytes = I.tier1->device_bytes();
   FrameOutput o;
   o.target = s.target;

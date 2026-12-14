@@ -108,10 +108,23 @@ struct OverlayRec {
     float a;
     float4 b;  // alpha at the four 3D sample positions
 };
+#ifdef TILES
+uint tileBase(uint pix) {
+    uint w = gC.u.size.x;
+    uint x = pix % w, y = pix / w;
+    uint tb = gC.overlay[(y / 4u) * ((w + 63u) / 64u) + x / 64u].x;
+    return tb == 0u ? 0u : tb + (y % 4u) * 64u + x % 64u;
+}
+#endif
 OverlayRec overlayAt(uint step, uint pix) {
     OverlayRec r;
     r.raw = uint4(0);
+#ifdef TILES
+    uint base = tileBase(pix);
+    if (base != 0u) r.raw = gC.overlay[base + step * gC.u.view.y];
+#else
     if (gC.u.overlay.x != 0u) r.raw = gC.overlay[step * gC.u.size.x * gC.u.size.y + pix];
+#endif
     float2 rg = unpackHalf2(r.raw.x), ba = unpackHalf2(r.raw.y), b01 = unpackHalf2(r.raw.z), b23 = unpackHalf2(r.raw.w);
     r.o = float3(rg, ba.x);
     r.a = ba.y;
@@ -141,7 +154,7 @@ void writeFinal(int2 p, float3 lin) {
 
 // The step's parts O' (xyz), W' (w) and S' at one pixel, then the run bookkeeping.
 void accumulate(int2 p, uint pix, float4 ow, float3 s, OverlayRec ov) {
-#if COMPOSITE_STEP == COMPOSITE_ONE
+#if COMPOSITE_STEP == COMPOSITE_ONE || COMPOSITE_STEP == 3
     writeFinal(p, closeRun(ow, float4(s, 1.0), ov));
 #else
     uint k = gC.u.size.z, n = gC.u.size.w;
@@ -161,7 +174,11 @@ void accumulate(int2 p, uint pix, float4 ow, float3 s, OverlayRec ov) {
         }
     }
 #if COMPOSITE_STEP == COMPOSITE_LAST
+#ifdef TILES
+    if (k > 0u && !split && tileBase(pix) != 0u) acc = gC.frameOut[pix].xyz;
+#else
     if (k > 0u && !split) acc = gC.frameOut[pix].xyz;
+#endif
     acc += (runS.w / float(n)) * closeRun(runOW, runS, ov);
     writeFinal(p, acc);
 #else
@@ -169,7 +186,11 @@ void accumulate(int2 p, uint pix, float4 ow, float3 s, OverlayRec ov) {
     gC.runS[pix] = runS;
     // The closed runs' shares change only where a run closes; elsewhere frameOut keeps its value
     // (K6.f: reading and rewriting it at every step was 32 of the 132 bytes a step moves per pixel).
+#ifdef TILES
+    if ((k == 0u || split) && tileBase(pix) != 0u) gC.frameOut[pix] = float4(acc, 0.0);
+#else
     if (k == 0u || split) gC.frameOut[pix] = float4(acc, 0.0);
+#endif
 #endif
 #endif
 }
@@ -177,7 +198,12 @@ void accumulate(int2 p, uint pix, float4 ow, float3 s, OverlayRec ov) {
 // FD5's entity at the pixel: the overlay's where it has one, else the 3D pass's.
 void writeEntity(uint pix, uint entity3d) {
 #if COMPOSITE_ENTITY
+#ifdef TILES
+    uint e2d = 0u;
+    if (tileBase(pix) != 0u) e2d = gC.overlayEntity[pix];
+#else
     uint e2d = (gC.u.overlay.w & kFlagOverlayEntity) != 0u ? gC.overlayEntity[pix] : 0u;
+#endif
     gC.entityOut[pix] = e2d != 0u ? e2d : entity3d;
 #endif
 }

@@ -15,6 +15,29 @@ struct BackdropParams {
 };
 ParameterBlock<BackdropParams> gB;
 
+#if COMPOSITE_STEP == 3
+void backdrop(int2 p, OverlayRec ov, out float4 ow, out float3 s) {
+    uint e = gB.edge.Load(int3(p, 0));
+    if (e == 0u) {
+        ow = gB.ow.Load(int3(p, 0));
+        s = gB.s.Load(int3(p, 0)).xyz;
+    } else {
+        float4 q = float4(1.0) - ov.b;
+        float qsum = q.x + q.y + q.z + q.w;
+        q = qsum > 0.0 ? q / qsum : float4(0.25);
+        ow = float4(0);
+        s = float3(0);
+        for (uint j = 0; j < 4; ++j) {
+            uint base = ((e - 1u) * 4u + j) * 4u;
+            float2 o01 = unpackHalf2(gB.store[base + 0]), ob = unpackHalf2(gB.store[base + 1]);
+            float2 s01 = unpackHalf2(gB.store[base + 2]), sb = unpackHalf2(gB.store[base + 3]);
+            ow += q[j] * float4(o01, ob);
+            s += q[j] * float3(s01, sb.x);
+        }
+    }
+}
+
+#endif
 // A frame with Tier-1 content: the step's Y10, weighted by the overlay's b_s where the samples differ.
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -26,6 +49,27 @@ void csComposite3D(uint3 t : SV_DispatchThreadID) {
 #if COMPOSITE_ENTITY
     writeEntity(pix, gB.entity.Load(int3(p, 0)));
 #endif
+#if COMPOSITE_STEP == 3
+    float4 runOW = 0.0, runS = 0.0;
+    float3 acc = 0.0;
+    uint n = gC.u.size.w;
+    for (uint k = 0; k < n; ++k) {
+        OverlayRec next = overlayAt(k, pix);
+        if (any(next.raw != ov.raw)) {
+            acc += (runS.w / float(n)) * closeRun(runOW, runS, ov);
+            runOW = 0.0;
+            runS = 0.0;
+        }
+        ov = next;
+        float4 ow;
+        float3 s;
+        backdrop(p, ov, ow, s);
+        runOW += ow;
+        runS += float4(s, 1.0);
+    }
+    acc += (runS.w / float(n)) * closeRun(runOW, runS, ov);
+    writeFinal(p, acc);
+#else
     uint e = gB.edge.Load(int3(p, 0));
     float4 ow;
     float3 s;
@@ -47,4 +91,5 @@ void csComposite3D(uint3 t : SV_DispatchThreadID) {
         }
     }
     accumulate(p, pix, ow, s, ov);
+#endif
 }

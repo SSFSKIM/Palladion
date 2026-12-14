@@ -125,7 +125,8 @@ struct GpuResolve::Impl {
 
   uint64_t limit;  // bytes one storage binding may hold
 
-  Impl(rhi::Device& d, uint32_t n, uint64_t cap) : dev(d), slots(n) {
+  bool sparse;
+  Impl(rhi::Device& d, uint32_t n, uint64_t cap, bool tiles) : dev(d), slots(n), sparse(tiles) {
     limit = std::min(dev.caps().maxStorageBufferBindingSize, cap ? cap : UINT64_MAX);
     try {
       create();
@@ -136,8 +137,8 @@ struct GpuResolve::Impl {
   }
 
   void create() {
-    const rhi::ShaderSource& src = shaders::tier0_resolve();
-    const rhi::ShaderSource& esrc = shaders::tier0_resolve_entity();
+    const rhi::ShaderSource& src = sparse ? shaders::tiles() : shaders::tier0_resolve();
+    const rhi::ShaderSource& esrc = sparse ? shaders::tiles_entity() : shaders::tier0_resolve_entity();
     module = rhi::createShaderModule(dev, src);
     entity_module = rhi::createShaderModule(dev, esrc);
     layout = rhi::createBindGroupLayout(dev, src, 0);
@@ -238,7 +239,25 @@ struct GpuResolve::Impl {
     const uint32_t W = steps.empty() ? 0 : uint32_t(steps[0]->width), H = steps.empty() ? 0 : uint32_t(steps[0]->height);
     if (!check(steps, entity)) return {nullptr, nullptr, W, H, 0};  // an empty overlay: no buffer (Y5)
     const uint32_t n = uint32_t(steps.size());
-    const uint64_t overlay_bytes = uint64_t(n) * W * H * kY5RecordBytes, entity_bytes = uint64_t(W) * H * 4;
+    // Keep a tile if ANY step has a command there. Even empty steps write it (transparent).
+    std::vector<uint32_t> bases, header;
+    uint32_t stride = W*H;
+    if (sparse) {
+      const size_t tiles = steps.front()->tiles.size()/4;
+      stride = 0;
+      header.resize(tiles*4);
+      bases.resize(tiles);
+      for (auto* step:steps) {
+        if (step->wide_w!=64 || step->tiles.size()!=tiles*4) throw std::logic_error("tile dimensions");
+        for (size_t i=0;i<tiles;i++) bases[i] |= step->tiles[i*4+1];
+      }
+      for (size_t i=0;i<tiles;i++) if(bases[i]) {
+        header[4*i]=bases[i]=uint32_t(tiles)+stride;
+        stride+=256;
+      }
+    }
+    const uint64_t overlay_bytes = (uint64_t(n)*stride+bases.size())*kY5RecordBytes, entity_bytes = uint64_t(W)*H*4;
+    if (overlay_bytes > limit) throw std::runtime_error("oversized overlay");
     Slot& S = slots[slot];
 
     // Pack every step into the words and paints of the slot.
@@ -250,9 +269,11 @@ struct GpuResolve::Impl {
       S.words_host.insert(S.words_host.end(), v.begin(), v.end());
       return uint32_t(base);
     };
+    if (sparse) append(bases);
+    std::vector<StepUniforms> counts(n);
     for (uint32_t i = 0; i < n; ++i) {
       const StripBuffer& sb = *steps[i];
-      StepUniforms u{};
+      StepUniforms& u=counts[i];
       u.tiles_x = uint32_t(sb.tiles_x);
       u.wide_w = uint32_t(sb.wide_w);
       u.width = W;
@@ -260,14 +281,24 @@ struct GpuResolve::Impl {
       u.tile_base = append(sb.tiles);
       u.cmd_base = append(sb.commands);
       u.data_base = append(sb.data);
+      if (sparse) {
+        auto compact = [&](const auto& list,uint32_t& base,uint32_t& count) {
+          base = uint32_t(S.words_host.size());
+          for(auto id:list) if(bases[id]) S.words_host.push_back(id);
+          count=uint32_t(S.words_host.size())-base;
+        };
+        compact(sb.simple,u.simple_base,u.simple_n);
+        compact(sb.complex,u.complex_base,u.complex_n);
+      } else {
       u.simple_base = append(sb.simple);
       u.simple_n = uint32_t(sb.simple.size());
       u.complex_base = append(sb.complex);
       u.complex_n = uint32_t(sb.complex.size());
+      }
       u.paint_base = uint32_t(S.paints_host.size());
       S.paints_host.insert(S.paints_host.end(), sb.paints.begin(), sb.paints.end());
       u.sample_bits = sb.sample_bits;
-      u.out_base = i * W * H;
+      u.out_base = i * stride;
       std::memcpy(&S.uniforms_host[size_t(kUniformStride) * i], &u, sizeof u);
     }
     const uint64_t words_bytes = S.words_host.size() * 4, paints_bytes = S.paints_host.size() * sizeof(Paint);
@@ -276,7 +307,8 @@ struct GpuResolve::Impl {
     ensure(S, S.words, words_bytes, limit, kBufStorage | kBufCopyDst, "tier0.words");
     ensure(S, S.paints, paints_bytes, limit, kBufStorage | kBufCopyDst, "tier0.paints");
     ensure(S, S.uniforms, S.uniforms_host.size(), UINT64_MAX, kBufUniform | kBufCopyDst, "tier0.uniforms");
-    ensure(S, S.overlay, overlay_bytes, limit, kBufStorage | kBufCopySrc, "tier0.overlay");
+    ensure(S, S.overlay, overlay_bytes, limit, kBufStorage | kBufCopySrc | (sparse ? kBufCopyDst : 0u), "tier0.overlay");
+    if (sparse) dev.writeBuffer(S.overlay,0,header.data(),header.size()*4);
     if (entity) ensure(S, S.entity, entity_bytes, limit, kBufStorage | kBufCopySrc, "tier0.entity");
     dev.writeBuffer(S.words, 0, S.words_host.data(), words_bytes);
     if (paints_bytes) dev.writeBuffer(S.paints, 0, S.paints_host.data(), paints_bytes);
@@ -312,8 +344,8 @@ struct GpuResolve::Impl {
       const StripBuffer& sb = *steps[i];
       const bool ent = entity && i == 0;
       const uint32_t tpg = kGroupThreads / (uint32_t(sb.wide_w) * kTileRows);  // wide tiles per group
-      for (auto [pipe, count] : {std::pair{ent ? simple_entity : simple, sb.simple.size()},
-                                 std::pair{ent ? complex_entity : complex, sb.complex.size()}}) {
+      for (auto [pipe, count] : {std::pair{ent ? simple_entity : simple, counts[i].simple_n},
+                                 std::pair{ent ? complex_entity : complex, counts[i].complex_n}}) {
         if (!count) continue;
         uint32_t groups = uint32_t((count + tpg - 1) / tpg);
         pass->setPipeline(pipe);
@@ -323,7 +355,7 @@ struct GpuResolve::Impl {
       }
     }
     pass->end();
-    return {S.overlay, entity ? S.entity : nullptr, W, H, n};
+    return {S.overlay, entity ? S.entity : nullptr, W, H, n, stride};
   }
 };
 
@@ -334,9 +366,9 @@ Y5TooLarge::Y5TooLarge(const char* b, uint64_t n, uint64_t l)
       needed(n),
       limit(l) {}
 
-GpuResolve::GpuResolve(rhi::Device& device, uint32_t slots, uint64_t binding_limit) {
+GpuResolve::GpuResolve(rhi::Device& device, uint32_t slots, uint64_t binding_limit, bool sparse) {
   if (slots == 0) throw std::invalid_argument("tier0: at least one slot");
-  impl_ = std::make_unique<Impl>(device, slots, binding_limit);
+  impl_ = std::make_unique<Impl>(device, slots, binding_limit, sparse);
 }
 GpuResolve::~GpuResolve() = default;
 

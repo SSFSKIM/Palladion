@@ -229,7 +229,12 @@ void store<E : IEntitySink>(Site s, float4 c, Points p) {
     if (s.px >= U.width || s.py >= U.height) return;
     uint i = s.py * U.width + s.px;
     float4 b = float4(1.0) - p.t;
-    gR.overlay[U.out_base + i] = uint4(f2h(c.x) | (f2h(c.y) << 16), f2h(c.z) | (f2h(c.w) << 16),
+#ifdef TILES
+    uint dst = gR.words[s.tile] + s.ly * 64u + s.lx;
+#else
+    uint dst = i;
+#endif
+    gR.overlay[U.out_base + dst] = uint4(f2h(c.x) | (f2h(c.y) << 16), f2h(c.z) | (f2h(c.w) << 16),
                                        f2h(b.x) | (f2h(b.y) << 16), f2h(b.z) | (f2h(b.w) << 16));
     E.write(i, p.entity);
 }

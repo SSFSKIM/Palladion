@@ -109,7 +109,7 @@ struct GpuOutput {
   rhi::Buffer* overlay = nullptr;  // Y5 records, every step; null when the overlay is empty
   rhi::Buffer* entity = nullptr;   // Y5 entity indices, the first step; null unless requested and non-empty
   uint32_t width = 0, height = 0;
-  uint32_t steps = 0;  // the steps given, or 0 when no step has a visible draw (nothing recorded)
+  uint32_t steps = 0, stride = 0;  // the steps given, or 0 when no step has a visible draw (nothing recorded)
 };
 
 // Uploads strip buffers and records their resolve. Resources are kept per slot (frames in flight,
@@ -118,7 +118,7 @@ class GpuResolve {
  public:
   // Creates the pipelines; throws std::runtime_error if the device refuses them. `binding_limit`:
   // the most bytes one buffer binding may hold, below the device's own limit (0: the device's).
-  GpuResolve(rhi::Device& device, uint32_t slots = 1, uint64_t binding_limit = 0);
+  GpuResolve(rhi::Device& device, uint32_t slots = 1, uint64_t binding_limit = 0, bool sparse=false);
   ~GpuResolve();
   GpuResolve(const GpuResolve&) = delete;
   GpuResolve& operator=(const GpuResolve&) = delete;
