@@ -48,7 +48,7 @@ add_test(NAME pld_overlay2d_strips_corpus
           --out "${CMAKE_CURRENT_BINARY_DIR}/strips-corpus" --steps 1,8 --widths 8,16,32,64
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 set_tests_properties(pld_overlay2d_strips_corpus PROPERTIES
-  ENVIRONMENT "PYTHONUNBUFFERED=1" TIMEOUT 1800)
+  ENVIRONMENT "PYTHONUNBUFFERED=1;PALLADION_DAEMON=$<TARGET_FILE:palladiond>" TIMEOUT 1800)
 # The job script against stubs: every case once per executor, overrides cleared, every scene on mac and l4.
 add_test(NAME pld_overlay2d_check_script_test COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_test.sh")
 

@@ -52,11 +52,14 @@ def main() -> int:
     rt = Path(gate_rt) if gate_rt else Path(tempfile.mkdtemp(prefix="pld-n4-", dir="/tmp"))
     tool = build / "bin" / "pld-overlay2d-strips"
     pld_ir = build / "cpp" / "ir" / "pld-ir"  # the build's timing solve (python/palladion/timeline/solve.py)
-    for exe in (tool, pld_ir):
+    # The build's own daemon (a sanitize build's under unit-sanitize), unless PALLADION_DAEMON names one.
+    daemon = Path(os.environ.get("PALLADION_DAEMON") or build / "bin" / "palladiond")
+    for exe in (tool, pld_ir, daemon):
         if not exe.is_file():
             print(f"strips_corpus: no {exe.name} in {build}: build it first", file=sys.stderr)
             return 2
-    env = dict(os.environ, PALLADION_RUNTIME_DIR=str(rt), PALLADION_DAEMON_IDLE_EXIT="30", PALLADION_PLD_IR=str(pld_ir))
+    env = dict(os.environ, PALLADION_RUNTIME_DIR=str(rt), PALLADION_DAEMON_IDLE_EXIT="30", PALLADION_PLD_IR=str(pld_ir),
+               PALLADION_DAEMON=str(daemon))
     ok, skipped = True, []
     for name, size in supported():
         dest = out / name
