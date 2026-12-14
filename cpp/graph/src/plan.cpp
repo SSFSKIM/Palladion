@@ -270,9 +270,11 @@ bool dispatches(const PassTemplate& pt) {
 
 /// What a fragment's estimates and cut axes break (exec.h, Cost and CutAxis), or "": an own axis names its count and a
 /// finest chunk of at least 1, is declared by no pass of a regional fragment (whose passes are cut by rows) and by no
-/// Copy or Fill pass, and its combine is a later template with no axis of its own; a cost names no count twice. On
+/// Copy or Fill pass, and its combine is a later template with no axis of its own that no other pass names; a cost names
+/// no count twice. On
 /// apple_tile, where a bound is always held, a compute pass with no estimate is refused (design 4.6).
 std::string check_cost(const Fragment& f, bool regional, gpu::DeviceClass cls) {
+  std::map<std::uint32_t, std::size_t> combined_by;  // a combine template -> the one pass whose partials it combines
   for (std::size_t p = 0; p < f.passes.size(); ++p) {
     const PassTemplate& pt = f.passes[p];
     const std::string where = "pass " + std::to_string(p) + " '" + pt.name + "'";
@@ -299,6 +301,10 @@ std::string check_cost(const Fragment& f, bool regional, gpu::DeviceClass cls) {
       if (f.passes[c].cut) return where + "'s combine, template " + std::to_string(c) + ", is cut on an axis of its own";
       if (f.passes[c].repeat != pt.repeat)
         return where + "'s combine, template " + std::to_string(c) + ", repeats on another axis";
+      // A combine is handed one pass's extent and chunk count: a second pass naming it would silently replace the first.
+      if (const auto [it, fresh] = combined_by.emplace(c, p); !fresh)
+        return where + "'s combine, template " + std::to_string(c) + " '" + f.passes[c].name + "', is also the combine of " +
+               "pass " + std::to_string(it->second) + " '" + f.passes[it->second].name + "': a combine combines one pass";
     }
   }
   return {};

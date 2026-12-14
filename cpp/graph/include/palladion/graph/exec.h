@@ -253,7 +253,8 @@ inline constexpr std::string_view kTexels = "texels";
 struct CutAxis {
   std::string extent;                    // the work count that is its extent
   std::uint32_t finest = 1;              // the finest chunk, in units; chunks start only at multiples of it
-  std::optional<std::uint32_t> combine;  // the template that combines the chunks' partials, after this one
+  std::optional<std::uint32_t> combine;  // the template that combines the chunks' partials, after this one; no other
+                                         // pass names it (it is handed one pass's extent and chunk count)
   bool operator==(const CutAxis&) const = default;
 };
 

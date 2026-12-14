@@ -246,6 +246,15 @@ void register_run_kinds(Registry& r) {
   plain("t.badcut.extent", false, [](Fragment& f) { f.passes[0].cut = CutAxis{"", 1, std::nullopt}; });
   plain("t.badcut.finest", false, [](Fragment& f) { f.passes[0].cut = CutAxis{"items", 0, std::nullopt}; });
   plain("t.badcut.combine", false, [](Fragment& f) { f.passes[1].cut = CutAxis{"items", 1, 0}; });
+  // Two passes cut on axes of their own, "main" and "more", each naming "combine" as theirs.
+  plain("t.badcut.twocombines", false, [](Fragment& f) {
+    f.slots.push_back(bytes("more"));
+    f.passes.insert(f.passes.begin() + 1,
+                    pass("more", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(1), W, kC)}));
+    f.passes[2].uses.push_back(use(SlotRef::own(1), R, kC));
+    f.passes[0].cut = CutAxis{"items", 1, 2};
+    f.passes[1].cut = CutAxis{"items", 1, 2};
+  });
 
   bad("t.rbad.render", [] {
     Fragment f;
@@ -1414,6 +1423,18 @@ TEST(DispatchBound, OnAppleTileAnAbsentDispatchNsIsTheClassDefault) {
   const Instantiated in = instantiate(w.context(over, p.canonical, *p.plan, pr, res));
   EXPECT_FALSE(in.instance);
   EXPECT_NE(in.error.find("dispatch_ns 8000000"), std::string::npos) << in.error;
+}
+
+// A combine is handed the extent and count of the one pass it combines: two passes naming the same combine are refused
+// by name, both named, rather than the later silently taking it.
+TEST(DispatchBound, TwoPassesNamingOneCombineAreRefusedByName) {
+  Runs w;
+  const Planned p = plan_of(chain(*w.snapshot(), {{"t.badcut.twocombines", reach(0)}}), w.preset(), w.r);
+  ASSERT_FALSE(p.plan);
+  EXPECT_NE(p.error.find("t.badcut.twocombines"), std::string::npos) << p.error;
+  EXPECT_NE(p.error.find("'main'"), std::string::npos) << p.error;
+  EXPECT_NE(p.error.find("'more'"), std::string::npos) << p.error;
+  EXPECT_NE(p.error.find("'combine'"), std::string::npos) << p.error;
 }
 
 TEST(DispatchBound, DispatchNsMovesThePlansMemoKeyAndNoOtherKey) {
