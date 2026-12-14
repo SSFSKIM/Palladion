@@ -389,6 +389,9 @@ class VkList final : public NativeList {
 public:
     VkList(VkBackend& b, const ListContext& ctx);
     ~VkList() override;
+    // Its command set back to the pool, once the device has ended the submission that ran it (VkBackend::complete):
+    // its destruction then gives nothing back.
+    void giveBack();
     void open(const PassOpen&) override;
     void dispatch(Pipeline&, const void*, uint32_t, uint32_t, uint32_t, uint32_t) override;
     void dispatchIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
@@ -1354,6 +1357,7 @@ class VkUpload final : public NativeUpload {
 public:
     VkUpload(VkBackend& b, CmdSet s) : b(b), set(s) {}
     ~VkUpload() override { b.giveSet(set); }
+    void giveBack() { b.giveSet(std::exchange(set, CmdSet{})); }  // as VkList::giveBack
     VkBackend& b;
     CmdSet set;
 };
@@ -1835,6 +1839,10 @@ VkList::~VkList() {
     b.giveSet(set);
 }
 
+void VkList::giveBack() {
+    if (ended) b.giveSet(std::exchange(set, CmdSet{}));
+}
+
 void VkList::barriers(std::span<const Command> cmds) {
     for (const Command& c : cmds)
         if (c.kind == Command::Barrier) b.recordBarrier(set.cb, c.barrier);
@@ -2216,6 +2224,25 @@ void VkBackend::complete() {
         if (observerOn.load(std::memory_order_relaxed)) {
             const uint64_t stamp = endedOnHost(serial);
             hostEnd = stamp && stamp < sight ? stamp : sight;
+        }
+        // Its command sets go back to the pool before the core is told it ended (backendFinished delivers it): the
+        // device has ended them (the timeline passed its serial) and their timestamps are read. A loop whose slot
+        // comes back with the delivery then holds at most its depth's sets, never one frame's more, so a depth the
+        // pool has served makes none (gpu.h, "A steady frame frees nothing and creates nothing"). The lists and
+        // copies, which go with the last reference to the record, then give nothing back.
+        {
+            std::vector<CmdSet> glue;
+            {
+                std::lock_guard<std::mutex> l(m);
+                glue = std::move(f->glue);
+            }
+            for (CmdSet& g : glue) giveSet(g);
+            if (f->rec) {
+                for (const auto& n : f->rec->nativeUploads) static_cast<VkUpload&>(*n).giveBack();
+                for (const SegmentRec& s : f->rec->segments)
+                    for (const auto& n : s.native)
+                        if (n) static_cast<VkList&>(*n).giveBack();
+            }
         }
         core->backendFinished(serial, failed, failed ? f->what : std::string(), start, end, hostEnd);
         popFront(serial);
