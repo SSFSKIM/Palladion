@@ -127,7 +127,7 @@ def _at(item) -> str:
 
 
 @pytest.mark.parametrize("fade_out_first", [False, True])
-def test_a_begin_pinned_on_a_siblings_end_frame_meets_the_one_frame_check(needs_solver, fade_out_first) -> None:
+def test_a_begin_pinned_on_a_siblings_end_frame_meets_the_one_frame_check(beyond_proved, needs_solver, fade_out_first) -> None:
     """The adversarial read's tie: `FadeIn(b)` pinned at 1 s begins on the frame `FadeOut(b)`
     ends, in two branches the tree cannot time (an anchor). Ordered by the solve, P4's
     one-frame check runs on the solved frames: where the begin is authored first the model
@@ -142,7 +142,7 @@ def test_a_begin_pinned_on_a_siblings_end_frame_meets_the_one_frame_check(needs_
 
 
 @pytest.mark.parametrize("fade_out_first", [False, True])
-def test_on_the_windows_route_the_pinned_begin_has_no_proven_order(windows_route, fade_out_first) -> None:
+def test_on_the_windows_route_the_pinned_begin_has_no_proven_order(beyond_proved, windows_route, fade_out_first) -> None:
     """The same scenes with no solver: the tree times no Parallel with an anchor, so the
     two edits have no proven order and the model stops, either way round."""
     assert (_stop_of(_pinned_on_end(fade_out_first)[0]) or "").startswith("two edits with no proven order")

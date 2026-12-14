@@ -663,7 +663,7 @@ def test_edits_with_no_proven_order_are_a_stop_whatever_they_reach(beyond_proved
     assert (_stop_of(s) or "").startswith("two edits with no proven order")
 
 
-def test_two_introductions_of_one_shape_with_no_proven_order_are_a_stop(windows_route) -> None:
+def test_two_introductions_of_one_shape_with_no_proven_order_are_a_stop(beyond_proved, windows_route) -> None:
     """`FadeIn(a).at(5)` beside `FadeIn(a).at(1)`: authored order is no stand-in for time."""
     s = TL.Scene(fps=30)
     a = P.Square()
@@ -680,7 +680,7 @@ def test_a_wait_needs_no_order_against_edits(beyond_proved) -> None:
     assert _stop_of(s) is None
 
 
-def test_a_wait_beside_edits_is_an_edit_where_the_scene_has_a_foreground(windows_route) -> None:
+def test_a_wait_beside_edits_is_an_edit_where_the_scene_has_a_foreground(beyond_proved, windows_route) -> None:
     """Manim's `Scene.add`, which a Wait's play runs on its empty mobject, takes the
     foreground families out and appends them again, splitting an entry whose family holds
     a foreground mobject: with `f` foreground and `g = VGroup(p, f)`, the Wait's add then

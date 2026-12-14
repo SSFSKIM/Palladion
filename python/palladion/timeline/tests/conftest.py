@@ -120,7 +120,8 @@ def windows_route(monkeypatch) -> None:
 @pytest.fixture
 def beyond_proved(monkeypatch) -> None:
     """The scene-list model's mechanics on a group shape outside its proved set (a group
-    nested in a Parallel), with the fail-closed rule lifted for the test (`listpresence._unproved`):
+    nested in a Parallel, or a leaf beside a Parallel's play that does not begin with it), with
+    the fail-closed rule lifted for the test (`listpresence._unproved`):
     what these tests pin is the model's own machinery there (its order stops, its reads of
     the solve), which the default never reaches, the shape being the tree's."""
     from palladion.timeline import listpresence

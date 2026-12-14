@@ -22,9 +22,10 @@ to the tree's arm. The proved shapes (`_unproved` decides, here and nowhere else
 
 - plays in sequence: `Sequential`s, nested in one another at any depth, and the calls Manim
   makes between their plays (`Scene.add`, `Scene.remove`: `scenelist.from_timeline`);
-- a `Parallel`'s leaves: one Manim play, or, where they end apart, its plays with one begin
-  (`scenelist._CoBegin`; their fades' copies paint in Manim's order of the fades, each its
-  members' order, `PresenceMixin._model_order`);
+- a `Parallel`'s leaves that begin together (no anchor, a length fixed before the solve): one
+  Manim play, or, where they end apart, its plays with one begin (`scenelist._CoBegin`; their
+  fades' copies paint in Manim's order of the fades, each its members' order,
+  `PresenceMixin._model_order`);
 - a lagged group as one leaf (`AnimationGroup`, `LaggedStart`, `Succession`), as the closed
   table (`table`) plays it.
 
@@ -33,7 +34,9 @@ A group nested in a `Parallel` at any depth (a `Sequential` or a `Parallel` as a
 one `Sequential` leaves that `Sequential` in the Parallel's place) is not proved: the release writes it as Manim's structural group
 (`AnimationGroup(group=Group())`, `Succession(group=Group())`), whose set-up order among its
 siblings', member additions and between-play calls the model does not port, so it stops there
-before playing anything.
+before playing anything. So does a leaf of a `Parallel` that holds other plays and does not
+begin with them (an anchor, or a length the solve sets): its play begins apart from the one
+begin the model ports.
 
 **Where the model does not decide** (`Verdicts.stop`, the whole scene then drawn by
 presence's tree logic, `presence.py`, as before the model ran):
@@ -431,13 +434,17 @@ def _verdicts(compiler, watch=None) -> Verdicts:
 
 
 def _unproved(root) -> tuple[str, str] | None:
-    """The fail-closed rule (the module's docstring): for the first group nested in a
-    `Parallel` in the timeline's order, the model's stop and its fact; None where every group
-    shape is one the model proves."""
+    """The fail-closed rule (the module's docstring): for the first child of a `Parallel`, in
+    the timeline's order, that takes the Parallel out of the proved set, the model's stop and
+    its fact; None where every group shape is one the model proves."""
     from .animation import Animation as SdkAnimation, Parallel, Sequential, played
 
     def plays(c) -> bool:  # a narration, or a call between plays, plays nothing on the lists
         return isinstance(c, (Sequential, Parallel, SdkAnimation)) and not SL._no_play(c)
+
+    def begins_with_the_play(c) -> bool:  # a leaf `scenelist.from_timeline` puts in the one play
+        # or the one begin (`_CoBegin`): no anchor, a length fixed before the solve
+        return isinstance(c, SdkAnimation) and c._at is None and c._until is None and c.length[0] == "fixed"
 
     def first(item):
         item = played(item)
@@ -445,22 +452,29 @@ def _unproved(root) -> tuple[str, str] | None:
             return None
         kids = [played(c) for c in item.items]
         # a Parallel with one child that plays (a narration beside a Sequential) is that child in place
-        nested = isinstance(item, Parallel) and sum(plays(c) for c in kids) > 1
+        beside = isinstance(item, Parallel) and sum(plays(c) for c in kids) > 1
         for c in kids:
-            if nested and isinstance(c, (Sequential, Parallel)):
-                return c
+            if beside and isinstance(c, (Sequential, Parallel)):
+                return c, "nested"
+            if beside and plays(c) and not begins_with_the_play(c):
+                return c, "apart"
             got = first(c)
             if got is not None:
                 return got
         return None
 
-    group = first(root)
-    if group is None:
+    got = first(root)
+    if got is None:
         return None
-    what = type(group).__name__
-    return (f"the model stops: the {what} at {_at(group)} is nested in a Parallel, a group shape the model does not "
-            "prove (the release's structural group), so the tree draws the scene",
-            f"a {what} nested in a Parallel, at {_at(group)}")
+    item, why = got
+    what = type(item).__name__
+    if why == "nested":
+        return (f"the model stops: the {what} at {_at(item)} is nested in a Parallel, a group shape the model does "
+                "not prove (the release's structural group), so the tree draws the scene",
+                f"a {what} nested in a Parallel, at {_at(item)}")
+    return (f"the model stops: the {what} at {_at(item)} is in a Parallel beside other plays and does not begin with "
+            "them (an anchor, or a length the solve sets), a group shape the model does not prove, so the tree draws "
+            "the scene", f"a {what} in a Parallel that does not begin with its other plays, at {_at(item)}")
 
 
 def _stop_part_alone(out, alone, when: str) -> None:

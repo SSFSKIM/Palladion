@@ -174,3 +174,19 @@ def test_a_group_shape_outside_the_proved_set_is_the_trees_compile(name) -> None
     make = _nested_shapes()[name]
     assert "nested in a Parallel" in (_stop_of(make()) or "")
     assert make().to_wire() == make()._to_wire(LP.TREE)
+
+
+# -- the fail-closed wave's read (C3's ruling): an anchored leaf beside a play, and refusals ------
+def anchored_beside_a_play():
+    s = TL.Scene(fps=10)
+    x, y = P.Square(key="x"), P.Circle(key="y")
+    s.timeline = TL.Sequential(TL.Parallel(P.FadeIn(x).at(1), P.FadeIn(y, run_time=3)))
+    return s
+
+
+def test_a_leaf_that_begins_apart_from_its_parallels_play_is_the_trees(needs_solver) -> None:
+    """Read finding 1: `FadeIn(x).at(1)` beside `FadeIn(y, run_time=3)` begins at frame 10, apart
+    from the play's begin at 0 that the model ports (`scenelist._CoBegin`); outside the proved
+    set (`listpresence._unproved`), the tree's compile, byte for byte."""
+    assert "does not begin with them" in (_stop_of(anchored_beside_a_play()) or "")
+    assert anchored_beside_a_play().to_wire() == anchored_beside_a_play()._to_wire(LP.TREE)

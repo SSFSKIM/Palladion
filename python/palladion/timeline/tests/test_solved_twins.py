@@ -225,7 +225,7 @@ def test_the_solve_orders_the_native_edits_and_the_model_decides(beyond_proved, 
     assert _stop_of(SCENES[name]()[0]) is None
 
 
-def test_the_solve_orders_a_wait_beside_edits_and_the_model_draws_manims_lists(monkeypatch, needs_solver) -> None:
+def test_the_solve_orders_a_wait_beside_edits_and_the_model_draws_manims_lists(beyond_proved, monkeypatch, needs_solver) -> None:
     """test_a_wait_beside_edits_…: the Wait pinned at 0.5 s begins before the FadeOut's
     clean-up at 30, so the Wait's add comes first, and the pinned Manim's lists for that
     order hold `p` (['p', 'Mobject', 'f']): the model decides and keeps `p` on."""
