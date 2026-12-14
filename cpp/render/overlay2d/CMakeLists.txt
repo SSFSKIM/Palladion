@@ -1,0 +1,40 @@
+# cpp/render/overlay2d/ — C12 N4's 2D nodes (plan docs/doperpowers/plans/2026-12-14-p1-c12-n4-2d-nodes.md): today's
+# Tier 0 as engine.overlay2d on the GPU layer. Production links cpp/gpu, cpp/graph, cpp/scene, the shared frame
+# context and Tier 0's CPU targets, and never cpp/rhi (checked below at configure time); only the identity harness
+# links the oracle's recording half and cpp/rhi.
+
+# STAND-IN for the advisor's pld_render_context (#393) until it is on main: the same headers' names, in this lane's
+# paths (standin/). Switching: delete standin/ and this target, and link pld_render_context in its place.
+add_library(pld_overlay2d_context_standin INTERFACE)
+target_include_directories(pld_overlay2d_context_standin INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/standin/include"
+                                                                   "${CMAKE_SOURCE_DIR}/cpp/render/regions/include")
+target_link_libraries(pld_overlay2d_context_standin INTERFACE pld_scene)
+
+pld_library(pld_overlay2d
+  SOURCES src/adapter.cpp src/cost.cpp src/frame_data.cpp src/node.cpp
+  DEPS pld_overlay2d_shaders
+  PUBLIC_DEPS pld_graph pld_gpu pld_render_tier0 pld_scene pld_overlay2d_context_standin)
+
+# The production link closure (the plan's Constraints, "No dependency on the old interface in production"): at the end
+# of the configure, when every target exists, each production target's link libraries are walked and the configure
+# fails, naming the path, if pld_rhi is reached.
+set(PLD_OVERLAY2D_PRODUCTION pld_overlay2d CACHE INTERNAL "")
+include("${CMAKE_CURRENT_SOURCE_DIR}/link_closure.cmake")
+cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL pld_overlay2d_link_closure)
+
+pld_test(pld_overlay2d_test
+  SOURCES tests/adapter_test.cpp tests/cost_test.cpp tests/node_test.cpp
+  DEPS pld_overlay2d pld_overlay2d_shaders pld_render_tier0_overlay pld_motion_composite pld_gpu_trace pld_gpu_testkit)
+target_include_directories(pld_overlay2d_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+# The check's own negative control: a toy configure whose root reaches pld_rhi fails, naming the path.
+add_test(NAME pld_overlay2d_link_closure_test
+  COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/link_closure_test.sh" "${CMAKE_COMMAND}"
+          "${CMAKE_CURRENT_SOURCE_DIR}/link_closure.cmake")
+
+# The adapter's standing proof over packages (D4): every frame of every package given, per logical step, against
+# overlay_lists(to_snapshot(d)) at each wide-tile width. Run by tests/strips_corpus.py (the gate job's CPU part).
+add_executable(pld-overlay2d-strips tests/strips_tool.cpp)
+target_compile_options(pld-overlay2d-strips PRIVATE -Wall -Wextra)
+target_include_directories(pld-overlay2d-strips PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+target_link_libraries(pld-overlay2d-strips PRIVATE pld_overlay2d pld_render_tier0_overlay)
+set_target_properties(pld-overlay2d-strips PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
