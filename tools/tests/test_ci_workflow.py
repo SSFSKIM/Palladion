@@ -134,3 +134,25 @@ def test_a_malformed_bootstrap_extras_is_refused(value):
     gate = gate_module()
     with pytest.raises(SystemExit, match="linux: bootstrap_extras"):
         config_with(gate, f"bootstrap_extras = {value}\n")
+
+
+def test_the_hosted_gate_step_carries_the_hosts_ci_env_and_nothing_else_does():
+    """ci_env reaches the hosted runner's gate step only: tools/gate and ctest pass it on to the
+    tests, and a gate run on the host's own machines never reads the workflow."""
+    gate = gate_module()
+    env = gate.load_config(REPO).hosts["linux"].get("ci_env")
+    assert env == {"PALLADION_REDUCED_CORPUS": "1"}
+    [step] = [s for s in steps() if s["id"] == "gate"]
+    assert '          PALLADION_REDUCED_CORPUS: "1"' in step["lines"]
+    assert sum("PALLADION_REDUCED_CORPUS" in s for s in (REPO / ".github/workflows/gate.yml").read_text().splitlines()) == 1
+
+
+@pytest.mark.parametrize("value", ['"x"', '{ SELF_CHECK = "1" }', '{ PALLADION_X = 1 }', '{ PALLADION_X = "a b" }'])
+def test_a_malformed_ci_env_is_refused(value):
+    gate = gate_module()
+    text = (REPO / "ci/hosts.toml").read_text().replace('ci_env = { PALLADION_REDUCED_CORPUS = "1" }\n', "")
+    sources = {"ci/hosts.toml": text.replace("[host.linux]\n", f"[host.linux]\nci_env = {value}\n")}
+    for p in sorted((REPO / "ci/jobs.d").glob("*.toml")):
+        sources[f"ci/jobs.d/{p.name}"] = p.read_text()
+    with pytest.raises(SystemExit, match="linux: ci_env"):
+        gate.load_config(REPO, sources)
