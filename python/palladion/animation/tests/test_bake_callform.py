@@ -759,9 +759,9 @@ def test_an_arrow_scaled_in_a_step_keeping_its_tips_is_refused_by_name_and_scale
     a.node.key = "a"
     members = list(a.submobjects)
     with pytest.raises(UpdaterRefused, match=r"scales <Arrow key='a'> while it steps, keeping its tips' size, which "
-                                             r"takes the tips off and makes new ones; a package has a fixed set of "
-                                             r"nodes\. Scale it with scale_tips=True, which scales the tips with the "
-                                             r"line\.$"):
+                                             r"temporarily removes its tips and reattaches them; a package has a "
+                                             r"fixed set of nodes\. Scale it with scale_tips=True, which scales the "
+                                             r"tips with the line\.$"):
         step(a, lambda m: m.scale(0.5))
     assert a.submobjects == members  # refused before the tips came off
     got = step(a, lambda m: m.scale(0.5, scale_tips=True))
