@@ -901,6 +901,7 @@ std::vector<std::vector<std::uint8_t>> job_captures(const Exec& ex) {
     for (const Capture& c : o.captures) out.push_back(c.bytes);
   }
   shutter_arm(ex, &out);
+  runs_captures(ex, &out);
   return out;
 }
 
