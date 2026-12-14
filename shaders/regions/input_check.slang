@@ -63,6 +63,9 @@ void csOverlay(uint3 t : SV_DispatchThreadID) {
 struct CapturePush {
     float4* pixels;
     uint2 extent;
+    uint2 origin;
+    uint pitch;
+    uint pad;
     DescriptorHandle<Texture2D<float4>> picture;
 };
 [[vk::push_constant]] ConstantBuffer<CapturePush> c;
@@ -70,5 +73,6 @@ struct CapturePush {
 [numthreads(8, 8, 1)]
 void csCapture(uint3 t : SV_DispatchThreadID) {
     if (any(t.xy >= c.extent)) return;
-    c.pixels[t.y * c.extent.x + t.x] = c.picture.Load(int3(t.xy, 0));
+    uint2 p = c.origin + t.xy;
+    c.pixels[p.y * c.pitch + p.x] = c.picture.Load(int3(p, 0));
 }
