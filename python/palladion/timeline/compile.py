@@ -154,11 +154,6 @@ def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
 
             emit(scene, compiler)
             out = core.to_wire()
-            if compiler.__dict__.get("_held") and not compiler.__dict__.get("_model_drew"):
-                # the holds' trial (`hold_sub_frame_removers`) ran the model's verdicts on this
-                # timing and found it decided; presence's run on the same reads stops
-                raise RuntimeError("internal: a remover's frame was held for the scene-list model, which then did "
-                                   "not draw the scene: presence's run of the model parted from the holds' trial")
             compiler.check_solve(out)  # after presence and every other writer (the solve page's B3)
             compiler.__dict__["_compiled"] = True  # the table is rolled back from here: no solve to read
             raise _Rollback(out)
@@ -559,6 +554,7 @@ class Compiler(PresenceMixin):
         # order question) and its refusal come after it (below); where none is read (nothing
         # to order, no solver, Manim's frame clock), they come first, as before the solve was
         # asked, so a refusal of the owners' table keeps its precedence over the intervals'.
+        self.classify_sub_frame_removers()  # once, before the declaration pass on either route (presence)
         solving = self._will_solve()
         if self.for_build and not solving and not self._manim_clock() and _needs_solve(self.root_item):
             # a build whose order needs the solve, with no solver: refused before the owners'
@@ -598,7 +594,6 @@ class Compiler(PresenceMixin):
             if id(stand) in self.intervals:
                 self.intervals[wid] = self.intervals[id(stand)]
         self.pins()
-        self.hold_sub_frame_removers()  # before the first solve: a sub-frame remover's frame (presence)
         # The solve page's B1: on the default clock the solve of the table as it stands, then
         # the owners' table (the model's first order question) and its refusal, the one place
         # the compile reads that table. (Manim's frame clock asks no solve: `_will_solve`.)

@@ -505,145 +505,29 @@ class PresenceMixin:
             self.placement_ranks(placements)
         self.core.root.add(*self.presence_trackers)
 
-    def hold_sub_frame_removers(self) -> None:
-        """Before the first timing solve, on the model's arm and the default clock: a play of a
-        remover shorter than a frame lasts one frame (Manim's frame loop draws a play's first
-        frame, t = 0, before its clean-up), so the model's lists at its begin hold a frame and
-        its end comes after it, whatever came on at that begin (L1) or just before it (an
-        earlier clean-up's introduction). Held only where nothing anchors into or inside it and
-        it is a timeline leaf (not a group's member) with no later sibling, in any `Sequential`
-        that holds it, that a pin or an anchor times; then only where the holds pass their trial
-        (`_holds_pass`: the timing solved, the owners' table asked and the model's verdicts run
-        with them), so a hold never refuses a scene the tree builds and the model always draws a
-        held frame. Any other such remover is in `_sub_frame`, where the model stops
-        (`listpresence._verdicts`) and the compile goes on as the tree's, byte for byte. `_held`
-        lists the held ones."""
+    def classify_sub_frame_removers(self) -> None:
+        """Once per compile, before the declaration pass and every `on_lists` answer on either
+        route: on the model's arm and the default clock, every play of a remover shorter than a
+        frame (`_sub_frame`), where the model stops (`listpresence._verdicts`) and the tree draws
+        the scene, as on trunk: no frame of it. Manim's frame loop draws such a play's first
+        frame (t = 0) before its clean-up; that parity is to come as a proved feature of the
+        compile's timing solve, not of presence (C3's ruling D on the fail-closed wave's fourth
+        read). Read from the authored items alone (a run time, the frame rate, `removes()`),
+        never an interval, so every reader of the model sees the one classification."""
         from . import listpresence
-        from .animation import Animation as SdkAnimation, played
-        from .scenelist import _anchor_targets, _pinned, _subtree
+        from .animation import Animation as SdkAnimation
 
-        held, unheld, tried = [], [], []
-        self.__dict__["_held"], self.__dict__["_sub_frame"] = held, unheld
+        out: list = []
+        self.__dict__["_sub_frame"] = out
         if getattr(self, "arm", None) in (None, listpresence.TREE, listpresence.TREE_ONLY) or self._manim_clock():
             return
-        root = self.root_item
-        if root is None or self._holds_unproved(root):
-            return
         fps = float(self.s.frame_rate)
-        targets = _anchor_targets(root) | self._cue_targets(root)
-        fixed_out: set = set()  # items an anchor reaches: their frames are the solve's to settle
-        def out(x) -> None:
-            fixed_out.update(id(y) for y in _subtree(x))
-            fixed_out.update(id(played(y)) for y in _subtree(x))
-
-        def bound(x) -> bool:  # a pin, or an anchor's target, in x's subtree
-            return _pinned(x) or any(id(y) in targets for y in _subtree(x))
-
-        for x in _subtree(root):
-            if getattr(x, "_at", None) is not None or getattr(x, "_until", None) is not None or id(x) in targets \
-                    or id(played(x)) in targets:
-                out(x)
-            if isinstance(played(x), Sequential):  # an item before a later sibling that a pin or an anchor
-                # times: its frame could push that sibling past where it is held (fail closed: not held)
-                later = False
-                for c in reversed(played(x).items):
-                    if later:
-                        out(c)
-                    later = later or bound(c)
         for it in self.items:
-            if not isinstance(it, SdkAnimation) or it.length[0] != "fixed":
-                continue
-            d = float(it.length[1])
-            if not 0 < d * fps < 1:
+            if not isinstance(it, SdkAnimation) or it.length[0] != "fixed" or not 0 < float(it.length[1]) * fps < 1:
                 continue
             removes = getattr(it, "removes", None)
-            if removes is None or not list(removes()):
-                continue
-            iv = self.intervals.get(id(it))
-            if iv is None or id(it) in fixed_out or id(it) in self.member_group or id(it) in self.fold_of \
-                    or not any(it is a for a, _ in self.leaves) or self._too_short_to_hold(iv):
-                unheld.append(it)
-                continue
-            tried.append((it, iv))
-        if tried and not self._holds_pass(tried):  # the trial: on its failure none is held, and the model
-            unheld.extend(it for it, _ in tried)  # stops on them (`_sub_frame`), the compile going on as the tree's
-            return
-        for it, iv in tried:
-            self.core.constrain(iv.start, iv.end, lo=T.Flicks(self.core.frame), label="presence", site=it.site)
-            held.append(it)
-
-    def _holds_pass(self, tried: list) -> bool:
-        """The holds' trial (C3's design B on the fail-closed wave's third read), over what the
-        compile has prepared, before anything is committed: with each remover of `tried` (its
-        item, its interval) lasting at least a frame (its interval's own lower bound, and its
-        preferred length with it, raised for the trial and restored after it), the timing solved (`solve.SolveRefused`, a timing
-        conflict included: no hold), the owners' table built and its refusal asked
-        (`owners.OwnerRefused`: no hold), and the scene-list model's verdicts run on them (a stop:
-        no hold, the frames having no model to draw them). Only reads run twice: the solve, the
-        owners' table and the model's verdicts; no author hook, `_prepare`, declaration pass or
-        adoption. No solver to ask holds nothing (no solve shows the frames feasible); a solver
-        that cannot read the wire refuses, whatever the arm (`solve.unreadable`). Everything
-        the trial set on the compiler is put back."""
-        from . import listpresence, owners, solve
-        from .compile import _needs_solve
-
-        if solve.tool() is None:  # (Manim's frame clock holds nothing: `hold_sub_frame_removers`)
-            return False
-        before = dict(self.__dict__)
-        bounds = [(iv, iv.min, iv.preferred) for _, iv in tried]
-        try:
-            for iv, low, preferred in bounds:  # min <= preferred <= max, as an interval's bounds must be
-                iv.min, iv.preferred = max(low, int(self.core.frame)), max(preferred, int(self.core.frame))
-            got = self._ask_solver(self.core.timing_wire)
-            if got is None:
-                return False
-            if _needs_solve(self.root_item):  # what `_solve_now` gives the model to order by
-                self.__dict__["_model_solved"] = {k: got.intervals[i] for k, i in self._interval_indices().items()}
-            self.__dict__["_owners"] = owners.table(self)
-            owners.refuse(self)
-            self.__dict__["_held"], self.__dict__["_sub_frame"] = [it for it, _ in tried], []
-            return listpresence.verdicts(self).stop is None
-        except solve.SolveRefused as e:
-            if solve.unreadable(e):
-                raise
-            return False
-        except owners.OwnerRefused:
-            return False
-        finally:
-            for iv, low, preferred in bounds:
-                iv.min, iv.preferred = low, preferred
-            for k in [k for k in self.__dict__ if k not in before]:
-                del self.__dict__[k]
-            self.__dict__.update(before)
-
-    def _holds_unproved(self, root) -> bool:
-        """Whether the scene's group shapes put it outside the model's proved set
-        (`listpresence._unproved`): the model stops before playing anything, so no remover's frame
-        is held for it, and the solve, the owners' table included, reads the tree's timing."""
-        from . import listpresence
-
-        return listpresence._unproved(root) is not None
-
-    @staticmethod
-    def _cue_targets(root) -> set:
-        """The ids of the narrations a cue anchors to (`_at`, `_until`): a narration's times are
-        the solve's to settle, as an anchor's target's are (`scenelist._anchor_targets` sees
-        only `TimePoint`s)."""
-        from .animation import played
-        from .scenelist import _subtree
-
-        out: set = set()
-        for x in _subtree(root):
-            for k in ("_at", "_until"):
-                n = getattr(getattr(x, k, None), "narration", None)
-                if n is not None:
-                    out.update((id(n), id(played(n))))
-        return out
-
-    def _too_short_to_hold(self, iv) -> bool:
-        """Whether a remover's interval is fixed shorter than a frame by its own bounds (a run time
-        under half a Flick rounds to none), so holding it a frame contradicts its length."""
-        return iv.max < self.core.frame
+            if removes is not None and list(removes()):
+                out.append(it)
 
     def _model_presence(self, model, arm, events: dict, own: dict, targets: dict, removed: set, after: dict,
                         band_of: dict | None = None) -> None:

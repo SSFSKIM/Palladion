@@ -18,7 +18,9 @@ leaf's stroke opacity at the first, middle and last frames of each play. The sha
 And one test per route on `first` and `succession` (solved, windows), every fact's
 shapes under `frame_clock="manim"`; and two of the third read's kinds, after an earlier play's subject that is a
 member of the owner a later play removes: a removal in between, and a remover whose play
-is shorter than a frame (Manim draws its first frame; `PresenceMixin._hold_a_frame`)."""
+is shorter than a frame. Manim draws such a play's first frame; the compile draws none, as
+on trunk (`SHORT`: outside the model's proved set, C3's ruling D, so the tree's compile,
+whose release parity is to come from the timing solve; their parity tests are strict xfails)."""
 
 from __future__ import annotations
 
@@ -98,6 +100,15 @@ SHAPES = {
 RENAMED = {"k.target.0": "t'", "r.morph": "x"}
 REPROS = ["short_after_parallel", "short_then_remover", "replaced_then_short", "unequal_introductions",
           "short_introduction_and_remover", "fade_copy_and_introduction", "foreground_replaced"]
+# a remover shorter than a frame: Manim draws its play's first frame, the compile none, as on trunk
+# (C3's ruling D: the model stops on it, `PresenceMixin.classify_sub_frame_removers`)
+SHORT = ["no_frame_remover", "short_after_parallel", "short_then_remover", "replaced_then_short"]
+
+
+def _parity(names):
+    return [pytest.param(n, marks=pytest.mark.xfail(strict=True, reason="a sub-frame play draws no frame, as on "
+                                                                          "trunk; Manim draws one (ruling D)"))
+            if n in SHORT else n for n in names]
 FACTS = {
     "L1": ["first", "whole", "alone", "uncreate", "fadetransform", "same_play"],
     "L2": ["on_already", "intro_on"],
@@ -217,17 +228,17 @@ def test_manims_frame_clock_draws_the_releases_frames(fact, pld_ir) -> None:
     assert not wrong, wrong
 
 
-@pytest.mark.parametrize("name", ["member_removed_then_owner", "no_frame_remover"])
+@pytest.mark.parametrize("name", _parity(["member_removed_then_owner", "no_frame_remover"]))
 def test_the_third_reads_kinds_draw_the_releases_frames(name, pld_ir, needs_solver, remove_class) -> None:
     assert not differences(pld_ir, name, remove=remove_class)
 
 
-@pytest.mark.parametrize("name", REPROS)
+@pytest.mark.parametrize("name", _parity(REPROS))
 def test_a_high_reads_repros_build_and_draw_the_releases_frames(name, pld_ir, needs_solver) -> None:
     """A high read's repros on the default (the scene-list model's arm), each against its
     pinned release run: a remover shorter than a frame after a Parallel, after a remover of
-    the same object, and after a clean-up's introduction (built, never refused; drawn on its
-    play's frame and off after it, `PresenceMixin.hold_sub_frame_removers`); one play's
+    the same object, and after a clean-up's introduction (`SHORT`: the tree's, as on trunk);
+    one play's
     animations of unequal run times (one begin in Manim's two phases, `scenelist._CoBegin`);
     a fade's copy beside an introduction (in its source's slot); a replacement in the
     foreground (Manim's `list_update`)."""
@@ -259,19 +270,26 @@ def test_a_parallel_nested_in_a_parallel_draws_the_releases_frames(pld_ir, needs
     assert not differences(pld_ir, "nested_parallel")
 
 
-def test_a_held_frame_the_model_does_not_draw_is_the_trees_compile(monkeypatch) -> None:
-    """A sub-frame remover's frame is held before the solve for the model's arm; where the
-    model then stops, the scene is the tree's compile byte for byte (AD17 binding 2), the
-    held frame dropped (`compile.wire`)."""
+@pytest.mark.parametrize("name", SHORT)
+def test_a_remover_shorter_than_a_frame_is_the_trees_compile(name) -> None:
+    """A remover shorter than a frame is outside the model's proved set (C3's ruling D): the
+    model stops on it and the scene is the tree's compile byte for byte (AD17 binding 2), a
+    refusal of the tree's included (`no_frame_remover`'s Indicate of an object never on screen,
+    which the model would have brought on, L1)."""
     from palladion.timeline import listpresence as LP
 
-    real = LP.verdicts
+    def outcome(arm):
+        try:
+            return scene(name)._to_wire(arm)
+        except Exception as e:  # noqa: BLE001 - a refusal is an outcome
+            return type(e).__name__, getattr(e, "code", None), str(e)
 
-    def stopped(compiler, watch=None):
-        got = real(compiler, watch)
-        got.stop = got.fact = "a stop this test sets"
-        return got
-
-    monkeypatch.setattr(LP, "verdicts", stopped)
-    s = scene("short_after_parallel")
-    assert s.to_wire() == scene("short_after_parallel")._to_wire(LP.TREE)
+    stops: list = []
+    real = LP._verdicts
+    try:
+        LP._verdicts = lambda c, w=None: stops.append(v := real(c, w)) or v
+        default = outcome(None)
+    finally:
+        LP._verdicts = real
+    assert len(stops) == 1 and "remover shorter than a frame" in (stops[0].stop or ""), stops
+    assert default == outcome(LP.TREE)

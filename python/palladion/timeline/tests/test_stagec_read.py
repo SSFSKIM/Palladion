@@ -53,9 +53,9 @@ def pinned_after_short_fade():
 
 
 def test_a_remover_shorter_than_a_frame_before_a_pinned_sibling_builds_as_the_tree(pld_ir, needs_solver) -> None:
-    """Read finding 2: a later sibling pinned to t = 1 leaves the sub-frame fade no frame
-    to hold, so it is not held (`hold_sub_frame_removers`): the model stops and the scene is
-    the tree's compile byte for byte, which builds, the fade taking no frame (frame 10 draws
+    """Read finding 2: a remover shorter than a frame is outside the model's proved set
+    (`PresenceMixin.classify_sub_frame_removers`, C3's ruling D): the model stops and the scene
+    is the tree's compile byte for byte, which builds, the fade taking no frame (frame 10 draws
     nothing), as trunk's."""
     assert "remover shorter than a frame" in (_stop_of(pinned_after_short_fade()) or "")
     assert pinned_after_short_fade().to_wire() == pinned_after_short_fade()._to_wire(LP.TREE)
@@ -184,7 +184,8 @@ def test_a_group_shape_outside_the_proved_set_is_the_trees_compile(name) -> None
     assert make().to_wire() == make()._to_wire(LP.TREE)
 
 
-# -- the fail-closed wave's read (C3's ruling): an anchored leaf beside a play, and refusals ------
+# -- the fail-closed wave's reads (C3's rulings): an anchored leaf beside a play; removers shorter
+# than a frame, outside the proved set (ruling D): every read's repro is the tree's compile -------
 def anchored_beside_a_play():
     s = TL.Scene(fps=10)
     x, y = P.Square(key="x"), P.Circle(key="y")
@@ -231,20 +232,6 @@ def shorter_than_a_flick():
     return s
 
 
-@pytest.fixture(params=["point_fixes", "trial_alone"])
-def holds(request, monkeypatch):
-    """The reads' hold repros with their point fixes (`PresenceMixin._holds_unproved`,
-    `_cue_targets`, `_too_short_to_hold`), and with the fixes off, where the holds' trial alone
-    (`PresenceMixin._holds_pass`) must leave the removers unheld."""
-    if request.param == "trial_alone":
-        from palladion.timeline.presence import PresenceMixin
-
-        monkeypatch.setattr(PresenceMixin, "_holds_unproved", lambda self, root: False)
-        monkeypatch.setattr(PresenceMixin, "_cue_targets", staticmethod(lambda root: set()))
-        monkeypatch.setattr(PresenceMixin, "_too_short_to_hold", lambda self, iv: False)
-    return request.param
-
-
 def membership_log():
     from palladion.layout import Flex
 
@@ -265,15 +252,118 @@ def one_shot_input():
     return s
 
 
-@pytest.mark.parametrize("name", ["owner", "narrated", "flick", "membership_log", "one_shot_input"])
-def test_a_scene_trunk_builds_is_never_refused_for_the_models_holds(name, holds, tmp_path, needs_solver,
-                                                                    monkeypatch) -> None:
-    """The reads' hold repros (AD14): a remover's frame held for the model where the group shape
-    is unproved (the owners' table then refuses, `OwnerRefused`), before a narration a cue
-    anchors to, for a run time under half a Flick, beside a layout pose whose undo would log a
-    membership change, and after an item whose input is read once. Each builds, its timing
-    solved, in one compile, byte-equal to the tree's: with the point fixes, or with the holds'
-    trial alone (`PresenceMixin._holds_pass`), nothing held and nothing compiled again."""
+def two_short_fades_around_a_pin():
+    """The fourth read's first: `pinned_after_short_fade` with a second sub-frame fade after the
+    pinned Wait (one remover the old holds left unheld, one they tried)."""
+    s = TL.Scene(fps=10)
+    x, y = P.Square(key="x"), P.Circle(key="y")
+    s.add(x, y)
+    s.timeline = TL.Sequential(TL.Wait(1), P.FadeOut(x, run_time=.04), TL.Wait(1).at(1), P.FadeOut(y, run_time=.04))
+    return s
+
+
+def short_fade_beside_a_longer_one():
+    """The fourth read's second: a frame held by raising the fade's preferred length makes it the
+    Parallel's longest child, a different timing from the one the compile solves."""
+    s = TL.Scene(fps=10)
+    a, b = P.Square(key="a"), P.Circle(key="b")
+    s.add(a)
+    s.timeline = TL.Sequential(TL.Parallel(P.FadeOut(a, run_time=.01), P.FadeIn(b, run_time=.04)), TL.Wait(1))
+    return s
+
+
+class Declares(TL.Animation):
+    """An author's class the model plays as Manim's base Animation with what it declares
+    (`listpresence`'s native class): `introduces` reads a time expression as a float (an I1
+    read) where `reads` is set, and `places` answers by its own interval (`during`), which the
+    compile assigns after the timing is solved."""
+
+    calls: dict = {}
+
+    def __init__(self, *a, reads: bool = False, **kw):
+        super().__init__(*a, **kw)
+        self.reads = reads
+
+    def _count(self, name: str) -> None:
+        Declares.calls[name] = Declares.calls.get(name, 0) + 1
+
+    def introduces(self):
+        self._count("introduces")
+        if self.reads:
+            from palladion import expr as X
+
+            float(X.time())
+        return (self.mobject,)
+
+    def removes(self):
+        self._count("removes")
+        return ()
+
+    def places(self):
+        self._count("places")
+        return [(self.mobject, "front")] if getattr(self, "during", None) is not None else []
+
+
+def declared_beside_a_short_fade(reads: bool):
+    s = TL.Scene(fps=10)
+    x, z = P.Square(key="x"), P.Circle(key="z")
+    s.add(z)
+    s.timeline = TL.Sequential(Declares(x, reads=reads), P.FadeOut(z, run_time=.04), TL.Wait(1))
+    return s
+
+
+class Probe(TL.Animation):
+    """An author's animation whose planning hook asks whether the model's run reached a play's
+    clean-up (`model_reached`, as V5's `Remove` asks), and where the lists hold its subject."""
+
+    def __init__(self, x, fade, seen: list):
+        super().__init__(x)
+        self.fade, self.seen = fade, seen
+
+    def _plan(self, compiler) -> None:
+        super()._plan(compiler)
+        self.seen.append((compiler.model_reached(self.fade, "end"), compiler.on_lists(self.mobject).stop))
+
+
+def asked_on_lists(asks: str):
+    """The fourth read's windows repro (ship-with finding 7): a handle's declaration-pass hook
+    (`_declare_steps`) asks the model where the lists hold a sub-frame remover's subject, the
+    declaration pass running before the old holds collected their candidates on the windows
+    route; or an author's `Probe` asks it from its planning hook."""
+    s = TL.Scene(fps=10)
+    x, y = P.Square(key="x"), P.Circle(key="y")
+    s.add(x, y)
+    seen: list = []
+    fade = P.FadeOut(x, run_time=.04)
+    first = Probe(y, fade, seen) if asks == "probe" else P.Indicate(y)
+    s.timeline = TL.Sequential(first, fade, TL.Wait(1))
+    if asks == "on_lists":
+        x._declare_steps = lambda c: seen.append((None, c.on_lists(x).stop))
+    s.seen = seen
+    return s
+
+
+REPROS = {
+    "owner": owner_refused_by_holds, "narrated": narrated_after_a_short_fade, "flick": shorter_than_a_flick,
+    "membership_log": membership_log, "one_shot_input": one_shot_input,
+    "two_short_fades": two_short_fades_around_a_pin, "longest_child": short_fade_beside_a_longer_one,
+    "places_during": lambda: declared_beside_a_short_fade(False),
+}
+
+
+FIRST_STOPS = {"owner": "nested in a Parallel", "membership_log": "layout call",
+               "one_shot_input": "not a class the model plays", "places_during": "declares places"}
+
+
+@pytest.mark.parametrize("name", list(REPROS))
+def test_a_remover_shorter_than_a_frame_is_the_trees_compile(name, tmp_path, needs_solver, monkeypatch) -> None:
+    """Every read's repro of a remover shorter than a frame (C3's ruling D): the remover is
+    outside the model's proved set, so the model stops on it and the scene is, in one compile,
+    the tree's byte for byte, as on trunk (the play drawn no frame; Manim draws its first). The
+    repros: an owner beside an unproved group shape, a narration a cue anchors to, a run time
+    under half a Flick, a layout pose whose undo logs a membership change, an item whose input
+    is read once, two sub-frame fades around a pin, a sub-frame fade beside a longer one in a
+    Parallel, and an author's `places` that reads its own interval."""
     from palladion.timeline import solve
     from palladion.timeline.compile import Compiler
 
@@ -285,25 +375,82 @@ def test_a_scene_trunk_builds_is_never_refused_for_the_models_holds(name, holds,
         real(self, scene, arm, **kw)
 
     monkeypatch.setattr(Compiler, "__init__", init)
-    made = iter(range(2))
-    make = {"owner": owner_refused_by_holds, "narrated": lambda: narrated_after_a_short_fade(tmp_path / str(next(made))),
-            "flick": shorter_than_a_flick, "membership_log": membership_log, "one_shot_input": one_shot_input}[name]
+    made = iter(range(3))
+    make = REPROS[name] if name != "narrated" else (lambda: narrated_after_a_short_fade(tmp_path / str(next(made))))
+    stop = _stop_of(make()) or ""
+    # the model stops: on the remover, or before it where another stop comes first (a group shape
+    # outside the proved set, a layout call)
+    assert "remover shorter than a frame" in stop if name not in FIRST_STOPS else FIRST_STOPS[name] in stop, stop
+    arms.clear()
     got = _wire(make(), None)
     assert arms == [None], arms
     assert got == _wire(make(), LP.TREE)
     solve.solved_frames(got)  # the timing is feasible: the build's solve answers
 
 
+@pytest.mark.parametrize("route", ["solved", "windows"])
+@pytest.mark.parametrize("asks", ["on_lists", "probe"])
+def test_the_declaration_pass_sees_the_sub_frame_stop_on_either_route(asks, route, monkeypatch) -> None:
+    """The fourth read's windows repro and ship-with finding 7: the sub-frame removers are
+    classified once, before the declaration pass, so a declaration hook's `on_lists` answer, a
+    planning hook's (`Probe`: `model_reached` and `on_lists`) and presence's run of the model
+    see the one stop on either route (no internal error), and the compile is the tree's byte
+    for byte."""
+    from palladion.timeline import solve
+
+    if route == "windows":
+        monkeypatch.setattr(solve, "tool", lambda: None)
+    elif solve.tool() is None:
+        pytest.skip("no solver (the solved route)")
+    s = asked_on_lists(asks)
+    got = _wire(s, None)
+    assert got == _wire(asked_on_lists(asks), LP.TREE)
+    assert len(s.seen) == 1 and "remover shorter than a frame" in str(s.seen[0][1]), s.seen
+    assert s.seen[0][0] in (None, False), s.seen  # the model stopped before the timeline: nothing reached
+
+
+def test_the_model_and_the_author_methods_it_reaches_run_once_per_compile(monkeypatch, needs_solver) -> None:
+    """The model's verdicts run once per compile (presence's), as on the base: no trial runs
+    them again. The author methods outside that run (`introduces`, `removes`, `places`, which
+    `manim_flags` and the tree read) are called as the tree's own compile calls them."""
+    real = LP._verdicts
+    runs: list = []
+    inside = [False]
+
+    def spy(compiler, watch=None):
+        runs.append(compiler)
+        inside[0] = True
+        try:
+            return real(compiler, watch)
+        finally:
+            inside[0] = False
+
+    monkeypatch.setattr(LP, "_verdicts", spy)
+    outside: dict = {}
+
+    def counted(arm) -> dict:
+        Declares.calls = {}
+        real_count = Declares._count
+
+        def count(self, name):
+            if not inside[0]:
+                real_count(self, name)
+
+        monkeypatch.setattr(Declares, "_count", count)
+        runs.clear()
+        _wire(declared_beside_a_short_fade(False), arm)
+        monkeypatch.setattr(Declares, "_count", real_count)
+        return dict(Declares.calls)
+
+    outside["model"] = counted(None)
+    assert len(runs) == 1, len(runs)
+    outside["tree"] = counted(LP.TREE_ONLY)
+    assert runs == []
+    assert outside["model"] == outside["tree"], outside
+
+
 def _wire(scene, arm) -> bytes:
     return scene._to_wire(arm)  # one line for both arms: a morph made at compile names its caller's line
-
-
-def held_scene():
-    s = TL.Scene(fps=10)
-    x = P.Square(key="x")
-    s.add(x)
-    s.timeline = TL.Sequential(TL.Wait(1), P.FadeOut(x, run_time=.04), TL.Wait(1))
-    return s
 
 
 class Check(TL.Animation):
@@ -319,53 +466,42 @@ class Check(TL.Animation):
         list(map(float, self.pending))
 
 
-def i1_read(held: bool):
+def i1_read(short: bool):
     s = TL.Scene(fps=10)
     x, z = P.Square(key="x"), P.Circle(key="z")
     s.add(x, z)
-    s.timeline = TL.Sequential(Check(x), P.FadeOut(z, run_time=.04), TL.Wait(1)) if held else Check(x)
+    s.timeline = TL.Sequential(Check(x), P.FadeOut(z, run_time=.04), TL.Wait(1)) if short else Check(x)
     return s
 
 
-@pytest.mark.parametrize("held", [False, True], ids=["alone", "with_a_frame_held"])
-def test_an_i1_read_refuses_on_the_models_arm_as_on_the_trees(held, needs_solver) -> None:
-    """An author hook's I1 read (the first read's critical finding) refuses on the model's arm as on
-    the tree's, code and text, a frame held for the model or not: the holds' trial runs no author
-    code, so the one compile meets the read where the tree's does."""
+I1_READS = {"check_alone": lambda: i1_read(False), "check_with_a_short_fade": lambda: i1_read(True),
+            "introduces_with_a_short_fade": lambda: declared_beside_a_short_fade(True)}
+
+
+@pytest.mark.parametrize("name", list(I1_READS))
+def test_an_i1_read_refuses_on_the_models_arm_as_on_the_trees(name, needs_solver) -> None:
+    """An author's I1 read refuses on the model's arm as on the tree's, code and text, beside a
+    remover shorter than a frame or not: in an author hook (`_check`, the first read's critical
+    finding), or in a declaration the model reads (`introduces`, which a run of the model alone
+    would swallow as a stop: the fourth read's third)."""
+    make = I1_READS[name]
     with pytest.raises(Exception) as default:
-        i1_read(held).to_wire()
+        make().to_wire()
     with pytest.raises(Exception) as tree:
-        i1_read(held)._to_wire(LP.TREE)
+        make()._to_wire(LP.TREE)
     assert getattr(default.value, "code", None) == getattr(tree.value, "code", None) == "TIME_VARYING_READ"
     assert str(default.value) == str(tree.value)
 
 
-def test_an_incompatible_solver_refuses_a_held_frames_compile(monkeypatch, tmp_path) -> None:
-    """A solver that cannot read the wire (another schema, PACKAGE_INVALID) refuses whatever the
-    arm, a frame to hold or not (`solve.unreadable`): the holds' trial never takes it for a timing
-    conflict."""
+def test_an_incompatible_solver_refuses_a_short_fades_compile(monkeypatch, tmp_path) -> None:
+    """A solver that cannot read the wire (another schema, PACKAGE_INVALID) refuses a compile
+    whose order the solve settles, a remover shorter than a frame in it (`solve.unreadable`):
+    the model's stop on the remover is no exemption."""
     from palladion.timeline import solve
 
     from .test_solve import _other_schema
 
     monkeypatch.setenv("PALLADION_PLD_IR", _other_schema(tmp_path))
     with pytest.raises(solve.SolveRefused) as e:
-        held_scene().to_wire()
+        short_fade_beside_a_longer_one().to_wire()
     assert solve.unreadable(e.value) and e.value.code == "PACKAGE_INVALID"
-
-
-def test_a_held_frame_the_trial_passes_is_drawn_by_the_model(monkeypatch, needs_solver) -> None:
-    """The trial's other side: a remover shorter than a frame in a scene the model decides is
-    held (`_held`) and drawn by the model in the one compile, the frame Manim draws."""
-    from palladion.timeline.compile import Compiler
-
-    seen: list = []
-    real = Compiler.check_solve
-
-    def check(self, wire):
-        seen.append(self)
-        return real(self, wire)
-
-    monkeypatch.setattr(Compiler, "check_solve", check)
-    held_scene().to_wire()
-    assert len(seen) == 1 and seen[0].__dict__.get("_held") and seen[0].__dict__.get("_model_drew")

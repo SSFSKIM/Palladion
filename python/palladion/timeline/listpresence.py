@@ -38,18 +38,18 @@ before playing anything. So does a leaf of a `Parallel` that holds other plays a
 begin with them (an anchor, or a length the solve sets): its play begins apart from the one
 begin the model ports.
 
-**A remover's held frame fails closed too** (C3's design B, on the fail-closed wave's third
-read): a remover shorter than a frame is held a frame for the model only where the holds pass
-a trial over what the compile has prepared, before anything is committed
-(`PresenceMixin._holds_pass`: the timing solved, the owners' table asked and these verdicts run
-with the frames held). Where it fails, nothing is held, the model stops on the remover
-(`_sub_frame`) and the same compile goes on as the tree's: no hold refuses a scene the tree
-builds, and nothing author-visible runs twice.
+**A remover shorter than a frame is not proved either** (C3's ruling D, on the fail-closed
+wave's fourth read): the model stops on its play (`_sub_frame`, classified once per compile
+before the declaration pass, `PresenceMixin.classify_sub_frame_removers`). Sub-frame plays
+(shorter than one frame) are drawn zero frames, as on trunk, and a scene with one is drawn by
+the tree throughout, so its other shapes keep trunk's behaviour, refusals included; Manim draws
+them once. Parity is to come as a proved feature in the compile's timing solve, not in presence.
 
 **Where the model does not decide** (`Verdicts.stop`, the whole scene then drawn by
 presence's tree logic, `presence.py`, as before the model ran):
 
 - a group shape outside the proved set above (`_unproved`);
+- a remover shorter than a frame (`_sub_frame`, above);
 - an item the model does not port, or one that declares to presence what the model does
   not reproduce (`_unported`): a class not on the model's closed table (`table`: each
   exact class a recorded case plays with Manim's lists, and the model class it is played
@@ -316,11 +316,10 @@ def _verdicts(compiler, watch=None) -> Verdicts:
     if unproved is not None:
         out.stop, out.fact = unproved
         return out
-    for item in compiler.__dict__.get("_sub_frame", ()):  # a frame the compile cannot hold before the solve
-        out.stop = (f"the model stops: {type(item).__name__} at {_at(item)} is a remover shorter than a frame "
-                    "whose frame the compile cannot hold (an anchor or its group times it, or the holds' trial "
-                    "fails), so its play cannot have the frame Manim draws")
-        out.fact = f"a remover shorter than a frame whose frame the compile cannot settle, at {_at(item)}"
+    for item in compiler.__dict__.get("_sub_frame", ()):  # classified before the declaration pass
+        out.stop = (f"the model stops: {type(item).__name__} at {_at(item)} is a remover shorter than a frame, "
+                    "whose play the compile draws no frame of (Manim draws its first)")
+        out.fact = f"a remover shorter than a frame, at {_at(item)}"
         return out
     manim = scene._manim
     sl = _lists(scene)
