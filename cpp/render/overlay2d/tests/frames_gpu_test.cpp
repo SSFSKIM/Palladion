@@ -20,6 +20,7 @@
 // On a device that runs no kernels the flows run and nothing is compared.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdio>
 
 #include "check_corpus.h"
@@ -273,6 +274,7 @@ struct FrameTotals {
   std::uint64_t production_ids = 0;                              // D13c: ids against legacy
   std::uint64_t contraction = 0, adjacent_control_differs = 0, not_adjacent = 0;  // D13c classes (channels)
   std::uint64_t words_same_code = 0;  // production words that differ from the control's under an equal code
+  std::uint64_t most_contraction = 0, most_words_same_code = 0;  // the largest of each in one frame
   std::vector<ChannelMiss> control_first, production_first;
   std::uint64_t unexplained() const { return adjacent_control_differs + not_adjacent; }
 };
@@ -280,6 +282,7 @@ struct FrameTotals {
 void compare_frame(const frame::CpuFrame& legacy, const Picture& control, const Picture& production,
                    const Picture& repeat, std::uint64_t frame, FrameTotals& t) {
   const std::uint64_t plane = std::uint64_t(control.width) * control.height;
+  const std::uint64_t contraction_before = t.contraction, words_before = t.words_same_code;
   ++t.frames;
   t.pixels += plane;
   for (std::uint64_t j = 0; j < plane * 4; ++j) {
@@ -313,6 +316,8 @@ void compare_frame(const frame::CpuFrame& legacy, const Picture& control, const 
     if (production.ids[i] != legacy.entity[i]) ++t.production_ids;
     if (production.ids[i] != repeat.ids[i]) ++t.repeat_ids;
   }
+  t.most_contraction = std::max(t.most_contraction, t.contraction - contraction_before);
+  t.most_words_same_code = std::max(t.most_words_same_code, t.words_same_code - words_before);
 }
 
 void print_frames(const std::string& entry, const FrameTotals& t, std::uint64_t expected_frames, std::uint64_t expected_pixels,
@@ -321,7 +326,8 @@ void print_frames(const std::string& entry, const FrameTotals& t, std::uint64_t 
               "\"pixels_expected\": %llu, \"control_channels_differing\": %llu, \"control_ids_differing\": %llu, "
               "\"repeat_codes_differing\": %llu, \"repeat_words_differing\": %llu, \"repeat_ids_differing\": %llu, "
               "\"production_ids_differing\": %llu, \"production_channels\": {\"contraction\": %llu, "
-              "\"adjacent, control differs\": %llu, \"not adjacent\": %llu}, \"production_words_differing_same_code\": "
+              "\"adjacent, control differs\": %llu, \"not adjacent\": %llu}, \"contraction_most_in_one_frame\": %llu, "
+              "\"production_words_differing_same_code\": %llu, \"production_words_differing_same_code_most_in_one_frame\": "
               "%llu, \"seconds\": %.1f}\n",
               entry.c_str(), (unsigned long long)t.frames, (unsigned long long)expected_frames,
               (unsigned long long)t.pixels, (unsigned long long)expected_pixels,
@@ -329,7 +335,8 @@ void print_frames(const std::string& entry, const FrameTotals& t, std::uint64_t 
               (unsigned long long)t.repeat_codes, (unsigned long long)t.repeat_words, (unsigned long long)t.repeat_ids,
               (unsigned long long)t.production_ids, (unsigned long long)t.contraction,
               (unsigned long long)t.adjacent_control_differs, (unsigned long long)t.not_adjacent,
-              (unsigned long long)t.words_same_code, seconds);
+              (unsigned long long)t.most_contraction, (unsigned long long)t.words_same_code,
+              (unsigned long long)t.most_words_same_code, seconds);
   for (const auto* list : {&t.control_first, &t.production_first})
     for (const ChannelMiss& m : *list)
       std::printf("{\"entry\": \"%s\", \"differs\": \"%s\", \"frame\": %llu, \"x\": %u, \"y\": %u, \"channel\": %u, "
