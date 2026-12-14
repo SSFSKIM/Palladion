@@ -55,7 +55,7 @@ TEST(View3dMesh, OnlyTheStoreCanRequestAWriteAndThePackedRangeIsExact) {
     loop::ResidentAnswer request(const loop::ResidentRequest& req) override {
       ++requests;
       EXPECT_EQ(req.key.layout, "view3d.mesh.packed");
-      EXPECT_EQ(req.key.version, 1u);
+      EXPECT_EQ(req.key.version, 2u);
       if (requests == 1) return {{}, req.label + ": no room"};
       const auto layout = req.measure();
       EXPECT_EQ(layout.bytes, 3u * (24 + 4));

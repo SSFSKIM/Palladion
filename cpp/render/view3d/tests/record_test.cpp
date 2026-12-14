@@ -3,10 +3,11 @@
 
 #include <algorithm>
 #include <array>
-#include <iostream>
 #include <cstring>
+#include <iostream>
 
 #include "palladion/gpu/trace.h"
+#include "pressure.h"
 #include "store.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
@@ -282,6 +283,109 @@ TEST(View3dRecord, SweptFoldUsesPackedVerticesAndEveryProjectedPoseOnCacheHits) 
     EXPECT_FALSE(active(72, 40));
     EXPECT_FALSE(active(152, 40));
   }
+}
+
+// A full view and an allocation high-water mark are different evidence.
+// 512 layers on 112 x 112 pixels fit the initial 4K pool but the resolve
+// walks each list once per eight layers. Check both instancing and one mesh.
+void check_pressure(U draws, U sheets, bool learned) {
+  const bool deep = draws * sheets > 1;
+  const U width = deep ? 3840 : 320, height = deep ? 2160 : 180;
+  const auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::AppleTile);
+  auto& device = trace->device();
+  TestStore store(device);
+  const auto shot = testing::pressure(width, height, draws, sheets);
+  const auto& desc = shot.frame;
+  ASSERT_FALSE(scene::validate_description(*desc, 1).has_errors());
+  const ResourceFn resources = [&](const ir::Hash&) { return std::span<const std::uint8_t>(shot.mesh); };
+  Registry r;
+  register_today_kinds(r);
+  register_engine_forms(r);
+  register_graph_tuning(r);
+  register_view3d(r);
+  regions::register_composite(r);
+  auto registry = r.freeze();
+  auto preset = builtin_preset("preview", *registry);
+  ASSERT_TRUE(preset);
+  auto& s = *preset->settings;
+  s.output_width = width;
+  s.output_height = height;
+  s.shutter_steps = 1;
+  s.samples_3d = 4;
+  if (!deep) {
+    auto limit = std::make_unique<schema::TuningEntryT>();
+    limit->name = "dispatch_ns";
+    limit->value = 100'000;
+    preset->tuning->entries.push_back(std::move(limit));
+  }
+  std::string why;
+  const auto resolved = resolve_preset(*preset, *registry, device.deviceClass(), device.facts(), &why);
+  ASSERT_TRUE(resolved) << why;
+  const auto built = build_today(*desc, *registry, {.outputs = {}, .cache_write = false, .ids = true});
+  ASSERT_TRUE(built.graph);
+  const auto canon = canonical(*built.graph);
+  const auto plan = lower(canon.shape, *resolved, *registry);
+  ASSERT_TRUE(plan.plan) << plan.error;
+  LocalResolver resolver(device, device.derivedBudget());
+  resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
+  LocalCapacityTable capacities;
+  if (learned) capacities.learn({"engine.view3d", "abuf_px_cs.metal", "nodes", resolved->key}, 16 * width * height);
+  regions::Producers data;
+  data.view = std::make_shared<const FrameData>(desc, s, resources, store);
+  const regions::FrameContext frame(desc, s, resources, data);
+  InstanceContext ctx;
+  ctx.graph = &*built.graph;
+  ctx.canonical = &canon;
+  ctx.plan = plan.plan.get();
+  ctx.registry = registry;
+  ctx.preset = &*resolved;
+  ctx.resolver = &resolver;
+  ctx.device = &device;
+  ctx.capacities = &capacities;
+  ctx.frame = frame.context();
+  const auto inst = instantiate(ctx);
+  if (draws * sheets == 512) {
+    // Even ONE full row costs 112 * 512 * 64 node visits at 3000 ps each.
+    // The current row-only implementation cannot dispatch it under 8 ms.
+    ASSERT_FALSE(inst.instance);
+    EXPECT_NE(inst.error.find("resolve"), std::string::npos) << inst.error;
+    EXPECT_NE(inst.error.find("above dispatch_ns"), std::string::npos) << inst.error;
+  } else {
+    ASSERT_TRUE(inst.instance) << inst.error;
+    const auto& unit = inst.instance->units.front();
+    ASSERT_EQ(unit.judged.size(), 1u);
+    const auto& work = inst.instance->works[unit.judged.front().work];
+    U parts = 0;
+    for (const auto& site : unit.passes) {
+      if (site.kind != PassSite::Kind::Work || site.work != unit.judged.front().work) continue;
+      if (work.fragment->passes.at(site.tmpl).name != "resolve") continue;
+      EXPECT_LE(site.estimate_ps, deep ? 8'000'000'000ull : 100'000'000ull);
+      ++parts;
+    }
+    EXPECT_GT(parts, 0u);
+    if (deep) {
+      // One full row of the 64-sheet patch: at least 112 * 64 * 8 visits.
+      const auto& counts = work.sizes.counts;
+      const auto visits = std::ranges::find(counts, "visits", &Count::name);
+      ASSERT_NE(visits, counts.end());
+      ASSERT_TRUE(visits->worst);
+      EXPECT_GE(*visits->worst, 112u * 64 * 8);
+      EXPECT_GT(parts, 1u);
+      std::cout << "64 sheets: chunks=" << parts << ", worst visits=" << *visits->worst << "\n";
+    }
+  }
+}
+
+TEST(View3dRecord, ColdAndLearnedPoolsBothAdmitTheSameShallowView) {
+  check_pressure(1, 1, false);
+  check_pressure(1, 1, true);
+}
+
+TEST(View3dRecord, ConcentratedOverlapCostsPageWalksEvenInTheInitialPool) {
+  check_pressure(64, 1, false);
+  check_pressure(1, 64, false);
+  check_pressure(512, 1, false);
+  check_pressure(1, 512, false);
 }
 
 // A cut keeps one raster build, one shared pool and one verdict per step.

@@ -14,6 +14,7 @@ struct ResidentMesh {
   std::uint64_t index_offset;
   std::uint32_t index_count;
   regions::Box bounds;
+  std::uint32_t layers;  // mesh-local estimate for dispatch sizing only
 };
 
 // Synchronous owner-side request. Resource bytes are borrowed only on a miss.

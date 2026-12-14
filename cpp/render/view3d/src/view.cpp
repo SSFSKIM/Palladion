@@ -163,6 +163,62 @@ Bytes edge_records(const SizeContext& c) {
   return std::min(pixels, c.learned[1].value_or(std::max<Bytes>(1, pixels / 16)));
 }
 
+// Estimate visits before raster. A 64 x 36 difference grid charges each
+// projected footprint to all the cells it touches, with a full-view fallback
+// when projection is uncertain. Use the heaviest row, not mean layer depth:
+// the shader re-walks a list for each page of eight covered fragments.
+// These are scheduling estimates; no draw, layer or pixel is culled here.
+Count visits(const FrameData& f, U step) {
+  const auto& v = f.view3d;
+  if (v.translucent.empty() && v.glyphs.empty()) return {"visits", 0, 0};
+  constexpr U cols = 64, rows = 36;
+  const U dx = 1 + (f.width - 1) / cols, dy = 1 + (f.height - 1) / rows;
+  std::int64_t grid[rows + 1][cols + 1]{};
+  const auto add = [&](U draw, const regions::Box& box, U layers) {
+    const auto& record = v.records.at(std::size_t(step) * v.record_count + draw);
+    scene::Mat4 clip;
+    std::copy_n(record.mvp, clip.size(), clip.begin());
+    const auto r = regions::project({&box, 1}, clip, f.width, f.height)
+                       .value_or(regions::Rect{0, 0, f.width, f.height});
+    if (r.empty()) return;
+    const U left = r.x0 / dx, right = 1 + (r.x1 - 1) / dx;
+    const U top = r.y0 / dy, bottom = 1 + (r.y1 - 1) / dy;
+    grid[top][left] += layers;
+    grid[top][right] -= layers;
+    grid[bottom][left] -= layers;
+    grid[bottom][right] += layers;
+  };
+  for (U draw : v.translucent) {
+    const auto& mesh = f.mesh(draw);
+    add(draw, mesh.bounds, mesh.layers);
+  }
+  for (const auto& g : v.glyphs) {
+    // cardVertex: the padded glyph rectangle in the card's plane.
+    regions::Box box{};
+    for (U axis = 0; axis < 2; ++axis) {
+      const auto a = g.xf[axis] * g.box[0], b = g.xf[axis] * g.box[2];
+      const auto c = g.xf[axis + 2] * g.box[1], d = g.xf[axis + 2] * g.box[3];
+      box.lo[axis] = std::min(a, b) + std::min(c, d) + g.xfe[axis];
+      box.hi[axis] = std::max(a, b) + std::max(c, d) + g.xfe[axis];
+    }
+    add(g.meta[0], box, 1);
+  }
+  Bytes total = 0, worst = 0;
+  for (U y = 0; y < rows && Bytes(y) * dy < f.height; ++y) {
+    Bytes row = 0;
+    std::int64_t layers = 0;
+    for (U x = 0; x < cols && Bytes(x) * dx < f.width; ++x) {
+      if (y) grid[y][x] += grid[y - 1][x];
+      layers += grid[y][x];
+      const Bytes n = std::min<std::int64_t>(layers, 4096);
+      row += std::min(dx, f.width - x * dx) * n * ((n + 7) / 8);
+    }
+    worst = std::max(worst, row);
+    total += row * std::min(dy, f.height - y * dy);
+  }
+  return {"visits", total, worst};
+}
+
 Sizes sizes(const SizeContext& c) {
   Sizes s;
   const FrameData* data;
@@ -196,19 +252,15 @@ Sizes sizes(const SizeContext& c) {
     s.error = "view exceeds guarded pool addressing";
     return s;
   }
-  // The row width is exact; the lists are known only after raster. Estimate
-  // the eight-fragment page walks at the current pool density, including
-  // retry growth. Leave their distribution unknown for the graph's margin.
-  // Hot pixels can cost more: this estimate is not a list-length proof.
-  const Bytes pages = 1 + ((nodes - 1) / pixels) / 8;
-  const Bytes visits = v.translucent.empty() && v.glyphs.empty() ? 0 : nodes * std::min<Bytes>(pages, 4096 / 8);
+  // Learned capacities are high-water marks for storage only. Another
+  // frame's overflow must never decide whether this dispatch can run.
   auto triangles = [&](const auto& draws) {
     Bytes n = 0;
     for (auto draw : draws) n += f.mesh(draw).index_count / 3;
     return n;
   };
   s.counts = {{"rows", c.height, 1}, {"pixels", pixels, c.width},
-              {"visits", visits, std::nullopt},
+              visits(f, p[2].u),
               {"opaque", triangles(v.opaque), std::nullopt},
               {"transparent", triangles(v.translucent) + 2 * v.glyphs.size(), std::nullopt}};
   s.slots = {sizeof(StepUniforms), v.record_count * sizeof(DrawRecord), v.glyphs.size() * sizeof(CardGlyph),
