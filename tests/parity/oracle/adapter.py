@@ -31,7 +31,6 @@ import argparse
 import json
 import multiprocessing
 import os
-import signal
 import subprocess
 import sys
 import tempfile
@@ -41,6 +40,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import grammar  # noqa: E402
+from casetime import CaseTimeout, atomic, timed  # noqa: E402
 
 TIMEOUT = int(os.environ.get("ORACLE_CASE_TIMEOUT", "300"))
 ST: dict = {}
@@ -83,6 +83,8 @@ def declared():
 
 
 def classify(e: BaseException, phase: str) -> dict:
+    if isinstance(e, CaseTimeout):  # the case's time, not the SDK's outcome
+        raise e
     code = getattr(e, "code", None)
     name = type(e).__name__
     msg = str(e).splitlines()[0][:300] if str(e) else ""
@@ -309,34 +311,37 @@ def _rle(seq):
 
 
 def _child(args):
+    """The case's record; a harness record where it runs past TIMEOUT (`CaseTimeout`) or the adapter faults, the
+    worker going on to the next case."""
     case, which = args
-    signal.alarm(TIMEOUT)
-    t0 = time.perf_counter()
     try:
-        r = (list_side if which == "list" else spans_side)(case)
+        r = timed(list_side if which == "list" else spans_side, TIMEOUT, case)
+    except CaseTimeout as e:
+        r = {"sdk": "harness", "type": "CaseTimeout", "msg": f"CaseTimeout: {e}"}
     except BaseException as e:  # noqa: BLE001  a fault of the adapter, never the SDK's refusal
         r = {"sdk": "harness", "type": type(e).__name__, "msg": traceback.format_exc()[-800:]}
-    finally:
-        signal.alarm(0)
-    r.update(id=case["id"], seconds=round(time.perf_counter() - t0, 4))
+    r.update(id=case["id"])
     return r
 
 
 def _child_line(args):
-    """`_child`'s record serialised in the worker, with what the parent's tally needs."""
+    """`_child`'s record serialised in the worker, and what the parent's tally needs: its kind and its wall seconds,
+    which stay out of the record (`release._child_line`'s reason)."""
+    t0 = time.perf_counter()
     r = _child(args)
-    return json.dumps(r, separators=(",", ":")), r["sdk"], r["seconds"]
+    return json.dumps(r, separators=(",", ":")), r["sdk"], round(time.perf_counter() - t0, 4)
 
 
 def run_many(cases, which, workers=1, out=None):
     """One process per case. Without `out`, the records, in order; with `out`, each record is written there as it
-    finishes (in the cases' order) and only the tally is kept and returned (`release.run_many`'s reason)."""
+    finishes (in the cases' order) to a file renamed onto `out` once complete, and only the tally is kept and
+    returned (`release.run_many`'s reason)."""
     ctx = multiprocessing.get_context("fork")
     with ctx.Pool(max(1, workers), maxtasksperchild=1) as pool:
         if out is None:
             return pool.map(_child, [(c, which) for c in cases], chunksize=1)
         secs, sdk = [], {}
-        with open(out, "w") as f:
+        with atomic(out) as f:
             for line, kind, s in pool.imap(_child_line, ((c, which) for c in cases), chunksize=1):
                 f.write(line + "\n")
                 secs.append(s)

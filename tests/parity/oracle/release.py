@@ -28,7 +28,9 @@ pinned Manim CE 0.20.1's own loop and records, per drawn frame k:
 
 `status` is `ok`, `refused` (the release raised while playing the case: its own outcome) or `harness` (the recorder
 failed, or the grammar's duration model disagreed with the built animation): a harness failure is never a refusal.
-Each case runs in its own process (forked from a parent that has imported Manim and run nothing).
+Each case runs in its own process (forked from a parent that has imported Manim and run nothing); one that runs
+past `ORACLE_CASE_TIMEOUT` seconds is a harness record whose error names the timeout (`CaseTimeout`). A record
+holds no wall time: the file's digest is a function of the cases and the release (the timings are the summary's).
 
 Run under the pinned venv only, never in a test:
     <venv>/bin/python -I tests/parity/oracle/release.py --cases cases.jsonl --out records.jsonl --workers 16
@@ -40,7 +42,6 @@ import argparse
 import json
 import multiprocessing
 import os
-import signal
 import sys
 import tempfile
 import time
@@ -48,6 +49,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import grammar  # noqa: E402
+from casetime import atomic, timed  # noqa: E402
 
 TIMEOUT = int(os.environ.get("ORACLE_CASE_TIMEOUT", "120"))
 
@@ -347,7 +349,6 @@ def record(case: dict) -> dict:
                     harness(ValueError(f"step {op}"))
                 steps.append([op, first, st["frames"]])
 
-    t0 = time.perf_counter()
     manim.Mobject.copy = copy
     manim.Mobject.suspend_updating = flag_wrap(susp, "suspend")
     manim.Mobject.resume_updating = flag_wrap(resume, "resume")
@@ -375,7 +376,7 @@ def record(case: dict) -> dict:
             "copies": [k for k, cs in enumerate(rows["calls"]) if any(c[0] == n and c[1] for c in cs)]}
     result.update({
         "id": case["id"], "version": grammar.GRAMMAR_VERSION, "status": status, "error": err,
-        "seconds": round(time.perf_counter() - t0, 4), "fps": case["fps"], "frames": st["frames"],
+        "fps": case["fps"], "frames": st["frames"],
         "steps": steps, "tracked": list(TRACK), "flags": fl, "events": events, "calls": rows["calls"],
         "calls_after": list(st["calls"]), "listed": _rle(rows["listed"]), "fg": _rle(rows["fg"]),
         "drawn": _rle(rows["drawn"]), "shown": _rle(rows["shown"]), "frozen": [k for k, v in enumerate(rows["frozen"]) if v],
@@ -386,25 +387,26 @@ def record(case: dict) -> dict:
 
 
 def _child(case):
-    signal.alarm(TIMEOUT)
+    """The case's record; a harness record where it runs past TIMEOUT (`CaseTimeout`) or faults outside the scene,
+    the worker going on to the next case."""
     try:
-        return record(case)
+        return timed(record, TIMEOUT, case)
     except BaseException as e:  # noqa: BLE001  (a timeout or a fault outside the scene)
         return {"id": case.get("id"), "status": "harness", "error": f"{type(e).__name__}: {e}"}
-    finally:
-        signal.alarm(0)
 
 
 def _child_line(case):
-    """`_child`'s record serialised in the worker, with what the parent's tally needs."""
+    """`_child`'s record serialised in the worker, and what the parent's tally needs: its status and its wall
+    seconds, which stay out of the record (the record file is a function of the cases and the release alone)."""
+    t0 = time.perf_counter()
     r = _child(case)
-    return json.dumps(r, separators=(",", ":")), r.get("status"), r.get("seconds", 0)
+    return json.dumps(r, separators=(",", ":")), r.get("status"), time.perf_counter() - t0
 
 
 def run_many(cases, workers=1, out=None):
     """Each case in its own process (V3's change 1e): a pool whose workers each run one case. Without `out`, the
-    records, in order. With `out`, each record is written to that path as it finishes (in the cases' order) and the
-    parent keeps only the tally, which it returns: a run of any size holds no record in the parent, whose size
+    records, in order. With `out`, each record is written as it finishes (in the cases' order) to a file renamed
+    onto that path once every case is written, and the parent keeps only the tally, which it returns: a run of any size holds no record in the parent, whose size
     every per-case fork would otherwise copy."""
     import manim  # noqa: F401  imported once in the parent, so each fork starts warm
     ctx = multiprocessing.get_context("fork")
@@ -412,7 +414,7 @@ def run_many(cases, workers=1, out=None):
         if out is None:
             return pool.map(_child, list(cases), chunksize=1)
         tally = {"cases": 0, "case_seconds_sum": 0.0, "status": {"ok": 0, "refused": 0, "harness": 0}}
-        with open(out, "w") as f:
+        with atomic(out) as f:
             for line, status, secs in pool.imap(_child_line, cases, chunksize=1):
                 f.write(line + "\n")
                 tally["cases"] += 1
