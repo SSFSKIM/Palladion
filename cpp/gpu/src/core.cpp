@@ -610,6 +610,7 @@ public:
     // A real return under the root: memory or a surface back to it (`credits` moves too), or device memory the backend
     // released (deviceReleased: the epoch only). The epoch is Budget::roomEpoch.
     void roomCameBack();
+    void surfaceFreed();  // a surface back to Free: the epoch moves, the credits (memory back) do not
     void deviceReleased();
     uint64_t creditsLocked() const { return root()->credits_; }
     BudgetImpl* root() {
@@ -657,7 +658,7 @@ private:
     uint64_t holding_ = 0, subtreeHolding_ = 0;
     std::vector<std::unique_ptr<BudgetImpl>> children_;
     uint64_t epoch_ = 0;    // a root's: Budget::roomEpoch (shifted by kTicketBits in what the API returns)
-    uint64_t credits_ = 0;  // a root's: the returns of budget memory and surfaces to it (a device refusal's waiter's)
+    uint64_t credits_ = 0;  // a root's: the returns of budget memory to it (a device refusal's waiter's; no surface)
 
 };
 
@@ -1575,6 +1576,11 @@ void BudgetImpl::roomCameBack() {
     dev_->m_.changed();
 }
 
+void BudgetImpl::surfaceFreed() {
+    ++root()->epoch_;
+    dev_->m_.changed();
+}
+
 void BudgetImpl::deviceReleased() {
     ++root()->epoch_;
     dev_->m_.changed();
@@ -1853,8 +1859,9 @@ void FrameImpl::maybeFinish(Deferred& d) {
         }
     surfaces.clear();
     // A surface back to Free is a return whether or not bytes are credited below (a frame of surfaces only reserves
-    // none): decide() answers whoever waits for it, on any root; the epoch moves for a bare roomEpoch() waiter.
-    if (surfaceBack) dev_->frame_->roomCameBack(), budget_->roomCameBack();
+    // none): decide() answers whoever waits for it, on any root; the epoch moves for a bare roomEpoch() waiter. It is
+    // no memory: a waiter for the device's (its credits) is not answered by it.
+    if (surfaceBack) dev_->frame_->surfaceFreed(), budget_->surfaceFreed();
     if (waiting) {
         setWaiting(false);
         // Moved, never copied: a copy of what it captured would be destroyed here, under the lock.
@@ -2296,8 +2303,8 @@ bool SurfaceImpl::released() {
     DeviceLock l(dev_->m_);
     if (state_ != SurfaceState::ConsumerHeld) return false;
     state_ = SurfaceState::Free;
-    // An admission may wait for this surface alone: a frame budget's waiters are called.
-    dev_->frame_->roomCameBack();
+    // An admission may wait for this surface alone: decide() answers it (no memory came back: no credits).
+    dev_->frame_->surfaceFreed();
     return true;
 }
 

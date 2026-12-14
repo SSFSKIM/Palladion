@@ -3136,6 +3136,39 @@ TEST(Pressure, D4AReleaseIsCalledOnTheThreadThatMadeIt) {
     EXPECT_EQ(calledOn[0], reclaimer) << "the device's waiter was called on the unrelated thread";
 }
 
+// D8: a surface back to Free is no memory: an admission the device refused (a scratch chunk, no surface) is not
+// called when a frame of surfaces only, on the same root, is released, however often.
+TEST(Pressure, D8ASurfaceFreedIsNoMemoryForADeviceWait) {
+    DeviceOptions o;
+    o.reclaimThread = false;
+    o.budgets.frame = 64 * KiB;
+    auto t = TraceDevice::create(DeviceClass::VulkanCore, trace::factsFor(DeviceClass::VulkanCore), o);
+    Device& d = t->device();
+    auto sfs = t->surfaces(Format::R8Unorm, 16, 16, 1);
+    Reservation small;
+    small.scratch = 8 * KiB;
+    const Admission held = d.admit(d.frameBudget(), small);  // under the root: the device's refusal is a wait
+    ASSERT_TRUE(held.frame);
+    t->capMemory(t->liveBytes());
+    Reservation big;
+    big.scratch = 16 * KiB;
+    Reservation surfaceOnly;
+    surfaceOnly.surfaces = {sfs[0]};
+    std::atomic<int> calls{0};
+    for (int round = 0; round < 3; ++round) {
+        const Admission a = d.admit(d.frameBudget(), big);
+        ASSERT_FALSE(a.frame);
+        ASSERT_FALSE(a.never);
+        d.frameBudget().whenRoom(a.roomEpoch, [&] { ++calls; });
+        const Admission s = d.admit(d.frameBudget(), surfaceOnly);
+        ASSERT_TRUE(s.frame);
+        s.frame->release();
+        if (calls.load() == 0) break;  // still waiting: the surface was no memory
+    }
+    EXPECT_EQ(calls.load(), 0) << "the device's waiter was called by a surface freed, with no memory back";
+    held.frame->release();
+}
+
 TEST(Pressure, D1ATicketPassedBackAfterItsIdWrapped) {
     D1Device x;
     auto full = x.range(64 * KiB);
