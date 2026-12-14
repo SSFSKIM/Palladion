@@ -298,10 +298,26 @@ def _child(args):
     return r
 
 
-def run_many(cases, which, workers=1):
+def _child_line(args):
+    """`_child`'s record serialised in the worker, with what the parent's tally needs."""
+    r = _child(args)
+    return json.dumps(r, separators=(",", ":")), r["sdk"], r["seconds"]
+
+
+def run_many(cases, which, workers=1, out=None):
+    """One process per case. Without `out`, the records, in order; with `out`, each record is written there as it
+    finishes (in the cases' order) and only the tally is kept and returned (`release.run_many`'s reason)."""
     ctx = multiprocessing.get_context("fork")
     with ctx.Pool(max(1, workers), maxtasksperchild=1) as pool:
-        return pool.map(_child, [(c, which) for c in cases], chunksize=1)
+        if out is None:
+            return pool.map(_child, [(c, which) for c in cases], chunksize=1)
+        secs, sdk = [], {}
+        with open(out, "w") as f:
+            for line, kind, s in pool.imap(_child_line, ((c, which) for c in cases), chunksize=1):
+                f.write(line + "\n")
+                secs.append(s)
+                sdk[kind] = sdk.get(kind, 0) + 1
+        return {"cases": len(secs), "seconds": secs, "sdk": sdk}
 
 
 def main():
@@ -316,16 +332,13 @@ def main():
     a = ap.parse_args()
     setup(str(Path(a.head).resolve()), a.pld_ir)
     set_clock(a.clock)
-    cases = [json.loads(line) for line in open(a.cases) if line.strip()]
     t0 = time.perf_counter()
-    recs = run_many(cases, a.adapter, a.workers)
-    with open(a.out, "w") as f:
-        for r in recs:
-            f.write(json.dumps(r, separators=(",", ":")) + "\n")
-    secs = sorted(r["seconds"] for r in recs)
-    print(json.dumps({"cases": len(recs), "clock": a.clock, "wall": round(time.perf_counter() - t0, 2), "remove": ST["remove"],
-                      "median_s": secs[len(secs) // 2] if secs else None,
-                      "sdk": {k: sum(1 for r in recs if r["sdk"] == k) for k in sorted({r["sdk"] for r in recs})}}))
+    with open(a.cases) as src:
+        tally = run_many((json.loads(line) for line in src if line.strip()), a.adapter, a.workers, out=a.out)
+    secs = sorted(tally["seconds"])
+    print(json.dumps({"cases": tally["cases"], "clock": a.clock, "wall": round(time.perf_counter() - t0, 2),
+                      "remove": ST["remove"], "median_s": secs[len(secs) // 2] if secs else None,
+                      "sdk": dict(sorted(tally["sdk"].items()))}))
 
 
 if __name__ == "__main__":

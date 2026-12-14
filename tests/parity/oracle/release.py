@@ -395,12 +395,30 @@ def _child(case):
         signal.alarm(0)
 
 
-def run_many(cases, workers=1):
-    """Each case in its own process (V3's change 1e): a pool whose workers each run one case."""
+def _child_line(case):
+    """`_child`'s record serialised in the worker, with what the parent's tally needs."""
+    r = _child(case)
+    return json.dumps(r, separators=(",", ":")), r.get("status"), r.get("seconds", 0)
+
+
+def run_many(cases, workers=1, out=None):
+    """Each case in its own process (V3's change 1e): a pool whose workers each run one case. Without `out`, the
+    records, in order. With `out`, each record is written to that path as it finishes (in the cases' order) and the
+    parent keeps only the tally, which it returns: a run of any size holds no record in the parent, whose size
+    every per-case fork would otherwise copy."""
     import manim  # noqa: F401  imported once in the parent, so each fork starts warm
     ctx = multiprocessing.get_context("fork")
     with ctx.Pool(max(1, workers), maxtasksperchild=1) as pool:
-        return pool.map(_child, cases, chunksize=1)
+        if out is None:
+            return pool.map(_child, list(cases), chunksize=1)
+        tally = {"cases": 0, "case_seconds_sum": 0.0, "status": {"ok": 0, "refused": 0, "harness": 0}}
+        with open(out, "w") as f:
+            for line, status, secs in pool.imap(_child_line, cases, chunksize=1):
+                f.write(line + "\n")
+                tally["cases"] += 1
+                tally["case_seconds_sum"] += secs or 0
+                tally["status"][status] = tally["status"].get(status, 0) + 1
+        return tally
 
 
 def main():
@@ -409,16 +427,11 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--workers", type=int, default=1)
     a = ap.parse_args()
-    cases = [json.loads(line) for line in open(a.cases) if line.strip()]
     t0 = time.perf_counter()
-    recs = run_many(cases, a.workers)
-    with open(a.out, "w") as f:
-        for r in recs:
-            f.write(json.dumps(r, separators=(",", ":")) + "\n")
-    wall = time.perf_counter() - t0
-    secs = [r.get("seconds", 0) for r in recs]
-    print(json.dumps({"cases": len(recs), "wall": round(wall, 2), "case_seconds_sum": round(sum(secs), 2),
-                      "status": {s: sum(1 for r in recs if r["status"] == s) for s in ("ok", "refused", "harness")}}))
+    with open(a.cases) as src:
+        tally = run_many((json.loads(line) for line in src if line.strip()), a.workers, out=a.out)
+    print(json.dumps({"cases": tally["cases"], "wall": round(time.perf_counter() - t0, 2),
+                      "case_seconds_sum": round(tally["case_seconds_sum"], 2), "status": tally["status"]}))
 
 
 if __name__ == "__main__":
