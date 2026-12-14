@@ -50,6 +50,7 @@ struct LatticeLine {
 struct CutEntry {
   std::shared_ptr<const eval::EvaluatedPath> drawn;
   eval::Bounds bounds;
+  std::vector<eval::CutSeam> seams;  // copied into the frame's cut on a hit: the memo can evict this entry
 };
 
 struct Memos {
@@ -200,18 +201,32 @@ class Writer {
   std::vector<Mat4> per_step(std::uint32_t node) const;
   template <class Emit>
   void paint(const Scene& sc, std::span<const std::uint32_t> siblings, Emit&& emit) const;
-  /// A clipped curve's cut to the view, with its bounds: within the frame from the last cut while
-  /// what drawn_path reads holds; across frames from the worker's cut memo when the path's value
-  /// is known (`identity`: source_identity's). Any other path's drawn_path.
-  std::shared_ptr<const eval::EvaluatedPath> drawn_once(const NodeRef& r, eval::Bounds* bounds = nullptr,
-                                                        const std::optional<ir::Hash>& identity = std::nullopt);
+  /// A clipped curve's cut to the view, with its bounds and seams: within the frame from the last
+  /// cut while what drawn_path reads holds; across frames from the worker's cut memo when the path's
+  /// value is known (`identity`: source_identity's). Any other path's drawn_path. `map`, here and
+  /// below: the draw's scene map (eval::draw_scene_map), which the clip's weld reads, so every reuse
+  /// of a cut keys on it by its bits. Where `seams` is given, it is pointed at the cut's seams (an
+  /// empty list for a path drawn as it is), valid while the cut is held and no other drawn_once of
+  /// node i runs (cuts_ is node-based: a rehash moves no element).
+  std::shared_ptr<const eval::EvaluatedPath> drawn_once(const NodeRef& r, const curve::Affine& map,
+                                                        eval::Bounds* bounds = nullptr,
+                                                        const std::optional<ir::Hash>& identity = std::nullopt,
+                                                        const std::vector<eval::CutSeam>** seams = nullptr);
   /// The value of node i's path in scene `k` as the memos key it (a constant path's, or the geometry
   /// memo's key of the step that made it), when known.
   std::optional<ir::Hash> source_identity(std::uint32_t i, std::size_t k) const;
   /// The draw's geometry: a resource by its hash, or a generated output (through the narrowing
   /// memo where the source's value is known, or the resident slot of a constant path).
-  std::optional<GeometryRef> geometry(const NodeRef& r, std::size_t k);
-  std::optional<GeometryRef> narrowed(const NodeRef& r, const ir::Hash& identity, bool clipped);
+  std::optional<GeometryRef> geometry(const NodeRef& r, std::size_t k, const curve::Affine& map);
+  std::optional<GeometryRef> narrowed(const NodeRef& r, const ir::Hash& identity, bool clipped, const curve::Affine& map);
+  /// C3 V7's A2: whether node i's plot, in view in scene `k` and below K5.d's switch, is placed
+  /// apart from where the clip's weld took it. Its stroke's closing chords were kept off the frame
+  /// through narrowed_transform(world) (eval::chord_stays_off); the consumers compose its step's
+  /// header with its placement instead (compose.h composed_transform). True where the two differ in
+  /// any bit and its cut, by `map`, holds a seam. `relative`: its view map (view_map). Its node is a
+  /// clipped curve, a read node under the view group (D19, W4), so its world is exact.
+  bool weld_placed_apart(const NodeRef& r, std::size_t k, const Scene& sc, const eval::Mat4& relative,
+                         const curve::Affine& map);
   void lattice(const NodeRef& r, std::vector<Draw2>& out, const Scene* scene, std::size_t k);
   /// Realizer::draws: node i's draws from scene `k` of the frame (or the resident scene) into `out`,
   /// placed by its world; or a card's content's (`frame`: its transform in the card's frame).
@@ -322,16 +337,21 @@ class Writer {
   /// K5.d's re-based form (Realizer::rebased_draws, decide_rebase): true when node i's draws at
   /// `transform` are past the switch and written own into `out` (or culled, or empty); false for
   /// the plain form. `fill` and `stroke`: the alphas of the draws that show, as production gates
-  /// them (stroke_shows on the width with the group's factor).
-  bool rebased_draws(const NodeRef& r, const eval::Mat4& transform, std::vector<Draw2>& out, const Scene& sc,
-                     std::size_t k, std::optional<float> fill, std::optional<float> stroke, float width, float opacity);
+  /// them (stroke_shows on the width with the group's factor). `map`: the draw's scene map, and
+  /// `relative` the view map it was narrowed from (view_map, made once by draws()), which the
+  /// seams' decisions and a Written draw's scene map read.
+  bool rebased_draws(const NodeRef& r, const eval::Mat4& transform, std::vector<Draw2>& out, std::size_t k,
+                     std::optional<float> fill, std::optional<float> stroke, float width, float opacity,
+                     const curve::Affine& map, const eval::Mat4& relative);
   struct Cut {  // drawn_once: a clipped curve's last cut in this frame, and what it was cut from
     const eval::EvaluatedPath* source = nullptr;
     eval::Mat4 world{};
     eval::Bounds local_bounds;
     std::array<double, 2> half{};
+    curve::Affine map;
     std::shared_ptr<const eval::EvaluatedPath> drawn;
     eval::Bounds bounds;  // the cut's (clip_curve's), which K5.d's decision reads
+    std::vector<eval::CutSeam> seams;  // the cut's (clip_curve's), which K5.d's decision reads past the switch
   };
   std::unordered_map<std::uint32_t, Cut> cuts_;
   std::vector<std::pair<const Scene*, detail::HeaderRange>> header_range_;  // header_in_range's answers, by scene

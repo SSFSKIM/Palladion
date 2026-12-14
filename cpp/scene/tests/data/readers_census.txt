@@ -49,7 +49,7 @@ cpp/scene/src/readers.h 21
 cpp/scene/src/scene_cache.cpp 0
 cpp/scene/src/varies.cpp 11
 cpp/scene/src/verify.cpp 0
-cpp/scene/src/view_forms.cpp 14
+cpp/scene/src/view_forms.cpp 15
 cpp/scene/src/worker.cpp 11
-cpp/scene/src/writer.cpp 47
+cpp/scene/src/writer.cpp 49
 cpp/scene/src/writer.h 0

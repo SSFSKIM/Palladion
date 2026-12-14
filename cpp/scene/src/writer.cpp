@@ -25,6 +25,7 @@
 #include "palladion/eval/curve_clip.h"
 #include "palladion/eval/lattice_lines.h"
 #include "palladion/eval/trail.h"
+#include "palladion/scene/compose.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
 #include "compare.h"
@@ -220,24 +221,31 @@ void Writer::paint(const Scene& sc, std::span<const std::uint32_t> siblings, Emi
   }
 }
 
-std::shared_ptr<const eval::EvaluatedPath> Writer::drawn_once(const NodeRef& r, eval::Bounds* bounds,
-                                                              const std::optional<ir::Hash>& identity) {
+std::shared_ptr<const eval::EvaluatedPath> Writer::drawn_once(const NodeRef& r, const curve::Affine& map,
+                                                              eval::Bounds* bounds,
+                                                              const std::optional<ir::Hash>& identity,
+                                                              const std::vector<eval::CutSeam>** seams) {
   const EvaluatedNode& n = r.n;
   const std::uint32_t i = r.i;
-  // Cut once within the frame while the path, local bounds, world and box hold from one shutter
-  // step to the next (the steps' scenes hold every path alive while the frame is written). The
-  // evaluator's switch to cut at every step (set_clip_reuse) gives the same bytes; N1 always reuses.
-  // The cut's bounds (clip_curve's, through drawn_path: what K5.d's decision reads) are kept beside
-  // it, so a plot cut to the view is not scanned again for them (D11). Across frames, the cut memo:
-  // keyed by the path's value and exactly what drawn_path reads besides it (the world, the local
-  // bounds, the box's half extents), by their bits.
-  if (!prep(i).clipped_curve) return drawn_path(e_, r, bounds, Reader::W4);
+  // Cut once within the frame while the path, local bounds, world, box and the draw's scene map
+  // (eval::draw_scene_map, which the clip's weld reads) hold from one shutter step to the next (the
+  // steps' scenes hold every path alive while the frame is written). The evaluator's switch to cut
+  // at every step (set_clip_reuse) gives the same bytes; N1 always reuses. The cut's bounds and
+  // seams (clip_curve's, through drawn_path: what K5.d's decision reads) are kept beside it, so a
+  // plot cut to the view is not scanned again for them (D11). Across frames, the cut memo: keyed by
+  // the path's value and exactly what drawn_path reads besides it (the world, the local bounds, the
+  // box's half extents, the scene map), by their bits.
+  static const std::vector<eval::CutSeam> kNoSeams;  // a path drawn as it is has none
+  if (!prep(i).clipped_curve) {
+    if (seams) *seams = &kNoSeams;
+    return drawn_path(e_, r, map, bounds, nullptr, Reader::W4);
+  }
   Cut& c = cuts_[i];
   const std::array<double, 2> half = drawn_half_extents(e_, r, Reader::W4);
   const eval::Mat4& w = world(r, Reader::W4);
   if (!(c.drawn && c.source == n.geometry.path.get() && same_bits(c.world, w) &&
-        same_bits(c.local_bounds, n.local_bounds) && same_bits(c.half, half))) {
-    c = {n.geometry.path.get(), w, n.local_bounds, half, nullptr, {}};
+        same_bits(c.local_bounds, n.local_bounds) && same_bits(c.half, half) && same_bits(c.map, map))) {
+    c = {n.geometry.path.get(), w, n.local_bounds, half, map, nullptr, {}, {}};
     Memo<CutEntry>* memo = identity && ctx_.memos && ctx_.memos->cut.on() ? &ctx_.memos->cut : nullptr;
     ir::Hash key{};
     if (memo) {
@@ -246,32 +254,39 @@ std::shared_ptr<const eval::EvaluatedPath> Writer::drawn_once(const NodeRef& r, 
           .raw(w.data(), sizeof(eval::Mat4))
           .raw(n.local_bounds.min.data(), sizeof(double) * 3)
           .raw(n.local_bounds.max.data(), sizeof(double) * 3)
-          .raw(half.data(), sizeof half);
+          .raw(half.data(), sizeof half)
+          .raw(&map, sizeof map);
       key = h.done();
       if (const CutEntry* hit = memo->find(key)) {
-        if (ctx_.check) {  // made again without the memo, and compared by its bits
+        if (ctx_.check) {  // made again without the memo, and compared by its bits (the seams field by field)
           eval::Bounds b;
-          const auto again = drawn_path(e_, r, &b, Reader::W4);
+          std::vector<eval::CutSeam> again_seams;
+          const auto again = drawn_path(e_, r, map, &b, &again_seams, Reader::W4);
           const bool same = !again == !hit->drawn && same_bits(b, hit->bounds) &&
+                            eval::same_seams(again_seams, hit->seams) &&
                             (!again || (again->complete == hit->drawn->complete && again->verbs == hit->drawn->verbs &&
                                         same_bits_span(again->points, hit->drawn->points)));
           if (!same) memo_defect(ctx_, "cut", i);
         }
         c.drawn = hit->drawn;
         c.bounds = hit->bounds;
+        c.seams = hit->seams;  // a copy: the memo's entry is not referenced past the lookup
         if (bounds) *bounds = c.bounds;
+        if (seams) *seams = &c.seams;
         return c.drawn;
       }
     }
-    c.drawn = drawn_path(e_, r, &c.bounds, Reader::W4);
+    c.drawn = drawn_path(e_, r, map, &c.bounds, &c.seams, Reader::W4);
     ++ctx_.counts->curves_cut;
     if (memo) {
-      const std::size_t bytes =
-          sizeof(CutEntry) + (c.drawn ? c.drawn->verbs.size() + c.drawn->points.size() * sizeof(double) : 0);
-      memo->put(key, CutEntry{c.drawn, c.bounds}, bytes);
+      const std::size_t bytes = sizeof(CutEntry) +
+                                (c.drawn ? c.drawn->verbs.size() + c.drawn->points.size() * sizeof(double) : 0) +
+                                c.seams.size() * sizeof(eval::CutSeam);
+      memo->put(key, CutEntry{c.drawn, c.bounds, c.seams}, bytes);
     }
   }
   if (bounds) *bounds = c.bounds;
+  if (seams) *seams = &c.seams;
   return c.drawn;
 }
 
@@ -289,7 +304,7 @@ bool Writer::drawn_inline(std::uint32_t i) const {
   return !inline_.empty() && std::binary_search(inline_.begin(), inline_.end(), i);
 }
 
-std::optional<GeometryRef> Writer::geometry(const NodeRef& r, std::size_t k) {
+std::optional<GeometryRef> Writer::geometry(const NodeRef& r, std::size_t k, const curve::Affine& map) {
   const EvaluatedNode& n = r.n;
   const std::uint32_t i = r.i;
   const bool overlay = k < scenes_.size();  // a frame's scene: the memos and the constant slots serve it
@@ -299,7 +314,7 @@ std::optional<GeometryRef> Writer::geometry(const NodeRef& r, std::size_t k) {
     // Another step of the frame draws it cut: inline here too.
     const std::shared_ptr<const eval::EvaluatedPath>& source = prep(i).ops_source_at(n);
     if (!source) return std::nullopt;
-    if (memos && memos->narrow.on()) return narrowed(r, resource_identity(n.geometry.resource), false);
+    if (memos && memos->narrow.on()) return narrowed(r, resource_identity(n.geometry.resource), false, map);
     return generated(*source);
   }
   if (n.geometry.kind == NodeGeometry::Kind::Trail) {
@@ -314,24 +329,25 @@ std::optional<GeometryRef> Writer::geometry(const NodeRef& r, std::size_t k) {
   const bool clipped = prep(i).clipped_curve;  // a plot cut to the view
   if (overlay && !ctx_.oracle && o_.constant_geometry[i]) {
     if (!clipped) return constant_geometry(r).ref;
-    if (memos && memos->narrow.on()) return narrowed(r, constant_identity(i), true);
+    if (memos && memos->narrow.on()) return narrowed(r, constant_identity(i), true, map);
   } else if (memos && memos->narrow.on()) {
     const std::int32_t g = o_.geometry_slot[i];
     if (g >= 0 && k < ctx_.kept.size() && !ctx_.kept[k]->identity[std::size_t(g)].is_zero())
-      return narrowed(r, ctx_.kept[k]->identity[std::size_t(g)], clipped);
+      return narrowed(r, ctx_.kept[k]->identity[std::size_t(g)], clipped, map);
   }
-  const std::shared_ptr<const eval::EvaluatedPath> drawn = drawn_once(r, nullptr, source_identity(i, k));
+  const std::shared_ptr<const eval::EvaluatedPath> drawn = drawn_once(r, map, nullptr, source_identity(i, k));
   if (!drawn) return std::nullopt;
   return generated(*drawn);
 }
 
-std::optional<GeometryRef> Writer::narrowed(const NodeRef& r, const ir::Hash& identity, bool clipped) {
+std::optional<GeometryRef> Writer::narrowed(const NodeRef& r, const ir::Hash& identity, bool clipped,
+                                            const curve::Affine& map) {
   const EvaluatedNode& n = r.n;
   const std::uint32_t i = r.i;
   // The narrowing to float32, with the cut to the view where the writer cuts (drawn_path): keyed by
   // the source's identity (the geometry memo's key of the step that made it, a constant node's, or a
   // resource's hash) and, for a cut, everything drawn_path reads besides the path: the world, the
-  // local bounds and the box's half extents, by their bits.
+  // local bounds, the box's half extents and the draw's scene map (the clip's weld), by their bits.
   Encoder h("palladion.scene.memo.narrow.v1");
   h.hash(identity).u8(clipped ? 1 : 0);
   if (clipped) {
@@ -339,12 +355,13 @@ std::optional<GeometryRef> Writer::narrowed(const NodeRef& r, const ir::Hash& id
     h.raw(world(r, Reader::W4).data(), sizeof(eval::Mat4))
         .raw(n.local_bounds.min.data(), sizeof(double) * 3)
         .raw(n.local_bounds.max.data(), sizeof(double) * 3)
-        .raw(half.data(), sizeof half);
+        .raw(half.data(), sizeof half)
+        .raw(&map, sizeof map);
   }
   const ir::Hash key = h.done();
   auto make = [&]() -> std::optional<GeometryRef> {
     std::shared_ptr<const eval::EvaluatedPath> drawn =
-        n.geometry.kind == NodeGeometry::Kind::PathResource ? prep(i).ops_source_at(n) : drawn_once(r, nullptr, identity);
+        n.geometry.kind == NodeGeometry::Kind::PathResource ? prep(i).ops_source_at(n) : drawn_once(r, map, nullptr, identity);
     if (!drawn) return std::nullopt;
     return generated(*drawn);
   };
@@ -356,6 +373,28 @@ std::optional<GeometryRef> Writer::narrowed(const NodeRef& r, const ir::Hash& id
   std::optional<GeometryRef> out = make();
   memo.put(key, out, bytes_of(out));
   return out;
+}
+
+bool Writer::weld_placed_apart(const NodeRef& r, std::size_t k, const Scene& sc, const eval::Mat4& relative,
+                               const curve::Affine& map) {
+  // The transform every consumer takes (the step's header, header_of, times the placement), and the
+  // one the guard imaged the chords through, compared by their float32 bits at each step the plot is
+  // written: a clipped plot is written again whenever its header or a local below the group moves
+  // (still_holds), and past the switch it is re-based, which writes exactly the guard's transform.
+  // D19: the plot is a clipped curve, a read node under the group (W4), and the group's world and
+  // stroke scale are the header's (W8).
+  const NodeRef g = at(sc, e_.view_group);
+  Draw2 d;
+  d.place = Place::InView;
+  d.placement = eval::affine2(relative);
+  const Affine2 composed =
+      composed_transform(d, OverlayHeader{eval::affine2(world(g, Reader::W8)), stroke_scale(g, Reader::W8)});
+  const curve::Affine w = eval::narrowed_transform(world(r, Reader::W4));
+  const Affine2 guarded{w.a, w.b, w.c, w.d, w.e, w.f};
+  if (same_bits(composed, guarded)) return false;
+  const std::vector<eval::CutSeam>* seams = nullptr;  // the frame's cut, reused (rebased_draws made it)
+  drawn_once(r, map, nullptr, source_identity(r.i, k), &seams);
+  return !seams->empty();
 }
 
 const ConstantGeometry& Writer::constant_geometry(const NodeRef& r) {
@@ -680,14 +719,42 @@ void Writer::draws(const NodeRef& r, std::int64_t time, std::vector<Draw2>& out,
                        kind == NodeGeometry::Kind::Trail);
     if (plain->switches) plain->q = switch_q(r, *scene);
     if (form_only_) return;  // make_form: the form alone
-  } else if (scene && prep(i).in_view && !keeps_plain(r, transform(Reader::W1))) {
+  }
+  // Under the view group, by structure: the locals below it composed in double as the world
+  // transform composes them (view_map), made once for the draw. The map the stroker reads for the
+  // draw, which the clip's weld reads too (eval::draw_scene_map): that narrowed once, else the
+  // transform. Every path to the cut takes it (Realizer::draws). Made past the plain form's own
+  // exit (make_form), which reads neither; a draw in view reads no world for it (D19).
+  std::optional<eval::Mat4> relative;
+  if (scene && prep(i).in_view) relative = view_map(*scene, i, k);
+  const curve::Affine map =
+      eval::draw_scene_map(relative ? *relative : transform(Reader::Direct), relative ? &*relative : nullptr);
+  if (!plain && relative && !keeps_plain(r, transform(Reader::W1))) {
     const float width = f32(stroke_width(r, Reader::W2));
-    if (rebased_draws(r, transform(Reader::W2), out, *scene, k,
+    if (rebased_draws(r, transform(Reader::W2), out, k,
                       eval::fill_shows(n[P::FillOpacity][0]) ? std::optional(fill) : std::nullopt,
-                      eval::stroke_shows(width, alpha) ? std::optional(stroke) : std::nullopt, width, opacity))
+                      eval::stroke_shows(width, alpha) ? std::optional(stroke) : std::nullopt, width, opacity, map,
+                      *relative))
       return;
   }
-  const auto geom = geometry(r, k);
+  // C3 V7's A2: a plot cut to the view keeps a closed subpath's weld only where the chord the
+  // stroker closes stays off the frame through the transform production writes for the draw. Where
+  // its composed placement differs from that transform in any bit and its cut holds a seam
+  // (weld_placed_apart), the draw is written own as at exceptional values: production's transform,
+  // scene map and width, so every weld written is placed where the guard tested it.
+  if (place == Place::InView && !by_range && prep(i).clipped_curve &&
+      weld_placed_apart(r, k, *scene, *relative, map)) {
+    place = Place::Own;
+    by_range = true;
+    if (!stroke_by_range) {
+      stroke_by_range = true;
+      ++ctx_.counts->own_by_range;
+      drew_by_range_ = true;
+      strokes = eval::stroke_shows(stroke_width(r, Reader::W3), alpha);
+      if (!fills && !strokes) return;
+    }
+  }
+  const auto geom = geometry(r, k, map);
   if (!geom) return;
   // A draw in view: its placement in the group's coordinates, binary64 (the locals below the
   // group composed as the world composes them, Impl::relative); the group's transform is its
@@ -696,10 +763,10 @@ void Writer::draws(const NodeRef& r, std::int64_t time, std::vector<Draw2>& out,
   Affine2 m{};
   std::optional<Affine2> scene_map;
   if (place == Place::InView) {
-    placement = eval::affine2(view_map(*scene, i, k));
+    placement = eval::affine2(*relative);
   } else {
     m = affine2f(eval::affine2(transform(by_range ? Reader::W3 : Reader::Direct)));
-    if (by_range) scene_map = affine2f(eval::affine2(view_map(*scene, i, k)));  // production's, narrowed once
+    if (by_range) scene_map = affine2f(eval::affine2(*relative));  // production's, narrowed once: `map`'s bits
   }
   auto make = [&](P color, float a) {
     Draw2 d;
@@ -849,9 +916,9 @@ bool Writer::keeps_plain(const NodeRef& r, const eval::Mat4& transform) const {
   return eval::overlay_keeps_plain(eval::affine2(transform), n.local_bounds);
 }
 
-bool Writer::rebased_draws(const NodeRef& rn, const eval::Mat4& transform, std::vector<Draw2>& out, const Scene& sc,
-                           std::size_t k, std::optional<float> fill, std::optional<float> stroke, float width,
-                           float opacity) {
+bool Writer::rebased_draws(const NodeRef& rn, const eval::Mat4& transform, std::vector<Draw2>& out, std::size_t k,
+                           std::optional<float> fill, std::optional<float> stroke, float width, float opacity,
+                           const curve::Affine& map, const eval::Mat4& relative) {
   const EvaluatedNode& n = rn.n;
   const std::uint32_t i = rn.i;
   // Realizer::rebased_draws (frame_snapshot.cpp), K5.d's writer half: the geometry the plain form
@@ -860,12 +927,15 @@ bool Writer::rebased_draws(const NodeRef& rn, const eval::Mat4& transform, std::
   // the decision is Rebased (the draws written, culled or empty); false for the plain form. Impl's
   // rebase counters are the snapshot's and are not touched.
   eval::RebaseInput in;
+  in.to_scene = eval::affine2(relative);  // the view map, every call: the seams' decisions read it
   std::shared_ptr<const eval::EvaluatedPath> cut;  // a clipped plot's, held while it is read
   if (n.geometry.kind == NodeGeometry::Kind::Path) {
     if (prep(i).clipped_curve) {
-      cut = drawn_once(rn, &in.bounds, source_identity(i, k));
+      const std::vector<eval::CutSeam>* seams = nullptr;  // the cut's, held with it
+      cut = drawn_once(rn, map, &in.bounds, source_identity(i, k), &seams);
       if (!cut) return false;
       in.path = cut.get();
+      in.seams = *seams;
     } else {
       in.path = n.geometry.path.get();
       if (!in.path) return false;
@@ -904,7 +974,7 @@ bool Writer::rebased_draws(const NodeRef& rn, const eval::Mat4& transform, std::
   if (d.form != eval::RebaseDecision::Form::Rebased) return false;
   using Part = eval::RebaseDecision::Part;
   if (d.fill.part != Part::Written && d.stroke.part != Part::Written) return true;
-  const std::array<double, 6> to_scene = eval::affine2(view_map(sc, i, k));
+  const std::array<double, 6>& to_scene = in.to_scene;
   auto write = [&](eval::RebaseDecision::Draw& draw, P color, float alpha, bool is_fill) {
     const std::optional<GeometryRef> geom = generated(std::move(draw.points));
     if (!geom) return;  // a Written part is never empty (decide_rebase)

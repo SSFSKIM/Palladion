@@ -109,10 +109,11 @@ inline std::array<double, 2> drawn_half_extents(const eval::SceneEvaluator::Impl
 /// request needs them exact; every clipped curve under the view group is a read node (W4), so none
 /// is read with values made on demand.
 inline std::shared_ptr<const eval::EvaluatedPath> drawn_path(const eval::SceneEvaluator::Impl& e, const NodeRef& r,
-                                                             eval::Bounds* bounds, Reader reader) {
+                                                             const curve::Affine& map, eval::Bounds* bounds,
+                                                             std::vector<eval::CutSeam>* seams, Reader reader) {
   if (!r.exact && e.nodes[r.i].clipped_curve) inexact_read(r.i, "world transform", reader);
-  if (r.x && e.nodes[r.i].clipped_curve) return eval::drawn_path(e, with_exact(r), r.i, bounds);
-  return eval::drawn_path(e, r.n, r.i, bounds);
+  if (r.x && e.nodes[r.i].clipped_curve) return eval::drawn_path(e, with_exact(r), r.i, map, bounds, seams);
+  return eval::drawn_path(e, r.n, r.i, map, bounds, seams);
 }
 
 }  // namespace palladion::scene::detail
