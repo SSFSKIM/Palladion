@@ -505,8 +505,10 @@ private:
     // parkM): each such allocation's serial, provisional (the last submitted at its free) until its removal's commit
     // parks it (`removingHeld`, under resM, names those of the uncommitted removal); asked again once the core has
     // delivered that serial, free answers 0 if it has ended, else the serial its removal is parked under.
-    using FreeKey = std::pair<bool, uint64_t>;  // a texture by its object, memory by its allocation id
-    static FreeKey freeKey(const Allocation& a) { return a.texture ? FreeKey{true, a.texture} : FreeKey{false, a.id}; }
+    // Known by the allocation's id, unique for the device's life (nextId), a texture's as a buffer's: never by a
+    // texture's wrapper address, which its first free destroys and a later texture may be given.
+    using FreeKey = uint64_t;
+    static FreeKey freeKey(const Allocation& a) { return a.id; }
     // Each removal's bytes are counted released (BackendImpl::released) once, when its objects are: the allocation's
     // bytes, whatever objects it removed (a buffer and its heap).
     std::vector<id> removing;
@@ -524,14 +526,24 @@ private:
     // (complete), so a held free asked again after its delivery finds its objects gone. doneSerial follows the core's
     // backendFinished (drain's order).
     std::atomic<Serial> endedSerial{0};
-    // Under resM, after its removal: whether this free is answered held (something in flight), and by which serial.
+    // Under resM, after its removal: whether this free is answered held, and by which serial. With work in flight it is
+    // held, provisionally by the last serial submitted, settled at the removal's commit (removingHeld). With none, the
+    // removal is committed here, under the same hold, so the answer rests on the serial at its commit: a submission
+    // published between an idle answer and a later commit would park the objects under it while the core, told 0,
+    // counted the memory free (D6). One residency commit per idle free (off the frame's path) buys that.
     Serial answerFree(const Allocation& a) {
         const Serial last = lastSubmitted.load();
-        if (last <= endedSerial.load()) return 0;  // nothing in flight: released at the end of this reclaim step
+        if (last > endedSerial.load()) {
+            std::lock_guard<std::mutex> pl(parkM);
+            heldFrees[freeKey(a)] = last;
+            removingHeld.push_back(freeKey(a));
+            return last;
+        }
+        const Serial at = commitResidency();
+        if (at <= endedSerial.load()) return 0;  // released at the end of this reclaim step
         std::lock_guard<std::mutex> pl(parkM);
-        heldFrees[freeKey(a)] = last;
-        removingHeld.push_back(freeKey(a));
-        return last;
+        heldFrees[freeKey(a)] = at;
+        return at;
     }
     // An allocation answered held, asked again: 0 once its serial has ended (its objects released then), else that
     // serial. False: not one of them (a first free).
@@ -575,26 +587,31 @@ private:
         residencyDirty = true;
         commitResidency();
     }
-    // Under resM: the set's changes committed, timed (wall clock), with what they added and removed.
-    void commitResidency() {
-        if (!residencyDirty) return;
+    // Under resM: the set's changes committed, timed (wall clock), with what they added and removed. Returns the serial
+    // what it removed is parked under (the last submitted after the commit; 0 when there was nothing to commit). The
+    // fence pairs with submit's, after its store of lastSubmitted and before its queue commits: either this load sees
+    // that serial, or that submission's commits see the set without what this commit removed.
+    Serial commitResidency() {
+        if (!residencyDirty) return 0;
         const auto t0 = std::chrono::steady_clock::now();
         [residency commit];
+        std::atomic_thread_fence(std::memory_order_seq_cst);
         const uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
         countDriver(DriverOp::Residency, DriverClass::ResidencySet);
         ++resStats.commits, resStats.ns += ns, resStats.maxNs = std::max(resStats.maxNs, ns);
         resStats.added += resAdded, resStats.removed += resRemoved;
         resAdded = resRemoved = 0;
         residencyDirty = false;
+        const Serial at = lastSubmitted.load();
         if (!removing.empty()) {
             std::lock_guard<std::mutex> pl(parkM);
-            const Serial at = lastSubmitted.load();
             for (const FreeKey& k : removingHeld)  // the serial they are released after, as their next answer
                 if (auto it = heldFrees.find(k); it != heldFrees.end()) it->second = std::max(it->second, at);
             removingHeld.clear();
             parked.push_back({at, std::move(removing), removingBytes});
             removing.clear(), removingBytes = 0;
         }
+        return at;
     }
     id<MTLSharedEvent> event;
     id<MTL4Archive> archive;
@@ -1834,6 +1851,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     // Before its commits: a removal committed from here on is parked under this serial or a later one, so it outlives
     // every commit of this submission (item G), whichever of the two commits comes first.
     lastSubmitted.store(serial, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_seq_cst);  // pairs with commitResidency's (D6)
     if (throwAt == Throw::BeforeCommit) throw std::runtime_error("the Metal submit threw before its commit (testing: ThrowSubmission)");
     for (size_t i = 0; i < commits.size(); ++i) {
         std::shared_ptr<Feedback> fb = feedback;
