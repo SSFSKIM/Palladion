@@ -1105,34 +1105,22 @@ class _BakesOwn:
 
 
 def _lowered(call) -> list:
-    """`call.changes()`, as the lowering's checks read today: the base, outside the node guard,
-    until they read `Node.current`."""
-    from palladion.core.nodes import _STEPPING as STEPPING
-
-    token = STEPPING.set(None)
-    try:
-        return call.changes()
-    finally:
-        STEPPING.reset(token)
+    """`call.changes()` as the bake lowers them (`Call.lowered`)."""
+    return call.lowered()
 
 
 def _signatures(call) -> dict:
     """`(id(node), prop) -> what the call's change of it now gives` (each component a number,
     or the text of a value that varies), compared from step to step of one call to tell which
     updater made each value; a component that cannot be taken is new at every step."""
-    from palladion.core.nodes import _STEPPING as STEPPING
-
     out = {}
-    token = STEPPING.set(None)  # the lowering's checks read the base until they read `Node.current`
-    try:
+    with call.bakes_own():
         for c, s in _before(call, call.changes()):
             try:
                 sig = tuple(x._shown() if running.varies(x) else float(x) for x in _components(c, s))
             except Exception:
                 sig = tuple(object() for _ in range(c.node._prop(c.prop).components))
             out[(id(c.node), c.prop)] = sig
-    finally:
-        STEPPING.reset(token)
     return out
 
 

@@ -413,8 +413,8 @@ def _base_frame(node):
 
 def _plane_turn_only(n) -> bool:
     """Whether a node's base is turned only about OUT and scaled evenly in its plane."""
-    s = [fold(c) for c in n.base("scale")]
-    q = [fold(c) for c in n.base("rotation")]
+    s = [fold(c) for c in n.current("scale")]
+    q = [fold(c) for c in n.current("rotation")]
     if not all(isinstance(c, float) and abs(c) <= _TOL for c in (q[0], q[1])):
         return False
     if s[0] is s[1]:  # one value, whatever it is
@@ -424,8 +424,8 @@ def _plane_turn_only(n) -> bool:
 
 
 def _not_turned(n) -> bool:
-    a = fold(n.base("angle"))
-    q = [fold(c) for c in n.base("rotation")]
+    a = fold(n.current("angle"))
+    q = [fold(c) for c in n.current("rotation")]
     return all(isinstance(c, float) and abs(c) <= _TOL for c in (a, *q[:3]))
 
 
@@ -515,7 +515,7 @@ def _item_move(v, node, r_of) -> list[Change]:
 
 def _uncollapsed(what, subject, chain) -> None:
     for n in chain:
-        if any(not is_expr(c) and c == 0 for c in (fold(x) for x in n.base("scale"))):
+        if any(not is_expr(c) and c == 0 for c in (fold(x) for x in n.current("scale"))):
             raise NotImplementedError(f"{what} moves {subject!r} inside {getattr(n, _owner_attr())!r}, which is "
                                       "collapsed (a scale of 0): a move has no measure in its coordinates; move it "
                                       "once the container has its size, or move the container")
@@ -566,8 +566,8 @@ def _solve(W, b) -> list:
 def _unturned(node, v) -> None:
     """A stretch along the axes is a node's scale only where the node is not turned: its
     base must not be (a turn by a clip is the compile's to refuse)."""
-    a = fold(node.base("angle"))
-    q = [fold(c) for c in node.base("rotation")]
+    a = fold(node.current("angle"))
+    q = [fold(c) for c in node.current("rotation")]
     turned = not isinstance(a, float) or abs(a) > _TOL
     if turned or any(not isinstance(c, float) or abs(c) > _TOL for c in q[:3]):
         raise NotImplementedError(f"`.animate` stretches {v._real!r}, whose node is turned: in the scene's "
@@ -578,7 +578,7 @@ def _unturned(node, v) -> None:
 def _unturned_by_itself(node, what, subject) -> None:
     """A turn about the scene's OUT is a turn of the node's `angle` only where its own
     `rotation` (its base; a clip's is the compile's to refuse) is not turned."""
-    q = [fold(c) for c in node.base("rotation")]
+    q = [fold(c) for c in node.current("rotation")]
     if any(not isinstance(c, float) or abs(c) > _TOL for c in q[:3]):
         raise NotImplementedError(f"{what} turns {subject!r} about the scene's OUT, whose node is turned by its own "
                                   "`rotation`: its `angle` turns it about its own axis, not the scene's, and a turn "
@@ -588,7 +588,7 @@ def _unturned_by_itself(node, what, subject) -> None:
 def _untilted(node, v) -> None:
     """A stretch in depth alone is a node's scale where the node's base moves no axis out
     of the plane: its turn, by `angle` or its quaternion, is about OUT."""
-    q = [fold(c) for c in node.base("rotation")]
+    q = [fold(c) for c in node.current("rotation")]
     if any(not isinstance(c, float) or abs(c) > _TOL for c in q[:2]):
         raise NotImplementedError(f"`.animate` stretches {v._real!r} in depth, whose node is turned out of the "
                                   "plane: in the scene's coordinates that is a shear, which a node's transform "

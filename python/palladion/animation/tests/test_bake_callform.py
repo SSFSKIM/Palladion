@@ -780,3 +780,22 @@ def test_a_shift_of_a_member_of_a_still_scaled_owner_reaches_the_final_writes():
     got = step(child, lambda m: m.shift(C.RIGHT))
     # the move in the owner's coordinates, which its scale of 2 maps to RIGHT in the scene's
     assert value(got, child) == pytest.approx((0.5, 0.0, 0.0))
+
+
+def test_a_stretch_after_an_earlier_calls_turn_is_refused_as_a_shear():
+    """The lowering's checks read the frame's transform: a stretch of an object an earlier call
+    turned is a shear in the scene's coordinates (the base, never turned, let it through)."""
+    import math
+
+    from palladion import Square
+
+    sq = Square(key="sq")
+    w = bake._Working(None)
+    b = bake.Builder(w)
+    w.frame = 1
+    got = b.call(sq, [(lambda m: m.rotate(math.pi / 4), None)], 1)
+    w.write(sq.node, "angle", value(got, sq, "angle"), 1)
+    w.frame = 2
+    with pytest.raises((UpdaterRefused, NotImplementedError), match=r"whose node is turned: in the scene's "
+                                                                    r"coordinates that is a shear"):
+        b.call(sq, [(lambda m: m.stretch(2.0, 0), None)], 2)

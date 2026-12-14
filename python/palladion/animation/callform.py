@@ -24,6 +24,7 @@ proof, `constant_points`), paint drawn by other nodes, a surface's material."""
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 
 import numpy as np
@@ -77,6 +78,7 @@ class Call:
         self.latched: BaseException | None = None
         self.unserved: BaseException | None = None  # the first read the source did not serve
         self.order = itertools.count()
+        self.lowering = False  # the bake's own lowering of the call's changes (`lowered`)
 
     # -- the journal --------------------------------------------------------------------
     def view(self, h) -> _Record:
@@ -144,9 +146,12 @@ class Call:
     def reached(self, node, prop: str, verb: str) -> None:
         """A read or write of a node's property, or of its base, from inside the call: it
         reaches the node behind the object, whose value is the compile's, not the frame's.
-        Refused by name, with the object's method where Manim has one."""
+        Refused by name, with the object's method where Manim has one. The bake's own lowering
+        (`lowered`) reads what the compile holds, as outside the call."""
         from . import bake
 
+        if self.lowering:
+            return
         site = bake._author_site()
         remedy = (_WRITE_REMEDY if verb == "writes" else _READ_REMEDY).get(prop)
         self.refuse(UpdaterRefused(
@@ -366,6 +371,22 @@ class Call:
         return A, (None, None, None)
 
     # -- what the call wrote ---------------------------------------------------------------
+    @contextlib.contextmanager
+    def bakes_own(self):
+        """The bake's own lowering and reading of the call's changes: the lowering's checks read
+        the frame's transform (`Node.current`, served as a read is), its other reads what the
+        compile holds, as outside the call."""
+        was, self.lowering = self.lowering, True
+        try:
+            yield
+        finally:
+            self.lowering = was
+
+    def lowered(self) -> list:
+        """`changes()` as the bake lowers them (`bakes_own`)."""
+        with self.bakes_own():
+            return self.changes()
+
     def changes(self) -> list:
         """`(handle, [Change])` for each handle the call edited, as a view's lowering makes them."""
         from palladion.mobject.animate import _toward_changes
