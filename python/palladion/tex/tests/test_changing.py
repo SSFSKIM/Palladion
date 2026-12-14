@@ -552,7 +552,7 @@ def test_a_value_change_that_also_writes_the_slots_is_refused(fake) -> None:
     s = Scene(fps=30)
     s.add(d)
     s.timeline = Sequential(FadingChange(d, 123))
-    with pytest.raises(NotImplementedError, match="only whole-number animations"):
+    with pytest.raises(NotImplementedError, match="writes its value tracker itself"):
         s.to_wire()
 
 
@@ -575,5 +575,48 @@ def test_a_paint_method_of_the_authors_is_not_served(fake, make) -> None:
     paint = (Indicate(g, scale_factor=1, color="#ff0000") if make == "Indicate"
              else g.animate(rate_func=there_and_back).set_color("#ff0000"))
     s.timeline = Sequential(change, paint)
+    with pytest.raises(NotImplementedError, match="only whole-number animations"):
+        s.to_wire()
+
+
+# -- the diff-only read of a928d71bc..cec932dbc (ab0593a125f88e0cc): served by exact type, on the SDK's classes --
+
+@pytest.mark.parametrize("make", ["shift override", "wrapped set_color", "reveal subclass"])
+def test_an_authors_class_or_subclass_is_not_served(fake, make) -> None:
+    """An author's group whose `shift` (called by FadeOut's shift) or `functools.wraps`-
+    decorated `set_color` walks the drawn glyphs, and a Write subclass that fades the
+    range mark's slot: each would add writes its kind does not make."""
+    import functools
+
+    import palladion
+    from palladion.timeline.animation import Change
+
+    d = DecimalNumber(3.25)
+    s = Scene(fps=30)
+    s.add(d)
+    if make == "reveal subclass":
+        class CustomWrite(palladion.Write):
+            def changes(self):
+                return [*super().changes(), Change(self.mobjects[0][0].node, "opacity", lambda p, cur: (1 - p,))]
+
+        change = ChangeDecimalToValue(d, 2)
+        s.timeline = Sequential(change, palladion.FadeOut(d), CustomWrite(d))
+    else:
+        class Accent(VGroup):
+            if make == "shift override":
+                def shift(self, *v):
+                    self[0].set_color("#0000ff").fade_to("#ff0000", 1)
+                    return super().shift(*v)
+            else:
+                @functools.wraps(VGroup.set_color)
+                def set_color(self, color, **kw):
+                    self[0].set_color("#0000ff").fade_to(color, 1)
+                    return self
+
+        change = ChangeDecimalToValue(d, 123)
+        g = Accent(d)
+        paint = (palladion.FadeOut(g, shift=RIGHT) if make == "shift override"
+                 else Indicate(g, scale_factor=1, color="#ff0000"))
+        s.timeline = Sequential(change, paint)
     with pytest.raises(NotImplementedError, match="only whole-number animations"):
         s.to_wire()

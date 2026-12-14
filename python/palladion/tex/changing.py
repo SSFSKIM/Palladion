@@ -183,9 +183,10 @@ def _names_number(w, number) -> bool:
     return any(m is number or any(f is number for f in m.get_family()) for m in getattr(w, "mobjects", None) or ())
 
 
-_SERVED = ("only whole-number animations are served: a change of the value, FadeIn or FadeOut without "
-           "lag_ratio, Indicate, one .animate.set_color or .animate.set_opacity without lag_ratio, and a reveal "
-           "(Write, Create, ...) at a value showing the base value's slots")
+_SERVED = ("only whole-number animations are served, each of the SDK's own classes on the SDK's own handles: a "
+           "change of the value, FadeIn or FadeOut without lag_ratio, Indicate, one .animate.set_color or "
+           ".animate.set_opacity without lag_ratio, and Write, Create, Unwrite, Uncreate or DrawBorderThenFill at a "
+           "value showing the base value's slots")
 
 
 def _check_number(compiler, number) -> None:
@@ -218,14 +219,14 @@ def _check_number(compiler, number) -> None:
     for w, props in wrote.items():
         kind = _served(w)
         where = f"{_at(w)}: {_name(w)} animates the glyphs of {number!r}, whose value changes on the timeline"
-        if kind is None or "choice" in props or "translation" in props:
-            raise NotImplementedError(
-                f"{where} (or follows an expression): its glyphs are slots that show and hide with the value, so "
-                f"{_SERVED}. Animate the whole number, or a constant DecimalNumber")
         if w in changes:
             raise NotImplementedError(
                 f"{where} and writes its value tracker itself, so the value may show other slots while it plays: "
                 "change the value in an animation of its own (ChangeDecimalToValue), before or after it")
+        if kind is None or "choice" in props or "translation" in props:
+            raise NotImplementedError(
+                f"{where} (or follows an expression): its glyphs are slots that show and hide with the value, so "
+                f"{_SERVED}. Animate the whole number, or a constant DecimalNumber")
         if kind == "whole":
             if not _uniform(compiler, w, props, slots):
                 raise NotImplementedError(
@@ -253,39 +254,44 @@ def _check_number(compiler, number) -> None:
 
 def _served(w):
     """The kind of a whole-number animation a number whose value changes is served, matched
-    by type: `"whole"` (FadeIn or FadeOut without lag_ratio, Indicate, one non-lagged
-    `.animate.set_color` or `.animate.set_opacity`), `"reveal"` (a `Create`, `Write` and
-    their kin, which draw the base value's slots), or None for anything else."""
-    from palladion.animation.creation import DrawBorderThenFill, ShowPartial
+    by exact type, never by what a subclass might do: `"whole"` (FadeIn or FadeOut without
+    lag_ratio, Indicate, one non-lagged `.animate.set_color` or `.animate.set_opacity`),
+    `"reveal"` (Create, Uncreate, Write, Unwrite, DrawBorderThenFill, which draw the base
+    value's slots), or None for anything else. Each subject's family must be the SDK's own
+    classes (`_sdk_class`): an author's class reached by the animation (a `set_color`,
+    `shift` or `move_to` of its own) can add writes the kind does not make."""
+    from palladion.animation.creation import Create, DrawBorderThenFill, Uncreate, Unwrite, Write
     from palladion.animation.fading import FadeIn, FadeOut
     from palladion.animation.indication import Indicate
     from palladion.mobject.animate import AnimationBuilder
 
-    if isinstance(w, (ShowPartial, DrawBorderThenFill)):
-        return "reveal"
-    if getattr(w, "lag_ratio", 0):
+    if type(w) in (Create, Uncreate, Write, Unwrite, DrawBorderThenFill):
+        kind = "reveal"
+    elif getattr(w, "lag_ratio", 0):
         return None
-    whole = type(w) in (FadeIn, FadeOut, Indicate) or (
-        type(w) is AnimationBuilder and [n for n, _, _ in w._calls] in (["set_color"], ["set_opacity"]))
-    return "whole" if whole and _sdk_paint(w) else None
+    elif type(w) in (FadeIn, FadeOut, Indicate) or (
+            type(w) is AnimationBuilder and [n for n, _, _ in w._calls] in (["set_color"], ["set_opacity"])):
+        kind = "whole"
+    else:
+        return None
+    if all(_sdk_class(type(f)) for m in getattr(w, "mobjects", None) or () for f in m.get_family()):
+        return kind
+    return None
 
 
-_PAINT_METHODS = ("set_color", "set_opacity", "set_fill", "set_stroke", "fade", "fade_to", "scale")
+def _sdk_class(cls) -> bool:
+    """Whether `cls` is a class of the SDK's own modules, checked by identity: the module it
+    names is a `palladion.` module (not a test's), and that module's attribute at its
+    qualified name is `cls` itself."""
+    import sys
 
-
-def _sdk_paint(w) -> bool:
-    """Whether every handle in `w`'s subjects' families paints and scales with the SDK's
-    own methods: a class of the author's that overrides one (a `set_color` that walks the
-    drawn glyphs) is not uniform by construction, and its ends cannot show what it did
-    between them (`there_and_back` ends where it started)."""
-    for m in getattr(w, "mobjects", None) or ():
-        for f in m.get_family():
-            for name in _PAINT_METHODS:
-                fn = getattr(type(f), name, None)
-                mod = getattr(fn, "__module__", "") or ""
-                if fn is not None and not (mod.startswith("palladion.") and ".tests" not in mod):
-                    return False
-    return True
+    mod = getattr(cls, "__module__", "") or ""
+    if not mod.startswith("palladion.") or ".tests" in mod or mod not in sys.modules:
+        return False
+    obj = sys.modules[mod]
+    for part in cls.__qualname__.split("."):
+        obj = getattr(obj, part, None)
+    return obj is cls
 
 
 def _end_of(compiler, w, node, prop):
