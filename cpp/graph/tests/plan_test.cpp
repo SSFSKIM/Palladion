@@ -727,18 +727,21 @@ TEST(Roots, ANodeAskedForIdsIsAskedOfTheResolverAndItsIdsAreFrameLocal) {
 
 // ---- Which elements' ids a node reads ------------------------------------------------------------------------
 
-/// The hash of a plan's print without the tuning field `band_bytes` (L8), which a plan lowered before the field existed
-/// did not print: with no regional implementation registered, nothing else of a plan changes with it.
+/// The hash of a plan's print without the tuning fields registered after the pins were taken, which a plan lowered then
+/// did not print: `band_bytes` (L8; with no regional implementation registered nothing else of a plan changes with it)
+/// and `stream_steps` (6fa05d304; at its default 0 the plans print the same otherwise, line for line).
 std::string hash_before_band_bytes(const Plan& p) {
   std::string s = p.print();
-  const std::size_t at = s.find(" band_bytes=");
-  if (at != std::string::npos) s.erase(at, s.find_first_of(" \n", at + 1) - at);
+  for (const char* field : {" band_bytes=", " stream_steps="}) {
+    const std::size_t at = s.find(field);
+    if (at != std::string::npos) s.erase(at, s.find_first_of(" \n", at + 1) - at);
+  }
   return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}).hex().substr(0, 16);
 }
 
 /// The shape's hash and the plan's hash of each graph whose kinds read every element's ids, or whose ports read one
 /// element each: pinned at the commit before a kind could declare which elements' ids it reads. A compatibility test,
-/// which passes there as here (the plan's hash taken without band_bytes, which came later).
+/// which passes there as here (the plan's hash taken without band_bytes and stream_steps, which came later).
 TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
   std::vector<std::string> got;
   const auto pin = [&](const std::string& name, World& w, const Graph& g, const ResolvedPreset& pr) {
