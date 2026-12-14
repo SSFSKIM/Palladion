@@ -439,10 +439,11 @@ public:
     id<MTLEvent> tsEvent;
     bool apiValidation = false;
     bool submissionTiming = false;  // DeviceOptions::submissionTiming: off, no interval is read from the feedback
+    bool countsReleases() const override { return true; }  // at once, or as its parked removal is released
     uint64_t removalsHeld() const override {
         std::lock_guard<std::mutex> pl(parkM);
         uint64_t n = 0;
-        for (const auto& [s, v] : parked) n += v.size();
+        for (const Parked& x : parked) n += x.objects.size();
         return n;
     }
     uint64_t commandBuffersRecycledUncommitted() const override {
@@ -505,10 +506,18 @@ private:
     // delivered that serial, free answers 0 if it has ended, else the serial its removal is parked under.
     using FreeKey = std::pair<bool, uint64_t>;  // a texture by its object, memory by its allocation id
     static FreeKey freeKey(const Allocation& a) { return a.texture ? FreeKey{true, a.texture} : FreeKey{false, a.id}; }
+    // Each removal's bytes are counted released (BackendImpl::released) once, when its objects are: the allocation's
+    // bytes, whatever objects it removed (a buffer and its heap).
     std::vector<id> removing;
+    uint64_t removingBytes = 0;
     std::vector<FreeKey> removingHeld;
     mutable std::mutex parkM;
-    std::vector<std::pair<Serial, std::vector<id>>> parked;
+    struct Parked {
+        Serial at = 0;
+        std::vector<id> objects;
+        uint64_t bytes = 0;
+    };
+    std::vector<Parked> parked;
     std::map<FreeKey, Serial> heldFrees;
     // The last serial whose end this backend has seen: set, and what it ends released, before the core is told
     // (complete), so a held free asked again after its delivery finds its objects gone. doneSerial follows the core's
@@ -539,15 +548,21 @@ private:
     }
     // A completed submission releases what it claimed, outside every lock (their deallocation may take a while).
     void releaseParked(Serial done) {
-        std::vector<std::pair<Serial, std::vector<id>>> go;
+        std::vector<Parked> go;
         {
             std::lock_guard<std::mutex> pl(parkM);
-            auto it = std::partition(parked.begin(), parked.end(), [&](const auto& x) { return x.first > done; });
+            auto it = std::partition(parked.begin(), parked.end(), [&](const Parked& x) { return x.at > done; });
             go.assign(std::make_move_iterator(it), std::make_move_iterator(parked.end()));
             parked.erase(it, parked.end());
         }
-        Pool pool;
-        go.clear();
+        if (go.empty()) return;
+        uint64_t bytes = 0;
+        for (const Parked& x : go) bytes += x.bytes;
+        {
+            Pool pool;
+            go.clear();
+        }
+        released.fetch_add(bytes, std::memory_order_release);  // after the objects went
     }
     uint64_t resAdded = 0, resRemoved = 0;  // since the last commit
     ResidencyStats resStats;
@@ -576,8 +591,8 @@ private:
             for (const FreeKey& k : removingHeld)  // the serial they are released after, as their next answer
                 if (auto it = heldFrees.find(k); it != heldFrees.end()) it->second = std::max(it->second, at);
             removingHeld.clear();
-            parked.emplace_back(at, std::move(removing));
-            removing.clear();
+            parked.push_back({at, std::move(removing), removingBytes});
+            removing.clear(), removingBytes = 0;
         }
     }
     id<MTLSharedEvent> event;
@@ -840,7 +855,7 @@ MtlBackend::~MtlBackend() {
         }
         // Released inside this pool: their deallocation autoreleases. The removals still held (item G) go first: no
         // submission is left to complete, and the set goes below.
-        removing.clear(), removingHeld.clear();
+        removing.clear(), removingHeld.clear(), removingBytes = 0;
         parked.clear(), heldFrees.clear();
         mems.clear();
         textures.clear();
@@ -983,11 +998,14 @@ Serial MtlBackend::free(const Allocation& a) {
             std::lock_guard<std::mutex> rl(resM);
             [residency removeAllocation:t->texture];
             removing.push_back(t->texture);  // released after the removal's commit and what was in flight then
+            removingBytes += a.bytes;
             countDriver(DriverOp::Residency, DriverClass::ResidencySet);
             ++resRemoved;
             residencyDirty = true;
             return answerFree(a);
         }
+        t.reset();  // released at once
+        released.fetch_add(a.bytes, std::memory_order_release);
         return 0;
     }
     MtlMem mem;
@@ -1003,6 +1021,7 @@ Serial MtlBackend::free(const Allocation& a) {
     std::lock_guard<std::mutex> rl(resM);
     if (mem.buffer) [residency removeAllocation:mem.buffer], removing.push_back(mem.buffer);
     if (mem.heap) [residency removeAllocation:mem.heap], removing.push_back(mem.heap);
+    removingBytes += a.bytes;
     countDriver(DriverOp::Residency, DriverClass::ResidencySet);
     ++resRemoved;
     residencyDirty = true;
