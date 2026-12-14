@@ -125,6 +125,39 @@ TEST(ViewTail, IndirectPagesCoverOnlyGrantedPairsEvenWhenCounterOvershoots) {
   EXPECT_EQ(tailGroups(256, 256, 32, UINT32_MAX), 0u);
 }
 
+struct BumpCounter {
+  uint used, capacity, refused;
+};
+uint bumpTakeGuarded(BumpCounter* q, uint words) {
+  if (q->capacity - q->used < words) {
+    q->refused += words;
+    return UINT32_MAX;
+  }
+  const uint old = q->used;
+  q->used += words;
+  return old;
+}
+bool bumpRefused(uint n) { return n == UINT32_MAX; }
+#include "tail_enqueue.slang"
+
+TEST(ViewTail, ParallelQueuesDoNotOverlapAndOverflowDoesNotWrite) {
+  BumpCounter queues[4] = {{0, 4, 0}, {0, 2, 0}, {0, 0, 0}, {0, 4, 0}};
+  std::array<uint, 12> dst{};
+  tailEnqueue(queues, dst.data(), 3, 17, 9);
+  tailEnqueue(queues, dst.data(), 1, 41, 2);
+  tailEnqueue(queues, dst.data(), 2, 33, 8);
+  tailEnqueue(queues, dst.data(), 0, 21, 4);
+  tailEnqueue(queues, dst.data(), 1, 19, 1);
+  tailEnqueue(queues, dst.data(), 3, 99, 10);
+  tailEnqueue(queues, dst.data(), 0, 22, 3);
+  tailEnqueue(queues, dst.data(), 3, 100, 5);
+  EXPECT_EQ(dst, (std::array<uint, 12>{21,4,22,3,41,2,17,9,99,10,0,0}));
+  EXPECT_EQ(queues[0].refused, 0u);
+  EXPECT_EQ(queues[1].refused, 2u);
+  EXPECT_EQ(queues[2].refused, 2u);
+  EXPECT_EQ(queues[3].refused, 2u);
+}
+
 TEST(ViewTail, RefuseBeforeDestructiveReuse) {
   check(33, 32, 1, false);
   check(4097, 4096, 2, false);

@@ -4,7 +4,9 @@ set(_old "${CMAKE_CURRENT_SOURCE_DIR}/../tier1")
 set(_gen "${CMAKE_CURRENT_BINARY_DIR}/kernels")
 set(_modules "")
 set(_sources "")
-foreach(name opaque build card_build build_metal card_build_metal resolve tail_32 tail_128 tail_512 tail_4096)
+foreach(name opaque build card_build build_metal card_build_metal resolve
+             count_build count_card_build count_build_metal count_card_build_metal shallow
+             tail_32 tail_128 tail_512 tail_4096)
   list(APPEND _modules "${_gen}/view_${name}.slang")
 endforeach()
 foreach(name opaque build card_build resolve card card_map depth list scene geometry abuf)
@@ -13,7 +15,8 @@ endforeach()
 list(APPEND _sources "${_old}/half16.slang" "${_old}/../common/palladion/msaa.slang")
 add_custom_command(OUTPUT ${_modules}
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
-  DEPENDS ${_sources} bind.py raster.slang resolve.slang tail.slang tail_order.slang VERBATIM)
+  DEPENDS ${_sources} bind.py raster.slang resolve.slang tail.slang tail_order.slang shallow.slang
+          tail_route.slang tail_enqueue.slang VERBATIM)
 # Match the production compiler's contraction policy; no graph fusion of these modules.
 pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders SOURCES ${_modules} tail_args.slang)
 
