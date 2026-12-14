@@ -15,7 +15,9 @@ rule wants a generator of the same stem per golden):
   file, renamed into place only once complete.
 - `run.py`: the comparator, its `signature` of a row, the pipeline (its cached release bound to the cases by
   `release.jsonl.meta`), the acceptance of v1, the goldens' writer (which re-checks each golden's picked signature
-  and refuses any host path left by `scrub`), and `replay`, the goldens' cases recorded fresh at a later head
+  and refuses to write a byte holding a literal of the running host, such as `$HOME`, the checkout, the temp
+  directory, `/Users/`, `/home/`, the user or the host name; `scrub`'s path regex only makes paths host-independent),
+  and `replay`, the goldens' cases recorded fresh at a later head
   against their stored release records (a report).
 - `shrink.py`: delta debugging that keeps the (row, message) signature a case was picked for.
 - `pick.py`: one case per (row, message) signature from a rows file, the lowest seed of each, and the count per

@@ -152,6 +152,45 @@ def test_write_goldens_refuses_a_host_path_it_cannot_scrub(tmp_path) -> None:
         {"goldens": []}
 
 
+@pytest.mark.parametrize("shape", [
+    "cc -I\"{home}/a b/include\" main.c",  # a quote after a word: the regex's blind spot
+    "missing{home}/x.py",  # an f-string's !r glued to a word
+    "No such file or directory: '///{home_}/x.py'",  # redundant leading slashes
+    "on host {host} as {user}",
+])
+def test_write_goldens_refuses_this_hosts_literals_whatever_the_regex_sees(tmp_path, monkeypatch, shape) -> None:
+    lit = (["/Users/", "/home/", "/Example Home/someone"], ["someone", "box-7", "box-7.zone.internal"])
+    monkeypatch.setattr(run, "host_literals", lambda roots=(): lit)
+    msg = "the picked failure " + shape.format(home="/Example Home/someone", home_="Example Home/someone",
+                                               host="BOX-7", user="someone")
+    pk = run.signature({"row": "failure", "key": "failure:RuntimeError", "phase": "compile", "msg": msg})
+    a = _goldens_inputs(tmp_path, msg, pk)
+    with pytest.raises(SystemExit, match="a literal of this host"):
+        run.write_goldens(a, tmp_path / "goldens", tmp_path / "manifest.json")
+    assert not (tmp_path / "goldens").exists()
+
+
+@pytest.mark.parametrize("text, hit", [
+    ("at /home/u/x.py", True), ("ran on box-7.", True), ("BOX-7", True), ("user someone=1", True),
+    ("renew the box-77 and someones", False), ("<tmp>/s.wire", False), ("tests/parity/oracle/run.py", False),
+])
+def test_exact_leak_matches_literals_and_whole_words(text, hit) -> None:
+    lit = (["/Users/", "/home/"], ["someone", "box-7"])
+    assert (run.exact_leak(text, lit) is not None) is hit
+
+
+def test_host_literals_leave_out_words_that_would_match_ordinary_text() -> None:
+    subs, words = run.host_literals([("/srv/root/x", "python")])
+    assert {"/Users/", "/home/", "/srv/root/x"} <= set(subs) and all(s.strip("/") for s in subs)
+    assert all(len(w) >= 3 and not w.replace(".", "").isdigit() for w in words)
+
+
+def test_the_goldens_and_the_manifest_hold_none_of_this_hosts_literals() -> None:
+    lit = run.host_literals(run.default_roots())
+    for path in [*sorted((Path(run.__file__).parent / "goldens").glob("*.json")), run.MANIFEST]:
+        assert run.exact_leak(path.read_text(), lit) is None, path.name
+
+
 # ---- the scrub
 ROOTS = [("/home/a b/it's here/tests/parity/oracle", "tests/parity/oracle"), ("/srv/heads/abc/python", "python")]
 

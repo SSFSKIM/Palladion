@@ -529,6 +529,47 @@ def host_path(v) -> str | None:
     return None
 
 
+def host_literals(roots=()) -> tuple[list, list]:
+    """What this host's bytes look like, taken from the running environment: (substrings, words). The substrings
+    are $HOME, the repository's root, the temp directory (each as written and resolved), every --root given, and
+    the prefixes `/Users/` and `/home/`; the words are the user name and the host name (short and full) and FQDN,
+    matched as whole tokens, case-insensitively. A word under 3 characters, or all digits, is left out (it would
+    match ordinary text)."""
+    import getpass
+    import os
+    import socket
+    subs = {"/Users/", "/home/", *(r for r, _ in roots)}
+    for p in (os.path.expanduser("~"), str(REPO), tempfile.gettempdir()):
+        subs |= {p, os.path.realpath(p)}
+    words = set()
+    try:
+        words.add(getpass.getuser())
+    except Exception:  # no user name to be had: nothing to check
+        pass
+    host = socket.gethostname()
+    words |= {host, host.split(".")[0], socket.getfqdn()}
+    subs = sorted(x.rstrip("/") + ("/" if x.endswith("/") else "") for x in subs if x and x.strip("/"))
+    return subs, sorted(w for w in words if len(w) >= 3 and not w.replace(".", "").isdigit())
+
+
+def exact_leak(text: str, literals) -> str | None:
+    """The first of this host's literal values (`host_literals`) that `text` holds, with its context, or None. This,
+    not `_LEAK`, is the guarantee that no host path or name reaches a committed byte: the regex is a best-effort
+    normaliser that makes paths host-independent; it can miss a path's shape, but no host path is written without
+    one of these literals in it."""
+    subs, words = literals
+    for x in subs:
+        i = text.find(x)
+        if i >= 0:
+            return text[max(0, i - 20):i + len(x) + 40]
+    low = text.lower()
+    for w in words:
+        m = re.search(r"(?<![A-Za-z0-9_-])" + re.escape(w.lower()) + r"(?![A-Za-z0-9_-])", low)
+        if m:
+            return text[max(0, m.start() - 20):m.end() + 40]
+    return None
+
+
 def golden_id(cid: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "_", cid)
 
@@ -575,7 +616,12 @@ def write_goldens(a, goldens_dir: Path = GOLDENS, manifest: Path = MANIFEST) -> 
     m["counts"] = {**m.get("counts", {}), f"{run_['grammar']} {a.head} {a.adapter} seeds {lo}-{hi}": run_["rows"]}
     m["goldens"] = sorted({g["file"]: g for g in m.get("goldens", []) + made}.values(), key=lambda g: g["file"])
     files[manifest] = (m, json.dumps(m, indent=1, ensure_ascii=False) + "\n")
-    for path, (obj, _text) in files.items():  # every file checked before any is written
+    literals = host_literals(roots)
+    for path, (obj, text) in files.items():  # every file checked, byte for byte, before any is written
+        exact = exact_leak(text, literals)
+        if exact:
+            raise SystemExit(f"{path.name}: a host path or name (a literal of this host) survives the scrub "
+                             f"({exact!r}): name its root with --root PATH=LABEL; nothing written")
         leak = host_path(obj)
         if leak:
             raise SystemExit(f"{path.name}: a host path survives the scrub ({leak!r}): name its root with --root "
