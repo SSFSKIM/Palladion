@@ -1,0 +1,249 @@
+#include "palladion/render/regions/composite.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+
+#include "ocio_views.h"
+#include "palladion/graph/forms.h"
+#include "palladion/graph/graph.h"
+#include "palladion/shaders/pld_motion_shaders.h"
+
+namespace palladion::render::regions {
+namespace {
+
+using frame::detail::kOcio;
+using namespace graph;
+using Address = std::uint64_t;
+
+constexpr U kGroup = 8;
+constexpr U groups(U pixels) { return 1 + (pixels - 1) / kGroup; }
+
+// All per-step data is bound through the declared uses. A single view or overlay
+// can be broadcast for an n-step shutter; the arithmetic still has n contributions.
+enum InputUse : U { Tables, Tiles, Ow, S, Edge, Store, Overlay };
+struct Push {
+  Address runs, tables, tiles, samples, overlay, ids;
+  U width, height, step, count, flags, view, first_tile, active;
+  Address ow, s, edge, view_ids, overlay_ids, picture;
+};
+static_assert(sizeof(Push) == gpu::kPushBytes);
+
+Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
+  using enum gpu::Access;
+  const auto& node = nodes.front();
+  Fragment f;
+  f.cpu = true;
+  f.slots = {{"colour", gpu::SlotKind::Bytes, gpu::Memory::Stream},
+             {"tiles", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+  if (pc.shutter_steps > 1) f.slots.push_back({"runs"});
+  for (U k = 0; k < pc.shutter_steps; ++k) {
+    PassTemplate pass;
+    pass.name = "compose." + std::to_string(k);
+    auto add = [&](SlotRef slot, gpu::Access access = Read) {
+      pass.uses.push_back({slot, access, gpu::kStageCompute});
+    };
+    add(SlotRef::own(0));
+    add(SlotRef::own(1));
+    for (U component : {0u, 1u, 2u, 4u}) add(SlotRef::input(0, node.inputs[0].size() == 1 ? 0 : k, component));
+    add(SlotRef::input(1, node.inputs[1].size() == 1 ? 0 : k));
+    const bool last = k + 1 == pc.shutter_steps;
+    if (pc.shutter_steps > 1) add(SlotRef::own(2), !k ? Write : last ? Read : ReadWrite);
+    if (last) add(SlotRef::output(), Write);
+    if (!k && node.ids) {
+      add(SlotRef::input(0, 0, 0, Port::Ids));
+      add(SlotRef::input(1, 0, 0, Port::Ids));
+      add(SlotRef::output(Port::Ids), Write);
+    }
+    f.passes.push_back(std::move(pass));
+  }
+  return f;
+}
+
+Sizes sizes(const SizeContext& c) {
+  Sizes s;
+  auto* frame = static_cast<const CompositeFrame*>(c.frame);
+  if (!frame || frame->width() != c.width || frame->height() != c.height ||
+      frame->steps() != c.fragment.passes.size()) {
+    s.error = "motion data missing or inconsistent with the preset";
+    return s;
+  }
+  s.slots = {16 + (frame->view() >= 2 ? kOcio.table_floats * sizeof(float) : 0),
+             std::max<Address>(4, frame->tiles().size_bytes())};
+  if (frame->steps() > 1) s.slots.push_back(frame->run_bytes());
+  if (c.slot_bytes_limit) {
+    // Until actual producer capacities reach sizing, reserve for the worst case
+    // (every pixel an edge) only when a Y10 is present. Refuse a split before admission.
+    auto present = [&](U port) {
+      return std::ranges::any_of(c.nodes.front()->inputs[port], [](const Input& in) {
+        return in.from == Input::From::Node || in.present;
+      });
+    };
+    const auto& uses = c.fragment.passes.front().uses;
+    const bool ids = std::ranges::find(uses, SlotRef::output(Port::Ids), &UseTemplate::slot) != uses.end();
+    const Address pixels = Address(c.width) * c.height;
+    const auto input = present(0) ? 64 : present(1) ? 16 : 0;
+    if (std::max({std::ranges::max(s.slots), pixels * input, ids ? pixels * 4 : 0}) > c.slot_bytes_limit)
+      s.error = "the composite needs a contiguous slot; use a banded implementation for this extent";
+  }
+  return s;
+}
+
+void upload(const CpuContext& c) {
+  const auto& f = *static_cast<const CompositeFrame*>(c.frame);
+  float background[4]{};
+  for (U i = 0; i < 3; ++i) {
+    const double v = c.nodes[0]->params[0].f[i], a = std::abs(v);
+    const double linear = a <= .04045 ? a / 12.92 : std::pow((a + .055) / 1.055, 2.4);
+    background[i] = float(_Float16(float(std::copysign(std::min(linear, 65504.0), v))));
+  }
+  auto* stream = c.stream[0].data();
+  std::memcpy(stream, background, sizeof background);
+  if (f.view() >= 2) std::memcpy(stream + sizeof background, kOcio.table, kOcio.table_floats * sizeof(float));
+  if (f.local()) std::memcpy(c.stream[1].data(), f.tiles().data(), f.tiles().size_bytes());
+  else std::memset(c.stream[1].data(), 0, sizeof(U));
+}
+
+void record(RecordContext& c) {
+  const auto& f = *static_cast<const CompositeFrame*>(c.frame);
+  for (const auto& binding : c.uses)
+    if (binding.size() > 1) throw std::runtime_error("motion composite received a split product");
+  const U k = c.template_index;
+  const bool last = k + 1 == f.steps();
+  const bool compact = f.local() && k && !last;
+  auto* e = c.open();
+  if (!e) return;
+  auto addr = [&](U use) { return c.uses[use].empty() ? 0 : e->address(c.uses[use][0]); };
+  auto handle = [&](U use) { return c.uses[use].empty() ? 0 : e->handle(c.uses[use][0]); };
+  Push p{};
+  p.tables = addr(Tables);
+  p.tiles = addr(Tiles);
+  p.width = c.width;
+  p.height = c.height;
+  p.step = k;
+  p.count = f.steps();
+  p.view = f.view();
+  p.active = f.active();
+  if (!c.uses[Ow].empty()) {
+    p.flags |= 1;
+    p.ow = handle(Ow);
+    p.s = handle(S);
+    p.edge = handle(Edge);
+    p.samples = addr(Store);
+  }
+  if (!c.uses[Overlay].empty()) {
+    p.flags |= 2;
+    p.overlay = addr(Overlay);
+  }
+  U next = Overlay + 1;
+  if (f.steps() > 1) p.runs = addr(next++);
+  if (last) p.picture = handle(next++);
+  if (next < c.uses.size()) {
+    p.flags |= 4;
+    p.view_ids = handle(next++);
+    p.overlay_ids = handle(next++);
+    p.ids = addr(next);
+  }
+  if (f.local()) p.flags |= 8;
+  auto* pipeline = c.pipelines[f.single_run() ? 1 : 0];
+  if (compact) {
+    const U limit = c.device.facts().limits.maxDispatch[0];
+    for (U i = 0; i < f.active();) {
+      const U batch = std::min(limit, f.active() - i);
+      p.first_tile = i;
+      e->dispatch(pipeline, &p, sizeof p, batch);
+      i += batch;
+    }
+  } else {
+    e->dispatch(pipeline, &p, sizeof p, groups(c.width), groups(c.height));
+  }
+  e->end();
+}
+
+}  // namespace
+
+CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::PresetSettingsT& s,
+                               const Footprint& bounds, bool restrict)
+    : width_(s.output_width), height_(s.output_height), steps_(s.shutter_steps), view_(0) {
+  if (!width_ || !height_ || !steps_ || s.samples_3d != 4 || Address(width_) * height_ > UINT32_MAX)
+    throw std::invalid_argument("motion composite requires a nonempty 4x raster and exposure");
+  if (s.view_transform == "test:reinhard-w4") view_ = 1;
+  for (std::size_t i = 0; i < kOcio.count; ++i)
+    if (s.view_transform == kOcio.views[i].name) view_ = kOcio.views[i].shader_id;
+  if (!view_ && d.scene3) {
+    const auto scene_draw = [](const scene::Draw3& draw) {
+      return draw.domain == schema::RadiometricDomain::SceneReferred;
+    };
+    const auto scene_card = [](const scene::Card& card) {
+      return card.domain == schema::RadiometricDomain::SceneReferred && card.content && !card.content->draws.empty();
+    };
+    if (std::ranges::any_of(d.scene3->draws, scene_draw) || std::ranges::any_of(d.scene3->cards, scene_card))
+      throw std::invalid_argument("unknown view transform: " + s.view_transform);
+  }
+  // With a held screen overlay every pixel has exactly one run, even with
+  // camera motion. This changes storage, not the number or order of adds.
+  single_run_ = restrict && steps_ > 1 && d.overlay.size() <= 1;
+  if (!single_run_ || steps_ < 3) return;
+
+  // A compact list drives the middle passes. Its inverse maps first/last passes to run slots,
+  // so even a wide gap between moving objects costs no intermediate traffic.
+  const auto regions = changes(d, s, bounds);
+  const U cols = groups(width_), count = cols * groups(height_);
+  if (count > UINT32_MAX / (kGroup * kGroup)) return;
+  tiles_.resize(count);
+  for (const Rect r : lower(regions.composite, width_, height_, 0, height_, kGroup, kGroup)) {
+    for (U y = r.y0 / kGroup; y < groups(r.y1); ++y)
+      for (U x = r.x0 / kGroup; x < groups(r.x1); ++x) {
+        tiles_[y * cols + x] = U(tiles_.size()) - count + 1;
+        tiles_.push_back(y * cols + x);
+      }
+  }
+  active_ = U(tiles_.size()) - count;
+  if (active_ == count) tiles_.clear();
+}
+
+std::uint64_t CompositeFrame::run_bytes() const {
+  if (steps_ == 1) return 0;
+  // Even a fully held exposure has one initialized dummy record in the common fragment.
+  return (single_run_ ? 32 : 64) * (local() ? std::max<Address>(1, Address(active_) * kGroup * kGroup) : Address(width_) * height_);
+}
+
+void register_composite(graph::Registry& r) {
+  using namespace graph;
+  std::string error;
+  auto require = [&](bool ok) { if (!ok) throw std::logic_error(error); };
+  Component colour;
+  colour.name = "picture";
+  colour.format = gpu::Format::RGBA32Float;
+  colour.usage = gpu::kTexStorage | gpu::kTexSampled | gpu::kTexCopySrc;
+  Component overlay;
+  overlay.name = "overlay";
+  overlay.kind = gpu::SlotKind::Bytes;
+  overlay.record_bytes = 16;
+  Component ids;
+  ids.name = "ids";
+  ids.kind = gpu::SlotKind::Bytes;
+  ids.record_bytes = 4;
+  ids.memory = gpu::Memory::Readback;
+  require(r.add_form({kOverlay, {overlay}, "roundHalf"}, &error));
+  require(r.add_form({kPicture, {colour}, "exact"}, &error));
+  require(r.add_form({kPicking, {ids}, "exact"}, &error));
+  Implementation i;
+  i.kind = "engine.composite";
+  i.id = "motion.composite";
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+  i.forms = {kPicture, kPicking, {{kY10}, {kOverlay}}};
+  auto module = shaders::motion();
+  i.exec.modules = {module};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csComposite", i.id},
+                      gpu::ComputePipelineDesc{module, "csSingleRun", i.id + ".single"}};
+  i.exec.plan = plan;
+  i.exec.sizes = sizes;
+  i.exec.cpu = upload;
+  i.exec.record = record;
+  require(r.add_implementation(i, &error));
+  for (auto cls : i.classes) require(r.prefer(i.kind, cls, {i.id}, &error));
+}
+
+}  // namespace palladion::render::regions

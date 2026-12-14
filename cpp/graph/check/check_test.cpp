@@ -4,6 +4,7 @@
 // before a GPU sees it. The trace device runs no kernel: bytes are graph-check's.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdio>
@@ -12,10 +13,16 @@
 #include <map>
 #include <string>
 
+#include <fcntl.h>
+#include <unistd.h>
+
 #include "arms.h"
 #include "evidence.h"
 #include "exact.h"
+#include "salt.h"
 #include "palladion/gpu/trace.h"
+#include "palladion/shaders/pld_graph_cost_salt_shaders.h"
+#include "palladion/shaders/pld_graph_hw_shaders.h"
 #include "palladion/shaders/pld_graph_probe_shaders.h"
 #include "palladion/shaders/pld_graph_shaders.h"
 
@@ -42,9 +49,78 @@ class Trace : public ::testing::TestWithParam<gpu::DeviceClass> {
   Exec ex_;
 };
 
+// graph-cost's threaded warming creates the set from declarations of its own: they are exactly what Pipelines::warm
+// makes (count, and the same modules and entries in the same order as the warmed set holds them), on each class.
+TEST_P(Trace, WarmDeclarationsAreWhatWarmingMakes) {
+  const std::vector<PipelineDecl> decls = warm_declarations(*world(), td_->device());
+  ASSERT_EQ(decls.size(), ex_.pipelines->created());
+  std::vector<std::pair<const gpu::ShaderModule*, std::string>> warmed, declared;
+  const auto add = [](auto& to, const std::vector<gpu::Pipeline*>& ps) {
+    for (const gpu::Pipeline* p : ps) to.push_back({&p->module(), p->label()});
+  };
+  for (const auto& i : world()->implementations())
+    if (const auto* ps = ex_.pipelines->of(*i)) add(warmed, *ps);
+  for (const FusedForm* f : world()->fused_forms())
+    if (const auto* ps = ex_.pipelines->of(*f)) add(warmed, *ps);
+  for (const PipelineDecl& d : decls)
+    std::visit([&](const auto& x) { declared.push_back({x.module.get(), x.label}); }, d);
+  EXPECT_EQ(declared, warmed);
+  std::set<const gpu::ShaderModule*> modules;
+  for (const auto& [m, label] : warmed) modules.insert(m);
+  EXPECT_EQ(distinct_modules(decls), modules.size());
+  EXPECT_LT(distinct_modules(decls), decls.size());  // modules are shared: the count is not the pipelines'
+}
+
+// What a Vulkan first process of graph-cost's persistent-cache arm finds in its own empty cache: one pipeline the class
+// names twice, the byte encode's kernel, which g.tobytes and then g.encode both declare.
+TEST_P(Trace, OnePipelineIsDeclaredTwice) {
+  const std::vector<RepeatedPipeline> r = repeated_pipelines(*world(), td_->device());
+  ASSERT_EQ(r.size(), 1u);
+  EXPECT_EQ(r[0].first, "g.tobytes");
+  EXPECT_EQ(r[0].again, "g.encode");
+  EXPECT_EQ(r[0].module, palladion::graph::shaders::kinds()->id);
+  EXPECT_EQ(r[0].entry, "csToBytes");
+}
+
 TEST_P(Trace, Fusion) { fusion_arm(ex_); }
 TEST_P(Trace, Insertion) { insertion_arm(ex_); }
 TEST_P(Trace, IdentityGroup) { identity_arm(ex_); }
+TEST_P(Trace, Shutter) { shutter_arm(ex_); }
+
+// Each output does a compute write to its own target and a copy out of it. A second
+// target of the same size would introduce a transfer-read -> compute-write dependency.
+TEST_P(Trace, CopyReadScratchIsRetiredOnVulkanUntil343) {
+  // Equal nodes collapse, so give the second output a distinct kind with the same implementation.
+  Registry reg(*world());
+  auto kind = *reg.kind("g.encode");
+  auto impl = *reg.implementation("g.encode", "g.encode");
+  kind.id = impl.kind = impl.id = "g.second";
+  ASSERT_TRUE(reg.add_kind(kind));
+  ASSERT_TRUE(reg.add_implementation(impl));
+  for (auto cls : impl.classes) ASSERT_TRUE(reg.prefer(kind.id, cls, {impl.group_id()}));
+  ex_.registry = reg.freeze();
+  std::string error;
+  ex_.pipelines = Pipelines::warm(*ex_.registry, *ex_.device, ex_.pipelines.get(), &error);
+  ASSERT_TRUE(ex_.pipelines) << error;
+  check::Run r;
+  r.name = "two-encodes";
+  r.tuning = {{"target_memory", 0}, {"unfused", 1}};
+  r.build = [](const RegistrySnapshot& registry) {
+    GraphBuilder b(registry);
+    const auto picture = b.add("g.source", {Value::u32(1)});
+    b.picture(picture);
+    for (auto id : {"g.encode", "g.second"}) b.root(RootKind::Output, b.add(id, {}, {{Input::of(picture)}}));
+    return b.build();
+  };
+  for (bool reuse : {false, true}) {
+    r.reuse_scratch = reuse;
+    const auto out = execute(ex_, r);
+    ASSERT_TRUE(out.error.empty()) << out.error;
+    EXPECT_EQ(out.captures.size(), 2u);
+    EXPECT_EQ(out.count(".copy_out"), 2u);
+    EXPECT_EQ(out.own_byte_slots, reuse && GetParam() == gpu::DeviceClass::AppleTile ? 1u : 2u);
+  }
+}
 TEST_P(Trace, Roots) { roots_arm(ex_); }
 TEST_P(Trace, EntityRule) { entity_arm(ex_); }
 TEST_P(Trace, Tuning) { tuning_arm(ex_); }
@@ -100,7 +176,14 @@ TEST_P(Trace, Unorm8ProbeRuns) {
   EXPECT_EQ(w.size(), in.size() * 2);
   EXPECT_EQ(td_->device().frameBudget().used(), before);
 }
-TEST_P(Trace, TheWholeJobRuns) { EXPECT_FALSE(job_captures(ex_).empty()); }
+TEST_P(Trace, TheWholeJobRuns) {
+  const auto pooled = job_captures(ex_);
+  ASSERT_FALSE(pooled.empty());
+  ex_.reuse_scratch = false;
+  const auto separate = job_captures(ex_);
+  ASSERT_EQ(separate.size(), pooled.size());
+  for (std::size_t i = 0; i < pooled.size(); ++i) EXPECT_EQ(separate[i].size(), pooled[i].size()) << i;
+}
 
 // The pointwise kinds alone: nine runs among the acceptance runs (so the oracle and poison passes cross-check them),
 // each planned, run and captured, g.lerp.u8 and g.over.h16 among them. Their words against the model are a GPU's.
@@ -284,6 +367,64 @@ TEST(Forms, Unorm8ValuesAreFarFromEveryHalf) {
     const _Float16 s16 = static_cast<_Float16>(h * static_cast<_Float16>(255.0f));
     EXPECT_LE(std::fabs(double(float(s16)) - double(k)), 0.25) << k;
   }
+}
+
+// unorm8Value builds k / 255 without a division (k / 255 is the byte k repeated in binary). It gives the same bits as
+// the division form it replaced (kept here as it was) and as k / 255 computed wide and rounded once, at every code and
+// past 255 (clamped to 1).
+float unorm8_value_by_division(std::uint32_t k) {
+  if (k == 0) return 0.0f;
+  if (k >= 255) return 1.0f;
+  const std::uint32_t s = 8u - std::uint32_t(std::bit_width(k) - 1);
+  const std::uint32_t n = (k << s) << 23;
+  const std::uint32_t q = n / 255u;
+  const std::uint32_t r = n - q * 255u;
+  const std::uint32_t m = q + (2u * r > 255u ? 1u : 0u);
+  return std::bit_cast<float>(((127u - s) << 23) | (m - (1u << 23)));
+}
+TEST(Forms, Unorm8ValueWithoutTheDivisionGivesTheSameBits) {
+  for (std::uint32_t k = 0; k <= 300; ++k) {
+    const std::uint32_t c = std::min(k, 255u);
+    // k / 255 in long double (at least binary64), then to binary32: the second rounding cannot differ from one, since
+    // that needs a run of 28 zeros in the expansion, and the byte k repeated has none.
+    const float wide = float(static_cast<long double>(c) / 255.0L);
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(unorm8_value(k)), std::bit_cast<std::uint32_t>(unorm8_value_by_division(k)))
+        << k;
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(unorm8_value(k)), std::bit_cast<std::uint32_t>(wide)) << k;
+  }
+}
+
+// graph-cost's 4K encode: 3840 x 2160 records on 64 threads a group is 129,600 groups, past Vulkan's guaranteed 65,535
+// in x. The ranges cover every record once, in order, each within the limit and filling its groups but the last.
+TEST(CostDispatch, RecordRangesStayWithinTheGroupLimit) {
+  const std::uint32_t n = 3840u * 2160u;
+  const std::vector<RecordRange> r = record_ranges(n, 64, 65535);
+  ASSERT_EQ(r.size(), 2u);
+  std::uint32_t next = 0;
+  for (std::size_t i = 0; i < r.size(); ++i) {
+    EXPECT_EQ(r[i].first, next);
+    EXPECT_LE(r[i].groups, 65535u);
+    EXPECT_EQ(r[i].groups, (r[i].count + 63) / 64);
+    if (i + 1 < r.size()) EXPECT_EQ(r[i].count, r[i].groups * 64u);
+    next += r[i].count;
+  }
+  EXPECT_EQ(next, n);
+  EXPECT_EQ(r[0].count, 65535u * 64u);
+  // A device whose limit one dispatch fits (Metal's): one range, the whole of it.
+  const std::vector<RecordRange> one = record_ranges(n, 64, 0xFFFFFFFFu);
+  ASSERT_EQ(one.size(), 1u);
+  EXPECT_EQ(one[0].first, 0u);
+  EXPECT_EQ(one[0].count, n);
+  EXPECT_EQ(one[0].groups, 129600u);
+  // A partial last group, and nothing to dispatch.
+  const std::vector<RecordRange> odd = record_ranges(65u * 4u + 3u, 4, 65);
+  ASSERT_EQ(odd.size(), 2u);
+  EXPECT_EQ(odd[1].first, 260u);
+  EXPECT_EQ(odd[1].count, 3u);
+  EXPECT_EQ(odd[1].groups, 1u);
+  EXPECT_TRUE(record_ranges(0, 64, 65535).empty());
+  EXPECT_TRUE(record_ranges(n, 0, 65535).empty());
+  EXPECT_TRUE(record_ranges(n, 64, 0).empty());
 }
 
 // ---- Runs A and B (34e3c543b): the explanation of the Vulkan failures, kept as a test --------------------------------
@@ -622,6 +763,275 @@ TEST(Evidence, StoreRecordNamesEachProbe) {
   EXPECT_NE(s.find("a compute kernel's image store to RGBA16Float rounds no words"), std::string::npos) << s;
   EXPECT_NE(s.find("a fragment store (a render pass's colour attachment) to RGBA8Unorm rounds no words"),
             std::string::npos) << s;
+}
+
+// ---- graph-cost's salt (salt.h) --------------------------------------------------------------------------------------
+
+// The salted copy holds the sentinel once in each module's SPIR-V and in its Metal text; no shipped module holds it.
+TEST(Salt, TheCopyHoldsTheSentinelAndTheShippedModulesDoNot) {
+  namespace cs = palladion::graph::cost_salt;
+  for (const auto& m : {cs::kinds(), cs::ops(), cs::fused(), cs::fused_hw8(), cs::fused_hw16(), cs::pkg_texel(),
+                        cs::pkg_texel_h16(), cs::pkg_effect(), cs::pkg_grain(), cs::pkg_filter(), cs::effect_encode(),
+                        cs::grain_encode()}) {
+    EXPECT_EQ(sentinels(m->spirv), 1u) << m->id;
+    EXPECT_EQ(sentinels(m->msl), 1u) << m->id;
+  }
+  namespace sh = palladion::graph::shaders;
+  namespace hw = palladion::graph::hw;
+  for (const auto& m : {sh::kinds(), sh::ops(), sh::fused(), hw::fused_hw8(), hw::fused_hw16(), sh::pkg_texel(),
+                        sh::pkg_texel_h16(), sh::pkg_effect(), sh::pkg_grain(), sh::pkg_filter(), sh::effect_encode(),
+                        sh::grain_encode()}) {
+    EXPECT_EQ(sentinels(m->spirv), 0u) << m->id;
+    EXPECT_EQ(sentinels(m->msl), 0u) << m->id;
+  }
+}
+
+// A salt replaces the sentinel and nothing else: one SPIR-V word, the Metal literal; the id names the salt. A salt a
+// dispatch could reach is refused.
+TEST(Salt, ASaltReplacesTheSentinelAlone) {
+  const auto copy = palladion::graph::cost_salt::fused();
+  std::string e;
+  const auto m = salted(*copy, 0xF1234567u, &e);
+  ASSERT_TRUE(m) << e;
+  ASSERT_EQ(m->spirv.size(), copy->spirv.size());
+  std::size_t differ = 0;
+  for (std::size_t i = 0; i + 4 <= m->spirv.size(); i += 4) {
+    std::uint32_t a, b;
+    std::memcpy(&a, copy->spirv.data() + i, 4);
+    std::memcpy(&b, m->spirv.data() + i, 4);
+    if (a == b) continue;
+    ++differ;
+    EXPECT_EQ(a, kSaltSentinel);
+    EXPECT_EQ(b, 0xF1234567u);
+  }
+  EXPECT_EQ(differ, 1u);
+  EXPECT_EQ(sentinels(m->spirv), 0u);
+  EXPECT_EQ(sentinels(m->msl), 0u);
+  EXPECT_NE(m->msl.find(std::to_string(0xF1234567u) + "U"), std::string::npos);
+  EXPECT_EQ(m->id, copy->id + "~saltf1234567");
+  EXPECT_FALSE(salted(*copy, 0x1234u, &e));
+  EXPECT_NE(e.find("0xF0000000"), std::string::npos) << e;
+  // Refused, naming the module, rather than patched by a guess: no sentinel constant (the shipped module); the Metal
+  // literal twice; a word of the sentinel's value that is no OpConstant's operand.
+  EXPECT_FALSE(salted(*palladion::graph::shaders::fused(), 0xF1234567u, &e));
+  EXPECT_NE(e.find("palladion::graph::shaders::fused': 0 sentinel constants"), std::string::npos) << e;
+  gpu::ShaderModule twice = *copy;
+  twice.msl += "\n// " + std::to_string(kSaltSentinel) + "U\n";
+  EXPECT_FALSE(salted(twice, 0xF1234567u, &e));
+  EXPECT_NE(e.find("2 sentinel literals"), std::string::npos) << e;
+  gpu::ShaderModule textless = *copy;  // no Metal text: refused, not salted in its SPIR-V alone
+  textless.msl.clear();
+  EXPECT_FALSE(salted(textless, 0xF1234567u, &e));
+  EXPECT_NE(e.find("0 sentinel literals"), std::string::npos) << e;
+  gpu::ShaderModule stray = *palladion::graph::shaders::fused();
+  const std::uint32_t source_word = kSaltSentinel;  // a raw word of the value, appended past the module's last instruction
+  stray.spirv.insert(stray.spirv.end(), reinterpret_cast<const std::uint8_t*>(&source_word),
+                     reinterpret_cast<const std::uint8_t*>(&source_word) + 4);
+  EXPECT_EQ(sentinels(stray.spirv), 0u);
+  EXPECT_FALSE(salted(stray, 0xF1234567u, &e));
+}
+
+// The archive arm's read-back names files relative to the cache directory resolved physically: a directory reached
+// through a linked parent (as /var is /private/var on macOS) still gives "<cache dir>/<rest>" for the files this
+// process holds open under it, the arm's folder and the shared one alike, and nothing else.
+// The offline route's files: the writer puts each salted module's Metal text in <stem>.metal, its stem the id without
+// namespaces or salt; the reader takes <stem>.metallib per module in order, and names the module whose file is absent
+// or empty.
+TEST(Salt, OfflineFilesAreNamedByStem) {
+  EXPECT_EQ(module_stem("palladion::graph::cost_salt::kinds~saltf0c0ffee"), "kinds");
+  EXPECT_EQ(module_stem("kinds"), "kinds");
+  char base[] = "/tmp/pld-offline-XXXXXX";
+  ASSERT_TRUE(mkdtemp(base));
+  const std::string b = base;
+  std::string e;
+  const auto mods = salted_modules(0xF0C0FFEEu, &e);
+  ASSERT_EQ(mods.size(), 12u) << e;
+  ASSERT_TRUE(write_msl(b, mods, &e)) << e;
+  for (const auto& m : mods) {
+    const std::string metal = b + "/" + module_stem(m->id) + ".metal";
+    std::FILE* f = std::fopen(metal.c_str(), "rb");
+    ASSERT_TRUE(f) << metal;
+    std::string text(m->msl.size() + 1, '\0');
+    text.resize(std::fread(text.data(), 1, text.size(), f));
+    std::fclose(f);
+    EXPECT_EQ(text, m->msl) << m->id;
+    EXPECT_NE(text.find("4039180270U"), std::string::npos) << m->id << ": not the salted text";  // 0xF0C0FFEE
+    ASSERT_EQ(std::system(("cp '" + metal + "' '" + b + "/" + module_stem(m->id) + ".metallib'").c_str()), 0);
+  }
+  const auto bytes = read_metallibs(b, mods, &e);
+  ASSERT_EQ(bytes.size(), mods.size()) << e;
+  EXPECT_EQ(std::string(bytes[3].begin(), bytes[3].end()), mods[3]->msl);
+  ASSERT_EQ(std::system(("rm '" + b + "/" + module_stem(mods[5]->id) + ".metallib'").c_str()), 0);
+  e.clear();
+  EXPECT_TRUE(read_metallibs(b, mods, &e).empty());
+  EXPECT_NE(e.find(mods[5]->id), std::string::npos) << e;
+  ASSERT_EQ(std::system(("rm -rf '" + b + "'").c_str()), 0);
+}
+
+TEST(Salt, OpenCacheFilesAreNamedRelativeToTheResolvedDirectory) {
+  char base[] = "/tmp/pld-salt-XXXXXX";
+  ASSERT_TRUE(mkdtemp(base));
+  const std::string b = base, real = b + "/real", link = b + "/link";
+  ASSERT_EQ(std::system(("mkdir -p '" + real + "/cache/com.apple.metal' '" + real +
+                         "/cache/org.palladion.graph-cost-cold/com.apple.metal'").c_str()), 0);
+  ASSERT_EQ(symlink(real.c_str(), link.c_str()), 0);
+  const int shared = open((link + "/cache/com.apple.metal/x").c_str(), O_CREAT | O_RDWR, 0600);
+  const int mine = open((link + "/cache/org.palladion.graph-cost-cold/com.apple.metal/y").c_str(), O_CREAT | O_RDWR, 0600);
+  ASSERT_GE(shared, 0);
+  ASSERT_GE(mine, 0);
+  const std::string dir = physical(link + "/cache");
+  EXPECT_EQ(dir, physical(real + "/cache"));
+  std::set<std::string> named;
+  for (const std::string& f : open_files_containing("/com.apple.metal/"))
+    if (f.rfind(dir + "/", 0) == 0) named.insert(cache_relative(dir, f));
+  EXPECT_EQ(named, (std::set<std::string>{"<cache dir>/com.apple.metal/x",
+                                          "<cache dir>/org.palladion.graph-cost-cold/com.apple.metal/y"}));
+  EXPECT_EQ(cache_relative(dir, "/elsewhere/com.apple.metal/z"), "a file outside the cache directory");
+  EXPECT_EQ(cache_relative(dir, dir + "x/com.apple.metal/z"), "a file outside the cache directory");
+  close(shared);
+  close(mine);
+  std::system(("rm -rf '" + b + "'").c_str());
+}
+
+// Apple's cache entries as the script names them: exact names only, no glob, prefix or path.
+TEST(Salt, AppleCacheEntriesAreExactNames) {
+  std::string e;
+  EXPECT_EQ(apple_parts("com.apple.metal com.apple.metalfe  com.apple.gpuarchiver", &e),
+            (std::vector<std::string>{"com.apple.metal", "com.apple.metalfe", "com.apple.gpuarchiver"}));
+  for (const char* bad : {"", "com.apple.metal*", "com.apple.", "com.apple.metal/x", "../com.apple.metal",
+                          "com.apple.Metal", "org.apple.metal"}) {
+    e.clear();
+    EXPECT_TRUE(apple_parts(bad, &e).empty()) << bad;
+    EXPECT_NE(e, "") << bad;
+  }
+  EXPECT_TRUE(apple_parts(nullptr, &e).empty());
+}
+
+// The open-file scan: a file under one of the entries in the arm's folder is inside, counted under its entry and once
+// however many descriptors hold it; one under the shared root's same entries or another identifier's is outside; one
+// under no entry, or not under the cache directory, is not Apple's cache.
+TEST(Salt, AppleCacheFilesOpenAreClassifiedByEntry) {
+  const std::string dir = "/c", id = "org.palladion.graph-cost-cold";
+  const std::vector<std::string> parts = {"com.apple.metal", "com.apple.metalfe", "com.apple.gpuarchiver"};
+  const AppleOpen a = apple_open(dir, id, parts,
+                                 {"/c/" + id + "/com.apple.metal/1/functions.data",
+                                  "/c/" + id + "/com.apple.metal/1/functions.data",
+                                  "/c/" + id + "/com.apple.metalfe/X/modules.idx",
+                                  "/c/" + id + "/com.apple.metalfe.old/x",
+                                  "/c/" + id + "/other/y",
+                                  "/elsewhere/" + id + "/com.apple.metal/z",
+                                  "/cx/" + id + "/com.apple.metal/z"});
+  EXPECT_EQ(a.inside, (std::vector<std::size_t>{1, 1, 0}));
+  EXPECT_EQ(a.outside, 0u);
+  EXPECT_EQ(a.inside_files, (std::vector<std::string>{"<cache dir>/" + id + "/com.apple.metal/1/functions.data",
+                                                      "<cache dir>/" + id + "/com.apple.metalfe/X/modules.idx"}));
+  const AppleOpen b = apple_open(dir, id, parts,
+                                 {"/c/com.apple.gpuarchiver/g/PersistentState", "/c/com.example.app/com.apple.metal/q",
+                                  "/c/com.apple.gpuarchiver/g/PersistentState",
+                                  "/c/" + id + "/com.apple.gpuarchiver/s/descriptor"});
+  EXPECT_EQ(b.inside, (std::vector<std::size_t>{0, 0, 1}));
+  EXPECT_EQ(b.outside, 2u);
+  EXPECT_EQ(b.first_outside, "<cache dir>/com.apple.gpuarchiver/g/PersistentState");
+}
+
+// The shipped modules' text hash (salt.h's kShippedTextAtCf709b7d1), per class: the warm set is the same twelve modules
+// on both.
+TEST_P(Trace, TheShippedTextHash) {
+  const std::uint64_t h = text_hash(warm_declarations(*world(), td_->device()));
+  std::printf("shipped text hash %016llx\n", (unsigned long long)h);
+  EXPECT_EQ(h, kShippedTextAtCf709b7d1);
+}
+
+// The salted world declares what the world declares, pipeline for pipeline, each from the salted copy of its module;
+// the job's runs and the coverage runs dispatch every pipeline of either on each class, with the same implementations.
+TEST_P(Trace, TheSaltedWorldIsTheWorldOnSaltedCode) {
+  std::string e;
+  const auto salted_snapshot = salted_world(0xF00D0001u, &e);
+  ASSERT_TRUE(salted_snapshot) << e;
+  const std::vector<PipelineDecl> plain = warm_declarations(*world(), td_->device());
+  const std::vector<PipelineDecl> salt = warm_declarations(*salted_snapshot, td_->device());
+  ASSERT_EQ(salt.size(), plain.size());
+  EXPECT_EQ(distinct_modules(salt), distinct_modules(plain));
+  for (std::size_t i = 0; i < salt.size(); ++i) {
+    const auto& p = std::get<gpu::ComputePipelineDesc>(plain[i]);
+    const auto& s = std::get<gpu::ComputePipelineDesc>(salt[i]);
+    EXPECT_EQ(s.entry, p.entry);
+    const std::string stem = p.module->id.substr(p.module->id.rfind("::") + 2);
+    EXPECT_EQ(s.module->id, "palladion::graph::cost_salt::" + stem + "~saltf00d0001");
+    EXPECT_EQ(sentinels(s.module->spirv), 0u) << s.module->id;
+  }
+  const Dispatched u = dispatch_every(ex_);
+  EXPECT_EQ(u.error, "");
+  EXPECT_EQ(u.distinct, u.held);
+  EXPECT_EQ(u.by_all, u.held);
+  std::string missing;
+  for (const std::string& l : u.undispatched) missing += " " + l;
+  EXPECT_TRUE(u.undispatched.empty()) << "undispatched:" << missing;
+  std::string we;
+  Exec sx;
+  sx.device = &td_->device();
+  sx.settle = ex_.settle;
+  sx.registry = salted_snapshot;
+  sx.pipelines = Pipelines::warm(*salted_snapshot, td_->device(), nullptr, &we);
+  ASSERT_TRUE(sx.pipelines) << we;
+  const Dispatched v = dispatch_every(sx);
+  EXPECT_EQ(v.error, "");
+  EXPECT_EQ(v.held, u.held);
+  EXPECT_EQ(v.by_job, u.by_job);
+  EXPECT_EQ(v.by_all, u.by_all);
+  EXPECT_TRUE(v.undispatched.empty());
+  // The per-run digests: every run once, acceptance then coverage, in order, with its kinds; only the hardware-rounding
+  // kinds' runs are tagged hardware. (The trace device's captures are not the same bytes from pass to pass, so equal
+  // digests, salted against shipped, are graph-check's to show, on a GPU.)
+  const std::vector<::palladion::graph::check::Run> acc = acceptance_runs(), cov = coverage_runs();
+  ASSERT_EQ(u.runs.size(), acc.size() + cov.size());
+  ASSERT_EQ(v.runs.size(), u.runs.size());
+  for (std::size_t i = 0; i < u.runs.size(); ++i) {
+    const std::string& name = i < acc.size() ? acc[i].name : cov[i - acc.size()].name;
+    EXPECT_EQ(u.runs[i].name, name);
+    EXPECT_EQ(u.runs[i].coverage, i >= acc.size()) << name;
+    EXPECT_EQ(v.runs[i].name, name);
+    EXPECT_EQ(v.runs[i].kinds, u.runs[i].kinds) << name;
+    EXPECT_FALSE(u.runs[i].kinds.empty()) << name;
+    const bool hw = name.find(".hw8.") != std::string::npos || name.find(".hw16.") != std::string::npos;
+    if (u.runs[i].coverage) EXPECT_EQ(u.runs[i].hardware, hw) << name;
+  }
+  // The kinds only the coverage runs dispatch: the six hardware-rounding kinds and nothing else (the pointwise kinds
+  // alone are acceptance runs, compared with the CPU's model in PointwiseKindsEqualTheModel).
+  std::set<std::string> by_job, only;
+  for (const auto& r : u.runs)
+    if (!r.coverage) by_job.insert(r.kinds.begin(), r.kinds.end());
+  for (const auto& r : u.runs)
+    for (const std::string& k : r.kinds)
+      if (r.coverage && !by_job.count(k)) only.insert(k);
+  EXPECT_EQ(only, (std::set<std::string>{"g.hw16.F1", "g.hw16.F3", "g.hw16.F4", "g.hw8.F2", "g.hw8.F3", "g.hw8.F4"}));
+  std::string list;
+  for (const std::string& k : only) list += " " + k;
+  std::printf("kinds no acceptance run dispatches:%s\n", list.c_str());
+}
+
+// The cost arm's pool (salt.h's create_on_pool), which graph-check meets under validation: on 4 and 8 threads every
+// pipeline of the salted class is made, none refused, all distinct; then the snapshot warms and dispatches cleanly.
+TEST_P(Trace, TheSaltedClassOnAPool) {
+  for (const auto& [threads, salt] : {std::pair<std::uint32_t, std::uint32_t>{4, 0xF0C0FFE4u}, {8, 0xF0C0FFE8u}}) {
+    std::string e;
+    const auto snapshot = salted_world(salt, &e);
+    ASSERT_TRUE(snapshot) << e;
+    const std::vector<PipelineDecl> decls = warm_declarations(*snapshot, td_->device());
+    const Pool pool = create_on_pool(td_->device(), decls, threads);
+    EXPECT_EQ(pool.refused, 0u) << threads;
+    EXPECT_EQ(pool.distinct, decls.size()) << threads;
+    EXPECT_EQ(pool.made.size(), decls.size()) << threads;
+    Exec sx;
+    sx.device = &td_->device();
+    sx.settle = ex_.settle;
+    sx.registry = snapshot;
+    sx.pipelines = Pipelines::warm(*snapshot, td_->device(), nullptr, &e);
+    ASSERT_TRUE(sx.pipelines) << e;
+    const Dispatched v = dispatch_every(sx);
+    EXPECT_EQ(v.error, "") << threads;
+    EXPECT_TRUE(v.undispatched.empty()) << threads;
+  }
 }
 
 INSTANTIATE_TEST_SUITE_P(Classes, Trace, ::testing::Values(gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore),

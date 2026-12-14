@@ -1,7 +1,10 @@
 // pld-ir: the K1 build stages from the command line (C1 FD3), so G2 closes
 // without the daemon. Wire in, .pldn and canonical hash out.
 //
-//   pld-ir build <wire> -o <out.pldn>   build a package; prints {"ir_hash", "package_hash"}
+//   pld-ir build <wire> -o <out.pldn> [--steps-record <file>]
+//                                       build a package; prints {"ir_hash", "package_hash"}; a
+//                                       package with external StepClips is built from the
+//                                       builder session recorded in <file> (step_record.h)
 //   pld-ir solve <wire>                 the timing solve alone (C3 V3 B9): the wire verified as
 //                                       the build's first stage verifies it, then eval's
 //                                       solve_timing and no other stage (no validation, no bake,
@@ -77,11 +80,13 @@
 #include "palladion/eval/properties.h"
 #include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/step_bake.h"
 #include "palladion/eval/timing.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/keys.h"
 #include "palladion/ir/reflect.h"
+#include "step_record.h"
 
 namespace ir = palladion::ir;
 namespace ev = palladion::eval;
@@ -90,7 +95,7 @@ namespace {
 
 int usage() {
   std::fputs(
-      "usage: pld-ir build <wire> -o <out.pldn> | solve <wire> | verify <file.pldn> | hash <file> | dump <file> | codes | ops"
+      "usage: pld-ir build <wire> -o <out.pldn> [--steps-record <file>] | solve <wire> | verify <file.pldn> | hash <file> | dump <file> | codes | ops"
       " | properties | eval <graph> [--resource i=<file>]... | keys <file.pldn> [--steps n] [--frames a:b] [--reverse] [--input v]..."
       " | snapshot <file.pldn> --frame f [--steps n] [-o <out>] [--input v]..."
       " | evaluate <file.pldn> [--frames a:b] [--input v]...\n",
@@ -500,10 +505,46 @@ int main(int argc, char** argv) {
   if ((cmd == "keys" || cmd == "snapshot") && argc >= 3) return frames(cmd, argc, argv);
   if (cmd == "evaluate" && argc >= 3) return evaluate(argc, argv);
   if (cmd == "solve" && argc == 3) return solve(argv[2]);
-  if (cmd == "build" && argc == 5 && std::string_view(argv[3]) == "-o") {
+  if (cmd == "build" && (argc == 5 || (argc == 7 && std::string_view(argv[5]) == "--steps-record")) &&
+      std::string_view(argv[3]) == "-o") {
     auto wire = read(argv[2]);
     if (!wire) return 1;
-    auto built = ir::build_package(*wire, diagnostics);
+    // External StepClips are the builder's: rebuilt from its recorded session (step_record.h),
+    // and refused by name with none (bake_steps).
+    std::optional<ir::tools::ReplayCallout> replay;
+    ev::ExternalOutcome outcome;
+    ir::BuildOptions options;
+    if (argc == 7) {
+      auto record = read(argv[6]);
+      if (!record) return 1;
+      std::string error;
+      auto rec = ir::tools::decode_record(*record, error);
+      if (!rec) {
+        std::fprintf(stderr, "pld-ir: %s: %s\n", argv[6], error.c_str());
+        return 1;
+      }
+      // The record's indices are its package's own: replayed on another, a builder's writes would
+      // land on whichever tracks hold those numbers there.
+      if (rec->wire != ir::blake3(*wire)) {
+        diagnostics.add(ir::code("STEP_REPLY_INVALID"),
+                        "the step record is of another package: it was recorded on wire " + rec->wire.hex() +
+                            ", this wire is " + ir::blake3(*wire).hex() + " (record a new session)");
+        return report(diagnostics) | 1;
+      }
+      replay.emplace(std::move(rec->calls));
+      options.step_callout = &*replay;
+      options.step_outcome = &outcome;
+    }
+    auto built = ir::build_package(*wire, diagnostics, options);
+    if (!built && outcome.kind == ev::ExternalOutcome::Kind::Rebuild)
+      diagnostics.add(ir::code("STEP_REPLY_INVALID"),
+                      "the recorded builder session ends in a rebuild: it records no whole build of this scene");
+    if (built && replay && replay->unused()) {
+      diagnostics.add(ir::code("STEP_REPLY_INVALID"),
+                      "the recorded builder session diverges from this build: " + std::to_string(replay->unused()) +
+                          " recorded calls past the build's last (record a new session)");
+      built.reset();
+    }
     if (!built) return report(diagnostics) | 1;
     std::string error;
     if (!ir::write_file_atomic(argv[4], built->file, error)) {

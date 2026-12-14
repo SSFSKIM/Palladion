@@ -69,10 +69,13 @@ TEST(JobsGpu, ASheetOfANarrowPortraitIsRefused) {
   Daemon daemon;
   const fs::path pkg = daemon.dir / "scene.pldn";
   const std::string hash = write_package(pkg, sliding_square(6));
+  // A frame of the output's aspect (#360: another aspect is refused before the sheet's bound).
+  const fs::path narrow = daemon.dir / "narrow.pldn";
+  const std::string narrow_hash = write_package(narrow, sliding_square(6, std::array<double, 2>{8.0 * 16 / 4096, 8}));
   const fs::path out = daemon.dir / "sheet.png";
   flatbuffers::FlatBufferBuilder tall;
-  tall.Finish(W::CreateSheetRequestDirect(tall, schema_id(), pkg.c_str(), size(tall, 16, 4096), out.c_str(), 12, 4,
-                                          480, hash.c_str()));
+  tall.Finish(W::CreateSheetRequestDirect(tall, schema_id(), narrow.c_str(), size(tall, 16, 4096), out.c_str(), 12, 4,
+                                          480, narrow_hash.c_str()));
   expect_refused([&] { daemon.call<W::SheetReply>("sheet", tall); }, "the sheet would be larger");
   EXPECT_FALSE(fs::exists(out));
 
@@ -90,7 +93,9 @@ TEST(JobsGpu, AnOutputLargerThanTheDeviceAllowsIsAJobError) {
   const fs::path pkg = daemon.dir / "scene.pldn";
   const std::string hash = write_package(pkg, sliding_square(6));
   const fs::path out = daemon.dir / "render";
-  for (const auto& [w, h] : {std::pair{0xFFFFFFFFu, 36u}, std::pair{64u, 1u << 20}}) {
+  // Each of the 16:9 frame's aspect (#360: another aspect is refused before the device), and
+  // beyond every device's 2D limit: 0xFFFFFFF0 x 0x8FFFFFF7 is exactly 16:9.
+  for (const auto& [w, h] : {std::pair{0xFFFFFFF0u, 0x8FFFFFF7u}, std::pair{1u << 24, 9u << 20}}) {
     flatbuffers::FlatBufferBuilder r;
     r.Finish(W::CreateRenderRequestDirect(r, schema_id(), pkg.c_str(), size(r, w, h), out.c_str(), nullptr, true,
                                           false, hash.c_str()));

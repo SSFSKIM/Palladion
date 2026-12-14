@@ -20,7 +20,9 @@
 #include <utility>
 #include <vector>
 
+#include "palladion/curve/path.h"
 #include "palladion/eval/captures.h"
+#include "palladion/eval/curve_clip.h"
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/expr_path.h"
 #include "palladion/eval/expr_program.h"
@@ -354,11 +356,54 @@ class StepScene {
   const std::int32_t* place_ = nullptr;  // null for a whole scene
 };
 
+/// A frame's shutter steps on the static path (static_path.cpp evaluate_steps): step 0's whole
+/// scene and, at each later step, a scene that owns only the nodes of the steps that ran again
+/// (`place`), every other node read from step 0's, whose values it holds bit for bit there. With
+/// `place` empty every scene is whole: one scene (a held frame), or a scene per step evaluated
+/// in full (the reference path).
+struct FrameSteps {
+  /// One per step evaluated: [0] whole; a later one's `nodes` its owned nodes alone, in `place`'s
+  /// order, and its time, reads, has_read and in_frame its own.
+  std::vector<EvaluatedScene> scenes;
+  std::vector<std::int32_t> place;    // node -> its index in a later scene's `nodes`, else -1
+  std::vector<std::uint32_t> rerun;   // the steps of `order` each later step ran again (varying_steps)
+
+  std::size_t size() const { return scenes.size(); }
+  /// Node i at step k.
+  const EvaluatedNode& node(std::size_t k, std::uint32_t i) const {
+    if (k == 0 || place.empty()) return scenes[k].nodes[i];
+    const std::int32_t at = place[i];
+    return at >= 0 ? scenes[k].nodes[std::size_t(at)] : scenes[0].nodes[i];
+  }
+  /// Step k as the step functions take it (whole, or the subset over step 0's nodes).
+  StepScene step(std::size_t k) {
+    if (k == 0 || place.empty()) return StepScene(scenes[k]);
+    return StepScene(scenes[k], scenes[0].nodes, place);
+  }
+};
+
 /// The form the writer takes (Switch, the default, decides by the magnitude; Plain and Rebased,
 /// for tests, force one for every draw the switch reaches). An evaluator's own
 /// (SceneEvaluator::Impl::rebase), never ambient: a frame is a function of the package, the
 /// instant and the settings.
 enum class RebaseForm : std::uint8_t { Switch, Plain, Rebased };
+
+/// Marks the subtree of `node` (through `children`) under a box read in a frame: `mark(m)` for
+/// each node not `marked(m)` already, whose subtree is then marked too. True when it marked one.
+template <class Marked, class Mark>
+bool mark_framed_subtree(std::uint32_t node, const std::vector<std::vector<std::uint32_t>>& children, Marked&& marked,
+                         Mark&& mark) {
+  bool any = false;
+  for (std::vector<std::uint32_t> stack{node}; !stack.empty();) {
+    const std::uint32_t m = stack.back();
+    stack.pop_back();
+    if (marked(m)) continue;  // its subtree is marked
+    mark(m);
+    any = true;
+    stack.insert(stack.end(), children[m].begin(), children[m].end());
+  }
+  return any;
+}
 
 struct SceneEvaluator::Impl {
   const ir::Container* container = nullptr;  // `verified`, or the caller's when it was Full
@@ -426,6 +471,17 @@ struct SceneEvaluator::Impl {
     std::int64_t frame = 0;
   };
   mutable StepMisread step_misread;
+  /// Per node (empty for none), whether it lies under a box read in a frame that the external
+  /// step stage first met in a query (step_bake.h): that read marks it as a declared one marks
+  /// NodePrep::in_framed_box, so the two agree. Only the stage sets it, on one thread.
+  mutable std::vector<char> query_framed_box;
+  /// Under a box read in a frame, declared or queried: run_geometry's stretch.
+  bool framed_box(std::uint32_t i) const {
+    return nodes[i].in_framed_box || (!query_framed_box.empty() && query_framed_box[i]);
+  }
+  /// Marks the subtree of `node`, as under a box read in a frame that a query names; true when
+  /// a node was not marked before (what this state has computed may then differ).
+  bool mark_query_framed_box(std::uint32_t node) const;
   /// A StepClip's value at clip-local `local` from its samples in the step stage, by
   /// sample_step's rule: sample 0 is its start (start_of); a sample not yet written records
   /// `step_defect` and gives NaN.
@@ -512,9 +568,11 @@ struct SceneEvaluator::Impl {
   /// The steps of `order` whose values change between instants t0 and t1 of one
   /// frame (ascending): those whose own inputs change, and those that wait on one.
   std::vector<std::uint32_t> varying_steps(std::int64_t t0, std::int64_t t1) const;
-  /// The scene at each of a frame's shutter step `times`: the first in full, each
-  /// later one a copy of it with the varying steps run again; the first alone when
-  /// no step varies (the others would equal it).
+  /// The scene at each of a frame's shutter step `times` (FrameSteps): the first in full, each
+  /// later one owning only the nodes of the varying steps, which it runs again over the
+  /// first's; the first alone when no step varies (the others would equal it).
+  void evaluate_steps(std::span<const std::int64_t> times, FrameSteps& out) const;
+  /// The same with every later scene whole: the first's nodes with the later step's own over them.
   void evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const;
   /// A scene with every node blank and no read taken, for `run_step`.
   EvaluatedScene blank_scene(std::int64_t t) const;
@@ -541,6 +599,12 @@ struct SceneEvaluator::Impl {
   /// `activation` evaluates (a layout pose in a read in a frame follows it).
   void take_reads(const EvalStep& step, const StepScene& scene, const Activation& activation) const;
   void take_reads(std::span<const std::uint32_t> reads, const StepScene& scene, const Activation& activation) const;
+  /// The box of a box read `e` (all six components), as take_reads takes it.
+  std::array<double, 6> read_box(const ReadEntry& e, const StepScene& scene, const Activation& activation) const;
+  /// One read's value, from the steps it waits for having run in `scene`: a read the package
+  /// does not declare (the external step stage, step_bake.h) is taken through this, as
+  /// take_reads takes a declared one.
+  double read_value(const ReadEntry& e, const StepScene& scene, const Activation& activation) const;
   /// The base value of node `node`'s `property` at `t`: what holds where no clip of its track
   /// is in force or held, and what a clip that starts from the current value with no
   /// predecessor starts from. A Morph's fill and stroke (C3 AD15): its bake's at the progress
@@ -629,18 +693,31 @@ inline S::Vec2f narrowed_point(double x, double y) { return S::Vec2f(static_cast
 /// Node i's Path as the snapshot draws it (frame_snapshot.cpp), before narrowed_path: a
 /// clipped curve (NodePrep::clipped_curve) cut to the box about the view through its world
 /// transform (curve_clip.h), else its evaluated path itself. The scene keeps the whole
-/// curve for every reader; only the drawing is cut.
+/// curve for every reader; only the drawing is cut. `to_scene`: the draw's scene map
+/// (draw_scene_map), which the clip's weld tests a cut subpath's ends through (curve_clip.h).
 /// Where `bounds` is given, it receives the drawn path's bounds (clip_curve's `cut_bounds`;
-/// the node's local bounds for a path drawn as it is).
+/// the node's local bounds for a path drawn as it is). Where `seams` is given, it receives the
+/// cut's seams (clip_curve's), which a writer keeps wherever it keeps the cut, for
+/// RebaseInput::seams; none for a path drawn as it is.
 std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, const EvaluatedNode& n,
-                                                std::uint32_t i, Bounds* bounds = nullptr);
+                                                std::uint32_t i, const curve::Affine& to_scene,
+                                                Bounds* bounds = nullptr, std::vector<CutSeam>* seams = nullptr);
+/// The map the stroker's coincidence test reads for an overlay draw (curve::scene_map), as each
+/// snapshot writer writes it: the draw's scene map where it carries one (a node under the view
+/// group: `relative`, the locals below the group composed, Impl::relative), else its transform;
+/// either one's 2D affine narrowed once to float32. Both writers write Draw2D.scene_map from it
+/// and pass it to drawn_path, so what the clip's weld tests and what the stroker reads cannot
+/// drift; and every reuse of a cut keys on it by its bits.
+curve::Affine draw_scene_map(const Mat4& transform, const Mat4* relative);
 /// The half extents of the box drawn_path cuts node i to: curve_clip_half_extents for the
 /// composition's frame, grown by the reach of the stroke the snapshot writes (its width,
 /// in frame units, as the writer writes it, halved, times its join's or cap's factor).
-std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const EvaluatedNode& n, std::uint32_t i);
+std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const StrokeValues& s, std::uint32_t i);
 /// The reach of node i's stroke as the snapshot writes it, frame units: its width as float32,
 /// halved, times its join's or cap's factor (a Miter join's limit, sqrt 2 for a square cap, else 1).
-double stroke_reach(const SceneEvaluator::Impl& e, const EvaluatedNode& n, std::uint32_t i);
+/// Both read of the node's evaluated values only `s` (StrokeValues, scene.h); `i` names its
+/// prepared join, cap and miter limit, and `e` the frame.
+double stroke_reach(const SceneEvaluator::Impl& e, const StrokeValues& s, std::uint32_t i);
 /// Whether the snapshot cuts a clipped curve once within a frame while its path and world are
 /// unchanged between shutter steps (on by default), or at every step: the same bytes either
 /// way; for tests (curve_clip_test.cpp), which compare the two. And the number of times
@@ -658,7 +735,10 @@ std::uint64_t clip_entries();
 /// empty or a term is NaN (the comparison then keeps the plain form).
 inline constexpr double kRebaseM0 = 0x1p10;
 /// The q0 a re-based draw is written about (frame_snapshot.cpp): the local point `world` draws at
-/// the frame's centre, clamped axis by axis into `b`, the cut geometry's bounds (b not empty).
+/// the frame's centre, clamped axis by axis into `b`: the cut geometry's bounds, and for a stroke
+/// with seams (RebaseInput::seams) the bounds of each seam's closing piece as the stroke's cut
+/// keeps it, whatever the seam's decision (b not empty). So the anchor never depends on a seam's
+/// decision.
 std::array<double, 2> rebase_anchor(const Mat4& world, const Bounds& b);
 inline double overlay_magnitude(const std::array<double, 6>& a, const Bounds& b) {
   if (b.empty()) return std::numeric_limits<double>::quiet_NaN();
@@ -694,6 +774,14 @@ struct RebaseInput {
   /// a path that is not complete (PLOT_UNRESOLVED), so the plain form records it unresolved.
   const EvaluatedPath* path = nullptr;
   const S::PathData* data = nullptr;
+  /// A clipped plot's seams (clip_curve's `seams`, kept by the writer with the cut `path` is): the
+  /// subpaths of `path` whose closure decide_rebase decides again at the re-based scale. Empty for
+  /// any other draw. Read only within decide_rebase, while the caller holds their owner.
+  std::span<const CutSeam> seams;
+  /// The draw's scene map in double, affine2's order: the view map (the relative transform under
+  /// the view group, Impl::relative), filled at every call. A Written draw's `scene_map` is it
+  /// composed with T(q0) (rebased_affine); decide_rebase reads it for the seams' decisions.
+  std::array<double, 6> to_scene{};
   bool fill = false, stroke = false;  // whether each draw shows (the caller's opacity and width gates)
   double reach = 0;                   // the stroke's: stroke_reach's value
   std::array<double, 2> frame_size{};
@@ -722,14 +810,20 @@ struct RebaseDecision {
     Part part = Part::Absent;
     S::InlinePathT points;        // Written: the cut less q0, narrowed (narrowed_path), not empty
     std::array<double, 2> q0{};   // its anchor: the frame centre's local point clamped into the cut
+                                  // and its seams' closing pieces (rebase_anchor)
   } fill, stroke;
 };
 
 /// K5.d's whole order for one node at one step, pure (values in, values out; no state; any thread):
 /// the form; the source; the magnitude test (Switch only); a world entry that is not finite; the
-/// stroke's reach; the cull, on `bounds`, against the fill's box and the stroke's (2H, and 2H + r,
-/// about the frame's centre); the fill's cut, whose refusal makes the whole draw PlainPastSwitch;
-/// the stroke's cut; each cut's anchor, its points re-based and narrowed. A writer composes a
+/// stroke's reach; the cull, on `bounds` (for the stroke, united with each seam's closing piece),
+/// against the fill's box and the stroke's (2H, and 2H + r, about the frame's centre); the fill's
+/// cut, whose refusal makes the whole draw PlainPastSwitch; the stroke's cut; each cut's anchor
+/// (rebase_anchor); for the stroke, each seam's closure by the stroker's test on its ends re-based
+/// and narrowed (curve_clip.h rebased_seam_closes), unless what the view cut leaves of its closed
+/// form's run would give the draw a chord that can reach the frame (rebased_seam_shows_chord), and
+/// where that differs from the plain form's, the seam's subpath recut (recut_seams) before the
+/// stroke is cut again; the points re-based and narrowed. A writer composes a
 /// Written draw's `transform` = world T(q0) and `scene_map` = relative T(q0) with rebased_affine.
 RebaseDecision decide_rebase(const RebaseInput& in);
 /// `a` (affine2's order) composed with T(q0), in double.

@@ -104,6 +104,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
+from . import replacements
 from . import scenelist as SL
 
 DECLARATIONS = ("introduces", "introduces_at_end", "removes", "replaces", "places", "places_at_end")
@@ -884,7 +885,7 @@ def _unported(item) -> str | None:
         return (f"{name} is played here as the model's {type(model).__name__}, which no recorded case covers "
                 f"(they play it as {' or '.join(r.__name__ for r in rows)})")
     if type(model) is SL.Transform and not model.replace_mobject_with_target_in_scene and any(
-            source is getattr(it, "mobject", None) for _, source in it.replaces()):
+            source is getattr(it, "mobject", None) for _, source in replacements.of(it)):
         return (f"{name} replaces its source where Manim's keeps it, wearing the target's shape (a named "
                 "difference the model does not reproduce)")
     if type(model) is not SL.Animation:
@@ -897,7 +898,7 @@ def _unported(item) -> str | None:
     if any(id(h) not in subject for h in off) or bool(off) != model.is_remover():
         return f"{name} takes off other than Manim's class does"
     for decl in ("replaces", "introduces_at_end", "places", "places_at_end"):
-        if list(getattr(it, decl)()):
+        if list(replacements.of(it) if decl == "replaces" else getattr(it, decl)()):
             return f"{name} declares {decl}, which the model plays as Manim's base Animation does not"
     return None
 

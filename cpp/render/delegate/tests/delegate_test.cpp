@@ -2,6 +2,7 @@
 // refusals and its frames.
 #include <gtest/gtest.h>
 
+#include <array>
 #include <tuple>
 
 #include "palladion/render/delegate/delegate.h"
@@ -71,6 +72,92 @@ TEST(Delegate, AnOutputSizeBeyondTheDevicesTextureLimitIsRefused) {
   }
 }
 
+// The frame every example in examples/SUPPORTED authors: palladion.Scene's default (8 units high
+// at Fraction(16, 9), as a double), which the C++ test packages (et::Package) also set.
+constexpr std::array<double, 2> kSceneFrame = {8.0 * 16 / 9, 8.0};
+
+bool fits(const std::array<double, 2>& frame, std::uint32_t w, std::uint32_t h) {
+  return dl::output_matches_frame(frame, w, h);
+}
+
+TEST(Delegate, AnOutputMatchesTheFramesAspectToWithinAPixelOfRounding) {
+  // 16:9 at 480 lines: 853.33 wide, so 853 and 854 (the width rounded either way) pass and a
+  // pixel further either way does not; at 854 wide the frame is 480.375 high, so only 480 passes.
+  for (const std::array<double, 2>& frame : {kSceneFrame, std::array<double, 2>{16, 9}}) {
+    SCOPED_TRACE(std::to_string(frame[0]) + " x " + std::to_string(frame[1]));
+    EXPECT_TRUE(fits(frame, 854, 480));
+    EXPECT_TRUE(fits(frame, 853, 480));
+    EXPECT_FALSE(fits(frame, 855, 480));
+    EXPECT_FALSE(fits(frame, 852, 480));
+    EXPECT_FALSE(fits(frame, 854, 481));
+    EXPECT_FALSE(fits(frame, 854, 479));
+    EXPECT_TRUE(fits(frame, 1920, 1080));
+    EXPECT_TRUE(fits(frame, 1921, 1081));  // 1080.56 high at 1921 wide, 1921.78 wide at 1081 high
+    EXPECT_FALSE(fits(frame, 1080, 1920));
+    EXPECT_FALSE(fits(frame, 64, 64));
+    // The same bound across the other axis: a vertical frame.
+    const std::array<double, 2> vertical = {frame[1], frame[0]};
+    EXPECT_TRUE(fits(vertical, 480, 854));
+    EXPECT_TRUE(fits(vertical, 480, 853));
+    EXPECT_FALSE(fits(vertical, 480, 855));
+    EXPECT_FALSE(fits(vertical, 481, 854));
+    EXPECT_TRUE(fits(vertical, 1080, 1920));
+  }
+  // Exactly at the bound, in exact arithmetic (integer frame sides): a side one whole pixel from
+  // the size the frame implies is refused. 1921 x 1080 at 16 x 9: (1921 - 1) * 9 = 1080 * 16;
+  // across the height axis, 1080 x 1921 at 9 x 16 is the same.
+  EXPECT_FALSE(fits({16, 9}, 1921, 1080));
+  EXPECT_FALSE(fits({16, 9}, 1919, 1080));
+  EXPECT_FALSE(fits({9, 16}, 1080, 1921));
+  EXPECT_FALSE(fits({9, 16}, 1080, 1919));
+  // The bound does not depend on the frame's units: a square frame of fractional units refuses a
+  // pixel off square as an 8 x 8 one does (rounded products of 8.2 differ by 8.1999999999989 there).
+  for (const double side : {8.0, 8.2, 0.1, 1e6 / 3}) {
+    SCOPED_TRACE(side);
+    EXPECT_TRUE(fits({side, side}, 1080, 1080));
+    EXPECT_FALSE(fits({side, side}, 1081, 1080));
+    EXPECT_FALSE(fits({side, side}, 1080, 1081));
+    EXPECT_FALSE(fits({side, side}, 1079, 1080));
+  }
+  // A frame with no size has no aspect to keep (the renderers refuse what needs one).
+  EXPECT_TRUE(fits({0, 0}, 64, 64));
+}
+
+TEST(Delegate, AMismatchedOutputIsRefusedNamingBothAspects) {
+  std::string error;
+  EXPECT_FALSE(dl::output_matches_frame(kSceneFrame, 1080, 1920, &error));
+  EXPECT_NE(error.find("1080x1920"), std::string::npos) << error;
+  EXPECT_NE(error.find("0.5625"), std::string::npos) << error;  // the output's aspect
+  EXPECT_NE(error.find("1.7778"), std::string::npos) << error;  // the frame's
+  error.clear();
+  EXPECT_TRUE(dl::output_matches_frame(kSceneFrame, 854, 480, &error));
+  EXPECT_TRUE(error.empty()) << error;
+}
+
+TEST(Delegate, EveryBuiltInPresetsOutputMatchesTheExamplesFrame) {
+  // examples/SUPPORTED's scenes all author Scene's default frame (kSceneFrame) and render at each
+  // built-in preset's size, or at the 640x360 their lines pass.
+  for (const std::string& name : rhi::builtinPresetNames()) {
+    std::optional<palladion::schema::PresetT> p = rhi::builtinPreset(name, dl::registry());
+    ASSERT_TRUE(p && p->settings) << name;
+    std::string error;
+    EXPECT_TRUE(dl::output_matches_frame(kSceneFrame, p->settings->output_width, p->settings->output_height, &error))
+        << name << ": " << error;
+  }
+  EXPECT_TRUE(fits(kSceneFrame, 640, 360));
+}
+
+TEST(Delegate, ABuiltInPresetsOutputSizeIsKnownWithoutADevice) {
+  // The size resolve_builtin gives the preset (both take it from replace_size), so palladiond holds
+  // it to the frame before it opens a device: the preset's own, replaced only when both sides are given.
+  using Size = std::array<std::uint32_t, 2>;
+  EXPECT_EQ(dl::builtin_output_size("preview", 0, 0), (Size{1920, 1080}));
+  EXPECT_EQ(dl::builtin_output_size("master-4k", 0, 0), (Size{3840, 2160}));
+  EXPECT_EQ(dl::builtin_output_size("master-4k", 640, 0), (Size{3840, 2160}));
+  EXPECT_EQ(dl::builtin_output_size("preview", 64, 64), (Size{64, 64}));
+  EXPECT_FALSE(dl::builtin_output_size("no-such-preset", 64, 36));
+}
+
 TEST(Delegate, PackageSideRefusesWhatIsNotABuiltPackage) {
   ir::Diagnostics d;
   EXPECT_EQ(dl::PackageFrames::open(std::vector<std::uint8_t>{1, 2, 3}, d), nullptr);
@@ -82,6 +169,7 @@ TEST(Delegate, PackageSideGivesSnapshotsAndTheirResources) {
   auto pkg = dl::PackageFrames::open(dl::test::skeleton_package(), d);
   ASSERT_NE(pkg, nullptr) << dl::test::et::messages(d);
   EXPECT_EQ(pkg->frame_count(), 16);
+  EXPECT_EQ(pkg->frame_size(), kSceneFrame);  // what render_frames holds the output to
   auto s0 = pkg->snapshot(0, 1, d);
   ASSERT_TRUE(s0);
   // Holds keep their keys; motion changes them.

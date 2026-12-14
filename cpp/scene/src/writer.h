@@ -19,7 +19,9 @@
 #include <utility>
 #include <vector>
 
+#include "compare.h"
 #include "memo.h"
+#include "palladion/scene/leaf4.h"
 #include "program.h"
 
 namespace palladion::scene::detail {
@@ -41,9 +43,18 @@ struct LatticeLine {
 };
 
 /// A worker's memos (D7), keyed by the value hash of their inputs.
+/// A clipped curve's cut to the view and the cut's bounds (clip_curve's, which K5.d's decision
+/// reads): D11's binding reuse, across frames.
+struct CutEntry {
+  std::shared_ptr<const eval::EvaluatedPath> drawn;
+  eval::Bounds bounds;
+  std::vector<eval::CutSeam> seams;  // copied into the frame's cut on a hit: the memo can evict this entry
+};
+
 struct Memos {
   Memo<GeometryEffect> geometry;              // key: geometry_key (worker.cpp)
   Memo<std::optional<GeometryRef>> narrow;    // key: the source's identity, and the cut's inputs
+  Memo<CutEntry> cut;                         // key: the source's identity, and what drawn_path reads besides it
   Memo<std::vector<LatticeLine>> lattice;     // key: the node, its world's bits, the zoom's bits
 };
 
@@ -66,23 +77,52 @@ struct Kept {
     bool unresolved = false;
     bool inline_ = false;
     bool finite = true;
-    bool switched = false;    // a draw past K5.d's switch (Writer::past_switch)
+    bool rebased = false;     // written where K5.d's plain test failed (its form read the world): per step
+    bool by_width = false;    // an unresolved curve in view, refused by the composed stroke width: per step
+    bool in_view = false;          // a draw of its block is in view (Writer::header_of)
+    bool by_range = false;  // written own at exceptional values (compare.h's range): per step
+    std::uint64_t made_at = 0;  // the advance in which its records were written
     bool has_map = false;     // `map` holds the scene map made at advance `map_at`
     std::uint64_t map_at = 0;
     eval::Mat4 map{};
   };
   std::vector<Node> nodes;          // by OpenedScene::Impl::draw_slot
   std::vector<char> dirty;          // by draw_slot
+  /// By draw_slot: a draw in view whose transform or paint step ran (Impl::moves_only), its
+  /// records kept unless what they read changed since made_at (Writer::still_holds).
+  std::vector<char> moved;
+  std::uint64_t above_at = 0;  // the advance of the last Opacity or Visible step on the view group or above
   std::vector<std::uint64_t> local_at;  // by owned place (D6): the advance in which a property step of the node last ran
   std::uint64_t advance = 0;            // this scene's advances, counted
   std::vector<ir::Hash> identity;   // by geometry_slot: the geometry memo's key of its current path, or zero
   // The overlay step's list at this scene's previous instant, for L2's groups: each piece of the
-  // list in order (a node's records or a run of resident nodes: its id, then its size), and the
-  // group hashes. When the pieces are the same, a position holds the same node's record as then,
-  // and only a group holding a record written again is hashed again.
-  std::vector<std::uint64_t> pieces;
+  // list in order (a node's records, or a stretch of a run of resident nodes), and the group
+  // hashes. Where the pieces are the same, a position holds the same record as then; only the
+  // groups over the stretch between the two lists' common prefix and common suffix, and those
+  // holding a record written again, are hashed again (the composite's 4.4, form A: D6).
+  struct Piece {
+    std::uint64_t id = 0;  // a node, or kRunPiece | a run
+    std::uint32_t start = 0, size = 0;  // the piece's draws are its source's [start, start + size)
+    bool operator==(const Piece&) const = default;
+  };
+  static constexpr std::uint64_t kRunPiece = std::uint64_t(1) << 63;
+  std::vector<Piece> pieces;
+  std::size_t length = 0;  // the list's draws
   std::vector<ir::Hash> groups;
+  // By group: its leaves (of four records, D18) when the group held a record written again when
+  // it was last hashed, else empty. A group that holds a varying node's record keeps its 16 KiB of
+  // leaves, so a record written again in place remakes its own leaf and not the group's 512;
+  // other groups keep none (keeping every leaf would follow the list's length, D6).
+  std::vector<std::vector<ir::Hash>> leaves;
   bool has_list = false;
+  // Each mover's place among its parent's constant children (OpenedScene::Impl::movers), from
+  // its rank at this scene's instant: placed again only when its rank's step ran in an advance.
+  struct Placed {
+    std::uint32_t c = 0;
+    double z = 0, rank = 0;
+    bool dirty = true;
+  };
+  std::vector<Placed> movers;
 };
 
 /// What the worker lends one frame's writer.
@@ -95,7 +135,12 @@ struct FrameContext {
   std::span<Kept* const> kept;     // per scene of the frame
   Memos* memos = nullptr;          // null: no memo
   WorkerCounts* counts = nullptr;
+  Leaf4Hasher* leaves = nullptr;   // the worker's; null: the writer makes one per step
   bool check = false;              // the self-check: a memo hit is made again and compared
+  /// The description's oracle (D4, D18): every record written from the frame's full evaluations,
+  /// in the sort-everything paint order, with nothing kept, no memo and no resident record.
+  bool oracle = false;
+  bool time = false;  // WorkerOptions::time_steps: the range tests timed too
 };
 
 class Writer {
@@ -107,17 +152,13 @@ class Writer {
          FrameContext& ctx);
 
   /// The frame's sections, or null with `unresolved()` set when a draw reads a curve that is not
-  /// resolved, or with `past_switch()` set when a draw is past K5.d's switch. `pin` is held by the
-  /// description (the opened scene), and so is the generation.
+  /// resolved. `pin` is held by the description (the opened scene), and so is the generation.
   std::shared_ptr<FrameDescription> run(std::shared_ptr<const void> pin);
   /// The curves a draw of run() read while they were incomplete: (node, Flicks), in the order the
   /// snapshot names them.
   const std::vector<std::pair<std::uint32_t, std::int64_t>>& unresolved() const { return unresolved_; }
   /// Whether every overlay draw's transform and scene map is finite (validate_snapshot's rule).
   bool overlay_finite() const { return finite_; }
-  /// The nodes with an overlay draw trunk's writer takes past K5.d's switch (past_switch), in the
-  /// order met: the frame is refused naming them until M3b carries the re-based form.
-  const std::vector<std::uint32_t>& past_switch() const { return switched_; }
 
  private:
   static constexpr std::size_t kResident = std::size_t(-1);  // a scene index: the resident scene
@@ -134,12 +175,33 @@ class Writer {
   std::vector<Mat4> per_step(std::uint32_t node) const;
   template <class Emit>
   void paint(const Scene& sc, std::span<const std::uint32_t> siblings, Emit&& emit) const;
-  std::shared_ptr<const eval::EvaluatedPath> drawn_once(const EvaluatedNode& n, std::uint32_t i);
+  /// A clipped curve's cut to the view, with its bounds and seams: within the frame from the last
+  /// cut while what drawn_path reads holds; across frames from the worker's cut memo when the path's
+  /// value is known (`identity`: source_identity's). Any other path's drawn_path. `map`, here and
+  /// below: the draw's scene map (eval::draw_scene_map), which the clip's weld reads, so every reuse
+  /// of a cut keys on it by its bits. Where `seams` is given, it is pointed at the cut's seams (an
+  /// empty list for a path drawn as it is), valid while the cut is held and no other drawn_once of
+  /// node i runs (cuts_ is node-based: a rehash moves no element).
+  std::shared_ptr<const eval::EvaluatedPath> drawn_once(const EvaluatedNode& n, std::uint32_t i,
+                                                        const curve::Affine& map, eval::Bounds* bounds = nullptr,
+                                                        const std::optional<ir::Hash>& identity = std::nullopt,
+                                                        const std::vector<eval::CutSeam>** seams = nullptr);
+  /// The value of node i's path in scene `k` as the memos key it (a constant path's, or the geometry
+  /// memo's key of the step that made it), when known.
+  std::optional<ir::Hash> source_identity(std::uint32_t i, std::size_t k) const;
   /// The draw's geometry: a resource by its hash, or a generated output (through the narrowing
   /// memo where the source's value is known, or the resident slot of a constant path).
-  std::optional<GeometryRef> geometry(const EvaluatedNode& n, std::uint32_t i, std::size_t k);
+  std::optional<GeometryRef> geometry(const EvaluatedNode& n, std::uint32_t i, std::size_t k,
+                                      const curve::Affine& map);
   std::optional<GeometryRef> narrowed(const EvaluatedNode& n, std::uint32_t i, const ir::Hash& identity,
-                                      bool clipped);
+                                      bool clipped, const curve::Affine& map);
+  /// C3 V7's A2: whether node i's plot, in view in scene `k` and below K5.d's switch, is placed
+  /// apart from where the clip's weld took it. Its stroke's closing chords were kept off the frame
+  /// through narrowed_transform(world) (eval::chord_stays_off); the consumers compose its step's
+  /// header with its placement instead (compose.h composed_transform). True where the two differ in
+  /// any bit and its cut, by `map`, holds a seam. `relative`: its view map (view_map).
+  bool weld_placed_apart(const EvaluatedNode& n, std::uint32_t i, std::size_t k, const Scene& sc,
+                         const eval::Mat4& relative, const curve::Affine& map);
   void lattice(const EvaluatedNode& n, std::uint32_t i, std::vector<Draw2>& out, const Scene* scene, std::size_t k);
   /// Realizer::draws: node i's draws from scene `k` of the frame (or the resident scene, or a
   /// card's content) into `out`.
@@ -169,7 +231,32 @@ class Writer {
   /// The overlay of scene k in paint order: resident records by reference to the generation's
   /// slots, a varying node's by reference to its kept block.
   std::shared_ptr<const OverlayStep> overlay_step(std::size_t k);
+  /// The oracle's overlay of scene k (FrameContext::oracle).
+  std::shared_ptr<const OverlayStep> oracle_step(std::size_t k);
   std::vector<std::shared_ptr<const OverlayStep>> overlay();
+  /// Whether node i's kept records, under Kept::moved, still hold at scene k (D18): no property
+  /// step on it or an ancestor below the view group, and no Opacity or Visible step on the group
+  /// or above, since they were written; and K5.d's decision still the plain form (keeps_plain).
+  bool still_holds(std::uint32_t i, const Kept& kept, const Kept::Node& kn, const Scene& sc);
+  /// Which way node i's draws place their points (D18), by structure: in view under the view
+  /// group, own for a lattice in view, direct otherwise (a card's content included); a draw past
+  /// K5.d's switch is written own by rebased_draws, not here.
+  Place placement_of(std::uint32_t i, const Scene* scene) const;
+  /// StrokeWidth times the StrokeScale of node i and its ancestors below the view group, root-down:
+  /// a stroke in view's width without the group's factor.
+  double width_below_group(const EvaluatedNode& n, std::uint32_t i, const Scene& sc) const;
+  /// compare.h's range: the header's budget, tested once per scene (a step's, or the resident one),
+  /// and a record's, on its own factors below the group, tested when it is written.
+  detail::HeaderRange header_in_range(const Scene& sc);
+  /// The record's halves: its transform's factors, and its width's.
+  detail::HeaderRange record_in_range(std::uint32_t i, const Scene& sc) const;
+  /// Scene k's overlay header (D18) for a step holding `draws`: the view group's world transform
+  /// as a 2D affine and its inherited stroke scale; none without a view group, and none when no
+  /// draw is in view, so a step the camera cannot change (HUD only, or everything culled) keys
+  /// as it reads.
+  std::optional<OverlayHeader> header(std::size_t k, std::span<const Draw2* const> draws);
+  /// The same, given whether a draw is in view (aggregated from what the walk visits: D6).
+  std::optional<OverlayHeader> header_of(std::size_t k, bool in_view) const;
 
   const OpenedScene::Impl& o_;
   const EvalImpl& e_;
@@ -179,23 +266,41 @@ class Writer {
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
   std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;
-  std::vector<std::uint32_t> switched_;  // past_switch's nodes, as unresolved_ is kept
   bool finite_ = true;
-  /// K5.d's switch guard (D11): whether trunk's writer takes node i's draw at `transform` past the
-  /// switch (re-based, or plain past it), by trunk's own test, overlay_keeps_plain, on the bounds
-  /// it reads. M3b's carry of the re-based form removes it.
-  bool past_switch(const EvaluatedNode& n, std::uint32_t i, const eval::Mat4& transform);
+  /// K5.d's cheap test (Realizer::keeps_plain): whether node i's draw at `transform` keeps the
+  /// plain form before anything is looked up (the form; a resource's and a path's own bounds).
+  bool keeps_plain(const EvaluatedNode& n, std::uint32_t i, const eval::Mat4& transform) const;
+  /// K5.d's re-based form (Realizer::rebased_draws, decide_rebase): true when node i's draws at
+  /// `transform` are past the switch and written own into `out` (or culled, or empty); false for
+  /// the plain form. `fill` and `stroke`: the alphas of the draws that show, as production gates
+  /// them (stroke_shows on the width with the group's factor). `map`: the draw's scene map, and
+  /// `relative` the view map it was narrowed from (view_map, made once by draws()), which the
+  /// seams' decisions and a Written draw's scene map read.
+  bool rebased_draws(const EvaluatedNode& n, std::uint32_t i, const eval::Mat4& transform, std::vector<Draw2>& out,
+                     std::size_t k, std::optional<float> fill, std::optional<float> stroke, float width,
+                     float opacity, const curve::Affine& map, const eval::Mat4& relative);
   struct Cut {  // drawn_once: a clipped curve's last cut in this frame, and what it was cut from
     const eval::EvaluatedPath* source = nullptr;
     eval::Mat4 world{};
     eval::Bounds local_bounds;
     std::array<double, 2> half{};
+    curve::Affine map;
     std::shared_ptr<const eval::EvaluatedPath> drawn;
+    eval::Bounds bounds;  // the cut's (clip_curve's), which K5.d's decision reads
+    std::vector<eval::CutSeam> seams;  // the cut's (clip_curve's), which K5.d's decision reads past the switch
   };
   std::unordered_map<std::uint32_t, Cut> cuts_;
+  std::vector<std::pair<const Scene*, detail::HeaderRange>> header_range_;  // header_in_range's answers, by scene
+  bool drew_by_range_ = false;   // the last draws() wrote a draw in view own at exceptional values
+  bool step_header_ok_ = true;   // the step overlay_step writes: its header within its budget
+  // K5.d's form, read once a frame as Realizer reads it (the tests alone change it).
+  const eval::RebaseForm form_ = e_.rebase.form.load(std::memory_order_relaxed);
 };
 
-/// Whether every draw's transform and scene map is finite (validate_snapshot's rule).
+/// Whether every draw is certainly finite once composed (validate_snapshot's rule): a direct or
+/// own draw's transform and scene map finite; a draw in view's placement and width below the group
+/// finite and at most 2^64 in magnitude, so that under a header within 2^60 (Writer::overlay) its
+/// composed float32 values are finite. Where not, the frame's composed bytes are validated.
 bool finite_draws(std::span<const Draw2> draws);
 
 }  // namespace palladion::scene::detail

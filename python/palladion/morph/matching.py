@@ -446,6 +446,11 @@ class TransformMatchingShapes(ManimAnimation):
             ends += pairs
             slots += [(i, len(pairs)) for i in range(len(pairs))]
             moved += [p for k in ks for p in source[k]]
+        # the matched parts, each drawn through the morph towards its partner where the
+        # key pairs them in order (`drawn_elsewhere`)
+        self._drawn = [(p, target[k][i] if len(target[k]) == len(source[k]) else None)
+                       for k in common for i, p in enumerate(source[k])]
+        self._drawn += [(p, None) for k in left_s for p in source[k]] if self.transform_mismatches else []
         inner = []
         m = self._morph
         m.key, m.site = self.key, self.site
@@ -537,6 +542,11 @@ class TransformMatchingShapes(ManimAnimation):
 
     def _handles(self) -> list:
         return [self.mobject, self.target_mobject, *self._morph._handles()[2:]]
+
+    def drawn_elsewhere(self) -> list:
+        # `ReplacementTransform.drawn_elsewhere`: the matched parts, through the play
+        self._ready()
+        return [(p, q, "play") for p, q in self._drawn]
 
     # -- change (AD7, AD8) -----------------------------------------------------------
     def _write_clips(self, compiler, interval) -> None:
