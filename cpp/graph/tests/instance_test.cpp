@@ -403,15 +403,15 @@ ExecOptions draws_options(const std::string& kind, bool judged) {
   return o;
 }
 
-/// The instance of fill -> `kind` (as `draws`) -> offset -> encode on `cls` at three lists a frame, fusions off; its
-/// world and resolver outlive it.
+/// The instance of fill -> `kind` (as `draws`) -> offset -> encode on `cls` at `lists` lists a frame, fusions off;
+/// its world and resolver outlive it.
 struct Draws {
   World w;
   std::unique_ptr<FixedResolver> res;
   Instantiated in;
-  Draws(DeviceClass cls, const std::string& kind, bool judged, Answer answer = Answer::Keep)
+  Draws(DeviceClass cls, const std::string& kind, bool judged, Answer answer = Answer::Keep, std::uint64_t lists = 3)
       : w(false, cls, draws_options(kind, judged)) {
-    const ResolvedPreset pr = w.preset({{"lists_per_frame", 3}});
+    const ResolvedPreset pr = w.preset({{"lists_per_frame", lists}});
     const Graph g = chain(*w.snapshot(), {{kind, kind == "t.tint" ? tint(0.1f) : seed(1)}, {"t.offset", amount(0.5f)}});
     const Planned p = plan_of(g, pr, w.r);
     if (!p.plan) {
@@ -442,6 +442,16 @@ TEST(ListCuts, ARunOfRenderPassesOnATileGpuHasNoListBoundaryInside) {
   ASSERT_EQ(u.graph.lists.size(), 2u) << in.instance->print();
   EXPECT_EQ(u.graph.lists[1].firstPass, std::uint32_t(c + 1)) << in.instance->print();
   EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+}
+
+TEST(ListCuts, ALoneListStartInsideARunMovesToItsEnd) {
+  // Two lists: the one start, at 3 of six passes, is inside the run and is moved, not dropped.
+  const Draws d(DeviceClass::AppleTile, "t.tint", false, Answer::Keep, 2);
+  ASSERT_TRUE(d.in.instance) << d.in.error;
+  const Unit& u = d.in.instance->units.back();
+  ASSERT_EQ(u.graph.passes.size(), 6u) << d.in.instance->print();
+  ASSERT_EQ(u.graph.lists.size(), 2u) << d.in.instance->print();
+  EXPECT_EQ(u.graph.lists[1].firstPass, std::uint32_t(pass_at(u, "draw_c") + 1));
 }
 
 TEST(ListCuts, VulkanCoreCutsAsBefore) {

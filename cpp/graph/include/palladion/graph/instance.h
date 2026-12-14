@@ -36,7 +36,10 @@
 //     With `timed`, program order, with a timestamp before and after each node's passes.
 //     A segment ends after the last write of each judged point's
 //     readbacks (in a Producer unit, no later than its product's last write, so the product's last write lies in its
-//     last segment); lists follow `lists_per_frame` inside segments. A product slot whose last write lies before the
+//     last segment); lists follow `lists_per_frame` inside segments. On apple_tile no list starts inside a run of
+//     consecutive render passes on the same colour and depth targets: a list start inside one moves to the run's end,
+//     and so does a segment's end (the run's later passes then run before the verdict), refused by name where that
+//     would pass a Producer unit's product's last write. A product slot whose last write lies before the
 //     unit's last segment, and a root's, is kept, so a retry can carry it; a shadow slot never is.
 //     After ordering, compatible private GPU temporaries with disjoint lifetimes may be one slot. Its SlotSite
 //     names the first user and the segment of the last write; all uses name that slot for dependency derivation.
