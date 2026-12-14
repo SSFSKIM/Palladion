@@ -35,14 +35,14 @@ namespace tk = gpu::testkit;
 Planes run_node(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot> reg,
                 std::shared_ptr<const scene::FrameDescription> d, const Resources& resources, std::uint32_t steps,
                 std::uint32_t width, std::uint32_t height, std::string& error,
-                std::shared_ptr<const graph::Pipelines> warmed = {}) {
+                std::shared_ptr<const graph::Pipelines> warmed = {}, int wide_w = 64) {
   Planes p;
   p.steps = steps;
   p.width = width;
   p.height = height;
   const std::uint64_t plane = std::uint64_t(width) * height;
   FrameSetup f(dev, std::move(reg), std::move(d), resources, true, Answer::Keep, steps, width, height, {},
-               std::move(warmed));
+               std::move(warmed), wide_w);
   if (!f.error.empty()) {
     error = f.error;
     return p;

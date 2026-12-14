@@ -31,7 +31,7 @@ namespace tk = gpu::testkit;
 /// Runs the corpus on `dev` with `reg`, against the oracle when there is one; returns the totals and prints a line per
 /// entry, then its first mismatches.
 Differences run_corpus(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot> reg, const Reference& ref,
-                       const char* arm) {
+                       const char* arm, int wide_w = 64) {
   Oracle* oracle = ref.oracle.get();
   const bool compared = bool(ref);
   say_validation(dev);
@@ -64,7 +64,7 @@ Differences run_corpus(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot>
       const auto& d = e.frames[i];
       std::string why;
       auto t = Clock::now();
-      const Planes node = run_node(dev, reg, d, e.resources, e.steps, e.width, e.height, why, warmed);
+      const Planes node = run_node(dev, reg, d, e.resources, e.steps, e.width, e.height, why, warmed, wide_w);
       node_s += since(t);
       EXPECT_TRUE(why.empty()) << e.name << " frame " << i << ": " << why;
       if (!why.empty()) continue;
@@ -152,6 +152,21 @@ TEST(Overlay2dCheck, AForcedCutToTheFinestChunkGivesEqualBytes) {
   o.cut = Cut::Finest;
   const Differences r = run_corpus(*d, harness_registry(o), ref, "finest-cut");
   EXPECT_EQ(r.ok(), 0u);
+  EXPECT_TRUE(tk::noErrors(*d));
+  if (ref.oracle) EXPECT_EQ(ref.oracle->errors(), 0u) << "the oracle's device reported errors";
+}
+
+// The width sweep (D11's tuning, the plan's purity sweep): the node at each wide-tile width it can choose gives today's
+// Y5 and ids, which today's resolve makes at 64. The width changes the strips and the work, never the bytes.
+TEST(Overlay2dCheck, EveryWideTileWidthGivesEqualBytes) {
+  PLD_GPU_OPEN(d, tk::options());
+  say_validation(*d);
+  const Reference ref = reference_for(*d);
+  for (int w : {8, 16, 32}) {
+    const std::string arm = "width-" + std::to_string(w);
+    const Differences r = run_corpus(*d, harness_registry(), ref, arm.c_str(), w);
+    EXPECT_EQ(r.ok(), 0u) << arm;
+  }
   EXPECT_TRUE(tk::noErrors(*d));
   if (ref.oracle) EXPECT_EQ(ref.oracle->errors(), 0u) << "the oracle's device reported errors";
 }
