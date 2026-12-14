@@ -247,7 +247,12 @@ std::optional<ResolvedPreset> resolve_preset(const schema::PresetT& preset, cons
     auto e = std::make_unique<schema::TuningEntryT>();
     e->name = f->name;
     auto it = given.find(f->name);
-    e->value = it != given.end() ? it->second : f->default_value(facts);
+    e->value = it != given.end() ? it->second : f->default_value(facts, device_class);
+    // On apple_tile one dispatch is kept short (design 4.6, binding): a bound is held, and it is at most 100 ms.
+    if (f->name == "dispatch_ns" && device_class == gpu::DeviceClass::AppleTile &&
+        (e->value == 0 || e->value > kDispatchNsCeiling))
+      return fail(error, name + ": tuning 'dispatch_ns' of " + std::to_string(e->value) +
+                             " ns on apple_tile: a bound of more than 0 and at most 100 ms (100000000 ns) is held there");
     out.table.tuning->entries.push_back(std::move(e));
   }
 

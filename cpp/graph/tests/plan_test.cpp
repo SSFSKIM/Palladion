@@ -727,18 +727,24 @@ TEST(Roots, ANodeAskedForIdsIsAskedOfTheResolverAndItsIdsAreFrameLocal) {
 
 // ---- Which elements' ids a node reads ------------------------------------------------------------------------
 
-/// The hash of a plan's print without the tuning field `band_bytes` (L8), which a plan lowered before the field existed
-/// did not print: with no regional implementation registered, nothing else of a plan changes with it.
+/// The hash of a plan's print without what a plan lowered before them did not print: the tuning fields `band_bytes`
+/// (L8) and `dispatch_ns`, and each pass's estimate and cut axis (Cost, CutAxis), printed at the end of its line. With
+/// no regional implementation registered and no bound on vulkan_core, nothing else of a plan changes with them.
 std::string hash_before_band_bytes(const Plan& p) {
   std::string s = p.print();
-  const std::size_t at = s.find(" band_bytes=");
-  if (at != std::string::npos) s.erase(at, s.find_first_of(" \n", at + 1) - at);
+  for (const char* field : {" band_bytes=", " dispatch_ns="}) {
+    const std::size_t at = s.find(field);
+    if (at != std::string::npos) s.erase(at, s.find_first_of(" \n", at + 1) - at);
+  }
+  for (const char* tail : {" cost ", " cut "})
+    for (std::size_t at = s.find(tail); at != std::string::npos; at = s.find(tail, at)) s.erase(at, s.find('\n', at) - at);
   return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}).hex().substr(0, 16);
 }
 
 /// The shape's hash and the plan's hash of each graph whose kinds read every element's ids, or whose ports read one
 /// element each: pinned at the commit before a kind could declare which elements' ids it reads. A compatibility test,
-/// which passes there as here (the plan's hash taken without band_bytes, which came later).
+/// which passes there as here (the plan's hash taken without band_bytes, dispatch_ns and the estimates, which came
+/// later).
 TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
   std::vector<std::string> got;
   const auto pin = [&](const std::string& name, World& w, const Graph& g, const ResolvedPreset& pr) {

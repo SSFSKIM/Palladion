@@ -327,28 +327,37 @@ std::vector<const TuningField*> RegistryContent::tuning_fields() const {
 }
 
 void register_graph_tuning(Registry& r) {
-  const auto constant = [](std::uint64_t v) { return [v](const gpu::DeviceFacts&) { return v; }; };
+  const auto constant = [](std::uint64_t v) { return [v](const gpu::DeviceFacts&, gpu::DeviceClass) { return v; }; };
   r.add_tuning({"unfused", constant(0), {0, 1}});
   r.add_tuning({"no_reuse", constant(0), {0, 1}});
   r.add_tuning({"stream_steps", constant(0), {0, 1}});
   r.add_tuning({"timed", constant(0), {0, 1}});
   r.add_tuning({"lists_per_frame", constant(1), {1, 2, 3, 4}});
-  r.add_tuning({"slot_bytes_limit", [](const gpu::DeviceFacts& f) { return f.limits.maxSlotBytes; },
+  r.add_tuning({"slot_bytes_limit", [](const gpu::DeviceFacts& f, gpu::DeviceClass) { return f.limits.maxSlotBytes; },
                 {std::uint64_t(1) << 16, std::uint64_t(1) << 20, std::uint64_t(1) << 24}});
-  r.add_tuning({"dispatch_limit", [](const gpu::DeviceFacts& f) { return std::uint64_t(f.limits.maxDispatch[0]); },
+  r.add_tuning({"dispatch_limit", [](const gpu::DeviceFacts& f, gpu::DeviceClass) { return std::uint64_t(f.limits.maxDispatch[0]); },
                 {64, 1024, 65535}});
-  r.add_tuning({"target_memory", [](const gpu::DeviceFacts& f) { return std::uint64_t(f.unifiedMemory ? 1 : 0); },
+  r.add_tuning({"target_memory", [](const gpu::DeviceFacts& f, gpu::DeviceClass) { return std::uint64_t(f.unifiedMemory ? 1 : 0); },
                 {0, 1}});
   r.add_tuning({"capacities", constant(1), {0, 1}});
   // L8: the bytes one row band touches across a run's products; 0 lowers every run whole-extent (its oracle), 1 makes
   // one-row bands. Provisional per-class defaults until graph-cost measures them against each class's cache: apple_tile
   // 4 MiB (the GPU's last-level cache is shared and small), vulkan_core 16 MiB (the L4's L2 holds 48 MB).
   r.add_tuning({"band_bytes",
-                [](const gpu::DeviceFacts& f) {
-                  const std::optional<gpu::DeviceClass> c = gpu::classOf(f);
-                  return std::uint64_t(c && *c == gpu::DeviceClass::AppleTile ? 4 : 16) << 20;
+                [](const gpu::DeviceFacts&, gpu::DeviceClass c) {
+                  return std::uint64_t(c == gpu::DeviceClass::AppleTile ? 4 : 16) << 20;
                 },
                 {0, 1, std::uint64_t(1) << 16, std::uint64_t(1) << 20, std::uint64_t(1) << 24}});
+  // The bound on one dispatch's estimated GPU time (Cost, CutAxis), in nanoseconds; 0 holds none. apple_tile: 8 ms, from
+  // the mini's measured cost of one added dispatch (3.8 to 6.5 us a pass: L8's graph-cost run at 5ee34d39c, one-row
+  // bands against the whole frame), under the binding ceiling of 100 ms (design 4.6), which resolution enforces.
+  // vulkan_core: none until the L4's probe has run. The sweep stays inside apple_tile's range: every value is one a
+  // device of either class may run.
+  r.add_tuning({"dispatch_ns",
+                [](const gpu::DeviceFacts&, gpu::DeviceClass c) {
+                  return c == gpu::DeviceClass::AppleTile ? kAppleTileDispatchNs : 0;
+                },
+                {100'000, 1'000'000, kAppleTileDispatchNs, kDispatchNsCeiling}});
 }
 
 }  // namespace palladion::graph
