@@ -1,0 +1,13 @@
+--- reads5.py (sha256 5400402a, before)
++++ reads5.py (sha256 36f9502b, the row-1 filter at a play's first frame)
+@@ -1825,7 +1825,9 @@
+         return "no classified event"
+     if r == "1":
+         st = _clip_state(rr, e)
+-        if st is None or not st[2] or st[3] >= 1:
++        # the clip's own interpolate at k, below its end; one that left the member as it was counts only on the play's
++        # first frame at progress 0 (begin wrote the same values: N's interpolate(0)), never a lagged member's repeat
++        if st is None or st[3] >= 1 or (not st[2] and not (st[3] == 0 and rr["frame"] == rr.get("play_first"))):
+             return "row 1 without a real interpolate of its clip at k"
+     if r == "5" and ph in ("N", "Z"):
+         if e[0] != "begin":
