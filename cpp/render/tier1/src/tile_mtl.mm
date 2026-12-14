@@ -295,8 +295,8 @@ kernel void tkTileResolve(imageblock<TileBlk, imageblock_layout_implicit> blk, u
             o=0.0f;
             sm=0.0f;
             for(uint j=0;j<4;++j) {
-                o+=0.25f*float4(as_type<half2>(w[j].x),as_type<half2>(w[j].y));
-                sm+=0.25f*float3(as_type<half2>(w[j].z),as_type<half2>(w[j].w).x);
+                o+=0.25f*float4(float2(as_type<half2>(w[j].x)),float2(as_type<half2>(w[j].y)));
+                sm+=0.25f*float3(float2(as_type<half2>(w[j].z)),float(as_type<half2>(w[j].w).x));
             }
         }
         uint i=uint(gid.y)*size.x+uint(gid.x);
