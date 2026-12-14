@@ -1,0 +1,8 @@
+# On demand. This is the CPU preparation oracle; the legacy Tier1Pass needs a
+# native device even for prepare(). No C12 GPU commands are submitted here.
+[[job]]
+name = "n4-view3d-prepare"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert build/release/bin/pld-view3d-compare --gtest_filter=View3dCompare.AllPreparedShaderRecordsAndEntitiesMatchTier1 --gtest_fail_if_no_test_selected'
+timeout = 10
