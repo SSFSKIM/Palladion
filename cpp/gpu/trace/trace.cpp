@@ -204,6 +204,17 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     }
     // Under the lock: whether `serial` was armed to fail (and no longer is).
     bool takeFailure(Serial serial) { return failSerials.erase(serial) > 0; }
+    // Under the lock: the oldest pending submission taken as it completes, the one take of run(), drain() and
+    // TraceDevice::complete(). An armed loss ends the process first, before it leaves `pending`; else it leaves, its
+    // armed failure is read into `failed`, and it lands.
+    Serial takeFront(bool& failed) {
+        const Serial next = pending.front()->serial;
+        if (next == loseAt) loseAt_(loseAs, next);
+        pending.pop_front();
+        failed = takeFailure(next) || failed;
+        landed(next);
+        return next;
+    }
     void finish(Serial serial, bool failed, const std::string& what, uint64_t hostEndNs = 0) {
         std::string verdict = what;
         if (failed && verdict.empty()) {
@@ -224,11 +235,8 @@ struct TraceDevice::Backend final : detail::BackendImpl {
                 l.lock();
                 if (pending.empty()) continue;
             }
-            const Serial next = pending.front()->serial;
-            if (next == loseAt) loseAt_(loseAs, next);
-            pending.pop_front();
-            const bool failed = takeFailure(next);
-            landed(next);
+            bool failed = false;
+            const Serial next = takeFront(failed);
             // When this device ended it: `latencyUs` after it was made (the runner may be late, inside a hook).
             uint64_t ended = 0;
             if (auto it = madeAt.find(next); it != madeAt.end()) ended = it->second + uint64_t(latencyUs) * 1000, madeAt.erase(it);
@@ -323,10 +331,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             {
                 std::lock_guard<std::mutex> l(m);
                 if (pending.empty() || pending.front()->serial > serial) return;
-                next = pending.front()->serial;
-                pending.pop_front();
-                failed = takeFailure(next);
-                landed(next);
+                next = takeFront(failed);
             }
             finish(next, failed, {});
         }
@@ -556,12 +561,8 @@ bool TraceDevice::complete(Serial serial, bool failed, const std::string& what) 
     {
         std::lock_guard<std::mutex> l(backend_->m);
         if (backend_->pending.empty()) return false;
-        next = backend_->pending.front()->serial;
-        if (serial && serial != next) return false;
-        if (next == backend_->loseAt) Backend::loseAt_(backend_->loseAs, next);
-        backend_->pending.pop_front();
-        failed |= backend_->takeFailure(next);
-        backend_->landed(next);
+        if (serial && serial != backend_->pending.front()->serial) return false;
+        next = backend_->takeFront(failed);
     }
     backend_->finish(next, failed, what);
     return true;
