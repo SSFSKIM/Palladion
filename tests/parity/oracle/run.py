@@ -315,6 +315,9 @@ def signature(r: dict) -> str:
     return f"{r['key']} | {line[:140]}"
 
 
+CANDIDATES = "rows are candidates: check the case spells the same on both sides before filing"
+
+
 def tally(rows):
     return dict(collections.Counter(r["key"] for r in rows).most_common())
 
@@ -376,7 +379,7 @@ def pipeline(a):
         for r in got:
             f.write(json.dumps(r, separators=(",", ":")) + "\n")
     print(json.dumps({"release": "recorded" if recorded else "cached", "release_wall": round(t1 - t0, 2),
-                      "sdk_wall": round(t2 - t1, 2), "rows": tally(got)}))
+                      "sdk_wall": round(t2 - t1, 2), "rows": tally(got), "note": CANDIDATES}))
 
 
 # ---- replaying the goldens at another head
@@ -424,7 +427,8 @@ def replay(a, goldens_dir: Path | None = None) -> list:
         print(f"{r['golden']:22s} {'CHANGED' if r['changed'] else 'same   '}  stored {r['key']} || {r['signature']}")
         if r["changed"]:
             print(f"{'':31s}now    {r['new_key']} || {r['new_signature']}")
-    print(json.dumps({"head": a.head, "goldens": len(report), "changed": sum(r["changed"] for r in report)}))
+    print(json.dumps({"head": a.head, "goldens": len(report), "changed": sum(r["changed"] for r in report),
+                      "note": CANDIDATES}))
     return report
 
 
@@ -660,7 +664,7 @@ def main():
         with open(a.out, "w") as f:
             for r in rows:
                 f.write(json.dumps(r, separators=(",", ":")) + "\n")
-        print(json.dumps(tally(rows)))
+        print(json.dumps({"rows": tally(rows), "note": CANDIDATES}))
 
 
 if __name__ == "__main__":

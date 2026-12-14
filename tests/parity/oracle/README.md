@@ -34,3 +34,11 @@ rule wants a generator of the same stem per golden):
   `FadeOut(a)` in one play; one `.animate` per object per play; one key per keyed FadeTransform);
   `test_recorders.py`: the timeout and the output files. Run with
   `python3 -m pytest -q tests/parity/oracle/` (no Manim, no SDK).
+
+## Triage: rows are candidates
+
+Every `differs`, `failure` or refusal row is a candidate SDK disagreement, not a finding. Before filing one, check
+that the case spells the same thing on both sides (`grammar.release_lines` and `grammar.sdk_text`: the same
+objects, the same times, operands the release can share); a row a spelling made is a grammar defect, fixed in
+`grammar.py` with a version bump. The tally (`pipeline`, `compare`) is a census of candidates at trunk; the goldens
+with `replay` detect a change at a later head. Each printed tally and replay summary carries this note.
