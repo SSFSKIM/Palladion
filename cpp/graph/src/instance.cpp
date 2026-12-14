@@ -141,7 +141,7 @@ using PieceKey = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>;  // pr
 struct Carry {
   std::map<std::uint32_t, std::map<PieceKey, gpu::SlotDecl>> units;  // per unit identity
   std::map<std::uint32_t, std::uint32_t> continues;
-  std::map<std::uint32_t, std::map<std::uint32_t, std::uint64_t>> written;  // per unit identity: Unit::written
+  std::map<std::uint32_t, std::map<std::uint32_t, StreamWrite>> written;  // per unit identity: Unit::written
   bool frame_done = false;
   std::map<CapacityId, std::uint64_t> demands;
 };
@@ -1659,6 +1659,12 @@ std::string check_reads(const Instance& inst, std::uint32_t ui) {
   return {};
 }
 
+namespace {
+StreamWrite stream_write(const Work& w, std::uint64_t bytes) {
+  return {bytes, w.implementation, w.links, w.ids, w.shadow, w.sizes, w.frame};
+}
+}  // namespace
+
 bool prepare(const Instance& inst, std::uint32_t ui, gpu::Frame& frame, [[maybe_unused]] const InstanceContext& ctx,
              std::string* error) {
   const Unit& u = inst.units[ui];
@@ -1667,20 +1673,20 @@ bool prepare(const Instance& inst, std::uint32_t ui, gpu::Frame& frame, [[maybe_
     return false;
   }
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::span<std::byte>> regions;  // (work, template)
-  std::set<std::uint32_t> fresh;  // works with a Stream slot no unit it continues left written
+  std::set<std::uint32_t> fresh;  // works with a Stream slot the units it continues did not leave written as it would
   for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
     const gpu::SlotDecl& d = u.graph.slots[s];
     if (d.own != gpu::Ownership::FrameLocal || d.kind != gpu::SlotKind::Bytes || d.memory != gpu::Memory::Stream) continue;
     const auto was = u.continues ? u.written.find(d.key) : u.written.end();
-    if (was == u.written.end()) {
-      fresh.insert(u.slots[s].index);
-    } else if (was->second != d.bytes) {
+    if (was != u.written.end() && was->second.bytes != d.bytes) {
       if (error)
         *error = "L5.stream: " + (s < u.labels.slots.size() ? u.labels.slots[s] : std::to_string(s)) + " of " +
                  std::to_string(d.bytes) + " bytes: the unit it continues left its region written at " +
-                 std::to_string(was->second) + " bytes on the frame, and a retry does not write it again";
+                 std::to_string(was->second.bytes) + " bytes on the frame, and a retry does not write it again";
       return false;
     }
+    if (was == u.written.end() || was->second != stream_write(inst.works[u.slots[s].index], d.bytes))
+      fresh.insert(u.slots[s].index);
     std::span<std::byte> r = frame.stream(d.key, d.bytes);
     if (r.size() < d.bytes) {
       if (error) *error = "the frame's reservation holds no stream region of " + std::to_string(d.bytes) + " bytes for " +
@@ -1850,12 +1856,14 @@ Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, 
     carry.continues[id] = ui;
     // The stream regions the unit leaves written on its frame: what the units it continued left, and, once any of its
     // segments was submitted (so prepare ran its CPU work), its own Stream slots.
-    std::map<std::uint32_t, std::uint64_t>& written = carry.written[id];
+    std::map<std::uint32_t, StreamWrite>& written = carry.written[id];
     written = u.written;
     if (std::any_of(outcomes[ui].begin(), outcomes[ui].end(), [](const SegmentOutcome& o) { return o.submitted; }))
-      for (const gpu::SlotDecl& d : u.graph.slots)
+      for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
+        const gpu::SlotDecl& d = u.graph.slots[s];
         if (d.own == gpu::Ownership::FrameLocal && d.kind == gpu::SlotKind::Bytes && d.memory == gpu::Memory::Stream)
-          written[d.key] = d.bytes;
+          written[d.key] = stream_write(prev.works[u.slots[s].index], d.bytes);
+      }
     auto& kept = carry.units[id];
     for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
       const gpu::SlotDecl& d = u.graph.slots[s];

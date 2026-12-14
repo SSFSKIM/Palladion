@@ -47,9 +47,9 @@
 //       L5.readback     each judged segment has Readback slots of its own, written by that segment only
 //       L5.stream       a Stream slot's key is the plan's (from its node, its role and whether its work is a shadow
 //                       production), so the CPU can write the frame's region before the graph exists; a retry's unit
-//                       (Unit::continues) runs no CPU work whose every Stream slot has the key and bytes of a region
-//                       the unit it continues left written on the frame, and one of such a key at other bytes is
-//                       refused by name in prepare, never written
+//                       (Unit::continues) runs no CPU work whose every Stream slot is a region the unit it continues
+//                       left written on the frame at the same bytes, by a work handed the same (StreamWrite), and a
+//                       Stream slot of a key the frame holds at other bytes is refused by name in prepare, never written
 //       L5.reservation  each unit's reservation is at least the sum of its slots
 //       L5.validate     the layer's validate
 //     memoised by the graph's shape and its part and judged annotations (the reservation is checked every time). And
@@ -303,14 +303,26 @@ struct JudgedSegment {
   std::vector<std::uint32_t> readbacks;  // graph slots
 };
 
+/// A stream region a unit's CPU work left written on its frame: its bytes, and all that the work's CPU call was handed
+/// besides its regions (its implementation, links, ids and shadow, sizes and frame data). A retry's work handed all
+/// the same for every region it fills is not run again (L5.stream).
+struct StreamWrite {
+  std::uint64_t bytes = 0;
+  std::string implementation;
+  std::vector<std::uint32_t> links;
+  bool ids = false, shadow = false;
+  Sizes sizes;
+  const void* frame = nullptr;
+  bool operator==(const StreamWrite&) const = default;
+};
+
 struct Unit {
   enum class Kind : std::uint8_t { Frame, Producer };
   Kind kind = Kind::Frame;
   std::optional<std::uint32_t> product;    // Producer: the plan's product it publishes
   std::optional<std::uint32_t> continues;  // a retry: the previous instance's unit whose frame it records on
-  /// A retry's: the stream regions (key to bytes) the units it continues left written on the frame, whose CPU work
-  /// prepare does not run again (L5.stream).
-  std::map<std::uint32_t, std::uint64_t> written;
+  /// A retry's: the stream regions, by key, the units it continues left written on the frame (L5.stream).
+  std::map<std::uint32_t, StreamWrite> written;
   gpu::PassGraph graph;
   gpu::GraphLabels labels;
   gpu::Bindings bindings;
