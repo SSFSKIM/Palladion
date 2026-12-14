@@ -155,6 +155,48 @@ def test_a_sync_whose_ssh_is_killed_by_a_signal_exits_as_a_broken_connection(mac
     assert r.returncode == 255, r.stdout + r.stderr
 
 
+def real_rsync_with(tmp_path, env, ssh_body):
+    """PATH for a sync through the real rsync and ssh_relay, with this ssh stand-in in front of the
+    fake one (which runs the far side here)."""
+    stub = tmp_path / "real"
+    stub.mkdir(exist_ok=True)
+    (stub / "rsync").unlink(missing_ok=True)
+    (stub / "rsync").symlink_to(shutil.which("rsync", path=env["PATH"].split(":", 1)[1]))
+    (stub / "ssh").write_text(f"#!/bin/sh\n{ssh_body}\nexec {FAKES}/ssh \"$@\"\n")
+    (stub / "ssh").chmod(0o755)
+    return {**env, "PATH": f"{stub}:{env['PATH']}"}
+
+
+def test_a_syncs_copy_runs_through_the_relay_with_the_real_rsync(machine, tmp_path):
+    checkout, home, env, on = machine
+    write(checkout, "fresh.txt", "x")
+    r = run_group([str(checkout / "tools/on"), "fakehost", "true"], cwd=checkout,
+                  env=real_rsync_with(tmp_path, env, ":"), timeout=120)
+    assert r.returncode == 0 and (home / "c1/wt/fresh.txt").read_text() == "x", r.stdout + r.stderr
+
+
+def test_a_syncs_copy_whose_ssh_is_killed_exits_as_a_broken_connection_whatever_rsync_says(machine, tmp_path):
+    """The reviewer's sixth reproduction: macOS's rsync reports an ssh killed under it as 16, which
+    tools/on passed on as a copy's failure; ssh_relay records the broken link, and it exits 255."""
+    checkout, home, env, on = machine
+    write(checkout, "fresh.txt", "x")
+    r = run_group([str(checkout / "tools/on"), "fakehost", "true"], cwd=checkout, timeout=120,
+                  env=real_rsync_with(tmp_path, env, 'case "$*" in *--server*) kill -9 $$;; esac'))
+    assert r.returncode == 255, r.stdout + r.stderr
+    assert not (home / "c1/wt/fresh.txt").exists()
+
+
+def test_a_copys_own_error_is_not_taken_for_a_broken_connection(machine, tmp_path):
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import on as on_lib
+    checkout, home, env, on = machine
+    real = real_rsync_with(tmp_path, env, ":")
+    script = (f"import sys; sys.path.insert(0, {str(checkout / 'tools/lib')!r}); import on; "
+              f"sys.exit(on.rsync(['-r', {str(tmp_path / 'missing')!r} + '/', 'fakehost:c1/elsewhere/']))")
+    r = run_group([sys.executable, "-c", script], cwd=checkout, env=real, timeout=60)
+    assert r.returncode not in (0, on_lib.SSH_LOST), r.stdout + r.stderr
+
+
 def test_a_syncs_copy_keeps_its_connection_alive_as_the_gates_do(machine):
     checkout, home, env, on = machine
     assert on("fakehost", "true").returncode == 0

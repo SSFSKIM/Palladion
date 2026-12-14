@@ -464,26 +464,43 @@ NODE_MARGIN_S = 300  # a node's deadline: its entries' timeouts and this, from i
 RECONNECT_BUDGET_S = 15 * 60
 RECONNECT_GAP_S = 10  # between attempts
 HEARTBEAT_S = 10  # a follow session's sign of life while the node prints nothing
-# A detached node that no driver has followed for the budget and this ends itself: the driver gave
-# up on it by then (it notices the budget spent within about 2 minutes), so nobody would collect it.
+# A follow session lasts this long at most, then ends (`R`) and the driver asks again from where it
+# got to: only a request renews the node's lease, so a live driver renews it this often.
+FOLLOW_SESSION_S = 5 * 60
+# A detached node whose lease no driver has renewed for the budget, a session and this ends itself:
+# the driver gave up on it by then (it notices the budget spent within about 2 minutes), so nobody
+# would collect it.
 ABANDON_MARGIN_S = 5 * 60
 BACKSTOP_S = 120  # past the deadline (at most the margin), a driver stops a node its machine has not ended
 DEADLINE_GRACE_S = 30  # a node ending itself that has not ended this long after its SIGTERM is killed
 LAUNCH_ATTEMPT_S = 120  # one attempt at starting a node (a retry finds it started: the token)
 # ssh's keepalives on every connection of the gate and tools/on: a link that dies under a session is
-# seen within ALIVE_S, whatever the command was doing.
+# seen within a minute, whatever the command was doing.
 ALIVE_INTERVAL_S, ALIVE_COUNT = 15, 4
 ALIVE_S = ALIVE_INTERVAL_S * ALIVE_COUNT
+STALL_RETRIES = 2  # an attempt that stalls on a machine that answers is tried again this often (contact)
 # A stopped run tries this long to stop its nodes on a machine that does not answer at once (the
 # mini's relay fails new connections in runs of 1-2 minutes); past it a node it could not reach ends
-# itself, when no driver has followed it for the reconnect budget and ABANDON_MARGIN_S.
+# itself (Watch: its abandonment).
 STOP_WINDOW_S = 180
 
 
 def follow_silence(beat: float) -> float:
-    """How long either end of a follow session goes without hearing the other (a frame, or an
-    acknowledgement) before it takes the session for dead: six heartbeats, and at least 20 s."""
+    """How long a driver goes without a frame of its follow session before it takes the session for
+    dead: six heartbeats, and at least 20 s."""
     return max(20.0, 6 * beat)
+
+
+def follow_session_s() -> float:
+    """FOLLOW_SESSION_S, and never longer than the reconnect budget (the gate's own tests shorten it)."""
+    return min(FOLLOW_SESSION_S, reconnect_budget())
+
+
+def attempt_s(s: float) -> float:
+    """One attempt's bound `s`, or the gate's own tests' shorter $PALLADION_GATE_ATTEMPT_S."""
+    with contextlib.suppress(KeyError, ValueError):
+        return min(s, float(os.environ["PALLADION_GATE_ATTEMPT_S"]))
+    return s
 
 
 def reconnect_budget() -> float:
@@ -574,13 +591,82 @@ def epoch_of(pid_path: Path) -> int:
 
 def stop_nodes(run_id: str, keep: str = "", upto: int | None = None) -> list[str]:
     """End the run's detached nodes still running on this machine (stop_detached, by pid and verified
-    token): every one but `keep`'s token, or with `upto` those its driver attempts up to that one
-    started. What happened, per node. Called under the run's start record (run_state)."""
+    token), and what is left of the job of one that ended without ending it (end_job): every one but
+    `keep`'s token, or with `upto` those its driver attempts up to that one started. What happened,
+    per node. Called under the run's start record (run_state)."""
     out = []
     for p in sorted((RUNS_ROOT / run_id).glob("*/*/.exec-*.pid")):
-        if p.name != f".exec-{keep}.pid" and detached_running(p) and (upto is None or epoch_of(p) <= upto):
-            out.append(f"{p.parent.parent.name}/{p.parent.name}: {stop_detached(p)}")
+        if p.name == f".exec-{keep}.pid" or (upto is not None and epoch_of(p) > upto):
+            continue
+        where = f"{p.parent.parent.name}/{p.parent.name}"
+        if detached_running(p):
+            out.append(f"{where}: {stop_detached(p)}")
+        job = p.with_suffix(".job")
+        if job.exists() and not detached_running(p) and (said := end_job(job, run_id)):
+            out.append(f"{where}: {said}")
     return out
+
+
+def group_alive(pgid: int) -> bool:
+    """Whether process group `pgid` has a member left that has not ended (a zombie waits only for
+    its parent: Linux still lets one be signalled, macOS answers EPERM for a group of them)."""
+    if os.path.isdir("/proc/self"):
+        return bool(group_members(pgid))
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except (ProcessLookupError, PermissionError):
+        return False
+
+
+def group_members(pgid: int) -> list[int]:
+    """The pids of process group `pgid`'s members, this user's (on Linux, those not yet ended)."""
+    if os.path.isdir("/proc/self"):
+        found = []
+        for d in os.listdir("/proc"):
+            with contextlib.suppress(OSError, IndexError, ValueError):
+                f = Path(f"/proc/{d}/stat").read_text().rsplit(")", 1)[1].split() if d.isdigit() else []
+                if f and int(f[2]) == pgid and f[0] != "Z":
+                    found.append(int(d))
+        return found
+    r = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "pgid=", "-o", "uid="], capture_output=True, text=True)
+    return [int(f[0]) for f in (x.split() for x in r.stdout.splitlines())
+            if len(f) == 3 and f[1] == str(pgid) and f[2] == str(os.getuid()) and f[0].isdigit()]
+
+
+def end_job(record: Path, run_id: str) -> str:
+    """End what is left of a node's job after the node itself ended without ending it (killed
+    outright: no process is left that knows the job's process group, but this record of it, which
+    the node writes as it starts the job and removes once it has collected it). The group is the
+    job's while its leader is the process the node started (its pid and start time: a reused pid
+    does not share both); with the leader gone, while every member left works in this checkout and,
+    where its environment can be read, carries the run's id. Anything else is left alone. SIGTERM,
+    then SIGKILL after a few seconds; what happened, or "" with nothing left to end."""
+    try:
+        pgid_s, start = record.read_text().split(maxsplit=1)
+        pgid, start = int(pgid_s), start.strip()
+    except (OSError, ValueError):
+        record.unlink(missing_ok=True)
+        return ""
+    if pgid <= 1 or not group_alive(pgid):
+        record.unlink(missing_ok=True)
+        return ""
+    if not (start and started_at(pgid) == start):
+        mine = {int(f[1]): f for f in (x.split("\t") for x in procs_in_checkout(ROOT)) if f[1].isdigit()}
+        members = group_members(pgid)
+        if not members or any(pid not in mine or (mine[pid][4:5] != [""] and mine[pid][4:5] != [run_id])
+                              for pid in members):
+            record.unlink(missing_ok=True)
+            return f"left process group {pgid}: it is no longer certainly the job's"
+    for sig, wait in ((signal.SIGTERM, 5.0), (signal.SIGKILL, 2.0)):
+        killpg_quiet_sig(pgid, sig)
+        end = time.time() + wait
+        while time.time() < end and group_alive(pgid):
+            time.sleep(0.1)
+        if not group_alive(pgid):
+            record.unlink(missing_ok=True)
+            return f"ended what was left of its job (process group {pgid}), which outlived it"
+    return f"process group {pgid}, what was left of its job, still runs after SIGKILL"
 
 
 @contextlib.contextmanager
@@ -612,7 +698,9 @@ def run_state(run_id: str):
 class Watch:
     """A detached node's own bounds, kept by a thread of its own: its deadline (node_deadline_s,
     from STARTED, as a driver holding its session used to count it), and its abandonment, when no
-    follow session has touched its `seen` file for the reconnect budget and ABANDON_MARGIN_S. Either
+    follow request has touched its `seen` file for the reconnect budget, a follow session's length
+    and ABANDON_MARGIN_S (a live driver asks at least once a session, and while cut off goes on
+    asking for the budget from the last frame it read). Either
     ends the node as a stop does (SIGTERM to itself: its job ended, its line withdrawn, its slot
     freed), and outright DEADLINE_GRACE_S later if that has not ended it."""
 
@@ -623,7 +711,7 @@ class Watch:
         self.deadline_s = 0.0
         self.done = False
         budget = reconnect_budget()
-        self.abandon_s = budget + min(ABANDON_MARGIN_S, budget)
+        self.abandon_s = budget + follow_session_s() + min(ABANDON_MARGIN_S, budget)
         self.poll = min(1.0, budget / 20)
 
     def started(self, deadline_s: float) -> None:
@@ -752,13 +840,13 @@ def exit_detached(a) -> int:
 
 def cmd_follow(a) -> int:
     """Remote half: send a detached node's stream from byte `--offset` on, in frames, until the node
-    has ended and every byte is sent (or with --stop, end the node: stop_detached). Frames, after a
-    first line `=== follow <token> <offset>`: `D <n>` and n bytes of the stream; `H`, a heartbeat
-    every HEARTBEAT_S while there is nothing to send; `E`, the end (`E missing`: no such node here).
-    The node's lease (its `seen` file, which Watch reads) is renewed by what only a live driver does:
-    this request, and each acknowledgement the driver writes to its stdin as frames reach it. A
-    frame written proves nothing: a half-dead connection accepts them while nobody reads. A session
-    that has had acknowledgements and then none for the driver's own silence limit ends."""
+    has ended and every byte is sent, or for one session (follow_session_s); with --stop, end the
+    node (stop_detached). Frames, after a first line `=== follow <token> <offset>`: `D <n>` and n
+    bytes of the stream; `H`, a heartbeat every HEARTBEAT_S while there is nothing to send; `R`, the
+    session is over (ask again from there); `E`, the end (`E missing`: no such node here). The
+    node's lease (its `seen` file, which Watch reads) is renewed by the request alone, what only a
+    live driver makes: a frame written proves nothing (a half-dead connection accepts them while
+    nobody reads), and a session that cannot end (a write stuck on a dead link) is ended by an alarm."""
     check_run_id(a.run_id)
     pid_path, out_path, seen_path = detached_paths(node_dir(RUNS_ROOT / a.run_id, a.host, a.job), a.token)
     if a.stop:
@@ -766,31 +854,18 @@ def cmd_follow(a) -> int:
         return 0
     out = sys.stdout.buffer
     beat = min(HEARTBEAT_S, reconnect_budget() / 20)
-    acks = {"open": True, "at": None}  # the driver's acknowledgements: still coming in; the last one
-
-    def renew() -> None:
-        with contextlib.suppress(OSError):
-            os.utime(seen_path)
-
-    def acknowledged() -> None:
-        """Take what the driver acknowledged; end the session when it has stopped acknowledging."""
-        while acks["open"] and select.select([0], [], [], 0)[0]:
-            got = os.read(0, 4096)
-            if not got:  # its side closed: nothing more will come
-                acks["open"] = False
-            elif acks["at"] is None or time.time() - acks["at"] >= min(1.0, beat):
-                acks["at"] = time.time()
-                renew()
-        if acks["at"] is not None and time.time() - acks["at"] > follow_silence(beat):
-            raise BrokenPipeError("the driver stopped acknowledging")
+    session = follow_session_s()
+    # a session stuck writing to a dead link ends as a broken link would (the driver follows again)
+    signal.signal(signal.SIGALRM, lambda *_: os._exit(on.SSH_LOST))
+    signal.alarm(int(session + 2 * follow_silence(beat)) + 1)
 
     def frame(head: bytes, data: bytes = b"") -> None:
         out.write(head + data)
         out.flush()
-        acknowledged()
 
     try:
-        renew()  # the request itself: a live driver made it
+        with contextlib.suppress(OSError):
+            os.utime(seen_path)  # the request: a live driver made it
         frame(f"=== follow {a.token} {a.offset}\n".encode())
         if not out_path.is_file():
             frame(b"E missing\n")
@@ -798,6 +873,7 @@ def cmd_follow(a) -> int:
         with open(out_path, "rb") as f:
             f.seek(a.offset)
             last = time.time()
+            over = last + session
             while True:
                 data = f.read(1 << 16)
                 if data:
@@ -810,6 +886,9 @@ def cmd_follow(a) -> int:
                         frame(f"D {len(data)}\n".encode(), data)
                         continue
                     frame(b"E\n")
+                    return 0
+                if time.time() >= over:
+                    frame(b"R\n")
                     return 0
                 if time.time() - last >= beat:
                     frame(b"H\n")
@@ -859,10 +938,10 @@ def node_env(cfg: Config, host: str, machine: str) -> dict[str, str]:
 
 
 def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path, log,
-                 run_id: str, extra: dict | None = None) -> tuple[str, str]:
+                 run_id: str, extra: dict | None = None, job_record: Path | None = None) -> tuple[str, str]:
     """Run the node's entries on this machine, then measure its artifacts; return
     (status, reason). Artifacts over the cap fail the node, whatever its job did."""
-    status, reason = run_entries(root, job, host, entries, d, log, run_id, extra)
+    status, reason = run_entries(root, job, host, entries, d, log, run_id, extra, job_record)
     size = artifacts_bytes(d / "artifacts")
     log(f"\n{ARTIFACTS}{size}\n")  # on a line of its own, whatever the job's last output was
     if why := over_cap(size):
@@ -876,7 +955,9 @@ def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path,
 
 
 def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, log,
-                run_id: str, extra: dict | None = None) -> tuple[str, str]:
+                run_id: str, extra: dict | None = None, job_record: Path | None = None) -> tuple[str, str]:
+    """Run the entries one by one, each in a process group of its own; with `job_record` (a detached
+    node's), each group and its leader's start are written there while it runs (end_job)."""
     art = d / "artifacts"
     art.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
@@ -932,6 +1013,10 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
         proc = launch(cmd, cwd=root, env=env)  # a stopped run ends it (stop_in_flight) before its reaping
         if proc is None:
             return "fail", "the run is stopping"
+        if job_record is not None:
+            tmp = job_record.with_suffix(".job.tmp")
+            tmp.write_text(f"{proc.pid} {started_at(proc.pid)}\n")
+            os.replace(tmp, job_record)
         expired = threading.Event()
 
         def expire(p=proc):
@@ -952,6 +1037,8 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
         finally:
             killer.cancel()
             untrack(proc)
+            if job_record is not None:
+                job_record.unlink(missing_ok=True)
         if expired.is_set():
             return "fail", f"timed out after {e.timeout:g} min ({e.source})"
         if rc != 0:
@@ -1410,7 +1497,9 @@ def cmd_exec(a) -> int:
                 status, reason = "fail", orphans_refusal(f"~/{on.remote_dir()} on {machine or a.host}", left)
             else:
                 status, reason = execute_here(ROOT, a.job, a.host, entries, d, log, a.run_id,
-                                              node_env(cfg, a.host, machine))
+                                              node_env(cfg, a.host, machine),
+                                              detached_paths(d, a.token)[0].with_suffix(".job") if a.detached
+                                              else None)
                 if a.expect_commit and synced_commit() != a.expect_commit:
                     status, reason = "fail", "the checkout here was replaced by another sync while the job ran"
             run_s = time.time() - t0
@@ -1513,15 +1602,29 @@ def cmd_reap(a) -> int:
     """Remote half: end this run's own processes in this checkout (Machine.reap). With --epoch,
     first cancel the run's driver attempts up to that one here and end the detached nodes they
     started, holding the run's start record throughout, so no start of theirs is made after it (a
-    stopped run's, or one a resume retires before it checks the checkout). Its last line,
+    stopped run's, or one a resume retires before it checks the checkout). `--by` is the attempt
+    asking (by default --epoch; a resume retiring the attempts before it names its own), which the
+    record then holds as the run's latest here: a reap asked by an attempt older than one that has
+    begun here (a call of a dead driver's, arriving late) cancels and ends only its own attempts'
+    nodes, never the run's processes, which are the later attempt's now. Its last line,
     `gate-reap-done`, says the reap is complete."""
     check_run_id(a.run_id)
     nodes: list[str] = []
+    ended: list[str] = []
+    kept: list[str] = []
     with run_state(a.run_id) if a.epoch is not None else contextlib.nullcontext({}) as st:
+        late = False
         if a.epoch is not None:
+            by = a.epoch if a.by is None else a.by
             st["cancelled"] = max(st["cancelled"], a.epoch)
             nodes = stop_nodes(a.run_id, upto=a.epoch)
-        ended, kept = reap_here(ROOT, a.run_id)
+            late = by < st["epoch"]
+            if by > st["epoch"]:
+                st.update(epoch=by, seq=0, token="")
+        if late:
+            kept = [f"the run's processes: attempt {st['epoch']} of the run works here now, not attempt {by}"]
+        else:
+            ended, kept = reap_here(ROOT, a.run_id)
     for x in nodes:
         print(f"gate-node: {x}", flush=True)
     for x in ended:
@@ -1533,13 +1636,20 @@ def cmd_reap(a) -> int:
 
 
 def cmd_release(a) -> int:
-    """Remote half: the run has no more nodes on this machine (Machine.release)."""
+    """Remote half: the run has no more nodes on this machine (Machine.release). With `--by` (the
+    attempt asking), under the run's start record: an attempt older than one that has begun here
+    (a dead driver's call, arriving late) leaves the line, which is the later attempt's now."""
     check_run_id(a.run_id)
     cfg = load_config(ROOT)
     if a.host not in cfg.hosts:
         raise GateError(f"unknown host {a.host!r}")
     spec = cfg.machines.get(a.machine or cfg.hosts[a.host].get("machine") or "") or cfg.hosts[a.host]
-    print("gate-release: " + release_here(spec, a.run_id), flush=True)
+    with run_state(a.run_id) if a.by is not None else contextlib.nullcontext({"epoch": 0}) as st:
+        if a.by is not None and a.by < st["epoch"]:
+            said = f"left {spec.get('announce_file')}: attempt {st['epoch']} of the run works here now, not attempt {a.by}"
+        else:
+            said = release_here(spec, a.run_id)
+    print("gate-release: " + said, flush=True)
     return 0
 
 
@@ -1599,6 +1709,7 @@ class Machine:
         self.announced: dict[str, tuple[str, dict]] = {}  # announce_file -> (a host of this run, the spec naming it)
         self.holds: list[MachineHold] = []  # the run's holds on this machine (`hold_dir`)
         self.reap_lock = threading.Lock()
+        self.release_lock = threading.Lock()
         self.reaped = False
         self.ended: list[str] = []  # `<pid> <name>` per process its reaping ended
         self.kept: list[str] = []  # `<pid> <name> (why)` per daemon of the checkout it left running
@@ -1631,9 +1742,10 @@ class Machine:
                 ended, kept = reap_here(root, run_id, self.before)
             else:
                 cmd = [str(root / "tools/on"), self.reach, "--no-sync",
-                       f"tools/gate reap --run-id {shlex.quote(run_id)} --epoch {self.epoch}"]
+                       f"tools/gate reap --run-id {shlex.quote(run_id)} --epoch {self.epoch} --by {self.epoch}"]
                 try:
-                    r = self.contact(cmd, 60 if stopping else 120, f"ending the run's processes on {self.name}",
+                    r = self.contact(cmd, attempt_s(60 if stopping else 120),
+                                     f"ending the run's processes on {self.name}",
                                      budget=STOP_WINDOW_S, timeouts=True, force=stopping, absolute=True)
                 except (Lost, Refused) as e:
                     r = subprocess.CompletedProcess(cmd, on.SSH_LOST, "", str(e))
@@ -1657,29 +1769,37 @@ class Machine:
 
     def release(self, root: Path, run_id: str, hosts: dict[str, dict], stopping: bool = False) -> None:
         """The run has no more nodes here, or it was stopped (`stopping`, after its reaping):
-        remove its line (release_here), once."""
+        remove its line (release_here). A line stays pending until the machine has said what
+        became of it, so a stop that comes while a release is cut off or in flight takes it over."""
         if self.ssh is not None and STOPPING.is_set() and not stopping:
             return  # the run is stopping: its own release goes there (an ssh now would be refused)
-        with self.reap_lock:
-            todo, self.announced = self.announced, {}
-        for path, (host, spec) in todo.items():
-            if self.ssh is None:
-                said = release_here(spec, run_id)
-            elif self.lost:
-                said = f"left {path}: the machine stopped answering; its line expires on its own"
-            else:
-                cmd = [str(root / "tools/on"), self.reach, "--no-sync",
-                       f"tools/gate release --host {shlex.quote(host)} --machine {shlex.quote(self.name)} "
-                       f"--run-id {shlex.quote(run_id)}"]
-                try:
-                    r = self.contact(cmd, 60 if stopping else 120, f"removing the run's line on {self.name}",
-                                     budget=STOP_WINDOW_S, timeouts=True, force=stopping, absolute=True)
-                except (Lost, Refused) as e:
-                    r = subprocess.CompletedProcess(cmd, on.SSH_LOST, "", str(e))
-                said = next((x[len("gate-release: "):] for x in r.stdout.splitlines()
-                             if x.startswith("gate-release: ")), None) \
-                    or f"could not release {path} (exit {r.returncode}); its line expires on its own"
-            print(f"gate: {host}: {said}", flush=True)
+        with self.release_lock:
+            for path, (host, spec) in list(self.announced.items()):
+                said = None
+                if self.ssh is None:
+                    said = release_here(spec, run_id)
+                elif self.lost:
+                    said = f"left {path}: the machine stopped answering; its line expires on its own"
+                else:
+                    cmd = [str(root / "tools/on"), self.reach, "--no-sync",
+                           f"tools/gate release --host {shlex.quote(host)} --machine {shlex.quote(self.name)} "
+                           f"--run-id {shlex.quote(run_id)} --by {self.epoch}"]
+                    try:
+                        r = self.contact(cmd, attempt_s(60 if stopping else 120),
+                                         f"removing the run's line on {self.name}", budget=STOP_WINDOW_S,
+                                         timeouts=True, force=stopping, absolute=True)
+                    except (Lost, Refused) as e:
+                        r = subprocess.CompletedProcess(cmd, on.SSH_LOST, "", str(e))
+                    said = next((x[len("gate-release: "):] for x in r.stdout.splitlines()
+                                 if x.startswith("gate-release: ")), None)
+                if said is None:
+                    print(f"gate: {host}: could not release {path} (exit {r.returncode}: "
+                          f"{last_line(r.stderr, 'no reason given')})"
+                          f"{'; its line expires on its own' if stopping else ''}", flush=True)
+                    continue
+                with self.reap_lock:
+                    self.announced.pop(path, None)
+                print(f"gate: {host}: {said}", flush=True)
 
     def preflight(self, need_gb: float, host: str, lock_hash: str, probe: bool = False,
                   reach: str | None = None) -> tuple[str, str]:
@@ -1708,7 +1828,7 @@ class Machine:
             # the run's first contact with the machine also publishes its holds, before any sync
             cmd = preflight_command(lock_hash, on.remote_dir(), int(self.spec.get("slots", 1)) if probe else 0,
                                     budget="budget_gb" in self.spec,
-                                    retire=(self.run_id, self.epoch - 1) if self.epoch > 1 else None)
+                                    retire=(self.run_id, self.epoch) if self.epoch > 1 else None)
             # A machine that is always up (no wake_s, no hold) and the run's choice, not a probe, is
             # tried again while it does not answer, up to the reconnect budget.
             persist = reconnect_budget() if not probe and "wake_s" not in self.spec and not self.holds else 0.0
@@ -1729,6 +1849,10 @@ class Machine:
                 return "lost", f"{self.name} did not answer within {wake:g} s"
             if ssh_lost(r):
                 return "lost", f"{self.name} did not answer (ssh exit 255: {last_line(r.stderr, 'no reason given')})"
+            if self.epoch > 1 and not {"gate-reap-done", "retire-none"} & set(lines):
+                return "fail", (f"could not end the run's earlier attempts on {self.name} (exit {r.returncode}: "
+                                f"{last_line(r.stderr, 'no reason given')}), so its checkout was neither checked "
+                                "nor synced")
             if "wake_s" in self.spec:
                 say(f"{self.name} answered in {time.monotonic() - t0:.0f} s")
             try:
@@ -1799,7 +1923,8 @@ class Machine:
         on_ = [str(root / "tools/on"), self.reach]
         if not self.synced:
             sync = ["--commit", self.commit] if self.commit else []
-            r = self.contact([*on_, *sync, "true"], TRANSFER_TIMEOUT, f"the sync to {self.name}")
+            r = self.contact([*on_, *sync, "true"], attempt_s(TRANSFER_TIMEOUT), f"the sync to {self.name}",
+                             timeouts=True)
             log(r.stdout + r.stderr)
             if r.returncode:
                 return "fail", f"could not sync to {self.name}: {last_line(r.stderr, f'exit {r.returncode}')}"
@@ -1811,11 +1936,12 @@ class Machine:
         for (j, h) in node.inputs:
             src = node_dir(run_dir, h, j) / "artifacts"
             what = f"sending {j}@{h}'s artifacts to {self.name}"
-            r = self.contact([*SSH, self.ssh, f"mkdir -p {shlex.quote(f'{remote}/inputs/{j}/{h}')}"], TRANSFER_TIMEOUT,
-                             what)
+            r = self.contact([*SSH, self.ssh, f"mkdir -p {shlex.quote(f'{remote}/inputs/{j}/{h}')}"],
+                             attempt_s(TRANSFER_TIMEOUT), what, timeouts=True)
             if r.returncode == 0:
-                r = self.contact(["rsync", "-a", "-e", " ".join(SSH), f"{src}/", f"{self.ssh}:{remote}/inputs/{j}/{h}/"],
-                                 TRANSFER_TIMEOUT, what)
+                r = self.contact(["rsync", "-a", "-e", on.rsync_shell(SSH), f"{src}/",
+                                  f"{self.ssh}:{remote}/inputs/{j}/{h}/"], attempt_s(TRANSFER_TIMEOUT), what,
+                                 timeouts=True)
             if r.returncode:
                 log(r.stdout + r.stderr)
                 return "fail", f"could not send {j}@{h}'s artifacts to {self.name}"
@@ -1834,7 +1960,7 @@ class Machine:
         # run from the home, not the checkout: a node refuses to start beside processes working there
         launched = time.time()
         r = self.contact([*on_, "--no-sync", f'cd && exec "$OLDPWD"/tools/gate exec {shlex.join(cmd)} --detach'],
-                         LAUNCH_ATTEMPT_S, f"starting {node.job} on {self.name}", budget=STARTUP_TIMEOUT,
+                         attempt_s(LAUNCH_ATTEMPT_S), f"starting {node.job} on {self.name}", budget=STARTUP_TIMEOUT,
                          timeouts=True, absolute=True,
                          lost=f"{self.name} did not start the node within {STARTUP_TIMEOUT} s")
         log("".join(x for x in (r.stdout + r.stderr).splitlines(keepends=True) if x.strip() != f"{DETACHED}{token}"
@@ -1869,8 +1995,8 @@ class Machine:
             if not self.lost:
                 what = f"fetching {node.job}'s artifacts from {self.name}"
                 try:
-                    r = self.contact(["rsync", "-a", "-e", " ".join(SSH), f"{self.ssh}:{remote}/artifacts/", f"{art}/"],
-                                     TRANSFER_TIMEOUT + size / 1e6, what)
+                    r = self.contact(["rsync", "-a", "-e", on.rsync_shell(SSH), f"{self.ssh}:{remote}/artifacts/",
+                                      f"{art}/"], attempt_s(TRANSFER_TIMEOUT + size / 1e6), what, timeouts=True)
                     err = (r.stderr.strip() or f"rsync exit {r.returncode}") if r.returncode else ""
                 except Lost as e:  # the job's verdict stands; nothing more is asked of the machine
                     self.mark_lost(f"{what} broke off")
@@ -1889,29 +2015,46 @@ class Machine:
 
     def contact(self, cmd: list[str], timeout: float, what: str, budget: float | None = None, timeouts: bool = False,
                 lost: str = "", absolute: bool = False, force: bool = False) -> subprocess.CompletedProcess:
-        """bounded(cmd, timeout), tried again while the machine does not answer (ssh's own exit 255,
-        with no refusal in its words; with `timeouts`, an attempt that ran out of `timeout` too: the
-        command is one a retry finds done) until the machine has been silent for `budget` (the
-        reconnect budget): silence starts at the call, the last contact known to have worked, and an
-        attempt that ran longer than ssh's keepalives take to see a dead link was heard from until
-        that long before it broke (a transfer moving bytes is not silent). With `absolute`, the budget
-        counts from the call whatever was heard (a bound on the whole). A refusal raises Refused, a
-        spent budget Lost (with `lost` as its reason); any other result is returned. With `force`
-        (the run's own stop) it goes on while the run stops. A failed attempt is said on the console,
-        never in the node's log, which stays as if the link had held."""
+        """bounded(cmd, timeout), tried again while the link fails: ssh's own exit 255 with no refusal
+        in its words, a link ssh_relay recorded as broken (whatever rsync then said), and with
+        `timeouts` an attempt that ran out of `timeout` too (the command is one a retry finds done).
+        A machine is lost once it has been silent for `budget` (the reconnect budget): silence counts
+        from the call, or from the last bytes a link of it carried back (ssh_relay's record: a
+        transfer moving bytes is not silent), or for an attempt that stalled with its link up, from
+        shortly before it ended; an attempt that broke without reaching the machine credits nothing
+        however long it took. With `absolute`, the budget counts from the call whatever was
+        heard (a bound on the whole). An attempt that stalls (a live link that carried nothing, or
+        its own bound) is tried again STALL_RETRIES times: past that the machine answers and the
+        command does not finish, and its result is returned. A refusal raises Refused, a spent budget
+        Lost (with `lost` as its reason); any other result is returned. With `force` (the run's own
+        stop) it goes on while the run stops. A failed attempt is said on the console, never in the
+        node's log, which stays as if the link had held."""
         budget = reconnect_budget() if budget is None else budget
         start = heard = time.time()
+        stalls = 0
         while True:
             t0 = time.time()
-            left = max(1.0, (start if absolute else heard) + budget - t0)
-            r = bounded(cmd, min(timeout, left) if timeouts else timeout, force=force)
-            if not (ssh_lost(r) or (timeouts and r.returncode == 124)) or (STOPPING.is_set() and not force):
+            left = max(1.0, start + budget - t0)
+            with tempfile.TemporaryDirectory(prefix="gate-links-") as tmp:
+                record = Path(tmp) / "links"
+                r = bounded(cmd, min(timeout, left) if absolute else timeout, force=force,
+                            env={**os.environ, on.RECORD_ENV: str(record)})
+                seen = on.links(record)
+            broke = bool(r.returncode) and any(x.get("broke") for x in seen)
+            if not (ssh_lost(r) or broke or (timeouts and r.returncode == 124)) or (STOPPING.is_set() and not force):
                 return r
             if said := refusal(r.stderr + r.stdout):
                 raise Refused(f"{self.name} refused the connection: {said}")
-            if time.time() - t0 > ALIVE_S:  # connected, and kept alive, until about ALIVE_S before the break
-                heard = max(heard, time.time() - ALIVE_S)
+            heard = max([heard, *(float(x.get("last_rx") or 0) for x in seen)])
             why = f"exit {r.returncode}: {last_line(r.stderr, 'no reason given')}"
+            if r.returncode == 124 or any(x.get("stalled") for x in seen):
+                # its link was up to the end: ssh's keepalives, answered by the machine, would have
+                # ended a dead one within ALIVE_S (connecting is bounded sooner, by ConnectTimeout)
+                heard = max(heard, time.time() - min(ALIVE_S, budget / 2))
+                stalls += 1
+                if stalls > STALL_RETRIES:
+                    print(f"gate: {self.name}: {what} stalled {stalls} times ({why}); giving up on it", flush=True)
+                    return r
             if time.time() - (start if absolute else heard) >= budget:
                 raise Lost(lost or f"{what} broke off, and {self.name} did not answer again within {budget:g} s "
                                    f"(ssh {why})")
@@ -1923,9 +2066,10 @@ class Machine:
     def follow(self, on_: list[str], node: Node, run_id: str, token: str, timeout: float, log,
                launched: float) -> dict:
         """Follow a detached node's stream (cmd_follow) until it ends, feeding each line to the same
-        parse a held session's output had, from where the last session left off. A session that
-        breaks off, or says nothing for `silent` seconds (it sends a heartbeat every few), is followed
-        again, RECONNECT_GAP_S apart, until the machine has not been heard from for the reconnect
+        parse a held session's output had, from where the last session left off. A session that ends
+        its length (`R`) is followed again at once; one that breaks off, or says nothing for `silent`
+        seconds (it sends a heartbeat every few), is followed again, RECONNECT_GAP_S apart, until the
+        machine has not been heard from for the reconnect
         budget: then the node is Lost, unless its verdict came already, which stands (the machine is
         lost, its artifacts unfetched). Two bounds act only on a heartbeat, which says the stream is
         read to its end and the node still runs: a node not arrived STARTUP_TIMEOUT after `launched`
@@ -2009,22 +2153,12 @@ class Machine:
                     with lock:
                         proc = launch([*on_, "--no-sync", 'cd && exec "$OLDPWD"/tools/gate follow '
                                        f'{shlex.join([*base, "--offset", str(offset)])}'],
-                                      stderr=err, stdin=subprocess.PIPE)
+                                      stderr=err, stdin=subprocess.DEVNULL)
                         if proc is None:
                             st["stopping"] = True
                             return st
                         cur.update(proc=proc, heard=time.time(), silenced=False)
-                    os.set_blocking(proc.stdin.fileno(), False)
-                    acked = 0.0
-
-                    def ack() -> None:  # what only a live driver does: the node's lease (cmd_follow)
-                        nonlocal acked
-                        if time.time() - acked >= 1.0:
-                            acked = time.time()
-                            with contextlib.suppress(OSError):  # full or gone: the session's own end says
-                                proc.stdin.write(b"A")
-                                proc.stdin.flush()
-                    began = ended = False
+                    began = ended = again = False
                     bad = end_why = ""  # what the session sent that is not the protocol; what ends the follow
                     try:
                         while True:
@@ -2033,7 +2167,6 @@ class Machine:
                                 break  # its end, or cut off: what came of a frame is asked for again
                             with lock:
                                 cur["heard"] = time.time()
-                            ack()
                             if not began:  # anything a shell said before the follow's first line is not its
                                 began = head == f"=== follow {token} {offset}\n".encode()
                                 if began and down is not None:
@@ -2055,14 +2188,15 @@ class Machine:
                                 last = time.time()
                                 if end_why := heartbeat():
                                     break
+                            elif head == b"R\n":  # the session's length is up: ask again from here
+                                again, last = True, time.time()
+                                break
                             else:
                                 bad = f"not a frame: {head[:80]!r}"
                                 break
                     finally:
-                        if bad or end_why or not (ended or proc.stdout.read(1) == b""):
+                        if bad or end_why or not (ended or again or proc.stdout.read(1) == b""):
                             killpg_quiet(proc.pid)  # it said what it should not, or more after its end
-                        with contextlib.suppress(OSError):
-                            proc.stdin.close()
                         rc = proc.wait()
                         with lock:
                             cur["proc"] = None
@@ -2080,6 +2214,8 @@ class Machine:
                 if STOPPING.is_set():
                     st["stopping"] = True
                     return st
+                if again:
+                    continue
                 if bad or (rc != on.SSH_LOST and not cur["silenced"]):  # the follow failed, not the link
                     st["failed"] = f"could not follow the node on {self.name} ({bad or f'exit {rc}'}): " \
                                    f"{last_line(said, 'no reason given')}"
@@ -2123,7 +2259,7 @@ class Machine:
         progress, moved, cut = None, time.time(), ""  # what has arrived there, since when, the last cut
         while True:
             r = self.contact([*on, "--no-sync", "tools/gate blobs status " + " ".join(f"{b}:{wanted[b][1]}" for b in todo)],
-                             TRANSFER_TIMEOUT, f"reading {self.name}'s blob store")
+                             attempt_s(TRANSFER_TIMEOUT), f"reading {self.name}'s blob store", timeouts=True)
             line = next((x for x in r.stdout.splitlines() if x.startswith("gate-blobs: ")), None)
             if r.returncode or line is None:
                 log(r.stdout + r.stderr)
@@ -2136,9 +2272,10 @@ class Machine:
             now = (len(todo) - len(need), sum(min(have[b]["partial"], wanted[b][1]) for b in need))
             if progress is None or now > progress:
                 progress, moved = now, time.time()
-            elif cut and time.time() - moved >= budget:  # cut off again and again, and nothing arriving
-                raise Lost(f"sending blobs to {self.name} broke off, and nothing more arrived there within "
-                           f"{budget:g} s (ssh {cut})")
+            elif cut and time.time() - moved >= budget:  # cut off again and again, and nothing arriving; the
+                # machine answered the status just read, so this is the transfer's failure, not a loss
+                return (f"sending blobs to {self.name} broke off again and again, and nothing more arrived there "
+                        f"within {budget:g} s (ssh {cut})")
             cut = ""
             if attempt == 3:
                 break
@@ -2151,7 +2288,7 @@ class Machine:
                 with open(store.path(b), "rb") as f:
                     f.seek(offset)
                     r = bounded([*on, "--no-sync", f"tools/gate blobs receive {b} {size} {offset}"],
-                                TRANSFER_TIMEOUT + size / 1e6, stdin=f)
+                                attempt_s(TRANSFER_TIMEOUT + size / 1e6), stdin=f)
                 if ssh_lost(r):  # cut off: not an attempt; the next status resumes it from what arrived
                     if said := refusal(r.stderr):
                         raise Refused(f"{self.name} refused the connection: {said}")
@@ -2193,17 +2330,20 @@ def preflight_command(lock_hash: str, rdir: str | None = None, slots: int = 0, b
     (on.PROCS_SH); with `slots` (the pick's probe), `slot-free` when one of the gate's
     slots there can be taken now (it is let go at once); with `budget`, `used <KiB>`: what
     our own directories there hold (OUR_DIRS), for a machine whose disk is shared; with `retire`
-    (a resumed run's id and the attempts before its own), first, where the run's checkout is, its
-    `gate-*` lines as it cancels those attempts and ends their nodes and processes (cmd_reap), so a
-    dead driver's node is neither refused as a stranger nor synced over."""
+    (a resumed run's id and its attempt), where the run's checkout is, the `gate-*` lines of a reap
+    that cancels the attempts before it and ends their nodes and processes (cmd_reap), ending in
+    `gate-reap-done` once it is complete (else `retire-failed`), or `retire-none` with no checkout
+    there, so a dead driver's node is neither refused as a stranger nor synced over."""
     if not re.fullmatch(r"[0-9a-f]+", lock_hash):
         raise GateError(f"bad lock hash {lock_hash!r}")
     cmd = ('mkdir -p "$HOME/c1" && df -Pk "$HOME/c1" | tail -1 && '
            f'for d in "${{PALLADION_DEPS:-$HOME/.local/share/palladion-deps}}"/*/{lock_hash}; do '
            '[ -f "$d/env.sh" ] && echo install-ok; done; true')
     if rdir and retire:
-        cmd += (f"; [ -x {shlex.quote(rdir)}/tools/gate ] && (cd {shlex.quote(rdir)} && tools/env tools/gate reap "
-                f"--run-id {shlex.quote(retire[0])} --epoch {int(retire[1])} | grep '^gate-'); true")
+        q = shlex.quote(rdir)
+        cmd += (f"; if [ -x {q}/tools/gate ]; then (cd {q} && tools/env tools/gate reap --run-id "
+                f"{shlex.quote(retire[0])} --epoch {int(retire[1]) - 1} --by {int(retire[1])}) || echo retire-failed; "
+                "else echo retire-none; fi")
     if rdir:
         script = on.PROCS_SH.rstrip() + f'; [ -d {shlex.quote(rdir)} ] && procs_under "$(cd {shlex.quote(rdir)} && pwd -P)"; true'
         cmd += f"; bash -c {shlex.quote(script)}"
@@ -2458,18 +2598,23 @@ def untrack(p: subprocess.Popen) -> None:
 def killpg_quiet(pgid: int) -> None:
     """SIGKILL a process group that may be gone: macOS answers EPERM for a group with no
     member left to signal (only zombies), Linux ESRCH."""
+    killpg_quiet_sig(pgid, signal.SIGKILL)
+
+
+def killpg_quiet_sig(pgid: int, sig: int) -> None:
     with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(pgid, signal.SIGKILL)
+        os.killpg(pgid, sig)
 
 
-def bounded(cmd: list[str], timeout: float, stdin=None, force: bool = False) -> subprocess.CompletedProcess:
+def bounded(cmd: list[str], timeout: float, stdin=None, force: bool = False,
+            env: dict | None = None) -> subprocess.CompletedProcess:
     """Run with a deadline; at the deadline the whole process group (ssh, rsync) dies. Once
     the run is stopping, only what its stop itself runs (`force`) starts."""
     with IN_FLIGHT_LOCK:
         if STOPPING.is_set() and not force:
             return subprocess.CompletedProcess(cmd, 1, "", "the run is stopping\n")
         p = subprocess.Popen(cmd, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                             start_new_session=True)
+                             start_new_session=True, env=env)
         IN_FLIGHT.add(p.pid)
     try:
         out, err = p.communicate(timeout=timeout)
@@ -2899,6 +3044,7 @@ def cmd_run(a) -> int:
                 time.sleep(1)
                 live = on.take_live(holder_text, wait=False)
             os.environ[on.LIVE_ENV] = run_id
+            os.environ[on.EPOCH_ENV] = str(epoch)
         for mkey in sorted({v for v in machine_of.values() if v} - candidates):
             start(mkey)
         for key, roles in groups.items():
@@ -2930,9 +3076,10 @@ def cmd_run(a) -> int:
                 if m.reap(ROOT, run_id, True) or m.lost:
                     m.release(ROOT, run_id, cfg.hosts, True)
                     return
-                for path, (host, _) in m.announced.items():  # its node still holds the slot, and keeps the line
+                for path, (host, _) in list(m.announced.items()):  # its node still holds the slot, and keeps the line
                     print(f"gate: {host}: left {path}: the run's node on {m.name} could not be stopped; it ends "
-                          f"itself once no run has followed it for {reconnect_budget() + ABANDON_MARGIN_S:g} s, "
+                          f"itself once no run has followed it for "
+                          f"{reconnect_budget() + follow_session_s() + min(ABANDON_MARGIN_S, reconnect_budget()):g} s, "
                           "and the line expires after it", flush=True)
             stops = [threading.Thread(target=stop_there, args=(m,), daemon=True) for m in machines.values()]
             for t in stops:
@@ -3386,11 +3533,13 @@ def main(argv=None) -> int:
     p = sub.add_parser("reap", help=argparse.SUPPRESS)
     p.add_argument("--run-id", required=True)
     p.add_argument("--epoch", type=int)
+    p.add_argument("--by", type=int)
     p.set_defaults(fn=cmd_reap)
     p = sub.add_parser("release", help=argparse.SUPPRESS)
     p.add_argument("--host", required=True)
     p.add_argument("--run-id", required=True)
     p.add_argument("--machine")
+    p.add_argument("--by", type=int)
     p.set_defaults(fn=cmd_release)
     p = sub.add_parser("blobs", help="blobs from the blob store that jobs read (tools/lib/gate_blobs.py)")
     bsub = p.add_subparsers(dest="blobs_cmd", required=True)

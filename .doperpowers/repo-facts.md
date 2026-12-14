@@ -238,11 +238,14 @@ requirements and never relaxes a plan.
     its last contact (`RECONNECT_BUDGET_S` in `tools/lib/gate.py`) loses nothing, and the node's
     verdict, log and figures are as if the link had held. Every other contact of a node (the sync,
     blobs, inputs, its start, the artifacts' fetch), and the run's first contact with a machine
-    that is always up (the mini), is tried again on the same budget, which counts silence. The
-    node keeps its own deadline there (its entries' timeouts and 5 minutes, from its start) and
-    ends itself when no run has acknowledged its output for 20 minutes. A stopped run ends its
-    nodes by pid, trying for up to 3 minutes, and a resume ends its earlier attempt's nodes before
-    it checks or syncs the checkout.
+    that is always up (the mini), is tried again on the same budget, which counts silence (the
+    last bytes a link carried back, as `tools/lib/ssh_relay.py` records them for rsync); a
+    transfer that stalls on a machine that answers is tried twice more, then fails. The node
+    keeps its own deadline there (its entries' timeouts and 5 minutes, from its start) and ends
+    itself when no run has asked for its output for 25 minutes. A stopped run ends its nodes by
+    pid, trying for up to 3 minutes, and a resume ends its earlier attempt's nodes before it
+    checks or syncs the checkout; a late call of an earlier attempt's (a dead driver's) never
+    touches a later one's nodes, processes or line.
   - **A lost node is not a failure, and is run again without asking.** A machine that stays
     silent past that budget mid-run ends its remaining nodes as `lost`. The run exits 75, and
     `--post` sets that context to `error`, which `tools/land` refuses as it refuses a failure.

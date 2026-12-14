@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import json
 import os
 import shlex
 import subprocess
@@ -46,10 +47,52 @@ SSH_LOST = 255  # ssh's own exit status: the machine did not answer or the conne
 #   (a sync that meets it exits with it too, so the gate can tell a lost machine from a failure)
 
 
+RELAY = ROOT / "tools/lib/ssh_relay.py"  # rsync's remote shell: ssh, its links' fate recorded
+RECORD_ENV = "PALLADION_SSH_RECORD"  # ssh_relay's record, where it appends a line per connection
+
+
 def ssh_status(rc: int) -> int:
     """A status from ssh (or rsync over it) as tools/on reports it: one killed by a signal is a
     connection that broke, as ssh's own 255 says."""
     return SSH_LOST if rc < 0 else rc
+
+
+def rsync_shell(ssh: list[str] = SSH) -> str:
+    """rsync's `-e`: ssh with these options, through ssh_relay."""
+    return shlex.join([sys.executable, str(RELAY), *ssh[1:]])
+
+
+def links(record: Path) -> list[dict]:
+    """The connections ssh_relay recorded in this file (none when it is missing)."""
+    out = []
+    try:
+        lines = record.read_text().splitlines()
+    except OSError:
+        return out
+    for x in lines:
+        try:
+            out.append(json.loads(x))
+        except ValueError:
+            continue
+    return out
+
+
+def rsync(args: list[str], ssh: list[str] = SSH) -> int:
+    """rsync over ssh_relay, its status as tools/on reports it: 255 when a link it used broke (the
+    status rsync itself gives then differs by version), else rsync's own. What the links moved is
+    added to the caller's record ($PALLADION_SSH_RECORD), when there is one."""
+    with tempfile.TemporaryDirectory(prefix="pld-rsync-") as tmp:
+        record = Path(tmp) / "links"
+        rc = subprocess.run(["rsync", "-e", rsync_shell(ssh), *args],
+                            env={**os.environ, RECORD_ENV: str(record)}).returncode
+        seen = links(record)
+    outer = os.environ.get(RECORD_ENV)
+    if outer and seen:
+        with open(outer, "a") as f:
+            f.write("".join(json.dumps(x) + "\n" for x in seen))
+    if rc and any(x.get("broke") for x in seen):
+        return SSH_LOST
+    return ssh_status(rc)
 
 
 def machine_spec(host: str) -> tuple[str, dict]:
@@ -77,6 +120,18 @@ def remote_dir() -> str:
 
 
 LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
+EPOCH_ENV = "PALLADION_GATE_EPOCH"  # and its attempt at the run (tools/lib/gate.py run_state)
+
+
+def later_attempt_fence(run_id: str, epoch: str) -> str:
+    """A shell line for a gate run's sync steps on the machine: exit 5 when a later attempt of the run
+    has begun there (its start record, tools/lib/gate.py run_state), so a step of a dead driver's,
+    arriving late, never writes under the later attempt's nodes."""
+    if not (run_id and epoch.isdigit()):
+        return ""
+    st = f'"$HOME"/.local/share/palladion-gate/runs/{shlex.quote(run_id)}/.attempts.json'
+    return (f"e=$(sed -n 's/.*\"epoch\": *\\([0-9]*\\).*/\\1/p' {st} 2>/dev/null); "
+            f'if [ "${{e:-0}}" -gt {int(epoch)} ]; then echo "attempt $e of the run works here now" >&2; exit 5; fi\n')
 
 # A bash function for the machine's side: `procs_under DIR` prints `proc<TAB>pid<TAB>
 # name<TAB>working directory<TAB>gate run id<TAB>gate run tag` for every process of this
@@ -221,6 +276,10 @@ def live_holder() -> list[str]:
         return []
 
 
+def last(text: str) -> str:
+    return (text.strip().splitlines() or [""])[-1]
+
+
 def worktree_files() -> list[str]:
     out = subprocess.run(["git", "ls-files", "-z", "-c", "-o", "--exclude-standard"], cwd=ROOT, check=True,
                          capture_output=True).stdout.decode()
@@ -230,6 +289,7 @@ def worktree_files() -> list[str]:
 def sync(target: str, commit: str | None) -> None:
     rdir = remote_dir()
     live = os.environ.get(LIVE_ENV) or ""
+    fence = later_attempt_fence(live, os.environ.get(EPOCH_ENV) or "")
     with tempfile.TemporaryDirectory(prefix="pld-on-") as tmp:
         if commit:
             src = Path(tmp) / "tree"
@@ -250,7 +310,7 @@ def sync(target: str, commit: str | None) -> None:
         # Refuse a checkout something still works in (an earlier run's node, a test's daemon):
         # the sync would change its files under it. Then invalidate the record: a gate job
         # checking it sees any sync that has begun.
-        r = subprocess.run([*SSH, target, "bash -s"], input=PROCS_SH + (
+        r = subprocess.run([*SSH, target, "bash -s"], input=PROCS_SH + fence + (
             f"mkdir -p {shlex.quote(rdir)} && root=$(cd {shlex.quote(rdir)} && pwd -P) || exit 1\n"
             # a gate run's own sync passes over the run's own processes (a resume's leftovers)
             f'out=$(procs_under "$root" | {not_own_filter(live)}); '
@@ -258,6 +318,9 @@ def sync(target: str, commit: str | None) -> None:
             'printf \'%s\\n\' "$out"; exit 3; fi\n'
             'printf \'%s\\n\' "$out" | grep -qx scan-ok || exit 4\n'
             f"echo syncing > {shlex.quote(rdir)}/.pld-sync-commit\n"), capture_output=True, text=True)
+        if r.returncode == 5:
+            raise SystemExit(f"tools/on: {last(r.stderr)} (gate run {live}), so this sync of an earlier attempt "
+                             "was not made")
         if r.returncode == 4:
             raise SystemExit(f"tools/on: could not list the processes in ~/{rdir} on {target}, so nothing was synced "
                              "(a sync could replace files under one); run beside them with --no-sync")
@@ -269,15 +332,19 @@ def sync(target: str, commit: str | None) -> None:
             sys.stderr.write(r.stderr)
             raise SystemExit(SSH_LOST if ssh_status(r.returncode) == SSH_LOST else 1)
         # -r -l -p without -t: content decides what is written (-c), unchanged files keep their mtimes.
-        r = subprocess.run(["rsync", "-rlpc", "-e", " ".join(SSH), f"--files-from={lst}", f"{src}/", f"{target}:{rdir}/"])
-        if r.returncode:
-            raise SystemExit(ssh_status(r.returncode))
-        prune = (f"cd {shlex.quote(rdir)} && cat > {MANIFEST}.new && "
+        rc = rsync(["-rlpc", f"--files-from={lst}", f"{src}/", f"{target}:{rdir}/"])
+        if rc:
+            raise SystemExit(rc)
+        prune = (f"{fence}cd {shlex.quote(rdir)} && cat > {MANIFEST}.new && "
                  f"if [ -f {MANIFEST} ]; then sort {MANIFEST} > {MANIFEST}.old.s; sort {MANIFEST}.new > {MANIFEST}.new.s; "
                  f"comm -23 {MANIFEST}.old.s {MANIFEST}.new.s | while IFS= read -r f; do rm -f -- \"$f\"; done; "
                  f"rm -f {MANIFEST}.old.s {MANIFEST}.new.s; fi; mv {MANIFEST}.new {MANIFEST} && "
                  f"printf '%s\\n' {shlex.quote(commit or 'worktree')} > .pld-sync-commit")
-        r = subprocess.run([*SSH, target, prune], input=lst.read_bytes())
+        r = subprocess.run([*SSH, target, prune], input=lst.read_bytes(), stderr=subprocess.PIPE)
+        sys.stderr.write(r.stderr.decode(errors="replace"))
+        if r.returncode == 5:
+            raise SystemExit(f"tools/on: {last(r.stderr.decode(errors='replace'))} (gate run {live}), so this sync of "
+                             "an earlier attempt was not finished")
         if r.returncode:
             raise SystemExit(SSH_LOST if ssh_status(r.returncode) == SSH_LOST else 1)
 

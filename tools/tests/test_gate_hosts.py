@@ -688,63 +688,267 @@ def test_a_node_whose_process_vanished_fails_alone_and_the_machine_goes_on(world
     assert ns[("other", "g")]["status"] == "pass" and not s["lost"] and r.returncode == 1
 
 
-def test_a_nodes_lease_is_renewed_by_the_drivers_acknowledgements_not_by_frames_written(world, tmp_path):
-    """A follow's frames can be accepted by a half-dead connection nobody reads: only a fresh request
-    and the driver's acknowledgements renew the node's lease (its `seen` file)."""
+def test_a_job_that_outlives_its_vanished_node_is_ended_before_the_machines_next_node(world, tmp_path):
+    """The reviewer's seventh reproduction: a node killed outright while its job runs on (`kill -9
+    $PPID; exec sleep 60`) leaves the job's process group, which on macOS shows no run id and would
+    refuse the machine's next node as a stranger. The node recorded the group as it started it, and
+    the next start ends it, verified, before anything else; the stranger check stays as it was."""
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["g"]
+        run = 'echo $$ > "$FAKE_MACHINES/job.pid"; kill -9 $PPID; exec sleep 60'
+        [[job]]
+        name = "other"
+        hosts = ["g"]
+        run = 'echo fine'
+    """)
+    try:
+        r, s, _ = run(world, tmp_path, "build", "other", "--host", "g", "--machine", "g=main")
+        ns = nodes(s)
+        assert ns[("build", "g")]["status"] == "fail" and "ended with no verdict" in ns[("build", "g")]["reason"], \
+            r.stdout + r.stderr
+        assert ns[("other", "g")]["status"] == "pass", r.stdout + r.stderr
+        assert gone(int((machines / "job.pid").read_text()), within=5)
+        assert not s["lost"] and r.returncode == 1
+    finally:
+        with contextlib.suppress(OSError, ValueError, ProcessLookupError):
+            os.kill(int((machines / "job.pid").read_text()), 9)
+        end_nodes(machines)
+
+
+def test_end_job_ends_a_recorded_group_only_while_it_is_still_the_jobs(tmp_path, monkeypatch):
+    g = gate_lib()
+    p = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    try:
+        record = tmp_path / ".exec-aa.job"
+        record.write_text(f"{p.pid} not-its-start\n")  # its leader is not the process recorded, and it
+        monkeypatch.setattr(g, "procs_in_checkout", lambda root: [])  # does not work in the checkout
+        assert g.end_job(record, "r").startswith("left process group") and p.poll() is None
+        record.write_text(f"{p.pid} {g.started_at(p.pid)}\n")
+        assert "ended what was left of its job" in g.end_job(record, "r")
+        assert p.wait(timeout=10) is not None and not record.exists()
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            p.kill()
+
+
+def test_a_late_reap_or_release_of_an_earlier_attempt_leaves_the_later_attempts_node_alone(world, tmp_path):
+    """The reviewer's second reproduction: a dead driver's reap arriving after a resume has started
+    its own node there used to end that node (the run's processes, by run id) and its runtime
+    directory. A call of an attempt older than the latest one begun there ends only its own."""
     checkout, machines, env = world
     write(checkout, "ci/jobs.d/k0.toml", '[[job]]\nname = "build"\nhosts = ["g"]\nrun = "sleep 60"\n')
+    g = gate_lib()
+    env = {**env, "PALLADION_GATE_RECONNECT_S": "60"}
+    on = lambda line: run_group([str(checkout / "tools/on"), "=main", "--no-sync", line], cwd=checkout,  # noqa: E731
+                                env=env, timeout=120)
+    assert run_group([str(checkout / "tools/on"), "main", "true"], cwd=checkout, env=env).returncode == 0
+    rid = "20261213-000000-wt-abc1234-5"
+    try:
+        assert on(detach_line(rid, "aa", 1, 1)).stdout.strip() == "=== detached aa"
+        assert "gate-reap-done" in on(f"tools/gate reap --run-id {rid} --epoch 1 --by 1").stdout
+        assert on(detach_line(rid, "bb", 2, 1)).stdout.strip() == "=== detached bb"
+        bb = next(p for p in pid_files(machines, "main", "g", "build") if ".exec-bb" in p.name)
+        assert wait_for(lambda: "=== started" in bb.with_suffix(".out").read_text(), 60)
+        late = on(f"tools/gate reap --run-id {rid} --epoch 1 --by 1")  # the dead driver's, replayed
+        assert "gate-reap-done" in late.stdout and "attempt 2 of the run works here now" in late.stdout, late.stdout
+        assert "gate-reap: " not in late.stdout and g.detached_running(bb), late.stdout
+        released = on(f"tools/gate release --host g --machine main --run-id {rid} --by 1")
+        assert "attempt 2 of the run works here now" in released.stdout, released.stdout + released.stderr
+        assert g.detached_running(bb)
+        assert "gate-node: g/build: ended" in on(f"tools/gate reap --run-id {rid} --epoch 2 --by 2").stdout
+    finally:
+        end_nodes(machines)
+
+
+def test_a_resume_whose_retirement_does_not_complete_neither_checks_nor_syncs_the_checkout(world, tmp_path):
+    """The reviewer's third reproduction: a resume's retirement of the attempts before it reported
+    nothing when it failed, and the resume went on to check and sync the checkout. Now the machine
+    must answer `gate-reap-done` (or that there is no checkout); else its nodes fail, unsynced."""
+    checkout, machines, env = world
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["g"]
+        run = 'test -e "$FAKE_MACHINES/again" || { touch "$FAKE_MACHINES/again"; exit 1; }'
+    """)
+    r, s, rd = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main")
+    assert nodes(s)[("build", "g")]["status"] == "fail", r.stdout + r.stderr
+    nested = machines / "main/c1/wt/tools/gate"  # the checkout there: its reap now fails
+    nested.write_text("#!/bin/sh\necho 'gate: something broke' >&2\nexit 1\n")
+    copies = len([x for x in (machines / "rsync.log").read_text().splitlines() if "--files-from" in x])
+    r = gate(world, "run", "build", "--as", "c", "--host", "g", "--machine", "g=main", "--run-dir", str(rd), "--resume")
+    n = nodes(json.loads((rd / "summary.json").read_text()))[("build", "g")]
+    assert n["status"] == "fail" and "could not end the run's earlier attempts on main" in n["reason"], \
+        r.stdout + r.stderr
+    assert "gate: something broke" in n["reason"]
+    assert len([x for x in (machines / "rsync.log").read_text().splitlines() if "--files-from" in x]) == copies
+
+
+def test_a_stop_while_a_release_is_cut_off_takes_the_release_over(world, tmp_path):
+    """The reviewer's first reproduction: the release dropped the run's line from its record before it
+    reached the machine, so a stop arriving while it was cut off (or in flight) left the line held.
+    The line stays the run's to release until the machine has said what became of it."""
+    checkout, machines, env = world
+    line = tmp_path / "ci-quiet.d/palladion"
+    line.parent.mkdir()
+    write(checkout, "ci/hosts.toml", HOSTS.replace('ssh = "main"\nslots = 2', 'ssh = "main"\nslots = 1\n'
+                                                   f'announce_file = "{line}"'))
+    write(checkout, "ci/jobs.d/k0.toml", '[[job]]\nname = "build"\nhosts = ["g"]\nrun = "true"\n')
+    (machines / "inject.json").write_text(json.dumps([{"site": "tools/gate release", "fault": "255+signal"}]))
+    p = subprocess.Popen([str(checkout / "tools/gate"), "run", "build", "--as", "c", "--host", "g", "--machine",
+                          "g=main", "--run-dir", str(tmp_path / "run")], cwd=checkout, env=env,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    (machines / "driver.pid").write_text(str(p.pid))
+    try:
+        out, _ = p.communicate(timeout=180)
+        assert "255+signal" in (machines / "injected.log").read_text(), out
+        assert p.returncode == 143 and not line.exists(), out
+        assert f"gate: g: removed {line}" in out, out
+    finally:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, 9)
+        end_nodes(machines)
+
+
+def test_a_nodes_lease_is_renewed_by_a_follow_request_not_by_frames_written(world, tmp_path):
+    """A follow's frames can be accepted by a half-dead connection nobody reads: only a request renews
+    the node's lease (its `seen` file), and a session ends after its length (`R`), so a live driver
+    asks again, and renews it, at least that often."""
+    checkout, machines, env = world
+    write(checkout, "ci/jobs.d/k0.toml", '[[job]]\nname = "build"\nhosts = ["g"]\nrun = "sleep 60"\n')
+    env = {**env, "PALLADION_GATE_RECONNECT_S": "3"}  # sessions of 3 s
     tools_on = [str(checkout / "tools/on"), "=main", "--no-sync"]
     assert run_group([str(checkout / "tools/on"), "main", "true"], cwd=checkout, env=env).returncode == 0
     rid = "20261213-000000-wt-abc1234-3"
     seen = machines / "main/.local/share/palladion-gate/runs" / rid / "g/build/.exec-aa.seen"
     follow = f'cd && exec "$OLDPWD"/tools/gate follow build --host g --run-id {rid} --token aa'
-    procs = []
     try:
         assert run_group([*tools_on, detach_line(rid, "aa", 1, 1)], cwd=checkout, env=env).returncode == 0
         old = time.time() - 1000
         os.utime(seen, (old, old))
         p = subprocess.Popen([*tools_on, follow], cwd=checkout, env=env, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        procs.append(p)
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
         assert wait_for(lambda: seen.stat().st_mtime > old, 30)  # the request
         renewed = seen.stat().st_mtime
-        time.sleep(2.5)  # heartbeats every 0.4 s, none acknowledged
-        assert seen.stat().st_mtime == renewed
-        os.killpg(p.pid, 9)
-        os.utime(seen, (old, old))
-        p = subprocess.Popen([*tools_on, follow], cwd=checkout, env=env, stdin=subprocess.PIPE,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        procs.append(p)
-        assert wait_for(lambda: seen.stat().st_mtime > old, 30)
-        first = seen.stat().st_mtime
-        for _ in range(12):  # the driver acknowledges what reaches it
-            p.stdin.write(b"A")
-            p.stdin.flush()
-            time.sleep(0.25)
-        assert seen.stat().st_mtime > first
+        out, _ = p.communicate(timeout=60)  # heartbeats, unread until the end, then the session's end
+        assert out.endswith(b"H\nR\n") and out.count(b"H\n") >= 3, out[-60:]
+        assert seen.stat().st_mtime == renewed  # nothing it wrote renewed the lease
     finally:
-        for p in procs:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(p.pid, 9)
         end_nodes(machines)
 
 
+def test_a_driver_follows_a_long_node_across_sessions_without_a_break_or_an_abandonment(world, tmp_path):
+    """The reviewer's fourth reproduction, as it stands without acknowledgements: a node that runs
+    for several sessions, and longer than its abandonment, is followed throughout by asking again
+    at each session's end, never as a connection that broke off, and passes."""
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["g"]
+        run = 'for i in 1 2 3 4 5 6 7 8; do echo tick $i; sleep 2; done; echo made > "$PALLADION_ARTIFACTS/out.txt"'
+    """)
+    # sessions of 4 s and an abandonment after 12 s without a request: the node runs 16 s
+    r, s, rd = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main",
+                   extra={"PALLADION_GATE_RECONNECT_S": "4"})
+    n = nodes(s)[("build", "g")]
+    assert n["status"] == "pass", r.stdout + r.stderr + (rd / "g/build/log.txt").read_text()
+    follows = [x for x in ssh_calls(machines, "main") if " follow build " in x]
+    offsets = [int(re.search(r"--offset (\d+)", x)[1]) for x in follows]
+    assert len(follows) >= 3 and offsets == sorted(offsets), offsets
+    assert "broke off" not in r.stdout and "no driver has followed" not in (rd / "g/build/log.txt").read_text()
+
+
 def test_a_transfer_that_moved_bytes_before_it_broke_is_tried_again_not_lost(monkeypatch):
-    """The reconnect budget counts silence: an attempt that ran longer than ssh's keepalives take to
-    see a dead link was heard from until shortly before it broke."""
+    """The reconnect budget counts silence from the last bytes a link carried back (ssh_relay's
+    record): a transfer that moved bytes past the budget and then broke is tried again."""
     g = gate_lib()
     monkeypatch.setenv("PALLADION_GATE_RECONNECT_S", "1")
-    monkeypatch.setattr(g, "ALIVE_S", 0.2)
     calls = []
 
-    def bounded(cmd, timeout, force=False, **kw):
+    def bounded(cmd, timeout, force=False, env=None, **kw):
         calls.append(cmd)
         if len(calls) == 1:
             time.sleep(1.5)  # moving bytes for longer than the budget, then cut off
-            return subprocess.CompletedProcess(cmd, 255, "", "Connection reset by peer")
+            with open(env["PALLADION_SSH_RECORD"], "a") as f:
+                f.write(json.dumps({"rc": 255, "broke": True, "stalled": False, "rx": 9, "tx": 9,
+                                    "last_rx": time.time() - 0.1}) + "\n")
+            return subprocess.CompletedProcess(cmd, 12, "", "rsync: connection unexpectedly closed")
         return subprocess.CompletedProcess(cmd, 0, "", "")
     monkeypatch.setattr(g, "bounded", bounded)
     assert g.Machine("m", "m").contact(["rsync"], 60, "fetching").returncode == 0 and len(calls) == 2
+
+
+def test_attempts_that_never_reach_the_machine_spend_the_budget_however_long_each_takes(monkeypatch):
+    """The reviewer's fifth reproduction: attempts of 70 s that fail with nothing carried back used to
+    count as contact (anything longer than ssh's keepalives), so the budget never ran out."""
+    g = gate_lib()
+    monkeypatch.setenv("PALLADION_GATE_RECONNECT_S", "2")
+    monkeypatch.setattr(g, "RECONNECT_GAP_S", 0.01)
+    calls = []
+
+    def bounded(cmd, timeout, force=False, env=None, **kw):
+        calls.append(cmd)
+        time.sleep(0.7)  # "70 s", scaled: longer than a third of the budget, and nothing heard
+        return subprocess.CompletedProcess(cmd, 255, "", "Connection timed out")
+    monkeypatch.setattr(g, "bounded", bounded)
+    t0 = time.time()
+    with pytest.raises(g.Lost):
+        g.Machine("m", "m").contact(["ssh"], 60, "the sync")
+    assert time.time() - t0 < 4 and len(calls) <= 4, calls
+
+
+def test_a_stalled_transfer_is_tried_again_and_one_that_keeps_stalling_fails_without_a_loss(monkeypatch):
+    """The reviewer's fifth reproduction, its other half: a stall (its attempt's bound, or a live link
+    that carried nothing) is tried again, and on a machine that answers it is never a loss: past
+    STALL_RETRIES the result is the command's, a failure."""
+    g = gate_lib()
+    monkeypatch.setenv("PALLADION_GATE_RECONNECT_S", "60")
+    monkeypatch.setattr(g, "RECONNECT_GAP_S", 0.01)
+    results = iter([124, 0])
+
+    def bounded(cmd, timeout, force=False, env=None, **kw):
+        rc = next(results)
+        return subprocess.CompletedProcess(cmd, rc, "", "timed out" if rc else "")
+    monkeypatch.setattr(g, "bounded", bounded)
+    assert g.Machine("m", "m").contact(["tools/on"], 60, "the sync", timeouts=True).returncode == 0
+    calls = []
+
+    def stalls(cmd, timeout, force=False, env=None, **kw):
+        calls.append(cmd)
+        with open(env["PALLADION_SSH_RECORD"], "a") as f:
+            f.write(json.dumps({"rc": -9, "broke": True, "stalled": True, "rx": 5, "tx": 5,
+                                "last_rx": time.time()}) + "\n")
+        return subprocess.CompletedProcess(cmd, 16, "", "ssh_relay: the link carried nothing for 180 s; ended it")
+    monkeypatch.setattr(g, "bounded", stalls)
+    r = g.Machine("m", "m").contact(["rsync"], 60, "fetching", timeouts=True)
+    assert r.returncode == 16 and len(calls) == g.STALL_RETRIES + 1
+
+
+def test_a_link_the_relay_saw_break_is_a_broken_connection_whatever_rsync_says(monkeypatch):
+    """The reviewer's sixth reproduction, at the gate: macOS's rsync reports a killed ssh as 16; the
+    relay's record says the link broke, so the copy is tried again."""
+    g = gate_lib()
+    monkeypatch.setattr(g, "RECONNECT_GAP_S", 0.01)
+    calls = []
+
+    def bounded(cmd, timeout, force=False, env=None, **kw):
+        calls.append(cmd)
+        if len(calls) == 1:
+            with open(env["PALLADION_SSH_RECORD"], "a") as f:
+                f.write(json.dumps({"rc": -9, "broke": True, "stalled": False, "rx": 0, "tx": 0,
+                                    "last_rx": 0}) + "\n")
+            return subprocess.CompletedProcess(cmd, 16, "", "rsync: unexpected end of file")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(g, "bounded", bounded)
+    assert g.Machine("m", "m").contact(["rsync"], 60, "fetching", timeouts=True).returncode == 0 and len(calls) == 2
+    calls.clear()
+    monkeypatch.setattr(g, "bounded", lambda cmd, timeout, force=False, env=None, **kw:  # a copy's own error
+                        calls.append(cmd) or subprocess.CompletedProcess(cmd, 23, "", "rsync: some files vanished"))
+    assert g.Machine("m", "m").contact(["rsync"], 60, "fetching", timeouts=True).returncode == 23 and len(calls) == 1
 
 
 def test_a_process_only_passing_through_the_checkout_does_not_refuse_a_node(monkeypatch, tmp_path):
