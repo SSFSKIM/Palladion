@@ -506,15 +506,69 @@ class _Written:
         return False
 
     def zero_output(self, ref, current: int | None) -> bool:
-        """Whether output 2 of `ref` is a `Const` 0, or Param `current` (the current z)."""
+        """Whether output 2 of `ref` is 0 by its form (`zero`), Param `current` (the current
+        z) counting as 0."""
         if ref is None or ref.OutputsLength() != 3 or self.graph is None:
             return False
-        e = self.graph.Nodes(ref.Outputs(2))
+        return self.zero_expr(ref.Outputs(2), current, 0)
+
+    def zero_expr(self, i: int, current: int | None, depth: int) -> bool:
+        """Whether expression node `i` is 0 by its form alone, whatever its other inputs:
+        a `Const` 0, Param `current`, or a sum, difference, product, negation or choice that
+        only zeros reach, and `x - x` (`-x + x`) for one expression `x`. A transform about
+        a point writes its depth so (`cz + rate * (-cz + cz)`)."""
+        Op = fb.ExprOp
+        e = self.graph.Nodes(i) if depth < 64 else None
         if e is None:
             return False
-        if e.Op() == fb.ExprOp.Const:
+        op, a, b, c = e.Op(), e.A(), e.B(), e.C()
+
+        def z(k):
+            return self.zero_expr(k, current, depth + 1)
+
+        if op == Op.Const:
             return float(e.Value()) == 0.0
-        return current is not None and e.Op() == fb.ExprOp.Param and e.Index() == current
+        if op == Op.Param:
+            return current is not None and e.Index() == current
+        if op == Op.Neg:
+            return z(a)
+        if op in (Op.Add, Op.Sub):
+            if z(a) and z(b):
+                return True
+            na, nb = self.graph.Nodes(a), self.graph.Nodes(b)
+            if op == Op.Sub:
+                return self.same(a, b, 0)
+            return ((na is not None and na.Op() == Op.Neg and self.same(na.A(), b, 0))
+                    or (nb is not None and nb.Op() == Op.Neg and self.same(a, nb.A(), 0)))
+        if op == Op.Mul:
+            return z(a) or z(b)
+        if op == Op.Div:
+            d = self.graph.Nodes(b)
+            return z(a) and d is not None and d.Op() == Op.Const and float(d.Value()) != 0.0
+        if op in (Op.Min, Op.Max):
+            return z(a) and z(b)
+        if op == Op.Select:
+            return z(b) and z(c)
+        return False
+
+    def same(self, i: int, j: int, depth: int) -> bool:
+        """Whether expression nodes `i` and `j` are one expression (the same node, or the
+        same operation of the same fields on the same inputs)."""
+        if i == j:
+            return True
+        x, y = self.graph.Nodes(i), self.graph.Nodes(j)
+        if x is None or y is None or depth > 64:
+            return False
+        if (x.Op(), x.Type(), x.Value(), x.Index(), x.ArgsLength()) != (y.Op(), y.Type(), y.Value(), y.Index(),
+                                                                      y.ArgsLength()):
+            return False
+        if x.Op() in (fb.ExprOp.Sampled, fb.ExprOp.Loop):
+            return False  # fields beyond these: never taken as one
+        none = 4294967295
+        for p, q in ((x.A(), y.A()), (x.B(), y.B()), (x.C(), y.C())):
+            if (p == none) != (q == none) or (p != none and not self.same(p, q, depth + 1)):
+                return False
+        return True
 
     def change(self, index: int) -> str | None:
         """What the bytes apply to node `index`'s drawn path beyond its points under its
