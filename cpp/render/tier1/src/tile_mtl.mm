@@ -262,6 +262,9 @@ kernel void tkTileResolve(imageblock<TileBlk, imageblock_layout_implicit> blk, u
                           ushort2 gid [[thread_position_in_grid]], SceneParams_default_0 constant* gScene [[buffer(0)]],
                           const device uint* nodes [[buffer(3)]], device atomic_uint* counters [[buffer(4)]], device uint* store [[buffer(5)]],
                           const device uint* entities [[buffer(6)]],
+#ifdef DIRECT
+                          const device uint4* tiles [[buffer(7)]], device float4* runOW [[buffer(8)]], device float4* runS [[buffer(9)]],
+#endif
                           texture2d<float, access::write> outOW [[texture(0)]], texture2d<float, access::write> outS [[texture(1)]],
                           texture2d<uint, access::write> outEdge [[texture(2)]], texture2d<uint, access::write> outEntity [[texture(3)]]) {
     thread KernelContext_0 kc; kc.gScene_0 = gScene;
@@ -282,6 +285,26 @@ kernel void tkTileResolve(imageblock<TileBlk, imageblock_layout_implicit> blk, u
     thread float3 sm;
     thread uint differ;
     const float4 ow = tileCombine_0(w[0], w[1], w[2], w[3], &sm, &differ);
+#ifdef DIRECT
+    if (most > 0u) atomic_fetch_max_explicit(counters + 1, most, memory_order_relaxed);
+    if (cut) atomic_fetch_max_explicit(counters + 2, 1u, memory_order_relaxed);
+
+    if (band.w && !tiles[(uint(gid.y)/4u)*((size.x+63u)/64u)+uint(gid.x)/64u].x) {
+        float4 o=ow;
+        if(differ) {
+            o=0.0f;
+            sm=0.0f;
+            for(uint j=0;j<4;++j) {
+                o+=0.25f*float4(as_type<half2>(w[j].x),as_type<half2>(w[j].y));
+                sm+=0.25f*float3(as_type<half2>(w[j].z),as_type<half2>(w[j].w).x);
+            }
+        }
+        uint i=uint(gid.y)*size.x+uint(gid.x);
+        runOW[i]+=o;
+        runS[i]+=float4(sm,1.0f);
+        return;
+    }
+#endif
     uint edge = 0u;
     if (differ != 0u) {
         const uint idx = atomic_fetch_add_explicit(counters, 1u, memory_order_relaxed);
@@ -293,8 +316,10 @@ kernel void tkTileResolve(imageblock<TileBlk, imageblock_layout_implicit> blk, u
             edge = idx + 1u;
         }
     }
+#ifndef DIRECT
     if (most > 0u) atomic_fetch_max_explicit(counters + 1, most, memory_order_relaxed);
     if (cut) atomic_fetch_max_explicit(counters + 2, 1u, memory_order_relaxed);
+#endif
     const uint2 p = uint2(gid);
     outOW.write(ow, p);
     outS.write(float4(sm, 0.0f), p);
@@ -315,12 +340,12 @@ MTL4LibraryFunctionDescriptor* function(id<MTLLibrary> lib, const char* name) {
 
 class MtlTilePass final : public TilePass {
  public:
-  MtlTilePass(Device& d, uint32_t w, uint32_t h) : dev_(d), width_(w), height_(h) {
+  MtlTilePass(Device& d, uint32_t w, uint32_t h, bool direct) : dev_(d), width_(w), height_(h) {
     id<MTLDevice> device = metal::device(d);
     id<MTL4Compiler> compiler = metal::compiler(d);
     if (!device.areRasterOrderGroupsSupported) throw std::runtime_error("Tier1Pass: the tile variant needs raster order groups");
     const ShaderSource& src = shaders::tier1_tile();
-    const std::string text = std::string(src.msl) + kMsl;
+    const std::string text = std::string(src.msl) + (direct ? "\n#define DIRECT 1\n" : "") + kMsl;
     NSError* err = nil;
     MTL4LibraryDescriptor* ld = [MTL4LibraryDescriptor new];
     ld.source = [[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding];
@@ -451,6 +476,11 @@ class MtlTilePass final : public TilePass {
         {b.y10->entity, nullptr, Access::Write, kNativeTile},
         {b.depth, nullptr, Access::Write, kNativeDepthAttachment},
     };
+    if(b.direct.tiles) {
+      uses.push_back({nullptr,b.direct.tiles,Access::Read,kNativeTile});
+      uses.push_back({nullptr,b.direct.ow,Access::Write,kNativeTile});
+      uses.push_back({nullptr,b.direct.s,Access::Write,kNativeTile});
+    }
     // Each buffer once: a mesh's index buffer unless it is its vertex buffer; the pre-pass's streams
     // (after the meshes', Prepared::mesh_buffers) hold both.
     for (Buffer* v : p.vertex_buffers) uses.push_back({nullptr, v, Access::Read, kNativeVertexInput});
@@ -496,6 +526,11 @@ class MtlTilePass final : public TilePass {
       [table_ setAddress:metal::buffer(b.counters).gpuAddress atIndex:kBufCounters];
       [table_ setAddress:metal::buffer(b.store).gpuAddress atIndex:kBufStore];
       [table_ setAddress:metal::buffer(b.entities).gpuAddress atIndex:kBufEntities];
+      if(b.direct.tiles) {
+        [table_ setAddress:metal::buffer(b.direct.tiles).gpuAddress atIndex:7];
+        [table_ setAddress:metal::buffer(b.direct.ow).gpuAddress atIndex:8];
+        [table_ setAddress:metal::buffer(b.direct.s).gpuAddress atIndex:9];
+      }
       [table_ setTexture:metal::texture(b.y10->ow).gpuResourceID atIndex:kTexOW];
       [table_ setTexture:metal::texture(b.y10->s).gpuResourceID atIndex:kTexS];
       [table_ setTexture:metal::texture(b.y10->edge).gpuResourceID atIndex:kTexEdge];
@@ -564,10 +599,10 @@ class MtlTilePass final : public TilePass {
 
 }  // namespace
 
-std::unique_ptr<TilePass> make_tile_pass(Device& d, uint32_t width, uint32_t height) {
+std::unique_ptr<TilePass> make_tile_pass(Device& d, uint32_t width, uint32_t height, bool direct) {
   if (d.caps().backend != Backend::Metal || !d.caps().tileMemory) return nullptr;
   @autoreleasepool {  // the variant's own Metal calls (native.h)
-    return std::make_unique<MtlTilePass>(d, width, height);
+    return std::make_unique<MtlTilePass>(d, width, height, direct);
   }
 }
 

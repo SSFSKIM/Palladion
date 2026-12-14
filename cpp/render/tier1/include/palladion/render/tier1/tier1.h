@@ -190,7 +190,11 @@ struct Resolved3D {
   std::uint32_t width = 0, height = 0;
 };
 
+struct Direct {
+  rhi::Buffer *tiles=nullptr, *ow=nullptr, *s=nullptr;
+};
 struct Limits {
+  bool direct=false;
   std::uint64_t binding_limit = 0;   // bytes one storage binding may hold, below the device's (0: the device's)
   std::uint64_t initial_nodes = 0;   // A-buffer nodes to start with (0: one per pixel)
   std::uint64_t initial_store = 0;   // unresolved-sample store, in pixels, to start with (0: 1/16 of the pixels)
@@ -286,7 +290,7 @@ class Tier1Pass {
   void prepass(rhi::CommandEncoder& encoder, Prepared&);
   // Uploads the frame's records into the slot (call before recording any step of it, and again
   // before recording it again after an overflow).
-  void begin(std::uint32_t slot, const Prepared&);
+  void begin(std::uint32_t slot, const Prepared&, Direct = {});
   // Records step `step` (< steps_3d) into the open encoder; returns Y10, which holds that step until
   // the next record. Writes the step's pool counters into the slot's readback. `timer`, when given,
   // is called around each pass of the step (Phase).

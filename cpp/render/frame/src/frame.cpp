@@ -36,14 +36,14 @@ constexpr uint32_t kFlagRuns = 1, kFlagOverlayEntity = 4;
 
 // The composite's variants, one per kind of step (composite_common.slang's COMPOSITE_STEP and
 // COMPOSITE_ENTITY), so that each pipeline declares exactly what its step writes.
-enum StepKind : uint32_t { kOne, kOneEntity, kRun, kRunEntity, kLast, kFold, kTileFold, kTileRunEntity, kTileRun, kTileLast, kStepKinds };
+enum StepKind : uint32_t { kOne, kOneEntity, kRun, kRunEntity, kLast, kFold, kTileFold, kTileRunEntity, kTileRun, kTileLast, kCompact, kStepKinds };
 using SourceFn = const ShaderSource& (*)();
 constexpr SourceFn kCompositeSources[2][kStepKinds] = {
     {shaders::composite_2d_one, shaders::composite_2d_one_entity, shaders::composite_2d_run, shaders::composite_2d_run_entity,
      shaders::composite_2d_last},
     {shaders::composite_3d_one, shaders::composite_3d_one_entity, shaders::composite_3d_run, shaders::composite_3d_run_entity,
      shaders::composite_3d_last,shaders::composite_3d_fold,shaders::composite_3d_tiles_fold,shaders::composite_3d_tiles_run_entity,
-     shaders::composite_3d_tiles_run,shaders::composite_3d_tiles_last}};
+     shaders::composite_3d_tiles_run,shaders::composite_3d_tiles_last,shaders::composite_3d_tiles_compact}};
 
 struct CompositeUniforms {  // composite_common.slang
   uint32_t size[4];
@@ -508,6 +508,7 @@ struct FrameRenderer::Impl {
     StepKind kind = step_kind(k, s.entity_requested);
     if(opt.fold) kind=opt.sparse?kTileFold:kFold;
     else if(opt.sparse) kind=k==0?kTileRunEntity:(k+1==steps?kTileLast:kTileRun);
+    if(opt.direct && k>0 && k<7) kind=kCompact;
     Composite& comp = composite_of(three_d, kind);
     // CompositeParams' fields in order: those a variant lacks are not bound (composite_common.slang).
     BindGroupEntry e0[9];
@@ -519,7 +520,7 @@ struct FrameRenderer::Impl {
     add({0, s.uniforms, uint64_t(k) * kUniformStride, sizeof(CompositeUniforms)});
     add({0, y5.overlay ? y5.overlay : dummy_ro, 0, y5.overlay ? (opt.sparse ? y5.overlay->desc.size : uint64_t(y5.steps) * width * height * 16) : 0});
     if (three_d) add({0, view_tables});
-    if (kind != kRun && kind != kRunEntity && kind != kTileRun && kind != kTileRunEntity) add({0, nullptr, 0, 0, s.target});
+    if (kind != kRun && kind != kRunEntity && kind != kTileRun && kind != kTileRunEntity && kind != kCompact) add({0, nullptr, 0, 0, s.target});
     if (kind == kRun || kind == kRunEntity || kind == kLast || kind >= kTileRunEntity) {
       add({0, run_ow});
       add({0, run_s});
@@ -550,7 +551,10 @@ struct FrameRenderer::Impl {
     c->setPipeline(comp.pipeline);
     c->setBindGroup(0, g0);
     if (three_d) c->setBindGroup(1, g1);
-    c->dispatch((width + 7) / 8, (height + 7) / 8, 1);
+    if(kind==kCompact) {
+      ++s.stats.compact;
+      c->dispatch(y5.stride/256,1,1);
+    } else c->dispatch((width + 7) / 8, (height + 7) / 8, 1);
     c->end();
     close(enc, s.stamps, bracket);
   }
@@ -581,8 +585,8 @@ struct FrameRenderer::Impl {
   void record_frame(CommandEncoder& enc, uint32_t index, Slot& s) {
     for (BindGroup* g : s.groups) dev.destroy(g);
     s.groups.clear();
-    if (s.stats.tier1 && !reuse) tier1->begin(index, *s.prepared);
-    s.stats.composites = s.stats.views = 0;
+    if (s.stats.tier1 && !reuse) tier1->begin(index, *s.prepared,opt.direct?tier1::Direct{s.y5.overlay,run_ow,run_s}:tier1::Direct{});
+    s.stats.compact = s.stats.composites = s.stats.views = 0;
     Tier1Timer timer(*this, s.stamps);
     for (uint32_t k = 0; k < steps; ++k) {
       if (k && opt.fold) break;
@@ -643,6 +647,7 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
              "view transform '" + I.settings.view_transform + "' is not in the frame pipeline's table, and the frame has scene-referred content");
     if (!I.tier1) {
       tier1::Limits lim = I.opt.limits;
+      lim.direct=I.opt.direct;
       const expr::Evaluator ev = I.settings.expr_evaluator == S::ExprEvaluator::Kernel ? expr::Evaluator::Kernel : expr::Evaluator::Tape;
       I.tier1 = std::make_unique<tier1::Tier1Pass>(I.dev, I.width, I.height, uint32_t(I.slot.size()), lim, I.variant, ev);
     }
@@ -655,6 +660,8 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
     stats.steps_3d = I.reuse ? 1 : tier1::Tier1Pass::steps_3d(*prepared);
   }
 
+  if(I.opt.direct && (!I.opt.sparse || I.opt.fold || I.opt.hold_view || stats.steps_3d!=8))
+    throw std::logic_error("direct shape");
   if ((I.opt.fold || I.opt.sparse || I.opt.hold_view) &&
       (I.slot.size()!=1 || in.capture || !in.entity || I.steps!=8 || !stats.tier1 ||
        ((I.opt.hold_view || I.opt.fold) && stats.steps_3d!=1) || snap.overlay()->steps()->size()!=8))

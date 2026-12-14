@@ -253,6 +253,7 @@ struct GpuResolve::Impl {
         for (size_t i=0;i<tiles;i++) bases[i] |= step->tiles[i*4+1];
       }
       for (size_t i=0;i<tiles;i++) if(bases[i]) {
+        header[4*(stride/256)+2]=uint32_t(i);
         header[4*i]=bases[i]=uint32_t(tiles)+stride;
         stride+=256;
       }

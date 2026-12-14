@@ -3,6 +3,6 @@
 
 namespace palladion::render::tier1::detail {
 
-std::unique_ptr<TilePass> make_tile_pass(rhi::Device&, std::uint32_t, std::uint32_t) { return nullptr; }
+std::unique_ptr<TilePass> make_tile_pass(rhi::Device&, std::uint32_t, std::uint32_t, bool) { return nullptr; }
 
 }  // namespace palladion::render::tier1::detail

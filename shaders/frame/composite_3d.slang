@@ -40,8 +40,16 @@ void backdrop(int2 p, OverlayRec ov, out float4 ow, out float3 s) {
 #endif
 // A frame with Tier-1 content: the step's Y10, weighted by the overlay's b_s where the samples differ.
 [shader("compute")]
+#ifdef COMPACT
+[numthreads(64,4,1)]
+void csComposite3D(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
+    uint tile = gC.overlay[group.x].z;
+    uint nx = (gC.u.size.x+63u)/64u;
+    uint3 t = uint3((tile%nx)*64u,(tile/nx)*4u,0u)+local;
+#else
 [numthreads(8, 8, 1)]
 void csComposite3D(uint3 t : SV_DispatchThreadID) {
+#endif
     if (t.x >= gC.u.size.x || t.y >= gC.u.size.y) return;
     int2 p = int2(t.xy);
     uint pix = t.y * gC.u.size.x + t.x;

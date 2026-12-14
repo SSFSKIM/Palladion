@@ -280,6 +280,7 @@ inline constexpr std::uint64_t kTileStripeStride = 64;  // bytes between two str
 
 // What one band of one step of the tile pass reads and writes.
 struct TileBindings {
+  Direct direct;
   std::uint32_t light_form = kLightsDynamicForm;  // the shading's light form (kLightForms)
   rhi::BindGroup* scene = nullptr;  // group 0 of tier1_tile.slang: the step's (and band's) uniforms, the draws
   rhi::Buffer* uniforms = nullptr;  // the buffers behind `scene`, for the native declaration
@@ -309,7 +310,7 @@ class TilePass {
 };
 // The tile pass for a device with Metal 4 tile memory, else null. Throws std::runtime_error when the
 // device refuses its pipelines.
-std::unique_ptr<TilePass> make_tile_pass(rhi::Device&, std::uint32_t width, std::uint32_t height);
+std::unique_ptr<TilePass> make_tile_pass(rhi::Device&, std::uint32_t width, std::uint32_t height, bool direct);
 
 }  // namespace detail
 

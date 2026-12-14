@@ -539,6 +539,8 @@ std::array<float, 3> Tier1Pass::background_linear(const S::ViewSection& v) {
 }
 
 struct Tier1Pass::Impl {
+  bool direct = false;
+  Direct accum;
   Device& dev;
   uint32_t width, height, slots;
   uint64_t limit;
@@ -664,6 +666,7 @@ struct Tier1Pass::Impl {
     if (tile) node_cap = node_cap / detail::kTileStripes * detail::kTileStripes;
     store_cap = std::min<uint64_t>(lim.initial_store ? lim.initial_store : std::max<uint64_t>(uint64_t(w) * h / 16, 64),
                                    limit / kStoreBytesPerPixel);
+    direct=lim.direct;
     dynamic_lights = lim.test_dynamic_lights;
     try {
       create_pipelines();
@@ -734,12 +737,12 @@ struct Tier1Pass::Impl {
       c.bindGroupLayouts = tile_depth_layouts;
       c.label = "tier1.tile.depth";
       if (!(tile_depth = dev.createComputePipeline(c))) throw std::runtime_error("Tier1Pass: tile depth pipeline");
-      if (!(tile_pass = detail::make_tile_pass(dev, width, height))) throw std::runtime_error("Tier1Pass: the device has no tile memory");
+      if (!(tile_pass = detail::make_tile_pass(dev, width, height, direct))) throw std::runtime_error("Tier1Pass: the device has no tile memory");
       return;
     }
     opaque_module = module(shaders::tier1_opaque(), opaque_layouts, 1);
     build_module = module(shaders::tier1_build(), build_layouts, 2);
-    resolve_module = module(shaders::tier1_resolve(), resolve_layouts, 2);
+    resolve_module = module(direct ? shaders::tier1_direct() : shaders::tier1_resolve(), resolve_layouts, 2);
     ComputePipelineDesc r;
     r.compute = {resolve_module, "csResolve"};
     r.bindGroupLayouts = resolve_layouts;
@@ -1061,6 +1064,7 @@ void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& 
     else
       enc.clearBuffer(stripes, 0, stripe_bytes);
     detail::TileBindings t;
+    t.direct=accum;
     t.light_form = form;
     t.scene = scene_group(b, tile_layouts[0]);
     t.uniforms = S.uniforms;
@@ -1338,7 +1342,9 @@ void Tier1Pass::prepass(CommandEncoder& enc, Prepared& p) {
   }
 }
 
-void Tier1Pass::begin(uint32_t s, const Prepared& p) {
+void Tier1Pass::begin(uint32_t s, const Prepared& p, Direct accum) {
+  if(impl_->direct && (!accum.tiles || !accum.ow || !accum.s || p.steps3d!=8)) throw std::logic_error("direct input");
+  impl_->accum=accum;
   Impl& I = *impl_;
   Impl::Slot& S = I.slot.at(s);
   I.destroy_groups(S);
@@ -1356,6 +1362,7 @@ void Tier1Pass::begin(uint32_t s, const Prepared& p) {
       x.size[2] = uint32_t(std::min<uint64_t>(I.node_cap, 0xFFFFFFFFu));
       x.size[3] = uint32_t(std::min<uint64_t>(I.store_cap, 0xFFFFFFFFu));
       x.band[0] = uint32_t(uint64_t(I.height) * b / I.bands);
+      x.band[3] = I.direct && k>0 && k<7;
       x.band[2] = uint32_t(uint64_t(I.height) * (b + 1) / I.bands);
       std::memcpy(&u[(uint64_t(k) * I.bands + b) * kUniformStride], &x, sizeof x);
     }
@@ -1433,11 +1440,12 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
   }
   BindGroup* resolve_group = nullptr;
   {
-    const BindGroupEntry e[13] = {{0, nullptr, 0, 0, I.opaque_color}, {1, nullptr, 0, 0, I.opaque_draw}, {2, nullptr, 0, 0, I.depth},
+    const BindGroupEntry e[16] = {{0, nullptr, 0, 0, I.opaque_color}, {1, nullptr, 0, 0, I.opaque_draw}, {2, nullptr, 0, 0, I.depth},
                                   {3, I.heads}, {4, I.nodes}, {5, S.entities}, {6, I.resolve_counters}, {7, I.store},
                                   {8, nullptr, 0, 0, I.y10.ow}, {9, nullptr, 0, 0, I.y10.s}, {10, nullptr, 0, 0, I.y10.edge},
-                                  {11, nullptr, 0, 0, I.y10.entity}, {12, nullptr, 0, 0, I.y10.depth}};
-    resolve_group = I.dev.createBindGroup({I.resolve_layouts[1], e, "tier1.resolve"});
+                                  {11, nullptr, 0, 0, I.y10.entity}, {12, nullptr, 0, 0, I.y10.depth},
+                                  {13,I.accum.tiles}, {14,I.accum.ow}, {15,I.accum.s}};
+    resolve_group = I.dev.createBindGroup({I.resolve_layouts[1], std::span<const BindGroupEntry>(e,I.direct?16:13), "tier1.resolve"});
     if (!resolve_group) throw std::runtime_error("Tier1Pass: resolve bind group");
     S.groups.push_back(resolve_group);
   }

@@ -20,6 +20,11 @@ struct ResolveParams {
     WTexture2D<uint> outEdge;          // r32uint: 0 samples equal, else 1 + the pixel's index in the store
     WTexture2D<uint> outEntity;        // r32uint: FD5 at sample 0, 0 for none
     WTexture2D<float> outDepth;        // r32f: the opaque depth at sample 0 (reversed: 0 far)
+#ifdef DIRECT
+    StructuredBuffer<uint4> tiles;
+    RWStructuredBuffer<float4> runOW;
+    RWStructuredBuffer<float4> runS;
+#endif
 };
 ParameterBlock<ResolveParams> gRes;
 
@@ -122,6 +127,31 @@ void csResolve(uint3 gid : SV_GroupID) {
     combineSamples(WaveReadLaneAt(w, b), WaveReadLaneAt(w, b + 1), WaveReadLaneAt(w, b + 2), WaveReadLaneAt(w, b + 3), ow, sm, differ);
     uint front0 = WaveReadLaneAt(acc.front, b);
 
+#ifdef DIRECT
+    // Zero overlay throughout the exposure: the unrounded average of the four stored
+    // sample words, NOT the rounded half used for Y10's summary on mixed pixels.
+    uint width = gScene.step.size.x;
+    bool direct = gScene.step.band.w != 0u && gRes.tiles[(uint(p.y)/4u)*((width+63u)/64u)+uint(p.x)/64u].x==0u;
+    uint mostDirect = WaveActiveMax(layers);
+    if (WaveIsFirstLane() && mostDirect > 0) gRes.counters[1].max(mostDirect);
+    if(direct) {
+        if(differ) {
+            ow=float4(0);
+            sm=float3(0);
+            [ForceUnroll] for(uint j=0;j<4;++j) {
+                uint4 v=WaveReadLaneAt(w,b+j);
+                ow+=0.25*float4(unpackHalf2(v.x),unpackHalf2(v.y));
+                sm+=0.25*float3(unpackHalf2(v.z),unpackHalf2(v.w).x);
+            }
+        }
+        if(s==0u) {
+            uint i=uint(p.y)*width+uint(p.x);
+            gRes.runOW[i]+=ow;
+            gRes.runS[i]+=float4(sm,1.0);
+        }
+        return;
+    }
+#endif
     uint edge = 0;
     if (differ) {
         uint idx = 0;
@@ -136,8 +166,10 @@ void csResolve(uint3 gid : SV_GroupID) {
             edge = idx + 1;
         }
     }
+#ifndef DIRECT
     uint most = WaveActiveMax(layers);
     if (WaveIsFirstLane() && most > 0) gRes.counters[1].max(most);
+#endif
     if (s == 0) {
         gRes.outOW.Store(p, ow);
         gRes.outS.Store(p, float4(sm, 0.0));
