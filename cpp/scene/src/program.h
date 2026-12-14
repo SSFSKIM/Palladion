@@ -119,13 +119,13 @@ class Varies {
 };
 
 /// A resident node's overlay records, realized at first use (D8): its draws, whether they read a
-/// curve that is not resolved (each frame that draws it is then refused), and whether every
-/// transform and scene map of them is finite.
+/// curve that is not resolved (each frame that draws it is then refused), and whether they are
+/// finite (finite_draws).
 struct NodeRecords {
   std::vector<Draw2> draws;
   bool unresolved = false;
   bool finite = true;
-  bool switched = false;  // a draw past K5.d's switch, refused until M3b (Writer::past_switch)
+  bool in_view = false;  // a draw of them is in view (Writer::header_of)
 };
 
 /// The whole overlay when nothing of it can vary (one step whatever the shutter steps), with the
@@ -133,17 +133,20 @@ struct NodeRecords {
 struct ResidentOverlay {
   OverlayStep step;
   std::vector<std::uint32_t> unresolved;
-  std::vector<std::uint32_t> switched;  // the nodes with a draw past K5.d's switch
   bool finite = true;
+  bool in_view = false;  // a draw of it is in view (Writer::header_of)
 };
 
 /// A run of resident nodes the static paint walk always draws together (OpenedScene::Impl::walk):
 /// their records' draws in paint order, realized when a frame first reaches the run.
 struct RunRecords {
   std::vector<const Draw2*> draws;  // into the generation's NodeRecords
+  std::vector<std::uint32_t> ends;  // per node of the run: the draws up to and including its own
+  /// The run's nodes (by their place in the run) whose curves are unresolved: a walk that splits
+  /// the run at a mover names them part by part.
   std::vector<std::uint32_t> unresolved;
-  std::vector<std::uint32_t> switched;  // the nodes with a draw past K5.d's switch
   bool finite = true;
+  std::vector<std::uint32_t> view_ends;  // per node of the run: its nodes up to and including it with a draw in view
 };
 
 /// The drawn geometry of a node whose geometry never varies (a constant inline path): narrowed
@@ -231,27 +234,57 @@ struct OpenedScene::Impl {
   std::vector<std::uint32_t> tier1_nodes;
   std::vector<std::uint32_t> lights;
 
-  // Paint order. With `order_static` (no ZIndex or PaintRank step can vary), every node in the
-  // order the snapshot's paint() visits it at any instant, ignoring visibility, each with the
-  // index just past its subtree (a hidden node skips its subtree).
+  // Paint order (D6). A mover is a node whose ZIndex or PaintRank step can vary; every other node
+  // keeps the resident scene's rank at every instant. `paint_list` is the skeleton: every node in
+  // the order the snapshot's paint() visits it, visibility aside, each with the index just past its
+  // subtree (a hidden node skips its subtree), cut into segments: the roots' first, then one per
+  // mover, holding the mover and its subtree, with every mover's subtree cut out of the segment it
+  // would sit in. With no mover (`order_static`) it is the one segment of the whole order.
   bool order_static = false;
   struct Painted {
     std::uint32_t node = 0, end = 0;
   };
   std::vector<Painted> paint_list;
-  /// The static paint walk, made once from `paint_list` where visibility is constant (a node whose
-  /// paint step never varies keeps the resident scene's): a frame reads the scene only for a node
-  /// whose visibility can vary, and appends a run of resident nodes drawn together as one list.
+  struct Segment {
+    std::uint32_t begin = 0, end = 0;            // in paint_list
+    std::uint32_t walk_begin = 0, walk_end = 0;  // in walk
+  };
+  std::vector<Segment> segments;
+  /// A mover, and where it can be placed: among its parent's constant children, whose keys
+  /// (ZIndex, PaintRank, place among the siblings) are `siblings[table]`, sorted, each with the end
+  /// of its subtree in the skeleton. Placed after c of them, a mover's segment goes into its
+  /// parent's segment before skeleton position `gap0` when c is 0, else before the end of the
+  /// subtree of the c-th; at one position, a deeper parent's movers first, then by key.
+  struct Mover {
+    std::uint32_t node = 0;
+    std::int32_t parent = -1;  // -1: a root
+    std::uint32_t pos = 0;     // its place among its parent's children (or the roots)
+    std::uint32_t segment = 0, owner_segment = 0;
+    std::uint32_t gap0 = 0, depth = 0, table = 0;
+  };
+  struct Sibling {
+    double z = 0, rank = 0;
+    std::uint32_t pos = 0, end = 0;
+  };
+  std::vector<Mover> movers;
+  std::vector<std::int32_t> mover_at;         // per node: its index in `movers`, or -1
+  std::vector<Sibling> siblings;              // the tables, table t at [sibling_starts[t], sibling_starts[t + 1])
+  std::vector<std::uint32_t> sibling_starts;
+  /// The paint walk, made once per segment from `paint_list` where visibility is constant (a node
+  /// whose paint step never varies keeps the resident scene's): a frame reads the scene only for a
+  /// node whose visibility can vary, and appends a run of resident nodes drawn together as one
+  /// list. `at` is the item's first skeleton position, where a mover placed before it goes.
   struct Walk {
     enum class Kind : std::uint8_t {
       Run,    // `index`: a run of `runs`
       Node,   // `index`: a node always visible here (a varying Screen 2D node)
       Check,  // `index`: a node whose visibility varies: hidden, the walk goes on at `end`
     } kind = Kind::Run;
-    std::uint32_t index = 0, end = 0;
+    std::uint32_t index = 0, end = 0, at = 0;
   };
   std::vector<Walk> walk;
   std::vector<std::uint32_t> run_nodes;   // the runs' resident Screen 2D nodes, run after run
+  std::vector<std::uint32_t> run_pos;     // each run node's skeleton position
   std::vector<std::uint32_t> run_starts;  // run r is run_nodes[run_starts[r], run_starts[r + 1])
 
   /// Per node: its overlay records are resident (none of its steps can ever vary, and nothing
@@ -280,6 +313,19 @@ struct OpenedScene::Impl {
   /// The draw slots of varying lattices: their records also read the view group's transform.
   std::vector<std::uint32_t> lattice_slots;
   std::int32_t view_transform = -1;  // the view group's transform step, or -1
+  /// Per node: a draw in view (D18) whose records its own transform and paint steps do not
+  /// rewrite: they mark it moved, and its writer keeps its records unless a property step ran on
+  /// it or an ancestor below the view group, or an Opacity or Visible step on the group or above,
+  /// since they were written (Kept). Not a lattice, a curve cut to the view, or a node with a
+  /// layout pose or travel on its chain below the group (each reads what moves).
+  std::vector<char> moves_only;
+  /// Per node: the view group or one of its ancestors (whose Opacity and Visible steps a draw in
+  /// view reads; their transform and stroke scale are the header's).
+  std::vector<char> above_view;
+  /// By entity: the nodes a draw in view's placement composes (from just below the view group down
+  /// to its node), which the comparison with production's world scales its bound by (compare.h);
+  /// 0 for an entity not in view.
+  std::vector<std::uint32_t> view_depth;
   /// Per node: its place among the nodes whose geometry step goes through the worker's memo (a
   /// source whose input list N1 states: D7), or -1.
   std::vector<std::int32_t> geometry_slot;

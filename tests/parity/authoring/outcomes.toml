@@ -513,7 +513,7 @@ group = {manim = "AttributeError"}
 
 letter = {manim = "AttributeError"}
 
-number = {gap = "V6", why = "the class is not on trunk", saw = "NotExported"}
+number = "builds"
 
 part = {manim = "AttributeError"}
 
@@ -551,7 +551,7 @@ group = {manim = "TypeError"}
 
 letter = {manim = "TypeError"}
 
-number = {gap = "V6", why = "the class is not on trunk", saw = "NotExported"}
+number = "builds"
 
 part = {manim = "TypeError"}
 

@@ -497,7 +497,7 @@ std::optional<std::vector<TrailBaked>> bake_trails(const S::ScenePackage& pkg, c
 TrailReach::TrailReach(const S::ScenePackage& pkg) : package_(&pkg) {
   const S::Composition* comp = pkg.composition();
   const auto* nodes = comp ? comp->nodes() : nullptr;
-  if (!nodes || !comp->reads() || comp->reads()->size() == 0) return;
+  if (!nodes) return;
   for (std::uint32_t i = 0; i < nodes->size(); ++i)
     if (step_trail(*nodes->Get(i))) {
       if (trails_.empty()) trails_.assign(nodes->size(), 0);
@@ -511,30 +511,35 @@ TrailReach::TrailReach(const S::ScenePackage& pkg) : package_(&pkg) {
 
 std::optional<std::uint32_t> TrailReach::of(std::uint32_t read) const {
   if (trails_.empty()) return std::nullopt;
+  const auto* reads = package_->composition()->reads();
+  if (!reads || read >= reads->size()) return std::nullopt;
+  return of(ReadAt::of(*reads->Get(read)));
+}
+
+std::optional<std::uint32_t> TrailReach::of(const ReadAt& read) const {
+  if (trails_.empty() || read.node >= children_.size()) return std::nullopt;
   const S::Composition& comp = *package_->composition();
   const auto* reads = comp.reads();
-  if (read >= reads->size()) return std::nullopt;
   const ValueRoots& roots = *roots_;
-  std::vector<char> seen(reads->size(), 0);
-  std::vector<std::uint32_t> queue{read}, sub;
-  seen[read] = 1;
+  std::vector<char> seen(reads ? reads->size() : 0, 0);
+  std::vector<ReadAt> queue{read};
+  std::vector<std::uint32_t> sub;
   for (std::size_t q = 0; q < queue.size(); ++q) {
-    const std::uint32_t r = queue[q];
-    const S::Read& e = *reads->Get(r);
-    if (is_box(e.channel()) && e.node() < children_.size()) {
+    const ReadAt e = queue[q];
+    if (is_box(e.channel) && e.node < children_.size()) {
       sub.clear();
-      subtree(e.node(), children_, sub);
+      subtree(e.node, children_, sub);
       for (std::uint32_t m : sub)
         if (trails_[m]) return m;
     }
     // What the read's value is computed from, and what those values read in turn.
-    for (const ReadSource& src : read_sources(comp, r)) {
+    for (const ReadSource& src : read_sources(comp, e)) {
       const auto from = src.property ? roots.property(src.node, *src.property) : roots.geometry(src.node);
       if (from.empty()) continue;
       for (std::uint32_t next : reads_of(graph_, from))
         if (next < seen.size() && !seen[next]) {
           seen[next] = 1;
-          queue.push_back(next);
+          queue.push_back(ReadAt::of(*reads->Get(next)));
         }
     }
   }

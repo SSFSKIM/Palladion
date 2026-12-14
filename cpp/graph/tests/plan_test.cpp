@@ -423,6 +423,123 @@ TEST(Fusion, NotAcrossAFormWithNoRoundingFunction) {
   EXPECT_TRUE(p.plan->chains.empty());
 }
 
+// A one-element shutter list must not force a full overlay and picture between the resolve and output.
+TEST(Fusion, SingletonCompositeReachesSinkOnlyWhenKept) {
+  for (auto cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    World w(true, cls);
+    std::string e;
+    ASSERT_TRUE(fused(w.r, "direct", {{"engine.overlay2d", "standin.tier0", 0},
+                                       {"engine.composite", "standin.composite", 1},
+                                       {"engine.encode", "standin.encode", 0}}, true, &e)) << e;
+    // A single overlay held across the shutter still passes through the running sum eight
+    // times. A singleton kernel is not an implementation of that arithmetic.
+    const Graph still = built(today_2d(*w.snapshot()));
+    const ResolvedPreset exposure = w.preset({}, 8);
+    const Planned held = plan_of(still, exposure, w.r);
+    ASSERT_TRUE(held.plan) << held.error;
+    EXPECT_TRUE(held.plan->chains.empty());
+    const Instantiated broadcast = instance_of(w, still, held, exposure, Answer::Keep);
+    ASSERT_TRUE(broadcast.instance) << broadcast.error;
+    unsigned added = 0;
+    for (const auto& label : broadcast.instance->units.back().labels.passes)
+      if (label.find(".composite[") != std::string::npos) ++added;
+    EXPECT_EQ(added, 8u);
+    const ResolvedPreset pr = w.preset();
+    for (bool cache : {false, true}) {
+      const Graph g = built(today_2d(*w.snapshot(), false, cache));
+      const Planned p = plan_of(g, pr, w.r);
+      ASSERT_TRUE(p.plan) << p.error;
+      for (auto answer : {Answer::Keep, Answer::Read, Answer::Publish}) {
+        const Instantiated in = instance_of(w, g, p, pr, answer);
+        ASSERT_TRUE(in.instance) << in.error;
+        const bool direct = answer == Answer::Keep && !cache;
+        const Unit& host = in.instance->units.back();
+        EXPECT_EQ(elided(*in.instance), direct ? 2u : 0u);
+        EXPECT_EQ(slot_of(host, "t.overlay.") < 0, direct);
+        EXPECT_EQ(slot_of(host, "t.picture.") < 0, direct);
+        EXPECT_GE(slot_of(host, "t.readback8."), 0);
+      }
+    }
+  }
+}
+
+TEST(Fusion, OneReadPerViewDoesNotMakeAShutterAChain) {
+  World w(true);
+  std::string e;
+  ASSERT_TRUE(fused(w.r, "view-step", {{"engine.view3d", "standin.abuf", 0},
+                                        {"engine.composite", "standin.composite", 0}}, true, &e)) << e;
+  for (unsigned steps : {1u, 2u, 8u}) {
+    const ResolvedPreset pr = w.preset({}, steps);
+    const Graph g = built(today_3d(*w.snapshot(), steps));
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    const Instantiated in = instance_of(w, g, p, pr, Answer::Keep);
+    ASSERT_TRUE(in.instance) << in.error;
+    const Unit& host = in.instance->units.back();
+    EXPECT_EQ(elided(*in.instance), steps == 1 ? 1u : 0u);
+    EXPECT_GE(slot_of(host, "t.overlay."), 0);  // the other port remains an input
+    EXPECT_EQ(slot_of(host, "y10.v1.") < 0, steps == 1);
+  }
+}
+
+// A reduction owns all sibling producers or none. Its callback must still be able
+// to read the overlay, and its result must leave through the consumer's own slot.
+FusedForm view_fold(unsigned steps) {
+  FusedForm f;
+  f.id = "test.view_fold";
+  f.chain = {{"engine.view3d", "standin.abuf", 0}, {"engine.composite", "standin.composite", 0}};
+  f.reduction_steps = steps;
+  f.classes = {DeviceClass::AppleTile, DeviceClass::VulkanCore};
+  f.exec.plan = [steps](std::span<const NodeShape> links, const PlanContext&) {
+    EXPECT_EQ(links.size(), steps + 1);
+    Fragment result;
+    result.passes = {pass("fold", gpu::PassKind::Compute,
+                          {use(SlotRef::input(1, SlotRef::kStep, SlotRef::kAll, Port::Main, steps), gpu::Access::Read, gpu::kStageCompute),
+                           use(SlotRef::output(Port::Main, SlotRef::kAll, steps), gpu::Access::Write, gpu::kStageCompute, 0, true)},
+                          Axis::Step)};
+    return result;
+  };
+  runs(f.exec, module("test.fold"));
+  return f;
+}
+
+TEST(Fusion, OrderedReductionIsAtomicAcrossAllItsInputs) {
+  World w(true);
+  std::string e;
+  ASSERT_TRUE(w.r.add_fused(view_fold(8), &e)) << e;
+  const auto g = built(today_3d(*w.snapshot(), 8));
+  const auto pr = w.preset({}, 8);
+  const auto p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  ASSERT_EQ(p.plan->chains.size(), 1u);
+  for (const auto answer : {Answer::Keep, Answer::Read, Answer::Publish}) {
+    unsigned views = 0;
+    const auto in = instance_of(w, g, p, pr, Answer::Keep, [&](const ProductRequest& req) {
+      return req.label.starts_with("y10.") && ++views == 4 ? answer : Answer::Keep;
+    });
+    ASSERT_TRUE(in.instance) << in.error;
+    const auto& u = in.instance->units.back();
+    EXPECT_EQ(views, 8u);
+    EXPECT_EQ(elided(*in.instance), answer == Answer::Keep ? 8u : 0u);
+    EXPECT_EQ(slot_of(u, "y10.v1.") < 0, answer == Answer::Keep);
+    EXPECT_GE(slot_of(u, "t.overlay."), 0);
+    EXPECT_GE(slot_of(u, "t.picture."), 0);
+  }
+  const auto short_run = plan_of(built(today_3d(*w.snapshot(), 2)), w.preset({}, 2), w.r);
+  ASSERT_TRUE(short_run.plan) << short_run.error;
+  EXPECT_TRUE(short_run.plan->chains.empty());
+}
+
+TEST(Fusion, AReductionNeedsAnOrderedListAndItsExactArity) {
+  World w(true);
+  std::string e;
+  EXPECT_FALSE(w.r.add_fused(view_fold(1), &e));
+  auto f = view_fold(8);
+  f.id = "scalar";
+  f.chain = {{"engine.composite", "standin.composite", 0}, {"engine.encode", "standin.encode", 0}};
+  EXPECT_FALSE(w.r.add_fused(std::move(f), &e));
+}
+
 TEST(Fusion, NotWhenUnfusedIsOn) {
   World w;
   const ResolvedPreset pr = w.preset({{"unfused", 1}});
