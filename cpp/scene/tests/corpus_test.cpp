@@ -1,12 +1,18 @@
 // N1's corpus (the plan's D9): a named fixture for each branch of the two mirrors (the record
 // writer, writer.cpp; the analysis of what varies, varies.cpp), each compared with the present
 // evaluator in every mode of `--all-modes` (corpus.h expect_same).
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <numbers>
+#include <set>
+#include <string_view>
 
 #include "corpus.h"
+#include "k5d_clip_fixtures.h"
+#include "palladion/scene/scene_cache.h"
 #include "program.h"     // Varies (the stepped spans)
 #include "scene_impl.h"  // eval::switched_draws, K5.d's count (tests)
 #include "hand_glyphs.h"
@@ -126,60 +132,231 @@ TEST(SceneCorpus, UnderAZoomingViewGroup) {
   expect_same("view-group", *built);
 }
 
-/// K5.d's switch guard (D11, until M3b carries the re-based form; M3b's carry replaces these tests
-/// with byte equality past the switch): under a view group, a square that moves out past kRebaseM0
-/// frame units (2,000 at the end) and a constant one that stays near. Frames below the switch are
-/// compared as ever; a frame past it is one trunk writes (its writer counts draws past the switch),
-/// and N1 refuses it by name, counted apart from refused_one_side.
-/// A fixture that crosses the switch: in every mode, frames past the switch, and every other
-/// bucket 0 (refused_both included: a frame past the scene's end is evaluated as the end holds it,
-/// so it is past the switch or compared like any other); production is asked for the compared
-/// frames only. Returns the results.
-std::vector<VerifyResult> past_switch_frames(const std::string& name, const Built& b) {
-  std::vector<VerifyResult> out = expect_same(name, b, {}, true);
-  for (const VerifyResult& r : out) {
-    EXPECT_GT(r.refused_past_switch, 0u) << name << ": " << summary(r);
-    EXPECT_EQ(r.refused_both, 0u) << name << ": " << summary(r);
-    EXPECT_EQ(r.oracle_frames, r.frames - r.refused_past_switch) << name << ": " << summary(r);
+/// K5.d's re-based form, carried (D11, D18's eighth property). Under a view group that zooms from
+/// 1 to 2,000 over frames 0 to 20, a square at its centre: in view below the switch, and past it
+/// re-based about its anchor, own, per step, as production writes it (its stroke, beyond the frame,
+/// culled). And a square that moves out to 2,000 frame units under a still group, and a still
+/// square under a camera that pans 2,000 frame units away, each culled past the switch. Every frame
+/// of every mode equals production.
+/// A draw in view at exceptional values (compare.h's range): a factor of its placement or width
+/// below the group, or of the header, outside the exponent range in which the registered bound's
+/// derivation holds. Such a draw is written own, with production's width, transform and scene map,
+/// at every step it is met again, and counted (own_by_range); every frame of every mode equals
+/// production, so no key is split or merged. The cases, each a square under a group under the view
+/// group (scales g at the group, a and b below it, width w):
+/// - kept by production, dropped by the factored product (g 1e200, a and b 1e-200, w 1e200);
+/// - dropped by production, kept by it (1e-200, 1e-200, 1e200, w 1e200);
+/// - the first with g stepping to 1e200 under a still camera;
+/// - two consecutive exceptional values of g (1e200, then 2e200: production's width 1, then 2), then
+///   a pan, on one worker in order (in-order-s1), so a record kept from the first is caught;
+/// - both widths showing, the reassociated product far off (g 2^1000, a 2^-600, b 3 x 2^-476,
+///   w 2^74: production 0.75, the factored product 1);
+/// - a stroke production never draws while g steps between 1e-200 and 0, whose frames production
+///   keys alike.
+TEST(SceneCorpus, ADrawInViewAtExceptionalValuesIsWrittenOwn) {
+  struct Case {
+    const char* name;
+    double g, a, b, w;
+    std::vector<std::pair<std::int64_t, double>> steps;  // (frame, g from then on)
+    bool pan = false;
+    bool own_records = true;  // production draws a record of it that is written own
+  };
+  const std::vector<Case> cases = {
+      {"range-kept-by-production", 1e200, 1e-200, 1e-200, 1e200, {}},
+      {"range-dropped-by-production", 1e-200, 1e-200, 1e200, 1e200, {}, false, false},
+      {"range-stepped", 1, 1e-200, 1e-200, 1e200, {{4, 1e200}}},
+      {"range-two-values-then-a-pan", 1e200, 1e-200, 1e-200, 1e200, {{3, 2e200}}, true},
+      {"range-both-show", std::ldexp(1.0, 1000), std::ldexp(1.0, -600), 3 * std::ldexp(1.0, -476), std::ldexp(1.0, 74), {}},
+      {"range-never-drawn", 1e-200, 1e-200, 1e200, 1e200, {{3, 0}, {6, 1e-200}}, false, false},
+  };
+  for (const Case& c : cases) {
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    s.base(view, P::StrokeScale, constant({c.g}));  // before the first step too
+    if (!c.steps.empty()) {
+      double from = c.g;
+      for (const auto& [frame, to] : c.steps) {
+        s.tween(view, P::StrokeScale, span(frame, 1), constant({from}), constant({to}));
+        from = to;
+      }
+    }
+    if (c.pan) s.tween(view, P::Translation, span(5, 3), constant({0, 0, 0}), constant({0.5, -0.25, 0}));
+    const auto mid = s.group(view);
+    s.base(mid, P::StrokeScale, constant({c.a}));
+    const auto sq = s.path(mid, unit_square());
+    styled(s, sq, c.w);
+    s.base(sq, P::StrokeScale, constant({c.b}));
+    styled(s, s.path(view, unit_square()));  // an ordinary draw in view beside it
+    span.finish(10);
+    auto built = build(s);
+    ASSERT_TRUE(built) << c.name;
+    expect_same(c.name, *built);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    std::size_t own = 0;
+    for (std::int64_t f = 0; f < 10; ++f) {
+      ir::Diagnostics x;
+      const auto desc = w.describe(f, 1, x);
+      ASSERT_TRUE(desc) << messages(x);
+      for (const Draw2* r : desc->overlay[0]->draws) own += r->place == Place::Own;
+    }
+    // Where production draws no stroke of it, its stroke is written own and so left out, and its fill,
+    // which reads no stroke scale, stays in view.
+    EXPECT_EQ(own > 0, c.own_records) << c.name;
+    EXPECT_GT(w.counts().own_by_range, 0u) << c.name;
   }
-  EXPECT_FALSE(out.empty()) << name;
-  return out;
 }
 
-TEST(SceneCorpus, AFramePastKFiveDsSwitchIsRefusedByName) {
+TEST(SceneCorpus, AFramePastKFiveDsSwitchIsWrittenReBased) {
+  enum class Move { Zoom, Out, Pan };
+  for (Move move : {Move::Zoom, Move::Out, Move::Pan}) {
+    const bool zoom = move == Move::Zoom;
+    const char* name = zoom ? "past-switch-zoom" : move == Move::Out ? "past-switch" : "past-switch-pan";
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    const auto square = s.path(view, unit_square());
+    styled(s, square);
+    if (zoom)
+      s.tween(view, P::Scale, span(0, 20), constant({1, 1, 1}), constant({2000, 2000, 1}));
+    else if (move == Move::Out)
+      s.tween(square, P::Translation, span(0, 20), constant({0, 0, 0}), constant({2000, 0, 0}));
+    else
+      s.tween(view, P::Translation, span(0, 20), constant({0, 0, 0}), constant({-2000, 0, 0}));
+    span.finish(24);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    expect_same(name, *built);
+    ir::Diagnostics d;
+    // D18's second figure: past the switch both ways, the decision's form the same each way here
+    // (the zoom's square written re-based; the others culled there, and so not counted).
+    if (const auto c = view_form_counts(built->file, 1, 0, -1, d)) {
+      if (zoom) EXPECT_GT(c->past_switch_world, 0u) << name;
+      EXPECT_EQ(c->past_switch_composed, c->past_switch_world) << name;
+      EXPECT_EQ(c->other_form, 0u) << name;
+    } else {
+      ADD_FAILURE() << messages(d);
+    }
+    auto e = eval::SceneEvaluator::create(*built->container, d);
+    ASSERT_TRUE(e) << messages(d);
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    const auto places = [&](std::int64_t f) {
+      ir::Diagnostics x;
+      const auto desc = w.describe(f, 1, x);
+      EXPECT_TRUE(desc) << messages(x);
+      std::vector<Place> out;
+      if (desc) {
+        for (const Draw2* r : desc->overlay[0]->draws) out.push_back(r->place);
+        // A step left with no draw in view (culled past the switch) carries no header.
+        const bool in_view = std::count(out.begin(), out.end(), Place::InView) > 0;
+        EXPECT_EQ(desc->overlay[0]->header.has_value(), in_view) << "frame " << f;
+      }
+      return out;
+    };
+    EXPECT_EQ(places(0), std::vector<Place>(2, Place::InView));
+    EXPECT_EQ(eval::switched_draws(*e), 0u);
+    ASSERT_TRUE(e->snapshot(22, 1, d)) << messages(d);
+    EXPECT_GT(eval::switched_draws(*e), 0u);  // trunk writes frame 22 with its draw past the switch
+    EXPECT_EQ(places(22), zoom ? std::vector<Place>{Place::Own} : std::vector<Place>{}) << name;
+    if (move != Move::Pan) continue;
+    // The camera alone culls the square: at the first culled position the step has no header and
+    // its draws differ from the neighbouring position's, so its hash does too (no merge by the
+    // header's absence).
+    std::int64_t culled = 1;
+    for (ir::Diagnostics x; culled < 22; ++culled)
+      if (const auto desc = w.describe(culled, 1, x); desc && desc->overlay[0]->draws.empty()) break;
+    ASSERT_LT(culled, 22);
+    ir::Diagnostics x;
+    const auto before = w.describe(culled - 1, 1, x), at = w.describe(culled, 1, x);
+    ASSERT_TRUE(before && at) << messages(x);
+    EXPECT_FALSE(before->overlay[0]->draws.empty());
+    EXPECT_TRUE(before->overlay[0]->header);
+    EXPECT_FALSE(at->overlay[0]->header);
+    EXPECT_NE(before->overlay[0]->hash, at->overlay[0]->hash);
+    EXPECT_NE(before->digest, at->digest);
+  }
+}
+
+/// C3's three clipped plots at K5.d's switch (cpp/eval/tests/k5d_clip_fixtures.h, included from
+/// where it is): the y-edge tie, the panned crossing (plain, then cut and re-based about frame 11)
+/// and the turned world, each equal to production in every mode; their cuts' bounds come from the
+/// clip, kept with the cut (D11).
+TEST(SceneCorpus, CThreesClippedPlotsAtTheSwitchEqualProduction) {
+  using Make = eval::test::K5dClipFixture (*)(Package&);
+  for (const auto& [name, make] : {std::pair<const char*, Make>{"k5d-y-edge-tie", eval::test::k5d_y_edge_tie},
+                                   {"k5d-panned-crossing", eval::test::k5d_panned_crossing},
+                                   {"k5d-turned-world", eval::test::k5d_turned_world}}) {
+    Package s;
+    make(s);
+    auto built = build(s);
+    ASSERT_TRUE(built) << name;
+    const std::vector<VerifyResult> r = expect_same(name, *built);
+    if (std::string_view(name) != "k5d-panned-crossing") continue;
+    // The crossing: in view while plain; past the switch the decision is re-based and the plot,
+    // panned off the view, culled: no draw, as production writes none. A culled step carries no
+    // header, so the camera panning over it splits no production key.
+    for (const VerifyResult& x : r) EXPECT_EQ(x.split_view, 0u) << summary(x);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    std::set<Place> seen;
+    std::size_t empty = 0;
+    for (std::int64_t f = 0; f < 21; ++f)
+      if (const auto desc = w.describe(f, 1, d)) {
+        const bool none = desc->overlay[0]->draws.empty();
+        empty += none;
+        if (none) EXPECT_FALSE(desc->overlay[0]->header) << "frame " << f;
+        for (const Draw2* r : desc->overlay[0]->draws) seen.insert(r->place);
+      }
+    EXPECT_EQ(seen, std::set<Place>{Place::InView}) << messages(d);
+    EXPECT_GT(empty, 0u);
+  }
+}
+
+/// D11's reuse across frames: a clipped plot in view goes to K5.d's decision (its plain test is the
+/// cut's bounds), which reads the cut before the narrowing memo is asked. A colour-only change
+/// under a still camera writes its record again in every frame; the cut it reads is the worker's
+/// cut memo's, keyed by what drawn_path reads, so the curve is cut once.
+TEST(SceneCorpus, AColourChangeUnderAStillCameraCutsAClippedPlotOnce) {
   Package s;
   Spans span{s, {}};
   const auto view = s.group();
   s.pkg->composition->view_group = view;
-  const auto near = s.path(view, unit_square());
-  styled(s, near);
-  const auto far = s.path(view, unit_square());
-  styled(s, far);
-  s.tween(far, P::Translation, span(0, 20), constant({0, 0, 0}), constant({2000, 0, 0}));
-  span.finish(24);
+  const E t = s.b.param(0);
+  const auto plot = s.curve(view, t, sin(t * 3.0), -2, 2);
+  styled(s, plot, 0.03, 0);
+  s.tween(plot, P::StrokeColor, span(1, 10), constant({0.9, 0.9, 0.9}), constant({0.2, 0.9, 0.3}));
+  span.finish(12);
   auto built = build(s);
   ASSERT_TRUE(built);
-  past_switch_frames("past-switch", *built);
+  expect_same("colour-over-a-clipped-plot", *built);
   ir::Diagnostics d;
-  auto e = eval::SceneEvaluator::create(*built->container, d);
-  ASSERT_TRUE(e) << messages(d);
   const auto o = OpenedScene::open(built->file, d);
   ASSERT_TRUE(o) << messages(d);
-  Worker w(o);
-  ir::Diagnostics below, beyond;
-  EXPECT_TRUE(w.describe(2, 1, below)) << messages(below);  // 200 frame units out: below the switch
-  EXPECT_EQ(eval::switched_draws(*e), 0u);
-  ASSERT_TRUE(e->snapshot(22, 1, d)) << messages(d);
-  EXPECT_GT(eval::switched_draws(*e), 0u);  // trunk writes frame 22 with its draw past the switch
-  EXPECT_FALSE(w.describe(22, 1, beyond));
-  EXPECT_NE(messages(beyond).find("node " + std::to_string(far) + " is past K5.d's switch"), std::string::npos)
-      << messages(beyond);
-  EXPECT_EQ(w.counts().refused_past_switch, 1u);
+  for (std::uint32_t steps : {1u, 8u}) {
+    Worker w(o);
+    ir::Diagnostics x;
+    ASSERT_TRUE(w.describe(0, steps, x)) << messages(x);
+    const std::uint64_t cut = w.counts().curves_cut, made = w.counts().records_made;
+    EXPECT_GT(cut, 0u);
+    for (std::int64_t f = 1; f < 12; ++f) ASSERT_TRUE(w.describe(f, steps, x)) << messages(x);
+    EXPECT_GT(w.counts().records_made, made) << steps << " steps: the colour writes the record again";
+    EXPECT_EQ(w.counts().curves_cut, cut) << steps << " steps";
+    EXPECT_GT(w.counts().cut.hits, 0u) << steps << " steps";
+  }
 }
 
-/// The same guard on a resident record: a constant square 3,000 frame units out under a still view
-/// group refuses every frame by name, from its record realized once.
-TEST(SceneCorpus, AResidentDrawPastKFiveDsSwitchRefusesEveryFrame) {
+/// The same on a resident record: a constant square 3,000 frame units out under a still view
+/// group, re-based in its record realized once, every frame equal to production.
+TEST(SceneCorpus, AResidentDrawPastKFiveDsSwitchIsReBasedOnce) {
   Package s;
   const auto view = s.group();
   s.pkg->composition->view_group = view;
@@ -191,20 +368,13 @@ TEST(SceneCorpus, AResidentDrawPastKFiveDsSwitchRefusesEveryFrame) {
   s.t().root = s.frames(6);
   auto built = build(s);
   ASSERT_TRUE(built);
-  for (const VerifyResult& r : past_switch_frames("past-switch-resident", *built))
-    EXPECT_EQ(r.refused_past_switch, r.frames) << summary(r);
-  // A contact sheet whose frames are all refused counts nothing realized against nothing
-  // referenced; it is still no sheet, and it says why.
+  expect_same("past-switch-resident", *built);
   ir::Diagnostics d;
   const auto sheet = contact_sheet(built->file, 12, 1, d);
   ASSERT_TRUE(sheet) << messages(d);
   EXPECT_EQ(sheet->requested, 12u);
-  EXPECT_EQ(sheet->described, 0u);
-  EXPECT_FALSE(sheet->ok());
-  ASSERT_EQ(sheet->refused.size(), sheet->frames.size());
-  EXPECT_NE(sheet->refused.front().second.find("past K5.d's switch"), std::string::npos)
-      << sheet->refused.front().second;
-  // And a sheet of no frames, or of no shutter step, is refused rather than passed empty.
+  EXPECT_TRUE(sheet->ok());
+  // A sheet of no frames, or of no shutter step, is refused rather than passed empty.
   for (const auto& [count, steps] : {std::pair{0u, 1u}, std::pair{12u, 0u}}) {
     ir::Diagnostics z;
     EXPECT_FALSE(contact_sheet(built->file, count, steps, z)) << count << " frames, " << steps << " steps";
@@ -212,12 +382,10 @@ TEST(SceneCorpus, AResidentDrawPastKFiveDsSwitchRefusesEveryFrame) {
   }
 }
 
-/// The guard refuses first and alone: a frame with a draw past the switch (a square 3,000 frame
-/// units out under the view group) and a transform that is not finite (a square outside it at
-/// scale 1e200), which production refuses for its own reason, is refused by name as past the
-/// switch and goes to that bucket, neither compared nor one-sided, with no abort under the
-/// self-check.
-TEST(SceneCorpus, AFramePastTheSwitchThatProductionRefusesIsInTheSwitchsBucket) {
+/// A frame with a draw past the switch (a square 3,000 frame units out under the view group) and a
+/// transform that is not finite (a square outside it at scale 1e200), which production refuses for
+/// its own reason: refused by both, with the same messages, in every mode.
+TEST(SceneCorpus, AFramePastTheSwitchThatProductionRefusesIsRefusedAlike) {
   Package s;
   const auto view = s.group();
   s.pkg->composition->view_group = view;
@@ -230,29 +398,14 @@ TEST(SceneCorpus, AFramePastTheSwitchThatProductionRefusesIsInTheSwitchsBucket) 
   s.t().root = s.frames(4);
   auto built = build(s);
   ASSERT_TRUE(built);
-  for (const VerifyResult& r : past_switch_frames("past-switch-and-not-finite", *built))
-    EXPECT_EQ(r.refused_past_switch, r.frames) << summary(r);
-  ir::Diagnostics d;
-  auto e = eval::SceneEvaluator::create(*built->container, d);
-  ASSERT_TRUE(e) << messages(d);
-  const auto o = OpenedScene::open(built->file, d);
-  ASSERT_TRUE(o) << messages(d);
-  Worker w(o);
-  ir::Diagnostics got, want;
-  EXPECT_FALSE(w.describe(1, 1, got));
-  EXPECT_NE(messages(got).find("node " + std::to_string(far) + " is past K5.d's switch"), std::string::npos)
-      << messages(got);
-  EXPECT_EQ(messages(got).find("SNAPSHOT_INVALID"), std::string::npos) << messages(got);
-  EXPECT_EQ(w.counts().refused_past_switch, 1u);
-  EXPECT_FALSE(e->snapshot(1, 1, want));  // production refuses it for its own reason
-  EXPECT_NE(messages(want).find("SNAPSHOT_INVALID"), std::string::npos) << messages(want);
+  for (const VerifyResult& r : expect_same("past-switch-and-not-finite", *built))
+    EXPECT_EQ(r.refused_both, r.frames) << summary(r);
 }
 
-/// The guard decides before any validation: one draw both past the switch and not finite (a
-/// square and its parent under the view group, each at x scale 1e200, so its world's x scale is
-/// infinite), which production writes plain and refuses as not finite, is refused by name as past
-/// the switch, in every mode, with no SNAPSHOT_INVALID beside it.
-TEST(SceneCorpus, ADrawPastTheSwitchWhoseTransformIsNotFiniteIsInTheSwitchsBucket) {
+/// One draw both past the switch and not finite (a square and its parent under the view group, each
+/// at x scale 1e200, so its world's x scale is infinite): K5.d keeps it plain (a world entry that is
+/// not finite), production writes it plain and refuses it as not finite, and so does N1, alike.
+TEST(SceneCorpus, ADrawPastTheSwitchWhoseTransformIsNotFiniteIsRefusedAlike) {
   Package s;
   const auto view = s.group();
   s.pkg->composition->view_group = view;
@@ -264,21 +417,8 @@ TEST(SceneCorpus, ADrawPastTheSwitchWhoseTransformIsNotFiniteIsInTheSwitchsBucke
   s.t().root = s.frames(4);
   auto built = build(s);
   ASSERT_TRUE(built);
-  for (const VerifyResult& r : past_switch_frames("past-switch-not-finite-one-draw", *built))
-    EXPECT_EQ(r.refused_past_switch, r.frames) << summary(r);
-  ir::Diagnostics d;
-  auto e = eval::SceneEvaluator::create(*built->container, d);
-  ASSERT_TRUE(e) << messages(d);
-  const auto o = OpenedScene::open(built->file, d);
-  ASSERT_TRUE(o) << messages(d);
-  Worker w(o);
-  ir::Diagnostics got, want;
-  EXPECT_FALSE(w.describe(1, 1, got));
-  EXPECT_NE(messages(got).find("node " + std::to_string(square) + " is past K5.d's switch"), std::string::npos)
-      << messages(got);
-  EXPECT_EQ(messages(got).find("SNAPSHOT_INVALID"), std::string::npos) << messages(got);
-  EXPECT_FALSE(e->snapshot(1, 1, want));  // production writes it plain and refuses it as not finite
-  EXPECT_NE(messages(want).find("SNAPSHOT_INVALID"), std::string::npos) << messages(want);
+  for (const VerifyResult& r : expect_same("past-switch-not-finite-one-draw", *built))
+    EXPECT_EQ(r.refused_both, r.frames) << summary(r);
 }
 
 /// A step clip (C3 AD13, #284; D11): N1 opens with default EvaluatorOptions, so every StepClip
@@ -444,21 +584,80 @@ TEST(SceneCorpus, AStepTrail) {
   }
 }
 
-/// A trail past K5.d's switch is a resource's case (Writer::past_switch, with its local bounds, the
-/// whole polyline's): its frames there are refused by name, and every other frame equals production.
-TEST(SceneCorpus, AStepTrailPastKFiveDsSwitchIsRefusedByName) {
+/// A trail past K5.d's switch is a resource's case (keeps_plain, with its local bounds, the whole
+/// polyline's; rebased_draws with its resource whole or its range materialised, as production's
+/// Realizer): every frame of every mode equals production after composing. Its steps hold no draw
+/// in view (the trails past the switch are written own or culled, and before the first sample they
+/// draw nothing), so none carries a header.
+TEST(SceneCorpus, AStepTrailPastKFiveDsSwitchEqualsProductionAfterComposing) {
   auto built = trailed(3, nullptr, true);
   ASSERT_TRUE(built);
-  past_switch_frames("step-trail-past-switch", *built);
-  // Before its first sample a trail draws nothing, so its frame is not refused: production writes it.
+  expect_same("step-trail-past-switch", *built);
   ir::Diagnostics d;
   const auto o = OpenedScene::open(built->file, d);
   ASSERT_TRUE(o) << messages(d);
   Worker w(o);
-  EXPECT_TRUE(w.describe(0, 1, d)) << messages(d);
-  ir::Diagnostics beyond;
-  EXPECT_FALSE(w.describe(3, 1, beyond));
-  EXPECT_NE(messages(beyond).find("past K5.d's switch"), std::string::npos) << messages(beyond);
+  for (std::int64_t f : {0, 3, 7, 10, 14}) {
+    const auto desc = w.describe(f, 1, d);
+    ASSERT_TRUE(desc) << "frame " << f << "\n" << messages(d);
+    for (const Draw2* r : desc->overlay[0]->draws) EXPECT_NE(r->place, Place::InView) << "frame " << f;
+    EXPECT_FALSE(desc->overlay[0]->header) << "frame " << f;
+  }
+}
+
+/// A trail in view under a panning camera (D18 with C3 V7): every frame of every mode equals
+/// production after composing. A frame whose span overlaps a clip writes the trails' records again
+/// (a running trail); every other frame is a camera frame and writes none (a finished or waiting
+/// trail, kept as moved). Before the first sample the trails draw nothing and the step's only other
+/// draw is outside the group, so it holds no draw in view and carries no header.
+TEST(SceneCorpus, AStepTrailInViewUnderAPanningCamera) {
+  std::vector<std::pair<std::int64_t, std::int64_t>> clips;
+  auto built = trailed(3, &clips, false, true);
+  ASSERT_TRUE(built);
+  expect_same("step-trail-pan", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  for (std::uint32_t steps : {1u, 8u}) {
+    Worker w(o);
+    for (std::int64_t f = 0; f < 16; ++f) {
+      const std::uint64_t made = w.counts().records_made;
+      const auto desc = w.describe(f, steps, d);
+      ASSERT_TRUE(desc) << "frame " << f << "\n" << messages(d);
+      bool in_view = false;
+      for (const auto& st : desc->overlay) {
+        bool any = false;
+        for (const Draw2* r : st->draws) any = any || r->place == Place::InView;
+        EXPECT_EQ(st->header.has_value(), any) << "frame " << f << " at " << steps;
+        in_view = in_view || any;
+      }
+      if (f == 0) EXPECT_FALSE(in_view) << "before the first sample, at " << steps;
+      bool overlaps = f == 0;
+      for (const auto& [start, stop] : clips) overlaps = overlaps || (start <= f && f <= stop);
+      EXPECT_EQ(w.counts().records_made > made, overlaps) << "frame " << f << " at " << steps;
+    }
+  }
+}
+
+/// The trail fixtures as packages, for `pld-scene verify` on a build host: keep 3 and keep 0, past
+/// the switch, and in view under a pan. PLD_TRAIL_WRITE names the directory.
+TEST(SceneCorpus, DISABLED_WriteTrailPackages) {
+  const char* dir = std::getenv("PLD_TRAIL_WRITE");
+  ASSERT_TRUE(dir) << "PLD_TRAIL_WRITE names the directory the packages are written to";
+  const std::pair<const char*, std::unique_ptr<Built>> made[] = {
+      {"step_trail_keep3", trailed(3)},
+      {"step_trail_keep0", trailed(0)},
+      {"step_trail_past_switch", trailed(3, nullptr, true)},
+      {"step_trail_pan", trailed(3, nullptr, false, true)}};
+  for (const auto& [name, b] : made) {
+    ASSERT_TRUE(b) << name;
+    const std::string path = std::string(dir) + "/" + name + ".pldn";
+    std::FILE* f = std::fopen(path.c_str(), "wb");
+    ASSERT_TRUE(f) << path;
+    ASSERT_EQ(std::fwrite(b->file.data(), 1, b->file.size(), f), b->file.size());
+    std::fclose(f);
+    std::printf("%s: %zu bytes\n", path.c_str(), b->file.size());
+  }
 }
 
 /// A trail's geometry varies over a span exactly when the span overlaps a clip of its track: a
@@ -588,7 +787,7 @@ TEST(SceneCorpus, CurvesAndExprPaths) {
 TEST(SceneCorpus, ATrimmedPoleCurveUnderAMovingViewIsCut) {
   // C3 V7's A2: a trimmed curve is cut to the view after its trim (curve_clip.h). 1/x under a view
   // group that pans while its TrimEnd rises: plain while the view is centred, past K5.d's switch
-  // once it moves.
+  // once it moves, where the writer writes it re-based (rebased_draws) as production does.
   Package s;
   Spans span{s, {}};
   const auto view = s.group();
@@ -601,7 +800,11 @@ TEST(SceneCorpus, ATrimmedPoleCurveUnderAMovingViewIsCut) {
   span.finish(24);
   auto built = build(s);
   ASSERT_TRUE(built);
-  past_switch_frames("trimmed-pole-moving-view", *built);
+  expect_same("trimmed-pole-moving-view", *built);
+  ir::Diagnostics d;
+  const auto c = view_form_counts(built->file, 1, 0, -1, d);
+  ASSERT_TRUE(c) << messages(d);
+  EXPECT_GT(c->past_switch_world, 0u);
 }
 
 TEST(SceneCorpus, AClosedLoopCutToTheViewKeepsItsSeam) {
@@ -763,6 +966,275 @@ TEST(SceneCorpus, AnimatedPaintOrderWithNaN) {
   expect_same("paint-order", *built);
 }
 
+TEST(SceneCorpus, MoversAmongConstantSiblingsNestedAndHidden) {
+  // D6's paint walk with movers (a node whose ZIndex or PaintRank can vary) among constant
+  // siblings: a mover at the roots; movers crossing constant ranks, and tying with one (the
+  // sibling index decides); a mover group holding a mover and constant ranks of its own; a mover
+  // under a parent whose visibility varies, and one under a parent hidden at every instant; a
+  // mover whose own visibility varies; a rank that is NaN over a span (NaN sorts as 0); and a
+  // rank stepped once outside every tween's interval.
+  Package s;
+  Spans span{s, {}};
+  auto square = [&](std::uint32_t parent, double x, double y) {
+    const auto n = s.path(parent, unit_square());
+    styled(s, n);
+    s.base(n, P::Translation, constant({x, y, 0}));
+    return n;
+  };
+  const auto left = s.group();
+  std::vector<std::uint32_t> a;
+  for (int k = 0; k < 6; ++k) a.push_back(square(left, 0.2 * k, 0));
+  s.base(a[2], P::ZIndex, constant({1}));
+  s.base(a[4], P::ZIndex, constant({2}));
+  const auto m1 = square(left, 0.1, 0.3);  // crosses a[2] and a[4], ties a[4] at the end
+  s.tween(m1, P::ZIndex, span(2, 10), constant({-1}), constant({2}));
+  const auto m2 = s.group(left);  // a mover group, with a mover and constant ranks inside
+  s.tween(m2, P::PaintRank, span(4, 6), constant({0}), constant({-2}));
+  std::vector<std::uint32_t> b;
+  for (int k = 0; k < 4; ++k) b.push_back(square(m2, 0.2 * k, -0.4));
+  s.base(b[3], P::ZIndex, constant({-1}));
+  s.tween(b[0], P::ZIndex, span(6, 12), constant({0}), constant({5}));
+  const E nan = s.b.constant(0.0) / s.b.constant(0.0);
+  s.base(b[1], P::PaintRank, expr({select(lt(s.b.time(), s.b.constant(0.3)), nan, s.b.constant(-3.0)).id}));
+  a.push_back(square(left, 1.4, 0));  // a constant sibling after the movers
+  const auto blink = s.group();       // visibility varies: its mover is skipped while hidden
+  s.base(blink, P::Visible, expr({lt(sin(s.b.time() * 20.0), s.b.constant(0.0)).id}));
+  std::vector<std::uint32_t> c;
+  for (int k = 0; k < 3; ++k) c.push_back(square(blink, 0.2 * k, -0.8));
+  s.tween(c[1], P::ZIndex, span(3, 9), constant({0}), constant({4}));
+  const auto hidden = s.group();  // hidden at every instant: its mover never draws
+  s.base(hidden, P::Visible, constant({0}));
+  const auto h = square(hidden, 0, 1);
+  square(hidden, 0.2, 1);
+  s.tween(h, P::ZIndex, span(2, 10), constant({0}), constant({3}));
+  const auto root_mover = square(0, -0.5, -1);  // at the roots, before and after `left`
+  s.tween(root_mover, P::ZIndex, span(8, 8), constant({-1}), constant({1}));
+  s.tween(root_mover, P::Visible, span(14, 1), constant({1}), constant({0}));
+  const auto stepped = square(0, 1, 1);  // a rank that changes once, between tweens
+  s.tween(stepped, P::PaintRank, span(16, 0), constant({0}), constant({-4}));
+  for (int k = 0; k < 3; ++k) square(0, -1 + 0.3 * k, 1.2);
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("movers", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  EXPECT_FALSE(o->counts().paint_order_static);
+}
+
+/// A mover whose ancestor's visibility changes while the mover's rank step does not run: the
+/// mover's draw drops out and comes back, equal to the oracle, with no mover placed from the scene
+/// (its place kept from the instant its rank last ran; its ancestors' visibility read every step).
+TEST(SceneCorpus, AMoverUnderAnAncestorThatHidesKeepsItsPlace) {
+  Package s;
+  Spans span{s, {}};
+  const auto parent = s.group();
+  s.tween(parent, P::Visible, span(10, 1), constant({1}), constant({0}));
+  s.tween(parent, P::Visible, span(14, 1), constant({0}), constant({1}));
+  std::vector<std::uint32_t> squares;
+  for (int k = 0; k < 4; ++k) {
+    squares.push_back(s.path(parent, unit_square()));
+    styled(s, squares.back());
+    s.base(squares.back(), P::Translation, constant({0.3 * k, 0, 0}));
+  }
+  s.tween(squares[0], P::ZIndex, span(2, 4), constant({0}), constant({1}));
+  styled(s, s.path(0, unit_square()));  // beside the group: drawn throughout
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("mover-under-a-hiding-ancestor", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  std::vector<std::size_t> drawn;
+  for (std::int64_t f = 0; f < 24; ++f) {
+    const std::uint64_t placed = w.counts().movers_placed;
+    ir::Diagnostics x;
+    const auto desc = w.describe(f, 1, x);
+    ASSERT_TRUE(desc) << messages(x);
+    drawn.push_back(desc->overlay[0]->draws.size());
+    if (f >= 8) EXPECT_EQ(w.counts().movers_placed - placed, 0u) << "frame " << f;
+  }
+  EXPECT_LT(drawn[12], drawn[8]);   // hidden with its parent
+  EXPECT_EQ(drawn[20], drawn[8]);   // and back
+}
+
+/// A mover whose rank tweens while an ancestor hides it: it is placed while its rank moves, hidden
+/// or not, so once the rank settles no frame places it again, the frame it shows again included
+/// (D6's settled steps).
+TEST(SceneCorpus, AMoverWhoseRankMovesWhileHiddenIsPlacedOnlyWhileItMoves) {
+  Package s;
+  Spans span{s, {}};
+  const auto parent = s.group();
+  s.tween(parent, P::Visible, span(10, 1), constant({1}), constant({0}));
+  s.tween(parent, P::Visible, span(16, 1), constant({0}), constant({1}));
+  std::vector<std::uint32_t> squares;
+  for (int k = 0; k < 3; ++k) {
+    squares.push_back(s.path(parent, unit_square()));
+    styled(s, squares.back());
+    s.base(squares.back(), P::Translation, constant({0.3 * k, 0, 0}));
+  }
+  s.tween(squares[0], P::ZIndex, span(12, 2), constant({0}), constant({3}));
+  styled(s, s.path(0, unit_square()));
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("mover-ranked-while-hidden", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  std::uint64_t while_hidden = 0;
+  std::vector<std::size_t> drawn;
+  for (std::int64_t f = 0; f < 24; ++f) {
+    const std::uint64_t placed = w.counts().movers_placed;
+    ir::Diagnostics x;
+    const auto desc = w.describe(f, 1, x);
+    ASSERT_TRUE(desc) << messages(x);
+    drawn.push_back(desc->overlay[0]->draws.size());
+    const std::uint64_t now = w.counts().movers_placed - placed;
+    if (f >= 11 && f < 16) while_hidden += now;
+    if (f >= 16) EXPECT_EQ(now, 0u) << "frame " << f;
+  }
+  EXPECT_GT(while_hidden, 0u);
+  EXPECT_LT(drawn[13], drawn[8]);   // hidden with its parent
+  EXPECT_EQ(drawn[20], drawn[8]);   // and back
+}
+
+/// Only ranks move (two siblings' ZIndex and PaintRank tweened across each other, over a span that
+/// holds inside some frames' shutter intervals and crosses others): a rank's step writes no record
+/// again, so every record of a frame is kept or resident, and every description equals the oracle
+/// at 1 and 8 shutter steps under the self-check. Fails if a record ever comes to read a rank.
+TEST(SceneCorpus, AFrameWhereOnlyARankMovesKeepsItsRecords) {
+  Package s;
+  Spans span{s, {}};
+  std::vector<std::uint32_t> n;
+  for (int k = 0; k < 3; ++k) {
+    n.push_back(s.path(0, unit_square()));
+    styled(s, n.back());
+    s.base(n.back(), P::Translation, constant({0.3 * k, 0.1 * k, 0}));
+  }
+  s.tween(n[0], P::ZIndex, span(2, 10), constant({0}), constant({2}));
+  s.tween(n[2], P::PaintRank, span(4, 8), constant({0}), constant({-3}));
+  span.finish(16);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("only-ranks", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  for (std::uint32_t steps : {1u, 8u}) {
+    Worker w(o);
+    ir::Diagnostics x;
+    // By frame 4 every shutter-step scene exists and has written its records once.
+    for (std::int64_t f = 0; f <= 4; ++f) ASSERT_TRUE(w.describe(f, steps, x)) << messages(x);
+    const std::uint64_t made = w.counts().records_made, placed = w.counts().movers_placed;
+    for (std::int64_t f = 5; f < 16; ++f) ASSERT_TRUE(w.describe(f, steps, x)) << messages(x);
+    EXPECT_EQ(w.counts().records_made, made) << steps << " steps: a rank's step wrote a record again";
+    EXPECT_GT(w.counts().movers_placed, placed) << steps << " steps";
+  }
+}
+
+/// A mover inside an in-world card's content. A card's content is not ordered by the overlay's
+/// paint walk: Writer::card sorts its content with the sort-everything walk (paint()) and writes it
+/// whole in every frame (D3: a kind of record without a list), so it keeps no paint-order state and
+/// equals the oracle as it did.
+TEST(SceneCorpus, AMoverInsideACardsContent) {
+  Package s;
+  Spans span{s, {}};
+  const auto cam = s.camera();
+  s.base(cam, P::Translation, constant({0, -6, 1}));
+  const auto card = s.group(0, S::Embedding::PlanarInWorld);
+  s.base(card, P::Translation, constant({0, 4, 1}));
+  std::vector<std::uint32_t> items;
+  for (int k = 0; k < 4; ++k) {
+    items.push_back(s.path(card, unit_square()));
+    styled(s, items.back());
+    s.base(items.back(), P::Translation, constant({0.3 * k, 0, 0}));
+  }
+  s.tween(items[1], P::ZIndex, span(2, 10), constant({-1}), constant({2}));
+  span.finish(16);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("mover-in-a-card", *built);
+}
+
+/// Many movers under one parent, crossing each other and constant siblings: 715 squares whose
+/// ZIndex tweens from k to 714 - k, among 64 constant ones. Ordering movers at one position is a
+/// sort of them; the walk equals the sort-everything walk at every step (the self-check) and the
+/// oracle in every mode.
+TEST(SceneCorpus, ManyMoversUnderOneParent) {
+  Package s;
+  Spans span{s, {}};
+  const auto parent = s.group();
+  for (int k = 0; k < 715 + 64; ++k) {
+    const auto n = s.path(parent, unit_square());
+    styled(s, n);
+    s.base(n, P::Translation, constant({0.001 * k, 0, 0}));
+    if (k < 715)
+      s.tween(n, P::ZIndex, span(1, 6), constant({double(k)}), constant({double(714 - k)}));
+    else
+      s.base(n, P::ZIndex, constant({double((k - 715) * 11)}));
+  }
+  span.finish(8);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("many-movers-one-parent", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  for (std::int64_t f = 0; f < 8; ++f) {
+    const WorkerCounts before = w.counts();
+    ir::Diagnostics x;
+    ASSERT_TRUE(w.describe(f, 1, x)) << messages(x);
+    const WorkerCounts now = w.counts();
+    std::printf("715 movers under one parent, frame %lld: visits %llu, comparisons %llu, placed %llu\n",
+                static_cast<long long>(f), static_cast<unsigned long long>(now.paint_visits - before.paint_visits),
+                static_cast<unsigned long long>(now.mover_comparisons - before.mover_comparisons),
+                static_cast<unsigned long long>(now.movers_placed - before.movers_placed));
+    EXPECT_LE(now.paint_visits - before.paint_visits, 3u * 715 + 8) << "frame " << f;
+  }
+}
+
+/// A rank constant for an opened scene (a runtime input's) is a constant sibling's key, not a
+/// mover: each opened scene, one per input set (the scene cache keys by effective inputs), has its
+/// own skeleton, a static order, and the order its inputs give.
+TEST(SceneCorpus, ARankFromARuntimeInputIsConstantPerOpenedScene) {
+  Package s;
+  const auto a = s.path(0, unit_square());
+  styled(s, a);
+  const E z = s.slider("z");
+  s.base(a, P::ZIndex, expr({(z * 2.0 - 1.0).id}));
+  const auto b = s.path(0, unit_square());
+  styled(s, b);
+  s.base(b, P::Translation, constant({0.5, 0, 0}));
+  s.t().root = s.frames(6);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("rank-input-low", *built, {0.0});
+  expect_same("rank-input-high", *built, {1.0});
+  SceneCache cache;
+  std::vector<std::uint32_t> first;
+  for (double v : {0.0, 1.0}) {
+    ir::Diagnostics d;
+    OpenOptions options;
+    options.inputs = {v};
+    const auto o = cache.open(built->file, d, options);
+    ASSERT_TRUE(o) << messages(d);
+    EXPECT_TRUE(o->counts().paint_order_static) << v;
+    Worker w(o);
+    const auto desc = w.describe(0, 1, d);
+    ASSERT_TRUE(desc) << messages(d);
+    ASSERT_EQ(desc->overlay[0]->draws.size(), 4u);  // a fill and a stroke each
+    first.push_back(desc->overlay[0]->draws[0]->entity);
+  }
+  EXPECT_NE(first[0], first[1]);  // a under b at z = 0, above it at z = 1
+  EXPECT_EQ(cache.counts().opened, 2u);
+}
+
 TEST(SceneCorpus, VisibilityAndInheritedOpacity) {
   Package s;
   Spans span{s, {}};
@@ -839,6 +1311,38 @@ TEST(SceneCorpus, RefusedFrames) {
   const auto results = expect_same("refused", *built);
   ASSERT_FALSE(results.empty());
   EXPECT_GT(results[0].refused_both, 0u);
+}
+
+TEST(SceneCorpus, AStrokeOnlyUnresolvedPlotInViewIsRefusedWhereProductionDrawsIt) {
+  // A stroke-only plot no sampling resolves, under a view group whose StrokeScale tweens to 0 and
+  // back: production draws it, and refuses the frame, only where its stroke shows at the width the
+  // group's scale composes (Realizer::draws' gate before the unresolved check). Under a still camera
+  // the scale's steps move the plot without writing it again, so its decision is read again at each
+  // step (Kept::Node::by_width); under a panning one its sampling runs again.
+  for (const bool pan : {false, true}) {
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    if (pan) s.tween(view, P::Translation, span(0, 12), constant({0, 0, 0}), constant({1.5, -0.75, 0}));
+    s.tween(view, P::StrokeScale, span(3, 2), constant({1}), constant({0}));
+    s.tween(view, P::StrokeScale, span(8, 2), constant({0}), constant({1}));
+    const double f = std::ldexp(std::numbers::pi, 20);
+    const E t = s.b.param(0);
+    const auto plot = s.curve(s.group(view), t, sin(t * f), 0, 1);
+    styled(s, plot, 0.02, 0);
+    // A fill opacity on a track (0 throughout) makes it no clipped plot, so the group's scale moves
+    // it (Impl::moves_only) rather than writing it again.
+    s.tween(plot, P::FillOpacity, span(11, 1), constant({0}), constant({0}));
+    styled(s, s.path(view, unit_square()));
+    span.finish(12);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    const auto results = expect_same(pan ? "unresolved-stroke-under-a-scale-pan" : "unresolved-stroke-under-a-scale", *built);
+    ASSERT_FALSE(results.empty());
+    EXPECT_GT(results[0].refused_both, 0u);
+    EXPECT_LT(results[0].refused_both, results[0].frames);
+  }
 }
 
 TEST(SceneCorpus, AConstantUnresolvedPlotIsRefusedFromItsResidentRecords) {

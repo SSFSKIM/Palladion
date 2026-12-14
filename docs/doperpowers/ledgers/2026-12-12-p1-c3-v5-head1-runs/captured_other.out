@@ -1,0 +1,54 @@
+== Indicate(x, run_time=0.5) / captured other
+  t 0.0 calls [('c', np.float64(0.0)), ('c', np.float64(0.0)), ('c', np.float64(0.0))] w.x 0.0 x.x 0.0
+  t 0.1 calls [('c', np.float64(0.1)), ('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 0.3 x.x 0.0
+  t 0.2 calls [('c', np.float64(0.1)), ('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 0.6 x.x 0.0
+  t 0.3 calls [('c', np.float64(0.1)), ('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 0.9 x.x 0.0
+  t 0.4 calls [('c', np.float64(0.1)), ('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 1.2 x.x 0.0
+  t 0.0 calls [('x', np.float64(0.0))] w.x 1.2 x.x 0.0
+  t 0.1 calls [('x', np.float64(0.1))] w.x 1.3 x.x 0.0
+  t 0.2 calls [('x', np.float64(0.1))] w.x 1.4 x.x 0.0
+== x.animate(run_time=0.5).shift(UP) / captured other
+  t 0.0 calls [('c', np.float64(0.0)), ('c', np.float64(0.0)), ('c', np.float64(0.0))] w.x 0.0 x.x 0.0
+  t 0.1 calls [('c', np.float64(0.1)), ('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 0.3 x.x 0.0
+  t 0.2 calls [('c', np.float64(0.1)), ('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 0.6 x.x 0.0
+  t 0.3 calls [('c', np.float64(0.1)), ('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 0.9 x.x 0.0
+  t 0.4 calls [('c', np.float64(0.1)), ('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 1.2 x.x 0.0
+  t 0.0 calls [('x', np.float64(0.0))] w.x 1.2 x.x 0.0
+  t 0.1 calls [('x', np.float64(0.1))] w.x 1.3 x.x 0.0
+  t 0.2 calls [('x', np.float64(0.1))] w.x 1.4 x.x 0.0
+== FadeIn(x, run_time=0.5) / captured other
+  t 0.0 calls [('c', np.float64(0.0)), ('c', np.float64(0.0))] w.x 0.0 x.x 0.0
+  t 0.1 calls [('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 0.2 x.x 0.0
+  t 0.2 calls [('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 0.4 x.x 0.0
+  t 0.3 calls [('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 0.6 x.x 0.0
+  t 0.4 calls [('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 0.8 x.x 0.0
+  t 0.0 calls [('x', np.float64(0.0))] w.x 0.8 x.x 0.0
+  t 0.1 calls [('x', np.float64(0.1))] w.x 0.9 x.x 0.0
+  t 0.2 calls [('x', np.float64(0.1))] w.x 1.0 x.x 0.0
+== Indicate(x, run_time=0.5) / step
+  t 0.0 calls [('c', np.float64(0.0)), ('c', np.float64(0.0)), ('c', np.float64(0.0))] w.x 0.0 x.x 0.0
+  t 0.1 calls [('c', np.float64(0.1)), ('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 0.0 x.x 0.1
+  t 0.2 calls [('c', np.float64(0.1)), ('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 0.0 x.x 0.2
+  t 0.3 calls [('c', np.float64(0.1)), ('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 0.0 x.x 0.3
+  t 0.4 calls [('c', np.float64(0.1)), ('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 0.0 x.x 0.4
+  t 0.0 calls [('x', np.float64(0.0))] w.x 0.0 x.x 0.4
+  t 0.1 calls [('x', np.float64(0.1))] w.x 0.0 x.x 0.5
+  t 0.2 calls [('x', np.float64(0.1))] w.x 0.0 x.x 0.6
+== x.animate(run_time=0.5).shift(UP) / step
+  t 0.0 calls [('c', np.float64(0.0)), ('c', np.float64(0.0)), ('c', np.float64(0.0))] w.x 0.0 x.x 0.0
+  t 0.1 calls [('c', np.float64(0.1)), ('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 0.0 x.x 0.1
+  t 0.2 calls [('c', np.float64(0.1)), ('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 0.0 x.x 0.2
+  t 0.3 calls [('c', np.float64(0.1)), ('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 0.0 x.x 0.3
+  t 0.4 calls [('c', np.float64(0.1)), ('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 0.0 x.x 0.4
+  t 0.0 calls [('x', np.float64(0.0))] w.x 0.0 x.x 0.4
+  t 0.1 calls [('x', np.float64(0.1))] w.x 0.0 x.x 0.5
+  t 0.2 calls [('x', np.float64(0.1))] w.x 0.0 x.x 0.6
+== FadeIn(x, run_time=0.5) / step
+  t 0.0 calls [('c', np.float64(0.0)), ('c', np.float64(0.0))] w.x 0.0 x.x 0.0
+  t 0.1 calls [('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 0.0 x.x 0.1
+  t 0.2 calls [('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 0.0 x.x 0.2
+  t 0.3 calls [('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 0.0 x.x 0.3
+  t 0.4 calls [('c', np.float64(0.1)), ('c', np.float64(0.1))] w.x 0.0 x.x 0.4
+  t 0.0 calls [('x', np.float64(0.0))] w.x 0.0 x.x 0.4
+  t 0.1 calls [('x', np.float64(0.1))] w.x 0.0 x.x 0.5
+  t 0.2 calls [('x', np.float64(0.1))] w.x 0.0 x.x 0.6

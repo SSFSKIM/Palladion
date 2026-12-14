@@ -1,7 +1,8 @@
 // palladiond's K9 jobs driven in process (register_jobs), on requests the daemon must refuse
 // before it opens a device: a package file that no longer holds the package the request names,
 // a package whose scene has no frame, a blob table the build path would refuse, a sheet too
-// large to allocate, a frame descriptor that names no frame of the scene (keys and frame).
+// large to allocate, a frame descriptor that names no frame of the scene (keys and frame), an
+// output of another aspect than the frame.
 #include <gtest/gtest.h>
 
 #include <filesystem>
@@ -165,6 +166,64 @@ TEST(Jobs, FrameRefusesAnIndexOffTheGrid) {
                                       &frames, empty_hash.c_str()));
   const auto* kr = daemon.call<W::KeysReply>("keys", k);
   EXPECT_TRUE(says(diagnostics(kr->outcome()), "frame 0 is outside the scene's 0 frames")) << diagnostics(kr->outcome());
+}
+
+// #360: an output of another aspect than the package's frame is refused from the request, before
+// the device is opened (this test has none), a renderer is made or anything is written: an old
+// manifest stays as it was. Every job that renders, and keys, whose render keys would name a
+// render that is refused. The preset's own size is held to the frame as a given one is.
+TEST(Jobs, AnOutputOfAnotherAspectThanTheFrameIsRefusedBeforeTheDevice) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, sliding_square(6));  // 16:9
+  const fs::path out = daemon.dir / "render";
+  fs::create_directories(out);
+  { std::ofstream(out / "frames.json") << "the old manifest"; }
+  auto settings = [](flatbuffers::FlatBufferBuilder& b) { return W::CreateRenderSettingsDirect(b, "preview", 64, 64); };
+  auto refused = [&](auto&& call, const char* job) {
+    try {
+      call();
+      ADD_FAILURE() << job << ": a 64x64 output of a 16:9 frame was not refused";
+    } catch (const JobError& e) {
+      const std::string m = e.what();
+      EXPECT_NE(m.find("64x64 (aspect 1.0000)"), std::string::npos) << job << ": " << m;
+      EXPECT_NE(m.find("frame's aspect 1.7778"), std::string::npos) << job << ": " << m;
+    }
+  };
+  flatbuffers::FlatBufferBuilder r;
+  r.Finish(W::CreateRenderRequestDirect(r, schema_id(), pkg.c_str(), settings(r), out.c_str(), nullptr, true, false,
+                                        hash.c_str()));
+  refused([&] { daemon.call<W::RenderReply>("render", r); }, "render");
+  std::ifstream manifest(out / "frames.json");
+  EXPECT_EQ(std::string(std::istreambuf_iterator<char>(manifest), {}), "the old manifest");
+  EXPECT_FALSE(fs::exists(out / "frames"));
+
+  const fs::path file = daemon.dir / "file";
+  flatbuffers::FlatBufferBuilder s;
+  s.Finish(W::CreateSheetRequestDirect(s, schema_id(), pkg.c_str(), settings(s), file.c_str(), 12, 4, 480, hash.c_str()));
+  refused([&] { daemon.call<W::SheetReply>("sheet", s); }, "sheet");
+  flatbuffers::FlatBufferBuilder e;
+  e.Finish(W::CreateEncodeRequestDirect(e, schema_id(), pkg.c_str(), hash.c_str(), settings(e), file.c_str()));
+  refused([&] { daemon.call<W::EncodeReply>("encode", e); }, "encode");
+  flatbuffers::FlatBufferBuilder f;
+  f.Finish(W::CreateFrameRequestDirect(f, schema_id(), pkg.c_str(), hash.c_str(), settings(f), 0, file.c_str()));
+  refused([&] { daemon.call<W::FrameReply>("frame", f); }, "frame");
+  flatbuffers::FlatBufferBuilder p;
+  const std::vector<std::uint32_t> points = {1, 1};
+  p.Finish(W::CreatePickRequestDirect(p, schema_id(), pkg.c_str(), settings(p), 0, &points, hash.c_str()));
+  refused([&] { daemon.call<W::PickReply>("pick", p); }, "pick");
+  flatbuffers::FlatBufferBuilder k;
+  k.Finish(W::CreateKeysRequestDirect(k, schema_id(), pkg.c_str(), settings(k), nullptr, hash.c_str()));
+  refused([&] { daemon.call<W::KeysReply>("keys", k); }, "keys");
+  EXPECT_FALSE(fs::exists(file));
+
+  // No size in the request: the preset's (1920x1080) against a vertical frame.
+  const fs::path tall = daemon.dir / "tall.pldn";
+  const std::string tall_hash = write_package(tall, sliding_square(6, std::array<double, 2>{4.5, 8}));
+  flatbuffers::FlatBufferBuilder t;
+  t.Finish(W::CreateKeysRequestDirect(t, schema_id(), tall.c_str(), W::CreateRenderSettingsDirect(t, "master-1080p"),
+                                      nullptr, tall_hash.c_str()));
+  expect_refused([&] { daemon.call<W::KeysReply>("keys", t); }, "1920x1080 (aspect 1.7778) is not the frame's aspect 0.5625");
 }
 
 TEST(Jobs, BlobsValidatesAsTheBuildDoes) {

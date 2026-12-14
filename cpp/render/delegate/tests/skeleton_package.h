@@ -2,8 +2,11 @@
 // a white square that slides for six frames, holds for six, then fades for four. Built with K1's
 // C++ package helper (cpp/eval/tests/scene_build.h, read-only here). With `lead`, a wait of that
 // many frames comes first, in which the square stands where the slide starts: the same beats,
-// shifted by whole frames (G6).
+// shifted by whole frames (G6). `frame` replaces et::Package's 16:9 frame (in units).
 #pragma once
+#include <array>
+#include <optional>
+
 #include "scene_build.h"
 
 namespace palladion::render::delegate::test {
@@ -11,8 +14,10 @@ namespace palladion::render::delegate::test {
 namespace S = palladion::schema;
 namespace et = palladion::eval::test;
 
-inline std::vector<std::uint8_t> skeleton_package(std::uint32_t lead = 0) {
+inline std::vector<std::uint8_t> skeleton_package(std::uint32_t lead = 0,
+                                                  std::optional<std::array<double, 2>> frame = {}) {
   et::Package p;
+  if (frame) p.pkg->composition->frame_size = std::make_unique<S::Vec2>((*frame)[0], (*frame)[1]);
   const std::uint32_t sq = p.path(0, et::unit_square());
   p.base(sq, S::PropertyId::FillColor, et::constant({0.2, 0.6, 1.0}));
   p.base(sq, S::PropertyId::FillOpacity, et::constant({1.0}));

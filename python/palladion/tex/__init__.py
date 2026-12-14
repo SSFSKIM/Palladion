@@ -26,3 +26,8 @@ from .matrix import DecimalMatrix, IntegerMatrix, Matrix, MobjectMatrix, get_det
 from .brace_label import BraceLabel, BraceText  # noqa: E402
 
 __all__ += ["Matrix", "DecimalMatrix", "IntegerMatrix", "MobjectMatrix", "get_det_text", "BraceLabel", "BraceText"]
+
+# M2 part 2: a number's value on the timeline (`changing.py`).
+from .changing import ChangeDecimalToValue, ChangingDecimal  # noqa: E402
+
+__all__ += ["ChangingDecimal", "ChangeDecimalToValue"]

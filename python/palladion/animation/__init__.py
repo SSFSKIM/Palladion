@@ -37,3 +37,9 @@ __all__ += ["PhaseFlow"]
 __all__ += ["TransformFromCopy", "ClockwiseTransform", "CounterclockwiseTransform"]
 __all__ += ["FadeTransform", "FadeTransformPieces"]
 __all__ += ["TransformMatchingShapes"]
+
+# The updater items (V5's emitter): their names are `updaters.ITEMS`, read from one place.
+from . import updaters as _updaters  # noqa: E402
+
+globals().update({_n: getattr(_updaters, _n) for _n in _updaters.ITEMS.values()})
+__all__ += list(_updaters.ITEMS.values())

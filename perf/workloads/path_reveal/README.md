@@ -171,4 +171,9 @@ apart) show that these gates stop the run: each must exit non-zero, naming the p
 
 ## Rows
 
-No rows are recorded yet.
+- **2026-12-14, palladion-cpu, quiet window (load 0.09–0.29), 7 runs (21 for prepare).** Before
+  3ef2968b4 (trunk with this workload), after 7444e3931 (#344, the lift of a constant evaluated
+  path source). `create_plot_sampled` is 22–24% cheaper a frame at 1 and 8 steps (0.2493 → 0.1945
+  ms at 8); every other arm is flat within its spread; prepare is 2–4% slower on most arms (about
+  0.03 ms, once per package). The table and the raw output:
+  `docs/doperpowers/ledgers/2026-12-13-p1-c3-v7-lift1-rows/`.
