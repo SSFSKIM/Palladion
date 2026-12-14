@@ -60,30 +60,44 @@ def scene(form: str, frames: int):
 
 
 def as_candidates(d) -> None:
-    """Spells each slot of following number `d` as a node per item: its own node keeps its
-    key alone and draws where `choice == 0`; a new glyph node per alternate `k` draws where
-    `choice == k`, with the slot's paint and translation (the translation the slot computes
-    is the chosen item's, so the one drawing is placed as the following form places it).
-    A measurement construct: the number's record of its arrangement is renewed, since its
-    slots are edited here on purpose."""
+    """Spells each slot of following number `d` as a node per item, as SDK glyph handles of
+    the number (its members and its glyphs, so the hand-over keeps and binds them): the
+    slot's own node keeps its key alone and draws where `choice == 0`; a new glyph of the
+    number per alternate `k`, keyed by that item, draws where `choice == k`, with the
+    number's paint and the slot's translation (the translation the slot computes is the
+    chosen item's, so the one drawing is placed as the following form places it). A
+    measurement construct on the number's own records: its arrangement record is renewed,
+    since its slots are edited here on purpose."""
+    import numpy as np
+
     from palladion import expr as X
-    from palladion.core import Glyph
-    from palladion.tex.numbers import _arranged
+    from palladion.mobject.frame import frame_of
+    from palladion.mobject.handle import settling, take_with
+    from palladion.tex.numbers import _arranged, _SlotGlyph
 
     d.submobjects  # noqa: B018  declares the slots
-    for g in d._glyphs:
-        node = g.node
-        choice = node.base("choice")
-        keys = [((a, b), o) for a, b, o in node.alternates]
-        stated = {k: v for k, v in node.stated_properties().items() if k not in ("choice", "visible")}
-        node.alternates = ()
-        node.choice = 0.0
-        node.visible = X.eq(choice, 0.0)
-        for k, (where, ordinal) in enumerate(keys, start=1):
-            cand = Glyph(where, ordinal)
-            cand.replace_stated_properties(stated)
-            cand.visible = X.eq(choice, float(k))
-            node.parent.add(cand)
+    structure, keys, follow = d._structure, d._structure.keys(), d._follow
+    slots, added = list(d._glyphs), []
+    for g, n in zip(slots, follow.nodes, strict=True):
+        choice = g.node.base("choice")
+        offset = list(g.node.base("translation"))
+        g.node.alternates = ()
+        g.node.choice = 0.0
+        g.node.visible = X.eq(choice, 0.0)
+        for k, (_, i) in enumerate(n.items[1:], start=1):
+            c = _SlotGlyph(d, len(slots) + len(added), structure.items[i], keys[i], [], n)
+            added.append(c)
+            c._candidate = (choice, k, offset)
+    foreign = [m for m in d._submobjects if not d._is_own(m)]
+    d._glyphs = slots + added
+    with settling():
+        d._set_members(d._glyphs + foreign)
+    for c in added:
+        choice, k, offset = c._candidate
+        c.match_style(d, family=False)
+        c.node.visible = X.eq(choice, float(k))
+        frame_of(c).edit(np.identity(3), None, offset)
+    take_with(d, *added)
     d._arranged = _arranged(d._glyphs)
 
 

@@ -17,7 +17,8 @@ registers (`python/palladion/tex/following.py`). The default format (|v| < 10^6,
   - **constant:** the same ten numbers at their targets, held: a glyph node per character, no registers. The control.
 - `measure.py` builds the three and times, per frame over every frame, `pld-ir keys --steps 1`, `pld-ir keys --steps 8`
   (the snapshot producer: evaluation and the frame key, at one and eight shutter steps) and `pld-ir evaluate` (the
-  evaluator alone), the arms' order rotating from run to run, each timed command under the machine's measurement lock
+  evaluator with its full scene dump: it formats every node's transform and properties each frame, hidden candidates
+  too, so its column is no evaluator-alone figure and decides no comparison of evaluation cost), the arms' order rotating from run to run, each timed command under the machine's measurement lock
   (`tools/measure`), the load average beside it.
 
 The row to compare against is the form this one replaced, ten numbers as ten glyph nodes per slot with nine hidden

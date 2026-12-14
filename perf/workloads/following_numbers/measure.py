@@ -2,7 +2,8 @@
 against the same numbers with a node per candidate glyph and against ten constant numbers
 (README). Builds the three forms (following_numbers.py), then
 times `pld-ir keys` over every frame (the snapshot producer: evaluation and the frame
-key) and `pld-ir evaluate` (the evaluator alone), the arms' order rotating from run to run
+key) and `pld-ir evaluate` (the evaluator with its full scene dump: it formats every
+node's transform and properties, hidden ones too, so it is no evaluator-alone figure), the arms' order rotating from run to run
 so load drifts alike on each; each timed command runs under the machine's measurement lock
 (tools/measure), with the load average recorded beside it. Prints one JSON line per
 (run, arm, command) and writes them to <out>/following_numbers.jsonl.
@@ -24,6 +25,7 @@ import argparse
 import json
 import os
 import platform
+import struct
 import subprocess
 import sys
 import time
@@ -93,9 +95,16 @@ def draws(package: Path, frame: int) -> list:
     snap = json.loads(subprocess.run([str(PLD_IR), "snapshot", str(package), "--frame", str(frame)],
                                      capture_output=True, text=True, check=True).stdout)
     steps = (snap.get("overlay") or {}).get("steps") or []
-    out = [(json.dumps(d.get("geometry"), sort_keys=True), [float(v) for v in d["transform"]["m"]])
+    out = [(json.dumps(d.get("geometry"), sort_keys=True), [_f32(v) for v in d["transform"]["m"]])
            for d in (steps[0]["draws"] if steps else [])]
-    return sorted(out, key=lambda d: (round(d[1][-4], 6), d[0]))
+    return sorted(out, key=lambda d: (d[0], round(d[1][4], 5), round(d[1][5], 5)))  # by outline, then where
+
+
+def _f32(v) -> float:
+    """A float of `pld-ir`'s JSON: `f32:<hex bits>`, or a plain number."""
+    if isinstance(v, str) and v.startswith("f32:"):
+        return struct.unpack(">f", bytes.fromhex(v.removeprefix("f32:")))[0]
+    return float(v)
 
 
 def same(out: Path, frames: int) -> int:
