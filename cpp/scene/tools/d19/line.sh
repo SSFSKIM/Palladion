@@ -3,7 +3,10 @@
 #   bash cpp/scene/tools/d19/detach.sh .m3c/line-<host>.log bash cpp/scene/tools/d19/line.sh cpu|mini <base-checkout> <rounds>
 # The levers' retake (its own rows, below): cpu-retake|mini-retake, the packages read from
 # M3C_PK (default: this checkout's .m3c/pk; the retake from the levers' checkout reads M3c's,
-# ../c12-n1-m3c/.m3c/pk, read only). Each floor row's production alone is `cost --production-only`
+# ../c12-n1-m3c/.m3c/pk, read only). The retake builds
+# both binaries first (incremental) and prints each with its checkout's head and its build time, before
+# its rows and after them; a failed build stops it (exit 2), and a row that fails makes it exit 1.
+# Each floor row's production alone is `cost --production-only`
 # of the binary under test in its own process; M3b's pld-scene at 09983751b has no such mode, so an
 # M3b row carries its interleaved production only.
 # One cost process at a time, each under tools/measure behind its own gate (palladion-cpu: one-minute
@@ -29,6 +32,23 @@ gate() {
   done
   echo "[$(date -u +%H:%M:%SZ)] gate: load $(load) after 60 minutes: stopping"; exit 3
 }
+FAILED=0
+SHA=sha256sum; command -v sha256sum > /dev/null || SHA="shasum -a 256"
+head_of() {  # as chain.sh's: the commit (or what tools/on synced) and a digest of the cpp/ sources
+  ( cd "$1" || exit
+    if git rev-parse HEAD > /dev/null 2>&1; then
+      echo "$(git rev-parse --short=12 HEAD)$( [ -n "$(git status --short -uno)" ] && echo ' (dirty)'), cpp digest $(git ls-files cpp | LC_ALL=C sort | xargs $SHA | $SHA | cut -c1-16)"
+    else
+      echo "synced at $(cat .pld-sync-commit 2>/dev/null || echo unknown), cpp digest $(grep '^cpp/' .pld-sync-manifest | LC_ALL=C sort | xargs $SHA | $SHA | cut -c1-16)"
+    fi )
+}
+stamp() { echo "[$(date -u +%H:%M:%SZ)] $1 at $(head_of "$2"): built $(date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ)"; }
+build_in() {  # build_in <checkout>: its pld-scene, incremental; the line stops if it fails
+  echo "[$(date -u +%H:%M:%SZ)] build pld-scene in $1 at $(head_of "$1")"
+  ( cd "$1" && { [ -f build/release/build.ninja ] || cmake --preset release > /dev/null; } &&
+    cmake --build --preset release --target pld-scene -- -j${M3C_JOBS:-16} > "$OUT/build-$(basename "$1").log" 2>&1 ) ||
+    { echo "[$(date -u +%H:%M:%SZ)] build failed in $1: stopping"; exit 2; }
+}
 row() {  # row <name> <binary> <package> <steps> [flags]
   local name=$1 bin=$2 pkg=$3 steps=$4; shift 4
   gate
@@ -36,6 +56,7 @@ row() {  # row <name> <binary> <package> <steps> [flags]
   tools/measure "$bin" cost "$PK/$pkg.pldn" --steps "$steps" "$@" > "$OUT/$name.json" 2>&1
   local rc=$?
   echo "[$(date -u +%H:%M:%SZ)] END $name rc $rc load $(load)"
+  [ $rc = 0 ] || FAILED=1
 }
 alone() {  # alone <name> <package> <steps>: production alone, in its own process of the lever binary
   local name=$1 pkg=$2 steps=$3
@@ -44,6 +65,7 @@ alone() {  # alone <name> <package> <steps>: production alone, in its own proces
   tools/measure "$M3C" cost "$PK/$pkg.pldn" --steps "$steps" --production-only > "$OUT/$name.json" 2>&1
   local rc=$?
   echo "[$(date -u +%H:%M:%SZ)] END $name rc $rc load $(load)"
+  [ $rc = 0 ] || FAILED=1
 }
 if [ "$HOST" = cpu-retake ] || [ "$HOST" = mini-retake ]; then
   # The levers' retake (M3C is the lever binary here). Per round, in order:
@@ -53,6 +75,8 @@ if [ "$HOST" = cpu-retake ] || [ "$HOST" = mini-retake ]; then
   #   production alone; M3b beside the vpan and vzoom rows; cost_plotscut_pan at 8 steps with M3b's
   #   binary beside; and the stretch bound off at 1 step on the four 7,143 camera tilings.
   #   mini: vpan and vzoom at 7,143, 1 and 8 steps, the lever binary and M3b's, each with production alone.
+  build_in "$ROOT"; build_in "$BASE"
+  stamp "$M3C" "$ROOT"; stamp "$M3B" "$BASE"
   for r in $(seq 1 "$ROUNDS"); do
     if [ $((r % 2)) = 1 ]; then order="lev m3b"; else order="m3b lev"; fi
     if [ "$HOST" = cpu-retake ]; then
@@ -86,9 +110,10 @@ if [ "$HOST" = cpu-retake ] || [ "$HOST" = mini-retake ]; then
       done; done
     fi
   done
-  echo "[$(date -u +%H:%M:%SZ)] line done"
+  stamp "$M3C" "$ROOT"; stamp "$M3B" "$BASE"
+  echo "[$(date -u +%H:%M:%SZ)] line done$( [ $FAILED = 0 ] || echo ', with failed rows')"
   touch "$OUT/done"
-  exit 0
+  exit $FAILED
 fi
 for r in $(seq 1 "$ROUNDS"); do
   # Rows 1 (cpu and mini) and 5 (cpu): beside M3b's binary, the two alternating in order by round.
@@ -113,5 +138,6 @@ for r in $(seq 1 "$ROUNDS"); do
     for s in 1 8; do row "r$r-m3c-w_math-s$s" "$M3C" w_math $s; done
   fi
 done
-echo "[$(date -u +%H:%M:%SZ)] line done"
+echo "[$(date -u +%H:%M:%SZ)] line done$( [ $FAILED = 0 ] || echo ', with failed rows')"
 touch "$OUT/done"
+exit $FAILED
