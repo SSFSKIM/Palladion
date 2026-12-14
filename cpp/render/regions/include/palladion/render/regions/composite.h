@@ -25,11 +25,12 @@ class CompositeFrame {
   U view() const { return view_; }
   bool local() const { return !tiles_.empty(); }
   U active() const { return active_; }
+  std::uint64_t run_bytes() const;
   std::span<const U> tiles() const { return tiles_; }
 
  private:
   U width_, height_, steps_, view_, active_ = 0;
-  std::vector<U> tiles_;  // row-major dirty mask then compact tile indices
+  std::vector<U> tiles_;  // one-based run slots by tile, then compact tile indices
 };
 
 // On a registry with register_today_kinds and register_engine_forms. The view and

@@ -25,7 +25,7 @@ constexpr U groups(U pixels) { return 1 + (pixels - 1) / kGroup; }
 enum InputUse : U { Tables, Tiles, Ow, S, Edge, Store, Overlay };
 struct Push {
   Address runs, tables, tiles, samples, overlay, ids;
-  U width, height, step, count, flags, view, first_tile, pad;
+  U width, height, step, count, flags, view, first_tile, active;
   Address ow, s, edge, view_ids, overlay_ids, picture;
 };
 static_assert(sizeof(Push) == gpu::kPushBytes);
@@ -71,11 +71,11 @@ Sizes sizes(const SizeContext& c) {
   }
   // The current shader takes a contiguous Y5, Y10 edge store and run buffer. Never
   // silently read only the first piece when a preset requires a smaller slot.
-  const auto run_bytes = Address(c.width) * c.height * 64;
+  const auto store_limit = Address(c.width) * c.height * 64;
   s.slots = {16 + (frame->view() >= 2 ? kOcio.table_floats * sizeof(float) : 0),
              std::max<Address>(4, frame->tiles().size_bytes())};
-  if (frame->steps() > 1) s.slots.push_back(run_bytes);
-  if (c.slot_bytes_limit && std::max(run_bytes, s.slots[0]) > c.slot_bytes_limit)
+  if (frame->steps() > 1) s.slots.push_back(frame->run_bytes());
+  if (c.slot_bytes_limit && std::max({store_limit, frame->run_bytes(), s.slots[0]}) > c.slot_bytes_limit)
     s.error = "the composite needs a contiguous slot; use a banded implementation for this extent";
   return s;
 }
@@ -114,6 +114,7 @@ void record(RecordContext& c) {
   p.step = k;
   p.count = f.steps();
   p.view = f.view();
+  p.active = f.active();
   if (!c.uses[Ow].empty()) {
     p.flags |= 1;
     p.ow = handle(Ow);
@@ -162,20 +163,27 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   if (!view_) throw std::invalid_argument("unknown view transform: " + s.view_transform);
   if (!restrict || steps_ < 3 || d.overlay.size() > 1) return;
 
-  // A compact list drives the middle passes. A mask drives the last full pass,
+  // A compact list drives the middle passes. Its inverse maps first/last passes to run slots,
   // so even a wide gap between moving objects costs no intermediate traffic.
   const auto regions = changes(d, s, bounds);
   const U cols = groups(width_), count = cols * groups(height_);
+  if (count > UINT32_MAX / (kGroup * kGroup)) return;
   tiles_.resize(count);
   for (const Rect r : lower(regions.composite, width_, height_, 0, height_, kGroup, kGroup)) {
     for (U y = r.y0 / kGroup; y < groups(r.y1); ++y)
       for (U x = r.x0 / kGroup; x < groups(r.x1); ++x) {
-        tiles_[y * cols + x] = 1;
+        tiles_[y * cols + x] = U(tiles_.size()) - count + 1;
         tiles_.push_back(y * cols + x);
       }
   }
   active_ = U(tiles_.size()) - count;
   if (active_ == count) tiles_.clear();
+}
+
+std::uint64_t CompositeFrame::run_bytes() const {
+  if (steps_ == 1) return 0;
+  // Even a fully held exposure has one initialized dummy record in the common fragment.
+  return 64 * (local() ? std::max<Address>(1, Address(active_) * kGroup * kGroup) : Address(width_) * height_);
 }
 
 void register_composite(graph::Registry& r) {

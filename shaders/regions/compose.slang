@@ -22,7 +22,7 @@ struct CompositePush {
     uint flags;
     uint view;
     uint firstTile;
-    uint pad;
+    uint active;
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<uint>> edge;
@@ -116,14 +116,25 @@ void csComposite(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
         uint index = g.tiles[groups.x * groups.y + g.firstTile + gid.x];
         xy = uint2(index % groups.x, index / groups.x) * 8u + tid.xy % 8u;
     }
-    if (any(xy >= g.extent)) return;
     uint i = xy.y * g.extent.x + xy.x;
+    uint slot = i;
+    bool held = false;
+    if (sparse) {
+        uint block = g.tiles[(xy.y / 8u) * groups.x + xy.x / 8u];
+        held = block == 0u;
+        slot = held ? 0u : (block - 1u) * 64u + (xy.y % 8u) * 8u + xy.x % 8u;
+        // The first use is a whole-slot Write, including partial groups at the frame edge.
+        if (first && ((!held && any(xy >= g.extent)) || (g.active == 0u && all(xy == 0u))))
+            g.runs[slot] = (Run)0;
+    }
+    if (any(xy >= g.extent)) return;
     if (first && (g.flags & IDS) != 0u) {
         uint id = 0u;
         if ((g.flags & HAS_OVERLAY) != 0u) id = g.overlayIds.Load(int3(xy, 0));
         if (id == 0u && (g.flags & HAS_VIEW) != 0u) id = g.viewIds.Load(int3(xy, 0));
         g.ids[i] = id;
     }
+    if (held && !last) return;
     uint4 raw = uint4(0u);
     if ((g.flags & HAS_OVERLAY) != 0u) raw = g.overlay[i];
     OverlayRec ov = unpackOverlay(raw);
@@ -136,16 +147,14 @@ void csComposite(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
     run.s = float4(s, 1);
     run.closed = float4(0);
     run.overlay = raw;
-    bool fold = false;
-    if (sparse && last) fold = g.tiles[(xy.y / 8u) * groups.x + xy.x / 8u] == 0u;
-    if (fold) {
+    if (held) {
         // All inputs hold here. Keep the order of additions, even across repeated views.
         for (uint j = 1u; j < g.count; ++j) {
             run.ow += ow;
             run.s += float4(s, 1);
         }
     } else if (!first) {
-        Run prev = g.runs[i];
+        Run prev = g.runs[slot];
         run.closed = prev.closed;
         if (any(prev.overlay != raw)) {
             run.closed.xyz += (prev.s.w / float(g.count)) * closeRun(prev.ow, prev.s, unpackOverlay(prev.overlay));
@@ -158,6 +167,6 @@ void csComposite(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
         float3 color = run.closed.xyz + (run.s.w / float(g.count)) * closeRun(run.ow, run.s, ov);
         g.picture[xy] = float4(color, 1);
     } else {
-        g.runs[i] = run;
+        g.runs[slot] = run;
     }
 }

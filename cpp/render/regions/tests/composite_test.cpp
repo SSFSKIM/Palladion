@@ -23,14 +23,16 @@ TEST(Composite, IncludeOldFootprintsOnceAndKeepHoles) {
   auto bounds = [](std::size_t, U k) { return k ? Rect{64, 32, 65, 33} : Rect{1, 1, 8, 8}; };
   const CompositeFrame full(d, p, bounds);
   EXPECT_FALSE(full.local());
+  EXPECT_EQ(full.run_bytes(), 65 * 33 * 64);
   const CompositeFrame sparse(d, p, bounds, true);
   ASSERT_TRUE(sparse.local());
   ASSERT_EQ(sparse.active(), 2u);
+  EXPECT_EQ(sparse.run_bytes(), 2 * 8 * 8 * 64);
   auto words = sparse.tiles();
   ASSERT_EQ(words.size(), 47u);
   EXPECT_EQ(words[45], 0u);
   EXPECT_EQ(words[46], 44u);
-  for (U i = 0; i < 45; ++i) EXPECT_EQ(words[i], U(i == 0 || i == 44));
+  for (U i = 0; i < 45; ++i) EXPECT_EQ(words[i], i == 0 ? 1u : i == 44 ? 2u : 0u);
   EXPECT_FALSE(CompositeFrame(d, p, {}, true).local());
   d.overlay.resize(8);
   EXPECT_FALSE(CompositeFrame(d, p, bounds, true).local());
