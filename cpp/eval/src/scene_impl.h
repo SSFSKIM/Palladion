@@ -699,10 +699,12 @@ std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, c
 /// The half extents of the box drawn_path cuts node i to: curve_clip_half_extents for the
 /// composition's frame, grown by the reach of the stroke the snapshot writes (its width,
 /// in frame units, as the writer writes it, halved, times its join's or cap's factor).
-std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const EvaluatedNode& n, std::uint32_t i);
+std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const StrokeValues& s, std::uint32_t i);
 /// The reach of node i's stroke as the snapshot writes it, frame units: its width as float32,
 /// halved, times its join's or cap's factor (a Miter join's limit, sqrt 2 for a square cap, else 1).
-double stroke_reach(const SceneEvaluator::Impl& e, const EvaluatedNode& n, std::uint32_t i);
+/// Both read of the node's evaluated values only `s` (StrokeValues, scene.h); `i` names its
+/// prepared join, cap and miter limit, and `e` the frame.
+double stroke_reach(const SceneEvaluator::Impl& e, const StrokeValues& s, std::uint32_t i);
 /// Whether the snapshot cuts a clipped curve once within a frame while its path and world are
 /// unchanged between shutter steps (on by default), or at every step: the same bytes either
 /// way; for tests (curve_clip_test.cpp), which compare the two. And the number of times
