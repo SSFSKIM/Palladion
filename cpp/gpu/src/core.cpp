@@ -555,12 +555,12 @@ public:
     uint64_t roomEpoch() const override;
     void whenRoom(uint64_t since, std::function<void()> fn) override;
 
-    // Under the device's lock. A call refused while a temporary reservation is in flight under the root is marked
-    // (refusedBesideTemp_): that reservation's rollback owes it a call.
+    // Under the device's lock. A call refused while a temporary reservation is in flight under the root is counted
+    // (refusedBesideTemp_): the rollback of a reservation that was in flight then owes it a call.
     bool fits(uint64_t bytes) const {
         for (const BudgetImpl* b = this; b; b = b->parent_)
             if (b->used_ + bytes > b->limit_) {
-                if (root()->tempReservations_) root()->refusedBesideTemp_ = true;
+                if (root()->tempReservations_) ++root()->refusedBesideTemp_;
                 return false;
             }
         return true;
@@ -589,22 +589,24 @@ public:
     // A temporary reservation (allocate, allocateTexture, stage, product, makeSurface): charged under the lock, its
     // memory made outside it, then kept or rolled back. A rollback gives back only what the caller itself reserved,
     // so it moves no epoch the caller sampled (Budget::whenRoom would call the caller at once, again and again under a
-    // refusing device); it calls the waiters only when a call was refused while a reservation was in flight, since
-    // that one may have been refused for this one's bytes.
-    void reserveTemp(uint64_t bytes) {
+    // refusing device); it calls the waiters only when a call was refused while this reservation was in flight, since
+    // that one may have been refused for this one's bytes. Not for a refusal before it began, nor one beside another
+    // reservation only: such a call reaches the waiters with nothing returned to them, and owners that retry on it and
+    // are refused again call each other for as long as the other reservation is held. begin and reserve return the
+    // mark the rollback takes.
+    [[nodiscard]] uint64_t reserveTemp(uint64_t bytes) {
         charge(bytes);
-        beginTemp();
+        return beginTemp();
     }
-    void beginTemp() { ++root()->tempReservations_; }  // for a charge made before it was known to be temporary
-    void keepTemp() { endTemp(); }
-    void endTemp() {
-        BudgetImpl* r = root();
-        if (--r->tempReservations_ == 0) r->refusedBesideTemp_ = false;
+    [[nodiscard]] uint64_t beginTemp() {  // for a charge made before it was known to be temporary
+        ++root()->tempReservations_;
+        return root()->refusedBesideTemp_;
     }
-    void rollbackTemp(uint64_t bytes) {
-        const bool owed = root()->refusedBesideTemp_;
+    void keepTemp() { --root()->tempReservations_; }
+    void rollbackTemp(uint64_t bytes, uint64_t mark) {
+        const bool owed = root()->refusedBesideTemp_ != mark;
         creditQuiet(bytes);
-        endTemp();
+        --root()->tempReservations_;
         if (owed) roomCameBack();
     }
     // Room came back under the root (memory, or a surface its consumer released): the epoch moves and every waiter
@@ -671,10 +673,9 @@ private:
     std::vector<std::unique_ptr<BudgetImpl>> children_;
     std::vector<std::function<void()>> room_;
     uint64_t epoch_ = 0;  // a root's: Budget::roomEpoch
-    // A root's: temporary reservations in flight under it, and whether a call was refused while one was (reserveTemp).
-    // The mark goes when the last one ends.
+    // A root's: temporary reservations in flight under it, and the calls refused while one was (reserveTemp).
     mutable uint64_t tempReservations_ = 0;
-    mutable bool refusedBesideTemp_ = false;
+    mutable uint64_t refusedBesideTemp_ = 0;
 
 };
 
@@ -1194,7 +1195,7 @@ public:
     std::unique_ptr<Staged> stage(const std::shared_ptr<ResidentRange>&) override;
     Serial flushUploads() override;
     std::shared_ptr<Product> product(Budget&, std::vector<ComponentDesc>, std::string label) override;
-    bool reserveProduct(ProductImpl& p, BudgetImpl* b, Budget& budget, uint64_t& total);
+    bool reserveProduct(ProductImpl& p, BudgetImpl* b, Budget& budget, uint64_t& total, uint64_t& mark);
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) override;
     uint64_t errorCount() const override { return errors_.load(); }
@@ -4562,6 +4563,7 @@ Completion DeviceImpl::wait(Serial serial) {
 // is returned. A kept range of the size (the steady loop's) is taken under the lock, with no driver call.
 std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t bytes, std::string label) {
     const uint64_t size = alignUp(bytes);
+    uint64_t mark = 0;
     BudgetImpl* b = nullptr;
     std::shared_ptr<RangeImpl> r;
     {
@@ -4587,7 +4589,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
         b->charge(size);
         r->charged = size;
         if (takeSpare(MemKind::Resident, bytes, r->alloc)) return r;
-        b->beginTemp();  // charged above, and no kept range of the size: made outside the lock
+        mark = b->beginTemp();  // charged above, and no kept range of the size: made outside the lock
     }
     Allocation a;
     const bool ok = create(MemKind::Resident, SlotKind::Bytes, bytes, {}, a);
@@ -4597,7 +4599,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
         r->alloc = a;
     } else {
         notePressure();
-        b->rollbackTemp(size);
+        b->rollbackTemp(size, mark);
         r->charged = 0;
         r->state_ = RangeState::Refused;
         r->refusal_ = "refused by the device";
@@ -4608,6 +4610,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
 // As allocate: reserved, made (the texture and its table entry) with no lock held, published.
 std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const TextureDesc& t, std::string label) {
     const uint64_t bytes = textureBytes(t), size = alignUp(bytes);
+    uint64_t mark = 0;
     BudgetImpl* b = nullptr;
     std::shared_ptr<RangeImpl> r;
     {
@@ -4631,7 +4634,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
                           std::to_string(size) + " asked)";
             return r;
         }
-        b->reserveTemp(size);
+        mark = b->reserveTemp(size);
         r->charged = size;
     }
     Allocation a;
@@ -4644,7 +4647,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
         r->index_ = index;
     } else {
         notePressure();
-        b->rollbackTemp(size);
+        b->rollbackTemp(size, mark);
         r->charged = 0;
         r->state_ = RangeState::Refused;
         r->refusal_ = "refused by the device";
@@ -4656,7 +4659,7 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
     RoleScope role_(Role::Committing);
     auto r = std::static_pointer_cast<RangeImpl>(range);
     auto s = std::make_unique<StagedImpl>(this, r);
-    uint64_t size = 0;
+    uint64_t size = 0, mark = 0;
     {
         DeviceLock l(m_);
         // Another device's range: nothing to stage (its commit returns false), and no memory of this device's.
@@ -4668,7 +4671,7 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
         resident_->charge(charge);
         s->charged = charge;
         if (takeStaging(size, s->alloc)) return s;  // from the staging pool
-        resident_->beginTemp();  // charged above, and none of the pool's: made outside the lock
+        mark = resident_->beginTemp();  // charged above, and none of the pool's: made outside the lock
     }
     // A size the pool has none of idle: made outside the lock, and the pool's from now.
     Allocation a;
@@ -4683,7 +4686,7 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
             stagingHeld_ += size, ++stagingMade_;
         } else {
             notePressure();
-            resident_->rollbackTemp(s->charged);
+            resident_->rollbackTemp(s->charged, mark);
             s->charged = 0;
         }
     }
@@ -4751,12 +4754,12 @@ void DeviceImpl::handToBackend(const std::shared_ptr<SubmissionRec>& rec) {
 std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<ComponentDesc> comps, std::string label) {
     std::shared_ptr<ProductImpl> p;
     BudgetImpl* b = nullptr;
-    uint64_t total = 0;
+    uint64_t total = 0, mark = 0;
     {
         DeviceLock l(m_);
         b = ours(budget);
         p = std::make_shared<ProductImpl>(this, b ? b : derived_.get(), std::move(comps), std::move(label));
-        if (!reserveProduct(*p, b, budget, total)) return p;
+        if (!reserveProduct(*p, b, budget, total, mark)) return p;
     }
     std::vector<Allocation> made;
     for (const ComponentDesc& c : p->comps_) {
@@ -4768,7 +4771,7 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
     if (made.size() != p->comps_.size()) {
         for (const Allocation& a : made) freeAlloc(a);
         notePressure();
-        b->rollbackTemp(total);
+        b->rollbackTemp(total, mark);
         p->state_ = ProductState::Refused;
         p->refusal_ = "refused by the device";
         return p;
@@ -4784,7 +4787,7 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
 }
 
 // Under the lock: a product's checks, and its budget reserved (false, with its refusal, when it is refused).
-bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, uint64_t& total) {
+bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, uint64_t& total, uint64_t& mark) {
     ProductImpl* p = &pr;
     total = 0;
     for (const ComponentDesc& c : p->comps_) total += alignUp(c.kind == SlotKind::Bytes ? c.bytes : textureBytes(c.texture));
@@ -4809,18 +4812,18 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
         p->refusal_ = "refused by budget '" + b->name() + "'";
         return false;
     }
-    b->reserveTemp(total);  // kept or rolled back by product, its one caller
+    mark = b->reserveTemp(total);  // kept or rolled back by product, its one caller
     return true;
 }
 
 // Reserved under the lock, made with no lock held, published under it (the threading model).
 std::shared_ptr<Surface> DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std::string label) {
-    uint64_t total = 0;
+    uint64_t total = 0, mark = 0;
     for (const PlaneDesc& p : planes) total += alignUp(p.kind == SlotKind::Bytes ? p.bytes : textureBytes(p.texture));
     {
         DeviceLock l(m_);
         if (!surface_->fits(total)) return nullptr;
-        surface_->reserveTemp(total);
+        mark = surface_->reserveTemp(total);
     }
     std::vector<Allocation> made;
     for (const PlaneDesc& p : planes) {
@@ -4832,7 +4835,7 @@ std::shared_ptr<Surface> DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, 
     if (made.size() != planes.size()) {
         for (const Allocation& a : made) freeAlloc(a);
         notePressure();
-        surface_->rollbackTemp(total);
+        surface_->rollbackTemp(total, mark);
         return nullptr;
     }
     surface_->keepTemp();
