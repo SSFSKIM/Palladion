@@ -579,7 +579,7 @@ def _owner_morph():
     scene = Scene(fps=10)
     scene.add(a, d)
     scene.timeline = Sequential(P.ReplacementTransform(a, a.copy().shift(P.UP)))
-    return scene, CHANGES + "ReplacementTransform .*morphs it"
+    return scene, CHANGES + "(ReplacementTransform .*morphs it|a morph of the scene draws from it or to it)", a
 
 
 def _group_swap():
@@ -588,7 +588,7 @@ def _group_swap():
     scene = Scene(fps=10)
     scene.add(a, d)
     scene.timeline = Sequential(_Swap(P.Wait(1), pair=(b, a)))
-    return scene, CHANGES + "_Swap .*morphs it"
+    return scene, CHANGES + "_Swap .*morphs it", a
 
 
 def _shared_copy():
@@ -601,7 +601,7 @@ def _shared_copy():
     scene = Scene(fps=10)
     scene.add(b, d)
     scene.timeline = Sequential(P.Wait(1))
-    return scene, DRAWS_OTHER
+    return scene, DRAWS_OTHER, a  # the handle read, kept alive as an author's name keeps it
 
 
 def _node_edit():
@@ -611,7 +611,7 @@ def _node_edit():
     scene = Scene(fps=10)
     scene.add(a, d)
     scene.timeline = Sequential(P.Wait(1))
-    return scene, DRAWS_OTHER
+    return scene, DRAWS_OTHER, a
 
 
 def _core_and_handles():
@@ -619,21 +619,21 @@ def _core_and_handles():
     s = Scene(fps=10)
     s.core.add(a.node)
     s.add(d)
-    return s, DRAWS_OTHER
+    return s, DRAWS_OTHER, a
 
 
 def _still():
     a, d, _ = _edited_line()
     s = Scene(fps=10)
     s.add(a, d)
-    return s, DRAWS_OTHER
+    return s, DRAWS_OTHER, a
 
 
 @pytest.mark.parametrize("make", [_owner_morph, _group_swap, _shared_copy, _node_edit, _core_and_handles, _still],
                          ids=lambda f: f.__name__.strip("_"))
 def test_the_wires_proof_alone_refuses_what_the_compile_would(make, monkeypatch) -> None:
     raised = _wire_only(monkeypatch)
-    scene, match = make()
+    scene, match, _read = make()
     with pytest.raises(NotImplementedError, match=match):
         scene.to_wire()
     assert len(raised) == 1 and re.search(match, str(raised[0]))  # refused by the wire's proof
