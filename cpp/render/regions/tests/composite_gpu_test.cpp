@@ -220,6 +220,14 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
   std::string why;
   runner.pipelines = Pipelines::warm(*runner.registry, *d, nullptr, &why);
   ASSERT_TRUE(runner.pipelines) << why;
+  // Two steps have no sparse interior passes. The fixed-overlay path must
+  // still preserve the final contribution and the opening pose's IDs.
+  auto two = scene_for(2, true, false, 19);
+  Output general, single;
+  ASSERT_NO_FATAL_FAILURE(runner.run(*two, 2, "AgX", false, false, true, general));
+  ASSERT_NO_FATAL_FAILURE(runner.run(*two, 2, "AgX", true, false, true, single));
+  ASSERT_EQ(general.ids, single.ids);
+  ASSERT_EQ(std::memcmp(general.picture.data(), single.picture.data(), width * height * 16), 0);
   // The background is an actual input even with both optional lists absent.
   scene::DescriptionBuilder empty;
   scene::View background;

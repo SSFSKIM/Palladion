@@ -76,7 +76,8 @@ RUNS_ROOT = Path.home() / ".local/share/palladion-gate/runs"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 ENTRY_KEYS = {"name", "run", "hosts", "needs", "consumes", "groups", "timeout", "blobs", "timed"}
 # A role's keys (ci/hosts.toml [host.*]), and a machine's ([machine.*]); see the file's header.
-HOST_KEYS = {"description", "machine", "prefer", "others", "local_platform", "ci", "status", "gpu", "bootstrap_extras"}
+HOST_KEYS = {"description", "machine", "prefer", "others", "local_platform", "ci", "status", "gpu", "bootstrap_extras",
+             "ci_env"}
 MACHINE_KEYS = {"description", "ssh", "slots", "min_free_gb", "announce_file", "foreign_job", "foreign_wait_min",
                 "hold_dir", "wake_s", "build_load", "test_workers", "budget_gb"}
 # a file without [machine.*] tables keeps the machine's keys on its roles
@@ -217,6 +218,11 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
                 not all(isinstance(x, str) and NAME_RE.match(x) for x in extras):
             raise GateError(f"ci/hosts.toml: {h}: bootstrap_extras lists names of the lock's apt_extras, "
                             f"each once, not {extras!r}")
+        ci_env = spec.get("ci_env", {})
+        if not isinstance(ci_env, dict) or not all(
+                re.fullmatch(r"PALLADION_[A-Z0-9_]+", k) and isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_.-]*", v)
+                for k, v in ci_env.items()):
+            raise GateError(f"ci/hosts.toml: {h}: ci_env maps PALLADION_* names to plain values, not {ci_env!r}")
     entries: list[Entry] = []
     for path in sorted(k for k in sources if k.startswith("ci/jobs.d/")):
         try:
@@ -2527,6 +2533,8 @@ def render_workflow(cfg: Config) -> str:
             "      - id: gate",
             f"        run: tools/gate run premerge --host {h} --as {h} --skip-consumers --no-remote"
             " --run-dir \"$RUNNER_TEMP/gate\"",
+            *(["        env:"] + [f"          {k}: \"{v}\"" for k, v in sorted(spec["ci_env"].items())]
+              if spec.get("ci_env") else []),
             "      - if: always() && steps.bootstrap.outcome == 'success'",
             "        run: tools/env sccache --stop-server || true",
             "      - if: always()",

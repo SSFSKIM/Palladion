@@ -364,22 +364,33 @@ std::vector<std::pair<std::string, std::unique_ptr<Built>>> rich() {
 /// with the self-check off: the sanitizer's value is in those paths, and each run still compares
 /// every frame with production's bytes. The self-check's walk over these fixtures, under the
 /// sanitizer, is TwoWorkersMakeTheSamePath32BytesForOneInput's (every frame at 8 steps on two
-/// threads); release runs the grid with it on.
+/// threads); release runs the grid with it on. The reduced corpus (corpus.h, reduced_corpus) runs
+/// each cell of deal, memo setting and step count at one of the three worker counts, in rotation
+/// over the cells and the fixtures, so every worker count meets every deal, memo setting and step
+/// count on some fixture: a third of the grid.
 TEST(SceneGenerators, AnyNumberOfWorkersInAnyOrderGiveTheSameBytes) {
   const SelfCheckAs check(modes_self_check());
   const std::uint32_t cores = std::max(2u, std::thread::hardware_concurrency());
   using O = VerifyMode::Order;
   using D = VerifyMode::Deal;
   const std::pair<O, D> dealt[] = {{O::InOrder, D::Blocks}, {O::Shuffled, D::Interleaved}, {O::Random, D::Claimed}};
+  std::uint32_t fixture = 0, ran = 0, left = 0;
   for (auto& [name, b] : rich()) {
     ASSERT_TRUE(b) << name;
     ir::Diagnostics d;
     const auto e = eval::SceneEvaluator::create(*b->container, d);
     ASSERT_TRUE(e) << messages(d);
-    for (std::uint32_t threads : {1u, 4u, cores})
+    std::uint32_t worker_count = 0;
+    for (std::uint32_t threads : {1u, 4u, cores}) {
+      std::uint32_t cell = 0;
       for (const auto& [order, deal] : dealt)
         for (int memo = 0; memo < 4; ++memo)  // default, one entry, off, emptied between frames
           for (std::uint32_t steps : {1u, 8u}) {
+            if (reduced_corpus() && (cell++ + fixture) % kReducedShare != worker_count) {
+              ++left;
+              continue;
+            }
+            ++ran;
             VerifyMode m{name, steps, order};
             m.threads = threads;
             m.deal = deal;
@@ -392,7 +403,14 @@ TEST(SceneGenerators, AnyNumberOfWorkersInAnyOrderGiveTheSameBytes) {
             for (const std::string& x : r->examples) why += "\n  " + x;
             EXPECT_TRUE(clean(*r)) << name << " threads " << threads << " memo " << memo << why;
           }
+      ++worker_count;
+    }
+    ++fixture;
   }
+  if (reduced_corpus())
+    note_reduced("the worker grid: " + std::to_string(ran) + " runs over " + std::to_string(fixture) +
+                 " fixtures, each cell at one worker count of 1, 4 and the cores in turn; left out " +
+                 std::to_string(left));
 }
 
 TEST(SceneGenerators, TwoWorkersMakeTheSamePath32BytesForOneInput) {

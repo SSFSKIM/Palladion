@@ -1148,11 +1148,11 @@ std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, c
                     bounds, seams);
 }
 
-std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const EvaluatedNode& n, std::uint32_t i) {
-  return curve_clip_half_extents(e.frame_size, stroke_reach(e, n, i));
+std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const StrokeValues& s, std::uint32_t i) {
+  return curve_clip_half_extents(e.frame_size, stroke_reach(e, s, i));
 }
 
-double stroke_reach(const SceneEvaluator::Impl& e, const EvaluatedNode& n, std::uint32_t i) {
+double stroke_reach(const SceneEvaluator::Impl& e, const StrokeValues& s, std::uint32_t i) {
   // The reach of the stroke as `draws` writes it: its width as float32 (in frame units after
   // the transform, snapshot.fbs Stroke, so in the box's units whatever the node's matrix)
   // and a Miter join's limit capped at float32's largest, both promoted to double. A Miter
@@ -1162,7 +1162,7 @@ double stroke_reach(const SceneEvaluator::Impl& e, const EvaluatedNode& n, std::
   // about 2^255.
   constexpr double kFloatMax = std::numeric_limits<float>::max();
   const NodePrep& p = e.nodes[i];
-  const double written = std::abs(double(f32(stroke_width(n))));
+  const double written = std::abs(double(f32(stroke_width(s))));
   const double width = written > kFloatMax ? kFloatMax : written;  // NaN stays: it reaches nothing
   double factor = p.join == S::LineJoin::Miter ? std::max(1.0, double(f32(std::min(p.miter_limit, kFloatMax)))) : 1.0;
   if (p.cap == S::LineCap::Square) factor = std::max(factor, std::sqrt(2.0));
@@ -1174,7 +1174,7 @@ bool fill_shows(double fill_opacity) { return f32(clamp01(fill_opacity)) > 0; }
 bool stroke_shows(double stroke_width, double stroke_opacity) {
   return f32(stroke_width) > 0 && f32(clamp01(stroke_opacity)) > 0;
 }
-double stroke_width(const EvaluatedNode& n) { return n[S::PropertyId::StrokeWidth][0] * n.stroke_scale; }
+double stroke_width(const StrokeValues& s) { return s.width * s.scale; }
 
 void set_static_path(bool on) { g_static_path.store(on, std::memory_order_relaxed); }
 void set_clip_reuse(bool on) { g_clip_reuse.store(on, std::memory_order_relaxed); }
