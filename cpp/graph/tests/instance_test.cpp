@@ -395,6 +395,231 @@ TEST(LifetimeLocal, ADeclaredSlotWhoseFirstUseIsNotAWholeWriteIsRefusedByName) {
     }
 }
 
+/// t.pool as BumpHeadersWithDifferentCapacitiesRecordSeparately has it (a Fill clears the header, a compute pass bumps
+/// it), its header declared lifetime-local when `declare`: the only record callback that calls bump.
+ExecOptions bumping_pool(bool declare) {
+  ExecOptions opts;
+  opts.replace = [declare](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.pool") return std::nullopt;
+    auto i = impl(kind, kind, "", {"t.rgba16", "", {}}, [declare](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("header")};
+      f.slots[0].lifetime_local = declare;
+      f.passes = {pass("clear", gpu::PassKind::Fill, {use(SlotRef::own(0), gpu::Access::Write, gpu::kStageCopy)}),
+                  pass("bump", gpu::PassKind::Compute,
+                       {use(SlotRef::own(0), gpu::Access::ReadWrite, kC), use(SlotRef::input(0), gpu::Access::Read, kC),
+                        use(SlotRef::output(), gpu::Access::Write, kC)})};
+      return f;
+    });
+    i.exec.record = [](RecordContext& c) {
+      if (c.tmpl.kind == gpu::PassKind::Fill) {
+        c.list.fill(c.pass, 0, sizeof(gpu::BumpCounterWords), 0);
+      } else if (auto* enc = c.open()) {
+        enc->bump({.use = 0, .capacity = c.nodes[0]->params[0].u, .maxRequest = 1});
+        enc->dispatch(c.pipelines[0], nullptr, 0, 1);
+        enc->end();
+      }
+    };
+    return i;
+  };
+  return opts;
+}
+
+// A bump pool's header is identified by (slot, offset) for the whole recording, so a slot declared lifetime-local holds
+// none: a record callback's bump that names one is refused, typed Defect, naming the slot and the pass, through the
+// context's refusal (the recording fails). With reuse on (the two headers share a slot) and off alike: the declaration,
+// not the merge, is what it contradicts.
+TEST(LifetimeLocal, ABumpNamingADeclaredSlotIsRefusedByName) {
+  for (const bool reuse : {false, true}) {
+    World w(false, DeviceClass::AppleTile, bumping_pool(true));
+    const auto pr = w.preset();
+    const auto g = chain(*w.snapshot(), {{"t.pool", seed(256)}, {"t.pool", seed(512)}});
+    const auto p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    auto ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    ctx.reuse_scratch = reuse;
+    const auto in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    const Unit& u = in.instance->units.back();
+    std::size_t headers = 0;
+    for (const std::string& l : u.labels.slots) headers += l.find(".header") != std::string::npos;
+    EXPECT_EQ(headers, reuse ? 1u : 2u) << "reuse " << reuse << ": the declared headers share one slot";
+    gpu::Admission adm = w.td->device().admit(w.td->device().frameBudget(), u.reservation);
+    ASSERT_TRUE(adm.frame) << adm.what;
+    std::string e;
+    const std::uint32_t ui = std::uint32_t(in.instance->units.size() - 1);
+    ASSERT_TRUE(prepare(*in.instance, ui, *adm.frame, ctx, &e)) << e;
+    auto rec = w.td->device().record(adm.frame, u.graph, u.bindings, u.labels);
+    std::optional<Refusal> refusal;
+    EXPECT_FALSE(record(*in.instance, ui, *rec, w.td->device(), ctx, &e, &refusal)) << "reuse " << reuse;
+    ASSERT_TRUE(refusal) << "reuse " << reuse << ": " << e;
+    EXPECT_EQ(refusal->kind, Refusal::Kind::Defect);
+    EXPECT_NE(e.find(".bump'"), std::string::npos) << e;
+    EXPECT_NE(e.find(".header"), std::string::npos) << e;
+    EXPECT_NE(e.find("lifetime-local"), std::string::npos) << e;
+    rec->drop();
+    adm.frame->release();
+  }
+}
+
+/// What a record hands the layer, call by call, as text: every List and PassEncoder call with its arguments (a
+/// pipeline by its address: the instance and its warmed set are the same), forwarded to the recording's own.
+struct Tap {
+  std::string log;
+  struct Encoder final : gpu::PassEncoder {
+    gpu::PassEncoder* in;
+    std::string* log;
+    void put(std::string s) { *log += s + "\n"; }
+    static std::string bytes(const void* p, std::uint32_t n) {
+      std::string o;
+      for (std::uint32_t k = 0; k < n; ++k) o += std::to_string(int(static_cast<const std::uint8_t*>(p)[k])) + ",";
+      return o;
+    }
+    std::uint64_t address(std::uint32_t use) const override { return in->address(use); }
+    std::uint64_t handle(std::uint32_t use) const override { return in->handle(use); }
+    gpu::Location location(std::uint32_t use) const override { return in->location(use); }
+    void dispatch(gpu::Pipeline* p, const void* push, std::uint32_t n, std::uint32_t x, std::uint32_t y, std::uint32_t z) override {
+      put("dispatch " + std::to_string(std::uintptr_t(p)) + " " + bytes(push, n) + " " + std::to_string(x) + " " +
+          std::to_string(y) + " " + std::to_string(z));
+      in->dispatch(p, push, n, x, y, z);
+    }
+    void dispatchIndirect(gpu::Pipeline* p, const void* push, std::uint32_t n, std::uint32_t use, std::uint64_t at) override {
+      put("dispatchIndirect " + std::to_string(std::uintptr_t(p)) + " " + bytes(push, n) + " " + std::to_string(use) +
+          " " + std::to_string(at));
+      in->dispatchIndirect(p, push, n, use, at);
+    }
+    void draw(gpu::Pipeline* p, const void* push, std::uint32_t n, std::uint32_t v, std::uint32_t i) override {
+      put("draw " + std::to_string(std::uintptr_t(p)) + " " + bytes(push, n) + " " + std::to_string(v) + " " + std::to_string(i));
+      in->draw(p, push, n, v, i);
+    }
+    void drawIndirect(gpu::Pipeline* p, const void* push, std::uint32_t n, std::uint32_t use, std::uint64_t at) override {
+      put("drawIndirect " + std::to_string(std::uintptr_t(p)) + " " + bytes(push, n) + " " + std::to_string(use) + " " +
+          std::to_string(at));
+      in->drawIndirect(p, push, n, use, at);
+    }
+    void bump(const gpu::BumpPool& b) override {
+      put("bump " + std::to_string(b.use) + " " + std::to_string(b.offset) + " " + std::to_string(b.capacity));
+      in->bump(b);
+    }
+    void* native() override { return in->native(); }
+    void end() override {
+      put("end");
+      in->end();
+    }
+  };
+  struct List final : gpu::List {
+    gpu::List* in;
+    std::string* log;
+    std::optional<Encoder> enc;
+    gpu::PassEncoder* wrap(gpu::PassEncoder* e) {
+      if (!e) return nullptr;
+      enc.emplace();
+      enc->in = e;
+      enc->log = log;
+      return &*enc;
+    }
+    gpu::PassEncoder* compute(std::uint32_t p) override {
+      *log += "compute " + std::to_string(p) + "\n";
+      return wrap(in->compute(p));
+    }
+    gpu::PassEncoder* render(std::uint32_t p, std::span<const gpu::Attachment> a, gpu::RenderArea r) override {
+      *log += "render " + std::to_string(p) + " " + std::to_string(a.size()) + "\n";
+      return wrap(in->render(p, a, r));
+    }
+    gpu::PassEncoder* native(std::uint32_t p, gpu::NativeSafety s) override {
+      *log += "native " + std::to_string(p) + "\n";
+      return wrap(in->native(p, s));
+    }
+    bool copy(std::uint32_t p, std::uint64_t a, std::uint64_t b, std::uint64_t n, std::uint32_t l, std::uint32_t r) override {
+      *log += "copy " + std::to_string(p) + " " + std::to_string(a) + " " + std::to_string(b) + " " + std::to_string(n) + "\n";
+      return in->copy(p, a, b, n, l, r);
+    }
+    bool fill(std::uint32_t p, std::uint64_t at, std::uint64_t n, std::uint32_t v) override {
+      *log += "fill " + std::to_string(p) + " " + std::to_string(at) + " " + std::to_string(n) + " " + std::to_string(v) + "\n";
+      return in->fill(p, at, n, v);
+    }
+    bool handOff(std::uint32_t p) override { return in->handOff(p); }
+    bool timestamp(std::uint32_t p) override { return in->timestamp(p); }
+    bool end() override {
+      *log += "list end\n";
+      return in->end();
+    }
+  };
+  struct Recording final : gpu::Recording {
+    gpu::Recording* in;
+    std::vector<std::unique_ptr<List>> lists_;
+    gpu::RecordingState state() const override { return in->state(); }
+    std::uint64_t id() const override { return in->id(); }
+    bool settled(std::uint32_t s) const override { return in->settled(s); }
+    std::string refusal() const override { return in->refusal(); }
+    std::uint32_t lists() const override { return in->lists(); }
+    std::uint32_t segments() const override { return in->segments(); }
+    gpu::List* list(std::uint32_t i) override {
+      if (lists_.size() <= i) lists_.resize(i + 1);
+      gpu::List* l = in->list(i);
+      if (!l) return nullptr;
+      if (!lists_[i]) lists_[i] = std::make_unique<List>();
+      lists_[i]->in = l;
+      lists_[i]->log = log;
+      return lists_[i].get();
+    }
+    gpu::Pin pin(const std::shared_ptr<gpu::ResidentRange>& r) override { return in->pin(r); }
+    void onSegment(std::function<void(gpu::SegmentEvent&)> fn) override { in->onSegment(std::move(fn)); }
+    void onDone(std::function<void(const gpu::Completion&)> fn) override { in->onDone(std::move(fn)); }
+    std::span<const std::byte> readback(std::uint32_t s) const override { return in->readback(s); }
+    std::optional<std::uint64_t> timestamp(std::uint32_t p) const override { return in->timestamp(p); }
+    void drop() override { in->drop(); }
+    std::string* log = nullptr;
+  };
+};
+
+/// Every unit of `inst` recorded on the trace device through a Tap, in order: the calls it handed the layer.
+std::string tapped(World& w, const Instance& inst, const InstanceContext& ctx) {
+  Tap tap;
+  for (std::uint32_t ui = 0; ui < inst.units.size(); ++ui) {
+    const Unit& u = inst.units[ui];
+    gpu::Admission adm = w.td->device().admit(w.td->device().frameBudget(), u.reservation);
+    EXPECT_TRUE(adm.frame) << adm.what;
+    if (!adm.frame) return {};
+    std::string e;
+    EXPECT_TRUE(prepare(inst, ui, *adm.frame, ctx, &e)) << e;
+    auto rec = w.td->device().record(adm.frame, u.graph, u.bindings, u.labels);
+    Tap::Recording r;
+    r.in = rec.get();
+    r.log = &tap.log;
+    tap.log += "unit " + std::to_string(ui) + "\n";
+    EXPECT_TRUE(record(inst, ui, r, w.td->device(), ctx, &e)) << e;
+    rec->drop();
+    adm.frame->release();
+  }
+  return tap.log;
+}
+
+// A unit with a declared slot records through the checking encoder; one that declares no pool hands the layer the
+// same calls through it as the same unit, undeclared, records directly: today's 3D frame at 8 steps with the view's
+// "heads" declared, against the same instance with its no_header cleared.
+TEST(LifetimeLocal, TheCheckingEncoderHandsTheLayerTheSameCallsAsTheLayersOwn) {
+  ExecOptions o;
+  o.wrap = lifetime_local("standin.abuf", 5);
+  World w(true, DeviceClass::AppleTile, o);
+  const Graph g = built(today_3d(*w.snapshot(), 8));
+  const ResolvedPreset pr = w.preset({{"lists_per_frame", 4}, {"stream_steps", 1}}, 8);
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  ASSERT_FALSE(in.instance->units.back().no_header.empty()) << "the frame unit declares its views' heads";
+  Instance direct = *in.instance;
+  for (Unit& u : direct.units) u.no_header.clear();
+  const std::string through = tapped(w, *in.instance, ctx), straight = tapped(w, direct, ctx);
+  EXPECT_NE(through.find("dispatch "), std::string::npos);
+  EXPECT_NE(through.find("render "), std::string::npos);
+  EXPECT_EQ(through, straight);
+}
+
 TEST(ShutterStorage, JudgedAccumulatorNeverStraddlesItsProducersVerdict) {
   ExecOptions opts;
   opts.replace = [](const std::string& kind) -> std::optional<Implementation> {

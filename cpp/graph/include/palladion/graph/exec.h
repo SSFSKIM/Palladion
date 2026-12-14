@@ -391,6 +391,16 @@ struct Judgement {
   }
 };
 
+struct RecordContext;
+namespace detail {
+class CheckedEncoder;
+/// A unit's checking of the encoders its passes open (instance.cpp): set by record_list on a unit with a slot that holds
+/// no bump pool's header (Unit::no_header), null otherwise.
+class Checked;
+/// The encoder RecordContext::open hands out under `checked`, wrapping `inner` for the context's pass.
+gpu::PassEncoder* open_checked(Checked& checked, gpu::PassEncoder& inner, const RecordContext& context);
+}  // namespace detail
+
 /// The recording a RecordContext is recording into, held so that only RecordContext::pin reaches it: a record callback
 /// cannot drop, submit or register hooks on the recording through its context. N3 makes it; a callback only passes the
 /// context it is handed.
@@ -407,6 +417,7 @@ class RecordingReach {
 
  private:
   friend struct RecordContext;
+  friend class detail::CheckedEncoder;
   gpu::Recording* recording_ = nullptr;
   mutable std::string refusal_;  // a pin refused for want of a recording, by name (RecordContext::refusal)
 };
@@ -481,8 +492,14 @@ struct RecordContext {
   /// Refused, naming the range; `record` then fails with that refusal. A context that holds no recording (one not made
   /// by `record`) refuses every pin the same way, naming the range and the cause in refusal().
   gpu::Pin pin(const std::shared_ptr<gpu::ResidentRange>& range) const;
-  /// The refusal of a pin this context could not take for want of a recording ("" when none was refused).
+  /// The refusal of a pin this context could not take for want of a recording, or of a bump the checking encoder
+  /// refused (open), by name ("" when none was refused).
   const std::string& refusal() const { return recording.refusal_; }
+  /// Set by record_list on a unit with a slot that holds no bump pool's header (Unit::no_header): open() then hands out
+  /// a checking encoder, which forwards every call to the layer's but a bump naming such a slot, which it refuses
+  /// (refusal(); the recording fails, typed Defect). It sees only pools declared through PassEncoder::bump: a callback
+  /// that opens its pass on `list` directly, or a Native pass that bumps inside its kernel, bypasses it.
+  detail::Checked* checked = nullptr;
 };
 
 struct CpuContext {

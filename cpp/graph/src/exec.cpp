@@ -53,18 +53,21 @@ bool FusedForm::runs_on(gpu::DeviceClass c) const {
   return std::find(classes.begin(), classes.end(), c) != classes.end();
 }
 
-gpu::PassEncoder* RecordContext::open() const {
-  const gpu::PassDecl& p = graph.passes[pass];
+namespace {
+
+/// The layer's encoder for the context's pass, opened as declared.
+gpu::PassEncoder* open_as_declared(const RecordContext& c) {
+  const gpu::PassDecl& p = c.graph.passes[c.pass];
   switch (p.kind) {
-    case gpu::PassKind::Compute: return list.compute(pass);
-    case gpu::PassKind::Native: return list.native(pass);
+    case gpu::PassKind::Compute: return c.list.compute(c.pass);
+    case gpu::PassKind::Native: return c.list.native(c.pass);
     case gpu::PassKind::Render: {
       // In fixed storage: recording runs on many threads at once, and a pass has at most one attachment per use.
       std::array<gpu::Attachment, 16> fixed;
       std::vector<gpu::Attachment> more;  // only past 16 target uses
       std::size_t n = 0;
       for (std::uint32_t i = 0; i < p.useCount; ++i) {
-        const gpu::UseDecl& u = graph.uses[p.firstUse + i];
+        const gpu::UseDecl& u = c.graph.uses[p.firstUse + i];
         if (!(u.stages & (gpu::kStageColorTarget | gpu::kStageDepthTarget))) continue;
         gpu::Attachment a;
         a.use = i;
@@ -77,11 +80,18 @@ gpu::PassEncoder* RecordContext::open() const {
         }
         ++n;
       }
-      if (!more.empty()) return list.render(pass, more);
-      return list.render(pass, std::span<const gpu::Attachment>(fixed.data(), n));
+      if (!more.empty()) return c.list.render(c.pass, more);
+      return c.list.render(c.pass, std::span<const gpu::Attachment>(fixed.data(), n));
     }
     default: return nullptr;
   }
+}
+
+}  // namespace
+
+gpu::PassEncoder* RecordContext::open() const {
+  gpu::PassEncoder* e = open_as_declared(*this);
+  return e && checked ? detail::open_checked(*checked, *e, *this) : e;
 }
 
 std::shared_ptr<const Pipelines> Pipelines::warm(const RegistrySnapshot& registry, gpu::Device& device, const Pipelines* base,

@@ -430,6 +430,11 @@ struct Unit {
   /// apple_tile (L4): the list starts and the judged segment starts this unit moved to the end of a run of render
   /// passes on the same attachments. Counts only: outside every hash and print.
   std::uint32_t moved_lists = 0, moved_judged = 0;
+  /// Per graph slot, nonzero where the slot holds no bump pool's header, so a record callback's bump naming it is
+  /// refused (record_list): 1, an own slot its fragment declares lifetime-local (SlotTemplate::lifetime_local), or one
+  /// sharing its storage with such a slot. Empty where no slot is one: the unit's callbacks record straight into the
+  /// layer's encoders and pay nothing.
+  std::vector<std::uint8_t> no_header;
 };
 
 /// The resolver's answer for a product of the plan, as this instance took it. Every product the plan stores Shared that
@@ -508,6 +513,14 @@ bool record_list(const Instance& instance, std::uint32_t unit, std::uint32_t lis
 /// Every list of the unit's recording, in order, on this thread; then the recording's state.
 bool record(const Instance& instance, std::uint32_t unit, gpu::Recording& recording, const gpu::Device& device,
             const InstanceContext& ctx, std::string* error = nullptr);
+/// As above, with the refusal's type where it has one: a record callback's context refused (a bump naming a slot that
+/// holds no header, Unit::no_header; a pin with no recording) is a Refusal::Kind::Defect of the pass's node. Untyped
+/// (left as it was) for anything else.
+bool record_list(const Instance& instance, std::uint32_t unit, std::uint32_t list, gpu::Recording& recording,
+                 const gpu::Device& device, const InstanceContext& ctx, std::string* error,
+                 std::optional<Refusal>* refusal);
+bool record(const Instance& instance, std::uint32_t unit, gpu::Recording& recording, const gpu::Device& device,
+            const InstanceContext& ctx, std::string* error, std::optional<Refusal>* refusal);
 
 // ---- The verdict ------------------------------------------------------------------------------------------------
 
