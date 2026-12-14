@@ -1041,12 +1041,23 @@ public:
     // Blocks, and throws SubmissionFailed on Failed or Invalidated. For tests, tools and teardown; nothing that
     // produces frames calls it. Its return means `serial` and every earlier one are delivered: each onSegment hook and
     // each onDone they called has returned. Their onComplete callbacks run after waiters are woken, so wait does not
-    // mean those have run (onComplete itself, or a waiter's own signal, says that). wait(mark()) always returns, a lost device's included: every submission outstanding
-    // on a lost device is delivered as Failed. On Vulkan any error of the device's queue, a refused submission
-    // included, is a lost device. On a lost device every submission from the loss on is delivered Failed, an admission
-    // answers never and a waiter for room is called at once, staging and stream memory are refused, and the memory and
-    // objects let go after the loss stay with the device until it is closed. The device holds what it answers with in
-    // fixed memory, so a long-lived device holds the same however many submissions it delivers:
+    // mean those have run (onComplete itself, or a waiter's own signal, says that). wait(mark()) always returns, a lost
+    // device's included.
+    // A loss: a device is lost by a failed wait, a queue that refuses or fails a batch (on Vulkan any error of the
+    // device's queue), a device fault, or an exception out of a backend's submit; the submission it belongs to, every
+    // submission still outstanding and every later one are delivered Failed, in order. After a loss, nothing native is
+    // destroyed and nothing is lent until the device is closed. (a) Nothing native is destroyed: the few backend
+    // functions that destroy a native object or free native memory park it instead, under the lock that publishes the
+    // loss; destroying includes resetting a pooled command allocator or command pool for reuse and any pool hand-back
+    // that can release its object (on Metal, any drop of a last strong reference). The close waits for the queue and
+    // then destroys what was parked, in one place. (b) Nothing is lent and no work starts: every public entry that hands
+    // out memory or begins work (an admission and its retry after any point where it dropped the lock, a wait for
+    // room, stage, stream, a placement, the start of a recording on a retained frame, submit) answers lost, and on the
+    // first loss every waiter already registered is woken with lost. Objects may still flow back into free lists,
+    // caches and pools after a loss: a pool nothing can take from is inert, a recording already in flight may go on
+    // taking what cannot reach the GPU (the backend's submit refuses), and the pools are emptied at close.
+    // The device holds what it answers with in fixed memory, so a long-lived device holds the same however many
+    // submissions it delivers:
     //  - a serial among the last 4096 delivered: its whole Completion;
     //  - an older one: Completed (no errors, no timestamps), unless it is one of the last 4096 failures, which keep
     //    their outcome, error count and first error;
