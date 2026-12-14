@@ -12,6 +12,24 @@ struct Run {
 // One fixed overlay implies no closed prefix and no previous record to compare.
 struct OpenRun { float4 ow; float4 s; };
 
+#ifdef BROADCAST_FOLD
+struct Pair { uint4* even; uint4* odd; };
+struct BroadcastPush {
+    float* tables;
+    uint4* samples;
+    Pair overlay[4];
+    uint2 lo;
+    uint2 hi;
+    DescriptorHandle<Texture2D<float4>> ow;
+    DescriptorHandle<Texture2D<float4>> s;
+    DescriptorHandle<Texture2D<uint>> edge;
+    DescriptorHandle<RWTexture2D<float4>> picture;
+};
+[[vk::push_constant]] ConstantBuffer<BroadcastPush> g;
+uint info(uint i) { return ((uint*)g.tables)[4u + i]; }
+uint flags() { return info(2u); }
+float ocioTableAt(uint i) { return g.tables[8u + i]; }
+#else
 struct CompositePush {
     Run* runs;
     float* tables;
@@ -33,9 +51,12 @@ struct CompositePush {
 };
 [[vk::push_constant]] ConstantBuffer<CompositePush> g;
 
+uint flags() { return g.flags; }
+float ocioTableAt(uint i) { return g.tables[4u + i]; }
+#endif
+
 static const uint HAS_VIEW = 1u, HAS_OVERLAY = 2u, IDS = 4u, LOCAL = 8u;
 static const uint FIRST = 16u, LAST = 32u, EMPTY = 64u, COMPACT = 128u;
-float ocioTableAt(uint i) { return g.tables[4u + i]; }
 float srgbEncode1(float x) {
     float a = abs(x);
     float e = a <= 0.0031308 ? 12.92 * a : 1.055 * pow(a, 1.0 / 2.4) - 0.055;
@@ -51,8 +72,8 @@ float3 srgbDecode(float3 v) { return float3(srgbDecode1(v.x), srgbDecode1(v.y), 
 
 float reinhardW4(float x) { return clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
 float3 toneMap(float3 x) {
-    if ((g.flags >> 8) == 1u) return float3(reinhardW4(x.x), reinhardW4(x.y), reinhardW4(x.z));
-    return srgbDecode(ocioViewTransform(g.flags >> 8, x));
+    if ((flags() >> 8) == 1u) return float3(reinhardW4(x.x), reinhardW4(x.y), reinhardW4(x.z));
+    return srgbDecode(ocioViewTransform(flags() >> 8, x));
 }
 
 struct OverlayRec {
@@ -85,7 +106,7 @@ float3 closeRun(float4 ow, float4 s, OverlayRec ov) {
 
 // A float4 prefix before the LUT supplies the linear background when there is no view.
 void contribution(uint2 xy, OverlayRec ov, out float4 ow, out float3 s) {
-    if ((g.flags & HAS_VIEW) == 0u) {
+    if ((flags() & HAS_VIEW) == 0u) {
         ow = float4(g.tables[0], g.tables[1], g.tables[2], 0);
         s = float3(0);
         return;
@@ -105,6 +126,65 @@ void contribution(uint2 xy, OverlayRec ov, out float4 ow, out float3 s) {
         ow += q[j] * float4(unpackHalf2(v.x), unpackHalf2(v.y));
         s += q[j] * float3(unpackHalf2(v.z), unpackHalf2(v.w).x);
     }
+}
+
+// Match the stored fold's run boundary, association and averaging order.
+Run appendRun(Run prev, float4 ow, float3 s, uint4 raw, uint count) {
+    if (any(prev.overlay != raw)) {
+        prev.closed.xyz += (prev.s.w / float(count)) * closeRun(prev.ow, prev.s, unpackOverlay(prev.overlay));
+        prev.ow = ow;
+        prev.s = float4(s, 1);
+        prev.overlay = raw;
+    } else {
+        prev.ow += ow;
+        prev.s += float4(s, 1);
+    }
+    return prev;
+}
+
+#ifdef BROADCAST_FOLD
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csBroadcast(uint3 tid : SV_DispatchThreadID) {
+    uint2 xy = g.lo + tid.xy;
+    if (any(xy >= g.hi)) return;
+    uint i = xy.y * info(0u) + xy.x;
+    uint count = info(1u);
+    Run run = (Run)0;
+    for (uint k = 0u; k < count; ++k) {
+        uint4 raw = uint4(0u);
+        if ((info(3u) & (1u << k)) != 0u) {
+            Pair pair = g.overlay[k / 2u];
+            if ((k & 1u) == 0u) raw = pair.even[i];
+            else raw = pair.odd[i];
+        }
+        float4 ow;
+        float3 s;
+        contribution(xy, unpackOverlay(raw), ow, s);
+        if (k == 0u) {
+            run.ow = ow;
+            run.s = float4(s, 1);
+            run.overlay = raw;
+        } else {
+            run = appendRun(run, ow, s, raw, count);
+        }
+    }
+    float3 color = run.closed.xyz + (run.s.w / float(count)) * closeRun(run.ow, run.s, unpackOverlay(run.overlay));
+    g.picture[xy] = float4(color, 1);
+}
+#else
+void pick(uint2 xy) {
+    uint id = 0u;
+    if ((g.flags & HAS_OVERLAY) != 0u) id = g.overlayIds.Load(int3(xy, 0));
+    if (id == 0u && (g.flags & HAS_VIEW) != 0u) id = g.viewIds.Load(int3(xy, 0));
+    g.ids[xy.y * g.extent.x + xy.x] = id;
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csPick(uint3 tid : SV_DispatchThreadID) {
+    uint2 xy = g.lo + tid.xy;
+    if (all(xy < g.hi)) pick(xy);
 }
 
 void storeRun<let single : bool>(uint slot, Run run) {
@@ -145,12 +225,7 @@ void compose<let single : bool>(uint3 tid, uint3 gid) {
             storeRun<single>(slot, (Run)0);
     }
     if (any(xy >= g.extent)) return;
-    if (first && (g.flags & IDS) != 0u) {
-        uint id = 0u;
-        if ((g.flags & HAS_OVERLAY) != 0u) id = g.overlayIds.Load(int3(xy, 0));
-        if (id == 0u && (g.flags & HAS_VIEW) != 0u) id = g.viewIds.Load(int3(xy, 0));
-        g.ids[i] = id;
-    }
+    if (first && (g.flags & IDS) != 0u) pick(xy);
     if (held && !last) return;
     uint4 raw = uint4(0u);
     if ((g.flags & HAS_OVERLAY) != 0u) raw = g.overlay[i];
@@ -175,14 +250,7 @@ void compose<let single : bool>(uint3 tid, uint3 gid) {
         run.ow = open.ow + ow;
         run.s = open.s + float4(s, 1);
     } else if (!first) {
-        Run prev = g.runs[slot];
-        run.closed = prev.closed;
-        if (any(prev.overlay != raw)) {
-            run.closed.xyz += (prev.s.w / float(g.count)) * closeRun(prev.ow, prev.s, unpackOverlay(prev.overlay));
-        } else {
-            run.ow = prev.ow + ow;
-            run.s = prev.s + float4(s, 1);
-        }
+        run = appendRun(g.runs[slot], ow, s, raw, g.count);
     }
     if (last) {
         float3 color = run.closed.xyz + (run.s.w / float(g.count)) * closeRun(run.ow, run.s, ov);
@@ -203,3 +271,4 @@ void csComposite(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
 void csSingleRun(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
     compose<true>(tid, gid);
 }
+#endif

@@ -2,10 +2,12 @@
 // display-linear readback sink. The colour and ID comparisons are same-executor.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 
 #include "palladion/gpu/testkit.h"
+#include "palladion/gpu/trace.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/today.h"
@@ -109,17 +111,24 @@ struct Runner {
   std::shared_ptr<const Pipelines> pipelines;
 
   void run(const scene::FrameDescription& d, U steps, std::string view, bool local, bool shrink, bool ids, Output& result,
-           U rows = 0) {
+           U rows = 0, bool broadcast = false, gpu::trace::TraceDevice* trace = nullptr,
+           gpu::Reservation* plan4k = nullptr) {
     auto p = builtin_preset("preview", *registry);
     ASSERT_TRUE(p);
     auto band = std::make_unique<schema::TuningEntryT>();
     band->name = "band_bytes";
     band->value = rows * width * (ids ? 36u : 32u);  // two float4 outputs, optional picking
     p->tuning->entries.push_back(std::move(band));
+    if (broadcast) {
+      auto entry = std::make_unique<schema::TuningEntryT>();
+      entry->name = "broadcast_fold";
+      entry->value = 1;
+      p->tuning->entries.push_back(std::move(entry));
+    }
     auto& s = *p->settings;
     s.shutter_steps = steps;
-    s.output_width = width;
-    s.output_height = height;
+    s.output_width = plan4k ? 3840 : width;
+    s.output_height = plan4k ? 2160 : height;
     s.view_transform = std::move(view);
     Inputs data(d, s, local, shrink);
     EXPECT_EQ(data.local(), local && steps >= 3 && d.overlay.size() <= 1);
@@ -147,6 +156,12 @@ struct Runner {
     ASSERT_TRUE(inst.instance) << inst.error;
     ASSERT_EQ(inst.instance->units.size(), 1u);
     const auto& unit = inst.instance->units[0];
+    if (broadcast) {
+      const auto& works = inst.instance->works;
+      const auto work = std::ranges::find(works, plan.plan->picture, &Work::node);
+      ASSERT_NE(work, works.end());
+      ASSERT_EQ(work->sizes.slots.size(), 1u) << "broadcast still reserved a run buffer";
+    }
     if (rows) {
       ASSERT_EQ(unit.runs.size(), 1u) << "composite and capture did not form a run";
       const auto& run = unit.runs.front();
@@ -155,6 +170,10 @@ struct Runner {
       ASSERT_EQ(run.bands, (height + rows - 1) / rows);
     } else {
       ASSERT_TRUE(unit.runs.empty());
+    }
+    if (plan4k) {
+      *plan4k = unit.reservation;
+      return;  // plan only: the fixture shaders use the small raster
     }
     auto a = device.admit(device.frameBudget(), unit.reservation);
     ASSERT_TRUE(a.frame) << a.what;
@@ -182,13 +201,14 @@ struct Runner {
     const gpu::SegmentRef seg{rec, 0};
     const auto serial = device.submit({&seg, 1});
     ASSERT_NE(serial, 0u) << rec->refusal();
+    if (trace) ASSERT_TRUE(trace->complete(serial));
     device.wait(serial);
     a.frame->release();
     ASSERT_EQ(captured, ids ? 3u : 1u);
   }
 };
 
-std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool split, U id) {
+std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool split, U id, bool overlay_only = false) {
   scene::DescriptionBuilder builder;
   scene::View v;
   v.frame_size = {width, height};
@@ -204,22 +224,20 @@ std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool 
     pose[12] = float(k == 6 ? width - 3 : 3 + k * 2);
     m.model.push_back(pose);
   }
-  builder.draw3(m);
+  if (!overlay_only) builder.draw3(m);
   for (U k = 0; k < (split ? n : 1); ++k) {
     scene::Draw2 draw;
     draw.entity = id + 1;
     draw.opacity = split && k >= n / 2 ? 1.f : .25f;
     draw.color = {0, 0, 1, 1};
     draw.transform = {1, 0, 0, 1, 0, 0};
-    builder.overlay_step({draw});
+    if (overlay_only && (k == 1 || k == 4 || k == 7)) builder.overlay_step({});
+    else builder.overlay_step({draw});
   }
   return builder.finish();
 }
 
-TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
-  PLD_GPU_OPEN(d, tk::options());
-  ASSERT_TRUE(tk::options().validation && d->validationState().api);
-  if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
+void setup_runner(Runner& runner) {
   Registry r;
   register_today_kinds(r);
   register_engine_forms(r);
@@ -234,10 +252,81 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
   fixture(r, View, "engine.view3d", {kY10, kIds, {}}, "csView");
   fixture(r, Overlay, "engine.overlay2d", {kOverlay, kIds, {}}, "csOverlay");
   fixture(r, Capture, "engine.encode", {"check.out", "", {{kPicture}}}, "csCapture");
-  Runner runner{*d, r.freeze(), {}};
+  runner.registry = r.freeze();
   std::string why;
-  runner.pipelines = Pipelines::warm(*runner.registry, *d, nullptr, &why);
+  runner.pipelines = Pipelines::warm(*runner.registry, runner.device, nullptr, &why);
   ASSERT_TRUE(runner.pipelines) << why;
+}
+
+TEST(RegionsTrace, BroadcastWithMissingAndRepeatedOverlayInputs) {
+  for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+    auto trace = gpu::trace::TraceDevice::create(cls);
+    Runner runner{trace->device(), {}, {}};
+    ASSERT_NO_FATAL_FAILURE(setup_runner(runner));
+    for (bool overlay_only : {false, true}) {
+      auto scene = scene_for(8, false, overlay_only, 42, overlay_only);
+      for (bool ids : {false, true}) {
+        Output result;
+        ASSERT_NO_FATAL_FAILURE(runner.run(*scene, 8, "AgX", false, false, ids, result, 7, true, trace.get()));
+      }
+    }
+    EXPECT_EQ(trace->lifetimeViolations(), 0u);
+    EXPECT_EQ(trace->badFrees(), 0u);
+  }
+}
+
+TEST(RegionsTrace, BroadcastDropsRunReservationForEightDistinctOverlaysAt4K) {
+  scene::DescriptionBuilder builder;
+  scene::View v;
+  v.frame_size = {width, height};
+  v.steps.emplace_back().view_from_world = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+  builder.view(v);
+  for (U k = 0; k < 8; ++k) {
+    scene::Draw2 draw;
+    draw.entity = 42;
+    draw.opacity = float(k + 1) / 8;
+    draw.color = {0, 0, 1, 1};
+    draw.transform = {1, 0, 0, 1, float(k), 0};
+    builder.overlay_step({draw});
+  }
+  auto scene = builder.finish();
+  for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+    auto trace = gpu::trace::TraceDevice::create(cls);
+    Runner runner{trace->device(), {}, {}};
+    ASSERT_NO_FATAL_FAILURE(setup_runner(runner));
+    Output unused;
+    gpu::Reservation stored, fused;
+    ASSERT_NO_FATAL_FAILURE(runner.run(*scene, 8, "AgX", false, false, true, unused, 0, false, nullptr, &stored));
+    ASSERT_NO_FATAL_FAILURE(runner.run(*scene, 8, "AgX", false, false, true, unused, 0, true, nullptr, &fused));
+    std::cout << (cls == gpu::DeviceClass::AppleTile ? "AppleTile" : "VulkanCore") << " reserved "
+              << stored.total() << " -> " << fused.total() << "; scratch " << stored.scratch
+              << " -> " << fused.scratch << '\n';
+    EXPECT_GE(stored.scratch, fused.scratch + 3840ull * 2160 * 64);
+    EXPECT_LT(fused.total(), stored.total());
+  }
+}
+
+TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::options().validation && d->validationState().api);
+  if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
+  Runner runner{*d, {}, {}};
+  ASSERT_NO_FATAL_FAILURE(setup_runner(runner));
+  // A single view plus a held mask exercises repeated non-dyadic sums.
+  // Overlay-only has two nonempty producers and holes in both pointer lanes.
+  for (bool overlay_only : {false, true}) {
+    for (U steps : {2u, 5u, 8u}) {
+      auto scene = scene_for(steps, false, overlay_only, 42, overlay_only);
+      Output oracle;
+      ASSERT_NO_FATAL_FAILURE(runner.run(*scene, steps, "AgX", false, false, true, oracle));
+      for (bool ids : {false, true}) {
+        Output result;
+        ASSERT_NO_FATAL_FAILURE(runner.run(*scene, steps, "AgX", false, false, ids, result, ids ? 7 : 0, true));
+        if (ids) EXPECT_EQ(oracle.ids, result.ids);
+        EXPECT_EQ(std::memcmp(oracle.picture.data(), result.picture.data(), width * height * 16), 0);
+      }
+    }
+  }
   auto sliced = [&](const scene::FrameDescription& scene, U steps, const char* view, const Output& oracle,
                     U rows, bool local, bool ids) {
     SCOPED_TRACE(::testing::Message() << "rows " << rows << ", local " << local << ", ids " << ids);

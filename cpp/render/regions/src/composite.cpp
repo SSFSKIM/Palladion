@@ -38,14 +38,30 @@ struct Push {
 };
 static_assert(sizeof(Push) == gpu::kPushBytes);
 
+// Eight overlay addresses plus one backdrop fit exactly. Picking runs in an
+// independent dispatch in the same pass, without reading the picture.
+constexpr U kBroadcastMax = 8;
+struct BroadcastPush {
+  Address tables, samples, overlay[kBroadcastMax];
+  Rect rect;
+  Address ow, s, edge, picture;
+};
+static_assert(sizeof(BroadcastPush) == gpu::kPushBytes);
+
+bool present(const Input& in) { return in.from == Input::From::Node || in.present; }
+
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   using enum gpu::Access;
   const auto& node = nodes.front();
   Fragment f;
   f.cpu = true;
-  f.slots = {{"colour", gpu::SlotKind::Bytes, gpu::Memory::Stream},
-             {"tiles", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
-  if (pc.shutter_steps > 1) f.slots.push_back({"runs"});
+  f.slots = {{"colour", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+  const auto& views = node.inputs[0];
+  const bool broadcast = pc.tuning_value("broadcast_fold") && pc.shutter_steps > 1 &&
+      pc.shutter_steps <= kBroadcastMax && (views.size() == 1 ||
+          std::ranges::all_of(views, [](const InputShape& i) { return i.from == InputShape::From::Absent; }));
+  if (!broadcast) f.slots.push_back({"tiles", gpu::SlotKind::Bytes, gpu::Memory::Stream});
+  if (!broadcast && pc.shutter_steps > 1) f.slots.push_back({"runs"});
   for (U k = 0; k < pc.shutter_steps; ++k) {
     PassTemplate pass;
     pass.name = "compose." + std::to_string(k);
@@ -53,11 +69,12 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
       pass.uses.push_back({slot, access, gpu::kStageCompute});
     };
     add(SlotRef::own(0));
-    add(SlotRef::own(1));
+    if (!broadcast) add(SlotRef::own(1));
     for (U component : {0u, 1u, 2u, 4u}) add(SlotRef::input(0, node.inputs[0].size() == 1 ? 0 : k, component));
-    add(SlotRef::input(1, node.inputs[1].size() == 1 ? 0 : k));
-    const bool last = k + 1 == pc.shutter_steps;
-    if (pc.shutter_steps > 1) add(SlotRef::own(2), !k ? Write : last ? Read : ReadWrite);
+    const U end = broadcast ? pc.shutter_steps : k + 1;
+    for (U j = k; j < end; ++j) add(SlotRef::input(1, node.inputs[1].size() == 1 ? 0 : j));
+    const bool last = broadcast || k + 1 == pc.shutter_steps;
+    if (!broadcast && pc.shutter_steps > 1) add(SlotRef::own(2), !k ? Write : last ? Read : ReadWrite);
     if (last) add(SlotRef::output(), Write);
     if (!k && node.ids) {
       add(SlotRef::input(0, 0, 0, Port::Ids));
@@ -65,6 +82,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
       add(SlotRef::output(Port::Ids), Write);
     }
     f.passes.push_back(std::move(pass));
+    if (broadcast) break;
   }
   return f;
 }
@@ -72,26 +90,30 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
 Sizes sizes(const SizeContext& c) {
   Sizes s;
   auto* frame = static_cast<const CompositeFrame*>(c.frame);
-  if (!frame || frame->width() != c.width || frame->height() != c.height ||
-      frame->steps() != c.fragment.passes.size()) {
+  const bool broadcast = c.fragment.slots.size() == 1;
+  const auto& uses = c.fragment.passes.front().uses;
+  // One logical overlay read per contribution, even on a broadcast. N3
+  // merges repeated physical reads while preserving our binding indices.
+  const auto steps = broadcast ? std::size_t(std::ranges::count_if(uses, [](const UseTemplate& use) {
+    const auto& r = use.slot;
+    return r.space == SlotRef::Space::Input && r.index == 1 && r.product == Port::Main;
+  })) : c.fragment.passes.size();
+  if (!frame || frame->width() != c.width || frame->height() != c.height || frame->steps() != steps) {
     s.error = "motion data missing or inconsistent with the preset";
     return s;
   }
-  s.slots = {16 + (frame->view() >= 2 ? kOcio.table_floats * sizeof(float) : 0),
-             std::max<Address>(4, frame->tiles().size_bytes())};
-  if (frame->steps() > 1) s.slots.push_back(frame->run_bytes());
+  s.slots = {(broadcast ? 32u : 16u) + (frame->view() >= 2 ? kOcio.table_floats * sizeof(float) : 0)};
+  if (!broadcast) s.slots.push_back(std::max<Address>(4, frame->tiles().size_bytes()));
+  if (!broadcast && frame->steps() > 1) s.slots.push_back(frame->run_bytes());
   if (c.slot_bytes_limit) {
     // Until actual producer capacities reach sizing, reserve for the worst case
     // (every pixel an edge) only when a Y10 is present. Refuse a split before admission.
-    auto present = [&](U port) {
-      return std::ranges::any_of(c.nodes.front()->inputs[port], [](const Input& in) {
-        return in.from == Input::From::Node || in.present;
-      });
+    auto has = [&](U port) {
+      return std::ranges::any_of(c.nodes.front()->inputs[port], present);
     };
-    const auto& uses = c.fragment.passes.front().uses;
     const bool ids = std::ranges::find(uses, SlotRef::output(Port::Ids), &UseTemplate::slot) != uses.end();
     const Address pixels = Address(c.width) * c.height;
-    const auto input = present(0) ? 64 : present(1) ? 16 : 0;
+    const auto input = has(0) ? 64 : has(1) ? 16 : 0;
     if (std::max({std::ranges::max(s.slots), pixels * input, ids ? pixels * 4 : 0}) > c.slot_bytes_limit)
       s.error = "the composite needs a contiguous slot; use a banded implementation for this extent";
   }
@@ -108,7 +130,19 @@ void upload(const CpuContext& c) {
   }
   auto* stream = c.stream[0].data();
   std::memcpy(stream, background, sizeof background);
-  if (f.view() >= 2) std::memcpy(stream + sizeof background, kOcio.table, kOcio.table_floats * sizeof(float));
+  stream += sizeof background;
+  const bool broadcast = c.sizes.slots.size() == 1;
+  if (broadcast) {
+    const auto& inputs = c.nodes.front()->inputs;
+    U mask = 0;
+    for (U k = 0; k < f.steps(); ++k)
+      if (present(inputs[1][inputs[1].size() == 1 ? 0 : k])) mask |= 1u << k;
+    const U info[]{f.width(), f.steps(), (f.view() << kViewShift) | U(present(inputs[0][0])), mask};
+    std::memcpy(stream, info, sizeof info);
+    stream += sizeof info;
+  }
+  if (f.view() >= 2) std::memcpy(stream, kOcio.table, kOcio.table_floats * sizeof(float));
+  if (broadcast) return;
   if (f.local()) std::memcpy(c.stream[1].data(), f.tiles().data(), f.tiles().size_bytes());
   else std::memset(c.stream[1].data(), 0, sizeof(U));
 }
@@ -132,6 +166,35 @@ void record(RecordContext& c) {
   }
   auto addr = [&](U use) { return c.uses[use].empty() ? 0 : e->address(c.uses[use][0]); };
   auto handle = [&](U use) { return c.uses[use].empty() ? 0 : e->handle(c.uses[use][0]); };
+  if (c.sizes.slots.size() == 1) {
+    // Uses: stream, OW, S, edge, samples, overlay list, picture, optional IDs.
+    const U n = f.steps();
+    BroadcastPush b{};
+    b.tables = addr(0);
+    b.samples = addr(4);
+    for (U j = 0; j < n; ++j) b.overlay[j] = addr(5 + j);
+    b.rect = rect;
+    b.ow = handle(1);
+    b.s = handle(2);
+    b.edge = handle(3);
+    b.picture = handle(5 + n);
+    const U x = groups(a.width), y = groups(a.height);
+    e->dispatch(c.pipelines[2], &b, sizeof b, x, y);
+    const U next = 6 + n;
+    if (next < c.uses.size()) {
+      Push ids{};
+      ids.width = c.width;
+      ids.rect = rect;
+      if (!c.uses[next].empty()) ids.flags |= HasView;
+      if (!c.uses[next + 1].empty()) ids.flags |= HasOverlay;
+      ids.view_ids = handle(next);
+      ids.overlay_ids = handle(next + 1);
+      ids.ids = addr(next + 2);
+      e->dispatch(c.pipelines[3], &ids, sizeof ids, x, y);
+    }
+    e->end();
+    return;
+  }
   Push p{};
   p.tables = addr(Tables);
   p.tiles = addr(Tiles);
@@ -269,9 +332,13 @@ void register_composite(graph::Registry& r) {
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   i.forms = {kPicture, kPicking, {{kY10}, {kOverlay}}};
   auto module = shaders::motion();
-  i.exec.modules = {module};
+  auto fold = shaders::broadcast();
+  require(r.add_tuning({"broadcast_fold", [](const gpu::DeviceFacts&) { return 0u; }, {0, 1}}, &error));
+  i.exec.modules = {module, fold};
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csComposite", i.id},
-                      gpu::ComputePipelineDesc{module, "csSingleRun", i.id + ".single"}};
+                      gpu::ComputePipelineDesc{module, "csSingleRun", i.id + ".single"},
+                      gpu::ComputePipelineDesc{fold, "csBroadcast", i.id + ".broadcast"},
+                      gpu::ComputePipelineDesc{module, "csPick", i.id + ".pick"}};
   i.exec.plan = plan;
   i.exec.sizes = sizes;
   i.exec.cpu = upload;

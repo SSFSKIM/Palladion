@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <stdexcept>
 
 #include "palladion/graph/forms.h"
@@ -66,6 +67,63 @@ TEST(Composite, SingletonOnlyNeedsContiguousBuffersForPresentProducts) {
   EXPECT_TRUE(fits(128, 128, false, true));
   EXPECT_FALSE(fits(16385, 1, false, true));
   EXPECT_TRUE(fits(16385, 1, false, false));
+}
+
+TEST(Composite, BroadcastFoldKeepsOnlyTheColourStreamAndEveryOverlay) {
+  using namespace graph;
+  Registry r;
+  register_today_kinds(r);
+  register_engine_forms(r);
+  register_composite(r);
+  const auto& exec = r.implementation("engine.composite", "motion.composite")->exec;
+  NodeShape shape;
+  shape.ids = true;
+  shape.inputs.resize(2);
+  auto& views = shape.inputs[0];
+  views.resize(1);
+  views.front().from = InputShape::From::Node;
+  shape.inputs[1].resize(8);
+  for (auto& input : shape.inputs[1]) input.from = InputShape::From::Node;
+  shape.inputs[1][2].from = InputShape::From::Absent;
+  PlanContext pc;
+  pc.shutter_steps = 8;
+  auto plan = [&] { return exec.plan({&shape, 1}, pc); };
+  EXPECT_EQ(plan().passes.size(), 8u);
+  pc.tuning = {{"broadcast_fold", 1}};
+  auto f = plan();
+  ASSERT_EQ(f.passes.size(), 1u);
+  schema::PresetSettingsT p;
+  p.output_width = 3840;
+  p.output_height = 2160;
+  p.shutter_steps = 8;
+  p.samples_3d = 4;
+  p.view_transform = "test:reinhard-w4";
+  const CompositeFrame frame({}, p);
+  const auto size = exec.sizes({{}, f, 3840, 2160, 0, 0, {}, &frame});
+  ASSERT_TRUE(size.error.empty()) << size.error;
+  p.shutter_steps = 3;
+  const CompositeFrame mismatch({}, p);
+  EXPECT_FALSE(exec.sizes({{}, f, 3840, 2160, 0, 0, {}, &mismatch}).error.empty());
+  ASSERT_EQ(f.slots.size(), 1u);
+  EXPECT_EQ(f.slots.front().memory, gpu::Memory::Stream);
+  EXPECT_LT(size.slots.at(0), 128u);
+  const auto& uses = f.passes[0].uses;
+  for (int k = 0; k < 8; ++k)
+    EXPECT_EQ(std::ranges::count(uses, SlotRef::input(1, k), &UseTemplate::slot), 1);
+  for (U port : {0u, 1u})
+    EXPECT_EQ(std::ranges::count(uses, SlotRef::input(port, 0, 0, Port::Ids), &UseTemplate::slot), 1);
+  EXPECT_EQ(std::ranges::count(uses, SlotRef::output(Port::Ids), &UseTemplate::slot), 1);
+  views.resize(8);
+  for (auto& input : views) input.from = InputShape::From::Node;
+  EXPECT_EQ(plan().passes.size(), 8u);  // eight potentially distinct 3D products
+  for (auto& input : views) input.from = InputShape::From::Absent;
+  EXPECT_EQ(plan().passes.size(), 1u);  // moving overlay on a constant background
+  shape.ids = false;
+  shape.inputs[1].resize(1);
+  views.resize(1);
+  EXPECT_EQ(plan().passes.size(), 1u);  // both broadcast
+  pc.shutter_steps = 9;
+  EXPECT_EQ(plan().passes.size(), 9u);
 }
 
 TEST(Composite, IncludeOldFootprintsOnceAndKeepHoles) {
