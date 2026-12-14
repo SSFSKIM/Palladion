@@ -299,7 +299,26 @@ def test_the_release_is_reused_only_for_the_cases_it_recorded(tmp_path, monkeypa
     (tmp_path / "release.jsonl.meta").unlink()  # a file of unknown provenance (an older run's): recorded again
     assert run.release_step(a, rel) is True and len(calls) == 3
     meta = json.loads((tmp_path / "release.jsonl.meta").read_text())
-    assert meta["grammar"] == grammar.GRAMMAR_VERSION and set(meta) == {"cases_sha256", "grammar", "recorder_sha256"}
+    assert meta["grammar"] == grammar.GRAMMAR_VERSION
+    assert set(meta) == {"cases_sha256", "grammar", "recorder_sha256", "records_sha256"}
+    rel.write_text(json.dumps({"id": "v1-2", "status": "refused"}) + "\n")  # another run's records over the path
+    assert run.release_step(a, rel) is True and len(calls) == 4
+
+
+def test_a_standalone_release_run_drops_the_pipelines_sidecar(tmp_path, monkeypatch) -> None:
+    import release
+    cases, out = tmp_path / "c.jsonl", tmp_path / "release.jsonl"
+    cases.write_text(json.dumps({"id": "v1-1"}) + "\n")
+    (tmp_path / "release.jsonl.meta").write_text("{}")
+
+    def run_many(cases, workers=1, out=None):
+        assert not (tmp_path / "release.jsonl.meta").exists()  # gone before the records are replaced
+        Path(out).write_text("{}\n")
+        return {"cases": 1, "case_seconds_sum": 0.0, "status": {"ok": 1}}
+    monkeypatch.setattr(release, "run_many", run_many)
+    monkeypatch.setattr(sys, "argv", ["release.py", "--cases", str(cases), "--out", str(out)])
+    release.main()
+    assert not (tmp_path / "release.jsonl.meta").exists()
 
 
 # ---- replaying the goldens at another head

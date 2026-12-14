@@ -332,14 +332,16 @@ def release_meta(cases_path) -> dict:
 
 def release_cached(rel: Path, meta: dict) -> bool:
     """Whether `rel` holds the release's records of these cases: complete (release.py renames it into place only
-    once every case is written) and bound to them by its sidecar `<rel>.meta`."""
+    once every case is written) and bound to them by its sidecar `<rel>.meta`, which holds `meta` and the records'
+    own digest (so records another run wrote over the path are not taken for these)."""
     side = rel.with_name(rel.name + ".meta")
     if not (rel.exists() and side.exists()):
         return False
     try:
-        return json.loads(side.read_text()) == meta
+        stored = json.loads(side.read_text())
     except ValueError:
         return False
+    return {k: stored.get(k) for k in meta} == meta and stored.get("records_sha256") == _sha256(rel)
 
 
 def release_step(a, rel: Path) -> bool:
@@ -351,7 +353,7 @@ def release_step(a, rel: Path) -> bool:
     side.unlink(missing_ok=True)
     subprocess.run([a.manim, "-I", "-W", "ignore", str(HERE / "release.py"), "--cases", a.cases, "--out",
                     str(rel), "--workers", str(a.workers)], check=True)
-    side.write_text(json.dumps(meta) + "\n")
+    side.write_text(json.dumps({**meta, "records_sha256": _sha256(rel)}) + "\n")
     return True
 
 

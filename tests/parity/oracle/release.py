@@ -429,6 +429,8 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--workers", type=int, default=1)
     a = ap.parse_args()
+    if os.path.exists(f"{a.out}.meta"):  # a pipeline's sidecar binds the records it wrote, not these
+        os.unlink(f"{a.out}.meta")
     t0 = time.perf_counter()
     with open(a.cases) as src:
         tally = run_many((json.loads(line) for line in src if line.strip()), a.workers, out=a.out)
