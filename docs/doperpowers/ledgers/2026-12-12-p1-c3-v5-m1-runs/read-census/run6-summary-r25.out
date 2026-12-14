@@ -1,0 +1,1069 @@
+run 6: units 184, late 0, nonzero exit 0, unit-seconds 48216; scenes 557 (run 3: 557); raised 0; rider errors {}
+page: the C3 V5 stage page (plan.md), head rule 7 and 'What the census supplies', sha256 851f3cffdd38a0ccce7bb3b689cb3cade512b10db6e8842e9384f762a27e25ee
+
+==== continuity: run 6 under the census's own admissions against run 3
+   K only: run 6 103, run 3 76; only in run 6 27, only in run 3 0
+      only run 6: ap2-u11c04-capacitors-in-circuits/scenes.py/S03_FillingUp: [('rule 2', 'C', 'FadeIn'), ('rule 2', 'C', 'Indicate')]
+      only run 6: ap2-u9c02-heat-specific-heat-conduction/scenes.py/S11_ConductionRate: [('rule 2', 'C', 'Indicate')]
+      only run 6: ap2-u9c02-heat-specific-heat-conduction/scenes.py/S12_ThicknessMaterial: [('rule 2', 'C', 'Indicate')]
+      only run 6: ap2-u9c03-first-law-pv-diagrams/repair/scenes.py/S01_Hook: [('rule 2', 'C', 'FadeIn')]
+      only run 6: ap2-u9c03-first-law-pv-diagrams/repair/scenes.py/S09_ConstantVolume: [('rule 2', 'C', 'Indicate')]
+      only run 6: ap2-u9c03-first-law-pv-diagrams/repair/scenes.py/S11_Isothermal: [('rule 2', 'C', 'Indicate')]
+      only run 6: ap2-u9c03-first-law-pv-diagrams/repair/scenes.py/S12_Cycle: [('rule 2', 'C', 'Indicate'), ('rule 2', 'C', '_MethodAnimation')]
+      only run 6: ap2-u9c03-first-law-pv-diagrams/repair/scenes.py/S13_Adiabatic: [('rule 2', 'C', 'Indicate')]
+      only run 6: ap2-u9c03-first-law-pv-diagrams/scenes.py/S01_Hook: [('rule 2', 'C', 'FadeIn')]
+      only run 6: ap2-u9c03-first-law-pv-diagrams/scenes.py/S09_ConstantVolume: [('rule 2', 'C', 'Indicate')]
+      only run 6: ap2-u9c03-first-law-pv-diagrams/scenes.py/S11_Isothermal: [('rule 2', 'C', 'Indicate')]
+      only run 6: ap2-u9c03-first-law-pv-diagrams/scenes.py/S12_Cycle: [('rule 2', 'C', 'Indicate'), ('rule 2', 'C', '_MethodAnimation')]
+      only run 6: ap2-u9c03-first-law-pv-diagrams/scenes.py/S13_Adiabatic: [('rule 2', 'C', 'Indicate')]
+      only run 6: apchem-u3c05-separations-solubility/repair/scenes.py/S09_SaltDissolves: [('rule 2', 'C', 'FadeIn')]
+      only run 6: apchem-u3c05-separations-solubility/scenes.py/S09_SaltDissolves: [('rule 2', 'C', 'FadeIn')]
+      only run 6: apchem-u7c02-reaction-quotient-k/scenes.py/S01_Hook: [('rule 2', 'C', 'FadeIn')]
+      only run 6: apchem-u7c02-reaction-quotient-k/scenes.py/S11_Payoff: [('rule 2', 'C', 'FadeIn')]
+      only run 6: apchem-u7c05-le-chatelier-q-vs-k/repair/scenes.py/S06_Squeeze: [('rule 2', 'C', 'FadeOut')]
+      only run 6: apchem-u7c05-le-chatelier-q-vs-k/scenes.py/S06_Squeeze: [('rule 2', 'C', 'FadeOut')]
+      only run 6: c43fork-u9c01-kinetic-theory-ideal-gas/S04_ManyMolecules.py/S04_ManyMolecules: [('rule 2', 'C', 'FadeIn')]
+      only run 6: pilot-holdb-u3c01-kinetic-energy-work-k1/scenes.py/S02_VSquared: [('rule 2', 'C', 'FadeIn')]
+      only run 6: pilot-holdb-u3c01-kinetic-energy-work-k1/scenes.py/S14_Payoff: [('rule 2', 'C', 'FadeIn')]
+      only run 6: pilot-holdb-u3c01-kinetic-energy-work-k2/scenes.py/S01_Hook: [('rule 2', 'C', '_MethodAnimation')]
+      only run 6: pilot-spot55e-u3c01-kinetic-energy-work-k1/scenes.py/S10_Payoff: [('rule 2', 'C', 'Indicate')]
+      only run 6: pilot-spot55f-u3c01-kinetic-energy-work-k2/scenes.py/S08_AreaGraph: [('rule 2', 'C', 'Indicate')]
+      only run 6: pilot-spot55f-u3c01-kinetic-energy-work-k2/scenes.py/S11_Conservative: [('rule 2', 'C', 'Indicate')]
+      only run 6: pilot-walka-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S01_Hook: [('rule 2', 'C', 'FadeIn')]
+   K only refused sets (run 6, census own): rule 2 47; rule 4 narrow e 14; rule 2, rule 3 11; rule 4 narrow d 8; interpolate older than k-1 6; rule 2, rule 4 narrow e 5; rule 3 5; rule 2, rule 4 narrow d 5; 4, rule 2 1; rule 4 narrow d, rule 4 narrow e 1
+   K or R: run 6 104, run 3 87; only in run 6 17, only in run 3 0
+      only run 6: ap2-u9c02-heat-specific-heat-conduction/scenes.py/S11_ConductionRate: [('rule 2', 'C', 'Indicate')]
+      only run 6: ap2-u9c03-first-law-pv-diagrams/repair/scenes.py/S01_Hook: [('rule 2', 'C', 'FadeIn')]
+      only run 6: ap2-u9c03-first-law-pv-diagrams/repair/scenes.py/S09_ConstantVolume: [('rule 2', 'C', 'Indicate')]
+      only run 6: ap2-u9c03-first-law-pv-diagrams/repair/scenes.py/S11_Isothermal: [('rule 2', 'C', 'Indicate')]
+      only run 6: ap2-u9c03-first-law-pv-diagrams/repair/scenes.py/S13_Adiabatic: [('rule 2', 'C', 'Indicate')]
+      only run 6: ap2-u9c03-first-law-pv-diagrams/scenes.py/S01_Hook: [('rule 2', 'C', 'FadeIn')]
+      only run 6: ap2-u9c03-first-law-pv-diagrams/scenes.py/S09_ConstantVolume: [('rule 2', 'C', 'Indicate')]
+      only run 6: ap2-u9c03-first-law-pv-diagrams/scenes.py/S11_Isothermal: [('rule 2', 'C', 'Indicate')]
+      only run 6: ap2-u9c03-first-law-pv-diagrams/scenes.py/S13_Adiabatic: [('rule 2', 'C', 'Indicate')]
+      only run 6: apchem-u3c05-separations-solubility/repair/scenes.py/S09_SaltDissolves: [('rule 2', 'C', 'FadeIn')]
+      only run 6: apchem-u3c05-separations-solubility/scenes.py/S09_SaltDissolves: [('rule 2', 'C', 'FadeIn')]
+      only run 6: apchem-u7c02-reaction-quotient-k/scenes.py/S01_Hook: [('rule 2', 'C', 'FadeIn')]
+      only run 6: apchem-u7c02-reaction-quotient-k/scenes.py/S11_Payoff: [('rule 2', 'C', 'FadeIn')]
+      only run 6: c43fork-u9c01-kinetic-theory-ideal-gas/S04_ManyMolecules.py/S04_ManyMolecules: [('rule 2', 'C', 'FadeIn')]
+      only run 6: pilot-holdb-u3c01-kinetic-energy-work-k1/scenes.py/S02_VSquared: [('rule 2', 'C', 'FadeIn')]
+      only run 6: pilot-holdb-u3c01-kinetic-energy-work-k2/scenes.py/S01_Hook: [('rule 2', 'C', '_MethodAnimation')]
+      only run 6: pilot-walka-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S01_Hook: [('rule 2', 'C', 'FadeIn')]
+   K or R refused sets (run 6, census own): rule 2 37; rule 2, rule 3 20; rule 4 narrow e 14; rule 4 narrow d 8; interpolate older than k-1 6; rule 2, rule 4 narrow e 5; rule 3 5; rule 2, rule 4 narrow d 5; 4, rule 2 3; rule 4 narrow d, rule 4 narrow e 1
+
+==== price, pins today
+   K only: 461 of 557 (82.8%)
+      refused sets (rows): 1, 3e 209; 1, 3, 3e 73; 1, 3e, 7 18; 3e 15; 1, 3, 3e, rule 2 12; 1, 2, 3, 3e, 5, rule 2 12; 1, 3, 3e, 7 9; 3, 3e 8; 1 7; 1, 3e, 5 7; 1, 2, 3e, 5, interpolate older than k-1 6; 1, 3e, rule 2 5; 3e, rule 2 3; rule 4 narrow d 3; 7 3; 1, 3, 3e, 5, 7, rule 2, rule 4 narrow e 3; 3, 3e, 5, rule 4 narrow e 3; 1, 3e, 5, rule 2 3; 1, 3, 3e, 5 3; 1, 3, 3e, 5, rule 2, rule 4 narrow d 3; rule 2 2; 1, 7 2; 1, 3, rule 2 2; 1, 3, 3e, 7, rule 2 2; 3, 3e, rule 4 narrow e 2
+      scenes above the census's 103 (K only, census own): 358; added by one cell alone:
+           10  ('3e', 'O', 'FadeIn')
+            7  ('1', 'N', '_MethodAnimation')
+            2  ('3e', 'O', '_MethodAnimation')
+            1  ('7', 'O', '-')
+            1  ('7', 'C', '-')
+      cells among scenes added by more than one cell (scenes):
+          318  ('1', 'N', '_MethodAnimation')
+          313  ('3e', 'O', '_MethodAnimation')
+          132  ('3e', 'C', '_MethodAnimation')
+           61  ('3e', 'O', 'FadeIn')
+           52  ('3e', 'O', 'Create')
+           49  ('3', 'A', 'Create')
+           47  ('3', 'N', 'Create')
+           37  ('3', 'F', 'Create')
+           31  ('3', 'E', 'Create')
+           28  ('3e', 'C', 'Create')
+           24  ('7', 'O', '-')
+           23  ('3e', 'O', 'Indicate')
+           22  ('3', 'N', 'Indicate')
+           21  ('7', 'A', '-')
+           21  ('3', 'A', 'Indicate')
+           15  ('1', 'C', 'Create')
+           14  ('3', 'F', 'FadeIn')
+           13  ('1', 'N', 'Indicate')
+           13  ('1', 'O', 'Indicate')
+           11  ('3', 'F', 'Indicate')
+           10  ('3', 'E', 'Indicate')
+           10  ('5', 'C', '_MethodAnimation')
+            9  ('3', 'other', '_MethodAnimation')
+            9  ('7', 'F', '-')
+            8  ('3e', 'C', 'FadeIn')
+            6  ('7', 'C', '-')
+            6  ('3e', 'C', 'Indicate')
+            5  ('7', 'other', '-')
+            3  ('3', 'A', 'Write')
+            3  ('3', 'N', 'Write')
+            3  ('3e', 'O', 'Write')
+            3  ('3', 'E', 'GrowFromPoint')
+            3  ('3', 'N', 'GrowFromPoint')
+            3  ('3e', 'O', 'GrowFromPoint')
+            3  ('3', 'A', 'GrowFromPoint')
+            3  ('3', 'N', 'GrowFromEdge')
+            2  ('1', 'N', 'MoveAlongPath')
+            2  ('3', 'A', 'MoveAlongPath')
+            2  ('3', 'F', 'MoveAlongPath')
+            2  ('3e', 'C', 'MoveAlongPath')
+      scene by scene, above the census's line:
+         amc10-u4c03-geometric-expected/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation')]
+         amc10-u5c03-parity/repair/scenes.py/S08_PolySolve: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         amc10-u5c03-parity/scenes.py/S08_PolySolve: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap1-u2c03-second-law/repair/scenes.py/S02_Law: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap1-u2c03-second-law/repair/scenes.py/S09_PulleySolve: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap1-u2c03-second-law/scenes.py/S02_Law: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap1-u2c03-second-law/scenes.py/S09_PulleySolve: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap1-u2c05-friction-springs/patch/2026-11-03-t195/scenes.py/S01_Hook: [('1', 'N', 'Indicate'), ('1', 'N', '_MethodAnimation'), ('1', 'O', 'Indicate'), ('3', 'A', 'Indicate'), ('3', 'N', 'Indicate'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', 'Indicate'), ('3e', 'O', '_MethodAnimation')]
+         ap1-u2c05-friction-springs/patch/2026-11-03-t195/scenes.py/S04_TheCeiling: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         ap1-u2c05-friction-springs/repair/scenes.py/S01_Hook: [('1', 'N', 'Indicate'), ('1', 'N', '_MethodAnimation'), ('1', 'O', 'Indicate'), ('3', 'A', 'Indicate'), ('3', 'N', 'Indicate'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', 'Indicate'), ('3e', 'O', '_MethodAnimation')]
+         ap1-u2c05-friction-springs/repair/scenes.py/S04_TheCeiling: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         ap1-u2c05-friction-springs/scenes.py/S01_Hook: [('1', 'N', 'Indicate'), ('1', 'N', '_MethodAnimation'), ('1', 'O', 'Indicate'), ('3', 'A', 'Indicate'), ('3', 'N', 'Indicate'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', 'Indicate'), ('3e', 'O', '_MethodAnimation')]
+         ap1-u2c05-friction-springs/scenes.py/S04_TheCeiling: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         ap1-u3c02-potential-energy/repair/scenes.py/S03_Drop: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap1-u3c02-potential-energy/repair/scenes.py/S12_Payoff: [('1', 'N', '_MethodAnimation')]
+         ap1-u3c02-potential-energy/scenes.py/S03_Drop: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap1-u3c02-potential-energy/scenes.py/S12_Payoff: [('1', 'N', '_MethodAnimation')]
+         ap1-u3c03-energy-conservation-power/scenes.py/S09_Friction_Inside: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap1-u4c01-momentum-impulse/scenes.py/S03_BriefEvents: [('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         ap1-u6c01-rotational-energy-rolling/repair/scenes.py/S03_WorkByTorque: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap1-u6c01-rotational-energy-rolling/scenes.py/S03_WorkByTorque: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u10c03-potential-energy-potential/repair/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3', 'F', 'FadeIn'), ('3e', 'C', 'FadeIn'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u10c03-potential-energy-potential/repair/scenes.py/S03_PairFormula: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u10c03-potential-energy-potential/repair/scenes.py/S07_Landscape: [('1', 'N', 'MoveAlongPath'), ('1', 'O', 'MoveAlongPath'), ('3', 'A', 'MoveAlongPath'), ('3', 'F', 'MoveAlongPath'), ('3e', 'C', 'MoveAlongPath')]
+         ap2-u10c03-potential-energy-potential/repair/scenes.py/S09_SlopeIsField: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Write'), ('3', 'F', 'Write'), ('3', 'N', 'Write'), ('3e', 'C', 'Write'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Write')]
+         ap2-u10c03-potential-energy-potential/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3', 'F', 'FadeIn'), ('3e', 'C', 'FadeIn'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u10c03-potential-energy-potential/scenes.py/S03_PairFormula: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u10c03-potential-energy-potential/scenes.py/S07_Landscape: [('1', 'N', 'MoveAlongPath'), ('1', 'O', 'MoveAlongPath'), ('3', 'A', 'MoveAlongPath'), ('3', 'F', 'MoveAlongPath'), ('3e', 'C', 'MoveAlongPath')]
+         ap2-u10c03-potential-energy-potential/scenes.py/S09_SlopeIsField: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Write'), ('3', 'F', 'Write'), ('3', 'N', 'Write'), ('3e', 'C', 'Write'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Write')]
+         ap2-u11c04-capacitors-in-circuits/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u12c03-induction-faraday/scenes.py/S02_ThreeKnobs: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u12c03-induction-faraday/scenes.py/S13_Payoff: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S02_Diffraction: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation'), ('7', 'A', '-'), ('7', 'O', '-')]
+         ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S03_TwoWavesOverlap: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S04_PathDifference: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S07_FringeSpacing: [('1', 'C', 'Create'), ('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S09_SingleSlitPairing: [('1', 'N', 'Indicate'), ('1', 'N', '_MethodAnimation'), ('1', 'O', 'Indicate'), ('3', 'A', 'Indicate'), ('3', 'F', 'FadeIn'), ('3', 'F', 'Indicate'), ('3', 'N', 'Indicate'), ('3e', 'C', 'FadeIn'), ('3e', 'C', 'Indicate'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', 'Indicate'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S10_SingleSlitRule: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S11_Envelope: [('1', 'C', 'Create'), ('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'O', 'Create')]
+         ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S12_ManySlits: [('1', 'C', 'Create'), ('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'O', 'Create'), ('7', 'A', '-'), ('7', 'C', '-'), ('7', 'F', '-'), ('7', 'O', '-')]
+         ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S13_WhiteLight: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S14_WaveEvidence: [('1', 'C', 'Create'), ('1', 'N', 'Indicate'), ('1', 'N', '_MethodAnimation'), ('1', 'O', 'Indicate'), ('3', 'A', 'Create'), ('3', 'A', 'Indicate'), ('3', 'F', 'Create'), ('3', 'F', 'Indicate'), ('3', 'N', 'Create'), ('3', 'N', 'Indicate'), ('3e', 'C', 'Indicate'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', 'Indicate'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/repair/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/repair/scenes.py/S02_Diffraction: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation'), ('7', 'A', '-'), ('7', 'O', '-')]
+         ap2-u14c04-diffraction-double-slit/repair/scenes.py/S03_TwoWavesOverlap: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/repair/scenes.py/S04_PathDifference: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/repair/scenes.py/S07_FringeSpacing: [('1', 'C', 'Create'), ('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/repair/scenes.py/S09_SingleSlitPairing: [('1', 'N', 'Indicate'), ('1', 'N', '_MethodAnimation'), ('1', 'O', 'Indicate'), ('3', 'A', 'Indicate'), ('3', 'F', 'FadeIn'), ('3', 'F', 'Indicate'), ('3', 'N', 'Indicate'), ('3e', 'C', 'FadeIn'), ('3e', 'C', 'Indicate'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', 'Indicate'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/repair/scenes.py/S10_SingleSlitRule: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/repair/scenes.py/S11_Envelope: [('1', 'C', 'Create'), ('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'O', 'Create')]
+         ap2-u14c04-diffraction-double-slit/repair/scenes.py/S12_ManySlits: [('1', 'C', 'Create'), ('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'O', 'Create'), ('7', 'A', '-'), ('7', 'C', '-'), ('7', 'F', '-'), ('7', 'O', '-')]
+         ap2-u14c04-diffraction-double-slit/repair/scenes.py/S13_WhiteLight: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/repair/scenes.py/S14_WaveEvidence: [('1', 'C', 'Create'), ('1', 'N', 'Indicate'), ('1', 'N', '_MethodAnimation'), ('1', 'O', 'Indicate'), ('3', 'A', 'Create'), ('3', 'A', 'Indicate'), ('3', 'F', 'Create'), ('3', 'F', 'Indicate'), ('3', 'N', 'Create'), ('3', 'N', 'Indicate'), ('3e', 'C', 'Indicate'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', 'Indicate'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/scenes.py/S02_Diffraction: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation'), ('7', 'A', '-'), ('7', 'O', '-')]
+         ap2-u14c04-diffraction-double-slit/scenes.py/S03_TwoWavesOverlap: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/scenes.py/S04_PathDifference: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/scenes.py/S07_FringeSpacing: [('1', 'C', 'Create'), ('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/scenes.py/S09_SingleSlitPairing: [('1', 'N', 'Indicate'), ('1', 'N', '_MethodAnimation'), ('1', 'O', 'Indicate'), ('3', 'A', 'Indicate'), ('3', 'F', 'FadeIn'), ('3', 'F', 'Indicate'), ('3', 'N', 'Indicate'), ('3e', 'C', 'FadeIn'), ('3e', 'C', 'Indicate'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', 'Indicate'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/scenes.py/S10_SingleSlitRule: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/scenes.py/S11_Envelope: [('1', 'C', 'Create'), ('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'O', 'Create')]
+         ap2-u14c04-diffraction-double-slit/scenes.py/S12_ManySlits: [('1', 'C', 'Create'), ('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'O', 'Create'), ('7', 'A', '-'), ('7', 'C', '-'), ('7', 'F', '-'), ('7', 'O', '-')]
+         ap2-u14c04-diffraction-double-slit/scenes.py/S13_WhiteLight: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u14c04-diffraction-double-slit/scenes.py/S14_WaveEvidence: [('1', 'C', 'Create'), ('1', 'N', 'Indicate'), ('1', 'N', '_MethodAnimation'), ('1', 'O', 'Indicate'), ('3', 'A', 'Create'), ('3', 'A', 'Indicate'), ('3', 'F', 'Create'), ('3', 'F', 'Indicate'), ('3', 'N', 'Create'), ('3', 'N', 'Indicate'), ('3e', 'C', 'Indicate'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', 'Indicate'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u15c01-blackbody-photoelectric/repair/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u15c01-blackbody-photoelectric/repair/scenes.py/S08_PhotoSetup: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u15c01-blackbody-photoelectric/repair/scenes.py/S09_Experiment: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation'), ('7', 'A', '-'), ('7', 'O', '-')]
+         ap2-u15c01-blackbody-photoelectric/repair/scenes.py/S12_StoppingPotential: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u15c01-blackbody-photoelectric/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u15c01-blackbody-photoelectric/scenes.py/S08_PhotoSetup: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u15c01-blackbody-photoelectric/scenes.py/S09_Experiment: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation'), ('7', 'A', '-'), ('7', 'O', '-')]
+         ap2-u15c01-blackbody-photoelectric/scenes.py/S12_StoppingPotential: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u15c02-photons-compton-matter-waves/scenes.py/S11_ElectronFringes: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u9c01-kinetic-theory-ideal-gas/scenes.py/S02_OneMolecule: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation'), ('7', 'A', '-'), ('7', 'F', '-'), ('7', 'O', '-')]
+         ap2-u9c01-kinetic-theory-ideal-gas/scenes.py/S03_AverageForce: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u9c01-kinetic-theory-ideal-gas/scenes.py/S04_ManyMolecules: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u9c01-kinetic-theory-ideal-gas/scenes.py/S09_SpeedDistribution: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u9c01-kinetic-theory-ideal-gas/scenes.py/S11_PVGraph: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u9c01-kinetic-theory-ideal-gas/scenes.py/S12_Payoff: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u9c02-heat-specific-heat-conduction/scenes.py/S13_Window: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u9c02-heat-specific-heat-conduction/scenes.py/S15_Payoff: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u9c03-first-law-pv-diagrams/repair/scenes.py/S04_FirstLaw: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u9c03-first-law-pv-diagrams/repair/scenes.py/S10_ConstantPressure: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation'), ('5', 'C', '_MethodAnimation')]
+         ap2-u9c03-first-law-pv-diagrams/scenes.py/S04_FirstLaw: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         ap2-u9c03-first-law-pv-diagrams/scenes.py/S10_ConstantPressure: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation'), ('5', 'C', '_MethodAnimation')]
+         apchem-u2c01-bonds-potential-energy/scenes.py/S10_ElectronSea: [('1', 'N', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u2c01-bonds-potential-energy/scenes.py/S14_Payoff: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u2c02-ionic-solids-metals-alloys/scenes.py/S06_Metal: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u2c02-ionic-solids-metals-alloys/scenes.py/S07_SlipQuestion: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u2c02-ionic-solids-metals-alloys/scenes.py/S12_Payoff: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/repair/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/repair/scenes.py/S02_Domains: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/repair/scenes.py/S03_Repulsion: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation'), ('7', 'A', '-'), ('7', 'O', '-')]
+         apchem-u2c04-vsepr-hybridization/repair/scenes.py/S04_Tetrahedron: [('1', 'N', 'Indicate'), ('1', 'N', '_MethodAnimation'), ('1', 'O', 'Indicate'), ('3', 'A', 'Indicate'), ('3', 'E', 'Indicate'), ('3', 'N', 'Indicate'), ('3e', 'O', 'Indicate'), ('3e', 'O', '_MethodAnimation'), ('7', 'A', '-'), ('7', 'O', '-')]
+         apchem-u2c04-vsepr-hybridization/repair/scenes.py/S05_HiddenCorners: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/repair/scenes.py/S07_FiveAndSix: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/repair/scenes.py/S08_Hybridization: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/repair/scenes.py/S09_SigmaPi: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/repair/scenes.py/S10_Rotation: [('1', 'N', '_MethodAnimation'), ('3', 'other', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/repair/scenes.py/S11_Dipoles: [('1', 'N', '_MethodAnimation'), ('3', 'other', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/repair/scenes.py/S13_Payoff: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/scenes.py/S02_Domains: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/scenes.py/S03_Repulsion: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation'), ('7', 'A', '-'), ('7', 'O', '-')]
+         apchem-u2c04-vsepr-hybridization/scenes.py/S04_Tetrahedron: [('1', 'N', 'Indicate'), ('1', 'N', '_MethodAnimation'), ('1', 'O', 'Indicate'), ('3', 'A', 'Indicate'), ('3', 'E', 'Indicate'), ('3', 'N', 'Indicate'), ('3e', 'O', 'Indicate'), ('3e', 'O', '_MethodAnimation'), ('7', 'A', '-'), ('7', 'O', '-')]
+         apchem-u2c04-vsepr-hybridization/scenes.py/S05_HiddenCorners: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/scenes.py/S07_FiveAndSix: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/scenes.py/S08_Hybridization: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/scenes.py/S09_SigmaPi: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/scenes.py/S10_Rotation: [('1', 'N', '_MethodAnimation'), ('3', 'other', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/scenes.py/S11_Dipoles: [('1', 'N', '_MethodAnimation'), ('3', 'other', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/scenes.py/S13_Payoff: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u3c02-solids-liquids-gases/scenes.py/S08_Metallic: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation'), ('5', 'C', '_MethodAnimation')]
+         apchem-u3c03-ideal-gas-kmt-real-gases/scenes.py/S05_HeatAndAbsoluteZero: [('1', 'N', '_MethodAnimation'), ('3', 'F', 'FadeIn'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u3c03-ideal-gas-kmt-real-gases/scenes.py/S07_SpeedDistribution: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u3c04-solutions-molarity-representations/repair/scenes.py/S02_Homogeneous: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u3c04-solutions-molarity-representations/repair/scenes.py/S03_Heterogeneous: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Write'), ('3', 'E', 'Write'), ('3', 'N', 'Write'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Write'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u3c04-solutions-molarity-representations/repair/scenes.py/S06_Molarity: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u3c04-solutions-molarity-representations/repair/scenes.py/S09_Ions: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u3c04-solutions-molarity-representations/scenes.py/S02_Homogeneous: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u3c04-solutions-molarity-representations/scenes.py/S03_Heterogeneous: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u3c04-solutions-molarity-representations/scenes.py/S06_Molarity: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u3c04-solutions-molarity-representations/scenes.py/S09_Ions: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u3c05-separations-solubility/repair/scenes.py/S06_Escape: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u3c05-separations-solubility/scenes.py/S06_Escape: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u5c01-rates-rate-law/scenes.py/S06_SurfaceArea: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u5c01-rates-rate-law/scenes.py/S07_TempCatalyst: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u5c03-collisions-energy-profile/repair/scenes.py/S07_EnergySpread: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u5c03-collisions-energy-profile/repair/scenes.py/S08_Heat: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u5c03-collisions-energy-profile/scenes.py/S07_EnergySpread: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u5c03-collisions-energy-profile/scenes.py/S08_Heat: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u5c05-multistep-profiles-catalysis/repair/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u5c05-multistep-profiles-catalysis/repair/scenes.py/S02_TwoSteps: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Indicate'), ('3', 'E', 'Indicate'), ('3', 'F', 'Indicate'), ('3', 'N', 'Indicate'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Indicate'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u5c05-multistep-profiles-catalysis/repair/scenes.py/S03_Receipt: [('1', 'N', '_MethodAnimation'), ('7', 'other', '-')]
+         apchem-u5c05-multistep-profiles-catalysis/repair/scenes.py/S09_Enzyme: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Indicate'), ('3', 'E', 'Indicate'), ('3', 'N', 'Indicate'), ('3', 'other', '_MethodAnimation'), ('3e', 'O', 'Indicate'), ('3e', 'O', '_MethodAnimation'), ('7', 'other', '-')]
+         apchem-u5c05-multistep-profiles-catalysis/repair/scenes.py/S11_Payoff: [('3e', 'O', 'FadeIn')]
+         apchem-u5c05-multistep-profiles-catalysis/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u5c05-multistep-profiles-catalysis/scenes.py/S02_TwoSteps: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Indicate'), ('3', 'E', 'Indicate'), ('3', 'F', 'Indicate'), ('3', 'N', 'Indicate'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Indicate'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u5c05-multistep-profiles-catalysis/scenes.py/S03_Receipt: [('1', 'N', '_MethodAnimation'), ('7', 'other', '-')]
+         apchem-u5c05-multistep-profiles-catalysis/scenes.py/S09_Enzyme: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Indicate'), ('3', 'E', 'Indicate'), ('3', 'N', 'Indicate'), ('3', 'other', '_MethodAnimation'), ('3e', 'O', 'Indicate'), ('3e', 'O', '_MethodAnimation'), ('7', 'other', '-')]
+         apchem-u5c05-multistep-profiles-catalysis/scenes.py/S11_Payoff: [('3e', 'O', 'FadeIn')]
+         apchem-u6c02-calorimetry-phase-changes/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u6c02-calorimetry-phase-changes/scenes.py/S08_ThePlateau: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Indicate'), ('3', 'E', 'Indicate'), ('3', 'N', 'Indicate'), ('3e', 'O', 'Indicate'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u6c04-formation-enthalpies-hess/scenes.py/S01_Hook: [('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'O', 'Create')]
+         apchem-u7c01-dynamic-equilibrium-direction/repair/scenes.py/S02_Surface: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation'), ('5', 'C', '_MethodAnimation')]
+         apchem-u7c01-dynamic-equilibrium-direction/repair/scenes.py/S05_Flask: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u7c01-dynamic-equilibrium-direction/scenes.py/S02_Surface: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation'), ('5', 'C', '_MethodAnimation')]
+         apchem-u7c01-dynamic-equilibrium-direction/scenes.py/S05_Flask: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u7c02-reaction-quotient-k/repair/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u7c02-reaction-quotient-k/repair/scenes.py/S09_PureLiquid: [('1', 'N', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u7c02-reaction-quotient-k/repair/scenes.py/S10_Limestone: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u7c02-reaction-quotient-k/scenes.py/S09_PureLiquid: [('1', 'N', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u7c02-reaction-quotient-k/scenes.py/S10_Limestone: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u7c03-magnitude-properties-of-k/scenes.py/S01_Hook: [('3e', 'O', 'FadeIn')]
+         apchem-u7c03-magnitude-properties-of-k/scenes.py/S03_Dial: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u7c03-magnitude-properties-of-k/scenes.py/S04_Air: [('1', 'N', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u7c03-magnitude-properties-of-k/scenes.py/S06_Scale: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u7c05-le-chatelier-q-vs-k/repair/scenes.py/S09_Heat: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u7c05-le-chatelier-q-vs-k/scenes.py/S09_Heat: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u7c06-ksp-common-ion/repair/scenes.py/S02_DynamicDissolving: [('3', 'A', 'GrowFromPoint'), ('3', 'E', 'GrowFromPoint'), ('3', 'N', 'GrowFromPoint'), ('3e', 'O', 'GrowFromPoint')]
+         apchem-u7c06-ksp-common-ion/scenes.py/S02_DynamicDissolving: [('3', 'A', 'GrowFromPoint'), ('3', 'E', 'GrowFromPoint'), ('3', 'N', 'GrowFromPoint'), ('3e', 'O', 'GrowFromPoint')]
+         apchem-u7c06-ksp-common-ion/scenes.py/S03_WriteKsp: [('3e', 'O', '_MethodAnimation')]
+         apchem-u7c06-ksp-common-ion/scenes.py/S07_CommonIonParticles: [('3', 'A', 'GrowFromPoint'), ('3', 'E', 'GrowFromPoint'), ('3', 'N', 'GrowFromPoint'), ('3e', 'O', 'GrowFromPoint'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u8c05-buffers-henderson-hasselbalch-capacity/scenes.py/S02_TwoMembers: [('1', 'N', 'Create'), ('1', 'O', 'Create'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'O', 'Create')]
+         apchem-u8c06-ph-and-solubility/scenes.py/S02_Suspension: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u8c06-ph-and-solubility/scenes.py/S06_OtherBases: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u9c01-entropy/patch/2026-11-03-t195/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u9c01-entropy/patch/2026-11-03-t195/scenes.py/S03_ScaleUp: [('3e', 'O', 'FadeIn')]
+         apchem-u9c01-entropy/patch/2026-11-03-t195/scenes.py/S04_Boltzmann: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u9c01-entropy/patch/2026-11-03-t195/scenes.py/S05_Phases: [('3e', 'O', 'FadeIn')]
+         apchem-u9c01-entropy/patch/2026-11-03-t195/scenes.py/S10_GasMoles: [('2', 'C', 'FadeOut'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u9c01-entropy/patch/2026-11-03-t195/scenes.py/S14_Payoff: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u9c01-entropy/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u9c01-entropy/scenes.py/S03_ScaleUp: [('3e', 'O', 'FadeIn')]
+         apchem-u9c01-entropy/scenes.py/S04_Boltzmann: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u9c01-entropy/scenes.py/S05_Phases: [('3e', 'O', 'FadeIn')]
+         apchem-u9c01-entropy/scenes.py/S10_GasMoles: [('2', 'C', 'FadeOut'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u9c01-entropy/scenes.py/S14_Payoff: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u9c02-gibbs-favorability-kinetic-control/repair/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u9c02-gibbs-favorability-kinetic-control/repair/scenes.py/S02_IceInRoom: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u9c02-gibbs-favorability-kinetic-control/repair/scenes.py/S03_RoomEntropy: [('1', 'N', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u9c02-gibbs-favorability-kinetic-control/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u9c02-gibbs-favorability-kinetic-control/scenes.py/S02_IceInRoom: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u9c02-gibbs-favorability-kinetic-control/scenes.py/S03_RoomEntropy: [('1', 'N', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u9c04-galvanic-electrolytic-cells-potential/patch/2026-11-03-t195/scenes.py/S02_Surface: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u9c04-galvanic-electrolytic-cells-potential/scenes.py/S02_Surface: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u9c05-nonstandard-cells-electrolysis-faraday/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'N', 'Create'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u9c05-nonstandard-cells-electrolysis-faraday/scenes.py/S08_ConcentrationCell: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u9c05-nonstandard-cells-electrolysis-faraday/scenes.py/S09_RunItUphill: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         apchem-u9c05-nonstandard-cells-electrolysis-faraday/scenes.py/S12_Payoff: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8/S04_OneWayEdge.py/S04_OneWayEdge: [('1', 'N', '_MethodAnimation')]
+         c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8/S10_SweptIn.py/S10_SweptIn: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8/S11_RocketProbe.py/S11_RocketProbe: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8/S14_WatchersView.py/S14_WatchersView: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation'), ('7', 'F', '-')]
+         c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8/S16_Fountain.py/S16_Fountain: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8/S17_SameFromAfar.py/S17_SameFromAfar: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-d2-white-holes-d1-762584d9-20261103-072027-fcc1/S08_BriefBurst.py/S08_BriefBurst: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-d2-white-holes-d1-762584d9-20261103-072027-fcc1/S13_RiverTurns.py/S13_RiverTurns: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1/S09_Competition.py/S09_Competition: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1/S16_Signal.py/S16_Signal: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1/S21_KnightCapital.py/S21_KnightCapital: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-144603-ffc9/S05_BreakEvenSpread.py/S05_BreakEvenSpread: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-144603-ffc9/S07_Inventory.py/S07_Inventory: [('1', 'C', 'Create'), ('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'A', 'Indicate'), ('3', 'F', 'Create'), ('3', 'F', 'FadeIn'), ('3', 'F', 'Indicate'), ('3', 'N', 'Create'), ('3', 'N', 'Indicate'), ('3e', 'C', 'Create'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', 'FadeIn'), ('3e', 'O', 'Indicate'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-144603-ffc9/S24_Knight.py/S24_Knight: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation'), ('5', 'C', '_MethodAnimation')]
+         c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S02_TheOldBondsPrice.py/S02_TheOldBondsPrice: [('1', 'N', '_MethodAnimation'), ('3', 'F', 'FadeIn'), ('3', 'N', 'GrowFromEdge'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S03_DiscountTheTimeline.py/S03_DiscountTheTimeline: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S06_EffectiveLength.py/S06_EffectiveLength: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S07_DurationOnAFactsheet.py/S07_DurationOnAFactsheet: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S09_TwoWaysToLend.py/S09_TwoWaysToLend: [('1', 'N', '_MethodAnimation'), ('3', 'N', 'GrowFromEdge'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S10_TermPremium.py/S10_TermPremium: [('1', 'N', '_MethodAnimation'), ('3', 'F', 'FadeIn'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation'), ('5', 'C', '_MethodAnimation')]
+         c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S13_PricedIn.py/S13_PricedIn: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S18_TheLag.py/S18_TheLag: [('1', 'N', '_MethodAnimation')]
+         c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S20_GrowthIsALongBond.py/S20_GrowthIsALongBond: [('1', 'N', '_MethodAnimation'), ('3', 'F', 'FadeIn')]
+         c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S21_RealRateRules.py/S21_RealRateRules: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Indicate'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S27_StrongDollarTightens.py/S27_StrongDollarTightens: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'GrowFromEdge'), ('3', 'F', 'GrowFromEdge'), ('3', 'N', 'GrowFromEdge'), ('3e', 'C', 'GrowFromEdge'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'GrowFromEdge'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S28_TheBanksChair.py/S28_TheBanksChair: [('1', 'N', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S32_QEandQT.py/S32_QEandQT: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S35_SVB.py/S35_SVB: [('1', 'N', '_MethodAnimation'), ('3', 'other', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd/S11_Competition.py/S11_Competition: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd/S18_Signal.py/S18_Signal: [('1', 'N', '_MethodAnimation')]
+         c43ctl-u9c01-kinetic-theory-ideal-gas/scenes.py/S04_ManyMolecules: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c43ctl-u9c01-kinetic-theory-ideal-gas/scenes.py/S10_SpeedDistribution: [('3e', 'O', '_MethodAnimation')]
+         c43ctl-u9c01-kinetic-theory-ideal-gas/scenes.py/S12_PVGraph: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c43ctl-u9c01-kinetic-theory-ideal-gas/scenes.py/S14_Payoff: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c43fork-u9c01-kinetic-theory-ideal-gas/S01_Hook.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c43fork-u9c01-kinetic-theory-ideal-gas/S06_Squeeze.py/S06_Squeeze: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         c43fork-u9c01-kinetic-theory-ideal-gas/S08_TemperatureIsEnergy.py/S08_TemperatureIsEnergy: [('1', 'N', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         c43fork-u9c01-kinetic-theory-ideal-gas/S10_SpeedDistribution.py/S10_SpeedDistribution: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c43fork-u9c01-kinetic-theory-ideal-gas/S12_TirePayoff.py/S12_TirePayoff: [('1', 'N', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         c46val-higgs-mass-d0/S05_FieldInTheGap.py/S05_FieldInTheGap: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c46val-higgs-mass-d0/S07_LampClicks.py/S07_LampClicks: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         c46val-higgs-mass-d0/S08_ElectronRipple.py/S08_ElectronRipple: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation'), ('7', 'A', '-'), ('7', 'O', '-')]
+         c46val-higgs-mass-d0/S09_BeadRow.py/S09_BeadRow: [('1', 'N', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation'), ('7', 'A', '-'), ('7', 'F', '-'), ('7', 'O', '-')]
+         c46val-higgs-mass-d0/S10_CannotStandStill.py/S10_CannotStandStill: [('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation'), ('7', 'O', '-')]
+         c46val-higgs-mass-d0/S13_HeliumScale.py/S13_HeliumScale: [('1', 'N', '_MethodAnimation'), ('3', 'N', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         c46val-higgs-mass-d0/S15_SpeedingUp.py/S15_SpeedingUp: [('1', 'N', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation'), ('7', 'A', '-'), ('7', 'C', '-'), ('7', 'F', '-'), ('7', 'O', '-')]
+         c46val-higgs-mass-d0/S16_HiggsDial.py/S16_HiggsDial: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation'), ('7', 'A', '-'), ('7', 'O', '-')]
+         c46val-higgs-mass-d0/S17_NothingSticks.py/S17_NothingSticks: [('1', 'N', 'Indicate'), ('1', 'O', 'Indicate'), ('3', 'A', 'Indicate'), ('3', 'E', 'Indicate'), ('3', 'N', 'Indicate'), ('3e', 'O', 'Indicate')]
+         c46val-higgs-mass-d0/S18_ThreeRows.py/S18_ThreeRows: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation'), ('7', 'O', '-')]
+         c46val-higgs-mass-d0/S19_PondOnTrial.py/S19_PondOnTrial: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation'), ('7', 'O', '-')]
+         c46val-higgs-mass-d0/S21_Answer.py/S21_Answer: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         calcab-u5c03-first-derivative-test/patch/2026-12-02-s12-one-verdict/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         calcab-u5c03-first-derivative-test/patch/2026-12-02-s12-one-verdict/scenes.py/S12_Payoff: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         calcab-u5c03-first-derivative-test/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         calcab-u5c03-first-derivative-test/scenes.py/S12_Payoff: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         fleetval-u1c01-moles-mass-spectra/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'GrowFromCenter'), ('3', 'E', 'GrowFromCenter'), ('3', 'F', 'GrowFromCenter'), ('3', 'N', 'GrowFromCenter'), ('3e', 'C', 'GrowFromCenter'), ('3e', 'O', 'GrowFromCenter'), ('3e', 'O', '_MethodAnimation')]
+         leanval-u1c01-vectors-1d-motion/scenes.py/S11_SameSpeed: [('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         linalg-u6c02-engineering/scenes.py/S09_Solvability: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         local-apcmp1-u12c03-induction-faraday/S02_CountTheLines.py/S02_CountTheLines: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         local-apcmp2-u12c03-induction-faraday/S04_FluxSign.py/S04_FluxSign: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         local-chemcmp3-u8c04-structure-strength-ph-pka/S11_Indicators.py/S11_Indicators: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         osc-fr/scenes.py/S18_FR4_SinTheta: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         osc-fr/scenes.py/S23_FR6_Pendulum: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-holda-u3c01-kinetic-energy-work-k1/scenes.py/S02_ParallelPart: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-holda-u3c01-kinetic-energy-work-k1/scenes.py/S03_WhatANewtonDoes: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-holda-u3c01-kinetic-energy-work-k1/scenes.py/S04_SamePushTwoBlocks: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-holda-u3c01-kinetic-energy-work-k1/scenes.py/S05_WhySquares: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-holda-u3c01-kinetic-energy-work-k1/scenes.py/S06_EnergyLedger: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-holda-u3c01-kinetic-energy-work-k1/scenes.py/S07_KineticEnergy: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-holda-u3c01-kinetic-energy-work-k1/scenes.py/S08_FramesDisagree: [('7', 'A', '-'), ('7', 'O', '-')]
+         pilot-holda-u3c01-kinetic-energy-work-k1/scenes.py/S09_WorkAtAnAngle: [('1', 'N', '_MethodAnimation'), ('3', 'other', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-holda-u3c01-kinetic-energy-work-k1/scenes.py/S10_WorkAsArea: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-holda-u3c01-kinetic-energy-work-k1/scenes.py/S11_NetWork: [('1', 'N', '_MethodAnimation'), ('3', 'other', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-holda-u3c01-kinetic-energy-work-k1/scenes.py/S12_ConservativeOrNot: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-holda-u3c01-kinetic-energy-work-k1/scenes.py/S13_WhereItGoes: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-holda-u3c01-kinetic-energy-work-k2/scenes.py/S08_SignOfWork: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-holda-u3c01-kinetic-energy-work-k2/scenes.py/S12_ThermalEnergy: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-holdb-u3c01-kinetic-energy-work-k1/scenes.py/S01_Hook: [('7', 'C', '-')]
+         pilot-holdb-u3c01-kinetic-energy-work-k1/scenes.py/S08_WorkEnergyTheorem: [('1', 'N', 'Indicate'), ('1', 'N', '_MethodAnimation'), ('1', 'O', 'Indicate'), ('3', 'A', 'Indicate'), ('3', 'E', 'Indicate'), ('3', 'F', 'FadeIn'), ('3', 'F', 'Indicate'), ('3', 'N', 'Indicate'), ('3e', 'O', 'Indicate'), ('3e', 'O', '_MethodAnimation')]
+         pilot-holdb-u3c01-kinetic-energy-work-k1/scenes.py/S13_WhereItGoes: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation'), ('7', 'C', '-')]
+         pilot-holdb-u3c01-kinetic-energy-work-k2/scenes.py/S02_DeriveWork: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-holdb-u3c01-kinetic-energy-work-k2/scenes.py/S04_Frames: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-holdb-u3c01-kinetic-energy-work-k2/scenes.py/S05_ForceAtAngle: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-holdb-u3c01-kinetic-energy-work-k2/scenes.py/S06_Perpendicular: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-holdb-u3c01-kinetic-energy-work-k2/scenes.py/S07_StoppingDistance: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-holdb-u3c01-kinetic-energy-work-k2/scenes.py/S08_AreaUnderGraph: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-holdb-u3c01-kinetic-energy-work-k2/scenes.py/S09_NetWork: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-holdb-u3c01-kinetic-energy-work-k2/scenes.py/S11_WhereEnergyGoes: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-r1a-u3c01-kinetic-energy-work-k1/scenes.py/S04_WorkDefined: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-r1a-u3c01-kinetic-energy-work-k1/scenes.py/S05_AngleSweep: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-r1a-u3c01-kinetic-energy-work-k1/scenes.py/S09_Thermal: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-r1a-u3c01-kinetic-energy-work-k1/scenes.py/S10_Payoff: [('3e', 'O', 'FadeIn')]
+         pilot-r1b-u3c01-kinetic-energy-work-k1/scenes.py/S03_Frames: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-r1b-u3c01-kinetic-energy-work-k1/scenes.py/S04_WorkAlongMotion: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Indicate'), ('3', 'E', 'Indicate'), ('3', 'F', 'FadeIn'), ('3', 'N', 'Indicate'), ('3e', 'C', 'FadeIn'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', 'Indicate'), ('3e', 'O', '_MethodAnimation')]
+         pilot-r1b-u3c01-kinetic-energy-work-k1/scenes.py/S08_WorkEnergyTheorem: [('3', 'F', 'FadeIn'), ('3e', 'C', 'FadeIn'), ('3e', 'O', 'FadeIn')]
+         pilot-r1b-u3c01-kinetic-energy-work-k1/scenes.py/S10_RoundTrip: [('1', 'N', 'FadeIn'), ('1', 'N', '_MethodAnimation'), ('3', 'F', 'FadeIn'), ('3e', 'C', 'FadeIn'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         pilot-spot55b-u3c01-kinetic-energy-work-k1/scenes.py/S08_HookPayoff: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-spot55d-u3c01-kinetic-energy-work-k1/scenes.py/S02_EveryMeter: [('1', 'N', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         pilot-spot55d-u3c01-kinetic-energy-work-k1/scenes.py/S05_Frames: [('1', 'N', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         pilot-spot55d-u3c01-kinetic-energy-work-k1/scenes.py/S07_Area: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-spot55d-u3c01-kinetic-energy-work-k1/scenes.py/S08_NetWork: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation'), ('7', 'F', '-')]
+         pilot-spot55d-u3c01-kinetic-energy-work-k1/scenes.py/S09_RoundTrip: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-spot55d-u3c01-kinetic-energy-work-k2/scenes.py/S02_PushAlongLine: [('3e', 'O', 'FadeIn')]
+         pilot-spot55d-u3c01-kinetic-energy-work-k2/scenes.py/S07_HookResolved: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-spot55f-u3c01-kinetic-energy-work-k2/scenes.py/S09_FrictionExample: [('1', 'N', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         pilot-spot55g-u3c01-kinetic-energy-work-k1/scenes.py/S05_FrameDependence: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation'), ('7', 'A', '-'), ('7', 'O', '-'), ('7', 'other', '-')]
+         pilot-spot55g-u3c01-kinetic-energy-work-k1/scenes.py/S07_AreaUnderGraph: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-spot55g-u3c01-kinetic-energy-work-k1/scenes.py/S08_WorkEnergyTheorem: [('1', 'N', '_MethodAnimation'), ('3e', 'O', 'FadeIn')]
+         pilot-spot55g-u3c01-kinetic-energy-work-k1/scenes.py/S10_FrictionDissipates: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation'), ('7', 'A', '-'), ('7', 'C', '-'), ('7', 'F', '-'), ('7', 'O', '-')]
+         pilot-spot55g-u3c01-kinetic-energy-work-k1/scenes.py/S11_Payoff: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walka-u3c01-kinetic-energy-work-k2/scenes.py/S09_AreaIdea: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walka-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S03_HowOften: [('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walka-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S07_AbsoluteZero: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walka-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('1', 'O', 'UpdateFromFunc'), ('3e', 'O', 'UpdateFromFunc'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walka-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S03_HitsPerSecond: [('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'O', 'Create')]
+         pilot-walka-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S04_ManyMolecules: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walka-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S06_SqueezeTheBox: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation'), ('5', 'C', '_MethodAnimation')]
+         pilot-walka-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S07_HeatTheFlask: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walka-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S08_AbsoluteZero: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walka-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S11_SpeedSpread: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'N', 'Create'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walka-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S12_LightAndHeavy: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S02_OneMolecule: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'N', 'Create'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S03_ManyMolecules: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S05_AbsoluteZero: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S08_SpeedDistribution: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S12_TirePayoff: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S13_Echo: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S02_IntoTheTire: [('3e', 'O', 'FadeIn')]
+         pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S06_ManyMolecules: [('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'N', 'Create'), ('3e', 'O', 'Create'), ('3e', 'O', 'FadeIn')]
+         pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S08_WhereIsTemperature: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S10_TemperatureIsEnergy: [('1', 'N', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S11_SpeedSpread: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation'), ('5', 'C', '_MethodAnimation')]
+         pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S14_Isotherms: [('1', 'N', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S15_TirePayoff: [('1', 'N', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walkc-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walkc-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S04_ManyMolecules: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'N', 'Create'), ('3e', 'O', 'Create'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walkc-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S09_SpeedDistribution: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'O', 'Create'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walkc-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S10_PVGraph: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', 'FadeIn'), ('3e', 'O', '_MethodAnimation'), ('5', 'C', '_MethodAnimation')]
+         pilot-walkc-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S11_TirePayoff: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S03_RoundTrip: [('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S04_ManyMolecules: [('7', 'O', '-')]
+         pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S06_Boyle: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'N', 'Create'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S07_AbsoluteZero: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S08_TemperatureIsEnergy: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S09_SpeedDistribution: [('1', 'C', 'Create'), ('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S13_TirePayoff: [('1', 'C', 'Create'), ('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'E', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         precalc-unit-circle-voiceB/scenes.py/S07_WrapTheLine: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         regress-c414-04b306b4-eval75-es6jwg/scene.py/HeatSpeedsReaction: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         regress-c416-581d9246-eval23-4wqm8h/S01_Hook.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Create'), ('3', 'F', 'Create'), ('3', 'N', 'Create'), ('3e', 'C', 'Create'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'Create'), ('3e', 'O', '_MethodAnimation')]
+         regress-c416-581d9246-eval23-4wqm8h/S06_CosineCheck.py/S06_CosineCheck: [('1', 'N', '_MethodAnimation')]
+         regress-c416-581d9246-eval23-4wqm8h/S07_Payoff.py/S07_Payoff: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         regress-cand-91f7c536-eval69-dw8zpk/scene.py/S07_TestCharge: [('1', 'N', '_MethodAnimation'), ('3e', 'O', 'FadeIn')]
+         regress-cand-abdfd910-eval75-qs1fut/scene.py/S01_Hook: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         regress-g2-w3-eval921-kjdll9/scene.py/OctreeScene: [('1', 'N', '_MethodAnimation'), ('3', 'N', 'Create'), ('3', 'N', 'Indicate'), ('3e', 'O', 'FadeIn'), ('3e', 'O', 'Indicate'), ('3e', 'O', '_MethodAnimation')]
+         regress-g2-w5-eval926-94e87j/S05_BodyCentred.py/S05_BodyCentred: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         regress-g2-w5-eval926-94e87j/S07_EdgeShare.py/S07_EdgeShare: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         regress-g2-w5-eval926-94e87j/S09_SaltCounts.py/S09_SaltCounts: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         regress-g2-w5-eval927-tz2rpp/S07_WaterSorts.py/S07_WaterSorts: [('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation'), ('7', 'A', '-'), ('7', 'O', '-')]
+         regress-g2-w7-eval934-8yldrw/S07_FourthElectron.py/S07_FourthElectron: [('1', 'C', 'FadeOut'), ('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', 'MoveAlongPath'), ('3e', 'O', '_MethodAnimation')]
+         regress-g2-w7-eval934-8yldrw/scene.py/S07_FourthElectron: [('1', 'C', 'FadeOut'), ('1', 'N', '_MethodAnimation'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', 'MoveAlongPath'), ('3e', 'O', '_MethodAnimation')]
+         regress-pin-e3a922fd-eval23-wqm4jl/scenes.py/S03_WhereSineLives: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         regress-pin-e3a922fd-eval23-wqm4jl/scenes.py/S04_Nudge: [('1', 'N', '_MethodAnimation'), ('3', 'A', 'Indicate'), ('3', 'F', 'Indicate'), ('3', 'N', 'Indicate'), ('3e', 'C', '_MethodAnimation'), ('3e', 'O', 'FadeIn'), ('3e', 'O', 'Indicate'), ('3e', 'O', '_MethodAnimation')]
+         regress-pin-e3a922fd-eval23-wqm4jl/scenes.py/S05_TangentStep: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         regress-pin-e3a922fd-eval23-wqm4jl/scenes.py/S06_SimilarTriangles: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         regress-pin-e3a922fd-eval23-wqm4jl/scenes.py/S07_Formalize: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+         regress-pin-e3a922fd-eval23-wqm4jl/scenes.py/S08_Echo: [('1', 'N', '_MethodAnimation'), ('3e', 'O', '_MethodAnimation')]
+   K or R: 473 of 557 (84.9%)
+      refused sets (rows): 1, 3e 165; 1, 3, 3e 110; 3e 21; 1, 3e, 7 16; 3, 3e 12; 1, 3, 3e, 7 11; 1, 2, 3, 3e, 5, rule 2 9; 1 7; 1, 3, 3e, rule 2 7; 1, 3e, 5 6; 1, 2, 3, 3e, 5, rule 2, rule 3 6; 1, 2, 3, 3e, 5 6; 1, 2, 3e, 5, interpolate older than k-1 6; 1, 3e, rule 2 5; 3e, rule 2 4; 1, 3, 3e, 5, rule 4 narrow e 4; 1, 3, 3e, 5 4; 3e, rule 4 narrow d 3; 1, 3, 3e, 5, 7, rule 2, rule 4 narrow e 3; 3, 3e, 5, rule 4 narrow e 3; 1, 3, 3e, 5, rule 2, rule 4 narrow d 3; 1, 3, rule 2 2; 3, 3e, rule 4 narrow e 2; 1, 3, 3e, rule 4 narrow d 2; 7 2
+      scenes above the census's 103 (K only, census own): 370; added by one cell alone:
+           15  ('3e', 'O', 'FadeIn')
+            7  ('1', 'N', '_MethodAnimation')
+            1  ('3e', 'O', '_MethodAnimation')
+            1  ('7', 'O', '-')
+            1  ('3e', 'O', 'Create')
+      cells among scenes added by more than one cell (scenes):
+          318  ('1', 'N', '_MethodAnimation')
+          314  ('3e', 'O', '_MethodAnimation')
+          132  ('3e', 'C', '_MethodAnimation')
+          107  ('3e', 'O', 'Create')
+          103  ('3', 'A', 'Create')
+          101  ('3', 'N', 'Create')
+           68  ('3', 'F', 'Create')
+           66  ('3e', 'O', 'FadeIn')
+           59  ('3e', 'C', 'Create')
+           55  ('3', 'E', 'Create')
+           24  ('7', 'O', '-')
+           23  ('3', 'N', 'Indicate')
+           23  ('3e', 'O', 'Indicate')
+           22  ('3', 'F', 'FadeIn')
+           21  ('7', 'A', '-')
+           21  ('3', 'A', 'Indicate')
+           20  ('1', 'C', 'Create')
+           13  ('1', 'N', 'Indicate')
+           13  ('1', 'O', 'Indicate')
+           11  ('3', 'F', 'Indicate')
+           11  ('5', 'C', 'FadeIn')
+           11  ('2', 'C', 'FadeIn')
+           10  ('3', 'E', 'Indicate')
+           10  ('5', 'C', '_MethodAnimation')
+            9  ('3', 'other', '_MethodAnimation')
+            9  ('7', 'F', '-')
+            8  ('3e', 'C', 'FadeIn')
+            7  ('7', 'C', '-')
+            6  ('3e', 'C', 'Indicate')
+            5  ('7', 'other', '-')
+            4  ('3', 'N', 'Write')
+            3  ('3', 'A', 'Write')
+            3  ('3e', 'O', 'Write')
+            3  ('3', 'other', 'Create')
+            3  ('3', 'E', 'GrowFromPoint')
+            3  ('3', 'N', 'GrowFromPoint')
+            3  ('3e', 'O', 'GrowFromPoint')
+            3  ('3', 'A', 'GrowFromPoint')
+            3  ('3', 'N', 'GrowFromEdge')
+            3  ('2', 'C', 'FadeOut')
+
+==== price, page list
+   K only: 143 of 557 (25.7%)
+      refused sets (rows): rule 2 43; 7 31; rule 4 narrow e 12; rule 2, rule 3 10; rule 4 narrow d 8; 3 7; rule 3 5; rule 2, rule 4 narrow d 5; 3, 3e 4; 7, rule 2 4; 7, rule 2, rule 4 narrow e 4; 3, 7 2; 3e 2; 4, rule 2 1; rule 2, rule 4 narrow e 1; 7, rule 4 narrow e 1; 7, rule 4 narrow d, rule 4 narrow e 1; 2, 5, rule 4 narrow e 1; 7, rule 2, rule 3 1
+      scenes above the census's 103 (K only, census own): 46; added by one cell alone:
+            7  ('3', 'other', '_MethodAnimation')
+            4  ('7', 'O', '-')
+            2  ('7', 'other', '-')
+            2  ('7', 'F', '-')
+            2  ('3e', 'O', 'MoveAlongPath')
+            2  ('7', 'C', '-')
+      cells among scenes added by more than one cell (scenes):
+           21  ('7', 'A', '-')
+           21  ('7', 'O', '-')
+            7  ('7', 'F', '-')
+            5  ('7', 'C', '-')
+            3  ('3', 'A', 'Write')
+            3  ('3', 'N', 'Write')
+            3  ('3e', 'O', 'Write')
+            3  ('7', 'other', '-')
+            2  ('3', 'F', 'Write')
+            2  ('3e', 'C', 'Write')
+            2  ('3', 'other', '_MethodAnimation')
+            1  ('3', 'E', 'Write')
+            1  ('3', 'E', 'GrowFromCenter')
+            1  ('3', 'A', 'GrowFromCenter')
+            1  ('3', 'F', 'GrowFromCenter')
+            1  ('3e', 'C', 'GrowFromCenter')
+            1  ('3', 'N', 'GrowFromCenter')
+            1  ('3e', 'O', 'GrowFromCenter')
+      scene by scene, above the census's line:
+         ap2-u10c03-potential-energy-potential/repair/scenes.py/S09_SlopeIsField: [('3', 'A', 'Write'), ('3', 'F', 'Write'), ('3', 'N', 'Write'), ('3e', 'C', 'Write'), ('3e', 'O', 'Write')]
+         ap2-u10c03-potential-energy-potential/scenes.py/S09_SlopeIsField: [('3', 'A', 'Write'), ('3', 'F', 'Write'), ('3', 'N', 'Write'), ('3e', 'C', 'Write'), ('3e', 'O', 'Write')]
+         ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S02_Diffraction: [('7', 'A', '-'), ('7', 'O', '-')]
+         ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S12_ManySlits: [('7', 'A', '-'), ('7', 'C', '-'), ('7', 'F', '-'), ('7', 'O', '-')]
+         ap2-u14c04-diffraction-double-slit/repair/scenes.py/S02_Diffraction: [('7', 'A', '-'), ('7', 'O', '-')]
+         ap2-u14c04-diffraction-double-slit/repair/scenes.py/S12_ManySlits: [('7', 'A', '-'), ('7', 'C', '-'), ('7', 'F', '-'), ('7', 'O', '-')]
+         ap2-u14c04-diffraction-double-slit/scenes.py/S02_Diffraction: [('7', 'A', '-'), ('7', 'O', '-')]
+         ap2-u14c04-diffraction-double-slit/scenes.py/S12_ManySlits: [('7', 'A', '-'), ('7', 'C', '-'), ('7', 'F', '-'), ('7', 'O', '-')]
+         ap2-u15c01-blackbody-photoelectric/repair/scenes.py/S09_Experiment: [('7', 'A', '-'), ('7', 'O', '-')]
+         ap2-u15c01-blackbody-photoelectric/scenes.py/S09_Experiment: [('7', 'A', '-'), ('7', 'O', '-')]
+         ap2-u9c01-kinetic-theory-ideal-gas/scenes.py/S02_OneMolecule: [('7', 'A', '-'), ('7', 'F', '-'), ('7', 'O', '-')]
+         apchem-u2c04-vsepr-hybridization/repair/scenes.py/S03_Repulsion: [('7', 'A', '-'), ('7', 'O', '-')]
+         apchem-u2c04-vsepr-hybridization/repair/scenes.py/S04_Tetrahedron: [('7', 'A', '-'), ('7', 'O', '-')]
+         apchem-u2c04-vsepr-hybridization/repair/scenes.py/S10_Rotation: [('3', 'other', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/repair/scenes.py/S11_Dipoles: [('3', 'other', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/scenes.py/S03_Repulsion: [('7', 'A', '-'), ('7', 'O', '-')]
+         apchem-u2c04-vsepr-hybridization/scenes.py/S04_Tetrahedron: [('7', 'A', '-'), ('7', 'O', '-')]
+         apchem-u2c04-vsepr-hybridization/scenes.py/S10_Rotation: [('3', 'other', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/scenes.py/S11_Dipoles: [('3', 'other', '_MethodAnimation')]
+         apchem-u3c04-solutions-molarity-representations/repair/scenes.py/S03_Heterogeneous: [('3', 'A', 'Write'), ('3', 'E', 'Write'), ('3', 'N', 'Write'), ('3e', 'O', 'Write')]
+         apchem-u5c05-multistep-profiles-catalysis/repair/scenes.py/S03_Receipt: [('7', 'other', '-')]
+         apchem-u5c05-multistep-profiles-catalysis/repair/scenes.py/S09_Enzyme: [('3', 'other', '_MethodAnimation'), ('7', 'other', '-')]
+         apchem-u5c05-multistep-profiles-catalysis/scenes.py/S03_Receipt: [('7', 'other', '-')]
+         apchem-u5c05-multistep-profiles-catalysis/scenes.py/S09_Enzyme: [('3', 'other', '_MethodAnimation'), ('7', 'other', '-')]
+         c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8/S14_WatchersView.py/S14_WatchersView: [('7', 'F', '-')]
+         c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S35_SVB.py/S35_SVB: [('3', 'other', '_MethodAnimation')]
+         c46val-higgs-mass-d0/S08_ElectronRipple.py/S08_ElectronRipple: [('7', 'A', '-'), ('7', 'O', '-')]
+         c46val-higgs-mass-d0/S09_BeadRow.py/S09_BeadRow: [('7', 'A', '-'), ('7', 'F', '-'), ('7', 'O', '-')]
+         c46val-higgs-mass-d0/S10_CannotStandStill.py/S10_CannotStandStill: [('7', 'O', '-')]
+         c46val-higgs-mass-d0/S15_SpeedingUp.py/S15_SpeedingUp: [('7', 'A', '-'), ('7', 'C', '-'), ('7', 'F', '-'), ('7', 'O', '-')]
+         c46val-higgs-mass-d0/S16_HiggsDial.py/S16_HiggsDial: [('7', 'A', '-'), ('7', 'O', '-')]
+         c46val-higgs-mass-d0/S18_ThreeRows.py/S18_ThreeRows: [('7', 'O', '-')]
+         c46val-higgs-mass-d0/S19_PondOnTrial.py/S19_PondOnTrial: [('7', 'O', '-')]
+         fleetval-u1c01-moles-mass-spectra/scenes.py/S01_Hook: [('3', 'A', 'GrowFromCenter'), ('3', 'E', 'GrowFromCenter'), ('3', 'F', 'GrowFromCenter'), ('3', 'N', 'GrowFromCenter'), ('3e', 'C', 'GrowFromCenter'), ('3e', 'O', 'GrowFromCenter')]
+         pilot-holda-u3c01-kinetic-energy-work-k1/scenes.py/S08_FramesDisagree: [('7', 'A', '-'), ('7', 'O', '-')]
+         pilot-holda-u3c01-kinetic-energy-work-k1/scenes.py/S09_WorkAtAnAngle: [('3', 'other', '_MethodAnimation')]
+         pilot-holda-u3c01-kinetic-energy-work-k1/scenes.py/S11_NetWork: [('3', 'other', '_MethodAnimation')]
+         pilot-holdb-u3c01-kinetic-energy-work-k1/scenes.py/S01_Hook: [('7', 'C', '-')]
+         pilot-holdb-u3c01-kinetic-energy-work-k1/scenes.py/S13_WhereItGoes: [('7', 'C', '-')]
+         pilot-spot55d-u3c01-kinetic-energy-work-k1/scenes.py/S08_NetWork: [('7', 'F', '-')]
+         pilot-spot55g-u3c01-kinetic-energy-work-k1/scenes.py/S05_FrameDependence: [('7', 'A', '-'), ('7', 'O', '-'), ('7', 'other', '-')]
+         pilot-spot55g-u3c01-kinetic-energy-work-k1/scenes.py/S10_FrictionDissipates: [('7', 'A', '-'), ('7', 'C', '-'), ('7', 'F', '-'), ('7', 'O', '-')]
+         pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S04_ManyMolecules: [('7', 'O', '-')]
+         regress-g2-w5-eval927-tz2rpp/S07_WaterSorts.py/S07_WaterSorts: [('7', 'A', '-'), ('7', 'O', '-')]
+         regress-g2-w7-eval934-8yldrw/S07_FourthElectron.py/S07_FourthElectron: [('3e', 'O', 'MoveAlongPath')]
+         regress-g2-w7-eval934-8yldrw/scene.py/S07_FourthElectron: [('3e', 'O', 'MoveAlongPath')]
+   K or R: 146 of 557 (26.2%)
+      refused sets (rows): rule 2 33; 7 31; rule 2, rule 3 15; rule 4 narrow e 12; 3 9; rule 4 narrow d 8; rule 3 5; rule 2, rule 4 narrow d 5; 3, 3e 4; 7, rule 2, rule 4 narrow e 4; 4, rule 2 3; 7, rule 2, rule 3 3; 3, 7 2; 7, rule 2 2; rule 2, rule 3, rule 4 narrow f 2; rule 2, rule 4 narrow f 2; 3e 2; rule 2, rule 4 narrow e 1; 7, rule 4 narrow e 1; 7, rule 4 narrow d, rule 4 narrow e 1; 2, 5, rule 4 narrow e 1
+      scenes above the census's 103 (K only, census own): 49; added by one cell alone:
+            7  ('3', 'other', '_MethodAnimation')
+            4  ('7', 'O', '-')
+            2  ('7', 'other', '-')
+            2  ('7', 'F', '-')
+            2  ('3e', 'O', 'MoveAlongPath')
+            2  ('7', 'C', '-')
+            1  ('3', 'other', 'Create')
+            1  ('3', 'N', 'Write')
+      cells among scenes added by more than one cell (scenes):
+           21  ('7', 'A', '-')
+           21  ('7', 'O', '-')
+            7  ('7', 'F', '-')
+            5  ('7', 'C', '-')
+            3  ('3', 'A', 'Write')
+            3  ('3', 'N', 'Write')
+            3  ('3e', 'O', 'Write')
+            3  ('7', 'other', '-')
+            2  ('3', 'F', 'Write')
+            2  ('3e', 'C', 'Write')
+            2  ('3', 'other', 'Create')
+            2  ('3', 'other', '_MethodAnimation')
+            1  ('3', 'E', 'Write')
+            1  ('3', 'E', 'GrowFromCenter')
+            1  ('3', 'A', 'GrowFromCenter')
+            1  ('3', 'F', 'GrowFromCenter')
+            1  ('3e', 'C', 'GrowFromCenter')
+            1  ('3', 'N', 'GrowFromCenter')
+            1  ('3e', 'O', 'GrowFromCenter')
+
+==== price, page list, row 7 by this run
+   K only: 115 of 557 (20.6%)
+      refused sets (rows): rule 2 47; rule 4 narrow e 13; rule 2, rule 3 11; rule 4 narrow d 8; 3 7; rule 2, rule 4 narrow e 5; rule 3 5; rule 2, rule 4 narrow d 5; 3, 3e 4; 7 3; 3, 7 2; 3e 2; 4, rule 2 1; rule 4 narrow d, rule 4 narrow e 1; 2, 5, rule 4 narrow e 1
+      scenes above the census's 103 (K only, census own): 18; added by one cell alone:
+            7  ('3', 'other', '_MethodAnimation')
+            3  ('7', 'other', '-')
+            2  ('3e', 'O', 'MoveAlongPath')
+      cells among scenes added by more than one cell (scenes):
+            3  ('3', 'A', 'Write')
+            3  ('3', 'N', 'Write')
+            3  ('3e', 'O', 'Write')
+            2  ('3', 'F', 'Write')
+            2  ('3e', 'C', 'Write')
+            2  ('7', 'other', '-')
+            2  ('3', 'other', '_MethodAnimation')
+            1  ('3', 'E', 'Write')
+            1  ('3', 'E', 'GrowFromCenter')
+            1  ('3', 'A', 'GrowFromCenter')
+            1  ('3', 'F', 'GrowFromCenter')
+            1  ('3e', 'C', 'GrowFromCenter')
+            1  ('3', 'N', 'GrowFromCenter')
+            1  ('3e', 'O', 'GrowFromCenter')
+      scene by scene, above the census's line:
+         ap2-u10c03-potential-energy-potential/repair/scenes.py/S09_SlopeIsField: [('3', 'A', 'Write'), ('3', 'F', 'Write'), ('3', 'N', 'Write'), ('3e', 'C', 'Write'), ('3e', 'O', 'Write')]
+         ap2-u10c03-potential-energy-potential/scenes.py/S09_SlopeIsField: [('3', 'A', 'Write'), ('3', 'F', 'Write'), ('3', 'N', 'Write'), ('3e', 'C', 'Write'), ('3e', 'O', 'Write')]
+         apchem-u2c04-vsepr-hybridization/repair/scenes.py/S10_Rotation: [('3', 'other', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/repair/scenes.py/S11_Dipoles: [('3', 'other', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/scenes.py/S10_Rotation: [('3', 'other', '_MethodAnimation')]
+         apchem-u2c04-vsepr-hybridization/scenes.py/S11_Dipoles: [('3', 'other', '_MethodAnimation')]
+         apchem-u3c04-solutions-molarity-representations/repair/scenes.py/S03_Heterogeneous: [('3', 'A', 'Write'), ('3', 'E', 'Write'), ('3', 'N', 'Write'), ('3e', 'O', 'Write')]
+         apchem-u5c05-multistep-profiles-catalysis/repair/scenes.py/S03_Receipt: [('7', 'other', '-')]
+         apchem-u5c05-multistep-profiles-catalysis/repair/scenes.py/S09_Enzyme: [('3', 'other', '_MethodAnimation'), ('7', 'other', '-')]
+         apchem-u5c05-multistep-profiles-catalysis/scenes.py/S03_Receipt: [('7', 'other', '-')]
+         apchem-u5c05-multistep-profiles-catalysis/scenes.py/S09_Enzyme: [('3', 'other', '_MethodAnimation'), ('7', 'other', '-')]
+         c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S35_SVB.py/S35_SVB: [('3', 'other', '_MethodAnimation')]
+         fleetval-u1c01-moles-mass-spectra/scenes.py/S01_Hook: [('3', 'A', 'GrowFromCenter'), ('3', 'E', 'GrowFromCenter'), ('3', 'F', 'GrowFromCenter'), ('3', 'N', 'GrowFromCenter'), ('3e', 'C', 'GrowFromCenter'), ('3e', 'O', 'GrowFromCenter')]
+         pilot-holda-u3c01-kinetic-energy-work-k1/scenes.py/S09_WorkAtAnAngle: [('3', 'other', '_MethodAnimation')]
+         pilot-holda-u3c01-kinetic-energy-work-k1/scenes.py/S11_NetWork: [('3', 'other', '_MethodAnimation')]
+         pilot-spot55g-u3c01-kinetic-energy-work-k1/scenes.py/S05_FrameDependence: [('7', 'other', '-')]
+         regress-g2-w7-eval934-8yldrw/S07_FourthElectron.py/S07_FourthElectron: [('3e', 'O', 'MoveAlongPath')]
+         regress-g2-w7-eval934-8yldrw/scene.py/S07_FourthElectron: [('3e', 'O', 'MoveAlongPath')]
+   K or R: 118 of 557 (21.2%)
+      refused sets (rows): rule 2 35; rule 2, rule 3 18; rule 4 narrow e 13; 3 9; rule 4 narrow d 8; rule 2, rule 4 narrow e 5; rule 3 5; rule 2, rule 4 narrow d 5; 3, 3e 4; 4, rule 2 3; 7 3; 3, 7 2; rule 2, rule 3, rule 4 narrow f 2; rule 2, rule 4 narrow f 2; 3e 2; rule 4 narrow d, rule 4 narrow e 1; 2, 5, rule 4 narrow e 1
+      scenes above the census's 103 (K only, census own): 21; added by one cell alone:
+            7  ('3', 'other', '_MethodAnimation')
+            3  ('7', 'other', '-')
+            2  ('3e', 'O', 'MoveAlongPath')
+            1  ('3', 'other', 'Create')
+            1  ('3', 'N', 'Write')
+      cells among scenes added by more than one cell (scenes):
+            3  ('3', 'A', 'Write')
+            3  ('3', 'N', 'Write')
+            3  ('3e', 'O', 'Write')
+            2  ('3', 'F', 'Write')
+            2  ('3e', 'C', 'Write')
+            2  ('3', 'other', 'Create')
+            2  ('7', 'other', '-')
+            2  ('3', 'other', '_MethodAnimation')
+            1  ('3', 'E', 'Write')
+            1  ('3', 'E', 'GrowFromCenter')
+            1  ('3', 'A', 'GrowFromCenter')
+            1  ('3', 'F', 'GrowFromCenter')
+            1  ('3e', 'C', 'GrowFromCenter')
+            1  ('3', 'N', 'GrowFromCenter')
+            1  ('3e', 'O', 'GrowFromCenter')
+
+==== price, matched
+   K only: 104 of 557 (18.7%)
+      refused sets (rows): rule 2 47; rule 4 narrow e 14; rule 2, rule 3 11; rule 4 narrow d 8; 7 5; rule 2, rule 4 narrow e 5; rule 3 5; rule 2, rule 4 narrow d 5; 3e 2; 4, rule 2 1; rule 4 narrow d, rule 4 narrow e 1
+      scenes above the census's 103 (K only, census own): 7; added by one cell alone:
+            5  ('7', 'other', '-')
+            2  ('3e', 'O', 'MoveAlongPath')
+      scene by scene, above the census's line:
+         apchem-u5c05-multistep-profiles-catalysis/repair/scenes.py/S03_Receipt: [('7', 'other', '-')]
+         apchem-u5c05-multistep-profiles-catalysis/repair/scenes.py/S09_Enzyme: [('7', 'other', '-')]
+         apchem-u5c05-multistep-profiles-catalysis/scenes.py/S03_Receipt: [('7', 'other', '-')]
+         apchem-u5c05-multistep-profiles-catalysis/scenes.py/S09_Enzyme: [('7', 'other', '-')]
+         pilot-spot55g-u3c01-kinetic-energy-work-k1/scenes.py/S05_FrameDependence: [('7', 'other', '-')]
+         regress-g2-w7-eval934-8yldrw/S07_FourthElectron.py/S07_FourthElectron: [('3e', 'O', 'MoveAlongPath')]
+         regress-g2-w7-eval934-8yldrw/scene.py/S07_FourthElectron: [('3e', 'O', 'MoveAlongPath')]
+   K or R: 106 of 557 (19.0%)
+      refused sets (rows): rule 2 35; rule 2, rule 3 18; rule 4 narrow e 14; rule 4 narrow d 8; rule 2, rule 4 narrow e 5; rule 3 5; rule 2, rule 4 narrow d 5; 4, rule 2 3; 7 3; 3, 7 2; rule 2, rule 3, rule 4 narrow f 2; rule 2, rule 4 narrow f 2; 3e 2; 3 1; rule 4 narrow d, rule 4 narrow e 1
+      scenes above the census's 103 (K only, census own): 9; added by one cell alone:
+            3  ('7', 'other', '-')
+            2  ('3e', 'O', 'MoveAlongPath')
+            1  ('3', 'other', 'Create')
+      cells among scenes added by more than one cell (scenes):
+            2  ('3', 'other', 'Create')
+            2  ('7', 'other', '-')
+
+==== cells (row, phase, class): reads, matched, mismatch left after rounding and the finish's state, outcomes
+   ('1', 'C', 'Create')                                                         3702      1974      0  {"match": 1974, "unwatched": 1728}
+   ('1', 'C', '_MethodAnimation')                                                759       138      0  {"match": 138, "unwatched": 621}
+   ('1', 'C', 'FadeIn')                                                           53        21      0  {"match": 21, "unwatched": 32}
+   ('1', 'C', 'FadeOut')                                                          30        24      0  {"match": 24, "unwatched": 6}
+   ('1', 'N', '_MethodAnimation')                                               5725      4020      0  {"match": 4020, "unwatched": 1705}
+   ('1', 'N', 'Indicate')                                                        195       161      0  {"match": 161, "unwatched": 34}
+   ('1', 'N', 'FadeIn')                                                           52        51      0  {"match": 51, "unwatched": 1}
+   ('1', 'N', 'FadeOut')                                                          28        26      0  {"match": 26, "unwatched": 2}
+   ('1', 'N', 'ReplacementTransform')                                              6         6      0  {"match": 6}
+   ('1', 'N', 'Create')                                                            5         5      0  {"match": 5}
+   ('1', 'N', 'UpdateFromAlphaFunc')                                               3         3      0  {"match": 3}
+   ('1', 'N', 'MoveAlongPath')                                                     2         2      0  {"match": 2}
+   ('1', 'O', '_MethodAnimation')                                             512863    374188      0  {"match": 374188, "unwatched": 138675}
+   ('1', 'O', 'Indicate')                                                       1458       775      0  {"match": 775, "unwatched": 683}
+   ('1', 'O', 'ReplacementTransform')                                            474       474      0  {"match": 474}
+   ('1', 'O', 'Create')                                                          319       319      0  {"match": 319}
+   ('1', 'O', 'UpdateFromAlphaFunc')                                             267       267      0  {"match": 267}
+   ('1', 'O', 'MoveAlongPath')                                                   238       238      0  {"match": 238}
+   ('1', 'O', 'UpdateFromFunc')                                                  119       119      0  {"match": 119}
+   ('1', 'O', 'FadeIn')                                                           28        26      0  {"match": 26, "unwatched": 2}
+   ('1', 'Z', '_MethodAnimation')                                                 70        68      0  {"match": 68, "unwatched": 2}
+   ('1', 'Z', 'FadeIn')                                                            1         0      0  {"unwatched": 1}
+   ('2', 'C', 'FadeIn')                                                       102294      3864      0  {"match": 3864, "no candidate": 24, "unwatched": 98406}
+   ('2', 'C', 'FadeOut')                                                       63842      5391      0  {"match": 5391, "unwatched": 58451}
+   ('2', 'C', '_MethodAnimation')                                               3880      2582      0  {"match": 2582, "unwatched": 1298}
+   ('2', 'C', 'Create')                                                         2426       542      0  {"match": 542, "unwatched": 1884}
+   ('2', 'C', 'Indicate')                                                       2316       330      0  {"match": 330, "unwatched": 1986}
+   ('2', 'C', 'ReplacementTransform')                                              4         4      0  {"match": 4}
+   ('2', 'F', '_MethodAnimation')                                                 20        10      1  {"match": 10, "mismatch": 1, "unwatched": 9}
+   ('2', 'F', 'Create')                                                            1         1      0  {"match": 1}
+   ('2', 'O', '_MethodAnimation')                                                274       113      0  {"match": 113, "unwatched": 161}
+   ('3', 'A', '_MethodAnimation')                                              35327     23814      0  {"match": 23814, "unwatched": 11513}
+   ('3', 'A', 'Create')                                                        29210      4561      0  {"match": 4561, "unwatched": 24649}
+   ('3', 'A', 'FadeIn')                                                         5934      2411      0  {"match": 2411, "unwatched": 3523}
+   ('3', 'A', 'Indicate')                                                       5396      2812      0  {"match": 2812, "unwatched": 2584}
+   ('3', 'A', 'GrowFromPoint')                                                   396        83      0  {"match": 83, "unwatched": 313}
+   ('3', 'A', 'GrowArrow')                                                        56        24      0  {"match": 24, "unwatched": 32}
+   ('3', 'A', 'ReplacementTransform')                                             30        30      0  {"match": 30}
+   ('3', 'A', 'GrowFromCenter')                                                   26        26      0  {"match": 26}
+   ('3', 'A', 'Write')                                                            24        24      0  {"match": 24}
+   ('3', 'A', 'GrowFromEdge')                                                     23        23      0  {"match": 23}
+   ('3', 'A', 'UpdateFromAlphaFunc')                                               9         9      0  {"match": 9}
+   ('3', 'A', 'MoveAlongPath')                                                     2         2      0  {"match": 2}
+   ('3', 'E', 'Create')                                                        10976       724      0  {"match": 724, "no candidate": 24, "unwatched": 10228}
+   ('3', 'E', '_MethodAnimation')                                              10585      6583      0  {"match": 6583, "unwatched": 4002}
+   ('3', 'E', 'FadeIn')                                                         5448       979      0  {"match": 979, "no candidate": 496, "unwatched": 3973}
+   ('3', 'E', 'Indicate')                                                       2313      1195      0  {"match": 1195, "unwatched": 1118}
+   ('3', 'E', 'GrowFromPoint')                                                    60        36      0  {"match": 36, "unwatched": 24}
+   ('3', 'E', 'ReplacementTransform')                                             12        12      0  {"match": 12}
+   ('3', 'E', 'GrowFromCenter')                                                   10        10      0  {"match": 10}
+   ('3', 'E', 'GrowArrow')                                                        10         4      0  {"match": 4, "unwatched": 6}
+   ('3', 'E', 'Write')                                                             9         7      0  {"match": 7, "no candidate": 2}
+   ('3', 'E', 'UpdateFromAlphaFunc')                                               7         3      0  {"match": 3, "unwatched": 4}
+   ('3', 'F', 'FadeIn')                                                         5990      1124      0  {"match": 213, "match (float rounding)": 1, "match (the finish's state)": 910, "unwatched": 4866}
+   ('3', 'F', 'Create')                                                         1476       450      0  {"match": 442, "match (float rounding)": 8, "unwatched": 1026}
+   ('3', 'F', '_MethodAnimation')                                               1313       828      0  {"match": 802, "match (float rounding)": 26, "unwatched": 485}
+   ('3', 'F', 'Indicate')                                                        859       300      0  {"match": 248, "match (float rounding)": 12, "match (the finish's state)": 40, "unwatched": 559}
+   ('3', 'F', 'GrowArrow')                                                        12         4      0  {"match": 2, "match (the finish's state)": 2, "unwatched": 8}
+   ('3', 'F', 'Write')                                                             4         4      0  {"match": 4}
+   ('3', 'F', 'GrowFromEdge')                                                      4         4      0  {"match": 4}
+   ('3', 'F', 'GrowFromCenter')                                                    4         4      0  {"match": 4}
+   ('3', 'F', 'MoveAlongPath')                                                     2         2      0  {"match": 2}
+   ('3', 'F', 'UpdateFromAlphaFunc')                                               2         2      0  {"match": 2}
+   ('3', 'N', '_MethodAnimation')                                              29543     19641      0  {"match": 19641, "no candidate": 2, "unwatched": 9900}
+   ('3', 'N', 'Create')                                                        28221      4091      0  {"match": 4091, "no candidate": 234, "unwatched": 23896}
+   ('3', 'N', 'FadeIn')                                                         9132      2796      0  {"match": 2796, "no candidate": 517, "unwatched": 5819}
+   ('3', 'N', 'Indicate')                                                       5033      2632      0  {"match": 2632, "unwatched": 2401}
+   ('3', 'N', 'GrowFromPoint')                                                  1398        76      0  {"match": 76, "no candidate": 401, "unwatched": 921}
+   ('3', 'N', 'Write')                                                           120        20      0  {"match": 20, "no candidate": 100}
+   ('3', 'N', 'GrowArrow')                                                        56        24      0  {"match": 24, "unwatched": 32}
+   ('3', 'N', 'GrowFromEdge')                                                     33        24      0  {"match": 24, "no candidate": 9}
+   ('3', 'N', 'GrowFromCenter')                                                   24        24      0  {"match": 24}
+   ('3', 'N', 'ReplacementTransform')                                             24        24      0  {"match": 24}
+   ('3', 'N', 'UpdateFromAlphaFunc')                                              10         6      0  {"match": 6, "unwatched": 4}
+   ('3', 'other', '_MethodAnimation')                                             77        65      0  {"match": 65, "unwatched": 12}
+   ('3', 'other', 'Create')                                                        6         0      0  {"no candidate": 4, "unwatched": 2}
+   ('3e', 'C', '_MethodAnimation')                                             53783     37772      0  {"match": 37139, "match (float rounding)": 633, "unwatched": 16011}
+   ('3e', 'C', 'Create')                                                       42112     16303      0  {"match": 15257, "match (float rounding)": 1046, "no candidate": 6012, "unwatched": 19797}
+   ('3e', 'C', 'Indicate')                                                      8520      6003      0  {"match": 5643, "match (float rounding)": 360, "unwatched": 2517}
+   ('3e', 'C', 'FadeIn')                                                        1818      1488      0  {"match": 1488, "no candidate": 42, "unwatched": 288}
+   ('3e', 'C', 'GrowFromCenter')                                                 312       216      0  {"match": 198, "match (float rounding)": 18, "no candidate": 96}
+   ('3e', 'C', 'Write')                                                          240       144      0  {"match": 144, "no candidate": 96}
+   ('3e', 'C', 'MoveAlongPath')                                                  108       108      0  {"match": 78, "match (float rounding)": 30}
+   ('3e', 'C', 'UpdateFromAlphaFunc')                                             81        81      0  {"match": 81}
+   ('3e', 'C', 'GrowFromEdge')                                                    48        48      0  {"match": 48}
+   ('3e', 'O', 'Create')                                                     1556852    275126      0  {"match": 275118, "match (float rounding)": 8, "no candidate": 5880, "unwatched": 1275846}
+   ('3e', 'O', '_MethodAnimation')                                           1478121    981201      0  {"match": 981188, "match (float rounding)": 13, "no candidate": 48, "unwatched": 496872}
+   ('3e', 'O', 'Indicate')                                                    277283    134086      0  {"match": 133939, "match (float rounding)": 147, "no candidate": 67, "unwatched": 143130}
+   ('3e', 'O', 'FadeIn')                                                      248559     86214      0  {"match": 85779, "match (float rounding)": 435, "no candidate": 6399, "unwatched": 155946}
+   ('3e', 'O', 'GrowFromPoint')                                                18496      5684      0  {"match": 5684, "no candidate": 145, "unwatched": 12667}
+   ('3e', 'O', 'GrowArrow')                                                     2032       334      0  {"match": 334, "no candidate": 2, "unwatched": 1696}
+   ('3e', 'O', 'ReplacementTransform')                                          1556      1556      0  {"match": 1556}
+   ('3e', 'O', 'Write')                                                         1171      1107      0  {"match": 1107, "no candidate": 64}
+   ('3e', 'O', 'GrowFromCenter')                                                 874       874      0  {"match": 874}
+   ('3e', 'O', 'GrowFromEdge')                                                   567       555      0  {"match": 555, "no candidate": 12}
+   ('3e', 'O', 'UpdateFromAlphaFunc')                                            248       244      0  {"match": 244, "unwatched": 4}
+   ('3e', 'O', 'UpdateFromFunc')                                                 194       194      0  {"match": 194}
+   ('3e', 'O', 'Transform')                                                       48        48      0  {"match": 48}
+   ('3e', 'O', 'MoveAlongPath')                                                    4         0      0  {"no candidate": 4}
+   ('4', 'A', 'FadeOut')                                                           4         0      0  {"not checked (refused, apart, or rule 6)": 2, "unwatched": 2}
+   ('5', 'C', 'FadeIn')                                                         6805      1812      0  {"match": 1812, "unwatched": 4993}
+   ('5', 'C', 'FadeOut')                                                        4310      1574      0  {"match": 1574, "unwatched": 2736}
+   ('5', 'C', 'Indicate')                                                        791       168      0  {"match": 168, "unwatched": 623}
+   ('5', 'C', '_MethodAnimation')                                                109        57      0  {"match": 57, "unwatched": 52}
+   ('5', 'C', 'Transform')                                                         2         2      0  {"match": 2}
+   ('5', 'C', 'ReplacementTransform')                                              2         2      0  {"match": 2}
+   ('5', 'C', 'Create')                                                            2         2      0  {"match": 2}
+   ('5', 'N', '_MethodAnimation')                                                203        50      0  {"match": 50, "unwatched": 153}
+   ('5', 'O', '_MethodAnimation')                                               8585      3078      0  {"match": 3078, "unwatched": 5507}
+   ('5', 'Z', '_MethodAnimation')                                                 61        61      0  {"match": 61}
+   ('7', 'A', '-')                                                              3053      2735      0  {"entry equal": 2735, "entry no candidate": 318}
+   ('7', 'B', '-')                                                                80         0      0  {"entry unwatched": 80}
+   ('7', 'C', '-')                                                              2351      2299      0  {"entry equal": 2299, "entry no candidate": 46, "entry unwatched": 6}
+   ('7', 'E', '-')                                                              3101      2638      0  {"entry equal": 2624, "entry equal to 1e-9": 14, "entry no candidate": 442, "entry unwatched": 21}
+   ('7', 'F', '-')                                                               231       231      0  {"entry equal": 226, "entry equal to 1e-9": 5}
+   ('7', 'N', '-')                                                             10022      8042      0  {"entry equal": 8026, "entry equal to 1e-9": 16, "entry no candidate": 1885, "entry unwatched": 95}
+   ('7', 'O', '-')                                                            143571    129022      0  {"entry equal": 129022, "entry no candidate": 14549}
+   ('7', 'other', '-')                                                           144         0      0  {"entry no candidate": 144}
+   ('constant so far', 'A', '-')                                              123109         0      0  {"constant so far": 22301, "unwatched": 100808}
+   ('constant so far', 'C', '-')                                              724449         0      0  {"constant so far": 121237, "unwatched": 603212}
+   ('constant so far', 'E', '-')                                               43009         0      0  {"constant so far": 8141, "unwatched": 34868}
+   ('constant so far', 'F', '-')                                               69525         0      0  {"constant so far": 5642, "unwatched": 63883}
+   ('constant so far', 'N', '-')                                              106566         0      0  {"constant so far": 18577, "unwatched": 87989}
+   ('constant so far', 'O', '-')                                             5932006         0      0  {"constant so far": 1245849, "unwatched": 4686157}
+   ('constant so far', 'Z', '-')                                                 304         0      0  {"constant so far": 130, "unwatched": 174}
+   ('constant so far', 'other', '-')                                              18         0      0  {"constant so far": 4, "unwatched": 14}
+   ('interpolate older than k-1', 'O', '_MethodAnimation')                      8700         0      0  {"not checked (refused, apart, or rule 6)": 8700}
+   ('rule 2', 'C', 'FadeIn')                                                  103791         0      0  {"not checked (refused, apart, or rule 6)": 39748, "unwatched": 64043}
+   ('rule 2', 'C', 'FadeOut')                                                  48609         0      0  {"not checked (refused, apart, or rule 6)": 16111, "unwatched": 32498}
+   ('rule 2', 'C', 'Indicate')                                                 20040         0      0  {"not checked (refused, apart, or rule 6)": 5653, "unwatched": 14387}
+   ('rule 2', 'C', 'Create')                                                   10331         0      0  {"not checked (refused, apart, or rule 6)": 1763, "unwatched": 8568}
+   ('rule 2', 'C', '_MethodAnimation')                                          1677         0      0  {"not checked (refused, apart, or rule 6)": 210, "unwatched": 1467}
+   ('rule 2', 'C', 'GrowArrow')                                                  396         0      0  {"not checked (refused, apart, or rule 6)": 120, "unwatched": 276}
+   ('rule 2', 'C', 'GrowFromEdge')                                               150         0      0  {"not checked (refused, apart, or rule 6)": 150}
+   ('rule 2', 'N', 'FadeIn')                                                     165         0      0  {"not checked (refused, apart, or rule 6)": 2, "unwatched": 163}
+   ('rule 2', 'N', '_MethodAnimation')                                            20         0      0  {"not checked (refused, apart, or rule 6)": 11, "unwatched": 9}
+   ('rule 2', 'N', 'Indicate')                                                     6         0      0  {"not checked (refused, apart, or rule 6)": 6}
+   ('rule 2', 'O', '_MethodAnimation')                                         25328         0      0  {"not checked (refused, apart, or rule 6)": 13195, "unwatched": 12133}
+   ('rule 2', 'O', 'FadeIn')                                                   15795         0      0  {"not checked (refused, apart, or rule 6)": 157, "unwatched": 15638}
+   ('rule 2', 'O', 'FadeOut')                                                   6816         0      0  {"not checked (refused, apart, or rule 6)": 5072, "unwatched": 1744}
+   ('rule 2', 'O', 'Indicate')                                                  6477         0      0  {"not checked (refused, apart, or rule 6)": 4564, "unwatched": 1913}
+   ('rule 2', 'O', 'Transform')                                                 2112         0      0  {"not checked (refused, apart, or rule 6)": 2112}
+   ('rule 3', 'F', 'FadeOut')                                                   4243         0      0  {"not checked (refused, apart, or rule 6)": 1090, "unwatched": 3153}
+   ('rule 4 narrow a', 'A', 'FadeIn')                                           1897         0      0  {"served by the rule-4 lift (line a, b)": 463, "unwatched": 1434}
+   ('rule 4 narrow a', 'A', '_MethodAnimation')                                   90         0      0  {"served by the rule-4 lift (line a, b)": 24, "unwatched": 66}
+   ('rule 4 narrow a', 'A', 'Indicate')                                           47         0      0  {"served by the rule-4 lift (line a, b)": 32, "unwatched": 15}
+   ('rule 4 narrow a', 'A', 'Transform')                                           4         0      0  {"served by the rule-4 lift (line a, b)": 4}
+   ('rule 4 narrow a', 'A', 'GrowFromEdge')                                        1         0      0  {"served by the rule-4 lift (line a, b)": 1}
+   ('rule 4 narrow a', 'C', 'FadeOut')                                          6077         0      0  {"served by the rule-4 lift (line a, b)": 966, "unwatched": 5111}
+   ('rule 4 narrow a', 'C', 'FadeIn')                                            276         0      0  {"unwatched": 276}
+   ('rule 4 narrow a', 'F', 'FadeIn')                                          10431         0      0  {"served by the rule-4 lift (line a, b)": 583, "unwatched": 9848}
+   ('rule 4 narrow a', 'F', 'FadeOut')                                          7985         0      0  {"served by the rule-4 lift (line a, b)": 1177, "unwatched": 6808}
+   ('rule 4 narrow a', 'F', '_MethodAnimation')                                 1198         0      0  {"served by the rule-4 lift (line a, b)": 64, "unwatched": 1134}
+   ('rule 4 narrow a', 'F', 'Indicate')                                          485         0      0  {"served by the rule-4 lift (line a, b)": 51, "unwatched": 434}
+   ('rule 4 narrow a', 'F', 'Write')                                              26         0      0  {"served by the rule-4 lift (line a, b)": 26}
+   ('rule 4 narrow a', 'F', 'ReplacementTransform')                               24         0      0  {"served by the rule-4 lift (line a, b)": 24}
+   ('rule 4 narrow a', 'F', 'Transform')                                          12         0      0  {"served by the rule-4 lift (line a, b)": 12}
+   ('rule 4 narrow a', 'F', 'Create')                                              6         0      0  {"served by the rule-4 lift (line a, b)": 4, "unwatched": 2}
+   ('rule 4 narrow a', 'F', 'GrowFromEdge')                                        1         0      0  {"served by the rule-4 lift (line a, b)": 1}
+   ('rule 4 narrow a', 'N', 'FadeIn')                                            264         0      0  {"unwatched": 264}
+   ('rule 4 narrow a', 'O', 'FadeOut')                                          2148         0      0  {"unwatched": 2148}
+   ('rule 4 narrow a', 'O', 'FadeIn')                                            528         0      0  {"unwatched": 528}
+   ('rule 4 narrow a', 'O', '_MethodAnimation')                                  360         0      0  {"unwatched": 360}
+   ('rule 4 narrow b', 'C', 'FadeIn')                                            836         0      0  {"served by the rule-4 lift (line a, b)": 2, "unwatched": 834}
+   ('rule 4 narrow b', 'C', 'FadeOut')                                           367         0      0  {"served by the rule-4 lift (line a, b)": 63, "unwatched": 304}
+   ('rule 4 narrow b', 'O', 'FadeOut')                                          1460         0      0  {"unwatched": 1460}
+   ('rule 4 narrow b', 'O', 'FadeIn')                                            198         0      0  {"unwatched": 198}
+   ('rule 4 narrow c', 'A', 'FadeIn')                                             30         0      0  {"not checked (refused, apart, or rule 6)": 24, "unwatched": 6}
+   ('rule 4 narrow c', 'N', 'FadeIn')                                              6         0      0  {"unwatched": 6}
+   ('rule 4 narrow c', 'O', 'FadeIn')                                            300         0      0  {"not checked (refused, apart, or rule 6)": 144, "unwatched": 156}
+   ('rule 4 narrow d', 'C', 'FadeOut')                                         22718         0      0  {"not checked (refused, apart, or rule 6)": 13965, "unwatched": 8753}
+   ('rule 4 narrow d', 'C', 'FadeIn')                                            576         0      0  {"not checked (refused, apart, or rule 6)": 112, "unwatched": 464}
+   ('rule 4 narrow d', 'O', 'FadeIn')                                             10         0      0  {"unwatched": 10}
+   ('rule 4 narrow e', 'C', '_MethodAnimation')                                 3325         0      0  {"not checked (refused, apart, or rule 6)": 2872, "unwatched": 453}
+   ('rule 4 narrow e', 'C', 'Indicate')                                         2620         0      0  {"not checked (refused, apart, or rule 6)": 237, "unwatched": 2383}
+   ('rule 4 narrow e', 'C', 'FadeOut')                                           561         0      0  {"unwatched": 561}
+   ('rule 4 narrow e', 'C', 'Transform')                                          82         0      0  {"not checked (refused, apart, or rule 6)": 82}
+   ('rule 4 narrow e', 'C', 'ReplacementTransform')                               66         0      0  {"not checked (refused, apart, or rule 6)": 66}
+   ('rule 4 narrow e', 'N', 'Indicate')                                            5         0      0  {"not checked (refused, apart, or rule 6)": 1, "unwatched": 4}
+   ('rule 4 narrow e', 'O', '_MethodAnimation')                                 5072         0      0  {"not checked (refused, apart, or rule 6)": 20, "unwatched": 5052}
+   ('rule 4 narrow e', 'O', 'FadeOut')                                          1295         0      0  {"unwatched": 1295}
+   ('rule 4 narrow e', 'O', 'Indicate')                                          181         0      0  {"not checked (refused, apart, or rule 6)": 35, "unwatched": 146}
+   ('rule 4 narrow f', 'C', 'FadeOut')                                          1770         0      0  {"unwatched": 1770}
+   ('rule 6 (updater-written, working value)', 'A', '-')                      700824         0      0  {"not checked (refused, apart, or rule 6)": 288369, "unwatched": 412455}
+   ('rule 6 (updater-written, working value)', 'B', '-')                         113         0      0  {"unwatched": 113}
+   ('rule 6 (updater-written, working value)', 'C', '-')                     1882278         0      0  {"not checked (refused, apart, or rule 6)": 441469, "unwatched": 1440809}
+   ('rule 6 (updater-written, working value)', 'E', '-')                      259084         0      0  {"not checked (refused, apart, or rule 6)": 114486, "unwatched": 144598}
+   ('rule 6 (updater-written, working value)', 'F', '-')                       14162         0      0  {"not checked (refused, apart, or rule 6)": 4747, "unwatched": 9415}
+   ('rule 6 (updater-written, working value)', 'N', '-')                      648890         0      0  {"not checked (refused, apart, or rule 6)": 278110, "unwatched": 370780}
+   ('rule 6 (updater-written, working value)', 'O', '-')                    52435492         0      0  {"not checked (refused, apart, or rule 6)": 19274016, "unwatched": 33161476}
+   ('rule 6 (updater-written, working value)', 'Z', '-')                        1532         0      0  {"not checked (refused, apart, or rule 6)": 776, "unwatched": 756}
+   ('rule 6 (updater-written, working value)', 'other', '-')                     366         0      0  {"not checked (refused, apart, or rule 6)": 292, "unwatched": 74}
+
+   3e in play: none
+
+==== cells still unchecked (not refused by row; no matched or mismatched read)
+   ('7', 'B', '-')                                                        reads 80
+   ('3e', 'O', 'MoveAlongPath')                                           reads 4
+   ('1', 'Z', 'FadeIn')                                                   reads 1
+
+==== row 7 by phase: entry (capture), shown, shown_before, end_prev
+   A: entry equal / shown equal / shown_before equal / end_prev equal 1947; entry equal / shown equal / shown_before equal / end_prev differs 519; entry no candidate / shown equal / shown_before equal / end_prev no candidate 318; entry equal / shown equal / shown_before equal / end_prev equal to 1e-9 104; entry equal / shown differs / shown_before equal / end_prev differs 78; entry equal / shown differs / shown_before equal / end_prev equal 46; entry equal / shown equal to 1e-9 / shown_before equal / end_prev differs 20; entry equal / shown equal to 1e-9 / shown_before equal / end_prev equal 18; entry equal / shown no candidate / shown_before equal / end_prev equal 3
+   B: entry unwatched / shown unwatched / shown_before unwatched / end_prev unwatched 80
+   C: entry equal / shown equal / shown_before equal / end_prev equal 2268; entry no candidate / shown equal / shown_before equal / end_prev no candidate 46; entry equal / shown equal / shown_before equal / end_prev differs 22; entry unwatched / shown unwatched / shown_before unwatched / end_prev unwatched 6; entry equal / shown equal / shown_before differs / end_prev differs 5; entry equal / shown equal / shown_before no candidate / end_prev no candidate 4
+   E: entry equal / shown equal / shown_before equal / end_prev equal 1943; entry equal / shown equal / shown_before differs / end_prev differs 502; entry no candidate / shown equal / shown_before no candidate / end_prev no candidate 372; entry equal / shown equal / shown_before equal to 1e-9 / end_prev equal to 1e-9 116; entry no candidate / shown equal to 1e-9 / shown_before no candidate / end_prev no candidate 70; entry equal / shown equal / shown_before equal to 1e-9 / end_prev equal 25; entry unwatched / shown unwatched / shown_before unwatched / end_prev unwatched 21; entry equal / shown equal / shown_before equal / end_prev equal to 1e-9 16; entry equal / shown equal to 1e-9 / shown_before differs / end_prev differs 14; entry equal to 1e-9 / shown equal to 1e-9 / shown_before equal / end_prev equal to 1e-9 12; entry equal / shown equal / shown_before differs / end_prev equal 4; entry equal / shown differs / shown_before equal / end_prev equal 4; entry equal to 1e-9 / shown equal to 1e-9 / shown_before equal to 1e-9 / end_prev equal to 1e-9 2
+   F: entry equal / shown equal / shown_before equal / end_prev equal to 1e-9 159; entry equal / shown equal / shown_before equal / end_prev equal 40; entry equal / shown equal / shown_before equal to 1e-9 / end_prev equal 17; entry equal / shown no candidate / shown_before equal / end_prev equal 4; entry equal to 1e-9 / shown no candidate / shown_before equal / end_prev equal to 1e-9 4; entry equal / shown equal / shown_before equal to 1e-9 / end_prev equal to 1e-9 3; entry equal / shown equal / shown_before equal / end_prev differs 3; entry equal to 1e-9 / shown equal / shown_before equal / end_prev equal to 1e-9 1
+   N: entry equal / shown equal / shown_before equal / end_prev equal 4244; entry equal / shown equal / shown_before differs / end_prev differs 2529; entry no candidate / shown equal / shown_before no candidate / end_prev no candidate 1620; entry equal / shown equal / shown_before equal to 1e-9 / end_prev equal to 1e-9 511; entry equal / shown equal to 1e-9 / shown_before differs / end_prev differs 282; entry no candidate / shown equal to 1e-9 / shown_before no candidate / end_prev no candidate 265; entry equal / shown equal to 1e-9 / shown_before equal / end_prev equal to 1e-9 244; entry unwatched / shown unwatched / shown_before unwatched / end_prev unwatched 95; entry equal / shown equal / shown_before differs / end_prev equal to 1e-9 85; entry equal / shown equal to 1e-9 / shown_before equal to 1e-9 / end_prev equal to 1e-9 55; entry equal / shown equal to 1e-9 / shown_before equal / end_prev equal 22; entry equal / shown equal to 1e-9 / shown_before equal to 1e-9 / end_prev equal 21; entry equal / shown equal to 1e-9 / shown_before differs / end_prev equal to 1e-9 16; entry equal to 1e-9 / shown equal / shown_before equal / end_prev equal to 1e-9 11; entry equal / shown equal / shown_before equal / end_prev equal to 1e-9 10; entry equal / shown equal / shown_before no candidate / end_prev equal 6; entry equal to 1e-9 / shown equal to 1e-9 / shown_before equal to 1e-9 / end_prev equal to 1e-9 5; entry equal / shown equal / shown_before differs / end_prev equal 1
+   O: entry equal / shown equal / shown_before equal / end_prev equal 97606; entry equal / shown equal / shown_before equal / end_prev differs 22772; entry no candidate / shown equal / shown_before equal / end_prev no candidate 13472; entry equal / shown equal / shown_before equal / end_prev equal to 1e-9 5506; entry equal / shown differs / shown_before equal / end_prev differs 1800; entry no candidate / shown differs / shown_before equal / end_prev no candidate 952; entry equal / shown differs / shown_before equal / end_prev equal 564; entry equal / shown differs / shown_before equal / end_prev equal to 1e-9 291; entry equal / shown equal to 1e-9 / shown_before equal / end_prev equal 237; entry equal / shown equal to 1e-9 / shown_before equal / end_prev equal to 1e-9 126; entry no candidate / shown equal to 1e-9 / shown_before equal / end_prev no candidate 124; entry equal / shown equal to 1e-9 / shown_before equal / end_prev differs 120; entry no candidate / shown equal / shown_before no candidate / end_prev no candidate 1
+   other: entry no candidate / shown differs / shown_before differs / end_prev differs 80; entry no candidate / shown equal / shown_before no candidate / end_prev no candidate 24; entry no candidate / shown differs / shown_before no candidate / end_prev no candidate 12; entry no candidate / shown equal / shown_before equal / end_prev equal to 1e-9 12; entry no candidate / shown equal to 1e-9 / shown_before equal to 1e-9 / end_prev equal to 1e-9 6; entry no candidate / shown equal / shown_before equal / end_prev equal 6; entry no candidate / shown equal / shown_before differs / end_prev differs 4
+
+==== row 3 at O and C by when its finish ran (rel3), with left, shown, shown_before (left is kept for a finish inside the read's own play only: 'no finish state' on an earlier boundary's read)
+     1272258  O | Create | clip ended at an earlier boundary | left equal | shown unwatched | shown_before unwatched
+      976324  O | _MethodAnimation | clip ended at an earlier boundary | left equal | shown equal | shown_before equal
+      496719  O | _MethodAnimation | clip ended at an earlier boundary | left equal | shown unwatched | shown_before unwatched
+      276500  O | Create | clip ended at an earlier boundary | left equal | shown equal | shown_before equal
+      155946  O | FadeIn | clip ended at an earlier boundary | left equal | shown unwatched | shown_before unwatched
+      143090  O | Indicate | clip ended at an earlier boundary | left equal | shown unwatched | shown_before unwatched
+      132445  O | Indicate | clip ended at an earlier boundary | left equal | shown equal | shown_before equal
+       82845  O | FadeIn | clip ended at an earlier boundary | left equal | shown equal | shown_before equal
+       36108  C | _MethodAnimation | clip ended at an earlier boundary | left equal | shown equal | shown_before equal
+       18795  C | Create | clip ended at an earlier boundary | left equal | shown equal | shown_before equal
+       15927  C | _MethodAnimation | clip ended at an earlier boundary | left equal | shown unwatched | shown_before unwatched
+       15719  C | Create | clip ended at an earlier boundary | left equal | shown unwatched | shown_before unwatched
+       12667  O | GrowFromPoint | clip ended at an earlier boundary | left equal | shown unwatched | shown_before unwatched
+        7740  O | FadeIn | clip ended at an earlier boundary | left no finish state | shown equal | shown_before equal
+        5829  O | GrowFromPoint | clip ended at an earlier boundary | left equal | shown equal | shown_before equal
+        5130  C | Indicate | clip ended at an earlier boundary | left no finish state | shown equal | shown_before equal
+        4536  O | _MethodAnimation | clip ended at an earlier boundary | left no finish state | shown equal | shown_before equal
+        4337  O | Create | clip ended at an earlier boundary | left no finish state | shown equal | shown_before equal
+        4054  C | Create | clip ended at an earlier boundary | left equal to 1e-9 | shown unwatched | shown_before unwatched
+        3575  O | Create | clip ended at an earlier boundary | left no finish state | shown unwatched | shown_before unwatched
+        2271  C | Create | clip ended at an earlier boundary | left equal to 1e-9 | shown equal | shown_before equal
+        2070  C | Indicate | clip ended at an earlier boundary | left equal to 1e-9 | shown unwatched | shown_before unwatched
+        1696  O | GrowArrow | clip ended at an earlier boundary | left equal | shown unwatched | shown_before unwatched
+        1556  O | ReplacementTransform | clip ended at an earlier boundary | left equal | shown equal | shown_before equal
+        1524  C | FadeIn | clip ended at an earlier boundary | left equal | shown equal | shown_before equal
+        1380  O | Indicate | clip ended at an earlier boundary | left no finish state | shown equal | shown_before equal
+        1171  O | Write | clip ended at an earlier boundary | left equal | shown equal | shown_before equal
+         930  O | FadeIn | clip ended at an earlier boundary | left equal | shown differs | shown_before equal
+         874  O | GrowFromCenter | clip ended at an earlier boundary | left equal | shown equal | shown_before equal
+         789  C | Create | clip ended at an earlier boundary | left equal to 1e-9 | shown equal | shown_before equal to 1e-9
+         642  C | _MethodAnimation | clip ended at an earlier boundary | left equal to 1e-9 | shown equal | shown_before equal
+         551  O | GrowFromEdge | clip ended at an earlier boundary | left equal | shown equal | shown_before equal
+         447  C | Indicate | clip ended at an earlier boundary | left equal | shown unwatched | shown_before unwatched
+         441  O | FadeIn | clip ended at an earlier boundary | left equal to 1e-9 | shown equal | shown_before equal to 1e-9
+         411  C | Indicate | clip ended at an earlier boundary | left equal to 1e-9 | shown equal | shown_before equal
+         402  C | _MethodAnimation | clip ended at an earlier boundary | left no finish state | shown equal | shown_before equal
+         354  O | FadeIn | clip ended at an earlier boundary | left equal to 1e-9 | shown equal | shown_before equal
+         337  O | _MethodAnimation | clip ended at an earlier boundary | left equal | shown differs | shown_before equal
+         332  O | GrowArrow | clip ended at an earlier boundary | left equal | shown equal | shown_before equal
+         330  C | _MethodAnimation | clip ended at an earlier boundary | left equal to 1e-9 | shown equal to 1e-9 | shown_before equal
+         288  C | FadeIn | clip ended at an earlier boundary | left equal | shown unwatched | shown_before unwatched
+         285  C | Indicate | clip ended at an earlier boundary | left equal to 1e-9 | shown equal to 1e-9 | shown_before equal
+         244  O | UpdateFromAlphaFunc | clip ended at an earlier boundary | left equal | shown equal | shown_before equal
+         236  C | Write | clip ended at an earlier boundary | left equal | shown equal | shown_before equal
+         236  C | Create | clip ended at an earlier boundary | left equal to 1e-9 | shown equal to 1e-9 | shown_before equal
+         194  O | UpdateFromFunc | clip ended at an earlier boundary | left equal | shown equal | shown_before equal
+         174  C | GrowFromCenter | clip ended at an earlier boundary | left equal to 1e-9 | shown equal | shown_before equal
+         158  C | Create | clip ended at an earlier boundary | left equal | shown equal | shown_before no candidate
+         153  O | _MethodAnimation | clip ended at an earlier boundary | left equal to 1e-9 | shown unwatched | shown_before unwatched
+         147  C | Indicate | clip ended at an earlier boundary | left equal | shown equal | shown_before equal
+         144  C | _MethodAnimation | clip ended at an earlier boundary | left equal | shown equal to 1e-9 | shown_before equal
+         126  O | Indicate | clip ended at an earlier boundary | left equal to 1e-9 | shown equal | shown_before equal
+         117  O | Indicate | clip ended at an earlier boundary | left equal to 1e-9 | shown equal | shown_before equal to 1e-9
+         113  C | _MethodAnimation | clip ended at an earlier boundary | left equal | shown equal | shown_before differs
+         110  O | FadeIn | clip ended at an earlier boundary | left equal | shown equal | shown_before no candidate
+          98  C | GrowFromCenter | clip ended at an earlier boundary | left equal | shown equal | shown_before equal
+          88  O | FadeIn | clip ended at an earlier boundary | left equal | shown differs | shown_before no candidate
+          84  C | _MethodAnimation | clip ended at an earlier boundary | left equal to 1e-9 | shown unwatched | shown_before unwatched
+          81  C | UpdateFromAlphaFunc | clip ended at an earlier boundary | left equal | shown equal | shown_before equal
+          73  O | Indicate | clip ended at an earlier boundary | left equal | shown differs | shown_before equal
+          69  O | FadeIn | clip ended at an earlier boundary | left equal | shown equal to 1e-9 | shown_before equal
+          59  O | Create | clip ended at an earlier boundary | left equal | shown differs | shown_before equal
+          46  C | GrowFromEdge | clip ended at an earlier boundary | left equal | shown equal | shown_before equal
+          42  C | MoveAlongPath | clip ended at an earlier boundary | left equal to 1e-9 | shown equal | shown_before equal to 1e-9
+          42  C | Create | clip ended at an earlier boundary | left equal | shown equal to 1e-9 | shown_before equal
+          40  O | Indicate | clip ended at an earlier boundary | left equal to 1e-9 | shown unwatched | shown_before unwatched
+          36  C | GrowFromCenter | clip ended at an earlier boundary | left equal to 1e-9 | shown equal | shown_before equal to 1e-9
+          36  O | Transform | clip ended at an earlier boundary | left equal | shown differs | shown_before equal
+          36  O | FadeIn | clip ended at an earlier boundary | left equal | shown equal | shown_before equal to 1e-9
+          32  O | Create | clip ended at an earlier boundary | left no finish state | shown differs | shown_before equal
+          30  C | Indicate | clip ended at an earlier boundary | left equal | shown equal to 1e-9 | shown_before equal
+          30  C | MoveAlongPath | clip ended at an earlier boundary | left equal | shown equal | shown_before equal
+          30  C | _MethodAnimation | clip ended at an earlier boundary | left no finish state | shown equal to 1e-9 | shown_before equal
+          27  O | Create | clip ended at an earlier boundary | left equal to 1e-9 | shown equal | shown_before equal
+          24  C | MoveAlongPath | clip ended at an earlier boundary | left equal to 1e-9 | shown equal | shown_before equal
+          24  O | _MethodAnimation | clip ended at an earlier boundary | left equal to 1e-9 | shown equal | shown_before equal
+          24  C | Create | clip ended at an earlier boundary | left equal | shown equal | shown_before equal to 1e-9
+          24  C | Create | clip ended at an earlier boundary | left no finish state | shown unwatched | shown_before unwatched
+          20  O | Create | clip ended at an earlier boundary | left equal | shown equal | shown_before no candidate
+          17  O | _MethodAnimation | clip ended at an earlier boundary | left equal to 1e-9 | shown equal | shown_before equal to 1e-9
+          16  O | Create | clip ended at an earlier boundary | left equal | shown differs | shown_before no candidate
+          13  O | Create | clip ended at an earlier boundary | left equal to 1e-9 | shown unwatched | shown_before unwatched
+          12  C | MoveAlongPath | clip ended at an earlier boundary | left equal | shown equal | shown_before equal to 1e-9
+          12  O | GrowFromEdge | clip ended at an earlier boundary | left equal | shown differs | shown_before no candidate
+          12  O | Transform | clip ended at an earlier boundary | left equal | shown equal | shown_before equal
+           9  O | _MethodAnimation | clip ended at an earlier boundary | left equal | shown equal | shown_before equal to 1e-9
+           7  O | Create | clip ended at an earlier boundary | left equal to 1e-9 | shown equal | shown_before equal to 1e-9
+           6  O | Create | clip ended at an earlier boundary | left no finish state | shown equal | shown_before equal to 1e-9
+           4  C | Write | clip ended at an earlier boundary | left equal | shown equal | shown_before no candidate
+           4  O | UpdateFromAlphaFunc | clip ended at an earlier boundary | left equal | shown unwatched | shown_before unwatched
+           4  O | GrowFromEdge | clip ended at an earlier boundary | left equal | shown differs | shown_before equal
+           4  C | GrowFromCenter | clip ended at an earlier boundary | left equal | shown equal | shown_before no candidate
+           4  O | Indicate | clip ended at an earlier boundary | left no finish state | shown differs | shown_before equal
+           4  O | MoveAlongPath | clip ended at an earlier boundary | left equal | shown differs | shown_before no candidate
+           4  C | FadeIn | clip ended at an earlier boundary | left equal | shown equal | shown_before equal to 1e-9
+           3  O | Indicate | clip ended at an earlier boundary | left equal | shown equal | shown_before equal to 1e-9
+           3  C | _MethodAnimation | clip ended at an earlier boundary | left equal | shown equal | shown_before equal to 1e-9
+           3  O | Indicate | clip ended at an earlier boundary | left equal | shown equal to 1e-9 | shown_before equal
+           2  O | Create | clip ended at an earlier boundary | left equal | shown equal | shown_before equal to 1e-9
+           2  O | Indicate | clip ended at an earlier boundary | left equal | shown equal | shown_before no candidate
+           2  C | GrowFromEdge | clip ended at an earlier boundary | left equal | shown equal | shown_before differs
+           2  O | GrowArrow | clip ended at an earlier boundary | left equal | shown differs | shown_before no candidate
+           2  C | FadeIn | clip ended at an earlier boundary | left equal | shown equal | shown_before no candidate
+           2  O | _MethodAnimation | clip ended at an earlier boundary | left equal | shown equal | shown_before no candidate
+           2  O | GrowArrow | clip ended at an earlier boundary | left equal | shown differs | shown_before equal
+   sites of reads not ended at an earlier boundary (first 0 of 0 kept):
+
+==== the lagged ended member (2b): left, shown, shown_before by rate function
+        5947  O | _MethodAnimation | rate function ends at 1 | left equal | shown equal | shown_before equal
+        2594  O | _MethodAnimation | rate function does not end at 1 | left equal | shown equal | shown_before equal
+          89  O | _MethodAnimation | rate function ends at 1 | left equal | shown equal | shown_before no candidate
+          70  O | _MethodAnimation | rate function does not end at 1 | left equal | shown equal | shown_before no candidate
+
+==== narrow lines c and f by bucket (reads, scenes)
+   rule 4 narrow a | K: 11428 reads, 97 scenes
+   rule 4 narrow a | N: 7070 reads, 115 scenes
+   rule 4 narrow a | R: 13362 reads, 168 scenes
+   rule 4 narrow b | K: 1861 reads, 6 scenes
+   rule 4 narrow b | N: 998 reads, 6 scenes
+   rule 4 narrow b | R: 2 reads, 1 scenes
+   rule 4 narrow c | N: 336 reads, 6 scenes
+   rule 4 narrow d | K: 15037 reads, 14 scenes
+   rule 4 narrow d | N: 8211 reads, 6 scenes
+   rule 4 narrow d | R: 56 reads, 1 scenes
+   rule 4 narrow e | K: 11986 reads, 20 scenes
+   rule 4 narrow e | N: 1221 reads, 3 scenes
+   rule 4 narrow f | R: 1770 reads, 4 scenes
+
+==== row 3 at O and C, the two residues: left differs (its last writer), shown differs (who wrote after the read)
+   rel3 left differs writer:
+   rel3 shown differs writer:
+          1008  O | FadeIn | updater: the reading call's own later write
+           270  O | _MethodAnimation | updater: updater (unattributed)
+            63  O | Indicate | updater: the reading call's own later write
+            59  O | Create | updater: the reading call's own later write
+            50  O | _MethodAnimation | updater: the reading call's own later write
+            36  O | Transform | updater: updater (unattributed)
+            16  O | GrowFromEdge | updater: the reading call's own later write
+            16  O | Create | updater: updater (unattributed)
+            14  O | _MethodAnimation | updater: another updater call (of a ValueTracker)
+             8  O | FadeIn | updater: updater (unattributed)
+             8  O | Indicate | updater: updater (unattributed)
+             4  O | GrowArrow | updater: the reading call's own later write
+             4  O | MoveAlongPath | updater: the reading call's own later write
+             3  O | _MethodAnimation | updater: another updater call (of a VGroup)
+             2  O | FadeIn | updater: another updater call (of a Dot)
+             2  O | Indicate | updater: another updater call (of a Text)

@@ -53,7 +53,7 @@ Registry registry() {
   return r;
 }
 
-S::PresetT preset(const Registry& r) { return *builtin_preset("preview", r); }
+S::PresetT preset(const Registry& r) { return *builtin_preset("preview", *r.freeze()); }
 
 /// Replaces the line of `kind` on `c`.
 void line(S::PresetT& p, std::string kind, DeviceClass c, std::vector<std::string> groups) {
@@ -67,10 +67,10 @@ void line(S::PresetT& p, std::string kind, DeviceClass c, std::vector<std::strin
 
 std::optional<ResolvedPreset> resolve(const S::PresetT& p, const Registry& r, DeviceClass c, std::string* error,
                                       gpu::DeviceFacts f) {
-  return resolve_preset(p, r, c, f, error);
+  return resolve_preset(p, *r.freeze(), c, f, error);
 }
 std::optional<ResolvedPreset> resolve(const S::PresetT& p, const Registry& r, DeviceClass c, std::string* error = nullptr) {
-  return resolve_preset(p, r, c, facts(c), error);
+  return resolve_preset(p, *r.freeze(), c, facts(c), error);
 }
 
 TEST(Resolution, TheFirstGroupWithAMemberOnTheClassWins) {
@@ -285,7 +285,7 @@ TEST(Resolution, ADeviceClassTheSchemaDoesNotNameIsRefusedByName) {
   for (const std::uint32_t v : {0u, 7u, 0x10001u}) {
     const auto c = static_cast<DeviceClass>(v);
     std::string e;
-    EXPECT_FALSE(resolve_preset(preset(r), r, c, facts(kApple), &e)) << v;
+    EXPECT_FALSE(resolve_preset(preset(r), *r.freeze(), c, facts(kApple), &e)) << v;
     EXPECT_NE(e.find("resolved for class " + std::to_string(v) + ", which is no device class"), std::string::npos) << e;
   }
   EXPECT_TRUE(named_class(kApple) && named_class(kVulkan));
@@ -303,7 +303,7 @@ TEST(Registry, RefusesAnImplementationOrALineOnAClassTheSchemaDoesNotName) {
   }
   // Nothing was stored: every built-in still resolves.
   for (const std::string& name : builtin_preset_names())
-    for (DeviceClass c : {kApple, kVulkan}) EXPECT_TRUE(resolve(*builtin_preset(name, r), r, c, &e)) << name << ": " << e;
+    for (DeviceClass c : {kApple, kVulkan}) EXPECT_TRUE(resolve(*builtin_preset(name, *r.freeze()), r, c, &e)) << name << ": " << e;
 }
 
 TEST(DeviceClasses, TheSchemasAndTheLayersAgreeInEveryValueAndName) {
@@ -375,7 +375,7 @@ TEST(AdmitClassPreset, WhatResolutionReturnsAdmissionAcceptsWithTheSameKey) {
   const Registry r = registry();
   using Edit = std::function<void(S::PresetT&)>;
   std::vector<std::pair<std::string, S::PresetT>> presets;
-  for (const std::string& name : builtin_preset_names()) presets.emplace_back(name, *builtin_preset(name, r));
+  for (const std::string& name : builtin_preset_names()) presets.emplace_back(name, *builtin_preset(name, *r.freeze()));
   const std::vector<std::pair<std::string, Edit>> edits = {
       {"tier0_mode Analytic", [](auto& p) { p.settings->tier0_mode = S::Tier0Mode::Analytic; }},
       {"expr_evaluator Kernel", [](auto& p) { p.settings->expr_evaluator = S::ExprEvaluator::Kernel; }},
@@ -475,7 +475,7 @@ TEST(AdmitClassPreset, ATableWithNoTuningIsAdmittedWithTheSameKeyAndNoTuningValu
 
 TEST(Builtins, SharedPinsEachKindToOneGroupOnEveryClassThatNeedsNothing) {
   const Registry r = registry();
-  auto shared = builtin_preset("shared", r);
+  auto shared = builtin_preset("shared", *r.freeze());
   ASSERT_TRUE(shared);
   std::string e;
   for (DeviceClass c : {kApple, kVulkan}) {
@@ -486,7 +486,7 @@ TEST(Builtins, SharedPinsEachKindToOneGroupOnEveryClassThatNeedsNothing) {
     EXPECT_EQ(out->group("t.grade"), "cs");
   }
   EXPECT_EQ(builtin_preset_names(), (std::vector<std::string>{"preview", "master-1080p", "master-4k", "shared"}));
-  EXPECT_FALSE(builtin_preset("nonesuch", r));
+  EXPECT_FALSE(builtin_preset("nonesuch", *r.freeze()));
 }
 
 TEST(Registry, RefusesWhatItCannotHold) {
