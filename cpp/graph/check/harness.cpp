@@ -159,8 +159,11 @@ Outcome execute(const Exec& ex, const Run& run) {
     std::vector<Want> wants;
     if (frame_unit) {
       out.passes = u.labels.passes;
-      for (std::size_t s = 0; s < u.slots.size(); ++s)
-        out.own_textures += u.slots[s].role == SlotSite::Role::Own && u.graph.slots[s].kind == gpu::SlotKind::Texture;
+      for (std::size_t s = 0; s < u.slots.size(); ++s) {
+        if (u.slots[s].role != SlotSite::Role::Own) continue;
+        out.own_textures += u.graph.slots[s].kind == gpu::SlotKind::Texture;
+        out.own_byte_slots += u.graph.slots[s].kind == gpu::SlotKind::Bytes;
+      }
       out.lists = std::uint32_t(u.graph.lists.size());
       out.segments = std::uint32_t(u.graph.segments.size());
       for (const gpu::PassDecl& p : u.graph.passes) out.no_address += (p.flags & gpu::kPassNoAddress) != 0;

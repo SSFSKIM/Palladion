@@ -68,6 +68,7 @@ struct Outcome {
   std::vector<std::string> kinds;            // per work: its node's kind ("" for a fused form)
   std::vector<std::string> passes;          // the frame unit's pass labels
   std::uint32_t units = 0, lists = 0, segments = 0, no_address = 0;  // no_address: passes flagged kPassNoAddress
+  std::uint32_t own_byte_slots = 0;  // physical frame-unit private byte slots
   std::uint32_t own_textures = 0;  // physical frame-unit texture slots private to implementations
   std::uint64_t errors = 0;       // backend errors counted on the device during the run
   /// The bytes of the first root of `kind` on a node of kind `node` (any node when empty), or null.

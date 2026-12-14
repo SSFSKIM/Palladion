@@ -158,7 +158,7 @@ struct Pending {
 // bindings to the same memory: N2 sees the WAR/WAW edges even across lists.
 // A temporary starting with a read or part write stays separate so a previous
 // lifetime can never mask an L5 initialization error.
-void reuse_scratch(Unit& u) {
+void reuse_scratch(Unit& u, gpu::DeviceClass cls) {
   auto& g = u.graph;
   const auto candidate = [&](std::uint32_t s) {
     const auto& d = g.slots[s];
@@ -186,7 +186,12 @@ void reuse_scratch(Unit& u) {
     const Id s = g.uses[i].slot;
     if (first[s] == kNone) first[s] = i;
     last[s] = i;
-    if (g.slots[s].kind == gpu::SlotKind::Bytes && g.uses[i].access == gpu::Access::ReadWrite) isolated[s] = true;
+    const auto& use = g.uses[i];
+    if (g.slots[s].kind == gpu::SlotKind::Bytes && use.access == gpu::Access::ReadWrite) isolated[s] = true;
+    // #343: until Vulkan widens transfer-only sources, do not introduce a write
+    // after a copy read. The copy need not be the last of several independent readers.
+    if (cls == gpu::DeviceClass::VulkanCore && (use.stages & gpu::kStageCopy) && use.access != gpu::Access::Write)
+      isolated[s] = true;
   }
   bool changed = false;
   for (const auto& pass : g.passes) {
@@ -1402,7 +1407,7 @@ class Build {
                " capacities, past the " + std::to_string(kMaxCapacitiesPerSegment) +
                " a verdict holds without allocating (kMaxCapacitiesPerSegment)";
     }
-    if (ctx_.reuse_scratch) reuse_scratch(u);
+    if (ctx_.reuse_scratch) reuse_scratch(u, cls_);
     // As the device places the slots (Device::need: a texture's padding and alignment included); the device-free
     // needOf, a lower bound, only for an instance made to inspect.
     u.reservation = ctx_.device ? ctx_.device->need(g) : gpu::needOf(g, cls_);
