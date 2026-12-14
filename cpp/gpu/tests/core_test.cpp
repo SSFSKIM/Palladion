@@ -4321,6 +4321,41 @@ TEST(FramePool, ARefusedGrowthDoesNotCallItsOwnWaiterAtOnce) {
     EXPECT_EQ(calls, 1) << "the frame holding memory went, and the waiter was not called";
 }
 
+// A growth refused outside the lock, beside which another admission was told to wait, calls that admission and not
+// its own grower (P1, the pressure world): the grower's answer keeps the epoch admitOnce sampled before the growth, so
+// the call its refusal makes for the other would otherwise reach it at once, with nothing returned to it.
+TEST(FramePool, ARefusedGrowthCallsTheAdmissionBesideItAndNotItsGrower) {
+    Fixture f;
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Growth);
+    Admission grown;
+    std::thread grower([&] {
+        Reservation r;
+        r.scratch = 56 * KiB;
+        grown = f.d().admit(f.d().frameBudget(), r);
+    });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);
+    Admission beside;
+    int besideCalls = 0;
+    if (parked) {
+        Reservation r;
+        r.scratch = 16 * KiB;  // at the bound beside the growth: told to wait
+        beside = f.d().admit(f.d().frameBudget(), r);
+        if (!beside.frame && !beside.never) f.d().frameBudget().whenRoom(beside.roomEpoch, [&] { ++besideCalls; });
+        f.t->capMemory(f.t->liveBytes());  // the held growth is refused
+    }
+    core.releasePark(detail::Core::ParkPoint::Growth);
+    grower.join();
+    ASSERT_TRUE(parked) << "the first admission did not grow the pool";
+    ASSERT_FALSE(grown.frame);
+    ASSERT_FALSE(beside.frame || beside.never) << beside.what;
+    EXPECT_EQ(besideCalls, 1) << "the admission told to wait beside the refused growth was not called";
+    int growerCalls = 0;
+    if (!grown.never) f.d().frameBudget().whenRoom(grown.roomEpoch, [&] { ++growerCalls; });
+    EXPECT_EQ(growerCalls, 0) << "the refused grower was called at once by the call its own refusal made for the other";
+    f.t->capMemory(~uint64_t(0));
+}
+
 // The mark that an admission waited beside a growth goes with the growths it stood for: once the last one is made, a
 // later grower's own refusal calls no one (its waiter waits for memory to come back).
 TEST(FramePool, AGrowthMadeLeavesNoCallForALaterRefusal) {
