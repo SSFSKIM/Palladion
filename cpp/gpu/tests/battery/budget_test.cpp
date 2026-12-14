@@ -391,5 +391,81 @@ TEST(Budget, MemoryDroppedUnderWorkInFlightIsHeldUntilItEndsThenAWaiterIsCalled)
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
+// A held texture's free is known by its allocation, not by the C++ wrapper its first free destroys (D7): a texture made
+// after that free may get the same wrapper address, and its own free must remove it, not be taken for the first one's
+// answer. Each round: texture A dropped under work in flight (held), that work ended, then texture B of another size
+// made and dropped at the idle point before the step that asks A again. B's free must release B there and then (its
+// driver release counted), and once A is asked again nothing stays held. Red only in a round where the allocator gives
+// B A's old wrapper address, which reuse of a just-freed block of the same size makes likely within the rounds.
+TEST(Budget, AHeldTexturesFreeIsNotTakenForALaterTextureMadeAtItsWrappersAddress) {
+    DeviceOptions o = testkit::options();
+    o.reclaimThread = false;  // the case's reclaim calls are the steps
+    PLD_GPU_OPEN(d, o);
+    if (d->facts().backend != Backend::Metal || !testkit::runsKernels(*d))
+        GTEST_SKIP() << "Metal's residency removals (item G): the Metal backend only, not the trace device of its class";
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    TextureDesc ta, tb;
+    ta.format = tb.format = Format::RGBA8Unorm, ta.usage = tb.usage = kTexSampled;
+    ta.width = ta.height = 64, tb.width = tb.height = 32;
+    constexpr uint32_t kRounds = 24;
+    for (uint32_t round = 0; round < kRounds; ++round) {
+        auto a = d->allocateTexture(d->residentBudget(), ta, "A");
+        ASSERT_EQ(a->state(), RangeState::Allocated) << a->refusal();
+        {
+            struct Hold {
+                std::mutex m;
+                std::condition_variable cv;
+                bool in = false, let = false;
+                void open() {
+                    std::lock_guard<std::mutex> l(m);
+                    let = true;
+                    cv.notify_all();
+                }
+            };
+            auto hold = std::make_shared<Hold>();
+            struct Let {
+                std::shared_ptr<Hold> h;
+                ~Let() { h->open(); }
+            } let{hold};
+            const Busy first = submitBusy(*d, *write, 1u << 12, 10, [hold](SegmentEvent&) {
+                std::unique_lock<std::mutex> l(hold->m);
+                hold->in = true;
+                hold->cv.notify_all();
+                hold->cv.wait(l, [&] { return hold->let; });
+            });
+            ASSERT_NE(first.serial, 0u);
+            {
+                std::unique_lock<std::mutex> l(hold->m);
+                ASSERT_TRUE(hold->cv.wait_for(l, std::chrono::seconds(10), [&] { return hold->in; }));
+            }
+            const Busy second = submitBusy(*d, *write, 1u << 12, 10);
+            ASSERT_NE(second.serial, 0u);
+            a.reset();
+            ASSERT_TRUE(d->reclaim());
+            ASSERT_GT(testkit::removalsHeld(*d), 0u) << "round " << round << ": A was not held";
+            hold->open();
+            d->wait(second.serial);
+        }
+        ASSERT_EQ(testkit::reclaim(*d).framesInFlight, 0u) << "round " << round << ": not at an idle point";
+        testkit::resetDriverCounts();
+        auto b = d->allocateTexture(d->residentBudget(), tb, "B");
+        ASSERT_EQ(b->state(), RangeState::Allocated) << b->refusal();
+        b.reset();  // at an idle point: freed at once
+        const testkit::DriverCounts c = testkit::driverCounts();
+        uint64_t releasedTextures = 0;
+        for (size_t r = 0; r < testkit::kRoles; ++r)
+            releasedTextures += c.releasedOf[size_t(testkit::DriverClass::Texture)][r];
+        EXPECT_GE(releasedTextures, 1u) << "round " << round << ": B's free was answered as A's, and B not released";
+        ASSERT_TRUE(d->reclaim());  // A asked again
+        EXPECT_EQ(testkit::removalsHeld(*d), 0u) << "round " << round;
+        if (::testing::Test::HasFailure()) break;
+    }
+    std::printf("[gpu-battery] %s: %u rounds of a held texture's free beside a later texture's\n",
+                testkit::executor().c_str(), kRounds);
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
 }  // namespace
 }  // namespace palladion::gpu::battery

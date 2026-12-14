@@ -505,8 +505,10 @@ private:
     // parkM): each such allocation's serial, provisional (the last submitted at its free) until its removal's commit
     // parks it (`removingHeld`, under resM, names those of the uncommitted removal); asked again once the core has
     // delivered that serial, free answers 0 if it has ended, else the serial its removal is parked under.
-    using FreeKey = std::pair<bool, uint64_t>;  // a texture by its object, memory by its allocation id
-    static FreeKey freeKey(const Allocation& a) { return a.texture ? FreeKey{true, a.texture} : FreeKey{false, a.id}; }
+    // Known by the allocation's id, unique for the device's life (nextId), a texture's as a buffer's: never by a
+    // texture's wrapper address, which its first free destroys and a later texture may be given.
+    using FreeKey = uint64_t;
+    static FreeKey freeKey(const Allocation& a) { return a.id; }
     // Each removal's bytes are counted released (BackendImpl::released) once, when its objects are: the allocation's
     // bytes, whatever objects it removed (a buffer and its heap).
     std::vector<id> removing;
