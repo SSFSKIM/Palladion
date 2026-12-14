@@ -313,26 +313,16 @@ void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const st
   for (std::uint32_t p = 0; p < g.passes.size(); ++p)
     for (std::uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i) pass_of[i] = p;
   // A pass whose timestamp pair opens right before it (time_each_dispatch's per dispatch, `timed`'s per node) gets its
-  // fills before that opening stamp, so the pair's interval never holds a fill. Stamps open and close alternately in
-  // pass order. Where the stamp ends the list before the pass's (a list starts at the pass), the fills and the stamp
-  // go to the pass's list, fills first (`crossing`): every other pass keeps its list, and the lists, so the segments,
-  // keep their count.
+  // fills right before that opening stamp, in whichever list the stamp sits (the list before the pass's, where a list
+  // starts at the pass), so the pair's interval never holds a fill and no stamp changes lists: a list keeps the stamps
+  // it has (Vulkan records at most 64 a list). Stamps open and close alternately in pass order.
   std::vector<std::uint32_t> target(g.passes.size());
-  std::vector<std::uint8_t> crossing(g.passes.size());  // per pass: its opening stamp ends the previous list
-  std::vector<std::uint32_t> list_of(g.passes.size());
   {
-    for (std::uint32_t l = 0; l < g.lists.size(); ++l)
-      for (std::uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p) list_of[p] = l;
     std::vector<std::uint8_t> opens(g.passes.size());
     bool open = false;
     for (std::uint32_t p = 0; p < g.passes.size(); ++p)
       if (u.passes[p].kind == PassSite::Kind::Timestamp) opens[p] = open = !open;
-    for (std::uint32_t p = 0; p < g.passes.size(); ++p) {
-      target[p] = p;
-      if (p == 0 || !opens[p - 1]) continue;
-      if (list_of[p - 1] == list_of[p]) target[p] = p - 1;
-      else if (g.lists[list_of[p - 1]].passCount > 1) target[p] = p - 1, crossing[p] = 1;  // the earlier list keeps a pass
-    }
+    for (std::uint32_t p = 0; p < g.passes.size(); ++p) target[p] = p > 0 && opens[p - 1] ? p - 1 : p;
   }
   std::vector<std::vector<std::pair<std::uint32_t, std::uint32_t>>> before(g.passes.size());  // (slot, lifetime)
   bool any = false;
@@ -379,12 +369,8 @@ void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const st
     sites.push_back(std::move(u.passes[p]));
   }
   start[g.passes.size()] = std::uint32_t(out.passes.size());
-  // A list begins at its first pass's fills; one whose first pass's opening stamp moved to it, at that stamp's fills.
-  const auto begins = [&](std::uint32_t p) {
-    return p < g.passes.size() && crossing[p] && !before[p - 1].empty() ? start[p - 1] : start[p];
-  };
   for (gpu::ListDecl l : g.lists) {
-    const std::uint32_t a = begins(l.firstPass), b = begins(l.firstPass + l.passCount);
+    const std::uint32_t a = start[l.firstPass], b = start[l.firstPass + l.passCount];
     out.lists.push_back({a, b - a});
   }
   g = std::move(out);
