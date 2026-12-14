@@ -12,10 +12,14 @@
 //                 stream data, a judged point's readback), where it is judged, and whether it is CPU work. It is handed
 //                 a copy of the shape and nothing else: no parameter value, device, product store, capacity table or
 //                 other frame reaches it, by construction (rule 1 below).
-//   Sizes         at instantiation: each own slot's size, or its capacity where the GPU fills it; the byte components
-//                 of its outputs; the band and tile counts. From the node's raster extent, its values and the frame's
-//                 own data (a capacity the CPU can count exactly from the frame is counted), the learned capacities and
-//                 the split sizes.
+//   Output layout optional: the size of each byte component of its output ports, cheaply, from the same inputs as
+//                 Sizes. The instance lays a product out, and asks the resolver for it, from the form, the raster and
+//                 this, before anything is sized; absent, a byte component is its record size times the raster.
+//   Sizes         at instantiation: each own slot's size, or its capacity where the GPU fills it; the band and tile
+//                 counts. From the node's raster extent, its values and the frame's own data (a capacity the CPU can
+//                 count exactly from the frame is counted), the learned capacities and the split sizes. Called once
+//                 per work the instance records (a produced node, a taken chain, an ids shadow, a retry's
+//                 reproduction), after the resolver has answered: a node under a hit is never sized.
 //   Record        per pass, the calls against the layer that fill it (gpu.h). It decides nothing: which passes exist,
 //                 their order and their uses were fixed by the instance. It runs on the frame's path, on as many
 //                 threads as the unit has lists, so it reads the instance, its node's values and its own list and
@@ -216,8 +220,9 @@ struct PassTemplate {
   bool operator==(const PassTemplate&) const = default;
 };
 
-/// Where the implementation is judged: after the last write of these Readback slots, the segment ends, and the
-/// segment's hook reads their words and calls the judge with this point's index.
+/// Where the implementation is judged: after the last write of these Readback slots, the segment ends (on apple_tile, at
+/// the end of a run of render passes that write holds, instance.h L4), and the segment's hook reads their words and
+/// calls the judge with this point's index.
 struct JudgedPoint {
   std::string name;
   std::vector<std::uint32_t> readbacks;  // own Readback slots
@@ -251,17 +256,17 @@ struct SizeContext {
 struct Sizes {
   std::vector<std::uint64_t> slots;    // per own slot: its bytes (a Bytes slot; for one the GPU fills, its capacity)
   /// Per own Stream slot (else 0 or absent): what the frame's reservation holds for it, at least its bytes (more holds
-  /// room for a later graph of the frame, a retry's, to write more without growing). Absent or 0: its bytes. Below its
-  /// bytes the unit fails L5.reservation: the CPU writes the region before the graph is recorded.
+  /// room the frame's later graphs may take without growing; a retry's Stream slot is never written at other bytes
+  /// than the region of its key the frame holds, L5.stream). Absent or 0: its bytes. Below its bytes the unit fails
+  /// L5.reservation: the CPU writes the region before the graph is recorded.
   std::vector<std::uint64_t> reserve;
   /// Per own texture slot (absent, or {0, 0}): its extent; otherwise the node's raster.
   std::vector<std::array<std::uint32_t, 2>> extents;
-  /// Per output port (Main, Ids), per component of its form: a Bytes component's size (textures take the raster).
-  std::vector<std::vector<std::uint64_t>> outputs;
   std::uint32_t bands = 1, tiles = 1;
   /// Non-empty: the node cannot be sized (a capacity past what one slot may hold with the smallest part); the frame
   /// fails by name.
   std::string error;
+  bool operator==(const Sizes&) const = default;
 };
 
 /// How many parts the lowering cuts a byte component of `bytes` into under `slot_bytes_limit` (0: no limit): parts of
@@ -311,6 +316,15 @@ class RecordingReach {
   mutable std::string refusal_;  // a pin refused for want of a recording, by name (RecordContext::refusal)
 };
 
+/// A rectangle of a node's output raster, at frame coordinates: origin (x, y) and extent (width, height), in texels of
+/// that raster (the units of RecordContext::width and height: the frame's extent at the raster's grid scale, or its
+/// explicit extent), with (0, 0) its first texel of its first row. A package kernel's wrapper takes it as its region's
+/// origin and extent ("Package kernels", property 2).
+struct Region {
+  std::uint32_t x = 0, y = 0, width = 0, height = 0;
+  bool operator==(const Region&) const = default;
+};
+
 /// What a record callback is handed for one pass. Nothing in it creates or frees: the device is its read-only half (its
 /// class, facts, table address), and the pipelines are the ones made when the implementation was warmed.
 struct RecordContext {
@@ -331,6 +345,19 @@ struct RecordContext {
   const void* frame = nullptr;
   /// The recording being recorded, reached only through pin.
   RecordingReach recording{};
+  /// The rectangle of its node's output this pass computes. Outside a run of regional nodes it is the whole raster,
+  /// {0, 0, width, height}. Inside a run (L8; Executable::regional) it is a band of rows: x 0 and the raster's width, y
+  /// and height the band's rows of this stage (for a fused stage, of its last link's output), never empty. The pass
+  /// writes every texel of its main output, and of its ids where they are demanded, in that rectangle and no other row;
+  /// across the run each row of each product is written exactly once, by rows in order. It reads each input only within
+  /// its rows grown by the node's reach and clipped at the raster (main and ids alike); an input that an earlier stage
+  /// of the run writes has those rows complete when the pass runs (L5 checks it), and any other input is complete.
+  /// Own slots inside a run: a rectangle's passes write, then read, only that rectangle's rows; a node whose own
+  /// passes need a halo between them keeps it inside the node, or is not regional (Executable::regional). Its first
+  /// Write is partial and preserves other rows. Every rectangle of the node binds the same full-size own slot, as
+  /// `sizes` gave it, and nothing passes from one rectangle to the next through it; a Stream slot is written once, by
+  /// the instance's CPU work before any pass, and read whole by every rectangle.
+  Region region{};
   /// Opens the pass as declared: a Compute or Native pass; a Render pass with an attachment per target use, a Write
   /// clearing and a ReadWrite or Read loading. Copy, Fill: none (call list.copy / list.fill with `pass`).
   gpu::PassEncoder* open() const;
@@ -370,11 +397,32 @@ struct Pointwise {
 struct Executable {
   /// The plan fragment. For a single node `shapes` holds one shape; for a fused form, one per chain link.
   std::function<Fragment(std::span<const NodeShape> shapes, const PlanContext&)> plan;
-  std::function<Sizes(const SizeContext&)> sizes;                  // none: every own slot 256 bytes, one band
+  /// Once per work the instance records, after the resolver has answered (never for a node under a hit, which a
+  /// frame then never fails on). None: every own slot 256 bytes, one band.
+  std::function<Sizes(const SizeContext&)> sizes;
+  /// Optional and cheap: per output port (Main, Ids), per component of its form, a Bytes component's size (absent or 0:
+  /// its record size times the raster; textures take the raster). The instance lays the node's products out, and asks
+  /// for them, from this, before anything is sized, so it reads what `sizes` would (values, raster, learned
+  /// capacities, the frame's data) and agrees with what `sizes` and `record` assume of the products. Read of an
+  /// implementation only: a fused form's products are laid out by its links' own implementations.
+  std::function<std::vector<std::vector<std::uint64_t>>(const SizeContext&)> outputs;
   std::function<void(RecordContext&)> record;                      // none: each pass opened as declared and ended
   std::function<Judgement(std::uint32_t point, std::span<const std::span<const std::byte>> words)> judge;
   std::function<void(const CpuContext&)> cpu;
   std::optional<Pointwise> pointwise;
+  /// Regional (L8): its passes compute any rectangle of its main output, at frame coordinates, reading each input only
+  /// within that rectangle grown by the node's reach, with no judged point, render pass or repetition axis of its own.
+  /// It may have CPU work, which runs once per instance before any pass and writes only stream data its passes read.
+  /// The lowering may then run a chain of consecutive regional nodes rectangle by rectangle (plan.h, Runs), handing
+  /// each pass its rectangle (RecordContext::region), and the bytes are those of the whole-extent lowering. Each of
+  /// its fragments is checked when it is lowered: every pass Compute, on no axis, no judged point, no use a part or an
+  /// accumulator, and one writer per product component: no two passes of the fragment write the same component of its
+  /// main or ids output (an in-place ReadWrite after the Write included), so each row of a product is written once; own
+  /// slots may be written by several passes. One that breaks it is refused by name. A fused form declares it of its
+  /// fused kernel. Own scratch is read only within the rectangle's rows, so a node whose own passes need a halo
+  /// between them (a separable pair inside one node, say) keeps that halo inside the node, or does not declare itself
+  /// regional.
+  bool regional = false;
   /// Every shader module its passes use; a fused form, and every member of each group it replaces, must carry the
   /// layer's noContract mark (fusion's fourth condition, checked when the fused form is registered).
   std::vector<std::shared_ptr<const gpu::ShaderModule>> modules;
@@ -398,6 +446,9 @@ struct PortForms {
 struct ChainLink {
   std::string kind, group;
   std::uint32_t port = 0;  // links after the first: port reading the previous main (list: one step or reduction)
+  /// The link's own step count (its NodeShape::steps, a function of the shape) the form is written for: 0, any; N,
+  /// exactly N. A link whose kind can never have more than one step (no list port, no composite exposure) takes 0 or 1.
+  std::uint32_t steps = 0;
   bool operator==(const ChainLink&) const = default;
 };
 struct FusedForm {

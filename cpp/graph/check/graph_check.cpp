@@ -79,6 +79,10 @@ PLD_ARM(Roots, roots_arm)
 PLD_ARM(EntityRule, entity_arm)
 PLD_ARM(Tuning, tuning_arm)
 
+// L8 at the author's sizes: 1440p and 4K (arms.h, runs).
+void runs_at_sizes(const Exec& ex) { runs_arm(ex, {{2560, 1440}, {3840, 2160}}); }
+PLD_ARM(Runs, runs_at_sizes)
+
 // Every pointwise kind alone against the CPU's model, word for word (arms.h): required, on the real kernels.
 TEST(GraphCheck, PointwiseKindsEqualTheModel) {
   PLD_GPU_OPEN(d, testkit::options());

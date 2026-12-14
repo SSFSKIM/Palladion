@@ -46,6 +46,10 @@ pld_graph_test(pld_graph_plan_test SOURCES tests/plan_test.cpp DEPS pld_graph_ex
 pld_graph_test(pld_graph_instance_test SOURCES tests/instance_test.cpp
   DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
 
+# L8: runs of regional nodes (which chains are runs, the lagged row bands, the rectangle a record callback is handed,
+# L5's rows), on the trace backend.
+pld_graph_test(pld_graph_run_test SOURCES tests/run_test.cpp DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
+
 # The tripwire between the two registries (D12): the built-in presets' names and settings against cpp/rhi's, and the
 # present path's preset keys as cpp/rhi resolves them.
 pld_graph_test(pld_graph_builtin_presets_test SOURCES tests/builtin_presets_test.cpp DEPS pld_graph pld_rhi_preset)

@@ -49,7 +49,8 @@ void line(Registry& r, const std::string& kind, std::initializer_list<std::strin
 /// output written; with `ids`, each link's ids written where they are demanded, from its other inputs' ids), throwing
 /// on a refusal; or the registry's error when `error` is given.
 bool fused(Registry& r, std::string id, std::vector<ChainLink> chain, bool no_contract = true, std::string* error = nullptr,
-           bool ids = false);
+           bool ids = false, bool regional = false,
+           const std::function<void(const std::string& id, Executable&)>& wrap = {});
 
 /// Test forms:
 ///   t.rgba16      RGBA16Float, rounding roundHalf          t.rgba16.raw  the same, with no rounding function
@@ -82,8 +83,15 @@ struct ExecOptions {
   /// A third member of group "grade", "grade.need", with this need (registered for both classes).
   std::optional<Need> grade_two_need;
   bool fused_ids = false;         // t.fuse.ids_shared_offset writes ids
+  /// L8: t.blur, t.tint, t.offset, t.mix, t.tint_shared and t.ids_offset declare themselves regional (their generic
+  /// fragments compute any rectangle), and so does t.fuse.tint_offset unless `regional_fused` is false.
+  bool regional = false;
+  bool regional_fused = true;
   /// For a kind it answers, the implementation registered in place of the usual one (a seeded bad implementation).
   std::function<std::optional<Implementation>(const std::string& kind)> replace;
+  /// Called with the id and the executable of each implementation and fused form register_exec registers, before it is
+  /// registered: a test wraps its functions (counting the calls of `sizes`, say) and keeps the fused forms.
+  std::function<void(const std::string& id, Executable&)> wrap;
 };
 
 /// The test forms, the kinds of test_kinds.h and register_exec_kinds, their implementations (registered for both

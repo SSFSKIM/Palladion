@@ -87,6 +87,7 @@ class Item {
     for (const auto& m : e.modules) text(m ? m->id : "").u8(m && m->noContract).u8(m && m->mutationSafe);
     u8(e.pointwise.has_value());
     if (e.pointwise) text(e.pointwise->function).text(e.pointwise->rounding);
+    u8(e.regional);  // a plan's runs follow it (L8)
     return *this;
   }
   std::vector<std::uint8_t> b;
@@ -263,6 +264,13 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
                              std::to_string(link.port) + ", which kind '" + link.kind + "' has not as a same-frame port");
     if (l == 1 && f.reduction_steps && !k->inputs[link.port].list)
       return fail(error, who + ": a reduction must consume a list");
+    // A kind with no list port and no composite exposure has one step, always.
+    const bool one_step = k->conversion != Conversion::Composite &&
+                          std::none_of(k->inputs.begin(), k->inputs.end(), [](const PortDecl& p) { return p.list; });
+    if (link.steps > 1 && one_step)
+      return fail(error, who + ": link " + std::to_string(l) + " is written for " + std::to_string(link.steps) +
+                             " steps, and kind '" + link.kind + "' has one step always (no list port, no composite "
+                             "exposure)");
     for (const Implementation* m : ms)
       if (std::string u = unmarked(m->exec); !u.empty())
         return fail(error, who + ": member '" + m->id + "' of group '" + link.group + "' it replaces has module '" + u +
@@ -274,6 +282,9 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
   item.u32(std::uint32_t(f.classes.size()));
   for (gpu::DeviceClass c : f.classes) item.u32(std::uint32_t(c));
   item.exec(f.exec);
+  // A link's steps, only where not 0, after everything else, so that a form with none keeps its item.
+  for (std::size_t l = 0; l < f.chain.size(); ++l)
+    if (f.chain[l].steps) item.u32(std::uint32_t(l)).u32(f.chain[l].steps);
   extend(item.b);
   std::string id = f.id;
   fused_.emplace(std::move(id), std::make_shared<const FusedForm>(std::move(f)));
@@ -346,6 +357,15 @@ void register_graph_tuning(Registry& r) {
   r.add_tuning({"target_memory", [](const gpu::DeviceFacts& f) { return std::uint64_t(f.unifiedMemory ? 1 : 0); },
                 {0, 1}});
   r.add_tuning({"capacities", constant(1), {0, 1}});
+  // L8: the bytes one row band touches across a run's products; 0 lowers every run whole-extent (its oracle), 1 makes
+  // one-row bands. Provisional per-class defaults until graph-cost measures them against each class's cache: apple_tile
+  // 4 MiB (the GPU's last-level cache is shared and small), vulkan_core 16 MiB (the L4's L2 holds 48 MB).
+  r.add_tuning({"band_bytes",
+                [](const gpu::DeviceFacts& f) {
+                  const std::optional<gpu::DeviceClass> c = gpu::classOf(f);
+                  return std::uint64_t(c && *c == gpu::DeviceClass::AppleTile ? 4 : 16) << 20;
+                },
+                {0, 1, std::uint64_t(1) << 16, std::uint64_t(1) << 20, std::uint64_t(1) << 24}});
 }
 
 }  // namespace palladion::graph
