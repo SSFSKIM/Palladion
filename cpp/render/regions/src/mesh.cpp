@@ -134,10 +134,38 @@ MeshClusters::MeshClusters(std::span<const float> vertices, std::span<const U> i
     return b;
   };
   build(build, 0, index_count_);
-  if (!known) nodes_.clear();
+  if (!known) {
+    nodes_.clear();
+    return;
+  }
+  // Index order is often excellent for draw ranges but awful for projection:
+  // a torus spends most of its local AABB in empty space. Bound its vertices in
+  // 4^3 spatial bins once. project() encloses their union, including crossing faces.
+  if (leaves == 1) return;
+  std::array<Box, 64> bins;
+  for (auto& b : bins) {
+    b.lo.fill(F::max());
+    b.hi.fill(F::lowest());
+  }
+  const Box& root = nodes_.front().box;
+  for (U index : indices) {
+    const float* p = vertices.data() + std::size_t(index) * stride;
+    U cell = 0;
+    for (int j = 0; j < 3; ++j) {
+      const double range = double(root.hi[j]) - root.lo[j];
+      cell = cell * 4 + (range > 0 ? std::min(3u, U(4 * (double(p[j]) - root.lo[j]) / range)) : 0);
+    }
+    auto& b = bins[cell];
+    for (int j = 0; j < 3; ++j) {
+      b.lo[j] = std::min(b.lo[j], p[j]);
+      b.hi[j] = std::max(b.hi[j], p[j]);
+    }
+  }
+  for (const auto& b : bins) if (b.lo[0] <= b.hi[0]) bins_.push_back(b);
 }
 
 std::span<const Box> MeshClusters::bounds() const {
+  if (!bins_.empty()) return bins_;
   if (nodes_.empty()) return {};
   return {&nodes_.front().box, 1};
 }

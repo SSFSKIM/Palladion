@@ -37,6 +37,7 @@ class MeshClusters {
     U end_index, skip_to;
   };
   std::vector<Node> nodes_;
+  std::vector<Box> bins_;  // tighter projection bounds, independent of index order
   U index_count_;
 };
 

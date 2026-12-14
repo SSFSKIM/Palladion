@@ -258,7 +258,7 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
         const float red = x * (1 + x / 16) / (1 + x);
         EXPECT_NEAR(full.picture[10 * width + 3][0], split ? red / 2 : red, 1e-6);
         EXPECT_NEAR(full.picture[10 * width + 3][2], split ? .5f : 0.f, 1e-6);
-        EXPECT_FLOAT_EQ(full.picture[width][1], 0.f);
+        EXPECT_FLOAT_EQ(full.picture[width + 1][1], 0.f);
       }
       if (moving && !split) {
         Output wrong;

@@ -73,15 +73,18 @@ Sizes sizes(const SizeContext& c) {
              std::max<Address>(4, frame->tiles().size_bytes())};
   if (frame->steps() > 1) s.slots.push_back(frame->run_bytes());
   if (c.slot_bytes_limit) {
-    // The Y10 store is sized by its producer, not by the raster. record() checks
-    // the actual bindings for splits before opening a pass.
-    const bool overlay = std::ranges::any_of(c.nodes.front()->inputs[1], [](const Input& in) {
-      return in.from == Input::From::Node || in.present;
-    });
+    // Until actual producer capacities reach sizing, reserve for the worst case
+    // (every pixel an edge) only when a Y10 is present. Refuse a split before admission.
+    auto present = [&](U port) {
+      return std::ranges::any_of(c.nodes.front()->inputs[port], [](const Input& in) {
+        return in.from == Input::From::Node || in.present;
+      });
+    };
     const auto& uses = c.fragment.passes.front().uses;
     const bool ids = std::ranges::find(uses, SlotRef::output(Port::Ids), &UseTemplate::slot) != uses.end();
     const Address pixels = Address(c.width) * c.height;
-    if (std::max({std::ranges::max(s.slots), overlay ? pixels * 16 : 0, ids ? pixels * 4 : 0}) > c.slot_bytes_limit)
+    const auto input = present(0) ? 64 : present(1) ? 16 : 0;
+    if (std::max({std::ranges::max(s.slots), pixels * input, ids ? pixels * 4 : 0}) > c.slot_bytes_limit)
       s.error = "the composite needs a contiguous slot; use a banded implementation for this extent";
   }
   return s;
