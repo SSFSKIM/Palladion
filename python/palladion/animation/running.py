@@ -205,7 +205,15 @@ def concrete(reads: ConcreteReads):
         raise RuntimeError("internal: a baked call inside a baked call")
     real = (Node.read, Node.read_box, Node.read_world)
 
+    def at_start(node):  # a captured read (`at_start`) in a call: no animation start to capture at
+        from palladion.mobject.stepping import CALL
+
+        if (call := CALL.get()) is not None:
+            call.refuse_captured(node)
+
     def read(node, prop, component=0, *, captured=False):
+        if captured:
+            at_start(node)
         v = reads.prop(node, prop)
         if v is None:
             return real[0](node, prop, component, captured=captured)
@@ -215,12 +223,16 @@ def concrete(reads: ConcreteReads):
     def read_box(node, which, component, *, captured=False, frame=None):
         if which not in ("anchor", "points") or not 0 <= component < 6:
             return real[1](node, which, component, captured=captured, frame=frame)
+        if captured:
+            at_start(node)
         b = reads.box(node, which == "anchor", frame)
         return real[1](node, which, component, captured=captured, frame=frame) if b is None else b[component]
 
     def read_world(node, element, *, captured=False, frame=None):
         if not 0 <= element < 16:
             return real[2](node, element, captured=captured, frame=frame)
+        if captured:
+            at_start(node)
         m = reads.world(node, frame)
         return real[2](node, element, captured=captured, frame=frame) if m is None else m[element]
 

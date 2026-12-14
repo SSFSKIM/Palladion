@@ -895,3 +895,33 @@ def test_a_copy_through_a_bound_copy_saved_before_is_refused(where):
         else:
             b.run_do(Do(lambda: made.append(make_trail())))
     assert made == []
+
+
+def test_a_live_read_in_a_step_is_refused_and_its_remedy_builds():
+    """`.live` in a step read the source alone, around the call's own edits (the leader's shift in
+    the same step was not in it): refused, and reading the object itself has the shift."""
+    leader, f = dot("leader"), dot("f")
+
+    def follow(m):
+        leader.shift(C.RIGHT)
+        m.move_to(leader.live.get_center())
+
+    with pytest.raises(UpdaterRefused, match=r"reads <Dot key='leader'>\.live while it steps; in a step the object "
+                                             r"itself reads the frame's value, its edits in the step included\. Read "
+                                             r"<Dot key='leader'> itself\.$"):
+        step(f, follow)
+
+    def remedy(m):
+        leader.shift(C.RIGHT)
+        m.move_to(leader.get_center())
+
+    assert value(step(f, remedy), f) == pytest.approx((1.0, 0.0, 0.0))
+
+
+def test_an_at_start_read_in_a_step_is_refused_by_name():
+    from palladion.mobject.animate import at_start
+
+    leader, f = dot("leader"), dot("f")
+    with pytest.raises(UpdaterRefused, match=r"reads Dot\['leader'\] as it stood when an animation started "
+                                             r"\(at_start\) while it steps; a step has no animation start\.$"):
+        step(f, lambda m: m.move_to(at_start(leader).get_center()))

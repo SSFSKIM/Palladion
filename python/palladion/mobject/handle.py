@@ -462,9 +462,12 @@ class Mobject(Placement, StyleMixin):
     def live(self):
         """This handle read through the engine (C3 AD6): `mob.live.get_center()` is an
         expression of its evaluated state at each instant, tracks included, never a
-        number in Python. Its edits are refused."""
+        number in Python. Its edits are refused. In a stepped bake's call, refused: there the
+        object itself reads the frame's value, the call's own edits included."""
         from .animate import live
 
+        if (call := CALL.get()) is not None:
+            call.refuse_live(self)
         return live(self)
 
     @property

@@ -106,6 +106,24 @@ class Call:
         self.refuse(bake._diagnostic("BAKE_MAKES_MOBJECT", f"{self._at(site)} makes a copy of {type(h).__name__} "
                                      "while it steps; a package has a fixed set of nodes.", site))
 
+    def refuse_live(self, h) -> None:
+        """`h.live` read in the call, whose reads would be the source's alone, around the call's
+        journal: the handle itself reads the frame's value as the call has it."""
+        from . import bake
+
+        site = bake._author_site()
+        self.refuse(UpdaterRefused(f"{self._at(site)} reads {h!r}.live while it steps; in a step the object itself "
+                                   f"reads the frame's value, its edits in the step included. Read {h!r} itself."))
+
+    def refuse_captured(self, node) -> None:
+        """A read of `node` as it stood when an animation started (`at_start`), in the call: a step
+        has no animation start."""
+        from . import bake
+
+        site = bake._author_site()
+        self.refuse(UpdaterRefused(f"{self._at(site)} reads {_node_text(node)} as it stood when an animation "
+                                   "started (at_start) while it steps; a step has no animation start."))
+
     def _at(self, site) -> str:
         """The updater (or `Do`) and the author's line: a name that already carries its line (a
         lambda's) is not given it twice."""
