@@ -65,6 +65,21 @@
 //   T  L, with the heap removed and released in each cycle the previous cycle's (its texture last used one cycle,
 //      three commits, earlier), the cycle's own kept for the next
 //   U  L and P together: one command buffer object reused, its "use" recording the fill kernel and argument tables
+// Race variants, order B under GPU validation unless named, 256 cycles each, each child bounded at 120 s. A completion
+// thread waits for each committed command buffer (its event value), marks it delivered, which is what the main thread
+// waits for, and then, after a random delay of 0 to 300 us, lets the buffer go; meanwhile the main thread goes on at
+// once (the removal, the release, the set's commit, the next commit):
+//   V  the completion thread drops the last references to the "use" buffer and its allocator (each command buffer
+//      has an allocator of its own); every commit takes a new command buffer
+//   W  the completion thread returns each buffer, with its allocator, to a pool under a mutex; the main thread takes
+//      from the pool (resetting the allocator) and its "next 1" waits for and takes the very buffer that recorded the
+//      heap's use, so that buffer, returned by the other thread, is begun again just before the first commit after
+//      the release
+//   X  W with no Metal validation, NSZombieEnabled=YES
+// The race variants rest on the same order B ground as B, H and I. Threads: every command buffer and allocator is
+// used by one thread at a time (the pool's mutex orders the return before the take), an allocator is reset only
+// after its command buffer completed, and a command buffer is begun again only after its completion was delivered;
+// the last release of an Objective-C object on another thread is ordinary reference counting.
 // After each release, the child prints whether the heap and the texture were deallocated, read from __weak
 // references: "alive" means something other than this program still holds the object (for example the residency set).
 //
@@ -114,6 +129,10 @@
 #include <string>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <random>
 #include <thread>
 #include <unistd.h>
 #include <utility>
@@ -136,8 +155,14 @@ enum : unsigned {
     kTexFirst = 4,      // the texture released before the heap's removal
     kAddBetween = 8,    // a new heap added and the set committed between the removal's commit and the next commit
     kCycleScratch = 16,  // a buffer of the cycle's own, filled in the "use" command buffer, removed with the heap
-    kLag = 32            // the heap removed and released in a cycle is the previous cycle's, not this one's
+    kLag = 32,           // the heap removed and released in a cycle is the previous cycle's, not this one's
+    kRaceDrop = 64,      // a completion thread waits for each command buffer, wakes the main thread, then drops
+                         // the command buffer's and its allocator's last references
+    kRacePool = 128      // as kRaceDrop, but the completion thread returns them to a pool the main thread takes
+                         // from; the next commit after a release takes the very buffer that recorded the heap's use
 };
+constexpr int kRaceCycles = 256;
+constexpr int kRaceBoundSeconds = 120;
 
 struct Case {
     const char* name;
@@ -145,6 +170,8 @@ struct Case {
     std::vector<const char*> env;
     const char* what;
     unsigned flags = 0;
+    int cycles = kCycles;
+    int bound = kChildBoundSeconds;
 };
 
 const std::vector<const char*> kGpuValidation = {"MTL_DEBUG_LAYER=1", "MTL_SHADER_VALIDATION=1",
@@ -179,6 +206,12 @@ std::vector<Case> cases() {
          kReuse | kLag},
         {"U", 'B', kGpuValidation, "order B, one command buffer reused, the use buffer a fill kernel then the pass",
          kReuse | kFrame},
+        {"V", 'B', kGpuValidation, "order B, a completion thread wakes the main thread, then drops the use buffer",
+         kRaceDrop, kRaceCycles, kRaceBoundSeconds},
+        {"W", 'B', kGpuValidation, "order B, a completion thread returns each buffer to a pool; the next commit takes the "
+         "use buffer", kRacePool, kRaceCycles, kRaceBoundSeconds},
+        {"X", 'B', {"NSZombieEnabled=YES"}, "W with no Metal validation, zombies on", kRacePool, kRaceCycles,
+         kRaceBoundSeconds},
     };
 }
 
@@ -204,9 +237,10 @@ void say(const char* fmt, ...) {
 
 int runCase(const Case& c) {
     gCaseName = c.name;
-    std::thread([] {
-        std::this_thread::sleep_for(std::chrono::seconds(kChildBoundSeconds));
-        hang("the 60 s watchdog fired");
+    const int bound = c.bound;
+    std::thread([bound] {
+        std::this_thread::sleep_for(std::chrono::seconds(bound));
+        hang(bound == 60 ? "the 60 s watchdog fired" : "the 120 s watchdog fired");
     }).detach();
     std::string seen;
     for (const char* k : {"MTL_DEBUG_LAYER", "MTL_SHADER_VALIDATION", "MTL_DEBUG_LAYER_ERROR_MODE", "NSZombieEnabled"}) {
@@ -217,14 +251,14 @@ int runCase(const Case& c) {
         id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
         if (!dev) {
             say("case %s: no-run: no Metal device", c.name);
-            return 2;
+            _exit(2);
         }
         say("case %s: %s; device %s (%s), %s;%s", c.name, c.what, dev.name.UTF8String,
             NSStringFromClass([(id)dev class]).UTF8String,
             NSProcessInfo.processInfo.operatingSystemVersionString.UTF8String, seen.c_str());
         if (![dev supportsFamily:MTLGPUFamilyMetal4]) {
             say("case %s: no-run: the device does not support MTLGPUFamilyMetal4", c.name);
-            return 2;
+            _exit(2);
         }
         NSError* err = nil;
         id<MTL4CommandQueue> queue = [dev newMTL4CommandQueue];
@@ -239,7 +273,7 @@ int runCase(const Case& c) {
         if (!queue || !set || !allocator || !event || !scratch) {
             say("case %s: no-run: queue, residency set, allocator, event or buffer not made (%s)", c.name,
                 err ? err.localizedDescription.UTF8String : "no error given");
-            return 2;
+            _exit(2);
         }
         [queue addResidencySet:set];
         [set addAllocation:scratch];
@@ -287,7 +321,7 @@ int runCase(const Case& c) {
             if (!fill32 || !push) {
                 say("case %s: no-run: the fill kernel or its push buffer not made (%s)", c.name,
                     err ? err.localizedDescription.UTF8String : "no error given");
-                return 2;
+                _exit(2);
             }
             [set addAllocation:push];
             [set commit];
@@ -377,10 +411,140 @@ int runCase(const Case& c) {
             [set commit];
         };
 
+        // The completion thread (kRaceDrop, kRacePool): it waits for each committed command buffer in order, then
+        // marks it delivered (which wakes the main thread), then, after a random delay of 0 to 300 us, drops its
+        // references to the buffer and its allocator (kRaceDrop: the last ones) or returns both to the pool (kRacePool).
+        struct Job {
+            uint64_t value;
+            id<MTL4CommandBuffer> cb;
+            id<MTL4CommandAllocator> allocator;
+        };
+        std::mutex rm;
+        std::condition_variable rcv;
+        std::deque<Job> jobs;
+        uint64_t delivered = 0;
+        bool stopping = false, stopped = false;
+        NSMutableArray* poolBuffers = [NSMutableArray array];     // under rm
+        NSMutableArray* poolAllocators = [NSMutableArray array];  // under rm, index for index with poolBuffers
+        const bool race = (c.flags & (kRaceDrop | kRacePool)) != 0, pooled = (c.flags & kRacePool) != 0;
+        if (race) {
+            std::thread([&] {
+                std::mt19937 rng(20261214u);
+                std::uniform_int_distribution<int> delay(0, 300);
+                for (;;) {
+                    Job j;
+                    {
+                        std::unique_lock<std::mutex> l(rm);
+                        rcv.wait(l, [&] { return stopping || !jobs.empty(); });
+                        if (jobs.empty()) {
+                            stopped = true;
+                            rcv.notify_all();
+                            return;
+                        }
+                        j = std::move(jobs.front());
+                        jobs.pop_front();
+                    }
+                    @autoreleasepool {
+                        if (![event waitUntilSignaledValue:j.value timeoutMS:kWaitMs])
+                            hang("a command buffer did not end in 20 s (the completion thread)");
+                        {
+                            std::lock_guard<std::mutex> l(rm);
+                            delivered = j.value;
+                        }
+                        rcv.notify_all();
+                        std::this_thread::sleep_for(std::chrono::microseconds(delay(rng)));
+                        if (pooled) {
+                            std::lock_guard<std::mutex> l(rm);
+                            [poolBuffers addObject:j.cb];
+                            [poolAllocators addObject:j.allocator];
+                        }
+                        j.cb = nil;
+                        j.allocator = nil;
+                    }
+                    rcv.notify_all();
+                }
+            }).detach();
+        }
+        auto loud = [&] { return gCycle.load() < 8 || gCycle.load() % 32 == 0; };
+        // One command buffer on the race path: from the pool (kRacePool; `want`, when set, the one to take, waited
+        // for up to 20 s) or new, with its allocator (reset when taken from the pool); a render pass of `target` or a
+        // fill of the shared buffer; committed; handed to the completion thread; then delivered. Returns the buffer's
+        // address, for a later `want`.
+        auto raceSubmit = [&](id<MTLTexture> target, const char* step, const void* want) -> const void* {
+            const void* used = nullptr;
+            @autoreleasepool {
+                gStep = step;
+                id<MTL4CommandBuffer> cb = nil;
+                id<MTL4CommandAllocator> al = nil;
+                if (pooled) {
+                    std::unique_lock<std::mutex> l(rm);
+                    auto find = [&]() -> NSUInteger {
+                        if (!want) return poolBuffers.count ? poolBuffers.count - 1 : NSNotFound;
+                        for (NSUInteger k = 0; k < poolBuffers.count; ++k)
+                            if ((__bridge const void*)poolBuffers[k] == want) return k;
+                        return NSNotFound;
+                    };
+                    NSUInteger at = find();
+                    if (want && at == NSNotFound) {
+                        if (!rcv.wait_for(l, std::chrono::milliseconds(kWaitMs), [&] { return (at = find()) != NSNotFound; }))
+                            hang("the use buffer was not returned to the pool in 20 s");
+                    }
+                    if (at != NSNotFound) {
+                        cb = poolBuffers[at];
+                        al = poolAllocators[at];
+                        [poolBuffers removeObjectAtIndex:at];
+                        [poolAllocators removeObjectAtIndex:at];
+                    }
+                }
+                if (al) [al reset];
+                if (!cb) cb = [dev newCommandBuffer];
+                if (!al) al = [dev newCommandAllocator];
+                used = (__bridge const void*)cb;
+                [cb beginCommandBufferWithAllocator:al];
+                if (target) {
+                    MTL4RenderPassDescriptor* rp = [MTL4RenderPassDescriptor new];
+                    rp.colorAttachments[0].texture = target;
+                    rp.colorAttachments[0].loadAction = MTLLoadActionClear;
+                    rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+                    rp.colorAttachments[0].clearColor = MTLClearColorMake(0.25, 0.5, 0.75, 1.0);
+                    id<MTL4RenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
+                    [e endEncoding];
+                } else {
+                    id<MTL4ComputeCommandEncoder> e = [cb computeCommandEncoder];
+                    [e fillBuffer:scratch range:NSMakeRange(0, 4096) value:0x5a];
+                    [e endEncoding];
+                }
+                [cb endCommandBuffer];
+                if (loud()) say("case %s: cycle %d: %s: queue commit", c.name, gCycle.load(), step);
+                id<MTL4CommandBuffer> cbs[1] = {cb};
+                [queue commit:cbs count:1 options:options];
+                [queue signalEvent:event value:++value];
+                const uint64_t mine = value;
+                {
+                    std::lock_guard<std::mutex> l(rm);
+                    jobs.push_back({mine, cb, al});
+                }
+                rcv.notify_all();
+                cb = nil, al = nil;  // the completion thread holds them now
+                std::unique_lock<std::mutex> l(rm);
+                if (!rcv.wait_for(l, std::chrono::milliseconds(kWaitMs + 1000), [&] { return delivered >= mine; }))
+                    hang("a command buffer was not delivered in 21 s");
+            }
+            NSString* gpuError = nil;
+            @synchronized(gpuErrors) {
+                gpuError = gpuErrors.firstObject;
+            }
+            if (gpuError) {
+                say("case %s: fault: command buffer error at step '%s': %s", c.name, step, gpuError.UTF8String);
+                _exit(4);
+            }
+            return used;
+        };
+
         NSMutableArray* kept = [NSMutableArray array];
         id<MTLHeap> lagHeap = nil;        // kLag: the previous cycle's heap and texture
         id<MTLTexture> lagTex = nil;
-        for (int i = 0; i < kCycles; ++i) {
+        for (int i = 0; i < c.cycles; ++i) {
             gCycle = i;
             id<MTLHeap> heap;
             id<MTLTexture> tex;
@@ -392,22 +556,47 @@ int runCase(const Case& c) {
                                                            MTLResourceHazardTrackingModeUntracked];
                     if (!cycleBuffer) {
                         say("case %s: no-run: the cycle's buffer not made", c.name);
-                        return 2;
+                        _exit(2);
                     }
                     [set addAllocation:cycleBuffer];
                 }
                 heap = [dev newHeapWithDescriptor:hd];
                 if (!heap) {
                     say("case %s: no-run: heap not made", c.name);
-                    return 2;
+                    _exit(2);
                 }
                 [set addAllocation:heap];
                 [set commit];
                 tex = [heap newTextureWithDescriptor:td offset:0];
                 if (!tex) {
                     say("case %s: no-run: texture not placed", c.name);
-                    return 2;
+                    _exit(2);
                 }
+            }
+            if (race) {  // order B on the race path
+                const void* useBuffer = raceSubmit(tex, "use", nullptr);
+                __weak id<MTLHeap> weakHeap = heap;
+                __weak id<MTLTexture> weakTex = tex;
+                gStep = "remove";
+                [set removeAllocation:heap];
+                gStep = "release";
+                @autoreleasepool {
+                    tex = nil;
+                    heap = nil;
+                }
+                {
+                    id<MTLTexture> t = weakTex;
+                    id<MTLHeap> h = weakHeap;
+                    if (loud())
+                        say("case %s: cycle %d: release: released; texture %s, heap %s", c.name, i,
+                            t ? "alive" : "deallocated", h ? "alive" : "deallocated");
+                }
+                gStep = "removal's commit";
+                if (loud()) say("case %s: cycle %d: removal's commit: residency set commit", c.name, i);
+                [set commit];
+                raceSubmit(nil, "next 1", pooled ? useBuffer : nullptr);
+                raceSubmit(nil, "next 2", nullptr);
+                continue;
             }
             submit(tex, "use", cycleBuffer);  // the only command buffer that names them; ended when this returns
             if (c.flags & kLag) {  // this cycle frees the previous cycle's heap and keeps its own for the next
@@ -472,7 +661,7 @@ int runCase(const Case& c) {
                             id<MTLHeap> added = [dev newHeapWithDescriptor:hd];
                             if (!added) {
                                 say("case %s: no-run: the added heap not made", c.name);
-                                return 2;
+                                _exit(2);
                             }
                             [set addAllocation:added];
                             [kept addObject:added];
@@ -499,8 +688,15 @@ int runCase(const Case& c) {
                     break;
             }
         }
+        if (race) {  // the completion thread drains and stops before the verdict
+            std::unique_lock<std::mutex> l(rm);
+            stopping = true;
+            rcv.notify_all();
+            if (!rcv.wait_for(l, std::chrono::seconds(20), [&] { return stopped; }))
+                hang("the completion thread did not stop in 20 s");
+        }
         gStep = "end";
-        say("case %s: right (%d cycles, %llu command buffers, each ended without error)", c.name, kCycles,
+        say("case %s: right (%d cycles, %llu command buffers, each ended without error)", c.name, c.cycles,
             (unsigned long long)value);
     }
     return 0;
@@ -583,7 +779,7 @@ int driver(const char* self, const std::string& reports, const std::string& only
                 status = -1;
                 break;
             }
-            if (!killed && time(nullptr) - start > kChildBoundSeconds + kDriverGraceSeconds) {
+            if (!killed && time(nullptr) - start > c.bound + kDriverGraceSeconds) {
                 kill(pid, SIGKILL);  // this child only, by its pid
                 killed = true;
             }

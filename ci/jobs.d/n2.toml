@@ -74,3 +74,14 @@ name = "gpu-mtl-heap-repro"
 hosts = ["mac"]
 run = 'mkdir -p build/repro && /usr/bin/clang++ -std=c++17 -fobjc-arc -O1 cpp/gpu/tests/battery/mtl_heap_validation_repro.mm -framework Metal -framework Foundation -o build/repro/mtl_heap_validation_repro && build/repro/mtl_heap_validation_repro "$PALLADION_ARTIFACTS" KLMNOPQRSTU'
 timeout = 20
+
+[[job]]
+# On demand, on the coordinator's line only, on the mini (no group: `tools/gate run gpu-mtl-heap-race --host mac`):
+# the same program's race cases, K as the control, then V, W and X (a completion thread that wakes the main thread and
+# then drops, or returns to a pool, the buffer that recorded a released heap's use), 256 cycles each, each child
+# bounded at 120 s (the driver kills it by its pid past 135 s). A faulting child's crash report is copied into the
+# artifacts, not printed. The driver exits 1 when a case faults or hangs: a failure of the job by design.
+name = "gpu-mtl-heap-race"
+hosts = ["mac"]
+run = 'mkdir -p build/repro && /usr/bin/clang++ -std=c++17 -fobjc-arc -O1 cpp/gpu/tests/battery/mtl_heap_validation_repro.mm -framework Metal -framework Foundation -o build/repro/mtl_heap_validation_repro && build/repro/mtl_heap_validation_repro "$PALLADION_ARTIFACTS" KVWX'
+timeout = 15
