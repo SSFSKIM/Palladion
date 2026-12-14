@@ -564,6 +564,9 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     pn.shape.type = sn.type;
     pn.shape.ids = sn.ids;
     pn.wiring = sn.inputs;
+    // FD6 collapses a held shutter to one input. Broadcast it over the original
+    // exposure: recomputing the sum from one term alone can change the last bits.
+    if (kinds[i]->conversion == Conversion::Composite) pn.shape.steps = P.context.shutter_steps;
     const PortForms& reads = impls[i][0]->forms;
     for (std::size_t p = 0; p < sn.inputs.size(); ++p) {
       std::vector<InputShape> elems;
@@ -655,7 +658,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
                P.nodes[r].group == F->chain[l].group && port == F->chain[l].port;
           // A list link elides the whole port. Even one distinct reader per view cannot turn
           // a reduction into a chain. The reader above witnesses presence; steps counts the
-          // longest list, including absent elements and repeats on the other ports.
+          // longest list or the composite's full exposure, even for a held input.
           if (kinds[r]->inputs[port].list && P.nodes[r].shape.steps != 1) ok = false;
           if (!ok) break;
           c.nodes.push_back(r);

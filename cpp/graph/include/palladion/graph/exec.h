@@ -107,7 +107,7 @@ struct NodeShape {
   std::vector<std::vector<InputShape>> inputs;       // per port, per element
   ProductType type;
   bool ids = false;         // its ids port is demanded (its main port always is)
-  std::uint32_t steps = 1;  // the longest list port's length, at least 1: the count of the Step axis
+  std::uint32_t steps = 1;  // Step axis: longest list, at least 1; a composite spans the preset shutter
   /// A shape parameter by name, or null.
   const Value* param(std::string_view name) const;
   bool operator==(const NodeShape&) const = default;

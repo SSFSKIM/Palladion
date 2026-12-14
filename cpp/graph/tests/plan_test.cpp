@@ -431,6 +431,19 @@ TEST(Fusion, SingletonCompositeReachesSinkOnlyWhenKept) {
     ASSERT_TRUE(fused(w.r, "direct", {{"engine.overlay2d", "standin.tier0", 0},
                                        {"engine.composite", "standin.composite", 1},
                                        {"engine.encode", "standin.encode", 0}}, true, &e)) << e;
+    // A single overlay held across the shutter still passes through the running sum eight
+    // times. A singleton kernel is not an implementation of that arithmetic.
+    const Graph still = built(today_2d(*w.snapshot()));
+    const ResolvedPreset exposure = w.preset({}, 8);
+    const Planned held = plan_of(still, exposure, w.r);
+    ASSERT_TRUE(held.plan) << held.error;
+    EXPECT_TRUE(held.plan->chains.empty());
+    const Instantiated broadcast = instance_of(w, still, held, exposure, Answer::Keep);
+    ASSERT_TRUE(broadcast.instance) << broadcast.error;
+    unsigned added = 0;
+    for (const auto& label : broadcast.instance->units.back().labels.passes)
+      if (label.find(".composite[") != std::string::npos) ++added;
+    EXPECT_EQ(added, 8u);
     const ResolvedPreset pr = w.preset();
     for (bool cache : {false, true}) {
       const Graph g = built(today_2d(*w.snapshot(), false, cache));
