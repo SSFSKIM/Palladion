@@ -380,6 +380,7 @@ private:
     TableIndex nextEntry = 0;
     std::vector<id<MTL4CommandAllocator>> freeAllocators;
     std::vector<id<MTL4CommandBuffer>> freeCommandBuffers;
+    bool freshCommandBuffers = false;  // under validation: none pooled (set as the device opens)
     uint64_t recycledUncommitted = 0;  // under m
     std::vector<id<MTL4ArgumentTable>> freeTables[2];
     std::vector<id<MTLBuffer>> freeChunks;
@@ -449,6 +450,13 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
                                 "; MTL_SHADER_VALIDATION=" + (shader.empty() ? std::string("(unset)") : shader) +
                                 "; device class " + cls;
     }
+    // Under any validation the device states (validationRead, which the timed rows read too), every command buffer is
+    // fresh: none is pooled for reuse. Metal's validation layer keeps a heap-usage table on an MTL4CommandBuffer across
+    // reuse, and at a later commit it messages a heap released since: a fault in the tool on a legal sequence (Apple
+    // documents reuse). A local standalone of fifteen cases showed it: reuse faults in every order tried, a fresh
+    // buffer per commit never does, and reuse without validation (with zombies on) is clean. Without validation the
+    // pool serves, and HeapChurn's unvalidated arm runs that path.
+    freshCommandBuffers = validationRead.on();
     if (opt.validation && !(apiValidation && envOn("MTL_SHADER_VALIDATION")))
         return fail("validation asked for, and MTL_DEBUG_LAYER=1 and MTL_SHADER_VALIDATION=1 are not both set for this "
                     "process (Metal reads them when the process starts)");
@@ -932,7 +940,7 @@ void MtlBackend::giveBack(id<MTL4CommandAllocator> a, std::vector<Piece>& pieces
     if (a) freeAllocators.push_back(a);
     for (Piece& p : pieces) {
         recycledUncommitted += !p.committed;  // testing (testkit::commandBuffersRecycledUncommitted): stays 0
-        freeCommandBuffers.push_back(p.cmd);
+        if (!freshCommandBuffers) freeCommandBuffers.push_back(p.cmd);
     }
     if (t && !apiValidation) freeTables[0].push_back(t);  // a list's table serves either kind of encoder
     for (id<MTLBuffer> c : chunks) freeChunks.push_back(c);
