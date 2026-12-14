@@ -313,7 +313,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             return 0;
         }
         liveBytes -= it->second.size;
-        released.fetch_add(a.bytes, std::memory_order_release);
+        releasedHere(a.bytes);
         freed.emplace(it->second.size, std::make_pair(a.id, std::move(it->second.bytes)));
         live.erase(it);
         return 0;

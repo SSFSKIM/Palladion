@@ -1367,15 +1367,17 @@ public:
         n.credits = at.credits;
         return ticket(b, std::move(n));
     }
-    // What the backend has actually released (BackendImpl::released: a free answered and released at once, or a parked
-    // one when it is released), so a grant on the device rests only on memory that is really free.
-    uint64_t released() const { return backend_->released.load(std::memory_order_acquire); }
-    uint64_t seenReleased_ = 0;  // under the lock: backend_->released when last looked at
-    // Under the lock: memory the backend released since it last looked is a return (decide() answers on it).
+    // Under the lock: what the backend has actually released (a free answered and released at once, or a parked one
+    // when it is released) as the threads that released it published it, so a grant on the device rests only on memory
+    // that is really free, and is made on the thread whose release made it (BackendImpl::releasedHere).
+    uint64_t released() const { return published_; }
+    uint64_t published_ = 0;
+    // Under the lock: this thread's releases since it last published are a return (decide() answers on them). Called
+    // by every thread that releases, as it takes the lock after its release.
     void noteReleases() {
-        const uint64_t r = backend_->released.load(std::memory_order_acquire);
-        if (r == seenReleased_) return;
-        seenReleased_ = r;
+        const uint64_t own = backend_->takeReleasedHere();
+        if (!own) return;
+        published_ += own;
         for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) b->deviceReleased();
     }
     std::shared_ptr<Recording> recordOnce(const std::shared_ptr<Frame>&, const PassGraph&, const Bindings&,
@@ -1479,7 +1481,7 @@ public:
         std::atomic<bool> armed{false};
         bool parked = false;
     };
-    Park parks_[9];  // by ParkPoint
+    Park parks_[10];  // by ParkPoint
     // The reclaim step's state (under the lock).
     std::vector<Retired> retired_;
     Serial heldNext_ = 0;  // the smallest `after` of what the backend held (0: none): its delivery wakes the reclaim step
@@ -3196,6 +3198,7 @@ DeviceImpl::~DeviceImpl() {
         for (const auto& c : b->pool.idle.takeAll()) all.push_back({c.alloc});
     }
     freeNow(all);  // after wait(mark()): nothing is held by a submission any more
+    (void)backend_->takeReleasedHere();  // published to no one: the core goes
     // The core's state goes now: what the backend reports from here (a validation layer's findings at its own close)
     // reaches no core.
     backend_->core = nullptr;
@@ -3341,8 +3344,8 @@ void DeviceImpl::retire(Retired r) {
             DeviceLock l(m_);
             --freesInProgress_;
             m_.changed();  // no longer in progress (canComeBack)
+            noteReleases();  // memory came back where the backend released it (its reclaim's parked removals too)
             if (left[0].after) return keepHeld(left[0]);
-            noteReleases();  // memory came back where the backend released it
         });
     }
     if (r.alloc.id && !r.alloc.texture && r.alloc.kind == MemKind::Resident && r.entry == kNoTableIndex) {
@@ -3368,7 +3371,7 @@ std::vector<DeviceImpl::Retired> DeviceImpl::freeNow(const std::vector<Retired>&
         if (r.alloc.id) {
             const Serial s = backend_->free(r.alloc);
             r.after = std::max(r.after, s);
-            if (!s && !backend_->countsReleases()) backend_->released.fetch_add(r.alloc.bytes, std::memory_order_release);
+            if (!s && !backend_->countsReleases()) backend_->releasedHere(r.alloc.bytes);
             if (!s) r.alloc = {};
         }
     backend_->reclaim();
@@ -3467,6 +3470,7 @@ void DeviceImpl::reclaimStep(bool idle) {
     // Images before the chunks they sit in, entries, then memory (freeNow's order), outside the lock.
     std::vector<Retired> left;
     if (!todo.empty()) left = freeNow(todo);
+    parkAt(ParkPoint::Freed);  // testing: its frees made, the lock not yet taken again
     {
         DeviceLock l(m_);
         if (!todo.empty()) --freesInProgress_, m_.changed();

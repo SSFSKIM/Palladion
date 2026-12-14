@@ -575,7 +575,7 @@ private:
             Pool pool;
             go.clear();
         }
-        released.fetch_add(bytes, std::memory_order_release);  // after the objects went
+        releasedHere(bytes);  // after the objects went
     }
     uint64_t resAdded = 0, resRemoved = 0;  // since the last commit
     ResidencyStats resStats;
@@ -1023,7 +1023,7 @@ Serial MtlBackend::free(const Allocation& a) {
             return answerFree(a);
         }
         t.reset();  // released at once
-        released.fetch_add(a.bytes, std::memory_order_release);
+        releasedHere(a.bytes);
         return 0;
     }
     MtlMem mem;

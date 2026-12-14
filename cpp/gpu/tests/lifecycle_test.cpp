@@ -3093,6 +3093,49 @@ TEST(Pressure, D1TwoWaitsOnOneTicket) {
 }
 // A ticket passed back after 65,535 more refusals, the last of a size its budget never fits: it is not that refusal's
 // wait. Its own (8 KiB) fits once the 64 KiB range is released.
+// D4: memory the reclaim step released is a return on the reclaim step's thread, which calls the device's waiter as
+// it takes the lock again; not on an unrelated thread whose own change (a frame of no memory finished) runs decide()
+// while the step is between its frees and its lock.
+TEST(Pressure, D4AReleaseIsCalledOnTheThreadThatMadeIt) {
+    DeviceOptions o;
+    o.reclaimThread = false;
+    o.budgets.resident = 64 * KiB, o.budgets.derived = 64 * KiB;
+    auto t = TraceDevice::create(DeviceClass::VulkanCore, trace::factsFor(DeviceClass::VulkanCore), o);
+    Device& d = t->device();
+    ComponentDesc c;
+    c.kind = SlotKind::Bytes, c.bytes = 8 * KiB, c.label = "c";
+    auto product = d.product(d.derivedBudget(), {c}, "p");
+    ASSERT_NE(product->state(), ProductState::Refused);
+    const Admission f = d.admit(d.frameBudget(), Reservation{});  // in flight: a free goes to the retire list
+    ASSERT_TRUE(f.frame);
+    t->capMemory(t->liveBytes());
+    auto refused = d.allocate(d.residentBudget(), 8 * KiB, "r");
+    ASSERT_EQ(refused->state(), RangeState::Refused);
+    std::mutex m;
+    std::vector<std::thread::id> calledOn;
+    d.residentBudget().whenRoom(refused->roomEpoch(), [&] {
+        std::lock_guard<std::mutex> l(m);
+        calledOn.push_back(std::this_thread::get_id());
+    });
+    product.reset();  // retired: only the reclaim step frees it
+    detail::Core& core = detail::coreOf(d);
+    core.armPark(detail::Core::ParkPoint::Freed);
+    std::thread::id reclaimer;
+    std::thread th([&] {
+        reclaimer = std::this_thread::get_id();
+        d.reclaim();
+    });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Freed, 5000);
+    const Admission g = d.admit(d.frameBudget(), Reservation{});  // an unrelated frame of no memory, finished
+    if (g.frame) g.frame->release();
+    core.releasePark(detail::Core::ParkPoint::Freed);
+    th.join();
+    f.frame->release();
+    ASSERT_TRUE(parked);
+    ASSERT_EQ(calledOn.size(), 1u);
+    EXPECT_EQ(calledOn[0], reclaimer) << "the device's waiter was called on the unrelated thread";
+}
+
 TEST(Pressure, D1ATicketPassedBackAfterItsIdWrapped) {
     D1Device x;
     auto full = x.range(64 * KiB);

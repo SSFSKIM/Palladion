@@ -341,10 +341,29 @@ public:
     // step of the backend's, so no submission can come to name it in between.
     virtual Serial free(const Allocation&) = 0;
     // Bytes of device memory the backend has actually released, moved where the release happens (a free answered 0
-    // that releases at once; Metal: a removal parked in the residency set, when it is released). The core's waiters for
-    // the device read it (DeviceImpl::released), so a grant rests only on memory that is really free. A backend that
-    // does not move it (countsReleases false) has the core count a free answered 0 as released.
+    // that releases at once; Metal: a removal parked in the residency set, when it is released), by releasedHere. A
+    // backend that does not move it (countsReleases false) has the core count a free answered 0 as released.
     std::atomic<uint64_t> released{0};
+    // A release, counted on the thread that made it as well: that thread publishes it to the core's waiters as it
+    // takes the core's lock next (DeviceImpl::noteReleases: the reclaim step, a retire's free, a submission's end),
+    // so a waiter it answers is called there and not on another thread that happened to take the lock first.
+    void releasedHere(uint64_t bytes) {
+        released.fetch_add(bytes, std::memory_order_release);
+        if (tlReleased.backend != this) tlReleased = TlReleased{this, 0};
+        tlReleased.bytes += bytes;
+    }
+    // This thread's releases on this backend not yet published (taken: zeroed).
+    uint64_t takeReleasedHere() {
+        if (tlReleased.backend != this) return 0;
+        const uint64_t b = tlReleased.bytes;
+        tlReleased = TlReleased{nullptr, 0};
+        return b;
+    }
+    struct TlReleased {
+        const BackendImpl* backend;
+        uint64_t bytes;
+    };
+    static inline thread_local TlReleased tlReleased{nullptr, 0};
     virtual bool countsReleases() const { return false; }
     // The end of a reclaim step: the frees take effect (Metal: the residency set's removals are committed, which a
     // freed buffer leaves only then). Only the reclaim step calls it.
@@ -509,7 +528,8 @@ public:
     // gap in Core::backendFinished between marking a submission finished and pumping its delivery, where another
     // deliverer (mark, another completion) may take the delivery. The other points hold every arrival.
     // Create: before a creation's driver call; Made: after it (refused or made), before the lock is taken again.
-    enum class ParkPoint : uint8_t { Submission, Growth, Delivery, PipelineCreate, Finished, Commit, Pin, Create, Made };
+    // Freed: the reclaim step's frees made, before it takes the lock again.
+    enum class ParkPoint : uint8_t { Submission, Growth, Delivery, PipelineCreate, Finished, Commit, Pin, Create, Made, Freed };
     virtual void armPark(ParkPoint) = 0;
     virtual bool waitParked(ParkPoint, uint32_t ms) = 0;  // a thread is held there
     virtual void releasePark(ParkPoint) = 0;              // it goes on, as does any later arrival
