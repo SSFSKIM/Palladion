@@ -49,12 +49,12 @@ struct Fixture {
         EXPECT_EQ(t->lifetimeViolations(), 0u) << t->lastLifetimeViolation();
         EXPECT_EQ(detail::budgetUnderruns(t->device()), 0u) << "a budget was credited past what it had charged";
     }
-    explicit Fixture(DeviceClass c = DeviceClass::VulkanCore, DeviceOptions o = {}) {
+    explicit Fixture(DeviceClass c = DeviceClass::VulkanCore, DeviceOptions o = {}, bool reclaimThread = false) {
         if (!o.budgets.frame) o.budgets.frame = 64 * KiB;
         if (!o.budgets.resident) o.budgets.resident = 64 * KiB;
         if (!o.budgets.derived) o.budgets.derived = 64 * KiB;
         if (!o.budgets.surface) o.budgets.surface = 64 * KiB;
-        o.reclaimThread = false;  // the reclaim step runs only where a test calls Device::reclaim
+        o.reclaimThread = reclaimThread;  // by default the reclaim step runs only where a test calls Device::reclaim
         t = TraceDevice::create(c, o);
     }
     Device& d() { return t->device(); }
@@ -4124,6 +4124,53 @@ TEST(FramePool, MemoryTheBackendStillHoldsIsMemoryThatCanComeBack) {
     a = f.d().admit(derived, want);
     EXPECT_TRUE(a.frame) << a.what;
     if (a.frame) a.frame->release();
+}
+
+// A free the backend held comes due when its submission is delivered: the reclaim thread frees it then, though
+// frames are still in flight (no idle point), and a waiter for room is called. Before, a due held free waited for
+// the next idle point.
+TEST(FramePool, AHeldFreeComesDueAndIsFreedWhileFramesAreInFlight) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB, o.budgets.resident = 64 * MiB, o.budgets.derived = 64 * MiB;
+    o.reclaimIdleMs = 60'000;  // no idle step inside the case: only a due held free can wake the step
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 2 * MiB, {}, "component"}}, "held");
+    ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto f1 = f.admit();
+    const Serial s1 = f.submitAll(f.record(f1, g));
+    auto f2 = f.admit();
+    const Serial s2 = f.submitAll(f.record(f2, g));  // stays in flight to the end: no idle point
+    ASSERT_TRUE(s1 && s2);
+    f1->release(), f2->release();
+    f1.reset(), f2.reset();
+    f.t->holdFrees(s1);
+    p.reset();  // frames are in flight: to the retire list
+    f.t->capMemory(f.t->liveBytes());
+    Budget& derived = f.d().derivedBudget();
+    Reservation want;
+    want.scratch = 1 * MiB;
+    const uint64_t runs = detail::coreOf(f.d()).reclaimStats().runs;
+    const Admission a = f.d().admit(derived, want);  // the device refuses: pressure, and the step asks the backend
+    ASSERT_FALSE(a.frame);
+    ASSERT_FALSE(a.never) << a.what;
+    std::atomic<bool> room{false};
+    derived.whenRoom(a.roomEpoch, [&] { room = true; });
+    auto waitFor = [](auto pred) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!pred() && std::chrono::steady_clock::now() < until)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return pred();
+    };
+    ASSERT_TRUE(waitFor([&] { return detail::coreOf(f.d()).reclaimStats().runs > runs && f.t->heldFrees() >= 1; }))
+        << "the reclaim thread did not ask the backend to free it";
+    ASSERT_FALSE(room.load()) << "room reported for memory the backend still holds";
+    ASSERT_EQ(detail::coreOf(f.d()).reclaimStats().retired, 1u);
+    ASSERT_TRUE(f.t->complete(s1));  // s2 is still in flight
+    EXPECT_TRUE(waitFor([&] { return room.load(); })) << "a due held free waited for an idle point";
+    EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().retired, 0u);
 }
 
 // Frame-local textures stay placed between frames: a slot's image is kept where it sits in its chunk and bound again by
