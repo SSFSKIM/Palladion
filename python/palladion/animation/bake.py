@@ -174,15 +174,19 @@ _ROOT_MARKS = (".git", ".pld-sync-commit")
 def scene_seed(scene) -> str:
     """The scene's part of the entropy stream's key (`entropy`), and the key a builder run
     hands `seed_generators`: `"scene:"` and the scene's lock directory (`Scene.lock_dir`: beside
-    the scene script, else beside the file that made the scene), as a POSIX path relative to
-    the checkout that holds it (the nearest directory above it with a `.git` or a host sync's
+    the scene script, else beside the file that made the scene; a relative one under the
+    working directory, as the scene's lock reader takes it), as a POSIX path relative to the
+    checkout that holds it (the nearest directory above it with a `.git` or a host sync's
     `.pld-sync-commit`), else as its own directory's name and its name. Never absolute, so a
     scene draws the same in every checkout and on every host. Scenes that share a lock
     directory share the key; outside a checkout, so do two scripts of one directory name and
     file name in different places."""
-    lock = Path(getattr(scene, "lock_dir", None) or "scene.lock")
-    if not lock.is_absolute():
-        return f"scene:{lock.as_posix()}"
+    lock = getattr(scene, "lock_dir", None) or "scene.lock"
+    # as the scene's lock reader anchors it (`Scene._lock_sources`, which also opens the blob
+    # store): read already, as it was fixed; else against the working directory, now
+    if not getattr(scene, "_lock_read", False):
+        lock = Path(lock).absolute()
+    lock = Path(os.path.normpath(lock))  # one directory written two ways (`a/../b`) is one key
     for up in lock.parents:
         if any((up / mark).exists() for mark in _ROOT_MARKS):
             return f"scene:{lock.relative_to(up).as_posix()}"

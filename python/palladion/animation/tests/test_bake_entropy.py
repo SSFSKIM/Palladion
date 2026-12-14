@@ -71,6 +71,32 @@ def test_the_scenes_part_is_its_lock_directory_relative_to_its_checkout(tmp_path
     assert all(str(tmp_path) not in k for k in got)
 
 
+def test_a_relative_lock_directory_is_keyed_where_the_scene_reads_it(tmp_path, monkeypatch):
+    """A relative `lock_dir` is the scene's lock directory under the working directory, as its
+    lock reader anchors it: two builders of one project started in two of its directories key
+    apart, and once a narration has read it, a later change of directory does not move it."""
+    from palladion.timeline import Scene
+
+    project = tmp_path / "project"
+    (project / ".git").mkdir(parents=True)
+    (project / "a").mkdir()
+    (project / "b").mkdir()
+    got = []
+    for d in ("a", "b"):
+        monkeypatch.chdir(project / d)
+        s = Scene()
+        s.lock_dir = "intro.lock"
+        got.append(bake.scene_seed(s))
+    assert got == ["scene:a/intro.lock", "scene:b/intro.lock"]
+    monkeypatch.chdir(project / "a")
+    s = Scene()
+    s.lock_dir = "intro.lock"
+    before = bake.scene_seed(s)
+    s._lock_dir_read()  # what declaring a narration does
+    monkeypatch.chdir(project / "b")
+    assert bake.scene_seed(s) == before == "scene:a/intro.lock"
+
+
 # the keys the loop hands `entropy.serving` for `_keyed_scene`: the scene's lock directory, the
 # frame, the call's place (a run: its index, its calls' keys and their side; a Do: its root child
 # index), the place's occurrence in the frame and the callout
