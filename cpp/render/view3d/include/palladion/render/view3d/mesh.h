@@ -30,6 +30,10 @@ class MeshCache {
   // frame's references still own its ranges, and a recording's pins still protect their memory.
   void clear();
 
+  // On resident budget pressure, before the owner waits for room. Drops only
+  // completed lookups with no frame owner. Live GPU pins still delay reclamation.
+  void trim_unused();
+
  private:
   struct Entry;
   gpu::Device& device_;

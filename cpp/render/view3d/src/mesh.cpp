@@ -117,7 +117,7 @@ struct MeshCache::Entry {
   std::once_flag once;
   std::shared_ptr<const ResidentMesh> mesh;
   std::exception_ptr error;
-  std::atomic_bool published{false};
+  std::atomic_bool ready{false}, published{false};
 
   // Only a staged transfer can still fail. Once published, hits take no device locks.
   bool failed() {
@@ -141,6 +141,7 @@ std::shared_ptr<const ResidentMesh> MeshCache::get(const ir::Hash& hash, const R
   std::call_once(entry->once, [&] {
     try {
       entry->mesh = upload(device_, hash, resources);
+      entry->ready = true;
     } catch (...) {
       entry->error = std::current_exception();
     }
@@ -152,6 +153,20 @@ std::shared_ptr<const ResidentMesh> MeshCache::get(const ir::Hash& hash, const R
   }
   if (entry->error) std::rethrow_exception(entry->error);
   throw std::runtime_error("view3d.mesh " + hash.hex() + ": upload failed");
+}
+
+void MeshCache::trim_unused() {
+  decltype(meshes_) cold;
+  std::lock_guard lock(mutex_);
+  for (auto it = meshes_.begin(); it != meshes_.end();) {
+    const auto& entry = it->second;
+    // get() owns another Entry reference until it has returned a mesh reference.
+    if (entry && entry->ready && entry.use_count() == 1 && entry->mesh.use_count() == 1)
+      cold.insert(meshes_.extract(it++));
+    else
+      ++it;
+  }
+  // As for clear(), destroy outside the lock: release can wake a budget waiter.
 }
 
 void MeshCache::clear() {
