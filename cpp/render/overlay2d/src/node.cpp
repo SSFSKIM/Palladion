@@ -142,6 +142,7 @@ void record(RecordContext& c, const Options& o) {
       q.u.simple_base = p.u.simple_base + dp.range.first;
       q.u.simple_n = dp.range.count;
     }
+    if (o.observe) o.observe(dp.complex, q, dp.grid.x, dp.grid.y);
     e->dispatch(pipe, &q, sizeof q, dp.grid.x, dp.grid.y);
   }
   e->end();

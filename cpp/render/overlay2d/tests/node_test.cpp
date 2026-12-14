@@ -191,6 +191,63 @@ TEST(Overlay2dNode, TheStepUniformsAreTodaysBasesForOneStep) {
   EXPECT_FALSE(b.complex.empty()) << "the fixture reaches the complex kernel";
 }
 
+TEST(Overlay2dNode, TheCutReachesTheDispatchCalls) {
+  // At 1920x1080 the fixture's lists span several workgroups. Uncut: one dispatch per non-empty list over the whole
+  // list. Finest: one workgroup's range per dispatch, the list's base advancing by it, covering the list in order.
+  PathStore res;
+  const auto d = one_step(res);
+  for (Cut how : {Cut::None, Cut::Finest}) {
+    struct Call {
+      bool complex;
+      std::uint32_t base, n, x, y;
+    };
+    std::vector<Call> calls;
+    Options o;
+    o.cut = how;
+    o.observe = [&](bool complex, const ResolvePush& p, std::uint32_t x, std::uint32_t y) {
+      calls.push_back({complex, complex ? p.u.complex_base : p.u.simple_base, complex ? p.u.complex_n : p.u.simple_n, x,
+                       y});
+    };
+    auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+    FrameSetup f(*dev, registry(o), d, std::cref(res), true, Answer::Keep, 1, 1920, 1080);
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    const Instantiated in = instantiate(f.ic);
+    ASSERT_TRUE(in.instance) << in.error;
+    Recorded r = record_unit(f, *in.instance, 0);
+    ASSERT_TRUE(r.error.empty()) << r.error;
+    dev->wait(dev->mark());
+    r.frame->release();
+    const Section& s = *f.data->find(d->overlay[0]->hash);
+    const std::uint32_t tpg = s.work.tiles_per_group;
+    for (bool complex : {false, true}) {
+      const std::uint32_t base = complex ? s.uniforms.complex_base : s.uniforms.simple_base;
+      const std::uint32_t tiles = complex ? s.uniforms.complex_n : s.uniforms.simple_n;
+      std::vector<Call> list;
+      for (const Call& c : calls)
+        if (c.complex == complex) list.push_back(c);
+      if (how == Cut::None) {
+        ASSERT_EQ(list.size(), tiles ? 1u : 0u) << complex;
+        if (tiles) {
+          EXPECT_EQ(list[0].base, base);
+          EXPECT_EQ(list[0].n, tiles);
+        }
+        continue;
+      }
+      ASSERT_GT(tiles, tpg) << "the fixture's " << (complex ? "complex" : "simple") << " list spans several workgroups";
+      ASSERT_EQ(list.size(), (tiles + tpg - 1) / tpg);
+      std::uint32_t next = base;
+      for (std::size_t k = 0; k < list.size(); ++k) {
+        EXPECT_EQ(list[k].base, next) << k;
+        EXPECT_EQ(list[k].n, k + 1 < list.size() ? tpg : tiles - tpg * std::uint32_t(k)) << k;
+        EXPECT_EQ(list[k].x, 1u) << k;
+        EXPECT_EQ(list[k].y, 1u) << k;
+        next += list[k].n;
+      }
+      EXPECT_EQ(next, base + tiles);
+    }
+  }
+}
+
 TEST(Overlay2dNode, AnEmptySectionStillResolvesEveryWideTile) {
   // Draws that cover nothing in the frame: the node exists (its step has draws) and its strips hold no command, so
   // every wide tile is in the simple list and the resolve writes zero records and ids everywhere (D8).

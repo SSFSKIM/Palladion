@@ -18,6 +18,7 @@
 // every wide tile, writing zero records and zero ids (D8).
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -53,6 +54,9 @@ struct Options {
   /// registration in one test registry gives none).
   const char* id = kImplementation;
   bool line = true;
+  /// Test-only: called by `record` with the arguments of each dispatch call, just before the call (the list, the
+  /// pushed block, the grid), so a test sees what reached the encoder. Null in production.
+  std::function<void(bool complex, const ResolvePush& push, std::uint32_t x, std::uint32_t y)> observe;
 };
 
 /// One dispatch of the resolve as `record` makes it: a list (simple or complex), its range of the list's tiles, and
