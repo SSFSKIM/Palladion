@@ -58,5 +58,5 @@ add_executable(pld-overlay2d-check tests/check_gpu_test.cpp)
 target_compile_options(pld-overlay2d-check PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 target_include_directories(pld-overlay2d-check PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 target_link_libraries(pld-overlay2d-check PRIVATE pld_overlay2d pld_overlay2d_control_shaders pld_render_tier0_gpu
-  pld_render_tier0_overlay pld_motion_composite pld_gpu_testkit GTest::gtest_main pld_gpu_test_guard)
+  pld_render_tier0_overlay pld_motion_composite pld_gpu_testkit GTest::gtest_main pld_gpu_test_guard pld_perf_pdl)
 set_target_properties(pld-overlay2d-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

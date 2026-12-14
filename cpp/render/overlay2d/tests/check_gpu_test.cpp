@@ -5,8 +5,9 @@
 // runs there).
 //
 // Corpus: the fixtures (fixtures.h) and the frames of each package in PLD_OVERLAY2D_PACKAGES ("<package>@<W>x<H>[,...]",
-// built by strips_corpus.py), under each shutter-step count of PLD_OVERLAY2D_STEPS ("1,8"). PLD_OVERLAY2D_FRAMES picks
-// the frames of each package entry:
+// built by strips_corpus.py), under each shutter-step count of PLD_OVERLAY2D_STEPS ("1,8"), and D20's descriptions of
+// the PDL capture in PLD_OVERLAY2D_PDL (W-math, one step, at each scale of PLD_OVERLAY2D_PDL_SCALES, "1,2" by default).
+// PLD_OVERLAY2D_FRAMES picks the frames of each package and capture entry:
 // - "all" (the default): every frame (the identity arms, run without validation once the covering battery passed);
 // - "cover": the covering subset (the validated battery). Each frame's shape signature is read on a trace device of
 //   the GPU's class: the passes its unit records, its section count and absent steps, and per section whether it has
@@ -39,6 +40,7 @@
 #include "palladion/gpu/trace.h"
 #include "palladion/scene/frame_program.h"
 #include "palladion/shaders/pld_overlay2d_control_shaders.h"
+#include "wmath.h"
 
 namespace palladion::render::overlay2d::test {
 namespace {
@@ -363,6 +365,47 @@ std::vector<Entry> corpus(PathStore& store, gpu::DeviceClass cls) {
     warmed = graph::Pipelines::warm(*reg, *trace, nullptr, &error);
     if (!warmed) ADD_FAILURE() << "the trace device's pipelines: " << error;
   }
+  const auto pick_frames = [&](Entry& e) {
+    const std::uint32_t frames = std::uint32_t(e.frames.size());
+    if (!cover || !warmed) {
+      for (std::uint32_t i = 0; i < frames; ++i) e.pick.push_back(i);
+    } else if (frames) {
+      const auto t0 = Clock::now();
+      std::map<std::string, std::pair<std::uint32_t, std::uint32_t>> shapes;  // signature -> (first frame, frames)
+      std::vector<std::string> of(frames);
+      std::set<std::string> with_ids, without_ids;  // the composite variants the entry reaches, by the ids request
+      for (std::uint32_t i = 0; i < frames; ++i) {
+        std::string error;
+        bool overlay = false;
+        of[i] = signature(*trace, reg, warmed, e, e.frames[i], overlay, error);
+        for (const std::string& v : composite_variants(*e.frames[i], e.steps, true, overlay)) with_ids.insert(v);
+        for (const std::string& v : composite_variants(*e.frames[i], e.steps, false, overlay)) without_ids.insert(v);
+        if (!error.empty()) ADD_FAILURE() << e.name << " frame " << i << ": its signature: " << error;
+        auto [it, fresh] = shapes.try_emplace(of[i], i, 0);
+        ++it->second.second;
+      }
+      std::set<std::uint32_t> pick{0, frames / 2};
+      for (const auto& [sig, firstAndCount] : shapes) pick.insert(firstAndCount.first);
+      e.pick.assign(pick.begin(), pick.end());
+      std::set<std::string> covered;
+      for (std::uint32_t i : e.pick) covered.insert(of[i]);
+      std::printf("{\"subset\": \"%s\", \"frames\": %u, \"signatures\": %zu, \"subset_frames\": %zu, "
+                  "\"subset_signatures\": %zu, \"seconds\": %.1f}\n",
+                  e.name.c_str(), frames, shapes.size(), e.pick.size(), covered.size(), since(t0));
+      for (const auto& [sig, firstAndCount] : shapes)
+        std::printf("{\"signature\": \"%s\", \"first\": %u, \"frames\": %u, \"shape\": \"%s\"}\n", e.name.c_str(),
+                    firstAndCount.first, firstAndCount.second, sig.c_str());
+      const auto list = [](const std::set<std::string>& v) {
+        std::string o;
+        for (const std::string& t : v) o += (o.empty() ? "" : ",") + t;
+        return o;
+      };
+      std::printf("{\"composite_variants\": \"%s\", \"with_ids\": \"%s\", \"without_ids\": \"%s\"}\n",
+                  e.name.c_str(), list(with_ids).c_str(), list(without_ids).c_str());
+      std::fflush(stdout);
+      EXPECT_EQ(covered.size(), shapes.size()) << e.name << ": the subset misses a signature";
+    }
+  };
   std::vector<std::string> run_scenes;
   for (std::string item; std::getline(ss, item, ',');) {
     const std::size_t at = item.rfind('@'), x = item.rfind('x');
@@ -393,49 +436,31 @@ std::vector<Entry> corpus(PathStore& store, gpu::DeviceClass cls) {
         if (!d) ADD_FAILURE() << path << " frame " << fr << " refused by N1";
         else e.frames.push_back(std::move(d));
       }
-      const std::uint32_t frames = std::uint32_t(e.frames.size());
-      if (!cover || !warmed) {
-        for (std::uint32_t i = 0; i < frames; ++i) e.pick.push_back(i);
-      } else if (frames) {
-        const auto t0 = Clock::now();
-        std::map<std::string, std::pair<std::uint32_t, std::uint32_t>> shapes;  // signature -> (first frame, frames)
-        std::vector<std::string> of(frames);
-        std::set<std::string> with_ids, without_ids;  // the composite variants the entry reaches, by the ids request
-        for (std::uint32_t i = 0; i < frames; ++i) {
-          std::string error;
-          bool overlay = false;
-          of[i] = signature(*trace, reg, warmed, e, e.frames[i], overlay, error);
-          for (const std::string& v : composite_variants(*e.frames[i], n, true, overlay)) with_ids.insert(v);
-          for (const std::string& v : composite_variants(*e.frames[i], n, false, overlay)) without_ids.insert(v);
-          if (!error.empty()) ADD_FAILURE() << e.name << " frame " << i << ": its signature: " << error;
-          auto [it, fresh] = shapes.try_emplace(of[i], i, 0);
-          ++it->second.second;
-        }
-        std::set<std::uint32_t> pick{0, frames / 2};
-        for (const auto& [sig, firstAndCount] : shapes) pick.insert(firstAndCount.first);
-        e.pick.assign(pick.begin(), pick.end());
-        std::set<std::string> covered;
-        for (std::uint32_t i : e.pick) covered.insert(of[i]);
-        std::printf("{\"subset\": \"%s\", \"frames\": %u, \"signatures\": %zu, \"subset_frames\": %zu, "
-                    "\"subset_signatures\": %zu, \"seconds\": %.1f}\n",
-                    e.name.c_str(), frames, shapes.size(), e.pick.size(), covered.size(), since(t0));
-        for (const auto& [sig, firstAndCount] : shapes)
-          std::printf("{\"signature\": \"%s\", \"first\": %u, \"frames\": %u, \"shape\": \"%s\"}\n", e.name.c_str(),
-                      firstAndCount.first, firstAndCount.second, sig.c_str());
-        const auto list = [](const std::set<std::string>& v) {
-          std::string o;
-          for (const std::string& t : v) o += (o.empty() ? "" : ",") + t;
-          return o;
-        };
-        std::printf("{\"composite_variants\": \"%s\", \"with_ids\": \"%s\", \"without_ids\": \"%s\"}\n",
-                    e.name.c_str(), list(with_ids).c_str(), list(without_ids).c_str());
-        std::fflush(stdout);
-        EXPECT_EQ(covered.size(), shapes.size()) << e.name << ": the subset misses a signature";
-      }
+      pick_frames(e);
       out.push_back(std::move(e));
     }
   }
   check_scenes(run_scenes);
+  // D20: a PDL capture (W-math) as descriptions, one step, at each render scale of PLD_OVERLAY2D_PDL_SCALES ("1,2":
+  // 1080p and 4K for W-math). Named "W-math" on its lines; nothing derived from the capture is printed but counts.
+  if (const char* pdl = std::getenv("PLD_OVERLAY2D_PDL"); pdl && *pdl) {
+    std::shared_ptr<PdlDescriptions> run;
+    try {
+      run = std::make_shared<PdlDescriptions>(perf::pdl::read(pdl));
+    } catch (const std::exception&) {
+      ADD_FAILURE() << "PLD_OVERLAY2D_PDL does not open";
+    }
+    const char* sv = std::getenv("PLD_OVERLAY2D_PDL_SCALES");
+    std::stringstream sc(sv && *sv ? sv : "1,2");
+    for (std::string t; run && std::getline(sc, t, ',');) {
+      const float scale = std::stof(t);
+      Entry e{"W-math scale " + t + " steps 1", {}, {}, 1, std::uint32_t(run->width(scale)),
+              std::uint32_t(run->height(scale)), [](const ir::Hash&) { return std::span<const std::uint8_t>{}; }, run};
+      for (std::uint32_t fr = 0; fr < run->frames(); ++fr) e.frames.push_back(run->frame(fr));
+      pick_frames(e);
+      out.push_back(std::move(e));
+    }
+  }
   return out;
 }
 
