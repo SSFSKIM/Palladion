@@ -1,0 +1,5 @@
+before ['under', 'a0', 'a1', 'over']
+play frame 1 ['under', 'over', 'a0', 'Square', 'a1']
+play frame 15 ['under', 'over', 'a0', 'Square', 'a1']
+play frame 29 ['under', 'over', 'a0', 'Square', 'a1']
+after ['under', 'over', 'b0', 'b1', 'b2']

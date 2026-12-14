@@ -1,19 +1,18 @@
-"""Presence from the scene-list model (C3 AD17, design M), stage A: the model runs in every
-compile and draws nothing on the default path; on the model's arm (`arms.MODEL`, reachable
-only from tests) it draws every scene it decides, and a scene with a stop is drawn by the
-tree's presence throughout.
+"""Presence from the scene-list model (C3 AD17, design M), stage C: the model runs in every
+compile and draws every scene it decides on the default path (the model's arm, `arms.MODEL`);
+a scene with a stop is drawn by the tree's presence throughout. The tree's arm (`arms.TREE`)
+draws every scene by the tree, as the default did before stage C.
 
 Proofs, over the recorded cases the SDK can write (`listdiff.cases`):
 
-- the default wire of every case is byte-equal to its wire with the model never run
-  (`arms.TREE_ONLY`): stage A changes no package;
-- on the model's arm, a case with a stop anywhere is byte-equal to its tree-only wire (the
-  fallback is per scene, the tree's code unchanged);
-- on the model's arm, every case the model decides draws the pinned Manim's record at every
-  play boundary `listdiff` reads (with the engine, every case is built: the ones its
-  provisional order writer cannot build are listed, `PROVISIONAL`).
-
-`provisional_z_rank`'s tests read as provisional: stage B replaces that writer.
+- the default wire of every case is its wire on the model's arm;
+- the tree's arm draws every case as the tree's presence alone does (`arms.TREE_ONLY`): the
+  model's verdicts are computed there and draw nothing;
+- a case with a stop anywhere is byte-equal on the default and with the model never run (the
+  fallback is per scene, the tree's code unchanged: AD17 binding 2);
+- every case the model decides draws the pinned Manim's record at every play boundary
+  `listdiff` reads (with the engine, every case is built: the ones the model's arm cannot
+  build are listed, `PROVISIONAL`).
 """
 
 from __future__ import annotations
@@ -29,12 +28,16 @@ from palladion.timeline import listpresence as LP
 from . import arms as A
 from . import listdiff as LD
 
-# Cases the model decides whose model-arm wire the engine rejects: the provisional order
-# writer's rank steps of one node at two edges that solve to one frame (stage C's writer must
-# not make these), and own0680, which the tree refuses (an Indicate and a FadeTransform move one
-# Dot at once) and the model's arm brings to the engine, which refuses the two clips.
-PROVISIONAL = {"gen0478": "z_index", "own0601": "z_index", "own0643": "z_index", "own0768": "z_index",
-               "own0680": "translation"}
+# Cases the model decides whose model-arm wire the engine rejects on the windows route, each with
+# the properties the engine names and why (`test_each_provisional_case_is_rejected_as_listed`
+# fails when one builds, so each stays listed only while its reason holds).
+PROVISIONAL = {
+    # (own0643, two rank steps of one node on a frame the tree does not prove apart, builds on the
+    # windows route since C3 AD17 stage C's fix wave: a finished stand-in no longer holds a rank)
+    # the tree refuses it (an Indicate and a FadeTransform move one Dot at once); the model's arm
+    # brings both clips to the engine
+    "own0680": (("scale", "translation"), "two absolute clips of one Dot at once"),
+}
 
 
 def _wire(case, arm):
@@ -83,20 +86,24 @@ def _built() -> dict:
         except Exception:  # noqa: BLE001 (refused: on every arm, below)
             out[name] = None
             continue
-        out[name] = (tree, _wire(case, None), _wire(case, A.MODEL), _verdicts(case))
+        out[name] = (tree, _wire(case, None), _wire(case, A.MODEL), _verdicts(case), _wire(case, A.TREE))
     return out
 
 
-def test_the_default_wire_is_the_tree_only_wire_in_every_case(built) -> None:
+def test_the_default_wire_is_the_models_arms_wire_in_every_case(built) -> None:
     wires = [w for w in built.values() if w is not None]
     assert len(wires) >= 400
-    assert [n for n, w in built.items() if w is not None and w[0] != w[1]] == []
+    assert [n for n, w in built.items() if w is not None and w[1] != w[2]] == []
+
+
+def test_the_trees_arm_draws_every_case_as_the_tree_alone_does(built) -> None:
+    assert [n for n, w in built.items() if w is not None and w[4] != w[0]] == []
 
 
 def test_a_case_with_a_stop_is_drawn_by_the_tree_throughout(built) -> None:
     stopped = {n: w for n, w in built.items() if w is not None and w[3].stop is not None}
     assert len(stopped) >= 20
-    assert [n for n, w in stopped.items() if w[2] != w[0]] == []
+    assert [n for n, w in stopped.items() if w[1] != w[0]] == []
 
 
 def test_every_case_the_model_decides_draws_manims_record_at_every_boundary(built) -> None:
@@ -117,15 +124,16 @@ def test_every_case_the_model_decides_builds_and_draws_manims_record(built_windo
         return subprocess.run([pld_ir.exe, "build", str(tmp / "case.wire"), "-o", str(tmp / "case.pldn")],
                               capture_output=True).returncode == 0
 
-    import json
-
     cases = LD.cases()
-    tree_rejected = {n for n, r in json.loads(LD.RESIDUE.read_text()).items() if "rejected" in r}
+
+    def tree_rejected(n: str) -> bool:  # built on the tree's arm here, not read from a list the model's arm wrote
+        return LD.reading(cases[n], build, A.TREE) == {"rejected": True}
+
     decided = [n for n, w in built.items() if w is not None and w[3].stop is None]
     wrong = {}
     for n in decided:
         got = LD.reading(cases[n], build, A.MODEL)
-        if got is None or got == {"rejected": True} and (n in PROVISIONAL or n in tree_rejected):
+        if got is None or got == {"rejected": True} and (n in PROVISIONAL or tree_rejected(n)):
             continue  # Manim's record, or a case the engine rejects on the tree's arm too
         wrong[n] = got
     assert wrong == {}
@@ -134,10 +142,10 @@ def test_every_case_the_model_decides_builds_and_draws_manims_record(built_windo
 def test_a_source_another_group_holds_is_drawn_by_the_model_as_manim_draws_it() -> None:
     """Row 9 (`p` in `g` and `h`, `ReplacementTransform(p, t)`, then `FadeOut(g)`): the tree
     takes `p` off at the end, Manim's list still draws it through `h`; the two arms' wires
-    differ, so the wrong picture is the tree's."""
+    differ, so the wrong picture is the tree's, and the default draws the model's."""
     case = LD.cases()["row9"]
-    assert LD.reading(case) is not None and LD.reading(case, arm=A.MODEL) is None
-    assert _wire(case, None) != _wire(case, A.MODEL)
+    assert LD.reading(case, arm=A.TREE) is not None and LD.reading(case) is None
+    assert _wire(case, A.TREE) != _wire(case, None)
 
 
 def test_a_member_replacing_later_in_a_succession_leaves_its_source_drawn_until_it_starts(pld_ir) -> None:
@@ -244,14 +252,16 @@ def test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists
     assert left == set(), f"rows no recorded case plays with Manim's lists: {sorted(f'{c.__name__} as {m.__name__}' for c, m in left)}"
 
 
-def test_an_add_of_no_length_beside_a_longer_animation_is_a_stop(tmp_path, monkeypatch, windows_route) -> None:
+def test_an_add_of_no_length_beside_a_longer_animation_begins_with_it(tmp_path, monkeypatch, windows_route) -> None:
     """`rows.json`'s `zero`: Manim plays an `Add` at its default run time of 0 beside a
     longer animation as one play, whose adds come before the `Add`'s set-up; the SDK's
-    `Parallel` makes the `Add` a play of its own beside the other's, with no proven order
-    between them, and in `zero_beside_indicate` the lists come out otherwise in authored
-    order. The model's replay of Manim's one play leaves Manim's lists; the compile's model
-    stops at each (the owners' refusal, which the replacement after meets first on the
-    default path, turned off)."""
+    `Parallel` makes the `Add` a play of its own beside the other's (their ends differ). The
+    model begins the two as Manim's one play (`scenelist._CoBegin`: its two phases over the
+    animations in authored order), so it decides each case, where it stopped at "two edits
+    with no proven order" before C3 AD17 stage C's fix wave (the two begins are one edit, and
+    the `Add`'s end edits nothing). `zero_beside_indicate` compiles to Manim's lists on the
+    default path, and every case does with the owners' refusal, which the replacement after
+    meets first, turned off."""
     import runpy
 
     import palladion.timeline.owners as owners
@@ -261,16 +271,17 @@ def test_an_add_of_no_length_beside_a_longer_animation_is_a_stop(tmp_path, monke
 
     for case in TO.ROWS["zero"]:
         Replay(case).run(guard=True)
-    with pytest.raises(AssertionError):  # the SDK's plays, unordered, in authored order: not Manim's lists
-        TO._compiled_as_in_manim(next(c for c in TO.ROWS["zero"] if c["name"] == "zero_beside_indicate"), tmp_path)
+    TO._compiled_as_in_manim(next(c for c in TO.ROWS["zero"] if c["name"] == "zero_beside_indicate"), tmp_path)
     monkeypatch.setattr(owners, "table", lambda compiler: owners.Owners())
     monkeypatch.setattr(owners, "refuse", lambda compiler: None)
     stops = {}
     for case in TO.ROWS["zero"]:
         path = tmp_path / f"{case['name']}.py"
         path.write_text(TO.Script(case).source()[0])
-        stops[case["name"]] = _stop_of(runpy.run_path(str(path))["s"]) or ""
-    assert len(stops) == 4 and all(v.startswith("two edits with no proven order: ") for v in stops.values()), stops
+        stops[case["name"]] = _stop_of(runpy.run_path(str(path))["s"])
+    assert len(stops) == 4 and not any(stops.values()), stops
+    for case in TO.ROWS["zero"]:
+        TO._compiled_as_in_manim(case, tmp_path)
 
 
 def test_a_succession_holding_a_succession_is_a_stop() -> None:
@@ -638,7 +649,7 @@ def test_where_manim_raises_or_two_edits_have_no_proven_order_the_model_stops(na
     assert v.stop is not None and v.stop.startswith(stop), v.stop
 
 
-def test_edits_with_no_proven_order_are_a_stop_whatever_they_reach(windows_route) -> None:
+def test_edits_with_no_proven_order_are_a_stop_whatever_they_reach(beyond_proved, windows_route) -> None:
     """A native shape: a long Wait beside a Sequential of fades and an anchored Indicate of
     another shape. Nothing proves where the Indicate falls among the fades (an anchor makes
     the Parallel's times the solve's), and either order gives other lists (the Indicate's
@@ -652,7 +663,7 @@ def test_edits_with_no_proven_order_are_a_stop_whatever_they_reach(windows_route
     assert (_stop_of(s) or "").startswith("two edits with no proven order")
 
 
-def test_two_introductions_of_one_shape_with_no_proven_order_are_a_stop(windows_route) -> None:
+def test_two_introductions_of_one_shape_with_no_proven_order_are_a_stop(beyond_proved, windows_route) -> None:
     """`FadeIn(a).at(5)` beside `FadeIn(a).at(1)`: authored order is no stand-in for time."""
     s = TL.Scene(fps=30)
     a = P.Square()
@@ -660,7 +671,7 @@ def test_two_introductions_of_one_shape_with_no_proven_order_are_a_stop(windows_
     assert (_stop_of(s) or "").startswith("two edits with no proven order")
 
 
-def test_a_wait_needs_no_order_against_edits() -> None:
+def test_a_wait_needs_no_order_against_edits(beyond_proved) -> None:
     """A Wait edits no list, so its place among the edits beside it changes nothing."""
     s = TL.Scene(fps=30)
     a, b = P.Square(), P.Circle()
@@ -669,7 +680,7 @@ def test_a_wait_needs_no_order_against_edits() -> None:
     assert _stop_of(s) is None
 
 
-def test_a_wait_beside_edits_is_an_edit_where_the_scene_has_a_foreground(windows_route) -> None:
+def test_a_wait_beside_edits_is_an_edit_where_the_scene_has_a_foreground(beyond_proved, windows_route) -> None:
     """Manim's `Scene.add`, which a Wait's play runs on its empty mobject, takes the
     foreground families out and appends them again, splitting an entry whose family holds
     a foreground mobject: with `f` foreground and `g = VGroup(p, f)`, the Wait's add then
@@ -684,7 +695,7 @@ def test_a_wait_beside_edits_is_an_edit_where_the_scene_has_a_foreground(windows
     assert (_stop_of(s) or "").startswith("two edits with no proven order")
 
 
-def test_on_a_frame_an_outer_parallel_proves_shared_an_end_comes_before_a_begin_or_the_model_stops() -> None:
+def test_on_a_frame_an_outer_parallel_proves_shared_an_end_comes_before_a_begin_or_the_model_stops(beyond_proved) -> None:
     """The one-frame case below with the FadeOut inside a Parallel of its own: the outer
     Parallel's windows put FadeIn(b)'s begin and FadeOut(b)'s end on one frame, though each
     sits in a timed Parallel of its own."""
@@ -697,7 +708,7 @@ def test_on_a_frame_an_outer_parallel_proves_shared_an_end_comes_before_a_begin_
 
 
 @pytest.mark.parametrize("fade_out_first", [False, True])
-def test_on_one_frame_an_end_comes_before_a_begin_or_the_model_stops(fade_out_first) -> None:
+def test_on_one_frame_an_end_comes_before_a_begin_or_the_model_stops(beyond_proved, fade_out_first) -> None:
     """`FadeOut(b)` ends on the frame `FadeIn(b)` begins, in two branches of a timed
     Parallel. Manim's plays give an instant's clean-ups before its set-ups (b taken off,
     then brought back on); the model's canonical order takes one frame's events in authored
@@ -716,20 +727,32 @@ def test_on_one_frame_an_end_comes_before_a_begin_or_the_model_stops(fade_out_fi
         assert (stop or "").startswith("on one frame the model takes a begin before an end")
 
 
-# -- the provisional order writer (stage A; replaced in stage B) --------------------------------
-def test_provisional_z_rank_refuses_an_expression_z_index() -> None:
+# -- the model's order writer (stage B': `paint_rank`) ----------------------------------------
+def test_the_models_writer_writes_paint_rank_and_leaves_the_authored_z_index() -> None:
+    """On the model's arm each top node's place in the model's order is its `paint_rank`
+    (`PresenceMixin.write_model_order`); `z_index` stays what the author wrote, an expression
+    included, so a re-placed scene with one builds (stage A's writer refused it)."""
+    from palladion.ir import schema_fb as fb
+
+    from .wiremodel import Model
+
     s = TL.Scene(fps=30)
-    t = P.ValueTracker(0.0)
-    a, b = P.Square(), P.Circle()
+    t = P.ValueTracker(0.0, key="t")
+    a, b = P.Square(key="a"), P.Circle(key="b")
     a.node.z_index = t.value * 0 + 1
-    s.add(t, a)
-    s.timeline = TL.Sequential(P.FadeIn(b))
-    s.to_wire()  # the default arm: one placement each, no rank written
-    with pytest.raises(NotImplementedError, match="provisional writer of the model's paint order"):
-        A.wire(s, A.MODEL)
+    s.add(t, a, b)
+    s.timeline = TL.Sequential(P.FadeOut(b), P.FadeIn(b))
+    assert _stop_of(s) is None
+    model = Model(A.wire(s, A.MODEL))
+    Z, R = fb.PropertyId.ZIndex, fb.PropertyId.PaintRank
+    ia, ib = model.node("a"), model.node("b")
+    assert not model.clips(ia, Z) and not model.clips(ib, Z)
+    assert (ib, Z) not in model.base  # b's z_index is its default, never written
+    assert model.base[(ia, R)] < model.base[(ib, R)] and [c.end[0] for c in model.clips(ib, R)] == []
+    assert a.node.base("z_index") is not None and b.z_index == 0
 
 
-def test_an_alignment_with_a_play_open_beside_it_is_guarded_as_the_run_guards_it(monkeypatch) -> None:
+def test_an_alignment_with_a_play_open_beside_it_is_guarded_as_the_run_guards_it(beyond_proved, monkeypatch) -> None:
     """`ReplacementTransform(g, t)` aligns `g` with a copy of `t` of the same shape, so the
     exact alignment record marks nothing; but a `ReplacementTransform` of `g`'s member `p`,
     which writes into `g`'s members, runs in a branch open beside it, in a timed Parallel. The model does not follow what another
@@ -926,3 +949,121 @@ def test_the_sdks_native_classes_are_exactly_its_list() -> None:
     assert not failed, failed
     assert {c for c in found if LP._native_class(c)} == set(LP.NATIVE_SDK()), \
         sorted(f"{c.__module__}.{c.__qualname__}" for c in found if LP._native_class(c))
+
+
+def test_each_provisional_case_is_rejected_as_listed(windows_route, pld_ir) -> None:
+    """The engine rejects every `PROVISIONAL` case's model's-arm wire on the windows route,
+    naming exactly the listed properties: a change that builds one, or rejects it for another
+    reason, fails here until the list says so."""
+    import json
+
+    for n, (props, _why) in PROVISIONAL.items():
+        case = LD.cases()[n]
+        (pld_ir.tmp / "case.wire").write_bytes(_wire(case, A.MODEL))
+        p = subprocess.run([pld_ir.exe, "build", str(pld_ir.tmp / "case.wire"), "-o", str(pld_ir.tmp / "case.pldn")],
+                           capture_output=True, text=True)
+        assert p.returncode != 0, n
+        named = {json.loads(line)["message"].split(" (the node")[0].rsplit(".", 1)[-1]
+                 for line in (p.stderr or p.stdout).splitlines() if line.startswith("{")}
+        assert named == set(props), (n, named)
+
+
+def _overlay_keys(pld_ir, wire: bytes, name: str) -> list:
+    """Each frame's overlay key (`pld-ir keys`) of the package built from `wire`."""
+    import json
+
+    src, pkg = pld_ir.tmp / f"{name}.wire", pld_ir.tmp / f"{name}.pldn"
+    src.write_bytes(wire)
+    b = subprocess.run([pld_ir.exe, "build", str(src), "-o", str(pkg)], capture_output=True, text=True)
+    assert b.returncode == 0, b.stderr
+    k = subprocess.run([pld_ir.exe, "keys", str(pkg)], capture_output=True, text=True, check=True)
+    return [json.loads(line)["overlay"] for line in k.stdout.splitlines() if line.strip()]
+
+
+@pytest.mark.parametrize("route", ["solved", "windows"])
+def test_a_fade_copy_draws_below_a_source_the_foreground_holds(route, pld_ir, request) -> None:
+    """gen0296 (the oracle's stage C check against trunk): in its second FadeTransformPieces
+    play (frames 61-89), x0 in the foreground, the release draws the copy below x0
+    (`[t1, x1, a4', x0]`), as trunk's tree does. Manim's camera draws the fade's group (source,
+    copy) where its play appended it, and x0 at its last place, the foreground's
+    (`listpresence._drawn_and_copies`), so the default writer draws those frames as the tree."""
+    request.getfixturevalue("needs_solver" if route == "solved" else "windows_route")
+    case = LD.cases()["gen0296"]
+    head = _overlay_keys(pld_ir, LD.scene_of(case).to_wire(), "head")
+    tree = _overlay_keys(pld_ir, LD.scene_of(case)._to_wire(LP.TREE), "tree")
+    assert len(head) == len(tree) >= 90
+    assert [f for f in range(61, 90) if head[f] != tree[f]] == []
+
+
+# The 8 cases V10's 48-case check found reversed at f8bf543a1 (`stagec-f8bf-8.md`): each fade
+# transform's target is a group, and the release draws its copy's members L'.0 ... L'.N in
+# order, as trunk's tree does; (the play's frames after its first, where the copy shows).
+FADE_GROUP_TARGETS = {"gen0110": (1, 30), "gen0210": (31, 60), "gen0258": (1, 30), "gen0452": (61, 90),
+                      "gen0509": (61, 90), "gen0513": (31, 60), "own0116": (1, 30), "own0242": (1, 30)}
+
+
+@pytest.mark.parametrize("name", list(FADE_GROUP_TARGETS))
+def test_a_fade_copys_members_paint_in_the_targets_order(name) -> None:
+    """Manim's FadeTransform plays Group(source, target.copy()), whose family draws the
+    copy's members in the target's order. The default writer places each of a fade's copies
+    above the same node, after the copies before it, so they keep that order: each copy top
+    paints in the order the compile made them (the target's family order)."""
+    from palladion.ir import schema_fb as fb
+
+    from .wiremodel import Model
+
+    case = LD.cases()[name]
+    sc = LD.scene_of(case)
+    m = Model(sc.to_wire())
+    read = LD.Read(m, LD.solve(m, int(sc.frame_rate)))
+    top = [i for i in range(m.comp.NodesLength()) if m.parents[i] == 0]
+    copies = [i for i in top if m.keys[i] is None]
+    lo, hi = FADE_GROUP_TARGETS[name]
+    for f in (lo, (lo + hi) // 2, hi - 1):
+        shown = [i for i in copies if read.prop(i, fb.PropertyId.Visible, f)[0] > 0.5
+                 and read.prop(i, fb.PropertyId.Opacity, f)[0] > 0]
+        assert len(shown) >= 2, f"frame {f}"
+        ranks = [read.prop(i, fb.PropertyId.PaintRank, f)[0] for i in shown]
+        assert ranks == sorted(ranks), f"frame {f}: the copy's members paint out of the target's order"
+
+
+@pytest.mark.parametrize("route", ["solved", "windows"])
+@pytest.mark.parametrize("name", list(FADE_GROUP_TARGETS))
+def test_a_fade_of_a_group_target_draws_as_the_release(name, route, pld_ir, request) -> None:
+    """Over the fade's frames the default writer draws each of the 8 as trunk's tree, whose
+    order V10's record shows equal to the release's (`L'.0 ... L'.N`, the block in its slot)."""
+    request.getfixturevalue("needs_solver" if route == "solved" else "windows_route")
+    case = LD.cases()[name]
+    head = _overlay_keys(pld_ir, LD.scene_of(case).to_wire(), "head")
+    tree = _overlay_keys(pld_ir, LD.scene_of(case)._to_wire(LP.TREE), "tree")
+    lo, hi = FADE_GROUP_TARGETS[name]
+    assert len(head) == len(tree) >= hi
+    assert [f for f in range(lo, hi) if head[f] != tree[f]] == []
+
+
+def test_a_fade_copy_below_every_top_node_keeps_its_members_order() -> None:
+    """A fade of a foreground source into a group of three: Manim's lists are
+    `[Group(x0, t1'), x0]`, so the camera draws `t2', t3', t4', x0` (each object at its last
+    place): the copy below every top node (`_drawn_and_copies` gives it no node below), its
+    members in the target's order, the source above them."""
+    from palladion.ir import schema_fb as fb
+
+    from .wiremodel import Model
+
+    case = {"name": "fade-below-all", "leaves": {"x0": "Circle", "t2": "Square", "t3": "Star", "t4": "Triangle"},
+            "groups": [["t1", ["t2", "t3", "t4"]]],
+            "steps": [["add_foreground", ["x0"]], ["play", [{"a": "FadeTransform", "m": "x0", "t": "t1",
+                                                              "label": "a1"}]]]}
+    sc = LD.scene_of(case)
+    m = Model(sc.to_wire())
+    read = LD.Read(m, LD.solve(m, int(sc.frame_rate)))
+    top = [i for i in range(m.comp.NodesLength()) if m.parents[i] == 0]
+    for f in (1, 15, 29):
+        shown = [i for i in top if read.prop(i, fb.PropertyId.Visible, f)[0] > 0.5
+                 and read.prop(i, fb.PropertyId.Opacity, f)[0] > 0]
+        order = sorted(shown, key=lambda i: (read.prop(i, fb.PropertyId.ZIndex, f)[0],
+                                             read.prop(i, fb.PropertyId.PaintRank, f)[0]))
+        copies = [i for i in order if m.keys[i] is None]
+        assert len(copies) == 3, f"frame {f}"
+        assert copies == sorted(copies), f"frame {f}: the copy's members paint out of the target's order"
+        assert [m.keys[i] for i in order] == [None, None, None, "x0"], f"frame {f}"
