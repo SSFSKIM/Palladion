@@ -939,6 +939,7 @@ def _context(source, who, handle, watch, carried=None, whole: bool = True):
         written = watch.end(call, own + [r._real for r in call.views.values()], whole)  # on an exception too
         _carry_records(call)
         _carry_back(applied)
+        watch.carried(applied)  # what the carry took back is the handles' own again
     _refuse_sdk_writes(written, who)
 
 
@@ -1105,7 +1106,14 @@ class _Watch:
         """At a call's start, after the carry put its state (`carried`: `(handle, values)` each)."""
         if self.values is None:
             return self._full()
-        for h, put in carried:  # only the names the carry put: a change elsewhere stays one
+        self.carried(carried)
+
+    def carried(self, carried) -> None:
+        """The names the carry put on or took back from the handles (`_carry_in`, `_carry_back`),
+        read again: only those, so a change elsewhere stays one."""
+        if self.values is None:
+            return
+        for h, put in carried:
             i = self.at.get(id(h))
             if i is None:
                 continue
@@ -1157,6 +1165,8 @@ class _Watch:
         """`end`'s reading of every handle's names, after a frame's calls read only what each
         reached: what they changed elsewhere put back, its undrawn state merged into `carried`
         (the calls succeeded), and `(handle, names, in_place)` for the rest."""
+        if self.values is None:  # no call yet
+            return []
         if list(map(len, self.dicts)) != self.lens:
             return self._put_back(self._by_name(), [], True, carried)
         values, found = list(_chain(map(dict.values, self.dicts))), {}

@@ -1105,3 +1105,25 @@ def test_the_loops_builder_reads_a_handle_no_call_reached_once_a_frame():
                                              r"key='far'>, which the SDK keeps for the object itself"):
         b.settle(1)
     assert "_z_index" not in far.__dict__ or far._z_index != 3
+
+
+def test_the_frames_settle_keeps_what_the_carry_put_and_took_back():
+    """The carry puts a handle's carried state on it for a call and takes it back after: the
+    frame's settle reads neither as a change (it refused the carried background record, and
+    would have carried the handle's own sheen back over the turned one)."""
+    from palladion.mobject import manim_math as mm
+    from palladion.theme.colors import PURE_RED
+
+    d = dot("d")
+    original = d.sheen_direction
+    b = bake.Builder(bake._Working(None), handles=[d])
+    b.per_frame = True
+    b.settle(0)  # before any call: nothing to read
+    seen = []
+    for k, fn in enumerate([lambda m: m.set_stroke(color=PURE_RED, background=True).rotate(0.5),
+                            lambda m: seen.append((m.get_stroke_color(background=True), m.get_sheen_direction()))]):
+        b.call(d, [(fn, None)], k + 1)
+        b.settle(k + 1)
+    assert seen[0][0].to_hex() == PURE_RED.to_hex()
+    np.testing.assert_allclose(seen[0][1], mm.rotate_vector(original, 0.5, C.OUT))
+    assert d.sheen_direction is original
