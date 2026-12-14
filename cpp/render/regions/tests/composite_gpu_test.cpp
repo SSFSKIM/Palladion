@@ -13,6 +13,7 @@
 #include "palladion/shaders/pld_regions_check_shaders.h"
 
 namespace palladion::render::regions {
+void record_rectangle(graph::RecordContext&, Rect);
 namespace {
 using namespace graph;
 namespace tk = gpu::testkit;
@@ -183,7 +184,8 @@ std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool 
   m.domain = schema::RadiometricDomain::SceneReferred;
   for (U k = 0; k < (moving ? n : 1); ++k) {
     auto pose = identity;
-    pose[12] = float(3 + k * 2);
+    // A disjoint column on two tile rows, in the ragged rightmost group.
+    pose[12] = float(k == 6 ? width - 3 : 3 + k * 2);
     m.model.push_back(pose);
   }
   builder.draw3(m);
@@ -198,28 +200,83 @@ std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool 
   return builder.finish();
 }
 
+// Trial driver until N3's rectangle context lands. Split each template into
+// disjoint partial writes; cuts inside 8x8 tiles mean a
+// spill across a boundary repeats a shutter contribution in another region.
+constexpr Rect cuts[] = {
+    {0, 10, width, 11}, {13, 0, width, 10}, {0, 17, width, height},
+    {0, 0, 13, 10}, {0, 11, 5, 17}, {5, 11, 21, 17}, {21, 11, width, 17}};
+constexpr U pieces = std::size(cuts);
+
+void regional(Registry& r) {
+  Registry base;
+  register_today_kinds(base);
+  register_engine_forms(base);
+  register_composite(base);
+  for (const char* name : {kOverlay, kPicture, kPicking}) ASSERT_TRUE(r.add_form(*base.form(name)));
+  auto i = *base.implementation("engine.composite", "motion.composite");
+  auto& x = i.exec;
+  x.plan = [whole = x.plan](std::span<const NodeShape> nodes, const PlanContext& pc) {
+    auto f = whole(nodes, pc);
+    auto steps = std::move(f.passes);
+    f.passes.clear();
+    for (const auto& step : steps)
+      for (U part = 0; part < pieces; ++part) {
+        auto p = step;
+        for (auto& use : p.uses)
+          if (use.access == gpu::Access::Write) {
+            use.parts = pieces;
+            use.part = part;
+          }
+        f.passes.push_back(std::move(p));
+      }
+    return f;
+  };
+  x.sizes = [whole = x.sizes](const SizeContext& c) {
+    Fragment f = c.fragment;
+    f.passes.resize(f.passes.size() / pieces);
+    return whole({c.nodes, f, c.width, c.height, c.slot_bytes_limit, c.dispatch_limit, c.learned, c.frame});
+  };
+  x.record = [](RecordContext& c) {
+    const auto index = c.template_index;
+    c.template_index = index / pieces;
+    record_rectangle(c, cuts[index % pieces]);
+    c.template_index = index;
+  };
+  std::string error;
+  ASSERT_TRUE(r.add_implementation(i, &error)) << error;
+  for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &error)) << error;
+}
+
 TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
   PLD_GPU_OPEN(d, tk::options());
   ASSERT_TRUE(tk::options().validation && d->validationState().api);
   if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
-  Registry r;
-  register_today_kinds(r);
-  register_engine_forms(r);
-  register_graph_tuning(r);
-  register_composite(r);
-  Component sink;
-  sink.name = "pixels";
-  sink.kind = gpu::SlotKind::Bytes;
-  sink.memory = gpu::Memory::Readback;
-  sink.record_bytes = 16;
-  ASSERT_TRUE(r.add_form({"check.out", {sink}, "exact"}));
-  fixture(r, View, "engine.view3d", {kY10, kIds, {}}, "csView");
-  fixture(r, Overlay, "engine.overlay2d", {kOverlay, kIds, {}}, "csOverlay");
-  fixture(r, Capture, "engine.encode", {"check.out", "", {{kPicture}}}, "csCapture");
+  auto setup = [](Registry& r, bool split) {
+    register_today_kinds(r);
+    register_engine_forms(r);
+    register_graph_tuning(r);
+    if (split) { ASSERT_NO_FATAL_FAILURE(regional(r)); } else register_composite(r);
+    Component sink;
+    sink.name = "pixels";
+    sink.kind = gpu::SlotKind::Bytes;
+    sink.memory = gpu::Memory::Readback;
+    sink.record_bytes = 16;
+    ASSERT_TRUE(r.add_form({"check.out", {sink}, "exact"}));
+    fixture(r, View, "engine.view3d", {kY10, kIds, {}}, "csView");
+    fixture(r, Overlay, "engine.overlay2d", {kOverlay, kIds, {}}, "csOverlay");
+    fixture(r, Capture, "engine.encode", {"check.out", "", {{kPicture}}}, "csCapture");
+  };
+  Registry r, cut;
+  ASSERT_NO_FATAL_FAILURE(setup(r, false));
+  ASSERT_NO_FATAL_FAILURE(setup(cut, true));
+  Runner rects{*d, cut.freeze(), {}};
   Runner runner{*d, r.freeze(), {}};
   std::string why;
   runner.pipelines = Pipelines::warm(*runner.registry, *d, nullptr, &why);
   ASSERT_TRUE(runner.pipelines) << why;
+  rects.pipelines = Pipelines::warm(*rects.registry, *d, nullptr, &why);
+  ASSERT_TRUE(rects.pipelines) << why;
   // Two steps have no sparse interior passes. The fixed-overlay path must
   // still preserve the final contribution and the opening pose's IDs.
   auto two = scene_for(2, true, false, 19);
@@ -249,6 +306,12 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
       ASSERT_NO_FATAL_FAILURE(runner.run(*scene, n, view, false, false, true, full));
       ASSERT_NO_FATAL_FAILURE(runner.run(*scene, n, view, true, false, true, sparse));
       ASSERT_NO_FATAL_FAILURE(runner.run(*scene, n, view, true, false, false, colour));
+      for (bool restrict : {false, true}) {
+        Output sliced;
+        ASSERT_NO_FATAL_FAILURE(rects.run(*scene, n, view, restrict, false, true, sliced));
+        ASSERT_EQ(full.ids, sliced.ids);
+        ASSERT_EQ(std::memcmp(full.picture.data(), sliced.picture.data(), width * height * 16), 0) << restrict;
+      }
       ASSERT_EQ(full.ids, sparse.ids);
       ASSERT_EQ(full.ids[10 * width + 3], 42u);
       ASSERT_EQ(full.ids[10 * width + 4], 43u);
@@ -267,6 +330,10 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
         EXPECT_NEAR(full.picture[10 * width + 3][0], split ? red / 2 : red, 1e-6);
         EXPECT_NEAR(full.picture[10 * width + 3][2], split ? .5f : 0.f, 1e-6);
         EXPECT_FLOAT_EQ(full.picture[width + 1][1], 0.f);
+        if (moving && !split) {
+          EXPECT_GT(full.picture[10 * width + width - 1][0], 0.f);
+          EXPECT_GT(full.picture[17 * width + width - 1][0], 0.f);
+        }
       }
       if (moving && !split) {
         Output wrong;
