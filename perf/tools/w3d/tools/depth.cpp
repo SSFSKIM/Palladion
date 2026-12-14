@@ -51,7 +51,7 @@ void run(rhi::Device& d, unsigned width,unsigned height,unsigned layers,bool val
     in.snapshot=frames[(j+int(count))%frames.size()];
     fr::CpuFrame cpu[2];
     for(int k=0;k<2;k++){
-      int arm=(j+2+k)%2;
+      int arm=(j+int(count)+k)%2;
       auto t0=Clock::now();
       auto out=r[arm]->render(in);
       auto t1=Clock::now();
