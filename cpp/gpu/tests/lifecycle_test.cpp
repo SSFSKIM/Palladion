@@ -2019,6 +2019,7 @@ struct AgentSpec {
     int root = 0;           // with no child budget, the root it admits on: 0 frame, 1 resident, 2 derived
     uint64_t product = 0;   // a product of two byte components of this size each, on the derived budget
     uint64_t planes = 0;    // a surface of two byte planes of this size each, on the surface budget
+    bool bare = false;      // a range's owner waits with the epoch it read before the attempt, not the refusal's ticket
 };
 
 struct PWorld {
@@ -2075,6 +2076,9 @@ public:
         Builder b;
         b.fill(b.scratch(256));
         graph_ = b.build();
+        Builder e;  // a frame with no memory of its own (surfaces only) submits a pass that names nothing
+        e.compute({});
+        emptyGraph_ = e.build();
         for (size_t i = 0; i < w.agents.size(); ++i)
             if (w.agents[i].admitted) {
                 const Admission a = d().admit(budgetOf(int(i)), reservation(int(i)));
@@ -2327,7 +2331,7 @@ private:
             case P::RangeHeld: return a.range && !s.range && !s.held && s.wait == Wait::None && !anyHeld;
             case P::Resume: return s.held;
             case P::Grow: return a.grow && s.frame && !s.released && s.wait == Wait::None;
-            case P::Submit: return a.scratch >= 256 && s.frame && !s.released && s.wait == Wait::None && s.pending == 0;
+            case P::Submit: return s.frame && !s.released && s.wait == Wait::None && s.pending == 0;
             case P::Release: return s.frame && !s.released;
             case P::Range: return a.range && !s.range && !s.held && s.wait == Wait::None;
             case P::ReleaseRange: return bool(s.range);
@@ -2445,10 +2449,12 @@ private:
 
     void submit(int i) {
         St& s = st_[i];
-        auto rec = d().record(s.frame, graph_);
+        const bool memory = w_.agents[i].scratch >= 256;
+        auto rec = d().record(s.frame, memory ? graph_ : emptyGraph_);
         if (rec->state() != RecordingState::Recording) return fail("record refused: " + rec->refusal(), "record refused");
         List* l = rec->list(0);
-        l->fill(0, 0, 16, 0);
+        if (memory) l->fill(0, 0, 16, 0);
+        else l->compute(0)->end();
         l->end();
         const SegmentRef ref{rec, 0};
         if (!d().submit(std::span<const SegmentRef>(&ref, 1))) return fail("submit refused: " + rec->refusal(), "submit refused");
@@ -2534,8 +2540,8 @@ private:
         reached(byDevice ? "a range refused by the device" : "a range refused by its budget");
         s.wait = Wait::Room;
         sampled(i, since);
-        (void)epoch;  // the refusal's ticket, not the epoch read before (Budget::whenRoom)
-        d().residentBudget().whenRoom(r->roomEpoch(), [this, i] { logCall(i, Call::Room); });
+        // The refusal's ticket (Budget::whenRoom), or a bare epoch read before the attempt.
+        d().residentBudget().whenRoom(w_.agents[i].bare ? epoch : r->roomEpoch(), [this, i] { logCall(i, Call::Room); });
     }
 
     void product(int i) {
@@ -2659,7 +2665,7 @@ private:
     std::vector<St> st_;
     std::vector<std::shared_ptr<Surface>> surfaces_;
     std::vector<Budget*> children_;
-    PassGraph graph_;
+    PassGraph graph_, emptyGraph_;
     std::deque<int> pending_;
     std::vector<Return> returns_;
     std::map<int, uint64_t> liveAt_;  // the device's live bytes as each operation began
@@ -2892,6 +2898,18 @@ PWorld creationWorld() {
     w.mustReach = {"a product refused by the device", "a surface refused"};
     return w;
 }
+// Ranges whose owners wait with a bare epoch read before the attempt (called on any real return under the root).
+PWorld residentBareWorld() {
+    PWorld w;
+    w.name = "pressure-resident-bare";
+    AgentSpec r1{"R1"}, r2{"R2"};
+    r1.range = r2.range = 32 * KiB, r1.bare = r2.bare = true;
+    w.agents = {r1, r2};
+    w.alphabet = {P::Range, P::ReleaseRange, P::Reclaim, P::Cap, P::Uncap};
+    w.depth = 5;
+    w.mustReach = {"a range refused by the device"};
+    return w;
+}
 // Admissions on the resident root beside ranges whose reservations are held while their memory is made.
 PWorld residentAdmitWorld() {
     PWorld w;
@@ -2944,6 +2962,7 @@ PWorld childCircleWorld() {
 }
 TEST(Pressure, CreationsUnderACappedDevice) { explore(creationWorld()); }
 TEST(Pressure, AGrowthCircleUnderAChildBudget) { explore(childCircleWorld()); }
+TEST(Pressure, RangesWaitingOnABareEpoch) { explore(residentBareWorld()); }
 TEST(Pressure, AdmissionsOnTheResidentRootBesideHeldRanges) { explore(residentAdmitWorld()); }
 TEST(Pressure, AChunkLentAtTheBound) { explore(lentWorld()); }
 TEST(Pressure, ASurfaceWaitedForOnTwoRoots) { explore(surfaceRootsWorld()); }
@@ -2962,8 +2981,11 @@ const Named kNamed[] = {
     {"StaleFlag", poolWorld, {"admit-held(A)", "admit(B)", "resume(A)", "cap", "admit(C)"}, true},
     {"C2", poolWorld, {"admit(A)", "release(A)", "admit(B)"}, false},
     {"C3", surfaceWorld, {"admit(X)", "admit(Y)", "release(X)"}, false},
+    {"C3Delivered", surfaceWorld, {"admit(X)", "submit(X)", "admit(Y)", "release(X)", "complete"}, false},
     {"C8", growthWorld, {"grow(A)", "submit(C)", "release(C)", "grow(B)", "complete"}, false},
     {"I2", residentWorld, {"cap", "range(R1)", "range(R1)"}, false},
+    {"I2Bare", residentBareWorld, {"cap", "range(R1)", "range(R1)"}, false},
+    {"StaleDevice", poolWorld, {"admit(A)", "cap", "admit(B)", "admit(C)"}, true},
     {"P1", poolWorld, {"admit-held(A)", "admit(B)", "cap", "resume(A)"}, true},
     {"P2", poolWorld, {"admit-held(A)", "admit(B)", "cap", "admit(C)"}, true},
     {"P3", residentWorld, {"range-held(R1)", "range(R3)", "cap", "resume(R1)"}, true},
