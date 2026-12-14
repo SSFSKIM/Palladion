@@ -1,0 +1,399 @@
+{
+ "adapter": "list",
+ "case": {
+  "fps": 10,
+  "id": "v1-1893~shrunk",
+  "objects": {
+   "a": {
+    "at": [
+     -3,
+     1
+    ],
+    "cls": "Square"
+   },
+   "b": {
+    "at": [
+     3,
+     1
+    ],
+    "cls": "Circle"
+   },
+   "c": {
+    "at": [
+     0,
+     2
+    ],
+    "cls": "Triangle"
+   },
+   "g": {
+    "cls": "VGroup",
+    "of": [
+     "g0",
+     "g1"
+    ]
+   },
+   "g0": {
+    "at": [
+     1,
+     1
+    ],
+    "cls": "Dot"
+   },
+   "g1": {
+    "at": [
+     1,
+     -1
+    ],
+    "cls": "Dot"
+   },
+   "w": {
+    "at": [
+     0,
+     -2
+    ],
+    "cls": "Dot"
+   },
+   "x": {
+    "at": [
+     0,
+     0
+    ],
+    "cls": "Dot"
+   },
+   "y": {
+    "at": [
+     -2,
+     -1
+    ],
+    "cls": "Dot"
+   },
+   "z": {
+    "at": [
+     2,
+     2
+    ],
+    "cls": "Dot"
+   }
+  },
+  "seed": 1893,
+  "setup": [
+   {
+    "objs": [],
+    "op": "add"
+   }
+  ],
+  "tail": 0.0,
+  "timeline": [
+   {
+    "items": [
+     {
+      "args": [],
+      "cls": "ReplacementTransform",
+      "flags": {
+       "remover": true
+      },
+      "k": "leaf",
+      "kw": {},
+      "objs": [
+       "z"
+      ],
+      "target": "y"
+     }
+    ],
+    "op": "play",
+    "pin": null
+   }
+  ],
+  "updater": "(m, dt)",
+  "version": "oracle-v1.1",
+  "watched": [
+   "x",
+   "g",
+   "g0",
+   "y",
+   "w"
+  ]
+ },
+ "cases_with_pick_key": 79,
+ "from": "v1-1893",
+ "generator": "tests/parity/oracle/run.py",
+ "grammar": "oracle-v1.1",
+ "head": "f6c5ee23c",
+ "id": "v1-1893",
+ "key": "failure:ValueError",
+ "pick_key": "failure:ValueError | ReplacementTransform: remover=True takes the source off before the target replaces it, which Manim refuses (Could not find it in scene)",
+ "release": {
+  "calls": [
+   [
+    [
+     "y",
+     "",
+     "M",
+     0.0
+    ],
+    [
+     "y",
+     "y'1",
+     "M",
+     0.0
+    ]
+   ],
+   [
+    [
+     "y",
+     "",
+     "M",
+     0.1
+    ],
+    [
+     "y",
+     "y'1",
+     "M",
+     0.1
+    ]
+   ],
+   [
+    [
+     "y",
+     "",
+     "M",
+     0.1
+    ],
+    [
+     "y",
+     "y'1",
+     "M",
+     0.1
+    ]
+   ],
+   [
+    [
+     "y",
+     "",
+     "M",
+     0.10000000000000003
+    ],
+    [
+     "y",
+     "y'1",
+     "M",
+     0.10000000000000003
+    ]
+   ],
+   [
+    [
+     "y",
+     "",
+     "M",
+     0.09999999999999998
+    ],
+    [
+     "y",
+     "y'1",
+     "M",
+     0.09999999999999998
+    ]
+   ],
+   [
+    [
+     "y",
+     "",
+     "M",
+     0.09999999999999998
+    ],
+    [
+     "y",
+     "y'1",
+     "M",
+     0.09999999999999998
+    ]
+   ],
+   [
+    [
+     "y",
+     "",
+     "M",
+     0.10000000000000009
+    ],
+    [
+     "y",
+     "y'1",
+     "M",
+     0.10000000000000009
+    ]
+   ],
+   [
+    [
+     "y",
+     "",
+     "M",
+     0.09999999999999998
+    ],
+    [
+     "y",
+     "y'1",
+     "M",
+     0.09999999999999998
+    ]
+   ],
+   [
+    [
+     "y",
+     "",
+     "M",
+     0.09999999999999998
+    ],
+    [
+     "y",
+     "y'1",
+     "M",
+     0.09999999999999998
+    ]
+   ],
+   [
+    [
+     "y",
+     "",
+     "M",
+     0.09999999999999998
+    ],
+    [
+     "y",
+     "y'1",
+     "M",
+     0.09999999999999998
+    ]
+   ]
+  ],
+  "calls_after": [],
+  "drawn": [
+   [
+    0,
+    "z"
+   ]
+  ],
+  "error": "ValueError: Could not find Dot in scene",
+  "events": [],
+  "fg": [
+   [
+    0,
+    ""
+   ]
+  ],
+  "flags": {
+   "g": "..........",
+   "g0": "..........",
+   "g1": "..........",
+   "w": "..........",
+   "x": "..........",
+   "y": ".........."
+  },
+  "fps": 10,
+  "frames": 10,
+  "frozen": [],
+  "id": "v1-1893~shrunk",
+  "listed": [
+   [
+    0,
+    "z"
+   ]
+  ],
+  "seconds": 0.0112,
+  "shown": [
+   [
+    0,
+    "z"
+   ]
+  ],
+  "status": "refused",
+  "steps": [
+   [
+    "add",
+    0,
+    0
+   ]
+  ],
+  "tracked": [
+   "x",
+   "g",
+   "g0",
+   "g1",
+   "y",
+   "w"
+  ],
+  "v3": {
+   "calls": {
+    "g": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "g0": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "w": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "x": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "y": {
+     "copies": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+     ],
+     "pass": [],
+     "zero": []
+    }
+   },
+   "flags": {
+    "g": "..........",
+    "g0": "..........",
+    "w": "..........",
+    "x": "..........",
+    "y": ".........."
+   },
+   "frames": 10,
+   "spans": {
+    "g": [],
+    "g0": [],
+    "w": [],
+    "x": [],
+    "y": []
+   }
+  },
+  "version": "oracle-v1.1"
+ },
+ "rounds": 14,
+ "row": {
+  "id": "v1-1893~shrunk",
+  "key": "failure:ValueError",
+  "label": null,
+  "msg": "ReplacementTransform: remover=True takes the source off before the target replaces it, which Manim refuses (Could not find it in scene)",
+  "phase": "spell",
+  "row": "failure",
+  "type": "ValueError"
+ },
+ "sdk": {
+  "id": "v1-1893~shrunk",
+  "msg": "ReplacementTransform: remover=True takes the source off before the target replaces it, which Manim refuses (Could not find it in scene)",
+  "phase": "spell",
+  "sdk": "failure",
+  "seconds": 0.0143,
+  "type": "ValueError"
+ }
+}

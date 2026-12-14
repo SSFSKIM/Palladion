@@ -12,6 +12,7 @@ rule wants a generator of the same stem per golden):
 - `adapter.py`: the SDK side on a head's own `python/` tree (on the host): the `list` and `spans` adapters.
 - `run.py`: the comparator, the pipeline, the acceptance of v1, and the goldens' writer.
 - `shrink.py`: delta debugging that keeps a row's mismatch kind.
+- `pick.py`: one case per (row, message) key from a rows file, the lowest seed of each, and the count per key.
 - `shapes.py`: the named cases (the seventeen shapes, stage C's five criticals) and their release checks.
 - `hand.jsonl`: cases written by hand outside the sampler and the named shapes: a structural `Sequential` nested in a
   `Parallel` (`StructuralSeq`, the release's `Succession(group=Group())`), its subject absent at the inner play's

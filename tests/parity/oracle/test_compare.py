@@ -44,3 +44,25 @@ def test_an_undeclared_type_outside_the_map_is_a_failure(type_, msg) -> None:
 def test_an_engine_rejection_is_a_failure_whatever_its_text() -> None:
     r = row({"sdk": "failure", "phase": "build", "type": "engine rejection", "msg": "which is never on screen: add it"})
     assert r["row"] == "failure"
+
+
+GOLDENS = sorted((Path(__file__).resolve().parent / "goldens").glob("oracle_*.json"))
+
+
+@pytest.mark.parametrize("path", GOLDENS, ids=[p.stem for p in GOLDENS])
+def test_a_golden_row_is_what_the_comparator_gives_its_records(path) -> None:
+    import json
+    g = json.loads(path.read_text())
+    assert g["generator"] == "tests/parity/oracle/run.py"
+    assert run.compare(g["case"], g["release"], g["sdk"], g["adapter"]) == g["row"]
+    assert g["row"]["key"] == g["key"]
+
+
+def test_the_goldens_carry_no_host_path() -> None:
+    for path in GOLDENS:
+        assert "/home/" not in path.read_text() and "/Users/" not in path.read_text(), path.name
+
+
+def test_a_host_path_to_an_oracle_file_is_scrubbed_to_the_repositorys() -> None:
+    msg = "/srv/x/v10-oracle/src/adapter.py:129: TIME_VARYING_READ: float() of ..."
+    assert run.scrub({"m": [msg]}) == {"m": ["tests/parity/oracle/adapter.py:129: TIME_VARYING_READ: float() of ..."]}

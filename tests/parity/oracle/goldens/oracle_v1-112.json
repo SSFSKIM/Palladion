@@ -1,0 +1,268 @@
+{
+ "adapter": "list",
+ "case": {
+  "fps": 10,
+  "id": "v1-112~shrunk",
+  "objects": {
+   "a": {
+    "at": [
+     -3,
+     1
+    ],
+    "cls": "Square"
+   },
+   "b": {
+    "at": [
+     3,
+     1
+    ],
+    "cls": "Circle"
+   },
+   "c": {
+    "at": [
+     0,
+     2
+    ],
+    "cls": "Triangle"
+   },
+   "g": {
+    "cls": "VGroup",
+    "of": [
+     "g0",
+     "g1"
+    ]
+   },
+   "g0": {
+    "at": [
+     1,
+     1
+    ],
+    "cls": "Dot"
+   },
+   "g1": {
+    "at": [
+     1,
+     -1
+    ],
+    "cls": "Dot"
+   },
+   "w": {
+    "at": [
+     0,
+     -2
+    ],
+    "cls": "Dot"
+   },
+   "x": {
+    "at": [
+     0,
+     0
+    ],
+    "cls": "Dot"
+   },
+   "y": {
+    "at": [
+     -2,
+     -1
+    ],
+    "cls": "Dot"
+   },
+   "z": {
+    "at": [
+     2,
+     2
+    ],
+    "cls": "Dot"
+   }
+  },
+  "seed": 112,
+  "setup": [
+   {
+    "objs": [],
+    "op": "add"
+   }
+  ],
+  "tail": 0.0,
+  "timeline": [
+   {
+    "items": [
+     {
+      "cls": "LaggedStart",
+      "k": "group",
+      "kw": {
+       "rate_func": "clock"
+      },
+      "members": [
+       {
+        "args": [
+         "1.5"
+        ],
+        "k": "animate",
+        "kw": {},
+        "method": "scale",
+        "obj": "c"
+       }
+      ]
+     }
+    ],
+    "op": "play",
+    "pin": null
+   }
+  ],
+  "updater": "(m, dt)",
+  "version": "oracle-v1.1",
+  "watched": [
+   "x",
+   "g",
+   "g0",
+   "y",
+   "w"
+  ]
+ },
+ "cases_with_pick_key": 67,
+ "from": "v1-112",
+ "generator": "tests/parity/oracle/run.py",
+ "grammar": "oracle-v1.1",
+ "head": "f6c5ee23c",
+ "id": "v1-112",
+ "key": "failure:DiagnosticError[TIME_VARYING_READ]",
+ "pick_key": "failure:DiagnosticError[TIME_VARYING_READ] | TIME_VARYING_READ: float() of a value that varies with time (Select(And(Le(N, time), Le(time, N)), Add(Mul(Add(Div(Mul(N, \u2026), N), Mul(N, Div",
+ "release": {
+  "calls": [
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   []
+  ],
+  "calls_after": [],
+  "drawn": [
+   [
+    0,
+    "c"
+   ]
+  ],
+  "error": null,
+  "events": [],
+  "fg": [
+   [
+    0,
+    ""
+   ]
+  ],
+  "flags": {
+   "g": "..........",
+   "g0": "..........",
+   "g1": "..........",
+   "w": "..........",
+   "x": "..........",
+   "y": ".........."
+  },
+  "fps": 10,
+  "frames": 10,
+  "frozen": [],
+  "id": "v1-112~shrunk",
+  "listed": [
+   [
+    0,
+    "Group#1"
+   ]
+  ],
+  "seconds": 0.0098,
+  "shown": [
+   [
+    0,
+    "c"
+   ]
+  ],
+  "status": "ok",
+  "steps": [
+   [
+    "add",
+    0,
+    0
+   ],
+   [
+    "play",
+    0,
+    10
+   ]
+  ],
+  "tracked": [
+   "x",
+   "g",
+   "g0",
+   "g1",
+   "y",
+   "w"
+  ],
+  "v3": {
+   "calls": {
+    "g": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "g0": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "w": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "x": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "y": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    }
+   },
+   "flags": {
+    "g": "..........",
+    "g0": "..........",
+    "w": "..........",
+    "x": "..........",
+    "y": ".........."
+   },
+   "frames": 10,
+   "spans": {
+    "g": [],
+    "g0": [],
+    "w": [],
+    "x": [],
+    "y": []
+   }
+  },
+  "version": "oracle-v1.1"
+ },
+ "rounds": 21,
+ "row": {
+  "id": "v1-112~shrunk",
+  "key": "failure:DiagnosticError[TIME_VARYING_READ]",
+  "label": null,
+  "msg": "tests/parity/oracle/adapter.py:129: TIME_VARYING_READ: float() of a value that varies with time (time): keep it an expression (attach it to a property, or use where() for a choice). Fix: Keep the value symbolic: pass the expression where a value is expected, and use where()/select() inste",
+  "phase": "compile",
+  "row": "failure",
+  "type": "DiagnosticError[TIME_VARYING_READ]"
+ },
+ "sdk": {
+  "id": "v1-112~shrunk",
+  "msg": "tests/parity/oracle/adapter.py:129: TIME_VARYING_READ: float() of a value that varies with time (time): keep it an expression (attach it to a property, or use where() for a choice). Fix: Keep the value symbolic: pass the expression where a value is expected, and use where()/select() inste",
+  "phase": "compile",
+  "sdk": "failure",
+  "seconds": 0.0185,
+  "type": "DiagnosticError[TIME_VARYING_READ]"
+ }
+}

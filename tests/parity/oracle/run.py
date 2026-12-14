@@ -27,6 +27,10 @@ Driver (on palladion-cpu, every start through the gate script):
     python3 run.py pipeline --cases c.jsonl --head <tree>/python --adapter list --out <dir> \
         --manim <venv python> --sdk-python "<tools/env> python3" --pld-ir <exe> [--workers 16]
     python3 run.py compare --release r.jsonl --sdk s.jsonl --cases c.jsonl --adapter list --out rows.jsonl
+    python3 pick.py rows.jsonl pick.jsonl keys.json      (one case per (row, message) key, the lowest seed)
+    python3 run.py goldens --shrunk shrunk.jsonl --cases c.jsonl --release r.jsonl --sdk s.jsonl --adapter list \
+        --head <sha> --seeds 1-50000 --tally tally.json --pick pick.jsonl --keys keys.json
+        (shrink.py's cases re-recorded by both sides at the head: one golden per key)
 """
 
 from __future__ import annotations
@@ -34,6 +38,7 @@ from __future__ import annotations
 import argparse
 import collections
 import json
+import re
 import shlex
 import subprocess
 import sys
@@ -254,6 +259,63 @@ def pipeline(a):
     print(json.dumps({"release_wall": round(t1 - t0, 2), "sdk_wall": round(t2 - t1, 2), "rows": tally(got)}))
 
 
+# ---- the goldens' writer
+GOLDENS = HERE / "goldens"
+MANIFEST = HERE / "manifest.json"
+_HOST_PATH = re.compile(r"(?<![\w.])/(?:[^\s\"':/]+/)+(adapter|release|grammar|run|shrink)\.py")
+
+
+def scrub(v):
+    """A host's absolute path to one of the oracle's files, as the repository's path (goldens are public)."""
+    if isinstance(v, str):
+        return _HOST_PATH.sub(r"tests/parity/oracle/\1.py", v)
+    if isinstance(v, list):
+        return [scrub(x) for x in v]
+    if isinstance(v, dict):
+        return {k: scrub(x) for k, x in v.items()}
+    return v
+
+
+def golden_id(cid: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]", "_", cid)
+
+
+def write_goldens(a) -> None:
+    """One golden per shrunk key: its case re-recorded by both sides at `--head`, the row the comparator gives
+    (recomputed here, so a test can ask the comparator for it again), and the shrink's provenance; the manifest
+    gains the seeds run, the counts per row and the goldens."""
+    shrunk = [json.loads(x) for x in open(a.shrunk) if x.strip()]
+    picked = {r["id"]: r["pick_key"] for r in map(json.loads, open(a.pick)) } if a.pick else {}
+    counts = json.load(open(a.keys)) if a.keys else {}
+    cases, rels, sdks = (_load(p) for p in (a.cases, a.release, a.sdk))
+    GOLDENS.mkdir(exist_ok=True)
+    made = []
+    for sh in shrunk:
+        cid = sh["case"]["id"]
+        case, rel, sdk = cases[cid], scrub(rels[cid]), scrub(sdks[cid])
+        row = compare(case, rel, sdk, a.adapter)
+        if row["key"] != sh["key"]:
+            raise SystemExit(f"{cid}: re-recorded key {row['key']!r}, shrunk for {sh['key']!r}")
+        g = {"id": golden_id(sh["from"]), "generator": "tests/parity/oracle/run.py", "grammar": case["version"],
+             "head": a.head, "adapter": a.adapter, "from": sh["from"], "key": sh["key"], "pick_key": scrub(picked.get(sh["from"])),
+             "cases_with_pick_key": counts.get(picked.get(sh["from"])), "rounds": sh["rounds"],
+             "case": case, "release": rel, "sdk": sdk, "row": row}
+        path = GOLDENS / f"oracle_{g['id']}.json"
+        path.write_text(json.dumps(g, indent=1, sort_keys=True) + "\n")
+        made.append({"file": f"goldens/{path.name}", "from": sh["from"], "pick_key": g["pick_key"],
+                     "cases": g["cases_with_pick_key"]})
+    m = json.loads(MANIFEST.read_text())
+    lo, hi = (int(x) for x in a.seeds.split("-"))
+    run_ = {"seeds": [lo, hi], "grammar": cases[next(iter(cases))]["version"], "head": a.head, "adapter": a.adapter,
+            "rows": json.load(open(a.tally)) if a.tally else {}}
+    m["seeds_run"] = [r for r in m.get("seeds_run", []) if r.get("seeds") != [lo, hi] or r.get("head") != a.head]
+    m["seeds_run"].append({k: v for k, v in run_.items() if k != "rows"})
+    m["counts"] = {**m.get("counts", {}), f"{a.head} {a.adapter} seeds {lo}-{hi}": run_["rows"]}
+    m["goldens"] = sorted({g["file"]: g for g in m.get("goldens", []) + made}.values(), key=lambda g: g["file"])
+    MANIFEST.write_text(json.dumps(m, indent=1, ensure_ascii=False) + "\n")
+    print(json.dumps({"goldens": len(made), "keys": sorted(g["pick_key"] or "-" for g in made)}, ensure_ascii=False))
+
+
 # ---- acceptance of v1 (plan-v1 with V3's changes 1b, 1c, 3f): heads by role
 OLD_A, OLD_B, SHRUNK = "148d2d75c", "2ff4674cd", "8f5b9cf0b"  # reads a17c742f and afeee00fb's heads; the shrunk head
 STAGE_C, FIXED = "efeb50ef9", "3bbc16e96"  # stage C's head the read reviewed; its fix wave's tip
@@ -311,6 +373,13 @@ def main():
     for k in ("--cases", "--release", "--sdk", "--out"):
         c.add_argument(k, required=True)
     c.add_argument("--adapter", choices=("list", "spans"), required=True)
+    g = sub.add_parser("goldens", help="one golden per shrunk key, and the manifest's seeds and counts")
+    for k in ("--shrunk", "--cases", "--release", "--sdk", "--head", "--seeds"):
+        g.add_argument(k, required=True)
+    g.add_argument("--adapter", choices=("list", "spans"), required=True)
+    g.add_argument("--tally")
+    g.add_argument("--pick", help="pick.py's picks: each golden's (row, message) key")
+    g.add_argument("--keys", help="pick.py's counts per key")
     a = ap.parse_args()
     if a.cmd == "accept":
         rows = {}
@@ -323,6 +392,8 @@ def main():
         print("failures:", sum(not r[0] for r in res))
     elif a.cmd == "pipeline":
         pipeline(a)
+    elif a.cmd == "goldens":
+        write_goldens(a)
     else:
         rows = compare_files(a.cases, a.release, a.sdk, a.adapter)
         with open(a.out, "w") as f:
