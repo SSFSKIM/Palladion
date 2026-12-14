@@ -239,6 +239,162 @@ TEST(ShutterStorage, BumpHeadersWithDifferentCapacitiesRecordSeparately) {
   run.release();
 }
 
+// ---- Lifetime-local slots (SlotTemplate::lifetime_local) -----------------------------------------------------------
+
+ir::Hash hashed(const std::string& s) { return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}); }
+
+/// Today's 3D frame at `steps` steps with an overlay of its own per step: as many engine.overlay2d nodes in the frame's
+/// unit, whose "tiles" slots have equal descriptors.
+Graph overlay_per_step(const RegistrySnapshot& r, std::uint32_t steps) {
+  GraphBuilder b(r);
+  const std::array<float, 2> size{64, 64};
+  std::vector<Input> views, overlays;
+  for (std::uint32_t k = 0; k < steps; ++k) {
+    views.push_back(Input::of(b.add("engine.view3d", {Value::of(hashed("view")), Value::of(hashed("scene3")), Value::u32(k)})));
+    overlays.push_back(Input::of(
+        b.add("engine.overlay2d", {Value::of(hashed("overlay step " + std::to_string(k))), Value::f32s(size)})));
+  }
+  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+                             {std::move(views), std::move(overlays)});
+  b.picture(comp);
+  b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(comp)}}));
+  return built(b.build());
+}
+
+/// The frame unit's scratch reservation on apple_tile at an extent: with reuse off; on, nothing declared; on, with own
+/// slot `slot` of implementation `id` declared lifetime-local.
+struct Reserved {
+  std::uint64_t off = 0, undeclared = 0, declared = 0;
+};
+Reserved reserved(const std::string& id, std::uint32_t slot, std::uint32_t width, std::uint32_t height,
+                  std::uint32_t steps, const std::function<Graph(const RegistrySnapshot&)>& make) {
+  Reserved out;
+  for (const bool declare : {false, true}) {
+    ExecOptions o;
+    if (declare) o.wrap = lifetime_local(id, slot);
+    World w(true, DeviceClass::AppleTile, o);
+    w.width = width;
+    w.height = height;
+    const Graph g = make(*w.snapshot());
+    const ResolvedPreset pr = w.preset({{"lists_per_frame", 4}, {"stream_steps", 1}}, steps);
+    const Planned p = plan_of(g, pr, w.r);
+    EXPECT_TRUE(p.plan) << p.error;
+    if (!p.plan) return out;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    for (const bool reuse : {false, true}) {
+      ctx.reuse_scratch = reuse;
+      const Instantiated in = instantiate(ctx);
+      EXPECT_TRUE(in.instance) << in.error;
+      if (!in.instance) return out;
+      const std::uint64_t scratch = in.instance->units.back().reservation.scratch;
+      (reuse ? (declare ? out.declared : out.undeclared) : out.off) = scratch;
+    }
+  }
+  return out;
+}
+
+// A byte slot with ReadWrite uses is kept to itself in case it holds a bump pool's header; declared lifetime-local, it
+// serves the later lifetimes of its descriptor. The stand-in view's "heads" (cleared, then ReadWrite in every band's
+// build) across eight views saves seven of its eight; the stand-in overlay's "tiles" (written by "bin", ReadWrite in
+// "coarse") across two overlays saves one. On apple_tile, where #343's copy-read exclusion does not apply.
+TEST(LifetimeLocal, ADeclaredReadWriteSlotIsReusedAndSavesItsLaterLifetimes) {
+  const auto at = [](std::uint64_t b) { return (b + 255) / 256 * 256; };
+  for (const auto [width, height] : {std::pair{320u, 180u}, std::pair{3840u, 2160u}}) {
+    const std::uint64_t pixels = std::uint64_t(width) * height;
+    const std::string where = std::to_string(width) + "x" + std::to_string(height);
+    const Reserved heads = reserved("standin.abuf", 5, width, height, 8,
+                                    [](const RegistrySnapshot& r) { return built(today_3d(r, 8)); });
+    EXPECT_LE(heads.undeclared, heads.off) << where;
+    ASSERT_GE(heads.undeclared, heads.declared) << where;
+    EXPECT_GE(heads.undeclared - heads.declared, 7 * pixels * 4) << where << ": heads, 8 views";
+    EXPECT_LE(heads.undeclared - heads.declared, 7 * at(pixels * 4)) << where << ": heads, 8 views";
+    const Reserved tiles = reserved("standin.tier0", 1, width, height, 2,
+                                    [](const RegistrySnapshot& r) { return overlay_per_step(r, 2); });
+    const std::uint64_t tile_bytes = std::max<std::uint64_t>(pixels / 16, 256);
+    ASSERT_GE(tiles.undeclared, tiles.declared) << where;
+    EXPECT_GE(tiles.undeclared - tiles.declared, tile_bytes) << where << ": tiles, 2 overlays";
+    EXPECT_LE(tiles.undeclared - tiles.declared, at(tile_bytes)) << where << ": tiles, 2 overlays";
+    std::printf("lifetime-local scratch on apple_tile at %s: heads over 8 views %llu bytes undeclared, %llu declared "
+                "(%llu with reuse off); tiles over 2 overlays %llu undeclared, %llu declared (%llu with reuse off)\n",
+                where.c_str(), (unsigned long long)heads.undeclared, (unsigned long long)heads.declared,
+                (unsigned long long)heads.off, (unsigned long long)tiles.undeclared,
+                (unsigned long long)tiles.declared, (unsigned long long)tiles.off);
+  }
+}
+
+/// A world whose t.pool is replaced by an implementation of `slots` and `passes`, own slot 0 declared lifetime-local.
+ExecOptions pool_replaced(std::vector<SlotTemplate> slots, std::vector<PassTemplate> passes) {
+  ExecOptions opts;
+  opts.replace = [slots, passes](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.pool") return std::nullopt;
+    return impl(kind, kind, "", {"t.rgba16", "", {}}, [slots, passes](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = slots;
+      f.slots[0].lifetime_local = true;
+      f.passes = passes;
+      return f;
+    });
+  };
+  return opts;
+}
+
+// Each lifetime of a declared slot begins with a whole Write: one whose first use is a ReadWrite, a Read or a Write of
+// a part is refused at instantiation by name (the slot and the pass), typed Defect, with reuse on or off; one that
+// begins with a whole Write (a Fill) instantiates.
+TEST(LifetimeLocal, ADeclaredSlotWhoseFirstUseIsNotAWholeWriteIsRefusedByName) {
+  const gpu::Access R = gpu::Access::Read, W = gpu::Access::Write, RW = gpu::Access::ReadWrite;
+  const UseTemplate in = use(SlotRef::input(0), R, kC), out = use(SlotRef::output(), W, kC);
+  struct Case {
+    const char* name;
+    std::vector<PassTemplate> passes;
+    const char* pass;  // the refused pass's template name; null: instantiates
+    const char* what;
+  };
+  const std::vector<Case> cases = {
+      {"a ReadWrite first", {pass("update", gpu::PassKind::Compute, {use(SlotRef::own(0), RW, kC), in, out})}, "update",
+       "a ReadWrite"},
+      {"a Read first",
+       {pass("peek", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), in, out}),
+        pass("fill", gpu::PassKind::Compute, {use(SlotRef::own(0), W, kC), in, out})},
+       "peek", "a Read"},
+      {"a part first",
+       {pass("half", gpu::PassKind::Compute, {use(SlotRef::own(0), W, kC, 2, false, 0), in}),
+        pass("other", gpu::PassKind::Compute, {use(SlotRef::own(0), W, kC, 2, false, 1), in}),
+        pass("use", gpu::PassKind::Compute, {use(SlotRef::own(0), RW, kC), in, out})},
+       "half", "a Write of part 0 of 2"},
+      {"a whole Write first",
+       {pass("clear", gpu::PassKind::Fill, {use(SlotRef::own(0), W, gpu::kStageCopy)}),
+        pass("update", gpu::PassKind::Compute, {use(SlotRef::own(0), RW, kC), in, out})},
+       nullptr, ""},
+  };
+  for (const Case& c : cases)
+    for (const bool reuse : {false, true}) {
+      const std::string where = std::string(c.name) + (reuse ? ", reuse on" : ", reuse off");
+      World w(false, DeviceClass::AppleTile, pool_replaced({bytes("scratch")}, c.passes));
+      const auto pr = w.preset();
+      const auto g = chain(*w.snapshot(), {{"t.pool", seed(1)}, {"t.pool", seed(2)}});
+      const auto p = plan_of(g, pr, w.r);
+      ASSERT_TRUE(p.plan) << where << ": " << p.error;
+      FixedResolver res(w.td->device(), Answer::Keep);
+      auto ctx = w.context(g, p.canonical, *p.plan, pr, res);
+      ctx.reuse_scratch = reuse;
+      const auto inst = instantiate(ctx);
+      if (!c.pass) {
+        EXPECT_TRUE(inst.instance) << where << ": " << inst.error;
+        continue;
+      }
+      ASSERT_FALSE(inst.instance) << where;
+      ASSERT_TRUE(inst.refusal) << where << ": " << inst.error;
+      EXPECT_EQ(inst.refusal->kind, Refusal::Kind::Defect) << where;
+      EXPECT_NE(inst.error.find("lifetime-local"), std::string::npos) << where << ": " << inst.error;
+      EXPECT_NE(inst.error.find(".scratch'"), std::string::npos) << where << ": " << inst.error;
+      EXPECT_NE(inst.error.find("." + std::string(c.pass) + "'"), std::string::npos) << where << ": " << inst.error;
+      EXPECT_NE(inst.error.find(std::string("is ") + c.what + ", not a whole Write"), std::string::npos)
+          << where << ": " << inst.error;
+    }
+}
+
 TEST(ShutterStorage, JudgedAccumulatorNeverStraddlesItsProducersVerdict) {
   ExecOptions opts;
   opts.replace = [](const std::string& kind) -> std::optional<Implementation> {

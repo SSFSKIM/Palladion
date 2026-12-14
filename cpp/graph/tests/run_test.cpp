@@ -560,6 +560,42 @@ TEST(Runs, TheLastBandCarriesEachStageToTheFramesEnd) {
   EXPECT_EQ(rows_hold(u), "");
 }
 
+// A regional node's own slot inside a run is written by rows, so its first Write is a part: declared lifetime-local
+// (SlotTemplate::lifetime_local), it is refused at instantiation by name, typed Defect.
+TEST(Runs, ALifetimeLocalSlotFirstWrittenByRowsIsRefused) {
+  Runs w;
+  w.r.add_kind(reaching("t.rscratch.local"));
+  Implementation s = impl("t.rscratch.local", "t.rscratch.local", "", {"t.rgba16", "", {}},
+                          [](std::span<const NodeShape>, const PlanContext&) {
+                            Fragment f;
+                            f.slots = {texture("tmp", gpu::Format::RGBA16Float, gpu::kTexStorage)};
+                            f.slots[0].lifetime_local = true;
+                            f.passes = {pass("prepare", gpu::PassKind::Compute,
+                                             {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                                        pass("apply", gpu::PassKind::Compute,
+                                             {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+                            return f;
+                          });
+  s.exec.regional = true;
+  s.exec.record = capture();
+  add(w.r, std::move(s));
+  line(w.r, "t.rscratch.local", {"t.rscratch.local"});
+  const Graph g = chain(*w.snapshot(), {{"t.rscratch.local", reach(0)}, {"t.rscratch", reach(2)}});
+  const ResolvedPreset pr = w.preset({{"band_bytes", 1}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_FALSE(in.instance);
+  ASSERT_TRUE(in.refusal) << in.error;
+  EXPECT_EQ(in.refusal->kind, Refusal::Kind::Defect);
+  EXPECT_NE(in.error.find("lifetime-local"), std::string::npos) << in.error;
+  EXPECT_NE(in.error.find(".tmp'"), std::string::npos) << in.error;
+  EXPECT_NE(in.error.find(".prepare{0+1}'"), std::string::npos) << in.error;
+  EXPECT_NE(in.error.find("is a Write of rows [0, 1), not a whole Write"), std::string::npos) << in.error;
+}
+
 TEST(Runs, OneRowBands) {
   Runs w;
   const auto m = make(w, chain(*w.snapshot(), {{"t.rscratch", reach(0)}, {"t.rscratch", reach(2)}}), {{"band_bytes", 1}});

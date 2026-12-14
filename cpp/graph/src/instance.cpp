@@ -157,11 +157,26 @@ struct Pending {
   std::string label;
 };
 
+std::string slot_name(const Unit& u, std::uint32_t s) {
+  return "slot " + std::to_string(s) + (s < u.labels.slots.size() ? " '" + u.labels.slots[s] + "'" : std::string());
+}
+std::string pass_name(const Unit& u, std::uint32_t p) {
+  return "pass " + std::to_string(p) + (p < u.labels.passes.size() ? " '" + u.labels.passes[p] + "'" : std::string());
+}
+
 // Colour lifetimes only after pass order is fixed. Reuse one slot, not two
 // bindings to the same memory: N2 sees the WAR/WAW edges even across lists.
 // A temporary starting with a read or part write stays separate so a previous
-// lifetime can never mask an L5 initialization error.
-void reuse_scratch(Unit& u, gpu::DeviceClass cls) {
+// lifetime can never mask an L5 initialization error. `declared`: per slot, its
+// fragment declares it lifetime-local (SlotTemplate::lifetime_local), which
+// lifts the isolation of a byte slot with ReadWrite uses. `slot_of`, when given,
+// receives per slot of the unit as it was the physical slot it became.
+void reuse_scratch(Unit& u, gpu::DeviceClass cls, const std::vector<std::uint8_t>& declared,
+                   std::vector<std::uint32_t>* slot_of = nullptr) {
+  if (slot_of) {
+    slot_of->resize(u.graph.slots.size());
+    for (std::uint32_t s = 0; s < slot_of->size(); ++s) (*slot_of)[s] = s;
+  }
   auto& g = u.graph;
   const auto candidate = [&](std::uint32_t s) {
     const auto& d = g.slots[s];
@@ -182,7 +197,8 @@ void reuse_scratch(Unit& u, gpu::DeviceClass cls) {
   std::vector<Id> first(g.slots.size(), kNone), last(g.slots.size()), physical(g.slots.size());
   // A bump header is identified by (slot, offset) for the whole recording,
   // not just until its last use. Bumps require a ReadWrite byte use; isolate
-  // all such slots until a fragment distinguishes headers from other updates.
+  // all such slots but those their fragment declares lifetime-local, which hold
+  // no header (refused at recording when a bump names one).
   std::vector<bool> isolated(g.slots.size());
   for (Id s = 0; s < g.slots.size(); ++s) physical[s] = s;
   for (Id i = 0; i < g.uses.size(); ++i) {
@@ -190,7 +206,7 @@ void reuse_scratch(Unit& u, gpu::DeviceClass cls) {
     if (first[s] == kNone) first[s] = i;
     last[s] = i;
     const auto& use = g.uses[i];
-    if (g.slots[s].kind == gpu::SlotKind::Bytes && use.access == gpu::Access::ReadWrite) isolated[s] = true;
+    if (g.slots[s].kind == gpu::SlotKind::Bytes && use.access == gpu::Access::ReadWrite && !declared[s]) isolated[s] = true;
     // #343: until Vulkan widens transfer-only sources, do not introduce a write
     // after a copy read. The copy need not be the last of several independent readers.
     if (cls == gpu::DeviceClass::VulkanCore && (use.stages & gpu::kStageCopy) && use.access != gpu::Access::Write)
@@ -239,6 +255,8 @@ void reuse_scratch(Unit& u, gpu::DeviceClass cls) {
   u.bindings.slots.resize(n);
   u.labels.slots.resize(n);
   for (auto& use : g.uses) use.slot = compact[physical[use.slot]];
+  if (slot_of)
+    for (Id s = 0; s < slot_of->size(); ++s) (*slot_of)[s] = compact[physical[s]];
   for (auto& j : u.judged)
     for (auto& s : j.readbacks) s = compact[s];
 }
@@ -2058,7 +2076,38 @@ class Build {
                           std::to_string(kMaxCapacitiesPerSegment) +
                           " a verdict holds without allocating (kMaxCapacitiesPerSegment)");
     }
-    if (ctx_.reuse_scratch) reuse_scratch(u, cls_);
+    // Lifetime-local slots (SlotTemplate::lifetime_local): each lifetime begins with a whole Write, checked here on the
+    // unit's own slots before reuse merges any, since after it an earlier lifetime's Write would stand for a later
+    // one's (as L5 sees them). A Write by rows is a part.
+    std::vector<std::uint8_t> declared(g.slots.size());
+    for (std::uint32_t s = 0; s < g.slots.size(); ++s)
+      if (u.slots[s].role == SlotSite::Role::Own) {
+        const Fragment& f = *I_.works[u.slots[s].index].fragment;
+        declared[s] = u.slots[s].component < f.slots.size() && f.slots[u.slots[s].component].lifetime_local;
+      }
+    if (std::find(declared.begin(), declared.end(), 1) != declared.end()) {
+      std::vector<std::uint8_t> seen(g.slots.size());
+      for (std::uint32_t p = 0; p < g.passes.size(); ++p)
+        for (std::uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i) {
+          const std::uint32_t s = g.uses[i].slot;
+          if (!declared[s] || seen[s]) continue;
+          seen[s] = 1;
+          const UsePart& part = u.parts[i];
+          const gpu::Access acc = g.uses[i].access;
+          if (acc == gpu::Access::Write && !part.parts && !part.rows) continue;
+          const std::string what = acc == gpu::Access::Read        ? "a Read"
+                                   : acc == gpu::Access::ReadWrite ? "a ReadWrite"
+                                   : part.rows ? "a Write of rows [" + std::to_string(part.row0) + ", " +
+                                                     std::to_string(part.row1) + ")"
+                                               : "a Write of part " + std::to_string(part.part) + " of " +
+                                                     std::to_string(part.parts);
+          return refuse(Refusal::Kind::Defect, u.slots[s].node,
+                        "lifetime-local: " + slot_name(u, s) + " is declared lifetime-local (SlotTemplate::lifetime_local), "
+                        "and its first use, by " + pass_name(u, p) + ", is " + what +
+                            ", not a whole Write: each of its lifetimes begins with one");
+        }
+    }
+    if (ctx_.reuse_scratch) reuse_scratch(u, cls_, declared);
     // As the device places the slots (Device::need: a texture's padding and alignment included); the device-free
     // needOf, a lower bound, only for an instance made to inspect.
     u.reservation = ctx_.device ? ctx_.device->need(g) : gpu::needOf(g, cls_);
@@ -2103,13 +2152,6 @@ class Build {
   std::vector<std::vector<Piece>> layout_;
   std::vector<std::vector<Piece>> own_layout_;  // per product read from the store: this frame's own pieces (adopt)
 };
-
-std::string slot_name(const Unit& u, std::uint32_t s) {
-  return "slot " + std::to_string(s) + (s < u.labels.slots.size() ? " '" + u.labels.slots[s] + "'" : std::string());
-}
-std::string pass_name(const Unit& u, std::uint32_t p) {
-  return "pass " + std::to_string(p) + (p < u.labels.passes.size() ? " '" + u.labels.passes[p] + "'" : std::string());
-}
 
 }  // namespace
 
