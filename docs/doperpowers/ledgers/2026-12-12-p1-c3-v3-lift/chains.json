@@ -1,0 +1,36 @@
+{
+ "hits": {
+  "fg_hand": {
+   "silent": [
+    [
+     "a1",
+     "TransformMatchingShapes at <tmp>/fg_hand.py:18 takes Circle (made at <tmp>/fg_hand.py:4) off screen, and nothing puts it on screen before it (scene.add, an introduction), so here it draws nothing where Manim's play adds it: put an Add of it just before TransformMatchingShapes at <tmp>/fg_hand.py:18"
+    ]
+   ],
+   "before": [
+    "ModelStopped",
+    "OwnerRefused",
+    "SilentRemover"
+   ]
+  },
+  "gen0434": {
+   "silent": [
+    [
+     "a3",
+     "FadeTransform at <tmp>/gen0434.py:20 takes Square (made at <tmp>/gen0434.py:4) off screen, and nothing puts it on screen before it (scene.add, an introduction), so here it draws nothing where Manim's play adds it: put an Add of it just before FadeTransform at <tmp>/gen0434.py:20"
+    ]
+   ],
+   "before": [
+    "ModelStopped",
+    "OwnerRefused",
+    "OwnerRefused",
+    "OwnerRefused",
+    "OwnerRefused",
+    "SilentRemover"
+   ]
+  }
+ },
+ "errors": {
+  "own0036+FadeOut(g0)": "TypeError(\"'function' object is not iterable\")"
+ }
+}

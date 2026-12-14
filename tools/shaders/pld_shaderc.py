@@ -785,7 +785,14 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
 #    on both targets (the existing refusal, applied to pointers: Slang lays pointed-to data out with scalar alignment in
 #    SPIR-V and naturally packed in Metal, so a float3 field agrees, while a float3 in a pushed block does not); a
 #    DescriptorHandle field is 8 bytes on both (a uint2 in SPIR-V, a resource id in Metal);
-#  * an entry function's Metal parameters are pushed blocks (`[[buffer(i)]]`) and stage inputs only.
+#  * an entry function's Metal parameters are pushed blocks (`[[buffer(i)]]`) and stage inputs only;
+#  * each pushed block has one size, alignment and top-level field offsets on both targets, handles included (Metal's
+#    reflection gives a handle no offset and leaves it out of the size: it is placed as Metal places a resource id, 8
+#    bytes at the next 8-aligned offset), refused naming the block and the field otherwise. The size is the padded
+#    size, a multiple of the alignment: the bytes a caller pushes. It goes into each entry's value as `pushBytes` (the
+#    one block the entry's code reads, by its SPIR-V interface; 0 when it reads none), which the layer checks at every
+#    dispatch and draw, and into <name>.push.json, from which the library's header gives each block's `size`,
+#    `alignment` and `offset::<field>` (push::<module>::<block>) for a C++ mirror to assert.
 # Carried from the default mode: the `//! patch <entry> <kind>` directives that name an entry point, and `//! targets`.
 # A binding patch names a binding, and a module of this mode has none: refused.
 # New directive: `//! mutation-safe`, the author's declaration that no loop bound, index, address or table index in the
@@ -794,8 +801,13 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
 # NO_CONTRACT (--no-contract): contraction pinned off. In SPIR-V every result of the core floating-point arithmetic
 # opcodes in NO_CONTRACT_OPS (negate, add, subtract, multiply, divide, remainder, modulo, the vector and matrix products,
 # the dot product) is decorated NoContraction, which is what Slang's `precise` emits, applied to the whole module.
-# Extended instructions (GLSL.std.450) are not decorated: Fma is a fused operation by definition, and how a driver
-# implements mix, length or the like inside one instruction is the driver's. In the Metal text, the first line is
+# Extended instructions (GLSL.std.450: Fma, mix, length and the like) are kept in place and left undecorated. Whether a
+# device rounds an Fma once is its driver's (SPIR-V does not constrain it without NoContraction, Vulkan gives fma the
+# precision of a*b+c, and a driver may lower it to a multiply and an add), and is measured per device by whoever relies
+# on it. They are left undecorated because SPIR-V's NoContraction applies only to its arithmetic instructions, and the
+# extended-instruction call is not one of them; the sentence people remember is GLSL's, about `precise`. Measured, it
+# is the driver's (N3's graph check): on KosmicKrisp an explicit Fma gives two roundings in a module built with
+# NO_CONTRACT and one in an unmarked one, and on Metal one in both. In the Metal text, the first line is
 # `#pragma METAL fp contract(off)` (MSL 4.1 section 1.6.3: MTLMathModeSafe still fuses a*b+c within a statement, and
 # Slang drops `precise` on Metal). The module value's `noContract` is set when, and only when, the library was built so.
 
@@ -987,6 +999,61 @@ def gpu_check_handle_sizes(module: str, spv_refl: dict, msl_refl: dict | None) -
                                   f"SPIR-V ({b})")
 
 
+def uniform_size(t: dict) -> tuple[int, int]:
+    """A type's uniform size and alignment, as the reflection gives them."""
+    u = next((x for x in t.get("sizes", []) if x.get("kind") == "uniform"), {})
+    return u.get("value", 0), u.get("alignment", 1)
+
+
+def align_up(n: int, a: int) -> int:
+    return (n + a - 1) // a * a
+
+
+def gpu_block_layouts(module: str, spv_refl: dict, msl_refl: dict | None) -> list[dict]:
+    """Each pushed block as a caller pushes it: its size (padded to its alignment, handles included), its alignment and
+    each top-level field's offset, one meaning on both targets. Metal's reflection gives a DescriptorHandle no offset
+    and leaves it out of the block's size; in Metal it is a resource id, 8 bytes at the next 8-aligned offset after the
+    fields before it (handles come last), and the block is then padded to its alignment. A block whose size, alignment
+    or any field's offset differs between the targets is refused, naming the block and the field: one C++ struct mirrors
+    a block on both backends."""
+    msl = {p["name"]: p for p in gpu_push_blocks(module, msl_refl, "metal")} if msl_refl is not None else {}
+    out = []
+    for p in gpu_push_blocks(module, spv_refl, "spirv"):
+        t = p["type"]["elementType"]
+        size, align = uniform_size(t)
+        fields = [(f["name"], f.get("binding", {}).get("offset")) for f in t.get("fields", [])]
+        if any(o is None for _, o in fields):
+            raise ShaderError(f"{module}: pushed block {p['name']}: a field has no offset in SPIR-V")
+        if align_up(size, align) != size:
+            raise ShaderError(f"{module}: pushed block {p['name']}: size {size} is not a multiple of its alignment {align}")
+        if p["name"] in msl:
+            mt = msl[p["name"]]["type"]["elementType"]
+            msize, malign = uniform_size(mt)
+            end, handles, moffsets = 0, False, []
+            for f in mt.get("fields", []):
+                b = f.get("binding", {})
+                if b.get("kind") == "uniform":
+                    off, end = b.get("offset"), b.get("offset", 0) + b.get("size", 0)
+                else:
+                    off = align_up(end, 8)
+                    end, handles, malign = off + 8, True, max(malign, 8)
+                moffsets.append((f["name"], off))
+            if handles:
+                msize = align_up(end, malign)
+            if [n for n, _ in moffsets] != [n for n, _ in fields]:
+                raise ShaderError(f"{module}: pushed block {p['name']}: its fields differ between SPIR-V and Metal")
+            for (n, a), (_, b) in zip(fields, moffsets):
+                if a != b:
+                    raise ShaderError(f"{module}: pushed block {p['name']}, field {n}: offset {a} in SPIR-V but {b} in "
+                                      f"Metal; one C++ struct mirrors a block on both backends")
+            if (msize, malign) != (size, align):
+                raise ShaderError(f"{module}: pushed block {p['name']}: {size} bytes aligned to {align} in SPIR-V but "
+                                  f"{msize} aligned to {malign} in Metal (handles included); one C++ struct mirrors a "
+                                  f"block on both backends")
+        out.append({"name": p["name"], "size": size, "alignment": align, "fields": fields})
+    return out
+
+
 def gpu_entry_buffers(module: str, text: str, entry: str) -> list[int]:
     """The Metal buffer indices entry function `entry` takes; anything but pushed blocks and stage inputs is refused."""
     sig = next((m for m in SLANG_ENTRY_RE.finditer(text) if m.group(1) == entry), None)
@@ -1007,8 +1074,10 @@ def gpu_entry_buffers(module: str, text: str, entry: str) -> list[int]:
     return sorted(out)
 
 
-def gpu_entries(module: str, spv_refl: dict, words: list[int], msl_text: str | None) -> list[dict]:
-    """Entry points: name, stage, threads per group, and (Metal) the pushed block it reads and every one it takes."""
+def gpu_entries(module: str, spv_refl: dict, words: list[int], msl_text: str | None,
+                sizes: list[int] | None = None) -> list[dict]:
+    """Entry points: name, stage, threads per group, (Metal) the pushed block it reads and every one it takes, and the
+    bytes a caller pushes to it (`sizes`: each block's, in declaration order; 0 when it reads none)."""
     interface = spirv_interface(words)
     names = spirv_names(words)
     blocks = [p["name"] for p in spv_refl.get("parameters", [])]
@@ -1037,7 +1106,7 @@ def gpu_entries(module: str, spv_refl: dict, words: list[int], msl_text: str | N
             if used and not mask & (1 << index):
                 raise ShaderError(f"{module}: {e['name']}'s Metal function does not take buffer {index}, its pushed block")
         entries.append({"name": e["name"], "stage": stage, "threads": [int(x) for x in tpg], "push": index,
-                        "mask": mask})
+                        "mask": mask, "bytes": (sizes[index] if used else 0) if sizes is not None else None})
     if not entries:
         raise ShaderError(f"{module}: no [shader(...)] entry points")
     return entries
@@ -1065,7 +1134,7 @@ def emit_gpu_cpp(name: str, namespace: str, spirv: bytes, msl: str, entries: lis
     for e in entries:
         t = e["threads"]
         out.append(f'            {{"{e["name"]}", EntryStage::{GPU_STAGE[e["stage"]]}, {{{t[0]}, {t[1]}, {t[2]}}}, '
-                   f'{e["push"]}, 0x{e["mask"]:x}u}},')
+                   f'{e["push"]}, 0x{e["mask"]:x}u, {e["bytes"]}u}},')
     out += ["        };",
             f"        m->noContract = {'true' if no_contract else 'false'};",
             f"        m->mutationSafe = {'true' if mutation_safe else 'false'};",
@@ -1073,11 +1142,38 @@ def emit_gpu_cpp(name: str, namespace: str, spirv: bytes, msl: str, entries: lis
     return "\n".join(out)
 
 
-def emit_gpu_header(namespace: str, names: list[str]) -> str:
+CPP_KEYWORDS = {"alignas", "alignof", "and", "auto", "bool", "break", "case", "catch", "char", "class", "const",
+                "continue", "default", "delete", "do", "double", "else", "enum", "explicit", "extern", "false", "float",
+                "for", "friend", "goto", "if", "inline", "int", "long", "namespace", "new", "not", "operator", "or",
+                "private", "protected", "public", "register", "return", "short", "signed", "sizeof", "static",
+                "struct", "switch", "template", "this", "throw", "true", "try", "typedef", "union", "unsigned", "using",
+                "virtual", "void", "volatile", "while", "size", "alignment", "offset"}
+
+
+def emit_gpu_header(namespace: str, names: list[str], layouts: dict[str, dict] | None = None) -> str:
+    """The library's header: each module's function and, from its layout (<name>.push.json), each pushed block's
+    constants, for a C++ mirror of the block to assert."""
     ns = namespace.replace(".", "::")
     out = ["// Generated by tools/shaders/pld_shaderc.py (gpu). Do not edit.", "#pragma once",
-           '#include "palladion/gpu/gpu.h"', "", "#include <memory>", "", f"namespace {ns} {{"]
+           '#include "palladion/gpu/gpu.h"', "", "#include <cstdint>", "#include <memory>", "", f"namespace {ns} {{"]
     out += [f"std::shared_ptr<const palladion::gpu::ShaderModule> {n}();" for n in names]
+    for n in names:
+        layout = (layouts or {}).get(n)
+        if not layout or not layout["blocks"]:
+            continue
+        out += ["", f"// {n}.slang's pushed blocks as a caller pushes them: `size` is the block's padded size (a multiple of",
+                "// its alignment, DescriptorHandle fields included), the bytes a dispatch or draw passes; `offset` gives",
+                "// each top-level field's byte offset. SPIR-V lays the block out by std430 (Slang's push-constant layout)",
+                "// and Metal by its constant address space; the tool refuses a module whose two differ, so one C++",
+                "// struct mirrors a block on both backends: static_assert(sizeof(P) == size) and each offsetof.",
+                f"namespace push::{n} {{"]
+        for b in layout["blocks"]:
+            out.append(f"struct {b['name']} {{  // read by {', '.join(b['entries']) or 'no entry'}")
+            out.append(f"    static constexpr uint32_t size = {b['size']}, alignment = {b['alignment']};")
+            fields = ", ".join(f"{f}{'_' if f in CPP_KEYWORDS else ''} = {o}" for f, o in b["fields"])
+            out.append(f"    struct offset {{ static constexpr uint32_t {fields}; }};")
+            out.append("};")
+        out.append(f"}}  // namespace push::{n}")
     out += [f"}}  // namespace {ns}", ""]
     return "\n".join(out)
 
@@ -1127,7 +1223,14 @@ def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[
         if no_contract:
             msl_text = METAL_CONTRACT_OFF + msl_text
         msl.write_text(msl_text)
-    entries = gpu_entries(name, spv_refl, words, msl_text or None)
+    blocks = gpu_block_layouts(name, spv_refl, msl_refl)
+    entries = gpu_entries(name, spv_refl, words, msl_text or None, [b["size"] for b in blocks])
+    for b in blocks:
+        b["entries"] = [e["name"] for e in entries if e["bytes"] and e["push"] == blocks.index(b)]
+    layout = json.dumps({"blocks": blocks, "entries": {e["name"]: e["bytes"] for e in entries}}, indent=1) + "\n"
+    push = out_dir / f"{name}.push.json"
+    if not push.exists() or push.read_text() != layout:
+        push.write_text(layout)
     gen = out_dir / f"{name}.gen.cpp"
     text = emit_gpu_cpp(name, namespace, spv.read_bytes(), msl_text, entries, version, no_contract,
                         bool(MUTATION_SAFE_RE.search(source)))
@@ -1183,6 +1286,7 @@ def main(argv: list[str]) -> int:
     gh = sub.add_parser("gpu-header")
     gh.add_argument("--out", required=True, type=Path)
     gh.add_argument("--namespace", required=True)
+    gh.add_argument("--layouts", type=Path, help="the directory holding each module's <name>.push.json")
     gh.add_argument("names", nargs="*")
     a = ap.parse_args(argv)
     try:
@@ -1190,7 +1294,8 @@ def main(argv: list[str]) -> int:
             compile_gpu_module(a.src, a.out_dir, a.namespace, a.includes, a.slangc, a.spirv_val, a.depfile,
                                a.no_contract)
         elif a.cmd == "gpu-header":
-            text = emit_gpu_header(a.namespace, a.names)
+            layouts = {n: json.loads((a.layouts / f"{n}.push.json").read_text()) for n in a.names} if a.layouts else None
+            text = emit_gpu_header(a.namespace, a.names, layouts)
             if not a.out.exists() or a.out.read_text() != text:
                 a.out.parent.mkdir(parents=True, exist_ok=True)
                 a.out.write_text(text)

@@ -1,0 +1,290 @@
+{
+ "adapter": "list",
+ "case": {
+  "fps": 10,
+  "id": "v1-3~shrunk",
+  "objects": {
+   "a": {
+    "at": [
+     -3,
+     1
+    ],
+    "cls": "Square"
+   },
+   "b": {
+    "at": [
+     3,
+     1
+    ],
+    "cls": "Circle"
+   },
+   "c": {
+    "at": [
+     0,
+     2
+    ],
+    "cls": "Triangle"
+   },
+   "g": {
+    "cls": "VGroup",
+    "of": [
+     "g0",
+     "g1"
+    ]
+   },
+   "g0": {
+    "at": [
+     1,
+     1
+    ],
+    "cls": "Dot"
+   },
+   "g1": {
+    "at": [
+     1,
+     -1
+    ],
+    "cls": "Dot"
+   },
+   "w": {
+    "at": [
+     0,
+     -2
+    ],
+    "cls": "Dot"
+   },
+   "x": {
+    "at": [
+     0,
+     0
+    ],
+    "cls": "Dot"
+   },
+   "y": {
+    "at": [
+     -2,
+     -1
+    ],
+    "cls": "Dot"
+   },
+   "z": {
+    "at": [
+     2,
+     2
+    ],
+    "cls": "Dot"
+   }
+  },
+  "seed": 3,
+  "setup": [
+   {
+    "objs": [],
+    "op": "add"
+   }
+  ],
+  "tail": 0.0,
+  "timeline": [
+   {
+    "items": [
+     {
+      "args": [],
+      "cls": "FadeOut",
+      "k": "leaf",
+      "kw": {},
+      "objs": [
+       "z"
+      ],
+      "target": null
+     }
+    ],
+    "op": "play",
+    "pin": null
+   }
+  ],
+  "updater": "(m, dt)",
+  "version": "oracle-v1.3",
+  "watched": [
+   "x",
+   "g",
+   "g0",
+   "y",
+   "w"
+  ]
+ },
+ "cases_with_pick_key": 8255,
+ "from": "v1-3",
+ "generator": "tests/parity/oracle/run.py",
+ "grammar": "oracle-v1.3",
+ "head": "f6c5ee23c",
+ "id": "v1-3",
+ "key": "differs:presence",
+ "pick_key": "differs:presence",
+ "release": {
+  "calls": [
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   []
+  ],
+  "calls_after": [],
+  "drawn": [
+   [
+    0,
+    "z"
+   ]
+  ],
+  "error": null,
+  "events": [],
+  "fg": [
+   [
+    0,
+    ""
+   ]
+  ],
+  "flags": {
+   "g": "..........",
+   "g0": "..........",
+   "g1": "..........",
+   "w": "..........",
+   "x": "..........",
+   "y": ".........."
+  },
+  "fps": 10,
+  "frames": 10,
+  "frozen": [],
+  "id": "v1-3~shrunk",
+  "listed": [
+   [
+    0,
+    "z"
+   ]
+  ],
+  "shown": [
+   [
+    0,
+    "z"
+   ]
+  ],
+  "status": "ok",
+  "steps": [
+   [
+    "add",
+    0,
+    0
+   ],
+   [
+    "play",
+    0,
+    10
+   ]
+  ],
+  "tracked": [
+   "x",
+   "g",
+   "g0",
+   "g1",
+   "y",
+   "w"
+  ],
+  "v3": {
+   "calls": {
+    "g": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "g0": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "w": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "x": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "y": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    }
+   },
+   "flags": {
+    "g": "..........",
+    "g0": "..........",
+    "w": "..........",
+    "x": "..........",
+    "y": ".........."
+   },
+   "frames": 10,
+   "spans": {
+    "g": [],
+    "g0": [],
+    "w": [],
+    "x": [],
+    "y": []
+   }
+  },
+  "version": "oracle-v1.3"
+ },
+ "rounds": 11,
+ "row": {
+  "frame": 0,
+  "id": "v1-3~shrunk",
+  "key": "differs:presence",
+  "label": {
+   "fact": null,
+   "stop": null,
+   "writer": "tree (the head has no model arm)"
+  },
+  "release": [
+   "z"
+  ],
+  "row": "differs",
+  "sdk": [],
+  "sdk_frame": 0,
+  "segments_of_another_length": []
+ },
+ "sdk": {
+  "build": "built",
+  "children": [
+   [
+    0,
+    10
+   ]
+  ],
+  "clock": "exact",
+  "drawn": [
+   [
+    0,
+    ""
+   ]
+  ],
+  "frames": 10,
+  "id": "v1-3~shrunk",
+  "label": {
+   "fact": null,
+   "stop": null,
+   "writer": "tree (the head has no model arm)"
+  },
+  "morph_groups": {},
+  "sdk": "compiled",
+  "shown": [
+   [
+    0,
+    ""
+   ]
+  ]
+ }
+}

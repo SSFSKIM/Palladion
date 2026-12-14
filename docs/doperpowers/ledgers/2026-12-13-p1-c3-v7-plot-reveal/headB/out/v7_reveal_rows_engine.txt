@@ -1,0 +1,29 @@
+case | frame | end | release x | engine x | dx (x units) | distance to the release point on the curve (scene units) | px at 1920x1080
+sin, Uncreate | 15 | start | -3.000000000 | -2.999999960 | 3.97e-08 | 3.41e-08 | 4.6e-06
+sin, Uncreate | 15 | end | 1.500000000 | 1.499999980 | -1.99e-08 | 2.75e-08 | 3.72e-06
+sin, Uncreate | 30 | start | -3.000000000 | -2.999999960 | 3.97e-08 | 3.41e-08 | 4.6e-06
+sin, Uncreate | 30 | end | 0.000000000 | 0.000000000 | 0 | 6.37e-16 | 8.6e-14
+sin, Uncreate | 45 | start | -3.000000000 | -2.999999960 | 3.97e-08 | 3.41e-08 | 4.6e-06
+sin, Uncreate | 45 | end | -1.500000000 | -1.499999980 | 1.99e-08 | 2.75e-08 | 3.72e-06
+sin, ShowPassingFlash | 0 | start | -3.000000000 | -2.999999960 | 3.97e-08 | 3.41e-08 | 4.6e-06
+sin, ShowPassingFlash | 0 | end | -3.000000000 | -2.999999960 | 3.97e-08 | 3.41e-08 | 4.6e-06
+sin, ShowPassingFlash | 1 | start | -3.000000000 | -2.999999960 | 3.97e-08 | 3.41e-08 | 4.6e-06
+sin, ShowPassingFlash | 1 | end | -2.860000000 | -2.859998425 | 1.58e-06 | 2.14e-06 | 0.000289
+sin, ShowPassingFlash | 30 | start | -1.200000000 | -1.200010220 | -1.02e-05 | 2.94e-05 | 0.00397
+sin, ShowPassingFlash | 30 | end | 1.200000000 | 1.200010220 | 1.02e-05 | 2.94e-05 | 0.00397
+sin, ShowPassingFlash | 59 | start | 2.860000000 | 2.859998425 | -1.58e-06 | 2.14e-06 | 0.000289
+sin, ShowPassingFlash | 59 | end | 3.000000000 | 2.999999960 | -3.97e-08 | 3.41e-08 | 4.6e-06
+sin, a short last curve, Uncreate | 15 | start | -3.000000000 | -2.999999960 | 3.97e-08 | 3.41e-08 | 4.6e-06
+sin, a short last curve, Uncreate | 15 | end | 1.500000000 | 1.500001788 | 1.79e-06 | 2.76e-05 | 0.00372
+sin, a short last curve, Uncreate | 30 | start | -3.000000000 | -2.999999960 | 3.97e-08 | 3.41e-08 | 4.6e-06
+sin, a short last curve, Uncreate | 30 | end | 0.000000000 | 0.000001460 | 1.46e-06 | 1.9e-06 | 0.000257
+sin, a short last curve, Uncreate | 45 | start | -3.000000000 | -2.999999960 | 3.97e-08 | 3.41e-08 | 4.6e-06
+sin, a short last curve, Uncreate | 45 | end | -1.500000000 | -1.500000815 | -8.15e-07 | 1.03e-05 | 0.00139
+sin, a short last curve, ShowPassingFlash | 0 | start | -3.000000000 | -2.999999960 | 3.97e-08 | 3.41e-08 | 4.6e-06
+sin, a short last curve, ShowPassingFlash | 0 | end | -3.000000000 | -2.999999960 | 3.97e-08 | 3.41e-08 | 4.6e-06
+sin, a short last curve, ShowPassingFlash | 1 | start | -3.000000000 | -2.999999960 | 3.97e-08 | 3.41e-08 | 4.6e-06
+sin, a short last curve, ShowPassingFlash | 1 | end | -2.860000000 | -2.859998703 | 1.3e-06 | 1.75e-06 | 0.000236
+sin, a short last curve, ShowPassingFlash | 30 | start | -1.200000000 | -1.200007439 | -7.44e-06 | 2.16e-05 | 0.00291
+sin, a short last curve, ShowPassingFlash | 30 | end | 1.200000000 | 1.200014532 | 1.45e-05 | 4.16e-05 | 0.00562
+sin, a short last curve, ShowPassingFlash | 59 | start | 2.860393844 | 2.859987020 | -0.000407 | 0.000441 | 0.0596
+sin, a short last curve, ShowPassingFlash | 59 | end | 2.995000000 | 2.995000124 | 1.24e-07 | 1.06e-07 | 1.43e-05

@@ -2,4 +2,4 @@
 # conventions, the bump allocator; imported as palladion.gpu.<name>) and its battery's kernels, built through
 # tools/shaders' pld_gpu_shader_library.
 pld_gpu_shader_library(pld_gpu_battery_shaders NAMESPACE palladion::gpu::battery
-  SOURCES battery/basics.slang battery/differential.slang battery/forms.slang battery/unmarked.slang)
+  SOURCES battery/basics.slang battery/cost.slang battery/differential.slang battery/forms.slang battery/unmarked.slang)
