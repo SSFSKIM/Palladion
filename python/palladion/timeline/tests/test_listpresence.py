@@ -649,7 +649,7 @@ def test_where_manim_raises_or_two_edits_have_no_proven_order_the_model_stops(na
     assert v.stop is not None and v.stop.startswith(stop), v.stop
 
 
-def test_edits_with_no_proven_order_are_a_stop_whatever_they_reach(windows_route) -> None:
+def test_edits_with_no_proven_order_are_a_stop_whatever_they_reach(beyond_proved, windows_route) -> None:
     """A native shape: a long Wait beside a Sequential of fades and an anchored Indicate of
     another shape. Nothing proves where the Indicate falls among the fades (an anchor makes
     the Parallel's times the solve's), and either order gives other lists (the Indicate's
@@ -671,7 +671,7 @@ def test_two_introductions_of_one_shape_with_no_proven_order_are_a_stop(windows_
     assert (_stop_of(s) or "").startswith("two edits with no proven order")
 
 
-def test_a_wait_needs_no_order_against_edits() -> None:
+def test_a_wait_needs_no_order_against_edits(beyond_proved) -> None:
     """A Wait edits no list, so its place among the edits beside it changes nothing."""
     s = TL.Scene(fps=30)
     a, b = P.Square(), P.Circle()
@@ -695,7 +695,7 @@ def test_a_wait_beside_edits_is_an_edit_where_the_scene_has_a_foreground(windows
     assert (_stop_of(s) or "").startswith("two edits with no proven order")
 
 
-def test_on_a_frame_an_outer_parallel_proves_shared_an_end_comes_before_a_begin_or_the_model_stops() -> None:
+def test_on_a_frame_an_outer_parallel_proves_shared_an_end_comes_before_a_begin_or_the_model_stops(beyond_proved) -> None:
     """The one-frame case below with the FadeOut inside a Parallel of its own: the outer
     Parallel's windows put FadeIn(b)'s begin and FadeOut(b)'s end on one frame, though each
     sits in a timed Parallel of its own."""
@@ -708,7 +708,7 @@ def test_on_a_frame_an_outer_parallel_proves_shared_an_end_comes_before_a_begin_
 
 
 @pytest.mark.parametrize("fade_out_first", [False, True])
-def test_on_one_frame_an_end_comes_before_a_begin_or_the_model_stops(fade_out_first) -> None:
+def test_on_one_frame_an_end_comes_before_a_begin_or_the_model_stops(beyond_proved, fade_out_first) -> None:
     """`FadeOut(b)` ends on the frame `FadeIn(b)` begins, in two branches of a timed
     Parallel. Manim's plays give an instant's clean-ups before its set-ups (b taken off,
     then brought back on); the model's canonical order takes one frame's events in authored
@@ -752,7 +752,7 @@ def test_the_models_writer_writes_paint_rank_and_leaves_the_authored_z_index() -
     assert a.node.base("z_index") is not None and b.z_index == 0
 
 
-def test_an_alignment_with_a_play_open_beside_it_is_guarded_as_the_run_guards_it(monkeypatch) -> None:
+def test_an_alignment_with_a_play_open_beside_it_is_guarded_as_the_run_guards_it(beyond_proved, monkeypatch) -> None:
     """`ReplacementTransform(g, t)` aligns `g` with a copy of `t` of the same shape, so the
     exact alignment record marks nothing; but a `ReplacementTransform` of `g`'s member `p`,
     which writes into `g`'s members, runs in a branch open beside it, in a timed Parallel. The model does not follow what another

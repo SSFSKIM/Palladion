@@ -511,14 +511,15 @@ class PresenceMixin:
         frame, t = 0, before its clean-up), so the model's lists at its begin hold a frame and
         its end comes after it, whatever came on at that begin (L1) or just before it (an
         earlier clean-up's introduction). Held only where nothing anchors into or inside it and
-        it is a timeline leaf (not a group's member), so the frame is always feasible; any other
+        it is a timeline leaf (not a group's member) with no later sibling, in any `Sequential`
+        that holds it, that a pin or an anchor times, so the frame is always feasible; any other
         such remover is in `_sub_frame`, where the model stops (`listpresence._verdicts`).
         `_held` lists the held ones: a compile that holds one and is not drawn by the model is
         compiled again on the tree's arm (`compile.wire`), so a scene the model stops on is the
         tree's, byte for byte."""
         from . import listpresence
         from .animation import Animation as SdkAnimation, played
-        from .scenelist import _anchor_targets, _subtree
+        from .scenelist import _anchor_targets, _pinned, _subtree
 
         held, unheld = [], []
         self.__dict__["_held"], self.__dict__["_sub_frame"] = held, unheld
@@ -530,11 +531,24 @@ class PresenceMixin:
         fps = float(self.s.frame_rate)
         targets = _anchor_targets(root)
         fixed_out: set = set()  # items an anchor reaches: their frames are the solve's to settle
+        def out(x) -> None:
+            fixed_out.update(id(y) for y in _subtree(x))
+            fixed_out.update(id(played(y)) for y in _subtree(x))
+
+        def bound(x) -> bool:  # a pin, or an anchor's target, in x's subtree
+            return _pinned(x) or any(id(y) in targets for y in _subtree(x))
+
         for x in _subtree(root):
             if getattr(x, "_at", None) is not None or getattr(x, "_until", None) is not None or id(x) in targets \
                     or id(played(x)) in targets:
-                fixed_out.update(id(y) for y in _subtree(x))
-                fixed_out.update(id(played(y)) for y in _subtree(x))
+                out(x)
+            if isinstance(played(x), Sequential):  # an item before a later sibling that a pin or an anchor
+                # times: its frame could push that sibling past where it is held (fail closed: not held)
+                later = False
+                for c in reversed(played(x).items):
+                    if later:
+                        out(c)
+                    later = later or bound(c)
         for it in self.items:
             if not isinstance(it, SdkAnimation) or it.length[0] != "fixed":
                 continue

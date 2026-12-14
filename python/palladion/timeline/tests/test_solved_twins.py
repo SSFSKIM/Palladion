@@ -218,7 +218,7 @@ def test_own0455_with_its_parallels_ordered_by_the_solve_is_refused_by_the_raise
 
 # -- the scene-list model's verdicts (test_listpresence) ---------------------------------------
 @pytest.mark.parametrize("name", ["edits_whatever_they_reach", "two_introductions_of_one_shape"])
-def test_the_solve_orders_the_native_edits_and_the_model_decides(needs_solver, name) -> None:
+def test_the_solve_orders_the_native_edits_and_the_model_decides(beyond_proved, needs_solver, name) -> None:
     """test_edits_with_no_proven_order_… (the Indicate pinned at 1.5 s falls in the FadeOut's
     frames, 30 to 60, apart from every other edit) and test_two_introductions_… (one at 1 s,
     the other at 5 s): ordered by the solve, the model decides."""

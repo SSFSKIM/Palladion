@@ -239,7 +239,8 @@ def test_a_sequential_nested_in_a_parallel_draws_the_releases_frames(name, pld_i
     """The oracle's s15q pair against their pinned release runs: the release writes the inner
     Sequential as the structural `Succession(group=Group())`, which sets the `Indicate` up
     without adding its subject, first or after a Wait (frames 10 and 20); the model stops
-    (`scenelist._structural_stop`) and the tree draws them, as on trunk."""
+    (`listpresence._unproved`: a group nested in a Parallel is outside its proved set) and the
+    tree draws them, as on trunk."""
     from .test_listpresence import _stop_of
 
     assert "nested in a Parallel" in (_stop_of(scene(name)) or "")
@@ -249,9 +250,9 @@ def test_a_sequential_nested_in_a_parallel_draws_the_releases_frames(name, pld_i
 def test_a_parallel_nested_in_a_parallel_draws_the_releases_frames(pld_ir, needs_solver) -> None:
     """The oracle's s15 against its pinned release run: the release writes the inner Parallel
     as the structural `AnimationGroup(group=Group())`, whose play adds that empty group and
-    not the `Indicate`'s subject, which the FadeOut before took off; x stays off. The model,
-    whose play there would add x, stops (`scenelist._structural_stop`), so the tree draws it,
-    as on trunk."""
+    not the `Indicate`'s subject, which the FadeOut before took off; x stays off. The model
+    stops (`listpresence._unproved`: a group nested in a Parallel is outside its proved set),
+    so the tree draws it, as on trunk."""
     from .test_listpresence import _stop_of
 
     assert "nested in a Parallel" in (_stop_of(scene("nested_parallel")) or "")

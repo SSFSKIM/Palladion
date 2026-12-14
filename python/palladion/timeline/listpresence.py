@@ -15,9 +15,29 @@ an owner's node are presence's own, named differences). Each such step sits on t
 of the timeline item its play stands for (a member's start for a set-up), so its writes
 are placed by the tree, never by solved times.
 
+**The model fails closed to the tree** (C3's ruling on stage C's high read, 2026-12-14). It
+decides a scene, and so reorders anything, only where every group shape the timeline holds
+is one it proves against the release; any other shape is a stop, drawn by the tree, byte-equal
+to the tree's arm. The proved shapes (`_unproved` decides, here and nowhere else):
+
+- plays in sequence: `Sequential`s, nested in one another at any depth, and the calls Manim
+  makes between their plays (`Scene.add`, `Scene.remove`: `scenelist.from_timeline`);
+- a `Parallel`'s leaves: one Manim play, or, where they end apart, its plays with one begin
+  (`scenelist._CoBegin`; their fades' copies paint in Manim's order of the fades, each its
+  members' order, `PresenceMixin._model_order`);
+- a lagged group as one leaf (`AnimationGroup`, `LaggedStart`, `Succession`), as the closed
+  table (`table`) plays it.
+
+A group nested in a `Parallel` at any depth (a `Sequential` or a `Parallel` as a child of a
+`Parallel`) is not proved: the release writes it as Manim's structural group
+(`AnimationGroup(group=Group())`, `Succession(group=Group())`), whose set-up order among its
+siblings', member additions and between-play calls the model does not port, so it stops there
+before playing anything.
+
 **Where the model does not decide** (`Verdicts.stop`, the whole scene then drawn by
 presence's tree logic, `presence.py`, as before the model ran):
 
+- a group shape outside the proved set above (`_unproved`);
 - an item the model does not port, or one that declares to presence what the model does
   not reproduce (`_unported`): a class not on the model's closed table (`table`: each
   exact class a recorded case plays with Manim's lists, and the model class it is played
@@ -280,6 +300,10 @@ def _verdicts(compiler, watch=None) -> Verdicts:
         if why is not None:
             out.stop, out.fact = why, f"{why}, at {_at(item)}"
             return out
+    unproved = _unproved(root)
+    if unproved is not None:
+        out.stop, out.fact = unproved
+        return out
     for item in compiler.__dict__.get("_sub_frame", ()):  # a frame the compile cannot hold before the solve
         out.stop = (f"the model stops: {type(item).__name__} at {_at(item)} is a remover shorter than a frame "
                     "that an anchor or its group times, so the compile cannot give its play the frame Manim draws")
@@ -403,6 +427,34 @@ def _verdicts(compiler, watch=None) -> Verdicts:
     for s in out.steps:
         _name(out, s.drawn)
     return out
+
+
+def _unproved(root) -> tuple[str, str] | None:
+    """The fail-closed rule (the module's docstring): for the first group nested in a
+    `Parallel` in the timeline's order, the model's stop and its fact; None where every group
+    shape is one the model proves."""
+    from .animation import Parallel, Sequential, played
+
+    def first(item):
+        item = played(item)
+        if not isinstance(item, (Sequential, Parallel)):
+            return None
+        for c in item.items:
+            c = played(c)
+            if isinstance(item, Parallel) and isinstance(c, (Sequential, Parallel)):
+                return c
+            got = first(c)
+            if got is not None:
+                return got
+        return None
+
+    group = first(root)
+    if group is None:
+        return None
+    what = type(group).__name__
+    return (f"the model stops: the {what} at {_at(group)} is nested in a Parallel, a group shape the model does not "
+            "prove (the release's structural group), so the tree draws the scene",
+            f"a {what} nested in a Parallel, at {_at(group)}")
 
 
 def _stop_part_alone(out, alone, when: str) -> None:
