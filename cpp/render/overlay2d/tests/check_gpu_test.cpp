@@ -226,9 +226,12 @@ std::string grid_shape(const std::vector<Dispatch>& ds, bool complex) {
 
 /// The composite variants today's FrameRenderer records for `d` at `steps` shutter steps (frame.cpp's step_kind: one
 /// step, one[_entity]; several, run_entity or run at step 0, run in the middle, last at the end; 3d where the frame
-/// has 3D), each marked "+o" where the step has an overlay to read and "-o" where it has none. The capture composite
-/// records only copies, so this is read from the description and the request, not from the capture's recording.
-std::vector<std::string> composite_variants(const scene::FrameDescription& d, std::uint32_t steps, bool entity) {
+/// has 3D), each marked "+o" where the composite has an overlay to read and "-o" where it has none. Today's GpuResolve
+/// gives no overlay when no step of the frame has a strip command, and records for every step when any step has one
+/// (the shader's overlay.x != 0), so the mark is the frame's, `overlay` (from its built sections), not a step's draws.
+/// The capture composite records only copies, so this is read from the frame and the request, not from its recording.
+std::vector<std::string> composite_variants(const scene::FrameDescription& d, std::uint32_t steps, bool entity,
+                                            bool overlay) {
   const bool three = !d.scene3->draws.empty() || !d.scene3->cards.empty();
   std::vector<std::string> out;
   for (std::uint32_t k = 0; k < steps; ++k) {
@@ -236,8 +239,6 @@ std::vector<std::string> composite_variants(const scene::FrameDescription& d, st
                        : k + 1 == steps ? "last"
                        : k == 0 && entity ? "run_entity"
                                           : "run";
-    const std::size_t at = d.overlay.size() == 1 ? 0 : k;
-    const bool overlay = at < d.overlay.size() && d.overlay[at] && !d.overlay[at]->draws.empty();
     out.push_back(std::string("composite_") + (three ? "3d_" : "2d_") + kind + (overlay ? "+o" : "-o"));
   }
   return out;
@@ -246,7 +247,7 @@ std::vector<std::string> composite_variants(const scene::FrameDescription& d, st
 /// A frame's shape signature (the file's comment), read on `trace` with the harness's registry.
 std::string signature(gpu::Device& trace, const std::shared_ptr<const RegistrySnapshot>& reg,
                       const std::shared_ptr<const graph::Pipelines>& warmed, const Entry& e,
-                      const std::shared_ptr<const scene::FrameDescription>& d, std::string& error) {
+                      const std::shared_ptr<const scene::FrameDescription>& d, bool& overlay, std::string& error) {
   FrameSetup f(trace, reg, d, e.resources, true, Answer::Keep, e.steps, e.width, e.height, {}, warmed);
   if (!f.error.empty()) {
     error = f.error;
@@ -294,11 +295,14 @@ std::string signature(gpu::Device& trace, const std::shared_ptr<const RegistrySn
                        chunk_class(chunks(false)) + "/" + chunk_class(chunks(true)));
   }
   std::sort(sections.begin(), sections.end());
+  overlay = false;  // today's resolve gives an overlay when any built section has a strip command
+  for (const ir::Hash& h : seen)
+    if (const Section* sec = f.data->find(h); sec && !sec->strips.commands.empty()) overlay = true;
   std::string out = "described " + std::to_string(d->overlay.size()) + " absent " + std::to_string(absent) +
                     " sections " + std::to_string(sections.size()) + " passes [";
   for (const std::string& p : passes) out += p + ";";
   out += "] composite [";
-  for (const std::string& v : composite_variants(*d, e.steps, true)) out += v + ";";
+  for (const std::string& v : composite_variants(*d, e.steps, true, overlay)) out += v + ";";
   out += "]";
   for (const std::string& t : sections) out += " {" + t + "}";
   return out;
@@ -398,10 +402,11 @@ std::vector<Entry> corpus(PathStore& store, gpu::DeviceClass cls) {
         std::vector<std::string> of(frames);
         std::set<std::string> with_ids, without_ids;  // the composite variants the entry reaches, by the ids request
         for (std::uint32_t i = 0; i < frames; ++i) {
-          for (const std::string& v : composite_variants(*e.frames[i], n, true)) with_ids.insert(v);
-          for (const std::string& v : composite_variants(*e.frames[i], n, false)) without_ids.insert(v);
           std::string error;
-          of[i] = signature(*trace, reg, warmed, e, e.frames[i], error);
+          bool overlay = false;
+          of[i] = signature(*trace, reg, warmed, e, e.frames[i], overlay, error);
+          for (const std::string& v : composite_variants(*e.frames[i], n, true, overlay)) with_ids.insert(v);
+          for (const std::string& v : composite_variants(*e.frames[i], n, false, overlay)) without_ids.insert(v);
           if (!error.empty()) ADD_FAILURE() << e.name << " frame " << i << ": its signature: " << error;
           auto [it, fresh] = shapes.try_emplace(of[i], i, 0);
           ++it->second.second;
