@@ -1,5 +1,7 @@
 #include "watchdog.h"
 
+#include "palladion/gpu/gpu.h"  // kDeviceLostExit
+
 #include <dirent.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -213,6 +215,22 @@ void stallAbort(const char* format, ...) {
     va_end(args);
     if (n > 0) watchdogWrite(text, std::min<size_t>(size_t(n), sizeof text - 1));
     std::abort();
+}
+
+void deviceLost(const char* backend, const char* result, const char* domain, long code, uint64_t serial,
+                const char* detail) {
+    char text[1024];
+    char at[32];
+    if (serial) std::snprintf(at, sizeof at, "%llu", (unsigned long long)serial);
+    else std::snprintf(at, sizeof at, "unknown");
+    const int n = std::snprintf(text, sizeof text, "[gpu] device lost: %s %s (%s/%ld) serial %s: %s\n", backend, result,
+                                domain, code, at, detail ? detail : "");
+    if (n > 0) {
+        size_t len = std::min<size_t>(size_t(n), sizeof text - 1);
+        text[len - 1] = '\n';  // one line, also when cut short
+        watchdogWrite(text, len);
+    }
+    _exit(kDeviceLostExit);
 }
 
 void watchdogWrite(const char* text, size_t n) {

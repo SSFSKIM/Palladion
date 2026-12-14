@@ -121,10 +121,12 @@ HazardProof hazardProof(const DeviceOptions& options);
 const char* hazardProofStateName(HazardProof::State);
 
 // The backend's test hooks, for the battery (not for rendering).
-// LoseDevice: the device is lost as the next submission completes, as the backend's completion thread learns of a real
-// loss (Vulkan and the trace device; the device stays lost: a test opens its own). LoseDeviceUnknownResult: the same,
-// learned from a wait whose result is an error other than the device's loss by name (Vulkan: VK_ERROR_UNKNOWN).
-// RefuseSubmission: the queue refuses the next submission's batch, as a driver out of memory would (Vulkan: a loss).
+// The loss hooks end the process (gpu.h, kDeviceLostExit): only a death test arms them. LoseDevice: the device is lost
+// as the next submission completes, as the completion thread learns of a real loss (Metal: its feedback carries a
+// loss-class error). LoseDeviceUnknownResult: the same, learned from a wait whose result is an error other than the
+// device's loss by name (Vulkan: VK_ERROR_UNKNOWN). RefuseSubmission: the queue refuses the next submission's batch,
+// as a driver out of memory would. LoseObservedEnd: the end-time observer's next wait fails (Vulkan, with the
+// observer on; the trace device: at once, on a thread of its own).
 enum class Hook : uint8_t { FailSubmission, LoseCompletionSignal, DropFeedback, LoseDevice, LoseDeviceUnknownResult,
                             RefuseSubmission, LoseObservedEnd };
 bool armNext(Device&, Hook);                   // the next submission; false where the backend has no such hook

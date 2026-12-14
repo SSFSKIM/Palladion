@@ -229,5 +229,14 @@ int deliveryStallLine(char* out, size_t size, const char* api, const StallClock&
 // GPU, for many minutes (gpu.h); the battery's script refuses to start behind such a process.
 [[noreturn]] void stallAbort(const char* format, ...) __attribute__((format(printf, 1, 2)));
 
+// A lost device ends the process (gpu.h, kDeviceLostExit), on the thread that detected it: one reason line, written
+// with a single unbuffered write that cannot block (watchdogWrite), then _exit(kDeviceLostExit). No exit handler,
+// static destructor or GPU teardown runs, no callback is called and no lock is taken: it may run under any lock of the
+// layer's, or after a heap fault, so the line is built in a fixed stack buffer. The line:
+//   [gpu] device lost: <backend> <result> (<domain>/<code>) serial <n|unknown>: <detail>
+// `serial` 0 is unknown.
+[[noreturn]] void deviceLost(const char* backend, const char* result, const char* domain, long code, uint64_t serial,
+                             const char* detail);
+
 
 }  // namespace palladion::gpu::detail

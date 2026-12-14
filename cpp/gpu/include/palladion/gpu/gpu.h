@@ -211,7 +211,7 @@ struct Completion {
     //    the staged copies at its head are not touched), or by onDone if none is ever submitted;
     //  - raised inside submit: that submission;
     //  - the device's verdict: that submission (Metal: the commit's feedback, MTL4CommitFeedback.error, per
-    //    commit:count:), or every outstanding one (Vulkan: a lost device, core Vulkan having no narrower report);
+    //    commit:count:);
     //  - raised with no recording or submission in scope (a validation message on a driver thread, a late callback):
     //    every submission outstanding when it is seen, and the next one if none is.
     uint32_t errors = 0;
@@ -219,6 +219,27 @@ struct Completion {
     // Completed, on a device with timestamps made with DeviceOptions::submissionTiming on; else zero.
     uint64_t gpuStartNs = 0, gpuEndNs = 0;
 };
+
+// A lost device ends the process. At the first detection of a loss, on the detecting thread, the layer writes one
+// reason line with a single unbuffered write to stderr and ends the process; no exit handler, static destructor or GPU
+// teardown runs, no callback is called and no lock of the layer's is taken on that path, and there is no hook (crash
+// only: what must be durable already is). The line:
+//   [gpu] device lost: <vulkan|metal|trace> <result name> (<domain>/<code>) serial <n|unknown>: <detail>
+// The detection sites, each with its death test (DeviceLoss.*, named after it, on the trace device and, where a loss
+// injects without undefined behaviour, on hardware):
+//  - a failed wait: the completion thread's wait for a submission fails (Vulkan: any result but success or timeout)
+//    (AFailedWaitEndsTheProcess);
+//  - a queue that refuses or fails a batch (Vulkan: any error of vkQueueSubmit2) (ARefusedBatchEndsTheProcess);
+//  - a device fault the driver reports outside a wait or a submission (ADeviceFaultEndsTheProcess);
+//  - the end-time observer's error (Vulkan: its wait fails) (AnObserverErrorEndsTheProcess);
+//  - Metal's loss errors: a commit's feedback, or a command buffer's error, of a loss class, from any commit of a
+//    submission split over several (AMetalLossErrorEndsTheProcess);
+//  - an exception out of a backend's submit (AThrowingSubmitEndsTheProcess): the fault may be the layer's, so it ends
+//    by SIGABRT after the line, for a dump.
+// Every other loss ends the process: _exit(kDeviceLostExit), no signal and no core file. A loss the list misses ends at
+// the stall watchdog (the backstop, not a design path). Metal's errors of other classes (Timeout among them) fail
+// their submission and lose nothing.
+inline constexpr int kDeviceLostExit = 86;  // outside sysexits (64-78) and the shell's 126 and up
 
 // Thrown by Device::wait for a serial that did not complete.
 struct SubmissionFailed : std::runtime_error {
@@ -1041,21 +1062,8 @@ public:
     // Blocks, and throws SubmissionFailed on Failed or Invalidated. For tests, tools and teardown; nothing that
     // produces frames calls it. Its return means `serial` and every earlier one are delivered: each onSegment hook and
     // each onDone they called has returned. Their onComplete callbacks run after waiters are woken, so wait does not
-    // mean those have run (onComplete itself, or a waiter's own signal, says that). wait(mark()) always returns, a lost
-    // device's included.
-    // A loss: a device is lost by a failed wait, a queue that refuses or fails a batch (on Vulkan any error of the
-    // device's queue), a device fault, or an exception out of a backend's submit; the submission it belongs to, every
-    // submission still outstanding and every later one are delivered Failed, in order. After a loss, nothing native is
-    // destroyed and nothing is lent until the device is closed. (a) Nothing native is destroyed: the few backend
-    // functions that destroy a native object or free native memory park it instead, under the lock that publishes the
-    // loss; destroying includes resetting a pooled command allocator or command pool for reuse and any pool hand-back
-    // that can release its object (on Metal, any drop of a last strong reference). The close waits for the queue and
-    // then destroys what was parked, in one place. (b) Nothing is lent and no work starts: every public entry that hands
-    // out memory or begins work (an admission and its retry after any point where it dropped the lock, a wait for
-    // room, stage, stream, a placement, the start of a recording on a retained frame, submit) answers lost, and on the
-    // first loss every waiter already registered is woken with lost. Objects may still flow back into free lists,
-    // caches and pools after a loss: a pool nothing can take from is inert, a recording already in flight may go on
-    // taking what cannot reach the GPU (the backend's submit refuses), and the pools are emptied at close.
+    // mean those have run (onComplete itself, or a waiter's own signal, says that). wait(mark()) always returns: a lost
+    // device ends the process (kDeviceLostExit) before anything could wait on it.
     // The device holds what it answers with in fixed memory, so a long-lived device holds the same however many
     // submissions it delivers:
     //  - a serial among the last 4096 delivered: its whole Completion;
