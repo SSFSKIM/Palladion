@@ -1888,15 +1888,24 @@ TEST(Submit, UnderOracleASubmitFromAWaiterCalledAsASubmissionEndsIsRefusedByName
     Serial fromDone = ~Serial(0);
     second->onDone([&](const Completion&) { fromDone = f.submit(third, 0); });
     bool called = false, beforeDelivery = false;
+    // Past a failed assertion the case returns with the waiter still registered: the frame's release as the locals go
+    // would call it on them. Gone before them, this makes it do nothing.
+    struct Live {
+        std::shared_ptr<bool> on = std::make_shared<bool>(true);
+        ~Live() { *on = false; }
+    } live;
     Budget& budget = f.d().frameBudget();
-    budget.whenRoom(budget.roomEpoch(), [&] {
+    budget.whenRoom(budget.roomEpoch(), [&, on = live.on] {
+        if (!*on) return;
         called = true;
         beforeDelivery = !first->settled(0);
         EXPECT_EQ(f.submit(second, 0), 0u);
     });
     ASSERT_FALSE(called);
-    // Released by the backend as `first` ends: the core notes it in backendFinished, under Oracle inside the submit.
-    detail::backendOf(f.d()).released.fetch_add(1, std::memory_order_release);
+    // A release made on the completing thread as `first` ends (as Metal releases its parked removals there): under
+    // Oracle that is this thread, inside the submit, and it publishes it as it next takes the device's lock, in
+    // backendFinished. One byte the backend says it released, beyond what any free gave back.
+    detail::backendOf(f.d()).releasedHere(1);
     ASSERT_NE(f.submitAll(first), 0u);
     ASSERT_TRUE(called) << "the release called no waiter";
     EXPECT_TRUE(beforeDelivery) << "the waiter was called after the delivery, not in the window before it";
