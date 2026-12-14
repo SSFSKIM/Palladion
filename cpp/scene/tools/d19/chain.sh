@@ -89,16 +89,19 @@ step() {
     scene-build)  # N1's targets only, incremental (the first run configures)
       gate; build scene-build.log $TARGETS || return 2
       for b in $P build/release/cpp/scene/pld_scene_corpus_test; do [ -x "$b" ] && stamp "$b"; done ;;
-    retake-prep)  # before the retake, untimed: the packages it reads hashed (compared by hand with the
-      # build hosts' and the MacBook's) and C3's five checked present. The retake builds its own binaries.
-      local pk=${M3C_PK:-$ROOT/.m3c/pk} missing=0
-      log "retake-prep: packages in $pk and ../c12-n1-m3b/pk-m3b/cc"
-      (cd "$pk" && $SHA *.pldn) > "$OUT/retake-pk-sha256.txt" || return 1
-      wc -l < "$OUT/retake-pk-sha256.txt"
-      for n in cost_plotscut_still cost_plotscut_pan cost_plotsxcut_still cost_plotsxcut_pan create_plot_sampled; do
-        f=../c12-n1-m3b/pk-m3b/cc/$n.pldn
-        if [ -s "$f" ]; then $SHA "$f" | tee -a "$OUT/retake-pk-sha256.txt"; else echo "  MISSING: $f"; missing=1; fi
+    retake-prep)  # before the retake, untimed: every package the retake reads present in its directory
+      # and hashed (compared by hand with the build hosts' and the MacBook's). The retake builds its binaries.
+      local pk=${M3C_PK:-$ROOT/.m3c/pk} missing=0 n
+      log "retake-prep: packages in $pk"
+      [ -d "$pk" ] || { log "retake-prep: no directory $pk"; return 1; }
+      for n in glyph_tiling_vzoom_cross_715 glyph_tiling_vzoom_cross_7143 glyph_tiling_vzoom_deep_715 glyph_tiling_vzoom_deep_7143 \
+               glyph_tiling_vpan_715 glyph_tiling_vpan_7143 glyph_tiling_vzoom_715 glyph_tiling_vzoom_7143 \
+               glyph_tiling_root_rank_715 glyph_tiling_root_rank_7143 cost_plotscut_pan cost_plotsxcut_pan \
+               create_plot_sampled w_math; do
+        [ -s "$pk/$n.pldn" ] || { echo "  MISSING: $pk/$n.pldn"; missing=1; }
       done
+      (cd "$pk" && $SHA *.pldn) > "$OUT/retake-pk-sha256.txt" || { log "retake-prep: hashing failed"; return 1; }
+      echo "  $(wc -l < "$OUT/retake-pk-sha256.txt") packages hashed"
       [ $missing = 0 ] || return 1 ;;
     scene-test)  # N1's tests, the self-check off then on (scene-build first: it builds what they run)
       local bad=0
