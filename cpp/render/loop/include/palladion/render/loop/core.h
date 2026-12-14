@@ -221,7 +221,9 @@ struct Effect {
     Retry,        // att, req
     Prepare,      // att, req, unit
     Record,       // att, req, unit
-    Submit,       // req; entries (att, unit): every segment of each, in order
+    Submit,       // req; entries (att, unit): every segment of each, in order. The step that makes the device's next
+                  // non-mark submission while an incident is pending-next stops that submission's jobs under their
+                  // locks as it submits (S7); the core stops them again when Submitted reaches it
     // Stream
     Commit,       // job, stream, pos, att, req; value = surface (~0: bytes)
     DiscardHold,  // stream, att: drop a completed output's hold (never given)
@@ -393,6 +395,12 @@ class Core {
   // ---- Reads (the model's invariants and the engine) ----
   std::uint64_t processed() const { return processed_; }
   std::uint64_t attributed() const { return attributed_; }
+  // The processed-event counts attribution compares (the model canonicalises event tags against them).
+  std::vector<std::uint64_t> attributionMarks() const {
+    std::vector<std::uint64_t> m{attributedTag_};
+    for (const auto& [id, j] : jobs_) m.push_back(j.lastLive);
+    return m;
+  }
   bool quiescent() const;  // every job finished or failed, nothing held
   bool jobDone(JobId) const;
   Failure failure(JobId) const;
@@ -487,6 +495,7 @@ class Core {
     bool described = false, describing = false, committed = false, stopped = false;
     std::vector<RangeNeed> ranges;
     std::uint64_t learned = 0;  // what its frames needed (the capacity table's entry for this position)
+    std::uint32_t refusals = 0;  // attempts refused before recording or at bind (no progress)
   };
   struct Stream {
     JobId job = 0;
@@ -569,7 +578,9 @@ class Core {
   void onCountRead(const Event&);
   // The interim attribution (S7, before N2's incident record): the one seam the record replaces.
   void attributeInterim(std::uint64_t count, std::uint64_t tag);
-  void attributeNotes(const Event& e);  // final settlement: attribution by what each incident names
+  void attributeNotes(const Event& e);
+  void askTrust(Attempt& a, std::uint32_t round);
+  bool refusedPast(Attempt& a);  // a refusal past the bound fails the job by name  // final settlement: attribution by what each incident names
   void onTrustCount(const Event&);
   void onCommitted(const Event&);
   void onSurfaceReleased(const Event&);
@@ -598,6 +609,7 @@ class Core {
   void unwindCold(Attempt& a);
   void kill(Attempt& a, Death d);
   void maybeGone(Attempt& a);
+  void returnSurfaceIfIdle(Attempt& a);
   void collect();
   void releaseFrames(Attempt& a);
   void abandonClaims(Attempt& a);

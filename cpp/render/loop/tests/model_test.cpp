@@ -567,6 +567,67 @@ TEST(NamedCase, HoldThenRetrySameFrame) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
 }
 
+// producer-clean-frame-retry (the review): a clean producer of a shared product, its own frame unit overflowing
+// privately, another position reading the product. The retry reads its clean producer; the producer's trust is asked
+// before the retry, so neither the retry nor the reader waits on it forever.
+WorldConfig producerCleanFrameRetry() {
+  WorldConfig w = world("producer-clean-frame-retry", 6);
+  JobPlan j = job(1, 2);
+  j.positions[0].reads = {kK};
+  j.positions[1].reads = {kK};
+  j.positions[0].frame = UnitPlan{1, 1, 1, true, 2};  // the frame unit overflows; the producer does not
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1};
+  return w;
+}
+TEST(NamedCase, ProducerCleanFrameRetry) {
+  const Result r = run(producerCleanFrameRetry());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.retries, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+
+// winner-on-admitted-producer (the review): a budget of two; positions 1 and 2 each admit a one-unit producer before
+// the head resolves; the head reads 1's product; each producer's frame needs one more unit. The head waits on a claim
+// already admitted, so it cannot take it over: the non-winners, which may not wait while holding, must give way.
+WorldConfig winnerOnAdmittedProducer() {
+  WorldConfig w = world("winner-on-admitted-producer", 2);
+  JobPlan j = job(1, 3, 1, 0, 3);
+  j.positions[0].reads = {kK};
+  j.positions[1].reads = {kK};
+  j.positions[2].reads = {kK + 1};
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1};
+  w.products[kK + 1] = UnitPlan{1, 1, 1};
+  return w;
+}
+TEST(NamedCase, WinnerOnAdmittedProducer) {
+  const Result r = run(winnerOnAdmittedProducer());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectClosed(r, true);
+  EXPECT_GT(r.witness.readerWaits, 0u);
+}
+
+// ring-cancel-revoke (the review): a ring of one surface per position in flight, an attempt cancelled and one
+// revoked, with a submit in flight or its output eligible: a surface goes back only once nothing of the dead attempt
+// can still write it, and always goes back.
+WorldConfig ringCancelRevoke() {
+  WorldConfig w = world("ring-cancel-revoke", 2);
+  JobPlan j = job(1, 3, 1, 2);
+  w.jobs.push_back(j);
+  w.cancels = 1;
+  w.revokes = 1;
+  return w;
+}
+TEST(NamedCase, RingCancelRevoke) {
+  const Result r = run(ringCancelRevoke());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectClosed(r, true);
+  EXPECT_GT(r.witness.revocations, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+
 // fits-only-cold: a head that fits the device only without its carry.
 WorldConfig fitsOnlyCold() {
   WorldConfig w = world("fits-only-cold", 3);

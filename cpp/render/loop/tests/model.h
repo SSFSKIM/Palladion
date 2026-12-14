@@ -126,7 +126,7 @@ class World {
   // Progress and no leak, at a final state (nothing left but injections).
   std::string checkFinal(const Core& core) const;
   bool final(const Core& core) const;
-  void digest(std::vector<std::uint64_t>& w) const;
+  void digest(std::vector<std::uint64_t>& w, const Core& core) const;
   const Witness& witness() const { return witness_; }
   std::string describe(const Core& core) const;  // the state, for a violation's report
 
@@ -195,6 +195,8 @@ class World {
     std::set<AttemptId> atts;     // the attempts it reaches
     std::uint64_t countedAt = 0;  // the step it was counted at
     bool idle = false, carried = false;
+    Serial carrier = 0;        // an idle incident's carrying submission
+    bool ownersKnown = false;  // the core has processed that submission (its jobs stop there, S7)
   };
   struct Inst {  // what the world instantiated for an attempt's round
     std::vector<std::optional<Key>> publishes;

@@ -668,7 +668,11 @@ void World::execPool(Core& core, const Effect& e) {
           for (const Rec& r : recs)
             if (r.att == e.att && r.unit == u && r.round == round) rec = &r;
           const bool cutoff = rec && (rec->overflow || rec->failed);
-          if (!cutoff) continue;
+          if (!cutoff) {
+            // graph::retry asks the resolver again for the inputs it shares: a clean producer of this attempt is read.
+            if (prev.publishes[u] && rec) (void)core.resolve(e.att, *prev.publishes[u]);
+            continue;
+          }
           UnitPlan up = prev.plans[u];
           const std::uint64_t growth =
               rec->overflow ? (up.carryGrowth ? up.carryGrowth : (up.demand > up.bytes ? up.demand - up.bytes : 0)) : 0;
@@ -928,7 +932,12 @@ void World::execPool(Core& core, const Effect& e) {
             inc.carried = true;
             inc.owners = sub.jobs;
             inc.atts = sub.atts;
+            inc.carrier = sub.serial;
+            inc.ownersKnown = true;
           }
+        // The submit step that carries a pending incident stops its jobs under their locks as it submits (S7: the
+        // carrier's attempts are Affected from then); the core's stop when it processes Submitted follows.
+        for (JobId j : sub.jobs) guards[j].stopped = true;
         idlePending = 0;
       }
       s.serial = sub.serial;
@@ -1000,7 +1009,7 @@ void World::execStream(Core& core, const Effect& e) {
         for (const Commit& k : commits) done += k.job == e.job && k.stream == e.stream;
         if (done != e.pos) violation = "order: position " + std::to_string(e.pos) + " committed after " + std::to_string(done);
         for (const Incident& inc : incidents) {
-          if ((!inc.idle || inc.carried) && inc.owners.count(e.job) && !inc.idle)
+          if (inc.owners.count(e.job) && (!inc.idle || inc.ownersKnown))
             violation = "stop: a commit after an incident attributed to its job was counted";
           if (inc.idle && inc.carried && inc.atts.count(e.att))
             violation = "stop: an attempt carrying an idle incident committed";
@@ -1031,6 +1040,26 @@ void World::execStream(Core& core, const Effect& e) {
               if (!keptClean && (!s.final || s.outcome != Outcome::Completed || s.errors))
                 violation = "clean: a commit from a submission that did not end clean";
             }
+        }
+        {
+          // Positive evidence of the output: the attempt's latest frame recording (whatever round made it), every
+          // segment submitted, each in a submission that ended final and clean.
+          const Rec* out = nullptr;
+          for (const Rec& r : recs)
+            if (r.att == e.att && !r.publishes && r.state != Rec::State::Refused && r.state != Rec::State::Dropped &&
+                (!out || r.round >= out->round))
+              out = &r;
+          bool ok = out && out->submitted == out->segments;
+          std::uint32_t seen = 0;
+          for (const Sub& s : subs)
+            for (const Seg& sg : s.segs)
+              if (out && &recs[sg.rec] == out) {
+                ++seen;
+                const bool keptClean = cfg.core.keepCleanPackSegments && s.final && !s.errors && !out->failed;
+                ok &= keptClean || (s.final && s.outcome == Outcome::Completed && !s.errors);
+              }
+          if (!ok || !out || seen != out->segments)
+            violation = "clean: a commit whose output recording was not submitted and completed clean";
         }
         if (e.value != kNone) {
           Surface& s = surfaces[e.stream][e.value];
@@ -1459,7 +1488,18 @@ std::string World::checkFinal(const Core& core) const {
   return {};
 }
 
-void World::digest(std::vector<std::uint64_t>& w) const {
+void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
+  // An event's tag (the processed count when it read the error count) matters only by its order against the core's
+  // attribution marks and the other tags: hash its rank among them, not its value (which grows every step).
+  std::vector<std::uint64_t> marks = core.attributionMarks();
+  for (const Event& e : events)
+    if (e.kind == Event::Kind::CountRead || e.kind == Event::Kind::Committed) marks.push_back(e.tag);
+  std::sort(marks.begin(), marks.end());
+  marks.erase(std::unique(marks.begin(), marks.end()), marks.end());
+  const auto rank = [&](std::uint64_t t) {
+    return std::uint64_t(std::lower_bound(marks.begin(), marks.end(), t) - marks.begin());
+  };
+  for (std::uint64_t m : core.attributionMarks()) w.push_back(rank(m) ^ 0x3300000000ull);
   auto ev = [&](const Event& e) {
     w.push_back(std::uint64_t(e.kind) | std::uint64_t(e.answer) << 8 | std::uint64_t(e.refusal) << 12 |
                 std::uint64_t(e.outcome) << 16 | std::uint64_t(e.commit) << 20 | std::uint64_t(e.flag) << 24 |
@@ -1474,6 +1514,11 @@ void World::digest(std::vector<std::uint64_t>& w) const {
     w.push_back(e.units.size());
     for (const UnitSpec& u : e.units) w.push_back(u.bytes << 8 ^ u.continues);
     for (Req c : e.copies) w.push_back(c);
+    if (e.kind == Event::Kind::CountRead || e.kind == Event::Kind::Committed) w.push_back(rank(e.tag) ^ 0x4400000000ull);
+    for (const IncidentNote& n : e.incidents) {
+      w.insert(w.end(), {0x6666, n.recording, std::uint64_t(n.pendingNext)});
+      for (Serial s : n.serials) w.push_back(s);
+    }
   };
   auto ef = [&](const Effect& e) {
     w.push_back(std::uint64_t(e.kind) | std::uint64_t(e.flag) << 8);
@@ -1536,7 +1581,8 @@ void World::digest(std::vector<std::uint64_t>& w) const {
   for (Req c : queuedCopies) w.push_back(c);
   w.insert(w.end(), {errorCount, injected, idlePending, attributed});
   for (const Incident& i : incidents) {
-    w.push_back(i.idle | i.carried << 1);
+    w.push_back(i.idle | i.carried << 1 | i.ownersKnown << 2);
+    w.push_back(i.carrier);
     for (JobId j : i.owners) w.push_back(j);
     for (AttemptId a : i.atts) w.push_back(a ^ 0xaa00000000ull);
   }
@@ -1606,7 +1652,7 @@ Hash2 hashOf(const Core& core, const World& world) {
   w.reserve(1024);
   core.digest(w);
   w.push_back(0xfeedfacecafebeefull);
-  world.digest(w);
+  world.digest(w, core);
   Hash2 h{0xcbf29ce484222325ull, 0x84222325cbf29ce4ull};
   for (std::uint64_t x : w) {
     h.a = (h.a ^ x) * 0x100000001b3ull;

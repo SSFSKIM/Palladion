@@ -492,17 +492,7 @@ void Core::kill(Attempt& a, Death d) {
       }
   }
   releaseFrames(a);
-  // Its surface returns now unless a submitted recording binds it (then after that serial), or its commit is out.
-  if (a.surface >= 0 && !a.surfaceBound && !a.commitReq) {
-    Effect e;
-    e.kind = Effect::Kind::ReturnSurface;
-    e.stream = a.stream;
-    e.value = std::uint64_t(a.surface);
-    emit(e);
-    st.surfaces[a.surface] = Stream::Surf::Free;
-    st.surfaceOwner[a.surface] = 0;
-    a.surface = -1;
-  }
+  returnSurfaceIfIdle(a);  // now, unless a submit in flight or an outstanding serial may still write it
   if (a.holdsOutput && !a.commitReq) {
     Effect e;
     e.kind = Effect::Kind::DiscardHold;
@@ -534,6 +524,27 @@ void Core::kill(Attempt& a, Death d) {
   a.pinned.clear();
   if (d == Death::Revoked) ++counters_.revocations;
   maybeGone(a);
+}
+
+// A dead attempt's surface goes back once nothing can still write it: no submit of it in flight, no serial of it
+// outstanding, and no commit of it out (S4's effect leases, applied to the ring).
+void Core::returnSurfaceIfIdle(Attempt& a) {
+  if (a.surface < 0 || a.commitReq) return;
+  for (Serial o : a.outstanding)
+    if (o) return;
+  for (const Round& r : a.rounds)
+    for (const Unit& u : r.units)
+      if (u.submitting && !u.submitted) return;
+  Stream& st = streams_[a.stream];
+  Effect e;
+  e.kind = Effect::Kind::ReturnSurface;
+  e.stream = a.stream;
+  e.value = std::uint64_t(a.surface);
+  emit(e);
+  st.surfaces[a.surface] = Stream::Surf::Free;
+  st.surfaceOwner[a.surface] = 0;
+  a.surface = -1;
+  a.surfaceBound = false;
 }
 
 void Core::maybeGone(Attempt& a) {
@@ -587,6 +598,15 @@ void Core::stopJob(Job& j, Failure f, const std::string& text) {
       }
     }
   outsideLock_ = false;
+}
+
+// A position whose attempts keep being refused before they record makes no progress: past the retry bound its job
+// fails by name rather than starting cold attempts forever.
+bool Core::refusedPast(Attempt& a) {
+  Position& p = streams_[a.stream].positions[a.pos];
+  if (++p.refusals <= config_.retryLimit) return false;
+  failJob(jobs_.at(a.job), Failure::RetryLimit, "a position was refused before recording past the retry bound");
+  return true;
 }
 
 void Core::unwindCold(Attempt& a) {
@@ -1015,6 +1035,7 @@ void Core::onPrepared(const Event& e) {
     note(*a, StageNote::Stage::Prepare, pd.unit, false, e.text.empty() ? "refused before recording" : e.text);
     if (config_.mutation == Mutation::KeepClaimOnRefusal) a->claims.clear();
     cause(*a, Cause::RefusedBeforeRecord);
+    if (refusedPast(*a)) return;
     ++counters_.cold;
     kill(*a, Death::Cold);
     return;
@@ -1066,6 +1087,7 @@ void Core::onRecorded(const Event& e) {
       // A growth granted in aggregate whose slots could not bind (uncounted): cold (S4).
       note(*a, StageNote::Stage::Record, pd.unit, false, "bind refused");
       cause(*a, Cause::BindRefused);
+      if (refusedPast(*a)) break;
       unwindCold(*a);
       if (a->death == Death::None) kill(*a, Death::Cold);
       break;
@@ -1080,6 +1102,7 @@ void Core::onRecorded(const Event& e) {
       note(*a, StageNote::Stage::Record, pd.unit, false, "refused before recording");
       if (config_.mutation == Mutation::KeepClaimOnRefusal) a->claims.clear();
       cause(*a, Cause::RefusedBeforeRecord);
+      if (refusedPast(*a)) break;
       ++counters_.cold;
       kill(*a, Death::Cold);
       break;
@@ -1134,6 +1157,7 @@ void Core::onSubmitted(const Event& e) {
       if (!e.serial) liveDown(a->job);
       if (a->death != Death::None) {
         releaseFrames(*a);
+        returnSurfaceIfIdle(*a);
         maybeGone(*a);
       } else if (!e.serial) {
         // The layer refused a submit the loop made: counted, so terminal (interim); or a stopped recording in its pack
@@ -1160,11 +1184,10 @@ void Core::onSubmitted(const Event& e) {
         r.carrier = e.serial;
       }
     if (pendingNext_) {
-      // The pending incident rides it: its completion reports it (interim); under final settlement its attempts are
-      // Affected from now (S7).
+      // The pending incident rides it: its attempts are Affected from now, so its jobs stop before any later commit
+      // check (S7); its completion reports it again uncounted.
       pendingNext_ = 0;
-      if (config_.settlement == Settlement::Final)
-        for (JobId id : s.jobs)
+      for (JobId id : s.jobs)
           if (auto jit = jobs_.find(id); jit != jobs_.end() && !jit->second.finished)
             stopJob(jit->second, Failure::Incident, "the submission carrying a pending incident is its");
     }
@@ -1262,23 +1285,7 @@ void Core::onSerialFinal(const Event& e) {
     a->outstanding.erase(e.serial);
     liveDown(a->job);
     if (a->death == Death::None) prec(*a).gpuDoneNs = e.ns;  // the GPU queue's completion, apart from the sink's
-    if (a->surfaceBound && a->death != Death::None) {
-      // A surface finished in a serial and never given goes back once that serial completed.
-      bool more = false;
-      for (Serial o : a->outstanding) more |= o != 0;
-      if (!more && a->surface >= 0 && !a->commitReq) {
-        Stream& st = streams_[a->stream];
-        Effect r;
-        r.kind = Effect::Kind::ReturnSurface;
-        r.stream = a->stream;
-        r.value = std::uint64_t(a->surface);
-        emit(r);
-        st.surfaces[a->surface] = Stream::Surf::Free;
-        st.surfaceOwner[a->surface] = 0;
-        a->surface = -1;
-        a->surfaceBound = false;
-      }
-    }
+    if (a->death != Death::None) returnSurfaceIfIdle(*a);  // finished in a serial, never given
     if (a->death != Death::None) {
       maybeGone(*a);
       continue;
@@ -1354,6 +1361,9 @@ void Core::judge(Attempt& a) {
     }
     Position& p = streams_[a.stream].positions[a.pos];
     for (const auto& [u, d] : a.demands) p.learned = std::max(p.learned, d);
+    // Its clean producers stand: the retry reads them (resolve answers Read to their own producer), so their trust is
+    // asked now, not only when a last round ends final.
+    askTrust(a, std::uint32_t(a.rounds.size() - 1));
     a.phase = Phase::Instantiating;
     a.req = next();
     Effect x;
@@ -1391,9 +1401,18 @@ void Core::judge(Attempt& a) {
           rel.frame = u.frame;
           emit(rel);
         }
+  askTrust(a, std::uint32_t(a.rounds.size() - 1));
+  finalCheck(a);
+}
+
+// Ask trust for the clean producer units of round `ri` (S10): the count interval under interim settlement; at once
+// under final settlement, whose outcome is final.
+void Core::askTrust(Attempt& a, std::uint32_t ri) {
+  Round& r = a.rounds[ri];
   for (std::uint32_t i = 0; i < r.units.size(); ++i) {
     Unit& u = r.units[i];
     if (!u.spec.publishes || u.trusted || u.trustAsked) continue;
+    if (!u.done || u.outcome != Outcome::Completed || u.retry || u.reject || u.errors) continue;  // not clean
     if (config_.settlement == Settlement::Final) {
       // Its outcome is final at its final completion: nothing counted later lands in it (S10 under final settlement).
       u.trusted = true;
@@ -1414,7 +1433,7 @@ void Core::judge(Attempt& a) {
     m.req = u.trustReq;
     m.att = a.id;
     m.unit = i;
-    m.round = std::uint32_t(a.rounds.size() - 1);
+    m.round = ri;
     Pending pd;
     pd.att = a.id;
     pd.unit = i;
@@ -1423,7 +1442,6 @@ void Core::judge(Attempt& a) {
     pending_[m.req] = pd;
     emit(m);
   }
-  finalCheck(a);
 }
 
 void Core::finalCheck(Attempt& a) {
@@ -1457,6 +1475,8 @@ void Core::finalCheck(Attempt& a) {
       return;
     }
   }
+  for (const RangeNeed& need : streams_[a.stream].positions[a.pos].ranges)
+    if (!a.pinned.count(need.id)) return;  // every declared range, not only those pinned so far
   for (RangeId rid : a.pinned) {
     const Range& r = ranges_[rid];
     if (!r.trusted) {
@@ -1691,9 +1711,11 @@ void Core::onDrainAnswer(const Event& e) {
   pending_.erase(pit);
   Stream& st = streams_[pd.stream];
   st.draining = false;
-  bool any = false;
-  for (auto s : st.surfaces) any |= s == Stream::Surf::Free;
-  if (!e.flag && !any) failJob(jobs_.at(st.job), Failure::DrainFailed, "the sink's consumer released nothing under an active drain");
+  // A failure only while the consumer still holds every surface: a drain that found nothing because the consumer
+  // released on its own meanwhile (or a dead attempt's surface came back) is no failure, and a later need drains again.
+  bool allConsumer = true;
+  for (auto s : st.surfaces) allConsumer &= s == Stream::Surf::Consumer;
+  if (!e.flag && allConsumer) failJob(jobs_.at(st.job), Failure::DrainFailed, "the sink's consumer released nothing under an active drain");
 }
 
 void Core::onFinished(const Event& e) {
@@ -1881,6 +1903,7 @@ void Core::onFlushed(const Event& e) {
     return;
   }
   submissions_[e.serial].copies = e.copies;
+  pendingNext_ = 0;  // a pending incident rides it: the copies it carries fail with it (no attempt has work in it)
   for (Req c : e.copies) ledger_.bind(c, e.serial);
   for (auto& [rid, r] : ranges_)
     if (r.state == Range::State::Queued && std::find(e.copies.begin(), e.copies.end(), r.debt) != e.copies.end()) {
@@ -1939,8 +1962,10 @@ bool Core::takeRanges(Attempt& a, bool winner) {
         break;
       }
       case Range::State::Allocated:
-        all = false;
-        if (r.maker != a.id) break;
+        if (r.maker != a.id) {
+          all = false;
+          break;
+        }
         if (!r.need.staged) {
           Effect x;
           x.kind = Effect::Kind::MappedWrite;
@@ -1948,9 +1973,9 @@ bool Core::takeRanges(Attempt& a, bool winner) {
           emit(x);
           r.state = Range::State::Published;
           r.trusted = true;  // a mapped write is complete from the CPU: nothing on the GPU produced it
-          a.pinned.insert(need.id);
-          all = true;
+          a.pinned.insert(need.id);  // ready now: what earlier needs left pending stays pending
         } else {
+          all = false;
           r.state = Range::State::Staging;
           r.req = next();
           Effect x;
@@ -2507,6 +2532,11 @@ AttemptId Core::current(JobId job, std::uint32_t stream, std::uint32_t pos) cons
 bool Core::quiescent() const {
   for (const auto& [id, j] : jobs_)
     if (!j.finished) return false;
+  // Every request answered (trust marks, room waiters, allocations, flushes) and every submission final: nothing the
+  // layer or a sink can still call back about.
+  if (!pending_.empty()) return false;
+  for (const auto& [s, sub] : submissions_)
+    if (!sub.final) return false;
   return attempts_.empty() || std::all_of(attempts_.begin(), attempts_.end(), [](const auto& kv) {
            return kv.second.phase == Phase::Committed && kv.second.leases == 0;
          });
@@ -2542,7 +2572,7 @@ void Core::digest(std::vector<std::uint64_t>& words) const {
     h(st.committing | st.draining << 1 | st.finishing << 2 | st.finished << 3);
     for (const Position& p : st.positions)
       h(std::uint64_t(p.current) << 8 | p.described | p.describing << 1 | p.committed << 2 | p.stopped << 3 |
-        std::uint64_t(p.learned) << 40);
+        std::uint64_t(p.learned) << 40 | std::uint64_t(p.refusals) << 4);
     for (auto s : st.surfaces) h(std::uint64_t(s));
     for (auto o : st.surfaceOwner) h(o);
   }
