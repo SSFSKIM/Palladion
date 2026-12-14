@@ -529,18 +529,30 @@ def host_path(v) -> str | None:
     return None
 
 
+# account and host names that identify no one, and that a golden's own vocabulary uses (`root` is a grammar term,
+# `build` a phase): not checked as a host's words
+_GENERIC_NAMES = {"root", "build", "runner", "admin", "user", "localhost", "localhost.localdomain"}
+
+
 def host_literals(roots=()) -> tuple[list, list]:
-    """What this host's bytes look like, taken from the running environment: (substrings, words). The substrings
-    are $HOME, the repository's root, the temp directory (each as written and resolved), every --root given, and
-    the prefixes `/Users/` and `/home/`; the words are the user name and the host name (short and full) and FQDN,
-    matched as whole tokens, case-insensitively. A word under 3 characters, or all digits, is left out (it would
-    match ordinary text)."""
+    """What this host's bytes look like, taken from the running environment: (substrings, words).
+
+    The substrings are the prefixes `/Users/` and `/home/`, and, each without a trailing slash and both as written
+    and resolved: $HOME, the checkout (as this file was reached, and resolved), the temp directory and every
+    --root given. The words are the user name, the host name (short and full) and the FQDN, matched as whole tokens,
+    case-insensitively; a word under 3 characters, all digits, or generic (`_GENERIC_NAMES`) is left out, as it
+    would match ordinary text and identifies no one."""
     import getpass
     import os
     import socket
-    subs = {"/Users/", "/home/", *(r for r, _ in roots)}
-    for p in (os.path.expanduser("~"), str(REPO), tempfile.gettempdir()):
-        subs |= {p, os.path.realpath(p)}
+    paths = {os.path.expanduser("~"), str(REPO), str(Path(os.path.abspath(__file__)).parents[3]),
+             tempfile.gettempdir(), *(r for r, _ in roots)}
+    subs = {"/Users/", "/home/"}
+    for p in paths:
+        for q in (p, os.path.realpath(p) if p else p):
+            q = (q or "").rstrip("/")
+            if q:
+                subs.add(q)
     words = set()
     try:
         words.add(getpass.getuser())
@@ -548,25 +560,32 @@ def host_literals(roots=()) -> tuple[list, list]:
         pass
     host = socket.gethostname()
     words |= {host, host.split(".")[0], socket.getfqdn()}
-    subs = sorted(x.rstrip("/") + ("/" if x.endswith("/") else "") for x in subs if x and x.strip("/"))
-    return subs, sorted(w for w in words if len(w) >= 3 and not w.replace(".", "").isdigit())
+    words = {w for w in words if len(w) >= 3 and not w.replace(".", "").isdigit() and w.lower() not in _GENERIC_NAMES}
+    return sorted(subs), sorted(words)
 
 
-def exact_leak(text: str, literals) -> str | None:
-    """The first of this host's literal values (`host_literals`) that `text` holds, with its context, or None. This,
-    not `_LEAK`, is the guarantee that no host path or name reaches a committed byte: the regex is a best-effort
-    normaliser that makes paths host-independent; it can miss a path's shape, but no host path is written without
-    one of these literals in it."""
+def exact_leak(v, literals) -> str | None:
+    """The first of this host's literal values (`host_literals`) held by `v`, with its context, or None. `v` is the
+    text to be written, or a JSON value (every string in it, keys included, as decoded, so an escape in the written
+    form cannot split a literal). This, not `_LEAK`, is the guarantee that no host path or name reaches a committed
+    byte: the regex is a best-effort normaliser that makes paths host-independent; it can miss a path's shape, but
+    no host path is written without one of these literals in it."""
+    if isinstance(v, list):
+        return next((h for h in (exact_leak(x, literals) for x in v) if h), None)
+    if isinstance(v, dict):
+        return next((h for h in (exact_leak(x, literals) for x in [*v.keys(), *v.values()]) if h), None)
+    if not isinstance(v, str):
+        return None
     subs, words = literals
     for x in subs:
-        i = text.find(x)
+        i = v.find(x)
         if i >= 0:
-            return text[max(0, i - 20):i + len(x) + 40]
-    low = text.lower()
+            return v[max(0, i - 20):i + len(x) + 40]
+    low = v.lower()
     for w in words:
         m = re.search(r"(?<![A-Za-z0-9_-])" + re.escape(w.lower()) + r"(?![A-Za-z0-9_-])", low)
         if m:
-            return text[max(0, m.start() - 20):m.end() + 40]
+            return v[max(0, m.start() - 20):m.end() + 40]
     return None
 
 
@@ -618,7 +637,7 @@ def write_goldens(a, goldens_dir: Path = GOLDENS, manifest: Path = MANIFEST) -> 
     files[manifest] = (m, json.dumps(m, indent=1, ensure_ascii=False) + "\n")
     literals = host_literals(roots)
     for path, (obj, text) in files.items():  # every file checked, byte for byte, before any is written
-        exact = exact_leak(text, literals)
+        exact = exact_leak(text, literals) or exact_leak(obj, literals)
         if exact:
             raise SystemExit(f"{path.name}: a host path or name (a literal of this host) survives the scrub "
                              f"({exact!r}): name its root with --root PATH=LABEL; nothing written")

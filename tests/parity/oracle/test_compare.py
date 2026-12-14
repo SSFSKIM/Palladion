@@ -157,9 +157,11 @@ def test_write_goldens_refuses_a_host_path_it_cannot_scrub(tmp_path) -> None:
     "missing{home}/x.py",  # an f-string's !r glued to a word
     "No such file or directory: '///{home_}/x.py'",  # redundant leading slashes
     "on host {host} as {user}",
+    "the picked failure\nbox-7: failed",  # a newline the JSON writes as `\\n`, glued to the host name
+    "x\nat /srv/caf\u00e9/x.py",  # a non-ASCII --root, on a second line the signature does not carry
 ])
 def test_write_goldens_refuses_this_hosts_literals_whatever_the_regex_sees(tmp_path, monkeypatch, shape) -> None:
-    lit = (["/Users/", "/home/", "/Example Home/someone"], ["someone", "box-7", "box-7.zone.internal"])
+    lit = (["/Users/", "/home/", "/Example Home/someone", "/srv/caf\u00e9"], ["someone", "box-7", "box-7.zone.internal"])
     monkeypatch.setattr(run, "host_literals", lambda roots=(): lit)
     msg = "the picked failure " + shape.format(home="/Example Home/someone", home_="Example Home/someone",
                                                host="BOX-7", user="someone")
@@ -180,15 +182,48 @@ def test_exact_leak_matches_literals_and_whole_words(text, hit) -> None:
 
 
 def test_host_literals_leave_out_words_that_would_match_ordinary_text() -> None:
-    subs, words = run.host_literals([("/srv/root/x", "python")])
+    subs, words = run.host_literals([("/srv/root/x/", "python")])
     assert {"/Users/", "/home/", "/srv/root/x"} <= set(subs) and all(s.strip("/") for s in subs)
     assert all(len(w) >= 3 and not w.replace(".", "").isdigit() for w in words)
+
+
+def test_a_generic_user_name_is_not_a_host_word(monkeypatch) -> None:
+    import getpass
+    import socket
+    monkeypatch.setattr(getpass, "getuser", lambda: "root")
+    monkeypatch.setattr(socket, "gethostname", lambda: "box-7.zone")
+    monkeypatch.setattr(socket, "getfqdn", lambda: "localhost")
+    _, words = run.host_literals()
+    assert words == ["box-7", "box-7.zone"]
+
+
+def test_a_root_given_with_a_trailing_slash_is_checked_without_it(tmp_path, monkeypatch) -> None:
+    import socket
+    monkeypatch.setattr(socket, "gethostname", lambda: "box-7")
+    msg = "the picked failure missing/srv/abc"
+    pk = run.signature({"row": "failure", "key": "failure:RuntimeError", "phase": "compile", "msg": msg})
+    a = _goldens_inputs(tmp_path, msg, pk)
+    a.root = ["/srv/abc/=label"]
+    with pytest.raises(SystemExit, match="a literal of this host"):
+        run.write_goldens(a, tmp_path / "goldens", tmp_path / "manifest.json")
+
+
+def test_the_checkout_as_reached_through_a_link_is_a_literal(tmp_path) -> None:
+    import os
+    import subprocess
+    link = tmp_path / "link"
+    os.symlink(run.REPO, link)
+    code = "import sys; sys.path.insert(0, sys.argv[1]); import run; print(sys.argv[2] in run.host_literals()[0])"
+    out = subprocess.run([sys.executable, "-c", code, str(link / "tests/parity/oracle"), str(link)],
+                         capture_output=True, text=True, check=True).stdout
+    assert out.strip() == "True"
 
 
 def test_the_goldens_and_the_manifest_hold_none_of_this_hosts_literals() -> None:
     lit = run.host_literals(run.default_roots())
     for path in [*sorted((Path(run.__file__).parent / "goldens").glob("*.json")), run.MANIFEST]:
-        assert run.exact_leak(path.read_text(), lit) is None, path.name
+        text = path.read_text()
+        assert run.exact_leak(text, lit) is None and run.exact_leak(json.loads(text), lit) is None, path.name
 
 
 # ---- the scrub
