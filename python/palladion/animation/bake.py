@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import functools
 import hashlib
 import math
 import os
@@ -263,24 +264,227 @@ def _call_shape(code, offset: int):
     return out
 
 
-@contextlib.contextmanager
-def _watching(who):
-    """Refuses a generator made with no seed, or with a seed that is None, while a baked
-    step runs (`BAKE_UNSEEDED_GENERATOR`), at the author's line, a `functools.partial` read
-    as the call it makes."""
+# -- the watch's call sites: which stay watched ----------------------------------------------
+#
+# The watch (`_watching`) sees every call a step makes, and most are the SDK's own calls of a
+# fixed function (`fold`, `isinstance`, a method of its own classes): a site whose callee its
+# text fixes is switched off (`sys.monitoring.DISABLE`) once seen, and holds off for the
+# process, since a later call there calls the same function. A site whose callee can vary
+# stays watched however often it ran (the bake speed page's binding line on W): a local or a
+# closure variable (a parameter: what a library is given, an updater the loop calls), an
+# attribute of an object that is not its class's method (`item.fn`, a `Do`'s callable), a
+# call's result, an expression, a call that spreads its arguments, a `functools.partial`, a
+# generator's own constructor (seeded at one call, maybe not at the next), and every site in
+# the author's own files. What is left is root `I1`'s: an author who rebinds a library's
+# module attribute, or gives a class a generator's constructor as a method, is not followed.
+
+_TOOL: list = []  # the watch's tool id, held for the process: its switched-off sites are its own
+_TOOL_NAME = "palladion: unseeded generators and refusals in a baked step"
+_CALLBACKS = [0]  # the watch's CALL callbacks made in this process (what the bake speed row counts)
+_SITES: dict = {}  # (code, offset) -> how the call there names its callee (`_callee_text`), or None
+_CODES: dict = {}  # code -> (its instructions, offset -> index), for `_callee_text`
+
+
+def _watch_tool() -> int:
+    """The watch's tool id: the one it holds, else a free one, taken for the process. A tool
+    id freed and taken again carries the sites its last holder switched off, so the first
+    taking switches every tool's sites back on (`restart_events`; another tool's turn back
+    on, which costs it calls, not what it sees)."""
     mon = sys.monitoring
+    if _TOOL and mon.get_tool(_TOOL[0]) == _TOOL_NAME:
+        return _TOOL[0]
     tool = next((i for i in (5, 4, 3, 2, 1, 0) if mon.get_tool(i) is None), None)
     if tool is None:
         held = ", ".join(sorted({str(mon.get_tool(i)) for i in range(6)}))
         raise RuntimeError(f"the bake watches a step's calls for unseeded generators through sys.monitoring, and all "
                            f"six of its tool ids are held by other tools ({held}). Run the build without them.")
+    mon.use_tool_id(tool, _TOOL_NAME)
+    mon.restart_events()
+    _TOOL[:] = [tool]
+    return tool
+
+
+def _code_index(code):
+    got = _CODES.get(code)
+    if got is None:
+        import dis
+
+        ins = list(dis.get_instructions(code))
+        got = _CODES[code] = (ins, {x.offset: i for i, x in enumerate(ins)})
+    return got
+
+
+def _callee_text(code, offset):
+    """How the call at `offset` of `code` names what it calls, from the instructions that load
+    it, found by their source positions (those that start where the call starts, before its
+    arguments): `("global", (name, *attributes))` for a global and attributes of it,
+    `("attr", (*attributes,))` for an attribute of any other value; None for anything else (a
+    local or closure variable, a call's result, an expression), for a call that spreads its
+    arguments, where the code has no positions, and for every site in the author's files."""
+    from .updaters import _author_file
+
+    if _author_file(code.co_filename):
+        return None
+    ins, at = _code_index(code)
+    i = at.get(offset)
+    if i is not None and ins[i].opname == "LOAD_SUPER_ATTR":  # `super().name` calls `super` there
+        return "super", ()
+    if i is None or ins[i].opname not in ("CALL", "CALL_KW"):
+        return None
+    p = ins[i].positions
+    if p is None or None in (p.lineno, p.end_lineno, p.col_offset, p.end_col_offset):
+        return None
+    start, end = (p.lineno, p.col_offset), (p.end_lineno, p.end_col_offset)
+    heads = []  # the instructions of the call's text before it that start where it starts, latest first
+    for x in reversed(ins[:i]):
+        q = x.positions
+        if q is None or None in (q.lineno, q.end_lineno, q.col_offset, q.end_col_offset):
+            break
+        qs, qe = (q.lineno, q.col_offset), (q.end_lineno, q.end_col_offset)
+        if qs < start or qe > end:
+            break
+        if qs == start and qe != end:
+            heads.append((qe, x))
+    if not heads:  # a generator expression's own call: `MAKE_FUNCTION`, its iterable, `GET_ITER`, `CALL 0`
+        made = i >= 3 and ins[i].arg == 0 and ins[i - 1].opname == "GET_ITER" and any(
+            x.opname == "MAKE_FUNCTION" and x.positions == p for x in ins[max(0, i - 6):i])
+        return ("made", ()) if made else None
+
+    def loader(before=None):  # the latest of the widest text, under `before`'s end where given
+        got = [(e, x) for e, x in heads if before is None or (e < before[0] and x.offset < before[1].offset)]
+        if not got:
+            return None
+        widest = max(e for e, _ in got)
+        return next(x for e, x in got if e == widest), widest
+
+    got = loader()
+    attrs = []
+    while got is not None and got[0].opname == "LOAD_ATTR":
+        attrs.insert(0, got[0].argval)
+        got = loader((got[1], got[0]))
+    if got is None:
+        return None
+    x = got[0]
+    if x.opname in ("LOAD_GLOBAL", "LOAD_NAME"):
+        return "global", (x.argval, *attrs)
+    if x.opname == "LOAD_SUPER_ATTR" and not attrs:
+        return "after_super", (x.argval,)
+    if x.opname == "MAKE_FUNCTION" and not attrs:  # a lambda or generator expression the text makes
+        return "made", ()
+    if attrs and x.opname in ("LOAD_FAST", "LOAD_DEREF", "LOAD_FAST_CHECK", "LOAD_FAST_AND_CLEAR"):
+        return "attr", tuple(attrs)
+    return None
+
+
+def _bound(callee, first):
+    """`(receiver, what its class holds, bound)` for a method call's callee: a method bound
+    to its object (a call with no arguments is given so), a C method bound to its object, or
+    the function the call's first argument, the object, is passed to."""
+    if isinstance(callee, types.MethodType):
+        return callee.__self__, callee.__func__, False
+    owner = getattr(callee, "__self__", None)
+    if isinstance(callee, (types.BuiltinMethodType, types.MethodWrapperType)) and owner is not None \
+            and not isinstance(owner, (types.ModuleType, type)):
+        return owner, callee, True
+    return first, callee, False
+
+
+def _held(classes, name: str, receiver, fn, bound: bool) -> bool:
+    """Whether the first of `classes` that holds `name` holds `fn` (or, `bound`, a descriptor
+    that gives `fn` bound to `receiver`), and `receiver`'s own attributes do not hide it."""
+    try:
+        if name in vars(receiver):
+            return False
+    except TypeError:  # no __dict__: nothing of its own hides it
+        pass
+    for k in classes:
+        v = k.__dict__.get(name, _MISSING)
+        if v is not _MISSING:
+            if not bound:
+                return v is fn
+            try:
+                return v.__get__(receiver) == fn
+            except Exception:
+                return False
+    return False
+
+
+def _on_type(first, name: str, callee) -> bool:
+    """Whether `callee` is what its object's class gives as `name`: a method call
+    (`x.name(...)`), whose callee varies only with the object's class."""
+    receiver, fn, bound = _bound(callee, first)
+    return _held(type(receiver).__mro__, name, receiver, fn, bound)
+
+
+def _from_super(first, name: str, callee, frame) -> bool:
+    """`_on_type` for `super().name(...)`: the class after the method's own (`__class__`) in
+    its object's order."""
+    receiver, fn, bound = _bound(callee, first)
+    cls = frame.f_locals.get("__class__")
+    order = type(receiver).__mro__
+    if not isinstance(cls, type) or cls not in order:
+        return False
+    return _held(order[order.index(cls) + 1:], name, receiver, fn, bound)
+
+
+def _fixed_site(code, offset, callee, first, frame) -> bool:
+    """Whether the call at `offset` of `code`, now calling `callee`, calls it at every call:
+    a global (or a module's or class's attribute) that names it now, its object's class's
+    method of the name the call reads, or the `super` a `super().name` makes (the comment
+    above `_TOOL`)."""
+    key = (code, offset)
+    text = _SITES.get(key, _MISSING)
+    if text is _MISSING:
+        text = _SITES[key] = _callee_text(code, offset)
+    if text is None or isinstance(callee, functools.partial):
+        return False
+    kind, names = text
+    if kind == "super":
+        return callee is super
+    if kind == "after_super":
+        return _from_super(first, names[-1], callee, frame)
+    if kind == "made":  # a new function each time, of the one code its text makes
+        return isinstance(callee, types.FunctionType) and callee.__code__ in code.co_consts
+    if kind == "global":
+        obj = frame.f_globals.get(names[0], _MISSING)
+        if obj is _MISSING:
+            obj = frame.f_builtins.get(names[0], _MISSING)
+        for n in names[1:]:
+            if isinstance(obj, types.ModuleType):
+                obj = obj.__dict__.get(n, _MISSING)
+            elif isinstance(obj, type):
+                cls = obj
+                obj = next((k.__dict__[n] for k in obj.__mro__ if n in k.__dict__), _MISSING)
+                if isinstance(obj, staticmethod):
+                    obj = obj.__func__
+                elif isinstance(obj, classmethod):  # bound to the class the text names
+                    return isinstance(callee, types.MethodType) and callee.__self__ is cls \
+                        and callee.__func__ is obj.__func__ and n == names[-1]
+            else:
+                return _on_type(first, names[-1], callee)
+        return obj is callee
+    return _on_type(first, names[-1], callee)
+
+
+@contextlib.contextmanager
+def _watching(who):
+    """Refuses a generator made with no seed, or with a seed that is None, while a baked
+    step runs (`BAKE_UNSEEDED_GENERATOR`), at the author's line, a `functools.partial` read
+    as the call it makes. A site whose callee its text fixes is switched off once seen
+    (`_fixed_site`); one whose callee can vary is watched at every call."""
+    mon = sys.monitoring
+    tool = _watch_tool()
     thread = threading.get_ident()
+    disable = mon.DISABLE
 
     def on_call(code, offset, callee, first):
+        _CALLBACKS[0] += 1
         if threading.get_ident() != thread:
             return None
         got = _generator_made(callee, first, lambda: _call_shape(code, offset))
-        if got is None or got[1]:
+        if got is None:
+            return disable if _fixed_site(code, offset, callee, first, sys._getframe(1)) else None
+        if got[1]:
             return None
         name = got[0]
         frame = sys._getframe(1)
@@ -314,7 +518,6 @@ def _watching(who):
                 call.latched = exc
 
     handled = mon.events.EXCEPTION_HANDLED
-    mon.use_tool_id(tool, "palladion: unseeded generators and refusals in a baked step")
     try:
         mon.register_callback(tool, mon.events.CALL, on_call)
         mon.register_callback(tool, handled, on_handled)
@@ -324,7 +527,6 @@ def _watching(who):
         mon.set_events(tool, 0)
         mon.register_callback(tool, mon.events.CALL, None)
         mon.register_callback(tool, handled, None)
-        mon.free_tool_id(tool)
 
 
 _SYMBOLIC: frozenset | None = None

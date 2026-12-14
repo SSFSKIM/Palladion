@@ -118,6 +118,9 @@ def closed(f):
         return f()
     return call()
 
+def chosen(f):
+    return (f if f is not None else len)()
+
 def seeded(seed):
     return np.random.default_rng(seed)
 ''')
@@ -128,7 +131,7 @@ class _Holder:
         self.fn = fn
 
 
-@pytest.mark.parametrize("site", ["passed", "kept", "closed"])
+@pytest.mark.parametrize("site", ["passed", "kept", "closed", "chosen"])
 @pytest.mark.parametrize("entropy", _ENTROPY)
 def test_a_library_site_that_calls_what_it_is_given_stays_watched(site, entropy):
     d = dot("d")
@@ -187,3 +190,20 @@ def test_the_latch_still_fails_a_call_whose_refusal_the_author_caught_when_warm(
     for _ in range(2):
         with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ"):
             b.run_do(Do(peek))
+
+
+def test_a_warm_call_makes_few_callbacks():
+    """The cost W removes: a warm call's watch callbacks are those of the sites whose callee
+    can vary, not one per call the SDK makes."""
+    sq = Square(side_length=0.3)
+
+    def drift(m, dt):
+        m.shift(C.RIGHT * 0.05 * dt)
+        m.rotate(1.5 * dt)
+
+    b = bake.Builder(bake._Working(None))
+    for k in range(3):
+        b.call(sq, [(drift, 1 / 60)], k)
+    before = bake._CALLBACKS[0]
+    b.call(sq, [(drift, 1 / 60)], 3)
+    assert bake._CALLBACKS[0] - before < 200
