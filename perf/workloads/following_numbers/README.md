@@ -27,4 +27,18 @@ each command once, untimed and without the lock, to show the workload runs:
 
     tools/env python3 perf/workloads/following_numbers/measure.py <out> --check
 
-No rows are recorded yet.
+## Rows
+
+**2026-12-14, `palladion-l4`, at 15b098ceb** (its engine bytes are 297bde3f4's). One booked quiet line, built for the
+release preset. The one-minute load was 0.74 at the start, 0.78 before timing and 0.78 to 0.87 while timing. The run
+used 300 frames and 9 runs, arms alternating. Values are ms per frame, the median over 9 runs (min to max):
+
+| form | `keys --steps 1` | `keys --steps 8` | `evaluate` |
+|---|---|---|---|
+| following (ten numbers counting, 24 nodes each) | 0.588 (0.587–0.596) | 3.221 (3.217–3.289) | 4.236 (4.230–4.620) |
+| constant (the same ten held, a glyph node per character) | 0.139 (0.137–0.143) | 0.138 (0.137–0.141) | 1.371 (1.362–1.378) |
+
+**Across loads, not like for like:** V2's tiling, the form this one replaced, measured 2.0 ms at one step and 8.9 ms
+at eight shutter steps, under a load of 8 to 10. This row ran under 0.78. The ratio is about 3.4 at one step and 2.8
+at eight, but it is not a speedup until both forms are timed in one quiet line. The tiling would have to be built
+at this head, with its arm interleaved with this one's.

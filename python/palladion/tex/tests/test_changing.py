@@ -620,3 +620,49 @@ def test_an_authors_class_or_subclass_is_not_served(fake, make) -> None:
         s.timeline = Sequential(change, paint)
     with pytest.raises(NotImplementedError, match="only whole-number animations"):
         s.to_wire()
+
+
+# -- the diff-only read of cec932dbc..4d939ce18 (a9781ad701f510776): the SDK's own, checked before it is asked --
+
+@pytest.mark.parametrize("make", ["hidden family", "instance method", "stateful easing"])
+def test_what_the_identity_check_could_not_see_is_not_served(fake, make) -> None:
+    """An author's group whose `get_family` leaves itself out, a Write whose `changes` is
+    replaced on the instance, and an easing that differs per call (each slot's tween traces
+    it afresh)."""
+    import functools
+    import random
+    import types
+
+    import palladion
+    from palladion.timeline.animation import Change
+
+    d = DecimalNumber(3.25)
+    s = Scene(fps=30)
+    s.add(d)
+    if make == "hidden family":
+        class Accent(VGroup):
+            def get_family(self, recurse=True):
+                return super().get_family(recurse)[1:]
+
+            @functools.wraps(VGroup.set_color)
+            def set_color(self, color, **kw):
+                self[0].set_color("#0000ff").fade_to(color, 1)
+                return self
+
+        change = ChangeDecimalToValue(d, 123)
+        s.timeline = Sequential(change, Indicate(Accent(d), scale_factor=1, color="#ff0000"))
+    elif make == "instance method":
+        change = ChangeDecimalToValue(d, 2)
+        w = palladion.Write(d)
+
+        def custom(self):
+            return [*palladion.Write.changes(self), Change(d[-1].node, "opacity", lambda p, cur: (1 - p,))]
+
+        w.changes = types.MethodType(custom, w)
+        s.timeline = Sequential(change, palladion.FadeOut(d), w)
+    else:
+        rng = random.Random(42)
+        change = ChangeDecimalToValue(d, 123)
+        s.timeline = Sequential(change, d.animate(rate_func=lambda p: p + rng.uniform(-1, 1) * p * (1 - p)).set_opacity(0))
+    with pytest.raises(NotImplementedError, match="only whole-number animations"):
+        s.to_wire()

@@ -274,24 +274,63 @@ def _served(w):
         kind = "whole"
     else:
         return None
-    if all(_sdk_class(type(f)) for m in getattr(w, "mobjects", None) or () for f in m.get_family()):
-        return kind
-    return None
+    return kind if _sdk_built(w) else None
+
+
+def _sdk_built(w) -> bool:
+    """Whether animation `w` and everything it acts on are the SDK's own: no method shadowed
+    on the animation or on a handle (an instance's own `changes`, `set_color`, ...), a rate
+    function of the SDK's (an author's easing is traced once per slot and property, so a
+    stateful one gives each digit its own curve), and every handle reached from its
+    subjects an SDK class, each checked before any method of it is called (an author's
+    `get_family` could hide itself), descending through the SDK's own member lists."""
+    rate = getattr(w, "rate_func", None)
+    if _shadowed(w) or (rate is not None and not _sdk_object(rate)):
+        return False
+    stack, seen = list(getattr(w, "mobjects", None) or ()), set()
+    while stack:
+        h = stack.pop()
+        if id(h) in seen:
+            continue
+        seen.add(id(h))
+        if not _sdk_class(type(h)) or _shadowed(h):
+            return False
+        stack.extend(h._submobjects)  # as the SDK's get_family walks it, declaring nothing
+    return True
+
+
+def _shadowed(obj) -> bool:
+    """Whether an instance attribute of `obj` shadows a function its class defines (a method
+    replaced on one object). The animation arguments (`rate_func`) are values, not methods."""
+    import inspect
+    import types
+
+    for k, v in vars(obj).items():
+        if k == "rate_func" or not callable(v):
+            continue
+        if isinstance(inspect.getattr_static(type(obj), k, None), (types.FunctionType, staticmethod, classmethod)):
+            return True
+    return False
+
+
+def _sdk_object(obj) -> bool:
+    """Whether `obj` (a function or class) is the SDK's own, by identity in its module."""
+    import sys
+
+    mod = getattr(obj, "__module__", "") or ""
+    if not mod.startswith("palladion.") or ".tests" in mod or mod not in sys.modules:
+        return False
+    found = sys.modules[mod]
+    for part in (getattr(obj, "__qualname__", "") or "<none>").split("."):
+        found = getattr(found, part, None)
+    return found is obj
 
 
 def _sdk_class(cls) -> bool:
     """Whether `cls` is a class of the SDK's own modules, checked by identity: the module it
     names is a `palladion.` module (not a test's), and that module's attribute at its
     qualified name is `cls` itself."""
-    import sys
-
-    mod = getattr(cls, "__module__", "") or ""
-    if not mod.startswith("palladion.") or ".tests" in mod or mod not in sys.modules:
-        return False
-    obj = sys.modules[mod]
-    for part in cls.__qualname__.split("."):
-        obj = getattr(obj, part, None)
-    return obj is cls
+    return isinstance(cls, type) and _sdk_object(cls)
 
 
 def _end_of(compiler, w, node, prop):
