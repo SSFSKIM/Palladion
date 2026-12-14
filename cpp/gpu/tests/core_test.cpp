@@ -6655,5 +6655,52 @@ TEST(Delivery, AChunkThatGoesIdleOverALoweredLimitIsFreedByTheReclaimStep) {
     EXPECT_EQ(f.t->framePool().idleBytes, 0u) << "an idle chunk kept over the lowered limit";
 }
 
+// A hold refused because the rest of a lent chunk does not fit: a larger idle chunk served at the pool's bound, under a
+// child budget too small for the whole chunk. The caller sees null, the readback keeps its default lifetime (readable
+// in the hook, empty after it), and nothing more is charged: the frame's finish gives back all it held.
+TEST(Delivery, AHoldWhoseLentChunkDoesNotFitIsRefusedAndChargesNothing) {
+    Fixture f;
+    Budget& root = f.d().frameBudget();
+    Budget* child = root.child("small", 16 * KiB);
+    {
+        auto big = f.admit(0, 0, 48 * KiB);
+        big->release();
+    }
+    auto filler = f.admit(16 * KiB);  // the pool at its bound: the idle 48 KiB chunk and this frame's 16 KiB
+    Reservation rv;
+    rv.readback = 8 * KiB;
+    Admission a = f.d().admit(*child, rv);
+    ASSERT_TRUE(a.frame) << a.what;
+    EXPECT_EQ(f.t->framePool().idleBytes, 0u) << "the 48 KiB chunk was not lent at the bound";
+    EXPECT_EQ(child->used(), 8 * KiB);
+    Builder b;
+    const uint32_t rb = b.readback(8 * KiB);
+    b.fill(rb);
+    const PassGraph g = b.build();
+    auto r = f.record(a.frame, g);
+    std::unique_ptr<ReadbackHold> h;
+    bool readableInHook = false, called = false;
+    r->onSegment([&](SegmentEvent&) {
+        called = true;
+        readableInHook = !r->readback(rb).empty();
+        h = r->holdReadback(rb);
+    });
+    f.submitAll(r);
+    f.t->completeAll();
+    ASSERT_TRUE(called);
+    EXPECT_TRUE(readableInHook);
+    EXPECT_FALSE(h) << "a hold whose chunk's rest does not fit the child budget was given";
+    EXPECT_TRUE(r->readback(rb).empty()) << "the default lifetime: empty after the hook";
+    EXPECT_EQ(child->used(), 8 * KiB) << "the refused hold charged something";
+    EXPECT_EQ(root.used(), 24 * KiB);
+    a.frame->release();
+    a.frame.reset();
+    r.reset();
+    EXPECT_EQ(child->used(), 0u);
+    EXPECT_EQ(root.used(), 16 * KiB) << "only the filler's charge is left";
+    EXPECT_EQ(f.t->framePool().idleBytes, 48 * KiB) << "the lent chunk is idle again";
+    filler->release();
+}
+
 }  // namespace
 }  // namespace palladion::gpu
