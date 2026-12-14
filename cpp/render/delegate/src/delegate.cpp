@@ -116,22 +116,30 @@ std::optional<rhi::ResolvedPreset> resolve_builtin(std::string_view name, const 
 
 // The bound, in one place. With the frame fw x fh units and the output w x h pixels, each side
 // is within a pixel of the side the frame's aspect implies for the other:
-//   |h - w * fh / fw| < 1  <=>  |w * fh - h * fw| < fw   (the height, for this width)
-//   |w - h * fw / fh| < 1  <=>  |w * fh - h * fw| < fh   (the width, for this height)
-// so both hold exactly when |w * fh - h * fw| < min(fw, fh). Each side is then its implied side
-// rounded down or up (854 x 480 at 16:9, where 480 lines are 853.33 wide), and a side a whole
-// pixel from it is refused; the form is the same with the axes swapped. Cross-multiplied, with
-// no division: with integer frame sides (16 x 9) every product is an integer below 2^53, so the
-// comparison is exact, and with any other frame each product is rounded once (relative error
-// 2^-53, and the subtraction of two near products is exact), so only a size within about 1e-12
-// of a pixel of the bound could be decided by rounding; the same values decide the same way on
-// every host (root I3's -ffp-contract=off).
+//   |w - h * fw / fh| < 1  <=>  (w - 1) * fh < h * fw < (w + 1) * fh   (the width, for this height)
+//   |h - w * fh / fw| < 1  <=>  (h - 1) * fw < w * fh < (h + 1) * fw   (the height, for this width)
+// For a frame at least as wide as high (fw >= fh) the first implies the second, and for a taller
+// one the second implies the first, so the decision is the first for fw >= fh and the second,
+// its axes swapped, otherwise. Each side is then its implied side rounded down or up (854 x 480
+// at 16:9, where 480 lines are 853.33 wide), and a side a whole pixel from it is refused.
+//
+// The endpoints are compared, not a difference of products with the bound: each product is
+// rounded once, and rounding is monotone, so a strict comparison of two rounded products never
+// passes a size the exact products refuse; a size exactly on the bound has equal products in
+// exact arithmetic and so equal rounded ones (1081 x 1080 of a square frame of any units is
+// (w - 1) * fh against h * fw, the same product twice), and is refused. Only a size whose exact
+// products lie within one rounding of each other (a relative 2^-53) can be refused although
+// inside. With integer frame sides (16 x 9) every product is an integer below 2^53 and the
+// comparison is exact. The same values decide the same way on every host (root I3's
+// -ffp-contract=off).
 bool output_matches_frame(const std::array<double, 2>& frame_size, std::uint32_t width, std::uint32_t height,
                           std::string* error) {
   const double fw = frame_size[0], fh = frame_size[1];
   if (!(std::isfinite(fw) && std::isfinite(fh) && fw > 0 && fh > 0)) return true;
   const double w = width, h = height;
-  if (std::fabs(w * fh - h * fw) < std::min(fw, fh)) return true;
+  const bool fits = fw >= fh ? (w - 1) * fh < h * fw && h * fw < (w + 1) * fh
+                             : (h - 1) * fw < w * fh && w * fh < (h + 1) * fw;
+  if (fits) return true;
   if (error) {
     char text[256];
     std::snprintf(text, sizeof text,

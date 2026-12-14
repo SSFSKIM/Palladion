@@ -104,12 +104,21 @@ TEST(Delegate, AnOutputMatchesTheFramesAspectToWithinAPixelOfRounding) {
     EXPECT_TRUE(fits(vertical, 1080, 1920));
   }
   // Exactly at the bound, in exact arithmetic (integer frame sides): a side one whole pixel from
-  // the size the frame implies is refused. 1921 x 1080 at 16 x 9: |1921*9 - 1080*16| = 9, which is
-  // min(16, 9); across the height axis, 1080 x 1921 at 9 x 16 is the same.
+  // the size the frame implies is refused. 1921 x 1080 at 16 x 9: (1921 - 1) * 9 = 1080 * 16;
+  // across the height axis, 1080 x 1921 at 9 x 16 is the same.
   EXPECT_FALSE(fits({16, 9}, 1921, 1080));
   EXPECT_FALSE(fits({16, 9}, 1919, 1080));
   EXPECT_FALSE(fits({9, 16}, 1080, 1921));
   EXPECT_FALSE(fits({9, 16}, 1080, 1919));
+  // The bound does not depend on the frame's units: a square frame of fractional units refuses a
+  // pixel off square as an 8 x 8 one does (rounded products of 8.2 differ by 8.1999999999989 there).
+  for (const double side : {8.0, 8.2, 0.1, 1e6 / 3}) {
+    SCOPED_TRACE(side);
+    EXPECT_TRUE(fits({side, side}, 1080, 1080));
+    EXPECT_FALSE(fits({side, side}, 1081, 1080));
+    EXPECT_FALSE(fits({side, side}, 1080, 1081));
+    EXPECT_FALSE(fits({side, side}, 1079, 1080));
+  }
   // A frame with no size has no aspect to keep (the renderers refuse what needs one).
   EXPECT_TRUE(fits({0, 0}, 64, 64));
 }
