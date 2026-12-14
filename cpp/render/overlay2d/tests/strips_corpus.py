@@ -1,0 +1,77 @@
+"""The adapter's standing proof over the supported scenes (C12 N4's 2D nodes, D4): every scene of
+examples/SUPPORTED is built into a package as the examples job builds it (its script with
+`--build --size <its size>`, which runs the daemon's build job: no GPU), and every frame of it is
+compared by `pld-overlay2d-strips` under one shutter step and under eight, at every wide-tile width.
+
+  python3 cpp/render/overlay2d/tests/strips_corpus.py --out <dir> [--build build/release] [--steps 1,8]
+
+Packages stay in <dir> (scratch; never committed). The daemon runs in a runtime directory of the
+run's own under <dir> and ends itself 30 s after its last job. A scene whose speech is not in the
+local blob store (its build refuses with UNMATERIALIZED_SPEECH_DURATION) is reported and skipped,
+by name; with --require-all it fails the run. Prints the tool's JSON lines and exits non-zero when
+any line is not ok.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+
+
+def supported():
+    for line in (ROOT / "examples" / "SUPPORTED").read_text().splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        name, *flags = line.split()
+        size = "640x360"
+        if "--size" in flags:
+            size = flags[flags.index("--size") + 1]
+        yield name, size
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--build", default="build/release")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--steps", default="1,8")
+    ap.add_argument("--widths", default="8,16,32,64")
+    ap.add_argument("--require-all", action="store_true")
+    a = ap.parse_args()
+    build = (ROOT / a.build).resolve()
+    out = Path(a.out).resolve()
+    rt = out / "rt"
+    rt.mkdir(parents=True, exist_ok=True)
+    rt.chmod(0o700)
+    tool = build / "bin" / "pld-overlay2d-strips"
+    if not tool.is_file():
+        print(f"strips_corpus: no {tool.name} in {build}: build it first", file=sys.stderr)
+        return 2
+    env = dict(os.environ, PALLADION_RUNTIME_DIR=str(rt), PALLADION_DAEMON_IDLE_EXIT="30")
+    ok, skipped = True, []
+    for name, size in supported():
+        dest = out / name
+        r = subprocess.run([sys.executable, str(ROOT / "examples" / name / "scene.py"), "--build", "--size", size,
+                            "--out", str(dest)], cwd=ROOT, env=env, capture_output=True, text=True)
+        if r.returncode != 0:
+            if "UNMATERIALIZED_SPEECH_DURATION" in r.stderr + r.stdout:
+                skipped.append(name)
+                print(f'{{"scene": "{name}", "skipped": "its speech is not in the local blob store"}}', flush=True)
+                continue
+            print(f'{{"scene": "{name}", "error": "its build failed"}}', flush=True)
+            sys.stderr.write(r.stderr[-4000:])
+            ok = False
+            continue
+        r = subprocess.run([str(tool), "--steps", a.steps, "--widths", a.widths, "--size", size, str(dest / "scene.pldn")])
+        ok &= r.returncode == 0
+    if skipped and a.require_all:
+        ok = False
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

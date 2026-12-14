@@ -109,7 +109,7 @@ TEST(Overlay2dNode, RecordsWithItsDeclaredUsesAndTodaysPackedStreams) {
         auto dev = gpu::trace::TraceDevice::running(c);
         Options o;
         o.cut = cut;
-        FrameSetup f(*dev, registry(o), d, res, ids);
+        FrameSetup f(*dev, registry(o), d, std::cref(res), ids);
         ASSERT_TRUE(f.error.empty()) << f.error;
         const Instantiated in = instantiate(f.ic);
         ASSERT_TRUE(in.instance) << in.error;
@@ -167,7 +167,7 @@ TEST(Overlay2dNode, TheStepUniformsAreTodaysBasesForOneStep) {
   PathStore res;
   const auto d = one_step(res);
   auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
-  FrameSetup f(*dev, registry(), d, res);
+  FrameSetup f(*dev, registry(), d, std::cref(res));
   ASSERT_TRUE(f.error.empty()) << f.error;
   ASSERT_TRUE(instantiate(f.ic).instance);
   const Section& s = *f.data->find(d->overlay[0]->hash);
@@ -198,7 +198,7 @@ TEST(Overlay2dNode, AnEmptySectionStillResolvesEveryWideTile) {
   b.overlay_step({fill(star(0.5f), {1, 0, 0, 1, 40.f, 40.f}, {1, 0, 0, 1}, 1, 3)});
   const auto d = b.finish();
   auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
-  FrameSetup f(*dev, registry(), d, res);
+  FrameSetup f(*dev, registry(), d, std::cref(res));
   ASSERT_TRUE(f.error.empty()) << f.error;
   const Instantiated in = instantiate(f.ic);
   ASSERT_TRUE(in.instance) << in.error;
@@ -223,7 +223,7 @@ TEST(Overlay2dNode, EqualStepsAreOneNodeBuiltOnceWithTheFirstStepsEntities) {
   ASSERT_EQ(d->overlay[0]->hash, d->overlay[2]->hash);
   ASSERT_NE(d->overlay[0]->hash, d->overlay[1]->hash);
   auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
-  FrameSetup f(*dev, registry(), d, res, true, Answer::Keep, 8);
+  FrameSetup f(*dev, registry(), d, std::cref(res), true, Answer::Keep, 8);
   ASSERT_TRUE(f.error.empty()) << f.error;
   std::uint32_t nodes = 0;
   for (const auto& n : f.graph->nodes()) nodes += n.kind->id == kKind;
@@ -248,7 +248,7 @@ TEST(Overlay2dNode, TheWorkersLeaseBuildsAndAFreshBuilderIsCounted) {
   const auto d = one_step(res);
   for (bool leased : {false, true}) {
     auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
-    FrameSetup f(*dev, registry(), d, res);
+    FrameSetup f(*dev, registry(), d, std::cref(res));
     ASSERT_TRUE(f.error.empty()) << f.error;
     tier0::ThreadPool pool(2);
     tier0::StripBuilder builder(pool);
@@ -271,7 +271,7 @@ TEST(Overlay2dNode, TheBuildersRefusalFailsTheNodeWithTodaysMessage) {
   b.overlay_step(std::move(many));
   const auto d = b.finish();
   auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
-  FrameSetup f(*dev, registry(), d, res);
+  FrameSetup f(*dev, registry(), d, std::cref(res));
   ASSERT_TRUE(f.error.empty()) << f.error;
   const Instantiated in = instantiate(f.ic);
   ASSERT_FALSE(in.instance);
@@ -289,7 +289,7 @@ TEST(Overlay2dNode, AProductPastTheSlotLimitFailsByName) {
   PathStore res;
   const auto d = one_step(res);
   auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
-  FrameSetup f(*dev, registry(), d, res);
+  FrameSetup f(*dev, registry(), d, std::cref(res));
   ASSERT_TRUE(f.error.empty()) << f.error;
   const Node* node = nullptr;
   for (const Node& n : f.graph->nodes())
@@ -322,7 +322,7 @@ TEST(Overlay2dNode, AForcedCutOverTheBoundAtItsFinestChunkFailsByName) {
   o.cut = Cut::Bound;
   o.coefficients.fixed_ns = 1e6;
   o.bound_ns = 1e5;
-  FrameSetup f(*dev, registry(o), d, res);
+  FrameSetup f(*dev, registry(o), d, std::cref(res));
   ASSERT_TRUE(f.error.empty()) << f.error;
   const Instantiated in = instantiate(f.ic);
   ASSERT_FALSE(in.instance);
@@ -337,7 +337,7 @@ TEST(Overlay2dNode, ARefusalBeforeRecordingLeavesTheProductEmptyAndRecordsNothin
   PathStore res;
   const auto d = one_step(res);
   auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
-  FrameSetup f(*dev, registry(), d, res, true, Answer::Publish);
+  FrameSetup f(*dev, registry(), d, std::cref(res), true, Answer::Publish);
   ASSERT_TRUE(f.error.empty()) << f.error;
   const Instantiated in = instantiate(f.ic);
   ASSERT_TRUE(in.instance) << in.error;
@@ -369,7 +369,7 @@ TEST(Overlay2dNode, AFailureAfterBindingInvalidatesBoundReadersWithNoDependentEr
   const auto d = one_step(res);
   for (DeviceClass c : kClasses) {
     auto dev = gpu::trace::TraceDevice::running(c);
-    FrameSetup f(*dev, registry(), d, res, true, Answer::Publish);
+    FrameSetup f(*dev, registry(), d, std::cref(res), true, Answer::Publish);
     ASSERT_TRUE(f.error.empty()) << f.error;
     const Instantiated in = instantiate(f.ic);
     ASSERT_TRUE(in.instance) << in.error;

@@ -4,6 +4,7 @@
 #pragma once
 #include <gtest/gtest.h>
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -13,18 +14,25 @@
 #include "palladion/graph/instance.h"
 #include "palladion/graph/preset.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/overlay2d/adapter.h"
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/context.h"
 
 namespace palladion::render::overlay2d::test {
 
-inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o = {}) {
+inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o = {},
+                                                               const std::function<void(graph::Registry&)>& composite = {}) {
   graph::Registry r;
   graph::register_today_kinds(r);
   graph::register_engine_forms(r);
   graph::register_graph_tuning(r);
-  regions::register_composite(r);
+  if (composite) {
+    ensure_overlay_form(r);
+    composite(r);
+  } else {
+    regions::register_composite(r);
+  }
   register_overlay2d(r, o);
   return r.freeze();
 }
@@ -47,7 +55,7 @@ struct FrameSetup {
 
   /// Everything up to the instance. `answer` is the resolver's answer for every Shared product (the overlay's).
   FrameSetup(gpu::Device& dev, std::shared_ptr<const graph::RegistrySnapshot> r,
-             std::shared_ptr<const scene::FrameDescription> desc, const PathStore& paths, bool ids = true,
+             std::shared_ptr<const scene::FrameDescription> desc, overlay2d::Resources paths, bool ids = true,
              graph::Answer answer = graph::Answer::Keep, std::uint32_t steps = 1, std::uint32_t width = 160,
              std::uint32_t height = 90, std::vector<std::pair<std::string, std::uint64_t>> tuning = {})
       : device(dev), reg(std::move(r)), d(std::move(desc)) {
@@ -72,8 +80,7 @@ struct FrameSetup {
     preset = graph::resolve_preset(*p, *reg, device.deviceClass(), device.facts(), &error);
     if (!preset) return;
     data = FrameData::make(*d);
-    ctx = std::make_unique<regions::FrameContext>(d, settings, [&paths](const ir::Hash& h) { return paths(h); },
-                                                  regions::Producers{data, nullptr, nullptr});
+    ctx = std::make_unique<regions::FrameContext>(d, settings, std::move(paths), regions::Producers{data, nullptr, nullptr});
     auto built = graph::build_today(*d, *reg, {std::nullopt, false, ids});
     if (!built.graph) {
       error = built.errors.at(0).to_string();

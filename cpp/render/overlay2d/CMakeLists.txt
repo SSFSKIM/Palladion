@@ -38,3 +38,12 @@ target_compile_options(pld-overlay2d-strips PRIVATE -Wall -Wextra)
 target_include_directories(pld-overlay2d-strips PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 target_link_libraries(pld-overlay2d-strips PRIVATE pld_overlay2d pld_render_tier0_overlay)
 set_target_properties(pld-overlay2d-strips PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+# The identity harness (D13a, D21's forced cut, the poison test, the negative controls): a GPU executable run through
+# cpp/gpu/testkit/run_battery.sh by the n4-2d job, never a host-default ctest. It alone links the oracle (cpp/rhi).
+add_executable(pld-overlay2d-check tests/check_gpu_test.cpp)
+target_compile_options(pld-overlay2d-check PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+target_include_directories(pld-overlay2d-check PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+target_link_libraries(pld-overlay2d-check PRIVATE pld_overlay2d pld_overlay2d_control_shaders pld_render_tier0_gpu
+  pld_render_tier0_overlay pld_motion_composite pld_gpu_testkit GTest::gtest_main pld_gpu_test_guard)
+set_target_properties(pld-overlay2d-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
