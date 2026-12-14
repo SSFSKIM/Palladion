@@ -44,6 +44,20 @@ class Types : public ::testing::Test {
     };
     NodeKind k;
 
+    // An output encode that reads the picture and, on a second port, another frame's picture: an output kind may read
+    // nothing but the picture (`roots`).
+    k = {};
+    k.id = "t.out.prev";
+    k.stage = Stage::Output;
+    k.conversion = Conversion::OutputEncode;
+    {
+      PortDecl prev = port("prev", display());
+      prev.other_frames = prev.optional = true;
+      k.inputs = {port("picture", display()), prev};
+    }
+    k.output = fixed(encoded());
+    add(k);
+
     // A stage 6 kind with an enum parameter of two listed values (T12).
     k = {};
     k.id = "t.mode";
@@ -482,6 +496,19 @@ TEST_F(Types, RootsHangOffThePicture) {
     expect(b, pic, {"roots"});
     ASSERT_EQ(last.errors.size(), 1u);
     EXPECT_NE(last.errors[0].to_string().find("a cache write on a node that reads node 1 (t.blur), not the picture"),
+              std::string::npos)
+        << last.errors[0].to_string();
+  }
+  for (bool present : {true, false}) {
+    GraphBuilder b(snap());  // an output kind that also reads another frame's product (or the empty slot for one)
+    const NodeRef pic = b.add("t.blur", {Value::f32(1)}, {{Input::of(fill(b))}}, "P");
+    std::optional<NodeRef> prev;
+    if (present) prev = b.add("t.blur", {Value::f32(2)}, {{Input::of(b.add("t.fill", {Value::u32(1)}, {}, {}, -1))}}, "P", -1);
+    b.root(RootKind::Output, b.add("t.out.prev", {}, {{Input::of(pic)}, {Input::frame(-1, "P", prev)}}));
+    expect(b, pic, {"roots"});
+    ASSERT_EQ(last.errors.size(), 1u) << present;
+    EXPECT_NE(last.errors[0].to_string().find("(t.out.prev): an output root on a node that reads another frame's product "
+                                              "(at -1), not the picture alone"),
               std::string::npos)
         << last.errors[0].to_string();
   }

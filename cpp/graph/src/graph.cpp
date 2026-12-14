@@ -644,6 +644,12 @@ BuildResult GraphBuilder::build() const {
       std::size_t read = 0;
       for (const auto& port : n.inputs)
         for (const Input& in : port) {
+          // Another frame's product, present or not, is outside the picture's hash and so outside the frame key.
+          if (in.from == Input::From::OtherFrame) {
+            refuse(n, std::string(what) + " on a node that reads another frame's product (at " +
+                          std::to_string(in.offset) + "), not the picture alone");
+            continue;
+          }
           if (in.from != Input::From::Node) continue;
           ++read;
           if (in.node.index != g.picture_)
