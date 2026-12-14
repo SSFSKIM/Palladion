@@ -352,6 +352,21 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         return c;
     }
     std::atomic<uint64_t> builds{0};
+    // The resident textures' table entries, handed out under the device's lock (the core asks outside its own, from
+    // any number of threads at once), each once; at most `tableCap` live (TraceDevice::capTableEntries), past which
+    // the table is full and answers kNoTableIndex.
+    TableIndex tableNext = 0;
+    uint64_t tableLive = 0, tableCap = ~uint64_t(0);
+    TableIndex tableEntry(const detail::Allocation&) override {
+        std::lock_guard<std::mutex> l(m);
+        if (tableLive >= tableCap) return kNoTableIndex;
+        ++tableLive;
+        return tableNext++;
+    }
+    void releaseTableEntry(TableIndex) override {
+        std::lock_guard<std::mutex> l(m);
+        if (tableLive) --tableLive;
+    }
     bool allocateTexture(detail::MemKind kind, const TextureDesc& d, detail::Allocation& out) override {
         if (!allocate(kind, textureBytes(d), out)) return false;
         out.texture = (out.id << 32) | 1;
@@ -682,6 +697,16 @@ void TraceDevice::holdFrees(Serial until) {
 uint64_t TraceDevice::heldFrees() const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->heldFrees;
+}
+
+void TraceDevice::capTableEntries(uint64_t count) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->tableCap = count;
+}
+
+uint64_t TraceDevice::tableEntriesLive() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->tableLive;
 }
 
 void TraceDevice::capMemory(uint64_t bytes) {

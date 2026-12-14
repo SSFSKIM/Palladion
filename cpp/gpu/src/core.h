@@ -358,8 +358,10 @@ public:
     // image; Metal: nothing more than the first use's load action, a clear or a discard, NX4 rule 3).
     virtual void reuseTexture(uint64_t) {}
     // The table entry of a resident texture (TableIndex: the Vulkan descriptor index; on Metal an entry of the layer's
-    // table of resource ids), released when the texture's memory is.
-    virtual TableIndex tableEntry(const Allocation&) { return tableNext_++; }
+    // table of resource ids), released when the texture's memory is. Called outside the core's lock, from any thread
+    // allocating a resident texture at once with others: a backend hands each entry out once (under its own lock, or
+    // atomically). kNoTableIndex: none left (a full table), and the core refuses the texture.
+    virtual TableIndex tableEntry(const Allocation&) { return tableNext_.fetch_add(1, std::memory_order_relaxed); }
     virtual void releaseTableEntry(TableIndex) {}
     // Where a shader reads a TableIndex's handle (Device::tableAddress).
     virtual uint64_t tableAddress() const { return 0; }
@@ -452,7 +454,7 @@ public:
     DeliveryProgress delivery;
 
 private:
-    TableIndex tableNext_ = 0;
+    std::atomic<TableIndex> tableNext_{0};
 };
 
 // Why a device with these options is not made before any backend opens (a mutation outside the battery's script), or
