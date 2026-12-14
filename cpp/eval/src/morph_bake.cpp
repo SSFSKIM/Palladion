@@ -1183,9 +1183,14 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
     switch (n.geometry.kind) {
       case NodeGeometry::Kind::Path:
         if (n.geometry.path) {
-          if (!n.geometry.path->complete)
+          if (!n.geometry.path->complete) {
+            if (n.geometry.path->refusal == EvaluatedPath::Refusal::TrimUnderWarp)
+              return report(d, ir::code("PLOT_TRIM_UNDER_WARP"), comp, node,
+                            what + " is a curve whose partial trim is under a warp at the morph's instant: the "
+                                   "trim is measured on the curve's parameter, which a warp does not keep");
             return report(d, ir::code("PLOT_UNRESOLVED"), comp, node,
                           what + " is a curve whose sampling did not resolve at the morph's instant");
+          }
           path = {n.geometry.path->verbs, n.geometry.path->points};
         }
         break;

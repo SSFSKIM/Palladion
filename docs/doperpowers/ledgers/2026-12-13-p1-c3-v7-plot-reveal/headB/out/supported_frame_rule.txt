@@ -1,0 +1,51 @@
+The frame rule on examples/SUPPORTED for head B (main's schema ruling (a): a ParametricCurve's Proportion trim now
+measured on its parameter range), on palladion-cpu, 2026-12-14T08:21Z (scripts/supported.sh, then
+scripts/supported_trims.py, recorded at 08:23Z). Each scene's wire compiled as the examples are, by the head's SDK (f7a962182) and
+by main's (cbdcfcf9a), with main's pld-measure; the five pairs are byte-identical (their sha256 lines below; the
+script's own comparison loop stopped at its first pld-ir build). pld-ir build stops at MathTex
+without the daemon's typesetting, so the scan reads the wires (pld-ir dump): a property never written is its unset
+value, so a node with no base trim and no trim track is untrimmed at every frame. The one ParametricCurve in the
+five scenes is foundation_seams' traced curve (node 20, faded in), with no trim write; no node of any kind in any
+scene has one. vertex_form's 'drawn' tracker moves an ExprPath's corners, not a trim. Such a curve declares no path
+operation (scene.cpp:769-773), so ops.any is unset, the sampler records no parameter and nothing is cut: no frame of
+these scenes can change from the trim's new meaning.
+
+2026-12-14T08:21:37Z start-load 23.66; disk 181 GB free
+head foundation_seams: 31296 bytes, sha256 a5def1264ea8178dece43b4df6a5bd7f72b8ad048cff75727e468eb2fe853efc
+head expr_surface: 6376 bytes, sha256 063d06723aa210aefd4eb4b1d10e82963f9c3e45860e360ec000e0b57c5a9e48
+head vertex_form: 134976 bytes, sha256 f85d11593f943d652a08ea03fd43168a14896f9a6df949c0a841c8c5b1c5a602
+head circle_area: 6088 bytes, sha256 795e64cc78d91633daa5cadaede54c3e96ae596450624898b58d5974e32081b4
+head camera_pixels: 11136 bytes, sha256 e8e7e1fe029c95378b667f39ca48af4a2aa126b73153250aa0a9975660f86733
+main foundation_seams: 31296 bytes, sha256 a5def1264ea8178dece43b4df6a5bd7f72b8ad048cff75727e468eb2fe853efc
+main expr_surface: 6376 bytes, sha256 063d06723aa210aefd4eb4b1d10e82963f9c3e45860e360ec000e0b57c5a9e48
+main vertex_form: 134976 bytes, sha256 f85d11593f943d652a08ea03fd43168a14896f9a6df949c0a841c8c5b1c5a602
+main circle_area: 6088 bytes, sha256 795e64cc78d91633daa5cadaede54c3e96ae596450624898b58d5974e32081b4
+main camera_pixels: 11136 bytes, sha256 e8e7e1fe029c95378b667f39ca48af4a2aa126b73153250aa0a9975660f86733
+camera_pixels: the head's wire equals main's
+{"code":"PACKAGE_INVALID","severity":"error","message":"MathTex[glyphs] (node 9): no typeset result; the package was built without typesetting its text","fix":"Rebuild the package from its script with this engine build's SDK.","node_id":"b411e06d5fb59559","file":"examples/camera_pixels/scene.py","line":57}
+out-supported/main_camera_pixels.wire: 11 nodes by source {'Group': 2, 'Tracker': 2, 'Path2D/PathResource': 5, 'Path2D/Morph': 1, 'Equation': 1}
+  ParametricCurve nodes: none
+  base trims: none
+  trim tracks: none
+  ParametricCurve nodes with any trim write: none
+out-supported/main_circle_area.wire: 5 nodes by source {'Group': 1, 'Text': 1, 'Path2D/PathResource': 2, 'Equation': 1}
+  ParametricCurve nodes: none
+  base trims: none
+  trim tracks: none
+  ParametricCurve nodes with any trim write: none
+out-supported/main_expr_surface.wire: 8 nodes by source {'Group': 1, 'Surface/ParametricSurface': 1, 'Camera': 1, 'Light': 2, 'Text': 2, 'Equation': 1}
+  ParametricCurve nodes: none
+  base trims: none
+  trim tracks: none
+  ParametricCurve nodes with any trim write: none
+out-supported/main_foundation_seams.wire: 40 nodes by source {'Group': 3, 'Path2D/PathResource': 14, 'Text': 3, 'Camera': 1, 'Light': 2, 'Path2D/ParametricCurve': 1, 'Path2D/SampledCurve': 1, 'GridContainer': 1, 'Equation': 12, 'FlexContainer': 1, 'Surface/ParametricSurface': 1}
+  ParametricCurve nodes: [(20, 'curve', 'ParametricFunction')]
+  base trims: none
+  trim tracks: none
+  ParametricCurve nodes with any trim write: none
+out-supported/main_vertex_form.wire: 36 nodes by source {'Group': 1, 'Tracker': 5, 'Path2D/PathResource': 19, 'Path2D/ExprPath': 3, 'Text': 1, 'Equation': 7}
+  ParametricCurve nodes: none
+  base trims: none
+  trim tracks: none
+  ParametricCurve nodes with any trim write: none
+exit 0
