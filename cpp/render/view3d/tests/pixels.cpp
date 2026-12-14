@@ -1,7 +1,7 @@
 // Untimed wiring control only. Legacy supplies the screen overlay, never a 3D pixel.
-// Expect exact RGBA8 and IDs on one device: same abuf_px_cs, overlay records, shutter
-// order, sRGB code rounding and first-step picking. Report differences rather than
-// treating the composite as an oracle for the independent per-step Y10 comparison.
+// Same abuf_px_cs, overlay records, shutter order, sRGB rounding and opening pick.
+// Match legacy exactly with its contraction policy. Isolate the production pin
+// with the same shader source and an unchanged output pass.
 #include <flatbuffers/flatbuffers.h>
 #include <gtest/gtest.h>
 
@@ -20,6 +20,7 @@
 #include "palladion/perf/w3d.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
+#include "palladion/shaders/pld_motion_reference_shaders.h"
 #include "palladion/shaders/pld_view3d_control_shaders.h"
 
 namespace palladion::render::view3d {
@@ -237,15 +238,45 @@ void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
   }
 }
 
+// Register the same executable, with only its module exchanged. Never
+// register this variant in a real preset or a fusion identity group.
+void default_contraction(Registry& r) {
+  Registry source(*r.freeze());
+  regions::register_composite(source);
+  for (auto id : {regions::kOverlay, regions::kPicture, regions::kPicking}) {
+    ASSERT_NE(source.form(id), nullptr);
+    ASSERT_TRUE(r.add_form(*source.form(id)));
+  }
+  const auto* original = source.implementation("engine.composite", "motion.composite");
+  ASSERT_TRUE(original);
+  Implementation i = *original;
+  i.id = "control.default-contraction";
+  const auto m = regions::reference::motion();
+  ASSERT_EQ(i.exec.modules.size(), 1u);
+  ASSERT_TRUE(i.exec.modules.front()->noContract);
+  ASSERT_FALSE(m->noContract);
+  i.exec.modules = {m};
+  for (auto& pipeline : i.exec.pipelines) std::get<gpu::ComputePipelineDesc>(pipeline).module = m;
+  std::string why;
+  ASSERT_TRUE(r.add_implementation(i, &why)) << why;
+  for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
+}
+
+enum class Arithmetic { Pinned, Default };
+
 void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace, const scene::FrameDescription& desc,
                const ResourceFn& resources, MeshCache& meshes, ShapeCache& shapes, const Overlay& y,
-               Result& result, Fold fold = Fold::Whole) {
+               Result& result, Fold fold = Fold::Whole, Arithmetic arithmetic = Arithmetic::Pinned) {
   Registry r;
   register_today_kinds(r);
   register_engine_forms(r);
   register_graph_tuning(r);
   register_view3d(r);
-  regions::register_composite(r);
+  if (arithmetic == Arithmetic::Default) {
+    ASSERT_NO_FATAL_FAILURE(default_contraction(r));
+  } else {
+    regions::register_composite(r);
+  }
   ASSERT_NO_FATAL_FAILURE(fixture(r, desc, y, false));
   ASSERT_NO_FATAL_FAILURE(fixture(r, desc, y, true));
   auto registry = r.freeze();
@@ -455,9 +486,32 @@ TEST(ViewControl, LegacyOverlayAfterOverlayFree) {
     } else {
       ASSERT_FALSE(capture.records || capture.ids);
     }
-    Result actual;
+    Result control, actual, repeat;
+    ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, *desc, resources, cache, shapes, y, control,
+                                      Fold::Whole, Arithmetic::Default));
+    compare_pixels(expected, control);
+    if (HasFailure()) return;  // no attribution is possible without an exact control
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, *desc, resources, cache, shapes, y, actual));
-    compare_pixels(expected, actual);
+    ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, *desc, resources, cache, shapes, y, repeat));
+    compare_pixels(actual, repeat);
+    ASSERT_EQ(actual.linear, repeat.linear);
+    ASSERT_EQ(actual.entity, expected.entity);
+    U classified = 0;
+    for (U j = 0; j < 4 * count; ++j) {
+      const int a = control.rgba8[j], b = actual.rgba8[j];
+      if (a == b) continue;
+      const U pixel = j / 4;
+      std::cout << "contraction toggle at (" << pixel % width << ", " << pixel / width
+                << ") channel " << j % 4 << ": default " << a << ", pinned " << b
+                << "; linear bits " << std::hex << control.linear[j] << " -> "
+                << actual.linear[j] << std::dec << std::endl;
+      ASSERT_LT(j % 4, 3u);
+      ASSERT_NE(control.linear[j], actual.linear[j]) << "unchanged input to the same encode";
+      ASSERT_EQ(std::abs(b - a), 1) << "more than a last-code change";
+      ++classified;
+    }
+    std::cout << "legacy control exact, pinned repeat exact, " << classified
+              << " changed channels explained by the composite contraction toggle\n";
   }
   EXPECT_EQ(dev->errorCount(), 0u);
   EXPECT_TRUE(tk::noErrors(*d));
