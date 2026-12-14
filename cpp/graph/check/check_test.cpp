@@ -144,6 +144,18 @@ TEST_P(Trace, RunFiguresForTheCostArm) {
   EXPECT_GT(banded.dependencies, whole.dependencies) << "a band's stages each wait for the one before";
   EXPECT_GT(banded.record_ms, 0.0);
 }
+// One-row bands over reaches 4 and 1: the last band flushes every lagged stage to the frame's end, so a ring must hold
+// what the final dispatch writes before the next stage reads it, not a steady band's span. Product by product (all
+// binary32): the over's 9 rows (1 + 2 * 4, steady and last alike), the first filter's 7 (its flush of 5 rows read
+// with the second filter's reach of 1 below), the second filter's 6 (its flush, read by the lerp whole).
+TEST_P(Trace, RingsHoldTheLastBandsFlush) {
+  const RunChain& ch = run_chains()[3];  // over32.filter4.filter1.lerp32
+  const Outcome banded = execute(ex_, run_of(ch, "rings.onerow", 200, 150, {{"band_bytes", 1}}));
+  ASSERT_EQ(banded.error, "");
+  ASSERT_EQ(banded.runs.size(), 1u);
+  EXPECT_EQ(banded.runs[0].bands, 150u);
+  EXPECT_EQ(banded.runs[0].ring_bytes, 200ull * 16 * (9 + 7 + 6));
+}
 // The recorded hardware rounding runs its graphs; the trace device runs no kernel, so nothing is compared or printed.
 TEST_P(Trace, HardwareRoundingRecorded) {
   const std::string report = hardware_rounding_record(ex_);
