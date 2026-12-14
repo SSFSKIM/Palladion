@@ -1584,14 +1584,29 @@ TEST(Submit, UnderOracleASubmitReturnsAfterItsDeliveryWhenAnotherDelivererTakesI
             hookReturned = true;
         });
         auto& core = detail::coreOf(f.d());
+        std::thread submitter, marker;
+        // On every exit, a failed assertion's included: the park released, the hook's gate opened, both threads joined.
+        struct Finish {
+            std::function<void()> fn;
+            ~Finish() { fn(); }
+        } finish{[&] {
+            core.releasePark(detail::Core::ParkPoint::Finished);
+            {
+                std::lock_guard<std::mutex> l(m);
+                open = true;
+                cv.notify_all();
+            }
+            if (submitter.joinable()) submitter.join();
+            if (marker.joinable()) marker.join();
+        }};
         core.armPark(detail::Core::ParkPoint::Finished);
-        std::thread submitter([&] {
+        submitter = std::thread([&] {
             EXPECT_NE(f.submitAll(reader), 0u);
             settledAtReturn = reader->settled(0) && hookReturned.load();
             returned = true;
         });
         ASSERT_TRUE(core.waitParked(detail::Core::ParkPoint::Finished, 5000)) << "the submission's end did not park";
-        std::thread marker([&] { f.d().mark(); });  // delivers the finished submission, held in its hook
+        marker = std::thread([&] { f.d().mark(); });  // delivers the finished submission, held in its hook
         {
             std::unique_lock<std::mutex> l(m);
             ASSERT_TRUE(cv.wait_for(l, std::chrono::seconds(5), [&] { return inHook; })) << "the mark did not deliver it";
