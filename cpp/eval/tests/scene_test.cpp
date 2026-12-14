@@ -1098,6 +1098,8 @@ TEST(SceneEvaluation, AStrokesValuesAloneGiveItsWidthReachAndBox) {
       ASSERT_NE(n[P::StrokeWidth][0], 0.04);  // off its default
       ASSERT_NE(n.stroke_scale, 1.0);
       const StrokeValues by_hand(n[P::StrokeWidth][0], n.stroke_scale);
+      EXPECT_EQ(bits(by_hand.width), bits(n[P::StrokeWidth][0]));  // each value in its own field
+      EXPECT_EQ(bits(by_hand.scale), bits(n.stroke_scale));
       EvaluatedNode proxy;
       proxy.properties[std::size_t(P::StrokeWidth)][0] = n[P::StrokeWidth][0];
       proxy.stroke_scale = n.stroke_scale;
