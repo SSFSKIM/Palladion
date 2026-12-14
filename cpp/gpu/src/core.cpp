@@ -173,6 +173,13 @@ Role role() { return tlRole; }
 // Inside pump() on this thread: what a delivered callback runs at once (a refusal's onDone, a record's) takes the role
 // of its own call, and is still on the thread that has to deliver.
 thread_local int tlDelivering = 0;
+// The recording and segment whose onSegment hook this thread is running (none: null). A Readback slot is readable only
+// there (RecordingImpl::readback): on another thread, or between hooks, nothing is.
+struct InHook {
+    const void* rec = nullptr;
+    uint32_t seg = 0;
+};
+thread_local InHook tlInHook;
 RoleScope::RoleScope(Role r) : prev_(tlRole) { tlRole = r; }
 RoleScope::~RoleScope() { tlRole = prev_; }
 
@@ -725,6 +732,9 @@ public:
     TableIndex index_ = kNoTableIndex;
     TextureDesc desc_;  // a texture's
     std::atomic<bool> retired{false};
+    // Under the lock: a staged copy's commit is recording it outside the lock (StagedImpl::commit). The one writer:
+    // another commit and publish() are refused meanwhile, and the commit publishes nothing if the range was retired.
+    bool committing = false;
     bool copyFailed = false;  // its staged copy did not complete cleanly (retire() does not hide it from readers)
 };
 
@@ -1395,8 +1405,11 @@ public:
         if (!k.armed.load(std::memory_order_acquire)) return;
         std::unique_lock<std::mutex> l(k.m);
         if (!k.armed) return;
-        // Only the first arrival is held at these: a test holds one creation outside the lock and goes on with the rest.
-        if ((p == ParkPoint::PipelineCreate || p == ParkPoint::Growth || p == ParkPoint::Create) && k.parked) return;
+        // Only the first arrival is held at these: a test holds one call there and goes on with the rest.
+        if ((p == ParkPoint::PipelineCreate || p == ParkPoint::Commit || p == ParkPoint::Pin || p == ParkPoint::Growth ||
+             p == ParkPoint::Create) &&
+            k.parked)
+            return;
         k.parked = true;
         k.cv.notify_all();
         k.cv.wait(l, [&] { return !k.armed; });
@@ -1452,7 +1465,7 @@ public:
         std::atomic<bool> armed{false};
         bool parked = false;
     };
-    Park parks_[6];  // by ParkPoint
+    Park parks_[8];  // by ParkPoint
     // The reclaim step's state (under the lock).
     std::vector<Retired> retired_;
     Serial heldNext_ = 0;  // the smallest `after` of what the backend held (0: none): its delivery wakes the reclaim step
@@ -2037,7 +2050,7 @@ TableIndex RangeImpl::index() const {
 
 bool RangeImpl::publish() {
     DeviceLock l(dev_->m_);
-    if (state_ != RangeState::Allocated) return false;
+    if (state_ != RangeState::Allocated || committing) return false;
     state_ = RangeState::Published;
     return true;
 }
@@ -2071,7 +2084,15 @@ bool StagedImpl::commit() {
     bool transfer = false;
     {
         DeviceLock l(dev_->m_);
-        if (!alloc.id || range_->state_ != RangeState::Allocated) return false;
+        if (!alloc.id) return false;
+        if (range_->state_ != RangeState::Allocated || range_->committing) {
+            // Another writer won (a commit, publish() or retire()): this copy is given up now, its staging back to the
+            // pool and its charge to the budget.
+            dev_->giveStaging(std::exchange(alloc, {}));
+            dev_->resident_->credit(std::exchange(charged, 0));
+            return false;
+        }
+        range_->committing = true;  // the one writer until it is queued or given up
         staging = alloc;
         alloc = {};  // a second commit finds nothing to commit
         up.range = range_->alloc.id, up.offset = 0, up.bytes = range_->bytes_, up.label = range_->label_;
@@ -2079,6 +2100,16 @@ bool StagedImpl::commit() {
         up.texture = range_->texture_, up.desc = range_->desc_;
         transfer = dev_->opts_.transferQueue && dev_->facts_.transferQueue && dev_->api_ == Api::Vulkan;
     }
+    dev_->parkAt(DeviceImpl::ParkPoint::Commit);  // testing: a commit held while it records outside the lock
+    // Retired while it recorded: the copy is given up, its staging back to the pool and its charge to the budget.
+    const auto givenUp = [&] {
+        range_->committing = false;
+        if (!range_->retired) return false;
+        dev_->giveStaging(staging);
+        dev_->resident_->credit(charged);
+        charged = 0;
+        return true;
+    };
     std::shared_ptr<NativeUpload> native;
     if (!transfer) {
         std::vector<Command> lowered(1);
@@ -2092,27 +2123,37 @@ bool StagedImpl::commit() {
         std::shared_ptr<SubmissionRec> rec;
         Deferred d;
         std::unique_lock<SubmitMutex> order = submitters(dev_->submitM_);
+        bool gone = false;
         {
             DeviceLockInto l(dev_->m_, d);
-            range_->state_ = RangeState::Uploading;
-            rec = std::make_shared<SubmissionRec>();
-            rec->queue = 1;
-            SubmissionState& s = dev_->newSubmission(rec);
-            dev_->queuedUploads_.push_back({range_, staging, charged, up, nullptr});
-            dev_->headUploads(*rec, s, rec->serial);
-            dev_->lastTransfer_ = rec->serial;
-            charged = 0;
+            gone = givenUp();
+            if (!gone) {
+                range_->state_ = RangeState::Uploading;
+                rec = std::make_shared<SubmissionRec>();
+                rec->queue = 1;
+                SubmissionState& s = dev_->newSubmission(rec);
+                dev_->queuedUploads_.push_back({range_, staging, charged, up, nullptr});
+                dev_->headUploads(*rec, s, rec->serial);
+                dev_->lastTransfer_ = rec->serial;
+                charged = 0;
+            }
         }
-        dev_->handToBackend(rec);
+        if (!gone) dev_->handToBackend(rec);
         order.unlock();
         runAll(d);
-        return true;
+        return !gone;
     }
-    DeviceLock l(dev_->m_);
-    range_->state_ = RangeState::Uploading;
-    dev_->queuedUploads_.push_back({range_, staging, charged, up, std::move(native)});
-    charged = 0;
-    return true;
+    {
+        DeviceLock l(dev_->m_);
+        if (!givenUp()) {
+            range_->state_ = RangeState::Uploading;
+            dev_->queuedUploads_.push_back({range_, staging, charged, up, std::move(native)});
+            charged = 0;
+            return true;
+        }
+    }
+    native.reset();  // the given-up copy's command buffer, with no lock held
+    return false;
 }
 
 // ---- Products -------------------------------------------------------------------------------------------------------
@@ -2300,10 +2341,9 @@ void RecordingImpl::releaseHeld(Deferred& d) {
     for (uint32_t s = 0; s < slots.size(); ++s) {
         SlotBind& sb = slots[s];
         if (sb.block) {
-            // Its memory goes back to the frame unless the frame keeps it: then no view of it remains here.
-            const SlotDecl& sd = graph->slots[s];
-            auto k = sd.kept ? frame->kept.find(sd.key) : frame->kept.end();
-            if (k == frame->kept.end() || k->second.block != sb.block) sb.cpu = nullptr;
+            // Its memory goes back to the frame, which may reuse it, or keeps it for a later graph, which may write it
+            // or let it go: no view of it remains here either way, so readback() gives nothing from now (gpu.h).
+            sb.cpu = nullptr;
             frame->unhold(sb.block);
         }
         sb.block = nullptr;
@@ -2318,11 +2358,16 @@ void RecordingImpl::releaseHeld(Deferred& d) {
         sb.mem.reset();
         sb.surface.reset();
     }
+    // Taken under the leaf and let go after it: a range's last handle takes the device's lock as it goes, which no
+    // leaf may be held under.
+    std::vector<std::shared_ptr<RangeImpl>> gonePins, goneUploading;
     {
         TimedLock<LeafMutex> l(pinM_);
-        pins.clear();
-        uploadingPins.clear();
+        gonePins.swap(pins);
+        goneUploading.swap(uploadingPins);
     }
+    gonePins.clear();
+    goneUploading.clear();
 #if PALLADION_GPU_PIPELINE_GUARD
     for (auto& li : lists_)
         if (li) releasePipelineUses(li->guardUses), li->guardLast = nullptr;
@@ -2388,8 +2433,12 @@ Pin RecordingImpl::pin(const std::shared_ptr<ResidentRange>& range) {
         refuseOnRecorder(why, false);
         return p;
     }
+    dev->parkAt(DeviceImpl::ParkPoint::Pin);  // testing: a pin held between its checks and its record
     {
+        // Live again under the leaf: a recording stopped meanwhile (a drop) has released its pins (releaseHeld, under
+        // this leaf) and never drains again, so a pin recorded after would hold the range for good.
         TimedLock<LeafMutex> l(pinM_);
+        if (!live()) return p;
         pins.push_back(r);
         if (st == RangeState::Uploading) uploadingPins.push_back(r);
     }
@@ -2431,10 +2480,13 @@ std::span<const std::byte> RecordingImpl::readback(uint32_t slot) const {
     if (sd.own != Ownership::FrameLocal || sd.kind != SlotKind::Bytes || sd.memory != Memory::Readback) return {};
     const SlotBind& sb = slots[slot];
     if (!sb.cpu) return {};
-    // Every segment that wrote it has completed and none failed or was invalidated. The segment that holds its last
-    // write is readable inside its own hook, where it has completed and is not yet judged.
+    // Only inside the onSegment hook of the segment that holds its last write, on the thread running it (gpu.h): a
+    // later segment's hook may run after a carried write of the slot by another graph, and between hooks or on another
+    // thread nothing orders the read against such a write. Every earlier segment that wrote it completed Good, and the
+    // last one has completed and is not yet judged.
     const SlotFacts& f = derived->slots[slot];
     if (f.lastWriteSegment < 0) return {};
+    if (tlInHook.rec != static_cast<const void*>(this) || int32_t(tlInHook.seg) != f.lastWriteSegment) return {};
     for (uint32_t s : f.segments) {
         if (int32_t(s) > f.lastWriteSegment) break;
         const SegState& st = segs[s];
@@ -4550,11 +4602,6 @@ void DeviceImpl::pump() {
         }
         Outcome worst = s.failed || s.errors ? Outcome::Failed : Outcome::Completed;
         std::vector<std::shared_ptr<RangeImpl>> settledUploads;  // let go with no lock held
-        // Uploads first: they precede every segment of their submission.
-        for (auto& r : s.uploads) {
-            if (worst != Outcome::Completed) r->copyFailed = true;
-            if (r->state_ == RangeState::Uploading) r->state_ = worst == Outcome::Completed ? RangeState::Published : RangeState::Failed;
-        }
         if (auto u = uploadsInFlight_.find(serial); u != uploadsInFlight_.end()) {
             Deferred d;
             for (Upload& up : u->second) {
@@ -4565,6 +4612,13 @@ void DeviceImpl::pump() {
             l.unlock();
             runAll(d);
             l.lock();
+            // Read again: an error counted against it while the lock was let go belongs to it.
+            if (s.failed || s.errors) worst = Outcome::Failed;
+        }
+        // Uploads first: they precede every segment of their submission.
+        for (auto& r : s.uploads) {
+            if (worst != Outcome::Completed) r->copyFailed = true;
+            if (r->state_ == RangeState::Uploading) r->state_ = worst == Outcome::Completed ? RangeState::Published : RangeState::Failed;
         }
         for (size_t i = 0; i < s.segs.size(); ++i) {
             auto rec = s.segs[i].rec;
@@ -4594,6 +4648,11 @@ void DeviceImpl::pump() {
             st.inHook = true;
             if (hook) {
                 l.unlock();
+                struct Scope {
+                    InHook prev = tlInHook;
+                    Scope(const void* r, uint32_t sg) { tlInHook = {r, sg}; }
+                    ~Scope() { tlInHook = prev; }
+                } inHook_(rec.get(), seg);
                 timedHook([&] { hook(ev); });
                 hook = nullptr;  // the last copy, if the hook replaced itself: destroyed with no lock held
                 l.lock();
@@ -4635,6 +4694,15 @@ void DeviceImpl::pump() {
                 runAll(d);
                 l.lock();
             }
+        }
+        // Read again under the lock that finalizes it: an error counted against it while the lock was let go after the
+        // last segment's hook (its recordings' onDone, the uploads' credits, a driver thread's validation message)
+        // fails it, so wait() never succeeds on a completion that carries errors. From here it leaves subs_ under this
+        // same hold, and nothing more is counted against it.
+        if (worst != Outcome::Failed) {
+            bool counted = s.failed || s.errors;
+            for (const auto& sg : s.segs) counted |= sg.rec->segs[sg.seg].errors != 0;
+            if (counted) worst = Outcome::Failed;
         }
         Completion c;
         c.serial = serial, c.outcome = worst, c.errors = s.errors, c.what = s.what;
@@ -4804,8 +4872,10 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
         r->charged = size;
     }
     Allocation a;
+    (void)takeRefusal();  // none left from an earlier call on this thread
     const bool made = create(MemKind::Resident, SlotKind::Texture, bytes, t, a);
     const TableIndex index = made ? backend_->tableEntry(a) : kNoTableIndex;
+    const std::string why = made ? std::string() : takeRefusal();
     DeviceLock l(m_);
     if (made && index != kNoTableIndex) {
         r->alloc = a;
@@ -4819,9 +4889,11 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
         b->creditQuiet(size);  // a rollback (allocate)
         r->charged = 0;
         r->state_ = RangeState::Refused;
-        r->refusal_ = made ? "texture '" + r->label_ + "' refused: the device's resource table is full"
-                           : "refused by the device";
-        r->ticket_ = creationTicket(b, size, Why::Device);
+        r->refusal_ = made          ? "texture '" + r->label_ + "' refused: the device's resource table is full"
+                      : why.empty() ? std::string("refused by the device")
+                                    : "refused by the device: " + why;
+        // What it made itself is freed, and counted out of its wait (R1).
+        r->ticket_ = creationTicket(b, size, Why::Device, made ? a.bytes : 0);
     }
     return r;
 }
@@ -5166,6 +5238,18 @@ size_t trackedByteWrites(Recording& r) {
     size_t n = 0;
     for (const auto& [slot, w] : ri.byteWrites) n += w.size();
     return n;
+}
+
+namespace {
+thread_local std::string tlRefusal;  // noteRefusal's, until the core takes it
+}  // namespace
+
+void noteRefusal(std::string why) {
+    tlRefusal = std::move(why);
+}
+
+std::string takeRefusal() {
+    return std::exchange(tlRefusal, {});
 }
 
 uint64_t budgetUnderruns(Device& d) {

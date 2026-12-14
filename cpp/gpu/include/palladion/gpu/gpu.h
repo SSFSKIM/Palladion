@@ -985,9 +985,14 @@ public:
     // submission's completion (onComplete, wait).
     virtual void onDone(std::function<void(const Completion&)> fn) = 0;
     // The bytes of a Readback slot, only when every submission that wrote it has completed and none failed or was
-    // invalidated. Readable inside the onSegment hook of the segment that holds its last write, which is where an owner
-    // reads it to give its verdict. Empty otherwise. It takes the device's lock for the state check and copies nothing:
-    // the span is the slot's own memory, valid while the recording is.
+    // invalidated. Readable only inside the onSegment hook of the segment that holds its last write, on the thread
+    // running that hook, which is where an owner reads it to give its verdict. Empty otherwise, and empty for
+    // every slot once the recording's last segment has been delivered (before its onDone hook runs), a slot its frame
+    // keeps included: its memory is the frame's again, to be reused or written by a later graph. It takes the device's
+    // lock for the state check and copies nothing: the span is the slot's own memory, valid only until the hook that
+    // read it returns. A later version lets a hook take a hold on a readback slot: a held slot stays mapped, unreused
+    // and charged to its frame's budget until the hold is dropped, from any thread. That hold, not a copy made inside
+    // the hook, is the way to read the bytes later; nothing is to be built on such a copy.
     virtual std::span<const std::byte> readback(uint32_t slot) const = 0;
     // A Timestamp pass's value, in nanoseconds, once the segment that wrote it has Completed. None on a device whose
     // facts say so, before then, and for a timestamp the device refused because its bracket did not hold (on Metal the

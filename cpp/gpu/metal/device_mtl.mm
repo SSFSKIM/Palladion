@@ -391,7 +391,8 @@ public:
             case Hook::LoseDeviceUnknownResult:
             case Hook::RefuseSubmission:
             case Hook::LoseObservedEnd:
-            case Hook::LoseCounterRead: return false;  // Vulkan's
+            case Hook::LoseCounterRead:
+            case Hook::FailTextureView: return false;  // Vulkan's
         }
         return false;
     }

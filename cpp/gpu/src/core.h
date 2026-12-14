@@ -395,6 +395,8 @@ public:
         LoseObservedEnd,  // the end-time observer's next wait fails, nothing outstanding (Vulkan only: a loss)
         LoseCounterRead,  // the next read of the completion counter outside a wait fails, nothing outstanding (Vulkan:
                           // the stall watchdog's, every 250 ms; the trace device: at once): a fault outside a wait
+        FailTextureView,  // Vulkan: the next texture's view creation fails, as a driver out of memory would (the
+                          // texture is refused; not in testkit.h)
     };
     // Each backend names the hooks it has in a switch with no default, and refuses every other one: a hook added here
     // is refused (and warned of, -Wswitch) until a backend names it.
@@ -506,7 +508,7 @@ public:
     // thread to arrive is held: its test needs a second creation to pass the same point while the first is held. The
     // gap in Core::backendFinished between marking a submission finished and pumping its delivery, where another
     // deliverer (mark, another completion) may take the delivery. The other points hold every arrival.
-    enum class ParkPoint : uint8_t { Submission, Growth, Delivery, PipelineCreate, Finished, Create };
+    enum class ParkPoint : uint8_t { Submission, Growth, Delivery, PipelineCreate, Finished, Commit, Pin, Create };
     virtual void armPark(ParkPoint) = 0;
     virtual bool waitParked(ParkPoint, uint32_t ms) = 0;  // a thread is held there
     virtual void releasePark(ParkPoint) = 0;              // it goes on, as does any later arrival
@@ -520,6 +522,10 @@ BackendImpl& backendOf(Device&);
 size_t trackedByteWrites(Recording&);
 // Testing: credits past what a budget had charged (a core bug; a build with assertions aborts at the first).
 uint64_t budgetUnderruns(Device&);
+// A backend's reason for refusing what the calling thread asked it to make (an allocation, a texture), noted on that
+// thread before it answers false; the core takes it into the refusal's text.
+void noteRefusal(std::string why);
+std::string takeRefusal();
 // Testing: the readers of carried slots a frame retains (its kept slots' and its live recordings' bindings').
 size_t retainedReaders(Frame&);
 // Testing: how many credits that made room this thread has made, on any device.

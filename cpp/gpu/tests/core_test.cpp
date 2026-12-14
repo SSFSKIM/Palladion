@@ -325,6 +325,31 @@ TEST(Device, ATimestampNotYetCheckedIsAskedAgain) {
 
 // ---- Validation and the four binding checks -------------------------------------------------------------------------
 
+// A pin that passed its checks as the recording was dropped is not recorded (whole-layer read I1): the drop released the
+// recording's pins once, and a pin recorded after would hold the range for as long as the handle lives.
+TEST(Record, APinRacingADropIsNotRecorded) {
+    Fixture f;
+    auto range = f.d().allocate(f.d().residentBudget(), 256, "r");
+    ASSERT_TRUE(range->publish());
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    auto r = f.record(f.admit(), b.build(), {}, false);
+    ASSERT_EQ(r->state(), RecordingState::Recording);
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Pin);
+    Pin got;
+    std::thread pinner([&] { got = r->pin(range); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Pin, 5000);
+    if (parked) r->drop();
+    core.releasePark(detail::Core::ParkPoint::Pin);
+    pinner.join();
+    ASSERT_TRUE(parked);
+    EXPECT_FALSE(got.ok()) << "a pin was recorded on a dropped recording";
+    std::weak_ptr<ResidentRange> held = range;
+    range.reset();
+    EXPECT_TRUE(held.expired()) << "the dropped recording holds the range";
+}
+
 TEST(Record, RefusesAGraphThatBreaksARuleNamingIt) {
     Fixture f;
     auto frame = f.admit();
@@ -2717,6 +2742,55 @@ TEST(Submit, ASegmentRejectedInItsHookFailsItsSubmission) {
 
 // A closing device calls no waiter: a staged upload committed and not flushed, its handles dropped, keeps its range
 // until the device closes, and the range's credit then wakes no one.
+// A staged copy is its range's one writer while it records outside the lock (whole-layer read C1): a second commit of
+// the same range, and publish(), are refused meanwhile, so nothing sets an Uploading range over a Published one; a range
+// retired meanwhile gets no copy, and the copy's staging and charge go back at once.
+TEST(Uploads, AStagedCopyIsTheRangesOneWriterWhileItRecords) {
+    enum Other { SecondCommit, Publish, Retire };
+    for (Other other : {SecondCommit, Publish, Retire}) {
+        SCOPED_TRACE(int(other));
+        Fixture f;
+        auto range = f.d().allocate(f.d().residentBudget(), 4 * KiB, "r");
+        ASSERT_EQ(range->state(), RangeState::Allocated);
+        auto s1 = f.d().stage(range);
+        auto s2 = f.d().stage(range);
+        ASSERT_FALSE(s1->bytes().empty());
+        ASSERT_FALSE(s2->bytes().empty());
+        const uint64_t charged = f.d().residentBudget().used();  // the range and two copies' staging
+        auto& core = detail::coreOf(f.d());
+        core.armPark(detail::Core::ParkPoint::Commit);
+        bool first = false;
+        std::thread committer([&] { first = s1->commit(); });
+        const bool parked = core.waitParked(detail::Core::ParkPoint::Commit, 5000);
+        bool won = false;
+        if (parked) {
+            if (other == SecondCommit) {
+                won = s2->commit();
+                f.d().flushUploads();
+                f.t->completeAll();
+            } else if (other == Publish) {
+                won = range->publish();
+            } else {
+                range->retire();
+            }
+        }
+        core.releasePark(detail::Core::ParkPoint::Commit);
+        committer.join();
+        ASSERT_TRUE(parked);
+        f.d().flushUploads();
+        f.t->completeAll();
+        if (other == Retire) {
+            EXPECT_FALSE(first) << "a retired range got its copy";
+            EXPECT_EQ(range->state(), RangeState::Retired);
+            EXPECT_EQ(f.d().residentBudget().used(), charged - 4 * KiB) << "the given-up copy's charge stayed";
+        } else {
+            EXPECT_FALSE(won) << "a second writer won while the copy recorded";
+            EXPECT_TRUE(first);
+            EXPECT_EQ(range->state(), RangeState::Published);
+        }
+    }
+}
+
 TEST(Device, AClosingDeviceCallsNoWaiter) {
     bool called = false;
     {
@@ -3375,6 +3449,27 @@ TEST(Outcome, AFailedProducerInvalidatesItsReadersAndTheLaterSegmentsOfItsOwnRec
     EXPECT_EQ(p->state(), ProductState::Failed);
 }
 
+// A Readback slot its frame keeps is not readable once the recording is done (whole-layer read C7, gpu.h readback):
+// the frame may let the block go or a later graph write it, so no view of it outlives the recording's hold.
+TEST(Outcome, AKeptReadbackSlotIsNotReadableOnceTheRecordingIsDone) {
+    Fixture f;
+    auto frame = f.admit(8 * KiB, 0, 4 * KiB);
+    Builder a;
+    const uint32_t rb = a.readback(256, 9);
+    a.slot(rb).kept = true;
+    a.compute({{rb, W, kStageCompute}});
+    GraphLabels la;
+    la.slots = {"counts"};
+    auto r = f.d().record(frame, a.build(), {}, la);
+    ASSERT_TRUE(Fixture::recordAll(*r, a.build()));
+    size_t inHook = 0;
+    r->onSegment([&](SegmentEvent&) { inHook = r->readback(rb).size(); });
+    ASSERT_NE(f.submitAll(r), 0u);
+    f.t->completeAll();
+    EXPECT_EQ(inHook, 256u);
+    EXPECT_TRUE(r->readback(rb).empty()) << "a kept slot's view outlived the recording's hold";
+}
+
 TEST(Outcome, AReadbackSlotIsReadableInTheHookOfTheSegmentHoldingItsLastWrite) {
     Fixture f;
     ThreeSegments t(2, 2);
@@ -3393,9 +3488,69 @@ TEST(Outcome, AReadbackSlotIsReadableInTheHookOfTheSegmentHoldingItsLastWrite) {
     const uint32_t demand = 12345;
     std::memcpy(f.t->bytes(*r, t.readback).data(), &demand, 4);
     f.t->completeAll();
-    EXPECT_EQ(sizes, (std::vector<size_t>{256, 256, 256}));
+    EXPECT_EQ(sizes, (std::vector<size_t>{256, 0, 0})) << "readable only in its last writer's hook";
     EXPECT_EQ(value, demand);
     EXPECT_EQ(r->readback(t.readback).size(), 0u) << "released with the recording, once done";
+}
+
+// A Readback slot is readable only in its last writer's hook (whole-layer re-read R7): a later segment's hook of the same
+// recording may run after another graph's carried write of the slot was submitted and completed, so it would read that
+// graph's bytes, or race them.
+TEST(Outcome, AReadbackSlotIsNotReadableInALaterSegmentsHook) {
+    Fixture f;
+    auto frame = f.admit(8 * KiB, 0, 4 * KiB);
+    Builder a;
+    const uint32_t rb = a.readback(256, 9);
+    a.slot(rb).kept = true;
+    a.compute({{rb, W, kStageCompute}});
+    a.compute({{a.scratch(), W, kStageCompute}});
+    const PassGraph ga = a.lists({1}).segments({1}).build();
+    GraphLabels la;
+    la.slots = {"counts", "s"};
+    auto r1 = f.d().record(frame, ga, {}, la);
+    ASSERT_TRUE(Fixture::recordAll(*r1, ga));
+    Builder b;
+    const uint32_t c = b.readback(256, 9);
+    b.slot(c).carried = true;
+    b.compute({{c, W, kStageCompute}});
+    GraphLabels lb;
+    lb.slots = {"counts"};
+    auto r2 = f.d().record(frame, b.build(), {}, lb);
+    ASSERT_TRUE(Fixture::recordAll(*r2, b.build()));
+    std::vector<size_t> sizes;
+    r1->onSegment([&](SegmentEvent&) { sizes.push_back(r1->readback(rb).size()); });
+    f.t->completeAll();
+    ASSERT_NE(f.submit(r1, 0), 0u);
+    f.t->completeAll();  // its last writer's hook has returned
+    ASSERT_NE(f.submit(r2, 0), 0u);  // the carried overwrite, completed before the first graph's next segment
+    f.t->bytes(*r2, c)[0] = std::byte{'b'};
+    f.t->completeAll();
+    ASSERT_NE(f.submit(r1, 1), 0u);
+    f.t->completeAll();
+    EXPECT_EQ(sizes, (std::vector<size_t>{256, 0})) << "a later segment's hook read what another graph wrote";
+}
+
+// Empty outside that hook (re-read R8): between hooks, with its writer Good, and on another thread while the hook runs.
+TEST(Outcome, AReadbackSlotIsEmptyBetweenHooksAndOnAnotherThread) {
+    Fixture f;
+    Builder b;
+    const uint32_t rb = b.readback(256, 9);
+    b.compute({{rb, W, kStageCompute}});
+    b.compute({{b.scratch(), W, kStageCompute}});
+    auto r = f.record(f.admit(), b.lists({1}).segments({1}).build());
+    size_t inHook = 0, otherThread = 99;
+    r->onSegment([&](SegmentEvent& e) {
+        if (e.segment() != 0) return;
+        inHook = r->readback(rb).size();
+        std::thread([&] { otherThread = r->readback(rb).size(); }).join();
+    });
+    f.submit(r, 0);
+    f.t->completeAll();
+    EXPECT_EQ(inHook, 256u);
+    EXPECT_EQ(otherThread, 0u) << "read on another thread while the hook ran";
+    EXPECT_TRUE(r->readback(rb).empty()) << "read between hooks";
+    f.submit(r, 1);
+    f.t->completeAll();
 }
 
 TEST(Outcome, AReadbackOfAFailedWriterIsRefused) {
@@ -3407,7 +3562,7 @@ TEST(Outcome, AReadbackOfAFailedWriterIsRefused) {
     auto r = f.record(f.admit(), b.lists({1}).segments({1}).build());
     size_t inHook = 99;
     r->onSegment([&](SegmentEvent& e) {
-        if (e.segment() == 1) inHook = r->readback(rb).size();
+        if (e.segment() == 0) inHook = r->readback(rb).size();
     });
     const Serial s0 = f.submit(r, 0);
     f.submit(r, 1);
@@ -3516,6 +3671,27 @@ TEST(Errors, AnErrorWithNothingOutstandingPassesAMarkByForTheNextWork) {
     f.t->completeAll();
     EXPECT_THROW(f.d().wait(s), SubmissionFailed);
     EXPECT_EQ(f.d().errorCount(), 1u);
+}
+
+// An error counted against a submission while its last recording's onDone runs (the lock let go, the serial not yet
+// delivered) fails it (whole-layer read I3): wait() never succeeds on a completion that carries errors.
+TEST(Errors, AnErrorCountedWhileTheLastOnDoneRunsFailsTheSubmission) {
+    Fixture f;
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto r = f.record(f.admit(), g);
+    r->onDone([&](const Completion&) { f.t->raise("a driver's message during the last onDone"); });
+    const Serial s = f.submitAll(r);
+    f.t->completeAll();
+    Completion got;
+    bool failed = false;
+    try {
+        got = f.d().wait(s);
+    } catch (const SubmissionFailed&) {
+        failed = true;
+    }
+    EXPECT_TRUE(failed) << "wait() succeeded with " << got.errors << " error(s) counted";
 }
 
 TEST(Errors, TheDevicesVerdictFailsItsOwnSubmissionAlone) {

@@ -195,6 +195,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             case Hook::LoseCompletionSignal:  // nothing signals here: the test completes each submission
             case Hook::DropFeedback:
             case Hook::ThrowSubmissionAfterCommit: return false;  // Metal's
+            case Hook::FailTextureView: return false;             // Vulkan's
         }
         return false;
     }
