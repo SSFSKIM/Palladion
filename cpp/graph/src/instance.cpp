@@ -496,6 +496,11 @@ class Build {
       else if (pp.port == Port::Main && ctx_.plan->nodes[pp.node].shape.type.structure == Structure::Records)
         return who(pp.node) + ": it writes Records, and its implementation gives no size for component '" + comp.name +
                "' (Sizes.outputs): a table has no raster to size it by";
+      if (pp.port == Port::Main && ctx_.plan->nodes[pp.node].shape.type.structure == Structure::Records &&
+          bytes % comp.record_bytes != 0)
+        return who(pp.node) + ": it writes Records, and its implementation sizes component '" + comp.name + "' at " +
+               std::to_string(bytes) + " bytes, which is no whole number of " + std::to_string(comp.record_bytes) +
+               "-byte records";
       bytes = std::max<std::uint64_t>(bytes, comp.record_bytes);
       const std::uint32_t parts = parts_of(bytes, comp.record_bytes, limit_);
       const std::uint64_t per = parts > 1 ? std::max<std::uint64_t>(limit_ / comp.record_bytes, 1) * comp.record_bytes : bytes;
