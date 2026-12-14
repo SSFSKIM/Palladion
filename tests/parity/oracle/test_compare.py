@@ -371,3 +371,33 @@ def test_write_goldens_refuses_any_absolute_path_shape(tmp_path, leak) -> None:
 ])
 def test_the_host_path_check_passes_ordinary_text(text) -> None:
     assert run.host_path(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    'File "/Example Root/person/file.py", line 3',
+    "at `/Custom Root/alice/x.py`",
+    "'/scene.py' is missing",
+])
+def test_a_quoted_absolute_path_is_a_leak_whatever_its_spaces(text) -> None:
+    assert run.host_path(run.scrub(text)) is not None
+
+
+@pytest.mark.parametrize("text", ["3/4 of the way", "N/N", "see https://example.org/a/b", "<tmp>/s.wire", "/s"])
+def test_ordinary_text_is_no_leak(text) -> None:
+    assert run.host_path(run.scrub(text)) is None
+
+
+def test_a_tally_is_read_in_either_shape() -> None:
+    bare = {"equal": 3, "differs:order": 1}
+    assert run._tally_rows(bare) == bare
+    assert run._tally_rows({"rows": bare, "note": run.CANDIDATES}) == bare
+    with pytest.raises(SystemExit):
+        run._tally_rows({"rows": {"equal": "3"}})
+
+
+def test_a_malformed_release_sidecar_is_a_cache_miss(tmp_path) -> None:
+    rel = tmp_path / "release.jsonl"
+    rel.write_text("{}\n")
+    for junk in ("null", "[]", "3"):
+        (tmp_path / "release.jsonl.meta").write_text(junk)
+        assert run.release_cached(rel, {"grammar": "x"}) is False

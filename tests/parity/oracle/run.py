@@ -324,7 +324,11 @@ def tally(rows):
 
 # ---- the pipeline
 def _sha256(path) -> str:
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    h = hashlib.sha256()
+    with open(path, "rb") as f:  # streamed: a release's records run to gigabytes
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def release_meta(cases_path) -> dict:
@@ -343,6 +347,8 @@ def release_cached(rel: Path, meta: dict) -> bool:
     try:
         stored = json.loads(side.read_text())
     except ValueError:
+        return False
+    if not isinstance(stored, dict):
         return False
     return {k: stored.get(k) for k in meta} == meta and stored.get("records_sha256") == _sha256(rel)
 
@@ -432,6 +438,14 @@ def replay(a, goldens_dir: Path | None = None) -> list:
     return report
 
 
+def _tally_rows(t: dict) -> dict:
+    """A tally as `compare` and `pipeline` print it ({"rows": ..., "note": ...}) or bare ({row key: count})."""
+    rows = t["rows"] if isinstance(t.get("rows"), dict) else t
+    if not all(isinstance(v, int) for v in rows.values()):
+        raise SystemExit("--tally: not a tally of row keys to counts")
+    return rows
+
+
 # ---- the goldens' writer
 GOLDENS = HERE / "goldens"
 MANIFEST = HERE / "manifest.json"
@@ -439,7 +453,9 @@ REPO = HERE.parents[2]
 # what a host path leaves behind, by its shape, not its first directory's name (refused in a golden): an absolute
 # path of two segments or more after a boundary (a space, a quote, a backtick, a bracket, `=`, `:`, `,`, `;`), a
 # home-relative one, a file:// URI. A ratio `a/b` or a URL's `//host/...` is not one.
-_LEAK = re.compile(r"(?:(?:^|(?<=[\s\"'`(\[{=:,;]))(?:/[^\s/\"'`]+/|~/)[^\s\"'`]*)|file://[^\s\"'`]*", re.M)
+_LEAK = re.compile(r"(?:(?:^|(?<=[\s\"'`(\[{=:,;]))(?:/[^\s/\"'`]+/|~/)[^\s\"'`]*)|file://[^\s\"'`]*"
+                   # quoted or backticked: an absolute path to the closing delimiter, spaces and one segment included
+                   r"|\"/[^\"\n]+\"|'/[^'\n]+'|`/[^`\n]+`", re.M)
 _SEG = r"(?:[^\s/\"'()]+/)*?"  # a path's leading segments (no spaces: a root with spaces is named in `roots`)
 _START = r"(?:(?<![\w.~/-])/|^)"  # a path's start, or the text's start where a diagnostic was cut from its front
 _GENERIC = [
@@ -551,7 +567,7 @@ def write_goldens(a, goldens_dir: Path = GOLDENS, manifest: Path = MANIFEST) -> 
     m = json.loads(manifest.read_text())
     lo, hi = (int(x) for x in a.seeds.split("-"))
     run_ = {"seeds": [lo, hi], "grammar": cases[next(iter(cases))]["version"], "head": a.head, "adapter": a.adapter,
-            "rows": json.load(open(a.tally)) if a.tally else {}}
+            "rows": _tally_rows(json.load(open(a.tally))) if a.tally else {}}
     m["seeds_run"] = [r for r in m.get("seeds_run", []) if (r.get("seeds"), r.get("head"), r.get("grammar")) != ([lo, hi], a.head, run_["grammar"])]
     m["seeds_run"].append({k: v for k, v in run_.items() if k != "rows"})
     m["counts"] = {**m.get("counts", {}), f"{run_['grammar']} {a.head} {a.adapter} seeds {lo}-{hi}": run_["rows"]}
