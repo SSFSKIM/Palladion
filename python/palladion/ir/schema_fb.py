@@ -185,7 +185,9 @@ class PathSource(object):
     StepTrail = 7
 
 
-# How TrimStart and TrimEnd measure a path (C3 AD8).
+# How TrimStart and TrimEnd measure a path (C3 AD8). Both clamp to [0, 1].
+# (schema 30) After the clamp, where TrimEnd < TrimStart, the path is drawn and read as at
+# TrimEnd = TrimStart; NaN stays empty.
 class TrimMode(object):
     Proportion = 0
     ArcLength = 1
