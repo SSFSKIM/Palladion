@@ -1702,7 +1702,7 @@ TEST(OutputKinds, NoOutputStillProducesThePicture) {
 
 ProductType records() { return {Domain::Data, Structure::Records, Coverage::None, {}}; }
 
-/// t.rec.make (stage 1: a table of `rows` records of 16 bytes, its size from Sizes.outputs unless `unsized`, with a
+/// t.rec.make (stage 1: a table of `rows` records of 16 bytes, its size from Executable::outputs unless `unsized`, with a
 /// reach of `reach`), t.rec.use (stage 6: `in` and a Records `table`), the byte form t.records; with `make_form` and
 /// `use_forms` as the implementations' forms.
 struct RecordsWorld {
@@ -1738,10 +1738,8 @@ struct RecordsWorld {
     w.r.add_kind(std::move(use));
     Implementation m = impl("t.rec.make", "t.rec.make", "", {make_form, "", {}}, generic);
     if (!unsized)
-      m.exec.sizes = [row_bytes](const SizeContext& c) {
-        Sizes s;
-        s.outputs = {{std::uint64_t(c.nodes[0]->params[0].u) * row_bytes}};
-        return s;
+      m.exec.outputs = [row_bytes](const SizeContext& c) {
+        return std::vector<std::vector<std::uint64_t>>{{std::uint64_t(c.nodes[0]->params[0].u) * row_bytes}};
       };
     const auto add_one = [&](Implementation i) {
       std::string e;
@@ -1762,7 +1760,7 @@ struct RecordsWorld {
   }
 };
 
-// A Records product is a byte slot whose size is its implementation's Sizes.outputs, read whole by its consumer.
+// A Records product is a byte slot whose size is its implementation's outputs, read whole by its consumer.
 TEST(Records, AProducerAndAConsumerLowerAndInstantiate) {
   RecordsWorld rw;
   ASSERT_EQ(rw.error, "");
@@ -1835,7 +1833,7 @@ TEST(Records, ATextureOrSurfaceFormForRecordsIsRefusedByName) {
   }
 }
 
-// No raster sizes a Records product: an implementation that gives no Sizes.outputs for it is refused by name, where a
+// No raster sizes a Records product: an implementation that gives no outputs for it is refused by name, where a
 // byte form of a raster product would take the raster's records.
 TEST(Records, ARecordsProductWithNoSizeIsRefusedByName) {
   RecordsWorld rw("t.records", {}, true);
@@ -3164,6 +3162,520 @@ TEST(IdsRead, ACompositeThatReadsAnUndeclaredElementsIdsIsRefusedByName) {
   EXPECT_TRUE(q.plan) << q.error;
   const Planned r = plan_of(built(today_3d(*bad.snapshot(), 8, false, false)), bad.preset({}, 8), bad.r);
   EXPECT_TRUE(r.plan) << r.error;
+}
+
+
+// ---- Sizing after the answer ------------------------------------------------------------------------------------
+// The instance lays a node's products out and asks for them from the form, the raster and the implementation's optional
+// `outputs`; an implementation's `sizes` runs once per work the instance records, after the resolver has answered.
+
+/// Counts the calls of `sizes`, by implementation or fused-form id, of a world built with its options.
+struct SizeCounts {
+  std::shared_ptr<std::map<std::string, int>> calls = std::make_shared<std::map<std::string, int>>();
+  ExecOptions options(ExecOptions o = {}) const {
+    o.wrap = [c = calls](const std::string& id, Executable& x) {
+      x.sizes = [c, id, inner = x.sizes](const SizeContext& sc) {
+        ++(*c)[id];
+        return inner ? inner(sc) : Sizes{};
+      };
+    };
+    return o;
+  }
+  int operator[](const std::string& id) const {
+    auto it = calls->find(id);
+    return it == calls->end() ? 0 : it->second;
+  }
+  void reset() const { calls->clear(); }
+};
+
+/// A capacity table that counts its lookups, by kind.
+class CountingTable final : public CapacityTable {
+ public:
+  std::optional<std::uint64_t> get(const CapacityId& id) const override {
+    ++gets[id.kind];
+    return inner.get(id);
+  }
+  void learn(const CapacityId& id, std::uint64_t demand) override { inner.learn(id, demand); }
+  mutable std::map<std::string, int> gets;
+  LocalCapacityTable inner;
+};
+
+TEST(Sizing, AHitIsNeverSizedAndItsCapacitiesAreNeverLookedUp) {
+  // fill -> pool (shared, judged on its capacity "pool") -> blur (the picture) -> encode.
+  for (Answer a : {Answer::Read, Answer::Keep, Answer::Publish}) {
+    SizeCounts n;
+    World w(false, DeviceClass::VulkanCore, n.options());
+    const ResolvedPreset pr = w.preset();
+    const Graph g = chain(*w.snapshot(), {{"t.pool_shared", seed(1)}, {"t.blur", amount(1)}});
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), a);
+    CountingTable table;
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res, nullptr, &table));
+    ASSERT_TRUE(in.instance) << name(a) << ": " << in.error;
+    const int want = a == Answer::Read ? 0 : 1;
+    EXPECT_EQ(n["t.pool_shared"], want) << name(a);
+    EXPECT_EQ(table.gets["t.pool_shared"], want) << name(a);
+    EXPECT_EQ(n["t.fill"], want) << name(a);  // under the hit, or produced once
+    EXPECT_EQ(n["t.blur"], 1) << name(a);
+    EXPECT_EQ(n["t.encode"], 1) << name(a);
+  }
+}
+
+TEST(Sizing, ANodeWhoseIdsAreDemandedIsSizedOncePerWorkThatWritesIt) {
+  // fill -> ids_shared (A) -> blur (the picture) -> encode, with an ids root on A. Kept: A's work writes its ids, sized
+  // once. Read: only A's shadow production is, once (and the fill's, which it reads). Published: A's producer and the
+  // frame's shadow production, once each.
+  for (Answer a : {Answer::Read, Answer::Keep, Answer::Publish}) {
+    SizeCounts n;
+    World w(false, DeviceClass::VulkanCore, n.options());
+    const ResolvedPreset pr = w.preset();
+    GraphBuilder b(*w.snapshot());
+    const NodeRef f = b.add("t.fill", den1());
+    const NodeRef ids = b.add("t.ids_shared", tint(0.3f), {{Input::of(f)}});
+    const NodeRef bl = b.add("t.blur", amount(1), {{Input::of(ids)}});
+    b.picture(bl);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(bl)}}));
+    b.root(RootKind::Ids, ids);
+    const Graph g = built(b.build());
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), a);
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+    ASSERT_TRUE(in.instance) << name(a) << ": " << in.error;
+    EXPECT_EQ(n["t.ids_shared"], a == Answer::Publish ? 2 : 1) << name(a);
+    EXPECT_EQ(n["t.fill"], a == Answer::Publish ? 2 : 1) << name(a);
+  }
+}
+
+TEST(Sizing, AHashAskedAgainIsSizedByItsProducerAloneAndAgainOnceEvicted) {
+  // fill -> tint (shared) -> blur -> encode, three times against one resolver: the first publishes the tint, the second
+  // reads it, the third, after it was evicted, publishes it again.
+  SizeCounts n;
+  World w(false, DeviceClass::VulkanCore, n.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.2f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  std::uint32_t q = 0;
+  for (const PlanNode& pn : p.plan->nodes)
+    if (pn.shape.kind == "t.tint_shared") q = *pn.main;
+  LocalResolver res(w.td->device(), w.td->device().derivedBudget());
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  std::string e;
+
+  const Instantiated first = instantiate(ctx);
+  ASSERT_TRUE(first.instance) << first.error;
+  EXPECT_EQ(first.instance->answers[q].answer, Answer::Publish);
+  EXPECT_EQ(n["t.tint_shared"], 1);
+  Runner run(*w.td);
+  ASSERT_FALSE(run.run(*first.instance, ctx, &e).empty()) << e;
+  run.release();
+
+  const Instantiated second = instantiate(ctx);
+  ASSERT_TRUE(second.instance) << second.error;
+  EXPECT_EQ(second.instance->answers[q].answer, Answer::Read);
+  EXPECT_EQ(n["t.tint_shared"], 1);  // the second asked and read it: not sized
+  EXPECT_EQ(n["t.fill"], 1);
+
+  res.forget(first.instance->answers[q].key);
+  const Instantiated third = instantiate(ctx);
+  ASSERT_TRUE(third.instance) << third.error;
+  EXPECT_EQ(third.instance->answers[q].answer, Answer::Publish);
+  EXPECT_EQ(n["t.tint_shared"], 2);
+  EXPECT_EQ(n["t.fill"], 2);
+  Runner again(*w.td);
+  const std::vector<UnitOutcome> out = again.run(*third.instance, ctx, &e);
+  ASSERT_FALSE(out.empty()) << e;
+  EXPECT_EQ(all_completed(out), "");
+  again.release();
+}
+
+TEST(Sizing, ARetrySizesWhatItProducesAgainFromTheDemand) {
+  SizeCounts n;
+  World w(false, DeviceClass::VulkanCore, n.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.pool_shared", seed(1)}, {"t.offset", amount(0.5f)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Publish);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  EXPECT_EQ(n["t.pool_shared"], 1);
+  const Unit& producer = in.instance->units[0];
+  ASSERT_EQ(producer.kind, Unit::Kind::Producer);
+  ASSERT_EQ(producer.judged.size(), 1u);
+  Runner run(*w.td);
+  run.pipelined = true;  // the host's segments are in flight when the producer's is judged
+  run.before = [&](std::uint32_t ui, std::uint32_t seg, gpu::Recording& rec) {
+    if (ui == 0 && seg == 0) run.words(rec, producer.judged[0].readbacks[0], over(1024, 1));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 2u) << e;
+  ASSERT_TRUE(out[0][0].verdict.retry);
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  EXPECT_EQ(n["t.pool_shared"], 2);  // produced again: sized again, from the demand
+  std::uint32_t v = 0;
+  for (std::uint32_t i = 0; i < p.plan->nodes.size(); ++i)
+    if (p.plan->nodes[i].shape.kind == "t.pool_shared") v = i;
+  const std::int64_t pool = slot_of(rt.instance->units[0], "t.pool_shared#" + std::to_string(v) + ".pool");
+  ASSERT_GE(pool, 0);
+  EXPECT_EQ(rt.instance->units[0].graph.slots[std::size_t(pool)].bytes, 4u * 1025);
+  run.release();
+}
+
+TEST(Sizing, ATakenChainIsSizedOnceAsItsFusedFormAndItsLinksNever) {
+  SizeCounts n;
+  World w(false, DeviceClass::VulkanCore, n.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.2f)}, {"t.offset", amount(0.5f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+  ASSERT_TRUE(in.instance) << in.error;
+  const Instance& I = *in.instance;
+  ASSERT_FALSE(I.chains.empty());
+  std::set<std::uint32_t> linked;
+  for (std::uint32_t c : I.chains) {
+    const PlanChain& ch = p.plan->chains[c];
+    EXPECT_EQ(n[ch.id], 1) << ch.id;
+    linked.insert(ch.nodes.begin(), ch.nodes.end());
+  }
+  for (std::uint32_t v = 0; v < p.plan->nodes.size(); ++v) {
+    const PlanNode& pn = p.plan->nodes[v];
+    EXPECT_EQ(n[pn.members[I.picks[v]]], linked.count(v) ? 0 : 1) << "node " << v << " (" << pn.shape.kind << ")";
+  }
+}
+
+TEST(Sizing, ANodeThatCannotBeSizedFailsTheFrameOnlyWhereItIsProduced) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint_shared") return std::nullopt;
+    Implementation i = impl("t.tint_shared", "t.tint_shared", "", {"t.rgba16", "", {}}, generic);
+    i.exec.sizes = [](const SizeContext&) {
+      Sizes s;
+      s.error = "its pool is past every slot";
+      return s;
+    };
+    return i;
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.2f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  for (Answer a : {Answer::Read, Answer::Keep, Answer::Publish}) {
+    FixedResolver res(w.td->device(), a);
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+    if (a == Answer::Read) {
+      EXPECT_TRUE(in.instance) << in.error;
+      continue;
+    }
+    EXPECT_FALSE(in.instance) << name(a);
+    EXPECT_NE(in.error.find("(t.tint_shared), implementation 't.tint_shared' cannot be sized: its pool is past every slot"),
+              std::string::npos)
+        << name(a) << ": " << in.error;
+  }
+}
+
+TEST(Sizing, AHitIsNeverSizedWhereItsImplementationLaysItsOutputsOut) {
+  // The tint (shared) declares `outputs`, as the overlay's implementation will: read, its layout is asked for and it is
+  // never sized; kept or published, it is sized once.
+  for (Answer a : {Answer::Read, Answer::Keep, Answer::Publish}) {
+    auto outputs = std::make_shared<int>(0), sizes = std::make_shared<int>(0);
+    ExecOptions o;
+    o.replace = [&](const std::string& kind) -> std::optional<Implementation> {
+      if (kind != "t.tint_shared") return std::nullopt;
+      Implementation i = impl("t.tint_shared", "t.tint_shared", "", {"t.rgba16", "", {}}, generic);
+      i.exec.outputs = [outputs](const SizeContext&) {
+        ++*outputs;
+        return std::vector<std::vector<std::uint64_t>>{{0}};
+      };
+      i.exec.sizes = [sizes](const SizeContext&) {
+        ++*sizes;
+        return Sizes{};
+      };
+      return i;
+    };
+    World w(false, DeviceClass::VulkanCore, o);
+    const ResolvedPreset pr = w.preset();
+    const Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.2f)}, {"t.blur", amount(1)}});
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), a);
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+    ASSERT_TRUE(in.instance) << name(a) << ": " << in.error;
+    EXPECT_EQ(*outputs, 1) << name(a);  // its layout, before the ask
+    EXPECT_EQ(*sizes, a == Answer::Read ? 0 : 1) << name(a);
+  }
+}
+
+TEST(Sizing, AHitsRequestIsLaidOutFromItsOutputsAndLearnedCapacity) {
+  // The 3D view's store is a byte component its implementation lays out from its learned capacity: read, the view is
+  // asked for with this frame's layout of it, 4000 records of 64 bytes in 4 parts, and is not sized.
+  SplitWorld s;
+  ASSERT_TRUE(s.p.plan) << s.p.error;
+  CountingTable table;
+  {
+    FixedResolver probe(s.w.td->device(), Answer::Keep);
+    const Instantiated in = instantiate(s.w.context(s.g, s.p.canonical, *s.p.plan, s.pr, probe));
+    ASSERT_TRUE(in.instance) << in.error;
+    for (const CapacityId& id : in.instance->capacities)
+      if (id.kind == "engine.view3d" && id.role == "store") table.learn(id, 4000);
+  }
+  FixedResolver res(s.w.td->device(), Answer::Read);
+  const Instantiated in = instantiate(s.w.context(s.g, s.p.canonical, *s.p.plan, s.pr, res, nullptr, &table));
+  ASSERT_TRUE(in.instance) << in.error;
+  const ir::Hash key = in.instance->answers[s.q].key;
+  const auto it = std::find_if(res.asked.begin(), res.asked.end(), [&](const ProductRequest& r) { return r.key == key; });
+  ASSERT_NE(it, res.asked.end());
+  ASSERT_EQ(it->split.size(), 5u);
+  EXPECT_EQ(it->split[4], 4u);
+  std::uint64_t store = 0;
+  for (std::size_t k = 4; k < it->components.size(); ++k) store += it->components[k].bytes;
+  EXPECT_EQ(store, 4000u * 64);
+  EXPECT_GT(table.gets["engine.view3d"], 0);  // its layout reads the capacity
+}
+
+
+// ---- What CPU work is handed of its outputs ---------------------------------------------------------------------
+// Sizes::output_bytes: the bytes the instance laid out for a work's products, after learned capacities and demands. A
+// view whose stream data embeds its store's capacity (as Tier 1's report does) is run again when only that grew.
+
+/// The stand-ins with CPU work on the 3D view (its uniforms, a Stream slot, take its store's laid-out size) and on the
+/// composite (its uniforms, unchanged by any capacity): each call recorded with what it was handed.
+struct ViewCpu {
+  struct Call {
+    std::string implementation;
+    std::uint32_t step = 0;  // the view's step selector (the composite: none)
+    std::vector<std::vector<std::uint64_t>> output_bytes;
+  };
+  static constexpr std::uint32_t kNoStep = ~0u;
+  std::shared_ptr<std::vector<Call>> calls = std::make_shared<std::vector<Call>>();
+  ExecOptions options() const {
+    ExecOptions o;
+    o.wrap = [calls = calls](const std::string& id, Executable& x) {
+      if (id != "standin.abuf" && id != "standin.composite") return;
+      x.plan = [inner = x.plan](std::span<const NodeShape> s, const PlanContext& c) {
+        Fragment f = inner(s, c);
+        f.cpu = true;
+        return f;
+      };
+      x.cpu = [calls, id](const CpuContext& c) {
+        const bool view = id == "standin.abuf";
+        calls->push_back({id, view ? c.nodes.front()->params[2].u : kNoStep, c.sizes.output_bytes});
+        if (c.stream.empty() || c.stream[0].size() < sizeof(std::uint64_t)) return;
+        const std::uint64_t store = view && !c.sizes.output_bytes.empty() && c.sizes.output_bytes[0].size() > 4
+                                        ? c.sizes.output_bytes[0][4]
+                                        : 0;
+        std::memcpy(c.stream[0].data(), &store, sizeof store);
+      };
+    };
+    return o;
+  }
+  std::vector<Call> of(const std::string& implementation, std::size_t from = 0) const {
+    std::vector<Call> out;
+    for (std::size_t k = from; k < calls->size(); ++k)
+      if ((*calls)[k].implementation == implementation) out.push_back((*calls)[k]);
+    return out;
+  }
+};
+
+/// The bytes of a unit's slots for a view's store (its parts summed), by the view's canonical node; the shadow's apart.
+std::uint64_t store_bytes(const Unit& u, std::uint32_t view) {
+  const std::string label = "engine.view3d#" + std::to_string(view) + ".y10.v1.store";
+  std::uint64_t total = 0;
+  for (std::size_t s = 0; s < u.labels.slots.size(); ++s)
+    if (u.labels.slots[s].find(label) != std::string::npos) total += u.graph.slots[s].bytes;
+  return total;
+}
+
+/// The views of a unit's works (not shadow productions), by step: their work index.
+std::map<std::uint32_t, std::uint32_t> view_works(const Instance& I, const Unit& u) {
+  std::map<std::uint32_t, std::uint32_t> out;
+  for (std::uint32_t w : u.works)
+    if (I.works[w].implementation == "standin.abuf" && !I.works[w].shadow) out[I.works[w].nodes.front()->params[2].u] = w;
+  return out;
+}
+
+/// A world of `steps` views over the stand-ins with ViewCpu's CPU work, its plan, and the frame's instance under Keep.
+struct ViewWorld {
+  ViewCpu cpu;
+  World w;
+  ResolvedPreset pr;
+  Graph g;
+  Planned p;
+  std::unique_ptr<FixedResolver> res;
+  ViewWorld(std::uint32_t steps, std::uint32_t extent = 64, std::vector<std::pair<std::string, std::uint64_t>> tuning = {})
+      : w(true, DeviceClass::VulkanCore, cpu.options()) {
+    w.width = w.height = extent;
+    pr = w.preset(tuning, steps);
+    g = views(*w.snapshot(), steps, {}, {}, false);
+    p = plan_of(g, pr, w.r);
+    res = std::make_unique<FixedResolver>(w.td->device(), Answer::Keep);
+  }
+  InstanceContext context(CapacityTable* t = nullptr) const { return w.context(g, p.canonical, *p.plan, pr, *res, nullptr, t); }
+  /// The judged segment of the view of step `k` in unit `u`, or null.
+  const JudgedSegment* judged(const Instance& I, const Unit& u, std::uint32_t k) const {
+    for (const JudgedSegment& j : u.judged)
+      if (I.works[j.work].implementation == "standin.abuf" && I.works[j.work].nodes.front()->params[2].u == k) return &j;
+    return nullptr;
+  }
+};
+
+TEST(OutputBytes, CpuWorkIsHandedTheBytesLaidOutAfterALearnedCapacity) {
+  // 160x160 under a 64 KiB slot limit with a learned store of 4000 records: the store is laid out in 4 parts, and the
+  // view's CPU work is handed their sum.
+  ViewWorld v(1, 160, {{"slot_bytes_limit", 65536}});
+  ASSERT_TRUE(v.p.plan) << v.p.error;
+  LocalCapacityTable table;
+  table.learn({"engine.view3d", "standin.abuf", "store", v.pr.key}, 4000);
+  const InstanceContext ctx = v.context(&table);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const std::map<std::uint32_t, std::uint32_t> views = view_works(*in.instance, u);
+  ASSERT_EQ(views.size(), 1u);
+  const Work& view = in.instance->works[views.at(0)];
+  EXPECT_EQ(store_bytes(u, view.node), 4000u * 64);
+  Runner run(*v.w.td);
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  const std::vector<ViewCpu::Call> calls = v.cpu.of("standin.abuf");
+  ASSERT_EQ(calls.size(), 1u);
+  const std::vector<std::vector<std::uint64_t>> want{{0, 0, 0, 0, 4000u * 64}, {}};
+  EXPECT_EQ(calls[0].output_bytes, want);
+  EXPECT_EQ(view.sizes.output_bytes, want);  // what record is handed too
+  const std::vector<ViewCpu::Call> composite = v.cpu.of("standin.composite");
+  ASSERT_EQ(composite.size(), 1u);
+  EXPECT_EQ(composite[0].output_bytes, (std::vector<std::vector<std::uint64_t>>{{0}, {}}));  // a texture
+  run.release();
+}
+
+TEST(OutputBytes, ARetryThatGrowsOnlyAnOutputCapacityMakesTheCpuCallWithTheDemand) {
+  ViewWorld v(1);
+  ASSERT_TRUE(v.p.plan) << v.p.error;
+  const InstanceContext ctx = v.context();
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const JudgedSegment* j = v.judged(*in.instance, u, 0);
+  ASSERT_TRUE(j) << in.instance->print();
+  Runner run(*v.w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == j->segment) run.words(rec, j->readbacks[1], over(1024, 500));  // the store's pool alone
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(v.cpu.of("standin.abuf").size(), 1u);
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  const Unit& r = rt.instance->units[0];
+  ASSERT_EQ(r.continues, std::optional<std::uint32_t>(0));
+  const std::map<std::uint32_t, std::uint32_t> before = view_works(*in.instance, u), after = view_works(*rt.instance, r);
+  ASSERT_EQ(after.size(), 1u);
+  const Work &was = in.instance->works[before.at(0)], &now = rt.instance->works[after.at(0)];
+  EXPECT_EQ(now.sizes.slots, was.sizes.slots);  // only the output grew
+  EXPECT_EQ(store_bytes(r, now.node), 1524u * 64);
+
+  const std::size_t first = v.cpu.calls->size();
+  run.before = nullptr;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+  const std::vector<ViewCpu::Call> calls = v.cpu.of("standin.abuf", first);
+  ASSERT_EQ(calls.size(), 1u);  // written again: its stream embeds the store's size
+  ASSERT_EQ(calls[0].output_bytes.size(), 2u);
+  EXPECT_EQ(calls[0].output_bytes[0][4], 1524u * 64);
+  run.release();
+}
+
+TEST(OutputBytes, ARetryThatChangesNothingStillSkipsTheCpuCall) {
+  // The view's segment fails (no demand): the retry makes the view and the composite again, handed all the same, so
+  // neither CPU call is made again.
+  ViewWorld v(1);
+  ASSERT_TRUE(v.p.plan) << v.p.error;
+  const InstanceContext ctx = v.context();
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const JudgedSegment* j = v.judged(*in.instance, u, 0);
+  ASSERT_TRUE(j);
+  Runner run(*v.w.td);
+  run.fail = [&](std::uint32_t, std::uint32_t seg) { return seg == j->segment; };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  const std::size_t first = v.cpu.calls->size();
+  ASSERT_EQ(first, 2u);
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  ASSERT_EQ(view_works(*rt.instance, rt.instance->units[0]).size(), 1u);  // made again
+  run.fail = nullptr;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+  EXPECT_EQ(v.cpu.calls->size(), first);
+  run.release();
+}
+
+TEST(OutputBytes, OnlyAnOutputCapacityGrownRewritesEachViewMadeAgainAndSkipsTheUnchangedComposite) {
+  // Three steps; the store's pool of step 1's view overflows (its node pool fits). The retry makes again the views from
+  // that step on, each sized as before but for its store, and the composite, unchanged: each view made again is
+  // handed, and uploads, its grown store, which is what its unit lays out; the composite's call is skipped.
+  ViewWorld v(3);
+  ASSERT_TRUE(v.p.plan) << v.p.error;
+  const InstanceContext ctx = v.context();
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const JudgedSegment* j = v.judged(*in.instance, u, 1);
+  ASSERT_TRUE(j) << in.instance->print();
+  Runner run(*v.w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == j->segment) run.words(rec, j->readbacks[1], over(1024, 500));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(v.cpu.of("standin.abuf").size(), 3u);
+  ASSERT_EQ(v.cpu.of("standin.composite").size(), 1u);
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  const Unit& r = rt.instance->units[0];
+  const std::map<std::uint32_t, std::uint32_t> before = view_works(*in.instance, u), after = view_works(*rt.instance, r);
+  ASSERT_TRUE(after.count(1)) << rt.instance->print();
+  ASSERT_GE(after.size(), 2u) << rt.instance->print();  // a view that did not overflow is made again too
+  bool composite_again = false;
+  for (std::uint32_t w : r.works) composite_again |= rt.instance->works[w].implementation == "standin.composite";
+  ASSERT_TRUE(composite_again) << rt.instance->print();
+  for (const auto& [k, w] : after) {
+    EXPECT_EQ(rt.instance->works[w].sizes.slots, in.instance->works[before.at(k)].sizes.slots) << "step " << k;
+    EXPECT_EQ(store_bytes(r, rt.instance->works[w].node), 1524u * 64) << "step " << k;
+  }
+
+  const std::size_t first = v.cpu.calls->size();
+  run.before = nullptr;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+  std::set<std::uint32_t> rewritten;
+  for (const ViewCpu::Call& c : v.cpu.of("standin.abuf", first)) {
+    rewritten.insert(c.step);
+    ASSERT_EQ(c.output_bytes.size(), 2u);
+    EXPECT_EQ(c.output_bytes[0][4], store_bytes(r, rt.instance->works[after.at(c.step)].node)) << "step " << c.step;
+  }
+  std::set<std::uint32_t> made;
+  for (const auto& [k, w] : after) made.insert(k);
+  EXPECT_EQ(rewritten, made);
+  EXPECT_TRUE(v.cpu.of("standin.composite", first).empty());  // unchanged: skipped
+  run.release();
 }
 
 }  // namespace

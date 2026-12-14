@@ -12,10 +12,14 @@
 //                 stream data, a judged point's readback), where it is judged, and whether it is CPU work. It is handed
 //                 a copy of the shape and nothing else: no parameter value, device, product store, capacity table or
 //                 other frame reaches it, by construction (rule 1 below).
-//   Sizes         at instantiation: each own slot's size, or its capacity where the GPU fills it; the byte components
-//                 of its outputs; the band and tile counts. From the node's raster extent, its values and the frame's
-//                 own data (a capacity the CPU can count exactly from the frame is counted), the learned capacities and
-//                 the split sizes.
+//   Output layout optional: the size of each byte component of its output ports, cheaply, from the same inputs as
+//                 Sizes. The instance lays a product out, and asks the resolver for it, from the form, the raster and
+//                 this, before anything is sized; absent, a byte component is its record size times the raster.
+//   Sizes         at instantiation: each own slot's size, or its capacity where the GPU fills it; the band and tile
+//                 counts. From the node's raster extent, its values and the frame's own data (a capacity the CPU can
+//                 count exactly from the frame is counted), the learned capacities and the split sizes. Called once
+//                 per work the instance records (a produced node, a taken chain, an ids shadow, a retry's
+//                 reproduction), after the resolver has answered: a node under a hit is never sized.
 //   Record        per pass, the calls against the layer that fill it (gpu.h). It decides nothing: which passes exist,
 //                 their order and their uses were fixed by the instance. It runs on the frame's path, on as many
 //                 threads as the unit has lists, so it reads the instance, its node's values and its own list and
@@ -258,8 +262,13 @@ struct Sizes {
   std::vector<std::uint64_t> reserve;
   /// Per own texture slot (absent, or {0, 0}): its extent; otherwise the node's raster.
   std::vector<std::array<std::uint32_t, 2>> extents;
-  /// Per output port (Main, Ids), per component of its form: a Bytes component's size (textures take the raster).
-  std::vector<std::vector<std::uint64_t>> outputs;
+  /// Per output port (Main, Ids), per component of its form: the bytes the instance laid out for the product this work
+  /// writes, summed over its parts (0 for a texture component; empty for a port the work does not write). It is a copy
+  /// of what was laid out, for CPU work and `record` to read, and never an input: the instance writes it once `sizes`
+  /// has returned, over anything the implementation put there. It takes in the learned capacities and a retry's
+  /// demands as `outputs` did. Since it is part of what a CPU call is handed, a work whose Stream bytes embed such a
+  /// size is run again whenever the size changes, even where nothing else about the work did.
+  std::vector<std::vector<std::uint64_t>> output_bytes;
   std::uint32_t bands = 1, tiles = 1;
   /// Non-empty: the node cannot be sized (a capacity past what one slot may hold with the smallest part); the frame
   /// fails by name.
@@ -395,7 +404,15 @@ struct Pointwise {
 struct Executable {
   /// The plan fragment. For a single node `shapes` holds one shape; for a fused form, one per chain link.
   std::function<Fragment(std::span<const NodeShape> shapes, const PlanContext&)> plan;
-  std::function<Sizes(const SizeContext&)> sizes;                  // none: every own slot 256 bytes, one band
+  /// Once per work the instance records, after the resolver has answered (never for a node under a hit, which a
+  /// frame then never fails on). None: every own slot 256 bytes, one band.
+  std::function<Sizes(const SizeContext&)> sizes;
+  /// Optional and cheap: per output port (Main, Ids), per component of its form, a Bytes component's size (absent or 0:
+  /// its record size times the raster; textures take the raster). The instance lays the node's products out, and asks
+  /// for them, from this, before anything is sized, so it reads what `sizes` would (values, raster, learned
+  /// capacities, the frame's data) and agrees with what `sizes` and `record` assume of the products. Read of an
+  /// implementation only: a fused form's products are laid out by its links' own implementations.
+  std::function<std::vector<std::vector<std::uint64_t>>(const SizeContext&)> outputs;
   std::function<void(RecordContext&)> record;                      // none: each pass opened as declared and ended
   std::function<Judgement(std::uint32_t point, std::span<const std::span<const std::byte>> words)> judge;
   std::function<void(const CpuContext&)> cpu;
