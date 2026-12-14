@@ -96,6 +96,76 @@ struct Pools {
   }
 };
 
+// Populate the real graph's cache without requesting ids. On an otherwise
+// identical pick, read every cached view and produce only step zero again.
+// Trace executes no shaders; this checks actual slot bindings and submissions.
+void check_pick(gpu::trace::TraceDevice& trace, const InstanceContext& input, const scene::FrameDescription& desc) {
+  auto& d = trace.device();
+  LocalResolver resolver(d, d.derivedBudget());
+  InstanceContext ctx = input;
+  ctx.resolver = &resolver;
+  for (bool pick : {false, true}) {
+    SCOPED_TRACE(pick ? "cached pick" : "publish");
+    const auto built = build_today(desc, *ctx.registry, {.encode = {}, .cache_write = true, .ids = pick});
+    ASSERT_TRUE(built.graph);
+    const auto canon = canonical(*built.graph);
+    const auto plan = lower(canon.shape, *ctx.preset, *ctx.registry);
+    ASSERT_TRUE(plan.plan) << plan.error;
+    ctx.graph = &*built.graph;
+    ctx.canonical = &canon;
+    ctx.plan = plan.plan.get();
+    const auto inst = instantiate(ctx);
+    ASSERT_TRUE(inst.instance) << inst.error;
+    const auto& instance = *inst.instance;
+    ASSERT_EQ(instance.units.size(), pick ? 1u : 9u);
+    U answered = 0;
+    for (const auto& answer : instance.answers) {
+      if (!answer.asked) continue;
+      EXPECT_EQ(answer.answer, pick ? Answer::Read : Answer::Publish);
+      ++answered;
+    }
+    EXPECT_EQ(answered, 8u);
+    const auto& host = instance.units.back();
+    U shadow = 0;
+    for (U w : host.works) {
+      const auto& work = instance.works[w];
+      if (work.node == ctx.plan->picture) continue;
+      EXPECT_TRUE(work.shadow && work.ids);
+      EXPECT_EQ(work.nodes.front()->params[2].u, 0u);
+      ++shadow;
+    }
+    EXPECT_EQ(shadow, U(pick));
+    for (U ui = 0; ui < instance.units.size(); ++ui) {
+      const auto& unit = instance.units[ui];
+      auto a = d.admit(d.frameBudget(), unit.reservation);
+      ASSERT_TRUE(a.frame) << a.what;
+      std::string why;
+      ASSERT_TRUE(prepare(instance, ui, *a.frame, ctx, &why)) << why;
+      auto rec = d.record(a.frame, unit.graph, unit.bindings, unit.labels);
+      ASSERT_TRUE(record(instance, ui, *rec, d, ctx, &why)) << why;
+      for (const auto& j : unit.judged) {
+        ASSERT_EQ(j.readbacks.size(), 1u);
+        const std::array<U, 10> report{0, 8, 0, 0, 0, 16, 0, 0, 0, 0};
+        auto b = trace.bytes(*rec, j.readbacks.front());
+        ASSERT_GE(b.size(), sizeof report);
+        std::memcpy(b.data(), report.data(), sizeof report);
+      }
+      bool retry = false;
+      rec->onSegment([&](gpu::SegmentEvent& event) {
+        retry |= judge(instance, ui, event.segment(), *rec).retry;
+      });
+      std::vector<gpu::SegmentRef> refs;
+      for (U k = 0; k < unit.graph.segments.size(); ++k) refs.push_back({rec, k});
+      auto serial = d.submit(refs);
+      ASSERT_NE(serial, 0u) << rec->refusal();
+      trace.completeAll();
+      d.wait(serial);
+      a.frame->release();
+      ASSERT_FALSE(retry);
+    }
+  }
+}
+
 TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
   // Drop only the screen overlay (N5); keep the actual 3D cards and glyphs.
   const perf::w3d::Workload workload;
@@ -160,6 +230,7 @@ TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
     ctx.frame = frame->context();
     ctx.pipelines = Pipelines::warm(*registry, d, nullptr, &why);
     ASSERT_TRUE(ctx.pipelines) << why;
+    ASSERT_NO_FATAL_FAILURE(check_pick(*trace, ctx, *desc));
     auto inst = instantiate(ctx);
     ASSERT_TRUE(inst.instance) << inst.error;
     ASSERT_EQ(inst.instance->units.size(), 1u);
