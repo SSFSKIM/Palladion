@@ -513,7 +513,9 @@ class PresenceMixin:
         frame (t = 0) before its clean-up; that parity is to come as a proved feature of the
         compile's timing solve, not of presence (C3's ruling D on the fail-closed wave's fourth
         read). Read from the authored items alone (a run time, the frame rate, `removes()`),
-        never an interval, so every reader of the model sees the one classification."""
+        never an interval, so every reader of the model sees the one classification; not read
+        where the group shapes are outside the proved set (`listpresence._unproved`), where the
+        model stops first and nothing asks an author's `removes()` before its `_plan`."""
         from . import listpresence
         from .animation import Animation as SdkAnimation
 
@@ -521,6 +523,8 @@ class PresenceMixin:
         self.__dict__["_sub_frame"] = out
         if getattr(self, "arm", None) in (None, listpresence.TREE, listpresence.TREE_ONLY) or self._manim_clock():
             return
+        if self.root_item is None or listpresence._unproved(self.root_item) is not None:
+            return  # the model stops before the timeline: no author `removes()` is asked before `_plan`
         fps = float(self.s.frame_rate)
         for it in self.items:
             if not isinstance(it, SdkAnimation) or it.length[0] != "fixed" or not 0 < float(it.length[1]) * fps < 1:

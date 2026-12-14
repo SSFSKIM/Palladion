@@ -105,10 +105,31 @@ REPROS = ["short_after_parallel", "short_then_remover", "replaced_then_short", "
 SHORT = ["no_frame_remover", "short_after_parallel", "short_then_remover", "replaced_then_short"]
 
 
+class BuildRefused(AssertionError):
+    """`pld-ir build` refused the scene's wire (`built`)."""
+
+
+class FramesDiffer(AssertionError):
+    """The built frames leave the release's (`no_differences`)."""
+
+
+# each sub-frame shape's known difference from the release (`test_the_short_plays_outcomes`): what
+# its strict xfail must raise, so that no other failure satisfies it
+SHORT_RAISES = {"no_frame_remover": ValueError, "replaced_then_short": BuildRefused,
+                "short_after_parallel": FramesDiffer, "short_then_remover": FramesDiffer}
+
+
 def _parity(names):
-    return [pytest.param(n, marks=pytest.mark.xfail(strict=True, reason="a sub-frame play draws no frame, as on "
-                                                                          "trunk; Manim draws one (ruling D)"))
+    return [pytest.param(n, marks=pytest.mark.xfail(strict=True, raises=SHORT_RAISES[n],
+                                                    reason="a sub-frame play draws no frame, as on trunk; Manim "
+                                                           "draws one (ruling D)"))
             if n in SHORT else n for n in names]
+
+
+def no_differences(pld_ir, name: str, **kw) -> None:
+    wrong = differences(pld_ir, name, **kw)
+    if wrong:
+        raise FramesDiffer(wrong)
 FACTS = {
     "L1": ["first", "whole", "alone", "uncreate", "fadetransform", "same_play"],
     "L2": ["on_already", "intro_on"],
@@ -160,7 +181,8 @@ def built(pld_ir, s, frames) -> dict:
         return struct.unpack(">f", bytes.fromhex(x[4:]))[0]
 
     b = pld_ir.build(s)
-    assert b.returncode == 0, b.stderr
+    if b.returncode != 0:
+        raise BuildRefused(b.stderr)
     pkg = str(pld_ir.tmp / "scene.pldn")
     dump = json.loads(subprocess.run([pld_ir.exe, "dump", pkg], capture_output=True, text=True, check=True).stdout)
     nodes, ents = dump["composition"]["nodes"], dump["entities"]
@@ -230,7 +252,7 @@ def test_manims_frame_clock_draws_the_releases_frames(fact, pld_ir) -> None:
 
 @pytest.mark.parametrize("name", _parity(["member_removed_then_owner", "no_frame_remover"]))
 def test_the_third_reads_kinds_draw_the_releases_frames(name, pld_ir, needs_solver, remove_class) -> None:
-    assert not differences(pld_ir, name, remove=remove_class)
+    no_differences(pld_ir, name, remove=remove_class)
 
 
 @pytest.mark.parametrize("name", _parity(REPROS))
@@ -242,7 +264,7 @@ def test_a_high_reads_repros_build_and_draw_the_releases_frames(name, pld_ir, ne
     animations of unequal run times (one begin in Manim's two phases, `scenelist._CoBegin`);
     a fade's copy beside an introduction (in its source's slot); a replacement in the
     foreground (Manim's `list_update`)."""
-    assert not differences(pld_ir, name)
+    no_differences(pld_ir, name)
 
 
 @pytest.mark.parametrize("name", ["seq_in_parallel", "seq_in_parallel_later"])
@@ -268,6 +290,20 @@ def test_a_parallel_nested_in_a_parallel_draws_the_releases_frames(pld_ir, needs
 
     assert "nested in a Parallel" in (_stop_of(scene("nested_parallel")) or "")
     assert not differences(pld_ir, "nested_parallel")
+
+
+def test_the_short_plays_outcomes(pld_ir, needs_solver) -> None:
+    """The four sub-frame shapes' outcomes (C3's ruling D: the tree's, as on trunk), pinned on
+    their own before their strict xfails: `no_frame_remover` refuses in Python (its Indicate's
+    subject never on screen, which the model would have brought on, L1); `replaced_then_short`
+    builds its wire and `pld-ir build` refuses it (AMBIGUOUS_PREDECESSOR); the other two build."""
+    with pytest.raises(ValueError, match="Indicate acts on Circle 'x', which is never on screen"):
+        scene("no_frame_remover").to_wire()
+    b = pld_ir.build(scene("replaced_then_short"))
+    assert b.returncode != 0 and "AMBIGUOUS_PREDECESSOR" in b.stdout + b.stderr, (b.returncode, b.stderr)
+    for name in ("short_after_parallel", "short_then_remover"):
+        b = pld_ir.build(scene(name), name)
+        assert b.returncode == 0, (name, b.stderr)
 
 
 @pytest.mark.parametrize("name", SHORT)

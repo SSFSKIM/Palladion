@@ -336,7 +336,9 @@ def asked_on_lists(asks: str):
     seen: list = []
     fade = P.FadeOut(x, run_time=.04)
     first = Probe(y, fade, seen) if asks == "probe" else P.Indicate(y)
-    s.timeline = TL.Sequential(first, fade, TL.Wait(1))
+    # an independent Parallel of unequal ends: its order is the solve's (`_needs_solve`), so the
+    # solver's presence selects the route, and with it where the declaration pass runs
+    s.timeline = TL.Sequential(first, fade, TL.Parallel(TL.Wait(.5), TL.Wait(1)))
     if asks == "on_lists":
         x._declare_steps = lambda c: seen.append((None, c.on_lists(x).stop))
     s.seen = seen
@@ -402,8 +404,19 @@ def test_the_declaration_pass_sees_the_sub_frame_stop_on_either_route(asks, rout
         monkeypatch.setattr(solve, "tool", lambda: None)
     elif solve.tool() is None:
         pytest.skip("no solver (the solved route)")
+    from palladion.timeline.compile import Compiler
+
+    made: list = []
+    real = Compiler.__init__
+
+    def init(self, *a, **kw):
+        made.append(self)
+        real(self, *a, **kw)
+
+    monkeypatch.setattr(Compiler, "__init__", init)
     s = asked_on_lists(asks)
     got = _wire(s, None)
+    assert [c.order_route for c in made] == [route], [c.order_route for c in made]  # the route step 3 took
     assert got == _wire(asked_on_lists(asks), LP.TREE)
     assert len(s.seen) == 1 and "remover shorter than a frame" in str(s.seen[0][1]), s.seen
     assert s.seen[0][0] in (None, False), s.seen  # the model stopped before the timeline: nothing reached
@@ -447,6 +460,25 @@ def test_the_model_and_the_author_methods_it_reaches_run_once_per_compile(monkey
     outside["tree"] = counted(LP.TREE_ONLY)
     assert runs == []
     assert outside["model"] == outside["tree"], outside
+
+
+def late_removes():
+    """The D read's first finding: an author's `removes()` that answers only after its `_plan`,
+    in a group shape outside the proved set (a Sequential nested in a Parallel)."""
+    s = TL.Scene(fps=10)
+    x = P.Square(key="x")
+    s.add(x)
+    late = type("Late", (TL.Animation,), {"_plan": lambda a, c: setattr(a, "off", ()), "removes": lambda a: a.off})
+    s.timeline = TL.Parallel(TL.Sequential(late(x, run_time=.04), TL.Wait(1)), TL.Wait(1))
+    return s
+
+
+def test_an_unproved_shape_asks_no_removes_before_planning(needs_solver) -> None:
+    """The D read's first finding: where the group shapes are outside the proved set the model
+    stops before the timeline, so the sub-frame scan does not run and no author `removes()` is
+    asked before its `_plan`: the scene builds, the tree's compile byte for byte."""
+    assert "nested in a Parallel" in (_stop_of(late_removes()) or "")
+    assert _wire(late_removes(), None) == _wire(late_removes(), LP.TREE)
 
 
 def _wire(scene, arm) -> bytes:
