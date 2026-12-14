@@ -5,8 +5,8 @@
 # logs go under the checkout's .m3c/ (not tracked); M3C_OUT names the output directory.
 # Usage, inside tools/env, launched detached through tools/on --no-sync:
 #   bash cpp/scene/tools/d19/detach.sh .m3c/chainN.log nice -n 10 bash cpp/scene/tools/d19/chain.sh <step>...
-# Steps: base (M3b's pld-scene at 09983751b in ../c12-n1-m3c-base), release, packages (M3b's set,
-# copied read-only from ../c12-n1-m3b/pk-m3b), regimes, open, cost, allmodes, sanitize, tsan;
+# Steps: base (M3b's pld-scene at 09983751b in ../c12-n1-m3c-base), release, packages (N1's set rebuilt
+# at this head into $PK; C3's cut plots come from C3), regimes, open, cost, allmodes, sanitize, tsan;
 # mini-build and tilings on the mini.
 # A step whose build fails stops the chain (exit 2), as everything after it may read its binaries; a
 # step whose tests or rows fail is recorded and the chain goes on, exiting 1 at its end. Every binary a
@@ -16,9 +16,13 @@ cd "$(dirname "$0")/../../../.."
 ROOT=$PWD
 OUT=${M3C_OUT:-$ROOT/.m3c/out}; case $OUT in /*) ;; *) OUT=$ROOT/$OUT ;; esac; mkdir -p "$OUT"
 export PALLADION_RUNTIME_DIR=$ROOT/.m3c/runtime; mkdir -p "$PALLADION_RUNTIME_DIR"; chmod 700 "$PALLADION_RUNTIME_DIR"
-PK=${M3C_PK:-$ROOT/.m3c/pk}  # the packages; the chain's own .m3c/pk is read by allmodes too
-# A package directory named by M3C_PK must exist: a step reading it never falls back to another.
-[ -z "${M3C_PK:-}" ] || [ -d "$M3C_PK" ] || { echo "chain: M3C_PK names no directory: $M3C_PK" >&2; exit 2; }
+PK=${M3C_PK:-$ROOT/.m3c/pk}  # the packages: the packages step writes them, the rest read them
+# A package directory named by M3C_PK must exist (a step reading it never falls back to another),
+# unless the chain's packages step makes it.
+case " $* " in
+  *" packages "*) ;;
+  *) [ -z "${M3C_PK:-}" ] || [ -d "$M3C_PK" ] || { echo "chain: M3C_PK names no directory: $M3C_PK" >&2; exit 2; } ;;
+esac
 JOBS=${M3C_JOBS:-16}  # build jobs (a host shared with others sets fewer)
 if [ "$(uname -s)" = Darwin ]; then  # the mini: no taskset; its gate is the line's (load below 4)
   TS=""; LIMIT=${M3C_LOAD_LIMIT:-4}
@@ -121,9 +125,39 @@ step() {
       grep -c "warning:" "$OUT/release-build.log" | sed 's/^/  warning lines: /'; stamp $P
       gate; log "release ctest"
       ctest_in build/release release-ctest.log env PALLADION_SELF_CHECK=1 ctest -R "pld_eval|pld_scene|graph" -LE gpu -j$JOBS ;;
-    packages)
-      log "packages: M3b's set, copied read-only"
-      mkdir -p "$PK" && cp -n ../c12-n1-m3b/pk-m3b/*.pldn ../c12-n1-m3b/pk-m3b/cc/*.pldn "$PK"/ && ls "$PK" | wc -l ;;
+    packages)  # N1's package set rebuilt at this head into $PK (C3's cut plots apart: they come from C3)
+      gate; build packages-build.log pld_eval_paths_test pld_scene_sparse_test pld_scene_corpus_test pld-ir palladiond || return 2
+      local B=build/release n bad=0 d flags b
+      for b in $B/cpp/eval/pld_eval_paths_test $SPARSE $B/cpp/scene/pld_scene_corpus_test $B/cpp/ir/pld-ir $B/bin/palladiond; do stamp "$b"; done
+      mkdir -p "$PK" "$ROOT/.m3c/pk-new" || return 1
+      log "packages: the tilings, the sparse and view-group tilings, the trails"
+      PLD_GLYPH_WRITE="$PK" $TS $B/cpp/eval/pld_eval_paths_test --gtest_also_run_disabled_tests \
+        --gtest_filter=GlyphTiling.DISABLED_WritePackages > "$OUT/packages-glyph.log" 2>&1 || { log "  glyph tilings failed"; bad=1; }
+      PLD_SPARSE_WRITE="$ROOT/.m3c/pk-new" $TS $SPARSE --gtest_also_run_disabled_tests \
+        --gtest_filter=SceneSparse.DISABLED_WriteSparsePackages > "$OUT/packages-sparse.log" 2>&1 &&
+        cp "$ROOT"/.m3c/pk-new/*.pldn "$PK"/ || { log "  sparse tilings failed"; bad=1; }
+      PLD_TRAIL_WRITE="$PK" $TS $B/cpp/scene/pld_scene_corpus_test --gtest_also_run_disabled_tests \
+        --gtest_filter=SceneCorpus.DISABLED_WriteTrailPackages > "$OUT/packages-trails.log" 2>&1 || { log "  trails failed"; bad=1; }
+      log "packages: static_paths, w_math, read_leaf"
+      { python3 perf/workloads/static_paths/static_paths.py "$PK" 10000 &&
+        $B/cpp/ir/pld-ir build "$PK/static_paths.wire" -o "$PK/static_paths.pldn"; } > "$OUT/packages-static.log" 2>&1 || { log "  static_paths failed"; bad=1; }
+      { python3 -c "import sys; sys.path.insert(0, 'cpp/ir/tests/py'); import bench_builder; bench_builder.scene().write_wire('$PK/w_math.wire')" &&
+        $B/cpp/ir/pld-ir build "$PK/w_math.wire" -o "$PK/w_math.pldn"; } > "$OUT/packages-wmath.log" 2>&1 || { log "  w_math failed"; bad=1; }
+      { python3 perf/workloads/read_leaf/leaf.py "$PK" 200 &&
+        $B/cpp/ir/pld-ir build "$PK/leaf-time.wire" -o "$PK/leaf-time.pldn" &&
+        $B/cpp/ir/pld-ir build "$PK/leaf-read.wire" -o "$PK/leaf-read.pldn"; } > "$OUT/packages-leaf.log" 2>&1 || { log "  read_leaf failed"; bad=1; }
+      log "packages: the supported examples, through their scripts"
+      while read -r d flags; do
+        [ -n "$d" ] || continue
+        flags=${flags%%#*}
+        python3 examples/$d/scene.py --build $flags --out "$PK/ex-$d" > "$OUT/packages-ex-$d.log" 2>&1 &&
+          cp "$PK/ex-$d/scene.pldn" "$PK/$d.pldn" || { log "  example $d failed"; bad=1; }
+      done < <(grep -v '^#' examples/SUPPORTED)
+      find "$PK" -maxdepth 1 -name '*.wire' -delete
+      n=$(ls "$PK"/*.pldn 2>/dev/null | wc -l | tr -d ' ')
+      (cd "$PK" && $SHA *.pldn) > "$OUT/packages-sha256.txt" || bad=1; cat "$OUT/packages-sha256.txt"
+      log "packages: $n in $PK"
+      return $bad ;;
     base)
       gate; log "base: M3b's pld-scene at 09983751b, in ../c12-n1-m3c-base"
       log "base at $(head_of ../c12-n1-m3c-base)"
@@ -186,11 +220,10 @@ step() {
         rc=$?; echo "  rc $rc"; [ $rc = 0 ] || bad=1
       done; done; done; done
       return $bad ;;
-    allmodes)  # every package in every mode, D19's state printed per package first (pld-scene open)
+    allmodes)  # every package of $PK in every mode, D19's state printed per package first (pld-scene open)
       gate; build allmodes-build.log pld-scene || return 2; stamp $P
       local bad=0 n=0 d p b st found names=" "
       local -a dirs=("$PK") list=()
-      [ "$PK" -ef "$ROOT/.m3c/pk" ] || dirs+=("$ROOT/.m3c/pk")
       for d in "${dirs[@]}"; do  # each directory must hold packages: none read is a failure, not a pass
         found=0
         for p in "$d"/*.pldn; do
