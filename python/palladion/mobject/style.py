@@ -29,6 +29,8 @@ a surface's mesh lines (Manim's `Surface` strokes its faces).
 
 from __future__ import annotations
 
+from .stepping import step as _step
+
 import numpy as np
 
 from palladion import expr as X
@@ -121,6 +123,8 @@ class StyleMixin:
         return node is not None and hasattr(type(node), "base_color")
 
     def _get_paint(self, name: str):
+        if (f := _step.get()) is not None:
+            return f.get(self, name)
         if self._material():
             if name == "fill_color":
                 base, authored = tuple(self.node.base("base_color")), self._style.get("material_color")
@@ -147,12 +151,16 @@ class StyleMixin:
     def _set_paint(self, name: str, value) -> None:
         from .handle import _guard_edit
 
-        _guard_edit(self)
+        f = _step.get()
+        if f is None:
+            _guard_edit(self)
         if name.endswith("color"):
             value = _paint_color(value)
         else:
             value = _one_value(value, name)
-        if self._paints():
+        if f is not None:
+            f.put(self, name, value)
+        elif self._paints():
             apply_style(self.node, **{name: value})
         elif self._material():
             self._set_material(name, value)
@@ -489,6 +497,8 @@ __all__ = ["STROKE_WIDTH_UNIT", "STYLE_KEYWORDS", "apply_style", "StyleMixin"]
 def _guard_family(handle, family: bool = True) -> None:
     """Refuses an edit of a handle the timeline has taken before it changes anything: of
     its whole family when the edit reaches the family, else of the handle alone."""
+    if _step.get() is not None:
+        return
     from .handle import _guard_edit, guard_family
 
     if family:

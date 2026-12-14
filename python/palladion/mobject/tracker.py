@@ -11,6 +11,8 @@ where it began. A tracker the scene reads is put on the scene at the compile.
 
 from __future__ import annotations
 
+from .stepping import step as _step
+
 import operator
 
 from palladion.core import Tracker
@@ -28,12 +30,17 @@ class ValueTracker(Mobject):
 
     # -- the two primitives a view overrides (animate.py) ----------------------------------
     def _get_tracked(self) -> tuple:
+        if (f := _step.get()) is not None:
+            return f.get(self, "value")
         node = self.node
         return tuple(node.read("value", i) for i in range(2))
 
     def _set_tracked(self, components: tuple) -> None:
         from .handle import _guard_edit
 
+        if (f := _step.get()) is not None:
+            f.put(self, "value", tuple(components))
+            return
         _guard_edit(self)
         self.node.value = tuple(components)
 
@@ -63,12 +70,12 @@ class ValueTracker(Mobject):
         return self
 
     def increment_value(self, d_value):
-        current = self._get_tracked() if is_view(self) else tuple(fold(c) for c in self.node.base("value"))
+        current = self._get_tracked() if _step.get() is not None or is_view(self) else tuple(fold(c) for c in self.node.base("value"))
         self.set_value(self._of(current) + d_value)
         return self
 
     def _apply(self, op, other):
-        current = self._get_tracked() if is_view(self) else tuple(fold(c) for c in self.node.base("value"))
+        current = self._get_tracked() if _step.get() is not None or is_view(self) else tuple(fold(c) for c in self.node.base("value"))
         return self.set_value(op(self._of(current), other))
 
     def __iadd__(self, d_value):

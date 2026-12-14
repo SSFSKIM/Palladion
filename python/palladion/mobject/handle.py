@@ -39,6 +39,8 @@ about-point down it (`membership.to_scene`, `Owner._member_groups`).
 
 from __future__ import annotations
 
+from .stepping import step as _step
+
 import contextlib
 import random
 import sys
@@ -169,7 +171,8 @@ class Mobject(Placement, StyleMixin):
         (an equation) declares them here, asking its typeset provider; `members_now(h)` in
         `membership` reads what is there without declaring."""
         members = self._submobjects  # read each time: a view's members catch up with its handle's
-        view = self.__dict__.get("_members_view")
+        view = (getattr(self, "_members_view", None) if _step.get() is not None
+                else self.__dict__.get("_members_view"))
         if view is None or view._handle is not self:  # none yet, or a copy's original's
             view = self._members_view = _Members(self, members)
         return view
@@ -822,6 +825,12 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     children are its members' nodes), so a change of them alone (`membership`, as the
     caller says: a method that changes members may write a node too, as an equation's
     `add` converts the incoming node's transform) passes."""
+    if _step.get() is not None:
+        from palladion.animation.updaters import UpdaterRefused
+
+        if membership:
+            raise UpdaterRefused(f"baked membership edit of {handle!r}")
+        raise UpdaterRefused(f"baked base or geometry edit of {handle!r} needs per-frame paths")
     if _QUIET[0]:
         return
     ro, taken = _marked(handle, "_read_only", read_only_node), _marked(handle, "_taken_by", _taken_node)

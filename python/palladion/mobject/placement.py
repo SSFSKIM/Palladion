@@ -19,6 +19,8 @@ comparisons, so a read of reactive geometry stays an expression.
 
 from __future__ import annotations
 
+from .stepping import step as _step
+
 from functools import reduce
 
 import numpy as np
@@ -190,6 +192,8 @@ class Placement:
         None where no member is a view (the points are read)."""
         from .handle import is_view
 
+        if (f := _step.get()) is not None:
+            return f.boxes(self, "anchor" if self._BOUNDARY_ANCHORS else "points"), None
         if is_view(self):
             return None, None
         anchors = bool(self._BOUNDARY_ANCHORS)
@@ -326,6 +330,10 @@ class Placement:
         return rv
 
     def _reduced(self, take_min: bool, dim: int) -> Lin:
+        if (f := _step.get()) is not None:
+            values = [(lo if take_min else hi)[dim] for lo, hi in f.boxes(self, "points")]
+            values += [Lin(0.) for m in self._geometry_family() if not m._carries() and not m._geometry_children()]
+            return lin_reduce(values, take_min) if values else Lin(0.)
         v = self._reduce_across_dimension(take_min, dim)
         return Lin(0.0) if v is None else v
 
@@ -416,7 +424,9 @@ class Placement:
 
     # -- base edits (the `place` family) -------------------------------------------------
     def shift(self, *vectors) -> Placement:
-        _guard_family(self)
+        f = _step.get()
+        if f is None:
+            _guard_family(self)
         total = reduce(lambda a, b: a + b, [as_point(v, "shift") for v in vectors])
         from .typeset import refuse_bent_glyph_edit
 
@@ -424,7 +434,10 @@ class Placement:
         for m in carriers:
             refuse_bent_glyph_edit(m)  # each before any moves
         for m in carriers:
-            m._shift_own(m._shift_in(total))
+            if f is not None:
+                f.view(m)._shift_own(total)
+            else:
+                m._shift_own(m._shift_in(total))
         return self
 
     def _shift_in(self, v):
@@ -449,7 +462,9 @@ class Placement:
     def apply_points_function_about_point(self, func, about_point=None, about_edge=None, *, linear=None):
         """Applies `func` (of an n×3 array of points) about a point to the family's points.
         `linear` is its constant 3×3 linear part, which carries an expression translation."""
-        _guard_family(self)
+        f = _step.get()
+        if f is None:
+            _guard_family(self)
         if about_point is None:
             if about_edge is None:
                 about_edge = C.ORIGIN
@@ -465,7 +480,10 @@ class Placement:
         for m in carriers:
             refuse_bent_glyph_edit(m)  # each before any moves
         for m in carriers:
-            m._affine_own(*m._affine_in(func, L, about))
+            if f is not None:
+                f.affine(m, L, about)
+            else:
+                m._affine_own(*m._affine_in(func, L, about))
         return self
 
     @plain_scale
@@ -479,8 +497,18 @@ class Placement:
 
     def rotate(self, angle, axis=C.OUT, *, about_point=None, about_edge=None) -> Placement:
         rot_matrix = mm.rotation_matrix(_linear_number(angle, "rotate"), _direction(axis))
-        return self.apply_points_function_about_point(lambda points: np.dot(points, rot_matrix.T), about_point,
-                                                      about_edge, linear=rot_matrix)
+        f = _step.get()
+        if f is not None:
+            a = _direction(axis)
+            if a[0] or a[1] or not a[2]:
+                raise NotImplementedError("baked rotation out of the plane")
+            f.turning.append(float(angle) if a[2] > 0 else -float(angle))
+        try:
+            return self.apply_points_function_about_point(lambda points: np.dot(points, rot_matrix.T), about_point,
+                                                          about_edge, linear=rot_matrix)
+        finally:
+            if f is not None:
+                f.turning.pop()
 
     def flip(self, axis=C.UP, *, about_point=None, about_edge=None) -> Placement:
         return self.rotate(C.TAU / 2, axis, about_point=about_point, about_edge=about_edge)

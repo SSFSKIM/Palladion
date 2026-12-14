@@ -613,7 +613,7 @@ def _redirecting(cls):
 
 
 @contextlib.contextmanager
-def _redirected(handles):
+def _legacy_redirected(handles):
     """Every handle of `handles`' families redirects the author's reads and writes to the call's
     views while the loop runs (`_redirecting`), and stands as itself again after."""
     seen, swapped = set(), []
@@ -936,7 +936,7 @@ def _new_family():
     return _FAMILY()
 
 
-class Builder:
+class _ViewBuilder:
     """The bake's callout core (the amendment's section (e): one call per order group and frame,
     given the due steps and their dt, returning the writes): `call` runs one handle's updaters
     once on running views whose reads come from `source`, and gives what they wrote. The caller
@@ -957,7 +957,7 @@ class Builder:
         who = [None]
         _CALL.family = fam
         try:
-            with _redirected([handle]), running.concrete(reads), _guards(lambda: _updater_name(who[0])), \
+            with _legacy_redirected([handle]), running.concrete(reads), _guards(lambda: _updater_name(who[0])), \
                     _animated_reads(lambda: _updater_name(who[0])):
                 for fn, dt in steps:
                     who[0] = fn
@@ -1002,6 +1002,17 @@ class Builder:
                               "a handle the timeline took; a Do changes only the Python state a bake reads.",
                               item.site)
         _write_back(fam)
+
+
+def _redirected(handles):
+    # Existing callers still establish this scope; the new builder needs no reach walk.
+    return contextlib.nullcontext()
+
+
+def Builder(source, targets=None):
+    from .realobj import Builder as RealBuilder
+
+    return RealBuilder(source, targets)
 
 
 _STEP = threading.local()  # .fn: the updater running in a baked call

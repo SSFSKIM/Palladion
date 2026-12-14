@@ -57,6 +57,8 @@ their identity across edits of the scene.
 
 from __future__ import annotations
 
+from .stepping import step as _step
+
 import numpy as np
 
 from palladion import expr as X
@@ -257,6 +259,8 @@ class VMobject(VectorFamily, Mobject):
     def _view(self) -> tuple[np.ndarray, tuple]:
         """The points with the node's constant transform applied (the path's own array
         when that is the identity), and the translation's expression parts."""
+        if (f := _step.get()) is not None:
+            return f.path(self)
         node = self.node
         T, c = [], np.zeros(3)
         for i, v in enumerate(node.base("translation")):
