@@ -9,8 +9,11 @@ process's exit); where time must pass (a clock under test), the test waits a mar
 
 from __future__ import annotations
 
+import fcntl
 import os
 import signal
+import sys
+import termios
 import threading
 import time
 from pathlib import Path
@@ -264,7 +267,13 @@ def test_session_old_turn_cannot_advance(rt):
 def test_session_turn_before_its_grant_is_flushed(rt):
     """Session.OldTurnCannotAdvance, a turn formed before its grant's frame was all written: a
     builder that has read only the front of a large Call (its grant among the bytes read) and
-    answers is refused by name, since nothing it formed can follow the whole call."""
+    answers is refused by name, since nothing it formed can follow the whole call.
+
+    The builder reads no more of the Call until the daemon has read its turn: another
+    connection's Welcome proves that (the daemon reads every readable connection, the turn's
+    among them, before it writes what that pass queued), and the bytes still unwritten prove the
+    Call was not all written then. Draining the Call first would let a daemon whose reader ran
+    late finish writing it before reading the turn, which it then rightly accepts."""
     rt.started_daemon()
     raw = Raw(rt)
     raw.submit(1, "test.session", script("timeout_ms 600000", "call @4194304"))
@@ -281,6 +290,11 @@ def test_session_turn_before_its_grant_is_flushed(rt):
     call.Init(t.Bytes, t.Pos)
     assert (call.Request(), call.Call()) == (1, 1) and call.Grant()
     raw.send(protocol.turn(1, 1, call.Grant(), writes()))
+    Raw(rt).sock.close()  # its Welcome: the daemon has read the turn
+    queued = bytearray(4)
+    fcntl.ioctl(raw.sock, termios.FIONREAD, queued)
+    held = len(raw.buf) + int.from_bytes(queued, sys.byteorder)
+    assert held < 8 + length, f"the whole Call ({8 + length} bytes) was written before the turn was read"
     whole = raw.recv()  # the rest of the Call, then the refusal
     assert isinstance(whole, protocol.Call) and whole.grant == call.Grant(), whole
     refused(raw, 1, "a turn before the daemon's frame granting it was all written")
