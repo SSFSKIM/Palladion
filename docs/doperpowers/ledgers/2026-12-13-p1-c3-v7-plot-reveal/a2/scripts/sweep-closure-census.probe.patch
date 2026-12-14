@@ -1,0 +1,99 @@
+diff --git a/cpp/eval/tests/curve_clip_test.cpp b/cpp/eval/tests/curve_clip_test.cpp
+index ab842cfd7..87d8c5b3b 100644
+--- a/cpp/eval/tests/curve_clip_test.cpp
++++ b/cpp/eval/tests/curve_clip_test.cpp
+@@ -6,6 +6,8 @@
+ #include <chrono>
+ #include <cmath>
+ #include <limits>
++#include <map>
++static std::map<std::string, std::array<long, 8>> g_census;  // PROBE
+ #include <numbers>
+ #include <cstdio>
+ #include <cstring>
+@@ -1690,6 +1692,72 @@ void Sweep::run(const std::array<double, 2>& half, const std::string& size) {
+           if (out != p)
+             for (double v : out->points) nonfinite_written += !std::isfinite(v);
+         }
++        // PROBE (temporary, not committed): implicit closure census.
++        {
++          const curve::Affine s = narrowed_transform(m);
++          auto closes = [&](double fx, double fy, double lx, double ly) {
++            auto sc = [&](double x, double y) {
++              const double px = double(float(x)), py = double(float(y));
++              return std::array<double, 2>{double(s.a) * px + double(s.c) * py + double(s.e),
++                                           double(s.b) * px + double(s.d) * py + double(s.f)};
++            };
++            const auto f = sc(fx, fy), l = sc(lx, ly);
++            return curve::manim_points_equal_2d(f[0], f[1], l[0], l[1]);
++          };
++          auto rep = [](double x, double y) { return std::isfinite(float(x)) && std::isfinite(float(y)); };
++          auto& k = g_census[size];
++          auto where = [&] {
++            char t[320];
++            std::snprintf(t, sizeof t, "%s, %s (%.17g, %.17g) -> (%.17g, %.17g)", size.c_str(), c.name.c_str(), a[0],
++                          a[1], b[0], b[1]);
++            return std::string(t);
++          };
++          if (out->verbs.size() > 2) {
++            ++k[0];
++            const bool uncut = rep(a[0], a[1]) && rep(b[0], b[1]) && closes(a[0], a[1], b[0], b[1]);
++            const auto c0w = code(to_world(m, a[0], a[1]));
++            std::size_t i = (out->verbs.size() == 3 && c0w == 0) ? 1 : 0;
++            const double px = out->points[2 * i], py = out->points[2 * i + 1], qx = out->points[2 * i + 2],
++                         qy = out->points[2 * i + 3];
++            const bool shape_ok = out->verbs.size() == 3 ? (out->verbs[1] == 1 && out->verbs[2] == 1)
++                                                         : (out->verbs.size() == 4 && out->verbs[2] == 0);
++            const bool first_ok = c0w != 0 || (px == a[0] && py == a[1]);
++            const bool trunk = closes(px, py, qx, qy);
++            k[1] += uncut, k[2] += trunk, k[3] += !shape_ok || !first_ok;
++            k[4] += uncut && !trunk;
++            k[5] += !uncut;
++            if (uncut && !trunk) {
++              static std::map<std::string, long> by_matrix;
++              if (by_matrix[size + " / " + c.name]++ == 0) {
++                auto sc = [&](double x, double y) {
++                  const double px = double(float(x)), py = double(float(y));
++                  return std::array<double, 2>{double(s.a) * px + double(s.c) * py + double(s.e),
++                                               double(s.b) * px + double(s.d) * py + double(s.f)};
++                };
++                const auto fa = sc(a[0], a[1]), fb = sc(b[0], b[1]), fp = sc(px, py), fq = sc(qx, qy);
++                std::fprintf(stderr,
++                             "PROBE class4 first: %s piece (%.17g, %.17g) -> (%.17g, %.17g); scene uncut (%.6g, %.6g) "
++                             "-> (%.6g, %.6g); scene piece (%.6g, %.6g) -> (%.6g, %.6g); world piece (%.6g, %.6g) -> "
++                             "(%.6g, %.6g)\n",
++                             where().c_str(), px, py, qx, qy, fa[0], fa[1], fb[0], fb[1], fp[0], fp[1], fq[0], fq[1],
++                             to_world(m, px, py)[0], to_world(m, px, py)[1], to_world(m, qx, qy)[0],
++                             to_world(m, qx, qy)[1]);
++              }
++              if (k[6]++ == 83)
++                for (const auto& [key, n] : by_matrix) std::fprintf(stderr, "PROBE class4 by matrix: %s %ld\n", key.c_str(), n);
++            }
++            if ((uncut && !trunk) || !uncut || !shape_ok || !first_ok) {
++              if (false)
++                std::fprintf(stderr, "PROBE odd: %s verbs %zu uncut %d trunk %d shape %d first %d\n", where().c_str(),
++                             out->verbs.size(), int(uncut), int(trunk), int(shape_ok), int(first_ok));
++            } else if (k[7]++ < 3) {
++              std::fprintf(stderr, "PROBE sample: %s verbs %zu pts", where().c_str(), out->verbs.size());
++              for (double v : out->points) std::fprintf(stderr, " %.17g", v);
++              std::fprintf(stderr, "\n");
++            }
++            continue;
++          }
++        }
+         const auto world_a = to_world(m, a[0], a[1]), world_b = to_world(m, b[0], b[1]);
+         const int c0 = code(world_a), c1 = code(world_b);
+         const double size_ab = ends_size(a, b);
+@@ -1864,6 +1932,12 @@ TEST(CurveClip, TheSweepHoldsEveryProperty) {
+   for (const auto& [name, half] : sizes) {
+     Sweep w;
+     w.run(half, name);
++    {
++      const auto& k = g_census[name];
++      std::fprintf(stderr, "PROBE %s: closing piece added %ld, uncut chord closed %ld, authored piece closed %ld, "
++                   "shape/first mismatches %ld, uncut closed but piece open %ld, uncut open %ld\n", name, k[0], k[1],
++                   k[2], k[3], k[4], k[5]);
++    }
+     if (HasFatalFailure()) return;
+     char row[1600];
+     std::snprintf(row, sizeof row,

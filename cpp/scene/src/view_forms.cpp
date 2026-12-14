@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <vector>
 
 #include "palladion/eval/scene.h"
 #include "palladion/eval/trail.h"
@@ -70,6 +71,10 @@ std::optional<ViewFormCounts> view_form_counts(std::span<const std::uint8_t> pac
         const bool fills = eval::fill_shows(n[P::FillOpacity][0]);
         const bool strokes = eval::stroke_shows(eval::stroke_width(n), alpha);
         if (!fills && !strokes) continue;
+        // The draw's view map and its scene map (Writer::draws): the clip's weld reads the map, in
+        // either form, since the stroker reads the scene map whichever world K5.d's decision tests.
+        const eval::Mat4 rel = e.relative(sc, i, e.view_group, eval::Activation{});
+        const curve::Affine map = eval::draw_scene_map(n.world, &rel);
         // Only a draw the writer writes (Writer::draws, geometry, rebased_draws): in the plain form,
         // a resolved path whose geometry (a clipped plot's cut by its world) narrows to something, a
         // resource, a trail with a held range; re-based, a part written (not culled or empty).
@@ -77,7 +82,7 @@ std::optional<ViewFormCounts> view_form_counts(std::span<const std::uint8_t> pac
         switch (n.geometry.kind) {
           case NodeGeometry::Kind::Path: {
             if (!n.geometry.path || !n.geometry.path->complete) break;
-            const std::shared_ptr<const eval::EvaluatedPath> drawn = eval::drawn_path(e, n, i);
+            const std::shared_ptr<const eval::EvaluatedPath> drawn = eval::drawn_path(e, n, i, map);
             written = drawn && !eval::narrowed_path(*drawn).verbs.empty();
             break;
           }
@@ -91,19 +96,21 @@ std::optional<ViewFormCounts> view_form_counts(std::span<const std::uint8_t> pac
             break;
         }
         const std::array<double, 6> world = eval::affine2(n.world);
-        const std::array<double, 6> composed =
-            composed_affine(header, eval::affine2(e.relative(sc, i, e.view_group, eval::Activation{})));
+        const std::array<double, 6> composed = composed_affine(header, eval::affine2(rel));
         // K5.d's decision each way, on what the writer gives it (Writer::rebased_draws).
         auto decide = [&](const std::array<double, 6>& a) {
           EvaluatedNode m = n;  // the node with this world: a clipped plot's cut reads it
           m.world = mat4_of(a);
           eval::RebaseInput in;
+          in.to_scene = eval::affine2(rel);  // as Writer::rebased_draws fills it, every call
           std::shared_ptr<const eval::EvaluatedPath> held;
+          std::vector<eval::CutSeam> seams;  // the cut's, held with it across decide_rebase
           switch (n.geometry.kind) {
             case NodeGeometry::Kind::Path:
               if (p.clipped_curve) {
-                held = eval::drawn_path(e, m, i, &in.bounds);
+                held = eval::drawn_path(e, m, i, map, &in.bounds, &seams);
                 in.path = held.get();
+                in.seams = seams;
               } else {
                 in.path = n.geometry.path.get();
                 in.bounds = n.local_bounds;

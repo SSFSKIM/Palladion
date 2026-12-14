@@ -14,6 +14,9 @@
 // the two offset lines when it lies on both, and routed through the vertex otherwise. Vertices
 // where two pieces meet with one tangent take a round join whatever the style says.
 #pragma once
+#include <cstddef>
+#include <vector>
+
 #include "palladion/curve/path.h"
 
 namespace palladion::curve {
@@ -63,6 +66,28 @@ Path stroke(const Path& path, const StrokeStyle& style, float tolerance);
 // Per coordinate, x then y, |p0 - p1| <= 1e-6 + 1e-5 |p1|: the relative term is taken against the
 // second point, so the test is not symmetric. The same expressions in double, in Manim's order.
 bool manim_points_equal_2d(double x0, double y0, double x1, double y1);
+
+// One subpath of a 2D draw's path that draws something, as stroke_draw decides its closure (Manim's
+// camera, below). `first` and `last` index its first and last points in the path's points;
+// `controls` counts the last curve's points before `last`; `after_verb` is the verb after which
+// stroke_draw puts a Close (the subpath's own Close when `has_close`). `closes`:
+// manim_points_equal_2d(first, last), in that order, on the points placed in scene units by
+// `to_scene` in double, so the stroker joins the seam, adding a Close where `has_close` is false. A
+// subpath with its own Close is stroked closed whatever `closes` says; there `closes` decides only
+// stroke_draw's snap of its ends.
+struct SubpathClosure {
+  size_t first, last;
+  size_t controls;
+  size_t after_verb;
+  bool has_close;
+  bool closes;
+};
+
+// Every subpath of `local` that draws something, in order, with the closure stroke_draw gives it:
+// the decision stroke_draw makes, made here and only here, so that a writer that cuts a path
+// (cpp/eval's curve clip) decides closure as the stroker will. A subpath begins at a move, or at a
+// drawing verb after a close (at the closed subpath's start).
+std::vector<SubpathClosure> stroker_closures(const Path& local, const Affine& to_scene);
 
 // The stroke of a 2D draw, as the pinned Manim's camera strokes it: the one entry through which
 // every caller that strokes a draw goes (Tier 0's overlay lists, K9's PDL converter), so that all

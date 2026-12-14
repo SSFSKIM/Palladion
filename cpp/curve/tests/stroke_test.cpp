@@ -598,6 +598,48 @@ TEST(StrokeDraw, ThePredicateIsManimsPerCoordinateWithTheRelativeTermOnTheSecond
   EXPECT_FALSE(manim_points_equal_2d(1e6, 0, 1e6 + 10.0002, 0));
 }
 
+TEST(StrokeDraw, StrokerClosuresListsEachDrawingSubpathWithTheDecisionStrokeDrawMakes) {
+  // The records a writer that cuts a path reads (stroker_closures): one per subpath that draws
+  // something, its ends' indices, the verb a Close follows, and the test on the ends placed in
+  // scene units, first against last.
+  Path p;
+  p.move_to({9, 9});                                       // a move alone: no record
+  p.move_to({0x1.0c6fd2p-20f, 0}).line_to({0, 5}).line_to({0, 0});  // passes last against first only
+  p.move_to({0, 0}).line_to({4, 0}).line_to({4, 3}).close();  // its own Close, ends apart
+  p.line_to({0, 7}).line_to({0, 0});                       // after the Close: starts at (0, 0)
+  p.move_to({2, 2}).quad_to({3, 3}, {2, 2});               // a curve back onto its start
+  const auto r = stroker_closures(p, Affine{});
+  ASSERT_EQ(r.size(), 4u);
+  // x = 0x1.0c6fd2p-20, about 1.000005e-6: |x - 0| passes against the bound at x (1e-6 + 1e-5 x)
+  // and fails against the bound at 0 (1e-6). First against last is the order tested: open.
+  EXPECT_EQ(r[0].first, 1u);
+  EXPECT_EQ(r[0].last, 3u);
+  EXPECT_EQ(r[0].after_verb, 3u);
+  EXPECT_FALSE(r[0].has_close);
+  EXPECT_FALSE(r[0].closes);
+  EXPECT_TRUE(manim_points_equal_2d(0, 0, 0x1.0c6fd2p-20, 0));
+  EXPECT_EQ(r[1].first, 4u);
+  EXPECT_EQ(r[1].last, 6u);
+  EXPECT_EQ(r[1].after_verb, 7u);
+  EXPECT_TRUE(r[1].has_close);
+  EXPECT_FALSE(r[1].closes);
+  EXPECT_EQ(r[2].first, 4u);  // the closed subpath's start
+  EXPECT_EQ(r[2].last, 8u);
+  EXPECT_EQ(r[2].after_verb, 9u);
+  EXPECT_FALSE(r[2].has_close);
+  EXPECT_TRUE(r[2].closes);
+  EXPECT_EQ(r[3].first, 9u);
+  EXPECT_EQ(r[3].last, 11u);
+  EXPECT_EQ(r[3].controls, 1u);
+  EXPECT_EQ(r[3].after_verb, 11u);
+  EXPECT_TRUE(r[3].closes);
+  // Through a map: the same open subpath read in scene units 1e-7 times smaller closes.
+  Path q;
+  q.move_to({0, 0}).line_to({5, 5}).line_to({3, 0});
+  EXPECT_FALSE(stroker_closures(q, Affine{})[0].closes);
+  EXPECT_TRUE(stroker_closures(q, Affine::scale(1e-7f))[0].closes);
+}
+
 TEST(StrokeDraw, AnOpenSubpathWhoseEndsCoincideStrokesAsTheSameSubpathClosed) {
   // A square drawn open, its last point a rounding step short of its first.
   const float short_by = 1e-6f;  // within 1e-6 + 1e-5 * 10 of the start

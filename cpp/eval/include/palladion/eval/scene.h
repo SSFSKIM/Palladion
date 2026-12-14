@@ -65,6 +65,7 @@
 // a Surface, DisplayReferred for 2D content and in-world cards.
 #pragma once
 #include <array>
+#include <concepts>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -122,9 +123,9 @@ struct NodeGeometry {
     Path,          // evaluated for this instant: a ParametricCurve, a SampledCurve, an ExprPath, a morph or
                    // a warp, or a path trimmed or dashed; a LatticeLines' constant read path (its drawn
                    // lines are the snapshot's, lattice_lines.h). A Screen curve that cannot show a fill and has
-                   // no trim or dash has its drawn points cut to a box about the view through its world
-                   // transform (curve_clip.h): by the snapshot alone, never here, so every reader of the
-                   // scene sees the whole curve
+                   // no dash has its drawn points, after any trim, cut to a box about the view through its
+                   // world transform (curve_clip.h): by the snapshot alone, never here, so every reader of
+                   // the scene sees the whole curve
     Mesh,          // a MeshData resource of the package
     Kernel,        // a ParametricSurface: an ExprGraph resource the evaluator derived (resource())
     Trail,         // a StepTrail (C3 V7, trail.h): a range of its polyline (`resource`, Baked.trails'), not
@@ -206,9 +207,31 @@ struct ClipMemoValue {
 bool opacity_shows(double opacity);
 bool fill_shows(double fill_opacity);
 bool stroke_shows(double stroke_width, double stroke_opacity);
+
+/// What stroke_width, stroke_reach and drawn_half_extents (scene_impl.h) read of an
+/// evaluated node, and nothing more: its StrokeWidth and its inherited stroke scale. (The
+/// join, cap and miter limit they also read are the node's prepared values, NodePrep, not
+/// evaluated ones.) A node converts to it whole, so a caller holding an EvaluatedNode passes
+/// it as it is. A caller that has only these values (cpp/scene's per-thread stroke proxy,
+/// which skips copying a whole node) builds one from both: there is no default and no
+/// partial form, and the members are const, so each constructor must set every one. A
+/// function here that comes to read another value of a node adds it here, and every caller
+/// that builds the view by hand then fails to compile until it supplies it.
+struct StrokeValues {
+  /// From an EvaluatedNode itself, implicitly; never from a braced list (EvaluatedNode is an
+  /// aggregate, so `{w}` would build a node whose matrix holds w), nor from a type derived
+  /// from or convertible to a node: T is deduced, and must be EvaluatedNode.
+  template <std::same_as<EvaluatedNode> T>
+  // NOLINTNEXTLINE(google-explicit-constructor): a node converts to its stroke values whole.
+  StrokeValues(const T& n) : width(n[schema::PropertyId::StrokeWidth][0]), scale(n.stroke_scale) {}
+  StrokeValues(double stroke_width, double stroke_scale) : width(stroke_width), scale(stroke_scale) {}
+  const double width;  // StrokeWidth's value
+  const double scale;  // EvaluatedNode::stroke_scale
+};
+
 /// The width a node's stroke is drawn at: its StrokeWidth times its inherited
 /// stroke scale, the one value the snapshot writes and stroke_shows is asked of.
-double stroke_width(const EvaluatedNode& n);
+double stroke_width(const StrokeValues& s);
 
 /// S1 and S2 of an instant, for SceneEvaluator::evaluate_in (the track-semantics
 /// paragraph above).
