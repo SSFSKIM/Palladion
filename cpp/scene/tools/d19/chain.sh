@@ -5,8 +5,10 @@
 # logs go under the checkout's .m3c/ (not tracked); M3C_OUT names the output directory.
 # Usage, inside tools/env, launched detached through tools/on --no-sync:
 #   bash cpp/scene/tools/d19/detach.sh .m3c/chainN.log nice -n 10 bash cpp/scene/tools/d19/chain.sh <step>...
-# Steps: base (M3b's pld-scene at 09983751b in ../c12-n1-m3c-base), release, packages (N1's set rebuilt
-# at this head into $PK; C3's cut plots come from C3), regimes, open, cost, allmodes, sanitize, tsan;
+# Steps: base (the retake's baseline pld-scene in ../c12-n1-m3c-base, main at e88fc4d1e), release,
+# packages (N1's set rebuilt at this head into $PK), c3-packages (C3's four cut plots by C3's generator,
+# read only from $C3_CUT_PLOTS, and create_plot_sampled, into $PK), regimes, open, cost, allmodes,
+# sanitize, tsan;
 # mini-build and tilings on the mini.
 # A step whose build fails stops the chain (exit 2), as everything after it may read its binaries; a
 # step whose tests or rows fail is recorded and the chain goes on, exiting 1 at its end. Every binary a
@@ -158,8 +160,31 @@ step() {
       (cd "$PK" && $SHA *.pldn) > "$OUT/packages-sha256.txt" || bad=1; cat "$OUT/packages-sha256.txt"
       log "packages: $n in $PK"
       return $bad ;;
+    c3-packages)  # C3's four cut plots, by C3's generator used read only ($C3_CUT_PLOTS: never copied into the
+      # tree, nothing written beside it), and create_plot_sampled from the tree's path_reveal workload, into $PK
+      local gen=${C3_CUT_PLOTS:-} want=${C3_CUT_PLOTS_SHA256:-12af28459eef3c43} sum bad=0 m v f
+      [ -n "$gen" ] && [ -f "$gen" ] || { log "c3-packages: C3_CUT_PLOTS names no file"; return 1; }
+      sum=$($SHA "$gen" | cut -d' ' -f1)
+      log "c3-packages: C3's generator, sha256 $sum"
+      case "$sum" in "$want"*) ;; *) log "c3-packages: its sha256 does not begin $want: stopping the step"; return 1 ;; esac
+      gate; build c3-build.log pld-ir palladiond || return 2
+      stamp build/release/cpp/ir/pld-ir; stamp build/release/bin/palladiond
+      mkdir -p "$PK" || return 1
+      for v in still pan; do for m in plotscut plotsxcut; do
+        rm -f "$PK/cost_${m}_${v}.wire" "$PK/cost_${m}_${v}.pldn"
+        { python3 "$gen" "$PK" $v $m && build/release/cpp/ir/pld-ir build "$PK/cost_${m}_${v}.wire" -o "$PK/cost_${m}_${v}.pldn"; } \
+          > "$OUT/c3-$m-$v.log" 2>&1 || { log "  FAIL $m $v"; bad=1; }
+      done; done
+      rm -f "$PK/create_plot_sampled.pldn"
+      python3 perf/workloads/path_reveal/path_reveal.py "$PK" create_plot_sampled --package build/release/cpp/ir/pld-ir \
+        > "$OUT/c3-create_plot_sampled.log" 2>&1 || { log "  FAIL create_plot_sampled"; bad=1; }
+      find "$PK" -maxdepth 1 -name 'cost_plots*.wire' -delete
+      for f in cost_plotscut_still cost_plotscut_pan cost_plotsxcut_still cost_plotsxcut_pan create_plot_sampled; do
+        if [ -s "$PK/$f.pldn" ]; then echo "  $(cd "$PK" && $SHA "$f.pldn")"; else log "  missing or empty: $f.pldn"; bad=1; fi
+      done
+      return $bad ;;
     base)
-      gate; log "base: M3b's pld-scene at 09983751b, in ../c12-n1-m3c-base"
+      gate; log "base: the baseline's pld-scene, in ../c12-n1-m3c-base"
       log "base at $(head_of ../c12-n1-m3c-base)"
       (cd ../c12-n1-m3c-base && $TS cmake --preset release > "$OUT/base-configure.log" 2>&1 &&
         $TS cmake --build --preset release --target pld-scene -- -j$JOBS -l 32 > "$OUT/base-build.log" 2>&1)
@@ -195,7 +220,7 @@ step() {
       PLD_SPARSE_WRITE="$ROOT/.m3c/pk-new" $TS $SPARSE --gtest_also_run_disabled_tests \
         --gtest_filter=SceneSparse.DISABLED_WriteSparsePackages > "$OUT/regimes.log" 2>&1
       local rc=$?; echo "  rc $rc"; [ $rc = 0 ] || return 1
-      for f in "$ROOT"/.m3c/pk-new/*.pldn; do b=$(basename "$f"); [ -f "$PK/$b" ] && { cmp -s "$f" "$PK/$b" && echo "  same bytes as M3b's: $b" || echo "  DIFFERENT from M3b's: $b"; }; done
+      for f in "$ROOT"/.m3c/pk-new/*.pldn; do b=$(basename "$f"); [ -f "$PK/$b" ] && { cmp -s "$f" "$PK/$b" && echo "  same bytes as the package directory's: $b" || echo "  DIFFERENT from the package directory's: $b"; }; done
       cp "$ROOT"/.m3c/pk-new/glyph_tiling_vzoom_cross_*.pldn "$ROOT"/.m3c/pk-new/glyph_tiling_vzoom_deep_*.pldn "$PK"/ || return 1 ;;
     open)
       gate; build open-build.log pld-scene || return 2; stamp $P

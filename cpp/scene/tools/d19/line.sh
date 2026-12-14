@@ -1,18 +1,22 @@
 #!/bin/bash
 # D19's (C12 N1 M3c) measured line. Usage, from the checkout inside tools/env, detached:
 #   bash cpp/scene/tools/d19/detach.sh .m3c/line-<host>.log bash cpp/scene/tools/d19/line.sh cpu|mini <base-checkout> <rounds>
-# The levers' retake (its own rows, below): cpu-retake|mini-retake, the packages read from
-# M3C_PK (default: this checkout's .m3c/pk, as chain.sh's retake-prep hashes them). The retake builds
-# both binaries first (incremental) and prints each with its checkout's head and its build time, before
-# its rows and after them; a failed build stops it (exit 2), and a row that fails makes it exit 1.
-# Each floor row's production alone is `cost --production-only`
-# of the binary under test in its own process; M3b's pld-scene at 09983751b has no such mode, so an
-# M3b row carries its interleaved production only.
+# The levers' retake (its own rows, below): cpu-retake|mini-retake, the packages read from M3C_PK
+# (default: this checkout's .m3c/pk, as chain.sh's retake-prep checks and hashes them; on palladion-cpu
+# the chain's .m3c/pk-head, every package built at the lever head, C3's five by c3-packages). Its baseline
+# is <base-checkout>'s pld-scene at main e88fc4d1e (M3b as it landed, with C3 V7's static draws), which
+# reads the same schema-31 files. The retake builds both binaries first (incremental) and prints each with
+# its checkout's head and its build time, before its rows and after them; a failed build stops it (exit
+# 2), and a row that fails makes it exit 1. Each floor row's production alone is `cost --production-only`
+# of the binary under test in its own process; the baseline's pld-scene has no such mode, so a baseline
+# row carries its interleaved production only.
+# The measured line (cpu|mini, M3c's, before the levers) compared M3c with M3b's pld-scene at 09983751b,
+# <base-checkout> then; that baseline is retired, and its figures are not compared with the retake's.
 # One cost process at a time, each under tools/measure behind its own gate (palladion-cpu: one-minute
 # load below 16; mini: below 4), self-check off, own runtime directory, one describing worker (cost's
-# own; its timed second worker takes the frames in turn, as at M3b). M3c's binary is this checkout's
-# build/release/bin/pld-scene; M3b's is <base-checkout>'s, built at 09983751b. Each row prints START
-# and END with the load, then the run's JSON to its own file under .m3c/line-<host>/.
+# own; its timed second worker takes the frames in turn, as at M3b). The binary under test is this
+# checkout's build/release/bin/pld-scene. Each row prints START and END with the load, then the run's
+# JSON to its own file under .m3c/line-<host>/.
 set -u
 cd "$(dirname "$0")/../../../.."
 ROOT=$PWD; HOST=$1; BASE=$2; ROUNDS=$3
@@ -69,19 +73,19 @@ alone() {  # alone <name> <package> <steps>: production alone, in its own proces
 if [ "$HOST" = cpu-retake ] || [ "$HOST" = mini-retake ]; then
   # The levers' retake (M3C is the lever binary here). Per round, in order:
   #   cpu: the regime rows (vzoom_cross and vzoom_deep at 715 and 7,143, 1 and 8 steps, the lever binary and
-  #   M3b's alternating by round); property 5's floor rows (vpan and vzoom at 715 and 7,143, root_rank
+  #   the baseline's alternating by round); property 5's floor rows (vpan and vzoom at 715 and 7,143, root_rank
   #   at 715 and 7,143, the cut plots, create_plot_sampled and W-math, 1 and 8 steps), each with
-  #   production alone; M3b beside the vpan and vzoom rows; cost_plotscut_pan at 8 steps with M3b's
+  #   production alone; the baseline beside the vpan and vzoom rows; cost_plotscut_pan at 8 steps with the baseline's
   #   binary beside; and the stretch bound off at 1 step on the four 7,143 camera tilings.
-  #   mini: vpan and vzoom at 7,143, 1 and 8 steps, the lever binary and M3b's, each with production alone.
+  #   mini: vpan and vzoom at 7,143, 1 and 8 steps, the lever binary and the baseline's, each with production alone.
   build_in "$ROOT"; build_in "$BASE"
   stamp "$M3C" "$ROOT"; stamp "$M3B" "$BASE"
   for r in $(seq 1 "$ROUNDS"); do
-    if [ $((r % 2)) = 1 ]; then order="lev m3b"; else order="m3b lev"; fi
+    if [ $((r % 2)) = 1 ]; then order="lev base"; else order="base lev"; fi
     if [ "$HOST" = cpu-retake ]; then
       for t in vzoom_cross_715 vzoom_cross_7143 vzoom_deep_715 vzoom_deep_7143; do for s in 1 8; do
         alone "r$r-alone-$t-s$s" "glyph_tiling_$t" $s
-        for b in $order; do bin=$M3C; [ $b = m3b ] && bin=$M3B; row "r$r-$b-$t-s$s" "$bin" "glyph_tiling_$t" $s; done
+        for b in $order; do bin=$M3C; [ $b = base ] && bin=$M3B; row "r$r-$b-$t-s$s" "$bin" "glyph_tiling_$t" $s; done
       done; done
       for p in glyph_tiling_vpan_715 glyph_tiling_vpan_7143 glyph_tiling_vzoom_715 glyph_tiling_vzoom_7143 \
                glyph_tiling_root_rank_715 glyph_tiling_root_rank_7143 cost_plotscut_pan cost_plotsxcut_pan \
@@ -91,7 +95,7 @@ if [ "$HOST" = cpu-retake ] || [ "$HOST" = mini-retake ]; then
           case $p in
             glyph_tiling_vpan_*|glyph_tiling_vzoom_*|cost_plotscut_pan)
               if [ $p != cost_plotscut_pan ] || [ $s = 8 ]; then
-                for b in $order; do bin=$M3C; [ $b = m3b ] && bin=$M3B; row "r$r-$b-$p-s$s" "$bin" $p $s; done
+                for b in $order; do bin=$M3C; [ $b = base ] && bin=$M3B; row "r$r-$b-$p-s$s" "$bin" $p $s; done
               else
                 row "r$r-lev-$p-s$s" "$M3C" $p $s
               fi ;;
@@ -105,7 +109,7 @@ if [ "$HOST" = cpu-retake ] || [ "$HOST" = mini-retake ]; then
     else
       for t in vpan_7143 vzoom_7143; do for s in 1 8; do
         alone "r$r-alone-$t-s$s" "glyph_tiling_$t" $s
-        for b in $order; do bin=$M3C; [ $b = m3b ] && bin=$M3B; row "r$r-$b-$t-s$s" "$bin" "glyph_tiling_$t" $s; done
+        for b in $order; do bin=$M3C; [ $b = base ] && bin=$M3B; row "r$r-$b-$t-s$s" "$bin" "glyph_tiling_$t" $s; done
       done; done
     fi
   done
