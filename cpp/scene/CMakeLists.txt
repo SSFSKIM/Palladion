@@ -62,6 +62,11 @@ pld_scene_kit(pld_scene_corpus_test)
 pld_test(pld_scene_sparse_test SOURCES tests/sparse_test.cpp "${CMAKE_SOURCE_DIR}/cpp/eval/tests/glyph_tiling.cpp"
   DEPS pld_scene pld_ir_build pld_typeset)
 pld_scene_kit(pld_scene_sparse_test)
+# The corpus and the sparse fixture compare every mode with the self-check on in release, whatever
+# route ctest is run by (the release test preset sets the same); a Debug build has it on always.
+# Under the sanitizer a few costly cases run smaller or with the self-check on for one walk
+# (tests/corpus.h, kSanitized).
+set_tests_properties(pld_scene_corpus_test pld_scene_sparse_test PROPERTIES ENVIRONMENT "PALLADION_SELF_CHECK=1")
 
 # pld-scene's measurement commands run on a package's edges (one with an empty overlay step).
 pld_test(pld_scene_tool_test SOURCES tests/tool_test.cpp DEPS pld_scene pld_ir_build)

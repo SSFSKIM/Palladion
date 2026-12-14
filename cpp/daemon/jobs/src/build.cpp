@@ -35,12 +35,16 @@ namespace S = palladion::schema;
 
 namespace {
 std::atomic<std::uint64_t> g_typeset_calls{0};
+// The same count, per thread: every call is made from the job's own thread (the stages run on
+// it; the library's threads work inside one call), so a job reads its own count here.
+thread_local std::uint64_t t_typeset_calls = 0;
 }  // namespace
 
 namespace detail {
 
 std::int32_t typeset(const PldTsRequest* requests, std::size_t count, PldTsResults** out) {
   g_typeset_calls.fetch_add(1, std::memory_order_relaxed);
+  ++t_typeset_calls;
   return pld_typeset(requests, count, out);
 }
 
@@ -317,6 +321,11 @@ bool rewrite_typeset_results(ir::PackageBuild& build, std::span<const TypesetRew
 }  // namespace detail
 
 std::uint64_t typeset_calls() { return g_typeset_calls.load(std::memory_order_relaxed); }
+
+namespace detail {
+// Declared in session_build.h (the session build reports its own count, C3 bake session).
+std::uint64_t typeset_calls_on_this_thread() { return t_typeset_calls; }
+}  // namespace detail
 
 bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
   std::vector<Job> jobs;

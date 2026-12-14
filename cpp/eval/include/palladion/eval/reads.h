@@ -81,6 +81,16 @@ namespace palladion::eval {
 /// Read.frame's default: the world (no frame).
 inline constexpr std::uint32_t kWorldFrame = 0xFFFFFFFFu;
 
+/// A read by what it names, Composition.reads' fields but its component and `captured`: a
+/// declared read's, or one the external step stage first meets in a query (step_bake.h).
+struct ReadAt {
+  std::uint32_t node = 0;
+  schema::ReadChannel channel = schema::ReadChannel::Property;
+  schema::PropertyId property = schema::PropertyId::Translation;
+  std::uint32_t frame = kWorldFrame;
+  static ReadAt of(const schema::Read& r) { return {r.node(), r.channel(), r.property(), r.frame()}; }
+};
+
 /// How many components a read channel has: a property's own count, 16 for a world
 /// transform, 6 for a box (min x, y, z, max x, y, z).
 std::uint32_t read_components(schema::ReadChannel channel, schema::PropertyId property);
@@ -124,6 +134,24 @@ struct ReadSource {
   std::optional<schema::PropertyId> property;
 };
 std::vector<ReadSource> read_sources(const schema::Composition& composition, std::uint32_t read);
+/// The same for any read by what it names (in range: read_entry_invalid).
+std::vector<ReadSource> read_sources(const schema::Composition& composition, const ReadAt& read);
+
+/// Whether a read's value carries a runtime input, as facts_through_reads carries binding times
+/// into a Read leaf (`facts` are its), for any read by what it names: the external step stage
+/// refuses such a read as a baked sink refuses one (step_bake.h, refusal 7 of the stage page).
+class ReadInputs {
+ public:
+  ReadInputs(const schema::ScenePackage& package, std::vector<NodeFacts> facts);
+  ~ReadInputs();
+  ReadInputs(const ReadInputs&) = delete;
+  ReadInputs& operator=(const ReadInputs&) = delete;
+  bool carries(const ReadAt& read) const;
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
 
 /// The Read leaves an expression reaches, by Composition.reads index (sorted, unique).
 std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots);
@@ -155,8 +183,8 @@ struct ReadGraph {
   /// What each step of `order` waits for, and what each read (Composition.reads,
   /// captured ones included) waits for, as positions in `order`; and each step's
   /// position by step_index. Empty when the package has no read, no Geometry
-  /// track and no Morph path (the steps then run node by node, and nothing runs part
-  /// of a scene: captures.h).
+  /// track, no Morph path and no external StepClip (the steps then run node by node,
+  /// and nothing runs part of a scene: captures.h).
   std::vector<std::vector<std::uint32_t>> waits;
   std::vector<std::vector<std::uint32_t>> read_steps;
   std::vector<std::uint32_t> position;
@@ -217,6 +245,20 @@ void read_targets(const schema::Composition& comp, const schema::Read& read,
 /// A step's index in node-major order: per node, its properties by id, then its
 /// transform, paint and geometry (`property` counts for Kind::Property only).
 std::size_t step_index(std::uint32_t node, EvalStep::Kind kind, schema::PropertyId property = {});
+/// Why a read of `node` on `channel` (`property`, `component`, in `frame`) is malformed, or
+/// nothing: the rule each Composition.reads entry is held to, and a read first met at the
+/// external step stage (step_bake.h). `node`'s parents must precede it.
+std::optional<std::string> read_entry_invalid(const schema::Composition& comp, std::uint32_t node,
+                                              schema::ReadChannel channel, schema::PropertyId property,
+                                              std::uint32_t component, std::uint32_t frame);
+/// The steps (step_index) a read of `node` on `channel` (`property` for a Property read;
+/// `frame`, kWorldFrame for the world) waits for: the one per-channel rule, for the read
+/// graph's reads and for a read first met at the external step stage (step_bake.h).
+/// `unplaced` is ReadGraph::unplaced (empty for none).
+std::vector<std::size_t> read_dependencies(const schema::Composition& comp, std::uint32_t node,
+                                           schema::ReadChannel channel, schema::PropertyId property,
+                                           std::uint32_t frame, std::span<const std::vector<std::uint32_t>> children,
+                                           std::span<const char> unplaced);
 
 /// The order of a package whose expressions validated: EXPR_READ_CYCLE (naming the
 /// nodes of one cycle) when the live reads make one, and nothing then.

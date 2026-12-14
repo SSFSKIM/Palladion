@@ -21,6 +21,14 @@ namespace {
 
 constexpr std::int64_t kFrames = 24;
 
+/// The tiling's equation draws 14 glyphs. Under the sanitizer (corpus.h, kSanitized) the fixtures
+/// run at 150 and 1,500 copies in place of 715 and 7,143: 2,100 and 21,000 draws, each past one L2
+/// group (2,048 records, kLeafGroup leaves of kLeafRecords), so a frame's overlay list spans more
+/// than one group at both sizes and a moving glyph's group is hashed again apart from the others,
+/// as at full size; the larger is ten times the smaller, as 7,143 is of 715.
+constexpr std::uint32_t kGlyphsPerCopy = 14;
+constexpr int kSmall = kSanitized ? 150 : 715, kLarge = kSanitized ? 1500 : 7143;
+
 /// What moves over the run: the first glyph of the first copy (the sparse fixture); a group holding
 /// every copy, translated (a pan); or that group marked as the view group, scaled (a zoom). The
 /// last two are measurements of what byte parity with the snapshot costs (every record carries its
@@ -104,16 +112,20 @@ std::unique_ptr<Built> sparse(int count, const Typeset& ts, std::uint32_t& movin
   return b;
 }
 
+/// Under the sanitizer at 150 copies (kSmall): the same walk over 2,100 draws, the counting loop with
+/// the self-check on at every frame and verify with it off.
 TEST(SceneSparse, AFrameWritesTheMovingGlyphsRecordsAndNoOther) {
   const Typeset ts(kTilingTex);
   std::uint32_t moving = 0;
-  const auto b = sparse(715, ts, moving);
+  const auto b = sparse(kSmall, ts, moving);
   ASSERT_TRUE(b);
+  const std::uint64_t draws = std::uint64_t(kSmall) * kGlyphsPerCopy;
+  const std::string n = std::to_string(kSmall);
   ir::Diagnostics d;
   const auto o = OpenedScene::open(b->file, d);
   ASSERT_TRUE(o) << messages(d);
   EXPECT_EQ(o->counts().varying_nodes, 1u);
-  EXPECT_GT(o->counts().resident_nodes, 10000u);
+  EXPECT_GE(o->counts().resident_nodes, draws);
   for (std::uint32_t steps : {1u, 8u}) {
     Worker w(o);
     std::uint64_t made = 0, frames_with_draws = 0;
@@ -130,13 +142,14 @@ TEST(SceneSparse, AFrameWritesTheMovingGlyphsRecordsAndNoOther) {
       if (f > 0)
         EXPECT_EQ(w.counts().overlay_groups_hashed - hashed, desc->overlay.size()) << "frame " << f;
       made += now;
-      frames_with_draws += desc->overlay[0]->draws.size() > 10000;
+      frames_with_draws += desc->overlay[0]->draws.size() >= draws;
     }
     EXPECT_EQ(frames_with_draws, std::uint64_t(kFrames));
-    RecordProperty("worker_state_bytes_715_s" + std::to_string(steps), std::to_string(w.state_bytes()));
-    std::printf("sparse 715 at %u steps: records made %llu over %lld frames; worker state %zu bytes\n", steps,
+    RecordProperty("worker_state_bytes_" + n + "_s" + std::to_string(steps), std::to_string(w.state_bytes()));
+    std::printf("sparse %d at %u steps: records made %llu over %lld frames; worker state %zu bytes\n", kSmall, steps,
                 static_cast<unsigned long long>(made), static_cast<long long>(kFrames), w.state_bytes());
-    VerifyMode m{"sparse-715", steps, VerifyMode::Order::InOrder};
+    VerifyMode m{"sparse-" + n, steps, VerifyMode::Order::InOrder};
+    const SelfCheckAs check(modes_self_check());
     const auto r = verify(b->file, m, 0, kFrames, d);
     ASSERT_TRUE(r) << messages(d);
     EXPECT_TRUE(clean(*r));
@@ -155,11 +168,7 @@ struct InOrder {
 /// bytes with the oracle, and of the walk with the sort-everything walk, is asserted with the
 /// self-check on by TheRankFixturesEqualTheOracleInEveryMode).
 InOrder in_order(const Built& b, std::uint32_t steps, std::int64_t frames) {
-  struct Off {
-    bool was = ir::self_check();
-    Off() { ir::set_self_check(false); }
-    ~Off() { ir::set_self_check(was); }
-  } off;
+  const SelfCheckAs off(false);
   InOrder out;
   ir::Diagnostics d;
   const auto o = OpenedScene::open(b.file, d);
@@ -190,11 +199,12 @@ InOrder in_order(const Built& b, std::uint32_t steps, std::int64_t frames) {
 /// and the draws they pass, not every visible draw. Counted, not timed: the walk visits as many
 /// items at 715 copies as at 7,143, the rank adds the same bytes to a worker at both sizes, and
 /// after the first frame each overlay step hashes one group again (the glyph passes the other 13
-/// draws of its equation once, at frame 1, all in the first group).
+/// draws of its equation once, at frame 1, all in the first group). Under the sanitizer at 150 and
+/// 1,500 copies (kSmall, kLarge: 1 and 10 L2 groups past the first at one step).
 TEST(SceneSparse, ARankThatCanVaryCostsTheMoverAndTheDrawsItPasses) {
   const Typeset ts(kTilingTex);
   constexpr std::int64_t frames = 6;
-  const int counts[2] = {715, 7143};
+  const int counts[2] = {kSmall, kLarge};
   std::unique_ptr<Built> ranked[2], glyph[2];
   for (int c = 0; c < 2; ++c) {
     std::uint32_t moving = 0;
@@ -226,10 +236,10 @@ TEST(SceneSparse, ARankThatCanVaryCostsTheMoverAndTheDrawsItPasses) {
 /// D6's second target: with the ZIndex tweened over frames [8, 12) only, a frame outside that
 /// interval takes the fast path with the settled rank: no mover is placed from its scene, every
 /// overlay step's order is settled, one group is hashed again a step, and the walk visits as many
-/// items at 715 copies as at 7,143.
+/// items at 715 copies as at 7,143 (under the sanitizer, at 150 as at 1,500: kSmall, kLarge).
 TEST(SceneSparse, OutsideTheRanksIntervalTheOrderIsSettled) {
   const Typeset ts(kTilingTex);
-  const int counts[2] = {715, 7143};
+  const int counts[2] = {kSmall, kLarge};
   std::unique_ptr<Built> built[2];
   for (int c = 0; c < 2; ++c) {
     std::uint32_t moving = 0;
@@ -318,7 +328,11 @@ TEST(SceneSparse, ARootMoverCrossingTheListRehashesOnceWhenItCrosses) {
 
 /// The rank fixtures equal the oracle on every frame of every mode, with the self-check on (it
 /// compares every description with the oracle's bytes, every overlay step's hash with one made from
-/// scratch, and the walk's order with the sort-everything walk's at every step).
+/// scratch, and the walk's order with the sort-everything walk's at every step). Under the
+/// sanitizer (corpus.h expect_same) the self-check walks every frame at 1 and 8 steps and all ten
+/// modes run with it off, the threaded and memo-capped ones included: the sanitizer's value is in
+/// those paths, and each mode still compares every frame with production's bytes. Release runs the
+/// ten modes with the self-check on.
 TEST(SceneSparse, TheRankFixturesEqualTheOracleInEveryMode) {
   const Typeset ts(kTilingTex);
   const std::pair<Motion, const char*> fixtures[] = {
@@ -326,7 +340,7 @@ TEST(SceneSparse, TheRankFixturesEqualTheOracleInEveryMode) {
       {Motion::RootRank, "root-rank-150"}};
   for (const auto& [m, name] : fixtures) {
     std::uint32_t moving = 0;
-    const auto b = sparse(150, ts, moving, m);  // 2,100 draws: past one L2 group
+    const auto b = sparse(150, ts, moving, m);  // 2,100 draws: past one L2 group (2,048 records)
     ASSERT_TRUE(b);
     expect_same(name, *b);
   }
@@ -334,8 +348,10 @@ TEST(SceneSparse, TheRankFixturesEqualTheOracleInEveryMode) {
 
 /// At 7,143 copies and 8 distinct shutter steps a frame holds 800,016 draws, past the FlatBuffers
 /// verifier's default table limit; since cpp/ir set its own limit (ir/verifier.h), production
-/// writes the frame, and N1's bytes equal its own: an ordinary comparison.
+/// writes the frame, and N1's bytes equal its own: an ordinary comparison. Release only: the case
+/// exists for the size, which is the limit's, and its paths are the other cases' at smaller sizes.
 TEST(SceneSparse, AFrameOfEightHundredThousandDrawsIsAnOrdinaryComparison) {
+  if (kSanitized) GTEST_SKIP() << "release only: the size is the case (the FlatBuffers table limit)";
   const Typeset ts(kTilingTex);
   std::uint32_t moving = 0;
   const auto b = sparse(7143, ts, moving);

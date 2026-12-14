@@ -1,0 +1,186 @@
+narrow reading (aspect, rule 4 narrow), admitted rows, by row, phase and class; 557 scenes
+             row ph class                         reads     match mismatch  no cand not tested unwatched  mismatch kinds (run 4)
+               1  C Create                         3702      1974        0        0          0      1728  
+               1  C _MethodAnimation                759       138        0        0          0       621  
+               1  C FadeIn                           53        21        0        0          0        32  
+               1  C FadeOut                          30        24        0        0          0         6  
+               1  N _MethodAnimation               5725      3992        0        0          0      1733  
+               1  N Indicate                        195       161        0        0          0        34  
+               1  N FadeIn                           52        51        0        0          0         1  
+               1  N FadeOut                          28        24        0        0          0         4  
+               1  N ReplacementTransform              6         4        0        0          0         2  
+               1  N Create                            5         5        0        0          0         0  
+               1  N UpdateFromAlphaFunc               3         3        0        0          0         0  
+               1  N MoveAlongPath                     2         2        0        0          0         0  
+               1  O _MethodAnimation             512863    369827        0        0          0    143036  
+               1  O Indicate                       1458       775        0        0          0       683  
+               1  O ReplacementTransform            474       356        0        0          0       118  
+               1  O Create                          319       319        0        0          0         0  
+               1  O UpdateFromAlphaFunc             267       267        0        0          0         0  
+               1  O MoveAlongPath                   238       238        0        0          0         0  
+               1  O UpdateFromFunc                  119       119        0        0          0         0  
+               1  O FadeIn                           28        26        0        0          0         2  
+               1  Z _MethodAnimation                 70        68        0        0          0         2  
+               1  Z FadeIn                            1         0        0        0          0         1  
+               2  C FadeIn                       203617     42132       20      617          0    160848  write the rider cannot see 20
+               2  C FadeOut                      111873     21247        0        0          0     90626  
+               2  C Indicate                      22250      4273        0        0          0     17977  
+               2  C Create                        12328      2141        0        0          0     10187  
+               2  C _MethodAnimation               5551      2792        0        0          0      2759  
+               2  C GrowArrow                       388       116        0        0          0       272  
+               2  C GrowFromEdge                    147         0        0        0          0       147  
+               2  C ReplacementTransform              4         0        0        0          0         4  
+               2  F _MethodAnimation                 20        10        1        0          0         9  F own later write (admitted) 1
+               2  F Create                            1         1        0        0          0         0  
+               2  O _MethodAnimation                274        89        0        0          0       185  
+               3  A _MethodAnimation              35327     22104        0        0          0     13223  
+               3  A Create                        29210      4561        0        0          0     24649  
+               3  A FadeIn                         5934      2411        0        0          0      3523  
+               3  A Indicate                       5396      2793        0        0          0      2603  
+               3  A GrowFromPoint                   396        83        0        0          0       313  
+               3  A GrowArrow                        56        24        0        0          0        32  
+               3  A ReplacementTransform             30        28        0        0          0         2  
+               3  A GrowFromCenter                   26         0        0        0          0        26  
+               3  A Write                            24         0        0        0          0        24  
+               3  A GrowFromEdge                     23        12        0        0          0        11  
+               3  A UpdateFromAlphaFunc               9         9        0        0          0         0  
+               3  A MoveAlongPath                     2         2        0        0          0         0  
+               3  C _MethodAnimation              53783     36086      633        0          0     17064  rounding 570
+               3  C Create                        42112     15257     1046     6012          0     19797  rounding 776
+               3  C Indicate                       8520      5562      360        0          0      2598  rounding 99
+               3  C FadeIn                         1818      1488        0       42          0       288  
+               3  C GrowFromCenter                  312         0        0        0          0       312  
+               3  C Write                           240         0        0        0          0       240  
+               3  C MoveAlongPath                   108        78       30        0          0         0  rounding 30
+               3  C UpdateFromAlphaFunc              81        81        0        0          0         0  
+               3  C GrowFromEdge                     48        48        0        0          0         0  
+               3  E Create                        10976       724        0       24          0     10228  
+               3  E _MethodAnimation              10585      5980        0        0          0      4605  
+               3  E FadeIn                         5448       979        0      496          0      3973  
+               3  E Indicate                       2313      1188        0        0          0      1125  
+               3  E GrowFromPoint                    60        36        0        0          0        24  
+               3  E ReplacementTransform             12        12        0        0          0         0  
+               3  E GrowFromCenter                   10         0        0        0          0        10  
+               3  E GrowArrow                        10         4        0        0          0         6  
+               3  E Write                             9         0        0        0          0         9  
+               3  E UpdateFromAlphaFunc               7         3        0        0          0         4  
+               3  F FadeIn                         5990       213      911        0          0      4866  F own later write (admitted) 750, write the rider cannot see 1
+               3  F Create                         1476       442        8        0          0      1026  
+               3  F _MethodAnimation               1313       763       26        0          0       524  rounding 26
+               3  F Indicate                        859       188       50        0          0       621  F own later write (admitted) 3, rounding 4
+               3  F GrowArrow                        12         2        2        0          0         8  
+               3  F Write                             4         0        0        0          0         4  
+               3  F GrowFromEdge                      4         1        0        0          0         3  
+               3  F GrowFromCenter                    4         0        0        0          0         4  
+               3  F MoveAlongPath                     2         2        0        0          0         0  
+               3  F UpdateFromAlphaFunc               2         2        0        0          0         0  
+               3  N _MethodAnimation              29543     18052        0        2          0     11489  
+               3  N Create                        28221      4091        0      234          0     23896  
+               3  N FadeIn                         9132      2796        0      517          0      5819  
+               3  N Indicate                       5033      2616        0        0          0      2417  
+               3  N GrowFromPoint                  1398        76        0      401          0       921  
+               3  N Write                           120         0        0        0          0       120  
+               3  N GrowArrow                        56        24        0        0          0        32  
+               3  N GrowFromEdge                     33        13        0        3          0        17  
+               3  N GrowFromCenter                   24         0        0        0          0        24  
+               3  N ReplacementTransform             24        24        0        0          0         0  
+               3  N UpdateFromAlphaFunc              10         6        0        0          0         4  
+               3  O Create                      1556852    275118        8     5880          0   1275846  rounding 8
+               3  O _MethodAnimation            1478121    907518       13       46          0    570544  rounding 13
+               3  O Indicate                     277283    132713      147        0          0    144423  
+               3  O FadeIn                       248559     85779      435     6399          0    155946  
+               3  O GrowFromPoint                 18496      5684        0      145          0     12667  
+               3  O GrowArrow                      2032       334        0        2          0      1696  
+               3  O ReplacementTransform           1556      1556        0        0          0         0  
+               3  O Write                          1171         0        0        0          0      1171  
+               3  O GrowFromCenter                  874         0        0        0          0       874  
+               3  O GrowFromEdge                    567       338        0       12          0       217  
+               3  O UpdateFromAlphaFunc             248       244        0        0          0         4  
+               3  O UpdateFromFunc                  194       194        0        0          0         0  
+               3  O Transform                        48        48        0        0          0         0  
+               3  O MoveAlongPath                     4         0        0        0          0         4  
+               3 other _MethodAnimation                 77        65        0        0          0        12  
+               3 other Create                            6         0        0        4          0         2  
+               5  C FadeIn                         7786      2039        1        0          0      5746  write the rider cannot see 1
+               5  C FadeOut                        4888      1817        0        0          0      3071  
+               5  C Indicate                        897       210        0        0          0       687  
+               5  C Create                          323        58        0        0          0       265  
+               5  C _MethodAnimation                115        57        0        0          0        58  
+               5  C GrowArrow                         8         4        0        0          0         4  
+               5  C GrowFromEdge                      3         0        0        0          0         3  
+               5  C Transform                         2         2        0        0          0         0  
+               5  C ReplacementTransform              2         0        0        0          0         2  
+               5  N _MethodAnimation                203        28        0        0          0       175  
+               5  O _MethodAnimation               8585      2677        0        0          0      5908  
+               5  Z _MethodAnimation                 61        61        0        0          0         0  
+               7  A -                              3053         0        0      239          0      2814  
+               7  B -                                80         0        0        0          0        80  
+               7  C -                              2351         0        0     1982          0       369  
+               7  E -                              3101         0        0      111          0      2990  
+               7  F -                               231         0        0      192          0        39  
+               7  N -                             10022       572       37        0          0      9413  rounding 37
+               7  O -                            143571         0        0     8005          0    135566  
+               7 other -                               144         0        0      144          0         0  
+ constant so far  A -                            123108         0        0        0      21847    101261  
+ constant so far  C -                            724449         0        0        0     113089    611360  
+ constant so far  E -                             43009         0        0        0       8059     34950  
+ constant so far  F -                             69524         0        0        0       5272     64252  
+ constant so far  N -                            106566         0        0        0      18182     88384  
+ constant so far  O -                           5932006         0        0        0    1229355   4702651  
+ constant so far  Z -                               304         0        0        0        130       174  
+ constant so far other -                                18         0        0        0          4        14  
+ rule 4 narrow a  A FadeIn                         1897         0        0        0        463      1434  
+ rule 4 narrow a  A _MethodAnimation                 90         0        0        0         24        66  
+ rule 4 narrow a  A Indicate                         47         0        0        0         32        15  
+ rule 4 narrow a  A Transform                         4         0        0        0          4         0  
+ rule 4 narrow a  A GrowFromEdge                      1         0        0        0          1         0  
+ rule 4 narrow a  C FadeOut                        6077         0        0        0        944      5133  
+ rule 4 narrow a  C FadeIn                          276         0        0        0          0       276  
+ rule 4 narrow a  F FadeIn                        10431         0        0        0        583      9848  
+ rule 4 narrow a  F FadeOut                        7985         0        0        0        991      6994  
+ rule 4 narrow a  F _MethodAnimation               1198         0        0        0         64      1134  
+ rule 4 narrow a  F Indicate                        485         0        0        0         45       440  
+ rule 4 narrow a  F Write                            26         0        0        0          0        26  
+ rule 4 narrow a  F ReplacementTransform             24         0        0        0          0        24  
+ rule 4 narrow a  F Transform                        12         0        0        0         12         0  
+ rule 4 narrow a  F Create                            6         0        0        0          4         2  
+ rule 4 narrow a  F GrowFromEdge                      1         0        0        0          1         0  
+ rule 4 narrow a  N FadeIn                          264         0        0        0          0       264  
+ rule 4 narrow a  O FadeOut                        2148         0        0        0          0      2148  
+ rule 4 narrow a  O FadeIn                          528         0        0        0          0       528  
+ rule 4 narrow a  O _MethodAnimation                360         0        0        0          0       360  
+ rule 4 narrow b  C FadeIn                          836         0        0        0          2       834  
+ rule 4 narrow b  C FadeOut                         367         0        0        0         63       304  
+ rule 4 narrow b  O FadeOut                        1460         0        0        0          0      1460  
+ rule 4 narrow b  O FadeIn                          198         0        0        0          0       198  
+ rule 4 narrow c  A FadeIn                           30         0        0        0         24         6  
+ rule 4 narrow c  N FadeIn                            6         0        0        0          0         6  
+ rule 4 narrow c  O FadeIn                          300         0        0        0        144       156  
+ rule 4 narrow f  C FadeOut                        1770         0        0        0          0      1770  
+rule 6 (updater-written, working value)  A -                            700825         0        0        0     238706    462119  
+rule 6 (updater-written, working value)  B -                               113         0        0        0          0       113  
+rule 6 (updater-written, working value)  C -                           1882278         0        0        0     434693   1447585  
+rule 6 (updater-written, working value)  E -                            259084         0        0        0      94654    164430  
+rule 6 (updater-written, working value)  F -                             14163         0        0        0       4079     10084  
+rule 6 (updater-written, working value)  N -                            648890         0        0        0     231132    417758  
+rule 6 (updater-written, working value)  O -                          52435492         0        0        0   16019314  36416178  
+rule 6 (updater-written, working value)  Z -                              1532         0        0        0        776       756  
+rule 6 (updater-written, working value) other -                               366         0        0        0        292        74  
+               3  C (class not determined)                                                                rounding 594
+               3  F (class not determined)                                                                F own later write (admitted) 198, rounding 15
+               3  O (class not determined)                                                                rounding 582
+totals: reads 67929063, match 1997175, mismatch 3728, no candidate 31509, not tested (rows the check does not test) 18422985, unwatched (watch set full) 47473666
+mismatch kinds: {'F own later write (admitted)': 952, 'write the rider cannot see': 22, 'rounding': 2754}
+
+the writes the rider cannot see:
+     20  row 2 | C | FadeIn | S04_ManyMolecules.py:86 | VGroup.get_critical_point | c43fork-u9c01-kinetic-theory-ideal-gas/S04_ManyMolecules.py/S04_ManyMolecules
+      1  row 5 | C | FadeIn | S04_ManyMolecules.py:86 | VGroup.get_critical_point | c43fork-u9c01-kinetic-theory-ideal-gas/S04_ManyMolecules.py/S04_ManyMolecules
+      1  row 3 | F | FadeIn | S04_ManyMolecules.py:86 | VGroup.get_critical_point | c43fork-u9c01-kinetic-theory-ideal-gas/S04_ManyMolecules.py/S04_ManyMolecules
+   frames: 0, 1, 2, 3, 4, 6, 7, 8, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
+
+row 3 at O and C, by the relation of the row's event to the read (run 1's per-object rows: the only rows whose relation the records keep):
+   C | ended: 76439 reads, 201 scenes
+   O | ended: 9623334 reads, 509 scenes
+   the narrow reading's row 3: O 3586005 reads, C 107022 reads (its unit: one read per call, object, getter and arguments)
+
+what the price (76 scenes on the K-only line) assumes of these rows: a scene is on the line when one of its reads in bucket K is on a refused row, and the refused rows are 4, 6, rule 2, rule 3, interpolate older than k-1, other, and the narrow lines d and e; every row above (row 3 at every phase, O and C included; rows 1, 2, 5 and 7; constant so far; rule 6; the narrow lines a, b, c and f) counts as admitted, at every phase and class, so the 76 already assumes row 3 at O and C admitted, and nothing in it depends on the value check. Line f (unknown: P's own change in fill, stroke or opacity beside the copies' updaters; 1,770 reads at C under FadeOut) and line c (suspend_mobject_updating=False) are counted admitted too.

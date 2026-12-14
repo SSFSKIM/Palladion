@@ -1,0 +1,1041 @@
+// graph-check's arms on the trace device (a CPU test, in unit and unit-sanitize): every arm's graphs plan,
+// instantiate, pass L5, record (lists on threads), submit and complete on each class with no refusal and no error, and
+// their structure holds (the fused forms taken, the splits and cuts, the roots read back), so the structure is proved
+// before a GPU sees it. The trace device runs no kernel: bytes are graph-check's.
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <set>
+#include <map>
+#include <string>
+
+#include <fcntl.h>
+#include <unistd.h>
+
+#include "arms.h"
+#include "evidence.h"
+#include "exact.h"
+#include "salt.h"
+#include "palladion/gpu/trace.h"
+#include "palladion/shaders/pld_graph_cost_salt_shaders.h"
+#include "palladion/shaders/pld_graph_hw_shaders.h"
+#include "palladion/shaders/pld_graph_probe_shaders.h"
+#include "palladion/shaders/pld_graph_shaders.h"
+
+namespace palladion::graph::check {
+namespace {
+
+class Trace : public ::testing::TestWithParam<gpu::DeviceClass> {
+ protected:
+  void SetUp() override {
+    td_ = gpu::trace::TraceDevice::create(GetParam());
+    std::string e;
+    gpu::trace::TraceDevice* td = td_.get();
+    auto x = make_exec(td->device(), false, [td] { td->completeAll(); }, &e);
+    ASSERT_TRUE(x) << e;
+    ex_ = std::move(*x);
+  }
+  void TearDown() override {
+    EXPECT_EQ(td_->device().errorCount(), 0u);
+    EXPECT_EQ(td_->badFrees(), 0u);
+    EXPECT_EQ(td_->lifetimeViolations(), 0u) << td_->lastLifetimeViolation();
+    ex_ = {};
+  }
+  std::unique_ptr<gpu::trace::TraceDevice> td_;
+  Exec ex_;
+};
+
+// graph-cost's threaded warming creates the set from declarations of its own: they are exactly what Pipelines::warm
+// makes (count, and the same modules and entries in the same order as the warmed set holds them), on each class.
+TEST_P(Trace, WarmDeclarationsAreWhatWarmingMakes) {
+  const std::vector<PipelineDecl> decls = warm_declarations(*world(), td_->device());
+  ASSERT_EQ(decls.size(), ex_.pipelines->created());
+  std::vector<std::pair<const gpu::ShaderModule*, std::string>> warmed, declared;
+  const auto add = [](auto& to, const std::vector<gpu::Pipeline*>& ps) {
+    for (const gpu::Pipeline* p : ps) to.push_back({&p->module(), p->label()});
+  };
+  for (const auto& i : world()->implementations())
+    if (const auto* ps = ex_.pipelines->of(*i)) add(warmed, *ps);
+  for (const FusedForm* f : world()->fused_forms())
+    if (const auto* ps = ex_.pipelines->of(*f)) add(warmed, *ps);
+  for (const PipelineDecl& d : decls)
+    std::visit([&](const auto& x) { declared.push_back({x.module.get(), x.label}); }, d);
+  EXPECT_EQ(declared, warmed);
+  std::set<const gpu::ShaderModule*> modules;
+  for (const auto& [m, label] : warmed) modules.insert(m);
+  EXPECT_EQ(distinct_modules(decls), modules.size());
+  EXPECT_LT(distinct_modules(decls), decls.size());  // modules are shared: the count is not the pipelines'
+}
+
+// What a Vulkan first process of graph-cost's persistent-cache arm finds in its own empty cache: one pipeline the class
+// names twice, the byte encode's kernel, which g.tobytes and then g.encode both declare.
+TEST_P(Trace, OnePipelineIsDeclaredTwice) {
+  const std::vector<RepeatedPipeline> r = repeated_pipelines(*world(), td_->device());
+  ASSERT_EQ(r.size(), 1u);
+  EXPECT_EQ(r[0].first, "g.tobytes");
+  EXPECT_EQ(r[0].again, "g.encode");
+  EXPECT_EQ(r[0].module, palladion::graph::shaders::kinds()->id);
+  EXPECT_EQ(r[0].entry, "csToBytes");
+}
+
+TEST_P(Trace, Fusion) { fusion_arm(ex_); }
+TEST_P(Trace, Insertion) { insertion_arm(ex_); }
+TEST_P(Trace, IdentityGroup) { identity_arm(ex_); }
+TEST_P(Trace, Shutter) { shutter_arm(ex_); }
+
+// Each output does a compute write to its own target and a copy out of it. A second
+// target of the same size would introduce a transfer-read -> compute-write dependency.
+TEST_P(Trace, CopyReadScratchIsRetiredOnVulkanUntil343) {
+  // Equal nodes collapse, so give the second output a distinct kind with the same implementation.
+  Registry reg(*world());
+  auto kind = *reg.kind("g.encode");
+  auto impl = *reg.implementation("g.encode", "g.encode");
+  kind.id = impl.kind = impl.id = "g.second";
+  ASSERT_TRUE(reg.add_kind(kind));
+  ASSERT_TRUE(reg.add_implementation(impl));
+  for (auto cls : impl.classes) ASSERT_TRUE(reg.prefer(kind.id, cls, {impl.group_id()}));
+  ex_.registry = reg.freeze();
+  std::string error;
+  ex_.pipelines = Pipelines::warm(*ex_.registry, *ex_.device, ex_.pipelines.get(), &error);
+  ASSERT_TRUE(ex_.pipelines) << error;
+  check::Run r;
+  r.name = "two-encodes";
+  r.tuning = {{"target_memory", 0}, {"unfused", 1}};
+  r.build = [](const RegistrySnapshot& registry) {
+    GraphBuilder b(registry);
+    const auto picture = b.add("g.source", {Value::u32(1)});
+    b.picture(picture);
+    for (auto id : {"g.encode", "g.second"}) b.root(RootKind::Output, b.add(id, {}, {{Input::of(picture)}}));
+    return b.build();
+  };
+  for (bool reuse : {false, true}) {
+    r.reuse_scratch = reuse;
+    const auto out = execute(ex_, r);
+    ASSERT_TRUE(out.error.empty()) << out.error;
+    EXPECT_EQ(out.captures.size(), 2u);
+    EXPECT_EQ(out.count(".copy_out"), 2u);
+    EXPECT_EQ(out.own_byte_slots, reuse && GetParam() == gpu::DeviceClass::AppleTile ? 1u : 2u);
+  }
+}
+TEST_P(Trace, Roots) { roots_arm(ex_); }
+TEST_P(Trace, EntityRule) { entity_arm(ex_); }
+TEST_P(Trace, Tuning) { tuning_arm(ex_); }
+// The recorded hardware rounding runs its graphs; the trace device runs no kernel, so nothing is compared or printed.
+TEST_P(Trace, HardwareRoundingRecorded) {
+  const std::string report = hardware_rounding_record(ex_);
+  EXPECT_EQ(report, "");  // the trace device runs no kernel: nothing is compared, on either class
+}
+// The probe of the pin's evidence plans, records, completes and lets its frame go (the trace device runs no kernel, so
+// its words say nothing here: the classification is tested on CPU-made words below).
+TEST_P(Trace, PinEvidenceProbeRuns) {
+  const std::uint64_t before = td_->device().frameBudget().used();
+  std::string e;
+  gpu::trace::TraceDevice* td = td_.get();
+  const std::vector<std::uint32_t> w =
+      run_probe(td_->device(), palladion::graph::probe::probe(), [td] { td->completeAll(); }, &e);
+  EXPECT_EQ(e, "");
+  EXPECT_EQ(w.size(), 8u);
+  EXPECT_EQ(td_->device().frameBudget().used(), before);
+}
+// The store probe the same way: its two passes plan, record, complete, and its frame is let go.
+TEST_P(Trace, StoreProbeRuns) {
+  const std::uint64_t before = td_->device().frameBudget().used();
+  std::string e;
+  gpu::trace::TraceDevice* td = td_.get();
+  const std::vector<std::uint32_t> w =
+      run_store_probe(td_->device(), palladion::graph::probe::store_probe(), [td] { td->completeAll(); }, &e);
+  EXPECT_EQ(e, "");
+  EXPECT_EQ(w.size(), 32u);
+  EXPECT_EQ(td_->device().frameBudget().used(), before);
+}
+// The fragment probe: its render pass and the load after it plan, record, complete, and its frame is let go.
+TEST_P(Trace, FragmentProbeRuns) {
+  const std::uint64_t before = td_->device().frameBudget().used();
+  std::string e;
+  gpu::trace::TraceDevice* td = td_.get();
+  const std::vector<std::uint32_t> w =
+      run_fragment_probe(td_->device(), palladion::graph::probe::store_probe(), [td] { td->completeAll(); }, &e);
+  EXPECT_EQ(e, "");
+  EXPECT_EQ(w.size(), 16u);
+  EXPECT_EQ(td_->device().frameBudget().used(), before);
+}
+// The 8-bit probe the same way: its dispatches plan, record, complete, its words come back two per input, and its frame
+// is let go.
+TEST_P(Trace, Unorm8ProbeRuns) {
+  const std::uint64_t before = td_->device().frameBudget().used();
+  std::string e;
+  gpu::trace::TraceDevice* td = td_.get();
+  const std::vector<float> in = unorm8_boundary_inputs();
+  const std::vector<std::uint32_t> w =
+      run_unorm8_probe(td_->device(), palladion::graph::shaders::unorm8_check(), in, [td] { td->completeAll(); }, &e);
+  EXPECT_EQ(e, "");
+  EXPECT_EQ(w.size(), in.size() * 2);
+  EXPECT_EQ(td_->device().frameBudget().used(), before);
+}
+TEST_P(Trace, TheWholeJobRuns) {
+  const auto pooled = job_captures(ex_);
+  ASSERT_FALSE(pooled.empty());
+  ex_.reuse_scratch = false;
+  const auto separate = job_captures(ex_);
+  ASSERT_EQ(separate.size(), pooled.size());
+  for (std::size_t i = 0; i < pooled.size(); ++i) EXPECT_EQ(separate[i].size(), pooled[i].size()) << i;
+}
+
+// The pointwise kinds alone: nine runs among the acceptance runs (so the oracle and poison passes cross-check them),
+// each planned, run and captured, g.lerp.u8 and g.over.h16 among them. Their words against the model are a GPU's.
+TEST_P(Trace, ThePointwiseKindsAloneRunAmongTheAcceptanceRuns) {
+  std::set<std::string> names;
+  for (const check::Run& r : acceptance_runs()) names.insert(r.name);
+  for (const char* k : {"g.mad.h16", "g.mad.u8", "g.mad.f32", "g.over.h16", "g.over.u8", "g.over.f32", "g.lerp.h16",
+                        "g.lerp.u8", "g.lerp.f32"})
+    EXPECT_TRUE(names.count(std::string("coverage.") + k)) << k;
+  const std::map<std::string, bool> model = pointwise_against_model(ex_, "trace");
+  EXPECT_EQ(model.size(), 9u);
+}
+
+// A frame let go: after a run no frame memory stays charged, so no handle outlived it (the first part's third
+// condition).
+TEST_P(Trace, EachRunLetsItsFrameGo) {
+  const std::uint64_t before = td_->device().frameBudget().used();
+  for (const check::Run& r : acceptance_runs()) {
+    const Outcome o = execute(ex_, r);
+    EXPECT_EQ(o.error, "");
+    EXPECT_EQ(td_->device().frameBudget().used(), before) << r.name;
+  }
+}
+
+// A record callback that throws on a list's worker thread: the worker is joined, its exception reaches the run as its
+// list's error, and the run's frame is let go after its submissions completed (without the join guard the exception
+// ends the process).
+TEST_P(Trace, AWorkerThatThrowsIsJoinedAndReported) {
+  const std::uint64_t before = td_->device().frameBudget().used();
+  check::Run r;
+  r.name = "throws";
+  r.build = [](const RegistrySnapshot& s) {
+    GraphBuilder b(s);
+    const NodeRef src = b.add("g.source", {Value::u32(1)});
+    const NodeRef t = b.add("g.throws", {}, {{Input::of(src)}});
+    b.picture(t);
+    b.root(RootKind::Output, b.add("g.encode", {}, {{Input::of(t)}}));
+    return b.build();
+  };
+  r.tuning = {{"lists_per_frame", 2}};
+  const Outcome o = execute(ex_, r);
+  EXPECT_NE(o.error.find("threw: g.throws' record callback"), std::string::npos) << o.error;
+  EXPECT_EQ(td_->device().frameBudget().used(), before);
+}
+
+// ---- The forms' rounding on the CPU: the oracle (exact.h) -------------------------------------------------------------
+
+float host_half(float x) { return float(static_cast<_Float16>(x)); }  // the host's conversion: round to nearest even
+std::uint32_t word(float f) { return std::bit_cast<std::uint32_t>(f); }
+
+// roundHalf's integer steps equal the host's float to half to float conversion on every finite value up to the clamp:
+// a dense sweep of both signs, and every value near the subnormal range's two ends.
+TEST(Forms, RoundHalfIsRoundToNearestEven) {
+  std::uint64_t checked = 0;
+  const auto check = [&](std::uint32_t u) {
+    for (std::uint32_t sign : {0u, 0x80000000u}) {
+      const float x = std::bit_cast<float>(u | sign);
+      ASSERT_EQ(word(round_half(x)), word(host_half(x))) << std::hexfloat << x;
+      ++checked;
+    }
+  };
+  for (std::uint32_t u = 0; u <= 0x477FE000u; u += 61) check(u);  // up to 65504
+  for (std::uint32_t c : {0x33000000u, 0x33800000u, 0x387FC000u, 0x38800000u})  // 2^-25, 2^-24, the subnormal ends
+    for (std::uint32_t u = c - 70000; u <= c + 70000; ++u) check(u);
+  EXPECT_GT(checked, 30000000u);
+}
+
+TEST(Forms, RoundHalfAtItsBoundaries) {
+  const auto ldx = [](float m, int e) { return std::ldexp(m, e); };
+  EXPECT_EQ(round_half(1.0f + ldx(1, -11)), 1.0f);                 // a tie, down to the even neighbour
+  EXPECT_EQ(round_half(1.0f + 3 * ldx(1, -11)), 1.0f + ldx(1, -9));  // a tie, up to the even neighbour
+  EXPECT_EQ(round_half(-(1.0f + 3 * ldx(1, -11))), -(1.0f + ldx(1, -9)));
+  EXPECT_EQ(round_half(ldx(1023, -24)), ldx(1023, -24));            // the largest subnormal half
+  EXPECT_EQ(round_half(ldx(1, -14)), ldx(1, -14));                  // the smallest normal half
+  EXPECT_EQ(round_half(ldx(2047, -25)), ldx(1, -14));               // their tie, to the even (normal) one
+  EXPECT_EQ(round_half(ldx(1, -24)), ldx(1, -24));                  // the smallest subnormal half
+  EXPECT_EQ(word(round_half(ldx(1, -25))), 0u);                     // half of it: a tie, to zero (even)
+  EXPECT_EQ(round_half(ldx(3, -26)), ldx(1, -24));                  // above that tie
+  EXPECT_EQ(word(round_half(ldx(1, -26))), 0u);                     // below every half
+  EXPECT_EQ(word(round_half(-ldx(1, -26))), 0x80000000u);           // keeps its sign: -0
+  EXPECT_EQ(word(round_half(std::bit_cast<float>(1u))), 0u);        // a binary32 subnormal
+  EXPECT_EQ(word(round_half(0.0f)), 0u);
+  EXPECT_EQ(word(round_half(-0.0f)), 0x80000000u);
+  // The clamp, a decision: no infinity enters a later pass. 65504 and everything above it give 65504.
+  EXPECT_EQ(round_half(65504.0f), 65504.0f);
+  EXPECT_EQ(round_half(65519.0f), 65504.0f);
+  EXPECT_EQ(round_half(65520.0f), 65504.0f);  // the host's conversion gives infinity here
+  EXPECT_EQ(round_half(1e30f), 65504.0f);
+  EXPECT_EQ(round_half(-INFINITY), -65504.0f);
+}
+
+// roundUnorm8 gives each 8-bit code's value exactly: k / 255 correctly rounded to binary32 for all 256 codes, and a
+// value already a code's comes back unchanged (carried from 6f13d4d42).
+TEST(Forms, RoundUnorm8GivesEachCodeExactly) {
+  for (std::uint32_t k = 0; k <= 255; ++k) {
+    const float v = round_unorm8(float(k) / 255.0f);
+    EXPECT_EQ(v, float(k) / 255.0f) << k;  // k / 255 correctly rounded
+    EXPECT_EQ(round_unorm8(v), v) << k;
+  }
+  EXPECT_EQ(round_unorm8(-1.0f), 0.0f);  // clamped
+  EXPECT_EQ(round_unorm8(2.0f), 1.0f);
+}
+
+// The 8-bit encode at its decision boundaries: the binary32 neighbours of every half-code point (k + 1/2) / 255, two on
+// each side. The model (unorm8_code: c * 255 rounded, + 0.5 rounded, floor) is forms.slang's unorm8Code as the kernels
+// compute it. Against the code over the reals (round half up, unorm8_code_exact) it differs at a recorded set of values,
+// named and counted here: at each, the sum c * 255 + 0.5 lies within half a binary32 step below the next integer and
+// rounds up to it. The same expression with one rounding (fma, what contraction would give) gives the model's code at
+// every one of them, and at every binary32 value of [0, 1]: the contraction mark does not decide the 8-bit code.
+TEST(Forms, Unorm8EncodeAtEveryHalfCodePoint) {
+  const std::vector<float> in = unorm8_boundary_inputs();
+  ASSERT_EQ(in.size(), 1020u);
+  std::vector<std::string> off;
+  for (std::size_t j = 0; j < in.size(); ++j) {
+    const float x = in[j];
+    const std::uint32_t k = std::uint32_t(j / 4);
+    // The inputs straddle (k + 1/2) / 255: two below, two at or above (k = 127's point is 1/2 itself).
+    ASSERT_EQ(j % 4 < 2, double(x) * 510.0 < double(2 * k + 1)) << j;
+    ASSERT_EQ(unorm8_code_exact(x), j % 4 < 2 ? k : k + 1) << j;
+    EXPECT_EQ(unorm8_code_fused(x), unorm8_code(x)) << std::hex << word(x);
+    // A deviation exactly at the immediate binary32 predecessor of the point (j % 4 == 1) for k = 0 and k = 128 to 254,
+    // and nowhere else.
+    const bool deviates_here = j % 4 == 1 && (k == 0 || k >= 128);
+    EXPECT_EQ(unorm8_code(x) != unorm8_code_exact(x), deviates_here) << "k " << k << ", input " << j % 4 << ", "
+                                                                    << std::hex << word(x);
+    if (unorm8_code(x) != unorm8_code_exact(x)) {
+      EXPECT_EQ(unorm8_code(x), unorm8_code_exact(x) + 1) << std::hex << word(x);
+      char s[48];
+      std::snprintf(s, sizeof s, "%08x (k %u: %u, not %u)", word(x), k, unorm8_code(x), unorm8_code_exact(x));
+      off.push_back(s);
+    }
+  }
+  std::string names;
+  std::vector<std::uint32_t> off_words;
+  for (const std::string& o : off) {
+    names += (names.empty() ? "" : ", ") + o;
+    off_words.push_back(std::uint32_t(std::stoul(o.substr(0, 8), nullptr, 16)));
+  }
+  std::printf("unorm8Code differs from exact round-half-up at %zu of %zu half-code neighbours: %s\n", off.size(), in.size(),
+              names.c_str());
+  ASSERT_EQ(off.size(), 128u);
+  EXPECT_EQ(off.front().substr(0, 8), "3b008080");
+  EXPECT_NE(names.find("3f010101 (k 128: 129, not 128)"), std::string::npos);  // the reviewer's example
+  // A code can differ only where c * 255 + 0.5 is within a binary32 step of an integer, which is near a half-code
+  // point: every value within 4096 steps of each point (the neighbourhoods do not overlap) gives the same 128, and a
+  // strided sweep of all of [0, 1] (every 61st value) finds no other. Contraction changes no code anywhere.
+  std::uint64_t off_near = 0, off_strided = 0, fused_differs = 0, checked = 0;
+  for (std::size_t j = 1; j < in.size(); j += 4)
+    for (std::uint32_t u = word(in[j]) - 4096; u <= word(in[j]) + 4096; ++u) {
+      const float x = std::bit_cast<float>(u);
+      off_near += unorm8_code(x) != unorm8_code_exact(x);
+      fused_differs += unorm8_code_fused(x) != unorm8_code(x);
+      ++checked;
+    }
+  std::uint64_t strided_expected = 0;
+  for (std::uint32_t u : off_words) strided_expected += u % 61 == 0;
+  for (std::uint32_t u = 0; u <= 0x3F800000u; u += 61) {
+    const float x = std::bit_cast<float>(u);
+    off_strided += unorm8_code(x) != unorm8_code_exact(x);
+    fused_differs += unorm8_code_fused(x) != unorm8_code(x);
+    ++checked;
+  }
+  std::printf("over %llu binary32 values of [0, 1]: %llu off exact round-half-up near the half-code points, %llu on the "
+              "stride; %llu where one rounding (fma) gives another code\n",
+              (unsigned long long)checked, (unsigned long long)off_near, (unsigned long long)off_strided,
+              (unsigned long long)fused_differs);
+  EXPECT_EQ(off_near, 128u);
+  EXPECT_EQ(off_strided, strided_expected);
+  EXPECT_EQ(fused_differs, 0u);
+}
+
+// A store whose rounding near a half deviates (NVIDIA's 8-bit store sends a value one binary32 step above a half down)
+// cannot reach the 8-bit form: every code's value, scaled back by 255 in binary32 and in binary16-precision
+// arithmetic, is within a quarter of its code, far from any half.
+TEST(Forms, Unorm8ValuesAreFarFromEveryHalf) {
+  for (std::uint32_t k = 0; k <= 255; ++k) {
+    const float v = unorm8_value(k);
+    const float s32 = v * 255.0f;
+    EXPECT_LE(std::fabs(double(s32) - double(k)), 0.25) << k;
+    const _Float16 h = static_cast<_Float16>(v);
+    const _Float16 s16 = static_cast<_Float16>(h * static_cast<_Float16>(255.0f));
+    EXPECT_LE(std::fabs(double(float(s16)) - double(k)), 0.25) << k;
+  }
+}
+
+// unorm8Value builds k / 255 without a division (k / 255 is the byte k repeated in binary). It gives the same bits as
+// the division form it replaced (kept here as it was) and as k / 255 computed wide and rounded once, at every code and
+// past 255 (clamped to 1).
+float unorm8_value_by_division(std::uint32_t k) {
+  if (k == 0) return 0.0f;
+  if (k >= 255) return 1.0f;
+  const std::uint32_t s = 8u - std::uint32_t(std::bit_width(k) - 1);
+  const std::uint32_t n = (k << s) << 23;
+  const std::uint32_t q = n / 255u;
+  const std::uint32_t r = n - q * 255u;
+  const std::uint32_t m = q + (2u * r > 255u ? 1u : 0u);
+  return std::bit_cast<float>(((127u - s) << 23) | (m - (1u << 23)));
+}
+TEST(Forms, Unorm8ValueWithoutTheDivisionGivesTheSameBits) {
+  for (std::uint32_t k = 0; k <= 300; ++k) {
+    const std::uint32_t c = std::min(k, 255u);
+    // k / 255 in long double (at least binary64), then to binary32: the second rounding cannot differ from one, since
+    // that needs a run of 28 zeros in the expansion, and the byte k repeated has none.
+    const float wide = float(static_cast<long double>(c) / 255.0L);
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(unorm8_value(k)), std::bit_cast<std::uint32_t>(unorm8_value_by_division(k)))
+        << k;
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(unorm8_value(k)), std::bit_cast<std::uint32_t>(wide)) << k;
+  }
+}
+
+// graph-cost's 4K encode: 3840 x 2160 records on 64 threads a group is 129,600 groups, past Vulkan's guaranteed 65,535
+// in x. The ranges cover every record once, in order, each within the limit and filling its groups but the last.
+TEST(CostDispatch, RecordRangesStayWithinTheGroupLimit) {
+  const std::uint32_t n = 3840u * 2160u;
+  const std::vector<RecordRange> r = record_ranges(n, 64, 65535);
+  ASSERT_EQ(r.size(), 2u);
+  std::uint32_t next = 0;
+  for (std::size_t i = 0; i < r.size(); ++i) {
+    EXPECT_EQ(r[i].first, next);
+    EXPECT_LE(r[i].groups, 65535u);
+    EXPECT_EQ(r[i].groups, (r[i].count + 63) / 64);
+    if (i + 1 < r.size()) EXPECT_EQ(r[i].count, r[i].groups * 64u);
+    next += r[i].count;
+  }
+  EXPECT_EQ(next, n);
+  EXPECT_EQ(r[0].count, 65535u * 64u);
+  // A device whose limit one dispatch fits (Metal's): one range, the whole of it.
+  const std::vector<RecordRange> one = record_ranges(n, 64, 0xFFFFFFFFu);
+  ASSERT_EQ(one.size(), 1u);
+  EXPECT_EQ(one[0].first, 0u);
+  EXPECT_EQ(one[0].count, n);
+  EXPECT_EQ(one[0].groups, 129600u);
+  // A partial last group, and nothing to dispatch.
+  const std::vector<RecordRange> odd = record_ranges(65u * 4u + 3u, 4, 65);
+  ASSERT_EQ(odd.size(), 2u);
+  EXPECT_EQ(odd[1].first, 260u);
+  EXPECT_EQ(odd[1].count, 3u);
+  EXPECT_EQ(odd[1].groups, 1u);
+  EXPECT_TRUE(record_ranges(0, 64, 65535).empty());
+  EXPECT_TRUE(record_ranges(n, 0, 65535).empty());
+  EXPECT_TRUE(record_ranges(n, 64, 0).empty());
+}
+
+// ---- Runs A and B (34e3c543b): the explanation of the Vulkan failures, kept as a test --------------------------------
+
+// On both Vulkan executors (NVIDIA on the L4, KosmicKrisp on the mini) the fused kernel's binary16 rounding was the cast
+// round trip UnpackHalf2x16(PackHalf2x16(v)), which both drivers dropped (it is in the shipped SPIR-V), while the
+// unfused chain's store to the binary16 texture rounded toward zero. That store rounds toward zero on Metal as well
+// (graph-check's store evidence): only the dropped round trip is Vulkan's, and Metal passed because it keeps the round
+// trip in the kernel. The pairing "unfused toward zero, fused none"
+// reproduces every count those runs logged, seed by seed; every other pairing misses (exact.h's Half). With the
+// integer roundHalf, the fused and unfused chains are the same function: equal by construction.
+TEST(Binary16CastDroppedOnVulkan, ReproducesRunsAAndB) {
+  const std::uint64_t logged[4][3] = {{65497, 65503, 65462}, {0, 0, 0}, {505, 653, 1153}, {65536, 65536, 65536}};
+  std::uint64_t hw8_texels = 0;
+  for (std::size_t c = 0; c < chains().size(); ++c) {
+    const Chain& ch = chains()[c];
+    for (std::uint32_t seed : {1u, 2u, 3u}) {
+      const auto p = chain_params(ch, seed);
+      std::uint64_t words = 0;
+      for (std::uint32_t y = 0; y < 128; ++y)
+        for (std::uint32_t x = 0; x < 128; ++x) {
+          const auto u = chain_texel(ch, p, x, y, seed, Half::TowardZero), f = chain_texel(ch, p, x, y, seed, Half::None);
+          bool texel = false;
+          for (int i = 0; i < 4; ++i) {
+            words += word(u[i]) != word(f[i]);
+            texel |= word(u[i]) != word(f[i]);
+          }
+          if (!ch.hw8.empty()) hw8_texels += texel;  // the 8-bit record's chains: F2, F3, F4
+          const auto a = chain_texel(ch, p, x, y, seed), b = chain_texel(ch, p, x, y, seed);
+          ASSERT_EQ(std::memcmp(a.data(), b.data(), 16), 0);  // with the fix: one function on both sides
+        }
+      EXPECT_EQ(words, logged[c][seed - 1]) << ch.fused << " seed " << seed;
+    }
+  }
+  EXPECT_EQ(hw8_texels, 51420u) << "KosmicKrisp's hardware 8-bit record";
+  std::uint64_t effect = 0, tuning = 0;
+  const Chain tuned{"tuning", {"g.mad.h16", "g.over.f32"}, "", ""};
+  const std::array<std::array<float, 8>, 2> tp{link_params("g.mad.h16", 51), link_params("g.over.f32", 52)};
+  for (std::uint32_t y = 0; y < 128; ++y)
+    for (std::uint32_t x = 0; x < 128; ++x) {
+      const auto es = effect_texel(x, y, Half::TowardZero), ef = effect_texel(x, y, Half::None);
+      const auto ts = chain_texel(tuned, tp, x, y, 11, Half::TowardZero), tf = chain_texel(tuned, tp, x, y, 11, Half::None);
+      for (int i = 0; i < 4; ++i) effect += word(es[i]) != word(ef[i]), tuning += word(ts[i]) != word(tf[i]);
+    }
+  EXPECT_EQ(effect, 65524u) << "insertion: the effect separate (stored to binary16) against specialised";
+  EXPECT_EQ(tuning, 65504u) << "tuning: unfused=1 against the default";
+
+  // After the fix (07acca634), KosmicKrisp's hardware binary16 record: the fused_hw16 kernels' cast pair dropped (no
+  // rounding at the elided products) against the unfused chain rounded by the forms' function, the last link's store
+  // exact (RGBA32F). The mini's run gave 99562 of 147456 texels, the first g.hw16.F1 seed 1 texel (0, 0).
+  std::uint64_t hw16_texels = 0;
+  bool first = true;
+  for (const Chain& ch : chains()) {
+    if (ch.hw16.empty()) continue;
+    for (std::uint32_t seed : {1u, 2u, 3u}) {
+      const auto p = chain_params(ch, seed);
+      for (std::uint32_t y = 0; y < 128; ++y)
+        for (std::uint32_t x = 0; x < 128; ++x) {
+          const auto u = chain_texel(ch, p, x, y, seed), h = chain_texel(ch, p, x, y, seed, Half::None);
+          if (std::memcmp(u.data(), h.data(), 16) == 0) continue;
+          ++hw16_texels;
+          if (!first) continue;
+          first = false;
+          EXPECT_EQ(ch.hw16 + " " + std::to_string(seed) + " " + std::to_string(x) + " " + std::to_string(y),
+                    "g.hw16.F1 1 0 0");
+          const std::array<std::uint32_t, 8> logged_words{0x3efa078e, 0x3e5b2944, 0x3efd819d, 0x3eabb414,
+                                                          0x3efa0a3a, 0x3e5b2a9a, 0x3efd81be, 0x3eabb7c6};
+          for (int i = 0; i < 4; ++i) {
+            EXPECT_EQ(word(u[i]), logged_words[std::size_t(i)]) << "unfused, component " << i;
+            EXPECT_EQ(word(h[i]), logged_words[std::size_t(i) + 4]) << "hardware, component " << i;
+          }
+        }
+    }
+  }
+  EXPECT_EQ(hw16_texels, 99562u) << "KosmicKrisp's hardware binary16 record after the fix";
+}
+
+// ---- The fusion control's proof: it differs by construction ---------------------------------------------------------
+
+// Link 0 of every chain writes a binary16 or 8-bit product: the control's one-ulp difference must pass that rounding.
+TEST(Control, ItsLinkWritesAnElidedRoundedProduct) {
+  for (const Chain& ch : chains()) {
+    const std::string& k = ch.links[kControlLink];
+    EXPECT_TRUE(k.ends_with(".h16") || k.ends_with(".u8")) << ch.fused << ": " << k;
+    EXPECT_GT(ch.links.size(), kControlLink + 1) << ch.fused << ": link 0's product is elided by the fused form";
+  }
+}
+
+// On every chain and seed the fusion arm runs, the control (link 0's multiply operand one ulp off) over its straddling
+// inputs stores a different binary16 or 8-bit word at link 0, and a different last word, than the chain does, computed
+// with every binary32 operation rounded on its own (exact.cpp): so the control can never reach a GPU unable to differ,
+// and the difference it shows has passed an elided rounding. The counts are printed for the record.
+TEST(Control, DiffersByConstructionThroughTheElidedRounding) {
+  for (const Chain& ch : chains())
+    for (std::uint32_t seed : {1u, 2u, 3u}) {
+      const ControlProof p = control_proof(ch, seed, 128, 128);
+      std::printf("control %s seed %u: link 0's %s word differs in %llu, the last word in %llu, of %llu words\n",
+                  ch.fused.c_str(), seed, ch.links[kControlLink].ends_with(".h16") ? "binary16" : "8-bit",
+                  (unsigned long long)p.intermediate, (unsigned long long)p.last, (unsigned long long)p.words);
+      EXPECT_GT(p.intermediate, 0u) << ch.fused << " seed " << seed;
+      EXPECT_GT(p.last, 0u) << ch.fused << " seed " << seed;
+      // The control picture is the chain's under the control's parameters, and differs from the chain's where the
+      // proof says.
+      const auto a = control_picture(ch, seed, 128, 128, false), b = control_picture(ch, seed, 128, 128, true);
+      std::uint64_t d = 0;
+      for (std::size_t t = 0; t < a.size(); ++t)
+        for (int i = 0; i < 4; ++i) d += word(a[t][std::size_t(i)]) != word(b[t][std::size_t(i)]);
+      EXPECT_EQ(d, p.last);
+    }
+}
+
+// The control's inputs are in [0, 1] and deterministic.
+TEST(Control, InputsAreFixed) {
+  for (const Chain& ch : chains()) {
+    const auto a = control_inputs(ch, 2), b = control_inputs(ch, 2);
+    ASSERT_EQ(a.size(), std::size_t(kControlInputs));
+    EXPECT_EQ(std::memcmp(a.data(), b.data(), a.size() * 16), 0);
+    for (const auto& t : a)
+      for (float v : t) EXPECT_TRUE(v >= 0.0f && v <= 1.0f) << v;
+  }
+}
+
+// ---- The package kernels' CPU models -------------------------------------------------------------------------------
+
+// The 8-bit probe's comparison: the model's own words are equal, one changed word is named.
+TEST(Unorm8Probe, MismatchesAreCountedAndNamed) {
+  const std::vector<float> in = unorm8_boundary_inputs();
+  std::vector<std::uint32_t> w;
+  for (float x : in) w.push_back(unorm8_code(x)), w.push_back(word(round_unorm8(x)));
+  EXPECT_EQ(unorm8_mismatches(in, w), "");
+  w[2 * 513] += 1;
+  const std::string m = unorm8_mismatches(in, w);
+  EXPECT_EQ(m.find("1 of 1020 inputs differ from the model; first: input "), 0u) << m;
+  EXPECT_NE(unorm8_mismatches(in, std::vector<std::uint32_t>(w.begin(), w.end() - 2)), "");
+}
+
+// The wrapper's binary16 rounding is not the store's: on the binary16 data texel's values, roundHalf and rounding
+// toward zero (what a compute store to RGBA16Float was measured to do) disagree, so the insertion arm sees the wrapper.
+TEST(Package, Texel16RoundingIsVisible) {
+  std::uint64_t differ = 0;
+  for (std::uint32_t y = 0; y < 128; ++y)
+    for (std::uint32_t x = 0; x < 128; ++x)
+      for (std::uint32_t i = 0; i < 4; ++i) {
+        const float raw = unit(mix(x, y, 91 + i, 0x1234u));
+        differ += word(round_half(raw)) != word(round_half_toward_zero(raw));
+        EXPECT_EQ(word(field_texel_h16(x, y, 91, 0x1234u)[i]), word(round_half(raw)));
+      }
+  EXPECT_GT(differ, 10000u);
+}
+
+// The grain draws on the seed alone: another seed, another picture.
+TEST(Package, GrainVariesWithTheSeed) {
+  std::uint64_t differ = 0;
+  for (std::uint32_t y = 0; y < 32; ++y)
+    for (std::uint32_t x = 0; x < 32; ++x) {
+      const auto a = grain_texel(x, y, 1, {0.25f, 0.125f, 0.5f, 0.0625f}), b = grain_texel(x, y, 2, {0.25f, 0.125f, 0.5f, 0.0625f});
+      for (int i = 0; i < 4; ++i) differ += word(a[std::size_t(i)]) != word(b[std::size_t(i)]);
+    }
+  EXPECT_GT(differ, 1000u);
+}
+
+// ---- The pin's evidence: the probe's triples and the classification on CPU-made words --------------------------------
+
+TEST(Evidence, TriplesSeparateTheTwoRoundings) {
+  for (const ProbeTriple& t : probe_triples()) EXPECT_NE(t.once, t.twice) << t.a << " " << t.b << " " << t.c;
+}
+
+std::vector<std::uint32_t> words(bool fused_mad, bool fused_fma, int broken = -1) {
+  std::vector<std::uint32_t> w;
+  for (const ProbeTriple& t : probe_triples()) {
+    w.push_back(fused_mad ? t.once : t.twice);
+    w.push_back(fused_fma ? t.once : t.twice);
+  }
+  if (broken >= 0) w[std::size_t(broken)] ^= 0x10u;
+  return w;
+}
+
+TEST(Evidence, ClassifiesFusedTwiceRoundedNeitherAndMixed) {
+  const auto& t = probe_triples();
+  std::vector<std::uint32_t> once, twice;
+  for (const ProbeTriple& p : t) once.push_back(p.once), twice.push_back(p.twice);
+  EXPECT_EQ(classify(t, once).rounding, Rounding::Once);
+  EXPECT_EQ(classify(t, twice).rounding, Rounding::Twice);
+  std::vector<std::uint32_t> mixed = twice;
+  mixed[2] = once[2];
+  EXPECT_EQ(classify(t, mixed).rounding, Rounding::Mixed);
+  std::vector<std::uint32_t> neither = once;
+  neither[1] ^= 1u;
+  const Reading r = classify(t, neither);
+  EXPECT_EQ(r.rounding, Rounding::Neither);
+  EXPECT_NE(r.first.find("triple 1"), std::string::npos) << r.first;
+  EXPECT_EQ(classify(t, std::vector<std::uint32_t>(once.begin(), once.begin() + 3)).rounding, Rounding::Neither);
+}
+
+TEST(Evidence, RecordNamesEachFinding) {
+  // A device that contracts the unmarked a*b+c and fuses fma, with the pin holding.
+  std::string s = pin_evidence("x", "vulkan_core", false, words(false, true), words(true, true));
+  EXPECT_NE(s.find("graph-check pin evidence, x (vulkan_core): pinned a*b+c: the twice-rounded word, as pinned; words "),
+            std::string::npos) << s;
+  EXPECT_NE(s.find("unmarked a*b+c (the unpinned build): this driver contracts it (single rounding)"), std::string::npos)
+      << s;
+  EXPECT_NE(s.find("fma (undecorated) in the pinned build: single rounding"), std::string::npos) << s;
+  // One that contracts nothing and splits fma.
+  s = pin_evidence("x", "apple_tile", true, words(false, false), words(false, false));
+  EXPECT_NE(s.find("x (apple_tile): unmarked a*b+c (the unpinned build): this driver does not contract it"),
+            std::string::npos) << s;
+  EXPECT_NE(s.find("metal fma in the unpinned build: two roundings"), std::string::npos) << s;
+  // A pinned a*b+c that is not the twice-rounded word: fused, then neither.
+  s = pin_evidence("x", "vulkan_core", false, words(true, true), words(true, true));
+  EXPECT_NE(s.find("pinned a*b+c: NOT the twice-rounded word (single rounding)"), std::string::npos) << s;
+  s = pin_evidence("x", "vulkan_core", false, words(false, true, 4), words(true, true));
+  EXPECT_NE(s.find("pinned a*b+c: NOT the twice-rounded word (neither word: triple 2"), std::string::npos) << s;
+  // Every line reads on its own: four, each naming the executor and the class.
+  std::size_t lines = 0;
+  for (std::size_t at = 0; (at = s.find("graph-check pin evidence, x (vulkan_core): ", at)) != std::string::npos; ++at)
+    ++lines;
+  EXPECT_EQ(lines, 4u);
+}
+
+// The build-time reading finds the explicit fma, and a record names it by the one form N2's tool gives it.
+TEST(Evidence, FmaFoundAndNamed) {
+  std::vector<std::uint32_t> w = {0x07230203u, 0x00010600u, 0, 100, 0};
+  w.insert(w.end(), {(6u << 16) | 11u, 1, 0, 0, 0, 0});  // OpExtInstImport %1 "GLSL.std.450"
+  std::memcpy(&w[w.size() - 4], "GLSL.std.450", 12);
+  w.insert(w.end(), {(8u << 16) | 12u, 2, 9, 1, 50, 3, 4, 5});  // %9 = OpExtInst %2 %1 Fma %3 %4 %5
+  std::vector<std::uint8_t> bytes(w.size() * 4);
+  std::memcpy(bytes.data(), w.data(), bytes.size());
+  const SpirvReading r = read_spirv(bytes);
+  EXPECT_TRUE(r.valid);
+  EXPECT_EQ(r.fma, 1u);
+  EXPECT_EQ(fma_form(false), "fma (undecorated)");
+  EXPECT_EQ(fma_form(true), "metal fma");
+}
+
+// ---- The store probes' classifiers, on CPU-made words ----------------------------------------------------------------
+
+/// What each direction gives for the probe's binary16 values, worked by hand (an oracle apart from the classifier):
+/// 1 + 2^-11 (a tie, lower neighbour even), 1 + 3 * 2^-11 (a tie, upper neighbour even), 1 + 2^-12, 1 + 3 * 2^-12.
+std::vector<std::uint32_t> half_words(int pos_ulps0, int pos_ulps1, int pos_ulps2, int pos_ulps3, int neg_ulps0,
+                                      int neg_ulps1, int neg_ulps2, int neg_ulps3) {
+  const int u[8] = {pos_ulps0, pos_ulps1, pos_ulps2, pos_ulps3, neg_ulps0, neg_ulps1, neg_ulps2, neg_ulps3};
+  std::vector<std::uint32_t> w;
+  for (int i = 0; i < 8; ++i) w.push_back(word((i < 4 ? 1.0f : -1.0f) * (1.0f + std::ldexp(float(u[i]), -10))));
+  return w;
+}
+
+TEST(Evidence, HalfStoreDirections) {
+  const auto dir = [](const std::vector<std::uint32_t>& w) {
+    const std::string s = half_direction(w);
+    return s.substr(0, s.find(';'));
+  };
+  EXPECT_EQ(dir(half_words(0, 2, 0, 1, 0, 2, 0, 1)), "nearest even");
+  EXPECT_EQ(dir(half_words(1, 2, 0, 1, 1, 2, 0, 1)), "nearest, ties away");
+  EXPECT_EQ(dir(half_words(0, 1, 0, 0, 0, 1, 0, 0)), "toward zero");
+  EXPECT_EQ(dir(half_words(1, 2, 1, 1, 1, 2, 1, 1)), "away from zero");
+  EXPECT_EQ(dir(half_words(0, 1, 0, 0, 1, 2, 1, 1)), "toward -inf");
+  EXPECT_EQ(dir(half_words(1, 2, 1, 1, 0, 1, 0, 0)), "toward +inf");
+  std::vector<std::uint32_t> unrounded;
+  for (float f : store_values().half) unrounded.push_back(word(f));
+  EXPECT_EQ(dir(unrounded), "none of these");
+  // The host's own conversion (round to nearest even) and the forms' roundHalf are named as such.
+  std::vector<std::uint32_t> host, forms;
+  for (float f : store_values().half) host.push_back(word(host_half(f))), forms.push_back(word(round_half(f)));
+  EXPECT_EQ(dir(host), "nearest even");
+  EXPECT_EQ(dir(forms), "nearest even");
+  // The words in and out are on the line.
+  EXPECT_NE(half_direction(host).find("in 3f801000 3f803000"), std::string::npos) << half_direction(host);
+}
+
+TEST(Evidence, UnormStoreDirections) {
+  const auto loaded = [](std::array<std::uint32_t, 4> c0, std::array<std::uint32_t, 4> c1) {
+    std::vector<std::uint32_t> w;
+    for (std::uint32_t c : c0) w.push_back(word(float(c) / 255.0f));
+    for (std::uint32_t c : c1) w.push_back(word(float(c) / 255.0f));
+    return w;
+  };
+  const auto dir = [](const std::vector<std::uint32_t>& w) {
+    const std::string s = unorm_direction(w);
+    return s.substr(0, s.find(';'));
+  };
+  EXPECT_EQ(dir(loaded({100, 101, 100, 101}, {101, 102, 101, 102})), "nearest");
+  EXPECT_EQ(dir(loaded({100, 100, 100, 100}, {101, 101, 101, 101})), "toward zero (down)");
+  EXPECT_EQ(dir(loaded({101, 101, 101, 101}, {102, 102, 102, 102})), "away from zero (up)");
+  EXPECT_EQ(dir(loaded({100, 101, 101, 101}, {101, 102, 102, 102})), "none of these");  // half-way rounded up
+  // The values straddle the half-way points, which no binary32 value is.
+  const auto& v = store_values().unorm;
+  EXPECT_LT(double(v[2]) * 255.0, 100.5);
+  EXPECT_GT(double(v[3]) * 255.0, 100.5);
+  EXPECT_EQ(std::nextafter(v[2], 1.0f), v[3]);
+  EXPECT_LT(double(v[6]) * 255.0, 101.5);
+  EXPECT_GT(double(v[7]) * 255.0, 101.5);
+}
+
+TEST(Evidence, CastPairKeptOrDropped) {
+  std::vector<std::uint32_t> in, forms, toward;
+  for (float f : store_values().half)
+    in.push_back(word(f)), forms.push_back(word(round_half(f))), toward.push_back(word(round_half_toward_zero(f)));
+  EXPECT_EQ(pair_finding(forms, forms).find("kept (it gives the forms' roundHalf's words on every value); the forms' "
+                                            "roundHalf on this device: the CPU model's words (nearest even)"),
+            0u) << pair_finding(forms, forms);
+  EXPECT_EQ(pair_finding(in, forms).find("dropped (its result is its input, unrounded)"), 0u) << pair_finding(in, forms);
+  EXPECT_EQ(pair_finding(toward, forms).find("kept, but rounding toward zero, not as the forms' roundHalf"), 0u)
+      << pair_finding(toward, forms);
+  EXPECT_NE(pair_finding(forms, toward).find("the forms' roundHalf on this device: NOT the CPU model's words"),
+            std::string::npos);
+}
+
+TEST(Evidence, StoreRecordNamesEachProbe) {
+  std::vector<std::uint32_t> loaded = half_words(0, 2, 0, 1, 0, 2, 0, 1), pair, forms;
+  for (std::uint32_t c : {100u, 101u, 100u, 101u, 101u, 102u, 101u, 102u}) loaded.push_back(word(float(c) / 255.0f));
+  std::vector<std::uint32_t> fragment = half_words(0, 1, 0, 0, 0, 1, 0, 0);
+  for (std::uint32_t c : {100u, 100u, 100u, 100u, 101u, 101u, 101u, 101u}) fragment.push_back(word(float(c) / 255.0f));
+  for (float f : store_values().half) pair.push_back(word(f)), forms.push_back(word(round_half(f)));
+  pair.insert(pair.end(), forms.begin(), forms.end());
+  std::string s = store_evidence("kosmickrisp", "vulkan_core", false, loaded, pair, fragment);
+  const std::string head = "graph-check store evidence, kosmickrisp (vulkan_core): ";
+  EXPECT_NE(s.find(head + "a compute kernel's image store to RGBA16Float rounds nearest even; in "), std::string::npos)
+      << s;
+  EXPECT_NE(s.find(head + "a compute kernel's image store to RGBA8Unorm rounds nearest; in "), std::string::npos) << s;
+  EXPECT_NE(s.find(head + "a fragment store (a render pass's colour attachment) to RGBA16Float rounds toward zero; in "),
+            std::string::npos) << s;
+  EXPECT_NE(s.find(head + "a fragment store (a render pass's colour attachment) to RGBA8Unorm rounds toward zero (down); "
+                          "in "),
+            std::string::npos) << s;
+  EXPECT_NE(s.find(head + "the binary16 cast pair UnpackHalf2x16(PackHalf2x16(v)).x (the same pair as "
+                          "shaders/tier1/half16.slang's, not that file's function): dropped"),
+            std::string::npos) << s;
+  EXPECT_EQ(s.find("not probed"), std::string::npos) << s;
+  std::size_t lines = 0;
+  for (char c : s) lines += c == '\n';
+  EXPECT_EQ(lines, 5u) << s;
+  s = store_evidence("metal", "apple_tile", true, loaded, pair, fragment);
+  EXPECT_NE(s.find("the binary16 cast pair float(half(v))"), std::string::npos) << s;
+  // Words missing: each line says so and still reads.
+  s = store_evidence("metal", "apple_tile", true, {}, {}, {});
+  EXPECT_NE(s.find("a compute kernel's image store to RGBA16Float rounds no words"), std::string::npos) << s;
+  EXPECT_NE(s.find("a fragment store (a render pass's colour attachment) to RGBA8Unorm rounds no words"),
+            std::string::npos) << s;
+}
+
+// ---- graph-cost's salt (salt.h) --------------------------------------------------------------------------------------
+
+// The salted copy holds the sentinel once in each module's SPIR-V and in its Metal text; no shipped module holds it.
+TEST(Salt, TheCopyHoldsTheSentinelAndTheShippedModulesDoNot) {
+  namespace cs = palladion::graph::cost_salt;
+  for (const auto& m : {cs::kinds(), cs::ops(), cs::fused(), cs::fused_hw8(), cs::fused_hw16(), cs::pkg_texel(),
+                        cs::pkg_texel_h16(), cs::pkg_effect(), cs::pkg_grain(), cs::pkg_filter(), cs::effect_encode(),
+                        cs::grain_encode()}) {
+    EXPECT_EQ(sentinels(m->spirv), 1u) << m->id;
+    EXPECT_EQ(sentinels(m->msl), 1u) << m->id;
+  }
+  namespace sh = palladion::graph::shaders;
+  namespace hw = palladion::graph::hw;
+  for (const auto& m : {sh::kinds(), sh::ops(), sh::fused(), hw::fused_hw8(), hw::fused_hw16(), sh::pkg_texel(),
+                        sh::pkg_texel_h16(), sh::pkg_effect(), sh::pkg_grain(), sh::pkg_filter(), sh::effect_encode(),
+                        sh::grain_encode()}) {
+    EXPECT_EQ(sentinels(m->spirv), 0u) << m->id;
+    EXPECT_EQ(sentinels(m->msl), 0u) << m->id;
+  }
+}
+
+// A salt replaces the sentinel and nothing else: one SPIR-V word, the Metal literal; the id names the salt. A salt a
+// dispatch could reach is refused.
+TEST(Salt, ASaltReplacesTheSentinelAlone) {
+  const auto copy = palladion::graph::cost_salt::fused();
+  std::string e;
+  const auto m = salted(*copy, 0xF1234567u, &e);
+  ASSERT_TRUE(m) << e;
+  ASSERT_EQ(m->spirv.size(), copy->spirv.size());
+  std::size_t differ = 0;
+  for (std::size_t i = 0; i + 4 <= m->spirv.size(); i += 4) {
+    std::uint32_t a, b;
+    std::memcpy(&a, copy->spirv.data() + i, 4);
+    std::memcpy(&b, m->spirv.data() + i, 4);
+    if (a == b) continue;
+    ++differ;
+    EXPECT_EQ(a, kSaltSentinel);
+    EXPECT_EQ(b, 0xF1234567u);
+  }
+  EXPECT_EQ(differ, 1u);
+  EXPECT_EQ(sentinels(m->spirv), 0u);
+  EXPECT_EQ(sentinels(m->msl), 0u);
+  EXPECT_NE(m->msl.find(std::to_string(0xF1234567u) + "U"), std::string::npos);
+  EXPECT_EQ(m->id, copy->id + "~saltf1234567");
+  EXPECT_FALSE(salted(*copy, 0x1234u, &e));
+  EXPECT_NE(e.find("0xF0000000"), std::string::npos) << e;
+  // Refused, naming the module, rather than patched by a guess: no sentinel constant (the shipped module); the Metal
+  // literal twice; a word of the sentinel's value that is no OpConstant's operand.
+  EXPECT_FALSE(salted(*palladion::graph::shaders::fused(), 0xF1234567u, &e));
+  EXPECT_NE(e.find("palladion::graph::shaders::fused': 0 sentinel constants"), std::string::npos) << e;
+  gpu::ShaderModule twice = *copy;
+  twice.msl += "\n// " + std::to_string(kSaltSentinel) + "U\n";
+  EXPECT_FALSE(salted(twice, 0xF1234567u, &e));
+  EXPECT_NE(e.find("2 sentinel literals"), std::string::npos) << e;
+  gpu::ShaderModule textless = *copy;  // no Metal text: refused, not salted in its SPIR-V alone
+  textless.msl.clear();
+  EXPECT_FALSE(salted(textless, 0xF1234567u, &e));
+  EXPECT_NE(e.find("0 sentinel literals"), std::string::npos) << e;
+  gpu::ShaderModule stray = *palladion::graph::shaders::fused();
+  const std::uint32_t source_word = kSaltSentinel;  // a raw word of the value, appended past the module's last instruction
+  stray.spirv.insert(stray.spirv.end(), reinterpret_cast<const std::uint8_t*>(&source_word),
+                     reinterpret_cast<const std::uint8_t*>(&source_word) + 4);
+  EXPECT_EQ(sentinels(stray.spirv), 0u);
+  EXPECT_FALSE(salted(stray, 0xF1234567u, &e));
+}
+
+// The archive arm's read-back names files relative to the cache directory resolved physically: a directory reached
+// through a linked parent (as /var is /private/var on macOS) still gives "<cache dir>/<rest>" for the files this
+// process holds open under it, the arm's folder and the shared one alike, and nothing else.
+// The offline route's files: the writer puts each salted module's Metal text in <stem>.metal, its stem the id without
+// namespaces or salt; the reader takes <stem>.metallib per module in order, and names the module whose file is absent
+// or empty.
+TEST(Salt, OfflineFilesAreNamedByStem) {
+  EXPECT_EQ(module_stem("palladion::graph::cost_salt::kinds~saltf0c0ffee"), "kinds");
+  EXPECT_EQ(module_stem("kinds"), "kinds");
+  char base[] = "/tmp/pld-offline-XXXXXX";
+  ASSERT_TRUE(mkdtemp(base));
+  const std::string b = base;
+  std::string e;
+  const auto mods = salted_modules(0xF0C0FFEEu, &e);
+  ASSERT_EQ(mods.size(), 12u) << e;
+  ASSERT_TRUE(write_msl(b, mods, &e)) << e;
+  for (const auto& m : mods) {
+    const std::string metal = b + "/" + module_stem(m->id) + ".metal";
+    std::FILE* f = std::fopen(metal.c_str(), "rb");
+    ASSERT_TRUE(f) << metal;
+    std::string text(m->msl.size() + 1, '\0');
+    text.resize(std::fread(text.data(), 1, text.size(), f));
+    std::fclose(f);
+    EXPECT_EQ(text, m->msl) << m->id;
+    EXPECT_NE(text.find("4039180270U"), std::string::npos) << m->id << ": not the salted text";  // 0xF0C0FFEE
+    ASSERT_EQ(std::system(("cp '" + metal + "' '" + b + "/" + module_stem(m->id) + ".metallib'").c_str()), 0);
+  }
+  const auto bytes = read_metallibs(b, mods, &e);
+  ASSERT_EQ(bytes.size(), mods.size()) << e;
+  EXPECT_EQ(std::string(bytes[3].begin(), bytes[3].end()), mods[3]->msl);
+  ASSERT_EQ(std::system(("rm '" + b + "/" + module_stem(mods[5]->id) + ".metallib'").c_str()), 0);
+  e.clear();
+  EXPECT_TRUE(read_metallibs(b, mods, &e).empty());
+  EXPECT_NE(e.find(mods[5]->id), std::string::npos) << e;
+  ASSERT_EQ(std::system(("rm -rf '" + b + "'").c_str()), 0);
+}
+
+TEST(Salt, OpenCacheFilesAreNamedRelativeToTheResolvedDirectory) {
+  char base[] = "/tmp/pld-salt-XXXXXX";
+  ASSERT_TRUE(mkdtemp(base));
+  const std::string b = base, real = b + "/real", link = b + "/link";
+  ASSERT_EQ(std::system(("mkdir -p '" + real + "/cache/com.apple.metal' '" + real +
+                         "/cache/org.palladion.graph-cost-cold/com.apple.metal'").c_str()), 0);
+  ASSERT_EQ(symlink(real.c_str(), link.c_str()), 0);
+  const int shared = open((link + "/cache/com.apple.metal/x").c_str(), O_CREAT | O_RDWR, 0600);
+  const int mine = open((link + "/cache/org.palladion.graph-cost-cold/com.apple.metal/y").c_str(), O_CREAT | O_RDWR, 0600);
+  ASSERT_GE(shared, 0);
+  ASSERT_GE(mine, 0);
+  const std::string dir = physical(link + "/cache");
+  EXPECT_EQ(dir, physical(real + "/cache"));
+  std::set<std::string> named;
+  for (const std::string& f : open_files_containing("/com.apple.metal/"))
+    if (f.rfind(dir + "/", 0) == 0) named.insert(cache_relative(dir, f));
+  EXPECT_EQ(named, (std::set<std::string>{"<cache dir>/com.apple.metal/x",
+                                          "<cache dir>/org.palladion.graph-cost-cold/com.apple.metal/y"}));
+  EXPECT_EQ(cache_relative(dir, "/elsewhere/com.apple.metal/z"), "a file outside the cache directory");
+  EXPECT_EQ(cache_relative(dir, dir + "x/com.apple.metal/z"), "a file outside the cache directory");
+  close(shared);
+  close(mine);
+  std::system(("rm -rf '" + b + "'").c_str());
+}
+
+// Apple's cache entries as the script names them: exact names only, no glob, prefix or path.
+TEST(Salt, AppleCacheEntriesAreExactNames) {
+  std::string e;
+  EXPECT_EQ(apple_parts("com.apple.metal com.apple.metalfe  com.apple.gpuarchiver", &e),
+            (std::vector<std::string>{"com.apple.metal", "com.apple.metalfe", "com.apple.gpuarchiver"}));
+  for (const char* bad : {"", "com.apple.metal*", "com.apple.", "com.apple.metal/x", "../com.apple.metal",
+                          "com.apple.Metal", "org.apple.metal"}) {
+    e.clear();
+    EXPECT_TRUE(apple_parts(bad, &e).empty()) << bad;
+    EXPECT_NE(e, "") << bad;
+  }
+  EXPECT_TRUE(apple_parts(nullptr, &e).empty());
+}
+
+// The open-file scan: a file under one of the entries in the arm's folder is inside, counted under its entry and once
+// however many descriptors hold it; one under the shared root's same entries or another identifier's is outside; one
+// under no entry, or not under the cache directory, is not Apple's cache.
+TEST(Salt, AppleCacheFilesOpenAreClassifiedByEntry) {
+  const std::string dir = "/c", id = "org.palladion.graph-cost-cold";
+  const std::vector<std::string> parts = {"com.apple.metal", "com.apple.metalfe", "com.apple.gpuarchiver"};
+  const AppleOpen a = apple_open(dir, id, parts,
+                                 {"/c/" + id + "/com.apple.metal/1/functions.data",
+                                  "/c/" + id + "/com.apple.metal/1/functions.data",
+                                  "/c/" + id + "/com.apple.metalfe/X/modules.idx",
+                                  "/c/" + id + "/com.apple.metalfe.old/x",
+                                  "/c/" + id + "/other/y",
+                                  "/elsewhere/" + id + "/com.apple.metal/z",
+                                  "/cx/" + id + "/com.apple.metal/z"});
+  EXPECT_EQ(a.inside, (std::vector<std::size_t>{1, 1, 0}));
+  EXPECT_EQ(a.outside, 0u);
+  EXPECT_EQ(a.inside_files, (std::vector<std::string>{"<cache dir>/" + id + "/com.apple.metal/1/functions.data",
+                                                      "<cache dir>/" + id + "/com.apple.metalfe/X/modules.idx"}));
+  const AppleOpen b = apple_open(dir, id, parts,
+                                 {"/c/com.apple.gpuarchiver/g/PersistentState", "/c/com.example.app/com.apple.metal/q",
+                                  "/c/com.apple.gpuarchiver/g/PersistentState",
+                                  "/c/" + id + "/com.apple.gpuarchiver/s/descriptor"});
+  EXPECT_EQ(b.inside, (std::vector<std::size_t>{0, 0, 1}));
+  EXPECT_EQ(b.outside, 2u);
+  EXPECT_EQ(b.first_outside, "<cache dir>/com.apple.gpuarchiver/g/PersistentState");
+}
+
+// The shipped modules' text hash (salt.h's kShippedTextAtCf709b7d1), per class: the warm set is the same twelve modules
+// on both.
+TEST_P(Trace, TheShippedTextHash) {
+  const std::uint64_t h = text_hash(warm_declarations(*world(), td_->device()));
+  std::printf("shipped text hash %016llx\n", (unsigned long long)h);
+  EXPECT_EQ(h, kShippedTextAtCf709b7d1);
+}
+
+// The salted world declares what the world declares, pipeline for pipeline, each from the salted copy of its module;
+// the job's runs and the coverage runs dispatch every pipeline of either on each class, with the same implementations.
+TEST_P(Trace, TheSaltedWorldIsTheWorldOnSaltedCode) {
+  std::string e;
+  const auto salted_snapshot = salted_world(0xF00D0001u, &e);
+  ASSERT_TRUE(salted_snapshot) << e;
+  const std::vector<PipelineDecl> plain = warm_declarations(*world(), td_->device());
+  const std::vector<PipelineDecl> salt = warm_declarations(*salted_snapshot, td_->device());
+  ASSERT_EQ(salt.size(), plain.size());
+  EXPECT_EQ(distinct_modules(salt), distinct_modules(plain));
+  for (std::size_t i = 0; i < salt.size(); ++i) {
+    const auto& p = std::get<gpu::ComputePipelineDesc>(plain[i]);
+    const auto& s = std::get<gpu::ComputePipelineDesc>(salt[i]);
+    EXPECT_EQ(s.entry, p.entry);
+    const std::string stem = p.module->id.substr(p.module->id.rfind("::") + 2);
+    EXPECT_EQ(s.module->id, "palladion::graph::cost_salt::" + stem + "~saltf00d0001");
+    EXPECT_EQ(sentinels(s.module->spirv), 0u) << s.module->id;
+  }
+  const Dispatched u = dispatch_every(ex_);
+  EXPECT_EQ(u.error, "");
+  EXPECT_EQ(u.distinct, u.held);
+  EXPECT_EQ(u.by_all, u.held);
+  std::string missing;
+  for (const std::string& l : u.undispatched) missing += " " + l;
+  EXPECT_TRUE(u.undispatched.empty()) << "undispatched:" << missing;
+  std::string we;
+  Exec sx;
+  sx.device = &td_->device();
+  sx.settle = ex_.settle;
+  sx.registry = salted_snapshot;
+  sx.pipelines = Pipelines::warm(*salted_snapshot, td_->device(), nullptr, &we);
+  ASSERT_TRUE(sx.pipelines) << we;
+  const Dispatched v = dispatch_every(sx);
+  EXPECT_EQ(v.error, "");
+  EXPECT_EQ(v.held, u.held);
+  EXPECT_EQ(v.by_job, u.by_job);
+  EXPECT_EQ(v.by_all, u.by_all);
+  EXPECT_TRUE(v.undispatched.empty());
+  // The per-run digests: every run once, acceptance then coverage, in order, with its kinds; only the hardware-rounding
+  // kinds' runs are tagged hardware. (The trace device's captures are not the same bytes from pass to pass, so equal
+  // digests, salted against shipped, are graph-check's to show, on a GPU.)
+  const std::vector<::palladion::graph::check::Run> acc = acceptance_runs(), cov = coverage_runs();
+  ASSERT_EQ(u.runs.size(), acc.size() + cov.size());
+  ASSERT_EQ(v.runs.size(), u.runs.size());
+  for (std::size_t i = 0; i < u.runs.size(); ++i) {
+    const std::string& name = i < acc.size() ? acc[i].name : cov[i - acc.size()].name;
+    EXPECT_EQ(u.runs[i].name, name);
+    EXPECT_EQ(u.runs[i].coverage, i >= acc.size()) << name;
+    EXPECT_EQ(v.runs[i].name, name);
+    EXPECT_EQ(v.runs[i].kinds, u.runs[i].kinds) << name;
+    EXPECT_FALSE(u.runs[i].kinds.empty()) << name;
+    const bool hw = name.find(".hw8.") != std::string::npos || name.find(".hw16.") != std::string::npos;
+    if (u.runs[i].coverage) EXPECT_EQ(u.runs[i].hardware, hw) << name;
+  }
+  // The kinds only the coverage runs dispatch: the six hardware-rounding kinds and nothing else (the pointwise kinds
+  // alone are acceptance runs, compared with the CPU's model in PointwiseKindsEqualTheModel).
+  std::set<std::string> by_job, only;
+  for (const auto& r : u.runs)
+    if (!r.coverage) by_job.insert(r.kinds.begin(), r.kinds.end());
+  for (const auto& r : u.runs)
+    for (const std::string& k : r.kinds)
+      if (r.coverage && !by_job.count(k)) only.insert(k);
+  EXPECT_EQ(only, (std::set<std::string>{"g.hw16.F1", "g.hw16.F3", "g.hw16.F4", "g.hw8.F2", "g.hw8.F3", "g.hw8.F4"}));
+  std::string list;
+  for (const std::string& k : only) list += " " + k;
+  std::printf("kinds no acceptance run dispatches:%s\n", list.c_str());
+}
+
+// The cost arm's pool (salt.h's create_on_pool), which graph-check meets under validation: on 4 and 8 threads every
+// pipeline of the salted class is made, none refused, all distinct; then the snapshot warms and dispatches cleanly.
+TEST_P(Trace, TheSaltedClassOnAPool) {
+  for (const auto& [threads, salt] : {std::pair<std::uint32_t, std::uint32_t>{4, 0xF0C0FFE4u}, {8, 0xF0C0FFE8u}}) {
+    std::string e;
+    const auto snapshot = salted_world(salt, &e);
+    ASSERT_TRUE(snapshot) << e;
+    const std::vector<PipelineDecl> decls = warm_declarations(*snapshot, td_->device());
+    const Pool pool = create_on_pool(td_->device(), decls, threads);
+    EXPECT_EQ(pool.refused, 0u) << threads;
+    EXPECT_EQ(pool.distinct, decls.size()) << threads;
+    EXPECT_EQ(pool.made.size(), decls.size()) << threads;
+    Exec sx;
+    sx.device = &td_->device();
+    sx.settle = ex_.settle;
+    sx.registry = snapshot;
+    sx.pipelines = Pipelines::warm(*snapshot, td_->device(), nullptr, &e);
+    ASSERT_TRUE(sx.pipelines) << e;
+    const Dispatched v = dispatch_every(sx);
+    EXPECT_EQ(v.error, "") << threads;
+    EXPECT_TRUE(v.undispatched.empty()) << threads;
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(Classes, Trace, ::testing::Values(gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore),
+                         [](const auto& i) { return std::string(i.param == gpu::DeviceClass::AppleTile ? "apple_tile" : "vulkan_core"); });
+
+}  // namespace
+}  // namespace palladion::graph::check
