@@ -71,13 +71,17 @@ struct Capture {
   }
 };
 
-std::vector<std::uint8_t> snapshot(const perf::w3d::Workload& scene, bool overlay, bool movers_only = false) {
+enum class Shot { Workload, NoOverlay, Movers, Frozen };
+
+std::vector<std::uint8_t> snapshot(const perf::w3d::Workload& scene, Shot shot) {
   auto bytes = scene.snapshot(17);
-  if (overlay) return bytes;
+  if (shot == Shot::Workload) return bytes;
   std::unique_ptr<schema::FrameSnapshotT> snap(flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data())->UnPack());
-  if (movers_only) {
+  if (shot == Shot::Movers || shot == Shot::Frozen) {
     snap->view->steps.resize(1);
     for (auto& card : snap->tier1->cards) card->plane.resize(1);
+    if (shot == Shot::Frozen)
+      for (auto& draw : snap->tier1->draws) draw->model.resize(1);
   }
   snap->overlay->steps.resize(1);
   snap->overlay->steps.front()->draws.clear();
@@ -210,7 +214,7 @@ void fixture(Registry& r, const scene::FrameDescription& desc, const Overlay& y,
 void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& instance, const Plan& plan, bool overlay) {
   const auto& u = instance.units.front();
   const auto& wiring = plan.nodes[plan.picture].wiring[1];
-  ASSERT_EQ(wiring.size(), steps);
+  if (overlay) ASSERT_EQ(wiring.size(), steps);
   for (U k = 0; overlay && k < steps; ++k) {
     U checked = 0;
     for (U i = 0; i < u.slots.size(); ++i) {
@@ -286,7 +290,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace, const scene::Fram
   ASSERT_TRUE(inst.instance) << inst.error;
   ASSERT_EQ(inst.instance->units.size(), 1u);
   const auto& u = inst.instance->units.front();
-  ASSERT_EQ(u.judged.size(), steps);
+  ASSERT_EQ(u.judged.size(), scene::scene3_steps(desc));
   if (fold == Fold::Swept) {
     ASSERT_TRUE(view.local());
     ASSERT_GT(view.active(), 0u);
@@ -352,7 +356,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace, const scene::Fram
 void check_movers(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   const perf::w3d::Workload workload;
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
-  const auto bytes = snapshot(workload, false, true);
+  const auto bytes = snapshot(workload, Shot::Movers);
   ir::Diagnostics diagnostics;
   auto desc = scene::describe_snapshot(bytes, diagnostics);
   ASSERT_TRUE(desc);
@@ -363,8 +367,26 @@ void check_movers(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   Result whole, swept;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, *desc, resources, cache, shapes, {}, whole));
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, *desc, resources, cache, shapes, {}, swept, Fold::Swept));
+  // The two paths could agree by accidentally repeating the opening pose.
+  // Actually broadcast that pose through the same eight-step whole fold.
+  const auto frozen_bytes = snapshot(workload, Shot::Frozen);
+  auto first = scene::describe_snapshot(frozen_bytes, diagnostics);
+  ASSERT_TRUE(first);
+  ASSERT_FALSE(scene::validate_description(*first, steps).has_errors());
+  ASSERT_EQ(scene::scene3_steps(*first), 1u);
+  ASSERT_NE(first->scene3->hash, desc->scene3->hash);
+  Result frozen;
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, *first, resources, cache, shapes, {}, frozen));
   if (trace) return;  // recorded the graph and checked sizing, no shader results
   ASSERT_TRUE(std::ranges::any_of(whole.entity, [](U id) { return id != 0; }));
+  EXPECT_EQ(whole.entity, frozen.entity);
+  bool motion = false;
+  for (U i = 0; i < count; ++i)
+    if (std::memcmp(whole.linear.data() + 4 * i, frozen.linear.data() + 4 * i, 3 * sizeof(U))) {
+      motion = true;
+      break;
+    }
+  EXPECT_TRUE(motion) << "the whole frame is identical to eight copies of the opening pose";
   compare_pixels(whole, swept);
   const auto mismatch = std::ranges::mismatch(whole.linear, swept.linear);
   EXPECT_EQ(mismatch.in1, whole.linear.end()) << "first differing linear word " << mismatch.in1 - whole.linear.begin();
@@ -418,7 +440,7 @@ TEST(ViewControl, LegacyOverlayAfterOverlayFree) {
   ShapeCache shapes;
   for (bool with_overlay : {false, true}) {
     SCOPED_TRACE(with_overlay ? "moving bar" : "no overlay");
-    auto bytes = snapshot(workload, with_overlay);
+    auto bytes = snapshot(workload, with_overlay ? Shot::Workload : Shot::NoOverlay);
     ir::Diagnostics diagnostics;
     auto desc = scene::describe_snapshot(bytes, diagnostics);
     ASSERT_TRUE(desc);
@@ -444,7 +466,7 @@ TEST(ViewControl, LegacyOverlayAfterOverlayFree) {
 TEST(ViewControlTrace, EveryCapturedStepReachesItsOwnUpload) {
   const perf::w3d::Workload workload;
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
-  const auto bytes = snapshot(workload, true);
+  const auto bytes = snapshot(workload, Shot::Workload);
   ir::Diagnostics diagnostics;
   auto desc = scene::describe_snapshot(bytes, diagnostics);
   ASSERT_TRUE(desc);
