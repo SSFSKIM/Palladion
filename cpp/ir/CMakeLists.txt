@@ -70,7 +70,7 @@ target_compile_definitions(pld_ir PUBLIC PALLADION_SCHEMA_VERSION=${PALLADION_SC
 # schema above.
 pld_library(pld_ir_build SOURCES src/build.cpp PUBLIC_DEPS pld_ir pld_eval)
 
-add_executable(pld-ir tools/pld_ir.cpp)
+add_executable(pld-ir tools/pld_ir.cpp tools/step_record.cpp)
 target_compile_options(pld-ir PRIVATE -Wall -Wextra)
 target_link_libraries(pld-ir PRIVATE pld_ir_build)
 
@@ -78,6 +78,7 @@ pld_test(pld_ir_test
   SOURCES tests/hash_test.cpp tests/sensitivity_test.cpp tests/container_test.cpp
           tests/node_id_test.cpp tests/diagnostics_test.cpp tests/snapshot_test.cpp tests/keys_test.cpp tests/build_test.cpp
           tests/encode_plan_test.cpp tests/test_support.cpp tests/generated_clip_test.cpp tests/solve_cli_test.cpp
+          tests/external_build_test.cpp tools/step_record.cpp
   DEPS pld_ir_build)
 # generated_clip_test.cpp and solve_cli_test.cpp build their scenes with cpp/eval's test fixture (scene_build.h).
 target_include_directories(pld_ir_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
@@ -85,7 +86,7 @@ target_compile_definitions(pld_ir_test PRIVATE
   PALLADION_SCHEMA_FINGERPRINT="${PALLADION_SCHEMA_FINGERPRINT}"
   PALLADION_ASSET_ID_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/asset_ids.txt"
   PALLADION_PLD_IR="$<TARGET_FILE:pld-ir>")
-# solve_cli_test.cpp runs the tool itself (`pld-ir solve`).
+# solve_cli_test.cpp and external_build_test.cpp run the tool itself (`pld-ir solve`, `pld-ir build`).
 add_dependencies(pld_ir_test pld-ir)
 # Tests run under the self-check (self_check.h) in every build: each canonical
 # encoding the plan serves is compared with the reflective encoder's.
