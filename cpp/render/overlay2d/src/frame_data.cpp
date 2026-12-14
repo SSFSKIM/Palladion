@@ -90,7 +90,7 @@ Counters FrameData::counters() const {
   Counters c;
   for (const auto& s : slots_) {
     if (!s->ready.load(std::memory_order_acquire)) continue;
-    ++c.strip_builds;
+    c.strip_builds += s->builds;
     c.fresh_builders += s->section.fresh_builder ? 1 : 0;
     c.path_parses += s->section.path_parses;
   }
@@ -103,6 +103,7 @@ const Section* FrameData::build(const ir::Hash& h, const scene::Vec2& frame_size
     if (s->hash == h) slot = s.get();
   if (!slot) return nullptr;
   std::call_once(slot->once, [&] {
+    ++slot->builds;
     Section& sec = slot->section;
     sec.step = slot->step;
     PathCache& cache = thread_path_cache();

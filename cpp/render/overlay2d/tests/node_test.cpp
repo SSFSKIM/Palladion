@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <cstring>
+#include <latch>
 #include <thread>
 
 #include "capture.h"
@@ -333,12 +334,14 @@ TEST(Overlay2dNode, WorkersBuildingOneSectionAtOnceBuildItOnce) {
   constexpr int kWorkers = 8;
   std::vector<const Section*> seen(kWorkers, nullptr);
   std::vector<std::thread> workers;
+  std::latch start(kWorkers);  // every worker ready before any reaches the section: they contend
   for (int i = 0; i < kWorkers; ++i)
     workers.emplace_back([&, i] {
       tier0::ThreadPool pool(1);
       tier0::StripBuilder builder(pool);
       std::optional<regions::WorkerScope> scope;
       if (i % 2) scope.emplace(&builder, nullptr);  // leased and unleased workers alike
+      start.arrive_and_wait();
       seen[i] = f.data->build(d->overlay[0]->hash, d->view->frame_size, *f.ctx);
     });
   for (auto& w : workers) w.join();

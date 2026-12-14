@@ -91,6 +91,7 @@ struct FrameData {
     std::uint32_t step = 0;
     mutable std::once_flag once;
     mutable std::atomic<bool> ready{false};
+    mutable std::uint64_t builds = 0;  // entries into the build body (strip_builds' count); written only inside it
     mutable Section section;
   };
   std::vector<std::unique_ptr<Slot>> slots_;
