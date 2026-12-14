@@ -1,0 +1,71 @@
+palladion: started palladiond pid 1461 (build bae6c821ebeb782f) at /tmp/pkkp35ltdul/palladiond-bae6c821ebeb782f477f50eb14aafe2b.sock, idle exit 3600 s (default)
+{"scene": "foundation_seams", "label": "mmac", "ok": true, "wire_bytes": 31296, "frames": 1696, "package_sha256": "ef8a00b201f0e60cb608da07163ea3a11bb58e5ccbea204438794de158d8b626"}
+{"scene": "expr_surface", "label": "mmac", "ok": true, "wire_bytes": 6376, "frames": 540, "package_sha256": "ab69a2d455d190212f2f0da48be3c6383b60eb72590090f1918cfab8c7e9f43b"}
+{"scene": "vertex_form", "label": "mmac", "ok": true, "wire_bytes": 134976, "frames": 522, "package_sha256": "008411df9b24854e1f0e312c40cc9a205791a158ba2489f4f7bd97b26f841c13"}
+{"scene": "circle_area", "label": "mmac", "ok": true, "wire_bytes": 6088, "frames": 331, "package_sha256": "76969e18f12cb560884972e06cd57049ff70bacd7604331afc4f3104bdf56f1e"}
+{"scene": "camera_pixels", "label": "mmac", "ok": true, "wire_bytes": 11200, "frames": 180, "package_sha256": "36b3f311688d30a11f8c1004e115861f85922cc995f28cf3e589d686c150a9ed"}
+palladion: stopped palladiond pid 1461 at /tmp/pkkp35ltdul/palladiond-bae6c821ebeb782f477f50eb14aafe2b.sock
+mmac_foundation_seams_pld-ir_s1.txt: exit 0
+mmac_foundation_seams_pld-ir_s8.txt: exit 0
+mmac_foundation_seams_pld-scene_s1.txt: exit 0
+mmac_foundation_seams_pld-scene_s8.txt: exit 0
+mmac_expr_surface_pld-ir_s1.txt: exit 0
+mmac_expr_surface_pld-ir_s8.txt: exit 0
+mmac_expr_surface_pld-scene_s1.txt: exit 0
+mmac_expr_surface_pld-scene_s8.txt: exit 0
+mmac_vertex_form_pld-ir_s1.txt: exit 0
+mmac_vertex_form_pld-ir_s8.txt: exit 0
+mmac_vertex_form_pld-scene_s1.txt: exit 0
+mmac_vertex_form_pld-scene_s8.txt: exit 0
+mmac_circle_area_pld-ir_s1.txt: exit 0
+mmac_circle_area_pld-ir_s8.txt: exit 0
+mmac_circle_area_pld-scene_s1.txt: exit 0
+mmac_circle_area_pld-scene_s8.txt: exit 0
+mmac_camera_pixels_pld-ir_s1.txt: exit 0
+mmac_camera_pixels_pld-ir_s8.txt: exit 0
+mmac_camera_pixels_pld-scene_s1.txt: exit 0
+mmac_camera_pixels_pld-scene_s8.txt: exit 0
+== main (host-compiled) against mmac (MacBook-compiled), both 700b824ff
+{"scene": "foundation_seams", "tool": "pld-ir", "steps": 1, "lines": {"main": 1696, "mmac": 1696}, "compared": 1696, "differing": 1696, "frame_key_differing": 1696, "refused_lines": 0, "first_differing_frames": [0, 1, 2, 3, 4, 5, 6, 7]}
+{"scene": "foundation_seams", "tool": "pld-ir", "steps": 8, "lines": {"main": 1696, "mmac": 1696}, "compared": 1696, "differing": 1696, "frame_key_differing": 1696, "refused_lines": 0, "first_differing_frames": [0, 1, 2, 3, 4, 5, 6, 7]}
+{"scene": "foundation_seams", "tool": "pld-scene", "steps": 1, "lines": {"main": 1696, "mmac": 1696}, "compared": 1696, "differing": 1696, "frame_key_differing": 1696, "refused_lines": 0, "first_differing_frames": ["0", "1", "2", "3", "4", "5", "6", "7"]}
+{"scene": "foundation_seams", "tool": "pld-scene", "steps": 8, "lines": {"main": 1696, "mmac": 1696}, "compared": 1696, "differing": 1696, "frame_key_differing": 1696, "refused_lines": 0, "first_differing_frames": ["0", "1", "2", "3", "4", "5", "6", "7"]}
+{"scene": "expr_surface", "tool": "pld-ir", "steps": 1, "lines": {"main": 540, "mmac": 540}, "compared": 540, "differing": 540, "frame_key_differing": 540, "refused_lines": 0, "first_differing_frames": [0, 1, 2, 3, 4, 5, 6, 7]}
+{"scene": "expr_surface", "tool": "pld-ir", "steps": 8, "lines": {"main": 540, "mmac": 540}, "compared": 540, "differing": 540, "frame_key_differing": 540, "refused_lines": 0, "first_differing_frames": [0, 1, 2, 3, 4, 5, 6, 7]}
+{"scene": "expr_surface", "tool": "pld-scene", "steps": 1, "lines": {"main": 540, "mmac": 540}, "compared": 540, "differing": 540, "frame_key_differing": 540, "refused_lines": 0, "first_differing_frames": ["0", "1", "2", "3", "4", "5", "6", "7"]}
+{"scene": "expr_surface", "tool": "pld-scene", "steps": 8, "lines": {"main": 540, "mmac": 540}, "compared": 540, "differing": 540, "frame_key_differing": 540, "refused_lines": 0, "first_differing_frames": ["0", "1", "2", "3", "4", "5", "6", "7"]}
+{"scene": "vertex_form", "tool": "pld-ir", "steps": 1, "lines": {"main": 522, "mmac": 522}, "compared": 522, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "vertex_form", "tool": "pld-ir", "steps": 8, "lines": {"main": 522, "mmac": 522}, "compared": 522, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "vertex_form", "tool": "pld-scene", "steps": 1, "lines": {"main": 522, "mmac": 522}, "compared": 522, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "vertex_form", "tool": "pld-scene", "steps": 8, "lines": {"main": 522, "mmac": 522}, "compared": 522, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "circle_area", "tool": "pld-ir", "steps": 1, "lines": {"main": 331, "mmac": 331}, "compared": 331, "differing": 319, "frame_key_differing": 319, "refused_lines": 0, "first_differing_frames": [12, 13, 14, 15, 16, 17, 18, 19]}
+{"scene": "circle_area", "tool": "pld-ir", "steps": 8, "lines": {"main": 331, "mmac": 331}, "compared": 331, "differing": 320, "frame_key_differing": 320, "refused_lines": 0, "first_differing_frames": [11, 12, 13, 14, 15, 16, 17, 18]}
+{"scene": "circle_area", "tool": "pld-scene", "steps": 1, "lines": {"main": 331, "mmac": 331}, "compared": 331, "differing": 319, "frame_key_differing": 319, "refused_lines": 0, "first_differing_frames": ["12", "13", "14", "15", "16", "17", "18", "19"]}
+{"scene": "circle_area", "tool": "pld-scene", "steps": 8, "lines": {"main": 331, "mmac": 331}, "compared": 331, "differing": 320, "frame_key_differing": 320, "refused_lines": 0, "first_differing_frames": ["11", "12", "13", "14", "15", "16", "17", "18"]}
+{"scene": "camera_pixels", "tool": "pld-ir", "steps": 1, "lines": {"main": 180, "mmac": 180}, "compared": 180, "differing": 180, "frame_key_differing": 180, "refused_lines": 0, "first_differing_frames": [0, 1, 2, 3, 4, 5, 6, 7]}
+{"scene": "camera_pixels", "tool": "pld-ir", "steps": 8, "lines": {"main": 180, "mmac": 180}, "compared": 180, "differing": 180, "frame_key_differing": 180, "refused_lines": 0, "first_differing_frames": [0, 1, 2, 3, 4, 5, 6, 7]}
+{"scene": "camera_pixels", "tool": "pld-scene", "steps": 1, "lines": {"main": 180, "mmac": 180}, "compared": 180, "differing": 180, "frame_key_differing": 180, "refused_lines": 0, "first_differing_frames": ["0", "1", "2", "3", "4", "5", "6", "7"]}
+{"scene": "camera_pixels", "tool": "pld-scene", "steps": 8, "lines": {"main": 180, "mmac": 180}, "compared": 180, "differing": 180, "frame_key_differing": 180, "refused_lines": 0, "first_differing_frames": ["0", "1", "2", "3", "4", "5", "6", "7"]}
+{"left": "main", "right": "mmac", "fields_compared": {"pld-ir": ["frame", "view", "tier1", "overlay", "snapshot"], "pld-scene": ["frame", "sections_digest"]}, "differing_lines": 10942}
+== mmac (700b824ff, MacBook-compiled) against comp (the composite, MacBook-compiled)
+{"scene": "foundation_seams", "tool": "pld-ir", "steps": 1, "lines": {"mmac": 1696, "comp": 1696}, "compared": 1696, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "foundation_seams", "tool": "pld-ir", "steps": 8, "lines": {"mmac": 1696, "comp": 1696}, "compared": 1696, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "foundation_seams", "tool": "pld-scene", "steps": 1, "lines": {"mmac": 1696, "comp": 1696}, "compared": 1696, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "foundation_seams", "tool": "pld-scene", "steps": 8, "lines": {"mmac": 1696, "comp": 1696}, "compared": 1696, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "expr_surface", "tool": "pld-ir", "steps": 1, "lines": {"mmac": 540, "comp": 540}, "compared": 540, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "expr_surface", "tool": "pld-ir", "steps": 8, "lines": {"mmac": 540, "comp": 540}, "compared": 540, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "expr_surface", "tool": "pld-scene", "steps": 1, "lines": {"mmac": 540, "comp": 540}, "compared": 540, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "expr_surface", "tool": "pld-scene", "steps": 8, "lines": {"mmac": 540, "comp": 540}, "compared": 540, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "vertex_form", "tool": "pld-ir", "steps": 1, "lines": {"mmac": 522, "comp": 522}, "compared": 522, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "vertex_form", "tool": "pld-ir", "steps": 8, "lines": {"mmac": 522, "comp": 522}, "compared": 522, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "vertex_form", "tool": "pld-scene", "steps": 1, "lines": {"mmac": 522, "comp": 522}, "compared": 522, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "vertex_form", "tool": "pld-scene", "steps": 8, "lines": {"mmac": 522, "comp": 522}, "compared": 522, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "circle_area", "tool": "pld-ir", "steps": 1, "lines": {"mmac": 331, "comp": 331}, "compared": 331, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "circle_area", "tool": "pld-ir", "steps": 8, "lines": {"mmac": 331, "comp": 331}, "compared": 331, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "circle_area", "tool": "pld-scene", "steps": 1, "lines": {"mmac": 331, "comp": 331}, "compared": 331, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "circle_area", "tool": "pld-scene", "steps": 8, "lines": {"mmac": 331, "comp": 331}, "compared": 331, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "camera_pixels", "tool": "pld-ir", "steps": 1, "lines": {"mmac": 180, "comp": 180}, "compared": 180, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "camera_pixels", "tool": "pld-ir", "steps": 8, "lines": {"mmac": 180, "comp": 180}, "compared": 180, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "camera_pixels", "tool": "pld-scene", "steps": 1, "lines": {"mmac": 180, "comp": 180}, "compared": 180, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"scene": "camera_pixels", "tool": "pld-scene", "steps": 8, "lines": {"mmac": 180, "comp": 180}, "compared": 180, "differing": 0, "frame_key_differing": 0, "refused_lines": 0}
+{"left": "mmac", "right": "comp", "fields_compared": {"pld-ir": ["frame", "view", "tier1", "overlay", "snapshot"], "pld-scene": ["frame", "sections_digest"]}, "differing_lines": 0}
