@@ -1192,7 +1192,8 @@ struct RecordsWorld {
   World w;
   std::string error;  // the first registration refused
   explicit RecordsWorld(std::string make_form = "t.records", std::vector<std::string> use_table = {},
-                        bool unsized = false, std::uint32_t reach = 0) {
+                        bool unsized = false, std::uint32_t reach = 0, std::uint32_t row_bytes = 16,
+                        std::uint32_t use_reach = 0) {
     Component rows;
     rows.name = "rows";
     rows.kind = gpu::SlotKind::Bytes;
@@ -1213,12 +1214,16 @@ struct RecordsWorld {
     use.stage = Stage::Frame;
     use.inputs = {port("in", display()), port("table", records())};
     use.output = as_port(0);
+    if (use_reach) {
+      use.reach = [use_reach](std::span<const Value>) { return use_reach; };
+      use.entity = EntityRule::Keep;
+    }
     w.r.add_kind(std::move(use));
     Implementation m = impl("t.rec.make", "t.rec.make", "", {make_form, "", {}}, generic);
     if (!unsized)
-      m.exec.sizes = [](const SizeContext& c) {
+      m.exec.sizes = [row_bytes](const SizeContext& c) {
         Sizes s;
-        s.outputs = {{std::uint64_t(c.nodes[0]->params[0].u) * 16}};
+        s.outputs = {{std::uint64_t(c.nodes[0]->params[0].u) * row_bytes}};
         return s;
       };
     const auto add_one = [&](Implementation i) {
@@ -1263,12 +1268,14 @@ TEST(Records, AProducerAndAConsumerLowerAndInstantiate) {
   EXPECT_EQ(u.graph.slots[std::size_t(s)].bytes, 37u * 16u);
 }
 
-// T1 both ways: a Records product into a PerPixel port, and a picture into a Records port.
+// T1 both ways, on structure alone (Data and no coverage on each side): a Records table into t.grade's Data/PerPixel
+// field port, and a Data/PerPixel field into a Records port.
 TEST(Records, ARecordsProductFeedsOnlyARecordsPortAndARecordsPortReadsOnlyRecords) {
   RecordsWorld rw;
   ASSERT_EQ(rw.error, "");
   GraphBuilder a(*rw.w.snapshot());
-  const NodeRef t = a.add("t.tint", tint(0.2f), {{Input::of(a.add("t.rec.make", {Value::u32(4)}))}});
+  const NodeRef t = a.add("t.grade", {Value::f32(1)},
+                          {{Input::of(a.add("t.fill", den1()))}, {Input::of(a.add("t.rec.make", {Value::u32(4)}))}});
   a.picture(t);
   a.root(RootKind::Output, a.add("t.encode", {}, {{Input::of(t)}}));
   const BuildResult ra = a.build();
@@ -1276,7 +1283,7 @@ TEST(Records, ARecordsProductFeedsOnlyARecordsPortAndARecordsPortReadsOnlyRecord
   EXPECT_EQ(ra.rules(), (std::vector<std::string>{"T1"}));
   GraphBuilder b(*rw.w.snapshot());
   const NodeRef f = b.add("t.fill", den1());
-  const NodeRef u = b.add("t.rec.use", {}, {{Input::of(f)}, {Input::of(b.add("t.fill", den1()))}});
+  const NodeRef u = b.add("t.rec.use", {}, {{Input::of(f)}, {Input::of(b.add("t.field", {Value::u32(1)}))}});
   b.picture(u);
   b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(u)}}));
   const BuildResult rb = b.build();
@@ -1337,6 +1344,82 @@ TEST(Records, AReachOnANodeThatWritesRecordsIsRefused) {
   const BuildResult b = rw.graph();
   EXPECT_FALSE(b.graph);
   EXPECT_EQ(b.rules(), (std::vector<std::string>{"T11"}));
+}
+
+// A size that is no whole number of records is refused by name: a slot ending in part of a record could be published
+// and then not read back.
+TEST(Records, ARecordsSizeOfPartRecordsIsRefusedByName) {
+  RecordsWorld rw("t.records", {}, false, 0, 17);
+  ASSERT_EQ(rw.error, "");
+  const BuildResult b = rw.graph(3);
+  ASSERT_TRUE(b.graph);
+  const ResolvedPreset pr = rw.w.preset();
+  const Planned p = plan_of(*b.graph, pr, rw.w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver keep(rw.w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(rw.w.context(*b.graph, p.canonical, *p.plan, pr, keep));
+  EXPECT_FALSE(in.instance);
+  EXPECT_NE(in.error.find("51 bytes, which is no whole number of 16-byte records"), std::string::npos) << in.error;
+}
+
+// A node that reads Records and writes a raster may have reach (with its entity rule): it bounds what the node does to
+// its raster inputs, and the table is read whole. Such a node builds, lowers and instantiates.
+TEST(Records, ANodeThatReadsRecordsMayHaveReach) {
+  RecordsWorld rw("t.records", {}, false, 0, 16, 3);
+  ASSERT_EQ(rw.error, "");
+  const BuildResult b = rw.graph();
+  ASSERT_TRUE(b.graph) << (b.errors.empty() ? "" : b.errors[0].to_string());
+  const ResolvedPreset pr = rw.w.preset();
+  const Planned p = plan_of(*b.graph, pr, rw.w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver keep(rw.w.td->device(), Answer::Keep);
+  EXPECT_TRUE(instantiate(rw.w.context(*b.graph, p.canonical, *p.plan, pr, keep)).instance);
+}
+
+std::string all_errors(const BuildResult& r) {
+  std::string s;
+  for (const GraphError& e : r.errors) s += e.to_string() + "\n";
+  return s;
+}
+
+// T3 and T6 leave a table out: a kind turning a raster at half the frame's grid into a table (SrgbEncoded at stage 5,
+// so T2 and T5 hold) is neither a reduction of structure nor a read at another raster. A resampled port on a kind that
+// writes a table still wants a render-to-texture kind on its edge.
+TEST(Records, ATableFromARasterIsNoReductionAndReadsAtAnyRaster) {
+  Registry r;
+  register_test_kinds(r);
+  NodeKind src;
+  src.id = "t.rec.layer";
+  src.stage = Stage::Layer;
+  src.output = fixed({Domain::SrgbEncoded, Structure::PerPixel, Coverage::None, frame_raster(false, 2)});
+  ASSERT_TRUE(r.add_kind(std::move(src)));
+  NodeKind tab;
+  tab.id = "t.rec.tabulate";
+  tab.stage = Stage::Layer;
+  tab.inputs = {port("in", {Domain::SrgbEncoded, Structure::PerPixel, Coverage::None, {}})};
+  tab.output = fixed({Domain::SrgbEncoded, Structure::Records, Coverage::None, {}});
+  ASSERT_TRUE(r.add_kind(std::move(tab)));
+  NodeKind res;
+  res.id = "t.rec.resampled";
+  res.stage = Stage::Data;
+  PortDecl in = port("in", data());
+  in.resampled = true;
+  res.inputs = {in};
+  res.output = fixed(records());
+  ASSERT_TRUE(r.add_kind(std::move(res)));
+  const auto snap = r.freeze();
+  GraphBuilder b(*snap);
+  const NodeRef t = b.add("t.rec.tabulate", {}, {{Input::of(b.add("t.rec.layer", {}))}});
+  const NodeRef s = b.add("t.rec.resampled", {}, {{Input::of(b.add("t.field", {Value::u32(1)}))}});
+  const NodeRef f = b.add("t.fill", den1());
+  b.picture(f);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(f)}}));
+  b.root(RootKind::Ids, t);  // two roots on the tables, refused under "roots" (no ids port), so that both are built
+  b.root(RootKind::Ids, s);
+  const BuildResult r6 = b.build();
+  ASSERT_EQ(r6.errors.size(), 1u) << all_errors(r6);
+  EXPECT_EQ(r6.errors[0].rule, "T6") << all_errors(r6);
+  EXPECT_NE(r6.errors[0].to_string().find("t.rec.resampled"), std::string::npos) << all_errors(r6);
 }
 
 // A Records port declares no raster, coverage or resampling: none applies to a table.

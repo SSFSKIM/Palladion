@@ -447,19 +447,22 @@ BuildResult GraphBuilder::build() const {
     // render-to-texture kind, whose product is Data (T2), read on a port declared resampled; on a Data port not so
     // declared, a render-to-texture product is held to the node's raster, and any other Data product is read by
     // coordinates the kernel chooses, at whatever raster it has. A table of records (Records) has no raster: none is
-    // compared on a Records edge, nor with the raster of a node that writes Records.
-    for (std::size_t p = 0; p < a.inputs.size() && out.structure != Structure::Records; ++p) {
+    // compared on a Records edge, nor with the raster of a node that writes Records (a resampled port still wants a
+    // render-to-texture kind on its edge, which compares no raster).
+    for (std::size_t p = 0; p < a.inputs.size(); ++p) {
       const PortDecl& port = k.inputs[p];
       for (std::size_t e = 0; e < a.inputs[p].size(); ++e) {
         const Input& in = a.inputs[p][e];
-        if (!in_types[p][e] || in_types[p][e]->structure == Structure::Records || port.structure == Structure::Records)
-          continue;
+        if (!in_types[p][e]) continue;
         const std::optional<std::uint32_t> from = producer(in);
         if (port.resampled) {
           const bool rtt = from && kinds[alias[*from]]->conversion == Conversion::RenderToTexture;
           if (!rtt) c.error("T6", port.name, "a resampled port with no render-to-texture kind on the edge");
           continue;
         }
+        if (in_types[p][e]->structure == Structure::Records || port.structure == Structure::Records ||
+            out.structure == Structure::Records)
+          continue;
         const Raster& r = in_types[p][e]->raster;
         if (port.domain == Domain::Data) {
           const bool rtt = from && kinds[alias[*from]]->conversion == Conversion::RenderToTexture;
