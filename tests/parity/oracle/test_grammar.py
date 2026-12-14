@@ -69,6 +69,9 @@ def test_every_sampled_case_keeps_its_operands_and_its_pins() -> None:
         probs = operand_problems(case) + grammar.pin_problems(case)
         if DOUBLE_PIN.search(grammar.sdk_text(case)):
             probs.append("two pins on one SDK item")
+        keys = [n["key"] for _k, n in grammar._morph_nodes(case) if n.get("key")]
+        if len(keys) != len(set(keys)):
+            probs.append(f"two FadeTransforms keyed alike: {keys}")
         if probs:
             bad[seed] = probs
     assert not bad, dict(list(bad.items())[:5])
@@ -130,3 +133,36 @@ def test_pins_whose_origins_differ_are_found(timeline) -> None:
 ])
 def test_pins_at_the_scenes_start_stand(timeline) -> None:
     assert grammar.pin_problems({"timeline": timeline}) == []
+
+
+# a root pin before the time already used (v1.2's seed 133), an .until shorter than its node (a negative lead-in)
+LEAF = {"k": "leaf", "cls": "Indicate", "objs": ["z"], "target": None, "args": [], "kw": {"run_time": 0.77}}
+
+
+@pytest.mark.parametrize("timeline", [
+    [{"op": "play", "items": [{**LEAF, "kw": {"run_time": 2.05}}], "pin": None},
+     {"op": "play", "items": [LEAF], "pin": {"at": 0.3}}],
+    [{"op": "wait", "t": 1.0}, {"op": "play", "items": [LEAF], "pin": {"at": 0.5}}],
+    [{"op": "play", "items": [{**LEAF, "pin": {"until": 0.62}}], "pin": None}],
+    [{"op": "play", "items": [{**LEAF, "kw": {}, "pin": {"until": 0.85}}], "pin": None}],  # run_time dropped: 1.0
+])
+def test_pins_no_side_can_meet_are_found(timeline) -> None:
+    assert grammar.pin_problems({"fps": 10, "timeline": timeline})
+
+
+def test_a_pin_after_the_time_used_stands() -> None:
+    tl = [{"op": "wait", "t": 1.0}, {"op": "play", "items": [LEAF], "pin": {"at": 1.3}}]
+    assert grammar.pin_problems({"fps": 10, "timeline": tl}) == []
+
+
+def test_an_until_pin_is_spelled_with_the_releases_lead_in_on_the_sdk() -> None:
+    case = {"fps": 10, "objects": {"z": {"cls": "Dot", "at": [0, 0]}}, "setup": [], "tail": 0,
+            "timeline": [{"op": "play", "items": [{**LEAF, "pin": {"until": 1.27}}], "pin": None}]}
+    assert "TL.Sequential(Wait(0.5), Indicate(z, run_time=0.77).until(1.27))" in grammar.sdk_text(case)
+    assert grammar.release_text(case["timeline"][0]["items"][0]) == "Succession(Wait(0.5), Indicate(z, run_time=0.77))"
+
+
+def test_keyed_fade_transforms_still_occur_each_with_its_own_key() -> None:
+    keyed = [n["key"] for seed in range(1, 3001) for _k, n in grammar._morph_nodes(grammar.sample(seed))
+             if n.get("key")]
+    assert len(keyed) > 50 and set(keyed) >= {"k0", "k1"}

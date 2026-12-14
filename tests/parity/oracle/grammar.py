@@ -36,7 +36,7 @@ from __future__ import annotations
 import json
 import random
 
-GRAMMAR_VERSION = "oracle-v1.2"
+GRAMMAR_VERSION = "oracle-v1.3"
 UPDATER = {"signature": "(m, dt)", "body": "m.shift(RIGHT * dt * 0.1)",
            "why": "every watched updater takes dt in v1, so no Wait freezes while a watched object is on the scene"}
 FPS = (10, 30, 60)
@@ -254,7 +254,12 @@ def sdk_text(case: dict, clock: str = "manim") -> str:
         else:
             si = "{" + ", ".join(f"{float(a)!r}: {b!r}" for a, b in n["speedinfo"]) + "}"
             t = f"ChangeSpeed({_join(node(n['member']), si, kw(n.get('kw', {})))})"
-        return t + _pin(n.get("pin"))
+        pin = n.get("pin")
+        if pin and "until" in pin:  # the SDK's fixed content cannot be held to an end: the release's lead-in, spelled
+            gap = round(pin["until"] - _dur(n), 9)
+            t = f"{t}.until({pin['until']!r})"
+            return f"TL.Sequential(Wait({gap!r}), {t})" if gap > 0 else t
+        return t + _pin(pin)
 
     lines = [SDK_PREAMBLE, f"s = TL.Scene(fps={case['fps']}, frame_clock={clock!r})"]
     specs = case["objects"]
@@ -371,7 +376,8 @@ def sample(seed: int) -> dict:
         fg = r.sample(present, min(len(present), r.choice((1, 2))))
         setup.append({"op": "add_foreground", "objs": fg})
     timeline = []
-    t_nom = 0.0
+    tick = 1.0 / fps
+    t_up = 0.0  # a bound on the scene time used so far (`scene_time_bound`): a root pin is drawn only after it
     chain = r.random() < 0.12
     if chain:  # a chain of ReplacementTransform across plays: a -> b -> c -> z -> a ...
         k = r.randint(2, 6)
@@ -379,15 +385,17 @@ def sample(seed: int) -> dict:
         for i in range(k):
             src, dst = seq[i % 4], seq[(i + 1) % 4]
             timeline.append({"op": "play", "items": [_leaf("ReplacementTransform", [src], dst, r, fps)], "pin": None})
+            t_up += duration(timeline[-1]["items"][0]) + tick
     for _ in range(r.randint(1, 3)):
         u = r.random()
         if u < 0.15:
             timeline.append({"op": r.choice(("add", "remove")), "objs": [r.choice(SUBJECTS)]})
         elif u < 0.3:
             timeline.append({"op": "wait", "t": r.choice(RUN_TIMES)})
+            t_up = None if t_up is None else t_up + timeline[-1]["t"] + tick
         pin = None
-        if r.random() < 0.12:
-            pin = {"at": round(t_nom + r.choice((0.3, 1.0)), 3)}
+        if t_up is not None and r.random() < 0.12:
+            pin = {"at": round(t_up + r.choice((0.3, 1.0)), 3)}
         # a member's pin is seconds from the scene's start on the SDK side and from its parent's on the release's:
         # members are pinned only in an unpinned play at the scene's start (`pin_problems`)
         st = {"used": set(), "touched": set(), "animated": set(), "cs": 0}
@@ -397,7 +405,12 @@ def sample(seed: int) -> dict:
         timeline.append(play)
         items, pin = play["items"], play["pin"]
         ds = [duration(n) for n in items]
-        t_nom = (pin["at"] if pin else t_nom) + (max(ds) if all(d is not None for d in ds) else 3.0)
+        if t_up is not None:
+            start = pin["at"] + tick if pin else t_up
+            t_up = start + max(ds) + tick if all(d is not None for d in ds) else None
+    for i, (_k, n) in enumerate((k, n) for k, n in _morph_nodes({"timeline": timeline})
+                                if n["cls"] == "FadeTransform" and n.get("key")):
+        n["key"] = f"k{i}"  # a FadeTransform's own key, one per scene: two would share their copies' node keys
     return {"id": f"v1-{seed}", "version": GRAMMAR_VERSION, "seed": seed, "fps": fps, "objects": dict(POOL),
             "watched": list(WATCHED), "updater": UPDATER["signature"], "setup": setup, "timeline": timeline,
             "tail": 1.0}
@@ -408,19 +421,37 @@ SEQUENTIAL = ("MySequential", "StructuralSeq")  # timeline groups whose first me
 
 
 def pin_problems(case: dict) -> list:
-    """Where the release's pin and the SDK's mean different times: a pin whose release origin (its parent's start)
-    is not the scene's start, which is the SDK's `.at` / `.until` origin. A member pin stands only in a play at the
-    scene's start (after nothing but adds and removes), itself unpinned, under unpinned timeline groups each
-    starting with the play; so no item carries two pins (a lone item's pin and its play's spell as two `.at`s)."""
+    """Where the release's pin and the SDK's mean different times, or no time: a pin whose release origin (its
+    parent's start) is not the scene's start, which is the SDK's `.at` / `.until` origin; an `.until` before its
+    node's own length (a negative lead-in); a root pin before the scene time already used (`scene_time_bound`). A
+    member pin stands only in a play at the scene's start (after nothing but adds and removes), itself unpinned,
+    under unpinned timeline groups each starting with the play; so no item carries two pins (a lone item's pin and
+    its play's spell as two `.at`s)."""
     out = []
     at0 = True
+    tick = 1.0 / case.get("fps", 10)
+    t_up = 0.0
     for si, st in enumerate(case["timeline"]):
         if st["op"] != "play":
             at0 = at0 and st["op"] in ("add", "remove")
+            if st["op"] == "wait" and t_up is not None:
+                t_up += st["t"] + tick
             continue
+        ds = [duration(n) for n in st["items"]]
+        d = max(ds) if all(x is not None for x in ds) else None
+        pin, start = st.get("pin"), t_up
+        if pin:
+            lead = pin["at"] if "at" in pin else (None if d is None else pin["until"] - d)
+            if t_up is None or lead is None or lead < t_up - 1e-9:
+                out.append(f"{si}: a root pin at {lead} before the scene time already used ({t_up})")
+            start = None if lead is None else lead + tick
+        t_up = None if start is None or d is None else start + d + tick
 
         def walk(n, ok, where):
-            if n.get("pin"):
+            pin = n.get("pin")
+            if pin and "until" in pin and (_dur(n) is None or pin["until"] < _dur(n) - 1e-9):
+                out.append(f"{where}: an .until before its node's own length")
+            if pin:
                 if not ok:
                     out.append(f"{where}: {n.get('cls', n['k'])} pinned where its parent does not start the scene")
                 ok = False  # its members' origin is its own start
