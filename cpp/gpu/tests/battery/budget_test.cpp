@@ -178,19 +178,31 @@ TEST(Budget, ASteadyLoopMakesNoMemoryAndThePoolFallsToItsBoundAtTheIdlePoint) {
     ASSERT_TRUE(write);
     const Frame4K F;
     const Reservation need = d->need(F.g);
+    // The loop's bound, declared: three frames in flight and a fourth admitted. Held at once before the loop, so the
+    // pool holds that many frames' chunks whatever the device's speed (a fast GPU may never have more than three out
+    // by any given frame), and the loop, which never exceeds it, makes none.
+    constexpr uint32_t kDepth = 3;
+    {
+        std::vector<std::shared_ptr<Frame>> held;
+        for (uint32_t i = 0; i <= kDepth; ++i) {
+            Admission a = d->admit(d->frameBudget(), need);
+            ASSERT_TRUE(a.frame) << a.what;
+            held.push_back(a.frame);
+        }
+        for (auto& f : held) f->release();
+    }
+    const testkit::FramePool warm = testkit::framePool(*d);
     std::deque<Serial> inFlight;
-    testkit::FramePool warm;
     for (uint32_t i = 0; i < 240; ++i) {
         Admission a = d->admit(d->frameBudget(), need);
         ASSERT_TRUE(a.frame) << a.what;
         inFlight.push_back(submit4K(*d, *write, F, a.frame, i).serial);
-        while (inFlight.size() > 3) {
+        while (inFlight.size() > kDepth) {
             d->wait(inFlight.front());
             inFlight.pop_front();
         }
         const auto p = testkit::framePool(*d);
         ASSERT_LE(p.bytes, p.limit) << "frame " << i;
-        if (i == 30) warm = p;
     }
     while (!inFlight.empty()) {
         d->wait(inFlight.front());
@@ -212,7 +224,7 @@ TEST(Budget, ASteadyLoopMakesNoMemoryAndThePoolFallsToItsBoundAtTheIdlePoint) {
     const auto end = testkit::framePool(*d);
     const testkit::Reclaim rc = testkit::reclaim(*d);
     std::printf("[gpu-battery] %s: the loop's pool held %.1f MB in %llu chunks (%.1f MB of them idle as its last wait "
-                "returned; %llu made, %llu freed by frame 30); after the idle point (%.0f ms later; reclaim steps %llu, "
+                "returned; %llu made, %llu freed by the provision); after the idle point (%.0f ms later; reclaim steps %llu, "
                 "idle frees %llu), %.1f MB in %llu chunks, %.1f MB idle\n",
                 testkit::executor().c_str(), double(after.bytes) / 1e6, (unsigned long long)after.chunks,
                 double(after.idleBytes) / 1e6, (unsigned long long)warm.made, (unsigned long long)warm.freed, settledMs,

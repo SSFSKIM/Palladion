@@ -389,6 +389,9 @@ class VkList final : public NativeList {
 public:
     VkList(VkBackend& b, const ListContext& ctx);
     ~VkList() override;
+    // Its command set back to the pool, once the device has ended the submission that ran it (VkBackend::complete):
+    // its destruction then gives nothing back.
+    void giveBack();
     void open(const PassOpen&) override;
     void dispatch(Pipeline&, const void*, uint32_t, uint32_t, uint32_t, uint32_t) override;
     void dispatchIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
@@ -544,6 +547,7 @@ public:
     double tsPeriod = 1.0;
     bool validation = false;
     bool submissionTiming = false;           // DeviceOptions::submissionTiming
+    bool poison = false;                     // DeviceOptions::poison: GPU-only buffers keep a host view (makeBuffer)
     std::atomic<uint64_t> timingWork{0};     // submissions recorded with timing work of their own
     ValidationState validationRead;
 
@@ -718,6 +722,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     if (opt.validation && !haveValidation) return fail("validation asked for, and VK_LAYER_KHRONOS_validation is not found");
     validation = opt.validation;
     submissionTiming = opt.submissionTiming;
+    poison = opt.poison;
     vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
     std::vector<VkExtensionProperties> iexts(n);
     vkEnumerateInstanceExtensionProperties(nullptr, &n, iexts.data());
@@ -1260,7 +1265,16 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
         case MemKind::Readback: type = memoryType(req.memoryTypeBits, {V | C | H, V | C}); break;
         case MemKind::Staging: type = memoryType(req.memoryTypeBits, {V | C}); break;
         case MemKind::Stream: type = memoryType(req.memoryTypeBits, {L | V | C, V | C}); break;
-        default: type = memoryType(req.memoryTypeBits, {L | V | C, L}); break;
+        // What the host writes (Resident: ResidentRange::cpu, a staged copy's target) keeps the host-visible
+        // device-local type. What only the GPU touches (scratch, products, surfaces) takes plain device-local memory:
+        // the driver gives the host-visible device-local type about 10.5 GB of a 24.15 GB heap on the L4 (driver
+        // 615.71.10), reported by neither the heap size nor the budget extension, so a frame budget of half the heap
+        // was refused inside it. Under poison they keep a host view, which the binding's fill writes. On unified
+        // memory (lavapipe, KosmicKrisp) every device-local type is host-visible, so nothing changes there.
+        case MemKind::Resident: type = memoryType(req.memoryTypeBits, {L | V | C, L}); break;
+        default:
+            type = poison ? memoryType(req.memoryTypeBits, {L | V | C, L}) : memoryType(req.memoryTypeBits, {L});
+            break;
     }
     if (type == ~0u) {
         vkDestroyBuffer(dev, out.buffer, nullptr);
@@ -1364,6 +1378,7 @@ class VkUpload final : public NativeUpload {
 public:
     VkUpload(VkBackend& b, CmdSet s) : b(b), set(s) {}
     ~VkUpload() override { b.giveSet(set); }
+    void giveBack() { b.giveSet(std::exchange(set, CmdSet{})); }  // as VkList::giveBack
     VkBackend& b;
     CmdSet set;
 };
@@ -1871,6 +1886,10 @@ VkList::~VkList() {
     b.giveSet(set);
 }
 
+void VkList::giveBack() {
+    if (ended) b.giveSet(std::exchange(set, CmdSet{}));
+}
+
 void VkList::barriers(std::span<const Command> cmds) {
     for (const Command& c : cmds)
         if (c.kind == Command::Barrier) b.recordBarrier(set.cb, c.barrier);
@@ -2253,6 +2272,25 @@ void VkBackend::complete() {
         if (observerOn.load(std::memory_order_relaxed)) {
             const uint64_t stamp = endedOnHost(serial);
             hostEnd = stamp && stamp < sight ? stamp : sight;
+        }
+        // Its command sets go back to the pool before the core is told it ended (backendFinished delivers it): the
+        // device has ended them (the timeline passed its serial) and their timestamps are read. A loop whose slot
+        // comes back with the delivery then holds at most its depth's sets, never one frame's more, so a depth the
+        // pool has served makes none (gpu.h, "A steady frame frees nothing and creates nothing"). The lists and
+        // copies, which go with the last reference to the record, then give nothing back.
+        {
+            std::vector<CmdSet> glue;
+            {
+                std::lock_guard<std::mutex> l(m);
+                glue = std::move(f->glue);
+            }
+            for (CmdSet& g : glue) giveSet(g);
+            if (f->rec) {
+                for (const auto& n : f->rec->nativeUploads) static_cast<VkUpload&>(*n).giveBack();
+                for (const SegmentRec& s : f->rec->segments)
+                    for (const auto& n : s.native)
+                        if (n) static_cast<VkList&>(*n).giveBack();
+            }
         }
         core->backendFinished(serial, failed, failed ? f->what : std::string(), start, end, hostEnd);
         popFront(serial);

@@ -307,6 +307,9 @@ class MtlList final : public NativeList {
 public:
     MtlList(MtlBackend& b);
     ~MtlList() override;
+    // Its allocator, command buffers, table and push chunks back to the pools, once the device has ended the submission
+    // that ran it (the completion, as on Vulkan): its destruction then gives none of them back.
+    void giveBack();
     void open(const PassOpen&) override;
     void dispatch(Pipeline&, const void*, uint32_t, uint32_t, uint32_t, uint32_t) override;
     void dispatchIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
@@ -1421,6 +1424,16 @@ MtlList::~MtlList() {
     if (!timestamps.empty()) b.giveBackTimestamps(timestamps);
 }
 
+void MtlList::giveBack() {
+    if (!ended) return;
+    Pool pool;
+    std::erase_if(pieces, [](const Piece& p) { return !p.committed; });  // released, not reused (as ~MtlList)
+    b.giveBack(allocator, pieces, b.apiValidation ? nil : table, chunks);
+    if (b.apiValidation && table) countDriver(DriverOp::Released, DriverClass::ValidationArgumentTable);
+    allocator = nil, table = nil;
+    pieces.clear(), chunks.clear();
+}
+
 void MtlList::endEncoder() {
     if (encoder) [encoder endEncoding];
     encoder = nil;
@@ -1703,6 +1716,15 @@ public:
         if (committed) pieces.push_back({cmd, false, false, true});
         std::vector<id<MTLBuffer>> none;
         b.giveBack(allocator, pieces, nil, none);
+    }
+    void giveBack() {  // as MtlList::giveBack; one never committed stays for the destructor to release
+        if (!committed) return;
+        Pool pool;
+        std::vector<Piece> pieces{{cmd, false, false, true}};
+        std::vector<id<MTLBuffer>> none;
+        b.giveBack(allocator, pieces, nil, none);
+        allocator = nil, cmd = nil;
+        committed = false;
     }
     MtlBackend& b;
     id<MTL4CommandAllocator> allocator;
@@ -2064,6 +2086,28 @@ void MtlBackend::complete() {
                 std::chrono::duration_cast<std::chrono::nanoseconds>(signalled.time_since_epoch()).count());
             const uint64_t stamp = endStamps.get(serial);
             hostEnd = stamp && stamp < sight ? stamp : sight;
+        }
+        // Its command buffers, allocators, tables and push chunks go back before the core is told it ended, as on
+        // Vulkan: a loop whose slot comes back with the delivery then holds at most its depth's, never one frame's more.
+        {
+            std::vector<Piece> head;
+            id<MTL4CommandAllocator> headAllocator = nil;
+            {
+                std::lock_guard<std::mutex> l(m);
+                head = std::move(f->head);
+                headAllocator = f->headAllocator;
+                f->headAllocator = nil;
+                head.erase(head.begin(), head.begin() + f->borrowed);  // ~MtlUpload's, given back with the uploads
+                f->head.clear(), f->borrowed = 0;
+            }
+            std::vector<id<MTLBuffer>> none;
+            giveBack(headAllocator, head, nil, none);
+            if (f->rec) {
+                for (const auto& n : f->rec->nativeUploads) static_cast<MtlUpload&>(*n).giveBack();
+                for (const SegmentRec& s : f->rec->segments)
+                    for (const auto& n : s.native)
+                        if (n) static_cast<MtlList&>(*n).giveBack();
+            }
         }
         // What its end releases goes before the core is told: a held free the core asks again after this delivery
         // finds its objects gone (heldFrees).
