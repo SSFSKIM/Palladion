@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from palladion import Add, AddUpdater, Dot, RemoveUpdater, SuspendUpdating, VGroup, VMobject
+from palladion import Add, AddUpdater, Dot, RemoveUpdater, ResumeUpdating, SuspendUpdating, VGroup, VMobject
 from palladion.animation import bake
 from palladion.animation.do import Do
 from palladion.animation.updaters import UpdaterRefused
@@ -747,3 +747,212 @@ def test_a_step_that_pickles_its_object_is_refused(pld_ir):
     s = scene(d, timeline=Sequential(Wait(0.1)))
     with bake.forced(s), pytest.raises(DiagnosticError, match="BAKE_MAKES_MOBJECT"):
         bake.record(s)
+
+
+# -- an ancestor left suspended while a member's updating is resumed ---------------------------------
+
+_LEFT_SUSPENDED = (r"shift_right, attached to <Dot key='c'> at test_bake_faithful\.py:\d+, runs while <VGroup.*> "
+                   r"above it is suspended \(the (SuspendUpdating|suspend_updating) at test_bake_faithful\.py:\d+\): "
+                   r"Manim's update of <VGroup.*> returns before it reaches <Dot key='c'>")
+
+
+def _member_resumed(clock, how, resume):
+    c = dot("c")
+    p = VGroup(c)
+    c.add_updater(shift_right)
+    s = Scene(fps=FPS, frame_clock=clock)
+    s.add(p)
+    if how == "line":
+        p.suspend_updating()
+        s.timeline = Sequential(Wait(0.2), resume(p, c), Wait(0.2))
+    else:
+        s.timeline = Sequential(Wait(0.2), SuspendUpdating(p), Wait(0.2), resume(p, c), Wait(0.2))
+    return s
+
+
+@pytest.mark.parametrize("how", ["item", "line"])
+@pytest.mark.parametrize("clock", ["exact", "manim"])
+def test_a_member_resumed_alone_under_an_ancestor_left_suspended_is_refused(pld_ir, clock, how):
+    """Manim's update of a suspended object returns before its members, however its suspension
+    began (an item on the timeline, or a call before it, which head 1's check names): a
+    member's own resume does not bring its updater back while the ancestor stays suspended."""
+    s = _member_resumed(clock, how, lambda p, c: ResumeUpdating(c))
+    with bake.forced(s), pytest.raises(UpdaterRefused, match=_LEFT_SUSPENDED if how == "item" else _BLOCKED):
+        bake.record(s)
+
+
+@pytest.mark.parametrize("clock", ["exact", "manim"])
+def test_the_ancestor_resumed_with_its_family_builds(pld_ir, clock):
+    s = _member_resumed(clock, "item", lambda p, c: ResumeUpdating(p))
+    with bake.forced(s):
+        got = baked(s)
+    assert [t.frames for t in got.tracks if t.prop == "translation"] == [(0, 2), (4, 6)]
+
+
+# -- a working value on the frame of an instant edit -------------------------------------------------
+
+def _instant(edit, clock="exact"):
+    d, e = dot("d"), dot("e", 1.0)
+    d.add_updater(shift_right)
+    cache = []
+
+    def follow(m):
+        if not cache:
+            cache.append(d.get_x())  # read once, on its first call: the frame of the edit
+        m.set_y(cache[0])
+
+    s = Scene(fps=FPS, frame_clock=clock)
+    s.add(d, e)
+    s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, shift_right), Wait(0.1), edit(d), AddUpdater(e, follow),
+                            Wait(0.2))
+    return s
+
+
+@pytest.mark.parametrize("clock", ["exact", "manim"])
+def test_a_read_after_an_instant_edit_of_a_baked_property_is_refused(pld_ir, clock):
+    """The instant edit at the frame where the reader's window opens comes before the reader's
+    first call there, so the bake's value from before it is not the release's."""
+    s = _instant(lambda d: d.animate(run_time=0).set_x(4.0), clock)
+    with bake.forced(s), pytest.raises(DiagnosticError, match=ANIMATED_READ):
+        bake.record(s)
+
+
+def test_a_read_after_an_instant_edit_of_another_property_builds(pld_ir):
+    s = _instant(lambda d: d.animate(run_time=0).set_fill(opacity=0.2))
+    with bake.forced(s):
+        got = baked(s)
+    (t,) = [t for t in got.tracks if t.prop == "translation" and t.frames[0] == 3]
+    assert [v[1] for v in t.values] == pytest.approx([0.2, 0.2, 0.2])
+
+
+# -- a generator's seed: the call's own arguments over a partial's ------------------------------------
+
+@pytest.mark.parametrize("make", [
+    lambda: functools.partial(np.random.default_rng, seed=7)(seed=None),
+    lambda: functools.partial(random.Random, x=7)(x=None),
+    lambda: functools.partial(np.random.default_rng, seed=7)(**{"seed": None}),
+], ids=["numpy", "random", "spread"])
+def test_a_partials_seed_overridden_with_none_is_refused(pld_ir, make):
+    def jitter(m):
+        g = make()
+        m.set_x(0.0 * g.random())
+
+    d = dot("d")
+    d.add_updater(jitter)
+    s = scene(d, timeline=Sequential(Wait(0.2)))
+    with bake.forced(s), pytest.raises(DiagnosticError, match="BAKE_UNSEEDED_GENERATOR"):
+        bake.record(s)
+
+
+@pytest.mark.parametrize("make", [
+    lambda: functools.partial(np.random.default_rng, seed=None)(seed=7),
+    lambda: functools.partial(random.Random, x=None)(x=7),
+], ids=["numpy", "random"])
+def test_a_partials_missing_seed_given_at_the_call_builds(pld_ir, make):
+    def jitter(m):
+        g = make()
+        m.set_x(0.1 * g.random())
+
+    d = dot("d")
+    d.add_updater(jitter)
+    s = scene(d, timeline=Sequential(Wait(0.2)))
+    with bake.forced(s):
+        baked(s)
+
+
+def test_a_seed_spread_from_a_dict_is_refused_as_unseen_and_the_named_seed_builds(pld_ir):
+    """A seed passed through `**` is not seen by the bake: refused with its facts, and the remedy,
+    a number as the seed where the step makes the generator, builds."""
+    kw = {"seed": 7}
+
+    def spread(m):
+        m.set_x(0.1 * np.random.default_rng(**kw).random())
+
+    def named(m):
+        m.set_x(0.1 * np.random.default_rng(7).random())
+
+    d = dot("d")
+    d.add_updater(spread)
+    s = scene(d, timeline=Sequential(Wait(0.2)))
+    with bake.forced(s), pytest.raises(DiagnosticError, match=r"BAKE_UNSEEDED_GENERATOR.*whose arguments it spreads "
+                                                              r"with \* or \*\*.*Fix: Give the generator a number"):
+        bake.record(s)
+    e = dot("e")
+    e.add_updater(named)
+    s = scene(e, timeline=Sequential(Wait(0.2)))
+    with bake.forced(s):
+        baked(s)
+
+
+# -- which updater of a handle's call wrote the value refused ---------------------------------------
+
+def _follow_and_shade(follow):
+    d, e = dot("d"), dot("e")
+
+    def shade(m):
+        m.set_fill(opacity=0.5)
+
+    d.add_updater(follow(e))
+    d.add_updater(shade)
+    return scene(d, e, timeline=Sequential(e.animate(run_time=0.3).shift(C.UP)))
+
+
+def _follows(e):
+    def follow(m):
+        m.set_y(e.get_y())
+
+    return follow
+
+
+def _follow_of(e, m):
+    m.set_y(e.get_y())
+
+
+def test_an_animated_read_is_named_by_the_updater_that_made_it(pld_ir):
+    s = _follow_and_shade(_follows)
+    with bake.forced(s), pytest.raises(DiagnosticError, match=ANIMATED_READ) as e:
+        bake.record(s)
+    assert "the updater follow at test_bake_faithful.py:" in str(e.value) and "shade" not in str(e.value)
+
+
+def test_an_animated_read_by_a_partial_is_named_with_its_functions_line(pld_ir):
+    s = _follow_and_shade(lambda e: functools.partial(_follow_of, e))
+    with bake.forced(s), pytest.raises(DiagnosticError, match=ANIMATED_READ) as e:
+        bake.record(s)
+    assert "the updater _follow_of at test_bake_faithful.py:" in str(e.value) and "an unknown line" not in str(e.value)
+
+
+# -- the stand-in classes: made whole or not at all --------------------------------------------------
+
+class Kinded(Dot):
+    def __init_subclass__(cls, *, kind, **kwargs):
+        super().__init_subclass__(**kwargs)
+
+
+def test_a_class_the_bake_cannot_stand_in_for_is_refused_and_undoes_the_others():
+    d, k = dot("d"), _keyed(Kinded, "k")
+    with pytest.raises(UpdaterRefused, match=r"Kinded's __init_subclass__ raises TypeError"):
+        with bake._redirected([k, d]):
+            pass
+    assert type(d) is Dot and type(k) is Kinded
+
+
+def test_a_builder_call_inside_a_step_is_refused_and_leaves_the_call_whole():
+    d, other = dot("d"), dot("o")
+    seen = []
+
+    def inner(m):
+        m.set_x(9.0)
+
+    def outer(m):
+        try:
+            bake.Builder(_Fixed({})).call(other, [(inner, None)], 0)
+        except RuntimeError as e:
+            seen.append(str(e))
+        m.set_x(2.0)
+
+    with bake._redirected([d, other]):
+        writes = bake.Builder(_Fixed({})).call(d, [(outer, None)], 0)
+    assert seen and "while another runs" in seen[0]
+    assert writes[(id(d.node), "translation")][1][0] == 2.0
+    assert d.get_x() == 0.0 and other.get_x() == 0.0
