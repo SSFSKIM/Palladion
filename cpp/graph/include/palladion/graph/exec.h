@@ -269,6 +269,11 @@ struct Sizes {
   /// demands as `outputs` did. Since it is part of what a CPU call is handed, a work whose Stream bytes embed such a
   /// size is run again whenever the size changes, even where nothing else about the work did.
   std::vector<std::vector<std::uint64_t>> output_bytes;
+  /// The same per link of the work, in link order (one entry for a single node, equal to `output_bytes`; a fused form's
+  /// last link's is `output_bytes`): what was laid out for each product the work writes, so an earlier link's ids are
+  /// here too. A link's main product a fused form does not write (inside the chain) is empty, as is an ids port whose
+  /// ids it does not write. Also a copy, never an input, and part of what a CPU call is handed.
+  std::vector<std::vector<std::vector<std::uint64_t>>> link_output_bytes;
   std::uint32_t bands = 1, tiles = 1;
   /// Non-empty: the node cannot be sized (a capacity past what one slot may hold with the smallest part); the frame
   /// fails by name.
