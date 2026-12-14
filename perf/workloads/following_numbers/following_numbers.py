@@ -10,14 +10,19 @@
 
     python3 following_numbers.py <out> <form> [--frames 300]
 
-Run inside tools/env from the checkout root, with a release build (palladiond, pld-ir and
-the typesetting tool, which measures the numbers' structure); the daemon's runtime directory is <out>/rt, its own."""
+Run inside tools/env from the checkout root, with a release build of the targets palladion,
+palladiond, pld-ir and pld-measure (the typesetting tool, which measures the numbers'
+structure). The daemon's runtime directory is its own, a fresh short directory under the
+system's temporary directory (a socket path under <out> can pass the platform's limit of
+107 bytes on Linux), removed at the end."""
 
 from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 FPS = 60
@@ -53,8 +58,7 @@ def main() -> None:
     ap.add_argument("--frames", type=int, default=300)
     a = ap.parse_args()
     out = Path(a.out).resolve()
-    rt = out / "rt"
-    rt.mkdir(parents=True, exist_ok=True, mode=0o700)
+    rt = Path(tempfile.mkdtemp(prefix="pldfn-"))  # its own, and short: the socket path's limit
     os.environ["PALLADION_RUNTIME_DIR"] = str(rt)
     from palladion import runner
     from palladion.client import Client
@@ -65,7 +69,10 @@ def main() -> None:
         with using_measure_provider(TypesetToolProvider(typeset_tool())):  # the library's own structure
             code = runner.run(scene(a.form, a.frames), ["--build", "--out", str(out)], script=out / f"{a.form}.py")
     finally:
-        Client().stop(wait=10)
+        try:
+            Client().stop(wait=10)
+        finally:
+            shutil.rmtree(rt, ignore_errors=True)
     sys.exit(0 if code == runner.EXIT_OK else 1)
 
 

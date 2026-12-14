@@ -7,7 +7,8 @@ drifts alike on both; each timed command runs under the machine's measurement lo
 (run, arm, command) and writes them to <out>/following_numbers.jsonl.
 
 `--check` builds each form once and runs each command once, untimed and without the lock:
-the workload runs. From a checkout root, inside tools/env, with a release build:
+the workload runs. From a checkout root, inside tools/env, with a release build of palladion,
+palladiond, pld-ir and pld-measure:
 
     python3 perf/workloads/following_numbers/measure.py <out> [--frames 300] [--runs 9] [--check]
 """

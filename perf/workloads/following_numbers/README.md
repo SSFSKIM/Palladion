@@ -21,7 +21,9 @@ The row to compare against is the form this one replaced, ten numbers as ten gly
 2.4 ms with one in seven drawing; 8.9 and 6.0 to 6.5 ms at eight shutter steps.
 
 Timed runs go on a quiet machine, on the coordinator's word, never as a side effect: no pass or fail number.
-`--check` builds both forms and runs each command once, untimed and without the lock, to show the workload runs:
+Both need a release build of the targets `palladion`, `palladiond`, `pld-ir` and `pld-measure`; the daemon runs in a
+short runtime directory of its own under the system's temporary directory. `--check` builds both forms and runs
+each command once, untimed and without the lock, to show the workload runs:
 
     tools/env python3 perf/workloads/following_numbers/measure.py <out> --check
 
