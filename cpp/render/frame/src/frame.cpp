@@ -810,11 +810,12 @@ std::vector<uint32_t> FrameRenderer::read_entities(const FrameOutput& o, std::sp
   if (pixels.empty()) return {};
 
   // Bound the number of copy commands for a box sweep. Only the ID plane ever crosses to the CPU.
-  constexpr size_t kMaxPointCopies = 64;
-  const bool sparse = pixels.size() <= kMaxPointCopies && pixels.size() < count;
+  // On Metal the cost per command overtakes one ID-plane copy much earlier than on the L4.
   Impl& I = *impl_;
+  const size_t max_copies = I.dev.caps().backend == Backend::Metal ? 8 : 256;
+  const bool sparse = pixels.size() <= max_copies && pixels.size() < count;
   if (sparse) {
-    if (!I.read_points) I.read_points = I.buffer(kMaxPointCopies * 4, kBufReadback | kBufCopyDst, "frame.read.points");
+    if (!I.read_points) I.read_points = I.buffer(max_copies * 4, kBufReadback | kBufCopyDst, "frame.read.points");
   } else {
     I.ensure_entity_readback(count * 4);
   }

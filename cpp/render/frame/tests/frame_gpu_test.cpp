@@ -2634,7 +2634,7 @@ TEST_P(FrameGpuTest, PickReadbackIsBoundedAndPreservesOrder) {
   dev.mapped_sizes.clear();
   const auto picks = r.read_entities(out, points);
   ASSERT_EQ(dev.mapped_sizes.size(), 1u);
-  EXPECT_LE(dev.mapped_sizes.front(), 256u);
+  EXPECT_LE(dev.mapped_sizes.front(), 1024u);
   const auto all = r.read(out);
   ASSERT_EQ(picks.size(), std::size(points));
   for (size_t i = 0; i < picks.size(); ++i) EXPECT_EQ(picks[i], all.entity.at(points[i]));
