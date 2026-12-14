@@ -759,6 +759,10 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
       return fail(who(i) + ": implementation '" + impls[i][0]->id + "' names no form for its main product");
     if (sn.ids && impls[i][0]->forms.ids.empty())
       return fail(who(i) + ": its ids are demanded and implementation '" + impls[i][0]->id + "' names no ids form");
+    if (sn.type.structure == Structure::Records)
+      if (const Form* f = reg.form(impls[i][0]->forms.main); !f || !bytes_only(*f))
+        return fail(who(i) + ": it writes Records, and implementation '" + impls[i][0]->id + "' stores it in form '" +
+                    impls[i][0]->forms.main + "': a table is stored in byte components only");
   }
   const auto main_form = [&](std::uint32_t i) -> const std::string& { return impls[i][0]->forms.main; };
 
@@ -784,6 +788,13 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
         is.from = in.from;
         is.offset = in.offset;
         is.ids_read = reads_ids(kinds[i]->inputs[p], std::uint32_t(elems.size()));
+        is.first_same = std::uint32_t(elems.size());
+        if (in.from == InputShape::From::Node)
+          for (std::uint32_t e = 0; e < is.first_same; ++e)
+            if (sn.inputs[p][e].from == InputShape::From::Node && sn.inputs[p][e].node == in.node) {
+              is.first_same = e;
+              break;
+            }
         if (in.from == InputShape::From::Node || (in.from == InputShape::From::OtherFrame && in.present)) {
           is.type = s.nodes[in.node].type;
           is.form = main_form(in.node);
@@ -857,19 +868,24 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     };
     for (const FusedForm* F : reg.fused_forms()) {
       if (!F->runs_on(cls)) continue;
+      // A link written for a step count (ChainLink::steps) matches a node of exactly that count, its own shape's.
+      const auto steps_hold = [&](const ChainLink& link, std::uint32_t node) {
+        return link.steps == 0 || P.nodes[node].shape.steps == link.steps;
+      };
       if (F->reduction_steps) {
         const auto& source = F->chain[0];
         const auto& sink = F->chain[1];
         for (std::uint32_t r = 0; r < N; ++r) {
           if (s.nodes[r].kind != sink.kind || P.nodes[r].group != sink.group ||
-              P.nodes[r].shape.steps != F->reduction_steps) continue;
+              P.nodes[r].shape.steps != F->reduction_steps || !steps_hold(sink, r)) continue;
           const auto& list = s.nodes[r].inputs[sink.port];
           if (list.size() != F->reduction_steps) continue;
           PlanChain c;
           c.id = F->id;
           for (const auto& input : list) {
             if (input.from != InputShape::From::Node || s.nodes[input.node].kind != source.kind ||
-                P.nodes[input.node].group != source.group || !elide(c, input.node)) break;
+                P.nodes[input.node].group != source.group || !steps_hold(source, input.node) || !elide(c, input.node))
+              break;
             c.nodes.push_back(input.node);
           }
           if (c.nodes.size() != list.size()) continue;
@@ -879,7 +895,9 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
         continue;
       }
       for (std::uint32_t n0 = 0; n0 < N; ++n0) {
-        if (s.nodes[n0].kind != F->chain[0].kind || P.nodes[n0].group != F->chain[0].group) continue;
+        if (s.nodes[n0].kind != F->chain[0].kind || P.nodes[n0].group != F->chain[0].group ||
+            !steps_hold(F->chain[0], n0))
+          continue;
         PlanChain c;
         c.id = F->id;
         c.nodes = {n0};
@@ -890,7 +908,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
           if (!ok) break;
           const auto& [r, port, element] = readers[prev][0];
           ok = s.nodes[r].inputs[port][element].from == InputShape::From::Node && s.nodes[r].kind == F->chain[l].kind &&
-               P.nodes[r].group == F->chain[l].group && port == F->chain[l].port;
+               P.nodes[r].group == F->chain[l].group && port == F->chain[l].port && steps_hold(F->chain[l], r);
           // A list link elides the whole port. Even one distinct reader per view cannot turn
           // a reduction into a chain. The reader above witnesses presence; steps counts the
           // longest list or the composite's full exposure, even for a held input.

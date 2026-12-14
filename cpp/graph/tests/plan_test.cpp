@@ -298,16 +298,17 @@ TEST(Fusion, NotAcrossAProductWithTwoConsumers) {
   EXPECT_TRUE(p.plan->chains.empty());
 }
 
-TEST(Fusion, NotAcrossARoot) {
+// offset -> encode elides the picture, with a cache write as without one: the cache write roots the encoded output
+// (`roots`), which is the chain's last link, so no root's main product is ever an elided link's (an output kind is read
+// by nothing, T8). Before output kinds the cache write rooted the picture and kept it.
+TEST(Fusion, ACacheWriteRootsTheOutputAndKeepsNoPicture) {
   World w;
   const ResolvedPreset pr = w.preset();
-  // offset -> encode elides the picture; with the cache root on it, it does not.
-  const Planned open = plan_of(chain(*w.snapshot(), {{"t.blur", amount(1)}, {"t.offset", amount(0.5f)}}), pr, w.r);
-  ASSERT_TRUE(open.plan) << open.error;
-  EXPECT_EQ(chain_ids(*open.plan), std::vector<std::string>{"t.fuse.offset_encode"});
-  const Planned root = plan_of(chain(*w.snapshot(), {{"t.blur", amount(1)}, {"t.offset", amount(0.5f)}}, true), pr, w.r);
-  ASSERT_TRUE(root.plan) << root.error;
-  EXPECT_TRUE(root.plan->chains.empty());
+  for (bool cache : {false, true}) {
+    const Planned p = plan_of(chain(*w.snapshot(), {{"t.blur", amount(1)}, {"t.offset", amount(0.5f)}}, cache), pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    EXPECT_EQ(chain_ids(*p.plan), std::vector<std::string>{"t.fuse.offset_encode"}) << "cache " << cache;
+  }
 }
 
 /// fill -> tint (at "tinted") -> offset -> t.temporal, which reads "tinted" at -1 when `other`: the previous frame's tint,
@@ -430,7 +431,7 @@ TEST(Fusion, SingletonCompositeReachesSinkOnlyWhenKept) {
     std::string e;
     ASSERT_TRUE(fused(w.r, "direct", {{"engine.overlay2d", "standin.tier0", 0},
                                        {"engine.composite", "standin.composite", 1},
-                                       {"engine.encode", "standin.encode", 0}}, true, &e)) << e;
+                                       {"engine.out.rgba8", "standin.encode", 0}}, true, &e)) << e;
     // A single overlay held across the shutter still passes through the running sum eight
     // times. A singleton kernel is not an implementation of that arithmetic.
     const Graph still = built(today_2d(*w.snapshot()));
@@ -445,21 +446,25 @@ TEST(Fusion, SingletonCompositeReachesSinkOnlyWhenKept) {
       if (label.find(".composite[") != std::string::npos) ++added;
     EXPECT_EQ(added, 8u);
     const ResolvedPreset pr = w.preset();
-    for (bool cache : {false, true}) {
-      const Graph g = built(today_2d(*w.snapshot(), false, cache));
-      const Planned p = plan_of(g, pr, w.r);
-      ASSERT_TRUE(p.plan) << p.error;
-      for (auto answer : {Answer::Keep, Answer::Read, Answer::Publish}) {
-        const Instantiated in = instance_of(w, g, p, pr, answer);
-        ASSERT_TRUE(in.instance) << in.error;
-        const bool direct = answer == Answer::Keep && !cache;
-        const Unit& host = in.instance->units.back();
-        EXPECT_EQ(elided(*in.instance), direct ? 2u : 0u);
-        EXPECT_EQ(slot_of(host, "t.overlay.") < 0, direct);
-        EXPECT_EQ(slot_of(host, "t.picture.") < 0, direct);
-        EXPECT_GE(slot_of(host, "t.readback8."), 0);
+    for (bool ids : {false, true})
+      for (bool cache : {false, true}) {
+        const Graph g = built(today_2d(*w.snapshot(), ids, cache));
+        const Planned p = plan_of(g, pr, w.r);
+        ASSERT_TRUE(p.plan) << p.error;
+        for (auto answer : {Answer::Keep, Answer::Read, Answer::Publish}) {
+          const Instantiated in = instance_of(w, g, p, pr, answer);
+          ASSERT_TRUE(in.instance) << in.error;
+          // The cache write roots the encoded output, not the picture, so it keeps no picture: kept, the frame takes
+          // the direct form with a cache write as without one. The ids root stays on the picture node, so where ids
+          // are asked for the picture is still made (by the ids shadow), beside the direct form.
+          const bool direct = answer == Answer::Keep && !ids;
+          const Unit& host = in.instance->units.back();
+          EXPECT_EQ(elided(*in.instance), answer == Answer::Keep ? 2u : 0u) << "ids " << ids << " cache " << cache;
+          EXPECT_EQ(slot_of(host, "t.overlay.") < 0, direct) << "ids " << ids << " cache " << cache;
+          EXPECT_EQ(slot_of(host, "t.picture.") < 0, direct) << "ids " << ids << " cache " << cache;
+          EXPECT_GE(slot_of(host, "t.readback8."), 0);
+        }
       }
-    }
   }
 }
 
@@ -536,8 +541,61 @@ TEST(Fusion, AReductionNeedsAnOrderedListAndItsExactArity) {
   EXPECT_FALSE(w.r.add_fused(view_fold(1), &e));
   auto f = view_fold(8);
   f.id = "scalar";
-  f.chain = {{"engine.composite", "standin.composite", 0}, {"engine.encode", "standin.encode", 0}};
+  f.chain = {{"engine.composite", "standin.composite", 0}, {"engine.out.rgba8", "standin.encode", 0}};
   EXPECT_FALSE(w.r.add_fused(std::move(f), &e));
+}
+
+// ---- A link's own step count (ChainLink::steps) --------------------------------------------------------------
+
+/// The ids of the plan's chains of fused form `id`.
+std::size_t chains_of(const Plan& P, const std::string& id) {
+  std::size_t n = 0;
+  for (const PlanChain& c : P.chains) n += c.id == id;
+  return n;
+}
+
+// A composite -> output form written for one step does not match an eight-step composite (encode reads the picture
+// through a single port, so the list guard never saw it): the plan holds the unfused lowering there, and the form at
+// one step. A form with steps 0 matches at both.
+TEST(Fusion, ALinksStepsMatchItsOwnShapesSteps) {
+  for (std::uint32_t form_steps : {1u, 0u}) {
+    World w(true);
+    fused(w.r, "t.fuse.composite_out", {{"engine.composite", "standin.composite", 0, form_steps},
+                                        {"engine.out.rgba8", "standin.encode", 0}});
+    const Graph g = built(today_2d(*w.snapshot()));
+    for (std::uint32_t steps : {1u, 8u}) {
+      const Planned p = plan_of(g, w.preset({}, steps), w.r);
+      ASSERT_TRUE(p.plan) << p.error;
+      const bool match = form_steps == 0 || form_steps == steps;
+      EXPECT_EQ(chains_of(*p.plan, "t.fuse.composite_out"), match ? 1u : 0u)
+          << "a form for " << form_steps << " step(s), at " << steps;
+    }
+  }
+}
+
+// The registry's content hash covers a link's steps when it is not 0, and a fused form's item is as before at 0.
+TEST(Fusion, ALinksStepsEnterTheRegistrysHashWhenNotZero) {
+  const auto content = [](std::uint32_t steps) {
+    World w(true);
+    fused(w.r, "t.fuse.composite_out", {{"engine.composite", "standin.composite", 0, steps},
+                                        {"engine.out.rgba8", "standin.encode", 0}});
+    return w.r.content_hash();
+  };
+  EXPECT_NE(content(1), content(0));
+  EXPECT_NE(content(8), content(1));
+}
+
+// A link whose kind can never have more than one step (no list port, no composite exposure) refuses steps above 1.
+TEST(Fusion, AStepsAboveOneOnASingleStepKindIsRefusedByName) {
+  World w(true);
+  std::string e;
+  EXPECT_FALSE(fused(w.r, "t.fuse.composite_out8", {{"engine.composite", "standin.composite", 0},
+                                                    {"engine.out.rgba8", "standin.encode", 0, 8}}, true, &e));
+  EXPECT_NE(e.find("link 1"), std::string::npos) << e;
+  EXPECT_NE(e.find("engine.out.rgba8"), std::string::npos) << e;
+  EXPECT_NE(e.find("8 steps"), std::string::npos) << e;
+  EXPECT_TRUE(fused(w.r, "t.fuse.composite_out1", {{"engine.composite", "standin.composite", 0, 8},
+                                                   {"engine.out.rgba8", "standin.encode", 0, 1}}, true, &e)) << e;
 }
 
 TEST(Fusion, NotWhenUnfusedIsOn) {
@@ -767,14 +825,16 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
                      "shared chain b4f12bb5d40e48c7 5312d87bf6c7aa74",
                      "three segments 68709ffa32e753d0 44fecbb00034b26e",
                      "ids chain 3efcb2e2dcb0784a be5a17a46cbd6c4f",
-                     "today 2d with ids 83a5f5fc38e36bc0 20ede4cab059cd79",
-                     "today 3d at one step with ids 865fc60f43b65304 8c7153da10a242d1",
+                     "today 2d with ids 210b795542c0b58d 1474e4d3a48673e3",
+                     "today 3d at one step with ids 4a702f3a8e6d3063 a70d4646cce265b9",
                  }));
   // At eight steps with no ids asked for, the plan is as before too. Every value here is main's own, printed by the
-  // same graphs at main without this change (3885a2a97): the plan print's tuning line carries main's stream_steps.
+  // same graphs at main without this change (3885a2a97): the plan print's tuning line carries main's stream_steps. Re-pinned
+// with output kinds (engine.encode became engine.out.rgba8, and the cache write roots it): the kind ids and roots in the
+// plan print changed, and the shape hashes of graphs holding that node with them.
   const Planned eight = plan_of(built(today_3d(*s.snapshot(), 8)), s.preset({}, 8), s.r);
   ASSERT_TRUE(eight.plan) << eight.error;
-  EXPECT_EQ(hash_before_band_bytes(*eight.plan), "8289f246190aed6b");
+  EXPECT_EQ(hash_before_band_bytes(*eight.plan), "9ea84dd0e1a344fb");
 }
 
 /// The ids products of the plan's nodes of `kind`.
@@ -956,6 +1016,138 @@ TEST(IdsRead, TwoKindsThatDifferOnlyInOnePortsDeclarationKeepTheirOwnInOneGraph)
   for (const PlanNode& n : p.memo.plan->nodes)
     if (n.shape.kind.rfind("t.select", 0) == 0)
       EXPECT_EQ(n.shape.inputs[0][1].ids_read, n.shape.kind == "t.select.all") << n.shape.kind;
+}
+
+// ---- Which earlier element of a port has the same producer -----------------------------------------------------
+
+constexpr std::uint32_t kNone = ~0u;
+
+/// Today's 3D frame at `view_of.size()` steps over the stand-ins, wired per step: step k reads view `view_of[k]` and
+/// overlay `overlay_of[k]` (kNone: absent), each distinct number one node, so a number repeated is one node held over
+/// those steps; the composite, an encode root.
+Graph wired(const RegistrySnapshot& r, const std::vector<std::uint32_t>& view_of, const std::vector<std::uint32_t>& overlay_of) {
+  const auto section = [](const std::string& s) {
+    return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()});
+  };
+  GraphBuilder b(r);
+  const std::array<float, 2> size{64, 64};
+  std::map<std::uint32_t, NodeRef> views, overlays;
+  std::vector<Input> vs, os;
+  for (std::size_t k = 0; k < view_of.size(); ++k) {
+    const std::uint32_t v = view_of[k], o = overlay_of[k];
+    if (!views.contains(v))
+      views.emplace(v, b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(v)}));
+    if (o != kNone && !overlays.contains(o))
+      overlays.emplace(o, b.add("engine.overlay2d", {Value::of(section("overlay " + std::to_string(o))), Value::f32s(size)}));
+    vs.push_back(Input::of(views.at(v)));
+    os.push_back(o == kNone ? Input::absent() : Input::of(overlays.at(o)));
+  }
+  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+                             {std::move(vs), std::move(os)});
+  b.picture(comp);
+  b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(comp)}}));
+  return built(b.build());
+}
+
+/// The graphs below, under the presets they are planned at.
+struct FirstSameCase {
+  std::string name;
+  std::function<Graph(const RegistrySnapshot&)> graph;
+  std::uint32_t steps;
+  bool standins = true;  // today's kinds' stand-ins; the t.* kinds otherwise
+};
+std::vector<FirstSameCase> first_same_cases() {
+  const std::vector<std::uint32_t> eight{0, 1, 2, 3, 4, 5, 6, 7}, one(8, 0);
+  return {
+      {"moving overlay, one view", [=](const RegistrySnapshot& r) { return wired(r, one, eight); }, 8},
+      {"today 3d at eight steps", [](const RegistrySnapshot& r) { return built(today_3d(r, 8)); }, 8},
+      {"partial repeat", [](const RegistrySnapshot& r) { return wired(r, {0, 1, 2, 2, 2, 5, 6, 7}, {0, 0, kNone, kNone, 0, 1, 1, 0}); }, 8},
+      {"other frames, still", [](const RegistrySnapshot& r) { return built(temporal_frame(r, 0, 2, SceneFrames{0, 10}, true)); }, 1, false},
+  };
+}
+
+/// The shape's hash, the plan's memo key and the plan's hash of each graph here: pinned at the commit before
+/// InputShape::first_same (99f3e6a18), which enters none of them. A compatibility test, which passes there as here.
+/// Re-pinned with output kinds: the three graphs over today's kinds hold engine.out.rgba8 where they held engine.encode
+/// (their shape hash, plan hash, and the memo key's preset part, whose test line names the output kind, moved), and
+/// the registry's content changed in both worlds (the memo key's registry part).
+TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
+  std::vector<std::string> got;
+  for (const FirstSameCase& c : first_same_cases()) {
+    World s(c.standins);
+    const ResolvedPreset pr = s.preset({}, c.steps);
+    const Planned p = plan_of(c.graph(*s.snapshot()), pr, s.r);
+    ASSERT_TRUE(p.plan) << c.name << ": " << p.error;
+    const PlanKey k = plan_key(p.canonical.shape, pr, *s.snapshot());
+    got.push_back(c.name + " " + p.canonical.shape.hash.hex().substr(0, 16) + " key " + k.shape.hex().substr(0, 8) +
+                  k.preset.hex().substr(0, 8) + k.tuning.hex().substr(0, 8) + k.registry.hex().substr(0, 8) + " " +
+                  hash_before_band_bytes(*p.plan));
+  }
+  // Merged with #387 (runs of regional nodes): `band_bytes` joined the tuning (the memo key's tuning part moved, and
+  // the plan print's tuning line, so the plan hash is taken as before band_bytes) and the runs kinds joined the
+  // registry (its part moved). The shape hashes and preset parts hold. Merged with the bound on one dispatch:
+  // `dispatch_ns` joined the tuning and the registry's tuning names (the memo key's tuning and registry parts moved);
+  // the plan hash is taken without it and without the passes' estimates, and holds, as do the shape and preset parts.
+  EXPECT_EQ(got, (std::vector<std::string>{
+                     "moving overlay, one view f4f088f3d615f1ee key f4f088f3e4aebcc27aa385d3a7bdc828 2592f3e07942f590",
+                     "today 3d at eight steps c67dbe50fc668952 key c67dbe50e4aebcc27aa385d3a7bdc828 9ea84dd0e1a344fb",
+                     "partial repeat 531a2013bb549ff9 key 531a2013e4aebcc27aa385d3a7bdc828 db9f088d8c0f4c7e",
+                     "other frames, still 373907566b37022b key 373907566313b7bd7aa385d35691c4dc 839c7032862f8dd7",
+                 }));
+}
+
+/// Each port's first_same of the plan's node of `kind`, per port, per element.
+std::vector<std::vector<std::uint32_t>> first_same(const Plan& P, std::string_view kind) {
+  std::vector<std::vector<std::uint32_t>> out;
+  for (const PlanNode& n : P.nodes)
+    if (n.shape.kind == kind)
+      for (const auto& port : n.shape.inputs) {
+        out.emplace_back();
+        for (const InputShape& in : port) out.back().push_back(in.first_same);
+      }
+  return out;
+}
+
+/// first_same of each case's node that reads the lists, as a cold plan and the memo give it.
+std::vector<std::vector<std::uint32_t>> first_same_of(const FirstSameCase& c, std::string_view kind) {
+  World s(c.standins);
+  const ResolvedPreset pr = s.preset({}, c.steps);
+  const Graph g = c.graph(*s.snapshot());
+  const Planned p = plan_of(g, pr, s.r);
+  PlanMemo memo;
+  const ShapedPlan m = memo.get(g, pr, *s.snapshot());
+  if (!p.plan || !m.plan) {
+    ADD_FAILURE() << c.name << ": " << p.error << m.error;
+    return {};
+  }
+  EXPECT_TRUE(*p.plan == *m.plan) << c.name;
+  return first_same(*p.plan, kind);
+}
+
+// A view held over all eight steps under a moving overlay: every element of the view port names element 0; the eight
+// overlays are distinct, each its own.
+TEST(FirstSame, OneViewUnderAMovingOverlayNamesElementZeroEightTimes) {
+  const std::vector<std::vector<std::uint32_t>> want{{0, 0, 0, 0, 0, 0, 0, 0}, {0, 1, 2, 3, 4, 5, 6, 7}};
+  EXPECT_EQ(first_same_of(first_same_cases()[0], "engine.composite"), want);
+}
+
+// Today's 3D frame at eight steps: eight distinct views, each its own; the one overlay names element 0 eight times.
+TEST(FirstSame, VaryingViewsAreEachTheirOwn) {
+  const std::vector<std::vector<std::uint32_t>> want{{0, 1, 2, 3, 4, 5, 6, 7}, {0, 0, 0, 0, 0, 0, 0, 0}};
+  EXPECT_EQ(first_same_of(first_same_cases()[1], "engine.composite"), want);
+}
+
+// A view held over steps 2 to 4 while the others vary; an overlay that returns after absent steps and after another
+// overlay names its first element; an absent element is its own.
+TEST(FirstSame, APartialRepeatNamesItsFirstElement) {
+  const std::vector<std::vector<std::uint32_t>> want{{0, 1, 2, 2, 2, 5, 6, 7}, {0, 0, 2, 3, 0, 5, 5, 0}};
+  EXPECT_EQ(first_same_of(first_same_cases()[2], "engine.composite"), want);
+}
+
+// Other frames' elements, still (one node across them), and absent ones outside the scene: each its own.
+TEST(FirstSame, OtherFrameAndAbsentElementsAreTheirOwn) {
+  const std::vector<std::vector<std::uint32_t>> want{{0}, {0, 1, 2, 3}};
+  EXPECT_EQ(first_same_of(first_same_cases()[3], "t.window"), want);
 }
 
 // ---- What the plan is a function of ---------------------------------------------------------------------------
@@ -1175,19 +1367,29 @@ TEST(OrderKey, OtherOrdersMeetAtTheShape) {
 
 TEST(OrderKey, AShapeParameterChangesIt) {
   World s(true);
-  const auto make = [&](SinkKind sink) {
+  NodeKind shaped;  // a stage 6 kind over the picture with a shape parameter
+  shaped.id = "t.shaped";
+  shaped.stage = Stage::Frame;
+  shaped.inputs = {port("in", display())};
+  ParamDecl mode = u32("mode");
+  mode.shape = true;
+  shaped.params = {mode};
+  shaped.output = as_port(0);
+  ASSERT_TRUE(s.r.add_kind(std::move(shaped)));
+  const auto make = [&](std::uint32_t m) {
     GraphBuilder b(*s.snapshot());
     const std::array<float, 2> size{64, 64};
     const NodeRef ov = b.add("engine.overlay2d", {Value::of(ir::blake3({})), Value::f32s(size)});
     const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
                                {{Input::absent()}, {Input::of(ov)}});
-    b.picture(comp);
-    b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(std::uint32_t(sink))}, {{Input::of(comp)}}));
+    const NodeRef pic = b.add("t.shaped", {Value::u32(m)}, {{Input::of(comp)}});
+    b.picture(pic);
+    b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(pic)}}));
     return built(b.build());
   };
-  const Graph frames = make(SinkKind::Frames), readback = make(SinkKind::Readback);
-  EXPECT_NE(frames.order_key(), readback.order_key());
-  EXPECT_NE(canonical(frames).shape.hash, canonical(readback).shape.hash);
+  const Graph a = make(0), b = make(2);
+  EXPECT_NE(a.order_key(), b.order_key());
+  EXPECT_NE(canonical(a).shape.hash, canonical(b).shape.hash);
 }
 
 }  // namespace

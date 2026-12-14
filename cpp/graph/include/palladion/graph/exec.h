@@ -94,6 +94,15 @@ struct Form {
   bool operator==(const Form&) const = default;
 };
 
+/// Whether every component of a form is bytes (no texture, no surface plane): the only forms a Records product is
+/// stored in or read from (types.h).
+inline bool bytes_only(const Form& f) {
+  if (f.surface || f.components.empty()) return false;
+  for (const Component& c : f.components)
+    if (c.kind != gpu::SlotKind::Bytes) return false;
+  return true;
+}
+
 // ---- What a plan fragment sees ------------------------------------------------------------------------------------
 
 /// One element of an input port, as shape.
@@ -107,6 +116,11 @@ struct InputShape {
   /// fragment that names the ids of an element without it is refused when lowered; on the Step axis such an element's
   /// ids are bound to nothing.
   bool ids_read = true;
+  /// For an input element of its own frame that a node produces, the index of the first element of the same port with
+  /// the same producer (its own index when none earlier has it); an absent or other-frame element is its own. Derived
+  /// from the canonical wiring, so it enters no key, hash or plan print; a fragment may lower a view broadcast across
+  /// a list's elements once.
+  std::uint32_t first_same = 0;
   bool operator==(const InputShape&) const = default;
 };
 
@@ -256,8 +270,9 @@ struct PassTemplate {
   bool operator==(const PassTemplate&) const = default;
 };
 
-/// Where the implementation is judged: after the last write of these Readback slots, the segment ends, and the
-/// segment's hook reads their words and calls the judge with this point's index.
+/// Where the implementation is judged: after the last write of these Readback slots, the segment ends (on apple_tile, at
+/// the end of a run of render passes that write holds, instance.h L4), and the segment's hook reads their words and
+/// calls the judge with this point's index.
 struct JudgedPoint {
   std::string name;
   std::vector<std::uint32_t> readbacks;  // own Readback slots
@@ -300,8 +315,9 @@ struct Count {
 struct Sizes {
   std::vector<std::uint64_t> slots;    // per own slot: its bytes (a Bytes slot; for one the GPU fills, its capacity)
   /// Per own Stream slot (else 0 or absent): what the frame's reservation holds for it, at least its bytes (more holds
-  /// room for a later graph of the frame, a retry's, to write more without growing). Absent or 0: its bytes. Below its
-  /// bytes the unit fails L5.reservation: the CPU writes the region before the graph is recorded.
+  /// room the frame's later graphs may take without growing; a retry's Stream slot is never written at other bytes
+  /// than the region of its key the frame holds, L5.stream). Absent or 0: its bytes. Below its bytes the unit fails
+  /// L5.reservation: the CPU writes the region before the graph is recorded.
   std::vector<std::uint64_t> reserve;
   /// Per own texture slot (absent, or {0, 0}): its extent; otherwise the node's raster.
   std::vector<std::array<std::uint32_t, 2>> extents;
@@ -312,6 +328,7 @@ struct Sizes {
   /// Non-empty: the node cannot be sized (a capacity past what one slot may hold with the smallest part); the frame
   /// fails by name.
   std::string error;
+  bool operator==(const Sizes&) const = default;
 };
 
 /// How many parts the lowering cuts a byte component of `bytes` into under `slot_bytes_limit` (0: no limit): parts of
@@ -502,6 +519,9 @@ struct PortForms {
 struct ChainLink {
   std::string kind, group;
   std::uint32_t port = 0;  // links after the first: port reading the previous main (list: one step or reduction)
+  /// The link's own step count (its NodeShape::steps, a function of the shape) the form is written for: 0, any; N,
+  /// exactly N. A link whose kind can never have more than one step (no list port, no composite exposure) takes 0 or 1.
+  std::uint32_t steps = 0;
   bool operator==(const ChainLink&) const = default;
 };
 struct FusedForm {
