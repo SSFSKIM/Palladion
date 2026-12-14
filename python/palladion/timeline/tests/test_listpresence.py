@@ -966,3 +966,30 @@ def test_each_provisional_case_is_rejected_as_listed(windows_route, pld_ir) -> N
         named = {json.loads(line)["message"].split(" (the node")[0].rsplit(".", 1)[-1]
                  for line in (p.stderr or p.stdout).splitlines() if line.startswith("{")}
         assert named == set(props), (n, named)
+
+
+def _overlay_keys(pld_ir, wire: bytes, name: str) -> list:
+    """Each frame's overlay key (`pld-ir keys`) of the package built from `wire`."""
+    import json
+
+    src, pkg = pld_ir.tmp / f"{name}.wire", pld_ir.tmp / f"{name}.pldn"
+    src.write_bytes(wire)
+    b = subprocess.run([pld_ir.exe, "build", str(src), "-o", str(pkg)], capture_output=True, text=True)
+    assert b.returncode == 0, b.stderr
+    k = subprocess.run([pld_ir.exe, "keys", str(pkg)], capture_output=True, text=True, check=True)
+    return [json.loads(line)["overlay"] for line in k.stdout.splitlines() if line.strip()]
+
+
+@pytest.mark.parametrize("route", ["solved", "windows"])
+def test_a_fade_copy_draws_below_a_source_the_foreground_holds(route, pld_ir, request) -> None:
+    """gen0296 (the oracle's stage C check against trunk): in its second FadeTransformPieces
+    play (frames 61-89), x0 in the foreground, the release draws the copy below x0
+    (`[t1, x1, a4', x0]`), as trunk's tree does. Manim's camera draws the fade's group (source,
+    copy) where its play appended it, and x0 at its last place, the foreground's
+    (`listpresence._drawn_and_copies`), so the default writer draws those frames as the tree."""
+    request.getfixturevalue("needs_solver" if route == "solved" else "windows_route")
+    case = LD.cases()["gen0296"]
+    head = _overlay_keys(pld_ir, LD.scene_of(case).to_wire(), "head")
+    tree = _overlay_keys(pld_ir, LD.scene_of(case)._to_wire(LP.TREE), "tree")
+    assert len(head) == len(tree) >= 90
+    assert [f for f in range(61, 90) if head[f] != tree[f]] == []

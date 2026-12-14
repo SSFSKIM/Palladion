@@ -134,6 +134,7 @@ class Step:
     index: int
     drawn: list
     play: list
+    copies: dict = field(default_factory=dict)  # id(a fade's SDK item) -> its copy's place (`_drawn_and_copies`)
 
 
 @dataclass
@@ -482,11 +483,28 @@ def _drawn(sl, root_node) -> list:
     """The top nodes the model's lists draw now, in paint order (each at its last place):
     Manim's renderer draws `list_update(mobjects, foreground_mobjects)`, the scene list
     without its foreground entries and then the whole foreground in its order."""
+    return _drawn_and_copies(sl, root_node)[0]
+
+
+def _drawn_and_copies(sl, root_node) -> tuple[list, dict]:
+    """`_drawn`, and where each open fade's copy draws among those top nodes: by its SDK
+    item's id, the top node drawn just below it (None: below them all). Manim's
+    `FadeTransform` plays `Group(source, target.copy())` (transform.py:846), which the play's
+    begin appends to the scene list (`Scene.add`, scene.py:509-514); the camera draws the
+    families of `list_update(mobjects, foreground_mobjects)` with each object at its last
+    place (`extract_mobject_family_members`, `remove_list_redundancies`: family.py,
+    iterables.py:257). So the copy draws at its group's place, and its source at the source's
+    last place: directly below the copy where nothing later holds the source, above it where
+    the foreground or a later entry does."""
     fam: list = []
     for m in SL.list_update(sl.mobjects, sl.foreground_mobjects):
         fam.extend(sl.get_family(m))
     place: dict = {}
     for k, h in enumerate(SL._remove_list_redundancies(fam)):
+        if isinstance(h, SL.Made) and h.kind == "copy" and isinstance(h.animation, SL.FadeTransform) \
+                and getattr(h.animation, "item", None) is not None:
+            place[("copy", id(h.animation.item))] = None
+            continue
         n = None if isinstance(h, SL.Made) else getattr(h, "node", None)
         if n is None:
             continue
@@ -497,7 +515,14 @@ def _drawn(sl, root_node) -> list:
             continue  # another scene's
         place.pop(id(top), None)
         place[id(top)] = top
-    return list(place.values())
+    drawn, copies, below = [], {}, None
+    for key, top in place.items():
+        if top is None:
+            copies[key[1]] = below
+        else:
+            drawn.append(top)
+            below = top
+    return drawn, copies
 
 
 def _sdk_items(animations) -> list:
@@ -575,8 +600,9 @@ def _step(ev, sl, root_node, compiler, arm: bool = True) -> Step | None:
     edge = _edge(ev, compiler)
     if edge is None:
         return None
+    drawn, copies = _drawn_and_copies(sl, root_node) if arm else ([], {})
     return Step("frame" if ev.kind == "frame" else ev.kind, edge[0], "end" if edge[1] == "end" else "start",
-                ev.index, _drawn(sl, root_node) if arm else [], _sdk_items(ev.play.animations))
+                ev.index, drawn, _sdk_items(ev.play.animations), copies)
 
 
 def _together(play, compiler, at: str = "begin"):

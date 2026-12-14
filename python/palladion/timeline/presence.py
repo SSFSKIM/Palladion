@@ -662,6 +662,7 @@ class PresenceMixin:
                 at_step.setdefault((id(it), s.edge), k)
         tops = list(root.children)
         copied: dict = {}  # id(a fade's copy's top node) -> its source: Manim's group (source, copy) of the fade
+        copy_of: dict = {}  # id(that top node) -> the ids its fade's SDK item goes by (a step's `copies`)
         for it in self.items:
             copies = getattr(it, "_copies", None)
             if copies is None or getattr(it, "mobject", None) is None:
@@ -669,6 +670,7 @@ class PresenceMixin:
             for top in family_nodes(list(copies()), type(it).__name__):
                 if top.parent is root:
                     copied.setdefault(id(top), it.mobject.node)
+                    copy_of.setdefault(id(top), (id(it), id(played(it))))
         intro: dict = {}  # id(node) -> the step a play brings it on at
         outro: dict = {}  # id(node) -> the first step after that where it goes off: it leaves the order there
         anchor: dict = {}  # id(node) -> the top node whose slot it takes
@@ -697,6 +699,12 @@ class PresenceMixin:
             seq = list(s.drawn)
             for c in active:
                 a = anchor.get(id(c))
+                slot = next((s.copies[i] for i in copy_of.get(id(c), ()) if i in s.copies), False)
+                if slot is None:  # a fade's copy drawn below every top node
+                    seq.insert(0, c)
+                    continue
+                if slot is not False:  # where the model's lists draw the copy (`listpresence._drawn_and_copies`)
+                    a = slot
                 if a is None and id(c) in stood:  # the first member of its source the model draws here
                     a = next((n for n in stood[id(c)] if any(x is n for x in seq)), None)
                 at = next((i + 1 for i, x in enumerate(seq) if x is a), None) if a is not None else None
