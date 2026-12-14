@@ -246,3 +246,21 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'export GTEST_FILTER="Differential.DerivedEqualsOracle*" PALLADION_DIFFERENTIAL_FIRST_SEED=1025 PALLADION_DIFFERENTIAL_SEEDS=2000 && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
 timeout = 60
+
+[[job]]
+# SCRATCH (l40s control, never landed): gpu-fuzz-fresh under the rule candidate today, set in the line as the
+# candidate jobs set theirs; the control that this binary still fails where the registration says.
+name = "gpu-fuzz-fresh-today"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'export PALLADION_GPU_RULE_CANDIDATE=today GTEST_FILTER="Differential.FreshMemory" PALLADION_DIFFERENTIAL_FRESH=1 PALLADION_DIFFERENTIAL_FIRST_SEED=1 PALLADION_DIFFERENTIAL_SEEDS=1024 PALLADION_DIFFERENTIAL_CHUNK=64 && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 600
+
+[[job]]
+# SCRATCH (l40s control, never landed): gpu-fuzz-fresh under the rule candidate head, set in the line as the
+# candidate jobs set theirs; the control that this binary still fails where the registration says.
+name = "gpu-fuzz-fresh-head"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'export PALLADION_GPU_RULE_CANDIDATE=head GTEST_FILTER="Differential.FreshMemory" PALLADION_DIFFERENTIAL_FRESH=1 PALLADION_DIFFERENTIAL_FIRST_SEED=1 PALLADION_DIFFERENTIAL_SEEDS=1024 PALLADION_DIFFERENTIAL_CHUNK=64 && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 600
