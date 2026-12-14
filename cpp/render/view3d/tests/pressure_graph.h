@@ -35,10 +35,10 @@ struct PressureEvidence {
 
 template<class Inspect>
 void with_pressure(gpu::Device& device, std::uint32_t width, std::uint32_t height, std::uint32_t draws,
-                   std::uint32_t sheets, bool learned, std::uint32_t bound_ns, Inspect inspect) {
+                   std::uint32_t sheets, bool learned, std::uint32_t bound_ns, Inspect inspect, bool sparse = false) {
   using namespace graph;
   TestStore store(device);
-  const auto shot = pressure(width, height, draws, sheets);
+  const auto shot = pressure(width, height, draws, sheets, sparse);
   const auto& desc = shot.frame;
   ASSERT_FALSE(scene::validate_description(*desc, 1).has_errors());
   const ResourceFn resources = [&](const ir::Hash&) { return std::span<const std::uint8_t>(shot.mesh); };
@@ -73,8 +73,12 @@ void with_pressure(gpu::Device& device, std::uint32_t width, std::uint32_t heigh
   LocalResolver resolver(device, device.derivedBudget());
   resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
   LocalCapacityTable capacities;
+  const auto impl = device.deviceClass() == gpu::DeviceClass::AppleTile ? "abuf_px_cs.metal" : "abuf_px_cs";
+  // Each sheet has two triangles. Along their shared edge the raw list
+  // may have 128 nodes but the pixel always gets just one ticket.
+  if (draws * sheets == 64)
+    capacities.learn({"engine.view3d", impl, "tail128", resolved->key}, 112 * 112);
   if (learned) {
-    const auto impl = device.deviceClass() == gpu::DeviceClass::AppleTile ? "abuf_px_cs.metal" : "abuf_px_cs";
     capacities.learn({"engine.view3d", impl, "nodes", resolved->key}, 16ull * width * height);
   }
   regions::Producers data;

@@ -13,6 +13,7 @@
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
+#include "tail_pages.h"
 
 namespace palladion::render::view3d {
 
@@ -68,17 +69,28 @@ const FrameData& frame(const void* context) {
   return *data;
 }
 
-// Counters are initialized with one copy. Both headers and the diagnostics are
-// judged together: a successful node build does not imply the edge store fit.
+// A single copy initializes node, sample and ticket counters. All six
+// are judged together, only after the final indirect dispatch.
 struct Report {
   gpu::BumpCounterWords nodes, samples;
   U layers, truncated;
+  std::array<gpu::BumpCounterWords, 4> queues;
 };
-static_assert(sizeof(Report) == 40);
+static_assert(sizeof(Report) == 104 && offsetof(Report, queues) == 40);
+struct alignas(16) TailArgs {
+  Bytes queues, args;
+  tail::Counts quantum;
+  U first_page, count;
+  U pad[2];
+};
+using ArgsBlock = shaders::push::tail_args::gArgs;
+static_assert(sizeof(TailArgs) == ArgsBlock::size && offsetof(TailArgs, queues) == ArgsBlock::offset::queues);
+static_assert(offsetof(TailArgs, args) == ArgsBlock::offset::args && offsetof(TailArgs, quantum) == ArgsBlock::offset::quantum);
+static_assert(offsetof(TailArgs, first_page) == ArgsBlock::offset::firstPage && offsetof(TailArgs, count) == ArgsBlock::offset::count);
 static_assert(offsetof(Report, samples) == 16 && offsetof(Report, layers) == 32 && offsetof(Report, truncated) == 36);
 
 // The shared report and per-dispatch origin must fit alongside all eight handles on both targets.
-using ResolveBlock = shaders::push::view_resolve::gScene;
+using ResolveBlock = shaders::push::view_shallow::gScene;
 static_assert(sizeof(abi::Resolve) == ResolveBlock::size && sizeof(abi::Resolve) <= gpu::kPushBytes);
 static_assert(offsetof(abi::Resolve, report) == ResolveBlock::offset::report);
 static_assert(offsetof(abi::Resolve, store) == ResolveBlock::offset::store);
@@ -89,9 +101,23 @@ static_assert(offsetof(abi::Resolve, depth) == ResolveBlock::offset::outDepth);
 
 enum Slot : U {
   Step, Draws, Glyphs, Curves, Words, Entities, Initial, Counters, Readback,
-  Color, DrawId, Depth, RasterExtent, Heads, Nodes
+  Color, DrawId, Depth, RasterExtent, Heads, Nodes, Indirect
 };
-enum Pass : U { Opaque, ClearHeads, InitCounters, Build, Resolve, ReportPools };
+enum Pass : U { Opaque, ClearHeads, InitCounters, Build, Resolve, Arguments, Tail, ReportPools };
+
+// Provisional envelopes: one visit per link for gather and fold, plus
+// two reads per pair in each sorting stage. A visit bundles four samples.
+// Throughput is NOT a bound on a lone dependent chain; calibrate both.
+tail::Rates rates(bool apple) {
+  const Bytes visit = apple ? 3000 : 600;
+  tail::Rates result{apple ? 6'500'000u : 8'000'000u, {}};
+  constexpr U levels[] = {5, 7, 9, 12};
+  for (U k = 0; k < 4; ++k) {
+    const U n = levels[k];
+    result.group[k] = visit * (1u << n) * (2 + n * (n + 1) / 2);
+  }
+  return result;
+}
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   constexpr U color = gpu::kTexColorTarget | gpu::kTexSampled;
@@ -112,7 +138,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
              // Sample the opaque depth in the fragment. A separate memoryless target
              // fixes the 4x raster extent without using that depth as an attachment.
              {"extent", Texture, Scratch, Depth32Float, gpu::kTexDepthTarget | gpu::kTexTransient, 4},
-             {"heads"}, {"nodes"}};
+             {"heads"}, {"nodes"}, {"tail arguments"}};
   f.passes = {
     {"opaque", Render, 0, Axis::None,
       {own(Step, Read, vf), own(Draws, Read, vf), own(Color, Write, gpu::kStageColorTarget),
@@ -124,15 +150,27 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
        own(Words, Read, fr), own(Depth, Read, fr), own(DrawId, Read, fr), own(Heads, ReadWrite, fr),
        own(Counters, ReadWrite, fr), own(Nodes, Write, fr), own(RasterExtent, Write, gpu::kStageDepthTarget)}, {}, {}},
     {"resolve", Compute, 0, Axis::None,
-      {own(Step, Read, cs), own(Draws, Read, cs), own(Heads, Read, cs), own(Nodes, Read, cs),
+      {own(Step, Read, cs), own(Draws, Read, cs), own(Heads, ReadWrite, cs), own(Nodes, Read, cs),
        own(Counters, ReadWrite, cs), own(Color, Read, cs), own(DrawId, Read, cs), own(Depth, Read, cs),
        {SlotRef::output(), Write, cs}}, {}, {}},
+    {"tail args", Compute, 0, Axis::None,
+      {own(Counters, Read, cs), own(Indirect, Write, cs)}, {}, {}},
+    {"tail", Compute, 0, Axis::Band, {}, {}, {}},
     {"report", Copy, 0, Axis::None, {own(Counters, Read, copy), own(Slot::Readback, Write, copy)}, {}, {}}};
   if (nodes.front().ids) {
     auto& uses = f.passes[Resolve].uses;
     uses.push_back(own(Entities, Read, cs));
     uses.push_back({SlotRef::output(Port::Ids), Write, cs});
   }
+  // Preserve all other pixels (including shallow foregrounds) and keep
+  // the original report. Only the tail can recycle private node links.
+  auto& uses = f.passes[Tail].uses;
+  uses = f.passes[Resolve].uses;
+  uses[2].access = Read;
+  uses[3].access = ReadWrite;
+  uses[8].access = ReadWrite;
+  if (nodes.front().ids) uses[10].access = ReadWrite;
+  uses.push_back(own(Indirect, Read, gpu::kStageIndirect));
   // Provisional envelopes, not measured kernel rates. W-3d at 4K, eight
   // steps (motion findings, full redraw): mini ~152 ms for all Step3D,
   // L4 ~34 ms for the resolve alone, i.e. 2.29 / 0.51 ns per step-pixel.
@@ -140,19 +178,22 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   // The mini reference uses tiles, not this compute implementation: check
   // both slopes with native timestamps before tuning the dispatch bound.
   const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
-  const U fixed = apple ? 6'500'000 : 8'000'000;
+  const auto fixed = rates(apple).fixed;
   const U pixel = apple ? 2'400 : 600;
   const U visit = apple ? 3'000 : 600;
   auto& resolve = f.passes[Resolve];
   resolve.cut = CutAxis{"rows", 1, std::nullopt};
-  resolve.cost = Cost{fixed, 0, {{"pixels", pixel}, {"visits", visit}}};
+  resolve.cost = Cost{fixed, 0, {{"pixels", pixel + 8 * visit}}};
+  f.passes[Arguments].cut = CutAxis{"pages", 1, std::nullopt};
+  f.passes[Arguments].cost = Cost{fixed, pixel, {}};
+  f.passes[Tail].cost = Cost{fixed, 0, {{"peak page work ps", 1}}};
   // Raster is reported, never divided. Charge the same pixel envelope
   // plus the rounded whole Step3D per triangle (~1M triangles per step).
   const U triangle = apple ? 20'000 : 9'000;
   f.passes[Opaque].cost = Cost{fixed, 0, {{"pixels", pixel}, {"opaque", triangle}}};
   f.passes[Build].cost = Cost{fixed, 0, {{"pixels", pixel}, {"transparent", triangle}}};
   f.judged = {{"view pools", {Slot::Readback}}};
-  f.capacities = {"nodes", "edges"};
+  f.capacities = {"nodes", "edges", "tail32", "tail128", "tail512", "tail4096"};
   return f;
 }
 
@@ -163,63 +204,18 @@ Bytes edge_records(const SizeContext& c) {
   return std::min(pixels, c.learned[1].value_or(std::max<Bytes>(1, pixels / 16)));
 }
 
-// Estimate visits before raster. A 64 x 36 difference grid charges each
-// projected footprint to all the cells it touches, with a full-view fallback
-// when projection is uncertain. Use the heaviest row, not mean layer depth:
-// the shader re-walks a list for each page of eight covered fragments.
-// These are scheduling estimates; no draw, layer or pixel is culled here.
-Count visits(const FrameData& f, U step) {
-  const auto& v = f.view3d;
-  if (v.translucent.empty() && v.glyphs.empty()) return {"visits", 0, 0};
-  constexpr U cols = 64, rows = 36;
-  const U dx = 1 + (f.width - 1) / cols, dy = 1 + (f.height - 1) / rows;
-  std::int64_t grid[rows + 1][cols + 1]{};
-  const auto add = [&](U draw, const regions::Box& box, U layers) {
-    const auto& record = v.records.at(std::size_t(step) * v.record_count + draw);
-    scene::Mat4 clip;
-    std::copy_n(record.mvp, clip.size(), clip.begin());
-    const auto r = regions::project({&box, 1}, clip, f.width, f.height)
-                       .value_or(regions::Rect{0, 0, f.width, f.height});
-    if (r.empty()) return;
-    const U left = r.x0 / dx, right = 1 + (r.x1 - 1) / dx;
-    const U top = r.y0 / dy, bottom = 1 + (r.y1 - 1) / dy;
-    grid[top][left] += layers;
-    grid[top][right] -= layers;
-    grid[bottom][left] -= layers;
-    grid[bottom][right] += layers;
-  };
-  for (U draw : v.translucent) {
-    const auto& mesh = f.mesh(draw);
-    add(draw, mesh.bounds, mesh.layers);
+// The first four counts are the queue extents: total tickets, maximum
+// tickets in any of that class's bands. They also key the Stream headers.
+tail::Reservation pages(const Sizes& s) {
+  tail::Reservation r;
+  for (U k = 0; k < 4; ++k) {
+    r.tickets[k] = U(s.counts.at(k).total);
+    r.quantum[k] = U(*s.counts.at(k).worst);
   }
-  for (const auto& g : v.glyphs) {
-    // cardVertex: the padded glyph rectangle in the card's plane.
-    regions::Box box{};
-    for (U axis = 0; axis < 2; ++axis) {
-      const auto a = g.xf[axis] * g.box[0], b = g.xf[axis] * g.box[2];
-      const auto c = g.xf[axis + 2] * g.box[1], d = g.xf[axis + 2] * g.box[3];
-      box.lo[axis] = std::min(a, b) + std::min(c, d) + g.xfe[axis];
-      box.hi[axis] = std::max(a, b) + std::max(c, d) + g.xfe[axis];
-    }
-    add(g.meta[0], box, 1);
-  }
-  Bytes total = 0, worst = 0;
-  for (U y = 0; y < rows && Bytes(y) * dy < f.height; ++y) {
-    Bytes row = 0;
-    std::int64_t layers = 0;
-    for (U x = 0; x < cols && Bytes(x) * dx < f.width; ++x) {
-      if (y) grid[y][x] += grid[y - 1][x];
-      layers += grid[y][x];
-      const Bytes n = std::min<std::int64_t>(layers, 4096);
-      row += std::min(dx, f.width - x * dx) * n * ((n + 7) / 8);
-    }
-    worst = std::max(worst, row);
-    total += row * std::min(dy, f.height - y * dy);
-  }
-  return {"visits", total, worst};
+  return r;
 }
 
-Sizes sizes(const SizeContext& c) {
+Sizes sizes(const SizeContext& c, bool apple) {
   Sizes s;
   const FrameData* data;
   try {
@@ -248,24 +244,63 @@ Sizes sizes(const SizeContext& c) {
     s.error = "transparency list exceeded its walk limit";
     return s;
   }
-  if (!fits(nodes, 8) || !fits(edges, 16)) {
+  if (!pixels || pixels > UINT32_MAX / 2 || !fits(nodes, 8) || !fits(edges, 16)) {
     s.error = "view exceeds guarded pool addressing";
     return s;
   }
-  // Learned capacities are high-water marks for storage only. Another
-  // frame's overflow must never decide whether this dispatch can run.
+  const auto cost = rates(apple);
+  const U limit = U(std::min<Bytes>(65535, c.dispatch_limit ? c.dispatch_limit : 65535));
+  // Start with at most one page per class. Learn actual ticket demands,
+  // never a multiple of a different frame's node pool high-water mark.
+  tail::Counts requested{};
+  Bytes impossible = 0;
+  for (U k = 0; k < 4; ++k) {
+    const Bytes demand = c.learned[2 + k].value_or(0);
+    if (demand == UINT64_MAX) {
+      // A real request of a zero-capacity class. Trigger the graph's
+      // typed finest-unit refusal, not another replay of identical work.
+      impossible = std::max(impossible, cost.group[k]);
+    }
+    const Bytes cold = c.dispatch_bound_ps > cost.fixed ?
+        (c.dispatch_bound_ps - cost.fixed) / cost.group[k] : limit;
+    // Cold storage is sparse even when no time bound was set. The
+    // hypotheses are only first allocations: a real demand supersedes them.
+    constexpr U shift[] = {5, 9, 13, 17};
+    const Bytes initial = std::min<Bytes>({limit, cold, 1 + ((pixels - 1) >> shift[k])});
+    requested[k] = U(std::min(pixels, demand && demand != UINT64_MAX ? demand : initial));
+  }
+  if (impossible && !apple) {
+    s.error = "tail ticket exceeds the requested dispatch bound";
+    return s;
+  }
+  const auto q = tail::reserve(cost, c.dispatch_bound_ps, limit, requested);
+  Bytes cells = pixels;
+  for (U k = 0; k < 4; ++k) {
+    if (q.tickets[k] && !fits(q.tickets[k], 2)) {
+      s.error = "tail queue exceeds guarded pool addressing";
+      return s;
+    }
+    cells += q.tickets[k];
+    s.counts.push_back({c.fragment.capacities[2 + k], q.tickets[k], q.quantum[k]});
+  }
+  if (cells > UINT32_MAX / 2 || q.bands() > UINT32_MAX / 3) {
+    s.error = "tail queue or argument offset exceeds word addressing";
+    return s;
+  }
+  s.bands = q.bands();
   auto triangles = [&](const auto& draws) {
     Bytes n = 0;
     for (auto draw : draws) n += f.mesh(draw).index_count / 3;
     return n;
   };
-  s.counts = {{"rows", c.height, 1}, {"pixels", pixels, c.width},
-              visits(f, p[2].u),
+  s.counts.insert(s.counts.end(), {{"rows", c.height, 1}, {"pixels", pixels, c.width},
+              {"pages", s.bands, 1},
+              {"peak page work ps", std::max<Bytes>({1, impossible, q.max_ps - cost.fixed}), std::nullopt},
               {"opaque", triangles(v.opaque), std::nullopt},
-              {"transparent", triangles(v.translucent) + 2 * v.glyphs.size(), std::nullopt}};
+              {"transparent", triangles(v.translucent) + 2 * v.glyphs.size(), std::nullopt}});
   s.slots = {sizeof(StepUniforms), v.record_count * sizeof(DrawRecord), v.glyphs.size() * sizeof(CardGlyph),
              v.curves.size() * sizeof(float), v.words.size() * sizeof(U), v.entities.size() * sizeof(U),
-             sizeof(Report), sizeof(Report), sizeof(Report), 0, 0, 0, 0, pixels * 4, nodes * 32};
+             sizeof(Report), sizeof(Report), sizeof(Report), 0, 0, 0, 0, cells * 8, nodes * 32, Bytes(s.bands) * 12};
   if (c.slot_bytes_limit && std::max(std::ranges::max(s.slots), edges * 64) > c.slot_bytes_limit)
     s.error = "view requires banding: a slot exceeds the contiguous byte limit";
   return s;
@@ -274,7 +309,9 @@ Sizes sizes(const SizeContext& c) {
 void prepare_step(const CpuContext& c) {
   const auto& v = frame(c.frame).view3d;
   const U k = c.nodes.front()->params[2].u;
-  const Report report{{0, U(c.sizes.slots[Nodes] / 4)}, {0, U(c.sizes.output_bytes[0][4] / 4)}, 0, 0};
+  Report report{{0, U(c.sizes.slots[Nodes] / 4)}, {0, U(c.sizes.output_bytes[0][4] / 4)}, 0, 0, {}};
+  const auto q = pages(c.sizes);
+  for (U i = 0; i < 4; ++i) report.queues[i].capacity = 2 * q.tickets[i];
   std::uint64_t written = 0;
   auto put = [&](Slot slot, auto data) {
     if (data.empty() || c.stream[slot].empty()) return;
@@ -304,10 +341,14 @@ Judgement judge_pools(U, std::span<const std::span<const std::byte>> words) {
   constexpr auto form = gpu::BumpForm::Guarded;
   if (r.nodes.overflowed(form)) j.overflowed(0, r.nodes.demand(form) / 8);
   if (r.samples.overflowed(form)) j.overflowed(1, r.samples.demand(form) / 16);
+  for (U i = 0; i < 4; ++i) {
+    const auto& q = r.queues[i];
+    if (q.overflowed(form)) j.overflowed(2 + i, q.capacity ? q.demand(form) / 2 : UINT64_MAX);
+  }
   return j;
 }
 
-enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists };
+enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail };
 
 void record(RecordContext& c) {
   switch (c.template_index) {
@@ -323,15 +364,35 @@ void record(RecordContext& c) {
   if (!e) return;
   auto addr = [&](U i) { return e->address(c.uses[i][0]); };
   auto tex = [&](U i) { return e->handle(c.uses[i][0]); };
-  if (c.template_index == Resolve) {
+  if (c.template_index == Arguments) {
+    const TailArgs push{addr(0) + offsetof(Report, queues), addr(1), pages(c.sizes).quantum,
+                        U(c.chunk.begin), U(c.chunk.end - c.chunk.begin), {}};
+    e->dispatch(c.pipelines[MakeArguments], &push, sizeof push, (push.count + 31) / 32);
+    e->end();
+    return;
+  }
+  if (c.template_index == Resolve || c.template_index == Tail) {
     const auto& y = c.uses[8];
-    const bool ids = c.uses.size() > 9;
+    const bool deep = c.template_index == Tail;
+    const bool ids = c.uses.size() == (deep ? 12 : 11);
+    const auto q = pages(c.sizes);
+    const auto page = q.page(c.repetition);
+    if (!deep) {
+      for (U i = 0; i < 4; ++i)
+        e->bump({4, offsetof(Report, queues) + i * sizeof(gpu::BumpCounterWords), 2 * q.tickets[i], 2, 0,
+                 gpu::BumpForm::Guarded});
+    }
     e->bump({4, offsetof(Report, samples), U(c.sizes.output_bytes[0][4] / 4), 16, 0, gpu::BumpForm::Guarded});
-    const abi::Resolve push{addr(0), addr(1), addr(2), addr(3), ids ? addr(9) : 0,
-                            addr(4) + offsetof(Report, samples), e->address(y[4]), U(c.chunk.begin), c.width,
+    const Bytes start = deep && page.count ? 8 * (Bytes(c.width) * c.height + page.first) : 0;
+    const abi::Resolve push{addr(0), addr(1), addr(2) + start, addr(3), ids ? addr(9) : 0,
+                            addr(4) + offsetof(Report, samples), e->address(y[4]), deep ? page.count : U(c.chunk.begin), c.width,
                             tex(5), tex(6), tex(7), e->handle(y[0]), e->handle(y[1]), e->handle(y[2]),
                             ids ? tex(10) : 0, e->handle(y[3])};
-    e->dispatch(c.pipelines[ResolveLists], &push, sizeof push, (c.width + 7) / 8, U(c.chunk.end - c.chunk.begin));
+    if (deep)
+      e->dispatchIndirect(c.pipelines[FirstTail + page.bucket], &push, sizeof push,
+                          c.uses.back().front(), Bytes(c.repetition) * 12);
+    else
+      e->dispatch(c.pipelines[ResolveLists], &push, sizeof push, (c.width + 7) / 8, U(c.chunk.end - c.chunk.begin));
     e->end();
     return;
   }
@@ -374,12 +435,13 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls) {
   i.kind = "engine.view3d";
   i.id = metal ? "abuf_px_cs.metal" : "abuf_px_cs";
   i.classes = {cls};
-  i.needs = {{"32-lane subgroup", [](const auto& f) { return f.subgroupSize == 32; }},
-             {"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }}};
+  i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }}};
   i.forms = {graph::kY10, graph::kIds, {}};
   auto& x = i.exec;
-  x.modules = {shaders::view_opaque(), metal ? shaders::view_build_metal() : shaders::view_build(),
-               metal ? shaders::view_card_build_metal() : shaders::view_card_build(), shaders::view_resolve()};
+  x.modules = {shaders::view_opaque(), metal ? shaders::view_count_build_metal() : shaders::view_count_build(),
+               metal ? shaders::view_count_card_build_metal() : shaders::view_count_card_build(), shaders::view_shallow(),
+               shaders::tail_args(), shaders::view_tail_32(), shaders::view_tail_128(),
+               shaders::view_tail_512(), shaders::view_tail_4096()};
   gpu::RenderPipelineDesc p;
   p.module = x.modules[0];
   p.vertex = "vsMesh";
@@ -402,11 +464,14 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls) {
     x.pipelines.push_back(p);
   }
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csResolve", "view3d.resolve"});
+  x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[4], "csTailArgs", "view3d.arguments"});
+  for (U k = 0; k < 4; ++k)
+    x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[5 + k], "csTail", "view3d.tail" + std::to_string(k)});
   x.plan = plan;
   x.outputs = [](const SizeContext& c) {
     return std::vector<std::vector<Bytes>>{{0, 0, 0, 0, edge_records(c) * 64}, {0}};
   };
-  x.sizes = sizes;
+  x.sizes = [metal](const SizeContext& c) { return sizes(c, metal); };
   x.cpu = prepare_step;
   x.record = record;
   x.judge = judge_pools;

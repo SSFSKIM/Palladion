@@ -39,20 +39,33 @@ void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* t
     ASSERT_EQ(u.judged.size(), 1u);
     const auto& verdict = u.judged.front();
     ASSERT_EQ(verdict.readbacks.size(), 1u);
-    U row = 0, chunks = 0, picking = UINT32_MAX;
+    U row = 0, chunks = 0, pages = 0, writers = 0, picking = UINT32_MAX;
     for (const auto& site : u.passes) {
       if (site.kind != PassSite::Kind::Work || site.work != verdict.work) continue;
       const auto& pass = instance.works[site.work].fragment->passes.at(site.tmpl);
       if (pass.kind != gpu::PassKind::Compute) continue;
-      ASSERT_EQ(pass.name, "resolve");
       ASSERT_TRUE(site.estimated);
+      if (pass.name == "tail args") {
+        ASSERT_EQ(row, height);
+        ++writers;
+        continue;
+      }
+      if (pass.name == "tail") {
+        ASSERT_GT(writers, 0u);
+        ASSERT_EQ(site.repetition, pages++);
+        continue;
+      }
+      ASSERT_EQ(pass.name, "resolve");
       ASSERT_EQ(site.chunk.begin, row);
       ASSERT_GT(site.chunk.end, row);
       row = U(site.chunk.end);
       ++chunks;
     }
     ASSERT_EQ(row, height);
-    if (d.deviceClass() == gpu::DeviceClass::AppleTile) ASSERT_GT(chunks, 1u);
+    ASSERT_GT(writers, 0u);
+    ASSERT_EQ(pages, instance.works[verdict.work].sizes.bands);
+    if (d.deviceClass() == gpu::DeviceClass::AppleTile && !trace) ASSERT_GT(chunks, 1u);
+    const U dispatches = chunks + writers + pages + 2;  // includes the two raster passes
     for (U i = 0; i < u.slots.size(); ++i) {
       const auto& slot = u.slots[i];
       if (slot.role == SlotSite::Role::Product && ctx.plan->products[slot.index].form == regions::kPicking) {
@@ -62,7 +75,7 @@ void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* t
     }
     ASSERT_NE(picking, UINT32_MAX);
     const U stamps = U(std::ranges::count(u.passes, PassSite::Kind::Timestamp, &PassSite::kind));
-    ASSERT_GE(stamps, 2 * (chunks + 2));
+    ASSERT_GE(stamps, 2 * dispatches);
     ASSERT_LE(stamps, d.facts().limits.timestampsPerSubmission);
     ASSERT_LE(stamps, d.facts().limits.timestampsInFlight);
     auto a = d.admit(d.frameBudget(), u.reservation);
@@ -71,13 +84,14 @@ void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* t
     auto rec = d.record(a.frame, u.graph, u.bindings, u.labels);
     ASSERT_TRUE(record(instance, 0, *rec, d, ctx, &why)) << why;
     if (trace) {
-      const std::array<U, 10> header{0, 8, 0, 0, 0, 16, 0, 0, 0, 0};
+      const std::array<U, 26> header{0, 8, 0, 0, 0, 16, 0, 0, 0, 0};
       auto b = trace->bytes(*rec, verdict.readbacks.front());
       ASSERT_EQ(b.size(), sizeof header);
       std::memcpy(b.data(), header.data(), sizeof header);
     }
     testing::PressureEvidence evidence;
     std::vector<U> picks(trace ? 0 : width * height);
+    std::array<U, 4> queued{};
     bool failed = false, reported = false, picked = false;
     rec->onSegment([&](gpu::SegmentEvent& event) {
       if (event.completion().outcome != gpu::Outcome::Completed) { failed = true; return; }
@@ -85,12 +99,13 @@ void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* t
       if (segment == verdict.segment) {
         const auto result = judge(instance, 0, segment, *rec);
         failed |= result.retry || result.reject;
-        std::array<U, 10> report{};
+        std::array<U, 26> report{};
         auto b = rec->readback(verdict.readbacks.front());
         if (b.size() != sizeof report) { failed = true; return; }
         std::memcpy(report.data(), b.data(), sizeof report);
         evidence.nodes = report[0] / 8;  // words -> fragments
         evidence.layers = report[8];
+        for (U k = 0; k < 4; ++k) queued[k] = report[10 + 4 * k];
         reported = true;
       }
       if (u.slots[picking].last_segment == std::int32_t(segment)) {
@@ -111,10 +126,11 @@ void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* t
     ASSERT_FALSE(failed);
     ASSERT_TRUE(reported && picked);
     if (!trace) {
+      ASSERT_EQ(queued, (std::array<U, 4>{0, 2 * 112 * 112, 0, 0}));  // words
       ASSERT_TRUE(evidence.matches(picks, width, height, draws));
       std::cout << "pressure 4K draws=" << draws << " chunks=" << chunks << " nodes=" << evidence.nodes
                 << " layers=" << evidence.layers << " picks=" << width * height << " exact"
-                << " stamps=" << stamps << " " << tk::validationTag(d) << "\n";
+                << " pages=" << pages << " stamps=" << stamps << " " << tk::validationTag(d) << "\n";
     }
     if (mode == Mode::Validate) return;
 
@@ -127,7 +143,7 @@ void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* t
     ASSERT_TRUE(times.error.empty()) << times.error;
     ASSERT_TRUE(times.timestamps);
     ASSERT_EQ(times.unanswered, 0u) << "missing GPU intervals; reduce the number of brackets";
-    ASSERT_EQ(times.compared, chunks + 2u);  // opaque, build and every resolve band
+    ASSERT_EQ(times.compared, dispatches);
     ASSERT_EQ(times.dispatches.size(), times.compared);
     for (const auto& failure : times.failures) ADD_FAILURE() << failure;
   });

@@ -56,9 +56,8 @@ struct Metadata {
   std::uint64_t index_offset;
   std::uint32_t index_count, vertex_count;
   regions::Box bounds;
-  uint32_t layers, reserved;
 };
-static_assert(sizeof(Metadata) == 48);
+static_assert(sizeof(Metadata) == 40);
 constexpr std::size_t stride = 6 * sizeof(float);
 
 Metadata measure(const schema::MeshData& mesh) {
@@ -66,7 +65,7 @@ Metadata measure(const schema::MeshData& mesh) {
   const auto& indices = *mesh.indices();
   const bool smooth = mesh.normals() && mesh.normals()->size();
   const uint32_t count = smooth ? positions.size() / 3 : indices.size();
-  Metadata out{count * stride, indices.size(), count, {}, 1, 0};
+  Metadata out{count * stride, indices.size(), count, {}};
   out.bounds.lo.fill(std::numeric_limits<float>::max());
   out.bounds.hi.fill(std::numeric_limits<float>::lowest());
   // Flat meshes emit only indexed corners, smooth meshes every vertex.
@@ -76,28 +75,6 @@ Metadata measure(const schema::MeshData& mesh) {
       out.bounds.lo[j] = std::min(out.bounds.lo[j], float(v[j]));
       out.bounds.hi[j] = std::max(out.bounds.hi[j], float(v[j]));
     }
-  }
-  // On a miss only: count stacked sheets inside a single mesh as well
-  // as multiple draws. Each triangle contributes its unsigned projected
-  // area on the three coordinate planes. Normalize by the corresponding
-  // face of the indexed bounds (unused smooth vertices are not coverage).
-  // This estimates multiplicity, never visibility or a culling bound.
-  Vec3 area{}, lo = triple(positions, indices[0]), hi = lo;
-  for (uint32_t i = 0; i < indices.size(); i += 3) {
-    const auto a = triple(positions, indices[i]);
-    const auto b = triple(positions, indices[i + 1]);
-    const auto c = triple(positions, indices[i + 2]);
-    for (int j = 0; j < 3; ++j) {
-      const int k = (j + 1) % 3;
-      lo[j] = std::min({lo[j], a[j], b[j], c[j]});
-      hi[j] = std::max({hi[j], a[j], b[j], c[j]});
-      area[j] += std::abs((b[j]-a[j]) * (c[k]-a[k]) - (b[k]-a[k]) * (c[j]-a[j]));
-    }
-  }
-  for (int j = 0; j < 3; ++j) {
-    const int k = (j + 1) % 3;
-    const double face = (hi[j]-lo[j]) * (hi[k]-lo[k]);
-    if (face > 0) out.layers = std::max(out.layers, uint32_t(std::min(4096., std::ceil(area[j] / (2*face)))));
   }
   return out;
 }
@@ -137,7 +114,7 @@ void write(const schema::MeshData& mesh, const Metadata& layout, std::span<std::
 
 ResidentMesh acquire_mesh(loop::ResidentStore& store, const ir::Hash& hash, const ResourceFn& resources) {
   loop::ResidentRequest req;
-  req.key = {hash, "view3d.mesh.packed", 2};
+  req.key = {hash, "view3d.mesh.packed", 1};
   req.label = "view3d.mesh " + hash.hex();
 
   // A hit must not even look up the resource. On a miss the two callbacks
@@ -166,7 +143,7 @@ ResidentMesh acquire_mesh(loop::ResidentStore& store, const ir::Hash& hash, cons
       metadata.size() < sizeof layout)
     throw std::logic_error(req.label + ": incompatible resident entry");
   std::memcpy(&layout, metadata.data(), sizeof layout);
-  return {std::move(answer.entry), layout.index_offset, layout.index_count, layout.bounds, layout.layers};
+  return {std::move(answer.entry), layout.index_offset, layout.index_count, layout.bounds};
 }
 
 }  // namespace palladion::render::view3d

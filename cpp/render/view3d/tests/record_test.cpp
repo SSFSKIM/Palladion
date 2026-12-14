@@ -66,9 +66,10 @@ void check_fold(const Instance& instance, const Plan& plan, bool replay) {
   EXPECT_EQ(row, instance.works[u.judged.front().work].height);
 }
 
+enum class Fault { NodeAndEdge, Edge, Queue };
 struct Pools {
-  bool edges_only;
-  U failed = UINT32_MAX, nodes = 0, edges = 0;
+  Fault fault;
+  U failed = UINT32_MAX, nodes = 0, edges = 0, tickets = 0;
 
   void inject(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& instance,
               const PreparedView& view, bool replay) {
@@ -85,7 +86,7 @@ struct Pools {
       rendered[k] = true;
       ASSERT_EQ(j.readbacks.size(), 1u);
       auto b = trace.bytes(rec, j.readbacks.front());
-      std::array<U, 10> report{};
+      std::array<U, 26> report{};
       ASSERT_GE(b.size(), sizeof report);
       // A correct dependency on view k is insufficient if the upload always
       // uses the first pose. Check the actual bytes the draw will consume.
@@ -109,6 +110,13 @@ struct Pools {
         }
       }
       EXPECT_EQ(uploads, 2u);
+      if (fault == Fault::Queue && !replay && k == 3) {
+        ASSERT_GT(report[11], 0u);
+        report[10] = report[11];
+        report[12] = 42;  // 21 more tickets in the first deep queue
+        tickets = report[11] + report[12];
+      }
+      if (fault == Fault::Queue && replay) EXPECT_EQ(report[11], tickets);
       ASSERT_GT(report[1], 0u);
       ASSERT_GT(report[5], 0u);
       // The initial counter consumed by the GPU must describe the actual
@@ -124,15 +132,17 @@ struct Pools {
       ASSERT_EQ(stores, 1u);
       if (!replay && k == 3) {
         failed = j.segment;
-        if (!edges_only) {
+        if (fault == Fault::NodeAndEdge) {
           report[0] = report[1];
           report[2] = 24;  // three more fragments
         }
         nodes = report[1] + report[2];
       }
-      if (!replay && k == (edges_only ? 3u : 6u)) {
-        report[4] = report[5];
-        report[6] = 32;  // two more unresolved pixels
+      if (!replay && k == (fault == Fault::NodeAndEdge ? 6u : 3u)) {
+        if (fault != Fault::Queue) {
+          report[4] = report[5];
+          report[6] = 32;  // two more unresolved pixels
+        }
         edges = report[5] + report[6];
       }
       if (replay) {
@@ -194,7 +204,7 @@ void check_pick(gpu::trace::TraceDevice& trace, const InstanceContext& input, co
       ASSERT_TRUE(record(instance, ui, *rec, d, ctx, &why)) << why;
       for (const auto& j : unit.judged) {
         ASSERT_EQ(j.readbacks.size(), 1u);
-        const std::array<U, 10> report{0, 8, 0, 0, 0, 16, 0, 0, 0, 0};
+        const std::array<U, 26> report{0, 8, 0, 0, 0, 16, 0, 0, 0, 0};
         auto b = trace.bytes(*rec, j.readbacks.front());
         ASSERT_GE(b.size(), sizeof report);
         std::memcpy(b.data(), report.data(), sizeof report);
@@ -285,59 +295,71 @@ TEST(View3dRecord, SweptFoldUsesPackedVerticesAndEveryProjectedPoseOnCacheHits) 
   }
 }
 
-// A full view and an allocation high-water mark are different evidence.
-// 512 layers on 112 x 112 pixels fit the initial 4K pool but the resolve
-// walks each list once per eight layers. Check both instancing and one mesh.
-void check_pressure(U draws, U sheets, bool learned) {
+// No estimate of mesh density decides a frame. CPU only: even a packed
+// 512-layer stack with an offscreen outlier follows the same bounded
+// schedule, with actual work assigned by the GPU after the list build.
+void check_pressure(U draws, U sheets, bool learned, bool sparse = false) {
   const bool deep = draws * sheets > 1;
   const U width = deep ? 3840 : 320, height = deep ? 2160 : 180;
   const auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::AppleTile);
-  auto& device = trace->device();
-  testing::with_pressure(device, width, height, draws, sheets, learned, deep ? 0 : 100'000,
+  testing::with_pressure(trace->device(), width, height, draws, sheets, learned, deep ? 0 : 100'000,
                          [&](InstanceContext& ctx) {
     const auto inst = instantiate(ctx);
-    if (draws * sheets == 512) {
-      // Even ONE full row costs 112 * 512 * 64 node visits at 3000 ps each.
-      // The current row-only implementation cannot dispatch it under 8 ms.
-      ASSERT_FALSE(inst.instance);
-      ASSERT_TRUE(inst.refusal) << inst.error;
-      const auto& why = *inst.refusal;
-      ASSERT_EQ(why.kind, Refusal::Kind::DispatchBound);
-      const auto& views = ctx.plan->nodes.at(ctx.plan->picture).wiring.at(0);
-      ASSERT_EQ(views.size(), 1u);
-      ASSERT_EQ(why.node, views.front().node);
-      const auto& view = ctx.plan->nodes.at(why.node);
-      ASSERT_EQ(view.shape.kind, "engine.view3d");
-      ASSERT_EQ(view.ids_fragments.size(), 1u);
-      EXPECT_EQ(view.ids_fragments.front().passes.at(why.pass).name, "resolve");
-      EXPECT_EQ(why.bound_ps, 8'000'000'000ull);
-      EXPECT_GT(why.estimate_ps, why.bound_ps);
-      EXPECT_NE(inst.error.find("resolve"), std::string::npos) << inst.error;
-      EXPECT_TRUE(trace->submitted().empty());
-    } else {
-      ASSERT_TRUE(inst.instance) << inst.error;
-      const auto& unit = inst.instance->units.front();
-      ASSERT_EQ(unit.judged.size(), 1u);
-      const auto& work = inst.instance->works[unit.judged.front().work];
-      U parts = 0;
-      for (const auto& site : unit.passes) {
-        if (site.kind != PassSite::Kind::Work || site.work != unit.judged.front().work) continue;
-        if (work.fragment->passes.at(site.tmpl).name != "resolve") continue;
-        EXPECT_LE(site.estimate_ps, deep ? 8'000'000'000ull : 100'000'000ull);
-        ++parts;
-      }
-      EXPECT_GT(parts, 0u);
-      if (deep) {
-        // One full row of the 64-sheet patch: at least 112 * 64 * 8 visits.
-        const auto& counts = work.sizes.counts;
-        const auto visits = std::ranges::find(counts, "visits", &Count::name);
-        ASSERT_NE(visits, counts.end());
-        ASSERT_TRUE(visits->worst);
-        EXPECT_GE(*visits->worst, 112u * 64 * 8);
-        EXPECT_GT(parts, 1u);
-        std::cout << "64 sheets: chunks=" << parts << ", worst visits=" << *visits->worst << "\n";
+    ASSERT_TRUE(inst.instance) << inst.error;
+    const auto& unit = inst.instance->units.front();
+    ASSERT_EQ(unit.judged.size(), 1u);
+    const auto id = unit.judged.front().work;
+    const auto& work = inst.instance->works.at(id);
+    U row = 0, args = 0, pages = 0;
+    for (const auto& site : unit.passes) {
+      if (site.kind != PassSite::Kind::Work || site.work != id) continue;
+      const auto& pass = work.fragment->passes.at(site.tmpl);
+      if (pass.kind != gpu::PassKind::Compute) continue;
+      ASSERT_TRUE(site.estimated);
+      EXPECT_LE(site.estimate_ps, deep ? 8'000'000'000ull : 100'000'000ull);
+      if (pass.name == "resolve") {
+        EXPECT_EQ(site.chunk.begin, row);
+        row = site.chunk.end;
+      } else if (pass.name == "tail args") {
+        EXPECT_EQ(row, height);
+        EXPECT_EQ(site.chunk.begin, args);
+        args = site.chunk.end;
+      } else {
+        ASSERT_EQ(pass.name, "tail");
+        EXPECT_EQ(args, work.sizes.bands);
+        EXPECT_EQ(site.repetition, pages++);
+        EXPECT_EQ(site.count, args);
+        EXPECT_EQ(pass.uses.back().stages, gpu::kStageIndirect);
+        EXPECT_EQ(pass.uses.back().access, gpu::Access::Read);
       }
     }
+    EXPECT_EQ(row, height);
+    EXPECT_GT(pages, 0u);
+    EXPECT_EQ(pages, work.sizes.bands);
+    EXPECT_TRUE(trace->submitted().empty());
+  }, sparse);
+}
+
+TEST(View3dRecord, OnlyRealDemandForAnUnaffordableGroupRefusesTheStep) {
+  auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::AppleTile);
+  testing::with_pressure(trace->device(), 320, 180, 1, 1, false, 100'000, [&](InstanceContext& ctx) {
+    const CapacityId id{"engine.view3d", "abuf_px_cs.metal", "tail4096", ctx.preset->key};
+    ctx.capacities->learn(id, 97);  // an unrelated high-water mark
+    auto cold = instantiate(ctx);
+    ASSERT_TRUE(cold.instance) << cold.error;
+    const auto& work = cold.instance->works.at(cold.instance->units.at(0).judged.at(0).work);
+    EXPECT_EQ(work.sizes.counts.at(3).total, 0u);
+    ctx.demands[id] = UINT64_MAX;  // the zero-capacity queue actually overflowed
+    const auto again = instantiate(ctx);
+    ASSERT_FALSE(again.instance);
+    ASSERT_TRUE(again.refusal);
+    const auto& why = *again.refusal;
+    EXPECT_EQ(why.kind, Refusal::Kind::DispatchBound);
+    EXPECT_EQ(why.node, work.node);
+    EXPECT_EQ(work.fragment->passes.at(why.pass).name, "tail");
+    EXPECT_GT(why.estimate_ps, why.bound_ps);
+    EXPECT_EQ(why.bound_ps, 100'000'000ull);
+    EXPECT_TRUE(trace->submitted().empty());
   });
 }
 
@@ -394,11 +416,12 @@ TEST(View3dRecord, ColdAndLearnedPoolsBothAdmitTheSameShallowView) {
   check_pressure(1, 1, true);
 }
 
-TEST(View3dRecord, ConcentratedOverlapCostsPageWalksEvenInTheInitialPool) {
+TEST(View3dRecord, ConcentratedAndHiddenStacksUseBoundedIndirectPages) {
   check_pressure(64, 1, false);
   check_pressure(1, 64, false);
   check_pressure(512, 1, false);
   check_pressure(1, 512, false);
+  check_pressure(1, 512, false, true);
 }
 
 // A cut keeps one raster build, one shared pool and one verdict per step.
@@ -424,6 +447,10 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split) {
       } else if (pass.kind == gpu::PassKind::Compute) {
         ASSERT_TRUE(site.estimated);
         if (bound_ps) EXPECT_LE(site.estimate_ps, bound_ps);
+        if (pass.name != "resolve") {
+          EXPECT_EQ(row, work.height);
+          continue;
+        }
         EXPECT_EQ(site.chunk.begin, row);
         EXPECT_EQ(site.chunk.index, chunks++);
         EXPECT_GT(site.chunk.end, row);
@@ -446,7 +473,8 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split) {
 }
 
 enum class Schedule { Default, Tight, Large };
-void check_replay(bool edges_only, Schedule schedule = Schedule::Default) {
+void check_replay(Fault fault, Schedule schedule = Schedule::Default) {
+  const bool edges_only = fault == Fault::Edge;
   const bool large = schedule == Schedule::Large;
   const bool tight = schedule == Schedule::Tight;
   // Drop only the screen overlay (N5); keep the actual 3D cards and glyphs.
@@ -562,7 +590,7 @@ void check_replay(bool edges_only, Schedule schedule = Schedule::Default) {
     ASSERT_EQ(inst.instance->units.size(), 1u);
     auto a = d.admit(d.frameBudget(), inst.instance->units.front().reservation);
     ASSERT_TRUE(a.frame) << a.what;
-    Pools pools{edges_only};
+    Pools pools{fault};
     for (bool replay : {false, true}) {
       SCOPED_TRACE(replay ? "replay" : "original");
       const auto& instance = *inst.instance;
@@ -582,7 +610,7 @@ void check_replay(bool edges_only, Schedule schedule = Schedule::Default) {
       // upload the opening step's entity table or repeat the CPU view.
       const auto each = sizeof(StepUniforms) + sizeof(DrawRecord) * view.record_count +
                         sizeof(CardGlyph) * view.glyphs.size() + sizeof(float) * view.curves.size() +
-                        sizeof(U) * view.words.size() + 10 * sizeof(U);  // two guarded counters and diagnostics
+                        sizeof(U) * view.words.size() + 26 * sizeof(U);  // six guarded counters and diagnostics
       EXPECT_EQ(attempt.view_stream_bytes, each * (replay ? 5 : 8) + (replay || edges_only ? 0 : sizeof(U) * view.entities.size()));
       EXPECT_EQ(attempt.view_prepares, 0u);
       EXPECT_EQ(attempt.mesh_upload_bytes, 0u);
@@ -636,20 +664,25 @@ void check_replay(bool edges_only, Schedule schedule = Schedule::Default) {
 }
 
 TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
-  check_replay(false);
+  check_replay(Fault::NodeAndEdge);
 }
 
 TEST(View3dRecord, EdgeOnlyGrowthRewritesTheGuardWithoutResizingPrivateSlots) {
-  check_replay(true);
+  check_replay(Fault::Edge);
+}
+
+TEST(View3dRecord, QueueOverflowAloneRegrowsTheTicketStoreAndKeepsThreeViews) {
+  check_replay(Fault::Queue);
+  check_replay(Fault::Queue, Schedule::Tight);
 }
 
 TEST(View3dRecord, DefaultBoundCutsOnlyTheResolveAt4KOnApple) {
-  check_replay(false, Schedule::Large);
+  check_replay(Fault::NodeAndEdge, Schedule::Large);
 }
 
 TEST(View3dRecord, SplitResolveKeepsOneVerdictAndReplaysOnlyFiveViews) {
-  check_replay(false, Schedule::Tight);
-  check_replay(true, Schedule::Tight);
+  check_replay(Fault::NodeAndEdge, Schedule::Tight);
+  check_replay(Fault::Edge, Schedule::Tight);
 }
 
 TEST(View3dRecord, GuardedDemandsAreReportedInRecordsNotWords) {
@@ -659,7 +692,7 @@ TEST(View3dRecord, GuardedDemandsAreReportedInRecordsNotWords) {
   register_view3d(r);
   const auto* impl = r.implementation("engine.view3d", "abuf_px_cs");
   ASSERT_TRUE(impl && impl->exec.judge);
-  std::array<U, 10> data{80,80,24,0, 160,160,16,0, 5,0};
+  std::array<U, 26> data{80,80,24,0, 160,160,16,0, 5,0};
   const std::span<const std::byte> words[]{std::as_bytes(std::span(data))};
   auto v = impl->exec.judge(0, words);
   ASSERT_EQ(v.count, 2u);
@@ -667,6 +700,20 @@ TEST(View3dRecord, GuardedDemandsAreReportedInRecordsNotWords) {
   EXPECT_EQ(v.overflows[1].demand, 11u);
   data[2] = data[6] = 0;
   EXPECT_TRUE(impl->exec.judge(0, words).fits());
+  data[11] = 20;
+  data[10] = 22;  // in-flight overshoot does not set demand
+  data[12] = 8;
+  auto q = impl->exec.judge(0, words);
+  ASSERT_EQ(q.count, 1u);
+  EXPECT_EQ(q.overflows[0].capacity, 2u);
+  EXPECT_EQ(q.overflows[0].demand, 14u);
+  data[12] = 0;
+  data[24] = 2;  // a real ticket in a class too costly for even one group
+  q = impl->exec.judge(0, words);
+  ASSERT_EQ(q.count, 1u);
+  EXPECT_EQ(q.overflows[0].capacity, 5u);
+  EXPECT_EQ(q.overflows[0].demand, UINT64_MAX);
+  data[24] = 0;
   data[9] = 1;
   EXPECT_FALSE(impl->exec.judge(0, words).fits());  // never accept a truncated list
 }
