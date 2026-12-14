@@ -327,8 +327,9 @@ struct VkBuf {
 
 struct VkTex {
     VkImage image = VK_NULL_HANDLE;
-    VkDeviceMemory own = VK_NULL_HANDLE;  // a texture of its own memory
-    VkImageView view = VK_NULL_HANDLE;    // every level and layer
+    VkDeviceMemory own = VK_NULL_HANDLE;    // a texture of its own memory
+    VkDeviceMemory bound = VK_NULL_HANDLE;  // the memory it is bound to: its own, or its arena's
+    VkImageView view = VK_NULL_HANDLE;      // every level and layer
     std::map<std::pair<uint32_t, uint32_t>, VkImageView> attachViews;  // (level, layer)
     uint32_t sampledSlot = 0, storageSlot = 0;
     TextureDesc desc;
@@ -529,8 +530,42 @@ private:
     std::atomic<uint64_t> nextId{0};
     std::unordered_map<uint64_t, VkBuf> buffers;  // by allocation id
     std::unordered_map<uint64_t, std::unique_ptr<VkTex>> textures;  // by texture id (its address)
-    // Images created since the last submission, with their aspect: moved to GENERAL at its head.
-    std::vector<std::pair<VkImage, VkImageAspectFlags>> pendingInit;
+    // Images created (or kept and bound again) since the last submission, moved to GENERAL at its head, whoever's that
+    // submission is. Each entry carries the memory the image is bound to, published with the image's `textures` entry
+    // under one hold of `m`, so a submission that takes it knows what its head names.
+    struct InitEntry {
+        VkImage image = VK_NULL_HANDLE;
+        VkImageAspectFlags aspect = 0;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+    };
+    std::vector<InitEntry> pendingInit;
+    // What the heads of submissions not yet ended initialise, by serial: taken from pendingInit at the swap. No record
+    // of the core's holds these images (they were new when the submission was made), so the backend does: a free that
+    // names one, its memory, or an arena with one in it, answers the serial instead (BackendImpl::free). Dropped once
+    // the timeline shows the submission ended, before the core is told.
+    struct InitPin {
+        Serial serial = 0;
+        VkImage image = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+    };
+    std::vector<InitPin> initPins;
+    // Under m: the last outstanding submission whose head initialises `img`, or an image in `memory` (0: none).
+    Serial pinnedImage(VkImage img) const {
+        Serial s = 0;
+        for (const InitPin& p : initPins)
+            if (p.image == img) s = std::max(s, p.serial);
+        return s;
+    }
+    Serial pinnedMemory(VkDeviceMemory memory) const {
+        Serial s = 0;
+        if (memory)
+            for (const InitPin& p : initPins)
+                if (p.memory == memory) s = std::max(s, p.serial);
+        return s;
+    }
+    void unpin(Serial through) {  // under m
+        std::erase_if(initPins, [&](const InitPin& p) { return p.serial <= through; });
+    }
     uint32_t slotCap = 0;
     IndexPool freeSlots{"vulkan descriptor slots"};  // under tableM; slot 0 is none (src/pools.h)
     uint32_t imageTypeBits = ~0u;
@@ -1228,6 +1263,8 @@ bool VkBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
     return true;
 }
 
+// Deciding and taking it out of the maps are one hold of `m`: no submission can swap an image named here in between.
+// What is still named stays in the maps (its serial answered).
 Serial VkBackend::free(const Allocation& a) {
     if (a.texture) {
         std::unique_ptr<VkTex> t;
@@ -1235,8 +1272,10 @@ Serial VkBackend::free(const Allocation& a) {
             std::lock_guard<std::mutex> l(m);
             auto it = textures.find(a.texture);
             if (it == textures.end()) return 0;
+            if (const Serial s = std::max(pinnedImage(it->second->image), pinnedMemory(it->second->own))) return s;
             t = std::move(it->second);
             textures.erase(it);
+            std::erase_if(pendingInit, [&](const InitEntry& e) { return e.image == t->image; });
         }
         destroyTexture(*t);
         return 0;
@@ -1246,6 +1285,8 @@ Serial VkBackend::free(const Allocation& a) {
         std::lock_guard<std::mutex> l(m);
         auto it = buffers.find(a.id);
         if (it == buffers.end()) return 0;
+        if (it->second.images)  // an arena: no image in it may be one a submission's head still initialises
+            if (const Serial s = pinnedMemory(it->second.memory)) return s;
         b = it->second;
         buffers.erase(it);
     }
@@ -1259,7 +1300,7 @@ void VkBackend::reuseTexture(uint64_t id) {
     VkTex* t = tex(id);
     if (!t || !t->image) return;
     std::lock_guard<std::mutex> l(m);
-    pendingInit.push_back({t->image, aspectOf(t->desc.format)});
+    pendingInit.push_back({t->image, aspectOf(t->desc.format), t->bound});
 }
 
 // A staged copy's command buffer, recorded at commit (NX3); its set goes back once the submission carrying it has ended
@@ -1327,6 +1368,7 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
     if (ci.format == VK_FORMAT_UNDEFINED || vkCreateImage(dev, &ci, nullptr, &t.image) != VK_SUCCESS) return false;
     if (mem) {
         vkBindImageMemory(dev, t.image, mem, offset);
+        t.bound = mem;
     } else {
         VkMemoryRequirements req;
         vkGetImageMemoryRequirements(dev, t.image, &req);
@@ -1340,6 +1382,7 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
             return false;
         }
         vkBindImageMemory(dev, t.image, t.own, 0);
+        t.bound = t.own;
     }
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = t.image;
@@ -1360,9 +1403,7 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
             if (t.storageSlot) writeSlot(t.storageSlot, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, t.view);
         }
     }
-    std::lock_guard<std::mutex> l(m);
-    pendingInit.push_back({t.image, aspectOf(d.format)});
-    return true;
+    return true;  // its initialisation is published by the caller, with its map entry (pendingInit)
 }
 
 // Without `m`, once nothing in flight uses it (the core's rule for freeing memory) and it has left `textures`.
@@ -1379,7 +1420,7 @@ void VkBackend::destroyTexture(VkTex& t) {
     }
     {
         std::lock_guard<std::mutex> l(m);
-        std::erase_if(pendingInit, [&](const auto& p) { return p.first == t.image; });
+        std::erase_if(pendingInit, [&](const InitEntry& e) { return e.image == t.image; });
     }
     if (t.image) vkDestroyImage(dev, t.image, nullptr);
     if (t.own) vkFreeMemory(dev, t.own, nullptr);
@@ -1407,6 +1448,7 @@ uint64_t VkBackend::placeTexture(const Allocation& arena, uint64_t offset, const
     if (!makeTexture(d, mem, offset, *t)) return 0;
     const uint64_t id = reinterpret_cast<uint64_t>(t.get());
     std::lock_guard<std::mutex> l(m);
+    pendingInit.push_back({t->image, aspectOf(d.format), t->bound});
     textures[id] = std::move(t);
     return id;
 }
@@ -1417,8 +1459,10 @@ Serial VkBackend::unplaceTexture(uint64_t id) {
         std::lock_guard<std::mutex> l(m);
         auto it = textures.find(id);
         if (it == textures.end()) return 0;
+        if (const Serial s = pinnedImage(it->second->image)) return s;
         t = std::move(it->second);
         textures.erase(it);
+        std::erase_if(pendingInit, [&](const InitEntry& e) { return e.image == t->image; });
     }
     destroyTexture(*t);
     return 0;
@@ -1432,6 +1476,7 @@ bool VkBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out) 
     out.buffer = reinterpret_cast<uint64_t>(t->image);
     out.bytes = textureBytes(d);
     std::lock_guard<std::mutex> l(m);
+    pendingInit.push_back({t->image, aspectOf(d.format), t->bound});
     textures[out.texture] = std::move(t);
     return true;
 }
@@ -1906,10 +1951,11 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     // work, and the initialisation of new images when there are any (the layer's own, as at any submission's head).
     const bool noWork = rec->segments.empty() && rec->head.empty() && rec->uploads.empty() && rec->nativeUploads.empty();
     // The head: new images to GENERAL, then the upload batch and its dependency.
-    std::vector<std::pair<VkImage, VkImageAspectFlags>> init;
+    std::vector<InitEntry> init;
     {
         std::lock_guard<std::mutex> l(m);
         init.swap(pendingInit);
+        for (const InitEntry& e : init) initPins.push_back({rec->serial, e.image, e.memory});  // until it ends
     }
     // Its GPU interval (Completion::gpuStartNs, gpuEndNs), where submission timing is on: a timestamp before everything
     // and one after. Off, nothing of it is recorded (DeviceOptions::submissionTiming).
@@ -1936,7 +1982,7 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         CmdSet g = takeSet();
         if (!init.empty()) {
             std::vector<VkImageMemoryBarrier2> ib;
-            for (auto [img, aspect] : init) {
+            for (const InitEntry& e : init) {
                 VkImageMemoryBarrier2 x{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
                 x.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
                 x.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
@@ -1944,8 +1990,8 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
                 x.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
                 x.newLayout = VK_IMAGE_LAYOUT_GENERAL;
                 x.srcQueueFamilyIndex = x.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-                x.image = img;
-                x.subresourceRange = {aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+                x.image = e.image;
+                x.subresourceRange = {e.aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
                 ib.push_back(x);
             }
             VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
@@ -2101,6 +2147,7 @@ void VkBackend::complete() {
                 // the core fails every one of them below.
                 lost = true;
                 doneSerial = lastSubmitted;
+                unpin(lastSubmitted);  // as before this change, a loss is taken as the end of what was outstanding
                 for (Flight& x : flights)
                     for (CmdSet& g : x.glue) sets.push_back(g);
                 gone.swap(flights);
@@ -2117,6 +2164,10 @@ void VkBackend::complete() {
             for (CmdSet& g : sets) giveSet(g);
             cv.notify_all();
             continue;
+        }
+        {
+            std::lock_guard<std::mutex> l(m);
+            unpin(serial);  // it ended: what its head initialises is no longer named by it
         }
         // Its timestamps (ns), read before the core reads them at delivery.
         std::map<std::pair<Serial, uint32_t>, uint64_t> stamps;
