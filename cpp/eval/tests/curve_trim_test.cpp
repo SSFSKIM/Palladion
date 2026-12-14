@@ -312,7 +312,8 @@ TEST(CurveTrim, EqualEndsAreTheCurvesOnePointAndAReadTakesIt) {
 
 TEST(CurveTrim, AReversedRangeIsTheEqualRangeAtItsStartAndAReadTakesIt) {
   // After the clamp, TrimEnd < TrimStart is drawn and read as TrimEnd = TrimStart (package.fbs
-  // TrimMode, C3 V1): the bytes of the equal ends at the clamped start, on a range given either way.
+  // TrimMode, C3 V1): the verbs of the equal ends at the clamped start, and their points numerically
+  // equal, on a range given either way.
   auto sine = [](Package&, E t) { return std::pair{t, sin(t)}; };
   for (auto [t0, t1] : {std::pair{-3.0, 3.0}, {3.0, -3.0}}) {
     for (auto [a, b] : {std::pair{0.5, 0.2}, {0.0, -1.0}, {1.5, 0.8}, {0.7, 0.0}}) {
@@ -702,6 +703,13 @@ TEST(CurveTrim, AHeldCurvesRefusalIsNamedAtEveryStepItIsReplayed) {
   ir::Diagnostics d;
   EXPECT_FALSE(e->snapshot(20, 8, d));
   EXPECT_EQ(codes(d), std::vector<std::string>(8, "PLOT_TRIM_UNDER_WARP")) << messages(d);
+  // Each replay names its own step's time, in step order: a replay stamped with step 0's time
+  // would name one time eight times.
+  const std::vector<std::int64_t> times = e->step_times(20, 8);
+  ASSERT_EQ(d.items().size(), times.size());
+  for (std::size_t k = 0; k < times.size(); ++k)
+    EXPECT_NE(d.items()[k].message.find("t = " + std::to_string(times[k]) + " Flicks"), std::string::npos)
+        << "step " << k << ": " << d.items()[k].message;
 }
 
 TEST(CurveTrim, AReadOfARefusedTrimSeesTheWarpsSegmentsTrimmed) {

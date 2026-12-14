@@ -193,7 +193,7 @@ class TrimMode(object):
     # A proportion of the source's own curves: Manim's proportion of curves (pointwise_become_partial), for
     # a source whose curves are its verbs (a PathResource, an ExprPath, a Morph, a SampledCurve's segments).
     #
-    # (schema 30) A ParametricCurve has no curves of its own: its chords are the evaluator's (FD11) and
+    # (schema 32) A ParametricCurve has no curves of its own: its chords are the evaluator's (FD11) and
     # change with the view. On one, TrimStart and TrimEnd are positions s on its parameter range, in the
     # direction the range is given (t_min may exceed t_max):
     #   t(s) = t_min where s <= 0 and t_max where s >= 1, the authored numbers themselves; between them
