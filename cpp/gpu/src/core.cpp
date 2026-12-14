@@ -2152,11 +2152,16 @@ void RecordingImpl::releaseHeld(Deferred& d) {
         sb.mem.reset();
         sb.surface.reset();
     }
+    // Taken under the leaf and let go after it: a range's last handle takes the device's lock as it goes, which no
+    // leaf may be held under.
+    std::vector<std::shared_ptr<RangeImpl>> gonePins, goneUploading;
     {
         TimedLock<LeafMutex> l(pinM_);
-        pins.clear();
-        uploadingPins.clear();
+        gonePins.swap(pins);
+        goneUploading.swap(uploadingPins);
     }
+    gonePins.clear();
+    goneUploading.clear();
 #if PALLADION_GPU_PIPELINE_GUARD
     for (auto& li : lists_)
         if (li) releasePipelineUses(li->guardUses), li->guardLast = nullptr;
@@ -2222,8 +2227,12 @@ Pin RecordingImpl::pin(const std::shared_ptr<ResidentRange>& range) {
         refuseOnRecorder(why, false);
         return p;
     }
+    dev->parkAt(DeviceImpl::ParkPoint::Pin);  // testing: a pin held between its checks and its record
     {
+        // Live again under the leaf: a recording stopped meanwhile (a drop) has released its pins (releaseHeld, under
+        // this leaf) and never drains again, so a pin recorded after would hold the range for good.
         TimedLock<LeafMutex> l(pinM_);
+        if (!live()) return p;
         pins.push_back(r);
         if (st == RangeState::Uploading) uploadingPins.push_back(r);
     }

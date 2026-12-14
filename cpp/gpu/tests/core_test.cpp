@@ -324,6 +324,31 @@ TEST(Device, ATimestampNotYetCheckedIsAskedAgain) {
 
 // ---- Validation and the four binding checks -------------------------------------------------------------------------
 
+// A pin that passed its checks as the recording was dropped is not recorded (whole-layer read I1): the drop released the
+// recording's pins once, and a pin recorded after would hold the range for as long as the handle lives.
+TEST(Record, APinRacingADropIsNotRecorded) {
+    Fixture f;
+    auto range = f.d().allocate(f.d().residentBudget(), 256, "r");
+    ASSERT_TRUE(range->publish());
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    auto r = f.record(f.admit(), b.build(), {}, false);
+    ASSERT_EQ(r->state(), RecordingState::Recording);
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Pin);
+    Pin got;
+    std::thread pinner([&] { got = r->pin(range); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Pin, 5000);
+    if (parked) r->drop();
+    core.releasePark(detail::Core::ParkPoint::Pin);
+    pinner.join();
+    ASSERT_TRUE(parked);
+    EXPECT_FALSE(got.ok()) << "a pin was recorded on a dropped recording";
+    std::weak_ptr<ResidentRange> held = range;
+    range.reset();
+    EXPECT_TRUE(held.expired()) << "the dropped recording holds the range";
+}
+
 TEST(Record, RefusesAGraphThatBreaksARuleNamingIt) {
     Fixture f;
     auto frame = f.admit();
