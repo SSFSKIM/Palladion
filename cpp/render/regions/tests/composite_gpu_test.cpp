@@ -220,7 +220,20 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
   std::string why;
   runner.pipelines = Pipelines::warm(*runner.registry, *d, nullptr, &why);
   ASSERT_TRUE(runner.pipelines) << why;
+  // The background is an actual input even with both optional lists absent.
+  scene::DescriptionBuilder empty;
+  scene::View background;
+  background.frame_size = {width, height};
+  background.background = {128, -128, 0};
+  background.steps.push_back({{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}});
+  empty.view(background);
+  auto blank = empty.finish();
+  Output bg;
+  ASSERT_NO_FATAL_FAILURE(runner.run(*blank, 8, "unregistered", true, false, true, bg));
+  EXPECT_EQ(bg.picture[0], (std::array<float, 4>{65504, -65504, 0, 1}));
+  EXPECT_EQ(bg.ids[0], 0u);
   for (auto view : {"test:reinhard-w4", "AgX", "ACES 2.1"}) {
+    float once = 0;
     for (auto [n, moving, split] : {std::tuple{1u, false, false}, {8u, false, false}, {8u, true, false}, {8u, true, true}}) {
       SCOPED_TRACE(std::string(view) + (moving ? " moving" : " held") + (split ? " split" : ""));
       auto scene = scene_for(n, moving, split, 42);
@@ -234,6 +247,11 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
       ASSERT_EQ(full.ids[10 * width + 20], 0u);
       ASSERT_EQ(std::memcmp(full.picture.data(), sparse.picture.data(), width * height * 16), 0);
       ASSERT_EQ(std::memcmp(full.picture.data(), colour.picture.data(), width * height * 16), 0);
+      if (n == 1) once = full.picture[width][0];
+      if (n == 8 && !split) {
+        EXPECT_NEAR(once, 1.f / 6, 1e-6f);
+        EXPECT_NE(full.picture[width][0], once) << "a one-step shortcut must change the last bit";
+      }
       if (std::string_view(view) == "test:reinhard-w4") {
         // One lit step at x=3, or every step for a held pose. Close each run once.
         const float x = moving ? (split ? .5f : .25f) : 2.f;

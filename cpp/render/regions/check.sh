@@ -6,7 +6,10 @@ out=${2:?missing artifact directory}
 case "${PALLADION_GATE_HOST-}" in
   mac) executors=metal,kosmickrisp ;;
   l4) executors=vulkan ;;
-  *) echo 'n4-motion: expected the mac or l4 host' >&2; exit 2 ;;
+  linux)
+    [[ -f ${PALLADION_LAVAPIPE_ICD-} ]] || { echo 'n4-motion: missing lavapipe manifest' >&2; exit 1; }
+    executors=lavapipe ;;
+  *) echo 'n4-motion: expected the mac, l4 or linux host' >&2; exit 2 ;;
 esac
 unset PALLADION_GPU_EXECUTOR PALLADION_GPU_NO_VALIDATION PALLADION_GPU_API_VALIDATION_ONLY \
   PALLADION_GPU_HANG_TESTS PALLADION_GPU_COST MTL_SHADER_VALIDATION MTL_DEBUG_LAYER MTL_DEBUG_LAYER_ERROR_MODE

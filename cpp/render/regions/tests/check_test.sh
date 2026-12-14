@@ -13,9 +13,15 @@ LIST
 cat > "$tmp/cpp/gpu/testkit/run_battery.sh" <<'STUB'
 #!/usr/bin/env bash
 set -eu
-[[ $PALLADION_BATTERY_EXECUTORS == metal,kosmickrisp && $GTEST_FILTER == 'RegionsGpu.*' ]]
+[[ $GTEST_FILTER == 'RegionsGpu.*' ]]
+if [[ $PALLADION_GATE_HOST == mac ]]; then
+  [[ $PALLADION_BATTERY_EXECUTORS == metal,kosmickrisp ]]
+else
+  [[ $PALLADION_BATTERY_EXECUTORS == lavapipe ]]
+fi
 [[ -z ${VK_DRIVER_FILES-}${GTEST_TOTAL_SHARDS-}${PALLADION_GPU_NO_VALIDATION-} ]]
-for e in metal kosmickrisp; do
+for e in ${PALLADION_BATTERY_EXECUTORS//,/ }; do
+  [[ $e == lavapipe && $MODE == absent ]] && break
   [[ $e == kosmickrisp && $MODE == absent ]] && break
   echo "== $e DRIVER=/private/a"
   echo '/private/log: NOTE text NAME=abc'
@@ -43,3 +49,9 @@ for mode in good absent skip other crash; do
   fi
   if grep -E '/private/|DRIVER=|NAME=' log; then exit 1; fi
 done
+export PALLADION_GATE_HOST=linux PALLADION_LAVAPIPE_ICD="$tmp/manifest"
+if MODE=good bash check.sh ./list out >log 2>&1; then exit 1; fi
+touch manifest
+MODE=good bash check.sh ./list out
+if MODE=absent bash check.sh ./list out >log 2>&1; then exit 1; fi
+grep -q lavapipe log

@@ -28,7 +28,12 @@ void csView(uint3 t : SV_DispatchThreadID) {
     // Only sample zero has green light. The overlay occludes just this sample.
     for (uint j = 0; j < 4u; ++j) {
         uint rg = (mover ? 0x4000u : 0u) | (j == 0 ? 0x40000000u : 0u);
-        v.store[i * 4u + j] = uint4(0u, 0x3c000000u, rg, 0u);
+        // Display red 1/2 in one of three equally weighted samples: 8 adds of
+        // its binary32 contribution and a division round differently from one.
+        if (p.y == 1u && p.x == 0u)
+            v.store[i * 4u + j] = uint4(j == 1u ? 0x3800u : 0u, 0u, 0u, 0u);
+        else
+            v.store[i * 4u + j] = uint4(0u, 0x3c000000u, rg, 0u);
     }
     if (v.id != 0u) v.entity[p] = mover ? v.id : 0u;
 }
@@ -50,6 +55,7 @@ void csOverlay(uint3 t : SV_DispatchThreadID) {
     bool blue = p.x == 4u || o.opaque != 0u;
     uint4 packed = blue ? uint4(0, 0x3c003c00u, 0x3c003c00u, 0x3c003c00u) :
                    edge ? uint4(0, 0x34000000u, 0x3c00u, 0u) : uint4(0u);
+    if (p.y == 1u && p.x == 0u) packed.y = 0u;
     o.records[p.y * o.extent.x + p.x] = packed;
     if (o.id != 0u) o.entity[p] = blue ? o.id : 0u;
 }

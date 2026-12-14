@@ -69,14 +69,21 @@ Sizes sizes(const SizeContext& c) {
     s.error = "motion data missing or inconsistent with the preset";
     return s;
   }
-  // The current shader takes a contiguous Y5, Y10 edge store and run buffer. Never
-  // silently read only the first piece when a preset requires a smaller slot.
-  const auto store_limit = Address(c.width) * c.height * 64;
   s.slots = {16 + (frame->view() >= 2 ? kOcio.table_floats * sizeof(float) : 0),
              std::max<Address>(4, frame->tiles().size_bytes())};
   if (frame->steps() > 1) s.slots.push_back(frame->run_bytes());
-  if (c.slot_bytes_limit && std::max({store_limit, frame->run_bytes(), s.slots[0]}) > c.slot_bytes_limit)
-    s.error = "the composite needs a contiguous slot; use a banded implementation for this extent";
+  if (c.slot_bytes_limit) {
+    // The Y10 store is sized by its producer, not by the raster. record() checks
+    // the actual bindings for splits before opening a pass.
+    const bool overlay = std::ranges::any_of(c.nodes.front()->inputs[1], [](const Input& in) {
+      return in.from == Input::From::Node || in.present;
+    });
+    const auto& uses = c.fragment.passes.front().uses;
+    const bool ids = std::ranges::find(uses, SlotRef::output(Port::Ids), &UseTemplate::slot) != uses.end();
+    const Address pixels = Address(c.width) * c.height;
+    if (std::max({std::ranges::max(s.slots), overlay ? pixels * 16 : 0, ids ? pixels * 4 : 0}) > c.slot_bytes_limit)
+      s.error = "the composite needs a contiguous slot; use a banded implementation for this extent";
+  }
   return s;
 }
 
@@ -86,7 +93,7 @@ void upload(const CpuContext& c) {
   for (U i = 0; i < 3; ++i) {
     const double v = c.nodes[0]->params[0].f[i], a = std::abs(v);
     const double linear = a <= .04045 ? a / 12.92 : std::pow((a + .055) / 1.055, 2.4);
-    background[i] = float(_Float16(float(std::copysign(linear, v))));
+    background[i] = float(_Float16(float(std::copysign(std::min(linear, 65504.0), v))));
   }
   auto* stream = c.stream[0].data();
   std::memcpy(stream, background, sizeof background);
@@ -160,7 +167,16 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   if (s.view_transform == "test:reinhard-w4") view_ = 1;
   for (std::size_t i = 0; i < kOcio.count; ++i)
     if (s.view_transform == kOcio.views[i].name) view_ = kOcio.views[i].shader_id;
-  if (!view_) throw std::invalid_argument("unknown view transform: " + s.view_transform);
+  if (!view_ && d.scene3) {
+    const auto scene_draw = [](const scene::Draw3& draw) {
+      return draw.domain == schema::RadiometricDomain::SceneReferred;
+    };
+    const auto scene_card = [](const scene::Card& card) {
+      return card.domain == schema::RadiometricDomain::SceneReferred && card.content && !card.content->draws.empty();
+    };
+    if (std::ranges::any_of(d.scene3->draws, scene_draw) || std::ranges::any_of(d.scene3->cards, scene_card))
+      throw std::invalid_argument("unknown view transform: " + s.view_transform);
+  }
   if (!restrict || steps_ < 3 || d.overlay.size() > 1) return;
 
   // A compact list drives the middle passes. Its inverse maps first/last passes to run slots,
