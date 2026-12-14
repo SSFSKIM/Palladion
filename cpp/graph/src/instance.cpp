@@ -287,6 +287,11 @@ class Build {
     take_chains();
     if (std::string e = works(); !e.empty()) return fail(e);
     if (std::string e = units(); !e.empty()) return fail(e);
+    // A fresh instance keeps only the given demands of capacities it has: the caller learns Instance::demands.
+    if (!carry_)
+      std::erase_if(I_.demands, [&](const auto& d) {
+        return std::find(I_.capacities.begin(), I_.capacities.end(), d.first) == I_.capacities.end();
+      });
     return {std::move(I_), {}};
   }
 

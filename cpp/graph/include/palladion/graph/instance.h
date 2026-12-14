@@ -218,7 +218,7 @@ struct InstanceContext {
   CapacityTable* capacities = nullptr;   // null: none learned
   /// Demands of an earlier instance of this frame (Instance::demands), which seed this one's own: each sizes its
   /// capacity before the learned table does, whatever `capacities` says, and an id this instance does not have is
-  /// ignored (a chain taken or not on asking again, another member). N4 passes them when a frame whose grown retry
+  /// ignored and not kept in its demands (a chain taken or not on asking again, another member). N4 passes them when a frame whose grown retry
   /// cannot bind is instantiated afresh: no carry, every product asked again. Precondition: the loop retires the failed
   /// instance's open claims before the fresh one asks, or single flight makes it wait on its predecessor. The table is
   /// not written here: it learns from the frame that fits. A retry's own demands come from its carry instead.
