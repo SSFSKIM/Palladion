@@ -637,6 +637,10 @@ TEST(Overlay2dCheck, TwoPoisonPatternsGiveEqualProducts) {
     for (const Fixture& f : all) {
       if (f.name != "absent-opening-and-middle" && f.name != "one-step" && f.name != "draws-nothing-opening-and-middle")
         continue;
+      // The node resolves the ids only where the opening step draws (has a node); else the capture zero-fills them, no
+      // prefill or resolve runs, and even the control's two runs are equal.
+      const bool ids_resolved = !f.d->overlay.empty() && f.d->overlay[0] && !f.d->overlay[0]->draws.empty();
+      const bool expect_equal = arm.equal || !ids_resolved;
       bool equal = false;
       int call = 0;
       const tk::Case run = [&](gpu::Device& dev) {
@@ -658,9 +662,9 @@ TEST(Overlay2dCheck, TwoPoisonPatternsGiveEqualProducts) {
       };
       EXPECT_TRUE(tk::poisonRuns(run, equal)) << arm.name << " " << f.name;
       EXPECT_EQ(call, 2) << "two runs, two patterns";
-      EXPECT_EQ(equal, arm.equal) << arm.name << " " << f.name
-                                  << (arm.equal ? ": a byte of the product or the ids was not written"
-                                                : ": the control's unstored zero ids were not caught");
+      EXPECT_EQ(equal, expect_equal) << arm.name << " " << f.name
+                                     << (expect_equal ? ": a byte of the product or the ids was not written"
+                                                      : ": the control's unstored zero ids were not caught");
       std::printf("{\"arm\": \"poison\", \"modules\": \"%s\", \"entry\": \"fixture %s\", \"equal\": %d}\n", arm.name,
                   f.name.c_str(), int(equal));
       std::fflush(stdout);
