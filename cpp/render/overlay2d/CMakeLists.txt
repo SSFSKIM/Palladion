@@ -23,9 +23,9 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/link_closure.cmake")
 cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL pld_overlay2d_link_closure)
 
 pld_test(pld_overlay2d_test
-  SOURCES tests/adapter_test.cpp tests/cost_test.cpp tests/node_test.cpp
+  SOURCES tests/adapter_test.cpp tests/cost_test.cpp tests/node_test.cpp tests/wmath_test.cpp
   DEPS pld_overlay2d pld_overlay2d_shaders pld_overlay2d_control_shaders pld_render_tier0_overlay pld_motion_composite
-       pld_gpu_trace pld_gpu_testkit)
+       pld_gpu_trace pld_gpu_testkit pld_perf_pdl)
 target_include_directories(pld_overlay2d_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 # The check's own negative control: a toy configure whose root reaches pld_rhi fails, naming the path.
 add_test(NAME pld_overlay2d_link_closure_test
@@ -37,7 +37,7 @@ add_test(NAME pld_overlay2d_link_closure_test
 add_executable(pld-overlay2d-strips tests/strips_tool.cpp)
 target_compile_options(pld-overlay2d-strips PRIVATE -Wall -Wextra)
 target_include_directories(pld-overlay2d-strips PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-target_link_libraries(pld-overlay2d-strips PRIVATE pld_overlay2d pld_render_tier0_overlay)
+target_link_libraries(pld-overlay2d-strips PRIVATE pld_overlay2d pld_render_tier0_overlay pld_perf_pdl)
 set_target_properties(pld-overlay2d-strips PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 # D4's corpus proof in `unit` (no GPU): every supported scene built through the daemon's build job and compared at 1 and
 # 8 steps and every width, with this build directory's tools. A scene whose narration is not in the host's blob store

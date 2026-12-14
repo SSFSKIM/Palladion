@@ -2,6 +2,7 @@
 //
 //   pld-overlay2d-strips [--steps 1,8] [--widths 8,16,32,64] [--size 640x360] [--mode hybrid64|analytic|mask64]
 //                        [--frames a:b] <package>...
+//   pld-overlay2d-strips --pdl <capture.pdl> [--scales 1,2] [--widths ...] [--mode ...] [--frames a:b]
 //
 // For every frame of every package (N1's frame program: OpenedScene and a Worker describe each frame), under each
 // shutter-step count, per logical step and at each wide-tile width: the adapter's strips for the described step against
@@ -9,9 +10,14 @@
 // steps compared against the count the descriptions say (frames x steps x widths), the differing, the frames N1 refused,
 // the PathData parses per frame (the node's cache, kept across frames, against today's, which parses per frame), and the
 // first difference. Exits 0 when every line reads 0 differing, 0 refused and full coverage.
+//
+// With --pdl, the frames are D20's descriptions of a PDL capture (W-math: wmath.h), one shutter step, at each render
+// scale (1: 1080p, 2: 4K for W-math); its line names the capture only as "pdl", never its path, and prints nothing
+// derived from it beyond the counts.
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -19,6 +25,7 @@
 #include "palladion/render/tier0/thread_pool.h"
 #include "palladion/scene/frame_program.h"
 #include "strips_compare.h"
+#include "wmath.h"
 
 using namespace palladion;
 using namespace palladion::render;
@@ -60,6 +67,8 @@ int main(int argc, char** argv) {
   tier0::Mode mode = tier0::Mode::Hybrid64;
   std::int64_t first = 0, last = -1;
   std::vector<std::string> packages;
+  std::string pdl;
+  std::vector<std::uint32_t> scales{1, 2};
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     const auto value = [&]() -> std::string {
@@ -68,6 +77,8 @@ int main(int argc, char** argv) {
     };
     if (a == "--steps") steps = list(value());
     else if (a == "--widths") widths = list(value());
+    else if (a == "--pdl") pdl = value();
+    else if (a == "--scales") scales = list(value());
     else if (a == "--size") {
       const std::string v = value();
       const std::size_t x = v.find('x');
@@ -86,10 +97,48 @@ int main(int argc, char** argv) {
     } else if (!a.empty() && a[0] == '-') usage(("unknown flag " + a).c_str());
     else packages.push_back(a);
   }
-  if (packages.empty()) usage("no package");
+  if (packages.empty() && pdl.empty()) usage("no package");
   tier0::ThreadPool pool(0);
   tier0::StripBuilder builder(pool);
   bool ok = true;
+  if (!pdl.empty()) {
+    std::unique_ptr<overlay2d::test::PdlDescriptions> run;
+    try {
+      run = std::make_unique<overlay2d::test::PdlDescriptions>(perf::pdl::read(pdl));
+    } catch (const std::exception&) {
+      std::printf("{\"package\": \"pdl\", \"error\": \"does not open\"}\n");
+      return 1;
+    }
+    const overlay2d::Resources none = [](const ir::Hash&) { return std::span<const std::uint8_t>{}; };
+    const std::int64_t end = last < 0 ? run->frames() : std::min<std::int64_t>(last, run->frames());
+    for (std::uint32_t scale : scales) {
+      overlay2d::PathCache cache;
+      overlay2d::test::StripsResult r;
+      std::uint64_t frames = 0, expected = 0;
+      const int w = run->width(float(scale)), h = run->height(float(scale));
+      const auto t0 = std::chrono::steady_clock::now();
+      for (std::int64_t f = first; f < end; ++f) {
+        const auto d = run->frame(std::uint32_t(f));
+        ++frames;
+        expected += widths.size();
+        for (std::uint32_t wi : widths)
+          overlay2d::test::compare_strips(*d, 1, w, h, none, int(wi), mode, builder, cache, r,
+                                          "frame " + std::to_string(f));
+      }
+      const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      const bool line_ok = r.differing == 0 && r.steps == expected && r.refused == 0 && r.both_refused == 0;
+      ok &= line_ok;
+      std::printf(
+          "{\"package\": \"pdl\", \"scale\": %u, \"shutter_steps\": 1, \"size\": [%d, %d], \"widths\": %zu, "
+          "\"frames\": %llu, \"frames_expected\": %lld, \"logical_steps_compared\": %llu, "
+          "\"logical_steps_expected\": %llu, \"differing\": %llu, \"refused_one_side\": %llu, \"refused_both\": %llu, "
+          "\"seconds\": %.1f, \"ok\": %s, \"first\": \"%s\"}\n",
+          scale, w, h, widths.size(), (unsigned long long)frames, (long long)(end - first), (unsigned long long)r.steps,
+          (unsigned long long)expected, (unsigned long long)r.differing, (unsigned long long)r.refused,
+          (unsigned long long)r.both_refused, secs, line_ok ? "true" : "false", escape(r.first).c_str());
+      std::fflush(stdout);
+    }
+  }
   for (const std::string& path : packages) {
     ir::Diagnostics diags;
     const auto scene = scene::OpenedScene::open_file(path, diags);
