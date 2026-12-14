@@ -385,6 +385,8 @@ public:
         RefuseSubmission,         // the queue refuses the next submission's batch (Vulkan only: a loss)
         DropSubmission,           // the trace device: the next submit returns without taking its submission (the
                                   // core's take check; not in testkit.h, a defect no real backend has)
+        ThrowSubmission,          // the trace device: the next submit throws before taking its submission (a submit
+                                  // that throws is a lost device; not in testkit.h)
     };
     // Each backend names the hooks it has in a switch with no default, and refuses every other one: a hook added here
     // is refused (and warned of, -Wswitch) until a backend names it.
@@ -430,6 +432,12 @@ public:
     // returns it has taken the submission, on every path (a lost device's included): it stores the serial in
     // lastSubmitted, on the calling thread, and the core checks that it did as submit returns.
     virtual void submit(const std::shared_ptr<const SubmissionRec>&) = 0;
+    // After submit threw (anything: a std::bad_alloc, an Objective-C exception), on the submitting thread, under the
+    // submitters' lock: the device is lost from here (gpu.h). The backend takes the submission if submit had not, as
+    // a submission made on a lost device, with what it truly did (given to the queue, committed, or not), and has its
+    // own completion path run its own loss routine, which fails it and everything outstanding (Core::backendLost)
+    // and every submission made after. It calls nothing of the core's: the submitters' lock is held.
+    virtual void submitThrew(const std::shared_ptr<const SubmissionRec>&, const std::string& what) = 0;
     // Under SyncMode::Oracle, after submit: returns once the submission has ended (Core::backendFinished called).
     virtual void drain(Serial) = 0;
     virtual std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) = 0;

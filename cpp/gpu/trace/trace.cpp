@@ -12,7 +12,9 @@
 #include <set>
 #include <mutex>
 #include <set>
+#include <stdexcept>
 #include <thread>
+#include <utility>
 
 namespace palladion::gpu::trace {
 
@@ -105,7 +107,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t heldFrees = 0;
     uint64_t clock = 1000;
     // Armed failures (armNext): serials the device reports failed when they complete.
-    bool failNext = false, loseNext = false, dropNext = false;
+    bool failNext = false, loseNext = false, dropNext = false, throwNext = false;
     // Testing: every texture's footprint scripted to this many bytes (0: its bytes, textureBytes).
     std::atomic<uint64_t> scriptedFootprint{0};
     detail::TextureFootprint footprint(const TextureDesc& d) override {
@@ -114,6 +116,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     }
     std::set<Serial> failSerials;
     Serial loseAt = 0;  // armed LoseDevice: the device is lost as this serial completes
+    std::string loseWhat;  // the loss's text at loseAt (a submit that threw), else kInjectedLoss
     // A running device (TraceDevice::running): a thread completes each submission, in order, `latencyUs` after it was
     // made at the earliest.
     std::thread runner;
@@ -176,6 +179,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             case Hook::FailSubmission: failNext = true; return true;
             case Hook::LoseDevice: loseNext = true; return true;
             case Hook::DropSubmission: dropNext = true; return true;
+            case Hook::ThrowSubmission: throwNext = true; return true;
             case Hook::LoseCompletionSignal:  // nothing signals here: the test completes each submission
             case Hook::DropFeedback: return false;  // Metal's
             case Hook::LoseDeviceUnknownResult:
@@ -199,6 +203,8 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         gone.clear();
     }
     static constexpr const char* kInjectedLoss = "the trace device was lost (testing: LoseDevice)";
+    // Under the lock, at loseAt: the loss's text, once.
+    std::string lossText() { return loseWhat.empty() ? std::string(kInjectedLoss) : std::exchange(loseWhat, {}); }
     // Under the lock: whether `serial` was armed to fail (and no longer is).
     bool takeFailure(Serial serial) { return failSerials.erase(serial) > 0; }
     void finish(Serial serial, bool failed, const std::string& what, uint64_t hostEndNs = 0) {
@@ -224,8 +230,9 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             const Serial next = pending.front()->serial;
             if (next == loseAt && !lost) {
                 loseAt = 0;
+                const std::string why = lossText();
                 l.unlock();
-                loseNow(kInjectedLoss);
+                loseNow(why);
                 l.lock();
                 continue;
             }
@@ -318,6 +325,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     }
 
     void submit(const std::shared_ptr<const detail::SubmissionRec>& rec) override;
+    void submitThrew(const std::shared_ptr<const detail::SubmissionRec>& rec, const std::string& what) override;
 
     void drain(Serial serial) override {
         for (;;) {
@@ -487,6 +495,10 @@ void TraceDevice::Backend::submit(const std::shared_ptr<const detail::Submission
             dropNext = false;
             return;
         }
+        if (throwNext) {  // testing: throws before taking it (ThrowSubmission)
+            throwNext = false;
+            throw std::runtime_error("the trace device's submit threw (testing: ThrowSubmission)");
+        }
         full += fulls;
         pending.push_back(rec);
         lastSubmitted.store(rec->serial, std::memory_order_relaxed);
@@ -503,6 +515,19 @@ void TraceDevice::Backend::submit(const std::shared_ptr<const detail::Submission
         if (lost) failSerials.insert(rec->serial);  // made after the loss: it fails, and runs nothing
     }
     runCv.notify_all();
+}
+
+void TraceDevice::Backend::submitThrew(const std::shared_ptr<const detail::SubmissionRec>& rec, const std::string& what) {
+    std::lock_guard<std::mutex> l(m);
+    if (lastSubmitted.load(std::memory_order_relaxed) < rec->serial) {  // threw before taking it: taken now
+        pending.push_back(rec);
+        recs[rec->serial] = rec;
+        lastSubmitted.store(rec->serial, std::memory_order_relaxed);
+    }
+    // Lost at the next completion, by the loss routine on the completion path (as an armed LoseDevice, but at the front
+    // of what is outstanding): every submission outstanding, this one included, fails. Already lost, it fails.
+    if (lost) failSerials.insert(rec->serial);
+    else loseAt = pending.front()->serial, loseWhat = what;
 }
 
 void TraceDevice::Backend::landed(Serial serial) {
@@ -551,20 +576,21 @@ std::vector<Serial> TraceDevice::pending() const {
 bool TraceDevice::complete(Serial serial, bool failed, const std::string& what) {
     Serial next = 0;
     bool lose = false;
+    std::string why;
     {
         std::lock_guard<std::mutex> l(backend_->m);
         if (backend_->pending.empty()) return false;
         next = backend_->pending.front()->serial;
         if (serial && serial != next) return false;
         lose = next == backend_->loseAt && !backend_->lost;
-        if (lose) backend_->loseAt = 0;
+        if (lose) backend_->loseAt = 0, why = backend_->lossText();
         else backend_->pending.pop_front();
         if (!lose) {
             failed |= backend_->takeFailure(next);
             backend_->landed(next);
         }
     }
-    if (lose) backend_->loseNow(Backend::kInjectedLoss);
+    if (lose) backend_->loseNow(why);
     else backend_->finish(next, failed, what);
     return true;
 }

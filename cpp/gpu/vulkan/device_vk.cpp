@@ -405,6 +405,7 @@ public:
     std::unique_ptr<NativeList> list(const ListContext& c) override { return std::make_unique<VkList>(*this, c); }
     bool suspendsRenderPasses() const override { return true; }  // dynamic rendering's suspending and resuming flags
     void submit(const std::shared_ptr<const SubmissionRec>&) override;
+    void submitThrew(const std::shared_ptr<const SubmissionRec>&, const std::string& what) override;
     void drain(Serial) override;
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&, std::string& error) override;
@@ -423,7 +424,8 @@ public:
             case Hook::LoseDeviceUnknownResult: armLoseDevice = VK_ERROR_UNKNOWN; return true;
             case Hook::RefuseSubmission: armRefuse = true; return true;
             case Hook::DropFeedback: return false;  // Metal's: Vulkan has no commit feedback
-            case Hook::DropSubmission: return false;  // the trace device's
+            case Hook::DropSubmission:
+            case Hook::ThrowSubmission: return false;  // the trace device's
         }
         return false;
     }
@@ -2070,6 +2072,8 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     si.pSignalSemaphoreInfos = &sig;
     // testing (RefuseSubmission): the queue refuses this batch, as a driver out of memory would; it is not called.
     const VkResult r = refuse ? VK_ERROR_OUT_OF_DEVICE_MEMORY : vkQueueSubmit2(queue, 1, &si, VK_NULL_HANDLE);
+    // From a batch the queue took to its take below nothing throws, so a submit that threw before its take never had
+    // its batch queued (submitThrew).
     f.queued = r == VK_SUCCESS;
     if (r != VK_SUCCESS) {
         // A refused batch is a lost device: nothing is signalled for it from the CPU (a signal would pass the work
@@ -2085,6 +2089,30 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         if (!f.queued) lost = true;
         if (lost) f.fail = true, f.what = kLostWhat;  // lost while it was given to the queue: it is failed
         flights.push_back(std::move(f));
+    }
+    cv.notify_all();
+}
+
+// A submit that threw (core.h): the device is lost, as by a refused batch. Its flight is pushed as what it truly was:
+// before the take, never queued (nothing throws between a batch the queue took and the take); after it (the push
+// threw), queued as lastQueued says, so the loss routine keeps a batch on the queue, and its record, until it is shown
+// ended. Then the completion thread runs the loss routine (loseAll), once, as for a refused batch.
+void VkBackend::submitThrew(const std::shared_ptr<const SubmissionRec>& rec, const std::string& what) {
+    {
+        std::lock_guard<std::mutex> l(m);
+        const bool taken = lastSubmitted.load(std::memory_order_relaxed) >= rec->serial;
+        const bool present = std::any_of(flights.begin(), flights.end(), [&](const Flight& x) { return x.serial == rec->serial; });
+        if (!present) {
+            Flight f;
+            f.serial = rec->serial;
+            f.rec = rec;
+            f.fail = true;
+            f.what = what;
+            f.queued = taken && lastQueued >= rec->serial;
+            if (!taken) lastSubmitted.store(rec->serial, std::memory_order_relaxed);
+            flights.push_back(std::move(f));
+        }
+        lost = true;
     }
     cv.notify_all();
 }

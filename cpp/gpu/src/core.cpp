@@ -13,6 +13,7 @@
 #include <cassert>
 #include <atomic>
 #include <cstdio>
+#include <exception>
 #include <cstdlib>
 #include <cstring>
 #include <array>
@@ -4598,7 +4599,25 @@ void DeviceImpl::handToBackend(const std::shared_ptr<SubmissionRec>& rec) {
     tlSubmitting = rec->serial;
     parkAt(ParkPoint::Submission);
     const uint64_t t0 = nowNs();
-    backend_->submit(rec);
+    try {
+        backend_->submit(rec);
+    } catch (...) {
+        // An exception out of a backend's submit is a lost device (gpu.h): counted against this submission (its first
+        // error names the throw), then the backend takes it if it had not and has its own loss routine fail it, what
+        // is outstanding and what comes after, on its completion path. submit returns the serial.
+        std::string why;
+        try {
+            throw;
+        } catch (const std::exception& e) {
+            why = e.what();
+        } catch (...) {
+            why = "an exception not derived from std::exception (on Metal, an Objective-C exception)";
+        }
+        const std::string what = std::string("the ") + backendName(backend_->facts().backend) +
+                                 " backend's submit threw (" + why + "): the device is lost";
+        raise(what);
+        backend_->submitThrew(rec, what);
+    }
     // The backend took the serial (core.h, submit): it wrote lastSubmitted on this thread before returning, and only
     // submit writes it, so a completion that already retired the submission leaves it in place.
     if (const Serial took = backend_->lastSubmitted.load(std::memory_order_relaxed); took < rec->serial) {

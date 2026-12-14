@@ -1042,7 +1042,8 @@ public:
     // produces frames calls it. Its return means `serial` and every earlier one are delivered: each onSegment hook and
     // each onDone they called has returned. Their onComplete callbacks run after waiters are woken, so wait does not
     // mean those have run (onComplete itself, or a waiter's own signal, says that). wait(mark()) always returns, a lost device's included: every submission outstanding
-    // on a lost device is delivered as Failed. On Vulkan any error of the device's queue, a refused submission
+    // on a lost device is delivered as Failed. An exception out of a backend's submit is a lost device: submit returns
+    // its serial, and it, every submission outstanding and every one made after are delivered Failed. On Vulkan any error of the device's queue, a refused submission
     // included, is a lost device: every submission from it on is delivered Failed, and memory let go after it may
     // stay with the device until it is closed. The device holds what it answers with in fixed memory, so a long-lived
     // device holds the same however many submissions it delivers:

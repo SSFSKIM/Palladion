@@ -3294,6 +3294,41 @@ TEST(Errors, AnErrorWithNothingOutstandingPassesAMarkByForTheNextWork) {
     EXPECT_EQ(f.d().errorCount(), 1u);
 }
 
+// An exception out of the backend's submit is a lost device (gpu.h, wait): nothing escapes submit, which returns the
+// serial. A submission that completed before keeps its outcome; the one outstanding, the thrown one and the one made
+// after are delivered Failed, in serial order, the thrown one naming the throw; a mark made after returns.
+TEST(Errors, AnExceptionOutOfTheBackendsSubmitIsALostDevice) {
+    Fixture f;
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    const Serial done = f.submitAll(f.record(f.admit(), g));
+    f.t->completeAll();
+    const Serial outstanding = f.submitAll(f.record(f.admit(), g));
+    ASSERT_TRUE(detail::backendOf(f.d()).armNext(detail::BackendImpl::Hook::ThrowSubmission));
+    Serial thrown = 0;
+    ASSERT_NO_THROW(thrown = f.submitAll(f.record(f.admit(), g)));
+    ASSERT_EQ(thrown, outstanding + 1);
+    EXPECT_EQ(f.t->pending(), (std::vector<Serial>{outstanding, thrown}));
+    const Serial after = f.submitAll(f.record(f.admit(), g));
+    std::vector<std::pair<Serial, Outcome>> got;
+    std::string what;
+    for (Serial x : {done, outstanding, thrown, after})
+        f.d().onComplete(x, [&](const Completion& c) {
+            got.push_back({c.serial, c.outcome});
+            if (c.serial == thrown) what = c.what;
+        });
+    f.t->completeAll();
+    EXPECT_EQ(got, (std::vector<std::pair<Serial, Outcome>>{{done, Outcome::Completed},
+                                                            {outstanding, Outcome::Failed},
+                                                            {thrown, Outcome::Failed},
+                                                            {after, Outcome::Failed}}));
+    EXPECT_NE(what.find("submit threw (the trace device's submit threw (testing: ThrowSubmission))"), std::string::npos)
+        << what;
+    EXPECT_EQ(f.d().errorCount(), 2u) << "the throw, counted against its submission, and the loss";
+    EXPECT_NO_THROW(f.d().wait(f.d().mark()));
+}
+
 TEST(Errors, TheDevicesVerdictAndALostDevice) {
     Fixture f;
     Builder b;

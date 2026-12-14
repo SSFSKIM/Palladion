@@ -363,6 +363,7 @@ public:
     std::unique_ptr<NativeList> list(const ListContext&) override { return std::make_unique<MtlList>(*this); }
     bool suspendsRenderPasses() const override { return true; }  // MTL4RenderEncoderOptionSuspending, ...Resuming
     void submit(const std::shared_ptr<const SubmissionRec>&) override;
+    void submitThrew(const std::shared_ptr<const SubmissionRec>&, const std::string& what) override;
     void drain(Serial) override;
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&, std::string& error) override;
@@ -376,7 +377,8 @@ public:
             case Hook::LoseCompletionSignal: armLose = true; return true;
             case Hook::DropFeedback: armDrop = true; return true;
             case Hook::LoseDevice: armLoseDevice = true; return true;
-            case Hook::DropSubmission: return false;  // the trace device's
+            case Hook::DropSubmission:
+            case Hook::ThrowSubmission: return false;  // the trace device's
             case Hook::LoseDeviceUnknownResult:
             case Hook::RefuseSubmission: return false;  // Vulkan's
         }
@@ -585,6 +587,9 @@ private:
     std::string lostWhat;  // under m, with `lost`
     bool dropGives = false;  // under m: set by the close when a lost device's work outlived the bound (reap)
     bool lost = false;     // under m: set as the completion thread learns of it; what is submitted after fails
+    // A submit threw (submitThrew): the completion thread runs the loss routine (lose) with this text as it next looks.
+    std::atomic<bool> loseAsked{false};
+    std::string loseAskedWhat;  // under m
     std::deque<Flight> flights;
     std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
     // The bracket check (src/brackets.h): each submission from its commit, with its timestamps' raw values (pass,
@@ -1810,6 +1815,30 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     cv.notify_all();
 }
 
+// A submit that threw (core.h): the device is lost. The submission is taken if submit had not taken it, as committed:
+// how far its commits got is not known, so its record and lists are kept, as a lost device's flight whose work may
+// still run, until the shared event shows it ended (the graveyard). The completion thread then runs the loss routine
+// (lose), never this thread: it holds the front flight outside the lock. What submit's frame held of Objective-C objects
+// leaks on the way out (this file is not built with -fobjc-arc-exceptions), which is acceptable: the device is
+// terminal from here.
+void MtlBackend::submitThrew(const std::shared_ptr<const SubmissionRec>& rec, const std::string& what) {
+    {
+        std::lock_guard<std::mutex> l(m);
+        const bool present = std::any_of(flights.begin(), flights.end(), [&](const Flight& x) { return x.serial == rec->serial; });
+        if (!present) {
+            Flight f;
+            f.serial = rec->serial;
+            f.rec = rec;
+            f.committed = true;
+            if (lastSubmitted.load(std::memory_order_relaxed) < rec->serial)
+                lastSubmitted.store(rec->serial, std::memory_order_relaxed);
+            flights.push_back(std::move(f));
+        }
+        if (!lost && !loseAsked.load()) loseAskedWhat = what, loseAsked = true;
+    }
+    cv.notify_all();
+}
+
 void MtlBackend::drain(Serial serial) {
     std::unique_lock<std::mutex> l(m);
     cv.wait(l, [&] { return doneSerial.load() >= serial || stopping; });
@@ -1855,7 +1884,7 @@ void MtlBackend::complete() {
     for (;;) {
         Pool pool;
         Flight* f = nullptr;
-        bool isLost;
+        bool isLost, runLoss = false;
         std::string why;
         {
             std::unique_lock<std::mutex> l(m);
@@ -1863,6 +1892,11 @@ void MtlBackend::complete() {
             if (flights.empty()) return;
             f = &flights.front();
             isLost = lost, why = lostWhat;
+            if (loseAsked.exchange(false) && !lost) runLoss = true, why = loseAskedWhat;
+        }
+        if (runLoss) {  // a submit threw (submitThrew): the loss routine, here
+            lose(why);
+            continue;
         }
         reap(false);
         const Serial serial = f->serial;
@@ -1893,9 +1927,11 @@ void MtlBackend::complete() {
             return nullptr;
         };
         while (![event waitUntilSignaledValue:serial timeoutMS:100]) {
+            if (loseAsked.load()) break;  // a submit threw: the loss routine runs at the top
             std::lock_guard<std::mutex> l(feedback->m);
             if (reportedLoss()) break;
         }
+        if (loseAsked.load()) continue;
         // Its commits' feedback, up to the bound (cpp/rhi K2.g: a submission whose outcome is unknown is failed).
         // How long this wait holds the submission (and its frame's memory) after the event signalled: FeedbackHold.
         const auto signalled = std::chrono::steady_clock::now();
