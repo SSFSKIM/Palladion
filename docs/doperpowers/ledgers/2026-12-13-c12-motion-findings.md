@@ -197,3 +197,50 @@ GPU milliseconds, **general 64 B → single run 32 B → single run plus pairing
 [Experiment 7aba48366](https://github.com/SSFSKIM/Palladion/tree/7aba48366825e7065aef81c783bedd0d11dfe9d6), release target `pld-motion-check`, `--gtest_filter=Fold.Matrix`. N3 over N2, AgX, fixed screen overlay, four samples per pixel, two full rows unresolved and one pixel per 16 elsewhere. GPU timestamps bracket only `motion.composite`; no raster, transfer or sink time. One frame at a time, three warm-ups then 12 measured triples, rotating the starting arm and reversing the order halfway through measurement. Medians within a device; every triple compares every RGBA32Float byte and ID with the general arm. Not the W-3d workload, a frame rate or a timing of [the unpaired implementation](https://github.com/SSFSKIM/Palladion/pull/374).
 
 Validation then timing (`PLD_TIME_FOLD=1` under `tools/measure` with validation off). L4 Vulkan holds `20261214-070533-hold-c12-advisor-stream-29798` and `20261214-070640-hold-c12-advisor-stream-42884`, one uptime token in the timed log. For mini, apply [e0eb420b2](https://github.com/SSFSKIM/Palladion/commit/e0eb420b2760addf839ecd39ce234f10dc0b1e22) on top: fresh Metal command buffers under validation, ordinary reuse when timed. Without it MetalTools crashed during validation, before timing. With it, Metal API and shader validation passed in `20261214-073612-hold-c12-advisor-stream-69094`; timed hold `20261214-073652-hold-c12-advisor-stream-70762`. The fixture and shaders were identical across hosts.
+
+## C12: band height and the destination of a readback write on the L4
+
+**Try device-local output plus a copy for a wide readback; keep direct writes in the comparison for packed bytes.** At 3840×2160, one step, one band, the same 8×8 output kernel took 156.66 ms with the composite when writing RGBA32F directly to host memory, against 17.56 ms **including** the copy when staged. Moving to 7-row bands brought direct to 14.86 ms, but those 309 bands cost CPU time. For four packed bytes, changing the direct kernel to 256×1 gave 8.90 ms, against 9.59 ms staged. This is a lowering choice, not a kernel identity or a universal preference. Choose on total frame time at the real sink. Nothing here measures one, W-3d, or Metal.
+
+**GPU milliseconds.** N3 L8 schedules the N4 composite and a test output pass over the same rows. Direct writes the output straight to `Readback`. Staged writes it to `Scratch`, then copies the whole buffer once. Its two numbers are **through the last output dispatch → through the copy**, measured from the same starting timestamp; the right number includes the extra timestamp boundaries. The composite also writes first-step picking IDs directly to readback in **all** arms. No GPU number is the composite in isolation. Every arm processes the full frame; the row count is a scheduling choice, not a damage bound.
+
+| Output | Steps | Rows (bands) | Direct 8×8 | Direct 256×1 | Staged 8×8 | Staged 256×1 |
+|---|---:|---:|---:|---:|---:|---:|
+| RGBA32F | 1 | 2160 (1) | 156.66 | 139.15 | 7.50 → 17.56 | 7.52 → 17.59 |
+| RGBA32F | 1 | 121 (18) | 148.15 | 132.23 | 6.57 → 16.63 | 6.60 → 16.67 |
+| RGBA32F | 1 | 7 (309) | 14.86 | 14.59 | 5.96 → 16.03 | 5.94 → 16.01 |
+| RGBA32F | 8 | 2160 (1) | 159.37 | 43.17 | 30.12 → 40.18 | 30.15 → 40.22 |
+| RGBA32F | 8 | 121 (18) | 137.09 | 30.46 | 11.94 → 22.01 | 12.26 → 22.33 |
+| RGBA32F | 8 | 7 (309) | 24.03 | 23.98 | 14.97 → 25.03 | 15.02 → 25.09 |
+| sRGB8 | 1 | 2160 (1) | 12.83 | 8.90 | 7.04 → 9.56 | 7.07 → 9.59 |
+| sRGB8 | 1 | 182 (12) | 12.66 | 8.87 | 6.51 → 9.02 | 6.65 → 9.16 |
+| sRGB8 | 1 | 32 (68) | 11.87 | 8.31 | 6.00 → 8.51 | 6.29 → 8.80 |
+| sRGB8 | 1 | 8 (270) | 11.18 | 6.96 | 5.25 → 7.76 | 5.07 → 7.59 |
+| sRGB8 | 8 | 2160 (1) | 31.59 | 31.58 | 29.71 → 32.22 | 29.73 → 32.24 |
+| sRGB8 | 8 | 182 (12) | 11.33 | 11.31 | 9.18 → 11.69 | 9.30 → 11.81 |
+| sRGB8 | 8 | 32 (68) | 13.61 | 13.61 | 11.34 → 13.86 | 11.50 → 14.02 |
+| sRGB8 | 8 | 8 (270) | 19.24 | 19.25 | 17.27 → 19.79 | 17.42 → 19.94 |
+
+**One-warp control.** Same RGBA32F output, one band. Both 32×1 arms assign adjacent lanes adjacent pixels. The first launches 120×2160 groups. The flat one launches 64800×4, with the linear output offset given by the dispatch thread's x plus y times 2,073,600. Vulkan guarantees no issue order between groups.
+
+| Steps | Direct 8×8 | Direct 256×1 | Direct 32×1 | Direct 32×1 flat | Staged 8×8 | Staged 32×1 flat |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 156.83 | 140.09 | 20.54 | 21.71 | 7.47 → 17.54 | 7.51 → 17.58 |
+| 8 | 167.71 | 162.50 | 44.13 | 162.99 | 30.12 → 40.18 | 30.14 → 40.20 |
+
+The natural 32×1 launch recovered most of the direct penalty, but did not beat staging at either step count. Direct writes were sensitive to more than contiguous addressing: flat 32×1 was slow at eight steps, and 256×1 at eight steps measured 43.17 and 162.50 ms in separate holds on one boot. The reason for that variation is unresolved. Compare within holds. The large launch-shape difference disappears with the same kernels writing device-local bytes. That locates the interaction at the destination of the output write, not a tenfold improvement in shutter arithmetic.
+
+**CPU cost matters.** At eight steps, packed sRGB8 and direct 8×8, one band → 182 rows → 8 rows gave GPU 31.59 → 11.33 → 19.24 ms. CPU instance construction took 0.26 → 0.58 → 7.00 ms and recording 0.38 → 0.65 → 6.72 ms. These are separate medians over the unit (including fixture producers), not additive frame times. They exclude preparation, admission, submission, waits and the CPU copy from the hook. Staging costs an extra full-size slot: 126.56 MiB for RGBA32F, 31.64 MiB for packed sRGB8.
+
+**Memory check.** On the same NVIDIA L4 boot, queried Vulkan memory properties and buffer requirements under Khronos validation with the exclusive storage, transfer source/destination, indirect and device-address usage of `cpp/gpu/vulkan/device_vk.cpp` at `1cd48e966`. At 33,177,600 and 132,710,400 bytes and 32, 128 and 256 MiB the mask was `0x1f`. Applying the backend's first-match preferences to that device read selects:
+
+- Readback: type 3, heap 1, flags `0x0e` (host-visible, host-coherent, host-cached, not device-local). This is the cached type, not type 2 (`0x06`).
+- Scratch: type 4, heap 0, flags `0x07` (device-local, host-visible and host-coherent, not host-cached). Host visibility alone does not distinguish the two. Vulkan exposes no separate write-combining flag here. This was an independent query, not instrumentation of the timed allocations.
+
+**Method.** The synthetic held-overlay input above, AgX, full dispatch and the 32-byte specialization for eight steps. One frame in flight. The output pass reads the display-linear picture and writes four floats or rounds sRGB to the nearest code and packs opaque RGBA8. GPU timestamps surround the interleaved run as a whole; the staged route also brackets the copy. Fixture producers and CPU readback are outside the GPU interval. Every measured and warm-up set matched the first arm in every output byte and ID at that band height. Separately, the uninstrumented 65×33 control compared one- and seven-row runs to runs disabled, dense and sparse, for three transforms including a varying overlay, validated hold 091224/93893 at `8168cf8fd`.
+
+Local measurement heads, release `pld-motion-check --gtest_filter=BandCost.Matrix`, validation first, then `PLD_TIME_BAND=1` under `tools/measure` with validation off. Hold IDs use `20261214-HHMMSS-hold-c12-advisor-stream-N`, listed as HHMMSS/N. One uptime token across all three timings. Rotate starting arm and reverse order halfway through measurement.
+
+- `1cd48e966`, RGBA32F: 091116/76605, 091636/18454. Four warm-ups and 16 measured sets of four.
+- `77b0b085e`, packed sRGB8: 091331/5290, 091503/13394. Same counts.
+- `5966d5f3b`, RGBA32F one-warp control: 092130/30802, 092205/31879. Six warm-ups and 12 measured sets of six.
