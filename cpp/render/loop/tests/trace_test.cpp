@@ -322,13 +322,6 @@ void summary(Rig& r, const char* name) {
   });
 }
 
-std::uint32_t attemptsOf(Rig& r, std::uint32_t pos) {
-  std::uint32_t n = 0;
-  r.engine->read([&](const Core& c) {
-    for (const auto& [id, ar] : c.attemptRecords()) n += ar.job == kJob && ar.pos == pos;
-  });
-  return n;
-}
 
 // ---- The schedules ------------------------------------------------------------------------------------------------
 
@@ -444,13 +437,17 @@ TEST(TraceLoop, TimeoutAtKAndAgain) {
   Rig r;
   constexpr std::uint32_t k = 1;
   std::atomic<std::uint32_t> timeouts{0};
+  std::atomic<AttemptId> timedOut{0};  // the first attempt of k whose submission timed out
   r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
     Decision d;
-    if (carries(segs, k)) {
-      d.fail = true;
-      d.what = "the command queue timed out (the test's)";
-      ++timeouts;
-    }
+    for (const SubmittedSegment& s : segs)
+      if (s.pos == k) {
+        d.fail = true;
+        d.what = "the command queue timed out (the test's)";
+        AttemptId none = 0;
+        timedOut.compare_exchange_strong(none, s.att);
+      }
+    if (d.fail) ++timeouts;
     return d;
   };
   r.start(5, 2);
@@ -460,8 +457,12 @@ TEST(TraceLoop, TimeoutAtKAndAgain) {
   const std::uint32_t n = std::uint32_t(r.sink->committed().size());
   EXPECT_LE(n, k);
   checkCommitted(r, n);
-  EXPECT_EQ(attemptsOf(r, k), 1u) << "interim: a timeout is terminal, never retried";
-  r.engine->read([&](const Core& c) { EXPECT_EQ(c.counters().retries, 0u); });
+  // Interim: a timeout is terminal, never retried: no attempt of k starts after the one that timed out.
+  r.engine->read([&](const Core& c) {
+    EXPECT_EQ(c.counters().retries, 0u);
+    for (const auto& [id, ar] : c.attemptRecords())
+      if (ar.job == kJob && ar.pos == k) EXPECT_LE(id, timedOut.load()) << "position " << k << " was produced again";
+  });
 }
 
 // The sink's ring (S7's sinks): a consumer that releases at once, one that releases only when drained, and one that

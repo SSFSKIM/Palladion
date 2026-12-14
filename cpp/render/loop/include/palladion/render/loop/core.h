@@ -71,6 +71,7 @@ enum class Mutation : std::uint8_t {
   CommitAfterPackRejection,  // a pack's clean positions committed after another's rejection       -> clean
   RefundDebt,                // a queued copy's debt refunded                                       -> credit
   DebtBlocksCarrier,         // a queued copy's debt left blocking its own carrier (no flush)      -> progress
+  PrepareBeforeProducer,     // a unit prepared before its round's producer unit is recorded      -> order
 };
 const char* name(Mutation);
 

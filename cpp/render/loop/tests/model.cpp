@@ -731,6 +731,16 @@ void World::execPool(Core& core, const Effect& e) {
         violation = "lease: prepare was given stream spans of a released frame";
         break;
       }
+      // N3's prepare checks its reads (L5.read): every earlier unit of the round, a producer of what later units read,
+      // is recorded first, or prepare refuses (an Empty product).
+      if (const auto ii = insts.find(e.att); ii != insts.end())
+        for (std::uint32_t k = 0; k < e.unit && k < ii->second.publishes.size(); ++k) {
+          if (!ii->second.publishes[k]) continue;
+          bool recorded = false;
+          for (const Rec& rr : recs)
+            recorded |= rr.att == e.att && rr.round == e.round && rr.unit == k && rr.state != Rec::State::Refused;
+          if (!recorded && violation.empty()) violation = "order: a unit prepared before its round's producer unit recorded";
+        }
       preparing.push_back(e);
       break;
     }

@@ -26,6 +26,7 @@ const char* name(Mutation m) {
     case Mutation::CommitAfterPackRejection: return "commit-after-pack-rejection";
     case Mutation::RefundDebt: return "refund-debt";
     case Mutation::DebtBlocksCarrier: return "debt-blocks-carrier";
+    case Mutation::PrepareBeforeProducer: return "prepare-before-producer";
   }
   return "?";
 }
@@ -2126,6 +2127,11 @@ bool Core::admitUnits(Attempt& a, bool winner) {
     if (!u.prepared) {
       allRecorded = false;
       if (u.preparing) continue;
+      // N3's prepare checks its reads (L5.read): a product is Producing only once its producer unit's recording bound
+      // it, so a unit prepares only after every earlier unit of its round is recorded.
+      bool earlierOpen = false;
+      for (std::uint32_t k = 0; k < i; ++k) earlierOpen |= !r.units[k].recorded;
+      if (earlierOpen && config_.mutation != Mutation::PrepareBeforeProducer) continue;
       u.preparing = true;
       ++a.leases;
       Effect x;

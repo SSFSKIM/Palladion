@@ -41,6 +41,14 @@ std::uint64_t stateBound() {
   return v ? std::strtoull(v, nullptr, 10) : 4'000'000;
 }
 
+// Worlds that close only above the default bound (they are named below). The long job (ci/jobs.d/n4-loop.toml,
+// n4-loop-model-long) runs them to closure; at the default bound they are explored as far as the bound, must break
+// nothing and must show their witness, and are reported BOUNDED.
+bool longRun() { return stateBound() >= 100'000'000; }
+void expectClosed(const Result& r, bool closesOnlyLong) {
+  if (!closesOnlyLong || longRun()) EXPECT_TRUE(r.complete) << "the world did not close under its bound";
+}
+
 WorldConfig world(std::string name, std::uint64_t frameLimit) {
   WorldConfig w;
   w.maxStates = stateBound();
@@ -462,7 +470,7 @@ TEST(NamedCase, PackedTimeout) {
   EXPECT_TRUE(r.witness.ends.count("incident;"));
   const Result c = run(packedTimeout(true));
   ASSERT_TRUE(c.ok) << c.violation;
-  EXPECT_TRUE(c.complete);
+  expectClosed(c, true);
   EXPECT_GT(c.witness.lateVerdicts, 0u);
 }
 
@@ -523,7 +531,7 @@ TEST(NamedCase, CrossInstanceReader) {
   for (int v = 0; v < 3; ++v) {
     const Result r = run(crossInstanceReader(v));
     ASSERT_TRUE(r.ok) << r.violation;
-    EXPECT_TRUE(r.complete);
+    expectClosed(r, v > 0);
     EXPECT_GT(r.witness.readerWaits, 0u);
   }
 }
@@ -571,6 +579,9 @@ TEST(Mutant, CommitAfterPackRejection) {
 }
 TEST(Mutant, RefundDebt) { expectRed(debtRide(Debt::Oversized), Mutation::RefundDebt, "credit"); }
 TEST(Mutant, DebtBlocksCarrier) { expectRed(debtRide(Debt::Oversized), Mutation::DebtBlocksCarrier, "progress"); }
+TEST(Mutant, PrepareBeforeProducer) {
+  expectRed(lateErrorSeedsReader(), Mutation::PrepareBeforeProducer, "order");
+}
 
 }  // namespace
 }  // namespace palladion::render::loop::model

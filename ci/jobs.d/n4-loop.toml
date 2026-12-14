@@ -4,13 +4,13 @@
 
 [[job]]
 # `tools/gate run n4-loop-thread-sanitize`: the loop's concurrency tests (its engine on the trace device: a scheduler
-# thread, a pool, a thread per stream, completions posted from the layer's thread) and the core's tests under
-# ThreadSanitizer, without the gpu label. A report fails its test (ThreadSanitizer's exit status). From M3 it also
+# thread, a pool, a thread per stream, completions posted from the layer's thread) under ThreadSanitizer, without the
+# gpu label. The model test is single-threaded (the core has no thread) and stays in `unit` and `unit-sanitize`. A report fails its test (ThreadSanitizer's exit status). From M3 it also
 # carries the jobs' concurrency tests (R9's condition f), and a report from the uninstrumented Rust library is
 # classified, never suppressed silently. Premerge membership is proposed once its time per host is known.
 name = "n4-loop-thread-sanitize"
 hosts = ["mac", "linux"]
-run = "cmake --preset thread-sanitize && cmake --build --preset thread-sanitize --target pld_loop_model_test pld_loop_trace_test ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD} && ctest --preset thread-sanitize -R '^pld_loop' -LE gpu"
+run = "cmake --preset thread-sanitize && cmake --build --preset thread-sanitize --target pld_loop_trace_test ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD} && ctest --preset thread-sanitize -R '^pld_loop_trace' -LE gpu"
 timeout = 90
 
 [[job]]
