@@ -21,6 +21,8 @@ TEST(ProducerCounts, NestedAttemptAndOtherWorkerDoNotChargeTheOuterAttempt) {
     auto cancelled = [&] {
       CounterScope other(&retry);
       CounterScope::current()->overlay_stream_bytes += 128;
+      ++CounterScope::current()->view_draws;
+      CounterScope::current()->view_triangles += 6;
       throw std::runtime_error("discard");
     };
     EXPECT_THROW(cancelled(), std::runtime_error);
@@ -28,6 +30,8 @@ TEST(ProducerCounts, NestedAttemptAndOtherWorkerDoNotChargeTheOuterAttempt) {
       EXPECT_EQ(CounterScope::current(), nullptr);
       CounterScope here(&neighbour);
       ++CounterScope::current()->view_prepares;
+      CounterScope::current()->view_draws += 2;
+      CounterScope::current()->view_triangles += 8;
     });
     worker.join();
     EXPECT_EQ(CounterScope::current(), &first);
@@ -44,6 +48,8 @@ TEST(ProducerCounts, NestedAttemptAndOtherWorkerDoNotChargeTheOuterAttempt) {
   EXPECT_EQ(total.strip_builds, 2u);
   EXPECT_EQ(total.overlay_stream_bytes, 128u);
   EXPECT_EQ(total.view_prepares, 1u);
+  EXPECT_EQ(total.view_draws, 3u);
+  EXPECT_EQ(total.view_triangles, 14u);
 }
 
 TEST(ProducerCounts, CompositeCountsWritesNotReservationsAndCanDisableInstrumentation) {

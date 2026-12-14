@@ -18,6 +18,10 @@ struct ProducerCounts {
   std::uint64_t mesh_upload_bytes = 0, view_stream_bytes = 0, overlay_stream_bytes = 0;
   std::uint64_t expr_stream_bytes = 0, composite_stream_bytes = 0;
 
+  // Recorded draw commands and their input triangles, including cards.
+  // Not submission counts or visible geometry: discarded attempts count too.
+  std::uint64_t view_draws = 0, view_triangles = 0;
+
   ProducerCounts& operator+=(const ProducerCounts& x) noexcept {
     strip_builds += x.strip_builds;
     fresh_builders += x.fresh_builders;
@@ -35,6 +39,8 @@ struct ProducerCounts {
     overlay_stream_bytes += x.overlay_stream_bytes;
     expr_stream_bytes += x.expr_stream_bytes;
     composite_stream_bytes += x.composite_stream_bytes;
+    view_draws += x.view_draws;
+    view_triangles += x.view_triangles;
     return *this;
   }
 };
