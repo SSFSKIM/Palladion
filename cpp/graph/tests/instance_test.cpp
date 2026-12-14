@@ -445,9 +445,10 @@ TEST(Verdict, AnOverflowPrivateToTheFrameCarriesOnlyWhatWasWrittenBeforeIt) {
 struct StreamRetry {
   std::shared_ptr<std::atomic<std::uint32_t>> calls = std::make_shared<std::atomic<std::uint32_t>>(0);
   std::shared_ptr<std::atomic<std::uint64_t>> size = std::make_shared<std::atomic<std::uint64_t>>(4096);
+  std::shared_ptr<std::atomic<std::uint64_t>> reserve = std::make_shared<std::atomic<std::uint64_t>>(8192);
   ExecOptions options() const {
     ExecOptions o;
-    o.replace = [calls = calls, size = size](const std::string& kind) -> std::optional<Implementation> {
+    o.replace = [calls = calls, size = size, reserve = reserve](const std::string& kind) -> std::optional<Implementation> {
       if (kind != "t.stack") return std::nullopt;
       Implementation i = impl("t.stack", "t.stack", "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
         Fragment f;
@@ -459,10 +460,10 @@ struct StreamRetry {
         f.cpu = true;
         return f;
       });
-      i.exec.sizes = [size](const SizeContext&) {
+      i.exec.sizes = [size, reserve](const SizeContext&) {
         Sizes s;
         s.slots = {size->load()};
-        s.reserve = {8192};  // room for the retry's larger size, so the frame need not grow for it
+        s.reserve = {reserve->load()};  // room for the retry's larger size, so the frame need not grow for it
         return s;
       };
       i.exec.cpu = [calls](const CpuContext& c) {
@@ -551,6 +552,40 @@ TEST(Prepare, AContinuedUnitsStreamSlotOfAChangedSizeIsRefusedByName) {
   EXPECT_NE(e.find("4096"), std::string::npos) << e;
   EXPECT_NE(e.find("8192"), std::string::npos) << e;
   EXPECT_EQ(*s.calls, 1u);  // refused, not written
+}
+
+TEST(Prepare, AContinuedUnitsWorkHandedOtherSizesIsRunAgain) {
+  StreamRetry s;
+  World w(false, DeviceClass::VulkanCore, s.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
+  Runner run(*w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 500));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(*s.calls, 1u);
+
+  // Same key and bytes, but the work's sizes (what its CPU call is handed, a capacity it may upload among them) differ:
+  // the region is written again.
+  *s.reserve = 6144;
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  run.before = nullptr;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+  EXPECT_EQ(*s.calls, 2u);
 }
 
 TEST(Prepare, AUnitThatDoesNotContinueWritesItsStreamSlots) {
