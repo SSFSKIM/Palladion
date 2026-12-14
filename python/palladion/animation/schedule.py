@@ -691,7 +691,7 @@ class Schedule:
         run of its handle that starts at frame 0 and holds the updater (none where none
         does: an updater removed before the timeline). Made at the line where they could be
         (`updaters._call_now`); the bake makes the ones left pending."""
-        from .updaters import _events, _takes_dt
+        from .updaters import _events, _resume_calls, _takes_dt
 
         starting = [r for r in self.made if self._frames_of(r)[0] == 0]
         handles = {id(r.handle): r.handle for r in starting}
@@ -699,6 +699,7 @@ class Schedule:
                       if not e.item), key=lambda x: x[:3])
         out: list = []
         attached: dict = {}
+        resumed: set = set()
         for n, _, _, h, e in evs:
             fns = attached.setdefault(id(h), [])
             if e.kind == "add":
@@ -709,9 +710,12 @@ class Schedule:
                 attached[id(h)] = [f for f in fns if not f == e.fn]
             elif e.kind == "clear":
                 attached[id(h)] = []
-            elif e.kind == "resume":
-                for fn in list(fns):
-                    self._line_call(out, starting, h, fn, BODY_RESUME, _takes_dt)
+            elif e.kind == "resume" and n not in resumed:  # one call of Manim's recursive method, in its order
+                resumed.add(n)
+                top = e.top if e.top is not None else h
+                for x, fn in _resume_calls(top, e.recursive, lambda x: x.submobjects,
+                                           lambda x: list(attached.get(id(x), ()))):
+                    self._line_call(out, starting, x, fn, BODY_RESUME, _takes_dt)
         return out
 
     def _line_call(self, out: list, starting: list, h, fn, phase: str, takes_dt) -> None:
