@@ -216,8 +216,6 @@ def _check_number(compiler, number) -> None:
         return  # a constant value: the glyphs its base shows are the glyphs it shows
     shown = _shown_slots(follow, base)
     for w, props in wrote.items():
-        if isinstance(w, _ValueChange) and w.mobjects[0] is number:
-            continue  # the change of the value itself
         kind = _served(w)
         where = f"{_at(w)}: {_name(w)} animates the glyphs of {number!r}, whose value changes on the timeline"
         if kind is None or "choice" in props or "translation" in props:
@@ -267,11 +265,27 @@ def _served(w):
         return "reveal"
     if getattr(w, "lag_ratio", 0):
         return None
-    if type(w) in (FadeIn, FadeOut, Indicate):
-        return "whole"
-    if type(w) is AnimationBuilder and [n for n, _, _ in w._calls] in (["set_color"], ["set_opacity"]):
-        return "whole"
-    return None
+    whole = type(w) in (FadeIn, FadeOut, Indicate) or (
+        type(w) is AnimationBuilder and [n for n, _, _ in w._calls] in (["set_color"], ["set_opacity"]))
+    return "whole" if whole and _sdk_paint(w) else None
+
+
+_PAINT_METHODS = ("set_color", "set_opacity", "set_fill", "set_stroke", "fade", "fade_to", "scale")
+
+
+def _sdk_paint(w) -> bool:
+    """Whether every handle in `w`'s subjects' families paints and scales with the SDK's
+    own methods: a class of the author's that overrides one (a `set_color` that walks the
+    drawn glyphs) is not uniform by construction, and its ends cannot show what it did
+    between them (`there_and_back` ends where it started)."""
+    for m in getattr(w, "mobjects", None) or ():
+        for f in m.get_family():
+            for name in _PAINT_METHODS:
+                fn = getattr(type(f), name, None)
+                mod = getattr(fn, "__module__", "") or ""
+                if fn is not None and not (mod.startswith("palladion.") and ".tests" not in mod):
+                    return False
+    return True
 
 
 def _end_of(compiler, w, node, prop):

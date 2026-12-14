@@ -536,3 +536,44 @@ def test_whole_number_animations_still_build_beside_a_change(fake) -> None:
     s = Scene(fps=30)
     s.timeline = Sequential(FadeIn(v), v.tracker.animate.set_value(20), v.animate.shift(UP), Indicate(v))
     s.to_wire()
+
+
+def test_a_value_change_that_also_writes_the_slots_is_refused(fake) -> None:
+    """A change of the value is no licence to write the slots: a subclass that fades the
+    drawn glyphs would leave the newly shown ones opaque."""
+    from palladion.timeline.animation import Change
+
+    class FadingChange(ChangeDecimalToValue):
+        def changes(self):
+            return [*super().changes(), *(Change(g.node, "opacity", lambda p, cur: (1 - p,))
+                                          for g in self.mobjects[0].family_members_with_points())]
+
+    d = DecimalNumber(3.25)
+    s = Scene(fps=30)
+    s.add(d)
+    s.timeline = Sequential(FadingChange(d, 123))
+    with pytest.raises(NotImplementedError, match="only whole-number animations"):
+        s.to_wire()
+
+
+@pytest.mark.parametrize("make", ["Indicate", "animate there and back"])
+def test_a_paint_method_of_the_authors_is_not_served(fake, make) -> None:
+    """A group whose own `set_color` walks the drawn glyphs: its ends under
+    `there_and_back` are the paint it found, so only the class can tell it apart."""
+    from palladion.rate import there_and_back
+
+    class Accent(VGroup):
+        def set_color(self, color, **kw):
+            self[0].set_color("#0000ff").fade_to(color, 1)
+            return self
+
+    d = DecimalNumber(3.25)
+    s = Scene(fps=30)
+    s.add(d)
+    change = ChangeDecimalToValue(d, 123)
+    g = Accent(d)
+    paint = (Indicate(g, scale_factor=1, color="#ff0000") if make == "Indicate"
+             else g.animate(rate_func=there_and_back).set_color("#ff0000"))
+    s.timeline = Sequential(change, paint)
+    with pytest.raises(NotImplementedError, match="only whole-number animations"):
+        s.to_wire()
