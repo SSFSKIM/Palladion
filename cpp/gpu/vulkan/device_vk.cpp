@@ -9,8 +9,8 @@
 //    Memory type by kind: frame scratch, resident ranges and products prefer device-local memory the host can map (the
 //    L4's resizable BAR covers its whole device memory; unified drivers map all of it), stream memory the same, readback
 //    memory host-visible, host-coherent and preferably cached (HOST_COHERENT: no flush or invalidate; the checker's V7
-//    takes it as given), staging host-visible and coherent. Freed allocations are kept by kind and size and given to the
-//    next request of the same (a frame's memory recycled, which the battery's recycled-memory case needs to meet).
+//    takes it as given), staging host-visible and coherent. The backend keeps nothing back: the core's pools recycle
+//    memory (the frame pool, the staging pool), and only its reclaim step frees.
 //  * Textures. Optimal tiling, always in VK_IMAGE_LAYOUT_GENERAL (residue 12): an image is created in UNDEFINED and
 //    moved to GENERAL by an image barrier at the head of the first submission after its creation (its contents are dead
 //    then: rule 3), and never changes layout again. A frame's texture is placed in its texture arena
@@ -28,14 +28,16 @@
 //    one dynamic rendering instance (vkCmdBeginRendering) over the whole of its targets' level and layer, its area a
 //    scissor (a target Write clears or discards the whole level and layer: NX4). The viewport has a negative height, so
 //    that clip space has y up as on Metal and pixel rows match.
-//  * Submission. One vkQueueSubmit2 a submission, under the core's lock: the head (image layouts, then the upload batch),
+//  * Submission. One vkQueueSubmit2 a submission, outside the core's lock, one submitter at a time and in serial order:
+//    the head (image layouts; the staged copies, each recorded into a command buffer of its own at commit, attached),
 //    then per segment its lists and its end (the host dependency for its Readback slots), and a signal of the
 //    completion timeline semaphore with the serial. A completion thread waits on the timeline and reports each serial in
-//    order; a lost device fails every outstanding submission (core Vulkan has no narrower report).
+//    order. A lost device (a failed wait, a refused batch, the observer's error) ends the process (gpu.h).
 //  * Validation (DeviceOptions::validation): VK_LAYER_KHRONOS_validation with synchronisation validation and its
 //    shader-access heuristic, without its message limit (cpp/rhi's settings, carried); every error message is raised
 //    against what is in scope (Core::raise).
 #include "../src/backends.h"
+#include "../src/pools.h"
 #include "../src/watchdog.h"
 
 #include <vulkan/vulkan.h>
@@ -43,6 +45,7 @@
 #include <fnmatch.h>
 
 #include <algorithm>
+#include <chrono>
 #include <atomic>
 #include <condition_variable>
 #include <cstdio>
@@ -55,6 +58,7 @@
 #include <set>
 #include <sstream>
 #include <thread>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -63,6 +67,41 @@ namespace palladion::gpu::detail {
 namespace {
 
 constexpr uint32_t kQueriesPerList = 64;  // timestamps a list may write
+
+// A VkResult by name, for the loss line (gpu.h, kDeviceLostExit).
+const char* vkResultName(VkResult r) {
+    switch (r) {
+        case VK_SUCCESS: return "VK_SUCCESS";
+        case VK_NOT_READY: return "VK_NOT_READY";
+        case VK_TIMEOUT: return "VK_TIMEOUT";
+        case VK_ERROR_OUT_OF_HOST_MEMORY: return "VK_ERROR_OUT_OF_HOST_MEMORY";
+        case VK_ERROR_OUT_OF_DEVICE_MEMORY: return "VK_ERROR_OUT_OF_DEVICE_MEMORY";
+        case VK_ERROR_INITIALIZATION_FAILED: return "VK_ERROR_INITIALIZATION_FAILED";
+        case VK_ERROR_DEVICE_LOST: return "VK_ERROR_DEVICE_LOST";
+        case VK_ERROR_UNKNOWN: return "VK_ERROR_UNKNOWN";
+        default: return "VkResult";
+    }
+}
+// The process ends on the detecting thread (gpu.h, kDeviceLostExit): no lock, no callback, nothing of the layer.
+[[noreturn]] void vkLost(VkResult r, Serial serial, const char* detail) {
+    deviceLost("vulkan", vkResultName(r), "VkResult", long(r), serial, detail);
+}
+// The one check of a result from a call that can report a lost device outside a wait or a submission (a counter read,
+// a query's results, the close's idle wait): an error ends the process here, on the detecting thread, before the
+// caller's fallback or anything of the core (gpu.h, kDeviceLostExit, a device fault). A status (VK_SUCCESS,
+// VK_NOT_READY) is returned for the caller to read.
+VkResult lostOnError(VkResult r, Serial serial, const char* detail) {
+    if (r < 0) vkLost(r, serial, detail);
+    return r;
+}
+
+// A driver call that must be made under a backend lock (vkUpdateDescriptorSets: the table's set is externally
+// synchronised) may raise a validation message on this thread, and a message reaches the core, which takes the
+// device's lock: a lock of the layer taken under a backend leaf (the threading model forbids it). While one of these is
+// alive, this thread's messages wait in it, and its destructor raises them, so it is declared before the lock it covers
+// and goes after that lock is let go.
+struct HeldMessages;
+thread_local HeldMessages* tlHeld = nullptr;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The vulkan_core feature list (NX8, residue 13). `core`: in the class, so required to open and enabled on every device
@@ -314,8 +353,9 @@ struct VkBuf {
 
 struct VkTex {
     VkImage image = VK_NULL_HANDLE;
-    VkDeviceMemory own = VK_NULL_HANDLE;  // a texture of its own memory
-    VkImageView view = VK_NULL_HANDLE;    // every level and layer
+    VkDeviceMemory own = VK_NULL_HANDLE;    // a texture of its own memory
+    VkDeviceMemory bound = VK_NULL_HANDLE;  // the memory it is bound to: its own, or its arena's
+    VkImageView view = VK_NULL_HANDLE;      // every level and layer
     std::map<std::pair<uint32_t, uint32_t>, VkImageView> attachViews;  // (level, layer)
     uint32_t sampledSlot = 0, storageSlot = 0;
     TextureDesc desc;
@@ -349,6 +389,9 @@ class VkList final : public NativeList {
 public:
     VkList(VkBackend& b, const ListContext& ctx);
     ~VkList() override;
+    // Its command set back to the pool, once the device has ended the submission that ran it (VkBackend::complete):
+    // its destruction then gives nothing back.
+    void giveBack();
     void open(const PassOpen&) override;
     void dispatch(Pipeline&, const void*, uint32_t, uint32_t, uint32_t, uint32_t) override;
     void dispatchIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
@@ -378,13 +421,19 @@ public:
     DeviceFacts facts() const override { return facts_; }
     bool allocate(MemKind, uint64_t bytes, Allocation& out) override;
     bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
-    void free(const Allocation&) override;
+    Serial free(const Allocation&) override;
+    bool countsReleases() const override { return true; }  // its free releases at once (vkFreeMemory, vkDestroy*)
+    void reuseTexture(uint64_t) override;
+    std::shared_ptr<NativeUpload> recordUpload(const UploadRec&, std::span<const Command> lowered) override;
+    // The head's copies and dependencies (Command::Upload, Command::Barrier) into `cb`.
+    void recordCopies(VkCommandBuffer cb, std::span<const Command> cmds, std::span<const UploadRec> ups);
     TextureFootprint footprint(const TextureDesc&) override;
     uint64_t placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc&) override;
-    void unplaceTexture(uint64_t) override;
+    Serial unplaceTexture(uint64_t) override;
     TableIndex tableEntry(const Allocation&) override;
     void releaseTableEntry(TableIndex) override {}  // the texture's own slot, freed with it
     std::unique_ptr<NativeList> list(const ListContext& c) override { return std::make_unique<VkList>(*this, c); }
+    bool suspendsRenderPasses() const override { return true; }  // dynamic rendering's suspending and resuming flags
     void submit(const std::shared_ptr<const SubmissionRec>&) override;
     void drain(Serial) override;
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) override;
@@ -392,12 +441,29 @@ public:
     uint64_t textureHandle(uint64_t texture, bool storage) override;
     uint64_t timestamp(Serial, uint32_t pass) override;
     void shutdown() override;
+    void observeDeviceEnds() override;
     bool armNext(Hook h) override {
         std::lock_guard<std::mutex> l(m);
-        if (h == Hook::FailSubmission) armFail = true;
-        else if (h == Hook::LoseCompletionSignal) armLose = true;
-        else return false;
-        return true;
+        switch (h) {
+            // No driver result reaches the Failed-without-loss path on Vulkan any more (a queue's refusal is a loss): this
+            // models Metal's per-command-buffer failure, for the core's path. RefuseSubmission tests Vulkan's own.
+            case Hook::FailSubmission: armFail = true; return true;
+            case Hook::LoseCompletionSignal: armLose = true; return true;
+            case Hook::LoseDevice: armLoseDevice = VK_ERROR_DEVICE_LOST; return true;
+            case Hook::LoseDeviceUnknownResult: armLoseDevice = VK_ERROR_UNKNOWN; return true;
+            case Hook::RefuseSubmission: armRefuse = true; return true;
+            case Hook::LoseObservedEnd:  // only with the observer on: it is the one that would see it
+                if (!observerOn.load()) return false;
+                armObservedLoss = true;
+                return true;
+            case Hook::LoseCounterRead: armCounterLoss = true; return true;
+            case Hook::FailTextureView: armViewFail = true; return true;
+            case Hook::DropFeedback: return false;  // Metal's: Vulkan has no commit feedback
+            case Hook::ThrowSubmission: armThrow = true; return true;
+            case Hook::DropSubmission: return false;  // the trace device's
+            case Hook::ThrowSubmissionAfterCommit: return false;  // Metal's
+        }
+        return false;
     }
     uint64_t fullBarriers() const override { return full.load(); }
     uint64_t bufferAddress(uint64_t buffer) override {
@@ -407,25 +473,47 @@ public:
     }
     std::string manifest() const override { return manifest_; }
     ValidationState validationState() const override { return validationRead; }
-    CacheStats cacheStats() const override { return {cacheHits.load(), cacheMisses.load()}; }
+    CacheStats cacheStats() const override {
+        CacheStats c;
+        c.hits = cacheHits.load(), c.misses = cacheMisses.load();
+        c.frontEnds = frontEnds.load(), c.frontEndNs = frontEndNs.load();
+        c.hitBuilds = hitBuilds.load(), c.hitBuildNs = hitBuildNs.load();
+        c.missBuilds = missBuilds.load(), c.missBuildNs = missBuildNs.load();
+        c.driverNs = driverNs.load();
+        return c;
+    }
     uint64_t submissionTimingWork() const override { return timingWork.load(); }
     const void* nativeHandles() const override { return &handles_; }
 
-    // Shared with the lists.
-    VkTex* tex(uint64_t id) {
-        std::lock_guard<std::mutex> l(m);
-        auto it = textures.find(id);
-        return it == textures.end() ? nullptr : it->second.get();
-    }
+    // Shared with the lists. A texture's id is its VkTex's address, so a list finds it without a lock (NX3); the core
+    // names a texture only while it lives.
+    static VkTex* tex(uint64_t id) { return reinterpret_cast<VkTex*>(id); }
     VkImageView attachView(VkTex&, uint32_t level, uint32_t layer);
     CmdSet takeSet();
     void giveSet(CmdSet);
-    void recordBarrier(VkCommandBuffer, const Dep&);
+    void recordBarrier(VkCommandBuffer, const Barrier&);
     // A validation message. One raised while the device opens, before the core exists, is counted against the first
-    // submission.
-    void message(const char* text) {
+    // submission; one raised as it closes, after the core has gone (what vkDestroyDevice finds), has nothing to count
+    // it and goes to stderr.
+    void message(const char* text);
+    // A validation error's message id, kept beside its text (validationErrorIds), before the text is raised.
+    void keepErrorId(const char* id) {
+        std::lock_guard<std::mutex> l(idsM);
+        if (errorIds.size() < 16) errorIds.emplace_back(id);
+    }
+    std::vector<std::string> validationErrorIds() const override {
+        std::lock_guard<std::mutex> l(idsM);
+        return errorIds;
+    }
+    mutable std::mutex idsM;
+    std::vector<std::string> errorIds;  // under idsM
+    void raiseNow(const char* text) {
         if (core) return core->raise(text);
         std::lock_guard<std::mutex> l(m);
+        if (stopping) {
+            std::fprintf(stderr, "palladion gpu: after the device closed: %s\n", text);
+            return;
+        }
         early.push_back(text);
     }
     std::vector<std::string> early;
@@ -446,9 +534,20 @@ public:
     VkSemaphore timeline = VK_NULL_HANDLE;
     std::string cachePath;
     std::atomic<uint64_t> cacheHits{0}, cacheMisses{0}, full{0};
+    // testkit::CacheStats' costs. A shader module is made for each pipeline and destroyed once it is made (it is not
+    // kept), so the front end counts per pipeline here, per module on Metal. The creation feedback is read only when its
+    // valid bit is set: without it a pipeline counts as a miss and adds nothing to driverNs, so a driver that reports
+    // none reads as 0, not reported, never as free. The hit bit is the application's pipeline cache; a driver's own
+    // disk cache shows as a miss with a small duration, and driverNs is the figure that exposes it.
+    std::atomic<uint64_t> frontEnds{0}, frontEndNs{0}, hitBuilds{0}, hitBuildNs{0}, missBuilds{0}, missBuildNs{0};
+    std::atomic<uint64_t> driverNs{0};
+    // Times the module's creation, the pipeline's and the driver's own figure for it.
+    VkShaderModule timedModule(const ShaderModule& m);
+    void countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb);
     double tsPeriod = 1.0;
     bool validation = false;
     bool submissionTiming = false;           // DeviceOptions::submissionTiming
+    bool poison = false;                     // DeviceOptions::poison: GPU-only buffers keep a host view (makeBuffer)
     std::atomic<uint64_t> timingWork{0};     // submissions recorded with timing work of their own
     ValidationState validationRead;
 
@@ -459,6 +558,13 @@ private:
     uint32_t takeSlot();
     void writeSlot(uint32_t slot, VkDescriptorType, VkImageView);
     bool makeTexture(const TextureDesc&, VkDeviceMemory mem, uint64_t offset, VkTex& t);
+    // A texture makeTexture made and then refused (its view, or the table full): undone at once, or, when the caller
+    // holds a lock of the layer's (a placement inside the core's record), kept and undone at the backend's next free or
+    // at the close: no driver call is made under a layer lock that need not be, and its image goes before any memory
+    // is freed (the arena it is bound to among them).
+    void undoMade(VkTex& t);
+    void undoKept();  // without `m`: what undoMade kept
+    std::vector<VkTex> undoLater;  // under m
     void destroyTexture(VkTex&);
     void complete();  // the completion thread
     void watch();     // the watchdog thread
@@ -466,46 +572,135 @@ private:
     DeviceFacts facts_;
     std::string manifest_;
     VulkanHandles handles_;
-    mutable std::mutex m;
-    uint64_t nextId = 0;
+    // `m` guards the backend's maps and flights, and is held only for their own operations: never across a driver call
+    // that makes or frees memory, a queue submission or a call into the core. setsM (the free command sets), tableM
+    // (the table's slots and descriptor writes) and viewsM (attachment views) are leaves of their own, so that a list
+    // recorded on any thread takes no lock a submission, an allocation or the completion thread holds while it works.
+    mutable std::mutex m, setsM, tableM, viewsM;
+    std::atomic<uint64_t> nextId{0};
     std::unordered_map<uint64_t, VkBuf> buffers;  // by allocation id
-    std::multimap<std::pair<int, uint64_t>, VkBuf> spare;  // freed, by (kind, size): recycled
-    uint64_t spareBytes = 0;
-    std::unordered_map<uint64_t, std::unique_ptr<VkTex>> textures;  // by texture id
-    // Images created since the last submission, with their aspect: moved to GENERAL at its head.
-    std::vector<std::pair<VkImage, VkImageAspectFlags>> pendingInit;
-    uint32_t slotCap = 0, nextSlot = 1;
-    std::vector<uint32_t> freeSlots;
+    std::unordered_map<uint64_t, std::unique_ptr<VkTex>> textures;  // by texture id (its address)
+    // Images created (or kept and bound again) since the last submission, moved to GENERAL at its head, whoever's that
+    // submission is. Each entry carries the memory the image is bound to, published with the image's `textures` entry
+    // under one hold of `m`, so a submission that takes it knows what its head names.
+    struct InitEntry {
+        VkImage image = VK_NULL_HANDLE;
+        VkImageAspectFlags aspect = 0;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+    };
+    std::vector<InitEntry> pendingInit;
+    // What the heads of submissions not yet ended initialise, by serial: taken from pendingInit at the swap. No record
+    // of the core's holds these images (they were new when the submission was made), so the backend does: a free that
+    // names one, its memory, or an arena with one in it, answers the serial instead (BackendImpl::free). Dropped once
+    // the timeline shows the submission ended, before the core is told.
+    struct InitPin {
+        Serial serial = 0;
+        VkImage image = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+    };
+    std::vector<InitPin> initPins;
+    // Under m: the last outstanding submission whose head initialises `img`, or an image in `memory` (0: none).
+    Serial pinnedImage(VkImage img) const {
+        Serial s = 0;
+        for (const InitPin& p : initPins)
+            if (p.image == img) s = std::max(s, p.serial);
+        return s;
+    }
+    Serial pinnedMemory(VkDeviceMemory memory) const {
+        Serial s = 0;
+        if (memory)
+            for (const InitPin& p : initPins)
+                if (p.memory == memory) s = std::max(s, p.serial);
+        return s;
+    }
+    void unpin(Serial through) {  // under m
+        std::erase_if(initPins, [&](const InitPin& p) { return p.serial <= through; });
+    }
+    uint32_t slotCap = 0;
+    IndexPool freeSlots{"vulkan descriptor slots"};  // under tableM; slot 0 is none (src/pools.h)
     uint32_t imageTypeBits = ~0u;
-    std::vector<CmdSet> freeSets;
+    struct SetKey {  // a set by its command pool, which it never changes
+        uint64_t operator()(const CmdSet& s) const {
+            if constexpr (std::is_pointer_v<VkCommandPool>) return uint64_t(reinterpret_cast<uintptr_t>(s.pool));
+            else return uint64_t(s.pool);
+        }
+    };
+    HandlePool<CmdSet, SetKey> freeSets{"vulkan command sets"};  // under setsM (src/pools.h)
     struct Flight {
         Serial serial = 0;
         std::shared_ptr<const SubmissionRec> rec;
         std::vector<CmdSet> glue;
         VkQueryPool timing = VK_NULL_HANDLE;  // the submission's GPU interval: queries 0 (its start) and 1 (its end)
         bool fail = false, lose = false;
+        VkResult loseDevice = VK_SUCCESS;  // testing (LoseDevice): the wait's result taken as this one completes
         std::string what;  // a failure's verdict
     };
     std::deque<Flight> flights;
     std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
-    bool armFail = false, armLose = false;
-    Serial lastSubmitted = 0;
+    bool armFail = false, armLose = false, armRefuse = false;
+    bool armThrow = false;  // testing (Hook::ThrowSubmission): submit throws before its batch reaches the queue
+    VkResult armLoseDevice = VK_SUCCESS;
     std::atomic<Serial> doneSerial{0};
     std::condition_variable cv;
     bool stopping = false;
     std::thread completer, watchdog;
+    // The watchdog's own: it waits on these, never on `m`, so the path that decides to abort takes no lock the completion
+    // thread or a submitter can hold.
+    std::mutex watchM;
+    std::condition_variable watchCv;
+    bool watchStop = false;
+    // The observer of device ends (observeDeviceEnds; the instrumented arm): a thread that only waits on the timeline
+    // and stamps the host clock as each serial's value arrives. It takes no lock of the layer's and calls nothing of
+    // the core, so a submission's end is known while the completion thread runs a hook; the completion thread reads
+    // the stamp. Off unless asked, so a timed arm carries no extra wake per submission.
+    // Its stamps (EndStamps: a missing, overwritten or half-written stamp reads as no host end). 4,096 serials: far
+    // above what is outstanding at once (frames in flight times their submissions, with marks).
+    EndStamps<4096> endStamps;
+    // It waits on the timeline alone (level-triggered: no wake can be lost between a submit and its wait), so submit
+    // carries nothing of it.
+    std::atomic<bool> observerOn{false}, obsStop{false};
+    std::atomic<bool> armObservedLoss{false};  // testing (Hook::LoseObservedEnd): the observer's next wait fails
+    std::atomic<bool> armViewFail{false};  // testing (Hook::FailTextureView): the next view creation fails (a texture's
+                                           // or an attachment's)
+    std::atomic<bool> armCounterLoss{false};   // testing (Hook::LoseCounterRead): the watchdog's next read fails
+    std::mutex obsM;  // starting and joining it
+    std::thread observer;
+    void observe();
+    uint64_t endedOnHost(Serial serial) const { return endStamps.get(serial); }
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Validation messages
 // ---------------------------------------------------------------------------------------------------------------------
 
+struct HeldMessages {
+    explicit HeldMessages(VkBackend& b) : b_(b), prev_(tlHeld) { tlHeld = this; }
+    ~HeldMessages() {
+        tlHeld = prev_;
+        for (const std::string& t : held) b_.message(t.c_str());  // to an outer hold, or to the core
+    }
+    HeldMessages(const HeldMessages&) = delete;
+    HeldMessages& operator=(const HeldMessages&) = delete;
+    std::vector<std::string> held;
+
+private:
+    VkBackend& b_;
+    HeldMessages* prev_;
+};
+
+void VkBackend::message(const char* text) {
+    if (tlHeld) return tlHeld->held.emplace_back(text), void();
+    raiseNow(text);
+}
+
 VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT sev, VkDebugUtilsMessageTypeFlagsEXT,
                                          const VkDebugUtilsMessengerCallbackDataEXT* data, void* user) {
     if (!(sev & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) || !data || !data->pMessage) return VK_FALSE;
     std::string text = "vulkan validation: ";
     text += data->pMessage;
-    static_cast<VkBackend*>(user)->message(text.c_str());
+    auto* b = static_cast<VkBackend*>(user);
+    b->keepErrorId(data->pMessageIdName ? data->pMessageIdName : "");
+    b->message(text.c_str());
     return VK_FALSE;
 }
 
@@ -527,6 +722,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     if (opt.validation && !haveValidation) return fail("validation asked for, and VK_LAYER_KHRONOS_validation is not found");
     validation = opt.validation;
     submissionTiming = opt.submissionTiming;
+    poison = opt.poison;
     vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
     std::vector<VkExtensionProperties> iexts(n);
     vkEnumerateInstanceExtensionProperties(nullptr, &n, iexts.data());
@@ -739,6 +935,9 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     // KosmicKrisp's timestamps do not bracket the work (cpp/rhi measured it): a device of an Apple GPU reports none.
     F.timestamps = props.limits.timestampComputeAndGraphics && qf[family].timestampValidBits > 0 && !F.appleGpu;
     tsPeriod = props.limits.timestampPeriod;
+    F.shaderFloat16 = have.f12.shaderFloat16 == VK_TRUE;  // read, never enabled
+    F.roundingModeRTEFloat16 = p12.shaderRoundingModeRTEFloat16 == VK_TRUE;
+    F.denormPreserveFloat16 = p12.shaderDenormPreserveFloat16 == VK_TRUE;
     F.limits.maxSlotBytes = std::min<uint64_t>(p11.maxMemoryAllocationSize, p13.maxBufferSize);
     F.limits.maxTextureExtent = props.limits.maxImageDimension2D;
     for (int i = 0; i < 3; ++i) F.limits.maxDispatch[i] = props.limits.maxComputeWorkGroupCount[i];
@@ -786,6 +985,8 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
           << ",\"maxBufferSize\":" << p13.maxBufferSize << ",\"timestampPeriod\":" << props.limits.timestampPeriod
           << ",\"timestampValidBits\":" << qf[family].timestampValidBits << "},\"memory\":{\"deviceLocalHeap\":" << localHeap
           << ",\"deviceLocalMapped\":" << mappedLocal << ",\"budget\":" << F.limits.memoryBudget << "}"
+          << ",\"floatControls\":{\"shaderRoundingModeRTEFloat16\":" << (F.roundingModeRTEFloat16 ? "true" : "false")
+          << ",\"shaderDenormPreserveFloat16\":" << (F.denormPreserveFloat16 ? "true" : "false") << "}"
           << ",\"class\":\"" << (F.requiredFeatures && props.apiVersion >= VK_API_VERSION_1_3 ? "vulkan_core" : "none")
           << "\",\"missing\":\"" << missing << "\",\"exclusions\":{";
         // What this executor cannot do that the battery would otherwise test, each with its reason: the cases that
@@ -899,6 +1100,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     ai.descriptorSetCount = 1;
     ai.pSetLayouts = &tableLayout;
     if (vkAllocateDescriptorSets(dev, &ai, &tableSet) != VK_SUCCESS) return fail("no table set");
+    freeSlots.limit(1, slotCap);
     const VkPushConstantRange range{VK_SHADER_STAGE_ALL, 0, kPushBytes};
     VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     pli.setLayoutCount = 1;
@@ -932,6 +1134,9 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     if (vkCreateSemaphore(dev, &sci, nullptr, &timeline) != VK_SUCCESS) return fail("no timeline semaphore");
 
     // The pipeline cache (DeviceOptions::pipelineCache): one file per device and driver (its pipelineCacheUUID).
+    // It is made without VK_PIPELINE_CACHE_CREATE_EXTERNALLY_SYNCHRONIZED_BIT, so the driver synchronizes it and
+    // pipelines may be created into it from many threads at once with no lock of ours; it is read back and saved to
+    // the file only at close, after the device is idle.
     VkPipelineCacheCreateInfo pci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
     std::vector<char> blob;
     if (!opt.pipelineCache.empty()) {
@@ -965,7 +1170,7 @@ VkBackend::~VkBackend() {
         if (instance) vkDestroyInstance(instance, nullptr);
         return;
     }
-    vkDeviceWaitIdle(dev);
+    lostOnError(vkDeviceWaitIdle(dev), 0, "the close's wait for the device to go idle failed");
     if (cache && !cachePath.empty()) {
         size_t size = 0;
         vkGetPipelineCacheData(dev, cache, &size, nullptr);
@@ -983,7 +1188,6 @@ VkBackend::~VkBackend() {
     }
     for (auto& [id, t] : textures) destroyTexture(*t);
     for (auto& [id, b] : buffers) destroyBuffer(b);
-    for (auto& [k, b] : spare) destroyBuffer(b);
     vkDestroyPipelineCache(dev, cache, nullptr);
     vkDestroySemaphore(dev, timeline, nullptr);
     vkDestroyPipelineLayout(dev, layout, nullptr);
@@ -1007,8 +1211,19 @@ void VkBackend::shutdown() {
         stopping = true;
     }
     cv.notify_all();
+    undoKept();  // a refused placement's image, before any memory goes
     if (completer.joinable()) completer.join();
+    {
+        std::lock_guard<std::mutex> wl(watchM);
+        watchStop = true;
+    }
+    watchCv.notify_all();
     if (watchdog.joinable()) watchdog.join();
+    obsStop = true;  // the observer's wait is bounded at 100 ms
+    {
+        std::lock_guard<std::mutex> ol(obsM);
+        if (observer.joinable()) observer.join();
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1034,6 +1249,7 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
         mai.allocationSize = size;
         mai.memoryTypeIndex = memoryType(imageTypeBits, {L, 0});
         if (mai.memoryTypeIndex == ~0u) return false;
+        countDriver(DriverOp::Made, DriverClass::Memory);
         return vkAllocateMemory(dev, &mai, nullptr, &out.memory) == VK_SUCCESS;
     }
     VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -1041,6 +1257,7 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                 VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    countDriver(DriverOp::Made, DriverClass::Buffer);
     if (vkCreateBuffer(dev, &bci, nullptr, &out.buffer) != VK_SUCCESS) return false;
     vkGetBufferMemoryRequirements(dev, out.buffer, &req);
     uint32_t type = ~0u;
@@ -1048,7 +1265,16 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
         case MemKind::Readback: type = memoryType(req.memoryTypeBits, {V | C | H, V | C}); break;
         case MemKind::Staging: type = memoryType(req.memoryTypeBits, {V | C}); break;
         case MemKind::Stream: type = memoryType(req.memoryTypeBits, {L | V | C, V | C}); break;
-        default: type = memoryType(req.memoryTypeBits, {L | V | C, L}); break;
+        // What the host writes (Resident: ResidentRange::cpu, a staged copy's target) keeps the host-visible
+        // device-local type. What only the GPU touches (scratch, products, surfaces) takes plain device-local memory:
+        // the driver gives the host-visible device-local type about 10.5 GB of a 24.15 GB heap on the L4 (driver
+        // 615.71.10), reported by neither the heap size nor the budget extension, so a frame budget of half the heap
+        // was refused inside it. Under poison they keep a host view, which the binding's fill writes. On unified
+        // memory (lavapipe, KosmicKrisp) every device-local type is host-visible, so nothing changes there.
+        case MemKind::Resident: type = memoryType(req.memoryTypeBits, {L | V | C, L}); break;
+        default:
+            type = poison ? memoryType(req.memoryTypeBits, {L | V | C, L}) : memoryType(req.memoryTypeBits, {L});
+            break;
     }
     if (type == ~0u) {
         vkDestroyBuffer(dev, out.buffer, nullptr);
@@ -1061,6 +1287,7 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     mai.pNext = &fi;
     mai.allocationSize = req.size;
     mai.memoryTypeIndex = type;
+    countDriver(DriverOp::Made, DriverClass::Memory);
     if (vkAllocateMemory(dev, &mai, nullptr, &out.memory) != VK_SUCCESS) {
         vkDestroyBuffer(dev, out.buffer, nullptr);
         out.buffer = VK_NULL_HANDLE;
@@ -1075,6 +1302,9 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
 }
 
 void VkBackend::destroyBuffer(VkBuf& b) {
+    countDriver(DriverOp::Released, DriverClass::Buffer, b.buffer != VK_NULL_HANDLE);
+    // Unmapped and freed: both the memory's.
+    countDriver(DriverOp::Released, DriverClass::Memory, uint64_t(b.map != nullptr) + (b.memory != VK_NULL_HANDLE));
     if (b.map) vkUnmapMemory(dev, b.memory);
     if (b.buffer) vkDestroyBuffer(dev, b.buffer, nullptr);
     if (b.memory) vkFreeMemory(dev, b.memory, nullptr);
@@ -1082,59 +1312,112 @@ void VkBackend::destroyBuffer(VkBuf& b) {
 }
 
 bool VkBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
-    std::lock_guard<std::mutex> l(m);
     VkBuf b;
-    const uint64_t size = std::max<uint64_t>(bytes, 256);
-    auto it = spare.find({int(kind), size});
-    if (it != spare.end()) {
-        b = it->second;
-        spareBytes -= size;
-        spare.erase(it);
-    } else if (!makeBuffer(kind, bytes, b)) {
-        return false;
-    }
+    if (!makeBuffer(kind, bytes, b)) return false;  // the driver's calls, outside the lock
     out.id = ++nextId;
     out.buffer = reinterpret_cast<uint64_t>(b.buffer);
     out.address = b.address;
     out.cpu = static_cast<std::byte*>(b.map);
     out.bytes = bytes;
+    std::lock_guard<std::mutex> l(m);
     buffers[out.id] = b;
     return true;
 }
 
-void VkBackend::free(const Allocation& a) {
-    std::lock_guard<std::mutex> l(m);
+// Deciding and taking it out of the maps are one hold of `m`: no submission can swap an image named here in between.
+// What is still named stays in the maps (its serial answered).
+Serial VkBackend::free(const Allocation& a) {
+    undoKept();  // first: a refused placement's image goes before the memory it is bound to
     if (a.texture) {
-        auto t = textures.find(a.texture);
-        if (t != textures.end()) {
-            destroyTexture(*t->second);
-            textures.erase(t);
+        std::unique_ptr<VkTex> t;
+        {
+            std::lock_guard<std::mutex> l(m);
+            auto it = textures.find(a.texture);
+            if (it == textures.end()) return 0;
+            if (const Serial s = std::max(pinnedImage(it->second->image), pinnedMemory(it->second->own))) return s;
+            t = std::move(it->second);
+            textures.erase(it);
+            std::erase_if(pendingInit, [&](const InitEntry& e) { return e.image == t->image; });
         }
-        return;
+        destroyTexture(*t);
+        releasedHere(a.bytes);
+        return 0;
     }
-    auto it = buffers.find(a.id);
-    if (it == buffers.end()) return;
-    VkBuf b = it->second;
-    buffers.erase(it);
-    // Kept for the next request of its kind and size, up to a bound (the frame pool's own bound is M3's).
-    constexpr uint64_t kSpareBound = uint64_t(2) << 30;
-    if (spareBytes + b.size <= kSpareBound) {
-        spareBytes += b.size;
-        spare.emplace(std::make_pair(int(b.kind), b.size), b);
-    } else {
-        destroyBuffer(b);
+    VkBuf b;
+    {
+        std::lock_guard<std::mutex> l(m);
+        auto it = buffers.find(a.id);
+        if (it == buffers.end()) return 0;
+        if (it->second.images) {  // an arena: no image in it may be one a submission's head still initialises
+            if (const Serial s = pinnedMemory(it->second.memory)) return s;
+            // Nor will one: an image still waiting to be initialised (one the core has not unplaced yet, a kept image
+            // evicted past its chunk's cap among them) loses its entry with its memory, in this same hold.
+            const VkDeviceMemory mem = it->second.memory;
+            std::erase_if(pendingInit, [&](const InitEntry& e) { return e.memory == mem; });
+        }
+        b = it->second;
+        buffers.erase(it);
+    }
+    destroyBuffer(b);
+    releasedHere(a.bytes);
+    return 0;
+}
+
+// A kept image bound again: its contents are dead, so its first use in the frame starts from UNDEFINED (a transition
+// to GENERAL at the head of the next submission, as for a new image; NX4 rule 3).
+void VkBackend::reuseTexture(uint64_t id) {
+    VkTex* t = tex(id);
+    if (!t || !t->image) return;
+    std::lock_guard<std::mutex> l(m);
+    pendingInit.push_back({t->image, aspectOf(t->desc.format), t->bound});
+}
+
+// A staged copy's command buffer, recorded at commit (NX3); its set goes back once the submission carrying it has ended
+// (the record's last reference), or at once if none did.
+class VkUpload final : public NativeUpload {
+public:
+    VkUpload(VkBackend& b, CmdSet s) : b(b), set(s) {}
+    ~VkUpload() override { b.giveSet(set); }
+    void giveBack() { b.giveSet(std::exchange(set, CmdSet{})); }  // as VkList::giveBack
+    VkBackend& b;
+    CmdSet set;
+};
+
+std::shared_ptr<NativeUpload> VkBackend::recordUpload(const UploadRec& up, std::span<const Command> lowered) {
+    CmdSet s = takeSet();
+    recordCopies(s.cb, lowered, {&up, 1});
+    vkEndCommandBuffer(s.cb);
+    return std::make_shared<VkUpload>(*this, s);
+}
+
+void VkBackend::recordCopies(VkCommandBuffer cb, std::span<const Command> cmds, std::span<const UploadRec> ups) {
+    for (const Command& c : cmds) {
+        if (c.kind == Command::Barrier) {
+            recordBarrier(cb, c.barrier);
+        } else if (c.kind == Command::Upload) {
+            const UploadRec& u = ups[c.pass];
+            VkBuffer src = reinterpret_cast<VkBuffer>(u.staging.buffer);
+            if (u.texture) {
+                VkTex* t = tex(u.target.texture);
+                if (!t) continue;
+                VkBufferImageCopy r{};
+                r.imageSubresource = {aspectOf(u.desc.format), 0, 0, std::max(1u, u.desc.layers)};
+                r.imageExtent = {std::max(1u, u.desc.width), std::max(1u, u.desc.height), 1};
+                vkCmdCopyBufferToImage(cb, src, t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+            } else {
+                const VkBufferCopy r{0, u.offset, u.bytes};
+                vkCmdCopyBuffer(cb, src, reinterpret_cast<VkBuffer>(u.target.buffer), 1, &r);
+            }
+        }
     }
 }
 
+// Under tableM.
 uint32_t VkBackend::takeSlot() {
-    if (!freeSlots.empty()) {
-        const uint32_t s = freeSlots.back();
-        freeSlots.pop_back();
-        return s;
-    }
-    return nextSlot < slotCap ? nextSlot++ : 0;
+    return freeSlots.take(0);
 }
 
+// Under tableM (the table's set is externally synchronised: vkUpdateDescriptorSets).
 void VkBackend::writeSlot(uint32_t slot, VkDescriptorType type, VkImageView view) {
     VkDescriptorImageInfo ii{VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL};
     VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -1147,51 +1430,120 @@ void VkBackend::writeSlot(uint32_t slot, VkDescriptorType type, VkImageView view
     vkUpdateDescriptorSets(dev, 1, &w, 0, nullptr);
 }
 
-// Under `m`.
+// Without `m`: the driver's calls; tableM for the table, `m` for the image's first-use list.
 bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t offset, VkTex& t) {
     t.desc = d;
     VkImageCreateInfo ci = imageInfo(d);
+    countDriver(DriverOp::Made, DriverClass::Texture);
     if (ci.format == VK_FORMAT_UNDEFINED || vkCreateImage(dev, &ci, nullptr, &t.image) != VK_SUCCESS) return false;
     if (mem) {
         vkBindImageMemory(dev, t.image, mem, offset);
+        t.bound = mem;
     } else {
         VkMemoryRequirements req;
         vkGetImageMemoryRequirements(dev, t.image, &req);
         VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         mai.allocationSize = req.size;
         mai.memoryTypeIndex = memoryType(req.memoryTypeBits, {VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0});
+        countDriver(DriverOp::Made, DriverClass::Memory);
         if (mai.memoryTypeIndex == ~0u || vkAllocateMemory(dev, &mai, nullptr, &t.own) != VK_SUCCESS) {
             vkDestroyImage(dev, t.image, nullptr);
             t.image = VK_NULL_HANDLE;
             return false;
         }
         vkBindImageMemory(dev, t.image, t.own, 0);
+        t.bound = t.own;
     }
-    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-    vi.image = t.image;
-    vi.viewType = d.layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
-    vi.format = ci.format;
-    vi.subresourceRange = {aspectOf(d.format), 0, ci.mipLevels, 0, ci.arrayLayers};
-    vkCreateImageView(dev, &vi, nullptr, &t.view);
-    if (d.usage & kTexSampled) {
-        t.sampledSlot = takeSlot();
-        if (t.sampledSlot) writeSlot(t.sampledSlot, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, t.view);
+    // The whole-image view the descriptors name, made only for a usage that has one: a view of an image whose usage
+    // allows none (a copy-only texture) is invalid (VUID-VkImageViewCreateInfo-image-04441). Attachments have their
+    // own views (attachViews).
+    if (d.usage & (kTexSampled | kTexStorage)) {
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = t.image;
+        vi.viewType = d.layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = ci.format;
+        vi.subresourceRange = {aspectOf(d.format), 0, ci.mipLevels, 0, ci.arrayLayers};
+        countDriver(DriverOp::Made, DriverClass::TextureView);
+        // testing (FailTextureView): refused as a driver out of memory would be; the driver is not called.
+        const VkResult vr =
+            armViewFail.exchange(false) ? VK_ERROR_OUT_OF_DEVICE_MEMORY : vkCreateImageView(dev, &vi, nullptr, &t.view);
+        // A lost device ends the process here (as at the backend's other driver calls); any other failure refuses the
+        // texture by name.
+        if (vr == VK_ERROR_DEVICE_LOST) lostOnError(vr, 0, "a texture view's creation failed");
+        if (vr != VK_SUCCESS) {  // refused before any descriptor names it: the image and its own memory undone
+            t.view = VK_NULL_HANDLE;  // never the failed call's output
+            noteRefusal(std::string("its view (vkCreateImageView returned ") + vkResultName(vr) + ")");
+            countDriver(DriverOp::Released, DriverClass::TextureView);  // the view counted made above, never made
+            undoMade(t);
+            return false;
+        }
     }
-    if (d.usage & kTexStorage) {
-        t.storageSlot = takeSlot();
-        if (t.storageSlot) writeSlot(t.storageSlot, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, t.view);
+    bool slots = true;
+    {
+        HeldMessages held(*this);  // raised after tableM is let go
+        std::lock_guard<std::mutex> l(tableM);
+        // Each descriptor its usage needs, or none: a texture missing one would be named through the other (a storage
+        // write through the sampled descriptor), so a table with too few free slots refuses the texture whole.
+        const bool sampled = d.usage & kTexSampled, storage = d.usage & kTexStorage;
+        if (sampled) t.sampledSlot = takeSlot();
+        if (storage) t.storageSlot = takeSlot();
+        if ((sampled && !t.sampledSlot) || (storage && !t.storageSlot)) {
+            if (t.sampledSlot) freeSlots.give(t.sampledSlot), t.sampledSlot = 0;
+            if (t.storageSlot) freeSlots.give(t.storageSlot), t.storageSlot = 0;
+            slots = false;
+        } else {
+            if (sampled) writeSlot(t.sampledSlot, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, t.view);
+            if (storage) writeSlot(t.storageSlot, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, t.view);
+        }
     }
-    pendingInit.push_back({t.image, aspectOf(d.format)});
-    return true;
+    if (!slots) {  // made by nothing else yet: undone, as the failures above undo theirs
+        undoMade(t);
+        return false;
+    }
+    return true;  // its initialisation is published by the caller, with its map entry (pendingInit)
 }
 
-// Under `m`. Only once nothing in flight uses it (the core's rule for freeing memory).
+void VkBackend::undoMade(VkTex& t) {
+    if (layerLocksHeld()) {  // a placement under the core's lock: kept until a free or the close, made outside it
+        std::lock_guard<std::mutex> l(m);
+        undoLater.push_back(std::exchange(t, VkTex{}));
+        return;
+    }
+    countDriver(DriverOp::Released, DriverClass::TextureView, t.view != VK_NULL_HANDLE);
+    countDriver(DriverOp::Released, DriverClass::Texture);
+    countDriver(DriverOp::Released, DriverClass::Memory, t.own != VK_NULL_HANDLE);
+    if (t.view) vkDestroyImageView(dev, t.view, nullptr), t.view = VK_NULL_HANDLE;
+    vkDestroyImage(dev, t.image, nullptr), t.image = VK_NULL_HANDLE;
+    if (t.own) vkFreeMemory(dev, t.own, nullptr), t.own = VK_NULL_HANDLE;
+    t.bound = VK_NULL_HANDLE;
+}
+
+void VkBackend::undoKept() {
+    std::vector<VkTex> kept;
+    {
+        std::lock_guard<std::mutex> l(m);
+        if (undoLater.empty()) return;
+        kept.swap(undoLater);
+    }
+    for (VkTex& t : kept) undoMade(t);  // named by nothing: no submission can hold it
+}
+
+// Without `m`, once nothing in flight uses it (the core's rule for freeing memory) and it has left `textures`.
 void VkBackend::destroyTexture(VkTex& t) {
+    countDriver(DriverOp::Released, DriverClass::TextureView, t.attachViews.size() + (t.view != VK_NULL_HANDLE));
+    countDriver(DriverOp::Released, DriverClass::Texture, t.image != VK_NULL_HANDLE);
+    countDriver(DriverOp::Released, DriverClass::Memory, t.own != VK_NULL_HANDLE);
     for (auto& [k, v] : t.attachViews) vkDestroyImageView(dev, v, nullptr);
     if (t.view) vkDestroyImageView(dev, t.view, nullptr);
-    if (t.sampledSlot) freeSlots.push_back(t.sampledSlot);
-    if (t.storageSlot) freeSlots.push_back(t.storageSlot);
-    std::erase_if(pendingInit, [&](const auto& p) { return p.first == t.image; });
+    {
+        std::lock_guard<std::mutex> l(tableM);
+        if (t.sampledSlot) freeSlots.give(t.sampledSlot);
+        if (t.storageSlot) freeSlots.give(t.storageSlot);
+    }
+    {
+        std::lock_guard<std::mutex> l(m);
+        std::erase_if(pendingInit, [&](const InitEntry& e) { return e.image == t.image; });
+    }
     if (t.image) vkDestroyImage(dev, t.image, nullptr);
     if (t.own) vkFreeMemory(dev, t.own, nullptr);
     t = {};
@@ -1207,37 +1559,47 @@ TextureFootprint VkBackend::footprint(const TextureDesc& d) {
 }
 
 uint64_t VkBackend::placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc& d) {
-    std::lock_guard<std::mutex> l(m);
     auto t = std::make_unique<VkTex>();
     VkDeviceMemory mem = VK_NULL_HANDLE;
     if (arena.id) {
+        std::lock_guard<std::mutex> l(m);
         auto it = buffers.find(arena.id);
         if (it == buffers.end() || !it->second.images) return 0;
         mem = it->second.memory;
     }
     if (!makeTexture(d, mem, offset, *t)) return 0;
-    const uint64_t id = ++nextId;
+    const uint64_t id = reinterpret_cast<uint64_t>(t.get());
+    std::lock_guard<std::mutex> l(m);
+    pendingInit.push_back({t->image, aspectOf(d.format), t->bound});
     textures[id] = std::move(t);
     return id;
 }
 
-void VkBackend::unplaceTexture(uint64_t id) {
-    std::lock_guard<std::mutex> l(m);
-    auto it = textures.find(id);
-    if (it == textures.end()) return;
-    destroyTexture(*it->second);
-    textures.erase(it);
+Serial VkBackend::unplaceTexture(uint64_t id) {
+    std::unique_ptr<VkTex> t;
+    {
+        std::lock_guard<std::mutex> l(m);
+        auto it = textures.find(id);
+        if (it == textures.end()) return 0;
+        if (const Serial s = pinnedImage(it->second->image)) return s;
+        t = std::move(it->second);
+        textures.erase(it);
+        std::erase_if(pendingInit, [&](const InitEntry& e) { return e.image == t->image; });
+    }
+    destroyTexture(*t);
+    return 0;
 }
 
 bool VkBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out) {
-    std::lock_guard<std::mutex> l(m);
     auto t = std::make_unique<VkTex>();
     if (!makeTexture(d, VK_NULL_HANDLE, 0, *t)) return false;
     out.id = ++nextId;
-    out.texture = out.id;
+    out.texture = reinterpret_cast<uint64_t>(t.get());
     out.buffer = reinterpret_cast<uint64_t>(t->image);
     out.bytes = textureBytes(d);
-    textures[out.id] = std::move(t);
+    std::lock_guard<std::mutex> l(m);
+    pendingInit.push_back({t->image, aspectOf(d.format), t->bound});
+    textures[out.texture] = std::move(t);
     return true;
 }
 
@@ -1254,23 +1616,52 @@ uint64_t VkBackend::textureHandle(uint64_t texture, bool storage) {
     return storage ? (t->storageSlot ? t->storageSlot : t->sampledSlot) : (t->sampledSlot ? t->sampledSlot : t->storageSlot);
 }
 
+// The view is made with no lock of the backend's held (the driver may raise a validation message, which reaches the
+// core), then published under viewsM; a thread that lost the race destroys its own. A view the driver refused is
+// neither cached nor returned: a lost device ends the process here; any other failure is noted (noteRefusal) and
+// answered with no view, and the core refuses the recording.
 VkImageView VkBackend::attachView(VkTex& t, uint32_t level, uint32_t layer) {
-    std::lock_guard<std::mutex> l(m);
-    auto& v = t.attachViews[{level, layer}];
-    if (!v) {
-        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-        vi.image = t.image;
-        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        vi.format = toVk(t.desc.format);
-        vi.subresourceRange = {aspectOf(t.desc.format), level, 1, layer, 1};
-        vkCreateImageView(dev, &vi, nullptr, &v);
+    {
+        std::lock_guard<std::mutex> l(viewsM);
+        if (auto it = t.attachViews.find({level, layer}); it != t.attachViews.end()) return it->second;
     }
-    return v;
+    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vi.image = t.image;
+    vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vi.format = toVk(t.desc.format);
+    vi.subresourceRange = {aspectOf(t.desc.format), level, 1, layer, 1};
+    VkImageView made = VK_NULL_HANDLE;
+    countDriver(DriverOp::Made, DriverClass::TextureView);
+    // testing (FailTextureView): refused as a driver out of memory would be; the driver is not called.
+    const VkResult vr =
+        armViewFail.exchange(false) ? VK_ERROR_OUT_OF_DEVICE_MEMORY : vkCreateImageView(dev, &vi, nullptr, &made);
+    if (vr == VK_ERROR_DEVICE_LOST) lostOnError(vr, 0, "an attachment view's creation failed");
+    if (vr != VK_SUCCESS) {
+        countDriver(DriverOp::Released, DriverClass::TextureView);  // the view counted made above, never made
+        noteRefusal("the view of level " + std::to_string(level) + ", layer " + std::to_string(layer) +
+                    " it renders to (vkCreateImageView returned " + vkResultName(vr) + ")");
+        return VK_NULL_HANDLE;  // never the failed call's output
+    }
+    VkImageView kept;
+    {
+        std::lock_guard<std::mutex> l(viewsM);
+        kept = t.attachViews.emplace(std::pair{level, layer}, made).first->second;
+    }
+    if (kept != made && made) {
+        countDriver(DriverOp::Released, DriverClass::TextureView);
+        vkDestroyImageView(dev, made, nullptr);
+    }
+    return kept;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Pipelines
 // ---------------------------------------------------------------------------------------------------------------------
+
+uint64_t nowNs() {
+    return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                        .count());
+}
 
 VkShaderModule shaderModule(VkDevice dev, const ShaderModule& m) {
     VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -1281,6 +1672,21 @@ VkShaderModule shaderModule(VkDevice dev, const ShaderModule& m) {
     return s;
 }
 
+VkShaderModule VkBackend::timedModule(const ShaderModule& m) {
+    const uint64_t t0 = nowNs();
+    VkShaderModule sm = shaderModule(dev, m);
+    ++frontEnds, frontEndNs += nowNs() - t0;
+    return sm;
+}
+
+void VkBackend::countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb) {
+    const uint64_t ns = nowNs() - t0;
+    const bool valid = fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT;
+    const bool hit = valid && (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT);
+    ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += ns;
+    if (valid) driverNs += fb.duration;
+}
+
 std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& d, std::string& error) {
     const ShaderModule& m = *d.module;
     if (std::none_of(m.entries.begin(), m.entries.end(),
@@ -1288,7 +1694,7 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
         error = "compute pipeline '" + d.label + "': module '" + m.id + "' has no compute entry '" + d.entry + "'";
         return nullptr;
     }
-    VkShaderModule sm = shaderModule(dev, m);
+    VkShaderModule sm = timedModule(m);
     if (!sm) {
         error = "compute pipeline '" + d.label + "': module '" + m.id + "' has no valid SPIR-V";
         return nullptr;
@@ -1304,7 +1710,9 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
     ci.stage.pName = d.entry.c_str();
     ci.layout = layout;
     VkPipeline p = VK_NULL_HANDLE;
+    const uint64_t t0 = nowNs();
     const VkResult r = vkCreateComputePipelines(dev, cache, 1, &ci, nullptr, &p);
+    countBuild(t0, fb);
     vkDestroyShaderModule(dev, sm, nullptr);
     if (r != VK_SUCCESS) {
         error = "compute pipeline '" + d.label + "': vkCreateComputePipelines failed (" + std::to_string(int(r)) + ")";
@@ -1324,7 +1732,7 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
         error = "render pipeline '" + d.label + "': module '" + m.id + "' lacks its entry points";
         return nullptr;
     }
-    VkShaderModule sm = shaderModule(dev, m);
+    VkShaderModule sm = timedModule(m);
     if (!sm) {
         error = "render pipeline '" + d.label + "': module '" + m.id + "' has no valid SPIR-V";
         return nullptr;
@@ -1398,7 +1806,9 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     ci.pDynamicState = &dy;
     ci.layout = layout;
     VkPipeline p = VK_NULL_HANDLE;
+    const uint64_t t0 = nowNs();
     const VkResult r = vkCreateGraphicsPipelines(dev, cache, 1, &ci, nullptr, &p);
+    countBuild(t0, fb);
     vkDestroyShaderModule(dev, sm, nullptr);
     if (r != VK_SUCCESS) {
         error = "render pipeline '" + d.label + "': vkCreateGraphicsPipelines failed (" + std::to_string(int(r)) + ")";
@@ -1416,16 +1826,15 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
 CmdSet VkBackend::takeSet() {
     CmdSet s;
     {
-        std::lock_guard<std::mutex> l(m);
-        if (!freeSets.empty()) {
-            s = freeSets.back();
-            freeSets.pop_back();
-        }
+        std::lock_guard<std::mutex> l(setsM);
+        s = freeSets.take();
     }
     if (!s.pool) {
         VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         pci.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
         pci.queueFamilyIndex = family;
+        countDriver(DriverOp::Made, DriverClass::CommandPool);
+        countDriver(DriverOp::Made, DriverClass::CommandBuffer);  // the pool's one
         vkCreateCommandPool(dev, &pci, nullptr, &s.pool);
         VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
         ai.commandPool = s.pool;
@@ -1443,22 +1852,22 @@ CmdSet VkBackend::takeSet() {
 
 void VkBackend::giveSet(CmdSet s) {
     if (!s.pool) return;
-    std::lock_guard<std::mutex> l(m);
-    freeSets.push_back(s);
+    std::lock_guard<std::mutex> l(setsM);
+    freeSets.give(s);
 }
 
-void VkBackend::recordBarrier(VkCommandBuffer cb, const Dep& d) {
+void VkBackend::recordBarrier(VkCommandBuffer cb, const Barrier& br) {
+    const Dep& d = br.dep;
     VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    if (br.full) full.fetch_add(1);  // the Oracle's, by its mark (a merged list head as wide is not one)
     if (d == kFullDep) {
         mb.srcStageMask = mb.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
         mb.srcAccessMask = mb.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
-        full.fetch_add(1);
     } else {
         mb.srcStageMask = vkStages(d.srcStages);
         mb.srcAccessMask = accessesOf(d.srcStages, vkAccess(d.srcAccess));
         mb.dstStageMask = vkStages(d.dstStages);
         mb.dstAccessMask = accessesOf(d.dstStages, vkAccess(d.dstAccess));
-        if (d.srcStages == kStagesAll && (d.dstStages & kStagesAll) == kStagesAll) full.fetch_add(1);
         if (!mb.srcStageMask || !mb.dstStageMask) return;  // stages Vulkan has none of (the tile stage)
     }
     VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
@@ -1477,9 +1886,13 @@ VkList::~VkList() {
     b.giveSet(set);
 }
 
+void VkList::giveBack() {
+    if (ended) b.giveSet(std::exchange(set, CmdSet{}));
+}
+
 void VkList::barriers(std::span<const Command> cmds) {
     for (const Command& c : cmds)
-        if (c.kind == Command::Barrier) b.recordBarrier(set.cb, c.barrier.dep);
+        if (c.kind == Command::Barrier) b.recordBarrier(set.cb, c.barrier);
 }
 
 void VkList::bind(VkPipe& p, const void* push, uint32_t bytes) {
@@ -1511,6 +1924,7 @@ void VkList::open(const PassOpen& po) {
                 if (!t) continue;
                 VkRenderingAttachmentInfo ai{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
                 ai.imageView = b.attachView(*t, a.att.level, a.att.layer);
+                if (!ai.imageView) return;  // refused (noted): nothing begun, and the core refuses the recording
                 ai.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
                 if (a.att.load) ai.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
                 else if (a.att.discard && !a.poisonClear) ai.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
@@ -1531,6 +1945,8 @@ void VkList::open(const PassOpen& po) {
             }
             // The whole level and layer: its load and store act on all of it (NX4); the area is a scissor.
             VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            if (po.suspending) ri.flags |= VK_RENDERING_SUSPENDING_BIT;
+            if (po.resuming) ri.flags |= VK_RENDERING_RESUMING_BIT;
             ri.renderArea = {{0, 0}, {w, h}};
             ri.layerCount = 1;
             ri.colorAttachmentCount = uint32_t(colors.size());
@@ -1581,6 +1997,7 @@ void VkList::open(const PassOpen& po) {
                     VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
                     qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
                     qi.queryCount = kQueriesPerList;
+                    countDriver(DriverOp::Made, DriverClass::QueryPool);
                     vkCreateQueryPool(b.dev, &qi, nullptr, &set.queries);
                 }
                 if (queries == 0) vkCmdResetQueryPool(cb, set.queries, 0, kQueriesPerList);
@@ -1656,22 +2073,28 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         ci.commandBuffer = cb;
         cbs.push_back(ci);
     };
+    // A submission with no work (its segments all empty: gpu.h, Outcome; no copies at its head) gets no command buffer
+    // of a segment and no timing pair: a batch with its serial's signal, which signals after every earlier batch's
+    // work, and the initialisation of new images when there are any (the layer's own, as at any submission's head).
+    const bool noWork = rec->segments.empty() && rec->head.empty() && rec->uploads.empty() && rec->nativeUploads.empty();
     // The head: new images to GENERAL, then the upload batch and its dependency.
-    std::vector<std::pair<VkImage, VkImageAspectFlags>> init;
+    std::vector<InitEntry> init;
     {
         std::lock_guard<std::mutex> l(m);
         init.swap(pendingInit);
+        for (const InitEntry& e : init) initPins.push_back({rec->serial, e.image, e.memory});  // until it ends
     }
     // Its GPU interval (Completion::gpuStartNs, gpuEndNs), where submission timing is on: a timestamp before everything
     // and one after. Off, nothing of it is recorded (DeviceOptions::submissionTiming).
     CmdSet timingSet;
-    if (facts_.timestamps && submissionTiming) {
+    if (facts_.timestamps && submissionTiming && !noWork) {
         ++timingWork;
         timingSet = takeSet();
         if (!timingSet.queries) {
             VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
             qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
             qi.queryCount = kQueriesPerList;
+            countDriver(DriverOp::Made, DriverClass::QueryPool);
             vkCreateQueryPool(dev, &qi, nullptr, &timingSet.queries);
         }
         vkCmdResetQueryPool(timingSet.cb, timingSet.queries, 0, 2);
@@ -1681,11 +2104,12 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         f.glue.push_back(timingSet);
         f.timing = timingSet.queries;
     }
-    if (!init.empty() || !rec->head.empty()) {
+    const bool uploadsRecorded = !rec->nativeUploads.empty();
+    if (!init.empty() || (!rec->head.empty() && !uploadsRecorded)) {
         CmdSet g = takeSet();
         if (!init.empty()) {
             std::vector<VkImageMemoryBarrier2> ib;
-            for (auto [img, aspect] : init) {
+            for (const InitEntry& e : init) {
                 VkImageMemoryBarrier2 x{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
                 x.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
                 x.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
@@ -1693,8 +2117,8 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
                 x.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
                 x.newLayout = VK_IMAGE_LAYOUT_GENERAL;
                 x.srcQueueFamilyIndex = x.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-                x.image = img;
-                x.subresourceRange = {aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+                x.image = e.image;
+                x.subresourceRange = {e.aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
                 ib.push_back(x);
             }
             VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
@@ -1702,36 +2126,20 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
             di.pImageMemoryBarriers = ib.data();
             vkCmdPipelineBarrier2(g.cb, &di);
         }
-        for (const Command& c : rec->head) {
-            if (c.kind == Command::Barrier) {
-                recordBarrier(g.cb, c.barrier.dep);
-            } else if (c.kind == Command::Upload) {
-                const UploadRec& u = rec->uploads[c.pass];
-                VkBuffer src = reinterpret_cast<VkBuffer>(u.staging.buffer);
-                if (u.texture) {
-                    VkTex* t = tex(u.target.texture);
-                    if (!t) continue;
-                    VkBufferImageCopy r{};
-                    r.imageSubresource = {aspectOf(u.desc.format), 0, 0, std::max(1u, u.desc.layers)};
-                    r.imageExtent = {std::max(1u, u.desc.width), std::max(1u, u.desc.height), 1};
-                    vkCmdCopyBufferToImage(g.cb, src, t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
-                } else {
-                    const VkBufferCopy r{0, u.offset, u.bytes};
-                    vkCmdCopyBuffer(g.cb, src, reinterpret_cast<VkBuffer>(u.target.buffer), 1, &r);
-                }
-            }
-        }
+        if (!uploadsRecorded) recordCopies(g.cb, rec->head, rec->uploads);
         vkEndCommandBuffer(g.cb);
         add(g.cb);
         f.glue.push_back(g);
     }
+    // The copies recorded at commit, attached in order ahead of every segment (NX3).
+    for (const auto& n : rec->nativeUploads) add(static_cast<VkUpload&>(*n).set.cb);
     for (const SegmentRec& s : rec->segments) {
         for (const auto& n : s.native)
             if (n) add(static_cast<VkList&>(*n).set.cb);
         if (!s.end.empty()) {
             CmdSet g = takeSet();
             for (const Command& c : s.end)
-                if (c.kind == Command::Barrier) recordBarrier(g.cb, c.barrier.dep);
+                if (c.kind == Command::Barrier) recordBarrier(g.cb, c.barrier);
             vkEndCommandBuffer(g.cb);
             add(g.cb);
             f.glue.push_back(g);
@@ -1744,10 +2152,14 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         add(e.cb);
         f.glue.push_back(e);
     }
+    bool refuse = false, throwNow = false;
     {
         std::lock_guard<std::mutex> l(m);
+        throwNow = std::exchange(armThrow, false);
         f.fail = std::exchange(armFail, false);
         f.lose = std::exchange(armLose, false);
+        f.loseDevice = std::exchange(armLoseDevice, VK_SUCCESS);
+        refuse = std::exchange(armRefuse, false);
         if (f.fail) f.what = "the device failed the submission (testing::failSubmission)";
     }
     VkSemaphoreSubmitInfo sig{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
@@ -1759,23 +2171,14 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     si.pCommandBufferInfos = cbs.data();
     si.signalSemaphoreInfoCount = f.lose ? 0 : 1;  // testing: a lost completion signal (the watchdog's case)
     si.pSignalSemaphoreInfos = &sig;
-    const VkResult r = vkQueueSubmit2(queue, 1, &si, VK_NULL_HANDLE);
-    if (r != VK_SUCCESS) {
-        f.what = "vkQueueSubmit2 failed (" + std::to_string(int(r)) + ")";
-        core->raise(f.what);
-        if (r == VK_ERROR_DEVICE_LOST) f.fail = true;
-        if (!f.lose) {
-            // Nothing will signal it: the CPU does, so the completion thread reports it (failed).
-            VkSemaphoreSignalInfo ss{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO};
-            ss.semaphore = timeline;
-            ss.value = rec->serial;
-            f.fail = true;
-            if (r != VK_ERROR_DEVICE_LOST) vkSignalSemaphore(dev, &ss);
-        }
-    }
+    if (throwNow) throw std::runtime_error("the Vulkan submit threw before its batch (testing: ThrowSubmission)");
+    // testing (RefuseSubmission): the queue refuses this batch, as a driver out of memory would; it is not called.
+    const VkResult r = refuse ? VK_ERROR_OUT_OF_DEVICE_MEMORY : vkQueueSubmit2(queue, 1, &si, VK_NULL_HANDLE);
+    // A refused batch is a lost device: the process ends here, on the submitting thread (gpu.h).
+    if (r != VK_SUCCESS) vkLost(r, rec->serial, "the queue refused the batch (vkQueueSubmit2)");
     {
         std::lock_guard<std::mutex> l(m);
-        lastSubmitted = rec->serial;
+        lastSubmitted.store(rec->serial, std::memory_order_relaxed);
         flights.push_back(std::move(f));
     }
     cv.notify_all();
@@ -1793,6 +2196,22 @@ uint64_t VkBackend::timestamp(Serial serial, uint32_t pass) {
 }
 
 void VkBackend::complete() {
+    // Delivered as it leaves: its record, and the native lists and copies in it, go with no lock of the backend's held
+    // (a list's and a copy's destructor give their command buffers back through it).
+    const auto popFront = [this](Serial serial) {
+        std::vector<CmdSet> glue;
+        std::shared_ptr<const SubmissionRec> keep;
+        {
+            std::lock_guard<std::mutex> l(m);
+            glue = std::move(flights.front().glue);
+            keep = std::move(flights.front().rec);
+            flights.pop_front();
+            doneSerial = serial;
+        }
+        for (CmdSet& g : glue) giveSet(g);
+        keep.reset();
+        cv.notify_all();
+    };
     for (;;) {
         Flight* f = nullptr;
         {
@@ -1807,19 +2226,19 @@ void VkBackend::complete() {
         wi.pSemaphores = &timeline;
         wi.pValues = &serial;
         VkResult r;
-        do {
-            r = vkWaitSemaphores(dev, &wi, 100'000'000);  // 100 ms, then look again
-        } while (r == VK_TIMEOUT);
-        if (r == VK_ERROR_DEVICE_LOST) {
-            core->backendLost("the Vulkan device was lost (VK_ERROR_DEVICE_LOST)");
-            std::unique_lock<std::mutex> l(m);
-            // Every outstanding submission failed; the core has them all. Nothing more completes.
-            doneSerial = lastSubmitted;
-            for (Flight& x : flights)
-                for (CmdSet& g : x.glue) freeSets.push_back(g);
-            flights.clear();
-            cv.notify_all();
-            continue;
+        do r = vkWaitSemaphores(dev, &wi, 100'000'000);  // 100 ms, then look again
+        while (r == VK_TIMEOUT);
+        // When this thread first saw it ended: no earlier than the device's end, and late by however long this thread
+        // was elsewhere (a hook). With the observer on, the earlier of this and the observer's stamp is the host end.
+        const uint64_t sight = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                            std::chrono::steady_clock::now().time_since_epoch())
+                                            .count());
+        if (r == VK_SUCCESS && f->loseDevice != VK_SUCCESS) r = f->loseDevice;  // testing: lost as it completes
+        // Any result but success (and timeout) is a lost device: the process ends here (gpu.h).
+        if (r != VK_SUCCESS) vkLost(r, serial, "the completion's wait on the timeline failed");
+        {
+            std::lock_guard<std::mutex> l(m);
+            unpin(serial);  // it ended: what its head initialises is no longer named by it
         }
         // Its timestamps (ns), read before the core reads them at delivery.
         std::map<std::pair<Serial, uint32_t>, uint64_t> stamps;
@@ -1830,8 +2249,9 @@ void VkBackend::complete() {
                     auto& vl = static_cast<VkList&>(*n);
                     for (auto [pass, q] : vl.timestamps) {
                         uint64_t v = 0;
-                        if (vkGetQueryPoolResults(dev, vl.set.queries, q, 1, sizeof v, &v, sizeof v,
-                                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+                        if (lostOnError(vkGetQueryPoolResults(dev, vl.set.queries, q, 1, sizeof v, &v, sizeof v,
+                                                              VK_QUERY_RESULT_64_BIT),
+                                        serial, "reading a pass's timestamp failed") == VK_SUCCESS)
                             stamps[{serial, pass}] = uint64_t(double(v) * tsPeriod);
                     }
                 }
@@ -1844,35 +2264,91 @@ void VkBackend::complete() {
         uint64_t start = 0, end = 0;
         if (f->timing && !failed) {
             uint64_t v[2] = {};
-            if (vkGetQueryPoolResults(dev, f->timing, 0, 2, sizeof v, v, sizeof v[0], VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+            if (lostOnError(vkGetQueryPoolResults(dev, f->timing, 0, 2, sizeof v, v, sizeof v[0], VK_QUERY_RESULT_64_BIT),
+                            serial, "reading the submission's timestamps failed") == VK_SUCCESS)
                 start = uint64_t(double(v[0]) * tsPeriod), end = uint64_t(double(v[1]) * tsPeriod);
         }
-        core->backendFinished(serial, failed, failed ? f->what : std::string(), start, end);
-        std::vector<CmdSet> glue;
-        std::shared_ptr<const SubmissionRec> keep;
-        {
-            std::lock_guard<std::mutex> l(m);
-            glue = std::move(flights.front().glue);
-            keep = std::move(flights.front().rec);
-            flights.pop_front();
-            doneSerial = serial;
+        uint64_t hostEnd = 0;
+        if (observerOn.load(std::memory_order_relaxed)) {
+            const uint64_t stamp = endedOnHost(serial);
+            hostEnd = stamp && stamp < sight ? stamp : sight;
         }
-        for (CmdSet& g : glue) giveSet(g);
-        keep.reset();
-        cv.notify_all();
+        // Its command sets go back to the pool before the core is told it ended (backendFinished delivers it): the
+        // device has ended them (the timeline passed its serial) and their timestamps are read. A loop whose slot
+        // comes back with the delivery then holds at most its depth's sets, never one frame's more, so a depth the
+        // pool has served makes none (gpu.h, "A steady frame frees nothing and creates nothing"). The lists and
+        // copies, which go with the last reference to the record, then give nothing back.
+        {
+            std::vector<CmdSet> glue;
+            {
+                std::lock_guard<std::mutex> l(m);
+                glue = std::move(f->glue);
+            }
+            for (CmdSet& g : glue) giveSet(g);
+            if (f->rec) {
+                for (const auto& n : f->rec->nativeUploads) static_cast<VkUpload&>(*n).giveBack();
+                for (const SegmentRec& s : f->rec->segments)
+                    for (const auto& n : s.native)
+                        if (n) static_cast<VkList&>(*n).giveBack();
+            }
+        }
+        core->backendFinished(serial, failed, failed ? f->what : std::string(), start, end, hostEnd);
+        popFront(serial);
+    }
+}
+
+void VkBackend::observeDeviceEnds() {
+    std::lock_guard<std::mutex> ol(obsM);
+    if (observer.joinable() || obsStop) return;
+    observerOn = true;
+    observer = std::thread([this] { observe(); });
+}
+
+// It waits on the timeline for the next serial, made or not, 100 ms at a time, and looks at the stop flag between
+// waits, so it never blocks the close; shutdown joins it before the timeline is destroyed. A failed wait is a lost
+// device: the process ends on this thread (gpu.h). A jump of the counter stamps every serial it passed with
+// one time, which keeps each a lower bound on the hold; a submission that failed at the queue is stamped when a later
+// value passes it, or not at all, and then its host end is the completion thread's first sight.
+void VkBackend::observe() {
+    Serial next = doneSerial.load() + 1;
+    while (!obsStop.load()) {
+        VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+        wi.semaphoreCount = 1;
+        wi.pSemaphores = &timeline;
+        wi.pValues = &next;
+        VkResult r = vkWaitSemaphores(dev, &wi, 100'000'000);  // 100 ms, then look at the stop flag again
+        if (armObservedLoss.exchange(false)) r = VK_ERROR_DEVICE_LOST;  // testing: Hook::LoseObservedEnd
+        if (r == VK_TIMEOUT) continue;
+        if (r != VK_SUCCESS) vkLost(r, 0, "the end-time observer's wait on the timeline failed");
+        const uint64_t now = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                          std::chrono::steady_clock::now().time_since_epoch())
+                                          .count());
+        uint64_t value = next;
+        lostOnError(vkGetSemaphoreCounterValue(dev, timeline, &value), 0,
+                    "the end-time observer's read of the completion counter failed");
+        if (value < next) value = next;
+        for (Serial s = next; s <= value; ++s) endStamps.put(s, now);
+        next = value + 1;
     }
 }
 
 void VkBackend::watch() {
-    StallClock stall;
-    std::unique_lock<std::mutex> l(m);
-    while (!cv.wait_for(l, std::chrono::milliseconds(250), [&] { return stopping; })) {
-        const Serial done = doneSerial.load(), sub = lastSubmitted;
-        if (stall.observe(done, done < sub, StallClock::Clock::now()))
-            stallAbort("[gpu][vulkan] watchdog: submission %llu is outstanding with no progress observed for %.1f s "
-                       "(completed through %llu, last submitted %llu; bound %lld s): aborting (crash-only)\n",
-                       (unsigned long long)(done + 1), std::chrono::duration<double>(stall.stalled()).count(),
-                       (unsigned long long)done, (unsigned long long)sub, (long long)kStallBound.count());
+    // The bound is on delivery (DeliveryWatch). What the device has ended is the timeline semaphore's value, read with
+    // no lock.
+    DeliveryWatch watch;
+    const bool lines = deliveryLinesAsked();
+    std::unique_lock<std::mutex> l(watchM);
+    while (!watchCv.wait_for(l, std::chrono::milliseconds(250), [&] { return watchStop; })) {
+        uint64_t ended = 0;
+        VkResult r = vkGetSemaphoreCounterValue(dev, timeline, &ended);
+        if (armCounterLoss.exchange(false)) r = VK_ERROR_DEVICE_LOST;  // testing: Hook::LoseCounterRead
+        // A loss here ends the process now: on an idle device nothing outstanding would ever trip the stall bound.
+        lostOnError(r, 0, "the watchdog's read of the completion counter failed");
+        ended = std::max<uint64_t>(ended, doneSerial.load());
+        char line[1024];
+        const auto now = DeliveryWatch::Clock::now();
+        if (watch.observe(delivery, ended, now, line, sizeof line, "vulkan")) stallAbort("%s", line);
+        if (lines && watch.periodic(delivery, now, line, sizeof line, "vulkan")) watchdogWrite(line, std::strlen(line));
     }
 }
 

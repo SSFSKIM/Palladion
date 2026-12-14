@@ -115,6 +115,49 @@ inline Graph three_segments(const RegistrySnapshot& r) {
   return built(b.build());
 }
 
+/// Today's 3D frame over the stand-ins at `steps` distinct views, each with its step selector; one overlay node on each
+/// step `overlay_on` marks (every step when empty) and absent elsewhere; an ids root on the composite when
+/// `composite_ids`, and one on the view of each step in `ids_on`; an output root.
+inline Graph views(const RegistrySnapshot& r, std::uint32_t steps, std::vector<bool> overlay_on = {},
+                   std::vector<std::uint32_t> ids_on = {}, bool composite_ids = true) {
+  const auto section = [](const std::string& s) {
+    return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()});
+  };
+  GraphBuilder b(r);
+  const std::array<float, 2> size{64, 64};
+  const NodeRef ov = b.add("engine.overlay2d", {Value::of(section("overlay step")), Value::f32s(size)});
+  std::vector<Input> vs, os;
+  std::vector<NodeRef> view;
+  for (std::uint32_t k = 0; k < steps; ++k) {
+    view.push_back(b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(k)}));
+    vs.push_back(Input::of(view.back()));
+    os.push_back(overlay_on.empty() || overlay_on[k] ? Input::of(ov) : Input::absent());
+  }
+  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+                             {std::move(vs), std::move(os)});
+  b.picture(comp);
+  b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(std::uint32_t(SinkKind::Frames))}, {{Input::of(comp)}}));
+  if (composite_ids) b.root(RootKind::Ids, comp);
+  for (std::uint32_t k : ids_on) b.root(RootKind::Ids, view[k]);
+  return built(b.build());
+}
+
+/// The steps of the views whose ids a graph's shape demands (each view's step selector).
+inline std::set<std::uint32_t> demanded_views(const Graph& g, const Canonical& c) {
+  std::set<std::uint32_t> out;
+  for (std::size_t i = 0; i < c.shape.nodes.size(); ++i)
+    if (c.shape.nodes[i].kind == "engine.view3d" && c.shape.nodes[i].ids) out.insert(g.nodes()[c.graph_node[i]].params[2].u);
+  return out;
+}
+
+/// Whether the shape demands the ids of its node of `kind` (one such node).
+inline bool demanded(const Canonical& c, std::string_view kind) {
+  for (const ShapeNode& n : c.shape.nodes)
+    if (n.kind == kind) return n.ids;
+  ADD_FAILURE() << "no " << kind;
+  return false;
+}
+
 inline std::vector<std::string> chain_ids(const Plan& p) {
   std::vector<std::string> out;
   for (const PlanChain& c : p.chains) out.push_back(c.id);

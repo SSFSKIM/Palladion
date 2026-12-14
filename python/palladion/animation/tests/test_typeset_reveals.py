@@ -88,6 +88,12 @@ def _spans(model, fps: int, laid: dict) -> dict:
                 continue
             v = at + c.Lo() * fps / FLICKS
             spans[b.Index()] = (v, v)
+    # every other interval (a presence step the model's arm pins to a member's interval, C3 AD17
+    # stage C) where the timing table lays it out, in whole frames
+    from palladion.timeline.tests import listdiff as LD
+
+    for i, span in LD.solve(model, fps).items():
+        spans.setdefault(i, span)
     return spans
 
 

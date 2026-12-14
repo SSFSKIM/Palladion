@@ -1,0 +1,18 @@
+# Keep one copy of the arithmetic until the legacy Tier 1 path retires. Rebuild
+# the N2 bindings if any of the source modules change.
+set(_old "${CMAKE_CURRENT_SOURCE_DIR}/../tier1")
+set(_gen "${CMAKE_CURRENT_BINARY_DIR}/kernels")
+set(_modules "")
+set(_sources "")
+foreach(name opaque build card_build build_metal card_build_metal resolve)
+  list(APPEND _modules "${_gen}/view_${name}.slang")
+endforeach()
+foreach(name opaque build card_build resolve card card_map depth list scene geometry abuf)
+  list(APPEND _sources "${_old}/tier1_${name}.slang")
+endforeach()
+list(APPEND _sources "${_old}/half16.slang" "${_old}/../common/palladion/msaa.slang")
+add_custom_command(OUTPUT ${_modules}
+  COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
+  DEPENDS ${_sources} bind.py raster.slang resolve.slang VERBATIM)
+# Match the production compiler's contraction policy; no graph fusion of these modules.
+pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders SOURCES ${_modules})

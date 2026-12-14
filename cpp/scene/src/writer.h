@@ -187,6 +187,14 @@ class Writer {
   /// The curves a draw of run() read while they were incomplete: (node, Flicks), in the order the
   /// snapshot names them.
   const std::vector<std::pair<std::uint32_t, std::int64_t>>& unresolved() const { return unresolved_; }
+  /// Why node i's curve, named in unresolved() at `time`, is not complete there (scene.h
+  /// EvaluatedPath::Refusal): read from the scene of that shutter step (a held frame's one scene).
+  eval::EvaluatedPath::Refusal refusal(std::uint32_t i, std::int64_t time) const {
+    std::size_t k = 0;
+    while (k + 1 < scenes_.size() && times_[k] != time) ++k;
+    const auto& path = node(*scenes_[k], i).geometry.path;
+    return path && !path->complete ? path->refusal : eval::EvaluatedPath::Refusal::Unresolved;
+  }
   /// Whether every overlay draw's transform and scene map is finite (validate_snapshot's rule).
   bool overlay_finite() const { return finite_; }
 

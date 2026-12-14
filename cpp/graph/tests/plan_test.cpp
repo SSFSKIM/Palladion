@@ -692,8 +692,14 @@ TEST(Roots, ANodeAskedForIdsIsAskedOfTheResolverAndItsIdsAreFrameLocal) {
   const Graph g = built(today_3d(*s.snapshot(), 2, true, false));
   const Planned p = plan_of(g, pr, s.r);
   ASSERT_TRUE(p.plan) << p.error;
-  for (const PlanNode& n : p.plan->nodes) {
+  for (std::size_t i = 0; i < p.plan->nodes.size(); ++i) {
+    const PlanNode& n = p.plan->nodes[i];
     if (n.shape.kind != "engine.view3d" && n.shape.kind != "engine.overlay2d") continue;
+    // The composite reads the ids of its first step's view alone (IdsRead, below).
+    if (n.shape.kind == "engine.view3d" && g.nodes()[p.canonical.graph_node[i]].params[2].u != 0) {
+      EXPECT_FALSE(n.shape.ids);
+      continue;
+    }
     EXPECT_TRUE(n.shape.ids) << n.shape.kind;
     ASSERT_TRUE(n.main && n.ids) << n.shape.kind;
     EXPECT_EQ(p.plan->products[*n.main].storage, Storage::Shared) << n.shape.kind;
@@ -717,6 +723,224 @@ TEST(Roots, ANodeAskedForIdsIsAskedOfTheResolverAndItsIdsAreFrameLocal) {
   EXPECT_EQ(u.graph.slots[std::size_t(main)].own, gpu::Ownership::SharedDerived);
   EXPECT_GE(slot_of(u, "engine.view3d#0.shadow.y10.v1.ow"), 0);
   EXPECT_GT(shadow_passes(*in.instance), 0u);
+}
+
+// ---- Which elements' ids a node reads ------------------------------------------------------------------------
+
+/// The shape's hash and the plan's hash of each graph whose kinds read every element's ids, or whose ports read one
+/// element each: pinned at the commit before a kind could declare which elements' ids it reads. A compatibility test,
+/// which passes there as here.
+TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
+  std::vector<std::string> got;
+  const auto pin = [&](const std::string& name, World& w, const Graph& g, const ResolvedPreset& pr) {
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << name << ": " << p.error;
+    got.push_back(name + " " + p.canonical.shape.hash.hex().substr(0, 16) + " " + p.plan->hash().hex().substr(0, 16));
+  };
+  World w;
+  const ResolvedPreset pr = w.preset();
+  pin("test graph of 40", w, built(test_graph(*w.snapshot(), 40)), pr);
+  pin("shared chain", w, shared_chain(*w.snapshot()), pr);
+  pin("three segments", w, three_segments(*w.snapshot()), pr);
+  pin("ids chain", w, ids_chain(*w.snapshot(), true), pr);
+  World s(true);
+  const ResolvedPreset p1 = s.preset();
+  pin("today 2d with ids", s, built(today_2d(*s.snapshot(), true, true)), p1);
+  pin("today 3d at one step with ids", s, built(today_3d(*s.snapshot(), 1, true, true)), p1);
+  EXPECT_EQ(got, (std::vector<std::string>{
+                     "test graph of 40 c94c6b4e293885f2 08cb4cd8f404bb5f",
+                     "shared chain b4f12bb5d40e48c7 5312d87bf6c7aa74",
+                     "three segments 68709ffa32e753d0 44fecbb00034b26e",
+                     "ids chain 3efcb2e2dcb0784a be5a17a46cbd6c4f",
+                     "today 2d with ids 83a5f5fc38e36bc0 20ede4cab059cd79",
+                     "today 3d at one step with ids 865fc60f43b65304 8c7153da10a242d1",
+                 }));
+  // At eight steps with no ids asked for, the plan is as before too. Every value here is main's own, printed by the
+  // same graphs at main without this change (3885a2a97): the plan print's tuning line carries main's stream_steps.
+  const Planned eight = plan_of(built(today_3d(*s.snapshot(), 8)), s.preset({}, 8), s.r);
+  ASSERT_TRUE(eight.plan) << eight.error;
+  EXPECT_EQ(eight.plan->hash().hex().substr(0, 16), "8289f246190aed6b");
+}
+
+/// The ids products of the plan's nodes of `kind`.
+std::size_t ids_products(const Plan& P, std::string_view kind) {
+  std::size_t n = 0;
+  for (const PlanProduct& q : P.products) n += q.port == Port::Ids && P.nodes[q.node].shape.kind == kind;
+  return n;
+}
+
+// engine.composite composites ids at the shutter's first step only and declares the first element of each port: at
+// eight distinct views, one view's ids are demanded, not eight.
+TEST(IdsRead, AtEightStepsOnlyElementZerosNodesAreDemanded) {
+  World s(true);
+  const Graph g = built(today_3d(*s.snapshot(), 8, true, true));
+  const Canonical c = canonical(g);
+  EXPECT_EQ(demanded_views(g, c), (std::set<std::uint32_t>{0}));
+  EXPECT_TRUE(demanded(c, "engine.overlay2d"));
+  EXPECT_TRUE(demanded(c, "engine.composite"));
+  const Planned p = plan_of(g, s.preset({}, 8), s.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  EXPECT_EQ(ids_products(*p.plan, "engine.view3d"), 1u);
+  EXPECT_EQ(ids_products(*p.plan, "engine.overlay2d"), 1u);
+  EXPECT_EQ(ids_products(*p.plan, "engine.composite"), 1u);
+}
+
+TEST(IdsRead, AnIdsRootOnAnotherStepsViewIsStillDemanded) {
+  World s(true);
+  const Graph both = views(*s.snapshot(), 8, {}, {3});
+  EXPECT_EQ(demanded_views(both, canonical(both)), (std::set<std::uint32_t>{0, 3}));
+  // With no ids root on the composite, the view the root names and nothing the composite reads.
+  const Graph alone = views(*s.snapshot(), 8, {}, {3}, false);
+  const Canonical c = canonical(alone);
+  EXPECT_EQ(demanded_views(alone, c), (std::set<std::uint32_t>{3}));
+  EXPECT_FALSE(demanded(c, "engine.overlay2d"));
+  EXPECT_FALSE(demanded(c, "engine.composite"));
+  for (const Graph* g : {&both, &alone}) {
+    const Planned p = plan_of(*g, s.preset({}, 8), s.r);
+    EXPECT_TRUE(p.plan) << p.error;
+  }
+}
+
+TEST(IdsRead, ABroadcastNodeIsDemandedOnceThroughTheElementThatReachesIt) {
+  World s(true);
+  // The overlay on every step: demanded through element 0, one ids product.
+  const Graph every = views(*s.snapshot(), 8);
+  EXPECT_TRUE(demanded(canonical(every), "engine.overlay2d"));
+  const Planned p = plan_of(every, s.preset({}, 8), s.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  EXPECT_EQ(ids_products(*p.plan, "engine.overlay2d"), 1u);
+  // The overlay on every step but the first: no element the composite reads the ids of reaches it.
+  std::vector<bool> on(8, true);
+  on[0] = false;
+  const Graph late = views(*s.snapshot(), 8, on);
+  EXPECT_FALSE(demanded(canonical(late), "engine.overlay2d"));
+  const Planned q = plan_of(late, s.preset({}, 8), s.r);
+  ASSERT_TRUE(q.plan) << q.error;
+  EXPECT_EQ(ids_products(*q.plan, "engine.overlay2d"), 0u);
+}
+
+// ---- The plan memo tells declarations apart -----------------------------------------------------------------
+
+constexpr IdsRead first_ids() { return IdsRead::First; }
+constexpr IdsRead all_ids() { return IdsRead::All; }
+
+/// Registers `id`: a kind with an ids port and two list ports, `a` and `b`, declared `on_a` and `on_b`, whose one
+/// implementation reads the ids of exactly the elements its node's kind declares.
+void add_selector(Registry& r, const std::string& id, IdsRead on_a, IdsRead on_b) {
+  NodeKind k;
+  k.id = id;
+  k.stage = Stage::Frame;
+  PortDecl a = port("a", display()), b = port("b", display());
+  a.list = b.list = true;
+  a.ids_reads = on_a;
+  b.ids_reads = on_b;
+  k.inputs = {a, b};
+  k.output = as_port(0);
+  k.ids = true;
+  std::string e;
+  ASSERT_TRUE(r.add_kind(std::move(k), &e)) << e;
+  add(r, impl(id, id, "", {"t.rgba16", "t.ids", {}}, [](std::span<const NodeShape> s, const PlanContext&) {
+    const NodeShape& n = s[0];
+    std::vector<UseTemplate> uses;
+    for (std::uint32_t p = 0; p < n.inputs.size(); ++p)
+      for (std::uint32_t x = 0; x < n.inputs[p].size(); ++x) {
+        uses.push_back(use(SlotRef::input(p, std::int32_t(x)), gpu::Access::Read, gpu::kStageCompute));
+        if (n.ids && n.inputs[p][x].ids_read)
+          uses.push_back(use(SlotRef::input(p, std::int32_t(x), SlotRef::kAll, Port::Ids), gpu::Access::Read,
+                             gpu::kStageCompute));
+      }
+    uses.push_back(use(SlotRef::output(), gpu::Access::Write, gpu::kStageCompute));
+    if (n.ids) uses.push_back(use(SlotRef::output(Port::Ids), gpu::Access::Write, gpu::kStageCompute));
+    Fragment f;
+    f.passes.push_back(pass("main", gpu::PassKind::Compute, std::move(uses)));
+    return f;
+  }));
+  line(r, id, {id});
+}
+
+/// fill -> four t.ids_offset nodes, two on each of `kinds`' ports, every one under an ids root of its own, so that
+/// whatever a port declares, the demanded ids are the same; the first kind is the picture, each under an ids root.
+Graph selected(const RegistrySnapshot& r, const std::vector<std::string>& kinds) {
+  GraphBuilder b(r);
+  const NodeRef f = b.add("t.fill", den1());
+  std::vector<NodeRef> in;
+  for (int k = 0; k < 4; ++k) in.push_back(b.add("t.ids_offset", amount(0.125f * float(k + 1)), {{Input::of(f)}}));
+  std::vector<NodeRef> sel;
+  for (const std::string& kind : kinds)
+    sel.push_back(b.add(kind, {}, {{Input::of(in[0]), Input::of(in[1])}, {Input::of(in[2]), Input::of(in[3])}}));
+  b.picture(sel[0]);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(sel[0])}}));
+  for (NodeRef n : in) b.root(RootKind::Ids, n);
+  for (NodeRef n : sel) b.root(RootKind::Ids, n);
+  return built(b.build());
+}
+
+/// The plan of `g` from a memo, beside its cold lowering under the same registry: both, or a failure.
+struct MemoAndCold {
+  ShapedPlan memo;
+  Planned cold;
+};
+MemoAndCold memo_and_cold(PlanMemo& memo, World& w, const Graph& g) {
+  const ResolvedPreset pr = w.preset();
+  return {memo.get(g, pr, *w.snapshot()), plan_of(g, pr, w.r)};
+}
+
+// Two registries that differ only in which elements' ids one port reads share one memo: each gets its own plan, the
+// one a cold lowering under it gives.
+TEST(IdsRead, TwoRegistriesThatDifferOnlyInOnePortsDeclarationGetTheirOwnPlans) {
+  World a, b;
+  add_selector(a.r, "t.select", first_ids(), all_ids());
+  add_selector(b.r, "t.select", all_ids(), all_ids());
+  PlanMemo memo;
+  const Graph ga = selected(*a.snapshot(), {"t.select"}), gb = selected(*b.snapshot(), {"t.select"});
+  const MemoAndCold pa = memo_and_cold(memo, a, ga), pb = memo_and_cold(memo, b, gb);
+  ASSERT_TRUE(pa.memo.plan && pb.memo.plan && pa.cold.plan && pb.cold.plan) << pa.memo.error << pb.memo.error;
+  EXPECT_EQ(pa.memo.canonical->shape.hash, pb.memo.canonical->shape.hash) << "the same demanded ids";
+  EXPECT_FALSE(*pa.memo.plan == *pb.memo.plan);
+  EXPECT_TRUE(*pa.memo.plan == *pa.cold.plan);
+  EXPECT_TRUE(*pb.memo.plan == *pb.cold.plan);
+}
+
+// The advisor's case: First on port a and All on b, against the swap. The demanded nodes are the same under both; only
+// which uses may bind ids differs, so only the memo key can tell them apart.
+TEST(IdsRead, TwoRegistriesThatSwapTwoPortsDeclarationsGetTheirOwnPlans) {
+  World a, b;
+  add_selector(a.r, "t.select", first_ids(), all_ids());
+  add_selector(b.r, "t.select", all_ids(), first_ids());
+  PlanMemo memo;
+  const Graph ga = selected(*a.snapshot(), {"t.select"}), gb = selected(*b.snapshot(), {"t.select"});
+  const MemoAndCold pa = memo_and_cold(memo, a, ga), pb = memo_and_cold(memo, b, gb);
+  ASSERT_TRUE(pa.memo.plan && pb.memo.plan && pa.cold.plan && pb.cold.plan) << pa.memo.error << pb.memo.error;
+  EXPECT_EQ(pa.memo.canonical->shape.hash, pb.memo.canonical->shape.hash) << "the same demanded ids";
+  EXPECT_FALSE(*pa.memo.plan == *pb.memo.plan);
+  EXPECT_TRUE(*pa.memo.plan == *pa.cold.plan);
+  EXPECT_TRUE(*pb.memo.plan == *pb.cold.plan);
+  // The uses that may bind ids: port a's first element and both of b's under A; a's both and b's first under B.
+  const auto read = [](const Plan& P) {
+    std::vector<int> out;
+    for (const PlanNode& n : P.nodes)
+      if (n.shape.kind == "t.select")
+        for (const auto& port : n.shape.inputs)
+          for (const InputShape& in : port) out.push_back(in.ids_read);
+    return out;
+  };
+  EXPECT_EQ(read(*pa.memo.plan), (std::vector<int>{1, 0, 1, 1}));
+  EXPECT_EQ(read(*pb.memo.plan), (std::vector<int>{1, 1, 1, 0}));
+}
+
+// Inside one registry, two kinds that differ only in that declaration, on one graph: each node reads as its kind says.
+TEST(IdsRead, TwoKindsThatDifferOnlyInOnePortsDeclarationKeepTheirOwnInOneGraph) {
+  World w;
+  add_selector(w.r, "t.select.first", first_ids(), all_ids());
+  add_selector(w.r, "t.select.all", all_ids(), all_ids());
+  PlanMemo memo;
+  const Graph g = selected(*w.snapshot(), {"t.select.first", "t.select.all"});
+  const MemoAndCold p = memo_and_cold(memo, w, g);
+  ASSERT_TRUE(p.memo.plan && p.cold.plan) << p.memo.error << p.cold.error;
+  EXPECT_TRUE(*p.memo.plan == *p.cold.plan);
+  for (const PlanNode& n : p.memo.plan->nodes)
+    if (n.shape.kind.rfind("t.select", 0) == 0)
+      EXPECT_EQ(n.shape.inputs[0][1].ids_read, n.shape.kind == "t.select.all") << n.shape.kind;
 }
 
 // ---- What the plan is a function of ---------------------------------------------------------------------------
@@ -786,6 +1010,7 @@ TEST(Registry, TheContentHashCoversAKindsWholeDeclaration) {
       {"a list port", [](NodeKind& k) { k.inputs[0].list = true; }},
       {"an optional port", [](NodeKind& k) { k.inputs[0].optional = true; }},
       {"a port that reads other frames", [](NodeKind& k) { k.inputs[0].other_frames = k.inputs[0].optional = true; }},
+      {"which elements' ids a port reads", [](NodeKind& k) { k.inputs[0].ids_reads = IdsRead::First; }},
       {"a shape parameter", [](NodeKind& k) { k.params[0].shape = true; }},
       {"a parameter's name", [](NodeKind& k) { k.params[0].name = "gain2"; }},
       {"a parameter's type", [](NodeKind& k) { k.params[0] = u32("gain"); }},

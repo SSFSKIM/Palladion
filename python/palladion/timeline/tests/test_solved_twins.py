@@ -8,7 +8,6 @@ one exists for the order the solve gives."""
 
 from __future__ import annotations
 
-import json
 import os
 import runpy
 import subprocess
@@ -219,14 +218,14 @@ def test_own0455_with_its_parallels_ordered_by_the_solve_is_refused_by_the_raise
 
 # -- the scene-list model's verdicts (test_listpresence) ---------------------------------------
 @pytest.mark.parametrize("name", ["edits_whatever_they_reach", "two_introductions_of_one_shape"])
-def test_the_solve_orders_the_native_edits_and_the_model_decides(needs_solver, name) -> None:
+def test_the_solve_orders_the_native_edits_and_the_model_decides(beyond_proved, needs_solver, name) -> None:
     """test_edits_with_no_proven_order_… (the Indicate pinned at 1.5 s falls in the FadeOut's
     frames, 30 to 60, apart from every other edit) and test_two_introductions_… (one at 1 s,
     the other at 5 s): ordered by the solve, the model decides."""
     assert _stop_of(SCENES[name]()[0]) is None
 
 
-def test_the_solve_orders_a_wait_beside_edits_and_the_model_draws_manims_lists(monkeypatch, needs_solver) -> None:
+def test_the_solve_orders_a_wait_beside_edits_and_the_model_draws_manims_lists(beyond_proved, monkeypatch, needs_solver) -> None:
     """test_a_wait_beside_edits_…: the Wait pinned at 0.5 s begins before the FadeOut's
     clean-up at 30, so the Wait's add comes first, and the pinned Manim's lists for that
     order hold `p` (['p', 'Mobject', 'f']): the model decides and keeps `p` on."""
@@ -239,10 +238,12 @@ def test_the_solve_orders_a_wait_beside_edits_and_the_model_draws_manims_lists(m
     assert got["p"].stop is None and [sp.off for sp in got["p"].spans] == [None]
 
 
-def test_the_zero_length_adds_reach_the_one_frame_stop(tmp_path, monkeypatch, needs_solver) -> None:
-    """test_an_add_of_no_length_beside_…'s four rows: the solve puts the `Add` of no length on
-    the frame the animation beside it begins, after that begin in authored order, so each
-    reaches P4's one-frame stop (Manim's one play adds before the Add's set-up)."""
+def test_the_zero_length_adds_are_decided_by_the_solve_as_manims_one_play(tmp_path, monkeypatch, needs_solver) -> None:
+    """test_an_add_of_no_length_beside_…'s four rows on the solved route: the solve puts the
+    `Add` of no length on the frame the animation beside it begins, which reached P4's
+    one-frame stop (the begin before the `Add`'s end) before C3 AD17 stage C's fix wave. The
+    two begins are one (`scenelist._CoBegin`, Manim's one play) and the `Add`'s end edits
+    nothing, so the model decides each, with Manim's lists after every play."""
     import palladion.timeline.owners as owners
 
     monkeypatch.setattr(owners, "table", lambda compiler: owners.Owners())
@@ -251,9 +252,10 @@ def test_the_zero_length_adds_reach_the_one_frame_stop(tmp_path, monkeypatch, ne
     for case in TO.ROWS["zero"]:
         path = tmp_path / f"{case['name']}.py"
         path.write_text(TO.Script(case).source()[0])
-        stops[case["name"]] = _stop_of(runpy.run_path(str(path))["s"]) or ""
-    assert len(stops) == 4 and all(v.startswith("on one frame the model takes a begin before an end: ")
-                                   and "before Add at " in v for v in stops.values()), stops
+        stops[case["name"]] = _stop_of(runpy.run_path(str(path))["s"])
+    assert len(stops) == 4 and not any(stops.values()), stops
+    for case in TO.ROWS["zero"]:
+        TO._compiled_as_in_manim(case, tmp_path)
 
 
 def test_own0789_ordered_by_the_solve_reaches_the_one_frame_stop(needs_solver) -> None:
@@ -268,9 +270,10 @@ def test_own0789_ordered_by_the_solve_reaches_the_one_frame_stop(needs_solver) -
 # change shows here as a diff. gen0204 left the set with trunk's 544194cd0 (Scene.remove before
 # the timeline takes off by identity at the top level), which decides it on the windows route too.
 NEWLY_DECIDED = {"gen0079", "own0120", "own0348", "own0577", "own0863", "own0890"}
-# Decided cases whose model's-arm wire the provisional order writer cannot build (as
-# `PROVISIONAL`): own0120's two rank steps of one node solve to one frame.
-PROVISIONAL_SOLVED = {"own0120": "z_index"}
+# Decided cases whose model's-arm wire the engine rejects on the solved route (as
+# `PROVISIONAL`): none since stage B' writes one rank step per solved frame (own0120's two rank
+# steps of one node solve to one frame: `test_rank_steps_of_one_node_on_one_solved_frame_are_one_step`).
+PROVISIONAL_SOLVED: dict = {}
 
 
 @pytest.fixture(scope="module")
@@ -312,12 +315,251 @@ def test_every_case_the_solve_decides_builds_and_draws_manims_record(decided_by_
                               capture_output=True).returncode == 0
 
     cases = LD.cases()
-    tree_rejected = {n for n, r in json.loads(LD.RESIDUE.read_text()).items() if "rejected" in r}
+
+    def tree_rejected(n: str) -> bool:  # built on the tree's arm here, not read from a list the model's arm wrote
+        return LD.reading(cases[n], build, A.TREE) == {"rejected": True}
+
     wrong = {}
     for n in sorted(solved):
         got = LD.reading(cases[n], build, A.MODEL)
         if got is None or got == {"rejected": True} and (n in PROVISIONAL or n in PROVISIONAL_SOLVED
-                                                         or n in tree_rejected):
+                                                         or tree_rejected(n)):
             continue
         wrong[n] = got
     assert wrong == {}
+
+
+@pytest.mark.parametrize("name", ["own0120", "own0643"])
+def test_rank_steps_of_one_node_on_one_solved_frame_are_one_step(name, needs_solver, pld_ir) -> None:
+    """The model's arm (AD17 stage B') writes a node's `paint_rank` steps one per solved frame:
+    in these two recorded cases a node is placed at edges the tree leaves apart and the solve
+    puts on one frame (own0120: 60 and 90; own0643: 32), which as two steps would be two
+    writers at one instant (the engine's AMBIGUOUS_PREDECESSOR). The wire builds, and no node
+    has two `paint_rank` clips that start on one frame."""
+    from palladion.ir import schema_fb as fb
+
+    from .wiremodel import Model
+
+    wire = LD.scene_of(LD.cases()[name])._to_wire(A.MODEL)
+    (pld_ir.tmp / "case.wire").write_bytes(wire)
+    p = subprocess.run([pld_ir.exe, "build", str(pld_ir.tmp / "case.wire"), "-o", str(pld_ir.tmp / "case.pldn")],
+                       capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    model = Model(wire)
+    spans = LD.solve(model, 30)
+    R = fb.PropertyId.PaintRank
+    for i in range(model.comp.NodesLength()):
+        starts = [spans[c.interval][0] for c in model.clips(i, R)]
+        assert len(starts) == len(set(starts)), (model.keys[i], starts)
+
+
+def _compiled_with(monkeypatch, scene, arm=None):
+    """`(compiler, asks)`: the compile of `scene` on `arm`, and how many times it asked the
+    solver (`Compiler._ask_solver`: a read, and the end check's re-solve)."""
+    got, asks = {}, []
+    real_check, real_ask = C.Compiler.check_solve, C.Compiler._ask_solver
+
+    def check(self, wire):
+        got["c"] = self
+        return real_check(self, wire)
+
+    def ask(self, wire):
+        asks.append(None)
+        return real_ask(self, wire)
+
+    monkeypatch.setattr(C.Compiler, "check_solve", check)
+    monkeypatch.setattr(C.Compiler, "_ask_solver", ask)
+    scene._to_wire(arm)
+    return got["c"], len(asks)
+
+
+def _replaced_twice(**kw):
+    """A plain `Sequential` (no `Parallel`, so no order asks a solve) that places a square
+    again twice: its rank steps are at instants the tree proves on distinct frames."""
+    import palladion as P
+    from palladion import timeline as TL
+
+    s = TL.Scene(fps=30, **kw)
+    a, b = P.Square(key="a"), P.Circle(key="b")
+    s.add(a, b)
+    s.timeline = TL.Sequential(P.FadeOut(a), P.FadeIn(a), TL.Wait(0.5), P.FadeOut(a), P.FadeIn(a))
+    return s
+
+
+def test_rank_steps_the_tree_settles_read_no_solve(monkeypatch, needs_solver) -> None:
+    """A compile pays for a solve only where a result depends on it (AD17 stage B'): the
+    rank steps of a node the tree proves on distinct frames need none, so a compile with
+    no order to ask reads none, and its wire still steps the rank."""
+    from palladion.ir import schema_fb as fb
+
+    from .wiremodel import Model
+
+    s = _replaced_twice()
+    c, asks = _compiled_with(monkeypatch, s)
+    assert asks == 0 and c.order_route == "none"
+    m = Model(s.to_wire())
+    assert m.clips(m.node("a"), fb.PropertyId.PaintRank)
+
+
+def test_under_manims_frame_clock_a_rank_reads_no_solve(monkeypatch, needs_solver) -> None:
+    """The solve page's B1: no solve is read under `frame_clock="manim"`, a rank's frame
+    included."""
+    s = _replaced_twice(frame_clock="manim")
+    _, asks = _compiled_with(monkeypatch, s)
+    assert asks == 0
+
+
+def test_a_rank_step_the_tree_leaves_unsettled_reads_the_solve_as_step_three_does(monkeypatch, needs_solver) -> None:
+    """gen0124 asks no order (its route is "none"), and a node's two rank steps fall at
+    instants the tree does not settle: the rank's frame reads the solve, through the step-3
+    read's entry (`_read_solve`), and the end check re-solves the table and holds what was
+    read (B3), the rank being the compile's first reader."""
+    case = LD.cases()["gen0124"]
+    c, asks = _compiled_with(monkeypatch, LD.scene_of(case))
+    assert c.order_route == "none" and c.model_frames() is None
+    assert c.__dict__.get("_solved") is not None and asks == 2  # the rank's read, then the end check's
+
+
+def _rank_frames_of(wire) -> dict:
+    """`key -> [start frame of each paint_rank clip]` for every node with one, laid out by the
+    tree (`listdiff.solve`)."""
+    from palladion.ir import schema_fb as fb
+
+    from .wiremodel import Model
+
+    m = Model(wire)
+    clips = {m.keys[i] or i: cs for i in range(m.comp.NodesLength()) if (cs := m.clips(i, fb.PropertyId.PaintRank))}
+    if not clips:
+        return {}
+    spans = LD.solve(m, 30)
+    return {k: [spans[c.interval][0] for c in cs] for k, cs in clips.items()}
+
+
+@pytest.fixture
+def counted_solver(monkeypatch):
+    """A solver that is found and is never to be asked: every `_ask_solver` is recorded and
+    answers as a missing one would (no frames), so a test can assert that none was made."""
+    asks: list = []
+    monkeypatch.setattr(solve, "tool", lambda: "/nonexistent/pld-ir")
+    monkeypatch.setattr(C.Compiler, "_ask_solver", lambda self, wire: asks.append(None))
+    return asks
+
+
+def _squares(*keys):
+    import palladion as P
+
+    return [P.Square(key=k).shift(P.RIGHT * i) for i, k in enumerate(keys)]
+
+
+def test_a_grouped_placements_window_is_the_groups(counted_solver) -> None:
+    """The high read's case: a grouped animation's clean-up sits on the group's interval while
+    its event names the member, so the tree's proved window is the group's (`_edge_owner`):
+    `AnimationGroup(FadeTransform(a, b))`, a wait, then `FadeTransform(b, c)` places b at
+    frames 30 and 60, which the tree proves, and no solver is asked."""
+    import palladion as P
+    from palladion import timeline as TL
+
+    a, b, c = _squares("a", "b", "c")
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(TL.AnimationGroup(P.FadeTransform(a, b)), TL.Wait(1), P.FadeTransform(b, c))
+    got = _rank_frames_of(A.wire(s, A.TREE))  # the tree's writer (since C3 AD17's stage C not the default)
+    assert counted_solver == [] and got["b"] == [30, 60]
+
+
+def test_a_grouped_placement_and_the_next_on_one_proved_frame_are_one_step(windows_route) -> None:
+    """With the group in a `Parallel` and no wait, the group's clean-up and the next transform's
+    start both place b on frame 30, which the tree proves: one step, on the windows route too."""
+    import palladion as P
+    from palladion import timeline as TL
+
+    a, b, c, d = _squares("a", "b", "c", "d")
+    s = TL.Scene(fps=30)
+    s.add(a, d)
+    s.timeline = TL.Sequential(TL.Parallel(TL.AnimationGroup(P.FadeTransform(a, b)), P.Indicate(d)),
+                               P.FadeTransform(b, c), TL.Wait(1))
+    got = _rank_frames_of(s.to_wire())
+    assert all(len(v) == len(set(v)) for v in got.values()), got
+
+
+def test_an_unchanged_model_rank_asks_no_frame(counted_solver) -> None:
+    """The high read's case: on the model's arm one square with `Indicate(square).at(1)` keeps
+    its place at every boundary, so its rank has no change, asks the solver nothing and is
+    written as no clip (the model's values are reduced to changes before frames are asked)."""
+    import palladion as P
+    from palladion import timeline as TL
+
+    (a,) = _squares("a")
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(P.Indicate(a).at(1))
+    got = _rank_frames_of(A.wire(s, A.MODEL))
+    assert counted_solver == [] and got == {}
+
+
+def _anchored_handoff():
+    """The high read's case for a build: b placed at the end of `FadeTransform(a, b)` and at
+    the start of `FadeTransform(b, c).at(1)`, which only the solve puts on one frame (an
+    anchor: the tree proves neither), in a compile no order asks a solve of."""
+    import palladion as P
+    from palladion import timeline as TL
+
+    a, b, c = _squares("a", "b", "c")
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(P.FadeTransform(a, b), P.FadeTransform(b, c).at(1), TL.Wait(1))
+    return s
+
+
+@pytest.mark.parametrize("solver", ["missing", "no answer", "another schema"])
+def test_a_build_whose_rank_needs_a_solve_none_answers_is_refused(monkeypatch, tmp_path, solver) -> None:
+    """A compile for a build never returns a wire whose rank steps rest on a comparison no
+    solver answered: it raises `NoSolverAnswered`, as an order's does, whether no solver is
+    found, the one found answers nothing, or it is of another schema. A compile not built
+    from keeps the tree's frames and returns its wire."""
+    from .test_solve import _other_schema
+
+    if solver == "missing":
+        monkeypatch.setattr(solve, "tool", lambda: None)
+    elif solver == "no answer":
+        monkeypatch.setattr(solve, "tool", lambda: "/nonexistent/pld-ir")
+
+        def none(wire):
+            raise solve.SolverMissing("the stand-in answers nothing")
+
+        monkeypatch.setattr(solve, "solved_frames", none)
+    else:
+        monkeypatch.setenv("PALLADION_PLD_IR", _other_schema(tmp_path))
+    with pytest.raises(solve.NoSolverAnswered):  # the tree's writer (since C3 AD17's stage C not the default)
+        _anchored_handoff()._to_wire(A.TREE, for_build=True)
+    if solver != "another schema":  # outside a build another schema's refusal is raised (B7)
+        _anchored_handoff()._to_wire(A.TREE)
+
+
+def _clean_up_then_handoff(clock: str):
+    """The high read's case under the option: the first transform's clean-up and the second's
+    start both place b on frame 30, at instants the tree keeps apart."""
+    import palladion as P
+    from palladion import timeline as TL
+
+    a, b, c, d = _squares("a", "b", "c", "d")
+    s = TL.Scene(fps=30, frame_clock=clock)
+    s.add(a, d)
+    s.timeline = TL.Sequential(TL.Parallel(P.FadeTransform(a, b), P.Indicate(d)), P.FadeTransform(b, c), TL.Wait(1))
+    return s
+
+
+@pytest.mark.parametrize("clock", ["manim", "exact"])
+def test_rank_steps_of_one_node_on_one_frame_are_one_step_under_either_clock(clock, pld_ir) -> None:
+    """Under `frame_clock="manim"` the frames are the option's own arithmetic (the fixed
+    interval tree, F1), read with no solve; under the default clock the solve's or the tree's.
+    Either way b has one rank step on frame 30, and the engine builds the wire."""
+    for arm in (A.TREE, None):  # the tree's writer, which steps b there, and the default (the model's)
+        wire = A.wire(_clean_up_then_handoff(clock), arm)
+        got = _rank_frames_of(wire)
+        assert all(len(v) == len(set(v)) for v in got.values()), (arm, got)
+        assert arm is None or got["b"] == [30], got
+        (pld_ir.tmp / "case.wire").write_bytes(wire)
+        p = subprocess.run([pld_ir.exe, "build", str(pld_ir.tmp / "case.wire"), "-o",
+                            str(pld_ir.tmp / "case.pldn")], capture_output=True, text=True)
+        assert p.returncode == 0, (arm, p.stderr)

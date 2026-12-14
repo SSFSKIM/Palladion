@@ -29,6 +29,17 @@ constexpr std::int64_t kFrames = 24;
 constexpr std::uint32_t kGlyphsPerCopy = 14;
 constexpr int kSmall = kSanitized ? 150 : 715, kLarge = kSanitized ? 1500 : 7143;
 
+/// The larger count the two-size cases run at. The reduced corpus (corpus.h, reduced_corpus) runs
+/// them at 450 copies in place of 1,500: 6,300 draws, three L2 groups past the first where kSmall
+/// has one, so the walk's visits and a rank's bytes are still compared across a list that grows by
+/// whole groups. Each such case names the cut in its output.
+int large(const char* test) {
+  if (!reduced_corpus()) return kLarge;
+  note_reduced(std::string(test) + ": " + std::to_string(kSmall) + " and 450 copies; left out " +
+               std::to_string(kLarge) + " copies");
+  return 450;
+}
+
 /// What moves over the run: the first glyph of the first copy (the sparse fixture); a group holding
 /// every copy, translated (a pan); or that group marked as the view group, scaled (a zoom). The
 /// last two are measurements of what byte parity with the snapshot costs (every record carries its
@@ -204,7 +215,7 @@ InOrder in_order(const Built& b, std::uint32_t steps, std::int64_t frames) {
 TEST(SceneSparse, ARankThatCanVaryCostsTheMoverAndTheDrawsItPasses) {
   const Typeset ts(kTilingTex);
   constexpr std::int64_t frames = 6;
-  const int counts[2] = {kSmall, kLarge};
+  const int counts[2] = {kSmall, large("ARankThatCanVaryCostsTheMoverAndTheDrawsItPasses")};
   std::unique_ptr<Built> ranked[2], glyph[2];
   for (int c = 0; c < 2; ++c) {
     std::uint32_t moving = 0;
@@ -239,7 +250,7 @@ TEST(SceneSparse, ARankThatCanVaryCostsTheMoverAndTheDrawsItPasses) {
 /// items at 715 copies as at 7,143 (under the sanitizer, at 150 as at 1,500: kSmall, kLarge).
 TEST(SceneSparse, OutsideTheRanksIntervalTheOrderIsSettled) {
   const Typeset ts(kTilingTex);
-  const int counts[2] = {kSmall, kLarge};
+  const int counts[2] = {kSmall, large("OutsideTheRanksIntervalTheOrderIsSettled")};
   std::unique_ptr<Built> built[2];
   for (int c = 0; c < 2; ++c) {
     std::uint32_t moving = 0;
@@ -332,7 +343,9 @@ TEST(SceneSparse, ARootMoverCrossingTheListRehashesOnceWhenItCrosses) {
 /// sanitizer (corpus.h expect_same) the self-check walks every frame at 1 and 8 steps and all ten
 /// modes run with it off, the threaded and memo-capped ones included: the sanitizer's value is in
 /// those paths, and each mode still compares every frame with production's bytes. Release runs the
-/// ten modes with the self-check on.
+/// ten modes with the self-check on. The reduced corpus (corpus.h, reduced_corpus) runs them in
+/// expect_same's turns: the self-check's walk at 1 step on two fixtures and at 8 on the other two,
+/// the first mode on all four, and each of the other nine on one or two.
 TEST(SceneSparse, TheRankFixturesEqualTheOracleInEveryMode) {
   const Typeset ts(kTilingTex);
   const std::pair<Motion, const char*> fixtures[] = {
