@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "neutral.h"
 #include "palladion/graph/key.h"
 #include "support.h"
 
@@ -963,42 +964,6 @@ TEST(RecordsRuns, AMixedGroupsRegionalMemberThatWritesRecordsIsNeverCutByRows) {
 
 // ---- The bound on one dispatch (Cost, Cut axis, dispatch_ns) -------------------------------------------------------
 
-/// Whether the cut lowering of a unit is output-neutral against its whole lowering, structurally: the same slots,
-/// declared with the same bytes; and per work, template and repetition, the passes' rectangles (rows) or chunks (an
-/// axis of its own) disjoint and covering the whole. "" or what breaks it.
-std::string neutral(const Unit& cut, const Unit& whole) {
-  const auto slots = [](const Unit& u) {
-    std::multiset<std::string> out;
-    for (std::size_t i = 0; i < u.graph.slots.size(); ++i) {
-      const gpu::SlotDecl& d = u.graph.slots[i];
-      out.insert(u.labels.slots[i] + " kind " + std::to_string(int(d.kind)) + " bytes " + std::to_string(d.bytes) +
-                 " tex " + std::to_string(d.texture.width) + "x" + std::to_string(d.texture.height) + " fmt " +
-                 std::to_string(int(d.texture.format)));
-    }
-    return out;
-  };
-  if (slots(cut) != slots(whole)) return "the slots or their bytes differ";
-  std::map<std::array<std::uint32_t, 3>, std::vector<std::array<std::uint64_t, 3>>> spans;  // -> (begin, end, extent)
-  for (const PassSite& s : cut.passes) {
-    if (s.kind != PassSite::Kind::Work) continue;
-    const std::array<std::uint32_t, 3> k{s.work, s.tmpl, s.repetition};
-    if (s.chunk.count > 1 && s.chunk.end - s.chunk.begin != 0 && s.run < 0)
-      spans[k].push_back({s.chunk.begin, s.chunk.end, 0});
-    else
-      spans[k].push_back({s.region.y, std::uint64_t(s.region.y) + s.region.height, 1});
-  }
-  for (auto& [k, v] : spans) {
-    std::sort(v.begin(), v.end());
-    std::uint64_t at = 0;
-    for (const auto& x : v) {
-      if (x[0] != at) return "work " + std::to_string(k[0]) + " template " + std::to_string(k[1]) + ": a gap or overlap at " +
-                             std::to_string(at);
-      at = x[1];
-    }
-  }
-  return {};
-}
-
 Params costed(std::uint32_t reach, std::uint32_t items = 0, std::uint32_t worst = 0) {
   return {Value::u32(reach), Value::u32(items), Value::u32(worst)};
 }
@@ -1044,6 +1009,13 @@ TEST(DispatchBound, ARegionalNodeAloneIsCutIntoTheFewestRowChunksWithinTheBoundE
     for (PassSite& s : gap.passes)
       if (s.run >= 0 && s.band == 2) s.region.y += 1;
     EXPECT_NE(neutral(gap, frame_unit(*whole)), "");
+    // Nor does it miss the last band, or every pass of one work's template and repetition.
+    Unit no_last = u;
+    std::erase_if(no_last.passes, [&](const PassSite& s) { return s.run >= 0 && s.band + 1 == u.runs[0].bands; });
+    EXPECT_NE(neutral(no_last, frame_unit(*whole)), "") << "the last band removed";
+    Unit no_work = u;
+    std::erase_if(no_work.passes, [&](const PassSite& s) { return s.run >= 0 && s.work == u.runs[0].works[0]; });
+    EXPECT_NE(neutral(no_work, frame_unit(*whole)), "") << "every pass of t.rcost's template removed";
     Runner run(*w.td);
     std::string e;
     handed().clear();
@@ -1182,6 +1154,16 @@ TEST(DispatchBound, APassOnAnAxisOfItsOwnIsCutAtMultiplesOfItsFinestChunkAndItsC
   ASSERT_TRUE(whole->in.instance);
   ASSERT_EQ(sites_of(frame_unit(*whole), "t.list", 0).size(), 1u);
   EXPECT_EQ(sites_of(frame_unit(*whole), "t.list", 0)[0]->chunk, (Chunk{0, 100, 0, 1}));
+  // Output-neutral against it; and the check sees the last chunk missing, or the combine's every pass.
+  EXPECT_EQ(neutral(u, frame_unit(*whole)), "");
+  const std::uint32_t list_work = chunks[0]->work;
+  Unit no_last = u;
+  std::erase_if(no_last.passes,
+                [&](const PassSite& s) { return s.work == list_work && s.tmpl == 0 && s.chunk.index == 3; });
+  EXPECT_NE(neutral(no_last, frame_unit(*whole)), "") << "the last chunk removed";
+  Unit no_combine = u;
+  std::erase_if(no_combine.passes, [&](const PassSite& s) { return s.work == list_work && s.tmpl == 1; });
+  EXPECT_NE(neutral(no_combine, frame_unit(*whole)), "") << "the combine removed";
 }
 
 TEST(DispatchBound, OnAppleTileAComputePassAboveTheBoundAtItsFinestCutIsRefusedByName) {
