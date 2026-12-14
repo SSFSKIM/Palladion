@@ -398,6 +398,9 @@ struct PortForms {
 struct ChainLink {
   std::string kind, group;
   std::uint32_t port = 0;  // links after the first: port reading the previous main (list: one step or reduction)
+  /// The link's own step count (its NodeShape::steps, a function of the shape) the form is written for: 0, any; N,
+  /// exactly N. A link whose kind can never have more than one step (no list port, no composite exposure) takes 0 or 1.
+  std::uint32_t steps = 0;
   bool operator==(const ChainLink&) const = default;
 };
 struct FusedForm {

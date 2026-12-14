@@ -545,6 +545,59 @@ TEST(Fusion, AReductionNeedsAnOrderedListAndItsExactArity) {
   EXPECT_FALSE(w.r.add_fused(std::move(f), &e));
 }
 
+// ---- A link's own step count (ChainLink::steps) --------------------------------------------------------------
+
+/// The ids of the plan's chains of fused form `id`.
+std::size_t chains_of(const Plan& P, const std::string& id) {
+  std::size_t n = 0;
+  for (const PlanChain& c : P.chains) n += c.id == id;
+  return n;
+}
+
+// A composite -> output form written for one step does not match an eight-step composite (encode reads the picture
+// through a single port, so the list guard never saw it): the plan holds the unfused lowering there, and the form at
+// one step. A form with steps 0 matches at both.
+TEST(Fusion, ALinksStepsMatchItsOwnShapesSteps) {
+  for (std::uint32_t form_steps : {1u, 0u}) {
+    World w(true);
+    fused(w.r, "t.fuse.composite_out", {{"engine.composite", "standin.composite", 0, form_steps},
+                                        {"engine.out.rgba8", "standin.encode", 0}});
+    const Graph g = built(today_2d(*w.snapshot()));
+    for (std::uint32_t steps : {1u, 8u}) {
+      const Planned p = plan_of(g, w.preset({}, steps), w.r);
+      ASSERT_TRUE(p.plan) << p.error;
+      const bool match = form_steps == 0 || form_steps == steps;
+      EXPECT_EQ(chains_of(*p.plan, "t.fuse.composite_out"), match ? 1u : 0u)
+          << "a form for " << form_steps << " step(s), at " << steps;
+    }
+  }
+}
+
+// The registry's content hash covers a link's steps when it is not 0, and a fused form's item is as before at 0.
+TEST(Fusion, ALinksStepsEnterTheRegistrysHashWhenNotZero) {
+  const auto content = [](std::uint32_t steps) {
+    World w(true);
+    fused(w.r, "t.fuse.composite_out", {{"engine.composite", "standin.composite", 0, steps},
+                                        {"engine.out.rgba8", "standin.encode", 0}});
+    return w.r.content_hash();
+  };
+  EXPECT_NE(content(1), content(0));
+  EXPECT_NE(content(8), content(1));
+}
+
+// A link whose kind can never have more than one step (no list port, no composite exposure) refuses steps above 1.
+TEST(Fusion, AStepsAboveOneOnASingleStepKindIsRefusedByName) {
+  World w(true);
+  std::string e;
+  EXPECT_FALSE(fused(w.r, "t.fuse.composite_out8", {{"engine.composite", "standin.composite", 0},
+                                                    {"engine.out.rgba8", "standin.encode", 0, 8}}, true, &e));
+  EXPECT_NE(e.find("link 1"), std::string::npos) << e;
+  EXPECT_NE(e.find("engine.out.rgba8"), std::string::npos) << e;
+  EXPECT_NE(e.find("8 steps"), std::string::npos) << e;
+  EXPECT_TRUE(fused(w.r, "t.fuse.composite_out1", {{"engine.composite", "standin.composite", 0, 8},
+                                                   {"engine.out.rgba8", "standin.encode", 0, 1}}, true, &e)) << e;
+}
+
 TEST(Fusion, NotWhenUnfusedIsOn) {
   World w;
   const ResolvedPreset pr = w.preset({{"unfused", 1}});
