@@ -341,7 +341,7 @@ struct PortForms {
 /// chose those groups. Nothing is composed at run time; a fused form is compiled with the engine or a package.
 struct ChainLink {
   std::string kind, group;
-  std::uint32_t port = 0;  // links after the first: the single port that reads the previous link's main
+  std::uint32_t port = 0;  // links after the first: the port reading the previous main (list only at one step)
   bool operator==(const ChainLink&) const = default;
 };
 struct FusedForm {

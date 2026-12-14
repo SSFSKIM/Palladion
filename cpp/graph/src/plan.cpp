@@ -653,6 +653,10 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
           const auto& [r, port, element] = readers[prev][0];
           ok = s.nodes[r].inputs[port][element].from == InputShape::From::Node && s.nodes[r].kind == F->chain[l].kind &&
                P.nodes[r].group == F->chain[l].group && port == F->chain[l].port;
+          // A list link elides the whole port. Even one distinct reader per view cannot turn
+          // a reduction into a chain. The reader above witnesses presence; steps counts the
+          // longest list, including absent elements and repeats on the other ports.
+          if (kinds[r]->inputs[port].list && P.nodes[r].shape.steps != 1) ok = false;
           if (!ok) break;
           c.nodes.push_back(r);
           c.elides.push_back(q);

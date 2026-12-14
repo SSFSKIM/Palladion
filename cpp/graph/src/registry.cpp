@@ -248,9 +248,9 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
     if (ms.empty())
       return fail(error, who + ": link " + std::to_string(l) + " names group '" + link.group + "' of kind '" + link.kind +
                              "', which has no member");
-    if (l > 0 && (link.port >= k->inputs.size() || k->inputs[link.port].list || k->inputs[link.port].other_frames))
+    if (l > 0 && (link.port >= k->inputs.size() || k->inputs[link.port].other_frames))
       return fail(error, who + ": link " + std::to_string(l) + " reads the previous link on port " +
-                             std::to_string(link.port) + ", which kind '" + link.kind + "' has not as a single port");
+                             std::to_string(link.port) + ", which kind '" + link.kind + "' has not as a same-frame port");
     for (const Implementation* m : ms)
       if (std::string u = unmarked(m->exec); !u.empty())
         return fail(error, who + ": member '" + m->id + "' of group '" + link.group + "' it replaces has module '" + u +

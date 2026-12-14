@@ -423,6 +423,52 @@ TEST(Fusion, NotAcrossAFormWithNoRoundingFunction) {
   EXPECT_TRUE(p.plan->chains.empty());
 }
 
+// A one-element shutter list must not force a full overlay and picture between the resolve and output.
+TEST(Fusion, SingletonCompositeReachesSinkOnlyWhenKept) {
+  for (auto cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    World w(true, cls);
+    std::string e;
+    ASSERT_TRUE(fused(w.r, "direct", {{"engine.overlay2d", "standin.tier0", 0},
+                                       {"engine.composite", "standin.composite", 1},
+                                       {"engine.encode", "standin.encode", 0}}, true, &e)) << e;
+    const ResolvedPreset pr = w.preset();
+    for (bool cache : {false, true}) {
+      const Graph g = built(today_2d(*w.snapshot(), false, cache));
+      const Planned p = plan_of(g, pr, w.r);
+      ASSERT_TRUE(p.plan) << p.error;
+      for (auto answer : {Answer::Keep, Answer::Read, Answer::Publish}) {
+        const Instantiated in = instance_of(w, g, p, pr, answer);
+        ASSERT_TRUE(in.instance) << in.error;
+        const bool direct = answer == Answer::Keep && !cache;
+        const Unit& host = in.instance->units.back();
+        EXPECT_EQ(elided(*in.instance), direct ? 2u : 0u);
+        EXPECT_EQ(slot_of(host, "t.overlay.") < 0, direct);
+        EXPECT_EQ(slot_of(host, "t.picture.") < 0, direct);
+        EXPECT_GE(slot_of(host, "t.readback8."), 0);
+      }
+    }
+  }
+}
+
+TEST(Fusion, OneReadPerViewDoesNotMakeAShutterAChain) {
+  World w(true);
+  std::string e;
+  ASSERT_TRUE(fused(w.r, "view-step", {{"engine.view3d", "standin.abuf", 0},
+                                        {"engine.composite", "standin.composite", 0}}, true, &e)) << e;
+  for (unsigned steps : {1u, 2u, 8u}) {
+    const ResolvedPreset pr = w.preset({}, steps);
+    const Graph g = built(today_3d(*w.snapshot(), steps));
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    const Instantiated in = instance_of(w, g, p, pr, Answer::Keep);
+    ASSERT_TRUE(in.instance) << in.error;
+    const Unit& host = in.instance->units.back();
+    EXPECT_EQ(elided(*in.instance), steps == 1 ? 1u : 0u);
+    EXPECT_GE(slot_of(host, "t.overlay."), 0);  // the other port remains an input
+    EXPECT_EQ(slot_of(host, "y10.v1.") < 0, steps == 1);
+  }
+}
+
 TEST(Fusion, NotWhenUnfusedIsOn) {
   World w;
   const ResolvedPreset pr = w.preset({{"unfused", 1}});
