@@ -569,11 +569,11 @@ private:
         std::erase_if(initPins, [&](const InitPin& p) { return p.serial <= through; });
     }
     // Under m, after a loss: whether the timeline shows every submission ever queued ended (positive evidence that
-    // nothing queued names what a free would release); its pins go if so.
+    // nothing queued names what a free would release). Every pin goes if so: what is left names a batch never queued.
     bool queueShownIdle() {
         uint64_t v = 0;
         if (vkGetSemaphoreCounterValue(dev, timeline, &v) != VK_SUCCESS || v < lastQueued) return false;
-        unpin(v);
+        initPins.clear();
         return true;
     }
     uint32_t slotCap = 0;
@@ -2139,6 +2139,8 @@ void VkBackend::complete() {
         {
             std::lock_guard<std::mutex> l(m);
             if (known) unpin(ended);
+            for (const Flight& x : gone)  // a batch never queued names nothing on the device
+                if (!x.queued) std::erase_if(initPins, [&](const InitPin& p) { return p.serial == x.serial; });
             for (Flight& x : gone) {
                 if (!x.queued || (known && !x.lose && x.serial <= ended)) {
                     for (CmdSet& g : x.glue) sets.push_back(g);
