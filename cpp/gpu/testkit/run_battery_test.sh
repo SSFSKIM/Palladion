@@ -124,7 +124,9 @@ if [ "$(uname -s)" = Darwin ]; then
   expect 0 "^ran kosmickrisp cost$" PALLADION_GPU_PIPELINED_RATE=1 PALLADION_BATTERY_EXECUTORS=kosmickrisp \
     PALLADION_KOSMICKRISP_ICD="$tmp/icd.json"
 fi
-# The job's line hands the binary its mode: run with a stand-in that prints what reached it.
+# SCRATCH: the job's line is interleaved over rule candidates: on the Vulkan executor it names (KosmicKrisp here on the
+# mini, the L4's elsewhere), every candidate's validated pass first, then five repetitions of every candidate timed, the
+# order rotated by one each repetition; Metal does not run.
 if ! rateLine="$(python3 -c 'import sys, tomllib
 print(next(j["run"] for j in tomllib.load(open(sys.argv[1], "rb"))["job"] if j["name"] == "gpu-pipelined-rate"))' \
   "$(cd "$here/../../.." && pwd)/ci/jobs.d/n2.toml")"; then
@@ -133,10 +135,17 @@ print(next(j["run"] for j in tomllib.load(open(sys.argv[1], "rb"))["job"] if j["
 else
   rateLine="${rateLine//cpp\/gpu\/testkit\/run_battery.sh/$here/run_battery.sh}"
   rateLine="${rateLine//build\/release\/cpp\/gpu\/tests\/pld_gpu_battery/$tmp/fake}"
+  if [ "$(uname -s)" = Darwin ]; then vk=kosmickrisp; cands="today today+compute-src"; else vk=vulkan; cands="today today+compute-src today+wide-src"; fi
   out="$(env -u GTEST_FILTER -u PALLADION_GPU_HANG_TESTS -u PALLADION_GPU_FRAME_CHURN -u PALLADION_LAVAPIPE_ICD \
-    "${rateHw[@]}" PALLADION_ARTIFACTS="$tmp/out" TMPDIR="$tmp" bash -c "$rateLine" 2>&1)"
-  if [ "$?" != 0 ] || ! grep -qE "^cost arguments --gtest_filter=PipelinedRate\.\* --gtest_repeat=5" <<<"$out"; then
-    echo "FAIL: gpu-pipelined-rate's line does not run the pipelined rate's timed repetitions; output:" >&2
+    -u PALLADION_BATTERY_EXECUTORS PALLADION_KOSMICKRISP_ICD="$tmp/icd.json" PALLADION_ARTIFACTS="$tmp/out" TMPDIR="$tmp" \
+    bash -c "$rateLine" 2>&1)"
+  want=""
+  for c in $cands; do want+="validated $c;"; done
+  read -r -a cl <<<"$cands"
+  for r in 1 2 3 4 5; do for ((i = 0; i < ${#cl[@]}; i++)); do want+="timed ${cl[$(((r - 1 + i) % ${#cl[@]}))]} $r;"; done; done
+  got="$(sed -nE "s/^== $vk .*PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1 PALLADION_GPU_RULE_CANDIDATE=([^ ]+) PALLADION_GPU_RATE_REPETITION=([0-9]+)\$/timed \1 \2;/p; s/^== $vk .*PALLADION_GPU_RULE_CANDIDATE=([^ ]+)\$/validated \1;/p" <<<"$out" | tr -d '\n')"
+  if [ "$?" != 0 ] || [ "$got" != "$want" ] || { [ "$(uname -s)" = Darwin ] && ! grep -q '^== metal: not run' <<<"$out"; }; then
+    echo "FAIL: gpu-pipelined-rate's interleaved line; want: $want; got: $got; output:" >&2
     sed 's/^/  /' <<<"$out" >&2
     fail=1
   fi

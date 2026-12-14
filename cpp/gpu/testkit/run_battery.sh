@@ -90,7 +90,8 @@ run() {
   local vars=()
   while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do vars+=("$1"); shift; done
   [ "$#" -gt 0 ] && shift
-  echo "== $executor ${vars[*]:-} PALLADION_GPU_RULE_CANDIDATE=${PALLADION_GPU_RULE_CANDIDATE:-(unset: head)}"
+  if [[ " ${vars[*]:-} " == *" PALLADION_GPU_RULE_CANDIDATE="* ]]; then echo "== $executor ${vars[*]}"
+  else echo "== $executor ${vars[*]:-} PALLADION_GPU_RULE_CANDIDATE=${PALLADION_GPU_RULE_CANDIDATE:-(unset: head)}"; fi
   runs=$((runs + 1))
   # Every executor here runs kernels: a case skipped as on a device that runs none (testkit::kRunsNoKernels, gtest's
   # report of the run) is a hardware-only case that did not run, and fails the run.
@@ -158,7 +159,16 @@ fi
 if [ "${PALLADION_GPU_PIPELINED_RATE:-}" = 1 ]; then
   rate='PipelinedRate.*'
   repeats="${PALLADION_GPU_RATE_REPEATS:-5}"
-  # rated <executor> <validation variables...> -- <executor variables...>: the validated pass, then the timed run.
+  # SCRATCH (rule candidates, interleaved): PALLADION_GPU_RATE_CANDIDATES_<EXECUTOR> (METAL, KOSMICKRISP, VULKAN), a
+  # comma list of PALLADION_GPU_RULE_CANDIDATE values, makes the executor's line interleaved: each candidate one validated
+  # pass first (a failed one skips that candidate by name and fails the job); then `repeats` repetitions, each running
+  # every remaining candidate once, timed, the order rotated by one per repetition (r = 1: c1 c2 c3; r = 2: c2 c3 c1; ...),
+  # PALLADION_GPU_RATE_REPETITION telling the test its repetition. When any such variable is set, an executor without
+  # one does not run (it says so): Metal has no Vulkan rule and runs at the clean head only. With none set, the clean
+  # form: one validated pass, then the timed run, `repeats` repetitions.
+  interleaved=""
+  for e in METAL KOSMICKRISP VULKAN; do v="PALLADION_GPU_RATE_CANDIDATES_$e"; [ -n "${!v:-}" ] && interleaved=1; done
+  # rated <executor> <validation variables...> -- <executor variables...>
   rated() {
     local executor="$1"
     shift
@@ -166,15 +176,44 @@ if [ "${PALLADION_GPU_PIPELINED_RATE:-}" = 1 ]; then
     while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do validation+=("$1"); shift; done
     [ "$#" -gt 0 ] && shift
     common=("$@")
-    run "$executor" ${common[@]+"${common[@]}"} ${validation[@]+"${validation[@]}"} -- --gtest_filter="$rate"
-    if [ "$last" != 0 ]; then
-      echo "== $executor PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1: skipped $rate: the validated pass failed on" \
-        "$executor"
-      rc=1
+    local var="PALLADION_GPU_RATE_CANDIDATES_$(tr a-z A-Z <<<"$executor")"
+    if [ -z "$interleaved" ]; then
+      run "$executor" ${common[@]+"${common[@]}"} ${validation[@]+"${validation[@]}"} -- --gtest_filter="$rate"
+      if [ "$last" != 0 ]; then
+        echo "== $executor PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1: skipped $rate: the validated pass failed" \
+          "on $executor"
+        rc=1
+        return
+      fi
+      run "$executor" ${common[@]+"${common[@]}"} PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1 -- \
+        --gtest_filter="$rate" --gtest_repeat="$repeats"
       return
     fi
-    run "$executor" ${common[@]+"${common[@]}"} PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1 -- \
-      --gtest_filter="$rate" --gtest_repeat="$repeats"
+    if [ -z "${!var:-}" ]; then
+      echo "== $executor: not run: $var names no rule candidate (the interleaved line runs only the executors it names)"
+      return
+    fi
+    local candidates=() passed=() c
+    IFS=, read -r -a candidates <<<"${!var}"
+    for c in "${candidates[@]}"; do
+      run "$executor" ${common[@]+"${common[@]}"} ${validation[@]+"${validation[@]}"} PALLADION_GPU_RULE_CANDIDATE="$c" \
+        -- --gtest_filter="$rate"
+      if [ "$last" != 0 ]; then
+        echo "== $executor candidate $c: skipped: its validated pass failed on $executor"
+        rc=1
+      else
+        passed+=("$c")
+      fi
+    done
+    [ "${#passed[@]}" -gt 0 ] || return
+    local r i n="${#passed[@]}"
+    for ((r = 1; r <= repeats; r++)); do
+      for ((i = 0; i < n; i++)); do
+        c="${passed[$(((r - 1 + i) % n))]}"
+        run "$executor" ${common[@]+"${common[@]}"} PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1 \
+          PALLADION_GPU_RULE_CANDIDATE="$c" PALLADION_GPU_RATE_REPETITION="$r" -- --gtest_filter="$rate"
+      done
+    done
   }
   if [ "$(uname -s)" = Darwin ]; then
     want metal && rated metal MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert --

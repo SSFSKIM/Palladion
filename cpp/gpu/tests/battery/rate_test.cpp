@@ -7,6 +7,8 @@
 // point, 64 by default); on a trace device it shows the harness and the zeros, and its fps means nothing.
 #include "steady.h"
 
+#include "../../src/derive.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -34,6 +36,19 @@ std::vector<uint32_t> workerArms() {
     return out.empty() ? std::vector<uint32_t>{1} : out;
 }
 
+// SCRATCH (rule candidates): every row carries the executor, the rule candidate the lowering runs and the repetition
+// (PALLADION_GPU_RATE_REPETITION, as run_battery.sh's interleaved line sets it), so no row is read from its position.
+std::string rowTag() {
+    const char* r = std::getenv("PALLADION_GPU_RATE_REPETITION");
+    return testkit::executor() + ", candidate " + detail::ruleCandidateName(detail::ruleCandidate()) + ", repetition " +
+           (r && *r ? r : "-");
+}
+// The manifest line of a timed pass: the candidate, the repetition and the validation the device reports.
+void manifestLine(const Device& d) {
+    std::printf("[gpu-battery] %s: rate manifest: validation %s\n", rowTag().c_str(), testkit::validationTag(d).c_str());
+    std::fflush(stdout);
+}
+
 uint32_t framesPerPoint() {
     const char* e = std::getenv("PALLADION_GPU_RATE_FRAMES");
     const long n = e ? std::strtol(e, nullptr, 10) : 0;
@@ -44,6 +59,7 @@ TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath
     DeviceOptions o = testkit::options();
     o.reclaimIdleMs = 2000;  // no idle point between the points of the row
     PLD_GPU_OPEN(d, o);
+    manifestLine(*d);
     Kernels k(*d);
     auto mix = k.compute(shaders::differential(), "csMix");
     ASSERT_TRUE(mix);
@@ -55,7 +71,7 @@ TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath
                 "submission; lock waits on recording threads, us/frame; end-to-delivery us mean/max, held behind an "
                 "earlier; hook us mean/max; admissions waited; on a frame's path made/released, pressure frees; Metal "
                 "feedback hold us mean/max)\n",
-                testkit::executor().c_str(), frames);
+                rowTag().c_str(), frames);
     for (uint32_t workers : workerArms())
     for (uint32_t depth : {1u, 2u, 3u, 4u, 6u, 8u}) {
         // The warm-up this depth needs: blocks of 2 * depth + 4 frames until one makes no driver object on a frame's
@@ -74,7 +90,7 @@ TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath
         }
         EXPECT_EQ(lastBlock, 0u) << "depth " << depth << ", workers " << workers << ": the warm-up never settled ("
                                  << warmed << " frames)";
-        std::printf("[gpu-battery] %s: workers %u, depth %u: warmed in %u frames\n", testkit::executor().c_str(), workers,
+        std::printf("[gpu-battery] %s: workers %u, depth %u: warmed in %u frames\n", rowTag().c_str(), workers,
                     depth, warmed);
         testkit::resetDriverCounts();
         testkit::resetInstruments();
@@ -98,7 +114,7 @@ TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath
         std::printf("[gpu-battery] %s: workers %u, depth %u: %.0f fps; submit %.1f us (queue %.1f); lock waits %llu, %.2f us; "
                     "end-to-delivery %.1f/%.1f us, %llu held %.1f us at most; hooks %.1f/%.1f us; admissions waited %llu; made %llu, "
                     "released %llu, pressure %llu; feedback hold %.1f/%.1f us\n",
-                    testkit::executor().c_str(), workers, depth, frames / s, double(in.submitNs) * per,
+                    rowTag().c_str(), workers, depth, frames / s, double(in.submitNs) * per,
                     double(in.backendSubmitNs) * per, (unsigned long long)in.lockWaits[rec],
                     double(in.lockWaitNs[rec]) * per,
                     in.delivered ? double(in.finishToDeliveryNs) / 1e3 / double(in.delivered) : 0.0,
@@ -121,7 +137,7 @@ TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath
         std::printf("[gpu-battery] %s: workers %u, depth %u: device lock waited us/frame: admitting %.2f, record %.2f, recording %.2f, "
                     "submitting %.2f, delivering %.2f, reclaiming %.2f; submitters' lock %.2f; longest hold %.1f us "
                     "(instrumented arm)\n",
-                    testkit::executor().c_str(), workers, depth, waited(testkit::Role::Admitting), double(in.recordLockWaitNs) * per,
+                    rowTag().c_str(), workers, depth, waited(testkit::Role::Admitting), double(in.recordLockWaitNs) * per,
                     waited(testkit::Role::Recording), waited(testkit::Role::Submitting), waited(testkit::Role::Delivering),
                     waited(testkit::Role::Reclaiming), double(in.submitLockWaitNs) * per, double(held.lockHoldMaxNs) / 1e3);
         EXPECT_FALSE(in.holdsTimed) << "the timed arm read a clock at every hold";
@@ -146,6 +162,7 @@ TEST(PipelinedRate, EveryArmsFramesAreTheModelsWithTheObserverOffAndOn) {
         DeviceOptions o = testkit::options();
         o.reclaimIdleMs = 2000;
         PLD_GPU_OPEN(d, o);
+        manifestLine(*d);
         if (observer) testkit::observeDeviceEnds(*d);
         Kernels k(*d);
         auto mix = k.compute(shaders::differential(), "csMix");
@@ -167,7 +184,7 @@ TEST(PipelinedRate, EveryArmsFramesAreTheModelsWithTheObserverOffAndOn) {
             const auto [bad, seen] = check.wrong(words);
             std::printf("[gpu-battery] %s: synthetic workload, untimed: observer %s, workers %u, depth %u: %llu frames "
                         "%s, %llu wrong; end-to-delivery %.1f/%.1f us, %llu held; hooks %.1f/%.1f us\n",
-                        testkit::executor().c_str(), observer ? "on" : "off", workers, depth, (unsigned long long)seen,
+                        rowTag().c_str(), observer ? "on" : "off", workers, depth, (unsigned long long)seen,
                         testkit::runsKernels(*d) ? "checked" : "counted (no kernels)", (unsigned long long)bad,
                         in.delivered ? double(in.finishToDeliveryNs) / 1e3 / double(in.delivered) : 0.0,
                         double(in.finishToDeliveryMaxNs) / 1e3, (unsigned long long)in.delayedBehindEarlier,
@@ -184,6 +201,7 @@ TEST(PipelinedRate, EveryArmsFramesAreTheModelsWithTheObserverOffAndOn) {
 // earlier one).
 TEST(PipelinedRate, ALaterSubmissionsDeliveryHeldBehindAnEarlierSlowHookIsMeasured) {
     PLD_GPU_OPEN(d, testkit::options());
+    manifestLine(*d);
     testkit::observeDeviceEnds(*d);  // the instrumented arm: each submission's end on the device, in the host's clock
     Kernels k(*d);
     auto write = k.compute(shaders::basics(), "csWrite");
@@ -216,7 +234,7 @@ TEST(PipelinedRate, ALaterSubmissionsDeliveryHeldBehindAnEarlierSlowHookIsMeasur
     const testkit::Instruments in = testkit::instruments();
     std::printf("[gpu-battery] %s: behind a %u ms hook: %llu of %llu deliveries held, %.1f ms at most; end-to-delivery "
                 "max %.1f ms\n",
-                testkit::executor().c_str(), kHoldMs, (unsigned long long)in.delayedBehindEarlier,
+                rowTag().c_str(), kHoldMs, (unsigned long long)in.delayedBehindEarlier,
                 (unsigned long long)in.delivered, double(in.heldBehindEarlierMaxNs) / 1e6,
                 double(in.finishToDeliveryMaxNs) / 1e6);
     // Metal keeps the observer's stamp beside its own end time: how late a wait-only observer's wake is, the order of
@@ -225,7 +243,7 @@ TEST(PipelinedRate, ALaterSubmissionsDeliveryHeldBehindAnEarlierSlowHookIsMeasur
         std::sort(late.begin(), late.end());
         std::printf("[gpu-battery] %s: the observer's stamp less the device's end, %zu submissions: median %.3f ms, "
                     "max %.3f ms, min %.3f ms\n",
-                    testkit::executor().c_str(), late.size(), double(late[late.size() / 2]) / 1e6,
+                    rowTag().c_str(), late.size(), double(late[late.size() / 2]) / 1e6,
                     double(late.back()) / 1e6, double(late.front()) / 1e6);
     }
     EXPECT_GE(in.hookMaxNs, uint64_t(kHoldMs) * 1000000);

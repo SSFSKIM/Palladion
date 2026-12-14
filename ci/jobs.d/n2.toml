@@ -22,12 +22,15 @@ timeout = 30
 # First one pass of PipelinedRate.* under the executor's validation; then, only if it passed, the timed run of them
 # without validation (PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1), five repetitions, as run_battery.sh's cost
 # run makes its own. The job's output is the rows in the log. Run alone in a GPU-only window: nothing else on the GPU.
+# SCRATCH (rule candidates): interleaved per executor (run_battery.sh, PALLADION_GPU_RATE_CANDIDATES_*): on the L4,
+# today, compute-src and wide-src; on the mini, KosmicKrisp's today and compute-src, and Metal not at all (it has no
+# Vulkan rule and runs at the clean head).
 name = "gpu-pipelined-rate"
 hosts = ["l4", "mac"]
 needs = ["build"]
 timed = true
-run = 'PALLADION_GPU_PIPELINED_RATE=1 PALLADION_GPU_RATE_REPEATS=5 cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
-timeout = 60
+run = 'PALLADION_GPU_PIPELINED_RATE=1 PALLADION_GPU_RATE_REPEATS=5 PALLADION_GPU_RATE_CANDIDATES_VULKAN=today,today+compute-src,today+wide-src PALLADION_GPU_RATE_CANDIDATES_KOSMICKRISP=today,today+compute-src cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 120
 
 [[job]]
 # On demand (no group: `tools/gate run gpu-fuzz`): the differential generator beyond its fixed seeds, Derived against
