@@ -24,7 +24,8 @@ cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL pld_overlay2d_link_clo
 
 pld_test(pld_overlay2d_test
   SOURCES tests/adapter_test.cpp tests/cost_test.cpp tests/node_test.cpp
-  DEPS pld_overlay2d pld_overlay2d_shaders pld_render_tier0_overlay pld_motion_composite pld_gpu_trace pld_gpu_testkit)
+  DEPS pld_overlay2d pld_overlay2d_shaders pld_overlay2d_control_shaders pld_render_tier0_overlay pld_motion_composite
+       pld_gpu_trace pld_gpu_testkit)
 target_include_directories(pld_overlay2d_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 # The check's own negative control: a toy configure whose root reaches pld_rhi fails, naming the path.
 add_test(NAME pld_overlay2d_link_closure_test
@@ -38,6 +39,18 @@ target_compile_options(pld-overlay2d-strips PRIVATE -Wall -Wextra)
 target_include_directories(pld-overlay2d-strips PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 target_link_libraries(pld-overlay2d-strips PRIVATE pld_overlay2d pld_render_tier0_overlay)
 set_target_properties(pld-overlay2d-strips PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# D4's corpus proof in `unit` (no GPU): every supported scene built through the daemon's build job and compared at 1 and
+# 8 steps and every width, with this build directory's tools. A scene whose narration is not in the host's blob store
+# is skipped by name, with its reason printed (the driver's policy).
+find_program(PALLADION_PYTHON3 python3 REQUIRED)
+add_test(NAME pld_overlay2d_strips_corpus
+  COMMAND "${PALLADION_PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/strips_corpus.py" --build "${CMAKE_BINARY_DIR}"
+          --out "${CMAKE_CURRENT_BINARY_DIR}/strips-corpus" --steps 1,8 --widths 8,16,32,64
+  WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+set_tests_properties(pld_overlay2d_strips_corpus PROPERTIES
+  ENVIRONMENT "PYTHONUNBUFFERED=1" TIMEOUT 1800)
+# The job script against stubs: every case once per executor, overrides cleared, every scene on mac and l4.
+add_test(NAME pld_overlay2d_check_script_test COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_test.sh")
 
 # The identity harness (D13a, D21's forced cut, the poison test, the negative controls): a GPU executable run through
 # cpp/gpu/testkit/run_battery.sh by the n4-2d job, never a host-default ctest. It alone links the oracle (cpp/rhi).

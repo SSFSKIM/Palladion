@@ -3,65 +3,124 @@
 #   cpp/render/overlay2d/check.sh <artifacts> [cpu]
 # 1. The CPU part, on every host: every supported scene built into a package (the daemon's build job: no GPU) and the
 #    adapter's strips compared with today's on every frame, under 1 and 8 shutter steps, at every wide-tile width (D4).
-# 2. The GPU part (mac, l4; not with `cpu`): pld-overlay2d-check through the battery over the same packages at 1 and 8
-#    steps, per executor of the host, in two runs:
+#    On mac and l4, which carry the narrated scenes' blobs, every scene must build (--require-all); on linux a scene
+#    whose speech is not in the blob store is skipped by name, with its reason.
+# 2. The GPU part (not with `cpu`): pld-overlay2d-check through the battery over the same packages at 1 and 8 steps,
+#    on each executor of the host (mac: metal, kosmickrisp; l4: vulkan; linux: lavapipe), in two runs:
 #    (a) validated, over each package's covering subset (PLD_OVERLAY2D_FRAMES=cover): D13a, the forced cut, D8's zeros,
 #        the poison test and the negative controls;
 #    (b) only once (a) passed on that executor: the identity arms (D13a and the forced cut) over every frame, without
 #        validation (validation catches misuse of the API, which (a) covers on every pass shape; identity needs every
 #        frame).
-# Packages stay in a scratch directory removed at exit; the artifacts are the logs.
+#    Each run must list, run once and pass every case it names, and the harness checks the scenes it ran against
+#    examples/SUPPORTED less the skips. On lavapipe, where today's resolve may not open, the harness falls back to the
+#    node's determinism and says so.
 set -euo pipefail
 out=${1:?missing artifact directory}
 mode=${2:-gpu}
 bin=build/release/bin
+blobs=0
+case "${PALLADION_GATE_HOST-}" in
+  mac) executors=metal,kosmickrisp blobs=1 ;;
+  l4) executors=vulkan blobs=1 ;;
+  linux) executors=lavapipe ;;
+  *) [[ $mode == cpu ]] || { echo 'n4-2d: the GPU part runs on the mac, l4 or linux host' >&2; exit 2; } ;;
+esac
 for exe in "$bin/pld-overlay2d-strips" "$bin/palladiond" build/release/cpp/ir/pld-ir; do
   [[ -x $exe ]] || { echo "n4-2d: no $exe (build first)" >&2; exit 2; }
 done
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/pld-n4-2d.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$out"
-python3 cpp/render/overlay2d/tests/strips_corpus.py --out "$scratch" --steps 1,8 --widths 8,16,32,64 \
+require=()
+[[ $blobs == 1 ]] && require=(--require-all)
+set +e
+python3 cpp/render/overlay2d/tests/strips_corpus.py --out "$scratch" --steps 1,8 --widths 8,16,32,64 ${require[@]+"${require[@]}"} \
   | sed -e "s|$scratch|<scratch>|g" | tee "$out/n4-2d-strips.jsonl"
-[[ ${PIPESTATUS[0]} -eq 0 ]] || { echo "n4-2d: the strip comparison failed" >&2; exit 1; }
+strips=${PIPESTATUS[0]}
+set -e
+[[ $strips -eq 0 ]] || { echo "n4-2d: the strip comparison failed (exit $strips)" >&2; exit 1; }
 [[ $mode == cpu ]] && exit 0
 
-case "${PALLADION_GATE_HOST-}" in
-  mac) executors=metal,kosmickrisp ;;
-  l4) executors=vulkan ;;
-  *) echo 'n4-2d: the GPU part runs on the mac or l4 host' >&2; exit 2 ;;
-esac
-[[ -x $bin/pld-overlay2d-check ]] || { echo "n4-2d: no $bin/pld-overlay2d-check (build first)" >&2; exit 2; }
-packages=""
+# The scenes: every one examples/SUPPORTED lists; each has its package, or (only where no blobs are) a skip the corpus
+# driver printed, by name and reason.
+scenes="" packages="" skipped=""
 while read -r line; do
   name=${line%%#*}; set -- $name
   [[ $# -gt 0 ]] || continue
   size=640x360
   for ((i = 2; i <= $#; i++)); do [[ ${!i} == --size ]] && { j=$((i + 1)); size=${!j}; }; done
-  [[ -f $scratch/$1/scene.pldn ]] && packages+="${packages:+,}$scratch/$1/scene.pldn@$size"
+  scenes+="${scenes:+,}$1"
+  if [[ -f $scratch/$1/scene.pldn ]]; then
+    packages+="${packages:+,}$scratch/$1/scene.pldn@$size"
+    continue
+  fi
+  reason=$(sed -n -E "s/^\\{\"scene\": \"$1\", \"skipped\": \"([^\"]*)\"\\}\$/\\1/p" "$out/n4-2d-strips.jsonl")
+  [[ $blobs == 0 && -n $reason ]] || { echo "n4-2d: $1 has no package" >&2; exit 1; }
+  echo "n4-2d: $1 skipped: $reason"
+  skipped+="${skipped:+;}$1:$reason"
 done < examples/SUPPORTED
-unset PALLADION_GPU_EXECUTOR PALLADION_GPU_NO_VALIDATION PALLADION_GPU_API_VALIDATION_ONLY \
-  PALLADION_GPU_HANG_TESTS PALLADION_GPU_COST MTL_SHADER_VALIDATION MTL_DEBUG_LAYER MTL_DEBUG_LAYER_ERROR_MODE
-export PLD_OVERLAY2D_PACKAGES="$packages" PLD_OVERLAY2D_STEPS=1,8
-identity='Overlay2dCheck.NodeLevelIdentityWithTodaysResolve:Overlay2dCheck.AForcedCutToTheFinestChunkGivesEqualBytes'
+[[ -n $packages ]] || { echo 'n4-2d: no package to run' >&2; exit 1; }
+if [[ $executors == lavapipe ]]; then
+  [[ -f ${PALLADION_LAVAPIPE_ICD-} ]] || { echo 'n4-2d: missing lavapipe manifest' >&2; exit 1; }
+fi
+[[ -x $bin/pld-overlay2d-check ]] || { echo "n4-2d: no $bin/pld-overlay2d-check (build first)" >&2; exit 2; }
+
+# Nothing inherited may pick other cases, repeat them, or turn validation off: the battery's own modes and every GTest
+# override go.
+unset PALLADION_GPU_EXECUTOR PALLADION_GPU_NO_VALIDATION PALLADION_GPU_API_VALIDATION_ONLY PALLADION_GPU_HANG_TESTS \
+  PALLADION_GPU_COST PALLADION_GPU_PIPELINED_RATE PALLADION_GPU_FRAME_CHURN MTL_SHADER_VALIDATION MTL_DEBUG_LAYER \
+  MTL_DEBUG_LAYER_ERROR_MODE PLD_OVERLAY2D_FRAMES PLD_OVERLAY2D_REFERENCE
+for name in $(compgen -e); do
+  case "$name" in
+    VK_ADD_LAYER_PATH|VK_LAYER_PATH) ;;
+    GTEST_*|VK_*) unset "$name" ;;
+  esac
+done
+export PLD_OVERLAY2D_PACKAGES="$packages" PLD_OVERLAY2D_STEPS=1,8 PLD_OVERLAY2D_SCENES="$scenes" \
+  PLD_OVERLAY2D_SKIPPED="$skipped"
+
+suite=Overlay2dCheck
+covering="$suite.NodeLevelIdentityWithTodaysResolve,$suite.AForcedCutToTheFinestChunkGivesEqualBytes,$suite.AnOverlayThatDrawsNothingWritesZeros,$suite.TwoPoisonPatternsGiveEqualProducts,$suite.EachNegativeControlFailsItsOwnComparisonOnly"
+identity="$suite.NodeLevelIdentityWithTodaysResolve,$suite.AForcedCutToTheFinestChunkGivesEqualBytes"
+listing=$("$bin/pld-overlay2d-check" --gtest_list_tests 2>/dev/null) || { echo 'n4-2d: cannot list tests' >&2; exit 1; }
+listed=$(awk -v s="$suite" '$0 == s "." { on=1; next } /^[^ ]/ { on=0 } on && /^  / { print s "." $1 }' <<<"$listing" \
+  | paste -sd, -)
+for required in ${covering//,/ }; do
+  [[ ,$listed, == *",$required,"* ]] || { echo "n4-2d: missing $required in the test listing" >&2; exit 1; }
+done
+
+# battery <executor> <run> <cases> [VAR=value...]: one run_battery.sh process over exactly <cases>; fails unless the
+# executor ran once, its process completed once, and every case passed once.
+battery() {
+  local executor=$1 run=$2 cases=$3
+  shift 3
+  set +e
+  env "$@" PALLADION_BATTERY_EXECUTORS="$executor" GTEST_FILTER="${cases//,/:}" \
+    cpp/gpu/testkit/run_battery.sh "$bin/pld-overlay2d-check" "$out/$executor-$run" 2>&1 \
+    | awk -v ex="$executor" -v run="$run" -v cases="$cases" -v scratch="$scratch" -v home="$HOME" '
+      BEGIN { m=split(cases,test,",") }
+      /^== / { ran[$2]++ }
+      /^\[ +OK +\]/ { ok[$4]++ }
+      /^\[==========\].* ran\./ { done++ }
+      { gsub(scratch, "<scratch>"); if (home != "") gsub(home, "~"); print }
+      END {
+        if (ran[ex] != 1 || done != 1) { print "n4-2d: " ex " " run ": the run did not complete once"; bad=1 }
+        for (j=1;j<=m;j++) if (ok[test[j]] != 1) { print "n4-2d: " ex " " run ": " test[j] " did not pass once"; bad=1 }
+        exit bad
+      }' | tee "$out/n4-2d-$executor-$run.log"
+  local s=("${PIPESTATUS[@]}")
+  set -e
+  [[ ${s[0]} -eq 0 && ${s[1]} -eq 0 ]]
+}
+
 rc=0
 for executor in ${executors//,/ }; do
-  set +e
-  PALLADION_BATTERY_EXECUTORS=$executor GTEST_FILTER='Overlay2dCheck.*' PLD_OVERLAY2D_FRAMES=cover \
-    cpp/gpu/testkit/run_battery.sh "$bin/pld-overlay2d-check" "$out/$executor-cover" 2>&1 \
-    | sed -e "s|$scratch|<scratch>|g" -e 's|/[^[:space:]"]*/|<path>/|g' | tee "$out/n4-2d-$executor-cover.log"
-  cover=${PIPESTATUS[0]}
-  set -e
-  if [[ $cover -ne 0 ]]; then
-    echo "n4-2d: $executor: the validated covering battery failed (exit $cover); its identity arms do not run"
+  if ! battery "$executor" cover "$covering" PLD_OVERLAY2D_FRAMES=cover; then
+    echo "n4-2d: $executor: the validated covering battery failed; its identity arms do not run"
     rc=1
     continue
   fi
-  set +e
-  PALLADION_BATTERY_EXECUTORS=$executor GTEST_FILTER=$identity PLD_OVERLAY2D_FRAMES=all PALLADION_GPU_NO_VALIDATION=1 \
-    cpp/gpu/testkit/run_battery.sh "$bin/pld-overlay2d-check" "$out/$executor-identity" 2>&1 \
-    | sed -e "s|$scratch|<scratch>|g" -e 's|/[^[:space:]"]*/|<path>/|g' | tee "$out/n4-2d-$executor-identity.log"
-  [[ ${PIPESTATUS[0]} -eq 0 ]] || rc=1
-  set -e
+  battery "$executor" identity "$identity" PLD_OVERLAY2D_FRAMES=all PALLADION_GPU_NO_VALIDATION=1 || rc=1
 done
 exit $rc
