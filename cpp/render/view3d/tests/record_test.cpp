@@ -69,9 +69,64 @@ void check_fold(const Instance& instance, const Plan& plan, bool replay) {
   EXPECT_EQ(row, instance.works[u.judged.front().work].height);
 }
 
+// Track the last writer of each physical component, not the slot's
+// first logical name. A newer write before an older read must fail.
+::testing::AssertionResult ordered_views(const Instance& instance, const Plan& plan) {
+  const auto& u = instance.units.front();
+  const auto& views = plan.nodes[plan.picture].wiring.front();
+  std::vector<U> producer(u.slots.size(), UINT32_MAX);
+  std::vector<U> rows(views.size());
+  U step = 0;
+  for (U p = 0; p < u.passes.size(); ++p) {
+    const auto& site = u.passes[p];
+    if (site.kind != PassSite::Kind::Work) continue;
+    const auto& work = instance.works.at(site.work);
+    const bool fold = work.node == plan.picture;
+    const auto& pass = u.graph.passes.at(p);
+    U mask = 0;
+    for (U i = 0; i < pass.useCount; ++i) {
+      const auto& use = u.graph.uses.at(pass.firstUse + i);
+      const auto& slot = u.slots.at(use.slot);
+      if (slot.role != SlotSite::Role::Product || plan.products.at(slot.index).form != kY10) continue;
+      if (fold) {
+        if (step >= views.size() || site.tmpl != step || use.access != gpu::Access::Read ||
+            producer[use.slot] != views.at(step).node)
+          return ::testing::AssertionFailure() << "stale Y10 at fold " << step << " pass " << p;
+        mask |= 1u << slot.component;
+      } else if (use.access != gpu::Access::Read) {
+        producer[use.slot] = work.node;
+      }
+    }
+    if (!fold) continue;
+    if (mask != 0b10111u || site.region.y != rows.at(step))
+      return ::testing::AssertionFailure() << "missing component or band at fold " << step;
+    rows[step] += site.region.height;
+    if (rows[step] == work.height) ++step;
+  }
+  if (step != views.size()) return ::testing::AssertionFailure() << "incomplete fold: " << step;
+  return ::testing::AssertionSuccess();
+}
+
+void check_recycled(const Instance& instance, const Plan& plan) {
+  const auto& u = instance.units.front();
+  U mask = 0, pieces = 0;
+  for (U i = 0; i < u.slots.size(); ++i) {
+    const auto& slot = u.slots[i];
+    if (slot.role != SlotSite::Role::Product || plan.products.at(slot.index).form != kY10) continue;
+    EXPECT_FALSE(u.graph.slots[i].kept || u.graph.slots[i].carried);
+    mask |= 1u << slot.component;
+    ++pieces;
+  }
+  ASSERT_EQ(pieces, 5u);
+  ASSERT_EQ(mask, 31u);
+  ASSERT_TRUE(ordered_views(instance, plan));
+}
+
 enum class Fault { NodeAndEdge, Edge, Queue };
 struct Pools {
   Fault fault;
+  U fail_step = 3;
+  bool restart = false;
   U failed = UINT32_MAX, nodes = 0, edges = 0, tickets = 0;
 
   void inject(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& instance,
@@ -113,7 +168,7 @@ struct Pools {
         }
       }
       EXPECT_EQ(uploads, 2u);
-      if (fault == Fault::Queue && !replay && k == 3) {
+      if (fault == Fault::Queue && !replay && k == fail_step) {
         ASSERT_GT(report[11], 0u);
         report[10] = report[11];
         report[12] = 42;  // 21 more tickets in the first deep queue
@@ -127,13 +182,13 @@ struct Pools {
       U stores = 0;
       for (U i = 0; i < u.slots.size(); ++i) {
         const auto& slot = u.slots[i];
-        if (slot.role == SlotSite::Role::Product && slot.node == work.node && slot.component == 4) {
+        if (slot.role == SlotSite::Role::Product && (restart || slot.node == work.node) && slot.component == 4) {
           ++stores;
           EXPECT_EQ(u.graph.slots[i].bytes, std::uint64_t(report[5]) * sizeof(U)) << "edge store, step " << k;
         }
       }
       ASSERT_EQ(stores, 1u);
-      if (!replay && k == 3) {
+      if (!replay && k == fail_step) {
         failed = j.segment;
         if (fault == Fault::NodeAndEdge) {
           report[0] = report[1];
@@ -144,7 +199,7 @@ struct Pools {
         }
         nodes = report[1] + report[2];
       }
-      if (!replay && k == (fault == Fault::NodeAndEdge ? 6u : 3u)) {
+      if (!replay && k == (fault == Fault::NodeAndEdge ? 6u : fail_step)) {
         if (fault != Fault::Queue) {
           report[4] = report[5];
           report[6] = 32;  // two more unresolved pixels
@@ -158,7 +213,7 @@ struct Pools {
       }
       std::memcpy(b.data(), report.data(), sizeof report);
     }
-    for (U k = 0; k < rendered.size(); ++k) EXPECT_EQ(rendered[k], !replay || k >= 3) << k;
+    for (U k = 0; k < rendered.size(); ++k) EXPECT_EQ(rendered[k], !replay || restart || k >= fail_step) << k;
   }
 };
 
@@ -548,7 +603,9 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split, bo
 }
 
 enum class Schedule { Default, Tight, Large };
-void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool control = false) {
+void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool control = false,
+                  int restart_at = -1) {
+  const bool restart = restart_at >= 0;
   const bool edges_only = fault == Fault::Edge;
   const bool large = schedule == Schedule::Large;
   const bool tight = schedule == Schedule::Tight;
@@ -572,6 +629,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
   register_today_kinds(r);
   register_engine_forms(r);
   register_graph_tuning(r);
+  ASSERT_TRUE(r.add_tuning({"recycle_views", [](const gpu::DeviceFacts&, gpu::DeviceClass) { return 0ull; }, {0, 1}}));
   if (control) {
     ASSERT_TRUE(large);
     ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
@@ -591,6 +649,12 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
   stream->name = "stream_steps";
   stream->value = 1;
   preset->tuning->entries.push_back(std::move(stream));
+  if (restart) {
+    auto option = std::make_unique<schema::TuningEntryT>();
+    option->name = "recycle_views";
+    option->value = 1;
+    preset->tuning->entries.push_back(std::move(option));
+  }
   if (tight) {
     auto limit = std::make_unique<schema::TuningEntryT>();
     limit->name = "dispatch_ns";
@@ -662,22 +726,24 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       ASSERT_EQ(inst.instance->units.front().judged.size(), 8u);
       const bool apple = cls == gpu::DeviceClass::AppleTile;
       ASSERT_NO_FATAL_FAILURE(check_rows(*inst.instance, apple ? 8'000'000'000ull : 0, apple, control));
-      std::cout << "4K cold W3d 8 views " << gpu::className(cls) << " trace reservation "
-                << inst.instance->units.front().reservation.total() << " bytes\n";
+      if (restart) ASSERT_NO_FATAL_FAILURE(check_recycled(*inst.instance, *ctx.plan));
+      std::cout << (restart ? "recycled " : "stored ") << "4K cold W3d 8 views " << gpu::className(cls) << " trace reservation "
+                << inst.instance->units.front().reservation.total() << " bytes, 8GiB budget fits "
+                << (8ull << 30) / inst.instance->units.front().reservation.total() << " frames\n";
       continue;
     }
-    ASSERT_NO_FATAL_FAILURE(check_pick(*trace, ctx, *desc));
+    if (!restart || !restart_at) ASSERT_NO_FATAL_FAILURE(check_pick(*trace, ctx, *desc));
     auto inst = instantiate(ctx);
     ASSERT_TRUE(inst.instance) << inst.error;
     ASSERT_EQ(inst.instance->units.size(), 1u);
     auto a = d.admit(d.frameBudget(), inst.instance->units.front().reservation);
     ASSERT_TRUE(a.frame) << a.what;
-    Pools pools{fault};
+    Pools pools{fault, restart ? U(restart_at) : 3u, restart};
     for (bool replay : {false, true}) {
       SCOPED_TRACE(replay ? "replay" : "original");
       const auto& instance = *inst.instance;
       const auto& u = instance.units.front();
-      ASSERT_EQ(u.judged.size(), replay ? 5u : 8u);
+      ASSERT_EQ(u.judged.size(), replay && !restart ? 5u : 8u);
       if (replay) {
         ASSERT_EQ(u.continues, 0u);
         if (auto more = growth(u, *a.frame)) {
@@ -693,7 +759,8 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       const auto each = sizeof(StepUniforms) + sizeof(DrawRecord) * view.record_count +
                         sizeof(CardGlyph) * view.glyphs.size() + sizeof(float) * view.curves.size() +
                         sizeof(U) * view.words.size() + 26 * sizeof(U);  // six guarded counters and diagnostics
-      EXPECT_EQ(attempt.view_stream_bytes, each * (replay ? 5 : 8) + (replay || edges_only ? 0 : sizeof(U) * view.entities.size()));
+      EXPECT_EQ(attempt.view_stream_bytes, each * (replay && !restart ? 5 : 8) +
+                (edges_only || (replay && (!restart || restart_at > 0)) ? 0 : sizeof(U) * view.entities.size()));
       EXPECT_EQ(attempt.view_prepares, 0u);
       EXPECT_EQ(attempt.mesh_upload_bytes, 0u);
       // With IDs, the retry can carry the opening pick and lose its IDs
@@ -703,7 +770,11 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       ASSERT_TRUE(record(instance, 0, *rec, d, ctx, &why)) << why;
 
       if (tight) ASSERT_NO_FATAL_FAILURE(check_rows(instance, 50'000'000, true));
-      ASSERT_NO_FATAL_FAILURE(check_fold(instance, *ctx.plan, replay));
+      if (restart) {
+        ASSERT_NO_FATAL_FAILURE(check_recycled(instance, *ctx.plan));
+      } else {
+        ASSERT_NO_FATAL_FAILURE(check_fold(instance, *ctx.plan, replay));
+      }
       ASSERT_NO_FATAL_FAILURE(pools.inject(*trace, *rec, instance, frame->producers.view->view3d, replay));
       std::vector<gpu::SegmentRef> refs;
       for (U k = 0; k < u.graph.segments.size(); ++k) refs.push_back({rec, k});
@@ -756,6 +827,14 @@ TEST(View3dRecord, EdgeOnlyGrowthRewritesTheGuardWithoutResizingPrivateSlots) {
 TEST(View3dRecord, QueueOverflowAloneRegrowsTheTicketStoreAndKeepsThreeViews) {
   check_replay(Fault::Queue);
   check_replay(Fault::Queue, Schedule::Tight);
+}
+
+TEST(View3dRecord, RecycleOnlyAfterTheFinalBandAndRestartEveryOverflowFromZero) {
+  check_replay(Fault::Queue, Schedule::Large, false, 0);
+  for (int k = 0; k < 8; ++k) {
+    SCOPED_TRACE(k);
+    ASSERT_NO_FATAL_FAILURE(check_replay(Fault::Queue, Schedule::Tight, false, k));
+  }
 }
 
 TEST(View3dRecord, DefaultBoundCutsOnlyTheResolveAt4KOnApple) {
