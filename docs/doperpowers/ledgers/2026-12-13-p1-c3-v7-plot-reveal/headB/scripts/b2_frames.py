@@ -1,15 +1,20 @@
-"""B2 (C3 V7 head B; run on palladion-cpu at 07:30Z, trunk 7444e3931 against the head ec4bc9cc9, out/b2_frames.txt and
-.json): a traced plot's reveal on the built head against trunk and the release, section 9.1's
+"""B2 (C3 V7 head B; on palladion-cpu: the smooth cases at ec4bc9cc9 on 2026-12-13 at 07:30Z; every case after the A2
+merge, 7f363f177, on 2026-12-14 at 04:28Z, out/b2_frames.txt and .json; the pole cases without A2, cd03eaeab, at 04:24Z,
+out/b2_poles_without_a2.txt and .json; trunk 7444e3931 throughout): a traced plot's reveal on the built head against trunk and the release, section 9.1's
 comparison with the real cut in place of the emulation. Each tree's SDK writes its wires (b2_wires.py), its pld-ir
 builds them and its pld-overlay-pdl and pld-tier0 render them (CPU, 1920x1080). Read with tests/parity/measure.py
 (A3's procedure): the white ink's box, whole and in the 0.6-unit window about the end that the design's engine run
 used (e6b_engine.json); the release's readings are the design's Cairo run (e6_release.json). At alpha 1 the head's
 frame is compared with the never-revealed plot's, pixel for pixel.
+A frame a tree's tools refuse is recorded with the refusal, not compared. For the pole cases (named exception: compared
+with trunk only) the head's frames either side of each pole are kept as quarter-size pictures.
     python3 b2_frames.py <before tree> <after tree> <e6b_engine.json> <e6_release.json> <out dir> [case ...]"""
 import json
 import os
+import struct
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -41,16 +46,35 @@ def build(label, stem):
     return p
 
 
+POLES = {"tan_breaks": {58, 59, 182, 183}, "tan_traced_only": {59, 182}, "inv_break": {120, 121}}
+refused = {}
+
+
 def render(label, package, frame):
     tree, stem = TREES[label], OUT / label / f"r{frame}"
     pdl = stem.with_suffix(".pdl")
-    run(tree / "build/release/bin/pld-overlay-pdl", package, "--frame", frame, "--size", f"{W}x{H}", "--out", pdl)
-    run(tree / "build/release/bin/pld-tier0", "render", pdl, "--out", stem, "--frames", "0")
+    try:
+        run(tree / "build/release/bin/pld-overlay-pdl", package, "--frame", frame, "--size", f"{W}x{H}", "--out", pdl)
+        run(tree / "build/release/bin/pld-tier0", "render", pdl, "--out", stem, "--frames", "0")
+    except subprocess.CalledProcessError as e:
+        refused[label] = f"{Path(e.cmd[0]).name} exited {e.returncode}: {(e.stderr or '').strip()[-200:]}"
+        return None
     (raw,) = (OUT / label).glob(f"r{frame}_f*_s*.f32")
     rgba = np.fromfile(raw, dtype="<f4").reshape(H, W, 4)
     raw.unlink()
     pdl.unlink()
     return np.round(np.clip(rgba[:, :, :3], 0.0, 1.0) * 255).astype(np.uint8)
+
+
+def png(path, a):
+    a = a.reshape(H // 4, 4, W // 4, 4, 3).mean((1, 3)).astype(np.uint8)
+    h, w, _ = a.shape
+    raw = b"".join(b"\x00" + a[y].tobytes() for y in range(h))
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
 def reading(img, window=None):
@@ -74,7 +98,14 @@ for name in release:
     print(f"== {name}: {len(frames)} frames", flush=True)
     for j in frames:
         win = engine_run[name]["frames"][str(j)]["window"]
+        refused.clear()
         T, B = render("trunk", pk["trunk"], j), render("head", pk["head"], j)
+        if T is None or B is None:
+            row[j] = dict(refused=dict(refused))
+            print(f"  {j:3d}: refused: {refused}", flush=True)
+            continue
+        if j in POLES.get(name, ()):
+            png(OUT / f"head_{name}_{j}.png", B)
         d = np.abs(T.astype(int) - B.astype(int)).max(2)
         rel = release[name][str(j)]
         t_whole, b_whole = reading(T), reading(B)
