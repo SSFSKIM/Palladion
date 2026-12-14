@@ -1181,6 +1181,184 @@ TEST(Reads, AStoredProductOfAnotherDescriptionIsRefusedByName) {
 }
 
 
+// ---- Records: a table of records, read whole ---------------------------------------------------------------------
+
+ProductType records() { return {Domain::Data, Structure::Records, Coverage::None, {}}; }
+
+/// t.rec.make (stage 1: a table of `rows` records of 16 bytes, its size from Sizes.outputs unless `unsized`, with a
+/// reach of `reach`), t.rec.use (stage 6: `in` and a Records `table`), the byte form t.records; with `make_form` and
+/// `use_forms` as the implementations' forms.
+struct RecordsWorld {
+  World w;
+  std::string error;  // the first registration refused
+  explicit RecordsWorld(std::string make_form = "t.records", std::vector<std::string> use_table = {},
+                        bool unsized = false, std::uint32_t reach = 0) {
+    Component rows;
+    rows.name = "rows";
+    rows.kind = gpu::SlotKind::Bytes;
+    rows.record_bytes = 16;
+    w.r.add_form({"t.records", {rows}, "", false});
+    NodeKind make;
+    make.id = "t.rec.make";
+    make.stage = Stage::Data;
+    make.params = {u32("rows")};
+    make.output = fixed(records());
+    if (reach) {
+      make.reach = [reach](std::span<const Value>) { return reach; };
+      make.entity = EntityRule::Keep;
+    }
+    w.r.add_kind(std::move(make));
+    NodeKind use;
+    use.id = "t.rec.use";
+    use.stage = Stage::Frame;
+    use.inputs = {port("in", display()), port("table", records())};
+    use.output = as_port(0);
+    w.r.add_kind(std::move(use));
+    Implementation m = impl("t.rec.make", "t.rec.make", "", {make_form, "", {}}, generic);
+    if (!unsized)
+      m.exec.sizes = [](const SizeContext& c) {
+        Sizes s;
+        s.outputs = {{std::uint64_t(c.nodes[0]->params[0].u) * 16}};
+        return s;
+      };
+    const auto add_one = [&](Implementation i) {
+      std::string e;
+      if (!w.r.add_implementation(std::move(i), &e) && error.empty()) error = e;
+    };
+    add_one(std::move(m));
+    if (error.empty()) line(w.r, "t.rec.make", {"t.rec.make"});
+    add_one(impl("t.rec.use", "t.rec.use", "", {"t.rgba16", "", {{}, use_table}}, generic));
+    if (error.find("t.rec.use") == std::string::npos) line(w.r, "t.rec.use", {"t.rec.use"});
+  }
+  /// fill -> use.in, make(rows) -> use.table; use is the picture, under an encode root.
+  BuildResult graph(std::uint32_t rows = 37) const {
+    GraphBuilder b(*w.snapshot());
+    const NodeRef use = b.add("t.rec.use", {}, {{Input::of(b.add("t.fill", den1()))}, {Input::of(b.add("t.rec.make", {Value::u32(rows)}))}});
+    b.picture(use);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(use)}}));
+    return b.build();
+  }
+};
+
+// A Records product is a byte slot whose size is its implementation's Sizes.outputs, read whole by its consumer.
+TEST(Records, AProducerAndAConsumerLowerAndInstantiate) {
+  RecordsWorld rw;
+  ASSERT_EQ(rw.error, "");
+  const BuildResult b = rw.graph(37);
+  ASSERT_TRUE(b.graph) << (b.errors.empty() ? "" : b.errors[0].to_string());
+  const ResolvedPreset pr = rw.w.preset();
+  const Planned p = plan_of(*b.graph, pr, rw.w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  bool typed = false;
+  for (const PlanNode& n : p.plan->nodes)
+    if (n.shape.kind == "t.rec.make") typed = n.shape.type.structure == Structure::Records;
+  EXPECT_TRUE(typed);
+  FixedResolver keep(rw.w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(rw.w.context(*b.graph, p.canonical, *p.plan, pr, keep));
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units.back();
+  const std::int64_t s = slot_of(u, "t.records.rows");
+  ASSERT_GE(s, 0);
+  EXPECT_EQ(u.graph.slots[std::size_t(s)].kind, gpu::SlotKind::Bytes);
+  EXPECT_EQ(u.graph.slots[std::size_t(s)].bytes, 37u * 16u);
+}
+
+// T1 both ways: a Records product into a PerPixel port, and a picture into a Records port.
+TEST(Records, ARecordsProductFeedsOnlyARecordsPortAndARecordsPortReadsOnlyRecords) {
+  RecordsWorld rw;
+  ASSERT_EQ(rw.error, "");
+  GraphBuilder a(*rw.w.snapshot());
+  const NodeRef t = a.add("t.tint", tint(0.2f), {{Input::of(a.add("t.rec.make", {Value::u32(4)}))}});
+  a.picture(t);
+  a.root(RootKind::Output, a.add("t.encode", {}, {{Input::of(t)}}));
+  const BuildResult ra = a.build();
+  EXPECT_FALSE(ra.graph);
+  EXPECT_EQ(ra.rules(), (std::vector<std::string>{"T1"}));
+  GraphBuilder b(*rw.w.snapshot());
+  const NodeRef f = b.add("t.fill", den1());
+  const NodeRef u = b.add("t.rec.use", {}, {{Input::of(f)}, {Input::of(b.add("t.fill", den1()))}});
+  b.picture(u);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(u)}}));
+  const BuildResult rb = b.build();
+  EXPECT_FALSE(rb.graph);
+  EXPECT_EQ(rb.rules(), (std::vector<std::string>{"T1"}));
+}
+
+// A texture or surface form for Records is refused by name: on a port reading Records when the implementation is
+// registered; for a product of that structure when the plan is lowered (a kind's output type is a function of the
+// graph, so registration cannot know it).
+TEST(Records, ATextureOrSurfaceFormForRecordsIsRefusedByName) {
+  {
+    RecordsWorld rw("t.records", {"t.rgba16"});
+    EXPECT_NE(rw.error.find("t.rec.use"), std::string::npos) << rw.error;
+    EXPECT_NE(rw.error.find("'t.rgba16'"), std::string::npos) << rw.error;
+    EXPECT_NE(rw.error.find("Records"), std::string::npos) << rw.error;
+  }
+  {
+    RecordsWorld rw("t.records", {"t.records"});
+    EXPECT_EQ(rw.error, "") << "a byte form on a Records port is accepted";
+  }
+  for (const char* form : {"t.rgba16", "t.surface8"}) {
+    RecordsWorld rw(form);
+    ASSERT_EQ(rw.error, "") << form;
+    const BuildResult b = rw.graph();
+    ASSERT_TRUE(b.graph) << form;
+    const Planned p = plan_of(*b.graph, rw.w.preset(), rw.w.r);
+    EXPECT_FALSE(p.plan) << form;
+    EXPECT_NE(p.error.find("t.rec.make"), std::string::npos) << p.error;
+    EXPECT_NE(p.error.find(std::string("'") + form + "'"), std::string::npos) << p.error;
+    EXPECT_NE(p.error.find("Records"), std::string::npos) << p.error;
+  }
+}
+
+// No raster sizes a Records product: an implementation that gives no Sizes.outputs for it is refused by name, where a
+// byte form of a raster product would take the raster's records.
+TEST(Records, ARecordsProductWithNoSizeIsRefusedByName) {
+  RecordsWorld rw("t.records", {}, true);
+  ASSERT_EQ(rw.error, "");
+  const BuildResult b = rw.graph();
+  ASSERT_TRUE(b.graph);
+  const ResolvedPreset pr = rw.w.preset();
+  const Planned p = plan_of(*b.graph, pr, rw.w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver keep(rw.w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(rw.w.context(*b.graph, p.canonical, *p.plan, pr, keep));
+  EXPECT_FALSE(in.instance);
+  EXPECT_NE(in.error.find("t.rec.make"), std::string::npos) << in.error;
+  EXPECT_NE(in.error.find("Records"), std::string::npos) << in.error;
+}
+
+// Reach is pixels of the output's raster: a node that writes Records has none, so a reach on it is refused (T11). On a
+// node that reads Records and writes a raster, reach bounds what it does to its raster inputs; the table is read whole
+// whatever the reach, so nothing refuses it there.
+TEST(Records, AReachOnANodeThatWritesRecordsIsRefused) {
+  RecordsWorld rw("t.records", {}, false, 2);
+  ASSERT_EQ(rw.error, "");
+  const BuildResult b = rw.graph();
+  EXPECT_FALSE(b.graph);
+  EXPECT_EQ(b.rules(), (std::vector<std::string>{"T11"}));
+}
+
+// A Records port declares no raster, coverage or resampling: none applies to a table.
+TEST(Records, ARecordsPortWithARasterCoverageOrResamplingIsNotRegistered) {
+  for (int k = 0; k < 3; ++k) {
+    Registry r;
+    NodeKind use;
+    use.id = "t.rec.bad";
+    use.stage = Stage::Frame;
+    PortDecl table = port("table", records());
+    if (k == 0) table.raster = frame_raster();
+    if (k == 1) table.coverage = Coverage::Overlay;
+    if (k == 2) table.resampled = true;
+    use.inputs = {port("in", display()), table};
+    use.output = as_port(0);
+    std::string e;
+    EXPECT_FALSE(r.add_kind(std::move(use), &e)) << k;
+    EXPECT_NE(e.find("'table'"), std::string::npos) << e;
+    EXPECT_NE(e.find("Records"), std::string::npos) << e;
+  }
+}
+
 // ---- The layer's threading model (M3, part 1) -------------------------------------------------------------------
 
 /// A device that forwards every call and counts the ones that create a driver object or device memory: what a steady

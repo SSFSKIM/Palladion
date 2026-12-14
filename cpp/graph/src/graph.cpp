@@ -421,7 +421,9 @@ BuildResult GraphBuilder::build() const {
         c.error("T2", port.name,
                 std::string(k.conversion == Conversion::None ? "a kind that converts nothing" : "this conversion") +
                     " turns " + name(port.domain) + " into " + name(out.domain));
-      if (coarseness(out.structure) > coarseness(port.structure)) {
+      // Records is outside the order of structures: a table is no coarser or finer than a raster.
+      if (port.structure != Structure::Records && out.structure != Structure::Records &&
+          coarseness(out.structure) > coarseness(port.structure)) {
         const bool own_resolve = k.conversion == Conversion::View3d;
         const bool composite = k.conversion == Conversion::Composite && out.domain == Domain::DisplayLinear;
         if (!own_resolve && !composite)
@@ -444,12 +446,14 @@ BuildResult GraphBuilder::build() const {
     // T6: every image input shares the node's raster. A rendered image reaches another raster only through a
     // render-to-texture kind, whose product is Data (T2), read on a port declared resampled; on a Data port not so
     // declared, a render-to-texture product is held to the node's raster, and any other Data product is read by
-    // coordinates the kernel chooses, at whatever raster it has.
-    for (std::size_t p = 0; p < a.inputs.size(); ++p) {
+    // coordinates the kernel chooses, at whatever raster it has. A table of records (Records) has no raster: none is
+    // compared on a Records edge, nor with the raster of a node that writes Records.
+    for (std::size_t p = 0; p < a.inputs.size() && out.structure != Structure::Records; ++p) {
       const PortDecl& port = k.inputs[p];
       for (std::size_t e = 0; e < a.inputs[p].size(); ++e) {
         const Input& in = a.inputs[p][e];
-        if (!in_types[p][e]) continue;
+        if (!in_types[p][e] || in_types[p][e]->structure == Structure::Records || port.structure == Structure::Records)
+          continue;
         const std::optional<std::uint32_t> from = producer(in);
         if (port.resampled) {
           const bool rtt = from && kinds[alias[*from]]->conversion == Conversion::RenderToTexture;
@@ -483,7 +487,10 @@ BuildResult GraphBuilder::build() const {
 
     // T11: a node that moves or spreads pixels says what it does to ids.
     const std::uint32_t reach = k.reach && params_ok ? k.reach(a.params) : 0;
-    if (reach != 0 && !k.entity)
+    // Reach is in pixels of the output's raster, and a node that writes Records has none.
+    if (reach != 0 && out.structure == Structure::Records)
+      c.error("T11", {}, "a reach of " + std::to_string(reach) + " pixels, and the node writes Records, which has no pixels");
+    else if (reach != 0 && !k.entity)
       c.error("T11", {}, "a reach of " + std::to_string(reach) + " pixels and no entity rule");
 
     // T9: at its identity the node is absent and its consumers read its identity input, which must be there to read
