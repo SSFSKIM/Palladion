@@ -16,3 +16,6 @@ add_custom_command(OUTPUT ${_modules}
   DEPENDS ${_sources} bind.py raster.slang resolve.slang VERBATIM)
 # Match the production compiler's contraction policy; no graph fusion of these modules.
 pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders SOURCES ${_modules})
+
+pld_gpu_shader_library(pld_view3d_control_shaders NAMESPACE palladion::render::view3d::check
+  SOURCES control.slang)
