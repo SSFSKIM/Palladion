@@ -1479,5 +1479,91 @@ TEST(StaticPath, DiscreteStepClips) {
   }
 }
 
+TEST(StaticPath, StillDrawsBesideAMoverAreCountedAtEveryStep) {
+  // Still nodes under the view group beside one that moves: the frame keeps every shutter step, and a
+  // still node draws at each later step what it drew at the first (Realizer::overlay shares those
+  // draws). The bytes are the reference path's, and so are K5.d's counts in every form, each still
+  // draw counted at every step: written re-based (Rebased), or past the switch and culled (Switch,
+  // the far square, 5,000 frame units out).
+  for (RebaseForm form : {RebaseForm::Switch, RebaseForm::Plain, RebaseForm::Rebased}) {
+    Package s;
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    const auto iv = s.frames(10);
+    s.t().root = iv;
+    auto styled = [&](double x) {
+      const auto p = s.path(view, unit_square());
+      s.base(p, P::Translation, constant({x, 0, 0}));
+      s.base(p, P::FillColor, constant({0.2, 0.4, 0.8}));
+      s.base(p, P::FillOpacity, constant({1}));
+      s.base(p, P::StrokeWidth, constant({0.05}));
+      s.base(p, P::StrokeOpacity, constant({1}));
+      return p;
+    };
+    for (int k = 0; k < 4; ++k) styled(0.5 * k);
+    styled(5000);
+    const auto mover = styled(-2);
+    s.tween(mover, P::Translation, iv, constant({-2, 0, 0}), constant({-1, 1, 0}));
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    set_rebase_form(*e, form);
+    using Counts = std::array<std::uint64_t, 3>;
+    auto counts = [&] { return Counts{rebased_draws(*e), culled_draws(*e), switched_draws(*e)}; };
+    auto delta = [](const Counts& a, const Counts& b) { return Counts{b[0] - a[0], b[1] - a[1], b[2] - a[2]}; };
+    std::map<std::uint32_t, Counts> reference;
+    for (std::uint32_t steps : {1u, 8u}) {
+      ir::Diagnostics d, r;
+      const Counts c0 = counts();
+      const auto got = e->snapshot(3, steps, d);
+      const Counts fast = delta(c0, counts());
+      set_static_path(false);
+      const Counts c1 = counts();
+      const auto want = e->snapshot(3, steps, r);
+      reference[steps] = delta(c1, counts());
+      set_static_path(true);
+      ASSERT_TRUE(got && want) << int(form) << " steps " << steps << "\n" << messages(d) << messages(r);
+      EXPECT_EQ(*got, *want) << int(form) << " steps " << steps;
+      EXPECT_EQ(root(*got).overlay()->steps()->size(), steps) << int(form);
+      EXPECT_EQ(fast, reference[steps]) << int(form) << " steps " << steps;
+    }
+    for (std::size_t k = 0; k < 3; ++k) EXPECT_EQ(reference[8][k], 8 * reference[1][k]) << int(form) << " count " << k;
+    if (form == RebaseForm::Rebased) EXPECT_GT(reference[1][0], 0u);
+    if (form == RebaseForm::Switch) EXPECT_EQ(reference[1][1], 2u) << "the far square's fill and stroke, culled";
+  }
+}
+
+TEST(StaticPath, AnUnresolvedStillCurveBesideAMoverIsNamedAtEveryStep) {
+  // AnUnresolvedCurveIsNamedAtEveryStep's curve beside a moving square: the frame keeps every step,
+  // and the still curve, drawn at later steps as at the first, is named at each step's time. A
+  // still square beside them is drawn at later steps as step 0's objects, so the refused frame
+  // also leaves with borrowed draws in its tree (FrameObjects).
+  Package s;
+  const auto iv = s.frames(3);
+  s.t().root = iv;
+  const E t = s.b.param(0);
+  s.curve(0, t, sin(t * std::ldexp(3.141592653589793, 20)), 0, 1);
+  const auto still = s.path(0, unit_square());
+  s.base(still, P::Translation, constant({2, 0, 0}));
+  s.base(still, P::FillOpacity, constant({1}));
+  const auto mover = s.path(0, unit_square());
+  s.base(mover, P::FillOpacity, constant({1}));
+  s.tween(mover, P::Translation, iv, constant({0, 0, 0}), constant({1, 0, 0}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (std::uint32_t steps : {1u, 8u}) {
+    ir::Diagnostics d, r;
+    EXPECT_FALSE(e->snapshot(1, steps, d));
+    set_static_path(false);
+    EXPECT_FALSE(e->snapshot(1, steps, r));
+    set_static_path(true);
+    EXPECT_EQ(messages(d), messages(r));
+    EXPECT_EQ(d.items().size(), steps);
+  }
+}
+
 }  // namespace
 }  // namespace palladion::eval::test
