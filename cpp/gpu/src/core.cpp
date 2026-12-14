@@ -715,6 +715,9 @@ public:
     TableIndex index_ = kNoTableIndex;
     TextureDesc desc_;  // a texture's
     std::atomic<bool> retired{false};
+    // Under the lock: a staged copy's commit is recording it outside the lock (StagedImpl::commit). The one writer:
+    // another commit and publish() are refused meanwhile, and the commit publishes nothing if the range was retired.
+    bool committing = false;
     bool copyFailed = false;  // its staged copy did not complete cleanly (retire() does not hide it from readers)
 };
 
@@ -1308,7 +1311,8 @@ public:
         if (!k.armed.load(std::memory_order_acquire)) return;
         std::unique_lock<std::mutex> l(k.m);
         if (!k.armed) return;
-        if (p == ParkPoint::PipelineCreate && k.parked) return;  // only the first arrival is held there
+        // Only the first arrival is held there.
+        if ((p == ParkPoint::PipelineCreate || p == ParkPoint::Commit || p == ParkPoint::Pin) && k.parked) return;
         k.parked = true;
         k.cv.notify_all();
         k.cv.wait(l, [&] { return !k.armed; });
@@ -1364,7 +1368,7 @@ public:
         std::atomic<bool> armed{false};
         bool parked = false;
     };
-    Park parks_[5];  // by ParkPoint
+    Park parks_[7];  // by ParkPoint
     // The reclaim step's state (under the lock).
     std::vector<Retired> retired_;
     Serial heldNext_ = 0;  // the smallest `after` of what the backend held (0: none): its delivery wakes the reclaim step
@@ -1840,7 +1844,7 @@ TableIndex RangeImpl::index() const {
 
 bool RangeImpl::publish() {
     DeviceLock l(dev_->m_);
-    if (state_ != RangeState::Allocated) return false;
+    if (state_ != RangeState::Allocated || committing) return false;
     state_ = RangeState::Published;
     return true;
 }
@@ -1874,7 +1878,15 @@ bool StagedImpl::commit() {
     bool transfer = false;
     {
         DeviceLock l(dev_->m_);
-        if (!alloc.id || range_->state_ != RangeState::Allocated) return false;
+        if (!alloc.id) return false;
+        if (range_->state_ != RangeState::Allocated || range_->committing) {
+            // Another writer won (a commit, publish() or retire()): this copy is given up now, its staging back to the
+            // pool and its charge to the budget.
+            dev_->giveStaging(std::exchange(alloc, {}));
+            dev_->resident_->credit(std::exchange(charged, 0));
+            return false;
+        }
+        range_->committing = true;  // the one writer until it is queued or given up
         staging = alloc;
         alloc = {};  // a second commit finds nothing to commit
         up.range = range_->alloc.id, up.offset = 0, up.bytes = range_->bytes_, up.label = range_->label_;
@@ -1882,6 +1894,16 @@ bool StagedImpl::commit() {
         up.texture = range_->texture_, up.desc = range_->desc_;
         transfer = dev_->opts_.transferQueue && dev_->facts_.transferQueue && dev_->api_ == Api::Vulkan;
     }
+    dev_->parkAt(DeviceImpl::ParkPoint::Commit);  // testing: a commit held while it records outside the lock
+    // Retired while it recorded: the copy is given up, its staging back to the pool and its charge to the budget.
+    const auto givenUp = [&] {
+        range_->committing = false;
+        if (!range_->retired) return false;
+        dev_->giveStaging(staging);
+        dev_->resident_->credit(charged);
+        charged = 0;
+        return true;
+    };
     std::shared_ptr<NativeUpload> native;
     if (!transfer) {
         std::vector<Command> lowered(1);
@@ -1895,27 +1917,37 @@ bool StagedImpl::commit() {
         std::shared_ptr<SubmissionRec> rec;
         Deferred d;
         std::unique_lock<SubmitMutex> order = submitters(dev_->submitM_);
+        bool gone = false;
         {
             DeviceLockInto l(dev_->m_, d);
-            range_->state_ = RangeState::Uploading;
-            rec = std::make_shared<SubmissionRec>();
-            rec->queue = 1;
-            SubmissionState& s = dev_->newSubmission(rec);
-            dev_->queuedUploads_.push_back({range_, staging, charged, up, nullptr});
-            dev_->headUploads(*rec, s, rec->serial);
-            dev_->lastTransfer_ = rec->serial;
-            charged = 0;
+            gone = givenUp();
+            if (!gone) {
+                range_->state_ = RangeState::Uploading;
+                rec = std::make_shared<SubmissionRec>();
+                rec->queue = 1;
+                SubmissionState& s = dev_->newSubmission(rec);
+                dev_->queuedUploads_.push_back({range_, staging, charged, up, nullptr});
+                dev_->headUploads(*rec, s, rec->serial);
+                dev_->lastTransfer_ = rec->serial;
+                charged = 0;
+            }
         }
-        dev_->handToBackend(rec);
+        if (!gone) dev_->handToBackend(rec);
         order.unlock();
         runAll(d);
-        return true;
+        return !gone;
     }
-    DeviceLock l(dev_->m_);
-    range_->state_ = RangeState::Uploading;
-    dev_->queuedUploads_.push_back({range_, staging, charged, up, std::move(native)});
-    charged = 0;
-    return true;
+    {
+        DeviceLock l(dev_->m_);
+        if (!givenUp()) {
+            range_->state_ = RangeState::Uploading;
+            dev_->queuedUploads_.push_back({range_, staging, charged, up, std::move(native)});
+            charged = 0;
+            return true;
+        }
+    }
+    native.reset();  // the given-up copy's command buffer, with no lock held
+    return false;
 }
 
 // ---- Products -------------------------------------------------------------------------------------------------------

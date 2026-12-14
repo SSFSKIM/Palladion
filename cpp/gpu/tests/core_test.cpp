@@ -2583,6 +2583,55 @@ TEST(Submit, ASegmentRejectedInItsHookFailsItsSubmission) {
 
 // A closing device calls no waiter: a staged upload committed and not flushed, its handles dropped, keeps its range
 // until the device closes, and the range's credit then wakes no one.
+// A staged copy is its range's one writer while it records outside the lock (whole-layer read C1): a second commit of
+// the same range, and publish(), are refused meanwhile, so nothing sets an Uploading range over a Published one; a range
+// retired meanwhile gets no copy, and the copy's staging and charge go back at once.
+TEST(Uploads, AStagedCopyIsTheRangesOneWriterWhileItRecords) {
+    enum Other { SecondCommit, Publish, Retire };
+    for (Other other : {SecondCommit, Publish, Retire}) {
+        SCOPED_TRACE(int(other));
+        Fixture f;
+        auto range = f.d().allocate(f.d().residentBudget(), 4 * KiB, "r");
+        ASSERT_EQ(range->state(), RangeState::Allocated);
+        auto s1 = f.d().stage(range);
+        auto s2 = f.d().stage(range);
+        ASSERT_FALSE(s1->bytes().empty());
+        ASSERT_FALSE(s2->bytes().empty());
+        const uint64_t charged = f.d().residentBudget().used();  // the range and two copies' staging
+        auto& core = detail::coreOf(f.d());
+        core.armPark(detail::Core::ParkPoint::Commit);
+        bool first = false;
+        std::thread committer([&] { first = s1->commit(); });
+        const bool parked = core.waitParked(detail::Core::ParkPoint::Commit, 5000);
+        bool won = false;
+        if (parked) {
+            if (other == SecondCommit) {
+                won = s2->commit();
+                f.d().flushUploads();
+                f.t->completeAll();
+            } else if (other == Publish) {
+                won = range->publish();
+            } else {
+                range->retire();
+            }
+        }
+        core.releasePark(detail::Core::ParkPoint::Commit);
+        committer.join();
+        ASSERT_TRUE(parked);
+        f.d().flushUploads();
+        f.t->completeAll();
+        if (other == Retire) {
+            EXPECT_FALSE(first) << "a retired range got its copy";
+            EXPECT_EQ(range->state(), RangeState::Retired);
+            EXPECT_EQ(f.d().residentBudget().used(), charged - 4 * KiB) << "the given-up copy's charge stayed";
+        } else {
+            EXPECT_FALSE(won) << "a second writer won while the copy recorded";
+            EXPECT_TRUE(first);
+            EXPECT_EQ(range->state(), RangeState::Published);
+        }
+    }
+}
+
 TEST(Device, AClosingDeviceCallsNoWaiter) {
     bool called = false;
     {
