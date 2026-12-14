@@ -386,6 +386,23 @@ struct FrameSteps {
 /// instant and the settings.
 enum class RebaseForm : std::uint8_t { Switch, Plain, Rebased };
 
+/// Marks the subtree of `node` (through `children`) under a box read in a frame: `mark(m)` for
+/// each node not `marked(m)` already, whose subtree is then marked too. True when it marked one.
+template <class Marked, class Mark>
+bool mark_framed_subtree(std::uint32_t node, const std::vector<std::vector<std::uint32_t>>& children, Marked&& marked,
+                         Mark&& mark) {
+  bool any = false;
+  for (std::vector<std::uint32_t> stack{node}; !stack.empty();) {
+    const std::uint32_t m = stack.back();
+    stack.pop_back();
+    if (marked(m)) continue;  // its subtree is marked
+    mark(m);
+    any = true;
+    stack.insert(stack.end(), children[m].begin(), children[m].end());
+  }
+  return any;
+}
+
 struct SceneEvaluator::Impl {
   const ir::Container* container = nullptr;  // `verified`, or the caller's when it was Full
   ir::Container verified;
@@ -452,6 +469,17 @@ struct SceneEvaluator::Impl {
     std::int64_t frame = 0;
   };
   mutable StepMisread step_misread;
+  /// Per node (empty for none), whether it lies under a box read in a frame that the external
+  /// step stage first met in a query (step_bake.h): that read marks it as a declared one marks
+  /// NodePrep::in_framed_box, so the two agree. Only the stage sets it, on one thread.
+  mutable std::vector<char> query_framed_box;
+  /// Under a box read in a frame, declared or queried: run_geometry's stretch.
+  bool framed_box(std::uint32_t i) const {
+    return nodes[i].in_framed_box || (!query_framed_box.empty() && query_framed_box[i]);
+  }
+  /// Marks the subtree of `node`, as under a box read in a frame that a query names; true when
+  /// a node was not marked before (what this state has computed may then differ).
+  bool mark_query_framed_box(std::uint32_t node) const;
   /// A StepClip's value at clip-local `local` from its samples in the step stage, by
   /// sample_step's rule: sample 0 is its start (start_of); a sample not yet written records
   /// `step_defect` and gives NaN.
@@ -569,6 +597,12 @@ struct SceneEvaluator::Impl {
   /// `activation` evaluates (a layout pose in a read in a frame follows it).
   void take_reads(const EvalStep& step, const StepScene& scene, const Activation& activation) const;
   void take_reads(std::span<const std::uint32_t> reads, const StepScene& scene, const Activation& activation) const;
+  /// The box of a box read `e` (all six components), as take_reads takes it.
+  std::array<double, 6> read_box(const ReadEntry& e, const StepScene& scene, const Activation& activation) const;
+  /// One read's value, from the steps it waits for having run in `scene`: a read the package
+  /// does not declare (the external step stage, step_bake.h) is taken through this, as
+  /// take_reads takes a declared one.
+  double read_value(const ReadEntry& e, const StepScene& scene, const Activation& activation) const;
   /// The base value of node `node`'s `property` at `t`: what holds where no clip of its track
   /// is in force or held, and what a clip that starts from the current value with no
   /// predecessor starts from. A Morph's fill and stroke (C3 AD15): its bake's at the progress

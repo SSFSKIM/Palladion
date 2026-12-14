@@ -159,6 +159,8 @@ class TrailReach {
   /// A StepTrail whose geometry Composition.reads[`read`] can take (the first the walk finds), or
   /// nothing. Single-threaded.
   std::optional<std::uint32_t> of(std::uint32_t read) const;
+  /// The same for any read by what it names: one the external step stage first meets in a query.
+  std::optional<std::uint32_t> of(const ReadAt& read) const;
 
  private:
   const schema::ScenePackage* package_ = nullptr;

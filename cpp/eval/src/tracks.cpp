@@ -6,6 +6,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 
 #include "palladion/eval/captures.h"
 #include "palladion/eval/expr_graph.h"
@@ -33,6 +34,9 @@ class Resolver {
 
   std::optional<std::vector<Predecessor>> run();
   bool check_structure();
+  /// The external StepClips and the heartbeat, as a whole (check_structure).
+  bool external_whole(bool traced_steps,
+                      const std::optional<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>>& external_order);
 
  private:
   const S::Track& track(std::uint32_t t) const { return *comp_.tracks()->Get(t); }
@@ -176,6 +180,8 @@ bool Resolver::check_structure() {
   const std::uint32_t intervals =
       comp_.timing() && comp_.timing()->intervals() ? comp_.timing()->intervals()->size() : 0;
   bool ok = true;
+  bool traced_steps = false;                                                   // a traced StepClip
+  std::optional<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> external_order;  // the first external's
   // Base values: sorted by id and unique, components, and never from_current().
   for (std::uint32_t i = 0; i < node_count; ++i)
     if (const auto* props = nodes->Get(i)->properties()) {
@@ -208,7 +214,7 @@ bool Resolver::check_structure() {
                                    " components, not " + std::to_string(info->components));
       }
     }
-  if (!comp_.tracks()) return ok;
+  if (!comp_.tracks()) return external_whole(false, std::nullopt) && ok;
   std::set<std::pair<std::uint32_t, int>> seen;
   std::optional<std::set<std::int32_t>> glyph_parents;  // C3 AD9: nodes their Glyph children draw
   auto glyph_parent = [&](std::uint32_t node) {
@@ -289,9 +295,43 @@ bool Resolver::check_structure() {
         case S::ClipContent::StepClip: {  // C3 AD13
           const S::StepClip& st = *cl.content_as_StepClip();
           if (cl.mode() != S::ClipMode::Absolute) ok = invalid(t, c, "a StepClip is an absolute clip") && ok;
-          ok = (st.step() ? check_value(t, c, S::Value::ExprRef, st.step(), "the StepClip's step")
-                          : invalid(t, c, "the StepClip has no step")) &&
-               ok;
+          // An unknown `source` or `state` is refused before this, by the schema's enum check.
+          if (st.source() == S::StepSource::Traced) {
+            traced_steps = true;
+            ok = (st.step() ? check_value(t, c, S::Value::ExprRef, st.step(), "the StepClip's step")
+                            : invalid(t, c, "the StepClip has no step")) &&
+                 ok;
+            if (st.reads() && st.reads()->size())
+              ok = invalid(t, c, "a traced StepClip declares no reads: only an external one does") && ok;
+            break;
+          }
+          // The external form (the stage plan, section 4): the builder's samples, no step.
+          if (!external_order) external_order = {t, c, st.order()};
+          if (st.order() != std::get<2>(*external_order))
+            ok = invalid(t, c, "every external StepClip is one group: its order " + std::to_string(st.order()) +
+                                   " is not track " + std::to_string(std::get<0>(*external_order)) + ", clip " +
+                                   std::to_string(std::get<1>(*external_order)) + "'s " +
+                                   std::to_string(std::get<2>(*external_order))) &&
+                 ok;
+          if (st.step()) ok = invalid(t, c, "an external StepClip has no step: the builder answers its samples") && ok;
+          const std::uint32_t reads = comp_.reads() ? comp_.reads()->size() : 0;
+          const S::ExternalRead* before = nullptr;
+          for (std::uint32_t q = 0; st.reads() && q < st.reads()->size(); ++q) {
+            const S::ExternalRead* r = st.reads()->Get(q);
+            const std::string what = "the external StepClip's read " + std::to_string(q);
+            if (r->read() >= reads)
+              ok = invalid(t, c, what + " names Composition.reads[" + std::to_string(r->read()) + "], past its " +
+                                     std::to_string(reads)) &&
+                   ok;
+            else if (comp_.reads()->Get(r->read())->captured())
+              ok = invalid(t, c, what + " names a captured read: its state carries what `captured` would") && ok;
+            if (before && std::pair(before->read(), std::uint8_t(before->state())) >=
+                              std::pair(r->read(), std::uint8_t(r->state())))
+              ok = invalid(t, c, what + " is out of order or repeated: the reads are sorted by (read, state) and "
+                                        "unique") &&
+                   ok;
+            before = r;
+          }
           break;
         }
         case S::ClipContent::WarpClip: {  // C3 AD8: a map of a point, on the Geometry track only
@@ -310,6 +350,69 @@ bool Resolver::check_structure() {
              ok;
     }
   }
+  return external_whole(traced_steps, external_order) && ok;
+}
+
+bool Resolver::external_whole(bool traced_steps,
+                              const std::optional<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>>& external_order) {
+  const auto* nodes = comp_.nodes();
+  const std::uint32_t node_count = nodes ? nodes->size() : 0;
+  bool ok = true;
+  // The external form, whole: no traced StepClip beside an external one (a bake scene runs
+  // every updater as external; the manifest lift, the stage plan's section 8, is what would
+  // lift this), and its heartbeat: one Tracker marked `heartbeat`, exactly when an external
+  // StepClip exists, under a root, and named by no read.
+  if (traced_steps && external_order)
+    ok = invalid(std::get<0>(*external_order), std::get<1>(*external_order),
+                 "an external StepClip beside a traced one: in a scene with an external updater every updater is "
+                 "external (until the manifest lift)") &&
+         ok;
+  std::int64_t heartbeat = -1;
+  for (std::uint32_t i = 0; i < node_count; ++i) {
+    const S::Tracker* tk = nodes->Get(i)->kind_as_Tracker();
+    if (!tk || !tk->heartbeat()) continue;
+    if (heartbeat >= 0) {
+      ok = node_invalid(i, "node " + std::to_string(i) + " is a second heartbeat (node " + std::to_string(heartbeat) +
+                               " is one)") &&
+           ok;
+      continue;
+    }
+    heartbeat = i;
+    const std::int32_t parent = nodes->Get(i)->parent();
+    if (parent < 0 || nodes->Get(std::uint32_t(parent))->parent() >= 0)
+      ok = node_invalid(i, "node " + std::to_string(i) + ", the heartbeat, is not a child of a root") && ok;
+  }
+  if ((heartbeat >= 0) != bool(external_order))
+    ok = (heartbeat >= 0 ? node_invalid(std::uint32_t(heartbeat), "node " + std::to_string(heartbeat) +
+                                                                     " is a heartbeat in a scene with no external StepClip")
+                         : invalid(std::get<0>(*external_order), std::get<1>(*external_order),
+                                   "an external StepClip in a scene with no heartbeat")) &&
+         ok;
+  // Its pieces: on its Value track (two components), each a marked external StepClip; that they
+  // chain from frame 0 to the scene's end is the stage's to check, on solved spans.
+  if (heartbeat >= 0 && comp_.tracks())
+    for (std::uint32_t t = 0; t < comp_.tracks()->size(); ++t) {
+      const S::Track& tr = *comp_.tracks()->Get(t);
+      if (tr.node() != std::uint32_t(heartbeat) || !tr.clips() || tr.clips()->size() == 0) continue;
+      if (tr.property() != S::PropertyId::Value) {
+        ok = invalid(t, 0, "the heartbeat's track is on " + std::string(S::EnumNamePropertyId(tr.property())) +
+                               ": its pieces are on its Value track") &&
+             ok;
+        continue;
+      }
+      for (std::uint32_t c = 0; c < tr.clips()->size(); ++c) {
+        const S::StepClip* st = tr.clips()->Get(c)->content_as_StepClip();
+        if (!st || st->source() != S::StepSource::Marked)
+          ok = invalid(t, c, "the heartbeat's clip is not a marked external StepClip: its pieces are a chain of them") &&
+               ok;
+      }
+    }
+  if (heartbeat >= 0 && comp_.reads())
+    for (std::uint32_t r = 0; r < comp_.reads()->size(); ++r)
+      if (comp_.reads()->Get(r)->node() == std::uint32_t(heartbeat))
+        ok = node_invalid(std::uint32_t(heartbeat), "Composition.reads[" + std::to_string(r) +
+                                                        "] reads the heartbeat, which nothing reads") &&
+             ok;
   return ok;
 }
 
@@ -328,10 +431,19 @@ void Resolver::zero_length_releases(std::uint32_t t) {
 void Resolver::zero_length_steps(std::uint32_t t) {
   for (std::uint32_t c = 0; c < track(t).clips()->size(); ++c)
     if (clip(t, c).content_type() == S::ClipContent::StepClip && span(t, c).empty()) {
-      ir::Diagnostic& diag = add(ir::code("PACKAGE_INVALID"), t, c,
-                                 subject(t) + ": " + where(t, c) +
-                                     " is a StepClip and solves to zero length: it takes no step. Give its interval a "
-                                     "positive minimum length.");
+      // An external one is the bake scene's record of an updater (the stage page, section 4): one
+      // written at a single frame is refusal 6, a defect of that scene's compile, not the author's.
+      const bool external = clip(t, c).content_as_StepClip()->source() != S::StepSource::Traced;
+      ir::Diagnostic& diag =
+          external ? add(ir::code("BUILD_INTERNAL"), t, c,
+                         subject(t) + ": " + where(t, c) +
+                             " is an external StepClip written at frame " + std::to_string(span(t, c).start) +
+                             " only (refusal 6: an updater attached and removed within one frame has no samples to "
+                             "write): a defect of the engine or of the compile, not of the scene.")
+                   : add(ir::code("PACKAGE_INVALID"), t, c,
+                         subject(t) + ": " + where(t, c) +
+                             " is a StepClip and solves to zero length: it takes no step. Give its interval a "
+                             "positive minimum length.");
       diag.time_start = grid_.frame_start(span(t, c).start);
     }
 }
