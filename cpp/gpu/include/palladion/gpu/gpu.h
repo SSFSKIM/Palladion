@@ -279,10 +279,17 @@ struct IncidentRead {
     uint64_t lost = 0;       // ids after sinceId no longer held (counted, then overwritten): none returned for them
 };
 // The record holds the last kIncidentRecord incidents. An owner that reads at each completion, from the last id it
-// read, meets no gap unless more than kIncidentRecord incidents are counted between two of its reads: with validation
-// off that is at most one per recording stopped by a rule, one per refused call, and one per commit of each
-// submission in flight (Metal splits a submission at a Timestamp pass), so a loop with fewer recordings and commits
-// in flight than that never meets one. With validation on, a flood of messages can pass it, and `lost` says so.
+// read, meets no gap unless more than kIncidentRecord incidents are counted between two of its reads. With validation
+// off, the incidents counted between two completions are bounded by three terms:
+//  - one per recording stopped by a rule of this interface (a recording counts at most one rule broken: it stops);
+//  - one per refused call of the owner's (a submit refused against a Submitted or Done recording, a pipeline the
+//    device could not make, a reclaim on the frame's path);
+//  - one per commit of each submission in flight (Metal's feedback errors, one per commit: a submission is split at
+//    each Timestamp pass), plus at most one of the layer's own per submission (its feedback late, or its timestamps
+//    unwritten).
+// So a loop whose recordings, refused calls and commits in flight between two completions number fewer than
+// kIncidentRecord never meets a gap reading at each completion. With validation on, a flood of messages can pass it,
+// and `lost` says so.
 inline constexpr uint64_t kIncidentRecord = 4096;
 
 struct Completion {
@@ -431,7 +438,8 @@ public:
     // of work made after Staged::commit, a frame's submit or flushUploads' own; or, where the transfer queue takes it
     // at once, that submission, as commit returns) and from then on, whatever the range's state. Zero before then: no
     // copy committed, or one committed and still queued (a submit refused carries nothing, so the copy waits for the
-    // next). The range is Published or Failed at that submission's final outcome (Staged::commit), so an owner reads
+    // next). Zero means "no carrier yet", never "not staged": a range Uploading with zero is queued. It changes exactly
+    // once, from zero to its carrier. The range is Published or Failed at that submission's final outcome (Staged::commit), so an owner reads
     // its verdict from that serial's completion, whichever owner's submission carried it.
     virtual Serial uploadSerial() const = 0;
     // Mapped resident memory: the CPU's pointer, for a write in place (null when the range is not mapped or has none).
@@ -1031,6 +1039,9 @@ struct Pin {
 // So a product is complete at the final settlement of the submission carrying the segment that holds its last write,
 // and a reader in another graph never waits for the rest of the producer's recording. Readers follow the rule of
 // Outcome: one bound to a product that failed here is Invalidated, and a pin of a range that failed here is refused.
+// After final settlement an error counted inside onDone is not the settled submission's: it is counted against what
+// is still outstanding, or pending for the next submission of work (Incident, pendingNext), and the settled
+// submission's completion, products and copies stay as they were settled.
 //
 // The guarantee for a packed submission (ruled by the composite's writer on 2026-12-14). A submission that is Failed
 // with no incident counted against it was failed by an owner's rejection (reject, below), or by a recording's own
