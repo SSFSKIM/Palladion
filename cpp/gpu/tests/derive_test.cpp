@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <random>
 
 namespace palladion::gpu {
@@ -151,6 +152,77 @@ TEST(Lowering, OracleHasAFullDependencyBeforeEveryPass) {
             detail::lowerList(cmds, g, d, l, SyncMode::Derived, Mutation::None, seeds);
         for (const auto& c : cmds) EXPECT_FALSE(c.kind == detail::Command::Barrier && c.barrier.full);
     }
+}
+
+// Every stage bit the layer defines (pass_graph.h's, to kStagesPhase1, and the host's) is classified here as a transfer
+// stage or not, and kTransferStages is exactly the transfer ones: a stage bit added later fails here until it is
+// classified, so a new transfer stage cannot miss issue #343's rule (derive.cpp, computeSrc), nor its structural test.
+TEST(Lowering, EveryStageBitIsClassifiedAsTransferOrNot) {
+    const struct {
+        uint32_t bit;
+        bool transfer;
+    } classified[] = {
+        {kStageCompute, false},     {kStageVertex, false}, {kStageFragment, false}, {kStageColorTarget, false},
+        {kStageDepthTarget, false}, {kStageCopy, true},    {kStageIndirect, false}, {kStageTile, false},
+        {detail::kStageHost, false},
+    };
+    uint32_t all = 0, transfer = 0;
+    for (const auto& c : classified) {
+        EXPECT_EQ(all & c.bit, 0u) << "stage bit " << c.bit << " classified twice";
+        all |= c.bit;
+        if (c.transfer) transfer |= c.bit;
+    }
+    EXPECT_EQ(all, kStagesPhase1 | detail::kStageHost)
+        << "a stage bit is defined and not classified here: classify it as a transfer stage or not, and add a transfer "
+           "stage to kTransferStages (derive.h)";
+    EXPECT_EQ(transfer, detail::kTransferStages);
+}
+
+// Issue #343's rule (derive.cpp, computeSrc): on Vulkan under Derived, a barrier whose source names only the transfer
+// stage gains the compute stage with shader-write access; one whose source names another stage is as derived; Metal,
+// the Oracle, the upload batch's barrier and a segment's host barrier are unchanged. The masks are written out here.
+TEST(Lowering, OnVulkanATransferOnlySourceGainsTheComputeStage) {
+    Builder b;
+    const uint32_t s0 = b.scratch(), s1 = b.scratch(), s2 = b.scratch(), r = b.readback();
+    b.fill(s0);                                            // 0
+    b.copy(s0, s1);                                        // 1: after a fill (transfer only)
+    b.compute({{s1, R, kStageCompute}, {s2, W, kStageCompute}});  // 2: after a copy (transfer only)
+    b.copy(s2, r);                                         // 3: after a kernel (compute only)
+    const PassGraph g = b.build();
+    const std::vector<detail::Seed> seeds(g.slots.size());
+    std::vector<bool> marks;  // the last lowering's widened marks, per barrier
+    const auto barriersOf = [&](Api api, SyncMode mode) {
+        std::vector<detail::Command> cmds;
+        detail::lowerList(cmds, g, derived(g, api), 0, mode, Mutation::None, seeds);
+        std::vector<Dep> out;
+        marks.clear();
+        for (const auto& c : cmds)
+            if (c.kind == detail::Command::Barrier) out.push_back(c.barrier.dep), marks.push_back(c.barrier.widened);
+        return out;
+    };
+    using namespace detail;
+    const std::vector<Dep> v = barriersOf(Api::Vulkan, SyncMode::Derived);
+    ASSERT_EQ(v.size(), 3u);
+    EXPECT_EQ(v[0], (Dep{kStageCopy | kStageCompute, kAccCopyWrite | kAccShaderWrite, kStageCopy, kAccCopyRead}));
+    EXPECT_EQ(v[1].srcStages, kStageCopy | kStageCompute);
+    EXPECT_EQ(v[1].srcAccess, kAccCopyWrite | kAccShaderWrite);
+    EXPECT_EQ(v[1].dstStages, kStageCompute);
+    EXPECT_EQ(v[2].srcStages, kStageCompute) << "a source naming a stage other than the transfer stage is as derived";
+    EXPECT_EQ(v[2].srcAccess, kAccShaderWrite);
+    EXPECT_EQ(marks, (std::vector<bool>{true, true, false})) << "the widened marks";
+    const std::vector<Dep> m = barriersOf(Api::Metal, SyncMode::Derived);
+    EXPECT_TRUE(std::any_of(m.begin(), m.end(), [](const Dep& x) { return x.srcStages == kStageCopy; }))
+        << "Metal's transfer-only source is as derived";
+    EXPECT_TRUE(std::none_of(marks.begin(), marks.end(), [](bool w) { return w; })) << "Metal marked widened";
+    for (const Dep& o : barriersOf(Api::Vulkan, SyncMode::Oracle)) EXPECT_EQ(o, kFullDep);
+    std::vector<Command> up;
+    lowerUploadBatch(up, Api::Vulkan, SyncMode::Derived, Mutation::None);
+    ASSERT_EQ(up.size(), 1u);
+    EXPECT_EQ(up[0].barrier.dep.srcStages, kStageCopy) << "the upload batch's barrier is unchanged";
+    std::vector<Command> end;
+    lowerSegmentEnd(end, derived(g, Api::Vulkan), 0, SyncMode::Derived);
+    ASSERT_EQ(end.size(), 1u);
+    EXPECT_EQ(end[0].barrier.dep.srcStages, kStageCopy) << "the segment's host barrier is unchanged";
 }
 
 // ---- The memo, and the shape against the derivation's inputs --------------------------------------------------------

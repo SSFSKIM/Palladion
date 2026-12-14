@@ -249,6 +249,31 @@ Dep outsideDep(const Derivation& d, uint32_t p, Mutation mutation, const std::ve
     return out;
 }
 
+// Issue #343's rule, a device rule on its evidence (Vulkan under Derived; the one place it is made): a derived barrier
+// whose source names transfer stages alone (kTransferStages, derive.h) gains the compute stage, with shader-write
+// access.
+// - Valid by the specification on every driver: a wider source scope only orders more.
+// - Why it exists: on two NVIDIA driver branches, 570.211.01 and 615.71.10, a copy read stale bytes behind a barrier
+//   whose source named only transfer stages. COPY alone read wrong (VkCopyOrder's base and ImageWriter rows), and so did
+//   ALL_TRANSFER (BBarrierAllTransfer on 615; ImageWriterAllTransfer and IWOneCopyBetweenAllTransfer on both): widening
+//   within the transfer stages does not help. A source that also named another stage read right (BBarrierSourceWidened,
+//   ImageWriterWideSrc and IWOneCopyBetweenWideSrc with all commands; on 570, graphs whose barriers carried compute and
+//   copy in the source). Under this rule the fresh window, seeds 1..1024 (6,144 graphs), read clean on both, validated:
+//   runs 20261213-110158-c12-n2-l40s-candidates-f144e06-2266 (570.211.01) and
+//   20261213-110158-c12-n2-l4-candidates-3933eb2-2267 (615.71.10).
+// - Untested: BLIT, RESOLVE and CLEAR-alone sources were never run on any driver; the layer records none.
+// - A read-only source (a copy's read before a later write) is widened too, as in those runs.
+// No barrier is added and none moves. Metal, the Oracle, the upload batch's barrier and a segment's host barrier are not
+// derived here and are unchanged.
+Command computeSrc(const Dep& dep) {
+    Command c = barrierCommand(Barrier::Pipeline, dep);
+    if (transferOnlySource(dep.srcStages)) {
+        c.barrier.dep.srcStages |= kStageCompute, c.barrier.dep.srcAccess |= kAccShaderWrite;
+        c.barrier.widened = true;
+    }
+    return c;
+}
+
 }  // namespace
 
 void lowerPass(std::vector<Command>& out, const Derivation& d, uint32_t p, SyncMode mode, Mutation mutation,
@@ -276,7 +301,7 @@ void lowerPass(std::vector<Command>& out, const Derivation& d, uint32_t p, SyncM
             Dep all = same;
             all.merge(earlierEncoder);
             all.merge(outside);
-            if (all.any()) out.push_back(barrierCommand(Barrier::Pipeline, all));
+            if (all.any()) out.push_back(computeSrc(all));
         } else {
             // Metal: what earlier encoders and lists did, before this encoder; what this encoder did, inside it.
             Dep prior = earlierEncoder;
