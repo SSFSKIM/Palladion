@@ -4,6 +4,7 @@
 #include <array>
 #include <chrono>
 #include <cstring>
+#include <optional>
 #include <stdexcept>
 
 #include "palladion/graph/forms.h"
@@ -92,7 +93,7 @@ enum Slot : U {
 };
 enum Pass : U { Opaque, ClearHeads, InitCounters, Build, Resolve, ReportPools };
 
-Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
+Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   constexpr U color = gpu::kTexColorTarget | gpu::kTexSampled;
   constexpr U vf = gpu::kStageVertex | gpu::kStageFragment, fr = gpu::kStageFragment;
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
@@ -115,23 +116,41 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   f.passes = {
     {"opaque", Render, 0, Axis::None,
       {own(Step, Read, vf), own(Draws, Read, vf), own(Color, Write, gpu::kStageColorTarget),
-       own(DrawId, Write, gpu::kStageColorTarget), own(Depth, Write, gpu::kStageDepthTarget)}},
-    {"clear heads", Fill, 0, Axis::None, {own(Heads, Write, copy)}},
-    {"initialize pools", Copy, 0, Axis::None, {own(Initial, Read, copy), own(Counters, Write, copy)}},
+       own(DrawId, Write, gpu::kStageColorTarget), own(Depth, Write, gpu::kStageDepthTarget)}, {}, {}},
+    {"clear heads", Fill, 0, Axis::None, {own(Heads, Write, copy)}, {}, {}},
+    {"initialize pools", Copy, 0, Axis::None, {own(Initial, Read, copy), own(Counters, Write, copy)}, {}, {}},
     {"build", Render, 0, Axis::None,
       {own(Step, Read, vf), own(Draws, Read, vf), own(Glyphs, Read, vf), own(Curves, Read, fr),
        own(Words, Read, fr), own(Depth, Read, fr), own(DrawId, Read, fr), own(Heads, ReadWrite, fr),
-       own(Counters, ReadWrite, fr), own(Nodes, Write, fr), own(RasterExtent, Write, gpu::kStageDepthTarget)}},
+       own(Counters, ReadWrite, fr), own(Nodes, Write, fr), own(RasterExtent, Write, gpu::kStageDepthTarget)}, {}, {}},
     {"resolve", Compute, 0, Axis::None,
       {own(Step, Read, cs), own(Draws, Read, cs), own(Heads, Read, cs), own(Nodes, Read, cs),
        own(Counters, ReadWrite, cs), own(Color, Read, cs), own(DrawId, Read, cs), own(Depth, Read, cs),
-       {SlotRef::output(), Write, cs}}},
-    {"report", Copy, 0, Axis::None, {own(Counters, Read, copy), own(Slot::Readback, Write, copy)}}};
+       {SlotRef::output(), Write, cs}}, {}, {}},
+    {"report", Copy, 0, Axis::None, {own(Counters, Read, copy), own(Slot::Readback, Write, copy)}, {}, {}}};
   if (nodes.front().ids) {
     auto& uses = f.passes[Resolve].uses;
     uses.push_back(own(Entities, Read, cs));
     uses.push_back({SlotRef::output(Port::Ids), Write, cs});
   }
+  // Provisional envelopes, not measured kernel rates. W-3d at 4K, eight
+  // steps (motion findings, full redraw): mini ~152 ms for all Step3D,
+  // L4 ~34 ms for the resolve alone, i.e. 2.29 / 0.51 ns per step-pixel.
+  // Round up for the fixed pixel work and charge a list walk separately.
+  // The mini reference uses tiles, not this compute implementation: check
+  // both slopes with native timestamps before tuning the dispatch bound.
+  const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
+  const U fixed = apple ? 6'500'000 : 8'000'000;
+  const U pixel = apple ? 2'400 : 600;
+  const U visit = apple ? 3'000 : 600;
+  auto& resolve = f.passes[Resolve];
+  resolve.cut = CutAxis{"rows", 1, std::nullopt};
+  resolve.cost = Cost{fixed, 0, {{"pixels", pixel}, {"visits", visit}}};
+  // Raster is reported, never divided. Charge the same pixel envelope
+  // plus the rounded whole Step3D per triangle (~1M triangles per step).
+  const U triangle = apple ? 20'000 : 9'000;
+  f.passes[Opaque].cost = Cost{fixed, 0, {{"pixels", pixel}, {"opaque", triangle}}};
+  f.passes[Build].cost = Cost{fixed, 0, {{"pixels", pixel}, {"transparent", triangle}}};
   f.judged = {{"view pools", {Slot::Readback}}};
   f.capacities = {"nodes", "edges"};
   return f;
@@ -177,6 +196,21 @@ Sizes sizes(const SizeContext& c) {
     s.error = "view exceeds guarded pool addressing";
     return s;
   }
+  // The row width is exact; the lists are known only after raster. Estimate
+  // the eight-fragment page walks at the current pool density, including
+  // retry growth. Leave their distribution unknown for the graph's margin.
+  // Hot pixels can cost more: this estimate is not a list-length proof.
+  const Bytes pages = 1 + ((nodes - 1) / pixels) / 8;
+  const Bytes visits = v.translucent.empty() && v.glyphs.empty() ? 0 : nodes * std::min<Bytes>(pages, 4096 / 8);
+  auto triangles = [&](const auto& draws) {
+    Bytes n = 0;
+    for (auto draw : draws) n += f.mesh(draw).index_count / 3;
+    return n;
+  };
+  s.counts = {{"rows", c.height, 1}, {"pixels", pixels, c.width},
+              {"visits", visits, std::nullopt},
+              {"opaque", triangles(v.opaque), std::nullopt},
+              {"transparent", triangles(v.translucent) + 2 * v.glyphs.size(), std::nullopt}};
   s.slots = {sizeof(StepUniforms), v.record_count * sizeof(DrawRecord), v.glyphs.size() * sizeof(CardGlyph),
              v.curves.size() * sizeof(float), v.words.size() * sizeof(U), v.entities.size() * sizeof(U),
              sizeof(Report), sizeof(Report), sizeof(Report), 0, 0, 0, 0, pixels * 4, nodes * 32};
@@ -242,10 +276,10 @@ void record(RecordContext& c) {
     const bool ids = c.uses.size() > 9;
     e->bump({4, offsetof(Report, samples), U(c.sizes.output_bytes[0][4] / 4), 16, 0, gpu::BumpForm::Guarded});
     const abi::Resolve push{addr(0), addr(1), addr(2), addr(3), ids ? addr(9) : 0,
-                            addr(4) + offsetof(Report, samples), e->address(y[4]), 0, c.width,
+                            addr(4) + offsetof(Report, samples), e->address(y[4]), U(c.chunk.begin), c.width,
                             tex(5), tex(6), tex(7), e->handle(y[0]), e->handle(y[1]), e->handle(y[2]),
                             ids ? tex(10) : 0, e->handle(y[3])};
-    e->dispatch(c.pipelines[ResolveLists], &push, sizeof push, (c.width + 7) / 8, c.height);
+    e->dispatch(c.pipelines[ResolveLists], &push, sizeof push, (c.width + 7) / 8, U(c.chunk.end - c.chunk.begin));
     e->end();
     return;
   }

@@ -1,7 +1,9 @@
 #include <flatbuffers/flatbuffers.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
+#include <iostream>
 #include <cstring>
 
 #include "palladion/gpu/trace.h"
@@ -26,10 +28,19 @@ void check_fold(const Instance& instance, const Plan& plan, bool replay) {
   const auto& u = instance.units.front();
   const auto& views = plan.nodes[plan.picture].wiring.front();
   ASSERT_EQ(views.size(), 8u);
-  U next = 0;
+  U next = 0, row = 0;
+  Region band{};
   for (U i = 0; i < u.passes.size(); ++i) {
     const auto& pass = u.passes[i];
     if (pass.kind != PassSite::Kind::Work || instance.works[pass.work].node != plan.picture) continue;
+    if (next == 0) {
+      band = pass.region;
+      EXPECT_EQ(band.y, row);
+      EXPECT_EQ(band.x, 0u);
+      EXPECT_EQ(band.width, instance.works[pass.work].width);
+      ASSERT_GT(band.height, 0u);
+    }
+    EXPECT_EQ(pass.region, band);
     ASSERT_LT(next, views.size());
     EXPECT_EQ(pass.tmpl, next);
     U mask = 0;
@@ -44,9 +55,14 @@ void check_fold(const Instance& instance, const Plan& plan, bool replay) {
       mask |= 1u << slot.component;
     }
     EXPECT_EQ(mask, 0b10111u);  // OW, S, edge and store, not depth
-    ++next;
+    if (++next == views.size()) {
+      row += band.height;
+      next = 0;
+    }
   }
-  EXPECT_EQ(next, 8u);
+  EXPECT_EQ(next, 0u);
+  ASSERT_FALSE(u.judged.empty());
+  EXPECT_EQ(row, instance.works[u.judged.front().work].height);
 }
 
 struct Pools {
@@ -268,7 +284,54 @@ TEST(View3dRecord, SweptFoldUsesPackedVerticesAndEveryProjectedPoseOnCacheHits) 
   }
 }
 
-void check_replay(bool edges_only) {
+// A cut keeps one raster build, one shared pool and one verdict per step.
+// Check full-width row coverage in pass order; no 4K device allocation.
+void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split) {
+  const auto& unit = instance.units.front();
+  ASSERT_FALSE(unit.judged.empty());
+  for (const auto& judge : unit.judged) {
+    const auto& work = instance.works[judge.work];
+    ASSERT_EQ(work.sizes.link_output_bytes.size(), 1u);
+    EXPECT_EQ(work.sizes.link_output_bytes.front(), work.sizes.output_bytes);
+    ASSERT_EQ(work.sizes.output_bytes.at(0).size(), 5u);
+    EXPECT_GT(work.sizes.output_bytes[0][4], 0u);
+    U rasters = 0, reports = 0, chunks = 0;
+    std::uint64_t row = 0, longest = 0, most = 0;
+    for (const auto& site : unit.passes) {
+      if (site.kind != PassSite::Kind::Work || site.work != judge.work) continue;
+      const auto& pass = work.fragment->passes.at(site.tmpl);
+      if (pass.kind == gpu::PassKind::Render) {
+        EXPECT_TRUE(site.estimated);
+        EXPECT_EQ(row, 0u);
+        ++rasters;
+      } else if (pass.kind == gpu::PassKind::Compute) {
+        ASSERT_TRUE(site.estimated);
+        if (bound_ps) EXPECT_LE(site.estimate_ps, bound_ps);
+        EXPECT_EQ(site.chunk.begin, row);
+        EXPECT_EQ(site.chunk.index, chunks++);
+        EXPECT_GT(site.chunk.end, row);
+        longest = std::max(longest, site.chunk.end - row);
+        most = std::max(most, site.estimate_ps);
+        row = site.chunk.end;
+      } else if (pass.name == "report") {
+        EXPECT_EQ(row, work.height);
+        ++reports;
+      }
+    }
+    EXPECT_EQ(rasters, 2u);
+    EXPECT_EQ(reports, 1u);
+    EXPECT_EQ(row, work.height);
+    EXPECT_EQ(chunks > 1, split);
+    if (&judge == &unit.judged.front())
+      std::cout << "resolve: " << work.width << "x" << work.height << ", bound_ps=" << bound_ps
+                << ", chunks=" << chunks << ", longest=" << longest << ", max_ps=" << most << "\n";
+  }
+}
+
+enum class Schedule { Default, Tight, Large };
+void check_replay(bool edges_only, Schedule schedule = Schedule::Default) {
+  const bool large = schedule == Schedule::Large;
+  const bool tight = schedule == Schedule::Tight;
   // Drop only the screen overlay (N5); keep the actual 3D cards and glyphs.
   const perf::w3d::Workload workload;
   const auto bytes = workload.snapshot(17);
@@ -295,14 +358,20 @@ void check_replay(bool edges_only) {
   auto preset = builtin_preset("preview", *registry);
   ASSERT_TRUE(preset);
   auto& s = *preset->settings;
-  s.output_width = 320;
-  s.output_height = 180;
+  s.output_width = large ? 3840 : 320;
+  s.output_height = large ? 2160 : 180;
   s.shutter_steps = 8;
   s.view_transform = "AgX";
   auto stream = std::make_unique<schema::TuningEntryT>();
   stream->name = "stream_steps";
   stream->value = 1;
   preset->tuning->entries.push_back(std::move(stream));
+  if (tight) {
+    auto limit = std::make_unique<schema::TuningEntryT>();
+    limit->name = "dispatch_ns";
+    limit->value = 50'000;
+    preset->tuning->entries.push_back(std::move(limit));
+  }
   const auto built = build_today(*desc, *registry, {.outputs = {}, .cache_write = false, .ids = !edges_only});
   ASSERT_TRUE(built.graph) << built.errors.front().to_string();
   const auto canon = canonical(*built.graph);
@@ -361,6 +430,15 @@ void check_replay(bool edges_only) {
       mismatched.frame = &fixture;
       EXPECT_FALSE(instantiate(mismatched).instance);
     }
+    if (large) {
+      const auto inst = instantiate(ctx);
+      ASSERT_TRUE(inst.instance) << inst.error;
+      ASSERT_EQ(inst.instance->units.size(), 1u);
+      ASSERT_EQ(inst.instance->units.front().judged.size(), 8u);
+      const bool apple = cls == gpu::DeviceClass::AppleTile;
+      ASSERT_NO_FATAL_FAILURE(check_rows(*inst.instance, apple ? 8'000'000'000ull : 0, apple));
+      continue;
+    }
     ASSERT_NO_FATAL_FAILURE(check_pick(*trace, ctx, *desc));
     auto inst = instantiate(ctx);
     ASSERT_TRUE(inst.instance) << inst.error;
@@ -397,6 +475,7 @@ void check_replay(bool edges_only) {
       auto rec = d.record(a.frame, u.graph, u.bindings, u.labels);
       ASSERT_TRUE(record(instance, 0, *rec, d, ctx, &why)) << why;
 
+      if (tight) ASSERT_NO_FATAL_FAILURE(check_rows(instance, 50'000'000, true));
       ASSERT_NO_FATAL_FAILURE(check_fold(instance, *ctx.plan, replay));
       ASSERT_NO_FATAL_FAILURE(pools.inject(*trace, *rec, instance, frame->producers.view->view3d, replay));
       std::vector<gpu::SegmentRef> refs;
@@ -445,6 +524,15 @@ TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
 
 TEST(View3dRecord, EdgeOnlyGrowthRewritesTheGuardWithoutResizingPrivateSlots) {
   check_replay(true);
+}
+
+TEST(View3dRecord, DefaultBoundCutsOnlyTheResolveAt4KOnApple) {
+  check_replay(false, Schedule::Large);
+}
+
+TEST(View3dRecord, SplitResolveKeepsOneVerdictAndReplaysOnlyFiveViews) {
+  check_replay(false, Schedule::Tight);
+  check_replay(true, Schedule::Tight);
 }
 
 TEST(View3dRecord, GuardedDemandsAreReportedInRecordsNotWords) {

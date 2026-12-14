@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 
 #include "closedform_render.h"
@@ -117,10 +118,14 @@ void compare_pixels(const frame::CpuFrame& expected, const frame::CpuFrame& actu
 
 struct Args {
   A overlay, entities, pixels;
-  U w, h;
+  U w, h, first_row, rows;
   A out_id, picture;
 };
-static_assert(sizeof(Args) == 48);
+using ControlBlock = check::push::control::g;
+static_assert(sizeof(Args) == ControlBlock::size);
+static_assert(offsetof(Args, first_row) == ControlBlock::offset::firstRow);
+static_assert(offsetof(Args, rows) == ControlBlock::offset::rows);
+static_assert(offsetof(Args, out_id) == ControlBlock::offset::outId);
 
 // Only the test registry sees Y5. Select by the node's section hash, not
 // traversal order: the graph can reorder and merge producers.
@@ -145,10 +150,17 @@ void fixture(Registry& r, const scene::FrameDescription& desc, const Overlay& y,
   auto module = check::control();
   i.exec.modules = {module};
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, replay ? "csReplay" : "csEncode", i.id}};
-  i.exec.plan = [replay](std::span<const NodeShape> nodes, const PlanContext&) {
+  i.exec.plan = [replay](std::span<const NodeShape> nodes, const PlanContext& pc) {
     Fragment f;
     PassTemplate p;
     p.name = "control";
+    // 40 bytes including replay IDs, 36 for capture plus the output
+    // transform. For direct L4 readback budget the measured 156.66 ms
+    // per 4K RGBA32F including composite, scaled to the 20-byte output.
+    const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
+    const U ps = replay ? 400 : apple ? 1'000 : 24'000;
+    p.cost = Cost{apple ? 6'500'000u : 8'000'000u, 0, {{"pixels", ps}}};
+    p.cut = CutAxis{"rows", 1, std::nullopt};
     if (replay) {
       f.cpu = true;
       f.slots = {{"Y5", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
@@ -165,13 +177,20 @@ void fixture(Registry& r, const scene::FrameDescription& desc, const Overlay& y,
     f.passes.push_back(p);
     return f;
   };
-  if (replay) {
-    i.exec.sizes = [](const SizeContext& c) {
-      Sizes s;
+  i.exec.sizes = [replay](const SizeContext& c) {
+    Sizes s;
+    if (c.width != width || c.height != height) {
+      s.error = "control requires the captured extent";
+      return s;
+    }
+    s.counts = {{"rows", height, 1}, {"pixels", count, width}};
+    if (replay) {
       s.slots = {count * 16};
       if (c.fragment.slots.size() == 2) s.slots.push_back(count * 4);
-      return s;
-    };
+    }
+    return s;
+  };
+  if (replay) {
     i.exec.cpu = [&](const CpuContext& c) {
       const auto key = c.nodes.front()->params[0].hash;
       for (U k = 0; k < desc.overlay.size(); ++k) {
@@ -193,7 +212,7 @@ void fixture(Registry& r, const scene::FrameDescription& desc, const Overlay& y,
   i.exec.record = [replay](RecordContext& c) {
     auto* e = c.open();
     if (!e) return;
-    Args push{0, 0, 0, width, height, 0, 0};
+    Args push{0, 0, 0, width, height, U(c.chunk.begin), U(c.chunk.end - c.chunk.begin), 0, 0};
     if (replay) {
       const bool ids = c.uses.size() == 4;
       push.overlay = e->address(c.uses[0][0]);
@@ -206,7 +225,7 @@ void fixture(Registry& r, const scene::FrameDescription& desc, const Overlay& y,
       push.picture = e->handle(c.uses[0][0]);
       push.pixels = e->address(c.uses[1][0]);
     }
-    e->dispatch(c.pipelines.front(), &push, sizeof push, (width + 7) / 8, (height + 7) / 8);
+    e->dispatch(c.pipelines.front(), &push, sizeof push, (width + 7) / 8, (push.rows + 7) / 8);
     e->end();
   };
   std::string why;
@@ -246,7 +265,8 @@ enum class Arithmetic { Pinned, Default };
 void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
                const std::shared_ptr<const scene::FrameDescription>& source,
                const ResourceFn& resources, TestStore& meshes, ShapeCache& shapes, const Overlay& y,
-               Result& result, Fold fold = Fold::Whole, Arithmetic arithmetic = Arithmetic::Pinned) {
+               Result& result, Fold fold = Fold::Whole, Arithmetic arithmetic = Arithmetic::Pinned,
+               bool cut = false) {
   const auto& desc = *source;
   Registry r;
   register_today_kinds(r);
@@ -271,6 +291,12 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   s.view_transform = "AgX";
   s.output_transform = "sRGB";
   std::string why;
+  if (cut) {
+    auto entry = std::make_unique<schema::TuningEntryT>();
+    entry->name = "dispatch_ns";
+    entry->value = 1'000'000;
+    preset->tuning->entries.push_back(std::move(entry));
+  }
   auto resolved = resolve_preset(*preset, *registry, d.deviceClass(), d.facts(), &why);
   ASSERT_TRUE(resolved) << why;
   const auto built = build_today(desc, *registry, {{OutputKind::Rgba8}, false, true});
@@ -308,6 +334,19 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   ASSERT_EQ(inst.instance->units.size(), 1u);
   const auto& u = inst.instance->units.front();
   ASSERT_EQ(u.judged.size(), scene::scene3_steps(desc));
+  {
+    U split = 0;
+    for (const auto& site : u.passes) {
+      if (site.kind != PassSite::Kind::Work) continue;
+      const auto& work = inst.instance->works[site.work];
+      const auto& pass = work.fragment->passes.at(site.tmpl);
+      if (pass.kind != gpu::PassKind::Compute) continue;
+      ASSERT_TRUE(site.estimated);
+      if (cut) EXPECT_LE(site.estimate_ps, 1'000'000'000u) << pass.name;
+      if (pass.name == "resolve" && site.chunk.index == 0 && site.chunk.count > 1) ++split;
+    }
+    ASSERT_EQ(split, cut ? u.judged.size() : 0u);
+  }
   if (fold == Fold::Swept) {
     ASSERT_TRUE(view.local());
     ASSERT_GT(view.active(), 0u);
@@ -488,6 +527,12 @@ TEST(ViewControl, LegacyOverlayAfterOverlayFree) {
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, actual));
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, repeat));
     compare_pixels(actual, repeat);
+    Result sliced;
+    ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, sliced,
+                                      Fold::Whole, Arithmetic::Pinned, true));
+    compare_pixels(actual, sliced);
+    ASSERT_EQ(actual.linear, sliced.linear);
+    ASSERT_EQ(actual.entity, sliced.entity);
     ASSERT_EQ(actual.linear, repeat.linear);
     ASSERT_EQ(actual.entity, expected.entity);
     U classified = 0;
@@ -529,6 +574,8 @@ TEST(ViewControlTrace, EveryCapturedStepReachesItsOwnUpload) {
     ShapeCache shapes;
     Result result;
     ASSERT_NO_FATAL_FAILURE(run_graph(d, trace.get(), desc, resources, cache, shapes, y, result));
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace.get(), desc, resources, cache, shapes, y, result,
+                                      Fold::Whole, Arithmetic::Pinned, true));
     EXPECT_EQ(d.errorCount(), 0u);
     EXPECT_EQ(trace->lifetimeViolations(), 0u);
   }

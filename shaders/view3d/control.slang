@@ -4,6 +4,8 @@ struct Args {
     uint* entities;
     uint* pixels;
     uint2 size;
+    uint firstRow;
+    uint rows;
     DescriptorHandle<RWTexture2D<uint>> outId;
     DescriptorHandle<Texture2D<float4>> picture;
 };
@@ -12,7 +14,8 @@ struct Args {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csReplay(uint3 t : SV_DispatchThreadID) {
-    if (any(t.xy >= g.size)) return;
+    if (t.x >= g.size.x || t.y >= g.rows) return;
+    t.y += g.firstRow;
     uint i = t.y * g.size.x + t.x;
     uint4 r = g.overlay[i];
     [ForceUnroll] for (uint j = 0; j < 4; ++j) g.pixels[4 * i + j] = r[j];
@@ -29,7 +32,8 @@ uint code(float x) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csEncode(uint3 t : SV_DispatchThreadID) {
-    if (any(t.xy >= g.size)) return;
+    if (t.x >= g.size.x || t.y >= g.rows) return;
+    t.y += g.firstRow;
     uint i = t.y * g.size.x + t.x;
     float4 p = g.picture.Load(int3(t.xy, 0));
     // Preserve the source words too. A last-bit error can round to the same code.
