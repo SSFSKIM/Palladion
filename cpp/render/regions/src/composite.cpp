@@ -146,16 +146,17 @@ void record(RecordContext& c) {
     p.ids = addr(next);
   }
   if (f.local()) p.flags |= 8;
+  auto* pipeline = c.pipelines[f.single_run() ? 1 : 0];
   if (compact) {
     const U limit = c.device.facts().limits.maxDispatch[0];
     for (U i = 0; i < f.active();) {
       const U batch = std::min(limit, f.active() - i);
       p.first_tile = i;
-      e->dispatch(c.pipelines[0], &p, sizeof p, batch);
+      e->dispatch(pipeline, &p, sizeof p, batch);
       i += batch;
     }
   } else {
-    e->dispatch(c.pipelines[0], &p, sizeof p, groups(c.width), groups(c.height));
+    e->dispatch(pipeline, &p, sizeof p, groups(c.width), groups(c.height));
   }
   e->end();
 }
@@ -180,7 +181,10 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
     if (std::ranges::any_of(d.scene3->draws, scene_draw) || std::ranges::any_of(d.scene3->cards, scene_card))
       throw std::invalid_argument("unknown view transform: " + s.view_transform);
   }
-  if (!restrict || steps_ < 3 || d.overlay.size() > 1) return;
+  // With a held screen overlay every pixel has exactly one run, even with
+  // camera motion. This changes storage, not the number or order of adds.
+  single_run_ = restrict && steps_ > 1 && d.overlay.size() <= 1;
+  if (!single_run_ || steps_ < 3) return;
 
   // A compact list drives the middle passes. Its inverse maps first/last passes to run slots,
   // so even a wide gap between moving objects costs no intermediate traffic.
@@ -202,7 +206,7 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
 std::uint64_t CompositeFrame::run_bytes() const {
   if (steps_ == 1) return 0;
   // Even a fully held exposure has one initialized dummy record in the common fragment.
-  return 64 * (local() ? std::max<Address>(1, Address(active_) * kGroup * kGroup) : Address(width_) * height_);
+  return (single_run_ ? 32 : 64) * (local() ? std::max<Address>(1, Address(active_) * kGroup * kGroup) : Address(width_) * height_);
 }
 
 void register_composite(graph::Registry& r) {
@@ -232,7 +236,8 @@ void register_composite(graph::Registry& r) {
   i.forms = {kPicture, kPicking, {{kY10}, {kOverlay}}};
   auto module = shaders::motion();
   i.exec.modules = {module};
-  i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csComposite", i.id}};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csComposite", i.id},
+                      gpu::ComputePipelineDesc{module, "csSingleRun", i.id + ".single"}};
   i.exec.plan = plan;
   i.exec.sizes = sizes;
   i.exec.cpu = upload;
