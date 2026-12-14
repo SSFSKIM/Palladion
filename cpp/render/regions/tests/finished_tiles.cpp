@@ -184,6 +184,16 @@ void controls() {
   compare("hide",ref,b);
   b.draws.erase(b.draws.begin()+3);
   compare("delete",ref,b);
+  auto background=a;
+  background.draws.insert(background.draws.begin(),{&square,{15,0,0,10,-20,-20},{.5,.5,.5,1},FillRule::NonZero,33});
+  Reference sky(background);
+  background.draws.front().transform.e+=1;
+  require(compare("sky",sky,background).tiles==0,"translated uniform interior still fills the frame");
+  background.draws.front().transform.e+=44;
+  auto border=compare("border",sky,background);
+  require(border.tiles && border.tiles<tile_count(a),"keep common solid interior only");
+  background.draws.front().color={1,0,0,1};
+  require(compare("repaint",sky,background).tiles==tile_count(a),"changed paint invalidates common interior");
   require(compare("global-seed",ref,a,Influence::Unbounded).tiles==tile_count(a), "global dependence must invalidate all");
 }
 }
