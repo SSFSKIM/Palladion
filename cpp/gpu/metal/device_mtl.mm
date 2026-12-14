@@ -278,6 +278,7 @@ struct MtlTex {
     id<MTLTexture> texture;
     TextureDesc desc;
     bool resident = false;  // in the residency set on its own (not placed in a heap, not memoryless)
+    Serial dying = 0;       // a placed texture unplaced under a flight: held until this serial, fixed at the first ask
 };
 
 class MtlPipe final : public Pipeline {
@@ -516,12 +517,14 @@ private:
     // bytes, whatever objects it removed (a buffer and its heap).
     std::vector<id> removing;
     uint64_t removingBytes = 0;
+    uint64_t removingTextures = 0;  // textures among `removing`: Released(Texture) is counted as they are released
     std::vector<FreeKey> removingHeld;
     mutable std::mutex parkM;
     struct Parked {
         Serial at = 0;
         std::vector<id> objects;
         uint64_t bytes = 0;
+        uint64_t textures = 0;  // textures among `objects` (counted as released when they are)
     };
     std::vector<Parked> parked;
     std::map<FreeKey, Serial> heldFrees;
@@ -572,12 +575,13 @@ private:
             parked.erase(it, parked.end());
         }
         if (go.empty()) return;
-        uint64_t bytes = 0;
-        for (const Parked& x : go) bytes += x.bytes;
+        uint64_t bytes = 0, textures = 0;
+        for (const Parked& x : go) bytes += x.bytes, textures += x.textures;
         {
             Pool pool;
             go.clear();
         }
+        if (textures) countDriver(DriverOp::Released, DriverClass::Texture, textures);  // as on Vulkan: destroyed now
         releasedHere(bytes);  // after the objects went
     }
     uint64_t resAdded = 0, resRemoved = 0;  // since the last commit
@@ -611,8 +615,8 @@ private:
             for (const FreeKey& k : removingHeld)  // the serial they are released after, as their next answer
                 if (auto it = heldFrees.find(k); it != heldFrees.end()) it->second = std::max(it->second, at);
             removingHeld.clear();
-            parked.push_back({at, std::move(removing), removingBytes});
-            removing.clear(), removingBytes = 0;
+            parked.push_back({at, std::move(removing), removingBytes, removingTextures});
+            removing.clear(), removingBytes = 0, removingTextures = 0;
         }
         return at;
     }
@@ -1014,18 +1018,19 @@ Serial MtlBackend::free(const Allocation& a) {
             t = std::move(it->second);
             textures.erase(it);
         }
-        countDriver(DriverOp::Released, DriverClass::Texture);
         if (t->resident) {
             std::lock_guard<std::mutex> rl(resM);
             [residency removeAllocation:t->texture];
             removing.push_back(t->texture);  // released after the removal's commit and what was in flight then
             removingBytes += a.bytes;
+            ++removingTextures;  // Released(Texture) counted when it is released (releaseParked)
             countDriver(DriverOp::Residency, DriverClass::ResidencySet);
             ++resRemoved;
             residencyDirty = true;
             return answerFree(a);
         }
         t.reset();  // released at once
+        countDriver(DriverOp::Released, DriverClass::Texture);
         releasedHere(a.bytes);
         return 0;
     }
@@ -1092,14 +1097,30 @@ uint64_t MtlBackend::placeTexture(const Allocation& arena, uint64_t offset, cons
     return id;
 }
 
+// A placed texture is never in the residency set (its heap is), and no Metal submission's head names it, so nothing
+// the GPU runs reaches it; still, no texture object is destroyed under a flight on any backend, and Released(Texture)
+// means its destruction, as on Vulkan. With work in flight it is answered held, by the last serial submitted at this
+// first ask, fixed then (a later submission does not extend it, so the core's retry ends under a steady stream). The
+// core asks again with the same id, the wrapper's address (keepHeld): so the wrapper stays in `textures`, marked
+// dying, until that retry finds its serial ended and releases it; its address cannot be given to a texture placed
+// meanwhile, and the retry releases exactly this one. Its heap holds its memory, so holding it holds no more.
 Serial MtlBackend::unplaceTexture(uint64_t id) {
     Pool pool;
     std::unique_ptr<MtlTex> t;  // released outside the lock
-    std::lock_guard<std::mutex> l(m);
-    auto it = textures.find(id);
-    if (it == textures.end()) return 0;
-    t = std::move(it->second);
-    textures.erase(it);
+    {
+        std::lock_guard<std::mutex> l(m);
+        auto it = textures.find(id);
+        if (it == textures.end()) return 0;
+        if (!it->second->dying) {
+            const Serial last = lastSubmitted.load();
+            if (last > endedSerial.load()) return it->second->dying = last;
+        } else if (it->second->dying > endedSerial.load()) {
+            return it->second->dying;
+        }
+        t = std::move(it->second);
+        textures.erase(it);
+    }
+    t.reset();
     countDriver(DriverOp::Released, DriverClass::Texture);
     return 0;
 }

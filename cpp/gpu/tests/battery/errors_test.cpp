@@ -611,11 +611,14 @@ TEST(ImageInitialisation, AProductDroppedBeforeItsFirstUseWaitsForTheSubmissionI
     ASSERT_TRUE(d->reclaim());
     const char* how = underWhich(*d, busy.serial);
     EXPECT_EQ(releasedOf(testkit::DriverClass::Texture), textures) << "the image was freed " << how;
-    EXPECT_EQ(releasedOf(testkit::DriverClass::Memory), memory) << "the image's memory was freed " << how;
+    // The image's memory, where it has its own (Vulkan: the image's VkDeviceMemory). A Metal private texture is one
+    // object with no separate allocation, so its release is the Texture count's alone.
+    const bool ownMemory = d->facts().backend != Backend::Metal;
+    if (ownMemory) EXPECT_EQ(releasedOf(testkit::DriverClass::Memory), memory) << "the image's memory was freed " << how;
     EXPECT_EQ(outcomeOf(*d, busy.serial), Outcome::Completed);
     ASSERT_TRUE(d->reclaim());  // and after it: freed now (the check above is not vacuous)
     EXPECT_GT(releasedOf(testkit::DriverClass::Texture), textures) << "the image was never freed";
-    EXPECT_GT(releasedOf(testkit::DriverClass::Memory), memory) << "the image's memory was never freed";
+    if (ownMemory) EXPECT_GT(releasedOf(testkit::DriverClass::Memory), memory) << "the image's memory was never freed";
     std::printf("[gpu-battery] %s: %s; a product dropped before its first use, reclaimed under the flight initialising "
                 "its image\n",
                 testkit::executor().c_str(), testkit::validationTag(*d).c_str());
