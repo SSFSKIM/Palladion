@@ -1044,7 +1044,9 @@ class Build {
         if (!u) break;
         const PlanNode& prod = P.nodes[*u];
         if (r.product == Port::Ids) {
-          if (prod.ids) pieces(*prod.ids, r.component, false);
+          // Only the elements the kind declares it reads the ids of are bound (a constant one was checked when lowered;
+          // on the Step axis, another step's element is bound to nothing), whatever else demanded the producer's ids.
+          if (prod.ids && P.nodes[node].shape.inputs[r.index][e].ids_read) pieces(*prod.ids, r.component, false);
         } else {
           // A shadow production reads the main product this unit holds, else its producer's shadow production's.
           pieces(*prod.main, r.component, work.shadow && !main_here_[*u]);

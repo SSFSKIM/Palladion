@@ -284,6 +284,96 @@ TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
   EXPECT_EQ(g.preimage(index("engine.composite")), want);
 }
 
+/// Today's graph at eight shutter steps over made-up section hashes: a 3D view per step, one overlay broadcast across
+/// the steps, the composite with every root (its ids included) and an ids root on step 3's view.
+Graph eight_step_graph(const RegistrySnapshot& r) {
+  GraphBuilder b(r);
+  const std::array<float, 2> frame_size{16, 9};
+  const NodeRef o = b.add("engine.overlay2d", {Value::of(literal(0x11)), Value::f32s(frame_size)});
+  std::vector<Input> views, overlays;
+  std::vector<NodeRef> v;
+  for (std::uint32_t k = 0; k < 8; ++k) {
+    v.push_back(b.add("engine.view3d", {Value::of(literal(0x22)), Value::of(literal(0x33)), Value::u32(k)}));
+    views.push_back(Input::of(v.back()));
+    overlays.push_back(Input::of(o));
+  }
+  const NodeRef c = b.add("engine.composite",
+                          {Value::f32s(std::array<float, 3>{0.125f, 0.25f, 0.5f}), Value::f32s(frame_size)},
+                          {std::move(views), std::move(overlays)});
+  b.picture(c);
+  b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(std::uint32_t(SinkKind::Frames))}, {{Input::of(c)}}));
+  b.root(RootKind::CacheWrite, c);
+  b.root(RootKind::Ids, c);
+  b.root(RootKind::Ids, v[3]);
+  BuildResult res = b.build();
+  if (!res.graph) ADD_FAILURE() << all(res);
+  return std::move(*res.graph);
+}
+
+/// The node hashes, the frame key and each node's main product key of a graph, as hex, in node order.
+std::vector<std::string> keys_of(const Graph& g) {
+  std::vector<std::string> out;
+  for (const Node& n : g.nodes()) out.push_back(n.kind->id + " " + n.hash.hex());
+  out.push_back("frame " + frame_key(g).hex());
+  for (const Node& n : g.nodes())
+    out.push_back("product " + product_key(n.hash, Port::Main, literal(0x44), literal(0x55), literal(0x66)).hex());
+  return out;
+}
+
+/// The ids product key of each node with an ids port, as hex, in node order.
+std::vector<std::string> ids_keys_of(const Graph& g) {
+  std::vector<std::string> out;
+  for (const Node& n : g.nodes())
+    if (n.kind->ids)
+      out.push_back(n.kind->id + " " + product_key(n.hash, Port::Ids, literal(0x44), literal(0x55), literal(0x66)).hex());
+  return out;
+}
+
+// Which list elements' ids a kind reads (kind.h, PortDecl::ids_reads) enters no hash. A compatibility test, which passes
+// on the commit before the declaration existed as after it: the eight-step graph's node hashes, frame key and main
+// product keys are pinned at that commit, and each ids port's product key beside them.
+TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
+  EXPECT_EQ(keys_of(eight_step_graph(registry())),
+            (std::vector<std::string>{
+                "engine.overlay2d 5909ab9ce7c0962edb98bb6db0e0a077c1da98ca2a4a4ba2c24b2421b30f2899",
+                "engine.view3d f560f817530b5aac32748bffc77042f4cf66e3a690c3b00441ca0f07d496c2da",
+                "engine.view3d 97cc06feeefadfaae6069932aa8c54af84a990b46f8f20c177bf6939e031f15f",
+                "engine.view3d 3fc321403f5b192a08b9c2ccff413298488e6e7ad4542756464bd2b0bea15b23",
+                "engine.view3d 7a8643f4aae882611c97e88629b661da49ed94d9bcb5ad48ee038b72b34c3182",
+                "engine.view3d 7201bcb638860c364049e0aba4a12383b409e5d585e6b57059b04f8d8c70ddb0",
+                "engine.view3d ca41f403c0c4039e7b04febbec9cf527125e2f45e6143d4d2c78f22f0132ede6",
+                "engine.view3d 311f261d99da41cacb611b11f5c00021294429b5f96d341336d9e3d4d7a78a51",
+                "engine.view3d 35ec4e843598c35a9813c2d7a6478d8b0503f4ccfee4f6019bb43ec9a0f1c1cc",
+                "engine.composite d505620d7524f403f24a7e2b530ba7e6e79f943b5659bbf522877be91532215a",
+                "engine.encode 28926c185173fe31f01e7dc1c92a4db25e46a9d3a60535acabc5bb500b314859",
+                "frame 1e02cb1b88658470792a455e8b03bf1a2631a79dd1769f04cc83aa570e7b06b0",
+                "product 9be90e5cd7c860805f3f045b6a85565cd5e3e85e82e4d94f79b621f9d22c9452",
+                "product c472f0f5060637868ebb41d06f01a8b56d950bb7de03ca13058049324274c33a",
+                "product 37232d4e85c13a81cba2f585e4f6530672db9d5b45977ce837ddea40be583dca",
+                "product df7f59e746eab97078ccce6c4dd1add85741352bbb995a71e6f9f73a5d6c7968",
+                "product ec06e6e7f722ee28ac96b0d9b4129723bc9d092c0929bca33b395f222be544cd",
+                "product 909d9b6eadbdd6b46ac8f6171a170203395d8a9212aac3acfbb896ab968912aa",
+                "product 478b18b2048887aa90be10ccba21737e92d3abbe170888a4f66140327aac23ba",
+                "product 8a20c09e973c71f71feed71c321463217c8ddcfcd0cdf9ca5f9e5a29162dd3d9",
+                "product b63dcfb2ec61abedd480d169c02c01d1c369456287f0f3b6585581937c7d0755",
+                "product d050a634c7c8344e1dca0f4fb570a5791242cb262ff2bb5d4779576ddf5d7e55",
+                "product 7c506a8c818d885833fa794d67534597a9dc12d7db303a5c7693226cbf7c30a5",
+            }));
+  EXPECT_EQ(ids_keys_of(eight_step_graph(registry())),
+            (std::vector<std::string>{
+                "engine.overlay2d dcc7ac8952e400fab92c23c66fbc9cf7813a4a184e2a2cc10401748b95e79cf4",
+                "engine.view3d a319e848a8e45515cab4cddb23a1921e9fca50880a957279f446a9e73e5e9b33",
+                "engine.view3d afbf87580a566473dda6bbca1d131b20dc191a179178e15767b99de9b705bbbc",
+                "engine.view3d 994909f62b659e336977919ca8e6e975504452dd67e922a2abedacff006a04cb",
+                "engine.view3d e6573381b31414f5a83e89228513548cc5cee94968fb743c5d5728170ab9e24e",
+                "engine.view3d bd76d337b246b2c0085640e1186b21c749753fc0e968e3840436b38317680b2b",
+                "engine.view3d c86d7afba6ef4e2ef73a206d281ee8bf7b8a662f32ba9b26fd46a22e4c84714a",
+                "engine.view3d 2e377030b1765d9edf5e202064f3e67863afdf03ddc2a23b47b8761a3844f0ff",
+                "engine.view3d ba2b082b05ac8364616eaba089994bc3cd7dada7fb4b3235a2d193ce4d42ec85",
+                "engine.composite c50a2e7a037c14afe303b3c98b7fde8deb5d6ec6e06f773b97fc1dc3e4ea36d7",
+            }));
+}
+
 TEST(TodaysGraph, TheCompositeKeepsFrameSizeSoBlankFramesUnderAZoomKeepTwoKeys) {
   const auto a = describe(blank(0, 14.25f)), b = describe(blank(0, 16));
   ASSERT_TRUE(a && b);

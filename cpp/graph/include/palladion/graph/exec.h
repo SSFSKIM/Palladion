@@ -96,6 +96,10 @@ struct InputShape {
   std::int32_t offset = 0;          // OtherFrame
   std::optional<ProductType> type;  // none when absent
   std::string form;                 // the form the product arrives in ("" when absent)
+  /// The node's kind reads this element's ids (PortDecl::ids_reads; every element unless it declares otherwise). A
+  /// fragment that names the ids of an element without it is refused when lowered; on the Step axis such an element's
+  /// ids are bound to nothing.
+  bool ids_read = true;
   bool operator==(const InputShape&) const = default;
 };
 
