@@ -182,7 +182,8 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             case Hook::LoseCompletionSignal:  // nothing signals here: the test completes each submission
             case Hook::DropFeedback: return false;  // Metal's
             case Hook::LoseDeviceUnknownResult:
-            case Hook::RefuseSubmission: return false;  // Vulkan's
+            case Hook::RefuseSubmission:
+            case Hook::LoseObservedEnd: return false;  // Vulkan's
         }
         return false;
     }

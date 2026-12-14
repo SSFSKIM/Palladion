@@ -440,6 +440,10 @@ public:
             case Hook::LoseDevice: armLoseDevice = VK_ERROR_DEVICE_LOST; return true;
             case Hook::LoseDeviceUnknownResult: armLoseDevice = VK_ERROR_UNKNOWN; return true;
             case Hook::RefuseSubmission: armRefuse = true; return true;
+            case Hook::LoseObservedEnd:  // only with the observer on: it is the one that would see it
+                if (!observerOn.load()) return false;
+                armObservedLoss = true;
+                return true;
             case Hook::DropFeedback: return false;  // Metal's: Vulkan has no commit feedback
         }
         return false;
@@ -647,6 +651,7 @@ private:
     // It waits on the timeline alone (level-triggered: no wake can be lost between a submit and its wait), so submit
     // carries nothing of it.
     std::atomic<bool> observerOn{false}, obsStop{false};
+    std::atomic<bool> armObservedLoss{false};  // testing (Hook::LoseObservedEnd): the observer's next wait fails
     std::mutex obsM;  // starting and joining it
     std::thread observer;
     void observe();
@@ -2279,7 +2284,8 @@ void VkBackend::observe() {
         wi.semaphoreCount = 1;
         wi.pSemaphores = &timeline;
         wi.pValues = &next;
-        const VkResult r = vkWaitSemaphores(dev, &wi, 100'000'000);  // 100 ms, then look at the stop flag again
+        VkResult r = vkWaitSemaphores(dev, &wi, 100'000'000);  // 100 ms, then look at the stop flag again
+        if (armObservedLoss.exchange(false)) r = VK_ERROR_DEVICE_LOST;  // testing: Hook::LoseObservedEnd
         if (r == VK_TIMEOUT) continue;
         if (r != VK_SUCCESS) {  // a lost device: published here, and the completion thread runs the loss routine
             {

@@ -374,6 +374,7 @@ public:
         LoseDevice,            // the device is lost as the next submission completes: the loss path
         LoseDeviceUnknownResult,  // as LoseDevice, learned from a wait failing with a result not named (Vulkan only)
         RefuseSubmission,         // the queue refuses the next submission's batch (Vulkan only: a loss)
+        LoseObservedEnd,  // the end-time observer's next wait fails, nothing outstanding (Vulkan only: a loss)
     };
     // Each backend names the hooks it has in a switch with no default, and refuses every other one: a hook added here
     // is refused (and warned of, -Wswitch) until a backend names it.

@@ -470,6 +470,28 @@ TEST(EmptySubmissions, CompleteInSerialOrderBetweenRealOnesAndAloneHooksOnTheCom
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
+// A loss only the end-time observer sees (its wait fails with nothing outstanding, and nothing is submitted after) is
+// a lost device all the same: the completion thread runs the loss routine, and an admission then answers never.
+TEST(Errors, ALossOnlyTheObserverSeesIsALostDevice) {
+    PLD_GPU_OPEN(d, testkit::options());
+    testkit::observeDeviceEnds(*d);
+    if (!testkit::armNext(*d, testkit::Hook::LoseObservedEnd)) GTEST_SKIP() << "no end-time observer on this backend";
+    Reservation r;
+    r.scratch = 8192;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    Admission a;
+    for (;;) {
+        a = d->admit(d->frameBudget(), r);
+        if (a.frame) a.frame->release(), a.frame.reset();
+        if (a.never || std::chrono::steady_clock::now() > until) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_TRUE(a.never) << "a loss the observer saw with nothing outstanding was never run: " << a.what;
+    EXPECT_GE(d->errorCount(), 1u);
+    std::printf("[gpu-battery] %s: %s; a loss only the observer saw was run with nothing outstanding\n",
+                testkit::executor().c_str(), testkit::validationTag(*d).c_str());
+}
+
 // A queue that refuses a batch (Vulkan: any error of vkQueueSubmit2, here injected as a driver out of memory) is a lost
 // device. What was running when it refused is failed with it, not delivered as it ends, and nothing is signalled for the
 // refused batch from the CPU: such a signal would pass the work queued before it, and what that work holds would be

@@ -281,6 +281,7 @@ bool armNext(Device& d, Hook h) {
         case Hook::LoseDevice: to = H::LoseDevice; break;
         case Hook::LoseDeviceUnknownResult: to = H::LoseDeviceUnknownResult; break;
         case Hook::RefuseSubmission: to = H::RefuseSubmission; break;
+        case Hook::LoseObservedEnd: to = H::LoseObservedEnd; break;
     }
     return detail::backendOf(d).armNext(to);
 }
