@@ -31,3 +31,6 @@ set_target_properties(pld-view3d-pixels PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${C
 add_test(NAME pld_view3d_check_script_test COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_test.sh")
 add_test(NAME pld_view3d_trace_test COMMAND pld-view3d-pixels
   "--gtest_filter=ViewControlTrace.*" --gtest_fail_if_no_test_selected)
+
+pld_test(pld_view3d_tail_test SOURCES tests/tail_test.cpp)
+target_include_directories(pld_view3d_tail_test PRIVATE "${CMAKE_SOURCE_DIR}/shaders/view3d")

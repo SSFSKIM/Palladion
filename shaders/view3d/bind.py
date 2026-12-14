@@ -1,7 +1,7 @@
 """Build Tier 1's four modules with N2 bindings while both renderers exist.
 
-Only the storage and draw conventions change. Keep lighting, coverage, depth
-and the ordering of layers in one place, including any fixes made before cutover.
+Share coverage, lighting, the depth and ordering rules, and the sample arithmetic.
+The counted variants route long lists to a separate per-pixel sort.
 """
 from pathlib import Path
 import sys
@@ -63,19 +63,27 @@ import palladion.gpu.bump;
     # VulkanCore does not enable it. Keep the gated entries in Metal-only modules.
     build = replace(read("build"), "    int2 p =", "    if (culled(i.draw, front)) return;\n    int2 p =")
     cards = read("card_build")
-    emit("view_build_metal", build)
-    emit("view_card_build_metal", cards)
+    def variants(name, text):
+        emit(f"view_{name}", text)
+        emit(f"view_count_{name}", "#define VIEW_COUNT_LINKS\n" + text)
+
+    variants("build_metal", build)
+    variants("card_build_metal", cards)
     mesh_gate = build.index('    [shader("fragment")] void fsBuildGated')
     build = build[:mesh_gate].rstrip().removesuffix(chr(92)).rstrip() + "\n" + build[build.index("T1_BUILD(,"):]
     cards = cards[:cards.index("// Metal: the node")]
     if "SV_SampleIndex" in build or "SV_SampleIndex" in cards:
         raise ValueError("sample-rate entry in a VulkanCore module")
-    emit("view_build", build)
-    emit("view_card_build", cards)
+    variants("build", build)
+    variants("card_build", cards)
 
     abuf = section(read("abuf"), "// Per-pixel nodes", "ParameterBlock<BuildParams> gBuild;")
     abuf = section(abuf, "// A node index", "// Appends", "// Appends")
     abuf = replace(abuf, "takeNode(gScene.step.size.z)", "takeNode()")
+    abuf = replace(abuf, "uint prev = gBuild.heads[cell].exchange(idx);", """uint prev = gBuild.heads[cell].exchange(idx);
+#ifdef VIEW_COUNT_LINKS
+    gBuild.heads[gScene.step.size.x * gScene.step.size.y + cell].add(1u);
+#endif""")
     emit("tier1_abuf", replace(abuf, "uint b = idx * 8;", "uint b = (idx - 1u) * 8u;"))
 
     resolve = section(read("resolve"), "struct ResolveParams {", "ParameterBlock<ResolveParams> gRes;")
@@ -94,6 +102,15 @@ import palladion.gpu.bump;
     ]:
         resolve = replace(resolve, before, after)
     emit("view_resolve", "#define VIEW_RESOLVE\n" + resolve)
+    for name in ("tail_order", "tail_route", "tail_enqueue", "resolve_store", "shallow"):
+        emit(name, (here / f"{name}.slang").read_text())
+    shallow = resolve[:resolve.index("// A 32-lane group")] + '#include "shallow.slang"\n'
+    shallow = replace(shallow, "guard < kMaxWalk", "guard < kReg")
+    shallow = replace(shallow, "page < (kMaxWalk + kReg - 1) / kReg", "page < 1")
+    emit("view_shallow", "#define VIEW_RESOLVE\n" + shallow)
+    tail = (here / "tail.slang").read_text()
+    for limit in (32, 128, 512, 4096):
+        emit(f"view_tail_{limit}", f"#define TAIL_LIMIT {limit}u\n" + tail)
 
 
 if __name__ == "__main__":
