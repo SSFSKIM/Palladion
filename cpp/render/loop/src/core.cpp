@@ -421,7 +421,10 @@ Resolved Core::resolve(AttemptId att, Key key) {
       std::erase_if(former->claims, [&](const auto& k) { return k.first == key; });
     }
     ++counters_.takeovers;
-    return claim();
+    const Resolved r = claim();
+    // Taken over at its resolve: kept across the winner's restarts as one taken over at a step (winnerClaims).
+    for (const auto& [k, g] : a->claims) a->adopted.insert(k);
+    return r;
   }
   if (a) a->reads.emplace_back(key, c.gen);
   c.consumers.insert(pk);
@@ -968,12 +971,13 @@ void Core::onRoom(const Event& e) {
     return;
   }
   Attempt* a = attempt(pd.att);
-  if (!a || pd.round >= a->rounds.size()) {
-    pending_.erase(pit);
+  if (!a || pd.round >= a->rounds.size() || pd.unit >= a->rounds[pd.round].units.size() ||
+      a->rounds[pd.round].units[pd.unit].req != e.req) {
+    pending_.erase(pit);  // a waiter of a round or request that is gone
     return;
   }
   Unit& u = a->rounds[pd.round].units[pd.unit];
-  if (u.wait == Unit::Wait::Room && u.req == e.req) {
+  if (u.wait == Unit::Wait::Room) {
     u.wait = Unit::Wait::None;
     pending_.erase(pit);
   } else if (u.wait == Unit::Wait::Admit) {
@@ -2378,6 +2382,11 @@ bool Core::advance(Attempt& a, bool winner) {
       kill(a, Death::Cold);
       return true;
     }
+    // An admission in flight is answered first (a grant then sends it cold, above). A room waiter of the old round
+    // stays pending until its callback runs, which finds its request gone (onRoom) and drops it.
+    for (const Round& r : a.rounds)
+      for (const Unit& u : r.units)
+        if (u.wait == Unit::Wait::Admit) return false;
     a.reresolve = false;
     a.rounds.clear();
     dropClaimsKeepingAdopted(a);
@@ -2594,6 +2603,18 @@ void Core::winnerClaims() {
     if (producerRunnable(*p, key)) {  // runnable before its submit: the case the rule keeps from a takeover
       if (!w->waitedRunnable) ++counters_.runnableWaits;
       w->waitedRunnable = true;
+      continue;
+    }
+    // A revocation abandons all its claims; one the winner reads that it has submitted is waited on until it settles
+    // (trusted or failed, neither needing the winner), and the takeover is taken at that event.
+    bool readsSubmitted = false;
+    for (const auto& [k2, g2] : w->reads) {
+      const auto i2 = claims_.find(k2);
+      readsSubmitted |= i2 != claims_.end() && i2->second.gen == g2 && i2->second.producer == p->id &&
+                        i2->second.state == ClaimState::Submitted;
+    }
+    if (readsSubmitted) {
+      ++counters_.siblingWaits;
       continue;
     }
     if (p->phase == Phase::WaitingClaims) ++counters_.chainTakeovers;

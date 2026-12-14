@@ -1415,6 +1415,7 @@ void World::apply(Core& core, const Action& a) {
   witness_.runnableWaits = std::max(witness_.runnableWaits, c.runnableWaits);
   witness_.parkTakeovers = std::max(witness_.parkTakeovers, c.parkTakeovers);
   witness_.chainTakeovers = std::max(witness_.chainTakeovers, c.chainTakeovers);
+  witness_.siblingWaits = std::max(witness_.siblingWaits, c.siblingWaits);
   witness_.abandoned = std::max(witness_.abandoned, c.abandoned);
   witness_.colds = std::max(witness_.colds, c.cold);
   witness_.revocations = std::max(witness_.revocations, c.revocations);

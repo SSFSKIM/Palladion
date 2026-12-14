@@ -881,6 +881,41 @@ TEST(NamedCase, WinnerOnTwoNeighbours) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
 }
 
+// winner-reads-submitted-sibling (the fifth review): position 1 produces K (clean) and K+1 (its first try overflows,
+// so it retries while K is submitted and waits for its trust count); the head reads both, under interim settlement.
+// A producer whose product the winner reads is submitted is not revoked for the other product until the submitted one
+// settles, so K is never abandoned and made again while it is settling.
+WorldConfig winnerReadsSubmittedSibling(std::uint64_t frames) {
+  WorldConfig w = world("winner-reads-submitted-sibling/" + std::to_string(frames), frames);
+  JobPlan j = job(1, 2);
+  j.positions[0].reads = {kK, kK + 1};
+  j.positions[1].reads = {kK, kK + 1};
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1};
+  w.products[kK + 1] = UnitPlan{1, 1, 1, true, 2};
+  return w;
+}
+TEST(NamedCase, WinnerReadsSubmittedSibling) {
+  for (std::uint64_t frames : {3u, 4u}) {
+    {
+      WorldConfig w = winnerReadsSubmittedSibling(frames);
+      Core core(w.core);
+      World world(w);
+      EXPECT_EQ(walk({1}, core, world), "");
+      std::printf("  walk: sibling waits %llu takeovers %llu retries %llu\n",
+                  static_cast<unsigned long long>(core.counters().siblingWaits),
+                  static_cast<unsigned long long>(core.counters().takeovers),
+                  static_cast<unsigned long long>(core.counters().retries));
+    }
+    WorldConfig w = winnerReadsSubmittedSibling(frames);
+    const Result r = run(longWorld(w));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectClosed(r, true);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+    std::printf("  sibling waits %llu\n", static_cast<unsigned long long>(r.witness.siblingWaits));
+  }
+}
+
 // fits-only-cold: a head that fits the device only without its carry.
 WorldConfig fitsOnlyCold() {
   WorldConfig w = world("fits-only-cold", 3);

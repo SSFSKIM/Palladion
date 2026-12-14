@@ -427,7 +427,7 @@ class Core {
     std::uint64_t attempts = 0, cold = 0, retries = 0, revocations = 0, takeovers = 0, abandoned = 0, freezes = 0,
                   failClosedStops = 0, idleSettled = 0, flushes = 0, drains = 0, grants = 0, creditWaits = 0,
                   trustWithheld = 0, commits = 0, staleCommits = 0, runnableWaits = 0, parkTakeovers = 0,
-                  chainTakeovers = 0;
+                  chainTakeovers = 0, siblingWaits = 0;
   };
   const Counters& counters() const { return counters_; }
 
