@@ -232,7 +232,7 @@ struct Ticket {
 };
 
 struct FrameOptions {
-  bool hold_view = false, fold = false, sparse = false;
+  bool hold_view = false, fold = false, sparse = false, damage = false;
   std::uint32_t slots = 0;          // frames in flight; 0: the preset's tuning.frames_in_flight (at least 1)
   int worker_threads = -1;          // Tier 0's strip builder; -1: the preset's tuning.worker_threads (0: one per core)
   tier1::Limits limits;             // Tier 1's pool sizes and binding limit (tests provoke overflow with small ones)

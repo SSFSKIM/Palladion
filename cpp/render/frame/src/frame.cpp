@@ -565,6 +565,7 @@ struct FrameRenderer::Impl {
       for (int c = 0; c < 3; ++c) u.background[c] = s.background[size_t(c)];
       u.view[0] = s.view_id;
       if(opt.sparse) u.view[1]=s.y5.stride;
+      u.view[2]=opt.damage && reuse;
       std::memcpy(&bytes[k * kUniformStride], &u, sizeof u);
     }
     dev.writeBuffer(s.uniforms, 0, bytes.data(), bytes.size());

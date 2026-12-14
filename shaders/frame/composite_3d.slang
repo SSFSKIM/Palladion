@@ -45,6 +45,13 @@ void csComposite3D(uint3 t : SV_DispatchThreadID) {
     if (t.x >= gC.u.size.x || t.y >= gC.u.size.y) return;
     int2 p = int2(t.xy);
     uint pix = t.y * gC.u.size.x + t.x;
+#if defined(TILES) && COMPOSITE_STEP == 3
+    // The slot holds the last complete colour and ID planes for this view. Restore vacated tiles too.
+    if (gC.u.view.z != 0u) {
+        uint2 nowAndThen = gC.overlay[(t.y / 4u) * ((gC.u.size.x + 63u) / 64u) + t.x / 64u].xy;
+        if (all(nowAndThen == uint2(0))) return;
+    }
+#endif
     OverlayRec ov = overlayAt(gC.u.overlay.y, pix);
 #if COMPOSITE_ENTITY
     writeEntity(pix, gB.entity.Load(int3(p, 0)));

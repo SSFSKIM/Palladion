@@ -21,7 +21,7 @@ double median(std::vector<double> x) {
   std::sort(x.begin(),x.end());
   return (x[(x.size()-1)/2]+x[x.size()/2])*0.5;
 }
-struct Arm {const char *name; bool cache, fold, sparse;};
+struct Arm {const char *name; bool cache, fold, sparse, damage=false;};
 struct Stats {std::vector<double> wall, gpu, read; uint64_t capacity=0; int repeats=0;};
 int main(int argc,char**argv) try {
   std::setvbuf(stdout,nullptr,_IOLBF,0);
@@ -47,6 +47,7 @@ int main(int argc,char**argv) try {
       arms.push_back({"retain",true,false,false});
       arms.push_back({"retain+fold",true,true,false});
       arms.push_back({"retain+fold+tiles",true,true,true});
+      arms.push_back({"retain+fold+tiles+damage",true,true,true,true});
     } else arms.push_back({"tiles",false,false,true});
     for(unsigned W:validate?std::vector<unsigned>{640}:std::vector<unsigned>{1920,3840}) {
       auto preset=fr::testing::resolve(w.preset(W,W*9/16),dev->caps(),variant);
@@ -64,7 +65,7 @@ int main(int argc,char**argv) try {
         if(round) std::reverse(arms.begin(),arms.end());
         for(auto arm:arms) {
           fr::FrameOptions fo;
-          fo.slots=1; fo.profile=!validate; fo.hold_view=arm.cache; fo.fold=arm.fold; fo.sparse=arm.sparse;
+          fo.slots=1; fo.profile=!validate; fo.hold_view=arm.cache; fo.fold=arm.fold; fo.sparse=arm.sparse; fo.damage=arm.damage;
           fr::FrameRenderer r(*dev,preset,fo);
           fr::FrameInput in;
           in.resources=[&](const ir::Hash& h)->std::span<const uint8_t>{return w.resources().at(h);};
@@ -84,6 +85,7 @@ int main(int argc,char**argv) try {
             require(s.overlay_steps==8 && s.steps_3d==(freeze?1:8),"bad workload shape");
             require(s.views==(arm.cache && j!=-warm?0:s.steps_3d),"wrong view count");
             require(s.composites==(arm.fold?1:8),"wrong composite count");
+            if(arm.sparse) require(out.overlay.stride<cpu.entity.size()/4,"tile packing absent");
             if(j<0) continue;
             if(i==0) printf("  %u %s round=%d views=%u comps=%u layers=%u unresolved=%llu y5=%llu\n",W,arm.name,round,s.views,s.composites,s.max_layers,(unsigned long long)s.unresolved,(unsigned long long)out.overlay.overlay->desc.size);
             if(!validate) {

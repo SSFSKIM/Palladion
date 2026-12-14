@@ -117,6 +117,7 @@ struct GpuResolve::Impl {
     rhi::Buffer *words = nullptr, *paints = nullptr, *uniforms = nullptr, *overlay = nullptr, *entity = nullptr;
     std::vector<rhi::BindGroup*> groups;  // per step, over the buffers above
     rhi::BindGroup* entity_group = nullptr;  // over `entity`
+    std::vector<uint32_t> last;
     std::vector<uint32_t> words_host;
     std::vector<Paint> paints_host;
     std::vector<uint8_t> uniforms_host;
@@ -269,7 +270,11 @@ struct GpuResolve::Impl {
       S.words_host.insert(S.words_host.end(), v.begin(), v.end());
       return uint32_t(base);
     };
-    if (sparse) append(bases);
+    if (sparse) {
+      append(bases);
+      if(S.last.size()==bases.size()) for(size_t i=0;i<bases.size();i++) header[4*i+1]=S.last[i];
+      S.last=bases;
+    }
     std::vector<StepUniforms> counts(n);
     for (uint32_t i = 0; i < n; ++i) {
       const StripBuffer& sb = *steps[i];
