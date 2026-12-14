@@ -505,17 +505,16 @@ class PresenceMixin:
             self.placement_ranks(placements)
         self.core.root.add(*self.presence_trackers)
 
-    def classify_sub_frame_removers(self) -> None:
+    def classify_sub_frame_plays(self) -> None:
         """Once per compile, before the declaration pass and every `on_lists` answer on either
-        route: on the model's arm and the default clock, every play of a remover shorter than a
-        frame (`_sub_frame`), where the model stops (`listpresence._verdicts`) and the tree draws
-        the scene, as on trunk: no frame of it. Manim's frame loop draws such a play's first
-        frame (t = 0) before its clean-up; that parity is to come as a proved feature of the
-        compile's timing solve, not of presence (C3's ruling D on the fail-closed wave's fourth
-        read). Read from the authored items alone (a run time, the frame rate, `removes()`),
-        never an interval, so every reader of the model sees the one classification; not read
-        where the group shapes are outside the proved set (`listpresence._unproved`), where the
-        model stops first and nothing asks an author's `removes()` before its `_plan`."""
+        route: on the model's arm and the default clock, every play shorter than one frame
+        (`_sub_frame`), a remover or not, where the model stops (`listpresence._verdicts`) and
+        the tree draws the scene, as on trunk: no frame of it. Manim's frame loop draws such a
+        play's first frame (t = 0); that parity is to come as a proved feature of the compile's
+        timing solve, not of presence (C3's ruling D on the fail-closed wave's fourth read).
+        Read from the authored run times and the frame rate alone, never an interval and never
+        an author's method (no `removes()` is asked before its `_plan`), so every reader of the
+        model sees the one classification."""
         from . import listpresence
         from .animation import Animation as SdkAnimation
 
@@ -523,15 +522,9 @@ class PresenceMixin:
         self.__dict__["_sub_frame"] = out
         if getattr(self, "arm", None) in (None, listpresence.TREE, listpresence.TREE_ONLY) or self._manim_clock():
             return
-        if self.root_item is None or listpresence._unproved(self.root_item) is not None:
-            return  # the model stops before the timeline: no author `removes()` is asked before `_plan`
         fps = float(self.s.frame_rate)
-        for it in self.items:
-            if not isinstance(it, SdkAnimation) or it.length[0] != "fixed" or not 0 < float(it.length[1]) * fps < 1:
-                continue
-            removes = getattr(it, "removes", None)
-            if removes is not None and list(removes()):
-                out.append(it)
+        out.extend(it for it in self.items if isinstance(it, SdkAnimation) and it.length[0] == "fixed"
+                   and 0 < float(it.length[1]) * fps < 1)
 
     def _model_presence(self, model, arm, events: dict, own: dict, targets: dict, removed: set, after: dict,
                         band_of: dict | None = None) -> None:

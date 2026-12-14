@@ -101,7 +101,7 @@ RENAMED = {"k.target.0": "t'", "r.morph": "x"}
 REPROS = ["short_after_parallel", "short_then_remover", "replaced_then_short", "unequal_introductions",
           "short_introduction_and_remover", "fade_copy_and_introduction", "foreground_replaced"]
 # a remover shorter than a frame: Manim draws its play's first frame, the compile none, as on trunk
-# (C3's ruling D: the model stops on it, `PresenceMixin.classify_sub_frame_removers`)
+# (C3's ruling D: the model stops on it, `PresenceMixin.classify_sub_frame_plays`)
 SHORT = ["no_frame_remover", "short_after_parallel", "short_then_remover", "replaced_then_short"]
 
 
@@ -327,5 +327,5 @@ def test_a_remover_shorter_than_a_frame_is_the_trees_compile(name) -> None:
         default = outcome(None)
     finally:
         LP._verdicts = real
-    assert len(stops) == 1 and "remover shorter than a frame" in (stops[0].stop or ""), stops
+    assert len(stops) == 1 and "play shorter than a frame" in (stops[0].stop or ""), stops
     assert default == outcome(LP.TREE)

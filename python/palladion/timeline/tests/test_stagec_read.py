@@ -54,10 +54,10 @@ def pinned_after_short_fade():
 
 def test_a_remover_shorter_than_a_frame_before_a_pinned_sibling_builds_as_the_tree(pld_ir, needs_solver) -> None:
     """Read finding 2: a remover shorter than a frame is outside the model's proved set
-    (`PresenceMixin.classify_sub_frame_removers`, C3's ruling D): the model stops and the scene
+    (`PresenceMixin.classify_sub_frame_plays`, C3's ruling D): the model stops and the scene
     is the tree's compile byte for byte, which builds, the fade taking no frame (frame 10 draws
     nothing), as trunk's."""
-    assert "remover shorter than a frame" in (_stop_of(pinned_after_short_fade()) or "")
+    assert "play shorter than a frame" in (_stop_of(pinned_after_short_fade()) or "")
     assert pinned_after_short_fade().to_wire() == pinned_after_short_fade()._to_wire(LP.TREE)
     got = drawn(pld_ir, pinned_after_short_fade(), range(12))
     assert all(got[f] == ["x"] for f in range(10)) and got[10] == [] and got[11] == [], got
@@ -382,7 +382,7 @@ def test_a_remover_shorter_than_a_frame_is_the_trees_compile(name, tmp_path, nee
     stop = _stop_of(make()) or ""
     # the model stops: on the remover, or before it where another stop comes first (a group shape
     # outside the proved set, a layout call)
-    assert "remover shorter than a frame" in stop if name not in FIRST_STOPS else FIRST_STOPS[name] in stop, stop
+    assert "play shorter than a frame" in stop if name not in FIRST_STOPS else FIRST_STOPS[name] in stop, stop
     arms.clear()
     got = _wire(make(), None)
     assert arms == [None], arms
@@ -418,7 +418,7 @@ def test_the_declaration_pass_sees_the_sub_frame_stop_on_either_route(asks, rout
     got = _wire(s, None)
     assert [c.order_route for c in made] == [route], [c.order_route for c in made]  # the route step 3 took
     assert got == _wire(asked_on_lists(asks), LP.TREE)
-    assert len(s.seen) == 1 and "remover shorter than a frame" in str(s.seen[0][1]), s.seen
+    assert len(s.seen) == 1 and "play shorter than a frame" in str(s.seen[0][1]), s.seen
     assert s.seen[0][0] in (None, False), s.seen  # the model stopped before the timeline: nothing reached
 
 
@@ -462,23 +462,42 @@ def test_the_model_and_the_author_methods_it_reaches_run_once_per_compile(monkey
     assert outside["model"] == outside["tree"], outside
 
 
-def late_removes():
-    """The D read's first finding: an author's `removes()` that answers only after its `_plan`,
-    in a group shape outside the proved set (a Sequential nested in a Parallel)."""
+class Late(TL.Animation):
+    """The D read's first finding: an author's `removes()` that answers only after its `_plan`
+    (before it, its attribute is missing and the call raises AttributeError)."""
+
+    asked: list = []
+
+    def _plan(self, compiler) -> None:
+        super()._plan(compiler)
+        self.off = ()
+
+    def removes(self):
+        Late.asked.append(hasattr(self, "off"))
+        return self.off
+
+
+def late_removes(shape: str):
     s = TL.Scene(fps=10)
     x = P.Square(key="x")
     s.add(x)
-    late = type("Late", (TL.Animation,), {"_plan": lambda a, c: setattr(a, "off", ()), "removes": lambda a: a.off})
-    s.timeline = TL.Parallel(TL.Sequential(late(x, run_time=.04), TL.Wait(1)), TL.Wait(1))
+    late = Late(x, run_time=.04)
+    s.timeline = TL.Parallel(TL.Sequential(late, TL.Wait(1)), TL.Wait(1)) if shape == "unproved" else \
+        TL.Sequential(late, TL.Wait(1))
     return s
 
 
-def test_an_unproved_shape_asks_no_removes_before_planning(needs_solver) -> None:
-    """The D read's first finding: where the group shapes are outside the proved set the model
-    stops before the timeline, so the sub-frame scan does not run and no author `removes()` is
-    asked before its `_plan`: the scene builds, the tree's compile byte for byte."""
-    assert "nested in a Parallel" in (_stop_of(late_removes()) or "")
-    assert _wire(late_removes(), None) == _wire(late_removes(), LP.TREE)
+@pytest.mark.parametrize("shape", ["unproved", "straight"])
+def test_no_author_removes_is_asked_before_planning(shape, needs_solver) -> None:
+    """The D read's first finding and C3's closing of it: the sub-frame classification reads the
+    authored run times alone (`PresenceMixin.classify_sub_frame_plays`), so stage C asks no
+    author's `removes()` before its `_plan`, in a group shape outside the proved set (a
+    Sequential nested in a Parallel) or in a proved one (a straight Sequential): the scene
+    builds, the tree's compile byte for byte."""
+    Late.asked = []
+    assert _stop_of(late_removes(shape))
+    assert _wire(late_removes(shape), None) == _wire(late_removes(shape), LP.TREE)
+    assert all(Late.asked), Late.asked  # every `removes()` asked came after its `_plan`
 
 
 def _wire(scene, arm) -> bytes:
