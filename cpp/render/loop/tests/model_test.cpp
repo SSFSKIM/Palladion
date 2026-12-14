@@ -916,6 +916,32 @@ TEST(NamedCase, WinnerReadsSubmittedSibling) {
   }
 }
 
+// dependency-stop-failed-not-invalidated (N2's #408 review, behaviour B): the frame reads K, produced in its own
+// instance with a first try that overflows; the frame's recording has two segments. A segment stopped by K's failure
+// while the recording still has one unsubmitted ends Failed with no incident instead of Invalidated. The loop treats
+// it as Invalidated (a dependency's stop, the same retry), so both branches end the same.
+WorldConfig dependencyStopFailedNotInvalidated(bool fails) {
+  WorldConfig w = world(fails ? "dependency-stop-failed-not-invalidated" : "dependency-stop-failed-not-invalidated/control", 4);
+  JobPlan j = job(1, 1);
+  j.positions[0].reads = {kK};
+  j.positions[0].frame.segments = 2;
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1, true, 2};
+  w.dependencyStopFails = fails;
+  return w;
+}
+TEST(NamedCase, DependencyStopFailedNotInvalidated) {
+  for (bool fails : {false, true}) {
+    WorldConfig w = dependencyStopFailedNotInvalidated(fails);
+    const Result r = run(w);
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectClosed(r, false);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+    if (fails) EXPECT_GT(r.witness.dependencyStopFailed, 0u);
+    std::printf("  dependency stops ended Failed %llu\n", static_cast<unsigned long long>(r.witness.dependencyStopFailed));
+  }
+}
+
 // fits-only-cold: a head that fits the device only without its carry.
 WorldConfig fitsOnlyCold() {
   WorldConfig w = world("fits-only-cold", 3);

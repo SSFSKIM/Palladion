@@ -77,6 +77,10 @@ struct WorldConfig {
   bool effectsReadMark = true;         // effects skip a revoked attempt's work (an economy: safety must not need it)
   bool impossibleAllowed = false;      // a job may fail by name as impossible
   bool drainFailAllowed = false;       // a job may fail by name when its consumer never releases
+  // The layer's behaviour found in N2's #408 review: a reader stopped only by its dependency, with a segment not yet
+  // submitted, ends Failed (no incident) instead of Invalidated. The loop must treat the two alike. The model applies
+  // it to every dependency stop.
+  bool dependencyStopFails = false;
   std::uint32_t maxDepth = 400;
   std::uint32_t attemptBound = 6;  // attempts one position may take before the run counts as a cycle
   std::uint64_t maxStates = 4'000'000;
@@ -102,7 +106,7 @@ struct Witness {
                 transferCopies = 0, uncommittedCopies = 0, refusedCarriers = 0, revokedWhilePreparing = 0,
                 revokedAfterGrant = 0, cancelledButCommitted = 0, lateVerdicts = 0, doneOutstanding = 0,
                 donePendingNext = 0, trustedPastDone = 0, heldRefusals = 0, heldRecorded = 0, sharedRejections = 0, runnableWaits = 0, parkTakeovers = 0, chainTakeovers = 0,
-                siblingWaits = 0, mappedFallbacks = 0;
+                siblingWaits = 0, dependencyStopFailed = 0, mappedFallbacks = 0;
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
 };

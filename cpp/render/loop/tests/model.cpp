@@ -1166,11 +1166,21 @@ void World::deliver(Core& core) {
         subErrorsSent = true;
       }
       if (r.failed && o == Outcome::Completed) o = Outcome::Invalidated;
+      bool dependencyStopped = false;
       if (o == Outcome::Completed)
         for (const auto& [key, gen] : r.reads) {
           auto pit = products.find({key, gen});
-          if (pit == products.end() || pit->second.state == Product::State::Failed) o = Outcome::Invalidated;
+          if (pit == products.end() || pit->second.state == Product::State::Failed) {
+            o = Outcome::Invalidated;
+            dependencyStopped = true;
+          }
         }
+      // The layer does this only while the reader has a segment unsubmitted; the model does it at every dependency stop
+      // (a superset: in these worlds a reader's segments are all submitted before its dependency's verdict).
+      if (dependencyStopped && cfg.dependencyStopFails) {
+        o = Outcome::Failed;  // its zero incidents are the only sign it was its dependency's stop
+        ++witness_.dependencyStopFailed;
+      }
       const bool last = sg.segment + 1 == r.segments;
       if (sg.segment == 0 && !last && r.holdChunk && !s.errors)
         if (auto fit = frames.find(r.frame); fit != frames.end()) fit->second.held = std::max(fit->second.held, r.holdChunk);
