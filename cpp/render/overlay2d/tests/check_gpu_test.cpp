@@ -457,6 +457,7 @@ TEST(Overlay2dCheck, AForcedCutToTheFinestChunkGivesEqualBytes) {
   const Differences r = run_corpus(*d, harness_registry(o), oracle.get(), "finest-cut");
   EXPECT_EQ(r.ok(), 0u);
   EXPECT_TRUE(tk::noErrors(*d));
+  if (oracle) EXPECT_EQ(oracle->errors(), 0u) << "the oracle's device reported errors";
 }
 
 // D8: a section with no command writes zero records over every wide tile of its steps, and zero ids when it opens.
@@ -493,7 +494,11 @@ TEST(Overlay2dCheck, AnOverlayThatDrawsNothingWritesZeros) {
 }
 
 TEST(Overlay2dCheck, TwoPoisonPatternsGiveEqualProducts) {
-  PLD_GPU_COMPARES_KERNEL_BYTES(*tk::open());
+  {
+    // A probe of the executor, opened as every case opens its device (no device: the case fails or skips by name).
+    PLD_GPU_OPEN(probe, tk::options());
+    PLD_GPU_COMPARES_KERNEL_BYTES(*probe);
+  }
   PathStore store;
   const auto all = fixtures(store);
   const auto reg = harness_registry();
@@ -541,6 +546,7 @@ TEST(Overlay2dCheck, EachNegativeControlFailsItsOwnComparisonOnly) {
     EXPECT_EQ(r.colour > 0, c.observable == 0) << c.name;
     EXPECT_EQ(r.bs > 0, c.observable == 1) << c.name;
     EXPECT_EQ(r.ids > 0, c.observable == 2) << c.name;
+    EXPECT_EQ(oracle->errors(), 0u) << c.name << ": the oracle's device reported errors";
   }
   EXPECT_TRUE(tk::noErrors(*d));
 }
