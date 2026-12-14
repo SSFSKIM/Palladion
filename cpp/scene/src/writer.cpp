@@ -1012,8 +1012,9 @@ bool Writer::exceptional(std::uint32_t i, std::size_t k, const PlainForm& pf, bo
   }
   ++ctx_.counts->exact_tests;
   ExactValues x = exact_values(i, k, false);
-  // K5.d's cheap test reads the node's form, kind and local bounds, and the world given it.
-  const bool exception = !keeps_plain(NodeRef{node(sc, i), i, true}, x.world);
+  // K5.d's cheap test reads the node's form, kind and local bounds, and the world given it; the node
+  // goes as the scene holds it (inexact), so a read of its own world there aborts (D19's first trap).
+  const bool exception = !keeps_plain(at(sc, i), x.world);
   if (exception && made) *made = std::move(x);
   return exception;
 }
