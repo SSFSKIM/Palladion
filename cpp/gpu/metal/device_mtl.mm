@@ -1767,6 +1767,9 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     }
     const Serial serial = rec->serial;
     const bool timing = submissionTiming;
+    // Before its commits: a removal committed from here on is parked under this serial or a later one, so it outlives
+    // every commit of this submission (item G), whichever of the two commits comes first.
+    lastSubmitted.store(serial, std::memory_order_relaxed);
     if (throwAt == Throw::BeforeCommit) throw std::runtime_error("the Metal submit threw before its commit (testing: ThrowSubmission)");
     for (size_t i = 0; i < commits.size(); ++i) {
         std::shared_ptr<Feedback> fb = feedback;
@@ -1823,7 +1826,6 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     if (!lose) [queue signalEvent:event value:serial];  // testing: a lost completion signal (the watchdog's case)
     {
         std::lock_guard<std::mutex> l(m);
-        lastSubmitted.store(serial, std::memory_order_relaxed);
         flights.push_back(std::move(f));
     }
     cv.notify_all();
