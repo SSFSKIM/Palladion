@@ -25,8 +25,9 @@ number and a number that follows a value are the same code:
   value it can show (`"<0.00"` under a range without negatives), true and visible and
   never a wrong digit (AD3).
 
-On numbers the remainder is C's `fmod`; on expressions it is `%`, `K1.g`'s `Mod`,
-reached only through `remainder`, which raises naming `K1.g` until `Expr` has it.
+On numbers the remainder is C's `fmod`; on expressions it is `%`, `K1.g`'s `Mod`
+(C's `fmod`, then the sign of the divisor: the same for the non-negative operands here),
+reached only through `remainder`.
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from palladion.expr import (Expr, call_site, eq, floor, lift, logical_and, logical_not, logical_or, maximum, minimum,
+from palladion.expr import (Expr, eq, floor, lift, logical_and, logical_not, logical_or, maximum, minimum,
                             where)
 
 MAX_DIGITS = 15  # integer slots plus decimal places: N stays below 2^52, where every step is exact
@@ -114,11 +115,6 @@ def remainder(a, b) -> Expr:
     """`a mod b` on expressions: `K1.g`'s `Mod`, as Python's `%` on `Expr`. The digits
     take it only of a finite non-negative integer-valued operand by a positive
     constant, where it is C's `fmod`. The one place the expression form reaches it."""
-    if getattr(Expr, "__mod__", None) is None:
-        file, line = call_site()
-        raise NotImplementedError(f"{file}:{line}: the digits of a number that follows a value take the exact "
-                                  "remainder of an expression, K1.g's Mod (Python's % on Expr), which is not on this "
-                                  "trunk yet")
     return lift(a) % b
 
 

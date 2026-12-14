@@ -1,0 +1,26 @@
+# Same colour configuration and generator as the frame renderer, without its RHI shader target.
+get_directory_property(_views DIRECTORY "${CMAKE_SOURCE_DIR}/shaders/frame" DEFINITION _pld_views)
+if(NOT _views)
+  message(FATAL_ERROR "N4 needs the frame colour configuration")
+endif()
+foreach(v IN LISTS _views)
+  list(APPEND _args --view "${v}")
+endforeach()
+set(_gen "${CMAKE_CURRENT_BINARY_DIR}/generated")
+file(MAKE_DIRECTORY "${_gen}")
+file(RELATIVE_PATH _impl "${_gen}" "${CMAKE_CURRENT_SOURCE_DIR}/compose.slang")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/motion.in" CONTENT
+  "#include \"views.slang\"\n#include \"${_impl}\"\n")
+add_custom_command(
+  OUTPUT "${_gen}/views.slang" "${_gen}/tables.cpp" "${_gen}/motion.slang"
+  COMMAND pld-ocio-views --root "${CMAKE_SOURCE_DIR}" --slang "${_gen}/views.slang"
+          --cpp "${_gen}/tables.cpp" --depfile "${_gen}/views.d" ${_args}
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_BINARY_DIR}/motion.in" "${_gen}/motion.slang"
+  DEPENDS pld-ocio-views "${CMAKE_CURRENT_BINARY_DIR}/motion.in"
+  DEPFILE "${_gen}/views.d" VERBATIM)
+pld_gpu_shader_library(pld_motion_shaders NAMESPACE palladion::render::regions::shaders NO_CONTRACT
+  SOURCES "${_gen}/motion.slang")
+target_sources(pld_motion_shaders PRIVATE "${_gen}/tables.cpp")
+target_include_directories(pld_motion_shaders PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/frame/src")
+pld_gpu_shader_library(pld_regions_check_shaders NAMESPACE palladion::render::regions::check NO_CONTRACT
+  SOURCES cluster_check.slang input_check.slang)

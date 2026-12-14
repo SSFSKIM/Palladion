@@ -45,20 +45,25 @@ struct VerifyResult {
   std::uint64_t differing = 0;         // frames whose bytes or refusal messages differ
   std::uint64_t refused_one_side = 0;  // refused by one side only
   std::uint64_t refused_both = 0;
-  /// Frames N1 refused as past K5.d's switch (D11's guard until M3b carries the re-based form),
-  /// whatever production did with them (wrote them, culled the draw, or refused for its own
-  /// reason): their own bucket, never compared, never refused_one_side. Not in ok(); the corpus
-  /// and pld-scene verify's exit hold it at 0 on every package that does not cross the switch.
-  std::uint64_t refused_past_switch = 0;
-  /// Frames production (the oracle) was asked for: every frame but those past the switch, which
-  /// are never compared, so a dense frame past it costs production nothing.
+  /// Frames production (the oracle) was asked for.
   std::uint64_t oracle_frames = 0;
   std::uint64_t split = 0;   // production key classes whose frames have more than one digest
+  /// Such classes whose frames differ by their overlay headers alone, each frame holding a draw in
+  /// view (D18: a camera that moves by less than a float32 step of every transform), allowed and
+  /// not in ok(); any other is `split`.
+  std::uint64_t split_view = 0;
+  bool view_group = false;   // a described frame had an overlay header
+  /// The composed values compared with production under the bound, and the largest difference
+  /// seen over its bound (D18; under 1 when every one is within it).
+  std::uint64_t composed_values = 0;
+  double largest_composed_ratio = 0;
+  std::string largest_composed_at;  // its frame and entity
   std::uint64_t merged = 0;  // digests whose frames have more than one production key
   std::uint64_t shortcut = 0;  // frames given by the repeat-frame shortcut
   std::uint64_t scene_copies = 0, steps_run = 0;  // over every worker
   std::uint64_t records_made = 0, records_kept = 0;
-  MemoCounts geometry, narrow, lattice;  // over every worker
+  std::uint64_t own_by_range = 0;  // draws in view written own at exceptional values (WorkerCounts::own_by_range)
+  MemoCounts geometry, narrow, cut, lattice;  // over every worker
   std::size_t max_state_bytes = 0;       // the largest worker's
   std::vector<std::string> examples;  // the first few differences, for the reader
   bool ok() const { return differing == 0 && refused_one_side == 0 && split == 0 && merged == 0; }
@@ -72,7 +77,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
                                    std::int64_t last, ir::Diagnostics& diagnostics,
                                    std::span<const double> inputs = {});
 
-/// One line: "<mode>: frames N, differing 0, refused_one_side 0, split 0, merged 0, past_switch 0, ...".
+/// One line: "<mode>: frames N, differing 0, refused_one_side 0, split 0, merged 0, ...".
 std::string summary(const VerifyResult& r);
 
 /// The first two counts of the plan's D8, on a contact sheet: `frames` frames spread evenly over
@@ -102,5 +107,27 @@ struct SheetResult {
 /// opening's diagnostics, for a package that does not open.
 std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, std::uint32_t frames,
                                          std::uint32_t shutter_steps, ir::Diagnostics& diagnostics);
+
+/// D18's second figure, untimed (C-C): every draw written in view, at every shutter step of the
+/// frames asked, taken both ways: production's form, from the node's world, and the composed
+/// form, from the header times the placement (composed_affine). Counted per draw: whether K5.d's
+/// decision (decide_rebase, on each form's own world and, for a clipped plot, each world's own cut)
+/// takes another form; and per float32 value a record writes (a transform's six entries, a stroke's
+/// width), whether the two narrowings differ, by one unit in the last place or by more.
+struct ViewFormCounts {
+  std::uint64_t frames = 0, instants = 0;  // the frames, and the shutter-step instants evaluated
+  std::uint64_t draws = 0;  // nodes drawn in view (a fill or a stroke shows, with geometry the writer writes), per instant
+  std::uint64_t past_switch_world = 0, past_switch_composed = 0;  // decisions past the switch, each way
+  std::uint64_t other_form = 0;  // draws whose decision is another form under the composed world
+  std::uint64_t values = 0;      // float32 values compared: six per record written plain, and a width per stroke
+  std::uint64_t values_differ = 0;   // of them, those whose two narrowings differ
+  std::uint64_t values_at_zero = 0;  // of those, where one is zero or their signs differ (no ulp distance)
+  std::uint64_t values_one_ulp = 0;  // of the rest, those one unit in the last place apart
+  std::uint64_t largest_ulps = 0;    // the largest distance among the rest
+  std::uint64_t not_finite = 0;  // values where either narrowing is not finite (not compared)
+};
+/// Nothing, with the package's diagnostics, when it does not open; zeros without a view group.
+std::optional<ViewFormCounts> view_form_counts(std::span<const std::uint8_t> package, std::uint32_t shutter_steps,
+                                               std::int64_t first, std::int64_t last, ir::Diagnostics& diagnostics);
 
 }  // namespace palladion::scene
