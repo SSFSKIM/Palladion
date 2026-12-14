@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "palladion/eval/reads.h"
+#include "palladion/ir/self_check.h"
 #include "palladion/scene/leaf4.h"
 #include "palladion/scene/frame_program.h"
 #include "palladion/scene/verify.h"
@@ -122,6 +123,39 @@ inline std::unique_ptr<Built> trailed(std::uint32_t keep = 3,
   return build(s);
 }
 
+/// Whether this build runs under the address sanitizer (the sanitize preset). The sanitize preset
+/// looks for memory and undefined-behaviour faults, which a path shows on its first walk; its build
+/// is Debug, where the self-check (D4) is always on and makes each description cost a full
+/// evaluation per shutter step, production's snapshot and the description's oracle on top of the
+/// comparison itself. So under the sanitizer a few costly cases walk each path at smaller counts or
+/// with the self-check on for one walk rather than for every mode; each says what it still covers.
+/// Release runs every case in full with the self-check on (PALLADION_SELF_CHECK=1, set on these
+/// tests in cpp/scene/CMakeLists.txt as the release test preset also sets it) and is the evidence.
+#if defined(__SANITIZE_ADDRESS__)
+inline constexpr bool kSanitized = true;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+inline constexpr bool kSanitized = true;
+#else
+inline constexpr bool kSanitized = false;
+#endif
+#else
+inline constexpr bool kSanitized = false;
+#endif
+
+/// The self-check set to `on` for this object's life, then back to what it was.
+struct SelfCheckAs {
+  bool was = ir::self_check();
+  explicit SelfCheckAs(bool on) { ir::set_self_check(on); }
+  ~SelfCheckAs() { ir::set_self_check(was); }
+  SelfCheckAs(const SelfCheckAs&) = delete;
+  SelfCheckAs& operator=(const SelfCheckAs&) = delete;
+};
+
+/// For a run of verify's modes: under the sanitizer the self-check off (the comparison with
+/// production, frame by frame, and the key partitions stay), elsewhere as it is.
+inline bool modes_self_check() { return !kSanitized && ir::self_check(); }
+
 /// A direct check's bar: ok() (no differing frame, no one-sided refusal, no class split or merged).
 inline ::testing::AssertionResult clean(const VerifyResult& r) {
   if (r.ok()) return ::testing::AssertionSuccess();
@@ -162,6 +196,11 @@ inline std::vector<VerifyResult> expect_same(const std::string& name, const Buil
       }
     ::testing::Test::RecordProperty("encoded_records_" + name, std::to_string(records));
   }
+  // Under the sanitizer the walk above, over every frame at 1 and 8 steps, is the self-check's walk
+  // (every description against a full evaluation per step, production's bytes and the
+  // description's oracle; the paint walk against the sort-everything walk); the ten modes run
+  // with it off. Release runs the ten modes with it on.
+  const SelfCheckAs modes(modes_self_check());
   for (const VerifyMode& m : all_modes()) {
     ir::Diagnostics x;
     const auto r = verify(b.file, m, 0, e->duration() + 2, x, inputs);

@@ -360,7 +360,13 @@ std::vector<std::pair<std::string, std::unique_ptr<Built>>> rich() {
   return out;
 }
 
+/// Under the sanitizer the whole grid runs (every worker count, deal, memo setting and step count)
+/// with the self-check off: the sanitizer's value is in those paths, and each run still compares
+/// every frame with production's bytes. The self-check's walk over these fixtures, under the
+/// sanitizer, is TwoWorkersMakeTheSamePath32BytesForOneInput's (every frame at 8 steps on two
+/// threads); release runs the grid with it on.
 TEST(SceneGenerators, AnyNumberOfWorkersInAnyOrderGiveTheSameBytes) {
+  const SelfCheckAs check(modes_self_check());
   const std::uint32_t cores = std::max(2u, std::thread::hardware_concurrency());
   using O = VerifyMode::Order;
   using D = VerifyMode::Deal;
