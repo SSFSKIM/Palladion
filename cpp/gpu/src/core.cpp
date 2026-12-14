@@ -1402,6 +1402,17 @@ public:
     // that sampled while it was held, its release is memory back.
     void rollBack(const Allocation& a) { freeAlloc(a); }
     bool deviceReturned(const Need& n) const { return liveNow() < n.device; }
+    // Under the lock, for a wait the device refuses that stays: pressure while memory a pressure step frees now is
+    // there (any root's idle or backend-held chunks, the kept ranges and staging, retired objects due now), so the
+    // reclaim thread frees it even with frames open; none for an entry not yet due (the delivery that makes it due
+    // marks the list).
+    void pressForDevice() {
+        for (const BudgetImpl* x : {resident_.get(), derived_.get(), frame_.get(), surface_.get()})
+            if (!x->pool.idle.empty() || heldChunkLocked(x)) return notePressure();
+        if (!spare_.empty()) return notePressure();
+        for (const Retired& r : retired_)
+            if (takeable(r)) return notePressure();
+    }
     Need admissionNeed(const Reservation& r, Why why, const Sample& at, uint64_t own = 0) const;
     // A creation's refusal (a range, a texture range, a staged copy, a product, a surface): by its budget, or by the
     // device after its reservation (`own`: what it made itself and gives back, counted out of the device's bytes).
@@ -1689,7 +1700,10 @@ DeviceImpl::Answer DeviceImpl::answer(const Waiter& w) {
     const Need& n = w.need;
     if (n.admission) return admissionAnswer(n);
     if (!n.budget->fits(n.bytes)) return Answer::Stays;
-    if (n.why == Why::Device && !deviceReturned(n) && n.budget->creditsLocked() == n.credits) return Answer::Stays;
+    if (n.why == Why::Device && !deviceReturned(n) && n.budget->creditsLocked() == n.credits) {
+        pressForDevice();
+        return Answer::Stays;
+    }
     return Answer::Grant;
 }
 
@@ -1726,9 +1740,7 @@ DeviceImpl::Answer DeviceImpl::admissionAnswer(const Need& n) {
     // Idle chunks that do not serve it, at the bound or under a refusing device (any root's, then): only the reclaim
     // step's pressure frees them.
     if (!p.idle.empty() || heldChunkLocked(root)) notePressure();
-    if (device)
-        for (const BudgetImpl* x : {resident_.get(), derived_.get(), frame_.get(), surface_.get()})
-            if (!x->pool.idle.empty() || heldChunkLocked(x)) notePressure();
+    if (device) pressForDevice();
     return Answer::Stays;
 }
 
