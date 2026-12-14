@@ -68,3 +68,17 @@ Validation used 640×360. Timings used 1920×1080 and 3840×2160, one slot, two 
 Fixed-numbering gate holds (UTC, 2026-12-14): validation `20261214-010929-hold-c12-advisor-stream-66475` (L4), `20261214-011055-hold-c12-advisor-stream-67579` (mini); timed `20261214-010956-hold-c12-advisor-stream-66711` (L4, uptime token recorded in its log, load 0.56) and `20261214-011113-hold-c12-advisor-stream-67747` (mini, load 1.97). All comparisons for each device are within its single timed hold.
 
 Fresh-ID control: [9151eaaaa](https://github.com/SSFSKIM/Palladion/tree/9151eaaaa0dce1058cc1ea2e4eb4af41f8cf0745), same branch, protocol and checks, with `pld-motion ids` for validation and `pld-motion ids time` for timing. Validation holds `20261214-011619-hold-c12-advisor-stream-70930` (L4) and `20261214-011712-hold-c12-advisor-stream-71282` (mini); timed `20261214-011645-hold-c12-advisor-stream-71093` (L4, same uptime token, load 0.38) and `20261214-011723-hold-c12-advisor-stream-71425` (mini, load 2.26).
+
+## Direct accumulation on moving geometry (follow-up)
+
+**This wins over the optimized control on both devices.** For the six middle steps of an eight-step shutter, the Vulkan compute resolve and the Metal tile kernel add directly to the open shutter sum wherever no step has an overlay command. There is only one run there. At an edge use the four packed samples in order with weight ¼, not the half-rounded summary. For occupied tiles keep the sample store and run the existing composite over a compact list, preserving every change in per-sample coverage. The first and last steps stay full-frame to initialize sums and IDs and to close runs with the original view transform. There are still eight geometry steps and eight composite dispatches, six of the latter sparse. This skips traffic, not allocations. Not for captures or separate readers of the skipped outputs.
+
+Same moving W-3d protocol and units as above (GPU / render / through readback in ms); compare within these holds only. The control has the same sparse overlay and parallel preparation. At 4K, direct accumulation saved a further 8.5% of render time on the mini and 8.8% on the L4 over that control. It does not remove the cost of building and sorting the lists.
+
+| Path | mini 1080p | mini 4K | L4 1080p | L4 4K |
+|---|---:|---:|---:|---:|
+| production | 70.268 / 74.027 / 74.860 | 199.039 / 204.290 / 207.269 | 27.082 / 34.257 / 40.199 | 100.553 / 111.480 / 170.050 |
+| tiles + tasks | 66.050 / 68.307 / 69.103 | 181.516 / 184.607 / 187.491 | 23.828 / 28.405 / 34.057 | 86.509 / 95.531 / 153.900 |
+| direct | 62.086 / 64.261 / 65.083 | 165.862 / 168.972 / 172.022 | 22.459 / 27.032 / 32.631 | 78.153 / 87.146 / 146.020 |
+
+[Experiment, 3afe97a90](https://github.com/SSFSKIM/Palladion/tree/3afe97a9012a13033e51a43dd4dc65fed0ad1982) on `spike/c12-direct-resolve`; L4 built at `cf8008de5` (only Metal changed after). `pld-motion direct` under validation forces the direct arm to overflow on its first frame and checks that replay succeeds. `pld-motion direct time` under the measurement lock had no retries. Same-device RGBA and IDs matched exactly, including warm-ups and retry. Validation holds `20261214-013454-hold-c12-advisor-stream-78460` (L4), `20261214-013615-hold-c12-advisor-stream-79191` (mini); timed `20261214-013647-hold-c12-advisor-stream-79476` (L4, uptime token in log, load 0.80), `20261214-013713-hold-c12-advisor-stream-79654` (mini, load 2.34).
