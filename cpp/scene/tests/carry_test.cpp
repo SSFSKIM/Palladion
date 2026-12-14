@@ -946,6 +946,37 @@ TEST(SceneCarry, ADeepZoomRealizesOnlyTheRecordsItDrawsPlain) {
   EXPECT_EQ(o->realized().draws.size(), 600u);
 }
 
+/// A node of a run goes from its exact draw (past the switch, re-based) to its plain record between
+/// frames while its neighbours are drawn plain one by one at both instants (a square past the switch
+/// at every frame keeps the run among its exceptions), the two records the same size: the list's
+/// pieces before and after it are the same, so only its own piece, the exact draw's and not the node's,
+/// says that its group must be hashed again (the self-check's list hash, every mode).
+TEST(SceneCarry, ARunNodeGoesFromItsExactDrawToItsPlainRecordAmongExceptions) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.tween(view, P::Scale, span(0, 12), constant({3000, 3000, 1}), constant({500, 500, 1}));
+  auto square = [&](double scale, double x) {
+    const auto q = s.path(view, unit_square());
+    styled(s, q, 0);  // filled, no stroke: one record, plain or re-based
+    s.base(q, P::Scale, constant({scale, scale, 1}));
+    s.base(q, P::Translation, constant({x, 0, 0}));
+  };
+  for (int k = 0; k < 10; ++k) square(0.0005, 0.001 * k);
+  square(0.5, 0);  // magnitude 1,500 to 250: past the switch, then plain
+  for (int k = 0; k < 10; ++k) square(0.0005, -0.001 * k);
+  square(3, 0);  // magnitude 9,000 to 1,500: past the switch at every frame
+  span.finish(12);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("carry-exact-to-plain", *built);
+  const std::vector<Frame> v = run(*built, 1, frames(12));
+  ASSERT_EQ(v.size(), 12u);
+  EXPECT_EQ(v.front().d.exact_written, 2u);  // both past the switch
+  EXPECT_EQ(v.back().d.exact_written, 1u);   // the persistent one alone
+}
+
 /// Condition (c) after a deep stretch: workers take the deep frames first (each realizing the forms,
 /// and the records of the few nodes drawn plain), then all at once a frame where every node is drawn
 /// plain, realizing the rest of the run's records late. Every record a description holds is one the
