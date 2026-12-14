@@ -8,14 +8,15 @@ Let a 2D frame reach its sink without a redundant full-screen intermediate, and 
 
 - [x] Direction approved by the owner on 2026-12-13; implementation authorized, including the comparison on both native devices.
 - [x] Independent architectural read of `b56d5cb2f`: distinguish broadcast multiplicity, separate reduction from chain elision, isolate legacy arithmetic differences.
-- [ ] Graph support, trace evidence and native kernel comparison.
+- [x] Singleton fusion, scratch reuse and initial native kernel comparison at `57a97d86a`.
+- [ ] Registered multi-step reductions and an independently selectable step order, following the native comparison.
 - [ ] Production comparison at the renderer port (N4/N5); requires the real passes and sinks, not just graph-check.
 
 ## Contract
 
 **One-step fusion.** Both inputs to today's composite are ordered lists even for one step. A registered chain may cross such a same-frame port when it has exactly one present element in a list of length one and the consumer has only one effective step. The frame composite broadcasts a held singleton over every step of the preset: its accumulator must still add and divide in order even if all inputs are constant (the last bits can differ). All B10 conditions still apply. Other inputs remain explicit, including absence. A list of several elements is not a chain, even when only one is present or all have the same hash. Never collapse multiplicity or change the list's key encoding to obtain a match.
 
-**Many steps.** Stream an ordered reduction where its inputs permit it. Each step contributes in the original order, with the unfused rounding, per-sample overlay weighting and per-pixel shutter run boundaries. Storage is independent of this logical list: a product needed outside the reduction (published, read back, carried, requested separately or used by a spatial filter) must still be available to its readers. One-step fusion does not authorize fusing across a list of steps. For now N3 schedules a stored step followed by its consumer, without eliding the step's product. If N4 combines a step's resolve and accumulation, it must register a distinct reduction form under NX6, with B10 on each elided edge and the stored sequence as oracle. A step whose product is read, published, carried or otherwise ineligible stays materialized; fall back for the entire reduction if the combination is unsupported. On retry, recompute any discarded contribution from a valid starting state; never add an earlier step twice.
+**Many steps.** Stream an ordered reduction where its inputs permit it. Each step contributes in the original order, with the unfused rounding, per-sample overlay weighting and per-pixel shutter run boundaries. Storage is independent of this logical list: a product needed outside the reduction (published, read back, carried, requested separately or used by a spatial filter) must still be available to its readers. One-step fusion does not authorize fusing across a list of steps. An ordered reduction under NX6 is its own registered form, never an inferred chain. It replaces a specified number of producers of one kind and identity group feeding one entire same-frame list of one consumer. The callback receives producers in list order followed by the consumer. The list must have one producer per effective step, B10 must hold separately on every elided edge, and the stored sequence is the byte oracle. Fall back for the entire reduction on absence, broadcast, duplicate readers, a published, read or carried input, or any other ineligible edge. Multi-step reduction is opt-in per implementation and arity. So is prioritizing a ready accumulation over later producers when writing separate steps: it can cost time without removing any storage. On retry, recompute any discarded contribution from a valid starting state; never add an earlier step twice.
 
 **Scratch.** Within a recording the lowering may assign nonoverlapping private GPU temporaries to one physical slot. The slot must be compatible, each lifetime must initialize independently, and the layer must see every use of that same slot, so it derives the order from the last reader through the next write even across lists. Mere CPU recording order proves nothing. No two slots secretly overlap. Exclude products, upload streams, readbacks, external surfaces, transient attachments, pins and retry state from this optimization. Preserve logical validation: an earlier lifetime cannot give a later malformed read a writer. The control with distinct storage remains available.
 
@@ -34,4 +35,17 @@ Use bounded look-ahead in N4. A second use alone does not justify publishing: co
 
 ## Outcomes & Retrospective
 
-Pending the graph and renderer evidence separately.
+At `57a97d86a` the eight-view 3840×2160 all-kept graph (trace stand-ins, not a live renderer) reserved 2,289,254,400 bytes of textures and 664,074,496 of scratch vs 6,005,145,600 and 1,593,047,296 originally. Its step attachments share a slot set; the view products have not disappeared. The graph tests include the two failures found by review: overlapping judged readbacks and recording-wide pool identities. Both now pass. Byte buffers with any ReadWrite use are isolated, since the layer tracks a bump header by slot and offset for the whole recording. A judged accumulator gets no early promotion. The ten CPU graph suites passed in release and sanitize; graph-check passed on Metal, Vulkan and KosmicKrisp (run `20261214-002821-c12-advisor-stream-57a97d8-44378`).
+
+### Native cost experiment (advisory; 2026-12-14 UTC)
+
+Local spike `spike/c12-shutter-cost`, `c7e84b04d`, from that head. Two moving analytic layers with exactly representable arithmetic, increasing step weights and a common final RGBA32F readback. Median GPU interval in ms for one submission (not wall time or an encoded file), ten alternating runs after one warm-up per arm, device-reported validation off, single list, under tools/measure in a timed gate hold. Every output byte compared equal at each size and step count. Columns: one step stored and fused; eight steps stored first, consumed as ready, scratch reuse alone, ready plus reuse, and all eight computed in one pixel-local dispatch.
+
+| Device, width | 1 stored | 1 fused | 8 stored | ready | reuse | both | local |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| mini 1920 | 1.683 | 0.810 | 9.131 | 9.200 | 9.373 | 9.187 | 0.781 |
+| mini 3840 | 5.069 | 2.195 | 36.876 | 36.794 | 37.440 | 37.200 | 3.074 |
+| L4 1920 | 2.765 | 2.644 | 4.045 | 4.301 | 3.946 | 4.288 | 2.649 |
+| L4 3840 | 12.673 | 11.461 | 18.443 | 18.393 | 19.098 | 18.074 | 11.234 |
+
+Holds: mini `20261214-003540-hold-c12-advisor-stream-48014`, load 3.67; L4 `20261214-003455-hold-c12-advisor-stream-47632`, load 0.74, uptime token `5607c7d4-2e28-4e98-9293-7fc9393da689`. L4 4K spread is wide (stored 17.82–24.16 vs both 17.85–24.08 ms): do not rank those arms. At 1080p on L4, ready alone was slower (4.294–4.304 vs 4.036–4.054). Reuse saves memory even where it saves no time. The local arm is a bespoke shader with no need to store or load per-step products, not a claim about raster geometry. This is why the graph supplies a separate reduction form and does not prioritize ready steps by default. The real port comparison remains open.
