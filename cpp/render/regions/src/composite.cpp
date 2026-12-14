@@ -59,9 +59,13 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   f.cpu = true;
   f.slots = {{"colour", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
   const auto& views = node.inputs[0];
+  // build_today repeats a held view when its overlay varies. Only the
+  // canonical producer, not matching formats or values, proves a broadcast.
+  const auto held = [](const InputShape& i) { return i.from == InputShape::From::Node && i.first_same == 0; };
+  const auto absent = [](const InputShape& i) { return i.from == InputShape::From::Absent; };
   const bool broadcast = pc.tuning_value("broadcast_fold") && pc.shutter_steps > 1 &&
-      pc.shutter_steps <= kBroadcastMax && (views.size() == 1 ||
-          std::ranges::all_of(views, [](const InputShape& i) { return i.from == InputShape::From::Absent; }));
+      pc.shutter_steps <= kBroadcastMax && (views.size() == 1 || std::ranges::all_of(views, held) ||
+                                           std::ranges::all_of(views, absent));
   if (!broadcast) f.slots.push_back({"tiles", gpu::SlotKind::Bytes, gpu::Memory::Stream});
   if (!broadcast && pc.shutter_steps > 1) f.slots.push_back({"runs"});
   for (U k = 0; k < pc.shutter_steps; ++k) {

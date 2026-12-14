@@ -275,6 +275,23 @@ TEST(RegionsTrace, BroadcastWithMissingAndRepeatedOverlayInputs) {
   }
 }
 
+TEST(RegionsTrace, OneViewUnderChangingCoverageUsesNoRunBuffer) {
+  auto scene = scene_for(8, false, true, 42);
+  ASSERT_EQ(scene->overlay.size(), 8u);
+  ASSERT_EQ(scene::scene3_steps(*scene), 1u);
+  for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+    auto trace = gpu::trace::TraceDevice::create(cls);
+    Runner runner{trace->device(), {}, {}};
+    ASSERT_NO_FATAL_FAILURE(setup_runner(runner));
+    Output result;
+    for (bool ids : {false, true}) {
+      ASSERT_NO_FATAL_FAILURE(runner.run(*scene, 8, "AgX", false, false, ids, result, 7, true, trace.get()));
+    }
+    EXPECT_EQ(trace->lifetimeViolations(), 0u);
+    EXPECT_EQ(trace->badFrees(), 0u);
+  }
+}
+
 TEST(RegionsTrace, BroadcastDropsRunReservationForEightDistinctOverlaysAt4K) {
   scene::DescriptionBuilder builder;
   scene::View v;
@@ -325,6 +342,21 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
         if (ids) EXPECT_EQ(oracle.ids, result.ids);
         EXPECT_EQ(std::memcmp(oracle.picture.data(), result.picture.data(), width * height * 16), 0);
       }
+    }
+  }
+  // build_today expands one producer to N view references under this overlay.
+  // At y=9 the mask meets a changing sample weight on a bright unresolved edge.
+  for (auto view : {"test:reinhard-w4", "AgX", "ACES 2.1"}) {
+    auto scene = scene_for(8, false, true, 42);
+    Output oracle;
+    ASSERT_NO_FATAL_FAILURE(runner.run(*scene, 8, view, false, false, true, oracle));
+    EXPECT_EQ(oracle.ids[9 * width + 3], 42u);
+    EXPECT_EQ(oracle.ids[9 * width + 4], 43u);
+    for (bool ids : {false, true}) {
+      Output result;
+      ASSERT_NO_FATAL_FAILURE(runner.run(*scene, 8, view, false, false, ids, result, ids ? 1 : 0, true));
+      if (ids) EXPECT_EQ(oracle.ids, result.ids);
+      EXPECT_EQ(std::memcmp(oracle.picture.data(), result.picture.data(), width * height * 16), 0);
     }
   }
   auto sliced = [&](const scene::FrameDescription& scene, U steps, const char* view, const Output& oracle,

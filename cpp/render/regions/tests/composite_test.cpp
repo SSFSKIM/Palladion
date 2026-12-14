@@ -128,7 +128,19 @@ TEST(Composite, BroadcastFoldKeepsOnlyTheColourStreamAndEveryOverlay) {
   EXPECT_EQ(std::ranges::count(uses, SlotRef::output(Port::Ids), &UseTemplate::slot), 1);
   views.resize(8);
   for (auto& input : views) input.from = InputShape::From::Node;
-  EXPECT_EQ(plan().passes.size(), 8u);  // eight potentially distinct 3D products
+  EXPECT_EQ(plan().passes.size(), 1u);  // one producer repeated over the exposure
+  views[5].first_same = 5;
+  EXPECT_EQ(plan().passes.size(), 8u);  // a single different view prevents broadcast
+  views[5].first_same = 0;
+  views[0].from = InputShape::From::OtherFrame;
+  views[0].offset = -1;
+  views[1].first_same = 1;
+  EXPECT_EQ(plan().passes.size(), 8u);
+  views[0].from = InputShape::From::Node;
+  for (U k = 0; k < views.size(); ++k) views[k].first_same = k;
+  EXPECT_EQ(plan().passes.size(), 8u);
+  views[6].from = InputShape::From::Absent;
+  EXPECT_EQ(plan().passes.size(), 8u);
   for (auto& input : views) input.from = InputShape::From::Absent;
   EXPECT_EQ(plan().passes.size(), 1u);  // moving overlay on a constant background
   shape.ids = false;
