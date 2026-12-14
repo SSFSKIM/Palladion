@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from palladion import AddUpdater, Dot, FadeIn, Indicate, ValueTracker
+from palladion import AddUpdater, Dot, FadeIn, Indicate, ValueTracker, VGroup
 from palladion.animation import bake, running, updaters
 from palladion.animation.do import Do
 from palladion.animation.updaters import UpdaterRefused
@@ -729,3 +729,176 @@ def test_an_admission_failure_that_is_not_a_verdict_on_the_updater_is_not_taken_
     d.add_updater(bounce_updater(SimpleNamespace(v=1.0)))
     with pytest.raises(KeyError, match="this test's admission breaks"):
         scene(d, timeline=Sequential(Wait(0.2))).to_wire()
+
+
+# -- Do (acceptance 9) -----------------------------------------------------------------------------
+
+def _runner(st):
+    """A step the tracer refuses (state kept in Python): x moves at st.v per second."""
+
+    def run(m, dt):
+        m.shift(C.RIGHT * st.v * dt)
+
+    return run
+
+
+def test_a_do_changes_the_state_a_bake_reads_at_its_instant(pld_ir, tmp_path):
+    """A Do between two waits reverses st.v at frame 3: the frame's own step (the calls before
+    the body) runs with the old speed, the steps after it with the new."""
+    st = SimpleNamespace(v=1.0)
+    d = dot("d")
+    d.add_updater(_runner(st))
+    s = scene(d, timeline=Sequential(Wait(0.3), Do(setattr, st, "v", -1.0), Wait(0.3)))
+    baked(s)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    want, xv = [], 0.0
+    for k in range(7):
+        xv += (0.0 if k == 0 else (1.0 if k <= 3 else -1.0)) * DT
+        want.append(xv)
+    assert [x(ev, "d", k) for k in range(7)] == want
+
+
+def test_a_do_beside_an_updater_that_traces_bakes_every_updater(pld_ir, tmp_path):
+    """Cause (b): a Do and any updater make a bake scene, so an updater that would trace runs
+    in the bake (and a Do that writes what it captured is never a silent no-op); its picture
+    is Manim's."""
+    st = SimpleNamespace(seen=0)
+    d = dot("d")
+    d.add_updater(lambda m, dt: m.shift(C.RIGHT * dt))  # traces alone
+    s = scene(d, timeline=Sequential(Wait(0.2), Do(setattr, st, "seen", 1), Wait(0.2)))
+    got = baked(s)
+    (t,) = got.tracks
+    assert t.prop == "translation" and t.frames == (0, 4)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert [x(ev, "d", k) for k in range(5)] == [0.0, DT, 2 * DT, 3 * DT, 4 * DT]
+    assert st.seen == 1
+
+
+def test_a_do_in_a_scene_without_updaters_is_refused_and_its_remedy_builds(pld_ir):
+    d = dot("d")
+    st = SimpleNamespace(v=0)
+    s = scene(d, timeline=Sequential(Wait(0.2), Do(setattr, st, "v", 1), Wait(0.2)))
+    with pytest.raises(UpdaterRefused, match=r"^Do\(setattr\) at test_bake\.py:\d+ changes nothing any updater of "
+                                             r"this scene reads at build, since the scene has none\. Write the change "
+                                             r"as the scene's state before the timeline\.$"):
+        s.to_wire()
+    st.v = 1  # the remedy: the scene's state before the timeline
+    scene(dot("d"), timeline=Sequential(Wait(0.2), Wait(0.2))).to_wire()
+
+
+def test_a_do_that_makes_a_timeline_item_is_refused_and_the_item_on_the_timeline_builds(pld_ir):
+    st = SimpleNamespace(v=1.0)
+    d, e = dot("d"), dot("e")
+    d.add_updater(_runner(st))
+    s = scene(d, e, timeline=Sequential(Wait(0.2), Do(lambda: FadeIn(e)), Wait(0.2)))
+    with pytest.raises(UpdaterRefused, match=r"^Do\(.*\) at test_bake\.py:\d+ makes a FadeIn while it runs; the "
+                                             r"timeline is fixed when the scene is built, and a bake's call or a Do "
+                                             r"changes only Python state\. Put the FadeIn on the timeline, between two "
+                                             r"children of the scene's root Sequential\.$"):
+        bake.record(s)
+    d, e = dot("d"), dot("e")
+    d.add_updater(_runner(SimpleNamespace(v=1.0)))
+    baked(scene(d, e, timeline=Sequential(Wait(0.2), FadeIn(e), Wait(0.2))))
+
+
+@pytest.mark.parametrize("edit", ["makes", "adds", "removes"])
+def test_a_do_that_makes_or_removes_a_mobject_is_refused_and_the_pool_builds(pld_ir, tmp_path, edit):
+    """Refusal 4 inside a Do: a package's nodes are fixed. The remedy: the objects made before
+    the timeline, shown or hidden by the step from the state the Do sets."""
+    st = SimpleNamespace(v=1.0, show=False)
+    d, g, e = dot("d"), VGroup(dot("g0")), dot("e")
+    d.add_updater(_runner(st))
+    fn = {"makes": lambda: Dot(), "adds": lambda: g.add(e), "removes": lambda: g.remove(g[0])}[edit]
+    s = scene(d, g, e, timeline=Sequential(Wait(0.2), Do(fn), Wait(0.2)))
+    with pytest.raises(DiagnosticError, match=rf"BAKE_MAKES_MOBJECT: .*Do\(.*\) at test_bake\.py:\d+ {edit} "):
+        bake.record(s)
+
+    def shown(m, dt):
+        m.shift(C.RIGHT * st.v * dt)
+        e.set_opacity(1.0 if st.show else 0.0)
+
+    d, e = dot("d"), dot("e")
+    d.add_updater(shown)
+    s = scene(d, e, timeline=Sequential(Wait(0.2), Do(setattr, st, "show", True), Wait(0.2)))
+    baked(s)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert [ev.prop("e", "fill_opacity", k)[0] for k in range(5)] == [0.0, 0.0, 0.0, 1.0, 1.0]
+
+
+# -- exports: the tracker form (acceptance 11) -----------------------------------------------------
+
+def test_a_number_kept_in_python_reaches_a_traced_readout_through_a_baked_tracker(pld_ir, tmp_path):
+    """The amendment's `gas.momentum` behind a readout: the step keeps the number in Python and
+    sets it on a ValueTracker (the native form); the readout, an expression of the tracker
+    built once before the timeline, follows the baked samples, equal to Manim's readout at
+    every frame."""
+    gas = SimpleNamespace(p=0.0, n=0)
+
+    def collide(m, dt):
+        gas.n += 1
+        gas.p = gas.p + (1.0 if gas.n % 3 else -0.5) * dt
+        m.set_value(gas.p)
+
+    vt = ValueTracker(0.0)
+    vt.add_updater(collide)
+    e = dot("e")
+    e.set_x(vt.get_value())  # the readout: traced, never a number in Python
+    s = scene(e, vt, timeline=Sequential(Wait(0.5)))
+    baked(s)
+    want, p = [], 0.0
+    for k in range(6):  # Manim's loop: the first call at dt 0, then one a frame
+        n = k + 1
+        p = p + (1.0 if n % 3 else -0.5) * (0.0 if k == 0 else DT)
+        want.append(p)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert [x(ev, "e", k) for k in range(6)] == want
+
+
+# -- determinism (acceptance 6) --------------------------------------------------------------------
+
+DETERMINISM = textwrap.dedent('''
+    import hashlib, random, sys
+    import numpy as np
+    from types import SimpleNamespace
+    sys.path.insert(0, sys.argv[1])
+    from palladion.animation import bake
+    from palladion.animation.tests.test_bake import dot, scene
+    from palladion.theme import constants as C
+    from palladion.timeline import Sequential, Wait
+
+    bake.seed_generators("scene:Determinism")  # as a builder run does before the script's first line
+    own = random.Random(7)  # the author's own generator, seeded in the script
+    d, e = dot("d"), dot("e")
+    d.add_updater(lambda m, dt: m.shift(C.RIGHT * random.random() * dt))  # the module's generator
+    e.add_updater(lambda m, dt: m.shift(C.UP * own.random() * dt))
+    s = scene(d, e, timeline=Sequential(Wait(0.5)))
+    got = bake.record(s)
+    bake.provide(s, got)
+    wire = s.to_wire()
+    print(hashlib.sha256(wire if isinstance(wire, bytes) else wire.encode()).hexdigest())
+    print("tracks")
+    print(repr([[v for v in t.values] for t in got.tracks]))
+''')
+
+
+def test_a_bake_scene_builds_to_the_same_bytes_in_two_fresh_processes(pld_ir, tmp_path):
+    """Two builder runs, each a fresh interpreter with the same PYTHONHASHSEED: a step that
+    draws from the module's generator (seeded from the scene's key) gives the same package
+    bytes, and the author's own seeded generator keeps its draws."""
+    import os
+    from pathlib import Path
+
+    script = tmp_path / "determinism.py"
+    script.write_text(DETERMINISM)
+    root = str(Path(__file__).resolve().parents[3])
+    env = {**os.environ, "PYTHONHASHSEED": "0"}
+    runs = [subprocess.run([sys.executable, str(script), root], capture_output=True, text=True, env=env, check=True,
+                           cwd=tmp_path).stdout.splitlines() for _ in range(2)]
+    assert runs[0][0] == runs[1][0]  # the package's bytes
+    tracks = eval(runs[0][2])  # noqa: S307  our own repr of floats
+    own = random.Random(7)
+    ys, y = [], 0.0
+    for k in range(6):  # e's track: the author's draws, one a call, the first at dt 0
+        y += own.random() * (0.0 if k == 0 else DT)
+        ys.append(y)
+    assert any([v[1] for v in t] == ys for t in tracks)

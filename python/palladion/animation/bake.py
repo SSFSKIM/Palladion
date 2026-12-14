@@ -678,28 +678,80 @@ def _guards(who):
     by `updaters._refuse_in_step`, which reads `_STEP`), make an unseeded generator
     (`BAKE_UNSEEDED_GENERATOR`)."""
     from palladion.mobject.handle import Mobject
+    from palladion.timeline.animation import Item
+    from palladion.timeline.scene import Scene
 
-    init, copy_ = Mobject.__init__, Mobject.copy
+    from .updaters import _internal
 
-    def refuse(cls_name):
+    saved = [(Mobject, "__init__"), (Mobject, "copy"), (Mobject, "add"), (Mobject, "add_to_back"),
+             (Mobject, "remove"), (Scene, "add"), (Scene, "remove"), (Item, "__init__")]
+    real = {(c, n): c.__dict__[n] for c, n in saved}
+
+    def refuse(what):
         site = _author_site()
         raise _diagnostic("BAKE_MAKES_MOBJECT",
-                          f"{who()} at {_where(site) if site else 'an unknown line'} makes a {cls_name} while it "
-                          "steps; a package has a fixed set of nodes.", site)
+                          f"{who()} at {_where(site) if site else 'an unknown line'} {what} while it steps; a package "
+                          "has a fixed set of nodes.", site)
 
     def made(self, *args, **kwargs):
-        refuse(type(self).__name__)
+        refuse(f"makes a {type(self).__name__}")
 
     def copied(self, *args, **kwargs):
-        refuse(f"copy of {type(self).__name__}")
+        refuse(f"makes a copy of {type(self).__name__}")
 
+    def membership(name, verb):
+        orig = real[(Mobject, name)]
+
+        def call(self, *mobjects, **kwargs):
+            if _internal(sys._getframe(1).f_code.co_filename):  # the build's own, not the author's
+                return orig(self, *mobjects, **kwargs)
+            refuse(f"{verb} {', '.join(repr(m) for m in mobjects)} {'to' if verb == 'adds' else 'from'} {self!r}")
+
+        return call
+
+    def listed(name, verb):
+        def call(self, *mobjects, **kwargs):
+            refuse(f"{verb} {', '.join(repr(m) for m in mobjects)} {'to' if verb == 'adds' else 'from'} the scene")
+
+        return call
+
+    def item(self, *args, **kwargs):  # reached through the class's own constructors, whoever calls them
+        site = _author_site()
+        raise UpdaterRefused(f"{who()} at {_where(site) if site else 'an unknown line'} makes a {type(self).__name__} "
+                             "while it runs; the timeline is fixed when the scene is built, and a bake's call or a "
+                             f"Do changes only Python state. Put the {type(self).__name__} on the timeline, between "
+                             "two children of the scene's root Sequential.")
+
+    from palladion.mobject import animate as A
+
+    membership_error = A._membership
+
+    def view_membership(real_, name, via=".animate"):  # a view's own refusal of a change of members
+        if name == "remove":
+            return refusal_of(f"removes a member from {real_!r}")
+        if name in ("add", "insert", "add_to_back", "add_background_rectangle"):
+            return refusal_of(f"adds a member to {real_!r}")
+        return membership_error(real_, name, via)
+
+    def refusal_of(what):
+        site = _author_site()
+        return _diagnostic("BAKE_MAKES_MOBJECT", f"{who()} at {_where(site) if site else 'an unknown line'} {what} "
+                           "while it steps; a package has a fixed set of nodes.", site)
+
+    A._membership = view_membership
     Mobject.__init__, Mobject.copy = made, copied
+    Mobject.add, Mobject.add_to_back, Mobject.remove = (membership("add", "adds"), membership("add_to_back", "adds"),
+                                                        membership("remove", "removes"))
+    Scene.add, Scene.remove = listed("add", "adds"), listed("remove", "removes")
+    Item.__init__ = item
     _STEP.who = who
     try:
         with _watching(who):
             yield
     finally:
-        Mobject.__init__, Mobject.copy = init, copy_
+        for (c, n), f in real.items():
+            setattr(c, n, f)
+        A._membership = membership_error
         _STEP.who = None
 
 
