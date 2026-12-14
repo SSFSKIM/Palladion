@@ -165,20 +165,27 @@ def _stem(scene) -> str:
 
 # -- determinism ----------------------------------------------------------------------------
 
+# what marks a checkout's root: a repository's `.git` (a directory, or a worktree's file), or the
+# sync stamp a host's synced tree holds in its place (`tools/on`)
+_ROOT_MARKS = (".git", ".pld-sync-commit")
+
+
 def scene_seed(scene) -> str:
     """The scene's part of the entropy stream's key (`entropy`), and the key a builder run
     hands `seed_generators`: `"scene:"` and the scene's lock directory (`Scene.lock_dir`: beside
     the scene script, else beside the file that made the scene), as a POSIX path relative to
-    the repository that holds it (the nearest directory above it with a `.git`), else as it
-    stands. Two scenes that share a lock directory share the key; so do two repositories'
-    scenes at one relative path. Relative, so a scene draws the same in every checkout."""
+    the checkout that holds it (the nearest directory above it with a `.git` or a host sync's
+    `.pld-sync-commit`), else as its own directory's name and its name. Never absolute, so a
+    scene draws the same in every checkout and on every host. Scenes that share a lock
+    directory share the key; outside a checkout, so do two scripts of one directory name and
+    file name in different places."""
     lock = Path(getattr(scene, "lock_dir", None) or "scene.lock")
     if not lock.is_absolute():
         return f"scene:{lock.as_posix()}"
     for up in lock.parents:
-        if (up / ".git").exists():
+        if any((up / mark).exists() for mark in _ROOT_MARKS):
             return f"scene:{lock.relative_to(up).as_posix()}"
-    return f"scene:{lock.as_posix()}"
+    return f"scene:{lock.parent.name}/{lock.name}"
 
 
 def seed_generators(key: str) -> None:

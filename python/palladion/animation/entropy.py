@@ -4,7 +4,7 @@ A step or a `Do` that makes a generator with no seed (`random.Random()`, `random
 `numpy.random.default_rng()`, `RandomState()`, `np.random.seed()`, a bit generator), or that
 reads `secrets.randbits`, `random.SystemRandom` or `os.urandom`, draws from the operating
 system in Manim. Inside a baked call the draw is served instead from a stream keyed by the
-scene (`bake.scene_seed`: its lock directory, relative to its repository), the frame, the
+scene (`bake.scene_seed`: its lock directory, relative to its checkout), the frame, the
 call's place among the frame's calls, the place's occurrence in the frame, the callout (0
 until a frame has more than one) and the draw's ordinal in the call: the same scene builds to
 the same bytes on every run and in every checkout, a draw added in one call shifts no other
@@ -39,7 +39,9 @@ Known limits, none caught before either:
 - a thread the step starts has no call open, so it draws from the system;
 - the scenes one script constructs share its lock directory, so they share a stream (two
   scenes of one script whose steps draw alike draw the same values); moving or renaming the
-  script changes its draws, as a seed keyed by the scene does;
+  script changes its draws, as a seed keyed by the scene does; outside a checkout (no `.git`
+  or host sync stamp above it) the lock directory is keyed by its directory's name and its
+  own, so two scripts of one directory name and file name in different places share one;
 - numpy's legacy `seed()` with no seed sets the generator's key and keeps its position, so a
   draw after it also follows the module generator's earlier draws, as many on every run of
   the script."""
