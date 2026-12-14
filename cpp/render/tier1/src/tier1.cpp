@@ -556,6 +556,7 @@ struct Tier1Pass::Impl {
   RenderPipeline* opaque[detail::kLightForms][3] = {};
   RenderPipeline* build[detail::kLightForms][3] = {};
   bool form_ready[detail::kLightForms] = {};  // every pipeline of the form made (ensure_light_form)
+  bool original=false;
   bool dynamic_lights = false;  // Limits::test_dynamic_lights
   ComputePipeline* resolve = nullptr;
   ShaderModule* card_module = nullptr;  // abuf_px_cs's build of cards (tier1_card_build.slang)
@@ -664,6 +665,7 @@ struct Tier1Pass::Impl {
     if (tile) node_cap = node_cap / detail::kTileStripes * detail::kTileStripes;
     store_cap = std::min<uint64_t>(lim.initial_store ? lim.initial_store : std::max<uint64_t>(uint64_t(w) * h / 16, 64),
                                    limit / kStoreBytesPerPixel);
+    original=lim.original;
     dynamic_lights = lim.test_dynamic_lights;
     try {
       create_pipelines();
@@ -734,12 +736,12 @@ struct Tier1Pass::Impl {
       c.bindGroupLayouts = tile_depth_layouts;
       c.label = "tier1.tile.depth";
       if (!(tile_depth = dev.createComputePipeline(c))) throw std::runtime_error("Tier1Pass: tile depth pipeline");
-      if (!(tile_pass = detail::make_tile_pass(dev, width, height))) throw std::runtime_error("Tier1Pass: the device has no tile memory");
+      if (!(tile_pass = detail::make_tile_pass(dev, width, height, original))) throw std::runtime_error("Tier1Pass: the device has no tile memory");
       return;
     }
     opaque_module = module(shaders::tier1_opaque(), opaque_layouts, 1);
     build_module = module(shaders::tier1_build(), build_layouts, 2);
-    resolve_module = module(shaders::tier1_resolve(), resolve_layouts, 2);
+    resolve_module = module(original?shaders::original():shaders::tier1_resolve(), resolve_layouts, 2);
     ComputePipelineDesc r;
     r.compute = {resolve_module, "csResolve"};
     r.bindGroupLayouts = resolve_layouts;

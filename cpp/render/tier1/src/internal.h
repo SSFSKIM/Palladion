@@ -309,7 +309,7 @@ class TilePass {
 };
 // The tile pass for a device with Metal 4 tile memory, else null. Throws std::runtime_error when the
 // device refuses its pipelines.
-std::unique_ptr<TilePass> make_tile_pass(rhi::Device&, std::uint32_t width, std::uint32_t height);
+std::unique_ptr<TilePass> make_tile_pass(rhi::Device&, std::uint32_t width, std::uint32_t height, bool);
 
 }  // namespace detail
 
