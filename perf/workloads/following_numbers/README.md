@@ -47,3 +47,19 @@ used 300 frames and 9 runs, arms alternating. Values are ms per frame, the media
 at eight shutter steps, under a load of 8 to 10. This row ran under 0.78. The ratio is about 3.4 at one step and 2.8
 at eight, but it is not a speedup until both forms are timed in one quiet line. The tiling would have to be built
 at this head, with its arm interleaved with this one's.
+
+**2026-12-14, `palladion-cpu`, at 6cd15f8ec5bd1db74addf114e56b88d12d564bc4**, like for like. One booked quiet window
+(10:15 to 11:00Z), timed 10:24:58 to 10:25:46Z, from a cold release build of that head. The one-minute load was
+0.75 before timing and 3.27 to 5.81 while timing, raised by the run itself, with all three arms rotating through the
+same 48 seconds. `--same` passed at that head before timing. The run used 300 frames and 9 runs. Values are ms per
+frame, the median over 9 runs (min to max):
+
+| form | `keys --steps 1` | `keys --steps 8` | `evaluate` |
+|---|---|---|---|
+| following (ten numbers counting, 24 nodes each) | 0.252 (0.250–0.255) | 1.300 (1.290–1.315) | 1.539 (1.526–1.607) |
+| candidates (the same, one glyph node per item, hidden by `Visible`) | 0.833 (0.825–0.838) | 6.555 (6.485–6.614) | 6.074 (6.017–6.133) |
+| constant (the same ten held, a glyph node per character) | 0.066 (0.065–0.067) | 0.066 (0.064–0.066) | 0.486 (0.483–0.490) |
+
+**Like for like:** the following form costs 0.30 of the candidate form at one shutter step (3.3 times faster) and
+0.20 at eight (5.0 times faster). Every spread is within about 2%. The `evaluate` column includes the full scene
+dump, which formats the hidden candidates too, so it decides no comparison of evaluation cost.
