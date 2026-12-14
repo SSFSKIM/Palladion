@@ -1065,22 +1065,36 @@ def _release_end(k: int) -> np.ndarray:
     """The release's `get_end()` of `Line(LEFT, RIGHT)` at frame k of that timeline, worked
     by hand from Manim's math, not recorded: `shift(OUT)` moves the end (1, 0, 0) to
     (1, 0, k/10) under `linear`; then `Rotate` about +x through the origin carries
-    (1, 0, 1) along its arc (`path_along_arc`, whose centre (1, 0, 0) is on the axis) by
-    the angle (pi/2)(k-10)/10: (1, -sin a, cos a)."""
+    (1, 0, 1) by the angle a = (pi/2)(k-10)/10: `Rotate` passes `path_arc_centers=about_point`,
+    so the pinned `Transform` takes `path_along_circles` about the origin, which undoes the
+    rotation still to come: (1, -sin a, cos a)."""
     if k <= 10:
         return np.array([1.0, 0.0, k / 10])
     a = np.pi / 2 * (k - 10) / 10
     return np.array([1.0, -np.sin(a), np.cos(a)])
 
 
-@pytest.mark.parametrize("subject_of", [lambda line: line, lambda line: P.Square(side_length=0.5).add(line)],
-                         ids=["the line itself", "a parent of the line"])
+def _owner_of(line):
+    """A rigid owner whose core group is the line's node's parent: its transform, not the
+    line's, moves."""
+    from palladion.core import Group
+    from palladion.mobject.owner import Owner
+
+    return Owner(Group(key="parent"), line)
+
+
+@pytest.mark.parametrize("subject_of", [lambda line: line, _owner_of], ids=["the line itself", "a parent of the line"])
 def test_a_read_of_a_line_lifted_off_z_0_and_rotated_is_served(subject_of, pld_ir, tmp_path) -> None:
     """A translation's depth on the node or above it is in the one composed world matrix the
-    read and the draw both take (the renderer draws a path by that matrix's 2D part): the
-    read is served, the dot is on the drawn end, and the read's z is the release's."""
+    read and the draw both take (the renderer draws a screen path by that matrix's 2D part):
+    the read is served, the dot is on the drawn end, and the read's z is the release's."""
     ev = golden.Evaluated(pld_ir.exe, _lifted_then_rotated(subject_of), tmp_path)
     assert len(ev.frames) >= 20
+    if subject_of is _owner_of:  # the parent moves, and the line stays where it is in it
+        line_node = next(n for n in ev.nodes if str(n["id"]) == ev.ids["line"])
+        assert str(line_node["parent"]) == ev.ids["parent"]
+        local = [ev.node("line", k)["properties"].get("translation") for k in range(21)]
+        assert all(t == local[0] for t in local)
     for k in range(21):
         end = ev.points("line", k)[-1]
         want = _release_end(k)
@@ -1089,3 +1103,88 @@ def test_a_read_of_a_line_lifted_off_z_0_and_rotated_is_served(subject_of, pld_i
         np.testing.assert_allclose(_centre(ev, "depth", k)[0], want[2], rtol=0, atol=1e-6,
                                    err_msg=f"the read's z, frame {k}")
 
+
+
+def _card(*children):
+    from palladion.core import Group
+
+    return Group(*children, embedding="planar_in_world")
+
+
+def _screen(*children):
+    from palladion.core import Group
+
+    return Group(*children, embedding="screen")
+
+
+def _plain(*children):
+    from palladion.core import Group
+
+    return Group(*children)
+
+
+# Where the read line's node stands, and whether an in-world card lies above it as the
+# renderer reads it (`card_of`: the nearest node from it up that sets an embedding).
+PLACES = {
+    "on a card": (lambda n: [_card(n)], True),
+    "in a group on a card": (lambda n: [_card(_plain(n))], True),
+    "on the screen inside a card": (lambda n: [_card(_screen(n))], False),
+    "on the screen beside a card": (lambda n: [n, _card(P.Square(key="other").node)], False),
+}
+
+
+def _placed(where, read: bool):
+    """A core scene with a perspective camera and the line placed `where`; with `read`, a
+    dot on the screen follows the line's end. Returns the scene, the line, and the read."""
+    from palladion.core import Camera
+    from palladion.core import Scene as CoreScene
+
+    s = CoreScene(fps=10)
+    s.timeline = s.beat(1.0)
+    line = P.Line(P.LEFT, P.RIGHT, key="line")
+
+    def at_end():
+        return line.live.get_end()
+
+    tops = PLACES[where][0](line.node)
+    if read:
+        tops.append(P.Dot(key="dot").move_to(at_end()).node)
+    cam = Camera()
+    cam.translation = (0.0, 0.0, 5.0)
+    s.add(*tops, cam)
+    return s, line, at_end
+
+
+@pytest.mark.parametrize("where", list(PLACES))
+def test_a_read_on_an_in_world_card_keeps_its_refusal_and_one_on_the_screen_is_served(where) -> None:
+    """A card's plane flattens what lies below it (frame_snapshot.cpp's `in_card_frame`, then
+    the card's projection), so a path there is not drawn by the world transform the read
+    takes: the read is refused at its line, by name. A screen path is served, a card beside it
+    or around a screen group included."""
+    s, _line, read = _placed(where, read=True)
+    if PLACES[where][1]:
+        with pytest.raises(NotImplementedError, match="it is drawn on an in-world card .*: the drawn path is not its "
+                           "points under the transform the read takes. Read a handle drawn on the screen, outside "
+                           "the card") as raised:
+            s.to_wire()
+        _at_line(str(raised.value), "get_end", read)
+    else:
+        s.to_wire()
+
+
+@pytest.mark.parametrize("where", list(PLACES))
+def test_the_sdks_card_and_the_bytes_card_are_the_renderers(where) -> None:
+    """The proof's two readings of 'on a card above it' agree with each other and with the
+    renderer's `card_of` over every place: the SDK's (`embed._card_above`, at the read's
+    line) and the bytes' (`_Written.on_card`, over the wire)."""
+    from palladion.ir import container
+    from palladion.ir import schema_fb as fb
+    from palladion.mobject import constant_points
+    from palladion.mobject.embed import _card_above
+
+    s, line, _read = _placed(where, read=False)
+    comp = fb.ScenePackage.GetRootAs(container.read(s.to_wire()).ir, 0).Composition()
+    index = next(i for i in range(comp.NodesLength()) if comp.Nodes(i).Key() == b"line")
+    want = PLACES[where][1]
+    assert (_card_above(line.node) is not None) == want
+    assert constant_points._Written(comp).on_card(index) == want

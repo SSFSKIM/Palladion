@@ -30,6 +30,9 @@ serves no read of points.
 **What the wire's proof requires** of each node a served read took, in the tree written:
 
 - the read's handle still holds the node, has the same members and no tip;
+- it lies on no in-world card above it (`embed._card_above`, the renderer's `card_of`): a
+  card's plane flattens what lies below it, so only there is the drawn path not its points
+  under the world transform the read takes;
 - the node's path (its verbs and points, which the wire writes) is exactly the lowering of
   the points the read took;
 - every clip on the node writes a property in `KEEPS_GEOMETRY` (its transform, paint,
@@ -43,7 +46,7 @@ serves no read of points.
 
 **What the wire's second stage requires** (`check_written`), from the bytes written, of
 each served read's node: its path resource is the lowering of the points the read took;
-its trim is whole and it has no dash; every track on it or on a node above it writes a
+its trim is whole and it has no dash; it lies on no in-world card above it; every track on it or on a node above it writes a
 property in `KEEPS_GEOMETRY`; and
 no `Morph` node written draws from or to a node of its subtree.
 
@@ -427,6 +430,7 @@ class _Written:
         self.comp, self.graph = comp, comp.Expr()
         n = comp.NodesLength()
         self.parent = [comp.Nodes(i).Parent() for i in range(n)]
+        self.embedding = [comp.Nodes(i).Embedding() for i in range(n)]
         self.children: dict[int, list] = {}
         for i, p in enumerate(self.parent):
             self.children.setdefault(p, []).append(i)
@@ -458,6 +462,17 @@ class _Written:
                 stack.extend(self.children.get(k, ()))
         return out
 
+    def on_card(self, index: int) -> bool:
+        """Whether node `index` lies on an in-world card above it: the renderer's `card_of`
+        (morph_bake.cpp; scene.cpp's Preparer::node), the nearest node from `index` up that
+        sets an embedding, is PlanarInWorld and is not `index` itself. The renderer draws
+        what lies below a card by the product below it flattened to the card's plane, not
+        by the world transform the read takes."""
+        k = index
+        while self.embedding[k] == fb.Embedding.Inherit and self.parent[k] >= 0:
+            k = self.parent[k]
+        return k != index and self.embedding[k] == fb.Embedding.PlanarInWorld
+
     def change(self, index: int) -> str | None:
         """What the bytes apply to node `index`'s drawn path beyond its points under its
         transform, in words; None where nothing does."""
@@ -473,6 +488,8 @@ class _Written:
         path.Init(t.Bytes, t.Pos)
         if path.Dash() is not None:
             return "it is written dashed (its dashes are placed by length)"
+        if self.on_card(index):
+            return "it is written on an in-world card above it, whose plane flattens what lies below it"
         k = index
         while 0 <= k < len(self.parent):
             who = "it" if k == index else f"the {(self.comp.Nodes(k).TypeName() or b'node').decode()} above it"
@@ -566,6 +583,14 @@ def _prove(node, r: Read, done, morphed: set) -> None:
         raise NotImplementedError(f"{head}, and that handle no longer stands for the node the scene draws: what the "
                                   "read took cannot be compared with it. Keep the handle the read was made on, and "
                                   "add that one to the scene")
+    from .embed import _card_above
+
+    card = _card_above(node)
+    if card is not None:
+        raise NotImplementedError(
+            f"{head}, and it is drawn on an in-world card ({card.type_name!r} above it), whose plane flattens what "
+            "lies below it: the drawn path is not its points under the transform the read takes. Read a handle "
+            "drawn on the screen, outside the card")
     untrusted = done.replacements.untrusted if isinstance(done, _Compiled) else ()
     if untrusted:
         raise NotImplementedError(
