@@ -757,9 +757,10 @@ def test_a_step_that_reaches_the_node_behind_its_object_is_refused_by_name(pld_i
     d = dot("d")
     d.add_updater(move)
     s = scene(d, timeline=Sequential(Wait(0.3)))
-    with pytest.raises(UpdaterRefused, match=r"^the updater move reaches the node behind <Dot key='d'> at "
-                                             r"test_bake\.py:\d+ while it steps; .* Change and read the object "
-                                             r"through its methods \(set_x, get_x, set_fill, \.\.\.\)\.$"):
+    with pytest.raises(UpdaterRefused, match=r"^the updater move at test_bake\.py:\d+ writes translation of "
+                                             r"Dot\['d'\] while it steps, which reaches the node behind the object: "
+                                             r"the value the compile holds, not the frame's\. Move the object with "
+                                             r"move_to\(\) instead\.$"):
         bake.record(s)
 
 

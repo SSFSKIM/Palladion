@@ -317,7 +317,8 @@ def test_a_step_that_reaches_its_objects_node_through_a_captured_name_is_refused
 
     d.add_updater(move)
     s = scene(d, timeline=Sequential(Wait(0.2)))
-    with bake.forced(s), pytest.raises(UpdaterRefused, match="reaches the node behind <Dot key='d'>"):
+    with bake.forced(s), pytest.raises(UpdaterRefused, match=r"writes translation of Dot\['d'\] while it steps, "
+                                                             r"which reaches the node behind the object"):
         bake.record(s)
 
 
@@ -659,7 +660,7 @@ def test_making_an_object_of_the_objects_type_in_a_step_is_refused(pld_ir, use):
     d = dot("d")
     d.add_updater(step)
     s = scene(d, timeline=Sequential(Wait(0.1)))
-    with bake.forced(s), pytest.raises((UpdaterRefused, DiagnosticError), match=r"makes a Dot while it runs"):
+    with bake.forced(s), pytest.raises((UpdaterRefused, DiagnosticError), match=r"makes a Dot while it steps"):
         bake.record(s)
 
 

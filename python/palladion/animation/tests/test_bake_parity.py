@@ -85,15 +85,22 @@ def row9(variant):
     return sc
 
 
-def _keyed(name, m) -> list:
-    """Keys the watched object's family (`name`, then `name#i`) for the evaluator."""
-    keys = []
-    for i, x in enumerate(m.get_family()):
-        if getattr(x, "node", None) is None:
-            continue
-        x.node.key = name if i == 0 else f"{name}#{i}"
-        keys.append((x, x.node.key))
-    return keys
+def _keyed(objects: dict, names) -> dict:
+    """Keys each watched object's node by its name, then each unkeyed member of its family as
+    `name#i`, for the evaluator: `{name: [(handle, key), ...]}`, the object's own first."""
+    for n in names:
+        objects[n.lower()].node.key = n.lower()
+    out = {}
+    for n in names:
+        m, keys = objects[n.lower()], []
+        for i, x in enumerate(m.get_family()):
+            if getattr(x, "node", None) is None:
+                continue
+            if i and x.node.key is None:
+                x.node.key = f"{n.lower()}#{i}"
+            keys.append((x, x.node.key))
+        out[n] = keys
+    return out
 
 
 def _state(ev, keys, f: int) -> np.ndarray:
@@ -123,7 +130,7 @@ def test_a_golden_case_the_bake_builds_draws_the_releases_frames(pld_ir, tmp_pat
     state = case["state"]
     missing = sorted(n for n in state["objects"] if n.lower() not in objects)
     assert not missing, f"{name}: no object of the case's build is named {missing}"
-    keys = {n: _keyed(n.lower(), objects[n.lower()]) for n in state["objects"]}
+    keys = _keyed(objects, list(state["objects"]))
     with bake.forced(s):
         samples = bake.record(s)
     bake.provide(s, samples)
