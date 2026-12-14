@@ -1431,17 +1431,33 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
     vi.subresourceRange = {aspectOf(d.format), 0, ci.mipLevels, 0, ci.arrayLayers};
     countDriver(DriverOp::Made, DriverClass::TextureView);
     vkCreateImageView(dev, &vi, nullptr, &t.view);
+    bool slots = true;
     {
         HeldMessages held(*this);  // raised after tableM is let go
         std::lock_guard<std::mutex> l(tableM);
-        if (d.usage & kTexSampled) {
-            t.sampledSlot = takeSlot();
-            if (t.sampledSlot) writeSlot(t.sampledSlot, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, t.view);
+        // Each descriptor its usage needs, or none: a texture missing one would be named through the other (a storage
+        // write through the sampled descriptor), so a table with too few free slots refuses the texture whole.
+        const bool sampled = d.usage & kTexSampled, storage = d.usage & kTexStorage;
+        if (sampled) t.sampledSlot = takeSlot();
+        if (storage) t.storageSlot = takeSlot();
+        if ((sampled && !t.sampledSlot) || (storage && !t.storageSlot)) {
+            if (t.sampledSlot) freeSlots.give(t.sampledSlot), t.sampledSlot = 0;
+            if (t.storageSlot) freeSlots.give(t.storageSlot), t.storageSlot = 0;
+            slots = false;
+        } else {
+            if (sampled) writeSlot(t.sampledSlot, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, t.view);
+            if (storage) writeSlot(t.storageSlot, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, t.view);
         }
-        if (d.usage & kTexStorage) {
-            t.storageSlot = takeSlot();
-            if (t.storageSlot) writeSlot(t.storageSlot, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, t.view);
-        }
+    }
+    if (!slots) {  // made by nothing else yet: undone here, as the failures above undo theirs
+        countDriver(DriverOp::Released, DriverClass::TextureView, t.view != VK_NULL_HANDLE);
+        countDriver(DriverOp::Released, DriverClass::Texture);
+        countDriver(DriverOp::Released, DriverClass::Memory, t.own != VK_NULL_HANDLE);
+        if (t.view) vkDestroyImageView(dev, t.view, nullptr), t.view = VK_NULL_HANDLE;
+        vkDestroyImage(dev, t.image, nullptr), t.image = VK_NULL_HANDLE;
+        if (t.own) vkFreeMemory(dev, t.own, nullptr), t.own = VK_NULL_HANDLE;
+        t.bound = VK_NULL_HANDLE;
+        return false;
     }
     return true;  // its initialisation is published by the caller, with its map entry (pendingInit)
 }
