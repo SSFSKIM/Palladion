@@ -1,0 +1,40 @@
+first:model -> equal
+first:tree -> 10 frames differ, first (5, 'drawn', ['bys'], ['bys', 'a'])
+whole:model -> equal
+whole:tree -> 10 frames differ, first (0, 'drawn', ['bys'], ['bys', 'p', 'q'])
+alone:model -> equal
+alone:tree -> 10 frames differ, first (0, 'drawn', ['bys'], ['bys', 'q'])
+uncreate:model -> equal
+uncreate:tree -> 10 frames differ, first (0, 'drawn', ['bys'], ['bys', 'a'])
+fadetransform:model -> equal
+fadetransform:tree -> 10 frames differ, first (0, 'drawn', ['bys'], ['bys', 'a'])
+same_play:model -> equal
+same_play:tree -> 10 frames differ, first (0, 'drawn', ['bys', 'x', 'y'], ['bys', 'x', 'y', 'a'])
+on_already:model -> equal
+on_already:tree -> equal
+intro_on:model -> equal
+intro_on:tree -> equal
+partly:model -> equal
+partly:tree -> 10 frames differ, first (0, 'drawn', ['bys', 'p', 'x'], ['bys', 'x', 'p', 'q'])
+group_lift:model -> equal
+group_lift:tree -> 11 frames differ, first (0, 'drawn', ['bys', 'x', 'y', 'z'], ['bys', 'z', 'x', 'y'])
+member_then_owner:model -> equal
+member_then_owner:tree -> 20 frames differ, first (0, 'drawn', ['bys'], ['bys', 'p'])
+succession:model -> equal
+succession:tree -> 15 frames differ, first (0, 'drawn', ['bys'], ['bys', 'a'])
+lagged:model -> equal
+lagged:tree -> 20 frames differ, first (0, 'drawn', ['bys'], ['bys', 'a', 'b'])
+readd:model -> equal
+readd:tree -> 11 frames differ, first (10, 'drawn', ['bys', 'y'], ['bys', 'y', 'x'])
+earlier:model -> equal
+earlier:tree -> 20 frames differ, first (0, 'drawn', ['bys'], ['bys', 'a'])
+owner_then_member:model -> equal
+owner_then_member:tree -> refused: ValueError: Indicate acts on Triangle 'q', which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)
+member_removed_then_owner:model -> equal
+member_removed_then_owner:tree -> 20 frames differ, first (0, 'drawn', ['bys'], ['bys', 'p'])
+no_frame_remover:model -> equal
+no_frame_remover:tree -> refused: ValueError: Indicate acts on Circle 'x', which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)
+member_replaced_then_owner:model -> 10 frames differ, first (10, 'drawn', ['bys'], ['bys', 'p'])
+member_replaced_then_owner:tree -> 30 frames differ, first (0, 'drawn', ['bys'], ['bys', 'p'])
+copy_source_then_owner:model -> 10 frames differ, first (0, 'drawn', ['bys'], ['bys', 't'])
+copy_source_then_owner:tree -> 20 frames differ, first (0, 'drawn', ['bys'], ['bys', 't'])

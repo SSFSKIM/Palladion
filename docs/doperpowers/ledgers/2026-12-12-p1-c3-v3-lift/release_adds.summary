@@ -1,0 +1,55 @@
+first
+   play 1 frames 0-9: bys a  ...  bys a(0.011)
+   play after frames 10-10: bys
+earlier
+   play 0 frames 0-9: bys a  ...  bys a
+   play 1 frames 10-19: bys a  ...  bys a(0.011)
+   play after frames 20-20: bys
+whole
+   play 0 frames 0-9: bys p q  ...  bys p(0.011) q(0.011)
+   play after frames 10-10: bys
+alone
+   play 0 frames 0-9: bys q  ...  bys q(0.011)
+   play after frames 10-10: bys
+partly
+   play 0 frames 0-9: bys x p q  ...  bys x p(0.011) q(0.011)
+   play after frames 10-10: bys x
+succession
+   play 0 frames 0-9: bys a  ...  bys a(0.023)
+   play after frames 10-10: bys
+lagged
+   play 0 frames 0-9: bys a b  ...  bys a(0.0) b(0.041)
+   play after frames 10-10: bys
+on_already
+   play 0 frames 0-9: bys x y z  ...  bys x y z
+   play after frames 10-10: bys x y z
+group_lift
+   play 0 frames 0-9: bys z x y  ...  bys z x y
+   play after frames 10-10: bys z x y
+readd
+   play 0 frames 0-9: bys x y  ...  bys x(0.011) y
+   play 1 frames 10-19: bys y x  ...  bys y x
+   play after frames 20-20: bys y x
+fadetransform
+   play 0 frames 0-9: bys a  ...  bys a(0.011)
+   play after frames 10-10: bys t
+uncreate
+   play 0 frames 0-9: bys a  ...  bys a
+   play after frames 10-10: bys
+from_copy
+   play 0 frames 0-9: bys t  ...  bys t
+   play after frames 10-10: bys t
+intro_on
+   play 0 frames 0-9: bys x(0.0) y  ...  bys x(0.989) y
+   play after frames 10-10: bys x y
+same_play
+   play 0 frames 0-9: bys x y a  ...  bys x y a(0.011)
+   play after frames 10-10: bys x y
+member_then_owner
+   play 0 frames 0-9: bys p  ...  bys p
+   play 1 frames 10-19: bys p q  ...  bys p(0.011) q(0.011)
+   play after frames 20-20: bys
+owner_then_member
+   play 0 frames 0-9: bys p q  ...  bys p q
+   play 1 frames 10-19: bys p q  ...  bys p(0.011) q
+   play after frames 20-20: bys q

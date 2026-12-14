@@ -181,3 +181,10 @@ fix = "Read the named value where the stage holds it (outside the updater that w
 severity = "error"
 summary = "A trail's sample lies beyond what float32 holds (a coordinate of magnitude 0x1.ffffffp127 or more, about 3.4e38 units, rounds to infinity when the frame is written), so the trail could not be drawn whole. The message names the trail, its step clip, the frame (the sample of how many) and the component."
 fix = "Keep the traced point within float32's range, about 3.4e38 units in magnitude, at every frame of the trail; the message names the first sample that is not."
+
+# -- V7, the plot's reveal: a ParametricCurve's trim measured on its parameter (package.fbs TrimMode).
+
+[PLOT_TRIM_UNDER_WARP]
+severity = "error"
+summary = "A function curve (ParametricCurve) is drawn, or taken by a bake, with a partial trim while a warp clip, active or held, replaces its points: its trim is measured on the curve's parameter, which this evaluator does not keep through a warp. The message names the frame or the bake, the node and the instant."
+fix = "Warp and reveal a path made of the plot's points instead, whose curves are Manim's: VMobject().add_subpath(plot.points).match_style(plot). A partial trim under a warp is measured on the curve's parameter, which this evaluator does not yet keep through a warp."
