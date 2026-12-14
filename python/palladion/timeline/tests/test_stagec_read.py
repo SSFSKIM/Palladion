@@ -32,6 +32,7 @@ def test_a_fade_copy_keeps_its_own_z_index(pld_ir, needs_solver) -> None:
     """Read finding 1: the release copies the target at z_index 0 and its camera sorts the
     family by z_index, so the copy draws below a source of z_index 2 all through the play
     (`[copy:Circle, a]`); the copy keeps its own z_index, never its source's."""
+    assert _stop_of(z_above_target()) is None  # the model draws it: the order is the model's, not the tree's
     got = drawn(pld_ir, z_above_target(), range(11))
     assert all(got[f] == ["fz.target.0", "a"] for f in range(1, 10)), got
     assert got[10] == ["b"]
@@ -76,6 +77,7 @@ def test_fade_copies_sharing_a_place_keep_their_fades_order(under, pld_ir, needs
     `a, b, c`, with nothing under them or above `d` (`[d,] copy:Circle, copy:Star,
     copy:Triangle, a, b, c`). After the play the release restores each source, which the
     foreground still holds, on top (`FadeTransform.clean_up_from_scene`)."""
+    assert _stop_of(fades_ending_apart(under)) is None
     got = drawn(pld_ir, fades_ending_apart(under), range(11))
     head = ["d"] if under else []
     for f in range(1, 5):
@@ -132,6 +134,7 @@ def owner_parts_replaced():
 def test_an_owners_replaced_parts_keep_their_order(pld_ir, needs_solver) -> None:
     """Read finding 6: the release's `VGroup(a, b)` holds `u, v` after the two replacements,
     drawn `u, v` through the Wait; the owner's targets move above it as one block."""
+    assert _stop_of(owner_parts_replaced()) is None
     got = drawn(pld_ir, owner_parts_replaced(), [10, 15, 19])
     assert all(v == ["u", "v"] for v in got.values()), got
 
