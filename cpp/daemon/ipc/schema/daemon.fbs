@@ -71,12 +71,15 @@ table Queued {
   ahead: uint32;
 }
 
-// Daemon to client: the job has started executing. A client's deadline runs from here.
+// Daemon to client: the job has started executing. A client's deadline runs from here,
+// and from the end of each turn it sends, to the first byte of the daemon's next frame:
+// only while the daemon holds the turn (a session's Call hands the turn to the client).
 // The job runs only once this whole frame is written to its client's socket, so a
-// client that reads no Started knows its job ran nothing. The daemon admits a job only
-// after the previous job's Result has begun to be written to that client's socket, so
-// a client whose deadline passes with any byte of its Result received has its answer
-// coming rather than another client's job running on its time (contract Y8).
+// client that reads no Started knows its job ran nothing. The serial worker admits a job
+// only after the previous worker job's Result has begun to be written to that client's
+// socket, so a client whose deadline passes with any byte of its next frame received has
+// it coming. A session job gives up the worker at its first Call and is then parked
+// beside it, so another client's job may run on a parked job's time (contract Y8).
 table Started {
   request: uint64;
 }
@@ -105,7 +108,62 @@ table ProtocolError {
   message: string;
 }
 
-union Body { Hello, Welcome, Refused, Submit, Queued, Started, Result, ProtocolError, Withdraw }
+// The session of a job that calls its client (contract Y8, as amended for the Python
+// stepped bake; jobs.h, Calls::Yes). Between the job's Started and its Result, the daemon
+// may send Calls; the client answers each with Turns, and each query turn is answered
+// with a Value. The daemon reads only this envelope: every payload is the job's own.
+//
+// Turns alternate strictly. Every frame the daemon sends in a call (the Call, and each
+// Value) carries a fresh grant, nonzero and never repeated by that daemon; the client's
+// next turn, a query or the answer alike, echoes it, and a grant is consumed once. A
+// call's first query has index 0 and each next one the index after the last served. A
+// turn with a stale, reused or missing grant, another call's number, a wrong index, a
+// repeated (read, state) within its call, or that arrives while the daemon
+// holds the turn or after the answer, is refused by name: the job fails with that reason
+// and its Result says so. A Turn on a connection whose request has no session is a
+// protocol error.
+
+// Daemon to client: the job asks its client a question and waits for the answer.
+table Call {
+  request: uint64;
+  call: uint64;     // 1 for the job's first call, then 2, 3, ...
+  grant: uint64;
+  payload: [ubyte];
+}
+
+// A read query: what it reads is (read, state). `read` names the read in the job's own
+// encoding (one canonical spelling per read, which the job enforces); `state` is a tag
+// from the job's closed set of states. Both are always written: an absent or empty one is
+// refused. Neither the daemon's loop nor the client's transport reads inside them.
+table Query {
+  index: uint32;
+  read: [ubyte];
+  state: string;
+}
+
+// Client to daemon: the client's turn in call `call`, a query when `query` is present,
+// else the call's answer. `grant` echoes the latest grant the daemon sent in this call.
+table Turn {
+  request: uint64;
+  call: uint64;
+  grant: uint64;
+  query: Query;
+  payload: [ubyte];
+}
+
+// Daemon to client: the value of a query, echoing its call, index, read and state, with
+// the grant the client's next turn echoes.
+table Value {
+  request: uint64;
+  call: uint64;
+  index: uint32;
+  read: [ubyte];
+  state: string;
+  grant: uint64;
+  payload: [ubyte];
+}
+
+union Body { Hello, Welcome, Refused, Submit, Queued, Started, Result, ProtocolError, Withdraw, Call, Turn, Value }
 
 table Message {
   body: Body;

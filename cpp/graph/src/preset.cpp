@@ -40,7 +40,7 @@ std::optional<gpu::DeviceClass> gpu_class(schema::DeviceClass c) {
 
 std::vector<std::string> builtin_preset_names() { return {"preview", "master-1080p", "master-4k", "shared"}; }
 
-std::optional<schema::PresetT> builtin_preset(std::string_view name, const Registry& registry) {
+std::optional<schema::PresetT> builtin_preset(std::string_view name, const RegistrySnapshot& registry) {
   struct Builtin {
     std::string_view name;
     std::uint32_t width, height;
@@ -70,8 +70,8 @@ std::optional<schema::PresetT> builtin_preset(std::string_view name, const Regis
       // device that cannot run it fails to resolve rather than switching to another group.
       for (const std::string& kind : registry.implemented_kinds()) {
         std::vector<std::string> groups;  // in registration order
-        for (const Implementation& i : registry.implementations())
-          if (i.kind == kind && std::find(groups.begin(), groups.end(), i.group_id()) == groups.end())
+        for (const auto& ip : registry.implementations())
+          if (const Implementation& i = *ip; i.kind == kind && std::find(groups.begin(), groups.end(), i.group_id()) == groups.end())
             groups.push_back(i.group_id());
         const std::string* pick = nullptr;
         bool pick_needs = true;
@@ -157,7 +157,7 @@ std::optional<ResolvedPreset> admit_class_preset(std::span<const std::uint8_t> b
   return out;
 }
 
-std::optional<ResolvedPreset> resolve_preset(const schema::PresetT& preset, const Registry& registry,
+std::optional<ResolvedPreset> resolve_preset(const schema::PresetT& preset, const RegistrySnapshot& registry,
                                              gpu::DeviceClass device_class, const gpu::DeviceFacts& facts,
                                              std::string* error) {
   const std::string name = "preset '" + preset.name + "'";
@@ -190,7 +190,7 @@ std::optional<ResolvedPreset> resolve_preset(const schema::PresetT& preset, cons
   out.table.device_class = cls;
   for (const std::string& kind : registry.implemented_kinds()) {  // sorted
     bool implemented = false;
-    for (const Implementation& i : registry.implementations()) implemented |= i.kind == kind && i.runs_on(device_class);
+    for (const auto& i : registry.implementations()) implemented |= i->kind == kind && i->runs_on(device_class);
     if (!implemented) continue;
     auto it = lines.find(kind);
     if (it == lines.end()) return fail(error, name + " has no " + on + " line for kind '" + kind + "'");

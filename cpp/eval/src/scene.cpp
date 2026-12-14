@@ -765,6 +765,10 @@ bool Preparer::geometry(std::uint32_t i) {
       // A trail takes none (check_trails refuses any off its default): its range is its geometry.
       if (declared && !p.trail && !prepare_path_ops(path, n, tracked, p.ops, name, std::int32_t(i), d_)) return false;
       if (p.ops.any && p.geometry.kind == NodeGeometry::Kind::PathResource) ops_on_resource(i);
+      // A constant evaluated source (a SampledCurve, an ExprPath realized once): the object every
+      // instant starts from (run_geometry), so its spline is made here too (C3 V7's lift 1).
+      if (p.ops.any && p.geometry.kind == NodeGeometry::Kind::Path && p.geometry.path)
+        prepare_ops_source(p.ops, p.geometry.path);
       return true;
     }
     case S::NodeKind::Glyph: {

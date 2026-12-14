@@ -1,5 +1,6 @@
 #include "palladion/eval/path_ops.h"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -138,7 +139,11 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
                                             std::shared_ptr<const SourceSpline> prepared, double a, double b,
                                             double offset) {
   auto out = std::make_shared<EvaluatedPath>();
-  if (std::isnan(a) || std::isnan(b) || b < a) return out;  // nothing visible, whatever the source
+  if (std::isnan(a) || std::isnan(b)) return out;  // nothing visible, whatever the source
+  // Clamped first; then a reversed range is the equal range at its start (C3 V1): drawn and read
+  // as at TrimEnd = TrimStart, whatever the source, mode and dash.
+  a = std::clamp(a, 0.0, 1.0);
+  b = std::max(a, std::clamp(b, 0.0, 1.0));
   const bool recount = ops.dash && ops.manim && ops.dash_length > 0;  // the count is the source's
   if (ops.dash && ops.manim && !recount && ops.manim_dash.count == 0) return out;  // no dashes: likewise
   out->complete = source.complete;

@@ -9,6 +9,9 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <string>
+#include <tuple>
+#include <utility>
 
 #include "../../curve/tests/json_lite.h"
 #include "palladion/curve/shape_key.h"
@@ -359,22 +362,6 @@ TEST(PathOps, OnlyTheDashsOwnRepresentationAndDeclaredModesAreRead) {
   }
 }
 
-TEST(PathOps, AnEmptyRangeDrawsNothingWhateverTheSource) {
-  for (bool dashed : {false, true}) {
-    Package s;
-    const auto i = dashed ? dashed_path(s, path_data({V::MoveTo}, {0, 0}), S::DashT{}) : s.path(0, path_data({V::MoveTo}, {0, 0}));
-    s.base(i, P::TrimStart, constant({0.75}));
-    s.base(i, P::TrimEnd, constant({0.25}));
-    auto b = build(s);
-    ASSERT_TRUE(b);
-    auto e = evaluator(*b);
-    ASSERT_TRUE(e);
-    const EvaluatedPath& p = geometry(e->evaluate(0), i);
-    EXPECT_TRUE(p.verbs.empty()) << (dashed ? "dashed" : "trimmed");
-    EXPECT_TRUE(p.complete);
-  }
-}
-
 TEST(PathOps, ABadPatternIsRefusedAtBuild) {
   Package s;
   S::DashT dash;
@@ -441,6 +428,120 @@ std::uint32_t counted(double x0, double y0, double x1, double y1, double length,
   const double dx = x1 - x0, dy = y1 - y0;
   const double n = std::ceil((std::sqrt(dx * dx + dy * dy) / length) * ratio);
   return n >= 2 ? std::uint32_t(n) : 2;
+}
+
+/// A static path's evaluated node at frame 0 under a constant trim [a, b]: undashed where `dash`
+/// is empty, else dashed by it.
+EvaluatedNode cut(std::vector<std::uint8_t> data, std::optional<S::DashT> dash, double a, double b,
+                  S::TrimMode mode = S::TrimMode::Proportion) {
+  Package s;
+  const auto i = dashed_path(s, std::move(data), dash ? *dash : S::DashT{}, mode);
+  if (!dash) s.pkg->composition->nodes[i]->kind.AsPath2D()->dash.reset();
+  s.base(i, P::TrimStart, constant({a}));
+  s.base(i, P::TrimEnd, constant({b}));
+  auto built = build(s);
+  EXPECT_TRUE(built);
+  if (!built) return {};
+  auto e = evaluator(*built);
+  EXPECT_TRUE(e);
+  if (!e) return {};
+  return e->evaluate(0).nodes[i];
+}
+
+std::vector<std::optional<S::DashT>> every_dash() {
+  S::DashT pattern;
+  pattern.pattern = {0.5, 0.25};
+  return {std::nullopt, by_count(4), by_length(0.7), pattern};
+}
+
+// (C3 V1) Where, after the clamp, TrimEnd < TrimStart, the path is drawn and read as at TrimEnd =
+// TrimStart: the equal range at its start, whatever the source, mode and dash.
+TEST(PathOps, AReversedRangeIsTheEqualRangeAtItsStart) {
+  const auto l = path_data({V::MoveTo, V::LineTo, V::LineTo}, {0, 0, 3, 0, 3, 4});
+  for (S::TrimMode mode : {S::TrimMode::Proportion, S::TrimMode::ArcLength})
+    for (const auto& dash : every_dash())
+      for (auto [a, b] : {std::pair{0.75, 0.25}, {0.4, 0.0}, {0.3, 0.2999}}) {
+        SCOPED_TRACE(std::to_string(int(mode)) + " dash " + std::to_string(dash.has_value()) + " " +
+                     std::to_string(a) + ", " + std::to_string(b));
+        const EvaluatedNode got = cut(l, dash, a, b, mode), want = cut(l, dash, a, a, mode);
+        ASSERT_TRUE(got.geometry.path && want.geometry.path);
+        expect_same(*got.geometry.path, *want.geometry.path);
+        EXPECT_EQ(got.bounds.min, want.bounds.min);
+        EXPECT_EQ(got.bounds.max, want.bounds.max);
+      }
+}
+
+TEST(PathOps, AnUndashedReversedRangeIsThePointAtItsStart) {
+  // An L of curves (0, 0)-(3, 0) and (3, 0)-(3, 4): a start of 0.25 is (1.5, 0) by proportion of
+  // curves and (1.75, 0) by arc length (7 long). Drawn as a degenerate curve there, as equal ends
+  // are, and read there: a box reader reads the point, not an empty box at the origin.
+  const auto l = path_data({V::MoveTo, V::LineTo, V::LineTo}, {0, 0, 3, 0, 3, 4});
+  for (auto [mode, x] : {std::pair{S::TrimMode::Proportion, 1.5}, {S::TrimMode::ArcLength, 1.75}}) {
+    const EvaluatedNode n = cut(l, std::nullopt, 0.25, 0.1, mode);
+    ASSERT_TRUE(n.geometry.path);
+    const EvaluatedPath& p = *n.geometry.path;
+    ASSERT_GE(p.points.size(), 2u);
+    EXPECT_EQ(p.verbs.front(), std::uint8_t(V::MoveTo));
+    for (std::size_t k = 0; k + 1 < p.points.size(); k += 2) {
+      EXPECT_NEAR(p.points[k], x, 1e-12) << k;
+      EXPECT_NEAR(p.points[k + 1], 0, 1e-12) << k;
+    }
+    EXPECT_TRUE(p.complete);
+    EXPECT_NEAR(n.bounds.min[0], x, 1e-12);
+    EXPECT_NEAR(n.bounds.max[0], x, 1e-12);
+    EXPECT_NEAR(n.bounds.min[1], 0, 1e-12);
+    EXPECT_NEAR(n.bounds.max[1], 0, 1e-12);
+  }
+}
+
+TEST(PathOps, TheClampComesBeforeTheReversedTest) {
+  // Both ends past 1, or both below 0, reversed as written: the equal range at the clamped start.
+  const auto l = path_data({V::MoveTo, V::LineTo, V::LineTo}, {0, 0, 3, 0, 3, 4});
+  for (const auto& dash : every_dash())
+    for (auto [a, b, c] : {std::tuple{1.2, 1.1, 1.0}, {-0.1, -0.2, 0.0}, {0.5, -0.3, 0.5}, {1.5, 0.25, 1.0}}) {
+      SCOPED_TRACE("dash " + std::to_string(dash.has_value()) + " " + std::to_string(a) + ", " + std::to_string(b));
+      const EvaluatedNode got = cut(l, dash, a, b), want = cut(l, dash, c, c);
+      ASSERT_TRUE(got.geometry.path && want.geometry.path);
+      expect_same(*got.geometry.path, *want.geometry.path);
+      if (!dash) EXPECT_FALSE(got.geometry.path->points.empty());
+    }
+}
+
+TEST(PathOps, ANanEndDrawsNothingWhateverTheSource) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  for (bool dashed : {false, true})
+    for (auto [a, b] : {std::pair{nan, 0.5}, {0.25, nan}, {nan, nan}}) {
+      Package s;
+      const auto i = dashed ? dashed_path(s, path_data({V::MoveTo, V::LineTo}, {0, 0, 1, 0}), by_count(4))
+                            : s.path(0, path_data({V::MoveTo, V::LineTo}, {0, 0, 1, 0}));
+      s.base(i, P::TrimStart, constant({a}));
+      s.base(i, P::TrimEnd, constant({b}));
+      auto built = build(s);
+      ASSERT_TRUE(built);
+      auto e = evaluator(*built);
+      ASSERT_TRUE(e);
+      const EvaluatedPath& p = geometry(e->evaluate(0), i);
+      EXPECT_TRUE(p.verbs.empty()) << (dashed ? "dashed" : "trimmed");
+      EXPECT_TRUE(p.complete);
+    }
+}
+
+TEST(PathOps, AReversedRangeOfASourceWithNoCurveIsTheSource) {
+  // A lone MoveTo has no curve to cut: under a reversed range, as under any other, it is itself.
+  for (bool dashed : {false, true}) {
+    Package s;
+    const auto i = dashed ? dashed_path(s, path_data({V::MoveTo}, {0, 0}), by_count(4)) : s.path(0, path_data({V::MoveTo}, {0, 0}));
+    s.base(i, P::TrimStart, constant({0.75}));
+    s.base(i, P::TrimEnd, constant({0.25}));
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const EvaluatedPath& p = geometry(e->evaluate(0), i);
+    EXPECT_EQ(p.verbs, (std::vector<std::uint8_t>{std::uint8_t(V::MoveTo)})) << (dashed ? "dashed" : "trimmed");
+    EXPECT_EQ(p.points, (std::vector<double>{0, 0}));
+    EXPECT_TRUE(p.complete);
+  }
 }
 
 // A line whose end follows a tracker: at every frame its dashes are those of the same line

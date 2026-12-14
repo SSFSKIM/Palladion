@@ -1,14 +1,16 @@
-"""The Python client of palladiond (C1 FD14, contract Y8; owner K3).
+"""The Python client of palladiond (C1 FD14, contract Y8; owner K3; the session, C3).
 
 One `Client` talks to the daemon of one build. It finds the daemon at the socket path
 its build id names, starts it when nobody is listening there (under a lock beside the
 socket, which the new daemon holds until it listens, so that two clients never start
 two), refuses a daemon of another build or another user, and runs jobs with a deadline
-that counts from the moment the daemon announces the job started. When a job it owns
-passes its deadline with no byte of its answer received, it kills the daemon, starts a
-new one and raises `DeadlineExceeded`; a client whose job is only queued, or whose
-answer has begun, never kills. `stop()` is the explicit way to end a daemon, hung or
-not. Contract Y8 states the rules whole.
+that runs only while the daemon holds the turn: from the moment the daemon announces the
+job started, and from the end of each turn this client sends in a session job's calls
+(`on_call`), to the first byte of the daemon's next frame. When the deadline passes with
+no byte of that frame received, it kills the daemon, starts a new one and raises
+`DeadlineExceeded`; a client whose job is only queued, or whose next frame has begun,
+never kills. `stop()` is the explicit way to end a daemon, hung or not. Contract Y8
+states the rules whole.
 """
 
 from __future__ import annotations
@@ -81,6 +83,36 @@ class AnswerStalled(DaemonError):
     over, so this client killed nothing."""
 
 
+class ReentrantCall(DaemonError):
+    """A call made on a client whose connection is reserved for a call already in flight (a
+    session's handler, or a progress callback, calling its own client): refused here, before
+    anything is sent; the call in flight goes on. Use a separate Client."""
+
+
+class SessionEnded(DaemonError):
+    """A session job's session ended on this client's side after the job started: its
+    handler raised, a turn could not be written or stalled, or the daemon's frame broke the
+    session's rules. The connection was closed, which ends the session in the daemon; the
+    job is not sent again."""
+
+
+class _SessionAbort(BaseException):
+    """Carries an error out of a session handler that must not be able to swallow it (a
+    BaseException, as KeyboardInterrupt is): the session is over whatever the handler does."""
+
+    def __init__(self, error: BaseException):
+        super().__init__()
+        self.error = error
+
+
+class _ResultArrived(Exception):
+    """The job's Result came where a query's value was awaited (the daemon ended the job)."""
+
+    def __init__(self, result: protocol.Result):
+        super().__init__()
+        self.result = result
+
+
 class _Timeout(Exception):
     pass
 
@@ -106,11 +138,62 @@ class _Stalled(Exception):
 
 
 class _LostRunning(Exception):
-    """The daemon went away after the job's Started."""
+    """The daemon went away after the job's Started (`turned`: after this client took a
+    turn in the job's session, when the job is never sent again, whatever its registration)."""
 
-    def __init__(self, withdrawn: bool):
+    def __init__(self, withdrawn: bool, turned: bool = False):
         super().__init__()
         self.withdrawn = withdrawn
+        self.turned = turned
+
+
+class SessionCall:
+    """A call of a session job to this client (contract Y8, as amended for the Python
+    stepped bake), handed to the `on_call` handler of Client.call. `number` counts the job's
+    calls from 1; `payload` is the job's own. Before returning its answer, the handler may
+    ask read queries: `query(read, state)` sends one and returns its value's payload. The
+    client's deadline runs only while the daemon holds the turn, so the handler's own time
+    is never on it. The answer the handler returns is sent, and the call is over."""
+
+    def __init__(self, client: Client, job: str, request: int, call: protocol.Call, deadline: float | None):
+        self.number = call.call
+        self.payload = call.payload
+        self._client, self._job, self._request = client, job, request
+        self._grant = call.grant
+        self._deadline = deadline
+        self._index = 0
+        self.answered = False
+
+    def query(self, read: bytes, state: str, payload: bytes = b"") -> bytes:
+        """Reads (read, state) from the job's state as of this call. `read` is the job's own
+        encoding of what is read, `state` a tag of its closed set; the returned value echoes
+        both, and one that does not ends the session. Whatever ends the session here (the
+        daemon's Result, a lost or stalled connection, the deadline) ends the handler too: it
+        is raised as a BaseException the handler cannot swallow, and reported by the call."""
+        if self.answered:
+            raise DaemonError(f"call {self.number} of job {self._job} is answered: it takes no more queries")
+        if not read or not state:
+            raise ValueError("a query names a read and a state, both not empty")
+        index, c = self._index, self._client
+        try:
+            c._send_turn(self._job, protocol.turn(self._request, self.number, self._grant, payload,
+                                                   (index, bytes(read), state)))
+            msg = c._await_daemon_turn(self._job, self._deadline, time.monotonic())
+        except BaseException as e:  # noqa: BLE001 - carried out of the handler whole
+            raise _SessionAbort(e) from None
+        if isinstance(msg, protocol.Result) and msg.request == self._request:
+            raise _SessionAbort(_ResultArrived(msg))  # the job ended before this query's value
+        if not isinstance(msg, protocol.Value) or msg.request != self._request:
+            raise _SessionAbort(c._session_broken(self._job, f"query {index} of call {self.number} was answered "
+                                                             f"with {msg!r}"))
+        if (msg.call, msg.index, msg.read, msg.state) != (self.number, index, bytes(read), state) or not msg.grant:
+            raise _SessionAbort(c._session_broken(
+                self._job, f"the value of query {index} of call {self.number} echoes call {msg.call}, index "
+                           f"{msg.index}, read {msg.read.hex()} and state {msg.state!r}, where it asked for "
+                           f"{bytes(read).hex()} in state {state!r}"))
+        self._index += 1
+        self._grant = msg.grant
+        return msg.payload
 
 
 def default_daemon() -> Path:
@@ -502,6 +585,7 @@ class Client:
         self._sock: socket.socket | None = None
         self._rbuf = bytearray()  # bytes received and not yet taken as a whole frame
         self._request = 0
+        self._in_flight: str | None = None  # the job whose call holds the connection
 
     # -------------------------------------------------------------- connection
 
@@ -748,10 +832,10 @@ class Client:
 
     def _answer_begun(self) -> bool:
         """The deadline rule, on bytes: any byte past the last complete frame taken (the
-        Started) means the Result has begun, since the daemon sends nothing else after
-        Started. One read without blocking decides, so a peer that never stops sending
-        cannot hold the check; the rest is read as the answer. End of stream with
-        nothing buffered raises _Lost."""
+        Started, or the frame before this client's last turn) means the daemon's next frame
+        has begun, since the daemon sends nothing while this client holds the turn. One read
+        without blocking decides, so a peer that never stops sending cannot hold the check;
+        the rest is read as the frame. End of stream with nothing buffered raises _Lost."""
         assert self._sock is not None
         self._sock.setblocking(False)
         try:
@@ -772,28 +856,54 @@ class Client:
     # --------------------------------------------------------------------- jobs
 
     def call(self, job: str, payload: bytes = b"", resources: Iterable[bytes] = (), *,
-             deadline: float | None = None, queue_timeout: float | None = None) -> Reply:
+             deadline: float | None = None, queue_timeout: float | None = None,
+             on_call: Callable[[SessionCall], bytes] | None = None) -> Reply:
         """Runs a job and returns its reply.
 
-        deadline       seconds from the daemon's announcement that the job started; past
-                       it, unless a byte of its answer has arrived, this client kills the
-                       daemon, starts another and raises DeadlineExceeded. None waits for
-                       ever.
+        deadline       seconds the daemon may hold the turn: from its announcement that the
+                       job started, and from the end of each turn this client sends in the
+                       job's session, to the first byte of the daemon's next frame. Past it,
+                       unless a byte of that frame has arrived, this client kills the daemon,
+                       starts another and raises DeadlineExceeded. A handler's own time is
+                       never on it. None waits for ever.
         queue_timeout  seconds the job may wait in the queue; past it the request is
                        withdrawn and QueueTimeout raised once the daemon confirms it never
                        started (if it started meanwhile, it runs on under `deadline`).
+        on_call        answers the calls of a job that calls its client (a session job,
+                       contract Y8): given a SessionCall, it may ask queries and returns the
+                       answer's bytes. If it raises, the session is ended by closing the
+                       connection, and SessionEnded is raised from what it raised.
 
         A job whose daemon goes away before its Started ran nothing and is sent again. One
         whose daemon goes away after its Started is run again once if it is replayable
-        (jobs.h, Replay::Yes) and was not withdrawn; otherwise, or when it loses a second
-        daemon, DaemonDied. Every restart and every replay is reported.
+        (jobs.h, Replay::Yes), was not withdrawn and made no call to this client; otherwise,
+        or when it loses a second daemon, DaemonDied. Every restart and every replay is
+        reported. While a call is in flight this client's connection is its own: a call made
+        on it meanwhile (from a handler or a progress callback) raises ReentrantCall here,
+        and the call in flight goes on.
         """
-        reply = self._call(job, payload, tuple(resources), deadline, queue_timeout, lost_is_done=False)
+        reply = self._call(job, payload, tuple(resources), deadline, queue_timeout, lost_is_done=False,
+                           on_call=on_call)
         assert reply is not None
         return reply
 
     def _call(self, job: str, payload: bytes, resources: tuple[bytes, ...], deadline: float | None,
-              queue_timeout: float | None, *, lost_is_done: bool) -> Reply | None:
+              queue_timeout: float | None, *, lost_is_done: bool,
+              on_call: Callable[[SessionCall], bytes] | None = None) -> Reply | None:
+        if self._in_flight is not None:
+            raise ReentrantCall(f"job {job} was asked of this client while its job {self._in_flight} is in flight: "
+                                "the connection is reserved for that job until its Result. Nothing was sent; use a "
+                                "separate Client")
+        self._in_flight = job
+        try:
+            return self._call_reserved(job, payload, resources, deadline, queue_timeout, lost_is_done=lost_is_done,
+                                       on_call=on_call)
+        finally:
+            self._in_flight = None
+
+    def _call_reserved(self, job: str, payload: bytes, resources: tuple[bytes, ...], deadline: float | None,
+                       queue_timeout: float | None, *, lost_is_done: bool,
+                       on_call: Callable[[SessionCall], bytes] | None) -> Reply | None:
         roots = self.roots.wire()
         lost_queued = 0
         died_running: list[int | None] = []  # the daemons that went away while running this job
@@ -813,7 +923,7 @@ class Client:
                         self._send(r)
                 except _SendFailed:
                     self._after_failed_send(job, request)  # raises _Lost when it ran nothing
-                return self._await(job, request, deadline, queue_timeout)
+                return self._await(job, request, deadline, queue_timeout, on_call)
             except _SendStalled:
                 self.close()
                 self.report(f"sending job {job} to palladiond at {self.socket} stopped making progress for "
@@ -854,13 +964,16 @@ class Client:
                                 "sending it again")
                     continue
                 died_running.append(dead)
-                if len(died_running) == 1 and self.replay and job in self.replayable and not e.withdrawn:
+                if (len(died_running) == 1 and self.replay and job in self.replayable and not e.withdrawn
+                        and not e.turned):
                     self.report(f"palladiond pid {dead} went away while running job {job}, which may have executed; "
                                 "the job is replayable, so running it again")
                     continue
                 self.connect()  # the daemon others need; its start is reported
                 if len(died_running) > 1:
                     why = f"it was the replay of a run that palladiond pid {died_running[0]} went away running"
+                elif e.turned:
+                    why = "it had called this client, and a job that has called its client is never sent again"
                 elif e.withdrawn:
                     why = "its caller had withdrawn it"
                 elif not self.replay:
@@ -870,7 +983,8 @@ class Client:
                 raise DaemonDied(f"palladiond pid {dead} went away while running job {job}; not run again: {why}; "
                                  f"see {self._log_path()}") from None
 
-    def _await(self, job: str, request: int, deadline: float | None, queue_timeout: float | None) -> Reply:
+    def _await(self, job: str, request: int, deadline: float | None, queue_timeout: float | None,
+               on_call: Callable[[SessionCall], bytes] | None = None) -> Reply:
         """Waits for the job's answer. Raises _Lost if the stream ends before the job's
         Started, when it ran nothing (the daemon runs a job only once its Started is on
         the socket), and _LostRunning if it ends after."""
@@ -905,7 +1019,7 @@ class Client:
             if isinstance(msg, protocol.Started) and msg.request == request:
                 started_at = time.monotonic()  # the deadline runs from here, whatever the callback does
                 self._progress("started", 0)
-                return self._await_started(job, request, deadline, started_at, withdrawing)
+                return self._await_started(job, request, deadline, started_at, withdrawing, on_call)
             if isinstance(msg, protocol.Result) and msg.request == request:
                 if msg.status == w.JobStatus.Withdrawn:
                     raise QueueTimeout(f"job {job} waited in the queue of palladiond at {self.socket} (build "
@@ -972,30 +1086,115 @@ class Client:
                              f"{seen}; whether it ran is unknown, and it is not sent again") from cause
 
     def _await_started(self, job: str, request: int, deadline: float | None, started_at: float,
-                       withdrawn: bool) -> Reply:
-        run_until = started_at + deadline if deadline is not None else None
+                       withdrawn: bool, on_call: Callable[[SessionCall], bytes] | None = None) -> Reply:
+        """From the job's Started to its Result. A session job's calls arrive in between:
+        each is handed to `on_call`, whose answer is sent back. Started is irreversible
+        here: every loss from now on reports a started job, which is never sent as one that
+        ran nothing; and once a call has arrived the job is never sent again at all."""
+        turned = False
         try:
-            # The deadline rule, on bytes: the deadline bounds the wait for the Result's
-            # first byte. With any byte of it received, the job is over and whatever
-            # runs now is another client's; with none at the deadline, the job is still
-            # ours: kill.
+            held_from = started_at  # the daemon holds the turn from here
+            expected = 1
             try:
-                self._fill(1, run_until)
-            except _Timeout:
-                if not self._answer_begun():
-                    self._kill(f"job {job} passed its deadline of {deadline} s after it started")
-                    raise DeadlineExceeded(f"job {job} passed its deadline of {deadline} s; palladiond pid "
-                                           f"{self.pid} replaces the one killed") from None
-            # The rest is bounded only by stall_timeout without progress.
+                while True:
+                    msg = self._await_daemon_turn(job, deadline, held_from)
+                    if isinstance(msg, protocol.Result) and msg.request == request:
+                        return self._finish(job, msg)
+                    if not (isinstance(msg, protocol.Call) and msg.request == request):
+                        self._unexpected(msg, request)
+                    turned = True
+                    if msg.call != expected or not msg.grant:
+                        raise self._session_broken(job, f"the daemon sent call {msg.call} (grant {msg.grant}) where "
+                                                        f"call {expected} was due")
+                    if on_call is None:
+                        raise self._session_broken(job, f"job {job} called its client (call {msg.call}), and this call "
+                                                        "has no on_call handler to answer it")
+                    expected += 1
+                    call = SessionCall(self, job, request, msg, deadline)
+                    try:
+                        answer = on_call(call)
+                    except _SessionAbort as abort:
+                        if isinstance(abort.error, _ResultArrived):
+                            return self._finish(job, abort.error.result)
+                        raise abort.error from None
+                    except Exception as e:
+                        raise self._session_broken(job, f"the handler of call {msg.call} raised {e!r} before it "
+                                                        "answered") from e
+                    finally:
+                        call.answered = True  # whatever ended the handler, the call takes no more queries
+                    if not isinstance(answer, (bytes, bytearray, memoryview)):
+                        raise self._session_broken(job, f"the handler of call {msg.call} returned "
+                                                        f"{type(answer).__name__}, not bytes")
+                    self._send_turn(job, protocol.turn(request, msg.call, call._grant, bytes(answer)))
+                    held_from = time.monotonic()  # the daemon holds the turn again
+            except _Stalled:
+                raise self._stalled(job) from None
+            except _Lost:
+                raise _LostRunning(withdrawn, turned) from None
+            except _SendFailed:
+                return self._after_failed_turn(job, request)
+            except _Broken:
+                if not turned:
+                    raise
+                raise self._session_broken(job, "the connection failed (not the daemon's end of stream)") from None
+            except _SendStalled:
+                raise self._session_broken(job, f"a turn made no progress for {self.stall_timeout} s: the daemon is "
+                                                "not reading") from None
+            except ProtocolError as e:
+                if not turned:
+                    raise
+                raise self._session_broken(job, f"the daemon broke the protocol ({e})") from e
+        except BaseException:
+            if turned:  # the session failed after a call: a late turn of it must never meet the next job
+                self.close()
+            raise
+
+    def _await_daemon_turn(self, job: str, deadline: float | None, held_from: float):
+        """The daemon's next frame, while the daemon holds the turn. FD14's rule, on bytes:
+        the deadline, counted from `held_from` (Started, or the end of this client's last
+        turn), bounds the wait for the frame's first byte; with none received at the
+        deadline the job is still ours, and this client kills. Once a byte has arrived the
+        rest is bounded only by stall_timeout without progress (AnswerStalled), and
+        nothing is killed."""
+        run_until = held_from + deadline if deadline is not None else None
+        try:
+            self._fill(1, run_until)
+        except _Timeout:
+            if not self._answer_begun():
+                self._kill(f"job {job} passed its deadline of {deadline} s while the daemon held the turn")
+                raise DeadlineExceeded(f"job {job} passed its deadline of {deadline} s while the daemon held the "
+                                       f"turn; palladiond pid {self.pid} replaces the one killed") from None
+        return self._recv_message(None, self.stall_timeout)
+
+    def _send_turn(self, job: str, data: bytes) -> None:
+        """Writes a turn whole. Its failures (_SendFailed, _SendStalled) are a started job's:
+        _await_started reports them so, and never as a job that ran nothing."""
+        self._send(data)
+
+    def _session_broken(self, job: str, why: str) -> SessionEnded:
+        """Closes the connection, which ends the session in the daemon, and names why."""
+        pid = self.pid
+        self.close()
+        self.report(f"ended the session of job {job} on palladiond pid {pid}: {why}")
+        return SessionEnded(f"the session of job {job} ended: {why}. The job had started; it is not sent again, and "
+                            "nothing was killed")
+
+    def _after_failed_turn(self, job: str, request: int) -> Reply:
+        """A turn could not be written after the job started. The daemon may have answered
+        first (a turn it refused ends the job, and its Result says why): what it sent is
+        read, and its Result for this request, if there, is the outcome. Otherwise the
+        session is over, reported as a started job's."""
+        try:
             while True:
-                msg = self._recv_message(None, self.stall_timeout)
+                msg = self._recv_message(time.monotonic() + self.stall_timeout)
                 if isinstance(msg, protocol.Result) and msg.request == request:
-                    return self._finish(job, msg)
-                self._unexpected(msg, request)
-        except _Stalled:
-            raise self._stalled(job) from None
-        except _Lost:
-            raise _LostRunning(withdrawn) from None
+                    try:
+                        return self._finish(job, msg)
+                    finally:
+                        self.close()  # a write on it failed: the connection is not used again
+        except (_Lost, _Broken, _Timeout, _Stalled, ProtocolError):
+            pass
+        raise self._session_broken(job, "a turn could not be written (the connection failed) and no Result followed")
 
     def _finish(self, job: str, msg: protocol.Result) -> Reply:
         # The job is over, so no deadline applies to its resources: only the stall bound.
@@ -1060,6 +1259,9 @@ class Client:
         and a process the kernel does not name is not killed either. It starts nothing.
         An explicit act of whoever runs it, so FD14's deadline rule does not bind it;
         whatever it interrupts loses its daemon (contract Y8)."""
+        if self._in_flight is not None:
+            raise ReentrantCall(f"stop was asked of this client while its job {self._in_flight} is in flight; "
+                                "nothing was sent: use a separate Client")
         self.close()
         self._check_runtime_dir(create=False)
         end = time.monotonic() + wait

@@ -318,7 +318,9 @@ table StepTrail {
 /// is an appended member, and what a path is does not change.
 union PathSource { PathResource, ParametricCurve, SampledCurve, ExprPath, Morph, LatticeLines, StepTrail }
 
-/// How TrimStart and TrimEnd measure a path (C3 AD8).
+/// How TrimStart and TrimEnd measure a path (C3 AD8). Both clamp to [0, 1].
+/// (schema 30) After the clamp, where TrimEnd < TrimStart, the path is drawn and read as at
+/// TrimEnd = TrimStart; NaN stays empty.
 enum TrimMode : ubyte {
   Proportion = 0,  // Manim's proportion of curves (pointwise_become_partial)
   ArcLength = 1,   // a proportion of the arc length
