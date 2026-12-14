@@ -71,8 +71,8 @@ struct NodeRef {
 eval::EvaluatedNode with_exact(const NodeRef& r);
 
 /// The cpp/eval stroke functions on a node with values made on demand, without the copy: each is
-/// called on a node holding only what it reads of one (StrokeWidth and the stroke scale), and under
-/// the self-check (ExactValues::check) compared with its result on with_exact's copy.
+/// called on the node's eval::StrokeValues (its StrokeWidth and exact stroke scale), and under the
+/// self-check (ExactValues::check) compared with its result on with_exact's copy.
 double exact_stroke_width(const NodeRef& r);
 double exact_stroke_reach(const eval::SceneEvaluator::Impl& e, const NodeRef& r);
 std::array<double, 2> exact_drawn_half_extents(const eval::SceneEvaluator::Impl& e, const NodeRef& r);

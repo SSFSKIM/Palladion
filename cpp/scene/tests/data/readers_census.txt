@@ -10,7 +10,7 @@ cpp/eval/src/expr_ops.cpp 0
 cpp/eval/src/expr_path.cpp 0
 cpp/eval/src/expr_program.cpp 0
 cpp/eval/src/frame_of.cpp 0
-cpp/eval/src/frame_snapshot.cpp 41
+cpp/eval/src/frame_snapshot.cpp 40
 cpp/eval/src/glyph_nodes.cpp 0
 cpp/eval/src/lattice_lines.cpp 0
 cpp/eval/src/morph_bake.cpp 4
@@ -44,7 +44,7 @@ cpp/scene/src/math_identity.cpp 0
 cpp/scene/src/memo.h 0
 cpp/scene/src/open.cpp 0
 cpp/scene/src/program.h 0
-cpp/scene/src/readers.cpp 17
+cpp/scene/src/readers.cpp 14
 cpp/scene/src/readers.h 21
 cpp/scene/src/scene_cache.cpp 0
 cpp/scene/src/varies.cpp 11

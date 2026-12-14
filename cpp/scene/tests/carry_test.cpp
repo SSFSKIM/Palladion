@@ -1108,11 +1108,10 @@ TEST(SceneCarry, AStrokedDeepZoomDrawsEveryStrokeKindFromItsExactValues) {
 }
 
 /// D19's exact stroke readers (readers.h) call cpp/eval's stroke_width, stroke_reach and
-/// drawn_half_extents on a node holding only a StrokeWidth and a stroke scale. That holds while those
-/// functions read nothing else of a node: each gives the same bits on every node of a scene and on the
-/// node with every other value scrambled. And the readers on values made on demand give what the
-/// functions give on a whole copy of the node holding them.
-TEST(SceneCarry, TheExactStrokeReadersReadOnlyAStrokeWidthAndAStrokeScaleOfANode) {
+/// drawn_half_extents on stroke values built by hand (eval::StrokeValues, which is all those functions
+/// read of a node). On values made on demand they give, bit for bit, what the functions give on a whole
+/// copy of the node holding them, on every node of a scene.
+TEST(SceneCarry, TheExactStrokeReadersGiveWhatTheStrokeFunctionsGiveOnAWholeCopy) {
   const auto b = deep_zoom();
   ASSERT_TRUE(b);
   ir::Diagnostics d;
@@ -1120,28 +1119,10 @@ TEST(SceneCarry, TheExactStrokeReadersReadOnlyAStrokeWidthAndAStrokeScaleOfANode
   ASSERT_TRUE(e) << messages(d);
   const eval::SceneEvaluator::Impl& impl = eval::impl_of(*e);
   const eval::EvaluatedScene sc = impl.evaluate(e->step_times(3, 1)[0]);
-  constexpr double nan = std::numeric_limits<double>::quiet_NaN();
   auto bits = [](double v) { return std::bit_cast<std::uint64_t>(v); };
   std::size_t strokes = 0;
   for (std::uint32_t i = 0; i < sc.nodes.size(); ++i) {
     const eval::EvaluatedNode& n = sc.nodes[i];
-    eval::EvaluatedNode scrambled;  // every value but the two read: NaN, flipped or empty
-    for (auto& row : scrambled.properties) row = {nan, nan, nan, nan};
-    scrambled.properties[std::size_t(P::StrokeWidth)] = n[P::StrokeWidth];
-    scrambled.stroke_scale = n.stroke_scale;
-    scrambled.world.fill(nan);
-    scrambled.local.fill(nan);
-    scrambled.visible = !n.visible;
-    scrambled.opacity = nan;
-    scrambled.embedding = S::Embedding::Curve3D;
-    scrambled.domain = S::RadiometricDomain::SceneReferred;
-    scrambled.bounds = eval::Bounds{{nan, nan, nan}, {nan, nan, nan}};
-    scrambled.local_bounds = scrambled.bounds;
-    EXPECT_EQ(bits(eval::stroke_width(scrambled)), bits(eval::stroke_width(n))) << "node " << i;
-    EXPECT_EQ(bits(eval::stroke_reach(impl, scrambled, i)), bits(eval::stroke_reach(impl, n, i))) << "node " << i;
-    const auto h = eval::drawn_half_extents(impl, n, i), hs = eval::drawn_half_extents(impl, scrambled, i);
-    EXPECT_EQ(bits(hs[0]), bits(h[0])) << "node " << i;
-    EXPECT_EQ(bits(hs[1]), bits(h[1])) << "node " << i;
     // The readers on values made on demand, a stroke scale other than the node's own.
     detail::ExactValues x;
     x.world = n.world;
