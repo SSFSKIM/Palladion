@@ -399,7 +399,8 @@ TEST(StaticPath, AClippedPlotUnderAParentMovingWithinAFrame) {
     ASSERT_TRUE(e);
     const std::int64_t frame = e->grid().frame_start(1);  // a quarter and three quarters into frame 2
     const auto at = [&](std::int64_t flicks) {
-      return *drawn_path(impl_of(*e), e->evaluate(flicks).nodes[plot], plot);
+      const EvaluatedScene sc = e->evaluate(flicks);
+      return *drawn_path(impl_of(*e), sc.nodes[plot], plot, draw_scene_map(sc.nodes[plot].world, nullptr));
     };
     EXPECT_NE(at(2 * frame + frame / 4).points, at(2 * frame + 3 * frame / 4).points);
   }

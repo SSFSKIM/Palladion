@@ -2159,7 +2159,8 @@ TEST(SceneEvaluation, ATracedCurveBreaksAtDiscontinuitiesAndMeetsItsTolerance) {
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
   const EvaluatedScene sc = e->evaluate(0);
-  const auto path = drawn_path(impl_of(*e), sc.nodes[plot], plot);  // held: a cut is its only owner
+  const auto path = drawn_path(impl_of(*e), sc.nodes[plot], plot,
+                               draw_scene_map(sc.nodes[plot].world, nullptr));  // held: a cut is its only owner
   const EvaluatedPath& p = *path;
   // Three pieces, split at -pi/2 and pi/2. The snapshot's clip (curve_clip.h) cuts each
   // branch where it leaves the box 2^7 frame heights (1024 units) about the view's centre,
