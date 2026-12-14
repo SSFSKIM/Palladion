@@ -56,13 +56,22 @@ def load(names: list[str]) -> list:
         spec = importlib.util.spec_from_file_location(f"updater_bake_scene_{p.stem}", p)
         m = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(m)
-        for attr in ("make", "KEPT_TRACED", "SOURCE", "NAMED_DIFFERENCES"):
+        for attr in ("make", "CLASS", "Y_ROWS", "SOURCE", "NAMED_DIFFERENCES"):
             if not hasattr(m, attr):
                 raise SystemExit(f"{p.name} lacks {attr} (README: adding a scene)")
+        if m.CLASS not in CLASSES:
+            raise SystemExit(f"{p.name}: CLASS is one of {', '.join(CLASSES)}, got {m.CLASS!r}")
+        if (m.CLASS in ("b-served", "b-refused")) != bool(m.Y_ROWS):
+            raise SystemExit(f"{p.name}: Y_ROWS names the stage rows a b-scene's reads land on (or, for "
+                             f"b-refused, the read off the table), and is empty otherwise")
         m.STEM = p.stem
         m.DECLARED = [declared(p.name, d) for d in m.NAMED_DIFFERENCES]
         mods.append(m)
     return mods
+
+
+# A scene's class under the narrowed allow-list (README: the four classes).
+CLASSES = ("a", "b-served", "b-refused", "c")
 
 
 def declared(where: str, d) -> dict:
@@ -209,7 +218,7 @@ def parity(pld_ir: str, tp: Path, bp: Path, declared: list) -> dict:
 
 def check(pld_ir: str, mod, out: Path) -> dict:
     """One scene once: its two packages, or why it has none, and their parity."""
-    row = {"scene": mod.STEM, "kept_traced": bool(mod.KEPT_TRACED), "source": mod.SOURCE}
+    row = {"scene": mod.STEM, "class": mod.CLASS, "y_rows": list(mod.Y_ROWS), "source": mod.SOURCE}
     tp, bp = out / f"{mod.STEM}.traced.pldn", out / f"{mod.STEM}.baked.pldn"
     try:
         wire, _ = traced(mod)
@@ -239,7 +248,7 @@ def guarded(pld_ir: str, mod, out: Path) -> dict:
     try:
         return check(pld_ir, mod, out)
     except Exception as e:  # noqa: BLE001: one scene's fault is its row, not the run's end
-        return {"scene": mod.STEM, "kept_traced": bool(mod.KEPT_TRACED), "status": "error",
+        return {"scene": mod.STEM, "class": mod.CLASS, "y_rows": list(mod.Y_ROWS), "status": "error",
                 "error": "".join(traceback.format_exception_only(type(e), e)).strip(),
                 "trace": traceback.format_exc().splitlines()[-6:]}
 
@@ -247,26 +256,29 @@ def guarded(pld_ir: str, mod, out: Path) -> dict:
 # -- the summary -----------------------------------------------------------------------------
 
 def summary(results: list, rows: list | None) -> dict:
-    lose = [r for r in results if not r["kept_traced"]]
+    by = {c: [r for r in results if r["class"] == c] for c in CLASSES}
+    code = lambda r: {"scene": r["scene"], "code": r["refusal"]["code"]}  # noqa: E731
     out = {
         "scenes": len(results),
-        "losing_tracing": len(lose),
-        "bake_refusals": [{"scene": r["scene"], "code": r["refusal"]["code"]} for r in lose
-                          if r["status"] == "bake_refused"],
+        "by_class": {c: len(v) for c, v in by.items()},
+        # (a) moves to the bake under M1: a refusal here is a loss the narrowing would cause now.
+        "a_bake_refusals": [code(r) for r in by["a"] if r["status"] == "bake_refused"],
+        # (b-served) builds under the stage once it lands; M1's bake refusing it is expected.
+        "b_served_rows": [{"scene": r["scene"], "rows": r["y_rows"]} for r in by["b-served"]],
+        # (b-refused): a read off the stage's table; the loss that goes to the owner if not empty.
+        "b_refused_off_table": [{"scene": r["scene"], "read": r["y_rows"]} for r in by["b-refused"]],
         "already_bake": [r["scene"] for r in results if r["status"] == "already_bake"],
         "parity_failures": [r["scene"] for r in results if r["status"] == "parity_failed"],
         "other_failures": [{"scene": r["scene"], "status": r["status"]} for r in results
                            if r["status"] in ("traced_refused", "build_failed", "error")],
         "stale_declarations": [r["scene"] for r in results if r.get("parity", {}).get("stale_declarations")],
-        "kept_traced_bake_refusals": [{"scene": r["scene"], "code": r["refusal"]["code"]} for r in results
-                                      if r["kept_traced"] and r["status"] == "bake_refused"],
     }
     if rows is not None:
-        timed = [r for r in rows if not r["kept_traced"]]
+        timed = [r for r in rows if r["class"] == "a"]  # the M1 cost: only (a) bakes under M1 as it will
         if timed:
             delta = [(r["forced_total_s"] - r["traced_total_s"], r["scene"]) for r in timed]
             ratio = [(r["forced_total_s"] / r["traced_total_s"], r["scene"]) for r in timed]
-            out["build_cost"] = {
+            out["a_build_cost"] = {
                 "scenes": len(timed),
                 "median_forced_minus_traced_s": statistics.median(d for d, _ in delta),
                 "worst_forced_minus_traced_s": dict(zip(("s", "scene"), max(delta))),
@@ -315,7 +327,7 @@ def main() -> int:
             tc, tb, fc, fr, fb = (med(x[k]) for k in ("tc", "tb", "fc", "fr", "fb"))
             tt = med(c + b for c, b in zip(x["tc"], x["tb"]))
             ft = med(c + b for c, b in zip(x["fc"], x["fb"]))
-            rows.append({"scene": m.STEM, "kept_traced": r["kept_traced"], "tracks": r["tracks"],
+            rows.append({"scene": m.STEM, "class": r["class"], "tracks": r["tracks"],
                          "traced_compile_s": tc, "traced_build_s": tb, "traced_total_s": tt,
                          "forced_compile_s": fc, "forced_record_s": fr, "forced_build_s": fb, "forced_total_s": ft,
                          "forced_minus_traced_s": ft - tt, "ratio": ft / tt if tt else None,

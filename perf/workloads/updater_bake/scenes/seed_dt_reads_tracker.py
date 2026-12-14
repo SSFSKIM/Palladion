@@ -6,7 +6,8 @@ from palladion import Dot, ValueTracker
 from palladion.theme import constants as C
 from palladion.timeline import Scene, Sequential, Wait
 
-KEPT_TRACED = False
+CLASS = "b-served"
+Y_ROWS: list = ["row 1, shown, at O, class .animate"]
 SOURCE = "synthetic seed"
 NAMED_DIFFERENCES: list = []
 

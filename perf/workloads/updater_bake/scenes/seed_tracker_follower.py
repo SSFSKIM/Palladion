@@ -4,7 +4,8 @@ updater, a pure function of time through the tracker (`lambda m: m.set_x(t.get_v
 from palladion import Dot, ValueTracker
 from palladion.timeline import Scene, Sequential, Wait
 
-KEPT_TRACED = True
+CLASS = "c"
+Y_ROWS: list = []
 SOURCE = "synthetic seed"
 NAMED_DIFFERENCES: list = []
 

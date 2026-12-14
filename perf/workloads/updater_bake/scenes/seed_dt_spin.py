@@ -5,7 +5,8 @@ from palladion import Square
 from palladion.theme import constants as C
 from palladion.timeline import Scene, Sequential, Wait
 
-KEPT_TRACED = False
+CLASS = "a"
+Y_ROWS: list = []
 SOURCE = "synthetic seed"
 NAMED_DIFFERENCES: list = []
 

@@ -5,14 +5,24 @@ Python once per frame by the stepped bake (`python/palladion/animation/bake.py`)
 from its samples. The question this workload answers: if the tracer kept only what is provably
 simple (updaters that follow a runtime input, and pure functions of time) and every other updater
 went through the bake, what would those scenes cost to build, and which of them would the bake not
-build at all? It measures both for each scene that would lose its tracing:
+build at all? Each scene is in one of four classes under that narrowed list:
+
+- **(a)** a recurrence on the object's own state: it moves to the bake, which serves it today;
+- **(b-served)** a step that reads animated values, every read landing on an admitted row of the
+  stage's read table (`docs/doperpowers/plans/2026-12-12-p1-c3-bake-y-stage.md`, section 2): it
+  builds once the stage lands, and today's bake refuses it, as expected;
+- **(b-refused)** a step with a read off that table: the narrowing would cost its author the scene;
+- **(c)** a runtime-input follower or a pure function of time: it stays traced.
+
+The workload measures, for each scene:
 
 - the build-time cost, traced against forced through the bake: the Python compile (for the bake,
   `record`'s loop plus the playing compile) and `pld-ir build`, apart and together, with each
-  package's size; the summary gives the median and worst of forced minus traced, in seconds and as
-  a ratio;
-- the scenes the bake refuses, with the refusal's code (`TIME_VARYING_READ`, `BAKE_MAKES_MOBJECT`,
-  ...), which no timing row hides.
+  package's size. The summary gives the median and worst of forced minus traced over class (a), in
+  seconds and as a ratio; class (b-served) is timed against the stage once it lands;
+- the scenes the bake refuses, with the refusal's code, which no timing row hides. A refusal of an
+  (a) scene is a loss today; the (b-refused) list, with the read off the table, is the loss that
+  goes to the owner if it is not empty.
 
 A scene whose traced compile already bakes (the tracer refuses one of its updaters, so it stops at
 `BAKE_NEEDS_RUNNER`) is listed as such: it is a bake scene today, not one that would change.
@@ -26,9 +36,9 @@ declared difference that does not occur on a frame it names is reported as stale
 that draws something else would compare two different scenes.
 
 - `scenes/<name>.py` is one scene as data: `make()` returns a fresh `palladion.timeline.Scene`;
-  `KEPT_TRACED` says whether the narrowed allow-list would keep it traced (only scenes with
-  `False` enter the summary; the others are still built, checked and listed); `SOURCE` is free
-  text provenance; `NAMED_DIFFERENCES` lists the traced-against-baked differences allowed, each
+  `CLASS` is its class (`"a"`, `"b-served"`, `"b-refused"` or `"c"`, above); `Y_ROWS` names, for a
+  (b) scene, the table rows its reads land on (row, state, phase, class) or the read off the table,
+  and is empty otherwise; `SOURCE` is free text provenance; `NAMED_DIFFERENCES` lists the traced-against-baked differences allowed, each
   `{"key": <node key>, "property": <schema name, or world/visible/opacity/geometry>, "frames":
   [k, ...] or "a:b", "named": <the documented named difference: document and section>}`, empty
   unless a documented one applies.
@@ -41,7 +51,9 @@ updaters fare, so do not rewrite one into a form that traces or bakes better. Ke
 difference could be reported on (`m.node.key = "..."`); keep the scene to the part that carries its
 updaters. These scenes derive from the owner's public videos, so committing them is fine; never
 copy a file of the reference set, and write no bucket or local path into a scene or its `SOURCE`.
-Set `KEPT_TRACED` by the allow-list's rule, not by what happens to trace.
+Set `CLASS` and `Y_ROWS` by the allow-list's rule and the stage's table, not by what happens to
+trace or bake today. A step that reads the scene's time inside a recurrence is (b-refused), with
+`Y_ROWS = ["time(), no row"]`, until the table has a pinned row for that read.
 
 The bake runs only on the default frame clock: a scene built with `frame_clock="manim"` is refused
 by it as a whole, so translate on the default clock unless that clock is what is being measured.
