@@ -220,9 +220,18 @@ struct Rig {
   std::shared_ptr<TestSink> sink;
   std::unique_ptr<Engine> engine;
 
-  explicit Rig(std::uint32_t jitterUs = 0, std::uint64_t shuffle = 0, std::uint32_t threads = 3) {
+  // `derived`: the device's derived budget (0: the default); `graph`: the positions' graph (today's 3D frame at one
+  // step when unset).
+  explicit Rig(std::uint32_t jitterUs = 0, std::uint64_t shuffle = 0, std::uint32_t threads = 3, std::uint64_t derived = 0,
+               std::function<graph::BuildResult(const graph::RegistrySnapshot&)> build = {}) {
+    if (derived) {
+      gpu::DeviceOptions o;
+      o.budgets.derived = derived;
+      w.td = gpu::trace::TraceDevice::create(w.cls, o);  // before anything is made on the default one
+    }
     preset = std::make_shared<const graph::ResolvedPreset>(w.preset());
-    g = std::make_shared<const graph::Graph>(graph::test::built(graph::test::today_3d(*w.snapshot(), 1, false, false)));
+    g = std::make_shared<const graph::Graph>(graph::test::built(
+        build ? build(*w.snapshot()) : graph::test::today_3d(*w.snapshot(), 1, false, false)));
     graph::test::Planned p = graph::test::plan_of(*g, *preset, w.r);
     EXPECT_TRUE(p.plan) << p.error;
     canonical = std::make_shared<const graph::Canonical>(std::move(p.canonical));
@@ -241,8 +250,11 @@ struct Rig {
     w.td->completeAll();
     engine.reset();
   }
-  void start(std::uint32_t positions, std::uint32_t window, std::uint32_t ring = 0, Consumer c = Consumer::Eager) {
+  // The sink is made and configured (`configure`) before the job is added and the GPU starts.
+  void start(std::uint32_t positions, std::uint32_t window, std::uint32_t ring = 0, Consumer c = Consumer::Eager,
+             const std::function<void(TestSink&)>& configure = {}) {
     sink = std::make_shared<TestSink>(ring, c);
+    if (configure) configure(*sink);
     EngineJob j;
     j.spec.id = kJob;
     j.spec.window = window;
@@ -258,7 +270,15 @@ struct Rig {
   Failure end() {
     EXPECT_TRUE(engine->wait(kJob, 30s)) << "the job did not end within its bound";
     Failure f = Failure::None;
-    engine->read([&](const Core& c) { f = c.failure(kJob); });
+    engine->read([&](const Core& c) {
+      f = c.failure(kJob);
+      if (f == Failure::None) return;
+      std::set<std::string> reasons;  // a failed run says why each stage it refused was refused, once each
+      for (const auto& [k, pr] : c.positionRecords())
+        for (const StageNote& n : pr.stages)
+          if (!n.done && !n.reason.empty()) reasons.insert(n.reason.substr(0, 300));
+      for (const std::string& why : reasons) std::printf("[trace] refused: %s\n", why.c_str());
+    });
     return f;
   }
   std::string failureText() {
@@ -316,12 +336,32 @@ void summary(Rig& r, const char* name) {
                 loop::name(c.failure(kJob)));
     std::map<std::string, std::uint32_t> causes;
     for (const auto& [id, ar] : c.attemptRecords()) ++causes[std::string(loop::name(ar.cause)) + (ar.cold ? "/cold" : "")];
+    std::set<std::string> reasons;  // why a stage was skipped or refused, once each
+    for (const auto& [k2, pr] : c.positionRecords())
+      for (const StageNote& n : pr.stages)
+        if (!n.done && !n.reason.empty()) reasons.insert(n.reason.substr(0, 240));
+    for (const std::string& why : reasons) std::printf("[trace] %-34s refused: %s\n", name, why.c_str());
     std::printf("[trace] %-34s causes:", name);
     for (const auto& [k2, n] : causes) std::printf(" %s=%u", k2.c_str(), n);
     std::printf("\n");
   });
 }
 
+
+// Once settled, the engine holds nothing for gone attempts, committed positions or passed generations.
+void checkLetGo(Rig& r) {
+  ASSERT_TRUE(r.engine->settle(10s));
+  const Engine::Holding h = r.engine->holding();
+  EXPECT_EQ(h.attempts, 0u);
+  EXPECT_EQ(h.frames, 0u);
+  EXPECT_EQ(h.described, 0u);
+  std::size_t live = 0;  // the store's current generations: one per key whose claim neither failed nor was abandoned
+  r.engine->read([&](const Core& c) {
+    for (const auto& [k, cl] : c.claims()) live += cl.state != ClaimState::Failed && cl.state != ClaimState::Abandoned;
+  });
+  EXPECT_GE(live, 1u);
+  EXPECT_LE(h.products, live);
+}
 
 // ---- The schedules ------------------------------------------------------------------------------------------------
 
@@ -332,6 +372,7 @@ TEST(TraceLoop, ShuffledCompletion) {
   ASSERT_EQ(r.end(), Failure::None) << r.failureText();
   summary(r, kName);
   checkCommitted(r, 8);
+  checkLetGo(r);
   // One product generation, read across instances: the store counts its distinct consumers, not a list's arity.
   std::uint32_t most = 0;
   r.engine->read([&](const Core& c) {
@@ -355,6 +396,7 @@ TEST(TraceLoop, ForcedRetry) {
   summary(r, kName);
   EXPECT_TRUE(forced.load());
   checkCommitted(r, 4);
+  checkLetGo(r);
   r.engine->read([&](const Core& c) { EXPECT_GE(c.counters().retries + c.counters().cold, 1u); });
 }
 
@@ -362,22 +404,39 @@ TEST(TraceLoop, ForcedRetry) {
 // 1 waits behind it on the stream and commits after it, in order.
 TEST(TraceLoop, TwoHoldsControl) {
   const char* const kName = "TwoHoldsControl";
+  // The barrier is shared with the sink's callback, so it outlives the stream thread on every exit; the opener below
+  // (declared after the rig, so destroyed before it) opens it on every exit, an early failure's included.
+  struct Barrier {
+    std::mutex m;
+    std::condition_variable cv;
+    bool inside = false, open = false;
+    void release() {
+      {
+        std::lock_guard l(m);
+        open = true;
+      }
+      cv.notify_all();
+    }
+  };
+  auto b = std::make_shared<Barrier>();
   Rig r;
-  std::mutex m;
-  std::condition_variable cv;
-  bool inside = false, open = false;
+  struct Opener {
+    std::shared_ptr<Barrier> b;
+    ~Opener() { b->release(); }
+  } opener{b};
   std::vector<std::uint32_t> seenDuring;
-  r.start(4, 3);
-  r.sink->during([&](const Output& o) {
-    if (o.position != 0) return;
-    std::unique_lock l(m);
-    inside = true;
-    cv.notify_all();
-    cv.wait_for(l, 10s, [&] { return open; });
+  r.start(4, 3, 0, Consumer::Eager, [b](TestSink& sink) {
+    sink.during([b](const Output& o) {
+      if (o.position != 0) return;
+      std::unique_lock l(b->m);
+      b->inside = true;
+      b->cv.notify_all();
+      b->cv.wait_for(l, 10s, [&] { return b->open; });
+    });
   });
   {
-    std::unique_lock l(m);
-    ASSERT_TRUE(cv.wait_for(l, 20s, [&] { return inside; })) << "position 0 never reached its commit";
+    std::unique_lock l(b->m);
+    ASSERT_TRUE(b->cv.wait_for(l, 20s, [&] { return b->inside; })) << "position 0 never reached its commit";
   }
   // While position 0's I/O is held: position 1 completes and holds its output (eligible, or its commit queued).
   bool twoHolds = false;
@@ -392,11 +451,7 @@ TEST(TraceLoop, TwoHoldsControl) {
     if (!twoHolds) std::this_thread::sleep_for(5ms);
   }
   seenDuring = r.sink->committed();
-  {
-    std::lock_guard l(m);
-    open = true;
-  }
-  cv.notify_all();
+  b->release();
   EXPECT_TRUE(twoHolds) << "position 1 never held its output while position 0's commit was in its I/O";
   EXPECT_TRUE(seenDuring.empty()) << "a position reached the sink while position 0's I/O was held";
   ASSERT_EQ(r.end(), Failure::None) << r.failureText();
@@ -426,6 +481,7 @@ TEST(TraceLoop, CountedErrorAtK) {
   const std::uint32_t n = std::uint32_t(r.sink->committed().size());
   EXPECT_LE(n, k);
   checkCommitted(r, n);
+  checkLetGo(r);
   r.engine->read([&](const Core& c) { EXPECT_EQ(c.attributed(), r.w.td->device().errorCount()); });
 }
 
@@ -496,6 +552,33 @@ TEST(TraceLoop, RingConsumerThatNeverReleases) {
   const std::uint32_t n = std::uint32_t(r.sink->committed().size());
   EXPECT_LE(n, 2u);
   checkCommitted(r, n);
+}
+
+}  // namespace
+}  // namespace palladion::render::loop
+
+namespace palladion::render::loop {
+namespace {
+
+// A plan with nodes of other frames is refused by name until the loop builds neighbour contexts (S11): rendered with
+// this frame's data under a neighbour's key it would be wrong.
+TEST(TraceLoop, OffsetPlanRefusedByName) {
+  Rig r(0, 0, 3, 0, [](const graph::RegistrySnapshot& s) {
+    return graph::test::today_3d_window(s, 1, 2, 1, graph::SceneFrames{0, 10});
+  });
+  r.start(2, 1);
+  EXPECT_EQ(r.end(), Failure::Instantiation);
+  EXPECT_NE(r.failureText().find("frame offset"), std::string::npos) << r.failureText();
+  EXPECT_TRUE(r.sink->committed().empty());
+}
+
+// A product the derived budget refuses is never bound: the instantiation fails by its name.
+TEST(TraceLoop, RefusedProductFailsByName) {
+  Rig r(0, 0, 3, /*derived=*/256);
+  r.start(2, 1);
+  EXPECT_EQ(r.end(), Failure::Instantiation);
+  EXPECT_NE(r.failureText().find("refused"), std::string::npos) << r.failureText();
+  EXPECT_TRUE(r.sink->committed().empty());
 }
 
 }  // namespace

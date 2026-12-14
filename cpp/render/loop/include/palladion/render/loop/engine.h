@@ -12,8 +12,18 @@
 // reaches the core only after the core has heard of the submission (its Submitted), and a recording's done only after
 // its Recorded, so a callback that runs before the call that caused it returns is one more event in the right place.
 //
-// Locks, in the order they may be taken: a job's lock (the commit check, S7), the core's, the engine's state. The event
-// queue's lock is a leaf. No layer call is made under the engine's state lock that can call back into the engine.
+// Locks, in the order they may be taken: the upload lock (a copy's commit, a submission and a flush, each with the
+// bookkeeping and the event that publish it, so a copy's carrier is the submission that carried it), a job's lock (the
+// commit check, S7), the core's, the engine's state, a recording's track. The inbox's lock is a leaf. No layer call is
+// made under the engine's state lock that can call back into the engine.
+//
+// Lifetime: every callback posts into the inbox, which callbacks share and which the engine closes when it goes, so a
+// late callback (a room waiter, a mark's completion, a consumer's release) is dropped, never run on a destroyed engine.
+// Callbacks the layer calls exactly once are counted, and settle() waits for them.
+//
+// What the engine holds for an attempt (its instances, recordings, context and resolver) goes once the core reports the
+// attempt gone; a product generation goes once the store has moved past it (its readers hold it through their
+// instances); a position's description goes once the position is committed.
 //
 // Stand-ins (the plan's names; each replaced in one place when its owner lands):
 //   - standin::FrameContext is regions::FrameContext (S11, #393): the loop holds it per attempt from its start until its
@@ -128,10 +138,16 @@ class Engine {
   void cancel(JobId job);
   // Blocks until the job finished or failed, at most `bound`; false when the bound passed.
   bool wait(JobId job, std::chrono::milliseconds bound);
-  // Blocks until the core is quiescent (every job over, every attempt drained), at most `bound`.
+  // Blocks until every job added has ended, the core is quiescent (every attempt drained), every counted layer callback
+  // has run and the engine's queues are idle, at most `bound`.
   bool settle(std::chrono::milliseconds bound);
   // Reads the core under its lock.
   void read(const std::function<void(const Core&)>& f) const;
+  // What the engine holds now (a test's check that it lets go of what nothing needs).
+  struct Holding {
+    std::size_t attempts = 0, products = 0, described = 0, frames = 0;
+  };
+  Holding holding();
 
  private:
   class Resolver;
@@ -142,13 +158,10 @@ class Engine {
   struct StreamRt;
   struct RangeRt;
 
+  struct Inbox;
   void post(Event e);
-  // A layer event of submission `serial`: held until the core has heard of the submission.
-  void postSerial(gpu::Serial serial, Event e);
-  // A recording's event: held until its Recorded was posted (and, with a serial, until that submission was heard of).
-  void postAfterRecorded(const std::shared_ptr<UnitTrack>& t, gpu::Serial serial, Event e);
-  void announce(gpu::Serial serial, Event submitted);
   std::uint64_t now() const;
+  void reclaim();  // on the scheduler thread: drops what gone attempts, passed generations and committed positions held
 
   void schedulerLoop();
   void poolLoop();
@@ -173,18 +186,18 @@ class Engine {
   mutable std::condition_variable coreCv_;
   Core core_;
 
-  std::mutex qM_;
-  std::condition_variable qCv_;
-  std::deque<Event> q_;
-  std::set<gpu::Serial> announced_;
-  std::map<gpu::Serial, std::vector<Event>> early_;
-  bool stopping_ = false;
+  std::shared_ptr<Inbox> inbox_;  // shared with every callback
+  std::mutex uploadM_;            // a copy's commit, a submission, a flush: each with its bookkeeping and event
+  std::vector<Req> queuedCopies_;  // under uploadM_: committed copies no submission has carried yet
 
   std::mutex pM_;
   std::condition_variable pCv_;
   std::deque<Effect> pq_;
   std::uint64_t rng_ = 0;
   bool poolStop_ = false;
+  std::uint32_t poolBusy_ = 0;  // under pM_
+  std::atomic<std::uint32_t> streamBusy_{0};
+  std::uint64_t steps_ = 0;     // the scheduler's, for its reclaim
 
   std::mutex eM_;  // the engine's state below
   std::map<JobId, std::unique_ptr<JobRt>> jobs_;
@@ -195,7 +208,7 @@ class Engine {
   std::map<ir::Hash, Key> keys_;
   std::map<std::pair<Key, std::uint64_t>, std::pair<std::shared_ptr<gpu::Product>, std::vector<std::uint32_t>>> products_;
   std::map<RangeId, std::unique_ptr<RangeRt>> ranges_;
-  std::vector<Req> queuedCopies_;
+  std::vector<JobId> accepted_;  // every job add() took
 
   std::unique_ptr<Capacities> capacities_;
   graph::FirstChooser chooser_;
