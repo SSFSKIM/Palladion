@@ -199,7 +199,7 @@ class Compiler(PresenceMixin):
             self._index(self.root_item, None, 0)
         # Each item's replacements, resolved once for the compile and judged as the SDK's own
         # or not (`replacements`): presence and the proof of the live reads of points read it.
-        self.replacements = Replacements()
+        self.replacements = Replacements(core=self.core)
         self.replacements.admit([*self.items, *self.__dict__.get("_wrappers", ())])
         self.intervals: dict[int, T.Interval] = {}
         self.cues: dict[tuple, T.Cue] = {}

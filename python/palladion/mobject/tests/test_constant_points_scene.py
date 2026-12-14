@@ -944,3 +944,119 @@ def test_a_transform_track_on_the_parent_added_after_the_proof_is_followed(pld_i
         np.testing.assert_allclose(_centre(ev, "dot", k)[:2], end[:2], rtol=0, atol=1e-9, err_msg=f"frame {k}")
         moved |= not np.allclose(end[:2], [1.0, 0.0])
     assert moved  # the parent's tracks moved the line, and the dot with it
+
+
+def test_a_translation_track_on_the_parent_that_leaves_depth_0_is_refused_from_the_bytes() -> None:
+    """The parent's late translation track lifts it off z = 0: the drawn path leaves the
+    plane its points were proved in, so the read is refused."""
+    from palladion.core import scene as core_scene
+
+    def lift(above, span):
+        above.tween("translation", to=(1.0, 0.5, 1.0), during=span)
+
+    s, read, late = _parented(lift)
+    core_scene.WIRE_CHECKS.append(late)
+    try:
+        with pytest.raises(NotImplementedError, match="the Line above it has a track of its translation written "
+                           "whose depth may leave 0") as raised:
+            s.to_wire()
+    finally:
+        core_scene.WIRE_CHECKS.remove(late)
+    _at_line(str(raised.value), "get_end", read)
+
+
+class _Unhashable:
+    """A `replaces` descriptor that defines equality and so has no hash (as a dataclass's)."""
+
+    def __init__(self, pairs=()):
+        self.pairs = pairs
+
+    def __eq__(self, other):
+        return isinstance(other, _Unhashable)
+
+    __hash__ = None
+
+    def __get__(self, obj, owner=None):
+        return self if obj is None else (lambda: list(self.pairs))
+
+
+class _Described(P.Wait):
+    replaces = _Unhashable()
+
+
+def test_an_unhashable_replaces_compiles_and_serves_no_read() -> None:
+    plain = Scene(fps=10)
+    plain.add(P.Line(P.LEFT, P.RIGHT))
+    plain.timeline = Sequential(_Described(1))
+    plain.to_wire()  # no read: the scene compiles as written
+    scene, read = _swapped(lambda a, b: _Described(1))
+    with pytest.raises(NotImplementedError, match=UNTRUSTED + r"\(_Described at .* declares its own `replaces`"):
+        scene.to_wire()
+
+
+class _SwapsAtCheck(P.Wait):
+    """Inherits the SDK's `replaces`, then sets one of its own on the instance at `_check`,
+    after the compile's indexing has judged it."""
+
+    def __init__(self, *args, pair, **kw):
+        super().__init__(*args, **kw)
+        self._pair = pair
+
+    def _check(self, compiler) -> None:
+        super()._check(compiler)
+        self.replaces = lambda: [self._pair]
+
+
+def test_a_replaces_set_at_check_serves_no_read() -> None:
+    scene, read = _swapped(lambda a, b: _SwapsAtCheck(1, pair=(b, a)))
+    with pytest.raises(NotImplementedError, match=UNTRUSTED + r"\(_SwapsAtCheck at .* carries a `replaces` set on "
+                       "the instance") as raised:
+        scene.to_wire()
+    _at_line(str(raised.value), "get_end", read)
+
+
+def test_presence_draws_a_replaces_set_at_check() -> None:
+    """Presence reads the swap the item declares when it is resolved, as it does a group's
+    own `replaces`, not the SDK's `replaces` the item had at indexing."""
+    from palladion.timeline.tests.listdiff import Read, solve
+    from palladion.timeline.tests.wiremodel import Model
+
+    def drawn(item_of) -> list:
+        a, b = P.Line(P.LEFT, P.RIGHT, key="a"), P.Line(P.DOWN, P.UP, key="b")
+        scene = Scene(fps=10)
+        scene.add(a)
+        scene.timeline = Sequential(item_of(a, b))
+        model = Model(scene.to_wire())
+        return Read(model, solve(model, 10)).drawn(5)
+
+    at_check = drawn(lambda a, b: _SwapsAtCheck(1, pair=(b, a)))
+    assert at_check == drawn(lambda a, b: _Swap(P.Wait(1), pair=(b, a)))
+    assert at_check != drawn(lambda a, b: P.Wait(1))
+
+
+class _WritesAnother(P.Wait):
+    """Writes the wire of another core scene from its `_check`, during the outer compile."""
+
+    def __init__(self, *args, inner, **kw):
+        super().__init__(*args, **kw)
+        self.inner, self.wire = inner, None
+
+    def _check(self, compiler) -> None:
+        super()._check(compiler)
+        self.wire = self.inner.to_wire()
+
+
+def test_a_core_scene_written_during_another_compile_proves_its_own_reads() -> None:
+    from palladion.core import Scene as CoreScene
+
+    inner = CoreScene(fps=10)
+    inner.timeline = inner.beat(1.0)
+    line = P.Line(P.LEFT, P.RIGHT, key="line")
+    d = P.Dot(key="dot").move_to(line.live.get_end())
+    inner.add(line.node, d.node)
+    outer = Scene(fps=10)
+    outer.add(P.Square())
+    writer = _WritesAnother(1, inner=inner)
+    outer.timeline = Sequential(writer)
+    outer.to_wire()
+    assert writer.wire  # the inner scene's read was served: no compile of its own was running

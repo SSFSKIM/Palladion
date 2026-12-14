@@ -375,8 +375,9 @@ def check_wire(scene):
     from palladion.timeline import replacements
 
     done = _COMPILED.pop(scene, None)
-    if done is None and replacements.active() is not None:
-        done = _MISSING  # a compile that handed nothing: every read in the tree is refused
+    table = replacements.active()
+    if done is None and table is not None and table.core is scene:
+        done = _MISSING  # this scene's compile handed nothing: every read in the tree is refused
     _prove_tree(scene.root, done)
     _WRITING[0] += 1
 
@@ -430,10 +431,10 @@ class _Written:
         self.children: dict[int, list] = {}
         for i, p in enumerate(self.parent):
             self.children.setdefault(p, []).append(i)
-        self.tracks: dict[int, list] = {}
+        self.tracks: dict[int, list] = {}  # node -> [(property, track)]
         for k in range(comp.TracksLength()):
             t = comp.Tracks(k)
-            self.tracks.setdefault(t.Node(), []).append(t.Property())
+            self.tracks.setdefault(t.Node(), []).append((t.Property(), t))
         self.morphed: set[int] = set()  # every node a Morph written draws from or to, with its subtree
         for i in range(n):
             node = comp.Nodes(i)
@@ -458,6 +459,63 @@ class _Written:
                 stack.extend(self.children.get(k, ()))
         return out
 
+    def flat(self, track) -> bool:
+        """Whether every clip of the translation track `track` keeps z at 0, given that the
+        base and every other clip do: each z it can give is a constant 0 or the current z."""
+        for j in range(track.ClipsLength()):
+            clip = track.Clips(j)
+            kind, t = clip.ContentType(), clip.Content()
+            if t is None:
+                return False
+            if kind == fb.ClipContent.Tween:
+                tw = fb.Tween()
+                tw.Init(t.Bytes, t.Pos)
+                if not (self.zero(tw.FromType(), tw.From()) and self.zero(tw.ToType(), tw.To())):
+                    return False
+            elif kind == fb.ClipContent.Spring:
+                sp = fb.Spring()
+                sp.Init(t.Bytes, t.Pos)
+                if not self.zero(sp.TargetType(), sp.Target()):
+                    return False
+            elif kind in (fb.ClipContent.ExprClip, fb.ClipContent.ProgressClip, fb.ClipContent.StepClip):
+                c = {fb.ClipContent.ExprClip: fb.ExprClip, fb.ClipContent.ProgressClip: fb.ProgressClip,
+                     fb.ClipContent.StepClip: fb.StepClip}[kind]()
+                c.Init(t.Bytes, t.Pos)
+                ref = c.Step() if kind == fb.ClipContent.StepClip else c.Value()
+                # Param 3 is the current z (a ProgressClip's state, a StepClip's last sample)
+                if not self.zero_output(ref, 3 if kind != fb.ClipContent.ExprClip else None):
+                    return False
+            else:
+                return False
+        return True
+
+    def zero(self, kind, t) -> bool:
+        """Whether a `Value`'s z is a constant 0, or the current value (a `FromCurrent`)."""
+        if kind == fb.Value.FromCurrent:
+            return True
+        if t is None:
+            return False
+        if kind == fb.Value.Constant:
+            v = fb.Constant()
+            v.Init(t.Bytes, t.Pos)
+            return v.ValuesLength() == 3 and float(v.Values(2)) == 0.0
+        if kind == fb.Value.ExprRef:
+            ref = fb.ExprRef()
+            ref.Init(t.Bytes, t.Pos)
+            return self.zero_output(ref, None)
+        return False
+
+    def zero_output(self, ref, current: int | None) -> bool:
+        """Whether output 2 of `ref` is a `Const` 0, or Param `current` (the current z)."""
+        if ref is None or ref.OutputsLength() != 3 or self.graph is None:
+            return False
+        e = self.graph.Nodes(ref.Outputs(2))
+        if e is None:
+            return False
+        if e.Op() == fb.ExprOp.Const:
+            return float(e.Value()) == 0.0
+        return current is not None and e.Op() == fb.ExprOp.Param and e.Index() == current
+
     def change(self, index: int) -> str | None:
         """What the bytes apply to node `index`'s drawn path beyond its points under its
         transform, in words; None where nothing does."""
@@ -476,9 +534,11 @@ class _Written:
         k = index
         while 0 <= k < len(self.parent):
             who = "it" if k == index else f"the {(self.comp.Nodes(k).TypeName() or b'node').decode()} above it"
-            for pid in self.tracks.get(k, ()):
+            for pid, track in self.tracks.get(k, ()):
                 if pid not in _KEEPS_IDS:
                     return f"{who} has a track of its {_PROP_NAMES.get(pid, f'property {pid}')} written"
+                if pid == fb.PropertyId.Translation and not self.flat(track):
+                    return f"{who} has a track of its translation written whose depth may leave 0"
             z = _constants(self.comp.Nodes(k), self.graph).get(fb.PropertyId.Translation, (0.0, 0.0, 0.0))
             z = z[2] if z is not None and len(z) == 3 else None
             if z != 0.0:

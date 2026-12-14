@@ -30,14 +30,14 @@ TRUSTED = {
 }
 
 _ABSENT = object()
-_RESOLVED: dict = {}
+_RESOLVED: list = []  # (function, its kind), compared by identity: a descriptor need not hash
 
 # The compile running now's table (`compile.wire`), for a reader that is handed no compiler.
 _ACTIVE: contextvars.ContextVar = contextvars.ContextVar("replacements", default=None)
 
 
-def _trusted() -> dict:
-    """`function -> its kind`, imported at first use (the SDK's modules import the timeline)."""
+def _trusted() -> list:
+    """`(function, its kind)` pairs, imported at first use (the SDK's modules import the timeline)."""
     if not _RESOLVED:
         import importlib
 
@@ -45,8 +45,14 @@ def _trusted() -> dict:
             for name in names:
                 module, attr = name.split(":")
                 owner, _, fn = attr.partition(".")
-                _RESOLVED[inspect.getattr_static(getattr(importlib.import_module(f"palladion.{module}"), owner), fn)] = kind
+                _RESOLVED.append(
+                    (inspect.getattr_static(getattr(importlib.import_module(f"palladion.{module}"), owner), fn), kind))
     return _RESOLVED
+
+
+def _kind_of(fn) -> str | None:
+    """`fn`'s kind where it is one of the SDK's own functions, by identity (never hashed)."""
+    return next((kind for f, kind in _trusted() if f is fn), None)
 
 
 def _sdk_class(cls) -> bool:
@@ -62,25 +68,31 @@ def _at(item) -> str:
 def judge(item) -> tuple[str | None, str | None]:
     """`(kind, fact)`: the kind of SDK code `item`'s `replaces` is (`TRUSTED`'s key, or None
     for an item with no `replaces`), and None; or None and, in words, why it is not."""
+    kind, fact, _ = _judged(item)
+    return kind, fact
+
+
+def _judged(item) -> tuple:
+    """`judge`'s answer and the function it judged (None unless the kind is the SDK's)."""
     name = f"{type(item).__name__}{_at(item)}"
     own = getattr(item, "__dict__", {})
     if "replaces" in own:
-        return None, f"{name} carries a `replaces` set on the instance"
+        return None, f"{name} carries a `replaces` set on the instance", None
     fn = inspect.getattr_static(item, "replaces", _ABSENT)
     if fn is _ABSENT:
-        return None, None
-    kind = _trusted().get(fn)
+        return None, None, None
+    kind = _kind_of(fn)
     if kind is None:
         what = "a property" if isinstance(fn, property) else "its own"
-        return None, f"{name} declares {what} `replaces`"
+        return None, f"{name} declares {what} `replaces`", None
     if kind == "morph":
         if not _sdk_class(type(item)):
             return None, (f"{name} is a class of its own on the SDK's `{fn.__qualname__}`, whose methods it can "
-                          "override")
+                          "override"), None
         shadowed = sorted(k for k in own if _method(type(item), k))
         if shadowed:
-            return None, f"{name} carries {', '.join(f'`{k}`' for k in shadowed)} set on the instance"
-    return kind, None
+            return None, f"{name} carries {', '.join(f'`{k}`' for k in shadowed)} set on the instance", None
+    return kind, None, fn
 
 
 def _method(cls, name: str) -> bool:
@@ -92,11 +104,13 @@ def _method(cls, name: str) -> bool:
 
 
 class Replacements:
-    """One compile's replacements (the module's docstring)."""
+    """One compile's replacements (the module's docstring), for the core scene `core` its
+    compile writes."""
 
-    def __init__(self):
+    def __init__(self, core=None):
+        self.core = core
         self._of: dict[int, tuple] = {}  # item id -> (item, its pairs)
-        self._judged: dict[int, tuple] = {}  # item id -> (item, its kind)
+        self._judged: dict[int, tuple] = {}  # item id -> (item, its kind, its function, why not)
         self.untrusted: list[str] = []  # why each item judged is not the SDK's own, in words
 
     def admit(self, items) -> None:
@@ -104,15 +118,22 @@ class Replacements:
         for it in items:
             self._judge(it)
 
-    def _judge(self, item):
+    def _judge(self, item, again: bool = False) -> tuple:
+        """`(kind, function)` for `item`, judged at its first meeting; with `again`, judged
+        once more (an item may change between indexing and its resolution), where an
+        earlier verdict that it is not the SDK's own stands."""
         got = self._judged.get(id(item))
-        if got is not None and got[0] is item:
-            return got[1]
-        kind, fact = judge(item)
-        self._judged[id(item)] = (item, kind)
-        if fact is not None:
+        if got is not None and got[0] is not item:
+            got = None
+        if got is not None and not again:
+            return got[1], got[2]
+        kind, fact, fn = _judged(item)
+        if got is not None and got[3] is not None:
+            kind, fact, fn = None, got[3], None  # judged not the SDK's own before: it stays so
+        if fact is not None and fact not in self.untrusted:
             self.untrusted.append(fact)
-        return kind
+        self._judged[id(item)] = (item, kind, fn, fact)
+        return kind, fn
 
     def of(self, item) -> tuple:
         """`item`'s `(handle, source)` pairs, resolved at the first ask and frozen. An error
@@ -120,14 +141,13 @@ class Replacements:
         got = self._of.get(id(item))
         if got is not None and got[0] is item:
             return got[1]
-        kind = self._judge(item)
+        kind, fn = self._judge(item, again=True)
         if kind == "none":
             pairs = ()
         elif kind == "group":
             pairs = tuple(p for a in list(item.animations) for p in self.of(a))
         elif kind == "morph":
-            fn = inspect.getattr_static(type(item), "replaces")
-            pairs = tuple(tuple(p) for p in fn(item))
+            pairs = tuple(tuple(p) for p in fn(item))  # the very function judged now
         else:
             declared = getattr(item, "replaces", None)
             pairs = () if declared is None else tuple(tuple(p) for p in declared())
