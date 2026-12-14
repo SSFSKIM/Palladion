@@ -611,7 +611,9 @@ private:
             for (const FreeKey& k : removingHeld)  // the serial they are released after, as their next answer
                 if (auto it = heldFrees.find(k); it != heldFrees.end()) it->second = std::max(it->second, at);
             removingHeld.clear();
-            parked.push_back({at, std::move(removing), removingBytes});
+            // RED (C6 reverted, throwaway, never pushed): parked under the next serial, not the last submitted, so the
+            // objects are released only when a later submission completes and never by the reclaim step: C6's defect.
+            parked.push_back({at + 1, std::move(removing), removingBytes});
             removing.clear(), removingBytes = 0;
         }
         return at;
