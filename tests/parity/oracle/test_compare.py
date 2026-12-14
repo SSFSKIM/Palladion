@@ -378,6 +378,8 @@ def test_the_host_path_check_passes_ordinary_text(text) -> None:
     "at `/Custom Root/alice/x.py`",
     "'/scene.py' is missing",
     "it's '/x'",
+    "[Errno 2] No such file or directory: b'/Custom Root/abc.py'",
+    "b'/scene.py'", "rb'/a b/c'", "<'/a b/c'>", "|'/a b'|", "PosixPath('/a b/c')",
 ])
 def test_a_quoted_absolute_path_is_a_leak_whatever_its_spaces(text) -> None:
     assert run.host_path(run.scrub(text)) is not None
@@ -389,6 +391,13 @@ def test_a_quoted_absolute_path_is_a_leak_whatever_its_spaces(text) -> None:
 ])
 def test_ordinary_text_is_no_leak(text) -> None:
     assert run.host_path(run.scrub(text)) is None
+
+
+def test_a_bytes_filename_in_an_oserror_is_a_leak() -> None:
+    try:
+        open(b"/Custom Root/no-such-dir/abc.py")
+    except FileNotFoundError as e:
+        assert run.host_path(run.scrub(str(e))) is not None, str(e)
 
 
 def test_a_tally_is_read_in_either_shape() -> None:

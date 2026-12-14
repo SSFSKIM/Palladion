@@ -455,8 +455,9 @@ REPO = HERE.parents[2]
 # home-relative one, a file:// URI. A ratio `a/b` or a URL's `//host/...` is not one.
 _LEAK = re.compile(r"(?:(?:^|(?<=[\s\"'`(\[{=:,;]))(?:/[^\s/\"'`]+/|~/)[^\s\"'`]*)|file://[^\s\"'`]*"
                    # quoted or backticked: an absolute path to the closing delimiter, spaces and one segment included;
-                   # the opening delimiter follows a boundary (so `'dir'/f` is not one) and a `//host` URL is not one
-                   r"|(?:^|(?<=[\s\"'`(\[{=:,;]))(?:\"/(?!/)[^\"\n]+\"|'/(?!/)[^'\n]+'|`/(?!/)[^`\n]+`)", re.M)
+                   # the opening delimiter (or a Python literal prefix such as bytes' `b` before it) follows no word
+                   # character, so `'dir'/f` is not one, and a `//host` URL is not one
+                   r"|(?<!\w)(?:[bBrRuUfF]{1,2})?(?:\"/(?!/)[^\"\n]+\"|'/(?!/)[^'\n]+'|`/(?!/)[^`\n]+`)", re.M)
 _SEG = r"(?:[^\s/\"'()]+/)*?"  # a path's leading segments (no spaces: a root with spaces is named in `roots`)
 _START = r"(?:(?<![\w.~/-])/|^)"  # a path's start, or the text's start where a diagnostic was cut from its front
 _GENERIC = [
