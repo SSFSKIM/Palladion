@@ -198,16 +198,24 @@ TEST(Budget, ASteadyLoopMakesNoMemoryAndThePoolFallsToItsBoundAtTheIdlePoint) {
     EXPECT_EQ(after.made, warm.made) << "the steady loop made frame memory after its warm-up";
     EXPECT_EQ(after.freed, warm.freed) << "the steady loop freed frame memory after its warm-up";
     // After the loop, the idle point: once no frame has been in flight for the device's reclaimIdleMs, the reclaim step
-    // trims the pool to its floor (16 MiB of idle chunks); never by a count of submissions.
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (testkit::framePool(*d).idleBytes > (16ull << 20) && std::chrono::steady_clock::now() < until)
+    // trims the pool to its floor (16 MiB of idle chunks); never by a count of submissions. A frame's chunks come back
+    // when its recording is delivered, which may trail the waits above (the delivering thread runs its hooks first), so
+    // the case waits for every chunk to be idle and the floor reached, not only for the idle bytes to be under it: lent
+    // chunks are not idle, and a pool still lending all but one small chunk is already under the floor.
+    const auto t0 = std::chrono::steady_clock::now(), until = t0 + std::chrono::seconds(10);
+    const auto settled = [](const testkit::FramePool& p) { return p.bytes == p.idleBytes && p.idleBytes <= (16ull << 20); };
+    while (!settled(testkit::framePool(*d)) && std::chrono::steady_clock::now() < until)
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const double settledMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     const auto end = testkit::framePool(*d);
-    std::printf("[gpu-battery] %s: the loop's pool held %.1f MB in %llu chunks (%llu made, %llu freed by frame 30); "
-                "after the idle point, %.1f MB in %llu chunks\n",
+    const testkit::Reclaim rc = testkit::reclaim(*d);
+    std::printf("[gpu-battery] %s: the loop's pool held %.1f MB in %llu chunks (%.1f MB of them idle as its last wait "
+                "returned; %llu made, %llu freed by frame 30); after the idle point (%.0f ms later; reclaim steps %llu, "
+                "idle frees %llu), %.1f MB in %llu chunks, %.1f MB idle\n",
                 testkit::executor().c_str(), double(after.bytes) / 1e6, (unsigned long long)after.chunks,
-                (unsigned long long)warm.made, (unsigned long long)warm.freed, double(end.bytes) / 1e6,
-                (unsigned long long)end.chunks);
+                double(after.idleBytes) / 1e6, (unsigned long long)warm.made, (unsigned long long)warm.freed, settledMs,
+                (unsigned long long)rc.runs, (unsigned long long)rc.idleFrees, double(end.bytes) / 1e6,
+                (unsigned long long)end.chunks, double(end.idleBytes) / 1e6);
     EXPECT_LE(end.idleBytes, 16ull << 20) << "the floor";
     EXPECT_EQ(end.bytes, end.idleBytes) << "no frame is held";
     EXPECT_TRUE(testkit::noErrors(*d));

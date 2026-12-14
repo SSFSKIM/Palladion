@@ -1424,13 +1424,18 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
         vkBindImageMemory(dev, t.image, t.own, 0);
         t.bound = t.own;
     }
-    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-    vi.image = t.image;
-    vi.viewType = d.layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
-    vi.format = ci.format;
-    vi.subresourceRange = {aspectOf(d.format), 0, ci.mipLevels, 0, ci.arrayLayers};
-    countDriver(DriverOp::Made, DriverClass::TextureView);
-    vkCreateImageView(dev, &vi, nullptr, &t.view);
+    // The whole-image view the descriptors name, made only for a usage that has one: a view of an image whose usage
+    // allows none (a copy-only texture) is invalid (VUID-VkImageViewCreateInfo-image-04441). Attachments have their
+    // own views (attachViews).
+    if (d.usage & (kTexSampled | kTexStorage)) {
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = t.image;
+        vi.viewType = d.layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = ci.format;
+        vi.subresourceRange = {aspectOf(d.format), 0, ci.mipLevels, 0, ci.arrayLayers};
+        countDriver(DriverOp::Made, DriverClass::TextureView);
+        vkCreateImageView(dev, &vi, nullptr, &t.view);
+    }
     bool slots = true;
     {
         HeldMessages held(*this);  // raised after tableM is let go
