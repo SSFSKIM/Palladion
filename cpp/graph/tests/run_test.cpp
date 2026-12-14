@@ -212,6 +212,20 @@ void register_run_kinds(Registry& r) {
     add(r, std::move(i));
     line(r, id, {id});
   }
+  // t.rbytes: as t.rcost (reach 0, 1 us and 1 us a row), writing a byte form (t.readback8), which a small
+  // slot_bytes_limit cuts into parts.
+  {
+    r.add_kind(reaching("t.rbytes"));
+    Implementation i = impl("t.rbytes", "t.rbytes", "", {"t.readback8", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
+      f.passes[0].cost = Cost{1'000'000, 1'000'000, {}};
+      return f;
+    });
+    i.exec.regional = true;
+    add(r, std::move(i));
+    line(r, "t.rbytes", {"t.rbytes"});
+  }
   // t.nocost: `in`; one compute pass with no estimate. t.badcut.*: fragments whose cut axis is malformed.
   const auto plain = [&](const std::string& id, bool regional, std::function<void(Fragment&)> edit) {
     r.add_kind(reaching(id));
@@ -879,6 +893,42 @@ TEST(RecordsRuns, ARegionalConsumerReadsItsRecordsTableWholeInEveryBand) {
 
 // ---- The bound on one dispatch (Cost, Cut axis, dispatch_ns) -------------------------------------------------------
 
+/// Whether the cut lowering of a unit is output-neutral against its whole lowering, structurally: the same slots,
+/// declared with the same bytes; and per work, template and repetition, the passes' rectangles (rows) or chunks (an
+/// axis of its own) disjoint and covering the whole. "" or what breaks it.
+std::string neutral(const Unit& cut, const Unit& whole) {
+  const auto slots = [](const Unit& u) {
+    std::multiset<std::string> out;
+    for (std::size_t i = 0; i < u.graph.slots.size(); ++i) {
+      const gpu::SlotDecl& d = u.graph.slots[i];
+      out.insert(u.labels.slots[i] + " kind " + std::to_string(int(d.kind)) + " bytes " + std::to_string(d.bytes) +
+                 " tex " + std::to_string(d.texture.width) + "x" + std::to_string(d.texture.height) + " fmt " +
+                 std::to_string(int(d.texture.format)));
+    }
+    return out;
+  };
+  if (slots(cut) != slots(whole)) return "the slots or their bytes differ";
+  std::map<std::array<std::uint32_t, 3>, std::vector<std::array<std::uint64_t, 3>>> spans;  // -> (begin, end, extent)
+  for (const PassSite& s : cut.passes) {
+    if (s.kind != PassSite::Kind::Work) continue;
+    const std::array<std::uint32_t, 3> k{s.work, s.tmpl, s.repetition};
+    if (s.chunk.count > 1 && s.chunk.end - s.chunk.begin != 0 && s.run < 0)
+      spans[k].push_back({s.chunk.begin, s.chunk.end, 0});
+    else
+      spans[k].push_back({s.region.y, std::uint64_t(s.region.y) + s.region.height, 1});
+  }
+  for (auto& [k, v] : spans) {
+    std::sort(v.begin(), v.end());
+    std::uint64_t at = 0;
+    for (const auto& x : v) {
+      if (x[0] != at) return "work " + std::to_string(k[0]) + " template " + std::to_string(k[1]) + ": a gap or overlap at " +
+                             std::to_string(at);
+      at = x[1];
+    }
+  }
+  return {};
+}
+
 Params costed(std::uint32_t reach, std::uint32_t items = 0, std::uint32_t worst = 0) {
   return {Value::u32(reach), Value::u32(items), Value::u32(worst)};
 }
@@ -915,6 +965,15 @@ TEST(DispatchBound, ARegionalNodeAloneIsCutIntoTheFewestRowChunksWithinTheBoundE
     }
     EXPECT_EQ(rows_hold(u), "");
     EXPECT_EQ(check_unit(u, w.cls), "");
+    // Output-neutral against the whole lowering, and the check sees a chunk that is missing.
+    const auto whole = make(w, chain(*w.snapshot(), {{"t.rcost", costed(0)}}), {{"band_bytes", 0}, {"dispatch_ns", 25'000'000}});
+    ASSERT_TRUE(whole->in.instance);
+    EXPECT_TRUE(frame_unit(*whole).runs.empty());
+    EXPECT_EQ(neutral(u, frame_unit(*whole)), "");
+    Unit gap = u;
+    for (PassSite& s : gap.passes)
+      if (s.run >= 0 && s.band == 2) s.region.y += 1;
+    EXPECT_NE(neutral(gap, frame_unit(*whole)), "");
     Runner run(*w.td);
     std::string e;
     handed().clear();
@@ -1079,6 +1138,45 @@ TEST(DispatchBound, OnAppleTileAComputePassAboveTheBoundAtItsFinestCutIsRefusedB
   }
 }
 
+// A regional work whose product is in parts cannot be cut by rows: refused on apple_tile only where the time rule would
+// cut it, never for being regional and in parts.
+TEST(DispatchBound, ARegionalWorkInPartsIsRefusedOnlyWhereTheTimeRuleWouldCutIt) {
+  Runs apple(DeviceClass::AppleTile), vulkan;
+  // 64 x 64 records of 4 bytes under a 4 KiB slot: four parts.
+  const auto graph = [](const World& w) {
+    GraphBuilder b(*w.snapshot());
+    const NodeRef x = b.add("t.rbytes", reach(0), {{Input::of(b.add("t.fill", den1()))}});
+    b.picture(x);
+    return built(b.build());
+  };
+  const auto at = [&](const World& w, std::uint64_t bound) {
+    const Graph g = graph(w);
+    const ResolvedPreset pr = w.preset({{"slot_bytes_limit", 4096}, {"dispatch_ns", bound}});
+    const Planned p = plan_of(g, pr, w.r);
+    EXPECT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    return p.plan ? instantiate(w.context(g, p.canonical, *p.plan, pr, res)) : Instantiated{};
+  };
+  // Within the bound whole (1 + 64 us): lowered whole, in parts, on both classes.
+  for (const World* w : {static_cast<const World*>(&apple), static_cast<const World*>(&vulkan)}) {
+    const Instantiated in = at(*w, 8'000'000);
+    ASSERT_TRUE(in.instance) << in.error;
+    EXPECT_TRUE(in.instance->reports.empty());
+    std::size_t parts = 0;
+    for (const SlotSite& x : in.instance->units.back().slots) parts = std::max<std::size_t>(parts, x.parts);
+    EXPECT_EQ(parts, 4u) << in.instance->print();
+  }
+  // Above it (17 us wants rows of 16): refused on apple_tile, by name; reported elsewhere.
+  const Instantiated refused = at(apple, 17'000);
+  EXPECT_FALSE(refused.instance);
+  EXPECT_NE(refused.error.find("t.rbytes"), std::string::npos) << refused.error;
+  EXPECT_NE(refused.error.find("in parts"), std::string::npos) << refused.error;
+  const Instantiated reported = at(vulkan, 17'000);
+  ASSERT_TRUE(reported.instance) << reported.error;
+  ASSERT_EQ(reported.instance->reports.size(), 1u);
+  EXPECT_NE(reported.instance->reports[0].find("in parts"), std::string::npos) << reported.instance->reports[0];
+}
+
 TEST(DispatchBound, OnAppleTileAComputePassWithNoEstimateIsRefusedWhenLowered) {
   Runs apple(DeviceClass::AppleTile), vulkan;
   const Graph g = chain(*apple.snapshot(), {{"t.nocost", reach(0)}});
@@ -1148,6 +1246,44 @@ TEST(DispatchBound, DispatchNsMovesThePlansMemoKeyAndNoOtherKey) {
   EXPECT_EQ(frame_key(ma->g), frame_key(mb->g));
   for (std::size_t q = 0; q < ma->instance().answers.size(); ++q)
     if (ma->instance().answers[q].asked) EXPECT_EQ(ma->instance().answers[q].key, mb->instance().answers[q].key) << q;
+}
+
+// ---- Acceptance: today's graphs on apple_tile at the default bound ------------------------------------------------
+
+// Today's graphs over the stand-ins, at 1080p, 1440p and 4K, at 1 and 8 steps, on apple_tile at its default bound (8
+// ms): nothing is refused, and every cut is output-neutral against the whole lowering. (The motion composite's half is
+// cpp/render/regions' composite_test.)
+TEST(DispatchBound, TodaysGraphsOnAppleTileAtTheDefaultBoundAreNeverRefusedAndEveryCutIsNeutral) {
+  for (const auto [width, height] : {std::pair{1920u, 1080u}, std::pair{2560u, 1440u}, std::pair{3840u, 2160u}})
+    for (const std::uint32_t steps : {1u, 8u})
+      for (const bool three : {false, true}) {
+        World w(true, DeviceClass::AppleTile);
+        w.width = width, w.height = height;
+        const Graph g = built(three ? today_3d(*w.snapshot(), steps) : today_2d(*w.snapshot()));
+        const std::string where = std::string(three ? "3d" : "2d") + " " + std::to_string(width) + "x" +
+                                  std::to_string(height) + " steps " + std::to_string(steps);
+        const auto inst = [&](const std::vector<std::pair<std::string, std::uint64_t>>& tuning, Instantiated& out) {
+          const ResolvedPreset pr = w.preset(tuning, steps);
+          ASSERT_EQ(pr.tuning("dispatch_ns"), tuning.empty() ? 8'000'000u : 25'000'000u);
+          const Planned p = plan_of(g, pr, w.r);
+          ASSERT_TRUE(p.plan) << where << ": " << p.error;
+          FixedResolver res(w.td->device(), Answer::Keep);
+          InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+          ctx.reuse_scratch = false;
+          out = instantiate(ctx);
+          ASSERT_TRUE(out.instance) << where << ": " << out.error;
+        };
+        Instantiated cut, whole;
+        ASSERT_NO_FATAL_FAILURE(inst({}, cut));
+        ASSERT_NO_FATAL_FAILURE(inst({{"band_bytes", 0}, {"dispatch_ns", 25'000'000}}, whole));
+        EXPECT_TRUE(cut.instance->reports.empty()) << where << ": " << cut.instance->reports[0];
+        ASSERT_EQ(cut.instance->units.size(), whole.instance->units.size()) << where;
+        for (std::size_t k = 0; k < cut.instance->units.size(); ++k) {
+          EXPECT_EQ(neutral(cut.instance->units[k], whole.instance->units[k]), "") << where;
+          for (const PassSite& s : cut.instance->units[k].passes)
+            if (s.kind == PassSite::Kind::Work && s.estimated) EXPECT_LE(s.estimate_ps, 8'000'000'000u) << where;
+        }
+      }
 }
 
 // ---- The memo and the keys ---------------------------------------------------------------------------------------
