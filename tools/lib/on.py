@@ -219,6 +219,17 @@ def worktree_files() -> list[str]:
     return sorted({f for f in out.split("\0") if f and ((ROOT / f).is_file() or (ROOT / f).is_symlink())})
 
 
+def full_commit(rev: str) -> str:
+    """`--commit`'s revision as the full SHA of a commit: `.pld-sync-commit` records it, and the
+    gate takes a checkout as that commit's clean files only when the record is 40 hex digits
+    (`head_and_dirty`), so a short SHA or a branch name would read as "unknown" and dirty."""
+    r = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"], cwd=ROOT,
+                       capture_output=True, text=True)
+    if r.returncode != 0 or not r.stdout.strip():
+        raise SystemExit(f"tools/on: --commit {rev}: not a commit in this repository")
+    return r.stdout.strip()
+
+
 def sync(target: str, commit: str | None) -> None:
     rdir = remote_dir()
     live = os.environ.get(LIVE_ENV) or ""
@@ -284,7 +295,7 @@ def main(argv: list[str]) -> int:
         if rest[0] == "--no-sync":
             do_sync, rest = False, rest[1:]
         elif rest[0] == "--commit" and len(rest) > 1:
-            commit, rest = rest[1], rest[2:]
+            commit, rest = full_commit(rest[1]), rest[2:]
         else:
             break
     if not rest:
