@@ -2048,6 +2048,7 @@ struct Return {
     int heldSince = -1;      // a growth refused outside the lock: the operation it began in
     uint64_t liveAfter = 0;  // device memory freed (a reclaim's, a release's): the device's live bytes after it
     bool device = false;     // returned only below the waiter's live bytes when it sampled (any root)
+    bool rollback = false;   // a refused attempt's own memory given back (held and rolled back, or freed in one operation)
 };
 
 struct PShared {
@@ -2195,7 +2196,7 @@ public:
     // Device memory the operation freed in all (a rollback of what another attempt made before a waiter sampled, say):
     // a return to a waiter the device refused, when below what it held as that waiter sampled.
     void liveFell() {
-        if (t_->liveBytes() < liveAt_[op_]) deviceFreed();
+        if (t_->liveBytes() < liveAt_[op_]) returns_.push_back({op_, Root::All, -1, t_->liveBytes(), true, true});
     }
 
     // Invariant (1): see the section's head.
@@ -2331,6 +2332,7 @@ private:
         Wait wait = Wait::None;
         int since = -1;     // the operation its epoch was sampled in
         int lastCall = -1;  // the operation it was last called in (across its retries)
+        int byRollbacks = 0;  // its calls since a return that is no rollback (a release, a frame finished, a reclaim)
         uint64_t liveAtSince = 0;  // the device's live bytes when it sampled (a reclaim returns only below them)
         std::shared_ptr<Product> product;
         std::shared_ptr<Surface> surface;
@@ -2488,7 +2490,7 @@ private:
         s.held = false;
         const bool heldMade = t_->framePool().made > made;
         if (!heldMade) {
-            returns_.push_back({op_, Root::Frame, s.heldOp});
+            returns_.push_back({op_, Root::Frame, s.heldOp, 0, false, true});
             reached("a growth held outside the lock refused by the device");
         }
         // Its answer was decided at the attempt that asked for the held growth when that growth was refused (the epoch
@@ -2599,7 +2601,7 @@ private:
         }
         const bool byDevice = r->refusal().find("device") != std::string::npos;
         if (byDevice && wasHeld) {
-            returns_.push_back({op_, Root::Resident, s.heldOp});  // the reservation it held, rolled back
+            returns_.push_back({op_, Root::Resident, s.heldOp, 0, false, true});  // the reservation it held, rolled back
             reached("a held range refused by the device");
         }
         reached(byDevice ? "a range refused by the device" : "a range refused by its budget");
@@ -2653,7 +2655,7 @@ private:
             return;
         }
         const bool byDevice = p->refusal().find("device") != std::string::npos;
-        if (byDevice && wasHeld) returns_.push_back({op_, Root::Derived, s.heldOp});  // its reservation, rolled back
+        if (byDevice && wasHeld) returns_.push_back({op_, Root::Derived, s.heldOp, 0, false, true});  // its reservation, rolled back
         reached(byDevice ? "a product refused by the device" : "a product refused by its budget");
         s.wait = Wait::Room;
         sampled(i, since);
@@ -2681,7 +2683,7 @@ private:
             s.surface = std::move(sf);
             return;
         }
-        if (wasHeld) returns_.push_back({op_, Root::Surface, s.heldOp});  // its reservation, rolled back
+        if (wasHeld) returns_.push_back({op_, Root::Surface, s.heldOp, 0, false, true});  // its reservation, rolled back
         reached("a surface refused");
         s.wait = Wait::Room;
         sampled(i, since);
@@ -2722,6 +2724,17 @@ private:
                 if (s.lastCall >= 0 && !returned(s.lastCall))
                     return fail(what + " again with no return to its root since its last call", "(2) a waiter called twice "
                                 "with no return between (a spin)");
+                // Rollback-only exchanges end (the layer's bound ratchets: a refusal counts its own rollback out): at
+                // most one call per actor with only rollbacks between real returns.
+                auto realReturn = [&](int after) {
+                    for (const Return& r : returns_)
+                        if ((r.root == root || r.root == Root::All) && r.op > after && !r.rollback) return true;
+                    return false;
+                };
+                if (s.lastCall < 0 || realReturn(s.lastCall)) s.byRollbacks = 0;
+                if (++s.byRollbacks > int(w_.agents.size()))
+                    return fail(what + " " + std::to_string(s.byRollbacks) + " times with only rollbacks between",
+                                "(2) a rollback-only exchange");
                 s.lastCall = op_;
                 if (!returned(s.since - 1)) {
                     ++idleCalls_;
@@ -3026,6 +3039,18 @@ PWorld creationInFlightWorld() {
     w.mustReach = {"a product refused by the device", "a surface refused"};
     return w;
 }
+// A rollback-only exchange: H holds a product and never releases it (until the drain); A and B each ask for a product
+// one component more than the device has, each made part rolled back when the next is refused.
+PWorld rollbackExchangeWorld() {
+    PWorld w = creationWorld();
+    w.name = "pressure-rollback-exchange";
+    AgentSpec a{"A"}, b{"B"}, h{"H"};
+    a.product = b.product = h.product = 8 * KiB;
+    w.agents = {a, b, h};
+    w.alphabet = {P::Product, P::ProductMade, P::Resume, P::Reclaim, P::Cap};
+    w.mustReach = {"a product refused by the device", "a product's answer held after its first driver call"};
+    return w;
+}
 // Ranges whose owners wait with a bare epoch read before the attempt (called on any real return under the root).
 PWorld residentBareWorld() {
     PWorld w;
@@ -3103,6 +3128,7 @@ PWorld twoRootsWorld() {
 TEST(Pressure, CreationsUnderACappedDevice) { explore(creationWorld()); }
 TEST(Pressure, AdmissionsOnTwoRootsUnderOneDevice) { explore(twoRootsWorld()); }
 TEST(Pressure, CreationsBesideAFrameInFlight) { explore(creationInFlightWorld()); }
+TEST(Pressure, ARollbackOnlyExchange) { explore(rollbackExchangeWorld()); }
 TEST(Pressure, AGrowthCircleUnderAChildBudget) { explore(childCircleWorld()); }
 TEST(Pressure, RangesWaitingOnABareEpoch) { explore(residentBareWorld()); }
 TEST(Pressure, AdmissionsOnTheResidentRootBesideHeldRanges) { explore(residentAdmitWorld()); }
@@ -3154,6 +3180,16 @@ const Named kNamed[] = {
     {"D2Product", creationWorld, {"make-surface(Q)", "cap", "product-made(P)", "release-surface(Q)", "resume(P)"}, false},
     // D12's correction: another attempt's rollback on the retire list is room that can come back (C waits, not never).
     {"OthersRollback", poolWorld, {"admit-made(B)", "cap", "resume(B)", "admit(C)"}, false},
+    // Three holders: H never releases; A and B, each one component short, refused beside the other's made part and
+    // rolling back, called by the other's rollback, as long as their retries go on (cut where one waits uncalled).
+    {"RollbackExchange", rollbackExchangeWorld,
+     {"product(H)", "cap", "product-made(B)", "product(A)", "resume(B)", "product-made(A)", "product(B)", "resume(A)",
+      "product-made(B)", "product(A)", "resume(B)", "product-made(A)", "product(B)", "resume(A)", "product(A)",
+      "product(B)", "product(A)", "product(B)"},
+     false},
+    // The same with no hold: each attempt's own rollback, at once.
+    {"OwnRollbacks", rollbackExchangeWorld,
+     {"product(H)", "cap", "product(A)", "product(A)", "product(A)", "product(A)", "product(A)"}, false},
     // D13: another root's frame in flight holds the device's memory: a wait, not never.
     {"D13", twoRootsWorld, {"admit(X)", "submit(X)", "release(X)", "cap", "admit(Y)"}, false},
 };

@@ -1401,6 +1401,8 @@ public:
     uint64_t creationTicket(BudgetImpl* b, uint64_t bytes, Why why, const Sample& at, uint64_t own = 0) {
         Need n;
         n.why = why, n.bytes = bytes;
+        // The ratchet: called again only when live falls strictly below this bound, which counts the attempt's own
+        // rollback out, so each refusal's bound is no higher than what follows it: a rollback-only exchange ends.
         n.device = at.live > own ? at.live - own : 0;
         n.credits = at.credits;
         return ticket(b, std::move(n));
@@ -3780,7 +3782,7 @@ DeviceImpl::Need DeviceImpl::admissionNeed(const Reservation& r, Why why, const 
     for (int k = 0; k < 4; ++k) n.parts[k] = parts[k];
     for (const auto& sf : r.surfaces)
         if (sf) n.surfaces.push_back(std::static_pointer_cast<SurfaceImpl>(sf));
-    n.device = at.live > own ? at.live - own : 0;
+    n.device = at.live > own ? at.live - own : 0;  // the ratchet (creationTicket)
     return n;
 }
 
