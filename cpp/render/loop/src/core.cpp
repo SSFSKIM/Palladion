@@ -27,6 +27,7 @@ const char* name(Mutation m) {
     case Mutation::RefundDebt: return "refund-debt";
     case Mutation::DebtBlocksCarrier: return "debt-blocks-carrier";
     case Mutation::PrepareBeforeProducer: return "prepare-before-producer";
+    case Mutation::IgnoreRetry: return "ignore-retry";
   }
   return "?";
 }
@@ -529,7 +530,7 @@ void Core::kill(Attempt& a, Death d) {
 // A dead attempt's surface goes back once nothing can still write it: no submit of it in flight, no serial of it
 // outstanding, and no commit of it out (S4's effect leases, applied to the ring).
 void Core::returnSurfaceIfIdle(Attempt& a) {
-  if (a.surface < 0 || a.commitReq) return;
+  if (a.surface < 0 || a.commitReq || a.leases) return;  // a record in flight may still bind it
   for (Serial o : a.outstanding)
     if (o) return;
   for (const Round& r : a.rounds)
@@ -549,6 +550,7 @@ void Core::returnSurfaceIfIdle(Attempt& a) {
 
 void Core::maybeGone(Attempt& a) {
   if (a.phase == Phase::Gone) return;
+  if (a.death != Death::None) returnSurfaceIfIdle(a);  // each lease or serial returned may free it
   if (a.death == Death::None && a.phase != Phase::Committed) return;
   if (a.leases > 0 || !a.outstanding.empty() || a.commitReq) return;
   for (const Round& r : a.rounds)
@@ -1204,7 +1206,7 @@ void Core::onSegmentDone(const Event& e) {
   ++u.segsDone;
   if (e.outcome > u.outcome) u.outcome = e.outcome;
   u.errors += e.errors;
-  u.retry |= e.retry;
+  u.retry |= e.retry && !(config_.mutation == Mutation::IgnoreRetry && !u.spec.publishes);
   u.reject |= e.reject;
   u.demand = std::max(u.demand, e.demand);
   if (e.errors) readCount();
@@ -1364,6 +1366,19 @@ void Core::judge(Attempt& a) {
     // Its clean producers stand: the retry reads them (resolve answers Read to their own producer), so their trust is
     // asked now, not only when a last round ends final.
     askTrust(a, std::uint32_t(a.rounds.size() - 1));
+    // A producer quarantined with its submission (a pack's rejection) is not trusted: its generation fails, its readers
+    // re-resolve, and the retry produces it again (resolve claims a new generation).
+    for (const Unit& u : r.units)
+      if (u.spec.publishes && !u.trusted && !u.trustAsked)
+        for (const auto& [key, gen] : a.claims)
+          if (key == *u.spec.publishes) {
+            Claim& c = claims_[key];
+            if (c.gen == gen && c.producer == a.id && c.state != ClaimState::Failed &&
+                c.state != ClaimState::Abandoned) {
+              c.state = ClaimState::Failed;
+              wakeWaiters(c);
+            }
+          }
     a.phase = Phase::Instantiating;
     a.req = next();
     Effect x;
@@ -1405,6 +1420,15 @@ void Core::judge(Attempt& a) {
   finalCheck(a);
 }
 
+// A serial that ended Completed with no counted error; with keep_clean_pack_segments, a rejection with no incident
+// keeps its clean segments (S7).
+bool Core::serialClean(Serial s) const {
+  const auto it = submissions_.find(s);
+  if (it == submissions_.end() || !it->second.final) return false;
+  if (it->second.errors) return false;
+  return it->second.outcome == Outcome::Completed || config_.keepCleanPackSegments;
+}
+
 // Ask trust for the clean producer units of round `ri` (S10): the count interval under interim settlement; at once
 // under final settlement, whose outcome is final.
 void Core::askTrust(Attempt& a, std::uint32_t ri) {
@@ -1413,6 +1437,7 @@ void Core::askTrust(Attempt& a, std::uint32_t ri) {
     Unit& u = r.units[i];
     if (!u.spec.publishes || u.trusted || u.trustAsked) continue;
     if (!u.done || u.outcome != Outcome::Completed || u.retry || u.reject || u.errors) continue;  // not clean
+    if (!serialClean(u.serial)) continue;  // its submission did not end clean (a pack's rejection): quarantined
     if (config_.settlement == Settlement::Final) {
       // Its outcome is final at its final completion: nothing counted later lands in it (S10 under final settlement).
       u.trusted = true;
@@ -1830,6 +1855,10 @@ void Core::onStageAnswer(const Event& e) {
     return;
   }
   Range& r = rit->second;
+  if (r.req != e.req || r.state != Range::State::Staging) {
+    pending_.erase(pit);  // an answer for a request the range no longer carries (retired and asked again)
+    return;
+  }
   Attempt* maker = attempt(r.maker);
   if (e.answer == Answer::Granted) {
     pending_.erase(pit);
@@ -1889,6 +1918,7 @@ void Core::onCopyQueued(const Event& e) {
     r.state = Range::State::Carried;
     r.carrier = e.serial;
     submissions_[e.serial];
+    pendingNext_ = 0;  // a non-mark submission: a pending incident rides it, and the copy fails with it
   } else {
     r.state = Range::State::Queued;
   }
@@ -2032,6 +2062,7 @@ bool Core::takeRanges(Attempt& a, bool winner) {
         all = false;
         break;
     }
+    if (!all) break;  // one range at a time, in order: a later allocation never strands an earlier staging
   }
   return all;
 }
@@ -2475,6 +2506,23 @@ void Core::pump() {
     }
     if (!changed && out_->size() == before) break;
   }
+  // A queued copy whose debt no attempt will carry (its job stopped or cancelled, nothing left to submit) is drained by
+  // a flush, which needs no grant: no debt is left without a serial to retire it (S6).
+  if (ledger_.uncarriedDebt() && !flushOut_ && config_.mutation != Mutation::DebtBlocksCarrier) {
+    bool carrier = false;
+    for (const auto& [id, a] : attempts_) carrier |= a.death == Death::None && a.phase != Phase::Committed;
+    if (!carrier) {
+      Effect f;
+      f.kind = Effect::Kind::Flush;
+      f.req = next();
+      Pending pp;
+      pp.kind = Effect::Kind::Flush;
+      pending_[f.req] = pp;
+      flushOut_ = true;
+      ++counters_.flushes;
+      emit(f);
+    }
+  }
 }
 
 // ---- Reads -------------------------------------------------------------------------------------------------------
@@ -2535,6 +2583,7 @@ bool Core::quiescent() const {
   // Every request answered (trust marks, room waiters, allocations, flushes) and every submission final: nothing the
   // layer or a sink can still call back about.
   if (!pending_.empty()) return false;
+  if (ledger_.backlog || !ledger_.grants.empty()) return false;  // credit or debt not yet returned
   for (const auto& [s, sub] : submissions_)
     if (!sub.final) return false;
   return attempts_.empty() || std::all_of(attempts_.begin(), attempts_.end(), [](const auto& kv) {

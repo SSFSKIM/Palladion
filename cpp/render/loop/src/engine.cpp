@@ -223,6 +223,18 @@ Config configFor(gpu::Device& d, Config c) {
 }
 }  // namespace
 
+// With an immediate transfer queue, Staged::commit() makes its own submission and flushUploads() may return only a mark,
+// and the layer does not yet say which serial carried a copy; the core would keep its debt queued for a later carrier
+// (S6). Until gpu.h exposes the copy's serial, a position that needs a staged copy on such a device fails by name.
+namespace {
+std::string immediateTransferRefusal(const gpu::Device& d) {
+  if (d.options().transferQueue && d.facts().transferQueue)
+    return "the device sends staged copies to its transfer queue at once, and the layer does not yet name the serial "
+           "that carries a copy (S6's debt needs it)";
+  return {};
+}
+}  // namespace
+
 Engine::Engine(gpu::Device& device, EngineOptions options)
     : dev_(device),
       options_(std::move(options)),
@@ -787,6 +799,8 @@ void Engine::execSched(const Effect& e) {
         post(f);
         return;
       }
+      // A flush is a non-mark submission too: it carries a pending-next incident, if one is pending, and its copies fail
+      // with it. No job's work rides it, so there is nothing to stop here; the core settles the copies by its outcome.
       const gpu::Serial s = dev_.flushUploads();
       f.serial = s;
       f.copies.swap(queuedCopies_);
@@ -911,61 +925,91 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
   std::vector<std::shared_ptr<gpu::Frame>> prevFrames;
   graph::InstanceContext ctx;
   std::uint64_t estimate = 0;
+  bool missing = false;  // its description is gone
   {
     std::lock_guard l(eM_);
     auto it = atts_.find(e.att);
     if (!retry && it == atts_.end()) {
       JobRt& j = *jobs_.at(e.job);
-      auto rt = std::make_unique<AttRt>();
-      rt->job = e.job;
-      rt->stream = e.stream;
-      rt->pos = e.pos;
-      rt->described = j.described.at(e.pos);
-      rt->resolver = std::make_unique<Resolver>(*this, e.att);
-      const Described& ds = *rt->described;
-      graph::InstanceContext& c = rt->ctx;
-      c.graph = ds.graph.get();
-      c.canonical = ds.canonical.get();
-      c.plan = ds.plan.get();
-      c.registry = j.job.registry;
-      c.preset = j.job.preset.get();
-      c.resolver = rt->resolver.get();
-      c.chooser = &chooser_;
-      c.capacities = capacities_.get();
-      c.render_epoch = j.job.renderEpoch;
-      c.frame = ds.context ? ds.context->context() : nullptr;
-      // frame_at stays unset: no neighbour context is built yet (S11), and a plan that needs one is refused below.
-      c.pipelines = j.job.pipelines;
-      c.device = &dev_;
-      it = atts_.emplace(e.att, std::move(rt)).first;
+      // The description may be gone (the reclaim drops a committed position's); only a dead attempt can be asking then,
+      // which is answered below, outside this lock (the core's lock comes before the engine's).
+      auto dit = j.described.find(e.pos);
+      if (dit == j.described.end() || !dit->second) {
+        missing = true;
+      } else {
+        auto rt = std::make_unique<AttRt>();
+        rt->job = e.job;
+        rt->stream = e.stream;
+        rt->pos = e.pos;
+        rt->described = dit->second;
+        rt->resolver = std::make_unique<Resolver>(*this, e.att);
+        const Described& ds = *rt->described;
+        graph::InstanceContext& c = rt->ctx;
+        c.graph = ds.graph.get();
+        c.canonical = ds.canonical.get();
+        c.plan = ds.plan.get();
+        c.registry = j.job.registry;
+        c.preset = j.job.preset.get();
+        c.resolver = rt->resolver.get();
+        c.chooser = &chooser_;
+        c.capacities = capacities_.get();
+        c.render_epoch = j.job.renderEpoch;
+        c.frame = ds.context ? ds.context->context() : nullptr;
+        // frame_at stays unset: no neighbour context is built yet (S11), and a plan that needs one is refused below.
+        c.pipelines = j.job.pipelines;
+        c.device = &dev_;
+        it = atts_.emplace(e.att, std::move(rt)).first;
+      }
     }
-    if (it == atts_.end()) {
-      d.text = "a retry of an attempt the engine does not hold";
-      post(d);
-      return;
-    }
-    AttRt& a = *it->second;
-    resolver = a.resolver.get();
-    desc = a.described;
-    ctx = a.ctx;
-    estimate = jobs_.at(a.job)->job.estimateNs;
-    if (retry && !a.rounds.empty()) {
-      prev = a.rounds.back();
-      const std::uint32_t r = std::uint32_t(a.rounds.size() - 1);
-      for (std::uint32_t u = 0; u < prev->units.size(); ++u) {
-        auto t = a.tracks.find({r, u});
-        if (t == a.tracks.end()) {
-          outcomes.emplace_back(prev->units[u].graph.segments.size(), graph::SegmentOutcome{false, gpu::Outcome::Completed, {}});
-        } else {
-          std::lock_guard tl(t->second->m);
-          outcomes.push_back(t->second->out);
+    if (!missing && it != atts_.end()) {
+      AttRt& a = *it->second;
+      resolver = a.resolver.get();
+      desc = a.described;
+      ctx = a.ctx;
+      estimate = jobs_.at(a.job)->job.estimateNs;
+      if (retry && !a.rounds.empty()) {
+        prev = a.rounds.back();
+        const std::uint32_t r = std::uint32_t(a.rounds.size() - 1);
+        for (std::uint32_t u = 0; u < prev->units.size(); ++u) {
+          auto t = a.tracks.find({r, u});
+          if (t == a.tracks.end()) {
+            outcomes.emplace_back(prev->units[u].graph.segments.size(),
+                                  graph::SegmentOutcome{false, gpu::Outcome::Completed, {}});
+          } else {
+            std::lock_guard tl(t->second->m);
+            outcomes.push_back(t->second->out);
+          }
+          auto f = a.frames.find({r, u});
+          auto fit = f != a.frames.end() ? frames_.find(f->second) : frames_.end();
+          prevFrames.push_back(fit != frames_.end() ? fit->second : nullptr);
         }
-        auto f = a.frames.find({r, u});
-        auto fit = f != a.frames.end() ? frames_.find(f->second) : frames_.end();
-        prevFrames.push_back(fit != frames_.end() ? fit->second : nullptr);
       }
     }
   }
+  if (missing) {
+    if (!dead(e.att)) d.text = "the description of position " + std::to_string(e.pos) + " is gone";
+    post(d);
+    return;
+  }
+  if (!desc) {
+    d.text = "a retry of an attempt the engine does not hold";
+    post(d);
+    return;
+  }
+  // A description with no graph or plan fails by name, before anything reads them.
+  if (!desc->graph || !desc->canonical || !desc->plan) {
+    d.text = "the description of position " + std::to_string(e.pos) + " has no graph, canonical form or plan";
+    post(d);
+    return;
+  }
+  // A description that needs a staged copy cannot run where copies go to an immediate transfer queue (S6; above).
+  if (const std::string why = immediateTransferRefusal(dev_); !why.empty())
+    for (const RangeNeed& rn : desc->ranges)
+      if (rn.staged) {
+        d.text = why;
+        post(d);
+        return;
+      }
   // A node of another frame would be produced from this frame's data while frame_at is unset (N3 hands the current
   // frame for every offset): refused by name until neighbour contexts exist (S11), never rendered wrong.
   for (const graph::PlanNode& n : desc->plan->nodes)
@@ -1198,8 +1242,30 @@ void Engine::doSubmit(const Effect& e) {
   // Under the upload lock, from the copies it takes to the Submitted that names them: the copies queued now are the
   // ones this submission carries (S6), and no other submission or flush can take them in between.
   std::lock_guard u(uploadM_);
+  // The submission that carries a pending-next incident (S7): its attempts are Affected from the moment it is made, so
+  // its jobs are stopped under their locks atomically with the submit, before any older position of theirs can pass its
+  // commit check; the core stops them again when Submitted reaches it. A refused submit carries nothing: the incident
+  // stays pending and nothing is stopped. Under the upload lock, this is the next non-mark submission.
+  std::uint64_t pending = 0;
+  {
+    std::lock_guard l(coreM_);
+    pending = core_.pendingNext();
+  }
+  std::vector<JobRt*> carriers;
+  if (pending) {
+    std::set<JobId> ids;
+    for (const auto& t : tracks) ids.insert(t->job);
+    std::lock_guard l(eM_);
+    for (JobId id : ids)
+      if (auto it = jobs_.find(id); it != jobs_.end()) carriers.push_back(it->second.get());  // by id: one lock order
+  }
+  std::vector<std::unique_lock<std::mutex>> jobLocks;
+  for (JobRt* j : carriers) jobLocks.emplace_back(j->lock);
   const std::uint64_t before = dev_.errorCount();
   const gpu::Serial serial = dev_.submit(refs);
+  if (serial)
+    for (JobRt* j : carriers) j->stopped = true;
+  jobLocks.clear();
   if (!serial) {
     for (auto& t : tracks) {
       std::lock_guard l(t->m);

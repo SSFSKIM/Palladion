@@ -669,8 +669,17 @@ void World::execPool(Core& core, const Effect& e) {
             if (r.att == e.att && r.unit == u && r.round == round) rec = &r;
           const bool cutoff = rec && (rec->overflow || rec->failed);
           if (!cutoff) {
-            // graph::retry asks the resolver again for the inputs it shares: a clean producer of this attempt is read.
-            if (prev.publishes[u] && rec) (void)core.resolve(e.att, *prev.publishes[u]);
+            // graph::retry asks the resolver again for the inputs it shares: a clean producer of this attempt is read;
+            // one quarantined with its submission is claimed again and produced again, on its frame.
+            if (!prev.publishes[u] || !rec) continue;
+            if (core.resolve(e.att, *prev.publishes[u]) != Resolved::Publish) continue;
+            UnitPlan again = prev.plans[u];
+            again.bytes = 0;  // its frame's reservation stands
+            again.overflow = false;
+            inst.plans.push_back(again);
+            inst.publishes.push_back(prev.publishes[u]);
+            inst.continues.push_back(std::int32_t(u));
+            inst.gens.push_back(core.claims().at(*prev.publishes[u]).gen);
             continue;
           }
           UnitPlan up = prev.plans[u];
@@ -1049,7 +1058,7 @@ void World::execStream(Core& core, const Effect& e) {
             if (r.att == e.att && !r.publishes && r.state != Rec::State::Refused && r.state != Rec::State::Dropped &&
                 (!out || r.round >= out->round))
               out = &r;
-          bool ok = out && out->submitted == out->segments;
+          bool ok = out && out->submitted == out->segments && !out->overflow && !out->failed;
           std::uint32_t seen = 0;
           for (const Sub& s : subs)
             for (const Seg& sg : s.segs)
@@ -1208,6 +1217,11 @@ void World::deliver(Core& core) {
     }
     if (s.rejected && worst == Outcome::Completed) worst = Outcome::Failed;
     if (s.rejected) ++witness_.packRejections;
+    if (s.rejected) {
+      std::set<std::uint32_t> rs;
+      for (const Seg& sg : s.segs) rs.insert(sg.rec);
+      if (rs.size() > 1) ++witness_.sharedRejections;  // a rejection beside another recording's segments
+    }
     s.outcome = worst;
     s.hooks = true;
     return;

@@ -72,6 +72,7 @@ enum class Mutation : std::uint8_t {
   RefundDebt,                // a queued copy's debt refunded                                       -> credit
   DebtBlocksCarrier,         // a queued copy's debt left blocking its own carrier (no flush)      -> progress
   PrepareBeforeProducer,     // a unit prepared before its round's producer unit is recorded      -> order
+  IgnoreRetry,               // a frame unit's private overflow verdict lost                       -> clean
 };
 const char* name(Mutation);
 
@@ -395,6 +396,7 @@ class Core {
   // ---- Reads (the model's invariants and the engine) ----
   std::uint64_t processed() const { return processed_; }
   std::uint64_t attributed() const { return attributed_; }
+  std::uint64_t pendingNext() const { return pendingNext_; }  // an incident the next non-mark submission carries
   // The processed-event counts attribution compares (the model canonicalises event tags against them).
   std::vector<std::uint64_t> attributionMarks() const {
     std::vector<std::uint64_t> m{attributedTag_};
@@ -580,7 +582,8 @@ class Core {
   void attributeInterim(std::uint64_t count, std::uint64_t tag);
   void attributeNotes(const Event& e);
   void askTrust(Attempt& a, std::uint32_t round);
-  bool refusedPast(Attempt& a);  // a refusal past the bound fails the job by name  // final settlement: attribution by what each incident names
+  bool refusedPast(Attempt& a);
+  bool serialClean(Serial s) const;  // a refusal past the bound fails the job by name  // final settlement: attribution by what each incident names
   void onTrustCount(const Event&);
   void onCommitted(const Event&);
   void onSurfaceReleased(const Event&);

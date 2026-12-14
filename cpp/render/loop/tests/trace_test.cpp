@@ -219,6 +219,7 @@ struct Rig {
   std::unique_ptr<Gpu> gpu;
   std::shared_ptr<TestSink> sink;
   std::unique_ptr<Engine> engine;
+  std::shared_ptr<JobSource> source;  // the positions' source (today's frame when unset)
 
   // `derived`: the device's derived budget (0: the default); `graph`: the positions' graph (today's 3D frame at one
   // step when unset).
@@ -259,7 +260,7 @@ struct Rig {
     j.spec.id = kJob;
     j.spec.window = window;
     j.spec.streams.push_back(StreamSpec{positions, ring});
-    j.source = std::make_shared<TodaySource>(g, canonical, plan);
+    j.source = source ? source : std::make_shared<TodaySource>(g, canonical, plan);
     j.registry = w.snapshot();
     j.preset = preset;
     j.pipelines = w.pipelines();
@@ -578,6 +579,31 @@ TEST(TraceLoop, RefusedProductFailsByName) {
   r.start(2, 1);
   EXPECT_EQ(r.end(), Failure::Instantiation);
   EXPECT_NE(r.failureText().find("refused"), std::string::npos) << r.failureText();
+  EXPECT_TRUE(r.sink->committed().empty());
+}
+
+// A description with no plan fails its instantiation by name, before anything reads the plan.
+TEST(TraceLoop, MissingPlanFailsByName) {
+  struct NoPlan final : JobSource {
+    std::shared_ptr<const graph::Graph> g;
+    std::shared_ptr<const graph::Canonical> c;
+    std::shared_ptr<const Described> describe(std::uint32_t, std::uint32_t pos) override {
+      auto d = std::make_shared<Described>();
+      d->context = std::make_shared<standin::FrameContext>();
+      d->graph = g;
+      d->canonical = c;
+      d->frameKey = 1000 + pos;
+      return d;
+    }
+  };
+  Rig r;
+  auto src = std::make_shared<NoPlan>();
+  src->g = r.g;
+  src->c = r.canonical;
+  r.source = src;
+  r.start(2, 1);
+  EXPECT_EQ(r.end(), Failure::Instantiation);
+  EXPECT_NE(r.failureText().find("no graph, canonical form or plan"), std::string::npos) << r.failureText();
   EXPECT_TRUE(r.sink->committed().empty());
 }
 

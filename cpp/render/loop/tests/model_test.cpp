@@ -608,12 +608,41 @@ WorldConfig winnerOnAdmittedProducer() {
   w.products[kK + 1] = UnitPlan{1, 1, 1};
   return w;
 }
-TEST(NamedCase, WinnerOnAdmittedProducer) {
+// A plan defect, pinned (reported to the plan's author; no rule is invented here): the head reads position 1's
+// product, whose producer is already admitted; positions 1 and 2 each hold their producer's frame and park waiting for
+// room for their frame unit. The wait table's exit for a claim ("the producer's submitted work completes") presumes
+// the producer submits; the winner needs no room, so it revokes nobody, and the parked non-winners get no room event.
+// The walk below reaches that state; the test asserts the model reports it as a wait with no exit.
+TEST(PlanDefect, WinnerOnAdmittedProducer) {
   WorldConfig w = winnerOnAdmittedProducer();
-  const Result r = run(longWorld(w));
-  ASSERT_TRUE(r.ok) << r.violation;
-  expectClosed(r, true);
-  EXPECT_GT(r.witness.readerWaits, 0u);
+  Core core(w.core);
+  World world(w);
+  std::string trace;
+  const auto take = [&](const Action& a) {
+    trace += std::string(name(a.kind)) + " " + std::to_string(a.index) + "; ";
+    world.apply(core, a);
+  };
+  std::uint32_t pools = 0;
+  for (int step = 0; step < 400; ++step) {
+    const std::vector<Action> acts = world.actions(core);
+    if (acts.empty()) break;
+    const Action* pick = &acts.front();
+    if (pools < 2)
+      for (const Action& a : acts)
+        if (a.kind == Action::Kind::Pool && a.index == 1) {
+          pick = &a;
+          ++pools;
+          break;
+        }
+    take(*pick);
+    ASSERT_EQ(world.check(core), "") << trace;
+    if (world.final(core)) break;
+  }
+  ASSERT_TRUE(world.final(core)) << trace;
+  const std::string v = world.checkFinal(core);
+  std::printf("[plan-defect] winner-on-admitted-producer -> %s\n  %s\n", v.empty() ? "finished" : v.c_str(),
+              world.describe(core).c_str());
+  EXPECT_EQ(v.rfind("progress", 0), 0u) << "the walk no longer reaches the defect: " << trace;
 }
 
 // ring-cancel-revoke (the review): a ring of one surface per position in flight, an attempt cancelled and one
@@ -633,6 +662,63 @@ TEST(NamedCase, RingCancelRevoke) {
   ASSERT_TRUE(r.ok) << r.violation;
   expectClosed(r, true);
   EXPECT_GT(r.witness.revocations, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+
+// pack-quarantine-retry (the review): one attempt produces two products in one pack; one overflows and rejects the
+// pack; another position reads the clean one. The clean product is quarantined with the pack (keep_clean_pack_segments
+// off): never trusted from it, produced again by the retry.
+WorldConfig packQuarantineRetry() {
+  WorldConfig w = world("pack-quarantine-retry", 6);
+  w.core.packMax = 2;
+  w.core.tq = 100;
+  JobPlan j = job(1, 2);
+  j.positions[0].reads = {kK, kK + 1};
+  j.positions[1].reads = {kK};
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1};
+  w.products[kK + 1] = UnitPlan{1, 1, 1, true, 2};
+  return w;
+}
+TEST(NamedCase, PackQuarantineRetry) {
+  const Result r = run(packQuarantineRetry());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.sharedRejections, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+
+// staged-then-mapped (the review): a staged unmappable range, then two mapped ranges, under a resident limit of three:
+// taken one at a time in order, the staging is carried before the later allocations need its room.
+WorldConfig stagedThenMapped() {
+  WorldConfig w = world("staged-then-mapped", 2);
+  w.core.residentLimit = 3;
+  JobPlan j = job(1, 1);
+  j.positions[0].ranges = {RangeNeed{1, 1, true, false, 1}, RangeNeed{2, 1, false, true, 1},
+                           RangeNeed{3, 1, false, true, 1}};
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(NamedCase, StagedThenMapped) {
+  const Result r = run(stagedThenMapped());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+
+// ring-cancel-record-in-flight (the review): one surface, one position, a cancellation while the attempt's record is
+// in flight, effects not reading the mark: the surface goes back only after the record returns.
+WorldConfig ringCancelRecordInFlight() {
+  WorldConfig w = world("ring-cancel-record-in-flight", 2);
+  w.jobs.push_back(job(1, 1, 1, 1));
+  w.cancels = 1;
+  w.effectsReadMark = false;
+  return w;
+}
+TEST(NamedCase, RingCancelRecordInFlight) {
+  const Result r = run(ringCancelRecordInFlight());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
 }
 
@@ -679,6 +765,7 @@ TEST(Mutant, CommitAfterPackRejection) {
 }
 TEST(Mutant, RefundDebt) { expectRed(debtRide(Debt::Oversized), Mutation::RefundDebt, "credit"); }
 TEST(Mutant, DebtBlocksCarrier) { expectRed(debtRide(Debt::Oversized), Mutation::DebtBlocksCarrier, "progress"); }
+TEST(Mutant, IgnoreRetry) { expectRed(fitsOnlyCold(), Mutation::IgnoreRetry, "clean"); }
 TEST(Mutant, PrepareBeforeProducer) {
   expectRed(lateErrorSeedsReader(), Mutation::PrepareBeforeProducer, "order");
 }

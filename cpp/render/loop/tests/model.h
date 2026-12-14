@@ -101,7 +101,7 @@ struct Witness {
                 parkedSubmits = 0, retries = 0, commits = 0, failedJobs = 0, completedJobs = 0, readerWaits = 0,
                 transferCopies = 0, uncommittedCopies = 0, refusedCarriers = 0, revokedWhilePreparing = 0,
                 revokedAfterGrant = 0, cancelledButCommitted = 0, lateVerdicts = 0, doneOutstanding = 0,
-                donePendingNext = 0, trustedPastDone = 0, heldRefusals = 0, heldRecorded = 0,
+                donePendingNext = 0, trustedPastDone = 0, heldRefusals = 0, heldRecorded = 0, sharedRejections = 0,
                 mappedFallbacks = 0;
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
