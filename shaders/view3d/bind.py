@@ -59,8 +59,19 @@ import palladion.gpu.bump;
     i.nrm = float3(gScene.vertices[base + 3], gScene.vertices[base + 4], gScene.vertices[base + 5]);""")
     emit("tier1_geometry", geom)
     emit("view_opaque", replace(read("opaque"), "    OpaqueOut o;", "    if (culled(i.draw, front)) discard;\n    OpaqueOut o;"))
-    emit("view_build", replace(read("build"), "    int2 p =", "    if (culled(i.draw, front)) return;\n    int2 p ="))
-    emit("view_card_build", read("card_build"))
+    # SV_SampleIndex requires SampleRateShading for the entire SPIR-V module.
+    # VulkanCore does not enable it. Keep the gated entries in Metal-only modules.
+    build = replace(read("build"), "    int2 p =", "    if (culled(i.draw, front)) return;\n    int2 p =")
+    cards = read("card_build")
+    emit("view_build_metal", build)
+    emit("view_card_build_metal", cards)
+    mesh_gate = build.index('    [shader("fragment")] void fsBuildGated')
+    build = build[:mesh_gate].rstrip().removesuffix(chr(92)).rstrip() + "\n" + build[build.index("T1_BUILD(,"):]
+    cards = cards[:cards.index("// Metal: the node")]
+    if "SV_SampleIndex" in build or "SV_SampleIndex" in cards:
+        raise ValueError("sample-rate entry in a VulkanCore module")
+    emit("view_build", build)
+    emit("view_card_build", cards)
 
     abuf = section(read("abuf"), "// Per-pixel nodes", "ParameterBlock<BuildParams> gBuild;")
     abuf = section(abuf, "// A node index", "// Appends", "// Appends")
