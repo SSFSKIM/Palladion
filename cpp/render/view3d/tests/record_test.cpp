@@ -49,7 +49,8 @@ void check_fold(const Instance& instance, const Plan& plan, bool replay) {
 struct Pools {
   U failed = UINT32_MAX, nodes = 0, edges = 0;
 
-  void inject(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& instance, bool replay) {
+  void inject(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& instance,
+              const PreparedView& view, bool replay) {
     const auto& u = instance.units.front();
     // Trace does not execute shaders. Start each report with the actual uploaded headers.
     // Overflow different pools in two segments of the same submission. Both demands
@@ -65,14 +66,28 @@ struct Pools {
       auto b = trace.bytes(rec, j.readbacks.front());
       std::array<U, 10> report{};
       ASSERT_GE(b.size(), sizeof report);
+      // A correct dependency on view k is insufficient if the upload always
+      // uses the first pose. Check the actual bytes the draw will consume.
+      U uploads = 0;
       for (U i = 0; i < u.slots.size(); ++i) {
         const auto& slot = u.slots[i];
-        if (slot.role != SlotSite::Role::Own || slot.index != j.work ||
-            work.fragment->slots[slot.component].role != "initial") continue;
-        const auto initial = trace.bytes(rec, i);
-        ASSERT_EQ(initial.size(), sizeof report);
-        std::memcpy(report.data(), initial.data(), sizeof report);
+        if (slot.role != SlotSite::Role::Own || slot.index != j.work) continue;
+        const auto& role = work.fragment->slots[slot.component].role;
+        if (role == "initial") {
+          auto initial = trace.bytes(rec, i);
+          ASSERT_EQ(initial.size(), sizeof report);
+          std::memcpy(report.data(), initial.data(), sizeof report);
+        } else if (role == "step" || role == "draws") {
+          const auto expected = role == "step"
+              ? std::as_bytes(std::span(view.steps).subspan(k, 1))
+              : std::as_bytes(std::span(view.records).subspan(std::size_t(k) * view.record_count, view.record_count));
+          const auto actual = trace.bytes(rec, i);
+          ASSERT_EQ(actual.size(), expected.size());
+          EXPECT_EQ(std::memcmp(actual.data(), expected.data(), actual.size()), 0) << role << " of step " << k;
+          ++uploads;
+        }
       }
+      EXPECT_EQ(uploads, 2u);
       ASSERT_GT(report[1], 0u);
       ASSERT_GT(report[5], 0u);
       if (!replay && k == 3) {
@@ -182,7 +197,7 @@ TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
       ASSERT_TRUE(record(instance, 0, *rec, d, ctx, &why)) << why;
 
       ASSERT_NO_FATAL_FAILURE(check_fold(instance, *ctx.plan, replay));
-      ASSERT_NO_FATAL_FAILURE(pools.inject(*trace, *rec, instance, replay));
+      ASSERT_NO_FATAL_FAILURE(pools.inject(*trace, *rec, instance, frame->view3d, replay));
       std::vector<gpu::SegmentRef> refs;
       for (U k = 0; k < u.graph.segments.size(); ++k) refs.push_back({rec, k});
       UnitOutcome out(refs.size(), {false, gpu::Outcome::Completed, {}});
