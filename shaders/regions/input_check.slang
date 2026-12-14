@@ -21,19 +21,33 @@ void csView(uint3 t : SV_DispatchThreadID) {
     bool mover = p.x >= v.x && p.x < v.x + 6 && p.y >= 9 && p.y < 19;
     bool edge = p.y == 1u || p.y == 9u;
     float light = mover ? 2.0 : 0.0;
+    if (v.extent.x >= 1920u) {
+        bool active = all(p < v.extent / 2u);
+        light += float((p.x * 31u + p.y * 17u + (active ? v.x : 0u)) % 253u) / 64.0;
+        edge = edge || (i % 16u == 13u);
+    }
     v.ow[p] = float4(0, 0, 0, 1);
     v.s[p] = float4(light, 0, 0, 0);
-    v.edge[p] = edge ? i + 1u : 0u;
+    // Two fully unresolved rows and one edge per 16 pixels on every other
+    // row (benchmark widths are divisible by 16). Keep dense image order.
+    uint record = i;
+    if (v.extent.x >= 1920u) {
+        uint full = uint(p.y > 1u) + uint(p.y > 9u);
+        uint stride = v.extent.x / 16u;
+        record = p.y * stride + full * (v.extent.x - stride)
+               + ((p.y == 1u || p.y == 9u) ? p.x : p.x / 16u);
+    }
+    v.edge[p] = edge ? record + 1u : 0u;
     v.depth[p] = mover ? 0.5 : 0.0;
     // Only sample zero has green light. The overlay occludes just this sample.
-    for (uint j = 0; j < 4u; ++j) {
+    if (edge || v.extent.x < 1920u) for (uint j = 0; j < 4u; ++j) {
         uint rg = (mover ? 0x4000u : 0u) | (j == 0 ? 0x40000000u : 0u);
         // Display red 1/2 in one of three equally weighted samples: 8 adds of
         // its binary32 contribution and a division round differently from one.
         if (p.y == 1u && p.x == 0u)
-            v.store[i * 4u + j] = uint4(j == 1u ? 0x3800u : 0u, 0u, 0u, 0u);
+            v.store[record * 4u + j] = uint4(j == 1u ? 0x3800u : 0u, 0u, 0u, 0u);
         else
-            v.store[i * 4u + j] = uint4(0u, 0x3c000000u, rg, 0u);
+            v.store[record * 4u + j] = uint4(0u, 0x3c000000u, rg, 0u);
     }
     if (v.id != 0u) v.entity[p] = mover ? v.id : 0u;
 }

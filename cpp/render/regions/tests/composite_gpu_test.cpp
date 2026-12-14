@@ -2,7 +2,11 @@
 // display-linear readback sink. The colour and ID comparisons are same-executor.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
+#include <chrono>
+#include <cstdlib>
+#include <cstdio>
 #include <cstring>
 
 #include "palladion/gpu/testkit.h"
@@ -16,7 +20,8 @@ namespace palladion::render::regions {
 namespace {
 using namespace graph;
 namespace tk = gpu::testkit;
-constexpr U width = 65, height = 33;
+U width = 65, height = 33;
+bool bench = false;
 using A = std::uint64_t;
 struct ViewPush {
   A store;
@@ -40,8 +45,9 @@ struct Inputs : CompositeFrame {
   Inputs(const scene::FrameDescription& d, const schema::PresetSettingsT& s, bool local, bool shrink)
       : CompositeFrame(d, s, [&](size_t i, U k) {
           const U x = U(d.scene3->draws[i].model[k][12]);
+          if (bench) return local ? Rect{0, 0, s.output_width/2, s.output_height/2} : Rect{0, 0, s.output_width, s.output_height};
           return shrink ? Rect{0, 0, 1, 1} : Rect{x, 9, x + 6, 19};
-        }, local), desc(d) {}
+        }, local || bench), desc(d) {}
 };
 
 enum Producer { View, Overlay, Capture };
@@ -65,6 +71,14 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
     if (nodes[0].ids) p.uses.push_back({SlotRef::output(Port::Ids), gpu::Access::Write, gpu::kStageCompute});
     f.passes.push_back(p);
     return f;
+  };
+  if (what == View) impl.exec.sizes = [](const SizeContext& c) {
+    Sizes s;
+    if (c.width >= 1920) {
+      if (c.width % 16 || c.height < 10) s.error = "unexpected benchmark dimensions";
+      else s.outputs = {{0,0,0,0,64ull * (2*c.width + (c.height-2)*(c.width/16))}};
+    }
+    return s;
   };
   impl.exec.record = [what](RecordContext& c) {
     auto* e = c.open();
@@ -101,6 +115,8 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
 struct Output {
   std::vector<std::array<float, 4>> picture;
   std::vector<U> ids;
+  double ms = 0, record = 0, instance = 0;
+  U bands = 0;
 };
 
 struct Runner {
@@ -112,6 +128,12 @@ struct Runner {
            U rows = 0) {
     auto p = builtin_preset("preview", *registry);
     ASSERT_TRUE(p);
+    if (bench) {
+      auto t = std::make_unique<schema::TuningEntryT>();
+      t->name = "timed";
+      t->value = 1;
+      p->tuning->entries.push_back(std::move(t));
+    }
     auto band = std::make_unique<schema::TuningEntryT>();
     band->name = "band_bytes";
     band->value = rows * width * (ids ? 36u : 32u);  // two float4 outputs, optional picking
@@ -122,6 +144,7 @@ struct Runner {
     s.output_height = height;
     s.view_transform = std::move(view);
     Inputs data(d, s, local, shrink);
+    if (bench && steps == 8) { ASSERT_TRUE(data.single_run()); }
     EXPECT_EQ(data.local(), local && steps >= 3 && d.overlay.size() <= 1);
     std::string why;
     const auto preset = resolve_preset(*p, *registry, device.deviceClass(), device.facts(), &why);
@@ -143,7 +166,10 @@ struct Runner {
     ctx.pipelines = pipelines;
     ctx.device = &device;
     ctx.frame = static_cast<const CompositeFrame*>(&data);
+    using Clock = std::chrono::steady_clock;
+    auto before = Clock::now();
     const auto inst = instantiate(ctx);
+    result.instance = std::chrono::duration<double,std::milli>(Clock::now() - before).count();
     ASSERT_TRUE(inst.instance) << inst.error;
     ASSERT_EQ(inst.instance->units.size(), 1u);
     const auto& unit = inst.instance->units[0];
@@ -152,6 +178,7 @@ struct Runner {
       const auto& run = unit.runs.front();
       ASSERT_EQ(run.works.size(), 2u);
       ASSERT_EQ(run.band_rows, rows);
+      result.bands = run.bands;
       ASSERT_EQ(run.bands, (height + rows - 1) / rows);
     } else {
       ASSERT_TRUE(unit.runs.empty());
@@ -159,9 +186,11 @@ struct Runner {
     auto a = device.admit(device.frameBudget(), unit.reservation);
     ASSERT_TRUE(a.frame) << a.what;
     ASSERT_TRUE(prepare(*inst.instance, 0, *a.frame, ctx, &why)) << why;
+    before = Clock::now();
     auto rec = device.record(a.frame, unit.graph, unit.bindings, unit.labels);
     ASSERT_EQ(rec->state(), gpu::RecordingState::Recording) << rec->refusal();
     ASSERT_TRUE(record(*inst.instance, 0, *rec, device, ctx, &why)) << why;
+    result.record = std::chrono::duration<double,std::milli>(Clock::now() - before).count();
     ASSERT_EQ(unit.graph.segments.size(), 1u);
     result.picture.resize(width * height);
     if (ids) result.ids.resize(width * height);
@@ -183,6 +212,21 @@ struct Runner {
     const auto serial = device.submit({&seg, 1});
     ASSERT_NE(serial, 0u) << rec->refusal();
     device.wait(serial);
+    if (bench) {
+      std::vector<A> stamps;
+      for (U i = 0; i < unit.passes.size(); ++i) {
+        const auto& at = unit.passes[i];
+        if (at.kind != PassSite::Kind::Timestamp) continue;
+        auto& work = inst.instance->works[at.work];
+        if (work.implementation != "motion.composite" && work.implementation != "check.engine.encode") continue;
+        auto t = rec->timestamp(i);
+        ASSERT_TRUE(t && *t != gpu::kTimestampNotYet);
+        stamps.push_back(*t);
+      }
+      ASSERT_EQ(stamps.size(), 2u);
+      ASSERT_GT(stamps.back(), stamps.front());
+      result.ms = double(stamps.back()-stamps.front()) * 1e-6;
+    }
     a.frame->release();
     ASSERT_EQ(captured, ids ? 3u : 1u);
   }
@@ -191,7 +235,7 @@ struct Runner {
 std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool split, U id) {
   scene::DescriptionBuilder builder;
   scene::View v;
-  v.frame_size = {width, height};
+  v.frame_size = {float(width), float(height)};
   constexpr scene::Mat4 identity{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
   v.steps.push_back({identity, schema::Projection::Perspective, 1, 0, .1f, 100.f});
   builder.view(v);
@@ -201,7 +245,7 @@ std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool 
   for (U k = 0; k < (moving ? n : 1); ++k) {
     auto pose = identity;
     // A disjoint column on two tile rows, in the ragged rightmost group.
-    pose[12] = float(k == 6 ? width - 3 : 3 + k * 2);
+    pose[12] = float(!bench && k == 6 ? width - 3 : 3 + k * 2);
     m.model.push_back(pose);
   }
   builder.draw3(m);
@@ -249,7 +293,7 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
   // The background is an actual input even with both optional lists absent.
   scene::DescriptionBuilder empty;
   scene::View background;
-  background.frame_size = {width, height};
+  background.frame_size = {float(width), float(height)};
   background.background = {128, -128, 0};
   background.steps.push_back({{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}});
   empty.view(background);
@@ -302,6 +346,76 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
         ASSERT_NO_FATAL_FAILURE(runner.run(*scene, n, view, true, true, true, wrong));
         EXPECT_NE(std::memcmp(full.picture.data(), wrong.picture.data(), width * height * 16), 0);
       }
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+TEST(BandCost, Matrix) {
+  const bool timing = std::getenv("PLD_TIME_BAND") != nullptr;
+  auto opts = tk::options();
+  opts.validation = !timing;
+  PLD_GPU_OPEN(d, opts);
+  if (timing) {
+    ASSERT_FALSE(d->validationState().on());
+  } else {
+    ASSERT_TRUE(d->validationState().api);
+    if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
+  }
+  Registry r;
+  register_today_kinds(r);
+  register_engine_forms(r);
+  register_graph_tuning(r);
+  register_composite(r);
+  Component sink;
+  sink.name = "pixels";
+  sink.kind = gpu::SlotKind::Bytes;
+  sink.memory = gpu::Memory::Readback;
+  sink.record_bytes = 16;
+  ASSERT_TRUE(r.add_form({"check.out", {sink}, "exact"}));
+  fixture(r, View, "engine.view3d", {kY10, kIds, {}}, "csView");
+  fixture(r, Overlay, "engine.overlay2d", {kOverlay, kIds, {}}, "csOverlay");
+  fixture(r, Capture, "engine.encode", {"check.out", "", {{kPicture}}}, "csCapture");
+  Runner runner{*d, r.freeze(), {}};
+  std::string why;
+  runner.pipelines = Pipelines::warm(*runner.registry, *d, nullptr, &why);
+  ASSERT_TRUE(runner.pipelines) << why;
+  bench = true;
+  for (U w : {1920u, 3840u}) for (U mode : {0u, 1u, 2u}) {
+    width = w;
+    height = 9 * width / 16;
+    const U n = mode ? 8 : 1;
+    const auto desc = scene_for(n, true, false, 42);
+    const U row = width * 36u;
+    const U rows[] = {height, (16u<<20)/row, (4u<<20)/row, (1u<<20)/row};
+    struct Arm { std::vector<double> gpu, cpu, build; Output out; };
+    Arm arms[4];
+    for (U j = 0; j < (timing ? 20u : 1u); ++j) {
+      for (U k = 0; k < 4; ++k) {
+        U id = (j + (j < 12 ? k : 3 - k)) % 4;
+        Arm& a = arms[id];
+        ASSERT_NO_FATAL_FAILURE(runner.run(*desc, n, "AgX", mode == 2, false, true, a.out, rows[id]));
+        if (j >= 4 || !timing) {
+          a.gpu.push_back(a.out.ms);
+          a.cpu.push_back(a.out.record);
+          a.build.push_back(a.out.instance);
+        }
+      }
+      ASSERT_EQ(arms[0].out.ids[10*width+3], 42u);
+      ASSERT_EQ(arms[0].out.ids[10*width+4], 43u);
+      for (U k = 1; k < 4; ++k) {
+        ASSERT_EQ(arms[k].out.ids, arms[0].out.ids);
+        ASSERT_EQ(std::memcmp(arms[0].out.picture.data(), arms[k].out.picture.data(), width*height*16), 0);
+      }
+    }
+    auto median = [](auto t) {
+      std::sort(t.begin(), t.end());
+      return (t[(t.size()-1)/2]+t[t.size()/2])/2;
+    };
+    for (U k = 0; k < 4; ++k) {
+      auto& a = arms[k];
+      std::printf("BAND w=%u mode=%u rows=%u bands=%u gpu=%.5f record=%.5f instance=%.5f exact\n",
+                  width,mode,rows[k],a.out.bands,median(a.gpu),median(a.cpu),median(a.build));
     }
   }
   EXPECT_TRUE(tk::noErrors(*d));
