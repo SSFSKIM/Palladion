@@ -588,6 +588,48 @@ TEST(Prepare, AContinuedUnitsWorkHandedOtherSizesIsRunAgain) {
   EXPECT_EQ(*s.calls, 2u);
 }
 
+TEST(Prepare, AContinuedUnitWhoseLastAttemptSubmittedNothingWritesAgain) {
+  StreamRetry s;
+  World w(false, DeviceClass::VulkanCore, s.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
+  Runner run(*w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 500));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(*s.calls, 1u);
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  EXPECT_FALSE(rt.instance->units[0].written.empty());
+
+  // The retry is prepared (its regions may be rewritten, by another work when its pick changed) and submits nothing:
+  // the next retry does not know which work's bytes its regions hold, so it writes them again.
+  run.before = nullptr;
+  const std::vector<UnitOutcome> second_out = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(second_out.size(), 1u) << e;
+  ASSERT_EQ(*s.calls, 1u);
+  std::vector<UnitOutcome> none = second_out;
+  for (SegmentOutcome& o : none[0]) o.submitted = false;
+  const Instantiated unsure = retry(*rt.instance, none, ctx);
+  ASSERT_TRUE(unsure.instance) << unsure.error;
+  EXPECT_TRUE(unsure.instance->units[0].written.empty());
+  const std::vector<UnitOutcome> again = run.run(*unsure.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+  EXPECT_EQ(*s.calls, 2u);
+}
+
 TEST(Prepare, AUnitThatDoesNotContinueWritesItsStreamSlots) {
   StreamRetry s;
   World w(false, DeviceClass::VulkanCore, s.options());
