@@ -3,6 +3,7 @@
 // three cases. Every fixture equals production and the description's oracle in every mode of
 // `--all-modes` with the self-check on (corpus.h expect_same), where every exact world made on demand
 // is compared bit for bit with the full evaluation; the counters say which test decided.
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -938,6 +939,8 @@ TEST(SceneCarry, ADeepZoomRealizesOnlyTheRecordsItDrawsPlain) {
   ASSERT_GT(c.exact_written, 150u);  // most of them past the switch
   ASSERT_LT(c.exact_written, 300u);  // and some drawn plain
   EXPECT_EQ(c.plain_forms_made, 300u);
+  // Its nodes' forms are made into its run's form, contiguous: one form published, none per node.
+  EXPECT_EQ(o->realized().forms, 1u);
   // Two records (fill and stroke) for each node drawn plain, and none for the others.
   EXPECT_EQ(o->realized().draws.size(), 2 * (300 - c.exact_written));
   EXPECT_GT(c.run_nodes_appended, 0u);
@@ -1031,6 +1034,59 @@ TEST(SceneCarry, WorkersRealizeADeepRunsRecordsLateAtOnceFromWhatIsPublished) {
   const RealizedSlots after = o->realized();
   ASSERT_EQ(after.draws, before.draws);  // the same records, at the same addresses
   for (std::size_t r = 0; r < before.draws.size(); ++r) EXPECT_EQ(draw2_encoding(*before.draws[r]), encodings[r]);
+}
+
+/// D19's exact stroke readers (readers.h) call cpp/eval's stroke_width, stroke_reach and
+/// drawn_half_extents on a node holding only a StrokeWidth and a stroke scale. That holds while those
+/// functions read nothing else of a node: each gives the same bits on every node of a scene and on the
+/// node with every other value scrambled. And the readers on values made on demand give what the
+/// functions give on a whole copy of the node holding them.
+TEST(SceneCarry, TheExactStrokeReadersReadOnlyAStrokeWidthAndAStrokeScaleOfANode) {
+  const auto b = deep_zoom();
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  auto e = eval::SceneEvaluator::create(*b->container, d);
+  ASSERT_TRUE(e) << messages(d);
+  const eval::SceneEvaluator::Impl& impl = eval::impl_of(*e);
+  const eval::EvaluatedScene sc = impl.evaluate(e->step_times(3, 1)[0]);
+  constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+  auto bits = [](double v) { return std::bit_cast<std::uint64_t>(v); };
+  std::size_t strokes = 0;
+  for (std::uint32_t i = 0; i < sc.nodes.size(); ++i) {
+    const eval::EvaluatedNode& n = sc.nodes[i];
+    eval::EvaluatedNode scrambled;  // every value but the two read: NaN, flipped or empty
+    for (auto& row : scrambled.properties) row = {nan, nan, nan, nan};
+    scrambled.properties[std::size_t(P::StrokeWidth)] = n[P::StrokeWidth];
+    scrambled.stroke_scale = n.stroke_scale;
+    scrambled.world.fill(nan);
+    scrambled.local.fill(nan);
+    scrambled.visible = !n.visible;
+    scrambled.opacity = nan;
+    scrambled.embedding = S::Embedding::Curve3D;
+    scrambled.domain = S::RadiometricDomain::SceneReferred;
+    scrambled.bounds = eval::Bounds{{nan, nan, nan}, {nan, nan, nan}};
+    scrambled.local_bounds = scrambled.bounds;
+    EXPECT_EQ(bits(eval::stroke_width(scrambled)), bits(eval::stroke_width(n))) << "node " << i;
+    EXPECT_EQ(bits(eval::stroke_reach(impl, scrambled, i)), bits(eval::stroke_reach(impl, n, i))) << "node " << i;
+    const auto h = eval::drawn_half_extents(impl, n, i), hs = eval::drawn_half_extents(impl, scrambled, i);
+    EXPECT_EQ(bits(hs[0]), bits(h[0])) << "node " << i;
+    EXPECT_EQ(bits(hs[1]), bits(h[1])) << "node " << i;
+    // The readers on values made on demand, a stroke scale other than the node's own.
+    detail::ExactValues x;
+    x.world = n.world;
+    x.stroke_scale = n.stroke_scale * 3 + 0.5;
+    x.bounds = n.bounds;
+    x.check = true;  // the self-check's own comparison with the whole copy, too
+    const detail::NodeRef r{n, i, true, &x};
+    const eval::EvaluatedNode whole = detail::with_exact(r);
+    EXPECT_EQ(bits(detail::stroke_width(r, detail::Reader::W7)), bits(eval::stroke_width(whole))) << "node " << i;
+    EXPECT_EQ(bits(detail::stroke_reach(impl, r, detail::Reader::W2)), bits(eval::stroke_reach(impl, whole, i)));
+    const auto hr = detail::drawn_half_extents(impl, r, detail::Reader::W2), hw = eval::drawn_half_extents(impl, whole, i);
+    EXPECT_EQ(bits(hr[0]), bits(hw[0])) << "node " << i;
+    EXPECT_EQ(bits(hr[1]), bits(hw[1])) << "node " << i;
+    strokes += n[P::StrokeWidth][0] != 0;
+  }
+  EXPECT_GE(strokes, 300u);
 }
 
 }  // namespace

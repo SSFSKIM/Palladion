@@ -260,10 +260,11 @@ class Writer {
   const NodeRecords& resident_records(std::uint32_t i);
   const ResidentOverlay& resident_overlay();
   const RunRecords& resident_run(std::uint32_t run);
-  /// D19: a resident node's plain form, and a run's form, made without any record (each published
-  /// once, as the records are); a node's records are then realized when a step first draws it plain.
-  const PlainForm& resident_form(std::uint32_t i);
+  /// D19: a run's form, its nodes' plain forms inline, made without any record (published once, as the
+  /// records are); a node's records are then realized when a step first draws it plain.
   const RunForm& resident_run_form(std::uint32_t run);
+  /// D19: resident node i's plain form, made in `out` (into its run's form, or again by the self-check).
+  void make_form(std::uint32_t i, PlainForm& out);
   bool inexact_resident(std::uint32_t i) const { return !o_.inexact.empty() && o_.inexact[i]; }
   const ConstantGeometry& constant_geometry(const NodeRef& r);
   template <class T>
@@ -313,6 +314,7 @@ class Writer {
   std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;
   std::vector<std::optional<EvaluatedScene>> own_full_;  // full_node's, by scene, when the frame lends none
   std::vector<std::uint32_t> chain_;  // exact_values' scratch: a node and its ancestors below the group
+  mutable std::vector<std::uint32_t> below_chain_;  // width_below_group's scratch, the same
   bool finite_ = true;
   /// K5.d's cheap test (Realizer::keeps_plain): whether node i's draw at `transform` keeps the
   /// plain form before anything is looked up (the form; a resource's and a path's own bounds).
@@ -333,7 +335,7 @@ class Writer {
   };
   std::unordered_map<std::uint32_t, Cut> cuts_;
   std::vector<std::pair<const Scene*, detail::HeaderRange>> header_range_;  // header_in_range's answers, by scene
-  bool form_only_ = false;       // draws() stops at the plain form (resident_form)
+  bool form_only_ = false;       // draws() stops at the plain form (make_form)
   bool drew_by_range_ = false;   // the last draws() wrote a draw in view own at exceptional values
   bool step_header_ok_ = true;   // the step overlay_step writes: its header within its budget
   // K5.d's form, read once a frame as Realizer reads it (the tests alone change it).

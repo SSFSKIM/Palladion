@@ -51,6 +51,9 @@ struct ExactValues {
   eval::Mat4 world{};
   double stroke_scale = 0;
   eval::Bounds bounds;
+  /// The self-check: each stroke read from these values is also made from a whole copy of the node
+  /// (with_exact) and compared bit for bit.
+  bool check = false;
 };
 
 struct NodeRef {
@@ -67,6 +70,13 @@ struct NodeRef {
 /// node: a copy, made only where one of them is called on such a reference.
 eval::EvaluatedNode with_exact(const NodeRef& r);
 
+/// The cpp/eval stroke functions on a node with values made on demand, without the copy: each is
+/// called on a node holding only what it reads of one (StrokeWidth and the stroke scale), and under
+/// the self-check (ExactValues::check) compared with its result on with_exact's copy.
+double exact_stroke_width(const NodeRef& r);
+double exact_stroke_reach(const eval::SceneEvaluator::Impl& e, const NodeRef& r);
+std::array<double, 2> exact_drawn_half_extents(const eval::SceneEvaluator::Impl& e, const NodeRef& r);
+
 inline const eval::Mat4& world(const NodeRef& r, Reader reader) {
   if (!r.exact) inexact_read(r.i, "world transform", reader);
   return r.x ? r.x->world : r.n.world;
@@ -82,17 +92,17 @@ inline double stroke_scale(const NodeRef& r, Reader reader) {
 /// eval::stroke_width: StrokeWidth times the node's inherited stroke scale.
 inline double stroke_width(const NodeRef& r, Reader reader) {
   if (!r.exact) inexact_read(r.i, "stroke scale", reader);
-  return r.x ? eval::stroke_width(with_exact(r)) : eval::stroke_width(r.n);
+  return r.x ? exact_stroke_width(r) : eval::stroke_width(r.n);
 }
 /// eval::stroke_reach: the stroke's width as written, times its join's or cap's factor.
 inline double stroke_reach(const eval::SceneEvaluator::Impl& e, const NodeRef& r, Reader reader) {
   if (!r.exact) inexact_read(r.i, "stroke scale", reader);
-  return r.x ? eval::stroke_reach(e, with_exact(r), r.i) : eval::stroke_reach(e, r.n, r.i);
+  return r.x ? exact_stroke_reach(e, r) : eval::stroke_reach(e, r.n, r.i);
 }
 /// eval::drawn_half_extents: the box about the view grown by the stroke's reach.
 inline std::array<double, 2> drawn_half_extents(const eval::SceneEvaluator::Impl& e, const NodeRef& r, Reader reader) {
   if (!r.exact) inexact_read(r.i, "stroke scale", reader);
-  return r.x ? eval::drawn_half_extents(e, with_exact(r), r.i) : eval::drawn_half_extents(e, r.n, r.i);
+  return r.x ? exact_drawn_half_extents(e, r) : eval::drawn_half_extents(e, r.n, r.i);
 }
 /// eval::drawn_path. It reads the world and the stroke scale only for a clipped curve (its first
 /// branch returns any other node's path and local bounds as they are), so only a clipped curve's

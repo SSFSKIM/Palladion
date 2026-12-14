@@ -44,8 +44,8 @@ cpp/scene/src/math_identity.cpp 0
 cpp/scene/src/memo.h 0
 cpp/scene/src/open.cpp 0
 cpp/scene/src/program.h 0
-cpp/scene/src/readers.cpp 4
-cpp/scene/src/readers.h 18
+cpp/scene/src/readers.cpp 15
+cpp/scene/src/readers.h 21
 cpp/scene/src/scene_cache.cpp 0
 cpp/scene/src/varies.cpp 11
 cpp/scene/src/verify.cpp 0

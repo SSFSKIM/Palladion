@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cstdint>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -17,17 +19,27 @@
 namespace palladion::scene::detail {
 
 ExponentCost exponent_cost(double x) {
+  // From the bits, as frexp gives it: e = floor(log2 |x|), so 2^e <= |x| < 2^(e+1); the cost up is
+  // e + 1, or e for a power of two (the significand's fraction zero), and down -e.
   ExponentCost c;
-  if (!std::isfinite(x)) {
+  const std::uint64_t b = std::bit_cast<std::uint64_t>(x);
+  const int field = int(b >> 52 & 0x7ff);
+  const std::uint64_t fraction = b & ((std::uint64_t{1} << 52) - 1);
+  if (field == 0x7ff) {
     c.finite = false;
     return c;
   }
-  if (x == 0) return c;
-  int f = 0;
-  const double m = std::frexp(x, &f);  // |m| in [1/2, 1): 2^(f-1) <= |x| < 2^f (exact)
-  const int e = f - 1;
-  const int up = std::fabs(m) == 0.5 ? e : f;
-  c.up = std::max(0, up);
+  int e = 0;
+  bool power = false;
+  if (field == 0) {  // a subnormal: fraction x 2^-1074
+    if (fraction == 0) return c;
+    e = (63 - std::countl_zero(fraction)) - 1074;
+    power = (fraction & (fraction - 1)) == 0;
+  } else {
+    e = field - 1023;
+    power = fraction == 0;
+  }
+  c.up = std::max(0, power ? e : e + 1);
   c.down = std::max(0, -e);
   return c;
 }

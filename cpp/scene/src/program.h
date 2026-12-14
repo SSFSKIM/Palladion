@@ -162,7 +162,7 @@ struct PlainForm {
 
 /// A resident node's records. D19: for a node whose world is not exact these are its plain form's
 /// draws, realized only when a step first draws it plain; its form, which every step's decision reads,
-/// is realized apart (Resident::forms), without the narrowing.
+/// is realized apart (in its run's RunForm), without the narrowing.
 struct NodeRecords {
   std::vector<Draw2> draws;
   bool unresolved = false;
@@ -180,15 +180,19 @@ struct ResidentOverlay {
 };
 
 /// D19's half of a run of resident nodes (the run's nodes whose world is not exact): their places in
-/// the run; of them, those decided per step; and the stretches (D19's kept stretches) of at most
-/// kStretch consecutive places, each with the entry-wise largest q of its nodes the switch applies
-/// to, which certifies them all at once. Made from the nodes' forms when a frame first reaches the
-/// run, before any of its records: a step whose decisions draw few of its nodes plain realizes only
-/// theirs (Writer::run_span).
+/// the run and their plain forms, made inline in place order (no form of its own per node, so a step's
+/// decisions read them contiguously); of them, those decided per step; and the stretches (D19's kept
+/// stretches) of at most kStretch consecutive places, each with the entry-wise largest q of its nodes
+/// the switch applies to, which certifies them all at once. Made from the nodes' values when a frame
+/// first reaches the run, before any of its records: a step whose decisions draw few of its nodes
+/// plain realizes only theirs (Writer::run_span).
 struct RunForm {
-  std::vector<std::uint32_t> inexact, per_step;
+  std::vector<std::uint32_t> inexact;  // places in the run
+  std::vector<PlainForm> forms;        // parallel to `inexact`
+  std::vector<std::uint32_t> per_step;  // indices into `inexact`
   struct Stretch {
-    std::uint32_t from = 0, to = 0;
+    std::uint32_t from = 0, to = 0;    // places
+    std::uint32_t first = 0, last = 0;  // indices into `inexact`: its nodes the switch applies to among [first, last)
     std::array<double, 4> q{};
   };
   std::vector<Stretch> stretches;
@@ -246,18 +250,16 @@ class Slot {
 /// references (B13).
 struct Resident {
   Resident(std::size_t nodes, std::size_t runs)
-      : records(new Slot<NodeRecords>[nodes]), forms(new Slot<PlainForm>[nodes]),
-        geometry(new Slot<ConstantGeometry>[nodes]), runs(new Slot<RunRecords>[runs]),
+      : records(new Slot<NodeRecords>[nodes]), geometry(new Slot<ConstantGeometry>[nodes]), runs(new Slot<RunRecords>[runs]),
         run_forms(new Slot<RunForm>[runs]), count(nodes) {}
   std::unique_ptr<Slot<NodeRecords>[]> records;        // per node with record_resident
-  std::unique_ptr<Slot<PlainForm>[]> forms;            // D19: per such node whose world is not exact
   std::unique_ptr<Slot<ConstantGeometry>[]> geometry;  // per node with constant_geometry
   std::unique_ptr<Slot<RunRecords>[]> runs;            // per run of OpenedScene::Impl::walk
   std::unique_ptr<Slot<RunForm>[]> run_forms;          // D19: per such run
   Slot<ResidentOverlay> overlay;
   std::size_t count = 0;
   std::atomic<std::uint64_t> made{0}, dropped{0}, draws{0}, paths{0};
-  std::atomic<std::uint64_t> forms_made{0};  // D19's forms and run forms published (not counted in `made`)
+  std::atomic<std::uint64_t> forms_made{0};  // D19's run forms published (not counted in `made`)
 };
 
 /// The resident scene as a worker and the writer read it (D6): a view that owns no node over the

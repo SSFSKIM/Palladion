@@ -1,6 +1,7 @@
 // The readers' accessors (readers.h): the abort that names an inexact read (D19's first trap).
 #include "readers.h"
 
+#include <bit>
 #include <cstdio>
 #include <cstdlib>
 
@@ -39,6 +40,56 @@ eval::EvaluatedNode with_exact(const NodeRef& r) {
   out.stroke_scale = r.x->stroke_scale;
   out.bounds = r.x->bounds;
   return out;
+}
+
+namespace {
+
+/// What the three cpp/eval functions read of a node, at this code: eval::stroke_width (frame_snapshot.cpp)
+/// reads `properties[StrokeWidth][0]` and `stroke_scale`; eval::stroke_reach reads the node only through
+/// stroke_width (its join, miter limit and cap are the preparation's, `e.nodes[i]`); and
+/// eval::drawn_half_extents only through stroke_reach (and `e.frame_size`). So a node holding those two
+/// values, every other one never read, gives their results. One per thread, valid until this thread's next
+/// call. A change in cpp/eval that reads another value of the node fails
+/// SceneCarry.TheExactStrokeReadersReadOnlyAStrokeWidthAndAStrokeScaleOfANode by name, and the self-check
+/// (ExactValues::check) at every such read.
+const eval::EvaluatedNode& stroke_node(const NodeRef& r) {
+  thread_local eval::EvaluatedNode n;
+  n.properties[std::size_t(schema::PropertyId::StrokeWidth)] = r.n[schema::PropertyId::StrokeWidth];
+  n.stroke_scale = r.x->stroke_scale;
+  return n;
+}
+
+[[noreturn]] void stroke_differs(const NodeRef& r, const char* what) {
+  std::fprintf(stderr,
+               "palladion: N1 node %u's %s from its stroke values alone (D19) differs from the one read from a copy of "
+               "the whole node\n",
+               r.i, what);
+  std::abort();
+}
+
+bool same(double a, double b) { return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b); }
+
+}  // namespace
+
+double exact_stroke_width(const NodeRef& r) {
+  const double v = eval::stroke_width(stroke_node(r));
+  if (r.x->check && !same(v, eval::stroke_width(with_exact(r)))) stroke_differs(r, "stroke width");
+  return v;
+}
+
+double exact_stroke_reach(const eval::SceneEvaluator::Impl& e, const NodeRef& r) {
+  const double v = eval::stroke_reach(e, stroke_node(r), r.i);
+  if (r.x->check && !same(v, eval::stroke_reach(e, with_exact(r), r.i))) stroke_differs(r, "stroke reach");
+  return v;
+}
+
+std::array<double, 2> exact_drawn_half_extents(const eval::SceneEvaluator::Impl& e, const NodeRef& r) {
+  const std::array<double, 2> v = eval::drawn_half_extents(e, stroke_node(r), r.i);
+  if (r.x->check) {
+    const std::array<double, 2> w = eval::drawn_half_extents(e, with_exact(r), r.i);
+    if (!same(v[0], w[0]) || !same(v[1], w[1])) stroke_differs(r, "drawn half extents");
+  }
+  return v;
 }
 
 }  // namespace palladion::scene::detail

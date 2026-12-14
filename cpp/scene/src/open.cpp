@@ -458,6 +458,7 @@ RealizedSlots OpenedScene::realized() const {
   const std::shared_ptr<detail::Resident> r = impl_->generation(epoch);
   RealizedSlots out;
   out.pin = r;  // the pointers below are into this generation
+  out.forms = r->forms_made.load(std::memory_order_relaxed);
   for (std::size_t i = 0; i < r->count; ++i) {
     if (const detail::NodeRecords* x = r->records[i].get())
       for (const Draw2& d : x->draws) {

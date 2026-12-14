@@ -126,6 +126,7 @@ struct RealizedSlots {
   std::shared_ptr<const void> pin;
   std::vector<const Draw2*> draws;
   std::vector<const Path32*> paths;
+  std::uint64_t forms = 0;  // D19's forms published in this generation (a run's, its nodes' inline)
 };
 
 /// A memo's or cache's counters: made (outputs computed and offered to it), hits, misses,
