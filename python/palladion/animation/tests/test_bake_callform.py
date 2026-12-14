@@ -934,6 +934,25 @@ def test_a_live_read_in_a_step_is_refused_and_its_remedy_builds():
     assert value(step(f, remedy), f) == pytest.approx((1.0, 0.0, 0.0))
 
 
+@pytest.mark.parametrize("read", ["get_center", "get_fill_opacity", "get_x"])
+def test_a_saved_live_method_run_in_a_step_is_refused(read):
+    """A `.live` method saved before the step (`center = leader.live.get_center`) never reads
+    `live` in the call, and read the source alone, around the leader's shift in the same step:
+    refused when it runs, as `.live` read in the call is."""
+    leader, f = dot("leader"), dot("f")
+    saved = getattr(leader.live, read)
+
+    def follow(m):
+        leader.shift(C.RIGHT)
+        got = saved()
+        m.move_to(got if read == "get_center" else (got, 0.0, 0.0))
+
+    with pytest.raises(UpdaterRefused, match=r"reads <Dot key='leader'>\.live while it steps; in a step the object "
+                                             r"itself reads the frame's value, its edits in the step included\. Read "
+                                             r"<Dot key='leader'> itself\.$"):
+        step(f, follow)
+
+
 def test_an_at_start_read_in_a_step_is_refused_by_name():
     from palladion.mobject.animate import at_start
 
