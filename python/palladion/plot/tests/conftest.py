@@ -48,10 +48,11 @@ def pld_ir_build(tmp_path: Path):
         assert out.returncode == 0, out.stderr
         return json.loads(out.stdout.splitlines()[0])
 
-    def keys() -> list:
+    def keys(steps: int = 1) -> list:
         """The built package's drawn-content keys at every frame (`pld-ir keys`: view, tier1,
-        overlay), one per frame."""
-        out = subprocess.run([exe, "keys", str(tmp_path / "scene.pldn")], capture_output=True, text=True)
+        overlay), one per frame, with `steps` shutter steps per frame (`--steps`)."""
+        out = subprocess.run([exe, "keys", str(tmp_path / "scene.pldn"), "--steps", str(steps)], capture_output=True,
+                             text=True)
         assert out.returncode == 0, out.stderr
         rows = [json.loads(line) for line in out.stdout.splitlines() if line.strip()]
         return [(r["frame"], r["view"], r["tier1"], r["overlay"]) for r in rows]

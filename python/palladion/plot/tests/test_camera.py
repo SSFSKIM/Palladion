@@ -151,14 +151,16 @@ def test_animate_is_frame_changes(case, one_site) -> None:
 @pytest.mark.parametrize("case", range(len(ANIMATED)))
 def test_animate_draws_as_frame_changes(case, one_site, pld_ir_build) -> None:
     """On the default writer (C3 AD17 stage C) the frame's `.animate` and the stated frame
-    changes, each built by the engine, draw the same at every frame (`pld-ir keys`)."""
+    changes, each built by the engine, draw the same at every frame (`pld-ir keys`), at one
+    shutter step and at eight, so a difference of rate or interpolation inside a frame shows."""
     ours, theirs = ANIMATED[case]
     got = []
     for make in (ours, theirs):
         built = pld_ir_build(scene(items=lambda s, make=make: [make(s)]))
         assert built.returncode == 0, built.stderr
-        got.append(pld_ir_build.keys())
-    assert got[0] == got[1] and len(got[0]) > 1
+        got.append({n: pld_ir_build.keys(steps=n) for n in (1, 8)})
+    for n in (1, 8):
+        assert got[0][n] == got[1][n] and len(got[0][n]) > 1, f"at {n} steps"
 
 
 # The pinned Manim (0.20.1), a frame moved to (1, -0.5) at height 6, then the chain played
