@@ -2003,11 +2003,12 @@ namespace pressure {
 
 enum class P : uint8_t {
     Admit, AdmitHeld, Resume, Grow, Submit, Release, Complete, Reclaim, Cap, Uncap, Range, RangeHeld, ReleaseRange,
-    Product, ReleaseProduct, MakeSurface, ReleaseSurface, RangeMade
+    Product, ReleaseProduct, MakeSurface, ReleaseSurface, RangeMade, ProductMade, SurfaceMade, AdmitMade
 };
 const char* kPName[] = {"admit", "admit-held", "resume", "grow", "submit", "release", "complete", "reclaim", "cap",
                         "uncap", "range", "range-held", "release-range", "product",
-                        "release-product", "make-surface", "release-surface", "range-made"};
+                        "release-product", "make-surface", "release-surface", "range-made", "product-made",
+                        "make-surface-made", "admit-made"};
 
 struct AgentSpec {
     std::string name;
@@ -2100,6 +2101,8 @@ public:
             s.frame.reset();
             s.range.reset();
             s.heldRange.reset();
+            s.heldProduct.reset();
+            s.heldSurface.reset();
             s.product.reset();
             s.surface.reset();
             s.heldAnswer = {};  // a held admission joined above answered here: its frame must go before the device
@@ -2164,26 +2167,35 @@ public:
                 break;
             case P::Uncap:
                 t_->capMemory(~uint64_t(0));
-                capped_ = false, capOp_ = op_;
+                capped_ = false, capOp_ = liftOp_ = op_;
                 break;
             case P::Range: range(o.a, false); break;
             case P::RangeHeld: range(o.a, true); break;
             case P::RangeMade: range(o.a, true, detail::Core::ParkPoint::Made); break;
             case P::ReleaseRange: releaseRange(o.a); break;
-            case P::Product: product(o.a); break;
+            case P::Product: product(o.a, false); break;
+            case P::ProductMade: product(o.a, true); break;
+            case P::SurfaceMade: makeSurface(o.a, true); break;
+            case P::AdmitMade: admit(o.a, true, detail::Core::ParkPoint::Made); break;
             case P::ReleaseProduct:
                 st_[o.a].product.reset();
                 returns_.push_back({op_, Root::Derived});
                 deviceFreed();
                 break;
-            case P::MakeSurface: makeSurface(o.a); break;
+            case P::MakeSurface: makeSurface(o.a, false); break;
             case P::ReleaseSurface:
                 st_[o.a].surface.reset();
                 returns_.push_back({op_, Root::Surface});
                 deviceFreed();
                 break;
         }
+        liveFell();
         settle();
+    }
+    // Device memory the operation freed in all (a rollback of what another attempt made before a waiter sampled, say):
+    // a return to a waiter the device refused, when below what it held as that waiter sampled.
+    void liveFell() {
+        if (t_->liveBytes() < liveAt_[op_]) deviceFreed();
     }
 
     // Invariant (1): see the section's head.
@@ -2213,6 +2225,7 @@ public:
                         break;
                     default: break;
                 }
+                liveFell();
                 settle();
             };
             for (int i = 0; i < int(st_.size()); ++i)
@@ -2247,7 +2260,9 @@ public:
                             "(1) a creation left waiting while its retry is made");
         }
         for (int i = 0; i < int(st_.size()); ++i) {
-            if (st_[i].neverOp != last || last == 0) continue;
+            // Not judged when the device's cap was lifted after the attempt began (held, its never came after it): the
+            // drain then admits it on capacity no release gave back, which the layer cannot see.
+            if (st_[i].neverOp != last || last == 0 || liftOp_ >= st_[i].neverSince) continue;
             for (int k = 0; k < 3; ++k) {
                 ++op_;
                 const Admission a = d().admit(budgetOf(i), reservation(i));
@@ -2320,11 +2335,16 @@ private:
         std::shared_ptr<Product> product;
         std::shared_ptr<Surface> surface;
         int neverOp = -1;
+        int neverSince = -1;  // the operation its never's attempt began in
         std::string neverWhat;
         bool held = false;  // its admission is held at the pool's growth, or its range at its creation
         detail::Core::ParkPoint heldAt = detail::Core::ParkPoint::Growth;
         uint64_t heldEpoch = 0;  // a held range's: the epoch its owner read before the attempt
         std::shared_ptr<ResidentRange> heldRange;
+        enum class Held : uint8_t { Admit, Range, Product, Surface } heldKind = Held::Admit;
+        std::shared_ptr<Product> heldProduct;
+        std::shared_ptr<Surface> heldSurface;
+        uint64_t heldTicket = 0;  // a held surface creation's
         int heldOp = -1;
         std::thread th;
         Admission heldAnswer;
@@ -2346,6 +2366,8 @@ private:
     void sampled(int i, int since) {
         st_[i].since = since;
         st_[i].liveAtSince = liveAt_.count(since) ? liveAt_[since] : t_->liveBytes();
+        // Held, its refusal came as it was resumed (this operation): the device held then what it held as this began.
+        if (since < op_ && liveAt_.count(op_)) st_[i].liveAtSince = std::max(st_[i].liveAtSince, liveAt_[op_]);
     }
 
     bool enabled(P k, int i, bool anyHeld) const {
@@ -2355,9 +2377,12 @@ private:
         switch (k) {
             case P::Admit: return admits(i) && idle;
             case P::AdmitHeld: return admits(i) && idle && !anyHeld && a.surface < 0;
-            case P::Product: return a.product && !s.product && s.wait == Wait::None;
+            case P::Product: return a.product && !s.product && !s.held && s.wait == Wait::None;
+            case P::ProductMade: return a.product && !s.product && !s.held && s.wait == Wait::None && !anyHeld;
+            case P::SurfaceMade: return a.planes && !s.surface && !s.held && s.wait == Wait::None && !anyHeld;
+            case P::AdmitMade: return admits(i) && idle && !anyHeld && a.surface < 0;
             case P::ReleaseProduct: return bool(s.product);
-            case P::MakeSurface: return a.planes && !s.surface && s.wait == Wait::None;
+            case P::MakeSurface: return a.planes && !s.surface && !s.held && s.wait == Wait::None;
             case P::ReleaseSurface: return bool(s.surface);
             case P::RangeHeld:
             case P::RangeMade: return a.range && !s.range && !s.held && s.wait == Wait::None && !anyHeld;
@@ -2405,7 +2430,7 @@ private:
             return;
         }
         if (a.never) {
-            s.neverOp = op_, s.neverWhat = a.what;
+            s.neverOp = op_, s.neverSince = since, s.neverWhat = a.what;
             reached("an admission answered never");
             return;
         }
@@ -2417,12 +2442,13 @@ private:
         budgetOf(i).whenRoom(a.roomEpoch, [this, i] { logCall(i, Call::Room); });
     }
 
-    void admit(int i, bool hold) {
+    // Held at `at`: Growth, its growth held before the driver call; Made, after it.
+    void admit(int i, bool hold, detail::Core::ParkPoint at = detail::Core::ParkPoint::Growth) {
         St& s = st_[i];
         s.neverOp = -1;
         if (!hold) return answer(i, d().admit(budgetOf(i), reservation(i)), op_);
         detail::Core& core = detail::coreOf(d());
-        core.armPark(detail::Core::ParkPoint::Growth);
+        core.armPark(at);
         s.heldDone->store(false);
         const Reservation r = reservation(i);
         auto done = s.heldDone;
@@ -2434,27 +2460,30 @@ private:
             done->store(true);
         });
         bool parked = false;
-        for (int k = 0; k < 10000 && !parked && !done->load(); ++k)
-            parked = core.waitParked(detail::Core::ParkPoint::Growth, 1);
+        for (int k = 0; k < 10000 && !parked && !done->load(); ++k) parked = core.waitParked(at, 1);
         if (!parked) {
-            core.releasePark(detail::Core::ParkPoint::Growth);
+            core.releasePark(at);
             s.th.join();
             return answer(i, std::exchange(s.heldAnswer, {}), op_);
         }
-        s.held = true, s.heldOp = op_, s.heldAt = detail::Core::ParkPoint::Growth;
-        reached("an admission's growth held outside the lock");
+        s.held = true, s.heldOp = op_, s.heldAt = at, s.heldKind = St::Held::Admit;
+        reached(at == detail::Core::ParkPoint::Made ? "an admission's growth answer held after its driver call"
+                                                    : "an admission's growth held outside the lock");
     }
 
     void resume(int i) {
         St& s = st_[i];
-        if (s.heldAt == detail::Core::ParkPoint::Create || s.heldAt == detail::Core::ParkPoint::Made) {
+        if (s.heldKind != St::Held::Admit) {
             detail::coreOf(d()).releasePark(s.heldAt);
             s.th.join();
             s.held = false;
+            if (s.heldKind == St::Held::Product) return productAnswer(i, std::move(s.heldProduct), s.heldOp, true);
+            if (s.heldKind == St::Held::Surface)
+                return surfaceAnswer(i, std::move(s.heldSurface), s.heldTicket, s.heldOp, true);
             return rangeAnswer(i, std::move(s.heldRange), s.heldEpoch, s.heldOp, true);
         }
         const uint64_t made = t_->framePool().made;
-        detail::coreOf(d()).releasePark(detail::Core::ParkPoint::Growth);
+        detail::coreOf(d()).releasePark(s.heldAt);
         s.th.join();
         s.held = false;
         const bool heldMade = t_->framePool().made > made;
@@ -2521,9 +2550,11 @@ private:
     }
 
     bool reclaim() {
-        const uint64_t before = t_->liveBytes();
+        const uint64_t before = t_->liveBytes(), freed = t_->framePool().freed;
         d().reclaim();
         if (t_->liveBytes() >= before) return false;
+        // The frame pool's chunks freed are room in its pool (a bound's waiter's), whatever the device held.
+        if (t_->framePool().freed > freed) returns_.push_back({op_, Root::Frame});
         returns_.push_back({op_, Root::All, -1, t_->liveBytes(), true});
         reached("the reclaim step freed memory");
         return true;
@@ -2555,7 +2586,7 @@ private:
             s.th.join();
             return rangeAnswer(i, std::move(s.heldRange), epoch, op_, false);
         }
-        s.held = true, s.heldOp = op_, s.heldAt = at, s.heldEpoch = epoch;
+        s.held = true, s.heldOp = op_, s.heldAt = at, s.heldEpoch = epoch, s.heldKind = St::Held::Range;
         reached(at == detail::Core::ParkPoint::Made ? "a range's answer held after its driver call"
                                                      : "a range's reservation held while its memory is made");
     }
@@ -2578,39 +2609,82 @@ private:
         d().residentBudget().whenRoom(w_.agents[i].bare ? epoch : r->roomEpoch(), [this, i] { logCall(i, Call::Room); });
     }
 
-    void product(int i) {
+    // An operation run on its own thread and held at `at` (ParkPoint::Made: after its first driver call, before it
+    // takes the lock again): true when held, else it has run to its end.
+    template <class F>
+    bool holdAt(int i, detail::Core::ParkPoint at, St::Held kind, F op) {
         St& s = st_[i];
-        const uint64_t epoch = d().derivedBudget().roomEpoch();  // read before the attempt (Budget::whenRoom)
+        detail::Core& core = detail::coreOf(d());
+        core.armPark(at);
+        s.heldDone->store(false);
+        auto done = s.heldDone;
+        s.th = std::thread([op, done] {
+            op();
+            done->store(true);
+        });
+        bool parked = false;
+        for (int k = 0; k < 10000 && !parked && !done->load(); ++k) parked = core.waitParked(at, 1);
+        if (!parked) {
+            core.releasePark(at);
+            s.th.join();
+            return false;
+        }
+        s.held = true, s.heldOp = op_, s.heldAt = at, s.heldKind = kind;
+        return true;
+    }
+
+    std::shared_ptr<Product> makeProduct(int i) {
         ComponentDesc c;
         c.kind = SlotKind::Bytes, c.bytes = w_.agents[i].product, c.label = "c";
-        auto p = d().product(d().derivedBudget(), {c, c}, w_.agents[i].name);
+        return d().product(d().derivedBudget(), {c, c}, w_.agents[i].name);
+    }
+    void product(int i, bool hold) {
+        St& s = st_[i];
+        if (!hold) return productAnswer(i, makeProduct(i), op_, false);
+        std::shared_ptr<Product>* out = &s.heldProduct;
+        if (!holdAt(i, detail::Core::ParkPoint::Made, St::Held::Product, [this, i, out] { *out = makeProduct(i); }))
+            return productAnswer(i, std::move(s.heldProduct), op_, false);
+        reached("a product's answer held after its first driver call");
+    }
+    void productAnswer(int i, std::shared_ptr<Product> p, int since, bool wasHeld) {
+        St& s = st_[i];
         if (p->state() != ProductState::Refused) {
-            s.product = p;
+            s.product = std::move(p);
             return;
         }
-        reached(p->refusal().find("device") != std::string::npos ? "a product refused by the device"
-                                                                  : "a product refused by its budget");
+        const bool byDevice = p->refusal().find("device") != std::string::npos;
+        if (byDevice && wasHeld) returns_.push_back({op_, Root::Derived, s.heldOp});  // its reservation, rolled back
+        reached(byDevice ? "a product refused by the device" : "a product refused by its budget");
         s.wait = Wait::Room;
-        sampled(i, op_);
-        (void)epoch;
+        sampled(i, since);
         d().derivedBudget().whenRoom(p->roomEpoch(), [this, i] { logCall(i, Call::Room); });
     }
 
-    void makeSurface(int i) {
-        St& s = st_[i];
-        const uint64_t epoch = d().surfaceBudget().roomEpoch();
+    std::shared_ptr<Surface> createSurface(int i, uint64_t* ticket) {
         PlaneDesc pl;
         pl.kind = SlotKind::Bytes, pl.bytes = w_.agents[i].planes;
+        return t_->surface({pl, pl}, w_.agents[i].name, ticket);
+    }
+    void makeSurface(int i, bool hold) {
+        St& s = st_[i];
         uint64_t ticket = 0;
-        auto sf = t_->surface({pl, pl}, w_.agents[i].name, &ticket);
+        if (!hold) return surfaceAnswer(i, createSurface(i, &ticket), ticket, op_, false);
+        std::shared_ptr<Surface>* out = &s.heldSurface;
+        uint64_t* t = &s.heldTicket;
+        if (!holdAt(i, detail::Core::ParkPoint::Made, St::Held::Surface, [this, i, out, t] { *out = createSurface(i, t); }))
+            return surfaceAnswer(i, std::move(s.heldSurface), s.heldTicket, op_, false);
+        reached("a surface's answer held after its first driver call");
+    }
+    void surfaceAnswer(int i, std::shared_ptr<Surface> sf, uint64_t ticket, int since, bool wasHeld) {
+        St& s = st_[i];
         if (sf) {
-            s.surface = sf;
+            s.surface = std::move(sf);
             return;
         }
+        if (wasHeld) returns_.push_back({op_, Root::Surface, s.heldOp});  // its reservation, rolled back
         reached("a surface refused");
         s.wait = Wait::Room;
-        sampled(i, op_);
-        (void)epoch;
+        sampled(i, since);
         d().surfaceBudget().whenRoom(ticket, [this, i] { logCall(i, Call::Room); });
     }
 
@@ -2718,7 +2792,8 @@ public:
 
 private:
     bool capped_ = false;
-    int capOp_ = -1;  // the operation that last capped the device or lifted its cap
+    int capOp_ = -1;   // the operation that last capped the device or lifted its cap
+    int liftOp_ = -1;  // the operation that last lifted its cap
     std::unique_ptr<TraceDevice> t_;  // last: closed first, while what its hooks reach is alive
 };
 
@@ -2832,9 +2907,10 @@ PWorld poolWorld() {
     PWorld w;
     w.name = "pressure-pool";
     w.agents = {{"A", 56 * KiB}, {"B", 16 * KiB, 32 * KiB}, {"C", 8 * KiB}};
-    w.alphabet = {P::Admit, P::AdmitHeld, P::Resume, P::Release, P::Reclaim, P::Cap, P::Uncap};
+    w.alphabet = {P::Admit, P::AdmitHeld, P::AdmitMade, P::Resume, P::Release, P::Reclaim, P::Cap, P::Uncap};
     w.depth = 5;
     w.mustReach = {"an admission told to wait at the pool's bound", "an admission's growth held outside the lock",
+                   "an admission's growth answer held after its driver call",
                    "a growth held outside the lock refused by the device", "the reclaim step freed memory",
                    "an admission told to wait on the device's refusal", "an admission answered never"};
     return w;
@@ -2929,8 +3005,24 @@ PWorld creationWorld() {
     AgentSpec p{"P"}, q{"Q"};
     p.product = 8 * KiB, q.planes = 8 * KiB;
     w.agents = {p, q};
-    w.alphabet = {P::Product, P::ReleaseProduct, P::MakeSurface, P::ReleaseSurface, P::Reclaim, P::Cap, P::Uncap};
+    w.alphabet = {P::Product, P::ProductMade, P::Resume, P::ReleaseProduct, P::MakeSurface, P::SurfaceMade,
+                  P::ReleaseSurface, P::Reclaim, P::Cap, P::Uncap};
     w.depth = 5;
+    w.mustReach = {"a product refused by the device", "a surface refused",
+                   "a product's answer held after its first driver call",
+                   "a surface's answer held after its first driver call"};
+    return w;
+}
+// The creations beside a frame in flight (F, admitted as the world opens): while it is, a rollback's free goes to the
+// retire list and is released late, by a reclaim step, after a real return (a release once F is released) or with it.
+PWorld creationInFlightWorld() {
+    PWorld w = creationWorld();
+    w.name = "pressure-creations-in-flight";
+    AgentSpec f{"F", 4 * KiB};
+    f.admitted = true;
+    w.agents.push_back(f);
+    w.alphabet = {P::Product, P::ReleaseProduct, P::MakeSurface, P::ReleaseSurface, P::Release, P::Reclaim, P::Cap,
+                  P::Uncap};
     w.mustReach = {"a product refused by the device", "a surface refused"};
     return w;
 }
@@ -3010,6 +3102,7 @@ PWorld twoRootsWorld() {
 }
 TEST(Pressure, CreationsUnderACappedDevice) { explore(creationWorld()); }
 TEST(Pressure, AdmissionsOnTwoRootsUnderOneDevice) { explore(twoRootsWorld()); }
+TEST(Pressure, CreationsBesideAFrameInFlight) { explore(creationInFlightWorld()); }
 TEST(Pressure, AGrowthCircleUnderAChildBudget) { explore(childCircleWorld()); }
 TEST(Pressure, RangesWaitingOnABareEpoch) { explore(residentBareWorld()); }
 TEST(Pressure, AdmissionsOnTheResidentRootBesideHeldRanges) { explore(residentAdmitWorld()); }
@@ -3054,6 +3147,13 @@ const Named kNamed[] = {
     {"R6", surfaceRootsWorld, {"admit(X)", "admit(Y)", "release(X)"}, false},
     // D2: a release lands between a range's refusal by the device and its record (the device's state sampled after).
     {"D2", residentWorld, {"range(R1)", "cap", "range-made(R2)", "release-range(R1)", "resume(R2)"}, false},
+    // (a): a product's rollback released late (retired while F is in flight), after a real return (Q's surface).
+    {"LateRollback", creationInFlightWorld,
+     {"make-surface(Q)", "cap", "product(P)", "release(F)", "release-surface(Q)", "reclaim"}, true},
+    // D2 as a product: a release lands between its first part made and its second refused.
+    {"D2Product", creationWorld, {"make-surface(Q)", "cap", "product-made(P)", "release-surface(Q)", "resume(P)"}, false},
+    // D12's correction: another attempt's rollback on the retire list is room that can come back (C waits, not never).
+    {"OthersRollback", poolWorld, {"admit-made(B)", "cap", "resume(B)", "admit(C)"}, false},
     // D13: another root's frame in flight holds the device's memory: a wait, not never.
     {"D13", twoRootsWorld, {"admit(X)", "submit(X)", "release(X)", "cap", "admit(Y)"}, false},
 };
