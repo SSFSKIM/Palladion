@@ -10,6 +10,7 @@ refused when the scene is compiled, at the read's line, naming what changes it.
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from pathlib import Path
@@ -363,6 +364,9 @@ def test_a_read_of_a_line_with_tips_or_through_a_stale_view_keeps_its_refusal() 
         b.live.get_start()
 
 
+UNTRUSTED = "the scene plays a replacement that is not the SDK's own "
+
+
 class _Swap(P.AnimationGroup):
     """A group that declares its own replacement: `b` takes `a`'s slot."""
 
@@ -384,8 +388,9 @@ def test_a_group_that_declares_its_own_replacement_refuses_the_read() -> None:
     scene = Scene(fps=10)
     scene.add(a, d)
     scene.timeline = Sequential(_Swap(P.Wait(1), pair=(b, a)))
-    with pytest.raises(NotImplementedError, match=CHANGES + "_Swap .*morphs it") as raised:
+    with pytest.raises(NotImplementedError, match=UNTRUSTED + r"\(_Swap at .* declares its own `replaces`\)") as raised:
         scene.to_wire()
+    assert "Make the swap with the SDK's transforms" in str(raised.value)
     _at_line(str(raised.value), "get_end", read)
 
 
@@ -431,35 +436,6 @@ def test_a_read_made_while_a_wire_is_written_fails_the_wire() -> None:
 
 
 # -- the bounded read's cases --------------------------------------------------------------------
-class _LateSwap(P.AnimationGroup):
-    """Declares a replacement only once presence has asked what it introduces."""
-
-    def __init__(self, *members, pair=()):
-        super().__init__(*members)
-        self._pair, self.asked = pair, 0
-
-    def introduces(self):
-        self.swap = True
-        return []
-
-    def replaces(self):
-        self.asked += 1
-        return [self._pair] if getattr(self, "swap", False) else []
-
-
-def test_a_replacement_resolves_once_for_presence_and_the_proof() -> None:
-    """The compile reads each `replaces()` once: the proof and presence see the same pairs
-    (here none, so `a` stays drawn and the read of it holds), whatever a later call says."""
-    a, b = P.Line(P.LEFT, P.RIGHT), P.Line(P.DOWN, P.UP)
-    d = P.Dot().move_to(a.live.get_end())
-    swap = _LateSwap(P.Wait(1), pair=(b, a))
-    scene = Scene(fps=10)
-    scene.add(a, d)
-    scene.timeline = Sequential(swap)
-    scene.to_wire()
-    assert swap.asked == 1 and "replaces" not in vars(swap)  # one resolution, and the cache gone after
-
-
 def test_a_join_whose_anchors_differ_keeps_its_refusal() -> None:
     """Two curves 0.8 apart far from the origin are one subpath by the drawing's tolerance,
     which draws the second from the first's end: not served."""
@@ -588,7 +564,7 @@ def _group_swap():
     scene = Scene(fps=10)
     scene.add(a, d)
     scene.timeline = Sequential(_Swap(P.Wait(1), pair=(b, a)))
-    return scene, CHANGES + "_Swap .*morphs it", a
+    return scene, UNTRUSTED + r"\(_Swap at .* declares its own `replaces`\)", a
 
 
 def _shared_copy():
@@ -637,3 +613,294 @@ def test_the_wires_proof_alone_refuses_what_the_compile_would(make, monkeypatch)
     with pytest.raises(NotImplementedError, match=match):
         scene.to_wire()
     assert len(raised) == 1 and re.search(match, str(raised[0]))  # refused by the wire's proof
+
+
+# -- replacements trusted only from the SDK's own code, by identity (C3's ruling) ----------------
+class _LateSwap(P.AnimationGroup):
+    """Declares a replacement only once presence has asked what it introduces."""
+
+    def __init__(self, *members, pair=()):
+        super().__init__(*members)
+        self._pair = pair
+
+    def introduces(self):
+        self.swap = True
+        return []
+
+    def replaces(self):
+        return [self._pair] if getattr(self, "swap", False) else []
+
+
+def _swapped(item_of):
+    """A read of `a` and an item from `item_of(a, b)` that may swap `b` into `a`'s slot."""
+    a, b = P.Line(P.LEFT, P.RIGHT), P.Line(P.DOWN, P.UP)
+
+    def read():
+        return a.live.get_end()
+
+    d = P.Dot().move_to(read())
+    scene = Scene(fps=10)
+    scene.add(a, d)
+    scene.timeline = Sequential(item_of(a, b))
+    return scene, read
+
+
+def test_a_replaces_set_on_the_instance_serves_no_read() -> None:
+    def swap_of(a, b):
+        swap = _LateSwap(P.Wait(1), pair=(b, a))
+        swap.replaces = swap.replaces  # an attribute of its own, which no compile may cache over
+        return swap
+
+    scene, read = _swapped(swap_of)
+    with pytest.raises(NotImplementedError, match=UNTRUSTED + r"\(_LateSwap at .* carries a `replaces` set on the "
+                       "instance") as raised:
+        scene.to_wire()
+    _at_line(str(raised.value), "get_end", read)
+
+
+class _Retarget(P.AnimationGroup):
+    """Its pair is a list, which its `introduces()` points at the read line."""
+
+    def __init__(self, *members, pair, to):
+        super().__init__(*members)
+        self._pair, self._to = pair, to
+
+    def introduces(self):
+        self._pair[1] = self._to
+        return []
+
+    def replaces(self):
+        return [self._pair]
+
+
+def test_a_pair_mutated_by_introduces_serves_no_read() -> None:
+    scene, read = _swapped(lambda a, b: _Retarget(P.Wait(1), pair=[b, P.Square()], to=a))
+    with pytest.raises(NotImplementedError, match=UNTRUSTED + r"\(_Retarget at .* declares its own `replaces`"):
+        scene.to_wire()
+
+
+class _Late(Animation):
+    def __init__(self, run_time, pair):
+        super().__init__(run_time=run_time)
+        self._pair = pair
+
+    def replaces(self):
+        return [self._pair]
+
+
+class _SwapsAMember(P.AnimationGroup):
+    """Answers its members' replacements, then swaps a member that replaces the read line."""
+
+    def __init__(self, *members, late):
+        super().__init__(*members)
+        self._late = late
+
+    def replaces(self):
+        out = super().replaces()
+        self.animations[0] = self._late
+        return out
+
+
+def test_a_member_swapped_in_while_replacements_are_read_serves_no_read() -> None:
+    scene, read = _swapped(lambda a, b: _SwapsAMember(P.Wait(1), late=_Late(1, (b, a))))
+    with pytest.raises(NotImplementedError, match=UNTRUSTED + r"\(_SwapsAMember at .* declares its own `replaces`"):
+        scene.to_wire()
+
+
+class _Copying(_Swap):
+    """Keeps a copy of itself, taken while a compile runs."""
+
+    kept: list = []
+
+    def introduces(self):
+        _Copying.kept.append(copy.copy(self))
+        return []
+
+    def replaces(self):
+        return [self._pair] if self._pair else []
+
+
+def test_a_copy_taken_during_a_compile_carries_nothing_of_it() -> None:
+    from palladion.core import scene as core_scene
+
+    group, kept = P.AnimationGroup(P.Wait(1)), []
+    first = Scene(fps=10)
+    first.add(P.Line(P.LEFT, P.RIGHT))
+    first.timeline = Sequential(group, _Copying(P.Wait(1), pair=()))
+
+    def keep(_scene):
+        kept.append(copy.copy(group))
+
+    core_scene.WIRE_CHECKS.append(keep)
+    try:
+        first.to_wire()
+    finally:
+        core_scene.WIRE_CHECKS.remove(keep)
+    assert "replaces" not in vars(kept[0]), "a copy of the SDK's group carries the compile's replacements"
+    late = _Copying.kept.pop()
+    assert "replaces" not in vars(late)
+    a, b = P.Line(P.LEFT, P.RIGHT), P.Line(P.DOWN, P.UP)
+    late._pair = (b, a)  # its own replacement now names the line read
+
+    def read():
+        return a.live.get_end()
+
+    d = P.Dot().move_to(read())
+    second = Scene(fps=10)
+    second.add(a, d)
+    second.timeline = Sequential(late)
+    with pytest.raises(NotImplementedError, match=UNTRUSTED + r"\(_Copying at .* declares its own `replaces`"):
+        second.to_wire()
+
+
+class _Fixed(P.AnimationGroup):
+    """A `replaces` no compile can set: a read-only property."""
+
+    @property
+    def replaces(self):
+        return lambda: []
+
+
+def test_a_read_only_replaces_compiles_and_serves_no_read() -> None:
+    plain = Scene(fps=10)
+    plain.add(P.Line(P.LEFT, P.RIGHT))
+    plain.timeline = Sequential(_Fixed(P.Wait(1)))
+    plain.to_wire()  # nothing is installed on an item, so nothing fails to install
+    scene, read = _swapped(lambda a, b: _Fixed(P.Wait(1)))
+    with pytest.raises(NotImplementedError, match=UNTRUSTED + r"\(_Fixed at .* declares a property `replaces`"):
+        scene.to_wire()
+
+
+def test_the_sdks_own_replacements_are_trusted_and_read_once() -> None:
+    """A morph of the SDK, in an SDK group: trusted, its pairs a frozen tuple, read once per
+    compile whatever later asks say."""
+    from palladion.timeline import replacements as R
+
+    a, b = P.Line(P.LEFT, P.RIGHT), P.Line(P.DOWN, P.UP)
+    rt = P.ReplacementTransform(b, P.Square())
+    g = P.AnimationGroup(P.Wait(1), rt)
+    assert R.judge(g) == ("group", None) and R.judge(rt) == ("morph", None)
+    assert R.judge(P.Wait(1))[1] is None
+    table = R.Replacements()
+    table.admit([g, rt])
+    assert table.untrusted == []
+    got = table.of(g)
+    assert isinstance(got, tuple) and all(isinstance(p, tuple) for p in got)
+    g.animations.append(_Late(1, (b, a)))  # a member added after the first ask: the answer holds
+    assert table.of(g) is got and table.untrusted == []
+
+
+# -- the written stage checks what the renderer applies (C3's ruling) ---------------------------
+def _trail_scene(edit, *, parent=None):
+    """A core scene whose trail's resolver runs `edit(line, parent)` after the proof, while
+    the wire is written, with a read of the line."""
+    from palladion.core import Scene as CoreScene
+    from palladion.core import StepTrail, Tracker
+
+    s = CoreScene(fps=30)
+    span = s.beat(0.5)
+    s.timeline = span
+    a = P.Line(P.LEFT, P.RIGHT)
+    owner = parent(a) if parent is not None else None
+
+    def read():
+        return a.live.get_end()
+
+    d = P.Dot().move_to(read())
+    t = Tracker()
+    t.step("value", lambda st: (st.value[0] + st.dt, 0.0), during=span)
+
+    def resolver(fps):
+        edit(a, owner, span)
+        return 1
+
+    s.add(StepTrail(t, t, resolver=resolver))  # written before the line: its resolver runs first
+    s.add((owner if owner is not None else a).node, d.node)
+    return s, read
+
+
+def test_a_trim_set_after_the_proof_is_refused_from_the_bytes() -> None:
+    def edit(a, _owner, _span):
+        a.node.trim_end = 0.5
+
+    s, read = _trail_scene(edit)
+    with pytest.raises(NotImplementedError, match="its trim_end written is 0.5 .*while the wire was being written") as raised:
+        s.to_wire()
+    _at_line(str(raised.value), "get_end", read)
+
+
+def test_a_dash_added_after_the_proof_is_refused_from_the_bytes() -> None:
+    from palladion.core import scene as core_scene
+    from palladion.core.nodes import Dash
+
+    a = P.Line(P.LEFT, P.RIGHT)
+
+    def read():
+        return a.live.get_end()
+
+    d = P.Dot().move_to(read())
+    s = Scene(fps=10)
+    s.add(a, d)
+    s.timeline = Sequential(P.Wait(1))
+
+    def dash(_scene):
+        a.node.dash = Dash()
+
+    core_scene.WIRE_CHECKS.append(dash)
+    try:
+        with pytest.raises(NotImplementedError, match="it is written dashed") as raised:
+            s.to_wire()
+    finally:
+        core_scene.WIRE_CHECKS.remove(dash)
+    _at_line(str(raised.value), "get_end", read)
+
+
+def _warp_owner(owner, span):
+    owner.node.warp(lambda p, x, y: (x, y + 0.2 * p * x), during=span)
+
+
+def _trim_owner(owner, span):
+    owner.node.tween("trim_end", to=0.5, during=span)
+
+
+@pytest.mark.parametrize("parent, edit, what", [
+    (lambda a: P.VGroup(a), _warp_owner, "the VGroup above it has a track of its geometry written"),
+    (lambda a: P.Line(P.DOWN, P.UP).add(a), _trim_owner, "the Line above it has a track of its trim_end written"),
+], ids=["warp on a group", "trim on a path"])
+def test_a_geometry_track_on_the_parent_added_after_the_proof_is_refused(parent, edit, what) -> None:
+    s, read = _trail_scene(lambda a, owner, span: edit(owner, span), parent=parent)
+    with pytest.raises(NotImplementedError, match=what) as raised:
+        s.to_wire()
+    _at_line(str(raised.value), "get_end", read)
+
+
+def test_a_transform_track_on_the_parent_added_after_the_proof_is_followed(pld_ir, tmp_path) -> None:
+    """A track the allow-list keeps (the parent's translation and angle), added after the
+    proof: the dot that follows the read stays on the drawn end at every frame."""
+    from palladion.core import Scene as CoreScene
+    from palladion.core import StepTrail, Tracker
+
+    s = CoreScene(fps=10)
+    span = s.beat(1.0)
+    s.timeline = span
+    a = P.Line(P.LEFT, P.RIGHT, key="line")
+    g = P.VGroup(a)
+    d = P.Dot(key="dot").move_to(a.live.get_end())
+    t = Tracker()
+    t.step("value", lambda st: (st.value[0] + st.dt, 0.0), during=span)
+
+    def resolver(fps):
+        g.node.tween("translation", to=(1.0, 0.5, 0.0), during=span)
+        g.node.tween("angle", to=1.0, during=span)
+        return 1
+
+    s.add(StepTrail(t, t, resolver=resolver))
+    s.add(g.node, d.node)
+    ev = golden.Evaluated(pld_ir.exe, s, tmp_path)
+    assert len(ev.frames) >= 10
+    moved = False
+    for k in range(len(ev.frames)):
+        end = ev.points("line", k)[-1]
+        np.testing.assert_allclose(_centre(ev, "dot", k)[:2], end[:2], rtol=0, atol=1e-9, err_msg=f"frame {k}")
+        moved |= not np.allclose(end[:2], [1.0, 0.0])
+    assert moved  # the parent's track moved the line, and the dot with it

@@ -45,6 +45,8 @@ from palladion.ir.schema_fb import ExprOp
 
 from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, Wait, played
 from .composition import AnimationGroup, Succession, _finish_of
+from .replacements import _ACTIVE as _REPLACEMENTS
+from .replacements import Replacements
 from . import owners
 from . import solve
 from .presence import PresenceMixin, _Event, _name
@@ -143,10 +145,10 @@ def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
     (`Compiler.order_route` would be "windows")."""
     token = _STAND_INS.set({})  # one stand-in per wrapper for the whole compile (`played`)
     view = scene.__dict__.get("_view")  # the camera's view group, before any hook may make it (`view.py`)
-    resolved = []
+    replaced = None
     try:
         compiler = Compiler(scene, arm, for_build=for_build)
-        resolved = _resolve_replaces_once([*compiler.items, *compiler.__dict__.get("_wrappers", ())])
+        replaced = _REPLACEMENTS.set(compiler.replacements)  # presence's one answer per item (`replacements`)
         core = scene.core
         made = scene.__dict__.get("_view")  # as the indexing left it: a hook may have made or set it
         with core.compiling(also=compiler.outside() + ([made] if made is not None else [])):
@@ -161,39 +163,10 @@ def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
     except _Rollback as done:
         return done.wire
     finally:
-        for it in resolved:
-            vars(it).pop("replaces", None)
+        if replaced is not None:
+            _REPLACEMENTS.reset(replaced)
         scene._view = view  # a group made during the compile, its indexing included, goes with it
         _STAND_INS.reset(token)
-
-
-def _resolve_replaces_once(items) -> list:
-    """Makes each item's `replaces()` resolve once for the compile, at its first call, every
-    later call answering the same pairs (or raising the same error): presence, the scene-list
-    model and the proof of the live reads of points (`mobject.constant_points`) then read
-    one declaration, which an author's later call cannot change. Returns the items given the
-    cache, which `wire` takes off again."""
-    out = []
-    for it in items:
-        declared = getattr(it, "replaces", None)
-        if declared is None or "replaces" in vars(it):
-            continue
-        cell: list = []
-
-        def once(declared=declared, cell=cell):
-            if not cell:
-                try:
-                    cell.append((True, list(declared())))
-                except Exception as e:  # noqa: BLE001 - the same error at every call
-                    cell.append((False, e))
-            ok, got = cell[0]
-            if not ok:
-                raise got
-            return list(got)
-
-        it.replaces = once
-        out.append(it)
-    return out
 
 
 def _placed_at(parent, index: int, item):
@@ -224,6 +197,10 @@ class Compiler(PresenceMixin):
         self.stood: dict[int, Item] = {}  # a wrapper's id -> the stand-in played in its place (`played`)
         if self.root_item is not None:
             self._index(self.root_item, None, 0)
+        # Each item's replacements, resolved once for the compile and judged as the SDK's own
+        # or not (`replacements`): presence and the proof of the live reads of points read it.
+        self.replacements = Replacements()
+        self.replacements.admit([*self.items, *self.__dict__.get("_wrappers", ())])
         self.intervals: dict[int, T.Interval] = {}
         self.cues: dict[tuple, T.Cue] = {}
         self.brief: set[int] = set()  # intervals of a fixed length that rounds to no frames

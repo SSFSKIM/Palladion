@@ -21,9 +21,11 @@ implementations (`READS`, by identity), a constant path (a core `Path`, the kern
 points, no dash) of one subpath of whole cubic curves each starting exactly where the
 last ends, flat in its own coordinates (z = 0), read live (not `.animate`'s or
 `at_start`'s captured reads) through a view made from the handle as it stands, with no
-edit recorded on its view or an owner's view in the same step. A timeline's
-`replaces()` resolve once per compile (`compile._resolve_replaces_once`), so the morphs
-this proof excludes are the ones presence applies.
+edit recorded on its view or an owner's view in the same step. A served read is proved
+only against SDK code identified by identity, and against the bytes the wire writes: the
+timeline's replacements are its compile's one answer per item (`timeline.replacements`),
+which presence reads too, and a scene any of whose items' `replaces` is not the SDK's own
+serves no read of points.
 
 **What the wire's proof requires** of each node a served read took, in the tree written:
 
@@ -35,8 +37,16 @@ this proof excludes are the ones presence applies.
   visibility, paint order). This is an allow-list: a warp (`geometry`), a trim, a dash
   offset and any property not named count as changes. Its trim is whole, it has no dash;
 - no morph touches it: no animation of the timeline, a group included, whose
-  `replaces()` is not empty or cannot be read names a node whose drawn subtree meets the
-  node's own, and no `Morph` node of the tree has a source or target that does.
+  replacements are not empty or cannot be read names a node whose drawn subtree meets the
+  node's own, and no `Morph` node of the tree has a source or target that does;
+- every item's `replaces` is the SDK's own (`timeline.replacements.judge`), at indexing
+  and wherever presence meets an item later.
+
+**What the wire's second stage requires** (`check_written`), from the bytes written, of
+each served read's node: its path resource is the lowering of the points the read took;
+its trim is whole and it has no dash; every track on it or on a node above it writes a
+property in `KEEPS_GEOMETRY`; it and every node above it stand at a constant z of 0; and
+no `Morph` node written draws from or to a node of its subtree.
 
 `point_from_proportion` walks Manim's length table of the path's points under the
 linear part of the world transform at each instant (`movement._lengths_under`), so a
@@ -291,18 +301,19 @@ def _lowered(P: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 # -- the proof ----------------------------------------------------------------------------------
 class _Compiled:
-    """What a timeline's compile hands the wire's proof: each animation whose `replaces()`
-    is not empty, with the nodes it touches (None: it cannot be read), and who wrote
-    which clip."""
+    """What a timeline's compile hands the wire's proof: each animation whose replacements
+    are not empty, with the nodes it touches (None: they cannot be read), who wrote which
+    clip, and the compile's replacements (`timeline.replacements`), whose `untrusted`
+    presence may still add to after the early proof."""
 
-    def __init__(self, morphs: list, authors: dict):
-        self.morphs, self.authors = morphs, authors
+    def __init__(self, morphs: list, authors: dict, replacements):
+        self.morphs, self.authors, self.replacements = morphs, authors, replacements
 
 
 def check(compiler) -> None:
     """The timeline's compile, once every clip is written: hands the wire's proof its
     animations, and refuses now the reads it can already see."""
-    done = _Compiled(_morphs(compiler), compiler.authors)
+    done = _Compiled(_morphs(compiler), compiler.authors, compiler.replacements)
     _COMPILED[compiler.core] = done
     _prove_early(compiler.core.root, done)
 
@@ -330,25 +341,130 @@ def check_wire(scene):
 
 
 def check_written(scene, wire: bytes, node_index: dict) -> None:
-    """The wire's second stage, over the bytes written: each served read's node's path, as
-    the wire holds it (its path resource), is exactly the lowering of the points the read
-    took. Reads nothing where no node written was read."""
+    """The wire's second stage, over the bytes written: of each served read's node, what
+    the renderer applies to its drawn path is what the proof allowed (the module's
+    docstring). Reads nothing where no node written was read."""
     served = [(node, r) for node in list(_READS.keys()) if id(node) in node_index for r in _READS.get(node, ())]
     if not served:
         return
     from palladion.ir import container
 
     c = container.read(wire)
-    nodes = fb.ScenePackage.GetRootAs(c.ir, 0).Composition()
+    comp = fb.ScenePackage.GetRootAs(c.ir, 0).Composition()
+    written = _Written(comp)
     for node, r in served:
-        if not np.array_equal(_written_path(nodes, c, node_index[id(node)]), np.concatenate(_lowered(r.points))):
+        index = node_index[id(node)]
+        if not np.array_equal(_written_path(comp, c, index), np.concatenate(_lowered(r.points))):
+            cause = "the path written for it is not those points"
+        else:
+            cause = written.change(index)
+        if cause is not None:
             h = r.handle()
             raise NotImplementedError(
                 f"{r.method} at {r.site[0]}:{r.site[1]} reads the points of {h if h is not None else node.type_name!r} "
-                "as constant geometry (its own points under its node's transform at each instant), and the path "
-                "written for it is not those points: it changed after they were proved, while the wire was being "
-                "written (a function the writing calls, such as a trail's resolver). Make the change before the "
-                "scene is written")
+                f"as constant geometry (its own points under its node's transform at each instant), and {cause}: it "
+                "changed after they were proved, while the wire was being written (a function the writing calls, "
+                "such as a trail's resolver). Make the change before the scene is written")
+
+
+# `PropertyId` -> its name as a node property (`KEEPS_GEOMETRY`'s spelling).
+_PROP_NAMES = {v: "".join("_" + ch.lower() if ch.isupper() else ch for ch in k).lstrip("_")
+               for k, v in vars(fb.PropertyId).items() if not k.startswith("_") and isinstance(v, int)}
+_KEEPS_IDS = frozenset(v for v, k in _PROP_NAMES.items() if k in KEEPS_GEOMETRY)
+
+
+class _Written:
+    """The written composition's nodes, as the second stage reads them: parents, tracks by
+    node, and what each `Morph` node draws from and to."""
+
+    def __init__(self, comp):
+        self.comp, self.graph = comp, comp.Expr()
+        n = comp.NodesLength()
+        self.parent = [comp.Nodes(i).Parent() for i in range(n)]
+        self.children: dict[int, list] = {}
+        for i, p in enumerate(self.parent):
+            self.children.setdefault(p, []).append(i)
+        self.tracks: dict[int, list] = {}
+        for k in range(comp.TracksLength()):
+            t = comp.Tracks(k)
+            self.tracks.setdefault(t.Node(), []).append(t.Property())
+        self.morphed: set[int] = set()  # every node a Morph written draws from or to, with its subtree
+        for i in range(n):
+            node = comp.Nodes(i)
+            if node.KindType() != fb.NodeKind.Path2D:
+                continue
+            t = node.Kind()
+            path = fb.Path2D()
+            path.Init(t.Bytes, t.Pos)
+            if path.SourceType() == fb.PathSource.Morph:
+                src = path.Source()
+                m = fb.Morph()
+                m.Init(src.Bytes, src.Pos)
+                for x in (i, m.Source(), m.Target()):
+                    self.morphed |= self.subtree(x)
+
+    def subtree(self, i: int) -> set[int]:
+        out, stack = set(), [i]
+        while stack:
+            k = stack.pop()
+            if k not in out and 0 <= k < len(self.parent):
+                out.add(k)
+                stack.extend(self.children.get(k, ()))
+        return out
+
+    def change(self, index: int) -> str | None:
+        """What the bytes apply to node `index`'s drawn path beyond its points under its
+        transform, in words; None where nothing does."""
+        node = self.comp.Nodes(index)
+        props = _constants(node, self.graph)
+        for pid, whole in ((fb.PropertyId.TrimStart, 0.0), (fb.PropertyId.TrimEnd, 1.0)):
+            v = props.get(pid, (whole,))
+            if v is None or len(v) != 1 or v[0] != whole:
+                said = "not a constant" if v is None or None in v else ", ".join(f"{x:g}" for x in v)
+                return f"its {_PROP_NAMES[pid]} written is {said} (a part of it is drawn)"
+        t = node.Kind()
+        path = fb.Path2D()
+        path.Init(t.Bytes, t.Pos)
+        if path.Dash() is not None:
+            return "it is written dashed (its dashes are placed by length)"
+        k = index
+        while 0 <= k < len(self.parent):
+            who = "it" if k == index else f"the {(self.comp.Nodes(k).TypeName() or b'node').decode()} above it"
+            for pid in self.tracks.get(k, ()):
+                if pid not in _KEEPS_IDS:
+                    return f"{who} has a track of its {_PROP_NAMES.get(pid, f'property {pid}')} written"
+            z = _constants(self.comp.Nodes(k), self.graph).get(fb.PropertyId.Translation, (0.0, 0.0, 0.0))
+            z = z[2] if z is not None and len(z) == 3 else None
+            if z != 0.0:
+                return f"{who} is written at {'a depth that is not a constant' if z is None else f'a depth ({z:g})'}"
+            k = self.parent[k]
+        if self.subtree(index) & self.morphed:
+            return "a morph written draws from it or to it"
+        return None
+
+
+def _constants(node, graph) -> dict:
+    """`PropertyId -> its base value's components` for each property `node` states, each a
+    float or None where it is not a constant (an expression's output that is no `Const`)."""
+    out = {}
+    for j in range(node.PropertiesLength()):
+        p = node.Properties(j)
+        t = p.Value()
+        if p.ValueType() == fb.Value.Constant:
+            v = fb.Constant()
+            v.Init(t.Bytes, t.Pos)
+            out[p.Id()] = tuple(float(v.Values(i)) for i in range(v.ValuesLength()))
+        elif p.ValueType() == fb.Value.ExprRef:
+            ref = fb.ExprRef()
+            ref.Init(t.Bytes, t.Pos)
+            got = []
+            for i in range(ref.OutputsLength()):
+                e = graph.Nodes(ref.Outputs(i)) if graph is not None else None
+                got.append(float(e.Value()) if e is not None and e.Op() == fb.ExprOp.Const else None)
+            out[p.Id()] = tuple(got)
+        else:
+            out[p.Id()] = None
+    return out
 
 
 def _written_path(nodes, c, index: int):
@@ -408,6 +524,12 @@ def _prove(node, r: Read, done, morphed: set) -> None:
         raise NotImplementedError(f"{head}, and that handle no longer stands for the node the scene draws: what the "
                                   "read took cannot be compared with it. Keep the handle the read was made on, and "
                                   "add that one to the scene")
+    untrusted = done.replacements.untrusted if isinstance(done, _Compiled) else ()
+    if untrusted:
+        raise NotImplementedError(
+            f"{head}, and the scene plays a replacement that is not the SDK's own ({'; '.join(untrusted)}): a read of "
+            "points is served only against the SDK's own `replaces`, so this scene serves none. Make the swap with "
+            "the SDK's transforms (`ReplacementTransform`, `Transform`), whose replacements the proof reads")
     verbs, points = _lowered(r.points)
     got_v, got_p = getattr(node, "verbs", None), getattr(node, "points", None)
     if not (isinstance(got_v, np.ndarray) and got_v.dtype == np.uint8 and np.array_equal(got_v, verbs)
@@ -471,19 +593,17 @@ def _change(node, done, morphed: set) -> str | None:
 
 def _morphs(compiler) -> list:
     """`(item, ids of the nodes it touches)` for each item of the timeline, a group
-    included, whose `replaces()` is not empty: every node it names, either side, with what
-    each draws. None where that cannot be read (it counts as touching every node)."""
+    included, whose replacements (the compile's one answer, `compiler.replacements`) are not
+    empty: every node it names, either side, with what each draws. None where that cannot
+    be read (it counts as touching every node)."""
     from palladion.core import Node
 
     from .handle import Mobject, family_nodes
 
     out = []
     for it in compiler.items:
-        replaces = getattr(it, "replaces", None)
-        if replaces is None:
-            continue
         try:
-            pairs = list(replaces())
+            pairs = list(compiler.replacements.of(it))
             if not pairs:
                 continue
             named = [m for m in getattr(it, "_handles", list)() if isinstance(m, Mobject)]
