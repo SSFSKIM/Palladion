@@ -6567,5 +6567,50 @@ TEST(Delivery, AnOldSerialAnswersAsItselfInsideTheOnDoneOfTheSerialTakingItsSlot
     EXPECT_FALSE(completedInstead);
 }
 
+// A held readback, taken in the hook of a recording of `frame` (one 8 KiB readback slot, filled).
+std::unique_ptr<ReadbackHold> holdOne(Fixture& f, const std::shared_ptr<Frame>& frame) {
+    Builder b;
+    const uint32_t rb = b.readback(8 * KiB);
+    b.fill(rb);
+    const PassGraph g = b.build();
+    auto r = f.record(frame, g);
+    EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    std::unique_ptr<ReadbackHold> h;
+    r->onSegment([&](SegmentEvent&) { h = r->holdReadback(rb); });
+    f.submitAll(r);
+    f.t->completeAll();
+    return h;
+}
+uint64_t heldBytes(Fixture& f) {
+    const auto st = f.t->framePool();
+    return st.bytes - st.idleBytes;
+}
+
+// Each held chunk is charged for itself, the whole chunk, until its own drop, whatever its size against the frame's
+// charge for it (a larger idle chunk served at the pool's bound) and whichever hold goes first. (The fix wave's finding
+// 2: the charges were spread over the held chunks at the frame's finish, so a lent 48 KiB chunk stayed held with
+// nothing charged for it once the other hold was dropped.)
+TEST(Delivery, EachHeldReadbackChunkIsChargedForItselfUntilItsDrop) {
+    Fixture f;
+    Budget& budget = f.d().frameBudget();
+    {  // the pool at its bound with two idle readback chunks, 48 and 16 KiB
+        auto big = f.admit(0, 0, 48 * KiB), small = f.admit(0, 0, 16 * KiB);
+        big->release(), small->release();
+    }
+    ASSERT_EQ(f.t->framePool().idleBytes, 64 * KiB);
+    auto frame = f.admit(0, 0, 8 * KiB);
+    auto h1 = holdOne(f, frame), h2 = holdOne(f, frame);
+    ASSERT_TRUE(h1 && h2);
+    frame->release();
+    frame.reset();
+    EXPECT_EQ(budget.used(), heldBytes(f)) << "after the frame's finish";
+    h1.reset();
+    EXPECT_GT(heldBytes(f), 0u);
+    EXPECT_EQ(budget.used(), heldBytes(f)) << "after the first drop";
+    h2.reset();
+    EXPECT_EQ(heldBytes(f), 0u);
+    EXPECT_EQ(budget.used(), 0u) << "after the last drop";
+}
+
 }  // namespace
 }  // namespace palladion::gpu

@@ -1135,8 +1135,11 @@ public:
     // the segment holding its last write, on its thread) and the slot is not one its frame keeps (a later graph of the
     // frame may write a kept slot: its counters are read in the hook); null otherwise. It takes the frame's readback
     // chunk that holds the slot out of reuse, so slots that share a chunk are held together: nothing of the frame or of
-    // a later frame is placed in it, and the chunk stays charged to the budget the frame was admitted under, after the
-    // frame's finish too (the frame's other memory returns as before), until the last hold on it is dropped. So while
+    // a later frame is placed in it, and the whole chunk stays charged to the budget the frame was admitted under,
+    // after the frame's finish too (the frame's other memory returns as before), until the last hold on it is dropped;
+    // each held chunk is charged for itself, whichever is dropped first. A chunk larger than the frame's charge for it
+    // (a larger idle chunk served at the pool's bound) is charged the rest as it is first held, and is not held (null)
+    // when that does not fit the budget or a growth waits on its chain. So while
     // a hold lives, the frame's own later recordings cannot reuse that chunk either: one that needs readback memory is
     // refused at record unless its reservation has room beyond the held chunk or the frame grows (Frame::grow). The bytes
     // are the slot's as its segment's hook saw them: whether they are final is its submission's final outcome

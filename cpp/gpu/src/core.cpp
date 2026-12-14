@@ -704,6 +704,10 @@ struct Arena {
     Allocation alloc;
     std::map<uint64_t, uint64_t> free;  // offset -> size
     std::shared_ptr<ChunkHold> hold;     // held (holds > 0): nothing is placed in it
+    // The frame's reservation counted for it: its part at admission, what allocBlock counted for a later one; a hold
+    // tops it up to the whole chunk (a larger chunk served at the pool's bound is lent beyond its charge). The
+    // arenas' charges sum to physical_.
+    uint64_t charge = 0;
     bool held() const { return hold && hold->holds > 0; }
 };
 
@@ -1923,6 +1927,7 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
             }
             if (extra) budget_->charge(extra), reserve(extra);
             if (chunk > size) ar.free[size] = chunk - size;  // the block takes the chunk's head
+            ar.charge = chunk;
             physical_ += chunk;
             arenas.push_back(std::move(ar));
             b->arena = int(arenas.size() - 1), b->offset = 0;
@@ -1978,13 +1983,14 @@ void FrameImpl::maybeFinish(Deferred& d) {
     for (auto& [key, b] : streams) current.push_back(b);
     for (Block* b : current) unhold(b);
     // A held chunk is not the pool's yet: it stays charged to this frame's budget until its last hold goes, counted
-    // as memory held on the budget (the growth circle's tallies), which its drop gives back (ReadbackHoldImpl).
+    // as memory held on the budget (the growth circle's tallies), which its drop gives back (ReadbackHoldImpl). Each
+    // keeps its own arena's charge, the whole chunk (holdReadback topped it up), whichever drop comes first.
     uint64_t stillHeld = 0;
     for (Arena& a : arenas) {
         if (a.held()) {
             a.hold->frame = nullptr;
             a.hold->budget = budget_;
-            a.hold->charged = std::min(a.alloc.bytes, reserved_ - stillHeld);
+            a.hold->charged = std::min(a.charge, reserved_ - stillHeld);
             stillHeld += a.hold->charged;
             budget_->holdingChanged(+1);
             continue;
@@ -2697,6 +2703,18 @@ std::unique_ptr<ReadbackHold> RecordingImpl::holdReadback(uint32_t slot) {
     const Block* blk = slots[slot].block;
     if (!blk || blk->arena < 0 || !frame || frame->finished_) return nullptr;
     Arena& a = frame->arenas[size_t(blk->arena)];
+    // The whole chunk is charged while it is held: a chunk larger than the frame's charge for it (served at the pool's
+    // bound) is charged the rest now, or not held when the budget has no room for it, or a growth waits on its chain.
+    if (a.charge < a.alloc.bytes) {
+        const uint64_t rest = a.alloc.bytes - a.charge;
+        bool waits = false;
+        dev->forWaiting([&](FrameImpl* w) { waits |= w->budget_->sharesChain(frame->budget_); });
+        if (waits || !frame->budget_->fits(rest)) return nullptr;
+        frame->budget_->charge(rest);
+        frame->reserve(rest);
+        frame->physical_ += rest;
+        a.charge = a.alloc.bytes;
+    }
     if (!a.hold) {
         a.hold = std::make_shared<ChunkHold>();
         a.hold->alloc = a.alloc;
@@ -4054,6 +4072,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
             return out;
         }
         a.free[0] = a.alloc.bytes;  // a larger idle chunk served at the bound: the frame may use all of it
+        a.charge = parts[k];
         f->arenas.push_back(std::move(a));
     }
     b->charge(total);
