@@ -724,17 +724,42 @@ def suspend_updating(handle, recursive=True):
 
 def resume_updating(handle, recursive=True):
     """Manim's `Mobject.resume_updating` on the handle: `handle`'s updaters (with
-    `recursive`, its members' too) run again, and Manim's `update(dt=0)` runs them once
-    now, as a base edit. Returns `handle`."""
+    `recursive`, its members' too) run again, and Manim's calls at the resume run them now,
+    as base edits, in Manim's order (`_resume_calls`: with `recursive`, each member's own
+    resume first, then the object's `update(dt=0)` over its family). Returns `handle`."""
     _refuse_in_step(handle, "resume_updating")
     site = call_site()
     family = _family(handle, recursive)
     for h in family:
         _record(h, _Event("resume", None, None, site))
-    for h in family:
-        for fn in _attached_now(h):
-            _call_now(h, fn)
+    for h, fn in _resume_calls(handle, recursive, lambda x: x.submobjects, _attached_now):
+        _call_now(h, fn)
     return handle
+
+
+def _resume_calls(top, recursive: bool, members, attached) -> list:
+    """`(handle, updater)` for each call Manim 0.20.1's `resume_updating(recursive)` makes, in
+    its order: with `recursive`, each member resumes first (its own resume, recursively,
+    calling its family), then `update(dt=0, recursive)` of the object calls its updaters and
+    then each member's family; without, the object's updaters alone. Every object it reaches
+    is resumed by then, so none is skipped as suspended. `members(h)` are `h`'s members as
+    Manim's list holds them, `attached(h)` its updaters in list order."""
+    out: list = []
+
+    def update(h) -> None:
+        out.extend((h, fn) for fn in attached(h))
+        if recursive:
+            for m in members(h):
+                update(m)
+
+    def resume(h) -> None:
+        if recursive:
+            for m in members(h):
+                resume(m)
+        update(h)
+
+    resume(top)
+    return out
 
 
 def _family(handle, recursive: bool) -> list:

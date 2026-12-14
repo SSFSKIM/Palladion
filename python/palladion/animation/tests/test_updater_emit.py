@@ -966,6 +966,22 @@ def test_suspend_and_resume_on_the_handle_are_at_the_scenes_start(emitting, step
     assert on(steps, d.node) == [] and len(on(steps, e.node)) == 1
 
 
+@pytest.mark.parametrize("recursive", [True, False])
+def test_a_resume_on_the_handle_calls_in_manims_order(emitting, recursive):
+    """Manim 0.20.1's `resume_updating(recursive=True)` resumes each member first (its own
+    resume calls its family), then `update(dt=0, recursive)` calls the object's updaters and
+    each member's family: a parent and a member calls member, parent, member. Without
+    `recursive`, the object's updaters alone."""
+    p, c = dot("p"), dot("c")
+    p.add(c)
+    calls = []
+    p.add_updater(lambda m: calls.append("p"))
+    c.add_updater(lambda m: calls.append("c"))
+    p.suspend_updating(recursive=recursive)
+    p.resume_updating(recursive=recursive)
+    assert calls == (["c", "p", "c"] if recursive else ["p"])
+
+
 @pytest.mark.parametrize("where", ["Parallel", "Succession", "LaggedStart", ".at"])
 def test_an_item_off_the_roots_sequential_is_refused_and_the_remedy_builds(emitting, where):
     d = dot("d")
