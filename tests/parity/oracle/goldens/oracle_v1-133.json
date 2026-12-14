@@ -2,7 +2,7 @@
  "adapter": "list",
  "case": {
   "fps": 10,
-  "id": "v1-66~shrunk",
+  "id": "v1-133~shrunk",
   "objects": {
    "a": {
     "at": [
@@ -75,12 +75,10 @@
     "cls": "Dot"
    }
   },
-  "seed": 66,
+  "seed": 133,
   "setup": [
    {
-    "objs": [
-     "z"
-    ],
+    "objs": [],
     "op": "add"
    }
   ],
@@ -90,30 +88,39 @@
     "items": [
      {
       "args": [],
-      "cls": "Indicate",
+      "cls": "ReplacementTransform",
+      "k": "leaf",
+      "kw": {},
+      "objs": [
+       "b"
+      ],
+      "target": "c"
+     }
+    ],
+    "op": "play",
+    "pin": null
+   },
+   {
+    "items": [
+     {
+      "args": [],
+      "cls": "FadeOut",
       "k": "leaf",
       "kw": {},
       "objs": [
        "z"
       ],
       "target": null
-     },
-     {
-      "args": [
-       "1.5"
-      ],
-      "k": "animate",
-      "kw": {},
-      "method": "scale",
-      "obj": "z"
      }
     ],
     "op": "play",
-    "pin": null
+    "pin": {
+     "at": 0.3
+    }
    }
   ],
   "updater": "(m, dt)",
-  "version": "oracle-v1.1",
+  "version": "oracle-v1.2",
   "watched": [
    "x",
    "g",
@@ -122,16 +129,26 @@
    "w"
   ]
  },
- "cases_with_pick_key": 3613,
- "from": "v1-66",
+ "cases_with_pick_key": 158,
+ "from": "v1-133",
  "generator": "tests/parity/oracle/run.py",
- "grammar": "oracle-v1.1",
+ "grammar": "oracle-v1.2",
  "head": "f6c5ee23c",
- "id": "v1-66",
+ "id": "v1-133",
  "key": "failure:engine rejection",
- "pick_key": "failure:engine rejection | PROPERTY_CONFLICT",
+ "pick_key": "failure:engine rejection | TIMING_CONFLICT",
  "release": {
   "calls": [
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
    [],
    [],
    [],
@@ -147,7 +164,11 @@
   "drawn": [
    [
     0,
-    "z"
+    "b"
+   ],
+   [
+    10,
+    "c,z"
    ]
   ],
   "error": null,
@@ -159,28 +180,35 @@
    ]
   ],
   "flags": {
-   "g": "..........",
-   "g0": "..........",
-   "g1": "..........",
-   "w": "..........",
-   "x": "..........",
-   "y": ".........."
+   "g": "....................",
+   "g0": "....................",
+   "g1": "....................",
+   "w": "....................",
+   "x": "....................",
+   "y": "...................."
   },
   "fps": 10,
-  "frames": 10,
+  "frames": 20,
   "frozen": [],
-  "id": "v1-66~shrunk",
+  "id": "v1-133~shrunk",
   "listed": [
    [
     0,
-    "z"
+    "b"
+   ],
+   [
+    10,
+    "c,z"
    ]
   ],
-  "seconds": 0.0129,
   "shown": [
    [
     0,
-    "z"
+    "b"
+   ],
+   [
+    10,
+    "c,z"
    ]
   ],
   "status": "ok",
@@ -194,6 +222,16 @@
     "play",
     0,
     10
+   ],
+   [
+    "pin-late",
+    10,
+    10
+   ],
+   [
+    "play",
+    10,
+    20
    ]
   ],
   "tracked": [
@@ -233,13 +271,13 @@
     }
    },
    "flags": {
-    "g": "..........",
-    "g0": "..........",
-    "w": "..........",
-    "x": "..........",
-    "y": ".........."
+    "g": "....................",
+    "g0": "....................",
+    "w": "....................",
+    "x": "....................",
+    "y": "...................."
    },
-   "frames": 10,
+   "frames": 20,
    "spans": {
     "g": [],
     "g0": [],
@@ -248,34 +286,33 @@
     "y": []
    }
   },
-  "version": "oracle-v1.1"
+  "version": "oracle-v1.2"
  },
- "rounds": 8,
+ "rounds": 9,
  "row": {
-  "id": "v1-66~shrunk",
+  "id": "v1-133~shrunk",
   "key": "failure:engine rejection",
   "label": {
    "fact": null,
    "stop": null,
    "writer": "tree (the head has no model arm)"
   },
-  "msg": "{\"code\":\"PROPERTY_CONFLICT\",\"severity\":\"error\",\"message\":\"Dot[z].translation (the node at <v1-66~shrunk>:38): the clip at <v1-66~shrunk>:41 [0, 10) overlaps the clip at <v1-66~shrunk>:41 [0, 10) in frames [0, 10); both are absolute\",\"fix\":\"Separate the clips in time, make one of them additive, or declare a blend mode.\",\"node_id\":\"8c0a67216fb2db81\",\"file\":\"<v1-66~shrunk>\",\"line\":41,\"time\":[0,705600000]}\n{\"code\":\"PROPERTY_CONFLICT\",\"severity\":\"error\",\"message\":\"Dot[z].scale (the node at <v1-66~shrunk>:38): the clip at <v1-66~shrunk>:41 [0, 10) overlaps the clip at <v1-66~shrunk>:41 [0, 10) in fr",
+  "msg": "{\"code\":\"TIMING_CONFLICT\",\"severity\":\"error\",\"message\":\"these timing requirements contradict each other:\\u000a  - cue 't=0.3' is at frame 3 (0.3 s, to the nearest frame)\\u000a  - interval 'm0' (<v1-133~shrunk>:41) lasts at least 1 s\\u000a  - interval 'hold' (<v1-133~shrunk>:41) ends no earlier than it starts\\u000a  - constraint 'FadeOut.at' (<v1-133~shrunk>:41): the start of interval 'FadeOut' (<v1-133~shrunk>:41) minus cue 't=0.3' is at most 0 s\",\"fix\":\"Relax one requirement of the cycle: widen a constraint's or an interval's bounds, or remove a constraint.\",\"node_id\":\"0000000000000000\",\"file",
   "phase": "build",
   "row": "failure",
   "type": "engine rejection"
  },
  "sdk": {
   "clock": "exact",
-  "id": "v1-66~shrunk",
+  "id": "v1-133~shrunk",
   "label": {
    "fact": null,
    "stop": null,
    "writer": "tree (the head has no model arm)"
   },
-  "msg": "{\"code\":\"PROPERTY_CONFLICT\",\"severity\":\"error\",\"message\":\"Dot[z].translation (the node at <v1-66~shrunk>:38): the clip at <v1-66~shrunk>:41 [0, 10) overlaps the clip at <v1-66~shrunk>:41 [0, 10) in frames [0, 10); both are absolute\",\"fix\":\"Separate the clips in time, make one of them additive, or declare a blend mode.\",\"node_id\":\"8c0a67216fb2db81\",\"file\":\"<v1-66~shrunk>\",\"line\":41,\"time\":[0,705600000]}\n{\"code\":\"PROPERTY_CONFLICT\",\"severity\":\"error\",\"message\":\"Dot[z].scale (the node at <v1-66~shrunk>:38): the clip at <v1-66~shrunk>:41 [0, 10) overlaps the clip at <v1-66~shrunk>:41 [0, 10) in fr",
+  "msg": "{\"code\":\"TIMING_CONFLICT\",\"severity\":\"error\",\"message\":\"these timing requirements contradict each other:\\u000a  - cue 't=0.3' is at frame 3 (0.3 s, to the nearest frame)\\u000a  - interval 'm0' (<v1-133~shrunk>:41) lasts at least 1 s\\u000a  - interval 'hold' (<v1-133~shrunk>:41) ends no earlier than it starts\\u000a  - constraint 'FadeOut.at' (<v1-133~shrunk>:41): the start of interval 'FadeOut' (<v1-133~shrunk>:41) minus cue 't=0.3' is at most 0 s\",\"fix\":\"Relax one requirement of the cycle: widen a constraint's or an interval's bounds, or remove a constraint.\",\"node_id\":\"0000000000000000\",\"file",
   "phase": "build",
   "sdk": "failure",
-  "seconds": 0.0373,
   "type": "engine rejection"
  }
 }

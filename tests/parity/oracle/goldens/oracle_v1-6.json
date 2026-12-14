@@ -2,7 +2,7 @@
  "adapter": "list",
  "case": {
   "fps": 10,
-  "id": "v1-12~shrunk",
+  "id": "v1-6~shrunk",
   "objects": {
    "a": {
     "at": [
@@ -75,7 +75,7 @@
     "cls": "Dot"
    }
   },
-  "seed": 12,
+  "seed": 6,
   "setup": [
    {
     "objs": [
@@ -93,7 +93,7 @@
       "cls": "LaggedStartMap",
       "k": "map",
       "kw": {
-       "run_time": 1.0
+       "run_time": 1.3
       },
       "leaf": "Indicate",
       "over": "g"
@@ -104,7 +104,7 @@
    }
   ],
   "updater": "(m, dt)",
-  "version": "oracle-v1.1",
+  "version": "oracle-v1.2",
   "watched": [
    "x",
    "g",
@@ -113,12 +113,12 @@
    "w"
   ]
  },
- "cases_with_pick_key": 4109,
- "from": "v1-12",
+ "cases_with_pick_key": 4619,
+ "from": "v1-6",
  "generator": "tests/parity/oracle/run.py",
- "grammar": "oracle-v1.1",
+ "grammar": "oracle-v1.2",
  "head": "f6c5ee23c",
- "id": "v1-12",
+ "id": "v1-6",
  "key": "differs:order",
  "pick_key": "differs:order",
  "release": {
@@ -202,6 +202,30 @@
      "L",
      0.09999999999999998
     ]
+   ],
+   [
+    [
+     "w",
+     "",
+     "L",
+     0.09999999999999998
+    ]
+   ],
+   [
+    [
+     "w",
+     "",
+     "L",
+     0.10000000000000009
+    ]
+   ],
+   [
+    [
+     "w",
+     "",
+     "L",
+     0.10000000000000009
+    ]
    ]
   ],
   "calls_after": [
@@ -266,7 +290,7 @@
     []
    ],
    [
-    10,
+    13,
     "resume",
     "0.0.0",
     [
@@ -274,7 +298,7 @@
     ]
    ],
    [
-    10,
+    13,
     "resume",
     "0.0.1",
     [
@@ -282,7 +306,7 @@
     ]
    ],
    [
-    10,
+    13,
     "resume",
     "0.0",
     []
@@ -295,24 +319,23 @@
    ]
   ],
   "flags": {
-   "g": "..........",
-   "g0": "ssssssssss",
-   "g1": "ssssssssss",
-   "w": "..........",
-   "x": "..........",
-   "y": ".........."
+   "g": ".............",
+   "g0": "sssssssssssss",
+   "g1": "sssssssssssss",
+   "w": ".............",
+   "x": ".............",
+   "y": "............."
   },
   "fps": 10,
-  "frames": 10,
+  "frames": 13,
   "frozen": [],
-  "id": "v1-12~shrunk",
+  "id": "v1-6~shrunk",
   "listed": [
    [
     0,
     "w,Group#1"
    ]
   ],
-  "seconds": 0.014,
   "shown": [
    [
     0,
@@ -329,7 +352,7 @@
    [
     "play",
     0,
-    10
+    13
    ]
   ],
   "tracked": [
@@ -363,7 +386,10 @@
       6,
       7,
       8,
-      9
+      9,
+      10,
+      11,
+      12
      ],
      "zero": [
       0
@@ -381,19 +407,19 @@
     }
    },
    "flags": {
-    "g": "..........",
-    "g0": "ssssssssss",
-    "w": "..........",
-    "x": "..........",
-    "y": ".........."
+    "g": ".............",
+    "g0": "sssssssssssss",
+    "w": ".............",
+    "x": ".............",
+    "y": "............."
    },
-   "frames": 10,
+   "frames": 13,
    "spans": {
     "g": [],
     "g0": [
      [
       0,
-      10,
+      13,
       "0.0",
       "0.0.0"
      ]
@@ -403,15 +429,15 @@
     "y": []
    }
   },
-  "version": "oracle-v1.1"
+  "version": "oracle-v1.2"
  },
- "rounds": 8,
+ "rounds": 9,
  "row": {
   "frame": 0,
-  "id": "v1-12~shrunk",
+  "id": "v1-6~shrunk",
   "key": "differs:order",
   "label": {
-   "fact": "LaggedStartMap is not a class the model plays (no recorded case plays it), at <v1-12~shrunk>:41",
+   "fact": "LaggedStartMap is not a class the model plays (no recorded case plays it), at <v1-6~shrunk>:41",
    "stop": "LaggedStartMap is not a class the model plays (no recorded case plays it)",
    "writer": "tree (the head has no model arm)"
   },
@@ -434,7 +460,7 @@
   "children": [
    [
     0,
-    10
+    13
    ]
   ],
   "clock": "exact",
@@ -444,15 +470,15 @@
     "g0,g1,w"
    ]
   ],
-  "frames": 10,
-  "id": "v1-12~shrunk",
+  "frames": 13,
+  "id": "v1-6~shrunk",
   "label": {
-   "fact": "LaggedStartMap is not a class the model plays (no recorded case plays it), at <v1-12~shrunk>:41",
+   "fact": "LaggedStartMap is not a class the model plays (no recorded case plays it), at <v1-6~shrunk>:41",
    "stop": "LaggedStartMap is not a class the model plays (no recorded case plays it)",
    "writer": "tree (the head has no model arm)"
   },
+  "morph_groups": {},
   "sdk": "compiled",
-  "seconds": 0.0419,
   "shown": [
    [
     0,

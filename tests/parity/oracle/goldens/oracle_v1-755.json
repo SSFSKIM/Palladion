@@ -2,7 +2,7 @@
  "adapter": "list",
  "case": {
   "fps": 10,
-  "id": "v1-776~shrunk",
+  "id": "v1-755~shrunk",
   "objects": {
    "a": {
     "at": [
@@ -75,7 +75,7 @@
     "cls": "Dot"
    }
   },
-  "seed": 776,
+  "seed": 755,
   "setup": [
    {
     "objs": [],
@@ -88,13 +88,16 @@
     "items": [
      {
       "args": [],
-      "cls": "Wait",
-      "k": "leaf",
-      "kw": {
-       "run_time": 0
+      "cls": "ReplacementTransform",
+      "flags": {
+       "remover": true
       },
-      "objs": [],
-      "target": null
+      "k": "leaf",
+      "kw": {},
+      "objs": [
+       "a"
+      ],
+      "target": "z"
      }
     ],
     "op": "play",
@@ -102,7 +105,7 @@
    }
   ],
   "updater": "(m, dt)",
-  "version": "oracle-v1.1",
+  "version": "oracle-v1.2",
   "watched": [
    "x",
    "g",
@@ -111,36 +114,66 @@
    "w"
   ]
  },
- "cases_with_pick_key": 268,
- "from": "v1-776",
+ "cases_with_pick_key": 79,
+ "from": "v1-755",
  "generator": "tests/parity/oracle/run.py",
- "grammar": "oracle-v1.1",
+ "grammar": "oracle-v1.2",
  "head": "f6c5ee23c",
- "id": "v1-776",
- "key": "differs:the release refuses",
- "pick_key": "differs:the release refuses",
+ "id": "v1-755",
+ "key": "failure:ValueError",
+ "pick_key": "failure:ValueError | ReplacementTransform: remover=True takes the source off before the target replaces it, which Manim refuses (Could not find it in scene)",
  "release": {
-  "calls": [],
+  "calls": [
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   []
+  ],
   "calls_after": [],
-  "drawn": [],
-  "error": "ValueError: Case.play() has a total run_time of 0 <= 0 seconds which Manim cannot render. The total run_time must be a positive number.",
+  "drawn": [
+   [
+    0,
+    "a"
+   ]
+  ],
+  "error": "ValueError: Could not find Square in scene",
   "events": [],
-  "fg": [],
+  "fg": [
+   [
+    0,
+    ""
+   ]
+  ],
   "flags": {
-   "g": "",
-   "g0": "",
-   "g1": "",
-   "w": "",
-   "x": "",
-   "y": ""
+   "g": "..........",
+   "g0": "..........",
+   "g1": "..........",
+   "w": "..........",
+   "x": "..........",
+   "y": ".........."
   },
   "fps": 10,
-  "frames": 0,
+  "frames": 10,
   "frozen": [],
-  "id": "v1-776~shrunk",
-  "listed": [],
-  "seconds": 0.0103,
-  "shown": [],
+  "id": "v1-755~shrunk",
+  "listed": [
+   [
+    0,
+    "a"
+   ]
+  ],
+  "shown": [
+   [
+    0,
+    "a"
+   ]
+  ],
   "status": "refused",
   "steps": [
    [
@@ -186,13 +219,13 @@
     }
    },
    "flags": {
-    "g": "",
-    "g0": "",
-    "w": "",
-    "x": "",
-    "y": ""
+    "g": "..........",
+    "g0": "..........",
+    "w": "..........",
+    "x": "..........",
+    "y": ".........."
    },
-   "frames": 0,
+   "frames": 10,
    "spans": {
     "g": [],
     "g0": [],
@@ -201,39 +234,23 @@
     "y": []
    }
   },
-  "version": "oracle-v1.1"
+  "version": "oracle-v1.2"
  },
- "rounds": 9,
+ "rounds": 13,
  "row": {
-  "id": "v1-776~shrunk",
-  "key": "differs:the release refuses",
-  "label": {
-   "fact": null,
-   "stop": null,
-   "writer": "tree (the head has no model arm)"
-  },
-  "row": "differs",
-  "why": "ValueError: Case.play() has a total run_time of 0 <= 0 seconds which Manim cannot render. The total run_time must be a positive number."
+  "id": "v1-755~shrunk",
+  "key": "failure:ValueError",
+  "label": null,
+  "msg": "ReplacementTransform: remover=True takes the source off before the target replaces it, which Manim refuses (Could not find it in scene)",
+  "phase": "spell",
+  "row": "failure",
+  "type": "ValueError"
  },
  "sdk": {
-  "build": "built",
-  "children": [
-   [
-    0,
-    0
-   ]
-  ],
-  "clock": "exact",
-  "drawn": [],
-  "frames": 0,
-  "id": "v1-776~shrunk",
-  "label": {
-   "fact": null,
-   "stop": null,
-   "writer": "tree (the head has no model arm)"
-  },
-  "sdk": "compiled",
-  "seconds": 0.0264,
-  "shown": []
+  "id": "v1-755~shrunk",
+  "msg": "ReplacementTransform: remover=True takes the source off before the target replaces it, which Manim refuses (Could not find it in scene)",
+  "phase": "spell",
+  "sdk": "failure",
+  "type": "ValueError"
  }
 }

@@ -2,7 +2,7 @@
  "adapter": "list",
  "case": {
   "fps": 10,
-  "id": "v1-27~shrunk",
+  "id": "v1-5~shrunk",
   "objects": {
    "a": {
     "at": [
@@ -75,7 +75,7 @@
     "cls": "Dot"
    }
   },
-  "seed": 27,
+  "seed": 5,
   "setup": [
    {
     "objs": [],
@@ -87,21 +87,20 @@
    {
     "items": [
      {
-      "cls": "Succession",
+      "cls": "AnimationGroup",
       "k": "group",
       "kw": {
        "rate_func": "clock"
       },
       "members": [
        {
-        "args": [],
-        "cls": "Create",
-        "k": "leaf",
-        "kw": {},
-        "objs": [
-         "z"
-        ],
-        "target": null
+        "cls": "LaggedStartMap",
+        "k": "map",
+        "kw": {
+         "run_time": 1.3
+        },
+        "leaf": "Indicate",
+        "over": "g"
        }
       ]
      }
@@ -111,7 +110,7 @@
    }
   ],
   "updater": "(m, dt)",
-  "version": "oracle-v1.1",
+  "version": "oracle-v1.2",
   "watched": [
    "x",
    "g",
@@ -120,12 +119,12 @@
    "w"
   ]
  },
- "cases_with_pick_key": 1191,
- "from": "v1-27",
+ "cases_with_pick_key": 1122,
+ "from": "v1-5",
  "generator": "tests/parity/oracle/run.py",
- "grammar": "oracle-v1.1",
+ "grammar": "oracle-v1.2",
  "head": "f6c5ee23c",
- "id": "v1-27",
+ "id": "v1-5",
  "key": "failure:DiagnosticError[TIME_VARYING_READ]",
  "pick_key": "failure:DiagnosticError[TIME_VARYING_READ] | TIME_VARYING_READ: float() of a value that varies with time (time): keep it an expression (attach it to a property, or use where() for a cho",
  "release": {
@@ -139,17 +138,119 @@
    [],
    [],
    [],
+   [],
+   [],
+   [],
    []
   ],
-  "calls_after": [],
+  "calls_after": [
+   [
+    "g0",
+    "",
+    "R",
+    0.0
+   ],
+   [
+    "g0",
+    "",
+    "R",
+    0.0
+   ],
+   [
+    "g0",
+    "",
+    "R",
+    0.0
+   ],
+   [
+    "g0",
+    "",
+    "R",
+    0.0
+   ],
+   [
+    "g0",
+    "",
+    "R",
+    0.0
+   ],
+   [
+    "g0",
+    "",
+    "R",
+    0.0
+   ],
+   [
+    "g0",
+    "",
+    "A",
+    0.0
+   ]
+  ],
   "drawn": [
    [
     0,
-    "z"
+    "g0,g1"
    ]
   ],
   "error": null,
-  "events": [],
+  "events": [
+   [
+    0,
+    "suspend",
+    "0.0",
+    [
+     "g0",
+     "g1"
+    ]
+   ],
+   [
+    0,
+    "suspend",
+    "0.0.0",
+    []
+   ],
+   [
+    0,
+    "suspend",
+    "0.0.0.0",
+    []
+   ],
+   [
+    0,
+    "suspend",
+    "0.0.0.1",
+    []
+   ],
+   [
+    13,
+    "resume",
+    "0.0.0.0",
+    [
+     "g0"
+    ]
+   ],
+   [
+    13,
+    "resume",
+    "0.0.0.1",
+    [
+     "g1"
+    ]
+   ],
+   [
+    13,
+    "resume",
+    "0.0.0",
+    []
+   ],
+   [
+    13,
+    "resume",
+    "0.0",
+    []
+   ]
+  ],
   "fg": [
    [
     0,
@@ -157,28 +258,27 @@
    ]
   ],
   "flags": {
-   "g": "..........",
-   "g0": "..........",
-   "g1": "..........",
-   "w": "..........",
-   "x": "..........",
-   "y": ".........."
+   "g": ".............",
+   "g0": "sssssssssssss",
+   "g1": "sssssssssssss",
+   "w": ".............",
+   "x": ".............",
+   "y": "............."
   },
   "fps": 10,
-  "frames": 10,
+  "frames": 13,
   "frozen": [],
-  "id": "v1-27~shrunk",
+  "id": "v1-5~shrunk",
   "listed": [
    [
     0,
-    "Group#1,z"
+    "Group#1"
    ]
   ],
-  "seconds": 0.0112,
   "shown": [
    [
     0,
-    "z"
+    "g0,g1"
    ]
   ],
   "status": "ok",
@@ -191,7 +291,7 @@
    [
     "play",
     0,
-    10
+    13
    ]
   ],
   "tracked": [
@@ -231,39 +331,45 @@
     }
    },
    "flags": {
-    "g": "..........",
-    "g0": "..........",
-    "w": "..........",
-    "x": "..........",
-    "y": ".........."
+    "g": ".............",
+    "g0": "sssssssssssss",
+    "w": ".............",
+    "x": ".............",
+    "y": "............."
    },
-   "frames": 10,
+   "frames": 13,
    "spans": {
     "g": [],
-    "g0": [],
+    "g0": [
+     [
+      0,
+      13,
+      "0.0",
+      "0.0.0.0"
+     ]
+    ],
     "w": [],
     "x": [],
     "y": []
    }
   },
-  "version": "oracle-v1.1"
+  "version": "oracle-v1.2"
  },
- "rounds": 20,
+ "rounds": 10,
  "row": {
-  "id": "v1-27~shrunk",
+  "id": "v1-5~shrunk",
   "key": "failure:DiagnosticError[TIME_VARYING_READ]",
   "label": null,
-  "msg": "tests/parity/oracle/adapter.py:129: TIME_VARYING_READ: float() of a value that varies with time (time): keep it an expression (attach it to a property, or use where() for a choice). Fix: Keep the value symbolic: pass the expression where a value is expected, and use where()/select() inste",
+  "msg": "tests/parity/oracle/adapter.py:131: TIME_VARYING_READ: float() of a value that varies with time (time): keep it an expression (attach it to a property, or use where() for a choice). Fix: Keep the value symbolic: pass the expression where a value is expected, and use where()/select() ins",
   "phase": "compile",
   "row": "failure",
   "type": "DiagnosticError[TIME_VARYING_READ]"
  },
  "sdk": {
-  "id": "v1-27~shrunk",
-  "msg": "tests/parity/oracle/adapter.py:129: TIME_VARYING_READ: float() of a value that varies with time (time): keep it an expression (attach it to a property, or use where() for a choice). Fix: Keep the value symbolic: pass the expression where a value is expected, and use where()/select() inste",
+  "id": "v1-5~shrunk",
+  "msg": "tests/parity/oracle/adapter.py:131: TIME_VARYING_READ: float() of a value that varies with time (time): keep it an expression (attach it to a property, or use where() for a choice). Fix: Keep the value symbolic: pass the expression where a value is expected, and use where()/select() ins",
   "phase": "compile",
   "sdk": "failure",
-  "seconds": 0.017,
   "type": "DiagnosticError[TIME_VARYING_READ]"
  }
 }

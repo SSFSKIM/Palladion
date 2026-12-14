@@ -2,7 +2,7 @@
  "adapter": "list",
  "case": {
   "fps": 10,
-  "id": "v1-112~shrunk",
+  "id": "v1-23~shrunk",
   "objects": {
    "a": {
     "at": [
@@ -75,7 +75,7 @@
     "cls": "Dot"
    }
   },
-  "seed": 112,
+  "seed": 23,
   "setup": [
    {
     "objs": [],
@@ -87,22 +87,24 @@
    {
     "items": [
      {
-      "cls": "LaggedStart",
-      "k": "group",
-      "kw": {
-       "rate_func": "clock"
-      },
-      "members": [
-       {
-        "args": [
-         "1.5"
-        ],
-        "k": "animate",
-        "kw": {},
-        "method": "scale",
-        "obj": "c"
-       }
-      ]
+      "args": [],
+      "cls": "FadeOut",
+      "k": "leaf",
+      "kw": {},
+      "objs": [
+       "a"
+      ],
+      "target": null
+     },
+     {
+      "args": [],
+      "cls": "FadeOut",
+      "k": "leaf",
+      "kw": {},
+      "objs": [
+       "a"
+      ],
+      "target": null
      }
     ],
     "op": "play",
@@ -110,7 +112,7 @@
    }
   ],
   "updater": "(m, dt)",
-  "version": "oracle-v1.1",
+  "version": "oracle-v1.2",
   "watched": [
    "x",
    "g",
@@ -119,14 +121,14 @@
    "w"
   ]
  },
- "cases_with_pick_key": 67,
- "from": "v1-112",
+ "cases_with_pick_key": 2537,
+ "from": "v1-23",
  "generator": "tests/parity/oracle/run.py",
- "grammar": "oracle-v1.1",
+ "grammar": "oracle-v1.2",
  "head": "f6c5ee23c",
- "id": "v1-112",
- "key": "failure:DiagnosticError[TIME_VARYING_READ]",
- "pick_key": "failure:DiagnosticError[TIME_VARYING_READ] | TIME_VARYING_READ: float() of a value that varies with time (Select(And(Le(N, time), Le(time, N)), Add(Mul(Add(Div(Mul(N, \u2026), N), Mul(N, Div",
+ "id": "v1-23",
+ "key": "failure:engine rejection",
+ "pick_key": "failure:engine rejection | PROPERTY_CONFLICT",
  "release": {
   "calls": [
    [],
@@ -144,7 +146,7 @@
   "drawn": [
    [
     0,
-    "c"
+    "a"
    ]
   ],
   "error": null,
@@ -166,18 +168,17 @@
   "fps": 10,
   "frames": 10,
   "frozen": [],
-  "id": "v1-112~shrunk",
+  "id": "v1-23~shrunk",
   "listed": [
    [
     0,
-    "Group#1"
+    "a"
    ]
   ],
-  "seconds": 0.0098,
   "shown": [
    [
     0,
-    "c"
+    "a"
    ]
   ],
   "status": "ok",
@@ -245,24 +246,33 @@
     "y": []
    }
   },
-  "version": "oracle-v1.1"
+  "version": "oracle-v1.2"
  },
- "rounds": 21,
+ "rounds": 17,
  "row": {
-  "id": "v1-112~shrunk",
-  "key": "failure:DiagnosticError[TIME_VARYING_READ]",
-  "label": null,
-  "msg": "tests/parity/oracle/adapter.py:129: TIME_VARYING_READ: float() of a value that varies with time (time): keep it an expression (attach it to a property, or use where() for a choice). Fix: Keep the value symbolic: pass the expression where a value is expected, and use where()/select() inste",
-  "phase": "compile",
+  "id": "v1-23~shrunk",
+  "key": "failure:engine rejection",
+  "label": {
+   "fact": null,
+   "stop": null,
+   "writer": "tree (the head has no model arm)"
+  },
+  "msg": "{\"code\":\"PROPERTY_CONFLICT\",\"severity\":\"error\",\"message\":\"Square[a].opacity (the node at <v1-23~shrunk>:30): the clip at <v1-23~shrunk>:41 [0, 10) overlaps the clip at <v1-23~shrunk>:41 [0, 10) in frames [0, 10); both are absolute\",\"fix\":\"Separate the clips in time, make one of them additive, or declare a blend mode.\",\"node_id\":\"2c53a1d33678b23d\",\"file\":\"<v1-23~shrunk>\",\"line\":41,\"time\":[0,705600000]}",
+  "phase": "build",
   "row": "failure",
-  "type": "DiagnosticError[TIME_VARYING_READ]"
+  "type": "engine rejection"
  },
  "sdk": {
-  "id": "v1-112~shrunk",
-  "msg": "tests/parity/oracle/adapter.py:129: TIME_VARYING_READ: float() of a value that varies with time (time): keep it an expression (attach it to a property, or use where() for a choice). Fix: Keep the value symbolic: pass the expression where a value is expected, and use where()/select() inste",
-  "phase": "compile",
+  "clock": "exact",
+  "id": "v1-23~shrunk",
+  "label": {
+   "fact": null,
+   "stop": null,
+   "writer": "tree (the head has no model arm)"
+  },
+  "msg": "{\"code\":\"PROPERTY_CONFLICT\",\"severity\":\"error\",\"message\":\"Square[a].opacity (the node at <v1-23~shrunk>:30): the clip at <v1-23~shrunk>:41 [0, 10) overlaps the clip at <v1-23~shrunk>:41 [0, 10) in frames [0, 10); both are absolute\",\"fix\":\"Separate the clips in time, make one of them additive, or declare a blend mode.\",\"node_id\":\"2c53a1d33678b23d\",\"file\":\"<v1-23~shrunk>\",\"line\":41,\"time\":[0,705600000]}",
+  "phase": "build",
   "sdk": "failure",
-  "seconds": 0.0185,
-  "type": "DiagnosticError[TIME_VARYING_READ]"
+  "type": "engine rejection"
  }
 }

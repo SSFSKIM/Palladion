@@ -2,7 +2,7 @@
  "adapter": "list",
  "case": {
   "fps": 10,
-  "id": "v1-463~shrunk",
+  "id": "v1-1254~shrunk",
   "objects": {
    "a": {
     "at": [
@@ -75,7 +75,7 @@
     "cls": "Dot"
    }
   },
-  "seed": 463,
+  "seed": 1254,
   "setup": [
    {
     "objs": [],
@@ -87,21 +87,41 @@
    {
     "items": [
      {
-      "cls": "LaggedStart",
-      "k": "group",
-      "kw": {
-       "rate_func": "clock"
+      "cls": "ChangeSpeed",
+      "k": "wrap",
+      "kw": {},
+      "member": {
+       "cls": "AnimationGroup",
+       "k": "group",
+       "kw": {
+        "rate_func": "clock"
+       },
+       "members": [
+        {
+         "args": [],
+         "cls": "Create",
+         "k": "leaf",
+         "kw": {},
+         "objs": [
+          "z"
+         ],
+         "target": null
+        }
+       ]
       },
-      "members": [
-       {
-        "args": [
-         "RIGHT"
-        ],
-        "k": "animate",
-        "kw": {},
-        "method": "shift",
-        "obj": "z"
-       }
+      "speedinfo": [
+       [
+        0,
+        1
+       ],
+       [
+        0.5,
+        2
+       ],
+       [
+        1,
+        1
+       ]
       ]
      }
     ],
@@ -110,7 +130,7 @@
    }
   ],
   "updater": "(m, dt)",
-  "version": "oracle-v1.1",
+  "version": "oracle-v1.2",
   "watched": [
    "x",
    "g",
@@ -119,19 +139,16 @@
    "w"
   ]
  },
- "cases_with_pick_key": 34,
- "from": "v1-463",
+ "cases_with_pick_key": 30,
+ "from": "v1-1254",
  "generator": "tests/parity/oracle/run.py",
- "grammar": "oracle-v1.1",
+ "grammar": "oracle-v1.2",
  "head": "f6c5ee23c",
- "id": "v1-463",
+ "id": "v1-1254",
  "key": "failure:DiagnosticError[TIME_VARYING_READ]",
  "pick_key": "failure:DiagnosticError[TIME_VARYING_READ] | TIME_VARYING_READ: float() of a value that varies with time (Select(And(Le(N, time), Le(time, N)), Add(Mul(Add(Div(Mul(-N, \u2026), N), Mul(N, Di",
  "release": {
   "calls": [
-   [],
-   [],
-   [],
    [],
    [],
    [],
@@ -156,24 +173,23 @@
    ]
   ],
   "flags": {
-   "g": "..........",
-   "g0": "..........",
-   "g1": "..........",
-   "w": "..........",
-   "x": "..........",
-   "y": ".........."
+   "g": ".......",
+   "g0": ".......",
+   "g1": ".......",
+   "w": ".......",
+   "x": ".......",
+   "y": "......."
   },
   "fps": 10,
-  "frames": 10,
+  "frames": 7,
   "frozen": [],
-  "id": "v1-463~shrunk",
+  "id": "v1-1254~shrunk",
   "listed": [
    [
     0,
-    "Group#1"
+    "Group#1,z"
    ]
   ],
-  "seconds": 0.0117,
   "shown": [
    [
     0,
@@ -190,7 +206,7 @@
    [
     "play",
     0,
-    10
+    7
    ]
   ],
   "tracked": [
@@ -230,13 +246,13 @@
     }
    },
    "flags": {
-    "g": "..........",
-    "g0": "..........",
-    "w": "..........",
-    "x": "..........",
-    "y": ".........."
+    "g": ".......",
+    "g0": ".......",
+    "w": ".......",
+    "x": ".......",
+    "y": "......."
    },
-   "frames": 10,
+   "frames": 7,
    "spans": {
     "g": [],
     "g0": [],
@@ -245,24 +261,23 @@
     "y": []
    }
   },
-  "version": "oracle-v1.1"
+  "version": "oracle-v1.2"
  },
- "rounds": 13,
+ "rounds": 14,
  "row": {
-  "id": "v1-463~shrunk",
+  "id": "v1-1254~shrunk",
   "key": "failure:DiagnosticError[TIME_VARYING_READ]",
   "label": null,
-  "msg": "tests/parity/oracle/adapter.py:129: TIME_VARYING_READ: float() of a value that varies with time (time): keep it an expression (attach it to a property, or use where() for a choice). Fix: Keep the value symbolic: pass the expression where a value is expected, and use where()/select() inste",
+  "msg": "tests/parity/oracle/adapter.py:131: TIME_VARYING_READ: float() of a value that varies with time (Select(And(Le(0.5, time), Le(time, 1.0)), Add(Mul(Add(Div(Mul(-3.0, \u2026), 4.0), Mul(2.0, Div(\u2026, 0.5))), 0.5), 0.5), Select(And(Le(0.0, time), Le(time, 0.5)), Add(Mul(Add(Div(\u2026, 4.0), Mul(1.0, ",
   "phase": "compile",
   "row": "failure",
   "type": "DiagnosticError[TIME_VARYING_READ]"
  },
  "sdk": {
-  "id": "v1-463~shrunk",
-  "msg": "tests/parity/oracle/adapter.py:129: TIME_VARYING_READ: float() of a value that varies with time (time): keep it an expression (attach it to a property, or use where() for a choice). Fix: Keep the value symbolic: pass the expression where a value is expected, and use where()/select() inste",
+  "id": "v1-1254~shrunk",
+  "msg": "tests/parity/oracle/adapter.py:131: TIME_VARYING_READ: float() of a value that varies with time (Select(And(Le(0.5, time), Le(time, 1.0)), Add(Mul(Add(Div(Mul(-3.0, \u2026), 4.0), Mul(2.0, Div(\u2026, 0.5))), 0.5), 0.5), Select(And(Le(0.0, time), Le(time, 0.5)), Add(Mul(Add(Div(\u2026, 4.0), Mul(1.0, ",
   "phase": "compile",
   "sdk": "failure",
-  "seconds": 0.0172,
   "type": "DiagnosticError[TIME_VARYING_READ]"
  }
 }

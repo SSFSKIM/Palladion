@@ -1,0 +1,238 @@
+{
+ "adapter": "list",
+ "case": {
+  "fps": 10,
+  "id": "v1-52~shrunk",
+  "objects": {
+   "a": {
+    "at": [
+     -3,
+     1
+    ],
+    "cls": "Square"
+   },
+   "b": {
+    "at": [
+     3,
+     1
+    ],
+    "cls": "Circle"
+   },
+   "c": {
+    "at": [
+     0,
+     2
+    ],
+    "cls": "Triangle"
+   },
+   "g": {
+    "cls": "VGroup",
+    "of": [
+     "g0",
+     "g1"
+    ]
+   },
+   "g0": {
+    "at": [
+     1,
+     1
+    ],
+    "cls": "Dot"
+   },
+   "g1": {
+    "at": [
+     1,
+     -1
+    ],
+    "cls": "Dot"
+   },
+   "w": {
+    "at": [
+     0,
+     -2
+    ],
+    "cls": "Dot"
+   },
+   "x": {
+    "at": [
+     0,
+     0
+    ],
+    "cls": "Dot"
+   },
+   "y": {
+    "at": [
+     -2,
+     -1
+    ],
+    "cls": "Dot"
+   },
+   "z": {
+    "at": [
+     2,
+     2
+    ],
+    "cls": "Dot"
+   }
+  },
+  "seed": 52,
+  "setup": [
+   {
+    "objs": [],
+    "op": "add"
+   }
+  ],
+  "tail": 0.0,
+  "timeline": [
+   {
+    "items": [
+     {
+      "args": [],
+      "cls": "Wait",
+      "k": "leaf",
+      "kw": {
+       "run_time": 0
+      },
+      "objs": [],
+      "target": null
+     }
+    ],
+    "op": "play",
+    "pin": null
+   }
+  ],
+  "updater": "(m, dt)",
+  "version": "oracle-v1.2",
+  "watched": [
+   "x",
+   "g",
+   "g0",
+   "y",
+   "w"
+  ]
+ },
+ "cases_with_pick_key": 296,
+ "from": "v1-52",
+ "generator": "tests/parity/oracle/run.py",
+ "grammar": "oracle-v1.2",
+ "head": "f6c5ee23c",
+ "id": "v1-52",
+ "key": "differs:the release refuses",
+ "pick_key": "differs:the release refuses",
+ "release": {
+  "calls": [],
+  "calls_after": [],
+  "drawn": [],
+  "error": "ValueError: Case.play() has a total run_time of 0 <= 0 seconds which Manim cannot render. The total run_time must be a positive number.",
+  "events": [],
+  "fg": [],
+  "flags": {
+   "g": "",
+   "g0": "",
+   "g1": "",
+   "w": "",
+   "x": "",
+   "y": ""
+  },
+  "fps": 10,
+  "frames": 0,
+  "frozen": [],
+  "id": "v1-52~shrunk",
+  "listed": [],
+  "shown": [],
+  "status": "refused",
+  "steps": [
+   [
+    "add",
+    0,
+    0
+   ]
+  ],
+  "tracked": [
+   "x",
+   "g",
+   "g0",
+   "g1",
+   "y",
+   "w"
+  ],
+  "v3": {
+   "calls": {
+    "g": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "g0": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "w": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "x": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "y": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    }
+   },
+   "flags": {
+    "g": "",
+    "g0": "",
+    "w": "",
+    "x": "",
+    "y": ""
+   },
+   "frames": 0,
+   "spans": {
+    "g": [],
+    "g0": [],
+    "w": [],
+    "x": [],
+    "y": []
+   }
+  },
+  "version": "oracle-v1.2"
+ },
+ "rounds": 8,
+ "row": {
+  "id": "v1-52~shrunk",
+  "key": "differs:the release refuses",
+  "label": {
+   "fact": null,
+   "stop": null,
+   "writer": "tree (the head has no model arm)"
+  },
+  "row": "differs",
+  "why": "ValueError: Case.play() has a total run_time of 0 <= 0 seconds which Manim cannot render. The total run_time must be a positive number."
+ },
+ "sdk": {
+  "build": "built",
+  "children": [
+   [
+    0,
+    0
+   ]
+  ],
+  "clock": "exact",
+  "drawn": [],
+  "frames": 0,
+  "id": "v1-52~shrunk",
+  "label": {
+   "fact": null,
+   "stop": null,
+   "writer": "tree (the head has no model arm)"
+  },
+  "morph_groups": {},
+  "sdk": "compiled",
+  "shown": []
+ }
+}

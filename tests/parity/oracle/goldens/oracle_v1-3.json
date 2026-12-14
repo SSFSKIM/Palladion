@@ -88,13 +88,13 @@
     "items": [
      {
       "args": [],
-      "cls": "TransformMatchingShapes",
+      "cls": "FadeOut",
       "k": "leaf",
       "kw": {},
       "objs": [
        "z"
       ],
-      "target": "c"
+      "target": null
      }
     ],
     "op": "play",
@@ -102,7 +102,7 @@
    }
   ],
   "updater": "(m, dt)",
-  "version": "oracle-v1.1",
+  "version": "oracle-v1.2",
   "watched": [
    "x",
    "g",
@@ -111,10 +111,10 @@
    "w"
   ]
  },
- "cases_with_pick_key": 6301,
+ "cases_with_pick_key": 7100,
  "from": "v1-3",
  "generator": "tests/parity/oracle/run.py",
- "grammar": "oracle-v1.1",
+ "grammar": "oracle-v1.2",
  "head": "f6c5ee23c",
  "id": "v1-3",
  "key": "differs:presence",
@@ -136,7 +136,7 @@
   "drawn": [
    [
     0,
-    "z,c'2"
+    "z"
    ]
   ],
   "error": null,
@@ -162,18 +162,13 @@
   "listed": [
    [
     0,
-    "Group#1,VGroup#1"
+    "z"
    ]
   ],
-  "seconds": 0.0241,
   "shown": [
    [
     0,
     "z"
-   ],
-   [
-    1,
-    "z,c'2"
    ]
   ],
   "status": "ok",
@@ -241,7 +236,7 @@
     "y": []
    }
   },
-  "version": "oracle-v1.1"
+  "version": "oracle-v1.2"
  },
  "rounds": 11,
  "row": {
@@ -273,7 +268,7 @@
   "drawn": [
    [
     0,
-    "m0.part.1.target.0"
+    ""
    ]
   ],
   "frames": 10,
@@ -283,16 +278,12 @@
    "stop": null,
    "writer": "tree (the head has no model arm)"
   },
+  "morph_groups": {},
   "sdk": "compiled",
-  "seconds": 0.0368,
   "shown": [
    [
     0,
     ""
-   ],
-   [
-    1,
-    "m0.part.1.target.0"
    ]
   ]
  }

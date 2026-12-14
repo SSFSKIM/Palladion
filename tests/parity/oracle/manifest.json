@@ -110,6 +110,15 @@
    "grammar": "oracle-v1.1",
    "head": "f6c5ee23c",
    "adapter": "list"
+  },
+  {
+   "seeds": [
+    1,
+    50000
+   ],
+   "grammar": "oracle-v1.2",
+   "head": "f6c5ee23c",
+   "adapter": "list"
   }
  ],
  "counts": {
@@ -130,80 +139,100 @@
    "differs:the release refuses": 268,
    "refused:ModelStopped": 219,
    "failure:ValueError": 79
+  },
+  "oracle-v1.2 f6c5ee23c list seeds 1-50000": {
+   "refused-undeclared:Manim's implicit add on play (AD17's territory)": 11096,
+   "refused:NotImplementedError": 7684,
+   "differs:presence": 7100,
+   "differs:order": 4619,
+   "failure:engine rejection": 3139,
+   "refused:SolveRefused[TIMING_CONFLICT]": 3104,
+   "equal": 2937,
+   "unknown:frame-count": 2575,
+   "unspellable:TypeError": 2211,
+   "refused:DiagnosticError[MANIM_IDIOM]": 1339,
+   "failure:DiagnosticError[TIME_VARYING_READ]": 1215,
+   "release-refused": 947,
+   "refused-undeclared:a Succession that maps its members' time": 766,
+   "unknown:morph-pairs": 754,
+   "differs:the release refuses": 296,
+   "refused:ModelStopped": 138,
+   "failure:ValueError": 79,
+   "refused:OrderRefused": 1
   }
  },
  "goldens": [
   {
-   "file": "goldens/oracle_v1-105.json",
-   "from": "v1-105",
-   "pick_key": "failure:engine rejection | AMBIGUOUS_PREDECESSOR",
-   "cases": 114
+   "file": "goldens/oracle_v1-1254.json",
+   "from": "v1-1254",
+   "pick_key": "failure:DiagnosticError[TIME_VARYING_READ] | TIME_VARYING_READ: float() of a value that varies with time (Select(And(Le(N, time), Le(time, N)), Add(Mul(Add(Div(Mul(-N, …), N), Mul(N, Di",
+   "cases": 30
   },
   {
-   "file": "goldens/oracle_v1-112.json",
-   "from": "v1-112",
+   "file": "goldens/oracle_v1-1266.json",
+   "from": "v1-1266",
    "pick_key": "failure:DiagnosticError[TIME_VARYING_READ] | TIME_VARYING_READ: float() of a value that varies with time (Select(And(Le(N, time), Le(time, N)), Add(Mul(Add(Div(Mul(N, …), N), Mul(N, Div",
-   "cases": 67
+   "cases": 63
   },
   {
-   "file": "goldens/oracle_v1-12.json",
-   "from": "v1-12",
-   "pick_key": "differs:order",
-   "cases": 4109
-  },
-  {
-   "file": "goldens/oracle_v1-162.json",
-   "from": "v1-162",
+   "file": "goldens/oracle_v1-133.json",
+   "from": "v1-133",
    "pick_key": "failure:engine rejection | TIMING_CONFLICT",
-   "cases": 189
+   "cases": 158
   },
   {
-   "file": "goldens/oracle_v1-1893.json",
-   "from": "v1-1893",
-   "pick_key": "failure:ValueError | ReplacementTransform: remover=True takes the source off before the target replaces it, which Manim refuses (Could not find it in scene)",
-   "cases": 79
+   "file": "goldens/oracle_v1-17.json",
+   "from": "v1-17",
+   "pick_key": "failure:engine rejection | EXPR_READ_CYCLE",
+   "cases": 256
   },
   {
-   "file": "goldens/oracle_v1-27.json",
-   "from": "v1-27",
-   "pick_key": "failure:DiagnosticError[TIME_VARYING_READ] | TIME_VARYING_READ: float() of a value that varies with time (time): keep it an expression (attach it to a property, or use where() for a cho",
-   "cases": 1191
+   "file": "goldens/oracle_v1-23.json",
+   "from": "v1-23",
+   "pick_key": "failure:engine rejection | PROPERTY_CONFLICT",
+   "cases": 2537
   },
   {
    "file": "goldens/oracle_v1-3.json",
    "from": "v1-3",
    "pick_key": "differs:presence",
-   "cases": 6301
+   "cases": 7100
   },
   {
-   "file": "goldens/oracle_v1-409.json",
-   "from": "v1-409",
-   "pick_key": "failure:engine rejection | EXPR_READ_CYCLE",
-   "cases": 240
+   "file": "goldens/oracle_v1-302.json",
+   "from": "v1-302",
+   "pick_key": "failure:engine rejection | AMBIGUOUS_PREDECESSOR",
+   "cases": 111
   },
   {
-   "file": "goldens/oracle_v1-463.json",
-   "from": "v1-463",
-   "pick_key": "failure:DiagnosticError[TIME_VARYING_READ] | TIME_VARYING_READ: float() of a value that varies with time (Select(And(Le(N, time), Le(time, N)), Add(Mul(Add(Div(Mul(-N, …), N), Mul(N, Di",
-   "cases": 34
+   "file": "goldens/oracle_v1-5.json",
+   "from": "v1-5",
+   "pick_key": "failure:DiagnosticError[TIME_VARYING_READ] | TIME_VARYING_READ: float() of a value that varies with time (time): keep it an expression (attach it to a property, or use where() for a cho",
+   "cases": 1122
   },
   {
-   "file": "goldens/oracle_v1-66.json",
-   "from": "v1-66",
-   "pick_key": "failure:engine rejection | PROPERTY_CONFLICT",
-   "cases": 3613
-  },
-  {
-   "file": "goldens/oracle_v1-772.json",
-   "from": "v1-772",
-   "pick_key": "failure:engine rejection | DUPLICATE_NODE_KEY",
-   "cases": 65
-  },
-  {
-   "file": "goldens/oracle_v1-776.json",
-   "from": "v1-776",
+   "file": "goldens/oracle_v1-52.json",
+   "from": "v1-52",
    "pick_key": "differs:the release refuses",
-   "cases": 268
+   "cases": 296
+  },
+  {
+   "file": "goldens/oracle_v1-6.json",
+   "from": "v1-6",
+   "pick_key": "differs:order",
+   "cases": 4619
+  },
+  {
+   "file": "goldens/oracle_v1-705.json",
+   "from": "v1-705",
+   "pick_key": "failure:engine rejection | DUPLICATE_NODE_KEY",
+   "cases": 77
+  },
+  {
+   "file": "goldens/oracle_v1-755.json",
+   "from": "v1-755",
+   "pick_key": "failure:ValueError | ReplacementTransform: remover=True takes the source off before the target replaces it, which Manim refuses (Could not find it in scene)",
+   "cases": 79
   }
  ],
  "rates": {
