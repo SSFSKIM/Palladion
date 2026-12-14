@@ -75,11 +75,37 @@ struct Demand {
   Frame desc;
   ir::Hash value;
   Stack retained;
+
+  // Only probe ahead after observing an adjacent hold. A moving sequence
+  // costs at most one failed proof per position, not a binary search.
+  int lo=0,hi=0;
+  bool holds(int a,int b) {
+    ++path.counts.probes;
+    return path.package->holds_between(a,b,steps);
+  }
+  bool covers(int f) {
+    if(!desc) return false;
+    if(lo<=f && f<=hi) return true;
+    int dir=f<lo?-1:1;
+    int& edge=dir<0?lo:hi;
+    if(f!=edge+dir || !holds(edge,f)) return false;
+    edge=f;
+    int limit=dir<0?f:int(path.package->duration())-1-f;
+    for(int n=std::min(30,limit);n;n/=2) {
+      if(holds(f,f+n*dir)) {
+        edge=f+n*dir;
+        break;
+      }
+    }
+    return true;
+  }
   void consume(int position) {
+    ++path.counts.positions;
+    if(covers(position)) return;
+    lo=hi=position;
     desc=path.describe(position,steps);
     value=path.key(desc);
     retained=path.render(desc);
-    ++path.counts.positions;
   }
   void evict() {
     desc.reset(); retained.clear();
@@ -100,7 +126,8 @@ void run(const char* file,int steps,bool shuffled) {
   ir::Diagnostics diag;
   auto package=scene::OpenedScene::open_file(file,diag);
   if(!package) throw std::runtime_error("package failed");
-  Path oracle(package), probe(package);
+  Path oracle(scene::OpenedScene::open_file(file,diag)), probe(package);
+  if(!oracle.package || package->duration()!=210) throw std::runtime_error("wrong source");
   Demand d{probe,steps,{},{},{}};
   std::vector<int> order(package->duration());
   std::iota(order.begin(),order.end(),0);
@@ -109,6 +136,8 @@ void run(const char* file,int steps,bool shuffled) {
     std::rotate(order.begin(),order.begin()+order.size()/2,order.end());
   }
   unsigned changes=0;
+  ir::Hash start{};
+  bool varied=false;
   for(auto f:order) {
     if(shuffled && f%37==0) {
       d.evict();
@@ -118,6 +147,14 @@ void run(const char* file,int steps,bool shuffled) {
     const auto prior=d.value;
     d.consume(f);
     if(d.value!=oracle.key(fresh)) throw std::runtime_error("wrong frame key at "+std::to_string(f));
+    if(scene::to_snapshot(*fresh)!=scene::to_snapshot(*d.desc))
+      throw std::runtime_error("wrong canonical values or identities");
+    if(!shuffled) {
+      if(!f) start=d.value;
+      if(start!=d.value) varied=true;
+      if(f==order.back() && (start!=d.value || !varied || package->holds_between(0,f,steps)))
+        throw std::runtime_error("expected equal endpoints around motion, not a hold");
+    }
     changes+=prior!=d.value;
     check(oracle.render(fresh),d.retained);
   }
