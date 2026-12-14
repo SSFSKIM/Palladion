@@ -1877,6 +1877,19 @@ def _run_places(p: _Plan) -> dict:
     return out
 
 
+def _do_places(p: _Plan) -> dict:
+    """`id(do)` -> its place in the entropy stream's key: `("do", its callable's qualified
+    name, its position among the plan's Dos with that name)`. Not its place on the timeline,
+    which a play or a wait inserted before it moves; lambdas share one name."""
+    out, seen = {}, {}
+    for d in p.dos:
+        name = getattr(d.fn, "__qualname__", None) or d._text()
+        n = seen.get(name, 0)
+        seen[name] = n + 1
+        out[id(d)] = ("do", name, n)
+    return out
+
+
 class _Loop:
     """The first builder run's loop over a bake scene (the module's docstring)."""
 
@@ -1896,7 +1909,7 @@ class _Loop:
     def run(self) -> Samples:
         p, sched = self.p, self.p.sched
         index = self.index = {id(r): i for i, r in enumerate(p.runs)}
-        self.place = _run_places(p)
+        self.place = {**_run_places(p), **_do_places(p)}
         self.frames = [_run_frames(p, i) for i in range(len(p.runs))]
         windows = None if p.cuts is None else {id(r): self.frames[i] for i, r in enumerate(p.runs)}
         self.held = {i: self._held(r) for i, r in enumerate(p.runs)}
@@ -1916,7 +1929,7 @@ class _Loop:
             self._calls(calls[:cut], index, k, BEFORE)
             for d in dos.get(k, ()):  # among the frame's instants, in the timeline's order
                 self.working.side, self.working.reader = _root_index(self.compiler, d), d._text()
-                self.builder.run_do(d, k, ("do", _root_index(self.compiler, d)))
+                self.builder.run_do(d, k, self.place[id(d)])
             self._calls(calls[cut:], index, k, AFTER)
             self.builder.settle(k)
             for key, v in self.working.values.items():

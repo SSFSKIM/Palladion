@@ -122,9 +122,36 @@ def test_an_updater_added_to_another_handle_does_not_move_a_handles_draws(pld_ir
     assert len(alone) == 1 and alone == beside
 
 
+def test_an_item_inserted_before_a_do_does_not_move_its_draws(pld_ir):
+    """A Do's place is its callable's name and its place among the Dos with that name, not its
+    place on the timeline: an item inserted before it, the Do still at its frame, leaves its
+    draws as they were."""
+    from palladion.timeline import Sequential, Wait
+
+    from .test_bake import scene
+
+    def draws(split):
+        got = []
+
+        def jitter():
+            got.append(np.random.default_rng().random())
+
+        d = dot("d")
+        d.add_updater(lambda m, dt: m.shift(C.RIGHT * dt))
+        lead = [Wait(0.1), Wait(0.1)] if split else [Wait(0.2)]  # the Do at 0.2 s either way
+        s = scene(d, timeline=Sequential(*lead, Do(jitter), Wait(0.1)))
+        with bake.forced(s):
+            bake.record(s)
+        return got
+
+    alone, after_an_insert = draws(False), draws(True)
+    assert len(alone) == 1 and alone == after_an_insert
+
+
 # the keys the loop hands `entropy.serving` for `_keyed_scene`: the scene's lock directory, the
 # frame, the call's place (a run: its handle, its place among the handle's runs, its calls' keys
-# and their side; a Do: its root child index), the place's occurrence in the frame and the callout
+# and their side; a Do: its callable's qualified name and its place among the Dos with that name),
+# the place's occurrence in the frame and the callout
 _SEED = "scene:python/palladion/animation/tests/test_bake.lock"  # `scene` is test_bake's
 # the handle by its node's key, the first with it; its first run; its one updater's key, the first slot's
 _RUN = "('run', 'key:d#0', 0, ('Fraction(1, 1)',), {})"
@@ -132,7 +159,7 @@ _LOOP_KEYS = [
     (_SEED, 0, _RUN.format("'inf'"), 0, 0),  # the first frame's call at dt 0, after the instant
     (_SEED, 1, _RUN.format("'-inf'"), 0, 0),  # each later frame's step, before every instant
     (_SEED, 2, _RUN.format("'-inf'"), 0, 0),
-    (_SEED, 2, "('do', 1)", 0, 0),  # the Do: the root Sequential's second child, at 0.2 s
+    (_SEED, 2, "('do', '_keyed_scene.<locals>.<lambda>', 0)", 0, 0),  # the Do at 0.2 s: its name, the first
     (_SEED, 3, _RUN.format("'-inf'"), 0, 0),
 ]
 
