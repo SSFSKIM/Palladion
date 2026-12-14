@@ -1,5 +1,6 @@
 #pragma once
 #include <gtest/gtest.h>
+#include <span>
 #include "pressure.h"
 #include "store.h"
 #include "palladion/graph/forms.h"
@@ -9,12 +10,26 @@
 
 namespace palladion::render::view3d::testing {
 
-// A cheap postcondition on the real submission, not a timing rule. An
-// empty render or a resolve missing the hot band cannot validate the run.
+// The maximum layer count can come from just one hot row. Also check
+// the entire opening pick plane so a missed band cannot look fast.
 struct PressureEvidence {
-  std::uint32_t layers = 0, nodes = 0, inside = 0, outside = UINT32_MAX;
-  bool matches(std::uint32_t front) const {
-    return layers == 64 && nodes >= 112 * 112 * 64 && inside == front && outside == 0;
+  using U = std::uint32_t;
+  U layers = 0, nodes = 0;
+  ::testing::AssertionResult matches(std::span<const U> ids, U w, U h, U front) const {
+    if (layers != 64 || nodes < 112 * 112 * 64)
+      return ::testing::AssertionFailure() << layers << " layers, " << nodes << " fragments";
+    if (w < 112 || h < 112 || ids.size() != std::size_t(w) * h)
+      return ::testing::AssertionFailure() << "wrong pick extent";
+    for (U y = 0; y < h; ++y) {
+      for (U x = 0; x < w; ++x) {
+        const U id = ids[std::size_t(y) * w + x];
+        const bool inside = x >= w / 2 - 56 && x < w / 2 + 56 && y >= h / 2 - 56 && y < h / 2 + 56;
+        const U expected = inside ? front : 0;
+        if (id != expected)
+          return ::testing::AssertionFailure() << "pick (" << x << ", " << y << ") = " << id << ", expected " << expected;
+      }
+    }
+    return ::testing::AssertionSuccess();
   }
 };
 

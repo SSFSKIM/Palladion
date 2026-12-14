@@ -3,6 +3,7 @@
 #include <array>
 #include <cstring>
 #include <iostream>
+#include <vector>
 
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
@@ -64,6 +65,7 @@ void pressure_run(gpu::Device& d, gpu::trace::TraceDevice* trace, U draws) {
       std::memcpy(b.data(), header.data(), sizeof header);
     }
     testing::PressureEvidence evidence;
+    std::vector<U> picks(trace ? 0 : width * height);
     bool failed = false, reported = false, picked = false;
     rec->onSegment([&](gpu::SegmentEvent& event) {
       if (event.completion().outcome != gpu::Outcome::Completed) { failed = true; return; }
@@ -82,11 +84,7 @@ void pressure_run(gpu::Device& d, gpu::trace::TraceDevice* trace, U draws) {
       if (u.slots[picking].last_segment == std::int32_t(segment)) {
         const auto ids = rec->readback(picking);
         if (ids.size() != width * height * sizeof(U)) { failed = true; return; }
-        if (!trace) {
-          const U center = (height / 2) * width + width / 2;
-          std::memcpy(&evidence.inside, ids.data() + center * sizeof(U), sizeof(U));
-          std::memcpy(&evidence.outside, ids.data(), sizeof(U));
-        }
+        if (!trace) std::memcpy(picks.data(), ids.data(), ids.size());
         picked = true;
       }
     });
@@ -101,10 +99,10 @@ void pressure_run(gpu::Device& d, gpu::trace::TraceDevice* trace, U draws) {
     ASSERT_FALSE(failed);
     ASSERT_TRUE(reported && picked);
     if (trace) return;
+    ASSERT_TRUE(evidence.matches(picks, width, height, draws));
     std::cout << "pressure 4K draws=" << draws << " chunks=" << chunks << " nodes=" << evidence.nodes
-              << " layers=" << evidence.layers << " picks=" << evidence.inside << "/" << evidence.outside
+              << " layers=" << evidence.layers << " picks=" << width * height << " exact"
               << " " << tk::validationTag(d) << "\n";
-    ASSERT_TRUE(evidence.matches(draws));
   });
 }
 

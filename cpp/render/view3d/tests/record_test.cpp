@@ -329,23 +329,28 @@ void check_pressure(U draws, U sheets, bool learned) {
   });
 }
 
-TEST(View3dRecord, PressureRejectsMissingLayersOrPicksFromAQuietRow) {
+TEST(View3dRecord, PressureRejectsAPartialResolveEvenWithTheRightPeakAndCenter) {
+  constexpr U w = 320, h = 180;
+  std::vector<U> ids(w * h);
+  for (U y = 34; y < 146; ++y) std::fill_n(ids.begin() + y * w + 104, 112, 64);
   testing::PressureEvidence sample;
   sample.layers = 64;
   sample.nodes = 112 * 112 * 64;
-  sample.inside = 64;
-  EXPECT_FALSE(sample.matches(64));  // no outside read yet
-  sample.outside = 0;
-  EXPECT_TRUE(sample.matches(64));
-  EXPECT_FALSE(sample.matches(1));
-  sample.outside = 64;
-  EXPECT_FALSE(sample.matches(64));
-  sample.outside = 0;
+  const std::span<const U> picks(ids);
+  EXPECT_TRUE(sample.matches(picks, w, h, 64));
+  EXPECT_FALSE(sample.matches(picks, w, h, 1));
+  EXPECT_FALSE(sample.matches(picks.first(picks.size() - 1), w, h, 64));
+  ids[35 * w + 105] = 0;  // hot band missing, but both corner and center correct
+  EXPECT_FALSE(sample.matches(picks, w, h, 64));
+  ids[35 * w + 105] = 64;
+  ids[146 * w + 104] = 64;  // one extra row written outside the patch
+  EXPECT_FALSE(sample.matches(picks, w, h, 64));
+  ids[146 * w + 104] = 0;
   --sample.layers;
-  EXPECT_FALSE(sample.matches(64));
+  EXPECT_FALSE(sample.matches(picks, w, h, 64));
   sample.layers = 64;
   sample.nodes = 64;
-  EXPECT_FALSE(sample.matches(64));
+  EXPECT_FALSE(sample.matches(picks, w, h, 64));
 }
 
 TEST(View3dRecord, ColdAndLearnedPoolsBothAdmitTheSameShallowView) {
