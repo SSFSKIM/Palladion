@@ -1145,7 +1145,7 @@ def _value(c, s, fn_of, node, frame: int) -> tuple:
         if running.varies(x) and x.has_time:
             site = _site(fn)
             raise _diagnostic("BAKE_ANIMATED_READ",
-                              f"{_updater_name(fn)} at {_where(site) if site else 'an unknown line'} writes {c.prop} of "
+                              f"{_who_at(lambda: _updater_name(fn), site)} writes {c.prop} of "
                               f"{_node_text(node)} from {x._shown()}, which reads {_reads_text(x)}, a value another "
                               "clip animates before or within the bake's window; the bake records numbers each "
                               "frame.", site)

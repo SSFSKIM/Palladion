@@ -321,6 +321,20 @@ def test_a_property_written_from_a_value_the_source_cannot_give_is_refused_by_na
     assert "writes translation of Dot['d'] from " in msg and "which reads the anchor box of Dot['e']" in msg
 
 
+def test_a_lambdas_written_value_refusal_names_its_line_once():
+    """A lambda's name already carries its line ("the updater at f.py:15"): the refusal of the
+    value it writes does not name the line again."""
+    d, e = dot("d"), dot("e", 0.0, 1.0)
+    follow = lambda m: m.set_y(e.get_y())  # noqa: E731  # an author's lambda updater
+    source = _Fixed({(k, p): v for k in ("d", "e") for p, v in (("rotation", (0.0, 0.0, 0.0, 1.0)),
+                                                              ("angle", (0.0,)), ("scale", (1.0, 1.0, 1.0)))})
+    source.values[("d", "translation")] = (0.0, 0.0, 0.0)
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as err:
+        bake.Builder(source).call(d, [(follow, None)], 0)
+    msg = str(err.value).split("BAKE_ANIMATED_READ: ", 1)[1]
+    assert msg.startswith("the updater at test_bake.py:") and msg.count(" at test_bake.py:") == 1
+
+
 def test_a_concrete_read_in_an_updater_that_traces_keeps_root_i1s_refusal(pld_ir):
     """Outside a bake (the admission's own run of the updater) a concrete use of a value
     that varies with time is root I1's `TIME_VARYING_READ`, as it was."""
