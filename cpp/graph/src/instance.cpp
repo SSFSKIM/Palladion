@@ -271,7 +271,7 @@ class Build {
       return fail("the instance's warmed pipelines were warmed on another device than the one it is sized for");
     if (ctx_.device && ctx_.device->deviceClass() != P.context.device_class)
       return fail("the instance's device is of another class than its plan's");
-    if (carry_) I_.demands = carry_->demands;
+    I_.demands = carry_ ? carry_->demands : ctx_.demands;  // a retry's from its carry; a fresh one's as given
     I_.registry = ctx_.registry;
     I_.pipelines = ctx_.pipelines;
     const std::size_t N = P.nodes.size(), Q = P.products.size();
