@@ -15,7 +15,7 @@ done; done
 
 The scenes hold no text, so `pld-ir build` makes the package without a daemon. Mode `plots` (the sines alone, nothing cut) is the control.
 
-`create_plot_sampled`, the sampled plot's `Create` that N1's rows measure beside these, comes from `perf/workloads/path_reveal/path_reveal.py <out> create_plot_sampled --package <pld-ir>`.
+`create_plot_sampled`, the sampled plot's `Create` that N1's rows measure beside these, comes from `tools/env python3 perf/workloads/path_reveal/path_reveal.py $OUT create_plot_sampled --package build/release/cpp/ir/pld-ir`. Its `--package` builds through the tree's own `palladiond` (under a runtime directory the script makes and removes), so it needs the release `palladiond` and `pld-measure` as well as `pld-ir`.
 
 ## Comparing two trees
 

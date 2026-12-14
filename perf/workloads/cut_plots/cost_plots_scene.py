@@ -1,16 +1,16 @@
 """K5.d cost row, the clipped-plot case (C3): 20 unfilled SampledCurves of 10^4 samples each, under a
 view group, each crossing the view (x in [-12, 12]), every one a clipped curve (Screen, fill opacity 0
-and untracked: scene.cpp clips_curve). The plot clip's box is 2^7 frames each way (curve_clip.h: about
-910 x 512 frame units), so a cut is real only past it: ten are sines (y within 5.5, inside the box), ten
-are steep cubics y = k x^3 reaching |y| = 5000 at x = +-12, cut at the box's y edge (1024 frame units).
-Default stroke. Mode `plots`: the sines alone, all twenty uncut, every draw below the switch. Mode
-`plotscut`: the sines and the cubics; a cut plot's bounds reach the box's edge, m = 1024 + |t|, so under
-the pan's translation its draws pass the switch (kRebaseM0 = 1024).
-Two variants, as cost_scene.py's:
+and untracked: scene.cpp clips_curve). The plot clip's box reaches 2^7 frames from the frame's centre
+on each axis (curve_clip_half_extents: about 1,820 x 1,024 units at 16:9), so a cut is real only past
+it: ten are sines (y within 5.5, inside the box), ten are steep cubics y = 5000 ((x - x0) / 12)^3, both
+ends past the box's y edges. Default stroke. Mode `plots`: the sines alone, nothing cut, every draw
+below K5.d's switch (kRebaseM0 = 1024). Mode `plotscut`: the sines and the cubics; a cut plot's bounds
+reach the box's edge, so its draws sit at the switch when still and pass it once the pan translates y.
+Two variants:
   still: the view group set once at 1x (scale 1, translation 0), nothing moves;
   pan:   the view group at 2x, its translation tweened from (0, 0) to (-1, -0.5) over the beat.
 Mode `plotsxcut`: the sines and ten near-horizontal lines y = y0 + 0.001 x over x in [-3000, 3000],
-cut at the box's x edge (about 1,820 frame units at 16:9).
+cut at the box's x edges (about 1,820 units), so their draws are past the switch even when still.
 Usage: tools/env python3 perf/workloads/cut_plots/cost_plots_scene.py <out> <still|pan> <plots|plotscut|plotsxcut> (README.md)"""
 import sys
 import numpy as np
