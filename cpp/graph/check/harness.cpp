@@ -244,6 +244,7 @@ Outcome execute(const Exec& ex, const Run& run) {
   ctx.chooser = &chooser;
   ctx.frame = &frame_data;
   ctx.reuse_scratch = ex.reuse_scratch && run.reuse_scratch;
+  ctx.time_each_dispatch = run.time_each_dispatch;
   Instantiated inst = instantiate(ctx);
   if (!inst.instance) return fail("not instantiated: " + inst.error);
   const Instance& I = *inst.instance;
@@ -458,6 +459,7 @@ Outcome execute(const Exec& ex, const Run& run) {
       }
     }
     if (!waited.empty()) return fail(finish(waited));
+    if (run.waited) run.waited(dev, I, ui, *rec);
     // With `timed`: each bracket's interval, from its two Timestamp passes (gpu.h, Recording::timestamp), and the
     // estimates of the Work passes between them. A timestamp the device has not answered yet is asked again, briefly.
     {

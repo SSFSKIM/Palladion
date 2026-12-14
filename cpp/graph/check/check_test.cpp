@@ -18,6 +18,7 @@
 
 #include "arms.h"
 #include "evidence.h"
+#include "palladion/graph/check/dispatch_timing.h"
 #include "exact.h"
 #include "salt.h"
 #include "palladion/gpu/trace.h"
@@ -144,6 +145,43 @@ TEST_P(Trace, TimedBracketsCarryTheEstimates) {
   }
   EXPECT_GE(single, 4u) << "g.source and the chain's three stages";
 }
+// Case (f) per dispatch, on the trace device's timestamps (a dispatch bracketed on its own measures 2 ns there): with
+// Run::time_each_dispatch every dispatch of every unit is compared against its own estimate after the unit's wait, each
+// band of a run included, where `timed` brackets a run's passes as one interval. And the arm itself runs through.
+TEST_P(Trace, EachDispatchIsComparedAgainstItsOwnEstimate) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
+  for (const RunChain& ch : run_chains())
+    for (const std::uint64_t budget : {std::uint64_t(0), 22 * run_row_bytes(ch, 200)}) {
+      check::Run r = run_of(ch, "each." + ch.name + "." + std::to_string(budget), 200, 150, {{"band_bytes", budget}});
+      r.time_each_dispatch = true;
+      std::size_t compared = 0, estimated = 0, units = 0;
+      std::map<std::uint32_t, std::size_t> per_work;  // the frame unit's
+      r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
+        ++units;
+        const DispatchTimes t = dispatch_times(d, I.units[ui], rec, r.name);
+        EXPECT_EQ(t.error, "") << r.name;
+        EXPECT_TRUE(t.failures.empty()) << r.name << ": " << t.failures[0];
+        compared += t.compared;
+        for (const DispatchTime& x : t.dispatches) {
+          estimated += x.estimate_ps.has_value();
+          EXPECT_EQ(x.measured_ns, std::optional<std::uint64_t>(2)) << x.label;
+          if (ui + 1 == I.units.size()) ++per_work[x.work];
+        }
+      };
+      const Outcome o = execute(rx, r);
+      ASSERT_EQ(o.error, "") << r.name;
+      EXPECT_EQ(units, o.units) << r.name;
+      EXPECT_GT(compared, 0u) << r.name;
+      EXPECT_EQ(compared, estimated) << r.name;
+      std::size_t most = 0;
+      for (const auto& [w, n] : per_work) most = std::max(most, n);
+      if (budget) EXPECT_GT(most, 1u) << r.name << ": a stage's bands, each compared on its own";
+    }
+  timestamps_arm(ex_, {{200, 150}});
+}
+
 // What graph-cost's runs arm prints, on the trace device: the elided products against their rings, and a dependency
 // per band where the whole lowering has one per stage.
 TEST_P(Trace, RunFiguresForTheCostArm) {

@@ -94,10 +94,10 @@ std::string run_structure(const Outcome& o, const RunChain& ch, const RunConfig&
 void runs_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes);
 void runs_cut_arm(const Exec& ex, const Exec& heavy, const RunChain& ch, std::uint32_t w, std::uint32_t h,
                   const std::vector<std::uint8_t>* oracle, const std::string& oracle_name);
-/// The timestamps against the estimates (the bound's case f): every run chain whole under `timed` at each size, each
-/// single-pass node's bracketed GPU interval printed beside its pass's estimate and their ratio (estimate over
-/// measured), failing where the measured interval exceeds the estimate (an underestimate; a high estimate is no
-/// failure). On a device that reports no timestamps it prints so and compares nothing.
+/// The timestamps against the estimates (the bound's case f): every run chain whole (band_bytes 0) at each size, each
+/// dispatch bracketed on its own (Run::time_each_dispatch) and compared by dispatch_times (dispatch_timing.h): its
+/// interval printed beside its estimate and their ratio (estimate over measured), failing on an underestimate alone. On
+/// a device that reports no timestamps it prints so and compares nothing.
 void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes);
 /// The four-stage chains at the picture's size, whole and in 7 bands, over runs_exec(base): their pictures appended
 /// to `captures` (job_captures, so the oracle and poison passes cover banding too).
