@@ -1,5 +1,5 @@
 {
- "grammar": "oracle-v1.1",
+ "grammar": "oracle-v1.2",
  "updater": {
   "signature": "(m, dt)",
   "body": "m.shift(RIGHT * dt * 0.1)",
@@ -53,7 +53,12 @@
    "at",
    "until",
    "root",
-   "member"
+   "member (a play at the scene's start, unpinned, one pin on any path)"
+  ],
+  "operands": [
+   "a morph's subject and target, and a map's group, used by no other animation of the play",
+   "one .animate per object per play",
+   "a Wait where no subject is free"
   ],
   "presence": [
    "add",

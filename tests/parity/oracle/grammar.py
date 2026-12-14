@@ -24,8 +24,10 @@ A case:
   - `{"k": "map", "cls": "LaggedStartMap", "leaf": C, "over": name, "kw": {...}}`;
   - `{"k": "wrap", "cls": "ChangeSpeed", "speedinfo": [[t, v], ...], "member": node, "kw": {...}}`;
   a leaf may carry `"flags": {"introducer" | "remover": bool}`, set on the built animation (`FLAGS(...)`);
-  any node may carry `"pin": {"at": s}` or `{"until": s}` relative to its parent's start, spelled on the release
-  as `Succession(Wait(gap), node)`. `kw` values are numbers, booleans, the rate names in RATES or object names
+  a node may carry `"pin": {"at": s}` or `{"until": s}` relative to its parent's start, spelled on the release
+  as `Succession(Wait(gap), node)`, and on the SDK as `.at` / `.until`, seconds from the scene's start: the two
+  agree only where the parent starts at the scene's start in both, so a member pin stands only in a play at the
+  scene's start, itself unpinned, under timeline groups that start with it and are unpinned (`pin_problems`). `kw` values are numbers, booleans, the rate names in RATES or object names
   (for `group`). A FadeTransform leaf may carry `"key"`, the SDK's name for its copy (the release has none).
 """
 
@@ -34,7 +36,7 @@ from __future__ import annotations
 import json
 import random
 
-GRAMMAR_VERSION = "oracle-v1.1"
+GRAMMAR_VERSION = "oracle-v1.2"
 UPDATER = {"signature": "(m, dt)", "body": "m.shift(RIGHT * dt * 0.1)",
            "why": "every watched updater takes dt in v1, so no Wait freezes while a watched object is on the scene"}
 FPS = (10, 30, 60)
@@ -56,7 +58,10 @@ DEFAULT_LAG = {"AnimationGroup": 0.0, "Succession": 1.0, "LaggedStart": 0.05, "S
 FEATURES = {
     "leaves": list(LEAVES) + [".animate"], "groups": list(GROUPS) + ["LaggedStartMap"], "wrappers": ["ChangeSpeed"],
     "flags": ["introducer", "remover", "suspend_mobject_updating"], "nesting depth": 4, "plays": [1, 3],
-    "items per play": [1, 4], "pins": ["at", "until", "root", "member"], "presence": ["add", "remove"],
+    "items per play": [1, 4],
+    "pins": ["at", "until", "root", "member (a play at the scene's start, unpinned, one pin on any path)"],
+    "operands": ["a morph's subject and target, and a map's group, used by no other animation of the play",
+                 "one .animate per object per play", "a Wait where no subject is free"], "presence": ["add", "remove"],
     "watched": ["x (stateful)", "g (VGroup) and g0", "y (target or operand only)", "w (named by no animation)"],
     "fps": list(FPS), "observed": ["calls per frame per object and copy, with dt and source", "suspension flag",
                                    "scene list, foreground, draw list after list_update", "watched families"],
@@ -380,13 +385,14 @@ def sample(seed: int) -> dict:
             timeline.append({"op": r.choice(("add", "remove")), "objs": [r.choice(SUBJECTS)]})
         elif u < 0.3:
             timeline.append({"op": "wait", "t": r.choice(RUN_TIMES)})
-        # a member's pin is seconds from the scene's start on the SDK side and from its play's on the release's: the
-        # two agree only in a play that starts the scene
-        st = {"used": set(), "touched": set(), "animated": set(), "cs": 0, "pin_ok": not timeline}
-        items = [_node(r, fps, 1, st, tl=True) for _ in range(r.randint(1, 4))]
         pin = None
         if r.random() < 0.12:
             pin = {"at": round(t_nom + r.choice((0.3, 1.0)), 3)}
+        # a member's pin is seconds from the scene's start on the SDK side and from its parent's on the release's:
+        # members are pinned only in an unpinned play at the scene's start (`pin_problems`)
+        st = {"used": set(), "touched": set(), "animated": set(), "cs": 0}
+        at0 = pin is None and all(s["op"] in ("add", "remove") for s in timeline)
+        items = [_node(r, fps, 1, st, tl=True, at0=at0) for _ in range(r.randint(1, 4))]
         play = normalize_play({"op": "play", "items": items, "pin": pin})
         timeline.append(play)
         items, pin = play["items"], play["pin"]
@@ -397,12 +403,46 @@ def sample(seed: int) -> dict:
             "tail": 1.0}
 
 
+PARALLEL = ("Structural", "MyParallel")  # timeline groups whose members start with them
+SEQUENTIAL = ("MySequential", "StructuralSeq")  # timeline groups whose first member starts with them
+
+
+def pin_problems(case: dict) -> list:
+    """Where the release's pin and the SDK's mean different times: a pin whose release origin (its parent's start)
+    is not the scene's start, which is the SDK's `.at` / `.until` origin. A member pin stands only in a play at the
+    scene's start (after nothing but adds and removes), itself unpinned, under unpinned timeline groups each
+    starting with the play; so no item carries two pins (a lone item's pin and its play's spell as two `.at`s)."""
+    out = []
+    at0 = True
+    for si, st in enumerate(case["timeline"]):
+        if st["op"] != "play":
+            at0 = at0 and st["op"] in ("add", "remove")
+            continue
+
+        def walk(n, ok, where):
+            if n.get("pin"):
+                if not ok:
+                    out.append(f"{where}: {n.get('cls', n['k'])} pinned where its parent does not start the scene")
+                ok = False  # its members' origin is its own start
+            if n["k"] == "group":
+                for j, m in enumerate(n["members"]):
+                    walk(m, ok and (n["cls"] in PARALLEL or (n["cls"] in SEQUENTIAL and j == 0)), f"{where}.{j}")
+            elif n["k"] == "wrap":
+                walk(n["member"], False, f"{where}.w")
+        for ii, n in enumerate(st["items"]):
+            walk(n, at0 and not st.get("pin"), f"{si}.{ii}")
+        at0 = False
+    return out
+
+
 def normalize_play(st: dict) -> dict:
     """A play whose one item is a structural group is that group's members (the SDK's root `Parallel` is the play
     itself, whose release spelling is `Scene.play(*members)`, not a structural group inside one); the group's pin
-    becomes the play's."""
+    becomes the play's (never both: `pin_problems`)."""
     while len(st["items"]) == 1 and st["items"][0]["k"] == "group" and st["items"][0]["cls"] == "Structural":
         g = st["items"][0]
+        if st.get("pin") and g.get("pin"):
+            raise ValueError("a pinned play of one pinned structural group: two pins on one item")
         st = {**st, "items": list(g["members"]), "pin": st.get("pin") or g.get("pin")}
     return st
 
@@ -428,15 +468,22 @@ def _leaf(cls, objs, target, r, fps, **kw):
     return n
 
 
-def _node(r, fps, depth, st, inside_cs=False, tl=False):
-    """A node; `st` is the play's: the morphs' operands (`used`: each used by no other animation of the play, since the
-    release cannot replace or remove one object twice at once), every leaf's subjects (`touched`), the `.animate`
-    subjects (two `.animate`s of one object in one play are v2's), and its count of ChangeSpeed (the release refuses
-    two in one play while a dt updater runs, so v1 draws at most one). `tl`: the parent is a timeline group (the play's
-    `Parallel`, or a structural group), where the SDK's `Parallel` and `Sequential` may stand and an item may be
-    pinned; an animation group holds animations only."""
+def _wait(r, fps):
+    return {"k": "leaf", "cls": "Wait", "objs": [], "target": None, "args": [], "kw": {"run_time": _rt(r, fps)}}
+
+
+def _node(r, fps, depth, st, inside_cs=False, tl=False, at0=False):
+    """A node; `st` is the play's: the operands reserved (`used`: a morph's subject and target and a map's group,
+    each used by no other animation of the play, since the release cannot replace or remove one object twice at
+    once), every animation's subjects (`touched`), the `.animate` subjects (two `.animate`s of one object in one
+    play are v2's), and its count of ChangeSpeed (the release refuses two in one play while a dt updater runs, so
+    v1 draws at most one). Where no subject is free the node is a Wait. `tl`: the parent is a timeline group (the
+    play's `Parallel`, or a structural group), where the SDK's `Parallel` and `Sequential` may stand and an item may
+    be pinned; an animation group holds animations only. `at0`: the node would start at the scene's start on both
+    sides, where alone a pin means one time on both (`pin_problems`)."""
     u = r.random()
-    free = [o for o in SUBJECTS if o not in st["used"]] or ["x"]
+    free = [o for o in SUBJECTS if o not in st["used"]]
+    pinned = tl and at0 and r.random() < 0.08  # drawn first: a pinned node's members are not at the scene's start
     if depth < 4 and u < 0.25:
         cls = _pick(r, GROUP_W if tl else {k: v for k, v in GROUP_W.items()
                                            if k not in ("Structural", "MyParallel", "MySequential")})
@@ -452,7 +499,10 @@ def _node(r, fps, depth, st, inside_cs=False, tl=False):
             kw["run_time"] = r.choice(RUN_TIMES)
         if not bare and r.random() < 0.01:  # the SDK's AnimationGroup takes no suspension flag: rare, unspellable
             kw["suspend_mobject_updating"] = r.random() < 0.5
-        members = [_node(r, fps, depth + 1, st, inside_cs, tl=bare) for _ in range(r.randint(1, 3))]
+        members = []
+        for j in range(r.randint(1, 3)):
+            m0 = at0 and not pinned and (cls in PARALLEL or (cls in SEQUENTIAL and j == 0))
+            members.append(_node(r, fps, depth + 1, st, inside_cs, tl=bare, at0=m0))
         if r.random() < 0.15:  # a zero-length member
             members[0] = {"k": "leaf", "cls": "Wait", "objs": [], "target": None, "args": [], "kw": {"run_time": 0}}
         n = {"k": "group", "cls": cls, "members": members, "kw": kw}
@@ -461,18 +511,27 @@ def _node(r, fps, depth, st, inside_cs=False, tl=False):
         n = {"k": "wrap", "cls": "ChangeSpeed", "member": _node(r, fps, depth + 1, st, True),
              "speedinfo": r.choice(([[0, 1], [1, 1]], [[0, 0.5], [1, 1.5]], [[0, 1], [0.5, 2], [1, 1]])), "kw": {}}
     elif u < 0.36 and not inside_cs:  # ChangeSpeed rebuilds a group by its type; LaggedStartMap's refuses
-        n = {"k": "map", "cls": "LaggedStartMap", "leaf": "Indicate", "over": "g",
-             "kw": {"run_time": r.choice(RUN_TIMES)}}
+        if "g" in st["touched"]:  # the map's group is its own in the play, as a morph's operands are
+            n = _wait(r, fps)
+        else:
+            n = {"k": "map", "cls": "LaggedStartMap", "leaf": "Indicate", "over": "g",
+                 "kw": {"run_time": r.choice(RUN_TIMES)}}
+            st["used"].add("g")
+            st["touched"].add("g")
     elif u < 0.5:
-        n = {"k": "animate", "obj": r.choice([o for o in free if o not in st["animated"]] or free), "method": r.choice(("shift", "scale", "set_color")),
-             "args": [], "kw": {"run_time": r.choice(RUN_TIMES)}}
-        n["args"] = {"shift": ["RIGHT"], "scale": ["1.5"], "set_color": ["RED"]}[n["method"]]
-        st["animated"].add(n["obj"])
-        st["touched"].add(n["obj"])
+        subj = [o for o in free if o not in st["animated"]]
+        if not subj:
+            n = _wait(r, fps)
+        else:
+            n = {"k": "animate", "obj": r.choice(subj), "method": r.choice(("shift", "scale", "set_color")),
+                 "args": [], "kw": {"run_time": r.choice(RUN_TIMES)}}
+            n["args"] = {"shift": ["RIGHT"], "scale": ["1.5"], "set_color": ["RED"]}[n["method"]]
+            st["animated"].add(n["obj"])
+            st["touched"].add(n["obj"])
     else:
         cls = _pick(r, LEAF_W)
         if cls == "Wait":
-            n = {"k": "leaf", "cls": "Wait", "objs": [], "target": None, "args": [], "kw": {"run_time": _rt(r, fps)}}
+            n = _wait(r, fps)
         elif cls in MORPHS and not (inside_cs and cls in ("TransformMatchingShapes", "FadeTransform")):
             # a morph's operands are its own in the play (the release cannot replace one object twice at once);
             # ChangeSpeed rebuilds a group by its type, which TransformMatchingShapes and FadeTransform refuse
@@ -487,10 +546,15 @@ def _node(r, fps, depth, st, inside_cs=False, tl=False):
             st["touched"] |= {s, n["target"]}
             if cls == "FadeTransform" and r.random() < 0.5:
                 n["key"] = "k"
+        elif not free:
+            n = _wait(r, fps)
         elif cls in MORPHS:
             n = _leaf("Indicate", [r.choice(free)], None, r, fps)
         elif cls == "Novel":
-            n = _leaf(cls, [r.choice(free)], r.choice(TARGETS), r, fps)
+            other = [t for t in TARGETS if t not in st["used"]]
+            n = _leaf(cls, [r.choice(free)], r.choice(other), r, fps) if other else _wait(r, fps)
+            if n.get("target"):
+                st["touched"].add(n["target"])  # its other is an operand too: no later morph takes it
         else:
             objs = [r.choice(free)]
             if cls == "FadeOut" and r.random() < 0.25:
@@ -499,9 +563,9 @@ def _node(r, fps, depth, st, inside_cs=False, tl=False):
         st["touched"] |= set(n.get("objs", []))
         if r.random() < 0.1 and n["cls"] not in ("Wait", "TransformMatchingShapes", "FadeTransform"):
             n["kw"]["suspend_mobject_updating"] = r.random() < 0.5  # the SDK's animation groups take no such flag
-        if r.random() < 0.02 and cls not in ("Wait",):
+        if r.random() < 0.02 and n["cls"] not in ("Wait",):
             n["flags"] = {r.choice(("introducer", "remover")): r.random() < 0.5}
-    if tl and st["pin_ok"] and r.random() < 0.08:
+    if pinned:
         if n["k"] == "leaf" and r.random() < 0.5:
             n["pin"] = {"until": round(duration(n) + r.choice((0.3, 0.5)), 3)}
         else:

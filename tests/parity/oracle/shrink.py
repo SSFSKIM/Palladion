@@ -5,7 +5,8 @@ under the pinned venv, `adapter.py` on the head) and takes the first, in the ord
 signature; it stops when no reduction does. Reductions: drop a step of the
 timeline; drop an item of a play; put a group's or a wrapper's member in its place; drop a group's member; drop a
 pin; drop an option or a flag; the frame rate to 10 (V3's 2d: kept only where the kind holds); drop an object
-from the setup; drop the foreground; the closing wait to 0.
+from the setup; drop the foreground; the closing wait to 0. A reduction that would give a pin different times on
+the two sides (`grammar.pin_problems`) is not tried.
 
 On palladion-cpu, started through the gate script:
     python3 shrink.py --rows pick.jsonl --cases c.jsonl --head <tree>/python --adapter list --out shrunk.jsonl \
@@ -140,7 +141,10 @@ def reductions(case):
         c = copy.deepcopy(case)
         c["tail"] = 0.0
         out.append(c)
-    return [grammar.normalize(c) for c in out]
+    out = [grammar.normalize(c) for c in out]
+    if not grammar.pin_problems(case):  # a reduction keeps the pins' meaning the same on both sides
+        out = [c for c in out if not grammar.pin_problems(c)]
+    return out
 
 
 def evaluate(cands, a, tag):
