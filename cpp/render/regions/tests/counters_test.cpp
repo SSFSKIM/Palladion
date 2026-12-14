@@ -3,6 +3,7 @@
 #include <stdexcept>
 #include <thread>
 
+#include "palladion/graph/forms.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/counters.h"
