@@ -79,6 +79,10 @@ uint compositeList(uint head, uint s, inout Acc acc, out bool cut, out bool spil
         return layers;
     }
     spilled=true;
+#ifdef SPLIT
+    // Let all four samples of this pixel retire together. Nothing is stored from a partial result.
+    return 0;
+#else
     Frag last;
     last.z = 2.0; last.id = 0xFFFFFFFFu; last.rg = 0xFFFFFFFFu; last.ba = 0xFFFFFFFFu;
     for (int layer = 0; layer < kMaxWalk; ++layer) {
@@ -102,22 +106,74 @@ uint compositeList(uint head, uint s, inout Acc acc, out bool cut, out bool spil
         last = best;
     }
     return layers;
+#endif
 }
+
+#ifdef SPLIT
+// Each lane owns its ordered page. Fill the closest 16 remaining fragments in one walk.
+// Continue only if this page overflowed. Entries at the same depth and key as the last
+// accepted fragment of the previous page have already contributed, even across pages.
+uint more(uint head,uint s,inout Acc acc,out bool cut) {
+    cut=false;
+    uint layers=0;
+    Frag last;
+    last.z=2.0; last.id=0xffffffffu; last.rg=0xffffffffu; last.ba=0xffffffffu;
+    static const int N=16;
+    for(int page=0;page<kMaxWalk/N;++page) {
+        Frag a[N];
+        [ForceUnroll] for(int k=0;k<N;++k) a[k]=last;
+        int count=0;
+        uint cur=head;
+        for(int guard=0;guard<kMaxWalk && cur!=0;++guard){
+            Frag f; uint next;
+            bool mine=readNode(cur,s,f,next);
+            cur=next;
+            if(!mine || (page>0 && (!inFront(last,f) || sameKey(last,f))))continue;
+            int pos=0;
+            [ForceUnroll] for(int k=0;k<N;++k) if(k<count && inFront(a[k],f)) ++pos;
+            [ForceUnroll] for(int k=N-1;k>0;--k) if(k>pos && k<=count) a[k]=a[k-1];
+            [ForceUnroll] for(int k=0;k<N;++k) if(k==pos) a[k]=f;
+            ++count;
+        }
+        if(cur!=0){cut=true;return 0;}
+        [ForceUnroll] for(int k=0;k<N;++k) if(k<count && (k==0 || !sameKey(a[k],a[k-1]))) {under(acc,a[k]); ++layers;}
+        if(count<=N)break;
+        last=a[N-1];
+    }
+    return layers;
+}
+#endif
 
 // A 32-lane group is one subgroup holding 8 pixels x 4 samples (lane = 4 x pixel + sample): the 4
 // lanes of a pixel walk its list together and combine their samples by shuffles (S3 F3). Needs
 // 32-wide subgroups with lanes in invocation order (Tier1Pass checks Caps::subgroupSize).
-[shader("compute")]
-[numthreads(32, 1, 1)]
-void csResolve(uint3 gid : SV_GroupID) {
+void onePixel<let Slow : bool>(int2 p) {
     uint lane = WaveGetLaneIndex();
     uint s = lane & 3u, b = lane & ~3u;
-    int2 p = int2(gid.x * 8 + (lane >> 2), gid.y + gScene.step.band.x);
+
     if (p.x >= int(gScene.step.size.x)) return;  // a pixel's four lanes leave together
 
     Acc acc = emptyAcc();
     bool cut, spilled;
-    uint layers = compositeList(gRes.heads[uint(p.y) * gScene.step.size.x + uint(p.x)], s, acc, cut, spilled);
+    uint pix=uint(p.y)*gScene.step.size.x+uint(p.x);
+    uint layers;
+#ifdef SPLIT
+    if(Slow) {
+        layers=more(gRes.heads[pix],s,acc,cut);
+    } else {
+        layers=compositeList(gRes.heads[pix],s,acc,cut,spilled);
+        uint mask=WaveActiveBallot(spilled).x;
+        if(((mask >> b)&15u)!=0u){
+            if(s==0u){
+                uint idx=gRes.counters[3].add(1u);
+                gRes.counters[4u+idx].store(pix,MemoryOrder.Relaxed);
+            }
+            return;
+        }
+    }
+#else
+    layers=compositeList(gRes.heads[pix],s,acc,cut,spilled);
+#endif
 #ifdef CENSUS
     uint mask = WaveActiveBallot(spilled).x;
     if (s == 0 && ((mask >> b) & 15u) != 0u) gRes.counters[3].add(1u);
@@ -184,3 +240,21 @@ void csResolve(uint3 gid : SV_GroupID) {
         gRes.outDepth.Store(p, loadMS(gRes.opaqueDepth, p, 0));
     }
 }
+
+[shader("compute")]
+[numthreads(32,1,1)]
+void csResolve(uint3 gid : SV_GroupID) {
+    onePixel<false>(int2(gid.x*8u+(WaveGetLaneIndex()>>2), gid.y+gScene.step.band.x));
+}
+#ifdef SPLIT
+[shader("compute")]
+[numthreads(32,1,1)]
+void csDeep(uint3 gid : SV_GroupID) {
+    uint n=gRes.counters[3].load(MemoryOrder.Relaxed);
+    uint width=gScene.step.size.x;
+    for(uint i=gid.x*8u+(WaveGetLaneIndex()>>2);i<n;i+=4096u*8u) {
+        uint pix=gRes.counters[4u+i].load(MemoryOrder.Relaxed);
+        onePixel<true>(int2(pix%width,pix/width));
+    }
+}
+#endif

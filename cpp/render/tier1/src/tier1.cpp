@@ -559,7 +559,7 @@ struct Tier1Pass::Impl {
   RenderPipeline* build[detail::kLightForms][3] = {};
   bool form_ready[detail::kLightForms] = {};  // every pipeline of the form made (ensure_light_form)
   bool dynamic_lights = false;  // Limits::test_dynamic_lights
-  ComputePipeline* resolve = nullptr;
+  ComputePipeline *resolve = nullptr, *spill = nullptr;
   ShaderModule* card_module = nullptr;  // abuf_px_cs's build of cards (tier1_card_build.slang)
   BindGroupLayout* card_layouts[3] = {};  // the scene, the cards (gCard), the build (gBuild)
   RenderPipeline* card_build = nullptr;
@@ -742,13 +742,19 @@ struct Tier1Pass::Impl {
     }
     opaque_module = module(shaders::tier1_opaque(), opaque_layouts, 1);
     build_module = module(shaders::tier1_build(), build_layouts, 2);
-    resolve_module = module(census ? (direct ? shaders::census_direct() : shaders::census()) :
+    resolve_module = module(deep ? (direct ? shaders::split_direct() : shaders::split()) :
+                            census ? (direct ? shaders::census_direct() : shaders::census()) :
                             (direct ? shaders::tier1_direct() : shaders::tier1_resolve()), resolve_layouts, 2);
     ComputePipelineDesc r;
     r.compute = {resolve_module, "csResolve"};
     r.bindGroupLayouts = resolve_layouts;
     r.label = "tier1.abuf_px_cs.resolve";
     if (!(resolve = dev.createComputePipeline(r))) throw std::runtime_error("Tier1Pass: resolve pipeline");
+    if(deep) {
+      r.compute = {resolve_module,"csDeep"};
+      r.label="tier1.deep";
+      if(!(spill=dev.createComputePipeline(r))) throw std::runtime_error("Tier1Pass: spill pipeline");
+    }
   }
 
   // The opaque and build pipelines of light form `form`, made on its first use (in record, on the
@@ -828,7 +834,7 @@ struct Tier1Pass::Impl {
     y10.depth = texture(Format::R32Float, 1, y10u, "y10.depth");
     y10.width = width;
     y10.height = height;
-    resolve_counters = buffer(16, kBufStorage | kBufCopyDst | kBufCopySrc, "tier1.resolve.counters");
+    resolve_counters = buffer(16 + (spill?uint64_t(width)*height*4:0), kBufStorage | kBufCopyDst | kBufCopySrc, "tier1.resolve.counters");
     nodes = buffer(node_cap * node_bytes, kBufStorage, "tier1.nodes");
     store = buffer(store_cap * kStoreBytesPerPixel, kBufStorage | kBufCopySrc, "y10.store");
     y10.store = store;
@@ -865,6 +871,7 @@ struct Tier1Pass::Impl {
       for (RenderPipeline* p : form)
         if (p) dev.destroy(p);
     if (resolve) dev.destroy(resolve);
+    if (spill) dev.destroy(spill);
     if (card_build) dev.destroy(card_build);
     for (BindGroupLayout* l : {opaque_layouts[0], build_layouts[0], build_layouts[1], resolve_layouts[0], resolve_layouts[1], card_layouts[0],
                                card_layouts[1], card_layouts[2]})
@@ -1499,6 +1506,7 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
       enc.copyBufferToBuffer(I.build_counter, 0, S.readback, S.rb.words.size() * 4, 12);
       S.rb.words.insert(S.rb.words.end(), {Impl::Readback::Nodes, Impl::Readback::RefusedLo, Impl::Readback::RefusedHi});
     }
+    if (I.spill && b) enc.clearBuffer(I.resolve_counters,12,4);
     BindGroup* scene = scene_group(b, I.resolve_layouts[0]);
     BindGroup* groups[] = {scene, resolve_group};
     if (timer) timer->begin(enc, Phase::Resolve);
@@ -1509,6 +1517,15 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
     c->setBindGroup(1, resolve_group);
     c->dispatch((I.width + 7) / 8, y1 - y0, 1);
     c->end();
+    if (I.spill) {
+      ComputePass* more=enc.beginComputePass({groups,"tier1.deep"});
+      if(!more)throw std::runtime_error("spill pass");
+      more->setPipeline(I.spill);
+      more->setBindGroup(0,scene);
+      more->setBindGroup(1,resolve_group);
+      more->dispatch(4096,1,1);
+      more->end();
+    }
     if (timer) timer->end(enc, Phase::Resolve);
   }
   enc.copyBufferToBuffer(I.resolve_counters, 0, S.readback, S.rb.words.size() * 4, 16);
