@@ -265,6 +265,23 @@ bool ends_close(const std::array<double, 2>& a, const std::array<double, 2>& b, 
   return r.size() == 1 && r[0].closes;
 }
 
+/// Whether the straight chord from local `a` to local `b`, imaged through `m`, can reach the frame:
+/// false where both images lie on one edge of the box of half extents `half` or beyond it (within
+/// 2^-20 of the half extent, for a cut's rounding). The box is at least the frame plus twice the
+/// stroke's reach on each axis (curve_clip_half_extents), so such a chord's stroke, joins and
+/// antialiasing included, stays at least half a frame off it. A NaN image, or a box that is not
+/// finite on an axis, leaves it able to on that axis.
+bool chord_may_show(const Affine& m, const std::array<double, 2>& a, const std::array<double, 2>& b,
+                    const std::array<double, 2>& half) {
+  const double ia[2] = {m.x(a[0], a[1]), m.y(a[0], a[1])}, ib[2] = {m.x(b[0], b[1]), m.y(b[0], b[1])};
+  for (int k = 0; k < 2; ++k) {
+    const double t = half[k] * (1 - 0x1p-20);
+    if (!std::isfinite(t)) continue;
+    if ((ia[k] >= t && ib[k] >= t) || (ia[k] <= -t && ib[k] <= -t)) return false;
+  }
+  return true;
+}
+
 /// The stroker's closure of the subpath of `path` from point `sub` to point `end` (exclusive) as the
 /// uncut draw reaches it: narrowed as the snapshot narrows it (narrowed_path), then
 /// curve::stroker_closures through `to_scene`. Nothing where the narrowing does not keep it as one
@@ -374,7 +391,7 @@ std::array<double, 2> curve_clip_half_extents(const std::array<double, 2>& frame
   constexpr double kMaxReach = kFloatMax / 2 * kFloatMax;
   if (!(reach > 0)) return {kBoxFrames * w, kBoxFrames * h};  // NaN included
   const double r = std::min(reach, kMaxReach);
-  return {std::max(kBoxFrames * w, w / 2 + r), std::max(kBoxFrames * h, h / 2 + r)};
+  return {std::max(kBoxFrames * w, w + 2 * r), std::max(kBoxFrames * h, h + 2 * r)};
 }
 
 curve::Affine narrowed_transform(const Mat4& world) {
@@ -520,7 +537,8 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
     // The run the closed form ends with, where the closing makes it (SeamClosing::run_tested): its
     // start (the closing piece's, where that starts a run, else the open form's last run's) and its
     // end (the first run's, where it is joined to it, else the closing piece's). Where the stroker
-    // closes it, it would draw a chord between two cuts on the box: the subpath is written open.
+    // closes it, it would draw a chord between two cuts on the box: where that chord can reach the
+    // frame (chord_may_show), the subpath is written open.
     const SeamClosing sc = seam_closing(r);
     if (sc.run_tested()) {
       const auto at = [&](std::size_t k) { return std::array<double, 2>{out->points[2 * k], out->points[2 * k + 1]}; };
@@ -532,7 +550,9 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
       } else {
         r.closed_run1 = r.closing1;
       }
-      if (r.joined && ends_close(r.closed_run0, r.closed_run1, to_scene, {0, 0})) r.joined = false;
+      r.closed_run_tested = chord_may_show(m, r.closed_run0, r.closed_run1, half);
+      if (r.joined && r.closed_run_tested && ends_close(r.closed_run0, r.closed_run1, to_scene, {0, 0}))
+        r.joined = false;
     }
     if (r.joined && grown_box_drops) *grown_box_drops += closing_drops;
     if (r.joined) {
@@ -609,7 +629,7 @@ EvaluatedPath recut_seams(const EvaluatedPath& cut, std::span<const CutSeam> sea
 
 bool rebased_seam_closes(const CutSeam& s, const curve::Affine& scene_map, const std::array<double, 2>& q0) {
   return ends_close(s.first, s.last, scene_map, q0) &&
-         !(seam_closing(s).run_tested() && ends_close(s.closed_run0, s.closed_run1, scene_map, q0));
+         !(s.closed_run_tested && ends_close(s.closed_run0, s.closed_run1, scene_map, q0));
 }
 
 static_assert(sizeof(CutSeam) == 128, "same_seams compares every field of CutSeam: add a new one there");
@@ -624,7 +644,8 @@ bool same_seams(std::span<const CutSeam> a, std::span<const CutSeam> b) {
         x.joined != y.joined || x.open_verbs != y.open_verbs || x.open_last_run != y.open_last_run ||
         x.open_runs != y.open_runs || x.from_first != y.from_first || x.pen != y.pen ||
         x.closing_tried != y.closing_tried || x.has_closing != y.has_closing || x.closing_move != y.closing_move ||
-        x.closing_cut1 != y.closing_cut1 || !bits(x.closing0, y.closing0) || !bits(x.closing1, y.closing1) ||
+        x.closing_cut1 != y.closing_cut1 || x.closed_run_tested != y.closed_run_tested ||
+        !bits(x.closing0, y.closing0) || !bits(x.closing1, y.closing1) ||
         !bits(x.closed_run0, y.closed_run0) || !bits(x.closed_run1, y.closed_run1))
       return false;
   }
