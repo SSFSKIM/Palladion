@@ -1854,16 +1854,19 @@ Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, 
       continue;
     }
     carry.continues[id] = ui;
-    // The stream regions the unit leaves written on its frame: what the units it continued left, and, once any of its
-    // segments was submitted (so prepare ran its CPU work), its own Stream slots.
+    // The stream regions the unit leaves written on its frame: what the units it continued left, and its own Stream
+    // slots once any of its segments was submitted (so prepare ran its CPU work). With none submitted, prepare may or
+    // may not have rewritten them, so neither writer is known: they are written again.
     std::map<std::uint32_t, StreamWrite>& written = carry.written[id];
     written = u.written;
-    if (std::any_of(outcomes[ui].begin(), outcomes[ui].end(), [](const SegmentOutcome& o) { return o.submitted; }))
-      for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
-        const gpu::SlotDecl& d = u.graph.slots[s];
-        if (d.own == gpu::Ownership::FrameLocal && d.kind == gpu::SlotKind::Bytes && d.memory == gpu::Memory::Stream)
-          written[d.key] = stream_write(prev.works[u.slots[s].index], d.bytes);
-      }
+    const bool prepared =
+        std::any_of(outcomes[ui].begin(), outcomes[ui].end(), [](const SegmentOutcome& o) { return o.submitted; });
+    for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
+      const gpu::SlotDecl& d = u.graph.slots[s];
+      if (d.own != gpu::Ownership::FrameLocal || d.kind != gpu::SlotKind::Bytes || d.memory != gpu::Memory::Stream) continue;
+      if (prepared) written[d.key] = stream_write(prev.works[u.slots[s].index], d.bytes);
+      else written.erase(d.key);
+    }
     auto& kept = carry.units[id];
     for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
       const gpu::SlotDecl& d = u.graph.slots[s];
