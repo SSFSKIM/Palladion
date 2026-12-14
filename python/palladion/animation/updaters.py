@@ -10,7 +10,7 @@ it. Where it is attached on the timeline (C3's ruling):
   the object before time runs, wherever the script writes them, applied in the script's
   order: Manim's list as it stands before the first play. A removal there undoes only an
   attachment made there. A schedule edit made by an updater that `resume_updating` calls at
-  the line is refused (clause 3): Manim honours it partway through the resume's calls. An
+  the line is refused there (clause 3): Manim honours it partway through the resume's calls. An
   updater under an ancestor left suspended on its own
   (`suspend_updating(recursive=False)`) is refused (`_refuse_blocked`): Manim's update of the
   ancestor returns before it reaches its members.
@@ -658,10 +658,9 @@ def _checked(fn, index, what: str):
 
 
 # `.now`: `(the handle, the call's site, the updater)` while `resume_updating` makes its calls at the
-# line; a schedule edit one of them makes is refused (`_refuse_in_step`), kept on the handle under
-# `_RESUME_REFUSED` and raised by the admission
+# line; a schedule edit one of them makes is refused there, at the author's line (`_refuse_in_step`,
+# which keeps it as `.refused`, raised again should the updater catch it)
 _RESUMING = threading.local()
-_RESUME_REFUSED = "_updaters_resume_refused"
 
 # `.traces`: the `_Capture` of each trace running on this thread, innermost last: the traces whose
 # `_run` is on this thread's call stack now, whatever context the code it calls runs in (`_run`)
@@ -680,10 +679,11 @@ def _refuse_in_step(handle, method: str) -> None:
     resuming = getattr(_RESUMING, "now", None)
     if resuming is not None:  # an updater resume_updating calls at the line
         top, at, fn = resuming
-        raise _inadmissible(3, _updater_name(fn),
-                            f"it calls {method} on {d.get('_real', handle)!r} at {_where(call_site())}, while "
-                            f"resume_updating at {_where(at)} calls the updaters of {top!r}: Manim honours that edit "
-                            "partway through the resume's calls, which this build reads whole before making them")
+        _RESUMING.refused = _inadmissible(
+            3, _updater_name(fn), f"it calls {method} on {d.get('_real', handle)!r} at {_where(call_site())}, while "
+            f"resume_updating at {_where(at)} calls the updaters of {top!r}: Manim honours that edit partway through "
+            "the resume's calls, which this build reads whole before making them")
+        raise _RESUMING.refused
     fam = d.get("_vs")
     view = _Family is not None and isinstance(fam, _Family)
     stepping = getattr(_STEPPING, "traces", ())
@@ -752,14 +752,13 @@ def resume_updating(handle, recursive=True):
     for h in family:
         _record(h, _Event("resume", None, None, site))
     for h, fn in _resume_calls(handle, recursive, lambda x: x.submobjects, _attached_now):
-        _RESUMING.now = (handle, site, fn)
+        _RESUMING.now, _RESUMING.refused = (handle, site, fn), None
         try:
             _call_now(h, fn)
-        except Inadmissible as e:  # a schedule edit from the call (`_refuse_in_step`): refused at the plan
-            handle.__dict__[_RESUME_REFUSED] = e
-            break
         finally:
-            _RESUMING.now = None
+            _RESUMING.now, refused, _RESUMING.refused = None, _RESUMING.refused, None
+        if refused is not None:  # a schedule edit from the call, refused at this line, though the updater caught it
+            raise refused
     return handle
 
 
@@ -2892,10 +2891,6 @@ def _admit(compiler, handles) -> _Admission | None:
     attached."""
     from palladion.core import timing as T
 
-    for h in handles:  # a schedule edit made by an updater resume_updating called at the line
-        got = h.__dict__.get(_RESUME_REFUSED)
-        if got is not None:
-            raise got
     ups = _attached(compiler, handles)
     if not ups:
         return None
