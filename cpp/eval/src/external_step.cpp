@@ -725,6 +725,12 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
         }
         return out;
       }
+      if (reply.kind != StepReply::Kind::Writes) {  // a byte off the wire or a record names no kind
+        at_clip(d, invalid, comp, at,
+                "frame " + std::to_string(k) + " (the " + kind_name(kind) + " callout): the builder's reply is of kind " +
+                    std::to_string(int(reply.kind)) + ", which is none of writes, rebuild and refusal.");
+        return out;
+      }
       // Writes: one value per due key, by position, each of its property's components.
       std::string bad;
       if (reply.values.size() != call.due.size())

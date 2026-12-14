@@ -1022,6 +1022,23 @@ TEST(ExternalStep, AReplyThatDoesNotFitTheCalloutIsRefused) {
   }
 }
 
+TEST(ExternalStep, AReplyOfAnUnknownKindIsRefused) {
+  // A kind byte that names none of the three (off the wire, or a record's), with values that would
+  // otherwise fit: refused, not read as writes.
+  CutScene s;
+  Fake fake;
+  fake.answer = [&](const StepRequest& r, StepQuery&) -> std::optional<StepReply> {
+    if (r.frame != 2) return std::nullopt;
+    StepReply x;
+    x.kind = StepReply::Kind(7);
+    for (const StepRequest::Due& d : r.due) x.values.push_back({d.heartbeat ? double(d.j) : 1.0, 0});
+    return x;
+  };
+  Stage r;
+  r.go(s.f, Marks(s.hb), fake);
+  EXPECT_TRUE(r.refused_with("STEP_REPLY_INVALID", {"frame 2", "reply is of kind 7"})) << messages(r.d);
+}
+
 TEST(ExternalStep, ANonFiniteValueIsRefusedAtItsFrame) {
   // An infinite value; and two finite ones whose change overflows, which a mix cannot take.
   for (int how : {0, 1}) {
