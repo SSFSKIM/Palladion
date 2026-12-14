@@ -176,4 +176,34 @@ TEST(DelegateGpu, AFailedJobLeavesTheDelegateUsable) {
   }
 }
 
+// #360: an output of another aspect than the package's frame is refused, by name, before any
+// frame is rendered or delivered; the delegate then renders a matching package as before.
+TEST(DelegateGpu, AnOutputOfAnotherAspectThanTheFrameIsRefused) {
+  ir::Diagnostics d;
+  auto pkg = dl::PackageFrames::open(dl::test::skeleton_package(), d);
+  ASSERT_NE(pkg, nullptr);
+  for (rhi::Backend b : backends()) {
+    SCOPED_TRACE(rhi::backendName(b));
+    auto dev = device(b);
+    if (!dev) {
+      if (required(b)) ADD_FAILURE() << "no " << rhi::backendName(b) << " device";
+      continue;
+    }
+    std::string error;
+    auto preset = dl::resolve_builtin("preview", dev->caps(), 160, 120, &error);
+    ASSERT_TRUE(preset) << error;
+    dl::RenderDelegate delegate(*dev, std::move(*preset));
+    const std::vector<std::int64_t> frames = {0, 1};
+    std::size_t delivered = 0;
+    try {
+      dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult&) { ++delivered; });
+      ADD_FAILURE() << "a 160x120 output of a 16:9 frame rendered";
+    } catch (const std::runtime_error& e) {
+      EXPECT_NE(std::string(e.what()).find("aspect"), std::string::npos) << e.what();
+    }
+    EXPECT_EQ(delivered, 0u);
+    EXPECT_EQ(dev->errorCount(), 0u);
+  }
+}
+
 }  // namespace

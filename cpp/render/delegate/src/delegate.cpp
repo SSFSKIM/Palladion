@@ -1,7 +1,9 @@
 #include "palladion/render/delegate/delegate.h"
 
 #include <algorithm>
+#include <cmath>
 #include <condition_variable>
+#include <cstdio>
 #include <deque>
 #include <map>
 #include <mutex>
@@ -95,6 +97,36 @@ std::optional<rhi::ResolvedPreset> resolve_builtin(std::string_view name, const 
   return rhi::resolvePreset(*p, registry(), device, error);
 }
 
+// The bound, in one place. With the frame fw x fh units and the output w x h pixels, each side
+// is within a pixel of the side the frame's aspect implies for the other:
+//   |h - w * fh / fw| < 1  <=>  |w * fh - h * fw| < fw   (the height, for this width)
+//   |w - h * fw / fh| < 1  <=>  |w * fh - h * fw| < fh   (the width, for this height)
+// so both hold exactly when |w * fh - h * fw| < min(fw, fh). Each side is then its implied side
+// rounded down or up (854 x 480 at 16:9, where 480 lines are 853.33 wide), and a side a whole
+// pixel from it is refused; the form is the same with the axes swapped. Cross-multiplied, with
+// no division: with integer frame sides (16 x 9) every product is an integer below 2^53, so the
+// comparison is exact, and with any other frame each product is rounded once (relative error
+// 2^-53, and the subtraction of two near products is exact), so only a size within about 1e-12
+// of a pixel of the bound could be decided by rounding; the same values decide the same way on
+// every host (root I3's -ffp-contract=off).
+bool output_matches_frame(const std::array<double, 2>& frame_size, std::uint32_t width, std::uint32_t height,
+                          std::string* error) {
+  const double fw = frame_size[0], fh = frame_size[1];
+  if (!(std::isfinite(fw) && std::isfinite(fh) && fw > 0 && fh > 0)) return true;
+  const double w = width, h = height;
+  if (std::fabs(w * fh - h * fw) < std::min(fw, fh)) return true;
+  if (error) {
+    char text[256];
+    std::snprintf(text, sizeof text,
+                  "output size %ux%u (aspect %.4f) is not the frame's aspect %.4f (%g x %g units) to within a pixel "
+                  "of rounding: at %u pixels high the frame is %.2f wide. A frame renders at its own aspect; another "
+                  "aspect is another frame",
+                  width, height, h > 0 ? w / h : 0.0, fw / fh, fw, fh, height, h * fw / fh);
+    *error = text;
+  }
+  return false;
+}
+
 ir::Hash shader_pack_hash() {
   static const std::string_view parts[] = {"compiled into the engine image; named by the engine build id"};
   return tagged("palladion.shader-pack.v1", parts);
@@ -149,6 +181,12 @@ std::unique_ptr<PackageFrames> PackageFrames::open(const std::filesystem::path& 
 }
 
 std::int64_t PackageFrames::frame_count() const { return evaluator_->duration(); }
+
+std::array<double, 2> PackageFrames::frame_size() const {
+  const schema::Composition* c = container_.package() ? container_.package()->composition() : nullptr;
+  const schema::Vec2* f = c ? c->frame_size() : nullptr;
+  return f ? std::array<double, 2>{f->x(), f->y()} : std::array<double, 2>{0, 0};
+}
 
 std::optional<std::vector<std::uint8_t>> PackageFrames::snapshot(std::int64_t frame, std::uint32_t steps,
                                                                  ir::Diagnostics& diagnostics) const {
@@ -232,6 +270,12 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
   const std::uint32_t steps = delegate.shutter_steps();
   const auto& settings = delegate.preset().table.settings;
   const std::uint32_t width = settings ? settings->output_width : 0, height = settings ? settings->output_height : 0;
+  // #360: the renderers map the frame to the output by its width alone, so an output of another
+  // aspect would show more or less than the frame. Refused here, where the delegate's output size
+  // first meets the package, before anything is rendered; nothing downstream sees the output's
+  // aspect.
+  if (std::string error; settings && !output_matches_frame(package.frame_size(), width, height, &error))
+    throw std::runtime_error(error);
   const bool use_cache = o.cache != nullptr && !o.entity;
   const bool read_cache = use_cache && o.cache_read;
   // A frame's entry is pushed once the frame is known to have completed (finish and read returned
