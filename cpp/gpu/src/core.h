@@ -342,7 +342,7 @@ public:
     virtual Serial free(const Allocation&) = 0;
     // Bytes of device memory the backend has actually released, moved where the release happens (a free answered 0
     // that releases at once; Metal: a removal parked in the residency set, when it is released). The core's waiters for
-    // the device read it (DeviceImpl::deviceLive), so a grant rests only on memory that is really free. A backend that
+    // the device read it (DeviceImpl::released), so a grant rests only on memory that is really free. A backend that
     // does not move it (countsReleases false) has the core count a free answered 0 as released.
     std::atomic<uint64_t> released{0};
     virtual bool countsReleases() const { return false; }
@@ -508,7 +508,8 @@ public:
     // thread to arrive is held: its test needs a second creation to pass the same point while the first is held. The
     // gap in Core::backendFinished between marking a submission finished and pumping its delivery, where another
     // deliverer (mark, another completion) may take the delivery. The other points hold every arrival.
-    enum class ParkPoint : uint8_t { Submission, Growth, Delivery, PipelineCreate, Finished, Commit, Pin, Create };
+    // Create: before a creation's driver call; Made: after it (refused or made), before the lock is taken again.
+    enum class ParkPoint : uint8_t { Submission, Growth, Delivery, PipelineCreate, Finished, Commit, Pin, Create, Made };
     virtual void armPark(ParkPoint) = 0;
     virtual bool waitParked(ParkPoint, uint32_t ms) = 0;  // a thread is held there
     virtual void releasePark(ParkPoint) = 0;              // it goes on, as does any later arrival

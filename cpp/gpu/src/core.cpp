@@ -262,7 +262,8 @@ struct Growth {
     BudgetImpl* root = nullptr;
     MemKind kind = MemKind::Scratch;
     uint64_t size = 0;
-    uint64_t credits = 0;  // its root's credits when the admission that needs it sampled them
+    uint64_t credits = 0;   // its root's credits when the admission that needs it sampled them
+    uint64_t released = 0, rolled = 0;  // the backend's released count, and the rollbacks', then (DeviceImpl::Sample)
     explicit operator bool() const { return size != 0; }
 };
 
@@ -1222,10 +1223,13 @@ public:
         uint64_t bytes = 0;      // a creation's, on its budget's chain
         uint64_t parts[4] = {};  // an admission's chunks, by kind (scratch, stream, readback, textures)
         std::vector<std::weak_ptr<SurfaceImpl>> surfaces;
-        // Why::Device: the device's bytes at the refusal, what the caller itself made counted out; and its root's
-        // credits when the call sampled them. Answered when the device holds less, or memory came back to the root
-        // (a retry may find it idle, or the reclaim step frees it: an owner without a reclaim thread reclaims then).
-        uint64_t device = 0, credits = 0;
+        // Why::Device: the backend's released count, the rollbacks' count and its root's credits, sampled under the
+        // lock before the attempt left it (Sample). Answered when the backend released more than rollbacks freed
+        // since (deviceReturned), or memory came back to the root (a retry may find it idle, or the reclaim step frees
+        // it: an owner without a reclaim thread reclaims then). Sampled before: a release that lands while the attempt
+        // is outside the lock is a return for it. A rollback's free is none, its own or another's: it gives back only
+        // what the refused attempt made after the sample (two refused attempts would wake each other with no room).
+        uint64_t device = 0, rolled = 0, credits = 0;
     };
     struct Waiter {
         BudgetImpl* root = nullptr;
@@ -1247,8 +1251,6 @@ public:
     std::vector<Need> needs_ = std::vector<Need>(kNeeds);
     std::vector<uint64_t> needIds_ = std::vector<uint64_t>(kNeeds, 0);
     uint64_t needSeq_ = 0;
-    // What the core holds of the device's memory: made, not yet freed (a backend's allocate and free).
-    std::atomic<uint64_t> deviceBytes_{0};
     void settleBad(RecordingImpl& r, uint32_t fromSeg);
     void settleGood(RecordingImpl& r, uint32_t seg);
     void headUploads(SubmissionRec& rec, SubmissionState& s, Serial serial);
@@ -1271,7 +1273,6 @@ public:
         const bool ok = kind == SlotKind::Bytes ? backend_->allocate(k, bytes, out) : backend_->allocateTexture(k, t, out);
         if (!ok) return notePressure(), false;
         out.kind = k;
-        deviceBytes_ += out.bytes;
         return true;
     }
     bool alloc(MemKind k, uint64_t bytes, Allocation& out) { return allocateNow(k, SlotKind::Bytes, bytes, {}, out); }
@@ -1282,7 +1283,8 @@ public:
         assert(layerLocksHeld() == 0 && "a creating driver call under a lock of the layer's");
         parkAt(ParkPoint::Create);  // testing: a reservation held while its memory is made
         const bool ok = kind == SlotKind::Bytes ? backend_->allocate(k, bytes, out) : backend_->allocateTexture(k, t, out);
-        if (ok) out.kind = k, deviceBytes_ += out.bytes;
+        if (ok) out.kind = k;
+        parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
         return ok;
     }
     // At once (an idle point on an owner's thread), else to the retire list. A resident byte range retired on a frame's
@@ -1338,24 +1340,32 @@ public:
     bool takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Allocation& out, Growth* need = nullptr);
     bool makeChunk(const Growth& g);
     Admission admitOnce(BudgetImpl* b, const Reservation& r, Growth* need);
-    Need admissionNeed(const Reservation& r, Why why, uint64_t credits) const;
+    // What a Why::Device wait answers from, sampled under the lock before an attempt leaves it to make memory.
+    struct Sample {
+        uint64_t released = 0, rolled = 0, credits = 0;
+    };
+    Sample sampleLocked(BudgetImpl* b) const { return {released(), rolledBack_, b->creditsLocked()}; }
+    // Under the lock: what a refused attempt made itself, freed (its bytes counted as a rollback's, Need).
+    uint64_t rolledBack_ = 0;
+    void rollBack(const Allocation& a) {
+        rolledBack_ += a.bytes;
+        freeAlloc(a);
+    }
+    bool deviceReturned(const Need& n) const { return released() > n.device + (rolledBack_ - n.rolled); }
+    Need admissionNeed(const Reservation& r, Why why, const Sample& at) const;
     // A creation's refusal (a range, a texture range, a staged copy, a product, a surface): by its budget, or by the
     // device after its reservation (`own`: what it made itself and gives back, counted out of the device's bytes).
-    uint64_t creationTicket(BudgetImpl* b, uint64_t bytes, Why why, uint64_t own = 0) {
+    // `at`: sampled before the attempt left the lock (a refusal by the budget is sampled where it is refused).
+    uint64_t creationTicket(BudgetImpl* b, uint64_t bytes, Why why, const Sample& at) {
         Need n;
         n.why = why, n.bytes = bytes;
-        const uint64_t live = deviceLive();
-        n.device = live > own ? live - own : 0;
-        n.credits = b->creditsLocked();
+        n.device = at.released, n.rolled = at.rolled;
+        n.credits = at.credits;
         return ticket(b, std::move(n));
     }
-    // The device's memory the core holds: what it made, less what the backend has actually released (BackendImpl::
-    // released: a free answered and released at once, or a parked one when it is released), so a grant on the device
-    // rests only on memory that is really free.
-    uint64_t deviceLive() const {
-        const uint64_t made = deviceBytes_.load(std::memory_order_relaxed), gone = backend_->released.load(std::memory_order_acquire);
-        return made > gone ? made - gone : 0;
-    }
+    // What the backend has actually released (BackendImpl::released: a free answered and released at once, or a parked
+    // one when it is released), so a grant on the device rests only on memory that is really free.
+    uint64_t released() const { return backend_->released.load(std::memory_order_acquire); }
     uint64_t seenReleased_ = 0;  // under the lock: backend_->released when last looked at
     // Under the lock: memory the backend released since it last looked is a return (decide() answers on it).
     void noteReleases() {
@@ -1407,7 +1417,7 @@ public:
         if (!k.armed) return;
         // Only the first arrival is held at these: a test holds one call there and goes on with the rest.
         if ((p == ParkPoint::PipelineCreate || p == ParkPoint::Commit || p == ParkPoint::Pin || p == ParkPoint::Growth ||
-             p == ParkPoint::Create) &&
+             p == ParkPoint::Create || p == ParkPoint::Made) &&
             k.parked)
             return;
         k.parked = true;
@@ -1465,7 +1475,7 @@ public:
         std::atomic<bool> armed{false};
         bool parked = false;
     };
-    Park parks_[8];  // by ParkPoint
+    Park parks_[9];  // by ParkPoint
     // The reclaim step's state (under the lock).
     std::vector<Retired> retired_;
     Serial heldNext_ = 0;  // the smallest `after` of what the backend held (0: none): its delivery wakes the reclaim step
@@ -1616,7 +1626,7 @@ DeviceImpl::Answer DeviceImpl::answer(const Waiter& w) {
     const Need& n = w.need;
     if (n.admission) return admissionAnswer(n);
     if (!n.budget->fits(n.bytes)) return Answer::Stays;
-    if (n.why == Why::Device && deviceLive() >= n.device && n.budget->creditsLocked() == n.credits) return Answer::Stays;
+    if (n.why == Why::Device && !deviceReturned(n) && n.budget->creditsLocked() == n.credits) return Answer::Stays;
     return Answer::Grant;
 }
 
@@ -1633,7 +1643,7 @@ DeviceImpl::Answer DeviceImpl::admissionAnswer(const Need& n) {
     if (!n.budget->fits(total)) return Answer::Stays;
     BudgetImpl* root = n.budget->root();
     const FramePool& p = root->pool;
-    const bool deviceGives = n.why != Why::Device || deviceLive() < n.device || root->creditsLocked() != n.credits;
+    const bool deviceGives = n.why != Why::Device || deviceReturned(n) || root->creditsLocked() != n.credits;
     const MemKind kinds[4] = {MemKind::Scratch, MemKind::Stream, MemKind::Readback, MemKind::Textures};
     uint64_t held = p.held;
     bool bound = false, device = false;
@@ -3221,7 +3231,7 @@ bool DeviceImpl::makeChunk(const Growth& g) {
     parkAt(ParkPoint::Growth);
     Allocation a;
     const bool ok = backend_->allocate(g.kind, g.size, a);
-    if (ok) deviceBytes_ += a.bytes;
+    parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
     DeviceLock l(m_);
     FramePool& p = g.root->pool;
     --p.growing;
@@ -3639,7 +3649,7 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
             out.what = std::string("the device refused ") + std::to_string(need.size) + " bytes of " +
                        memKindName(need.kind);
             out.never = b->epochLocked() == since && !canComeBack(b);
-            out.roomEpoch = out.never ? b->epochLocked() << kTicketBits : ticket(b, admissionNeed(r, Why::Device, need.credits));
+            out.roomEpoch = out.never ? b->epochLocked() << kTicketBits : ticket(b, admissionNeed(r, Why::Device, {need.released, need.rolled, need.credits}));
             return counted(out);
         }
     }
@@ -3656,9 +3666,9 @@ bool DeviceImpl::canComeBack(BudgetImpl* b) const {
     return false;
 }
 
-DeviceImpl::Need DeviceImpl::admissionNeed(const Reservation& r, Why why, uint64_t credits) const {
+DeviceImpl::Need DeviceImpl::admissionNeed(const Reservation& r, Why why, const Sample& at) const {
     Need n;
-    n.credits = credits;
+    n.credits = at.credits;
     n.why = why;
     n.admission = true;
     const uint64_t parts[4] = {r.scratch ? framepool::chunkSize(r.scratch) : 0, r.stream ? framepool::chunkSize(r.stream) : 0,
@@ -3667,7 +3677,7 @@ DeviceImpl::Need DeviceImpl::admissionNeed(const Reservation& r, Why why, uint64
     for (int k = 0; k < 4; ++k) n.parts[k] = parts[k];
     for (const auto& sf : r.surfaces)
         if (sf) n.surfaces.push_back(std::static_pointer_cast<SurfaceImpl>(sf));
-    n.device = deviceLive();
+    n.device = at.released, n.rolled = at.rolled;
     return n;
 }
 
@@ -3675,9 +3685,9 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
     DeviceLock l(m_);
     Admission out;
     out.roomEpoch = b->epochLocked() << kTicketBits;
-    const uint64_t credits = b->creditsLocked();
+    const Sample at = sampleLocked(b);
     auto wait = [&](Why why) {
-        out.roomEpoch = ticket(b, admissionNeed(r, why, credits));
+        out.roomEpoch = ticket(b, admissionNeed(r, why, at));
         return out;
     };
     // Each kind is one chunk of the frame pool, of the part's size class (core.h, framepool), which the budget charges.
@@ -3726,7 +3736,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
             for (Arena& x : f->arenas) giveChunk(b->root(), x.alloc, retry);
             f->arenas.clear();
             if (retry) {
-                need->credits = credits;  // what a refusal of the growth waits from (admit)
+                need->credits = at.credits, need->released = at.released, need->rolled = at.rolled;  // its refusal's (admit)
                 return out;
             }
             const bool bound = b->root()->pool.held + parts[k] > b->root()->limit();
@@ -4800,6 +4810,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
     const uint64_t size = alignUp(bytes);
     BudgetImpl* b = nullptr;
     std::shared_ptr<RangeImpl> r;
+    Sample at;
     {
         DeviceLock l(m_);
         b = ours(budget);
@@ -4818,12 +4829,13 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
             r->state_ = RangeState::Refused;
             r->refusal_ = "refused by budget '" + b->name() + "' (" + std::to_string(b->room()) + " bytes free, " +
                           std::to_string(size) + " asked)";
-            r->ticket_ = creationTicket(b, size, Why::Budget);
+            r->ticket_ = creationTicket(b, size, Why::Budget, sampleLocked(b));
             return r;
         }
         b->charge(size);  // a reservation: made outside the lock, then kept or rolled back
         r->charged = size;
         if (takeSpare(MemKind::Resident, bytes, r->alloc)) return r;
+        at = sampleLocked(b);
     }
     Allocation a;
     const bool ok = create(MemKind::Resident, SlotKind::Bytes, bytes, {}, a);
@@ -4836,7 +4848,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
         r->charged = 0;
         r->state_ = RangeState::Refused;
         r->refusal_ = "refused by the device";
-        r->ticket_ = creationTicket(b, size, Why::Device);
+        r->ticket_ = creationTicket(b, size, Why::Device, at);
     }
     return r;
 }
@@ -4846,6 +4858,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
     const uint64_t bytes = textureBytes(t), size = alignUp(bytes);
     BudgetImpl* b = nullptr;
     std::shared_ptr<RangeImpl> r;
+    Sample at;
     {
         DeviceLock l(m_);
         b = ours(budget);
@@ -4865,11 +4878,12 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
             r->state_ = RangeState::Refused;
             r->refusal_ = "refused by budget '" + b->name() + "' (" + std::to_string(b->room()) + " bytes free, " +
                           std::to_string(size) + " asked)";
-            r->ticket_ = creationTicket(b, size, Why::Budget);
+            r->ticket_ = creationTicket(b, size, Why::Budget, sampleLocked(b));
             return r;
         }
         b->charge(size);  // a reservation: made outside the lock, then kept or rolled back
         r->charged = size;
+        at = sampleLocked(b);
     }
     Allocation a;
     (void)takeRefusal();  // none left from an earlier call on this thread
@@ -4884,7 +4898,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
         // A texture with no table entry (the table full) has no name long-lived data could hold: refused like one the
         // device did not make, its memory freed (named by nothing yet: at once, outside the lock, or at the reclaim
         // step), and the reclaim step asked to run, as the entries it frees are what a later texture needs.
-        if (made) freeAlloc(a);
+        if (made) rollBack(a);
         notePressure();
         b->creditQuiet(size);  // a rollback (allocate)
         r->charged = 0;
@@ -4893,7 +4907,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
                       : why.empty() ? std::string("refused by the device")
                                     : "refused by the device: " + why;
         // What it made itself is freed, and counted out of its wait (R1).
-        r->ticket_ = creationTicket(b, size, Why::Device, made ? a.bytes : 0);
+        r->ticket_ = creationTicket(b, size, Why::Device, at);
     }
     return r;
 }
@@ -4903,6 +4917,7 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
     auto r = std::static_pointer_cast<RangeImpl>(range);
     auto s = std::make_unique<StagedImpl>(this, r);
     uint64_t size = 0;
+    Sample at;
     {
         DeviceLock l(m_);
         // Another device's range: nothing to stage (its commit returns false), and no memory of this device's.
@@ -4911,17 +4926,18 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
         size = stagingClass(r->bytes_);
         const uint64_t charge = alignUp(r->bytes_);
         if (!resident_->fits(charge)) {  // refused: no bytes, and the range stays Allocated
-            s->ticket_ = creationTicket(resident_.get(), charge, Why::Budget);
+            s->ticket_ = creationTicket(resident_.get(), charge, Why::Budget, sampleLocked(resident_.get()));
             return s;
         }
         resident_->charge(charge);  // a reservation: made outside the lock, then kept or rolled back
         s->charged = charge;
         if (takeStaging(size, s->alloc)) return s;  // from the staging pool
+        at = sampleLocked(resident_.get());
     }
     // A size the pool has none of idle: made outside the lock, and the pool's from now.
     Allocation a;
     const bool ok = backend_->allocate(MemKind::Staging, size, a);
-    if (ok) deviceBytes_ += a.bytes;
+    parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
     Deferred d;
     {
         DeviceLock l(m_);
@@ -4932,7 +4948,7 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
         } else {
             notePressure();
             resident_->creditQuiet(s->charged);  // a rollback (allocate)
-            s->ticket_ = creationTicket(resident_.get(), s->charged, Why::Device);
+            s->ticket_ = creationTicket(resident_.get(), s->charged, Why::Device, at);
             s->charged = 0;
         }
     }
@@ -5001,11 +5017,13 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
     std::shared_ptr<ProductImpl> p;
     BudgetImpl* b = nullptr;
     uint64_t total = 0;
+    Sample at;
     {
         DeviceLock l(m_);
         b = ours(budget);
         p = std::make_shared<ProductImpl>(this, b ? b : derived_.get(), std::move(comps), std::move(label));
         if (!reserveProduct(*p, b, budget, total)) return p;
+        at = sampleLocked(b);
     }
     std::vector<Allocation> made;
     for (const ComponentDesc& c : p->comps_) {
@@ -5015,13 +5033,12 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
     }
     DeviceLock l(m_);
     if (made.size() != p->comps_.size()) {
-        uint64_t own = 0;
-        for (const Allocation& a : made) own += a.bytes, freeAlloc(a);
+        for (const Allocation& a : made) rollBack(a);
         notePressure();
         b->creditQuiet(total);  // a rollback (allocate); what it made is freed, and counted out of its wait
         p->state_ = ProductState::Refused;
         p->refusal_ = "refused by the device";
-        p->ticket_ = creationTicket(b, total, Why::Device, own);
+        p->ticket_ = creationTicket(b, total, Why::Device, at);
         return p;
     }
     for (size_t i = 0; i < made.size(); ++i) {
@@ -5057,7 +5074,7 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
     if (!b->fits(total)) {
         p->state_ = ProductState::Refused;
         p->refusal_ = "refused by budget '" + b->name() + "'";
-        p->ticket_ = creationTicket(b, total, Why::Budget);
+        p->ticket_ = creationTicket(b, total, Why::Budget, sampleLocked(b));
         return false;
     }
     b->charge(total);  // a reservation, kept or rolled back by product, its one caller
@@ -5068,10 +5085,12 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
 std::shared_ptr<Surface> DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std::string label, uint64_t* ticket) {
     uint64_t total = 0;
     for (const PlaneDesc& p : planes) total += alignUp(p.kind == SlotKind::Bytes ? p.bytes : textureBytes(p.texture));
+    Sample at;
     {
         DeviceLock l(m_);
+        at = sampleLocked(surface_.get());
         if (!surface_->fits(total)) {
-            if (ticket) *ticket = creationTicket(surface_.get(), total, Why::Budget);
+            if (ticket) *ticket = creationTicket(surface_.get(), total, Why::Budget, at);
             return nullptr;
         }
         surface_->charge(total);  // a reservation: made outside the lock, then kept or rolled back
@@ -5084,11 +5103,10 @@ std::shared_ptr<Surface> DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, 
     }
     DeviceLock l(m_);
     if (made.size() != planes.size()) {
-        uint64_t own = 0;
-        for (const Allocation& a : made) own += a.bytes, freeAlloc(a);
+        for (const Allocation& a : made) rollBack(a);
         notePressure();
         surface_->creditQuiet(total);  // a rollback (allocate); what it made is freed, and counted out of its wait
-        if (ticket) *ticket = creationTicket(surface_.get(), total, Why::Device, own);
+        if (ticket) *ticket = creationTicket(surface_.get(), total, Why::Device, at);
         return nullptr;
     }
     auto sf = std::make_shared<SurfaceImpl>(this, std::move(planes), std::move(label));

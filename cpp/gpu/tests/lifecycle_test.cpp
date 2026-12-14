@@ -2003,11 +2003,11 @@ namespace pressure {
 
 enum class P : uint8_t {
     Admit, AdmitHeld, Resume, Grow, Submit, Release, Complete, Reclaim, Cap, Uncap, Range, RangeHeld, ReleaseRange,
-    Product, ReleaseProduct, MakeSurface, ReleaseSurface
+    Product, ReleaseProduct, MakeSurface, ReleaseSurface, RangeMade
 };
 const char* kPName[] = {"admit", "admit-held", "resume", "grow", "submit", "release", "complete", "reclaim", "cap",
                         "uncap", "range", "range-held", "release-range", "product",
-                        "release-product", "make-surface", "release-surface"};
+                        "release-product", "make-surface", "release-surface", "range-made"};
 
 struct AgentSpec {
     std::string name;
@@ -2160,14 +2160,15 @@ public:
             case P::Reclaim: reclaim(); break;
             case P::Cap:
                 t_->capMemory(t_->liveBytes() + w_.capSlack);
-                capped_ = true;
+                capped_ = true, capOp_ = op_;
                 break;
             case P::Uncap:
                 t_->capMemory(~uint64_t(0));
-                capped_ = false;
+                capped_ = false, capOp_ = op_;
                 break;
             case P::Range: range(o.a, false); break;
             case P::RangeHeld: range(o.a, true); break;
+            case P::RangeMade: range(o.a, true, detail::Core::ParkPoint::Made); break;
             case P::ReleaseRange: releaseRange(o.a); break;
             case P::Product: product(o.a); break;
             case P::ReleaseProduct:
@@ -2239,6 +2240,11 @@ public:
                 return fail(w_.agents[i].name + "'s admission still waits for room with nothing outstanding but what " +
                                 "other waiters hold" + surfaceStates(),
                             "(1) an admission left waiting");
+            // A creation still waiting, its retry made now with the device's cap as it was when it began: memory came
+            // back after it began (nothing else lets a retry through), and its waiter was not called (D2).
+            if (s.wait == Wait::Room && !admits(i) && capOp_ < s.since && retryMakes(i))
+                return fail(w_.agents[i].name + "'s creation still waits, uncalled, though its retry is made",
+                            "(1) a creation left waiting while its retry is made");
         }
         for (int i = 0; i < int(st_.size()); ++i) {
             if (st_[i].neverOp != last || last == 0) continue;
@@ -2257,6 +2263,24 @@ public:
             }
             settle();
         }
+    }
+
+    // A creation's retry, made and let go at once: whether it is made now.
+    bool retryMakes(int i) {
+        const AgentSpec& a = w_.agents[i];
+        ++op_;
+        if (a.range) return d().allocate(d().residentBudget(), a.range, a.name)->state() != RangeState::Refused;
+        if (a.product) {
+            ComponentDesc c;
+            c.kind = SlotKind::Bytes, c.bytes = a.product, c.label = "c";
+            return d().product(d().derivedBudget(), {c, c}, a.name)->state() != ProductState::Refused;
+        }
+        if (a.planes) {
+            PlaneDesc pl;
+            pl.kind = SlotKind::Bytes, pl.bytes = a.planes;
+            return t_->surface({pl, pl}, a.name) != nullptr;
+        }
+        return false;
     }
 
     std::string surfaceStates() const {
@@ -2335,7 +2359,8 @@ private:
             case P::ReleaseProduct: return bool(s.product);
             case P::MakeSurface: return a.planes && !s.surface && s.wait == Wait::None;
             case P::ReleaseSurface: return bool(s.surface);
-            case P::RangeHeld: return a.range && !s.range && !s.held && s.wait == Wait::None && !anyHeld;
+            case P::RangeHeld:
+            case P::RangeMade: return a.range && !s.range && !s.held && s.wait == Wait::None && !anyHeld;
             case P::Resume: return s.held;
             case P::Grow: return a.grow && s.frame && !s.released && s.wait == Wait::None;
             case P::Submit: return s.frame && !s.released && s.wait == Wait::None && s.pending == 0;
@@ -2422,8 +2447,8 @@ private:
 
     void resume(int i) {
         St& s = st_[i];
-        if (s.heldAt == detail::Core::ParkPoint::Create) {
-            detail::coreOf(d()).releasePark(detail::Core::ParkPoint::Create);
+        if (s.heldAt == detail::Core::ParkPoint::Create || s.heldAt == detail::Core::ParkPoint::Made) {
+            detail::coreOf(d()).releasePark(s.heldAt);
             s.th.join();
             s.held = false;
             return rangeAnswer(i, std::move(s.heldRange), s.heldEpoch, s.heldOp, true);
@@ -2504,13 +2529,14 @@ private:
         return true;
     }
 
-    void range(int i, bool hold) {
+    // Held at `at`: Create, its reservation held before the driver call; Made, its answer held after it.
+    void range(int i, bool hold, detail::Core::ParkPoint at = detail::Core::ParkPoint::Create) {
         St& s = st_[i];
         const uint64_t epoch = d().residentBudget().roomEpoch();  // read before the attempt (Budget::whenRoom)
         if (!hold) return rangeAnswer(i, d().allocate(d().residentBudget(), w_.agents[i].range, w_.agents[i].name), epoch,
                                       op_, false);
         detail::Core& core = detail::coreOf(d());
-        core.armPark(detail::Core::ParkPoint::Create);
+        core.armPark(at);
         s.heldDone->store(false);
         auto done = s.heldDone;
         std::shared_ptr<ResidentRange>* out = &s.heldRange;
@@ -2523,14 +2549,15 @@ private:
         });
         bool parked = false;
         for (int k = 0; k < 10000 && !parked && !done->load(); ++k)
-            parked = core.waitParked(detail::Core::ParkPoint::Create, 1);
+            parked = core.waitParked(at, 1);
         if (!parked) {
-            core.releasePark(detail::Core::ParkPoint::Create);
+            core.releasePark(at);
             s.th.join();
             return rangeAnswer(i, std::move(s.heldRange), epoch, op_, false);
         }
-        s.held = true, s.heldOp = op_, s.heldAt = detail::Core::ParkPoint::Create, s.heldEpoch = epoch;
-        reached("a range's reservation held while its memory is made");
+        s.held = true, s.heldOp = op_, s.heldAt = at, s.heldEpoch = epoch;
+        reached(at == detail::Core::ParkPoint::Made ? "a range's answer held after its driver call"
+                                                     : "a range's reservation held while its memory is made");
     }
 
     void rangeAnswer(int i, std::shared_ptr<ResidentRange> r, uint64_t epoch, int since, bool wasHeld) {
@@ -2691,6 +2718,7 @@ public:
 
 private:
     bool capped_ = false;
+    int capOp_ = -1;  // the operation that last capped the device or lifted its cap
     std::unique_ptr<TraceDevice> t_;  // last: closed first, while what its hooks reach is alive
 };
 
@@ -2845,9 +2873,10 @@ PWorld residentWorld() {
     AgentSpec r1{"R1"}, r2{"R2"}, r3{"R3"};
     r1.range = 32 * KiB, r2.range = 32 * KiB, r3.range = 48 * KiB;
     w.agents = {r1, r2, r3};
-    w.alphabet = {P::Range, P::RangeHeld, P::Resume, P::ReleaseRange, P::Reclaim, P::Cap, P::Uncap};
+    w.alphabet = {P::Range, P::RangeHeld, P::RangeMade, P::Resume, P::ReleaseRange, P::Reclaim, P::Cap, P::Uncap};
     w.depth = 5;
-    w.mustReach = {"a range refused by the device", "a range refused by its budget", "a held range refused by the device"};
+    w.mustReach = {"a range refused by the device", "a range refused by its budget", "a held range refused by the device",
+                   "a range's answer held after its driver call"};
     return w;
 }
 
@@ -3010,6 +3039,8 @@ const Named kNamed[] = {
      false},
     {"R5", childCircleWorld, {"submit(R)", "release(R)", "grow(A)", "grow(B)", "complete"}, false},
     {"R6", surfaceRootsWorld, {"admit(X)", "admit(Y)", "release(X)"}, false},
+    // D2: a release lands between a range's refusal by the device and its record (the device's state sampled after).
+    {"D2", residentWorld, {"range(R1)", "cap", "range-made(R2)", "release-range(R1)", "resume(R2)"}, false},
 };
 void PrintTo(const Named& n, std::ostream* os) { *os << n.name; }
 class Named_ : public ::testing::TestWithParam<Named> {};
