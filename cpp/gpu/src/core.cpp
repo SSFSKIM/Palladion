@@ -4530,6 +4530,15 @@ void DeviceImpl::handToBackend(const std::shared_ptr<SubmissionRec>& rec) {
     parkAt(ParkPoint::Submission);
     const uint64_t t0 = nowNs();
     backend_->submit(rec);
+    // The backend took the serial (core.h, submit): it wrote lastSubmitted on this thread before returning, and only
+    // submit writes it, so a completion that already retired the submission leaves it in place.
+    if (const Serial took = backend_->lastSubmitted.load(std::memory_order_relaxed); took < rec->serial) {
+        const DeviceFacts f = backend_->facts();
+        detail::stallAbort("[gpu] the %s backend (%s) returned from submit without taking serial %llu (it took %llu): "
+                           "nothing would complete it: aborting\n",
+                           backendName(f.backend), f.adapter.c_str(), (unsigned long long)rec->serial,
+                           (unsigned long long)took);
+    }
     inst.backendSubmitNs.fetch_add(nowNs() - t0, std::memory_order_relaxed);
     tlSubmitting = 0;
 }

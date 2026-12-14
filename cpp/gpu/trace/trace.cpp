@@ -103,7 +103,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t liveBytes = 0;
     uint64_t clock = 1000;
     // Armed failures (armNext): serials the device reports failed when they complete.
-    bool failNext = false, loseNext = false;
+    bool failNext = false, loseNext = false, dropNext = false;
     // Testing: every texture's footprint scripted to this many bytes (0: its bytes, textureBytes).
     std::atomic<uint64_t> scriptedFootprint{0};
     detail::TextureFootprint footprint(const TextureDesc& d) override {
@@ -173,6 +173,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         switch (h) {
             case Hook::FailSubmission: failNext = true; return true;
             case Hook::LoseDevice: loseNext = true; return true;
+            case Hook::DropSubmission: dropNext = true; return true;
             case Hook::LoseCompletionSignal:  // nothing signals here: the test completes each submission
             case Hook::DropFeedback: return false;  // Metal's
         }
@@ -468,8 +469,13 @@ void TraceDevice::Backend::submit(const std::shared_ptr<const detail::Submission
     }
     {
         std::lock_guard<std::mutex> l(m);
+        if (dropNext) {  // testing: returns without taking it (DropSubmission)
+            dropNext = false;
+            return;
+        }
         full += fulls;
         pending.push_back(rec);
+        lastSubmitted.store(rec->serial, std::memory_order_relaxed);
         recs[rec->serial] = rec;
         for (const detail::SegmentRec& s : rec->segments)
             for (const auto& n : s.native)

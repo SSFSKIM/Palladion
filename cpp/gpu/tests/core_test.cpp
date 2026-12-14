@@ -2483,6 +2483,29 @@ TEST(Pipelines, ACreationHeldInTheDriverBlocksNeitherRecordingNorAnotherCreation
     EXPECT_TRUE(second);
 }
 
+// A backend whose submit returned without taking the submission (DropSubmission): nothing would ever complete it.
+void submitWhatTheBackendDrops() {
+    auto t = TraceDevice::create(DeviceClass::VulkanCore);
+    Device& d = t->device();
+    ASSERT_TRUE(detail::backendOf(d).armNext(detail::BackendImpl::Hook::DropSubmission));
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto frame = d.admit(d.frameBudget(), d.need(g)).frame;
+    auto r = d.record(frame, g);
+    Fixture::recordAll(*r, g);
+    const SegmentRef ref{r, 0};
+    d.submit({&ref, 1});
+}
+
+// The core checks, as each submit returns, that the backend took the serial: a miss ends the process naming the serial
+// and the backend, at once, not at the watchdog's bound.
+TEST(DeviceDeathTest, ASubmissionTheBackendDidNotTakeEndsTheProcessByName) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_DEATH(submitWhatTheBackendDrops(),
+                 "the vulkan backend \\(trace vulkan\\) returned from submit without taking serial 1 \\(it took 0\\)");
+}
+
 TEST(DeviceDeathTest, AClosingDeviceWithWorkLeftEndsTheProcessByName) {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     EXPECT_DEATH(closeWithASubmissionUndelivered(), "closed with 1 submissions not yet delivered");

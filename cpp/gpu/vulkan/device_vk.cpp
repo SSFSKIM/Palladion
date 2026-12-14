@@ -418,6 +418,7 @@ public:
             case Hook::LoseCompletionSignal: armLose = true; return true;
             case Hook::LoseDevice: armLoseDevice = true; return true;
             case Hook::DropFeedback: return false;  // Metal's: Vulkan has no commit feedback
+            case Hook::DropSubmission: return false;  // the trace device's
         }
         return false;
     }
@@ -556,7 +557,6 @@ private:
     // The device was lost: set by the completion thread under `m` as it learns of it. A submission made after is not
     // given to the queue; the completion thread fails it.
     bool lost = false;
-    Serial lastSubmitted = 0;
     std::atomic<Serial> doneSerial{0};
     std::condition_variable cv;
     bool stopping = false;
@@ -1887,7 +1887,7 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         f.what = kLostWhat;
         {
             std::lock_guard<std::mutex> l(m);
-            lastSubmitted = rec->serial;
+            lastSubmitted.store(rec->serial, std::memory_order_relaxed);
             flights.push_back(std::move(f));
         }
         cv.notify_all();
@@ -2010,7 +2010,7 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     }
     {
         std::lock_guard<std::mutex> l(m);
-        lastSubmitted = rec->serial;
+        lastSubmitted.store(rec->serial, std::memory_order_relaxed);
         if (lost) f.fail = true, f.what = kLostWhat;  // lost while it was given to the queue: it is failed
         flights.push_back(std::move(f));
     }
@@ -2095,7 +2095,7 @@ void VkBackend::complete() {
                 // flights outstanding now leave together; each was made in the core before it reached the backend, so
                 // the core fails every one of them below.
                 lost = true;
-                doneSerial = lastSubmitted;
+                doneSerial = lastSubmitted.load(std::memory_order_relaxed);
                 for (Flight& x : flights)
                     for (CmdSet& g : x.glue) sets.push_back(g);
                 gone.swap(flights);

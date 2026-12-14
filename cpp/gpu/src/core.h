@@ -7,6 +7,7 @@
 #include "derive.h"
 #include "watchdog.h"
 
+#include <atomic>
 #include <condition_variable>
 #include <functional>
 #include <optional>
@@ -372,6 +373,8 @@ public:
         LoseCompletionSignal,  // the next submission never signals its completion (the watchdog's case)
         DropFeedback,          // Metal: the next submission's commit feedback is ignored (the feedback bound's case)
         LoseDevice,            // the device is lost as the next submission completes: the loss path
+        DropSubmission,        // the trace device: the next submit returns without taking its submission (the core's
+                               // check that a backend took each serial; not in testkit.h, a defect no real backend has)
     };
     // Each backend names the hooks it has in a switch with no default, and refuses every other one: a hook added here
     // is refused (and warned of, -Wswitch) until a backend names it.
@@ -413,7 +416,9 @@ public:
     virtual std::vector<std::string> validationErrorIds() const { return {}; }
     // Records and commits a submission; never blocks. Reports its end through Core::backendFinished. Called outside
     // the core's lock, by one submitter at a time and in serial order, concurrently with every other call of the
-    // backend's (allocations, frees, lists recorded on other threads, recordUpload, the completion thread).
+    // backend's (allocations, frees, lists recorded on other threads, recordUpload, the completion thread). Before it
+    // returns it has taken the submission, on every path (a lost device's included): it stores the serial in
+    // lastSubmitted, on the calling thread, and the core checks that it did as submit returns.
     virtual void submit(const std::shared_ptr<const SubmissionRec>&) = 0;
     // Under SyncMode::Oracle, after submit: returns once the submission has ended (Core::backendFinished called).
     virtual void drain(Serial) = 0;
@@ -426,6 +431,9 @@ public:
     virtual uint64_t timestamp(Serial, uint32_t pass) = 0;
 
     Core* core = nullptr;
+    // The last serial the backend took (submit, above): written only by submit, on the submitting thread, so it only
+    // grows, and a completion, however fast, never moves it. The core reads it on the same thread as submit returns.
+    std::atomic<Serial> lastSubmitted{0};
     // Stored by the core as it makes and delivers submissions; read by the backend's watchdog with no lock (DeliveryWatch).
     DeliveryProgress delivery;
 

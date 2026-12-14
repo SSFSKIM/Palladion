@@ -376,6 +376,7 @@ public:
             case Hook::LoseCompletionSignal: armLose = true; return true;
             case Hook::DropFeedback: armDrop = true; return true;
             case Hook::LoseDevice: armLoseDevice = true; return true;
+            case Hook::DropSubmission: return false;  // the trace device's
         }
         return false;
     }
@@ -596,7 +597,6 @@ private:
     std::map<Serial, std::vector<std::pair<double, double>>> recentTimes;  // the last 64 completed (testkit's hook)
     void settleBrackets();  // under m
     bool armFail = false, armLose = false, armDrop = false, armLoseDevice = false;
-    Serial lastSubmitted = 0;
     std::atomic<Serial> doneSerial{0};
     std::condition_variable cv;
     bool stopping = false;
@@ -1674,7 +1674,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         // after a revocation is not observed; the layer makes it so by not committing.
         std::lock_guard<std::mutex> l(m);
         if (lost) {
-            lastSubmitted = rec->serial;
+            lastSubmitted.store(rec->serial, std::memory_order_relaxed);
             flights.push_back(std::move(f));
             cv.notify_all();
             return;
@@ -1800,7 +1800,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     f.committed = true;
     {
         std::lock_guard<std::mutex> l(m);
-        lastSubmitted = serial;
+        lastSubmitted.store(serial, std::memory_order_relaxed);
         flights.push_back(std::move(f));
     }
     cv.notify_all();
@@ -2062,7 +2062,7 @@ void MtlBackend::lose(const std::string& what) {
     {
         std::lock_guard<std::mutex> l(m);
         lost = true, lostWhat = what;
-        doneSerial = lastSubmitted;
+        doneSerial = lastSubmitted.load(std::memory_order_relaxed);
         gone.swap(flights);
         for (const Flight& x : gone) abandon(x.serial);
     }
