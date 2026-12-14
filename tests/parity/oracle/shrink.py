@@ -1,13 +1,14 @@
 """The oracle's shrinker (C3 V10, oracle step 2, 2026-12-13): delta debugging over a failing case's tree, keeping
-its mismatch kind (the comparator row's `key`, `run.compare`). Each round plays every one-step reduction of the
-current case on both sides (`release.py` under the pinned venv, `adapter.py` on the head) and takes the first,
-in the order below, whose row keeps the key; it stops when no reduction does. Reductions: drop a step of the
+its (row, message) signature (`run.signature` of the comparator's row: the key, and a failure's message), the one
+pick.py chose it for. Each round plays every one-step reduction of the current case on both sides (`release.py`
+under the pinned venv, `adapter.py` on the head) and takes the first, in the order below, whose row keeps the
+signature; it stops when no reduction does. Reductions: drop a step of the
 timeline; drop an item of a play; put a group's or a wrapper's member in its place; drop a group's member; drop a
 pin; drop an option or a flag; the frame rate to 10 (V3's 2d: kept only where the kind holds); drop an object
 from the setup; drop the foreground; the closing wait to 0.
 
 On palladion-cpu, started through the gate script:
-    python3 shrink.py --rows rows.jsonl --cases c.jsonl --head <tree>/python --adapter list --out shrunk.jsonl \
+    python3 shrink.py --rows pick.jsonl --cases c.jsonl --head <tree>/python --adapter list --out shrunk.jsonl \
         --manim <venv python> --sdk-python "<tools/env> python3" --pld-ir <exe> [--keys differs,failure] [--max 20]
 """
 
@@ -164,7 +165,9 @@ def size(case):
     return len(json.dumps(case))
 
 
-def shrink(case, key, a):
+def shrink(case, want, a, evaluate=evaluate):
+    """The smallest case reached whose row keeps the signature `want` (`run.signature`), and the rounds taken.
+    `evaluate(cands, a, tag)` gives each candidate's row."""
     cur, rounds = copy.deepcopy(case), 0
     while rounds < a.max:
         cands = [c for c in reductions(cur) if size(c) < size(cur) or c["fps"] < cur["fps"] or
@@ -172,7 +175,7 @@ def shrink(case, key, a):
         if not cands:
             break
         rows = evaluate(cands, a, f"{case['id']}~{rounds}")
-        keep = next((c for c, r in zip(cands, rows) if r["key"] == key), None)
+        keep = next((c for c, r in zip(cands, rows) if run.signature(r) == want), None)
         if keep is None:
             break
         cur, rounds = keep, rounds + 1
@@ -194,20 +197,22 @@ def main():
     ap.add_argument("--scratch", default=None)
     a = ap.parse_args()
     cases = {json.loads(line)["id"]: json.loads(line) for line in open(a.cases) if line.strip()}
-    want = tuple(a.keys.split(","))
+    kinds = tuple(a.keys.split(","))
     rows = [json.loads(line) for line in open(a.rows) if line.strip()]
-    rows = [r for r in rows if r["row"] in want]
+    rows = [r for r in rows if r["row"] in kinds]
     if a.limit:
         rows = rows[:a.limit]
     with open(a.out, "w") as f:
         for r in rows:
-            small, n = shrink(cases[r["id"]], r["key"], a)
+            want = r.get("pick_key") or run.signature(r)  # pick.py's rows carry it; a rows file's, recomputed
+            small, n = shrink(cases[r["id"]], want, a)
             (final,) = evaluate([copy.deepcopy(small)], a, small["id"])
             small["id"] = f"{r['id']}~shrunk"
-            f.write(json.dumps({"from": r["id"], "key": r["key"], "rounds": n, "case": small, "row": final}) + "\n")
+            f.write(json.dumps({"from": r["id"], "key": r["key"], "pick_key": want, "rounds": n, "case": small,
+                                "row": final}) + "\n")
             f.flush()
             print(json.dumps({"from": r["id"], "key": r["key"], "rounds": n, "size": [size(cases[r["id"]]), size(small)],
-                              "kept": final["key"] == r["key"]}))
+                              "kept": run.signature(final) == want}))
 
 
 if __name__ == "__main__":

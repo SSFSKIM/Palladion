@@ -125,38 +125,93 @@ def compare(case: dict, rel: dict, sdk: dict, adapter: str) -> dict:
 
 
 def _segments(case, rel, sdk):
-    """Pairs of frame ranges `(release [a, b), SDK [c, d))`, one per item of the root `Sequential` (and one per
-    root pin's lead, the release's wait against the SDK's hold before the item), each aligned at its own start;
-    None where the release's steps and the SDK's root children do not pair up."""
+    """Pairs of frame ranges `(release [a, b), SDK [c, d))`, one per item of the root `Sequential`, each aligned
+    at its own start; None where the release's steps and the SDK's root children do not pair up.
+
+    The compile puts a hold child of its own before every `.at`-pinned item of a `Sequential`. A play's root pin
+    is the release's leading wait (`pin-wait`), paired with that hold, or, for a pin already passed (`pin-late`,
+    no wait), the release's empty step, against which the hold (empty too, where the two agree) is consumed. A
+    play of one item pinned `.at` is pinned on the root too (`grammar.sdk_text`), while the release waits inside
+    its play: the hold and the item pair with the play's one step. A root `.until` has no hold to pair with."""
     steps = rel["steps"][len(case.get("setup", [])):]
     kids = sdk.get("children")
     if kids is None:
         return None
-    out, j, prev = [], 0, 0
-    for k, (op, a, b) in enumerate(steps):
-        if op == "pin-late":
-            continue
-        if op == "pin-wait":
-            if j >= len(kids):
-                return None
-            out.append(((a, b), (prev, kids[j][0])))
-            continue
-        if j >= len(kids):
-            return None
-        c, d = kids[j]
-        if not (k and steps[k - 1][0] == "pin-wait") and c != prev:
-            return None  # an SDK hold the release does not have
+    out, i, j, prev = [], 0, 0, 0
+
+    def take(ops, n_kids):
+        nonlocal i, j, prev
+        if i >= len(steps) or steps[i][0] not in ops or j + n_kids > len(kids):
+            return False
+        (_op, a, b), (c, d) = steps[i], (kids[j][0], kids[j + n_kids - 1][1])
+        if c != prev or any(kids[k][1] != kids[k + 1][0] for k in range(j, j + n_kids - 1)):
+            return False  # an SDK child the release has no step for
         out.append(((a, b), (c, d)))
-        prev, j = d, j + 1
-    return out if j == len(kids) else None
+        i, j, prev = i + 1, j + n_kids, d
+        return True
+    for st in case["timeline"]:
+        if st["op"] != "play":
+            if not take((st["op"],), 1):
+                return None
+            continue
+        pin, items = st.get("pin"), st["items"]
+        if pin:
+            if "at" not in pin or not take(("pin-wait", "pin-late"), 1) or not take(("play",), 1):
+                return None
+            continue
+        inner = items[0].get("pin") if len(items) == 1 else None
+        if not take(("play",), 2 if inner and "at" in inner else 1):
+            return None
+    if case.get("tail") and not take(("wait",), 1):
+        return None
+    return out if i == len(steps) and j == len(kids) else None
+
+
+def _leaves(name: str, objects: dict) -> list:
+    """A named object's family members that draw, in family order (a VGroup's members, recursively)."""
+    sp = objects.get(name)
+    if sp is None:
+        return []
+    if sp["cls"] == "VGroup":
+        return [x for c in sp["of"] for x in _leaves(c, objects)]
+    return [name]
+
+
+def _morph_pairs(case, sdk, keys) -> tuple[dict, set]:
+    """The SDK's family morphs drawn pair by pair (`<key>.morph.<i>`, the adapter's `morph_groups`) by the
+    release's names: pair i is the subject's i-th drawing member, as Manim morphs the subject's family member by
+    member; and the drawn keys whose correspondence cannot be established (a pair count that is not the subject's
+    member count, or a group `<key>.morph` drawn whole under a subject of several members), which make the row
+    `unknown`."""
+    names, unsure = {}, set()
+    groups = sdk.get("morph_groups") or {}
+    for key, (_cls, src, _tgt) in keys.items():
+        leaves = _leaves(src, case["objects"])
+        g = f"{key}.morph"
+        kids = groups.get(g)
+        if kids is not None:
+            if len(kids) == len(leaves):
+                names.update(zip(kids, leaves))
+            else:
+                unsure.update(kids)
+            unsure.add(g)  # the group itself is never drawn by the adapter; drawn whole, it is not a leaf
+        elif len(leaves) != 1:
+            unsure.add(g)
+    return names, unsure
 
 
 def _compare_list(case, rel, sdk, row):
     n, e = rel["frames"], sdk["frames"]
     keys = grammar.morph_keys(case)
+    pairs, unsure = _morph_pairs(case, sdk, keys)
     want = [[x for x in (_release_name(y) for y in f.split(",") if y) if x != "?"] for f in _frames(rel["shown"], n)]
-    got = [[x for x in (_sdk_name(y, case, keys) for y in f.split(",") if y) if x != "?"]
-           for f in _frames(sdk["shown"], e)]
+    sdk_frames = _frames(sdk["shown"], e)
+    odd = sorted({y for f in sdk_frames for y in f.split(",") if y in unsure})
+    if odd:
+        return {**row, "row": "unknown", "key": "unknown:morph-pairs", "why": f"the SDK draws {odd}, whose pairs "
+                "the release's family members cannot be matched with"}
+    got = [[x for x in (pairs.get(y) or _sdk_name(y, case, keys) for y in f.split(",") if y) if x != "?"]
+           for f in sdk_frames]
     segs = _segments(case, rel, sdk) if n != e else [((0, n), (0, e))]
     if segs is None:
         return {**row, "row": "unknown", "key": "unknown:frame-count", "why": f"the release draws {n} frames, the "
@@ -231,6 +286,24 @@ def compare_files(cases_path, rel_path, sdk_path, adapter):
     return [compare(c, rel[c["id"]], sdk[c["id"]], adapter) for c in cases]
 
 
+def signature(r: dict) -> str:
+    """A row's (row, message) signature, what pick.py groups by and the shrinker keeps: a differing row's key; a
+    failure's adds its message's signature (an engine rejection's diagnostic code; else the exception type and its
+    first line with quoted names, numbers and sites masked)."""
+    if r["row"] != "failure":
+        return r["key"]
+    msg = (r.get("msg") or "").strip()
+    if r.get("type") == "engine rejection":
+        m = re.search(r'"code"\s*:\s*"([A-Z_]+)"', msg)
+        return f"{r['key']} | {m.group(1) if m else msg[:80]}"
+    line = msg.splitlines()[-1] if r.get("phase") == "harness" else (msg.splitlines() or [""])[0]
+    line = re.sub(r"\S*/\S*\.py:\d+:?\s*", "", line)
+    line = re.sub(r"'[^']*'", "'_'", line)
+    line = re.sub(r'"[^"]*"', '"_"', line)
+    line = re.sub(r"<[^>]*>:\d+|\d+(\.\d+)?", "N", line)
+    return f"{r['key']} | {line[:140]}"
+
+
 def tally(rows):
     return dict(collections.Counter(r["key"] for r in rows).most_common())
 
@@ -262,49 +335,117 @@ def pipeline(a):
 # ---- the goldens' writer
 GOLDENS = HERE / "goldens"
 MANIFEST = HERE / "manifest.json"
-_HOST_PATH = re.compile(r"(?<![\w.])/(?:[^\s\"':/]+/)+(adapter|release|grammar|run|shrink)\.py")
+REPO = HERE.parents[2]
+# what a host path leaves behind: a home, a temporary or a mount's root at a path's start (refused in a golden)
+_LEAK = re.compile(r"(?:^|[\s\"'(\[=:,])/(?:home|Users|root|tmp|private|srv|opt|var|mnt|Volumes|data|scratch)/", re.M)
+_SEG = r"(?:[^\s/\"'()]+/)*?"  # a path's leading segments (no spaces: a root with spaces is named in `roots`)
+_START = r"(?:(?<![\w.~/-])/|^)"  # a path's start, or the text's start where a diagnostic was cut from its front
+_GENERIC = [
+    (re.compile(_START + r"(?:private/)?(?:tmp|var/folders/[^\s/]+/[^\s/]+/T)/tmp[^\s/\"']*"), "<tmp>"),
+    (re.compile(_START + _SEG + r"(tests/parity/oracle)(?=/|$|[^\w.-])"), r"\1"),
+    (re.compile(_START + _SEG + r"(site-packages)(?=/)"), r"\1"),
+    (re.compile(_START + _SEG + r"(lib/python\d+(?:\.\d+)?)(?=/)"), r"\1"),
+    (re.compile(_START + _SEG + r"(python)(?=/palladion(?:/|$|[^\w.-]))"), r"\1"),
+]
 
 
-def scrub(v):
-    """A host's absolute path to one of the oracle's files, as the repository's path (goldens are public)."""
-    if isinstance(v, str):
-        return _HOST_PATH.sub(r"tests/parity/oracle/\1.py", v)
-    if isinstance(v, list):
-        return [scrub(x) for x in v]
-    if isinstance(v, dict):
-        return {k: scrub(x) for k, x in v.items()}
+def default_roots() -> list:
+    """This checkout's oracle directory and `python/` tree, as the repository's paths."""
+    return [(str(HERE), "tests/parity/oracle"), (str(REPO / "python"), "python")]
+
+
+def _root_rules(roots) -> list:
+    rules = []
+    for root, label in sorted(roots, key=lambda r: -len(r[0])):  # the longest first: a tree inside another
+        root = root.rstrip("/")
+        rules.append((re.compile(r"(?<![\w.~/-])" + re.escape(root) + r"(?=/|$|[^\w.-])"), label))
+    return rules
+
+
+def _cut(v: str, roots) -> str:
+    """A known root cut off by a diagnostic's truncation: the text's end a prefix of it, or its start a suffix."""
+    for root, label in roots:
+        root = root.rstrip("/")
+        for k in range(len(root) - 1, 1, -1):
+            head = root[:k]
+            if v.endswith(head) and "/" in head[1:] and (len(v) == k or v[-k - 1] in " \t\n\"'(=:,["):
+                return v[:-k] + "<path cut>"
+        for k in range(len(root) - 1, 1, -1):
+            tail = root[-k:]
+            if v.startswith(tail) and "/" in tail and (len(v) == k or v[k] == "/" or not re.match(r"[\w.-]", v[k])):
+                return label + v[k:]
     return v
+
+
+def scrub(v, roots=None):
+    """Host paths as the repository's (goldens are public): each known root (`roots`, `[(path, label)]`, this
+    checkout's by default: `default_roots`) at a path boundary as its label; then, wherever a path holds them, the
+    oracle's directory as `tests/parity/oracle`, a `python/palladion` tree as `python/palladion`, a library's
+    `site-packages` and `lib/pythonX.Y`, and a temporary directory as `<tmp>`; a root a truncation cut as
+    `<path cut>`. What this does not reach, `host_path` finds."""
+    roots = default_roots() if roots is None else list(roots)
+    if isinstance(v, str):
+        for rx, label in _root_rules(roots):
+            v = rx.sub(lambda _m, label=label: label, v)
+        for rx, rep in _GENERIC:
+            v = rx.sub(rep, v)
+        return _cut(v, roots)
+    if isinstance(v, list):
+        return [scrub(x, roots) for x in v]
+    if isinstance(v, dict):
+        return {k: scrub(x, roots) for k, x in v.items()}
+    return v
+
+
+def host_path(v) -> str | None:
+    """The first string in `v` (any JSON value) still holding an absolute host path, or None."""
+    if isinstance(v, str):
+        m = _LEAK.search(v)
+        return v[max(0, m.start() - 20):m.end() + 40] if m else None
+    if isinstance(v, list):
+        return next((h for h in map(host_path, v) if h), None)
+    if isinstance(v, dict):
+        return next((h for h in map(host_path, [*v.keys(), *v.values()]) if h), None)
+    return None
 
 
 def golden_id(cid: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "_", cid)
 
 
-def write_goldens(a) -> None:
-    """One golden per shrunk key: its case re-recorded by both sides at `--head`, the row the comparator gives
+def write_goldens(a, goldens_dir: Path = GOLDENS, manifest: Path = MANIFEST) -> None:
+    """One golden per shrunk case: its case re-recorded by both sides at `--head`, the row the comparator gives
     (recomputed here, so a test can ask the comparator for it again), and the shrink's provenance; the manifest
-    gains the seeds run, the counts per row and the goldens."""
+    gains the seeds run, the counts per row and the goldens. A golden whose recomputed row does not carry the
+    (row, message) signature it was picked for (`pick_key`) is refused, as is any file still holding a host path."""
     shrunk = [json.loads(x) for x in open(a.shrunk) if x.strip()]
     picked = {r["id"]: r["pick_key"] for r in map(json.loads, open(a.pick)) } if a.pick else {}
     counts = json.load(open(a.keys)) if a.keys else {}
     cases, rels, sdks = (_load(p) for p in (a.cases, a.release, a.sdk))
-    GOLDENS.mkdir(exist_ok=True)
-    made = []
+    roots = default_roots() + [tuple(r.rsplit("=", 1)) for r in (getattr(a, "root", None) or [])]
+    made, files = [], {}
     for sh in shrunk:
         cid = sh["case"]["id"]
-        case, rel, sdk = cases[cid], scrub(rels[cid]), scrub(sdks[cid])
+        pick_key = sh.get("pick_key") or picked.get(sh["from"])
+        if pick_key is None:
+            raise SystemExit(f"{cid}: no pick_key (give --pick, or shrink.py's records, which carry it)")
+        case = cases[cid]
+        got = signature(compare(case, rels[cid], sdks[cid], a.adapter))
+        if got != pick_key:
+            raise SystemExit(f"{cid}: re-recorded signature {got!r}, picked for {pick_key!r}")
+        rel, sdk, pick_key = scrub(rels[cid], roots), scrub(sdks[cid], roots), scrub(pick_key, roots)
         row = compare(case, rel, sdk, a.adapter)
-        if row["key"] != sh["key"]:
-            raise SystemExit(f"{cid}: re-recorded key {row['key']!r}, shrunk for {sh['key']!r}")
+        if signature(row) != pick_key:
+            raise SystemExit(f"{cid}: the scrubbed records' signature {signature(row)!r} is not {pick_key!r}")
         g = {"id": golden_id(sh["from"]), "generator": "tests/parity/oracle/run.py", "grammar": case["version"],
-             "head": a.head, "adapter": a.adapter, "from": sh["from"], "key": sh["key"], "pick_key": scrub(picked.get(sh["from"])),
-             "cases_with_pick_key": counts.get(picked.get(sh["from"])), "rounds": sh["rounds"],
+             "head": a.head, "adapter": a.adapter, "from": sh["from"], "key": row["key"], "pick_key": pick_key,
+             "cases_with_pick_key": counts.get(sh.get("pick_key") or picked.get(sh["from"])), "rounds": sh["rounds"],
              "case": case, "release": rel, "sdk": sdk, "row": row}
-        path = GOLDENS / f"oracle_{g['id']}.json"
-        path.write_text(json.dumps(g, indent=1, sort_keys=True) + "\n")
-        made.append({"file": f"goldens/{path.name}", "from": sh["from"], "pick_key": g["pick_key"],
+        name = f"oracle_{g['id']}.json"
+        files[goldens_dir / name] = (g, json.dumps(g, indent=1, sort_keys=True) + "\n")
+        made.append({"file": f"goldens/{name}", "from": sh["from"], "pick_key": g["pick_key"],
                      "cases": g["cases_with_pick_key"]})
-    m = json.loads(MANIFEST.read_text())
+    m = json.loads(manifest.read_text())
     lo, hi = (int(x) for x in a.seeds.split("-"))
     run_ = {"seeds": [lo, hi], "grammar": cases[next(iter(cases))]["version"], "head": a.head, "adapter": a.adapter,
             "rows": json.load(open(a.tally)) if a.tally else {}}
@@ -312,7 +453,15 @@ def write_goldens(a) -> None:
     m["seeds_run"].append({k: v for k, v in run_.items() if k != "rows"})
     m["counts"] = {**m.get("counts", {}), f"{a.head} {a.adapter} seeds {lo}-{hi}": run_["rows"]}
     m["goldens"] = sorted({g["file"]: g for g in m.get("goldens", []) + made}.values(), key=lambda g: g["file"])
-    MANIFEST.write_text(json.dumps(m, indent=1, ensure_ascii=False) + "\n")
+    files[manifest] = (m, json.dumps(m, indent=1, ensure_ascii=False) + "\n")
+    for path, (obj, _text) in files.items():  # every file checked before any is written
+        leak = host_path(obj)
+        if leak:
+            raise SystemExit(f"{path.name}: a host path survives the scrub ({leak!r}): name its root with --root "
+                             "PATH=LABEL; nothing written")
+    goldens_dir.mkdir(exist_ok=True)
+    for path, (_obj, text) in files.items():
+        path.write_text(text)
     print(json.dumps({"goldens": len(made), "keys": sorted(g["pick_key"] or "-" for g in made)}, ensure_ascii=False))
 
 
@@ -380,6 +529,9 @@ def main():
     g.add_argument("--tally")
     g.add_argument("--pick", help="pick.py's picks: each golden's (row, message) key")
     g.add_argument("--keys", help="pick.py's counts per key")
+    g.add_argument("--root", action="append", default=[], metavar="PATH=LABEL",
+                   help="a host root the records name, written as LABEL (e.g. <tree>/python=python); this "
+                        "checkout's oracle directory and python/ tree are known")
     a = ap.parse_args()
     if a.cmd == "accept":
         rows = {}

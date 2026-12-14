@@ -181,18 +181,34 @@ def list_side(case: dict) -> dict:
         r = t.Intervals(t.Root())
         out["children"] = [list(read.spans[r.Children(j)]) for j in range(r.ChildrenLength())]
         out["drawn"] = _rle([",".join("" if k is None else k for k in read.drawn(f)) for f in range(end)])
-        out["shown"] = _rle([",".join("" if k is None else k for k in _shown(read, f)) for f in range(end)])
+        groups = morph_groups(model)
+        out["morph_groups"] = {model.keys[g]: [model.keys[c] for c in kids] for g, kids in groups.items()}
+        out["shown"] = _rle([",".join("" if k is None else k for k in _shown(read, f, groups)) for f in range(end)])
     except LD.Unsolved as e:
         out.update(sdk="unknown", why=f"listdiff does not lay it out: {e}")
     return out
 
 
-def _shown(read, frame: int) -> list:
+def morph_groups(model) -> dict:
+    """The root's children that are a family morph's group (`<key>.morph`, morphing.py: the node holding the pairs'
+    nodes `<key>.morph.<i>` in Manim's order), by index: `{group index: [pair indices, in order]}`."""
+    out: dict = {}
+    for i in range(model.comp.NodesLength()):
+        p = model.parents[i]
+        key = model.keys[p] or ""
+        if p != i and model.parents[p] == 0 and key.endswith(".morph") and key.count(".") == 1:
+            out.setdefault(p, []).append(i)
+    return out
+
+
+def _shown(read, frame: int, groups: dict | None = None) -> list:
     """`Read.drawn(frame)` less the nodes that put no paint down: opacity 0, or neither a fill nor a stroke (of
-    nonzero width) above opacity 0 (the release's `shown`)."""
+    nonzero width) above opacity 0 (the release's `shown`). A family morph's group (`groups`, `morph_groups`) is
+    its visible pairs' nodes in its place, as the release draws the subject's members, not the subject."""
     from palladion.ir import schema_fb as fb
     P = fb.PropertyId
     m = read.model
+    groups = groups or {}
     top = [i for i in range(m.comp.NodesLength()) if m.parents[i] == 0]
     on = [i for i in top if read.prop(i, P.Visible, frame)[0] > 0.5]
 
@@ -212,7 +228,15 @@ def _shown(read, frame: int) -> list:
         return bool((f or 0) > 0 or ((so or 0) > 0 and (sw is None or sw > 0)))
     on = [i for i in on if paints(i)]
     on.sort(key=lambda i: (read.prop(i, P.ZIndex, frame)[0], read.prop(i, P.PaintRank, frame)[0]))
-    return [m.keys[i] for i in on]
+    out = []
+    for i in on:
+        if i not in groups:
+            out.append(m.keys[i])
+            continue
+        pairs = [c for c in groups[i] if (val(c, P.Visible) is None or val(c, P.Visible) > 0.5) and paints(c)]
+        pairs.sort(key=lambda c: val(c, P.ZIndex) or 0.0)  # stable over Manim's order
+        out.extend(m.keys[c] for c in pairs)
+    return out
 
 
 def _spans(wire, model, case) -> dict:
