@@ -291,10 +291,13 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   s.view_transform = "AgX";
   s.output_transform = "sRGB";
   std::string why;
+  // The real scene, not the deliberately generous pool, now sets
+  // the walk count. Force a cut on both classes even for a 320px view.
+  constexpr U tight_ns = 100'000;
   if (cut) {
     auto entry = std::make_unique<schema::TuningEntryT>();
     entry->name = "dispatch_ns";
-    entry->value = 1'000'000;
+    entry->value = tight_ns;
     preset->tuning->entries.push_back(std::move(entry));
   }
   auto resolved = resolve_preset(*preset, *registry, d.deviceClass(), d.facts(), &why);
@@ -342,7 +345,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
       const auto& pass = work.fragment->passes.at(site.tmpl);
       if (pass.kind != gpu::PassKind::Compute) continue;
       ASSERT_TRUE(site.estimated);
-      if (cut) EXPECT_LE(site.estimate_ps, 1'000'000'000u) << pass.name;
+      if (cut) EXPECT_LE(site.estimate_ps, A(tight_ns) * 1000) << pass.name;
       if (pass.name == "resolve" && site.chunk.index == 0 && site.chunk.count > 1) ++split;
     }
     ASSERT_EQ(split, cut ? u.judged.size() : 0u);
