@@ -38,8 +38,10 @@ Known limits, none caught before either:
   `Random.seed`, seed themselves from the system;
 - a thread the step starts has no call open, so it draws from the system;
 - the scenes one script constructs share its lock directory, so they share a stream (two
-  scenes of one script whose steps draw alike draw the same values); moving or renaming the
-  script changes its draws, as a seed keyed by the scene does; outside a checkout (no `.git`
+  scenes of one script whose steps draw alike draw the same values);
+- moving or renaming a scene's script or its directory moves its stream, so a moved scene's
+  draws change, as a seed keyed by the scene does;
+- outside a checkout (no `.git`
   or host sync stamp above it) the lock directory is keyed by its directory's name and its
   own, so two scripts of one directory name and file name in different places share one;
 - numpy's legacy `seed()` with no seed sets the generator's key and keeps its position, so a

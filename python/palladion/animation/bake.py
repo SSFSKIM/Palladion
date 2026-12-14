@@ -165,8 +165,9 @@ def _stem(scene) -> str:
 
 # -- determinism ----------------------------------------------------------------------------
 
-# what marks a checkout's root: a repository's `.git` (a directory, or a worktree's file), or the
-# sync stamp a host's synced tree holds in its place (`tools/on`)
+# what marks a checkout's root: a repository's `.git` (a directory, or a worktree's file), or
+# `.pld-sync-commit`, since the gate hosts' synced checkouts have no `.git` (if `tools/on` ever
+# writes another marker, this line moves with it)
 _ROOT_MARKS = (".git", ".pld-sync-commit")
 
 

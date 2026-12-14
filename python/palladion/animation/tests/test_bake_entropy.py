@@ -47,22 +47,25 @@ def test_a_change_of_any_part_of_the_key_changes_the_bytes(part):
 
 
 def test_the_scenes_part_is_its_lock_directory_relative_to_its_checkout(tmp_path):
-    """A repository's checkout (`.git`, a directory or a worktree's file) and a host's synced
-    tree (`.pld-sync-commit`) key one scene alike, with no absolute prefix; outside both, by
+    """A repository (`.git`, a directory), a worktree (`.git`, a file) and a host's synced tree
+    (`.pld-sync-commit`) key one scene alike, with no absolute prefix; outside all three, by
     the lock directory's own directory and name."""
     from palladion.timeline import Scene
 
     s = Scene()  # made in this file: its lock directory is beside it
     assert bake.scene_seed(s).endswith("palladion/animation/tests/test_bake_entropy.lock")
-    repo, synced, loose = tmp_path / "repo", tmp_path / "c1" / "tree", tmp_path / "loose"
+    repo, worktree = tmp_path / "repo", tmp_path / "worktrees" / "w"
+    synced, loose = tmp_path / "c1" / "tree", tmp_path / "loose"
     (repo / ".git").mkdir(parents=True)
+    worktree.mkdir(parents=True)
+    (worktree / ".git").write_text("gitdir: ../../repo/.git/worktrees/w\n")  # a worktree's .git is a file
     synced.mkdir(parents=True)
     (synced / ".pld-sync-commit").write_text("0" * 40)
     got = []
-    for root in (repo, synced, loose):
+    for root in (repo, worktree, synced, loose):
         s.lock_dir = root / "talks" / "intro.lock"
         got.append(bake.scene_seed(s))
-    assert got == ["scene:talks/intro.lock", "scene:talks/intro.lock", "scene:talks/intro.lock"]
+    assert got == ["scene:talks/intro.lock"] * 4
     s.lock_dir = loose / "a" / "talks" / "intro.lock"
     assert bake.scene_seed(s) == "scene:talks/intro.lock"  # the named limit: one directory and file name
     assert all(str(tmp_path) not in k for k in got)
