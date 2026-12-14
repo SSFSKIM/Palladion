@@ -22,7 +22,7 @@ constexpr U groups(U pixels) { return 1 + (pixels - 1) / kGroup; }
 
 // All per-step data is bound through the declared uses. A single view or overlay
 // can be broadcast for an n-step shutter; the arithmetic still has n contributions.
-enum InputUse : U { Tables, Tiles, Ow, S, Edge, Store, Overlay };
+enum InputUse : U { Tiles, Tables, Ow, S, Edge, Store, Overlay };
 // Low byte shared with compose.slang. Keep the view index above it so the
 // rectangle and all six descriptor handles still fit the 128-byte push.
 enum Flag : U {
@@ -30,12 +30,23 @@ enum Flag : U {
 };
 constexpr U kViewShift = 8;
 constexpr U run_stride(bool single) { return single ? 32 : 64; }
-struct Push {
-  Address runs, tables, tiles, samples, overlay, ids;
+struct Inputs {
+  Address tables, samples, overlay;
   U width, height, count, flags;
-  Rect rect;
-  Address ow, s, edge, view_ids, overlay_ids, picture;
+  Address ow, s, edge;
 };
+struct Push {
+  Address runs, tiles, ids;
+  Rect rect;
+  Inputs inputs;
+  Address view_ids, overlay_ids, picture;
+};
+using Layout = shaders::push::motion::g;
+static_assert(sizeof(Inputs) == kCompositeInputBytes && alignof(Inputs) == kCompositeInputAlignment);
+static_assert(offsetof(Push, inputs) == Layout::offset::tables);
+static_assert(offsetof(Push, inputs) + offsetof(Inputs, ow) == Layout::offset::ow);
+static_assert(offsetof(Push, view_ids) == Layout::offset::viewIds);
+static_assert(sizeof(Push) == Layout::size);
 static_assert(sizeof(Push) == gpu::kPushBytes);
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
@@ -52,8 +63,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
     auto add = [&](SlotRef slot, gpu::Access access = Read) {
       pass.uses.push_back({slot, access, gpu::kStageCompute});
     };
-    add(SlotRef::own(0));
     add(SlotRef::own(1));
+    add(SlotRef::own(0));
     for (U component : {0u, 1u, 2u, 4u}) add(SlotRef::input(0, node.inputs[0].size() == 1 ? 0 : k, component));
     add(SlotRef::input(1, node.inputs[1].size() == 1 ? 0 : k));
     const bool last = k + 1 == pc.shutter_steps;
@@ -77,7 +88,7 @@ Sizes sizes(const SizeContext& c) {
     s.error = "motion data missing or inconsistent with the preset";
     return s;
   }
-  s.slots = {16 + (frame->view() >= 2 ? kOcio.table_floats * sizeof(float) : 0),
+  s.slots = {composite_table_bytes(*frame),
              std::max<Address>(4, frame->tiles().size_bytes())};
   if (frame->steps() > 1) s.slots.push_back(frame->run_bytes());
   if (c.slot_bytes_limit) {
@@ -98,17 +109,66 @@ Sizes sizes(const SizeContext& c) {
   return s;
 }
 
-void upload(const CpuContext& c) {
-  const auto& f = *static_cast<const CompositeFrame*>(c.frame);
+}  // namespace
+
+std::size_t composite_table_bytes(const CompositeFrame& f) {
+  return 16 + (f.view() >= 2 ? kOcio.table_floats * sizeof(float) : 0);
+}
+
+void write_composite_tables(const CompositeFrame& f, const graph::Node& node, std::span<std::byte> dst) {
+  if (dst.size() < composite_table_bytes(f)) throw std::invalid_argument("short composite table span");
   float background[4]{};
   for (U i = 0; i < 3; ++i) {
-    const double v = c.nodes[0]->params[0].f[i], a = std::abs(v);
+    const double v = node.params[0].f[i], a = std::abs(v);
     const double linear = a <= .04045 ? a / 12.92 : std::pow((a + .055) / 1.055, 2.4);
     background[i] = float(_Float16(float(std::copysign(std::min(linear, 65504.0), v))));
   }
-  auto* stream = c.stream[0].data();
+  auto* stream = dst.data();
   std::memcpy(stream, background, sizeof background);
   if (f.view() >= 2) std::memcpy(stream + sizeof background, kOcio.table, kOcio.table_floats * sizeof(float));
+}
+
+void write_composite_inputs(const graph::RecordContext& c, gpu::PassEncoder& e, U first, std::span<std::byte> dst) {
+  const auto& f = *static_cast<const CompositeFrame*>(c.frame);
+  constexpr U n = Overlay - Tables + 1;
+  if (dst.size() < sizeof(Inputs) || first > c.uses.size() || c.uses.size() - first < n)
+    throw std::invalid_argument("short composite input span");
+  const auto uses = c.uses.subspan(first, n);
+  for (const auto& binding : uses)
+    if (binding.size() > 1) throw std::invalid_argument("split composite input");
+  const auto& table = uses[0];
+  const auto& ow = uses[Ow - Tables];
+  const auto& s = uses[S - Tables];
+  const auto& edge = uses[Edge - Tables];
+  const auto& store = uses[Store - Tables];
+  const auto& overlay = uses[Overlay - Tables];
+  if (table.empty() || ow.empty() != s.empty() || ow.empty() != edge.empty() || ow.empty() != store.empty())
+    throw std::invalid_argument("missing table or incomplete Y10");
+  Inputs p{};
+  p.tables = e.address(table[0]);
+  p.width = c.width;
+  p.height = c.height;
+  p.count = f.steps();
+  p.flags = f.view() << kViewShift;
+  if (!ow.empty()) {
+    p.flags |= HasView;
+    p.ow = e.handle(ow[0]);
+    p.s = e.handle(s[0]);
+    p.edge = e.handle(edge[0]);
+    p.samples = e.address(store[0]);
+  }
+  if (!overlay.empty()) {
+    p.flags |= HasOverlay;
+    p.overlay = e.address(overlay[0]);
+  }
+  std::memcpy(dst.data(), &p, sizeof p);
+}
+
+namespace {
+
+void upload(const CpuContext& c) {
+  const auto& f = *static_cast<const CompositeFrame*>(c.frame);
+  write_composite_tables(f, *c.nodes[0], c.stream[0]);
   if (f.local()) std::memcpy(c.stream[1].data(), f.tiles().data(), f.tiles().size_bytes());
   else std::memset(c.stream[1].data(), 0, sizeof(U));
 }
@@ -133,38 +193,23 @@ void record(RecordContext& c) {
   auto addr = [&](U use) { return c.uses[use].empty() ? 0 : e->address(c.uses[use][0]); };
   auto handle = [&](U use) { return c.uses[use].empty() ? 0 : e->handle(c.uses[use][0]); };
   Push p{};
-  p.tables = addr(Tables);
+  write_composite_inputs(c, *e, Tables, std::as_writable_bytes(std::span(&p.inputs, 1)));
   p.tiles = addr(Tiles);
-  p.width = c.width;
-  p.height = c.height;
   p.rect = rect;
-  p.count = f.steps();
-  p.flags = f.view() << kViewShift;
-  if (!k) p.flags |= First;
-  if (last) p.flags |= Last;
-  if (!f.active()) p.flags |= Empty;
-  if (compact) p.flags |= Compact;
-  if (!c.uses[Ow].empty()) {
-    p.flags |= HasView;
-    p.ow = handle(Ow);
-    p.s = handle(S);
-    p.edge = handle(Edge);
-    p.samples = addr(Store);
-  }
-  if (!c.uses[Overlay].empty()) {
-    p.flags |= HasOverlay;
-    p.overlay = addr(Overlay);
-  }
+  if (!k) p.inputs.flags |= First;
+  if (last) p.inputs.flags |= Last;
+  if (!f.active()) p.inputs.flags |= Empty;
+  if (compact) p.inputs.flags |= Compact;
   U next = Overlay + 1;
   if (f.steps() > 1) p.runs = addr(next++);
   if (last) p.picture = handle(next++);
   if (next < c.uses.size()) {
-    p.flags |= Ids;
+    p.inputs.flags |= Ids;
     p.view_ids = handle(next++);
     p.overlay_ids = handle(next++);
     p.ids = addr(next);
   }
-  if (f.local()) p.flags |= Local;
+  if (f.local()) p.inputs.flags |= Local;
   auto* pipeline = c.pipelines[f.single_run() ? 1 : 0];
   if (compact) {
     const U limit = c.device.facts().limits.maxDispatch[0];
@@ -276,6 +321,7 @@ void register_composite(graph::Registry& r) {
   i.exec.sizes = sizes;
   i.exec.cpu = upload;
   i.exec.record = record;
+  i.exec.pointwise = Pointwise{"compositePixel", "exact"};
   i.exec.regional = true;
   require(r.add_implementation(i, &error));
   for (auto cls : i.classes) require(r.prefer(i.kind, cls, {i.id}, &error));

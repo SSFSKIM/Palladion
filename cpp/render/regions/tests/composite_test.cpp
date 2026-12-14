@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <stdexcept>
 
 #include "palladion/graph/forms.h"
@@ -8,6 +9,36 @@
 
 namespace palladion::render::regions {
 namespace {
+
+TEST(Composite, OneStepOffersAnExactLinearIntermediateForOutputFusion) {
+  graph::Registry r;
+  graph::register_today_kinds(r);
+  graph::register_engine_forms(r);
+  register_composite(r);
+  const auto* impl = r.implementation("engine.composite", "motion.composite");
+  ASSERT_TRUE(impl);
+  ASSERT_TRUE(impl->exec.pointwise);
+  EXPECT_EQ(impl->exec.pointwise->function, "compositePixel");
+  ASSERT_NE(r.form(kPicture), nullptr);
+  EXPECT_EQ(r.form(kPicture)->rounding, "exact");
+  EXPECT_EQ(impl->exec.pointwise->rounding, r.form(kPicture)->rounding);
+  for (const auto& m : impl->exec.modules) EXPECT_TRUE(m->noContract);
+}
+
+TEST(Composite, TableWriterSharesTheRoundedBackgroundAndProtectsTheNextSlot) {
+  schema::PresetSettingsT p;
+  p.output_width = p.output_height = p.shutter_steps = 1;
+  p.samples_3d = 4;
+  CompositeFrame frame({}, p);
+  graph::Node composite;
+  composite.params = {graph::Value::f32s(scene::Vec3{1, 0, -1})};
+  std::array<float, 5> words{0, 0, 0, 0, 42};
+  auto bytes = std::as_writable_bytes(std::span(words));
+  EXPECT_EQ(composite_table_bytes(frame), 16u);
+  EXPECT_THROW(write_composite_tables(frame, composite, bytes.first(15)), std::invalid_argument);
+  write_composite_tables(frame, composite, bytes);
+  EXPECT_EQ(words, (std::array<float, 5>{1, 0, -1, 0, 42}));
+}
 
 TEST(Composite, UnknownViewOnlyRejectedForSceneReferredContent) {
   schema::PresetSettingsT p;
