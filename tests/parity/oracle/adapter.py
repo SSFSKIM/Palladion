@@ -197,8 +197,10 @@ def morph_groups(model) -> dict:
     out: dict = {}
     for i in range(model.comp.NodesLength()):
         p = model.parents[i]
+        if p < 0 or p == i:  # the root's parent is -1: indexing by it would read the last node
+            continue
         key = model.keys[p] or ""
-        if p != i and model.parents[p] == 0 and key.endswith(".morph") and key.count(".") == 1:
+        if model.parents[p] == 0 and key.endswith(".morph") and key.count(".") == 1:
             out.setdefault(p, []).append(i)
     return out
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -84,3 +85,18 @@ def test_an_interrupted_output_leaves_no_file(tmp_path) -> None:
     with casetime.atomic(out) as f:
         f.write("whole\n")
     assert out.read_text() == "whole\n" and list(tmp_path.iterdir()) == [out]
+
+
+def _model(nodes):
+    """A wire model's shape: `[(key, parent index)]`, the root first with parent -1."""
+    return types.SimpleNamespace(comp=types.SimpleNamespace(NodesLength=lambda: len(nodes)),
+                                 keys=[k for k, _ in nodes], parents=[p for _, p in nodes])
+
+
+def test_morph_groups_skip_the_roots_parent_when_the_last_node_is_a_single_morph() -> None:
+    assert adapter.morph_groups(_model([(None, -1), ("x", 0), ("m0.morph", 0)])) == {}
+
+
+def test_morph_groups_find_a_pair_group_beside_a_final_single_morph() -> None:
+    nodes = [(None, -1), ("m1.morph", 0), ("m1.morph.0", 1), ("m1.morph.1", 1), ("x", 0), ("m0.morph", 0)]
+    assert adapter.morph_groups(_model(nodes)) == {1: [2, 3]}
