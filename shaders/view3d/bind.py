@@ -80,10 +80,15 @@ import palladion.gpu.bump;
 
     resolve = section(read("resolve"), "struct ResolveParams {", "ParameterBlock<ResolveParams> gRes;")
     for before, after in [
+        ("gid.y + gScene.step.band.x", "gid.y + gRes.firstRow"),
+        ("int(gScene.step.size.x)", "int(gRes.width)"),
+        ("uint(p.y) * gScene.step.size.x", "uint(p.y) * gRes.width"),
         ("uint b = n * 8;", "uint b = (n - 1u) * 8u;"),
-        ("gRes.counters[2]", "gRes.diagnostics[1]"),
-        ("gRes.counters[1]", "gRes.diagnostics[0]"),
-        ("gRes.counters[0].add(1)", "bumpTakeGuarded(gRes.counter, 16u)"),
+        ("gRes.counters[2]", "gRes.report->truncated"),
+        ("gRes.counters[1]", "gRes.report->layers"),
+        # The pool header is the first member. Slang's address-of operator
+        # on a device struct member isn't available on the Metal target.
+        ("gRes.counters[0].add(1)", "bumpTakeGuarded((BumpCounter*)gRes.report, 16u)"),
         ("if (idx < gScene.step.size.w) {", "if (!bumpRefused(idx)) {\n            idx /= 16u;"),
         ("gRes.outEntity.Store", "if (gRes.entities != nullptr) gRes.outEntity.Store"),
     ]:
