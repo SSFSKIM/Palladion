@@ -83,5 +83,5 @@ timeout = 15
 # the job by design; the log's lines are the result.
 name = "gpu-driver-repro"
 hosts = ["l4"]
-run = 'mkdir -p build/repro && c++ -std=c++17 -O1 -I"$VULKAN_SDK/include" cpp/gpu/tests/battery/vk_copy_order_repro.cpp -o build/repro/vk_copy_order_repro -L"$VULKAN_SDK/lib/VulkanLoader/lib" -lvulkan && build/repro/vk_copy_order_repro'
+run = 'mkdir -p build/repro && clang++-20 -std=c++17 -O1 -I"$VULKAN_SDK/include" cpp/gpu/tests/battery/vk_copy_order_repro.cpp -o build/repro/vk_copy_order_repro -L"$VULKAN_SDK/lib/VulkanLoader/lib" -Wl,-rpath,"$VULKAN_SDK/lib/VulkanLoader/lib" -lvulkan && build/repro/vk_copy_order_repro'
 timeout = 10
