@@ -748,17 +748,18 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
   pin("today 2d with ids", s, built(today_2d(*s.snapshot(), true, true)), p1);
   pin("today 3d at one step with ids", s, built(today_3d(*s.snapshot(), 1, true, true)), p1);
   EXPECT_EQ(got, (std::vector<std::string>{
-                     "test graph of 40 c94c6b4e293885f2 a9f9c920f0cfcdf2",
-                     "shared chain b4f12bb5d40e48c7 485eb6b943476e0a",
-                     "three segments 68709ffa32e753d0 6166a1d2463aa5fe",
-                     "ids chain 3efcb2e2dcb0784a e07b38281b34c2a1",
-                     "today 2d with ids 83a5f5fc38e36bc0 5b1dafe4f2dc5802",
-                     "today 3d at one step with ids 865fc60f43b65304 a9dfc61910e10a98",
+                     "test graph of 40 c94c6b4e293885f2 08cb4cd8f404bb5f",
+                     "shared chain b4f12bb5d40e48c7 5312d87bf6c7aa74",
+                     "three segments 68709ffa32e753d0 44fecbb00034b26e",
+                     "ids chain 3efcb2e2dcb0784a be5a17a46cbd6c4f",
+                     "today 2d with ids 83a5f5fc38e36bc0 20ede4cab059cd79",
+                     "today 3d at one step with ids 865fc60f43b65304 8c7153da10a242d1",
                  }));
-  // At eight steps with no ids asked for, the plan is as before too (pld-graph's figure at the same commit).
+  // At eight steps with no ids asked for, the plan is as before too. Every value here is main's own, printed by the
+  // same graphs at main without this change (3885a2a97): the plan print's tuning line carries main's stream_steps.
   const Planned eight = plan_of(built(today_3d(*s.snapshot(), 8)), s.preset({}, 8), s.r);
   ASSERT_TRUE(eight.plan) << eight.error;
-  EXPECT_EQ(eight.plan->hash().hex().substr(0, 16), "ccd46efac839debd");
+  EXPECT_EQ(eight.plan->hash().hex().substr(0, 16), "8289f246190aed6b");
 }
 
 /// The ids products of the plan's nodes of `kind`.
