@@ -60,7 +60,9 @@ FEATURES = {
     "flags": ["introducer", "remover", "suspend_mobject_updating"], "nesting depth": 4, "plays": [1, 3],
     "items per play": [1, 4],
     "pins": ["at", "until", "root", "member (a play at the scene's start, unpinned, one pin on any path)"],
-    "operands": ["a morph's subject and target, and a map's group, used by no other animation of the play",
+    "operands": ["reserved in a play: a morph's subject and target and a map's group, which no other animation "
+                 "of the play names (as subject, target, map group, Novel's other or an animation group's group=)",
+                 "unreserved operands may be shared (two FadeOut(a) in one play)",
                  "one .animate per object per play", "a Wait where no subject is free"], "presence": ["add", "remove"],
     "watched": ["x (stateful)", "g (VGroup) and g0", "y (target or operand only)", "w (named by no animation)"],
     "fps": list(FPS), "observed": ["calls per frame per object and copy, with dt and source", "suspension flag",
@@ -522,8 +524,10 @@ def _node(r, fps, depth, st, inside_cs=False, tl=False, at0=False):
         bare = cls in ("Structural", "MyParallel", "MySequential")  # the SDK's Parallel and Sequential take no options
         if not bare and r.random() < 0.4:
             kw["lag_ratio"] = r.choice((0.0, 0.3, 1.0))
-        if not bare and r.random() < 0.3:
-            kw["group"] = r.choice(SUBJECTS + ["empty"])
+        if not bare and r.random() < 0.3:  # an operand too: never a reserved one, and no later morph or map takes it
+            kw["group"] = r.choice([o for o in SUBJECTS if o not in st["used"]] + ["empty"])
+            if kw["group"] != "empty":
+                st["touched"].add(kw["group"])
         if not bare and r.random() < 0.3:  # the time-varying rate (shape 7's) rarely: the SDK aborts on most of them
             kw["rate_func"] = r.choices(("linear", "smooth", "identity", "clock"), weights=(35, 35, 20, 10))[0]
         if not bare and r.random() < 0.2:

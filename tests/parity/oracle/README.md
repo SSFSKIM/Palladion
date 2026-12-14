@@ -28,7 +28,9 @@ rule wants a generator of the same stem per golden):
 - `goldens/oracle_<id>.json`: one shrunk failure each: its case, its release record and its row, the field
   `generator` naming `tests/parity/oracle/run.py`.
 - `test_compare.py`: the comparator, the signature, the scrub, the goldens' writer and replay on hand-made records;
-  `test_grammar.py`: the sampler's invariants over many seeds (a pin means one time on both sides; a morph's
-  operands and a map's group are used by no other animation of their play; one `.animate` per object per play);
+  `test_grammar.py`: the sampler's invariants over many seeds (a pin means one time on both sides and one both
+  can meet; a play's reserved operands, a morph's subject and target and a map's group, are named by no other
+  animation of the play nor by an animation group's `group=`, while other operands may be shared, as two
+  `FadeOut(a)` in one play; one `.animate` per object per play; one key per keyed FadeTransform);
   `test_recorders.py`: the timeout and the output files. Run with
   `python3 -m pytest -q tests/parity/oracle/` (no Manim, no SDK).

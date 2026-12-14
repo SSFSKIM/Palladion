@@ -1,5 +1,6 @@
 """The sampler's invariants over many seeds (pure Python: no Manim, no SDK): the release's spelling and the SDK's
-mean the same times, and a play's operands are not shared where the release cannot share them."""
+mean the same times, and a play's reserved operands (a morph's subject and target, a map's group) are named by no
+other animation of the play, nor by an animation group's `group=`; other operands may be shared."""
 
 from __future__ import annotations
 
@@ -17,9 +18,12 @@ SEEDS = range(1, 20001)
 
 
 def _anims(n):
-    """The animations under a node (leaves other than Wait, `.animate`s, maps), each once."""
+    """The animations under a node (leaves other than Wait, `.animate`s, maps, and an animation group's `group=` as
+    an operand of its own), each once."""
     if n["k"] == "group":
-        return [a for m in n["members"] for a in _anims(m)]
+        g = n.get("kw", {}).get("group")
+        own = [{"k": "group=", "cls": n["cls"], "objs": [g]}] if g and g != "empty" else []
+        return own + [a for m in n["members"] for a in _anims(m)]
     if n["k"] == "wrap":
         return _anims(n["member"])
     if n["k"] == "leaf" and n["cls"] == "Wait":
@@ -79,7 +83,8 @@ def test_every_sampled_case_keeps_its_operands_and_its_pins() -> None:
 
 def test_the_sampler_still_draws_what_the_restrictions_guard() -> None:
     """The restrictions narrow the draw, not empty it: member pins, maps, morphs, .animate all still occur."""
-    seen = {"member pin": 0, "root pin": 0, "map": 0, "morph": 0, "animate": 0, "map beside a morph": 0}
+    seen = {"member pin": 0, "root pin": 0, "map": 0, "morph": 0, "animate": 0, "map beside a morph": 0,
+            "group=": 0}
     for seed in range(1, 3001):
         case = grammar.sample(seed)
         for st in case["timeline"]:
@@ -89,7 +94,7 @@ def test_the_sampler_still_draws_what_the_restrictions_guard() -> None:
             seen["member pin"] += grammar.has_pin({"timeline": [{**st, "pin": None}]})
             anims = [a for n in st["items"] for a in _anims(n)]
             kinds = {a["k"] if a["k"] != "leaf" or a["cls"] not in grammar.MORPHS else "morph" for a in anims}
-            for k in ("map", "morph", "animate"):
+            for k in ("map", "morph", "animate", "group="):
                 seen[k] += k in kinds
             seen["map beside a morph"] += {"map", "morph"} <= kinds
     assert all(v > 20 for v in seen.values()), seen

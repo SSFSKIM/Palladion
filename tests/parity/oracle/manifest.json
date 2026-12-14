@@ -1,5 +1,5 @@
 {
- "grammar": "oracle-v1.2",
+ "grammar": "oracle-v1.3",
  "updater": {
   "signature": "(m, dt)",
   "body": "m.shift(RIGHT * dt * 0.1)",
@@ -56,7 +56,8 @@
    "member (a play at the scene's start, unpinned, one pin on any path)"
   ],
   "operands": [
-   "a morph's subject and target, and a map's group, used by no other animation of the play",
+   "reserved in a play: a morph's subject and target and a map's group, which no other animation of the play names (as subject, target, map group, Novel's other or an animation group's group=)",
+   "unreserved operands may be shared (two FadeOut(a) in one play)",
    "one .animate per object per play",
    "a Wait where no subject is free"
   ],
