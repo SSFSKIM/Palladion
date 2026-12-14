@@ -198,24 +198,106 @@ enum class Outcome : uint8_t {
 };
 const char* outcomeName(Outcome);
 
+// The incident record. Every error the layer counts is one incident, and Device::errorCount() is how many have been
+// counted: an incident's id is errorCount() as it was counted, so ids run 1, 2, 3, ... with no gap and none counted
+// twice. Every field is fixed when it is counted, but one: an incident with no scope counted while no submission was
+// outstanding has pendingNext set, and gains the serial of the next submission of work made (not a mark), which carries
+// it; pendingNext then clears. That is the record's only change, made once; nothing else of an incident ever changes.
+//
+// What it was counted against (its scope), and so who it affects:
+//  - a recording (scope Recording, `recording` set, `serials` empty): a rule of this interface broken while recording,
+//    or a validation message raised on a thread recording one of its lists. Delivered with the next of its segments
+//    to be submitted (whose outcome it makes Failed; the recording's later segments then Invalidated; other recordings'
+//    segments in that submission and the staged copies at its head untouched), or by its onDone when none is. A
+//    refused submit of a Done recording is one too, delivered by nothing (Device::submit);
+//  - a submission (scope Submission, one serial): raised inside submit, or the device's verdict on it (on Metal each
+//    error a commit's feedback reports is an incident of its own, so a submission split into several commits can carry
+//    several);
+//  - nothing in scope (scope Unscoped: a validation message on a driver thread, a late callback): every submission of
+//    work outstanding when it is counted, listed in `serials`, each of whose completions carries its id; with none
+//    outstanding, pendingNext (above). It is one incident however many submissions it stops.
+enum class IncidentScope : uint8_t { Recording, Submission, Unscoped };
+// What raised it.
+enum class IncidentSource : uint8_t {
+    Interface,   // a rule of this interface broken (domain Layer, its code a LayerRule)
+    Validation,  // the backend's validation (Vulkan's Khronos layer: domain Validation)
+    Backend,     // the backend could not do what was asked, or found the device's output incomplete (domain Layer)
+    Device,      // the device's verdict on a submission (Metal's commit feedback; a VkResult)
+    Injected,    // a test's injection (testkit, the trace device's)
+};
+// The code's domain: the code is the native value of that domain.
+enum class IncidentDomain : uint8_t {
+    Layer,               // a LayerRule
+    Validation,          // a validation message's id number (Vulkan: messageIdNumber; codeName its pMessageIdName)
+    Vulkan,              // a VkResult
+    MetalCommandQueue,   // MTL4CommandQueueErrorDomain's MTL4CommandQueueError (Metal 4's commit feedback)
+    MetalCommandBuffer,  // MTLCommandBufferErrorDomain's MTLCommandBufferError
+    MetalOther,          // an NSError of another domain (its name in the text)
+};
+// The layer's own codes (domain Layer).
+enum class LayerRule : int64_t {
+    Record = 1,        // Device::record refused the graph, its bindings or its frame
+    Pass = 2,          // a pass opened against its declaration or out of order, or work recorded into it refused
+    Bump = 3,          // the bump helper's check (PassEncoder::bump)
+    ListEnd = 4,       // a list ended with a pass open or passes not recorded
+    Submit = 5,        // a segment that cannot be submitted (Device::submit)
+    Pipeline = 6,      // a pipeline the device could not make
+    Reclaim = 7,       // Device::reclaim called on a thread of the frame's path
+    BackendRefused = 8,          // the backend could not record what was asked (a driver refused what it needs)
+    FeedbackLate = 9,            // Metal: a submission's commit feedback did not arrive within its bound
+    TimestampsUnwritten = 10,    // a submission's timestamps were not all written
+    Injected = 11,               // a test's injection with no native code
+};
+const char* incidentScopeName(IncidentScope);
+const char* incidentSourceName(IncidentSource);
+const char* incidentDomainName(IncidentDomain);
+const char* layerRuleName(LayerRule);
+// MTL4CommandQueueErrorTimeout's value (MTL4CommandQueue.h; the Metal backend asserts it), so a timeout is a value on
+// every platform: the system ended a command buffer that ran too long.
+inline constexpr int64_t kMetalCommandQueueTimeout = 1;
+struct Incident {
+    uint64_t id = 0;  // errorCount() as it was counted
+    IncidentScope scope = IncidentScope::Unscoped;
+    IncidentSource source = IncidentSource::Interface;
+    IncidentDomain domain = IncidentDomain::Layer;
+    int64_t code = 0;          // the domain's native value
+    std::string codeName;      // its name where the domain names it (a LayerRule's, a Metal error's, a message id's)
+    std::vector<Serial> serials;  // the submissions it was counted against (Submission: one; Unscoped: every one)
+    uint64_t recording = 0;       // Recording: the recording's id (Recording::id)
+    bool pendingNext = false;     // Unscoped, counted with none outstanding: the next submission of work will carry it
+    std::string text;             // what it says, as text that names no machine
+    bool metalTimeout() const {
+        return domain == IncidentDomain::MetalCommandQueue && code == kMetalCommandQueueTimeout;
+    }
+};
+// Device::errors' answer: the incidents after `sinceId` that the record still holds, in id order, and in the same answer
+// what it no longer holds, so a truncated list can never be taken for a whole one.
+struct IncidentRead {
+    std::vector<Incident> incidents;
+    uint64_t count = 0;      // errorCount() as read, under the same hold: the last id
+    uint64_t firstHeld = 0;  // the oldest id the record holds (count + 1 when it holds none)
+    uint64_t lost = 0;       // ids after sinceId no longer held (counted, then overwritten): none returned for them
+};
+// The record holds the last kIncidentRecord incidents. An owner that reads at each completion, from the last id it
+// read, meets no gap unless more than kIncidentRecord incidents are counted between two of its reads: with validation
+// off that is at most one per recording stopped by a rule, one per refused call, and one per commit of each
+// submission in flight (Metal splits a submission at a Timestamp pass), so a loop with fewer recordings and commits
+// in flight than that never meets one. With validation on, a flood of messages can pass it, and `lost` says so.
+inline constexpr uint64_t kIncidentRecord = 4096;
+
 struct Completion {
     Serial serial = 0;
     Outcome outcome = Outcome::Completed;
-    // The backend and interface errors counted against this submission. Every error is counted against a submission and
-    // delivered with its completion, and also in Device::errorCount(), which the zero-error rule reads; one exception,
-    // a refusal of a Done recording's submit, is in errorCount() and the recording's refusal() alone (Device::submit).
-    // The submission an error is counted against:
-    //  - a rule of this interface broken while recording, or a validation message raised on a thread that is recording
-    //    a list: that recording's, delivered with the next of its segments to be submitted (whose outcome it makes
-    //    Failed, and so the recording's later segments Invalidated; segments of other recordings in that submission and
-    //    the staged copies at its head are not touched), or by onDone if none is ever submitted;
-    //  - raised inside submit: that submission;
-    //  - the device's verdict: that submission (Metal: the commit's feedback, MTL4CommitFeedback.error, per
-    //    commit:count:);
-    //  - raised with no recording or submission in scope (a validation message on a driver thread, a late callback):
-    //    every submission outstanding when it is seen, and the next one if none is.
-    uint32_t errors = 0;
-    std::string what;  // the first error or the fault, as text that names no machine
+    // The ids of the incidents counted against this submission (Incident, above), ascending: its own, the unscoped ones
+    // counted while it was outstanding, and its recordings' delivered with its segments. Every incident is counted
+    // against a submission or a recording and delivered with a completion, and also in Device::errorCount(), which the
+    // zero-error rule reads; one exception, a refusal of a Done recording's submit, is in errorCount(), the record and
+    // the recording's refusal() alone (Device::submit). Read what each says with Device::errors.
+    std::vector<uint64_t> incidents;
+    // Why it is not Completed where no incident says so, as text that names no machine: a recording's onDone carries
+    // the recording's refusal() (a rule broken, memory refused, a rejected segment, a stop); a serial the device no
+    // longer holds, or never made, says that. Empty otherwise: an incident's text is in the record.
+    std::string what;
     // Completed, on a device with timestamps made with DeviceOptions::submissionTiming on; else zero.
     uint64_t gpuStartNs = 0, gpuEndNs = 0;
 };
@@ -293,6 +375,15 @@ public:
     virtual const std::string& name() const = 0;
     virtual uint64_t limit() const = 0;
     virtual uint64_t used() const = 0;
+    // Changes the limit, under the device's lock, from any thread (an owner's call). Raising it is a real return: every
+    // waiter under the root whose retry now gets further is answered, as a release answers it. Lowering it revokes
+    // nothing held: what is charged stays charged, and new charges are refused, or wait, until the use under it is
+    // within the new limit; an admission waiting under it whose reservation is larger than the new limit can never fit
+    // and is answered never, as a growth waiting under it that is larger is refused, as Frame::grow refuses one at once.
+    // A root's frame pool is bounded by its root's limit: lowered below what the pool holds, its idle chunks beyond are
+    // freed by the reclaim step (pressure), and no new chunk is made until the pool is within it. No priority among
+    // sibling budgets follows from it: whoever retries first after a return is served first, as before.
+    virtual void setLimit(uint64_t bytes) = 0;
     // A child whose use also counts against this budget, of at most `limit` bytes.
     virtual Budget* child(std::string name, uint64_t limit) = 0;
     // Counts the real returns under this budget's root: memory returned to it or to any budget under the same root,
@@ -336,6 +427,13 @@ public:
     virtual uint64_t bytes() const = 0;
     virtual std::string refusal() const = 0;  // Refused: the budget that refused it, by name
     virtual uint64_t roomEpoch() const = 0;     // Refused: what its owner passes to the budget's whenRoom
+    // The serial of the submission that carried its staged copy: from the one that takes the copy (the next submission
+    // of work made after Staged::commit, a frame's submit or flushUploads' own; or, where the transfer queue takes it
+    // at once, that submission, as commit returns) and from then on, whatever the range's state. Zero before then: no
+    // copy committed, or one committed and still queued (a submit refused carries nothing, so the copy waits for the
+    // next). The range is Published or Failed at that submission's final outcome (Staged::commit), so an owner reads
+    // its verdict from that serial's completion, whichever owner's submission carried it.
+    virtual Serial uploadSerial() const = 0;
     // Mapped resident memory: the CPU's pointer, for a write in place (null when the range is not mapped or has none).
     virtual std::byte* cpu() = 0;
     virtual Location location() const = 0;
@@ -354,33 +452,37 @@ public:
     virtual std::span<std::byte> bytes() = 0;
     // Queues the copy; the range is Uploading from then. Queued copies are recorded ahead of every segment of the next
     // submit, or go at once to the transfer queue where the device has one and the option is on, so a reader that
-    // pinned an Uploading range is always behind its copy. False when there is nothing to commit.
+    // pinned an Uploading range is always behind its copy. False when there is nothing to commit (committed already,
+    // refused staging memory, or another writer won). The range follows the final outcome of the submission that
+    // carried the copy (ResidentRange::uploadSerial): Published when no incident was counted against it, Failed when
+    // one was, settled after that submission's final count of errors and before its hooks' onDone; never Published
+    // and then Failed.
     virtual bool commit() = 0;
     virtual uint64_t roomEpoch() const = 0;  // empty bytes(): what its owner passes to the resident budget's whenRoom
 };
 
 enum class ProductState : uint8_t {
     Empty,      // nothing has produced it
-    Producing,  // a recording binds it `produced`; complete when the segment holding its last write settles
+    Producing,  // a recording binds it `produced`; Complete or Failed at the final settlement of the submission that
+                // carries the segment holding its last write (SegmentEvent)
     Complete,   // readable: immutable from then on
     Failed,     // its producing segment failed, was rejected or invalidated, or its producer stopped before
                 // submitting the segment holding its last write; a later recording may produce it again
     Refused,    // its budget refused its memory
 };
-// A reader and a product that failed: a reader recorded while the product was Producing names that producer, so
+// A reader and a product that failed: a reader recorded while the product is Producing names that producer, so
 // submitted after the producer failed it is accepted and Invalidated, and gets no bytes, whether or not a new producer
-// has begun; so is one whose producer stopped before submitting the product's last write. A reader recorded while the
-// product is Failed names no producer, so its segment is refused at submit, by the product's name and as having failed
-// when the reader bound it (not as a producer not yet submitted); one such reader first submitted after a new producer
-// has begun is refused instead as bound before the product was produced again. A reader recorded while the product is
-// Empty names no producer either: its segment is refused at submit by the product's name, as having been bound before
-// anything produced it. A recording refused at submit is finished: nothing more of it is submitted
-// (RecordingState::Refused). In each case the owner records the reader again once the new producer is recorded, and
-// submits it behind that producer. A Refused product stays Refused: a recording that binds it, reader or producer, is
-// refused when recorded, with the product's refusal; its owner makes another.
+// has begun; so is one whose producer stopped before submitting the product's last write. A reader of a product that
+// is Empty or Failed when it is recorded is refused at record, by the product's name, and its recording is Refused at
+// once with no lists (Recording::lists): a Failed product's reader with no error counted, since that depends on another
+// recording's failure (Outcome: never an error against the dependent); an Empty product's with one counted (rule
+// Record), since its caller could know that nothing had produced it. In each case the owner records the reader again
+// once the new producer is recorded, and submits it behind that producer. A Refused product stays Refused: a
+// recording that binds it, reader or producer, is refused when recorded, with the product's refusal; its owner makes
+// another.
 
-// A shared-derived product: components produced by one recording, readable together once the segment holding the
-// product's last write has settled (its completion, after that segment's onSegment hook returned).
+// A shared-derived product: components produced by one recording, readable together once the submission carrying the
+// segment that holds the product's last write has its final settlement (SegmentEvent).
 struct ComponentDesc {
     SlotKind kind = SlotKind::Bytes;
     uint64_t bytes = 0;
@@ -916,9 +1018,29 @@ struct Pin {
     bool ok() const { return address != 0 || index != kNoTableIndex; }
 };
 
-// The event of one completed segment, inside Recording::onSegment. What a segment wrote is settled when its hook
-// returns, and not before: a product is complete at the completion of the segment that holds its last write, after
-// that segment's hook, so a reader in another graph never waits for the rest of the producer's recording.
+// The event of one completed segment, inside Recording::onSegment. A segment's verdict is given when its hook returns,
+// and not before (Recording::settled). What it wrote is final at its submission's final settlement, which comes after
+// every hook of the submission and a last count of the incidents against it, under the hold that ends its delivery,
+// and before any onDone or onComplete it delivers:
+//  - with no incident counted against the submission (its own, or one with no scope counted while it was outstanding),
+//    a product whose last write lies in a segment whose verdict was good is Complete, and a staged range its head
+//    carried is Published;
+//  - with one counted, they are Failed, and every segment of it whose verdict was good is Failed too (its onDone, and
+//    the submission's completion, say so; its event, delivered before, said what was known then). Nothing goes from
+//    Complete or Published to Failed: neither is reached before this point.
+// So a product is complete at the final settlement of the submission carrying the segment that holds its last write,
+// and a reader in another graph never waits for the rest of the producer's recording. Readers follow the rule of
+// Outcome: one bound to a product that failed here is Invalidated, and a pin of a range that failed here is refused.
+//
+// The guarantee for a packed submission (ruled by the composite's writer on 2026-12-14). A submission that is Failed
+// with no incident counted against it was failed by an owner's rejection (reject, below), or by a recording's own
+// incident delivered with its segment, which fails that segment alone. Then every segment of it whose own outcome is
+// Completed, of a recording that does not depend on the rejected or failed one, is final and untouched: its verdict
+// stands, what it wrote is Complete (or kept) as if it had been submitted alone, and its recording's onDone says
+// Completed. A segment that depends on the rejected recording (it reads a product, or a carried slot, whose last write
+// lies in the rejected segment or a later one of that recording) is not Completed: it is Invalidated, uncounted,
+// whether it is in the same submission or a later one. The submission's own outcome stays Failed (the worst of its
+// segments, Outcome), so a reader of the submission alone never takes it for clean.
 class SegmentEvent {
 public:
     virtual ~SegmentEvent() = default;
@@ -933,8 +1055,8 @@ public:
     //    whose last write lies there is no longer kept;
     //  - the recording's later segments are Invalidated and no more are submitted;
     //  - a surface finished in that segment or a later one is not given.
-    // A rejection does not reach back: a product, and a kept slot, whose last write lies in a segment that settled
-    // earlier stays as it was. Not rejecting is a verdict too: for an overflow private to its frame the owner rejects
+    // A rejection does not reach back: a product, and a kept slot, whose last write lies in a segment whose verdict was
+    // given earlier stays as it was. Not rejecting is a verdict too: for an overflow private to its frame the owner rejects
     // nothing, does not give the surface, and the frame's next graph carries what was kept and writes the surface again.
     // The hooks of one submission run in the order of its segments, and a segment's outcome is settled only after the
     // hook of every earlier segment has returned. What the owner reads to size a retry after a pool overflowed is the
@@ -953,6 +1075,7 @@ public:
 // pass already open records nothing more (its calls do nothing and count nothing, the stop having been counted once),
 // and its end() and the list's end() touch nothing freed. The list's end() then returns false: the list will not run.
 // A list of a stopped recording that is never ended keeps all of it until the recording's last handle goes.
+class ReadbackHold;
 class Recording {
 public:
     virtual ~Recording() = default;
@@ -984,10 +1107,10 @@ public:
     // waits. A replaced hook's target is destroyed with no layer lock held.
     virtual void onSegment(std::function<void(SegmentEvent&)> fn) = 0;
     // Called once after the last of them: at the completion of the recording's last segment or, for one refused or
-    // dropped, of the last segment it had submitted (at once when it had submitted none). Its argument carries the
-    // errors counted against the recording that no submission delivered: its outcome is the recording's worst, but its
-    // count and text leave out a device's verdict on a submitted segment, which is on that segment's event and on the
-    // submission's completion (onComplete, wait).
+    // dropped, of the last segment it had submitted (at once when it had submitted none); after that submission's
+    // final settlement (SegmentEvent). Its argument's outcome is the recording's worst, final; its incidents are those
+    // counted against the recording that no submission delivered (a device's verdict on a submitted segment is on that
+    // segment's event and on the submission's completion: onComplete, wait), and its `what` the recording's refusal().
     virtual void onDone(std::function<void(const Completion&)> fn) = 0;
     // The bytes of a Readback slot, only when every submission that wrote it has completed and none failed or was
     // invalidated. Readable only inside the onSegment hook of the segment that holds its last write, on the thread
@@ -995,10 +1118,17 @@ public:
     // every slot once the recording's last segment has been delivered (before its onDone hook runs), a slot its frame
     // keeps included: its memory is the frame's again, to be reused or written by a later graph. It takes the device's
     // lock for the state check and copies nothing: the span is the slot's own memory, valid only until the hook that
-    // read it returns. A later version lets a hook take a hold on a readback slot: a held slot stays mapped, unreused
-    // and charged to its frame's budget until the hold is dropped, from any thread. That hold, not a copy made inside
-    // the hook, is the way to read the bytes later; nothing is to be built on such a copy.
+    // read it returns. To read the bytes later, take a hold (holdReadback), not a copy made inside the hook.
     virtual std::span<const std::byte> readback(uint32_t slot) const = 0;
+    // A hold on a Readback slot's bytes past the hook: given only where readback(slot) is non-empty (inside the hook of
+    // the segment holding its last write, on its thread) and the slot is not one its frame keeps (a later graph of the
+    // frame may write a kept slot: its counters are read in the hook); null otherwise. It takes the frame's readback
+    // chunk that holds the slot out of reuse, so slots that share a chunk are held together: nothing of the frame or of
+    // a later frame is placed in it, and the chunk stays charged to the budget the frame was admitted under, after the
+    // frame's finish too (the frame's other memory returns as before), until the last hold on it is dropped. The bytes
+    // are the slot's as its segment's hook saw them: whether they are final is its submission's final outcome
+    // (SegmentEvent), which its owner reads from the completion (onDone, Device::onComplete) before using them.
+    virtual std::unique_ptr<ReadbackHold> holdReadback(uint32_t slot) = 0;
     // A Timestamp pass's value, in nanoseconds, once the segment that wrote it has Completed. None on a device whose
     // facts say so, before then, and for a timestamp the device refused because its bracket did not hold (on Metal the
     // queued wait that orders it timed out, and work after it started before it was written: the commit feedback's GPU
@@ -1012,6 +1142,18 @@ public:
     // only when it had submitted none. A recording whose last handle is released before it is over is dropped. A drop
     // once its last segment is submitted changes nothing.
     virtual void drop() = 0;
+};
+
+// A hold on a Readback slot's bytes (Recording::holdReadback). Its destructor is the drop, from any thread, with no lock
+// of the caller's that a waiter takes: the last drop on a chunk gives it back, to the frame while the frame is not
+// finished, else to its pool and its budget, as a range's release gives memory back (Budget::whenRoom's waiters are
+// answered on the dropping thread, before the destructor returns). A hold outlives neither its device nor, while it
+// is held, any need of its owner's for the budget's room: it is memory a waiting admission can be answered by.
+class ReadbackHold {
+public:
+    virtual ~ReadbackHold() = default;
+    virtual std::span<const std::byte> bytes() const = 0;
+    virtual uint32_t slot() const = 0;
 };
 
 struct SegmentRef {
@@ -1069,8 +1211,8 @@ public:
     // no recording. Of a recording that has stopped (Refused or Dropped), no error is counted and nothing changes: its
     // stop said why, and a cancel may race a submit. Otherwise an error is counted against the offending recording and
     // its refusal() names the rule; one still Recording is Refused, and a Submitted or Done one keeps its state. A Done
-    // one's refusal is synchronous only: counted in errorCount() and named by refusal(), it reaches no onDone, which
-    // has been delivered (a Submitted one's reaches its onDone). A segment cannot be submitted out of order, already
+    // one's refusal is synchronous only: counted in errorCount() and the record (an incident naming the recording and no
+    // serial) and named by refusal(), it reaches no onDone, which has been delivered (a Submitted one's reaches its onDone). A segment cannot be submitted out of order, already
     // submitted, with a list not ended, reading a product or carried slot whose last writing segment has not been
     // submitted (and will be: Synchronisation, above), writing a carried slot before an earlier graph's reader of what
     // it holds is submitted (Synchronisation, above), or writing a carried Readback slot before the onSegment hook of
@@ -1094,8 +1236,8 @@ public:
     // The device holds what it answers with in fixed memory, so a long-lived device holds the same however many
     // submissions it delivers:
     //  - a serial among the last 4096 delivered: its whole Completion;
-    //  - an older one: Completed (no errors, no timestamps), unless it is one of the last 4096 failures, which keep
-    //    their outcome, error count and first error;
+    //  - an older one: Completed (no incidents, no timestamps), unless it is one of the last 4096 failures, which keep
+    //    their outcome, incidents and what;
     //  - an older one at or below the newest failure dropped from those 4096: SerialForgotten (how it ended is no
     //    longer known).
     virtual Completion wait(Serial) = 0;
@@ -1130,8 +1272,14 @@ public:
     // it is refused: false, and an error counted.
     virtual bool reclaim() = 0;
 
-    // Every error counted against any submission or recording since the device opened.
+    // Every error counted against any submission or recording since the device opened: the number of incidents, and
+    // the id of the last (Incident).
     virtual uint64_t errorCount() const = 0;
+    // The incidents counted after `sinceId` that the record still holds, in id order, as they are now (an incident's
+    // pendingNext may have been replaced by its serial since an earlier read), with what it no longer holds in the same
+    // answer (IncidentRead: firstHeld, lost). From any thread; it takes the device's lock, and runs in no callback's
+    // way. errors(0) reads every incident held.
+    virtual IncidentRead errors(uint64_t sinceId) const = 0;
     // What a shader turns a TableIndex into a handle with (shaders/gpu/palladion/gpu/table.slang, tableHandle): on
     // Metal the address of the device's table of resource ids; on Vulkan 0, the index being the descriptor index.
     virtual uint64_t tableAddress() const = 0;

@@ -149,19 +149,27 @@ FeedbackClass classifyFeedback(FeedbackDomain d, long code) {
 // The suffix of a failure's text: when the error's feedback arrived after its commit, and that commit's GPU start and
 // end relative to the commit ("never started": no start reported), so a Timeout shows whether the system ended it
 // after seconds or at once, and whether it ever ran. A test hook's error has no feedback, and says so.
-template <class Commits> std::string errorTiming(const Commits& c) {
-    if (c.injected) return "; injected, so no feedback timing";
-    if (c.errorAt <= 0 || c.committedAt <= 0) return "";
+template <class Error> std::string errorTiming(const Error& e, double committedAt) {
+    if (e.injected) return "; injected, so no feedback timing";
+    if (e.at <= 0 || committedAt <= 0) return "";
     char b[160];
-    if (c.errorStart <= 0)
+    if (e.start <= 0)
         std::snprintf(b, sizeof b, "; its feedback %.3f s after the commit; that commit never started",
-                      c.errorAt - c.committedAt);
+                      e.at - committedAt);
     else
         std::snprintf(b, sizeof b,
                       "; its feedback %.3f s after the commit; that commit ran on the GPU from +%.3f s to +%.3f s",
-                      c.errorAt - c.committedAt, c.errorStart - c.committedAt, c.errorEnd - c.committedAt);
+                      e.at - committedAt, e.start - committedAt, e.end - committedAt);
     return b;
 }
+
+// The incident record's domain of a feedback's error (gpu.h, IncidentDomain).
+IncidentDomain incidentDomainOf(FeedbackDomain d) {
+    return d == FeedbackDomain::Queue           ? IncidentDomain::MetalCommandQueue
+           : d == FeedbackDomain::CommandBuffer ? IncidentDomain::MetalCommandBuffer
+                                                : IncidentDomain::MetalOther;
+}
+static_assert(MTL4CommandQueueErrorTimeout == kMetalCommandQueueTimeout, "gpu.h's kMetalCommandQueueTimeout");
 
 // Host time in seconds, the clock of MTL4CommitFeedback's GPUStartTime and GPUEndTime.
 double hostSeconds() {
@@ -466,15 +474,20 @@ private:
     struct Feedback {
         std::mutex m;
         std::condition_variable cv;
+        // One error a commit's feedback reported: each is an incident of its own (gpu.h, Incident).
+        struct Error {
+            std::string description;  // NSError's localizedDescription
+            std::string domainName;   // NSError's domain, as Metal names it
+            FeedbackDomain domain = FeedbackDomain::None;  // and its code (classifyFeedback)
+            long code = 0;
+            double at = 0, start = 0, end = 0;  // host seconds: its arrival, and its commit's GPU start and end (0: none)
+            bool injected = false;              // a test hook's: no feedback carried it
+        };
         struct Commits {
             uint32_t left = 0;
             bool dropped = false;
-            std::string error;             // the first error's description
-            FeedbackDomain domain = FeedbackDomain::None;  // and its domain and code (classifyFeedback)
-            long code = 0;
-            // Host seconds: the commit, and the first error's arrival with its commit's GPU start and end (0: none).
-            double committedAt = 0, errorAt = 0, errorStart = 0, errorEnd = 0;
-            bool injected = false;  // the error is a test hook's: no feedback carried it
+            std::vector<Error> errors;  // in the order their feedback arrived
+            double committedAt = 0;     // host seconds
             double start = 0, end = 0;  // host seconds
             std::vector<std::pair<double, double>> times;  // per commit, its GPU start and end (0: not reported)
         };
@@ -1886,9 +1899,13 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         c.dropped = drop;
         c.times.assign(commits.size(), {0.0, 0.0});
         c.committedAt = committedAt;
-        if (f.inject == Inject::Loss)
-            c.domain = FeedbackDomain::Queue, c.code = MTL4CommandQueueErrorAccessRevoked, c.injected = true,
-            c.error = "injected by the test hook (testkit::Hook::LoseDevice)";
+        if (f.inject == Inject::Loss) {
+            Feedback::Error e;
+            e.domain = FeedbackDomain::Queue, e.code = MTL4CommandQueueErrorAccessRevoked, e.injected = true;
+            e.domainName = "MTL4CommandQueueErrorDomain";
+            e.description = "injected by the test hook (testkit::Hook::LoseDevice)";
+            c.errors.push_back(std::move(e));
+        }
     }
     const Serial serial = rec->serial;
     const bool timing = submissionTiming;
@@ -1917,16 +1934,19 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
               std::lock_guard<std::mutex> l(fb->m);
               auto it = fb->pending.find(serial);
               if (it == fb->pending.end() || it->second.dropped) return;
-              if (NSError* e = r.error; e && it->second.error.empty()) {
-                  it->second.error = e.localizedDescription.UTF8String;
+              if (NSError* e = r.error) {  // every commit's error, each its own incident
+                  Feedback::Error x;
+                  x.description = e.localizedDescription.UTF8String ? e.localizedDescription.UTF8String : "";
+                  x.domainName = e.domain.UTF8String ? e.domain.UTF8String : "";
                   const bool queueErr = [e.domain isEqualToString:MTL4CommandQueueErrorDomain];
                   const bool bufferErr = [e.domain isEqualToString:MTLCommandBufferErrorDomain];
-                  it->second.domain = queueErr    ? FeedbackDomain::Queue
-                                      : bufferErr ? FeedbackDomain::CommandBuffer
-                                                  : FeedbackDomain::Other;
-                  it->second.code = long(e.code);
-                  it->second.errorAt = hostSeconds();  // as it arrives, not as the completion thread reads it
-                  it->second.errorStart = r.GPUStartTime, it->second.errorEnd = r.GPUEndTime;
+                  x.domain = queueErr    ? FeedbackDomain::Queue
+                             : bufferErr ? FeedbackDomain::CommandBuffer
+                                         : FeedbackDomain::Other;
+                  x.code = long(e.code);
+                  x.at = hostSeconds();  // as it arrives, not as the completion thread reads it
+                  x.start = r.GPUStartTime, x.end = r.GPUEndTime;
+                  it->second.errors.push_back(std::move(x));
               }
               if (i < it->second.times.size()) it->second.times[i] = {r.GPUStartTime, r.GPUEndTime};
               if (timing) {  // the submission's interval (DeviceOptions::submissionTiming); per-commit times always
@@ -2014,8 +2034,9 @@ void MtlBackend::complete() {
         // the event. Under feedback->m; the map holds the submissions in flight.
         const auto endOnLoss = [this] {
             for (const auto& [at, p] : feedback->pending)
-                if (const FeedbackClass k = classifyFeedback(p.domain, p.code); k.lost)
-                    metalLost(k.name, p.domain, p.code, at, p.error.c_str());
+                for (const Feedback::Error& e : p.errors)
+                    if (const FeedbackClass k = classifyFeedback(e.domain, e.code); k.lost)
+                        metalLost(k.name, e.domain, e.code, at, e.description.c_str());
         };
         while (![event waitUntilSignaledValue:serial timeoutMS:100]) {
             std::lock_guard<std::mutex> l(feedback->m);
@@ -2041,21 +2062,35 @@ void MtlBackend::complete() {
             std::lock_guard<std::mutex> hl(holdM);
             ++hold.count, hold.ns += ns, hold.maxNs = std::max(hold.maxNs, ns);
         }
-        // The feedback's error, classified; an armed verdict replaces it at the classification's input.
-        if (f->inject == Inject::Verdict)
-            c.domain = FeedbackDomain::Queue, c.code = MTL4CommandQueueErrorInternal, c.injected = true,
-            c.error = "injected by the test hook (testkit::Hook::FailSubmission)";
-        const FeedbackClass verdict = classifyFeedback(c.domain, c.code);
-        std::string what;
-        bool failed = false;
-        if (verdict.failed || !c.error.empty())
-            failed = true,
-            what = std::string("metal command buffer: ") + verdict.name + ": " + c.error + errorTiming(c);
-        if (late) {
-            failed = true;
-            what = "submission " + std::to_string(serial) + ": its commit feedback did not arrive within " +
-                   std::to_string(kFeedbackBound.count()) + " s, so its outcome is unknown";
+        // The feedback's errors, each classified and each its own incident (gpu.h, Incident); an armed verdict
+        // replaces them at the classification's input.
+        if (f->inject == Inject::Verdict) {
+            Feedback::Error e;
+            e.domain = FeedbackDomain::Queue, e.code = MTL4CommandQueueErrorInternal, e.injected = true;
+            e.domainName = "MTL4CommandQueueErrorDomain";
+            e.description = "injected by the test hook (testkit::Hook::FailSubmission)";
+            c.errors.assign(1, std::move(e));
         }
+        std::vector<Incident> errs;
+        for (const Feedback::Error& e : c.errors) {
+            const FeedbackClass verdict = classifyFeedback(e.domain, e.code);
+            Incident x;
+            x.source = e.injected ? IncidentSource::Injected : IncidentSource::Device;
+            x.domain = incidentDomainOf(e.domain), x.code = int64_t(e.code), x.codeName = verdict.name;
+            x.text = std::string("metal command buffer: ") + verdict.name +
+                     (e.domain == FeedbackDomain::Other ? " (" + e.domainName + ")" : std::string()) + ": " +
+                     e.description + errorTiming(e, c.committedAt);
+            errs.push_back(std::move(x));
+        }
+        if (late) {  // its outcome is unknown: an incident of the layer's own
+            Incident x;
+            x.source = IncidentSource::Backend, x.domain = IncidentDomain::Layer;
+            x.code = int64_t(LayerRule::FeedbackLate), x.codeName = layerRuleName(LayerRule::FeedbackLate);
+            x.text = "submission " + std::to_string(serial) + ": its commit feedback did not arrive within " +
+                     std::to_string(kFeedbackBound.count()) + " s, so its outcome is unknown";
+            errs.push_back(std::move(x));
+        }
+        const bool failed = !errs.empty();
         // Its timestamps, read before the core reads them at delivery.
         std::vector<std::pair<uint32_t, uint32_t>> entries;
         for (const SegmentRec& s : f->rec->segments)
@@ -2080,8 +2115,13 @@ void MtlBackend::complete() {
             // (an error counted against the submission, which still completes): a bracket check that holds says
             // nothing about an entry Metal never wrote.
             if (unwritten && !failed) {
-                what = std::to_string(unwritten) + " of the " + std::to_string(entries.size()) +
+                Incident x;
+                x.source = IncidentSource::Backend, x.domain = IncidentDomain::Layer;
+                x.code = int64_t(LayerRule::TimestampsUnwritten);
+                x.codeName = layerRuleName(LayerRule::TimestampsUnwritten);
+                x.text = std::to_string(unwritten) + " of the " + std::to_string(entries.size()) +
                        " timestamps of submission " + std::to_string(serial) + " were not written";
+                errs.push_back(std::move(x));
                 for (auto& [pass, v] : byPass) v = 0;
             }
             t.values.clear();
@@ -2135,7 +2175,7 @@ void MtlBackend::complete() {
         // finds its objects gone (heldFrees).
         endedSerial.store(serial);
         releaseParked(serial);
-        core->backendFinished(serial, failed, what, submissionTiming ? uint64_t(c.start * 1e9) : 0,
+        core->backendFinished(serial, errs, submissionTiming ? uint64_t(c.start * 1e9) : 0,
                               submissionTiming ? uint64_t(c.end * 1e9) : 0, hostEnd);
         Flight done;
         {

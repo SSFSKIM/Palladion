@@ -41,6 +41,15 @@ using trace::TraceDevice;
 
 constexpr uint64_t KiB = 1024;
 
+// The text of an incident the device's record still holds (gpu.h, Device::errors); empty when it holds none of that id.
+std::string textOf(Device& d, uint64_t id) {
+    for (const Incident& e : d.errors(id ? id - 1 : 0).incidents)
+        if (e.id == id) return e.text;
+    return {};
+}
+// A completion's first incident's text.
+std::string firstText(Device& d, const Completion& c) { return c.incidents.empty() ? std::string() : textOf(d, c.incidents.front()); }
+
 struct Fixture {
     std::unique_ptr<TraceDevice> t;
     ~Fixture() {
@@ -363,7 +372,7 @@ TEST(Record, RefusesAGraphThatBreaksARuleNamingIt) {
     EXPECT_NE(r->refusal().find("'pool'"), std::string::npos) << r->refusal();
     Completion done;
     r->onDone([&](const Completion& c) { done = c; });
-    EXPECT_EQ(done.errors, 1u) << "a counted error, delivered by onDone since nothing was submitted";
+    EXPECT_EQ(done.incidents.size(), 1u) << "a counted error, delivered by onDone since nothing was submitted";
     EXPECT_EQ(f.d().errorCount(), 1u);
 }
 
@@ -934,9 +943,9 @@ TEST(Pipelines, ARenderPipelinesSizeIsItsStagesNonZeroOneAndTwoDifferentSizesAre
     Completion done;
     f.d().onComplete(next, [&](const Completion& c) { done = c; });
     f.t->completeAll();
-    EXPECT_NE(done.what.find("its vertex entry vs16 reads a pushed block of 16 bytes and its fragment entry fs32 one of 32"),
+    EXPECT_NE(firstText(f.d(), done).find("its vertex entry vs16 reads a pushed block of 16 bytes and its fragment entry fs32 one of 32"),
               std::string::npos)
-        << done.what;
+        << firstText(f.d(), done);
 }
 
 // A direct dispatch past the device's groups per dimension is refused by name (DeviceFacts::limits.maxDispatch; the
@@ -1483,6 +1492,9 @@ TEST(Record, NothingANativeListNamesIsFreedWhileItIsRecordedOrInFlight) {
     b.compute({{a, RW, kStageCompute}, {p, R, kStageCompute}});                               // 2: list 2, segment 1
     b.lists({1, 2}).segments({1});
     const PassGraph g = b.build();
+    Builder pb;
+    pb.compute({{pb.product(true, 256), W, kStageCompute}});
+    const PassGraph pg = pb.build();
     const Reservation need = f.d().need(g);
     const uint64_t baseline = f.t->liveAllocations();
     auto jitter = [](std::mt19937& rng) {
@@ -1496,6 +1508,10 @@ TEST(Record, NothingANativeListNamesIsFreedWhileItIsRecordedOrInFlight) {
         ASSERT_TRUE(frame);
         auto pp = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "p"}}, "p");
         auto qq = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "q"}}, "q");
+        // p's producer, never submitted: the reader below binds p Producing (a reader of an Empty product is refused
+        // at record), and dropping the producer fails p, which lets it be resized under the reader (case 4).
+        std::shared_ptr<Recording> producer = f.d().record(frame, pg, Bindings{{{pp, 0, nullptr, 0}}});
+        ASSERT_EQ(producer->refusal(), "");
         std::shared_ptr<Recording> r = f.d().record(frame, g, Bindings{{{}, {}, {pp, 0, nullptr, 0}, {qq, 0, nullptr, 0}}});
         ASSERT_EQ(r->refusal(), "");
         const bool reject = rng() % 3 == 0;
@@ -1536,7 +1552,10 @@ TEST(Record, NothingANativeListNamesIsFreedWhileItIsRecordedOrInFlight) {
                 case 3:
                     if (r && rng() % 3 == 0) r->drop();
                     break;
-                case 4: pp->resize(0, 256); break;
+                case 4:
+                    if (producer) producer.reset();  // dropped: p fails, and is resized below while r binds it
+                    pp->resize(0, 256);
+                    break;
                 case 5: qq->resize(0, 256); break;
                 case 6:
                     if (!released && rng() % 2) frame->release(), released = true;
@@ -1549,7 +1568,7 @@ TEST(Record, NothingANativeListNamesIsFreedWhileItIsRecordedOrInFlight) {
         for (std::thread& t : lists) t.join();
         if (r) f.submit(r, 0), f.submit(r, 1);
         f.t->completeAll();
-        r.reset();
+        r.reset(), producer.reset();
         if (!released) frame->release();
         frame.reset(), pp.reset(), qq.reset();
         ASSERT_EQ(f.t->lifetimeViolations(), 0u) << f.t->lastLifetimeViolation();
@@ -1962,7 +1981,7 @@ TEST(Submit, ARefusalAfterDoneIsSynchronousOnly) {
     EXPECT_EQ(f.submit(submitted, 0), 0u);
     EXPECT_EQ(submitted->state(), RecordingState::Submitted);
     f.t->completeAll();
-    EXPECT_EQ(seen.errors, 1u) << "a Submitted recording's refusal reaches its onDone";
+    EXPECT_EQ(seen.incidents.size(), 1u) << "a Submitted recording's refusal reaches its onDone";
     auto done = f.record(frame, g);
     ASSERT_NE(f.submitAll(done), 0u);
     f.t->completeAll();
@@ -1972,10 +1991,17 @@ TEST(Submit, ARefusalAfterDoneIsSynchronousOnly) {
     EXPECT_EQ(f.d().errorCount(), before + 1);
     EXPECT_NE(done->refusal().find("already submitted"), std::string::npos) << done->refusal();
     EXPECT_EQ(done->state(), RecordingState::Done);
+    // The refusal after Done is an incident naming the recording and no serial, which nothing delivers.
+    const IncidentRead rd = f.d().errors(before);
+    ASSERT_EQ(rd.incidents.size(), 1u);
+    EXPECT_EQ(rd.incidents[0].scope, IncidentScope::Recording);
+    EXPECT_EQ(rd.incidents[0].recording, done->id());
+    EXPECT_TRUE(rd.incidents[0].serials.empty());
+    EXPECT_EQ(rd.incidents[0].code, int64_t(LayerRule::Submit));
     Completion late;
-    late.errors = 99;
+    late.incidents.assign(99, 1);
     done->onDone([&](const Completion& c) { late = c; });
-    EXPECT_EQ(late.errors, 0u) << "an onDone registered after Done gets the delivered completion";
+    EXPECT_TRUE(late.incidents.empty()) << "an onDone registered after Done gets the delivered completion";
 }
 
 // A submission of empty segments alone is an ordinary submission with no lists: under Derived its hooks have not run
@@ -3649,12 +3675,12 @@ TEST(Errors, ARecordingsErrorFailsItsOwnSegmentsAndNotItsPackMates) {
     f.d().onComplete(serial, [&](const Completion& c) { whole = c; });
     f.t->completeAll();
     EXPECT_EQ(outcomes(seen1), "0:failed ");
-    EXPECT_EQ(c1.errors, 1u);
-    EXPECT_EQ(c1.what, "validation on the recording thread");
+    EXPECT_EQ(c1.incidents.size(), 1u);
+    EXPECT_EQ(firstText(f.d(), c1), "validation on the recording thread");
     EXPECT_EQ(outcomes(seen2), "0:completed ");
-    EXPECT_EQ(c2.errors, 0u);
+    EXPECT_EQ(c2.incidents.size(), 0u);
     EXPECT_EQ(range->state(), RangeState::Published) << "the batched copy is not the recording's";
-    EXPECT_EQ(whole.errors, 1u) << "the submission delivers the errors of what it carried";
+    EXPECT_EQ(whole.incidents.size(), 1u) << "the submission delivers the errors of what it carried";
     EXPECT_EQ(f.d().errorCount(), 1u);
 }
 
@@ -3688,14 +3714,14 @@ TEST(Errors, AreCountedAgainstTheSubmissionTheyBelongTo) {
     const Serial s4 = f.submitAll(r4);
     f.d().onComplete(s4, [&](const Completion& c) { got[3] = c; });
     f.t->completeAll();
-    EXPECT_EQ(got[0].errors, 1u);
-    EXPECT_EQ(got[0].what, "a late driver callback");
+    EXPECT_EQ(got[0].incidents.size(), 1u);
+    EXPECT_EQ(firstText(f.d(), got[0]), "a late driver callback");
     EXPECT_EQ(got[0].outcome, Outcome::Failed);
-    EXPECT_EQ(got[1].errors, 1u);
-    EXPECT_EQ(got[1].what, "validation on the recording thread");
-    EXPECT_EQ(got[2].errors, 1u);
-    EXPECT_EQ(got[2].what, "seen with nothing outstanding");
-    EXPECT_EQ(got[3].errors, 0u);
+    EXPECT_EQ(got[1].incidents.size(), 1u);
+    EXPECT_EQ(firstText(f.d(), got[1]), "validation on the recording thread");
+    EXPECT_EQ(got[2].incidents.size(), 1u);
+    EXPECT_EQ(firstText(f.d(), got[2]), "seen with nothing outstanding");
+    EXPECT_EQ(got[3].incidents.size(), 0u);
     EXPECT_EQ(got[3].outcome, Outcome::Completed);
     EXPECT_EQ(f.d().errorCount(), 3u);
 }
@@ -3715,9 +3741,11 @@ TEST(Errors, AnErrorWithNothingOutstandingPassesAMarkByForTheNextWork) {
     EXPECT_EQ(f.d().errorCount(), 1u);
 }
 
-// An error counted against a submission while its last recording's onDone runs (the lock let go, the serial not yet
-// delivered) fails it (whole-layer read I3): wait() never succeeds on a completion that carries errors.
-TEST(Errors, AnErrorCountedWhileTheLastOnDoneRunsFailsTheSubmission) {
+// A recording's onDone runs after its submission's final settlement (gpu.h, SegmentEvent; M3d): an error counted with no
+// scope inside it is no longer the settled submission's, whose outcome, products and copies are final. With nothing
+// else outstanding it waits for the next submission of work (pendingNext). Whole-layer read I3's rule still holds:
+// wait() never succeeds on a completion that carries incidents, and this one carries none.
+TEST(Errors, AnErrorCountedInsideAnOnDoneIsNotTheSettledSubmissions) {
     Fixture f;
     Builder b;
     b.compute({{b.scratch(), W, kStageCompute}});
@@ -3726,14 +3754,13 @@ TEST(Errors, AnErrorCountedWhileTheLastOnDoneRunsFailsTheSubmission) {
     r->onDone([&](const Completion&) { f.t->raise("a driver's message during the last onDone"); });
     const Serial s = f.submitAll(r);
     f.t->completeAll();
-    Completion got;
-    bool failed = false;
-    try {
-        got = f.d().wait(s);
-    } catch (const SubmissionFailed&) {
-        failed = true;
-    }
-    EXPECT_TRUE(failed) << "wait() succeeded with " << got.errors << " error(s) counted";
+    const Completion got = f.d().wait(s);
+    EXPECT_TRUE(got.incidents.empty());
+    const IncidentRead rd = f.d().errors(0);
+    ASSERT_EQ(rd.incidents.size(), 1u);
+    EXPECT_EQ(rd.incidents[0].scope, IncidentScope::Unscoped);
+    EXPECT_TRUE(rd.incidents[0].pendingNext);
+    EXPECT_TRUE(rd.incidents[0].serials.empty());
 }
 
 TEST(Errors, TheDevicesVerdictFailsItsOwnSubmissionAlone) {
@@ -5797,7 +5824,7 @@ TEST(Completions, AnOldSerialIsAnsweredFromTheWatermarkAndItsFailureIsRetained) 
     f.d().onComplete(bad, [&](const Completion& x) { seen = x; });
     EXPECT_EQ(seen.serial, bad);
     EXPECT_EQ(seen.outcome, Outcome::Failed);
-    EXPECT_EQ(seen.errors, 1u);
+    EXPECT_EQ(seen.incidents.size(), 1u);
     // A mark's serial is answered the same way.
     const Serial mk = f.d().mark();
     EXPECT_EQ(f.d().wait(mk).outcome, Outcome::Completed);

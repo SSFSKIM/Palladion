@@ -955,6 +955,19 @@ private:
                 reasons.push_back({"a producer of a product being produced or complete", ""});
             if (p.st == PS::Unknown) why = "record of a producer of a product whose state gpu.h leaves unstated";
         }
+        // gpu.h, ProductState: "A reader of a product that is Empty or Failed when it is recorded is refused at record,
+        // by the product's name ...: a Failed product's reader with no error counted ...; an Empty product's with one
+        // counted". A caller's mistake beside a Failed product's reader is refused and counted by the mistake.
+        std::string failedReader;
+        for (size_t s = 0; s < t.segs; ++s)
+            for (int p : t.readsProd[s]) {
+                const PS st = mp_[p].st;
+                if (st == PS::Empty) reasons.push_back({"a reader of an Empty product", "prod" + std::to_string(p)});
+                else if (st == PS::Failed && failedReader.empty()) failedReader = "prod" + std::to_string(p);
+                else if (st == PS::Unknown) why = "record of a reader of a product whose state gpu.h leaves unstated";
+            }
+        const bool uncounted = reasons.empty() && !failedReader.empty();
+        if (uncounted) reasons.push_back({"a reader of a Failed product", failedReader});
         if (!why.empty()) {
             unstated(why + (refused ? " [the core refuses: " + generic(refusal) + "]" : " [the core accepts]"));
         } else if (refused != !reasons.empty()) {
@@ -975,8 +988,9 @@ private:
             // gpu.h, Recording::lists: "A recording refused at record has none: lists() is 0, and list() is null."
             if (rec->lists() != 0 || rec->list(0) != nullptr)
                 disagree("a recording refused at record has lists (" + std::to_string(rec->lists()) + ")");
-            if (d.errorCount() != errs + 1)
-                disagree("a refusal at record counted " + std::to_string(d.errorCount() - errs) + " errors, not one");
+            if (d.errorCount() != errs + (uncounted ? 0 : 1))
+                disagree("a refusal at record counted " + std::to_string(d.errorCount() - errs) + " errors, not " +
+                         (uncounted ? "none (a reader of a Failed product)" : "one"));
             m.atRecord = true, m.stop = Stop::Refused;
             // gpu.h, Bindings: "a recording refused at record is not the frame's previous recording": the frame's
             // kept slots are as they were.
@@ -1191,16 +1205,9 @@ private:
                 const auto [bst, x, gen] = m.bound[p];
                 const std::string label = "prod" + std::to_string(p);
                 if (bst == PS::Complete) continue;
-                // ProductState: "A reader recorded while the product is Empty names no producer ...: its segment is
-                // refused at submit by the product's name".
-                if (bst == PS::Empty) {
-                    refuse(ref.rec, label);
-                    pr.notNamed = "before its producer";
-                    continue;
-                }
-                // "A reader recorded while the product is Failed names no producer, so its segment is refused at
-                // submit, by the product's name".
-                if (bst == PS::Failed) {
+                // ProductState: a reader of an Empty or Failed product is refused at record, so none is bound so here;
+                // the model refuses it by name should one ever reach a submit.
+                if (bst == PS::Empty || bst == PS::Failed) {
                     refuse(ref.rec, label);
                     continue;
                 }
