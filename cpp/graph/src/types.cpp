@@ -171,58 +171,12 @@ std::function<ProductType(const TypeArgs&)> fixed(ProductType t) {
   return [t](const TypeArgs&) { return t; };
 }
 
-IdsRead ids_of_first() {
-  return [](std::span<const Value>, std::uint32_t size) {
-    return size ? std::vector<std::uint32_t>{0} : std::vector<std::uint32_t>{};
-  };
-}
-
-namespace {
-
-/// A parameter's value as planning may see it: a shape parameter's own, a value parameter's type at zero.
-std::vector<Value> shape_view(const NodeKind& k, std::span<const Value> params) {
-  std::vector<Value> out(k.params.size());
-  for (std::size_t p = 0; p < k.params.size(); ++p) {
-    const ParamDecl& d = k.params[p];
-    if (d.shape && p < params.size()) {
-      out[p] = params[p];
-      continue;
-    }
-    out[p].type = d.type;
-    if (d.type == ParamType::F32) out[p].count = d.count;
+bool reads_ids(const PortDecl& port, std::uint32_t e) {
+  switch (port.ids_reads) {
+    case IdsRead::All: return true;
+    case IdsRead::First: return e == 0;
   }
-  return out;
-}
-
-}  // namespace
-
-std::vector<std::uint32_t> ids_read(const NodeKind& k, std::size_t p, std::span<const Value> params, std::uint32_t size,
-                                    std::string* error) {
-  std::vector<std::uint32_t> out;
-  const PortDecl& port = k.inputs.at(p);
-  if (!port.ids_reads) {
-    out.resize(size);
-    for (std::uint32_t e = 0; e < size; ++e) out[e] = e;
-    return out;
-  }
-  const std::vector<Value> view = shape_view(k, params);
-  std::vector<std::uint8_t> named(size, 0);
-  for (std::uint32_t e : port.ids_reads(view, size)) {
-    if (e >= size) {
-      if (error)
-        *error = "port '" + port.name + "' declares the ids of element " + std::to_string(e) + " of " +
-                 std::to_string(size);
-      continue;
-    }
-    if (named[e]) {
-      if (error) *error = "port '" + port.name + "' declares the ids of element " + std::to_string(e) + " twice";
-      continue;
-    }
-    named[e] = 1;
-  }
-  for (std::uint32_t e = 0; e < size; ++e)
-    if (named[e]) out.push_back(e);
-  return out;
+  return true;
 }
 
 bool well_formed(const NodeKind& k, std::string* error) {
@@ -250,20 +204,10 @@ bool well_formed(const NodeKind& k, std::string* error) {
       return fail("parameter '" + p.name + "' has " + std::to_string(p.count) + " floats");
     if (p.type == ParamType::Enum && p.values.empty()) return fail("enum parameter '" + p.name + "' lists no value");
   }
-  // Which elements' ids each port reads: probed at every size a single port has and at list sizes up to 16, with the
-  // value of every parameter at its type's zero (the graph's build checks each node at its own).
-  for (std::size_t p = 0; p < k.inputs.size(); ++p) {
-    const PortDecl& port = k.inputs[p];
-    if (!port.ids_reads) continue;
-    if (port.other_frames)
+  for (const PortDecl& port : k.inputs)
+    if (port.other_frames && port.ids_reads != IdsRead::All)
       return fail("port '" + port.name +
                   "' reads other frames and declares which elements' ids it reads; ids are frame-local");
-    for (std::uint32_t size = 0; size <= (port.list ? 16u : 1u); ++size) {
-      std::string e;
-      ids_read(k, p, {}, size, &e);
-      if (!e.empty()) return fail(e + " (with every parameter at zero)");
-    }
-  }
   if (k.identity) {
     if (!k.identity->holds) return fail("an identity with no predicate");
     if (k.identity->input >= k.inputs.size()) return fail("an identity reading no port");

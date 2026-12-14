@@ -70,13 +70,10 @@ using Params = std::vector<Value>;
 /// A node's output ports: `Main`, and `Ids` (the entity buffer) on a kind that has one.
 enum class Port : std::uint8_t { Main = 0, Ids = 1 };
 
-/// Which elements of an input port a kind reads the ids of (the entity buffer, NX6), from the node's parameters and the
-/// port's size: each index below the size, none twice. Only the shape parameters are handed on, each value parameter
-/// as its type's zero (ids_read, below), so the answer is shape and planning sees it (L1).
-using IdsRead = std::function<std::vector<std::uint32_t>(std::span<const Value> params, std::uint32_t size)>;
-
-/// An IdsRead helper: the first element only (none of an empty list).
-IdsRead ids_of_first();
+/// Which elements of an input port a kind reads the ids of (the entity buffer, NX6): data of the kind, a closed set of
+/// forms, none of which reads a parameter. `All`: every element. `First`: element 0 alone. A single port has one
+/// element, whose ids both forms read, absent or present; of an empty list, both read none.
+enum class IdsRead : std::uint8_t { All, First };
 
 /// An input port: one product or an ordered list of them, of a declared type. Its domain, structure and coverage are
 /// declared; its raster is declared or is the node's (T6).
@@ -94,11 +91,11 @@ struct PortDecl {
   /// Reads products of other frames, each element at a stated offset in frames (never zero, B19). A frame outside the
   /// scene's own frame range has no product: the element is then absent, whatever range a job asks for.
   bool other_frames = false;
-  /// The elements whose ids the kind reads, where its own ids are demanded; none: every element. The walk that demands
-  /// ids follows only these from a node (plan.h), and an implementation is bound the ids of these alone: a fragment
-  /// naming another element's ids is refused when it is lowered, and on the Step axis an undeclared element's ids are
-  /// bound to nothing. Never on a port that reads other frames (ids are frame-local).
-  IdsRead ids_reads;
+  /// The elements whose ids the kind reads, where its own ids are demanded. The walk that demands ids follows only
+  /// these from a node (plan.h), and an implementation is bound the ids of these alone: a fragment naming another
+  /// element's ids is refused when it is lowered, and on the Step axis an undeclared element's ids are bound to nothing.
+  /// A port that reads other frames reads no ids (they are frame-local) and declares none but `All`.
+  IdsRead ids_reads = IdsRead::All;
 };
 
 /// The input types a node's kind computes its output type from: per port, per element, the producer's type (none for
@@ -176,12 +173,8 @@ std::function<ProductType(const TypeArgs&)> as_port(std::size_t p);
 /// An output type helper: a fixed type.
 std::function<ProductType(const TypeArgs&)> fixed(ProductType t);
 
-/// The elements of input port `p` whose ids a node of kind `k` reads, from its parameters in declared order and the
-/// port's size: every element unless the port declares IdsRead, which is handed the shape parameters alone (each value
-/// parameter as its type's zero). Increasing, each once. An index past the size or named twice is left out, with the
-/// reason in `error`.
-std::vector<std::uint32_t> ids_read(const NodeKind& k, std::size_t p, std::span<const Value> params, std::uint32_t size,
-                                    std::string* error = nullptr);
+/// Whether a kind reads the ids of element `e` of input port `port` (PortDecl::ids_reads).
+bool reads_ids(const PortDecl& port, std::uint32_t e);
 
 /// Whether a kind's declaration is well formed (ids, ports, parameters, identity), with the reason when it is not.
 bool well_formed(const NodeKind& k, std::string* error = nullptr);

@@ -611,7 +611,8 @@ TEST(Roots, ANodeAskedForIdsIsAskedOfTheResolverAndItsIdsAreFrameLocal) {
 // ---- Which elements' ids a node reads ------------------------------------------------------------------------
 
 /// The shape's hash and the plan's hash of each graph whose kinds read every element's ids, or whose ports read one
-/// element each: pinned at the commit before a kind could declare which elements' ids it reads.
+/// element each: pinned at the commit before a kind could declare which elements' ids it reads. A compatibility test,
+/// which passes there as here.
 TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
   std::vector<std::string> got;
   const auto pin = [&](const std::string& name, World& w, const Graph& g, const ResolvedPreset& pr) {
@@ -700,6 +701,130 @@ TEST(IdsRead, ABroadcastNodeIsDemandedOnceThroughTheElementThatReachesIt) {
   EXPECT_EQ(ids_products(*q.plan, "engine.overlay2d"), 0u);
 }
 
+// ---- The plan memo tells declarations apart -----------------------------------------------------------------
+
+constexpr IdsRead first_ids() { return IdsRead::First; }
+constexpr IdsRead all_ids() { return IdsRead::All; }
+
+/// Registers `id`: a kind with an ids port and two list ports, `a` and `b`, declared `on_a` and `on_b`, whose one
+/// implementation reads the ids of exactly the elements its node's kind declares.
+void add_selector(Registry& r, const std::string& id, IdsRead on_a, IdsRead on_b) {
+  NodeKind k;
+  k.id = id;
+  k.stage = Stage::Frame;
+  PortDecl a = port("a", display()), b = port("b", display());
+  a.list = b.list = true;
+  a.ids_reads = on_a;
+  b.ids_reads = on_b;
+  k.inputs = {a, b};
+  k.output = as_port(0);
+  k.ids = true;
+  std::string e;
+  ASSERT_TRUE(r.add_kind(std::move(k), &e)) << e;
+  add(r, impl(id, id, "", {"t.rgba16", "t.ids", {}}, [](std::span<const NodeShape> s, const PlanContext&) {
+    const NodeShape& n = s[0];
+    std::vector<UseTemplate> uses;
+    for (std::uint32_t p = 0; p < n.inputs.size(); ++p)
+      for (std::uint32_t x = 0; x < n.inputs[p].size(); ++x) {
+        uses.push_back(use(SlotRef::input(p, std::int32_t(x)), gpu::Access::Read, gpu::kStageCompute));
+        if (n.ids && n.inputs[p][x].ids_read)
+          uses.push_back(use(SlotRef::input(p, std::int32_t(x), SlotRef::kAll, Port::Ids), gpu::Access::Read,
+                             gpu::kStageCompute));
+      }
+    uses.push_back(use(SlotRef::output(), gpu::Access::Write, gpu::kStageCompute));
+    if (n.ids) uses.push_back(use(SlotRef::output(Port::Ids), gpu::Access::Write, gpu::kStageCompute));
+    Fragment f;
+    f.passes.push_back(pass("main", gpu::PassKind::Compute, std::move(uses)));
+    return f;
+  }));
+  line(r, id, {id});
+}
+
+/// fill -> four t.ids_offset nodes, two on each of `kinds`' ports, every one under an ids root of its own, so that
+/// whatever a port declares, the demanded ids are the same; the first kind is the picture, each under an ids root.
+Graph selected(const RegistrySnapshot& r, const std::vector<std::string>& kinds) {
+  GraphBuilder b(r);
+  const NodeRef f = b.add("t.fill", den1());
+  std::vector<NodeRef> in;
+  for (int k = 0; k < 4; ++k) in.push_back(b.add("t.ids_offset", amount(0.125f * float(k + 1)), {{Input::of(f)}}));
+  std::vector<NodeRef> sel;
+  for (const std::string& kind : kinds)
+    sel.push_back(b.add(kind, {}, {{Input::of(in[0]), Input::of(in[1])}, {Input::of(in[2]), Input::of(in[3])}}));
+  b.picture(sel[0]);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(sel[0])}}));
+  for (NodeRef n : in) b.root(RootKind::Ids, n);
+  for (NodeRef n : sel) b.root(RootKind::Ids, n);
+  return built(b.build());
+}
+
+/// The plan of `g` from a memo, beside its cold lowering under the same registry: both, or a failure.
+struct MemoAndCold {
+  ShapedPlan memo;
+  Planned cold;
+};
+MemoAndCold memo_and_cold(PlanMemo& memo, World& w, const Graph& g) {
+  const ResolvedPreset pr = w.preset();
+  return {memo.get(g, pr, *w.snapshot()), plan_of(g, pr, w.r)};
+}
+
+// Two registries that differ only in which elements' ids one port reads share one memo: each gets its own plan, the
+// one a cold lowering under it gives.
+TEST(IdsRead, TwoRegistriesThatDifferOnlyInOnePortsDeclarationGetTheirOwnPlans) {
+  World a, b;
+  add_selector(a.r, "t.select", first_ids(), all_ids());
+  add_selector(b.r, "t.select", all_ids(), all_ids());
+  PlanMemo memo;
+  const Graph ga = selected(*a.snapshot(), {"t.select"}), gb = selected(*b.snapshot(), {"t.select"});
+  const MemoAndCold pa = memo_and_cold(memo, a, ga), pb = memo_and_cold(memo, b, gb);
+  ASSERT_TRUE(pa.memo.plan && pb.memo.plan && pa.cold.plan && pb.cold.plan) << pa.memo.error << pb.memo.error;
+  EXPECT_EQ(pa.memo.canonical->shape.hash, pb.memo.canonical->shape.hash) << "the same demanded ids";
+  EXPECT_FALSE(*pa.memo.plan == *pb.memo.plan);
+  EXPECT_TRUE(*pa.memo.plan == *pa.cold.plan);
+  EXPECT_TRUE(*pb.memo.plan == *pb.cold.plan);
+}
+
+// The advisor's case: First on port a and All on b, against the swap. The demanded nodes are the same under both; only
+// which uses may bind ids differs, so only the memo key can tell them apart.
+TEST(IdsRead, TwoRegistriesThatSwapTwoPortsDeclarationsGetTheirOwnPlans) {
+  World a, b;
+  add_selector(a.r, "t.select", first_ids(), all_ids());
+  add_selector(b.r, "t.select", all_ids(), first_ids());
+  PlanMemo memo;
+  const Graph ga = selected(*a.snapshot(), {"t.select"}), gb = selected(*b.snapshot(), {"t.select"});
+  const MemoAndCold pa = memo_and_cold(memo, a, ga), pb = memo_and_cold(memo, b, gb);
+  ASSERT_TRUE(pa.memo.plan && pb.memo.plan && pa.cold.plan && pb.cold.plan) << pa.memo.error << pb.memo.error;
+  EXPECT_EQ(pa.memo.canonical->shape.hash, pb.memo.canonical->shape.hash) << "the same demanded ids";
+  EXPECT_FALSE(*pa.memo.plan == *pb.memo.plan);
+  EXPECT_TRUE(*pa.memo.plan == *pa.cold.plan);
+  EXPECT_TRUE(*pb.memo.plan == *pb.cold.plan);
+  // The uses that may bind ids: port a's first element and both of b's under A; a's both and b's first under B.
+  const auto read = [](const Plan& P) {
+    std::vector<int> out;
+    for (const PlanNode& n : P.nodes)
+      if (n.shape.kind == "t.select")
+        for (const auto& port : n.shape.inputs)
+          for (const InputShape& in : port) out.push_back(in.ids_read);
+    return out;
+  };
+  EXPECT_EQ(read(*pa.memo.plan), (std::vector<int>{1, 0, 1, 1}));
+  EXPECT_EQ(read(*pb.memo.plan), (std::vector<int>{1, 1, 1, 0}));
+}
+
+// Inside one registry, two kinds that differ only in that declaration, on one graph: each node reads as its kind says.
+TEST(IdsRead, TwoKindsThatDifferOnlyInOnePortsDeclarationKeepTheirOwnInOneGraph) {
+  World w;
+  add_selector(w.r, "t.select.first", first_ids(), all_ids());
+  add_selector(w.r, "t.select.all", all_ids(), all_ids());
+  PlanMemo memo;
+  const Graph g = selected(*w.snapshot(), {"t.select.first", "t.select.all"});
+  const MemoAndCold p = memo_and_cold(memo, w, g);
+  ASSERT_TRUE(p.memo.plan && p.cold.plan) << p.memo.error << p.cold.error;
+  EXPECT_TRUE(*p.memo.plan == *p.cold.plan);
+  for (const PlanNode& n : p.memo.plan->nodes)
+    if (n.shape.kind.rfind("t.select", 0) == 0)
+      EXPECT_EQ(n.shape.inputs[0][1].ids_read, n.shape.kind == "t.select.all") << n.shape.kind;
+}
+
 // ---- What the plan is a function of ---------------------------------------------------------------------------
 
 TEST(GraphPlan, ThePlanHoldsEveryMemberOfTheClassWhateverTheDevicesFacts) {
@@ -767,7 +892,7 @@ TEST(Registry, TheContentHashCoversAKindsWholeDeclaration) {
       {"a list port", [](NodeKind& k) { k.inputs[0].list = true; }},
       {"an optional port", [](NodeKind& k) { k.inputs[0].optional = true; }},
       {"a port that reads other frames", [](NodeKind& k) { k.inputs[0].other_frames = k.inputs[0].optional = true; }},
-      {"which elements' ids a port reads", [](NodeKind& k) { k.inputs[0].ids_reads = ids_of_first(); }},
+      {"which elements' ids a port reads", [](NodeKind& k) { k.inputs[0].ids_reads = IdsRead::First; }},
       {"a shape parameter", [](NodeKind& k) { k.params[0].shape = true; }},
       {"a parameter's name", [](NodeKind& k) { k.params[0].name = "gain2"; }},
       {"a parameter's type", [](NodeKind& k) { k.params[0] = u32("gain"); }},

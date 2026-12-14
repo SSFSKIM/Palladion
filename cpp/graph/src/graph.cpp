@@ -243,17 +243,14 @@ BuildResult GraphBuilder::build() const {
     if (!a.place.empty() && !places.emplace(std::pair(a.place, a.frame), i).second)
       wiring(i, {}, "place '" + a.place + "' at frame " + std::to_string(a.frame) + " is taken by node " +
                         std::to_string(places[{a.place, a.frame}]));
-    bool typed = a.params.size() == k->params.size();
-    if (!typed)
+    if (a.params.size() != k->params.size())
       wiring(i, {}, std::to_string(a.params.size()) + " parameters for " + std::to_string(k->params.size()) + " declared");
     else
       for (std::size_t p = 0; p < a.params.size(); ++p) {
         const ParamDecl& d = k->params[p];
         const Value& v = a.params[p];
-        if (v.type != d.type || (d.type == ParamType::F32 && v.count != d.count)) {
+        if (v.type != d.type || (d.type == ParamType::F32 && v.count != d.count))
           wiring(i, {}, "parameter '" + d.name + "' does not have its declared type");
-          typed = false;
-        }
       }
     if (a.inputs.size() != k->inputs.size()) {
       wiring(i, {}, std::to_string(a.inputs.size()) + " ports for " + std::to_string(k->inputs.size()) + " declared");
@@ -262,11 +259,6 @@ BuildResult GraphBuilder::build() const {
     for (std::size_t p = 0; p < a.inputs.size(); ++p) {
       const PortDecl& port = k->inputs[p];
       if (!port.list && a.inputs[p].size() != 1) wiring(i, port.name, "a single port given " + std::to_string(a.inputs[p].size()) + " elements");
-      if (port.ids_reads && typed) {
-        std::string e;
-        ids_read(*k, p, a.params, std::uint32_t(a.inputs[p].size()), &e);
-        if (!e.empty()) wiring(i, port.name, e);
-      }
       for (const Input& in : a.inputs[p]) {
         if (in.from == Input::From::Absent && !port.optional) wiring(i, port.name, "absent, and the port is not optional");
         const std::optional<std::uint32_t> from = producer(in);

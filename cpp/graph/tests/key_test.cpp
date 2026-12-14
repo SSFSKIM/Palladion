@@ -320,8 +320,18 @@ std::vector<std::string> keys_of(const Graph& g) {
   return out;
 }
 
-// Which list elements' ids a kind reads (kind.h, PortDecl::ids_reads) enters no hash: pinned at the commit before the
-// declaration existed, the eight-step graph's node hashes, frame key and product keys are unchanged.
+/// The ids product key of each node with an ids port, as hex, in node order.
+std::vector<std::string> ids_keys_of(const Graph& g) {
+  std::vector<std::string> out;
+  for (const Node& n : g.nodes())
+    if (n.kind->ids)
+      out.push_back(n.kind->id + " " + product_key(n.hash, Port::Ids, literal(0x44), literal(0x55), literal(0x66)).hex());
+  return out;
+}
+
+// Which list elements' ids a kind reads (kind.h, PortDecl::ids_reads) enters no hash. A compatibility test, which passes
+// on the commit before the declaration existed as after it: the eight-step graph's node hashes, frame key and main
+// product keys are pinned at that commit, and each ids port's product key beside them.
 TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
   EXPECT_EQ(keys_of(eight_step_graph(registry())),
             (std::vector<std::string>{
@@ -348,6 +358,19 @@ TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
                 "product b63dcfb2ec61abedd480d169c02c01d1c369456287f0f3b6585581937c7d0755",
                 "product d050a634c7c8344e1dca0f4fb570a5791242cb262ff2bb5d4779576ddf5d7e55",
                 "product 7c506a8c818d885833fa794d67534597a9dc12d7db303a5c7693226cbf7c30a5",
+            }));
+  EXPECT_EQ(ids_keys_of(eight_step_graph(registry())),
+            (std::vector<std::string>{
+                "engine.overlay2d dcc7ac8952e400fab92c23c66fbc9cf7813a4a184e2a2cc10401748b95e79cf4",
+                "engine.view3d a319e848a8e45515cab4cddb23a1921e9fca50880a957279f446a9e73e5e9b33",
+                "engine.view3d afbf87580a566473dda6bbca1d131b20dc191a179178e15767b99de9b705bbbc",
+                "engine.view3d 994909f62b659e336977919ca8e6e975504452dd67e922a2abedacff006a04cb",
+                "engine.view3d e6573381b31414f5a83e89228513548cc5cee94968fb743c5d5728170ab9e24e",
+                "engine.view3d bd76d337b246b2c0085640e1186b21c749753fc0e968e3840436b38317680b2b",
+                "engine.view3d c86d7afba6ef4e2ef73a206d281ee8bf7b8a662f32ba9b26fd46a22e4c84714a",
+                "engine.view3d 2e377030b1765d9edf5e202064f3e67863afdf03ddc2a23b47b8761a3844f0ff",
+                "engine.view3d ba2b082b05ac8364616eaba089994bc3cd7dada7fb4b3235a2d193ce4d42ec85",
+                "engine.composite c50a2e7a037c14afe303b3c98b7fde8deb5d6ec6e06f773b97fc1dc3e4ea36d7",
             }));
 }
 
