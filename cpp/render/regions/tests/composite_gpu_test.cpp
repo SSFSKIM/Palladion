@@ -118,7 +118,7 @@ struct Runner {
     std::string why;
     const auto preset = resolve_preset(*p, *registry, device.deviceClass(), device.facts(), &why);
     ASSERT_TRUE(preset) << why;
-    const auto built = build_today(d, *registry, {SinkKind::Readback, false, ids});
+    const auto built = build_today(d, *registry, {{OutputKind::Rgba8}, false, ids});
     ASSERT_TRUE(built.graph) << built.errors.at(0).to_string();
     const auto canon = canonical(*built.graph);
     const auto plan = graph::lower(canon.shape, *preset, *registry);
@@ -215,7 +215,7 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
   ASSERT_TRUE(r.add_form({"check.out", {sink}, "exact"}));
   fixture(r, View, "engine.view3d", {kY10, kIds, {}}, "csView");
   fixture(r, Overlay, "engine.overlay2d", {kOverlay, kIds, {}}, "csOverlay");
-  fixture(r, Capture, "engine.encode", {"check.out", "", {{kPicture}}}, "csCapture");
+  fixture(r, Capture, "engine.out.rgba8", {"check.out", "", {{kPicture}}}, "csCapture");
   Runner runner{*d, r.freeze(), {}};
   std::string why;
   runner.pipelines = Pipelines::warm(*runner.registry, *d, nullptr, &why);
