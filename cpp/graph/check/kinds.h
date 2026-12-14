@@ -90,6 +90,8 @@ Threads threads_1d(const std::shared_ptr<const gpu::ShaderModule>& m, std::strin
 /// The forms, kinds, implementations (each declaring its pipelines, Executable::pipelines), fused forms, preset lines
 /// and graph tuning fields above, on the builder. Throws on a refusal.
 void register_check(Registry& r);
+/// g.layers (moving coverage and ordered over), g.shutter (list resolve), and their singleton fused form.
+void register_shutter(Registry& r);
 
 /// The fused forms of the fusion arm, each with its chain's kinds, in link order.
 struct Chain {

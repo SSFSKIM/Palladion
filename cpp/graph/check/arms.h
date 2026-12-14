@@ -30,6 +30,9 @@
 
 namespace palladion::graph::check {
 
+/// The shutter arm extends the base registry and pipeline set, leaving the cold-cost snapshot unchanged.
+/// Append its pictures when the whole job runs under the oracle and poison.
+void shutter_arm(const Exec& base, std::vector<std::vector<std::uint8_t>>* captures = nullptr);
 void fusion_arm(const Exec& ex);
 void insertion_arm(const Exec& ex);
 void identity_arm(const Exec& ex);
@@ -39,7 +42,7 @@ void tuning_arm(const Exec& ex);
 /// The recorded hardware-rounding comparison: per form, a line (also printed). Fails only on a run that does not run.
 std::string hardware_rounding_record(const Exec& ex);
 
-/// Every run the arms judge, in their order: the one enumeration the arms check and the oracle and poison passes run.
+/// Every run over the base snapshot, in arm order. The shutter runs use a separate extension (shutter_arm).
 /// The hardware-rounding record's runs are not among them (recorded, failing nothing).
 std::vector<Run> acceptance_runs();
 /// Each of the nine pointwise kinds alone over g.source (seed 1; runs "coverage.<kind>", among the acceptance runs)
@@ -50,7 +53,7 @@ std::vector<Run> acceptance_runs();
 /// none dispatched g.lerp.u8 or g.over.h16. Per run, by name: whether its words equal the model's (with ex.kernels;
 /// without, every run is false and nothing is compared).
 std::map<std::string, bool> pointwise_against_model(const Exec& ex, const std::string& executor);
-/// The captures of every acceptance run in order, each run's in its root order; a run that failed or captured anything
+/// The captures of the base runs then the shutter extension, each in root order; a run that failed or captured anything
 /// but one picture of the picture's size adds a test failure.
 std::vector<std::vector<std::uint8_t>> job_captures(const Exec& ex);
 

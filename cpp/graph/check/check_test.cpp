@@ -42,6 +42,7 @@ class Trace : public ::testing::TestWithParam<gpu::DeviceClass> {
   Exec ex_;
 };
 
+TEST_P(Trace, Shutter) { shutter_arm(ex_); }
 TEST_P(Trace, Fusion) { fusion_arm(ex_); }
 TEST_P(Trace, Insertion) { insertion_arm(ex_); }
 TEST_P(Trace, IdentityGroup) { identity_arm(ex_); }

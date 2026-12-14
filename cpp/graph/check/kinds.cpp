@@ -951,4 +951,65 @@ void register_check(Registry& r) {
   }
 }
 
+void register_shutter(Registry& r) {
+  Reg g{r};
+  const auto module = sh::shutter();
+  // Each template has its own pipeline, in order. A source writes its only use; the others read then write.
+  const auto record = [](const std::vector<PipelineDecl>& pipes) {
+    std::vector<Threads> sizes;
+    for (const auto& p : pipes) sizes.push_back(threads(p.module, p.entry));
+    return [sizes](RecordContext& c) {
+      const auto& t = sizes[c.template_index];
+      gpu::Pipeline* pl = pipe(c, c.template_index);
+      with_pass(c, pl, [&](Pass& p) {
+        const auto step = c.tmpl.repeat == Axis::Step ? c.repetition : c.nodes[0]->params[0].u;
+        ShutterPush push{{c.width, c.height}, step, c.count, p.has(1) ? p.handle(0) : 0, p.handle(c.uses.size() - 1)};
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
+      });
+    };
+  };
+
+  g.kind(stage6("g.layers", {}, {u32("step")}));
+  Implementation layers;
+  layers.kind = layers.id = "g.layers";
+  layers.forms = {"g.f32", "", {}};
+  layers.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+    Fragment f;
+    f.slots = {{"coverage", gpu::SlotKind::Texture, gpu::Memory::Scratch, gpu::Format::RGBA32Float, kTexUsage}};
+    f.passes = {pass("coverage", gpu::PassKind::Compute, {use(SlotRef::own(0), W, kC)}),
+                pass("over", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+    return f;
+  };
+  const std::vector<PipelineDecl> draw{{module, "csCoverage"}, {module, "csOver"}};
+  layers.exec.record = record(draw);
+  g.impl(std::move(layers), draw);
+  g.line("g.layers", "g.layers");
+
+  PortDecl samples = port("samples", display());
+  samples.list = true;
+  g.kind(stage6("g.shutter", {samples}, {}));
+  Implementation shutter;
+  shutter.kind = shutter.id = "g.shutter";
+  shutter.forms = {"g.f32", "", {{"g.f32"}}};
+  shutter.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+    UseTemplate sum = use(SlotRef::output(), W, kC);
+    sum.accumulate = true;
+    return one(pass("resolve", gpu::PassKind::Compute, {use(SlotRef::input(0, SlotRef::kStep), R, kC), sum}, Axis::Step));
+  };
+  const std::vector<PipelineDecl> resolve{{module, "csResolve"}};
+  shutter.exec.record = record(resolve);
+  g.impl(std::move(shutter), resolve);
+  g.line("g.shutter", "g.shutter");
+
+  FusedForm f;
+  f.id = "g.fuse.shutter";
+  f.chain = {{"g.layers", "g.layers", 0}, {"g.shutter", "g.shutter", 0}};
+  f.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+    return one(pass("singleton", gpu::PassKind::Compute, {use(SlotRef::output(Port::Main, SlotRef::kAll, 1), W, kC)}));
+  };
+  const std::vector<PipelineDecl> single{{module, "csSingleton"}};
+  f.exec.record = record(single);
+  g.fused(std::move(f), single);
+}
+
 }  // namespace palladion::graph::check

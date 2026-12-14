@@ -61,6 +61,7 @@ Exec exec(gpu::Device& d) {
     EXPECT_TRUE(testkit::noErrors(*d));                    \
   }
 
+PLD_ARM(Shutter, shutter_arm)
 PLD_ARM(Fusion, fusion_arm)
 PLD_ARM(Insertion, insertion_arm)
 PLD_ARM(IdentityGroup, identity_arm)

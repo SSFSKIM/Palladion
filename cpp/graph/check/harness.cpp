@@ -88,7 +88,7 @@ std::optional<ResolvedPreset> preset(const RegistrySnapshot& r, const gpu::Devic
   }
   p->settings->output_width = run.width;
   p->settings->output_height = run.height;
-  p->settings->shutter_steps = 1;
+  p->settings->shutter_steps = run.shutter_steps;
   for (const auto& [name, value] : run.tuning) {
     auto e = std::make_unique<schema::TuningEntryT>();
     e->name = name;
@@ -103,7 +103,7 @@ std::optional<ResolvedPreset> preset(const RegistrySnapshot& r, const gpu::Devic
 Outcome execute(const Exec& ex, const Run& run) {
   Outcome out;
   gpu::Device& dev = *ex.device;
-  const std::shared_ptr<const RegistrySnapshot> snapshot = world();
+  const auto snapshot = ex.registry ? ex.registry : world();
   const RegistrySnapshot& r = *snapshot;
   const std::uint64_t errors_before = dev.errorCount();
   const auto fail = [&](std::string m) {
@@ -136,6 +136,7 @@ Outcome execute(const Exec& ex, const Run& run) {
   ctx.resolver = &resolver;
   ctx.chooser = &chooser;
   ctx.frame = &frame_data;
+  ctx.reuse_scratch = run.reuse_scratch;
   Instantiated inst = instantiate(ctx);
   if (!inst.instance) return fail("not instantiated: " + inst.error);
   const Instance& I = *inst.instance;
@@ -158,6 +159,8 @@ Outcome execute(const Exec& ex, const Run& run) {
     std::vector<Want> wants;
     if (frame_unit) {
       out.passes = u.labels.passes;
+      for (std::size_t s = 0; s < u.slots.size(); ++s)
+        out.own_textures += u.slots[s].role == SlotSite::Role::Own && u.graph.slots[s].kind == gpu::SlotKind::Texture;
       out.lists = std::uint32_t(u.graph.lists.size());
       out.segments = std::uint32_t(u.graph.segments.size());
       for (const gpu::PassDecl& p : u.graph.passes) out.no_address += (p.flags & gpu::kPassNoAddress) != 0;
