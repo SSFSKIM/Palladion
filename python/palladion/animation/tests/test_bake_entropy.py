@@ -26,7 +26,7 @@ from palladion.theme import constants as C
 
 from .test_bake import dot
 
-_KEY = ("scene:Pinned", 3, "('run', 0, ('0',), '-inf')", 0)
+_KEY = ("scene:examples/pinned/scene.lock", 3, "('run', 0, ('0',), '-inf')", 0, 0)
 
 
 # -- condition 2: the stream's key, pinned -------------------------------------------------------------
@@ -34,16 +34,46 @@ _KEY = ("scene:Pinned", 3, "('run', 0, ('0',), '-inf')", 0)
 def test_the_stream_is_pinned_for_one_key():
     """A silent change of the construction (hash, encoding, separator, ordinal width) changes
     these bytes, and every draw a build serves."""
-    assert entropy.stream(_KEY, 0, 16).hex() == "cf3065f9d11ae7425431801b4fec9c09"
-    assert entropy.stream(_KEY, 1, 16).hex() == "2107760da61e85ea40a5a45b2855a463"
+    assert entropy.stream(_KEY, 0, 16).hex() == "6e2b708b846fc65b6f1e47c045562e59"
+    assert entropy.stream(_KEY, 1, 16).hex() == "f1c027e84737a826aadb41d60ada1760"
 
 
-@pytest.mark.parametrize("part", range(4), ids=["scene", "frame", "place", "callout"])
+@pytest.mark.parametrize("part", range(5), ids=["scene", "frame", "place", "occurrence", "callout"])
 def test_a_change_of_any_part_of_the_key_changes_the_bytes(part):
     other = list(_KEY)
-    other[part] = {0: "scene:Other", 1: 4, 2: "('run', 1, ('0',), '-inf')", 3: 1}[part]
+    other[part] = {0: "scene:examples/other/scene.lock", 1: 4, 2: "('run', 1, ('0',), '-inf')", 3: 1, 4: 1}[part]
     assert entropy.stream(tuple(other), 0, 16) != entropy.stream(_KEY, 0, 16)
     assert entropy.stream(_KEY, 0, 16) == entropy.stream(_KEY, 0, 16)
+
+
+def test_the_scenes_part_is_its_lock_directory_relative_to_its_repository(tmp_path):
+    from palladion.timeline import Scene
+
+    s = Scene()  # made in this file: its lock directory is beside it
+    assert bake.scene_seed(s).endswith("palladion/animation/tests/test_bake_entropy.lock")
+    (tmp_path / "repo" / ".git").mkdir(parents=True)
+    s.lock_dir = tmp_path / "repo" / "talks" / "intro.lock"
+    assert bake.scene_seed(s) == "scene:talks/intro.lock"
+
+
+def test_two_calls_at_one_place_in_a_frame_draw_apart():
+    """A non-static wait's first frame calls a handle twice on one side: the occurrence keys
+    them apart, and a call at another place does not move them."""
+    sq = Square(side_length=0.3)
+    got = []
+
+    def step(m, dt):
+        got.append(np.random.default_rng().random())
+
+    b = bake.Builder(bake._Working(None), seed="scene:x")
+    b.call(sq, [(step, 0.1)], 3, place="p")
+    b.call(sq, [(step, 0.1)], 3, place="p")
+    c = bake.Builder(bake._Working(None), seed="scene:x")
+    c.call(sq, [(step, 0.1)], 3, place="p")
+    c.call(sq, [(step, 0.1)], 3, place="q")  # another updater's call between
+    c.call(sq, [(step, 0.1)], 3, place="p")
+    assert got[0] != got[1]
+    assert got[2:] == [got[0], got[4], got[1]]
 
 
 def test_the_ordinal_advances_per_draw_and_a_call_restarts_it():
@@ -54,11 +84,13 @@ def test_the_ordinal_advances_per_draw_and_a_call_restarts_it():
         got.append((np.random.default_rng().random(), np.random.default_rng().random()))
         m.shift(C.RIGHT * dt)
 
-    b = bake.Builder(bake._Working(None), seed="scene:Pinned")
-    b.call(sq, [(step, 0.1)], 3, place="p")
-    b.call(sq, [(step, 0.1)], 3, place="p")  # same scene, frame and place: the same draws
-    b.call(sq, [(step, 0.1)], 4, place="p")  # another frame
-    b.call(sq, [(step, 0.1)], 3, place="q")  # another place
+    def run(frame, place):
+        bake.Builder(bake._Working(None), seed="scene:x").call(sq, [(step, 0.1)], frame, place=place)
+
+    run(3, "p")
+    run(3, "p")  # same scene, frame and place: the same draws
+    run(4, "p")  # another frame
+    run(3, "q")  # another place
     assert got[0][0] != got[0][1]
     assert got[1] == got[0]
     assert got[2] != got[0] and got[3] != got[0]

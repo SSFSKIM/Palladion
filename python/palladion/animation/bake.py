@@ -53,6 +53,7 @@ import types
 import weakref
 from itertools import accumulate as _accumulate
 from itertools import chain as _chain_iterables
+from pathlib import Path
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -164,10 +165,27 @@ def _stem(scene) -> str:
 
 # -- determinism ----------------------------------------------------------------------------
 
+def scene_seed(scene) -> str:
+    """The scene's part of the entropy stream's key (`entropy`), and the key a builder run
+    hands `seed_generators`: `"scene:"` and the scene's lock directory (`Scene.lock_dir`: beside
+    the scene script, else beside the file that made the scene), as a POSIX path relative to
+    the repository that holds it (the nearest directory above it with a `.git`), else as it
+    stands. Two scenes that share a lock directory share the key; so do two repositories'
+    scenes at one relative path. Relative, so a scene draws the same in every checkout."""
+    lock = Path(getattr(scene, "lock_dir", None) or "scene.lock")
+    if not lock.is_absolute():
+        return f"scene:{lock.as_posix()}"
+    for up in lock.parents:
+        if (up / ".git").exists():
+            return f"scene:{lock.relative_to(up).as_posix()}"
+    return f"scene:{lock.as_posix()}"
+
+
 def seed_generators(key: str) -> None:
     """Seeds the global generators (`random`, `numpy.random`) from a scene's key, as a builder
     run does before the script's first line: an author's own seeding then stands, and an
-    unseeded script draws the same in every run."""
+    unseeded script draws the same in every run. `key` is the scene's `scene_seed`, the
+    string the bake's entropy stream is keyed by."""
     seed = int.from_bytes(hashlib.sha256(key.encode("utf-8")).digest()[:4], "little")
     random.seed(seed)
     np.random.seed(seed)
@@ -677,12 +695,15 @@ class Builder:
 
     def __init__(self, source: running.Source, targets=None, handles=None, seed=None):
         self.source = source
-        # the scene's part of the entropy stream's key (`entropy`): the scene `record` compiles,
-        # by its name or its class's; empty outside a record (a test driving the builder)
+        # the scene's part of the entropy stream's key (`entropy`): the scene `record` compiles
+        # (`scene_seed`); empty outside a record (a test driving the builder)
         if seed is None:
             scene = getattr(_RECORDING, "scene", None)
-            seed = f"scene:{_stem(scene)}" if scene is not None else ""
+            seed = scene_seed(scene) if scene is not None else ""
         self.seed = seed
+        # the frame of the last call and how many calls each place has had in it: the key's
+        # occurrence, so two calls at one place in a frame draw apart
+        self._frame, self._occurred = None, {}
         # the scene's handles' families, whose SDK state each call keeps as it was (`_Watch`); None:
         # the called handle's family alone, and none for a `Do`
         self.watch = None if handles is None else _Watch(_family(handles))
@@ -715,7 +736,7 @@ class Builder:
         whole = self.watch is None or not self.per_frame
         if not whole:
             self.frame_calls.extend(fn for fn, _ in steps)
-        key = (self.seed, frame, repr(place), 0)  # the callout: 0 until a frame makes more than one
+        key = self._key(frame, place)
         with _context(self.source, lambda: _updater_name(who[0]), handle, watch, self.carried, whole, key) as call:
             for fn, dt in steps:
                 who[0] = fn
@@ -747,6 +768,18 @@ class Builder:
         _merge(self.carried, call.carry)  # once nothing more refuses the call
         return written
 
+    def _key(self, frame: int, place) -> tuple:
+        """The entropy stream's key of a call at `place` in `frame` (`entropy.stream`): the
+        scene, the frame, the place, its occurrence among the frame's calls at that place
+        (a non-static wait's first frame calls a handle twice on one side), and the callout
+        (0 until a frame makes more than one)."""
+        if frame != self._frame:
+            self._frame, self._occurred = frame, {}
+        place = repr(place)
+        n = self._occurred.get(place, 0)
+        self._occurred[place] = n + 1
+        return (self.seed, frame, place, n, 0)
+
     def settle(self, frame: int) -> None:
         """After a frame's calls (the loop's builder, `per_frame`): the SDK state of the handles no
         call of it reached, read once (`_Watch.settle`), a change put back and refused, naming the
@@ -764,7 +797,7 @@ class Builder:
         step's; it may change Python state only (a handle's base is refused, as after the
         timeline). `frame` and `place` (the loop's: the item's root child index) key its
         entropy stream, as a step's."""
-        key = (self.seed, frame, repr(place if place is not None else ("do", item._text())), 0)
+        key = self._key(frame, place if place is not None else ("do", item._text()))
         with _context(self.source, item._text, None, self.watch or _Watch(()), self.carried, key=key) as call:
             _CALL.base = sys._getframe()
             try:
@@ -783,7 +816,7 @@ class Builder:
 
 
 @contextlib.contextmanager
-def _context(source, who, handle, watch, carried=None, whole: bool = True, key=("", 0, "", 0)):
+def _context(source, who, handle, watch, carried=None, whole: bool = True, key=("", 0, "", 0, 0)):
     """One call context (`callform.Call`, set on `mobject.stepping.CALL`) around a baked call
     or a `Do`, from entry to return, refusal or exception: the source's reads, the guards, the
     concrete-use guard and the latch (`Call.check`: the first forbidden operation the call met,
@@ -2226,7 +2259,7 @@ def _shown(comps) -> str:
     return "(" + ", ".join(repr(x) for x in comps) + ")" if len(comps) != 1 else repr(comps[0])
 
 
-__all__ = ["Builder", "Samples", "Track", "forced", "provide", "record", "seed_generators"]
+__all__ = ["Builder", "Samples", "Track", "forced", "provide", "record", "scene_seed", "seed_generators"]
 
 # a dataclass's fields are read by the runner's hand-over (stage 2)
 _FIELDS = tuple(f.name for f in dataclasses.fields(Track))
