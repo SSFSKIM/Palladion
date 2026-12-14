@@ -16,6 +16,43 @@
 namespace palladion::render::regions {
 namespace {
 
+TEST(Composite, AppleDispatchBudgetChargesEveryStepAndPossibleRunClose) {
+  using namespace graph;
+  Registry r;
+  register_today_kinds(r);
+  register_engine_forms(r);
+  register_composite(r);
+  const auto& exec = r.implementation("engine.composite", "motion.composite")->exec;
+  ASSERT_TRUE(exec.regional);
+  for (U steps : {1u, 8u}) {
+    PlanContext pc;
+    pc.device_class = gpu::DeviceClass::AppleTile;
+    pc.shutter_steps = steps;
+    NodeShape node;
+    node.inputs = {{InputShape{}}, {InputShape{}}};
+    const auto held = exec.plan({&node, 1}, pc);
+    ASSERT_EQ(held.passes.size(), steps);
+    for (const auto& pass : held.passes) {
+      ASSERT_TRUE(pass.cost);
+      EXPECT_GT(pass.cost->fixed_ps, 0u);
+      ASSERT_EQ(pass.cost->counts.size(), 1u);
+      EXPECT_EQ(pass.cost->counts[0].first, kTexels);
+      EXPECT_GT(pass.cost->counts[0].second, 0u);
+    }
+    if (steps == 1) continue;
+    // The final pass can close two runs, even when its first input holds.
+    node.inputs[1].resize(steps);
+    for (U k = 0; k < steps; ++k) {
+      node.inputs[1][k].from = InputShape::From::Node;
+      node.inputs[1][k].first_same = k;
+    }
+    const auto moving = exec.plan({&node, 1}, pc);
+    const auto rate = [](const auto& pass) { return pass.cost.value().counts.at(0).second; };
+    EXPECT_GT(rate(moving.passes.back()), rate(held.passes.back()));
+    EXPECT_GT(rate(moving.passes.back()), rate(moving.passes[1]));
+  }
+}
+
 TEST(Composite, UnknownViewOnlyRejectedForSceneReferredContent) {
   schema::PresetSettingsT p;
   p.output_width = p.output_height = p.shutter_steps = 1;
