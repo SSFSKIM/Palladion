@@ -844,15 +844,17 @@ std::uint32_t morph_under(Package& s, std::uint32_t parent, std::uint32_t iv) {
 
 TEST(ExternalStep, AReadOfABakeMadeAfterTheStageIsRefusedBeforeItsValue) {
   // A declared World read of a Morph (how 0); a query of the box of a group holding one (1); a
-  // query of a StepTrail's box over X's track (2); a piece whose start reads a Morph (3).
-  for (int how : {0, 1, 2, 3}) {
+  // query of a StepTrail's box over X's track (2); a piece whose start reads a Morph (3); a piece
+  // on a node under a group placed by a Morph (4: its node's reach, not its start's); a piece whose
+  // start reads the StepTrail's box (5: its start's, which a node's reach leaves out).
+  for (int how : {0, 1, 2, 3, 4, 5}) {
     SCOPED_TRACE(how);
     CutScene s;
     auto& p = s.f.s;
     const auto holder = p.group();
     const auto morph = morph_under(p, holder, s.f.span(0, 11));
     std::uint32_t trail = 0;
-    if (how == 2) {
+    if (how == 2 || how == 5) {
       S::StepTrailT st;
       st.track = s.f.track(s.x);
       S::Path2DT path;
@@ -868,6 +870,17 @@ TEST(ExternalStep, AReadOfABakeMadeAfterTheStageIsRefusedBeforeItsValue) {
     Marks mk(s.hb);
     if (how == 0) mk.reads[{s.f.track(s.y), 0}] = {{rm, ReadState::Shown}};
     if (how == 3) s.f.follow(s.y, s.f.read(rm));
+    if (how == 4) {
+      const auto placed = p.group();
+      p.base(placed, P::Translation, expr({s.f.read(rm).id, p.b.constant(0).id, p.b.constant(0).id}));
+      S::NodeKindUnion k;
+      k.Set(S::TrackerT{});
+      const auto w = p.add(std::move(k), placed, "W");
+      p.base(w, P::Value, constant({0, 0}));
+      s.f.piece(w, 1, 3);
+    }
+    if (how == 5)
+      s.f.follow(s.y, s.f.read(s.f.declare({trail, S::ReadChannel::PointsBox, P::Translation, 0, kWorldFrame})));
     Fake fake;
     fake.answer = [&](const StepRequest& r, StepQuery& q) -> std::optional<StepReply> {
       if (r.frame != 3) return std::nullopt;
@@ -877,10 +890,12 @@ TEST(ExternalStep, AReadOfABakeMadeAfterTheStageIsRefusedBeforeItsValue) {
     };
     Stage r;
     r.go(s.f, mk, fake);
-    const char* facts[] = {"reaches a bake made after the step stage", "reaches a bake made after the step stage",
-                           "the StepTrail", "Y.value"};
-    EXPECT_TRUE(r.refused_with("BAKE_INPUT_UNAVAILABLE", {facts[how]})) << messages(r.d);
-    if (how == 3) EXPECT_TRUE(fake.requests.empty());
+    const std::vector<std::vector<std::string>> facts = {
+        {"reaches a bake made after the step stage"}, {"reaches a bake made after the step stage"},
+        {"the StepTrail"}, {"Y.value"}, {"the external StepClip on W", "reaches a bake made after the step stage"},
+        {"the start of Y.value", "the StepTrail"}};
+    EXPECT_TRUE(r.refused_with("BAKE_INPUT_UNAVAILABLE", facts[std::size_t(how)])) << messages(r.d);
+    if (how >= 3) EXPECT_TRUE(fake.requests.empty());
   }
 }
 
