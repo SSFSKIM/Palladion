@@ -100,7 +100,8 @@ using Serial = uint64_t;  // 0 is never a submission's
 // ---------------------------------------------------------------------------------------------------------------------
 
 // Derived is the only mode for rendering. Oracle runs the same graph with a full dependency before every pass and
-// between every two lists, one submission in flight, and its submit waits.
+// between every two lists, and each submission is delivered before its submit returns: with one submitting thread, one
+// submission is in flight.
 enum class SyncMode : uint8_t { Derived, Oracle };
 
 // Derived with one part removed; a device is made with one only when PALLADION_GPU_MUTATIONS=1 is set (the battery's
