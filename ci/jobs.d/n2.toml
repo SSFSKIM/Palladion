@@ -72,5 +72,5 @@ timeout = 30
 # failure of the job by design; the log's lines are the result.
 name = "gpu-mtl-heap-repro"
 hosts = ["mac"]
-run = 'mkdir -p build/repro && /usr/bin/clang++ -std=c++17 -fobjc-arc -O1 cpp/gpu/tests/battery/mtl_heap_validation_repro.mm -framework Metal -framework Foundation -o build/repro/mtl_heap_validation_repro && build/repro/mtl_heap_validation_repro "$PALLADION_ARTIFACTS"'
+run = 'mkdir -p build/repro && /usr/bin/clang++ -std=c++17 -fobjc-arc -O1 cpp/gpu/tests/battery/mtl_heap_validation_repro.mm -framework Metal -framework Foundation -o build/repro/mtl_heap_validation_repro && build/repro/mtl_heap_validation_repro "$PALLADION_ARTIFACTS" KLMNOPQRST'
 timeout = 15

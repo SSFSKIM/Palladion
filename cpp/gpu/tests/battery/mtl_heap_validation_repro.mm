@@ -5,7 +5,7 @@
 //
 //   clang++ -std=c++17 -fobjc-arc -O1 mtl_heap_validation_repro.mm -framework Metal -framework Foundation \
 //       -o mtl_heap_validation_repro
-//   ./mtl_heap_validation_repro [directory for crash reports]
+//   ./mtl_heap_validation_repro [directory for crash reports] [case letters, e.g. KLMN; all when absent]
 //
 // Run with no case argument, the program is a driver. It runs each case below in a process of its own (itself, with
 // `--case X`), with the environment that case names and nothing else from the MTL_* or NSZombie* variables of the
@@ -47,6 +47,23 @@
 //   G  A, GPU validation plus NSZombieEnabled=YES (the validation layer's message to a released object, if any, named)
 //   H  B, NSZombieEnabled=YES (no Metal validation: does Metal itself message the heap released before the set commits)
 //   I  B, API validation only
+// Variants, each one change from its order under GPU validation unless named:
+//   L  B, one MTL4CommandBuffer object for every commit: the one that rendered the texture is begun again (after its
+//      completion and the allocator's reset) for each later commit ("You can reuse and repurpose each command buffer
+//      indefinitely by starting over, encoding new commands, and committing it again", Apple, "Understanding the
+//      Metal 4 core API")
+//   M  A, as L
+//   N  C, as L
+//   O  B, as L, no Metal validation, NSZombieEnabled=YES
+//   P  B, the "use" command buffer first dispatches a 32-bit fill kernel (compiled from source) whose arguments it
+//      reaches through an argument table, a fresh table per encoder, then the render pass, which sets a viewport, a
+//      scissor and an argument table of its own
+//   Q  B, the texture released before the heap's removal (the heap still released after it, before the set's commit)
+//   R  B, a new heap added to the set and the set committed between the removal's commit and the next queue commit
+//   S  B, a buffer of the cycle's own (4 MiB + cycle x 320 KiB), in the set, filled in the "use" command buffer
+//      before the pass, removed and released with the heap
+//   T  L, with the heap removed and released in each cycle the previous cycle's (its texture last used one cycle,
+//      three commits, earlier), the cycle's own kept for the next
 // After each release, the child prints whether the heap and the texture were deallocated, read from __weak
 // references: "alive" means something other than this program still holds the object (for example the residency set).
 //
@@ -98,6 +115,7 @@
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 extern char** environ;
@@ -110,11 +128,22 @@ constexpr uint64_t kWaitMs = 20000;
 constexpr int kDriverGraceSeconds = 15;
 constexpr int kReportWaitSeconds = 30;
 
+// One change each, from the plain cycle (see the header's variants).
+enum : unsigned {
+    kReuse = 1,         // one MTL4CommandBuffer object for every commit, begun again after each completion
+    kFrame = 2,         // the "use" command buffer: a compute fill kernel through an argument table, then the pass
+    kTexFirst = 4,      // the texture released before the heap's removal
+    kAddBetween = 8,    // a new heap added and the set committed between the removal's commit and the next commit
+    kCycleScratch = 16,  // a buffer of the cycle's own, filled in the "use" command buffer, removed with the heap
+    kLag = 32            // the heap removed and released in a cycle is the previous cycle's, not this one's
+};
+
 struct Case {
     const char* name;
     char order;
     std::vector<const char*> env;
     const char* what;
+    unsigned flags = 0;
 };
 
 const std::vector<const char*> kGpuValidation = {"MTL_DEBUG_LAYER=1", "MTL_SHADER_VALIDATION=1",
@@ -134,6 +163,19 @@ std::vector<Case> cases() {
         {"G", 'A', gz, "order A (GPU validation, zombies on)"},
         {"H", 'B', {"NSZombieEnabled=YES"}, "order B (no Metal validation, zombies on)"},
         {"I", 'B', {"MTL_DEBUG_LAYER=1", "MTL_DEBUG_LAYER_ERROR_MODE=assert"}, "order B (API validation only)"},
+        {"L", 'B', kGpuValidation, "order B, one command buffer object reused for every commit (GPU validation)", kReuse},
+        {"M", 'A', kGpuValidation, "order A, one command buffer object reused for every commit (GPU validation)", kReuse},
+        {"N", 'C', kGpuValidation, "order C, one command buffer object reused for every commit (GPU validation)", kReuse},
+        {"O", 'B', {"NSZombieEnabled=YES"}, "order B, one command buffer object reused (no Metal validation, zombies on)",
+         kReuse},
+        {"P", 'B', kGpuValidation, "order B, the use buffer a fill kernel through an argument table, then the pass", kFrame},
+        {"Q", 'B', kGpuValidation, "order B, the texture released before the heap's removal (GPU validation)", kTexFirst},
+        {"R", 'B', kGpuValidation, "order B, a new heap added and committed before the next commit (GPU validation)",
+         kAddBetween},
+        {"S", 'B', kGpuValidation, "order B, a cycle's own buffer, filled in the use buffer, removed with the heap",
+         kCycleScratch},
+        {"T", 'B', kGpuValidation, "order B, one command buffer reused, the heap freed the previous cycle's",
+         kReuse | kLag},
     };
 }
 
@@ -224,11 +266,72 @@ int runCase(const Case& c) {
         }];
         // One command buffer: a clear-and-store render pass of `target`, or a fill of the shared buffer when `target`
         // is nil; committed, then waited to its end through the event the queue signals after it.
-        auto submit = [&](id<MTLTexture> target, const char* step) {
+        // The frame shape (kFrame): a 32-bit fill kernel reached through an argument table holding the address of
+        // its pushed arguments, a fresh table for each encoder, as a renderer under the debug layer might record it.
+        id<MTLComputePipelineState> fill32 = nil;
+        id<MTLBuffer> push = nil;
+        if (c.flags & kFrame) {
+            NSString* src = @"#include <metal_stdlib>\n"
+                             "struct P { device uint* dst; uint count; uint value; };\n"
+                             "kernel void fill32(constant P& p [[buffer(0)]], uint i [[thread_position_in_grid]]) {\n"
+                             "    if (i < p.count) p.dst[i] = p.value;\n"
+                             "}\n";
+            id<MTLLibrary> lib = [dev newLibraryWithSource:src options:nil error:&err];
+            id<MTLFunction> fn = lib ? [lib newFunctionWithName:@"fill32"] : nil;
+            fill32 = fn ? [dev newComputePipelineStateWithFunction:fn error:&err] : nil;
+            push = [dev newBufferWithLength:4096
+                                    options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
+            if (!fill32 || !push) {
+                say("case %s: no-run: the fill kernel or its push buffer not made (%s)", c.name,
+                    err ? err.localizedDescription.UTF8String : "no error given");
+                return 2;
+            }
+            [set addAllocation:push];
+            [set commit];
+        }
+        auto newTable = [&]() -> id<MTL4ArgumentTable> {
+            MTL4ArgumentTableDescriptor* ad = [MTL4ArgumentTableDescriptor new];
+            ad.maxBufferBindCount = 31;
+            ad.initializeBindings = YES;
+            NSError* e = nil;
+            id<MTL4ArgumentTable> t = [dev newArgumentTableWithDescriptor:ad error:&e];
+            if (!t) {
+                say("case %s: no-run: no argument table (%s)", c.name, e ? e.localizedDescription.UTF8String : "");
+                _exit(2);
+            }
+            return t;
+        };
+        id<MTL4CommandBuffer> reused = nil;  // kReuse: the one command buffer object
+        auto submit = [&](id<MTLTexture> target, const char* step, id<MTLBuffer> cycleBuffer = nil) {
             @autoreleasepool {
                 gStep = step;
-                id<MTL4CommandBuffer> cb = [dev newCommandBuffer];
+                id<MTL4CommandBuffer> cb = nil;
+                if (c.flags & kReuse) {
+                    if (!reused) reused = [dev newCommandBuffer];
+                    cb = reused;
+                } else {
+                    cb = [dev newCommandBuffer];
+                }
                 [cb beginCommandBufferWithAllocator:allocator];
+                if (target && cycleBuffer) {
+                    id<MTL4ComputeCommandEncoder> e = [cb computeCommandEncoder];
+                    [e fillBuffer:cycleBuffer range:NSMakeRange(0, cycleBuffer.length) value:0x5a];
+                    [e endEncoding];
+                }
+                if (target && (c.flags & kFrame)) {
+                    struct {
+                        uint64_t dst;
+                        uint32_t count, value;
+                    } args{scratch.gpuAddress, 1024, 0x01020304u};
+                    std::memcpy(push.contents, &args, sizeof args);
+                    id<MTL4ArgumentTable> table = newTable();
+                    [table setAddress:push.gpuAddress atIndex:0];
+                    id<MTL4ComputeCommandEncoder> e = [cb computeCommandEncoder];
+                    [e setArgumentTable:table];
+                    [e setComputePipelineState:fill32];
+                    [e dispatchThreadgroups:MTLSizeMake(16, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+                    [e endEncoding];
+                }
                 if (target) {
                     MTL4RenderPassDescriptor* rp = [MTL4RenderPassDescriptor new];
                     rp.colorAttachments[0].texture = target;
@@ -236,6 +339,11 @@ int runCase(const Case& c) {
                     rp.colorAttachments[0].storeAction = MTLStoreActionStore;
                     rp.colorAttachments[0].clearColor = MTLClearColorMake(0.25, 0.5, 0.75, 1.0);
                     id<MTL4RenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
+                    if (c.flags & kFrame) {
+                        [e setViewport:MTLViewport{0, 0, double(target.width), double(target.height), 0, 1}];
+                        [e setScissorRect:MTLScissorRect{0, 0, target.width, target.height}];
+                        [e setArgumentTable:newTable() atStages:MTLRenderStageVertex | MTLRenderStageFragment];
+                    }
                     [e endEncoding];
                 } else {
                     id<MTL4ComputeCommandEncoder> e = [cb computeCommandEncoder];
@@ -267,11 +375,24 @@ int runCase(const Case& c) {
         };
 
         NSMutableArray* kept = [NSMutableArray array];
+        id<MTLHeap> lagHeap = nil;        // kLag: the previous cycle's heap and texture
+        id<MTLTexture> lagTex = nil;
         for (int i = 0; i < kCycles; ++i) {
             gCycle = i;
             id<MTLHeap> heap;
             id<MTLTexture> tex;
+            id<MTLBuffer> cycleBuffer;
             @autoreleasepool {
+                if (c.flags & kCycleScratch) {
+                    cycleBuffer = [dev newBufferWithLength:(4u << 20) + uint64_t(i) * (320u << 10)
+                                                   options:MTLResourceStorageModeShared |
+                                                           MTLResourceHazardTrackingModeUntracked];
+                    if (!cycleBuffer) {
+                        say("case %s: no-run: the cycle's buffer not made", c.name);
+                        return 2;
+                    }
+                    [set addAllocation:cycleBuffer];
+                }
                 heap = [dev newHeapWithDescriptor:hd];
                 if (!heap) {
                     say("case %s: no-run: heap not made", c.name);
@@ -285,7 +406,16 @@ int runCase(const Case& c) {
                     return 2;
                 }
             }
-            submit(tex, "use");  // the only command buffer that names the texture; it has ended when this returns
+            submit(tex, "use", cycleBuffer);  // the only command buffer that names them; ended when this returns
+            if (c.flags & kLag) {  // this cycle frees the previous cycle's heap and keeps its own for the next
+                std::swap(heap, lagHeap);
+                std::swap(tex, lagTex);
+                if (!heap) {
+                    submit(nil, "next 1");
+                    submit(nil, "next 2");
+                    continue;
+                }
+            }
             __weak id<MTLHeap> weakHeap = heap;
             __weak id<MTLTexture> weakTex = tex;
             auto release = [&](const char* step) {
@@ -293,6 +423,7 @@ int runCase(const Case& c) {
                 @autoreleasepool {
                     tex = nil;
                     heap = nil;
+                    cycleBuffer = nil;
                 }
                 id<MTLTexture> t = weakTex;
                 id<MTLHeap> h = weakHeap;
@@ -313,8 +444,15 @@ int runCase(const Case& c) {
                 submit(nil, "next 2");
                 continue;
             }
+            if (c.flags & kTexFirst) {
+                @autoreleasepool {
+                    tex = nil;
+                }
+                probe("the texture released before the removal");
+            }
             gStep = "remove";
             [set removeAllocation:heap];
+            if (cycleBuffer) [set removeAllocation:cycleBuffer];
             switch (c.order) {
                 case 'A':
                     commitSet("removal's commit");
@@ -326,6 +464,18 @@ int runCase(const Case& c) {
                     release("release");
                     commitSet("removal's commit");
                     probe("after the removal's commit");
+                    if (c.flags & kAddBetween) {
+                        @autoreleasepool {
+                            id<MTLHeap> added = [dev newHeapWithDescriptor:hd];
+                            if (!added) {
+                                say("case %s: no-run: the added heap not made", c.name);
+                                return 2;
+                            }
+                            [set addAllocation:added];
+                            [kept addObject:added];
+                        }
+                        commitSet("an added heap's commit");
+                    }
                     submit(nil, "next 1");
                     submit(nil, "next 2");
                     break;
@@ -393,14 +543,16 @@ bool copyFile(const std::string& from, const std::string& to) {
     return bool(in) && bool(out);
 }
 
-int driver(const char* self, const std::string& reports) {
-    say("mtl_heap_validation_repro: %zu cases, %d cycles each, one process each", cases().size(), kCycles);
+int driver(const char* self, const std::string& reports, const std::string& only) {
+    say("mtl_heap_validation_repro: cases %s, %d cycles each, one process each", only.empty() ? "all" : only.c_str(),
+        kCycles);
     std::vector<std::string> base;
     for (char** e = environ; *e; ++e)
         if (std::strncmp(*e, "MTL_", 4) != 0 && std::strncmp(*e, "NSZombie", 8) != 0) base.push_back(*e);
     std::vector<std::string> verdicts;
     bool faulted = false, noRun = false;
     for (const Case& c : cases()) {
+        if (!only.empty() && only.find(c.name) == std::string::npos) continue;
         std::vector<std::string> env = base;
         for (const char* kv : c.env) env.push_back(kv);
         std::vector<char*> envp;
@@ -493,5 +645,5 @@ int main(int argc, char** argv) {
         say("unknown case %s", argv[2]);
         return 2;
     }
-    return driver(argv[0], argc >= 2 ? argv[1] : ".");
+    return driver(argv[0], argc >= 2 ? argv[1] : ".", argc >= 3 ? argv[2] : "");
 }
