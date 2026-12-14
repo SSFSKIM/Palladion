@@ -1,0 +1,51 @@
+# C12: moving overlays and moving translucent geometry
+
+**Prioritize sparse overlays and ordered composition alongside view reuse.** At 4K, retaining a static view alone removed 19 ms of 72 on the mini and 9 ms of 52 on the L4. Keeping that view, combining the eight composites, packing overlay tiles and building the steps concurrently brought the same frames to 9.7 and 9.0 ms, without depending on any previous final picture. Reusing untouched parts of a completed target too brought them to 3.9 and 8.1 ms. With moving geometry the eight views still cost real work: the applicable subset saved 9% and 14% of render time.
+
+This tests physical choices **inside the existing frame renderer** on W-3d. It is neither the synthetic graph check nor a C12 port. It measures snapshot-to-finished-frame latency and synchronous colour-plus-ID readback, not package evaluation, concurrent frames, encoding or throughput through a sink. The N4/N5 three-way comparison remains open. No renderer default changes.
+
+## Native measurements
+
+Each cell is **GPU / render / through readback**, medians in ms. Render starts just before `FrameRenderer::render` and ends when it returns, including CPU preparation, submission and waiting. The GPU interval is the frame's timestamp pair, not per-pass brackets. The last figure starts at the same point as render and ends after `read` has copied both full planes into host vectors. These are nested intervals, not costs to add.
+
+| Motion | Configuration | mini 1080p | mini 4K | L4 1080p | L4 4K |
+|---|---|---:|---:|---:|---:|
+| static 3D | production | 19.557 / 23.119 / 23.965 | 66.973 / 71.716 / 74.597 | 10.712 / 17.061 / 23.028 | 41.344 / 51.797 / 110.608 |
+| static 3D | retain | 12.454 / 15.788 / 16.734 | 48.586 / 53.152 / 55.880 | 8.383 / 14.345 / 19.913 | 33.167 / 42.902 / 101.337 |
+| static 3D | retain + fold | 3.854 / 7.211 / 8.066 | 14.732 / 19.359 / 22.177 | 2.381 / 8.114 / 13.520 | 9.496 / 19.407 / 78.256 |
+| static 3D | retain + fold + tiles | 1.934 / 5.310 / 6.181 | 7.110 / 11.789 / 14.559 | 0.215 / 5.987 / 11.332 | 1.166 / 11.389 / 70.216 |
+| static 3D | retain + fold + tiles + tasks | 1.933 / 3.595 / 4.420 | 7.098 / 9.658 / 12.448 | 0.215 / 3.503 / 8.870 | 1.140 / 8.960 / 67.405 |
+| static 3D | retain + fold + tiles + damage | 0.395 / 3.723 / 4.573 | 1.322 / 6.023 / 8.988 | 0.072 / 5.813 / 11.190 | 0.312 / 10.442 / 69.207 |
+| static 3D | retain + fold + tiles + damage + tasks | 0.394 / 2.023 / 2.880 | 1.318 / 3.915 / 6.874 | 0.072 / 3.393 / 8.845 | 0.289 / 8.106 / 66.592 |
+| moving 3D | production | 70.218 / 73.872 / 74.672 | 197.887 / 203.141 / 206.191 | 27.252 / 34.449 / 40.262 | 100.114 / 111.044 / 169.552 |
+| moving 3D | tiles | 66.046 / 70.018 / 70.829 | 181.219 / 186.557 / 189.454 | 24.408 / 31.413 / 37.017 | 86.408 / 97.704 / 155.906 |
+| moving 3D | tiles + tasks | 65.949 / 68.235 / 69.077 | 180.964 / 184.022 / 186.996 | 24.148 / 28.740 / 34.337 | 86.299 / 95.288 / 153.611 |
+
+At 4K the production overlay allocation alone was **1,024 MiB** per slot; tiles used **64 MiB** on both devices (256 → 16 MiB at 1080p). These are real buffer capacities after allocator rounding, not total VRAM. Fold also removes the three full-resolution float4 run buffers (379.7 MiB at 4K). The moving case keeps those buffers and uses the renderer's existing single reused set of 3D outputs. No gain here is credited to the graph allocator.
+
+The 4K render ranges for production → the combined path: static mini 71.49–72.10 → 3.69–4.05 ms, L4 51.03–52.08 → 7.87–8.21; moving mini 202.22–204.65 → 183.32–185.10, L4 110.57–111.47 → 94.91–96.26. These are within-run ranges, not confidence intervals across machines or days. Do not rank near-ties. The L4's synchronous transfer and CPU copy of two 4K planes cost about 59 ms even when rendering took only 8 ms; this is not a measure of the hardware encoder path. For interactive feedback, measure GPU-side sheet reduction and on-demand picking before pulling full planes across.
+
+## What changed per arm
+
+- **Production:** existing Tier 0 strips and resolve, Tier 1 Metal tile transparency or Vulkan A-buffer, AgX, 4× MSAA, eight shutter steps, colour and entity IDs. The static case already renders just one 3D view **within** each frame but runs eight composites.
+- **Retain:** keep the last successfully completed 3D output across frames of one renderer with fixed resources and preset, checking canonical view and Tier 1 section hashes. This includes the unresolved sample store, not a flattened RGB backdrop. Measured hits issue zero 3D passes. This spike uses a fixed scene with fixed entity assignments; the colour key is not a production ID cache key.
+- **Fold:** one dispatch over the retained view and the eight overlay records per pixel. Weight unresolved samples by that step's coverage, add in order and close runs on changes of the packed overlay record. No substitution of one sample for a repeated sum. The eight overlay steps are still built; this does not fuse arbitrary geometry or require eliding the stored view.
+- **Tiles:** keep a 64×4 tile if any shutter step has a command there. Resolve it on every step, including transparent steps, and treat missing tiles as transparent with no overlay ID. This bundles compact storage, less dispatch work and skipped reads/writes (including closed-run traffic outside the overlay on moving 3D); the experiment does not attribute the saving to packing alone.
+- **Damage:** for a valid, exclusively owned prior colour and ID target under the same view, recomposite the union of the previous and current overlay footprints, restoring the backdrop where the overlay moved away. A full-grid dispatch exits early outside that union. Tested with one slot; no proof for concurrent readers or changing view/ID assignments.
+- **Tasks:** the same CPU pool (10 threads on mini, 16 on L4) schedules one serial strip builder per shutter step instead of parallelizing within each step in sequence. This is evidence for the port of today's renderer, not a reason to retain CPU strips in N5.
+
+## Implications for the port (advisory)
+
+1. Keep a complete current-frame path that never depends on history. Start with the sparse overlay plus folded composite for a retained backdrop. A sparse form is private to compatible readers; preserve any requested dense output or capture. Include the support of filters and sample footprints and keep a dense option for high occupancy. The 16× storage ratio belongs to this particular title, not arbitrary scenes.
+2. Treat a prior final target as an optional optimization, never an input to the frame key. Only reuse it with proven identical dependencies for every untouched pixel, correct ownership and a successful completion. Do not publish or reuse prior entity IDs under a colour hash: N3 IDs are frame-local. Rebuild them for the requested frame, or establish an independently permitted exact strategy before counting this arm. Measure this separately on Apple, where the additional gain is substantial. Check slot rotation, evictions, retry, nonsequential seeks, disappearing overlays and ID-only edits against the full path.
+3. When the view changes every step, target the cost of generating and resolving transparency next. Keep all eight contributions. Compare a resolve feeding the ordered accumulator against the stored result per backend, preserving half rounding, coverage and run boundaries. Avoid making the hot static path a prerequisite for the moving one.
+
+## Reproduction and limits
+
+[Experiment only, 95365e37e](https://github.com/SSFSKIM/Palladion/tree/95365e37e50e8efba5728e176ce4145f318ab6cc) on `spike/c12-w3d-shutter`, based on `7d366b729`. Build the release target `pld-motion`. Run without arguments under native validation (Metal debug and shader validation; Vulkan Khronos validation), then `tools/measure build/release/bin/pld-motion time` inside a timed gate hold on each native host, validation off. The spike is deliberately not a shipping implementation of the public frame/capture interfaces.
+
+W-3d's title and translucent panel move across the geometry; its progress bar grows. In the first case the camera, cards and mesh transforms are frozen at frame 37. In the second the same overlay moves over the normal orbit and moving geometry (eight translucent draws, 982,336 translucent triangles; up to 15 layers observed on the first measured 4K frame). The harness checks view identity, pass counts and that consecutive reference pictures and ID planes actually differ. These cases do not cover dense overlays or many-instance material workloads.
+
+Validation used 640×360. Timings used 1920×1080 and 3840×2160, one slot, two blocks in opposite arm order, two warm-ups per arm per block then frames 34–41, 16 samples per arm and size. Snapshots and independent production references were prepared outside timing so all timed CPU outputs have the same lifetime. Every warm-up and measured frame compared equal to the same-device reference in every RGBA8 byte and uint32 ID. No measured retries or counted device errors. The check is not cross-device equality.
+
+Final gate holds (UTC, 2026-12-14): validation `20261214-010929-hold-c12-advisor-stream-66475` (L4), `20261214-011055-hold-c12-advisor-stream-67579` (mini); timed `20261214-010956-hold-c12-advisor-stream-66711` (L4, uptime token recorded in its log, load 0.56) and `20261214-011113-hold-c12-advisor-stream-67747` (mini, load 1.97). All comparisons for each device are within its single timed hold.

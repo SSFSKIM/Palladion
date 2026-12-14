@@ -287,6 +287,8 @@ The compositor `C2` is to build (layers, clips, filters, gradients, images, blen
 
 Resident meshes, materials and textures; draws driven from GPU-side lists; the fastest exact transparency per backend as `S3` found it (a compute-resolved A-buffer on Vulkan, fragment lists in tile memory on Apple); expression surfaces from `K8`'s kernels. A still 3D view under a moving overlay is rendered once (the reuse root `I4` describes and the code does not have, `g3`). `C5` has not been dispatched, so most of Tier 1 is yet to be designed and is designed on this layer from the start.
 
+**Advisory for N4/N5:** [The native W-3d motion comparison](../ledgers/2026-12-13-c12-motion-findings.md) found that retaining the view alone left most of the cost. Compare an ordered composite over the retained backdrop with sparse overlay storage before adding history-dependent redraw. When the geometry moves, sparse overlay work still pays on this workload, but generating and resolving the eight views dominates. These are experiments in today's renderer, not the port's acceptance results.
+
 ### 4.9 Output
 
 - Colour conversion on the GPU and a hand-off to the hardware encoder with no copy, as built.
