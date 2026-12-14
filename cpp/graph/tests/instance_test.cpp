@@ -267,8 +267,9 @@ TEST(ShutterStorage, JudgedAccumulatorNeverStraddlesItsProducersVerdict) {
 
 // ---- L5's checks refuse ---------------------------------------------------------------------------------------
 
-/// The error of instantiating fill -> tint -> offset -> encode with t.tint's implementation replaced by `replacement`.
-std::string with_tint(const Implementation& replacement) {
+/// The error of instantiating fill -> tint -> offset -> encode with t.tint's implementation replaced by `replacement`,
+/// and the refusal's type.
+std::pair<std::string, std::optional<Refusal>> refused_with_tint(const Implementation& replacement) {
   ExecOptions o;
   o.replace = [&](const std::string& kind) -> std::optional<Implementation> {
     if (kind != "t.tint") return std::nullopt;
@@ -278,11 +279,12 @@ std::string with_tint(const Implementation& replacement) {
   const ResolvedPreset pr = w.preset();
   const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.offset", amount(0.5f)}});
   const Planned p = plan_of(g, pr, w.r);
-  if (!p.plan) return "lowering: " + p.error;
+  if (!p.plan) return {"lowering: " + p.error, std::nullopt};
   FixedResolver res(w.td->device(), Answer::Keep);
   const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
-  return in.instance ? std::string() : in.error;
+  return {in.instance ? std::string() : in.error, in.refusal};
 }
+std::string with_tint(const Implementation& replacement) { return refused_with_tint(replacement).first; }
 
 /// The same, t.tint's implementation planned by `plan` and sized by `sizes`.
 std::string with_tint(std::function<Fragment(std::span<const NodeShape>, const PlanContext&)> plan,
@@ -1904,6 +1906,62 @@ TEST(Records, ARecordsSizeOfPartRecordsIsRefusedByName) {
   EXPECT_NE(in.error.find("51 bytes, which is no whole number of 16-byte records"), std::string::npos) << in.error;
 }
 
+// A defect found at instantiation (here an implementation sizing its Records output at part of a record) is typed
+// Defect and names its node; it carries no figures.
+TEST(Refusals, ADefectFoundAtInstantiationIsTypedDefectAndNamesItsNode) {
+  RecordsWorld rw("t.records", {}, false, 0, 17);
+  ASSERT_EQ(rw.error, "");
+  const BuildResult b = rw.graph(3);
+  ASSERT_TRUE(b.graph);
+  const ResolvedPreset pr = rw.w.preset();
+  const Planned p = plan_of(*b.graph, pr, rw.w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  std::optional<std::uint32_t> node;
+  for (std::uint32_t v = 0; v < p.plan->nodes.size(); ++v)
+    if (p.plan->nodes[v].shape.kind == "t.rec.make") node = v;
+  ASSERT_TRUE(node);
+  FixedResolver keep(rw.w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(rw.w.context(*b.graph, p.canonical, *p.plan, pr, keep));
+  ASSERT_FALSE(in.instance);
+  ASSERT_TRUE(in.refusal);
+  EXPECT_EQ(in.refusal->kind, Refusal::Kind::Defect);
+  EXPECT_EQ(in.refusal->node, *node);
+  EXPECT_EQ(in.refusal->pass, Refusal::kUnknown);
+  EXPECT_EQ(in.refusal->estimate_ps, 0u);
+  EXPECT_EQ(in.refusal->bound_ps, 0u);
+}
+
+// So is an L5 check's refusal, whose node the check does not name; and a refusal of none of the kinds (a context that
+// lacks a resolver, the loop's own wiring) carries none.
+TEST(Refusals, AnL5RefusalIsADefectAndTheCallersOwnWiringIsUntyped) {
+  // L5.parts: the output written in one part of two.
+  const auto [e, l5] = refused_with_tint(impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>,
+                                                                                              const PlanContext&) {
+    Fragment f;
+    f.passes = {pass("half", gpu::PassKind::Compute,
+                     {use(SlotRef::input(0), gpu::Access::Read, kC), use(SlotRef::output(), gpu::Access::Write, kC, 2, false, 0)})};
+    return f;
+  }));
+  ASSERT_NE(e, "");
+  ASSERT_TRUE(l5);
+  EXPECT_EQ(l5->kind, Refusal::Kind::Defect);
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  ctx.resolver = nullptr;
+  const Instantiated wiring = instantiate(ctx);
+  ASSERT_FALSE(wiring.instance);
+  EXPECT_FALSE(wiring.refusal);
+  ctx.resolver = &res;
+  const Instantiated fine = instantiate(ctx);
+  ASSERT_TRUE(fine.instance) << fine.error;
+  EXPECT_FALSE(fine.refusal);
+}
+
 // A node that reads Records and writes a raster may have reach (with its entity rule): it bounds what the node does to
 // its raster inputs, and the table is read whole. Such a node builds, lowers and instantiates.
 TEST(Records, ANodeThatReadsRecordsMayHaveReach) {
@@ -3407,6 +3465,43 @@ TEST(Sizing, ANodeThatCannotBeSizedFailsTheFrameOnlyWhereItIsProduced) {
               std::string::npos)
         << name(a) << ": " << in.error;
   }
+}
+
+// The frame loop routes a refusal by its type, never by its text: a node whose `sizes` gives an error, on a work the
+// instance records, is Unsizable and names the node.
+TEST(Refusals, AnUnsizableWorkIsTypedUnsizableAndNamesItsNode) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint_shared") return std::nullopt;
+    Implementation i = impl("t.tint_shared", "t.tint_shared", "", {"t.rgba16", "", {}}, generic);
+    i.exec.sizes = [](const SizeContext&) {
+      Sizes s;
+      s.error = "its pool is past every slot";
+      return s;
+    };
+    return i;
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.2f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  std::optional<std::uint32_t> node;
+  for (std::uint32_t v = 0; v < p.plan->nodes.size(); ++v)
+    if (p.plan->nodes[v].shape.kind == "t.tint_shared") node = v;
+  ASSERT_TRUE(node);
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+  ASSERT_FALSE(in.instance);
+  ASSERT_TRUE(in.refusal);
+  EXPECT_EQ(in.refusal->kind, Refusal::Kind::Unsizable);
+  EXPECT_EQ(in.refusal->node, *node);
+  EXPECT_EQ(in.refusal->pass, Refusal::kUnknown);
+  // Under a hit the node is never sized: no refusal at all.
+  FixedResolver read(w.td->device(), Answer::Read);
+  const Instantiated hit = instantiate(w.context(g, p.canonical, *p.plan, pr, read));
+  ASSERT_TRUE(hit.instance) << hit.error;
+  EXPECT_FALSE(hit.refusal);
 }
 
 TEST(Sizing, AHitIsNeverSizedWhereItsImplementationLaysItsOutputsOut) {

@@ -1407,6 +1407,51 @@ TEST(DispatchBound, OnAppleTileAnAbsentDispatchNsIsTheClassDefault) {
   EXPECT_NE(in.error.find("dispatch_ns 8000000"), std::string::npos) << in.error;
 }
 
+// The frame loop routes a refusal by its type, never by its text: a dispatch above the bound at its finest chunk on
+// apple_tile is DispatchBound, naming its node and pass template with its estimate at that chunk and the bound; so is a
+// regional work in parts that the time rule would cut (its finest chunk is the whole raster).
+TEST(Refusals, AboveTheBoundIsTypedDispatchBoundWithItsNodePassAndBothFigures) {
+  Runs apple(DeviceClass::AppleTile);
+  const auto node_of = [](const Plan& p, const std::string& kind) {
+    for (std::uint32_t v = 0; v < p.nodes.size(); ++v)
+      if (p.nodes[v].shape.kind == kind) return v;
+    return Refusal::kUnknown;
+  };
+  // t.rcost: one row whose worst holds 1,000 items, 1 + 1 + 100 us; t.list: its finest chunk of 8 items, 1 + 80 us.
+  for (const auto& [kind, params, estimate] : std::vector<std::tuple<std::string, Params, std::uint64_t>>{
+           {"t.rcost", costed(0, 64'000, 1'000), us(102)}, {"t.list", items(100), us(81)}}) {
+    const Graph g = chain(*apple.snapshot(), {{kind, params}});
+    const ResolvedPreset pr = apple.preset({{"dispatch_ns", 50'000}});
+    const Planned p = plan_of(g, pr, apple.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(apple.td->device(), Answer::Keep);
+    const Instantiated in = instantiate(apple.context(g, p.canonical, *p.plan, pr, res));
+    ASSERT_FALSE(in.instance) << kind;
+    ASSERT_TRUE(in.refusal) << kind;
+    EXPECT_EQ(in.refusal->kind, Refusal::Kind::DispatchBound) << kind;
+    EXPECT_EQ(in.refusal->node, node_of(*p.plan, kind)) << kind;
+    EXPECT_EQ(in.refusal->pass, 0u) << kind;
+    EXPECT_EQ(in.refusal->estimate_ps, estimate) << kind;
+    EXPECT_EQ(in.refusal->bound_ps, us(50)) << kind;
+  }
+  // t.rbytes in four parts under a 4 KiB slot, which 17 us would cut into rows of 16: its whole pass, 1 + 64 us.
+  GraphBuilder b(*apple.snapshot());
+  b.picture(b.add("t.rbytes", reach(0), {{Input::of(b.add("t.fill", den1()))}}));
+  const Graph g = built(b.build());
+  const ResolvedPreset pr = apple.preset({{"slot_bytes_limit", 4096}, {"dispatch_ns", 17'000}});
+  const Planned p = plan_of(g, pr, apple.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(apple.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(apple.context(g, p.canonical, *p.plan, pr, res));
+  ASSERT_FALSE(in.instance);
+  ASSERT_TRUE(in.refusal);
+  EXPECT_EQ(in.refusal->kind, Refusal::Kind::DispatchBound);
+  EXPECT_EQ(in.refusal->node, node_of(*p.plan, "t.rbytes"));
+  EXPECT_EQ(in.refusal->pass, 0u);
+  EXPECT_EQ(in.refusal->estimate_ps, us(65));
+  EXPECT_EQ(in.refusal->bound_ps, us(17));
+}
+
 // A combine is handed the extent and count of the one pass it combines: two passes naming the same combine are refused
 // by name, both named, rather than the later silently taking it.
 TEST(DispatchBound, TwoPassesNamingOneCombineAreRefusedByName) {
