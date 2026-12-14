@@ -122,34 +122,86 @@ def test_an_updater_added_to_another_handle_does_not_move_a_handles_draws(pld_ir
     assert len(alone) == 1 and alone == beside
 
 
-def test_an_item_inserted_before_a_do_does_not_move_its_draws(pld_ir):
-    """A Do's place is its callable's name and its place among the Dos with that name, not its
-    place on the timeline: an item inserted before it, the Do still at its frame, leaves its
-    draws as they were."""
+def _served(make):
+    """`make()`'s scene recorded, forced to bake: the keys handed `entropy.serving`, each with
+    the draws its call made (`draw` appends them)."""
+    keys, draws = [], []
+    real = entropy.serving
+
+    def serving(key):
+        keys.append(key)
+        draws.append([])
+        return real(key)
+
+    def draw():
+        draws[-1].append(np.random.default_rng().random())
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(entropy, "serving", serving)
+        s = make(draw)
+        with bake.forced(s):
+            bake.record(s)
+    return list(zip(keys, draws, strict=True))
+
+
+def _scene_after(lead, with_do=True):
+    from palladion import AddUpdater
     from palladion.timeline import Sequential, Wait
 
     from .test_bake import scene
 
-    def draws(split):
-        got = []
+    def make(draw):
+        d, e = dot("d"), dot("e", 0.5)
 
-        def jitter():
-            got.append(np.random.default_rng().random())
+        def step(m, dt):
+            draw()
+            m.shift(C.RIGHT * dt)
 
-        d = dot("d")
-        d.add_updater(lambda m, dt: m.shift(C.RIGHT * dt))
-        lead = [Wait(0.1), Wait(0.1)] if split else [Wait(0.2)]  # the Do at 0.2 s either way
-        s = scene(d, timeline=Sequential(*lead, Do(jitter), Wait(0.1)))
-        with bake.forced(s):
-            bake.record(s)
-        return got
+        def note():
+            draw()
 
-    alone, after_an_insert = draws(False), draws(True)
-    assert len(alone) == 1 and alone == after_an_insert
+        tail = [Wait(0.3), Do(note), Wait(0.1)] if with_do else [Wait(0.3)]
+        return scene(d, e, timeline=Sequential(*lead(e), AddUpdater(d, step), *tail))
+
+    return make
+
+
+def _runs(served):
+    return [(k[1], k[2], k[3], tuple(v)) for k, v in served if k[2].startswith("('run'")]
+
+
+def _dos(served):
+    return [(k, tuple(v)) for k, v in served if k[2].startswith("('do'")]
+
+
+def test_a_play_inserted_before_a_run_and_a_do_moves_none_of_their_draws(pld_ir):
+    """A run's call is keyed by its frame less the run's first frame, and a Do by its name: a
+    1 s play inserted before both shifts every frame they run at and none of their draws."""
+    from palladion.timeline import Wait
+
+    alone = _served(_scene_after(lambda e: [Wait(0.1)]))
+    after_a_play = _served(_scene_after(lambda e: [Wait(0.1), e.animate(run_time=1.0).shift(C.RIGHT)]))
+    assert len(_runs(alone)) >= 4 and _runs(alone) == _runs(after_a_play)
+    assert len(_dos(alone)) == 1 and _dos(alone) == _dos(after_a_play)
+
+
+def test_a_run_after_a_span_off_the_frame_grid_draws_as_after_one_on_it(pld_ir):
+    """The relative index is the difference of two frames the solve placed on the frame grid,
+    so a run whose exact start falls between frames (after a 0.25 s wait at 10 fps) is indexed
+    from the frame it starts on: its calls' indices run 0, 1, 2, ... and draw as the same run's
+    after a span on the grid, whatever frame the solve rounded its start to."""
+    from palladion.timeline import Wait
+
+    on = _runs(_served(_scene_after(lambda e: [Wait(0.2)], with_do=False)))
+    off = _runs(_served(_scene_after(lambda e: [Wait(0.25)], with_do=False)))
+    assert [r[0] for r in on] == list(range(len(on)))
+    assert [r[0] for r in off] == list(range(len(off)))
+    common = min(len(on), len(off))
+    assert common >= 3 and on[:common] == off[:common]
 
 
 # the keys the loop hands `entropy.serving` for `_keyed_scene`: the scene's lock directory, the
-# frame, the call's place (a run: its handle, its place among the handle's runs, its calls' keys
+# frame part (a run's call: its frame less the run's first; a Do: none), the call's place (a run: its handle, its place among the handle's runs, its calls' keys
 # and their side; a Do: its callable's qualified name and its place among the Dos with that name),
 # the place's occurrence in the frame and the callout
 _SEED = "scene:python/palladion/animation/tests/test_bake.lock"  # `scene` is test_bake's
@@ -158,8 +210,8 @@ _RUN = "('run', 'key:d#0', 0, ('Fraction(1, 1)',), {})"
 _LOOP_KEYS = [
     (_SEED, 0, _RUN.format("'inf'"), 0, 0),  # the first frame's call at dt 0, after the instant
     (_SEED, 1, _RUN.format("'-inf'"), 0, 0),  # each later frame's step, before every instant
-    (_SEED, 2, _RUN.format("'-inf'"), 0, 0),
-    (_SEED, 2, "('do', '_keyed_scene.<locals>.<lambda>', 0)", 0, 0),  # the Do at 0.2 s: its name, the first
+    (_SEED, 2, _RUN.format("'-inf'"), 0, 0),  # (the run's frames less its first, 0: it starts with the scene)
+    (_SEED, "", "('do', '_keyed_scene.<locals>.<lambda>', 0)", 0, 0),  # the Do at 0.2 s: its name, no frame
     (_SEED, 3, _RUN.format("'-inf'"), 0, 0),
 ]
 

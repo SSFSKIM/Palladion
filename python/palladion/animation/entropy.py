@@ -4,7 +4,8 @@ A step or a `Do` that makes a generator with no seed (`random.Random()`, `random
 `numpy.random.default_rng()`, `RandomState()`, `np.random.seed()`, a bit generator), or that
 reads `secrets.randbits`, `random.SystemRandom` or `os.urandom`, draws from the operating
 system in Manim. Inside a baked call the draw is served instead from a stream keyed by the
-scene (`bake.scene_seed`: its lock directory, relative to its checkout), the frame, the
+scene (`bake.scene_seed`: its lock directory, relative to its checkout), the frame (a run's
+call: its frame less the run's first frame; none for a Do, which its place names), the
 call's place (a run's: its handle, its position among the handle's runs, its updaters and its
 side of the frame's instants; a Do's: its callable's qualified name and its position among the
 Dos with that name), the place's occurrence in the frame, the callout (0 until a frame has more
@@ -32,8 +33,10 @@ of one scene at once (two agents, one temp directory) would otherwise make the s
 
 Stability: what moves a scene's draws. Every later change is judged against this text.
 - Stable under adding or removing updaters on existing objects, and under inserting or
-  removing plays and waits that leave a call at its frame (the frame is part of the key, so
-  an item that shifts a call to another frame changes that call's draws).
+  removing plays and waits. A run's call is keyed by its frame less the run's first frame,
+  both whole frames the solve placed on the frame grid, and a Do by its name, not its frame.
+  The cost: a run lengthened or shortened at its start, or by an item inserted inside its
+  span, shifts its own draws after that point.
 - Moves under: inserting an object earlier in the tree when handles have no node key (they are
   keyed by their node's index: set a node key); inserting earlier a Do whose callable has the
   same qualified name (lambdas share one: name the Do's function to keep its draws apart);
@@ -79,10 +82,10 @@ _SEP = b"\x1f"
 
 
 def stream(key: tuple, ordinal: int, n: int) -> bytes:
-    """`n` bytes of draw `ordinal` under `key` (scene, frame, place, the place's occurrence in
-    the frame, callout: `bake.Builder._key`): SHAKE-256 of the key's parts, each as UTF-8 text,
-    then the ordinal as 8 little-endian bytes, the parts separated by 0x1F. Pinned by a test: a
-    change here changes every served draw."""
+    """`n` bytes of draw `ordinal` under `key` (scene, frame part, place, the place's
+    occurrence in the frame, callout: `bake.Builder._key`): SHAKE-256 of the key's parts, each
+    as UTF-8 text, then the ordinal as 8 little-endian bytes, the parts separated by 0x1F.
+    Pinned by a test: a change here changes every served draw."""
     head = _SEP.join(str(part).encode("utf-8") for part in key)
     return hashlib.shake_256(head + _SEP + ordinal.to_bytes(8, "little")).digest(n)
 

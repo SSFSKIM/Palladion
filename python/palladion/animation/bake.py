@@ -731,14 +731,15 @@ class Builder:
         # a working value each later call starts from, as Manim's next call does
         self.carried: dict = {}
 
-    def call(self, handle, steps, frame: int, place=None) -> dict:
+    def call(self, handle, steps, frame: int, place=None, at=None) -> dict:
         """Runs `steps`, each `(fn, dt)` (`dt` None for an updater that takes none), in order on
         `handle` itself (M1's section 4.1: its own class, members and Python state), with the
         SDK's primitives journalling into one call context (`callform.Call`), and returns
         `(id(node), prop) -> (node, components)` for each property they wrote; `origin` then
         names the updater whose step made each value. `place` names the call among its frame's
         (the loop's: the run, its calls' keys and their side), for the entropy stream's key;
-        by default the updaters' names."""
+        by default the updaters' names. `at` is the key's frame part (the loop's: the frame less
+        the run's first frame), by default `frame`."""
         who = [None]
         if place is None:
             place = ("call", tuple(_updater_name(fn) for fn, _ in steps))
@@ -748,7 +749,7 @@ class Builder:
         whole = self.watch is None or not self.per_frame
         if not whole:
             self.frame_calls.extend(fn for fn, _ in steps)
-        key = self._key(frame, place)
+        key = self._key(frame, place, frame if at is None else at)
         with _context(self.source, lambda: _updater_name(who[0]), handle, watch, self.carried, whole, key) as call:
             for fn, dt in steps:
                 who[0] = fn
@@ -780,17 +781,18 @@ class Builder:
         _merge(self.carried, call.carry)  # once nothing more refuses the call
         return written
 
-    def _key(self, frame: int, place) -> tuple:
+    def _key(self, frame: int, place, at) -> tuple:
         """The entropy stream's key of a call at `place` in `frame` (`entropy.stream`): the
-        scene, the frame, the place, its occurrence among the frame's calls at that place
-        (a non-static wait's first frame calls a handle twice on one side), and the callout
-        (0 until a frame makes more than one)."""
+        scene, `at` (the loop's: a run's call, its frame less the run's first frame; a Do's,
+        "", its place naming it), the place, its occurrence among the frame's calls at that
+        place (a non-static wait's first frame calls a handle twice on one side), and the
+        callout (0 until a frame makes more than one)."""
         if frame != self._frame:
             self._frame, self._occurred = frame, {}
         place = repr(place)
         n = self._occurred.get(place, 0)
         self._occurred[place] = n + 1
-        return (self.seed, frame, place, n, 0)
+        return (self.seed, at, place, n, 0)
 
     def settle(self, frame: int) -> None:
         """After a frame's calls (the loop's builder, `per_frame`): the SDK state of the handles no
@@ -804,12 +806,13 @@ class Builder:
             names = ", ".join(dict.fromkeys(_updater_name(fn) for fn in calls)) or "a call"
             _refuse_sdk_writes(written, lambda: f"a call of frame {frame} ({names})")
 
-    def run_do(self, item, frame: int = 0, place=None) -> None:
+    def run_do(self, item, frame: int = 0, place=None, at=None) -> None:
         """Runs `item`'s callable (a `Do`) in a call context of its own, its reads served as a
         step's; it may change Python state only (a handle's base is refused, as after the
-        timeline). `frame` and `place` (the loop's: the item's root child index) key its
-        entropy stream, as a step's."""
-        key = self._key(frame, place if place is not None else ("do", item._text()))
+        timeline). `place` (the loop's: its callable's name and its place among the Dos with
+        that name) and `at` (the loop's: "", the place naming the Do; by default `frame`) key
+        its entropy stream, as a step's."""
+        key = self._key(frame, place if place is not None else ("do", item._text()), frame if at is None else at)
         with _context(self.source, item._text, None, self.watch or _Watch(()), self.carried, key=key) as call:
             _CALL.base = sys._getframe()
             try:
@@ -1929,7 +1932,7 @@ class _Loop:
             self._calls(calls[:cut], index, k, BEFORE)
             for d in dos.get(k, ()):  # among the frame's instants, in the timeline's order
                 self.working.side, self.working.reader = _root_index(self.compiler, d), d._text()
-                self.builder.run_do(d, k, self.place[id(d)])
+                self.builder.run_do(d, k, self.place[id(d)], "")  # its place names it, not its frame
             self._calls(calls[cut:], index, k, AFTER)
             self.builder.settle(k)
             for key, v in self.working.values.items():
@@ -1994,8 +1997,12 @@ class _Loop:
                                      "which a bake does not draw yet: the copies' writes reach the picture through "
                                      "the live rule, not built yet.")
             self.current = (run, k)
+            # the key's frame part: the call's frame less its run's first frame, both solved on the
+            # frame grid (whole frames: no rounding of the bake's own), so a play or a wait before
+            # the run moves none of its draws
             writes = self.builder.call(run.handle, steps, k, self.place[id(run)] + (tuple(repr(g.key) for g in group),
-                                                                                    repr(at(c))))
+                                                                                    repr(at(c))),
+                                       k - self.frames[index[id(run)]][0])
             self._refuse_held(run, k)  # also where the call wrote nothing
             for key, (node, value) in writes.items():
                 fn = self.builder.origin(key)  # the updater whose step made the value
