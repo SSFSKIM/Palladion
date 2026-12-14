@@ -290,13 +290,26 @@ void register_short_view(Registry& r, U step) {
   }
 }
 
-void overflow_view(gpu::Device& d, const InstanceContext& ctx, Instantiated& inst,
+void overflow_view(gpu::Device& d, gpu::trace::TraceDevice* trace, const InstanceContext& ctx, Instantiated& inst,
                    const std::shared_ptr<gpu::Frame>& frame, Result& result, U step) {
   const auto& u = inst.instance->units.front();
   std::string why;
   ASSERT_TRUE(prepare(*inst.instance, 0, *frame, ctx, &why)) << why;
   auto rec = d.record(frame, u.graph, u.bindings, u.labels);
   ASSERT_TRUE(record(*inst.instance, 0, *rec, d, ctx, &why)) << why;
+  if (trace) {
+    ASSERT_NO_FATAL_FAILURE(trace_inputs(*trace, *rec, *inst.instance, *ctx.plan, false));
+    // Trace executes no shader. Simulate a demand for 101 nodes against
+    // the one-record pool; the native case reads only real GPU reports.
+    for (const auto& j : u.judged) {
+      const auto& w = inst.instance->works[j.work];
+      if (w.nodes.front()->params[2].u != step) continue;
+      const std::array<U, 4> words{8, 8, 800, 0};
+      auto data = trace->bytes(*rec, j.readbacks.at(0));
+      ASSERT_GE(data.size(), sizeof words);
+      std::memcpy(data.data(), words.data(), sizeof words);
+    }
+  }
   UnitOutcome out(u.graph.segments.size());
   std::vector<gpu::SegmentRef> refs;
   for (U k = 0; k < out.size(); ++k) refs.push_back({rec, k});
@@ -320,6 +333,7 @@ void overflow_view(gpu::Device& d, const InstanceContext& ctx, Instantiated& ins
   });
   const auto serial = d.submit(refs);
   ASSERT_NE(serial, 0u) << rec->refusal();
+  if (trace) trace->completeAll();
   const auto done = d.wait(serial);
   ASSERT_EQ(done.outcome, gpu::Outcome::Completed) << done.what;
   ASSERT_EQ(d.errorCount(), 0u);
@@ -346,6 +360,16 @@ void overflow_view(gpu::Device& d, const InstanceContext& ctx, Instantiated& ins
   const auto& next = retrying.instance->units.front();
   ASSERT_EQ(next.continues, 0u);
   ASSERT_EQ(next.judged.size(), steps);
+  A rebuilt = 0;
+  for (const auto& j : next.judged) {
+    const auto& w = retrying.instance->works.at(j.work);
+    if (w.nodes.front()->params[2].u != step) continue;
+    const auto& slots = w.fragment->slots;
+    const auto nodes = std::ranges::find(slots, "nodes", &SlotTemplate::role);
+    ASSERT_NE(nodes, slots.end());
+    rebuilt = w.sizes.slots.at(nodes - slots.begin()) / 32;
+  }
+  ASSERT_EQ(rebuilt, out.at(*failed).verdict.demands[0].second);
   // Never accept an ID result from the condemned suffix. Only an earlier
   // successful segment with a carried pick can survive into this attempt.
   for (U i = 0; i < next.slots.size(); ++i) {
@@ -382,7 +406,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   if (cycle.enabled)
     ASSERT_TRUE(r.add_tuning({"recycle_views", [](const gpu::DeviceFacts&, gpu::DeviceClass) { return 1ull; }, {0, 1}}));
   if (cycle.fail != UINT32_MAX) {
-    ASSERT_TRUE(cycle.enabled && !trace && cycle.fail < steps);
+    ASSERT_TRUE(cycle.enabled && cycle.fail < steps);
     ASSERT_NO_FATAL_FAILURE(register_short_view(r, cycle.fail));
   } else if (control) {
     ASSERT_NE(trace, nullptr);
@@ -460,7 +484,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   ASSERT_TRUE(a.frame) << a.what;
   result.entity.clear();
   if (cycle.fail != UINT32_MAX)
-    ASSERT_NO_FATAL_FAILURE(overflow_view(d, ctx, inst, a.frame, result, cycle.fail));
+    ASSERT_NO_FATAL_FAILURE(overflow_view(d, trace, ctx, inst, a.frame, result, cycle.fail));
   const auto& u = inst.instance->units.front();
   if (cycle.enabled) {
     U pieces = 0;
@@ -505,7 +529,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   }
   std::cout << "composite: " << view.active() << " active tiles, " << view.run_bytes()
             << " run bytes, unit reservation " << u.reservation.total() << "\n";
-  if (trace) ASSERT_NO_FATAL_FAILURE(testing::check_scratch(*inst.instance, control));
+  if (trace) ASSERT_NO_FATAL_FAILURE(testing::check_scratch(*inst.instance, control, cycle.fail == UINT32_MAX ? 1u : 2u));
   ASSERT_TRUE(prepare(*inst.instance, 0, *a.frame, ctx, &why)) << why;
   auto rec = d.record(a.frame, u.graph, u.bindings, u.labels);
   ASSERT_TRUE(record(*inst.instance, 0, *rec, d, ctx, &why)) << why;
@@ -638,6 +662,29 @@ TEST(ViewControlTrace, FourMoversWithFixedCameraAndCards) {
     auto trace = gpu::trace::TraceDevice::create(cls);
     ASSERT_NO_FATAL_FAILURE(check_movers(trace->device(), trace.get()));
     EXPECT_EQ(trace->device().errorCount(), 0u);
+    EXPECT_EQ(trace->lifetimeViolations(), 0u);
+  }
+}
+
+TEST(ViewControlTrace, RecycledViews) {
+  const perf::w3d::Workload workload;
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
+  const auto bytes = snapshot(workload, Shot::Movers);
+  ir::Diagnostics diagnostics;
+  auto desc = scene::describe_snapshot(bytes, diagnostics);
+  ASSERT_TRUE(desc);
+  for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+    auto trace = gpu::trace::TraceDevice::create(cls);
+    auto& d = trace->device();
+    TestStore cache(d);
+    ShapeCache shapes;
+    for (U k : {UINT32_MAX, 0u, 1u, 7u}) {
+      SCOPED_TRACE(k);
+      Result actual;
+      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace.get(), desc, resources, cache, shapes, {}, actual,
+                                        Fold::Whole, Arithmetic::Pinned, false, false, {true, k}));
+    }
+    EXPECT_EQ(d.errorCount(), 0u);
     EXPECT_EQ(trace->lifetimeViolations(), 0u);
   }
 }

@@ -32,7 +32,7 @@ inline void register_undeclared(graph::Registry& r) {
 
 // Inspect the physical bindings the resolve actually sees, not the number of
 // logical declarations. Retrying can change the size of only some views.
-inline void check_scratch(const graph::Instance& instance, bool control) {
+inline void check_scratch(const graph::Instance& instance, bool control, unsigned expected_sizes = 1) {
   const auto& u = instance.units.front();
   std::set<std::uint32_t> heads, nodes, counters;
   std::set<std::uint64_t> head_sizes, node_sizes;
@@ -68,7 +68,7 @@ inline void check_scratch(const graph::Instance& instance, bool control) {
             << " plane sizes=" << head_sizes.size() << " node pools=" << nodes.size()
             << " node sizes=" << node_sizes.size() << " counter slots=" << counters.size()
             << " scratch bytes=" << u.reservation.scratch << "\n";
-  EXPECT_EQ(node_sizes.size(), 1u);  // equal node capacities in these fixtures, even on replay
+  EXPECT_EQ(node_sizes.size(), expected_sizes);
   EXPECT_EQ(heads.size(), control ? views : head_sizes.size()) << "private head/count/ticket planes";
   EXPECT_EQ(nodes.size(), control && rewrites_nodes ? views : node_sizes.size()) << "duplicate private node pools";
   EXPECT_EQ(counters.size(), views) << "bump headers must stay distinct across the recording";
