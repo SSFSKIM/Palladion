@@ -714,6 +714,84 @@ TEST(LifetimeLocal, ARenderPassOpenedOnTheListIsCheckedToo) {
   }
 }
 
+// The per-lifetime fill (InstanceContext::lifetime_fill), structurally on the trace device, which runs no kernel:
+// today's 3D frame at 8 steps with the view's "heads" declared. Every Scratch byte slot reuse made hold several
+// lifetimes gets a Fill before the first use of each, that use a whole Write of the same slot; the patterns differ per
+// lifetime and per fill; off, or with reuse off, there is none; and the instance records and completes.
+TEST(LifetimeLocal, TheLifetimeFillGoesBeforeEachLifetimesFirstWrite) {
+  ExecOptions o;
+  o.wrap = lifetime_local("standin.abuf", 5);
+  World w(true, DeviceClass::AppleTile, o);
+  w.width = 320;
+  w.height = 180;
+  const Graph g = built(today_3d(*w.snapshot(), 8));
+  const ResolvedPreset pr = w.preset({{"lists_per_frame", 4}, {"stream_steps", 1}}, 8);
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  for (const std::uint32_t fill : {0u, 1u, 2u})
+    for (const bool reuse : {false, true}) {
+      SCOPED_TRACE("fill " + std::to_string(fill) + (reuse ? ", reuse on" : ", reuse off"));
+      InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+      ctx.reuse_scratch = reuse;
+      ctx.lifetime_fill = fill;
+      const Instantiated in = instantiate(ctx);
+      ASSERT_TRUE(in.instance) << in.error;
+      const Unit& u = in.instance->units.back();
+      EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+      EXPECT_EQ(check_unit(u, DeviceClass::AppleTile), "");
+      std::map<std::uint32_t, std::uint32_t> fills;  // per slot
+      for (std::uint32_t q = 0; q < u.passes.size(); ++q) {
+        if (u.passes[q].kind != PassSite::Kind::LifetimeFill) continue;
+        const gpu::PassDecl& f = u.graph.passes[q];
+        ASSERT_EQ(f.kind, gpu::PassKind::Fill);
+        ASSERT_EQ(f.useCount, 1u);
+        const std::uint32_t s = u.graph.uses[f.firstUse].slot;
+        EXPECT_EQ(u.graph.slots[s].memory, gpu::Memory::Scratch);
+        EXPECT_EQ(u.graph.slots[s].kind, gpu::SlotKind::Bytes);
+        EXPECT_EQ(u.passes[q].pattern, lifetime_fill_pattern(fill, fills[s]));
+        ++fills[s];
+        // The next pass that is no fill uses the slot first in its lifetime, by a whole Write.
+        std::uint32_t n = q + 1;
+        while (n < u.passes.size() && u.passes[n].kind == PassSite::Kind::LifetimeFill) ++n;
+        ASSERT_LT(n, u.passes.size());
+        bool written = false;
+        for (std::uint32_t i = u.graph.passes[n].firstUse; i < u.graph.passes[n].firstUse + u.graph.passes[n].useCount; ++i)
+          written |= u.graph.uses[i].slot == s && u.graph.uses[i].access == gpu::Access::Write && !u.parts[i].parts &&
+                     !u.parts[i].rows;
+        EXPECT_TRUE(written) << u.labels.passes[q] << " before " << u.labels.passes[n];
+      }
+      if (!fill || !reuse) {
+        EXPECT_TRUE(fills.empty());
+        continue;
+      }
+      // The heads: one slot holding all eight views' lifetimes, filled eight times with eight patterns.
+      std::size_t heads = 0;
+      for (const auto& [s, n] : fills)
+        if (u.labels.slots[s].find(".heads") != std::string::npos) {
+          ++heads;
+          EXPECT_EQ(n, 8u) << u.labels.slots[s];
+        }
+      EXPECT_EQ(heads, 1u);
+      std::set<std::uint32_t> mine;
+      for (const auto& [s, n] : fills)
+        for (std::uint32_t k = 0; k < n; ++k) mine.insert(lifetime_fill_pattern(fill, k));
+      EXPECT_EQ(mine.size(), std::max_element(fills.begin(), fills.end(), [](auto& a, auto& b) { return a.second < b.second; })->second);
+      Runner run(*w.td);
+      std::string e;
+      const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+      ASSERT_FALSE(out.empty()) << e;
+      EXPECT_EQ(all_completed(out), "");
+      run.release();
+    }
+  // Two fills share no pattern, so each lifetime's unwritten words differ between them.
+  for (std::uint32_t k = 0; k < 8; ++k)
+    for (std::uint32_t j = 0; j < 8; ++j) EXPECT_NE(lifetime_fill_pattern(1, k), lifetime_fill_pattern(2, j));
+  std::set<std::uint32_t> eight;
+  for (std::uint32_t k = 0; k < 8; ++k) eight.insert(lifetime_fill_pattern(1, k));
+  EXPECT_EQ(eight.size(), 8u);
+}
+
 TEST(ShutterStorage, JudgedAccumulatorNeverStraddlesItsProducersVerdict) {
   ExecOptions opts;
   opts.replace = [](const std::string& kind) -> std::optional<Implementation> {

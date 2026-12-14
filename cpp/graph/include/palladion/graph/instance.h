@@ -276,7 +276,18 @@ struct InstanceContext {
   /// node, which it supersedes; `timed` still sets the order. Off by default; it is not tuning and enters no key and no
   /// plan, so no production path pays for it.
   bool time_each_dispatch = false;
+  /// Check-only (graph-check's per-lifetime fill, modelled on time_each_dispatch: off by default, not tuning, in no key,
+  /// hash or plan). Nonzero: with reuse_scratch, a Fill pass (PassSite::Kind::LifetimeFill) goes before the first use
+  /// of each lifetime of every Scratch byte slot that reuse made hold more than one, filling its words with
+  /// lifetime_fill_pattern(lifetime_fill, the lifetime's index in the slot). A read of a word its own lifetime never
+  /// wrote then depends on the fill, where the layer's poison at bind reaches only a slot's first lifetime. Not at the
+  /// gpu layer: a regional band's Write stays a Write, and poisoning every Write would wipe earlier bands' rows.
+  std::uint32_t lifetime_fill = 0;
 };
+
+/// The 32-bit word InstanceContext::lifetime_fill fills lifetime `lifetime` of a reused slot with, under fill `fill`:
+/// different for every lifetime and every fill.
+std::uint32_t lifetime_fill_pattern(std::uint32_t fill, std::uint32_t lifetime);
 
 /// How one pass template of a work is cut under dispatch_ns (Cost, CutAxis): the extent of its axis (rows of the
 /// raster for a regional work, its CutAxis's count otherwise, 1 with no axis) and the most units one chunk may hold.
@@ -317,7 +328,7 @@ struct Work {
 };
 
 struct PassSite {
-  enum class Kind : std::uint8_t { Work, HandOff, Timestamp };
+  enum class Kind : std::uint8_t { Work, HandOff, Timestamp, LifetimeFill /* InstanceContext::lifetime_fill */ };
   Kind kind = Kind::Work;
   std::uint32_t work = 0;
   std::uint32_t tmpl = 0, repetition = 0, count = 1;
@@ -333,6 +344,8 @@ struct PassSite {
   /// picoseconds; `estimated` false where the template declares none (a Copy or Fill pass declares none).
   std::uint64_t estimate_ps = 0;
   bool estimated = false;
+  /// Kind::LifetimeFill: the word its Fill writes over its one use's slot (lifetime_fill_pattern).
+  std::uint32_t pattern = 0;
 };
 
 /// A frame-local slot's key (gpu::SlotDecl::key) names its node and what it is, so it is the same in every instance and

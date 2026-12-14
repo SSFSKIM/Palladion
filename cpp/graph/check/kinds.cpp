@@ -1136,6 +1136,53 @@ void register_runs(Registry& r, std::uint64_t texel_ps) {
   }
 }
 
+void register_lifetime(Registry& r) {
+  Reg g{r, {}};
+  const auto kinds = sh::kinds();
+  // g.lifetime and g.lifetime.false: a picture through own scratch declared lifetime-local (SlotTemplate::
+  // lifetime_local): "stage" writes the picture's records into it whole, "touch" writes them again under a ReadWrite
+  // use, "unstage" reads them back into the output. Two in one unit share the scratch under reuse. g.lifetime.false is
+  // the per-lifetime fill's negative control: its declaration is false, since "stage" and "touch" skip the last record,
+  // which "unstage" reads, so its output's last texel is whatever the slot held before its lifetime.
+  for (const bool lie : {false, true}) {
+    const std::string id = lie ? "g.lifetime.false" : "g.lifetime";
+    g.kind(stage6(id, {port("in", display())}, {}));
+    Implementation i;
+    i.kind = i.id = id;
+    i.forms = {"g.f32", "", {}};
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      SlotTemplate staging;
+      staging.role = "staging";
+      staging.lifetime_local = true;
+      f.slots = {staging};
+      f.passes = {pass("stage", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                  pass("touch", gpu::PassKind::Compute,
+                       {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), Access::ReadWrite, kC)}),
+                  pass("unstage", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+      return f;
+    };
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes s;
+      s.slots = {std::uint64_t(c.width) * c.height * 16};
+      return s;
+    };
+    i.exec.record = [lie, to = threads_1d(kinds, "csToBytes"), from = threads_1d(kinds, "csFromBytes")](RecordContext& c) {
+      const bool back = c.template_index == 2;
+      gpu::Pipeline* pl = pipe(c, back ? 1 : 0);
+      with_pass(c, pl, [&](Pass& p) {
+        const std::uint32_t n = c.width * c.height, t = back ? from[0] : to[0];
+        const std::uint32_t written = back || !lie ? n : n - 1;
+        RecordsPush push = back ? RecordsPush{p.address(0), c.width, 0, n, 0, 0, p.handle(1)}
+                                : RecordsPush{p.address(1), c.width, 0, written, 0, p.handle(0), 0};
+        dispatch(p, pl, push, groups(written, pl->groupThreads() == t ? t : 0));
+      });
+    };
+    g.impl(std::move(i), {{kinds, "csToBytes"}, {kinds, "csFromBytes"}});
+    g.line(id, id);
+  }
+}
+
 void register_shutter(Registry& r) {
   Reg g{r, {}};
   const auto module = sh::shutter();

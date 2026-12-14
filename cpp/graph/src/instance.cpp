@@ -261,6 +261,83 @@ void reuse_scratch(Unit& u, gpu::DeviceClass cls, const std::vector<std::uint8_t
     for (auto& s : j.readbacks) s = compact[s];
 }
 
+std::uint32_t pattern_mix(std::uint32_t a, std::uint32_t b) {
+  std::uint32_t x = (a * 0x9E3779B1u) ^ ((b + 0x7F4A7C15u) * 0x85EBCA77u);
+  x ^= x >> 16;
+  x *= 0x7FEB352Du;
+  x ^= x >> 15;
+  x *= 0x846CA68Bu;
+  x ^= x >> 16;
+  return x;
+}
+
+/// InstanceContext::lifetime_fill: a Fill pass before the first use of each lifetime of each Scratch byte slot reuse
+/// made hold several (`slot_of`: each slot as it was, the physical slot it became; `first_use`: each one's first use,
+/// by the uses' order, which reuse keeps). The lists keep their passes and gain the fills before them.
+void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const std::vector<std::uint32_t>& first_use,
+                    std::uint32_t fill) {
+  gpu::PassGraph& g = u.graph;
+  std::vector<std::vector<std::uint32_t>> lifetimes(g.slots.size());  // per physical slot: its slots' first uses
+  for (std::uint32_t s = 0; s < slot_of.size(); ++s)
+    if (first_use[s] != kNone) lifetimes[slot_of[s]].push_back(first_use[s]);
+  std::vector<std::uint32_t> pass_of(g.uses.size());
+  for (std::uint32_t p = 0; p < g.passes.size(); ++p)
+    for (std::uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i) pass_of[i] = p;
+  std::vector<std::vector<std::pair<std::uint32_t, std::uint32_t>>> before(g.passes.size());  // (slot, lifetime)
+  bool any = false;
+  for (std::uint32_t s = 0; s < g.slots.size(); ++s) {
+    const gpu::SlotDecl& d = g.slots[s];
+    if (lifetimes[s].size() < 2 || d.kind != gpu::SlotKind::Bytes || d.memory != gpu::Memory::Scratch || d.bytes < 4)
+      continue;
+    std::sort(lifetimes[s].begin(), lifetimes[s].end());
+    for (std::uint32_t k = 0; k < lifetimes[s].size(); ++k) before[pass_of[lifetimes[s][k]]].push_back({s, k});
+    any = true;
+  }
+  if (!any) return;
+  gpu::PassGraph out;
+  out.slots = std::move(g.slots);
+  out.segments = std::move(g.segments);
+  std::vector<UsePart> parts;
+  std::vector<std::string> labels;
+  std::vector<PassSite> sites;
+  std::vector<std::uint32_t> start(g.passes.size() + 1);
+  for (std::uint32_t p = 0; p < g.passes.size(); ++p) {
+    start[p] = std::uint32_t(out.passes.size());
+    for (const auto& [s, k] : before[p]) {
+      gpu::PassDecl f;
+      f.kind = gpu::PassKind::Fill;
+      f.firstUse = std::uint32_t(out.uses.size());
+      f.useCount = 1;
+      out.passes.push_back(f);
+      out.uses.push_back({s, gpu::Access::Write, gpu::kStageCopy});
+      parts.push_back({});
+      labels.push_back("lifetime-fill " + std::to_string(k) + " of " + u.labels.slots[s]);
+      PassSite site;
+      site.kind = PassSite::Kind::LifetimeFill;
+      site.pattern = lifetime_fill_pattern(fill, k);
+      sites.push_back(std::move(site));
+    }
+    gpu::PassDecl d = g.passes[p];
+    d.firstUse = std::uint32_t(out.uses.size());
+    for (std::uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i) {
+      out.uses.push_back(g.uses[i]);
+      parts.push_back(u.parts[i]);
+    }
+    out.passes.push_back(d);
+    labels.push_back(std::move(u.labels.passes[p]));
+    sites.push_back(std::move(u.passes[p]));
+  }
+  start[g.passes.size()] = std::uint32_t(out.passes.size());
+  for (gpu::ListDecl l : g.lists) {
+    const std::uint32_t a = start[l.firstPass], b = start[l.firstPass + l.passCount];
+    out.lists.push_back({a, b - a});
+  }
+  g = std::move(out);
+  u.parts = std::move(parts);
+  u.labels.passes = std::move(labels);
+  u.passes = std::move(sites);
+}
+
 class Build {
  public:
   Build(const InstanceContext& c, const Carry* carry) : ctx_(c), carry_(carry) {}
@@ -2107,8 +2184,12 @@ class Build {
                             ", not a whole Write: each of its lifetimes begins with one");
         }
     }
+    std::vector<std::uint32_t> first_use(g.slots.size(), kNone);  // per slot before reuse: its first use
+    for (std::uint32_t i = 0; i < g.uses.size(); ++i)
+      if (first_use[g.uses[i].slot] == kNone) first_use[g.uses[i].slot] = i;
     std::vector<std::uint32_t> slot_of;
     if (ctx_.reuse_scratch) reuse_scratch(u, cls_, declared, &slot_of);
+    if (ctx_.lifetime_fill && !slot_of.empty()) fill_lifetimes(u, slot_of, first_use, ctx_.lifetime_fill);
     if (std::find(declared.begin(), declared.end(), 1) != declared.end()) {
       u.no_header.assign(g.slots.size(), 0);
       for (std::uint32_t s = 0; s < declared.size(); ++s)
@@ -2160,6 +2241,8 @@ class Build {
 };
 
 }  // namespace
+
+std::uint32_t lifetime_fill_pattern(std::uint32_t fill, std::uint32_t lifetime) { return pattern_mix(fill, lifetime); }
 
 std::uint64_t PassCut::at(std::uint64_t units) const {
   using U = unsigned __int128;
@@ -2569,6 +2652,11 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
     }
     if (site.kind == PassSite::Kind::Timestamp) {
       if (!list->timestamp(p)) return fail(pass_name(u, p) + " was refused");
+      continue;
+    }
+    if (site.kind == PassSite::Kind::LifetimeFill) {
+      const std::uint64_t bytes = g.slots[g.uses[g.passes[p].firstUse].slot].bytes / 4 * 4;
+      if (!list->fill(p, 0, bytes, site.pattern)) return fail(pass_name(u, p) + " was refused");
       continue;
     }
     const Work& work = inst.works[site.work];
