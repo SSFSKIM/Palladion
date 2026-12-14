@@ -3,6 +3,8 @@
 # tests without the `gpu` label and run in `unit` and `unit-sanitize`.
 
 [[job]]
+# Shutter: one- and eight-step composites, stored and fused. Each poison pattern checks every acceptance
+# capture with scratch reuse against separate slots; the separate-slot bytes must match across patterns.
 # graph-check (M3 part 1): fused equals unfused with its control, insertion, identity groups, roots, the entity rule,
 # every tuning field's sweep, each of the nine pointwise kinds alone equal to the CPU's model word for word (a missing
 # run failing by name; its runs are among those the oracle and poison passes cross-check), and the whole job once under

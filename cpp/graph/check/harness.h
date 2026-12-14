@@ -33,7 +33,12 @@ struct Exec {
   std::shared_ptr<const Pipelines> pipelines;
   /// The trace device's: completes every pending submission (the test plays the GPU). Empty on a GPU: the runner waits.
   std::function<void()> settle;
+  /// Off forces separate slots for every run, including the shutter extension (poison control).
+  bool reuse_scratch = true;
   bool kernels = false;  // the device runs kernels, so the bytes mean something
+  /// The snapshot `pipelines` was warmed from, which the runs are planned against; null: world(). graph-cost's warming
+  /// arms set their salted copy of the world (salt.h).
+  std::shared_ptr<const RegistrySnapshot> registry;
 };
 /// Warms the world's pipelines on `device` (null, with `error`, when one cannot be made).
 std::optional<Exec> make_exec(gpu::Device& device, bool kernels, std::function<void()> settle, std::string* error);
@@ -45,7 +50,8 @@ struct Run {
   std::uint32_t pick = 0;  // the chooser's pick in every identity group
   std::uint32_t width = 128, height = 128;
   bool threads = true;  // a segment's lists on threads of their own
-  /// Extra slot-sized tuning values beyond the registered sweep are passed in `tuning` like any other.
+  std::uint32_t shutter_steps = 1;
+  bool reuse_scratch = true;
 };
 
 struct Capture {
@@ -62,6 +68,8 @@ struct Outcome {
   std::vector<std::string> kinds;            // per work: its node's kind ("" for a fused form)
   std::vector<std::string> passes;          // the frame unit's pass labels
   std::uint32_t units = 0, lists = 0, segments = 0, no_address = 0;  // no_address: passes flagged kPassNoAddress
+  std::uint32_t own_byte_slots = 0;  // physical frame-unit private byte slots
+  std::uint32_t own_textures = 0;  // physical frame-unit texture slots private to implementations
   std::uint64_t errors = 0;       // backend errors counted on the device during the run
   /// The bytes of the first root of `kind` on a node of kind `node` (any node when empty), or null.
   const std::vector<std::uint8_t>* find(RootKind kind, const std::string& node = {}) const;
