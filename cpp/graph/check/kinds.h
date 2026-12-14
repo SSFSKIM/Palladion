@@ -1,0 +1,108 @@
+// graph-check's test kinds with real kernels (C12 N3, M3 part 1; the plan's "M3 — Fusion, reuse and insertion on the
+// GPUs"): the `g.*` kinds, their forms, implementations and fused forms, over shaders/graph's kernels. For graph-check
+// and its CPU test only, in no production library (the plan's D19).
+//
+// Every implementation declares its pipelines (Executable::pipelines); they are made when the snapshot is warmed on a
+// device (Pipelines::warm), by an Owner before any frame (the threading model's rule 2), never in a record callback,
+// which takes them from RecordContext::pipelines in declared order.
+//
+//   forms     g.f32 RGBA32Float exact   g.h16 RGBA16Float roundHalf   g.u8 RGBA8Unorm roundUnorm8   g.u32 R32Uint exact
+//             g.f32b 16-byte records (a picture as bytes, cut into parts by slot_bytes_limit)
+//             g.ids 4-byte records in Readback memory (an ids port: the CPU reads an ids root directly)
+//             g.out 16-byte records in Readback memory (the output encode's root)
+//   stage 1   g.field {seed}: identity group g.field, members g.field.gpu (a kernel) and g.field.cpu (CPU work into a
+//             stream slot, copied to the texture): equal bytes, the CPU's being the reference
+//             g.pkg.texel {source, salt, mask}: a package-style data texel (kPassNoAddress), separate form, R32Uint
+//             g.pkg.texel.h16 {source, salt}: the same into a binary16 product (the wrapper's roundHalf)
+//   stage 6   g.source {seed}: hashed values, written in tiles (the dispatch split, `dispatch_limit`)
+//             g.shapes {seed, cell}: flat cells with entity ids (an ids port)
+//             g.<op>.<form> {p: 8 floats}, op mad (a*b+c), over (c+(1-a)*b), lerp; form h16, u8, f32: pointwise
+//             g.hw8.F<n>, g.hw16.F<n> {p0, p1, p2}: recorded, the fused kernels with the targets' own 8-bit or binary16
+//             pack and unpack in place of the forms' rounding (never a fused form; failing nothing)
+//             g.blur {radius} keep, identity at 0;  g.warp {k: 4 floats} remap;  both with an ids port
+//             g.tag {in, field (Data, optional)}: the picture with its w from the field
+//             g.tagf {in, field (Data, optional)}: the picture replaced by a float field
+//             g.throws {in}: its record callback throws (the harness's own test, in no arm)
+//             g.points {chain, seed}: the fusion control's inputs (exact.h's control_inputs), CPU work into a stream slot
+//             copied to the texture
+//             g.tobytes, g.frombytes: a picture through the byte form g.f32b, by bands (the product split)
+//             g.pkg.effect {source, gain, bias}: a package-style frame effect, separate form (and specialised: below)
+//             g.pkg.grain {source, amount} stochastic: a package-style frame effect drawing on its node's seed, into an
+//             8-bit product, separate form (and specialised: below)
+//             g.pkg.filter {source, radius} keep: a package-style frame filter (a max over its reach)
+//   stage 7   g.encode: the picture into Readback bytes, by bands; with target_memory 0 through a target and copies
+//   fused     g.fuse.F1 g.mad.h16 > g.over.f32          g.fuse.F2 g.over.u8 > g.lerp.f32
+//             g.fuse.F3 g.lerp.h16 > g.mad.u8 > g.over.f32   g.fuse.F4 g.mad.u8 > g.lerp.h16 > g.mad.f32
+//             g.fuse.effect_encode g.pkg.effect > g.encode: the effect's specialised form
+//             g.fuse.grain_encode g.pkg.grain > g.encode: the stochastic effect's specialised form
+// Every package-style kernel is pushed its node's seed (node_seed), in both forms.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "palladion/gpu/gpu.h"
+#include "palladion/ir/hash.h"
+#include "palladion/graph/registry.h"
+
+namespace palladion::graph::check {
+
+// ---- The CPU twins of the kernels' integers (shaders/graph/testops.slang, kinds.slang, pkgtypes.slang) ------------
+
+std::uint32_t mix(std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t d);
+float unit(std::uint32_t h);
+std::array<float, 4> source_texel(std::uint32_t x, std::uint32_t y, std::uint32_t seed);
+/// g.shapes at a pixel: its colour and its entity id.
+std::array<float, 4> shapes_texel(std::uint32_t x, std::uint32_t y, std::uint32_t seed, std::uint32_t cell);
+std::uint32_t shapes_id(std::uint32_t x, std::uint32_t y, std::uint32_t seed, std::uint32_t cell);
+std::uint32_t field_value(std::uint32_t x, std::uint32_t y, std::uint32_t seed);
+std::uint32_t hash_texel(std::uint32_t x, std::uint32_t y, std::uint32_t width, std::uint32_t salt, std::uint32_t mask,
+                         std::uint32_t seed);
+/// g.warp's inverse map at pixel (x, y): the nearest source texel, or false outside the frame.
+bool warp_source(std::uint32_t x, std::uint32_t y, const std::array<float, 4>& k, std::uint32_t width,
+                 std::uint32_t height, std::uint32_t& sx, std::uint32_t& sy);
+
+/// A node's seed: the first four bytes of its hash, little-endian (the seed every package-style kernel is pushed, in
+/// its separate and its specialised form alike).
+std::uint32_t node_seed(const ir::Hash& node_hash);
+
+/// What the harness gives every record callback and CPU work as the frame's data (InstanceContext::frame).
+struct CheckFrame {
+  std::uint32_t width = 0, height = 0;  // the frame's extent (CPU work has no raster of its own: CpuContext)
+};
+
+// ---- Threads per group -------------------------------------------------------------------------------------------
+
+/// An entry's threads per group along x, y and z: its [numthreads], as the module's reflection gives them
+/// (ShaderEntry.threads). Nothing here assumes 8x8 or 64: a dispatch covers its extent with the entry's own counts, and
+/// a one-dimensional dispatch takes the pipeline's product (Pipeline::groupThreads) when it equals the entry's x.
+/// Throws when the module describes no compute entry of that name: an error of registration, never of a record callback.
+using Threads = std::array<std::uint32_t, 3>;
+Threads threads(const std::shared_ptr<const gpu::ShaderModule>& m, std::string_view entry);
+/// The same, for an entry dispatched along x alone: throws unless its y and z counts are 1.
+Threads threads_1d(const std::shared_ptr<const gpu::ShaderModule>& m, std::string_view entry);
+
+// ---- Registration ------------------------------------------------------------------------------------------------
+
+/// The forms, kinds, implementations (each declaring its pipelines, Executable::pipelines), fused forms, preset lines
+/// and graph tuning fields above, on the builder. Throws on a refusal.
+void register_check(Registry& r);
+
+/// The fused forms of the fusion arm, each with its chain's kinds, in link order.
+struct Chain {
+  std::string fused;                  // g.fuse.F<n>
+  std::vector<std::string> links;     // the kinds
+  /// The recorded hardware-rounding kinds (fused_hw8.slang, fused_hw16.slang): the fused kernel with the 8-bit, or the
+  /// binary16, products rounded by the target's own pack and unpack. Empty where the chain elides no product of that
+  /// form.
+  std::string hw8, hw16;
+};
+const std::vector<Chain>& chains();
+
+/// A seeded value for a link's 8 floats, in the ranges that keep each operation's result in [0, 1).
+std::array<float, 8> link_params(const std::string& kind, std::uint32_t seed);
+
+}  // namespace palladion::graph::check

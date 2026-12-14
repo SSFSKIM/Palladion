@@ -187,6 +187,8 @@ class PathSource(object):
 
 # How TrimStart and TrimEnd measure a path (C3 AD8). Both clamp to [0, 1]. The path is drawn whole where
 # TrimStart <= 0 and TrimEnd >= 1, and not at all where either is NaN.
+# (schema 30) After the clamp, where TrimEnd < TrimStart, the path is drawn and read as at
+# TrimEnd = TrimStart; NaN stays empty.
 class TrimMode(object):
     # A proportion of the source's own curves: Manim's proportion of curves (pointwise_become_partial), for
     # a source whose curves are its verbs (a PathResource, an ExprPath, a Morph, a SampledCurve's segments).

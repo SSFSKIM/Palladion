@@ -146,7 +146,11 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
                                             std::shared_ptr<const SourceSpline> prepared, double a, double b,
                                             double offset, const curve::Span* by_parameter = nullptr) {
   auto out = std::make_shared<EvaluatedPath>();
-  if (std::isnan(a) || std::isnan(b) || b < a) return out;  // nothing visible, whatever the source
+  if (std::isnan(a) || std::isnan(b)) return out;  // nothing visible, whatever the source
+  // Clamped first; then a reversed range is the equal range at its start (C3 V1): drawn and read
+  // as at TrimEnd = TrimStart, whatever the source, mode and dash.
+  a = std::clamp(a, 0.0, 1.0);
+  b = std::max(a, std::clamp(b, 0.0, 1.0));
   const bool recount = ops.dash && ops.manim && ops.dash_length > 0;  // the count is the source's
   if (ops.dash && ops.manim && !recount && ops.manim_dash.count == 0) return out;  // no dashes: likewise
   out->complete = source.complete;
@@ -405,8 +409,11 @@ std::shared_ptr<const EvaluatedPath> apply_curve_ops(const PathOpsPrep& ops, con
     if (c.spline_source == sampling.path) spline = c.spline;
   }
   std::shared_ptr<const EvaluatedPath> result;
-  const bool empty = std::isnan(a) || std::isnan(b) || b < a;  // nothing visible, as apply_path_ops'
-  const double ta = curve_param(a, sampling.t_min, sampling.t_max), tb = curve_param(b, sampling.t_min, sampling.t_max);
+  const bool empty = std::isnan(a) || std::isnan(b);  // nothing visible, as apply_path_ops'
+  // Clamped first; then a reversed range is the equal range at its start (C3 V1), as compute's.
+  const double sa = std::clamp(a, 0.0, 1.0), sb = std::max(sa, std::clamp(b, 0.0, 1.0));
+  const double ta = curve_param(sa, sampling.t_min, sampling.t_max);
+  const double tb = curve_param(sb, sampling.t_min, sampling.t_max);
   const bool descending = sampling.t_max < sampling.t_min;
   if (empty) {
     result = std::make_shared<EvaluatedPath>();
@@ -436,7 +443,7 @@ std::shared_ptr<const EvaluatedPath> apply_curve_ops(const PathOpsPrep& ops, con
       curve::CurvePos to = cut.single ? from : spline_pos(path, cut.to, false);
       if (to < from) to = from;  // two ends inside one chord whose nearest points cross
       const curve::Span span{from, to};
-      result = compute(ops, path, spline, a, b, offset, &span);
+      result = compute(ops, path, spline, sa, sb, offset, &span);
     }
   }
   if (ops.cache) {

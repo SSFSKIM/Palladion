@@ -310,6 +310,43 @@ TEST(CurveTrim, EqualEndsAreTheCurvesOnePointAndAReadTakesIt) {
   EXPECT_EQ(sc.nodes[dot].properties[std::size_t(P::Translation)][1], std::sin(-3.0));
 }
 
+TEST(CurveTrim, AReversedRangeIsTheEqualRangeAtItsStartAndAReadTakesIt) {
+  // After the clamp, TrimEnd < TrimStart is drawn and read as TrimEnd = TrimStart (package.fbs
+  // TrimMode, C3 V1): the bytes of the equal ends at the clamped start, on a range given either way.
+  auto sine = [](Package&, E t) { return std::pair{t, sin(t)}; };
+  for (auto [t0, t1] : {std::pair{-3.0, 3.0}, {3.0, -3.0}}) {
+    for (auto [a, b] : {std::pair{0.5, 0.2}, {0.0, -1.0}, {1.5, 0.8}, {0.7, 0.0}}) {
+      SCOPED_TRACE(std::to_string(t0) + " " + std::to_string(a) + " " + std::to_string(b));
+      const double start = std::clamp(a, 0.0, 1.0);
+      Trimmed reversed(sine, t0, t1, a, b), equal(sine, t0, t1, start, start);
+      ASSERT_TRUE(reversed.e && equal.e);
+      const EvaluatedScene r = reversed.scene(), q = equal.scene();
+      const EvaluatedPath& got = *r.nodes[reversed.plot].geometry.path;
+      const EvaluatedPath& want = *q.nodes[equal.plot].geometry.path;
+      EXPECT_TRUE(got.complete);
+      ASSERT_EQ(got.verbs, (std::vector<std::uint8_t>{std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo)}));
+      EXPECT_EQ(got.verbs, want.verbs);
+      EXPECT_EQ(got.points, want.points);
+    }
+  }
+  // A dot placed on the box of a curve trimmed (1, 0.25): it reads the curve's end point.
+  Package s;
+  s.t().root = s.seq({s.frames(5)});
+  const E t = s.b.param(0);
+  const auto plot = s.curve(0, t, sin(t), -3, 3);
+  s.base(plot, P::TrimStart, constant({1}));
+  s.base(plot, P::TrimEnd, constant({0.25}));
+  const auto dot = s.path(0, unit_square());
+  s.base(dot, P::Translation, expr({read(s, plot, C::AnchorBox, 0).id, read(s, plot, C::AnchorBox, 1).id,
+                                     s.b.constant(0).id}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  const EvaluatedScene sc = e->evaluate(0);
+  EXPECT_EQ(sc.nodes[dot].properties[std::size_t(P::Translation)][0], 3.0);
+  EXPECT_EQ(sc.nodes[dot].properties[std::size_t(P::Translation)][1], std::sin(3.0));
+}
+
 TEST(CurveTrim, AnEndInABreakTakesTheNeighbouringPiecesEnd) {
   // 1/(t - 1/2) on [0, 1]: two pieces either side of the pole at t = 1/2, which t(0.5) falls in.
   auto pole = [](Package&, E t) { return std::pair{t, 1.0 / (t - 0.5)}; };

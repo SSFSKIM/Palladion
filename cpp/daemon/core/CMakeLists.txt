@@ -56,3 +56,26 @@ add_test(NAME pld_daemon_python
 set_tests_properties(pld_daemon_python PROPERTIES
   ENVIRONMENT "PALLADION_DAEMON=$<TARGET_FILE:palladiond>;PALLADION_TYPESET_TOOL=$<TARGET_FILE:pld-measure>;PYTHONPATH=${CMAKE_SOURCE_DIR}/python;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/lsan.supp;PYTHONUNBUFFERED=1"
   TIMEOUT ${_pld_daemon_python_bound})
+
+# C3's bake session (contract Y8 as amended for the Python stepped bake): the daemon with
+# the session's fake driver (tests/session_jobs.cpp, the test-only jobs test.session and
+# test.stall_loop) linked in beside every job palladiond has, so the session is proved with
+# no step stage; and its tests, the session's and the client's, as separate processes
+# (tests/session/). The overlap test of the atomic writer is a unit test here too.
+pld_library(pld_daemon_session_test_jobs SOURCES tests/session_jobs.cpp DEPS pld_ir PUBLIC_DEPS pld_daemon_core)
+add_executable(pld-session-testd src/palladiond.cpp)
+target_compile_options(pld-session-testd PRIVATE -Wall -Wextra)
+target_link_libraries(pld-session-testd PRIVATE pld_daemon_core "$<LINK_LIBRARY:WHOLE_ARCHIVE,pld_daemon_jobs>"
+  "$<LINK_LIBRARY:WHOLE_ARCHIVE,pld_daemon_session_test_jobs>")
+if(APPLE)
+  target_link_libraries(pld-session-testd PRIVATE "-framework Metal")
+endif()
+set_target_properties(pld-session-testd PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+pld_test(pld_daemon_publish_test SOURCES tests/publish_test.cpp DEPS pld_ir)
+
+add_test(NAME pld_daemon_session_python
+  COMMAND "${PALLADION_PYTHON3}" -m pytest -q -p no:cacheprovider "${CMAKE_CURRENT_SOURCE_DIR}/tests/session")
+set_tests_properties(pld_daemon_session_python PROPERTIES
+  ENVIRONMENT "PALLADION_DAEMON=$<TARGET_FILE:pld-session-testd>;PYTHONPATH=${CMAKE_SOURCE_DIR}/python;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/lsan.supp;PYTHONUNBUFFERED=1"
+  TIMEOUT ${_pld_daemon_python_bound})

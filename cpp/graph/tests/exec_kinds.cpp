@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
+#include <atomic>
 #include <cstring>
+#include <exception>
 #include <map>
 #include <random>
 #include <set>
+#include <thread>
 
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/forms.h"
@@ -81,34 +83,35 @@ Fragment generic(std::span<const NodeShape> s, const PlanContext&) {
 
 namespace {
 
-/// A record callback: copies and fills as declared, every other pass opened, and a dispatch of the module with the
-/// node's first parameters and the repetition pushed.
-std::function<void(RecordContext&)> recorder(std::shared_ptr<const gpu::ShaderModule> m) {
-  return [m](RecordContext& c) {
+/// A record callback: copies and fills as declared, every other pass opened, and a dispatch of the implementation's one
+/// pipeline (made when it was warmed). It pushes nothing: the trace modules' entries describe no pushed block, and the
+/// layer refuses a draw or dispatch whose pushed bytes differ from its entry's block (N2's rule), so a block of zero
+/// bytes is the only one these entries take. Pushing none also keeps the trace device's lifetime check exact: it reads
+/// every 8-byte word of a pushed block as a possible allocation, and a parameter's bits could name a live one.
+std::function<void(RecordContext&)> recorder() {
+  return [](RecordContext& c) {
     if (c.tmpl.kind == gpu::PassKind::Copy) {
       c.list.copy(c.pass, 0, 0, 4);
       return;
     }
     if (c.tmpl.kind == gpu::PassKind::Fill) {
-      c.list.fill(c.pass, 0, 4, 0);
+      c.list.fill(c.pass, 0, sizeof(gpu::BumpCounterWords), 0);  // a pool's whole header (the layer's bump rule)
       return;
     }
     gpu::PassEncoder* e = c.open();
     if (!e) return;
-    if (c.tmpl.kind == gpu::PassKind::Compute) {
-      std::array<std::uint32_t, 16> push{};
-      push[0] = c.repetition;
-      std::size_t k = 1;
-      for (const Node* n : c.nodes)
-        for (const Value& v : n->params)
-          if (k < push.size()) push[k++] = v.type == ParamType::F32 ? std::bit_cast<std::uint32_t>(v.f[0]) : v.u;
-      e->dispatch(c.pipelines.compute(m), push.data(), sizeof push, 1);
-    }
+    if (c.tmpl.kind == gpu::PassKind::Compute && !c.pipelines.empty()) e->dispatch(c.pipelines[0], nullptr, 0, 1);
     e->end();
   };
 }
 
 }  // namespace
+
+void runs(Executable& x, std::shared_ptr<const gpu::ShaderModule> m) {
+  x.record = recorder();
+  x.pipelines = {gpu::ComputePipelineDesc{m, "main", m->id + ".main"}};
+  x.modules = {std::move(m)};
+}
 
 Implementation impl(std::string kind, std::string id, std::string group, PortForms forms,
                     std::function<Fragment(std::span<const NodeShape>, const PlanContext&)> plan, bool no_contract) {
@@ -120,8 +123,7 @@ Implementation impl(std::string kind, std::string id, std::string group, PortFor
   i.forms = std::move(forms);
   auto m = module("t.module." + i.kind + "." + i.id, no_contract);
   i.exec.plan = std::move(plan);
-  i.exec.record = recorder(m);
-  i.exec.modules = {m};
+  runs(i.exec, m);
   return i;
 }
 
@@ -139,14 +141,16 @@ void line(Registry& r, const std::string& kind, std::initializer_list<std::strin
 
 namespace {
 
-std::uint64_t word64(std::span<const std::byte> b, std::size_t at) {
-  std::uint64_t v = 0;
-  if (b.size() >= at + 8) std::memcpy(&v, b.data() + at, 8);
-  return v;
+/// The bump helper's header (the layer's BumpCounterWords, bump.slang's BumpCounter) at record `k` of a readback.
+gpu::BumpCounterWords counter_at(std::span<const std::byte> b, std::size_t k = 0) {
+  gpu::BumpCounterWords w;
+  if (b.size() >= (k + 1) * sizeof w) std::memcpy(&w, b.data() + k * sizeof w, sizeof w);
+  return w;
 }
 
-/// t.pool: bump-allocates into a pool sized by its capacity "pool" (first size 1024), reports its counter, and
-/// consumes the pool into its output. Its readback holds the used count and the refused count, 64 bits each.
+/// t.pool: bump-allocates (the unguarded form) into a pool sized by its capacity "pool" in words (first size 256),
+/// reports its counter, and consumes the pool into its output. Its readback holds the pool's header as the layer's bump
+/// helper leaves it (gpu::BumpCounterWords).
 Fragment pool_fragment(std::span<const NodeShape>, const PlanContext&) {
   Fragment f;
   f.slots = {bytes("counter"), bytes("pool"), bytes("readback", gpu::Memory::Readback)};
@@ -169,17 +173,16 @@ Executable pool_exec(const std::string& id) {
   x.plan = pool_fragment;
   x.sizes = [](const SizeContext& c) {
     Sizes s;
-    s.slots = {16, c.learned[0].value_or(1024), 16};
+    s.slots = {sizeof(gpu::BumpCounterWords), 4 * c.learned[0].value_or(256), sizeof(gpu::BumpCounterWords)};
     return s;
   };
-  x.record = recorder(m);
   x.judge = [](std::uint32_t, std::span<const std::span<const std::byte>> words) {
     Judgement j;
-    const std::uint64_t used = word64(words[0], 0), refused = word64(words[0], 8);
-    if (refused) j.overflowed(0, used + refused);
+    const gpu::BumpCounterWords w = counter_at(words[0]);
+    if (w.overflowed(gpu::BumpForm::Unguarded)) j.overflowed(0, w.demand(gpu::BumpForm::Unguarded));
     return j;
   };
-  x.modules = {m};
+  runs(x, m);
   return x;
 }
 
@@ -224,8 +227,7 @@ bool fused(Registry& r, std::string id, std::vector<ChainLink> chain, bool no_co
   for (const ChainLink& l : f.chain) ports.push_back(l.port);
   f.exec.plan = [ports](std::span<const NodeShape> s, const PlanContext& c) { return fused_generic(s, c, ports); };
   auto m = module("t.module." + f.id, no_contract);
-  f.exec.record = recorder(m);
-  f.exec.modules = {m};
+  runs(f.exec, m);
   std::string e;
   if (r.add_fused(std::move(f), &e)) return true;
   if (!error) throw std::runtime_error("test fused form: " + e);
@@ -471,8 +473,7 @@ void register_standins(Registry& r, bool with_tuning) {
     i.exec.cpu = [](const CpuContext& c) {
       if (!c.stream[0].empty()) std::memset(c.stream[0].data(), 0x2D, c.stream[0].size());
     };
-    i.exec.record = recorder(m);
-    i.exec.modules = {m};
+    runs(i.exec, m);
     add(r, std::move(i));
     line(r, "engine.overlay2d", {"standin.tier0"});
   }
@@ -545,18 +546,20 @@ void register_standins(Registry& r, bool with_tuning) {
     };
     i.exec.judge = [](std::uint32_t, std::span<const std::span<const std::byte>> words) {
       Judgement j;
+      // Per band, the node pool's header; then the store's (gpu::BumpCounterWords, in records of each pool).
       std::uint64_t demand = 0;
       bool over = false;
-      for (std::size_t at = 0; at + 16 <= words[0].size(); at += 16) {
-        demand += word64(words[0], at) + word64(words[0], at + 8);
-        over |= word64(words[0], at + 8) != 0;
+      for (std::size_t k = 0; (k + 1) * sizeof(gpu::BumpCounterWords) <= words[0].size(); ++k) {
+        const gpu::BumpCounterWords w = counter_at(words[0], k);
+        demand += w.demand(gpu::BumpForm::Unguarded);
+        over |= w.overflowed(gpu::BumpForm::Unguarded);
       }
       if (over) j.overflowed(0, demand);
-      if (word64(words[1], 8)) j.overflowed(1, word64(words[1], 0) + word64(words[1], 8));
+      if (const gpu::BumpCounterWords w = counter_at(words[1]); w.overflowed(gpu::BumpForm::Unguarded))
+        j.overflowed(1, w.demand(gpu::BumpForm::Unguarded));
       return j;
     };
-    i.exec.record = recorder(m);
-    i.exec.modules = {m};
+    runs(i.exec, m);
     add(r, std::move(i));
     line(r, "engine.view3d", {"standin.abuf"});
   }
@@ -592,8 +595,7 @@ void register_standins(Registry& r, bool with_tuning) {
       s.outputs = {{0, 0, 0, 0, std::max<std::uint64_t>(std::uint64_t(c.width) * c.height / 16, 1) * 64}};
       return s;
     };
-    i.exec.record = recorder(m);
-    i.exec.modules = {m};
+    runs(i.exec, m);
     add(r, std::move(i));
     line(r, "t.denoise", {"standin.denoise"});
   }
@@ -619,8 +621,7 @@ void register_standins(Registry& r, bool with_tuning) {
       f.passes = {pass("composite", gpu::PassKind::Compute, std::move(uses), Axis::Step)};
       return f;
     };
-    i.exec.record = recorder(m);
-    i.exec.modules = {m};
+    runs(i.exec, m);
     add(r, std::move(i));
     line(r, "engine.composite", {"standin.composite"});
   }
@@ -634,8 +635,7 @@ void register_standins(Registry& r, bool with_tuning) {
     i.forms = {"t.readback8", "", {{"t.picture"}}};
     auto m = module("t.module.standin.encode");
     i.exec.plan = generic;
-    i.exec.record = recorder(m);
-    i.exec.modules = {m};
+    runs(i.exec, m);
     add(r, std::move(i));
     line(r, "engine.encode", {"standin.encode"});
   }
@@ -645,7 +645,8 @@ std::optional<ResolvedPreset> preset_for(const Registry& r, gpu::DeviceClass c,
                                          const std::vector<std::pair<std::string, std::uint64_t>>& tuning,
                                          std::uint32_t shutter_steps, std::uint32_t width, std::uint32_t height,
                                          std::string* error, const gpu::DeviceFacts* facts) {
-  std::optional<schema::PresetT> p = builtin_preset("preview", r);
+  const std::shared_ptr<const RegistrySnapshot> snapshot = r.freeze();
+  std::optional<schema::PresetT> p = builtin_preset("preview", *snapshot);
   p->settings->output_width = width;
   p->settings->output_height = height;
   p->settings->shutter_steps = shutter_steps;
@@ -655,7 +656,7 @@ std::optional<ResolvedPreset> preset_for(const Registry& r, gpu::DeviceClass c,
     e->value = value;
     p->tuning->entries.push_back(std::move(e));
   }
-  return resolve_preset(*p, r, c, facts ? *facts : gpu::trace::factsFor(c), error);
+  return resolve_preset(*p, *snapshot, c, facts ? *facts : gpu::trace::factsFor(c), error);
 }
 
 // ---- Demo graphs ----------------------------------------------------------------------------------------------
@@ -666,7 +667,7 @@ ir::Hash made_up(const std::string& s) { return ir::blake3({reinterpret_cast<con
 
 }  // namespace
 
-BuildResult today_2d(const Registry& r, bool ids, bool cache) {
+BuildResult today_2d(const RegistrySnapshot& r, bool ids, bool cache) {
   GraphBuilder b(r);
   const std::array<float, 2> size{64, 64};
   const NodeRef ov = b.add("engine.overlay2d", {Value::of(made_up("overlay step")), Value::f32s(size)});
@@ -679,7 +680,7 @@ BuildResult today_2d(const Registry& r, bool ids, bool cache) {
   return b.build();
 }
 
-BuildResult today_3d(const Registry& r, std::uint32_t steps, bool ids, bool cache) {
+BuildResult today_3d(const RegistrySnapshot& r, std::uint32_t steps, bool ids, bool cache) {
   GraphBuilder b(r);
   const std::array<float, 2> size{64, 64};
   std::vector<Input> views, overlays;
@@ -698,7 +699,7 @@ BuildResult today_3d(const Registry& r, std::uint32_t steps, bool ids, bool cach
   return b.build();
 }
 
-BuildResult temporal_frame(const Registry& r, std::int64_t f, std::uint32_t k, const SceneFrames& scene, bool still) {
+BuildResult temporal_frame(const RegistrySnapshot& r, std::int64_t f, std::uint32_t k, const SceneFrames& scene, bool still) {
   GraphBuilder b(r);
   std::map<std::int64_t, NodeRef> made;  // place "src" by absolute frame
   const std::function<NodeRef(std::int64_t)> source = [&](std::int64_t g) {
@@ -719,7 +720,7 @@ BuildResult temporal_frame(const Registry& r, std::int64_t f, std::uint32_t k, c
   return b.build();
 }
 
-BuildResult today_3d_window(const Registry& r, std::uint32_t steps, std::int64_t f, std::uint32_t k,
+BuildResult today_3d_window(const RegistrySnapshot& r, std::uint32_t steps, std::int64_t f, std::uint32_t k,
                             const SceneFrames& scene, bool still) {
   GraphBuilder b(r);
   const std::array<float, 2> size{64, 64};
@@ -748,7 +749,7 @@ BuildResult today_3d_window(const Registry& r, std::uint32_t steps, std::int64_t
   return b.build();
 }
 
-BuildResult test_graph(const Registry& r, std::uint32_t n, std::uint32_t shuffle) {
+BuildResult test_graph(const RegistrySnapshot& r, std::uint32_t n, std::uint32_t shuffle) {
   struct Spec {
     std::string kind;
     Params params;
@@ -818,7 +819,7 @@ BuildResult test_graph(const Registry& r, std::uint32_t n, std::uint32_t shuffle
 Planned plan_of(const Graph& g, const ResolvedPreset& p, const Registry& r) {
   Planned out;
   out.canonical = canonical(g);
-  Lowered l = lower(out.canonical.shape, p, r);
+  Lowered l = lower(out.canonical.shape, p, *r.freeze());
   out.plan = l.plan;
   out.error = l.error;
   return out;
@@ -853,14 +854,9 @@ std::shared_ptr<gpu::Product> FixedResolver::find(const ir::Hash& key) const {
   return it == store_.end() ? nullptr : it->second.product;
 }
 
-void Runner::words(gpu::Recording& rec, std::uint32_t slot, std::initializer_list<std::uint64_t> w) {
+void Runner::words(gpu::Recording& rec, std::uint32_t slot, gpu::BumpCounterWords w, std::size_t k) {
   std::span<std::byte> b = td_->bytes(rec, slot);
-  std::size_t at = 0;
-  for (std::uint64_t v : w) {
-    if (at + 8 > b.size()) break;
-    std::memcpy(b.data() + at, &v, 8);
-    at += 8;
-  }
+  if (b.size() >= (k + 1) * sizeof w) std::memcpy(b.data() + k * sizeof w, &w, sizeof w);
 }
 
 std::vector<UnitOutcome> Runner::run(const Instance& inst, const InstanceContext& ctx, std::string* error) {
@@ -869,10 +865,6 @@ std::vector<UnitOutcome> Runner::run(const Instance& inst, const InstanceContext
   frames.assign(inst.units.size(), nullptr);
   recordings.assign(inst.units.size(), nullptr);
   std::vector<UnitOutcome> out(inst.units.size());
-  const auto failed = [&](std::string m) {
-    if (error) *error = std::move(m);
-    return std::vector<UnitOutcome>{};
-  };
   struct Sub {
     gpu::Serial serial;
     std::uint32_t unit, segment;
@@ -895,12 +887,36 @@ std::vector<UnitOutcome> Runner::run(const Instance& inst, const InstanceContext
     SegmentOutcome& o = out[x.unit][x.segment];
     if (f && o.outcome == gpu::Outcome::Completed) o.outcome = gpu::Outcome::Failed;
   };
+  // A run that stops early completes what it submitted first: each hook writes into `out`, which is gone once this
+  // returns, and a device closes only with every submission delivered (gpu.h, Device). An exception leaving the run
+  // does the same, through `settled` (any recording threads were joined first: they live in an inner scope).
+  std::size_t completed = 0;
+  const auto drain = [&] {
+    while (completed < pending.size()) complete(pending[completed++]);
+  };
+  struct Settled {
+    const decltype(drain)& run;
+    ~Settled() {
+      try {
+        run();
+      } catch (...) {  // already unwinding, or done: the first failure is the one reported
+      }
+    }
+  } settled{drain};
+  const auto failed = [&](std::string m) {
+    drain();
+    if (error) *error = std::move(m);
+    return std::vector<UnitOutcome>{};
+  };
+  if (!inst.pipelines) return failed("the instance was made with no warmed pipelines (InstanceContext::pipelines)");
   for (std::uint32_t ui = 0; ui < inst.units.size(); ++ui) {
     const Unit& u = inst.units[ui];
     std::shared_ptr<gpu::Frame> frame;
     if (u.continues && *u.continues < prev.size()) frame = prev[*u.continues];
     if (frame) {
-      // A retry's graph binds while the frame still holds what the previous recording kept: grow first.
+      // A retry's graph binds while the frame still holds what the previous recording kept: grow first (Frame::grow,
+      // the layer's Admitting role). Part 2: N2's M3 replaces key 0 here with kWholeFrame (all ones), since under key 0
+      // a refused growth also refuses stream slots of the default key (the constant does not exist at 4f1287478).
       if (const std::uint64_t more = growth(u, *frame); more && frame->grow(0, more, nullptr) != gpu::Grow::Granted)
         return failed("unit " + std::to_string(ui) + ": the frame did not grow by " + std::to_string(more) + " bytes");
     } else {
@@ -923,9 +939,38 @@ std::vector<UnitOutcome> Runner::run(const Instance& inst, const InstanceContext
       so.outcome = ev.completion().outcome;
       if (so.outcome != gpu::Outcome::Completed) return;
       so.verdict = judge(inst, ui, ev.segment(), *raw);
-      if (so.verdict.reject) ev.reject("judged to have overflowed");
+      if (so.verdict.reject) ev.reject("overflowed");  // short: the layer takes a std::string, and this one needs no heap
     });
-    if (!record(inst, ui, *rec, dev, pipelines_, ctx, &e)) return failed("unit " + std::to_string(ui) + ": " + e);
+    if (threads <= 1) {
+      if (!record(inst, ui, *rec, dev, ctx, &e)) return failed("unit " + std::to_string(ui) + ": " + e);
+    } else {
+      // Each list by one thread, several at once (the layer's Recording role); the instance is read by all of them.
+      const std::uint32_t lists = std::uint32_t(u.graph.lists.size());
+      std::vector<std::string> errors(lists);
+      std::vector<char> ok(lists, 0);
+      std::atomic<std::uint32_t> next{0};
+      const std::uint32_t n = std::min(threads, lists);
+      std::vector<std::exception_ptr> thrown(n);  // each worker's exception, for this thread to raise once all joined
+      {
+        std::vector<std::jthread> workers;  // joined on every exit, a failure to start the next one's included
+        workers.reserve(n);
+        for (std::uint32_t t = 0; t < n; ++t)
+          workers.emplace_back([&, t]() {
+            try {
+              for (std::uint32_t l = next++; l < lists; l = next++)
+                ok[l] = record_list(inst, ui, l, *rec, dev, ctx, &errors[l]);
+            } catch (...) {
+              thrown[t] = std::current_exception();
+            }
+          });
+      }
+      for (const std::exception_ptr& x : thrown)
+        if (x) std::rethrow_exception(x);
+      for (std::uint32_t l = 0; l < lists; ++l)
+        if (!ok[l]) return failed("unit " + std::to_string(ui) + ": " + errors[l]);
+      if (rec->state() == gpu::RecordingState::Refused)
+        return failed("unit " + std::to_string(ui) + ": the recording was refused: " + rec->refusal());
+    }
     for (std::uint32_t s = 0; s < u.graph.segments.size(); ++s) {
       gpu::SegmentRef ref{rec, s};
       const gpu::Serial serial = dev.submit(std::span<const gpu::SegmentRef>(&ref, 1));
@@ -943,7 +988,7 @@ std::vector<UnitOutcome> Runner::run(const Instance& inst, const InstanceContext
       }
     }
   }
-  for (const Sub& x : pending) complete(x);
+  drain();
   for (const std::shared_ptr<gpu::Frame>& f : prev)
     if (f && std::find(frames.begin(), frames.end(), f) == frames.end()) f->release();
   return out;
