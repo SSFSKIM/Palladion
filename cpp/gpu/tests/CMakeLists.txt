@@ -29,13 +29,15 @@ add_custom_command(OUTPUT "${_classic_h}"
   DEPENDS "${_t}/battery/classic.slang" "${_t}/battery/embed.cmake"
   COMMENT "slangc classic.slang (the validation control's classic descriptor kernel)"
   VERBATIM)
-# M3's cases: ownership across graphs, budget, refusal and faults.
+# M3's cases: ownership across graphs, budget, refusal and faults; and #343's named cases, whose lowered shapes are
+# asserted with no device (so the flow ctests check them on the CPU) before their bytes are compared on a GPU.
 set(_pld_gpu_battery_m3 battery/products_test.cpp battery/frames_test.cpp battery/budget_test.cpp battery/recording_test.cpp battery/steady_test.cpp battery/rate_test.cpp
-  battery/refusal_test.cpp battery/errors_test.cpp battery/encoder_cost_test.cpp battery/executor_test.cpp)
+  battery/refusal_test.cpp battery/errors_test.cpp battery/encoder_cost_test.cpp battery/executor_test.cpp
+  battery/copy_order_343_test.cpp)
 add_executable(pld_gpu_battery
   battery/basics_test.cpp battery/differential.cpp battery/differential_test.cpp battery/mutations_test.cpp battery/assumptions_test.cpp
   battery/hang_rule_test.cpp battery/validation_test.cpp battery/submission_test.cpp battery/hang_test.cpp battery/sched_test.cpp
-  battery/vk_copy_order_test.cpp battery/copy_order_343_test.cpp ${_pld_gpu_battery_m3} "${_classic_h}")
+  battery/vk_copy_order_test.cpp ${_pld_gpu_battery_m3} "${_classic_h}")
 target_include_directories(pld_gpu_battery PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/battery/include")
 # Vulkan structures are initialised as {sType} with the rest zeroed.
 set_source_files_properties(battery/validation_test.cpp battery/vk_copy_order_test.cpp

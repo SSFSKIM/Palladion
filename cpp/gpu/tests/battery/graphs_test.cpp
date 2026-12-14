@@ -5,8 +5,10 @@
 
 #include "differential.h"
 
+#include "../../src/core.h"
 #include "../../src/derive.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -61,6 +63,130 @@ void recordsWhole(DeviceClass cls, const GenOptions& o, uint32_t firstSeed, uint
     EXPECT_GT(passes, uint64_t(seeds) * 4);
     for (int k = 0; k < 5; ++k)
         if (k != Op::Args || o.gpuArgs) EXPECT_GT(kinds[k], 0u) << "no op of kind " << k;
+}
+
+// ---- Issue #343's rule on the lowering (derive.cpp, computeSrc) -------------------------------------------------------
+
+// Every barrier the submissions record (the head's, the lists', the segments' ends'); the derived ones, in the lists'
+// commands; and those of the derived ones whose source names only transfer stages. The upload batch's barrier at the
+// head and a segment's host barrier at its end are not derived per pass, and the rule leaves them as they are.
+struct Sources {
+    uint64_t all = 0, derived = 0, widened = 0, transferOnly = 0;
+    std::string first;
+    static uint64_t barriersIn(const std::vector<detail::Command>& cmds) {
+        return uint64_t(std::count_if(cmds.begin(), cmds.end(),
+                                      [](const detail::Command& c) { return c.kind == detail::Command::Barrier; }));
+    }
+    void add(const std::vector<std::shared_ptr<const detail::SubmissionRec>>& subs, const std::string& what) {
+        for (const auto& rec : subs) {
+            all += barriersIn(rec->head);
+            for (const detail::SegmentRec& seg : rec->segments) {
+                all += barriersIn(seg.end);
+                for (size_t l = 0; l < seg.lists.size(); ++l)
+                    for (const detail::Command& c : seg.lists[l]) {
+                        if (c.kind != detail::Command::Barrier) continue;
+                        ++all;
+                        if (c.barrier.full) continue;
+                        ++derived;
+                        widened += c.barrier.widened;
+                        if (!detail::transferOnlySource(c.barrier.dep.srcStages)) continue;
+                        if (!transferOnly++)
+                            first = what + ", submission " + std::to_string(rec->serial) + ", list " + std::to_string(l) +
+                                    ": a source of transfer stages only (" + std::to_string(c.barrier.dep.srcStages) +
+                                    "), before stages " + std::to_string(c.barrier.dep.dstStages);
+                    }
+            }
+        }
+    }
+};
+
+// The submissions a trace device of the Vulkan class makes when `graphs` are recorded as the differential runs them
+// (runPacks: each graph in a frame of its own, in packs of one to four graphs a submission, segment by segment, three
+// submissions in flight), added to `into` while the device is open (a submission's record holds the lists' native
+// recordings, which are the device's). With one graph, the fresh-memory mode's form (each graph alone).
+void packedOnVulkan(const std::vector<GenGraph>& graphs, uint32_t packSeed, Sources& into, const std::string& what) {
+    DeviceOptions opts;
+    opts.budgets.frame = opts.budgets.resident = opts.budgets.derived = opts.budgets.surface = 1ull << 30;
+    auto t = trace::TraceDevice::create(DeviceClass::VulkanCore, opts);
+    const Completed completed{*t};
+    Device& d = t->device();
+    GenPipelines P(d);
+    std::mt19937 rng(packSeed);
+    std::vector<std::shared_ptr<Frame>> frames;
+    size_t next = 0;
+    while (next < graphs.size()) {
+        const size_t packSize = std::min<size_t>(1 + rng() % 4, graphs.size() - next);
+        std::vector<std::shared_ptr<Recording>> recs;
+        uint32_t segments = 0;
+        for (size_t i = next; i < next + packSize; ++i) {
+            auto f = testkit::admit(d, graphs[i].g);
+            EXPECT_TRUE(f);
+            if (!f) return;
+            writeStreamArgs(graphs[i], *f);
+            recs.push_back(d.record(f, graphs[i].g));
+            EXPECT_EQ(recs.back()->state(), RecordingState::Recording) << recs.back()->refusal();
+            frames.push_back(f);
+            segments = std::max(segments, uint32_t(graphs[i].g.segments.size()));
+        }
+        for (uint32_t s = 0; s < segments; ++s) {
+            std::vector<SegmentRef> refs;
+            for (size_t k = 0; k < packSize; ++k) {
+                const GenGraph& G = graphs[next + k];
+                if (s >= G.g.segments.size()) continue;
+                for (uint32_t l = G.g.segments[s].firstList; l < G.g.segments[s].firstList + G.g.segments[s].listCount; ++l) {
+                    List* list = recs[k]->list(l);
+                    for (uint32_t p = G.g.lists[l].firstPass; p < G.g.lists[l].firstPass + G.g.lists[l].passCount; ++p)
+                        EXPECT_TRUE(recordOp(G, P, *list, p)) << recs[k]->refusal();
+                    EXPECT_TRUE(list->end());
+                }
+                refs.push_back({recs[k], s});
+            }
+            EXPECT_NE(d.submit(refs), 0u);
+            while (t->pending().size() > 3) t->complete();
+        }
+        next += packSize;
+    }
+    t->completeAll();
+    for (auto& f : frames) f->release();
+    std::vector<std::shared_ptr<const detail::SubmissionRec>> subs;
+    for (Serial s : t->submitted()) subs.push_back(t->submission(s));
+    into.add(subs, what);
+}
+
+// The rule over the battery's graphs as the NVIDIA hosts run them (vertex stores): the fixed seeds packed as the warmed
+// run packs them, and the fresh window's seeds 1..1024, each graph alone (the fresh-memory mode) and packed. No derived
+// barrier on Vulkan has a source that names only the transfer stage. Prints the barriers over seeds 1..24 (the
+// lowering's cost; 1,800 before and after the rule, which adds none).
+TEST(ComputeSrc, NoDerivedBarrierOnVulkanHasATransferOnlySource) {
+    GenOptions o;
+    o.vertexWrites = true;
+    Sources fixed24, fixed, window;
+    for (uint32_t seed : fixedSeeds()) {
+        uint32_t dropped = 0;
+        packedOnVulkan(seedGraphs(seed, o, dropped), seed, seed <= 24 ? fixed24 : fixed, "fixed seed " + std::to_string(seed));
+    }
+    for (uint32_t seed = 1; seed <= 1024; ++seed) {
+        uint32_t dropped = 0;
+        const std::vector<GenGraph> graphs = seedGraphs(seed, o, dropped);
+        packedOnVulkan(graphs, seed, window, "seed " + std::to_string(seed) + " packed");
+        for (size_t gi = 0; gi < graphs.size(); ++gi) {
+            std::vector<GenGraph> one;
+            one.push_back(graphs[gi]);
+            packedOnVulkan(one, seed, window, "seed " + std::to_string(seed) + " graph " + std::to_string(gi));
+        }
+        if (::testing::Test::HasFailure()) return;
+    }
+    const auto line = [](const Sources& x) {
+        return std::to_string(x.all) + " barriers, " + std::to_string(x.derived) + " derived, " +
+               std::to_string(x.widened) + " widened by the rule, " + std::to_string(x.transferOnly) +
+               " with a transfer-only source";
+    };
+    std::printf("[compute-src] fixed seeds 1..24: %s; fixed seeds 37 and 670: %s; seeds 1..1024 packed and each graph "
+                "alone: %s\n",
+                line(fixed24).c_str(), line(fixed).c_str(), line(window).c_str());
+    EXPECT_EQ(fixed24.transferOnly + fixed.transferOnly, 0u) << "first: " << (fixed24.first.empty() ? fixed.first : fixed24.first);
+    EXPECT_EQ(window.transferOnly, 0u) << "first: " << window.first;
+    EXPECT_GT(fixed24.widened, 0u) << "the rule widened nothing over the fixed seeds: vacuous";
 }
 
 // ---- The structural shapes the fixed seeds hold (the plan's #343 item, ruling 3) ---------------------------------------

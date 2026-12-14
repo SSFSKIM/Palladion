@@ -64,8 +64,9 @@ RecordFn copiesAndFills(const PassGraph& g, uint32_t word) {
 // Registered expectations, as the bare cases print them (vk_copy_order_test.cpp): each case ends with one line of the
 // table, its runs read wrong, and the verdict registered for it on the L4's driver (the executor "vulkan") for the
 // lowering without the fix and with it; on every other executor every case is expected right. Which lowering this
-// build has is read from the lowering itself: whether the minimal graph's second list begins with its barrier.
-bool listHeadsFirst() {
+// build has is read from the lowering itself: whether the minimal graph's second list records its barrier with a
+// source naming more than the transfer stage (issue #343's rule, derive.cpp's computeSrc).
+bool fixInLowering() {
     Builder b;
     const uint32_t S0 = b.scratch(kBytes), S1 = b.scratch(kBytes), R2 = b.readback(kBytes), R3 = b.readback(kBytes);
     b.fill(S0), b.copy(S0, S1), b.copy(S0, R2), b.copy(S1, R3);
@@ -74,11 +75,13 @@ bool listHeadsFirst() {
     const auto d = detail::derive(g, detail::Api::Vulkan);
     std::vector<detail::Command> cmds;
     detail::lowerList(cmds, g, *d, 1, SyncMode::Derived, Mutation::None, std::vector<detail::Seed>(g.slots.size()));
-    return !cmds.empty() && cmds[0].kind == detail::Command::Barrier;
+    for (const detail::Command& c : cmds)
+        if (c.kind == detail::Command::Barrier) return c.barrier.dep.srcStages != kStageCopy;
+    return false;
 }
 
 void tableLine(const std::string& name, uint32_t wrong, uint32_t runs, bool wrongWithoutTheFixOnTheL4) {
-    const bool l4 = testkit::executor() == "vulkan", fixed = listHeadsFirst();
+    const bool l4 = testkit::executor() == "vulkan", fixed = fixInLowering();
     const bool expectWrong = l4 && !fixed && wrongWithoutTheFixOnTheL4;
     std::printf("[copy-order-343] %s: %-44s %s %u/%u, expected %s (%s, %s): %s\n", testkit::executor().c_str(),
                 name.c_str(), wrong ? "wrong" : "right", wrong, runs, expectWrong ? "wrong" : "right",
@@ -249,6 +252,81 @@ void uploadReadByTheFirstList(bool kernelFirst) {
 
 TEST(CopyOrder343, AnUploadReadByTheFirstListsFirstCommandOnNewMemory) { uploadReadByTheFirstList(true); }
 TEST(CopyOrder343, AnUploadReadAfterAnInListBarrierOnNewMemory) { uploadReadByTheFirstList(false); }
+
+// The 570 driver's shape (graph 27/0 of the fresh window; the bare row VkCopyOrder.IWOneCopyBetween is its minimal
+// form): in one list, an image-to-buffer copy into X, then a buffer-to-buffer copy that needs no barrier, then the
+// barrier, then a copy out of X. On 570.211.01 the copy out of X read X's earlier bytes when that barrier's source named
+// only the transfer stage. T is written in list 0 (bytes to a texture); X is new memory, filled with a sentinel first,
+// as the bare row's target is. The copy between reads a stream slot (written by the host before the submission, so no
+// barrier orders it), as the bare row's copy between reads a buffer its leading barrier already ordered.
+//   list 0: fill B0; copy B0 -> T
+//   list 1: fill X (sentinel); copy T -> X; copy S -> R1; copy X -> R2
+//           as lowered: [fill; barrier; copy T -> X; copy S -> R1; barrier; copy X -> R2]
+TEST(CopyOrder343, AnImageCopyThenAnUnbarrieredCopyThenTheBarrierOnNewMemory) {
+    constexpr uint32_t kSide = 16;  // kSide * kSide words: kBytes
+    Builder b;
+    const uint32_t B0 = b.scratch(kBytes), S = b.stream(kBytes), X = b.scratch(kBytes), R1 = b.readback(kBytes),
+                   R2 = b.readback(kBytes);
+    const uint32_t T = b.texture(kTexCopySrc | kTexCopyDst, Format::R32Uint, kSide, kSide);
+    b.fill(B0);       // 0
+    b.copy(B0, T);    // 1
+    b.fill(X);        // 2
+    b.copy(T, X);     // 3: the image-to-buffer copy into X
+    b.copy(S, R1);    // 4: needs no barrier
+    b.copy(X, R2);    // 5: behind the barrier the rule widens
+    b.lists({2});
+    const PassGraph g = b.build();
+    {  // The shape as the Vulkan lowering records it (the bare row's): the image-to-buffer copy into X (3), the next
+       // command the unbarriered copy (4), then the barrier before the copy out of X (5). Each barrier of the list had
+       // a derived source of the transfer stage alone, which the rule widens with the compute stage and shader writes.
+        const auto dv = detail::derive(g, detail::Api::Vulkan);
+        std::vector<detail::Command> cmds;
+        detail::lowerList(cmds, g, *dv, 1, SyncMode::Derived, Mutation::None, std::vector<detail::Seed>(g.slots.size()));
+        std::string shape;
+        for (const detail::Command& c : cmds)
+            shape += c.kind == detail::Command::Barrier ? "B" : c.kind == detail::Command::Pass ? std::to_string(c.pass) : "?";
+        ASSERT_EQ(shape, "2B34B5") << "list 1 is not the 570 shape as lowered";
+        for (const detail::Command& c : cmds) {
+            if (c.kind != detail::Command::Barrier) continue;
+            EXPECT_TRUE(c.barrier.widened) << "a barrier of the shape whose derived source was not the transfer stage alone";
+            EXPECT_EQ(c.barrier.dep.srcStages, kStageCopy | kStageCompute);
+            EXPECT_EQ(c.barrier.dep.srcAccess, detail::kAccCopyWrite | detail::kAccShaderWrite);
+        }
+        if (::testing::Test::HasFailure()) return;
+    }
+    {  // compares bytes a fill or copy writes with the CPU's
+        PLD_GPU_OPEN(probe, testkit::options());
+        PLD_GPU_COMPARES_KERNEL_BYTES(*probe);
+    }
+    uint32_t wrongRuns = 0;
+    for (uint32_t run = 0; run < kRuns; ++run) {
+        PLD_GPU_OPEN(d, testkit::options());
+        const uint32_t word = wordOf(run), streamed = ~word, sentinel = 0x5E5E0000u + run;
+        const Captures out = runGraph(
+            *d, g,
+            [&](List& l, uint32_t p, Frame&) {
+                switch (p) {
+                    case 0: return l.fill(p, 0, kBytes, word);
+                    case 2: return l.fill(p, 0, kBytes, sentinel);
+                    case 1: case 3: return l.copy(p, 0, 0, 0);  // texture copies: the whole level
+                    default: return l.copy(p, 0, 0, kBytes);
+                }
+            },
+            {R1, R2}, {},
+            [&](Frame& f) {
+                auto s = f.stream(g.slots[S].key, kBytes);
+                for (uint32_t i = 0; i < kWords; ++i) std::memcpy(s.data() + i * 4, &streamed, 4);
+            });
+        ASSERT_EQ(out.size(), 2u) << "run " << run;
+        bool bad = readWrong(out[0], streamed, "run " + std::to_string(run) + ", R1 (the stream, the copy between)");
+        bad |= readWrong(out[1], word, "run " + std::to_string(run) + ", R2 (X, copied from the image, read after the "
+                                       "barrier; the sentinel is X's fill)");
+        wrongRuns += bad;
+        EXPECT_TRUE(testkit::noErrors(*d));
+    }
+    // Registered right on the L4 (615.71.10) without the fix (the bare row's verdict there); wrong on 570.211.01.
+    tableLine("an image copy, an unbarriered copy, the barrier", wrongRuns, kRuns, false);
+}
 
 // The three graphs of the generator that read wrong on the L4 (seeds 670, 796 and 975 of gpu-fuzz, found in the
 // warmed run at the capture named), each alone, first on a device of its own, Derived against Oracle. Found by its
