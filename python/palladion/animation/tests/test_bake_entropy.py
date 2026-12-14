@@ -97,11 +97,37 @@ def test_a_relative_lock_directory_is_keyed_where_the_scene_reads_it(tmp_path, m
     assert bake.scene_seed(s) == before == "scene:a/intro.lock"
 
 
+@pytest.mark.parametrize("keyed", [True, False], ids=["node keys", "no node keys"])
+def test_an_updater_added_to_another_handle_does_not_move_a_handles_draws(pld_ir, keyed):
+    """The place of a handle's calls is the handle and its run's place among its own runs, not
+    the run's slot in the schedule, which an updater added to another handle moves."""
+    from palladion.timeline import Sequential, Wait
+
+    from .test_bake import scene
+
+    def draws(first_has_one):
+        d, e = dot("d"), dot("e", 0.5)
+        if not keyed:
+            d.node.key = e.node.key = None
+        if first_has_one:
+            d.add_updater(lambda m, dt: m.shift(C.UP * np.random.default_rng().random() * dt))
+        e.add_updater(lambda m, dt: m.shift(C.RIGHT * np.random.default_rng().random() * dt))
+        s = scene(d, e, timeline=Sequential(Wait(0.3)))
+        with bake.forced(s):
+            got = bake.record(s)
+        # e's track: e moves right, d (when it moves) only up
+        return [t.values for t in got.tracks if t.prop == "translation" and t.values[-1][0] != t.values[0][0]]
+
+    alone, beside = draws(False), draws(True)
+    assert len(alone) == 1 and alone == beside
+
+
 # the keys the loop hands `entropy.serving` for `_keyed_scene`: the scene's lock directory, the
-# frame, the call's place (a run: its index, its calls' keys and their side; a Do: its root child
-# index), the place's occurrence in the frame and the callout
+# frame, the call's place (a run: its handle, its place among the handle's runs, its calls' keys
+# and their side; a Do: its root child index), the place's occurrence in the frame and the callout
 _SEED = "scene:python/palladion/animation/tests/test_bake.lock"  # `scene` is test_bake's
-_RUN = "('run', 0, ('Fraction(1, 1)',), {})"  # the run's one updater: its key, the first slot's
+# the handle by its node's key, the first with it; its first run; its one updater's key, the first slot's
+_RUN = "('run', 'key:d#0', 0, ('Fraction(1, 1)',), {})"
 _LOOP_KEYS = [
     (_SEED, 0, _RUN.format("'inf'"), 0, 0),  # the first frame's call at dt 0, after the instant
     (_SEED, 1, _RUN.format("'-inf'"), 0, 0),  # each later frame's step, before every instant

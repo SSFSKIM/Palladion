@@ -1852,6 +1852,31 @@ def _run_frames(p: _Plan, i: int):
     return sched._frame_of(got[0]), sched._frame_of(got[1])
 
 
+def _run_places(p: _Plan) -> dict:
+    """`id(run)` -> the head of its calls' place in the entropy stream's key: `("run", the
+    handle, the run's position among the handle's runs)`, the handle by its node's key where
+    the author gave one (`key:<key>#<n>`, n counting the nodes before it with that key), else
+    by its node's index (`node:<i>`, `_node_index`). Not the run's position in the schedule,
+    which an updater added to another handle moves."""
+    seen: dict = {}
+    marks: dict = {}
+    for i, node in enumerate(p.by_index):
+        key = getattr(node, "key", None)
+        if key is not None:
+            marks[id(node)] = f"key:{key}#{seen.get(key, 0)}"
+            seen[key] = seen.get(key, 0) + 1
+        else:
+            marks[id(node)] = f"node:{i}"
+    out, local = {}, {}
+    for r in p.runs:
+        node = getattr(r.handle, "node", None)
+        who = marks.get(id(node), f"node:{p.nodes.get(id(node))}")
+        n = local.get(who, 0)
+        local[who] = n + 1
+        out[id(r)] = ("run", who, n)
+    return out
+
+
 class _Loop:
     """The first builder run's loop over a bake scene (the module's docstring)."""
 
@@ -1871,6 +1896,7 @@ class _Loop:
     def run(self) -> Samples:
         p, sched = self.p, self.p.sched
         index = self.index = {id(r): i for i, r in enumerate(p.runs)}
+        self.place = _run_places(p)
         self.frames = [_run_frames(p, i) for i in range(len(p.runs))]
         windows = None if p.cuts is None else {id(r): self.frames[i] for i, r in enumerate(p.runs)}
         self.held = {i: self._held(r) for i, r in enumerate(p.runs)}
@@ -1955,8 +1981,8 @@ class _Loop:
                                      "which a bake does not draw yet: the copies' writes reach the picture through "
                                      "the live rule, not built yet.")
             self.current = (run, k)
-            writes = self.builder.call(run.handle, steps, k, ("run", index[id(run)], tuple(repr(g.key) for g in group),
-                                                             repr(at(c))))
+            writes = self.builder.call(run.handle, steps, k, self.place[id(run)] + (tuple(repr(g.key) for g in group),
+                                                                                    repr(at(c))))
             self._refuse_held(run, k)  # also where the call wrote nothing
             for key, (node, value) in writes.items():
                 fn = self.builder.origin(key)  # the updater whose step made the value
