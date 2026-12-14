@@ -513,6 +513,54 @@ TEST(Errors, AQueueThatRefusesABatchIsALostDevice) {
     EXPECT_TRUE(noValidationErrors(*d));
 }
 
+// A batch the queue refused names nothing on the device, though it took the new images' initialisation (Vulkan's
+// pendingInit) as it was made. Once the queue's work has ended, a product whose image that batch took is freed by the
+// owner's reclaim in one step: it is not kept answering the refused batch's serial (taken again at every step, that
+// would spin the reclaim thread).
+TEST(Errors, WhatARefusedBatchTookIsFreedOnceTheQueueHasEnded) {
+    DeviceOptions o = testkit::options();
+    o.reclaimThread = false;  // the owner's reclaim decides when the step runs
+    PLD_GPU_OPEN(d, o);
+    if (!testkit::runsKernels(*d)) GTEST_SKIP() << "no queue to refuse a batch";
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    using Clock = std::chrono::steady_clock;
+    const uint32_t iters = busyIters(*d, *write, 0.5);
+    ASSERT_NE(iters, 0u);
+    testkit::Drained drainedFirst(d);
+    const auto t0 = Clock::now();
+    const Busy running = submitBusy(*d, *write, 1u << 16, iters);
+    ASSERT_NE(running.serial, 0u);
+    const ComponentDesc tex{SlotKind::Texture, 0, {Format::RGBA8Unorm, 256, 256, 1, 1, 1, kTexSampled | kTexStorage},
+                            "t"};
+    auto p = d->product(d->derivedBudget(), {tex}, "taken by the refused batch");
+    ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
+    if (!testkit::armNext(*d, testkit::Hook::RefuseSubmission)) {
+        d->wait(running.serial);
+        GTEST_SKIP() << "no refused batch on this backend";
+    }
+    const Written w;
+    auto f = testkit::admit(*d, w.g);
+    auto r = d->record(f, w.g);
+    const Serial refused = recordAndSubmit(*d, r, w.g, 0, *f, writeAll(*write, 5));  // takes the product's image
+    ASSERT_NE(refused, 0u);
+    EXPECT_EQ(outcomeOf(*d, refused), Outcome::Failed);
+    EXPECT_EQ(outcomeOf(*d, running.serial), Outcome::Failed);
+    f->release();
+    r.reset();
+    // The queue's work ends on its own after the loss (the refusal was injected): wait well past the busy submission's
+    // length, so the timeline shows every queued submission ended before the free is first asked.
+    std::this_thread::sleep_until(t0 + std::chrono::seconds(5));
+    p.reset();
+    for (int step = 0; step < 3; ++step) ASSERT_TRUE(d->reclaim());
+    EXPECT_EQ(detail::coreOf(*d).reclaimStats().retired, 0u)
+        << "the product the refused batch took was still held after three reclaim steps with the queue ended";
+    std::printf("[gpu-battery] %s: %s; a product a refused batch took was freed once the queue's work ended\n",
+                testkit::executor().c_str(), testkit::validationTag(*d).c_str());
+    EXPECT_TRUE(noValidationErrors(*d));
+}
+
 // After a loss the device frees nothing the queue may still run: what is let go waits for evidence that the queue's
 // work ended (the timeline), and without it stays until the device closes. Here the loss is injected as a short
 // submission completes while a slow one behind it, which writes a product, still runs (as a real queue may after its
