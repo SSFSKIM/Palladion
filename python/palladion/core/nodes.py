@@ -36,11 +36,14 @@ P = fb.PropertyId
 # `Node.add` links them: a transaction saves a child that enters a tree it holds.
 _JOINS: list[Callable] = []
 
+_ANY = 0  # how many stepped bake calls are active in any thread: a hint read before `_STEPPING`
 _STEPPING: ContextVar = ContextVar("palladion_node_stepping", default=None)
 """The stepped bake's call in progress, set only by the bake, by a token, beside
 `mobject.stepping.CALL` (C3's M1, section 4.1); None outside one. Inside it a node's properties are reached through
 `Node.current`: a property read or write, and `Node.base`, reach the node behind the frame
-and are refused by name (`call.reached(node, name, verb)`). Outside, one check each."""
+and are refused by name (`call.reached(node, name, verb)`). Outside, each reads `_ANY` (the
+bake's count of active calls, kept under a lock) first: zero is one global load; above zero, a
+hint only, so an access in a thread outside the call still takes the full `_STEPPING` check."""
 
 
 class FromCurrent:
@@ -90,7 +93,7 @@ class Prop:
     def __get__(self, node, owner=None):
         if node is None:
             return self
-        if (call := _STEPPING.get()) is not None:
+        if _ANY and (call := _STEPPING.get()) is not None:
             call.reached(node, self.name, "reads")
         if any(c.prop is self for c in node._clips):
             return Tracked(node, self)
@@ -102,7 +105,7 @@ class Prop:
         return v[0] if self.components == 1 else Components(v)
 
     def __set__(self, node, value):
-        if (call := _STEPPING.get()) is not None:
+        if _ANY and (call := _STEPPING.get()) is not None:
             call.reached(node, self.name, "writes")
         node._props[self.pid] = coerce(value, self.components, f"{type(node).__name__}.{self.name}")
 
@@ -480,7 +483,7 @@ class Node:
         """The value authored for `prop` (a constant, an Expr, FROM_CURRENT), or its unset
         value when none was: never evaluated, whatever clips animate it. Inside a stepped
         bake's call (`_STEPPING`), refused by name: the frame's value is `current`'s."""
-        if (call := _STEPPING.get()) is not None:
+        if _ANY and (call := _STEPPING.get()) is not None:
             call.reached(self, prop, "reads the base of")
         p = self._prop(prop)
         v = self._props.get(p.pid, UNSET[p.pid])

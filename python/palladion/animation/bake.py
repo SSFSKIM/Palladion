@@ -879,6 +879,7 @@ def _context(source, who, handle, carried=None):
     applied = _carry_in(carried)
     before = _sdk_state(handle) if handle is not None else ()
     frozen = _freeze_points(before)
+    _active(1)  # before the context is set: a node access never meets a call the count misses
     token, node_token = CALL.set(call), STEPPING.set(call)
     _CALL.family = call
     try:
@@ -902,6 +903,7 @@ def _context(source, who, handle, carried=None):
             a.setflags(write=True)
         STEPPING.reset(node_token)
         CALL.reset(token)
+        _active(-1)  # after the reset
         _CALL.family = None
         _STEP.fn = None
         _carry_out(before, carried)
@@ -929,6 +931,19 @@ def _check(call, who, cause=None) -> None:
 # carried from call to call as a working value (`Builder.carried`) and undone after each, not
 # refused
 _UNDRAWN = frozenset({"sheen_direction"})
+
+
+_ACTIVE_LOCK = threading.Lock()
+
+
+def _active(by: int) -> None:
+    """Counts the stepped bake calls active in any thread (`core.nodes._ANY`, the node guard's
+    hint), under a lock: `+=` on a module attribute is a read and a write that two threads can
+    interleave even under the GIL, and a free-threaded build has none."""
+    from palladion.core import nodes
+
+    with _ACTIVE_LOCK:
+        nodes._ANY += by
 
 
 def _who_at(who, site) -> str:

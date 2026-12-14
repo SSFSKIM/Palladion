@@ -666,3 +666,88 @@ def test_a_step_reading_a_moving_regions_paint_is_served():
     e.set_fill(color=area.get_fill_color())
     got = step(d, lambda m: m.set_fill(color=area.get_fill_color()))
     assert value(got, d, "fill_color") == pytest.approx(tuple(e.node.base("fill_color")))
+
+
+# -- the guard's count (`core.nodes._ANY`): a hint, the ContextVar the rule ----------------------------
+
+@pytest.fixture(params=["counted", "always checked"])
+def guard_mode(request, monkeypatch):
+    """The guard with the bake's count, and as it is without it (every access takes the full
+    ContextVar check): each test below must see the same outcomes in both."""
+    from palladion.core import nodes
+
+    if request.param == "always checked":
+        monkeypatch.setattr(bake, "_active", lambda by: None)
+        monkeypatch.setattr(nodes, "_ANY", 1)
+    return request.param
+
+
+def test_the_guard_holds_through_a_nested_call_and_the_bakes_own_reads(guard_mode):
+    from palladion.core import nodes
+
+    d, other = dot("d"), dot("o")
+    seen = []
+
+    def outer(m):
+        try:
+            bake.Builder(bake._Working(None)).call(other, [(lambda o: o.set_x(1.0), None)], 0)
+        except RuntimeError as e:
+            seen.append("nested refused" if "while another runs" in str(e) else str(e))
+        m.get_x()  # a read through the source, outside the guard and back
+        m.node.translation
+
+    with pytest.raises(UpdaterRefused, match=r"reads translation of Dot\['d'\] while it steps, which reaches"):
+        step(d, outer)
+    assert seen == ["nested refused"]
+    assert nodes._ANY == (0 if guard_mode == "counted" else 1)
+    assert d.node.translation == (0.0, 0.0, 0.0)  # after the call: unguarded
+
+
+def test_a_thread_outside_the_call_reads_and_writes_nodes_while_another_bakes(guard_mode):
+    import threading
+
+    from palladion.core import nodes
+
+    d, e = dot("d"), dot("e")
+    inside, go, got = threading.Event(), threading.Event(), {}
+
+    def wait_then_reach(m):
+        inside.set()
+        go.wait(10)
+        m.node.translation  # still refused in the baking thread
+
+    def bake_in_thread():
+        try:
+            step(d, wait_then_reach)
+        except UpdaterRefused as x:
+            got["refused"] = str(x)
+
+    t = threading.Thread(target=bake_in_thread)
+    t.start()
+    assert inside.wait(10)
+    try:
+        assert nodes._ANY >= 1
+        e.node.translation = (2.0, 0.0, 0.0)  # this thread is outside any call: as without the count
+        got["outside"] = (e.node.translation, e.node.base("translation"))
+    finally:
+        go.set()
+        t.join(10)
+    assert got["outside"] == ((2.0, 0.0, 0.0), (2.0, 0.0, 0.0))
+    assert "reads translation of Dot['d'] while it steps" in got["refused"]
+    assert nodes._ANY == (0 if guard_mode == "counted" else 1)
+
+
+def test_the_count_returns_to_zero_after_a_refusal_and_an_exception():
+    from palladion.core import nodes
+
+    d = dot("d")
+    with pytest.raises(UpdaterRefused):
+        step(d, lambda m: m.node.translation)
+
+    def boom(m):
+        raise LookupError("boom")
+
+    with pytest.raises(LookupError):
+        step(d, boom)
+    assert nodes._ANY == 0
+
