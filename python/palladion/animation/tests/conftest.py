@@ -2,7 +2,8 @@
 PALLADION_PLD_IR, else this checkout's release build. Without one these tests skip,
 unless PALLADION_REQUIRE_PLD_IR=1 (C3's job).
 
-The updater tracer's and admission's modules (`test_updater*.py`, `test_updaters.py`) run
+The updater tracer's and admission's modules (`test_updater*.py`, `test_updaters.py`, and the
+release-parity sample's pinned refusals, `test_release_parity_sample.py`) run
 with the Python stepped bake withheld: they assert the admission's verdict, which a one-run
 compile otherwise meets as the bake's `BAKE_NEEDS_RUNNER`, its facts carried there."""
 
@@ -29,7 +30,7 @@ def pld_ir() -> str:
 @pytest.fixture(autouse=True)
 def _admission_alone(request):
     name = request.node.module.__name__.rpartition(".")[2] if request.node.module else ""
-    if not (name.startswith("test_updater") or name == "test_updaters"):
+    if not (name.startswith("test_updater") or name in ("test_updaters", "test_release_parity_sample")):
         yield
         return
     from palladion.animation import bake
