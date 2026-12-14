@@ -109,6 +109,23 @@ std::shared_ptr<const RegistrySnapshot> frame_registry(bool control) {
   return r.freeze();
 }
 
+/// `d` as a frame without 3D, for both sides: its 3D section emptied (overlay_only) and its view holding the one
+/// sentinel camera step and zero exposure, as a snapshot with an empty Tier-1 section must (snapshot.cpp); the frame
+/// size, background and overlay steps kept, `d` pinned. Neither the camera nor the exposure shows without 3D.
+std::shared_ptr<const scene::FrameDescription> without_3d(const std::shared_ptr<const scene::FrameDescription>& d) {
+  auto p = std::make_shared<scene::FrameDescription>(*overlay_only(d));
+  auto v = std::make_shared<scene::View>(*p->view);
+  v->steps = {scene::CameraStep{{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}};
+  v->exposure_ev100 = 0;
+  v->hash = scene::view_hash(*v);
+  p->view = std::move(v);
+  std::vector<scene::Hash> steps;
+  for (const auto& o : p->overlay) steps.push_back(o->hash);
+  p->digest = scene::sections_digest(p->view->hash, p->scene3->hash, steps);
+  p->pins.push_back(d);
+  return p;
+}
+
 /// A frame as both new chains give it: codes (RGBA8, row-major, alpha 255), display-linear words, opening ids.
 struct Picture {
   std::uint32_t width = 0, height = 0;
@@ -130,6 +147,10 @@ struct FrameRun {
     Picture out;
     out.width = width;
     out.height = height;
+    // Today's renderer takes the frame's snapshot, which must be in its one encoding: checked here on every executor
+    // (the trace device's included), so a projection or a fixture that today's side would refuse fails before any GPU.
+    if (const ir::Diagnostics v = scene::validate_description(*d, steps); v.has_errors())
+      return fail("today's renderer would refuse the frame: " + v.items().front().message), out;
     auto p = builtin_preset("preview", *reg);
     if (!p) return fail("no preview preset"), out;
     p->settings->shutter_steps = steps;
@@ -367,7 +388,7 @@ TEST(Overlay2dFrames, TheControlEqualsTodaysFrameAndTheProductionChainIsClassifi
     const auto t0 = Clock::now();
     FrameTotals t;
     for (std::uint32_t i : e.pick) {
-      const auto d = overlay_only(e.frames[i]);
+      const auto d = without_3d(e.frames[i]);
       std::string error;
       schema::PresetSettingsT settings;
       const Picture control = f.picture(true, d, e, error, &settings);
@@ -444,7 +465,7 @@ TEST(Overlay2dFrames, AHeldOverlayGivesTheSameFrameReadFromTheStorePublishedOrKe
     const auto make = [&](std::uint32_t entity_base) {
       scene::DescriptionBuilder b;
       b.view(view());
-      for (std::uint32_t k = 0; k < steps; ++k) b.overlay_step(scene_draws(store, entity_base));
+      b.overlay_step(scene_draws(store, entity_base));  // one described step: a held overlay, broadcast over the steps
       return b.finish();
     };
     const auto first = make(10), second = make(500);
