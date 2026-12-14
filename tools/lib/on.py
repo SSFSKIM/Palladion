@@ -231,6 +231,8 @@ def full_commit(rev: str) -> str:
 
 
 def sync(target: str, commit: str | None) -> None:
+    # resolved here, not at parse: a sync refused by a live lock says so whatever the revision
+    commit = full_commit(commit) if commit else None
     rdir = remote_dir()
     live = os.environ.get(LIVE_ENV) or ""
     with tempfile.TemporaryDirectory(prefix="pld-on-") as tmp:
@@ -295,7 +297,7 @@ def main(argv: list[str]) -> int:
         if rest[0] == "--no-sync":
             do_sync, rest = False, rest[1:]
         elif rest[0] == "--commit" and len(rest) > 1:
-            commit, rest = full_commit(rest[1]), rest[2:]
+            commit, rest = rest[1], rest[2:]
         else:
             break
     if not rest:
