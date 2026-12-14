@@ -213,6 +213,13 @@ constexpr EvalFunction kStrokeFunctions[] = {
      2823019359733423568u},
 };
 
+/// The node type the three functions read, as checked: eval::EvaluatedNode's definition (its fields in
+/// order and its accessor, operator[], through which `n[S::PropertyId::StrokeWidth]` reads), pinned by the
+/// hash of its code. A field moved or retyped, or the accessor changed, fails as a body does.
+constexpr const char* kNodeHeader = "cpp/eval/include/palladion/eval/scene.h";
+constexpr const char* kNodeSignature = "struct EvaluatedNode";
+constexpr std::uint64_t kNodeHash = 12946123759830549840u;
+
 /// The proxy's trap: the three functions' code as checked (a body changed fails, printing what it now
 /// reads of a node), and what they read of a node, following the calls among them, against what
 /// stroke_node copies into its node. A read through any other function fails, as it is not followed.
@@ -233,6 +240,12 @@ TEST(ReadersCensus, TheStrokeProxyCopiesWhatItsThreeEvalFunctionsReadOfANode) {
                                       "then set this hash to "
                                    << fnv1a(body) << "\n" << body;
   }
+  const std::string node = body_of(text_of(root / kNodeHeader), kNodeSignature);
+  ASSERT_FALSE(node.empty()) << "eval::EvaluatedNode's definition was not found in " << kNodeHeader;
+  EXPECT_EQ(fnv1a(node), kNodeHash) << "eval::EvaluatedNode changed in " << kNodeHeader
+                                    << ": check the stroke proxy (readers.cpp stroke_node, evaluated_node_shape) and "
+                                       "what its accessor reads, then set this hash to "
+                                    << fnv1a(node) << "\n" << node;
   std::set<std::string> read;
   for (const auto& [name, r] : reads) {
     read.insert(r.values.begin(), r.values.end());
@@ -254,6 +267,28 @@ TEST(ReadersCensus, TheStrokeProxyCopiesWhatItsThreeEvalFunctionsReadOfANode) {
   EXPECT_EQ(copied, read) << "the stroke proxy (readers.cpp stroke_node) copies other values than its three cpp/eval "
                              "functions read of a node";
   EXPECT_EQ(read, (std::set<std::string>{"property StrokeWidth", "stroke_scale"}));
+}
+
+TEST(ReadersCensus, AChangedNodeAccessorOrFieldOrderFailsTheProxysTrap) {
+  // The definition as it is passes; its accessor reading another row, or two fields of one type
+  // swapped (which the structured binding in readers.cpp does not see), does not.
+  const std::string text = text_of(fs::path(PLD_SOURCE_ROOT) / kNodeHeader);
+  const std::string node = body_of(text, kNodeSignature);
+  ASSERT_FALSE(node.empty());
+  EXPECT_EQ(fnv1a(node), kNodeHash);
+  std::string accessor = text;
+  const std::string row = "return properties[std::size_t(id)];";
+  ASSERT_NE(accessor.find(row), std::string::npos);
+  accessor.replace(accessor.find(row), row.size(), "return properties[std::size_t(id) + 1];");
+  EXPECT_NE(fnv1a(body_of(accessor, kNodeSignature)), kNodeHash);
+  std::string swapped = text;
+  const std::string world = "Mat4 world{};", local = "Mat4 local{};";
+  ASSERT_NE(swapped.find(world), std::string::npos);
+  ASSERT_NE(swapped.find(local), std::string::npos);
+  swapped.replace(swapped.find(world), world.size(), "Mat4 local_{};");
+  swapped.replace(swapped.find(local), local.size(), world);
+  swapped.replace(swapped.find("Mat4 local_{};"), std::string("Mat4 local_{};").size(), local);
+  EXPECT_NE(fnv1a(body_of(swapped, kNodeSignature)), kNodeHash);
 }
 
 TEST(ReadersCensus, AStrokeFunctionReadingAnotherValueOfANodeFailsTheProxysTrap) {

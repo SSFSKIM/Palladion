@@ -56,8 +56,9 @@ namespace {
 /// results. One per thread, valid until this thread's next call.
 ///
 /// Three traps hold this list. ReadersCensus.TheStrokeProxyCopiesWhatItsThreeEvalFunctionsReadOfANode reads
-/// the three functions' code and this one's: it fails when a function's code changes (a hash of each) or
-/// when what they read of a node and what this copies differ. evaluated_node_shape (below) fails the build
+/// the three functions' code and this one's: it fails when a function's code changes (a hash of each), when
+/// eval::EvaluatedNode's definition changes (a hash of it, its accessor operator[] and its fields' order
+/// included), or when what they read of a node and what this copies differ. evaluated_node_shape (below) fails the build
 /// when the node's fields change. The self-check (ExactValues::check) compares every read with a whole
 /// copy's, and SceneCarry.AStrokedDeepZoomDrawsEveryStrokeKindFromItsExactValues sets every stroke
 /// property under it.
