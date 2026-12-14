@@ -49,20 +49,14 @@ uint64_t errorsOf(Device& d, const PassGraph& g, const RecordFn& record) {
     return d.errorCount();
 }
 
+// The same code other children's jobs call (testkit::hazardProof): a fill then a copy with their dependency dropped,
+// reported as a synchronisation hazard by its message id.
 TEST(Validation, AFillThenACopyWithoutTheirDependencyIsReported) {
     if (testkit::options().backend != Backend::Vulkan) GTEST_SKIP() << "Khronos validation is Vulkan's";
-    if (!mutationsAllowed()) GTEST_SKIP() << "the control needs a mutated device (run_battery.sh)";
-    DeviceOptions o = testkit::options();
-    o.mutation = Mutation::InList;
-    PLD_GPU_OPEN(d, o);
-    Builder b;
-    const uint32_t F = b.scratch(4096), RB = b.readback(4096);
-    b.fill(F);
-    b.copy(F, RB);
-    const uint64_t errors = errorsOf(*d, b.build(), [](List& l, uint32_t p, Frame&) {
-        return p == 0 ? l.fill(p, 0, 4096, 1) : l.copy(p, 0, 0, 4096);
-    });
-    EXPECT_GT(errors, 0u) << "synchronisation validation did not report a fill and a copy with no dependency between";
+    const testkit::HazardProof p = testkit::hazardProof(testkit::options());
+    std::printf("[gpu-battery] %s: hazard proof %s (%llu error(s); first id '%s'): %s\n", testkit::executor().c_str(),
+                testkit::hazardProofStateName(p.state), (unsigned long long)p.errors, p.id.c_str(), p.what.c_str());
+    EXPECT_EQ(p.state, testkit::HazardProof::Proven) << p.what;
 }
 
 // The Native pass's own objects: a descriptor set layout of one storage buffer, its set, a pipeline from the classic

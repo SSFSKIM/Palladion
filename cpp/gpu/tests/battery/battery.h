@@ -10,6 +10,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstring>
 #include <functional>
 #include <memory>
@@ -62,7 +63,23 @@ struct DiffPush {
     uint32_t n = 0, width = 0, salt = 0, flags = 0, iters = 0, depth = 0;
     uint64_t texIn = 0, texOut = 0;
 };
-static_assert(sizeof(DiffPush) == 64);
+// Each mirror against the tool's record of its block (push::<module>::<block>: the padded size, the alignment, the
+// fields' offsets), so a block that moves fails the build here.
+#define PLD_MIRRORS(T, B)                                                                                         \
+    static_assert(sizeof(T) == B::size && alignof(T) == B::alignment, #T " is not " #B " as the tool records it")
+PLD_MIRRORS(WritePush, push::basics::gWrite);
+PLD_MIRRORS(DrawPush, push::basics::gDraw);
+PLD_MIRRORS(PointerPush, push::forms::gPointer);
+PLD_MIRRORS(BumpPush, push::forms::gBump);
+PLD_MIRRORS(DiffPush, push::differential::gDiff);
+#undef PLD_MIRRORS
+static_assert(offsetof(WritePush, iters) == push::basics::gWrite::offset::iters);
+static_assert(offsetof(DrawPush, flags) == push::basics::gDraw::offset::flags);
+static_assert(offsetof(PointerPush, pad) == push::forms::gPointer::offset::pad);
+static_assert(offsetof(BumpPush, form) == push::forms::gBump::offset::form);
+static_assert(offsetof(DiffPush, iters) == push::differential::gDiff::offset::iters &&
+              offsetof(DiffPush, texIn) == push::differential::gDiff::offset::texIn &&
+              offsetof(DiffPush, texOut) == push::differential::gDiff::offset::texOut);
 enum DiffFlags : uint32_t {
     kReadSrc0 = 1, kReadSrc1 = 2, kWriteDst = 4, kReadTex = 8, kWriteTex = 16, kVertexWrite = 32, kFragmentWrite = 64,
     kDegenerate = 128, kNoVertices = 256,
@@ -90,10 +107,9 @@ struct Kernels {
     }
 };
 
-// The bytes of a recording's Readback slots, copied in its onSegment hooks. A Readback slot is readable in the hook of
-// the segment holding its last write and after, while its recording is not done (gpu.h, Recording::readback); once the
-// recording is done its memory is the frame's again and readback() gives nothing, so a case that waits and then reads
-// reads nothing. Each hook copies every slot not yet copied that is readable, then runs `also` (an owner's verdict).
+// The bytes of a recording's Readback slots, copied in its onSegment hooks. A Readback slot is readable only in the hook
+// of the segment holding its last write, on the thread running it (gpu.h, Recording::readback), so a case that waits and
+// then reads reads nothing. Each hook copies every slot not yet copied that is readable, then runs `also` (an owner's verdict).
 // The hook holds the recording by pointer: the device holds it while a segment of it is in flight.
 class Captured {
 public:
@@ -137,6 +153,8 @@ struct RunOptions {
     bool threads = false;      // each list on a thread of its own
     Completion* last = nullptr;  // the last submission's completion, when given
     std::vector<uint64_t>* stamps = nullptr;  // the graph's Timestamp passes' values, in pass order (0: none), when given
+    // Called on the recording before any of its lists is recorded, when given; a non-empty answer fails the run.
+    std::function<std::string(Recording&)> prepare = {};
 };
 
 // Runs `g` alone in a frame of its own: records every list (on threads when asked), submits each segment as it is
@@ -152,6 +170,11 @@ inline Captures runGraph(Device& d, const PassGraph& g, const RecordFn& record, 
         ADD_FAILURE() << "record refused: " << r->refusal();
         return {};
     }
+    if (o.prepare)
+        if (const std::string why = o.prepare(*r); !why.empty()) {
+            ADD_FAILURE() << "the recording's preparation was refused: " << why;
+            return {};
+        }
     auto captured = Captured::on(r, slots);
     Serial last = 0;
     for (uint32_t s = 0; s < g.segments.size(); ++s) {

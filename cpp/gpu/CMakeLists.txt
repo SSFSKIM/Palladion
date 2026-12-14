@@ -31,7 +31,7 @@ target_compile_options(pld_gpu_trace PRIVATE ${_pld_gpu_prefix_map})
 
 # The battery's harness (palladion/gpu/testkit.h), linked by GPU tests only: a device of the process's executor under
 # validation, the zero-error check, Derived against Oracle, the poison runs, the manifest, the backend's test hooks.
-pld_library(pld_gpu_testkit SOURCES testkit/testkit.cpp PUBLIC_DEPS pld_gpu GTest::gtest)
+pld_library(pld_gpu_testkit SOURCES testkit/testkit.cpp PUBLIC_DEPS pld_gpu pld_gpu_trace GTest::gtest)
 target_compile_options(pld_gpu_testkit PRIVATE ${_pld_gpu_prefix_map})
 
 add_subdirectory(tests)

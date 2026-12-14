@@ -86,6 +86,20 @@ bool nativeIsRender(const PassGraph& g, uint32_t pass) {
     return false;
 }
 
+EncoderUse encoderUseOf(const PassGraph& g, uint32_t pass, DeviceClass c) {
+    if (c != DeviceClass::AppleTile) return EncoderUse::NoEncoders;
+    switch (g.passes[pass].kind) {
+        case PassKind::Compute:
+        case PassKind::Copy:
+        case PassKind::Fill: return EncoderUse::SharesCompute;
+        case PassKind::Render: return EncoderUse::OwnRender;
+        case PassKind::Native: return nativeIsRender(g, pass) ? EncoderUse::OwnRender : EncoderUse::OwnCompute;
+        case PassKind::Timestamp: return EncoderUse::EndsEncoder;
+        case PassKind::HandOff: return EncoderUse::Nothing;
+    }
+    return EncoderUse::Nothing;
+}
+
 namespace {
 
 class Checker {

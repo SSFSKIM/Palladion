@@ -2,6 +2,7 @@
 // writer, writer.cpp; the analysis of what varies, varies.cpp), each compared with the present
 // evaluator in every mode of `--all-modes` (corpus.h expect_same).
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -12,6 +13,7 @@
 
 #include "corpus.h"
 #include "k5d_clip_fixtures.h"
+#include "palladion/scene/compose.h"
 #include "palladion/scene/scene_cache.h"
 #include "program.h"     // Varies (the stepped spans)
 #include "scene_impl.h"  // eval::switched_draws, K5.d's count (tests)
@@ -759,6 +761,40 @@ TEST(SceneCorpus, AFixedWarp) {
   expect_same("fixed-warp", *built);
 }
 
+TEST(SceneCorpus, ACurvesPartialTrimUnderAWarpIsRefusedByNameInEveryMode) {
+  // A traced curve's trim is measured on its parameter, which a warp does not keep (C3 V7): under
+  // the warp, active and held, every frame that draws it is refused as PLOT_TRIM_UNDER_WARP, with
+  // the snapshot's message, whether its trim moves (a varying node) or holds (resident records).
+  for (const bool moving : {true, false}) {
+    Package s;
+    Spans span{s, {}};
+    const E t = s.b.param(0);
+    const auto plot = s.curve(0, t * 2.0 - 2.0, sin(t * 3.0), 0, 2);
+    styled(s, plot, 0.03, 0);
+    if (moving) s.tween(plot, P::TrimEnd, span(0, 12), constant({0.2}), constant({0.8}));
+    else s.base(plot, P::TrimEnd, constant({0.5}));
+    S::WarpClipT warp;
+    warp.map = std::make_unique<S::ExprRefT>();
+    const E x = s.b.param(1), y = s.b.param(2);
+    const E wx = x + s.b.param(0) * y * 0.5, wy = y;
+    warp.map->outputs = {wx.id, wy.id};
+    S::ClipContentUnion u;
+    u.Set(std::move(warp));
+    s.clip(plot, P::Geometry, span(4, 4), std::move(u));
+    span.finish(14);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    const auto results = expect_same(moving ? "trim-under-warp" : "held-trim-under-warp", *built);
+    ASSERT_FALSE(results.empty());
+    EXPECT_GT(results[0].refused_both, 0u);
+    ir::Diagnostics d;
+    auto e = eval::SceneEvaluator::create(*built->container, d);
+    ASSERT_TRUE(e);
+    EXPECT_FALSE(e->snapshot(10, 1, d));
+    EXPECT_NE(messages(d).find("PLOT_TRIM_UNDER_WARP"), std::string::npos) << messages(d);
+  }
+}
+
 TEST(SceneCorpus, CurvesAndExprPaths) {
   // A constant curve, one reading time, one reading a tracker that moves late, a long one cut to
   // the view under a moving parent, and an ExprPath whose points read time.
@@ -782,6 +818,293 @@ TEST(SceneCorpus, CurvesAndExprPaths) {
   auto built = build(s);
   ASSERT_TRUE(built);
   expect_same("curves", *built);
+}
+
+TEST(SceneCorpus, ATrimmedPoleCurveUnderAMovingViewIsCut) {
+  // C3 V7's A2: a trimmed curve is cut to the view after its trim (curve_clip.h). 1/x under a view
+  // group that pans while its TrimEnd rises: plain while the view is centred, past K5.d's switch
+  // once it moves, where the writer writes it re-based (rebased_draws) as production does.
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  const E t = s.b.param(0);
+  const auto plot = s.curve(view, t * (12.0 / 14.0), (1.0 / t) * 0.75, -7, 7);
+  styled(s, plot, 0.04, 0);
+  s.tween(plot, P::TrimEnd, span(0, 16), constant({0.05}), constant({1}));
+  s.tween(view, P::Translation, span(8, 12), constant({0, 0, 0}), constant({0, 2, 0}));
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("trimmed-pole-moving-view", *built);
+  ir::Diagnostics d;
+  const auto c = view_form_counts(built->file, 1, 0, -1, d);
+  ASSERT_TRUE(c) << messages(d);
+  EXPECT_GT(c->past_switch_world, 0u);
+}
+
+TEST(SceneCorpus, AClosedLoopCutToTheViewKeepsItsSeam) {
+  // C3 V7's A2: a loop that leaves the clip's box and comes back to its seam (both ends exactly
+  // (-2, -1)), stroked, is cut into one run through the seam (curve_clip.h, the closure):
+  // untrimmed, and revealed by its TrimEnd, under a parent that pans.
+  Package s;
+  Spans span{s, {}};
+  const auto pan = s.group();
+  s.tween(pan, P::Translation, span(4, 12), constant({0, 0, 0}), constant({1.5, -0.5, 0}));
+  const E t = s.b.param(0);
+  const E u = 1.0 - t * t;
+  for (int k = 0; k < 2; ++k) {
+    const auto loop = s.curve(pan, -2.0 + 1000.0 * u * (1.0 + t), -1.0 + 1000.0 * u * (1.0 - t), -1, 1);
+    styled(s, loop, 0.4, 0);
+    if (k) s.tween(loop, P::TrimEnd, span(0, 10), constant({0}), constant({1}));
+  }
+  span.finish(20);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("closed-loop-seam", *built);
+}
+
+/// C3 V7's A2 under C12's condition 3: the clip's weld tests a cut loop's seam through the draw's
+/// scene map, so every reuse of a cut keys on the map. Frames 0-1 and 2-3 hold the same world bits
+/// split two ways: the view group at (1, 0) over an unmoved parent, then an unmoved view group over
+/// the parent at (1, 0); the seam's ends, 5e-6 apart, fail the stroker's test at scene x 0 and pass
+/// at scene x 1. Over frame 4 the view pans right by 200 while the parent moves left by as much: the
+/// world keeps its bits within the frame and the map moves, so the weld changes between steps. The
+/// U's second arm slants, so the welded run's two ends lie far apart at the box's edge: a run the
+/// stroker would close is written open whatever the map (curve_clip.h, the closure). The map left
+/// out of any one reuse (the frame's cut, the cut memo's key, the narrow memo's key, the
+/// self-check's fresh cut) makes a frame here differ from production, or the self-check report a
+/// defect.
+std::unique_ptr<Built> cut_loop_weld() {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  const auto parent = s.group(view);
+  s.base(view, P::Translation, constant({1, 0, 0}));
+  s.tween(view, P::Translation, span(2, 0), constant({1, 0, 0}), constant({0, 0, 0}));
+  s.tween(parent, P::Translation, span(2, 0), constant({0, 0, 0}), constant({1, 0, 0}));
+  s.tween(view, P::Translation, span(4, 1), constant({0, 0, 0}), constant({200, 0, 0}));
+  s.tween(parent, P::Translation, span(4, 1), constant({0, 0, 0}), constant({-200, 0, 0}));
+  styled(s, s.sampled(parent, 0, 1, 2, {0, 0, 0, 3000, 1000, 3000, 5e-6, 0}), 0.04, 0);
+  span.finish(6);
+  return build(s);
+}
+
+TEST(SceneCorpus, ACutLoopsWeldIsKeyedOnItsSceneMap) {
+  auto built = cut_loop_weld();
+  ASSERT_TRUE(built);
+  expect_same("cut-loop-weld-scene-map", *built);
+  // N1's view_forms gives the clip its map in both forms (the stroker reads the scene map whichever
+  // world K5.d's decision tests): the two forms agree on every draw.
+  ir::Diagnostics d;
+  const auto c = view_form_counts(built->file, 1, 0, -1, d);
+  ASSERT_TRUE(c) << messages(d);
+  EXPECT_GT(c->draws, 0u);
+  EXPECT_EQ(c->other_form, 0u);
+}
+
+TEST(SceneCorpus, AnInViewDrawsSceneMapIsTheMapTheClipsWeldReads) {
+  // A draw in view stores its placement in binary64, and every consumer narrows it once for the
+  // stroker's coincidence test (compose.h scene_units_map). The clip's weld reads
+  // eval::draw_scene_map(world, &view map), which production writes as Draw2D.scene_map: the two
+  // are one map, bit for bit, at every frame of the cut loop that is in view.
+  auto built = cut_loop_weld();
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  auto e = eval::SceneEvaluator::create(*built->container, d);
+  ASSERT_TRUE(e) << messages(d);
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  std::size_t checked = 0;
+  for (std::int64_t f = 0; f < e->duration(); ++f) {
+    const auto desc = w.describe(f, 1, d);
+    ASSERT_TRUE(desc) << "frame " << f << "\n" << messages(d);
+    const std::vector<std::uint8_t> bytes = snapshot_of(*e, f);
+    ASSERT_FALSE(bytes.empty()) << "frame " << f;
+    const S::FrameSnapshot& snap = eval::test::root(bytes);
+    ASSERT_TRUE(snap.overlay() && snap.overlay()->steps() && snap.overlay()->steps()->size() == 1) << "frame " << f;
+    const auto* want = snap.overlay()->steps()->Get(0)->draws();
+    const OverlayStep& step = *desc->overlay[0];
+    std::vector<const Draw2*> shown;  // as to_snapshot writes them: those that show after composing
+    for (const Draw2* r : step.draws)
+      if (r->place != Place::InView || composed_shows(*r, step.header)) shown.push_back(r);
+    ASSERT_TRUE(want) << "frame " << f;
+    ASSERT_EQ(shown.size(), want->size()) << "frame " << f;
+    for (std::size_t j = 0; j < shown.size(); ++j) {
+      if (shown[j]->place != Place::InView) continue;
+      const S::Affine2f* map = want->Get(flatbuffers::uoffset_t(j))->scene_map();
+      ASSERT_TRUE(map) << "frame " << f;
+      const Affine2 got = scene_units_map(*shown[j]);
+      for (std::size_t k = 0; k < 6; ++k)
+        EXPECT_EQ(std::bit_cast<std::uint32_t>(got[k]), std::bit_cast<std::uint32_t>(map->m()->Get(flatbuffers::uoffset_t(k))))
+            << "frame " << f << ", entry " << k;
+      ++checked;
+    }
+  }
+  EXPECT_GT(checked, 0u);
+}
+
+/// N1's twins of C3 V7's A2 seam cases past K5.d's switch (cpp/eval/tests/curve_clip_test.cpp): the
+/// writer decides a cut's seams again on the re-based values only through the seams it keeps with
+/// the cut and hands to decide_rebase (rebased_draws), so each is written as production writes it.
+/// The review's rectangle (precision_rectangle there): sides at local x 2^19 and 2^19 + 0.025 under a
+/// node at -2^19, under an identity view group. The plain form's narrowed points weld it; re-based,
+/// its ends are 0.025 apart and the stroker leaves it open. Its colour changes in every frame, so its
+/// record is written again from the worker's cut memo, whose hit carries the seams.
+TEST(SceneCorpus, PastTheSwitchTheSeamIsDecidedOnTheRebasedPoints) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  const auto node = s.group(view);
+  s.base(node, P::Translation, constant({-0x1p19, 0, 0}));
+  const double x0 = 0x1p19, x1 = 0x1p19 + 0.025;
+  const auto plot = s.sampled(node, 0, 1, 2, {x0, 0, x0, 3000, x1 + 1000, 3000, x1, 0});
+  k5d_clip_detail::stroke(s, plot);
+  s.tween(plot, P::StrokeColor, span(1, 6), constant({1, 1, 0}), constant({0.2, 0.9, 0.3}));
+  span.finish(8);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("rebased-seam-split", *built);
+  ir::Diagnostics d;
+  const auto c = view_form_counts(built->file, 1, 0, -1, d);
+  ASSERT_TRUE(c) << messages(d);
+  EXPECT_GT(c->past_switch_world, 0u);
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  for (std::int64_t f = 0; f < 8; ++f) ASSERT_TRUE(w.describe(f, 1, d)) << messages(d);
+  EXPECT_GT(w.counts().cut.hits, 0u);  // the seams came from the memo's entry
+}
+
+/// The other direction: sides at local x 2^19 + 1/32 -+ 4e-7, which float32 narrows 1/16 apart (the
+/// plain form leaves it open); re-based about the nearer side they are 8e-7 apart and the stroker
+/// joins it. The second side comes back from 1000 further out, so the welded run's ends do not close.
+TEST(SceneCorpus, PastTheSwitchASeamThePlainFormLeftOpenIsJoined) {
+  Package s;
+  s.t().root = s.frames(2);
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  const auto node = s.group(view);
+  s.base(node, P::Translation, constant({-0x1p19, 0, 0}));
+  const double x0 = 0x1p19 + 0.03125 - 4e-7, x1 = 0x1p19 + 0.03125 + 4e-7;
+  const auto plot = s.sampled(node, 0, 1, 2, {x0, 0, x0, 3000, x1 + 1000, 3000, x1, 0});
+  k5d_clip_detail::stroke(s, plot);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("rebased-seam-join", *built);
+  ir::Diagnostics d;
+  const auto c = view_form_counts(built->file, 1, 0, -1, d);
+  ASSERT_TRUE(c) << messages(d);
+  EXPECT_GT(c->past_switch_world, 0u);
+}
+
+/// A seam's closing piece in the anchor and the cull: a 4 x 4 frame zoomed 1024 about (0, 2^17), the
+/// node at (-2^19, 2^17), past the switch. Only the side at local x 2^19 + 0.001 is cut into the box;
+/// the closing edge at x 2^19, whose ends (1.311 apart about y = 2^17) the stroker leaves open, is the
+/// seam's closing piece, and it moves the re-based anchor's x from 0.001 to 0 whatever its decision
+/// (decide_rebase reads it from the seams the writer hands over).
+TEST(SceneCorpus, ASeamsClosingPieceCountsInTheAnchorAndTheCullWhateverItsDecision) {
+  Package s;
+  s.pkg->composition->frame_size = std::make_unique<S::Vec2>(4, 4);
+  s.t().root = s.frames(2);
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.base(view, P::Scale, constant({1024, 1024, 1}));
+  s.base(view, P::Translation, constant({0, -0x1p27, 0}));
+  const auto node = s.group(view);
+  s.base(node, P::Translation, constant({-0x1p19, 0x1p17, 0}));
+  const double h = 0.6555, X = 0x1p19;
+  const auto plot = s.sampled(node, 0, 1, 2, {X, -h, X + 0.001, -h, X + 0.001, h, X + 1e4, h, X, h});
+  k5d_clip_detail::stroke(s, plot);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("rebased-seam-closing-piece", *built);
+  ir::Diagnostics d;
+  const auto c = view_form_counts(built->file, 1, 0, -1, d);
+  ASSERT_TRUE(c) << messages(d);
+  EXPECT_GT(c->past_switch_world, 0u);
+}
+
+/// C3 V7's A2 below K5.d's switch: the clip keeps a closed subpath's weld only where the chord the
+/// stroker closes stays off the frame through narrowed_transform(world), while a draw in view is
+/// placed by its step's header times its placement (compose.h), which associates otherwise.
+/// Closed: the medium read of d364e1259's scene. A 4 x 4 frame, the view group at scale 2^32 and
+/// y 512, a group below it at y 2^31, and a plot at y -2^31 and scale 2^-32 through (0, 0),
+/// (-2, -1024), (2, -1024) and back. Production composes 2^63 + 512 to 2^63, so the plot's world is
+/// the identity; the placement cancels first (2^31 - 2^31) and the header keeps its 512. The clip
+/// cuts the loop at the box's edge, y -512, and welds it through its seam; the run's ends lie about
+/// 2^-31 apart in scene units, so the stroker closes them, with a chord beyond three quarters of the
+/// box at production's transform and through the frame at the composed one (and the self-check
+/// reports the 512: compare.h's bound is taken on the composed placement). So the plot, whose cut
+/// holds a seam, is written own (Writer::weld_placed_apart): every draw of it is placed as
+/// production places it, bit for bit. Open: unit scales and y 0.1, 0.2 and -0.3, so the world's
+/// translation is 2^-54 and the composed one 2^-55 (apart in float32, within the bound), and the
+/// plot ends 0.5 short of its start in scene units: no seam, so it stays in view, composed apart.
+TEST(SceneCorpus, AWeldInViewIsPlacedWhereTheGuardTestedItsChord) {
+  for (const bool closed : {true, false}) {
+    const char* name = closed ? "weld-in-view-placed-closed" : "weld-in-view-placed-open";
+    Package s;
+    s.pkg->composition->frame_size = std::make_unique<S::Vec2>(4, 4);
+    s.t().root = s.frames(2);
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    const double scale = closed ? 0x1p32 : 1;
+    s.base(view, P::Scale, constant({scale, scale, 1}));
+    s.base(view, P::Translation, constant({0, closed ? 512 : 0.1, 0}));
+    const auto mid = s.group(view);
+    s.base(mid, P::Translation, constant({0, closed ? 0x1p31 : 0.2, 0}));
+    const auto plot = s.sampled(mid, 0, 1, 2, {0, 0, -2, -1024, 2, -1024, 0, closed ? 0.0 : -0.5});
+    s.base(plot, P::Translation, constant({0, closed ? -0x1p31 : -0.3, 0}));
+    s.base(plot, P::Scale, constant({1 / scale, 1 / scale, 1}));
+    styled(s, plot, 0.04, 0);
+    auto built = build(s);
+    ASSERT_TRUE(built) << name;
+    expect_same(name, *built);
+    ir::Diagnostics d;
+    auto e = eval::SceneEvaluator::create(*built->container, d);
+    ASSERT_TRUE(e) << messages(d);
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    std::size_t placed = 0, apart = 0, in_view = 0;
+    for (std::int64_t f = 0; f < e->duration(); ++f) {
+      const auto desc = w.describe(f, 1, d);
+      ASSERT_TRUE(desc) << name << " frame " << f << "\n" << messages(d);
+      const std::vector<std::uint8_t> bytes = snapshot_of(*e, f);
+      ASSERT_FALSE(bytes.empty()) << name << " frame " << f;
+      const S::FrameSnapshot& snap = eval::test::root(bytes);
+      ASSERT_TRUE(snap.overlay() && snap.overlay()->steps() && snap.overlay()->steps()->size() == 1) << name;
+      const auto* want = snap.overlay()->steps()->Get(0)->draws();
+      const OverlayStep& step = *desc->overlay[0];
+      std::vector<const Draw2*> shown;  // as to_snapshot writes them: those that show after composing
+      for (const Draw2* r : step.draws)
+        if (r->place != Place::InView || composed_shows(*r, step.header)) shown.push_back(r);
+      ASSERT_TRUE(want) << name << " frame " << f;
+      ASSERT_EQ(shown.size(), want->size()) << name << " frame " << f;
+      for (std::size_t j = 0; j < shown.size(); ++j) {
+        const Affine2 got = composed_transform(*shown[j], step.header);
+        const auto* m = want->Get(flatbuffers::uoffset_t(j))->transform()->m();
+        bool same = true;
+        for (std::size_t k = 0; k < 6; ++k)
+          same = same && std::bit_cast<std::uint32_t>(got[k]) == std::bit_cast<std::uint32_t>(m->Get(flatbuffers::uoffset_t(k)));
+        ++placed;
+        apart += !same;
+        in_view += shown[j]->place == Place::InView;
+      }
+    }
+    EXPECT_GT(placed, 0u) << name;
+    if (closed) {
+      EXPECT_EQ(apart, 0u) << name;  // written own: production's transform, which the guard read
+      EXPECT_GT(w.counts().own_by_range, 0u) << name;
+    } else {
+      // No seam: A2 leaves its placement to N1, in view, where the scene composes apart.
+      EXPECT_EQ(in_view, placed) << name;
+      EXPECT_GT(apart, 0u) << name;
+    }
+  }
 }
 
 TEST(SceneCorpus, AnInWorldCardWhoseContentHoldsWhileItMoves) {

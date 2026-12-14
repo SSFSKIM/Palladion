@@ -1,0 +1,663 @@
+{
+ "tan_breaks": {
+  "7": {
+   "pixels_differ": 49,
+   "largest_code": 7,
+   "head_vs_trunk": [
+    0.015686274509788545,
+    0.015686274509788545
+   ],
+   "trunk_vs_release": [
+    118.22352941176455,
+    43.16470588235284
+   ],
+   "head_vs_release": [
+    118.23529411764699,
+    43.176470588235304
+   ]
+  },
+  "24": {
+   "pixels_differ": 124,
+   "largest_code": 8,
+   "head_vs_trunk": [
+    0.007843137254894272,
+    0.003921568627447136
+   ],
+   "trunk_vs_release": [
+    994.9882352941177,
+    39.286274509803945
+   ],
+   "head_vs_release": [
+    994.9960784313726,
+    39.29019607843139
+   ]
+  },
+  "37": {
+   "pixels_differ": 259,
+   "largest_code": 8,
+   "head_vs_trunk": [
+    0.003921568627439642,
+    0.003921568627469618
+   ],
+   "trunk_vs_release": [
+    894.5607843137255,
+    39.854901960784325
+   ],
+   "head_vs_release": [
+    894.5647058823529,
+    39.85882352941177
+   ]
+  },
+  "50": {
+   "pixels_differ": 519,
+   "largest_code": 8,
+   "head_vs_trunk": [
+    0.0,
+    null
+   ],
+   "trunk_vs_release": [
+    null,
+    null
+   ],
+   "head_vs_release": [
+    null,
+    null
+   ]
+  },
+  "54": {
+   "pixels_differ": 414,
+   "largest_code": 7,
+   "head_vs_trunk": [
+    0.0,
+    null
+   ],
+   "trunk_vs_release": [
+    null,
+    null
+   ],
+   "head_vs_release": [
+    null,
+    null
+   ]
+  },
+  "56": {
+   "pixels_differ": 399,
+   "largest_code": 8,
+   "head_vs_trunk": [
+    0.0,
+    null
+   ],
+   "trunk_vs_release": [
+    null,
+    null
+   ],
+   "head_vs_release": [
+    null,
+    null
+   ]
+  },
+  "57": {
+   "pixels_differ": 426,
+   "largest_code": 8,
+   "head_vs_trunk": [
+    0.003921568627439642,
+    null
+   ],
+   "trunk_vs_release": [
+    null,
+    null
+   ],
+   "head_vs_release": [
+    null,
+    null
+   ]
+  },
+  "58": {
+   "pixels_differ": 124,
+   "largest_code": 7,
+   "head_vs_trunk": [
+    0.003921568627439642,
+    null
+   ],
+   "trunk_vs_release": [
+    null,
+    null
+   ],
+   "head_vs_release": [
+    null,
+    null
+   ]
+  },
+  "59": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 59: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "60": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 60: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "61": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 61: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "62": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 62: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "66": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 66: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "83": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 83: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "101": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 101: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "120": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 120: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "131": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 131: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "173": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 173: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "176": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 176: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "180": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 180: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "181": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 181: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "182": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 182: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "183": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 183: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "186": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 186: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "211": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 211: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "216": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 216: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "239": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 239: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "240": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 240: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  }
+ },
+ "tan_traced_only": {
+  "7": {
+   "pixels_differ": 48,
+   "largest_code": 7,
+   "head_vs_trunk": [
+    0.01568627450975857,
+    0.01568627450975857
+   ],
+   "trunk_vs_release": [
+    0.017647058823493378,
+    0.017647058823493378
+   ],
+   "head_vs_release": [
+    0.011764705882453819,
+    0.011764705882453819
+   ]
+  },
+  "24": {
+   "pixels_differ": 124,
+   "largest_code": 7,
+   "head_vs_trunk": [
+    0.00392156862745463,
+    0.007843137254894272
+   ],
+   "trunk_vs_release": [
+    0.02352941176474277,
+    0.2705882352940922
+   ],
+   "head_vs_release": [
+    0.0274509803921974,
+    0.26274509803919793
+   ]
+  },
+  "37": {
+   "pixels_differ": 229,
+   "largest_code": 7,
+   "head_vs_trunk": [
+    0.003921568627439642,
+    0.00784313725489802
+   ],
+   "trunk_vs_release": [
+    3.321568627451029,
+    3.3294117647059234
+   ],
+   "head_vs_release": [
+    3.325490196078469,
+    3.3294117647059234
+   ]
+  },
+  "50": {
+   "pixels_differ": 497,
+   "largest_code": 7,
+   "head_vs_trunk": [
+    0.003921568627439642,
+    null
+   ],
+   "trunk_vs_release": [
+    57.682352941176454,
+    null
+   ],
+   "head_vs_release": [
+    57.682352941176454,
+    null
+   ]
+  },
+  "54": {
+   "pixels_differ": 429,
+   "largest_code": 8,
+   "head_vs_trunk": [
+    0.003921568627439642,
+    null
+   ],
+   "trunk_vs_release": [
+    5.325490196078472,
+    null
+   ],
+   "head_vs_release": [
+    5.329411764705911,
+    null
+   ]
+  },
+  "56": {
+   "pixels_differ": 483,
+   "largest_code": 7,
+   "head_vs_trunk": [
+    0.0,
+    null
+   ],
+   "trunk_vs_release": [
+    5.329411764705911,
+    null
+   ],
+   "head_vs_release": [
+    5.329411764705911,
+    null
+   ]
+  },
+  "57": {
+   "pixels_differ": 467,
+   "largest_code": 8,
+   "head_vs_trunk": [
+    0.0,
+    null
+   ],
+   "trunk_vs_release": [
+    5.329411764705911,
+    null
+   ],
+   "head_vs_release": [
+    5.329411764705911,
+    null
+   ]
+  },
+  "58": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 58: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "59": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 59: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "60": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 60: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "61": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 61: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "62": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 62: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "66": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 66: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "83": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 83: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "101": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 101: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "120": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 120: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "131": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 131: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "173": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 173: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "180": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 180: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "181": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 181: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "182": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 182: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "183": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 183: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "211": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 211: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "216": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 216: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "239": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 239: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "240": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 240: overlay.steps[0].draws[0]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  }
+ },
+ "inv_break": {
+  "7": {
+   "pixels_differ": 43,
+   "largest_code": 9,
+   "head_vs_trunk": [
+    0.03137254901957896,
+    0.03137254901957896
+   ],
+   "trunk_vs_release": [
+    0.027450980392131827,
+    0.027450980392131827
+   ],
+   "head_vs_release": [
+    0.007843137254894272,
+    0.007843137254894272
+   ]
+  },
+  "24": {
+   "pixels_differ": 75,
+   "largest_code": 6,
+   "head_vs_trunk": [
+    0.00392156862745463,
+    0.00392156862744901
+   ],
+   "trunk_vs_release": [
+    0.007843137254894272,
+    0.01568627450990283
+   ],
+   "head_vs_release": [
+    0.011764705882348903,
+    0.019607843137351838
+   ]
+  },
+  "37": {
+   "pixels_differ": 136,
+   "largest_code": 9,
+   "head_vs_trunk": [
+    0.005882352941174451,
+    0.005882352941166957
+   ],
+   "trunk_vs_release": [
+    0.01960784313736308,
+    0.011764705882453819
+   ],
+   "head_vs_release": [
+    0.02352941176480272,
+    0.015686274509900955
+   ]
+  },
+  "60": {
+   "pixels_differ": 128,
+   "largest_code": 4,
+   "head_vs_trunk": [
+    0.0,
+    0.0
+   ],
+   "trunk_vs_release": [
+    1.7411764705881172,
+    1.8509803921567718
+   ],
+   "head_vs_release": [
+    1.7411764705881172,
+    1.8509803921567718
+   ]
+  },
+  "83": {
+   "pixels_differ": 255,
+   "largest_code": 7,
+   "head_vs_trunk": [
+    0.015686274509803533,
+    0.015686274509788545
+   ],
+   "trunk_vs_release": [
+    1000.0901960784313,
+    46.290196078431336
+   ],
+   "head_vs_release": [
+    1000.1058823529411,
+    46.30588235294112
+   ]
+  },
+  "101": {
+   "pixels_differ": 338,
+   "largest_code": 7,
+   "head_vs_trunk": [
+    0.00784313725490926,
+    0.007843137254894272
+   ],
+   "trunk_vs_release": [
+    897.6117647058823,
+    40.439215686274565
+   ],
+   "head_vs_release": [
+    897.6196078431373,
+    40.44705882352946
+   ]
+  },
+  "112": {
+   "pixels_differ": 516,
+   "largest_code": 8,
+   "head_vs_trunk": [
+    0.003921568627469618,
+    null
+   ],
+   "trunk_vs_release": [
+    604.8588235294117,
+    null
+   ],
+   "head_vs_release": [
+    604.8588235294117,
+    null
+   ]
+  },
+  "116": {
+   "pixels_differ": 583,
+   "largest_code": 7,
+   "head_vs_trunk": [
+    0.003921568627469618,
+    null
+   ],
+   "trunk_vs_release": [
+    571.1725490196078,
+    null
+   ],
+   "head_vs_release": [
+    571.1725490196078,
+    null
+   ]
+  },
+  "118": {
+   "pixels_differ": 437,
+   "largest_code": 7,
+   "head_vs_trunk": [
+    0.0,
+    null
+   ],
+   "trunk_vs_release": [
+    null,
+    null
+   ],
+   "head_vs_release": [
+    null,
+    null
+   ]
+  },
+  "119": {
+   "pixels_differ": 435,
+   "largest_code": 7,
+   "head_vs_trunk": [
+    0.0,
+    null
+   ],
+   "trunk_vs_release": [
+    null,
+    null
+   ],
+   "head_vs_release": [
+    null,
+    null
+   ]
+  },
+  "120": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 120: overlay.steps[0].draws[0]: a point 72477573120.000000 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "121": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 121: overlay.steps[0].draws[0]: a point 72477573120.000000 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "122": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 122: overlay.steps[0].draws[0]: a point 72477573120.000000 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "124": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 124: overlay.steps[0].draws[0]: a point 72477573120.000000 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "128": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 128: overlay.steps[0].draws[0]: a point 72477573120.000000 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "131": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 131: overlay.steps[0].draws[0]: a point 72477573120.000000 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "173": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 173: overlay.steps[0].draws[0]: a point 72477573120.000000 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "180": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 180: overlay.steps[0].draws[0]: a point 72477573120.000000 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "211": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 211: overlay.steps[0].draws[0]: a point 72477573120.000000 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "216": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 216: overlay.steps[0].draws[0]: a point 72477573120.000000 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "239": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 239: overlay.steps[0].draws[0]: a point 72477573120.000000 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  },
+  "240": {
+   "refused": {
+    "head": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 240: overlay.steps[0].draws[0]: a point 72477573120.000000 pixels from the origin, beyond the reference's range of 2^24"
+   }
+  }
+ }
+}
