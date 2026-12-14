@@ -563,6 +563,25 @@ def _solve(W, b) -> list:
     return [X.where(singular, 0.0, _dot(r, b) / safe) for r in rows]
 
 
+def _baked_call(v):
+    """The bake's call whose record `v` is (`callform._Record`), or None for `.animate`'s view."""
+    from palladion.animation.callform import Call
+
+    vs = getattr(v, "_vs", None)
+    return vs if isinstance(vs, Call) else None
+
+
+def _shear_in_call(v) -> None:
+    """In a bake's call, the bake's own refusal of an uneven stretch of a turned node: no clip
+    or `.animate` is involved (a call turns a node in the plane only; a tilt it refuses)."""
+    call = _baked_call(v)
+    if call is not None:
+        from palladion.animation.updaters import UpdaterRefused
+
+        raise UpdaterRefused(f"{call.who()} stretches {v._real!r} unevenly while it is turned: in the scene's "
+                             "coordinates that is a shear, which the object's transform cannot hold.")
+
+
 def _unturned(node, v) -> None:
     """A stretch along the axes is a node's scale only where the node is not turned: its
     base must not be (a turn by a clip is the compile's to refuse)."""
@@ -570,6 +589,7 @@ def _unturned(node, v) -> None:
     q = [fold(c) for c in node.current("rotation")]
     turned = not isinstance(a, float) or abs(a) > _TOL
     if turned or any(not isinstance(c, float) or abs(c) > _TOL for c in q[:3]):
+        _shear_in_call(v)
         raise NotImplementedError(f"`.animate` stretches {v._real!r}, whose node is turned: in the scene's "
                                   "coordinates that is a shear, which a node's transform cannot hold: stretch it "
                                   "before it is turned, or write the shear as a warp (ApplyMatrix, V5)")

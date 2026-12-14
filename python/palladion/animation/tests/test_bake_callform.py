@@ -792,9 +792,10 @@ def test_a_shift_of_a_member_of_a_still_scaled_owner_reaches_the_final_writes():
     assert value(got, child) == pytest.approx((0.5, 0.0, 0.0))
 
 
-def test_a_stretch_after_an_earlier_calls_turn_is_refused_as_a_shear():
+def test_a_stretch_after_an_earlier_calls_turn_is_the_bakes_refusal_of_a_shear():
     """The lowering's checks read the frame's transform: a stretch of an object an earlier call
-    turned is a shear in the scene's coordinates (the base, never turned, let it through)."""
+    turned is a shear in the scene's coordinates (the base, never turned, let it through),
+    refused naming the updater, not `.animate`."""
     import math
 
     from palladion import Square
@@ -806,9 +807,14 @@ def test_a_stretch_after_an_earlier_calls_turn_is_refused_as_a_shear():
     got = b.call(sq, [(lambda m: m.rotate(math.pi / 4), None)], 1)
     w.write(sq.node, "angle", value(got, sq, "angle"), 1)
     w.frame = 2
-    with pytest.raises((UpdaterRefused, NotImplementedError), match=r"whose node is turned: in the scene's "
-                                                                    r"coordinates that is a shear"):
-        b.call(sq, [(lambda m: m.stretch(2.0, 0), None)], 2)
+
+    def widen(m):
+        m.stretch(2.0, 0)
+
+    with pytest.raises(UpdaterRefused) as e:
+        b.call(sq, [(widen, None)], 2)
+    assert str(e.value) == (f"the updater widen stretches {sq!r} unevenly while it is turned: in the scene's "
+                            "coordinates that is a shear, which the object's transform cannot hold.")
 
 
 def test_a_dashed_lines_end_read_after_a_shift_in_the_call_has_the_shift():
