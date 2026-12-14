@@ -327,7 +327,8 @@ struct VkBuf {
 
 struct VkTex {
     VkImage image = VK_NULL_HANDLE;
-    VkDeviceMemory own = VK_NULL_HANDLE;  // a texture of its own memory
+    VkDeviceMemory own = VK_NULL_HANDLE;     // a texture of its own memory
+    VkDeviceMemory placedIn = VK_NULL_HANDLE;  // a texture placed in an arena's memory
     VkImageView view = VK_NULL_HANDLE;    // every level and layer
     std::map<std::pair<uint32_t, uint32_t>, VkImageView> attachViews;  // (level, layer)
     uint32_t sampledSlot = 0, storageSlot = 0;
@@ -513,6 +514,7 @@ private:
     void writeSlot(uint32_t slot, VkDescriptorType, VkImageView);
     bool makeTexture(const TextureDesc&, VkDeviceMemory mem, uint64_t offset, VkTex& t);
     void destroyTexture(VkTex&);
+    bool pinTexture(std::unique_ptr<VkTex>& t);  // under m
     void complete();  // the completion thread
     void watch();     // the watchdog thread
 
@@ -549,6 +551,58 @@ private:
         bool queued = false;      // given to the queue (a submission made after a loss never is)
         std::string what;  // a failure's verdict
     };
+    // The images a submission's head initialises, with the memory each is bound to, by that submission's serial: taken
+    // at the swap from pendingInit, before its flight is queued, and let go as it retires. No record of the core's
+    // holds them (they were new when it was made, whoever's they are), so the backend pins them: a texture freed, or an
+    // arena freed under one, while that submission is outstanding is destroyed once it retires (deferredFrees).
+    struct InitPin {
+        Serial serial = 0;
+        VkImage image = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+    };
+    std::vector<InitPin> initPins;  // under m
+    // What a free met pinned by an outstanding flight's initialisation, destroyed once the flights through `after` have
+    // retired (popFront), with no lock of the backend's held.
+    struct DeferredFree {
+        Serial after = 0;
+        std::unique_ptr<VkTex> tex;
+        VkBuf buf;
+    };
+    std::vector<DeferredFree> deferredFrees;  // under m
+    // Under m: the last outstanding submission whose head initialises `img` (0: none), or any image in `memory`.
+    Serial pinnedImage(VkImage img) const {
+        Serial s = 0;
+        for (const InitPin& p : initPins)
+            if (p.image == img) s = std::max(s, p.serial);
+        return s;
+    }
+    Serial pinnedMemory(VkDeviceMemory memory) const {
+        Serial s = 0;
+        for (const InitPin& p : initPins)
+            if (p.memory == memory) s = std::max(s, p.serial);
+        return s;
+    }
+    // Under m: lets go of the pins of the submissions through `done` and takes the deferred frees they held; the caller
+    // destroys those outside m.
+    std::vector<DeferredFree> takeDeferred(Serial done) {
+        std::erase_if(initPins, [&](const InitPin& p) { return p.serial <= done; });
+        std::vector<DeferredFree> out;
+        for (size_t i = 0; i < deferredFrees.size();)
+            if (deferredFrees[i].after <= done) {
+                out.push_back(std::move(deferredFrees[i]));
+                deferredFrees.erase(deferredFrees.begin() + ptrdiff_t(i));
+            } else {
+                ++i;
+            }
+        return out;
+    }
+    void destroyDeferred(std::vector<DeferredFree>& ds) {
+        for (DeferredFree& x : ds) {
+            if (x.tex) destroyTexture(*x.tex);
+            if (x.buf.buffer || x.buf.memory) destroyBuffer(x.buf);
+        }
+        ds.clear();
+    }
     std::deque<Flight> flights;
     std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
     bool armFail = false, armLose = false, armLoseDevice = false;
@@ -1098,6 +1152,7 @@ VkBackend::~VkBackend() {
         vkDestroyCommandPool(dev, s.pool, nullptr);
     }
     for (auto& [id, t] : textures) destroyTexture(*t);
+    destroyDeferred(deferredFrees);  // what outstanding submissions still pinned (the device is idle)
     for (auto& [id, b] : buffers) destroyBuffer(b);
     vkDestroyPipelineCache(dev, cache, nullptr);
     vkDestroySemaphore(dev, timeline, nullptr);
@@ -1234,6 +1289,7 @@ void VkBackend::free(const Allocation& a) {
             if (it == textures.end()) return;
             t = std::move(it->second);
             textures.erase(it);
+            if (pinTexture(t)) return;
         }
         destroyTexture(*t);
         return;
@@ -1245,8 +1301,24 @@ void VkBackend::free(const Allocation& a) {
         if (it == buffers.end()) return;
         b = it->second;
         buffers.erase(it);
+        // An arena under an image an outstanding flight initialises goes once that flight has retired.
+        if (b.images)
+            if (const Serial s = pinnedMemory(b.memory)) {
+                deferredFrees.push_back({s, nullptr, b});
+                return;
+            }
     }
     destroyBuffer(b);
+}
+
+// Under m: a texture an outstanding flight's head initialises is kept, with its views, slots and memory, until that
+// flight retires (true); one still waiting in pendingInit leaves it, and nothing else names it (false).
+bool VkBackend::pinTexture(std::unique_ptr<VkTex>& t) {
+    std::erase_if(pendingInit, [&](const auto& p) { return p.first == t->image; });
+    const Serial s = t->image ? pinnedImage(t->image) : 0;
+    if (!s) return false;
+    deferredFrees.push_back({s, std::move(t), {}});
+    return true;
 }
 
 // A kept image bound again: its contents are dead, so its first use in the frame starts from UNDEFINED (a transition
@@ -1401,6 +1473,7 @@ uint64_t VkBackend::placeTexture(const Allocation& arena, uint64_t offset, const
         mem = it->second.memory;
     }
     if (!makeTexture(d, mem, offset, *t)) return 0;
+    t->placedIn = mem;
     const uint64_t id = reinterpret_cast<uint64_t>(t.get());
     std::lock_guard<std::mutex> l(m);
     textures[id] = std::move(t);
@@ -1415,6 +1488,7 @@ void VkBackend::unplaceTexture(uint64_t id) {
         if (it == textures.end()) return;
         t = std::move(it->second);
         textures.erase(it);
+        if (pinTexture(t)) return;
     }
     destroyTexture(*t);
 }
@@ -1905,6 +1979,12 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     {
         std::lock_guard<std::mutex> l(m);
         init.swap(pendingInit);
+        for (auto [img, aspect] : init) {  // pinned until this submission retires (initPins)
+            VkDeviceMemory mem = VK_NULL_HANDLE;
+            for (const auto& [id, t] : textures)
+                if (t->image == img) mem = t->own ? t->own : t->placedIn;
+            initPins.push_back({rec->serial, img, mem});
+        }
     }
     // Its GPU interval (Completion::gpuStartNs, gpuEndNs), where submission timing is on: a timestamp before everything
     // and one after. Off, nothing of it is recorded (DeviceOptions::submissionTiming).
@@ -2031,13 +2111,16 @@ void VkBackend::complete() {
     const auto popFront = [this](Serial serial) {
         std::vector<CmdSet> glue;
         std::shared_ptr<const SubmissionRec> keep;
+        std::vector<DeferredFree> frees;
         {
             std::lock_guard<std::mutex> l(m);
             glue = std::move(flights.front().glue);
             keep = std::move(flights.front().rec);
             flights.pop_front();
             doneSerial = serial;
+            frees = takeDeferred(serial);
         }
+        destroyDeferred(frees);
         for (CmdSet& g : glue) giveSet(g);
         keep.reset();
         cv.notify_all();
@@ -2107,6 +2190,12 @@ void VkBackend::complete() {
             for (Flight& x : gone) x.glue.clear();
             gone.clear();
             for (CmdSet& g : sets) giveSet(g);
+            std::vector<DeferredFree> frees;
+            {
+                std::lock_guard<std::mutex> l(m);
+                frees = takeDeferred(doneSerial.load());
+            }
+            destroyDeferred(frees);
             cv.notify_all();
             continue;
         }
