@@ -432,5 +432,73 @@ TEST(EmptySubmissions, CompleteInSerialOrderBetweenRealOnesAndAloneHooksOnTheCom
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
+// A new image is initialised at the head of the next submission, whoever's that submission is: the image is the
+// layer's, not that submission's. A texture product made and dropped while such a submission is outstanding (a
+// cancelled frame) must not destroy the image, or its memory, under it. Two shapes: an ordinary submission behind it
+// carries the initialisation; a submission of empty segments alone (gpu.h, Outcome), queued behind slow work, does.
+// Run under validation, a destruction under a pending command buffer is an error counted (noErrors).
+TEST(ImageInitialisation, ATextureDroppedWhileTheSubmissionInitialisingItIsOutstandingWaitsForIt) {
+    for (bool emptyCarrier : {false, true}) {
+        SCOPED_TRACE(emptyCarrier ? "carried by a submission of empty segments alone" : "carried by an ordinary one");
+        PLD_GPU_OPEN(d, testkit::options());
+        Kernels k(*d);
+        auto write = k.compute(shaders::basics(), "csWrite");
+        ASSERT_TRUE(write);
+        const ComponentDesc tex{SlotKind::Texture, 0, {Format::RGBA8Unorm, 64, 64, 1, 1, 1, kTexSampled | kTexStorage}, "t"};
+        std::vector<std::shared_ptr<Frame>> frames;
+        std::vector<std::shared_ptr<Recording>> keep;
+        Serial carrier = 0;
+        if (!emptyCarrier) {
+            auto p = d->product(d->derivedBudget(), {tex}, "made and dropped");
+            ASSERT_TRUE(p);
+            const Busy busy = submitBusy(*d, *write, kN, 2000);  // its head initialises the product's image
+            ASSERT_NE(busy.serial, 0u);
+            carrier = busy.serial;
+            keep.push_back(busy.rec);
+            p.reset();  // dropped while that submission is outstanding
+        } else {
+            const Busy slow = submitBusy(*d, *write, kN, 2000);  // ahead of the carrier, so the carrier stays queued
+            ASSERT_NE(slow.serial, 0u);
+            keep.push_back(slow.rec);
+            auto p = d->product(d->derivedBudget(), {tex}, "made and dropped");
+            ASSERT_TRUE(p);
+            Builder wb;
+            const uint32_t K = wb.scratch(kN * 4, 9);
+            wb.slot(K).kept = true;
+            wb.compute({{K, W, kStageCompute}});
+            const PassGraph writer = wb.build();
+            Builder rb;
+            const uint32_t C = rb.scratch(kN * 4, 9), O = rb.scratch(kN * 4);
+            rb.slot(C).carried = true;
+            rb.compute({{O, W, kStageCompute}, {C, R, kStageCompute}});
+            const PassGraph reader = rb.build();
+            Reservation r = d->need(writer);
+            const Reservation rr = d->need(reader);
+            r.scratch += rr.scratch, r.stream += rr.stream, r.readback += rr.readback, r.textures += rr.textures;
+            Admission a = d->admit(d->frameBudget(), r);
+            ASSERT_TRUE(a.frame) << a.what;
+            frames.push_back(a.frame);
+            auto w = d->record(a.frame, writer);
+            auto rd = d->record(a.frame, reader);
+            ASSERT_EQ(rd->state(), RecordingState::Recording) << rd->refusal();
+            ASSERT_TRUE(recordList(*rd, reader, 0, *a.frame, writeAll(*write, 5)));
+            w->drop();  // the reader's segment is empty: its submission carries the product's initialisation alone
+            const SegmentRef ref{rd, 0};
+            carrier = d->submit({&ref, 1});
+            ASSERT_NE(carrier, 0u) << rd->refusal();
+            keep.push_back(rd);
+            a.frame->release();
+            frames.clear();
+            p.reset();  // dropped while the carrier is outstanding
+        }
+        d->wait(d->mark());
+        EXPECT_GE(d->finished(), carrier);
+        std::printf("[gpu-battery] %s: %s; a texture dropped under the submission initialising it (%s)\n",
+                    testkit::executor().c_str(), testkit::validationTag(*d).c_str(),
+                    emptyCarrier ? "empty segments alone" : "an ordinary submission");
+        EXPECT_TRUE(testkit::noErrors(*d));
+    }
+}
+
 }  // namespace
 }  // namespace palladion::gpu::battery
