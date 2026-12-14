@@ -70,6 +70,35 @@ per-scene results and the summary:
 
 Without `--check`, the script re-runs itself under the machine's measurement lock (`tools/measure`)
 and times `--runs` runs (default 5; medians), traced and forced alternating within a run, with the
-load average before and after. No pass or fail number.
+load average before and after. Inside the lock it first waits for the one-minute load to fall below
+`--quiet-load` (default 4), up to `--quiet-wait` seconds (default 900; past that it exits 3 and times
+nothing), and records the seconds waited. No pass or fail number.
+
+Each row also carries `calls_traced` and `calls_baked`: the author-Python calls a build makes (every
+call into the scene's own file but `make`), counted once in the untimed pass under a profile hook,
+which is the build-time cost's untimed proxy: the bake calls each updater once a frame, the tracer
+once.
+
+## The scenes
+
+The three seeds; four scaled class (a) recurrences (`spin_10s_60`, `spin_60s_60`, `spin20_10s_60`,
+and the follower `follower_10s_60`, class (c)), which give the loop's cost its length and width;
+four of the updater forms the tracer admits (`form_*`), so the traced and baked rows compare the
+same scene; `compile_heavy`, where the bake's second compile outweighs its loop; and
+`calcab_s01_hook` and `calcab_s12_payoff`, reduced translations of the two distinct scenes the
+tracer takes whole in the held4 census (each also has a patch copy). Neither builds by either path
+yet: `become` waits on the floor's `Baked.redraw_paths`, and S12's opacity branches on an animated
+value; they are listed with their codes until they build.
+
+## The node guard's inactive cost
+
+`guard_inactive.py` times two trees against each other with no stepped call active: the per-call
+cost of the node reads and writes the guard sits on, two method-level reads, and the plain compile
+of every scene here that compiles on both trees, in fresh processes, A then B, round after round.
+Each case reports both trees' medians, the same-tree spread and the difference; the guard's cost
+counts as unmeasurable where the difference stays within the spread. The timed part takes the
+measurement lock and waits for the same quiet load:
+
+    python3 perf/workloads/updater_bake/guard_inactive.py --a <base checkout> --b <change checkout> --rounds 10 [--check]
 
 No rows are recorded yet.

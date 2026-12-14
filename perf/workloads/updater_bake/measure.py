@@ -129,6 +129,27 @@ def forced(mod) -> tuple[bytes, float, float, int]:
     return wire, t2 - t0, t1 - t0, len(samples.tracks)
 
 
+def counted(mod, fn) -> tuple:
+    """`fn(mod)` run once with every call into the scene's own file counted (its updaters, the
+    helpers they call; not `make`): the author-Python calls a build makes, untimed (the profile hook
+    slows the run, so no timing row is taken under it)."""
+    path = os.path.realpath(mod.__file__)
+    n = 0
+
+    def hook(frame, event, _arg):
+        nonlocal n
+        if event == "call" and frame.f_code.co_name not in ("make", "<module>") \
+                and os.path.realpath(frame.f_code.co_filename) == path:
+            n += 1
+
+    sys.setprofile(hook)
+    try:
+        out = fn(mod)
+    finally:
+        sys.setprofile(None)
+    return out, n
+
+
 def build(pld_ir: str, wire: bytes, path: Path) -> float:
     path.with_suffix(".wire").write_bytes(wire)
     t = time.perf_counter()
@@ -223,7 +244,7 @@ def check(pld_ir: str, mod, out: Path) -> dict:
            "source": mod.SOURCE}
     tp, bp = out / f"{mod.STEM}.traced.pldn", out / f"{mod.STEM}.baked.pldn"
     try:
-        wire, _ = traced(mod)
+        (wire, _), row["calls_traced"] = counted(mod, traced)
     except DiagnosticError as e:
         if e.code == "BAKE_NEEDS_RUNNER":  # head 1 refuses an updater: a bake scene already
             return dict(row, status="already_bake", refusal=refusal(e))
@@ -231,7 +252,7 @@ def check(pld_ir: str, mod, out: Path) -> dict:
     except REFUSALS as e:
         return dict(row, status="traced_refused", refusal=refusal(e))
     try:
-        bwire, _, _, tracks = forced(mod)
+        (bwire, _, _, tracks), row["calls_baked"] = counted(mod, forced)
     except REFUSALS as e:
         return dict(row, status="bake_refused", refusal=refusal(e))
     row["tracks"] = tracks
@@ -295,12 +316,28 @@ def summary(results: list, rows: list | None) -> dict:
     return out
 
 
+def quiet(below: float, wait_s: int) -> float:
+    """Wait (inside the lock) for the one-minute load to fall below `below`; the seconds waited.
+    Exits 3 naming the load if it does not within `wait_s`: a row timed above it is not taken."""
+    t = time.monotonic()
+    while os.getloadavg()[0] >= below:
+        if time.monotonic() - t > wait_s:
+            print(f"updater_bake: one-minute load {os.getloadavg()[0]:.2f} stayed at or above {below} "
+                  f"for {wait_s} s; nothing timed", file=sys.stderr)
+            sys.exit(3)
+        time.sleep(5)
+    return time.monotonic() - t
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--pld-ir", required=True)
     ap.add_argument("--runs", type=int, default=5)
     ap.add_argument("--check", action="store_true", help="build and parity-check each scene once, untimed")
     ap.add_argument("--timed", action="store_true", help="the inner entry, which tools/measure runs; not for direct use")
+    ap.add_argument("--quiet-load", type=float, default=4.0,
+                    help="the timed part starts once the one-minute load is below this, and records it")
+    ap.add_argument("--quiet-wait", type=int, default=900, help="seconds to wait for --quiet-load before giving up")
     ap.add_argument("scenes", nargs="*", help="scene module stems (default: every scene)")
     a = ap.parse_args()
     if not a.check and not a.timed:  # the outer invocation: the timed part under the measurement lock
@@ -314,6 +351,7 @@ def main() -> int:
             print(json.dumps({"results": results, "summary": summary(results, None)}, indent=1))
             return 0
         ok = [(m, r) for m, r in zip(mods, results) if r["status"] == "parity_ok"]
+        waited = quiet(a.quiet_load, a.quiet_wait)
         load_before = os.getloadavg()
         t = {m.STEM: {k: [] for k in ("tc", "tb", "fc", "fr", "fb")} for m, _ in ok}
         for _ in range(a.runs):
@@ -335,12 +373,13 @@ def main() -> int:
             tt = med(c + b for c, b in zip(x["tc"], x["tb"]))
             ft = med(c + b for c, b in zip(x["fc"], x["fb"]))
             rows.append({"scene": m.STEM, "class": r["class"], "tracks": r["tracks"],
+                         "calls_traced": r["calls_traced"], "calls_baked": r["calls_baked"],
                          "traced_compile_s": tc, "traced_build_s": tb, "traced_total_s": tt,
                          "forced_compile_s": fc, "forced_record_s": fr, "forced_build_s": fb, "forced_total_s": ft,
                          "forced_minus_traced_s": ft - tt, "ratio": ft / tt if tt else None,
                          "traced_bytes": r["traced_bytes"], "baked_bytes": r["baked_bytes"],
                          "declared_differences": r["parity"].get("declared_seen", [])})
-        print(json.dumps({"loadavg_before": load_before, "loadavg_after": load_after, "cpus": os.cpu_count(),
+        print(json.dumps({"quiet_load": a.quiet_load, "waited_s": waited, "loadavg_before": load_before, "loadavg_after": load_after, "cpus": os.cpu_count(),
                           "runs": a.runs, "rows": rows, "results": results, "summary": summary(results, rows)},
                          indent=1))
     return 0
