@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "../src/tail_pages.h"
 
 #include <algorithm>
 #include <array>
@@ -156,6 +157,50 @@ TEST(ViewTail, ParallelQueuesDoNotOverlapAndOverflowDoesNotWrite) {
   EXPECT_EQ(queues[1].refused, 2u);
   EXPECT_EQ(queues[2].refused, 2u);
   EXPECT_EQ(queues[3].refused, 2u);
+}
+
+TEST(ViewTail, ReservePagesByTheLargestPermittedWorkAndTheDeviceLimit) {
+  namespace tail = palladion::render::view3d::tail;
+  const tail::Rates rate{100, {10, 30, 100, 200}};
+  // 1,000 ps less 100 fixed: at most 90,30,9,4 groups respectively;
+  // the device additionally limits a dispatch to 32. All last pages ragged.
+  const auto plan = tail::reserve(rate, 1000, 32, {65, 31, 11, 9});
+  EXPECT_EQ(plan.quantum, (tail::Counts{32, 30, 9, 4}));
+  EXPECT_EQ(plan.bands(), 10u);
+  EXPECT_EQ(plan.max_ps, 1000u);
+  uint global = 0, rep = 0;
+  for (uint k = 0; k < 4; ++k) {
+    const uint words = plan.tickets[k] * 2;
+    uint covered = 0;
+    for (uint j = 0; j < tailPages(words, plan.quantum[k]); ++j) {
+      const auto page = plan.page(rep++);
+      EXPECT_EQ(page.bucket, k);
+      EXPECT_EQ(page.first, global);
+      EXPECT_EQ(page.count, tailGroups(UINT32_MAX, words, plan.quantum[k], j));
+      EXPECT_LE(rate.fixed + page.count * rate.group[k], plan.max_ps);
+      covered += page.count;
+      global += page.count;
+    }
+    EXPECT_EQ(covered, plan.tickets[k]);
+  }
+  EXPECT_EQ(rep, plan.bands());
+  EXPECT_EQ(global, 116u);
+}
+
+TEST(ViewTail, EmptyAndTooExpensiveClassesNeverGenerateUnboundedPages) {
+  namespace tail = palladion::render::view3d::tail;
+  const tail::Rates rate{100, {10, 30, 100, 200}};
+  const auto tight = tail::reserve(rate, 200, 32, {1, 0, 2, 4096});
+  EXPECT_EQ(tight.tickets, (tail::Counts{1, 0, 2, 0}));
+  EXPECT_EQ(tight.bands(), 3u);
+  EXPECT_EQ(tight.max_ps, 200u);
+  const auto empty = tail::reserve(rate, 100, 32, {1, 1, 1, 1});
+  EXPECT_EQ(empty.bands(), 1u);  // N3 emits at least one repetition
+  EXPECT_EQ(empty.page(0).count, 0u);
+  EXPECT_EQ(empty.max_ps, 100u);
+  const auto unbounded = tail::reserve(rate, 0, 32, {2, 0, 0, 65});
+  EXPECT_EQ(unbounded.bands(), 4u);
+  EXPECT_EQ(unbounded.max_ps, 6500u);
 }
 
 TEST(ViewTail, RefuseBeforeDestructiveReuse) {
