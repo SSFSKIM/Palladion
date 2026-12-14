@@ -56,12 +56,14 @@ TRUNK = {
 
 
 # sha256 of each scene's default wire since C3 AD17's stage C (the scene-list model's arm draws
-# all five: the solve orders foundation_seams' FadeIn against its SpringTo), taken on linux with
-# the same rule; every frame of all five evaluates equal to the tree's (`pld-ir keys`: view,
-# tier1 and overlay at every frame), so no picture of a supported example moved.
+# four; foundation_seams is the tree's, its wire trunk's: under the model's fail-closed rule,
+# `listpresence._unproved`, its Sequential beside a SpringTo under a Parallel is a group shape
+# the model does not prove), taken on linux with the same rule; every frame of all five
+# evaluates equal to the tree's (`pld-ir keys`: view, tier1 and overlay at every frame), so no
+# picture of a supported example moved.
 MODEL = {
     "linux": {
-        "foundation_seams": "6e1db4d5366fc440fd950998ffecec6e8d20dd9e74e7c3d480e15c80cc8d7e7f",
+        "foundation_seams": "b0a4784a24710e1941c2d449154ea69113d0cd70ff93dbb319be4f7555b17f1b",
         "expr_surface": None,  # follows the host's BLAS kernel (the note above TRUNK)
         "vertex_form": "57be7a437d07529c5508042849ca41d80b16e7f3cdf0c2cda59f50741db45442",
         "circle_area": "80927385dd9917f335c5c4ecaf33cce15d5d19a7934a453c9bcd1597cbb03271",
