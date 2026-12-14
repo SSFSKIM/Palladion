@@ -55,7 +55,7 @@ import numpy as np
 
 from . import running
 from .schedule import BODY_RESUME, CALL_UPDATER
-from .updaters import UpdaterRefused, _updater_name, _where, pending_calls
+from .updaters import UpdaterRefused, _updater_name, _where, made_at_the_line, pending_calls
 
 # -- the samples and their hand-over -------------------------------------------------------
 
@@ -306,21 +306,26 @@ def takes(compiler, handles, error) -> bool:
     """Whether the admission's refusal `error` makes the scene a bake scene (cause (a)): any
     updater that does not trace, but one whose carrier has no node on a tree the compile writes
     (clause 2), and a read of V3's that is not built (`WaitsForV3`)."""
+    from palladion.ir.diagnostics import DiagnosticError
+
     from .updaters import Inadmissible, WaitsForV3
 
     if isinstance(error, WaitsForV3) or isinstance(error, Inadmissible) and error.clause == 2:
         return False
-    if not isinstance(error, Exception):
-        return False
+    if not isinstance(error, (UpdaterRefused, DiagnosticError)):  # the trace's and the admission's refusals
+        return False  # alone: anything else is not a verdict on the updater, and stands
     return plan(compiler, handles, cause=error)
 
 
 def _begin(compiler, handles, items, dos, cause) -> None:
     from .schedule import Schedule, _placed
-    from .updaters import _refuse_frame_clock
 
-    if compiler.frame_clock == "manim":
-        _refuse_frame_clock(compiler, items, handles)
+    manim = compiler.frame_clock == "manim"
+    if manim and dos:  # its place among the frame's calls is not read under that clock yet
+        d = dos[0]
+        raise UpdaterRefused(f"{d._text()} at {_where(d.site)} runs in a scene on Manim's frame clock "
+                             "(Scene(frame_clock=\"manim\")), where this build does not yet place a Do among a "
+                             "frame's updater calls. Build the scene on the default clock.")
     sched = Schedule(compiler, items, handles)
     for d in dos:
         _placed(sched.clock, d)
@@ -331,7 +336,8 @@ def _begin(compiler, handles, items, dos, cause) -> None:
     if not recording and samples is None:
         raise _diagnostic("BAKE_NEEDS_RUNNER", f"the scene {_stem(scene)} has a Python stepped bake ({_why(cause, dos)}), "
                           "which needs two builder runs, and this compile was given no samples.")
-    compiler.require_solve()  # the solver's frames, whatever the order route; never a windows answer
+    if not manim:  # the solver's frames, whatever the order route; never a windows answer (none is read
+        compiler.require_solve()  # under Manim's clock, whose frames are its arithmetic: `_frames`)
     p = _Plan(sched, runs, dos, list(handles), samples, recording, cause)
     p.nodes, p.by_index = _node_index(compiler, handles)
     _PLANS[compiler] = p
@@ -489,6 +495,17 @@ def _bake_family():
             self.made.append((v, dict(v.__dict__)))
             return v
 
+        def on_node(self, real, site):
+            """The author's code reached the node behind a view: a bake records what the
+            object's methods change, and the node holds the compile's values, not the frame's,
+            so a read of it is stale and a write of it is lost. Refused by name."""
+            who = getattr(_STEP, "fn", None)
+            name = _updater_name(who) if who is not None else "a Do"
+            raise UpdaterRefused(f"{name} reaches the node behind {real!r} at {_where(site)} while it steps; a bake "
+                                 "records what the object's methods change, and the node holds the values the "
+                                 "compile reads, not the frame's. Change and read the object through its methods "
+                                 "(set_x, get_x, set_fill, ...).")
+
         def __init__(self):
             super().__init__()
             self.made: list = []  # (view, its attributes as made): what the call sets on a handle
@@ -561,8 +578,7 @@ class Builder:
             c = changes[0]
             raise _diagnostic("BASE_EDIT_AFTER_TIMELINE",
                               f"{item._text()} at {_where(item.site)} changes the {c.prop} of {v._real!r}, the base of "
-                              "a handle the timeline took: a Do changes Python state a bake reads. To change it at "
-                              f"that point of the timeline, write `mob.animate(run_time=0)` with the edit there.",
+                              "a handle the timeline took; a Do changes only the Python state a bake reads.",
                               item.site)
         _write_back(fam)
 
@@ -701,6 +717,72 @@ def refuse_schedule_edit(handle, method: str) -> None:
 
 # -- the loop ----------------------------------------------------------------------------------
 
+def _frames(compiler, x, what: str) -> tuple[int, int]:
+    """The first and last frame of `x`, an item of the timeline or a core interval (a clip's,
+    a suspension's), for the bake's checks: the solve's frames on the default clock; under
+    Manim's frame clock its root child's (`Compiler.root_child`, `first_frame`, `frames`), on
+    whose frames a play's leaf runs there (the frame-clock plan's B4), an interval read as the
+    item it belongs to. Where neither places it the scene is refused by name: a check that
+    cannot read its frames does not pass. An item with no interval of its own (a lagged
+    group's member) answers as the nearest item above it that has one."""
+    from palladion.core import timing as T
+
+    if compiler.frame_clock == "manim":
+        item = _item_of(compiler, x) if isinstance(x, T.Interval) else x
+        if item is not None:
+            try:
+                child = compiler.root_child(item)
+                a = compiler.first_frame(child)
+                return a, a + (compiler.frames(child) if compiler._positive(child) else 0)
+            except (ValueError, KeyError) as e:
+                raise _unplaced(what, e) from e
+        raise _unplaced(what, None)
+    target = x
+    ivs = compiler.__dict__.get("intervals", {})
+    while not isinstance(target, T.Interval) and ivs.get(id(target)) is None \
+            and ivs.get(id(compiler.stood.get(id(target), target))) is None:
+        place = compiler.places.get(id(target))  # no interval of its own (a lagged group's member)
+        if place is None or place.parent is None:
+            raise _unplaced(what, None)
+        target = place.parent
+    try:
+        return compiler.solved_frame(target, "start"), compiler.solved_frame(target, "end")
+    except (ValueError, RuntimeError) as e:
+        if isinstance(e, solve_missing()):  # no solver here: the environment's, not the scene's
+            raise
+        raise _unplaced(what, e) from e
+
+
+def _clip_text(c, node) -> str:
+    return f"the clip of {c.prop.name} of {_node_text(node)} at {_where(c.site)}"
+
+
+def solve_missing():
+    from palladion.timeline.solve import SolverMissing
+
+    return SolverMissing
+
+
+def _item_of(compiler, iv):
+    """The timeline item whose interval (its own, or its frame-clock clock's) `iv` is."""
+    ivs = compiler.__dict__.get("intervals", {})
+    for it in [*compiler.items, *compiler.__dict__.get("_wrappers", ())]:
+        if ivs.get(id(it)) is iv:
+            return it
+    for it_id, clock in compiler.__dict__.get("_f1", {}).items():
+        if clock.interval is iv or clock.own is iv:
+            for it in compiler.items:
+                if id(it) == it_id:
+                    return it
+    return None
+
+
+def _unplaced(what: str, cause) -> UpdaterRefused:
+    why = f" ({cause})" if cause is not None else ""
+    return UpdaterRefused(f"the bake cannot place {what} on the scene's frames{why}, so it cannot check what the "
+                          "bake's samples meet there.")
+
+
 class _Working:
     """The loop's working values (`running.Source`): each property a bake wrote, as numbers,
     else its base where no clip other than the bake writes it at or before the frame; None
@@ -740,11 +822,7 @@ class _Working:
         if got is None:
             got = math.inf
             for c in node.clips(prop):
-                try:
-                    f = self.compiler.solved_frame(c.interval, "start")
-                except Exception:  # noqa: BLE001  an interval the solve does not hold: from the first frame
-                    f = -math.inf
-                got = min(got, f)
+                got = min(got, _frames(self.compiler, c.interval, _clip_text(c, node))[0])
             self._first[key] = got
         return got
 
@@ -771,10 +849,11 @@ class _Loop:
         self.plays = self._plays()
         dos = {}
         for d in p.dos:
-            dos.setdefault(self.compiler.solved_frame(d, "start"), []).append(d)
+            dos.setdefault(_frames(self.compiler, d, f"{d._text()} at {_where(d.site)}")[0], []).append(d)
         last = max([f1 for _, f1 in self.frames] + list(dos), default=0)
-        self.pending = {id(x): list(pending_calls(x)) for h in p.handles for x in h.get_family()
-                        if pending_calls(x)}
+        fam = [x for h in p.handles for x in h.get_family()]
+        self.pending = {id(x): list(pending_calls(x)) for x in fam if pending_calls(x)}
+        self.made_at_line = {id(x): [fn for _, fn in made_at_the_line(x)] for x in fam if made_at_the_line(x)}
         with _redirected(p.handles):
             for k in range(last + 1):
                 self.working.frame = k
@@ -797,18 +876,23 @@ class _Loop:
         return self._samples()
 
     def _due(self, c) -> bool:
-        """Whether the loop makes call `c`: every call but one at the line (CALL_UPDATER,
-        BODY_RESUME) that was made there (`updaters._call_now`); one left pending is made
-        here, once, in the script's order."""
+        """Whether the loop makes call `c`: every call but one of the script's at the line
+        (CALL_UPDATER, BODY_RESUME at frame 0) that was made there (`updaters._call_now`); one
+        left pending there is made here, once, in the script's order, as is a timeline item's
+        (an `AddUpdater` with `call_updater`, a `ResumeUpdating`), which nothing made before."""
         if c.phase not in (CALL_UPDATER, BODY_RESUME):
             return True
-        left = self.pending.get(id(c.bound), [])
         fn = self._fn_of(c)
+        made = self.made_at_line.get(id(c.bound), [])
+        for j, f in enumerate(made):
+            if f is fn:
+                del made[j]
+                return False
+        left = self.pending.get(id(c.bound), [])
         for j, pc in enumerate(left):
             if pc.fn is fn:
                 del left[j]
-                return True
-        return False
+        return True
 
     def _fn_of(self, c):
         for r in self.p.runs:
@@ -858,10 +942,7 @@ class _Loop:
         other clip writes it by then)."""
         f0, f1 = window
         for c in node.clips(key[1]):
-            try:
-                a, b = self.compiler.solved_frame(c.interval, "start"), self.compiler.solved_frame(c.interval, "end")
-            except Exception:  # noqa: BLE001  not on the solve: not in the window
-                continue
+            a, b = _frames(self.compiler, c.interval, _clip_text(c, node))
             if a == b == f0 == k or b < k or a > f1 or (b == k and a < b):
                 continue  # the instant, before the window, after it, or ending where the step starts
             # raised from the first frame they share, after that frame's other refusals
@@ -916,10 +997,9 @@ class _Loop:
 
                 it, iv = got[0]
                 fn = run.entries[0][1]
-                try:
-                    a = self.compiler.solved_frame(iv, "start")
-                except Exception:  # noqa: BLE001  an interval the solve does not hold: from the window's start
-                    a = 0
+                # under Manim's clock a suspension's span not an item's own is read as its item's
+                manim_unmapped = self.compiler.frame_clock == "manim" and _item_of(self.compiler, iv) is None
+                a = _frames(self.compiler, it if manim_unmapped else iv, f"{_play(it)}'s hold")[0]
                 return a, UpdaterRefused(f"{_updater_name(fn)} steps {h!r} in Python, and {_play(it)} at "
                                          f"{_where(it.site)} suspends it within its window: a bake does not step "
                                          "around a hold yet.")
@@ -937,10 +1017,7 @@ class _Loop:
         for it in self.compiler.items:
             if not isinstance(it, Animation) or isinstance(it, (_UpdaterItem, Do)):
                 continue
-            try:
-                a, b = self.compiler.solved_frame(it, "start"), self.compiler.solved_frame(it, "end")
-            except Exception:  # noqa: BLE001  not on the solve: plays nothing
-                continue
+            a, b = _frames(self.compiler, it, f"{type(it).__name__} at {_where(it.site)}")
             if b <= a:
                 continue
             ids, stack = set(), list(it.subjects())
@@ -1041,6 +1118,7 @@ def _play(compiler, p: _Plan) -> None:
 
     sched, runs = p.sched, p.runs
     updaters_by_place: dict = {}
+    own: set = set()  # the clips this playback writes: not a body item's
     for t in p.samples.tracks:
         a, b = runs[t.start], runs[t.end]
         f0, f1 = sched.frames(a)[0], sched.frames(b)[1]
@@ -1052,13 +1130,13 @@ def _play(compiler, p: _Plan) -> None:
         fn = a.entries[0][1]
         site = t.site
         iv = _span(compiler, sched.clock, a.start, b.end, fn)
-        if not _refuse_first_conflict(compiler, node, t, f0, a):  # an equal write there is the instant
-            _instant(compiler, node, t.prop, t.values[0], iv, site)
+        if not _refuse_first_conflict(compiler, node, t, f0, a, own):  # an equal write there is the instant
+            own.add(id(_instant(compiler, node, t.prop, t.values[0], iv, site)))
         n = f1 - f0
         if n == 0:
             continue
         u = updaters_by_place.setdefault(t.place, Updater(key=(float(t.place),)))
-        node.step(t.prop, _playback(t.values), during=iv, updater=u, site=site)
+        own.add(id(node.step(t.prop, _playback(t.values), during=iv, updater=u, site=site)))
 
 
 def _instant(compiler, node, prop: str, value: tuple, iv, site) -> None:
@@ -1066,7 +1144,7 @@ def _instant(compiler, node, prop: str, value: tuple, iv, site) -> None:
     beat = core.beat(0, label="bake first sample", site=site)
     core.constrain(iv.start, beat.start, lo=0, hi=0, label="bake first sample", site=site)
     v = value[0] if len(value) == 1 else value
-    node.tween(prop, start=v, to=v, during=beat, site=site)
+    return node.tween(prop, start=v, to=v, during=beat, site=site)
 
 
 def _playback(values: tuple):
@@ -1089,19 +1167,16 @@ def _playback(values: tuple):
     return step
 
 
-def _refuse_first_conflict(compiler, node, t: Track, f0: int, run) -> bool:
+def _refuse_first_conflict(compiler, node, t: Track, f0: int, run, own=frozenset()) -> bool:
     """A body item that writes the property at the clip's first instant a value other than
     the first sample (by bytes): refused, facts only (`BAKE_FIRST_SAMPLE_CONFLICT`). True
     where one writes the same bytes there: that write is the first sample's instant."""
     first = t.values[0]
     equal = False
     for c in node.clips(t.prop):
-        if c.kind != "tween":
+        if c.kind != "tween" or id(c) in own:
             continue
-        try:
-            a, b = compiler.solved_frame(c.interval, "start"), compiler.solved_frame(c.interval, "end")
-        except Exception:  # noqa: BLE001  not on the solve: not at the instant
-            continue
+        a, b = _frames(compiler, c.interval, _clip_text(c, node))
         if a != f0 or b != f0:
             continue
         end = c.end

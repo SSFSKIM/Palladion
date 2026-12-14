@@ -460,7 +460,8 @@ def _takes_dt(fn) -> bool:
 # The read refusals a call at the line can meet where its reads need values only the scene's
 # run gives (a box, a world transform): such a call is left pending for the bake (`_call_now`).
 _PENDING_CODES = frozenset({"TIME_VARYING_READ", "RUNTIME_INPUT_READ"})
-_PENDING = "_pending_calls"  # on a handle: `(n, fn)` of its calls at the line left for the bake
+_PENDING = "_pending_calls"  # on a handle: its calls at the line left for the bake (`Pending`)
+_MADE = "_calls_made_at_the_line"  # on a handle: `(n, fn)` of its calls at the line made there
 _UNSET = object()
 
 
@@ -548,6 +549,16 @@ def _pend(handle, fn, n: int, site, verb: str, error) -> None:
     handle.__dict__.setdefault(_PENDING, []).append(Pending(n, fn, site, verb, why))
 
 
+def _made(handle, fn, n: int) -> None:
+    handle.__dict__.setdefault(_MADE, []).append((n, fn))
+
+
+def made_at_the_line(handle) -> list:
+    """`(n, fn)` of `handle`'s calls at the line made there (`_call_now`), in the script's order:
+    the schedule's frame-0 calls the loop does not make again."""
+    return list(handle.__dict__.get(_MADE, ()))
+
+
 def pending_calls(handle) -> list:
     """`handle`'s calls at the line left pending (`Pending`, `_call_now`), in the script's
     order."""
@@ -605,6 +616,8 @@ def add_updater(handle, update_function, index=None, call_updater=False):
         left = _call_now(handle, update_function)
         if left is not None:
             _pend(handle, update_function, n, site, "add_updater(..., call_updater=True)", left)
+        else:
+            _made(handle, update_function, n)
     return handle
 
 
@@ -653,6 +666,8 @@ def resume_updating(handle, recursive=True):
         for fn in _attached_now(h):
             if left is None:  # once one is left, the rest keep their order after it
                 left = _call_now(h, fn)
+                if left is None:
+                    _made(h, fn, n)
             if left is not None:
                 _pend(h, fn, n, site, "resume_updating()", left)
     return handle
@@ -848,6 +863,9 @@ def _logged_class(cls):
                     cap.unclassified = (f"the node behind {object.__getattribute__(self, '__dict__')['_real']!r}",
                                         (f.f_code.co_filename, f.f_lineno), "the engine's, whose values it would "
                                         "read as they stand at the compile, not at the frame")
+                elif getattr(fam, "on_node", None) is not None:  # a baked call's view (`bake`): refused there
+                    f = sys._getframe(1)
+                    fam.on_node(object.__getattribute__(self, "__dict__")["_real"], (f.f_code.co_filename, f.f_lineno))
                 return val
             if name[:1] == "_" and (name in VIEW_BOOKKEEPING or len(name) > 4 and name[:2] == name[-2:] == "__"):
                 return val  # the view's own, and Python's special names (`__xs` is the author's: checked)

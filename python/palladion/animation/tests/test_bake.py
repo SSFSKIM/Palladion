@@ -530,7 +530,7 @@ def _reads_varying(log, first=None):
         log.append(len(log))
         if first is not None:
             m.set_x(first)
-        if m.node.fill_opacity > 0.4:
+        if m.get_fill_opacity() > 0.4:
             m.set_x(1.0)
 
     return step
@@ -572,7 +572,7 @@ def test_a_call_left_pending_in_a_scene_that_traces_is_refused_by_name(pld_ir):
 
     def step(m, dt):
         if dt == 0:
-            if m.node.fill_opacity > 0.4:
+            if m.get_fill_opacity() > 0.4:
                 m.set_x(1.0)
         else:
             m.shift(C.RIGHT * dt)
@@ -585,3 +585,147 @@ def test_a_call_left_pending_in_a_scene_that_traces_is_refused_by_name(pld_ir):
                                              r"value only the scene's run gives \(.*TIME_VARYING_READ.*\); this scene's "
                                              r"updaters trace, and a traced scene's call at the line is made there\.$"):
         s.to_wire()
+
+
+def test_a_step_that_reaches_the_node_behind_its_object_is_refused_by_name(pld_ir):
+    """A bake records what the object's methods change: a write of the node itself would be
+    lost and a read of it stale (the compile's values), so reaching it is refused."""
+    st = SimpleNamespace(k=0)
+
+    def move(m):
+        m.node.translation = (0.1 * st.k, 0.0, 0.0)
+        st.k += 1
+
+    d = dot("d")
+    d.add_updater(move)
+    s = scene(d, timeline=Sequential(Wait(0.3)))
+    with pytest.raises(UpdaterRefused, match=r"^the updater move reaches the node behind <Dot key='d'> at "
+                                             r"test_bake\.py:\d+ while it steps; .* Change and read the object "
+                                             r"through its methods \(set_x, get_x, set_fill, \.\.\.\)\.$"):
+        bake.record(s)
+
+
+def test_a_baked_numeric_track_mixes_its_two_samples_across_a_frames_shutter_steps(pld_ir, tmp_path):
+    """The step clip's contract (package.fbs, above `table StepClip`): a property the registry
+    does not mark discrete mixes v[i] and v[i+1] at u within frame i, as a tween does; the
+    baked track is not held at its frame's sample. (No method an updater calls writes a
+    discrete property, Visible or Choice, and a step reaching the node is refused, so a
+    bake has no discrete track to hold.)"""
+    import json
+    import struct
+
+    d = dot("d")
+    d.add_updater(bounce_updater(SimpleNamespace(v=1.0)))
+    s = scene(d, timeline=Sequential(Wait(0.3)))
+    baked(s)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    out = subprocess.run([pld_ir, "snapshot", str(ev.package), "--frame", "1", "--steps", "4"], capture_output=True,
+                         text=True, check=True)
+    steps = json.loads(out.stdout)["overlay"]["steps"]
+    xs = [struct.unpack(">f", bytes.fromhex(st["draws"][0]["transform"]["m"][4][4:]))[0] for st in steps]
+    a, b = x(ev, "d", 1), x(ev, "d", 2)  # 0.1 and 0.2: the samples of frames 1 and 2
+    assert xs == [np.float32(a + (b - a) * u) for u in (0.0, 0.25, 0.5, 0.75)]
+
+
+# -- a Do whose function edits a mobject ---------------------------------------------------------
+
+def _do_scene(edit):
+    """A bake scene (d's updater does not trace) whose timeline edits e between two waits:
+    `edit(e)` gives the item."""
+    d, e = dot("d"), dot("e")
+    d.add_updater(bounce_updater(SimpleNamespace(v=1.0)))
+    return scene(d, e, timeline=Sequential(Wait(0.2), edit(e), Wait(0.2))), e
+
+
+def test_a_do_that_edits_a_mobject_is_refused_by_name_and_the_timelines_instant_edit_builds(pld_ir, tmp_path):
+    """A Do changes Python state; its function moving an object would change that object's base
+    from the scene's first frame, so it is refused (BASE_EDIT_AFTER_TIMELINE, whose remedy is
+    the edit on the timeline); the same edit as a zero-length play builds and draws from its
+    instant."""
+    s, _ = _do_scene(lambda e: Do(lambda: e.move_to(C.RIGHT)))
+    with pytest.raises(DiagnosticError, match=r"BASE_EDIT_AFTER_TIMELINE: Do\(.*\) at test_bake\.py:\d+ changes the "
+                                              r"translation of <Dot key='e'>, the base of a handle the timeline "
+                                              r"took; a Do changes only the Python state a bake reads\. Fix: ") as err:
+        bake.record(s)
+    assert str(err.value).count(" Fix: ") == 1
+    s, e = _do_scene(lambda e: e.animate(run_time=0).move_to(C.RIGHT))
+    baked(s)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert [x(ev, "e", k) for k in (0, 1, 2, 3)] == [0.0, 0.0, 1.0, 1.0]
+
+
+# -- a check that cannot read its frames refuses (the audit of the bake's lookups) --------------
+
+def _unplaceable(monkeypatch, when):
+    """`Compiler.solved_frame` raises for what `when` picks, as for an item or interval the
+    compile cannot place."""
+    from palladion.timeline.compile import Compiler
+
+    real = Compiler.solved_frame
+
+    def solved_frame(self, item, at):
+        if when(item) and sys._getframe(1).f_code.co_name == "_frames":  # the bake's checks alone
+            raise ValueError("this test's compile places nothing here")
+        return real(self, item, at)
+
+    monkeypatch.setattr(Compiler, "solved_frame", solved_frame)
+
+
+def _interval(x) -> bool:
+    from palladion.core import timing as T
+
+    return isinstance(x, T.Interval)
+
+
+def _site_scene(site):
+    d = dot("d")
+    if site == "the plays":
+        e = dot("e")
+        d.add_updater(bounce_updater(SimpleNamespace(v=1.0)))
+        return scene(d, e, timeline=Sequential(Wait(0.1), FadeIn(e), Wait(0.1))), lambda x: isinstance(x, FadeIn)
+    if site == "the hold":
+        d.add_updater(bounce_updater(SimpleNamespace(v=1.0)))
+        return scene(d, timeline=Sequential(Wait(0.1), Indicate(d), Wait(0.1))), _interval
+    if site == "the first clip a read meets":
+        return scene(d, timeline=Sequential(d.animate(run_time=0.2).shift(C.UP),
+                                            AddUpdater(d, bounce_updater(SimpleNamespace(v=1.0))), Wait(0.2))), _interval
+    if site == "the clips a first write meets":
+        return scene(d, timeline=Sequential(d.animate(run_time=0.2).set_fill(opacity=0.2), AddUpdater(d, fader()),
+                                            Wait(0.2))), _interval
+    if site == "a Do's frame":
+        d.add_updater(bounce_updater(SimpleNamespace(v=1.0)))
+        return scene(d, timeline=Sequential(Wait(0.1), Do(lambda: None), Wait(0.1))), lambda x: isinstance(x, Do)
+    raise AssertionError(site)
+
+
+@pytest.mark.parametrize("site", ["the plays", "the hold", "the first clip a read meets", "the clips a first write meets",
+                                  "a Do's frame"])
+def test_a_check_whose_frames_cannot_be_read_refuses_the_scene(pld_ir, monkeypatch, site):
+    s, when = _site_scene(site)
+    _unplaceable(monkeypatch, when)
+    with pytest.raises(UpdaterRefused, match=r"^the bake cannot place .* on the scene's frames \(this test's compile "
+                                             r"places nothing here\), so it cannot check what the bake's samples meet "
+                                             r"there\.$"):
+        bake.record(s)
+
+
+def test_the_first_sample_check_whose_frames_cannot_be_read_refuses_the_playing_compile(pld_ir, monkeypatch):
+    s, when = _site_scene("the clips a first write meets")
+    baked(s)
+    _unplaceable(monkeypatch, when)
+    with pytest.raises(UpdaterRefused, match=r"^the bake cannot place the clip of fill_opacity of Dot\['d'\] at "
+                                             r"test_bake\.py:\d+ on the scene's frames"):
+        s.to_wire()
+
+
+def test_an_admission_failure_that_is_not_a_verdict_on_the_updater_is_not_taken_by_the_bake(monkeypatch):
+    """Only the trace's and the admission's refusals make a scene bake; anything else raised
+    there stands, unbaked."""
+    def broken(compiler, handles):
+        raise KeyError("this test's admission breaks")
+
+    monkeypatch.setattr(updaters, "_admit", broken)
+    d = dot("d")
+    d.add_updater(bounce_updater(SimpleNamespace(v=1.0)))
+    with pytest.raises(KeyError, match="this test's admission breaks"):
+        scene(d, timeline=Sequential(Wait(0.2))).to_wire()
