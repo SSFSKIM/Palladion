@@ -8,6 +8,7 @@
 #include <mutex>
 #include <set>
 
+#include "palladion/graph/forms.h"
 #include "palladion/graph/key.h"
 #include "palladion/graph/registry.h"
 #include "palladion/scene/encoder.h"
@@ -174,7 +175,8 @@ std::string pass_name(const Unit& u, std::uint32_t p) {
 // lifts the isolation of a byte slot with ReadWrite uses. `slot_of`, when given,
 // receives per slot of the unit as it was the physical slot it became.
 void reuse_scratch(Unit& u, gpu::DeviceClass cls, const std::vector<std::uint8_t>& declared,
-                   const std::vector<std::uint32_t>& cut_group, std::vector<std::uint32_t>* slot_of = nullptr,
+                   const std::vector<std::uint32_t>& cut_group, const std::vector<std::uint8_t>& recycled,
+                   std::vector<std::uint32_t>* slot_of = nullptr,
                    std::vector<std::uint8_t>* cut_slot = nullptr) {
   if (slot_of) {
     slot_of->resize(u.graph.slots.size());
@@ -184,7 +186,7 @@ void reuse_scratch(Unit& u, gpu::DeviceClass cls, const std::vector<std::uint8_t
   auto& g = u.graph;
   const auto candidate = [&](std::uint32_t s) {
     const auto& d = g.slots[s];
-    return u.slots[s].role == SlotSite::Role::Own && d.own == gpu::Ownership::FrameLocal &&
+    return (u.slots[s].role == SlotSite::Role::Own || recycled[s]) && d.own == gpu::Ownership::FrameLocal &&
            !d.kept && !d.carried && d.memory == gpu::Memory::Scratch && !(d.texture.usage & gpu::kTexTransient);
   };
   unsigned count = 0;
@@ -195,7 +197,7 @@ void reuse_scratch(Unit& u, gpu::DeviceClass cls, const std::vector<std::uint8_t
   const auto descriptor = [&](Id s) {
     const auto& d = g.slots[s];
     const auto& t = d.texture;
-    return std::tuple(d.kind, d.bytes, t.format, t.width, t.height, t.layers, t.levels, t.samples, t.usage);
+    return std::tuple(recycled[s], d.kind, d.bytes, t.format, t.width, t.height, t.layers, t.levels, t.samples, t.usage);
   };
   std::map<decltype(descriptor(0)), std::vector<Id>> free;
   std::vector<Id> first(g.slots.size(), kNone), last(g.slots.size()), physical(g.slots.size());
@@ -1638,6 +1640,83 @@ class Build {
     return out;
   }
 
+  // Private trial: change only the order and lifetime, never a kernel,
+  // product format, rounding or arithmetic. Restrict the proof to today's
+  // inputless 3D leaves and the unfused regional picture. A real band
+  // chain has external per-band dependencies and must not be transposed.
+  std::vector<std::size_t> stream_views(const Asm& a, const std::vector<Pending>& prog,
+                                        std::vector<std::uint8_t>& recycled) const {
+    using Id = std::uint32_t;
+    const Plan& plan = *ctx_.plan;
+    if (a.id != kFrameUnit || !ctx_.reuse_scratch || !plan.context.tuning_value("recycle_views")) return {};
+    const auto& picture = plan.nodes[plan.picture];
+    if (picture.shape.kind != "engine.composite" || picture.wiring.empty()) return {};
+    const auto& list = picture.wiring.front();
+    if (list.size() < 2 || list.size() != picture.shape.steps) return {};
+    std::map<Id, Id> step;
+    for (Id k = 0; k < list.size(); ++k) {
+      const auto& input = list[k];
+      if (input.from != InputShape::From::Node || !step.emplace(input.node, k).second) return {};
+      const auto& view = plan.nodes[input.node];
+      if (view.shape.kind != "engine.view3d" || !view.wiring.empty() || !view.main) return {};
+      const Id q = *view.main;
+      const auto& p = plan.products[q];
+      if (p.form != kY10 || p.reads != 1 || p.root || p.offset_read || p.place_read ||
+          carried_anywhere(q) || read_here(q, a.id) || I_.answers[q].elided || I_.answers[q].offset_read)
+        return {};
+    }
+    std::vector<std::vector<std::size_t>> render(list.size()), fold(list.size());
+    std::vector<std::size_t> before, after;
+    std::vector<std::uint8_t> local(a.slots.size());
+    bool folding = false;
+    for (std::size_t i = 0; i < prog.size(); ++i) {
+      const auto& pass = prog[i];
+      const auto& site = pass.site;
+      const auto& w = I_.works[site.work];
+      const auto it = step.find(w.node);
+      const bool view = it != step.end(), compose = w.node == plan.picture;
+      if (view || compose) {
+        if (w.chain >= 0 || w.shadow) return {};
+        if (site.run >= 0 && a.u->runs[site.run].works.size() != 1) return {};
+      }
+      if (compose) {
+        if (w.implementation != "motion.composite" || !w.exec->regional || !w.fragment->judged.empty() ||
+            w.fragment->passes.size() != list.size() || !after.empty()) return {};
+        folding = true;
+        fold[site.tmpl].push_back(i);
+      } else if (view) {
+        if (folding || (w.implementation != "abuf_px_cs" && w.implementation != "abuf_px_cs.metal")) return {};
+        render[it->second].push_back(i);
+      } else {
+        (folding ? after : before).push_back(i);
+      }
+      for (Id j = 0; j < pass.uses.size(); ++j) {
+        const auto& use = pass.uses[j];
+        const auto& slot = a.sites[use.slot];
+        if (slot.role != SlotSite::Role::Product || !step.contains(slot.node)) continue;
+        // Opening ids are a separate product. Never alias them, and do not
+        // move even an ids writer past a separate consumer.
+        if (slot.shadow || (!compose && slot.node != w.node)) return {};
+        if (plan.products[slot.index].port == Port::Ids) continue;
+        const auto& d = a.slots[use.slot];
+        if (d.own != gpu::Ownership::FrameLocal || d.carried || d.memory != gpu::Memory::Scratch ||
+            slot.parts != 1 || slot.component >= 5) return {};
+        if (compose && (step.at(slot.node) != site.tmpl || use.access != gpu::Access::Read)) return {};
+        if (!local[use.slot] && (use.access != gpu::Access::Write || pass.parts[j].parts || pass.parts[j].rows)) return {};
+        // Keep each Y10 component in its own class, separate from Own slots.
+        local[use.slot] = std::uint8_t(slot.component + 1);
+      }
+    }
+    for (Id k = 0; k < list.size(); ++k) {
+      if (render[k].empty() || fold[k].empty()) return {};
+      before.insert(before.end(), render[k].begin(), render[k].end());
+      before.insert(before.end(), fold[k].begin(), fold[k].end());
+    }
+    before.insert(before.end(), after.begin(), after.end());
+    recycled = std::move(local);
+    return before;
+  }
+
   std::string assemble(Unit& u, std::uint32_t unit_id) {
     const Plan& P = *ctx_.plan;
     Asm a;
@@ -1840,8 +1919,11 @@ class Build {
 
     // L4's order.
     const std::size_t n = prog.size();
-    std::vector<std::size_t> order;
-    if (timed_) {
+    std::vector<std::uint8_t> recycled(a.slots.size());
+    auto order = stream_views(a, prog, recycled);
+    if (!order.empty()) {
+      // A complete legal order, including all bands of a fold step.
+    } else if (timed_) {
       for (std::size_t i = 0; i < n; ++i) order.push_back(i);
     } else {
       std::vector<std::vector<std::size_t>> succ(n);
@@ -2150,7 +2232,9 @@ class Build {
       if (d.own != gpu::Ownership::FrameLocal || site.role != SlotSite::Role::Product || site.shadow) continue;
       if (d.kind == gpu::SlotKind::Bytes && d.memory == gpu::Memory::Stream) continue;
       const bool root = P.products[site.index].root;
-      d.kept = d.carried || root || (site.last_segment >= 0 && site.last_segment < last_seg);
+      // No prefix survives a recycled fold. retry() will schedule those
+      // producers again with the reported demands, not carry stale data.
+      d.kept = d.carried || root || (!recycled[s] && site.last_segment >= 0 && site.last_segment < last_seg);
     }
     for (std::uint32_t w : u.works) {
       const Fragment& f = *I_.works[w].fragment;
@@ -2190,6 +2274,8 @@ class Build {
         const Fragment& f = *I_.works[u.slots[s].index].fragment;
         declared[s] = u.slots[s].component < f.slots.size() && f.slots[u.slots[s].component].lifetime_local;
       }
+    for (std::size_t s = 0; s < recycled.size(); ++s)
+      if (recycled[s] && g.slots[s].kind == gpu::SlotKind::Bytes) declared[s] = 1;  // Y10 edge records, no headers
     if (std::find(declared.begin(), declared.end(), 1) != declared.end()) {
       std::vector<std::uint8_t> seen(g.slots.size());
       for (std::uint32_t p = 0; p < g.passes.size(); ++p)
@@ -2245,7 +2331,7 @@ class Build {
     }
     std::vector<std::uint32_t> slot_of;
     std::vector<std::uint8_t> cut_slot;
-    if (ctx_.reuse_scratch) reuse_scratch(u, cls_, declared, cut_group, &slot_of, &cut_slot);
+    if (ctx_.reuse_scratch) reuse_scratch(u, cls_, declared, cut_group, recycled, &slot_of, &cut_slot);
     if (ctx_.lifetime_fill && !slot_of.empty()) fill_lifetimes(u, slot_of, first_use, ctx_.lifetime_fill);
     // The slots that hold no header: a declared one; and a cut whole Write's that reuse shares with another lifetime,
     // whose later chunks' ReadWrite uses would otherwise let a callback bump what the uncut Write never could.
