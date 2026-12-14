@@ -13,3 +13,6 @@ target_link_libraries(pld-motion-check PRIVATE pld_motion_composite pld_regions_
   pld_gpu_testkit GTest::gtest_main pld_gpu_test_guard)
 set_target_properties(pld-motion-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_test(NAME pld_motion_check_script_test COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_test.sh")
+
+add_executable(pld-mesh-work tools/mesh_work.cpp)
+target_link_libraries(pld-mesh-work PRIVATE pld_regions pld_motion_composite pld_perf_w3d)
