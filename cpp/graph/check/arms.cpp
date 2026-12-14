@@ -834,13 +834,34 @@ std::vector<Run> acceptance_runs() {
   return out;
 }
 
-std::map<std::string, bool> pointwise_against_model(const Exec& ex, const std::string& executor) {
+std::vector<Run> coverage_runs() {
+  std::vector<Run> out;
+  for (const Chain& ch : chains())
+    for (const std::string* kind : {&ch.hw8, &ch.hw16})
+      if (!kind->empty()) out.push_back(run("coverage." + *kind, whole_chain_graph(ch, *kind, 1)));
+  return out;
+}
+
+std::map<std::string, bool> pointwise_against_model(const Exec& ex, const std::string& executor, bool required) {
   std::map<std::string, bool> equal;
   const Outcomes o = go_all(ex, pointwise_runs());
   for (const Chain& alone : pointwise_alone()) {
     const std::string n = "coverage." + alone.links[0];
     equal[n] = false;
     const Outcome& r = at(o, n);
+    if (!required) {
+      const auto* b = r.error.empty() ? r.find(RootKind::Output) : nullptr;
+      if (!b || !ex.kernels || b->size() != kPictureBytes) continue;
+      const std::vector<std::array<float, 8>> p = chain_params(alone, 1);
+      bool eq = true;
+      for (std::uint32_t y = 0; eq && y < kH; ++y)
+        for (std::uint32_t x = 0; eq && x < kW; ++x) {
+          const std::array<float, 4> g = texel(*b, x, y), w = chain_texel(alone, p, x, y, 1);
+          eq = std::memcmp(g.data(), w.data(), 16) == 0;
+        }
+      equal[n] = eq;
+      continue;
+    }
     EXPECT_EQ(r.error, "") << executor << ", " << n << ": the run did not complete";
     EXPECT_NE(std::find(r.kinds.begin(), r.kinds.end(), alone.links[0]), r.kinds.end())
         << executor << ", " << n << ": " << alone.links[0] << " was not dispatched";

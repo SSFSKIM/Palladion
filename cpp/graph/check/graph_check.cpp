@@ -8,13 +8,23 @@
 // untimed by the gate's rules (no tools/measure), each line naming the validation the device reports.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
+#include <map>
+#include <string>
 
 #include "arms.h"
 #include "evidence.h"
+#include "memory_arms.h"
+#include "salt.h"
+#ifdef __APPLE__
+#include "library_from_data.h"
+#include "text_to_library.h"
+#endif
 #include "palladion/gpu/testkit.h"
 #include "palladion/shaders/pld_graph_probe_free_shaders.h"
 #include "palladion/shaders/pld_graph_probe_shaders.h"
@@ -178,6 +188,229 @@ testkit::Case whole_job(bool reuse_scratch = true) {
     out.push_back(std::move(bytes));
     return out;
   };
+}
+
+// graph-cost's salted copy (salt.h) meets this job's validation before graph-cost runs it unvalidated: the class
+// patched at load with a fixed salt (so the case is the same every run), every salted pipeline made and dispatched
+// once through the runs the cost launches use (the acceptance runs and the coverage runs), and what they wrote equal,
+// by digest, to what the unsalted class writes over the same runs. A validated process uses Apple's separate
+// validation part of its shader cache, so nothing this case compiles warms what graph-cost's arms measure.
+TEST(GraphCheck, SaltedCopyUnderValidation) {
+  constexpr std::uint32_t kFixedSalt = 0xF0C0FFEEu;
+  PLD_GPU_OPEN(d, testkit::options());
+  ASSERT_TRUE(validated(*d));
+  {
+    std::string e;
+    const std::shared_ptr<const RegistrySnapshot> salted_snapshot = salted_world(kFixedSalt, &e);
+    ASSERT_TRUE(salted_snapshot) << e;
+    std::size_t salted = 0;
+    const std::vector<PipelineDecl> decls = warm_declarations(*salted_snapshot, *d);
+    for (const PipelineDecl& p : decls)
+      std::visit([&](const auto& x) { salted += x.module->id.find("~saltf0c0ffee") != std::string::npos ? 1 : 0; }, p);
+    EXPECT_EQ(salted, decls.size()) << "pipelines of the salted class on unsalted code";
+    const Exec plain = exec(*d);
+    ASSERT_TRUE(plain.device);
+    Exec sx;
+    sx.device = d.get();
+    sx.kernels = true;
+    sx.registry = salted_snapshot;
+    sx.pipelines = Pipelines::warm(*salted_snapshot, *d, nullptr, &e);
+    ASSERT_TRUE(sx.pipelines) << e;
+    const Dispatched u = dispatch_every(plain), v = dispatch_every(sx);
+    EXPECT_EQ(u.error, "");
+    EXPECT_EQ(v.error, "");
+    EXPECT_EQ(v.held, u.held);
+    EXPECT_EQ(v.distinct, v.held);
+    EXPECT_EQ(v.by_all, v.held);
+    EXPECT_TRUE(v.undispatched.empty()) << v.undispatched.size() << " salted pipelines no run dispatched";
+    EXPECT_EQ(v.digest, u.digest) << "the salted class wrote other bytes than the shipped one";
+    // Each run's digest, in run order, with its kinds and whether a hardware-rounding kind (the target's own pack) ran,
+    // so two executors' logs compare line by line; the salted run must equal the shipped one on this executor.
+    // Whether each pointwise run equals the CPU's model, for its line: read, not asserted (PointwiseKindsEqualTheModel
+    // asserts it, once).
+    const std::map<std::string, bool> model = pointwise_against_model(plain, testkit::executor(), false);
+    ASSERT_EQ(v.runs.size(), u.runs.size());
+    for (std::size_t i = 0; i < u.runs.size(); ++i) {
+      const Dispatched::RunDigest &a = u.runs[i], &b = v.runs[i];
+      EXPECT_EQ(b.name, a.name);
+      EXPECT_EQ(b.digest, a.digest) << a.name << ": the salted run wrote other bytes than the shipped one";
+      std::string kinds;
+      for (const std::string& k : a.kinds) kinds += (kinds.empty() ? "" : ",") + k;
+      const auto m = model.find(a.name);
+      const std::string vs_model =
+          m == model.end() ? "" : m->second ? ", equal to the CPU model" : ", NOT equal to the CPU model";
+      std::printf("graph-check run digest %zu/%zu %s (%s run): %016llx, salted %s%s; %s; kinds %s\n", i + 1,
+                  u.runs.size(), a.name.c_str(), a.coverage ? "coverage" : "acceptance",
+                  (unsigned long long)a.digest, b.digest == a.digest ? "equal" : "DIFFERS", vs_model.c_str(),
+                  a.hardware ? "hardware rounding (the target's own pack)" : "no hardware-rounding kind",
+                  kinds.c_str());
+    }
+    std::printf("graph-check salted copy under validation, salt 0x%08x: %zu of %zu pipelines salted, %zu dispatched; "
+                "digest %016llx, the shipped class's %016llx\n",
+                kFixedSalt, salted, decls.size(), v.by_all, (unsigned long long)v.digest, (unsigned long long)u.digest);
+#ifdef __APPLE__
+    // graph-cost's text-to-library step alone (text_to_library.h), on Metal: the same function on the same salt, under
+    // this process's validation, makes every module's library with no error before graph-cost runs it unvalidated.
+    if (testkit::executor() == "metal") {
+      const auto mods = salted_modules(kFixedSalt, &e);
+      ASSERT_EQ(mods.size(), 12u) << e;
+      const TextToLibrary r = text_to_library(mods);
+      EXPECT_EQ(r.error, "");
+      EXPECT_EQ(r.libraries, mods.size());
+      std::printf("graph-check text to library alone under validation, salt 0x%08x: %zu of %zu modules' libraries made\n",
+                  kFixedSalt, r.libraries, mods.size());
+      // graph-cost's offline route under the same validation: the libraries run_graph_check.sh compiled for this salt
+      // before the battery, one set per setting it was given, each loaded from data (library_from_data.h) on a device
+      // of its own with no error and every entry present. A setting the compiler refused prints its refusal and fails
+      // nothing (the script fails the run when the default setting is refused); no directory handed in (the script's
+      // tools check found no Metal compiler) prints that and runs nothing.
+      if (const char* root = std::getenv("PALLADION_GRAPH_CHECK_METALLIB_DIR"); root && *root) {
+        const auto read = [&](const std::string& path) {
+          std::ifstream f(path);
+          std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+          while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
+          return text;
+        };
+        char want[16];
+        std::snprintf(want, sizeof want, "%08x", kFixedSalt);
+        ASSERT_EQ(read(std::string(root) + "/salt"), want) << "the offline libraries were compiled for another salt";
+        std::ifstream list(std::string(root) + "/settings");
+        std::size_t settings = 0;
+        for (std::string setting; std::getline(list, setting);) {
+          if (setting.empty()) continue;
+          ++settings;
+          const std::string dir = std::string(root) + "/" + setting;
+          const std::string refused = read(dir + "/refused");
+          if (!refused.empty()) {
+            std::printf("graph-check library from data under validation, salt 0x%08x, setting %s: the compiler refused "
+                        "the setting (%s); not loaded\n", kFixedSalt, setting.c_str(), refused.c_str());
+            continue;
+          }
+          const auto bytes = read_metallibs(dir, mods, &e);
+          ASSERT_EQ(bytes.size(), mods.size()) << "setting " << setting << ": " << e;
+          const DataToLibrary l = data_to_library(mods, bytes);
+          EXPECT_EQ(l.error, "") << "setting " << setting;
+          EXPECT_EQ(l.libraries, mods.size()) << "setting " << setting;
+          std::printf("graph-check library from data under validation, salt 0x%08x, setting %s: %zu of %zu modules' "
+                      "metallibs loaded, every entry present\n", kFixedSalt, setting.c_str(), l.libraries, mods.size());
+        }
+        EXPECT_GT(settings, 0u) << "the offline-library directory names no setting";
+      } else {
+        std::printf("graph-check library from data under validation: no offline libraries handed in (the job's tools "
+                    "check found no Metal compiler, and said so); not run\n");
+      }
+    }
+#endif
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// graph-cost's threaded arm met under validation (C12's writer's rule: the threaded warming runs unvalidated on no
+// executor where it has not passed validated): the salted class created by the cost arm's own pool (salt.h's
+// create_on_pool) on 4 and on 8 threads, each size on a fixed salt of its own that SaltedCopyUnderValidation does not
+// use, so each pool compiles code this process has not made. Every thread completes, no pipeline is refused, the 36
+// are distinct, the device is validated and counts no backend error; then, as the cost arm does, the same snapshot is
+// warmed in process and dispatched through the job's and the coverage runs, to the shipped class's digest. A
+// correctness meeting: its times mean nothing (validation instruments every pipeline; Apple's cache keeps a part of
+// its own for validated processes, and a fixed salt is warm there from the second run on).
+TEST(GraphCheck, SaltedClassOnAPoolUnderValidation) {
+  PLD_GPU_OPEN(d, testkit::options());
+  ASSERT_TRUE(validated(*d));
+  {
+    const Exec plain = exec(*d);
+    ASSERT_TRUE(plain.device);
+    const Dispatched shipped = dispatch_every(plain);
+    ASSERT_EQ(shipped.error, "");
+    for (const auto& [threads, salt] : {std::pair<std::uint32_t, std::uint32_t>{4, 0xF0C0FFE4u}, {8, 0xF0C0FFE8u}}) {
+      std::string e;
+      const std::shared_ptr<const RegistrySnapshot> snapshot = salted_world(salt, &e);
+      ASSERT_TRUE(snapshot) << e;
+      const std::vector<PipelineDecl> decls = warm_declarations(*snapshot, *d);
+      std::size_t salted = 0;
+      for (const PipelineDecl& p : decls)
+        std::visit([&](const auto& x) { salted += x.module->id.find("~salt") != std::string::npos ? 1 : 0; }, p);
+      EXPECT_EQ(salted, decls.size()) << "pipelines of the salted class on unsalted code";
+      const Pool pool = create_on_pool(*d, decls, threads);
+      EXPECT_EQ(pool.refused, 0u) << threads << " threads: pipelines the device refused";
+      EXPECT_EQ(pool.distinct, decls.size()) << threads << " threads: the pool was handed one pipeline object twice";
+      EXPECT_TRUE(testkit::noErrors(*d)) << threads << " threads: backend errors after the pool";
+      Exec sx;
+      sx.device = d.get();
+      sx.kernels = true;
+      sx.registry = snapshot;
+      sx.pipelines = Pipelines::warm(*snapshot, *d, nullptr, &e);
+      ASSERT_TRUE(sx.pipelines) << e;
+      const Dispatched v = dispatch_every(sx);
+      EXPECT_EQ(v.error, "");
+      EXPECT_TRUE(v.undispatched.empty()) << v.undispatched.size() << " pipelines no run dispatched";
+      EXPECT_EQ(v.digest, shipped.digest) << threads << " threads: the salted class wrote other bytes than the shipped";
+      const std::size_t modules = distinct_modules(decls);
+      std::printf("graph-check salted class on a pool of %u threads under validation, salt 0x%08x: %zu of %zu "
+                  "pipelines made, %zu refused, %zu distinct; module compiles: unknown%s; the same snapshot warmed "
+                  "again in process and dispatched, digest %016llx, the shipped class's %016llx (a correctness "
+                  "meeting: its time, %.1f ms, means nothing)\n",
+                  threads, salt, decls.size() - pool.refused, decls.size(), pool.refused, pool.distinct,
+                  testkit::executor() == "metal"
+                      ? (", between " + std::to_string(modules) + " and " + std::to_string(decls.size()) +
+                         ": the layer's memo checks under its lock and compiles outside it").c_str()
+                      : "",
+                  (unsigned long long)v.digest, (unsigned long long)shipped.digest, pool.ms);
+    }
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// graph-cost's memory arms met under validation (memory_arms.h; the standing rule: new GPU work passes validated on an
+// executor before it runs there unvalidated): every graph GraphCostMemory.* times, at its own size, once each, on a
+// validated device in the poison mode (every product filled with the pattern when it is bound, so a pass that read
+// rows no pass wrote, a strip's missing halo, cannot read a stale copy of the right bytes). Each line's forms write the
+// same bytes, edges included: cycled over two, over three and new products; banded with its halo and the whole frame;
+// and each of the first-touch arm's distinct outputs is the same-buffer form's output. A device per line, as the cost
+// arm opens them.
+TEST(GraphCheck, MemoryArmsWriteTheSameBytes) {
+  gpu::DeviceOptions o = testkit::options();
+  o.poison = true;
+  for (const memory::Line& l : memory::lines()) {
+    const memory::Plan& p0 = l.forms.front();
+    const std::string line = l.arm + " " + std::to_string(p0.w) + "x" + std::to_string(p0.h) +
+                             (l.arm == "first touch" ? "" : p0.width == memory::Width::H16 ? " binary16" : " binary32");
+    PLD_GPU_OPEN(d, o);
+    ASSERT_TRUE(validated(*d));
+    {
+      const memory::Kernels k = memory::kernels(*d);
+      ASSERT_EQ(k.error, "");
+      std::vector<memory::Ran> ran;
+      for (const memory::Plan& p : l.forms) {
+        ran.push_back(memory::run(*d, k, p));
+        ASSERT_EQ(ran.back().error, "") << line;
+        ASSERT_EQ(ran.back().outputs.size(), p.outputs.size()) << line << " " << p.form;
+      }
+      const std::vector<std::uint8_t>& want = ran.front().outputs.front();
+      ASSERT_FALSE(want.empty()) << line;
+      std::size_t compared = 0;
+      for (std::size_t i = 0; i < ran.size(); ++i)
+        for (std::size_t j = 0; j < ran[i].outputs.size(); ++j) {
+          const std::vector<std::uint8_t>& got = ran[i].outputs[j];
+          ASSERT_EQ(got.size(), want.size()) << line << " " << l.forms[i].form;
+          const auto at = std::mismatch(got.begin(), got.end(), want.begin()).first;
+          EXPECT_TRUE(at == got.end()) << line << ": " << l.forms[i].form << " output " << j << " differs from "
+                                       << p0.form << "'s at byte " << (at - got.begin()) << " (row "
+                                       << (at - got.begin()) / (want.size() / p0.h) << ")";
+          ++compared;
+        }
+      std::string forms;
+      for (std::size_t i = 0; i < l.forms.size(); ++i) {
+        forms += (i ? ", " : "") + l.forms[i].form;
+        if (l.forms[i].form == "banded")
+          forms += " (" + std::to_string(l.forms[i].strips) + " strips, halo " + std::to_string(l.forms[i].halo) + ")";
+      }
+      std::printf("graph-check memory arms under validation and the poison mode, %s: %s; %zu outputs compared, the "
+                  "same bytes as %s's (digest %016llx)\n",
+                  line.c_str(), forms.c_str(), compared, p0.form.c_str(), (unsigned long long)ran.front().digest);
+      std::fflush(stdout);
+    }
+    EXPECT_TRUE(testkit::noErrors(*d)) << line;
+  }
 }
 
 // The whole job once under the layer's oracle mode against derived synchronisation: equal bytes.
