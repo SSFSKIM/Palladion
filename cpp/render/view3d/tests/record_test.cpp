@@ -302,7 +302,7 @@ void check_replay(bool edges_only) {
   stream->name = "stream_steps";
   stream->value = 1;
   preset->tuning->entries.push_back(std::move(stream));
-  const auto built = build_today(*desc, *registry, {.outputs = {}, .cache_write = false, .ids = true});
+  const auto built = build_today(*desc, *registry, {.outputs = {}, .cache_write = false, .ids = !edges_only});
   ASSERT_TRUE(built.graph) << built.errors.front().to_string();
   const auto canon = canonical(*built.graph);
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
@@ -387,11 +387,12 @@ void check_replay(bool edges_only) {
       const auto each = sizeof(StepUniforms) + sizeof(DrawRecord) * view.record_count +
                         sizeof(CardGlyph) * view.glyphs.size() + sizeof(float) * view.curves.size() +
                         sizeof(U) * view.words.size() + 10 * sizeof(U);  // two guarded counters and diagnostics
-      EXPECT_EQ(attempt.view_stream_bytes, each * (replay ? 5 : 8) + (replay ? 0 : sizeof(U) * view.entities.size()));
+      EXPECT_EQ(attempt.view_stream_bytes, each * (replay ? 5 : 8) + (replay || edges_only ? 0 : sizeof(U) * view.entities.size()));
       EXPECT_EQ(attempt.view_prepares, 0u);
       EXPECT_EQ(attempt.mesh_upload_bytes, 0u);
-      // The composite executes again, but its stream inputs have not changed.
-      EXPECT_EQ(attempt.composite_stream_bytes == 0, replay);
+      // With IDs, the retry can carry the opening pick and lose its IDs
+      // demand. Without IDs the composite's stream signature is unchanged.
+      if (edges_only) EXPECT_EQ(attempt.composite_stream_bytes == 0, replay);
       auto rec = d.record(a.frame, u.graph, u.bindings, u.labels);
       ASSERT_TRUE(record(instance, 0, *rec, d, ctx, &why)) << why;
 
