@@ -799,3 +799,17 @@ def test_a_stretch_after_an_earlier_calls_turn_is_refused_as_a_shear():
     with pytest.raises((UpdaterRefused, NotImplementedError), match=r"whose node is turned: in the scene's "
                                                                     r"coordinates that is a shear"):
         b.call(sq, [(lambda m: m.stretch(2.0, 0), None)], 2)
+
+
+def test_a_dashed_lines_end_read_after_a_shift_in_the_call_has_the_shift():
+    """A DashedLine's ends are its dashes' (Manim's submobjects), which move with it: a read after
+    the call's own shift has it (the dashes were placed by the frame's transform alone)."""
+    from palladion import DashedLine
+
+    def make():
+        return DashedLine(C.LEFT, C.RIGHT, key="dl")
+
+    want = make().shift(C.UP).get_end()
+    line, seen = make(), []
+    step(line, lambda m: seen.append(m.shift(C.UP).get_end()))
+    np.testing.assert_allclose(np.asarray(seen[0], dtype=float), np.asarray(want, dtype=float))

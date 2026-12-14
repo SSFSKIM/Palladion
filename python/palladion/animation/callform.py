@@ -328,7 +328,12 @@ class Call:
                                      "fixed set of nodes.", site))
 
     def points(self, h) -> tuple:
-        """A path's points as the call has them, `(points, (None,) * 3)` in the coordinates
+        """`rows(h, h._pts)`: the path's own points as the call has them."""
+        return self.rows(h, h._pts)
+
+    def rows(self, h, P) -> tuple:
+        """Rows `P` in a path's own coordinates (its points, or a dash cut from them) as the
+        call has them, `(points, (None,) * 3)` in the coordinates
         `VMobject._view` gives them (its owner's, which `membership.to_scene` maps on; the
         scene's for a path no owner holds): its own points, constant in its node's coordinates,
         under the node's transform in that frame as the source serves it, then the call's
@@ -355,7 +360,7 @@ class Call:
         w = self.reads.world(node, owner.node if owner is not None else None)
         if w is None:
             self.refuse(self._unserved(f"the points of {h!r}"))
-        P = np.asarray(h._pts, dtype=float)
+        P = np.asarray(P, dtype=float)
         W = np.array(w, dtype=float).reshape(4, 4).T  # column-major, as the engine composes it
         A = P @ W[:3, :3].T + W[:3, 3]
         for op in sorted(r._ops, key=lambda op: op[-1]):

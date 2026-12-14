@@ -358,13 +358,16 @@ class _Dashed:
 
     def _manim_dash_pieces(self) -> list[np.ndarray]:
         """Manim's dashes placed as the engine places them: on the path's own points, then
-        through the node's constant transform (not the translation an expression gives)."""
+        through the node's constant transform (not the translation an expression gives); in a
+        baked call, in the coordinates `Call.points` gives."""
         placement = self._dash_placement()
         if placement is None:
             return []
         node = self.node
         pieces = manim_dash_pieces(*placement)
-        T = node.current("translation") if CALL.get() is not None else node.translation  # the frame's, in a call
+        if (call := CALL.get()) is not None:  # in a baked call, as the call has the path: its edits in it applied
+            return [call.rows(self, p)[0] for p in pieces]
+        T = node.translation
         c = np.array([split_constant(v)[1] for v in T])
         L = None if _identity(node) else linear_of(node).T
         return [(p if L is None else p @ L) + c for p in pieces]
