@@ -48,7 +48,9 @@ struct BroadcastPush {
 };
 static_assert(sizeof(BroadcastPush) == gpu::kPushBytes);
 
-bool present(const Input& in) { return in.from == Input::From::Node || in.present; }
+bool present(const Input& in) {
+  return in.from == Input::From::Node || (in.from == Input::From::OtherFrame && in.present);
+}
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   using enum gpu::Access;
@@ -90,6 +92,10 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
 Sizes sizes(const SizeContext& c) {
   Sizes s;
   auto* frame = static_cast<const CompositeFrame*>(c.frame);
+  if (c.fragment.passes.empty()) {
+    s.error = "motion composite requires at least one step";
+    return s;
+  }
   const bool broadcast = c.fragment.slots.size() == 1;
   const auto& uses = c.fragment.passes.front().uses;
   // One logical overlay read per contribution, even on a broadcast. N3

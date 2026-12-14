@@ -107,6 +107,19 @@ TEST(Composite, BroadcastFoldKeepsOnlyTheColourStreamAndEveryOverlay) {
   ASSERT_EQ(f.slots.size(), 1u);
   EXPECT_EQ(f.slots.front().memory, gpu::Memory::Stream);
   EXPECT_LT(size.slots.at(0), 128u);
+  Node node;
+  node.params = {Value::f32s(scene::Vec3{})};
+  node.inputs = {{Input::of({0})}, std::vector<Input>(8, Input::of({1}))};
+  node.inputs[1][2] = Input::absent();
+  // 'present' only describes a cross-frame input. A stray bit on an
+  // absent entry must never tell the shader to read an unbound address.
+  node.inputs[1][2].present = true;
+  const Node* nodes[]{&node};
+  U words[8]{};
+  std::span<std::byte> stream[]{std::as_writable_bytes(std::span(words))};
+  ASSERT_EQ(size.slots[0], sizeof words);
+  exec.cpu({nodes, size, stream, &frame});
+  EXPECT_EQ(words[7], 0xfbu);
   const auto& uses = f.passes[0].uses;
   for (int k = 0; k < 8; ++k)
     EXPECT_EQ(std::ranges::count(uses, SlotRef::input(1, k), &UseTemplate::slot), 1);
@@ -124,6 +137,9 @@ TEST(Composite, BroadcastFoldKeepsOnlyTheColourStreamAndEveryOverlay) {
   EXPECT_EQ(plan().passes.size(), 1u);  // both broadcast
   pc.shutter_steps = 9;
   EXPECT_EQ(plan().passes.size(), 9u);
+  pc.shutter_steps = 0;
+  const auto empty = plan();
+  EXPECT_FALSE(exec.sizes({{}, empty, 3840, 2160, 0, 0, {}, &frame}).error.empty());
 }
 
 TEST(Composite, IncludeOldFootprintsOnceAndKeepHoles) {
