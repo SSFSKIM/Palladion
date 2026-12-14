@@ -94,6 +94,10 @@ import palladion.gpu.bump;
     ]:
         resolve = replace(resolve, before, after)
     emit("view_resolve", "#define VIEW_RESOLVE\n" + resolve)
+    emit("tail_order", (here / "tail_order.slang").read_text())
+    tail = (here / "tail.slang").read_text() + resolve[resolve.index("    uint od = loadMS("):]
+    for limit in (32, 128, 512, 4096):
+        emit(f"view_tail_{limit}", f"#define TAIL_LIMIT {limit}u\n" + tail)
 
 
 if __name__ == "__main__":
