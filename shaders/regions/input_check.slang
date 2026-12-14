@@ -21,6 +21,11 @@ void csView(uint3 t : SV_DispatchThreadID) {
     bool mover = p.x >= v.x && p.x < v.x + 6 && p.y >= 9 && p.y < 19;
     bool edge = p.y == 1u || p.y == 9u;
     float light = mover ? 2.0 : 0.0;
+    if (v.extent.x >= 1920u) {
+        bool active = all(p < v.extent / 2u);
+        light += float((p.x * 31u + p.y * 17u + (active ? v.x : 0u)) % 253u) / 64.0;
+        edge = edge || (i % 16u == 13u);
+    }
     v.ow[p] = float4(0, 0, 0, 1);
     v.s[p] = float4(light, 0, 0, 0);
     v.edge[p] = edge ? i + 1u : 0u;

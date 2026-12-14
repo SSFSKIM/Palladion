@@ -18,8 +18,13 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_BINARY_DIR}/motion.in" "${_gen}/motion.slang"
   DEPENDS pld-ocio-views "${CMAKE_CURRENT_BINARY_DIR}/motion.in"
   DEPFILE "${_gen}/views.d" VERBATIM)
+foreach(arm held pair)
+  file(CONFIGURE OUTPUT "${_gen}/${arm}.slang" CONTENT
+    "#define HELD 1\n#define MODE_${arm} 1\n#include \"views.slang\"\n#include \"${_impl}\"\n")
+  set_source_files_properties("${_gen}/${arm}.slang" PROPERTIES OBJECT_DEPENDS "${_gen}/views.slang")
+endforeach()
 pld_gpu_shader_library(pld_motion_shaders NAMESPACE palladion::render::regions::shaders NO_CONTRACT
-  SOURCES "${_gen}/motion.slang")
+  SOURCES "${_gen}/motion.slang" "${_gen}/held.slang" "${_gen}/pair.slang")
 target_sources(pld_motion_shaders PRIVATE "${_gen}/tables.cpp")
 target_include_directories(pld_motion_shaders PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/frame/src")
 pld_gpu_shader_library(pld_regions_check_shaders NAMESPACE palladion::render::regions::check NO_CONTRACT

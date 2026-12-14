@@ -65,7 +65,7 @@ Sizes sizes(const SizeContext& c) {
   Sizes s;
   auto* frame = static_cast<const CompositeFrame*>(c.frame);
   if (!frame || frame->width() != c.width || frame->height() != c.height ||
-      frame->steps() != c.fragment.passes.size()) {
+      (frame->steps() != c.fragment.passes.size() && c.fragment.passes.size()!=5)) {
     s.error = "motion data missing or inconsistent with the preset";
     return s;
   }
@@ -109,7 +109,10 @@ void record(RecordContext& c) {
   const auto& f = *static_cast<const CompositeFrame*>(c.frame);
   for (const auto& binding : c.uses)
     if (binding.size() > 1) throw std::runtime_error("motion composite received a split product");
-  const U k = c.template_index;
+  const bool paired=c.uses.size()==12;
+  const bool narrow=c.pipelines.size()>1;
+  const U k = paired ? c.template_index*2-1 : narrow && c.uses.size()==9 ? f.steps()-1 : c.template_index;
+  auto* pipeline=c.pipelines[paired?2:narrow?1:0];
   const bool last = k + 1 == f.steps();
   const bool compact = f.local() && k && !last;
   auto* e = c.open();
@@ -139,7 +142,12 @@ void record(RecordContext& c) {
   U next = Overlay + 1;
   if (f.steps() > 1) p.runs = addr(next++);
   if (last) p.picture = handle(next++);
-  if (next < c.uses.size()) {
+  if (paired) {
+    p.view_ids = handle(next++);
+    p.overlay_ids = handle(next++);
+    p.picture = handle(next++);
+    p.ids = addr(next);
+  } else if (next < c.uses.size()) {
     p.flags |= 4;
     p.view_ids = handle(next++);
     p.overlay_ids = handle(next++);
@@ -151,11 +159,11 @@ void record(RecordContext& c) {
     for (U i = 0; i < f.active();) {
       const U batch = std::min(limit, f.active() - i);
       p.first_tile = i;
-      e->dispatch(c.pipelines[0], &p, sizeof p, batch);
+      e->dispatch(pipeline, &p, sizeof p, batch);
       i += batch;
     }
   } else {
-    e->dispatch(c.pipelines[0], &p, sizeof p, groups(c.width), groups(c.height));
+    e->dispatch(pipeline, &p, sizeof p, groups(c.width), groups(c.height));
   }
   e->end();
 }
@@ -205,7 +213,7 @@ std::uint64_t CompositeFrame::run_bytes() const {
   return 64 * (local() ? std::max<Address>(1, Address(active_) * kGroup * kGroup) : Address(width_) * height_);
 }
 
-void register_composite(graph::Registry& r) {
+void register_composite(graph::Registry& r, U arm) {
   using namespace graph;
   std::string error;
   auto require = [&](bool ok) { if (!ok) throw std::logic_error(error); };
@@ -233,8 +241,30 @@ void register_composite(graph::Registry& r) {
   auto module = shaders::motion();
   i.exec.modules = {module};
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csComposite", i.id}};
-  i.exec.plan = plan;
-  i.exec.sizes = sizes;
+  if(arm) {
+    for(auto m:{shaders::held(), shaders::pair()}) {
+      i.exec.modules.push_back(m);
+      i.exec.pipelines.push_back(gpu::ComputePipelineDesc{m,"csComposite","held"});
+    }
+  }
+  i.exec.plan = [arm](std::span<const NodeShape> nodes, const PlanContext& pc) {
+    auto f=plan(nodes,pc);
+    if(arm==2) {
+      if(pc.shutter_steps!=8 || nodes.front().inputs[0].size()!=8) throw std::logic_error("pair fixture");
+      for(U k:{5u,3u,1u}){
+        auto& a=f.passes[k].uses;
+        const auto& b=f.passes[k+1].uses;
+        a.insert(a.end(),b.begin()+Ow,b.begin()+Overlay);
+        f.passes.erase(f.passes.begin()+k+1);
+      }
+    }
+    return f;
+  };
+  i.exec.sizes = [arm](const SizeContext& c) {
+    auto s=sizes(c);
+    if(arm && s.error.empty()) s.slots.at(2)/=2;
+    return s;
+  };
   i.exec.cpu = upload;
   i.exec.record = record;
   require(r.add_implementation(i, &error));

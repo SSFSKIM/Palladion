@@ -35,6 +35,6 @@ class CompositeFrame {
 
 // On a registry with register_today_kinds and register_engine_forms. The view and
 // overlay producers and output sink are independent registrations.
-void register_composite(graph::Registry&);
+void register_composite(graph::Registry&, U arm = 0);
 
 }  // namespace palladion::render::regions

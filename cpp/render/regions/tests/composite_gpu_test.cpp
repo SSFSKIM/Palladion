@@ -2,7 +2,10 @@
 // display-linear readback sink. The colour and ID comparisons are same-executor.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
+#include <cstdlib>
+#include <cstdio>
 #include <cstring>
 
 #include "palladion/gpu/testkit.h"
@@ -16,7 +19,8 @@ namespace palladion::render::regions {
 namespace {
 using namespace graph;
 namespace tk = gpu::testkit;
-constexpr U width = 65, height = 33;
+U width = 65, height = 33;
+bool bench = false;
 using A = std::uint64_t;
 struct ViewPush {
   A store;
@@ -40,6 +44,7 @@ struct Inputs : CompositeFrame {
   Inputs(const scene::FrameDescription& d, const schema::PresetSettingsT& s, bool local, bool shrink)
       : CompositeFrame(d, s, [&](size_t i, U k) {
           const U x = U(d.scene3->draws[i].model[k][12]);
+          if (bench) return Rect{0, 0, s.output_width/2, s.output_height/2};
           return shrink ? Rect{0, 0, 1, 1} : Rect{x, 9, x + 6, 19};
         }, local), desc(d) {}
 };
@@ -98,6 +103,9 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
 struct Output {
   std::vector<std::array<float, 4>> picture;
   std::vector<U> ids;
+  double ms = 0;
+  A scratch = 0;
+  U passes = 0;
 };
 
 struct Runner {
@@ -108,6 +116,11 @@ struct Runner {
   void run(const scene::FrameDescription& d, U steps, std::string view, bool local, bool shrink, bool ids, Output& result) {
     auto p = builtin_preset("preview", *registry);
     ASSERT_TRUE(p);
+    if (bench) {
+      auto t = std::make_unique<schema::TuningEntryT>();
+      t->name = "timed"; t->value = 1;
+      p->tuning->entries.push_back(std::move(t));
+    }
     auto& s = *p->settings;
     s.shutter_steps = steps;
     s.output_width = width;
@@ -166,6 +179,23 @@ struct Runner {
     const auto serial = device.submit({&seg, 1});
     ASSERT_NE(serial, 0u) << rec->refusal();
     device.wait(serial);
+    if (bench) {
+      std::vector<A> stamps;
+      for (U i=0; i<unit.passes.size(); ++i) {
+        const auto& site=unit.passes[i];
+        if (site.kind!=PassSite::Kind::Timestamp) continue;
+        auto& work=inst.instance->works[site.work];
+        if (work.implementation!="motion.composite") continue;
+        auto t=rec->timestamp(i);
+        ASSERT_TRUE(t && *t!=gpu::kTimestampNotYet);
+        stamps.push_back(*t);
+        result.scratch=work.sizes.slots.at(2);
+        result.passes=work.fragment->passes.size();
+      }
+      ASSERT_EQ(stamps.size(),2u);
+      ASSERT_GT(stamps[1],stamps[0]);
+      result.ms=double(stamps[1]-stamps[0])*1e-6;
+    }
     a.frame->release();
     ASSERT_EQ(captured, ids ? 3u : 1u);
   }
@@ -174,7 +204,7 @@ struct Runner {
 std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool split, U id) {
   scene::DescriptionBuilder builder;
   scene::View v;
-  v.frame_size = {width, height};
+  v.frame_size = {float(width), float(height)};
   constexpr scene::Mat4 identity{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
   v.steps.push_back({identity, schema::Projection::Perspective, 1, 0, .1f, 100.f});
   builder.view(v);
@@ -223,7 +253,7 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
   // The background is an actual input even with both optional lists absent.
   scene::DescriptionBuilder empty;
   scene::View background;
-  background.frame_size = {width, height};
+  background.frame_size = {float(width), float(height)};
   background.background = {128, -128, 0};
   background.steps.push_back({{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}});
   empty.view(background);
@@ -265,6 +295,69 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
         ASSERT_NO_FATAL_FAILURE(runner.run(*scene, n, view, true, true, true, wrong));
         EXPECT_NE(std::memcmp(full.picture.data(), wrong.picture.data(), width * height * 16), 0);
       }
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+TEST(Fold, Matrix) {
+  bool timed = std::getenv("PLD_TIME_FOLD") != nullptr;
+  auto opts=tk::options();
+  opts.validation=!timed;
+  PLD_GPU_OPEN(d, opts);
+  if (timed) ASSERT_FALSE(d->validationState().on());
+  else {
+    ASSERT_TRUE(d->validationState().api);
+    if(d->facts().backend==gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
+  }
+  bench=true;
+  std::vector<Runner> runners;
+  for(U arm=0;arm<3;arm++) {
+  Registry r;
+  register_today_kinds(r);
+  register_engine_forms(r);
+  register_graph_tuning(r);
+  register_composite(r, arm);
+  Component sink;
+  sink.name = "pixels";
+  sink.kind = gpu::SlotKind::Bytes;
+  sink.memory = gpu::Memory::Readback;
+  sink.record_bytes = 16;
+  ASSERT_TRUE(r.add_form({"check.out", {sink}, "exact"}));
+  fixture(r, View, "engine.view3d", {kY10, kIds, {}}, "csView");
+  fixture(r, Overlay, "engine.overlay2d", {kOverlay, kIds, {}}, "csOverlay");
+  fixture(r, Capture, "engine.encode", {"check.out", "", {{kPicture}}}, "csCapture");
+  runners.push_back({*d, r.freeze(), {}});
+  auto& runner=runners.back();
+  std::string why;
+  runner.pipelines = Pipelines::warm(*runner.registry, *d, nullptr, &why);
+  ASSERT_TRUE(runner.pipelines) << why;
+  }
+  for(U w:{1920u,3840u}) for(bool local:{false,true}) {
+    width=w; height=width*9/16;
+    auto desc=scene_for(8,true,false,42);
+    std::array<std::vector<double>,3> times;
+    Output results[3];
+    for(U j=0;j<(timed?15u:1u);++j) {
+      for(U k=0;k<3;k++) {
+        U arm=(j+(j<9?k:5-k))%3;
+        ASSERT_NO_FATAL_FAILURE(runners[arm].run(*desc,8,"AgX",local,false,true,results[arm]));
+        if(j>=3) times[arm].push_back(results[arm].ms);
+      }
+      for(U arm:{1u,2u}) {
+        ASSERT_EQ(results[0].ids,results[arm].ids);
+        ASSERT_EQ(std::memcmp(results[0].picture.data(),results[arm].picture.data(),width*height*16),0) << arm;
+        ASSERT_EQ(results[arm].passes,arm==1?8u:5u);
+        ASSERT_EQ(results[arm].scratch*2,results[0].scratch);
+      }
+      ASSERT_EQ(results[0].ids[10*width+3],42u);
+      ASSERT_EQ(results[0].ids[10*width+4],43u);
+    }
+    for(U arm=0;arm<3;arm++){
+      auto& t=times[arm];
+      std::sort(t.begin(),t.end());
+      printf("FOLD w=%u local=%u arm=%u passes=%u scratch=%.3f ms=%.5f exact\n",width,U(local),arm,
+        results[arm].passes,double(results[arm].scratch)/1048576,timed?(t[5]+t[6])/2:0.);
     }
   }
   EXPECT_TRUE(tk::noErrors(*d));

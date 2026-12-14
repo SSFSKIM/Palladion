@@ -5,8 +5,10 @@
 struct Run {
     float4 ow;
     float4 s;             // xyz: scene radiance, w: length of open run
+#ifndef HELD
     float4 closed;
     uint4 overlay;
+#endif
 };
 
 struct CompositePush {
@@ -15,7 +17,11 @@ struct CompositePush {
     uint* tiles;
     uint4* samples;
     uint4* overlay;
+#ifdef MODE_pair
+    uint4* samples2;
+#else
     uint* ids;
+#endif
     uint2 extent;
     uint step;
     uint count;
@@ -26,9 +32,15 @@ struct CompositePush {
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<uint>> edge;
+#ifdef MODE_pair
+    DescriptorHandle<Texture2D<float4>> ow2;
+    DescriptorHandle<Texture2D<float4>> s2;
+    DescriptorHandle<Texture2D<uint>> edge2;
+#else
     DescriptorHandle<Texture2D<uint>> viewIds;
     DescriptorHandle<Texture2D<uint>> overlayIds;
     DescriptorHandle<RWTexture2D<float4>> picture;
+#endif
 };
 [[vk::push_constant]] ConstantBuffer<CompositePush> g;
 
@@ -105,6 +117,31 @@ void contribution(uint2 xy, OverlayRec ov, out float4 ow, out float3 s) {
     }
 }
 
+#ifdef MODE_pair
+void second(uint2 xy, OverlayRec ov, out float4 ow, out float3 s) {
+    if ((g.flags & HAS_VIEW) == 0u) {
+        ow = float4(g.tables[0], g.tables[1], g.tables[2], 0);
+        s = float3(0);
+        return;
+    }
+    uint edge = g.edge2.Load(int3(xy, 0));
+    if (edge == 0u) {
+        ow = g.ow2.Load(int3(xy, 0));
+        s = g.s2.Load(int3(xy, 0)).xyz;
+        return;
+    }
+    float4 q = float4(1) - ov.b;
+    float total = q.x + q.y + q.z + q.w;
+    q = total > 0.0 ? q / total : float4(0.25);
+    ow = float4(0); s = float3(0);
+    for (uint j = 0; j < 4; ++j) {
+        uint4 v = g.samples2[(edge - 1u) * 4u + j];
+        ow += q[j] * float4(unpackHalf2(v.x), unpackHalf2(v.y));
+        s += q[j] * float3(unpackHalf2(v.z), unpackHalf2(v.w).x);
+    }
+}
+
+#endif
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csComposite(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
@@ -128,12 +165,14 @@ void csComposite(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
             g.runs[slot] = (Run)0;
     }
     if (any(xy >= g.extent)) return;
+#ifndef MODE_pair
     if (first && (g.flags & IDS) != 0u) {
         uint id = 0u;
         if ((g.flags & HAS_OVERLAY) != 0u) id = g.overlayIds.Load(int3(xy, 0));
         if (id == 0u && (g.flags & HAS_VIEW) != 0u) id = g.viewIds.Load(int3(xy, 0));
         g.ids[i] = id;
     }
+#endif
     if (held && !last) return;
     uint4 raw = uint4(0u);
     if ((g.flags & HAS_OVERLAY) != 0u) raw = g.overlay[i];
@@ -145,8 +184,10 @@ void csComposite(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
     Run run;
     run.ow = ow;
     run.s = float4(s, 1);
+#ifndef HELD
     run.closed = float4(0);
     run.overlay = raw;
+#endif
     if (held) {
         // All inputs hold here. Keep the order of additions, even across repeated views.
         for (uint j = 1u; j < g.count; ++j) {
@@ -155,6 +196,10 @@ void csComposite(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
         }
     } else if (!first) {
         Run prev = g.runs[slot];
+#ifdef HELD
+        run.ow = prev.ow + ow;
+        run.s = prev.s + float4(s, 1);
+#else
         run.closed = prev.closed;
         if (any(prev.overlay != raw)) {
             run.closed.xyz += (prev.s.w / float(g.count)) * closeRun(prev.ow, prev.s, unpackOverlay(prev.overlay));
@@ -162,11 +207,23 @@ void csComposite(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
             run.ow = prev.ow + ow;
             run.s = prev.s + float4(s, 1);
         }
+#endif
     }
+#ifdef MODE_pair
+    second(xy, ov, ow, s);
+    run.ow += ow;
+    run.s += float4(s, 1);
+    g.runs[slot] = run;
+#else
     if (last) {
+#ifdef HELD
+        float3 color = float3(0) + (run.s.w / float(g.count)) * closeRun(run.ow, run.s, ov);
+#else
         float3 color = run.closed.xyz + (run.s.w / float(g.count)) * closeRun(run.ow, run.s, ov);
+#endif
         g.picture[xy] = float4(color, 1);
     } else {
         g.runs[slot] = run;
     }
+#endif
 }
