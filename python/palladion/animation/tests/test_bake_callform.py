@@ -680,13 +680,15 @@ def test_a_step_reading_a_moving_regions_paint_is_served():
 
 @pytest.fixture(params=["counted", "always checked"])
 def guard_mode(request, monkeypatch):
-    """The guard with the bake's count, and as it is without it (every access takes the full
+    """The guard with the bake's counts, and as it is without them (every access takes the full
     ContextVar check): each test below must see the same outcomes in both."""
     from palladion.core import nodes
+    from palladion.mobject import stepping
 
     if request.param == "always checked":
         monkeypatch.setattr(bake, "_active", lambda by: None)
         monkeypatch.setattr(nodes, "_ANY", 1)
+        monkeypatch.setattr(stepping, "ANY", 1)
     return request.param
 
 

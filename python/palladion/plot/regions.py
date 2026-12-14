@@ -46,6 +46,7 @@ from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import _authored_method
 from palladion.mobject.membership import member_read, to_scene
 from palladion.mobject.placement import _row
+from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import CALL
 from palladion.theme.colors import Color
 from palladion.theme.default import current_theme
@@ -92,7 +93,7 @@ class _AtBase(X._Eval):
         if target in self.reading:
             raise ValueError(f"{self.who}: the base value of {target!r} reads itself")
         p = _prop_named(target.node, target.property)
-        if (call := CALL.get()) is not None:  # in a baked call, a value the source does not serve: its refusal first
+        if _stepping.ANY and (call := CALL.get()) is not None:  # in a baked call, an unserved value: its refusal
             call.refuse_unserved(target.node, p.name)
         v = target.node.current(p.name)  # the frame's, in a baked call
         if isinstance(v, FromCurrent):
@@ -253,7 +254,7 @@ class MovingRegion(Mobject):
         """A colour that is an expression (a Riemann rectangle's colour by the sign of its
         height) reads as its value at the base values."""
         if name.endswith("color"):
-            if (call := CALL.get()) is not None and not call.served_paint(self, name):
+            if _stepping.ANY and (call := CALL.get()) is not None and not call.served_paint(self, name):
                 return super()._get_paint(name)  # the call's: what it set, or a value the source does not serve
             v = self.node.current(name)  # the frame's, in a baked call
             if any(isinstance(c, Expr) for c in v):

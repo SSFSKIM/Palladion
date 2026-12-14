@@ -32,6 +32,7 @@ from palladion.core import Dash
 from palladion.mobject import Mobject, VGroup, VMobject
 from palladion.mobject import manim_math as mm
 from palladion.mobject.handle import is_view
+from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import CALL
 from palladion.mobject.values import as_point, fold
 from palladion.theme.colors import WHITE
@@ -352,7 +353,7 @@ class Arrow(Line):
                 "line out to its base turns on a rounding of its numbers at each instant, which has no answer when "
                 "the scene is written; scale by a factor other than 0, or give the arrow numbers as its ends")
         if has_tip or has_start_tip:
-            if (call := CALL.get()) is not None:  # in a baked call: named before the tips come off
+            if _stepping.ANY and (call := CALL.get()) is not None:  # in a baked call: named before the tips come off
                 call.refuse_tip_rebuild(self)
             old_tips = self.pop_tips()
         super().scale(factor, **kwargs)

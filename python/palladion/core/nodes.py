@@ -496,7 +496,7 @@ class Node:
         frame's value as the call serves it, the call's own edits aside; outside one, `base`.
         Read only by the SDK's state primitives and the lowering's checks (C3's M1 section
         4.1)."""
-        call = _STEPPING.get()
+        call = _STEPPING.get() if _ANY else None
         if call is None:
             return self.base(prop)
         return call.current(self, prop)

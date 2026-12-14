@@ -36,6 +36,7 @@ from palladion.theme.colors import BLACK, Color, _computed, linear_to_srgb, srgb
 from palladion.theme.colors import color as _color
 
 from . import manim_math as mm
+from . import stepping as _stepping
 from .stepping import CALL
 from .values import fold, is_expr, pack
 
@@ -122,7 +123,7 @@ class StyleMixin:
         return node is not None and hasattr(type(node), "base_color")
 
     def _get_paint(self, name: str):
-        if (call := CALL.get()) is not None:  # a baked call: its own paint first, else the source's
+        if _stepping.ANY and (call := CALL.get()) is not None:  # a baked call: its own paint first, else the source's
             return call.paint(self, name)
         if self._material():
             if name == "fill_color":
@@ -150,7 +151,7 @@ class StyleMixin:
     def _set_paint(self, name: str, value) -> None:
         from .handle import _guard_edit
 
-        call = CALL.get()
+        call = CALL.get() if _stepping.ANY else None
         if call is None:
             _guard_edit(self)
         if name.endswith("color"):
@@ -344,7 +345,7 @@ class StyleMixin:
     def z_index(self):
         """The node's (what the package draws at); a collection's own, which has no node. In a
         baked call, the frame's."""
-        if (call := CALL.get()) is not None:
+        if _stepping.ANY and (call := CALL.get()) is not None:
             return call.z_index(self)
         return self._z_index if self.node is None else self.node.base("z_index")
 
@@ -352,7 +353,7 @@ class StyleMixin:
     def z_index(self, value) -> None:
         from .handle import _guard_edit
 
-        if (call := CALL.get()) is not None:  # set at once in Manim, not a value a bake records
+        if _stepping.ANY and (call := CALL.get()) is not None:  # set at once in Manim, not a value a bake records
             call.refuse_edit(self, "z_index")
         _guard_edit(self)
         if self.node is None:
@@ -368,7 +369,7 @@ class StyleMixin:
         return self
 
     def set_sheen_direction(self, direction, family: bool = True):
-        if (call := CALL.get()) is not None:
+        if _stepping.ANY and (call := CALL.get()) is not None:
             call.refuse_edit(self, "the sheen direction")
         mobs = self.get_family() if family else [self]
         for m in mobs:
@@ -402,7 +403,7 @@ class StyleMixin:
 
     def _background_record(self) -> dict:
         """The background stroke's record: the handle's, or in a baked call the call's own copy."""
-        if (call := CALL.get()) is not None:
+        if _stepping.ANY and (call := CALL.get()) is not None:
             return call.background_of(self)
         return self._background
 
@@ -511,7 +512,7 @@ def _guard_family(handle, family: bool = True) -> None:
     """Refuses an edit of a handle the timeline has taken before it changes anything: of
     its whole family when the edit reaches the family, else of the handle alone. In a baked
     call the primitive the edit reaches decides (`stepping.CALL`): it journals or refuses."""
-    if CALL.get() is not None:
+    if _stepping.ANY and CALL.get() is not None:
         return
     from .handle import _guard_edit, guard_family
 

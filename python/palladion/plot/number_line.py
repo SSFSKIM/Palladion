@@ -54,6 +54,7 @@ from palladion.geometry.line import Line
 from palladion.mobject import Mobject, Typeset, VGroup, as_point
 from palladion.mobject.handle import MEMBERSHIP, is_view
 from palladion.mobject.membership import owner_of
+from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import CALL
 from palladion.mobject.owner import Owner
 from palladion.mobject.placement import Placement
@@ -359,7 +360,8 @@ class NumberLine(Line):
         """The placed start (`i` 1) or end (2), as `TipableVMobject` reads it, kept for the
         line's state while it is a number."""
         read = TipableVMobject.get_end if i == 2 else TipableVMobject.get_start
-        if not _ON[0] or is_view(self) or CALL.get() is not None:  # a baked call's ends are the frame's: never kept
+        # a baked call's ends are the frame's: never kept
+        if not _ON[0] or is_view(self) or _stepping.ANY and CALL.get() is not None:
             return read(self)
         state = _placement_state(self)
         if state is None:

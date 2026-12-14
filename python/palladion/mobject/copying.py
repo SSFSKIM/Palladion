@@ -15,6 +15,7 @@ import numpy as np
 
 from palladion.core import Node
 
+from . import stepping as _stepping
 from .stepping import CALL
 
 
@@ -64,7 +65,7 @@ _NODES_FIRST = "palladion: nodes copied"  # a memo key no id can equal
 
 
 def copy_handle(handle, memo: dict):
-    if (call := CALL.get()) is not None:  # a baked call or a Do, whatever route reached the copy
+    if _stepping.ANY and (call := CALL.get()) is not None:  # a baked call or a Do, whatever route reached the copy
         call.refuse_copy(handle)
     if _NODES_FIRST not in memo:
         memo[_NODES_FIRST] = True

@@ -22,3 +22,7 @@ from __future__ import annotations
 from contextvars import ContextVar
 
 CALL: ContextVar = ContextVar("palladion_handle_call", default=None)
+# How many stepped bake calls are active in any thread (kept by `animation.bake._active`, with
+# `core.nodes._ANY`): a hint read before `CALL`, so a reader with no call active pays one module
+# read. A context that holds a call (a thread made in one) is only reached while the count is up.
+ANY = 0
