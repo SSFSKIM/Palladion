@@ -76,6 +76,14 @@ ctest_in() {
   grep -E "tests passed|tests failed|Total Test|\*\*\*Failed|Exception|Subprocess" "$OUT/$out" | head -20
   echo "  ctest rc $rc"; [ $rc = 0 ] || return 1
 }
+# d19_state <package>: its D19 state as pld-scene open prints it; 1 when open fails or prints none.
+d19_state() {
+  local out rc st
+  out=$($TS $P open "$1" --frames 0:1 --steps 1 2>&1); rc=$?
+  st=$(printf '%s\n' "$out" | grep -o '"d19": {[^}]*}')
+  if [ $rc != 0 ] || [ -z "$st" ]; then echo "open failed (rc $rc)"; return 1; fi
+  echo "$st"
+}
 step() {
   case "$1" in
     scene-build)  # N1's targets only, incremental (the first run configures)
@@ -151,12 +159,17 @@ step() {
     open)
       gate; build open-build.log pld-scene || return 2; stamp $P
       log "open: D19's state per package"
-      local bad=0
+      local bad=0 n=0 p st
+      : > "$OUT/open-d19.txt"
       for p in "$PK"/*.pldn; do
-        printf '%s ' "$(basename "$p" .pldn)"
-        $TS $P open "$p" --frames 0:1 --steps 1 2>&1 | grep -o '"d19": {[^}]*}' || { echo "open failed"; bad=1; }
-      done > "$OUT/open-d19.txt"; cat "$OUT/open-d19.txt"
-      grep -q "open failed" "$OUT/open-d19.txt" && bad=1; return $bad ;;
+        [ -f "$p" ] || continue
+        n=$((n + 1))
+        st=$(d19_state "$p") || bad=1
+        echo "$(basename "$p" .pldn) $st" >> "$OUT/open-d19.txt"
+      done
+      cat "$OUT/open-d19.txt"
+      [ $n -gt 0 ] || { log "open: no packages in $PK"; return 1; }
+      return $bad ;;
     cost)
       gate; build cost-build.log pld-scene || return 2; stamp $P
       local bad=0
@@ -168,7 +181,7 @@ step() {
       return $bad ;;
     allmodes)  # every package in every mode, D19's state printed per package first (pld-scene open)
       gate; build allmodes-build.log pld-scene || return 2; stamp $P
-      local bad=0 n=0 d p b found names=" "
+      local bad=0 n=0 d p b st found names=" "
       local -a dirs=("$PK") list=()
       [ "$PK" -ef "$ROOT/.m3c/pk" ] || dirs+=("$ROOT/.m3c/pk")
       for d in "${dirs[@]}"; do  # each directory must hold packages: none read is a failure, not a pass
@@ -184,7 +197,7 @@ step() {
       log "all-modes over ${dirs[*]}: ${#list[@]} packages"
       for p in "${list[@]}"; do
         b=$(basename "$p" .pldn); n=$((n + 1))
-        gate; log "all-modes $b: $($TS $P open "$p" --frames 0:1 --steps 1 2>&1 | grep -o '"d19": {[^}]*}' || echo 'd19 state not printed')"
+        gate; st=$(d19_state "$p") || bad=1; log "all-modes $b: $st"
         if [ "$b" = w_math ]; then
           $TS env PALLADION_SELF_CHECK=1 $P verify "$p" --all-modes --frames 0:240 > "$OUT/allmodes-$b-sc.txt" 2>&1
           rc=$?; echo "  rc $rc (frames 0-239, self-check on)"; [ $rc = 0 ] || bad=1
