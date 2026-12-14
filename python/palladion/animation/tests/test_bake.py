@@ -484,6 +484,47 @@ def test_a_step_that_makes_a_mobject_is_refused_and_its_remedy_builds(pld_ir, tm
     assert [ev.prop("x", "fill_opacity", k)[0] for k in range(6)] == [0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
 
 
+def test_a_step_that_reorders_members_is_refused_and_a_hidden_copy_in_front_builds(pld_ir, tmp_path):
+    """A reorder changes the members (`BAKE_MAKES_MOBJECT`). The remedy its fix names: a copy of
+    the member to come in front, made after the others (so drawn over them) and hidden, which
+    the step shows as it hides the member."""
+    a, b = dot("a"), dot("b", 0.1)
+    g = VGroup(a, b)
+    st = SimpleNamespace(n=0)
+
+    def reorder(m, dt):
+        st.n += 1
+        if st.n == 3:
+            g.submobjects = list(reversed(g.submobjects))
+
+    a.add_updater(reorder)
+    s = scene(g, timeline=Sequential(Wait(0.5)))
+    with pytest.raises(DiagnosticError, match="BAKE_MAKES_MOBJECT") as e:
+        bake.record(s)
+    assert "changes the members of" in str(e.value)
+    # the fix as the registry renders it names the remedy built below
+    assert ("Fix: Make the objects before the timeline, as many as the step ever shows at once, and show or hide "
+            "them in the step. To bring a member in front of others, make a copy of it after them before the "
+            "timeline (drawn over them), hidden, and in the step show the copy and hide the member.") in str(e.value)
+    a, b, front = dot("a"), dot("b", 0.1), dot("front")
+    front.set_fill(opacity=0.0)
+    g = VGroup(a, b, front)
+    st = SimpleNamespace(n=0)
+
+    def to_front(m, dt):
+        st.n += 1
+        if st.n == 3:
+            m.set_fill(opacity=0.0)
+            front.set_fill(opacity=1.0)
+
+    a.add_updater(to_front)
+    s = scene(g, timeline=Sequential(Wait(0.5)))
+    baked(s)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert [ev.prop("a", "fill_opacity", k)[0] for k in range(6)] == [1.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+    assert [ev.prop("front", "fill_opacity", k)[0] for k in range(6)] == [0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+
+
 def test_an_unseeded_generator_in_a_step_builds_and_draws_the_same_each_build(pld_ir, tmp_path):
     """A generator made in a step with no seed draws the bake's entropy stream (`entropy`): the
     scene builds, its samples are the same in every build of it, and they move frame to frame."""
