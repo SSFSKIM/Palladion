@@ -3484,6 +3484,60 @@ TEST(Pressure, F3MemoryCountedBeforeTheWaiterRegistersIsInItsBound) {
 // F2: with the reclaim thread on and a frame open (no idle point), an admission the device refused waits for a
 // resident range another root holds (D13); the range dropped goes to the kept ranges (spare_), which only a pressure
 // step frees once the frame stays open: the waiter keeps pressure marked, and the reclaimer frees it and calls it.
+// L2: a device wait that stays marks no pressure for a chunk the backend holds until a serial not yet delivered (the
+// delivery that makes it due wakes the reclaim step): later changes wake no empty steps.
+TEST(Pressure, L2AHeldChunkWakesNoEmptyReclaimSteps) {
+    std::atomic<int> calls{0};  // before the device: a call the reclaim thread makes late finds it alive
+    DeviceOptions o;
+    o.budgets.frame = 64 * KiB, o.budgets.resident = 64 * KiB;
+    o.reclaimIdleMs = 60000;  // no idle step in the window
+    auto t = TraceDevice::create(DeviceClass::VulkanCore, trace::factsFor(DeviceClass::VulkanCore), o);
+    Device& d = t->device();
+    detail::Core& core = detail::coreOf(d);
+    Reservation r8;
+    r8.scratch = 8 * KiB;
+    const Admission f = d.admit(d.frameBudget(), r8);  // its submission stays pending
+    ASSERT_TRUE(f.frame);
+    Builder bld;
+    bld.fill(bld.scratch(256));
+    const PassGraph g = bld.build();
+    auto rec = d.record(f.frame, g);
+    List* l = rec->list(0);
+    l->fill(0, 0, 16, 0);
+    l->end();
+    const SegmentRef ref{rec, 0};
+    const Serial s = d.submit(std::span<const SegmentRef>(&ref, 1));
+    ASSERT_NE(s, 0u);
+    Reservation r4;
+    r4.scratch = 4 * KiB;
+    const Admission idle = d.admit(d.frameBudget(), r4);  // its chunk goes idle
+    ASSERT_TRUE(idle.frame);
+    idle.frame->release();
+    t->holdFrees(s);
+    t->capMemory(t->liveBytes());
+    auto waitFor = [](auto pred) {
+        for (int k = 0; k < 400 && !pred(); ++k) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        return pred();
+    };
+    const uint64_t before = core.reclaimStats().runs;
+    auto refused = d.allocate(d.residentBudget(), 8 * KiB, "r");  // a creation the device refuses, another root
+    ASSERT_EQ(refused->state(), RangeState::Refused);
+    d.residentBudget().whenRoom(refused->roomEpoch(), [&calls] { ++calls; });
+    ASSERT_TRUE(waitFor([&] { return core.reclaimStats().runs > before; }));  // the refusal's step: the chunk held
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    const uint64_t settled = core.reclaimStats().runs;
+    for (int i = 0; i < 20; ++i) {  // unrelated changes: a frame of no memory, finished
+        const Admission z = d.admit(d.frameBudget(), Reservation{});
+        if (z.frame) z.frame->release();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_LE(core.reclaimStats().runs - settled, 1u) << "each change woke an empty reclaim step for the held chunk";
+    f.frame->release();
+    t->holdFrees(0);
+    t->completeAll();
+}
+
 TEST(Pressure, F2AKeptRangeIsFreedForADeviceWaitWhileAFrameStaysOpen) {
     DeviceOptions o;
     o.budgets.frame = 64 * KiB, o.budgets.resident = 64 * KiB;

@@ -1403,12 +1403,12 @@ public:
     void rollBack(const Allocation& a) { freeAlloc(a); }
     bool deviceReturned(const Need& n) const { return liveNow() < n.device; }
     // Under the lock, for a wait the device refuses that stays: pressure while memory a pressure step frees now is
-    // there (any root's idle or backend-held chunks, the kept ranges and staging, retired objects due now), so the
-    // reclaim thread frees it even with frames open; none for an entry not yet due (the delivery that makes it due
-    // marks the list).
+    // there (any root's idle chunks, the kept ranges and staging, retired objects due now), so the reclaim thread frees
+    // it even with frames open; none for a chunk or an entry the backend holds until a serial (the delivery that makes
+    // it due marks the list and wakes the step).
     void pressForDevice() {
         for (const BudgetImpl* x : {resident_.get(), derived_.get(), frame_.get(), surface_.get()})
-            if (!x->pool.idle.empty() || heldChunkLocked(x)) return notePressure();
+            if (!x->pool.idle.empty()) return notePressure();
         if (!spare_.empty()) return notePressure();
         for (const Retired& r : retired_)
             if (takeable(r)) return notePressure();
