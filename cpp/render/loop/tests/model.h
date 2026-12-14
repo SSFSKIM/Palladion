@@ -65,6 +65,7 @@ struct WorldConfig {
   std::uint32_t lateFaults = 0;        // counted after its hooks, before its final completion
   std::uint32_t recordingErrors = 0;   // raised while a recording is live with segments not yet submitted
   std::uint32_t idleErrors = 0;        // with nothing live or outstanding: the next submission carries it
+  std::uint32_t doneFaults = 0;        // final settlement: counted inside onDone, after its submission's outcome
   std::uint32_t earlyRooms = 0;        // a room waiter called inside whenRoom (a ticket the layer no longer keeps)
   std::uint32_t revokes = 0;           // external revocations (another stream's winner)
   std::uint32_t cancels = 0;           // attempts discarded and their positions produced again
@@ -73,13 +74,14 @@ struct WorldConfig {
   bool impossibleAllowed = false;      // a job may fail by name as impossible
   bool drainFailAllowed = false;       // a job may fail by name when its consumer never releases
   std::uint32_t maxDepth = 400;
+  std::uint32_t attemptBound = 6;  // attempts one position may take before the run counts as a cycle
   std::uint64_t maxStates = 4'000'000;
 };
 
 struct Action {
   enum class Kind : std::uint8_t {
     CoreStep, Sched, SchedEarlyRoom, Pool, PoolEnd, Stream, Deliver, Finalize, InjectSubmission, InjectLate,
-    InjectRecording, InjectIdle, ConsumerRelease, Revoke, CancelAttempt,
+    InjectRecording, InjectIdle, InjectDone, ConsumerRelease, Revoke, CancelAttempt,
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -94,7 +96,8 @@ struct Witness {
                 packRejections = 0, idleSettled = 0, failClosed = 0, countBeforeDelivery = 0, parkedPrepares = 0,
                 parkedSubmits = 0, retries = 0, commits = 0, failedJobs = 0, completedJobs = 0, readerWaits = 0,
                 transferCopies = 0, uncommittedCopies = 0, refusedCarriers = 0, revokedWhilePreparing = 0,
-                revokedAfterGrant = 0, cancelledButCommitted = 0, lateVerdicts = 0, mappedFallbacks = 0;
+                revokedAfterGrant = 0, cancelledButCommitted = 0, lateVerdicts = 0, doneOutstanding = 0,
+                donePendingNext = 0, trustedPastDone = 0, mappedFallbacks = 0;
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
 };
@@ -229,6 +232,9 @@ class World {
   std::uint64_t errorCount = 0, injected = 0;
   std::uint32_t idlePending = 0;  // idle errors the next non-mark submission carries
   std::vector<Incident> incidents;
+  std::vector<IncidentNote> unread;  // final settlement: incidents the core has not read (N2's record)
+  Serial doneWindow = 0;             // final settlement: the submission whose onDone runs now (after its outcome)
+  std::set<Serial> doneFaulted;      // submissions an error was counted after, inside their onDone
   std::map<JobId, Guard> guards;
   std::uint64_t attributed = 0;
   std::vector<Commit> commits;
@@ -239,7 +245,7 @@ class World {
   std::set<AttemptId> holdsDiscarded;
   std::vector<std::pair<Req, Serial>> markTrusts;  // onComplete(mark()) waiting: the mark's serial
   std::uint32_t usedSubmissionFaults = 0, usedLateFaults = 0, usedRecordingErrors = 0, usedIdle = 0, usedEarly = 0,
-                usedRevokes = 0, usedCancels = 0, usedUncommittable = 0;
+                usedRevokes = 0, usedCancels = 0, usedUncommittable = 0, usedDone = 0;
   bool eagerGuards = true;  // guard writes run with their step when no commit is queued (they commute otherwise)
   std::string violation;  // set by apply for a breach seen at its moment (an effect on a released frame, ...)
   Witness witness_;
@@ -258,6 +264,7 @@ class World {
   void memoryReturned();
   void residentReturned();
   bool liveAnything() const;
+  bool final_() const { return cfg.core.settlement == Settlement::Final; }
   void fireMarks();
   const JobPlan& jobPlan(JobId j) const;
   const PositionPlan& positionPlan(JobId j, std::uint32_t pos) const;

@@ -123,6 +123,15 @@ enum class Refusal : std::uint8_t { None, BeforeRecord, Bind, Counted, Skipped }
 enum class Outcome : std::uint8_t { Completed, Failed, Invalidated };
 enum class CommitResult : std::uint8_t { Done, Stale, Stopped, Gate, Delivered };
 
+// One counted error as N2's incident record will name it (Device::errors(sinceId)), read only under final settlement:
+// the seam that record replaces. It names a recording (its attempt), or the serials it was counted against, or nothing
+// outstanding (pending-next: the next non-mark submission carries it).
+struct IncidentNote {
+  AttemptId recording = 0;
+  std::vector<Serial> serials;
+  bool pendingNext = false;
+};
+
 struct Event {
   enum class Kind : std::uint8_t {
     AddJob,          // spec
@@ -175,6 +184,7 @@ struct Event {
   std::vector<RangeNeed> ranges;
   std::vector<Req> copies;
   std::string text;
+  std::vector<IncidentNote> incidents;  // CountRead under final settlement: the incidents counted since the last read
   std::uint64_t ns = 0;  // when the world saw it (the record's timestamps; the core reads no clock)
 };
 
@@ -323,6 +333,13 @@ struct ReaderCount {
   std::uint32_t consumers = 0;  // distinct positions that read it, not a list's arity
 };
 
+// How a submission's errors settle (S7, S8, S10). Interim is the layer on main (N2 at M3): an error counted before a
+// submission's final completion may still land in it, so trust is the count interval up to that completion and a
+// change of the count nobody can name fails closed. Final is N2's delivery group (M3d), modelled behind this setting
+// until it is on main: the outcome is final at the final completion, an error counted after it (inside onDone) belongs
+// to what is still outstanding or is pending-next, and each incident is read with what it names.
+enum class Settlement : std::uint8_t { Interim, Final };
+
 struct Config {
   std::uint64_t frameLimit = 0;     // the frame budget's limit (S4's view of it)
   std::uint64_t residentLimit = 0;  // the resident budget's
@@ -335,6 +352,7 @@ struct Config {
   // until N2's delivery group gives its written guarantee and its two tests pass on every executor; off, every position
   // with work in such a serial goes cold and the pack's outputs are quarantined.
   bool keepCleanPackSegments = false;
+  Settlement settlement = Settlement::Interim;
   Mutation mutation = Mutation::None;
   bool log = false;                 // keep the per-event log (the model keeps it off: it is no state)
 };
@@ -550,6 +568,7 @@ class Core {
   void onCountRead(const Event&);
   // The interim attribution (S7, before N2's incident record): the one seam the record replaces.
   void attributeInterim(std::uint64_t count, std::uint64_t tag);
+  void attributeNotes(const Event& e);  // final settlement: attribution by what each incident names
   void onTrustCount(const Event&);
   void onCommitted(const Event&);
   void onSurfaceReleased(const Event&);
@@ -578,6 +597,7 @@ class Core {
   void unwindCold(Attempt& a);
   void kill(Attempt& a, Death d);
   void maybeGone(Attempt& a);
+  void collect();
   void releaseFrames(Attempt& a);
   void abandonClaims(Attempt& a);
   void wakeWaiters(Claim& c);
@@ -611,6 +631,7 @@ class Core {
   std::map<JobId, Job> jobs_;
   std::vector<Stream> streams_;
   std::map<AttemptId, Attempt> attempts_;
+  std::vector<AttemptId> gone_;  // attempts done with, erased at the end of the step
   std::map<Key, Claim> claims_;
   std::map<RangeId, Range> ranges_;
   std::map<Serial, Submission> submissions_;

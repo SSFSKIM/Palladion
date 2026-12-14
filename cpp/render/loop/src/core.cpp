@@ -533,6 +533,7 @@ void Core::kill(Attempt& a, Death d) {
 }
 
 void Core::maybeGone(Attempt& a) {
+  if (a.phase == Phase::Gone) return;
   if (a.death == Death::None && a.phase != Phase::Committed) return;
   if (a.leases > 0 || !a.outstanding.empty() || a.commitReq) return;
   for (const Round& r : a.rounds)
@@ -546,7 +547,12 @@ void Core::maybeGone(Attempt& a) {
   if (a.surface >= 0 || a.holdsOutput) return;
   for (auto& [key, c] : claims_) std::erase(c.waiters, a.id);
   a.phase = Phase::Gone;
-  attempts_.erase(a.id);
+  gone_.push_back(a.id);  // erased when the step ends: callers up the stack may still hold the reference
+}
+
+void Core::collect() {
+  for (const AttemptId id : gone_) attempts_.erase(id);
+  gone_.clear();
 }
 
 void Core::stopJob(Job& j, Failure f, const std::string& text) {
@@ -678,6 +684,7 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
     case Event::Kind::CancelAttempt: onCancelAttempt(e); break;
   }
   pump();
+  collect();
   out_ = nullptr;
 }
 
@@ -776,8 +783,8 @@ void Core::onInstantiated(const Event& e) {
       const Claim& c = claims_[key];
       if (c.gen != gen || c.state != ClaimState::Trusted) {
         cause(*a, Cause::LostSource);
-        unwindCold(*a);
-        if (a->death == Death::None) kill(*a, Death::Cold);
+        ++counters_.cold;
+        kill(*a, Death::Cold);  // may erase the attempt: nothing reads it after
         return;
       }
     }
@@ -1148,7 +1155,15 @@ void Core::onSubmitted(const Event& e) {
         r.state = Range::State::Carried;
         r.carrier = e.serial;
       }
-    if (pendingNext_) pendingNext_ = 0;  // the idle incident rides it: its completion reports it (S7)
+    if (pendingNext_) {
+      // The pending incident rides it: its completion reports it (interim); under final settlement its attempts are
+      // Affected from now (S7).
+      pendingNext_ = 0;
+      if (config_.settlement == Settlement::Final)
+        for (JobId id : s.jobs)
+          if (auto jit = jobs_.find(id); jit != jobs_.end() && !jit->second.finished)
+            stopJob(jit->second, Failure::Incident, "the submission carrying a pending incident is its");
+    }
   }
 }
 
@@ -1212,7 +1227,12 @@ void Core::onSerialFinal(const Event& e) {
   // Copies it carried: published once it completed clean, trusted by the count interval (S10).
   for (auto& [rid, r] : ranges_) {
     if (r.state != Range::State::Carried || r.carrier != e.serial) continue;
-    if (e.outcome == Outcome::Completed && !e.errors) {
+    if (e.outcome == Outcome::Completed && !e.errors && config_.settlement == Settlement::Final) {
+      r.state = Range::State::Published;
+      r.trusted = true;
+      for (auto& [id, a] : attempts_)
+        if (a.pinned.count(rid)) finalCheck(a);
+    } else if (e.outcome == Outcome::Completed && !e.errors) {
       r.state = Range::State::Published;
       Effect m;
       m.kind = Effect::Kind::MarkTrust;
@@ -1370,6 +1390,19 @@ void Core::judge(Attempt& a) {
   for (std::uint32_t i = 0; i < r.units.size(); ++i) {
     Unit& u = r.units[i];
     if (!u.spec.publishes || u.trusted || u.trustAsked) continue;
+    if (config_.settlement == Settlement::Final) {
+      // Its outcome is final at its final completion: nothing counted later lands in it (S10 under final settlement).
+      u.trusted = true;
+      for (const auto& [key, gen] : a.claims)
+        if (key == *u.spec.publishes) {
+          Claim& c = claims_[key];
+          if (c.gen == gen && c.producer == a.id && c.state != ClaimState::Failed && c.state != ClaimState::Abandoned) {
+            c.state = ClaimState::Trusted;
+            wakeWaiters(c);
+          }
+        }
+      continue;
+    }
     u.trustAsked = true;
     u.trustReq = next();
     Effect m;
@@ -1491,7 +1524,39 @@ void Core::onCountRead(const Event& e) {
     if (e.value == attributed_ && e.tag > attributedTag_) attributedTag_ = e.tag;  // read unchanged
     return;
   }
-  attributeInterim(e.value, e.tag);
+  if (config_.settlement == Settlement::Final && e.incidents.size() == e.value - attributed_) {
+    attributeNotes(e);
+    return;
+  }
+  attributeInterim(e.value, e.tag);  // interim, or a read that names fewer incidents than were counted: fail closed
+}
+
+// Final settlement: each incident affects what it names (S7, S8): a recording's attempt; every attempt with work in the
+// serials it was counted against; or, counted with nothing outstanding, the next non-mark submission, which carries it.
+// Every incident is terminal for the jobs it reaches (no timeout is classified here).
+void Core::attributeNotes(const Event& e) {
+  for (const IncidentNote& n : e.incidents) {
+    std::set<JobId> reach;
+    if (n.recording)
+      if (const Attempt* a = attempt(n.recording)) reach.insert(a->job);
+    for (Serial s : n.serials)
+      if (auto it = submissions_.find(s); it != submissions_.end()) reach.insert(it->second.jobs.begin(), it->second.jobs.end());
+    if (n.pendingNext) {
+      ++pendingNext_;
+      ++counters_.idleSettled;
+    }
+    for (JobId id : reach) {
+      auto jit = jobs_.find(id);
+      if (jit == jobs_.end() || jit->second.finished) continue;
+      stopJob(jit->second, Failure::Incident, "an incident was counted against its work");
+    }
+  }
+  attributed_ = e.value;
+  attributedTag_ = e.tag;
+  Effect a;
+  a.kind = Effect::Kind::Attribute;
+  a.value = attributed_;
+  emit(a);
 }
 
 // The seam N2's incident record replaces (Device::errors(sinceId), attribution by id, pendingNext on an incident, a

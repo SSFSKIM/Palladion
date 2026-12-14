@@ -23,6 +23,7 @@ const char* name(Action::Kind k) {
     case Action::Kind::InjectLate: return "inject-late";
     case Action::Kind::InjectRecording: return "inject-recording";
     case Action::Kind::InjectIdle: return "inject-idle";
+    case Action::Kind::InjectDone: return "inject-done";
     case Action::Kind::ConsumerRelease: return "consumer-release";
     case Action::Kind::Revoke: return "revoke";
     case Action::Kind::CancelAttempt: return "cancel-attempt";
@@ -163,6 +164,7 @@ std::vector<Action> World::actions(const Core& core) const {
     for (std::uint32_t i = 0; i < recs.size(); ++i)
       if (recs[i].state == Rec::State::Recording) v.push_back({Action::Kind::InjectRecording, i});
   if (usedIdle < cfg.idleErrors && !liveAnything()) v.push_back({Action::Kind::InjectIdle, 0});
+  if (usedDone < cfg.doneFaults && doneWindow) v.push_back({Action::Kind::InjectDone, std::uint32_t(doneWindow)});
   for (std::uint32_t s = 0; s < surfaces.size(); ++s) {
     std::uint32_t si = 0;
     const JobPlan* jp = nullptr;
@@ -194,6 +196,7 @@ bool World::final(const Core& core) const {
       case Action::Kind::InjectLate:
       case Action::Kind::InjectRecording:
       case Action::Kind::InjectIdle:
+      case Action::Kind::InjectDone:
       case Action::Kind::Revoke:
       case Action::Kind::CancelAttempt: continue;
       default: return false;
@@ -442,6 +445,10 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
       c.kind = Event::Kind::CountRead;
       c.value = errorCount;
       c.tag = core.processed();
+      if (final_()) {
+        c.incidents = unread;
+        unread.clear();
+      }
       post(c);
       break;
     }
@@ -1183,12 +1190,14 @@ void World::finalize(Core& core) {
     f.errors = s.errors;
     post(f);
     fireMarks();
+    if (final_() && cfg.doneFaults) doneWindow = s.serial;
     return;
   }
 }
 
 void World::apply(Core& core, const Action& a) {
   ++steps;
+  doneWindow = 0;  // a submission's onDone is the moment right after its outcome
   std::vector<Effect> out;
   switch (a.kind) {
     case Action::Kind::CoreStep: {
@@ -1244,6 +1253,7 @@ void World::apply(Core& core, const Action& a) {
         ++usedLateFaults;
       }
       incidents.push_back(Incident{s.jobs, s.atts, steps, false, false});
+      if (final_()) unread.push_back(IncidentNote{0, {s.serial}, false});
       break;
     }
     case Action::Kind::InjectRecording: {
@@ -1253,6 +1263,7 @@ void World::apply(Core& core, const Action& a) {
       ++injected;
       ++usedRecordingErrors;
       incidents.push_back(Incident{{core.jobOf(r.att)}, {r.att}, steps, false, false});
+      if (final_()) unread.push_back(IncidentNote{r.att, {}, false});
       break;
     }
     case Action::Kind::InjectIdle: {
@@ -1261,6 +1272,35 @@ void World::apply(Core& core, const Action& a) {
       ++injected;
       ++usedIdle;
       incidents.push_back(Incident{{}, {}, steps, true, false});
+      if (final_()) unread.push_back(IncidentNote{0, {}, true});
+      break;
+    }
+    case Action::Kind::InjectDone: {
+      // Counted inside a submission's onDone, after its outcome: it does not land in that submission. It is counted
+      // against whatever is still outstanding, or the next non-mark submission carries it (N2's M3d).
+      ++errorCount;
+      ++injected;
+      ++usedDone;
+      doneFaulted.insert(Serial(a.index));
+      Incident inc{{}, {}, steps, false, false};
+      IncidentNote note;
+      for (Sub& o : subs)
+        if (!o.final && !o.segs.empty()) {
+          ++o.errors;
+          inc.owners.insert(o.jobs.begin(), o.jobs.end());
+          inc.atts.insert(o.atts.begin(), o.atts.end());
+          note.serials.push_back(o.serial);
+        }
+      if (note.serials.empty()) {
+        ++idlePending;
+        inc.idle = true;
+        note.pendingNext = true;
+        ++witness_.donePendingNext;
+      } else {
+        ++witness_.doneOutstanding;
+      }
+      incidents.push_back(inc);
+      unread.push_back(note);
       break;
     }
     case Action::Kind::ConsumerRelease: {
@@ -1305,12 +1345,26 @@ void World::apply(Core& core, const Action& a) {
   witness_.idleSettled = std::max(witness_.idleSettled, c.idleSettled);
   witness_.failClosed = std::max(witness_.failClosed, c.failClosedStops);
   witness_.flushes = std::max(witness_.flushes, c.flushes);
+  for (const auto& [kg, p] : products)
+    if (doneFaulted.count(p.by) && !p.tainted)
+      if (auto it = core.claims().find(kg.first); it != core.claims().end() && it->second.gen == kg.second &&
+                                                  it->second.state == ClaimState::Trusted)
+        ++witness_.trustedPastDone;
   for (const auto& [k, cl] : core.claims()) witness_.readerWaits = std::max<std::uint64_t>(witness_.readerWaits, cl.waiters.size());
 }
 
 std::string World::check(const Core& core) const {
   if (!violation.empty()) return violation;
   if (errorCount != injected) return "no refusal: the layer counted an error no world injected";
+  // Progress inside a run: every attempt id is new, so a cycle of attempts that makes no progress never revisits a
+  // state; it shows here as a position that keeps taking attempts.
+  {
+    std::map<std::tuple<JobId, std::uint32_t, std::uint32_t>, std::uint32_t> perPos;
+    for (const auto& [id, r] : core.attemptRecords())
+      if (++perPos[{r.job, r.stream, r.pos}] > cfg.attemptBound)
+        return "progress: position " + std::to_string(r.pos) + " of job " + std::to_string(r.job) + " took more than " +
+               std::to_string(cfg.attemptBound) + " attempts";
+  }
   // Single flight: one live producer of a key's current generation at a time.
   for (const auto& [key, c] : core.claims()) {
     std::uint32_t live = 0;
@@ -1463,7 +1517,12 @@ void World::digest(std::vector<std::uint64_t>& w) const {
   for (AttemptId a : holdsDiscarded) w.push_back(a ^ 0xee00000000ull);
   for (const auto& [r, s] : markTrusts) w.insert(w.end(), {r, s});
   w.insert(w.end(), {usedSubmissionFaults, usedLateFaults, usedRecordingErrors, usedIdle, usedEarly, usedRevokes,
-                     usedCancels, usedUncommittable});
+                     usedCancels, usedUncommittable, usedDone, doneWindow});
+  for (const IncidentNote& n : unread) {
+    w.insert(w.end(), {0x7777, n.recording, std::uint64_t(n.pendingNext)});
+    for (Serial s : n.serials) w.push_back(s);
+  }
+  for (Serial s : doneFaulted) w.push_back(s ^ 0x5500000000ull);
 }
 
 std::string World::describe(const Core& core) const {
@@ -1579,8 +1638,6 @@ Result explore(const WorldConfig& config) {
       std::string end;
       for (const JobPlan& jp : config.jobs) end += std::string(name(child->core.failure(jp.spec.id))) + ";";
       res.witness.ends.insert(end);
-      if (child->world.witness().failedJobs == 0) {
-      }
     }
     if (depth >= config.maxDepth || res.states >= config.maxStates) {
       if (!child->acts.empty()) res.complete = false;

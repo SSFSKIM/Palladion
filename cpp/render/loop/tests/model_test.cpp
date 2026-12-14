@@ -149,6 +149,52 @@ TEST(NamedCase, LateErrorSeedsReader) {
   EXPECT_GT(r.witness.trustWithheld + r.witness.failClosed, 0u);
   EXPECT_GT(r.witness.readerWaits, 0u);
 }
+// Under final settlement (N2's M3d, behind the setting): an error counted before the producer's outcome settles into
+// it (its submission and product Failed, readers re-resolve; the producer's job stops by the incident) ...
+TEST(NamedCase, LateErrorSeedsReaderFinalBeforeOutcome) {
+  WorldConfig w = lateErrorSeedsReader();
+  w.name += "/final-before-outcome";
+  w.core.settlement = Settlement::Final;
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_TRUE(r.witness.ends.count("incident;"));
+  EXPECT_GT(r.witness.readerWaits, 0u);
+}
+// ... and one counted inside its onDone, after the outcome, leaves its product trusted: it lands on what was still
+// outstanding, or with nothing outstanding the next non-mark submission carries it and its attempts are Affected.
+TEST(NamedCase, LateErrorSeedsReaderFinalInsideDone) {
+  WorldConfig w = lateErrorSeedsReader();
+  w.name += "/final-inside-done";
+  w.core.settlement = Settlement::Final;
+  w.lateFaults = 0;
+  w.doneFaults = 1;
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.donePendingNext, 0u);
+  EXPECT_GT(r.witness.trustedPastDone, 0u);
+  EXPECT_TRUE(r.witness.ends.count("incident;"));  // the next submission, its own job's, carried it
+  EXPECT_TRUE(r.witness.ends.count("none;"));      // nothing came after it
+}
+// The same with another job whose submission is still outstanding when the producer's onDone counts the error: the
+// incident lands there, and the producer's job keeps its trusted product.
+TEST(NamedCase, LateErrorSeedsReaderFinalInsideDoneOutstanding) {
+  WorldConfig w = world("late-error-seeds-reader/final-inside-done/outstanding", 4);
+  w.core.settlement = Settlement::Final;
+  JobPlan j = job(1, 1);
+  j.positions[0].reads = {kK};
+  w.jobs.push_back(j);
+  w.jobs.push_back(job(2, 1));
+  w.products[kK] = UnitPlan{1, 1, 1};
+  w.doneFaults = 1;
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.doneOutstanding, 0u);
+  EXPECT_GT(r.witness.trustedPastDone, 0u);
+  EXPECT_TRUE(r.witness.ends.count("none;incident;"));  // the producer's job kept, the outstanding one's stopped
+}
 
 // recording-error-idle (core read, 1): position k eligible, nothing outstanding, the worker recording k+1 raises an
 // error. And unscoped-idle: an error with nothing live and nothing outstanding, then the next non-mark submission.
