@@ -82,3 +82,68 @@ Same moving W-3d protocol and units as above (GPU / render / through readback in
 | direct | 62.086 / 64.261 / 65.083 | 165.862 / 168.972 / 172.022 | 22.459 / 27.032 / 32.631 | 78.153 / 87.146 / 146.020 |
 
 [Experiment, 3afe97a90](https://github.com/SSFSKIM/Palladion/tree/3afe97a9012a13033e51a43dd4dc65fed0ad1982) on `spike/c12-direct-resolve`; L4 built at `cf8008de5` (only Metal changed after). `pld-motion direct` under validation forces the direct arm to overflow on its first frame and checks that replay succeeds. `pld-motion direct time` under the measurement lock had no retries. Same-device RGBA and IDs matched exactly, including warm-ups and retry. Validation holds `20261214-013454-hold-c12-advisor-stream-78460` (L4), `20261214-013615-hold-c12-advisor-stream-79191` (mini); timed `20261214-013647-hold-c12-advisor-stream-79476` (L4, uptime token in log, load 0.80), `20261214-013713-hold-c12-advisor-stream-79654` (mini, load 2.34).
+
+## What can cross shutter samples? Camera, object and light edits
+
+**Reuse resolved regions for local object motion, not for a camera orbit. For relighting, separate visibility from radiance.** A single moving translucent torus saved 22–23% of 4K render time on both GPUs with a conservative rectangle. Four movers saved about 15%. These are within-frame savings on the RHI renderer with [#353](https://github.com/SSFSKIM/Palladion/pull/353), not the earlier direct-accumulation branch, and not additive with its figures.
+
+W-3d, 4× MSAA, eight shutter steps at 60 fps and a half-frame shutter. Frames 0, 17, …, 119 start from their own ordinary first step, identical across cases. Within each frame hold cards (including the sphere label), screen overlay, materials and everything except the named input. Objects = the sphere, torus, saddle and band. Light = one directional light ramping from 3 to 3.875 lux in 0.125 increments; **experimental step uniforms**, not a new snapshot feature. The ordinary snapshot has one light set, and without this change would collapse the light case to one 3D step. No shadows, interreflection or textured material workload.
+
+### Opportunity measured before reuse
+
+For each later step compare the four sorted sample stacks at the same pixel against step zero. **Estimated matches, percent**, at 1080p across 116,121,600 pixel comparisons per case. First four columns exclude pixels empty at both steps (~69 million occupied pairs per case). Order is the draw/sub-element sequence and count, not primitive or barycentric identity. Visibility adds translucent depths and the exported opaque depth (sample 0 only); colour adds packed layer colours to order, independently of depth. Both requires all three. Layers weights matching pixels by their later accepted layer count across samples. Clean 16×16 tiles have no mismatch, including empty tiles. Rounded results for both devices (L4 / mini where different).
+
+| Change | Order | Visibility | Colour | Both | Layers | Clean tiles |
+|---|---:|---:|---:|---:|---:|---:|
+| Camera | 96.40 | 1.10 / 1.11 | 32.17 | 0.66 | 0.29 | 38.15 |
+| Four objects | 98.53 | 76.54 | 79.37 | 76.54 | 50.92 | 84.81 |
+| Torus | 98.95 | 84.08 | 85.58 | 84.08 | 60.02 | 89.59 |
+| Light intensity | 100 | 100 | 2.83 | 2.83 | 1.68 | 40.32 |
+
+Diagnostic-only GPU fingerprints after duplicate coalescing can collide. They describe what matched, not what can safely be skipped. The eight ramp steps at 640×360 matched independent held renders of their respective light values in every fingerprint and exported depth. Accepted layers count sample contributions, not fragment shader invocations. Four moving objects concentrate in high-overlap regions: the 76.54% match covers only 50.92% of the layer work by this measure.
+
+The warm mesh cache already shares vertex and index uploads. Of 993,444 mesh triangles (excluding cards), 66.1% keep their model transform with four movers and 85.2% with just the torus, by the generator's grid counts. Camera and light edits keep all models, but camera motion changes their projections. CPU Tier-1 preparation includes cards, matrices and cache lookups. It is small here; these 13 mesh draws do not establish the cost for thousands of instances.
+
+### Full redraw control
+
+Medians in ms. 1080p and 4K columns are **GPU / render** excluding readback. Last two columns are 4K: CPU time inside Tier1Pass::prepare and GPU Step3D summed over the frame (separate bracketed run; brackets serialize Metal passes). Held means one 3D view but eight composites. Ambient is the camera case without the directional light: an image-changing cost probe, not a valid optimization or a pure shading timer.
+
+| Device | Change | 1080p | 4K | Prepare | Step3D |
+|---|---|---:|---:|---:|---:|
+| mini | Held | 17.46 / 18.27 | 57.43 / 58.61 | 0.038 | 18.84 |
+| mini | Camera | 71.07 / 72.78 | 190.91 / 192.85 | 0.130 | 151.79 |
+| mini | Four objects | 68.34 / 69.95 | 191.53 / 193.50 | 0.142 | 149.40 |
+| mini | Torus | 68.19 / 69.76 | 188.30 / 190.29 | 0.126 | 149.39 |
+| mini | Light intensity | 68.18 / 69.80 | 188.45 / 190.37 | 0.127 | 149.31 |
+| mini | Ambient | 62.17 / 63.79 | 171.33 / 173.17 | 0.127 | 131.96 |
+| L4 | Held | 8.85 / 10.06 | 33.48 / 35.06 | 0.126 | 8.40 |
+| L4 | Camera | 26.31 / 28.35 | 93.61 / 96.61 | 0.516 | 68.30 |
+| L4 | Four objects | 26.78 / 28.79 | 92.60 / 95.28 | 0.523 | 68.35 |
+| L4 | Torus | 26.64 / 28.91 | 94.10 / 96.99 | 0.534 | 69.75 |
+| L4 | Light intensity | 26.71 / 28.74 | 93.58 / 96.43 | 0.526 | 70.42 |
+| L4 | Ambient | 25.47 / 27.51 | 91.36 / 93.95 | 0.504 | 69.02 |
+
+### Actual object reuse, paired with full redraw
+
+Render step zero completely. Project cached mesh bounds at **all** poses and round their union outward to a common tile-aligned rectangle. In steps 1–7 scissor the scene, including static occluders, to that rectangle and write the resolve only there. Save the first step's unresolved-sample counter on GPU and restart later steps at that offset so the untouched edges still reference their original samples. Rebuild from zero on retry. No previous frame, previous ID plane or fingerprint test. All draws still issue, and all eight composites still run full-screen.
+
+| Device | Change | 1080p render full → reuse | 4K render full → reuse | 4K GPU full → reuse | 4K Step3D full → reuse |
+|---|---|---:|---:|---:|---:|
+| mini | Four objects | 70.30 → 62.36 | 190.74 → 163.02 | 188.76 → 161.49 | 149.89 → 122.41 |
+| mini | Torus | 69.74 → 57.91 | 191.68 → 148.54 | 189.85 → 146.66 | 149.86 → 107.46 |
+| L4 | Four objects | 27.76 → 23.85 | 94.63 → 80.67 | 91.61 → 77.55 | 67.87 → 52.69 |
+| L4 | Torus | 27.67 → 22.02 | 94.76 → 72.51 | 91.84 → 69.63 | 68.57 → 46.24 |
+
+The median 4K rectangle covered 30.81% for four objects and 21.40% for the torus. For four movers, bounds increased 4K prepare by 0.040 ms on mini and 0.152 ms on L4. L4's bracketed 4K build went 28.71 → 24.34 ms and resolve 34.08 → 24.90 ms. Metal's combined tile pass went 147.57 → 120.87 ms. The preserved store prefix grew reported Tier-1 allocations by up to 6.9 MiB at 1080p; at 4K it fit the existing capacity. Neither result measures total peak VRAM.
+
+**Provisional direction for N4.** Prefer a damage-aware physical variant when changed draws have bounded local effects. Require a conservative screen influence bound (including old positions, coverage and filter support), otherwise redraw. This spike uses single-band W-3d with a scene-specific numerical pad; broader cameras, deformation, shadows and secondary effects need their own coverage argument. Next compare disjoint dirty tiles and skipping repeated composition outside them, preserving ordered arithmetic. For camera motion share world-space data, not a reprojected answer. For lighting-only changes test sorting visibility once and evaluating the eight light states on those fragments before resolve; preserve per-step rounding and coincident colour winners. Measure storage traffic against recomputation, especially on tile GPUs. No relighting speedup is claimed.
+
+### Reproduce
+
+Use the following commits on [spike/c12-shutter-reuse](https://github.com/SSFSKIM/Palladion/tree/d5841ec5b41340899f2d8c5c7d5f48eab09d0b0f) separately. Build release target `pld-upstream`. No arguments runs native validation at 640×360 (Metal API + shader validation on mini). Gate hold IDs below are UTC, L4 then mini, with common prefix `20261214-` and infix `-hold-c12-advisor-stream-` between the time and suffix.
+
+- [7d186236f](https://github.com/SSFSKIM/Palladion/tree/7d186236fc74c80b508c4fd01e71ce46984f785b): diagnostic build only; run `pld-upstream census` for 1080p. Validation and census holds 025809/32051, 025911/32437.
+- [f1f007637](https://github.com/SSFSKIM/Palladion/tree/f1f0076375c4da97b1b98a00c898fa0f0ec81be6): uninstrumented shaders, full redraw matrix. Validation 030048/36389, 030139/39591. Timed 030232/43907, 030401/70217.
+- [d5841ec5b](https://github.com/SSFSKIM/Palladion/tree/d5841ec5b41340899f2d8c5c7d5f48eab09d0b0f): paired full rectangle vs restricted rectangle in the same binary. Validation 030722/97262, 030903/7272. Timed 030801/99129, 030941/9227. Native validation forced pool overflow and checked intermediate colours, depth, entity, edge presence and all dereferenced samples at each step. Every pair including warm-up at all sizes matched every final RGBA byte and ID on its own device.
+
+Timed holds use `tools/measure build/release/bin/pld-upstream time`, validation off, one frame slot. Eight warm-ups then 16 measurements, two passes over the eight frames with reversed pair order the second time. Separate pass timing runs use eight warm-ups and eight measurements. No measured retries or counted device errors; L4 uptime token recorded in both timed logs. Compare within holds, not between the matrix and paired runs.
