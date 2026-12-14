@@ -664,8 +664,10 @@ TEST(PipelineCost, WarmedFromOneThreadAndFromFour) {
 // is reported; a child that meets a loss reports it by name and the case fails, with no retry.
 double timeoutProbeSeconds() {
     const char* v = std::getenv("PALLADION_GPU_TIMEOUT_PROBE_S");
-    const double s = v ? std::atof(v) : 30.0;
-    return s > 0 ? s : 30.0;
+    // One dispatch of about 1 s ended in Timeout 30% of the time on the mini, and one of 0.5 s once in 20 under shader
+    // validation (the plan's dispatch-length probe, 2026-12-14): 5 s unbroken is far past the limit.
+    const double s = v ? std::atof(v) : 5.0;
+    return s > 0 ? s : 5.0;
 }
 
 TEST(Child, ATimeoutInOneCommit) {
@@ -781,8 +783,9 @@ TEST(Child, ATimeoutInOneCommit) {
     ASSERT_TRUE(rl->list(0)->end());
     auto innocentP = product("innocent");
     auto ri = produce(fp, innocentP);
-    std::atomic<int> innocentOutcome{-1};
+    std::atomic<int> innocentOutcome{-1}, longOutcome{-1};
     ri->onSegment([&](SegmentEvent& e) { innocentOutcome = int(e.completion().outcome); });
+    rl->onSegment([&](SegmentEvent& e) { longOutcome = int(e.completion().outcome); });
     const uint64_t before = d->errorCount();
     std::vector<SegmentRef> pack;
     if (longFirst) pack = {{rl, 0}, {ri, 0}};
@@ -814,14 +817,32 @@ TEST(Child, ATimeoutInOneCommit) {
     const std::string carried = longFirst ? "(commit 1 of 2)" : "(commit 2 of 2)";
     EXPECT_NE(i.text.find(carried), std::string::npos) << "not attributed to the commit that carried the long kernel";
     EXPECT_EQ(outcome, Outcome::Failed);
-    // The innocent recording shares the submission, and an incident counted against a submission is every one of its
-    // segments' (gpu.h, SegmentEvent): its outcome is the submission's, and its product is Failed. Its bytes are
-    // compared with the same producer alone wherever the layer gives them.
-    std::printf("[timeout-probe] %s: the innocent recording's outcome %d, its product %s\n", which.c_str(),
-                innocentOutcome.load(), innocentP->state() == ProductState::Complete ? "Complete" : "not Complete");
+    // An incident counted against a submission is every one of its segments' (gpu.h, SegmentEvent): the innocent
+    // recording's segment is Failed with the long one's, and its product is Failed.
+    std::printf("[timeout-probe] %s: segments: the long recording's outcome %d, the innocent one's %d; the innocent "
+                "product %s\n", which.c_str(), longOutcome.load(), innocentOutcome.load(),
+                innocentP->state() == ProductState::Failed ? "Failed" : "not Failed");
+    EXPECT_EQ(longOutcome.load(), int(Outcome::Failed));
     EXPECT_EQ(innocentOutcome.load(), int(Outcome::Failed));
-    if (innocentP->state() == ProductState::Complete) EXPECT_EQ(bytesOf(innocentP), aloneWords);
+    EXPECT_EQ(innocentP->state(), ProductState::Failed);
     fl->release(), fp->release();
+    // The fault stays inside its submission: a later submission of the same producer completes, with no incident, and
+    // gives the bytes it gives alone.
+    {
+        auto again = product("after");
+        auto f = testkit::admit(*d, producer);
+        ASSERT_TRUE(f);
+        auto r = produce(f, again);
+        const SegmentRef ref{r, 0};
+        const Serial sa = d->submit({&ref, 1});
+        ASSERT_NE(sa, 0u) << r->refusal();
+        EXPECT_EQ(outcomeOf(*d, sa), Outcome::Completed);
+        f->release();
+        EXPECT_EQ(bytesOf(again), aloneWords) << "a later submission's bytes differ from the producer's alone";
+        EXPECT_EQ(d->errorCount(), before + 1) << "an incident outside the faulted submission";
+        std::printf("[timeout-probe] %s: a later submission %s\n", which.c_str(),
+                    d->errorCount() == before + 1 ? "completed clean" : "counted an error");
+    }
     std::printf("[timeout-probe] %s: done, no loss\n", which.c_str());
 }
 
