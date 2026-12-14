@@ -1,0 +1,162 @@
+B2 (C3 V7 head B) after merging A2: every case, the head against trunk, on palladion-cpu. Three runs, whose
+b2_frames.json and pictures are byte-identical: 7f363f177 (A2 at decbe17c4) against 7444e3931, from 2026-12-14T04:28:03Z
+at load 38.22; a0848e2e9 (A2 at d811796f0, main cbdcfcf9a) against 7444e3931, from 06:35:16Z at load 44.10; f7a962182
+(A2 at 2e89090bb) against main cbdcfcf9a, from 08:03:20Z at load 37.53 (scripts/poles_with_a2.sh). The trunk moved to
+main cbdcfcf9a when 7444e3931's tree was removed for disk: between the two, the only engine change in the paths these
+pictures use (cpp/eval, curve, scene, render/tier0, daemon/lint, perf/tools/pdl) is #345, a reversed trim range drawn
+as the equal range at its start, and no case has a reversed range at any frame (out/trims_check.txt). The smooth
+cases' and create_then_shear's frames are also the run at ec4bc9cc9's, pixel count and largest code frame for frame.
+Pole cases are compared with trunk only (named exception); their 'vs release' columns are not a criterion.
+Redrawn at c96da96a5 (the twenty-ninth landing merged) against main 700b824ff, from 2026-12-14T14:25:04Z at load
+31.58 (scripts/redraw/redraw.sh): b2_frames.json and pictures byte-identical to these (out/redraw_c96da96.txt).
+== sin: 14 frames
+    7: trunk vs head    67 px differ, largest   7 | A3 head vs trunk  0.008  0.008 | vs release: trunk  0.008  0.008, head  0.008  0.008
+   24: trunk vs head   106 px differ, largest   8 | A3 head vs trunk  0.004  0.004 | vs release: trunk  0.008  0.043, head  0.004  0.043
+   37: trunk vs head   149 px differ, largest   8 | A3 head vs trunk  0.012  0.008 | vs release: trunk  0.016  0.078, head  0.020  0.078
+   60: trunk vs head    42 px differ, largest   2 | A3 head vs trunk  0.004  0.000 | vs release: trunk  0.012  0.016, head  0.016  0.016
+   83: trunk vs head   337 px differ, largest   8 | A3 head vs trunk  0.235  0.239 | vs release: trunk  0.235  0.239, head  0.012  0.024
+  101: trunk vs head   344 px differ, largest   9 | A3 head vs trunk  0.004  0.008 | vs release: trunk  0.012  0.024, head  0.012  0.016
+  120: trunk vs head    16 px differ, largest   4 | A3 head vs trunk  0.000  0.000 | vs release: trunk  0.020  0.029, head  0.020  0.029
+  131: trunk vs head   420 px differ, largest   8 | A3 head vs trunk  0.004  0.004 | vs release: trunk  0.012  0.008, head  0.012  0.008
+  173: trunk vs head   703 px differ, largest   9 | A3 head vs trunk  0.012  0.012 | vs release: trunk  0.012  0.024, head  0.012  0.012
+  180: trunk vs head   668 px differ, largest   8 | A3 head vs trunk  0.004  0.004 | vs release: trunk  0.020  0.012, head  0.020  0.016
+  211: trunk vs head   682 px differ, largest   9 | A3 head vs trunk  0.016  0.016 | vs release: trunk  0.024  0.027, head  0.027  0.031
+  216: trunk vs head   681 px differ, largest   8 | A3 head vs trunk  0.016  0.016 | vs release: trunk  0.024  0.024, head  0.027  0.008
+  239: trunk vs head   631 px differ, largest   8 | A3 head vs trunk  0.004  0.000 | vs release: trunk  0.043  0.043, head  0.043  0.043
+  240: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000  0.000 | vs release: trunk  0.027  0.055, head  0.027  0.055 | alpha 1 vs never revealed: 0 px
+== x2: 14 frames
+    7: trunk vs head    31 px differ, largest   6 | A3 head vs trunk  0.020  0.020 | vs release: trunk  0.024  0.024, head  0.008  0.008
+   24: trunk vs head    55 px differ, largest   8 | A3 head vs trunk  0.004  0.004 | vs release: trunk  0.016  0.014, head  0.016  0.012
+   37: trunk vs head    71 px differ, largest   6 | A3 head vs trunk  0.004  0.004 | vs release: trunk  0.008  0.035, head  0.010  0.035
+   60: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000  0.000 | vs release: trunk  0.008  0.008, head  0.008  0.008
+   83: trunk vs head   253 px differ, largest   8 | A3 head vs trunk  0.004  0.004 | vs release: trunk  0.012  0.031, head  0.008  0.031
+  101: trunk vs head   420 px differ, largest   9 | A3 head vs trunk  0.004  0.004 | vs release: trunk  0.006  0.006, head  0.008  0.008
+  120: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000  0.000 | vs release: trunk  0.008  0.059, head  0.008  0.059
+  131: trunk vs head   437 px differ, largest   8 | A3 head vs trunk  0.000  0.000 | vs release: trunk  0.012  0.012, head  0.012  0.012
+  173: trunk vs head   718 px differ, largest   9 | A3 head vs trunk  0.004  0.004 | vs release: trunk  0.006  0.243, head  0.008  0.239
+  180: trunk vs head   754 px differ, largest   8 | A3 head vs trunk  0.000  0.000 | vs release: trunk  0.012  0.035, head  0.012  0.035
+  211: trunk vs head   896 px differ, largest   8 | A3 head vs trunk  0.016  0.020 | vs release: trunk  0.024  0.059, head  0.008  0.039
+  216: trunk vs head   899 px differ, largest   9 | A3 head vs trunk  0.016  0.016 | vs release: trunk  0.008  0.043, head  0.016  0.029
+  239: trunk vs head   989 px differ, largest   8 | A3 head vs trunk  0.004  0.008 | vs release: trunk  0.031  0.031, head  0.035  0.039
+  240: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000  0.000 | vs release: trunk  0.012  0.027, head  0.012  0.027 | alpha 1 vs never revealed: 0 px
+== exp: 14 frames
+    7: trunk vs head    38 px differ, largest   8 | A3 head vs trunk  0.016  0.016 | vs release: trunk  0.024  0.024, head  0.016  0.016
+   24: trunk vs head    69 px differ, largest   6 | A3 head vs trunk  0.004  0.004 | vs release: trunk  0.008  0.008, head  0.008  0.012
+   37: trunk vs head   113 px differ, largest   6 | A3 head vs trunk  0.004  0.004 | vs release: trunk  0.008  0.004, head  0.012  0.008
+   60: trunk vs head   183 px differ, largest   6 | A3 head vs trunk  0.008  0.008 | vs release: trunk  0.004  0.008, head  0.012  0.008
+   83: trunk vs head   209 px differ, largest   7 | A3 head vs trunk  0.004  0.004 | vs release: trunk  0.006  0.010, head  0.008  0.008
+  101: trunk vs head   224 px differ, largest   7 | A3 head vs trunk  0.012  0.000 | vs release: trunk  0.008  0.031, head  0.012  0.031
+  120: trunk vs head   151 px differ, largest   6 | A3 head vs trunk  0.000  0.000 | vs release: trunk  0.020  0.016, head  0.020  0.016
+  131: trunk vs head   285 px differ, largest   8 | A3 head vs trunk  0.004  0.004 | vs release: trunk  0.020  0.016, head  0.016  0.016
+  173: trunk vs head   435 px differ, largest   9 | A3 head vs trunk  0.008  0.010 | vs release: trunk  0.004  0.008, head  0.004  0.004
+  180: trunk vs head   421 px differ, largest   7 | A3 head vs trunk  0.004  0.004 | vs release: trunk  0.012  0.008, head  0.008  0.006
+  211: trunk vs head   474 px differ, largest   9 | A3 head vs trunk  0.012  0.016 | vs release: trunk  0.008  0.039, head  0.008  0.024
+  216: trunk vs head   476 px differ, largest   9 | A3 head vs trunk  0.004  0.004 | vs release: trunk  0.020  0.047, head  0.020  0.047
+  239: trunk vs head   304 px differ, largest   9 | A3 head vs trunk  0.000  0.000 | vs release: trunk  0.137  0.137, head  0.137  0.137
+  240: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000  0.000 | vs release: trunk  0.016  0.024, head  0.016  0.024 | alpha 1 vs never revealed: 0 px
+== sin_short: 16 frames
+    7: trunk vs head    67 px differ, largest   7 | A3 head vs trunk  0.008  0.008 | vs release: trunk  0.008  0.008, head  0.008  0.008
+   24: trunk vs head    99 px differ, largest   6 | A3 head vs trunk  0.004  0.004 | vs release: trunk  0.008  0.043, head  0.004  0.043
+   37: trunk vs head   138 px differ, largest   5 | A3 head vs trunk  0.008  0.004 | vs release: trunk  0.016  0.078, head  0.020  0.078
+   60: trunk vs head    95 px differ, largest   8 | A3 head vs trunk  0.024  0.027 | vs release: trunk  0.012  0.016, head  0.012  0.012
+   83: trunk vs head   324 px differ, largest   8 | A3 head vs trunk  0.235  0.239 | vs release: trunk  0.235  0.239, head  0.012  0.024
+  101: trunk vs head   336 px differ, largest   7 | A3 head vs trunk  0.004  0.008 | vs release: trunk  0.012  0.024, head  0.012  0.016
+  120: trunk vs head   156 px differ, largest   8 | A3 head vs trunk  0.000  0.000 | vs release: trunk  0.020  0.029, head  0.020  0.029
+  131: trunk vs head   420 px differ, largest   7 | A3 head vs trunk  0.004  0.000 | vs release: trunk  0.012  0.008, head  0.008  0.008
+  173: trunk vs head   662 px differ, largest   7 | A3 head vs trunk  0.008  0.008 | vs release: trunk  0.012  0.024, head  0.008  0.016
+  180: trunk vs head   646 px differ, largest   8 | A3 head vs trunk  0.020  0.020 | vs release: trunk  0.020  0.012, head  0.020  0.008
+  211: trunk vs head   638 px differ, largest   9 | A3 head vs trunk  0.012  0.012 | vs release: trunk  0.024  0.027, head  0.024  0.024
+  216: trunk vs head   643 px differ, largest   8 | A3 head vs trunk  0.016  0.016 | vs release: trunk  0.024  0.024, head  0.024  0.008
+  235: trunk vs head   659 px differ, largest   8 | A3 head vs trunk  0.004  0.004 | vs release: trunk  0.043  0.043, head  0.039  0.039
+  238: trunk vs head   715 px differ, largest   7 | A3 head vs trunk  0.000  0.000 | vs release: trunk  0.059  0.059, head  0.059  0.059
+  239: trunk vs head   629 px differ, largest   8 | A3 head vs trunk  0.000  0.000 | vs release: trunk  0.024  0.055, head  0.024  0.055
+  240: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000  0.000 | vs release: trunk  0.024  0.035, head  0.024  0.035 | alpha 1 vs never revealed: 0 px
+== tan_breaks: 28 frames
+    7: trunk vs head    49 px differ, largest   7 | A3 head vs trunk  0.016  0.016 | vs release: trunk 118.224 43.165, head 118.235 43.176
+   24: trunk vs head   124 px differ, largest   8 | A3 head vs trunk  0.008  0.004 | vs release: trunk 994.988 39.286, head 994.996 39.290
+   37: trunk vs head   259 px differ, largest   8 | A3 head vs trunk  0.004  0.004 | vs release: trunk 894.561 39.855, head 894.565 39.859
+   50: trunk vs head   519 px differ, largest   8 | A3 head vs trunk  0.000   none | vs release: trunk   none   none, head   none   none
+   54: trunk vs head   414 px differ, largest   7 | A3 head vs trunk  0.000   none | vs release: trunk   none   none, head   none   none
+   56: trunk vs head   399 px differ, largest   8 | A3 head vs trunk  0.000   none | vs release: trunk   none   none, head   none   none
+   57: trunk vs head   426 px differ, largest   8 | A3 head vs trunk  0.004   none | vs release: trunk   none   none, head   none   none
+   58: trunk vs head   124 px differ, largest   7 | A3 head vs trunk  0.004   none | vs release: trunk   none   none, head   none   none
+   59: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000   none | vs release: trunk   none   none, head   none   none
+   60: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000   none | vs release: trunk   none   none, head   none   none
+   61: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000   none | vs release: trunk   none   none, head   none   none
+   62: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000   none | vs release: trunk   none   none, head   none   none
+   66: trunk vs head    72 px differ, largest   2 | A3 head vs trunk  0.004   none | vs release: trunk   none   none, head   none   none
+   83: trunk vs head   412 px differ, largest   8 | A3 head vs trunk  0.000  0.141 | vs release: trunk   none   none, head   none   none
+  101: trunk vs head   590 px differ, largest   7 | A3 head vs trunk  0.004  0.012 | vs release: trunk   none   none, head   none   none
+  120: trunk vs head   444 px differ, largest  10 | A3 head vs trunk  0.000  0.000 | vs release: trunk   none   none, head   none   none
+  131: trunk vs head   658 px differ, largest   8 | A3 head vs trunk  0.000  0.004 | vs release: trunk   none   none, head   none   none
+  173: trunk vs head   901 px differ, largest   6 | A3 head vs trunk  0.000   none | vs release: trunk   none   none, head   none   none
+  176: trunk vs head   830 px differ, largest   7 | A3 head vs trunk  0.000   none | vs release: trunk   none   none, head   none   none
+  180: trunk vs head   954 px differ, largest   9 | A3 head vs trunk  0.004   none | vs release: trunk   none   none, head   none   none
+  181: trunk vs head   912 px differ, largest   6 | A3 head vs trunk  0.000   none | vs release: trunk   none   none, head   none   none
+  182: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000   none | vs release: trunk   none   none, head   none   none
+  183: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000   none | vs release: trunk   none   none, head   none   none
+  186: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000   none | vs release: trunk   none   none, head   none   none
+  211: trunk vs head   322 px differ, largest   7 | A3 head vs trunk  0.000  0.016 | vs release: trunk   none   none, head   none   none
+  216: trunk vs head   496 px differ, largest   6 | A3 head vs trunk  0.004  0.006 | vs release: trunk   none   none, head   none   none
+  239: trunk vs head   432 px differ, largest   7 | A3 head vs trunk  0.000  0.000 | vs release: trunk   none   none, head   none   none
+  240: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000  0.000 | vs release: trunk   none   none, head   none   none | alpha 1 vs never revealed: 0 px
+== tan_traced_only: 26 frames
+    7: trunk vs head    48 px differ, largest   7 | A3 head vs trunk  0.016  0.016 | vs release: trunk  0.018  0.018, head  0.012  0.012
+   24: trunk vs head   124 px differ, largest   7 | A3 head vs trunk  0.004  0.008 | vs release: trunk  0.024  0.271, head  0.027  0.263
+   37: trunk vs head   229 px differ, largest   7 | A3 head vs trunk  0.004  0.008 | vs release: trunk  3.322  3.329, head  3.325  3.329
+   50: trunk vs head   497 px differ, largest   7 | A3 head vs trunk  0.004   none | vs release: trunk 57.682   none, head 57.682   none
+   54: trunk vs head   429 px differ, largest   8 | A3 head vs trunk  0.004   none | vs release: trunk  5.325   none, head  5.329   none
+   56: trunk vs head   483 px differ, largest   7 | A3 head vs trunk  0.000   none | vs release: trunk  5.329   none, head  5.329   none
+   57: trunk vs head   467 px differ, largest   8 | A3 head vs trunk  0.000   none | vs release: trunk  5.329   none, head  5.329   none
+   58: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000   none | vs release: trunk  5.329   none, head  5.329   none
+   59: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000   none | vs release: trunk 321.906   none, head 321.906   none
+   60: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000   none | vs release: trunk 552.706   none, head 552.706   none
+   61: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000   none | vs release: trunk 552.706   none, head 552.706   none
+   62: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000   none | vs release: trunk 552.706   none, head 552.706   none
+   66: trunk vs head   108 px differ, largest   2 | A3 head vs trunk  0.004  0.004 | vs release: trunk  0.612 40.024, head  0.616 40.024
+   83: trunk vs head   404 px differ, largest   6 | A3 head vs trunk  0.004  0.008 | vs release: trunk  0.067  0.980, head  0.063  0.973
+  101: trunk vs head   555 px differ, largest   6 | A3 head vs trunk  0.000  0.004 | vs release: trunk  0.008  0.020, head  0.008  0.020
+  120: trunk vs head    33 px differ, largest   6 | A3 head vs trunk  0.000  0.000 | vs release: trunk  0.012  0.047, head  0.012  0.047
+  131: trunk vs head   633 px differ, largest   8 | A3 head vs trunk  0.008  0.008 | vs release: trunk  0.012  0.012, head  0.006  0.016
+  173: trunk vs head   837 px differ, largest   9 | A3 head vs trunk  0.000  0.000 | vs release: trunk  0.024 16.325, head  0.024 16.325
+  180: trunk vs head   770 px differ, largest   8 | A3 head vs trunk  0.000   none | vs release: trunk  1.337   none, head  1.337   none
+  181: trunk vs head   840 px differ, largest   8 | A3 head vs trunk  0.000   none | vs release: trunk 16.173   none, head 16.173   none
+  182: trunk vs head   954 px differ, largest   9 | A3 head vs trunk  0.004   none | vs release: trunk 17.796   none, head 17.800   none
+  183: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000   none | vs release: trunk 17.831   none, head 17.831   none
+  211: trunk vs head   399 px differ, largest   9 | A3 head vs trunk  0.020  0.020 | vs release: trunk  0.082  0.502, head  0.063  0.522
+  216: trunk vs head   446 px differ, largest   8 | A3 head vs trunk  0.000  0.012 | vs release: trunk  0.008  0.180, head  0.008  0.180
+  239: trunk vs head   407 px differ, largest   8 | A3 head vs trunk  0.000  0.000 | vs release: trunk  0.010  0.016, head  0.010  0.016
+  240: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000  0.000 | vs release: trunk  0.016  0.008, head  0.016  0.008 | alpha 1 vs never revealed: 0 px
+== inv_break: 22 frames
+    7: trunk vs head    43 px differ, largest   9 | A3 head vs trunk  0.031  0.031 | vs release: trunk  0.027  0.027, head  0.008  0.008
+   24: trunk vs head    75 px differ, largest   6 | A3 head vs trunk  0.004  0.004 | vs release: trunk  0.008  0.016, head  0.012  0.020
+   37: trunk vs head   136 px differ, largest   9 | A3 head vs trunk  0.006  0.006 | vs release: trunk  0.020  0.012, head  0.024  0.016
+   60: trunk vs head   128 px differ, largest   4 | A3 head vs trunk  0.000  0.000 | vs release: trunk  1.741  1.851, head  1.741  1.851
+   83: trunk vs head   255 px differ, largest   7 | A3 head vs trunk  0.016  0.016 | vs release: trunk 1000.090 46.290, head 1000.106 46.306
+  101: trunk vs head   338 px differ, largest   7 | A3 head vs trunk  0.008  0.008 | vs release: trunk 897.612 40.439, head 897.620 40.447
+  112: trunk vs head   516 px differ, largest   8 | A3 head vs trunk  0.004   none | vs release: trunk 604.859   none, head 604.859   none
+  116: trunk vs head   583 px differ, largest   7 | A3 head vs trunk  0.004   none | vs release: trunk 571.173   none, head 571.173   none
+  118: trunk vs head   437 px differ, largest   7 | A3 head vs trunk  0.000   none | vs release: trunk   none   none, head   none   none
+  119: trunk vs head   435 px differ, largest   7 | A3 head vs trunk  0.000   none | vs release: trunk   none   none, head   none   none
+  120: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000   none | vs release: trunk   none   none, head   none   none
+  121: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000   none | vs release: trunk   none   none, head   none   none
+  122: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000   none | vs release: trunk   none   none, head   none   none
+  124: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000   none | vs release: trunk   none   none, head   none   none
+  128: trunk vs head    43 px differ, largest   1 | A3 head vs trunk  0.000   none | vs release: trunk   none   none, head   none   none
+  131: trunk vs head   148 px differ, largest   5 | A3 head vs trunk  0.000  0.000 | vs release: trunk   none   none, head   none   none
+  173: trunk vs head   472 px differ, largest   8 | A3 head vs trunk  0.008  0.008 | vs release: trunk   none   none, head   none   none
+  180: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000  0.000 | vs release: trunk   none   none, head   none   none
+  211: trunk vs head   682 px differ, largest   8 | A3 head vs trunk  0.004  0.004 | vs release: trunk   none   none, head   none   none
+  216: trunk vs head   650 px differ, largest   8 | A3 head vs trunk  0.000  0.000 | vs release: trunk   none   none, head   none   none
+  239: trunk vs head   674 px differ, largest   8 | A3 head vs trunk  0.000  0.000 | vs release: trunk   none   none, head   none   none
+  240: trunk vs head     0 px differ, largest   0 | A3 head vs trunk  0.000  0.000 | vs release: trunk   none   none, head   none   none | alpha 1 vs never revealed: 0 px
+== create_then_shear (B7, against trunk)
+    0: trunk vs head     0 px differ, largest   0 | A3   none
+   15: trunk vs head   210 px differ, largest   2 | A3  0.004
+   30: trunk vs head     0 px differ, largest   0 | A3  0.000
+   45: trunk vs head   707 px differ, largest  10 | A3  0.016
+   60: trunk vs head     0 px differ, largest   0 | A3  0.000
+   75: trunk vs head     0 px differ, largest   0 | A3  0.000
+   90: trunk vs head     0 px differ, largest   0 | A3  0.000
+  105: trunk vs head     0 px differ, largest   0 | A3  0.000
+  120: trunk vs head     0 px differ, largest   0 | A3  0.000

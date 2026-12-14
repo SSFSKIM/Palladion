@@ -1,0 +1,32 @@
+The reversed-trim check (scripts/trims_check.py, in scripts/poles_with_a2.sh) at f7a962182 against trunk = main cbdcfcf9a,
+on palladion-cpu, 2026-12-14T08:04Z: every package B2 and B5 built, evaluated at frames 0 to 240 by its own tree's
+pld-ir. Trunk's traced plots keep the trim (0, 1) (main reveals them by their parameter range); the head's reveal is
+(0, s), equal ends at alpha 0. No node of any package has TrimEnd < TrimStart at any frame, so #345, the one engine
+change between 7444e3931 and cbdcfcf9a in the paths these pictures use, draws nothing of them differently.
+out-post/trunk/create_then_shear.pldn: 241 frames, 723 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+out-post/trunk/exp.pldn: 241 frames, 723 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+out-post/trunk/inv_break.pldn: 241 frames, 723 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+out-post/trunk/sin.pldn: 241 frames, 723 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+out-post/trunk/sin_short.pldn: 241 frames, 723 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+out-post/trunk/tan_breaks.pldn: 241 frames, 723 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+out-post/trunk/tan_traced_only.pldn: 241 frames, 723 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+out-post/trunk/x2.pldn: 241 frames, 723 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+out-b5/trunk_inv_break.pldn: 241 frames, 964 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+out-b5/trunk_tan_breaks.pldn: 241 frames, 964 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+out-post/head/create_then_shear.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 0.0, reversed at none
+out-post/head/exp.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 0.0, reversed at none
+out-post/head/exp_whole.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+out-post/head/inv_break.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 0.0, reversed at none
+out-post/head/inv_break_whole.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+out-post/head/sin.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 0.0, reversed at none
+out-post/head/sin_short.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 0.0, reversed at none
+out-post/head/sin_short_whole.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+out-post/head/sin_whole.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+out-post/head/tan_breaks.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 0.0, reversed at none
+out-post/head/tan_breaks_whole.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+out-post/head/tan_traced_only.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 0.0, reversed at none
+out-post/head/tan_traced_only_whole.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+out-post/head/x2.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 0.0, reversed at none
+out-post/head/x2_whole.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+out-b5/head_inv_break.pldn: 241 frames, 723 trimmed node-frames, least TrimEnd - TrimStart 0.0, reversed at none
+out-b5/head_tan_breaks.pldn: 241 frames, 723 trimmed node-frames, least TrimEnd - TrimStart 0.0, reversed at none

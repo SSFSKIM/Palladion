@@ -185,6 +185,29 @@ def processor_seconds(group: int) -> tuple[float, float]:
     return leader, others
 
 
+def _exit_watch(pid: int):
+    """A test of whether child `pid` has exited that never reaps it: `waitid` with WNOWAIT where the platform has it
+    (Linux), a kqueue exit note otherwise (macOS)."""
+    if hasattr(os, "waitid"):
+        return lambda: os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+    import select
+    kq = select.kqueue()
+    done = []
+    try:
+        kq.control([select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                                  select.KQ_NOTE_EXIT)], 0, 0)
+    except ProcessLookupError:  # already a zombie: exited, not reaped
+        done.append(True)
+        kq.close()
+
+    def exited():
+        if not done and kq.control(None, 1, 0):
+            done.append(True)
+            kq.close()
+        return bool(done)
+    return exited
+
+
 def attend(cmd, env, cwd, log, budget) -> tuple[str | None, int]:
     """Runs `cmd` in a process group of its own, inside what is left of `budget`: seconds
     of processor time, and a deadline on the monotonic clock. Returns (why it was stopped
@@ -206,10 +229,10 @@ def attend(cmd, env, cwd, log, budget) -> tuple[str | None, int]:
     with open(log, "wb") as err:
         child = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=err, cwd=str(cwd),
                                  start_new_session=True)
+    exited = _exit_watch(child.pid)
     late, looked, helpers = None, time.monotonic(), 0.0
     while True:
-        pid, status, used = os.wait4(child.pid, os.WNOHANG)
-        if pid:
+        if exited():
             break
         if time.monotonic() - looked >= PROBE:
             looked = time.monotonic()
@@ -221,14 +244,16 @@ def attend(cmd, env, cwd, log, budget) -> tuple[str | None, int]:
             if late:
                 break
         time.sleep(min(0.05, PROBE))
-    try:  # the whole group, so that the bound ends everything the run started
+    # The whole group, so that the bound ends everything the run started; and only now, before the run is reaped:
+    # an unreaped leader (alive or a zombie) keeps its pid, so the group's id is still this run's and no other
+    # process on a shared host can hold it. Signalling it after the reap could reach a group that reused the id.
+    try:
         os.killpg(child.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
         pass
-    if late:
-        _, status, used = os.wait4(child.pid, 0)
-        if late == BUSY and os.WIFEXITED(status):  # it ended by itself while it was looked at: a verdict
-            late = None
+    _, status, used = os.wait4(child.pid, 0)
+    if late == BUSY and os.WIFEXITED(status):  # it ended by itself while it was looked at: a verdict
+        late = None
     child.returncode = os.waitstatus_to_exitcode(status)
     budget["processor"] -= used.ru_utime + used.ru_stime + (helpers if late else 0.0)
     if budget["processor"] < 0:

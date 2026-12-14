@@ -1,0 +1,1841 @@
+{
+ "corpus": {
+  "gen0012": {
+   "shape": "fires",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "gen0023": {
+   "shape": "a play a member of a root Parallel",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   "ld_model": null
+  },
+  "gen0030": {
+   "shape": "a play a member of a root Parallel",
+   "stop": null,
+   "default": "built",
+   "ld_default": null,
+   "ld_model": null
+  },
+  "gen0048": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "refused:ValueError:AnimationGroup acts on Square, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_default": {
+    "refused": "ValueError"
+   },
+   "ld_model": null
+  },
+  "gen0082": {
+   "shape": "a play a member of a root Parallel",
+   "stop": null,
+   "default": "built",
+   "ld_default": null,
+   "ld_model": null
+  },
+  "gen0088": {
+   "shape": "a play a member of a root Parallel",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "gen0099": {
+   "shape": "a play a member of a root Parallel",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   "ld_model": null
+  },
+  "gen0247": {
+   "shape": "fires",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "gen0276": {
+   "shape": "fires",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   "ld_model": null
+  },
+  "gen0287": {
+   "shape": "fires",
+   "stop": null,
+   "default": "refused:ValueError:a morph's source and target are nodes of this scene",
+   "ld_default": {
+    "refused": "ValueError"
+   },
+   "ld_model": {
+    "refused": "ValueError"
+   }
+  },
+  "gen0366": {
+   "shape": "a play a member of a root Parallel",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   "ld_model": null
+  },
+  "gen0406": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "gen0446": {
+   "shape": "a play nested deeper",
+   "stop": "the model stops: Could not find <Dot> in scene",
+   "default": "built",
+   "ld_default": null,
+   "ld_model": null
+  },
+  "gen0460": {
+   "shape": "fires",
+   "stop": null,
+   "default": "built",
+   "ld_default": null,
+   "ld_model": null
+  },
+  "gen0468": {
+   "shape": "a play nested deeper",
+   "stop": "the model stops: the play breaks <Group> apart, which leaves Manim's internal groups of TransformMatchingShapes on the scene; they depend on shape matching, whi",
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   "ld_model": {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   }
+  },
+  "gen0484": {
+   "shape": "fires",
+   "stop": "the model stops: padding: <palladion.morph.matching.TransformMatchingShapes object at 0x10f38eba0>",
+   "default": "refused:ValueError:Indicate acts on Square, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_default": {
+    "refused": "ValueError"
+   },
+   "ld_model": {
+    "refused": "ValueError"
+   }
+  },
+  "gen0513": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "gen0563": {
+   "shape": "fires",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held several"
+    ]
+   },
+   "ld_model": null
+  },
+  "gen0572": {
+   "shape": "fires",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   "ld_model": null
+  },
+  "gen0593": {
+   "shape": "fires",
+   "stop": null,
+   "default": "refused:ValueError:Indicate acts on Circle, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_default": {
+    "refused": "ValueError"
+   },
+   "ld_model": null
+  },
+  "gen0595": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0002": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0021": {
+   "shape": "a play a member of a root Parallel",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 0,
+    "order": 4,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0035": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0037": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0129": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0157": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0160": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0198": {
+   "shape": "a play nested deeper",
+   "stop": "the model stops: Could not find <Dot> in scene",
+   "default": "built",
+   "ld_default": null,
+   "ld_model": null
+  },
+  "own0281": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once",
+     "order: held several"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0343": {
+   "shape": "fires",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held several"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0359": {
+   "shape": "a play a member of a root Parallel",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0399": {
+   "shape": "a play a member of a root Parallel",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0402": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0407": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0416": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0444": {
+   "shape": "fires",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0487": {
+   "shape": "fires",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0493": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0538": {
+   "shape": "fires",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0541": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built",
+   "ld_default": null,
+   "ld_model": null
+  },
+  "own0552": {
+   "shape": "fires",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0569": {
+   "shape": "a play a member of a root Parallel",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 2,
+    "order": 2,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0572": {
+   "shape": "a play a member of a root Parallel",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 3,
+    "order": 2,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held once",
+     "order: held several"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0576": {
+   "shape": "fires",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0601": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: Succession at <own0601>:16 (frame) before LaggedStart at <own0601>:18 (end), where Manim's plays give the cl",
+   "default": "built",
+   "ld_default": {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   "ld_model": {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   }
+  },
+  "own0622": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 3,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0626": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 4,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0635": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0654": {
+   "shape": "fires",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0657": {
+   "shape": "a play a member of a root Parallel",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0663": {
+   "shape": "fires",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0701": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0715": {
+   "shape": "a play nested deeper",
+   "stop": "the model stops: Could not find VGroup(<Square>, <Square>, <Star>) in scene",
+   "default": "built",
+   "ld_default": null,
+   "ld_model": null
+  },
+  "own0725": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0729": {
+   "shape": "a play a member of a root Parallel",
+   "stop": null,
+   "default": "built",
+   "ld_default": null,
+   "ld_model": null
+  },
+  "own0731": {
+   "shape": "fires",
+   "stop": null,
+   "default": "refused:ValueError:a morph's source and target are nodes of this scene",
+   "ld_default": {
+    "refused": "ValueError"
+   },
+   "ld_model": {
+    "refused": "ValueError"
+   }
+  },
+  "own0746": {
+   "shape": "fires",
+   "stop": null,
+   "default": "built",
+   "ld_default": null,
+   "ld_model": null
+  },
+  "own0775": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0794": {
+   "shape": "a play a member of a root Parallel",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0846": {
+   "shape": "a play a member of a root Parallel",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held several"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0855": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 3,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0871": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   },
+   "ld_model": null
+  },
+  "own0875": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built",
+   "ld_default": {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   "ld_model": null
+  }
+ },
+ "natives": {
+  "gen0012:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0012:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0012:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0012:fadein_same": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0017:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0023:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0023:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0030:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0030:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0030:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0030:fadein_same": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0048:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "refused:ValueError:AnimationGroup acts on Square 'x0', which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)"
+  },
+  "gen0048:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "refused:ValueError:AnimationGroup acts on Square 'x0', which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)"
+  },
+  "gen0048:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0048:fadein_same": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "refused:ValueError:AnimationGroup acts on Square 'x0', which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)"
+  },
+  "gen0059:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0082:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0082:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0082:fadein_same": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0088:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0088:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0088:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0099:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0099:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0099:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0101:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: AnimationGroup at <gen0101>:21 (begin) before FadeOut at <checkout>/…",
+   "default": "built"
+  },
+  "gen0102:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0115:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0199:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0247:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0247:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0247:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: FadeTransform at <gen0247>:15 (begin) before FadeOut at <checkout>/…",
+   "default": "built"
+  },
+  "gen0276:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0276:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0276:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0287:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "refused:ValueError:a morph's source and target are nodes of this scene"
+  },
+  "gen0293:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0366:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0366:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: Succession at <gen0366>:27 (begin) before FadeIn at <checkout>/…",
+   "default": "built"
+  },
+  "gen0390:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0406:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0406:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0406:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0408:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0446:indicate": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: ReplacementTransform at <gen0446>:17 (begin) before Indicate at <checkout>/…",
+   "default": "built"
+  },
+  "gen0446:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": "the model stops: Could not find <Dot key='x3'> in scene",
+   "default": "built"
+  },
+  "gen0460:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0460:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0460:fadein_same": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0468:indicate": {
+   "shape": "a play nested deeper",
+   "stop": "the model stops: the play breaks <Group> apart, which leaves Manim's internal groups of TransformMatchingShapes on the scene; they depend on shape matching, whi",
+   "default": "built"
+  },
+  "gen0468:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": "the model stops: the play breaks <Group> apart, which leaves Manim's internal groups of TransformMatchingShapes on the scene; they depend on shape matching, whi",
+   "default": "built"
+  },
+  "gen0468:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": "the model stops: the play breaks <Group> apart, which leaves Manim's internal groups of TransformMatchingShapes on the scene; they depend on shape matching, whi",
+   "default": "built"
+  },
+  "gen0484:indicate": {
+   "shape": "a play nested deeper",
+   "stop": "the model stops: padding: <palladion.morph.matching.TransformMatchingShapes object at 0x10f0677d0>",
+   "default": "refused:ValueError:Indicate acts on Square 'x3', which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)"
+  },
+  "gen0484:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": "the model stops: padding: <palladion.morph.matching.TransformMatchingShapes object at 0x10f22fc80>",
+   "default": "refused:ValueError:Indicate acts on Square 'x3', which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)"
+  },
+  "gen0484:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": "the model stops: padding: <palladion.morph.matching.TransformMatchingShapes object at 0x10f122a50>",
+   "default": "built"
+  },
+  "gen0484:fadein_same": {
+   "shape": "a play nested deeper",
+   "stop": "the model stops: padding: <palladion.morph.matching.TransformMatchingShapes object at 0x10f964680>",
+   "default": "refused:ValueError:Indicate acts on Square 'x3', which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)"
+  },
+  "gen0513:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: FadeOut at <gen0513>:24 (begin) before FadeIn at <checkout>/…",
+   "default": "built"
+  },
+  "gen0513:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0563:indicate": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: TransformMatchingShapes at <gen0563>:17 (begin) before Indicate at <checkout>/…",
+   "default": "built"
+  },
+  "gen0563:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0572:indicate": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: TransformMatchingShapes at <gen0572>:16 (begin) before Indicate at <checkout>/…",
+   "default": "built"
+  },
+  "gen0572:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0572:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": "the model stops: the play breaks <Group> apart, which leaves Manim's internal groups of TransformMatchingShapes on the scene; they depend on shape matching, whi",
+   "default": "built"
+  },
+  "gen0572:fadein_same": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: TransformMatchingShapes at <gen0572>:16 (begin) before FadeIn at <checkout>/…",
+   "default": "built"
+  },
+  "gen0593:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "refused:ValueError:Indicate acts on Circle 'x1', which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)"
+  },
+  "gen0593:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "refused:ValueError:Indicate acts on Circle 'x1', which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)"
+  },
+  "gen0593:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0593:fadein_same": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "refused:ValueError:Indicate acts on Circle 'x1', which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)"
+  },
+  "gen0595:indicate": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0595:fadein_new": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "gen0595:fadein_same": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0002:indicate": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0002:fadein_new": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0002:fadein_same": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0013:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": "the model stops: Could not find <Square key='x1'> in scene",
+   "default": "built"
+  },
+  "own0021:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0021:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0035:indicate": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0035:fadein_new": {
+   "shape": "partly shown",
+   "stop": "on one frame the model takes a begin before an end: ReplacementTransform at <own0035>:21 (begin) before FadeIn at <checkout>/…",
+   "default": "built"
+  },
+  "own0037:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0037:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: ReplacementTransform at <own0037>:15 with ReplacementTransform at <own0037>:16 (begin) before FadeIn at /Use",
+   "default": "built"
+  },
+  "own0107:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0129:indicate": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0129:fadein_new": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0138:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: TransformMatchingShapes at <own0138>:18 (begin) before FadeOut at <checkout>/…",
+   "default": "built"
+  },
+  "own0144:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0157:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0157:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0157:fadein_same": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0160:indicate": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0160:fadein_new": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0161:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0198:indicate": {
+   "shape": "a play nested deeper",
+   "stop": "the model stops: Could not find <Dot key='x1'> in scene",
+   "default": "built"
+  },
+  "own0198:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": "the model stops: Could not find <Dot key='x1'> in scene",
+   "default": "built"
+  },
+  "own0198:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": "the model stops: Could not find <Dot key='x1'> in scene",
+   "default": "built"
+  },
+  "own0231:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0281:indicate": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: AnimationGroup at <own0281>:18 with TransformFromCopy at <own0281>:19 (begin) before Indicate at <checkout>/…",
+   "default": "built"
+  },
+  "own0281:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0281:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0281:fadein_same": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0343:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0343:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0347:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: Indicate at <own0347>:12 (begin) before FadeOut at <checkout>/…",
+   "default": "built"
+  },
+  "own0359:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0359:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0390:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0399:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0399:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0402:indicate": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: TransformMatchingShapes at <own0402>:21 (begin) before Indicate at <checkout>/…",
+   "default": "built"
+  },
+  "own0402:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: TransformMatchingShapes at <own0402>:21 (begin) before FadeIn at <checkout>/…",
+   "default": "built"
+  },
+  "own0402:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0404:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0406:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: Succession at <own0406>:24 (frame) before FadeOut at <checkout>/…",
+   "default": "built"
+  },
+  "own0407:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0407:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: AnimationGroup at <own0407>:18 (begin) before FadeIn at <checkout>/…",
+   "default": "built"
+  },
+  "own0407:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: FadeTransform at <own0407>:19 (begin) before FadeOut at <checkout>/…",
+   "default": "built"
+  },
+  "own0408:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0416:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0416:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0416:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0444:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0444:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: AnimationGroup at <own0444>:24 (begin) before FadeIn at <checkout>/…",
+   "default": "built"
+  },
+  "own0483:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": "the model stops: Could not find <Dot key='x1'> in scene",
+   "default": "built"
+  },
+  "own0487:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0492:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0493:indicate": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0493:fadein_new": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0493:fadeout": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0493:fadein_same": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0538:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0538:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0538:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0541:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0541:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0552:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0552:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0569:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0569:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0572:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0572:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: ReplacementTransform at <own0572>:17 (begin) before FadeIn at <checkout>/…",
+   "default": "built"
+  },
+  "own0576:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0576:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0597:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0601:indicate": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: Succession at <own0601>:16 (frame) before LaggedStart at <own0601>:18 (end), where Manim's plays give the cl",
+   "default": "refused:ValueError:Indicate acts on Star 'x0', which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)"
+  },
+  "own0601:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: Succession at <own0601>:16 (frame) before LaggedStart at <own0601>:18 (end), where Manim's plays give the cl",
+   "default": "built"
+  },
+  "own0622:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0622:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: AnimationGroup at <own0622>:30 (begin) before FadeIn at <checkout>/…",
+   "default": "built"
+  },
+  "own0626:indicate": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0626:fadein_new": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0635:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0635:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0654:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0654:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: FadeIn at <own0654>:13 (begin) before FadeIn at <checkout>/…",
+   "default": "built"
+  },
+  "own0654:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0657:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0657:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0663:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0663:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0696:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0701:indicate": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0701:fadein_new": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0715:indicate": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: ReplacementTransform at <own0715>:22 (begin) before Indicate at <checkout>/…",
+   "default": "built"
+  },
+  "own0715:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": "the model stops: Could not find VGroup(<Square key='x2'>, <Square key='x0'>, <Star key='x1'>) in scene",
+   "default": "built"
+  },
+  "own0725:indicate": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0725:fadein_new": {
+   "shape": "partly shown",
+   "stop": "on one frame the model takes a begin before an end: TransformFromCopy at <own0725>:15 (begin) before FadeIn at <checkout>/…",
+   "default": "built"
+  },
+  "own0725:fadeout": {
+   "shape": "partly shown",
+   "stop": "on one frame the model takes a begin before an end: LaggedStart at <own0725>:17 (begin) before FadeOut at <checkout>/…",
+   "default": "built"
+  },
+  "own0729:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0729:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0729:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0729:fadein_same": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0731:indicate": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: Indicate at <own0731>:20 (begin) before Indicate at <checkout>/…",
+   "default": "refused:ValueError:a morph's source and target are nodes of this scene"
+  },
+  "own0731:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: ReplacementTransform at <own0731>:21 (begin) before FadeIn at <checkout>/…",
+   "default": "refused:ValueError:a morph's source and target are nodes of this scene"
+  },
+  "own0746:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0755:fadeout": {
+   "shape": "a play nested deeper",
+   "stop": "on one frame the model takes a begin before an end: FadeTransform at <own0755>:18 (begin) before FadeOut at <checkout>/…",
+   "default": "built"
+  },
+  "own0775:indicate": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0775:fadein_new": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0775:fadeout": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0846:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "refused:ValueError:Indicate acts on Star 'x2', which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)"
+  },
+  "own0846:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0855:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0855:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0871:indicate": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0871:fadein_new": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0871:fadein_same": {
+   "shape": "partly shown",
+   "stop": null,
+   "default": "built"
+  },
+  "own0875:indicate": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  },
+  "own0875:fadein_new": {
+   "shape": "a play nested deeper",
+   "stop": null,
+   "default": "built"
+  }
+ },
+ "never": {
+  "gen0048": {
+   "stop": null,
+   "default": "refused:ValueError:AnimationGroup acts on Square, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_model": null
+  },
+  "gen0390": {
+   "stop": null,
+   "default": "refused:ValueError:Indicate acts on Triangle, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_model": null
+  },
+  "gen0408": {
+   "stop": null,
+   "default": "refused:ValueError:Indicate acts on Dot, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_model": null
+  },
+  "gen0484": {
+   "stop": "the model stops: padding: <palladion.morph.matching.TransformMatchingShapes object at 0x10f0d8260>",
+   "default": "refused:ValueError:Indicate acts on Square, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_model": {
+    "refused": "ValueError"
+   }
+  },
+  "gen0495": {
+   "stop": null,
+   "default": "refused:ValueError:Indicate acts on Square, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_model": null
+  },
+  "gen0593": {
+   "stop": null,
+   "default": "refused:ValueError:Indicate acts on Circle, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_model": null
+  },
+  "own0065": {
+   "stop": null,
+   "default": "refused:ValueError:Indicate acts on Square, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_model": {
+    "refused": "ValueError"
+   }
+  },
+  "own0170": {
+   "stop": null,
+   "default": "refused:ValueError:Indicate acts on Star, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_model": null
+  },
+  "own0217": {
+   "stop": null,
+   "default": "refused:ValueError:Indicate acts on Star, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_model": null
+  },
+  "own0244": {
+   "stop": null,
+   "default": "refused:ValueError:Indicate acts on Circle, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_model": null
+  },
+  "own0271": {
+   "stop": null,
+   "default": "refused:ValueError:Indicate acts on Star, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_model": null
+  },
+  "own0278": {
+   "stop": null,
+   "default": "refused:ValueError:Indicate acts on Square, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_model": null
+  },
+  "own0347": {
+   "stop": null,
+   "default": "refused:ValueError:Indicate acts on Square, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_model": null
+  },
+  "own0357": {
+   "stop": null,
+   "default": "refused:ValueError:AnimationGroup acts on Circle, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_model": null
+  },
+  "own0559": {
+   "stop": null,
+   "default": "refused:ValueError:AnimationGroup acts on Circle, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_model": null
+  },
+  "own0680": {
+   "stop": null,
+   "default": "refused:ValueError:Indicate acts on Square, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_model": null
+  },
+  "own0696": {
+   "stop": null,
+   "default": "refused:ValueError:Indicate acts on Dot, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_model": null
+  },
+  "own0768": {
+   "stop": "a Succession holds a Succession under a member: the arm's port of nested set-ups waits for a recorded case",
+   "default": "refused:ValueError:Indicate acts on Square, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_model": {
+    "refused": "ValueError"
+   }
+  },
+  "own0806": {
+   "stop": null,
+   "default": "refused:ValueError:Indicate acts on Dot, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_model": null
+  },
+  "own0897": {
+   "stop": null,
+   "default": "refused:ValueError:Indicate acts on Dot, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)",
+   "ld_model": null
+  }
+ }
+}

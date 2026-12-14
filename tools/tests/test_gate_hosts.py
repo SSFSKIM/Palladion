@@ -4,9 +4,12 @@ is this one at a home of its own (fake_remote/ssh with $FAKE_MACHINES); the driv
 its own home too, so nothing here takes a real live lock or slot."""
 
 import contextlib
+import fcntl
 import json
 import os
+import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -16,6 +19,10 @@ import pytest
 from conftest import REPO, run_group, write
 
 FAKES = Path(__file__).resolve().parent / "fake_remote"
+# A machine that stops answering is given up on this many seconds after the last contact (the
+# gate's 15 minutes would hold a test that long); a detached node nobody follows ends itself twice
+# this long after its last follow.
+RECONNECT_S = "8"
 
 HOSTS = """
 [machine.pref]
@@ -94,9 +101,11 @@ def world(checkout, tmp_path):
     machines = tmp_path / "machines"
     driver = tmp_path / "driver"
     driver.mkdir()
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("PALLADION", "FAKE_"))}
+    # the machines stand for the owner's, which never carry the GitHub runner's GITHUB_ACTIONS: under it
+    # a node refuses to run a job that reads blobs, as it would on the hosted runner itself
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PALLADION", "FAKE_")) and k != "GITHUB_ACTIONS"}
     env.update(HOME=str(driver), PATH=f"{FAKES}:{env['PATH']}", FAKE_REAL_RSYNC=shutil.which("rsync"),
-               FAKE_MACHINES=str(machines))
+               FAKE_MACHINES=str(machines), PALLADION_GATE_RECONNECT_S=RECONNECT_S)
     sh = lambda *a: subprocess.run([str(checkout / "tools/env"), *a], cwd=checkout, env=env,  # noqa: E731
                                    capture_output=True, text=True, check=True).stdout.strip()
     rel = Path(".local/share/palladion-deps") / sh("--platform") / sh("--lock-hash")
@@ -297,6 +306,868 @@ def test_a_resume_reuses_a_pick_whose_machine_was_not_lost(world, tmp_path):
     r, s, _ = run(world, tmp_path, "gpu-test", "--host", "g", run_dir="resumed")
     ns = nodes(s)
     assert ns[("build", "g")]["reason"] == "resumed" and ns[("gpu-test", "g")]["machine"] == "pref", r.stdout
+
+
+# ------------------------------------------------------------------ a link that drops mid-node
+
+def gate_lib():
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    return gate_mod
+
+
+def pid_files(machines, machine, host, job):
+    """A machine's detached nodes of `job@host` (their pid files), oldest first."""
+    found = (machines / machine / ".local/share/palladion-gate/runs").glob(f"*/{host}/{job}/.exec-*.pid")
+    return sorted(found, key=lambda p: p.stat().st_mtime)
+
+
+def end_nodes(machines):
+    """End, by pid, whatever detached node of this test still runs (its machines are its own tmp dirs)."""
+    g = gate_lib()
+    for p in machines.glob("*/.local/share/palladion-gate/runs/*/*/*/.exec-*.pid"):
+        g.stop_detached(p, grace=2)
+
+
+def wait_for(cond, within=60.0):
+    end = time.time() + within
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.2)
+    return False
+
+
+# A job's way to record a process of its own as `<pid> <start>` (tools/lib/gate.py started_at), so
+# that a test's cleanup signals only that process: a pid alone may be another session's by then.
+IDENT_SH = ('ident() { tools/lib/py -c "import sys; sys.path.insert(0, sys.argv[2]); import gate; '
+            'print(gate.started_at(int(sys.argv[1])))" "$1" tools/lib; }; ')
+
+
+def recorded_pid(path: Path) -> int:
+    return int(path.read_text().split()[0])
+
+
+def kill_recorded(path: Path) -> None:
+    """SIGKILL the process recorded in `path` (`<pid> <start>`), only while that pid is still it."""
+    try:
+        pid, start = path.read_text().split(maxsplit=1)
+    except (OSError, ValueError):
+        return
+    if gate_lib().started_at(int(pid)) == start.strip():
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(int(pid), 9)
+
+
+DROP_JOB = """
+[[job]]
+name = "build"
+hosts = ["lin"]
+run = 'echo before; sleep 1; [ -z "$DROP" ] || touch "$FAKE_MACHINES/$PALLADION_GATE_MACHINE.down"; sleep 2; echo during; [ -z "$DROP" ] || rm "${FAKE_MACHINES:?}/$PALLADION_GATE_MACHINE.down"; sleep 1; echo made > "$PALLADION_ARTIFACTS/out.txt"; echo after'
+"""
+
+
+def test_a_link_dropped_mid_node_is_followed_again_and_the_node_comes_out_as_if_it_had_held(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", DROP_JOB)
+    seen = {}
+    try:
+        for drop in ("", "1"):
+            rd_name = "cut" if drop else "held"
+            calls = len(ssh_calls(machines, "cpu"))
+            r, s, rd = run(world, tmp_path, "build", "--host", "lin", extra={"DROP": drop}, run_dir=rd_name)
+            n = nodes(s)[("build", "lin")]
+            assert n["status"] == "pass", r.stdout + r.stderr + (rd / "lin/build/log.txt").read_text()
+            assert (rd / "lin/build/artifacts/out.txt").read_text() == "made\n"
+            log = (rd / "lin/build/log.txt").read_text()
+            there = (machines / "cpu/.local/share/palladion-gate/runs" / s["run_id"] / "lin/build/log.txt").read_text()
+            assert log[log.index("=== on the machine\n"):] == there  # every byte, once, in order
+            follows = [x for x in ssh_calls(machines, "cpu")[calls:] if " follow build " in x]
+            offsets = [int(re.search(r"--offset (\d+)", x)[1]) for x in follows]
+            seen[rd_name] = (n, re.sub(r"=== run-seconds: \S+", "", log), offsets, r.stdout)
+        held, cut = seen["held"], seen["cut"]
+        assert held[2] == [0], held  # one session, from the start
+        assert cut[2][0] == 0 and max(cut[2]) > 0, cut[2]  # followed again from where it was cut
+        assert "the connection to cpu broke off" in cut[3] and "following build on cpu again" in cut[3], cut[3]
+        assert "broke off" not in cut[1]  # the node's log is as if the link had held
+        assert cut[1] == held[1]
+        for k in ("job", "host", "machine", "status", "reason"):
+            assert cut[0][k] == held[0][k], k
+        assert abs(cut[0]["run_s"] - held[0]["run_s"]) < 2.5, (cut[0], held[0])
+    finally:
+        (machines / "cpu.down").unlink(missing_ok=True)
+        end_nodes(machines)
+
+
+def test_a_machine_unreachable_past_the_budget_ends_the_node_lost_and_the_node_ends_itself(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["lin"]
+        run = 'echo up; sleep 1; touch "$FAKE_MACHINES/$PALLADION_GATE_MACHINE.down"; sleep 90'
+    """)
+    g = gate_lib()
+    try:
+        r, s, rd = run(world, tmp_path, "build", "--host", "lin")
+        n = nodes(s)[("build", "lin")]
+        assert n["status"] == "lost", r.stdout + r.stderr
+        assert f"did not come back within {RECONNECT_S} s" in n["reason"] and "ssh exit 255" in n["reason"], n
+        assert n["seconds"] >= float(RECONNECT_S) and r.returncode == 75 and set(s["lost"]) == {"cpu"}
+        pid_file, = pid_files(machines, "cpu", "lin", "build")
+        # nobody follows it now: it ends itself, the budget and a margin after its last follow
+        assert wait_for(lambda: not g.detached_running(pid_file), 90), "the abandoned node still runs"
+        stream = pid_file.with_suffix(".out").read_text()
+        assert "no driver has followed the node" in stream and stream.endswith(": 143\n"), stream[-300:]
+    finally:
+        (machines / "cpu.down").unlink(missing_ok=True)
+        end_nodes(machines)
+
+
+def test_a_nodes_deadline_ends_it_on_its_machine_while_the_driver_cannot_reach_it(world, tmp_path):
+    """The deadline is the machine's to keep: with the driver cut off, the node ends itself there as a
+    stopped node does (its job ended, its line withdrawn), and the driver, back, reads that verdict."""
+    checkout, machines, env = world
+    line = tmp_path / "ci-quiet.d/palladion"
+    line.parent.mkdir()
+    write(checkout, "ci/hosts.toml", HOSTS.replace('ssh = "main"\nslots = 2', 'ssh = "main"\nslots = 1\n'
+                                                   f'announce_file = "{line}"'))
+    # the job outlives its own timeout: what it left holds its output open, so only the node's
+    # deadline (its timeout and the margin, 1.2 + 2 s) can end it
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["g"]
+        timeout = 0.02
+        run = 'IDENT; touch "$FAKE_MACHINES/main.down"; python3 -c "import os, time; os.setsid(); time.sleep(60)" & echo "$! $(ident $!)" > "$FAKE_MACHINES/escaped.pid"; sleep 60'
+    """.replace("IDENT;", IDENT_SH))
+    g = gate_lib()
+    rd = tmp_path / "run"
+    p = subprocess.Popen([str(checkout / "tools/gate"), "run", "build", "--as", "c", "--host", "g", "--machine",
+                          "g=main", "--run-dir", str(rd)], cwd=checkout,
+                         env={**env, "PALLADION_GATE_NODE_MARGIN_S": "2", "PALLADION_GATE_RECONNECT_S": "60"},
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        assert wait_for(lambda: any("=== exit " in f.with_suffix(".out").read_text()
+                                    for f in pid_files(machines, "main", "g", "build")), 90)
+        pid_file, = pid_files(machines, "main", "g", "build")
+        assert (machines / "main.down").exists()  # it ended while the driver could not reach it
+        assert not g.detached_running(pid_file) and not line.exists()  # and withdrew its line as it went
+        assert "=== deadline: " in pid_file.with_suffix(".out").read_text()
+        (machines / "main.down").unlink()
+        out, _ = p.communicate(timeout=120)
+        s = json.loads((rd / "summary.json").read_text())
+        n = nodes(s)[("build", "g")]
+        assert n["status"] == "fail" and "ran past its deadline (0.0533333 min from its start)" in n["reason"], out
+        assert p.returncode == 1 and not s["lost"]
+    finally:
+        (machines / "main.down").unlink(missing_ok=True)
+        kill_recorded(machines / "escaped.pid")
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, 9)
+        end_nodes(machines)
+
+
+def test_a_verdict_reached_while_the_driver_is_cut_off_past_the_deadline_stands(world, tmp_path):
+    """The deadline is the machine's to keep: a driver cut off beyond it (and beyond its own backstop)
+    reads the stream when the link comes back, and the pass recorded there stands."""
+    checkout, machines, env = world
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["g"]
+        timeout = 0.05
+        run = 'echo up; sleep 1; touch "$FAKE_MACHINES/main.down"; echo made > "$PALLADION_ARTIFACTS/out.txt"'
+    """)
+    rd = tmp_path / "run"
+    p = subprocess.Popen([str(checkout / "tools/gate"), "run", "build", "--as", "c", "--host", "g", "--machine",
+                          "g=main", "--run-dir", str(rd)], cwd=checkout,
+                         env={**env, "PALLADION_GATE_NODE_MARGIN_S": "2", "PALLADION_GATE_RECONNECT_S": "60"},
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        assert wait_for(lambda: (machines / "main.down").exists(), 90)
+        time.sleep(3 + 2 + 2 + 3)  # past its deadline (3 + 2 s from its start) and the backstop (2 s)
+        (machines / "main.down").unlink()
+        out, _ = p.communicate(timeout=120)
+        s = json.loads((rd / "summary.json").read_text())
+        assert nodes(s)[("build", "g")]["status"] == "pass", out
+        assert (rd / "g/build/artifacts/out.txt").read_text() == "made\n"
+    finally:
+        (machines / "main.down").unlink(missing_ok=True)
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, 9)
+        end_nodes(machines)
+
+
+def test_a_stopped_run_ends_its_detached_node_there_by_pid(world, tmp_path):
+    checkout, machines, env = world
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["g"]
+        run = 'echo $$ > "$FAKE_MACHINES/job.pid"; sleep 60'
+    """)
+    p = subprocess.Popen([str(checkout / "tools/gate"), "run", "build", "--as", "c", "--host", "g", "--machine",
+                          "g=main", "--run-dir", str(tmp_path / "run")], cwd=checkout, env=env,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        job = machines / "job.pid"
+        assert wait_for(lambda: job.exists() and job.read_text().strip(), 90)
+        pid_file, = pid_files(machines, "main", "g", "build")
+        node = int(pid_file.read_text().split()[0])
+        p.send_signal(signal.SIGTERM)  # a person's Ctrl-C, or the hosted runner's cancel
+        out, _ = p.communicate(timeout=120)
+        assert gone(node) and gone(int(job.read_text())), out  # though detached from every ssh session
+        assert "could not end the run's processes" not in out, out
+    finally:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, 9)
+        end_nodes(machines)
+
+
+def test_a_node_starts_once_per_token_and_its_runs_next_node_ends_an_earlier_attempt(world, tmp_path):
+    """A start the driver did not hear the answer to is tried again, and finds the node started; a
+    later attempt of the run (a resume of a run killed outright) ends an earlier one it would share
+    a directory with. The follow sends the stream whole, in frames, and ends when the node has."""
+    checkout, machines, env = world
+    write(checkout, "ci/jobs.d/k0.toml", '[[job]]\nname = "build"\nhosts = ["g"]\nrun = "echo hi; sleep 60"\n')
+    g = gate_lib()
+    env = {**env, "PALLADION_GATE_RECONNECT_S": "60"}
+    on = lambda line: run_group([str(checkout / "tools/on"), "=main", "--no-sync", line], cwd=checkout,  # noqa: E731
+                                env=env, timeout=120)
+    assert run_group([str(checkout / "tools/on"), "main", "true"], cwd=checkout, env=env).returncode == 0  # synced
+    rid = "20261213-000000-wt-abc1234-1"
+    start = lambda t, seq: on(f'cd && exec "$OLDPWD"/tools/gate exec build --host g --machine main '  # noqa: E731
+                              f'--run-id {rid} --token {t} --epoch 1 --seq {seq} --detach')
+    d = machines / "main/.local/share/palladion-gate/runs" / rid / "g/build"
+    d.mkdir(parents=True)
+    (d / ".exec-aa.pid").touch()  # a start cut short after its reservation: the next one starts it
+    try:
+        first = start("aa", 1)
+        os.utime(d / ".exec-aa.seen", (time.time() - 1000,) * 2)
+        again = start("aa", 1)  # its answer was lost: tried again, it finds the node and renews its lease
+        assert first.stdout.splitlines() == again.stdout.splitlines() == ["=== detached aa"], first.stdout + first.stderr
+        assert time.time() - (d / ".exec-aa.seen").stat().st_mtime < 60
+        aa, = pid_files(machines, "main", "g", "build")
+        assert wait_for(lambda: "echo hi" in aa.with_suffix(".out").read_text(), 60)
+        assert aa.with_suffix(".out").read_text().count("=== on the machine\n") == 1 and g.detached_running(aa)
+        later = start("bb", 2)
+        assert f"an earlier attempt's node here: g/build: ended {aa.read_text().split()[0]}" in later.stdout, \
+            later.stdout
+        assert not g.detached_running(aa) and aa.with_suffix(".out").read_text().endswith("=== exit aa: 143\n")
+        r = on(f'cd && exec "$OLDPWD"/tools/gate follow build --host g --run-id {rid} --token aa --offset 3')
+        body, sent = r.stdout.encode(), b""
+        head, body = body.split(b"\n", 1)
+        assert head == b"=== follow aa 3", r.stdout
+        while not body.startswith(b"E\n"):
+            size, body = body.split(b"\n", 1)
+            assert size.startswith(b"D "), size
+            sent, body = sent + body[:int(size[2:])], body[int(size[2:]):]
+        assert sent == aa.with_suffix(".out").read_bytes()[3:]
+        stop = on(f'cd && exec "$OLDPWD"/tools/gate follow build --host g --run-id {rid} --token bb --stop')
+        bb = next(p for p in pid_files(machines, "main", "g", "build") if p != aa)
+        assert stop.stdout.startswith("gate-stop: ended ") and not g.detached_running(bb), stop.stdout
+    finally:
+        end_nodes(machines)
+
+
+def detach_line(rid, token, epoch, seq):
+    return (f'cd && exec "$OLDPWD"/tools/gate exec build --host g --machine main --run-id {rid} --token {token} '
+            f'--epoch {epoch} --seq {seq} --detach')
+
+
+def test_a_start_held_back_by_the_runs_lock_never_outlives_a_reap_or_a_later_start(world, tmp_path):
+    """The reviewer's first reproduction: a start waiting on the run's launch lock while the run is
+    reaped (a stop) must not start its node after the reap, whichever of the two gets the lock first;
+    a late start of a stopped attempt, or one a later start superseded, starts nothing and ends nothing."""
+    checkout, machines, env = world
+    write(checkout, "ci/jobs.d/k0.toml", '[[job]]\nname = "build"\nhosts = ["g"]\nrun = "sleep 60"\n')
+    g = gate_lib()
+    env = {**env, "PALLADION_GATE_RECONNECT_S": "60"}
+    tools_on = [str(checkout / "tools/on"), "=main", "--no-sync"]
+    on = lambda line: run_group([*tools_on, line], cwd=checkout, env=env, timeout=120)  # noqa: E731
+    assert run_group([str(checkout / "tools/on"), "main", "true"], cwd=checkout, env=env).returncode == 0  # synced
+    rid = "20261213-000000-wt-abc1234-2"
+    runs = machines / "main/.local/share/palladion-gate/runs" / rid
+    runs.mkdir(parents=True)
+    running = lambda: [p for p in runs.glob("*/*/.exec-*.pid") if g.detached_running(p)]  # noqa: E731
+    try:
+        with open(runs / ".launch.lock", "w") as held:  # a start in progress holds the run's lock
+            fcntl.flock(held, fcntl.LOCK_EX)
+            pending = [subprocess.Popen([*tools_on, line], cwd=checkout, env=env, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, text=True, start_new_session=True)
+                       for line in (detach_line(rid, "aa", 1, 1), f"tools/gate reap --run-id {rid} --epoch 1")]
+            time.sleep(1.5)
+        started, reaped = (p.communicate(timeout=120)[0] for p in pending)
+        assert "gate-reap-done" in reaped.splitlines(), reaped
+        assert running() == [], (started, reaped)  # started and then ended by the reap, or never started
+        late = on(detach_line(rid, "cc", 1, 2))
+        assert late.stdout.splitlines() == ["=== refused cc: its run was stopped here"], late.stdout + late.stderr
+        resumed = on(detach_line(rid, "dd", 2, 1))  # the next attempt starts
+        assert resumed.stdout.splitlines() == ["=== detached dd"], resumed.stdout + resumed.stderr
+        assert len(running()) == 1
+        behind = on(detach_line(rid, "ee", 2, 0))  # a start of that attempt that its later one overtook
+        assert behind.stdout.splitlines() == ["=== refused ee: a later start (dd) superseded it"], behind.stdout
+        assert len(running()) == 1 and on(detach_line(rid, "ff", 1, 9)).stdout.startswith("=== refused ff")
+    finally:
+        end_nodes(machines)
+
+
+def test_a_resume_ends_the_dead_drivers_node_before_it_checks_or_syncs_the_checkout(world, tmp_path):
+    """The reviewer's second reproduction: a driver killed outright leaves its node and job running;
+    the resume ends them (by the node's verified token) before its first contact checks the checkout
+    for strangers (on macOS the job's processes show no run id) and before it syncs over them."""
+    checkout, machines, env = world
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["g"]
+        run = 'if [ ! -e "$FAKE_MACHINES/again" ]; then touch "$FAKE_MACHINES/again"; echo $$ > "$FAKE_MACHINES/job.pid"; sleep 60; fi; echo made > "$PALLADION_ARTIFACTS/out.txt"'
+    """)
+    g = gate_lib()
+    rd = tmp_path / "run"
+    args = ["run", "build", "--as", "c", "--host", "g", "--machine", "g=main", "--run-dir", str(rd)]
+    p = subprocess.Popen([str(checkout / "tools/gate"), *args], cwd=checkout, env=env, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        job = machines / "job.pid"
+        assert wait_for(lambda: job.exists() and job.read_text().strip(), 90)
+        old, = pid_files(machines, "main", "g", "build")
+        os.killpg(p.pid, 9)  # the driver dies outright: its node runs on, detached
+        p.wait()
+        assert g.detached_running(old) and not gone(int(job.read_text()), within=1)
+        r = gate(world, *args, "--resume")
+        s = json.loads((rd / "summary.json").read_text())
+        assert nodes(s)[("build", "g")]["status"] == "pass", r.stdout + r.stderr
+        assert "ended the earlier attempt's processes on main" in r.stdout, r.stdout
+        assert not g.detached_running(old) and gone(int(job.read_text()))
+        assert (rd / "g/build/artifacts/out.txt").read_text() == "made\n"
+    finally:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, 9)
+        end_nodes(machines)
+
+
+def test_a_stop_whose_first_reap_does_not_get_through_tries_again_and_then_releases(world, tmp_path):
+    checkout, machines, env = world
+    line = tmp_path / "ci-quiet.d/palladion"
+    line.parent.mkdir()
+    write(checkout, "ci/hosts.toml", HOSTS.replace('ssh = "main"\nslots = 2', 'ssh = "main"\nslots = 1\n'
+                                                   f'announce_file = "{line}"'))
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["g"]
+        run = 'echo $$ > "$FAKE_MACHINES/job.pid"; sleep 60'
+    """)
+    p = subprocess.Popen([str(checkout / "tools/gate"), "run", "build", "--as", "c", "--host", "g", "--machine",
+                          "g=main", "--run-dir", str(tmp_path / "run")], cwd=checkout, env=env,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        job = machines / "job.pid"
+        assert wait_for(lambda: job.exists() and job.read_text().strip(), 90)
+        node = int(pid_files(machines, "main", "g", "build")[0].read_text().split()[0])
+        assert line.exists()
+        (machines / "main.fail-next").write_text("1")  # the stop's first connection times out
+        p.send_signal(signal.SIGTERM)
+        out, _ = p.communicate(timeout=180)
+        assert "ending the run's processes on main broke off" in out, out
+        assert gone(node) and gone(int(job.read_text())), out
+        assert not line.exists(), out  # released, after the stop got through
+    finally:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, 9)
+        end_nodes(machines)
+
+
+def test_an_always_up_machine_that_misses_its_first_contact_is_tried_again(world, tmp_path):
+    """The mini: no wake budget and no hold, so one timed-out first contact used to lose every node."""
+    checkout, machines, _ = world
+    (machines / "main.fail-next").write_text("2")
+    r, s, _ = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main")
+    assert nodes(s)[("build", "g")]["status"] == "pass" and not s["lost"], r.stdout + r.stderr
+    assert "main did not answer (ssh: connect to host main port 22: Connection timed out); attempt 3" in r.stdout
+
+
+def test_a_node_whose_process_vanished_fails_alone_and_the_machine_goes_on(world, tmp_path):
+    """Seen through a follow that works, a node whose process was killed outright (no verdict) is
+    that node's failure: the machine is not lost, its other nodes run, and its cleanup happens."""
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["g"]
+        run = 'kill -9 $PPID'
+        [[job]]
+        name = "other"
+        hosts = ["g"]
+        run = 'echo fine'
+    """)
+    r, s, _ = run(world, tmp_path, "build", "other", "--host", "g", "--machine", "g=main")
+    ns = nodes(s)
+    assert ns[("build", "g")]["status"] == "fail" and "ended with no verdict" in ns[("build", "g")]["reason"], \
+        r.stdout + r.stderr
+    assert ns[("other", "g")]["status"] == "pass" and not s["lost"] and r.returncode == 1
+
+
+def test_a_job_that_outlives_its_vanished_node_is_ended_before_the_machines_next_node(world, tmp_path):
+    """The reviewer's seventh reproduction: a node killed outright while its job runs on (`kill -9
+    $PPID; exec sleep 60`) leaves the job's process group, which on macOS shows no run id and would
+    refuse the machine's next node as a stranger. The node recorded the group as it started it, and
+    the next start ends it, verified, before anything else; the stranger check stays as it was."""
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["g"]
+        run = 'IDENT; echo "$$ $(ident $$)" > "$FAKE_MACHINES/job.pid"; kill -9 $PPID; exec sleep 60'
+        [[job]]
+        name = "other"
+        hosts = ["g"]
+        run = 'echo fine'
+    """.replace("IDENT;", IDENT_SH))
+    try:
+        r, s, _ = run(world, tmp_path, "build", "other", "--host", "g", "--machine", "g=main")
+        ns = nodes(s)
+        assert ns[("build", "g")]["status"] == "fail" and "ended with no verdict" in ns[("build", "g")]["reason"], \
+            r.stdout + r.stderr
+        assert ns[("other", "g")]["status"] == "pass", r.stdout + r.stderr
+        assert gone(recorded_pid(machines / "job.pid"), within=5)
+        assert not s["lost"] and r.returncode == 1
+    finally:
+        kill_recorded(machines / "job.pid")
+        end_nodes(machines)
+
+
+def test_end_job_ends_the_jobs_group_and_never_a_process_that_reused_its_leaders_pid(tmp_path):
+    """The reviewer's findings 1 and 3, as main put the rule: a pid is never reused while a live group
+    has it as its id. A leader there with another start is a reused pid (the job's group had emptied),
+    and nothing is signalled; a leader there with the recorded start, or gone with members left,
+    is the job's group, signalled until it has no member; only then is the record dropped."""
+    g = gate_lib()
+    record = tmp_path / ".exec-aa.job"
+    stranger = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    leader = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    left = tmp_path / "left.pid"  # a group whose leader has exited, a member left working outside any checkout
+    orphaned = subprocess.Popen(["bash", "-c", f'cd / && (sleep 60 & echo $! > "{left}"); exit 0'],
+                                start_new_session=True)
+    try:
+        record.write_text(f"{stranger.pid} not-its-start\n")
+        assert g.end_job(record) == ("", True) and stranger.poll() is None and not record.exists()
+        record.write_text(f"{leader.pid} {g.started_at(leader.pid)}\n")
+        said, ended = g.end_job(record)
+        assert ended and "ended what was left of its job" in said and not record.exists()
+        assert leader.wait(timeout=10) is not None
+        start = g.started_at(orphaned.pid)
+        orphaned.wait(timeout=10)
+        assert wait_for(lambda: left.exists() and left.read_text().strip(), 10)
+        member = int(left.read_text())
+        left.write_text(f"{member} {g.started_at(member)}\n")  # what the cleanup checks before it signals
+        assert not gone(member, within=0.5)
+        record.write_text(f"{orphaned.pid} {start}\n")
+        said, ended = g.end_job(record)
+        assert ended and "ended what was left of its job" in said and gone(member, within=10) and not record.exists()
+    finally:
+        for p in (stranger, leader):
+            with contextlib.suppress(ProcessLookupError):
+                p.kill()
+        kill_recorded(left)
+
+
+def test_a_detached_nodes_job_runs_only_once_its_group_is_recorded(tmp_path, monkeypatch):
+    """The reviewer's second finding: the job ran before its record existed, so a node killed then
+    left a job nothing knew of. The job now waits for the record, and ends unrun if the node dies first."""
+    marker = tmp_path / "ran"
+    script = f"""
+import sys, time
+sys.path.insert(0, {str(REPO / "tools/lib")!r})
+import gate
+slow = gate.started_at
+gate.started_at = lambda pid: (time.sleep(3), slow(pid))[1]  # the record takes a while
+e = gate.Entry(name="j", run="echo $$ > {marker}", hosts=["h"], needs=[], consumes=[], groups=[], timeout=1, source="k0.toml")
+gate.run_entries(gate.ROOT, "j", "h", [e], gate.Path({str(tmp_path)!r}) / "node", lambda s: None, "r",
+                 job_record=gate.Path({str(tmp_path)!r}) / ".exec-aa.job")
+"""
+    p = subprocess.Popen([sys.executable, "-c", script], start_new_session=True)
+    try:
+        time.sleep(1.5)
+        assert not marker.exists() and not (tmp_path / ".exec-aa.job").exists()  # waiting: nothing has run
+        os.kill(p.pid, signal.SIGKILL)  # the node dies before it recorded the job
+        p.wait()
+        time.sleep(1.5)
+        assert not marker.exists()  # the job saw the pipe's end and never ran
+    finally:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, 9)
+    p = subprocess.run([sys.executable, "-c", script], timeout=60)
+    assert p.returncode == 0 and marker.exists() and not (tmp_path / ".exec-aa.job").exists()
+
+
+def test_a_job_that_leaves_a_member_outside_the_checkout_is_ended_before_the_next_node(world, tmp_path):
+    """The reviewer's first finding: a job that put a process outside the checkout, killed its node
+    and exited left a group end_job gave up on, and the next node ran beside it."""
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["g"]
+        run = 'IDENT; (cd / && exec sleep 60) & echo "$! $(ident $!)" > "$FAKE_MACHINES/left.pid"; kill -9 $PPID; exit 0'
+        [[job]]
+        name = "other"
+        hosts = ["g"]
+        run = 'kill -0 "$(cut -d" " -f1 "$FAKE_MACHINES/left.pid")" 2>/dev/null && echo "the old job still runs" && exit 1; echo fine'
+    """.replace("IDENT;", IDENT_SH))
+    try:
+        r, s, _ = run(world, tmp_path, "build", "other", "--host", "g", "--machine", "g=main")
+        ns = nodes(s)
+        assert ns[("build", "g")]["status"] == "fail", r.stdout + r.stderr
+        assert ns[("other", "g")]["status"] == "pass", r.stdout + r.stderr
+        assert gone(recorded_pid(machines / "left.pid"), within=5)
+    finally:
+        kill_recorded(machines / "left.pid")
+        end_nodes(machines)
+
+
+def test_a_producer_run_again_starts_from_no_artifacts(world, tmp_path):
+    """The fifth review's second finding: a failed producer's files stayed in its artifacts on its
+    machine, and its resumed run's fetch carried them back beside the new ones to its consumer."""
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["g"]
+        run = 'if [ ! -e "$FAKE_MACHINES/again" ]; then touch "$FAKE_MACHINES/again"; echo s > "$PALLADION_ARTIFACTS/stale.txt"; exit 1; fi; echo f > "$PALLADION_ARTIFACTS/fresh.txt"'
+        [[job]]
+        name = "compare"
+        hosts = ["x"]
+        consumes = [{ job = "build", hosts = ["g"] }]
+        run = 'test -e "$PALLADION_GATE_INPUTS/build/g/stale.txt"'
+    """)
+    rd = tmp_path / "run"
+    args = ["run", "compare", "--as", "c", "--host", "g,x", "--machine", "g=main", "--run-dir", str(rd)]
+    gate(world, *args)
+    r = gate(world, *args, "--resume")
+    ns = nodes(json.loads((rd / "summary.json").read_text()))
+    assert ns[("build", "g")]["status"] == "pass" and ns[("compare", "x")]["status"] == "fail", r.stdout + r.stderr
+    assert sorted(os.listdir(rd / "g/build/artifacts")) == ["fresh.txt"]
+
+
+def test_a_job_that_ends_leaves_nothing_of_its_group_running(world, tmp_path):
+    """The fifth review's third finding: an ordinary job that left a process in its group (in /, its
+    output let go) and failed had its record dropped as its first process was collected, and the
+    process ran on beside the next node."""
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["g"]
+        run = 'IDENT; (cd / && exec sleep 60 < /dev/null > /dev/null 2>&1) & echo "$! $(ident $!)" > "$FAKE_MACHINES/left.pid"; exit 1'
+        [[job]]
+        name = "other"
+        hosts = ["g"]
+        run = 'kill -0 "$(cut -d" " -f1 "$FAKE_MACHINES/left.pid")" 2>/dev/null && echo "the old job still runs" && exit 1; echo fine'
+    """.replace("IDENT;", IDENT_SH))
+    try:
+        r, s, _ = run(world, tmp_path, "build", "other", "--host", "g", "--machine", "g=main")
+        ns = nodes(s)
+        assert ns[("build", "g")]["status"] == "fail" and "exit 1" in ns[("build", "g")]["reason"], r.stdout
+        assert ns[("other", "g")]["status"] == "pass", r.stdout + r.stderr
+        assert gone(recorded_pid(machines / "left.pid"), within=5)
+        assert not list(machines.glob("main/.local/share/palladion-gate/runs/*/g/build/.exec-*.job"))
+    finally:
+        kill_recorded(machines / "left.pid")
+        end_nodes(machines)
+
+
+def test_a_groups_end_is_the_kernels_word(monkeypatch):
+    """The fifth review's sixth finding: a scan that found no readable member was taken for the
+    group's end. Only ESRCH, or members all seen to be zombies, is."""
+    g = gate_lib()
+    monkeypatch.setattr(g.os, "killpg", lambda pgid, sig: None)  # the kernel: the group has a member
+    monkeypatch.setattr(g, "group_states", lambda pgid: [])  # and the scan saw none of it
+    assert g.group_alive(4242)
+    monkeypatch.setattr(g, "group_states", lambda pgid: [b"Z", b"S"])
+    assert g.group_alive(4242)
+    monkeypatch.setattr(g, "group_states", lambda pgid: [b"Z"])
+    assert not g.group_alive(4242)
+
+    def gone_(pgid, sig):
+        raise ProcessLookupError
+    monkeypatch.setattr(g.os, "killpg", gone_)
+    assert not g.group_alive(4242)
+
+
+def test_an_unreadable_record_stops_every_start_reap_and_publish_by_name(world, tmp_path):
+    """The fifth review's seventh finding: an unreadable job record was dropped while its process
+    lived, and an unreadable start record read as a new one."""
+    checkout, machines, env = world
+    g = gate_lib()
+    p = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    record = tmp_path / ".exec-aa.job"
+    try:
+        record.write_text(f"{p.pid} {g.started_at(p.pid)}\n")
+        record.chmod(0o000)
+        said, ended = g.end_job(record)
+        assert not ended and "cannot be read" in said and p.poll() is None
+        record.chmod(0o644)
+        assert record.exists()
+    finally:
+        p.kill()
+        p.wait()
+    write(checkout, "ci/jobs.d/k0.toml", '[[job]]\nname = "build"\nhosts = ["g"]\nrun = "sleep 60"\n')
+    on = lambda line: run_group([str(checkout / "tools/on"), "=main", "--no-sync", line], cwd=checkout,  # noqa: E731
+                                env=env, timeout=120)
+    assert run_group([str(checkout / "tools/on"), "main", "true"], cwd=checkout, env=env).returncode == 0
+    rid = "20261213-000000-wt-abc1234-7"
+    st = machines / "main/.local/share/palladion-gate/runs" / rid / ".attempts.json"
+    st.parent.mkdir(parents=True)
+    st.write_text("{not json")
+    try:
+        start = on(detach_line(rid, "aa", 2, 1))
+        assert start.stdout.startswith("=== refused aa: ") and "the run's start record here" in start.stdout and \
+            "cannot be read" in start.stdout, start.stdout + start.stderr
+        reap = on(f"tools/gate reap --run-id {rid} --epoch 2 --by 2")
+        assert "gate-reap-done" not in reap.stdout and "cannot be read" in reap.stdout, reap.stdout
+        assert st.read_text() == "{not json" and not pid_files(machines, "main", "g", "build")
+    finally:
+        end_nodes(machines)
+
+
+def test_a_late_reap_or_release_of_an_earlier_attempt_leaves_the_later_attempts_node_alone(world, tmp_path):
+    """The reviewer's second reproduction: a dead driver's reap arriving after a resume has started
+    its own node there used to end that node (the run's processes, by run id) and its runtime
+    directory. A call of an attempt older than the latest one begun there ends only its own."""
+    checkout, machines, env = world
+    write(checkout, "ci/jobs.d/k0.toml", '[[job]]\nname = "build"\nhosts = ["g"]\nrun = "sleep 60"\n')
+    g = gate_lib()
+    env = {**env, "PALLADION_GATE_RECONNECT_S": "60"}
+    on = lambda line: run_group([str(checkout / "tools/on"), "=main", "--no-sync", line], cwd=checkout,  # noqa: E731
+                                env=env, timeout=120)
+    assert run_group([str(checkout / "tools/on"), "main", "true"], cwd=checkout, env=env).returncode == 0
+    rid = "20261213-000000-wt-abc1234-5"
+    try:
+        assert on(detach_line(rid, "aa", 1, 1)).stdout.strip() == "=== detached aa"
+        assert "gate-reap-done" in on(f"tools/gate reap --run-id {rid} --epoch 1 --by 1").stdout
+        assert on(detach_line(rid, "bb", 2, 1)).stdout.strip() == "=== detached bb"
+        bb = next(p for p in pid_files(machines, "main", "g", "build") if ".exec-bb" in p.name)
+        assert wait_for(lambda: "=== started" in bb.with_suffix(".out").read_text(), 60)
+        late = on(f"tools/gate reap --run-id {rid} --epoch 1 --by 1")  # the dead driver's, replayed
+        assert "gate-reap-done" in late.stdout and "attempt 2 of the run works here now" in late.stdout, late.stdout
+        assert "gate-reap: " not in late.stdout and g.detached_running(bb), late.stdout
+        # the reviewer's seventh finding of 0745ac0f4: the resume's own retirement of attempt 1, arriving
+        # again after attempt 2's first node has started, ended that node with the run's processes
+        again = on(f"tools/gate reap --run-id {rid} --epoch 1 --by 2")
+        assert "gate-reap-done" in again.stdout and "attempt 2 of the run works here now" in again.stdout, again.stdout
+        assert "gate-reap: " not in again.stdout and g.detached_running(bb), again.stdout
+        released = on(f"tools/gate release --host g --machine main --run-id {rid} --by 1")
+        assert "attempt 2 of the run works here now" in released.stdout, released.stdout + released.stderr
+        assert g.detached_running(bb)
+        assert "gate-node: g/build: ended" in on(f"tools/gate reap --run-id {rid} --epoch 2 --by 2").stdout
+    finally:
+        end_nodes(machines)
+
+
+def test_a_resume_whose_retirement_does_not_complete_neither_checks_nor_syncs_the_checkout(world, tmp_path):
+    """The reviewer's third reproduction: a resume's retirement of the attempts before it reported
+    nothing when it failed, and the resume went on to check and sync the checkout. Now the machine
+    must answer `gate-reap-done` (or that there is no checkout); else its nodes fail, unsynced."""
+    checkout, machines, env = world
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["g"]
+        run = 'test -e "$FAKE_MACHINES/again" || { touch "$FAKE_MACHINES/again"; exit 1; }'
+    """)
+    r, s, rd = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main")
+    assert nodes(s)[("build", "g")]["status"] == "fail", r.stdout + r.stderr
+    nested = machines / "main/c1/wt/tools/gate"  # the checkout there: its reap now fails
+    nested.write_text("#!/bin/sh\necho 'gate: something broke' >&2\nexit 1\n")
+    copies = len([x for x in (machines / "rsync.log").read_text().splitlines() if "--files-from" in x])
+    r = gate(world, "run", "build", "--as", "c", "--host", "g", "--machine", "g=main", "--run-dir", str(rd), "--resume")
+    n = nodes(json.loads((rd / "summary.json").read_text()))[("build", "g")]
+    assert n["status"] == "fail" and "could not end the run's earlier attempts on main" in n["reason"], \
+        r.stdout + r.stderr
+    assert "gate: something broke" in n["reason"]
+    assert len([x for x in (machines / "rsync.log").read_text().splitlines() if "--files-from" in x]) == copies
+    # the reviewer's eighth finding of 0745ac0f4: a checkout whose tools/gate cannot run is not "no checkout"
+    nested.chmod(0o644)
+    r = gate(world, "run", "build", "--as", "c", "--host", "g", "--machine", "g=main", "--run-dir", str(rd), "--resume")
+    n = nodes(json.loads((rd / "summary.json").read_text()))[("build", "g")]
+    assert n["status"] == "fail" and "has no tools/gate it can run" in n["reason"], r.stdout + r.stderr
+    assert len([x for x in (machines / "rsync.log").read_text().splitlines() if "--files-from" in x]) == copies
+
+
+def test_a_stop_while_a_release_is_cut_off_takes_the_release_over(world, tmp_path):
+    """The reviewer's first reproduction: the release dropped the run's line from its record before it
+    reached the machine, so a stop arriving while it was cut off (or in flight) left the line held.
+    The line stays the run's to release until the machine has said what became of it."""
+    checkout, machines, env = world
+    line = tmp_path / "ci-quiet.d/palladion"
+    line.parent.mkdir()
+    write(checkout, "ci/hosts.toml", HOSTS.replace('ssh = "main"\nslots = 2', 'ssh = "main"\nslots = 1\n'
+                                                   f'announce_file = "{line}"'))
+    write(checkout, "ci/jobs.d/k0.toml", '[[job]]\nname = "build"\nhosts = ["g"]\nrun = "true"\n')
+    (machines / "inject.json").write_text(json.dumps([{"site": "tools/gate release", "fault": "255+signal"}]))
+    p = subprocess.Popen([str(checkout / "tools/gate"), "run", "build", "--as", "c", "--host", "g", "--machine",
+                          "g=main", "--run-dir", str(tmp_path / "run")], cwd=checkout, env=env,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    (machines / "driver.pid").write_text(str(p.pid))
+    try:
+        out, _ = p.communicate(timeout=180)
+        assert "255+signal" in (machines / "injected.log").read_text(), out
+        assert p.returncode == 143 and not line.exists(), out
+        assert f"gate: g: removed {line}" in out, out
+    finally:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, 9)
+        end_nodes(machines)
+
+
+def test_a_nodes_lease_is_renewed_by_a_follow_request_not_by_frames_written(world, tmp_path):
+    """A follow's frames can be accepted by a half-dead connection nobody reads: only a request renews
+    the node's lease (its `seen` file), and a session ends after its length (`R`), so a live driver
+    asks again, and renews it, at least that often."""
+    checkout, machines, env = world
+    write(checkout, "ci/jobs.d/k0.toml", '[[job]]\nname = "build"\nhosts = ["g"]\nrun = "sleep 60"\n')
+    env = {**env, "PALLADION_GATE_RECONNECT_S": "3"}  # sessions of 3 s
+    tools_on = [str(checkout / "tools/on"), "=main", "--no-sync"]
+    assert run_group([str(checkout / "tools/on"), "main", "true"], cwd=checkout, env=env).returncode == 0
+    rid = "20261213-000000-wt-abc1234-3"
+    seen = machines / "main/.local/share/palladion-gate/runs" / rid / "g/build/.exec-aa.seen"
+    follow = f'cd && exec "$OLDPWD"/tools/gate follow build --host g --run-id {rid} --token aa'
+    try:
+        assert run_group([*tools_on, detach_line(rid, "aa", 1, 1)], cwd=checkout, env=env).returncode == 0
+        old = time.time() - 1000
+        os.utime(seen, (old, old))
+        p = subprocess.Popen([*tools_on, follow], cwd=checkout, env=env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+        assert wait_for(lambda: seen.stat().st_mtime > old, 30)  # the request
+        renewed = seen.stat().st_mtime
+        out, _ = p.communicate(timeout=60)  # heartbeats, unread until the end, then the session's end
+        assert out.endswith(b"H\nR\n") and out.count(b"H\n") >= 3, out[-60:]
+        assert seen.stat().st_mtime == renewed  # nothing it wrote renewed the lease
+    finally:
+        end_nodes(machines)
+
+
+def test_a_driver_follows_a_long_node_across_sessions_without_a_break_or_an_abandonment(world, tmp_path):
+    """The reviewer's fourth reproduction, as it stands without acknowledgements: a node that runs
+    for several sessions, and longer than its abandonment, is followed throughout by asking again
+    at each session's end, never as a connection that broke off, and passes."""
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["g"]
+        run = 'for i in 1 2 3 4 5 6 7 8; do echo tick $i; sleep 2; done; echo made > "$PALLADION_ARTIFACTS/out.txt"'
+    """)
+    # sessions of 4 s and an abandonment after 12 s without a request: the node runs 16 s
+    r, s, rd = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main",
+                   extra={"PALLADION_GATE_RECONNECT_S": "4"})
+    n = nodes(s)[("build", "g")]
+    assert n["status"] == "pass", r.stdout + r.stderr + (rd / "g/build/log.txt").read_text()
+    follows = [x for x in ssh_calls(machines, "main") if " follow build " in x]
+    offsets = [int(re.search(r"--offset (\d+)", x)[1]) for x in follows]
+    assert len(follows) >= 3 and offsets == sorted(offsets), offsets
+    assert "broke off" not in r.stdout and "no driver has followed" not in (rd / "g/build/log.txt").read_text()
+
+
+def test_a_transfer_that_moved_bytes_before_it_broke_is_tried_again_not_lost(monkeypatch):
+    """The reconnect budget counts silence from the last bytes a link carried back (ssh_relay's
+    record): a transfer that moved bytes past the budget and then broke is tried again."""
+    g = gate_lib()
+    monkeypatch.setenv("PALLADION_GATE_RECONNECT_S", "1")
+    calls = []
+
+    def bounded(cmd, timeout, force=False, env=None, **kw):
+        calls.append(cmd)
+        if len(calls) == 1:
+            time.sleep(1.5)  # moving bytes for longer than the budget, then cut off
+            with open(env["PALLADION_SSH_RECORD"], "a") as f:
+                f.write(json.dumps({"rc": 255, "broke": True, "stalled": False, "rx": 9, "tx": 9,
+                                    "last_rx": time.time() - 0.1}) + "\n")
+            return subprocess.CompletedProcess(cmd, 12, "", "rsync: connection unexpectedly closed")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(g, "bounded", bounded)
+    assert g.Machine("m", "m").contact(["rsync"], 60, "fetching").returncode == 0 and len(calls) == 2
+
+
+def test_attempts_that_never_reach_the_machine_spend_the_budget_however_long_each_takes(monkeypatch):
+    """The reviewer's fifth reproduction: attempts of 70 s that fail with nothing carried back used to
+    count as contact (anything longer than ssh's keepalives), so the budget never ran out."""
+    g = gate_lib()
+    monkeypatch.setenv("PALLADION_GATE_RECONNECT_S", "2")
+    monkeypatch.setattr(g, "RECONNECT_GAP_S", 0.01)
+    calls = []
+
+    def bounded(cmd, timeout, force=False, env=None, **kw):
+        calls.append(cmd)
+        time.sleep(0.7)  # "70 s", scaled: longer than a third of the budget, and nothing heard
+        return subprocess.CompletedProcess(cmd, 255, "", "Connection timed out")
+    monkeypatch.setattr(g, "bounded", bounded)
+    t0 = time.time()
+    with pytest.raises(g.Lost):
+        g.Machine("m", "m").contact(["ssh"], 60, "the sync")
+    assert time.time() - t0 < 4 and len(calls) <= 4, calls
+
+
+def test_a_stalled_transfer_is_tried_again_and_one_that_keeps_stalling_fails_without_a_loss(monkeypatch):
+    """The reviewer's fifth reproduction, its other half: a stall (its attempt's bound, or a live link
+    that carried nothing) is tried again, and on a machine that answers it is never a loss: past
+    STALL_RETRIES the result is the command's, a failure."""
+    g = gate_lib()
+    monkeypatch.setenv("PALLADION_GATE_RECONNECT_S", "60")
+    monkeypatch.setattr(g, "RECONNECT_GAP_S", 0.01)
+    results = iter([124, 0])
+
+    def bounded(cmd, timeout, force=False, env=None, **kw):
+        rc = next(results)
+        return subprocess.CompletedProcess(cmd, rc, "", "timed out" if rc else "")
+    monkeypatch.setattr(g, "bounded", bounded)
+    assert g.Machine("m", "m").contact(["tools/on"], 60, "the sync", timeouts=True).returncode == 0
+    calls = []
+
+    def stalls(cmd, timeout, force=False, env=None, **kw):
+        calls.append(cmd)
+        with open(env["PALLADION_SSH_RECORD"], "a") as f:
+            f.write(json.dumps({"rc": -9, "broke": True, "stalled": True, "rx": 5, "tx": 5,
+                                "last_rx": time.time()}) + "\n")
+        return subprocess.CompletedProcess(cmd, 16, "", "ssh_relay: the link carried nothing for 180 s; ended it")
+    monkeypatch.setattr(g, "bounded", stalls)
+    r = g.Machine("m", "m").contact(["rsync"], 60, "fetching", timeouts=True)
+    assert r.returncode == 16 and len(calls) == g.STALL_RETRIES + 1
+
+
+def test_a_link_the_relay_saw_break_is_a_broken_connection_whatever_rsync_says(monkeypatch):
+    """The reviewer's sixth reproduction, at the gate: macOS's rsync reports a killed ssh as 16; the
+    relay's record says the link broke, so the copy is tried again."""
+    g = gate_lib()
+    monkeypatch.setattr(g, "RECONNECT_GAP_S", 0.01)
+    calls = []
+
+    def bounded(cmd, timeout, force=False, env=None, **kw):
+        calls.append(cmd)
+        if len(calls) == 1:
+            with open(env["PALLADION_SSH_RECORD"], "a") as f:
+                f.write(json.dumps({"rc": -9, "broke": True, "stalled": False, "rx": 0, "tx": 0,
+                                    "last_rx": 0}) + "\n")
+            return subprocess.CompletedProcess(cmd, 16, "", "rsync: unexpected end of file")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(g, "bounded", bounded)
+    assert g.Machine("m", "m").contact(["rsync"], 60, "fetching", timeouts=True).returncode == 0 and len(calls) == 2
+    calls.clear()
+    monkeypatch.setattr(g, "bounded", lambda cmd, timeout, force=False, env=None, **kw:  # a copy's own error
+                        calls.append(cmd) or subprocess.CompletedProcess(cmd, 23, "", "rsync: some files vanished"))
+    assert g.Machine("m", "m").contact(["rsync"], 60, "fetching", timeouts=True).returncode == 23 and len(calls) == 1
+
+
+def test_a_process_only_passing_through_the_checkout_does_not_refuse_a_node(monkeypatch, tmp_path):
+    """The driver's follow session starts as its node does, and its tools/env reads the checkout as
+    it begins: a node refuses only processes that are still there a moment later."""
+    g = gate_lib()
+    scans = iter([["proc\t11\tbash\t/c\t\t", "proc\t12\tsleep\t/c\t\t"], ["proc\t12\tsleep\t/c\t\t"]])
+    monkeypatch.setattr(g, "procs_in_checkout", lambda root: next(scans))
+    assert g.lasting_others(tmp_path, "r", settle=0) == ["proc\t12\tsleep\t/c\t\t"]
 
 
 # ------------------------------------------------------------------ a machine that sleeps
@@ -519,10 +1390,17 @@ def test_a_loss_while_fetching_the_runs_only_node_exits_as_a_loss(world, tmp_pat
 # every other suite's stand-ins on the machine.
 STANDIN = """#!/usr/bin/env bash
 # as palladiond does: detached, its socket in the run's runtime directory, re-executed through a
-# file named exe (argv[0] its own file, command name "exe"), and still running a shell's child
+# file named exe (argv[0] its own file, command name "exe"), and still running a shell's child.
+# And as palladion's clients start it, the job goes on only once it has left the job's session:
+# what is still in a job's process group when the job ends is the job's, and the gate ends it
+# with the job (end_job). Its mark is made after its setsid.
 mkdir -p bin && cp "$(command -v bash)" bin/palladiond && ln -sf palladiond bin/exe
-(setsid bash -c 'exec -a "$1" bin/exe -c "sleep 600; :" k0-standin --socket "$2"' _ \\
-  "$PWD/bin/palladiond" "$PALLADION_RUNTIME_DIR/palladiond-x.sock" > /dev/null 2>&1 < /dev/null &)
+mark="$PWD/bin/detached.$$"
+rm -f "$mark"
+(setsid bash -c 'touch "$3"; exec -a "$1" bin/exe -c "sleep 600; :" k0-standin --socket "$2"' _ \\
+  "$PWD/bin/palladiond" "$PALLADION_RUNTIME_DIR/palladiond-x.sock" "$mark" > /dev/null 2>&1 < /dev/null &)
+for _ in $(seq 600); do [ -e "$mark" ] && break; sleep 0.05; done
+rm -f "$mark"
 """
 
 

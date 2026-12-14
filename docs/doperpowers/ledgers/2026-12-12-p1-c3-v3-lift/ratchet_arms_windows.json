@@ -1,0 +1,8478 @@
+{
+ "cases": {
+  "gen0002": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "gen0006": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0008": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0012": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "gen0013": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "gen0015": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0017": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "gen0019": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: foreground"
+    ]
+   },
+   null
+  ],
+  "gen0023": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0024": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: foreground"
+    ]
+   },
+   null
+  ],
+  "gen0025": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "gen0027": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0030": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0032": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0034": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0035": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0036": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0038": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0040": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0041": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0048": [
+   "refused",
+   "match",
+   {
+    "refused": "ValueError"
+   },
+   null
+  ],
+  "gen0049": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0052": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0059": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0063": [
+   "refused",
+   "refused",
+   {
+    "refused": "TypeError"
+   },
+   {
+    "refused": "TypeError"
+   }
+  ],
+  "gen0064": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0066": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0068": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0072": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0076": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0078": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0079": [
+   "differs",
+   "differs",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   }
+  ],
+  "gen0082": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0084": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0088": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "gen0092": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "gen0094": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0095": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0096": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: foreground"
+    ]
+   },
+   null
+  ],
+  "gen0098": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0099": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0101": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0102": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0109": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0110": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0111": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0112": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0114": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "gen0115": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0116": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0121": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0122": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "gen0124": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "gen0125": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0129": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "gen0134": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0144": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0145": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0147": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0155": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: foreground"
+    ]
+   },
+   null
+  ],
+  "gen0157": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0158": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0159": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: foreground"
+    ]
+   },
+   null
+  ],
+  "gen0165": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "gen0166": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0168": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "gen0170": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0171": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0174": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0175": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0177": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0183": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0190": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0191": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0193": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0196": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0197": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "gen0198": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0199": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0200": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0204": [
+   "differs",
+   "differs",
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   },
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   }
+  ],
+  "gen0206": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0207": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0209": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "gen0210": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: foreground"
+    ]
+   },
+   null
+  ],
+  "gen0211": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "gen0212": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0215": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "gen0217": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 4,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0229": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0230": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0232": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0233": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0234": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0237": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0238": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 1,
+    "causes": [
+     "Manim draws: foreground",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0239": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "gen0240": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0243": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0245": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "gen0247": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "gen0254": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "gen0256": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0258": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0261": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "gen0263": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "gen0268": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0271": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0272": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0273": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0276": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0279": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0280": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0286": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0287": [
+   "refused",
+   "refused",
+   {
+    "refused": "ValueError"
+   },
+   {
+    "refused": "ValueError"
+   }
+  ],
+  "gen0292": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "gen0293": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "gen0294": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0296": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: foreground"
+    ]
+   },
+   null
+  ],
+  "gen0306": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0309": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0311": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0312": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0317": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0332": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "gen0333": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0336": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0337": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0339": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0345": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "gen0346": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0348": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "gen0352": [
+   "refused",
+   "refused",
+   {
+    "refused": "ValueError"
+   },
+   {
+    "refused": "ValueError"
+   }
+  ],
+  "gen0354": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0358": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0361": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0362": [
+   "differs",
+   "differs",
+   {
+    "presence": 0,
+    "order": 4,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   {
+    "presence": 0,
+    "order": 4,
+    "causes": [
+     "order: held once"
+    ]
+   }
+  ],
+  "gen0365": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 1,
+    "causes": [
+     "Manim draws: foreground",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0366": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0369": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0371": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0372": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0373": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0374": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "gen0376": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0378": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "gen0385": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "gen0387": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0390": [
+   "refused",
+   "match",
+   {
+    "refused": "ValueError"
+   },
+   null
+  ],
+  "gen0398": [
+   "differs",
+   "differs",
+   {
+    "presence": 2,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   },
+   {
+    "presence": 2,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   }
+  ],
+  "gen0401": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0402": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0403": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0404": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0406": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "gen0408": [
+   "refused",
+   "match",
+   {
+    "refused": "ValueError"
+   },
+   null
+  ],
+  "gen0409": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0410": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0413": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0414": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0417": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0418": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "gen0419": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0422": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0423": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0429": [
+   "differs",
+   "differs",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once",
+     "order: held several"
+    ]
+   },
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once",
+     "order: held several"
+    ]
+   }
+  ],
+  "gen0431": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "gen0434": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0437": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0438": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0442": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "gen0444": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "gen0445": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0446": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0448": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0450": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "gen0452": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "gen0453": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once",
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "gen0455": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0456": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once",
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "gen0459": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "gen0460": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0462": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 1,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0464": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0467": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0468": [
+   "differs",
+   "differs",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   }
+  ],
+  "gen0475": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0477": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0478": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0483": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0484": [
+   "refused",
+   "refused",
+   {
+    "refused": "ValueError"
+   },
+   {
+    "refused": "ValueError"
+   }
+  ],
+  "gen0485": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0487": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0489": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0491": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0495": [
+   "refused",
+   "match",
+   {
+    "refused": "ValueError"
+   },
+   null
+  ],
+  "gen0497": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0499": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0501": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: foreground"
+    ]
+   },
+   null
+  ],
+  "gen0503": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "gen0507": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0509": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0510": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0511": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0513": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "gen0514": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0516": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0518": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0522": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0529": [
+   "differs",
+   "differs",
+   {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   }
+  ],
+  "gen0537": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0538": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0543": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "gen0547": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0550": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0551": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0552": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "gen0554": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "gen0558": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0561": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0562": [
+   "differs",
+   "differs",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   }
+  ],
+  "gen0563": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "gen0566": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "gen0568": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "gen0572": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0575": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0578": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "gen0581": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "gen0583": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "gen0589": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "gen0592": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "gen0593": [
+   "refused",
+   "match",
+   {
+    "refused": "ValueError"
+   },
+   null
+  ],
+  "gen0595": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "gen0598": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0000": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0001": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0002": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0005": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0006": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0007": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0008": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0010": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0013": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0015": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0018": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0020": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0021": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 4,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0023": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0025": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0026": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0027": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0029": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0030": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0031": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0032": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0035": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0036": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0037": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0039": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0040": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0041": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0042": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0045": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0046": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0049": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0051": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0054": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0055": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0056": [
+   "differs",
+   "match",
+   {
+    "presence": 4,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0059": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0060": [
+   "differs",
+   "differs",
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   },
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   }
+  ],
+  "own0061": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0063": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0065": [
+   "refused",
+   "refused",
+   {
+    "refused": "ValueError"
+   },
+   {
+    "refused": "ValueError"
+   }
+  ],
+  "own0066": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0068": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0069": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0070": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: foreground",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0071": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0072": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0077": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0079": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0080": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0081": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0084": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0085": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0086": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0090": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0095": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 2,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry",
+     "order: held once",
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0097": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0098": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0099": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0100": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0104": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0107": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0108": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0110": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0112": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0113": [
+   "refused",
+   "refused",
+   {
+    "refused": "ValueError"
+   },
+   {
+    "refused": "ValueError"
+   }
+  ],
+  "own0115": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0116": [
+   "differs",
+   "match",
+   {
+    "presence": 4,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0118": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0120": [
+   "differs",
+   "differs",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   }
+  ],
+  "own0121": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0122": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0123": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0124": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0126": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0127": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 3,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0129": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0130": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0132": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: foreground"
+    ]
+   },
+   null
+  ],
+  "own0133": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0134": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 4,
+    "causes": [
+     "order: held once",
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0136": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0138": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0139": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0140": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0142": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0143": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0144": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0145": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0148": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0149": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0150": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0152": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0154": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0155": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0157": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0159": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0160": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0161": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0162": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0163": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0164": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0168": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0169": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0170": [
+   "refused",
+   "match",
+   {
+    "refused": "ValueError"
+   },
+   null
+  ],
+  "own0173": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0179": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0182": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0183": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0184": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0186": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0189": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0191": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0195": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0196": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0197": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0198": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0199": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 3,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0200": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0202": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0204": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0206": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0207": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0211": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0212": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0213": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0214": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0215": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0217": [
+   "refused",
+   "match",
+   {
+    "refused": "ValueError"
+   },
+   null
+  ],
+  "own0218": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0219": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0220": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once",
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0221": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0223": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0224": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0227": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0228": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0229": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0230": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0231": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0233": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0235": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once",
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0236": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0239": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0240": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0242": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 1,
+    "causes": [
+     "Manim draws: foreground",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0244": [
+   "refused",
+   "match",
+   {
+    "refused": "ValueError"
+   },
+   null
+  ],
+  "own0245": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0246": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0247": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0249": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0253": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "SDK draws",
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0254": [
+   "refused",
+   "refused",
+   {
+    "refused": "ValueError"
+   },
+   {
+    "refused": "ValueError"
+   }
+  ],
+  "own0257": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0259": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0263": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0264": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0265": [
+   "refused",
+   "refused",
+   {
+    "refused": "ValueError"
+   },
+   {
+    "refused": "ValueError"
+   }
+  ],
+  "own0269": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0271": [
+   "refused",
+   "match",
+   {
+    "refused": "ValueError"
+   },
+   null
+  ],
+  "own0274": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0276": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0277": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0278": [
+   "refused",
+   "match",
+   {
+    "refused": "ValueError"
+   },
+   null
+  ],
+  "own0280": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0281": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once",
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0285": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0286": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0290": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0291": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0292": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0293": [
+   "refused",
+   "refused",
+   {
+    "refused": "ValueError"
+   },
+   {
+    "refused": "ValueError"
+   }
+  ],
+  "own0294": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0295": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 3,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0297": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0298": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0299": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0300": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0301": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0302": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0305": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0306": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0307": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0309": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0311": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0313": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0317": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0322": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0329": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0330": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0332": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0333": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0334": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0336": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0337": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0338": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0340": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0342": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0343": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0344": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0346": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0347": [
+   "refused",
+   "match",
+   {
+    "refused": "ValueError"
+   },
+   null
+  ],
+  "own0348": [
+   "differs",
+   "differs",
+   {
+    "presence": 4,
+    "order": 2,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   {
+    "presence": 4,
+    "order": 2,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   }
+  ],
+  "own0350": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0351": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0352": [
+   "differs",
+   "differs",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   }
+  ],
+  "own0353": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0354": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0357": [
+   "refused",
+   "match",
+   {
+    "refused": "ValueError"
+   },
+   null
+  ],
+  "own0358": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0359": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0360": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0362": [
+   "refused",
+   "refused",
+   {
+    "refused": "ValueError"
+   },
+   {
+    "refused": "ValueError"
+   }
+  ],
+  "own0363": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0364": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0365": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0366": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0369": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0371": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0375": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0376": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0378": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0379": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0382": [
+   "refused",
+   "refused",
+   {
+    "refused": "ValueError"
+   },
+   {
+    "refused": "ValueError"
+   }
+  ],
+  "own0384": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0385": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0390": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0391": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0392": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: foreground"
+    ]
+   },
+   null
+  ],
+  "own0394": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0395": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0398": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0399": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0400": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0401": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0402": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0404": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0405": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0406": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0407": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0408": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0411": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0414": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0415": [
+   "differs",
+   "match",
+   {
+    "presence": 4,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0416": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0423": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0424": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0429": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0430": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0431": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0432": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0433": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0434": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0436": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0439": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0442": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0444": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0445": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0446": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0448": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0449": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0450": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0452": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0453": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0454": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0455": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0456": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0457": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0459": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0461": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0462": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0463": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0464": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0467": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0469": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0472": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0473": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0476": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0479": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0480": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0481": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0482": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0483": [
+   "differs",
+   "differs",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   }
+  ],
+  "own0487": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0490": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: foreground"
+    ]
+   },
+   null
+  ],
+  "own0492": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0493": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0494": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0496": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 3,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0498": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0500": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0503": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0504": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0506": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0508": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0509": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: foreground"
+    ]
+   },
+   null
+  ],
+  "own0510": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 3,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0511": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0513": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0515": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0516": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0520": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0521": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0522": [
+   "differs",
+   "differs",
+   {
+    "presence": 2,
+    "order": 2,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once",
+     "order: held several"
+    ]
+   },
+   {
+    "presence": 2,
+    "order": 2,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once",
+     "order: held several"
+    ]
+   }
+  ],
+  "own0523": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0526": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0527": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0528": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0529": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 5,
+    "causes": [
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0532": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0533": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0538": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0539": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0541": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0542": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0544": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0547": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0548": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0549": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0550": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0551": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0552": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0553": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once",
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0554": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0555": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0556": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0557": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0558": [
+   "differs",
+   "differs",
+   {
+    "presence": 2,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: foreground",
+     "Manim draws: own entry",
+     "order: held several"
+    ]
+   },
+   {
+    "presence": 2,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: foreground",
+     "Manim draws: own entry",
+     "order: held several"
+    ]
+   }
+  ],
+  "own0559": [
+   "refused",
+   "match",
+   {
+    "refused": "ValueError"
+   },
+   null
+  ],
+  "own0561": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0563": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0564": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0565": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0568": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0569": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 2,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0570": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0572": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 2,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held once",
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0576": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0577": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0578": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0581": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0582": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0587": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 2,
+    "causes": [
+     "Manim draws: foreground",
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0588": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0595": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0597": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0598": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0601": [
+   "differs",
+   "differs",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   }
+  ],
+  "own0602": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0606": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0607": [
+   "differs",
+   "differs",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   }
+  ],
+  "own0608": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0609": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0610": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0611": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0612": [
+   "differs",
+   "differs",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   }
+  ],
+  "own0613": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0614": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0615": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0616": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0617": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0618": [
+   "refused",
+   "refused",
+   {
+    "refused": "ValueError"
+   },
+   {
+    "refused": "ValueError"
+   }
+  ],
+  "own0619": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0620": [
+   "refused",
+   "refused",
+   {
+    "refused": "ValueError"
+   },
+   {
+    "refused": "ValueError"
+   }
+  ],
+  "own0622": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0626": [
+   "differs",
+   "match",
+   {
+    "presence": 4,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0628": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0631": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0633": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0635": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0636": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0638": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0639": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0640": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0641": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0643": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0644": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0647": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0648": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0651": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0652": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0654": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0656": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0657": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0658": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0660": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once",
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0662": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0663": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0664": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0666": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0668": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: foreground",
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0671": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0672": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0673": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0675": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0678": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0679": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0680": [
+   "refused",
+   "match",
+   {
+    "refused": "ValueError"
+   },
+   null
+  ],
+  "own0683": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 3,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0685": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0686": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0687": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0689": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0696": [
+   "refused",
+   "match",
+   {
+    "refused": "ValueError"
+   },
+   null
+  ],
+  "own0697": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0699": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0700": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0701": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0705": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0706": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0707": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 4,
+    "causes": [
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0708": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0709": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 4,
+    "causes": [
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0710": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0711": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0713": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0715": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0716": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0717": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0718": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0719": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0720": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0722": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0723": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0725": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0727": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 2,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0728": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0729": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0730": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0731": [
+   "refused",
+   "refused",
+   {
+    "refused": "ValueError"
+   },
+   {
+    "refused": "ValueError"
+   }
+  ],
+  "own0733": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0734": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0735": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0736": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "Manim draws: foreground",
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0737": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0738": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0740": [
+   "refused",
+   "refused",
+   {
+    "refused": "TypeError"
+   },
+   {
+    "refused": "TypeError"
+   }
+  ],
+  "own0741": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0743": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0746": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0747": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 3,
+    "causes": [
+     "order: held once",
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0748": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0750": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: foreground"
+    ]
+   },
+   null
+  ],
+  "own0752": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0753": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0755": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0758": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0759": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0760": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0762": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0765": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0766": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0768": [
+   "refused",
+   "refused",
+   {
+    "refused": "ValueError"
+   },
+   {
+    "refused": "ValueError"
+   }
+  ],
+  "own0769": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0770": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 3,
+    "causes": [
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0771": [
+   "differs",
+   "differs",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   }
+  ],
+  "own0772": [
+   "differs",
+   "differs",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: foreground"
+    ]
+   },
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: foreground"
+    ]
+   }
+  ],
+  "own0774": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0775": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0779": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0780": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0782": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0783": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0784": [
+   "refused",
+   "refused",
+   {
+    "refused": "ValueError"
+   },
+   {
+    "refused": "ValueError"
+   }
+  ],
+  "own0786": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0787": [
+   "refused",
+   "refused",
+   {
+    "refused": "ValueError"
+   },
+   {
+    "refused": "ValueError"
+   }
+  ],
+  "own0789": [
+   "differs",
+   "differs",
+   {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   }
+  ],
+  "own0790": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0793": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0794": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0795": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0798": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0799": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0800": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0801": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0803": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0806": [
+   "refused",
+   "match",
+   {
+    "refused": "ValueError"
+   },
+   null
+  ],
+  "own0807": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0810": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0811": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0812": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0813": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0814": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0820": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0822": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0823": [
+   "differs",
+   "match",
+   {
+    "presence": 0,
+    "order": 1,
+    "causes": [
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0825": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0826": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0827": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0831": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0833": [
+   "refused",
+   "refused",
+   {
+    "refused": "OrderRefused"
+   },
+   {
+    "refused": "OrderRefused"
+   }
+  ],
+  "own0834": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0836": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0839": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0840": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0841": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0842": [
+   "refused",
+   "refused",
+   {
+    "refused": "ValueError"
+   },
+   {
+    "refused": "ValueError"
+   }
+  ],
+  "own0843": [
+   "refused",
+   "refused",
+   {
+    "refused": "OrderRefused"
+   },
+   {
+    "refused": "OrderRefused"
+   }
+  ],
+  "own0844": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0845": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0846": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 2,
+    "causes": [
+     "Manim draws: own entry",
+     "order: held several"
+    ]
+   },
+   null
+  ],
+  "own0848": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0849": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0855": [
+   "differs",
+   "match",
+   {
+    "presence": 3,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0857": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0858": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0861": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0862": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0863": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0865": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0868": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0869": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0871": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 1,
+    "causes": [
+     "Manim draws: another entry",
+     "order: held once"
+    ]
+   },
+   null
+  ],
+  "own0872": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "own0873": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0874": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0875": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: own entry"
+    ]
+   },
+   null
+  ],
+  "own0879": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0880": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0884": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0885": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "own0886": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "own0887": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0890": [
+   "differs",
+   "differs",
+   {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry"
+    ]
+   },
+   {
+    "presence": 3,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry",
+     "Manim draws: own entry"
+    ]
+   }
+  ],
+  "own0891": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0893": [
+   "refused",
+   "refused",
+   {
+    "refused": "ModelStopped"
+   },
+   {
+    "refused": "ModelStopped"
+   }
+  ],
+  "own0897": [
+   "refused",
+   "match",
+   {
+    "refused": "ValueError"
+   },
+   null
+  ],
+  "own0898": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "own0899": [
+   "refused",
+   "refused",
+   {
+    "refused": "NotImplementedError"
+   },
+   {
+    "refused": "NotImplementedError"
+   }
+  ],
+  "row1": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "row11": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "row13": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "row16": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "row17": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "row2": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "row3": [
+   "refused",
+   "refused",
+   {
+    "refused": "OwnerRefused"
+   },
+   {
+    "refused": "OwnerRefused"
+   }
+  ],
+  "row5": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "row8": [
+   "match",
+   "match",
+   null,
+   null
+  ],
+  "row9": [
+   "differs",
+   "match",
+   {
+    "presence": 1,
+    "order": 0,
+    "causes": [
+     "Manim draws: another entry"
+    ]
+   },
+   null
+  ],
+  "row_foreground": [
+   "differs",
+   "match",
+   {
+    "presence": 2,
+    "order": 0,
+    "causes": [
+     "Manim draws: foreground"
+    ]
+   },
+   null
+  ]
+ },
+ "decided": {
+  "gen0012:exact": [
+   null,
+   null
+  ],
+  "gen0023:exact": [
+   null,
+   null
+  ],
+  "gen0030:exact": [
+   null,
+   null
+  ],
+  "gen0048:exact": [
+   null,
+   "ValueError"
+  ],
+  "gen0082:exact": [
+   null,
+   null
+  ],
+  "gen0088:exact": [
+   null,
+   null
+  ],
+  "gen0099:exact": [
+   null,
+   null
+  ],
+  "gen0247:exact": [
+   null,
+   null
+  ],
+  "gen0276:exact": [
+   null,
+   null
+  ],
+  "gen0287:exact": [
+   null,
+   "ValueError"
+  ],
+  "gen0366:exact": [
+   null,
+   null
+  ],
+  "gen0406:exact": [
+   null,
+   null
+  ],
+  "gen0446:exact": [
+   "the model stops: Could not find <Dot> in scene",
+   null
+  ],
+  "gen0460:exact": [
+   null,
+   null
+  ],
+  "gen0468:exact": [
+   "the model stops: the play breaks <Group> apart, which leaves Manim's internal groups of TransformMat",
+   null
+  ],
+  "gen0484:exact": [
+   "the model stops: padding: <palladion.morph.matching.TransformMatchingShapes object at 0x10d6e0b60>",
+   "ValueError"
+  ],
+  "gen0513:exact": [
+   null,
+   null
+  ],
+  "gen0563:exact": [
+   null,
+   null
+  ],
+  "gen0572:exact": [
+   null,
+   null
+  ],
+  "gen0593:exact": [
+   null,
+   "ValueError"
+  ],
+  "gen0595:exact": [
+   null,
+   null
+  ],
+  "own0002:exact": [
+   null,
+   null
+  ],
+  "own0021:exact": [
+   null,
+   null
+  ],
+  "own0035:exact": [
+   null,
+   null
+  ],
+  "own0037:exact": [
+   null,
+   null
+  ],
+  "own0129:exact": [
+   null,
+   null
+  ],
+  "own0157:exact": [
+   null,
+   null
+  ],
+  "own0160:exact": [
+   null,
+   null
+  ],
+  "own0198:exact": [
+   "the model stops: Could not find <Dot> in scene",
+   null
+  ],
+  "own0281:exact": [
+   null,
+   null
+  ],
+  "own0343:exact": [
+   null,
+   null
+  ],
+  "own0359:exact": [
+   null,
+   null
+  ],
+  "own0399:exact": [
+   null,
+   null
+  ],
+  "own0402:exact": [
+   null,
+   null
+  ],
+  "own0407:exact": [
+   null,
+   null
+  ],
+  "own0416:exact": [
+   null,
+   null
+  ],
+  "own0444:exact": [
+   null,
+   null
+  ],
+  "own0487:exact": [
+   null,
+   null
+  ],
+  "own0493:exact": [
+   null,
+   null
+  ],
+  "own0538:exact": [
+   null,
+   null
+  ],
+  "own0541:exact": [
+   null,
+   null
+  ],
+  "own0552:exact": [
+   null,
+   null
+  ],
+  "own0569:exact": [
+   null,
+   null
+  ],
+  "own0572:exact": [
+   null,
+   null
+  ],
+  "own0576:exact": [
+   null,
+   null
+  ],
+  "own0601:exact": [
+   "two edits with no proven order: Succession at <own0601>:16 (frame) and LaggedStart at <own0601>:18 (",
+   null
+  ],
+  "own0622:exact": [
+   null,
+   null
+  ],
+  "own0626:exact": [
+   null,
+   null
+  ],
+  "own0635:exact": [
+   null,
+   null
+  ],
+  "own0654:exact": [
+   null,
+   null
+  ],
+  "own0657:exact": [
+   null,
+   null
+  ],
+  "own0663:exact": [
+   null,
+   null
+  ],
+  "own0701:exact": [
+   null,
+   null
+  ],
+  "own0715:exact": [
+   "the model stops: Could not find VGroup(<Square>, <Square>, <Star>) in scene",
+   null
+  ],
+  "own0725:exact": [
+   null,
+   null
+  ],
+  "own0729:exact": [
+   null,
+   null
+  ],
+  "own0731:exact": [
+   null,
+   "ValueError"
+  ],
+  "own0746:exact": [
+   null,
+   null
+  ],
+  "own0775:exact": [
+   null,
+   null
+  ],
+  "own0794:exact": [
+   null,
+   null
+  ],
+  "own0846:exact": [
+   null,
+   null
+  ],
+  "own0855:exact": [
+   null,
+   null
+  ],
+  "own0871:exact": [
+   null,
+   null
+  ],
+  "own0875:exact": [
+   null,
+   null
+  ],
+  "gen0012:manim": [
+   null,
+   null
+  ],
+  "gen0023:manim": [
+   null,
+   null
+  ],
+  "gen0030:manim": [
+   "no presence",
+   "NotImplementedError"
+  ],
+  "gen0048:manim": [
+   null,
+   "ValueError"
+  ],
+  "gen0082:manim": [
+   null,
+   null
+  ],
+  "gen0088:manim": [
+   null,
+   null
+  ],
+  "gen0099:manim": [
+   null,
+   null
+  ],
+  "gen0247:manim": [
+   null,
+   null
+  ],
+  "gen0276:manim": [
+   null,
+   null
+  ],
+  "gen0287:manim": [
+   null,
+   "ValueError"
+  ],
+  "gen0366:manim": [
+   "no presence",
+   "NotImplementedError"
+  ],
+  "gen0406:manim": [
+   "no presence",
+   "NotImplementedError"
+  ],
+  "gen0446:manim": [
+   "no presence",
+   "NotImplementedError"
+  ],
+  "gen0460:manim": [
+   null,
+   null
+  ],
+  "gen0468:manim": [
+   "no presence",
+   "NotImplementedError"
+  ],
+  "gen0484:manim": [
+   "the model stops: padding: <palladion.morph.matching.TransformMatchingShapes object at 0x10d480830>",
+   "ValueError"
+  ],
+  "gen0513:manim": [
+   "no presence",
+   "NotImplementedError"
+  ],
+  "gen0563:manim": [
+   null,
+   null
+  ],
+  "gen0572:manim": [
+   null,
+   null
+  ],
+  "gen0593:manim": [
+   null,
+   "ValueError"
+  ],
+  "gen0595:manim": [
+   null,
+   null
+  ],
+  "own0002:manim": [
+   null,
+   null
+  ],
+  "own0021:manim": [
+   null,
+   null
+  ],
+  "own0035:manim": [
+   "no presence",
+   "NotImplementedError"
+  ],
+  "own0037:manim": [
+   null,
+   null
+  ],
+  "own0129:manim": [
+   null,
+   null
+  ],
+  "own0157:manim": [
+   null,
+   null
+  ],
+  "own0160:manim": [
+   null,
+   null
+  ],
+  "own0198:manim": [
+   "no presence",
+   "NotImplementedError"
+  ],
+  "own0281:manim": [
+   null,
+   null
+  ],
+  "own0343:manim": [
+   null,
+   null
+  ],
+  "own0359:manim": [
+   "no presence",
+   "NotImplementedError"
+  ],
+  "own0399:manim": [
+   null,
+   null
+  ],
+  "own0402:manim": [
+   "no presence",
+   "NotImplementedError"
+  ],
+  "own0407:manim": [
+   null,
+   null
+  ],
+  "own0416:manim": [
+   null,
+   null
+  ],
+  "own0444:manim": [
+   null,
+   null
+  ],
+  "own0487:manim": [
+   null,
+   null
+  ],
+  "own0493:manim": [
+   null,
+   null
+  ],
+  "own0538:manim": [
+   null,
+   null
+  ],
+  "own0541:manim": [
+   "no presence",
+   "NotImplementedError"
+  ],
+  "own0552:manim": [
+   "no presence",
+   "NotImplementedError"
+  ],
+  "own0569:manim": [
+   null,
+   null
+  ],
+  "own0572:manim": [
+   "no presence",
+   "NotImplementedError"
+  ],
+  "own0576:manim": [
+   null,
+   null
+  ],
+  "own0601:manim": [
+   "no presence",
+   "NotImplementedError"
+  ],
+  "own0622:manim": [
+   "no presence",
+   "NotImplementedError"
+  ],
+  "own0626:manim": [
+   null,
+   null
+  ],
+  "own0635:manim": [
+   "no presence",
+   "NotImplementedError"
+  ],
+  "own0654:manim": [
+   null,
+   null
+  ],
+  "own0657:manim": [
+   "no presence",
+   "NotImplementedError"
+  ],
+  "own0663:manim": [
+   null,
+   null
+  ],
+  "own0701:manim": [
+   null,
+   null
+  ],
+  "own0715:manim": [
+   "no presence",
+   "NotImplementedError"
+  ],
+  "own0725:manim": [
+   null,
+   null
+  ],
+  "own0729:manim": [
+   null,
+   null
+  ],
+  "own0731:manim": [
+   null,
+   "ValueError"
+  ],
+  "own0746:manim": [
+   null,
+   null
+  ],
+  "own0775:manim": [
+   "no presence",
+   "NotImplementedError"
+  ],
+  "own0794:manim": [
+   null,
+   null
+  ],
+  "own0846:manim": [
+   "no presence",
+   "NotImplementedError"
+  ],
+  "own0855:manim": [
+   "no presence",
+   "NotImplementedError"
+  ],
+  "own0871:manim": [
+   null,
+   null
+  ],
+  "own0875:manim": [
+   null,
+   null
+  ]
+ }
+}
