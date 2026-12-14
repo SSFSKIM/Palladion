@@ -246,6 +246,7 @@ class Call:
         through the source, then the call's journalled edits (`_View._box`)."""
         out = []
         for m in h._carriers():
+            self._refuse_laid_out(m)
             node = m.node
             try:
                 served = self.reads.box(node, which == "anchor")
@@ -256,6 +257,21 @@ class Call:
                 self._note_unserved(f"the box of {m!r}")
             out.append(self.view(m)._box(which))
         return out
+
+    def _refuse_laid_out(self, m) -> None:
+        """A box a layout places: a container's (its solved box) or an item's in one (its slot's
+        origin), which the build solves and the served box, read from the nodes' transforms
+        alone, does not hold."""
+        from palladion.layout import measure
+        from palladion.mobject.membership import owner_of
+
+        o = m
+        while o is not None and not measure.is_container(o):
+            o = owner_of(o)
+        if o is not None:
+            where = "a layout container" if o is m else f"an item of the layout container {o!r}"
+            self.refuse(UpdaterRefused(f"{self.who()} reads the box of {m!r}, {where}, while it steps; its box is "
+                                       "where the layout places it, which the bake does not read yet."))
 
     def reduced(self, h, take_min: bool, dim: int):
         from palladion.mobject.values import Lin, lin_reduce

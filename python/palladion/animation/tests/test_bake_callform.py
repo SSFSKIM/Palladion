@@ -863,3 +863,18 @@ def test_a_collections_own_style_carries_from_call_to_call_and_from_a_do():
     b.call(d, [(lambda m: seen.append(m.get_stroke_color(background=True)), None)], 4)
     assert [c.to_hex() for c in seen] == [PURE_RED.to_hex(), PURE_BLUE.to_hex(), PURE_RED.to_hex()]
     assert g.get_fill_color().to_hex() == WHITE.to_hex()
+
+
+@pytest.mark.parametrize("verb, of", [("next_to", "item"), ("move_to", "item"), ("move_to", "row")])
+def test_a_box_a_layout_places_is_refused_by_name(verb, of):
+    """An item's box in a layout is at its slot (the layout's origin for it) and a container's is
+    its solved box: neither is in the served box, so a read of either is refused."""
+    from palladion.layout import Flex
+
+    a, b, c = dot("a"), dot("b"), dot("c")
+    row = Flex(a, b, key="row")
+    row.layout(gap=0.5)
+    target = b if of == "item" else row
+    with pytest.raises(UpdaterRefused, match=r"reads the box of .*, (an item of the layout container|a layout "
+                                             r"container).* while it steps; its box is where the layout places it"):
+        step(c, lambda m: getattr(m, verb)(target))
