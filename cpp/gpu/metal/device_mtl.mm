@@ -440,7 +440,7 @@ public:
     bool submissionTiming = false;  // DeviceOptions::submissionTiming: off, no interval is read from the feedback
     uint64_t removalsHeld() const override {
         std::lock_guard<std::mutex> pl(parkM);
-        uint64_t n = removed.size();
+        uint64_t n = 0;
         for (const auto& [s, v] : parked) n += v.size();
         return n;
     }
@@ -488,20 +488,16 @@ private:
     // The lifetime rule (binding): an object named by a residency-set removal that is not yet committed stays alive
     // until that commit has returned. The SDK headers state neither that a residency set retains its allocations nor
     // how long a removed one must live, so the backend holds the reference itself. It keeps it longer than the rule
-    // asks, through the completion of the next submission committed after the removal, so that no queue commit (nor
-    // Apple's GPU validation, which walks the heaps at a commit) meets an object released while a set named it. A
-    // defensive order (item G of the plan's M3), not a claimed fix of the crash another lane saw.
-    // `removing` under resM (its removal not yet committed); `removed` and `parked` under parkM (committed; then
-    // claimed by the next submission, whose completion releases them). The close releases what is left.
+    // asks: through the completion of every submission committed before the removal's commit (the last one submitted
+    // then), so that no committed buffer still running (nor Apple's GPU validation, which walks the heaps at a commit)
+    // meets an object released while a set named it; with nothing in flight then, at once, at the end of the reclaim
+    // step that committed it. Never longer: a release that waited for a later submission would keep memory the core
+    // was told is free (item G of the plan's M3, a defensive order, not a claimed fix of the crash another lane saw).
+    // `removing` under resM (its removal not yet committed); `parked` under parkM (committed, by the last serial
+    // submitted at its commit). The close releases what is left.
     std::vector<id> removing;
     mutable std::mutex parkM;
-    std::vector<id> removed;
     std::vector<std::pair<Serial, std::vector<id>>> parked;
-    // A submission about to be committed claims every removal committed before it (under parkM).
-    void claimRemoved(Serial serial) {
-        std::lock_guard<std::mutex> pl(parkM);
-        if (!removed.empty()) parked.emplace_back(serial, std::move(removed)), removed.clear();
-    }
     // A completed submission releases what it claimed, outside every lock (their deallocation may take a while).
     void releaseParked(Serial done) {
         std::vector<std::pair<Serial, std::vector<id>>> go;
@@ -537,8 +533,7 @@ private:
         residencyDirty = false;
         if (!removing.empty()) {
             std::lock_guard<std::mutex> pl(parkM);
-            removed.insert(removed.end(), std::make_move_iterator(removing.begin()),
-                           std::make_move_iterator(removing.end()));
+            parked.emplace_back(lastSubmitted.load(), std::move(removing));
             removing.clear();
         }
     }
@@ -803,7 +798,6 @@ MtlBackend::~MtlBackend() {
         // Released inside this pool: their deallocation autoreleases. The removals still held (item G) go first: no
         // submission is left to complete, and the set goes below.
         removing.clear();
-        removed.clear();
         parked.clear();
         mems.clear();
         textures.clear();
@@ -974,8 +968,11 @@ Serial MtlBackend::free(const Allocation& a) {
 // used only by completed work.
 void MtlBackend::reclaim() {
     Pool pool;
-    std::lock_guard<std::mutex> rl(resM);
-    commitResidency();
+    {
+        std::lock_guard<std::mutex> rl(resM);
+        commitResidency();
+    }
+    releaseParked(doneSerial.load());  // what no submission still in flight was committed with goes now
 }
 
 TextureFootprint MtlBackend::footprint(const TextureDesc& d) {
@@ -1769,7 +1766,6 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     }
     const Serial serial = rec->serial;
     const bool timing = submissionTiming;
-    claimRemoved(serial);  // what free() removed stays alive until this submission completes
     if (throwAt == Throw::BeforeCommit) throw std::runtime_error("the Metal submit threw before its commit (testing: ThrowSubmission)");
     for (size_t i = 0; i < commits.size(); ++i) {
         std::shared_ptr<Feedback> fb = feedback;
