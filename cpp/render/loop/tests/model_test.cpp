@@ -536,6 +536,37 @@ TEST(NamedCase, CrossInstanceReader) {
   }
 }
 
+// hold-then-retry-same-frame (the plan author, from N2's M3d checkpoint): an attempt holds the readback chunk of an
+// output root written in an earlier segment; a later judged segment overflows; the carried retry on the same frame
+// needs a readback. Either its growth was sized to include the held chunk and it records, or its readback is refused
+// at record, uncounted, and the attempt goes cold (S4) onto a fresh frame, the held chunk discarded with the old one.
+WorldConfig holdThenRetrySameFrame(bool growthCoversHold) {
+  WorldConfig w = world(growthCoversHold ? "hold-then-retry-same-frame/growth-covers-hold"
+                                         : "hold-then-retry-same-frame/refused-at-record",
+                        6);
+  JobPlan j = job(1, 1);
+  j.positions[0].frame = UnitPlan{2, 2, 1, true, 3};  // two segments; the second overflows, needing 3
+  j.positions[0].frame.holdChunk = 1;                  // held from the first segment on
+  if (growthCoversHold) j.positions[0].frame.carryGrowth = 2;  // 3 - 2, plus the held chunk
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(NamedCase, HoldThenRetrySameFrame) {
+  const Result g = run(holdThenRetrySameFrame(true));
+  ASSERT_TRUE(g.ok) << g.violation;
+  EXPECT_TRUE(g.complete);
+  EXPECT_GT(g.witness.heldRecorded, 0u);
+  EXPECT_EQ(g.witness.heldRefusals, 0u);
+  EXPECT_EQ(g.witness.ends, std::set<std::string>{"none;"});
+  const Result r = run(holdThenRetrySameFrame(false));
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.heldRefusals, 0u);
+  EXPECT_EQ(r.witness.heldRecorded, 0u);
+  EXPECT_GT(r.witness.colds, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+
 // fits-only-cold: a head that fits the device only without its carry.
 WorldConfig fitsOnlyCold() {
   WorldConfig w = world("fits-only-cold", 3);

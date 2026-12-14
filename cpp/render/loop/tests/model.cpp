@@ -774,7 +774,13 @@ void World::execPool(Core& core, const Effect& e) {
         post(d);
         break;
       }
-      if (it->second.fragmented && e.unit < inst.continues.size() && inst.continues[e.unit] >= 0) {
+      const bool carried = e.unit < inst.continues.size() && inst.continues[e.unit] >= 0;
+      // A carried retry's readback on a frame holding an earlier chunk: refused at record, uncounted, unless the
+      // reservation has room for its need beside the held chunk.
+      const bool heldShort = carried && it->second.held && e.unit < inst.plans.size() &&
+                             it->second.bytes < std::max(inst.plans[e.unit].demand, inst.plans[e.unit].bytes) + it->second.held;
+      if (heldShort) ++witness_.heldRefusals;
+      if ((it->second.fragmented || heldShort) && carried) {
         ++witness_.bindRefusals;
         r.refusal = Refusal::Bind;
         post(r);
@@ -794,6 +800,8 @@ void World::execPool(Core& core, const Effect& e) {
       rec.segments = e.unit < inst.plans.size() ? inst.plans[e.unit].segments : 1;
       rec.overflow = e.unit < inst.plans.size() && inst.plans[e.unit].overflow;
       rec.demand = e.unit < inst.plans.size() ? inst.plans[e.unit].demand : 0;
+      rec.holdChunk = e.unit < inst.plans.size() && !carried ? inst.plans[e.unit].holdChunk : 0;
+      if (carried && it->second.held) ++witness_.heldRecorded;
       rec.publishes = e.unit < inst.publishes.size() ? inst.publishes[e.unit] : std::nullopt;
       rec.stream = streamOfJob(core.jobOf(e.att));
       if (rec.publishes) {
@@ -1122,6 +1130,8 @@ void World::deliver(Core& core) {
           if (pit == products.end() || pit->second.state == Product::State::Failed) o = Outcome::Invalidated;
         }
       const bool last = sg.segment + 1 == r.segments;
+      if (sg.segment == 0 && !last && r.holdChunk && !s.errors)
+        if (auto fit = frames.find(r.frame); fit != frames.end()) fit->second.held = std::max(fit->second.held, r.holdChunk);
       if (o == Outcome::Completed && last && r.overflow) {
         d.retry = true;
         d.demand = r.demand;
@@ -1499,7 +1509,7 @@ void World::digest(std::vector<std::uint64_t>& w) const {
   }
   w.push_back(0x6666);
   for (const auto& [id, f] : frames)
-    w.insert(w.end(), {id, f.att, f.bytes, std::uint64_t(f.released | f.fragmented << 1), f.liveRecs, f.growReq, f.growBytes});
+    w.insert(w.end(), {id, f.att, f.bytes, std::uint64_t(f.released | f.fragmented << 1), f.liveRecs, f.growReq, f.growBytes, f.held});
   w.push_back(nextFrame);
   w.push_back(frameUsed);
   for (Req r : roomWaiters) w.push_back(r);

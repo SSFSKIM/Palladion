@@ -37,6 +37,10 @@ struct UnitPlan {
   bool overflow = false;
   std::uint64_t demand = 0;
   std::uint64_t carryGrowth = 0;  // a carried retry's growth (its kept slots stay): 0 is demand - bytes
+  // A readback chunk held from its first segment on (an output root whose last write is in that segment): out of
+  // reuse and charged to the frame's reservation until the frame goes, so a carried retry's readback on the same
+  // frame is refused at record (uncounted) unless the frame has room beyond it (N2's M3d holdReadback).
+  std::uint64_t holdChunk = 0;
 };
 
 struct PositionPlan {
@@ -97,7 +101,8 @@ struct Witness {
                 parkedSubmits = 0, retries = 0, commits = 0, failedJobs = 0, completedJobs = 0, readerWaits = 0,
                 transferCopies = 0, uncommittedCopies = 0, refusedCarriers = 0, revokedWhilePreparing = 0,
                 revokedAfterGrant = 0, cancelledButCommitted = 0, lateVerdicts = 0, doneOutstanding = 0,
-                donePendingNext = 0, trustedPastDone = 0, mappedFallbacks = 0;
+                donePendingNext = 0, trustedPastDone = 0, heldRefusals = 0, heldRecorded = 0,
+                mappedFallbacks = 0;
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
 };
@@ -130,6 +135,7 @@ class World {
     AttemptId att = 0;
     std::uint64_t bytes = 0;
     bool released = false, finished = false, fragmented = false;
+    std::uint64_t held = 0;  // a readback chunk held in it
     std::uint32_t liveRecs = 0;
     std::uint64_t order = 0;
     Req growReq = 0;  // a growth waiting
@@ -148,6 +154,7 @@ class World {
     std::vector<std::pair<Key, std::uint64_t>> reads;
     bool overflow = false;
     std::uint64_t demand = 0;
+    std::uint64_t holdChunk = 0;
     std::int32_t surface = -1;
     std::uint32_t stream = 0;
     bool doneSent = false;
