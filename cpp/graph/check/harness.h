@@ -59,6 +59,7 @@ struct Capture {
 };
 
 struct Outcome {
+  std::uint64_t gpu_ns = 0, reserved = 0;
   std::string error;              // empty when the run planned, instantiated, recorded and completed
   std::vector<Capture> captures;  // per Output and Ids root, in the plan's root order
   std::vector<std::string> chains;          // the fused forms the instance took

@@ -8,6 +8,8 @@
 // untimed by the gate's rules (no tools/measure), each line naming the validation the device reports.
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <map>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -60,6 +62,73 @@ Exec exec(gpu::Device& d) {
     }                                                      \
     EXPECT_TRUE(testkit::noErrors(*d));                    \
   }
+
+// Private spike: same synthetic signal, same final RGBA32F readback in each arm.
+TEST(StreamCost, Compare) {
+  auto opts = testkit::options();
+  opts.submissionTiming = true;
+  PLD_GPU_OPEN(d, opts);
+  ASSERT_TRUE(testkit::unvalidated(*d));
+  std::printf("native %s %s\n", testkit::executor().c_str(),testkit::validationTag(*d).c_str());
+  auto ex = exec(*d);
+  Registry reg(*world());
+  register_shutter(reg);
+  ex.registry = reg.freeze();
+  std::string err;
+  ex.pipelines = Pipelines::warm(*ex.registry, *d, ex.pipelines.get(), &err);
+  ASSERT_TRUE(ex.pipelines) << err;
+  for (unsigned width : {1920u,3840u}) for (unsigned steps : {1u,8u}) {
+    std::vector<std::string> arms = steps == 1 ? std::vector<std::string>{"stored","singleton"} :
+      std::vector<std::string>{"stored","ordered","reuse","stream","local"};
+    std::vector<unsigned char> ref;
+    std::map<std::string,std::vector<double>> times;
+    std::map<std::string,std::uint64_t> reservations;
+    for (unsigned round=0;round<11;round++) {
+      std::rotate(arms.begin(),arms.begin()+1,arms.end());
+      for (auto& arm:arms) {
+        check::Run r;
+        r.name=arm;
+        r.width=width;
+        r.height=width*9/16;
+        r.shutter_steps=steps;
+        r.reuse_scratch=arm=="reuse"||arm=="stream";
+        r.threads=false;
+        const bool fused=arm=="singleton" || arm=="local";
+        r.tuning={{"unfused", !fused},{"lists_per_frame",1},{"stream_steps",arm=="stream"||arm=="ordered"}};
+        r.build=[&](const RegistrySnapshot& reg) {
+          GraphBuilder b(reg);
+          std::vector<Input> layers;
+          for(unsigned i=0;i<steps;i++) layers.push_back(Input::of(b.add("g.layers",{Value::u32(i*5%steps)})));
+          const auto p=b.add("g.shutter",{}, {layers});
+          b.picture(p);
+          b.root(RootKind::Output,b.add("g.encode",{},{{Input::of(p)}}));
+          return b.build();
+        };
+        const auto o=execute(ex,r);
+        ASSERT_TRUE(o.error.empty()) << o.error;
+        ASSERT_EQ(o.chains.size(),fused?1u:0u);
+        ASSERT_EQ(o.count(".resolve"),fused?0u:steps);
+        ASSERT_EQ(o.own_textures,fused?0u:r.reuse_scratch?1u:steps);
+        ASSERT_EQ(o.segments,1u);
+        ASSERT_EQ(o.units,1u);
+        ASSERT_EQ(o.captures.size(),1u);
+        const auto& bytes=o.captures.front().bytes;
+        ASSERT_EQ(bytes.size(),width*r.height*16ull);
+        if(ref.empty())ref=bytes;
+        ASSERT_TRUE(ref==bytes) << arm;
+        ASSERT_GT(o.gpu_ns,0u);
+        if(round)times[arm].push_back(o.gpu_ns*1e-6);
+        reservations[arm]=o.reserved;
+      }
+    }
+    for(auto& [arm,t]:times){
+      std::sort(t.begin(),t.end());
+      std::printf("shutter-cost %u %u %-9s reserved %llu gpu-ms %.4f [%.4f,%.4f] identical\n",
+        width,steps,arm.c_str(),(unsigned long long)reservations[arm],(t[4]+t[5])/2,t.front(),t.back());
+    }
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
+}
 
 PLD_ARM(Shutter, shutter_arm)
 PLD_ARM(Fusion, fusion_arm)
