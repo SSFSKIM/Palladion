@@ -34,15 +34,6 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 add_compile_options(
   "$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-ffp-contract=off;-fno-fast-math>")
 
-# Linux links with lld (cmake/toolchain.cmake finds it): the same linker on every Linux host, a
-# faster link than GNU ld's, and the linker that hot-path layout work in the release build targets
-# (a symbol ordering file; shuffled sections for timing over randomised placements). It compiles
-# nothing differently; the linked code is placed differently. Set here rather than as a toolchain
-# _INIT flag so that a build directory configured before this line takes it too.
-if(PALLADION_LLD)
-  add_link_options("--ld-path=${PALLADION_LLD}")
-endif()
-
 # The build epoch. Raise it when objects or cache entries made earlier cannot be
 # trusted (2: depfiles that named other checkouts). It is part of every C/C++
 # and Rust compile command, so every existing build directory recompiles all of
