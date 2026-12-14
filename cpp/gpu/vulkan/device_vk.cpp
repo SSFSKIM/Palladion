@@ -415,7 +415,9 @@ public:
         switch (h) {
             case Hook::FailSubmission: armFail = true; return true;
             case Hook::LoseCompletionSignal: armLose = true; return true;
-            case Hook::LoseDevice: armLoseDevice = true; return true;
+            case Hook::LoseDevice: armLoseDevice = VK_ERROR_DEVICE_LOST; return true;
+            case Hook::LoseDeviceUnknownResult: armLoseDevice = VK_ERROR_UNKNOWN; return true;
+            case Hook::RefuseSubmission: armRefuse = true; return true;
             case Hook::DropFeedback: return false;  // Metal's: Vulkan has no commit feedback
         }
         return false;
@@ -545,13 +547,14 @@ private:
         std::vector<CmdSet> glue;
         VkQueryPool timing = VK_NULL_HANDLE;  // the submission's GPU interval: queries 0 (its start) and 1 (its end)
         bool fail = false, lose = false;
-        bool loseDevice = false;  // testing (LoseDevice): the device is taken as lost as this one completes
+        VkResult loseDevice = VK_SUCCESS;  // testing (LoseDevice): the wait's result taken as this one completes
         bool queued = false;      // given to the queue (a submission made after a loss never is)
         std::string what;  // a failure's verdict
     };
     std::deque<Flight> flights;
     std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
-    bool armFail = false, armLose = false, armLoseDevice = false;
+    bool armFail = false, armLose = false, armRefuse = false;
+    VkResult armLoseDevice = VK_SUCCESS;
     // The device was lost: set by the completion thread under `m` as it learns of it. A submission made after is not
     // given to the queue; the completion thread fails it.
     bool lost = false;
@@ -1974,11 +1977,13 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         add(e.cb);
         f.glue.push_back(e);
     }
+    bool refuse = false;
     {
         std::lock_guard<std::mutex> l(m);
         f.fail = std::exchange(armFail, false);
         f.lose = std::exchange(armLose, false);
-        f.loseDevice = std::exchange(armLoseDevice, false);
+        f.loseDevice = std::exchange(armLoseDevice, VK_SUCCESS);
+        refuse = std::exchange(armRefuse, false);
         if (f.fail) f.what = "the device failed the submission (testing::failSubmission)";
     }
     VkSemaphoreSubmitInfo sig{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
@@ -1990,7 +1995,8 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     si.pCommandBufferInfos = cbs.data();
     si.signalSemaphoreInfoCount = f.lose ? 0 : 1;  // testing: a lost completion signal (the watchdog's case)
     si.pSignalSemaphoreInfos = &sig;
-    const VkResult r = vkQueueSubmit2(queue, 1, &si, VK_NULL_HANDLE);
+    // testing (RefuseSubmission): the queue refuses this batch, as a driver out of memory would; it is not called.
+    const VkResult r = refuse ? VK_ERROR_OUT_OF_DEVICE_MEMORY : vkQueueSubmit2(queue, 1, &si, VK_NULL_HANDLE);
     f.queued = r == VK_SUCCESS;
     if (r != VK_SUCCESS) {
         f.what = "vkQueueSubmit2 failed (" + std::to_string(int(r)) + ")";
@@ -2082,7 +2088,7 @@ void VkBackend::complete() {
         const uint64_t sight = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                             std::chrono::steady_clock::now().time_since_epoch())
                                             .count());
-        if (r == VK_SUCCESS && f->loseDevice) r = VK_ERROR_DEVICE_LOST;  // testing: lost as it completes (LoseDevice)
+        if (r == VK_SUCCESS && f->loseDevice != VK_SUCCESS) r = f->loseDevice;  // testing: lost as it completes
         if (r == VK_ERROR_DEVICE_LOST) {
             std::vector<CmdSet> sets;
             std::deque<Flight> gone;

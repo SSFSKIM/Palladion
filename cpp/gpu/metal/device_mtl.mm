@@ -375,6 +375,8 @@ public:
             case Hook::LoseCompletionSignal: armLose = true; return true;
             case Hook::DropFeedback: armDrop = true; return true;
             case Hook::LoseDevice: armLoseDevice = true; return true;
+            case Hook::LoseDeviceUnknownResult:
+            case Hook::RefuseSubmission: return false;  // Vulkan's
         }
         return false;
     }

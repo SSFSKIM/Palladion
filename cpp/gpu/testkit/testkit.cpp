@@ -273,10 +273,16 @@ std::vector<int64_t> observerLateness(Device& d) { return detail::backendOf(d).o
 
 bool armNext(Device& d, Hook h) {
     using H = detail::BackendImpl::Hook;
-    return detail::backendOf(d).armNext(h == Hook::FailSubmission         ? H::FailSubmission
-                                        : h == Hook::LoseCompletionSignal ? H::LoseCompletionSignal
-                                        : h == Hook::LoseDevice           ? H::LoseDevice
-                                                                          : H::DropFeedback);
+    H to = H::DropFeedback;
+    switch (h) {
+        case Hook::FailSubmission: to = H::FailSubmission; break;
+        case Hook::LoseCompletionSignal: to = H::LoseCompletionSignal; break;
+        case Hook::DropFeedback: to = H::DropFeedback; break;
+        case Hook::LoseDevice: to = H::LoseDevice; break;
+        case Hook::LoseDeviceUnknownResult: to = H::LoseDeviceUnknownResult; break;
+        case Hook::RefuseSubmission: to = H::RefuseSubmission; break;
+    }
+    return detail::backendOf(d).armNext(to);
 }
 
 uint64_t fullBarriers(Device& d) { return detail::backendOf(d).fullBarriers(); }
