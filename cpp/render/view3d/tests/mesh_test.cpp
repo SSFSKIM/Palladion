@@ -88,6 +88,22 @@ void expect_refusal(MeshCache& cache, const ir::Hash& hash, const ResourceFn& re
   }
 }
 
+TEST(View3dMesh, TrimMakesSpaceForAnotherSceneWithoutEvictingHeldGeometry) {
+  gpu::DeviceOptions o;
+  o.budgets.resident = 1024;  // two pairs of 256-byte allocations
+  auto trace = TraceDevice::create(DeviceClass::VulkanCore, o);
+  MeshCache cache(trace->device());
+  auto triangle = [](double x) { return mesh({0,0,0, x,0,0, 0,1,0}, {0,1,2}); };
+  const auto a = triangle(1), b = triangle(2), c = triangle(3);
+  auto held = cache.get(ir::blake3(a), resource(a));
+  std::weak_ptr<const ResidentMesh> cold = cache.get(ir::blake3(b), resource(b));
+  expect_refusal(cache, ir::blake3(c), resource(c), trace->device().residentBudget().name());
+  cache.trim_unused();
+  EXPECT_TRUE(cold.expired());
+  EXPECT_EQ(cache.get(ir::blake3(a), {}), held);
+  EXPECT_EQ(cache.get(ir::blake3(c), resource(c))->index_count, 3u);
+}
+
 TEST(View3dMesh, MalformedOrMissingResourceNeverReachesTheDevice) {
   auto trace = TraceDevice::create(DeviceClass::VulkanCore);
   MeshCache cache(trace->device());
