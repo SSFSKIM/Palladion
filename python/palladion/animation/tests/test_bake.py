@@ -180,9 +180,44 @@ def test_a_read_the_source_cannot_give_stays_traced_and_raises_where_used():
             m.shift(C.RIGHT * dt)
 
     source = _Fixed({})  # nothing is a number: every value varies
-    with bake._redirected([d]), pytest.raises(DiagnosticError, match="TIME_VARYING_READ") as e:
+    with bake._redirected([d]), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as e:
         bake.Builder(source).call(d, [(step, 0.1)], 0)
-    assert "test_bake.py" in str(e.value)  # the author's line
+    msg = str(e.value)
+    # the updater and its line, the value as it is read, and what it reads
+    assert "the updater step at test_bake.py:" in msg and "as a number (bool()) while it steps, which reads " in msg
+    assert "of Dot['d'], a value another clip animates before or within the bake's window" in msg
+
+
+def test_a_property_written_from_a_value_the_source_cannot_give_is_refused_by_name():
+    d, e = dot("d"), dot("e", 0.0, 1.0)
+
+    def follow(m):
+        m.set_y(e.get_y())  # e's y, which varies: the write carries it
+
+    source = _Fixed({(k, p): v for k in ("d", "e") for p, v in (("rotation", (0.0, 0.0, 0.0, 1.0)),
+                                                              ("angle", (0.0,)), ("scale", (1.0, 1.0, 1.0)))})
+    source.values[("d", "translation")] = (0.0, 0.0, 0.0)
+    with bake._redirected([d, e]), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as err:
+        bake.Builder(source).call(d, [(follow, None)], 0)
+    msg = str(err.value)
+    assert "the updater follow at test_bake.py:" in msg
+    assert "writes translation of Dot['d'] from " in msg and "which reads the anchor box of Dot['e']" in msg
+
+
+def test_a_concrete_read_in_an_updater_that_traces_keeps_root_i1s_refusal(pld_ir):
+    """Outside a bake (the admission's own run of the updater) a concrete use of a value
+    that varies with time is root I1's `TIME_VARYING_READ`, as it was."""
+    d = dot("d")
+
+    def step(m, dt):
+        if m.get_x() > 0:
+            m.shift(C.RIGHT * dt)
+
+    d.add_updater(step)
+    s = scene(d, timeline=Sequential(Wait(0.3)))
+    with bake._withheld(), pytest.raises(Exception, match="TIME_VARYING_READ: bool\\(\\) of a value that varies "
+                                                          "with time"):
+        s.to_wire()
 
 
 # -- acceptance 2: traced and baked agree --------------------------------------------------------
@@ -220,9 +255,11 @@ def test_a_step_reading_an_animated_property_raises_at_its_line(pld_ir):
 
     d.add_updater(follow)
     s = scene(d, e, timeline=Sequential(e.animate.shift(C.RIGHT), Wait(0.3)))
-    with pytest.raises(DiagnosticError, match="TIME_VARYING_READ") as err:
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as err:
         bake.record(s)
-    assert "test_bake.py" in str(err.value)
+    msg = str(err.value)
+    assert "the updater follow at test_bake.py:" in msg and "as a number (bool()) while it steps" in msg
+    assert "which reads " in msg and "of Dot['e']" in msg
 
 
 # -- acceptance 17: the solve whatever the order route ---------------------------------------------
@@ -555,7 +592,7 @@ def test_a_call_the_line_cannot_serve_is_left_pending_and_made_by_the_bake_at_fr
     d.add_updater(_reads_varying(log), call_updater=True)
     assert log == [0] and [p.verb for p in updaters.pending_calls(d)] == ["add_updater(..., call_updater=True)"]
     s = scene(d, timeline=Sequential(Wait(0.3)))
-    with bake.forced(s), pytest.raises(DiagnosticError, match="TIME_VARYING_READ"):
+    with bake.forced(s), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ"):
         bake.record(s)
     assert log == [0, 1]  # the line's attempt, then the loop's call at frame 0, before the first frame's
 

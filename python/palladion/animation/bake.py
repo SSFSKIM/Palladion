@@ -957,7 +957,8 @@ class Builder:
         who = [None]
         _CALL.family = fam
         try:
-            with _redirected([handle]), running.concrete(reads), _guards(lambda: _updater_name(who[0])):
+            with _redirected([handle]), running.concrete(reads), _guards(lambda: _updater_name(who[0])), \
+                    _animated_reads(lambda: _updater_name(who[0])):
                 for fn, dt in steps:
                     who[0] = fn
                     _STEP.fn = fn
@@ -986,7 +987,7 @@ class Builder:
         reads = running.ConcreteReads(self.source)
         _CALL.family = fam
         try:
-            with running.concrete(reads), _guards(lambda: item._text()):
+            with running.concrete(reads), _guards(lambda: item._text()), _animated_reads(lambda: item._text()):
                 _CALL.base = sys._getframe()
                 try:
                     item.fn(*item.args, **item.kwargs)
@@ -1040,14 +1041,96 @@ def _value(c, s, fn, node, frame: int) -> tuple:
         vals = tuple(c.value(1.0, tuple(s)))
     out = []
     for k, x in enumerate(vals):
-        if running.varies(x):
+        if running.varies(x) and x.has_time:
             site = _site(fn)
-            raise _diagnostic("TIME_VARYING_READ",
-                              f"{_updater_name(fn)} writes {c.prop} of {_node_text(node)} from a value that varies "
-                              f"with time ({x._shown()}): a value a clip other than the bake writes before or within "
-                              "its window. Set the property outright in the step, from the step's own state.", site)
+            raise _diagnostic("BAKE_ANIMATED_READ",
+                              f"{_updater_name(fn)} at {_where(site) if site else 'an unknown line'} writes {c.prop} of "
+                              f"{_node_text(node)} from {x._shown()}, which reads {_reads_text(x)}, a value another "
+                              "clip animates before or within the bake's window; the bake records numbers each "
+                              "frame.", site)
+        if running.varies(x):  # a runtime input, which no build gives as a number
+            site = _site(fn)
+            raise _diagnostic("RUNTIME_INPUT_READ",
+                              f"{_updater_name(fn)} writes {c.prop} of {_node_text(node)} from a value that depends "
+                              f"on a runtime input ({x._shown()}); a baked table holds numbers.", site)
         out.append(float(x))
     return tuple(out)
+
+
+def _reads_text(x) -> str:
+    """What `x` reads that varies with time, for a refusal: the properties it reads (of
+    which node), the scene's time."""
+    from palladion.expr import leaves
+    from palladion.ir.schema_fb import ExprOp as Op
+
+    out: list = []
+    for leaf in leaves(x):
+        if leaf.op == Op.Time:
+            text = "the scene's time"
+        elif leaf.op == Op.Read:
+            t = leaf.owner
+            node = getattr(t, "node", None)
+            if getattr(t, "channel", None) == "property" and node is not None:
+                text = f"{_prop_name(node, t.property)} of {_node_text(node)}"
+            elif node is not None:
+                text = f"the {str(t.channel).replace('_', ' ')} of {_node_text(node)}"
+            else:
+                continue
+        else:
+            continue
+        if text not in out:
+            out.append(text)
+    return ", ".join(out) if out else "a value that varies with time"
+
+
+def _prop_name(node, pid: int) -> str:
+    from palladion.core.nodes import Prop
+
+    for k in type(node).__mro__:
+        for name, v in vars(k).items():
+            if isinstance(v, Prop) and v.pid == pid:
+                return name
+    return f"property {pid}"
+
+
+@contextlib.contextmanager
+def _animated_reads(who):
+    """While the author's code runs in a baked call: a concrete use (`float()`, `bool()`, an
+    `if`) by the author's own line of a value that varies with time is `BAKE_ANIMATED_READ`,
+    naming the updater, its line, the value and what it reads. SDK code's own concrete uses
+    keep root I1's refusal, which it may read."""
+    from palladion.expr import Expr
+
+    real = Expr.__dict__["_concrete"]
+
+    def concrete(self, what: str, hint: str = ""):
+        if self.has_time:
+            f = sys._getframe(1)
+            while f is not None and f.f_code.co_filename in _GUARD_FILES:  # the guard's own (a tuple's too)
+                f = f.f_back
+            if f is not None and _author_frame(f):
+                site = (f.f_code.co_filename, f.f_lineno)
+                raise _diagnostic("BAKE_ANIMATED_READ",
+                                  f"{who()} at {_where(site)} uses {self._shown()} as a number ({what}) while it "
+                                  f"steps, which reads {_reads_text(self)}, a value another clip animates before or "
+                                  "within the bake's window; the bake records numbers each frame.", site)
+        return real(self, what, hint)
+
+    Expr._concrete = concrete
+    try:
+        yield
+    finally:
+        Expr._concrete = real
+
+
+def _guard_files() -> frozenset:
+    import palladion.core.nodes as N
+    import palladion.expr as X
+
+    return frozenset((X.__file__, N.__file__))
+
+
+_GUARD_FILES = _guard_files()
 
 
 def _site(fn):

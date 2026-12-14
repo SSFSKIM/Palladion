@@ -29,8 +29,8 @@ from . import golden
 from .test_bake import _Fixed, baked, dot, scene
 
 FPS = 10
-# the code of the bake's refusal of a read that varies with time (one place to change it)
-ANIMATED_READ = "TIME_VARYING_READ"
+# the code of the bake's refusal of a read that varies with time
+ANIMATED_READ = "BAKE_ANIMATED_READ"
 
 
 def xs(got, key="translation"):

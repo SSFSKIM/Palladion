@@ -151,6 +151,11 @@ severity = "error"
 summary = "A Python stepped bake's step wrote a node of an object a play animates, while the play runs, by a path other than the play's copies (the real object through a captured name, or another object's updater). Manim's play rewrites the object from its copies each frame, so the release draws the play's value there and not the write. The message names the updater and its line, the node and property written, the frame and the play."
 fix = "No form of this builds yet: this build does not yet drop a write that the play rewrites in the same frame."
 
+[BAKE_ANIMATED_READ]
+severity = "error"
+summary = "A Python stepped bake's step read a value that another clip animates before or within the bake's window (a tracker a play drives, time(), or a property a clip writes), and used it as a number or wrote a property from it. The bake records numbers each frame, and this build does not yet give a step such a value. The message names the updater and its line, the value read and the property."
+fix = "No form of this builds yet: a stepped bake's step is not yet given a value another clip animates in its window."
+
 # -- V7, the plots: a plane with no ranges whose two forms can differ under the camera.
 
 [PLANE_LINES_END_IN_VIEW]
