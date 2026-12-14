@@ -33,8 +33,24 @@ case $HOST in cpu-retake|mini-retake) [ -n "${M3C_PK:-}" ] || { echo "line: $HOS
 M3C=$ROOT/build/release/bin/pld-scene; M3B=$BASE/build/release/bin/pld-scene
 LIMIT=16; case $HOST in mini|mini-retake) LIMIT=4 ;; esac
 load() { if [ -r /proc/loadavg ]; then cut -d' ' -f1 /proc/loadavg; else sysctl -n vm.loadavg | awk '{print $2}'; fi; }
+# M3C_RETAKE_END (HH:MM:SS, UTC, today): no row starts at or after it, and a gate waiting reaches it and
+# stops; the line then stops with exit 4, the rows already ended kept. Set it to a booking's hard end
+# less the longest row, so the row in flight ends inside the booking. Unset: no end.
+END_AT=
+if [ -n "${M3C_RETAKE_END:-}" ]; then
+  END_AT=$(date -u -d "$(date -u +%F) $M3C_RETAKE_END" +%s 2>/dev/null ||
+           date -u -j -f "%Y-%m-%d %H:%M:%S" "$(date -u +%F) $M3C_RETAKE_END" +%s 2>/dev/null) ||
+    { echo "line: M3C_RETAKE_END is HH:MM:SS, not $M3C_RETAKE_END" >&2; exit 2; }
+fi
+past_end() {
+  [ -n "$END_AT" ] && [ "$(date -u +%s)" -ge "$END_AT" ] || return 0
+  echo "[$(date -u +%H:%M:%SZ)] the end, $M3C_RETAKE_END, is reached: stopping before $1"
+  [ -z "${M3C:-}" ] || stamp "$M3C" "$ROOT"; [ -z "${M3B:-}" ] || [ ! -e "$M3B" ] || stamp "$M3B" "$BASE"
+  touch "$OUT/stopped"; exit 4
+}
 gate() {
   for i in $(seq 1 120); do
+    past_end "${1:-a row}"
     l=$(load); awk -v l="$l" -v m=$LIMIT 'BEGIN{exit !(l < m)}' && return 0
     [ "$i" = 1 ] && { echo "[$(date -u +%H:%M:%SZ)] gate: load $l, waiting for below $LIMIT"; }
     sleep 30
@@ -60,7 +76,7 @@ build_in() {  # build_in <checkout>: its pld-scene, incremental; the line stops 
 }
 row() {  # row <name> <binary> <package> <steps> [flags]
   local name=$1 bin=$2 pkg=$3 steps=$4; shift 4
-  gate
+  gate "$name"
   echo "[$(date -u +%H:%M:%SZ)] START $name load $(load)"
   tools/measure "$bin" cost "$PK/$pkg.pldn" --steps "$steps" "$@" > "$OUT/$name.json" 2>&1
   local rc=$?
@@ -72,7 +88,7 @@ alone() {  # alone <name> <package> <steps>: production alone, in its own proces
   # 1 measures it in round 1 only, a reference beside the paired rows, which keep every round).
   [ "$r" -le "${M3C_RETAKE_ALONE_ROUNDS:-$ROUNDS}" ] || return 0
   local name=$1 pkg=$2 steps=$3
-  gate
+  gate "$name"
   echo "[$(date -u +%H:%M:%SZ)] START $name load $(load)"
   tools/measure "$M3C" cost "$PK/$pkg.pldn" --steps "$steps" --production-only > "$OUT/$name.json" 2>&1
   local rc=$?
@@ -104,6 +120,10 @@ if [ "$HOST" = cpu-retake ] || [ "$HOST" = mini-retake ]; then
                glyph_tiling_root_rank_715 glyph_tiling_root_rank_7143 cost_plotscut_pan cost_plotsxcut_pan \
                create_plot_sampled w_math; do
         for s in 1 8; do
+          # M3C_RETAKE_ONLY_ROUNDS: the lever-only floor rows (no baseline beside them) and their production
+          # alone run in the first N rounds (default every round); the pairs keep every round.
+          case $p/$s in glyph_tiling_vpan_*|glyph_tiling_vzoom_*|cost_plotscut_pan/8) ;;
+            *) [ "$r" -le "${M3C_RETAKE_ONLY_ROUNDS:-$ROUNDS}" ] || continue ;; esac
           early "r$r-alone-$p-s$s" $p $s
           case $p in
             glyph_tiling_vpan_*|glyph_tiling_vzoom_*|cost_plotscut_pan)
@@ -117,6 +137,7 @@ if [ "$HOST" = cpu-retake ] || [ "$HOST" = mini-retake ]; then
           late "r$r-alone-$p-s$s" $p $s
         done
       done
+      [ "$r" -le "${M3C_RETAKE_ONLY_ROUNDS:-$ROUNDS}" ] &&
       for t in vpan_7143 vzoom_7143 vzoom_cross_7143 vzoom_deep_7143; do
         row "r$r-lev-$t-s1-nostretch" "$M3C" "glyph_tiling_$t" 1 --no-stretch
       done
