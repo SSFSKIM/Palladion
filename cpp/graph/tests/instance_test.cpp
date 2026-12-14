@@ -1181,6 +1181,34 @@ TEST(Reads, AStoredProductOfAnotherDescriptionIsRefusedByName) {
 }
 
 
+// ---- Output kinds ----------------------------------------------------------------------------------------------
+
+// No output asked for is a legal ask: the frame unit starts from the picture, so a graph with no output root and no
+// cache write instantiates and produces the picture; with the ids root alone, too.
+TEST(OutputKinds, NoOutputStillProducesThePicture) {
+  World s(true);
+  for (bool ids : {false, true}) {
+    GraphBuilder b(*s.snapshot());
+    const std::array<float, 2> size{64, 64};
+    const NodeRef ov = b.add("engine.overlay2d", {Value::of(ir::blake3({})), Value::f32s(size)});
+    const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+                               {{Input::absent()}, {Input::of(ov)}});
+    b.picture(comp);
+    if (ids) b.root(RootKind::Ids, comp);
+    const BuildResult r = b.build();
+    ASSERT_TRUE(r.graph) << (r.errors.empty() ? "" : r.errors[0].to_string());
+    const ResolvedPreset pr = s.preset();
+    const Planned p = plan_of(*r.graph, pr, s.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver keep(s.td->device(), Answer::Keep);
+    const Instantiated in = instantiate(s.context(*r.graph, p.canonical, *p.plan, pr, keep));
+    ASSERT_TRUE(in.instance) << in.error;
+    const Unit& u = in.instance->units.back();
+    EXPECT_GE(slot_of(u, "t.picture."), 0) << "ids " << ids;
+    EXPECT_LT(slot_of(u, "t.readback8."), 0) << "ids " << ids;
+  }
+}
+
 // ---- Records: a table of records, read whole ---------------------------------------------------------------------
 
 ProductType records() { return {Domain::Data, Structure::Records, Coverage::None, {}}; }
