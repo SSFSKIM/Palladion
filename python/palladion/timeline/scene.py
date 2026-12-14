@@ -595,7 +595,7 @@ class Scene:
             raise RejectedAssetBlob(rejected)
         from palladion.mobject.handle import emitting
 
-        from .compile import TreeAfterAll, wire
+        from .compile import wire
 
         from palladion.morph.matching import COMPILE
 
@@ -605,22 +605,12 @@ class Scene:
             self._hand_over(adopted)
             with emitting():
                 out = wire(self, arm, for_build=for_build)
-        except TreeAfterAll:  # the tree's compile after all (`compile.wire`): from a fresh hand-over
-            errors = self._let_go(adopted)
-            if errors:
-                raise RuntimeError("internal: undoing an adoption before the tree's compile raised "
-                                   f"{errors[0]!r}") from errors[0]
-            out = None
         except BaseException as e:  # a failed compile changes nothing: what this hand-over adopted is let go
             for err in self._let_go(adopted):
                 e.add_note(f"and undoing an adoption after it failed raised {err!r}")
             raise
         finally:
             COMPILE.reset(compiling)
-        if out is None:
-            from .listpresence import TREE
-
-            return self._to_wire(TREE, for_build=for_build)
         for item in adopted:  # kept: an adoption's undo is for a compile that fails
             item.__dict__.pop("_layout_undo", None)
             item.__dict__.pop("_members_before", None)

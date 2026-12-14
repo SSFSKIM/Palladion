@@ -38,17 +38,13 @@ before playing anything. So does a leaf of a `Parallel` that holds other plays a
 begin with them (an anchor, or a length the solve sets): its play begins apart from the one
 begin the model ports.
 
-**Refusals fail closed too** (`compile.wire`, C3's rulings on the fail-closed wave's reads):
-where the model's arm engaged (a remover's frame is held for it,
-`PresenceMixin.hold_sub_frame_removers`, or presence ran with the model deciding the scene) and
-the compile raises a refusal the model's own constraints can cause (the owners' table's,
-`owners.OwnerRefused`; the solve's, timing conflicts included, `solve.SolveRefused`, but not a
-solver that cannot read the wire, `solve.unreadable`), the scene is compiled again on the
-tree's arm from a fresh hand-over (`Scene._to_wire`), whose refusal, if it refuses too, is the
-one raised. Every other error propagates as raised: an author's, an I1 read's, a lint's, an
-asset's or a lock's refusal, an internal error. A held frame's feasibility is shown before the
-wire is returned: the compile's timing is solved once where nothing read a solve, and a refusal
-of that solve, or no solver to ask, is the tree's compile.
+**A remover's held frame fails closed too** (C3's design B, on the fail-closed wave's third
+read): a remover shorter than a frame is held a frame for the model only where the holds pass
+a trial over what the compile has prepared, before anything is committed
+(`PresenceMixin._holds_pass`: the timing solved, the owners' table asked and these verdicts run
+with the frames held). Where it fails, nothing is held, the model stops on the remover
+(`_sub_frame`) and the same compile goes on as the tree's: no hold refuses a scene the tree
+builds, and nothing author-visible runs twice.
 
 **Where the model does not decide** (`Verdicts.stop`, the whole scene then drawn by
 presence's tree logic, `presence.py`, as before the model ran):
@@ -322,7 +318,8 @@ def _verdicts(compiler, watch=None) -> Verdicts:
         return out
     for item in compiler.__dict__.get("_sub_frame", ()):  # a frame the compile cannot hold before the solve
         out.stop = (f"the model stops: {type(item).__name__} at {_at(item)} is a remover shorter than a frame "
-                    "that an anchor or its group times, so the compile cannot give its play the frame Manim draws")
+                    "whose frame the compile cannot hold (an anchor or its group times it, or the holds' trial "
+                    "fails), so its play cannot have the frame Manim draws")
         out.fact = f"a remover shorter than a frame whose frame the compile cannot settle, at {_at(item)}"
         return out
     manim = scene._manim

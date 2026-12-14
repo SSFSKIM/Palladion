@@ -512,16 +512,17 @@ class PresenceMixin:
         its end comes after it, whatever came on at that begin (L1) or just before it (an
         earlier clean-up's introduction). Held only where nothing anchors into or inside it and
         it is a timeline leaf (not a group's member) with no later sibling, in any `Sequential`
-        that holds it, that a pin or an anchor times, so the frame is always feasible; any other
-        such remover is in `_sub_frame`, where the model stops (`listpresence._verdicts`).
-        `_held` lists the held ones: a compile that holds one and is not drawn by the model is
-        compiled again on the tree's arm (`compile.wire`), so a scene the model stops on is the
-        tree's, byte for byte."""
+        that holds it, that a pin or an anchor times; then only where the holds pass their trial
+        (`_holds_pass`: the timing solved, the owners' table asked and the model's verdicts run
+        with them), so a hold never refuses a scene the tree builds and the model always draws a
+        held frame. Any other such remover is in `_sub_frame`, where the model stops
+        (`listpresence._verdicts`) and the compile goes on as the tree's, byte for byte. `_held`
+        lists the held ones."""
         from . import listpresence
         from .animation import Animation as SdkAnimation, played
         from .scenelist import _anchor_targets, _pinned, _subtree
 
-        held, unheld = [], []
+        held, unheld, tried = [], [], []
         self.__dict__["_held"], self.__dict__["_sub_frame"] = held, unheld
         if getattr(self, "arm", None) in (None, listpresence.TREE, listpresence.TREE_ONLY) or self._manim_clock():
             return
@@ -563,8 +564,57 @@ class PresenceMixin:
                     or not any(it is a for a, _ in self.leaves) or self._too_short_to_hold(iv):
                 unheld.append(it)
                 continue
+            tried.append((it, iv))
+        if tried and not self._holds_pass(tried):  # the trial: on its failure none is held, and the model
+            unheld.extend(it for it, _ in tried)  # stops on them (`_sub_frame`), the compile going on as the tree's
+            return
+        for it, iv in tried:
             self.core.constrain(iv.start, iv.end, lo=T.Flicks(self.core.frame), label="presence", site=it.site)
             held.append(it)
+
+    def _holds_pass(self, tried: list) -> bool:
+        """The holds' trial (C3's design B on the fail-closed wave's third read), over what the
+        compile has prepared, before anything is committed: with each remover of `tried` (its
+        item, its interval) lasting at least a frame (its interval's own lower bound, and its
+        preferred length with it, raised for the trial and restored after it), the timing solved (`solve.SolveRefused`, a timing
+        conflict included: no hold), the owners' table built and its refusal asked
+        (`owners.OwnerRefused`: no hold), and the scene-list model's verdicts run on them (a stop:
+        no hold, the frames having no model to draw them). Only reads run twice: the solve, the
+        owners' table and the model's verdicts; no author hook, `_prepare`, declaration pass or
+        adoption. No solver to ask holds nothing (no solve shows the frames feasible); a solver
+        that cannot read the wire refuses, whatever the arm (`solve.unreadable`). Everything
+        the trial set on the compiler is put back."""
+        from . import listpresence, owners, solve
+        from .compile import _needs_solve
+
+        if solve.tool() is None:  # (Manim's frame clock holds nothing: `hold_sub_frame_removers`)
+            return False
+        before = dict(self.__dict__)
+        bounds = [(iv, iv.min, iv.preferred) for _, iv in tried]
+        try:
+            for iv, low, preferred in bounds:  # min <= preferred <= max, as an interval's bounds must be
+                iv.min, iv.preferred = max(low, int(self.core.frame)), max(preferred, int(self.core.frame))
+            got = self._ask_solver(self.core.timing_wire)
+            if got is None:
+                return False
+            if _needs_solve(self.root_item):  # what `_solve_now` gives the model to order by
+                self.__dict__["_model_solved"] = {k: got.intervals[i] for k, i in self._interval_indices().items()}
+            self.__dict__["_owners"] = owners.table(self)
+            owners.refuse(self)
+            self.__dict__["_held"], self.__dict__["_sub_frame"] = [it for it, _ in tried], []
+            return listpresence.verdicts(self).stop is None
+        except solve.SolveRefused as e:
+            if solve.unreadable(e):
+                raise
+            return False
+        except owners.OwnerRefused:
+            return False
+        finally:
+            for iv, low, preferred in bounds:
+                iv.min, iv.preferred = low, preferred
+            for k in [k for k in self.__dict__ if k not in before]:
+                del self.__dict__[k]
+            self.__dict__.update(before)
 
     def _holds_unproved(self, root) -> bool:
         """Whether the scene's group shapes put it outside the model's proved set

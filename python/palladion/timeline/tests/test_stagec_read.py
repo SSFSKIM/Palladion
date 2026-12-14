@@ -231,12 +231,12 @@ def shorter_than_a_flick():
     return s
 
 
-@pytest.fixture(params=["point_fixes", "net_alone"])
+@pytest.fixture(params=["point_fixes", "trial_alone"])
 def holds(request, monkeypatch):
-    """The read's findings 2 to 4 with their point fixes (`PresenceMixin._holds_unproved`,
-    `_cue_targets`, `_too_short_to_hold`), and with the fixes off, where the refusal net alone
-    (`compile.wire`) must give the tree's compile."""
-    if request.param == "net_alone":
+    """The reads' hold repros with their point fixes (`PresenceMixin._holds_unproved`,
+    `_cue_targets`, `_too_short_to_hold`), and with the fixes off, where the holds' trial alone
+    (`PresenceMixin._holds_pass`) must leave the removers unheld."""
+    if request.param == "trial_alone":
         from palladion.timeline.presence import PresenceMixin
 
         monkeypatch.setattr(PresenceMixin, "_holds_unproved", lambda self, root: False)
@@ -245,15 +245,35 @@ def holds(request, monkeypatch):
     return request.param
 
 
-@pytest.mark.parametrize("name", ["owner", "narrated", "flick"])
+def membership_log():
+    from palladion.layout import Flex
+
+    s = TL.Scene(fps=10)
+    a, x, z = P.Square(key="a"), P.Circle(key="x"), P.Square(key="z")
+    row = Flex(a, P.Circle(key="b"))
+    s.add(row, x, z)
+    s.remove(a)
+    s.timeline = TL.Sequential(row.animate.layout(gap=.25), P.ReplacementTransform(x, P.Triangle(key="t")),
+                               P.FadeOut(z, run_time=.04))
+    return s
+
+
+def one_shot_input():
+    s = TL.Scene(fps=10)
+    x = P.Square(key="x")
+    s.timeline = TL.Sequential(P.FadeIn(x, shift=iter((1., 0.))), TL.Animation(x), P.FadeOut(x, run_time=.04))
+    return s
+
+
+@pytest.mark.parametrize("name", ["owner", "narrated", "flick", "membership_log", "one_shot_input"])
 def test_a_scene_trunk_builds_is_never_refused_for_the_models_holds(name, holds, tmp_path, needs_solver,
                                                                     monkeypatch) -> None:
-    """Read findings 2 to 4 (AD14): a remover's frame held for the model where the group shape is
-    unproved (the owners' table then refuses, `OwnerRefused`), before a narration a cue anchors
-    to, or for a run time under half a Flick, refused a scene trunk builds. Each builds, its
-    timing solved, as the tree's compile, byte for byte: with the point fixes in one compile
-    (nothing held), with the fixes off by the net (`compile.wire`), which compiles it again on
-    the tree's arm."""
+    """The reads' hold repros (AD14): a remover's frame held for the model where the group shape
+    is unproved (the owners' table then refuses, `OwnerRefused`), before a narration a cue
+    anchors to, for a run time under half a Flick, beside a layout pose whose undo would log a
+    membership change, and after an item whose input is read once. Each builds, its timing
+    solved, in one compile, byte-equal to the tree's: with the point fixes, or with the holds'
+    trial alone (`PresenceMixin._holds_pass`), nothing held and nothing compiled again."""
     from palladion.timeline import solve
     from palladion.timeline.compile import Compiler
 
@@ -265,12 +285,11 @@ def test_a_scene_trunk_builds_is_never_refused_for_the_models_holds(name, holds,
         real(self, scene, arm, **kw)
 
     monkeypatch.setattr(Compiler, "__init__", init)
-
     made = iter(range(2))
     make = {"owner": owner_refused_by_holds, "narrated": lambda: narrated_after_a_short_fade(tmp_path / str(next(made))),
-            "flick": shorter_than_a_flick}[name]
+            "flick": shorter_than_a_flick, "membership_log": membership_log, "one_shot_input": one_shot_input}[name]
     got = _wire(make(), None)
-    assert arms == ([None] if holds == "point_fixes" else [None, LP.TREE]), arms
+    assert arms == [None], arms
     assert got == _wire(make(), LP.TREE)
     solve.solved_frames(got)  # the timing is feasible: the build's solve answers
 
@@ -279,56 +298,12 @@ def _wire(scene, arm) -> bytes:
     return scene._to_wire(arm)  # one line for both arms: a morph made at compile names its caller's line
 
 
-def _refusal(text: str):
-    from palladion.timeline import solve
-
-    return solve.SolveRefused("TIMING_CONFLICT", text)
-
-
 def held_scene():
     s = TL.Scene(fps=10)
     x = P.Square(key="x")
     s.add(x)
     s.timeline = TL.Sequential(TL.Wait(1), P.FadeOut(x, run_time=.04), TL.Wait(1))
     return s
-
-
-def test_a_refusal_the_tree_raises_too_is_the_trees(monkeypatch, needs_solver) -> None:
-    """The net never masks a real refusal: where the tree's compile refuses too, its refusal is
-    the one raised, with its code and its text."""
-    from palladion.timeline import solve
-    from palladion.timeline.compile import Compiler
-
-    def refuse(self, wire):
-        raise _refusal(f"refused on the {self.arm!r} arm")
-
-    monkeypatch.setattr(Compiler, "check_solve", refuse)
-    with pytest.raises(solve.SolveRefused) as default:
-        held_scene().to_wire()
-    with pytest.raises(solve.SolveRefused) as tree:
-        held_scene()._to_wire(LP.TREE)
-    assert (default.value.code, str(default.value)) == (tree.value.code, str(tree.value))
-    assert "refused on the TREE arm" in str(tree.value)
-
-
-def test_a_refusal_of_the_models_arm_alone_is_the_trees_compile_and_any_other_error_is_raised(
-        monkeypatch, needs_solver) -> None:
-    """A timing refusal only the model's arm raises (here from its order writer) is the tree's
-    compile; an author's error (`ValueError`) and an internal one (`RuntimeError`) there are
-    raised as they are, never masked."""
-    from palladion.timeline.presence import PresenceMixin
-
-    def raising(e):
-        def write(self, order):
-            raise e
-        return write
-
-    monkeypatch.setattr(PresenceMixin, "write_model_order", raising(_refusal("the model's alone")))
-    assert held_scene().to_wire() == held_scene()._to_wire(LP.TREE)
-    for e in (ValueError("an author's"), RuntimeError("internal: a test's")):
-        monkeypatch.setattr(PresenceMixin, "write_model_order", raising(e))
-        with pytest.raises(type(e), match=str(e)):
-            held_scene().to_wire()
 
 
 class Check(TL.Animation):
@@ -354,9 +329,9 @@ def i1_read(held: bool):
 
 @pytest.mark.parametrize("held", [False, True], ids=["alone", "with_a_frame_held"])
 def test_an_i1_read_refuses_on_the_models_arm_as_on_the_trees(held, needs_solver) -> None:
-    """The read of the net (critical): an author hook's I1 read is no refusal the model causes,
-    so the net never compiles it again (its hand-over's state consumed): the default raises the
-    tree's refusal, code and text, a frame held for the model or not."""
+    """An author hook's I1 read (the first read's critical finding) refuses on the model's arm as on
+    the tree's, code and text, a frame held for the model or not: the holds' trial runs no author
+    code, so the one compile meets the read where the tree's does."""
     with pytest.raises(Exception) as default:
         i1_read(held).to_wire()
     with pytest.raises(Exception) as tree:
@@ -366,8 +341,9 @@ def test_an_i1_read_refuses_on_the_models_arm_as_on_the_trees(held, needs_solver
 
 
 def test_an_incompatible_solver_refuses_a_held_frames_compile(monkeypatch, tmp_path) -> None:
-    """The read of the net: a solver that cannot read the wire (another schema, PACKAGE_INVALID)
-    refuses whatever the arm, a frame held or not (`solve.unreadable`), never the tree's compile."""
+    """A solver that cannot read the wire (another schema, PACKAGE_INVALID) refuses whatever the
+    arm, a frame to hold or not (`solve.unreadable`): the holds' trial never takes it for a timing
+    conflict."""
     from palladion.timeline import solve
 
     from .test_solve import _other_schema
@@ -376,3 +352,20 @@ def test_an_incompatible_solver_refuses_a_held_frames_compile(monkeypatch, tmp_p
     with pytest.raises(solve.SolveRefused) as e:
         held_scene().to_wire()
     assert solve.unreadable(e.value) and e.value.code == "PACKAGE_INVALID"
+
+
+def test_a_held_frame_the_trial_passes_is_drawn_by_the_model(monkeypatch, needs_solver) -> None:
+    """The trial's other side: a remover shorter than a frame in a scene the model decides is
+    held (`_held`) and drawn by the model in the one compile, the frame Manim draws."""
+    from palladion.timeline.compile import Compiler
+
+    seen: list = []
+    real = Compiler.check_solve
+
+    def check(self, wire):
+        seen.append(self)
+        return real(self, wire)
+
+    monkeypatch.setattr(Compiler, "check_solve", check)
+    held_scene().to_wire()
+    assert len(seen) == 1 and seen[0].__dict__.get("_held") and seen[0].__dict__.get("_model_drew")
