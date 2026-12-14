@@ -287,12 +287,12 @@ def _watching(who):
         site = (frame.f_code.co_filename, frame.f_lineno) if frame is not None else ("<unknown>", 0)
         if got[1] is None:
             raise _diagnostic("BAKE_UNSEEDED_GENERATOR",
-                              f"{who()} at {_where(site)} makes a {name} while it steps, and the build does not "
+                              f"{_who_at(who, site)} makes a {name} while it steps, and the build does not "
                               "see from its arguments whether it gives a seed (they are spread with * or **, or the "
                               "seed follows another argument); one made with none draws from the operating "
                               "system's entropy, which the build cannot repeat.", site)
         raise _diagnostic("BAKE_UNSEEDED_GENERATOR",
-                          f"{who()} at {_where(site)} makes a {name} with no seed while it steps; its draws come "
+                          f"{_who_at(who, site)} makes a {name} with no seed while it steps; its draws come "
                           "from the operating system's entropy, so the build cannot repeat them.", site)
 
     from palladion.ir.diagnostics import DiagnosticError
@@ -894,8 +894,8 @@ def _context(source, who, handle, carried=None):
 
                 try:  # an item write into a path's points (its own, or an array a read handed out)
                     idioms.idiom("Mobject", "points")
-                except Exception as idiom:
-                    raise idiom from e
+                except Exception as idiom:  # the points row's refusal, at the author's line of the write
+                    raise _diagnostic("MANIM_IDIOM", _facts(idiom), _traceback_author_site(e)) from e
             raise
     finally:
         for a in frozen:
@@ -929,6 +929,27 @@ def _check(call, who, cause=None) -> None:
 # carried from call to call as a working value (`Builder.carried`) and undone after each, not
 # refused
 _UNDRAWN = frozenset({"sheen_direction"})
+
+
+def _who_at(who, site) -> str:
+    """The updater (or `Do`) and the author's line: a name that already carries its line (a
+    lambda's) is not given it twice."""
+    w = who()
+    if " at " in w:
+        return w
+    return f"{w} at {_where(site) if site else 'an unknown line'}"
+
+
+def _traceback_author_site(e):
+    """The innermost frame of `e`'s traceback in an author's file, or None."""
+    from .updaters import _author_file
+
+    best, tb = None, e.__traceback__
+    while tb is not None:
+        if _author_file(tb.tb_frame.f_code.co_filename):
+            best = (tb.tb_frame.f_code.co_filename, tb.tb_lineno)
+        tb = tb.tb_next
+    return best
 
 
 def _freeze_points(before) -> list:
@@ -1178,7 +1199,7 @@ def _animated_reads(who):
             if f is not None and _author_frame(f):
                 site = (f.f_code.co_filename, f.f_lineno)
                 raise _diagnostic("BAKE_ANIMATED_READ",
-                                  f"{who()} at {_where(site)} uses {self._shown()} as a number ({what}) while it "
+                                  f"{_who_at(who, site)} uses {self._shown()} as a number ({what}) while it "
                                   f"steps, which reads {_reads_text(self)}, a value another clip animates before or "
                                   "within the bake's window; the bake records numbers each frame.", site)
         try:
@@ -1214,14 +1235,13 @@ def _escaped(e, who):
     own facts."""
     x = getattr(e, "bake_expr", None)
     site = _escaped_site(e)
-    at = _where(site) if site is not None else "an unknown line"
     if x is not None:
         what = f"uses {x._shown()} as a number, in code it calls, while it steps, which reads {_reads_text(x)}"
     else:
         what = f"meets root I1's refusal while it steps ({_facts(e)})"
     return _diagnostic("BAKE_ANIMATED_READ",
-                       f"{who()} at {at} {what}, a value another clip animates before or within the bake's window; "
-                       "the bake records numbers each frame.", site)
+                       f"{_who_at(who, site)} {what}, a value another clip animates before or within the bake's "
+                       "window; the bake records numbers each frame.", site)
 
 
 def _escaped_site(e):
@@ -1319,7 +1339,7 @@ def _guards(who):
     def refuse(what):
         site = _author_site()
         raise _diagnostic("BAKE_MAKES_MOBJECT",
-                          f"{who()} at {_where(site) if site else 'an unknown line'} {what} while it steps; a package "
+                          f"{_who_at(who, site)} {what} while it steps; a package "
                           "has a fixed set of nodes.", site)
 
     def made(self, *args, **kwargs):
@@ -1349,7 +1369,7 @@ def _guards(who):
 
     def item(self, *args, **kwargs):  # reached through the class's own constructors, whoever calls them
         site = _author_site()
-        raise UpdaterRefused(f"{who()} at {_where(site) if site else 'an unknown line'} makes a {type(self).__name__} "
+        raise UpdaterRefused(f"{_who_at(who, site)} makes a {type(self).__name__} "
                              "while it runs; the timeline is fixed when the scene is built, and a bake's call or a "
                              f"Do changes only Python state. Put the {type(self).__name__} on the timeline, between "
                              "two children of the scene's root Sequential.")
@@ -1367,7 +1387,7 @@ def _guards(who):
 
     def refusal_of(what):
         site = _author_site()
-        return _diagnostic("BAKE_MAKES_MOBJECT", f"{who()} at {_where(site) if site else 'an unknown line'} {what} "
+        return _diagnostic("BAKE_MAKES_MOBJECT", f"{_who_at(who, site)} {what} "
                            "while it steps; a package has a fixed set of nodes.", site)
 
     def reduced(self, *args, **kwargs):  # copy.copy, copy.deepcopy's fallback, pickle
@@ -1402,7 +1422,7 @@ def refuse_schedule_edit(handle, method: str) -> None:
     site = _author_site()
     real = getattr(handle, "__dict__", {}).get("_real", handle)
     raise _diagnostic("BAKE_EDITS_UPDATERS",
-                      f"{who()} at {_where(site) if site else 'an unknown line'} calls {method} on {real!r} while it "
+                      f"{_who_at(who, site)} calls {method} on {real!r} while it "
                       "steps.", site)
 
 

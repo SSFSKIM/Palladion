@@ -618,7 +618,7 @@ def test_a_step_reads_a_still_camera_frame_and_a_moving_one_is_refused_by_name()
 def test_an_item_write_into_points_in_a_step_is_the_points_rows_refusal_before_it_writes(write):
     d = dot("d")
     pts = d._pts.copy()
-    with pytest.raises(DiagnosticError, match="MANIM_IDIOM"):
+    with pytest.raises(DiagnosticError, match=r"test_bake_callform\.py:\d+: MANIM_IDIOM: `mob\.points`"):
         step(d, write)
     np.testing.assert_array_equal(d._pts, pts)
     assert d._pts.flags.writeable
