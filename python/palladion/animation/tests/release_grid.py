@@ -162,6 +162,8 @@ def run(rp, case, pld_ir, baked: bool = False):
         return "refused", f"UpdaterRefused at {_where(e)}"
     except DiagnosticError as e:
         if not baked:
+            if e.code == "BAKE_NEEDS_RUNNER" and isinstance(e.__cause__, Inadmissible):  # a scene head 1's
+                return "admission", f"clause {e.__cause__.clause}"  # admission refuses: counted as head 1 did
             return "error", f"DiagnosticError at {_where(e)}: {e}"
         return "refused", f"{e.code} at {_where(e)}"
     except (NotImplementedError, ValueError) as e:  # the compiler's named refusals (a ValueError at its check)

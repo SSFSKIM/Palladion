@@ -497,7 +497,7 @@ def _begin(compiler, handles, items, dos, cause) -> None:
     samples = None if recording else _SAMPLES.pop(scene, None)
     if not recording and samples is None:
         raise _diagnostic("BAKE_NEEDS_RUNNER", f"the scene {_stem(scene)} has a Python stepped bake ({_why(cause, dos)}), "
-                          "which needs two builder runs, and this compile was given no samples.")
+                          "which needs two builder runs, and this compile was given no samples.") from cause
     if not manim:  # the solver's frames, whatever the order route; never a windows answer (none is read
         compiler.require_solve()  # under Manim's clock, whose frames are its arithmetic: `_frames`)
     p = _Plan(sched, runs, dos, list(handles), samples, recording, cause, cuts=cuts)
