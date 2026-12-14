@@ -697,11 +697,14 @@ class PresenceMixin:
             active = [c for c in active if outro.get(id(c), len(model.steps)) > k]  # a finished stand-in leaves
             active += [c for c in tops if intro.get(id(c)) == k]
             seq = list(s.drawn)
+            placed: dict = {}  # id(c) -> the top node it went in above, this step (a fade's slot or its anchor)
+            bottom = 0  # how many of the fade copies drawn below every top node went in, this step
             for c in active:
                 a = anchor.get(id(c))
                 slot = next((s.copies[i] for i in copy_of.get(id(c), ()) if i in s.copies), False)
-                if slot is None:  # a fade's copy drawn below every top node
-                    seq.insert(0, c)
+                if slot is None:  # a fade's copy drawn below every top node, after the copies before it
+                    seq.insert(bottom, c)
+                    bottom += 1
                     continue
                 if slot is not False:  # where the model's lists draw the copy (`listpresence._drawn_and_copies`)
                     a = slot
@@ -711,9 +714,12 @@ class PresenceMixin:
                 if at is None:
                     seq.append(c)
                     continue
-                while at < len(seq) and anchor.get(id(seq[at])) is a:
+                # past what went in above the same node before it: a fade's copies keep their
+                # members' order, as Manim's group draws them (L'.0 ... L'.N)
+                while at < len(seq) and placed.get(id(seq[at]), anchor.get(id(seq[at]))) is a:
                     at += 1
                 seq.insert(at, c)
+                placed[id(c)] = a
             for nid, (n, owner) in (band_of or {}).items():  # a part's target paints directly above its owner,
                 # where Manim's replace puts it among the owner's members (the tree's `_band`; a named difference)
                 if nid in named and any(x is n for x in seq) and any(x is owner for x in seq):

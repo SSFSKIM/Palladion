@@ -993,3 +993,49 @@ def test_a_fade_copy_draws_below_a_source_the_foreground_holds(route, pld_ir, re
     tree = _overlay_keys(pld_ir, LD.scene_of(case)._to_wire(LP.TREE), "tree")
     assert len(head) == len(tree) >= 90
     assert [f for f in range(61, 90) if head[f] != tree[f]] == []
+
+
+# The 8 cases V10's 48-case check found reversed at f8bf543a1 (`stagec-f8bf-8.md`): each fade
+# transform's target is a group, and the release draws its copy's members L'.0 ... L'.N in
+# order, as trunk's tree does; (the play's frames after its first, where the copy shows).
+FADE_GROUP_TARGETS = {"gen0110": (1, 30), "gen0210": (31, 60), "gen0258": (1, 30), "gen0452": (61, 90),
+                      "gen0509": (61, 90), "gen0513": (31, 60), "own0116": (1, 30), "own0242": (1, 30)}
+
+
+@pytest.mark.parametrize("name", list(FADE_GROUP_TARGETS))
+def test_a_fade_copys_members_paint_in_the_targets_order(name) -> None:
+    """Manim's FadeTransform plays Group(source, target.copy()), whose family draws the
+    copy's members in the target's order. The default writer places each of a fade's copies
+    above the same node, after the copies before it, so they keep that order: each copy top
+    paints in the order the compile made them (the target's family order)."""
+    from palladion.ir import schema_fb as fb
+
+    from .wiremodel import Model
+
+    case = LD.cases()[name]
+    sc = LD.scene_of(case)
+    m = Model(sc.to_wire())
+    read = LD.Read(m, LD.solve(m, int(sc.frame_rate)))
+    top = [i for i in range(m.comp.NodesLength()) if m.parents[i] == 0]
+    copies = [i for i in top if m.keys[i] is None]
+    lo, hi = FADE_GROUP_TARGETS[name]
+    for f in (lo, (lo + hi) // 2, hi - 1):
+        shown = [i for i in copies if read.prop(i, fb.PropertyId.Visible, f)[0] > 0.5
+                 and read.prop(i, fb.PropertyId.Opacity, f)[0] > 0]
+        assert len(shown) >= 2, f"frame {f}"
+        ranks = [read.prop(i, fb.PropertyId.PaintRank, f)[0] for i in shown]
+        assert ranks == sorted(ranks), f"frame {f}: the copy's members paint out of the target's order"
+
+
+@pytest.mark.parametrize("route", ["solved", "windows"])
+@pytest.mark.parametrize("name", list(FADE_GROUP_TARGETS))
+def test_a_fade_of_a_group_target_draws_as_the_release(name, route, pld_ir, request) -> None:
+    """Over the fade's frames the default writer draws each of the 8 as trunk's tree, whose
+    order V10's record shows equal to the release's (`L'.0 ... L'.N`, the block in its slot)."""
+    request.getfixturevalue("needs_solver" if route == "solved" else "windows_route")
+    case = LD.cases()[name]
+    head = _overlay_keys(pld_ir, LD.scene_of(case).to_wire(), "head")
+    tree = _overlay_keys(pld_ir, LD.scene_of(case)._to_wire(LP.TREE), "tree")
+    lo, hi = FADE_GROUP_TARGETS[name]
+    assert len(head) == len(tree) >= hi
+    assert [f for f in range(lo, hi) if head[f] != tree[f]] == []
