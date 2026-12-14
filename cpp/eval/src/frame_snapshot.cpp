@@ -1168,10 +1168,16 @@ RebaseDecision decide_rebase(const RebaseInput& in) {
     const std::array<double, 2> q0 = clamped_anchor(w, cb);
     const std::array<double, 6> r = rebased(in.to_scene, q0);
     const curve::Affine scene_map{f32(r[0]), f32(r[1]), f32(r[2]), f32(r[3]), f32(r[4]), f32(r[5])};
+    // A seam is closed where the re-based stroker closes its ends and its closed form gives the draw
+    // no chord that can reach the frame: the guard on what the view cut leaves of its closed run,
+    // beyond the frame's half plus the reach plus a quarter frame, half a frame's half inside the
+    // stroke's box (curve_clip.h, the closure).
+    const std::array<double, 2> beyond{stroke_box[0] - h[0] / 2, stroke_box[1] - h[1] / 2};
     std::vector<bool> close(in.seams.size());
     bool differs = false;
     for (std::size_t k = 0; k < in.seams.size(); ++k) {
-      close[k] = rebased_seam_closes(in.seams[k], scene_map, q0);
+      close[k] = rebased_seam_closes(in.seams[k], scene_map, q0) &&
+                 !rebased_seam_shows_chord(*src, in.seams[k], w, stroke_box, beyond, scene_map, q0);
       differs = differs || close[k] != in.seams[k].joined;
     }
     if (differs) cut = view_cut(recut_seams(*src, in.seams, close), w, stroke_box, ViewCut::Stroke);

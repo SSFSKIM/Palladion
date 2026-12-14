@@ -759,9 +759,10 @@ struct RebaseDecision {
 /// against the fill's box and the stroke's (2H, and 2H + r, about the frame's centre); the fill's
 /// cut, whose refusal makes the whole draw PlainPastSwitch; the stroke's cut; each cut's anchor
 /// (rebase_anchor); for the stroke, each seam's closure by the stroker's test on its ends re-based
-/// and narrowed (curve_clip.h rebased_seam_closes), and where that differs from the plain form's,
-/// the seam's subpath recut (recut_seams) before the stroke is cut again; the points re-based and
-/// narrowed. A writer composes a
+/// and narrowed (curve_clip.h rebased_seam_closes), unless what the view cut leaves of its closed
+/// form's run would give the draw a chord that can reach the frame (rebased_seam_shows_chord), and
+/// where that differs from the plain form's, the seam's subpath recut (recut_seams) before the
+/// stroke is cut again; the points re-based and narrowed. A writer composes a
 /// Written draw's `transform` = world T(q0) and `scene_map` = relative T(q0) with rebased_affine.
 RebaseDecision decide_rebase(const RebaseInput& in);
 /// `a` (affine2's order) composed with T(q0), in double.
