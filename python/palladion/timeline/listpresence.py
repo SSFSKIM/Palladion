@@ -38,12 +38,15 @@ before playing anything. So does a leaf of a `Parallel` that holds other plays a
 begin with them (an anchor, or a length the solve sets): its play begins apart from the one
 begin the model ports.
 
-**Refusals fail closed too** (`compile.wire`, C3's ruling on the fail-closed wave's read): where
-the model's arm is engaged (it decides the scene, or a remover's frame is held for it,
-`PresenceMixin.hold_sub_frame_removers`) and the compile refuses (any error but an internal
-one or a missing solver, `RuntimeError`, and a solver that cannot read the wire,
-`solve.unreadable`), the scene is compiled again on the tree's arm, whose
-refusal, if it refuses too, is the one raised. A held frame's feasibility is shown before the
+**Refusals fail closed too** (`compile.wire`, C3's rulings on the fail-closed wave's reads):
+where the model's arm engaged (a remover's frame is held for it,
+`PresenceMixin.hold_sub_frame_removers`, or presence ran with the model deciding the scene) and
+the compile raises a refusal the model's own constraints can cause (the owners' table's,
+`owners.OwnerRefused`; the solve's, timing conflicts included, `solve.SolveRefused`, but not a
+solver that cannot read the wire, `solve.unreadable`), the scene is compiled again on the
+tree's arm from a fresh hand-over (`Scene._to_wire`), whose refusal, if it refuses too, is the
+one raised. Every other error propagates as raised: an author's, an I1 read's, a lint's, an
+asset's or a lock's refusal, an internal error. A held frame's feasibility is shown before the
 wire is returned: the compile's timing is solved once where nothing read a solve, and a refusal
 of that solve, or no solver to ask, is the tree's compile.
 

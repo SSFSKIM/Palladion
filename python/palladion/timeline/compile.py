@@ -164,38 +164,40 @@ def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
         return done.wire
     except _Retree:
         pass
-    except solve.SolveRefused as e:
-        if compiler is None or not compiler.__dict__.get("_held"):
-            if solve.unreadable(e) or not _engaged(compiler):  # a solver that cannot read the wire is
-                raise  # no refusal of the scene's (`solve.unreadable`), as a missing one is not
-    except RuntimeError:
-        raise  # an internal error, or no solver to ask (`solve.SolverMissing`): never the tree's to mask
-    except Exception:
+    except (solve.SolveRefused, owners.OwnerRefused) as e:
+        if isinstance(e, solve.SolveRefused) and solve.unreadable(e):
+            raise  # a solver that cannot read the wire refuses whatever the arm (`solve.unreadable`)
         if not _engaged(compiler):
             raise
     finally:
         scene._view = view  # a group made during the compile, its indexing included, goes with it
         _STAND_INS.reset(token)
-    # The tree's compile, as if the model never ran: a scene whose sub-frame remover was held a
-    # frame for the model (`hold_sub_frame_removers`) that the model then does not draw, or whose
-    # timing that frame made infeasible; and any refusal where the model's arm was engaged
-    # (`listpresence`'s "Refusals fail closed too"), whose tree compile raises its own refusal
-    # if it refuses too
-    from .listpresence import TREE
+    # The tree's compile, as if the model never ran (`Scene._to_wire` compiles it from a fresh
+    # hand-over): a scene whose sub-frame remover was held a frame for the model
+    # (`hold_sub_frame_removers`) that the model then does not draw, or whose held frame's
+    # feasibility is not shown; and an owner, timing or solve refusal where the model's arm was
+    # engaged (`listpresence`'s "Refusals fail closed too"), whose tree compile raises its own
+    # refusal if it refuses too
+    raise TreeAfterAll()
 
-    return wire(scene, TREE, for_build=for_build)
+
+class TreeAfterAll(BaseException):
+    """`wire`'s, for `Scene._to_wire`: the scene is the tree's compile after all, compiled again on
+    `listpresence.TREE` from a fresh hand-over (its adoptions let go and every item prepared
+    again), so nothing the first attempt consumed is read twice."""
 
 
 def _engaged(compiler) -> bool:
-    """Whether a compile's refusal may be the model's arm's own (`listpresence`'s "Refusals fail
-    closed too"): the compile is on the model's arm and is not known to be the tree's (a stop
-    with no frame held, where the arm writes what the tree writes)."""
+    """Whether a compile's owner, timing or solve refusal may be the model's arm's own
+    (`listpresence`'s "Refusals fail closed too"): the compile is on the model's arm and the
+    model engaged, a remover's frame held for it, or presence run with the model deciding the
+    scene (a stop with no frame held writes what the tree writes)."""
     from . import listpresence
 
     if compiler is None or getattr(compiler, "arm", None) is not listpresence.MODEL:
         return False
     verdicts = compiler.__dict__.get("model_verdicts")
-    return bool(compiler.__dict__.get("_held")) or verdicts is None or verdicts.stop is None
+    return bool(compiler.__dict__.get("_held")) or (verdicts is not None and verdicts.stop is None)
 
 
 def _check_held(compiler) -> None:

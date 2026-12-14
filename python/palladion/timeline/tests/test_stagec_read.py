@@ -271,8 +271,10 @@ def _wire(scene, arm) -> bytes:
     return scene._to_wire(arm)  # one line for both arms: a morph made at compile names its caller's line
 
 
-class _Refusal(ValueError):
-    code = "A_REFUSAL_THIS_TEST_SETS"
+def _refusal(text: str):
+    from palladion.timeline import solve
+
+    return solve.SolveRefused("TIMING_CONFLICT", text)
 
 
 def held_scene():
@@ -286,29 +288,83 @@ def held_scene():
 def test_a_refusal_the_tree_raises_too_is_the_trees(monkeypatch, needs_solver) -> None:
     """The net never masks a real refusal: where the tree's compile refuses too, its refusal is
     the one raised, with its code and its text."""
+    from palladion.timeline import solve
     from palladion.timeline.compile import Compiler
 
     def refuse(self, wire):
-        raise _Refusal(f"refused on the {self.arm!r} arm")
+        raise _refusal(f"refused on the {self.arm!r} arm")
 
     monkeypatch.setattr(Compiler, "check_solve", refuse)
-    with pytest.raises(_Refusal) as default:
+    with pytest.raises(solve.SolveRefused) as default:
         held_scene().to_wire()
-    with pytest.raises(_Refusal) as tree:
+    with pytest.raises(solve.SolveRefused) as tree:
         held_scene()._to_wire(LP.TREE)
-    assert (default.value.code, str(default.value)) == (tree.value.code, str(tree.value)) == (
-        "A_REFUSAL_THIS_TEST_SETS", "refused on the TREE arm")
+    assert (default.value.code, str(default.value)) == (tree.value.code, str(tree.value))
+    assert "refused on the TREE arm" in str(tree.value)
 
 
-def test_a_refusal_of_the_models_arm_alone_is_the_trees_compile_and_an_internal_error_is_raised(
+def test_a_refusal_of_the_models_arm_alone_is_the_trees_compile_and_any_other_error_is_raised(
         monkeypatch, needs_solver) -> None:
-    """A refusal only the model's arm raises (here from its order writer) is the tree's compile;
-    an internal error there (`RuntimeError`) is raised, never masked."""
+    """A timing refusal only the model's arm raises (here from its order writer) is the tree's
+    compile; an author's error (`ValueError`) and an internal one (`RuntimeError`) there are
+    raised as they are, never masked."""
     from palladion.timeline.presence import PresenceMixin
 
-    monkeypatch.setattr(PresenceMixin, "write_model_order", lambda self, order: (_ for _ in ()).throw(_Refusal("x")))
+    def raising(e):
+        def write(self, order):
+            raise e
+        return write
+
+    monkeypatch.setattr(PresenceMixin, "write_model_order", raising(_refusal("the model's alone")))
     assert held_scene().to_wire() == held_scene()._to_wire(LP.TREE)
-    monkeypatch.setattr(PresenceMixin, "write_model_order",
-                        lambda self, order: (_ for _ in ()).throw(RuntimeError("internal: a test's")))
-    with pytest.raises(RuntimeError, match="internal: a test's"):
+    for e in (ValueError("an author's"), RuntimeError("internal: a test's")):
+        monkeypatch.setattr(PresenceMixin, "write_model_order", raising(e))
+        with pytest.raises(type(e), match=str(e)):
+            held_scene().to_wire()
+
+
+class Check(TL.Animation):
+    """The read's author hook: `_prepare` makes state that `_check` consumes, reading a time
+    expression as a float (an I1 read, TIME_VARYING_READ)."""
+
+    def _prepare(self):
+        from palladion import expr as X
+
+        self.pending = iter([X.time()])
+
+    def _check(self, compiler):
+        list(map(float, self.pending))
+
+
+def i1_read(held: bool):
+    s = TL.Scene(fps=10)
+    x, z = P.Square(key="x"), P.Circle(key="z")
+    s.add(x, z)
+    s.timeline = TL.Sequential(Check(x), P.FadeOut(z, run_time=.04), TL.Wait(1)) if held else Check(x)
+    return s
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["alone", "with_a_frame_held"])
+def test_an_i1_read_refuses_on_the_models_arm_as_on_the_trees(held, needs_solver) -> None:
+    """The read of the net (critical): an author hook's I1 read is no refusal the model causes,
+    so the net never compiles it again (its hand-over's state consumed): the default raises the
+    tree's refusal, code and text, a frame held for the model or not."""
+    with pytest.raises(Exception) as default:
+        i1_read(held).to_wire()
+    with pytest.raises(Exception) as tree:
+        i1_read(held)._to_wire(LP.TREE)
+    assert getattr(default.value, "code", None) == getattr(tree.value, "code", None) == "TIME_VARYING_READ"
+    assert str(default.value) == str(tree.value)
+
+
+def test_an_incompatible_solver_refuses_a_held_frames_compile(monkeypatch, tmp_path) -> None:
+    """The read of the net: a solver that cannot read the wire (another schema, PACKAGE_INVALID)
+    refuses whatever the arm, a frame held or not (`solve.unreadable`), never the tree's compile."""
+    from palladion.timeline import solve
+
+    from .test_solve import _other_schema
+
+    monkeypatch.setenv("PALLADION_PLD_IR", _other_schema(tmp_path))
+    with pytest.raises(solve.SolveRefused) as e:
         held_scene().to_wire()
+    assert solve.unreadable(e.value) and e.value.code == "PACKAGE_INVALID"
