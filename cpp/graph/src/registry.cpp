@@ -60,7 +60,8 @@ class Item {
     return *this;
   }
   /// Everything a kind declares that is data (what the lowering, canonical() and the type rules read); of its functions
-  /// (output, identity, reach), only whether each is there, since they are code of the engine build.
+  /// (output, identity, reach), only whether each is there, since they are code of the engine build. Each port's
+  /// ids_reads is data and enters by its value, so the plan memo, keyed by this hash, tells declarations apart.
   Item& kind(const NodeKind& k) {
     text(k.id).u8(std::uint8_t(k.stage)).u8(std::uint8_t(k.conversion)).u8(std::uint8_t(k.scene_form));
     u32(std::uint32_t(k.inputs.size()));
@@ -68,7 +69,7 @@ class Item {
       text(p.name).u8(std::uint8_t(p.domain)).u8(std::uint8_t(p.structure)).u8(std::uint8_t(p.coverage));
       u8(p.raster.has_value());
       if (p.raster) raster(*p.raster);
-      u8(p.list).u8(p.optional).u8(p.resampled).u8(p.other_frames);
+      u8(p.list).u8(p.optional).u8(p.resampled).u8(p.other_frames).u8(std::uint8_t(p.ids_reads));
     }
     u32(std::uint32_t(k.params.size()));
     for (const ParamDecl& d : k.params) {
@@ -85,6 +86,7 @@ class Item {
     for (const auto& m : e.modules) text(m ? m->id : "").u8(m && m->noContract).u8(m && m->mutationSafe);
     u8(e.pointwise.has_value());
     if (e.pointwise) text(e.pointwise->function).text(e.pointwise->rounding);
+    u8(e.regional);  // a plan's runs follow it (L8)
     return *this;
   }
   std::vector<std::uint8_t> b;
@@ -338,6 +340,15 @@ void register_graph_tuning(Registry& r) {
   r.add_tuning({"target_memory", [](const gpu::DeviceFacts& f) { return std::uint64_t(f.unifiedMemory ? 1 : 0); },
                 {0, 1}});
   r.add_tuning({"capacities", constant(1), {0, 1}});
+  // L8: the bytes one row band touches across a run's products; 0 lowers every run whole-extent (its oracle), 1 makes
+  // one-row bands. Provisional per-class defaults until graph-cost measures them against each class's cache: apple_tile
+  // 4 MiB (the GPU's last-level cache is shared and small), vulkan_core 16 MiB (the L4's L2 holds 48 MB).
+  r.add_tuning({"band_bytes",
+                [](const gpu::DeviceFacts& f) {
+                  const std::optional<gpu::DeviceClass> c = gpu::classOf(f);
+                  return std::uint64_t(c && *c == gpu::DeviceClass::AppleTile ? 4 : 16) << 20;
+                },
+                {0, 1, std::uint64_t(1) << 16, std::uint64_t(1) << 20, std::uint64_t(1) << 24}});
 }
 
 }  // namespace palladion::graph

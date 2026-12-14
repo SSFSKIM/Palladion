@@ -29,6 +29,21 @@
 // whose first node comes first. An instance takes, in that order, each match none of whose nodes an earlier taken match
 // holds and each of whose products of `shared` storage the resolver said to keep (and none of whose products a retry
 // carries). With no product of `shared` storage in any match, that is a function of the shape.
+//
+// Runs (L8). The plan also holds every run of regional nodes: a maximal chain of consecutive nodes, each of whose
+// group's members on the class declares itself regional (Executable::regional), each after the first reading the
+// previous one's main product through a single port of its own frame that is not resampled, at the same raster. A run
+// is cut before a node that reads, through a node outside the run, anything an earlier node of the run wrote (its
+// rows could not be complete when its band runs), and a run of one node is none. Tuning `band_bytes` 0 holds none (the
+// whole-extent lowering, the oracle). The plan holds the run beside the whole-extent lowering, as it holds a fused
+// form's match beside the unfused one: a run's stages are its nodes' own fragments, each computing a rectangle. Of the
+// products inside it, `order` are those fusion's elision conditions hold for (one read, no root, no port with an
+// offset), which a run keeps in run order when they are kept, and `shared` those of them of `shared` storage, which
+// are in run order only when the resolver says to keep them; the rest (read twice, rooted, read at an offset) are
+// written by rows as the run reaches them, for their other readers, and the run continues past them. The instance takes
+// each run's stages that one unit produces, consecutive, with a fused form it takes as one stage where the fused form
+// is regional and lies inside the run; the rows, the band height and the lags are the instance's (instance.h, L8),
+// since a reach is a function of parameter values, which the plan never sees.
 #pragma once
 #include <cstdint>
 #include <map>
@@ -61,7 +76,8 @@ struct ShapeNode {
   std::vector<std::pair<std::string, Value>> shape;  // shape parameters only
   std::vector<std::vector<ShapeInput>> inputs;
   ProductType type;
-  bool ids = false;          // its ids port is demanded (an ids root on it, or on a node it feeds)
+  bool ids = false;          // its ids port is demanded (an ids root on it, or on a node that reads its ids through
+                             // an element whose ids that node's kind declares it reads: PortDecl::ids_reads)
   std::int32_t frame = 0;    // the frame whose values it holds, from the host's (never the absolute frame)
   bool offset_read = false;  // a port with an offset reaches it: another frame wants it, and it is never elided
   bool place_read = false;   // its place is read at an offset, so other frames' graphs likely read it too
@@ -131,11 +147,20 @@ struct PlanChain {
   bool operator==(const PlanChain&) const = default;
 };
 
+/// A run of regional nodes (above, Runs): its nodes in chain order, and of the main products of every node but the last,
+/// those fusion's elision conditions hold for (`order`) and of those the ones of `shared` storage.
+struct PlanRun {
+  std::vector<std::uint32_t> nodes;
+  std::vector<std::uint32_t> order, shared;
+  bool operator==(const PlanRun&) const = default;
+};
+
 struct Plan {
   PlanContext context;  // the class, samples, steps and tuning it was lowered for
   std::vector<PlanNode> nodes;
   std::vector<PlanProduct> products;
   std::vector<PlanChain> chains;  // every match, in the order the instance considers them
+  std::vector<PlanRun> runs;      // every run, by its first node
   std::vector<Root> roots;
   std::uint32_t picture = 0;
 

@@ -41,7 +41,8 @@
 //     After ordering, compatible private GPU temporaries with disjoint lifetimes may be one slot. Its SlotSite
 //     names the first user and the segment of the last write; all uses name that slot for dependency derivation.
 // L5. The checks every instance passes before it is handed over (check_unit), each refused by name:
-//       L5.parts        every read of a slot follows one whole write or a complete set of parts
+//       L5.parts        every read of a slot follows one whole write or a complete set of parts; a read by rows
+//                       (L8) follows writes covering those rows, and writes by rows covering every row are whole
 //       L5.target       the first writer of a render target declares Write (clear or discard); a later pass that draws
 //                       into part of it declares ReadWrite (load)
 //       L5.readback     each judged segment has Readback slots of its own, written by that segment only
@@ -61,6 +62,15 @@
 //     was judged to have overflowed; a kept slot whose last write lies before it comes back carried, and everything
 //     at or after it is produced again, kept or not. Products are asked of the resolver again. A retry that cannot be
 //     sized fails the frame by name.
+// L8. Runs of regional nodes (plan.h, Runs). A unit takes a plan's run where two or more of its consecutive stages are
+//     works of the unit, none a shadow production, each of whose implementation (the chooser's pick, or a fused form
+//     lying inside the run) declares itself regional, each product a stage writes or reads by rows in one slot per
+//     component, and each stage reading the previous one's main product from this unit's own slot (not the store, not
+//     carried). Its stages are then lowered band by band in lagged row bands (RunSite), each pass handed its rectangle,
+//     with no pixel of a product computed twice; the passes of the unit's other works keep their order around the run.
+//     The band height is `band_bytes` (per class, tuning) over the bytes a row of the run's products holds, at least
+//     one row; a band's uses carry their rows (UsePart), and L5.parts checks reads by rows against the writes before
+//     them. Where the answers or the picks leave fewer than two stages, the stages lower whole-extent.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -261,6 +271,11 @@ struct PassSite {
   std::uint32_t work = 0;
   std::uint32_t tmpl = 0, repetition = 0, count = 1;
   std::vector<std::vector<std::uint32_t>> uses;  // per template use: indices into the pass's run of uses
+  /// The rectangle of its work's output it computes (RecordContext::region): the whole raster, or inside a run a band
+  /// of rows.
+  Region region;
+  std::int32_t run = -1;   // inside a run: its index in Unit::runs
+  std::uint32_t band = 0;  // inside a run: its band
 };
 
 /// A frame-local slot's key (gpu::SlotDecl::key) names its node and what it is, so it is the same in every instance and
@@ -293,6 +308,23 @@ struct SlotSite {
 
 struct UsePart {
   std::uint16_t part = 0, parts = 0;  // parts 0: the whole slot
+  /// Inside a run (L8): the rows [row0, row1) of the slot's `rows` this use reads or writes; `rows` 0: not by rows. A
+  /// read by rows follows writes that cover those rows; writes by rows that together cover every row are a whole write.
+  std::uint32_t row0 = 0, row1 = 0, rows = 0;
+};
+
+/// A run of regional nodes as a unit takes it (L8): its stages, the plan's run, the band height and the lags. Band j is
+/// rows [j * band_rows, (j + 1) * band_rows) of the raster's `height`, and stage k runs on that band less `lags[k]`
+/// (the sum of the vertical reaches of the stages after the first up to k), clipped at the raster; the last band carries
+/// each stage to the raster's end. A pass of an empty rectangle is not made.
+struct RunSite {
+  std::uint32_t run = 0;                // the plan's run
+  std::vector<std::uint32_t> works;     // its stages, in chain order (a fused form taken inside it is one)
+  std::vector<std::uint32_t> reaches;   // per stage: its vertical reach in rows (a fused stage: its links' summed)
+  std::vector<std::uint32_t> lags;      // per stage: rows behind the band (0 for the first)
+  std::uint32_t width = 0, height = 0;  // the stages' raster
+  std::uint32_t band_rows = 0, bands = 0;
+  std::vector<std::uint32_t> order;     // of the plan's `order` products this unit writes, those kept in run order
 };
 
 struct JudgedSegment {
@@ -315,6 +347,7 @@ struct Unit {
   std::vector<std::uint32_t> works;  // in program order
   std::vector<JudgedSegment> judged;
   std::vector<std::uint32_t> after;  // units of this instance admitted and submitted before it (it reads their products)
+  std::vector<RunSite> runs;         // the runs it takes, in program order (L8)
 };
 
 /// The resolver's answer for a product of the plan, as this instance took it. Every product the plan stores Shared that
