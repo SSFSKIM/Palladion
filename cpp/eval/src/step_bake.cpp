@@ -313,17 +313,33 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
 }
 
 std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsigned threads, ir::Diagnostics& d,
-                                            StepBakeStats* stats) {
+                                            StepBakeStats* stats, StepCallout* callout, ExternalOutcome* external) {
   (void)threads;  // sequential (the header): the bytes do not depend on it
   const std::vector<StepClipPlan> plan = plan_steps(*package.package());
-  // The external form needs the builder: its callout, or its recorded writes (run_external_steps).
-  if (const std::vector<ExternalClipPlan> external = plan_external(*package.package()); !external.empty()) {
-    const StepClipPlan& p = external.front().clip;
-    d.add(ir::code("BAKE_INPUT_UNAVAILABLE"),
-          "track " + std::to_string(p.track) + ", clip " + std::to_string(p.clip) +
-              ": an external StepClip's samples are the builder's, and this build has no builder to call and no "
-              "recorded writes");
-    return std::nullopt;
+  // The external form needs the builder: its callout, or a replay of its recorded session. No
+  // traced clip stands beside an external one (validation), so the stage is one or the other.
+  if (const std::vector<ExternalClipPlan> xplan = plan_external(*package.package()); !xplan.empty()) {
+    if (!callout) {
+      const StepClipPlan& p = xplan.front().clip;
+      d.add(ir::code("BAKE_INPUT_UNAVAILABLE"),
+            "track " + std::to_string(p.track) + ", clip " + std::to_string(p.clip) +
+                ": an external StepClip's samples are the builder's, and this build has no builder to call and no "
+                "recorded writes");
+      return std::nullopt;
+    }
+    EvaluatorOptions options;
+    options.defer_missing_bakes = true;
+    options.step_stage = true;
+    auto evaluator = SceneEvaluator::create(package, d, {}, options);
+    if (!evaluator) return std::nullopt;
+    ExternalOutcome o = run_external_steps(*evaluator, xplan, *callout, d, stats);
+    if (o.kind != ExternalOutcome::Kind::Baked) {
+      if (external) *external = std::move(o);
+      return std::nullopt;
+    }
+    std::vector<Bake> bakes = std::move(o.bakes);
+    if (external) *external = std::move(o);
+    return bakes;
   }
   if (plan.empty()) return std::vector<Bake>{};
   EvaluatorOptions options;

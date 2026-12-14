@@ -72,8 +72,15 @@ struct StepBakeStats {
 /// refusal ends the loop at the end of its frame, and each clip refused in that same frame keeps
 /// its own diagnostic; BUILD_INTERNAL for a defect. `threads` is accepted for the stage's
 /// signature: the loop is sequential, and the bytes do not depend on it.
+/// A package's external StepClips are the builder's (plan_external): with `callout`, the stage
+/// runs them through it (run_external_steps), and `external`, where given, receives its outcome
+/// (Rebuild's moves; a refusal's diagnostics are in `diagnostics`); nothing is returned but for
+/// Baked. With no callout, BAKE_INPUT_UNAVAILABLE names the first external clip.
+class StepCallout;
+struct ExternalOutcome;
 std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsigned threads,
-                                            ir::Diagnostics& diagnostics, StepBakeStats* stats = nullptr);
+                                            ir::Diagnostics& diagnostics, StepBakeStats* stats = nullptr,
+                                            StepCallout* callout = nullptr, ExternalOutcome* external = nullptr);
 
 /// The loop itself on `evaluator`, created on that package with
 /// EvaluatorOptions::defer_missing_bakes and step_stage: the seam the tests drive (a

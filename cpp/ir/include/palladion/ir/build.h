@@ -31,6 +31,11 @@
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
 
+namespace palladion::eval {
+class StepCallout;  // step_bake.h: the builder the step stage calls for external StepClips
+struct ExternalOutcome;
+}  // namespace palladion::eval
+
 namespace palladion::ir {
 
 struct BuiltPackage {
@@ -122,7 +127,12 @@ bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics);
 /// validation refuses one, where it selects no item (C3 AD9; cpp/eval's check_deferred_choices).
 /// A build that sequences the stages itself gets every bake by this one call. `threads` 0 uses
 /// the hardware's concurrency; the bytes never depend on it.
-bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0);
+/// External StepClips (the builder's samples, step_bake.h) are baked through `step_callout`: the
+/// session's builder, or a replay of a recorded session. Without one they are refused by name.
+/// `step_outcome`, where given, receives the step stage's outcome: a Rebuild (the builder's
+/// moves) or a refusal returns false and writes nothing.
+bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0,
+                eval::StepCallout* step_callout = nullptr, eval::ExternalOutcome* step_outcome = nullptr);
 
 /// The entity table (FD5) as far as evaluation needs it: entry 0 the null entity,
 /// then one entry per node in node order (entry i + 1 names node i, sub-element -1,
@@ -132,6 +142,8 @@ bool entity_stage(PackageBuild& build, Diagnostics& diagnostics);
 
 struct BuildOptions {
   unsigned threads = 0;
+  eval::StepCallout* step_callout = nullptr;      // bake_stage's
+  eval::ExternalOutcome* step_outcome = nullptr;  // bake_stage's
 };
 
 /// K1's stages in order, from the wire to the package.

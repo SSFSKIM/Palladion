@@ -395,15 +395,16 @@ bool spring_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned thread
 
 /// The step clips (C3 AD13; step_bake.h), on the package with the springs baked: adds their
 /// rows to `baked.tracks`. A package with no StepClip does no work here, not even closed_so_far().
-bool step_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
-  // An external one too: bake_steps refuses it by name when there is no builder to call.
+bool step_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, eval::StepCallout* callout,
+                eval::ExternalOutcome* outcome) {
+  // An external one too: bake_steps runs it through `callout`, or refuses it by name without one.
   if (eval::plan_steps(build.view()).empty() && eval::plan_external(build.view()).empty()) return true;
   const auto so_far = build.closed_so_far(diagnostics);
   if (!so_far) return false;
   std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
   if (!package) return false;
   package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-  auto bakes = eval::bake_steps(*package, threads, diagnostics);
+  auto bakes = eval::bake_steps(*package, threads, diagnostics, nullptr, callout, outcome);
   if (!bakes) return false;
   auto& tracks = baked(build).tracks;
   for (eval::Bake& b : *bakes) {
@@ -467,13 +468,14 @@ bool morph_bakes(PackageBuild& build, Diagnostics& diagnostics) {
 
 }  // namespace
 
-bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
+bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, eval::StepCallout* step_callout,
+                eval::ExternalOutcome* step_outcome) {
   // In the order build.h states: each bake evaluates the package with the earlier ones written.
   if (!spring_bakes(build, diagnostics, threads)) return false;
   // The step clips after the springs, which read no stepped value (check_springs_before_steps,
   // and a spring never starts from a step clip's end: eval::resolve_tracks), and before the
   // morphs, whose endpoints may follow a stepped value: morph_bakes reads the step clips' rows.
-  if (!step_bakes(build, diagnostics, threads)) return false;
+  if (!step_bakes(build, diagnostics, threads, step_callout, step_outcome)) return false;
   // The trails from the step clips' rows, before the morphs, whose evaluator draws them (C3 V7).
   if (!trail_bakes(build, diagnostics)) return false;
   if (!morph_bakes(build, diagnostics)) return false;
@@ -526,7 +528,8 @@ std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Di
   if (!validate_stage(*build, diagnostics)) return std::nullopt;
   if (!solve_stage(*build, diagnostics)) return std::nullopt;
   if (!resolve_stage(*build, diagnostics)) return std::nullopt;
-  if (!bake_stage(*build, diagnostics, options.threads)) return std::nullopt;
+  if (!bake_stage(*build, diagnostics, options.threads, options.step_callout, options.step_outcome))
+    return std::nullopt;
   if (!entity_stage(*build, diagnostics)) return std::nullopt;
   return build->finish(diagnostics);
 }
