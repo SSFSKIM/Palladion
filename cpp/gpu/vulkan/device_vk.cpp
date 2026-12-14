@@ -86,6 +86,14 @@ const char* vkResultName(VkResult r) {
 [[noreturn]] void vkLost(VkResult r, Serial serial, const char* detail) {
     deviceLost("vulkan", vkResultName(r), "VkResult", long(r), serial, detail);
 }
+// The one check of a result from a call that can report a lost device outside a wait or a submission (a counter read,
+// a query's results, the close's idle wait): an error ends the process here, on the detecting thread, before the
+// caller's fallback or anything of the core (gpu.h, kDeviceLostExit, a device fault). A status (VK_SUCCESS,
+// VK_NOT_READY) is returned for the caller to read.
+VkResult lostOnError(VkResult r, Serial serial, const char* detail) {
+    if (r < 0) vkLost(r, serial, detail);
+    return r;
+}
 
 // A driver call that must be made under a backend lock (vkUpdateDescriptorSets: the table's set is externally
 // synchronised) may raise a validation message on this thread, and a message reaches the core, which takes the
@@ -445,6 +453,7 @@ public:
                 if (!observerOn.load()) return false;
                 armObservedLoss = true;
                 return true;
+            case Hook::LoseCounterRead: armCounterLoss = true; return true;
             case Hook::DropFeedback: return false;  // Metal's: Vulkan has no commit feedback
             case Hook::ThrowSubmission: armThrow = true; return true;
             case Hook::DropSubmission: return false;  // the trace device's
@@ -639,6 +648,7 @@ private:
     // carries nothing of it.
     std::atomic<bool> observerOn{false}, obsStop{false};
     std::atomic<bool> armObservedLoss{false};  // testing (Hook::LoseObservedEnd): the observer's next wait fails
+    std::atomic<bool> armCounterLoss{false};   // testing (Hook::LoseCounterRead): the watchdog's next read fails
     std::mutex obsM;  // starting and joining it
     std::thread observer;
     void observe();
@@ -1145,7 +1155,7 @@ VkBackend::~VkBackend() {
         if (instance) vkDestroyInstance(instance, nullptr);
         return;
     }
-    vkDeviceWaitIdle(dev);
+    lostOnError(vkDeviceWaitIdle(dev), 0, "the close's wait for the device to go idle failed");
     if (cache && !cachePath.empty()) {
         size_t size = 0;
         vkGetPipelineCacheData(dev, cache, &size, nullptr);
@@ -1417,24 +1427,45 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
         vkBindImageMemory(dev, t.image, t.own, 0);
         t.bound = t.own;
     }
-    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-    vi.image = t.image;
-    vi.viewType = d.layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
-    vi.format = ci.format;
-    vi.subresourceRange = {aspectOf(d.format), 0, ci.mipLevels, 0, ci.arrayLayers};
-    countDriver(DriverOp::Made, DriverClass::TextureView);
-    vkCreateImageView(dev, &vi, nullptr, &t.view);
+    // The whole-image view the descriptors name, made only for a usage that has one: a view of an image whose usage
+    // allows none (a copy-only texture) is invalid (VUID-VkImageViewCreateInfo-image-04441). Attachments have their
+    // own views (attachViews).
+    if (d.usage & (kTexSampled | kTexStorage)) {
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = t.image;
+        vi.viewType = d.layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = ci.format;
+        vi.subresourceRange = {aspectOf(d.format), 0, ci.mipLevels, 0, ci.arrayLayers};
+        countDriver(DriverOp::Made, DriverClass::TextureView);
+        vkCreateImageView(dev, &vi, nullptr, &t.view);
+    }
+    bool slots = true;
     {
         HeldMessages held(*this);  // raised after tableM is let go
         std::lock_guard<std::mutex> l(tableM);
-        if (d.usage & kTexSampled) {
-            t.sampledSlot = takeSlot();
-            if (t.sampledSlot) writeSlot(t.sampledSlot, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, t.view);
+        // Each descriptor its usage needs, or none: a texture missing one would be named through the other (a storage
+        // write through the sampled descriptor), so a table with too few free slots refuses the texture whole.
+        const bool sampled = d.usage & kTexSampled, storage = d.usage & kTexStorage;
+        if (sampled) t.sampledSlot = takeSlot();
+        if (storage) t.storageSlot = takeSlot();
+        if ((sampled && !t.sampledSlot) || (storage && !t.storageSlot)) {
+            if (t.sampledSlot) freeSlots.give(t.sampledSlot), t.sampledSlot = 0;
+            if (t.storageSlot) freeSlots.give(t.storageSlot), t.storageSlot = 0;
+            slots = false;
+        } else {
+            if (sampled) writeSlot(t.sampledSlot, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, t.view);
+            if (storage) writeSlot(t.storageSlot, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, t.view);
         }
-        if (d.usage & kTexStorage) {
-            t.storageSlot = takeSlot();
-            if (t.storageSlot) writeSlot(t.storageSlot, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, t.view);
-        }
+    }
+    if (!slots) {  // made by nothing else yet: undone here, as the failures above undo theirs
+        countDriver(DriverOp::Released, DriverClass::TextureView, t.view != VK_NULL_HANDLE);
+        countDriver(DriverOp::Released, DriverClass::Texture);
+        countDriver(DriverOp::Released, DriverClass::Memory, t.own != VK_NULL_HANDLE);
+        if (t.view) vkDestroyImageView(dev, t.view, nullptr), t.view = VK_NULL_HANDLE;
+        vkDestroyImage(dev, t.image, nullptr), t.image = VK_NULL_HANDLE;
+        if (t.own) vkFreeMemory(dev, t.own, nullptr), t.own = VK_NULL_HANDLE;
+        t.bound = VK_NULL_HANDLE;
+        return false;
     }
     return true;  // its initialisation is published by the caller, with its map entry (pendingInit)
 }
@@ -2144,8 +2175,9 @@ void VkBackend::complete() {
                     auto& vl = static_cast<VkList&>(*n);
                     for (auto [pass, q] : vl.timestamps) {
                         uint64_t v = 0;
-                        if (vkGetQueryPoolResults(dev, vl.set.queries, q, 1, sizeof v, &v, sizeof v,
-                                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+                        if (lostOnError(vkGetQueryPoolResults(dev, vl.set.queries, q, 1, sizeof v, &v, sizeof v,
+                                                              VK_QUERY_RESULT_64_BIT),
+                                        serial, "reading a pass's timestamp failed") == VK_SUCCESS)
                             stamps[{serial, pass}] = uint64_t(double(v) * tsPeriod);
                     }
                 }
@@ -2158,7 +2190,8 @@ void VkBackend::complete() {
         uint64_t start = 0, end = 0;
         if (f->timing && !failed) {
             uint64_t v[2] = {};
-            if (vkGetQueryPoolResults(dev, f->timing, 0, 2, sizeof v, v, sizeof v[0], VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+            if (lostOnError(vkGetQueryPoolResults(dev, f->timing, 0, 2, sizeof v, v, sizeof v[0], VK_QUERY_RESULT_64_BIT),
+                            serial, "reading the submission's timestamps failed") == VK_SUCCESS)
                 start = uint64_t(double(v[0]) * tsPeriod), end = uint64_t(double(v[1]) * tsPeriod);
         }
         uint64_t hostEnd = 0;
@@ -2198,7 +2231,9 @@ void VkBackend::observe() {
                                           std::chrono::steady_clock::now().time_since_epoch())
                                           .count());
         uint64_t value = next;
-        if (vkGetSemaphoreCounterValue(dev, timeline, &value) != VK_SUCCESS || value < next) value = next;
+        lostOnError(vkGetSemaphoreCounterValue(dev, timeline, &value), 0,
+                    "the end-time observer's read of the completion counter failed");
+        if (value < next) value = next;
         for (Serial s = next; s <= value; ++s) endStamps.put(s, now);
         next = value + 1;
     }
@@ -2212,7 +2247,10 @@ void VkBackend::watch() {
     std::unique_lock<std::mutex> l(watchM);
     while (!watchCv.wait_for(l, std::chrono::milliseconds(250), [&] { return watchStop; })) {
         uint64_t ended = 0;
-        if (vkGetSemaphoreCounterValue(dev, timeline, &ended) != VK_SUCCESS) ended = 0;
+        VkResult r = vkGetSemaphoreCounterValue(dev, timeline, &ended);
+        if (armCounterLoss.exchange(false)) r = VK_ERROR_DEVICE_LOST;  // testing: Hook::LoseCounterRead
+        // A loss here ends the process now: on an idle device nothing outstanding would ever trip the stall bound.
+        lostOnError(r, 0, "the watchdog's read of the completion counter failed");
         ended = std::max<uint64_t>(ended, doneSerial.load());
         char line[1024];
         const auto now = DeliveryWatch::Clock::now();

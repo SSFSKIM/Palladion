@@ -18,6 +18,7 @@
 #include <mutex>
 #include <random>
 #include <regex>
+#include <set>
 #include <cstdlib>
 #include <functional>
 #include <cstring>
@@ -2838,6 +2839,63 @@ TEST(Device, AnOwnersObjectsAreMadeWithNoLayerLockHeld) {
     f.t->refuseAllocationsAfter(~uint64_t(0));
 }
 
+// A resident texture's table entry is made outside the device's lock (allocateTexture), so owners allocating at once on
+// several threads each get an entry of their own: no two live textures share a table index.
+TEST(Device, ResidentTexturesAllocatedAtOnceOnSeveralThreadsHaveDistinctTableIndices) {
+    DeviceOptions o;
+    o.budgets.resident = 256 * 1024 * KiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    TextureDesc td;
+    td.format = Format::R8Unorm, td.width = td.height = 1, td.usage = kTexSampled;
+    constexpr int kThreads = 8, kEach = 4000;
+    std::vector<std::vector<std::shared_ptr<ResidentRange>>> made(kThreads);
+    std::atomic<int> ready{0};
+    std::vector<std::thread> threads;
+    for (int i = 0; i < kThreads; ++i)
+        threads.emplace_back([&, i] {
+            ++ready;
+            while (ready.load() < kThreads) {
+            }
+            for (int j = 0; j < kEach; ++j) made[i].push_back(f.d().allocateTexture(f.d().residentBudget(), td, "t"));
+        });
+    for (auto& t : threads) t.join();
+    std::set<TableIndex> seen;
+    uint64_t live = 0;
+    for (auto& v : made)
+        for (auto& r : v) {
+            ASSERT_EQ(r->state(), RangeState::Allocated) << r->refusal();
+            ASSERT_TRUE(r->publish());  // its index is answered once published
+            ASSERT_NE(r->index(), kNoTableIndex);
+            seen.insert(r->index()), ++live;
+        }
+    EXPECT_EQ(seen.size(), live) << "two live resident textures share a table index";
+}
+
+// A resident texture the backend can give no table entry (a full table) is refused: its reservation and its memory go
+// back, and the refusal names the table. A table entry is the only name long-lived data may hold (gpu.h).
+TEST(Device, AResidentTextureWithNoTableEntryLeftIsRefusedAndGivesItsMemoryBack) {
+    Fixture f;
+    TextureDesc td;
+    td.format = Format::R8Unorm, td.width = td.height = 16, td.usage = kTexSampled;
+    f.t->capTableEntries(1);
+    auto first = f.d().allocateTexture(f.d().residentBudget(), td, "first");
+    ASSERT_EQ(first->state(), RangeState::Allocated) << first->refusal();
+    const uint64_t used = f.d().residentBudget().used(), live = f.t->liveAllocations();
+    auto second = f.d().allocateTexture(f.d().residentBudget(), td, "second");
+    EXPECT_EQ(second->state(), RangeState::Refused) << "a resident texture with no table entry was handed out";
+    EXPECT_NE(second->refusal().find("table"), std::string::npos) << second->refusal();
+    EXPECT_EQ(f.d().residentBudget().used(), used) << "a refused texture kept its reservation";
+    f.d().reclaim();
+    EXPECT_EQ(f.t->liveAllocations(), live) << "a refused texture kept its memory";
+    EXPECT_EQ(f.t->tableEntriesLive(), 1u);
+    first.reset();
+    f.d().reclaim();
+    EXPECT_EQ(f.t->tableEntriesLive(), 0u) << "a texture's table entry outlived it";
+    auto third = f.d().allocateTexture(f.d().residentBudget(), td, "third");
+    EXPECT_EQ(third->state(), RangeState::Allocated) << third->refusal();
+    f.t->capTableEntries(~uint64_t(0));
+}
+
 // What an owner lets go of at an idle point is freed at once, but with no lock of the layer's held (the threading model:
 // a freeing driver call is made outside the device's lock): a product's memory, a range's, a surface's planes.
 TEST(Device, AnIdleOwnersFreesAreMadeWithNoLayerLockHeld) {
@@ -3514,6 +3572,23 @@ TEST(DeviceLoss, AFailedWaitEndsTheProcess) {
                 "\\[gpu\\] device lost: trace LoseDevice \\(trace/0\\) serial [0-9]+: the completion's wait failed");
     EXPECT_EXIT(armedLoss(detail::BackendImpl::Hook::LoseDeviceUnknownResult),
                 ::testing::ExitedWithCode(kDeviceLostExit), "device lost: trace LoseDeviceUnknownResult .* serial [0-9]+: ");
+}
+// Under SyncMode::Oracle the trace device's own drain completes the submission inside submit: an armed loss ends the
+// process there as it does in run() and TraceDevice::complete(), not a clean completion.
+void armedLossUnderOracle() {
+    DeviceOptions o;
+    o.sync = SyncMode::Oracle;
+    Fixture f(DeviceClass::VulkanCore, o);
+    ASSERT_TRUE(detail::backendOf(f.d()).armNext(detail::BackendImpl::Hook::LoseDevice));
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    f.submitAll(f.record(f.admit(), g));
+}
+TEST(DeviceLoss, AFailedWaitEndsTheProcessUnderOracle) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(armedLossUnderOracle(), ::testing::ExitedWithCode(kDeviceLostExit),
+                "\\[gpu\\] device lost: trace LoseDevice \\(trace/0\\) serial [0-9]+: the completion's wait failed");
 }
 TEST(DeviceLoss, ARefusedBatchEndsTheProcess) {
     GTEST_FLAG_SET(death_test_style, "threadsafe");

@@ -132,6 +132,10 @@ public:
     // And how many it answered so.
     void holdFrees(Serial until);
     uint64_t heldFrees() const;
+    // The resident textures' table holds at most `count` live entries (~0: no bound; the default): a texture asking for
+    // one past them is answered kNoTableIndex, as a full table answers. And the entries live now.
+    void capTableEntries(uint64_t count);
+    uint64_t tableEntriesLive() const;
     // The device refuses an allocation that would take the bytes of its live allocations past `bytes` (~0: none; the
     // default): a device whose memory is shared with others. And those bytes now.
     void capMemory(uint64_t bytes);

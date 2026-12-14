@@ -390,7 +390,8 @@ public:
             case Hook::DropSubmission: return false;  // the trace device's
             case Hook::LoseDeviceUnknownResult:
             case Hook::RefuseSubmission:
-            case Hook::LoseObservedEnd: return false;  // Vulkan's
+            case Hook::LoseObservedEnd:
+            case Hook::LoseCounterRead: return false;  // Vulkan's
         }
         return false;
     }
@@ -438,6 +439,12 @@ public:
     id<MTLEvent> tsEvent;
     bool apiValidation = false;
     bool submissionTiming = false;  // DeviceOptions::submissionTiming: off, no interval is read from the feedback
+    uint64_t removalsHeld() const override {
+        std::lock_guard<std::mutex> pl(parkM);
+        uint64_t n = 0;
+        for (const auto& [s, v] : parked) n += v.size();
+        return n;
+    }
     uint64_t commandBuffersRecycledUncommitted() const override {
         std::lock_guard<std::mutex> l(m);
         return recycledUncommitted;
@@ -482,19 +489,53 @@ private:
     // The lifetime rule (binding): an object named by a residency-set removal that is not yet committed stays alive
     // until that commit has returned. The SDK headers state neither that a residency set retains its allocations nor
     // how long a removed one must live, so the backend holds the reference itself. It keeps it longer than the rule
-    // asks, through the completion of the next submission committed after the removal, so that no queue commit (nor
-    // Apple's GPU validation, which walks the heaps at a commit) meets an object released while a set named it. A
-    // defensive order (item G of the plan's M3), not a claimed fix of the crash another lane saw.
-    // `removing` under resM (its removal not yet committed); `removed` and `parked` under parkM (committed; then
-    // claimed by the next submission, whose completion releases them). The close releases what is left.
+    // asks: through the completion of every submission committed before the removal's commit (the last one submitted
+    // then), so that no committed buffer still running (nor Apple's GPU validation, which walks the heaps at a commit)
+    // meets an object released while a set named it; with nothing in flight then, at once, at the end of the reclaim
+    // step that committed it. Never longer: a release that waited for a later submission would keep memory the core
+    // was told is free (item G of the plan's M3, a defensive order, not a claimed fix of the crash another lane saw).
+    // `removing` under resM (its removal not yet committed); `parked` under parkM (committed, by the last serial
+    // submitted at its commit). The close releases what is left.
+    //
+    // And the core is told the truth about it (core.h, BackendImpl::free): an allocation freed while a submission is in
+    // flight is answered as held, by the serial its removal is parked under, so the core counts it freed (and wakes
+    // whoever waits for its bytes) only once that serial has ended and its objects are released. `heldFrees` (under
+    // parkM): each such allocation's serial, provisional (the last submitted at its free) until its removal's commit
+    // parks it (`removingHeld`, under resM, names those of the uncommitted removal); asked again once the core has
+    // delivered that serial, free answers 0 if it has ended, else the serial its removal is parked under.
+    using FreeKey = std::pair<bool, uint64_t>;  // a texture by its object, memory by its allocation id
+    static FreeKey freeKey(const Allocation& a) { return a.texture ? FreeKey{true, a.texture} : FreeKey{false, a.id}; }
     std::vector<id> removing;
-    std::mutex parkM;
-    std::vector<id> removed;
+    std::vector<FreeKey> removingHeld;
+    mutable std::mutex parkM;
     std::vector<std::pair<Serial, std::vector<id>>> parked;
-    // A submission about to be committed claims every removal committed before it (under parkM).
-    void claimRemoved(Serial serial) {
+    std::map<FreeKey, Serial> heldFrees;
+    // The last serial whose end this backend has seen: set, and what it ends released, before the core is told
+    // (complete), so a held free asked again after its delivery finds its objects gone. doneSerial follows the core's
+    // backendFinished (drain's order).
+    std::atomic<Serial> endedSerial{0};
+    // Under resM, after its removal: whether this free is answered held (something in flight), and by which serial.
+    Serial answerFree(const Allocation& a) {
+        const Serial last = lastSubmitted.load();
+        if (last <= endedSerial.load()) return 0;  // nothing in flight: released at the end of this reclaim step
         std::lock_guard<std::mutex> pl(parkM);
-        if (!removed.empty()) parked.emplace_back(serial, std::move(removed)), removed.clear();
+        heldFrees[freeKey(a)] = last;
+        removingHeld.push_back(freeKey(a));
+        return last;
+    }
+    // An allocation answered held, asked again: 0 once its serial has ended (its objects released then), else that
+    // serial. False: not one of them (a first free).
+    bool askedAgain(const Allocation& a, Serial& answer) {
+        std::lock_guard<std::mutex> pl(parkM);
+        auto it = heldFrees.find(freeKey(a));
+        if (it == heldFrees.end()) return false;
+        if (it->second <= endedSerial.load()) {
+            heldFrees.erase(it);
+            answer = 0;
+        } else {
+            answer = it->second;
+        }
+        return true;
     }
     // A completed submission releases what it claimed, outside every lock (their deallocation may take a while).
     void releaseParked(Serial done) {
@@ -531,8 +572,11 @@ private:
         residencyDirty = false;
         if (!removing.empty()) {
             std::lock_guard<std::mutex> pl(parkM);
-            removed.insert(removed.end(), std::make_move_iterator(removing.begin()),
-                           std::make_move_iterator(removing.end()));
+            const Serial at = lastSubmitted.load();
+            for (const FreeKey& k : removingHeld)  // the serial they are released after, as their next answer
+                if (auto it = heldFrees.find(k); it != heldFrees.end()) it->second = std::max(it->second, at);
+            removingHeld.clear();
+            parked.emplace_back(at, std::move(removing));
             removing.clear();
         }
     }
@@ -796,9 +840,8 @@ MtlBackend::~MtlBackend() {
         }
         // Released inside this pool: their deallocation autoreleases. The removals still held (item G) go first: no
         // submission is left to complete, and the set goes below.
-        removing.clear();
-        removed.clear();
-        parked.clear();
+        removing.clear(), removingHeld.clear();
+        parked.clear(), heldFrees.clear();
         mems.clear();
         textures.clear();
         libraries.clear();
@@ -925,6 +968,7 @@ bool MtlBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out)
 
 Serial MtlBackend::free(const Allocation& a) {
     Pool pool;
+    if (Serial answer = 0; askedAgain(a, answer)) return answer;
     if (a.texture) {
         std::unique_ptr<MtlTex> t;
         {
@@ -938,10 +982,11 @@ Serial MtlBackend::free(const Allocation& a) {
         if (t->resident) {
             std::lock_guard<std::mutex> rl(resM);
             [residency removeAllocation:t->texture];
-            removing.push_back(t->texture);  // released after the removal's commit and the next submission
+            removing.push_back(t->texture);  // released after the removal's commit and what was in flight then
             countDriver(DriverOp::Residency, DriverClass::ResidencySet);
             ++resRemoved;
             residencyDirty = true;
+            return answerFree(a);
         }
         return 0;
     }
@@ -961,15 +1006,18 @@ Serial MtlBackend::free(const Allocation& a) {
     countDriver(DriverOp::Residency, DriverClass::ResidencySet);
     ++resRemoved;
     residencyDirty = true;
-    return 0;
+    return answerFree(a);
 }
 
 // The end of the core's reclaim step: the removals committed (the only commit that removes). Everything removed was
 // used only by completed work.
 void MtlBackend::reclaim() {
     Pool pool;
-    std::lock_guard<std::mutex> rl(resM);
-    commitResidency();
+    {
+        std::lock_guard<std::mutex> rl(resM);
+        commitResidency();
+    }
+    releaseParked(endedSerial.load());  // what no submission still in flight was committed with goes now
 }
 
 TextureFootprint MtlBackend::footprint(const TextureDesc& d) {
@@ -1763,27 +1811,30 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     }
     const Serial serial = rec->serial;
     const bool timing = submissionTiming;
-    claimRemoved(serial);  // what free() removed stays alive until this submission completes
+    // Before its commits: a removal committed from here on is parked under this serial or a later one, so it outlives
+    // every commit of this submission (item G), whichever of the two commits comes first.
+    lastSubmitted.store(serial, std::memory_order_relaxed);
     if (throwAt == Throw::BeforeCommit) throw std::runtime_error("the Metal submit threw before its commit (testing: ThrowSubmission)");
     for (size_t i = 0; i < commits.size(); ++i) {
         std::shared_ptr<Feedback> fb = feedback;
         MTL4CommitOptions* opts = [MTL4CommitOptions new];
         [opts addFeedbackHandler:^(id<MTL4CommitFeedback> r) {
           @autoreleasepool {  // on Metal's thread, which has none: r.error is autoreleased
-              std::lock_guard<std::mutex> l(fb->m);
-              auto it = fb->pending.find(serial);
-              if (it == fb->pending.end() || it->second.dropped) return;
+              // A loss from any commit of the submission ends the process here, as it arrives, before any lock, lookup
+              // or formatting: whatever an earlier commit reported, however late (past the feedback's bound, its entry
+              // gone), and whoever holds the feedback lock (gpu.h, kDeviceLostExit).
               if (NSError* e = r.error) {
-                  // A loss from any commit of the submission ends the process here, as it arrives, whatever an earlier
-                  // commit of it reported (gpu.h, kDeviceLostExit).
                   const bool queueErr = [e.domain isEqualToString:MTL4CommandQueueErrorDomain];
                   const bool bufferErr = [e.domain isEqualToString:MTLCommandBufferErrorDomain];
                   const FeedbackDomain domain = queueErr    ? FeedbackDomain::Queue
                                                 : bufferErr ? FeedbackDomain::CommandBuffer
                                                             : FeedbackDomain::Other;
                   if (const FeedbackClass k = classifyFeedback(domain, long(e.code)); k.lost)
-                      metalLost(k.name, domain, long(e.code), serial, e.localizedDescription.UTF8String);
+                      metalLost(k.name, domain, long(e.code), serial, "a commit's feedback reported a loss");
               }
+              std::lock_guard<std::mutex> l(fb->m);
+              auto it = fb->pending.find(serial);
+              if (it == fb->pending.end() || it->second.dropped) return;
               if (NSError* e = r.error; e && it->second.error.empty()) {
                   it->second.error = e.localizedDescription.UTF8String;
                   const bool queueErr = [e.domain isEqualToString:MTL4CommandQueueErrorDomain];
@@ -1819,7 +1870,6 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     if (!lose) [queue signalEvent:event value:serial];  // testing: a lost completion signal (the watchdog's case)
     {
         std::lock_guard<std::mutex> l(m);
-        lastSubmitted.store(serial, std::memory_order_relaxed);
         flights.push_back(std::move(f));
     }
     cv.notify_all();
@@ -1977,6 +2027,10 @@ void MtlBackend::complete() {
             const uint64_t stamp = endStamps.get(serial);
             hostEnd = stamp && stamp < sight ? stamp : sight;
         }
+        // What its end releases goes before the core is told: a held free the core asks again after this delivery
+        // finds its objects gone (heldFrees).
+        endedSerial.store(serial);
+        releaseParked(serial);
         core->backendFinished(serial, failed, what, submissionTiming ? uint64_t(c.start * 1e9) : 0,
                               submissionTiming ? uint64_t(c.end * 1e9) : 0, hostEnd);
         Flight done;
@@ -1987,7 +2041,6 @@ void MtlBackend::complete() {
             doneSerial = serial;
         }
         retire(std::move(done));
-        releaseParked(serial);
         cv.notify_all();
     }
 }

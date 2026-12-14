@@ -8,7 +8,9 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <deque>
+#include <mutex>
 #include <thread>
 
 namespace palladion::gpu::battery {
@@ -198,16 +200,24 @@ TEST(Budget, ASteadyLoopMakesNoMemoryAndThePoolFallsToItsBoundAtTheIdlePoint) {
     EXPECT_EQ(after.made, warm.made) << "the steady loop made frame memory after its warm-up";
     EXPECT_EQ(after.freed, warm.freed) << "the steady loop freed frame memory after its warm-up";
     // After the loop, the idle point: once no frame has been in flight for the device's reclaimIdleMs, the reclaim step
-    // trims the pool to its floor (16 MiB of idle chunks); never by a count of submissions.
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (testkit::framePool(*d).idleBytes > (16ull << 20) && std::chrono::steady_clock::now() < until)
+    // trims the pool to its floor (16 MiB of idle chunks); never by a count of submissions. A frame's chunks come back
+    // when its recording is delivered, which may trail the waits above (the delivering thread runs its hooks first), so
+    // the case waits for every chunk to be idle and the floor reached, not only for the idle bytes to be under it: lent
+    // chunks are not idle, and a pool still lending all but one small chunk is already under the floor.
+    const auto t0 = std::chrono::steady_clock::now(), until = t0 + std::chrono::seconds(10);
+    const auto settled = [](const testkit::FramePool& p) { return p.bytes == p.idleBytes && p.idleBytes <= (16ull << 20); };
+    while (!settled(testkit::framePool(*d)) && std::chrono::steady_clock::now() < until)
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const double settledMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     const auto end = testkit::framePool(*d);
-    std::printf("[gpu-battery] %s: the loop's pool held %.1f MB in %llu chunks (%llu made, %llu freed by frame 30); "
-                "after the idle point, %.1f MB in %llu chunks\n",
+    const testkit::Reclaim rc = testkit::reclaim(*d);
+    std::printf("[gpu-battery] %s: the loop's pool held %.1f MB in %llu chunks (%.1f MB of them idle as its last wait "
+                "returned; %llu made, %llu freed by frame 30); after the idle point (%.0f ms later; reclaim steps %llu, "
+                "idle frees %llu), %.1f MB in %llu chunks, %.1f MB idle\n",
                 testkit::executor().c_str(), double(after.bytes) / 1e6, (unsigned long long)after.chunks,
-                (unsigned long long)warm.made, (unsigned long long)warm.freed, double(end.bytes) / 1e6,
-                (unsigned long long)end.chunks);
+                double(after.idleBytes) / 1e6, (unsigned long long)warm.made, (unsigned long long)warm.freed, settledMs,
+                (unsigned long long)rc.runs, (unsigned long long)rc.idleFrees, double(end.bytes) / 1e6,
+                (unsigned long long)end.chunks, double(end.idleBytes) / 1e6);
     EXPECT_LE(end.idleBytes, 16ull << 20) << "the floor";
     EXPECT_EQ(end.bytes, end.idleBytes) << "no frame is held";
     EXPECT_TRUE(testkit::noErrors(*d));
@@ -275,6 +285,109 @@ TEST(Budget, TwoFramesThatFillABudgetAndBothGrowTheYoungerIsRefusedAndTheElderGr
     if (testkit::runsKernels(*d))
         for (uint32_t i = 0; i < 1024; ++i) ASSERT_EQ(words(cap->get()[0])[i], (i ^ 0x5555u) * 5 + 1) << i;
     older.frame->release();
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// Memory an owner drops is released by the reclaim step that frees it, not held for a submission that may never come
+// (Metal: what leaves the residency set, item G). With nothing in flight, the step that commits the removal releases
+// it; with a submission in flight, that submission's completion does. No later submission is made in either.
+TEST(Budget, MemoryDroppedIsReleasedWithoutALaterSubmission) {
+    DeviceOptions o = testkit::options();
+    o.reclaimThread = false;  // the owner's reclaim decides when the step runs
+    PLD_GPU_OPEN(d, o);
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    const Busy warm = submitBusy(*d, *write, 1u << 12, 10);  // a serial on the queue before any removal
+    ASSERT_NE(warm.serial, 0u);
+    d->wait(warm.serial);
+    const ComponentDesc bytes{SlotKind::Bytes, 4ull << 20, {}, "dropped"};
+    auto p = d->product(d->derivedBudget(), {bytes}, "nothing in flight");
+    ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
+    p.reset();
+    ASSERT_TRUE(d->reclaim());
+    EXPECT_EQ(testkit::removalsHeld(*d), 0u) << "dropped with nothing in flight, and held after the reclaim step";
+    auto again = d->product(d->derivedBudget(), {bytes}, "again");
+    EXPECT_EQ(again->state(), ProductState::Empty) << again->refusal();
+    again.reset();
+    // A submission in flight as it is dropped: held until it completes, then released with no submission after.
+    auto q = d->product(d->derivedBudget(), {bytes}, "in flight");
+    ASSERT_EQ(q->state(), ProductState::Empty) << q->refusal();
+    const Busy busy = submitBusy(*d, *write, 1u << 16, 2000);
+    ASSERT_NE(busy.serial, 0u);
+    q.reset();
+    ASSERT_TRUE(d->reclaim());
+    d->wait(busy.serial);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (testkit::removalsHeld(*d) && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    ASSERT_TRUE(d->reclaim());
+    EXPECT_EQ(testkit::removalsHeld(*d), 0u) << "held after the submission in flight at its removal completed";
+    std::printf("[gpu-battery] %s: memory dropped was released with no later submission\n", testkit::executor().c_str());
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// Memory dropped while work is in flight is answered held through the core's protocol (BackendImpl::free's serial),
+// not freed at once: the core counts it freed, and calls whoever waits for room, only once that work has ended and the
+// memory is released (Metal: its residency removal is parked until then, item G). The order is fixed whatever the
+// GPU's speed: a first submission's hook holds the delivering thread, so a second one stays unended to the backend
+// while the product is dropped and the reclaim step runs.
+TEST(Budget, MemoryDroppedUnderWorkInFlightIsHeldUntilItEndsThenAWaiterIsCalled) {
+    DeviceOptions o = testkit::options();
+    o.reclaimThread = false;  // the case's reclaim calls are the steps
+    PLD_GPU_OPEN(d, o);
+    if (d->facts().backend != Backend::Metal || !testkit::runsKernels(*d))
+        GTEST_SKIP() << "Metal's residency removals (item G): the Metal backend only, not the trace device of its class";
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    struct Hold {
+        std::mutex m;
+        std::condition_variable cv;
+        bool in = false, let = false;
+        void open() {
+            std::lock_guard<std::mutex> l(m);
+            let = true;
+            cv.notify_all();
+        }
+    };
+    auto hold = std::make_shared<Hold>();
+    struct Let {  // a failed assertion returns early: the hold goes then too, so the device can drain
+        std::shared_ptr<Hold> h;
+        ~Let() { h->open(); }
+    } let{hold};
+    const ComponentDesc bytes{SlotKind::Bytes, 16ull << 20, {}, "dropped"};
+    auto p = d->product(d->derivedBudget(), {bytes}, "under work in flight");
+    ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
+    const Busy first = submitBusy(*d, *write, 1u << 12, 10, [hold](SegmentEvent&) {
+        std::unique_lock<std::mutex> l(hold->m);
+        hold->in = true;
+        hold->cv.notify_all();
+        hold->cv.wait(l, [&] { return hold->let; });
+    });
+    ASSERT_NE(first.serial, 0u);
+    {
+        std::unique_lock<std::mutex> l(hold->m);
+        ASSERT_TRUE(hold->cv.wait_for(l, std::chrono::seconds(10), [&] { return hold->in; })) << "the hook never ran";
+    }
+    const Busy second = submitBusy(*d, *write, 1u << 12, 10);  // unended to the backend while the first is held
+    ASSERT_NE(second.serial, 0u);
+    const uint64_t retired0 = testkit::reclaim(*d).retired;
+    p.reset();
+    ASSERT_TRUE(d->reclaim());
+    EXPECT_GT(testkit::reclaim(*d).retired, retired0) << "dropped under work in flight, and counted freed at once";
+    EXPECT_GT(testkit::removalsHeld(*d), 0u);
+    std::atomic<bool> called{false};
+    d->derivedBudget().whenRoom(d->derivedBudget().roomEpoch(), [&called] { called = true; });
+    EXPECT_FALSE(called.load()) << "a waiter was called while the memory was still held";
+    hold->open();
+    d->wait(second.serial);
+    ASSERT_TRUE(d->reclaim());
+    EXPECT_LE(testkit::reclaim(*d).retired, retired0) << "held after the work in flight at its drop ended";
+    EXPECT_EQ(testkit::removalsHeld(*d), 0u);
+    EXPECT_TRUE(called.load()) << "the waiter for the dropped bytes was not called once they were freed";
+    std::printf("[gpu-battery] %s: memory dropped under work in flight was held until it ended, then a waiter was "
+                "called\n", testkit::executor().c_str());
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
