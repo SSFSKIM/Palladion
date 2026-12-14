@@ -206,15 +206,16 @@ TEST_P(LossAsASubmissionCompletes, FailsWhatIsOutstandingAndWhatComesAfter) {
     Kernels k(*d);
     auto write = k.compute(shaders::basics(), "csWrite");
     ASSERT_TRUE(write);
-    // Admitted before the loss: a lost device admits nothing (gpu.h, Device::wait).
+    // Admitted and started before the loss: a lost device admits nothing and starts no recording (gpu.h, Device::wait).
     const Written w;
     auto f = testkit::admit(*d, w.g);
     auto f2 = testkit::admit(*d, w.g);
     ASSERT_TRUE(f && f2);
+    auto r = d->record(f, w.g);
+    auto r2 = d->record(f2, w.g);
     if (!testkit::armNext(*d, GetParam())) GTEST_SKIP() << "no such injected loss on this backend";
     const Busy lostAt = submitBusy(*d, *write, 1u << 16, 2000);  // lost as this completes
     ASSERT_NE(lostAt.serial, 0u);
-    auto r = d->record(f, w.g);
     const Serial behind = recordAndSubmit(*d, r, w.g, 0, *f, writeAll(*write, 7));  // outstanding with it, or after
     ASSERT_NE(behind, 0u);
     EXPECT_EQ(outcomeOf(*d, lostAt.serial), Outcome::Failed);
@@ -223,7 +224,6 @@ TEST_P(LossAsASubmissionCompletes, FailsWhatIsOutstandingAndWhatComesAfter) {
     const Admission late = d->admit(d->frameBudget(), d->need(w.g));
     EXPECT_FALSE(late.frame) << "a lost device admitted a frame";
     EXPECT_TRUE(late.never) << late.what;
-    auto r2 = d->record(f2, w.g);
     auto cap = Captured::on(r2, {w.RB});
     Completion done;
     r2->onDone([&](const Completion& c) { done = c; });
@@ -574,8 +574,7 @@ TEST(Errors, WhatALostDeviceIsLetGoIsParkedUntilItCloses) {
     }
     const Serial refused = recordAndSubmit(*d, r, w.g, 0, *f, writeAll(*write, 5));  // takes the product's image
     ASSERT_NE(refused, 0u);
-    EXPECT_EQ(outcomeOf(*d, refused), Outcome::Failed);
-    EXPECT_EQ(outcomeOf(*d, running.serial), Outcome::Failed);
+    EXPECT_EQ(outcomeOf(*d, refused), Outcome::Failed);  // the running one's outcome is AQueueThatRefuses's to show
     f->release();
     r.reset();
     const uint64_t retiredBefore = detail::coreOf(*d).reclaimStats().retired;
