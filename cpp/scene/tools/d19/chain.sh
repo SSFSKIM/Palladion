@@ -14,12 +14,14 @@ ROOT=$PWD
 OUT=${M3C_OUT:-$ROOT/.m3c/out}; case $OUT in /*) ;; *) OUT=$ROOT/$OUT ;; esac; mkdir -p "$OUT"
 export PALLADION_RUNTIME_DIR=$ROOT/.m3c/runtime; mkdir -p "$PALLADION_RUNTIME_DIR"; chmod 700 "$PALLADION_RUNTIME_DIR"
 PK=$ROOT/.m3c/pk
+JOBS=${M3C_JOBS:-16}  # build jobs (a host shared with others sets fewer)
 if [ "$(uname -s)" = Darwin ]; then  # the mini: no taskset; its gate is the line's (load below 4)
   TS=""; LIMIT=4
   load_now() { sysctl -n vm.loadavg | awk '{print $2}'; }
   free_now() { df -g "$ROOT" | tail -1 | awk '{print $4}'; }
 else
   TS="taskset -c 0-15"; LIMIT=${M3C_LOAD_LIMIT:-32}
+  [ "$(nproc)" -lt 16 ] && TS=""
   load_now() { cut -d' ' -f1 /proc/loadavg; }
   free_now() { df -BG --output=avail "$ROOT" | tail -1 | tr -dc 0-9; }
 fi
@@ -42,23 +44,23 @@ step() {
     scene-build)  # N1's targets only, incremental (the first run configures)
       gate; log "scene-build: $TARGETS"
       { [ -f build/release/build.ninja ] || $TS cmake --preset release > "$OUT/release-configure.log" 2>&1; } &&
-      $TS cmake --build --preset release --target $TARGETS -- -j16 -l 48 > "$OUT/scene-build.log" 2>&1
+      $TS cmake --build --preset release --target $TARGETS -- -j$JOBS -l 48 > "$OUT/scene-build.log" 2>&1
       rc=$?; echo "  rc $rc"; grep -c "warning:" "$OUT/scene-build.log" | sed 's/^/  warning lines: /'
       [ $rc = 0 ] || { grep -E "error:|FAILED" "$OUT/scene-build.log" | head -30; return 1; } ;;
     scene-test)  # N1's tests, the self-check off then on
       gate; log "scene-test"
-      (cd build/release && $TS ctest -R "pld_scene" -LE gpu -j8 --output-on-failure) > "$OUT/scene-test.log" 2>&1
+      (cd build/release && $TS ctest -R "pld_scene" -LE gpu -j$JOBS --output-on-failure) > "$OUT/scene-test.log" 2>&1
       grep -E "tests passed|tests failed|Total Test|\*\*\*Failed|Exception|Subprocess" "$OUT/scene-test.log" | head -20
       gate; log "scene-test, self-check on"
-      (cd build/release && $TS env PALLADION_SELF_CHECK=1 ctest -R "pld_scene" -LE gpu -j8 --output-on-failure) > "$OUT/scene-test-sc.log" 2>&1
+      (cd build/release && $TS env PALLADION_SELF_CHECK=1 ctest -R "pld_scene" -LE gpu -j$JOBS --output-on-failure) > "$OUT/scene-test-sc.log" 2>&1
       grep -E "tests passed|tests failed|Total Test|\*\*\*Failed|Exception|Subprocess" "$OUT/scene-test-sc.log" | head -20 ;;
     release)
       gate; log "release build"
       $TS cmake --preset release > "$OUT/release-configure.log" 2>&1 &&
-      $TS cmake --build --preset release -- -j16 -l 32 > "$OUT/release-build.log" 2>&1 || { log "release build failed"; return 1; }
+      $TS cmake --build --preset release -- -j$JOBS -l 32 > "$OUT/release-build.log" 2>&1 || { log "release build failed"; return 1; }
       grep -c "warning:" "$OUT/release-build.log" | sed 's/^/  warning lines: /'
       gate; log "release ctest"
-      (cd build/release && $TS env PALLADION_SELF_CHECK=1 ctest -R "pld_eval|pld_scene|graph" -LE gpu -j8 --output-on-failure) > "$OUT/release-ctest.log" 2>&1
+      (cd build/release && $TS env PALLADION_SELF_CHECK=1 ctest -R "pld_eval|pld_scene|graph" -LE gpu -j$JOBS --output-on-failure) > "$OUT/release-ctest.log" 2>&1
       grep -E "tests passed|tests failed|Total Test" "$OUT/release-ctest.log" ;;
     packages)
       log "packages: M3b's set, copied read-only"
@@ -66,7 +68,7 @@ step() {
     base)
       gate; log "base: M3b's pld-scene at 09983751b, in ../c12-n1-m3c-base"
       (cd ../c12-n1-m3c-base && git log --oneline -1 2>/dev/null; $TS cmake --preset release > "$OUT/base-configure.log" 2>&1 &&
-        $TS cmake --build --preset release --target pld-scene -- -j16 -l 32 > "$OUT/base-build.log" 2>&1); echo "  rc $?"
+        $TS cmake --build --preset release --target pld-scene -- -j$JOBS -l 32 > "$OUT/base-build.log" 2>&1); echo "  rc $?"
       ls -la ../c12-n1-m3c-base/build/release/bin/pld-scene ;;
     mini-build)
       # Resumable: a stop by pid loses nothing. Configure only where no build.ninja is (an interrupted
@@ -120,16 +122,16 @@ step() {
     sanitize)
       gate; log "sanitize build"
       $TS cmake --preset sanitize > "$OUT/sanitize-configure.log" 2>&1 &&
-      $TS cmake --build --preset sanitize -- -j16 -l 32 > "$OUT/sanitize-build.log" 2>&1 || { log "sanitize build failed"; return 1; }
+      $TS cmake --build --preset sanitize -- -j$JOBS -l 32 > "$OUT/sanitize-build.log" 2>&1 || { log "sanitize build failed"; return 1; }
       gate; log "sanitize ctest"
-      (cd build/sanitize && $TS ctest -R "pld_eval|pld_scene|graph" -LE gpu -j8 --output-on-failure) > "$OUT/sanitize-ctest.log" 2>&1
+      (cd build/sanitize && $TS ctest -R "pld_eval|pld_scene|graph" -LE gpu -j$JOBS --output-on-failure) > "$OUT/sanitize-ctest.log" 2>&1
       grep -E "tests passed|tests failed|Total Test" "$OUT/sanitize-ctest.log" ;;
     tsan)
       gate; log "tsan build"
       [ -f build/tsan/build.ninja ] || $TS cmake -S . -B build/tsan -G Ninja --toolchain cmake/toolchain.cmake -DCMAKE_BUILD_TYPE=RelWithDebInfo \
         -DPALLADION_SANITIZE=OFF -DCMAKE_CXX_FLAGS='-fsanitize=thread -g' -DCMAKE_C_FLAGS='-fsanitize=thread -g' \
         -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread -DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=thread > "$OUT/tsan-configure.log" 2>&1
-      $TS cmake --build build/tsan --target pld_scene_corpus_test -- -j16 -l 32 > "$OUT/tsan-build.log" 2>&1 || { log "tsan build failed"; return 1; }
+      $TS cmake --build build/tsan --target pld_scene_corpus_test -- -j$JOBS -l 32 > "$OUT/tsan-build.log" 2>&1 || { log "tsan build failed"; return 1; }
       gate; log "tsan run"
       $TS env PALLADION_SELF_CHECK=1 TSAN_OPTIONS="halt_on_error=1 second_deadlock_stack=1" \
         build/tsan/cpp/scene/pld_scene_corpus_test --gtest_filter='SceneGenerators.*:SceneCarry.WorkersTakeTheirFirstFrameAtOnce*:SceneCarry.WorkersRealizeADeepRun*' > "$OUT/tsan.log" 2>&1
