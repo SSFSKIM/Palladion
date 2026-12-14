@@ -179,6 +179,23 @@ TEST(JobsGpu, ATier1PackageRendersAndKnownPixelsPickTheirNodes) {
   // The surface's centre pixel.
   EXPECT_EQ(r->picked()->Get(0)->key()->str(), dt::kSurface.key);
   EXPECT_EQ(r->picked()->Get(0)->line(), dt::kSurface.line);
+
+  // Compare a small, out-of-order query to the sweep. The next daemon call replaces the reply.
+  const auto other = r->picked()->size() - 1;
+  const std::vector<std::uint32_t> expected = {r->picked()->Get(other)->entity(), r->picked()->Get(0)->entity(),
+                                               r->picked()->Get(other)->entity()};
+  auto pick = [&](const std::vector<std::uint32_t>& points) {
+    flatbuffers::FlatBufferBuilder q;
+    q.Finish(W::CreatePickRequestDirect(q, schema_id(), pkg.c_str(), size(q, w, h), 0, &points, hash.c_str()));
+    return daemon.call<W::PickReply>("pick", q);
+  };
+  const auto* few = pick({flat[2 * other], flat[2 * other + 1], centre[0], centre[1], flat[2 * other], flat[2 * other + 1]});
+  ASSERT_TRUE(few->outcome()->ok()) << diagnostics(few->outcome());
+  ASSERT_EQ(few->picked()->size(), expected.size());
+  for (std::uint32_t i = 0; i < expected.size(); ++i) EXPECT_EQ(few->picked()->Get(i)->entity(), expected[i]);
+  EXPECT_EQ(few->picked()->Get(1)->key()->str(), dt::kSurface.key);
+  EXPECT_EQ(few->backend_errors(), 0u);
+  expect_refused([&] { pick({0, 0, w, 0}); }, "outside the");
 }
 
 // The render manifest's "tier1" (palladion frame's: whether the frame ran the 3D pass): on every line when no frame

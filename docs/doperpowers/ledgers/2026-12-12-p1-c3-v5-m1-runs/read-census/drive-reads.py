@@ -1,4 +1,4 @@
-"""Drives reads.py, reads4.py, reads5.py (modes `reads`, `reads4`, `reads5`) or instrument.py over the owner's unique files that define a construct, in a seeded order,
+"""Drives reads.py, reads4.py, reads5.py, redraw.py (modes `reads`, `reads4`, `reads5`, `redraw`) or instrument.py over the owner's unique files that define a construct, in a seeded order,
 WIDTH at a time, each in the owner-set driver's sandbox (V10, local; not committed).
 
     <manim venv>/bin/python -I drive.py REPO OUT.jsonl MODE WIDTH [LIMIT] [PICK.json]
@@ -77,7 +77,7 @@ def run(u):
         res = box / "out.jsonl"
         env = {"PATH": os.environ.get("TEXBIN", "/Library/TeX/texbin") + ":/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(box / "home"),
                "TMPDIR": str(box / "tmp"), "LANG": "en_US.UTF-8", "PYTHONDONTWRITEBYTECODE": "1",
-               "DT0": os.environ.get("DT0", "0"), "DT0_LIMIT": os.environ.get("DT0_LIMIT", "60"), "DT0_DUMP": os.environ.get("DT0_DUMP", ""), "SUCC_EXACT": os.environ.get("SUCC_EXACT", "0"), "PREV_TEST": os.environ.get("PREV_TEST", "1"), "BAKE_FILE": os.environ.get("BAKE_FILE", ""), "WRITERS": os.environ.get("WRITERS", "0"), "BAKE_VIDEO": v, "PROBE_CAP": os.environ.get("PROBE_CAP", "800"), "PROBE_OBJS": os.environ.get("PROBE_OBJS", "32"), "DIAG": os.environ.get("DIAG", "0"), "UNK_CAP": os.environ.get("UNK_CAP", "200"),
+               "DT0": os.environ.get("DT0", "0"), "DT0_LIMIT": os.environ.get("DT0_LIMIT", "60"), "DT0_DUMP": os.environ.get("DT0_DUMP", ""), "SUCC_EXACT": os.environ.get("SUCC_EXACT", "0"), "PREV_TEST": os.environ.get("PREV_TEST", "1"), "BAKE_FILE": os.environ.get("BAKE_FILE", ""), "WRITERS": os.environ.get("WRITERS", "0"), "BAKE_VIDEO": v, "PROBE_CAP": os.environ.get("PROBE_CAP", "800"), "PROBE_OBJS": os.environ.get("PROBE_OBJS", "32"), "DIAG": os.environ.get("DIAG", "0"), "UNK_CAP": os.environ.get("UNK_CAP", "200"), "REL": os.environ.get("REL", "0"), "WATCH_CAP": os.environ.get("WATCH_CAP", "200"), "WATCH_EXTRA": os.environ.get("WATCH_EXTRA", "0"), "PTSROW": os.environ.get("PTSROW", "0"),
                **{k: "1" for k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")}}
         for d in ("home", "tmp"):
             (box / d).mkdir(exist_ok=True)
@@ -96,10 +96,11 @@ def run(u):
                   else [str(HERE / "reads3.py"), str(work), str(media), rel, str(res), "full", *only] if MODE == "reads3"
                   else [str(HERE / "reads4.py"), str(work), str(media), rel, str(res), "full", *only] if MODE == "reads4"
                   else [str(HERE / "reads5.py"), str(work), str(media), rel, str(res), "full", *only] if MODE == "reads5"
+                  else [str(HERE / "redraw.py"), str(work), str(media), rel, str(res), "full", *only] if MODE == "redraw"
                   else [str(HERE / "playlist.py"), str(work), str(media), rel, str(res), "census", *only] if MODE == "playlist"
                   else [str(HERE / "instrument.py"), str(work), str(media), rel, str(res), MODE, *only])]
         BM = float(os.environ.get("BUDGET_MULT", "1"))  # the reads modes' budget scale (the diagnostic's write log is slower)
-        budget = ({"processor": 5400.0 * BM, "deadline": time.monotonic() + 9000 * BM} if MODE in ("reads", "reads3", "reads4", "reads5")
+        budget = ({"processor": 5400.0 * BM, "deadline": time.monotonic() + 9000 * BM} if MODE in ("reads", "reads3", "reads4", "reads5", "redraw")
                   else {"processor": 900.0, "deadline": time.monotonic() + 2700} if MODE == "playlist" and os.environ.get("DT0") == "1"
                   else {"processor": 300.0, "deadline": time.monotonic() + 900} if MODE in ("census", "lists", "waits", "leaves", "removes", "playlist")
                   else {"processor": 1800.0, "deadline": time.monotonic() + 3600})

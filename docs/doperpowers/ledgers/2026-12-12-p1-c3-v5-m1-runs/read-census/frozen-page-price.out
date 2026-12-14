@@ -1,0 +1,15 @@
+the frozen stage page under r25: the page list (pins today and the census list) with row 7 at O, C, A, F,
+Write and GrowFromCenter, ReplacementTransform at 2/C and 5/C admitted; phase 'other' (row 7 there too),
+MoveAlongPath at 3e/O and GrowFromEdge at 2/C and 5/C refused; every always-refused row refused.
+counted from a run of each scene (run 6 with r25's lines for its 202 scenes)
+
+K only: 111 of 557 core scenes (19.9%)
+   refused sets (rows): rule 2 47; rule 4 narrow e 14; rule 2, rule 3 11; rule 4 narrow d 8; 3 7; rule 2, rule 4 narrow e 5; rule 3 5; rule 2, rule 4 narrow d 5; 7 3; 3, 7 2; 3e 2; 4, rule 2 1; rule 4 narrow d, rule 4 narrow e 1
+   scenes by the classes of their refused cells: FadeIn 39; Indicate 34; FadeOut 33; _MethodAnimation 25; - 5; Transform 2; MoveAlongPath 2; Create 1; ReplacementTransform 1
+   refused cells (scenes): rule 2/C/FadeIn 25; rule 2/C/FadeOut 17; rule 3/F/FadeOut 16; rule 2/C/Indicate 14; rule 4 narrow e/C/Indicate 10; rule 2/O/FadeIn 9; 3/other/_MethodAnimation 9; rule 2/O/Indicate 9; rule 4 narrow d/C/FadeOut 8; rule 2/O/_MethodAnimation 7; rule 2/O/FadeOut 5; 7/other/- 5; rule 4 narrow d/C/FadeIn 5; rule 4 narrow e/C/_MethodAnimation 4; rule 4 narrow e/O/_MethodAnimation 3; rule 4 narrow e/N/Indicate 3; rule 4 narrow e/O/Indicate 3; rule 2/C/_MethodAnimation 3; rule 2/N/FadeIn 2; 3e/O/MoveAlongPath 2; 4/A/FadeOut 1; rule 4 narrow e/O/FadeOut 1; rule 2/N/Indicate 1; rule 4 narrow e/C/FadeOut 1; rule 2/N/_MethodAnimation 1; rule 2/O/Transform 1; rule 4 narrow e/C/Transform 1; rule 2/C/Create 1; rule 4 narrow e/C/ReplacementTransform 1; rule 4 narrow d/O/FadeIn 1
+
+K or R: 113 of 557 core scenes (20.3%)
+   refused sets (rows): rule 2 35; rule 2, rule 3 18; rule 4 narrow e 14; 3 8; rule 4 narrow d 8; rule 2, rule 4 narrow e 5; rule 3 5; rule 2, rule 4 narrow d 5; 4, rule 2 3; 7 3; 3, 7 2; rule 2, rule 3, rule 4 narrow f 2; rule 2, rule 4 narrow f 2; 3e 2; rule 4 narrow d, rule 4 narrow e 1
+   scenes by the classes of their refused cells: FadeOut 44; FadeIn 39; Indicate 34; _MethodAnimation 25; - 5; Create 4; Transform 2; MoveAlongPath 2; ReplacementTransform 1
+   refused cells (scenes): rule 3/F/FadeOut 25; rule 2/C/FadeIn 25; rule 2/C/FadeOut 18; rule 2/C/Indicate 14; rule 4 narrow e/C/Indicate 10; rule 2/O/FadeIn 9; 3/other/_MethodAnimation 9; rule 2/O/Indicate 9; rule 4 narrow d/C/FadeOut 8; rule 2/O/FadeOut 7; rule 2/O/_MethodAnimation 7; 7/other/- 5; rule 4 narrow d/C/FadeIn 5; rule 4 narrow f/C/FadeOut 4; rule 4 narrow e/C/_MethodAnimation 4; 4/A/FadeOut 3; 3/other/Create 3; rule 4 narrow e/O/_MethodAnimation 3; rule 4 narrow e/N/Indicate 3; rule 4 narrow e/O/Indicate 3; rule 2/C/_MethodAnimation 3; rule 2/N/FadeIn 2; 3e/O/MoveAlongPath 2; rule 4 narrow e/O/FadeOut 1; rule 2/N/Indicate 1; rule 4 narrow e/C/FadeOut 1; rule 2/N/_MethodAnimation 1; rule 2/O/Transform 1; rule 4 narrow e/C/Transform 1; rule 2/C/Create 1
+

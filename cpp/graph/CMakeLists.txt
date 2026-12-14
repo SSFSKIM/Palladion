@@ -60,3 +60,6 @@ set_target_properties(pld-graph PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BIN
 # The tool prints a graph, its plan and an instance.
 add_test(NAME pld_graph_tool_test COMMAND pld-graph plan --graph 3d --steps 2 --width 64 --height 64)
 set_tests_properties(pld_graph_tool_test PROPERTIES PASS_REGULAR_EXPRESSION "== instance \\(answer keep\\)")
+
+# graph-check (M3 part 1): the test kinds with real kernels, the harness, the arms (check/CMakeLists.txt).
+add_subdirectory(check)

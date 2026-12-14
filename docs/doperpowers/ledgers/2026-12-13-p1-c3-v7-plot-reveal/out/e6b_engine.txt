@@ -1,0 +1,149 @@
+load 3.77
+
+== sin: full sampling 229 points in 1 runs; self-check (the plot against its own sampling as a SampledCurve): 0 pixels differ, largest 0 codes
+  frame   7 alpha 0.0292 cut    5 pts/1 runs | pixels differing   66 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0078 px, end window 0.0078 px | reader dot 0.0000 px
+  frame  24 alpha 0.1000 cut   22 pts/1 runs | pixels differing  107 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0039 px | reader dot 0.0000 px
+  frame  37 alpha 0.1542 cut   36 pts/1 runs | pixels differing  144 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0000 px | reader dot 0.0000 px
+  frame  60 alpha 0.2500 cut   61 pts/1 runs | pixels differing   42 (over 8 codes   0, largest   2) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0000 px | reader dot 0.0000 px
+  frame  83 alpha 0.3458 cut   85 pts/1 runs | pixels differing  333 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.2353 px, end window 0.2392 px | reader dot 0.0002 px
+  frame 101 alpha 0.4208 cut  104 pts/1 runs | pixels differing  344 (over 8 codes   1, largest   9) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0078 px | reader dot 0.0020 px
+  frame 120 alpha 0.5000 cut  116 pts/1 runs | pixels differing   16 (over 8 codes   0, largest   4) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 0.0000 px
+  frame 131 alpha 0.5458 cut  120 pts/1 runs | pixels differing  421 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0039 px | reader dot 0.0003 px
+  frame 173 alpha 0.7208 cut  163 pts/1 runs | pixels differing  702 (over 8 codes   1, largest   9) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0078 px | reader dot 0.0012 px
+  frame 180 alpha 0.7500 cut  171 pts/1 runs | pixels differing  668 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0039 px | reader dot 0.0007 px
+  frame 211 alpha 0.8792 cut  204 pts/1 runs | pixels differing  679 (over 8 codes   2, largest   9) | A3 reading, trunk vs emulated: whole 0.0078 px, end window 0.0078 px | reader dot 0.0011 px
+  frame 216 alpha 0.9000 cut  209 pts/1 runs | pixels differing  678 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0157 px, end window 0.0157 px | reader dot 0.0004 px
+  frame 239 alpha 0.9958 cut  229 pts/1 runs | pixels differing  630 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0000 px | reader dot 0.0004 px
+  frame 240 alpha 1.0000 cut  229 pts/1 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 0.0000 px
+
+== x2: full sampling 164 points in 1 runs; self-check (the plot against its own sampling as a SampledCurve): 0 pixels differ, largest 0 codes
+  frame   7 alpha 0.0292 cut    9 pts/1 runs | pixels differing   32 (over 8 codes   0, largest   6) | A3 reading, trunk vs emulated: whole 0.0196 px, end window 0.0196 px | reader dot 0.0000 px
+  frame  24 alpha 0.1000 cut   27 pts/1 runs | pixels differing   54 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0000 px | reader dot 0.0000 px
+  frame  37 alpha 0.1542 cut   41 pts/1 runs | pixels differing   67 (over 8 codes   0, largest   6) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0000 px | reader dot 0.0000 px
+  frame  60 alpha 0.2500 cut   66 pts/1 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 0.0000 px
+  frame  83 alpha 0.3458 cut   81 pts/1 runs | pixels differing  252 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0039 px | reader dot 0.0000 px
+  frame 101 alpha 0.4208 cut   90 pts/1 runs | pixels differing  417 (over 8 codes   2, largest   9) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0039 px | reader dot 0.0000 px
+  frame 120 alpha 0.5000 cut  101 pts/1 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 0.0000 px
+  frame 131 alpha 0.5458 cut  106 pts/1 runs | pixels differing  438 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 0.0000 px
+  frame 173 alpha 0.7208 cut  129 pts/1 runs | pixels differing  713 (over 8 codes   1, largest   9) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 0.0000 px
+  frame 180 alpha 0.7500 cut  132 pts/1 runs | pixels differing  754 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 0.0000 px
+  frame 211 alpha 0.8792 cut  149 pts/1 runs | pixels differing  898 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0039 px | reader dot 0.0000 px
+  frame 216 alpha 0.9000 cut  152 pts/1 runs | pixels differing  899 (over 8 codes   1, largest   9) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0039 px | reader dot 0.0000 px
+  frame 239 alpha 0.9958 cut  164 pts/1 runs | pixels differing  992 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0039 px | reader dot 0.0000 px
+  frame 240 alpha 1.0000 cut  164 pts/1 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 0.0000 px
+
+== exp: full sampling 164 points in 1 runs; self-check (the plot against its own sampling as a SampledCurve): 0 pixels differ, largest 0 codes
+  frame   7 alpha 0.0292 cut    3 pts/1 runs | pixels differing   39 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0157 px, end window 0.0157 px | reader dot 0.0000 px
+  frame  24 alpha 0.1000 cut    8 pts/1 runs | pixels differing   65 (over 8 codes   0, largest   6) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0000 px | reader dot 0.0000 px
+  frame  37 alpha 0.1542 cut   11 pts/1 runs | pixels differing  111 (over 8 codes   0, largest   5) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0039 px | reader dot 0.0000 px
+  frame  60 alpha 0.2500 cut   18 pts/1 runs | pixels differing  183 (over 8 codes   0, largest   6) | A3 reading, trunk vs emulated: whole 0.0078 px, end window 0.0078 px | reader dot 0.0000 px
+  frame  83 alpha 0.3458 cut   30 pts/1 runs | pixels differing  205 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0039 px | reader dot 0.0000 px
+  frame 101 alpha 0.4208 cut   39 pts/1 runs | pixels differing  221 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0118 px, end window 0.0000 px | reader dot 0.0000 px
+  frame 120 alpha 0.5000 cut   50 pts/1 runs | pixels differing  151 (over 8 codes   0, largest   6) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 0.0000 px
+  frame 131 alpha 0.5458 cut   55 pts/1 runs | pixels differing  285 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0039 px | reader dot 0.0000 px
+  frame 173 alpha 0.7208 cut   93 pts/1 runs | pixels differing  436 (over 8 codes   1, largest   9) | A3 reading, trunk vs emulated: whole 0.0078 px, end window 0.0098 px | reader dot 0.0000 px
+  frame 180 alpha 0.7500 cut  101 pts/1 runs | pixels differing  421 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0039 px | reader dot 0.0000 px
+  frame 211 alpha 0.8792 cut  134 pts/1 runs | pixels differing  472 (over 8 codes   1, largest   9) | A3 reading, trunk vs emulated: whole 0.0078 px, end window 0.0118 px | reader dot 0.0000 px
+  frame 216 alpha 0.9000 cut  139 pts/1 runs | pixels differing  475 (over 8 codes   1, largest   9) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 0.0000 px
+  frame 239 alpha 0.9958 cut  163 pts/1 runs | pixels differing  303 (over 8 codes   2, largest   9) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 0.0000 px
+  frame 240 alpha 1.0000 cut  164 pts/1 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 0.0000 px
+
+== sin_short: full sampling 229 points in 1 runs; self-check (the plot against its own sampling as a SampledCurve): 0 pixels differ, largest 0 codes
+  frame   7 alpha 0.0292 cut    5 pts/1 runs | pixels differing   66 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0078 px, end window 0.0078 px | reader dot 0.0000 px
+  frame  24 alpha 0.1000 cut   22 pts/1 runs | pixels differing  101 (over 8 codes   0, largest   6) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0039 px | reader dot 0.0000 px
+  frame  37 alpha 0.1542 cut   36 pts/1 runs | pixels differing  134 (over 8 codes   0, largest   5) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0000 px | reader dot 0.0000 px
+  frame  60 alpha 0.2500 cut   61 pts/1 runs | pixels differing   95 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0118 px, end window 0.0157 px | reader dot 0.0000 px
+  frame  83 alpha 0.3458 cut   85 pts/1 runs | pixels differing  319 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.2353 px, end window 0.2392 px | reader dot 0.0002 px
+  frame 101 alpha 0.4208 cut  104 pts/1 runs | pixels differing  337 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0078 px | reader dot 0.0020 px
+  frame 120 alpha 0.5000 cut  116 pts/1 runs | pixels differing  153 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 0.0000 px
+  frame 131 alpha 0.5458 cut  120 pts/1 runs | pixels differing  422 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0039 px | reader dot 0.0003 px
+  frame 173 alpha 0.7208 cut  163 pts/1 runs | pixels differing  660 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0039 px | reader dot 0.0012 px
+  frame 180 alpha 0.7500 cut  171 pts/1 runs | pixels differing  646 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0078 px, end window 0.0078 px | reader dot 0.0007 px
+  frame 211 alpha 0.8792 cut  204 pts/1 runs | pixels differing  636 (over 8 codes   1, largest   9) | A3 reading, trunk vs emulated: whole 0.0078 px, end window 0.0078 px | reader dot 0.0015 px
+  frame 216 alpha 0.9000 cut  209 pts/1 runs | pixels differing  642 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0157 px, end window 0.0157 px | reader dot 0.0000 px
+  frame 235 alpha 0.9792 cut  227 pts/1 runs | pixels differing  658 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0039 px | reader dot 0.0011 px
+  frame 238 alpha 0.9917 cut  228 pts/1 runs | pixels differing  715 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 0.0027 px
+  frame 239 alpha 0.9958 cut  229 pts/1 runs | pixels differing  628 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0039 px | reader dot 0.0015 px
+  frame 240 alpha 1.0000 cut  229 pts/1 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 0.0000 px
+
+== tan_breaks: full sampling 733 points in 3 runs; self-check (the plot against its own sampling as a SampledCurve): 0 pixels differ, largest 0 codes
+  frame   7 alpha 0.0292 cut   10 pts/1 runs | pixels differing   45 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0157 px, end window 0.0157 px | reader dot 0.0000 px
+  frame  24 alpha 0.1000 cut   36 pts/1 runs | pixels differing  123 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0078 px, end window 0.0039 px | reader dot 0.0000 px
+  frame  37 alpha 0.1542 cut   66 pts/1 runs | pixels differing  252 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0039 px | reader dot 0.0000 px
+  frame  50 alpha 0.2083 cut  120 pts/1 runs | pixels differing  519 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 0.0000 px
+  frame  54 alpha 0.2250 cut  152 pts/1 runs | pixels differing  414 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 0.0000 px
+  frame  56 alpha 0.2333 cut  163 pts/1 runs | pixels differing  399 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 0.0000 px
+  frame  57 alpha 0.2375 cut  169 pts/1 runs | pixels differing  426 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0039 px, end window none px | reader dot 0.0000 px
+  frame  58 alpha 0.2417 cut  180 pts/1 runs | pixels differing  124 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0039 px, end window none px | reader dot 0.0000 px
+  frame  59 alpha 0.2458 cut  210 pts/2 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 1161384263406.0603 px
+  frame  60 alpha 0.2500 cut  222 pts/2 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 11315557775014.8438 px
+  frame  61 alpha 0.2542 cut  230 pts/2 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 104161122930.2942 px
+  frame  62 alpha 0.2583 cut  239 pts/2 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 336197632746.2851 px
+  frame  66 alpha 0.2750 cut  260 pts/2 runs | pixels differing   66 (over 8 codes   0, largest   2) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 77403750036.3515 px
+  frame  83 alpha 0.3458 cut  318 pts/2 runs | pixels differing  411 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0039 px | reader dot 110629823099.2742 px
+  frame 101 alpha 0.4208 cut  353 pts/2 runs | pixels differing  589 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0039 px | reader dot 220533184486.3428 px
+  frame 120 alpha 0.5000 cut  368 pts/2 runs | pixels differing  438 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 1505039718987.1265 px
+  frame 131 alpha 0.5458 cut  376 pts/2 runs | pixels differing  656 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0039 px | reader dot 97396156540.8945 px
+  frame 173 alpha 0.7208 cut  480 pts/2 runs | pixels differing  901 (over 8 codes   0, largest   6) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 46127192475.9333 px
+  frame 176 alpha 0.7333 cut  499 pts/2 runs | pixels differing  830 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 1300233723986.8467 px
+  frame 180 alpha 0.7500 cut  527 pts/2 runs | pixels differing  954 (over 8 codes   1, largest   9) | A3 reading, trunk vs emulated: whole 0.0039 px, end window none px | reader dot 158834018472.0103 px
+  frame 181 alpha 0.7542 cut  534 pts/2 runs | pixels differing  912 (over 8 codes   0, largest   6) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 25434965120.8982 px
+  frame 182 alpha 0.7583 cut  558 pts/3 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 139702647508.0557 px
+  frame 183 alpha 0.7625 cut  580 pts/3 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 197318436945.8661 px
+  frame 186 alpha 0.7750 cut  608 pts/3 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 105415980293.3299 px
+  frame 211 alpha 0.8792 cut  694 pts/3 runs | pixels differing  321 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0078 px | reader dot 1475019495905.9685 px
+  frame 216 alpha 0.9000 cut  705 pts/3 runs | pixels differing  495 (over 8 codes   0, largest   6) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0059 px | reader dot 7327333553.6550 px
+  frame 239 alpha 0.9958 cut  733 pts/3 runs | pixels differing  432 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 313786383504.6809 px
+  frame 240 alpha 1.0000 cut  733 pts/3 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 0.0000 px
+
+== tan_traced_only: full sampling 733 points in 3 runs; self-check (the plot against its own sampling as a SampledCurve): 0 pixels differ, largest 0 codes
+  frame   7 alpha 0.0292 cut    9 pts/1 runs | pixels differing   48 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0157 px, end window 0.0157 px | reader dot 0.0000 px
+  frame  24 alpha 0.1000 cut   34 pts/1 runs | pixels differing  121 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0039 px | reader dot 0.0000 px
+  frame  37 alpha 0.1542 cut   63 pts/1 runs | pixels differing  226 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0118 px | reader dot 0.0000 px
+  frame  50 alpha 0.2083 cut  112 pts/1 runs | pixels differing  497 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0039 px, end window none px | reader dot 0.0000 px
+  frame  54 alpha 0.2250 cut  136 pts/1 runs | pixels differing  429 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0039 px, end window none px | reader dot 0.0000 px
+  frame  56 alpha 0.2333 cut  154 pts/1 runs | pixels differing  483 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 0.0000 px
+  frame  57 alpha 0.2375 cut  173 pts/1 runs | pixels differing  467 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 0.0000 px
+  frame  58 alpha 0.2417 cut  208 pts/2 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 928916709088.3478 px
+  frame  59 alpha 0.2458 cut  220 pts/2 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 14638477315.9709 px
+  frame  60 alpha 0.2500 cut  229 pts/2 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 663382295332.4431 px
+  frame  61 alpha 0.2542 cut  237 pts/2 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 489487590528.0317 px
+  frame  62 alpha 0.2583 cut  245 pts/2 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 738344065002.9113 px
+  frame  66 alpha 0.2750 cut  262 pts/2 runs | pixels differing  107 (over 8 codes   0, largest   2) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0039 px | reader dot 953312790338.2749 px
+  frame  83 alpha 0.3458 cut  318 pts/2 runs | pixels differing  403 (over 8 codes   0, largest   6) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0078 px | reader dot 264771103354.6591 px
+  frame 101 alpha 0.4208 cut  352 pts/2 runs | pixels differing  553 (over 8 codes   0, largest   6) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 25753987555.9501 px
+  frame 120 alpha 0.5000 cut  368 pts/2 runs | pixels differing   33 (over 8 codes   0, largest   6) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 121397859616.4799 px
+  frame 131 alpha 0.5458 cut  375 pts/2 runs | pixels differing  633 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0078 px, end window 0.0078 px | reader dot 263274168917.5611 px
+  frame 173 alpha 0.7208 cut  468 pts/2 runs | pixels differing  836 (over 8 codes   1, largest   9) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 126048634854.1256 px
+  frame 180 alpha 0.7500 cut  506 pts/2 runs | pixels differing  770 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 784791680130.5651 px
+  frame 181 alpha 0.7542 cut  515 pts/2 runs | pixels differing  840 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 134525149474.8629 px
+  frame 182 alpha 0.7583 cut  527 pts/2 runs | pixels differing  954 (over 8 codes   1, largest   9) | A3 reading, trunk vs emulated: whole 0.0039 px, end window none px | reader dot 158833621840.0767 px
+  frame 183 alpha 0.7625 cut  562 pts/3 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 545226568494.1942 px
+  frame 211 alpha 0.8792 cut  690 pts/3 runs | pixels differing  398 (over 8 codes   1, largest   9) | A3 reading, trunk vs emulated: whole 0.0118 px, end window 0.0118 px | reader dot 19918589669.8432 px
+  frame 216 alpha 0.9000 cut  701 pts/3 runs | pixels differing  444 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0078 px | reader dot 138367993186.4953 px
+  frame 239 alpha 0.9958 cut  732 pts/3 runs | pixels differing  407 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 230093674300.5684 px
+  frame 240 alpha 1.0000 cut  733 pts/3 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 0.0000 px
+
+== inv_break: full sampling 466 points in 2 runs; self-check (the plot against its own sampling as a SampledCurve): 0 pixels differ, largest 0 codes
+  frame   7 alpha 0.0292 cut    5 pts/1 runs | pixels differing   44 (over 8 codes   1, largest   9) | A3 reading, trunk vs emulated: whole 0.0314 px, end window 0.0314 px | reader dot 0.0000 px
+  frame  24 alpha 0.1000 cut   14 pts/1 runs | pixels differing   74 (over 8 codes   0, largest   6) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0039 px | reader dot 0.0000 px
+  frame  37 alpha 0.1542 cut   21 pts/1 runs | pixels differing  134 (over 8 codes   1, largest   9) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0039 px | reader dot 0.0000 px
+  frame  60 alpha 0.2500 cut   42 pts/1 runs | pixels differing  128 (over 8 codes   0, largest   4) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 0.0000 px
+  frame  83 alpha 0.3458 cut   74 pts/1 runs | pixels differing  252 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0078 px, end window 0.0078 px | reader dot 0.0000 px
+  frame 101 alpha 0.4208 cut  112 pts/1 runs | pixels differing  337 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0039 px | reader dot 0.0000 px
+  frame 112 alpha 0.4667 cut  158 pts/1 runs | pixels differing  518 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 0.0000 px
+  frame 116 alpha 0.4833 cut  179 pts/1 runs | pixels differing  583 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0039 px, end window none px | reader dot 0.0000 px
+  frame 118 alpha 0.4917 cut  196 pts/1 runs | pixels differing  437 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 0.0000 px
+  frame 119 alpha 0.4958 cut  206 pts/1 runs | pixels differing  435 (over 8 codes   0, largest   7) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 0.0000 px
+  frame 120 alpha 0.5000 cut  233 pts/1 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 159146405028.7873 px
+  frame 121 alpha 0.5042 cut  262 pts/2 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 40143622327.2645 px
+  frame 122 alpha 0.5083 cut  272 pts/2 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 241487940767.0474 px
+  frame 124 alpha 0.5167 cut  289 pts/2 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 20783915367.5637 px
+  frame 128 alpha 0.5333 cut  310 pts/2 runs | pixels differing   42 (over 8 codes   0, largest   1) | A3 reading, trunk vs emulated: whole 0.0000 px, end window none px | reader dot 46343918143.9797 px
+  frame 131 alpha 0.5458 cut  322 pts/2 runs | pixels differing  147 (over 8 codes   0, largest   5) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 329607585966.3846 px
+  frame 173 alpha 0.7208 cut  419 pts/2 runs | pixels differing  467 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0039 px, end window 0.0039 px | reader dot 96651659028.3179 px
+  frame 180 alpha 0.7500 cut  427 pts/2 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 89673548698.3919 px
+  frame 211 alpha 0.8792 cut  451 pts/2 runs | pixels differing  678 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 44306488892.9670 px
+  frame 216 alpha 0.9000 cut  454 pts/2 runs | pixels differing  648 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 154834897474.8263 px
+  frame 239 alpha 0.9958 cut  466 pts/2 runs | pixels differing  674 (over 8 codes   0, largest   8) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 56862147631.4693 px
+  frame 240 alpha 1.0000 cut  466 pts/2 runs | pixels differing    0 (over 8 codes   0, largest   0) | A3 reading, trunk vs emulated: whole 0.0000 px, end window 0.0000 px | reader dot 0.0000 px

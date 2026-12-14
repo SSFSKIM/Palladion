@@ -1,0 +1,14 @@
+load 31.22
+loop_clipped {"points": 5846, "runs": 2, "first_of_first_run": [-2.0, -1.0], "last_of_last_run": [-2.0, -1.0], "max_abs_y": 1024.0, "stroke": 0, "width": 0.4000000059604645} | ink pixels in the 120 px window about the seam: 5751
+loop_whole {"points": 8193, "runs": 1, "first_of_first_run": [-2.0, -1.0], "last_of_last_run": [-2.0, -1.0], "max_abs_y": 1184.1851806640625, "stroke": 0, "width": 0.4000000059604645} | ink pixels in the 120 px window about the seam: 6480
+loop_small {"points": 447, "runs": 1, "first_of_first_run": [-2.0, -1.0], "last_of_last_run": [-2.0, -1.0], "max_abs_y": 1.3703635931015015, "stroke": 0, "width": 0.4000000059604645} | ink pixels in the 120 px window about the seam: 6483
+square_clipped {"points": 4, "runs": 2, "first_of_first_run": [-2.0, -1.0], "last_of_last_run": [-2.0, -1.0], "max_abs_y": 1024.0, "stroke": 0, "width": 0.4000000059604645} | ink pixels in the 120 px window about the seam: 5751
+square_whole {"points": 5, "runs": 1, "first_of_first_run": [-2.0, -1.0], "last_of_last_run": [-2.0, -1.0], "max_abs_y": 2047.0, "stroke": 0, "width": 0.4000000059604645} | ink pixels in the 120 px window about the seam: 6480
+seam at pixel (690.0, 675.0) | stroke 40 = 0.4 units = 54 px wide
+loop_clipped vs loop_whole: pixels differing by more than 8 codes 729 (any 767), largest 255; where: columns 663..689, rows 675..701
+square_clipped vs square_whole: pixels differing by more than 8 codes 729 (any 729), largest 255; where: columns 663..689, rows 675..701
+loop_clipped: mean code in the miter's outer-corner square (23x23 px, below-left of the seam): 0.0
+loop_whole: mean code in the miter's outer-corner square (23x23 px, below-left of the seam): 255.0
+loop_small: mean code in the miter's outer-corner square (23x23 px, below-left of the seam): 255.0
+square_clipped: mean code in the miter's outer-corner square (23x23 px, below-left of the seam): 0.0
+square_whole: mean code in the miter's outer-corner square (23x23 px, below-left of the seam): 255.0
