@@ -1,4 +1,5 @@
 #include "palladion/render/regions/composite.h"
+#include "palladion/render/regions/overlay_form.h"
 
 #include <algorithm>
 #include <cmath>
@@ -217,16 +218,12 @@ void register_composite(graph::Registry& r) {
   colour.name = "picture";
   colour.format = gpu::Format::RGBA32Float;
   colour.usage = gpu::kTexStorage | gpu::kTexSampled | gpu::kTexCopySrc;
-  Component overlay;
-  overlay.name = "overlay";
-  overlay.kind = gpu::SlotKind::Bytes;
-  overlay.record_bytes = 16;
   Component ids;
   ids.name = "ids";
   ids.kind = gpu::SlotKind::Bytes;
   ids.record_bytes = 4;
   ids.memory = gpu::Memory::Readback;
-  require(r.add_form({kOverlay, {overlay}, "roundHalf"}, &error));
+  ensure_overlay_form(r);
   require(r.add_form({kPicture, {colour}, "exact"}, &error));
   require(r.add_form({kPicking, {ids}, "exact"}, &error));
   Implementation i;

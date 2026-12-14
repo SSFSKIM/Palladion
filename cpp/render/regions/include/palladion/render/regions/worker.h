@@ -2,18 +2,20 @@
 #pragma once
 
 namespace palladion::render {
+namespace overlay2d { class PathCache; }
 namespace tier0 { class StripBuilder; }
 namespace view3d { class ShapeCache; }
 
 namespace regions {
 
 // Stack scope on the executing worker, around frame preparation, including
-// graph instantiation and retry. The worker owns both builders; either may
+// graph instantiation and retry. The worker owns the builders and caches; any may
 // be absent. Do not carry a scope or a lease across a thread switch.
 class WorkerScope final {
  public:
-  WorkerScope(tier0::StripBuilder* strips, view3d::ShapeCache* shapes) noexcept
-      : strips_(strips), shapes_(shapes), previous_(current_) { current_ = this; }
+  WorkerScope(tier0::StripBuilder* strips, view3d::ShapeCache* shapes,
+              overlay2d::PathCache* paths = nullptr) noexcept
+      : strips_(strips), shapes_(shapes), paths_(paths), previous_(current_) { current_ = this; }
   ~WorkerScope() { current_ = previous_; }
   WorkerScope(const WorkerScope&) = delete;
   WorkerScope& operator=(const WorkerScope&) = delete;
@@ -23,6 +25,7 @@ class WorkerScope final {
   inline static thread_local const WorkerScope* current_ = nullptr;
   tier0::StripBuilder* strips_;
   view3d::ShapeCache* shapes_;
+  overlay2d::PathCache* paths_;
   const WorkerScope* previous_;
 };
 
@@ -38,6 +41,7 @@ class WorkerLease final {
   WorkerLease(const WorkerLease&) = delete;
   WorkerLease& operator=(const WorkerLease&) = delete;
 
+  overlay2d::PathCache* paths() const { return scope_ ? scope_->paths_ : nullptr; }
   tier0::StripBuilder* strips() const { return scope_ ? scope_->strips_ : nullptr; }
   view3d::ShapeCache* shapes() const { return scope_ ? scope_->shapes_ : nullptr; }
 
