@@ -47,10 +47,10 @@ eval::EvaluatedNode with_exact(const NodeRef& r) {
 namespace {
 
 /// What the three cpp/eval functions read of an eval::EvaluatedNode, at this code (cpp/eval/src/frame_snapshot.cpp):
-/// - eval::stroke_width (line 1041): `n[S::PropertyId::StrokeWidth][0]` and `n.stroke_scale`;
-/// - eval::stroke_reach (lines 1019-1034): the node only through stroke_width(n) (line 1029); its join, miter
+/// - eval::stroke_width (line 1137): `n[S::PropertyId::StrokeWidth][0]` and `n.stroke_scale`;
+/// - eval::stroke_reach (lines 1115-1130): the node only through stroke_width(n) (line 1125); its join, miter
 ///   limit and cap are the preparation's, `e.nodes[i]`;
-/// - eval::drawn_half_extents (lines 1015-1017): the node only through stroke_reach (and `e.frame_size`).
+/// - eval::drawn_half_extents (lines 1111-1113): the node only through stroke_reach (and `e.frame_size`).
 /// No other field of the node: world, local, visible, opacity, embedding, domain, geometry, bounds,
 /// local_bounds and every other property are never read. So a node holding those two values gives their
 /// results. One per thread, valid until this thread's next call.
