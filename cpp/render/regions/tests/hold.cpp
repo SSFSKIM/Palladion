@@ -72,6 +72,7 @@ struct Path {
 struct Demand {
   Path& path;
   int steps;
+  Demand(Path& p,int n) : path(p), steps(n) {}
   Frame desc;
   ir::Hash value;
   Stack retained;
@@ -103,7 +104,10 @@ struct Demand {
     ++path.counts.positions;
     if(covers(position)) return;
     lo=hi=position;
-    desc=path.describe(position,steps);
+    serve(path.describe(position,steps));
+  }
+  void serve(Frame current) {
+    desc=std::move(current);
     value=path.key(desc);
     retained=path.render(desc);
   }
@@ -122,13 +126,44 @@ void check(const Stack& a,const Stack& b) {
     if(!equal(a[i].rgba,b[i].rgba) || !equal(a[i].alpha_at,b[i].alpha_at) || a[i].entity!=b[i].entity)
       throw std::runtime_error("different display layer or opening ID");
 }
+// A return to an earlier picture is not a hold. A pick is never
+// obtained from a picture key, even within one package.
+void same_colour_new_ids(const char* file,int steps) {
+  ir::Diagnostics diag;
+  auto package=scene::OpenedScene::open_file(file,diag);
+  Path path(package);
+  auto original=path.describe(0,steps);
+  scene::DescriptionBuilder b;
+  b.view(*original->view);
+  for(auto& step:original->overlay) {
+    std::vector<scene::Draw2> draws;
+    for(auto p:step->draws) {
+      draws.push_back(*p);
+      draws.back().entity+=10000;
+    }
+    b.overlay_step(std::move(draws),step->header);
+  }
+  auto renumbered=b.finish();
+  auto expected=path.render(renumbered);
+  auto a=path.key(original);
+  if(a!=path.key(renumbered)) throw std::runtime_error("ids entered the colour key");
+  Demand d{path,steps};
+  d.consume(0);
+  if(d.retained.front().entity==expected.front().entity)
+    throw std::runtime_error("renumber control has no witness");
+  int before=path.counts.builds;
+  d.serve(renumbered);
+  check(expected,d.retained);
+  if(path.counts.builds!=before) throw std::runtime_error("repeated colour rebuilt strips");
+}
+
 void run(const char* file,int steps,bool shuffled) {
   ir::Diagnostics diag;
   auto package=scene::OpenedScene::open_file(file,diag);
   if(!package) throw std::runtime_error("package failed");
   Path oracle(scene::OpenedScene::open_file(file,diag)), probe(package);
   if(!oracle.package || package->duration()!=210) throw std::runtime_error("wrong source");
-  Demand d{probe,steps,{},{},{}};
+  Demand d{probe,steps};
   std::vector<int> order(package->duration());
   std::iota(order.begin(),order.end(),0);
   if(shuffled) {
@@ -168,5 +203,6 @@ void run(const char* file,int steps,bool shuffled) {
 }
 int main(int argc,char** argv) try {
   if(argc!=2) return 2;
+  for(int steps:{1,8}) same_colour_new_ids(argv[1],steps);
   for(int steps:{1,8}) for(bool shuffled:{false,true}) run(argv[1],steps,shuffled);
 } catch(const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }
