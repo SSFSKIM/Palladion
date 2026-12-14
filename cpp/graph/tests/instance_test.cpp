@@ -661,6 +661,113 @@ TEST(Prepare, AUnitThatDoesNotContinueWritesItsStreamSlots) {
   }
 }
 
+// ---- Demands from an earlier instance of the frame --------------------------------------------------------------
+
+/// The frame of three_segments under `pr`, run until its tail pool overflows (a demand of 1524 words) and retried:
+/// the retry, grown, as N4 would have it before it finds the grown retry cannot bind.
+struct Grown {
+  World w;
+  ResolvedPreset pr;
+  Graph g;
+  Planned p;
+  std::unique_ptr<FixedResolver> res;
+  InstanceContext ctx;
+  Instantiated first, retried;
+  explicit Grown(std::vector<std::pair<std::string, std::uint64_t>> tuning) {
+    pr = w.preset(tuning);
+    g = three_segments(*w.snapshot());
+    p = plan_of(g, pr, w.r);
+    if (!p.plan) return;
+    res = std::make_unique<FixedResolver>(w.td->device(), Answer::Keep);
+    ctx = w.context(g, p.canonical, *p.plan, pr, *res);
+    first = instantiate(ctx);
+    if (!first.instance) return;
+    const Unit& u = first.instance->units[0];
+    const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
+    Runner run(*w.td);
+    run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+      if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 500));
+    };
+    std::string e;
+    const std::vector<UnitOutcome> out = run.run(*first.instance, ctx, &e);
+    if (out.size() == 1) retried = retry(*first.instance, out, ctx);
+    run.release();
+  }
+};
+
+/// Each slot's bytes by its label.
+std::map<std::string, std::uint64_t> slot_bytes(const Unit& u) {
+  std::map<std::string, std::uint64_t> out;
+  for (std::size_t s = 0; s < u.graph.slots.size(); ++s) out[u.labels.slots[s]] = u.graph.slots[s].bytes;
+  return out;
+}
+
+TEST(Demands, AFreshInstanceIsSizedByTheDemandsItIsGivenWithCapacitiesOff) {
+  Grown f({{"capacities", 0}});
+  ASSERT_TRUE(f.p.plan) << f.p.error;
+  ASSERT_TRUE(f.first.instance) << f.first.error;
+  ASSERT_TRUE(f.retried.instance) << f.retried.error;
+  ASSERT_EQ(f.retried.instance->demands.size(), 1u);
+  const auto& [id, demand] = *f.retried.instance->demands.begin();
+  EXPECT_EQ(demand, 1524u);
+  // A table that learned less, which `capacities` off does not read anyway.
+  LocalCapacityTable table;
+  table.learn(id, 300);
+  InstanceContext ctx = f.ctx;
+  ctx.capacities = &table;
+  ctx.demands = f.retried.instance->demands;
+  const Instantiated fresh = instantiate(ctx);
+  ASSERT_TRUE(fresh.instance) << fresh.error;
+  const Unit& u = fresh.instance->units[0];
+  EXPECT_FALSE(u.continues);
+  const std::int64_t pool = slot_of(u, "t.pool#4.pool");
+  ASSERT_GE(pool, 0);
+  EXPECT_EQ(u.graph.slots[std::size_t(pool)].bytes, 4u * 1524);
+  // Every slot the grown retry has is the same size here; none is carried.
+  const std::map<std::string, std::uint64_t> grown = slot_bytes(f.retried.instance->units[0]), mine = slot_bytes(u);
+  for (const auto& [label, bytes] : grown) {
+    const auto it = mine.find(label);
+    ASSERT_NE(it, mine.end()) << label;
+    EXPECT_EQ(it->second, bytes) << label;
+  }
+  EXPECT_TRUE(carried(u).empty());
+  EXPECT_EQ(fresh.instance->demands, ctx.demands);
+  EXPECT_EQ(table.size(), 1u);  // not written at instantiation
+  EXPECT_EQ(table.get(id), std::optional<std::uint64_t>(300));
+}
+
+TEST(Demands, AGivenDemandIsUsedBeforeTheLearnedTable) {
+  Grown f({});
+  ASSERT_TRUE(f.retried.instance) << f.retried.error;
+  const auto& [id, demand] = *f.retried.instance->demands.begin();
+  LocalCapacityTable table;
+  table.learn(id, 300);
+  InstanceContext ctx = f.ctx;
+  ctx.capacities = &table;
+  const Instantiated learned = instantiate(ctx);
+  ASSERT_TRUE(learned.instance) << learned.error;
+  const std::int64_t at = slot_of(learned.instance->units[0], "t.pool#4.pool");
+  ASSERT_GE(at, 0);
+  EXPECT_EQ(learned.instance->units[0].graph.slots[std::size_t(at)].bytes, 4u * 300);
+  ctx.demands = {{id, demand}};
+  const Instantiated fresh = instantiate(ctx);
+  ASSERT_TRUE(fresh.instance) << fresh.error;
+  const std::int64_t pool = slot_of(fresh.instance->units[0], "t.pool#4.pool");
+  ASSERT_GE(pool, 0);
+  EXPECT_EQ(fresh.instance->units[0].graph.slots[std::size_t(pool)].bytes, 4u * 1524);
+}
+
+TEST(Demands, AnIdTheInstanceDoesNotHaveIsIgnored) {
+  Grown f({});
+  ASSERT_TRUE(f.first.instance) << f.first.error;
+  InstanceContext ctx = f.ctx;
+  ctx.demands = {{CapacityId{"t.absent", "t.absent", "pool", f.pr.key}, 99999}};
+  const Instantiated fresh = instantiate(ctx);
+  ASSERT_TRUE(fresh.instance) << fresh.error;
+  EXPECT_EQ(slot_bytes(fresh.instance->units[0]), slot_bytes(f.first.instance->units[0]));
+  EXPECT_EQ(fresh.instance->capacities, f.first.instance->capacities);
+}
+
 TEST(Verdict, AProducersOverflowIsRejectedAndItsHostIsProducedAgain) {
   World w;
   const ResolvedPreset pr = w.preset();

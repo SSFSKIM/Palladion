@@ -216,6 +216,13 @@ struct InstanceContext {
   Resolver* resolver = nullptr;
   Chooser* chooser = nullptr;            // null: the first member whose needs hold
   CapacityTable* capacities = nullptr;   // null: none learned
+  /// Demands of an earlier instance of this frame (Instance::demands), which seed this one's own: each sizes its
+  /// capacity before the learned table does, whatever `capacities` says, and an id this instance does not have is
+  /// ignored (a chain taken or not on asking again, another member). N4 passes them when a frame whose grown retry
+  /// cannot bind is instantiated afresh: no carry, every product asked again. Precondition: the loop retires the failed
+  /// instance's open claims before the fresh one asks, or single flight makes it wait on its predecessor. The table is
+  /// not written here: it learns from the frame that fits. A retry's own demands come from its carry instead.
+  std::map<CapacityId, std::uint64_t> demands;
   ir::Hash render_epoch;
   const void* frame = nullptr;           // the frame's own data, for sizes, record and CPU work
   /// A neighbour's frame, by its offset from this frame: the data its nodes' sizes, CPU work and record read (its
