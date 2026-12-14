@@ -878,3 +878,20 @@ def test_a_box_a_layout_places_is_refused_by_name(verb, of):
     with pytest.raises(UpdaterRefused, match=r"reads the box of .*, (an item of the layout container|a layout "
                                              r"container).* while it steps; its box is where the layout places it"):
         step(c, lambda m: getattr(m, verb)(target))
+
+
+@pytest.mark.parametrize("where", ["step", "do"])
+def test_a_copy_through_a_bound_copy_saved_before_is_refused(where):
+    """A `copy` bound before the bake (`make_trail = dot.copy`) reaches the original method around
+    the class's guard: the copy itself refuses in a call, in a step and in a Do."""
+    from palladion.animation.do import Do
+
+    d, f = dot("d"), dot("f")
+    make_trail, made = d.copy, []
+    b = bake.Builder(bake._Working(None))
+    with pytest.raises(DiagnosticError, match=r"BAKE_MAKES_MOBJECT.*makes a copy of Dot while it steps"):
+        if where == "step":
+            b.call(f, [(lambda m: made.append(make_trail()), None)], 0)
+        else:
+            b.run_do(Do(lambda: made.append(make_trail())))
+    assert made == []

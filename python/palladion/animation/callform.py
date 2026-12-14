@@ -97,6 +97,15 @@ class Call:
             self.latched = error
         raise error
 
+    def refuse_copy(self, h) -> None:
+        """A copy of a handle made in the call, by any route (a saved bound `copy` included): the
+        bake's `BAKE_MAKES_MOBJECT`, as its class guards give it."""
+        from . import bake
+
+        site = bake._author_site()
+        self.refuse(bake._diagnostic("BAKE_MAKES_MOBJECT", f"{self._at(site)} makes a copy of {type(h).__name__} "
+                                     "while it steps; a package has a fixed set of nodes.", site))
+
     def _at(self, site) -> str:
         """The updater (or `Do`) and the author's line: a name that already carries its line (a
         lambda's) is not given it twice."""

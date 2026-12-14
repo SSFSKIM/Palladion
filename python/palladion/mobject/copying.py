@@ -15,6 +15,8 @@ import numpy as np
 
 from palladion.core import Node
 
+from .stepping import CALL
+
 
 def copy_node(node: Node, memo: dict) -> Node:
     """The core's copy of `node` (`Node.copy()`: detached, unkeyed, no clips, its children
@@ -62,6 +64,8 @@ _NODES_FIRST = "palladion: nodes copied"  # a memo key no id can equal
 
 
 def copy_handle(handle, memo: dict):
+    if (call := CALL.get()) is not None:  # a baked call or a Do, whatever route reached the copy
+        call.refuse_copy(handle)
     if _NODES_FIRST not in memo:
         memo[_NODES_FIRST] = True
         _copy_top_nodes(handle, memo)
