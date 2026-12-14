@@ -345,6 +345,7 @@ kernel void tkTileResolve(imageblock<TileBlk, imageblock_layout_implicit> blk, u
     thread KernelContext_0 kc; kc.gScene_0 = gScene;
     const uint4 size = tileSize_0(&kc), band = tileBand_0(&kc);
     if (uint(gid.x) >= size.x || uint(gid.y) < band.x || uint(gid.y) >= band.z) return;
+    if (uint(gid.x) < (band.w & 65535u) || uint(gid.x) >= (band.w >> 16)) return;
     uint4 w[4];
     uint front0 = TILE_NO_DRAW, most = 0u;
     bool cut = false;
@@ -580,7 +581,8 @@ class MtlTilePass final : public TilePass {
       [table_ setTexture:metal::texture(b.y10->entity).gpuResourceID atIndex:kTexEntity];
       [re setArgumentTable:table_ atStages:MTLRenderStageVertex | MTLRenderStageFragment | MTLRenderStageTile];
       [re setFrontFacingWinding:MTLWindingCounterClockwise];
-      [re setScissorRect:(MTLScissorRect){0, b.y0, width_, b.y1 - b.y0}];
+      const auto clip = p.rect(step);
+      [re setScissorRect:(MTLScissorRect){clip.x, b.y0, clip.w, b.y1 - b.y0}];
       [re setRenderPipelineState:opaque_[b.light_form]];
       [re setDepthStencilState:ds_opaque_];
       draw(re, p, step, p.opaque);

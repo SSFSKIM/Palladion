@@ -14,5 +14,7 @@ ParameterBlock<TileDepthParams> gDepth;
 void csTileDepth(uint3 t : SV_DispatchThreadID) {
     int2 p = int2(t.x, t.y + gScene.step.band.x);
     if (t.x >= gScene.step.size.x || uint(p.y) >= gScene.step.band.z) return;
+    uint bounds = gScene.step.band.w;
+    if (t.x < (bounds & 65535u) || t.x >= (bounds >> 16)) return;
     gDepth.outDepth.Store(p, gDepth.resolved.Load(int3(p, 0)));
 }

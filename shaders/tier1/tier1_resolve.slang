@@ -87,6 +87,8 @@ void csResolve(uint3 gid : SV_GroupID) {
     int2 p = int2(gid.x * 8 + (lane >> 2), gid.y + gScene.step.band.x);
     if (p.x >= int(gScene.step.size.x)) return;  // a pixel's four lanes leave together
 
+    uint bounds = gScene.step.band.w;
+    if (uint(p.x) < (bounds & 65535u) || uint(p.x) >= (bounds >> 16)) return;
     Acc acc = emptyAcc();
     bool cut;
     uint layers = compositeList(gRes.heads[uint(p.y) * gScene.step.size.x + uint(p.x)], s, acc, cut);

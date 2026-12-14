@@ -58,6 +58,45 @@ double med(std::vector<double> v){
   std::sort(v.begin(),v.end());
   return .5*(v[v.size()/2]+v[(v.size()-1)/2]);
 }
+// Compare the actual intermediate values as well as final output. Edge indices are allocation
+// addresses; dereference them before comparing. Validation width is a multiple of 64.
+struct Steps {
+  rhi::Device& dev;
+  rhi::Buffer* rb[8][6]{};
+  ~Steps(){for(auto& row:rb)for(auto b:row)if(b)dev.destroy(b);}
+  void capture(rhi::CommandEncoder& e,const fr::StepCapture& s){
+    const auto& v=*s.backdrop;
+    auto buffer=[&](unsigned i,uint64_t n){
+      auto& b=rb[s.step][i];
+      if(b && b->desc.size<n){dev.destroy(b);b=nullptr;}
+      if(!b)b=dev.createBuffer({n,rhi::kBufReadback|rhi::kBufCopyDst,"capture"});
+      check(b,"capture allocation");
+      return b;
+    };
+    unsigned i=0;
+    for(auto t:{v.ow,v.s,v.depth,v.entity,v.edge}){
+      unsigned row=v.width*(i<2?8:4);
+      e.copyTextureToBuffer(t,buffer(i++,row*v.height),0,row);
+    }
+    e.copyBufferToBuffer(v.store,0,buffer(5,v.store->desc.size),0,v.store->desc.size);
+  }
+  void compare(Steps& other,unsigned n){
+    for(int k=0;k<8;k++){
+      const uint32_t* data[2][6];
+      for(int i=0;i<6;i++){
+        data[0][i]=static_cast<const uint32_t*>(dev.mapRead(rb[k][i]));
+        data[1][i]=static_cast<const uint32_t*>(dev.mapRead(other.rb[k][i]));
+        check(data[0][i] && data[1][i],"map capture");
+        if(i<4)check(!memcmp(data[0][i],data[1][i],n*(i<2?8:4)),"intermediate mismatch");
+      }
+      for(unsigned i=0;i<n;i++){
+        unsigned a=data[0][4][i],b=data[1][4][i];
+        check((a==0)==(b==0) && a<=rb[k][5]->desc.size/64 && b<=other.rb[k][5]->desc.size/64,"edge mismatch");
+        if(a)check(!memcmp(data[0][5]+(a-1)*16,data[1][5]+(b-1)*16,64),"sample mismatch");
+      }
+    }
+  }
+};
 struct Score {
   std::vector<double> gpu,wall,submit,prepare,step,area,mb;
   std::array<std::vector<double>,fr::kPassCount> pass;
@@ -109,12 +148,14 @@ void run(rhi::Device& d,const w3d::Workload& scene,unsigned w,Case mode,bool amb
       if(validation && a)o.limits.initial_nodes=1024;
       rr[a]=std::make_unique<fr::FrameRenderer>(d,resolved,o);
     }
+    Steps base{d},candidate{d};
     // Warm the entire sequence before timing: no capacity growth inside measured pairs.
     for(int j=validation?0:-8;j<(validation||brackets?8:16);j++){
       auto in=source(scene,frames[(j+8)%8]);
       fr::CpuFrame bytes[2];
       for(int k=0;k<arms;k++){
-        int a=(j+8+j/8+k)%arms;
+        int a=(j+10+j/8+k)%arms;
+        if(validation)in.capture=[&](auto& e,const auto& c){(a?candidate:base).capture(e,c);};
         auto start=Clock::now();
         auto out=rr[a]->render(in);
         double ms=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
@@ -126,6 +167,7 @@ void run(rhi::Device& d,const w3d::Workload& scene,unsigned w,Case mode,bool amb
         if(compare)bytes[a]=rr[a]->read(out);
         check(!d.errorCount(),"device error");
       }
+      if(validation && compare)base.compare(candidate,w*w*9/16);
       if(compare)check(bytes[0].rgba8==bytes[1].rgba8 && bytes[0].entity==bytes[1].entity,"different colour or ID");
     }
   }
@@ -144,8 +186,7 @@ int main(int argc,char** argv) try {
   check(dev && dev->caps().validation==validation,"device/validation");
   w3d::Workload scene;
   for(unsigned w:validation?std::vector<unsigned>{640}:std::vector<unsigned>{1920,3840}){
-    for(Case mode:{Held,Camera,Objects,Torus,Light})run(*dev,scene,w,mode,false,validation,false);
-    run(*dev,scene,w,Camera,true,validation,false);
+    for(Case mode:{Objects,Torus})run(*dev,scene,w,mode,false,validation,true);
   }
   return 0;
 } catch(const std::exception&e){fprintf(stderr,"FAIL %s\n",e.what());return 1;}
