@@ -170,9 +170,16 @@ void resetInstruments() {
 }
 
 Role role() { return tlRole; }
-// Inside pump() on this thread: what a delivered callback runs at once (a refusal's onDone, a record's) takes the role
-// of its own call, and is still on the thread that has to deliver.
+// Inside the completing thread's window on this thread: what a callback there runs at once (a refusal's onDone, a
+// record's, a growth's refusal) takes the role of its own call, and is still on the thread that has to deliver. The
+// window is backendFinished's whole call, not only its delivery (pump): the release of its lock runs what the memory
+// the backend released with the submission made due (a waiter, a growth's callback; Metal's parked removals), before
+// pump begins.
 thread_local int tlDelivering = 0;
+struct DeliveryDepth {
+    DeliveryDepth() { ++tlDelivering; }
+    ~DeliveryDepth() { --tlDelivering; }
+};
 // The recording and segment whose onSegment hook this thread is running (none: null). A Readback slot is readable only
 // there (RecordingImpl::readback): on another thread, or between hooks, nothing is.
 struct InHook {
@@ -4579,10 +4586,7 @@ void DeviceImpl::pump() {
     // Whoever pumps delivers (gpu.h, the Delivering role): the completion thread, and a caller's thread whose call
     // completes work itself (mark, Oracle).
     RoleScope role_(Role::Delivering);
-    struct Depth {
-        Depth() { ++tlDelivering; }
-        ~Depth() { --tlDelivering; }
-    } depth_;
+    DeliveryDepth depth_;
     DeviceUniqueLock l(m_);
     if (delivering_) return;
     delivering_ = true;
@@ -5160,6 +5164,7 @@ std::span<std::byte> DeviceImpl::slotBytes(Recording& rec, uint32_t slot) {
 void DeviceImpl::backendFinished(Serial serial, bool failed, const std::string& what, uint64_t gpuStartNs,
                                  uint64_t gpuEndNs, uint64_t hostEndNs) {
     RoleScope role_(Role::Delivering);
+    DeliveryDepth depth_;  // from here: the lock's release below may call back (noteReleases), before pump
     {
         DeviceLock l(m_);
         noteReleases();  // what the backend released as this submission ended (Metal: its parked removals)

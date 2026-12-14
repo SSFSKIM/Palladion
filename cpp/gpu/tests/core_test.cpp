@@ -1872,6 +1872,39 @@ TEST(Submit, UnderOracleASubmitFromARefusalsImmediateOnDoneInAHookIsRefusedByNam
     EXPECT_NE(third->refusal().find("delivering thread"), std::string::npos) << third->refusal();
 }
 
+// The completing thread is the delivering thread for its whole window, not only its delivery: memory the backend
+// released as a submission ended (as Metal releases its parked removals) calls a waiter on that thread before the
+// submission is delivered, and an Oracle submit from what that waiter's call runs at once (a refusal's onDone) is
+// refused by name, where it would wait for the thread that has to complete it.
+TEST(Submit, UnderOracleASubmitFromAWaiterCalledAsASubmissionEndsIsRefusedByName) {
+    DeviceOptions o;
+    o.sync = SyncMode::Oracle;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto frame = f.admit();  // held: no idle reclaim step notes the release first
+    auto first = f.record(frame, g), second = f.record(frame, g), third = f.record(frame, g);
+    Serial fromDone = ~Serial(0);
+    second->onDone([&](const Completion&) { fromDone = f.submit(third, 0); });
+    bool called = false, beforeDelivery = false;
+    Budget& budget = f.d().frameBudget();
+    budget.whenRoom(budget.roomEpoch(), [&] {
+        called = true;
+        beforeDelivery = !first->settled(0);
+        EXPECT_EQ(f.submit(second, 0), 0u);
+    });
+    ASSERT_FALSE(called);
+    // Released by the backend as `first` ends: the core notes it in backendFinished, under Oracle inside the submit.
+    detail::backendOf(f.d()).released.fetch_add(1, std::memory_order_release);
+    ASSERT_NE(f.submitAll(first), 0u);
+    ASSERT_TRUE(called) << "the release called no waiter";
+    EXPECT_TRUE(beforeDelivery) << "the waiter was called after the delivery, not in the window before it";
+    EXPECT_EQ(second->state(), RecordingState::Refused);
+    EXPECT_EQ(fromDone, 0u) << "a submit from the refused recording's onDone, in the completing thread's window, went";
+    EXPECT_NE(third->refusal().find("delivering thread"), std::string::npos) << third->refusal();
+}
+
 // Under Oracle a submit waits for its submission, a submission of empty segments alone included: with a staged copy's
 // submission still on the device ahead of it, the submit drives that one to its end and returns with both delivered.
 TEST(Submit, UnderOracleAnAllEmptySubmissionBehindOutstandingWorkIsDeliveredBySubmit) {
