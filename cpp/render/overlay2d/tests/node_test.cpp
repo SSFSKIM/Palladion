@@ -7,6 +7,7 @@
 #include <cstring>
 #include <thread>
 
+#include "capture.h"
 #include "frame_fixture.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
@@ -289,6 +290,24 @@ TEST(Overlay2dNode, WorkersBuildingOneSectionAtOnceBuildItOnce) {
   EXPECT_TRUE(seen[0]->error.empty()) << seen[0]->error;
   EXPECT_EQ(f.data->counters().strip_builds, 1u);
   EXPECT_EQ(f.data->find(d->overlay[0]->hash), seen[0]);
+}
+
+TEST(Overlay2dNode, EveryFixtureInstantiatesThroughTheCaptureAMixedFrameIncluded) {
+  // The harness's registry has no engine.view3d: a frame with 3D lowers through the overlay-only projection.
+  PathStore res;
+  bool mixed = false;
+  for (DeviceClass c : kClasses) {
+    auto dev = gpu::trace::TraceDevice::running(c);
+    const auto reg = registry({}, register_capture);
+    for (const Fixture& f : fixtures(res)) {
+      mixed |= !f.d->scene3->lights.empty();
+      FrameSetup s(*dev, reg, f.d, std::cref(res), true, Answer::Keep, f.steps);
+      ASSERT_TRUE(s.error.empty()) << f.name << ": " << s.error;
+      const Instantiated in = instantiate(s.ic);
+      EXPECT_TRUE(in.instance) << f.name << ": " << in.error;
+    }
+  }
+  EXPECT_TRUE(mixed) << "a fixture with a 3D section";
 }
 
 TEST(Overlay2dNode, TheBuildersRefusalFailsTheNodeWithTodaysMessage) {

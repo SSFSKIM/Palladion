@@ -191,6 +191,15 @@ inline std::vector<Fixture> fixtures(PathStore& res) {
     one("camera-moving", std::move(s), 8, h);
   }
   {
+    // A mixed frame: the overlay over a 3D section (a light and an environment), so today's graph holds engine.view3d.
+    scene::DescriptionBuilder b;
+    b.view(view());
+    b.light({{0, 0, -1}, {1, 1, 1}, 1000.f});
+    b.environment({0.1f, 0.1f, 0.1f});
+    b.overlay_step(scene_draws(res, 10));
+    out.push_back({"mixed-3d", b.finish(), 1});
+  }
+  {
     // D8: present steps whose draws leave no command (off the frame, or of zero alpha): a section with no command,
     // which still resolves every wide tile to zero records and zero ids. One step alone, and as the opening and a
     // middle step of eight.

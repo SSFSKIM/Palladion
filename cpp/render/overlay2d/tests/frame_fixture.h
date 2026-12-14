@@ -4,6 +4,7 @@
 #pragma once
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <string>
@@ -18,6 +19,7 @@
 #include "palladion/render/overlay2d/node.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/scene/hashes.h"
 
 namespace palladion::render::overlay2d::test {
 
@@ -35,6 +37,23 @@ inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o 
   }
   register_overlay2d(r, o);
   return r.freeze();
+}
+
+/// `d` with its 3D section emptied: the view, the overlay steps (and their entities) and the pins kept, `d` pinned. The
+/// harness's capture graph is built from it, since its registry holds no engine.view3d implementation for a frame's 3D
+/// to lower to; the frame context keeps `d` itself.
+inline std::shared_ptr<const scene::FrameDescription> overlay_only(const std::shared_ptr<const scene::FrameDescription>& d) {
+  const scene::Scene3& s3 = *d->scene3;
+  if (s3.draws.empty() && s3.cards.empty() && s3.lights.empty() && s3.environment == scene::Vec3{0, 0, 0}) return d;
+  auto p = std::make_shared<scene::FrameDescription>(*d);
+  auto empty = std::make_shared<scene::Scene3>();
+  empty->hash = scene::scene3_hash(*empty);
+  p->scene3 = std::move(empty);
+  std::vector<scene::Hash> steps;
+  for (const auto& o : p->overlay) steps.push_back(o->hash);
+  p->digest = scene::sections_digest(p->view->hash, p->scene3->hash, steps);
+  p->pins.push_back(d);
+  return p;
 }
 
 struct FrameSetup {
@@ -83,7 +102,11 @@ struct FrameSetup {
     if (!preset) return;
     data = FrameData::make(*d);
     ctx = std::make_unique<regions::FrameContext>(d, settings, std::move(paths), regions::Producers{data, nullptr, nullptr});
-    auto built = graph::build_today(*d, *reg, {std::nullopt, false, ids});
+    // The capture registry (no view3d) lowers the overlay-only projection; the node's own tests use the real
+    // composite's registry and the description as it is.
+    const bool capture = std::none_of(reg->implementations().begin(), reg->implementations().end(),
+                                      [](const auto& i) { return i->kind == "engine.view3d"; });
+    auto built = graph::build_today(capture ? *overlay_only(d) : *d, *reg, {std::nullopt, false, ids});
     if (!built.graph) {
       error = built.errors.at(0).to_string();
       return;
