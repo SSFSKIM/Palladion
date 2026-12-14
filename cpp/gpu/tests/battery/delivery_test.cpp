@@ -93,6 +93,7 @@ TEST(Delivery, LateErrorSeedsReader) {
     auto staged = d->stage(range);
     ASSERT_FALSE(staged->bytes().empty());
     ASSERT_TRUE(staged->commit());
+    const Serial atCommit = range->uploadSerial();  // non-zero only where the transfer queue took the copy at once
     const ProducerG pg;
     const WriterG wg;
     auto fp = testkit::admit(*d, pg.g), fw = testkit::admit(*d, wg.g);
@@ -108,8 +109,9 @@ TEST(Delivery, LateErrorSeedsReader) {
     const SegmentRef pack[] = {{prod, 0}, {other, 0}};
     const Serial s = d->submit(pack);
     ASSERT_NE(s, 0u);
-    // The copy rides this submission, or the transfer queue's own where it took it at commit.
-    EXPECT_NE(range->uploadSerial(), 0u);
+    // The copy rides this submission (queued), or the transfer queue's own where it took it at commit.
+    if (atCommit) EXPECT_EQ(range->uploadSerial(), atCommit);
+    else EXPECT_EQ(range->uploadSerial(), s) << "a queued copy rides the next submission of work";
     EXPECT_EQ(outcomeOf(*d, s), Outcome::Failed);
     d->wait(d->mark());
     EXPECT_EQ(producingInHook.load(), 1) << "the product was Complete before the final settlement";
@@ -121,9 +123,16 @@ TEST(Delivery, LateErrorSeedsReader) {
     auto fr = testkit::admit(*d, rd.g);
     auto reader = d->record(fr, rd.g, bindOne(rd.g, rd.P, P));
     EXPECT_EQ(reader->state(), RecordingState::Refused);
-    if (range->uploadSerial() == s) EXPECT_FALSE(reader->pin(range).ok());
+    // A pin of the range on a live recording: refused where this submission carried its copy, naming the failed upload.
+    auto fpin = testkit::admit(*d, wg.g);
+    auto pinner = d->record(fpin, wg.g);
+    ASSERT_EQ(pinner->state(), RecordingState::Recording) << pinner->refusal();
+    if (range->uploadSerial() == s) {
+        EXPECT_FALSE(pinner->pin(range).ok()) << "a range whose carrier failed is pinned";
+        EXPECT_NE(pinner->refusal().find("its upload failed"), std::string::npos) << pinner->refusal();
+    }
     EXPECT_EQ(d->errorCount(), counted) << "a dependent's refusal was counted";
-    for (auto& f : {fp, fw, fr}) f->release();
+    for (auto& f : {fp, fw, fr, fpin}) f->release();
 }
 
 // The same injection inside the producer's onDone comes after the final settlement: the submission is Completed, its
