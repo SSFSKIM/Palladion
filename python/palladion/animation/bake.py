@@ -281,7 +281,7 @@ def _call_shape(code, offset: int):
 _TOOL: list = []  # the watch's tool id, held for the process: its switched-off sites are its own
 _TOOL_NAME = "palladion: unseeded generators and refusals in a baked step"
 _CALLBACKS = [0]  # the watch's CALL callbacks made in this process (what the bake speed row counts)
-_SITES: dict = {}  # (code, offset) -> how the call there names its callee (`_callee_text`), or None
+_SITES: dict = {}  # (id(code), offset) -> (code, how the call there names its callee (`_callee_text`) or None)
 _CODES: dict = {}  # code -> (its instructions, offset -> index), for `_callee_text`
 
 
@@ -432,10 +432,11 @@ def _fixed_site(code, offset, callee, first, frame) -> bool:
     a global (or a module's or class's attribute) that names it now, its object's class's
     method of the name the call reads, or the `super` a `super().name` makes (the comment
     above `_TOOL`)."""
-    key = (code, offset)
-    text = _SITES.get(key, _MISSING)
-    if text is _MISSING:
-        text = _SITES[key] = _callee_text(code, offset)
+    key = (id(code), offset)  # a code object hashes its whole body: by identity, held beside its text
+    got = _SITES.get(key)
+    if got is None or got[0] is not code:
+        got = _SITES[key] = (code, _callee_text(code, offset))
+    text = got[1]
     if text is None or isinstance(callee, functools.partial):
         return False
     kind, names = text
