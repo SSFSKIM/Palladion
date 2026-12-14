@@ -1619,13 +1619,18 @@ void FrameImpl::maybeFinish(Deferred& d) {
     for (Arena& a : arenas) dev_->giveChunk(budget_->root(), a.alloc);
     arenas.clear();
     physical_ = 0;
+    bool surfaceBack = false;
     for (auto& s : surfaces)
         if (s->state_ == SurfaceState::Held || s->state_ == SurfaceState::Finished) {
             s->state_ = SurfaceState::Free;
             s->frame = nullptr;
             s->finisher = {};
+            surfaceBack = true;
         }
     surfaces.clear();
+    // A surface back to Free is room for an admission that waits for it, whether or not bytes are credited below (a
+    // frame of surfaces only reserves none): as SurfaceImpl::released, the frame budget's waiters are called.
+    if (surfaceBack) dev_->frame_->roomCameBack();
     if (waiting) {
         setWaiting(false);
         // Moved, never copied: a copy of what it captured would be destroyed here, under the lock.
@@ -3420,7 +3425,11 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
         return out;
     }
     for (size_t i = 0; i < r.surfaces.size(); ++i) {
-        if (!r.surfaces[i]) return out;
+        if (!r.surfaces[i]) {  // nothing would ever free it: refused for good, by name
+            out.never = true;
+            out.what = "the reservation names a null surface (surface " + std::to_string(i) + ")";
+            return out;
+        }
         if (std::static_pointer_cast<SurfaceImpl>(r.surfaces[i])->dev_ != this) {  // its state is under its device's lock
             out.never = true;
             out.what = "surface '" + std::static_pointer_cast<SurfaceImpl>(r.surfaces[i])->label_ + "' is another device's";

@@ -1957,6 +1957,36 @@ TEST(Submit, AnAllEmptySubmissionIsDeliveredAtItsCompletionNotInsideSubmitExcept
 // is the case that stranded the wake: a two-segment producer whose first segment is in flight is dropped before its
 // final write, its failed product resized, and the completion frees and credits the old memory with no other call
 // after it. PLD_WAKE_SEEDS sets how many random sequences run. The threaded arm is below.
+// A frame of surfaces only reserves no bytes: released with its surface unused, it credits nothing, and an admission
+// waiting for that surface is called all the same. A null surface in a reservation is refused by name, for good.
+TEST(Budget, ASurfaceOnlyFrameReleasedUnusedCallsTheAdmissionWaitingForItsSurface) {
+    Fixture f;
+    const PlaneDesc y{SlotKind::Texture, 0, {Format::R8Unorm, 16, 16, 1, 1, 1, kTexStorage | kTexColorTarget}};
+    auto s = f.t->surface({y}, "s");
+    ASSERT_TRUE(s);
+    auto first = f.admit(0, 0, 0, 0, {s});
+    ASSERT_TRUE(first);
+    Reservation r;
+    r.surfaces = {s};
+    const Admission second = f.d().admit(f.d().frameBudget(), r);
+    ASSERT_FALSE(second.frame);
+    ASSERT_FALSE(second.never) << second.what;
+    bool called = false;
+    f.d().frameBudget().whenRoom(second.roomEpoch, [&] { called = true; });
+    ASSERT_FALSE(called);
+    first->release();
+    EXPECT_TRUE(called) << "the surface came back Free and the admission waiting for it was not called";
+    const Admission retry = f.d().admit(f.d().frameBudget(), r);
+    EXPECT_TRUE(retry.frame) << retry.what;
+    if (retry.frame) retry.frame->release();
+    Reservation null;
+    null.surfaces = {nullptr};
+    const Admission none = f.d().admit(f.d().frameBudget(), null);
+    EXPECT_FALSE(none.frame);
+    EXPECT_TRUE(none.never) << none.what;
+    EXPECT_NE(none.what.find("null surface"), std::string::npos) << none.what;
+}
+
 TEST(Budget, ARoomWaiterIsCalledByTheCallThatMadeRoomAndNeverUnderTheLock) {
     const char* env = std::getenv("PLD_WAKE_SEEDS");
     const int seeds = env ? std::atoi(env) : 300;
