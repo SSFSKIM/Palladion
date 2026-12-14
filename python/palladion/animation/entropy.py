@@ -5,8 +5,10 @@ A step or a `Do` that makes a generator with no seed (`random.Random()`, `random
 reads `secrets.randbits`, `random.SystemRandom` or `os.urandom`, draws from the operating
 system in Manim. Inside a baked call the draw is served instead from a stream keyed by the
 scene (`bake.scene_seed`: its lock directory, relative to its checkout), the frame, the
-call's place among the frame's calls, the place's occurrence in the frame, the callout (0
-until a frame has more than one) and the draw's ordinal in the call: the same scene builds to
+call's place (a run's: its handle, its position among the handle's runs, its updaters and its
+side of the frame's instants; a Do's: its callable's qualified name and its position among the
+Dos with that name), the place's occurrence in the frame, the callout (0 until a frame has more
+than one) and the draw's ordinal in the call: the same scene builds to
 the same bytes on every run and in every checkout, a draw added in one call shifts no other
 call's, and two calls in different frames draw differently (main's ruling of 2026-12-14 on
 the bake speed page). Manim draws anew on every render; an author who wants a different draw
@@ -28,6 +30,17 @@ Identity values stay the system's: `uuid.uuid4()`, `secrets.token_bytes`/`token_
 `token_urlsafe` and `tempfile`'s names. They name things rather than move them, and two builds
 of one scene at once (two agents, one temp directory) would otherwise make the same names.
 
+Stability: what moves a scene's draws. Every later change is judged against this text.
+- Stable under adding or removing updaters on existing objects, and under inserting or
+  removing plays and waits that leave a call at its frame (the frame is part of the key, so
+  an item that shifts a call to another frame changes that call's draws).
+- Moves under: inserting an object earlier in the tree when handles have no node key (they are
+  keyed by their node's index: set a node key); inserting earlier a Do whose callable has the
+  same qualified name (lambdas share one: name the Do's function to keep its draws apart);
+  moving or renaming the scene's script or its directory.
+- Always: the same scene source, at the same place relative to its checkout, draws the same
+  bytes on every host.
+
 Known limits, none caught before either:
 - an `os.urandom` captured before the call (`from os import urandom` at import) reads the
   system;
@@ -39,11 +52,11 @@ Known limits, none caught before either:
 - a thread the step starts has no call open, so it draws from the system;
 - the scenes one script constructs share its lock directory, so they share a stream (two
   scenes of one script whose steps draw alike draw the same values);
-- moving or renaming a scene's script or its directory moves its stream, so a moved scene's
-  draws change, as a seed keyed by the scene does;
-- outside a checkout (no `.git`
-  or host sync stamp above it) the lock directory is keyed by its directory's name and its
-  own, so two scripts of one directory name and file name in different places share one;
+- outside a checkout (no `.git` or host sync stamp above it) the lock directory is keyed by
+  its directory's name and its own, so two scripts of one directory name and file name in
+  different places share one;
+- handles without a node key are keyed by their node's index, which moves when an object is
+  inserted earlier in the tree: set a node key;
 - numpy's legacy `seed()` with no seed sets the generator's key and keeps its position, so a
   draw after it also follows the module generator's earlier draws, as many on every run of
   the script."""
