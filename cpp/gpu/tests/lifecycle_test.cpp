@@ -3214,6 +3214,29 @@ TEST(Pressure, D12AnAdmissionsOwnChunksAreNoProgress) {
     EXPECT_LE(calls.load(), 1);
 }
 
+// D3: a reservation is checked whole before any surface's state is: one naming a busy surface of its device and then
+// another device's surface is refused for good, by name, not told to wait for the first (whose wait would read the
+// other device's surface under this device's lock, and sleep, as that device tells this one nothing).
+TEST(Pressure, D3AnotherDevicesSurfaceAfterABusyOneIsNever) {
+    DeviceOptions o;
+    o.reclaimThread = false;
+    auto ta = TraceDevice::create(DeviceClass::VulkanCore, trace::factsFor(DeviceClass::VulkanCore), o);
+    auto tb = TraceDevice::create(DeviceClass::VulkanCore, trace::factsFor(DeviceClass::VulkanCore), o);
+    auto sa = ta->surfaces(Format::R8Unorm, 16, 16, 1);
+    auto sb = tb->surfaces(Format::R8Unorm, 16, 16, 1);
+    Reservation busy;
+    busy.surfaces = {sa[0]};
+    const Admission holder = ta->device().admit(ta->device().frameBudget(), busy);
+    ASSERT_TRUE(holder.frame);
+    Reservation both;
+    both.surfaces = {sa[0], sb[0]};
+    const Admission a = ta->device().admit(ta->device().frameBudget(), both);
+    EXPECT_FALSE(a.frame);
+    EXPECT_TRUE(a.never) << "told to wait for the busy surface: " << a.what;
+    EXPECT_NE(a.what.find("another device's"), std::string::npos) << a.what;
+    holder.frame->release();
+}
+
 TEST(Pressure, D1ATicketPassedBackAfterItsIdWrapped) {
     D1Device x;
     auto full = x.range(64 * KiB);

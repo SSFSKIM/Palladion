@@ -3800,8 +3800,11 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
                 out.what = "the reservation names one surface twice";
                 return out;
             }
-        if (std::static_pointer_cast<SurfaceImpl>(r.surfaces[i])->state_ != SurfaceState::Free) return wait(Why::Surface);
     }
+    // Only once the whole list is this device's, each once (a wait's record names every surface, which decide() reads
+    // under this device's lock): a busy one is a wait.
+    for (const auto& sf : r.surfaces)
+        if (std::static_pointer_cast<SurfaceImpl>(sf)->state_ != SurfaceState::Free) return wait(Why::Surface);
     bool growthWaits = false;  // growths first
     forWaiting([&](FrameImpl* w) { growthWaits |= w->budget_->sharesChain(b); });
     if (growthWaits) return wait(Why::Growth);
