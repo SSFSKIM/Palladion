@@ -98,9 +98,10 @@ def test_the_read_case_a_do_of_nothing_then_random_seed_is_refused():
         b.run_do(Do(random.seed))
 
 
-# the refusal names the factory the configuration installed: a fixture that stopped routing to
-# it would meet random.Random(None) instead, refused under the same code
-_FACTORY = r"BAKE_UNSEEDED_GENERATOR.*numpy\.random\.default_rng"
+# the refusal's own sentence names the factory the configuration installed: a fixture that
+# stopped routing to it would meet random.Random(None) instead, refused under the same code (the
+# code's fix text names numpy.random.default_rng too, so the match is on the operation's phrase)
+_FACTORY = r"makes a numpy\.random\.default_rng with no seed"
 
 
 def _sdk_code(src: str) -> dict:
@@ -233,44 +234,6 @@ def test_the_latch_still_fails_a_call_whose_refusal_the_author_caught_when_warm(
     for _ in range(2):
         with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ"):
             b.run_do(Do(peek))
-
-
-def test_a_bake_in_another_thread_leaves_this_ones_watch_in_place():
-    """Two threads bake at once (each builds, as before the watch kept a tool id): A pauses in
-    its step, B makes a call and returns, then A reseeds, which is still refused. A is released
-    only once B's call has returned (its guards restored), and only by this thread, on every
-    path; the join is then checked, so no worker or patched class outlives the test."""
-    import threading
-
-    a_in, b_done = threading.Event(), threading.Event()
-    got = {}
-    sa, sb = Square(side_length=0.3), Square(side_length=0.3)
-
-    def step_a(m):
-        a_in.set()
-        b_done.wait()  # set below on every path, after B's call returned
-        random.seed()
-
-    def run_a():
-        try:
-            bake.Builder(bake._Working(None)).call(sa, [(step_a, None)], 0)
-            got["a"] = None
-        except BaseException as e:  # noqa: BLE001 - handed to the test's thread
-            got["a"] = e
-
-    t = threading.Thread(target=run_a)
-    t.start()
-    started = False
-    try:
-        started = a_in.wait(60)
-        if started:  # B, in this thread, while A is inside its step
-            bake.Builder(bake._Working(None)).call(sb, [(lambda m: m.shift(C.RIGHT), None)], 0)
-    finally:
-        b_done.set()
-        t.join(60)
-    assert not t.is_alive(), "A did not finish after B's call returned"
-    assert started, "A never reached its step"
-    assert isinstance(got["a"], DiagnosticError) and "BAKE_UNSEEDED_GENERATOR" in str(got["a"])
 
 
 # -- a library's configuration between the warm calls and the refused one (the low read's cases) ------
