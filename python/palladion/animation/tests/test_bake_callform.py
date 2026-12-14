@@ -896,6 +896,28 @@ def test_a_box_a_layout_places_is_refused_by_name(verb, of):
         step(c, lambda m: getattr(m, verb)(target))
 
 
+def test_the_box_of_an_owner_that_holds_a_layout_is_refused_by_name():
+    """A rigid owner around a Flex row is its own box's sole carrier, with no layout above it:
+    its box is its members' as the layout places them (each at its slot), which the served box,
+    a union of the members' nodes alone, does not hold."""
+    from palladion.layout import Flex
+
+    from .golden import Owned
+
+    a, b, c = dot("a"), dot("b"), dot("c")
+    row = Flex(a, b, key="row")
+    row.layout(gap=0.5)
+    owner = Owned(row, key="owner")
+    def beside(m):
+        m.next_to(owner)
+
+    with pytest.raises(UpdaterRefused) as e:
+        step(c, beside)
+    assert str(e.value) == (f"the updater beside reads the box of {owner!r}, which holds the layout container "
+                            f"{row!r}, while it steps; its box is where the layout places it, which the bake does not "
+                            "read yet.")
+
+
 @pytest.mark.parametrize("where", ["step", "do"])
 def test_a_copy_through_a_bound_copy_saved_before_is_refused(where):
     """A `copy` bound before the bake (`make_trail = dot.copy`) reaches the original method around

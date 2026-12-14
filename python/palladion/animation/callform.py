@@ -297,17 +297,19 @@ class Call:
         return out
 
     def _refuse_laid_out(self, m) -> None:
-        """A box a layout places: a container's (its solved box) or an item's in one (its slot's
-        origin), which the build solves and the served box, read from the nodes' transforms
-        alone, does not hold."""
+        """A box a layout places: a container's (its solved box), an item's in one (its slot's
+        origin), or that of an owner holding one (its members' at their slots), which the build
+        solves and the served box, read from the nodes' transforms alone, does not hold."""
         from palladion.layout import measure
         from palladion.mobject.membership import owner_of
 
         o = m
         while o is not None and not measure.is_container(o):
             o = owner_of(o)
-        if o is not None:
-            where = "a layout container" if o is m else f"an item of the layout container {o!r}"
+        held = None if o is not None else next((x for x in m.get_family()[1:] if measure.is_container(x)), None)
+        if o is not None or held is not None:
+            where = "a layout container" if o is m else f"an item of the layout container {o!r}" if o is not None \
+                else f"which holds the layout container {held!r}"
             self.refuse(UpdaterRefused(f"{self.who()} reads the box of {m!r}, {where}, while it steps; its box is "
                                        "where the layout places it, which the bake does not read yet."))
 
