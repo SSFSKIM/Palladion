@@ -245,8 +245,9 @@ def test_whole_number_paint_carries(fake) -> None:
 def test_set_value_after_the_timeline_took_it_is_refused(fake) -> None:
     d = DecimalNumber(1.0)
     Sequential(FadeIn(d))
-    with pytest.raises(NotImplementedError, match="ChangeDecimalToValue"):
+    with pytest.raises(NotImplementedError, match="ChangeDecimalToValue") as e:
         d.set_value(2.0)
+    assert "animate.set_value" not in str(e.value)  # refused on a number: never the advice
 
 
 @pytest.mark.parametrize("before", ["FadeIn", "Write", "Create", "Indicate"])
@@ -273,7 +274,7 @@ def test_a_per_glyph_reveal_after_a_change_is_refused(fake) -> None:
     d = DecimalNumber(3.25)
     s = Scene(fps=30)
     s.timeline = Sequential(ChangeDecimalToValue(d, 1234.5), palladion.FadeOut(d), palladion.Write(d))
-    with pytest.raises(NotImplementedError, match=r"Write draws <DecimalNumber> glyph by glyph .*, and ChangeDecimalToValue at .*:\d+ may change"):
+    with pytest.raises(NotImplementedError, match=r"Write animates the glyphs of <DecimalNumber>.*, and ChangeDecimalToValue at .*:\d+ may change"):
         s.to_wire()
     e = DecimalNumber(3.25)  # back at the base value when it plays: built
     s = Scene(fps=30)
@@ -304,14 +305,14 @@ def test_a_reveal_after_any_write_of_the_value_tracker_is_refused(fake) -> None:
     v = Variable(1, "x")
     s = Scene(fps=30)
     s.timeline = Sequential(v.tracker.animate.set_value(200), palladion.FadeOut(v), palladion.Write(v))
-    with pytest.raises(NotImplementedError, match=r"test_changing.py:\d+: Write draws <DecimalNumber> glyph by glyph .*, "
+    with pytest.raises(NotImplementedError, match=r"test_changing.py:\d+: Write animates the glyphs of <DecimalNumber>.*, "
                                                   r"and ValueTracker.animate at .*test_changing.py:\d+ may change its value"
-                                                  r".*Animate the number first"):
+                                                  r".*Reveal the number first"):
         s.to_wire()
     w = Variable(3.25, "y")
     s = Scene(fps=30)
     s.timeline = palladion.AnimationGroup(w.tracker.animate.set_value(1234.5), palladion.Write(w))
-    with pytest.raises(NotImplementedError, match="Write draws <DecimalNumber> glyph by glyph"):
+    with pytest.raises(NotImplementedError, match="Write animates the glyphs of <DecimalNumber>"):
         s.to_wire()
 
 
@@ -322,7 +323,7 @@ def test_a_reveal_before_every_write_of_the_value_tracker_builds(fake) -> None:
     v = Variable(1, "x")
     s = Scene(fps=30)
     s.timeline = Sequential(palladion.Write(v), v.tracker.animate.set_value(200), palladion.Unwrite(v))
-    with pytest.raises(NotImplementedError, match="Unwrite draws"):  # the Unwrite plays at 200
+    with pytest.raises(NotImplementedError, match="Unwrite animates the glyphs"):  # the Unwrite plays at 200
         s.to_wire()
     w = Variable(1, "x")
     s = Scene(fps=30)
@@ -403,7 +404,7 @@ def test_a_walk_over_the_drawn_glyphs_after_a_change_is_refused(fake, make) -> N
     change = ChangeDecimalToValue(d, 123)  # the number takes its slots here; the walk is made of them
     walk = palladion.FadeOut(d, lag_ratio=0.5) if make == "lagged fade" else d.animate.fade_to("#ff0000", 1)
     s.timeline = Sequential(change, walk)
-    with pytest.raises(NotImplementedError, match="glyph by glyph"):
+    with pytest.raises(NotImplementedError, match="only whole-number animations"):
         s.to_wire()
 
 
@@ -417,7 +418,7 @@ def test_a_paint_walk_before_a_change_is_refused_and_whole_paint_is_not(fake) ->
     change = ChangeDecimalToValue(d, 123)
     walk = d.animate.fade_to("#ff0000", 1)
     s.timeline = Sequential(walk, change)
-    with pytest.raises(NotImplementedError, match="leaves them apart from the other slots"):
+    with pytest.raises(NotImplementedError, match="only whole-number animations"):
         s.to_wire()
     e = DecimalNumber(3.25)
     s = Scene(fps=30)
@@ -481,3 +482,57 @@ def test_a_reveal_that_writes_the_value_tracker_itself_is_refused(fake) -> None:
     s.timeline = Sequential(WriteCounting(v))
     with pytest.raises(NotImplementedError, match="writes its value tracker itself"):
         s.to_wire()
+
+
+# -- the diff-only read of 393883e53..297bde3f4 (a7a7f1c9c3f7030c8): a number whose value may change
+# -- is served only whole-number animations, matched by kind --
+
+@pytest.mark.parametrize("make", ["set_color then fade_to", "lagged set_color", "lagged FadeIn"])
+def test_only_whole_number_animations_are_served_when_the_value_changes(fake, make) -> None:
+    """`set_color(BLUE).fade_to(RED, 1)` reaches every slot, then recolours the drawn ones
+    alone; a lagged chain staggers the drawn glyphs first: each writes every slot or ends at
+    the base, and neither is uniform."""
+    import palladion
+
+    d = DecimalNumber(3.25)
+    s = Scene(fps=30)
+    s.add(d)
+    change = ChangeDecimalToValue(d, 123)
+    if make == "set_color then fade_to":
+        s.timeline = Sequential(change, d.animate.set_color("#0000ff").fade_to("#ff0000", 1))
+    elif make == "lagged set_color":
+        s.timeline = Sequential(change, d.animate(lag_ratio=0.5).set_color("#ff0000"))
+    else:  # an edit of every slot, then a fade back to the base on the drawn glyphs alone
+        s.timeline = Sequential(d.animate.set_opacity(0.5), palladion.FadeOut(d), FadeIn(d, lag_ratio=0.5), change)
+    with pytest.raises(NotImplementedError, match="only whole-number animations"):
+        s.to_wire()
+
+
+def test_a_reveal_is_judged_against_the_paint_it_finds(fake) -> None:
+    """`Write` restores the opacity it finds (0.5 on every slot), so the slots it does not
+    draw are like those it does: built."""
+    import palladion
+
+    d = DecimalNumber(3.25)
+    s = Scene(fps=30)
+    s.add(d)
+    change = ChangeDecimalToValue(d, 123)
+    s.timeline = Sequential(d.animate.set_opacity(0.5), palladion.FadeOut(d), palladion.Write(d), change)
+    s.to_wire()
+
+
+def test_whole_number_animations_still_build_beside_a_change(fake) -> None:
+    import palladion
+    from palladion.tex import Variable
+
+    d = DecimalNumber(3.25)
+    s = Scene(fps=30)
+    s.add(d)
+    change = ChangeDecimalToValue(d, 123)
+    s.timeline = Sequential(change, d.animate.set_color("#ff0000"), d.animate.set_opacity(0.5), Indicate(d),
+                            d.animate.shift(RIGHT), palladion.FadeOut(d))
+    s.to_wire()
+    v = Variable(1, "x")
+    s = Scene(fps=30)
+    s.timeline = Sequential(FadeIn(v), v.tracker.animate.set_value(20), v.animate.shift(UP), Indicate(v))
+    s.to_wire()
