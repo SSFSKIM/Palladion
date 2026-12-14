@@ -5,6 +5,11 @@
   counting from 0 to its own target over the whole scene with ChangeDecimalToValue, so
   every frame shows different digits: 12 glyph nodes, 11 registers and the value tracker
   each (V6's following form).
+- `candidates`: the following form with each slot spelled the way the glyph-choice member
+  replaced: one glyph node per item the slot may draw (its key and each alternate), each
+  drawing only where `Visible`, an expression of the same registers, says the value
+  chooses it, all at the slot's translation. It draws what the following form draws at
+  every frame (`measure.py --same` compares the snapshots), at ten to eleven nodes a slot.
 - `constant`: the same ten numbers at their targets, held: each a glyph node per
   character and no registers. The control: what ten numbers cost when nothing follows.
 
@@ -38,23 +43,54 @@ def scene(form: str, frames: int):
     s = Scene(fps=FPS)
     numbers = []
     for i, target in enumerate(TARGETS):
-        d = DecimalNumber(0.0 if form == "following" else target)
+        d = DecimalNumber(target if form == "constant" else 0.0)
         d.shift((i % 2 * 6 - 3) * RIGHT + (2 - i // 2) * 1.2 * UP)
         numbers.append((d, target))
     s.add(*[d for d, _ in numbers])
     seconds = frames / FPS
-    if form == "following":
+    if form == "constant":
+        s.timeline = Sequential(Wait(seconds))
+    else:
         s.timeline = Sequential(Parallel(*[ChangeDecimalToValue(d, t, run_time=seconds, rate_func=linear)
                                            for d, t in numbers]))
-    else:
-        s.timeline = Sequential(Wait(seconds))
+    if form == "candidates":
+        for d, _ in numbers:
+            as_candidates(d)
     return s
+
+
+def as_candidates(d) -> None:
+    """Spells each slot of following number `d` as a node per item: its own node keeps its
+    key alone and draws where `choice == 0`; a new glyph node per alternate `k` draws where
+    `choice == k`, with the slot's paint and translation (the translation the slot computes
+    is the chosen item's, so the one drawing is placed as the following form places it).
+    A measurement construct: the number's record of its arrangement is renewed, since its
+    slots are edited here on purpose."""
+    from palladion import expr as X
+    from palladion.core import Glyph
+    from palladion.tex.numbers import _arranged
+
+    d.submobjects  # noqa: B018  declares the slots
+    for g in d._glyphs:
+        node = g.node
+        choice = node.base("choice")
+        keys = [((a, b), o) for a, b, o in node.alternates]
+        stated = {k: v for k, v in node.stated_properties().items() if k not in ("choice", "visible")}
+        node.alternates = ()
+        node.choice = 0.0
+        node.visible = X.eq(choice, 0.0)
+        for k, (where, ordinal) in enumerate(keys, start=1):
+            cand = Glyph(where, ordinal)
+            cand.replace_stated_properties(stated)
+            cand.visible = X.eq(choice, float(k))
+            node.parent.add(cand)
+    d._arranged = _arranged(d._glyphs)
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
-    ap.add_argument("form", choices=("following", "constant"))
+    ap.add_argument("form", choices=("following", "candidates", "constant"))
     ap.add_argument("--frames", type=int, default=300)
     a = ap.parse_args()
     out = Path(a.out).resolve()

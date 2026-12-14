@@ -10,10 +10,14 @@ registers (`python/palladion/tex/following.py`). The default format (|v| < 10^6,
 - `following_numbers.py` builds a scene of ten numbers in one of two forms through the daemon:
   - **following:** each counts from 0 to its own target over the whole scene (`ChangeDecimalToValue`, linear), so
     every frame shows new digits;
+  - **candidates:** the following form with each slot spelled as the glyph-choice member replaced it: one glyph node
+    per item the slot may draw, each drawing only where `Visible` (an expression of the same registers) says the value
+    chooses it. It is the like-for-like pair of the following form: `measure.py --same` checks that the two draw the same
+    outlines with the same transforms at frames through the counting;
   - **constant:** the same ten numbers at their targets, held: a glyph node per character, no registers. The control.
-- `measure.py` builds both and times, per frame over every frame, `pld-ir keys --steps 1`, `pld-ir keys --steps 8`
+- `measure.py` builds the three and times, per frame over every frame, `pld-ir keys --steps 1`, `pld-ir keys --steps 8`
   (the snapshot producer: evaluation and the frame key, at one and eight shutter steps) and `pld-ir evaluate` (the
-  evaluator alone), arms alternating within each run, each timed command under the machine's measurement lock
+  evaluator alone), the arms' order rotating from run to run, each timed command under the machine's measurement lock
   (`tools/measure`), the load average beside it.
 
 The row to compare against is the form this one replaced, ten numbers as ten glyph nodes per slot with nine hidden
