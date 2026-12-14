@@ -131,6 +131,31 @@ gpu::Access merge(gpu::Access a, gpu::Access b) {
 
 bool writes(gpu::Access a) { return a != gpu::Access::Read; }
 
+/// Coalesces a pass's use of a part (or of the whole) into its earlier use of the same slot: one whole use makes it
+/// whole, and parts are recorded until they cover the slot, every part of one count (UsePart::more).
+void coalesce(UsePart& had, const UsePart& use) {
+  if (had.parts == 0) return;
+  if (use.parts == 0) {
+    had.part = had.parts = 0;
+    had.more.clear();
+    return;
+  }
+  const std::pair<std::uint16_t, std::uint16_t> p{use.part, use.parts};
+  if (p == std::pair{had.part, had.parts} || std::ranges::find(had.more, p) != had.more.end()) return;
+  had.more.push_back(p);
+  std::vector<bool> have(p.second, false);
+  std::uint32_t n = 0;
+  const auto count = [&](std::pair<std::uint16_t, std::uint16_t> q) {
+    if (q.second == p.second && !have[q.first]) have[q.first] = true, ++n;
+  };
+  count({had.part, had.parts});
+  for (const auto& q : had.more) count(q);
+  if (n == p.second) {
+    had.part = had.parts = 0;
+    had.more.clear();
+  }
+}
+
 struct Piece {
   std::uint32_t component = 0, part = 0, parts = 1;
   gpu::ComponentDesc desc;
@@ -1330,8 +1355,8 @@ class Build {
         std::vector<std::uint32_t> at_uses;
         const gpu::Access acc = ut.accumulate ? (rep == 0 ? gpu::Access::Write : gpu::Access::ReadWrite) : ut.access;
         UsePart part;
-        if (ut.parts == UseTemplate::kPerRepetition) part = {std::uint16_t(rep), std::uint16_t(count)};
-        else if (ut.parts) part = {ut.part, ut.parts};
+        if (ut.parts == UseTemplate::kPerRepetition) part.part = std::uint16_t(rep), part.parts = std::uint16_t(count);
+        else if (ut.parts) part.part = ut.part, part.parts = ut.parts;
         const UsePart by_rows = rows ? rows(ut) : UsePart{};
         for (const auto& [slot, whole] : resolve(a, w, ut, rep, count)) {
           UsePart this_part = whole ? UsePart{} : part;
@@ -1347,7 +1372,7 @@ class Build {
             pd.uses[at].access = merge(pd.uses[at].access, acc);
             pd.uses[at].stages |= ut.stages;
             UsePart& had = pd.parts[at];
-            if (had.parts != this_part.parts || had.part != this_part.part) had.part = had.parts = 0;
+            coalesce(had, this_part);
             if (had.rows != this_part.rows) {
               had.row0 = had.row1 = had.rows = 0;  // by rows and whole: whole
             } else if (had.rows) {
@@ -1833,7 +1858,15 @@ std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
   scene::Encoder e("palladion.graph.l5.v1");
   const gpu::Hash128 sh = gpu::shapeOf(g);
   e.u64(sh.lo).u64(sh.hi).u64(u.parts.size());
-  for (const UsePart& p : u.parts) e.u32(p.part).u32(p.parts).u32(p.row0).u32(p.row1).u32(p.rows);
+  for (const UsePart& p : u.parts) {
+    // The top bit marks a coalesced use's further parts, which follow it (UsePart::more); a use without them encodes
+    // as it always has.
+    e.u32(p.part).u32(p.parts | (p.more.empty() ? 0u : 0x80000000u)).u32(p.row0).u32(p.row1).u32(p.rows);
+    if (!p.more.empty()) {
+      e.u64(p.more.size());
+      for (const auto& [part, parts] : p.more) e.u32(part).u32(parts);
+    }
+  }
   e.u64(u.judged.size());
   for (const JudgedSegment& j : u.judged) {
     e.u32(j.segment).u64(j.readbacks.size());
@@ -1934,12 +1967,16 @@ std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
           x.complete = true;
           continue;
         }
-        if (x.parts != part.parts) {
-          x.parts = part.parts;
-          x.have.assign(part.parts, false);
-        }
-        x.have[part.part] = true;
-        x.complete |= std::all_of(x.have.begin(), x.have.end(), [](bool b) { return b; });
+        const auto wrote = [&x](std::uint16_t k, std::uint16_t n) {
+          if (x.parts != n) {
+            x.parts = n;
+            x.have.assign(n, false);
+          }
+          x.have[k] = true;
+          x.complete |= std::all_of(x.have.begin(), x.have.end(), [](bool b) { return b; });
+        };
+        wrote(part.part, part.parts);
+        for (const auto& [k, n] : part.more) wrote(k, n);
       }
     }
     // L5.target
@@ -2323,6 +2360,7 @@ std::string Instance::print() const {
             const gpu::UseDecl& use = g.uses[ui2];
             o += " s" + std::to_string(use.slot) + ":" + acc_name(use.access);
             if (u.parts[ui2].parts) o += "(" + std::to_string(u.parts[ui2].part) + "/" + std::to_string(u.parts[ui2].parts) + ")";
+            for (const auto& [k, n] : u.parts[ui2].more) o += "(" + std::to_string(k) + "/" + std::to_string(n) + ")";
             if (u.parts[ui2].rows)
               o += "[" + std::to_string(u.parts[ui2].row0) + "," + std::to_string(u.parts[ui2].row1) + ")";
           }
