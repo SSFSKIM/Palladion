@@ -66,7 +66,7 @@ from palladion import expr as X
 from palladion.ir import schema_fb as fb
 
 from .frame import add
-from .values import Vector, fold, is_expr
+from .values import Static, Vector, fold, is_expr
 
 # The node properties whose clips leave a path's own points as they are.
 KEEPS_GEOMETRY = frozenset((
@@ -222,18 +222,15 @@ def serve(view, method: str, call):
     return _read_only(out) if ctx.staged else out
 
 
-_SERVED: dict = {}  # array class -> its served form (`_read_only`)
-
-
 def _read_only(out):
     """A served read's arrays, read-only: Manim's `points` (and the views of it its reads
     return) are the object's own storage, which a write in place edits, while a served read
     is the points under the transform at each instant, which no write reaches. So a write
     raises the compat table's `points` row (root I1 excludes Manim's mutable array), as a
     static path's read-only points do, instead of changing nothing drawn. A copy is the
-    author's, and writable."""
+    author's: the SDK's own array type, writable."""
     if isinstance(out, np.ndarray):
-        a = out.view(_served_class(type(out)))
+        a = out.view(ServedVector if isinstance(out, Vector) else ServedStatic)
         a.flags.writeable = False
         return a
     if isinstance(out, (list, tuple)):
@@ -241,18 +238,34 @@ def _read_only(out):
     return out
 
 
-def _served_class(base):
-    got = _SERVED.get(base)
-    if got is None:
-        def __setitem__(self, index, value):
-            if not self.flags.writeable:
-                from palladion.compat import idioms
+class _Served:
+    """The write guard and the plain copies of a served read's arrays (`_read_only`)."""
 
-                idioms.idiom("Mobject", "points")
-            base.__setitem__(self, index, value)
+    _plain: type
 
-        got = _SERVED[base] = type(f"Served{base.__name__}", (base,), {"__setitem__": __setitem__})
-    return got
+    def __setitem__(self, index, value):
+        if not self.flags.writeable:
+            from palladion.compat import idioms
+
+            idioms.idiom("Mobject", "points")
+        super().__setitem__(index, value)
+
+    def copy(self, order="C"):
+        return np.ndarray.copy(self, order).view(self._plain)
+
+    def __copy__(self):
+        return self.copy()
+
+    def __deepcopy__(self, memo):
+        return np.ndarray.__deepcopy__(self, memo).view(self._plain)
+
+
+class ServedVector(_Served, Vector):
+    _plain = Vector
+
+
+class ServedStatic(_Served, Static):
+    _plain = Static
 
 
 def _same(r: Read, q: Read) -> bool:
