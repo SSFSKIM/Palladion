@@ -1577,8 +1577,8 @@ std::array<double, 2> placed(const curve::Affine& t, const curve::Point& p) {
 /// Whether the clip's guard takes the stroker's test on a closed run from local `a` to local `b`
 /// under `m` (curve_clip.h, the closure): unless both ends, narrowed to float32 and imaged through
 /// the transform the snapshot writes (narrowed_transform), lie beyond three quarters of the box
-/// `half` on one side of one axis, each by more than 2^-20 of the magnitudes its image sums and of
-/// that bound, where the chord between them stays off the frame. Tested where an end does not hold
+/// `half` on one side of one axis, each by more than 2^-20 of the magnitudes its image sums, where
+/// the chord between them stays off the frame. Tested where an end does not hold
 /// in float32 or an image's magnitudes leave float32's range.
 bool guard_tests_run(const Mat4& m, const std::array<double, 2>& a, const std::array<double, 2>& b,
                      const std::array<double, 2>& half) {
@@ -1597,7 +1597,7 @@ bool guard_tests_run(const Mat4& m, const std::array<double, 2>& a, const std::a
     if (!(sa <= std::numeric_limits<float>::max() && sb <= std::numeric_limits<float>::max())) return true;
     const double edge = 0.75 * half[std::size_t(k)];
     if (!std::isfinite(edge)) continue;
-    const double ta = edge + 0x1p-20 * (sa + edge), tb = edge + 0x1p-20 * (sb + edge);
+    const double ta = edge + 0x1p-20 * sa, tb = edge + 0x1p-20 * sb;
     const double xa = ia[std::size_t(k)], xb = ib[std::size_t(k)];
     off = off || (xa >= ta && xb >= tb) || (xa <= -ta && xb <= -tb);
   }
@@ -3211,6 +3211,57 @@ TEST(CurveClip, TheGuardPlacesTheEndsThroughTheTransformAsWritten) {
     if (!r.closes) continue;
     const std::array<double, 2> last = placed(transform, q[r.last]), first = placed(transform, q[r.first]);
     EXPECT_FALSE(segment_meets_box(last, first, F / 2 + reach))
+        << "a chord through the frame, from (" << last[0] << ", " << last[1] << ") to (" << first[0] << ", "
+        << first[1] << ")";
+  }
+}
+
+TEST(CurveClip, TheMarginIsTheImagesMagnitudesAlone) {
+  // The read of 6a4a9b8fb's case: a frame 4 across at a world scale of 1024, its scene 131072 out
+  // on both axes, a round stroke 1/64 wide, below the switch. The polyline (0, -1) -> (128, -1) ->
+  // (128, Y) -> (640, Y) -> (640, 640) -> (-640, 640) -> (-640, Y) -> (-128, Y) -> (-128, -1) ->
+  // (0, -1), over 1024, with Y = 384 + 2^-11, leaves the box (512) through its two x edges at y Y,
+  // 2^-11 beyond three quarters of it. Joined, its run's chord lies along y Y, off the frame. A
+  // margin of 2^-20 of the bound as well as of the image's magnitudes (384.0007 against Y's
+  // 384.0005) would write it open, and each open run's cut lies within the stroker's tolerance of
+  // the seam, so the stroker would close both with chords through the frame. The clip keeps it.
+  Mat4 m = kIdentity;
+  m[0] = m[5] = 1024;
+  Mat4 lifted = kIdentity;
+  lifted[12] = lifted[13] = 131072;
+  const curve::Affine to_scene = narrowed_transform(lifted);
+  const double Y = 384 + 0x1p-11;
+  std::vector<std::array<double, 2>> pts;
+  for (const auto& [x, y] : std::vector<std::array<double, 2>>{
+           {0, -1}, {128, -1}, {128, Y}, {640, Y}, {640, 640}, {-640, 640}, {-640, Y}, {-128, Y}, {-128, -1}, {0, -1}})
+    pts.push_back({x / 1024, y / 1024});
+  const auto p = open_polyline(pts);
+  const double reach = 1.0 / 128;
+  const std::array<double, 2> frame{4, 4};
+  const std::array<double, 2> half = curve_clip_half_extents(frame, reach);
+  ASSERT_EQ(half[1], 512);
+  std::vector<CutSeam> seams;
+  const auto cut = clip_curve(p, bounds_of(*p), m, to_scene, half, nullptr, nullptr, &seams);
+  ASSERT_NE(cut, p);
+  ASSERT_EQ(seams.size(), 1u);
+  const CutSeam& s = seams[0];
+  const curve::Affine transform = narrowed_transform(m);
+  for (const auto& e : {s.closed_run0, s.closed_run1}) {  // the premise: on the x edges, at y Y as written
+    EXPECT_GE(std::abs(e[0]) * 1024, half[0] * (1 - 0x1p-20));
+    EXPECT_EQ(placed(transform, {float(e[0]), float(e[1])})[1], Y);
+  }
+  EXPECT_FALSE(s.closed_run_tested);
+  EXPECT_TRUE(s.joined);
+  std::vector<curve::Verb> v(cut->verbs.size());
+  std::vector<curve::Point> q(cut->verbs.size());
+  for (std::size_t k = 0; k < v.size(); ++k) {
+    v[k] = curve::Verb(cut->verbs[k]);
+    q[k] = {float(cut->points[2 * k]), float(cut->points[2 * k + 1])};
+  }
+  for (const curve::SubpathClosure& r : curve::stroker_closures(curve::Path::from(v, q), to_scene)) {
+    if (!r.closes) continue;
+    const std::array<double, 2> last = placed(transform, q[r.last]), first = placed(transform, q[r.first]);
+    EXPECT_FALSE(segment_meets_box(last, first, frame[1] / 2 + reach))
         << "a chord through the frame, from (" << last[0] << ", " << last[1] << ") to (" << first[0] << ", "
         << first[1] << ")";
   }

@@ -279,7 +279,13 @@ bool ends_close(const std::array<double, 2>& a, const std::array<double, 2>& b, 
 /// unknown to the snapshot: render/tier0 overlay.cpp composes its frame-to-pixel map with the
 /// transform in float32 (`to_px`) and places each point in float32, and daemon/lint
 /// overlay_pdl.cpp does both in double. That step is the one margin: 2^-20 of the magnitudes each
-/// image sums and of `beyond` (float32 rounds by 2^-24 of them an operation). The caller's
+/// image sums. The step's error is a few float32 roundings (2^-24 each) of those magnitudes and of
+/// the frame's half (the device origin's offset), and an image beyond `beyond` sums at least that
+/// half; at the largest output, 16384x16384 (3840x2160 the largest built-in), the read of
+/// 6a4a9b8fb puts it under 0.0069 px against the margin's 0.0234 px. A margin of `beyond` too
+/// would open a weld whose chord lies just beyond it, which the stroker then draws as two chords
+/// through the frame (TheMarginIsTheImagesMagnitudesAlone). The guard assumes the output's aspect
+/// matches the frame's, enforced by #360. The caller's
 /// `beyond` is the frame's half plus the stroke's reach plus a quarter frame or more, so the chord's
 /// stroke, joins and antialiasing included, stays that quarter off the frame. False where an end
 /// less q0 does not hold in float32, where an image's magnitudes are not finite or exceed float32's
@@ -304,7 +310,7 @@ bool chord_stays_off(const curve::Affine& transform, const std::array<double, 2>
     const double ia = image(na, sa), ib = image(nb, sb);
     if (!(sa <= kFloatMax && sb <= kFloatMax)) return false;  // NaN included
     if (!std::isfinite(beyond[k])) continue;
-    const double ta = beyond[k] + 0x1p-20 * (sa + beyond[k]), tb = beyond[k] + 0x1p-20 * (sb + beyond[k]);
+    const double ta = beyond[k] + 0x1p-20 * sa, tb = beyond[k] + 0x1p-20 * sb;
     off = off || (ia >= ta && ib >= tb) || (ia <= -ta && ib <= -tb);
   }
   return off;
