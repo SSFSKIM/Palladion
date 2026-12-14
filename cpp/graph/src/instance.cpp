@@ -428,7 +428,7 @@ class Build {
       PassCut& c = w.cuts[t];
       if (pt.kind == gpu::PassKind::Copy || pt.kind == gpu::PassKind::Fill) continue;  // no dispatch
       const std::string pass = where + ", pass " + std::to_string(t) + " '" + pt.name + "'";
-      if (w.exec->regional && ctx_.plan->nodes[w.node].outside_runs.empty()) {  // a Records table has no rows
+      if (by_rows(w)) {
         c.axis = PassCut::Axis::Rows;
         c.extent = w.height;
       } else if (pt.cut) {
@@ -498,6 +498,12 @@ class Build {
     return {};
   }
 
+  /// Whether a work is cut by rows: it is regional, and its main output is not Records (a table has no rows, whichever
+  /// member of its group is chosen; the type decides, not the group's declarations).
+  bool by_rows(const Work& w) const {
+    return w.exec->regional && ctx_.plan->nodes[w.node].shape.type.structure != Structure::Records;
+  }
+
   /// Whether a Native pass template is a render encoder (gpu::nativeIsRender's rule, on its declared stages).
   static bool native_render(const PassTemplate& pt) {
     for (const UseTemplate& u : pt.uses)
@@ -524,7 +530,7 @@ class Build {
     for (const RunSite& x : u.runs) in_run.insert(x.works.begin(), x.works.end());
     for (std::uint32_t w : u.works) {
       const Work& W = I_.works[w];
-      if (in_run.count(w) || !W.exec->regional) continue;
+      if (in_run.count(w) || !by_rows(W)) continue;
       const std::uint32_t rows = cut_rows(W);
       if (rows >= W.height) continue;
       bool whole = whole_pieces(*P.nodes[W.node].main);

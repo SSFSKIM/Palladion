@@ -891,6 +891,67 @@ TEST(RecordsRuns, ARegionalConsumerReadsItsRecordsTableWholeInEveryBand) {
   EXPECT_EQ(check_unit(u, w.cls), "");
 }
 
+// (c) A node that writes Records whose group mixes a regional member and one that is not: with the regional one chosen
+// it still has no rows, so the time rule makes no run of it, under any bound, and the plan's print names why.
+TEST(RecordsRuns, AMixedGroupsRegionalMemberThatWritesRecordsIsNeverCutByRows) {
+  RecordRuns w;
+  NodeKind k;
+  k.id = "t.rrec.mixed";
+  k.stage = Stage::Data;
+  k.params = {u32("rows")};
+  k.output = fixed(records());
+  w.r.add_kind(std::move(k));
+  for (const bool regional : {false, true}) {
+    Implementation i = impl("t.rrec.mixed", regional ? "rmix.rows" : "rmix.plain", "rmix", {"t.rrows", "", {}},
+                            [](std::span<const NodeShape> s, const PlanContext& c) {
+                              Fragment f = generic(s, c);
+                              f.passes[0].cost = Cost{1'000'000, 1'000'000, {}};  // 1 us and 1 us a row
+                              return f;
+                            });
+    i.exec.regional = regional;
+    i.exec.outputs = [](const SizeContext& c) {
+      return std::vector<std::vector<std::uint64_t>>{{std::uint64_t(c.nodes[0]->params[0].u) * 16}};
+    };
+    add(w.r, std::move(i));
+  }
+  line(w.r, "t.rrec.mixed", {"rmix"});
+  GraphBuilder b(*w.snapshot());
+  const NodeRef use = b.add("t.rrec.use", {}, {{Input::of(b.add("t.fill", den1()))}, {Input::of(b.add("t.rrec.mixed", {Value::u32(64)}))}});
+  b.picture(use);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(use)}}));
+  const Graph g = built(b.build());
+  for (const std::uint64_t band_bytes : {std::uint64_t(0), std::uint64_t(4096)}) {
+    const ResolvedPreset pr = w.preset({{"band_bytes", band_bytes}, {"dispatch_ns", 17'000}});
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    const std::string print = p.plan->print();
+    const std::size_t at = print.find(" t.rrec.mixed ");
+    ASSERT_NE(at, std::string::npos) << print;
+    EXPECT_NE(print.substr(at, print.find('\n', at) - at).find("writes Records"), std::string::npos) << print;
+    PickChooser ch(1);
+    FixedResolver res(w.td->device(), Answer::Keep);
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res, &ch));
+    ASSERT_TRUE(in.instance) << in.error;
+    const Instance& I = *in.instance;
+    const Unit& u = I.units.back();
+    std::optional<std::uint32_t> mixed;
+    for (std::uint32_t wk : u.works)
+      if (p.plan->nodes[I.works[wk].node].shape.kind == "t.rrec.mixed") mixed = wk;
+    ASSERT_TRUE(mixed);
+    ASSERT_EQ(I.works[*mixed].implementation, "rmix.rows") << "the regional member is chosen";
+    for (const PassCut& c : I.works[*mixed].cuts) EXPECT_NE(c.axis, PassCut::Axis::Rows) << "a table has no rows";
+    for (const RunSite& x : u.runs)
+      EXPECT_EQ(std::count(x.works.begin(), x.works.end(), *mixed), 0) << "band_bytes " << band_bytes << "\n" << I.print();
+    std::size_t passes = 0;
+    for (const PassSite& s : u.passes)
+      if (s.kind == PassSite::Kind::Work && s.work == *mixed) {
+        ++passes;
+        EXPECT_LT(s.run, 0);
+      }
+    EXPECT_EQ(passes, 1u) << "the table is written once, whole\n" << I.print();
+  }
+}
+
 // ---- The bound on one dispatch (Cost, Cut axis, dispatch_ns) -------------------------------------------------------
 
 /// Whether the cut lowering of a unit is output-neutral against its whole lowering, structurally: the same slots,

@@ -634,7 +634,7 @@ void runs(Plan& P, const GraphShape& s, const std::vector<const NodeKind*>& kind
     bool all = !impls[i].empty();
     for (const Implementation* impl : impls[i]) all &= impl->exec.regional;
     const Form* form = reg.form(P.products[*P.nodes[i].main].form);
-    regional[i] = all && form && !form->surface && P.nodes[i].outside_runs.empty();
+    regional[i] = all && form && !form->surface && s.nodes[i].type.structure != Structure::Records;
   }
   // b continues a run at a: it reads a's main product through a single port of its own frame, not resampled, at a's
   // raster.
@@ -976,11 +976,12 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
         return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + " with ids: " + e);
     }
   }
-  // A regional declaration that cannot take effect is named beside its node: a node that writes Records has no rows.
+  // A regional declaration that cannot take effect is named beside its node: a node that writes Records has no rows,
+  // whichever member of its group declares itself regional.
   for (std::uint32_t i = 0; i < N; ++i) {
-    bool all = !impls[i].empty();
-    for (const Implementation* impl : impls[i]) all &= impl->exec.regional;
-    if (all && s.nodes[i].type.structure == Structure::Records) P.nodes[i].outside_runs = "writes Records";
+    bool any = false;
+    for (const Implementation* impl : impls[i]) any |= impl->exec.regional;
+    if (any && s.nodes[i].type.structure == Structure::Records) P.nodes[i].outside_runs = "writes Records";
   }
   // A regional declaration holds of every fragment it covers, whatever the tuning (refused by name otherwise).
   for (std::uint32_t i = 0; i < N; ++i) {
