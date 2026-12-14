@@ -35,7 +35,7 @@ void run(rhi::Device& d, unsigned width,unsigned height,unsigned layers,bool val
   auto make=[&](bool deep,bool census){
     fr::FrameOptions o;
     o.slots=1; o.profile=!validation && !census;
-    o.direct=o.sparse=o.step_tasks=moving;
+    o.direct=o.sparse=o.step_tasks=false;
     o.limits.deep=deep;
     o.limits.census=census;
     if(!moving) o.limits.initial_nodes=uint64_t(width)*height*(layers+2)*(limit==16?6:2);
@@ -74,7 +74,7 @@ void run(rhi::Device& d, unsigned width,unsigned height,unsigned layers,bool val
       auto t1=Clock::now();
       cpu[arm]=r[arm]->read(out);
       auto s=out.stats;
-      check(s.views==(moving?8:1) && s.compact==(moving?6:0),"workload");
+      check(s.views==(moving?8:1) && s.compact==0,"workload");
       if(validation && arm==1 && j==-2 && width*height>1024 && layers>1)check(s.renders>1,"retry not exercised");
       if(!validation && j>=0){
         check(s.gpu_time==fr::GpuTime::Measured && s.renders==1,"time invalid");

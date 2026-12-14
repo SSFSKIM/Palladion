@@ -744,7 +744,7 @@ struct Tier1Pass::Impl {
     build_module = module(shaders::tier1_build(), build_layouts, 2);
     resolve_module = module(deep ? (direct ? shaders::split_direct() : shaders::split()) :
                             census ? (direct ? shaders::census_direct() : shaders::census()) :
-                            (direct ? shaders::tier1_direct() : shaders::tier1_resolve()), resolve_layouts, 2);
+                            (direct ? shaders::tier1_direct() : shaders::original()), resolve_layouts, 2);
     ComputePipelineDesc r;
     r.compute = {resolve_module, "csResolve"};
     r.bindGroupLayouts = resolve_layouts;
