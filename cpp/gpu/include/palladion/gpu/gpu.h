@@ -179,9 +179,10 @@ struct DeviceOptions {
 // no bytes to a capture or a readback, reports no timestamp and returns its budgets, whether or not anything ran on the
 // device; what is bound to its writes is in turn Invalidated (a product it would have produced is Failed, a slot it
 // would have kept is not kept). The layer may run nothing on the device for a segment it knows at submit will be
-// Invalidated. A recording so stopped with segments left is Refused, with no error counted; refusal() names the
-// segment. A caller's mistake in the same submit is still refused and counted (Device::submit), as it would be without
-// the dependency.
+// Invalidated. Running nothing is no command buffer of a segment, no dispatch, no bytes; the layer's own initialisation
+// of new images may still be recorded. A recording so stopped with segments left is Refused, with no error counted;
+// refusal() names the segment. A caller's mistake in the same submit is still refused and counted (Device::submit), as
+// it would be without the dependency.
 enum class Outcome : uint8_t {
     Completed,
     // The device refused or faulted this submission, or an owner rejected a segment of it (SegmentEvent). A submission

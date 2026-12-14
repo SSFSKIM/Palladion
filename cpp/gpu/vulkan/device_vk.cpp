@@ -1896,13 +1896,13 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         ci.commandBuffer = cb;
         cbs.push_back(ci);
     };
-    // A submission with no work (its segments all empty: gpu.h, Outcome; no copies at its head) gets no command buffer:
-    // a batch of none, with its serial's signal, which signals after every earlier batch's work. New images wait for
-    // the next submission with work, and no timing pair is recorded for it.
+    // A submission with no work (its segments all empty: gpu.h, Outcome; no copies at its head) gets no command buffer
+    // of a segment and no timing pair: a batch with its serial's signal, which signals after every earlier batch's
+    // work, and the initialisation of new images when there are any (the layer's own, as at any submission's head).
     const bool noWork = rec->segments.empty() && rec->head.empty() && rec->uploads.empty() && rec->nativeUploads.empty();
     // The head: new images to GENERAL, then the upload batch and its dependency.
     std::vector<std::pair<VkImage, VkImageAspectFlags>> init;
-    if (!noWork) {
+    {
         std::lock_guard<std::mutex> l(m);
         init.swap(pendingInit);
     }
