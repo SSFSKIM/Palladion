@@ -121,6 +121,17 @@ def closed(f):
 def reset(rng, seed):
     rng.seed(seed)
 
+class Maker:
+    def __init__(self, factory=None):
+        if factory is not None:
+            self.make_rng = factory
+
+    def make_rng(self, seed):
+        return random.Random(seed)
+
+    def reset(self, seed):
+        return self.make_rng(seed)
+
 def chosen(f):
     return (f if f is not None else len)()
 
@@ -161,6 +172,18 @@ def test_a_library_site_that_seeds_what_it_is_given_stays_watched_when_given_the
     with pytest.raises(DiagnosticError, match="BAKE_UNSEEDED_GENERATOR"):
         b.run_do(Do(lambda: _DISPATCH["reset"](random, None)))
     assert random.getstate() == state
+
+
+def test_a_method_call_on_self_stays_watched_when_an_instance_holds_a_factory():
+    """The re-read's case: a helper's `self.make_rng(seed)` warmed on a default instance (its
+    class's method), then on one whose constructor set `make_rng` to numpy's `default_rng`."""
+    b = bake.Builder(bake._Working(None))
+    plain = _DISPATCH["Maker"]()
+    for _ in range(3):
+        b.run_do(Do(lambda: plain.reset(7)))
+    given = _DISPATCH["Maker"](np.random.default_rng)
+    with pytest.raises(DiagnosticError, match="BAKE_UNSEEDED_GENERATOR"):
+        b.run_do(Do(lambda: given.reset(None)))
 
 
 def test_a_library_site_that_makes_a_seeded_generator_stays_watched_for_an_unseeded_one():
@@ -235,7 +258,7 @@ def test_a_bake_in_another_thread_leaves_this_ones_watch_in_place():
 
     def step_a(m):
         a_in.set()
-        b_done.wait(20)
+        assert b_done.wait(20)
         random.seed()
 
     def run_a():

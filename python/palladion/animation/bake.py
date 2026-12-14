@@ -277,8 +277,9 @@ def _call_shape(code, offset: int):
 # its class's method (`item.fn`, a `Do`'s callable), a call's result, an expression, a call
 # that spreads its arguments, a `functools.partial`, a generator's own constructor (seeded at
 # one call, maybe not at the next), and every site in the author's own files. A receiver the
-# text fixes is a module or class it names, an object a global names, the method's own
-# `self`, or `super()`. What is left is root `I1`'s: an author who rebinds a library's
+# text fixes is a module or class it names, an object a global names, or `super()` on the
+# method's own object; `self.name(...)` stays watched, since an instance may hold its own
+# `name` (a factory its constructor was given) where another has the class's method. What is left is root `I1`'s: an author who rebinds a library's
 # global or module attribute, or gives a class a generator's constructor as a method, is not
 # followed.
 
@@ -398,10 +399,7 @@ def _callee_text(code, offset):
         return "after_super", (x.argval,)
     if x.opname == "MAKE_FUNCTION" and not attrs:  # a lambda or generator expression the text makes
         return "made", ()
-    if len(attrs) == 1 and x.opname == "LOAD_FAST" and x.argval == "self" and code.co_argcount \
-            and code.co_varnames[0] == "self":  # a method of the method's own object
-        return "self", tuple(attrs)
-    return None  # any other receiver may differ from call to call (the comment above `_TOOL`)
+    return None  # any other receiver, `self` included, may differ from call to call (the comment above `_TOOL`)
 
 
 def _bound(callee, first):
@@ -498,8 +496,6 @@ def _fixed_site(code, offset, callee, first, frame) -> bool:
             else:  # an attribute of an object: it may hold another value at the next call
                 return False
         return obj is callee
-    if kind == "self":
-        return _on_type(first, names[-1], callee, frame.f_locals.get("self", _MISSING))
     return False
 
 
