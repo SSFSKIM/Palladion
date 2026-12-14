@@ -161,11 +161,12 @@ TEST(GraphCheck, Unorm8EncodeEqualsTheModel) {
 
 // The acceptance runs' captures, then the 8-bit encode's words (Unorm8EncodeEqualsTheModel's inputs and helper): the
 // oracle and poison passes cross-check every required case.
-testkit::Case whole_job() {
-  return [](gpu::Device& d) {
+testkit::Case whole_job(bool reuse_scratch = true) {
+  return [reuse_scratch](gpu::Device& d) {
     EXPECT_TRUE(validated(d));
-    const Exec ex = exec(d);
+    Exec ex = exec(d);
     if (!ex.device) return testkit::Captures{};
+    ex.reuse_scratch = reuse_scratch;
     testkit::Captures out = job_captures(ex);
     const std::vector<float> in = unorm8_boundary_inputs();
     std::string error;
@@ -188,14 +189,21 @@ TEST(GraphCheck, TheWholeJobUnderTheOracle) {
   EXPECT_TRUE(testkit::derivedEqualsOracle(whole_job()));
 }
 
-// The whole job twice under the poison mode, with two patterns: equal bytes, so nothing read what it did not write.
+// Poison at bind reaches only a slot's first lifetime. Compare separate slots across both patterns,
+// and require pooled captures to match the separate ones byte for byte under each pattern.
 TEST(GraphCheck, TheWholeJobUnderThePoison) {
   if (!testkit::open()) {
     if (testkit::required()) FAIL() << "no device";
     GTEST_SKIP() << "no device";
   }
   bool equal = false;
-  EXPECT_TRUE(testkit::poisonRuns(whole_job(), equal));
+  const auto compare = [](gpu::Device& d) {
+    auto separate = whole_job(false)(d);
+    const auto pooled = whole_job(true)(d);
+    EXPECT_EQ(testkit::difference(separate, pooled), "") << "scratch reuse changed the job's bytes";
+    return separate;
+  };
+  EXPECT_TRUE(testkit::poisonRuns(compare, equal));
   EXPECT_TRUE(equal) << "the job's bytes depend on the poison pattern";
 }
 

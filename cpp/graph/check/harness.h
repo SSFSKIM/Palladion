@@ -37,6 +37,8 @@ struct Exec {
   /// The snapshot `pipelines` was warmed from, which the runs are planned against; null: world(). graph-cost's warming
   /// arms set their salted copy of the world (salt.h).
   std::shared_ptr<const RegistrySnapshot> registry;
+  /// Off forces separate slots for every run, including the shutter extension (poison control).
+  bool reuse_scratch = true;
 };
 /// Warms the world's pipelines on `device` (null, with `error`, when one cannot be made).
 std::optional<Exec> make_exec(gpu::Device& device, bool kernels, std::function<void()> settle, std::string* error);

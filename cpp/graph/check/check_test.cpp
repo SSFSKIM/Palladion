@@ -101,7 +101,14 @@ TEST_P(Trace, Unorm8ProbeRuns) {
   EXPECT_EQ(w.size(), in.size() * 2);
   EXPECT_EQ(td_->device().frameBudget().used(), before);
 }
-TEST_P(Trace, TheWholeJobRuns) { EXPECT_FALSE(job_captures(ex_).empty()); }
+TEST_P(Trace, TheWholeJobRuns) {
+  const auto pooled = job_captures(ex_);
+  ASSERT_FALSE(pooled.empty());
+  ex_.reuse_scratch = false;
+  const auto separate = job_captures(ex_);
+  ASSERT_EQ(separate.size(), pooled.size());
+  for (std::size_t i = 0; i < pooled.size(); ++i) EXPECT_EQ(separate[i].size(), pooled[i].size()) << i;
+}
 
 // The pointwise kinds alone: nine runs among the acceptance runs (so the oracle and poison passes cross-check them),
 // each planned, run and captured, g.lerp.u8 and g.over.h16 among them. Their words against the model are a GPU's.

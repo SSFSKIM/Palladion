@@ -136,7 +136,7 @@ Outcome execute(const Exec& ex, const Run& run) {
   ctx.resolver = &resolver;
   ctx.chooser = &chooser;
   ctx.frame = &frame_data;
-  ctx.reuse_scratch = run.reuse_scratch;
+  ctx.reuse_scratch = ex.reuse_scratch && run.reuse_scratch;
   Instantiated inst = instantiate(ctx);
   if (!inst.instance) return fail("not instantiated: " + inst.error);
   const Instance& I = *inst.instance;

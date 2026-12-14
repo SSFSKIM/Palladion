@@ -447,7 +447,7 @@ std::vector<Run> pointwise_runs() {
 // Red behind blue on opaque green. Count area in quarters and opacity in sixteenths; the shutter's
 // increasing weights (odd integers summing to steps squared) make the order of the list observable.
 void shutter_arm(const Exec& base, std::vector<std::vector<std::uint8_t>>* captures) {
-  Registry reg(*world());
+  Registry reg(*(base.registry ? base.registry : world()));
   register_shutter(reg);
   Exec ex = base;
   ex.registry = reg.freeze();
@@ -484,7 +484,7 @@ void shutter_arm(const Exec& base, std::vector<std::vector<std::uint8_t>>* captu
       SCOPED_TRACE(r.name);
       const Outcome o = go(ex, r);
       ASSERT_TRUE(o.error.empty());
-      EXPECT_EQ(o.own_textures, fused ? 0u : r.reuse_scratch ? 1u : steps);
+      EXPECT_EQ(o.own_textures, fused ? 0u : (base.reuse_scratch && mode != "private") ? 1u : steps);
       EXPECT_EQ(o.count(".resolve"), fused ? 0u : steps);
       if (fused) {
         EXPECT_EQ(o.chains, std::vector<std::string>{steps == 1 ? "g.fuse.shutter" : "g.fold.shutter"});
