@@ -1206,6 +1206,18 @@ public:
     // its `after`, for the retire list.
     std::vector<Retired> freeNow(const std::vector<Retired>& rs);
     bool takeable(const Retired& r) const { return r.after <= delivered_; }  // under the lock
+    // Under the lock: an entry the backend held whose serial has been delivered (the step frees it now, idle or not).
+    bool dueHeldLocked() const {
+        for (const Retired& r : retired_)
+            if (r.after && r.after != kHeldUntilTeardown && r.after <= delivered_) return true;
+        return false;
+    }
+    // Under the lock: a chunk of `root`'s pool the backend still holds, which can come back.
+    bool heldChunkLocked(const BudgetImpl* root) const {
+        for (const Retired& r : retired_)
+            if (r.pool == root && r.after != kHeldUntilTeardown) return true;
+        return false;
+    }
     void notePressure() {
         pressure_ = true;
         reclaimCv_.notify_all();
@@ -2896,8 +2908,9 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
     }
     // At the bound: an idle chunk of the kind that holds it serves in place, the smallest.
     if (p.idle.takeAtLeast(kind, size, c)) return take();
-    // Else the caller waits for room; the reclaim step frees idle chunks of other kinds and sizes.
-    if (!p.idle.empty()) notePressure();
+    // Else the caller waits for room; the reclaim step frees idle chunks of other kinds and sizes, and the chunks of
+    // this pool the backend still holds once they are due.
+    if (!p.idle.empty() || heldChunkLocked(root)) notePressure();
     return false;
 }
 
@@ -3037,7 +3050,9 @@ std::vector<DeviceImpl::Retired> DeviceImpl::freeNow(const std::vector<Retired>&
 // Under the lock: what the backend still held goes back on the retire list, asked again once its `after` is delivered.
 void DeviceImpl::keepHeld(const Retired& r) {
     retired_.push_back(r);
-    if (r.after != kHeldUntilTeardown && (!heldNext_ || r.after < heldNext_)) heldNext_ = r.after;
+    if (r.after == kHeldUntilTeardown) return;
+    if (r.after <= delivered_) return reclaimCv_.notify_all();  // already due: the step frees it, idle or not
+    if (!heldNext_ || r.after < heldNext_) heldNext_ = r.after;
 }
 
 bool DeviceImpl::reclaimWorkLocked() const {
@@ -3136,7 +3151,7 @@ void DeviceImpl::reclaimStep(bool idle) {
 void DeviceImpl::reclaimLoop() {
     DeviceUniqueLock l(m_);
     while (!stopping_) {
-        if (pressure_) {
+        if (pressure_ || dueHeldLocked()) {  // a held free that is due runs now, idle or not
             const bool idle = idleLocked();
             l.unlock();
             l.runTaken();
