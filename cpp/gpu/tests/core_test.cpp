@@ -2890,6 +2890,39 @@ TEST(Budget, AGrowthsCallbackIsNeverCopiedUnderALock) {
     EXPECT_EQ(underLock.load(), 0) << "a copy of a growth callback's capture was destroyed under a layer lock";
 }
 
+// The circle is decided again when the last frame that did not wait finishes on delivery, not only at a release: C,
+// released while its submission is in flight, still holds memory as A and B ask to grow, so neither ask closes the
+// circle; C's delivery then finishes it, its 4 KiB serves neither growth, and the youngest growth is refused there.
+// Before, nothing decided the circle on that path: both growers and every later admission waited for good.
+TEST(Budget, TheCircleIsDecidedWhenTheLastFrameNotWaitingFinishesOnDelivery) {
+    Fixture f;
+    auto a = f.admit(30 * KiB), b = f.admit(30 * KiB), c = f.admit(4 * KiB);
+    ASSERT_TRUE(a && b && c);
+    Builder g;
+    g.compute({{g.scratch(), W, kStageCompute}});
+    const PassGraph graph = g.build();
+    {
+        auto r = f.record(c, graph);
+        ASSERT_NE(f.submitAll(r), 0u);
+    }
+    c->release();  // in flight: it finishes on delivery
+    int granted = 0, refused = 0;
+    std::string why;
+    const auto done = [&](bool ok, const std::string& w) {
+        if (ok) ++granted;
+        else ++refused, why = w;
+    };
+    ASSERT_EQ(a->grow(1, 8 * KiB, done), Grow::Waiting);
+    ASSERT_EQ(b->grow(1, 8 * KiB, done), Grow::Waiting);
+    EXPECT_EQ(refused + granted, 0) << "the circle closed while C still held memory";
+    f.t->completeAll();  // C's delivery finishes it
+    EXPECT_EQ(refused, 1) << "C finished on delivery, and nothing decided the circle";
+    EXPECT_NE(why.find("waits to grow"), std::string::npos) << why;
+    b->release();  // the refused younger one goes: its memory serves the older growth
+    EXPECT_EQ(granted, 1) << "the older growth was not granted when the younger frame went";
+    a->release();
+}
+
 // A product or surface of another device is refused by name: its state is guarded by that device's lock.
 TEST(Record, AProductOrSurfaceOfAnotherDeviceIsRefusedByName) {
     Fixture f, other;

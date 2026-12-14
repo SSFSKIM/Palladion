@@ -1641,6 +1641,9 @@ void FrameImpl::maybeFinish(Deferred& d) {
     budget_->credit(reserved_);
     reserved_ = 0;
     dev_->serveGrowths(d);  // its memory may be what a waiting growth needs
+    // It no longer holds memory: the circle is decided again at every finish (a delivery, a last list's drain, a
+    // destruction), not only at an explicit release, since its holding may have been all that kept the circle open.
+    dev_->checkGrowthCircle(budget_, d);
 }
 
 std::span<std::byte> FrameImpl::stream(uint32_t key, uint64_t bytes) {
@@ -1791,6 +1794,7 @@ void DeviceImpl::serveGrowths(Deferred& d) {
 }
 
 void DeviceImpl::checkGrowthCircle(BudgetImpl* budget, Deferred& d) {
+    if (waiting_.empty()) return;  // no growth waits: no circle (and no budget walked at a finish)
     // For each budget on the chain: when every frame holding memory under it waits to grow, none can release, and the
     // youngest waiter's growth is refused for good. The frames holding memory are counted by budget (the tallies); the
     // waiting ones are the waiting list's, so the check walks only waiters.
