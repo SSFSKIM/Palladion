@@ -11,6 +11,7 @@
 
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstdio>
 #include <chrono>
 #include <mutex>
@@ -1706,6 +1707,247 @@ TEST(Submit, ABlockingSubmitOnTheDeliveringThreadIsRefusedByName) {
     // From an owner's thread the same submit goes.
     auto third = f.record(frame, g);
     EXPECT_NE(f.submitAll(third), 0u);
+    f.t->completeAll();
+    // A submission of empty segments alone is an ordinary one: under Oracle its own submit drives it to its end and
+    // delivers it on the caller's thread, which is then the delivering thread: a submit from its hook is refused by name.
+    Builder w;
+    const uint32_t k = w.scratch(256, 9);
+    w.slot(k).kept = true;
+    w.compute({{k, W, kStageCompute}});
+    auto writer = f.record(frame, w.build());
+    Builder rd;
+    const uint32_t c = rd.scratch(256, 9);
+    rd.slot(c).carried = true;
+    rd.compute({{c, R, kStageCompute}, {rd.scratch(256, 1), W, kStageCompute}});
+    auto reader = f.record(frame, rd.build());
+    ASSERT_EQ(reader->state(), RecordingState::Recording) << reader->refusal();
+    writer->drop();  // the slot's last write will never be submitted: the reader's segment is empty
+    auto fourth = f.record(frame, g);
+    Serial fromEmpty = ~Serial(0);
+    reader->onSegment([&](SegmentEvent&) { fromEmpty = f.submit(fourth, 0); });
+    ASSERT_NE(f.submitAll(reader), 0u) << reader->refusal();
+    EXPECT_EQ(fromEmpty, 0u) << "a submit from an empty segment's hook was not refused";
+    EXPECT_NE(fourth->refusal().find("delivering thread"), std::string::npos) << fourth->refusal();
+}
+
+// Under Oracle a submit returns once its submission is delivered, its hooks returned, even when another deliverer takes
+// that delivery: here a mark() made in the gap between the submission's end and the submitter's own pump (the park
+// point Finished, in backendFinished) delivers it and is held inside its hook while the submitter goes on.
+TEST(Submit, UnderOracleASubmitReturnsAfterItsDeliveryWhenAnotherDelivererTakesIt) {
+    for (bool emptyOne : {false, true}) {
+        SCOPED_TRACE(emptyOne ? "empty segments alone" : "a segment that runs");
+        DeviceOptions o;
+        o.sync = SyncMode::Oracle;
+        Fixture f(DeviceClass::VulkanCore, o);
+        auto frame = f.admit();
+        Builder w;
+        const uint32_t k = w.scratch(256, 9);
+        w.slot(k).kept = true;
+        w.compute({{k, W, kStageCompute}});
+        auto writer = f.record(frame, w.build());
+        Builder rd;
+        const uint32_t c = rd.scratch(256, 9);
+        rd.slot(c).carried = true;
+        rd.compute({{c, R, kStageCompute}, {rd.scratch(256, 1), W, kStageCompute}});
+        if (!emptyOne) ASSERT_NE(f.submitAll(writer), 0u);
+        auto reader = f.record(frame, rd.build());
+        ASSERT_EQ(reader->state(), RecordingState::Recording) << reader->refusal();
+        if (emptyOne) writer->drop();
+        std::mutex m;
+        std::condition_variable cv;
+        bool inHook = false, open = false;
+        std::atomic<bool> hookReturned{false}, returned{false}, settledAtReturn{false};
+        reader->onSegment([&](SegmentEvent&) {
+            std::unique_lock<std::mutex> l(m);
+            inHook = true;
+            cv.notify_all();
+            cv.wait(l, [&] { return open; });
+            hookReturned = true;
+        });
+        auto& core = detail::coreOf(f.d());
+        std::thread submitter, marker;
+        // On every exit, a failed assertion's included: the park released, the hook's gate opened, both threads joined.
+        struct Finish {
+            std::function<void()> fn;
+            ~Finish() { fn(); }
+        } finish{[&] {
+            core.releasePark(detail::Core::ParkPoint::Finished);
+            {
+                std::lock_guard<std::mutex> l(m);
+                open = true;
+                cv.notify_all();
+            }
+            if (submitter.joinable()) submitter.join();
+            if (marker.joinable()) marker.join();
+        }};
+        core.armPark(detail::Core::ParkPoint::Finished);
+        submitter = std::thread([&] {
+            EXPECT_NE(f.submitAll(reader), 0u);
+            settledAtReturn = reader->settled(0) && hookReturned.load();
+            returned = true;
+        });
+        ASSERT_TRUE(core.waitParked(detail::Core::ParkPoint::Finished, 5000)) << "the submission's end did not park";
+        marker = std::thread([&] { f.d().mark(); });  // delivers the finished submission, held in its hook
+        {
+            std::unique_lock<std::mutex> l(m);
+            ASSERT_TRUE(cv.wait_for(l, std::chrono::seconds(5), [&] { return inHook; })) << "the mark did not deliver it";
+        }
+        core.releasePark(detail::Core::ParkPoint::Finished);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        EXPECT_FALSE(returned.load()) << "submit returned while its hook, on another deliverer, had not";
+        {
+            std::lock_guard<std::mutex> l(m);
+            open = true;
+            cv.notify_all();
+        }
+        submitter.join();
+        marker.join();
+        EXPECT_TRUE(settledAtReturn.load()) << "submit returned before its segment was settled";
+    }
+}
+
+// Under Oracle a submit of no segments from a hook would wait for itself as any other: it gives zero, and counts nothing
+// (it names no recording).
+TEST(Submit, UnderOracleASubmitOfNoSegmentsFromAHookGivesZero) {
+    DeviceOptions o;
+    o.sync = SyncMode::Oracle;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto frame = f.admit();
+    auto first = f.record(frame, g);
+    Serial inner = ~Serial(0);
+    first->onSegment([&](SegmentEvent&) { inner = f.d().submit({}); });
+    const uint64_t before = f.d().errorCount();
+    ASSERT_NE(f.submitAll(first), 0u);
+    EXPECT_EQ(inner, 0u) << "a submit of no segments from a hook made a submission it would wait for";
+    EXPECT_EQ(f.d().errorCount(), before);
+}
+
+// The delivering thread stays the delivering thread inside what a hook's call runs at once: a refusal's onDone, run by
+// the refused submit before it returns, is still on it, and an Oracle submit from there is refused by name too.
+TEST(Submit, UnderOracleASubmitFromARefusalsImmediateOnDoneInAHookIsRefusedByName) {
+    DeviceOptions o;
+    o.sync = SyncMode::Oracle;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto frame = f.admit();
+    auto first = f.record(frame, g), second = f.record(frame, g), third = f.record(frame, g);
+    Serial fromDone = ~Serial(0);
+    second->onDone([&](const Completion&) { fromDone = f.submit(third, 0); });
+    first->onSegment([&](SegmentEvent&) { EXPECT_EQ(f.submit(second, 0), 0u); });
+    ASSERT_NE(f.submitAll(first), 0u);
+    EXPECT_EQ(second->state(), RecordingState::Refused);
+    EXPECT_EQ(fromDone, 0u) << "a submit from the refused recording's onDone, inside the hook, was not refused";
+    EXPECT_NE(third->refusal().find("delivering thread"), std::string::npos) << third->refusal();
+}
+
+// Under Oracle a submit waits for its submission, a submission of empty segments alone included: with a staged copy's
+// submission still on the device ahead of it, the submit drives that one to its end and returns with both delivered.
+TEST(Submit, UnderOracleAnAllEmptySubmissionBehindOutstandingWorkIsDeliveredBySubmit) {
+    DeviceOptions o;
+    o.sync = SyncMode::Oracle;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto frame = f.admit();
+    Builder w;
+    const uint32_t k = w.scratch(256, 9);
+    w.slot(k).kept = true;
+    w.compute({{k, W, kStageCompute}});
+    auto writer = f.record(frame, w.build());
+    Builder rd;
+    const uint32_t c = rd.scratch(256, 9);
+    rd.slot(c).carried = true;
+    rd.compute({{c, R, kStageCompute}, {rd.scratch(256, 1), W, kStageCompute}});
+    auto reader = f.record(frame, rd.build());
+    ASSERT_EQ(reader->state(), RecordingState::Recording) << reader->refusal();
+    writer->drop();
+    auto range = f.d().allocate(f.d().residentBudget(), 1 * KiB, "lut");
+    f.d().stage(range)->commit();
+    const Serial copy = f.d().flushUploads();
+    ASSERT_EQ(f.t->pending(), std::vector<Serial>{copy}) << "the copy's submission is outstanding";
+    int events = 0;
+    reader->onSegment([&](SegmentEvent&) { ++events; });
+    const Serial s = f.submitAll(reader);
+    ASSERT_NE(s, 0u) << reader->refusal();
+    EXPECT_EQ(events, 1) << "submit returned before its submission was delivered";
+    EXPECT_GE(f.d().finished(), s);
+    EXPECT_TRUE(f.t->pending().empty());
+    EXPECT_EQ(range->state(), RangeState::Published);
+}
+
+// gpu.h, Device::submit: a submit of an already submitted segment is refused and counted; while the recording is
+// Submitted its error reaches its onDone, and once it is Done the refusal is synchronous only (errorCount, refusal()).
+TEST(Submit, ARefusalAfterDoneIsSynchronousOnly) {
+    Fixture f;
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto frame = f.admit();
+    auto submitted = f.record(frame, g);
+    Completion seen;
+    submitted->onDone([&](const Completion& c) { seen = c; });
+    ASSERT_NE(f.submitAll(submitted), 0u);
+    EXPECT_EQ(f.submit(submitted, 0), 0u);
+    EXPECT_EQ(submitted->state(), RecordingState::Submitted);
+    f.t->completeAll();
+    EXPECT_EQ(seen.errors, 1u) << "a Submitted recording's refusal reaches its onDone";
+    auto done = f.record(frame, g);
+    ASSERT_NE(f.submitAll(done), 0u);
+    f.t->completeAll();
+    ASSERT_EQ(done->state(), RecordingState::Done);
+    const uint64_t before = f.d().errorCount();
+    EXPECT_EQ(f.submit(done, 0), 0u);
+    EXPECT_EQ(f.d().errorCount(), before + 1);
+    EXPECT_NE(done->refusal().find("already submitted"), std::string::npos) << done->refusal();
+    EXPECT_EQ(done->state(), RecordingState::Done);
+    Completion late;
+    late.errors = 99;
+    done->onDone([&](const Completion& c) { late = c; });
+    EXPECT_EQ(late.errors, 0u) << "an onDone registered after Done gets the delivered completion";
+}
+
+// A submission of empty segments alone is an ordinary submission with no lists: under Derived its hooks have not run
+// when submit returns (it is delivered at its completion, by whoever delivers), under Oracle they have.
+TEST(Submit, AnAllEmptySubmissionIsDeliveredAtItsCompletionNotInsideSubmitExceptUnderOracle) {
+    for (SyncMode mode : {SyncMode::Derived, SyncMode::Oracle}) {
+        SCOPED_TRACE(mode == SyncMode::Oracle ? "Oracle" : "Derived");
+        DeviceOptions o;
+        o.sync = mode;
+        Fixture f(DeviceClass::VulkanCore, o);
+        auto frame = f.admit();
+        Builder w;
+        const uint32_t k = w.scratch(256, 9);
+        w.slot(k).kept = true;
+        w.compute({{k, W, kStageCompute}});
+        auto writer = f.record(frame, w.build());
+        Builder rd;
+        const uint32_t c = rd.scratch(256, 9);
+        rd.slot(c).carried = true;
+        rd.compute({{c, R, kStageCompute}, {rd.scratch(256, 1), W, kStageCompute}});
+        auto reader = f.record(frame, rd.build());
+        ASSERT_EQ(reader->state(), RecordingState::Recording) << reader->refusal();
+        writer->drop();
+        int events = 0, dones = 0;
+        reader->onSegment([&](SegmentEvent& e) {
+            ++events;
+            EXPECT_EQ(e.completion().outcome, Outcome::Invalidated);
+        });
+        reader->onDone([&](const Completion&) { ++dones; });
+        const Serial s = f.submitAll(reader);
+        ASSERT_NE(s, 0u) << reader->refusal();
+        if (mode == SyncMode::Derived) {
+            EXPECT_EQ(events, 0) << "delivered inside its submit";
+            EXPECT_EQ(f.t->pending(), std::vector<Serial>{s}) << "not given to the device";
+            EXPECT_TRUE(f.t->submission(s) && f.t->submission(s)->segments.empty()) << "it carries no lists";
+            f.t->completeAll();
+        }
+        EXPECT_EQ(events, 1);
+        EXPECT_EQ(dones, 1);
+        EXPECT_TRUE(f.t->pending().empty());
+    }
 }
 
 // A budget's room waiter is called once memory comes back, by the time the layer call that gave it back returns, and
@@ -4409,6 +4651,47 @@ TEST(Surface, ARejectedSegmentsSurfaceIsNotGiven) {
     f.t->completeAll();
     EXPECT_FALSE(s->give());
     EXPECT_EQ(f.record(frame, c.g, Bindings{{{nullptr, 0, s, 0}}})->state(), RecordingState::Recording);
+}
+
+// A segment accepted as already Invalidated (gpu.h, Outcome) runs nothing, and its hand-off is still the graph's use of
+// the surface ending: Finished at its serial, never given (it is not Completed), back to Free with the frame, not Held.
+// Its submission was of empty segments alone: on the queue with no lists, delivered in serial order at its completion.
+TEST(Surface, AnEmptySegmentsSurfaceIsNotGivenAndGoesBackToFree) {
+    Fixture f;
+    auto s = f.t->surfaces(Format::R8Unorm, 16, 16, 1)[0];
+    auto frame = f.admit(8 * KiB, 0, 0, 0, {s});
+    Builder w;
+    const uint32_t k = w.scratch(256, 9);
+    w.slot(k).kept = true;
+    w.compute({{k, W, kStageCompute}});
+    auto writer = f.record(frame, w.build());
+    Builder rd;
+    const uint32_t c = rd.scratch(256, 9);
+    rd.slot(c).carried = true;
+    const uint32_t surf = rd.surface(Format::R8Unorm, 16, 16);
+    rd.compute({{c, R, kStageCompute}, {surf, W, kStageCompute}});
+    rd.handOff({surf});
+    Bindings b;
+    b.slots.resize(2);
+    b.slots[surf].surface = s;
+    auto reader = f.record(frame, rd.build(), b);
+    ASSERT_EQ(reader->state(), RecordingState::Recording) << reader->refusal();
+    std::vector<std::pair<uint32_t, Outcome>> seen;
+    reader->onSegment([&](SegmentEvent& e) { seen.push_back({e.segment(), e.completion().outcome}); });
+    writer->drop();  // the slot's last write will never be submitted
+    const size_t before = f.t->pending().size();
+    const Serial serial = f.submitAll(reader);
+    ASSERT_NE(serial, 0u) << reader->refusal();
+    EXPECT_EQ(f.t->pending().size(), before + 1) << "a submission of empty segments alone is an ordinary one";
+    EXPECT_TRUE(seen.empty()) << "delivered inside its submit";
+    f.t->completeAll();
+    EXPECT_EQ(outcomes(seen), "0:invalidated ");
+    EXPECT_EQ(s->state(), SurfaceState::Finished);
+    EXPECT_EQ(s->finishedBy(), serial);
+    EXPECT_FALSE(s->give()) << "its segment did not complete";
+    frame->release();
+    f.t->completeAll();
+    EXPECT_EQ(s->state(), SurfaceState::Free);
 }
 
 // ---- Release at the completion of the last submitted segment --------------------------------------------------------

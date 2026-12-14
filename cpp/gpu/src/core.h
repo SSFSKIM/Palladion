@@ -475,8 +475,9 @@ public:
     // backend's queue submission (just before BackendImpl::submit) and the device allocation of a new pool chunk; the
     // backend's pipeline creation (just before BackendImpl::computePipeline or ::renderPipeline), where only the first
     // thread to arrive is held: its test needs a second creation to pass the same point while the first is held. The
-    // other points hold every arrival.
-    enum class ParkPoint : uint8_t { Submission, Growth, Delivery, PipelineCreate };
+    // gap in Core::backendFinished between marking a submission finished and pumping its delivery, where another
+    // deliverer (mark, another completion) may take the delivery. The other points hold every arrival.
+    enum class ParkPoint : uint8_t { Submission, Growth, Delivery, PipelineCreate, Finished };
     virtual void armPark(ParkPoint) = 0;
     virtual bool waitParked(ParkPoint, uint32_t ms) = 0;  // a thread is held there
     virtual void releasePark(ParkPoint) = 0;              // it goes on, as does any later arrival
@@ -502,6 +503,10 @@ bool deviceLockHeld(Device&);
 // what the mutation drops on the way to it. Only on a trace device, which runs no kernel: on any other device it ends
 // the process by name.
 void waiveIndirectHangRule(Device&);
+// Testing, for the life-cycle check's comparison run alone (tests/lifecycle_test.cpp): off, a reader bound to a product
+// generation the product's state marks Failed is no longer empty at submit unless that generation was replaced or its
+// last write is known bad, so it runs on the path a dependency found bad at completion takes.
+void setFailedGenerationEmpty(Device&, bool);
 
 // The encoder cost row's stand-in for a Native pass's own work (tests/battery/encoder_cost_test.cpp, which alone calls
 // it): the list's own dispatch of `p`, `groups` wide, recorded into the open Native pass `e`'s borrowed encoder exactly

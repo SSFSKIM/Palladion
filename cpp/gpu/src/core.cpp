@@ -169,6 +169,9 @@ void resetInstruments() {
 }
 
 Role role() { return tlRole; }
+// Inside pump() on this thread: what a delivered callback runs at once (a refusal's onDone, a record's) takes the role
+// of its own call, and is still on the thread that has to deliver.
+thread_local int tlDelivering = 0;
 RoleScope::RoleScope(Role r) : prev_(tlRole) { tlRole = r; }
 RoleScope::~RoleScope() { tlRole = prev_; }
 
@@ -441,6 +444,9 @@ struct SegLedger {
     uint64_t recording = 0;  // the recording's id
     std::vector<Serial> serial;
     std::vector<Verdict> verdict;
+    // Accepted as already Invalidated (empty: gpu.h, Outcome): known bad at submit, while its verdict stays Pending
+    // until its event, so that Recording::settled and the Readback hook's wait see its hook as not yet returned.
+    std::vector<uint8_t> emptyAtSubmit;
     int32_t stoppedAt = INT32_MAX;  // its first segment that will never be submitted (the recording stopped there)
 };
 
@@ -866,6 +872,9 @@ struct SegState {
     bool inHook = false;
     std::vector<SegRef> reads;                        // the last writers of the products and carried slots it reads
     std::vector<std::shared_ptr<RangeImpl>> uploads;  // ranges its recording pinned while they were Uploading
+    // Accepted as already Invalidated: known at submit to depend on something failed or never written, it runs nothing
+    // on the device (gpu.h, Outcome).
+    bool empty = false;
 };
 
 class ListImpl;
@@ -1109,6 +1118,9 @@ struct SubmissionState {
     std::vector<Seg> segs;
     std::vector<std::shared_ptr<RangeImpl>> uploads;
     std::vector<std::function<void(const Completion&)>> waiters;
+    // The native lists of its empty segments, which the backend never gets: they go with the submission's state, at its
+    // delivery, as a submitted list goes with its flight.
+    std::vector<std::shared_ptr<NativeList>> unrun;
 };
 
 thread_local uint64_t tlRecording = 0;  // the recording whose list this thread is recording
@@ -1303,6 +1315,9 @@ public:
     DeviceFacts facts_;
     // detail::waiveIndirectHangRule: the symbolic checker's trace devices only, which run no kernel.
     bool indirectHangRuleWaived_ = false;
+    // Testing (detail::setFailedGenerationEmpty): a reader bound to a generation the product's state marks Failed is
+    // empty at submit; off, only one whose generation was replaced is (the life-cycle check's comparison run).
+    bool failedGenerationEmpty_ = true;
     DeviceClass class_;
     Api api_;
     std::unique_ptr<BudgetImpl> resident_, derived_, frame_, surface_;
@@ -1325,7 +1340,7 @@ public:
         std::atomic<bool> armed{false};
         bool parked = false;
     };
-    Park parks_[4];  // by ParkPoint
+    Park parks_[5];  // by ParkPoint
     // The reclaim step's state (under the lock).
     std::vector<Retired> retired_;
     std::multimap<std::pair<int, uint64_t>, Allocation> spare_;  // idle staging and kept resident ranges, by (kind, bytes)
@@ -2106,9 +2121,13 @@ void RecordingImpl::maybeDone(Deferred& d) {
     Completion c;
     c.serial = lastSerial;
     c.outcome = Outcome::Completed;
+    // The recording's worst (gpu.h, Recording::onDone): Failed over Invalidated over Completed; a rejected segment,
+    // Completed on the device, is as a Failed one.
     for (size_t i = 0; i < segs.size(); ++i)
-        if (ledger->serial[i] && ledger->verdict[i] == Verdict::Bad)
-            c.outcome = segs[i].outcome == Outcome::Completed ? Outcome::Failed : segs[i].outcome;
+        if (ledger->serial[i] && ledger->verdict[i] == Verdict::Bad) {
+            const Outcome o = segs[i].outcome == Outcome::Completed ? Outcome::Failed : segs[i].outcome;
+            if (o == Outcome::Failed || c.outcome == Outcome::Completed) c.outcome = o;
+        }
     if (state_ == RecordingState::Refused || state_ == RecordingState::Dropped) c.outcome = Outcome::Failed;
     c.errors = pendingErrors;
     c.what = !refusal_.empty() ? refusal_ : pendingWhat;
@@ -3418,6 +3437,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
             r->ledger->recording = r->id_;
             r->ledger->serial.assign(g.segments.size(), 0);
             r->ledger->verdict.assign(g.segments.size(), Verdict::Pending);
+            r->ledger->emptyAtSubmit.assign(g.segments.size(), 0);
             r->timestamps.assign(g.passes.size(), 0);
             r->timestampSerial.assign(g.passes.size(), 0);
             for (uint32_t i = 0; i < g.lists.size(); ++i) {
@@ -3756,6 +3776,8 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
             }
         }
         if (!r->live() && r->state_ != RecordingState::Done) forgetLive(*r);
+        // gpu.h, Recording::lists: a recording refused at record has none (none has opened a pass: no native list).
+        if (r->state_ == RecordingState::Refused) r->lists_.clear();
     }
     runAll(d);
     // The caller's handle: its last release drops the recording at once (gpu.h, Recording::drop), whatever else holds
@@ -3830,7 +3852,8 @@ static bool sameInstance(const std::vector<Attachment>& a, const RenderArea& aa,
 Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
     // Under Oracle, submit waits for the submission (Backend::drain). On the delivering thread (inside a segment hook or
     // a completion waiter) it would wait for the thread that has to complete it.
-    const bool waitsForItself = opts_.sync == SyncMode::Oracle && role() == Role::Delivering;
+    const bool waitsForItself = opts_.sync == SyncMode::Oracle && (role() == Role::Delivering || tlDelivering > 0);
+    if (waitsForItself && refs.empty()) return 0;  // a submission of nothing would wait for itself too; it names no one
     RoleScope role_(Role::Submitting);
     struct Timed {
         uint64_t t0 = nowNs();
@@ -3852,6 +3875,19 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
         auto submitted = [&](const SegRef& w) {
             return !w || w.serial() != 0 || earlier.count({w.ledger.get(), w.seg});
         };
+        // Accepted as already Invalidated (gpu.h, Outcome: the layer runs nothing for a segment it knows at submit will
+        // be Invalidated): the core's state at submit says something it is bound to is failed or will never be written.
+        // A dependency's segment completed Failed or Invalidated (verdict Bad), will never be submitted, or is empty
+        // earlier in this submission; an earlier segment of its own recording is empty in this submission; a product it
+        // reads was bound in a generation the product's state marks Failed. A dependency still in flight is not.
+        std::set<std::pair<const SegLedger*, int32_t>> emptyHere;
+        std::set<const SegLedger*> emptyRecordings;
+        std::vector<char> emptyOf(refs.size(), 0);
+        auto doomed = [&](const SegRef& w) {
+            return w && (w.verdict() == Verdict::Bad || w.ledger->emptyAtSubmit[size_t(w.seg)] || w.neverSubmitted() ||
+                         emptyHere.count({w.ledger.get(), w.seg}));
+        };
+        size_t refIndex = 0;
         for (const SegmentRef& ref : refs) {
             // The recording's own, not the caller's handle (callerReleased): what the submission holds never keeps
             // the caller's handle alive.
@@ -3863,8 +3899,12 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
             }
             auto [it, fresh] = nextOf.emplace(r.get(), r->submittedCount);
             std::string why;
+            bool empty = emptyRecordings.count(r->ledger.get()) > 0;
             const PassGraph& g = *r->graph;
-            if (!r->live()) why = "the recording is no longer recording";
+            const RecordingState st = r->state_.load(std::memory_order_acquire);
+            if (st == RecordingState::Submitted || st == RecordingState::Done)
+                why = "segment " + std::to_string(ref.segment) + " is already submitted (every segment is)";
+            else if (!r->live()) why = "the recording is no longer recording";
             else if (ref.segment >= g.segments.size())
                 why = "segment " + std::to_string(ref.segment) + " is past the recording's " +
                       std::to_string(g.segments.size());
@@ -3900,17 +3940,33 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                 const SlotBind& sb = r->slots[s];
                 if (sd.own == Ownership::SharedDerived && !sd.produced) {
                     ProductImpl& p = *sb.product;
-                    if (p.generation != sb.productGeneration)
-                        why = "product '" + p.label_ + "' was produced again after this recording bound it";
-                    else if (sb.productFailed)
+                    const bool replaced = p.generation != sb.productGeneration;
+                    // Bound while Empty: no producer named, and not bound Complete (a product bound Complete stays
+                    // Complete in that generation).
+                    if (!sb.producedBy && !sb.productFailed && (replaced || p.state_ != ProductState::Complete))
                         why = "segment " + std::to_string(ref.segment) + " reads product '" + p.label_ +
-                              "', which had failed when this recording bound it: record the reader again behind the "
-                              "product's next producer";
+                              "', which nothing had produced when this recording bound it: record the reader again "
+                              "behind the product's producer";
+                    else if (sb.productFailed)
+                        why = replaced ? "product '" + p.label_ + "' was produced again after this recording bound it"
+                                       : "segment " + std::to_string(ref.segment) + " reads product '" + p.label_ +
+                                             "', which had failed when this recording bound it: record the reader "
+                                             "again behind the product's next producer";
+                    // Bound to a producing generation: empty once that generation is Failed in the product's state
+                    // (replaced by a newer one, or Failed still) or its last write is known bad; else behind it.
+                    else if (sb.producedBy && (replaced || doomed(sb.producedBy) ||
+                                               (failedGenerationEmpty_ && p.state_ == ProductState::Failed)))
+                        empty = true;
                     else if (sb.producedBy ? !submitted(sb.producedBy) : p.state_ != ProductState::Complete)
                         why = "segment " + std::to_string(ref.segment) + " reads product '" + p.label_ +
                               "' before its producer is submitted";
                 }
-                if (sd.own == Ownership::FrameLocal && sd.carried && !submitted(sb.carriedFrom))
+                // A carried slot: empty when its last write is known bad (the core holds no failed state for a write
+                // still in flight; the binding holds the kept memory, so such a dependent runs, ordered, and is
+                // Invalidated at its completion); else behind it.
+                if (sd.own == Ownership::FrameLocal && sd.carried && sb.carriedFrom && doomed(sb.carriedFrom))
+                    empty = true;
+                else if (sd.own == Ownership::FrameLocal && sd.carried && !submitted(sb.carriedFrom))
                     why = "segment " + std::to_string(ref.segment) + " reads carried slot " + r->slotName(s) +
                           " before its last writer is submitted";
                 // An overwrite goes after every reader of what it overwrites (the last writer's own graph's, and
@@ -3928,7 +3984,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                 // write of it waits for that hook to return (the CPU reads between graphs).
                 if (why.empty() && sd.own == Ownership::FrameLocal && sd.carried && sb.block &&
                     sb.block->kind == MemKind::Readback && sb.carriedFrom && sb.carriedFrom.verdict() == Verdict::Pending &&
-                    writesIn(g, s, ref.segment))
+                    !sb.carriedFrom.neverSubmitted() && writesIn(g, s, ref.segment))  // never submitted: no hook to wait for
                     why = "segment " + std::to_string(ref.segment) + " of recording " + std::to_string(r->id_) +
                           " writes carried Readback slot " + r->slotName(s) + " before the onSegment hook of segment " +
                           std::to_string(sb.carriedFrom.seg) + " of recording " +
@@ -3936,12 +3992,28 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                           " (its last earlier write) has returned";
             }
             if (!why.empty()) {
-                r->refuse("submit: " + why, d);
+                // gpu.h, Device::submit: a stopped recording counts nothing and keeps its state (its stop said why); a
+                // Submitted or Done one counts the error and names it, keeping its state; one still Recording is
+                // Refused.
+                if (st == RecordingState::Submitted || st == RecordingState::Done) {
+                    // After Done, synchronous only: its onDone has been delivered, so nothing waits for it there.
+                    if (st == RecordingState::Done) ++errors_;
+                    else r->countError("submit: " + why);
+                    if (r->refusal_.empty()) r->refusal_ = "submit: " + why;
+                } else {
+                    r->refuse("submit: " + why, d);
+                }
                 refused = true;
                 break;
             }
             ++it->second;
             earlier.insert({r->ledger.get(), int32_t(ref.segment)});
+            if (empty) {
+                emptyHere.insert({r->ledger.get(), int32_t(ref.segment)});
+                emptyRecordings.insert(r->ledger.get());
+                emptyOf[refIndex] = 1;
+            }
+            ++refIndex;
         }
         if (!refused) {
             rec = std::make_shared<SubmissionRec>();
@@ -3953,12 +4025,14 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                     rec->waits.push_back({lastTransfer_, kStagesAll});  // everything after it may read the copy
                 waitedTransfer_ = lastTransfer_;
             }
-            for (const SegmentRef& ref : refs) {
+            for (size_t ri = 0; ri < refs.size(); ++ri) {
+                const SegmentRef& ref = refs[ri];
                 auto r = static_cast<RecordingImpl*>(ref.recording.get())->shared_from_this();
                 const PassGraph& g = *r->graph;
                 const uint32_t seg = ref.segment;
                 SegState& st = r->segs[seg];
                 r->ledger->serial[seg] = serial;
+                st.empty = emptyOf[ri] != 0;
                 SegmentRec sr;
                 {
                     std::lock_guard<LeafMutex> pl(r->pinM_);
@@ -3968,10 +4042,14 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                 sr.recording = r->id_, sr.frame = r->frame ? r->frame->seq_ : 0, sr.segment = seg, sr.graph = r->graph;
                 for (const SlotBind& sb : r->slots) sr.slotPlace.push_back({sb.buffer, sb.offset});
                 for (uint32_t li = g.segments[seg].firstList; li < g.segments[seg].firstList + g.segments[seg].listCount; ++li) {
+                    if (st.empty) {  // the backend never gets it: it goes with the submission's state
+                        s.unrun.push_back(std::move(r->lists_[li]->nat));
+                        continue;
+                    }
                     sr.lists.push_back(r->lists_[li]->commands);
                     sr.native.push_back(std::move(r->lists_[li]->nat));
                 }
-                lowerSegmentEnd(sr.end, *r->derived, seg, opts_.sync);
+                if (!st.empty) lowerSegmentEnd(sr.end, *r->derived, seg, opts_.sync);
                 for (uint32_t sl = 0; sl < g.slots.size(); ++sl) {
                     const SlotFacts& f = r->derived->slots[sl];
                     if (!std::binary_search(f.segments.begin(), f.segments.end(), seg)) continue;
@@ -3979,6 +4057,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                     SlotBind& sb = r->slots[sl];
                     if (sd.own == Ownership::SharedDerived && !sd.produced) {
                         if (sb.producedBy) st.reads.push_back(sb.producedBy);
+                        if (st.empty) continue;  // it reads nothing on the device
                         uint32_t stages = 0;
                         for (uint32_t p = 0; p < g.passes.size(); ++p)
                             if (r->derived->segmentOfList[r->derived->listOfPass[p]] == seg)
@@ -3988,7 +4067,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                     }
                     // A producer's own reads count too: a later production (a retry, at once) overwrites the memory
                     // while they may still run.
-                    if (sd.own == Ownership::SharedDerived && sd.produced && sb.product) {
+                    if (sd.own == Ownership::SharedDerived && sd.produced && sb.product && !st.empty) {
                         uint32_t stages = 0;
                         for (uint32_t p = 0; p < g.passes.size(); ++p)
                             if (r->derived->segmentOfList[r->derived->listOfPass[p]] == seg)
@@ -4014,20 +4093,46 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                     st.errors = r->pendingErrors, st.what = r->pendingWhat;
                     r->pendingErrors = 0, r->pendingWhat.clear();
                 }
-                rec->segments.push_back(std::move(sr));
+                if (!st.empty) rec->segments.push_back(std::move(sr));
                 s.segs.push_back({r, seg});
                 ++r->submittedCount;
                 r->lastSerial = serial;
-                if (r->submittedCount == r->segs.size()) r->state_ = RecordingState::Submitted;
+                if (r->submittedCount == r->segs.size() && r->live()) r->state_ = RecordingState::Submitted;
             }
+            // What an empty segment would have written is settled at once, in serial order, so that what is submitted
+            // after it sees it (gpu.h, Outcome): a product whose last write lies there is Failed, a slot it would have
+            // kept is not kept, and its recording, with segments left, is Refused (no error: the stop says why). Its
+            // events are delivered in serial order as any segment's.
+            for (size_t ri = 0; ri < refs.size(); ++ri) {
+                if (!emptyOf[ri]) continue;
+                auto r = static_cast<RecordingImpl*>(refs[ri].recording.get())->shared_from_this();
+                const uint32_t seg = refs[ri].segment;
+                r->ledger->emptyAtSubmit[seg] = 1;  // its verdict at its event; its recording is poisoned there, behind
+                settleBad(*r, seg);                 // its earlier segments, which complete as they would have
+                if (r->live() && r->submittedCount < r->segs.size())
+                    r->stop(RecordingState::Refused,
+                            "segment " + std::to_string(seg) + " was invalidated at submit: what it reads failed or "
+                            "will never be written",
+                            d);
+            }
+            // A submission of empty segments alone still goes to the backend, with no lists: an ordinary submission
+            // that signals its serial, delivered in serial order by whoever delivers on the device.
         }
     }
     if (rec) handToBackend(rec);
     order.unlock();
     runAll(d);
-    if (serial && opts_.sync == SyncMode::Oracle) {
+    if (serial && rec && opts_.sync == SyncMode::Oracle) {
+        // Under Oracle submit waits for its submission's delivery, not only its end on the device: another deliverer
+        // (mark, a completion in the gap before its pump) may hold that delivery, and this pump then returns at once.
+        // Never on the delivering thread: such a submit was refused above.
         backend_->drain(serial);
         pump();
+        DeviceUniqueLock l(m_);
+        l.unlock();  // what this hold deferred runs before it waits
+        l.runTaken();
+        l.lock();
+        l.waitOn(cv_, [&] { return delivered_ >= serial; });
     }
     return serial;
 }
@@ -4069,6 +4174,13 @@ void DeviceImpl::settleGood(RecordingImpl& r, uint32_t seg) {
 }
 
 void DeviceImpl::pump() {
+    // Whoever pumps delivers (gpu.h, the Delivering role): the completion thread, and a caller's thread whose call
+    // completes work itself (mark, Oracle).
+    RoleScope role_(Role::Delivering);
+    struct Depth {
+        Depth() { ++tlDelivering; }
+        ~Depth() { --tlDelivering; }
+    } depth_;
     DeviceUniqueLock l(m_);
     if (delivering_) return;
     delivering_ = true;
@@ -4117,7 +4229,7 @@ void DeviceImpl::pump() {
             // A submission with an error counted against it did not complete cleanly: every segment of it failed.
             Outcome o = Outcome::Completed;
             if (s.failed || s.errors || st.errors) o = Outcome::Failed;
-            else if (rec->poisoned) o = Outcome::Invalidated;
+            else if (st.empty || rec->poisoned) o = Outcome::Invalidated;
             else {
                 for (const SegRef& w : st.reads)
                     if (w && w.verdict() != Verdict::Good) o = Outcome::Invalidated;
@@ -4584,6 +4696,7 @@ void DeviceImpl::backendFinished(Serial serial, bool failed, const std::string& 
         if (failed) it->second->failed = true;
         if (failed || !what.empty()) countAgainst(*it->second, what);
     }
+    parkAt(ParkPoint::Finished);  // testing: another deliverer may take this delivery in the gap
     pump();
 }
 
@@ -4792,6 +4905,12 @@ std::string continueRenderPass(Recording& recording, uint32_t list) {
 void dispatchInNativePass(PassEncoder& e, Pipeline& p, const void* push, uint32_t pushBytes, uint32_t groups) {
     auto& pi = static_cast<PassImpl&>(e);
     if (pi.open && pi.list->nat && groups) pi.list->nat->dispatch(p, push, pushBytes, groups, 1, 1);
+}
+
+void setFailedGenerationEmpty(Device& d, bool on) {
+    auto& di = static_cast<DeviceImpl&>(d);
+    DeviceLock l(di.m_);
+    di.failedGenerationEmpty_ = on;
 }
 
 void waiveIndirectHangRule(Device& d) {

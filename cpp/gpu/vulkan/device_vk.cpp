@@ -1899,6 +1899,10 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         ci.commandBuffer = cb;
         cbs.push_back(ci);
     };
+    // A submission with no work (its segments all empty: gpu.h, Outcome; no copies at its head) gets no command buffer
+    // of a segment and no timing pair: a batch with its serial's signal, which signals after every earlier batch's
+    // work, and the initialisation of new images when there are any (the layer's own, as at any submission's head).
+    const bool noWork = rec->segments.empty() && rec->head.empty() && rec->uploads.empty() && rec->nativeUploads.empty();
     // The head: new images to GENERAL, then the upload batch and its dependency.
     std::vector<std::pair<VkImage, VkImageAspectFlags>> init;
     {
@@ -1908,7 +1912,7 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     // Its GPU interval (Completion::gpuStartNs, gpuEndNs), where submission timing is on: a timestamp before everything
     // and one after. Off, nothing of it is recorded (DeviceOptions::submissionTiming).
     CmdSet timingSet;
-    if (facts_.timestamps && submissionTiming) {
+    if (facts_.timestamps && submissionTiming && !noWork) {
         ++timingWork;
         timingSet = takeSet();
         if (!timingSet.queries) {

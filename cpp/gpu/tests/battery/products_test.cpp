@@ -71,12 +71,13 @@ TEST(Products, ASecondProducerAndAReaderSubmittedBeforeItsProducerAreRefused) {
     auto P = makeProduct(*d, "p");
     const Producer prod;
     const Reader rd;
-    // A reader recorded before any producer: its segment cannot be submitted.
+    // A reader recorded before any producer: its segment cannot be submitted, and its refusal names no producer.
     auto f0 = testkit::admit(*d, rd.g);
     auto early = d->record(f0, rd.g, bindProduct(rd.g, rd.P, P));
     ASSERT_EQ(early->state(), RecordingState::Recording) << early->refusal();
     EXPECT_EQ(recordAndSubmit(*d, early, rd.g, 0, *f0, copyAll), 0u);
-    EXPECT_NE(early->refusal().find("before its producer is submitted"), std::string::npos) << early->refusal();
+    EXPECT_NE(early->refusal().find("which nothing had produced when this recording bound it"), std::string::npos)
+        << early->refusal();
     // The producer, recorded; a second one is refused at record.
     auto fp = testkit::admit(*d, prod.g);
     auto rp = d->record(fp, prod.g, bindProduct(prod.g, prod.P, P));

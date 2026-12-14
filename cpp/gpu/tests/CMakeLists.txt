@@ -103,3 +103,10 @@ add_test(NAME pld_gpu_battery_executor_says_no_kernels COMMAND pld_gpu_battery_f
 set_tests_properties(pld_gpu_battery_executor_says_no_kernels PROPERTIES
   ENVIRONMENT "PALLADION_GPU_EXECUTOR=trace-apple;PALLADION_GPU_EXECUTOR_RUNS_KERNELS=1"
   PASS_REGULAR_EXPRESSION "its device says it runs none.*\\[  FAILED  \\] Executor\\.SaysItRunsKernels")
+
+# The recording's life cycle, checked exhaustively to a stated bound on the trace device (the plan's M3 item): every
+# sequence of each small world's operations up to its depth, each operation's outcome predicted by a model written from
+# gpu.h, each sequence closed and judged by the symbolic checker. PALLADION_LIFECYCLE_DEPTH moves the depth
+# (lifecycle_test.cpp says how).
+pld_test(pld_gpu_lifecycle_test SOURCES lifecycle_test.cpp sync_model.cpp DEPS pld_gpu_trace)
+target_compile_options(pld_gpu_lifecycle_test PRIVATE ${_pld_gpu_prefix_map})
