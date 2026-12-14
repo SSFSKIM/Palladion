@@ -76,16 +76,15 @@ TEST(SceneTool, CostAndRecordFormMeasureAnEmptyOverlayStep) {
   }
 }
 
-/// Frames N1 refuses (a square moving out to 2,000 frame units under a view group, refused by name
-/// once past K5.d's switch) are counted, not timed; the run says it is incomplete and exits 1.
+/// Frames N1 refuses (a square whose scale grows to 1e200, its transform not finite in float32 from
+/// some frame on, refused there as production refuses it) are counted, not timed; the run says it
+/// is incomplete and exits 1.
 TEST(SceneTool, CostAndRecordFormCountRefusedFramesApart) {
   Package s;
   Spans span{s, {}};
-  const auto view = s.group();
-  s.pkg->composition->view_group = view;
-  const auto far = s.path(view, unit_square());
-  styled(s, far);
-  s.tween(far, P::Translation, span(0, 20), constant({0, 0, 0}), constant({2000, 0, 0}));
+  const auto square = s.path(0, unit_square());
+  styled(s, square);
+  s.tween(square, P::Scale, span(0, 20), constant({1, 1, 1}), constant({1e200, 1e200, 1}));
   span.finish(24);
   auto built = build(s);
   ASSERT_TRUE(built);
@@ -96,12 +95,69 @@ TEST(SceneTool, CostAndRecordFormCountRefusedFramesApart) {
   EXPECT_TRUE(c.started && c.exit_code == 1) << line_of(cost) << ": exit " << c.exit_code << "\n" << c.out;
   EXPECT_NE(c.out.find("\"complete\": false"), std::string::npos) << c.out;
   EXPECT_EQ(c.out.find("\"n1_refused\": 0,"), std::string::npos) << c.out;
-  EXPECT_NE(c.out.find("\"production_refused\": {\"snapshot\": 0,"), std::string::npos) << c.out;
+  EXPECT_EQ(c.out.find("\"production_refused\": {\"snapshot\": 0,"), std::string::npos) << c.out;
   const std::vector<std::string> form{PLD_SCENE_TOOL, "record-form", file.path()};
   const Ran f = run_program(form);
   EXPECT_TRUE(f.started && f.exit_code == 1) << line_of(form) << ": exit " << f.exit_code << "\n" << f.out;
   EXPECT_NE(f.out.find("\"complete\": false"), std::string::npos) << f.out;
   EXPECT_EQ(f.out.find("\"refused\": 0,"), std::string::npos) << f.out;
+}
+
+/// A number that follows `key` in `out` after `from` (-1 when there is none).
+long long number_after(const std::string& out, const std::string& from, const std::string& key) {
+  const std::size_t at = out.find(from);
+  if (at == std::string::npos) return -1;
+  const std::size_t k = out.find("\"" + key + "\": ", at);
+  if (k == std::string::npos) return -1;
+  return std::atoll(out.c_str() + k + key.size() + 4);
+}
+
+/// cost gives the frame a root mover crosses the whole list on by itself, apart from the average
+/// over every frame after the first: 60 squares at the roots and a 61st whose ZIndex tweens from -1
+/// to 1 over 24 frames, crossing them all once, at the run's middle, where every leaf after its old
+/// place (the whole list, a single group) is hashed again.
+TEST(SceneTool, CostGivesTheFrameARootMoverCrossesTheListOnApart) {
+  Package s;
+  Spans span{s, {}};
+  for (int i = 0; i < 60; ++i) {
+    const auto square = s.path(0, unit_square());
+    styled(s, square);
+    s.base(square, P::Translation, constant({0.01 * i, 0, 0}));
+  }
+  const auto mover = s.path(0, unit_square());
+  styled(s, mover);
+  s.tween(mover, P::ZIndex, span(0, 24), constant({-1}), constant({1}));
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const PackageFile file(built->file);
+  ASSERT_FALSE(file.path().empty());
+  const std::vector<std::string> cost{PLD_SCENE_TOOL, "cost", file.path()};
+  const Ran c = run_program(cost);
+  ASSERT_TRUE(c.ok()) << line_of(cost) << ": exit " << c.exit_code << "\n" << c.out;
+  const std::string most = "\"most_leaves_hashed\"";
+  const long long frame = number_after(c.out, most, "frame");
+  EXPECT_GE(frame, 11) << c.out;
+  EXPECT_LE(frame, 13) << c.out;
+  EXPECT_GE(number_after(c.out, most, "leaves_hashed"), 15) << c.out;  // 61 records, four to a leaf
+  EXPECT_EQ(number_after(c.out, most, "groups_hashed"), 1) << c.out;
+  EXPECT_GE(number_after(c.out, "\"slowest\"", "frame"), 1) << c.out;
+  // The two workers take the same frames: the timed one every frame the describing one times after
+  // its first, and each one's whole frame printed beside the other's.
+  const long long described = number_after(c.out, "\"frames_timed\"", "n1_describe");
+  EXPECT_EQ(described, 24) << c.out;
+  EXPECT_EQ(number_after(c.out, "\"n1_steps_per_frame\"", "frames"), described - 1) << c.out;
+  EXPECT_NE(c.out.find("\"timed\": {\"frame_ms\": "), std::string::npos) << c.out;
+  EXPECT_NE(c.out.find("\"describing\": {\"frame_ms\": "), std::string::npos) << c.out;
+  // The whole frame's split: every part a clock inside describe's, so what none covers is not
+  // negative; a rank moves the mover's place, not its record, so no record is made.
+  const std::string split = "\"n1_frame_split_ms\"";
+  const std::size_t rest = c.out.find("\"rest\": ", c.out.find(split));
+  ASSERT_NE(rest, std::string::npos) << c.out;
+  EXPECT_GE(std::atof(c.out.c_str() + rest + 8), 0.0) << c.out;
+  const std::size_t made = c.out.find("\"records_made\": ", c.out.find(split));
+  ASSERT_NE(made, std::string::npos) << c.out;
+  EXPECT_EQ(std::atof(c.out.c_str() + made + 16), 0.0) << c.out;
 }
 
 }  // namespace

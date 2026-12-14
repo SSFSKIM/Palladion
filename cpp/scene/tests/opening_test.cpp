@@ -6,6 +6,8 @@
 // bound and control, and a scene that outlives its first caller's buffer.
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -222,6 +224,46 @@ TEST(SceneOpening, AFailedOpenWakesItsWaiterAndTheKeyOpensAgain) {
   EXPECT_EQ(calls.load(), 2);
   EXPECT_EQ(cache.counts().opened, 1u);
   EXPECT_EQ(cache.counts().entries, 1u);
+}
+
+/// The cache's test hook (`published`) throwing while a second caller waits on the key: the opener
+/// and the waiter both get the exception. The hook runs after the opening has ended, so a throw
+/// there must still wake the opening's waiters; a waiter left waiting is a defect this test names
+/// and ends the process on (it cannot be joined).
+TEST(SceneOpening, AHookThatThrowsWakesTheWaiter) {
+  auto sheet = sheets();
+  const std::vector<std::uint8_t>& bytes = sheet[1].second->file;
+  SceneCache* cache = nullptr;
+  SceneCache c(
+      8,
+      [&](std::span<const std::uint8_t> b, ir::Diagnostics& d, const OpenOptions& options) {
+        while (cache->counts().hits == 0) std::this_thread::yield();  // the other caller has joined the key
+        return OpenedScene::open(std::vector<std::uint8_t>(b.begin(), b.end()), d, options);
+      },
+      [] { throw std::runtime_error("the hook failed"); });
+  cache = &c;
+  // Two callers of one key: whichever registers it first opens it, holding in the opener until the
+  // other has joined; each must leave with the hook's exception.
+  std::atomic<int> threw{0}, done{0};
+  auto call = [&] {
+    ir::Diagnostics d;
+    try {
+      c.open(bytes, d);
+    } catch (const std::runtime_error&) {
+      threw.fetch_add(1);
+    }
+    done.fetch_add(1);
+  };
+  std::thread one(call), two(call);
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+  while (done.load() < 2 && std::chrono::steady_clock::now() < until) std::this_thread::yield();
+  if (done.load() < 2) {
+    std::fprintf(stderr, "AHookThatThrowsWakesTheWaiter: the waiter was never woken\n");
+    std::_Exit(1);
+  }
+  one.join();
+  two.join();
+  EXPECT_EQ(threw.load(), 2);
 }
 
 /// D8's creation count under a clear() at the moment an open ends: the caller that opened a key
@@ -518,7 +560,7 @@ TEST(SceneOpening, WhatRealizedGivesOutlivesTheSlotsBeingEmptied) {
   o->empty_slots();
   { Worker w(o); }  // nothing else holds the old generation now
   std::uint64_t seen = 0;
-  for (const Draw2* x : r.draws) seen += x->leaf.bytes[0] + std::uint64_t(x->color[3] > 0);
+  for (const Draw2* x : r.draws) seen += x->geometry.hash.bytes[0] + std::uint64_t(x->color[3] > 0);
   for (const Path32* p : r.paths) seen += p->points.size();
   EXPECT_GT(seen, 0u);
   // The generation itself stays alive while what realized() gave is held.

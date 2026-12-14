@@ -156,6 +156,9 @@ class OpenedScene {
 struct WorkerOptions {
   std::size_t memo_entries = std::size_t(1) << 14;
   std::size_t memo_bytes = std::size_t(64) << 20;
+  /// For measurement only (pld-scene cost): every evaluation step timed by its class (a transform
+  /// or paint step of a node under the view group, or any other), at a steady-clock read per step.
+  bool time_steps = false;
 };
 
 /// What a worker did, counted since it was made.
@@ -171,11 +174,47 @@ struct WorkerCounts {
   std::uint64_t overlay_hash_ns = 0;  // of which the overlay steps' hashes over their leaves
   std::uint64_t overlay_groups = 0;         // the overlay steps' leaf groups (L2), all of them
   std::uint64_t overlay_groups_hashed = 0;  // of which hashed again: the rest kept from the scene's previous instant
-  /// Frames refused because a draw is past K5.d's switch (D11's guard until M3b carries the
-  /// re-based form): trunk's writer writes them, N1 names them, and a comparison counts them apart.
-  std::uint64_t refused_past_switch = 0;
+  /// Under the self-check: the composed values compared with production under the bound (D18),
+  /// and the largest difference seen over its bound.
+  std::uint64_t composed_values = 0;
+  double largest_composed_ratio = 0;
+  std::uint64_t overlay_leaves_hashed = 0;  // leaves of four records made (D18): a whole group's, or a record's written again
+  /// The overlay steps' paint walks (D6): the items they visited (a run of resident nodes, a node,
+  /// a visibility check, a mover's insertion), never one per visible resident draw; the movers (a
+  /// node whose ZIndex or PaintRank can vary) placed among their siblings from their scene's rank;
+  /// and the overlay steps whose paint order took no rank from their scene (no mover, or each
+  /// mover's place kept from the scene's previous instant: D6's fast path with the settled rank).
+  std::uint64_t paint_visits = 0;
+  std::uint64_t movers_placed = 0;
+  std::uint64_t overlay_steps_settled = 0;
+  std::uint64_t mover_comparisons = 0;  // key comparisons placing movers and ordering them at one position
+  /// Draws in view written own at exceptional values (D18; compare.h's range: a factor of the header
+  /// or of the record below the group outside the budgets), counted per node written; 0 on the corpus.
+  std::uint64_t own_by_range = 0;
+  /// compare.h's range tests: the header's, once per step scene (and the resident scene's), and a
+  /// record's, once per draw in view written; with WorkerOptions::time_steps, their steady-clock time.
+  std::uint64_t range_header_tests = 0, range_record_tests = 0;
+  std::uint64_t range_ns = 0;
+  /// Reads made deciding whether overlay steps carry a header (a draw's place, or a resident node's
+  /// or run's presence made with its records): what the walk visits, not one per resident draw.
+  std::uint64_t presence_reads = 0;
+  std::uint64_t curves_cut = 0;  // clipped curves cut to the view (drawn_path), not taken from a memo
+  /// The evaluation steps run, by class: [0] a transform step and [1] a paint step of a node under
+  /// the view group (which a draw in view's record does not read once written), [2] any other;
+  /// and, with WorkerOptions::time_steps, their steady-clock time (each including one clock read).
+  std::uint64_t steps_by_class[3] = {};
+  std::uint64_t steps_ns_by_class[3] = {};
+  std::uint64_t advance_ns = 0;  // every scene advance's steps, timed as a whole (untimed figures)
+  /// Untimed figures beside advance_ns: finding which steps run again between two instants and
+  /// clearing the scene's reads (`varies_ns`), and the view and 3D sections (`sections_ns`).
+  std::uint64_t varies_ns = 0, sections_ns = 0;
+  /// The walk's checks on a record kept as moved (Writer::still_holds), and of them the K5.d cheap
+  /// test at their end (keeps_plain); with WorkerOptions::time_steps, their time (each including one
+  /// clock read).
+  std::uint64_t still_holds_calls = 0, still_holds_ns = 0, keeps_plain_calls = 0, keeps_plain_ns = 0;
   MemoCounts geometry;  // a geometry step's whole effect (D7's first-level memo)
   MemoCounts narrow;    // the narrowing to float32, with the cut to the view
+  MemoCounts cut;       // a clipped curve's cut to the view and its bounds (D11), across frames
   MemoCounts lattice;   // a lattice's lines for a view
 };
 
@@ -189,10 +228,15 @@ class Worker {
   /// The description of `frame` under the preset's `shutter_steps`, or nothing with the
   /// diagnostics SceneEvaluator::snapshot gives for the frame (D15): SNAPSHOT_INVALID for a frame
   /// out of range or zero steps, PLOT_UNRESOLVED, SNAPSHOT_INVALID for a transform that is not
-  /// finite. Until M3b, also N1's own refusal of a frame with a draw past K5.d's switch, which
-  /// trunk writes (SCHEMA_MEMBER_UNIMPLEMENTED, naming the nodes; counts().refused_past_switch).
+  /// finite.
   std::shared_ptr<const FrameDescription> describe(std::int64_t frame, std::uint32_t shutter_steps,
                                                    ir::Diagnostics& diagnostics);
+
+  /// The description's oracle (D4, D18): the frame's full evaluation at every shutter step, written
+  /// by the same writer with nothing kept, no memo and no resident record, in the paint order of
+  /// the sort-everything walk. Nothing for a frame describe() refuses before evaluating, or one the
+  /// writer refuses; describe() equals it byte for byte, entities included.
+  std::shared_ptr<const FrameDescription> describe_oracle(std::int64_t frame, std::uint32_t shutter_steps) const;
 
   /// Its counters, the memos' included.
   WorkerCounts counts() const;
@@ -203,6 +247,24 @@ class Worker {
   /// framed products, its kept records and the narrowed geometry they hold, and its scratch; each
   /// allocation once, and none a memo holds, since counts() gives the memos'.
   std::size_t state_bytes() const;
+
+  /// state_bytes() by what holds it (their sum is state_bytes()), for the bound on a worker's
+  /// state: the state's fixed part, and per shutter-step scene its evaluated nodes, their paths,
+  /// the kept records' slots, the records themselves and their narrowed paths, and the list's
+  /// leaves, groups and pieces.
+  struct StateParts {
+    std::size_t fixed = 0;           // the state, its scenes' slots, the resident view's tables, scratch
+    std::size_t step_scenes = 0;     // shutter-step scenes made
+    std::size_t nodes = 0;           // every step scene's evaluated nodes (own nodes only), reads, framed products
+    std::size_t node_paths = 0;      // the paths those nodes hold that the resident scene does not
+    std::size_t slots = 0;           // per draw slot: Kept::Node, dirty, moved; identities, local_at, movers
+    std::size_t records = 0;         // the kept records' blocks (Draw2)
+    std::size_t record_paths = 0;    // the narrowed paths those records hold
+    std::size_t lists = 0;           // the list's leaves, groups and pieces
+    std::size_t owned_nodes = 0, draw_slots = 0;  // per step scene
+    std::size_t kept_records = 0;  // over every step scene
+  };
+  StateParts state_parts() const;
 
  private:
   struct State;
