@@ -63,20 +63,25 @@ class ValueTracker(Mobject):
     @property
     def base(self):
         """The number the tracker starts from (its base value, whatever clips move it)."""
+        if _step.get() is not None:
+            from palladion.animation.updaters import UpdaterRefused
+
+            raise UpdaterRefused("ValueTracker.base is the construction value, not the frame's; use get_value()")
         return self._of(tuple(fold(c) for c in self.node.base("value")))
 
     def set_value(self, value):
         self._set_tracked(self._components(value))
         return self
 
+    def _current_value(self):
+        return self.get_value() if _step.get() is not None or is_view(self) else self.base
+
     def increment_value(self, d_value):
-        current = self._get_tracked() if _step.get() is not None or is_view(self) else tuple(fold(c) for c in self.node.base("value"))
-        self.set_value(self._of(current) + d_value)
+        self.set_value(self._current_value() + d_value)
         return self
 
     def _apply(self, op, other):
-        current = self._get_tracked() if _step.get() is not None or is_view(self) else tuple(fold(c) for c in self.node.base("value"))
-        return self.set_value(op(self._of(current), other))
+        return self.set_value(op(self._current_value(), other))
 
     def __iadd__(self, d_value):
         return self._apply(operator.add, d_value)
@@ -100,6 +105,8 @@ class ValueTracker(Mobject):
         return self._apply(operator.pow, d_value)
 
     def __repr__(self) -> str:
+        if _step.get() is not None:
+            return super().__repr__()
         return f"{type(self).__name__}({self.base!r})"
 
 

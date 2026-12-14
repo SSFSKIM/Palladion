@@ -482,3 +482,38 @@ def test_refused_read_cannot_be_swallowed_by_an_updater():
 
     with pytest.raises(UpdaterRefused, match="d: no row"):
         step(f, run, d, source=Position(None))
+
+
+def test_private_raw_points_cannot_escape_as_a_stale_mutable_array():
+    d = dot("d")
+    p = d.points.copy()
+
+    def raw(m):
+        m._pts[0, 0] = 99.
+
+    with pytest.raises(UpdaterRefused, match="_pts"):
+        step(d, raw)
+    np.testing.assert_array_equal(d.points, p)
+
+
+@pytest.mark.parametrize("name", ["z_index", "visible"])
+def test_noninterpolated_state_cannot_expose_unserved_base(name):
+    d = dot("d")
+
+    class Unknown(bake._Working):
+        def read(self, n, prop):
+            return None if prop == name else super().read(n, prop)
+
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ"):
+        step(d, lambda m: m.set_x(1. if getattr(m, name) else -1.), source=Unknown(None))
+
+
+def test_masked_m1_read_cannot_use_base_tracker():
+    t, d = ValueTracker(2.), dot("d")
+
+    class Unknown(bake._Working):
+        def read(self, n, prop):
+            return None if prop == "value" else super().read(n, prop)
+
+    with pytest.raises((DiagnosticError, UpdaterRefused), match="base|BAKE_ANIMATED_READ"):
+        step(d, lambda m: m.set_x(t.base), t, source=Unknown(None))

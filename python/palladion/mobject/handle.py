@@ -106,6 +106,8 @@ class Mobject(Placement, StyleMixin):
     @property
     def visible(self):
         """What was authored: `True` unless set; a bool or a boolean expression."""
+        if (f := _step.get()) is not None and self.node is not None:
+            return bool(f.get(self, "visible"))
         return self.__dict__.get("_visible", True)
 
     @visible.setter

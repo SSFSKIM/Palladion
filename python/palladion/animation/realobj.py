@@ -216,17 +216,19 @@ class _Field:
         d = object.__getattribute__(h, "__dict__")
         f = step.get()
         if f is not None:
-            if self.name == "node":
+            if self.name != "sheen_direction":
                 caller = sys._getframe(1)
                 while caller.f_code.co_name == "__getattribute__":
                     caller = caller.f_back
                 if not updaters._internal(caller.f_code.co_filename):
+                    if self.name != "node":
+                        raise UpdaterRefused(f"a baked call reads SDK state {self.name} of {h!r}; use its getters")
                     fn = bake._STEP.fn
                     site = (caller.f_code.co_filename, caller.f_lineno)
                     raise UpdaterRefused(f"{_updater_name(fn)} reaches the node behind {h!r} at {_where(site)} "
                                          "while it steps; a node holds compile state. Change and read the object "
                                          "through its methods (set_x, get_x, set_fill, ...).")
-            elif self.name in ("_style", "_background", "sheen_direction", "_members_view"):
+            if self.name in ("_style", "_background", "sheen_direction", "_members_view"):
                 key = (id(h), self.name)
                 if key not in f.extra and self.name in d:
                     v = d[self.name]

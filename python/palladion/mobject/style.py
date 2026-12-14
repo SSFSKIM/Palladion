@@ -343,6 +343,8 @@ class StyleMixin:
     @property
     def z_index(self):
         """The node's (what the package draws at); a collection's own, which has no node."""
+        if (f := _step.get()) is not None and self.node is not None:
+            return f.get(self, "z_index")
         return self._z_index if self.node is None else self.node.base("z_index")
 
     @z_index.setter
