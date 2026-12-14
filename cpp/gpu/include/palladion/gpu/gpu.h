@@ -978,8 +978,8 @@ public:
     // submission's completion (onComplete, wait).
     virtual void onDone(std::function<void(const Completion&)> fn) = 0;
     // The bytes of a Readback slot, only when every submission that wrote it has completed and none failed or was
-    // invalidated. Readable inside the onSegment hook of the segment that holds its last write, which is where an owner
-    // reads it to give its verdict, and in the hooks of the recording's later segments. Empty otherwise, and empty for
+    // invalidated. Readable only inside the onSegment hook of the segment that holds its last write, on the thread
+    // running that hook, which is where an owner reads it to give its verdict. Empty otherwise, and empty for
     // every slot once the recording's last segment has been delivered (before its onDone hook runs), a slot its frame
     // keeps included: its memory is the frame's again, to be reused or written by a later graph. It takes the device's
     // lock for the state check and copies nothing: the span is the slot's own memory, valid only until the hook that
