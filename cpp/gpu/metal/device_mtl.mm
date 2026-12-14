@@ -664,6 +664,13 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
                                 "; MTL_SHADER_VALIDATION=" + (shader.empty() ? std::string("(unset)") : shader) +
                                 "; device class " + cls;
     }
+    // Under any validation the device states (validationRead, which the timed rows read too), every command buffer is
+    // fresh: none is pooled for reuse. Metal's validation layer keeps a heap-usage table on an MTL4CommandBuffer across
+    // reuse, and at a later commit it messages a heap released since: a fault in the tool on a legal sequence (Apple
+    // documents reuse). A local standalone of fifteen cases showed it: reuse faults in every order tried, a fresh
+    // buffer per commit never does, and reuse without validation (with zombies on) is clean. Without validation the
+    // pool serves, and HeapChurn's unvalidated arm runs that path.
+    if (validationRead.on()) freeCommandBuffers.keepNothing();
     if (opt.validation && !(apiValidation && envOn("MTL_SHADER_VALIDATION")))
         return fail("validation asked for, and MTL_DEBUG_LAYER=1 and MTL_SHADER_VALIDATION=1 are not both set for this "
                     "process (Metal reads them when the process starts)");
@@ -1229,7 +1236,9 @@ id<MTL4CommandAllocator> MtlBackend::takeAllocator() {
 id<MTL4CommandBuffer> MtlBackend::takeCommandBuffer() {
     std::lock_guard<std::mutex> l(m);
     if (id<MTL4CommandBuffer> c = freeCommandBuffers.take()) return c;
-    return countDriver(DriverOp::Made, DriverClass::CommandBuffer), [device newCommandBuffer];
+    countDriver(DriverOp::Made,
+                freeCommandBuffers.keepsNothing() ? DriverClass::ValidationCommandBuffer : DriverClass::CommandBuffer);
+    return [device newCommandBuffer];
 }
 id<MTL4ArgumentTable> MtlBackend::takeTable(bool render) {
     if (!apiValidation) {
@@ -1266,7 +1275,7 @@ void MtlBackend::giveBack(id<MTL4CommandAllocator> a, std::vector<Piece>& pieces
     if (a) freeAllocators.give(a);
     for (Piece& p : pieces) {
         recycledUncommitted += !p.committed;  // testing (testkit::commandBuffersRecycledUncommitted): stays 0
-        freeCommandBuffers.give(p.cmd);
+        if (!freeCommandBuffers.give(p.cmd)) countDriver(DriverOp::Released, DriverClass::ValidationCommandBuffer);
     }
     if (t && !apiValidation) freeTables[0].give(t);  // a list's table serves either kind of encoder
     for (id<MTLBuffer> c : chunks) freeChunks.give(c);

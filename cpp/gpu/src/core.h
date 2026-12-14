@@ -107,10 +107,10 @@ inline bool framePath(Role r) {
 enum class DriverOp : uint8_t { Made, Released, Residency };
 enum class DriverClass : uint8_t {
     Memory, Buffer, Texture, TextureView, CommandBuffer, CommandPool, ArgumentTable, ValidationArgumentTable, PushChunk,
-    QueryPool, ResidencySet,
+    QueryPool, ResidencySet, ValidationCommandBuffer,
 };
-inline constexpr size_t kDriverClasses = 11;
-static_assert(size_t(DriverClass::ResidencySet) + 1 == kDriverClasses, "kDriverClasses counts every class");
+inline constexpr size_t kDriverClasses = 12;
+static_assert(size_t(DriverClass::ValidationCommandBuffer) + 1 == kDriverClasses, "kDriverClasses counts every class");
 void countDriver(DriverOp, DriverClass, uint64_t n = 1);
 void countEncoder();
 struct DriverCounts {

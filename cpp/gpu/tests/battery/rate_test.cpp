@@ -70,7 +70,7 @@ TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath
             L.runWorkers({A}, 2 * depth + 4, depth, workers);
             ASSERT_FALSE(L.failed) << L.why;
             warmed += 2 * depth + 4;
-            lastBlock = testkit::driverCounts().onFramePathExcept(testkit::DriverClass::ValidationArgumentTable);
+            lastBlock = testkit::driverCounts().onFramePathExceptValidation();
         }
         EXPECT_EQ(lastBlock, 0u) << "depth " << depth << ", workers " << workers << ": the warm-up never settled ("
                                  << warmed << " frames)";

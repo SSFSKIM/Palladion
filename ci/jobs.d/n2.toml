@@ -81,6 +81,17 @@ run = 'PALLADION_GPU_FRAME_CHURN=1 cpp/gpu/testkit/run_battery.sh build/release/
 timeout = 10
 
 [[job]]
+# On demand (no group: `tools/gate run gpu-heap-churn --host mac`): HeapChurn (basics_test.cpp), Metal's command buffers
+# across heaps the backend releases, about 3.5 GiB of frames on one device. The validated arm runs on fresh command
+# buffers (Metal's validation layer faults on a reused one after a heap it used was released); the unvalidated arm runs
+# the pooled path with zombies on, so a message to a released object would fault by name.
+name = "gpu-heap-churn"
+hosts = ["mac"]
+needs = ["build"]
+run = 'export PALLADION_GPU_HEAP_CHURN=1 PALLADION_REQUIRE_GPU=1 PALLADION_GPU_EXECUTOR=metal PALLADION_GPU_ARTIFACTS="$PALLADION_ARTIFACTS" && MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert build/release/cpp/gpu/tests/pld_gpu_battery --gtest_filter="HeapChurn.*" && PALLADION_GPU_NO_VALIDATION=1 NSZombieEnabled=YES build/release/cpp/gpu/tests/pld_gpu_battery --gtest_filter="HeapChurn.*"'
+timeout = 10
+
+[[job]]
 # On demand (no group: `tools/gate run gpu-derivation-cpu`; request 3 of the plan). The battery's lavapipe arm on the
 # `linux` role, where no GPU is: Mesa 25.3.6's lavapipe with one patch (deps.d/n2.lock, the extra cpu-vulkan, built on
 # that machine by `tools/bootstrap --extra cpu-vulkan`), the Vulkan SDK's loader and validation layers from the install.

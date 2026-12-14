@@ -22,17 +22,21 @@ namespace palladion::gpu::battery {
 // than the pools' 16 MiB floors, so the idle point has something to trim.
 inline constexpr uint32_t kN = 1u << 20;
 
-// The driver calls of a steady loop on a frame's path, by class (testkit.h, DriverClass): none of any class but one.
-// Metal under its API validation layer takes a fresh argument table for each encoder and never pools it, so there the
-// validation tables made equal the encoders begun exactly; everywhere else (Vulkan, an unvalidated Metal device, a
-// trace device) they are zero as well. A trace device counts only memory and textures: no CPU flow can show a
+// The driver calls of a steady loop on a frame's path, by class (testkit.h, DriverClass): none of any class but the two
+// validation-only ones. Metal under its API validation layer takes a fresh argument table for each encoder and never
+// pools it, so there the validation tables made equal the encoders begun exactly; under any validation it takes a fresh
+// command buffer for each it records (the layer's defect on a reused one), so there some are made and released; everywhere
+// else (Vulkan, an unvalidated Metal device, a trace device) both are zero as well. A trace device counts only memory and textures: no CPU flow can show a
 // per-encoder object made on Metal's frame path, only a Metal device's validated and cost passes do.
 inline void expectSteadyCounts(Device& d, const testkit::DriverCounts& c, const std::string& where) {
     using testkit::DriverClass;
     const bool metal = testkit::runsKernels(d) && d.facts().backend == Backend::Metal;
     const uint64_t tables = c.madeOnFramePath(DriverClass::ValidationArgumentTable);
-    EXPECT_EQ(c.onFramePathExcept(DriverClass::ValidationArgumentTable), 0u) << where << ": " << c.describe();
+    const uint64_t fresh = c.madeOnFramePath(DriverClass::ValidationCommandBuffer);
+    EXPECT_EQ(c.onFramePathExceptValidation(), 0u) << where << ": " << c.describe();
     EXPECT_EQ(tables, metal && d.validationState().api ? c.encodersOnFramePath() : 0u) << where << ": " << c.describe();
+    if (metal && d.validationState().on()) EXPECT_GT(fresh, 0u) << where << ": no fresh command buffer under validation";
+    else EXPECT_EQ(fresh, 0u) << where << ": " << c.describe();
     if (metal) EXPECT_GT(c.encodersOnFramePath(), 0u) << where << ": no encoder counted";
 }
 // The log's line of the same counts: every class made or released on a frame's path, the validation tables always.
@@ -42,7 +46,9 @@ inline void printSteadyCounts(const char* arm, const testkit::DriverCounts& c) {
     for (size_t k = 0; k < testkit::kDriverClasses; ++k) {
         const auto cls = DriverClass(k);
         const uint64_t made = c.madeOnFramePath(cls), released = c.releasedOnFramePath(cls);
-        if (!made && !released && cls != DriverClass::ValidationArgumentTable) continue;
+        if (!made && !released && cls != DriverClass::ValidationArgumentTable &&
+            cls != DriverClass::ValidationCommandBuffer)
+            continue;
         classes += (classes.empty() ? "" : "; ") + std::string(testkit::driverClassName(cls)) + " made " +
                    std::to_string(made) + " released " + std::to_string(released);
     }

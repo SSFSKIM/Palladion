@@ -355,6 +355,7 @@ const char* driverClassName(DriverClass c) {
         case DriverClass::PushChunk: return "push chunk";
         case DriverClass::QueryPool: return "query pool";
         case DriverClass::ResidencySet: return "residency set";
+        case DriverClass::ValidationCommandBuffer: return "validation command buffer";
     }
     return "?";
 }
@@ -367,6 +368,10 @@ uint64_t DriverCounts::releasedOnFramePath(DriverClass c) const { return framePa
 uint64_t DriverCounts::encodersOnFramePath() const { return framePathSum(encoders); }
 uint64_t DriverCounts::onFramePathExcept(DriverClass c) const {
     return onFramePath() - madeOnFramePath(c) - releasedOnFramePath(c);
+}
+uint64_t DriverCounts::onFramePathExceptValidation() const {
+    const DriverClass v = DriverClass::ValidationCommandBuffer;
+    return onFramePathExcept(DriverClass::ValidationArgumentTable) - madeOnFramePath(v) - releasedOnFramePath(v);
 }
 
 std::string DriverCounts::describe() const {

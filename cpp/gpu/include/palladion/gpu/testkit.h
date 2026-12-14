@@ -189,15 +189,17 @@ enum class Role : uint8_t { Other, Admitting, Recording, Committing, Submitting,
 inline constexpr size_t kRoles = 7;
 // Each count is of a class. ValidationArgumentTable: Metal under its API validation layer takes a fresh argument table
 // for each encoder and never pools it (a pooled one carries another pass's bindings, which the layer reports), so
-// there one is made for each encoder begun; ArgumentTable: the pooled ones otherwise. ResidencySet: Metal's set
+// there one is made for each encoder begun; ArgumentTable: the pooled ones otherwise. ValidationCommandBuffer: Metal
+// under any validation takes a fresh command buffer for each it records and never pools it (the layer's defect on a
+// reused one: freshCommandBuffers, device_mtl.mm); CommandBuffer: the pooled ones otherwise. ResidencySet: Metal's set
 // changed or committed (the residency counts). A trace device counts Memory (allocate and free) and Texture (place
 // and unplace): it has no driver, so nothing of the other classes and no encoders.
 enum class DriverClass : uint8_t {
     Memory, Buffer, Texture, TextureView, CommandBuffer, CommandPool, ArgumentTable, ValidationArgumentTable, PushChunk,
-    QueryPool, ResidencySet,
+    QueryPool, ResidencySet, ValidationCommandBuffer,
 };
-inline constexpr size_t kDriverClasses = 11;
-static_assert(size_t(DriverClass::ResidencySet) + 1 == kDriverClasses, "kDriverClasses counts every class");
+inline constexpr size_t kDriverClasses = 12;
+static_assert(size_t(DriverClass::ValidationCommandBuffer) + 1 == kDriverClasses, "kDriverClasses counts every class");
 const char* driverClassName(DriverClass);
 struct DriverCounts {
     uint64_t made[kRoles] = {}, released[kRoles] = {}, residency[kRoles] = {};  // every class
@@ -209,6 +211,9 @@ struct DriverCounts {
     uint64_t releasedOnFramePath(DriverClass) const;
     uint64_t encodersOnFramePath() const;
     uint64_t onFramePathExcept(DriverClass) const;  // every other class's made and released, and residency
+    // Every class's made and released but the validation-only ones (ValidationArgumentTable, ValidationCommandBuffer),
+    // and residency: what a steady loop's frame path holds at zero on every device.
+    uint64_t onFramePathExceptValidation() const;
     std::string describe() const;  // every nonzero count, by class and role
 };
 DriverCounts driverCounts();

@@ -3,6 +3,7 @@
 // staged copy's command buffer given back by both the completion and the copy): that was the backend's bookkeeping of
 // who owns a buffer, which has no CPU counterpart; the fatal turns any such defect into a named stop.
 #include "../src/pools.h"
+#include "palladion/gpu/gpu.h"
 
 #include <gtest/gtest.h>
 
@@ -58,6 +59,24 @@ TEST(PoolsDeathTest, AnIndexFreedTwiceOrNeverHandedOutIsANamedFatal) {
             p.give(2);
         },
         "palladion gpu: test slots: 0x2 freed but never handed out");
+}
+
+// Metal's command buffers (device_mtl.mm): under any validation the device states, the pool keeps nothing, so every
+// take finds it empty and a fresh buffer is made, and each given back is let go (give answers false); otherwise a buffer
+// given back is the next one taken.
+TEST(Pools, APoolThatKeepsNothingUnderValidationHandsOutNothingItWasGiven) {
+    for (const bool api : {false, true})
+        for (const bool shader : {false, true}) {
+            ValidationState v;
+            v.api = api, v.shader = shader;
+            Pool p("command buffers");
+            if (v.on()) p.keepNothing();
+            const bool kept = p.give(handle(1));
+            EXPECT_EQ(kept, !v.on()) << "api " << api << ", shader " << shader;
+            EXPECT_EQ(p.take().v, v.on() ? 0u : handle(1).v) << "api " << api << ", shader " << shader;
+            EXPECT_EQ(p.keys().size(), 0u);
+            if (v.on()) EXPECT_TRUE(p.empty());
+        }
 }
 
 TEST(Pools, AHandleTakenAndGivenAgainIsAccepted) {

@@ -94,12 +94,19 @@ public:
         held_.erase(Key{}(h));
         return h;
     }
-    void give(H h) {
+    // Whether it was kept: a pool that keeps nothing answers false, and the caller lets the handle go.
+    bool give(H h) {
         const uint64_t k = Key{}(h);
         if (k == 0) poolFatal(name_, "(a null handle) given back", 0);
+        if (keepsNothing_) return false;
         if (!held_.insert(k)) poolFatal(name_, "given back while already in the pool", k);
         free_.push_back(std::move(h));
+        return true;
     }
+    // From here on nothing given back is kept, so every take finds it empty and the caller makes a fresh handle (Metal's
+    // command buffers under validation, device_mtl.mm). Set once, before the first give.
+    void keepNothing() { keepsNothing_ = true; }
+    bool keepsNothing() const { return keepsNothing_; }
     void clear() { free_.clear(), held_.clear(); }
     size_t size() const { return free_.size(); }
     bool empty() const { return free_.empty(); }
@@ -112,6 +119,7 @@ private:
     const char* name_;
     std::vector<H> free_;
     KeySet held_;
+    bool keepsNothing_ = false;
 };
 
 // A free list of dense indices in [first, cap): one bit per index handed out says whether the list holds it. take()

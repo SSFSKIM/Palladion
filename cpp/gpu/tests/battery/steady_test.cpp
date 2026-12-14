@@ -73,8 +73,8 @@ TEST(SteadyFrame, APipelinedLoopAfterABurstFreesAndCreatesNothingOnAFramesPath) 
     EXPECT_LE(idle.stagingIdleBytes, kFloor) << "the staging pool after the idle point";
     EXPECT_EQ(idle.stagingBytes, idle.stagingIdleBytes) << "no copy holds staging memory";
 
-    // Between two idle points, every validation table made is released (Metal under its API validation layer; zero
-    // elsewhere): none is kept or leaked. It rests on a list being destroyed when its submission's recording goes,
+    // Between two idle points, every validation table and every validation command buffer made is released (Metal
+    // under its validation; zero elsewhere): none is kept or leaked. It rests on a list being destroyed when its submission's recording goes,
     // after its delivery, so ~MtlList lets go of each list's last table before the idle point; a list kept alive past
     // it holding a table would read here as a table unreleased, which is not a leak.
     testkit::resetDriverCounts();
@@ -83,14 +83,18 @@ TEST(SteadyFrame, APipelinedLoopAfterABurstFreesAndCreatesNothingOnAFramesPath) 
     ASSERT_TRUE(reclaimedSince(*d, idle.runs)) << "the reclaim step did not run at the second idle point";
     const testkit::DriverCounts v = testkit::driverCounts();
     const size_t vt = size_t(testkit::DriverClass::ValidationArgumentTable);
-    uint64_t made = 0, released = 0, encoders = 0;
-    for (size_t r = 0; r < testkit::kRoles; ++r)
+    const size_t vc = size_t(testkit::DriverClass::ValidationCommandBuffer);
+    uint64_t made = 0, released = 0, encoders = 0, cmdMade = 0, cmdReleased = 0;
+    for (size_t r = 0; r < testkit::kRoles; ++r) {
         made += v.madeOf[vt][r], released += v.releasedOf[vt][r], encoders += v.encoders[r];
+        cmdMade += v.madeOf[vc][r], cmdReleased += v.releasedOf[vc][r];
+    }
     std::printf("[gpu-battery] %s: between two idle points: validation argument tables made %llu, released %llu; "
-                "encoders %llu\n",
+                "encoders %llu; validation command buffers made %llu, released %llu\n",
                 testkit::executor().c_str(), (unsigned long long)made, (unsigned long long)released,
-                (unsigned long long)encoders);
+                (unsigned long long)encoders, (unsigned long long)cmdMade, (unsigned long long)cmdReleased);
     EXPECT_EQ(released, made) << v.describe();
+    EXPECT_EQ(cmdReleased, cmdMade) << v.describe();
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
