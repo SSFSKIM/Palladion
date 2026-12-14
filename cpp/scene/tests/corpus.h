@@ -5,6 +5,8 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <utility>
@@ -143,6 +145,29 @@ inline constexpr bool kSanitized = false;
 inline constexpr bool kSanitized = false;
 #endif
 
+/// Whether this run is the reduced corpus: a sanitize build with PALLADION_REDUCED_CORPUS set (to
+/// anything but empty or 0). Only the hosted runner's workflow sets it (ci/hosts.toml, ci_env): a
+/// 2-core runner whose value is a clean environment, where these two tests took 983 and 904 s of
+/// their 1,800 s bound. The gate hosts never set it and run the whole corpus, as does every release
+/// build. Reduced, every case and every fixture still runs, and so does every path kind on some
+/// fixture: each mode of verify, the self-check's walk at 1 and at 8 steps, each worker count, deal
+/// and memo setting. What is cut is how many fixtures each of those runs on (expect_same's turns,
+/// the worker grid's in AnyNumberOfWorkersInAnyOrderGiveTheSameBytes), and the larger size of the
+/// two-size sparse cases (sparse_test.cpp, large). Each cut names itself in the test's output.
+inline bool reduced_corpus() {
+  static const bool on = [] {
+    const char* v = std::getenv("PALLADION_REDUCED_CORPUS");
+    return kSanitized && v && *v && std::string(v) != "0";
+  }();
+  return on;
+}
+
+/// A reduced case's line in the test log: what ran, and what the reduction left out.
+inline void note_reduced(const std::string& what) {
+  std::printf("reduced corpus (PALLADION_REDUCED_CORPUS): %s\n", what.c_str());
+  std::fflush(stdout);
+}
+
 /// The self-check set to `on` for this object's life, then back to what it was.
 struct SelfCheckAs {
   bool was = ir::self_check();
@@ -155,6 +180,9 @@ struct SelfCheckAs {
 /// For a run of verify's modes: under the sanitizer the self-check off (the comparison with
 /// production, frame by frame, and the key partitions stay), elsewhere as it is.
 inline bool modes_self_check() { return !kSanitized && ir::self_check(); }
+
+/// The reduced corpus runs a 1/kReducedShare share of what it rotates.
+inline constexpr std::uint32_t kReducedShare = 3;
 
 /// A direct check's bar: ok() (no differing frame, no one-sided refusal, no class split or merged).
 inline ::testing::AssertionResult clean(const VerifyResult& r) {
@@ -172,13 +200,20 @@ inline std::vector<VerifyResult> expect_same(const std::string& name, const Buil
   auto e = eval::SceneEvaluator::create(*b.container, d, inputs);
   EXPECT_TRUE(e) << name << "\n" << messages(d);
   if (!e) return out;
+  // The reduced corpus (reduced_corpus) takes turns over the run's calls: the walk below at 1 step
+  // and at 8 in alternate calls; the first mode (in order at one step, whose result callers read as
+  // results[0]) on every call, and a third of the other nine in turn, so any six calls in a row
+  // walk at both step counts and run all ten modes.
+  static std::uint32_t calls = 0;
+  const std::uint32_t call = calls++;
+  const std::uint32_t walk_steps = call % 2 ? 8u : 1u, turn = call % kReducedShare;
   // The direct-store encoder (leaf4.h) writes the Encoder's bytes for every record of the fixture:
   // every overlay and card draw of every frame, at 1 and 8 shutter steps.
   if (const auto o = OpenedScene::open(b.file, d, OpenOptions{inputs})) {
     Worker w(o);
     std::size_t records = 0;
     for (std::uint32_t steps : {1u, 8u})
-      for (std::int64_t f = 0; f < e->duration(); ++f) {
+      for (std::int64_t f = 0; f < e->duration() && (!reduced_corpus() || steps == walk_steps); ++f) {
         ir::Diagnostics x;
         const auto desc = w.describe(f, steps, x);
         if (!desc) continue;
@@ -201,7 +236,13 @@ inline std::vector<VerifyResult> expect_same(const std::string& name, const Buil
   // description's oracle; the paint walk against the sort-everything walk); the ten modes run
   // with it off. Release runs the ten modes with it on.
   const SelfCheckAs modes(modes_self_check());
+  std::string ran, left;
+  std::uint32_t index = 0;
   for (const VerifyMode& m : all_modes()) {
+    const bool runs = !reduced_corpus() || index == 0 || (index - 1) % kReducedShare == turn;
+    ++index;
+    (runs ? ran : left) += (runs ? ran : left).empty() ? m.name : " " + m.name;
+    if (!runs) continue;
     ir::Diagnostics x;
     const auto r = verify(b.file, m, 0, e->duration() + 2, x, inputs);
     EXPECT_TRUE(r) << name << " " << m.name << "\n" << messages(x);
@@ -216,6 +257,9 @@ inline std::vector<VerifyResult> expect_same(const std::string& name, const Buil
                                           r->largest_composed_at);
     out.push_back(*r);
   }
+  if (reduced_corpus())
+    note_reduced(name + ": the walk at " + std::to_string(walk_steps) + " step(s), modes " + ran +
+                 "; left out the walk at " + std::to_string(9 - walk_steps) + " step(s), modes " + left);
   return out;
 }
 
