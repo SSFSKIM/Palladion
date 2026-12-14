@@ -45,14 +45,16 @@ struct Reservation {
 // An earlier frame's allocation cannot force a too-expensive dispatch.
 // A queue whose single group cannot fit gets zero capacity; a real
 // request is then observable at judgement, even when no ticket fit.
-inline Reservation reserve(const Rates& rates, Time bound, U device_limit, Counts requested) {
+// Only Apple has a hard limit. With an advisory bound, keep at least
+// one group per live class so N3 reports an overage but can still run.
+inline Reservation reserve(const Rates& rates, Time bound, U device_limit, Counts requested, bool hard = true) {
   Reservation r;
   r.max_ps = rates.fixed;
   for (U k = 0; k < requested.size(); ++k) {
     U q = std::min(device_limit, requested[k]);
     if (bound) {
       const Time available = bound > rates.fixed ? bound - rates.fixed : 0;
-      q = U(std::min<Time>(q, available / rates.group[k]));
+      q = U(std::min<Time>(q, std::max<Time>(hard ? 0 : 1, available / rates.group[k])));
     }
     r.quantum[k] = q;
     r.tickets[k] = q ? requested[k] : 0;

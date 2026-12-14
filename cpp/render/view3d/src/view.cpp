@@ -266,14 +266,10 @@ Sizes sizes(const SizeContext& c, bool apple) {
     // Cold storage is sparse even when no time bound was set. The
     // hypotheses are only first allocations: a real demand supersedes them.
     constexpr U shift[] = {5, 9, 13, 17};
-    const Bytes initial = std::min<Bytes>({limit, cold, 1 + ((pixels - 1) >> shift[k])});
+    const Bytes initial = std::min<Bytes>({limit, std::max<Bytes>(1, cold), 1 + ((pixels - 1) >> shift[k])});
     requested[k] = U(std::min(pixels, demand && demand != UINT64_MAX ? demand : initial));
   }
-  if (impossible && !apple) {
-    s.error = "tail ticket exceeds the requested dispatch bound";
-    return s;
-  }
-  const auto q = tail::reserve(cost, c.dispatch_bound_ps, limit, requested);
+  const auto q = tail::reserve(cost, c.dispatch_bound_ps, limit, requested, apple);
   Bytes cells = pixels;
   for (U k = 0; k < 4; ++k) {
     if (q.tickets[k] && !fits(q.tickets[k], 2)) {
@@ -341,6 +337,9 @@ Judgement judge_pools(U, std::span<const std::span<const std::byte>> words) {
   constexpr auto form = gpu::BumpForm::Guarded;
   if (r.nodes.overflowed(form)) j.overflowed(0, r.nodes.demand(form) / 8);
   if (r.samples.overflowed(form)) j.overflowed(1, r.samples.demand(form) / 16);
+  // Missing links can move a pixel to a different class. Do not teach
+  // queue capacities (or condemn a class) until the fill is complete.
+  if (r.nodes.overflowed(form)) return j;
   for (U i = 0; i < 4; ++i) {
     const auto& q = r.queues[i];
     if (q.overflowed(form)) j.overflowed(2 + i, q.capacity ? q.demand(form) / 2 : UINT64_MAX);

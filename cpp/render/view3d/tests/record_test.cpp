@@ -135,6 +135,9 @@ struct Pools {
         if (fault == Fault::NodeAndEdge) {
           report[0] = report[1];
           report[2] = 24;  // three more fragments
+          // Queue demand from the incomplete build is not a valid class.
+          report[24] = 2;
+          tickets = report[23];
         }
         nodes = report[1] + report[2];
       }
@@ -148,6 +151,7 @@ struct Pools {
       if (replay) {
         EXPECT_EQ(report[1], nodes);
         EXPECT_EQ(report[5], edges);
+        if (fault == Fault::NodeAndEdge) EXPECT_EQ(report[23], tickets);
       }
       std::memcpy(b.data(), report.data(), sizeof report);
     }
@@ -363,6 +367,22 @@ TEST(View3dRecord, OnlyRealDemandForAnUnaffordableGroupRefusesTheStep) {
   });
 }
 
+TEST(View3dRecord, VulkanReportsButRunsTheSmallestIndivisibleTailPage) {
+  auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore);
+  testing::with_pressure(trace->device(), 320, 180, 1, 1, false, 100'000, [&](InstanceContext& ctx) {
+    ctx.demands[{"engine.view3d", "abuf_px_cs", "tail4096", ctx.preset->key}] = 3;
+    const auto built = instantiate(ctx);
+    ASSERT_TRUE(built.instance) << built.error;
+    const auto& unit = built.instance->units.front();
+    const auto& work = built.instance->works.at(unit.judged.at(0).work);
+    EXPECT_EQ(work.sizes.counts.at(3).total, 3u);
+    EXPECT_EQ(work.sizes.counts.at(3).worst, 1u);
+    EXPECT_TRUE(std::ranges::any_of(built.instance->reports, [](const auto& r) {
+      return r.find("tail") != std::string::npos;
+    }));
+  });
+}
+
 TEST(View3dRecord, NativePressureFitsTimestampStorageIncludingTheComposite) {
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
     auto trace = gpu::trace::TraceDevice::create(cls);
@@ -446,7 +466,11 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split) {
         ++rasters;
       } else if (pass.kind == gpu::PassKind::Compute) {
         ASSERT_TRUE(site.estimated);
-        if (bound_ps) EXPECT_LE(site.estimate_ps, bound_ps);
+        if (bound_ps && site.estimate_ps > bound_ps) {
+          EXPECT_EQ(work.implementation, "abuf_px_cs");  // Vulkan only
+          EXPECT_EQ(pass.name, "tail");
+          EXPECT_FALSE(instance.reports.empty());
+        }
         if (pass.name != "resolve") {
           EXPECT_EQ(row, work.height);
           continue;
@@ -713,8 +737,18 @@ TEST(View3dRecord, GuardedDemandsAreReportedInRecordsNotWords) {
   ASSERT_EQ(q.count, 1u);
   EXPECT_EQ(q.overflows[0].capacity, 5u);
   EXPECT_EQ(q.overflows[0].demand, UINT64_MAX);
-  data[24] = 0;
+  // A real 4097-link stack can present as 1024 successful nodes
+  // in a failed fill. Its temporary class must not poison the retry.
+  data[0] = data[1] = 1024 * 8;
+  data[2] = (4097 - 1024) * 8;
+  q = impl->exec.judge(0, words);
+  ASSERT_EQ(q.count, 1u);
+  EXPECT_EQ(q.overflows[0].capacity, 0u);
+  EXPECT_EQ(q.overflows[0].demand, 4097u);
   data[9] = 1;
+  q = impl->exec.judge(0, words);
+  ASSERT_EQ(q.count, 1u);
+  EXPECT_EQ(q.overflows[0].demand, UINT64_MAX);
   EXPECT_FALSE(impl->exec.judge(0, words).fits());  // never accept a truncated list
 }
 

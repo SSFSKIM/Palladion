@@ -349,7 +349,11 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
       const auto& pass = work.fragment->passes.at(site.tmpl);
       if (pass.kind != gpu::PassKind::Compute) continue;
       ASSERT_TRUE(site.estimated);
-      if (cut) EXPECT_LE(site.estimate_ps, A(tight_ns) * 1000) << pass.name;
+      if (cut && site.estimate_ps > A(tight_ns) * 1000) {
+        EXPECT_EQ(d.deviceClass(), gpu::DeviceClass::VulkanCore);
+        EXPECT_EQ(pass.name, "tail");
+        EXPECT_FALSE(inst.instance->reports.empty());
+      }
       if (pass.name == "resolve" && site.chunk.index == 0 && site.chunk.count > 1) ++split;
     }
     ASSERT_EQ(split, cut ? u.judged.size() : 0u);
