@@ -281,12 +281,25 @@ def worktree_files() -> list[str]:
     return sorted({f for f in out.split("\0") if f and ((ROOT / f).is_file() or (ROOT / f).is_symlink())})
 
 
+def full_commit(rev: str) -> str:
+    """`--commit`'s revision as the full SHA of a commit: `.pld-sync-commit` records it, and the
+    gate takes a checkout as that commit's clean files only when the record is 40 hex digits
+    (`head_and_dirty`), so a short SHA or a branch name would read as "unknown" and dirty."""
+    r = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"], cwd=ROOT,
+                       capture_output=True, text=True)
+    if r.returncode != 0 or not r.stdout.strip():
+        raise SystemExit(f"tools/on: --commit {rev}: not a commit in this repository")
+    return r.stdout.strip()
+
+
 def sync(target: str, commit: str | None) -> None:
     """Stage, then publish: the files go to a directory of this sync's own beside the checkout (rsync's
     --link-dest makes it whole, an unchanged file a hard link to the checkout's), and only the last
     step, on the machine, puts them in place (publish), from a file list it has whole. Nothing a sync
     sends lands in the checkout until then, so a sync cut short, or a late step of one a dead driver
     left in flight, changes nothing there; a gate run's publish is fenced by the run's attempt."""
+    # resolved here, not at parse: a sync refused by a live lock says so whatever the revision
+    commit = full_commit(commit) if commit else None
     rdir = remote_dir()
     live = os.environ.get(LIVE_ENV) or ""
     epoch = os.environ.get(EPOCH_ENV) or ""

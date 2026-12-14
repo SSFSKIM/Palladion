@@ -1,7 +1,9 @@
 #include "palladion/render/delegate/delegate.h"
 
 #include <algorithm>
+#include <cmath>
 #include <condition_variable>
+#include <cstdio>
 #include <deque>
 #include <map>
 #include <mutex>
@@ -65,6 +67,26 @@ const rhi::VariantRegistry& registry() {
   return r;
 }
 
+namespace {
+
+// The request's size replaces the preset's only when both sides are given.
+void replace_size(schema::PresetT& p, std::uint32_t width, std::uint32_t height) {
+  if (width != 0 && height != 0 && p.settings) {
+    p.settings->output_width = width;
+    p.settings->output_height = height;
+  }
+}
+
+}  // namespace
+
+std::optional<std::array<std::uint32_t, 2>> builtin_output_size(std::string_view name, std::uint32_t width,
+                                                                std::uint32_t height) {
+  std::optional<schema::PresetT> p = rhi::builtinPreset(name, registry());
+  if (!p || !p->settings) return std::nullopt;
+  replace_size(*p, width, height);
+  return std::array<std::uint32_t, 2>{p->settings->output_width, p->settings->output_height};
+}
+
 std::optional<rhi::ResolvedPreset> resolve_builtin(std::string_view name, const rhi::Caps& device, std::uint32_t width,
                                                    std::uint32_t height, std::string* error) {
   std::optional<schema::PresetT> p = rhi::builtinPreset(name, registry());
@@ -76,10 +98,7 @@ std::optional<rhi::ResolvedPreset> resolve_builtin(std::string_view name, const 
     }
     return std::nullopt;
   }
-  if (width != 0 && height != 0 && p->settings) {
-    p->settings->output_width = width;
-    p->settings->output_height = height;
-  }
+  replace_size(*p, width, height);
   // The output is a 2D render target: a side the device cannot allocate is refused here, as
   // the preset is resolved and before any renderer is made, rather than failing the allocation.
   if (p->settings) {
@@ -93,6 +112,44 @@ std::optional<rhi::ResolvedPreset> resolve_builtin(std::string_view name, const 
     }
   }
   return rhi::resolvePreset(*p, registry(), device, error);
+}
+
+// The bound, in one place. With the frame fw x fh units and the output w x h pixels, each side
+// is within a pixel of the side the frame's aspect implies for the other:
+//   |w - h * fw / fh| < 1  <=>  (w - 1) * fh < h * fw < (w + 1) * fh   (the width, for this height)
+//   |h - w * fh / fw| < 1  <=>  (h - 1) * fw < w * fh < (h + 1) * fw   (the height, for this width)
+// For a frame at least as wide as high (fw >= fh) the first implies the second, and for a taller
+// one the second implies the first, so the decision is the first for fw >= fh and the second,
+// its axes swapped, otherwise. Each side is then its implied side rounded down or up (854 x 480
+// at 16:9, where 480 lines are 853.33 wide), and a side a whole pixel from it is refused.
+//
+// The endpoints are compared, not a difference of products with the bound: each product is
+// rounded once, and rounding is monotone, so a strict comparison of two rounded products never
+// passes a size the exact products refuse; a size exactly on the bound has equal products in
+// exact arithmetic and so equal rounded ones (1081 x 1080 of a square frame of any units is
+// (w - 1) * fh against h * fw, the same product twice), and is refused. Only a size whose exact
+// products lie within one rounding of each other (a relative 2^-53) can be refused although
+// inside. With integer frame sides (16 x 9) every product is an integer below 2^53 and the
+// comparison is exact. The same values decide the same way on every host (root I3's
+// -ffp-contract=off).
+bool output_matches_frame(const std::array<double, 2>& frame_size, std::uint32_t width, std::uint32_t height,
+                          std::string* error) {
+  const double fw = frame_size[0], fh = frame_size[1];
+  if (!(std::isfinite(fw) && std::isfinite(fh) && fw > 0 && fh > 0)) return true;
+  const double w = width, h = height;
+  const bool fits = fw >= fh ? (w - 1) * fh < h * fw && h * fw < (w + 1) * fh
+                             : (h - 1) * fw < w * fh && w * fh < (h + 1) * fw;
+  if (fits) return true;
+  if (error) {
+    char text[256];
+    std::snprintf(text, sizeof text,
+                  "output size %ux%u (aspect %.4f) is not the frame's aspect %.4f (%g x %g units) to within a pixel "
+                  "of rounding: at %u pixels high the frame is %.2f wide. A frame renders at its own aspect; another "
+                  "aspect is another frame",
+                  width, height, h > 0 ? w / h : 0.0, fw / fh, fw, fh, height, h * fw / fh);
+    *error = text;
+  }
+  return false;
 }
 
 ir::Hash shader_pack_hash() {
@@ -150,6 +207,12 @@ std::unique_ptr<PackageFrames> PackageFrames::open(const std::filesystem::path& 
 
 std::int64_t PackageFrames::frame_count() const { return evaluator_->duration(); }
 
+std::array<double, 2> PackageFrames::frame_size() const {
+  const schema::Composition* c = container_.package() ? container_.package()->composition() : nullptr;
+  const schema::Vec2* f = c ? c->frame_size() : nullptr;
+  return f ? std::array<double, 2>{f->x(), f->y()} : std::array<double, 2>{0, 0};
+}
+
 std::optional<std::vector<std::uint8_t>> PackageFrames::snapshot(std::int64_t frame, std::uint32_t steps,
                                                                  ir::Diagnostics& diagnostics) const {
   return evaluator_->snapshot(frame, steps, diagnostics);
@@ -191,6 +254,10 @@ frame::FrameOutput RenderDelegate::finish(frame::Ticket ticket) { return rendere
 
 frame::CpuFrame RenderDelegate::read(const frame::FrameOutput& output) { return renderer_->read(output); }
 
+std::vector<std::uint32_t> RenderDelegate::read_entities(const frame::FrameOutput& output, std::span<const std::uint64_t> pixels) {
+  return renderer_->read_entities(output, pixels);
+}
+
 // ------------------------------------------------------------------ render_frames
 
 RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package, std::span<const std::int64_t> frames,
@@ -228,6 +295,12 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
   const std::uint32_t steps = delegate.shutter_steps();
   const auto& settings = delegate.preset().table.settings;
   const std::uint32_t width = settings ? settings->output_width : 0, height = settings ? settings->output_height : 0;
+  // #360: the renderers map the frame to the output by its width alone, so an output of another
+  // aspect would show more or less than the frame. Refused here, where the delegate's output size
+  // first meets the package, before anything is rendered; nothing downstream sees the output's
+  // aspect.
+  if (std::string error; settings && !output_matches_frame(package.frame_size(), width, height, &error))
+    throw std::runtime_error(error);
   const bool use_cache = o.cache != nullptr && !o.entity;
   const bool read_cache = use_cache && o.cache_read;
   // A frame's entry is pushed once the frame is known to have completed (finish and read returned

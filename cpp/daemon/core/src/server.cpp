@@ -29,6 +29,16 @@ namespace {
 namespace wire = palladion::daemon::wire;
 using Clock = std::chrono::steady_clock;
 
+// The per-call clock's sampling (Server::run's poll): the longest single wait while a client
+// holds a turn, and how late past its timeout a wait may end before its wakeup counts as
+// delayed. A turn arriving while the daemon is descheduled for less than their sum may be
+// charged that much; never more.
+constexpr auto kSessionSample = std::chrono::milliseconds(10);
+constexpr auto kWakeSlack = std::chrono::milliseconds(2);
+// The largest Withdraw admitted while a client holds a session's turn: a canonical one is under
+// 64 bytes.
+constexpr std::size_t kMaxSessionWithdraw = 256;
+
 int g_signal_pipe = -1;
 
 void on_signal(int) {
@@ -65,6 +75,7 @@ struct Conn {
   int fd = -1;
   bool greeted = false;
   std::optional<std::uint64_t> request;  // queued or running, not yet answered
+  bool withdrew = false;  // a Withdraw of `request` has been read (the cancel is admitted once in a session)
   bool closing = false;  // after a protocol error or refusal: read nothing more, close once flushed
   ipc::FrameReader reader;
   Bytes out;
@@ -72,6 +83,15 @@ struct Conn {
   std::uint64_t queued_total = 0;   // bytes ever put in `out`
   std::uint64_t flushed_total = 0;  // bytes ever written to the socket
   std::optional<Pending> pending;
+  // The channel of this connection's request when its job calls its client (Calls::Yes),
+  // from its Submit until its Result is queued.
+  std::shared_ptr<SessionChannel> session;
+  // The moment from which what the socket holds unread is credited as arrived: the last
+  // moment it was seen empty, or the prompt wakeup that found it readable (Server::run's
+  // poll). A turn read whole later is charged up to it: the loop's own lateness in reading
+  // at most kSessionSample + kWakeSlack, and a builder's own time whole (Y8's per-call clock).
+  Clock::time_point seen_empty = Clock::now();
+  Clock::time_point read_from{};  // seen_empty as the current read began
 };
 
 class Server {
@@ -93,6 +113,10 @@ class Server {
   void protocol_error(std::uint64_t id, Conn& c, const std::string& why);
   void flush(Conn& c);
   void close_conn(std::uint64_t id);
+  void on_turn(Conn& c, const wire::Turn& t);
+  void pump_sessions();
+  void judge_sessions();
+  int poll_timeout_ms() const;
   void check_gate();
   bool socket_is_ours() const;
   void wake();
@@ -112,6 +136,7 @@ class Server {
   std::optional<std::uint64_t> shutdown_conn_;
   // What the worker waits for on a socket: the whole Started of the admitted job before
   // it runs, or the first byte of the finished job's Result before the next is admitted.
+  // Only the worker's own jobs set or release it: a parked job's Result never does.
   struct Gate {
     std::uint64_t conn;
     std::uint64_t until;  // the connection's flushed_total once that much is written
@@ -172,6 +197,7 @@ void Server::send_result(Conn& c, std::uint64_t request, wire::JobStatus status,
 
 void Server::protocol_error(std::uint64_t id, Conn& c, const std::string& why) {
   say("connection %llu: protocol error: %s", static_cast<unsigned long long>(id), why.c_str());
+  if (c.session) c.session->end("the client broke the protocol (" + why + ")");
   flatbuffers::FlatBufferBuilder fbb;
   const auto body = wire::CreateProtocolErrorDirect(fbb, why.c_str());
   fbb.Finish(wire::CreateMessage(fbb, wire::Body::ProtocolError, body.Union()), wire::MessageIdentifier());
@@ -205,9 +231,11 @@ void Server::dispatch(std::uint64_t id, Conn& c, Pending p) {
     }
   }
   c.request = p.request;
+  c.withdrew = false;
   const std::uint64_t request = p.request;
+  if (job->calls == Calls::Yes) c.session = std::make_shared<SessionChannel>(id, request, [this] { wake(); });
   const std::uint32_t ahead = jobs_.push(QueuedJob{id, request, std::move(p.job), job, std::move(p.roots),
-                                                   std::move(p.payload), std::move(p.resources)});
+                                                   std::move(p.payload), std::move(p.resources), c.session});
   flatbuffers::FlatBufferBuilder fbb;
   const auto body = wire::CreateQueued(fbb, request, ahead);
   fbb.Finish(wire::CreateMessage(fbb, wire::Body::Queued, body.Union()), wire::MessageIdentifier());
@@ -244,17 +272,38 @@ void Server::on_message(std::uint64_t id, Conn& c, const wire::Message& m) {
     return;
   }
   if (const wire::Withdraw* w = m.body_as_Withdraw()) {
+    // While the client holds a session's turn, only that turn and the session's own Withdraw
+    // (the cancel, which may race the job's start) are admitted, the cancel once (C12's ruling).
+    // Anything else is refused by name and ends that session's job alone. So nothing a client
+    // sends can keep its socket from emptying while it computes, and the per-call clock credits
+    // its turn no earlier than the loop last saw the socket empty (Y8), whatever else it sends.
+    const bool own = c.request && *c.request == w->request();
+    if (c.session && c.session->holds_turn() && (!own || c.withdrew)) {
+      c.session->end("refused " + std::string(own ? "a second Withdraw" : "a Withdraw") + " of request " +
+                     std::to_string(w->request()) + " while its client holds the turn (only the turn and one "
+                     "Withdraw of the session's own request are admitted then)");
+      return;
+    }
+    if (own) c.withdrew = true;
     // Decided under the queue's lock: a request still queued never runs; one already
     // admitted is not withdrawn and answers as usual.
-    if (c.request && *c.request == w->request() && jobs_.withdraw(id, w->request())) {
+    if (own && jobs_.withdraw(id, w->request())) {
       c.request.reset();
+      c.session.reset();
       send_result(c, w->request(), wire::JobStatus::Withdrawn, "withdrawn before it started", nullptr);
     }
     return;
   }
+  if (const wire::Turn* t = m.body_as_Turn()) {
+    if (!c.session) {
+      return protocol_error(id, c, "a Turn (request " + std::to_string(t->request()) + ", call " +
+                                       std::to_string(t->call()) + ") while no job of this connection calls its client");
+    }
+    return on_turn(c, *t);
+  }
   const wire::Submit* submit = m.body_as_Submit();
   if (!submit) {
-    return protocol_error(id, c, std::string("a client may send only Submit and Withdraw after Hello, not ") +
+    return protocol_error(id, c, std::string("a client may send only Submit, Withdraw and Turn after Hello, not ") +
                                      wire::EnumNameBody(m.body_type()));
   }
   if (c.request) return protocol_error(id, c, "a Submit while this connection's request is unanswered");
@@ -305,15 +354,29 @@ void Server::on_frame(std::uint64_t id, Conn& c, ipc::Frame& f) {
   std::string error;
   const wire::Message* m = ipc::verify_message(f.body, error);
   if (!m) return protocol_error(id, c, error);
+  // The one cancel admitted while the client holds a session's turn (on_message) is one small
+  // frame: a Withdraw padded to many reads would keep the socket from emptying as a stream would.
+  if (m->body_type() == wire::Body::Withdraw && f.body.size() > kMaxSessionWithdraw && c.session &&
+      c.session->holds_turn()) {
+    c.session->end("refused a Withdraw of " + std::to_string(f.body.size()) +
+                   " bytes while its client holds the turn (a Withdraw then is at most " +
+                   std::to_string(kMaxSessionWithdraw) + " bytes)");
+    return;
+  }
   on_message(id, c, *m);
 }
 
 void Server::read_conn(std::uint64_t id, Conn& c) {
+  c.read_from = c.seen_empty;  // what this read completes arrived after this moment
   std::uint8_t buf[1 << 16];
   while (!c.closing) {
+    const auto before = Clock::now();  // an empty read proves the socket empty no earlier than this
     const ssize_t n = ::read(c.fd, buf, sizeof buf);
     if (n < 0 && errno == EINTR) continue;
-    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+      c.seen_empty = before;
+      return;
+    }
     if (n <= 0) {
       close_conn(id);
       return;
@@ -335,31 +398,106 @@ void Server::read_conn(std::uint64_t id, Conn& c) {
 }
 
 void Server::flush(Conn& c) {
+  const std::uint64_t before = c.flushed_total;
   while (c.out_pos < c.out.size()) {
     const ssize_t n = ::write(c.fd, c.out.data() + c.out_pos, c.out.size() - c.out_pos);
     if (n < 0 && errno == EINTR) continue;
-    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
     if (n <= 0) {  // the peer is gone: what is left can never be delivered
       c.flushed_total += c.out.size() - c.out_pos;
       c.out.clear();
       c.out_pos = 0;
       c.closing = true;
+      if (c.session) c.session->end("the connection to the client failed");
       return;
     }
     c.out_pos += static_cast<std::size_t>(n);
     c.flushed_total += static_cast<std::uint64_t>(n);
   }
-  c.out.clear();
-  c.out_pos = 0;
+  if (c.out_pos >= c.out.size()) {
+    c.out.clear();
+    c.out_pos = 0;
+  }
+  // A session's clock starts once its frame is all written (Y8): the time is taken after
+  // the write that completed it returned.
+  if (c.session && c.flushed_total != before) c.session->flushed(c.flushed_total, Clock::now());
 }
 
 void Server::close_conn(std::uint64_t id) {
   const auto it = conns_.find(id);
   if (it == conns_.end()) return;
+  if (it->second.session) it->second.session->end("the client closed its connection");
   ::close(it->second.fd);
   conns_.erase(it);
   jobs_.drop(id);  // what it still had queued never runs; a running job finishes unanswered
   check_gate();
+}
+
+void Server::on_turn(Conn& c, const wire::Turn& t) {
+  TurnIn in;
+  in.request = t.request();
+  in.call = t.call();
+  in.grant = t.grant();
+  if (const wire::Query* q = t.query()) {
+    in.query = true;
+    in.index = q->index();
+    if (q->read()) in.read.assign(q->read()->begin(), q->read()->end());
+    if (q->state()) in.state = q->state()->str();
+  }
+  if (t.payload()) in.payload.assign(t.payload()->begin(), t.payload()->end());
+  c.session->offer(std::move(in), c.read_from);
+}
+
+// The frames session jobs have queued go out in order; each one's clock is told where it
+// ends in its connection's stream.
+void Server::pump_sessions() {
+  for (auto& [id, c] : conns_) {
+    if (!c.session || c.closing) continue;
+    for (Bytes& frame : c.session->take_frames()) {
+      c.out.insert(c.out.end(), frame.begin(), frame.end());
+      c.queued_total += frame.size();
+      c.session->queued(c.queued_total, Clock::now());
+    }
+  }
+}
+
+// Judged only after reading what has arrived (Y8: a turn that has arrived whole when its
+// deadline is judged is on time, however late the loop comes to read it; one only partly
+// arrived is late): a session whose deadline has come has its connection read once more,
+// without waiting, first. A session whose frame to its client has stalled ends, and its
+// connection, which cannot take the frame, is closed.
+void Server::judge_sessions() {
+  std::vector<std::uint64_t> due;
+  const auto before = Clock::now();
+  for (auto& [id, c] : conns_) {
+    if (!c.session) continue;
+    if (const auto d = c.session->next_deadline(); d && *d <= before) due.push_back(id);
+  }
+  std::vector<std::uint64_t> stalled;
+  for (std::uint64_t id : due) {
+    auto it = conns_.find(id);
+    if (it == conns_.end()) continue;
+    if (!it->second.closing) read_conn(id, it->second);
+    it = conns_.find(id);
+    if (it == conns_.end() || !it->second.session) continue;
+    if (it->second.session->judge(Clock::now())) stalled.push_back(id);
+  }
+  for (std::uint64_t id : stalled) {
+    say("connection %llu: its client stopped reading a session's frame; closing it", static_cast<unsigned long long>(id));
+    close_conn(id);
+  }
+}
+
+int Server::poll_timeout_ms() const {
+  // While a client holds a turn, the loop waits at most kSessionSample at once, so that a
+  // delayed wakeup longer than that shows (see the poll in run()).
+  auto until = Clock::now() + std::chrono::seconds(1);
+  for (const auto& [id, c] : conns_) {
+    if (!c.session) continue;
+    if (const auto d = c.session->next_deadline()) until = std::min({until, *d, Clock::now() + kSessionSample});
+  }
+  const auto left = std::chrono::ceil<std::chrono::milliseconds>(until - Clock::now()).count();
+  return static_cast<int>(std::clamp<long long>(left, 0, 1000));
 }
 
 void Server::check_gate() {
@@ -425,10 +563,18 @@ void Server::handle_events() {
       if (it != conns_.end()) shutdown_conn_ = e.conn;
     }
     if (it == conns_.end()) {
-      jobs_.handed_off();
+      if (!e.parked) jobs_.handed_off();  // a parked job never releases the worker's gate
       continue;
     }
     it->second.request.reset();
+    it->second.session.reset();  // a Turn from here on is a protocol error
+    if (e.parked) {
+      // The worker is not waiting on this Result (the job gave it up at its first call):
+      // it is sent, and no gate is set, replaced or released.
+      send_result(it->second, e.request, e.status, e.message, e.status == wire::JobStatus::Ok ? &e.reply : nullptr);
+      flush(it->second);
+      continue;
+    }
     // The next job is admitted once the first byte of this Result is on the socket: from
     // then on the client sees its answer waiting (FD14's kill rule), and a client slow to
     // read the rest of a large answer does not hold the queue.
@@ -492,11 +638,54 @@ int Server::run() {
       fds.push_back({c.fd, events, 0});
       ids.push_back(id);
     }
-    const int r = ::poll(fds.data(), fds.size(), 1000);
+    // When a connection's unread bytes are credited as arrived is what ends a client's
+    // interval (Y8's per-call clock). The loop cannot see when bytes arrived, only when it
+    // looked, so it dates each observation by its own clock readings around it:
+    //   - A poll that takes no time (the snapshot) comes first. A socket it finds readable
+    //     keeps the credit it had: its bytes came after the loop last saw it empty.
+    //   - Then a wait, cut to kSessionSample while a client holds a turn. One that times out
+    //     made its last check after its timeout had run, so every socket was empty then.
+    //   - A wait that ends on readiness promptly (within its timeout plus kWakeSlack, counted
+    //     from the snapshot, so a delay anywhere since then shows) observed what it did at its
+    //     wakeup: a socket found readable is credited then, one found unreadable was empty
+    //     then.
+    //   - One that ends later was delayed somewhere: a socket found readable is credited at
+    //     the snapshot (empty then), one found unreadable was empty when the wait began.
+    // So a builder's own time is charged but for the loop's scheduling latency, and the
+    // daemon's own delay at most kSessionSample + kWakeSlack a turn (Y8's row).
+    const auto snapshot = Clock::now();
+    int r = ::poll(fds.data(), fds.size(), 0);
+    Clock::time_point empty_at = snapshot;     // when every socket found unreadable was empty
+    Clock::time_point readable_at = snapshot;  // the credit of what a wait found readable
+    bool waited = false;
+    if (r == 0) {
+      waited = true;
+      const auto before = Clock::now();
+      const int wait_ms = poll_timeout_ms();
+      r = ::poll(fds.data(), fds.size(), wait_ms);
+      const auto woke = Clock::now();
+      const auto timeout = std::chrono::milliseconds(wait_ms);
+      if (r == 0) {
+        empty_at = std::min(woke, before + timeout);
+      } else if (woke - snapshot <= timeout + kWakeSlack) {
+        empty_at = readable_at = woke;
+      } else {
+        empty_at = before;
+      }
+    }
     if (r < 0 && errno != EINTR) {
       say("poll: %s", std::strerror(errno));
       why = "poll failed";
       break;
+    }
+    for (std::size_t i = first_conn; r >= 0 && i < fds.size(); ++i) {  // an interrupted poll proves nothing
+      const auto it = conns_.find(ids[i - first_conn]);
+      if (it == conns_.end()) continue;
+      if (!(fds[i].revents & (POLLIN | POLLHUP | POLLERR))) {
+        it->second.seen_empty = empty_at;
+      } else if (waited) {  // empty at the snapshot, readable after the wait
+        it->second.seen_empty = readable_at;
+      }
     }
     if (fds[1].revents) {
       why = "a signal";
@@ -517,7 +706,9 @@ int Server::run() {
       if (!it->second.closing && (rev & (POLLIN | POLLHUP | POLLERR))) read_conn(id, it->second);
       else if (it->second.closing && (rev & (POLLHUP | POLLERR))) close_conn(id);
     }
-    // Write what is waiting, close what is finished, and open the worker's gate.
+    // Write what is waiting (the sessions' frames included), close what is finished, judge
+    // the sessions' clocks, and open the worker's gate.
+    pump_sessions();
     for (auto it = conns_.begin(); it != conns_.end();) {
       Conn& c = it->second;
       const std::uint64_t id = it->first;
@@ -525,6 +716,7 @@ int Server::run() {
       if (c.out_pos < c.out.size()) flush(c);
       if (c.closing && c.out_pos >= c.out.size()) close_conn(id);
     }
+    judge_sessions();
     check_gate();
 
     if (stopping_) {
@@ -561,8 +753,17 @@ int Server::run() {
     if (socket_is_ours()) ::unlink(o_.socket.c_str());
     ::close(listen_fd_);
   }
-  if (!jobs_.stop()) {
-    // A job is still running and cannot be interrupted (Typst has no cancellation).
+  // Every session ends at once: a parked job's wait on its client throws, so no thread
+  // waits on a builder. The queue then gives the jobs a moment to return.
+  for (auto& [id, c] : conns_) {
+    if (c.session) c.session->end("the daemon is stopping (" + std::string(why) + ")");
+  }
+  if (!jobs_.stop(std::chrono::seconds(2))) {
+    // A job is still running and cannot be interrupted (Typst has no cancellation; a
+    // parked job may be between calls). Nothing is destroyed under it: the process ends.
+    // A publication it had begun leaves at most its private temporary, never a partial
+    // destination (ir::write_file_atomic).
+    say("a job still runs; exiting without waiting for it");
     std::fflush(stderr);
     std::_Exit(0);
   }

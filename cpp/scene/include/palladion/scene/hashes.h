@@ -12,10 +12,16 @@
 // list alone. The flat form of M1 and M2, L(domain, leaves) = H(domain, vec(leaf)), keeps its v1
 // strings, which are never reused.
 //
+// From M3b (D18) a list of Draw2 records has no hash per record: its leaves are four records each
+// (leaf4.h), Q(records), and the list's hash is L2 over them. A record's encoding is the parts of
+// draw2.v2 below without the domain; draw2_hash is the hash of one draw, a function a consumer may
+// call, stored nowhere.
+//
 // Each function takes an optional `preimage`: when given, it receives every byte hashed (the
 // domain's length and text first), for the golden tests.
 #pragma once
 #include <algorithm>
+#include <optional>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -30,15 +36,16 @@ namespace palladion::scene {
 using Bytes = std::vector<std::uint8_t>;
 
 inline constexpr std::string_view kPath32Domain = "palladion.scene.path32.v1";
-inline constexpr std::string_view kDraw2Domain = "palladion.scene.draw2.v1";
+inline constexpr std::string_view kDraw2Domain = "palladion.scene.draw2.v2";
 inline constexpr std::string_view kDraw3Domain = "palladion.scene.draw3.v1";
-inline constexpr std::string_view kCardContentDomain = "palladion.scene.card-content.v2";
+inline constexpr std::string_view kCardContentDomain = "palladion.scene.card-content.v3";
 inline constexpr std::string_view kCardDomain = "palladion.scene.card.v1";
 inline constexpr std::string_view kViewDomain = "palladion.scene.view.v1";
 inline constexpr std::string_view kScene3Domain = "palladion.scene.scene3.v2";
 inline constexpr std::string_view kDraw3ListDomain = "palladion.scene.draw3-list.v1";
 inline constexpr std::string_view kCardListDomain = "palladion.scene.card-list.v1";
-inline constexpr std::string_view kOverlayStepDomain = "palladion.scene.overlay-step.v2";
+inline constexpr std::string_view kOverlayStepDomain = "palladion.scene.overlay-step.v3";
+inline constexpr std::string_view kDraw2ListDomain = "palladion.scene.draw2-list.v1";
 inline constexpr std::string_view kSectionsDomain = "palladion.scene.sections.v1";
 inline constexpr std::string_view kLeafGroupDomain = "palladion.scene.leaf-group.v1";
 
@@ -79,10 +86,16 @@ Hash list2_hash(std::string_view domain, std::size_t count, LeafAt&& leaf, Bytes
 /// H("palladion.scene.path32.v1", vec(u8 verb), vec(f32 x, f32 y)).
 Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Bytes* preimage = nullptr);
 
-/// H("palladion.scene.draw2.v1", u8 kind, hash, f32x6 transform, opt(f32x6 scene_map),
-///   u8 fill_rule, opt(f32 width, u8 join, u8 cap, f32 miter_limit), u8 paint kind,
-///   f32x4 color, f32 opacity). The geometry's hash is taken as stored.
-Hash draw2_leaf(const Draw2& d, Bytes* preimage = nullptr);
+/// A Draw2's encoding (draw2.v2's parts, no domain): u8 kind, hash, u8 place, then for place 0
+/// (direct) f32x6 transform, for 1 (in view) f64x6 placement, for 2 (own) f32x6 transform and
+/// f32x6 scene_map; then u8 fill_rule, opt(width, u8 join, u8 cap, f32 miter_limit), the width an
+/// f32 for places 0 and 2 and for place 1 the width in view as an f64; u8 paint kind, f32x4
+/// color, f32 opacity. Written part by part by the Encoder: the definition the direct-store
+/// encoder (leaf4.h encode_draw2) is held to.
+Bytes draw2_encoding(const Draw2& d);
+/// The hash of one draw, H("palladion.scene.draw2.v2", its encoding): made when asked, stored
+/// nowhere. The geometry's hash is taken as stored.
+Hash draw2_hash(const Draw2& d, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.draw3.v1", u8 kind, then the mesh's hash, or the kernel's hash,
 ///   vec(u32 output), u32 leaf_count, vec(f32 param), u32 u_samples, u32 v_samples,
@@ -91,8 +104,7 @@ Hash draw2_leaf(const Draw2& d, Bytes* preimage = nullptr);
 ///   hash alone; the kernel's fields follow only a kernel's hash.
 Hash draw3_leaf(const Draw3& d, Bytes* preimage = nullptr);
 
-/// L2("palladion.scene.card-content.v2", its Draw2 leaves in paint order), from the leaves as
-/// stored.
+/// L2("palladion.scene.card-content.v3", Q(its records in paint order)).
 Hash card_content_hash(std::span<const Draw2> draws, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.card.v1", vec(f32x16 plane), u8 domain, content), the content's hash as
@@ -109,10 +121,13 @@ Hash view_hash(const View& v, Bytes* preimage = nullptr);
 ///   L2("palladion.scene.card-list.v1", Card leaves)), from the leaves as stored.
 Hash scene3_hash(const Scene3& s, Bytes* preimage = nullptr);
 
-/// L2("palladion.scene.overlay-step.v2", its Draw2 leaves in resolved paint order), from the
-/// leaves as stored, from scratch (a worker's writer rehashes only the groups that changed, and
-/// its self-check compares that with this).
-Hash overlay_step_hash(std::span<const Draw2* const> draws, Bytes* preimage = nullptr);
+/// An overlay step's list, L2("palladion.scene.draw2-list.v1", Q(its records in resolved paint
+/// order)), from scratch (a worker's writer rehashes only the groups that changed, and its
+/// self-check compares that with this).
+Hash overlay_list_hash(std::span<const Draw2* const> draws, Bytes* preimage = nullptr);
+/// H("palladion.scene.overlay-step.v3", opt(f64x6 group transform, f64 group stroke scale),
+///   list): the step's hash over its header and its list's hash.
+Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& list, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.sections.v1", view, 3D, vec(overlay step)).
 Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash> overlay_steps,

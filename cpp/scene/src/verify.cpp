@@ -12,7 +12,10 @@
 #include "palladion/ir/keys.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/frame_program.h"
+#include "palladion/scene/hashes.h"
 #include "palladion/scene/scene_cache.h"
+#include "compare.h"
+#include "program.h"
 
 namespace palladion::scene {
 
@@ -104,7 +107,15 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
   // are made from them once every worker is done.
   const std::size_t count = frames.size();
   std::vector<ir::Hash> digests(count), keys(count);
+  // Per asked frame, the digest with every overlay header left out (its view, its 3D section and
+  // its steps' list hashes): two frames that differ only by their headers agree on it (D18).
+  std::vector<ir::Hash> contents(count);
+  // Per asked frame, whether a step of it carries a header (holds a draw in view).
+  std::vector<char> in_view(count, 0);
   std::vector<char> described(count, 0);
+  // The view group or one of its ancestors is marked above_view: the package has a view group.
+  const std::vector<char>& above = opened->impl().above_view;
+  const bool has_view_group = std::any_of(above.begin(), above.end(), [](char c) { return c != 0; });
   WorkerOptions worker_options;
   if (!mode.memos) worker_options.memo_entries = 0;
   else if (mode.memo_cap) worker_options.memo_entries = mode.memo_cap;
@@ -129,7 +140,6 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
       ++r.frames;
       ir::Diagnostics got_d, want_d;
       std::shared_ptr<const FrameDescription> got;
-      const std::uint64_t switched_before = worker.counts().refused_past_switch;
       if (mode.shortcut && previous && opened->holds_between(previous_frame, f, mode.steps)) {
         got = previous;
         ++r.shortcut;
@@ -139,15 +149,6 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
       }
       previous = got;
       previous_frame = f;
-      if (!got && worker.counts().refused_past_switch > switched_before) {
-        // K5.d's switch guard (D11, until M3b): a frame N1 refused by name as past the switch is in
-        // its own bucket, whatever production would do with it (write it, cull the draw, or refuse
-        // it for its own reason): never compared, so production is not asked for it (a dense frame
-        // past the switch costs it nothing), neither agreement nor refused_one_side. The corpus and
-        // the gate's packages hold it at 0; M3b's carry removes it.
-        ++r.refused_past_switch;
-        return;
-      }
       const auto want = oracle->snapshot(f, mode.steps, want_d);
       ++r.oracle_frames;
       const std::string at = "frame " + std::to_string(f) + " at " + std::to_string(mode.steps) + " steps";
@@ -164,11 +165,37 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
         }
         return;
       }
-      if (to_snapshot(*got) != *want) {
+      // Against production: byte for byte, or after composing where a draw is in view (D18).
+      const detail::Comparison c = detail::compare_with_production(*got, *want, mode.steps, opened->impl().view_depth);
+      if (!c.difference.empty()) {
         ++r.differing;
-        example(at + ": the description's bytes differ from the snapshot's");
+        example(at + ": " + c.difference);
+      }
+      r.composed_values += c.composed;
+      if (c.largest_ratio > r.largest_composed_ratio) {
+        r.largest_composed_ratio = c.largest_ratio;
+        r.largest_composed_at = "frame " + std::to_string(f) + ", entity " + std::to_string(c.largest_entity);
+      }
+      in_view[pos] = std::any_of(got->overlay.begin(), got->overlay.end(), [](const auto& st) { return st->header; });
+      r.view_group = r.view_group || in_view[pos];
+      if (has_view_group) {
+        // With a view group, the description's own definition is its oracle's (D18): the same
+        // writer over the full evaluations with nothing kept, digest and entities equal; on every
+        // frame, those whose steps hold no draw in view (and so carry no header) included.
+        const auto oracle = worker.describe_oracle(f, mode.steps);
+        const std::string d = oracle ? detail::compare_with_oracle(*got, *oracle) : "its oracle refused the frame";
+        if (!d.empty()) {
+          ++r.differing;
+          example(at + ": " + d);
+        }
       }
       digests[pos] = got->digest;
+      {
+        std::vector<ir::Hash> lists;
+        for (const auto& st : got->overlay) lists.push_back(st->list);
+        if (std::all_of(lists.begin(), lists.end(), [&](const ir::Hash& h) { return h == lists[0]; })) lists.resize(1);
+        contents[pos] = sections_digest(got->view->hash, got->scene3->hash, lists);
+      }
       keys[pos] = ir::frame_key(*flatbuffers::GetRoot<schema::FrameSnapshot>(want->data()));
       described[pos] = 1;
     };
@@ -209,25 +236,37 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
     r.differing += l.r.differing;
     r.refused_one_side += l.r.refused_one_side;
     r.refused_both += l.r.refused_both;
-    r.refused_past_switch += l.r.refused_past_switch;
     r.oracle_frames += l.r.oracle_frames;
     r.shortcut += l.r.shortcut;
+    r.composed_values += l.r.composed_values;
+    if (l.r.largest_composed_ratio > r.largest_composed_ratio) {
+      r.largest_composed_ratio = l.r.largest_composed_ratio;
+      r.largest_composed_at = l.r.largest_composed_at;
+    }
+    r.view_group = r.view_group || l.r.view_group;
     for (const std::string& x : l.r.examples)
       if (r.examples.size() < 5) r.examples.push_back(x);
     r.scene_copies += l.counts.scene_copies;
     r.steps_run += l.counts.steps_run;
     r.records_made += l.counts.records_made;
     r.records_kept += l.counts.records_kept;
+    r.own_by_range += l.counts.own_by_range;
     add(r.geometry, l.counts.geometry);
     add(r.narrow, l.counts.narrow);
+    add(r.cut, l.counts.cut);
     add(r.lattice, l.counts.lattice);
     r.max_state_bytes = std::max(r.max_state_bytes, l.state);
   }
   std::map<ir::Hash, std::set<ir::Hash>> by_digest, by_key;  // digest -> production keys, and back
+  std::map<ir::Hash, std::set<ir::Hash>> key_contents;           // production key -> contents
+  std::map<ir::Hash, bool> key_in_view;                             // production key -> every frame in view
   for (std::size_t pos = 0; pos < count; ++pos) {
     if (!described[pos]) continue;
     by_digest[digests[pos]].insert(keys[pos]);
     by_key[keys[pos]].insert(digests[pos]);
+    key_contents[keys[pos]].insert(contents[pos]);
+    bool& all = key_in_view.try_emplace(keys[pos], true).first->second;
+    all = all && in_view[pos];
   }
   auto example = [&](std::string s) {
     if (r.examples.size() < 5) r.examples.push_back(std::move(s));
@@ -237,10 +276,16 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
       ++r.merged;
       example("digest " + hex(digest) + " holds frames of " + std::to_string(ks.size()) + " production keys");
     }
+  // The description's key is finer than production's in one case (D18): a camera that moves by less
+  // than a float32 step of every transform, so that the frames differ by their overlay headers
+  // alone, every frame holding a draw in view (a header is carried only over one). Such a split is
+  // counted apart and allowed; any other split fails, and so does a merge.
   for (const auto& [key, ds] : by_key)
     if (ds.size() > 1) {
-      ++r.split;
-      example("production key " + hex(key) + " is split over " + std::to_string(ds.size()) + " digests");
+      const bool headers_only = key_contents[key].size() == 1 && key_in_view[key];
+      ++(headers_only ? r.split_view : r.split);
+      if (!headers_only)
+        example("production key " + hex(key) + " is split over " + std::to_string(ds.size()) + " digests");
     }
   return r;
 }
@@ -248,14 +293,18 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
 std::string summary(const VerifyResult& r) {
   return r.mode + ": frames " + std::to_string(r.frames) + ", differing " + std::to_string(r.differing) +
          ", refused_one_side " + std::to_string(r.refused_one_side) + ", split " + std::to_string(r.split) +
-         ", merged " + std::to_string(r.merged) + ", past_switch " + std::to_string(r.refused_past_switch) +
+         (r.split_view ? " (and " + std::to_string(r.split_view) + " by overlay headers alone, allowed)" : std::string()) +
+         ", merged " + std::to_string(r.merged) +
          " (refused by both " + std::to_string(r.refused_both) +
          ", by the shortcut " + std::to_string(r.shortcut) + ", scene copies " + std::to_string(r.scene_copies) +
          ", steps run " + std::to_string(r.steps_run) + ", records made " + std::to_string(r.records_made) +
-         ", kept " + std::to_string(r.records_kept) + ", memo hits/misses geometry " + std::to_string(r.geometry.hits) +
+         ", kept " + std::to_string(r.records_kept) + ", own by range " + std::to_string(r.own_by_range) + ", memo hits/misses geometry " + std::to_string(r.geometry.hits) +
          "/" + std::to_string(r.geometry.misses) + " narrowing " + std::to_string(r.narrow.hits) + "/" +
-         std::to_string(r.narrow.misses) + " lattice " + std::to_string(r.lattice.hits) + "/" +
-         std::to_string(r.lattice.misses) + ", largest worker state " + std::to_string(r.max_state_bytes) + " bytes)";
+         std::to_string(r.narrow.misses) + " cut " + std::to_string(r.cut.hits) + "/" + std::to_string(r.cut.misses) + " lattice " + std::to_string(r.lattice.hits) + "/" +
+         std::to_string(r.lattice.misses) + ", composed values " + std::to_string(r.composed_values) +
+         " (largest " + std::to_string(r.largest_composed_ratio) + " of the bound" +
+         (r.largest_composed_at.empty() ? std::string() : ", at " + r.largest_composed_at) + "), largest worker state " +
+         std::to_string(r.max_state_bytes) + " bytes)";
 }
 
 std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, std::uint32_t frames,

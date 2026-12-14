@@ -1,0 +1,28 @@
+note: ptgeo2.done holds the finish date only (old start script, no exit code); run accepted on its log: 399/399 units status 0, no traceback
+units 399, nonzero exit 0, unit-seconds 64458; scenes 399; raised 0; rider errors {}
+
+######## the author's reads
+   constant geometry, view (b), reads only: 79
+   returned by the narrowed head: 70; of them, points the only surface: 15
+   lost, by cause (a scene once per cause it has):
+         3  a family read
+         8  a tip or Arrow end
+         0  non-planar points
+         0  a multi-subpath point_from_proportion
+         0  number_to_point
+         0  a morph touching the node's subtree
+         0  no rider record
+   overlap with run 6's 44 (points the only surface, all reads): 15 of 44 returned
+
+######## every read of points (run 6s bucket)'s reads
+   constant geometry, view (b), reads only: 184
+   returned by the narrowed head: 109; of them, points the only surface: 22
+   lost, by cause (a scene once per cause it has):
+        67  a family read
+        40  a tip or Arrow end
+         0  non-planar points
+         0  a multi-subpath point_from_proportion
+         8  number_to_point
+         3  a morph touching the node's subtree
+         0  no rider record
+   overlap with run 6's 44 (points the only surface, all reads): 22 of 44 returned

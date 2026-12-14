@@ -376,3 +376,20 @@ def test_a_gate_syncs_filter_agrees_with_own():
         out = subprocess.run(["bash", "-c", on_mod.not_own_filter(run)], input="\n".join(rows) + "\n",
                              capture_output=True, text=True, check=True).stdout.splitlines()
         assert out == [r for r in rows if not (r.startswith("proc") and on_mod.own(r, run))], (run, out)
+
+
+def test_a_commit_sync_records_the_full_sha_whatever_form_it_was_given_in(machine):
+    # The gate takes a checkout as a commit's clean files only when `.pld-sync-commit` holds 40 hex
+    # digits (gate.head_and_dirty); a short SHA once made two passing runs read "unknown", dirty.
+    checkout, home, env, on = machine
+    write(checkout, "a.txt", "a")
+    subprocess.run(["git", "add", "-A"], cwd=checkout, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "a"], cwd=checkout, check=True)
+    full = subprocess.run(["git", "rev-parse", "HEAD"], cwd=checkout, check=True, capture_output=True,
+                          text=True).stdout.strip()
+    for given in (full[:9], "main"):
+        r = on("fakehost", "--commit", given, "true")
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert (home / "c1/wt/.pld-sync-commit").read_text() == full + "\n", given
+    r = on("fakehost", "--commit", "no-such-rev", "true")
+    assert r.returncode != 0 and "not a commit in this repository" in r.stderr, r.stderr

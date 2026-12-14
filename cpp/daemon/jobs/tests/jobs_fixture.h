@@ -3,7 +3,9 @@
 #pragma once
 #include <gtest/gtest.h>
 
+#include <array>
 #include <filesystem>
+#include <optional>
 #include <random>
 #include <string>
 
@@ -27,9 +29,11 @@ using palladion::daemon::JobError;
 
 inline const char* schema_id() { return jobs_schema_id().data(); }
 
-/// A square that slides for `frames` frames (none: a scene that lasts no frame).
-inline std::vector<std::uint8_t> sliding_square(std::int64_t frames) {
+/// A square that slides for `frames` frames (none: a scene that lasts no frame), in a frame of
+/// `frame` units (et::Package's 16:9 when not given).
+inline std::vector<std::uint8_t> sliding_square(std::int64_t frames, std::optional<std::array<double, 2>> frame = {}) {
   et::Package p;
+  if (frame) p.pkg->composition->frame_size = std::make_unique<S::Vec2>((*frame)[0], (*frame)[1]);
   const std::uint32_t sq = p.path(0, et::unit_square());
   p.base(sq, S::PropertyId::FillColor, et::constant({0.2, 0.6, 1.0}));
   p.base(sq, S::PropertyId::FillOpacity, et::constant({1.0}));
