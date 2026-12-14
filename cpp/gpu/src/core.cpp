@@ -3694,7 +3694,15 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
     for (int attempt = 0;; ++attempt) {
         Growth need;
         Admission out = admitOnce(b, r, attempt < kGrowthRetries ? &need : nullptr, &mine);
-        if (!need) return counted(out);
+        if (!need) {
+            // A chunk it made for itself that its retry left unused (stopped at a busy surface, a growth or its
+            // budget) is idle room: decide() answers whoever waits for it (D11).
+            if (!out.frame && !mine.empty()) {
+                DeviceLock l(m_);
+                m_.changed();
+            }
+            return counted(out);
+        }
         uint64_t made = 0;
         if (makeChunk(need, &made)) {
             mine.push_back({need.kind, need.size, made});

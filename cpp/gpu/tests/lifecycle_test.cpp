@@ -3237,6 +3237,40 @@ TEST(Pressure, D3AnotherDevicesSurfaceAfterABusyOneIsNever) {
     holder.frame->release();
 }
 
+// D11: a chunk an admission made for itself and its retry left unused (it stopped at a busy surface) is room another
+// admission waits for at the pool's bound: that one is called.
+TEST(Pressure, D11AChunkItsMakerLeftUnusedAnswersAnotherWaiter) {
+    DeviceOptions o;
+    o.reclaimThread = false;
+    o.budgets.frame = 64 * KiB;
+    auto t = TraceDevice::create(DeviceClass::VulkanCore, trace::factsFor(DeviceClass::VulkanCore), o);
+    Device& d = t->device();
+    auto x = t->surfaces(Format::R8Unorm, 16, 16, 1);
+    detail::Core& core = detail::coreOf(d);
+    Reservation withX;
+    withX.scratch = 64 * KiB, withX.surfaces = {x[0]};
+    core.armPark(detail::Core::ParkPoint::Growth);
+    Admission a;
+    std::thread th([&] { a = d.admit(d.frameBudget(), withX); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);
+    Reservation plain;
+    plain.scratch = 64 * KiB;
+    const Admission b = d.admit(d.frameBudget(), plain);  // the pool's room is A's growing chunk: a wait at the bound
+    std::atomic<int> calls{0};
+    if (!b.frame && !b.never) d.frameBudget().whenRoom(b.roomEpoch, [&] { ++calls; });
+    Reservation onlyX;
+    onlyX.surfaces = {x[0]};
+    const Admission c = d.admit(d.frameBudget(), onlyX);  // X taken
+    core.releasePark(detail::Core::ParkPoint::Growth);
+    th.join();
+    ASSERT_TRUE(parked);
+    ASSERT_FALSE(b.frame);
+    ASSERT_TRUE(c.frame);
+    EXPECT_FALSE(a.frame) << "A stops at busy X";
+    EXPECT_EQ(calls.load(), 1) << "B's retry takes the chunk A left idle, but B was not called";
+    c.frame->release();
+}
+
 TEST(Pressure, D1ATicketPassedBackAfterItsIdWrapped) {
     D1Device x;
     auto full = x.range(64 * KiB);
