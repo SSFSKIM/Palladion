@@ -530,6 +530,9 @@ struct FramePool {
     };
     Idle idle;
     uint64_t held = 0, chunks = 0;
+    // Chunks counted in `held` while they are made outside the lock (makeChunk): room that can come back (canComeBack),
+    // as the grower's frame goes, or at once if the device refuses the chunk.
+    uint64_t growing = 0;
     uint64_t made = 0, freed = 0, reused = 0;
     uint64_t textureMade = 0, textureFreed = 0;  // of made and freed, the chunks of texture memory
 };
@@ -2964,6 +2967,7 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
     if (p.held + size <= root->limit()) {
         if (need) {
             p.held += size;  // counted from now: no other growth takes the room while this one is made
+            ++p.growing;
             *need = {root, kind, size};
             return false;
         }
@@ -2986,9 +2990,13 @@ bool DeviceImpl::makeChunk(const Growth& g) {
     const bool ok = backend_->allocate(g.kind, g.size, a);
     DeviceLock l(m_);
     FramePool& p = g.root->pool;
+    --p.growing;
     if (!ok) {
         p.held -= g.size;
         notePressure();
+        // An admission at the bound beside this growth waits for it (canComeBack): the room it reserved came back.
+        // A growth made needs no call: its chunk is the grower's, and comes back as that frame goes.
+        g.root->roomCameBack();
         return false;
     }
     a.kind = g.kind;
@@ -3415,7 +3423,7 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
 // Whether memory under `b`'s root can come back (a frame's, or what the reclaim step can free): a refusal by the
 // device then is a wait, not a refusal for good.
 bool DeviceImpl::canComeBack(BudgetImpl* b) const {
-    if (b->root()->usedLocked() != 0 || !spare_.empty() || freesInProgress_) return true;
+    if (b->root()->usedLocked() != 0 || b->root()->pool.growing || !spare_.empty() || freesInProgress_) return true;
     // What the reclaim step can free, and what the backend still holds until a submission ends (not what it holds
     // until the device closes).
     for (const Retired& r : retired_)

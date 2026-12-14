@@ -4243,6 +4243,46 @@ Serial frameOf(Fixture& f, uint64_t scratch, uint64_t readback = 0) {
     return serial;
 }
 
+// A growth in progress is room that can come back: on an empty pool whose bound holds one chunk, an admission that grows
+// the pool (its chunk counted against the bound while it is made outside the lock) leaves a second one of the same size
+// at the bound with nothing used, idle or freeing; that second one waits, and is not refused for good, since the frame
+// the first one gets can give its chunk back. Its waiter for room is called as that frame goes, or at once if the device
+// refuses the growth.
+void admitBesideAGrowth(bool refuseTheGrowth) {
+    Fixture f;
+    auto& core = detail::coreOf(f.d());
+    Reservation r;
+    r.scratch = 64 * KiB;  // the whole pool
+    core.armPark(detail::Core::ParkPoint::Growth);
+    Admission first;
+    std::thread grower([&] { first = f.d().admit(f.d().frameBudget(), r); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);
+    Admission second;
+    bool called = false;
+    if (parked) {
+        second = f.d().admit(f.d().frameBudget(), r);
+        if (!second.frame && !second.never)
+            f.d().frameBudget().whenRoom(second.roomEpoch, [&] { called = true; });
+        if (refuseTheGrowth) f.t->capMemory(f.t->liveBytes());
+    }
+    core.releasePark(detail::Core::ParkPoint::Growth);
+    grower.join();
+    ASSERT_TRUE(parked) << "the first admission did not grow the pool";
+    EXPECT_FALSE(second.frame) << "two frames of the whole pool at once";
+    EXPECT_FALSE(second.never) << "refused for good beside a growth that can come back: " << second.what;
+    EXPECT_EQ(bool(first.frame), !refuseTheGrowth) << first.what;
+    if (refuseTheGrowth) EXPECT_TRUE(called) << "a refused growth left a waiter for room waiting";
+    if (first.frame) {
+        first.frame->release();
+        EXPECT_TRUE(called) << "the frame that took the grown chunk went, and the waiter was not called";
+        const Admission retry = f.d().admit(f.d().frameBudget(), r);
+        EXPECT_TRUE(retry.frame) << retry.what;
+        if (retry.frame) retry.frame->release();
+    }
+}
+TEST(FramePool, AnAdmissionBesideAGrowthWaitsAndIsCalledAsTheGrownFrameGoes) { admitBesideAGrowth(false); }
+TEST(FramePool, AnAdmissionBesideARefusedGrowthIsCalledAsTheGrowthIsRefused) { admitBesideAGrowth(true); }
+
 TEST(FramePool, AChunkAboveOneMiBIsRoundedToItsSizeClassAndTheBudgetChargesIt) {
     using detail::framepool::chunkSize;
     EXPECT_EQ(chunkSize(1), 256u);
