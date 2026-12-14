@@ -357,6 +357,8 @@ TEST(EmptySubmissions, CompleteInSerialOrderBetweenRealOnesAndAloneHooksOnTheCom
     std::mutex m;
     std::vector<Serial> order;
     std::vector<std::thread::id> hookThreads;
+    // Drained before the state its callbacks touch goes, at a failed assertion too (PLD_GPU_OPEN's guard comes earlier).
+    testkit::Drained drainedFirst(d);
     // A writer of a kept slot and a reader that carries it, in one frame; the writer dropped before its submit, so the
     // reader's segment is empty (its slot's last write will never be written).
     Builder wb;
