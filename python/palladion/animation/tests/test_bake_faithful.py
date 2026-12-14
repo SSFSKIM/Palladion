@@ -887,6 +887,32 @@ def test_a_resume_after_an_instant_edit_is_not_one_call_with_the_frames_call_bef
         bake.record(s)
 
 
+def test_a_resume_before_an_instant_edit_stands_at_its_own_item_not_every_calling_items(pld_ir):
+    """Manim's clock: e's resume, the instant edit of d, then an item calling f's updater: e's
+    call stands at its own item, before the edit, so it reads d's x from before it (all the
+    calling items' indices together straddled the edit, whose order was then not known)."""
+    d, e, f = dot("d"), dot("e", 1.0), dot("f", 2.0)
+    d.add_updater(shift_right)
+
+    def follow(m):
+        m.set_y(d.get_x())
+
+    def tick(m, dt):
+        m.shift(C.UP * dt)
+
+    e.add_updater(follow)
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(d, e, f)
+    s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, shift_right), SuspendUpdating(e), Wait(0.2),
+                            ResumeUpdating(e), d.animate(run_time=0).set_x(4.0),
+                            AddUpdater(f, tick, call_updater=True), Wait(0.2))
+    with bake.forced(s):
+        got = baked(s)
+    d_x = [t for t in got.tracks if t.prop == "translation" and t.frames[0] == 0 and t.values[0][0] != 1.0]
+    e_y = [t for t in got.tracks if t.prop == "translation" and t.frames[0] > 0 and t.values[0][0] == 1.0]
+    assert d_x and e_y and e_y[0].values[0][1] == pytest.approx(d_x[0].values[-1][0])  # d's x before the edit
+
+
 # -- a generator's seed: the call's own arguments over a partial's ------------------------------------
 
 @pytest.mark.parametrize("make", [
