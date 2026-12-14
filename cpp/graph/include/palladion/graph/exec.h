@@ -273,6 +273,26 @@ struct Judgement {
   }
 };
 
+/// The recording a RecordContext is recording into, held so that only RecordContext::pin reaches it: a record callback
+/// cannot drop, submit or register hooks on the recording through its context. N3 makes it; a callback only passes the
+/// context it is handed.
+class RecordingReach {
+ public:
+  RecordingReach() = default;
+  explicit RecordingReach(gpu::Recording& recording) : recording_(&recording) {}
+  // Bound to the context it was made in: a callback cannot keep it, or hand it to a later pass's context, to pin on a
+  // recording that is gone or is not the one being recorded.
+  RecordingReach(const RecordingReach&) = delete;
+  RecordingReach(RecordingReach&&) = delete;
+  RecordingReach& operator=(const RecordingReach&) = delete;
+  RecordingReach& operator=(RecordingReach&&) = delete;
+
+ private:
+  friend struct RecordContext;
+  gpu::Recording* recording_ = nullptr;
+  mutable std::string refusal_;  // a pin refused for want of a recording, by name (RecordContext::refusal)
+};
+
 /// What a record callback is handed for one pass. Nothing in it creates or frees: the device is its read-only half (its
 /// class, facts, table address), and the pipelines are the ones made when the implementation was warmed.
 struct RecordContext {
@@ -291,9 +311,27 @@ struct RecordContext {
   const Sizes& sizes;
   std::uint32_t width = 0, height = 0;
   const void* frame = nullptr;
+  /// The recording being recorded, reached only through pin.
+  RecordingReach recording{};
   /// Opens the pass as declared: a Compute or Native pass; a Render pass with an attachment per target use, a Write
   /// clearing and a ReadWrite or Read loading. Copy, Fill: none (call list.copy / list.fill with `pass`).
   gpu::PassEncoder* open() const;
+  /// Pins a resident range this pass reads (a mesh, instance data) on the recording being recorded
+  /// (gpu::Recording::pin), and returns its address and handle. The range is one the node's parameters name, so its
+  /// content is in the node's hash: the pin resolves what is read, it does not decide it. N4 hands a producer ranges
+  /// and never addresses through the frame data.
+  ///
+  /// The address and handle may be written only into this recording's pushed blocks or stream regions. They are kept
+  /// nowhere else: not in a node, the frame data or anything that outlives the call. The pin's lifetime is the
+  /// layer's: it is released when this recording's last submitted segment completes, or at once when the recording
+  /// submitted nothing; neither N3 nor its caller releases it.
+  ///
+  /// A refused pin (a range neither Uploading nor Published) returns a Pin that is not ok() and leaves the recording
+  /// Refused, naming the range; `record` then fails with that refusal. A context that holds no recording (one not made
+  /// by `record`) refuses every pin the same way, naming the range and the cause in refusal().
+  gpu::Pin pin(const std::shared_ptr<gpu::ResidentRange>& range) const;
+  /// The refusal of a pin this context could not take for want of a recording ("" when none was refused).
+  const std::string& refusal() const { return recording.refusal_; }
 };
 
 struct CpuContext {
