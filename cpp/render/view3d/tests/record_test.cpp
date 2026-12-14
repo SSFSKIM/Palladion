@@ -122,6 +122,65 @@ void check_recycled(const Instance& instance, const Plan& plan) {
   ASSERT_TRUE(ordered_views(instance, plan));
 }
 
+// Negative control: insert the next view's first resolve immediately
+// before the last band of step zero in a copy of the pass trace. Never
+// record this mutated trace.
+void check_early_overwrite(Instance copy, const Plan& plan) {
+  auto& u = copy.units.front();
+  const auto second = plan.nodes[plan.picture].wiring.front().at(1).node;
+  U last = UINT32_MAX;
+  for (U i = 0; i < u.passes.size(); ++i) {
+    const auto& site = u.passes[i];
+    if (site.kind != PassSite::Kind::Work) continue;
+    const auto& work = copy.works[site.work];
+    if (work.node == plan.picture && !site.tmpl) last = i;
+    if (work.node != second || work.fragment->passes[site.tmpl].name != "resolve") continue;
+    ASSERT_LT(last, i);
+    std::swap(u.passes[i], u.passes[last]);
+    std::swap(u.graph.passes[i], u.graph.passes[last]);
+    auto result = ordered_views(copy, plan);
+    ASSERT_FALSE(result);
+    EXPECT_NE(std::string(result.message()).find("stale Y10"), std::string::npos);
+    return;
+  }
+  FAIL() << "no second resolve";
+}
+
+// A separate opening pick reads the fourth view through a second
+// composite. That input is no longer private to the shutter fold.
+void check_other_reader(InstanceContext ctx, const scene::FrameDescription& desc) {
+  GraphBuilder b(*ctx.registry);
+  std::vector<Input> views;
+  for (U i = 0; i < 8; ++i)
+    views.push_back(Input::of(b.add("engine.view3d", {Value::of(desc.view->hash),
+        Value::of(desc.scene3->hash), Value::u32(i)})));
+  const auto params = ctx.graph->picture().params;
+  b.picture(b.add("engine.composite", params, {views, {Input::absent()}}));
+  b.root(RootKind::Ids, b.add("engine.composite", params, {{views[3]}, {Input::absent()}}));
+  const auto built = b.build();
+  ASSERT_TRUE(built.graph) << built.errors.front().to_string();
+  const auto canon = canonical(*built.graph);
+  const auto plan = lower(canon.shape, *ctx.preset, *ctx.registry);
+  ASSERT_TRUE(plan.plan) << plan.error;
+  ctx.graph = &*built.graph;
+  ctx.canonical = &canon;
+  ctx.plan = plan.plan.get();
+  const auto fourth = ctx.plan->nodes[ctx.plan->picture].wiring.front().at(3).node;
+  const auto q = *ctx.plan->nodes[fourth].main;
+  ASSERT_EQ(ctx.plan->products[q].reads, 2u);
+  const auto inst = instantiate(ctx);
+  ASSERT_TRUE(inst.instance) << inst.error;
+  const auto& u = inst.instance->units.front();
+  U pieces = 0;
+  for (U i = 0; i < u.slots.size(); ++i) {
+    const auto& slot = u.slots[i];
+    if (slot.role != SlotSite::Role::Product || slot.index != q) continue;
+    ++pieces;
+    EXPECT_TRUE(u.graph.slots[i].kept);
+  }
+  EXPECT_EQ(pieces, 5u);
+}
+
 enum class Fault { NodeAndEdge, Edge, Queue };
 struct Pools {
   Fault fault;
@@ -726,7 +785,11 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       ASSERT_EQ(inst.instance->units.front().judged.size(), 8u);
       const bool apple = cls == gpu::DeviceClass::AppleTile;
       ASSERT_NO_FATAL_FAILURE(check_rows(*inst.instance, apple ? 8'000'000'000ull : 0, apple, control));
-      if (restart) ASSERT_NO_FATAL_FAILURE(check_recycled(*inst.instance, *ctx.plan));
+      if (restart) {
+        ASSERT_NO_FATAL_FAILURE(check_recycled(*inst.instance, *ctx.plan));
+        ASSERT_NO_FATAL_FAILURE(check_early_overwrite(*inst.instance, *ctx.plan));
+        ASSERT_NO_FATAL_FAILURE(check_other_reader(ctx, *desc));
+      }
       std::cout << (restart ? "recycled " : "stored ") << "4K cold W3d 8 views " << gpu::className(cls) << " trace reservation "
                 << inst.instance->units.front().reservation.total() << " bytes, 8GiB budget fits "
                 << (8ull << 30) / inst.instance->units.front().reservation.total() << " frames\n";
@@ -754,8 +817,8 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       regions::CounterScope charging(&attempt);
       ASSERT_TRUE(prepare(instance, 0, *a.frame, ctx, &why)) << why;
       const auto& view = frame->producers.view->view3d;
-      // The retry regenerates five steps, not the full eight. It doesn't
-      // upload the opening step's entity table or repeat the CPU view.
+      // The stored path retains three views. Recycled views restart at
+      // zero, but carry the opening IDs if their segment succeeded.
       const auto each = sizeof(StepUniforms) + sizeof(DrawRecord) * view.record_count +
                         sizeof(CardGlyph) * view.glyphs.size() + sizeof(float) * view.curves.size() +
                         sizeof(U) * view.words.size() + 26 * sizeof(U);  // six guarded counters and diagnostics
