@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The n4-2d job (C12 N4's 2D nodes): run from the checkout root, inside tools/env.
-#   cpp/render/overlay2d/check.sh <artifacts> [cpu|cover|identity|gpu] [scenes|wmath]
+#   cpp/render/overlay2d/check.sh <artifacts> [cpu|cover|identity|gpu] [scenes|wmath] [node|frames]
 #   (cover runs part 2's (a) alone; identity its (b) alone, which is launched only once (a)'s result at the same head
 #   has been read as passed on every executor; no argument runs both, (b) gated on (a) per executor.)
 # 1. The CPU part, on every host: every supported scene built into a package (the daemon's build job: no GPU) and the
@@ -20,12 +20,17 @@
 #   The corpus is examples/SUPPORTED's scenes (`scenes`, the default), or W-math (`wmath`: D20's descriptions of the
 #   capture the gate puts at $PALLADION_GATE_BLOBS/W-math.pdl, 1080p and 4K, one step; its artifacts under wmath/): the
 #   strips at each scale (part 1) and the batteries over it with the fixtures (part 2).
+#   The harness is the node-level one (`node`, pld-overlay2d-check, the default) or, on the M2 integration branch beside
+#   #402 only, the frame-level one (`frames`, pld-overlay2d-frames: D13b, D13c, N3's reuse; artifacts under frames/).
 set -euo pipefail
 out=${1:?missing artifact directory}
 mode=${2:-gpu}
 scope=${3:-scenes}
+harness=${4:-node}
+case $harness in node|frames) ;; *) echo "n4-2d: unknown harness $harness" >&2; exit 2 ;; esac
 case $mode in gpu|cpu|cover|identity) ;; *) echo "n4-2d: unknown mode $mode" >&2; exit 2 ;; esac
 case $scope in scenes|wmath) ;; *) echo "n4-2d: unknown corpus $scope" >&2; exit 2 ;; esac
+[[ $harness == frames ]] && out=$out/frames
 if [[ $scope == wmath ]]; then
   out=$out/wmath
   pdl=${PALLADION_GATE_BLOBS-}/W-math.pdl
@@ -81,7 +86,9 @@ done < examples/SUPPORTED
 if [[ $executors == lavapipe ]]; then
   [[ -f ${PALLADION_LAVAPIPE_ICD-} ]] || { echo 'n4-2d: missing lavapipe manifest' >&2; exit 1; }
 fi
-[[ -x $bin/pld-overlay2d-check ]] || { echo "n4-2d: no $bin/pld-overlay2d-check (build first)" >&2; exit 2; }
+exe=pld-overlay2d-check
+[[ $harness == frames ]] && exe=pld-overlay2d-frames
+[[ -x $bin/$exe ]] || { echo "n4-2d: no $bin/$exe (build first)" >&2; exit 2; }
 
 # Nothing inherited may pick other cases, repeat them, or turn validation off: the battery's own modes and every GTest
 # override go.
@@ -99,10 +106,16 @@ export PLD_OVERLAY2D_PACKAGES="$packages" PLD_OVERLAY2D_STEPS=1,8 PLD_OVERLAY2D_
 unset PLD_OVERLAY2D_PDL PLD_OVERLAY2D_PDL_SCALES
 [[ $scope == wmath ]] && export PLD_OVERLAY2D_PDL="$pdl" PLD_OVERLAY2D_PDL_SCALES=1,2
 
+if [[ $harness == frames ]]; then
+  suite=Overlay2dFrames
+  covering="$suite.TheControlEqualsTodaysFrameAndTheProductionChainIsClassified,$suite.TheControlComparisonSeesOneCodeMovedInItsReadback,$suite.AHeldOverlayGivesTheSameFrameReadFromTheStorePublishedOrKept"
+  identity="$suite.TheControlEqualsTodaysFrameAndTheProductionChainIsClassified"
+else
 suite=Overlay2dCheck
 covering="$suite.NodeLevelIdentityWithTodaysResolve,$suite.AForcedCutToTheFinestChunkGivesEqualBytes,$suite.EveryWideTileWidthGivesEqualBytes,$suite.AnOverlayThatDrawsNothingWritesZeros,$suite.TwoPoisonPatternsGiveEqualProducts,$suite.EachNegativeControlFailsItsOwnComparisonOnly"
 identity="$suite.NodeLevelIdentityWithTodaysResolve,$suite.AForcedCutToTheFinestChunkGivesEqualBytes"
-listing=$("$bin/pld-overlay2d-check" --gtest_list_tests 2>/dev/null) || { echo 'n4-2d: cannot list tests' >&2; exit 1; }
+fi
+listing=$("$bin/$exe" --gtest_list_tests 2>/dev/null) || { echo 'n4-2d: cannot list tests' >&2; exit 1; }
 listed=$(awk -v s="$suite" '$0 == s "." { on=1; next } /^[^ ]/ { on=0 } on && /^  / { print s "." $1 }' <<<"$listing" \
   | paste -sd, -)
 for required in ${covering//,/ }; do
@@ -114,13 +127,13 @@ done
 # the arm's binary is a launcher of the harness's own name (the battery finds crash reports by it) that clears those
 # switches and execs the harness, whose own validation PALLADION_GPU_NO_VALIDATION=1 turns off. Elsewhere the harness.
 unvalidated_bin() {
-  local harness="$PWD/$bin/pld-overlay2d-check"
-  if [[ $1 != metal ]]; then echo "$harness"; return; fi
+  local binary="$PWD/$bin/$exe"
+  if [[ $1 != metal ]]; then echo "$binary"; return; fi
   mkdir -p "$scratch/unvalidated"
   printf '#!/usr/bin/env bash\nunset MTL_DEBUG_LAYER MTL_SHADER_VALIDATION MTL_DEBUG_LAYER_ERROR_MODE\nexec %q "$@"\n' \
-    "$harness" > "$scratch/unvalidated/pld-overlay2d-check"
-  chmod +x "$scratch/unvalidated/pld-overlay2d-check"
-  echo "$scratch/unvalidated/pld-overlay2d-check"
+    "$binary" > "$scratch/unvalidated/$exe"
+  chmod +x "$scratch/unvalidated/$exe"
+  echo "$scratch/unvalidated/$exe"
 }
 
 # battery <binary> <executor> <run> <cases> [VAR=value...]: one run_battery.sh process over exactly <cases>; fails
@@ -150,7 +163,7 @@ battery() {
 rc=0
 for executor in ${executors//,/ }; do
   if [[ $mode != identity ]] &&
-     ! battery "$PWD/$bin/pld-overlay2d-check" "$executor" cover "$covering" PLD_OVERLAY2D_FRAMES=cover; then
+     ! battery "$PWD/$bin/$exe" "$executor" cover "$covering" PLD_OVERLAY2D_FRAMES=cover; then
     echo "n4-2d: $executor: the validated covering battery failed; its identity arms do not run"
     rc=1
     continue

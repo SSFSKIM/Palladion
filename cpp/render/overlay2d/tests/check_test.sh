@@ -20,6 +20,12 @@ printf '  EveryWideTileWidthGivesEqualBytes\n'
 [[ $MODE == missingcase ]] || printf '  AnOverlayThatDrawsNothingWritesZeros\n'
 printf '  TwoPoisonPatternsGiveEqualProducts\n  EachNegativeControlFailsItsOwnComparisonOnly\n'
 STUB
+cat > "$tmp/build/release/bin/pld-overlay2d-frames" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 == --gtest_list_tests ]] || exit 2
+printf 'Overlay2dFrames.\n  TheControlEqualsTodaysFrameAndTheProductionChainIsClassified\n'
+printf '  TheControlComparisonSeesOneCodeMovedInItsReadback\n  AHeldOverlayGivesTheSameFrameReadFromTheStorePublishedOrKept\n'
+STUB
 cat > "$tmp/cpp/render/overlay2d/tests/strips_corpus.py" <<'STUB'
 import os, sys
 out = sys.argv[sys.argv.index("--out") + 1]
@@ -65,7 +71,7 @@ expect() {
   : > "$tmp/calls"
   local got=0
   (cd "$tmp" && env "$@" PALLADION_GATE_HOST="$host" MODE="$mode" CALLS="$tmp/calls" \
-    bash cpp/render/overlay2d/check.sh "$tmp/out-$host-$mode" ${part-} ${scope-} > "$tmp/log" 2>&1) || got=$?
+    bash cpp/render/overlay2d/check.sh "$tmp/out-$host-$mode" ${part-} ${scope-} ${harness-} > "$tmp/log" 2>&1) || got=$?
   if [[ $got != "$want" ]]; then
     echo "FAIL: $host $mode $*: exit $got, wanted $want"; cat "$tmp/log"; exit 1
   fi
@@ -93,6 +99,11 @@ part=gpu scope=wmath expect 0 mac ok PALLADION_GATE_BLOBS="$tmp/blobs"
 [[ -f $tmp/out-mac-ok/wmath/n4-2d-strips.jsonl ]] || { echo "FAIL: W-math's artifacts are not under wmath/"; exit 1; }
 part=gpu scope=wmath expect 1 mac ok
 part=gpu scope=other expect 2 mac ok
+part=gpu scope=scenes harness=frames expect 0 l4 ok
+[[ $(calls) == "vulkan cover skipped=|vulkan all skipped=" ]] || { echo "FAIL: l4 frames runs: $(calls)"; exit 1; }
+[[ -f $tmp/out-l4-ok/frames/n4-2d-vulkan-cover.log ]] || { echo "FAIL: the frames harness's logs are not under frames/"; exit 1; }
+grep -q 'Overlay2dFrames.TheControlEquals' "$tmp/out-l4-ok/frames/n4-2d-vulkan-identity.log" ||
+  { echo "FAIL: the frames identity arm did not run its case"; exit 1; }
 expect 1 mac missingcase
 expect 1 mac skip
 expect 1 l4 skip

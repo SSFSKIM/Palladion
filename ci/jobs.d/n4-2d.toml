@@ -68,3 +68,21 @@ run = '''tools/bootstrap --require-extra cpu-vulkan || exit $?
 export LP_NUM_THREADS=1
 cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS"'''
 timeout = 240
+
+# On the M2 integration branch beside #402 only (it lands with #402): the frame-level harness (D13b, D13c, N3's reuse),
+# validated over the covering subset, then the control's identity over every frame unvalidated.
+[[job]]
+name = "n4-2d-frames"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k9.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu scenes frames'
+timeout = 120
+
+[[job]]
+name = "n4-2d-frames"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k5.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu wmath frames'
+timeout = 60
