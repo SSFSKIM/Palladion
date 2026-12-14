@@ -1945,7 +1945,14 @@ class Build {
         std::int64_t at = -1;
         for (std::uint32_t r : j.readbacks) at = std::max(at, last_write[a.own.at({w, r})]);
         if (u.product && at >= product_last) continue;
-        const std::size_t start = std::size_t(at + 1), end = run_end[start];
+        std::size_t start = std::size_t(at + 1);
+        // Under time_each_dispatch the readback's writer, a dispatch, keeps its closing stamp in its own segment, so its
+        // pair never spans two submissions (as the surface's hand-off follows that stamp).
+        if (each && at >= 0 && seq[std::size_t(at)].decl.kind != gpu::PassKind::Copy &&
+            seq[std::size_t(at)].decl.kind != gpu::PassKind::Fill && start < m &&
+            seq[start].site.kind == PassSite::Kind::Timestamp)
+          ++start;
+        const std::size_t end = run_end[start];
         // Moved to the run's end when the segment rules permit: in a producer, no segment after its product's last
         // write.
         if (end != start && u.product && std::int64_t(end) > product_last)

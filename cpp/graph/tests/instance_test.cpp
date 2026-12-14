@@ -2365,6 +2365,62 @@ TEST(Judge, AJudgedReadbackNoPassWritesIsRefusedNamingThePointAndTheSlot) {
   EXPECT_EQ(with_tint(many_capacities(1, 3)), "");
 }
 
+// Under time_each_dispatch a dispatch's two stamps lie in one submission: a judged segment that ends at a dispatch's
+// write of its readback ends after that dispatch's closing stamp, so the interval never spans two submissions (nor
+// loses its closing stamp when the verdict stops the next one).
+TEST(Judge, UnderTimeEachDispatchASegmentEndsAfterTheReadbackWritersClosingStamp) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint") return std::nullopt;
+    Implementation i = impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("counter"), bytes("rb", gpu::Memory::Readback)};
+      f.passes = {pass("clear", gpu::PassKind::Fill, {use(SlotRef::own(0), gpu::Access::Write, gpu::kStageCopy)}),
+                  pass("work", gpu::PassKind::Compute,
+                       {use(SlotRef::input(0), gpu::Access::Read, kC), use(SlotRef::own(0), gpu::Access::ReadWrite, kC),
+                        use(SlotRef::output(), gpu::Access::Write, kC)}),
+                  pass("report", gpu::PassKind::Compute,  // a dispatch writes the readback
+                       {use(SlotRef::own(0), gpu::Access::Read, kC), use(SlotRef::own(1), gpu::Access::Write, kC)})};
+      f.judged = {{"point", {1}}};
+      f.capacities = {"c0"};
+      return f;
+    });
+    i.exec.judge = [](std::uint32_t, std::span<const std::span<const std::byte>>) { return Judgement{}; };
+    return i;
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  ctx.time_each_dispatch = true;
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units.back();
+  ASSERT_EQ(u.judged.size(), 1u);
+  ASSERT_GE(u.graph.segments.size(), 2u) << in.instance->print();
+  std::vector<std::uint32_t> seg(u.passes.size(), 0);
+  for (std::uint32_t sg = 0; sg < u.graph.segments.size(); ++sg)
+    for (std::uint32_t l = u.graph.segments[sg].firstList; l < u.graph.segments[sg].firstList + u.graph.segments[sg].listCount; ++l)
+      for (std::uint32_t q = u.graph.lists[l].firstPass; q < u.graph.lists[l].firstPass + u.graph.lists[l].passCount; ++q)
+        seg[q] = sg;
+  std::size_t bracketed = 0;
+  bool report = false;
+  for (std::size_t q = 1; q + 1 < u.passes.size(); ++q) {
+    if (u.passes[q].kind != PassSite::Kind::Work || u.passes[q - 1].kind != PassSite::Kind::Timestamp ||
+        u.passes[q + 1].kind != PassSite::Kind::Timestamp)
+      continue;
+    ++bracketed;
+    report |= u.labels.passes[q].find(".report") != std::string::npos;
+    EXPECT_EQ(seg[q - 1], seg[q + 1]) << u.labels.passes[q] << ": its stamps in two segments\n" << in.instance->print();
+  }
+  EXPECT_TRUE(report) << "the readback's writer is bracketed";
+  EXPECT_GE(bracketed, 4u);
+  EXPECT_EQ(check_unit(u, w.cls), "");
+}
+
 TEST(Judge, AFragmentPastTheJudgesFixedStorageIsRefusedWhenLowered) {
   for (const auto& [caps, readbacks, want] :
        {std::tuple{std::uint32_t(kMaxCapacitiesPerFragment + 1), 1u, "capacities, past the"},
