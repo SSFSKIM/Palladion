@@ -5,7 +5,7 @@ uint tailGather(uint head, uint limit) {
     uint cur = head;
     for (uint i = 0; i < limit; ++i) {
         if (cur == 0) return i;
-        tailOrder[i] = cur;
+        groupWords[i] = cur;
         cur = gRes.nodes[(cur - 1) * 8];
     }
     return cur == 0 ? limit : 0;
@@ -46,13 +46,13 @@ void tailCompare(uint pair, uint span, uint step, uint s) {
     uint i = 2 * pair - (pair & (step - 1));
     uint j = i + step;
     if ((i & span) != 0) { uint t = i; i = j; j = t; }
-    uint a = tailOrder[i], b = tailOrder[j];
+    uint a = groupWords[i], b = groupWords[j];
     if (b == 0) return;
     if (a != 0) {
         if (!inFront(tailFrag(b, s), tailFrag(a, s))) return;
     }
-    tailOrder[i] = b;
-    tailOrder[j] = a;
+    groupWords[i] = b;
+    groupWords[j] = a;
 }
 
 // Keep the full permutation for the next sample, even entries not
@@ -66,7 +66,7 @@ uint tailFold(uint s, uint limit, TAIL_ACC acc) {
     prev.z = 2.0;
     prev.id = prev.ba = prev.rg = 0;
     for (uint i = 0; i < limit; ++i) {
-        uint n = tailOrder[i];
+        uint n = groupWords[i];
         if (n == 0) break;
         if ((gRes.nodes[(n - 1) * 8 + 7] & (1u << s)) == 0) continue;
         Frag f = tailFrag(n, s);

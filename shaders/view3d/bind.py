@@ -1,6 +1,6 @@
 """Build Tier 1's four modules with N2 bindings while both renderers exist.
 
-Share coverage, lighting, the depth and ordering rules, and the final stores.
+Share coverage, lighting, the depth and ordering rules, and the sample arithmetic.
 The counted variants route long lists to a separate per-pixel sort.
 """
 from pathlib import Path
@@ -102,14 +102,13 @@ import palladion.gpu.bump;
     ]:
         resolve = replace(resolve, before, after)
     emit("view_resolve", "#define VIEW_RESOLVE\n" + resolve)
-    for name in ("tail_order", "tail_route", "tail_enqueue", "shallow"):
+    for name in ("tail_order", "tail_route", "tail_enqueue", "resolve_store", "shallow"):
         emit(name, (here / f"{name}.slang").read_text())
-    shallow = replace(resolve, '#include "tier1_list.slang"', '#include "tier1_list.slang"\n#include "shallow.slang"')
-    shallow = replace(shallow, "Acc acc = emptyAcc();", "if (deferred(p, s)) return;\n    Acc acc = emptyAcc();")
+    shallow = resolve[:resolve.index("// A 32-lane group")] + '#include "shallow.slang"\n'
     shallow = replace(shallow, "guard < kMaxWalk", "guard < kReg")
     shallow = replace(shallow, "page < (kMaxWalk + kReg - 1) / kReg", "page < 1")
     emit("view_shallow", "#define VIEW_RESOLVE\n" + shallow)
-    tail = (here / "tail.slang").read_text() + resolve[resolve.index("    uint od = loadMS("):]
+    tail = (here / "tail.slang").read_text()
     for limit in (32, 128, 512, 4096):
         emit(f"view_tail_{limit}", f"#define TAIL_LIMIT {limit}u\n" + tail)
 

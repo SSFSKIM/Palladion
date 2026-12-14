@@ -35,7 +35,7 @@ float sampleDepthAt(float centre, float2 slope, uint s) {
 }
 
 struct { std::vector<uint> nodes; } gRes;
-uint tailOrder[4096];
+uint groupWords[4096];
 #define TAIL_ACC Acc&
 #include "tail_order.slang"
 #include "tail_route.slang"
@@ -62,7 +62,7 @@ void check(uint n, uint limit, uint seed, bool coincident) {
       if (mask & (1u << s)) ref[s].push_back({sampleDepthAt(z, {dx, dy}, s), id, rg, ba});
   }
   const auto before = gRes.nodes;
-  std::fill_n(tailOrder, limit, UINT32_MAX);
+  std::fill_n(groupWords, limit, UINT32_MAX);
   const uint count = tailGather(order.front(), limit);
   ASSERT_EQ(count, n <= limit ? n : 0u);
   EXPECT_EQ(gRes.nodes, before);
@@ -70,8 +70,8 @@ void check(uint n, uint limit, uint seed, bool coincident) {
   limit = tailExtent(count);
   ASSERT_EQ(limit, std::bit_ceil(n));
   for (uint i = 0; i < limit; ++i) {
-    if (i < count) tailDepths(tailOrder[i]);
-    else tailOrder[i] = 0;
+    if (i < count) tailDepths(groupWords[i]);
+    else groupWords[i] = 0;
   }
   for (uint s = 0; s < 4; ++s) {
     for (uint span = 2; span <= limit; span *= 2) {

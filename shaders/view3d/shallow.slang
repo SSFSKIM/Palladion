@@ -26,3 +26,27 @@ bool deferred(int2 p, uint s) {
     }
     return true;
 }
+
+groupshared uint groupWords[8 * 20];
+#include "resolve_store.slang"
+
+[shader("compute")]
+[numthreads(32, 1, 1)]
+void csResolve(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    uint s = lane & 3u, localPixel = lane >> 2;
+    int2 p = int2(gid.x * 8 + localPixel, gid.y + gRes.firstRow);
+    // One ticket owner per pixel even if subgroups are partial. Every
+    // thread reaches the barrier, including padding and deferred pixels.
+    bool shallow = uint(p.x) < gRes.width;
+    if (shallow) shallow = !deferred(p, s);
+    uint front = kNoDraw;
+    if (shallow) {
+        Acc acc = emptyAcc();
+        bool cut;
+        uint layers = compositeList(gRes.heads[uint(p.y) * gRes.width + uint(p.x)], s, acc, cut);
+        if (cut) gRes.report->truncated.max(1u);
+        front = finishSample(localPixel * 20, p, s, acc, layers);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (shallow && s == 0) finishPixel(localPixel * 20, p, front);
+}
