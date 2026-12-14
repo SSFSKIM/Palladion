@@ -2413,7 +2413,20 @@ def _exported_fixtures(a, b, line, arrow):
         "LaggedStartMap": P.LaggedStartMap(P.Rotate, P.VGroup(a)),
         "ChangeSpeed": P.ChangeSpeed(P.Rotate(a), speedinfo={0.5: 2.0}),
         "AnimationBuilder": a.animate.next_to(b, P.LEFT),
+        "ChangingDecimal": _on_a_number(lambda d: P.ChangingDecimal(d, lambda t: 5 * t)),
+        "ChangeDecimalToValue": _on_a_number(lambda d: P.ChangeDecimalToValue(d, 5)),
     }
+
+
+def _on_a_number(make):
+    """`make(number)` on a DecimalNumber of its own, under a provider that answers its structure
+    (V6's numbers declare their glyphs when made, and a value animation makes the number a
+    following one at its line)."""
+    from palladion.mobject.typeset import using_measure_provider
+    from palladion.tex.tests.conftest import FakeStructures
+
+    with using_measure_provider(FakeStructures()):
+        return make(P.DecimalNumber(0))
 
 
 # The ratchet's table (C3's rulings of 2026-12-12): every exported class and what it writes, declared
@@ -2449,6 +2462,9 @@ _RECEIVERS = {
     "Circumscribe": ("own",),  # a frame it makes around a when made
     "Broadcast": ("own",),  # copies of a made when made
     "ShowPassingFlashWithThinningStrokeWidth": ("own",),  # copies of a made when made
+    # V6: the number's value tracker (its one key) and the number it puts on screen, both of its own
+    "ChangingDecimal": ("own",),
+    "ChangeDecimalToValue": ("own",),
 }
 
 

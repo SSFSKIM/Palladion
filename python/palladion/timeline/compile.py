@@ -622,6 +622,7 @@ class Compiler(PresenceMixin):
         self._check_stretches()
         self._check_tilts()
         self._hooks("_check")
+        self._check_following()
         from palladion.mobject import constant_points
 
         constant_points.check(self)  # the live reads of points served as constant geometry (V3)
@@ -2826,6 +2827,15 @@ class Compiler(PresenceMixin):
             settle = getattr(h, "_settle_form", None)
             if settle is not None:
                 settle(self)
+
+    def _check_following(self) -> None:
+        """What the following numbers' slots refuse of the timeline, once every animation's
+        `_check` has run and `writers` is known (`tex.changing.check_following`: a slot
+        animated apart from its number, a per-glyph reveal a write of the value may
+        precede). Every compile asks it: the writer may be any animation, step or clip."""
+        from palladion.tex.changing import check_following
+
+        check_following(self)
 
     def _check_conditioning(self) -> None:
         """The scene's generated requests' conditioning frames against the timeline (anchors
