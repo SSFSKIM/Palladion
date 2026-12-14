@@ -936,3 +936,23 @@ def test_a_turn_or_scale_by_an_animated_tracker_names_the_tracker(verb):
     with pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: the updater at .* reads value of "
                                               r"Tracker\['t'\], a value another clip animates"):
         step(f, lambda m: verb(m, t.get_value()), source=_Unknown("t"))
+
+
+def test_a_moving_regions_animated_fill_read_in_a_step_is_refused_by_name():
+    """A region's fill another clip animates is not served: its read is refused as that value,
+    before anything evaluates the traced read at the base values (where it read itself)."""
+    from palladion import Axes
+    from palladion.core import Tracker
+    from palladion.plot.regions import MovingRegion
+
+    ax, d = Axes(), dot("d")
+    area = ax.get_area(ax.plot(lambda x: x), x_range=(0, Tracker().read("value")), color="#3366ff")
+    assert isinstance(area, MovingRegion)
+
+    class _Animated(bake._Working):
+        def read(self, n, prop):
+            return None if n is area.node and prop == "fill_color" else super().read(n, prop)
+
+    with pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: the updater .* reads fill_color of "
+                                              r"[^,]*, a value another clip animates"):
+        step(d, lambda m: m.set_fill(color=area.get_fill_color()), source=_Animated(None))

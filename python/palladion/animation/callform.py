@@ -156,6 +156,17 @@ class Call:
             got = tuple(node.read(prop, i) for i in range(node._prop(prop).components))
         return got
 
+    def refuse_unserved(self, node, prop: str) -> None:
+        """`prop` of `node`, refused where the source does not serve it, before anything evaluates
+        the traced read in its place (a base value read from it would read itself)."""
+        if self.reads.prop(node, prop) is None:
+            self.refuse(self._unserved(f"{prop} of {_node_text(node)}"))
+
+    def served_paint(self, h, name: str) -> bool:
+        """Whether `name` of `h` is the source's, served: not set in the call (the journal's) and
+        not a value the source does not serve (`paint` reads and notes it)."""
+        return name not in self.view(h)._paint and self.reads.prop(h.node, name) is not None
+
     def _unserved(self, what: str):
         from . import bake
 
