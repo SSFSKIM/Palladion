@@ -4459,7 +4459,7 @@ TEST(Surface, ARejectedSegmentsSurfaceIsNotGiven) {
 
 // A segment accepted as already Invalidated (gpu.h, Outcome) runs nothing, and its hand-off is still the graph's use of
 // the surface ending: Finished at its serial, never given (it is not Completed), back to Free with the frame, not Held.
-// Its submission was of empty segments alone, so it reached no queue and was delivered in serial order all the same.
+// Its submission was of empty segments alone: on the queue with no lists, delivered in serial order at its completion.
 TEST(Surface, AnEmptySegmentsSurfaceIsNotGivenAndGoesBackToFree) {
     Fixture f;
     auto s = f.t->surfaces(Format::R8Unorm, 16, 16, 1)[0];
