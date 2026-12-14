@@ -30,6 +30,11 @@ with open(os.path.join(machines or home, "ssh.log"), "a") as f:
     f.write(f"{host} {cmd}\n")
 env = dict(os.environ)
 fault = inject.take("ssh", host, cmd)
+if fault == "delay":
+    time.sleep(6)
+if fault == "capture-drop+signal":
+    inject.capture(sys.argv, sys.stdin.buffer.read())
+    fault = "255+signal"
 if fault in ("signal", "255+signal"):
     inject.signal_driver()
 stdin = None

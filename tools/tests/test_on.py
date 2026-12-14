@@ -197,6 +197,39 @@ def test_a_copys_own_error_is_not_taken_for_a_broken_connection(machine, tmp_pat
     assert r.returncode not in (0, on_lib.SSH_LOST), r.stdout + r.stderr
 
 
+def test_a_sync_stages_its_files_and_publishes_them_with_their_modes(machine):
+    """Nothing lands in the checkout before the sync's last step; then the changed files, a mode
+    changed alone (macOS's rsync links a file whose mode alone differs), and the files it no longer
+    carries go."""
+    checkout, home, env, on = machine
+    write(checkout, "tool.sh", "echo hi\n")
+    write(checkout, "old.txt", "x")
+    assert on("fakehost", "true").returncode == 0
+    keep = (home / "c1/wt/tools/gate").stat().st_ino
+    (checkout / "tool.sh").chmod(0o755)
+    (checkout / "old.txt").unlink()
+    write(checkout, "new.txt", "y")
+    r = on("fakehost", "true")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (home / "c1/wt/tool.sh").stat().st_mode & 0o777 == 0o755 and (home / "c1/wt/new.txt").read_text() == "y"
+    assert not (home / "c1/wt/old.txt").exists() and (home / "c1/wt/tools/gate").stat().st_ino == keep
+    assert not list((home / "c1").glob(".stage.*")) and (home / "c1/wt/.pld-sync-commit").read_text() == "worktree\n"
+
+
+def test_a_publish_whose_file_list_arrived_cut_short_changes_nothing(machine, tmp_path):
+    """The reviewer's fifth finding of 0745ac0f4: the manifest step took whatever arrived before the
+    connection's end as the whole list, and pruned the rest (tools/gate went)."""
+    checkout, home, env, on = machine
+    live, stage = home / "c1/wt", home / "c1/.stage.wt.cut"
+    shutil.copytree(live, stage, symlinks=True)
+    listing = b"644 tools/gate\n"
+    r = subprocess.run([sys.executable, str(checkout / "tools/lib/on.py"), "--publish", str(live), str(stage),
+                        str(len(listing) + 100), "worktree"], input=listing, capture_output=True, text=False)
+    assert r.returncode == 6 and b"arrived cut short" in r.stderr, r.stderr
+    assert (live / "tools/gate").exists() and not stage.exists()
+    assert (live / ".pld-sync-commit").read_text() == "worktree\n"
+
+
 def test_a_syncs_copy_keeps_its_connection_alive_as_the_gates_do(machine):
     checkout, home, env, on = machine
     assert on("fakehost", "true").returncode == 0

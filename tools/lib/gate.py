@@ -531,6 +531,12 @@ def detached_paths(d: Path, token: str) -> tuple[Path, Path, Path]:
     return d / f".exec-{token}.pid", d / f".exec-{token}.out", d / f".exec-{token}.seen"
 
 
+def inputs_name(epoch: int) -> str:
+    """A remote node's inputs directory in its node directory: one per driver attempt, so a copy an
+    earlier attempt's dead driver still has in flight never lands under a later attempt's node."""
+    return f"inputs.{int(epoch)}"
+
+
 def detached_running(pid_path: Path) -> bool:
     """Whether the detached node of this pid file still runs: it holds the file's lock for its whole
     life (one taken before it started, and released by the kernel however it ends)."""
@@ -589,29 +595,36 @@ def epoch_of(pid_path: Path) -> int:
     return 0
 
 
-def stop_nodes(run_id: str, keep: str = "", upto: int | None = None) -> list[str]:
+def stop_nodes(run_id: str, keep: str = "", upto: int | None = None) -> tuple[list[str], bool]:
     """End the run's detached nodes still running on this machine (stop_detached, by pid and verified
     token), and what is left of the job of one that ended without ending it (end_job): every one but
-    `keep`'s token, or with `upto` those its driver attempts up to that one started. What happened,
-    per node. Called under the run's start record (run_state)."""
-    out = []
+    `keep`'s token, or with `upto` those its driver attempts up to that one started. Returns what
+    happened, per node, and whether all of it has ended (a caller starts or acknowledges nothing
+    otherwise). Called under the run's start record (run_state)."""
+    out, clear = [], True
     for p in sorted((RUNS_ROOT / run_id).glob("*/*/.exec-*.pid")):
         if p.name == f".exec-{keep}.pid" or (upto is not None and epoch_of(p) > upto):
             continue
         where = f"{p.parent.parent.name}/{p.parent.name}"
         if detached_running(p):
             out.append(f"{where}: {stop_detached(p)}")
+        if detached_running(p):
+            clear = False
+            continue
         job = p.with_suffix(".job")
-        if job.exists() and not detached_running(p) and (said := end_job(job, run_id)):
-            out.append(f"{where}: {said}")
-    return out
+        if job.exists():
+            said, ended = end_job(job)
+            clear = clear and ended
+            if said:
+                out.append(f"{where}: {said}")
+    return out, clear
 
 
 def group_alive(pgid: int) -> bool:
     """Whether process group `pgid` has a member left that has not ended (a zombie waits only for
     its parent: Linux still lets one be signalled, macOS answers EPERM for a group of them)."""
     if os.path.isdir("/proc/self"):
-        return bool(group_members(pgid))
+        return any(True for _ in group_members(pgid))
     try:
         os.killpg(pgid, 0)
         return True
@@ -619,54 +632,55 @@ def group_alive(pgid: int) -> bool:
         return False
 
 
-def group_members(pgid: int) -> list[int]:
-    """The pids of process group `pgid`'s members, this user's (on Linux, those not yet ended)."""
-    if os.path.isdir("/proc/self"):
-        found = []
-        for d in os.listdir("/proc"):
-            with contextlib.suppress(OSError, IndexError, ValueError):
-                f = Path(f"/proc/{d}/stat").read_text().rsplit(")", 1)[1].split() if d.isdigit() else []
-                if f and int(f[2]) == pgid and f[0] != "Z":
-                    found.append(int(d))
-        return found
-    r = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "pgid=", "-o", "uid="], capture_output=True, text=True)
-    return [int(f[0]) for f in (x.split() for x in r.stdout.splitlines())
-            if len(f) == 3 and f[1] == str(pgid) and f[2] == str(os.getuid()) and f[0].isdigit()]
+def group_members(pgid: int):
+    """Linux: the pids of process group `pgid`'s members that have not ended."""
+    for d in os.listdir("/proc"):
+        with contextlib.suppress(OSError, IndexError, ValueError):
+            f = Path(f"/proc/{d}/stat").read_text().rsplit(")", 1)[1].split() if d.isdigit() else []
+            if f and int(f[2]) == pgid and f[0] != "Z":
+                yield int(d)
 
 
-def end_job(record: Path, run_id: str) -> str:
-    """End what is left of a node's job after the node itself ended without ending it (killed
-    outright: no process is left that knows the job's process group, but this record of it, which
-    the node writes as it starts the job and removes once it has collected it). The group is the
-    job's while its leader is the process the node started (its pid and start time: a reused pid
-    does not share both); with the leader gone, while every member left works in this checkout and,
-    where its environment can be read, carries the run's id. Anything else is left alone. SIGTERM,
-    then SIGKILL after a few seconds; what happened, or "" with nothing left to end."""
+def end_job(record: Path) -> tuple[str, bool]:
+    """End what is left of a node's job after the node itself ended without collecting it (killed
+    outright, so no process knows the job's process group but this record of it: the group and its
+    leader's start, written before the job runs and removed once the node has collected it). A pid
+    is never reused while a live group has it as its id, so: with the leader there and started when
+    recorded, the group is the job's; with the leader's pid another process's now, the job's group
+    has emptied (that pid was free to reuse), and nothing is signalled; with the leader gone, what
+    is left of the group is the job's. The group is signalled (SIGTERM, then SIGKILL) until it has
+    no member left, and only then is the record removed. Returns what happened and whether the job
+    has ended: a leader there whose start cannot be read, or a group that outlives SIGKILL, keeps the
+    record for the next look."""
     try:
         pgid_s, start = record.read_text().split(maxsplit=1)
         pgid, start = int(pgid_s), start.strip()
     except (OSError, ValueError):
         record.unlink(missing_ok=True)
-        return ""
-    if pgid <= 1 or not group_alive(pgid):
+        return "", True
+    if pgid <= 1:
         record.unlink(missing_ok=True)
-        return ""
-    if not (start and started_at(pgid) == start):
-        mine = {int(f[1]): f for f in (x.split("\t") for x in procs_in_checkout(ROOT)) if f[1].isdigit()}
-        members = group_members(pgid)
-        if not members or any(pid not in mine or (mine[pid][4:5] != [""] and mine[pid][4:5] != [run_id])
-                              for pid in members):
+        return "", True
+    if alive(pgid):
+        now = started_at(pgid)
+        if not now:
+            return f"process group {pgid}, its job's: its leader runs and its start cannot be read", False
+        if now != start:  # the pid is another process's now: the job's group had emptied
             record.unlink(missing_ok=True)
-            return f"left process group {pgid}: it is no longer certainly the job's"
-    for sig, wait in ((signal.SIGTERM, 5.0), (signal.SIGKILL, 2.0)):
+            return "", True
+    signalled = False
+    for sig, wait in ((signal.SIGTERM, 5.0), (signal.SIGKILL, 5.0)):
+        if not group_alive(pgid):
+            break
         killpg_quiet_sig(pgid, sig)
+        signalled = True
         end = time.time() + wait
         while time.time() < end and group_alive(pgid):
             time.sleep(0.1)
-        if not group_alive(pgid):
-            record.unlink(missing_ok=True)
-            return f"ended what was left of its job (process group {pgid}), which outlived it"
-    return f"process group {pgid}, what was left of its job, still runs after SIGKILL"
+    if group_alive(pgid):
+        return f"process group {pgid}, what was left of its job, still runs after SIGKILL", False
+    record.unlink(missing_ok=True)
+    return (f"ended what was left of its job (process group {pgid}), which outlived it" if signalled else ""), True
 
 
 @contextlib.contextmanager
@@ -786,9 +800,12 @@ def detach_node(a) -> int:
                     held = True
                 except BlockingIOError:  # its node runs, holding it
                     held = False
+                earlier, clear = stop_nodes(a.run_id, keep=a.token) if held and not os.fstat(fd).st_size else ([], True)
+                said = [f"gate: an earlier attempt's node here: {x}" for x in earlier]
+                if not clear:
+                    held, why = False, "an earlier node's job here could not be ended (" + "; ".join(earlier) + ")"
                 if held and not os.fstat(fd).st_size:  # never started: start it, its lock passed to it
                     st.update(epoch=a.epoch, seq=a.seq, token=a.token)
-                    said = [f"gate: an earlier attempt's node here: {x}" for x in stop_nodes(a.run_id, keep=a.token)]
                     seen_path.touch()
                     out = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
                     argv = [x if x != "--detach" else "--detached" for x in a.argv]
@@ -800,7 +817,7 @@ def detach_node(a) -> int:
                     finally:
                         os.close(out)
                     os.pwrite(fd, f"{p.pid} {a.epoch}\n".encode(), 0)
-                elif not held:  # a retry finding its node: the lease the driver's follow then renews
+                elif not held and not why:  # a retry finding its node: the lease the driver's follow then renews
                     with contextlib.suppress(OSError):
                         os.utime(seen_path)
             finally:
@@ -938,10 +955,11 @@ def node_env(cfg: Config, host: str, machine: str) -> dict[str, str]:
 
 
 def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path, log,
-                 run_id: str, extra: dict | None = None, job_record: Path | None = None) -> tuple[str, str]:
+                 run_id: str, extra: dict | None = None, job_record: Path | None = None,
+                 inputs: Path | None = None) -> tuple[str, str]:
     """Run the node's entries on this machine, then measure its artifacts; return
     (status, reason). Artifacts over the cap fail the node, whatever its job did."""
-    status, reason = run_entries(root, job, host, entries, d, log, run_id, extra, job_record)
+    status, reason = run_entries(root, job, host, entries, d, log, run_id, extra, job_record, inputs)
     size = artifacts_bytes(d / "artifacts")
     log(f"\n{ARTIFACTS}{size}\n")  # on a line of its own, whatever the job's last output was
     if why := over_cap(size):
@@ -955,9 +973,11 @@ def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path,
 
 
 def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, log,
-                run_id: str, extra: dict | None = None, job_record: Path | None = None) -> tuple[str, str]:
+                run_id: str, extra: dict | None = None, job_record: Path | None = None,
+                inputs: Path | None = None) -> tuple[str, str]:
     """Run the entries one by one, each in a process group of its own; with `job_record` (a detached
-    node's), each group and its leader's start are written there while it runs (end_job)."""
+    node's), each group and its leader's start are written there while it runs (end_job). Its jobs
+    read their inputs from `inputs` (default: the node directory's `inputs`)."""
     art = d / "artifacts"
     art.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
@@ -980,8 +1000,9 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
                 # the run's daemons, apart from any other's, and reaped with the run (reap_here)
                 "PALLADION_RUNTIME_DIR": rt,
                 "PYTHONPYCACHEPREFIX": os.path.join(rt, "pycache")})
-    if (d / "inputs").is_dir():
-        env["PALLADION_GATE_INPUTS"] = str(d / "inputs")
+    inputs = inputs or d / "inputs"
+    if inputs.is_dir():
+        env["PALLADION_GATE_INPUTS"] = str(inputs)
     blob_dirs: dict[int, Path] = {}
     if any(e.blobs for e in entries):
         if os.environ.get("GITHUB_ACTIONS") == "true":
@@ -1010,13 +1031,22 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
             env["PALLADION_SCCACHE_NICE"] = str(min(os.nice(0), 19))
         else:
             env.pop("PALLADION_SCCACHE_NICE", None)
-        proc = launch(cmd, cwd=root, env=env)  # a stopped run ends it (stop_in_flight) before its reaping
+        # A detached node's job waits, before it runs anything, until its group is recorded (end_job):
+        # it reads a line the node writes once the record is in place, and ends at once on the pipe's
+        # end instead (the node gone first), so no job runs that its record does not cover.
+        handoff = os.pipe() if job_record is not None else None
+        if handoff:
+            cmd = ["bash", "-c", f'read -r go <&{handoff[0]}; exec {handoff[0]}<&-; [ "$go" = go ] || exit 125; '
+                                 'exec "$@"', "gate-job", *cmd]
+        try:
+            proc = launch(cmd, cwd=root, env=env, pass_fds=handoff[:1] if handoff else ())  # a stopped run
+        finally:  # ends it (stop_in_flight) before its reaping
+            if handoff:
+                os.close(handoff[0])
         if proc is None:
+            if handoff:
+                os.close(handoff[1])
             return "fail", "the run is stopping"
-        if job_record is not None:
-            tmp = job_record.with_suffix(".job.tmp")
-            tmp.write_text(f"{proc.pid} {started_at(proc.pid)}\n")
-            os.replace(tmp, job_record)
         expired = threading.Event()
 
         def expire(p=proc):
@@ -1026,6 +1056,16 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
         killer = threading.Timer(e.timeout * 60, expire)
         killer.daemon = True  # a gate stopped by a signal never waits for it
         try:
+            if handoff:
+                start = started_at(proc.pid)
+                if not start:  # no record it could be told by: the job never runs
+                    raise GateError(f"could not read when the job's process {proc.pid} started")
+                tmp = job_record.with_suffix(".job.tmp")
+                tmp.write_text(f"{proc.pid} {start}\n")
+                os.replace(tmp, job_record)
+                os.write(handoff[1], b"go\n")
+                os.close(handoff[1])
+                handoff = None
             killer.start()
             for line in iter(proc.stdout.readline, b""):
                 log(line.decode(errors="replace"))
@@ -1035,6 +1075,8 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
             proc.wait()
             raise
         finally:
+            if handoff:
+                os.close(handoff[1])
             killer.cancel()
             untrack(proc)
             if job_record is not None:
@@ -1499,7 +1541,7 @@ def cmd_exec(a) -> int:
                 status, reason = execute_here(ROOT, a.job, a.host, entries, d, log, a.run_id,
                                               node_env(cfg, a.host, machine),
                                               detached_paths(d, a.token)[0].with_suffix(".job") if a.detached
-                                              else None)
+                                              else None, d / inputs_name(a.epoch) if a.detached else None)
                 if a.expect_commit and synced_commit() != a.expect_commit:
                     status, reason = "fail", "the checkout here was replaced by another sync while the job ran"
             run_s = time.time() - t0
@@ -1614,15 +1656,12 @@ def cmd_reap(a) -> int:
     kept: list[str] = []
     with run_state(a.run_id) if a.epoch is not None else contextlib.nullcontext({}) as st:
         late = False
+        clear = True
         if a.epoch is not None:
             by = a.epoch if a.by is None else a.by
-            st["cancelled"] = max(st["cancelled"], a.epoch)
-            nodes = stop_nodes(a.run_id, upto=a.epoch)
-            late = by < st["epoch"]
-            if by > st["epoch"]:
-                st.update(epoch=by, seq=0, token="")
+            nodes, clear, late = retire(st, a.run_id, a.epoch, by)
         if late:
-            kept = [f"the run's processes: attempt {st['epoch']} of the run works here now, not attempt {by}"]
+            kept = [f"the run's processes: attempt {st['epoch']} of the run works here now, not attempt {a.epoch}"]
         else:
             ended, kept = reap_here(ROOT, a.run_id)
     for x in nodes:
@@ -1631,8 +1670,24 @@ def cmd_reap(a) -> int:
         print(f"gate-reap: {x}", flush=True)
     for x in kept:
         print(f"gate-kept: {x}", flush=True)
-    print("gate-reap-done", flush=True)
+    if clear:  # else not complete: a node or a job of the run still runs here
+        print("gate-reap-done", flush=True)
     return 0
+
+
+def retire(st: dict, run_id: str, upto: int, by: int) -> tuple[list[str], bool, bool]:
+    """Under the run's start record (run_state), for driver attempt `by`: cancel the run's attempts
+    up to `upto` on this machine and end the nodes and jobs they left (stop_nodes), and hold `by` as
+    the run's latest attempt here. Returns what happened, whether all of it has ended, and whether
+    the run's processes here are now a later attempt's than `upto`, never to be reaped for it: one
+    later than `by` has begun, or one later than `upto` has started a node (a resume's retirement of
+    the attempts before it, arriving again after its first node started)."""
+    st["cancelled"] = max(st["cancelled"], upto)
+    nodes, clear = stop_nodes(run_id, upto=upto)
+    later = by < st["epoch"] or (upto < st["epoch"] and st["seq"] > 0)
+    if by > st["epoch"]:
+        st.update(epoch=by, seq=0, token="")
+    return nodes, clear, later
 
 
 def cmd_release(a) -> int:
@@ -1933,15 +1988,15 @@ class Machine:
         if why:
             return "fail", why
         remote = f".local/share/palladion-gate/runs/{run_id}/{node.host}/{node.job}"
-        for (j, h) in node.inputs:
+        for (j, h) in node.inputs:  # into this attempt's own inputs there: an earlier one's late copy lands apart
             src = node_dir(run_dir, h, j) / "artifacts"
             what = f"sending {j}@{h}'s artifacts to {self.name}"
-            r = self.contact([*SSH, self.ssh, f"mkdir -p {shlex.quote(f'{remote}/inputs/{j}/{h}')}"],
-                             attempt_s(TRANSFER_TIMEOUT), what, timeouts=True)
+            dst = f"{remote}/{inputs_name(self.epoch)}/{j}/{h}"
+            r = self.contact([*SSH, self.ssh, f"mkdir -p {shlex.quote(dst)}"], attempt_s(TRANSFER_TIMEOUT), what,
+                             timeouts=True)
             if r.returncode == 0:
-                r = self.contact(["rsync", "-a", "-e", on.rsync_shell(SSH), f"{src}/",
-                                  f"{self.ssh}:{remote}/inputs/{j}/{h}/"], attempt_s(TRANSFER_TIMEOUT), what,
-                                 timeouts=True)
+                r = self.contact(["rsync", "-a", "-e", on.rsync_shell(SSH), f"{src}/", f"{self.ssh}:{dst}/"],
+                                 attempt_s(TRANSFER_TIMEOUT), what, timeouts=True)
             if r.returncode:
                 log(r.stdout + r.stderr)
                 return "fail", f"could not send {j}@{h}'s artifacts to {self.name}"
@@ -1988,16 +2043,23 @@ class Machine:
             return ("fail", f"remote exit {rc}") if rc else ("fail", "the machine did not report the artifacts' size")
         if why := over_cap(size):  # the machine failed the node for it too
             return "fail", why
-        try:
+        try:  # fetched into a directory of this start's own, which only its complete fetch replaces them with
             shutil.rmtree(art, ignore_errors=True)
             art.mkdir(parents=True)
+            stage = d / f".fetch.{self.epoch}.{token}"
+            for x in d.glob(".fetch.*"):
+                shutil.rmtree(x, ignore_errors=True)
+            stage.mkdir()
             err = "the machine was lost" if self.lost else ""
             if not self.lost:
                 what = f"fetching {node.job}'s artifacts from {self.name}"
                 try:
                     r = self.contact(["rsync", "-a", "-e", on.rsync_shell(SSH), f"{self.ssh}:{remote}/artifacts/",
-                                      f"{art}/"], attempt_s(TRANSFER_TIMEOUT + size / 1e6), what, timeouts=True)
+                                      f"{stage}/"], attempt_s(TRANSFER_TIMEOUT + size / 1e6), what, timeouts=True)
                     err = (r.stderr.strip() or f"rsync exit {r.returncode}") if r.returncode else ""
+                    if not err:
+                        shutil.rmtree(art)
+                        os.replace(stage, art)
                 except Lost as e:  # the job's verdict stands; nothing more is asked of the machine
                     self.mark_lost(f"{what} broke off")
                     err = str(e)
@@ -2005,6 +2067,7 @@ class Machine:
                     err = str(e)
         except OSError as e:
             err = str(e)
+        shutil.rmtree(d / f".fetch.{self.epoch}.{token}", ignore_errors=True)
         if rc != 0:
             return "fail", f"remote exit {rc}"
         if err:
@@ -2332,8 +2395,10 @@ def preflight_command(lock_hash: str, rdir: str | None = None, slots: int = 0, b
     our own directories there hold (OUR_DIRS), for a machine whose disk is shared; with `retire`
     (a resumed run's id and its attempt), where the run's checkout is, the `gate-*` lines of a reap
     that cancels the attempts before it and ends their nodes and processes (cmd_reap), ending in
-    `gate-reap-done` once it is complete (else `retire-failed`), or `retire-none` with no checkout
-    there, so a dead driver's node is neither refused as a stranger nor synced over."""
+    `gate-reap-done` once it is complete (else `retire-failed`, as for a checkout whose tools/gate
+    cannot run), or `retire-none` with no checkout there at all (no node can start without one, and
+    the sync that makes it retires the earlier attempts itself: tools/lib/on.py publish), so a dead
+    driver's node is neither refused as a stranger nor synced over."""
     if not re.fullmatch(r"[0-9a-f]+", lock_hash):
         raise GateError(f"bad lock hash {lock_hash!r}")
     cmd = ('mkdir -p "$HOME/c1" && df -Pk "$HOME/c1" | tail -1 && '
@@ -2343,6 +2408,7 @@ def preflight_command(lock_hash: str, rdir: str | None = None, slots: int = 0, b
         q = shlex.quote(rdir)
         cmd += (f"; if [ -x {q}/tools/gate ]; then (cd {q} && tools/env tools/gate reap --run-id "
                 f"{shlex.quote(retire[0])} --epoch {int(retire[1]) - 1} --by {int(retire[1])}) || echo retire-failed; "
+                f"elif [ -e {q} ]; then echo retire-failed; echo \"gate: ~/{rdir} has no tools/gate it can run\" >&2; "
                 "else echo retire-none; fi")
     if rdir:
         script = on.PROCS_SH.rstrip() + f'; [ -d {shlex.quote(rdir)} ] && procs_under "$(cd {shlex.quote(rdir)} && pwd -P)"; true'

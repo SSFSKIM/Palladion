@@ -27,11 +27,15 @@ remaining jobs there. A machine the run does not use syncs as before, and
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import hashlib
 import json
 import os
+import re
 import shlex
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -122,16 +126,6 @@ def remote_dir() -> str:
 LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
 EPOCH_ENV = "PALLADION_GATE_EPOCH"  # and its attempt at the run (tools/lib/gate.py run_state)
 
-
-def later_attempt_fence(run_id: str, epoch: str) -> str:
-    """A shell line for a gate run's sync steps on the machine: exit 5 when a later attempt of the run
-    has begun there (its start record, tools/lib/gate.py run_state), so a step of a dead driver's,
-    arriving late, never writes under the later attempt's nodes."""
-    if not (run_id and epoch.isdigit()):
-        return ""
-    st = f'"$HOME"/.local/share/palladion-gate/runs/{shlex.quote(run_id)}/.attempts.json'
-    return (f"e=$(sed -n 's/.*\"epoch\": *\\([0-9]*\\).*/\\1/p' {st} 2>/dev/null); "
-            f'if [ "${{e:-0}}" -gt {int(epoch)} ]; then echo "attempt $e of the run works here now" >&2; exit 5; fi\n')
 
 # A bash function for the machine's side: `procs_under DIR` prints `proc<TAB>pid<TAB>
 # name<TAB>working directory<TAB>gate run id<TAB>gate run tag` for every process of this
@@ -287,9 +281,14 @@ def worktree_files() -> list[str]:
 
 
 def sync(target: str, commit: str | None) -> None:
+    """Stage, then publish: the files go to a directory of this sync's own beside the checkout (rsync's
+    --link-dest makes it whole, an unchanged file a hard link to the checkout's), and only the last
+    step, on the machine, puts them in place (publish), from a file list it has whole. Nothing a sync
+    sends lands in the checkout until then, so a sync cut short, or a late step of one a dead driver
+    left in flight, changes nothing there; a gate run's publish is fenced by the run's attempt."""
     rdir = remote_dir()
     live = os.environ.get(LIVE_ENV) or ""
-    fence = later_attempt_fence(live, os.environ.get(EPOCH_ENV) or "")
+    epoch = os.environ.get(EPOCH_ENV) or ""
     with tempfile.TemporaryDirectory(prefix="pld-on-") as tmp:
         if commit:
             src = Path(tmp) / "tree"
@@ -307,20 +306,21 @@ def sync(target: str, commit: str | None) -> None:
             raise SystemExit("tools/on: a path contains a newline")
         lst = Path(tmp) / "files"
         lst.write_text("\n".join(files) + "\n")
-        # Refuse a checkout something still works in (an earlier run's node, a test's daemon):
-        # the sync would change its files under it. Then invalidate the record: a gate job
-        # checking it sees any sync that has begun.
-        r = subprocess.run([*SSH, target, "bash -s"], input=PROCS_SH + fence + (
+        # Refuse a checkout something still works in (an earlier run's node, a test's daemon): the
+        # sync would change its files under it. Then make this sync's stage (stages a day old, of
+        # syncs that never finished, go).
+        stages = f"c1/.stage.{ROOT.name}."
+        r = subprocess.run([*SSH, target, "bash -s"], input=PROCS_SH + (
             f"mkdir -p {shlex.quote(rdir)} && root=$(cd {shlex.quote(rdir)} && pwd -P) || exit 1\n"
             # a gate run's own sync passes over the run's own processes (a resume's leftovers)
             f'out=$(procs_under "$root" | {not_own_filter(live)}); '
             'if printf \'%s\\n\' "$out" | grep -q \'^proc\'; then '
             'printf \'%s\\n\' "$out"; exit 3; fi\n'
             'printf \'%s\\n\' "$out" | grep -qx scan-ok || exit 4\n'
-            f"echo syncing > {shlex.quote(rdir)}/.pld-sync-commit\n"), capture_output=True, text=True)
-        if r.returncode == 5:
-            raise SystemExit(f"tools/on: {last(r.stderr)} (gate run {live}), so this sync of an earlier attempt "
-                             "was not made")
+            f"find c1 -maxdepth 1 -name {shlex.quote(f'.stage.{ROOT.name}.*')} -mmin +1440 "
+            "-exec rm -rf {} + 2>/dev/null\n"
+            f'stage=$(mktemp -d {shlex.quote(stages)}XXXXXXXX) && echo "stage $stage"\n'),
+            capture_output=True, text=True)
         if r.returncode == 4:
             raise SystemExit(f"tools/on: could not list the processes in ~/{rdir} on {target}, so nothing was synced "
                              "(a sync could replace files under one); run beside them with --no-sync")
@@ -328,28 +328,110 @@ def sync(target: str, commit: str | None) -> None:
             raise SystemExit(f"tools/on: ~/{rdir} on {target} has processes working in it, so nothing was synced: "
                              f"{describe_procs(r.stdout.splitlines())}. Wait for them or end only those that are "
                              "yours, or run beside them with --no-sync")
-        if r.returncode:
+        stage = next((x[len("stage "):] for x in r.stdout.splitlines() if x.startswith(f"stage {stages}")), "")
+        if r.returncode or not re.fullmatch(re.escape(stages) + r"[A-Za-z0-9]+", stage):
             sys.stderr.write(r.stderr)
             raise SystemExit(SSH_LOST if ssh_status(r.returncode) == SSH_LOST else 1)
         # -r -l -p without -t: content decides what is written (-c), unchanged files keep their mtimes.
-        rc = rsync(["-rlpc", f"--files-from={lst}", f"{src}/", f"{target}:{rdir}/"])
+        rc = rsync(["-rlpc", f"--files-from={lst}", f"--link-dest=../{ROOT.name}", f"{src}/", f"{target}:{stage}/"])
         if rc:
             raise SystemExit(rc)
-        prune = (f"{fence}cd {shlex.quote(rdir)} && cat > {MANIFEST}.new && "
-                 f"if [ -f {MANIFEST} ]; then sort {MANIFEST} > {MANIFEST}.old.s; sort {MANIFEST}.new > {MANIFEST}.new.s; "
-                 f"comm -23 {MANIFEST}.old.s {MANIFEST}.new.s | while IFS= read -r f; do rm -f -- \"$f\"; done; "
-                 f"rm -f {MANIFEST}.old.s {MANIFEST}.new.s; fi; mv {MANIFEST}.new {MANIFEST} && "
-                 f"printf '%s\\n' {shlex.quote(commit or 'worktree')} > .pld-sync-commit")
-        r = subprocess.run([*SSH, target, prune], input=lst.read_bytes(), stderr=subprocess.PIPE)
-        sys.stderr.write(r.stderr.decode(errors="replace"))
-        if r.returncode == 5:
-            raise SystemExit(f"tools/on: {last(r.stderr.decode(errors='replace'))} (gate run {live}), so this sync of "
-                             "an earlier attempt was not finished")
+        listing = "".join(f"{os.lstat(src / f).st_mode & 0o7777:o} {f}\n" for f in files).encode()
+        home = lambda p: '"$HOME"/' + shlex.quote(p)  # noqa: E731
+        args = [home(rdir), home(stage), str(len(listing)), shlex.quote(commit or "worktree"),
+                *([shlex.quote(live), epoch] if live and epoch.isdigit() else [])]
+        r = subprocess.run([*SSH, target, f"cd && exec {home(stage + '/tools/lib/py')} "
+                            f"{home(stage + '/tools/lib/on.py')} --publish {' '.join(args)}"],
+                           input=listing, stderr=subprocess.PIPE)
+        said = r.stderr.decode(errors="replace")
+        sys.stderr.write(said)
+        if r.returncode == PUBLISH_FENCED:
+            raise SystemExit(f"tools/on: {last(said)}")
+        if r.returncode == PUBLISH_CUT:  # nothing changed there: as a broken connection, tried again
+            raise SystemExit(SSH_LOST)
         if r.returncode:
             raise SystemExit(SSH_LOST if ssh_status(r.returncode) == SSH_LOST else 1)
 
 
+PUBLISH_FENCED, PUBLISH_CUT = 5, 6
+
+
+def publish(argv: list[str]) -> int:
+    """`on.py --publish <checkout> <stage> <bytes> <commit> [<gate run id> <attempt>]`, run on the
+    machine by sync from the stage's own tools: read the file list (`<mode> <path>` lines) whole,
+    `<bytes>` long, or change nothing (PUBLISH_CUT); for a gate run's sync, under the run's start
+    record (tools/lib/gate.py run_state), change nothing if the attempt was stopped there or a later
+    one has begun (PUBLISH_FENCED), and else retire the attempts before it (should its first contact
+    have found no checkout to retire them with). Then put the stage in place: the record says
+    `syncing`, the files the last sync carried and this one does not go, every staged file that is
+    not already the checkout's own (the same inode, linked) replaces it, modes are set as sent, and
+    the file list and the record (`<commit>`) are written last. The stage goes in every case."""
+    live, stage, size, commit = Path(argv[0]), Path(argv[1]), int(argv[2]), argv[3]
+    run_id, epoch = (argv[4], int(argv[5])) if len(argv) >= 6 else ("", 0)
+    try:
+        data = sys.stdin.buffer.read()
+        if len(data) != size:
+            print(f"tools/on: the file list arrived cut short ({len(data)} of {size} bytes); nothing was changed",
+                  file=sys.stderr)
+            return PUBLISH_CUT
+        rows = [x.split(" ", 1) for x in data.decode().split("\n") if x]
+        if any(len(x) != 2 or not x[0].isdigit() or x[1].startswith("/") or ".." in x[1].split("/") for x in rows):
+            print("tools/on: the file list is not one this sync could have sent; nothing was changed", file=sys.stderr)
+            return 1
+        if not run_id:
+            place(live, stage, rows, commit)
+            return 0
+        import gate  # the stage's own, as this file is
+        with gate.run_state(run_id) as st:
+            if epoch <= st["cancelled"] or epoch < st["epoch"]:
+                print(f"tools/on: gate run {run_id} {'stopped' if epoch <= st['cancelled'] else 'began'} attempt "
+                      f"{st['cancelled'] if epoch <= st['cancelled'] else st['epoch']} here, so this sync of its "
+                      f"attempt {epoch} changed nothing", file=sys.stderr)
+                return PUBLISH_FENCED
+            ended, clear, _ = gate.retire(st, run_id, epoch - 1, epoch)
+            if not clear:
+                print(f"tools/on: the earlier attempts of gate run {run_id} still run here ({'; '.join(ended)}), so "
+                      "this sync changed nothing", file=sys.stderr)
+                return PUBLISH_FENCED
+            place(live, stage, rows, commit)
+        return 0
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+
+
+def place(live: Path, stage: Path, rows: list[list[str]], commit: str) -> None:
+    """publish's last step: the stage's files in the checkout."""
+    live.mkdir(parents=True, exist_ok=True)
+    (live / ".pld-sync-commit").write_text("syncing\n")
+    new = {f for _, f in rows}
+    with contextlib.suppress(OSError):
+        for f in (live / MANIFEST).read_text().splitlines():
+            if f and f not in new and not f.startswith("/") and ".." not in f.split("/"):
+                with contextlib.suppress(FileNotFoundError, IsADirectoryError, NotADirectoryError):
+                    (live / f).unlink()
+    for mode, f in rows:
+        s, d = stage / f, live / f
+        ss = os.lstat(s)
+        try:
+            ds = os.lstat(d)
+        except FileNotFoundError:
+            ds = None
+        if ds is None or not os.path.samestat(ss, ds):
+            d.parent.mkdir(parents=True, exist_ok=True)
+            if ds is not None and stat.S_ISDIR(ds.st_mode):
+                os.rmdir(d)  # a directory the last sync's files filled, all gone above: else it stays, and this fails
+            os.replace(s, d)
+        if not stat.S_ISLNK(ss.st_mode) and stat.S_IMODE(os.lstat(d).st_mode) != int(mode, 8):
+            os.chmod(d, int(mode, 8))
+    tmp = live / f"{MANIFEST}.new"
+    tmp.write_text("".join(f + "\n" for _, f in rows))
+    os.replace(tmp, live / MANIFEST)
+    (live / ".pld-sync-commit").write_text(commit + "\n")
+
+
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["--publish"]:  # sync's last step, on the machine (never a host's name)
+        return publish(argv[1:])
     if len(argv) < 2 or argv[0] in ("-h", "--help"):
         print(__doc__)
         return 2

@@ -40,9 +40,9 @@ if fault in ("255", "255+signal"):  # what macOS's openrsync says of an ssh kill
     inject.record_link(broke=True, stalled=False, last_rx=0)
     print("rsync: unexpected end of file", file=sys.stderr)
     sys.exit(16)
-if fault == "stall":  # ssh_relay ends a link that carries nothing
+if fault == "stall":  # ssh_relay ends a link that carries nothing, within the attempt's own bound
     t0 = time.time()
-    time.sleep(inject.attempt_s())
+    time.sleep(inject.stall_s())
     inject.record_link(broke=True, stalled=True, last_rx=t0)
     print("ssh_relay: the link carried nothing; ended it", file=sys.stderr)
     sys.exit(12)

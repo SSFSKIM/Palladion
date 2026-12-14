@@ -10,6 +10,10 @@ The first rule a call matches, with a count left, is spent on it (under a lock: 
   "signal"   SIGTERM to the driver ($FAKE_MACHINES/driver.pid), then the call goes on
   "255+signal"  SIGTERM to the driver, and the link fails as with "255"
   "capture"  the call goes on, its command line kept in $FAKE_MACHINES/captured.json for a replay
+             (with what it sends: its stdin, and an upload's source tree and file list, copied aside)
+  "capture-drop+signal"  the call is kept, never made (as one still in flight when its driver died),
+             and the driver is sent SIGTERM; the link fails as with "255"
+  "delay"    the call waits a few seconds, then goes on
 """
 import fcntl
 import json
@@ -47,10 +51,28 @@ def signal_driver() -> None:
 
 
 def capture(argv: list[str], stdin: bytes | None = None) -> None:
-    """Keep the call (and what it read on stdin) for a replay: one JSON line in captured.json."""
+    """Keep the call (and what it read on stdin) for a replay: one JSON line in captured.json. An
+    rsync upload's local source and --files-from list are copied aside first (the call's own go with
+    it), and its command line points at the copies."""
+    import shutil
     machines = os.environ["FAKE_MACHINES"]
+    n = len(open(os.path.join(machines, "captured.json")).read().splitlines()) \
+        if os.path.exists(os.path.join(machines, "captured.json")) else 0
+    keep = os.path.join(machines, f"captured.{n}")
+    os.makedirs(keep, exist_ok=True)
+    argv = list(argv)
+    if os.path.basename(argv[0]) == "rsync":
+        places = [i for i, a in enumerate(argv) if i and not a.startswith("-") and argv[i - 1] != "-e"]
+        for i, a in enumerate(argv):
+            if a.startswith("--files-from="):
+                shutil.copy(a.split("=", 1)[1], os.path.join(keep, "files"))
+                argv[i] = "--files-from=" + os.path.join(keep, "files")
+        src = places[-2] if len(places) >= 2 else None  # an upload's: the last place is where it goes
+        if src is not None and ":" not in argv[src] and os.path.isdir(argv[src]):
+            shutil.copytree(argv[src], os.path.join(keep, "src"), symlinks=True)
+            argv[src] = os.path.join(keep, "src") + "/"
     with open(os.path.join(machines, "captured.json"), "a") as f:
-        f.write(json.dumps({"argv": argv, "cwd": os.getcwd(),
+        f.write(json.dumps({"argv": argv, "cwd": os.getcwd(), "keep": keep,
                             "stdin": None if stdin is None else stdin.decode("latin-1")}) + "\n")
 
 
@@ -62,9 +84,11 @@ def record_link(broke: bool, stalled: bool, last_rx: float) -> None:
                                 "last_rx": last_rx}) + "\n")
 
 
-def attempt_s() -> float:
+def stall_s() -> float:
+    """How long the stand-in for ssh_relay waits out a link that carries nothing: its bound, a third
+    of the attempt's under the tests' $PALLADION_GATE_ATTEMPT_S, so the relay's end comes first."""
     try:
-        return min(180.0, float(os.environ["PALLADION_GATE_ATTEMPT_S"]))
+        return min(180.0, float(os.environ["PALLADION_GATE_ATTEMPT_S"]) / 3)
     except (KeyError, ValueError):
         return 180.0
 

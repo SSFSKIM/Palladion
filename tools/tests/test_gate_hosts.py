@@ -718,20 +718,95 @@ def test_a_job_that_outlives_its_vanished_node_is_ended_before_the_machines_next
         end_nodes(machines)
 
 
-def test_end_job_ends_a_recorded_group_only_while_it_is_still_the_jobs(tmp_path, monkeypatch):
+def test_end_job_ends_the_jobs_group_and_never_a_process_that_reused_its_leaders_pid(tmp_path):
+    """The reviewer's findings 1 and 3, as main put the rule: a pid is never reused while a live group
+    has it as its id. A leader there with another start is a reused pid (the job's group had emptied),
+    and nothing is signalled; a leader there with the recorded start, or gone with members left,
+    is the job's group, signalled until it has no member; only then is the record dropped."""
     g = gate_lib()
-    p = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    record = tmp_path / ".exec-aa.job"
+    stranger = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    leader = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    left = tmp_path / "left.pid"  # a group whose leader has exited, a member left working outside any checkout
+    orphaned = subprocess.Popen(["bash", "-c", f'cd / && (sleep 60 & echo $! > "{left}"); exit 0'],
+                                start_new_session=True)
     try:
-        record = tmp_path / ".exec-aa.job"
-        record.write_text(f"{p.pid} not-its-start\n")  # its leader is not the process recorded, and it
-        monkeypatch.setattr(g, "procs_in_checkout", lambda root: [])  # does not work in the checkout
-        assert g.end_job(record, "r").startswith("left process group") and p.poll() is None
-        record.write_text(f"{p.pid} {g.started_at(p.pid)}\n")
-        assert "ended what was left of its job" in g.end_job(record, "r")
-        assert p.wait(timeout=10) is not None and not record.exists()
+        record.write_text(f"{stranger.pid} not-its-start\n")
+        assert g.end_job(record) == ("", True) and stranger.poll() is None and not record.exists()
+        record.write_text(f"{leader.pid} {g.started_at(leader.pid)}\n")
+        said, ended = g.end_job(record)
+        assert ended and "ended what was left of its job" in said and not record.exists()
+        assert leader.wait(timeout=10) is not None
+        start = g.started_at(orphaned.pid)
+        orphaned.wait(timeout=10)
+        assert wait_for(lambda: left.exists() and left.read_text().strip(), 10)
+        member = int(left.read_text())
+        assert not gone(member, within=0.5)
+        record.write_text(f"{orphaned.pid} {start}\n")
+        said, ended = g.end_job(record)
+        assert ended and "ended what was left of its job" in said and gone(member, within=10) and not record.exists()
     finally:
-        with contextlib.suppress(ProcessLookupError):
-            p.kill()
+        for p in (stranger, leader):
+            with contextlib.suppress(ProcessLookupError):
+                p.kill()
+        with contextlib.suppress(OSError, ValueError, ProcessLookupError):
+            os.kill(int(left.read_text()), 9)
+
+
+def test_a_detached_nodes_job_runs_only_once_its_group_is_recorded(tmp_path, monkeypatch):
+    """The reviewer's second finding: the job ran before its record existed, so a node killed then
+    left a job nothing knew of. The job now waits for the record, and ends unrun if the node dies first."""
+    g = gate_lib()
+    marker = tmp_path / "ran"
+    script = f"""
+import sys, time
+sys.path.insert(0, {str(REPO / "tools/lib")!r})
+import gate
+slow = gate.started_at
+gate.started_at = lambda pid: (time.sleep(3), slow(pid))[1]  # the record takes a while
+e = gate.Entry(name="j", run="echo $$ > {marker}", hosts=["h"], needs=[], consumes=[], groups=[], timeout=1, source="k0.toml")
+gate.run_entries(gate.ROOT, "j", "h", [e], gate.Path({str(tmp_path)!r}) / "node", lambda s: None, "r",
+                 job_record=gate.Path({str(tmp_path)!r}) / ".exec-aa.job")
+"""
+    p = subprocess.Popen([sys.executable, "-c", script], start_new_session=True)
+    try:
+        time.sleep(1.5)
+        assert not marker.exists() and not (tmp_path / ".exec-aa.job").exists()  # waiting: nothing has run
+        os.kill(p.pid, signal.SIGKILL)  # the node dies before it recorded the job
+        p.wait()
+        time.sleep(1.5)
+        assert not marker.exists()  # the job saw the pipe's end and never ran
+    finally:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, 9)
+    p = subprocess.run([sys.executable, "-c", script], timeout=60)
+    assert p.returncode == 0 and marker.exists() and not (tmp_path / ".exec-aa.job").exists()
+
+
+def test_a_job_that_leaves_a_member_outside_the_checkout_is_ended_before_the_next_node(world, tmp_path):
+    """The reviewer's first finding: a job that put a process outside the checkout, killed its node
+    and exited left a group end_job gave up on, and the next node ran beside it."""
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["g"]
+        run = '(cd / && exec sleep 60) & echo $! > "$FAKE_MACHINES/left.pid"; kill -9 $PPID; exit 0'
+        [[job]]
+        name = "other"
+        hosts = ["g"]
+        run = 'kill -0 "$(cat "$FAKE_MACHINES/left.pid")" 2>/dev/null && echo "the old job still runs" && exit 1; echo fine'
+    """)
+    try:
+        r, s, _ = run(world, tmp_path, "build", "other", "--host", "g", "--machine", "g=main")
+        ns = nodes(s)
+        assert ns[("build", "g")]["status"] == "fail", r.stdout + r.stderr
+        assert ns[("other", "g")]["status"] == "pass", r.stdout + r.stderr
+        assert gone(int((machines / "left.pid").read_text()), within=5)
+    finally:
+        with contextlib.suppress(OSError, ValueError, ProcessLookupError):
+            os.kill(int((machines / "left.pid").read_text()), 9)
+        end_nodes(machines)
 
 
 def test_a_late_reap_or_release_of_an_earlier_attempt_leaves_the_later_attempts_node_alone(world, tmp_path):
@@ -755,6 +830,11 @@ def test_a_late_reap_or_release_of_an_earlier_attempt_leaves_the_later_attempts_
         late = on(f"tools/gate reap --run-id {rid} --epoch 1 --by 1")  # the dead driver's, replayed
         assert "gate-reap-done" in late.stdout and "attempt 2 of the run works here now" in late.stdout, late.stdout
         assert "gate-reap: " not in late.stdout and g.detached_running(bb), late.stdout
+        # the reviewer's seventh finding of 0745ac0f4: the resume's own retirement of attempt 1, arriving
+        # again after attempt 2's first node has started, ended that node with the run's processes
+        again = on(f"tools/gate reap --run-id {rid} --epoch 1 --by 2")
+        assert "gate-reap-done" in again.stdout and "attempt 2 of the run works here now" in again.stdout, again.stdout
+        assert "gate-reap: " not in again.stdout and g.detached_running(bb), again.stdout
         released = on(f"tools/gate release --host g --machine main --run-id {rid} --by 1")
         assert "attempt 2 of the run works here now" in released.stdout, released.stdout + released.stderr
         assert g.detached_running(bb)
@@ -784,6 +864,12 @@ def test_a_resume_whose_retirement_does_not_complete_neither_checks_nor_syncs_th
     assert n["status"] == "fail" and "could not end the run's earlier attempts on main" in n["reason"], \
         r.stdout + r.stderr
     assert "gate: something broke" in n["reason"]
+    assert len([x for x in (machines / "rsync.log").read_text().splitlines() if "--files-from" in x]) == copies
+    # the reviewer's eighth finding of 0745ac0f4: a checkout whose tools/gate cannot run is not "no checkout"
+    nested.chmod(0o644)
+    r = gate(world, "run", "build", "--as", "c", "--host", "g", "--machine", "g=main", "--run-dir", str(rd), "--resume")
+    n = nodes(json.loads((rd / "summary.json").read_text()))[("build", "g")]
+    assert n["status"] == "fail" and "has no tools/gate it can run" in n["reason"], r.stdout + r.stderr
     assert len([x for x in (machines / "rsync.log").read_text().splitlines() if "--files-from" in x]) == copies
 
 

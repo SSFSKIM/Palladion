@@ -131,6 +131,9 @@ requirements and never relaxes a plan.
   - A sync is refused while a process still works in that checkout there (an earlier run's node, a
     test's `palladiond`). The message names each pid, its command and any gate run that left
     it; `--no-sync` runs beside them.
+  - A sync uploads into `~/c1/.stage.<worktree>.*` beside the checkout and changes the checkout
+    only in its last step, which needs the whole file list; a gate run's last step is refused once
+    a later attempt of the run has begun there or the attempt was stopped.
   - `palladion-cpu` (64 cores) is shared by every session's builds, so four rules hold there.
     A build passes ninja a load limit: `tools/on` exports `PALLADION_BUILD_LOAD` there
     (`build_load`), so `cmake --build --preset <p> ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD}`
