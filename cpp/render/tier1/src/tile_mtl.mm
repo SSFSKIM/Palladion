@@ -263,8 +263,15 @@ static uint tileSortedPrefix(uint extra, thread uint& head, device uint* nodes) 
             --extra;
             head = nodes[head * TILE_NODE_WORDS];
         }
-        for (int k = 1; k < m; ++k) nodes[order[k - 1].node * TILE_NODE_WORDS] = order[k].node;
-        nodes[order[m - 1].node * TILE_NODE_WORDS] = 0u;
+        // Drop duplicates as soon as the winning colour is known. Otherwise even thousands
+        // of identical triangles traverse every merge level and the final compositor.
+        uint tail = order[0].node;
+        for (int k = 1; k < m; ++k) {
+            if (order[k].z == order[k - 1].z && order[k].key == order[k - 1].key) continue;
+            nodes[tail * TILE_NODE_WORDS] = order[k].node;
+            tail = order[k].node;
+        }
+        nodes[tail * TILE_NODE_WORDS] = 0u;
         uint run = order[0].node;
         uint level = 0u;
         for (uint bits = count; (bits & 1u) != 0u; bits >>= 1u) {

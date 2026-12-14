@@ -1376,7 +1376,7 @@ TEST_P(FrameGpuTest, DeepTransparencyPreservesOrderAndDuplicateKeys) {
     cf::Built b;
     for (uint32_t i = 0; i < layers; ++i) {
       // In the shuffled case each pair ties in depth. Emit its farther member first.
-      const uint32_t rank = shuffle ? ((i / 2 * 7) % 17) * 2 + 1 - i % 2 : i;
+      const uint32_t rank = shuffle ? ((i / 2 * 7) % (layers / 2)) * 2 + 1 - i % 2 : i;
       const double z = 5.0 + (shuffle ? rank / 2 : rank);
       S::MeshDataT m;
       m.positions = {0, 0, -z, 2, 0, -z, 0, 2, -z};
@@ -1407,6 +1407,41 @@ TEST_P(FrameGpuTest, DeepTransparencyPreservesOrderAndDuplicateKeys) {
 
   // All but one of the maximum legal number of entries have the same key as the first.
   expect_same(render(*dev_, stack(1, 4096, false)), render(*dev_, stack(1, 1, false)), "one layer at the walk limit");
+}
+
+// One draw, one depth, two normals. The triangle facing the light wins on packed colour,
+// including when the losing triangles would otherwise fill subsequent pages by themselves.
+TEST_P(FrameGpuTest, DeepTransparencyKeepsTheLargestCoincidentColourOnce) {
+  auto triangle = [&](unsigned copies, unsigned first_bright, unsigned bright_count) {
+    kit::Scene s(32, 32, 1);
+    auto light = std::make_unique<S::DirectionalLightT>();
+    light->direction = std::make_unique<S::Vec3f>(0, 0, 1);
+    light->color = std::make_unique<S::Vec3f>(1, 1, 1);
+    light->illuminance = 2.0f;
+    s.snapshot().tier1->lights.push_back(std::move(light));
+    S::MeshDataT m;
+    for (uint32_t i = 0; i < copies; ++i) {
+      m.positions.insert(m.positions.end(), {0, 0, -5, 2, 0, -5, 0, 2, -5});
+      const bool lit = first_bright <= i && i < first_bright + bright_count;
+      for (int j = 0; j < 3; ++j) m.normals.insert(m.normals.end(), {float(!lit), 0, float(lit)});
+      m.indices.insert(m.indices.end(), {3 * i, 3 * i + 1, 3 * i + 2});
+    }
+    cf::Bytes bytes = pack(m);
+    const Hash h = palladion::ir::blake3(bytes);
+    s.draw(h, 1, S::RadiometricDomain::SceneReferred, true, {0.5, 0.25, 0.75}, 0.5, {0, 0, 0});
+    cf::Built b;
+    s.finish(b, "test:reinhard-w4", 4);
+    b.resources.emplace(h, std::move(bytes));
+    fr::FrameStats stats;
+    auto frame = render(*dev_, b, options(), &stats);
+    EXPECT_EQ(stats.max_layers, 1u);
+    return frame;
+  };
+  const auto bright = triangle(1, 0, 1);
+  ASSERT_NE(bright.rgba8, triangle(1, 0, 0).rgba8);
+  // Eight winners fill the first register page. Every fragment left behind has smaller
+  // colour words but the same depth and draw, and must not start another layer.
+  for (unsigned first : {0u, 16u, 41u}) expect_same(triangle(49, first, 8), bright, "unequal coincident colours");
 }
 
 // A pixel whose list is longer than the resolve walks (4096 fragments) refuses the frame, also when
