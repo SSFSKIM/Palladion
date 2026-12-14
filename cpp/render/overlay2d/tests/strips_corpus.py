@@ -7,7 +7,7 @@ compared by `pld-overlay2d-strips` under one shutter step and under eight, at ev
 
 Packages stay in <dir> (scratch; never committed). The daemon runs in a runtime directory of the
 run's own under <dir> and ends itself 30 s after its last job. A scene whose speech is not in the
-local blob store (its build refuses with UNMATERIALIZED_SPEECH_DURATION) is reported and skipped,
+local blob store (its build refuses with UNMATERIALIZED_SPEECH_DURATION or LOCK_BLOB_MISSING) is reported and skipped,
 by name; with --require-all it fails the run. Prints the tool's JSON lines and exits non-zero when
 any line is not ok.
 """
@@ -48,17 +48,20 @@ def main() -> int:
     rt.mkdir(parents=True, exist_ok=True)
     rt.chmod(0o700)
     tool = build / "bin" / "pld-overlay2d-strips"
-    if not tool.is_file():
-        print(f"strips_corpus: no {tool.name} in {build}: build it first", file=sys.stderr)
-        return 2
-    env = dict(os.environ, PALLADION_RUNTIME_DIR=str(rt), PALLADION_DAEMON_IDLE_EXIT="30")
+    pld_ir = build / "cpp" / "ir" / "pld-ir"  # the build's timing solve (python/palladion/timeline/solve.py)
+    for exe in (tool, pld_ir):
+        if not exe.is_file():
+            print(f"strips_corpus: no {exe.name} in {build}: build it first", file=sys.stderr)
+            return 2
+    env = dict(os.environ, PALLADION_RUNTIME_DIR=str(rt), PALLADION_DAEMON_IDLE_EXIT="30", PALLADION_PLD_IR=str(pld_ir))
     ok, skipped = True, []
     for name, size in supported():
         dest = out / name
         r = subprocess.run([sys.executable, str(ROOT / "examples" / name / "scene.py"), "--build", "--size", size,
                             "--out", str(dest)], cwd=ROOT, env=env, capture_output=True, text=True)
         if r.returncode != 0:
-            if "UNMATERIALIZED_SPEECH_DURATION" in r.stderr + r.stdout:
+            said = r.stderr + r.stdout
+            if "UNMATERIALIZED_SPEECH_DURATION" in said or "LOCK_BLOB_MISSING" in said:
                 skipped.append(name)
                 print(f'{{"scene": "{name}", "skipped": "its speech is not in the local blob store"}}', flush=True)
                 continue

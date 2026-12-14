@@ -10,7 +10,7 @@ set -euo pipefail
 out=${1:?missing artifact directory}
 mode=${2:-gpu}
 bin=build/release/bin
-for exe in "$bin/pld-overlay2d-strips" "$bin/palladiond"; do
+for exe in "$bin/pld-overlay2d-strips" "$bin/palladiond" build/release/cpp/ir/pld-ir; do
   [[ -x $exe ]] || { echo "n4-2d: no $exe (build first)" >&2; exit 2; }
 done
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/pld-n4-2d.XXXXXX")

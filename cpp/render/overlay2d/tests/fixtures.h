@@ -53,10 +53,10 @@ inline std::shared_ptr<const scene::Path32> wave() {
   return scene::make_path32({M, C, Q, L}, {{-2, 0}, {-1, 1.5f}, {0, -1.5f}, {1, 0}, {1.5f, 1}, {2, 0}, {2, -0.5f}});
 }
 
-inline Draw2 fill(std::shared_ptr<const scene::Path32> p, scene::Affine2 t, scene::Vec4 c, float opacity, std::uint32_t e,
+inline Draw2 fill(scene::GeometryRef g, scene::Affine2 t, scene::Vec4 c, float opacity, std::uint32_t e,
                   S::FillRule rule = S::FillRule::NonZero) {
   Draw2 d;
-  d.geometry = scene::GeometryRef::generated(std::move(p));
+  d.geometry = std::move(g);
   d.place = scene::Place::Direct;
   d.transform = t;
   d.color = c;
@@ -64,6 +64,10 @@ inline Draw2 fill(std::shared_ptr<const scene::Path32> p, scene::Affine2 t, scen
   d.fill_rule = rule;
   d.entity = e;
   return d;
+}
+inline Draw2 fill(std::shared_ptr<const scene::Path32> p, scene::Affine2 t, scene::Vec4 c, float opacity, std::uint32_t e,
+                  S::FillRule rule = S::FillRule::NonZero) {
+  return fill(scene::GeometryRef::generated(std::move(p)), t, c, opacity, e, rule);
 }
 inline Draw2 stroke(Draw2 d, float width, S::LineCap cap, S::LineJoin join) {
   d.stroke = scene::Stroke{width, join, cap, 4.0f};
@@ -98,8 +102,8 @@ inline std::vector<Draw2> scene_draws(PathStore& res, std::uint32_t e, float dx 
   out.push_back(stroke(fill(wave(), {0.5f, 0, 0, 1.2f, -2.5f + dx, -1.2f}, {1, 1, 1, 1}, 0.6f, e + 5), 0.03f,
                        S::LineCap::Butt, S::LineJoin::Bevel));
   const ir::Hash r = res.add({M, L, Q, C, Z}, {0, 0, 1.5, 0, 2, 1, 1.5, 2, 0.5, 2, -0.5, 1, -0.2, 0.4});
-  Draw2 resource = fill(nullptr, {0.9f, 0, 0, 0.9f, 0.8f + dx, -1.6f}, {0.5f, 0.2f, 0.8f, 1}, 1, e + 6);
-  resource.geometry = scene::GeometryRef::resource(r);
+  Draw2 resource = fill(scene::GeometryRef::resource(r), {0.9f, 0, 0, 0.9f, 0.8f + dx, -1.6f}, {0.5f, 0.2f, 0.8f, 1}, 1,
+                        e + 6);
   out.push_back(resource);
   Draw2 resource_stroke = stroke(resource, 0.06f, S::LineCap::Round, S::LineJoin::Miter);
   resource_stroke.entity = e + 7;
