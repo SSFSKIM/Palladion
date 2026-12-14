@@ -983,7 +983,9 @@ public:
     // every slot once the recording's last segment has been delivered (before its onDone hook runs), a slot its frame
     // keeps included: its memory is the frame's again, to be reused or written by a later graph. It takes the device's
     // lock for the state check and copies nothing: the span is the slot's own memory, valid only until the hook that
-    // read it returns; an owner that needs the bytes later copies them there.
+    // read it returns. A later version lets a hook take a hold on a readback slot: a held slot stays mapped, unreused
+    // and charged to its frame's budget until the hold is dropped, from any thread. That hold, not a copy made inside
+    // the hook, is the way to read the bytes later; nothing is to be built on such a copy.
     virtual std::span<const std::byte> readback(uint32_t slot) const = 0;
     // A Timestamp pass's value, in nanoseconds, once the segment that wrote it has Completed. None on a device whose
     // facts say so, before then, and for a timestamp the device refused because its bracket did not hold (on Metal the
