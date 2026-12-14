@@ -496,9 +496,47 @@ private:
     // was told is free (item G of the plan's M3, a defensive order, not a claimed fix of the crash another lane saw).
     // `removing` under resM (its removal not yet committed); `parked` under parkM (committed, by the last serial
     // submitted at its commit). The close releases what is left.
+    //
+    // And the core is told the truth about it (core.h, BackendImpl::free): an allocation freed while a submission is in
+    // flight is answered as held, by the serial its removal is parked under, so the core counts it freed (and wakes
+    // whoever waits for its bytes) only once that serial has ended and its objects are released. `heldFrees` (under
+    // parkM): each such allocation's serial, provisional (the last submitted at its free) until its removal's commit
+    // parks it (`removingHeld`, under resM, names those of the uncommitted removal); asked again once the core has
+    // delivered that serial, free answers 0 if it has ended, else the serial its removal is parked under.
+    using FreeKey = std::pair<bool, uint64_t>;  // a texture by its object, memory by its allocation id
+    static FreeKey freeKey(const Allocation& a) { return a.texture ? FreeKey{true, a.texture} : FreeKey{false, a.id}; }
     std::vector<id> removing;
+    std::vector<FreeKey> removingHeld;
     mutable std::mutex parkM;
     std::vector<std::pair<Serial, std::vector<id>>> parked;
+    std::map<FreeKey, Serial> heldFrees;
+    // The last serial whose end this backend has seen: set, and what it ends released, before the core is told
+    // (complete), so a held free asked again after its delivery finds its objects gone. doneSerial follows the core's
+    // backendFinished (drain's order).
+    std::atomic<Serial> endedSerial{0};
+    // Under resM, after its removal: whether this free is answered held (something in flight), and by which serial.
+    Serial answerFree(const Allocation& a) {
+        const Serial last = lastSubmitted.load();
+        if (last <= endedSerial.load()) return 0;  // nothing in flight: released at the end of this reclaim step
+        std::lock_guard<std::mutex> pl(parkM);
+        heldFrees[freeKey(a)] = last;
+        removingHeld.push_back(freeKey(a));
+        return last;
+    }
+    // An allocation answered held, asked again: 0 once its serial has ended (its objects released then), else that
+    // serial. False: not one of them (a first free).
+    bool askedAgain(const Allocation& a, Serial& answer) {
+        std::lock_guard<std::mutex> pl(parkM);
+        auto it = heldFrees.find(freeKey(a));
+        if (it == heldFrees.end()) return false;
+        if (it->second <= endedSerial.load()) {
+            heldFrees.erase(it);
+            answer = 0;
+        } else {
+            answer = it->second;
+        }
+        return true;
+    }
     // A completed submission releases what it claimed, outside every lock (their deallocation may take a while).
     void releaseParked(Serial done) {
         std::vector<std::pair<Serial, std::vector<id>>> go;
@@ -534,7 +572,11 @@ private:
         residencyDirty = false;
         if (!removing.empty()) {
             std::lock_guard<std::mutex> pl(parkM);
-            parked.emplace_back(lastSubmitted.load(), std::move(removing));
+            const Serial at = lastSubmitted.load();
+            for (const FreeKey& k : removingHeld)  // the serial they are released after, as their next answer
+                if (auto it = heldFrees.find(k); it != heldFrees.end()) it->second = std::max(it->second, at);
+            removingHeld.clear();
+            parked.emplace_back(at, std::move(removing));
             removing.clear();
         }
     }
@@ -798,8 +840,8 @@ MtlBackend::~MtlBackend() {
         }
         // Released inside this pool: their deallocation autoreleases. The removals still held (item G) go first: no
         // submission is left to complete, and the set goes below.
-        removing.clear();
-        parked.clear();
+        removing.clear(), removingHeld.clear();
+        parked.clear(), heldFrees.clear();
         mems.clear();
         textures.clear();
         libraries.clear();
@@ -926,6 +968,7 @@ bool MtlBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out)
 
 Serial MtlBackend::free(const Allocation& a) {
     Pool pool;
+    if (Serial answer = 0; askedAgain(a, answer)) return answer;
     if (a.texture) {
         std::unique_ptr<MtlTex> t;
         {
@@ -939,10 +982,11 @@ Serial MtlBackend::free(const Allocation& a) {
         if (t->resident) {
             std::lock_guard<std::mutex> rl(resM);
             [residency removeAllocation:t->texture];
-            removing.push_back(t->texture);  // released after the removal's commit and the next submission
+            removing.push_back(t->texture);  // released after the removal's commit and what was in flight then
             countDriver(DriverOp::Residency, DriverClass::ResidencySet);
             ++resRemoved;
             residencyDirty = true;
+            return answerFree(a);
         }
         return 0;
     }
@@ -962,7 +1006,7 @@ Serial MtlBackend::free(const Allocation& a) {
     countDriver(DriverOp::Residency, DriverClass::ResidencySet);
     ++resRemoved;
     residencyDirty = true;
-    return 0;
+    return answerFree(a);
 }
 
 // The end of the core's reclaim step: the removals committed (the only commit that removes). Everything removed was
@@ -973,7 +1017,7 @@ void MtlBackend::reclaim() {
         std::lock_guard<std::mutex> rl(resM);
         commitResidency();
     }
-    releaseParked(doneSerial.load());  // what no submission still in flight was committed with goes now
+    releaseParked(endedSerial.load());  // what no submission still in flight was committed with goes now
 }
 
 TextureFootprint MtlBackend::footprint(const TextureDesc& d) {
@@ -1983,6 +2027,10 @@ void MtlBackend::complete() {
             const uint64_t stamp = endStamps.get(serial);
             hostEnd = stamp && stamp < sight ? stamp : sight;
         }
+        // What its end releases goes before the core is told: a held free the core asks again after this delivery
+        // finds its objects gone (heldFrees).
+        endedSerial.store(serial);
+        releaseParked(serial);
         core->backendFinished(serial, failed, what, submissionTiming ? uint64_t(c.start * 1e9) : 0,
                               submissionTiming ? uint64_t(c.end * 1e9) : 0, hostEnd);
         Flight done;
@@ -1993,7 +2041,6 @@ void MtlBackend::complete() {
             doneSerial = serial;
         }
         retire(std::move(done));
-        releaseParked(serial);
         cv.notify_all();
     }
 }
