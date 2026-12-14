@@ -1039,3 +1039,31 @@ def test_a_fade_of_a_group_target_draws_as_the_release(name, route, pld_ir, requ
     lo, hi = FADE_GROUP_TARGETS[name]
     assert len(head) == len(tree) >= hi
     assert [f for f in range(lo, hi) if head[f] != tree[f]] == []
+
+
+def test_a_fade_copy_below_every_top_node_keeps_its_members_order() -> None:
+    """A fade of a foreground source into a group of three: Manim's lists are
+    `[Group(x0, t1'), x0]`, so the camera draws `t2', t3', t4', x0` (each object at its last
+    place): the copy below every top node (`_drawn_and_copies` gives it no node below), its
+    members in the target's order, the source above them."""
+    from palladion.ir import schema_fb as fb
+
+    from .wiremodel import Model
+
+    case = {"name": "fade-below-all", "leaves": {"x0": "Circle", "t2": "Square", "t3": "Star", "t4": "Triangle"},
+            "groups": [["t1", ["t2", "t3", "t4"]]],
+            "steps": [["add_foreground", ["x0"]], ["play", [{"a": "FadeTransform", "m": "x0", "t": "t1",
+                                                              "label": "a1"}]]]}
+    sc = LD.scene_of(case)
+    m = Model(sc.to_wire())
+    read = LD.Read(m, LD.solve(m, int(sc.frame_rate)))
+    top = [i for i in range(m.comp.NodesLength()) if m.parents[i] == 0]
+    for f in (1, 15, 29):
+        shown = [i for i in top if read.prop(i, fb.PropertyId.Visible, f)[0] > 0.5
+                 and read.prop(i, fb.PropertyId.Opacity, f)[0] > 0]
+        order = sorted(shown, key=lambda i: (read.prop(i, fb.PropertyId.ZIndex, f)[0],
+                                             read.prop(i, fb.PropertyId.PaintRank, f)[0]))
+        copies = [i for i in order if m.keys[i] is None]
+        assert len(copies) == 3, f"frame {f}"
+        assert copies == sorted(copies), f"frame {f}: the copy's members paint out of the target's order"
+        assert [m.keys[i] for i in order] == [None, None, None, "x0"], f"frame {f}"
