@@ -9,8 +9,10 @@
 //    is a placement heap (MTLHeapTypePlacement, MTLHeap.h) in private storage, and a frame's texture is placed in it
 //    (newTextureWithDescriptor:offset:, its size and alignment from heapTextureSizeAndAlignWithDescriptor:). A
 //    transient texture is memoryless (tile memory). Every buffer, heap and texture joins one MTLResidencySet attached
-//    to the queue (a Metal 4 command buffer makes nothing resident), committed by the next submit after a change.
-//    Freed allocations are kept by kind and size for the next request of the same.
+//    to the queue (a Metal 4 command buffer makes nothing resident), committed at once when it is made (an admitted
+//    frame's memory is resident before admit returns). Its removals and their commit happen only in the core's reclaim
+//    step (free, then reclaim), never on a frame's path; each commit is timed (residencyStats). The backend keeps
+//    nothing back: the core's pools recycle memory.
 //  * Binding. A pushed block is copied into shared memory the list holds and its address set in the list's
 //    MTL4ArgumentTable at every buffer index its entry point takes (ShaderEntry::pushMask: Slang gives an entry every
 //    pushed block of its module). Metal snapshots the table at each dispatch and draw (MTL4ArgumentTable.h), so one
@@ -48,12 +50,14 @@
 
 #include "../src/backends.h"
 #include "../src/brackets.h"
+#include "../src/pools.h"
 #include "../src/watchdog.h"
 
 #include <mach/mach_time.h>
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cctype>
 #include <condition_variable>
 #include <cstdio>
@@ -89,6 +93,75 @@ constexpr std::chrono::seconds kFeedbackBound{10};
 static_assert(kStallBound > kFeedbackBound);
 
 constexpr uint32_t kTimestampHeaps = 4, kHeapEntries = 256;
+
+// A commit feedback's error as the completion thread reads it: its domain and code. Metal 4's commits report
+// MTL4CommandQueueErrorDomain; MTLCommandBufferErrorDomain is read too, at no cost.
+enum class FeedbackDomain : uint8_t { None, Queue, CommandBuffer, Other };
+// Testing (armNext): the error a submission's feedback is taken to carry, so the classification below runs under the
+// case. LoseDevice: AccessRevoked, written into the submission's feedback as it is committed, as a revoked queue
+// reports it, where the completion thread finds it while an earlier submission is still running. FailSubmission:
+// Internal, in place of what its own feedback reported once it is in.
+enum class Inject : uint8_t { None, Verdict, Loss };
+struct FeedbackClass {
+    bool failed = false, lost = false;
+    const char* name = "";  // the code's name, carried into the failure's text
+};
+// What a feedback's error means (the macOS 27.2 SDK: MTL4CommandQueue.h's MTL4CommandQueueError, MTLCommandBuffer.h's
+// MTLCommandBufferError). AccessRevoked ("the system revokes GPU access because it's responsible for too many timeouts
+// or hangs"), NotPermitted ("a process doesn't have access to a GPU device") and DeviceRemoved (deprecated: "cannot
+// occur on Apple Silicon"; its value, not its name, so no deprecation warning) end the device for this process: a
+// loss. Every other code is a verdict on its own submission alone, as before.
+FeedbackClass classifyFeedback(FeedbackDomain d, long code) {
+    if (d == FeedbackDomain::None) return {};
+    if (d == FeedbackDomain::Queue) switch (code) {
+            case MTL4CommandQueueErrorAccessRevoked: return {true, true, "MTL4CommandQueueErrorAccessRevoked"};
+            case MTL4CommandQueueErrorNotPermitted: return {true, true, "MTL4CommandQueueErrorNotPermitted"};
+            case 4: return {true, true, "MTL4CommandQueueErrorDeviceRemoved"};
+            case MTL4CommandQueueErrorTimeout: return {true, false, "MTL4CommandQueueErrorTimeout"};
+            case MTL4CommandQueueErrorOutOfMemory: return {true, false, "MTL4CommandQueueErrorOutOfMemory"};
+            case MTL4CommandQueueErrorInternal: return {true, false, "MTL4CommandQueueErrorInternal"};
+            default: return {true, false, "MTL4CommandQueueError (an unnamed code)"};
+        }
+    if (d == FeedbackDomain::CommandBuffer) switch (code) {
+            case MTLCommandBufferErrorAccessRevoked: return {true, true, "MTLCommandBufferErrorAccessRevoked"};
+            case MTLCommandBufferErrorNotPermitted: return {true, true, "MTLCommandBufferErrorNotPermitted"};
+            case 11: return {true, true, "MTLCommandBufferErrorDeviceRemoved"};
+            case MTLCommandBufferErrorTimeout: return {true, false, "MTLCommandBufferErrorTimeout"};
+            case MTLCommandBufferErrorPageFault: return {true, false, "MTLCommandBufferErrorPageFault"};
+            case MTLCommandBufferErrorOutOfMemory: return {true, false, "MTLCommandBufferErrorOutOfMemory"};
+            case MTLCommandBufferErrorInvalidResource: return {true, false, "MTLCommandBufferErrorInvalidResource"};
+            case MTLCommandBufferErrorStackOverflow: return {true, false, "MTLCommandBufferErrorStackOverflow"};
+            case MTLCommandBufferErrorInternal: return {true, false, "MTLCommandBufferErrorInternal"};
+            default: return {true, false, "MTLCommandBufferError (an unnamed code)"};
+        }
+    return {true, false, "an error of another domain"};
+}
+
+// A loss-class error ends the process on the thread that sees it (gpu.h, kDeviceLostExit); the domain and code always
+// printed.
+[[noreturn]] void metalLost(const char* name, FeedbackDomain d, long code, Serial serial, const char* detail) {
+    const char* domain = d == FeedbackDomain::Queue           ? "MTL4CommandQueueErrorDomain"
+                         : d == FeedbackDomain::CommandBuffer ? "MTLCommandBufferErrorDomain"
+                                                              : "other";
+    deviceLost("metal", name, domain, code, serial, detail);
+}
+
+// The suffix of a failure's text: when the error's feedback arrived after its commit, and that commit's GPU start and
+// end relative to the commit ("never started": no start reported), so a Timeout shows whether the system ended it
+// after seconds or at once, and whether it ever ran. A test hook's error has no feedback, and says so.
+template <class Commits> std::string errorTiming(const Commits& c) {
+    if (c.injected) return "; injected, so no feedback timing";
+    if (c.errorAt <= 0 || c.committedAt <= 0) return "";
+    char b[160];
+    if (c.errorStart <= 0)
+        std::snprintf(b, sizeof b, "; its feedback %.3f s after the commit; that commit never started",
+                      c.errorAt - c.committedAt);
+    else
+        std::snprintf(b, sizeof b,
+                      "; its feedback %.3f s after the commit; that commit ran on the GPU from +%.3f s to +%.3f s",
+                      c.errorAt - c.committedAt, c.errorStart - c.committedAt, c.errorEnd - c.committedAt);
+    return b;
+}
 
 // Host time in seconds, the clock of MTL4CommitFeedback's GPUStartTime and GPUEndTime.
 double hostSeconds() {
@@ -273,13 +346,31 @@ public:
     DeviceFacts facts() const override { return facts_; }
     bool allocate(MemKind, uint64_t bytes, Allocation& out) override;
     bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
-    void free(const Allocation&) override;
+    Serial free(const Allocation&) override;
+    void reclaim() override;
+    FeedbackHold feedbackHold() const override {
+        std::lock_guard<std::mutex> hl(holdM);
+        return hold;
+    }
+    void observeDeviceEnds() override;
+    std::vector<int64_t> observerLateness() const override {
+        std::lock_guard<std::mutex> ll(lateM);
+        return lateness;
+    }
+    ResidencyStats residencyStats() const override {
+        std::lock_guard<std::mutex> rl(resM);
+        return resStats;
+    }
+    std::shared_ptr<NativeUpload> recordUpload(const UploadRec&, std::span<const Command> lowered) override;
+    // The head's copies and dependencies (Command::Upload, Command::Barrier) on compute encoder `ce`.
+    void recordCopies(id<MTL4ComputeCommandEncoder> ce, std::span<const Command> cmds, std::span<const UploadRec> ups);
     TextureFootprint footprint(const TextureDesc&) override;
     uint64_t placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc&) override;
-    void unplaceTexture(uint64_t) override;
+    Serial unplaceTexture(uint64_t) override;
     TableIndex tableEntry(const Allocation&) override;
     void releaseTableEntry(TableIndex) override;
     std::unique_ptr<NativeList> list(const ListContext&) override { return std::make_unique<MtlList>(*this); }
+    bool suspendsRenderPasses() const override { return true; }  // MTL4RenderEncoderOptionSuspending, ...Resuming
     void submit(const std::shared_ptr<const SubmissionRec>&) override;
     void drain(Serial) override;
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) override;
@@ -289,28 +380,44 @@ public:
     void shutdown() override;
     bool armNext(Hook h) override {
         std::lock_guard<std::mutex> l(m);
-        if (h == Hook::FailSubmission) armFail = true;
-        else if (h == Hook::LoseCompletionSignal) armLose = true;
-        else armDrop = true;
-        return true;
+        switch (h) {
+            case Hook::FailSubmission: armFail = true; return true;
+            case Hook::LoseCompletionSignal: armLose = true; return true;
+            case Hook::DropFeedback: armDrop = true; return true;
+            case Hook::LoseDevice: armLoseDevice = true; return true;
+            case Hook::ThrowSubmission: armThrow = Throw::BeforeCommit; return true;
+            case Hook::ThrowSubmissionAfterCommit: armThrow = Throw::AfterCommit; return true;
+            case Hook::DropSubmission: return false;  // the trace device's
+            case Hook::LoseDeviceUnknownResult:
+            case Hook::RefuseSubmission:
+            case Hook::LoseObservedEnd: return false;  // Vulkan's
+        }
+        return false;
     }
     uint64_t fullBarriers() const override { return full.load(); }
     uint64_t bufferAddress(uint64_t buffer) override { return buffer ? bufferOf(buffer).gpuAddress : 0; }
     std::string manifest() const override { return manifest_; }
     ValidationState validationState() const override { return validationRead; }
     uint64_t tableAddress() const override { return resourceTable.gpuAddress; }
-    CacheStats cacheStats() const override { return {cacheHits.load(), cacheMisses.load()}; }
+    CacheStats cacheStats() const override {
+        CacheStats c;
+        c.hits = cacheHits.load(), c.misses = cacheMisses.load();
+        c.frontEnds = frontEnds.load(), c.frontEndNs = frontEndNs.load();
+        c.hitBuilds = hitBuilds.load(), c.hitBuildNs = hitBuildNs.load();
+        c.missBuilds = missBuilds.load(), c.missBuildNs = missBuildNs.load();
+        c.archiveLookups = archiveLookups.load(), c.archiveLookupNs = archiveLookupNs.load();
+        return c;
+    }
     std::vector<std::pair<double, double>> commitTimes(Serial s) const override {
         std::lock_guard<std::mutex> l(m);
         auto it = recentTimes.find(s);
         return it == recentTimes.end() ? std::vector<std::pair<double, double>>{} : it->second;
     }
 
-    // Shared with the lists.
-    id<MTLTexture> tex(uint64_t texture) {
-        std::lock_guard<std::mutex> l(m);
-        auto it = textures.find(texture);
-        return it == textures.end() ? nil : it->second.texture;
+    // Shared with the lists. A texture's id is its MtlTex's address, so a list finds it without a lock (NX3); the core
+    // names a texture only while it lives.
+    static id<MTLTexture> tex(uint64_t texture) {
+        return texture ? reinterpret_cast<MtlTex*>(texture)->texture : nil;
     }
     id<MTL4CommandAllocator> takeAllocator();
     id<MTL4CommandBuffer> takeCommandBuffer();
@@ -319,8 +426,8 @@ public:
     void giveBack(id<MTL4CommandAllocator>, std::vector<Piece>&, id<MTL4ArgumentTable>, std::vector<id<MTLBuffer>>&);
     uint32_t takeTimestamp();
     void giveBackTimestamps(const std::vector<std::pair<uint32_t, uint32_t>>& entries);  // (pass, entry)
-    void countBarrier(const Dep& d) {
-        if (d == kFullDep) full.fetch_add(1);
+    void countBarrier(const Barrier& br) {
+        if (br.full) full.fetch_add(1);  // the Oracle's, by its mark, never by value
     }
 
     id<MTLDevice> device;
@@ -349,7 +456,12 @@ private:
         struct Commits {
             uint32_t left = 0;
             bool dropped = false;
-            std::string error;
+            std::string error;             // the first error's description
+            FeedbackDomain domain = FeedbackDomain::None;  // and its domain and code (classifyFeedback)
+            long code = 0;
+            // Host seconds: the commit, and the first error's arrival with its commit's GPU start and end (0: none).
+            double committedAt = 0, errorAt = 0, errorStart = 0, errorEnd = 0;
+            bool injected = false;  // the error is a test hook's: no feedback carried it
             double start = 0, end = 0;  // host seconds
             std::vector<std::pair<double, double>> times;  // per commit, its GPU start and end (0: not reported)
         };
@@ -360,29 +472,110 @@ private:
 
     DeviceFacts facts_;
     std::string manifest_;
-    mutable std::mutex m;
+    // `m` guards the maps, pools and flights, and is held only for their own operations: never across a call that makes
+    // or releases memory, a commit or a call into the core. resM guards the residency set, whose commit can take a
+    // while; no list takes it.
+    mutable std::mutex m, resM, holdM;
+    FeedbackHold hold;  // under holdM
     id<MTLResidencySet> residency;
     bool residencyDirty = false;
+    // The lifetime rule (binding): an object named by a residency-set removal that is not yet committed stays alive
+    // until that commit has returned. The SDK headers state neither that a residency set retains its allocations nor
+    // how long a removed one must live, so the backend holds the reference itself. It keeps it longer than the rule
+    // asks, through the completion of the next submission committed after the removal, so that no queue commit (nor
+    // Apple's GPU validation, which walks the heaps at a commit) meets an object released while a set named it. A
+    // defensive order (item G of the plan's M3), not a claimed fix of the crash another lane saw.
+    // `removing` under resM (its removal not yet committed); `removed` and `parked` under parkM (committed; then
+    // claimed by the next submission, whose completion releases them). The close releases what is left.
+    std::vector<id> removing;
+    std::mutex parkM;
+    std::vector<id> removed;
+    std::vector<std::pair<Serial, std::vector<id>>> parked;
+    // A submission about to be committed claims every removal committed before it (under parkM).
+    void claimRemoved(Serial serial) {
+        std::lock_guard<std::mutex> pl(parkM);
+        if (!removed.empty()) parked.emplace_back(serial, std::move(removed)), removed.clear();
+    }
+    // A completed submission releases what it claimed, outside every lock (their deallocation may take a while).
+    void releaseParked(Serial done) {
+        std::vector<std::pair<Serial, std::vector<id>>> go;
+        {
+            std::lock_guard<std::mutex> pl(parkM);
+            auto it = std::partition(parked.begin(), parked.end(), [&](const auto& x) { return x.first > done; });
+            go.assign(std::make_move_iterator(it), std::make_move_iterator(parked.end()));
+            parked.erase(it, parked.end());
+        }
+        Pool pool;
+        go.clear();
+    }
+    uint64_t resAdded = 0, resRemoved = 0;  // since the last commit
+    ResidencyStats resStats;
+    // Under resM: adds `a` to the residency set and commits it (an allocation is resident before it is handed out).
+    void addResident(id<MTLAllocation> a) {
+        [residency addAllocation:a];
+        countDriver(DriverOp::Residency, DriverClass::ResidencySet);
+        ++resAdded;
+        residencyDirty = true;
+        commitResidency();
+    }
+    // Under resM: the set's changes committed, timed (wall clock), with what they added and removed.
+    void commitResidency() {
+        if (!residencyDirty) return;
+        const auto t0 = std::chrono::steady_clock::now();
+        [residency commit];
+        const uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+        countDriver(DriverOp::Residency, DriverClass::ResidencySet);
+        ++resStats.commits, resStats.ns += ns, resStats.maxNs = std::max(resStats.maxNs, ns);
+        resStats.added += resAdded, resStats.removed += resRemoved;
+        resAdded = resRemoved = 0;
+        residencyDirty = false;
+        if (!removing.empty()) {
+            std::lock_guard<std::mutex> pl(parkM);
+            removed.insert(removed.end(), std::make_move_iterator(removing.begin()),
+                           std::make_move_iterator(removing.end()));
+            removing.clear();
+        }
+    }
     id<MTLSharedEvent> event;
     id<MTL4Archive> archive;
     id<MTL4PipelineDataSetSerializer> serializer;
     MTL4CompilerTaskOptions* taskOptions;
     std::string cachePath;
     std::atomic<uint64_t> cacheHits{0}, cacheMisses{0}, full{0};
-    std::map<std::string, id<MTLLibrary>> libraries;  // by module id
-    uint64_t nextId = 0;
+    // testkit::CacheStats' costs (the device's own fill kernel, compiled at open, is not among them: a client's
+    // warming counts the client's modules). archiveLookupNs sums the archive's lookups, hits and misses alike, and is
+    // disjoint from hitBuildNs and missBuildNs: a hit costs its lookup plus its build by the compiler.
+    std::atomic<uint64_t> frontEnds{0}, frontEndNs{0}, hitBuilds{0}, hitBuildNs{0}, missBuilds{0}, missBuildNs{0};
+    std::atomic<uint64_t> archiveLookups{0}, archiveLookupNs{0};
+    // A module's library, by module id: compiled once per device whatever the threads asking. The first asker compiles
+    // with no lock held; an asker for the same module waits for that compile (bounded by it), one for another module
+    // does not; a failed compile is not kept, and every waiter gets its error.
+    struct LibraryCompile {
+        std::mutex m;
+        std::condition_variable cv;
+        bool done = false;
+        id<MTLLibrary> lib = nil;
+        std::string error;
+    };
+    std::map<std::string, std::shared_ptr<LibraryCompile>> libraries;
+    std::atomic<uint64_t> nextId{0};
     std::unordered_map<uint64_t, MtlMem> mems;
-    std::multimap<std::pair<int, uint64_t>, MtlMem> spare;
-    uint64_t spareBytes = 0;
-    std::unordered_map<uint64_t, MtlTex> textures;
+    std::unordered_map<uint64_t, std::unique_ptr<MtlTex>> textures;  // by texture id (its address)
     id<MTLBuffer> resourceTable;  // the table of resource ids (TableIndex)
-    std::vector<TableIndex> freeEntries;
-    TableIndex nextEntry = 0;
-    std::vector<id<MTL4CommandAllocator>> freeAllocators;
-    std::vector<id<MTL4CommandBuffer>> freeCommandBuffers;
+    // The free lists (src/pools.h: a second give is a named fatal), all under m.
+    struct ObjKey {
+        uint64_t operator()(id o) const { return uint64_t(uintptr_t((__bridge void*)o)); }
+    };
+    template <class T>
+    using Objects = HandlePool<T, ObjKey>;
+    IndexPool freeEntries{"metal resource table entries"};
+    Objects<id<MTL4CommandAllocator>> freeAllocators{"metal command allocators"};
+    Objects<id<MTL4CommandBuffer>> freeCommandBuffers{"metal command buffers"};
     uint64_t recycledUncommitted = 0;  // under m
-    std::vector<id<MTL4ArgumentTable>> freeTables[2];
-    std::vector<id<MTLBuffer>> freeChunks;
+    std::vector<uintptr_t> commitCheck;  // submit's (one submitter at a time): a commit's command buffers, sorted
+    Objects<id<MTL4ArgumentTable>> freeTables[2] = {Objects<id<MTL4ArgumentTable>>("metal argument tables"),
+                                                    Objects<id<MTL4ArgumentTable>>("metal render argument tables")};
+    Objects<id<MTLBuffer>> freeChunks{"metal push chunks"};
     uint32_t tsCurrent = 0, tsUsed[kTimestampHeaps] = {}, tsLive[kTimestampHeaps] = {};
     uint64_t tsEventValue = 0;
     struct Flight {
@@ -390,8 +583,10 @@ private:
         std::shared_ptr<const SubmissionRec> rec;
         id<MTL4CommandAllocator> headAllocator;
         std::vector<Piece> head;
-        bool fail = false;
+        uint32_t borrowed = 0;  // the head's first pieces: staged copies' command buffers, which ~MtlUpload gives back
+        Inject inject = Inject::None;  // testing: the error its feedback is taken to carry (armNext)
     };
+    void retire(Flight&&);   // gives a finished flight's pieces back; no lock held
     std::deque<Flight> flights;
     std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
     // The bracket check (src/brackets.h): each submission from its commit, with its timestamps' raw values (pass,
@@ -405,12 +600,31 @@ private:
     std::map<Serial, Tracked> tracked;
     std::map<Serial, std::vector<std::pair<double, double>>> recentTimes;  // the last 64 completed (testkit's hook)
     void settleBrackets();  // under m
-    bool armFail = false, armLose = false, armDrop = false;
-    Serial lastSubmitted = 0;
+    bool armFail = false, armLose = false, armDrop = false, armLoseDevice = false;
+    enum class Throw : uint8_t { None, BeforeCommit, AfterCommit };
+    Throw armThrow = Throw::None;  // testing (Hook::ThrowSubmission, ThrowSubmissionAfterCommit): submit throws there
     std::atomic<Serial> doneSerial{0};
     std::condition_variable cv;
     bool stopping = false;
     std::thread completer, watchdog;
+    // The watchdog's own: it waits on these, never on `m` or the feedback's lock, so the path that decides to abort
+    // takes no lock the completion thread or a submitter can hold.
+    std::mutex watchM;
+    std::condition_variable watchCv;
+    bool watchStop = false;
+    // The observer of device ends (observeDeviceEnds; the instrumented arm): a thread that only waits on the shared
+    // event and stamps the host clock as each serial's value arrives, taking no lock of the layer's and calling
+    // nothing of the core. Its stamp replaces nothing: backendFinished keeps carrying the commit feedback's end, and
+    // the stamp is kept beside it, so the observer's lateness (stamp less that end) is measured here, the figure
+    // Vulkan's observer cannot give. Off unless asked. It waits on the event alone (level-triggered: no wake can be
+    // lost between a submit and its wait), so submit carries nothing of it.
+    EndStamps<4096> endStamps;
+    std::atomic<bool> observerOn{false}, obsStop{false};
+    std::mutex obsM;  // starting and joining it
+    std::thread observer;
+    void observe();
+    mutable std::mutex lateM;     // a leaf: the completion thread appends, a test reads
+    std::vector<int64_t> lateness;  // the last 65,536
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -449,6 +663,13 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
                                 "; MTL_SHADER_VALIDATION=" + (shader.empty() ? std::string("(unset)") : shader) +
                                 "; device class " + cls;
     }
+    // Under any validation the device states (validationRead, which the timed rows read too), every command buffer is
+    // fresh: none is pooled for reuse. Metal's validation layer keeps a heap-usage table on an MTL4CommandBuffer across
+    // reuse, and at a later commit it messages a heap released since: a fault in the tool on a legal sequence (Apple
+    // documents reuse). A local standalone of fifteen cases showed it: reuse faults in every order tried, a fresh
+    // buffer per commit never does, and reuse without validation (with zombies on) is clean. Without validation the
+    // pool serves, and HeapChurn's unvalidated arm runs that path.
+    if (validationRead.on()) freeCommandBuffers.keepNothing();
     if (opt.validation && !(apiValidation && envOn("MTL_SHADER_VALIDATION")))
         return fail("validation asked for, and MTL_DEBUG_LAYER=1 and MTL_SHADER_VALIDATION=1 are not both set for this "
                     "process (Metal reads them when the process starts)");
@@ -486,8 +707,11 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
     event = [device newSharedEvent];
     tsEvent = [device newEvent];
     resourceTable = [device newBufferWithLength:kResourceTable * 8 options:MTLResourceStorageModeShared];
-    [residency addAllocation:resourceTable];
-    residencyDirty = true;
+    freeEntries.limit(0, kResourceTable);
+    {
+        std::lock_guard<std::mutex> rl(resM);
+        addResident(resourceTable);
+    }
     id<MTLLibrary> lib = [device newLibraryWithSource:@(kFill32Msl) options:nil error:&err];
     if (lib) {
         id<MTLFunction> f = [lib newFunctionWithName:@"pld_gpu_fill32"];
@@ -553,7 +777,12 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
 MtlBackend::~MtlBackend() {
     shutdown();
     @autoreleasepool {
-        if (serializer && !cachePath.empty()) {
+        // Serialised only when this device built a pipeline the archive it loaded lacked (with none loaded, every build
+        // is a miss): each serialisation leaves a staging folder in Apple's cache that nothing reclaims (one a process,
+        // the mini's PipelineCache.ASerialiseInAPrivateCacheFolderIsCounted), so an all-hit process writes nothing
+        // and the archive it loaded stays. Every pipeline goes through the serializer, hits included, so a process
+        // with both writes both; what the old archive held and this process did not build is not kept, as before.
+        if (serializer && !cachePath.empty() && cacheMisses.load() > 0) {
             // Written beside, then moved over the old archive: a reader never sees half of one. Only an error's code is
             // printed: its description can name the file.
             NSString* tmp = [NSString stringWithFormat:@"%s.%d.tmp", cachePath.c_str(), getpid()];
@@ -565,9 +794,12 @@ MtlBackend::~MtlBackend() {
                              written ? long(errno) : err ? long(err.code) : 0L);
             }
         }
-        // Released inside this pool: their deallocation autoreleases.
+        // Released inside this pool: their deallocation autoreleases. The removals still held (item G) go first: no
+        // submission is left to complete, and the set goes below.
+        removing.clear();
+        removed.clear();
+        parked.clear();
         mems.clear();
-        spare.clear();
         textures.clear();
         libraries.clear();
         freeAllocators.clear();
@@ -591,7 +823,44 @@ void MtlBackend::shutdown() {
     }
     cv.notify_all();
     if (completer.joinable()) completer.join();
+    {
+        std::lock_guard<std::mutex> wl(watchM);
+        watchStop = true;
+    }
+    watchCv.notify_all();
     if (watchdog.joinable()) watchdog.join();
+    obsStop = true;  // the observer's wait is bounded at 100 ms
+    {
+        std::lock_guard<std::mutex> ol(obsM);
+        if (observer.joinable()) observer.join();
+    }
+}
+
+void MtlBackend::observeDeviceEnds() {
+    std::lock_guard<std::mutex> ol(obsM);
+    if (observer.joinable() || obsStop) return;
+    observerOn = true;
+    observer = std::thread([this] { observe(); });
+}
+
+// As Vulkan's (device_vk.cpp, VkBackend::observe): it waits on the event for the next serial, made or not, 100 ms at a
+// time and looks at the stop flag between waits; the close joins it before the event goes. A serial it did not stamp
+// has no stamp, and nothing waits for one.
+void MtlBackend::observe() {
+    Serial next = doneSerial.load() + 1;
+    while (!obsStop.load()) {
+        uint64_t value = 0;
+        @autoreleasepool {
+            if (![event waitUntilSignaledValue:next timeoutMS:100]) continue;
+            value = event.signaledValue;
+        }
+        const uint64_t now = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                          std::chrono::steady_clock::now().time_since_epoch())
+                                          .count());
+        if (value < next) value = next;
+        for (Serial s = next; s <= value; ++s) endStamps.put(s, now);
+        next = value + 1;
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -600,15 +869,11 @@ void MtlBackend::shutdown() {
 
 bool MtlBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
     Pool pool;
-    std::lock_guard<std::mutex> l(m);
     const uint64_t size = std::max<uint64_t>(bytes, 256);
     MtlMem mem;
-    auto it = spare.find({int(kind), size});
-    if (it != spare.end()) {
-        mem = it->second;
-        spare.erase(it);
-        spareBytes -= size;
-    } else if (kind == MemKind::Textures) {
+    // Made outside `m`; joins the residency set under resM.
+    countDriver(DriverOp::Made, DriverClass::Memory);
+    if (kind == MemKind::Textures) {
         MTLHeapDescriptor* hd = [MTLHeapDescriptor new];
         hd.type = MTLHeapTypePlacement;
         hd.storageMode = MTLStorageModePrivate;
@@ -616,14 +881,14 @@ bool MtlBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
         hd.size = size;
         mem.heap = [device newHeapWithDescriptor:hd];
         if (!mem.heap) return false;
-        [residency addAllocation:mem.heap];
-        residencyDirty = true;
+        std::lock_guard<std::mutex> rl(resM);
+        addResident(mem.heap);
     } else {
         mem.buffer = [device newBufferWithLength:size
                                          options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
         if (!mem.buffer) return false;
-        [residency addAllocation:mem.buffer];
-        residencyDirty = true;
+        std::lock_guard<std::mutex> rl(resM);
+        addResident(mem.buffer);
     }
     mem.kind = kind, mem.size = size;
     out.id = ++nextId;
@@ -633,6 +898,7 @@ bool MtlBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
         out.cpu = static_cast<std::byte*>(mem.buffer.contents);
     }
     out.bytes = bytes;
+    std::lock_guard<std::mutex> l(m);
     mems[out.id] = mem;
     return true;
 }
@@ -640,42 +906,70 @@ bool MtlBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
 bool MtlBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out) {
     Pool pool;
     if (toMtl(d.format) == MTLPixelFormatInvalid) return false;
+    countDriver(DriverOp::Made, DriverClass::Texture);
     id<MTLTexture> t = [device newTextureWithDescriptor:textureDescriptor(d, MTLStorageModePrivate)];
     if (!t) return false;
-    std::lock_guard<std::mutex> l(m);
-    [residency addAllocation:t];
-    residencyDirty = true;
+    {
+        std::lock_guard<std::mutex> rl(resM);
+        addResident(t);
+    }
+    auto x = std::make_unique<MtlTex>(MtlTex{t, d, true});
     out.id = ++nextId;
-    out.texture = out.id;
+    out.texture = reinterpret_cast<uint64_t>(x.get());
     out.buffer = toId(t);
     out.bytes = textureBytes(d);
-    textures[out.id] = {t, d, true};
+    std::lock_guard<std::mutex> l(m);
+    textures[out.texture] = std::move(x);
     return true;
 }
 
-void MtlBackend::free(const Allocation& a) {
+Serial MtlBackend::free(const Allocation& a) {
     Pool pool;
-    std::lock_guard<std::mutex> l(m);
     if (a.texture) {
-        auto t = textures.find(a.texture);
-        if (t == textures.end()) return;
-        if (t->second.resident) [residency removeAllocation:t->second.texture], residencyDirty = true;
-        textures.erase(t);
-        return;
+        std::unique_ptr<MtlTex> t;
+        {
+            std::lock_guard<std::mutex> l(m);
+            auto it = textures.find(a.texture);
+            if (it == textures.end()) return 0;
+            t = std::move(it->second);
+            textures.erase(it);
+        }
+        countDriver(DriverOp::Released, DriverClass::Texture);
+        if (t->resident) {
+            std::lock_guard<std::mutex> rl(resM);
+            [residency removeAllocation:t->texture];
+            removing.push_back(t->texture);  // released after the removal's commit and the next submission
+            countDriver(DriverOp::Residency, DriverClass::ResidencySet);
+            ++resRemoved;
+            residencyDirty = true;
+        }
+        return 0;
     }
-    auto it = mems.find(a.id);
-    if (it == mems.end()) return;
-    MtlMem mem = it->second;
-    mems.erase(it);
-    constexpr uint64_t kSpareBound = uint64_t(2) << 30;
-    if (spareBytes + mem.size <= kSpareBound) {
-        spareBytes += mem.size;
-        spare.emplace(std::make_pair(int(mem.kind), mem.size), mem);
-    } else {
-        if (mem.buffer) [residency removeAllocation:mem.buffer];
-        if (mem.heap) [residency removeAllocation:mem.heap];
-        residencyDirty = true;
+    MtlMem mem;
+    {
+        std::lock_guard<std::mutex> l(m);
+        auto it = mems.find(a.id);
+        if (it == mems.end()) return 0;
+        mem = it->second;
+        mems.erase(it);
     }
+    // It leaves the residency set at the reclaim step's commit (reclaim), and its memory then.
+    countDriver(DriverOp::Released, DriverClass::Memory);
+    std::lock_guard<std::mutex> rl(resM);
+    if (mem.buffer) [residency removeAllocation:mem.buffer], removing.push_back(mem.buffer);
+    if (mem.heap) [residency removeAllocation:mem.heap], removing.push_back(mem.heap);
+    countDriver(DriverOp::Residency, DriverClass::ResidencySet);
+    ++resRemoved;
+    residencyDirty = true;
+    return 0;
+}
+
+// The end of the core's reclaim step: the removals committed (the only commit that removes). Everything removed was
+// used only by completed work.
+void MtlBackend::reclaim() {
+    Pool pool;
+    std::lock_guard<std::mutex> rl(resM);
+    commitResidency();
 }
 
 TextureFootprint MtlBackend::footprint(const TextureDesc& d) {
@@ -687,48 +981,54 @@ TextureFootprint MtlBackend::footprint(const TextureDesc& d) {
 uint64_t MtlBackend::placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc& d) {
     Pool pool;
     if (toMtl(d.format) == MTLPixelFormatInvalid) return 0;
-    std::lock_guard<std::mutex> l(m);
     id<MTLTexture> t;
+    countDriver(DriverOp::Made, DriverClass::Texture);
     if (!arena.id) {
         // A transient texture: tile memory only (MTLStorageModeMemoryless), nothing to make resident.
         t = [device newTextureWithDescriptor:textureDescriptor(d, MTLStorageModeMemoryless)];
     } else {
-        auto it = mems.find(arena.id);
-        if (it == mems.end() || !it->second.heap) return 0;
-        t = [it->second.heap newTextureWithDescriptor:textureDescriptor(d, MTLStorageModePrivate) offset:offset];
+        id<MTLHeap> heap;
+        {
+            std::lock_guard<std::mutex> l(m);
+            auto it = mems.find(arena.id);
+            if (it == mems.end() || !it->second.heap) return 0;
+            heap = it->second.heap;
+        }
+        t = [heap newTextureWithDescriptor:textureDescriptor(d, MTLStorageModePrivate) offset:offset];
     }
     if (!t) return 0;
-    const uint64_t id = ++nextId;
-    textures[id] = {t, d, false};
+    auto x = std::make_unique<MtlTex>(MtlTex{t, d, false});
+    const uint64_t id = reinterpret_cast<uint64_t>(x.get());
+    std::lock_guard<std::mutex> l(m);
+    textures[id] = std::move(x);
     return id;
 }
 
-void MtlBackend::unplaceTexture(uint64_t id) {
+Serial MtlBackend::unplaceTexture(uint64_t id) {
     Pool pool;
+    std::unique_ptr<MtlTex> t;  // released outside the lock
     std::lock_guard<std::mutex> l(m);
-    textures.erase(id);
+    auto it = textures.find(id);
+    if (it == textures.end()) return 0;
+    t = std::move(it->second);
+    textures.erase(it);
+    countDriver(DriverOp::Released, DriverClass::Texture);
+    return 0;
 }
 
 TableIndex MtlBackend::tableEntry(const Allocation& a) {
     std::lock_guard<std::mutex> l(m);
     auto t = textures.find(a.texture);
     if (t == textures.end()) return kNoTableIndex;
-    TableIndex i;
-    if (!freeEntries.empty()) {
-        i = freeEntries.back();
-        freeEntries.pop_back();
-    } else if (nextEntry < kResourceTable) {
-        i = nextEntry++;
-    } else {
-        return kNoTableIndex;
-    }
-    static_cast<uint64_t*>(resourceTable.contents)[i] = t->second.texture.gpuResourceID._impl;
+    const TableIndex i = freeEntries.take(kNoTableIndex);
+    if (i == kNoTableIndex) return kNoTableIndex;
+    static_cast<uint64_t*>(resourceTable.contents)[i] = t->second->texture.gpuResourceID._impl;
     return i;
 }
 
 void MtlBackend::releaseTableEntry(TableIndex i) {
     std::lock_guard<std::mutex> l(m);
-    if (i < nextEntry) freeEntries.push_back(i);
+    freeEntries.give(i);
 }
 
 uint64_t MtlBackend::textureHandle(uint64_t texture, bool) {
@@ -741,31 +1041,58 @@ uint64_t MtlBackend::textureHandle(uint64_t texture, bool) {
 // Pipelines
 // ---------------------------------------------------------------------------------------------------------------------
 
+namespace {
+uint64_t nowNs() {
+    return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                        .count());
+}
+}  // namespace
+
 id<MTLLibrary> MtlBackend::library(const ShaderModule& mod, std::string& error) {
+    std::shared_ptr<LibraryCompile> c;
+    bool compiles = false;
     {
         std::lock_guard<std::mutex> l(m);
-        auto it = libraries.find(mod.id);
-        if (it != libraries.end()) return it->second;
+        auto& slot = libraries[mod.id];
+        if (!slot) slot = std::make_shared<LibraryCompile>(), compiles = true;
+        c = slot;
     }
+    if (!compiles) {
+        std::unique_lock<std::mutex> l(c->m);
+        c->cv.wait(l, [&] { return c->done; });  // bounded by the one compile in flight
+        if (!c->lib) error = c->error;
+        return c->lib;
+    }
+    id<MTLLibrary> lib = nil;
+    std::string why;
     if (mod.msl.empty()) {
-        error = "module '" + mod.id + "' has no Metal Shading Language";
-        return nil;
+        why = "module '" + mod.id + "' has no Metal Shading Language";
+    } else {
+        MTL4LibraryDescriptor* ld = [MTL4LibraryDescriptor new];
+        ld.source = [[NSString alloc] initWithBytes:mod.msl.data() length:mod.msl.size() encoding:NSUTF8StringEncoding];
+        MTLCompileOptions* co = [MTLCompileOptions new];
+        co.mathMode = MTLMathModeSafe;  // results must not depend on reassociation
+        co.preserveInvariance = YES;
+        ld.options = co;
+        ld.name = str(mod.id);
+        NSError* err = nil;
+        const uint64_t t0 = nowNs();
+        lib = [compiler newLibraryWithDescriptor:ld error:&err];
+        ++frontEnds, frontEndNs += nowNs() - t0;
+        if (!lib)
+            why = "module '" + mod.id + "' does not compile: " + (err ? err.localizedDescription.UTF8String : "unknown");
     }
-    MTL4LibraryDescriptor* ld = [MTL4LibraryDescriptor new];
-    ld.source = [[NSString alloc] initWithBytes:mod.msl.data() length:mod.msl.size() encoding:NSUTF8StringEncoding];
-    MTLCompileOptions* co = [MTLCompileOptions new];
-    co.mathMode = MTLMathModeSafe;  // results must not depend on reassociation
-    co.preserveInvariance = YES;
-    ld.options = co;
-    ld.name = str(mod.id);
-    NSError* err = nil;
-    id<MTLLibrary> lib = [compiler newLibraryWithDescriptor:ld error:&err];
-    if (!lib) {
-        error = "module '" + mod.id + "' does not compile: " + (err ? err.localizedDescription.UTF8String : "unknown");
-        return nil;
+    if (!lib) {  // not kept: a later asker compiles again
+        std::lock_guard<std::mutex> l(m);
+        auto it = libraries.find(mod.id);
+        if (it != libraries.end() && it->second == c) libraries.erase(it);
     }
-    std::lock_guard<std::mutex> l(m);
-    libraries[mod.id] = lib;
+    {
+        std::lock_guard<std::mutex> l(c->m);
+        c->lib = lib, c->error = why, c->done = true;
+    }
+    c->cv.notify_all();
+    if (!lib) error = why;
     return lib;
 }
 
@@ -792,10 +1119,18 @@ std::shared_ptr<Pipeline> MtlBackend::computePipeline(const ComputePipelineDesc&
     pd.label = str(d.label);
     pd.computeFunctionDescriptor = fd;
     NSError* err = nil;
-    if (serializer) ++([archive newComputePipelineStateWithDescriptor:pd error:nil] ? cacheHits : cacheMisses);
+    bool hit = false;
+    if (serializer) {
+        const uint64_t a0 = nowNs();
+        hit = [archive newComputePipelineStateWithDescriptor:pd error:nil] != nil;
+        ++archiveLookups, archiveLookupNs += nowNs() - a0;
+        ++(hit ? cacheHits : cacheMisses);
+    }
+    const uint64_t t0 = nowNs();
     id<MTLComputePipelineState> s = [compiler newComputePipelineStateWithDescriptor:pd
                                                                compilerTaskOptions:taskOptions
                                                                              error:&err];
+    ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += nowNs() - t0;
     if (!s) {
         error = "compute pipeline '" + d.label + "' rejected: " + (err ? err.localizedDescription.UTF8String : "unknown");
         return nullptr;
@@ -854,10 +1189,18 @@ std::shared_ptr<Pipeline> MtlBackend::renderPipeline(const RenderPipelineDesc& d
         a.writeMask = wm;
     }
     NSError* err = nil;
-    if (serializer) ++([archive newRenderPipelineStateWithDescriptor:pd error:nil] ? cacheHits : cacheMisses);
+    bool hit = false;
+    if (serializer) {
+        const uint64_t a0 = nowNs();
+        hit = [archive newRenderPipelineStateWithDescriptor:pd error:nil] != nil;
+        ++archiveLookups, archiveLookupNs += nowNs() - a0;
+        ++(hit ? cacheHits : cacheMisses);
+    }
+    const uint64_t t0 = nowNs();
     id<MTLRenderPipelineState> s = [compiler newRenderPipelineStateWithDescriptor:pd
                                                              compilerTaskOptions:taskOptions
                                                                            error:&err];
+    ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += nowNs() - t0;
     if (!s) {
         error = "render pipeline '" + d.label + "' rejected: " + (err ? err.localizedDescription.UTF8String : "unknown");
         return nullptr;
@@ -883,59 +1226,56 @@ std::shared_ptr<Pipeline> MtlBackend::renderPipeline(const RenderPipelineDesc& d
 
 id<MTL4CommandAllocator> MtlBackend::takeAllocator() {
     std::lock_guard<std::mutex> l(m);
-    if (freeAllocators.empty()) return [device newCommandAllocator];
-    id<MTL4CommandAllocator> a = freeAllocators.back();
-    freeAllocators.pop_back();
+    id<MTL4CommandAllocator> a = freeAllocators.take();
+    if (!a) return countDriver(DriverOp::Made, DriverClass::CommandPool), [device newCommandAllocator];
     [a reset];
     return a;
 }
 id<MTL4CommandBuffer> MtlBackend::takeCommandBuffer() {
     std::lock_guard<std::mutex> l(m);
-    if (freeCommandBuffers.empty()) return [device newCommandBuffer];
-    id<MTL4CommandBuffer> c = freeCommandBuffers.back();
-    freeCommandBuffers.pop_back();
-    return c;
+    if (id<MTL4CommandBuffer> c = freeCommandBuffers.take()) return c;
+    countDriver(DriverOp::Made,
+                freeCommandBuffers.keepsNothing() ? DriverClass::ValidationCommandBuffer : DriverClass::CommandBuffer);
+    return [device newCommandBuffer];
 }
 id<MTL4ArgumentTable> MtlBackend::takeTable(bool render) {
     if (!apiValidation) {
         std::lock_guard<std::mutex> l(m);
-        auto& f = freeTables[render ? 1 : 0];
-        if (!f.empty()) {
-            id<MTL4ArgumentTable> t = f.back();
-            f.pop_back();
-            return t;
-        }
+        if (id<MTL4ArgumentTable> t = freeTables[render ? 1 : 0].take()) return t;
     }
     MTL4ArgumentTableDescriptor* ad = [MTL4ArgumentTableDescriptor new];
     ad.maxBufferBindCount = kTableSlots;
     ad.initializeBindings = YES;
     NSError* err = nil;
+    countDriver(DriverOp::Made, apiValidation ? DriverClass::ValidationArgumentTable : DriverClass::ArgumentTable);
     id<MTL4ArgumentTable> t = [device newArgumentTableWithDescriptor:ad error:&err];
     if (!t) core->raise(std::string("metal: no argument table: ") + (err ? err.localizedDescription.UTF8String : "failed"));
     return t;
 }
 id<MTLBuffer> MtlBackend::takeChunk() {
-    std::lock_guard<std::mutex> l(m);
-    if (!freeChunks.empty()) {
-        id<MTLBuffer> c = freeChunks.back();
-        freeChunks.pop_back();
-        return c;
+    {
+        std::lock_guard<std::mutex> l(m);
+        if (id<MTLBuffer> c = freeChunks.take()) return c;
     }
+    countDriver(DriverOp::Made, DriverClass::PushChunk);
     id<MTLBuffer> c = [device newBufferWithLength:kPushChunk
                                           options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
-    if (c) [residency addAllocation:c], residencyDirty = true;
+    if (c) {
+        std::lock_guard<std::mutex> rl(resM);
+        addResident(c);
+    }
     return c;
 }
 void MtlBackend::giveBack(id<MTL4CommandAllocator> a, std::vector<Piece>& pieces, id<MTL4ArgumentTable> t,
                           std::vector<id<MTLBuffer>>& chunks) {
     std::lock_guard<std::mutex> l(m);
-    if (a) freeAllocators.push_back(a);
+    if (a) freeAllocators.give(a);
     for (Piece& p : pieces) {
         recycledUncommitted += !p.committed;  // testing (testkit::commandBuffersRecycledUncommitted): stays 0
-        freeCommandBuffers.push_back(p.cmd);
+        if (!freeCommandBuffers.give(p.cmd)) countDriver(DriverOp::Released, DriverClass::ValidationCommandBuffer);
     }
-    if (t && !apiValidation) freeTables[0].push_back(t);  // a list's table serves either kind of encoder
-    for (id<MTLBuffer> c : chunks) freeChunks.push_back(c);
+    if (t && !apiValidation) freeTables[0].give(t);  // a list's table serves either kind of encoder
+    for (id<MTLBuffer> c : chunks) freeChunks.give(c);
 }
 
 void MtlBackend::giveBackTimestamps(const std::vector<std::pair<uint32_t, uint32_t>>& entries) {
@@ -990,6 +1330,7 @@ MtlList::~MtlList() {
     // suspected cause, which Timestamps.AListNeverSubmittedGivesItsEntriesBack confirms or refutes.
     std::erase_if(pieces, [](const Piece& p) { return !p.committed; });
     b.giveBack(allocator, pieces, b.apiValidation ? nil : table, chunks);
+    if (b.apiValidation && table) countDriver(DriverOp::Released, DriverClass::ValidationArgumentTable);
     // Its timestamp entries go back here, whether or not it was submitted: a list refused or dropped before submission
     // holds them as one in flight does (the completion read them, if it was submitted, before letting it go).
     if (!timestamps.empty()) b.giveBackTimestamps(timestamps);
@@ -1005,7 +1346,11 @@ void MtlList::endEncoder() {
 void MtlList::beginEncoder(Encoder k, const PassOpen& po) {
     endEncoder();
     encoded = true;
-    if (b.apiValidation) table = b.takeTable(k == Encoder::Render);  // a fresh one: nothing left bound by another pass
+    countEncoder();
+    if (b.apiValidation) {  // a fresh one: nothing left bound by another pass; the last one's reference goes
+        if (table) countDriver(DriverOp::Released, DriverClass::ValidationArgumentTable);
+        table = b.takeTable(k == Encoder::Render);
+    }
     if (k == Encoder::Render) {
         MTL4RenderPassDescriptor* pd = [MTL4RenderPassDescriptor new];
         uint32_t color = 0, w = 0, h = 0;
@@ -1048,7 +1393,10 @@ void MtlList::beginEncoder(Encoder k, const PassOpen& po) {
             }
             w = std::max(1u, d.width >> a.att.level), h = std::max(1u, d.height >> a.att.level);
         }
-        id<MTL4RenderCommandEncoder> re = [cmd renderCommandEncoderWithDescriptor:pd];
+        MTL4RenderEncoderOptions options = MTL4RenderEncoderOptionNone;
+        if (po.suspending) options |= MTL4RenderEncoderOptionSuspending;
+        if (po.resuming) options |= MTL4RenderEncoderOptionResuming;
+        id<MTL4RenderCommandEncoder> re = [cmd renderCommandEncoderWithDescriptor:pd options:options];
         encoder = re;
         [re setViewport:MTLViewport{0, 0, double(w), double(h), 0, 1}];
         MTLScissorRect sc{0, 0, w, h};
@@ -1071,7 +1419,7 @@ void MtlList::barrier(const Barrier& br) {
     const MTL4VisibilityOptions vis = (br.dep.srcAccess & kAccWrites) ? MTL4VisibilityOptionDevice : MTL4VisibilityOptionNone;
     MTLStages before = mtlStages(br.dep.dstStages) & own;
     if (!before) before = own;
-    b.countBarrier(br.dep);
+    b.countBarrier(br);
     if (br.kind == Barrier::Consumer) {
         const MTLStages after = br.dep == kFullDep ? kWriterStages : mtlStages(br.dep.srcStages);
         if (after) [encoder barrierAfterQueueStages:after beforeStages:before visibilityOptions:vis];
@@ -1257,56 +1605,97 @@ void MtlList::end() {
 // Submission and completion
 // ---------------------------------------------------------------------------------------------------------------------
 
+// A staged copy's command buffer, recorded at commit (NX3). The submission that carries it holds it; its allocator and
+// command buffer go back when the last reference goes (after that submission has ended, or at once if none did).
+class MtlUpload final : public NativeUpload {
+public:
+    MtlUpload(MtlBackend& b) : b(b) {}
+    // Its one owner: submit commits its command buffer in the head but keeps it out of what the completion gives back.
+    // One never committed is released, not reused, as a list's is.
+    ~MtlUpload() override {
+        Pool pool;
+        std::vector<Piece> pieces;
+        if (committed) pieces.push_back({cmd, false, false, true});
+        std::vector<id<MTLBuffer>> none;
+        b.giveBack(allocator, pieces, nil, none);
+    }
+    MtlBackend& b;
+    id<MTL4CommandAllocator> allocator;
+    id<MTL4CommandBuffer> cmd;
+    std::atomic<bool> committed{false};
+};
+
+std::shared_ptr<NativeUpload> MtlBackend::recordUpload(const UploadRec& up, std::span<const Command> lowered) {
+    Pool pool;
+    auto u = std::make_shared<MtlUpload>(*this);
+    u->allocator = takeAllocator();
+    u->cmd = takeCommandBuffer();
+    [u->cmd beginCommandBufferWithAllocator:u->allocator];
+    id<MTL4ComputeCommandEncoder> ce = [u->cmd computeCommandEncoder];
+    recordCopies(ce, lowered, {&up, 1});
+    [ce endEncoding];
+    [u->cmd endCommandBuffer];
+    return u;
+}
+
+void MtlBackend::recordCopies(id<MTL4ComputeCommandEncoder> ce, std::span<const Command> cmds,
+                              std::span<const UploadRec> ups) {
+    for (const Command& c : cmds) {
+        if (c.kind == Command::Barrier) {
+            countBarrier(c.barrier);
+            const MTLStages after = c.barrier.dep == kFullDep ? kWriterStages : mtlStages(c.barrier.dep.srcStages);
+            const MTLStages before = mtlStages(c.barrier.dep.dstStages);
+            if (c.barrier.kind == Barrier::Producer)
+                [ce barrierAfterStages:after beforeQueueStages:before visibilityOptions:MTL4VisibilityOptionDevice];
+            else if (c.barrier.kind == Barrier::Consumer)
+                [ce barrierAfterQueueStages:after
+                               beforeStages:before & kComputeStages
+                          visibilityOptions:MTL4VisibilityOptionDevice];
+        } else if (c.kind == Command::Upload) {
+            const UploadRec& u = ups[c.pass];
+            if (u.texture) {
+                id<MTLTexture> t = tex(u.target.texture);
+                if (!t) continue;
+                const uint32_t w = std::max(1u, u.desc.width), h = std::max(1u, u.desc.height);
+                const uint64_t row = w * texelBytes(u.desc.format);
+                for (uint32_t layer = 0; layer < std::max(1u, u.desc.layers); ++layer)
+                    [ce copyFromBuffer:bufferOf(u.staging.buffer)
+                               sourceOffset:row * h * layer
+                          sourceBytesPerRow:row
+                        sourceBytesPerImage:row * h
+                                 sourceSize:MTLSizeMake(w, h, 1)
+                                  toTexture:t
+                           destinationSlice:layer
+                           destinationLevel:0
+                          destinationOrigin:MTLOriginMake(0, 0, 0)];
+            } else {
+                [ce copyFromBuffer:bufferOf(u.staging.buffer)
+                         sourceOffset:0
+                             toBuffer:bufferOf(u.target.buffer)
+                    destinationOffset:u.offset
+                                 size:u.bytes];
+            }
+        }
+    }
+}
+
 void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     Pool pool;
     Flight f;
     f.serial = rec->serial;
     f.rec = rec;
-    // The head: the upload batch, on a compute encoder of its own, and the producer barrier after it.
+    // The head: the staged copies recorded at commit (NX3), attached in order; else the upload batch, on a compute
+    // encoder of its own, and the producer barrier after it.
     bool hasHead = false;
     for (const Command& c : rec->head) hasHead |= c.kind == Command::Upload || c.kind == Command::Barrier;
-    if (hasHead) {
+    for (const auto& n : rec->nativeUploads) f.head.push_back({static_cast<MtlUpload&>(*n).cmd, false});
+    f.borrowed = uint32_t(f.head.size());
+    if (hasHead && rec->nativeUploads.empty()) {
         f.headAllocator = takeAllocator();
         id<MTL4CommandBuffer> hc = takeCommandBuffer();
         [hc beginCommandBufferWithAllocator:f.headAllocator];
         id<MTL4ComputeCommandEncoder> ce = [hc computeCommandEncoder];
-        for (const Command& c : rec->head) {
-            if (c.kind == Command::Barrier) {
-                countBarrier(c.barrier.dep);
-                const MTLStages after = c.barrier.dep == kFullDep ? kWriterStages : mtlStages(c.barrier.dep.srcStages);
-                const MTLStages before = mtlStages(c.barrier.dep.dstStages);
-                if (c.barrier.kind == Barrier::Producer)
-                    [ce barrierAfterStages:after beforeQueueStages:before visibilityOptions:MTL4VisibilityOptionDevice];
-                else if (c.barrier.kind == Barrier::Consumer)
-                    [ce barrierAfterQueueStages:after
-                                   beforeStages:before & kComputeStages
-                              visibilityOptions:MTL4VisibilityOptionDevice];
-            } else if (c.kind == Command::Upload) {
-                const UploadRec& u = rec->uploads[c.pass];
-                if (u.texture) {
-                    id<MTLTexture> t = tex(u.target.texture);
-                    if (!t) continue;
-                    const uint32_t w = std::max(1u, u.desc.width), h = std::max(1u, u.desc.height);
-                    const uint64_t row = w * texelBytes(u.desc.format);
-                    for (uint32_t layer = 0; layer < std::max(1u, u.desc.layers); ++layer)
-                        [ce copyFromBuffer:bufferOf(u.staging.buffer)
-                                   sourceOffset:row * h * layer
-                              sourceBytesPerRow:row
-                            sourceBytesPerImage:row * h
-                                     sourceSize:MTLSizeMake(w, h, 1)
-                                      toTexture:t
-                               destinationSlice:layer
-                               destinationLevel:0
-                              destinationOrigin:MTLOriginMake(0, 0, 0)];
-                } else {
-                    [ce copyFromBuffer:bufferOf(u.staging.buffer)
-                             sourceOffset:0
-                                 toBuffer:bufferOf(u.target.buffer)
-                        destinationOffset:u.offset
-                                     size:u.bytes];
-                }
-            }
-        }
+        recordCopies(ce, rec->head, rec->uploads);
         [ce endEncoding];
         [hc endCommandBuffer];
         f.head.push_back({hc, false});
@@ -1316,6 +1705,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     std::vector<bool> afterTimestamp(1, false);
     Tracked t;  // the bracket check's record: which commit each timestamp ends
     for (Piece& p : f.head) commits.back().push_back(p.cmd), p.committed = true;
+    for (const auto& n : rec->nativeUploads) static_cast<MtlUpload&>(*n).committed = true;
     for (const SegmentRec& s : rec->segments)
         for (const auto& n : s.native) {
             if (!n) continue;
@@ -1333,15 +1723,30 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
             }
         }
     if (commits.back().empty()) commits.pop_back(), afterTimestamp.pop_back();
+    // One command buffer at two places of one commit is a pool defect (the debug layer stops on it; without it the
+    // object would be begun and committed twice): a named fatal on every run. A sort of the commit's addresses, n log n
+    // in its command buffers (one per list piece and staged copy), into a list kept across submissions (one submitter
+    // at a time), so nothing is allocated once warmed.
+    for (const auto& c : commits) {
+        commitCheck.clear();
+        for (id<MTL4CommandBuffer> x : c) commitCheck.push_back(uintptr_t((__bridge void*)x));
+        std::sort(commitCheck.begin(), commitCheck.end());
+        if (auto at = std::adjacent_find(commitCheck.begin(), commitCheck.end()); at != commitCheck.end())
+            poolFatal("metal commit", "committed at two places of one commit", *at);
+    }
     bool lose, drop;
+    Throw throwAt;
+    const double committedAt = hostSeconds();
     {
         std::lock_guard<std::mutex> l(m);
-        f.fail = std::exchange(armFail, false);
+        f.inject = std::exchange(armLoseDevice, false) ? Inject::Loss
+                   : std::exchange(armFail, false)     ? Inject::Verdict
+                                                       : Inject::None;
         lose = std::exchange(armLose, false);
         drop = std::exchange(armDrop, false);
-        if (residencyDirty) [residency commit], residencyDirty = false;
+        throwAt = std::exchange(armThrow, Throw::None);
         t.sub.serial = rec->serial;
-        t.sub.committedAt = hostSeconds();
+        t.sub.committedAt = committedAt;
         t.sub.doneAtCommit = doneSerial.load();
         tracked[rec->serial] = std::move(t);
     }
@@ -1351,9 +1756,15 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         c.left = uint32_t(commits.size());
         c.dropped = drop;
         c.times.assign(commits.size(), {0.0, 0.0});
+        c.committedAt = committedAt;
+        if (f.inject == Inject::Loss)
+            c.domain = FeedbackDomain::Queue, c.code = MTL4CommandQueueErrorAccessRevoked, c.injected = true,
+            c.error = "injected by the test hook (testkit::Hook::LoseDevice)";
     }
     const Serial serial = rec->serial;
     const bool timing = submissionTiming;
+    claimRemoved(serial);  // what free() removed stays alive until this submission completes
+    if (throwAt == Throw::BeforeCommit) throw std::runtime_error("the Metal submit threw before its commit (testing: ThrowSubmission)");
     for (size_t i = 0; i < commits.size(); ++i) {
         std::shared_ptr<Feedback> fb = feedback;
         MTL4CommitOptions* opts = [MTL4CommitOptions new];
@@ -1362,7 +1773,28 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
               std::lock_guard<std::mutex> l(fb->m);
               auto it = fb->pending.find(serial);
               if (it == fb->pending.end() || it->second.dropped) return;
-              if (NSError* e = r.error; e && it->second.error.empty()) it->second.error = e.localizedDescription.UTF8String;
+              if (NSError* e = r.error) {
+                  // A loss from any commit of the submission ends the process here, as it arrives, whatever an earlier
+                  // commit of it reported (gpu.h, kDeviceLostExit).
+                  const bool queueErr = [e.domain isEqualToString:MTL4CommandQueueErrorDomain];
+                  const bool bufferErr = [e.domain isEqualToString:MTLCommandBufferErrorDomain];
+                  const FeedbackDomain domain = queueErr    ? FeedbackDomain::Queue
+                                                : bufferErr ? FeedbackDomain::CommandBuffer
+                                                            : FeedbackDomain::Other;
+                  if (const FeedbackClass k = classifyFeedback(domain, long(e.code)); k.lost)
+                      metalLost(k.name, domain, long(e.code), serial, e.localizedDescription.UTF8String);
+              }
+              if (NSError* e = r.error; e && it->second.error.empty()) {
+                  it->second.error = e.localizedDescription.UTF8String;
+                  const bool queueErr = [e.domain isEqualToString:MTL4CommandQueueErrorDomain];
+                  const bool bufferErr = [e.domain isEqualToString:MTLCommandBufferErrorDomain];
+                  it->second.domain = queueErr    ? FeedbackDomain::Queue
+                                      : bufferErr ? FeedbackDomain::CommandBuffer
+                                                  : FeedbackDomain::Other;
+                  it->second.code = long(e.code);
+                  it->second.errorAt = hostSeconds();  // as it arrives, not as the completion thread reads it
+                  it->second.errorStart = r.GPUStartTime, it->second.errorEnd = r.GPUEndTime;
+              }
               if (i < it->second.times.size()) it->second.times[i] = {r.GPUStartTime, r.GPUEndTime};
               if (timing) {  // the submission's interval (DeviceOptions::submissionTiming); per-commit times always
                   if (r.GPUStartTime > 0 && (it->second.start == 0 || r.GPUStartTime < it->second.start))
@@ -1382,10 +1814,12 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
             [queue waitForEvent:tsEvent value:tsEventValue];
         }
     }
+    if (throwAt == Throw::AfterCommit)
+        throw std::runtime_error("the Metal submit threw after its commit (testing: ThrowSubmissionAfterCommit)");
     if (!lose) [queue signalEvent:event value:serial];  // testing: a lost completion signal (the watchdog's case)
     {
         std::lock_guard<std::mutex> l(m);
-        lastSubmitted = serial;
+        lastSubmitted.store(serial, std::memory_order_relaxed);
         flights.push_back(std::move(f));
     }
     cv.notify_all();
@@ -1443,22 +1877,48 @@ void MtlBackend::complete() {
             f = &flights.front();
         }
         const Serial serial = f->serial;
+        // A loss reported by any pending submission's feedback (an injected one: the feedback handler ends the process
+        // on a real one as it arrives) ends the process here: the queue is one, and a revoked queue may never signal
+        // the event. Under feedback->m; the map holds the submissions in flight.
+        const auto endOnLoss = [this] {
+            for (const auto& [at, p] : feedback->pending)
+                if (const FeedbackClass k = classifyFeedback(p.domain, p.code); k.lost)
+                    metalLost(k.name, p.domain, p.code, at, p.error.c_str());
+        };
         while (![event waitUntilSignaledValue:serial timeoutMS:100]) {
+            std::lock_guard<std::mutex> l(feedback->m);
+            endOnLoss();
         }
         // Its commits' feedback, up to the bound (cpp/rhi K2.g: a submission whose outcome is unknown is failed).
+        // How long this wait holds the submission (and its frame's memory) after the event signalled: FeedbackHold.
+        const auto signalled = std::chrono::steady_clock::now();
         Feedback::Commits c;
         bool late = false;
         {
             std::unique_lock<std::mutex> l(feedback->m);
             auto& p = feedback->pending[serial];
-            late = !feedback->cv.wait_for(l, kFeedbackBound, [&] { return p.left == 0 && !p.dropped; });
+            late = !feedback->cv.wait_for(l, kFeedbackBound, [&] {
+                endOnLoss();
+                return p.left == 0 && !p.dropped;
+            });
             c = p;
             feedback->pending.erase(serial);
         }
+        {
+            const uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - signalled).count());
+            std::lock_guard<std::mutex> hl(holdM);
+            ++hold.count, hold.ns += ns, hold.maxNs = std::max(hold.maxNs, ns);
+        }
+        // The feedback's error, classified; an armed verdict replaces it at the classification's input.
+        if (f->inject == Inject::Verdict)
+            c.domain = FeedbackDomain::Queue, c.code = MTL4CommandQueueErrorInternal, c.injected = true,
+            c.error = "injected by the test hook (testkit::Hook::FailSubmission)";
+        const FeedbackClass verdict = classifyFeedback(c.domain, c.code);
         std::string what;
-        bool failed = f->fail;
-        if (failed) what = "the device failed the submission (testing::failSubmission)";
-        if (!c.error.empty()) failed = true, what = "metal command buffer: " + c.error;
+        bool failed = false;
+        if (verdict.failed || !c.error.empty())
+            failed = true,
+            what = std::string("metal command buffer: ") + verdict.name + ": " + c.error + errorTiming(c);
         if (late) {
             failed = true;
             what = "submission " + std::to_string(serial) + ": its commit feedback did not arrive within " +
@@ -1501,8 +1961,24 @@ void MtlBackend::complete() {
             if (failed) t.passes.clear(), t.values.clear(), t.settled = true;  // none; its times still count for others
             settleBrackets();
         }
+        // The feedback's host times are seconds of the host clock steady_clock reads (mach absolute time).
+        if (observerOn.load(std::memory_order_relaxed) && c.end > 0)
+            if (const uint64_t stamp = endStamps.get(serial)) {
+                std::lock_guard<std::mutex> ll(lateM);
+                if (lateness.size() == 65536) lateness.erase(lateness.begin(), lateness.begin() + 4096);
+                lateness.push_back(int64_t(stamp) - int64_t(uint64_t(c.end * 1e9)));
+            }
+        // The host end is the feedback's; when the feedback gave none and the observer is on, the earlier of its stamp
+        // and this thread's sight of the signal, as on Vulkan.
+        uint64_t hostEnd = c.end > 0 ? uint64_t(c.end * 1e9) : 0;
+        if (hostEnd == 0 && observerOn.load(std::memory_order_relaxed)) {
+            const uint64_t sight = uint64_t(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(signalled.time_since_epoch()).count());
+            const uint64_t stamp = endStamps.get(serial);
+            hostEnd = stamp && stamp < sight ? stamp : sight;
+        }
         core->backendFinished(serial, failed, what, submissionTiming ? uint64_t(c.start * 1e9) : 0,
-                              submissionTiming ? uint64_t(c.end * 1e9) : 0);
+                              submissionTiming ? uint64_t(c.end * 1e9) : 0, hostEnd);
         Flight done;
         {
             std::lock_guard<std::mutex> l(m);
@@ -1510,28 +1986,33 @@ void MtlBackend::complete() {
             flights.pop_front();
             doneSerial = serial;
         }
-        std::vector<id<MTLBuffer>> none;
-        giveBack(done.headAllocator, done.head, nil, none);
-        done.rec.reset();  // its lists: their allocators, command buffers, tables and chunks go back
+        retire(std::move(done));
+        releaseParked(serial);
         cv.notify_all();
     }
 }
 
+void MtlBackend::retire(Flight&& done) {
+    std::vector<id<MTLBuffer>> none;
+    done.head.erase(done.head.begin(), done.head.begin() + done.borrowed);  // ~MtlUpload gives those back
+    giveBack(done.headAllocator, done.head, nil, none);
+    done.rec.reset();  // its lists: their allocators, command buffers, tables and chunks go back
+}
+
 void MtlBackend::watch() {
-    StallClock stall;
-    std::unique_lock<std::mutex> l(m);
-    while (!cv.wait_for(l, std::chrono::milliseconds(250), [&] { return stopping; })) {
-        const Serial done = doneSerial.load(), sub = lastSubmitted;
-        uint64_t commits;
-        {
-            std::lock_guard<std::mutex> fl(feedback->m);
-            commits = feedback->commitsIn;
+    // The bound is on delivery (DeliveryWatch). What the device has ended is the shared event's value, read with no lock.
+    DeliveryWatch watch;
+    const bool lines = deliveryLinesAsked();
+    std::unique_lock<std::mutex> l(watchM);
+    while (!watchCv.wait_for(l, std::chrono::milliseconds(250), [&] { return watchStop; })) {
+        uint64_t ended = 0;
+        @autoreleasepool {
+            ended = std::max<uint64_t>(event.signaledValue, doneSerial.load());
         }
-        if (stall.observe(done + commits, done < sub, StallClock::Clock::now()))
-            stallAbort("[gpu][metal] watchdog: submission %llu is outstanding with no progress observed for %.1f s "
-                       "(completed through %llu, last submitted %llu; bound %lld s): aborting (crash-only)\n",
-                       (unsigned long long)(done + 1), std::chrono::duration<double>(stall.stalled()).count(),
-                       (unsigned long long)done, (unsigned long long)sub, (long long)kStallBound.count());
+        char line[1024];
+        const auto now = DeliveryWatch::Clock::now();
+        if (watch.observe(delivery, ended, now, line, sizeof line, "metal")) stallAbort("%s", line);
+        if (lines && watch.periodic(delivery, now, line, sizeof line, "metal")) watchdogWrite(line, std::strlen(line));
     }
 }
 

@@ -1,10 +1,13 @@
-// The differential generator (the plan's M2; differential.h): Derived equals Oracle bit for bit on every captured
+// The differential generator (the plan's M2 and M3; differential.h): Derived equals Oracle bit for bit on every captured
 // slot, on one thread and on many, in packs of one to four graphs a submission with up to three in flight, and a
-// Derived device records no full dependency.
+// Derived device records no full dependency; graphs cut into successive graphs give the bytes of the whole ones; a
+// product's readers give the same bytes in each of its three states; the poison mode's two patterns give one result.
 #include "differential.h"
 
 #include "../../src/derive.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 
@@ -12,8 +15,11 @@ namespace palladion::gpu::battery {
 
 namespace {
 
-// Seeds: PALLADION_DIFFERENTIAL_FIRST_SEED and PALLADION_DIFFERENTIAL_SEEDS (gpu-fuzz), else the fixed 24.
+// Seeds: PALLADION_DIFFERENTIAL_FIRST_SEED and PALLADION_DIFFERENTIAL_SEEDS (gpu-fuzz), else the fixed seeds.
 std::vector<uint32_t> seeds() {
+    const char* f = std::getenv("PALLADION_DIFFERENTIAL_FIRST_SEED");
+    const char* n = std::getenv("PALLADION_DIFFERENTIAL_SEEDS");
+    if ((!f || !*f) && (!n || !*n)) return fixedSeeds();
     const uint32_t first = envOr("PALLADION_DIFFERENTIAL_FIRST_SEED", 1), count = envOr("PALLADION_DIFFERENTIAL_SEEDS", 24);
     std::vector<uint32_t> s;
     for (uint32_t i = 0; i < count; ++i) s.push_back(first + i);
@@ -62,7 +68,17 @@ void differential(bool threads) {
         GTEST_SKIP() << "no device: " << why;
     }
     const GenOptions go = batteryOptions(*probe);
+    // As the device read it, as the battery's other cases print it (#343: the L4's failing run showed no such line).
+    std::printf("[gpu-battery] %s, %s: %s\n", testkit::executor().c_str(), threads ? "many threads" : "one thread",
+                testkit::validationTag(*probe).c_str());
     probe.reset();
+    {
+        const std::vector<uint32_t> w = seeds();
+        if (!w.empty())
+            std::printf("[gpu-battery] %s: seeds %u..%u, mode warmed (a seed's graphs in packs on one device per seed, "
+                        "memory recycled between them), %s\n",
+                        testkit::executor().c_str(), w.front(), w.back(), threads ? "many threads" : "one thread");
+    }
     Dropped dropped;
     for (uint32_t seed : seeds()) {
         const std::vector<GenGraph> graphs = dropped.of(seed, go);
@@ -134,6 +150,7 @@ TEST(Differential, Triage) {
     testkit::Drained drained(probe);
     ASSERT_TRUE(probe) << why;
     GenOptions go = batteryOptions(*probe);
+    std::printf("[triage] %s: %s\n", testkit::executor().c_str(), testkit::validationTag(*probe).c_str());
     if (cuts && std::string(cuts) == "1") go.oneList = false, std::printf("[triage] the generator's own list cuts\n");
     probe.reset();
     Dropped dropped;
@@ -206,8 +223,229 @@ TEST(Differential, Triage) {
     dropped.report("triage");
 }
 
+// The fresh-memory mode (PALLADION_DIFFERENTIAL_FRESH=1; the job gpu-fuzz-fresh): every graph of the window runs alone
+// as the first graph of a Derived device opened for it, so that every buffer it uses is new. Issue #343 showed a fault
+// only on the first use of the buffers, and the warmed run (above: a seed's graphs packed on one device per seed, so all
+// but the first graph get memory the backend recycled) would hide it. The Oracle runs on one device per chunk: it orders
+// everything, and recycled memory is dead at a graph's start (no graph reads what it did not write), so its bytes do not
+// depend on the memory's history. The run does not stop at a failing graph: each prints one line at once ("FAIL seed S
+// graph K"), and the case fails at the end with the list, so that a window's count of failing graphs is its result.
+// Chunks of PALLADION_DIFFERENTIAL_CHUNK seeds (default 64) each print their graphs, failures and seconds per graph, and
+// the projected time of the window, as they end.
+TEST(Differential, FreshMemory) {
+    const char* v = std::getenv("PALLADION_DIFFERENTIAL_FRESH");
+    if (!v || std::string(v) != "1") GTEST_SKIP() << "the fresh-memory mode: PALLADION_DIFFERENTIAL_FRESH=1";
+    std::string why;
+    auto probe = testkit::open(testkit::options(), &why);
+    testkit::Drained drained(probe);
+    if (!probe) {
+        if (testkit::required()) FAIL() << "no device: " << why;
+        GTEST_SKIP() << "no device: " << why;
+    }
+    const GenOptions go = batteryOptions(*probe);
+    const std::string tag = testkit::validationTag(*probe);
+    probe.reset();
+    const std::vector<uint32_t> window = seeds();
+    const uint32_t chunk = std::max(1u, envOr("PALLADION_DIFFERENTIAL_CHUNK", 64));
+    if (window.empty()) FAIL() << "an empty window";
+    std::printf("[gpu-fuzz] %s: seeds %u..%u, mode fresh-memory (each graph alone, the first on a Derived device of its "
+                "own; Oracle on a device per chunk), chunks of %u seeds, %s\n",
+                testkit::executor().c_str(), window.front(), window.back(), chunk, tag.c_str());
+    std::fflush(stdout);
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    Dropped dropped;
+    std::vector<std::string> failing;
+    uint32_t graphsRun = 0, nonzero = 0;
+    for (size_t c0 = 0; c0 < window.size(); c0 += chunk) {
+        const auto chunkStart = Clock::now();
+        const size_t c1 = std::min(window.size(), c0 + chunk);
+        uint32_t chunkGraphs = 0, chunkFailing = 0;
+        DeviceOptions oo = testkit::options();
+        oo.sync = SyncMode::Oracle;
+        auto oracle = testkit::open(oo, &why);
+        testkit::Drained oracleDrained(oracle);
+        ASSERT_TRUE(oracle) << why;
+        for (size_t i = c0; i < c1; ++i) {
+            const uint32_t seed = window[i];
+            std::vector<GenGraph> graphs = dropped.of(seed, go);
+            // The graph's index among the seed's graphs (as the triage's PALLADION_DIFFERENTIAL_GRAPH names it), and its
+            // generator index.
+            std::vector<uint32_t> genIndex;
+            for (uint32_t k = 0; k < 6; ++k)
+                if (!generate(seed * 8 + k, go).g.passes.empty()) genIndex.push_back(seed * 8 + k);
+            for (uint32_t gi = 0; gi < graphs.size(); ++gi) {
+                std::vector<GenGraph> alone;
+                alone.push_back(std::move(graphs[gi]));
+                PackOptions po;
+                po.packSeed = seed;
+                std::string bad;
+                Captures got[2];
+                {
+                    DeviceOptions od = testkit::options();
+                    od.sync = SyncMode::Derived;
+                    auto d = testkit::open(od, &why);
+                    testkit::Drained dd(d);
+                    if (!d) {
+                        bad = "no device: " + why;
+                    } else {
+                        for (const auto& gc : runPacks(*d, alone, po)) got[0].insert(got[0].end(), gc.begin(), gc.end());
+                        if (auto r = testkit::noErrors(*d); !r) bad = std::string("Derived: ") + r.message();
+                        else if (testkit::fullBarriers(*d) != 0) bad = "the Derived device recorded a full dependency";
+                    }
+                }
+                const uint64_t errorsBefore = oracle->errorCount();
+                for (const auto& gc : runPacks(*oracle, alone, po)) got[1].insert(got[1].end(), gc.begin(), gc.end());
+                if (bad.empty() && oracle->errorCount() != errorsBefore) bad = "Oracle: an error counted";
+                if (bad.empty() && (got[0].size() != alone[0].captures.size() || got[1].size() != got[0].size()))
+                    bad = "a capture missing";
+                if (bad.empty()) bad = testkit::difference(got[0], got[1]);
+                nonzero += std::any_of(got[1].begin(), got[1].end(), [](const std::vector<uint8_t>& cap) {
+                    return std::any_of(cap.begin(), cap.end(), [](uint8_t b) { return b != 0; });
+                });
+                ++graphsRun, ++chunkGraphs;
+                if (!bad.empty()) {
+                    ++chunkFailing;
+                    const std::string id = std::to_string(seed) + "/" + std::to_string(gi);
+                    failing.push_back(id);
+                    std::printf("[gpu-fuzz] %s: FAIL seed %u graph %u (generate(%u)): %s\n", testkit::executor().c_str(),
+                                seed, gi, genIndex.size() > gi ? genIndex[gi] : 0u, bad.c_str());
+                    std::fflush(stdout);
+                }
+            }
+        }
+        ASSERT_TRUE(testkit::fullBarriers(*oracle) != 0) << "the Oracle device recorded no full dependency";
+        const double chunkS = std::chrono::duration<double>(Clock::now() - chunkStart).count();
+        const double allS = std::chrono::duration<double>(Clock::now() - start).count();
+        const double perGraph = chunkGraphs ? chunkS / chunkGraphs : 0.0;
+        std::printf("[gpu-fuzz] %s: chunk seeds %u..%u: %u graphs, %u failing (%zu so far), %.1f s, %.3f s a graph; "
+                    "%.0f s so far, about %.0f s for the window\n",
+                    testkit::executor().c_str(), window[c0], window[c1 - 1], chunkGraphs, chunkFailing, failing.size(),
+                    chunkS, perGraph, allS, allS / double(c1) * double(window.size()));
+        std::fflush(stdout);
+    }
+    std::string list;
+    for (const std::string& f : failing) list += " " + f;
+    std::printf("[gpu-fuzz] %s: fresh-memory, seeds %u..%u: %u graphs, %zu failing%s%s\n", testkit::executor().c_str(),
+                window.front(), window.back(), graphsRun, failing.size(), failing.empty() ? "" : ":", list.c_str());
+    dropped.report("fresh-memory");
+    EXPECT_GT(nonzero, 0u) << "no graph captured a nonzero byte: the comparison is vacuous";
+    EXPECT_TRUE(failing.empty()) << failing.size() << " graphs differ between Derived and Oracle (seed/graph):" << list;
+}
+
 TEST(Differential, DerivedEqualsOracleOnOneThread) { differential(false); }
 TEST(Differential, DerivedEqualsOracleOnManyThreads) { differential(true); }
+
+// The generator's options on this executor (vertex stores where the device has them).
+GenOptions optionsHere() {
+    std::string why;
+    auto probe = testkit::open(testkit::options(), &why);
+    GenOptions go;
+    if (probe) go.vertexWrites = vertexStores(*probe);
+    return go;
+}
+
+Captures flatten(const std::vector<Captures>& all) {
+    Captures flat;
+    for (const auto& g : all) flat.insert(flat.end(), g.begin(), g.end());
+    return flat;
+}
+
+// The plan's M3, "A frame over many submissions (B12)": the generator's graphs, each cut at random into two to four
+// successive graphs on one frame (what a later graph needs was kept and is carried), packed with other frames' segments
+// between a frame's graphs, give the bytes the whole graphs give; and Derived equals Oracle on the cut ones, on one
+// thread and on many.
+TEST(Differential, SuccessiveGraphsGiveTheBytesOfOneGraph) {
+    PLD_GPU_OPEN(probe, testkit::options());
+    const bool values = testkit::runsKernels(*probe);
+    probe.reset();
+    const GenOptions go = optionsHere();
+    uint32_t cut = 0, total = 0;
+    for (uint32_t seed : seeds()) {
+        std::vector<GenGraph> whole, parts;
+        for (uint32_t k = 0; k < 6; ++k) {
+            whole.push_back(generate(seed * 8 + k, go));
+            parts.push_back(whole.back());
+            cutIntoGraphs(parts.back(), seed * 8 + k);
+            cut += !parts.back().parts.empty(), ++total;
+        }
+        for (bool threads : {false, true}) {
+            PackOptions po;
+            po.threads = threads, po.packSeed = seed;
+            const testkit::Case run = [&](Device& d) {
+                const Captures a = flatten(runPacks(d, whole, po)), b = flatten(runPacks(d, parts, po));
+                if (values) {
+                    const std::string diff = testkit::difference(a, b);
+                    EXPECT_EQ(diff, "") << "seed " << seed << ": the successive graphs' bytes differ from the whole's ("
+                                        << (d.options().sync == SyncMode::Oracle ? "Oracle" : "Derived") << ")";
+                }
+                return b;
+            };
+            ASSERT_TRUE(testkit::derivedEqualsOracle(run)) << "seed " << seed;
+        }
+    }
+    std::printf("[gpu-battery] %s: %u of %u graphs cut into successive graphs\n", testkit::executor().c_str(), cut, total);
+    EXPECT_GT(cut, total / 3);
+}
+
+// The plan's M3, "Products": the generator's products in each of three states (produced in the reader's own graph;
+// produced in a submission still in flight, or earlier in the same one; complete), read by graphs run alone and packed
+// several to a submission: a reader's bytes are the same in each, and Derived equals Oracle in each.
+TEST(Differential, AProductsReadersGiveTheSameBytesInEachState) {
+    PLD_GPU_OPEN(probe, testkit::options());
+    const bool values = testkit::runsKernels(*probe);
+    probe.reset();
+    const GenOptions go = optionsHere();
+    for (uint32_t seed : seeds()) {
+        const ProductScenario sc = productScenario(seed, go);
+        for (uint32_t maxPack : {1u, 4u}) {
+            PackOptions po;
+            po.packSeed = seed, po.maxPack = maxPack;
+            Captures first;
+            for (Produced when : {Produced::Here, Produced::InFlight, Produced::Complete}) {
+                const testkit::Case run = [&](Device& d) { return flatten(runProductScenario(d, sc, when, po)); };
+                ASSERT_TRUE(testkit::derivedEqualsOracle(run)) << "seed " << seed << ", " << producedName(when);
+                if (!values) continue;
+                auto d = testkit::open();
+                ASSERT_TRUE(d);
+                testkit::Drained drained(d);
+                const Captures c = run(*d);
+                ASSERT_TRUE(testkit::noErrors(*d));
+                if (when == Produced::Here) first = c;
+                else ASSERT_EQ(testkit::difference(first, c), "") << "seed " << seed << ", pack of " << maxPack << ": "
+                                                                   << producedName(when) << " against produced here";
+            }
+        }
+    }
+}
+
+// The plan's M3: the poison mode runs the generator's fixed seeds twice with two patterns and gets the same bytes
+// (nothing read what it did not write; no pass leaned on a discarded target), with products and successive graphs.
+TEST(Poison, TheGeneratorsFixedSeedsGiveTheSameBytesUnderTwoPatterns) {
+    PLD_GPU_OPEN(probe, testkit::options());
+    const bool values = testkit::runsKernels(*probe);
+    probe.reset();
+    const GenOptions go = optionsHere();
+    for (uint32_t seed : seeds()) {
+        std::vector<GenGraph> graphs;
+        for (uint32_t k = 0; k < 6; ++k) {
+            graphs.push_back(generate(seed * 8 + k, go));
+            if (k % 2) cutIntoGraphs(graphs.back(), seed * 8 + k);
+        }
+        const ProductScenario sc = productScenario(seed, go, 2);
+        PackOptions po;
+        po.packSeed = seed;
+        bool equal = false;
+        const testkit::Case run = [&](Device& d) {
+            Captures c = flatten(runPacks(d, graphs, po));
+            const Captures p = flatten(runProductScenario(d, sc, Produced::InFlight, po));
+            c.insert(c.end(), p.begin(), p.end());
+            return c;
+        };
+        ASSERT_TRUE(testkit::poisonRuns(run, equal)) << "seed " << seed;
+        if (values) EXPECT_TRUE(equal) << "seed " << seed << ": the bytes depend on the poison pattern";
+    }
+}
 
 }  // namespace
 }  // namespace palladion::gpu::battery

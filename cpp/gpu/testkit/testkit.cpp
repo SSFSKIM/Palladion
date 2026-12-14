@@ -1,18 +1,27 @@
 // The GPU battery's harness (palladion/gpu/testkit.h).
 #include "palladion/gpu/testkit.h"
 
+#include "palladion/gpu/trace.h"
+
 #include "../src/backends.h"
 #include "../src/core.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 
 namespace palladion::gpu::testkit {
 
 namespace {
+// A test binary's stdout is unbuffered from before main (nothing but tests links testkit): every line a case printed,
+// a partial one included, is in a log redirected to a file or a pipe when the process aborts, in order with stderr's.
+// Nothing in the layer flushes on its way down (watchdog.h, stallAbort).
+[[maybe_unused]] const bool stdoutUnbuffered = std::setvbuf(stdout, nullptr, _IONBF, 0) == 0;
+
 bool envOn(const char* name) {
     const char* v = std::getenv(name);
     return v && std::strcmp(v, "1") == 0;
@@ -30,8 +39,10 @@ std::string executor() {
 
 bool appleGpu() {
     const std::string e = executor();
-    return e == "metal" || e == "kosmickrisp";
+    return e == "metal" || e == "kosmickrisp" || e == "trace-apple";
 }
+
+bool runsKernels(const Device& d) { return !detail::backendOf(const_cast<Device&>(d)).runsNoKernel(); }
 
 bool required() { return envOn("PALLADION_REQUIRE_GPU"); }
 
@@ -44,13 +55,42 @@ DeviceOptions options() {
     return o;
 }
 
+// The process's device header, printed once, at the first device it opens: the device, driver and API version as the
+// device itself reports them (DeviceFacts), so that every run's log names what it ran on, read in that run.
+static void deviceHeader(const Device& d) {
+    static std::once_flag once;
+    std::call_once(once, [&] {
+        const DeviceFacts f = d.facts();
+        char api[32];
+        if (f.backend == Backend::Metal)
+            std::snprintf(api, sizeof api, "Metal %u", f.apiVersion);
+        else
+            std::snprintf(api, sizeof api, "Vulkan %u.%u.%u", (f.apiVersion >> 22) & 0x7Fu, (f.apiVersion >> 12) & 0x3FFu,
+                          f.apiVersion & 0xFFFu);
+        std::printf("[gpu-battery] %s: device %s, driver %s, api %s (as the device reports them)\n", executor().c_str(),
+                    f.adapter.c_str(), f.driver.c_str(), api);
+        std::fflush(stdout);
+    });
+}
+
 std::unique_ptr<Device> open(DeviceOptions o, std::string* why) {
+    const std::string e = executor();
+    if (e == "trace-apple" || e == "trace-vulkan") {
+        if (std::string m = detail::mutationRefusal(o); !m.empty()) {
+            if (why) *why = m;
+            return nullptr;
+        }
+        auto t = trace::TraceDevice::running(e == "trace-apple" ? DeviceClass::AppleTile : DeviceClass::VulkanCore, o);
+        if (t) deviceHeader(*t);
+        return t;
+    }
     const DeviceOptions base = options();
     if (!o.backend) o.backend = base.backend;
     if (o.adapter.empty()) o.adapter = base.adapter;
     std::string error;
     std::unique_ptr<Device> d = Device::create(o, &error);
     if (!d && why) *why = error;
+    if (d) deviceHeader(*d);
     return d;
 }
 
@@ -75,7 +115,10 @@ std::string manifest(Device& d) {
     // The class the device opened as, and the executor, beside the backend's own report.
     std::ostringstream o;
     o << "{\"executor\":\"" << executor() << "\",\"deviceClass\":\"" << className(d.deviceClass())
-      << "\",\"timestamps\":" << (d.facts().timestamps ? "true" : "false") << ",\"backend\":" << m << "}";
+      << "\",\"timestamps\":" << (d.facts().timestamps ? "true" : "false") << ",\"float16\":{\"shaderFloat16\":"
+      << (d.facts().shaderFloat16 ? "true" : "false") << ",\"roundingModeRTE\":"
+      << (d.facts().roundingModeRTEFloat16 ? "true" : "false") << ",\"denormPreserve\":"
+      << (d.facts().denormPreserveFloat16 ? "true" : "false") << "},\"backend\":" << m << "}";
     return o.str();
 }
 
@@ -126,6 +169,15 @@ std::string difference(const Captures& a, const Captures& b) {
     return {};
 }
 
+void drain(std::unique_ptr<Device>& d) {
+    if (!d) return;
+    try {
+        d->wait(d->mark());
+    } catch (const SubmissionFailed& e) {
+        if (!::testing::Test::HasFailure()) ADD_FAILURE() << "the closing mark failed: " << e.what();
+    }
+}
+
 namespace {
 // A case that captured nothing, or a capture with no bytes, would make every comparison of it pass.
 std::string emptyCapture(const Captures& c) {
@@ -156,7 +208,8 @@ bool allZero(const Captures& c) {
         if (auto r = noErrors(*d); !r) return r;
         if (const std::string e = emptyCapture(out[i]); !e.empty())
             return ::testing::AssertionFailure() << (i == 0 ? "Derived: " : "Oracle: ") << e;
-        if (allZero(out[i]))
+        // A device that runs no kernel (the trace device: M3's flow cases) writes nothing for a capture to hold.
+        if (runsKernels(*d) && allZero(out[i]))
             return ::testing::AssertionFailure() << (i == 0 ? "Derived" : "Oracle") << ": no captured byte is nonzero";
         if (i == 0 && fullBarriers(*d) != 0)
             return ::testing::AssertionFailure() << "the Derived device recorded " << fullBarriers(*d)
@@ -164,6 +217,8 @@ bool allZero(const Captures& c) {
         if (i == 1 && fullBarriers(*d) == 0)
             return ::testing::AssertionFailure() << "the Oracle device recorded no full dependency: it ran as Derived";
     }
+    // A trace device runs no kernel: its bytes say nothing (the flow, the errors and the barriers above do).
+    if (executor().rfind("trace-", 0) == 0) return ::testing::AssertionSuccess();
     if (const std::string diff = difference(out[0], out[1]); !diff.empty())
         return ::testing::AssertionFailure() << "Derived and Oracle differ: " << diff;
     return ::testing::AssertionSuccess();
@@ -202,11 +257,61 @@ std::string validationTag(const Device& d) {
                                          << ": refused";
 }
 
+HazardProof hazardProof(const DeviceOptions& options) {
+    const detail::HazardRun r = detail::runHazardProof(options, [](const DeviceOptions& o, std::string* why) {
+        return open(o, why);
+    });
+    HazardProof p;
+    p.errors = r.errors;
+    p.id = r.firstId;
+    const ValidationState& v = r.validation;
+    const std::string tag = !v.on() ? std::string("validation off")
+                                    : std::string("validation ON (") + (v.api ? "api" : "") + (v.api && v.shader ? ", " : "") +
+                                          (v.shader ? "shader" : "") + ": " + v.detail + ")";
+    if (!r.opened) {
+        p.what = "the proof's device did not open: " + r.openError;
+    } else if (r.backend == Backend::Metal) {
+        p.state = HazardProof::NoHazardTracking;
+        p.what = "Metal 4's debug layer tracks no hazards; " + tag;
+    } else if (!v.api) {
+        p.what = "no API validation on the proof's device (" + tag + ")";
+    } else if (r.errors == 0) {
+        p.what = "validation counted no error on a fill and a copy with no dependency between them (" + tag +
+                 "; synchronisation validation off?)";
+    } else if (r.firstId.rfind("SYNC-HAZARD", 0) != 0) {
+        p.what = "the error counted is not a synchronisation hazard (message id '" + r.firstId + "'): " + r.first;
+    } else {
+        p.state = HazardProof::Proven;
+        p.what = r.first;
+    }
+    return p;
+}
+
+const char* hazardProofStateName(HazardProof::State s) {
+    switch (s) {
+        case HazardProof::Proven: return "proven";
+        case HazardProof::NoHazardTracking: return "no hazard tracking";
+        case HazardProof::NotProven: return "not proven";
+    }
+    return "?";
+}
+
+void observeDeviceEnds(Device& d) { detail::backendOf(d).observeDeviceEnds(); }
+std::vector<int64_t> observerLateness(Device& d) { return detail::backendOf(d).observerLateness(); }
+
 bool armNext(Device& d, Hook h) {
     using H = detail::BackendImpl::Hook;
-    return detail::backendOf(d).armNext(h == Hook::FailSubmission         ? H::FailSubmission
-                                        : h == Hook::LoseCompletionSignal ? H::LoseCompletionSignal
-                                                                          : H::DropFeedback);
+    H to = H::DropFeedback;
+    switch (h) {
+        case Hook::FailSubmission: to = H::FailSubmission; break;
+        case Hook::LoseCompletionSignal: to = H::LoseCompletionSignal; break;
+        case Hook::DropFeedback: to = H::DropFeedback; break;
+        case Hook::LoseDevice: to = H::LoseDevice; break;
+        case Hook::LoseDeviceUnknownResult: to = H::LoseDeviceUnknownResult; break;
+        case Hook::RefuseSubmission: to = H::RefuseSubmission; break;
+        case Hook::LoseObservedEnd: to = H::LoseObservedEnd; break;
+    }
+    return detail::backendOf(d).armNext(to);
 }
 
 uint64_t fullBarriers(Device& d) { return detail::backendOf(d).fullBarriers(); }
@@ -214,7 +319,153 @@ uint64_t bufferAddress(Device& d, uint64_t buffer) { return detail::backendOf(d)
 
 CacheStats pipelineCacheStats(Device& d) {
     const auto s = detail::backendOf(d).cacheStats();
-    return {s.hits, s.misses};
+    return {s.hits,       s.misses,     s.frontEnds,      s.frontEndNs,      s.hitBuilds, s.hitBuildNs,
+            s.missBuilds, s.missBuildNs, s.archiveLookups, s.archiveLookupNs, s.driverNs};
+}
+
+namespace {
+detail::Core::ParkPoint parkPoint(Park p) {
+    return p == Park::Submission ? detail::Core::ParkPoint::Submission
+           : p == Park::Growth   ? detail::Core::ParkPoint::Growth
+                                 : detail::Core::ParkPoint::PipelineCreate;
+}
+}  // namespace
+void park(Device& d, Park p) { detail::coreOf(d).armPark(parkPoint(p)); }
+bool parked(Device& d, Park p, uint32_t ms) { return detail::coreOf(d).waitParked(parkPoint(p), ms); }
+void unpark(Device& d, Park p) { detail::coreOf(d).releasePark(parkPoint(p)); }
+
+namespace {
+constexpr Role kFramePath[] = {Role::Admitting, Role::Recording, Role::Committing, Role::Submitting, Role::Delivering};
+uint64_t framePathSum(const uint64_t (&n)[kRoles]) {
+    uint64_t sum = 0;
+    for (Role r : kFramePath) sum += n[size_t(r)];
+    return sum;
+}
+}  // namespace
+
+const char* driverClassName(DriverClass c) {
+    switch (c) {
+        case DriverClass::Memory: return "memory";
+        case DriverClass::Buffer: return "buffer";
+        case DriverClass::Texture: return "texture";
+        case DriverClass::TextureView: return "texture view";
+        case DriverClass::CommandBuffer: return "command buffer";
+        case DriverClass::CommandPool: return "command pool";
+        case DriverClass::ArgumentTable: return "argument table";
+        case DriverClass::ValidationArgumentTable: return "validation argument table";
+        case DriverClass::PushChunk: return "push chunk";
+        case DriverClass::QueryPool: return "query pool";
+        case DriverClass::ResidencySet: return "residency set";
+        case DriverClass::ValidationCommandBuffer: return "validation command buffer";
+    }
+    return "?";
+}
+
+uint64_t DriverCounts::onFramePath() const {
+    return framePathSum(made) + framePathSum(released) + framePathSum(residency);
+}
+uint64_t DriverCounts::madeOnFramePath(DriverClass c) const { return framePathSum(madeOf[size_t(c)]); }
+uint64_t DriverCounts::releasedOnFramePath(DriverClass c) const { return framePathSum(releasedOf[size_t(c)]); }
+uint64_t DriverCounts::encodersOnFramePath() const { return framePathSum(encoders); }
+uint64_t DriverCounts::onFramePathExcept(DriverClass c) const {
+    return onFramePath() - madeOnFramePath(c) - releasedOnFramePath(c);
+}
+uint64_t DriverCounts::onFramePathExceptValidation() const {
+    const DriverClass v = DriverClass::ValidationCommandBuffer;
+    return onFramePathExcept(DriverClass::ValidationArgumentTable) - madeOnFramePath(v) - releasedOnFramePath(v);
+}
+
+std::string DriverCounts::describe() const {
+    std::string out;
+    auto add = [&](const char* role, const char* what, const char* cls, uint64_t n) {
+        if (!n) return;
+        out += (out.empty() ? "" : ", ") + std::string(role) + " " + what;
+        if (cls) out += std::string(" ") + cls;
+        out += " " + std::to_string(n);
+    };
+    for (size_t r = 0; r < kRoles; ++r) {
+        const char* name = detail::roleName(detail::Role(r));
+        for (size_t k = 0; k < kDriverClasses; ++k) {
+            add(name, "made", driverClassName(DriverClass(k)), madeOf[k][r]);
+            add(name, "released", driverClassName(DriverClass(k)), releasedOf[k][r]);
+        }
+        add(name, "residency", nullptr, residency[r]);
+        add(name, "encoders", nullptr, encoders[r]);
+    }
+    return out.empty() ? "none" : out;
+}
+
+DriverCounts driverCounts() {
+    const detail::DriverCounts c = detail::driverCounts();
+    DriverCounts out;
+    for (size_t r = 0; r < kRoles; ++r) {
+        out.made[r] = c.made[r], out.released[r] = c.released[r], out.residency[r] = c.residency[r];
+        out.encoders[r] = c.encoders[r];
+        for (size_t k = 0; k < kDriverClasses; ++k)
+            out.madeOf[k][r] = c.madeOf[k][r], out.releasedOf[k][r] = c.releasedOf[k][r];
+    }
+    return out;
+}
+
+void resetDriverCounts() { detail::resetDriverCounts(); }
+
+Reclaim reclaim(Device& d) {
+    const detail::ReclaimStats s = detail::coreOf(d).reclaimStats();
+    Reclaim r;
+    r.runs = s.runs, r.pressureFrees = s.pressureFrees, r.idleFrees = s.idleFrees, r.retired = s.retired;
+    r.keptImages = s.keptImages, r.stagingBytes = s.stagingBytes, r.stagingIdleBytes = s.stagingIdleBytes;
+    r.stagingMade = s.stagingMade, r.stagingReused = s.stagingReused, r.framesInFlight = s.framesInFlight;
+    return r;
+}
+
+Instruments instruments() {
+    const detail::Instruments s = detail::instruments();
+    Instruments o;
+    o.submits = s.submits, o.submitNs = s.submitNs, o.submitMaxNs = s.submitMaxNs, o.backendSubmitNs = s.backendSubmitNs;
+    for (size_t r = 0; r < kRoles; ++r) o.lockWaits[r] = s.lockWaits[r], o.lockWaitNs[r] = s.lockWaitNs[r];
+    o.delivered = s.delivered, o.finishToDeliveryNs = s.finishToDeliveryNs, o.endedOnHost = s.endedOnHost;
+    o.finishToDeliveryMaxNs = s.finishToDeliveryMaxNs, o.delayedBehindEarlier = s.delayedBehindEarlier;
+    o.heldBehindEarlierNs = s.heldBehindEarlierNs, o.heldBehindEarlierMaxNs = s.heldBehindEarlierMaxNs;
+    o.hooks = s.hooks, o.hookNs = s.hookNs, o.hookMaxNs = s.hookMaxNs;
+    o.admissions = s.admissions, o.admissionsWaited = s.admissionsWaited, o.walkVisits = s.walkVisits;
+    o.recordLockWaits = s.recordLockWaits, o.recordLockWaitNs = s.recordLockWaitNs;
+    o.submitLockWaits = s.submitLockWaits, o.submitLockWaitNs = s.submitLockWaitNs;
+    o.lockHoldMaxNs = s.lockHoldMaxNs, o.holdsTimed = s.holdsTimed;
+    return o;
+}
+
+void resetInstruments() { detail::resetInstruments(); }
+void timeLockHolds(bool on) { detail::timeLockHolds(on); }
+
+FeedbackHold feedbackHold(Device& d) {
+    const detail::FeedbackHold h = detail::backendOf(d).feedbackHold();
+    return {h.count, h.ns, h.maxNs};
+}
+
+Residency residency(Device& d) {
+    const detail::ResidencyStats s = detail::backendOf(d).residencyStats();
+    return {s.commits, s.ns, s.maxNs, s.added, s.removed};
+}
+
+FramePool framePool(Device& d) {
+    const detail::FramePoolStats s = detail::coreOf(d).framePool();
+    return {s.chunks, s.bytes, s.idleChunks, s.idleBytes, s.made, s.freed, s.reused, s.limit, s.textureMade, s.textureFreed};
+}
+
+std::span<std::byte> slotBytes(Device& d, Recording& r, uint32_t slot) { return detail::coreOf(d).slotBytes(r, slot); }
+
+void raise(Device& d, const std::string& what) { detail::coreOf(d).raise(what); }
+
+std::vector<std::shared_ptr<Surface>> surfaces(Device& d, Format format, uint32_t width, uint32_t height, uint32_t count) {
+    std::vector<std::shared_ptr<Surface>> out;
+    for (uint32_t i = 0; i < count; ++i) {
+        PlaneDesc p;
+        p.kind = SlotKind::Texture;
+        p.texture.format = format, p.texture.width = width, p.texture.height = height;
+        p.texture.usage = kTexSampled | kTexStorage | kTexColorTarget | kTexCopySrc | kTexCopyDst;
+        out.push_back(detail::coreOf(d).makeSurface({p}, "test surface " + std::to_string(i)));
+    }
+    return out;
 }
 
 std::vector<std::pair<double, double>> commitTimes(Device& d, Serial s) { return detail::backendOf(d).commitTimes(s); }

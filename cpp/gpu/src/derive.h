@@ -37,6 +37,13 @@ inline Api apiOf(DeviceClass c) { return c == DeviceClass::AppleTile ? Api::Meta
 // Stages beyond pass_graph.h's, for dependencies only: the host (a Readback slot's reader on Vulkan).
 constexpr uint32_t kStageHost = 1u << 15;
 constexpr uint32_t kStagesAll = kStagesPhase1;
+// The layer's transfer stages, in this one place: the stages whose work is the API's transfer work (on Vulkan, kStageCopy
+// is COPY|CLEAR; the backend records no BLIT, RESOLVE or ALL_TRANSFER). Issue #343's rule (derive.cpp, computeSrc) and
+// its structural test (ComputeSrc.*) read it, and Lowering.EveryStageBitIsClassifiedAsTransferOrNot fails for a stage
+// bit defined without a classification, so a transfer stage added later inherits the rule.
+constexpr uint32_t kTransferStages = kStageCopy;
+// Whether a dependency's source names transfer stages and nothing else.
+constexpr bool transferOnlySource(uint32_t srcStages) { return srcStages && !(srcStages & ~kTransferStages); }
 
 // Access types, per stage family.
 enum AccessBits : uint32_t {
@@ -170,6 +177,12 @@ struct Barrier {
     };
     Kind kind = Pipeline;
     Dep dep;
+    // The Oracle's full dependency, marked where it is lowered: the full-dependency counts read this mark, never the
+    // value, since a merged dependency may be as wide as a full one and is not one.
+    bool full = false;
+    // Issue #343's rule widened this barrier's source (derive.cpp, computeSrc): its derived source named transfer
+    // stages alone. The rule's counts read this mark.
+    bool widened = false;
     friend bool operator==(const Barrier&, const Barrier&) = default;
 };
 
@@ -190,8 +203,11 @@ struct Seed {
 };
 
 // The commands of one pass: its encoder (Metal), its dependencies as the API records them, then the pass. Under
-// Oracle, a full dependency before every pass. A mutation removes its part. `seeds` is indexed by slot (only seeded
-// slots are read).
+// Derived on Vulkan, every dependency of the pass (on its list's earlier passes, on earlier lists, and on the seed: what
+// an earlier graph left, resolved) is one pipeline barrier before it, a source naming only the transfer stage widened
+// by the compute stage (issue #343's rule, derive.cpp); on Metal, what earlier encoders and lists did is a
+// consumer barrier and what its own encoder did an encoder barrier. Under Oracle, a full dependency before every pass. A
+// mutation removes its part. `seeds` is indexed by slot (only seeded slots are read).
 void lowerPass(std::vector<Command>& out, const Derivation&, uint32_t pass, SyncMode, Mutation,
                const std::vector<Seed>& seeds);
 // Every pass of list `list`, in order.

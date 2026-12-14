@@ -4,27 +4,40 @@
 //
 // The test plays the GPU: it completes submissions itself, in submission order, with an outcome it chooses; it writes
 // the bytes a slot holds (a Readback slot's, before the completion that makes them readable); and it makes pipelines
-// from modules with no code, named by its own ids. Its memory is host memory, so a test can read and write every slot.
+// from any ShaderModule, the shader tool's included, reading only its description (entries, threads per group, the
+// pushed block's size) and never its code: a compute pipeline's groupThreads is its entry's and a render pipeline's
+// is 0, and a pushed block is checked against a tool-built module's recorded size as on any device. Its memory is host
+// memory, so a test can read and write every slot.
 // It cannot see what a kernel does: a wrong load action or a read of unwritten bytes shows only on a GPU under the
 // poison mode.
 #pragma once
 
 #include "palladion/gpu/gpu.h"
 
+#include <chrono>
 #include <memory>
 #include <span>
 #include <string>
 #include <vector>
 
 namespace palladion::gpu::detail {
+enum class MemKind : uint8_t;
 struct SubmissionRec;
 }
 
 namespace palladion::gpu::trace {
 
 // Facts a device of the class would report: an Apple8 Metal device, or a Vulkan 1.3 device with the required features,
-// each with timestamps, 8 GiB of memory budget and no transfer queue.
+// each with timestamps, 8 GiB of memory budget and no transfer queue. Its values are no contract: read a device's
+// facts() for what it reports.
 DeviceFacts factsFor(DeviceClass);
+// On the trace device a texture's footprint is its bytes (textureBytes, alignment 1), so need(g).textures ==
+// needOf(g, cls).textures, and need(g) == needOf(g, cls). On any device need(g) >= needOf(g, cls), part by part:
+// need counts each texture at the larger of what the backend places and its bytes, since no API promises a driver's
+// size is at least the texels' bytes.
+// Default budgets (DeviceOptions::budgets unset) are fractions of the facts' memory budget, which are tuning. What a
+// test may rely on, with factsFor's facts: a frame budget of at least 256 MiB, and resident, derived and surface
+// budgets of at least 64 MiB each.
 
 // A module with no code, named by the test's own id, with one compute, vertex and fragment entry each ("main", "vs",
 // "fs").
@@ -37,6 +50,12 @@ public:
     static std::unique_ptr<TraceDevice> create(DeviceClass cls, const DeviceOptions& options = {});
     static std::unique_ptr<TraceDevice> create(DeviceClass cls, const DeviceFacts& facts, const DeviceOptions& options);
 
+    // A device of `cls` whose submissions complete on their own, cleanly and in order, on a thread of the device's,
+    // each at the earliest `latencyUs` after it was made (so that a submission made soon after another finds it in
+    // flight): for running a GPU test's flow on the CPU, where nothing it computes is checked (testkit::open under
+    // PALLADION_GPU_EXECUTOR=trace-apple or trace-vulkan). armNext(FailSubmission) is the one test hook it has.
+    static std::unique_ptr<Device> running(DeviceClass cls, const DeviceOptions& options = {}, uint32_t latencyUs = 200);
+
     Device& device() { return *device_; }
     Device* operator->() { return device_.get(); }
 
@@ -48,11 +67,18 @@ public:
     bool complete(Serial serial = 0, bool failed = false, const std::string& what = {});
     // Completes every pending submission cleanly, in order.
     void completeAll();
-    // The device is lost: every outstanding submission fails.
-    void lose(const std::string& what);
+    // A device fault the driver reports outside a wait or a submission: the process ends (gpu.h, kDeviceLostExit).
+    [[noreturn]] void lose(const std::string& what);
     // A validation message raised on this thread: counted against the recording whose list this thread is recording,
     // else every outstanding submission, and the next one if none is.
     void raise(const std::string& what);
+    // A validation message the backend raises as it closes, after the core has gone (as a Vulkan layer reports what
+    // vkDestroyDevice finds). It must find no core named: `reachedCore` counts those that did (the core's state is
+    // gone by then), `routedAway` those the backend reported on its own. `seen` outlives the device.
+    struct AtClose {
+        uint64_t reachedCore = 0, routedAway = 0;
+    };
+    void raiseAtClose(std::shared_ptr<AtClose> seen);
 
     // The bytes of slot `slot` of a recording (a frame-local slot, a product's component or a surface's plane): where
     // the test writes what the GPU would have.
@@ -78,6 +104,19 @@ public:
     // slots name and the allocations an 8-byte word of a pushed block addresses. The last one, described.
     uint64_t lifetimeViolations() const;
     std::string lastLifetimeViolation() const;
+    // Native lists not yet destroyed, wherever they are held (a recording, a submission, a record this device keeps).
+    uint64_t nativeListsAlive() const;
+    // The delivery watchdog the GPU backends always run, on from this call with `bound`: a submission made and not
+    // delivered, with no delivery progress for the bound, aborts the process by name (gpu.h, "Nothing blocks without
+    // bound"); and, where PALLADION_GPU_DELIVERY_LINES=1 asks, its periodic line every `every`. Once per device.
+    void watchDelivery(std::chrono::milliseconds bound, std::chrono::milliseconds every = std::chrono::seconds(60));
+    // Testing: every texture's footprint as this device places it is `bytes` (0: its bytes), as a driver's may be.
+    void scriptFootprint(uint64_t bytes);
+    // Allocations of `kind` the core asked for while its thread held a lock of the layer's (the threading model makes
+    // an owner's creating calls outside the device's lock).
+    uint64_t allocationsUnderLock(detail::MemKind kind) const;
+    // Frees the core made while its thread held a lock of the layer's (the model frees outside the device's lock).
+    uint64_t freesUnderLock() const;
     // Textures placed in arenas (texture slots) and not yet unplaced.
     uint64_t placedTextures() const;
     // What the device reports as its validation (ValidationState; none by default).
@@ -87,6 +126,27 @@ public:
     void timestampChecks(bool held, bool refused = false);
     // The device grants `count` more allocations and refuses every one after (~0: all; the default).
     void refuseAllocationsAfter(uint64_t count);
+    // Testing: every free and unplacing answers `until` (does nothing) while submission `until` has not completed, as
+    // a backend whose own queued work still names what it was asked to free answers (BackendImpl::free); 0 ends it.
+    // And how many it answered so.
+    void holdFrees(Serial until);
+    uint64_t heldFrees() const;
+    // The device refuses an allocation that would take the bytes of its live allocations past `bytes` (~0: none; the
+    // default): a device whose memory is shared with others. And those bytes now.
+    void capMemory(uint64_t bytes);
+    uint64_t liveBytes() const;
+    // The frame pool of the frame budget (gpu.h, "Release"): the chunks it holds, lent to frames and idle, and the
+    // chunks it asked the device for and gave back.
+    struct FramePool {
+        uint64_t chunks = 0, bytes = 0, idleChunks = 0, idleBytes = 0, made = 0, freed = 0, reused = 0, limit = 0;
+    };
+    FramePool framePool() const;
+    // Texture objects of frame slots: alive now, made since the device opened, and kept ones bound again (each told
+    // that its contents are dead: BackendImpl::reuseTexture).
+    struct Textures {
+        uint64_t live = 0, made = 0, reused = 0;
+    };
+    Textures textures() const;
 
 private:
     struct Backend;

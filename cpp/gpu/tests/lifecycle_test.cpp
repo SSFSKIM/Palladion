@@ -1,0 +1,1976 @@
+// The recording's life cycle, checked exhaustively to a stated bound (the N2 plan's M3 item "The recording's life cycle
+// is checked exhaustively to a stated bound"), on the trace device.
+//
+// Each world is a few graph templates, a few handles and an alphabet of the public life-cycle operations: record (a
+// graph whole, or its lists left to the alphabet), begin a list, end a list, open a pass against its declaration,
+// submit (the next segment, one out of order, two recordings' in one submission, a recording's next two), complete the oldest submission
+// cleanly or failed or with its owner's rejection of a segment (SegmentEvent::reject), drop, release the caller's last handle, release the frame, release or resize a product, and the
+// reclaim step. Every sequence of the alphabet up to the world's depth is replayed from a new trace device, so the
+// enumeration is sound by construction (no state digest prunes it). Each operation's outcome (accepted, or refused
+// and by what name) and the counts it changes are predicted by the model below, written from gpu.h's sentences; the
+// core and the model agree on every operation or the sequence is a finding. Where gpu.h leaves an outcome unstated the
+// model says so instead of guessing: the case is logged (with the shortest sequence that reaches it), the core's
+// answer is adopted so that the sequence can go on, and the case is printed as a finding against gpu.h.
+//
+// After every operation: no allocation was freed while a native list or an incomplete submission named it, no bad
+// free, no budget credited past its charge; onDone delivered at most once per recording and exactly when the model
+// says; the readers of a kept slot the frame retains bounded by the readers still pending. At the end of every
+// sequence (every prefix is a sequence): a closer submits what each live recording still has; the symbolic checker
+// finds no hazard in what was submitted; the wind-down completes everything and lets every handle go, and leaves no
+// native list alive, every onDone delivered exactly once, every budget as it began and no allocation but the frame
+// pool's idle chunks.
+//
+// PALLADION_LIFECYCLE_DEPTH: an absolute depth for every world ("6"), or one relative to each world's ("+1", "-2").
+// Unset, each world runs at its own depth, lowered by 1 under the address sanitizer and by 2 under the thread
+// sanitizer (each sequence runs on one thread, so the thread sanitizer sees little here that release does not; at the
+// world's depth the two took 75 s and 360 s on 8 threads, against 4 s in release).
+// PALLADION_LIFECYCLE_THREADS: replay threads (default: the hardware's, at most 8).
+// PALLADION_LIFECYCLE_WORLDS: a comma-separated subset of the worlds by name.
+// PALLADION_LIFECYCLE_ALL_FAILURES=1: every failing sequence printed, not only the shortest of each kind.
+#include "symcheck_harness.h"
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <deque>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <tuple>
+
+namespace palladion::gpu {
+namespace {
+
+using namespace testing;
+using namespace symharness;
+
+// ---- Worlds -----------------------------------------------------------------------------------------------------------
+
+enum class K : uint8_t {
+    Record,          // a: graph
+    Begin,           // a: recording, b: list (its one pass recorded; a compute pass's encoder left open)
+    End,             // a: recording, b: list (an open encoder ended, then the list)
+    OpenWrong,       // a: recording: list 0's pass opened as a compute pass, against its declaration
+    Submit,          // a: recording: its next segment (its last when all are submitted)
+    SubmitSkip,      // a: recording: the segment after its next
+    SubmitPair,      // a, b: recordings: each one's next segment, in one submission
+    SubmitBoth,      // a: recording: its next segment and the one after, in one submission
+    Complete,        // the oldest pending submission, cleanly
+    Fail,            // the oldest pending submission, with the device's verdict
+    Drop,            // a: recording
+    Release,         // a: recording: the caller's last handle
+    ReleaseFrame,    // a: frame
+    Reclaim,         //
+    Resize,          // a: product: component 0 to the same size (new memory)
+    ReleaseProduct,  // a: product: the owner's handle
+    Reject,          // the oldest pending submission, cleanly, its first Completed segment rejected in its onSegment hook
+    CompleteByMark,  // the oldest pending submission, cleanly, delivered by mark() while its completing thread waits in
+                     // the gap before its own delivery (Core::ParkPoint::Finished): a second deliverer
+};
+const char* kName[] = {"record", "begin", "end", "open-wrong", "submit", "submit-skip", "submit-pair", "submit-both", "complete",
+                       "fail", "drop", "release", "release-frame", "reclaim", "resize", "release-product",
+                       "reject", "complete-by-mark"};
+
+struct Op {
+    K k;
+    int a = -1, b = -1;
+};
+
+struct GraphT {
+    std::string name;
+    PassGraph g;
+    std::vector<std::pair<int, int>> bind;  // per slot: (product, component), or (-1, -1)
+    // Derived from the graph.
+    uint32_t segs = 0;
+    std::vector<std::vector<uint8_t>> rd, wr;  // [segment][slot]
+    std::vector<uint32_t> listSeg;              // each list's segment
+    int kept = -1;                              // the frame-local slot it carries or keeps
+    bool carries = false, keeps = false;
+    bool keptReadback = false;  // the slot it carries or keeps is Readback memory (the CPU reads it in a hook)
+    int keptFirstWrite = -1, keptLastWrite = -1, keptLastReadAfterWrite = -1, keptLastRead = -1;
+    bool readsCarried(uint32_t s) const {  // reads what the earlier graph left (no write of its own before)
+        return carries && rd[s][kept] && (keptFirstWrite < 0 || int(s) <= keptFirstWrite);
+    }
+    int producedProduct = -1, lastProdSeg = -1;
+    std::vector<int> producedComps;          // components bound produced
+    std::vector<std::vector<int>> readsProd;  // [segment]: products read (not produced)
+};
+
+GraphT makeGraph(std::string name, const Builder& b, std::vector<std::pair<int, int>> bind) {
+    GraphT t;
+    t.name = std::move(name);
+    t.g = b.build();
+    t.bind = std::move(bind);
+    t.bind.resize(t.g.slots.size(), {-1, -1});
+    t.segs = uint32_t(t.g.segments.size());
+    t.rd.assign(t.segs, std::vector<uint8_t>(t.g.slots.size(), 0));
+    t.wr = t.rd;
+    t.listSeg.assign(t.g.lists.size(), 0);
+    t.readsProd.assign(t.segs, {});
+    for (uint32_t s = 0; s < t.segs; ++s)
+        for (uint32_t l = t.g.segments[s].firstList; l < t.g.segments[s].firstList + t.g.segments[s].listCount; ++l) {
+            t.listSeg[l] = s;
+            for (uint32_t p = t.g.lists[l].firstPass; p < t.g.lists[l].firstPass + t.g.lists[l].passCount; ++p)
+                for (uint32_t u = 0; u < t.g.passes[p].useCount; ++u) {
+                    const UseDecl& use = t.g.uses[t.g.passes[p].firstUse + u];
+                    if (use.access != Access::Write) t.rd[s][use.slot] = 1;
+                    if (use.access != Access::Read) t.wr[s][use.slot] = 1;
+                }
+        }
+    for (uint32_t i = 0; i < t.g.slots.size(); ++i) {
+        const SlotDecl& sd = t.g.slots[i];
+        if (sd.own == Ownership::FrameLocal && (sd.kept || sd.carried)) {
+            t.kept = int(i), t.carries = sd.carried, t.keeps = sd.kept, t.keptReadback = sd.memory == Memory::Readback;
+            for (uint32_t s = 0; s < t.segs; ++s) {
+                if (t.wr[s][i] && t.keptFirstWrite < 0) t.keptFirstWrite = int(s);
+                if (t.wr[s][i]) t.keptLastWrite = int(s);
+                if (t.rd[s][i]) t.keptLastRead = int(s);
+            }
+            for (uint32_t s = 0; s < t.segs; ++s)
+                if (t.rd[s][i] && t.keptLastWrite >= 0 && int(s) > t.keptLastWrite) t.keptLastReadAfterWrite = int(s);
+        }
+        if (sd.own == Ownership::SharedDerived && t.bind[i].first >= 0) {
+            if (sd.produced) {
+                t.producedProduct = t.bind[i].first;
+                t.producedComps.push_back(t.bind[i].second);
+                for (uint32_t s = 0; s < t.segs; ++s)
+                    if (t.wr[s][i]) t.lastProdSeg = std::max(t.lastProdSeg, int(s));
+            } else {
+                for (uint32_t s = 0; s < t.segs; ++s)
+                    if (t.rd[s][i]) t.readsProd[s].push_back(t.bind[i].first);
+            }
+        }
+    }
+    return t;
+}
+
+enum class Frames : uint8_t { Shared, PerRecording };
+
+struct World {
+    std::string name;
+    Config cfg;
+    std::vector<GraphT> graphs;
+    std::vector<std::vector<ComponentDesc>> products;
+    Frames frames = Frames::Shared;
+    int maxRecordings = 3;
+    bool fine = false;  // record leaves the lists to Begin and End
+    std::set<K> alphabet;
+    int depth = 4;
+    bool failedGenerationEmpty = true;  // off: the comparison run (detail::setFailedGenerationEmpty)
+    std::vector<std::string> mustReach;  // situations every run of the world reaches (Shared::reached)
+};
+
+Config lifecycleConfig(sc::Api api) {
+    Config c;
+    c.api = api;
+    c.reclaimThread = false;
+    return c;
+}
+
+const std::vector<ComponentDesc> kOne{{SlotKind::Bytes, 256, {}, "a"}};
+const std::vector<ComponentDesc> kTwo{{SlotKind::Bytes, 256, {}, "a"}, {SlotKind::Bytes, 256, {}, "b"}};
+
+// A carried slot: a graph that writes the kept slot and reads it in a later segment, one that carries it and reads it,
+// one that carries it and overwrites it; one frame. Its memory a parameter: Readback (the CPU reads it in a hook,
+// between graphs, so an overwrite waits for that hook) or Scratch (an overwrite goes behind the readers in flight).
+World carriedWorld(sc::Api api, Memory mem = Memory::Readback) {
+    World w;
+    w.name = mem == Memory::Readback ? "carried" : "carried-scratch";
+    w.cfg = lifecycleConfig(api);
+    const auto kept = [mem](Builder& b) { return b.frame(mem, 256, 7); };
+    {
+        Builder b;
+        const uint32_t k = kept(b), rb = b.readback(256);
+        b.slot(k).kept = true;
+        b.fill(k);
+        b.copy(k, rb);
+        b.lists({1}).segments({1});
+        w.graphs.push_back(makeGraph("write|read", b, {}));
+    }
+    {
+        Builder b;  // its output a Readback slot, and a timestamp: what an observer reads of a segment
+        const uint32_t c = kept(b), out = b.readback(256, 1);
+        b.slot(c).carried = true, b.slot(c).kept = true;
+        b.compute({{c, R, kStageCompute}, {out, W, kStageCompute}});
+        b.timestamp();
+        w.graphs.push_back(makeGraph("carry-read", b, {}));
+    }
+    {
+        Builder b;
+        const uint32_t c = kept(b);
+        b.slot(c).carried = true, b.slot(c).kept = true;
+        b.compute({{c, W, kStageCompute}});
+        w.graphs.push_back(makeGraph("carry-overwrite", b, {}));
+    }
+    w.alphabet = {K::Record, K::Submit,   K::SubmitSkip, K::SubmitPair, K::Drop,
+                  K::Release, K::Complete, K::Fail,       K::Reject};
+    w.depth = 6;
+    w.mustReach = {"a segment accepted as already Invalidated",
+                   "empty through an earlier empty segment of the same submission",
+                   "a submission of empty segments alone (on the device with no lists)",
+                   "a submission of empty and non-empty segments",
+                   "precedence: a counted refusal in a submission where a segment would have been empty",
+                   "a segment its owner rejected"};
+    if (mem == Memory::Readback)
+        w.mustReach.push_back("an overwrite of a carried Readback slot whose last write will never be submitted");
+    return w;
+}
+
+// Retries of a two-component product, a frame per recording: a producer that writes in compute in segment 0 and fills
+// in segment 1; one that fills and reads its own product in compute in segment 0 and fills again in segment 1 (its
+// reads at a stage its writes are not at); a fill-only producer; a reader of component 1.
+World retryWorld(sc::Api api) {
+    World w;
+    w.name = "retry";
+    w.cfg = lifecycleConfig(api);
+    w.products = {kTwo};
+    w.frames = Frames::PerRecording;
+    {
+        Builder b;
+        const uint32_t a = b.product(true), c = b.product(true);
+        b.compute({{a, W, kStageCompute}, {c, W, kStageCompute}});
+        b.fill(a);
+        b.fill(c);
+        b.lists({1}).segments({1});
+        w.graphs.push_back(makeGraph("produce|refill", b, {{0, 0}, {0, 1}}));
+    }
+    {
+        Builder b;
+        const uint32_t a = b.product(true), c = b.product(true), s = b.scratch();
+        b.fill(a);
+        b.fill(c);
+        b.compute({{a, R, kStageCompute}, {c, R, kStageCompute}, {s, W, kStageCompute}});
+        b.fill(a);
+        b.fill(c);
+        b.lists({3}).segments({1});
+        w.graphs.push_back(makeGraph("fill+read|refill", b, {{0, 0}, {0, 1}, {-1, -1}}));
+    }
+    {
+        Builder b;
+        const uint32_t a = b.product(true), c = b.product(true);
+        b.fill(a);
+        b.fill(c);
+        w.graphs.push_back(makeGraph("fill", b, {{0, 0}, {0, 1}}));
+    }
+    {
+        Builder b;
+        const uint32_t q = b.product(false), s = b.scratch();
+        b.compute({{q, R, kStageCompute}, {s, W, kStageCompute}});
+        w.graphs.push_back(makeGraph("read-b", b, {{0, 1}}));
+    }
+    w.alphabet = {K::Record, K::Submit, K::Drop, K::Complete};
+    w.depth = 7;
+    w.mustReach = {"a segment accepted as already Invalidated",
+                   "a submission of empty segments alone (on the device with no lists)"};
+    return w;
+}
+
+// The components of a two-component product: a producer of both (two segments), a producer of component 0 alone, a
+// reader of component 1, with failure, resize, release and the reclaim step. A frame per recording.
+World componentsWorld(sc::Api api) {
+    World w = retryWorld(api);
+    w.name = "components";
+    w.graphs.erase(w.graphs.begin() + 1, w.graphs.begin() + 3);  // the first producer and the reader
+    {
+        Builder b;
+        const uint32_t a = b.product(true);
+        b.fill(a);
+        w.graphs.push_back(makeGraph("produce-a-alone", b, {{0, 0}}));
+    }
+    w.alphabet = {K::Record, K::Submit, K::SubmitSkip, K::Release, K::Complete, K::Fail, K::Resize,
+                  K::ReleaseProduct, K::Reclaim};
+    w.depth = 6;
+    // A failure with the producer's last write still in flight: the Failed generation's key.
+    w.mustReach.push_back("a reader of a generation Failed in the product's state, not replaced: empty");
+    return w;
+}
+
+// A list begun and left unended: a producer whose segment has two lists (a fill of the product; a compute pass that
+// reads it, its encoder left open), recorded list by list, with the frame, the product and the handles released in
+// every order and the reclaim step between.
+World listWorld(sc::Api api) {
+    World w;
+    w.name = "list";
+    w.cfg = lifecycleConfig(api);
+    w.products = {kOne};
+    w.fine = true;
+    w.maxRecordings = 2;
+    {
+        Builder b;
+        const uint32_t p = b.product(true), s = b.scratch();
+        b.fill(p);
+        b.compute({{p, R, kStageCompute}, {s, W, kStageCompute}});
+        b.lists({1});
+        w.graphs.push_back(makeGraph("fill;read", b, {{0, 0}}));
+    }
+    w.alphabet = {K::Record,  K::Begin, K::End, K::OpenWrong, K::Submit, K::Drop, K::Release, K::ReleaseFrame,
+                  K::Reclaim, K::ReleaseProduct, K::Complete};
+    w.depth = 6;
+    return w;
+}
+
+// Three recordings mixed: one frame, a product and a kept slot; a graph that writes the kept slot and reads it in a
+// later segment, a reader of the product that carries the slot, and a producer of the product that carries the slot
+// and overwrites it (so a producer can depend on another recording's write); two recordings' segments in one
+// submission.
+World mixedWorld(sc::Api api) {
+    World w;
+    w.name = "mixed";
+    w.cfg = lifecycleConfig(api);
+    w.products = {kOne};
+    {
+        Builder b;
+        const uint32_t k = b.scratch(256, 7), s = b.scratch(256, 1);
+        b.slot(k).kept = true;
+        b.fill(k);
+        b.compute({{k, R, kStageCompute}, {s, W, kStageCompute}});
+        b.lists({1}).segments({1});
+        w.graphs.push_back(makeGraph("write|read", b, {}));
+    }
+    {
+        Builder b;
+        const uint32_t p = b.product(false), c = b.scratch(256, 7), s = b.scratch(256, 1);
+        b.slot(c).carried = true, b.slot(c).kept = true;
+        b.compute({{p, R, kStageCompute}, {c, R, kStageCompute}, {s, W, kStageCompute}});
+        w.graphs.push_back(makeGraph("read-both", b, {{0, 0}}));
+    }
+    {
+        Builder b;
+        const uint32_t p = b.product(true), c = b.scratch(256, 7);
+        b.slot(c).carried = true, b.slot(c).kept = true;
+        b.fill(p);
+        b.compute({{c, W, kStageCompute}});
+        w.graphs.push_back(makeGraph("produce+overwrite", b, {{0, 0}}));
+    }
+    w.alphabet = {K::Record, K::Submit, K::SubmitPair, K::Drop, K::Complete, K::Fail, K::Reject};
+    w.depth = 6;
+    w.mustReach = {"a segment accepted as already Invalidated",
+                   "a submission of empty segments alone (on the device with no lists)",
+                   "a reader of a producer emptied at an earlier submit, submitted alone: empty",
+                   "a segment its owner rejected"};
+    return w;
+}
+
+// A recording's segments against another recording's product, a frame shared: a producer, a two-segment producer, a
+// reader whose second segment reads the product (its first independent), and one whose first does (its second
+// independent); a recording's next two segments in one submission, rejection and failure. It reaches what a pair of
+// recordings cannot: an empty segment with segments left, the cascade inside one recording, a rejected segment before
+// an empty one in one submission, and a producer's last write in flight after its earlier segment failed.
+World segmentsWorld(sc::Api api) {
+    World w;
+    w.name = "segments";
+    w.cfg = lifecycleConfig(api);
+    w.products = {kOne};
+    {
+        Builder b;
+        b.fill(b.product(true));
+        w.graphs.push_back(makeGraph("produce", b, {{0, 0}}));
+    }
+    {
+        Builder b;
+        const uint32_t p = b.product(true);
+        b.fill(p);
+        b.fill(p);
+        b.lists({1}).segments({1});
+        w.graphs.push_back(makeGraph("produce|produce", b, {{0, 0}}));
+    }
+    {
+        Builder b;
+        const uint32_t p = b.product(false), s = b.scratch(256, 1);
+        b.fill(s);
+        b.compute({{p, R, kStageCompute}, {s, W, kStageCompute}});
+        b.lists({1}).segments({1});
+        w.graphs.push_back(makeGraph("fill|read-p", b, {{0, 0}, {-1, -1}}));
+    }
+    {
+        Builder b;
+        const uint32_t p = b.product(false), s = b.scratch(256, 1);
+        b.compute({{p, R, kStageCompute}, {s, W, kStageCompute}});
+        b.fill(s);
+        b.lists({1}).segments({1});
+        w.graphs.push_back(makeGraph("read-p|fill", b, {{0, 0}, {-1, -1}}));
+    }
+    w.alphabet = {K::Record, K::Submit, K::SubmitBoth, K::Drop, K::Complete, K::Fail, K::Reject, K::CompleteByMark};
+    w.depth = 6;
+    w.mustReach = {"a completion delivered by mark() while its completing thread waited before its own delivery",
+                   "an empty segment with segments left: its recording Refused, no error counted",
+                   "empty through an earlier empty segment of the same submission",
+                   "onDone of a recording with a rejected segment and a later empty one",
+                   "a reader of a generation Failed in the product's state, not replaced: empty"};
+    return w;
+}
+
+// ---- The model ----------------------------------------------------------------------------------------------------------
+
+enum class PS : uint8_t { Empty, Producing, Complete, Failed, Unknown };
+const char* psName(PS s) {
+    switch (s) {
+        case PS::Empty: return "Empty";
+        case PS::Producing: return "Producing";
+        case PS::Complete: return "Complete";
+        case PS::Failed: return "Failed";
+        default: return "Unknown";
+    }
+}
+PS fromProductState(ProductState s) {
+    switch (s) {
+        case ProductState::Empty: return PS::Empty;
+        case ProductState::Producing: return PS::Producing;
+        case ProductState::Complete: return PS::Complete;
+        case ProductState::Failed: return PS::Failed;
+        default: return PS::Unknown;
+    }
+}
+const char* rsName(RecordingState s) {
+    switch (s) {
+        case RecordingState::Recording: return "Recording";
+        case RecordingState::Submitted: return "Submitted";
+        case RecordingState::Done: return "Done";
+        case RecordingState::Refused: return "Refused";
+        default: return "Dropped";
+    }
+}
+
+struct SegRef {
+    int rec = -1, seg = -1;
+    bool operator==(const SegRef& o) const { return rec == o.rec && seg == o.seg; }
+};
+enum Tri : uint8_t { No, Yes, Unknown };
+enum class Stop : uint8_t { None, Refused, Dropped };
+enum Out : int8_t { NotYet = -1, OCompleted = 0, OFailed = 1, OInvalidated = 2, OUnknown = 3 };
+
+struct MProduct {
+    PS st = PS::Empty;
+    int producer = -1, gen = 0;
+    bool handle = true;
+};
+struct MKept {
+    Tri valid = No;  // kept by the frame's previous recording
+    std::string why;  // Unknown: which case gpu.h leaves unstated
+    SegRef writer;
+    std::vector<SegRef> readers;  // of what it holds, one (the last reading segment) per recording
+};
+struct MFrame {
+    bool released = false;
+    MKept kept;
+};
+struct MRec {
+    int graph = 0, frame = 0;
+    bool handle = true, atRecord = false;
+    Stop stop = Stop::None;
+    bool failed = false;  // a segment of it failed or was invalidated: no more of it is submitted
+    int next = 0, completed = 0;
+    std::vector<int8_t> out;   // per segment
+    std::vector<uint8_t> empty;       // per segment: accepted as already Invalidated (runs nothing)
+    std::vector<uint8_t> wouldFire;   // per segment: the comparison run's reads
+    std::vector<uint8_t> rejected;    // per segment: its owner rejected it in its onSegment hook
+    int onDone = 0;
+    bool stateAdopted = false;
+    std::vector<uint8_t> begun, ended;
+    SegRef carriedWriter;
+    Tri carriedValid = No;
+    std::vector<SegRef> carriedReaders;
+    std::vector<std::tuple<PS, int, int>> bound;  // per product: state, producer, generation when recorded
+};
+
+struct MSub {
+    std::vector<SegRef> refs;
+    bool allEmpty = false;  // of empty segments alone: on the device with no lists, completed as any other
+};
+
+struct Counters {
+    int done = 0;
+    std::vector<int> events;    // per segment: onSegment calls
+    std::vector<int> outcome;   // per segment: the event's outcome
+    std::vector<int> readable;  // per segment: inside its hook, the Readback slots it last wrote were readable (-1: none)
+    std::vector<int> rejected;  // per segment: the hook rejected it
+    std::vector<int> settledInHook;  // per segment: Recording::settled said true inside its own hook
+    int doneOutcome = -1;            // onDone's outcome
+    bool notDelivering = false;      // a segment's hook ran on a thread not in the Delivering role
+};
+
+struct Failure {
+    std::string sequence, what;
+};
+struct Shared {
+    std::mutex m;
+    std::map<std::string, std::pair<size_t, std::string>> unstated;  // case -> (length, shortest sequence)
+    std::vector<Failure> failures;
+    std::map<std::string, std::pair<size_t, std::string>> failureKinds;  // first line -> (count, shortest sequence)
+    std::map<std::string, std::pair<size_t, std::string>> findings;      // case -> (count, shortest sequence)
+    struct Reach {
+        size_t count = 0, ops = ~size_t(0);
+        std::string shortest;
+    };
+    std::map<std::string, Reach> reached;  // situation -> how often, and the shortest sequence that reaches it
+    std::atomic<uint64_t> sequences{0}, maxOps{0};
+};
+
+std::string recName(int r) { return std::string(1, char('A' + r)); }
+// A text with its numbers (recording ids, which differ between sequences) as '#', for a case's key.
+std::string generic(const std::string& s) {
+    std::string o;
+    for (char ch : s)
+        if (ch >= '0' && ch <= '9') {
+            if (o.empty() || o.back() != '#') o += '#';
+        } else {
+            o += ch;
+        }
+    return o;
+}
+
+// One replay: a new trace device, the operations in order, the model beside it.
+class Run {
+public:
+    Run(const World& w, Shared& sh) : w_(w), sh_(sh) {
+        h_ = std::make_unique<Harness>(w.cfg, 1, true);
+        Device& d = h_->d();
+        Budget* b[4] = {&d.residentBudget(), &d.derivedBudget(), &d.frameBudget(), &d.surfaceBudget()};
+        for (int i = 0; i < 4; ++i) used0_[i] = b[i]->used();
+        live0_ = h_->trace().liveAllocations() - h_->trace().framePool().chunks;
+        if (!w.failedGenerationEmpty) detail::setFailedGenerationEmpty(d, false);
+        for (const auto& comps : w.products) {
+            prods_.push_back(d.product(d.derivedBudget(), comps, "prod" + std::to_string(prods_.size())));
+            mp_.push_back({});
+        }
+        if (w.frames == Frames::Shared) {
+            frames_.push_back(h_->admit());
+            weakFrames_.push_back(frames_.back());
+            mf_.push_back({});
+        }
+    }
+    ~Run() {
+        // Handles before the device; the harness completes what is pending (the close's contract).
+        dying_ = true;
+        enc_.clear();
+        recs_.clear();
+        frames_.clear();
+        prods_.clear();
+        h_.reset();
+    }
+
+    bool failed() const { return !fail_.empty(); }
+    const std::string& failure() const { return fail_; }
+    std::string sequence() const {
+        std::string s;
+        for (size_t i = 0; i < seq_.size(); ++i) {
+            if (i == opsInPrefix_ && closing_) s += " || closer:";
+            s += (i ? " " : "") + seq_[i];
+        }
+        return s;
+    }
+
+    // The operations the alphabet allows now, in a fixed order.
+    std::vector<Op> candidates() const {
+        std::vector<Op> c;
+        auto has = [&](K k) { return w_.alphabet.count(k) != 0; };
+        if (has(K::Record) && int(mr_.size()) < w_.maxRecordings)
+            for (size_t g = 0; g < w_.graphs.size(); ++g) {
+                const GraphT& t = w_.graphs[g];
+                bool ok = true;
+                for (const auto& [p, comp] : t.bind)
+                    if (p >= 0 && !mp_[p].handle) ok = false;
+                if (ok) c.push_back({K::Record, int(g)});
+            }
+        for (size_t r = 0; r < mr_.size(); ++r) {
+            const MRec& m = mr_[r];
+            if (!m.handle) continue;
+            const GraphT& t = w_.graphs[m.graph];
+            const bool live = m.stop == Stop::None && !m.failed;
+            if (w_.fine && !m.atRecord) {  // a recording refused at record has no lists (gpu.h, Recording::lists)
+                // A list's first pass, on a live recording and (refused, counting nothing) on a stopped one.
+                for (size_t l = 0; l < t.g.lists.size(); ++l)
+                    if (!m.begun[l] && !m.ended[l] && int(t.listSeg[l]) >= m.next)
+                        c.push_back({K::Begin, int(r), int(l)});
+                if (live && has(K::OpenWrong) && !m.begun[0]) c.push_back({K::OpenWrong, int(r)});
+                // A list's end, and on a live recording also before its pass is recorded (refused).
+                for (size_t l = 0; l < t.g.lists.size(); ++l)
+                    if ((m.begun[l] || live) && !m.ended[l] && int(t.listSeg[l]) >= m.next)
+                        c.push_back({K::End, int(r), int(l)});
+            }
+            if (has(K::Submit)) c.push_back({K::Submit, int(r)});
+            if (has(K::SubmitSkip) && m.next + 1 < int(t.segs)) c.push_back({K::SubmitSkip, int(r)});
+            if (has(K::SubmitBoth) && m.next + 1 < int(t.segs)) c.push_back({K::SubmitBoth, int(r)});
+            if (has(K::SubmitPair) && m.next < int(t.segs))
+                for (size_t s = 0; s < mr_.size(); ++s)
+                    if (s != r && mr_[s].handle && mr_[s].next < int(w_.graphs[mr_[s].graph].segs))
+                        c.push_back({K::SubmitPair, int(r), int(s)});
+            if (has(K::Drop) && m.stop == Stop::None && !m.failed && !(m.next == int(t.segs) && m.completed == m.next))
+                c.push_back({K::Drop, int(r)});
+            if (has(K::Release)) c.push_back({K::Release, int(r)});
+        }
+        if (!mpending_.empty()) {
+            if (has(K::Complete)) c.push_back({K::Complete});
+            if (has(K::Fail)) c.push_back({K::Fail});
+            if (has(K::Reject)) c.push_back({K::Reject});
+            if (has(K::CompleteByMark)) c.push_back({K::CompleteByMark});
+        }
+        if (has(K::ReleaseFrame))
+            for (size_t f = 0; f < mf_.size(); ++f)
+                if (!mf_[f].released) c.push_back({K::ReleaseFrame, int(f)});
+        if (has(K::Reclaim)) c.push_back({K::Reclaim});
+        for (size_t p = 0; p < mp_.size(); ++p) {
+            if (!mp_[p].handle) continue;
+            if (has(K::Resize)) c.push_back({K::Resize, int(p)});
+            if (has(K::ReleaseProduct)) c.push_back({K::ReleaseProduct, int(p)});
+        }
+        return c;
+    }
+
+    std::string opName(const Op& o) const {
+        std::string s = kName[int(o.k)];
+        switch (o.k) {
+            case K::Record: return s + "(" + w_.graphs[o.a].name + ")=" + recName(int(mr_.size()));
+            case K::Begin:
+            case K::End: return s + "(" + recName(o.a) + "." + std::to_string(o.b) + ")";
+            case K::SubmitPair: return s + "(" + recName(o.a) + "," + recName(o.b) + ")";
+            case K::Complete:
+            case K::Fail:
+            case K::Reject:
+            case K::CompleteByMark:
+            case K::Reclaim: return s;
+            case K::ReleaseFrame: return s + "(" + std::to_string(o.a) + ")";
+            case K::Resize:
+            case K::ReleaseProduct: return s + "(prod" + std::to_string(o.a) + ")";
+            default: return s + "(" + recName(o.a) + ")";
+        }
+    }
+
+    // Applies one operation to the core and the model, and checks them against each other. False at the first
+    // disagreement or broken invariant (failure() says which).
+    bool apply(const Op& o) {
+        if (failed()) return false;
+        seq_.push_back(opName(o));
+        if (!closing_) opsInPrefix_ = seq_.size();
+        allowLists(o);
+        armWaiters();
+        switch (o.k) {
+            case K::Record: record(o.a); break;
+            case K::Begin: begin(o.a, o.b); break;
+            case K::End: end(o.a, o.b); break;
+            case K::OpenWrong: openWrong(o.a); break;
+            case K::Submit: {
+                const MRec& m = mr_[o.a];
+                const int segs = int(w_.graphs[m.graph].segs);
+                submit({{o.a, m.next < segs ? m.next : segs - 1}});
+                break;
+            }
+            case K::SubmitSkip: submit({{o.a, mr_[o.a].next + 1}}); break;
+            case K::SubmitPair: submit({{o.a, mr_[o.a].next}, {o.b, mr_[o.b].next}}); break;
+            case K::SubmitBoth: submit({{o.a, mr_[o.a].next}, {o.a, mr_[o.a].next + 1}}); break;
+            case K::Complete: complete(false); break;
+            case K::Fail: complete(true); break;
+            case K::Reject: complete(false, true); break;
+            case K::CompleteByMark: complete(false, false, true); break;
+            case K::Drop: drop(o.a, false); break;
+            case K::Release: drop(o.a, true); break;
+            case K::ReleaseFrame: {  // the handle is kept: a record on a released frame is generated
+                frames_[o.a]->release();
+                mf_[o.a].released = true;
+                break;
+            }
+            case K::Reclaim: {
+                const bool ok = h_->d().reclaim();
+                if (!ok) disagree("reclaim on the owner's thread returned false (gpu.h, Device::reclaim)");
+                break;
+            }
+            case K::Resize: resize(o.a); break;
+            case K::ReleaseProduct: {
+                prods_[o.a].reset();
+                mp_[o.a].handle = false;
+                break;
+            }
+        }
+        if (!failed()) checkState();
+        return !failed();
+    }
+
+    // The end of a sequence: the closer, the checker, the wind-down.
+    void finish() {
+        if (failed()) return;
+        closing_ = true;
+        // Lists: every live recording's lists recorded and ended.
+        if (w_.fine)
+            for (size_t r = 0; r < mr_.size() && !failed(); ++r) {
+                const MRec& m = mr_[r];
+                if (!m.handle || m.stop != Stop::None || m.failed) continue;
+                for (size_t l = 0; l < w_.graphs[m.graph].g.lists.size() && !failed(); ++l) {
+                    if (mr_[r].stop != Stop::None || mr_[r].failed) break;
+                    if (!mr_[r].begun[l] && int(w_.graphs[m.graph].listSeg[l]) >= mr_[r].next)
+                        apply({K::Begin, int(r), int(l)});
+                    if (mr_[r].begun[l] && !mr_[r].ended[l]) apply({K::End, int(r), int(l)});
+                }
+            }
+        // Segments: what each live recording still has, accepted ones first.
+        for (int guard = 0; guard < 64 && !failed(); ++guard) {
+            std::vector<int> left;
+            for (size_t r = 0; r < mr_.size(); ++r) {
+                const MRec& m = mr_[r];
+                if (m.handle && m.stop == Stop::None && !m.failed && m.next < int(w_.graphs[m.graph].segs))
+                    left.push_back(int(r));
+            }
+            if (left.empty()) break;
+            int pick = left.front();
+            for (int r : left)
+                if (predictSubmit({{r, mr_[r].next}}).verdict == Verdict::Accept) {
+                    pick = r;
+                    break;
+                }
+            apply({K::Submit, pick});
+        }
+        if (failed()) return;
+        // The checker, on every lowering's commands as recorded.
+        {
+            const sc::Program p = h_->program();
+            const auto v = sc::check(p);
+            if (!v.empty()) {
+                std::string s = "the symbolic checker found " + std::to_string(v.size()) + " hazard(s):\n";
+                for (size_t i = 0; i < v.size() && i < 3; ++i) s += "  " + v[i].what + "\n";
+                s += sc::describe(p);
+                disagree(s);
+                return;
+            }
+        }
+        // The wind-down.
+        while (!mpending_.empty() && !failed()) apply({K::Complete});
+        for (size_t r = 0; r < mr_.size() && !failed(); ++r)
+            if (mr_[r].handle) apply({K::Release, int(r)});
+        for (size_t f = 0; f < mf_.size() && !failed(); ++f)
+            if (!mf_[f].released) apply({K::ReleaseFrame, int(f)});
+        for (auto& f : frames_) f.reset();
+        for (size_t p = 0; p < mp_.size() && !failed(); ++p)
+            if (mp_[p].handle) apply({K::ReleaseProduct, int(p)});
+        if (failed()) return;
+        if (!h_->d().reclaim()) return disagree("the wind-down's reclaim returned false");
+        checkState();
+        if (failed()) return;
+        auto& t = h_->trace();
+        for (size_t r = 0; r < mr_.size(); ++r)
+            if (ctr_[r]->done != 1)
+                return disagree("after the wind-down, " + recName(int(r)) + "'s onDone was delivered " +
+                                std::to_string(ctr_[r]->done) + " times");
+        if (t.nativeListsAlive() != submittedLists())
+            return disagree("after the wind-down, " + std::to_string(t.nativeListsAlive()) +
+                            " native list(s) alive, and the submissions' records hold " +
+                            std::to_string(submittedLists()));
+        Device& d = h_->d();
+        Budget* b[4] = {&d.residentBudget(), &d.derivedBudget(), &d.frameBudget(), &d.surfaceBudget()};
+        for (int i = 0; i < 4; ++i)
+            if (b[i]->used() != used0_[i])
+                return disagree("after the wind-down, budget " + b[i]->name() + " uses " + std::to_string(b[i]->used()) +
+                                " bytes, " + std::to_string(used0_[i]) + " before");
+        const uint64_t live = t.liveAllocations() - t.framePool().idleChunks;
+        if (live != live0_)
+            return disagree("after the wind-down, " + std::to_string(live) +
+                            " allocations alive beside the frame pool's idle chunks, " + std::to_string(live0_) +
+                            " when the device opened");
+    }
+
+private:
+    enum class Verdict : uint8_t { Accept, Refuse, Unstated };
+    struct Prediction {
+        Verdict verdict = Verdict::Accept;
+        int offender = -1;
+        std::vector<std::string> names;  // texts the refusal may name, one of them (empty: unchecked)
+        std::string notNamed;            // a text the refusal must not hold
+        std::string unstated;  // the case, when Unstated
+        std::vector<SegRef> empty;      // accepted as already Invalidated (gpu.h, Outcome)
+        bool cascade = false;           // one of them empty through an earlier empty segment of this submission
+        bool emptyBeforeRefusal = false;  // refused for a caller's mistake where a segment would have been empty
+        bool failedGenKey = false;      // empty by the Failed generation's key alone
+        bool readbackNeverWritten = false;  // an overwrite of a carried Readback slot whose writer never runs
+        std::vector<SegRef> wouldFire;  // the comparison run: readers that key would have emptied
+    };
+
+    // ---- Bookkeeping ----
+    void disagree(const std::string& what) {
+        if (fail_.empty()) fail_ = what;
+    }
+    void unstated(const std::string& what) {
+        const std::string s = sequence();
+        std::lock_guard<std::mutex> l(sh_.m);
+        auto it = sh_.unstated.find(what);
+        if (it == sh_.unstated.end() || seq_.size() < it->second.first ||
+            (seq_.size() == it->second.first && s < it->second.second))
+            sh_.unstated[what] = {seq_.size(), s};
+    }
+    // A disagreement between the core and gpu.h's sentence that this file reports instead of failing on, because it is
+    // listed in kAwaitingRuling (below): the core's answer is adopted.
+    void finding(const std::string& what) {
+        const std::string s = sequence();
+        std::lock_guard<std::mutex> l(sh_.m);
+        auto it = sh_.findings.find(what);
+        if (it == sh_.findings.end()) sh_.findings[what] = {1, s};
+        else {
+            ++it->second.first;
+            if (s.size() < it->second.second.size()) it->second.second = s;
+        }
+    }
+    // A situation the check must show it reaches, with the shortest sequence that does.
+    void reached(const std::string& what) {
+        const std::string s = sequence();
+        std::lock_guard<std::mutex> l(sh_.m);
+        Shared::Reach& r = sh_.reached[what];
+        ++r.count;
+        if (seq_.size() < r.ops || (seq_.size() == r.ops && s < r.shortest)) r.ops = seq_.size(), r.shortest = s;
+    }
+    bool closed(const MRec& m) const {
+        return m.stop != Stop::None || m.failed || m.next == int(w_.graphs[m.graph].segs);
+    }
+    bool closedEarly(const MRec& m) const { return m.stop != Stop::None || m.failed; }
+    void deliverDone() {
+        for (MRec& m : mr_)
+            if (m.onDone == 0 && closed(m) && m.completed == m.next) m.onDone = 1;
+    }
+    // A recording stopped before submitting some segments: what gpu.h does not say about a kept slot or a product
+    // whose last write lay in one of them.
+    void stopped(int r) {
+        MRec& m = mr_[r];
+        const GraphT& t = w_.graphs[m.graph];
+        if (t.producedProduct >= 0) {
+            MProduct& p = mp_[t.producedProduct];
+            // gpu.h, ProductState::Failed: "or its producer stopped before submitting the segment holding its last
+            // write".
+            if (p.producer == r && p.st == PS::Producing && t.lastProdSeg >= m.next) p.st = PS::Failed;
+        }
+        if (w_.frames == Frames::Shared) {
+            MKept& k = mf_[m.frame].kept;
+            // gpu.h, Bindings: "a kept slot whose last write lies in a segment that will never be submitted is no
+            // longer kept".
+            if (k.writer.rec == r && k.writer.seg >= m.next) k.valid = No;
+        }
+    }
+
+    // ---- record ----
+    void record(int gi) {
+        const GraphT& t = w_.graphs[gi];
+        Device& d = h_->d();
+        const int r = int(mr_.size());
+        std::shared_ptr<Frame> frame;
+        int fi = 0;
+        if (w_.frames == Frames::Shared) {
+            frame = frames_[0];
+        } else {
+            frame = h_->admit();
+            fi = int(frames_.size());
+            frames_.push_back(frame);
+            weakFrames_.push_back(frame);
+            mf_.push_back({});
+        }
+        Bindings b;
+        b.slots.resize(t.g.slots.size());
+        for (size_t i = 0; i < t.bind.size(); ++i)
+            if (t.bind[i].first >= 0) b.slots[i] = {prods_[t.bind[i].first], uint32_t(t.bind[i].second), nullptr, 0};
+        const uint64_t errs = d.errorCount();
+        auto rec = d.record(frame, t.g, b);
+        auto c = std::make_shared<Counters>();
+        c->events.assign(t.segs, 0);
+        c->outcome.assign(t.segs, -1);
+        c->readable.assign(t.segs, -1);
+        c->rejected.assign(t.segs, 0);
+        c->settledInHook.assign(t.segs, 0);
+        const bool refused = rec->state() != RecordingState::Recording;
+        const std::string refusal = rec->refusal();
+        rec->onDone([c, this, r](const Completion& x) {
+            ++c->done;
+            c->doneOutcome = int(x.outcome);
+            hookCheck("in " + recName(r) + "'s onDone");
+            markWitness();
+        });
+        // Inside the hook, where an owner reads a Readback slot to give its verdict (gpu.h, Recording::readback), the
+        // slots whose last write lies in this segment are read.
+        std::vector<std::vector<uint32_t>> lastWrites(t.segs);
+        for (uint32_t sl = 0; sl < t.g.slots.size(); ++sl)
+            if (t.g.slots[sl].own == Ownership::FrameLocal && t.g.slots[sl].memory == Memory::Readback)
+                for (int s = int(t.segs) - 1; s >= 0; --s)
+                    if (t.wr[s][sl]) {
+                        lastWrites[s].push_back(sl);
+                        break;
+                    }
+        Recording* raw = rec.get();  // alive inside its own hook
+        rec->onSegment([c, raw, lastWrites, this](SegmentEvent& e) {
+            const uint32_t s = e.segment();
+            if (s < c->events.size()) {
+                ++c->events[s];
+                c->outcome[s] = int(e.completion().outcome);
+                // gpu.h, Recording::settled: "completed, and its onSegment hook returned (false inside it)".
+                c->settledInHook[s] = raw->settled(s) ? 1 : 0;
+                // gpu.h, the Delivering role: a segment's hook, an empty one's included, runs delivering and, under
+                // Derived, never inside the submit that made it. This manual trace device has no completion thread
+                // (the test's complete() delivers); "on the completion thread, never the submitter's" is asserted on
+                // the threaded trace device and on hardware (battery/errors_test.cpp, EmptySubmissions).
+                if (detail::role() != detail::Role::Delivering || inSubmit_) c->notDelivering = true;
+                markWitness();
+                if (!lastWrites[s].empty()) {
+                    c->readable[s] = 1;
+                    for (uint32_t sl : lastWrites[s]) c->readable[s] &= !raw->readback(sl).empty();
+                }
+                // K::Reject: the owner's verdict on the first segment of the submission that Completed (the event's
+                // outcome is the device's; the rejection makes the segment as a Failed one: gpu.h, SegmentEvent).
+                if (rejectArmed_ && e.completion().outcome == Outcome::Completed) {
+                    rejectArmed_ = false;
+                    c->rejected[s] = 1;
+                    e.reject("the owner's verdict");
+                }
+            }
+        });
+        recs_.push_back(rec);
+        ctr_.push_back(c);
+        enc_.push_back(std::vector<PassEncoder*>(t.g.lists.size(), nullptr));
+        MRec m;
+        m.graph = gi, m.frame = fi;
+        m.out.assign(t.segs, NotYet);
+        m.empty.assign(t.segs, 0);
+        m.wouldFire.assign(t.segs, 0);
+        m.rejected.assign(t.segs, 0);
+        m.begun.assign(t.g.lists.size(), 0);
+        m.ended.assign(t.g.lists.size(), 0);
+        m.bound.assign(mp_.size(), {PS::Empty, -1, 0});
+        if (w_.frames == Frames::PerRecording) {
+            frame->release();
+            frames_[fi].reset();
+            mf_[fi].released = true;
+        }
+        // The prediction: the checks gpu.h lists for record ("Checked at record", Bindings).
+        std::vector<std::pair<std::string, std::string>> reasons;  // (rule, a text its refusal names)
+        std::string why;
+        // gpu.h, Device::record: "a Recording already Refused ..., a frame already released among them".
+        if (w_.frames == Frames::Shared && mf_[fi].released) reasons.push_back({"a released frame", ""});
+        if (t.carries) {
+            const MKept& k = mf_[fi].kept;
+            // gpu.h, Bindings: "a carried slot's key is one the frame's previous recording left kept (a failure, a
+            // rejection or a stop may have dropped it ...)".
+            if (k.valid == No) reasons.push_back({"a carried key the previous recording did not leave kept", ""});
+            if (k.valid == Unknown) why = "record of a graph that carries a slot after " + k.why;
+        }
+        if (t.producedProduct >= 0) {
+            const MProduct& p = mp_[t.producedProduct];
+            // gpu.h, Bindings: "a graph that binds a product produced binds every component of it (refused by the
+            // product's name and the component left out)".
+            if (t.producedComps.size() != w_.products[t.producedProduct].size())
+                reasons.push_back({"a producer of some components", prods_[t.producedProduct]->label()});
+            // gpu.h, Bindings: "a produced slot's product is one nothing has produced or one whose producer failed".
+            if (p.st == PS::Producing || p.st == PS::Complete)
+                reasons.push_back({"a producer of a product being produced or complete", ""});
+            if (p.st == PS::Unknown) why = "record of a producer of a product whose state gpu.h leaves unstated";
+        }
+        if (!why.empty()) {
+            unstated(why + (refused ? " [the core refuses: " + generic(refusal) + "]" : " [the core accepts]"));
+        } else if (refused != !reasons.empty()) {
+            std::string rs;
+            for (auto& [rule, n] : reasons) rs += rule + "; ";
+            disagree("record " + (refused ? "refused (" + refusal + ")" : std::string("accepted")) + ", the model " +
+                     (reasons.empty() ? std::string("accepts") : "refuses: " + rs));
+            return;
+        } else if (refused && reasons.size() == 1 && !reasons[0].second.empty() &&
+                   refusal.find(reasons[0].second) == std::string::npos) {
+            disagree("record refused, but not by the name '" + reasons[0].second + "': " + refusal);
+            return;
+        }
+        if (refused) {
+            // gpu.h, Device::record: "a Recording already Refused with the rule broken (a counted error, delivered by
+            // its onDone)"; onDone: "at once when it had submitted none".
+            if (refusal.empty()) disagree("a recording refused at record names no rule");
+            // gpu.h, Recording::lists: "A recording refused at record has none: lists() is 0, and list() is null."
+            if (rec->lists() != 0 || rec->list(0) != nullptr)
+                disagree("a recording refused at record has lists (" + std::to_string(rec->lists()) + ")");
+            if (d.errorCount() != errs + 1)
+                disagree("a refusal at record counted " + std::to_string(d.errorCount() - errs) + " errors, not one");
+            m.atRecord = true, m.stop = Stop::Refused;
+            // gpu.h, Bindings: "a recording refused at record is not the frame's previous recording": the frame's
+            // kept slots are as they were.
+            mr_.push_back(m);
+            errors_ = d.errorCount();
+            deliverDone();
+            return;
+        }
+        // Accepted: what it binds.
+        if (t.carries) {
+            const MKept& k = mf_[fi].kept;
+            m.carriedWriter = k.writer, m.carriedValid = k.valid == Unknown ? Unknown : Yes;
+            m.carriedReaders = k.readers;
+        }
+        for (size_t s = 0; s < t.segs; ++s)
+            for (int p : t.readsProd[s]) m.bound[p] = {mp_[p].st, mp_[p].producer, mp_[p].gen};
+        if (t.producedProduct >= 0) {
+            MProduct& p = mp_[t.producedProduct];
+            p.st = PS::Producing, p.producer = r, ++p.gen;
+        }
+        if (w_.frames == Frames::Shared) {
+            MKept& k = mf_[fi].kept;
+            if (t.kept >= 0 && t.keeps) {
+                if (t.keptLastWrite >= 0) {
+                    k.valid = Yes, k.writer = {r, t.keptLastWrite}, k.readers.clear();
+                    if (t.keptLastReadAfterWrite >= 0) k.readers.push_back({r, t.keptLastReadAfterWrite});
+                } else {
+                    if (k.valid != Unknown) k.valid = Yes;
+                    if (t.keptLastRead >= 0) k.readers.push_back({r, t.keptLastRead});
+                }
+            } else {
+                k = {};
+            }
+        }
+        mr_.push_back(m);
+        errors_ = d.errorCount();
+        if (!w_.fine && !recordLists(r)) disagree("a live recording's lists did not record whole");
+    }
+
+    bool recordLists(int r) {
+        Recording& rec = *recs_[r];
+        const GraphT& t = w_.graphs[mr_[r].graph];
+        for (uint32_t l = 0; l < t.g.lists.size(); ++l) {
+            List* list = rec.list(l);
+            for (uint32_t p = t.g.lists[l].firstPass; p < t.g.lists[l].firstPass + t.g.lists[l].passCount; ++p)
+                if (!recordPass(*list, t.g, p, nullptr)) return false;
+            if (!list->end()) return false;
+            mr_[r].begun[l] = mr_[r].ended[l] = 1;
+        }
+        return true;
+    }
+    // Records pass p; a compute pass's encoder is ended unless `keep` takes it.
+    static bool recordPass(List& list, const PassGraph& g, uint32_t p, PassEncoder** keep) {
+        switch (g.passes[p].kind) {
+            case PassKind::Compute: {
+                PassEncoder* e = list.compute(p);
+                if (!e) return false;
+                if (keep) *keep = e;
+                else e->end();
+                return true;
+            }
+            case PassKind::Copy: return list.copy(p, 0, 0, 16);
+            case PassKind::Fill: return list.fill(p, 0, 16, 0);
+            case PassKind::Timestamp: return list.timestamp(p);
+            default: return false;
+        }
+    }
+
+    // ---- lists ----
+    void begin(int r, int l) {
+        MRec& m = mr_[r];
+        const GraphT& t = w_.graphs[m.graph];
+        const uint64_t errs = h_->d().errorCount();
+        const uint32_t p = t.g.lists[l].firstPass;
+        PassEncoder* e = nullptr;
+        const bool ok = recordPass(*recs_[r]->list(l), t.g, p, t.g.passes[p].kind == PassKind::Compute ? &e : nullptr);
+        m.begun[l] = 1;
+        enc_[r][l] = e;
+        const bool live = m.stop == Stop::None && !m.failed;
+        // gpu.h, List: passes "are opened in graph order"; the lists "in any order". A live recording's pass opens;
+        // "Opening a pass of a recording that has stopped gives null (false ...) and counts nothing".
+        if (ok != live)
+            disagree(std::string("opening list ") + std::to_string(l) + "'s first pass on a " +
+                     (live ? "live" : "stopped") + " recording " + (ok ? "succeeded" : "failed"));
+        if (h_->d().errorCount() != errs) disagree("opening a pass in order counted an error");
+    }
+    void end(int r, int l) {
+        MRec& m = mr_[r];
+        const bool live = m.stop == Stop::None && !m.failed;
+        if (live && !m.begun[l]) {
+            // gpu.h, List::end: "one with passes not yet recorded is refused (false, a counted error, and the recording
+            // Refused)".
+            const uint64_t errs = h_->d().errorCount();
+            const bool ok = recs_[r]->list(l)->end();
+            m.begun[l] = m.ended[l] = 1;
+            if (ok) return disagree("ending a list with its pass not recorded returned true");
+            if (h_->d().errorCount() != errs + 1)
+                return disagree("ending a list with its pass not recorded counted " +
+                                std::to_string(h_->d().errorCount() - errs) + " errors, not one");
+            errors_ = h_->d().errorCount();
+            m.stop = Stop::Refused;
+            stopped(r);
+            deliverDone();
+            return;
+        }
+        if (PassEncoder* e = enc_[r][l]) {
+            // gpu.h, PassEncoder::address: "Zero ... once the recording has stopped".
+            const uint64_t a = e->address(0);
+            if (live && a == 0) disagree("an open pass of a live recording gave address 0");
+            if (!live && a != 0) disagree("an open pass of a stopped recording gave a non-zero address");
+            e->end();
+            enc_[r][l] = nullptr;
+        }
+        const bool ok = recs_[r]->list(l)->end();
+        m.ended[l] = 1;
+        // gpu.h, Recording: a list of a stopped recording "touch[es] nothing freed. The list's end() then returns false".
+        if (ok != live)
+            disagree(std::string("ending a list of a ") + (live ? "live" : "stopped") + " recording returned " +
+                     (ok ? "true" : "false"));
+        if (!live && m.failed && m.stop == Stop::None)
+            unstated("a list ended after a segment of its recording failed (the recording's state is unstated)");
+    }
+    void openWrong(int r) {
+        MRec& m = mr_[r];
+        const uint64_t errs = h_->d().errorCount();
+        PassEncoder* e = recs_[r]->list(0)->compute(w_.graphs[m.graph].g.lists[0].firstPass);
+        m.begun[0] = 1;  // nothing more of list 0 is generated
+        m.ended[0] = 1;
+        // gpu.h, List: "Opening a pass out of order, or with record-time arguments that contradict its declaration, is
+        // refused (null, a counted error, and the recording Refused)".
+        if (e) disagree("a pass opened against its declaration was not refused");
+        if (h_->d().errorCount() != errs + 1)
+            disagree("a pass opened against its declaration counted " + std::to_string(h_->d().errorCount() - errs) +
+                     " errors, not one");
+        errors_ = h_->d().errorCount();
+        m.stop = Stop::Refused;
+        stopped(r);
+        deliverDone();
+    }
+
+    // ---- submit ----
+    // Whether the core's state at submit says segment `w` failed or will never be written: it completed Failed or
+    // Invalidated, it will never be submitted, it was found empty (now, or at an earlier submit not yet delivered).
+    bool knownBad(const SegRef& w, const std::vector<int>& next, const std::set<std::pair<int, int>>& emptyHere) const {
+        if (w.rec < 0) return false;
+        const MRec& x = mr_[w.rec];
+        const int8_t o = x.out[w.seg];
+        return o == OFailed || o == OInvalidated || (closedEarly(x) && next[w.rec] <= w.seg) || x.empty[w.seg] ||
+               emptyHere.count({w.rec, w.seg});
+    }
+
+    Prediction predictSubmit(const std::vector<SegRef>& refs) const {
+        Prediction pr;
+        std::vector<int> next(mr_.size());
+        for (size_t r = 0; r < mr_.size(); ++r) next[r] = mr_[r].next;
+        std::set<std::pair<int, int>> emptyHere;
+        std::set<int> emptyRecs;
+        auto refuse = [&](int r, std::string name = {}) {
+            if (pr.verdict != Verdict::Refuse) pr.verdict = Verdict::Refuse, pr.offender = r;
+            if (!name.empty()) pr.names.push_back(std::move(name));
+        };
+        for (const SegRef& ref : refs) {
+            const MRec& m = mr_[ref.rec];
+            const GraphT& t = w_.graphs[m.graph];
+            const uint32_t s = uint32_t(ref.seg);
+            // What the caller could know comes first, and is a counted refusal (gpu.h, beside Outcome). Device::submit:
+            // out of order, already submitted, of a recording that has stopped; "with a list not ended".
+            if (m.stop != Stop::None || m.failed || next[ref.rec] >= int(t.segs) || ref.seg != next[ref.rec]) {
+                refuse(ref.rec);
+                pr.emptyBeforeRefusal = !emptyHere.empty();
+                return pr;
+            }
+            if (w_.fine)
+                for (size_t l = 0; l < t.g.lists.size(); ++l)
+                    if (t.listSeg[l] == s && !m.ended[l]) refuse(ref.rec);
+            // gpu.h, Outcome: a segment the layer knows at submit will be Invalidated runs nothing. The check's set
+            // (one principle: the core's state at submit says a thing it is bound to is failed or will never be
+            // written): a dependency's segment completed Failed or Invalidated, will never be submitted, or is empty
+            // earlier in this submission; an earlier segment of its own recording is empty in this submission; a
+            // product it reads was bound in a generation the product's state marks Failed (replaced or not).
+            bool empty = emptyRecs.count(ref.rec) > 0;
+            bool viaHere = empty;  // empty through an earlier empty segment of this submission
+            const bool usesCarried = t.carries && (t.rd[s][t.kept] || t.wr[s][t.kept]);
+            if (usesCarried) {
+                const SegRef wtr = m.carriedWriter;
+                // Device::submit: "reading a product or carried slot whose last writing segment has not been submitted
+                // (and will be)". The carried side has no failed state for a write still in flight: such a dependent
+                // runs, and is Invalidated at its completion.
+                if (knownBad(wtr, next, emptyHere)) empty = true, viaHere |= emptyHere.count({wtr.rec, wtr.seg}) > 0;
+                else if (wtr.rec >= 0 && next[wtr.rec] <= wtr.seg) refuse(ref.rec, "carried slot");
+            }
+            // Synchronisation: a segment "that writes a carried slot before the slot's last writing segment and every
+            // earlier graph's segment that reads what the slot holds are submitted is refused"; "a reader whose
+            // recording stopped before submitting it never runs, and does not count".
+            if (pr.verdict != Verdict::Refuse && t.carries && t.keptFirstWrite == int(s))
+                for (const SegRef& q : m.carriedReaders)
+                    if (!closedEarly(mr_[q.rec]) && next[q.rec] <= q.seg && !emptyHere.count({q.rec, q.seg})) {
+                        refuse(ref.rec, recs_[q.rec] ? "recording " + std::to_string(recs_[q.rec]->id()) : "carried slot");
+                        break;
+                    }
+            // Device::submit: "writing a carried Readback slot before the onSegment hook of the segment holding its
+            // last earlier write has returned"; a write that will never be submitted has no hook to wait for. (Either
+            // name may be the refusal's where the overwrite's readers are not submitted either.)
+            if (t.carries && t.keptReadback && t.wr[s][t.kept]) {
+                const SegRef wtr = m.carriedWriter;
+                if (wtr.rec >= 0 && next[wtr.rec] > wtr.seg && mr_[wtr.rec].out[wtr.seg] == NotYet)
+                    refuse(ref.rec, "carried Readback slot");
+                if (wtr.rec >= 0 && next[wtr.rec] <= wtr.seg && closedEarly(mr_[wtr.rec]))
+                    pr.readbackNeverWritten = true;
+            }
+            for (int p : t.readsProd[s]) {
+                const auto [bst, x, gen] = m.bound[p];
+                const std::string label = "prod" + std::to_string(p);
+                if (bst == PS::Complete) continue;
+                // ProductState: "A reader recorded while the product is Empty names no producer ...: its segment is
+                // refused at submit by the product's name".
+                if (bst == PS::Empty) {
+                    refuse(ref.rec, label);
+                    pr.notNamed = "before its producer";
+                    continue;
+                }
+                // "A reader recorded while the product is Failed names no producer, so its segment is refused at
+                // submit, by the product's name".
+                if (bst == PS::Failed) {
+                    refuse(ref.rec, label);
+                    continue;
+                }
+                // Producing: "submitted after the producer failed it is accepted and Invalidated, ... whether or not a
+                // new producer has begun; so is one whose producer stopped before submitting the product's last
+                // write" (empty: the bound generation is Failed in the product's state, or its last write known bad).
+                const int last = w_.graphs[mr_[x].graph].lastProdSeg;
+                const bool failedGen = mp_[p].gen != gen || (w_.failedGenerationEmpty && mp_[p].st == PS::Failed);
+                if (failedGen || knownBad({x, last}, next, emptyHere)) {
+                    empty = true;
+                    viaHere |= !failedGen && emptyHere.count({x, last}) > 0;
+                    if (mp_[p].gen == gen && mp_[p].st == PS::Failed && !knownBad({x, last}, next, emptyHere))
+                        pr.failedGenKey = true;
+                    continue;
+                }
+                if (mp_[p].gen == gen && mp_[p].st == PS::Failed) pr.wouldFire.push_back(ref);  // comparison run
+                if (next[x] <= last) refuse(ref.rec, label);
+            }
+            if (pr.verdict == Verdict::Refuse) {
+                pr.emptyBeforeRefusal = !emptyHere.empty() || empty;
+                return pr;
+            }
+            if (empty) {
+                if (viaHere) pr.cascade = true;
+                emptyHere.insert({ref.rec, ref.seg});
+                emptyRecs.insert(ref.rec);
+                pr.empty.push_back(ref);
+            }
+            ++next[ref.rec];
+        }
+        return pr;
+    }
+
+    void submit(const std::vector<SegRef>& refs) {
+        Device& d = h_->d();
+        const Prediction pr = predictSubmit(refs);
+        std::vector<SegmentRef> real;
+        for (const SegRef& r : refs) real.push_back({recs_[r.rec], uint32_t(r.seg)});
+        std::vector<RecordingState> before;
+        for (const SegRef& r : refs) before.push_back(recs_[r.rec]->state());
+        const uint64_t errs = d.errorCount();
+        inSubmit_ = true;
+        const Serial s = d.submit(real);
+        inSubmit_ = false;
+        h_->noteSubmissions();
+        const bool accepted = s != 0;
+        Verdict v = pr.verdict;
+        if (v == Verdict::Unstated) {
+            unstated(pr.unstated + (accepted ? " [the core accepts]" : " [the core refuses: " + generic(refusalOf(refs)) + "]"));
+            v = accepted ? Verdict::Accept : Verdict::Refuse;
+        } else if (accepted != (v == Verdict::Accept)) {
+            disagree(std::string("submit ") + (accepted ? "accepted" : "refused (" + refusalOf(refs) + ")") +
+                     ", the model " + (v == Verdict::Accept ? "accepts" : "refuses"));
+            return;
+        }
+        if (!accepted) {
+            int off = pr.offender, actual = -1;
+            for (size_t i = 0; i < refs.size() && actual < 0; ++i)
+                if (before[i] == RecordingState::Recording && recs_[refs[i].rec]->state() == RecordingState::Refused)
+                    actual = refs[i].rec;
+            if (actual >= 0 && actual != off) {
+                if (pr.verdict != Verdict::Unstated && off >= 0)
+                    return disagree("submit refused " + recName(actual) + ", the model refuses " + recName(off) + " (" +
+                                    refusalOf(refs) + ")");
+                off = actual;
+            }
+            if (off < 0) off = refs.front().rec;
+            const std::string why = recs_[off]->refusal();
+            MRec& m = mr_[off];
+            const bool wasLive = m.stop == Stop::None && !m.failed && m.next < int(w_.graphs[m.graph].segs);
+            if (pr.verdict == Verdict::Refuse && off == pr.offender && !pr.names.empty()) {
+                bool named = false;
+                std::string all;
+                for (const std::string& n : pr.names) named |= why.find(n) != std::string::npos, all += "'" + n + "' ";
+                if (!named) return disagree("submit refused, but by none of the names " + all + ": " + why);
+                if (!pr.notNamed.empty() && why.find(pr.notNamed) != std::string::npos)
+                    return disagree("submit refused with a text that holds '" + pr.notNamed + "': " + why);
+            }
+            // gpu.h, Device::submit: "Zero when a segment cannot be submitted. Of a recording that has stopped (Refused
+            // or Dropped), no error is counted and nothing changes ... Otherwise an error is counted against the
+            // offending recording and its refusal() names the rule; one still Recording is Refused, and a Submitted or
+            // Done one keeps its state".
+            const RecordingState after = recs_[off]->state();
+            RecordingState was = before[0];
+            for (size_t i = 0; i < refs.size(); ++i)
+                if (refs[i].rec == off) was = before[i];
+            const bool stoppedBefore = m.stop != Stop::None;
+            const uint64_t counted = d.errorCount() - errs;
+            if (stoppedBefore) {
+                if (counted != 0 || after != was)
+                    return disagree(std::string("a submit of a stopped recording (") + rsName(was) + ") counted " +
+                                    std::to_string(counted) + " errors and left it " + rsName(after));
+            } else {
+                if (why.empty()) return disagree("submit refused, and the offending recording names no refusal");
+                if (counted != 1)
+                    return disagree("a refused submit counted " + std::to_string(counted) + " errors, not one");
+                const RecordingState want = wasLive ? RecordingState::Refused : was;
+                if (after != want)
+                    return disagree(std::string("a refused submit left the offending recording ") + rsName(after) +
+                                    ", the model " + rsName(want));
+            }
+            errors_ = d.errorCount();
+            if (wasLive) {
+                m.stop = Stop::Refused;
+                stopped(off);
+            }
+            if (pr.emptyBeforeRefusal && !stoppedBefore)
+                reached("precedence: a counted refusal in a submission where a segment would have been empty");
+            deliverDone();
+            return;
+        }
+        if (d.errorCount() != errs) return disagree("an accepted submit counted an error");
+        for (const SegRef& r : refs) ++mr_[r.rec].next;
+        // gpu.h, Outcome: an empty segment's consequences are known at submit: a product it would have produced is
+        // Failed, a slot it would have kept is not kept, its recording with segments left is Refused (no error).
+        for (const SegRef& r : pr.empty) {
+            mr_[r.rec].empty[r.seg] = 1;
+            const bool left = mr_[r.rec].next < int(w_.graphs[mr_[r.rec].graph].segs);
+            markBad(r.rec, uint32_t(r.seg));
+            reached("a segment accepted as already Invalidated");
+            if (left) reached("an empty segment with segments left: its recording Refused, no error counted");
+        }
+        for (const SegRef& r : pr.wouldFire) mr_[r.rec].wouldFire[r.seg] = 1;
+        if (pr.cascade) reached("empty through an earlier empty segment of the same submission");
+        if (pr.readbackNeverWritten)
+            reached("an overwrite of a carried Readback slot whose last write will never be submitted");
+        if (pr.failedGenKey) reached("a reader of a generation Failed in the product's state, not replaced: empty");
+        for (const SegRef& r : pr.empty)
+            if (refs.size() == 1 && w_.graphs[mr_[r.rec].graph].readsProd[r.seg].size() &&
+                [&] {
+                    for (int p : w_.graphs[mr_[r.rec].graph].readsProd[r.seg]) {
+                        const int x = std::get<1>(mr_[r.rec].bound[p]);
+                        if (x >= 0 && std::count(mr_[x].empty.begin(), mr_[x].empty.end(), 1)) return true;
+                    }
+                    return false;
+                }())
+                reached("a reader of a producer emptied at an earlier submit, submitted alone: empty");
+        const bool allEmpty = pr.empty.size() == refs.size();
+        if (allEmpty) reached("a submission of empty segments alone (on the device with no lists)");
+        else if (!pr.empty.empty()) reached("a submission of empty and non-empty segments");
+        mpending_.push_back({refs, allEmpty});
+    }
+    std::string refusalOf(const std::vector<SegRef>& refs) const {
+        std::string s;
+        for (const SegRef& r : refs)
+            if (!recs_[r.rec]->refusal().empty()) s += recName(r.rec) + ": " + recs_[r.rec]->refusal() + "; ";
+        return s;
+    }
+
+    // ---- completion ----
+    // A segment that failed or was invalidated, at its completion or (empty) at its submit. gpu.h, SegmentEvent: "a
+    // product whose last write lies in that segment or a later one of the recording is Failed, and a kept slot whose
+    // last write lies there is no longer kept; ... no more are submitted"; RecordingState: Refused when it has segments
+    // not yet submitted (no error counted).
+    void markBad(int r, uint32_t s) {
+        MRec& m = mr_[r];
+        const GraphT& t = w_.graphs[m.graph];
+        m.failed = true;
+        if (m.stop == Stop::None && m.next < int(t.segs)) m.stop = Stop::Refused;
+        if (t.producedProduct >= 0) {
+            MProduct& p = mp_[t.producedProduct];
+            if (p.producer == r && (p.st == PS::Producing || p.st == PS::Unknown) && int(s) <= t.lastProdSeg)
+                p.st = PS::Failed;
+        }
+        if (w_.frames == Frames::Shared) {
+            MKept& k = mf_[m.frame].kept;
+            if (k.writer.rec == r && k.writer.seg >= int(s)) k.valid = No;
+        }
+        stopped(r);
+    }
+
+    void complete(bool fail, bool reject = false, bool byMark = false) {
+        const MSub sub = mpending_.front();
+        mpending_.pop_front();
+        rejectArmed_ = reject;
+        if (byMark) {
+            // K::CompleteByMark: the completing thread is held after marking the submission finished, before it pumps;
+            // mark() on this thread delivers it (every hook here), and the held thread then finds nothing to deliver.
+            // Every hook from here until the completer is joined is the witness's: one on another thread is a
+            // delivery the completer made, and mark() must have delivered (a hook on this thread) before it returns.
+            detail::Core& core = detail::coreOf(h_->d());
+            markThread_ = std::this_thread::get_id();
+            hooksByMark_ = 0, notByMark_ = false, byMark_ = true;
+            core.armPark(detail::Core::ParkPoint::Finished);
+            std::thread completer([&] { h_->complete(fail, fail ? "the device's verdict" : ""); });
+            const bool parked = core.waitParked(detail::Core::ParkPoint::Finished, 10000);
+            uint64_t byMark = 0;
+            if (parked) {
+                h_->d().mark();
+                byMark = hooksByMark_;
+            }
+            core.releasePark(detail::Core::ParkPoint::Finished);
+            completer.join();
+            byMark_ = false;
+            if (!parked) return disagree("the completing thread never reached the gap before its delivery");
+            if (!byMark) return disagree("mark() returned without delivering the finished submission (no hook on it)");
+            if (notByMark_) return disagree("a hook of the submission mark() was to take ran on its completing thread");
+            reached("a completion delivered by mark() while its completing thread waited before its own delivery");
+        } else {
+            h_->complete(fail, fail ? "the device's verdict" : "");
+        }
+        rejectArmed_ = false;
+        // gpu.h, trace.h: a failed completion is "counted as one error against it".
+        if (fail) ++errors_;
+        deliver(sub, fail, reject);
+        deliverDone();
+    }
+    void deliver(const MSub& sub, bool fail, bool reject = false) {
+        for (const SegRef& ref : sub.refs) {
+            MRec& m = mr_[ref.rec];
+            const GraphT& t = w_.graphs[m.graph];
+            const uint32_t s = uint32_t(ref.seg);
+            int8_t out = OCompleted;
+            auto worse = [&](const SegRef& wr) -> int8_t {  // what a read of a write's result makes of this segment
+                if (wr.rec < 0) return OCompleted;
+                const int8_t o = mr_[wr.rec].out[wr.seg];
+                if (o == OFailed || o == OInvalidated || mr_[wr.rec].empty[wr.seg]) return OInvalidated;
+                if (o == NotYet && mr_[wr.rec].failed && mr_[wr.rec].next <= wr.seg) return OInvalidated;  // never runs
+                if (o == OUnknown || o == NotYet) return OUnknown;
+                return OCompleted;
+            };
+            bool ownBad = false;  // an earlier segment of its own recording failed, was invalidated, or was empty
+            for (uint32_t s2 = 0; s2 < s; ++s2) ownBad |= m.out[s2] == OFailed || m.out[s2] == OInvalidated || m.empty[s2];
+            // gpu.h, Outcome: Invalidated: "it read a product or an upload, or used a carried slot (read it or wrote
+            // it), whose last writer failed, was rejected, was invalidated or will never run ...; or an earlier
+            // segment of its own recording failed, was rejected or was invalidated"; and an empty segment.
+            if (fail) out = OFailed;
+            else if (m.empty[s] || ownBad) out = OInvalidated;
+            else {
+                if (t.carries && (t.rd[s][t.kept] || t.wr[s][t.kept])) out = std::max<int8_t>(out, worse(m.carriedWriter));
+                for (int p : t.readsProd[s]) {
+                    const auto [bst, x, gen] = m.bound[p];
+                    if (bst != PS::Producing) continue;
+                    out = std::max<int8_t>(out, worse({x, w_.graphs[mr_[x].graph].lastProdSeg}));
+                }
+                if (out == OUnknown || m.stateAdopted) out = OUnknown;
+            }
+            // Where the model cannot say, the core's outcome is adopted (it was delivered inside the completion).
+            if (out == OUnknown && ctr_[ref.rec]->outcome[s] >= 0) out = int8_t(ctr_[ref.rec]->outcome[s]);
+            // gpu.h, SegmentEvent::reject: "A rejected segment is as a Failed one"; the hooks of one submission run in
+            // the order of its segments, each outcome settled after every earlier hook returned. The owner rejects the
+            // first that Completed; its event carries the device's outcome, Completed.
+            if (reject && out == OCompleted) {
+                reject = false;
+                m.rejected[s] = 1;
+                out = OFailed;
+                reached("a segment its owner rejected");
+            }
+            if (m.rejected[s] != uint8_t(ctr_[ref.rec]->rejected[s]))
+                return disagree(recName(ref.rec) + "'s segment " + std::to_string(s) +
+                                (m.rejected[s] ? " was not rejected by its hook, the model's first Completed segment"
+                                               : " was rejected by its hook, not the model's first Completed segment"));
+            m.out[s] = out;
+            ++m.completed;
+            // The comparison run: a read the Failed generation's key would have emptied ends Invalidated on the path
+            // a dependency found bad at completion takes.
+            if (m.wouldFire[s] && !fail) {  // a device fault on the segment itself is the ordinary verdict
+                reached("comparison: a read the Failed generation's key would have emptied, run instead");
+                if (ctr_[ref.rec]->outcome[s] != int(Outcome::Invalidated))
+                    return disagree(recName(ref.rec) + "'s segment " + std::to_string(s) +
+                                    ", which the Failed generation's key would have emptied, ran and ended " +
+                                    (ctr_[ref.rec]->outcome[s] < 0 ? std::string("without an event")
+                                                                   : outcomeName(Outcome(ctr_[ref.rec]->outcome[s]))));
+            }
+            if (out == OFailed || out == OInvalidated) {
+                if (!m.empty[s]) markBad(ref.rec, s);  // an empty one's consequences were settled at its submit
+                else m.failed = true;
+            } else if (out == OCompleted && t.producedProduct >= 0 && int(s) == t.lastProdSeg) {
+                // gpu.h, ProductState::Producing: "complete when the segment holding its last write settles".
+                MProduct& p = mp_[t.producedProduct];
+                if (p.producer == ref.rec && (p.st == PS::Producing || p.st == PS::Unknown)) p.st = PS::Complete;
+            } else if (out == OUnknown && t.producedProduct >= 0 && mp_[t.producedProduct].producer == ref.rec) {
+                mp_[t.producedProduct].st = PS::Unknown;
+            }
+        }
+    }
+
+    // ---- drop and release ----
+    void drop(int r, bool release) {
+        MRec& m = mr_[r];
+        const GraphT& t = w_.graphs[m.graph];
+        const uint64_t errs = h_->d().errorCount();
+        if (release) {
+            recs_[r].reset();
+            for (auto& e : enc_[r]) e = nullptr;  // its lists go with it
+            m.handle = false;
+        } else {
+            recs_[r]->drop();
+        }
+        const bool live = m.stop == Stop::None && !m.failed && m.next < int(t.segs);
+        // gpu.h, Recording::drop: "Abandons the recording before its last segment is submitted ... A recording whose
+        // last handle is released before it is over is dropped".
+        if (live) {
+            m.stop = Stop::Dropped;
+            stopped(r);
+        }  // gpu.h, Recording::drop: "A drop once its last segment is submitted changes nothing."
+        if (h_->d().errorCount() != errs) {
+            unstated("a drop or a last handle's release counted an error");
+            errors_ = h_->d().errorCount();
+        }
+        deliverDone();
+    }
+
+    void resize(int p) {
+        const bool ok = prods_[p]->resize(0, 256);
+        const PS st = mp_[p].st;
+        // gpu.h, Product::resize: "Failed (or Empty): a component's new size ... New memory at once"; false only for
+        // want of room, the device's refusal, or zero bytes.
+        // and "false, changing nothing, while the product is Producing or Complete".
+        if (ok != (st == PS::Failed || st == PS::Empty))
+            disagree(std::string("resize of a ") + psName(st) + " product returned " + (ok ? "true" : "false"));
+    }
+
+    // ---- native lists at the hooks ----
+    // What may hold a native list once the operation has done its part: the lists of every segment submitted (the
+    // trace device keeps each submission's record, native lists included, for the device's life: trace.h,
+    // nativeListsAlive), and the other lists of a recording whose caller still holds it. Inside a hook the operation
+    // runs (an onDone; a room waiter, which runs where a frame's or a product's memory is credited back), more native
+    // lists alive than these is memory given back while a native list a released recording held may name it (gpu.h,
+    // "A recording's lifetime as its lists see it": its lists go with its last handle, "their native recordings
+    // discarded first").
+    void allowLists(const Op& o) {
+        allowed_ = submittedLists(true);
+        for (size_t r = 0; r < mr_.size(); ++r) {
+            const MRec& m = mr_[r];
+            if (!m.handle || (o.k == K::Release && o.a == int(r))) continue;
+            const GraphT& t = w_.graphs[m.graph];
+            for (size_t l = 0; l < t.g.lists.size(); ++l) allowed_ += int(t.listSeg[l]) >= m.next;
+        }
+    }
+    // The lists of submitted segments the device's records hold: an empty segment's are held by the core until its
+    // delivery (`undelivered`), never by the device.
+    uint64_t submittedLists(bool undelivered = false) const {
+        uint64_t n = 0;
+        for (const MRec& m : mr_) {
+            const GraphT& t = w_.graphs[m.graph];
+            for (size_t l = 0; l < t.g.lists.size(); ++l) {
+                const int s = int(t.listSeg[l]);
+                if (s < m.next && (!m.empty[s] || (undelivered && m.out[s] == NotYet))) ++n;
+            }
+        }
+        return n;
+    }
+    void armWaiters() {
+        Budget* budgets[2] = {&h_->d().frameBudget(), &h_->d().derivedBudget()};
+        for (int i = 0; i < 2; ++i) {
+            if (waiting_[i]) continue;
+            waiting_[i] = true;
+            Budget* b = budgets[i];
+            b->whenRoom(b->roomEpoch(), [this, b, i]() {
+                waiting_[i] = false;
+                hookCheck("in a room waiter of budget " + b->name());
+            });
+        }
+    }
+    void hookCheck(const std::string& where) {
+        if (dying_ || !h_) return;
+        const uint64_t alive = h_->trace().nativeListsAlive();
+        if (alive > allowed_)
+            disagree(where + ", " + std::to_string(alive) + " native lists are alive, and at most " +
+                     std::to_string(allowed_) + " may be");
+    }
+
+    // ---- what is checked after every operation ----
+    void checkState() {
+        auto& t = h_->trace();
+        if (t.lifetimeViolations() != 0) return disagree("lifetime violation: " + t.lastLifetimeViolation());
+        if (t.badFrees() != 0) return disagree("the core freed an allocation that was not alive");
+        if (detail::budgetUnderruns(h_->d()) != 0) return disagree("a budget was credited past what it had charged");
+        const size_t realPending = mpending_.size();
+        if (t.pending().size() != realPending)
+            return disagree(std::to_string(t.pending().size()) + " submissions pending on the device, the model has " +
+                            std::to_string(realPending));
+        if (h_->d().errorCount() != errors_)
+            return disagree("the device counted " + std::to_string(h_->d().errorCount()) + " errors, the model " +
+                            std::to_string(errors_));
+        for (size_t r = 0; r < mr_.size(); ++r) {
+            MRec& m = mr_[r];
+            const Counters& c = *ctr_[r];
+            const GraphT& g = w_.graphs[m.graph];
+            // gpu.h, Recording::onDone: "Called once after the last of them".
+            if (c.done != m.onDone)
+                return disagree(recName(int(r)) + "'s onDone delivered " + std::to_string(c.done) + " times, the model " +
+                                std::to_string(m.onDone));
+            for (uint32_t s = 0; s < g.segs; ++s) {
+                const int want = m.out[s] == NotYet ? 0 : 1;
+                if (c.events[s] != want)
+                    return disagree(recName(int(r)) + "'s segment " + std::to_string(s) + " had " +
+                                    std::to_string(c.events[s]) + " onSegment events, the model " + std::to_string(want));
+                const int8_t seen = m.rejected[s] ? OCompleted : m.out[s];  // the event's: the device's outcome
+                if (want && m.out[s] != OUnknown && c.outcome[s] != seen)
+                    return disagree(recName(int(r)) + "'s segment " + std::to_string(s) + " ended " +
+                                    outcomeName(Outcome(c.outcome[s])) + ", the model " +
+                                    outcomeName(Outcome(seen)));
+                if (want && m.out[s] == OUnknown && c.outcome[s] >= 0) m.out[s] = int8_t(c.outcome[s]);
+                if (c.settledInHook[s])
+                    return disagree(recName(int(r)) + "'s segment " + std::to_string(s) +
+                                    " was settled inside its own onSegment hook");
+                // Settled at its delivery and not before, an empty one's included.
+                if (recs_[r] && int(s) < m.next && recs_[r]->settled(s) != (m.out[s] != NotYet))
+                    return disagree(recName(int(r)) + "'s segment " + std::to_string(s) +
+                                    (m.out[s] != NotYet ? " is not settled after its event" : " is settled before its event"));
+            }
+            if (c.notDelivering)
+                return disagree(recName(int(r)) + "'s segment hook ran outside the Delivering role, or inside a submit");
+            // gpu.h, Recording::onDone: "its outcome is the recording's worst" (Failed over Invalidated over
+            // Completed), for one that was not stopped.
+            if (c.done == 1 && m.stop == Stop::None && m.next > 0) {
+                int8_t worst = OCompleted;
+                bool known = true;
+                for (int s = 0; s < m.next; ++s) {
+                    const int8_t o = m.out[s];
+                    if (o == OUnknown || o == NotYet) known = false;
+                    else if (o == OFailed) worst = OFailed;
+                    else if (o == OInvalidated && worst != OFailed) worst = OInvalidated;
+                }
+                if (known && c.doneOutcome != worst)
+                    return disagree(recName(int(r)) + "'s onDone outcome was " + outcomeName(Outcome(c.doneOutcome)) +
+                                    ", the recording's worst " + outcomeName(Outcome(worst)));
+                bool rejectedThenEmpty = false;
+                for (int s = 0; s < m.next; ++s)
+                    for (int s2 = s + 1; s2 < m.next; ++s2) rejectedThenEmpty |= m.rejected[s] && m.empty[s2];
+                if (rejectedThenEmpty) reached("onDone of a recording with a rejected segment and a later empty one");
+            }
+            if (!recs_[r]) continue;
+            // gpu.h, Recording::readback: "only when every submission that wrote it has completed and none failed or
+            // was invalidated. Readable inside the onSegment hook of the segment that holds its last write";
+            // Recording::timestamp: "once the segment that wrote it has Completed".
+            for (uint32_t s = 0; s < g.segs; ++s) {
+                if (c.readable[s] < 0 || m.out[s] == NotYet || m.out[s] == OUnknown) continue;
+                bool want = true;
+                // Read inside the hook, before its own verdict: a segment its hook rejected was Completed there.
+                for (uint32_t s2 = 0; s2 <= s; ++s2)
+                    want = want && (m.out[s2] == OCompleted || (s2 == s && m.rejected[s2]));
+                if ((c.readable[s] == 1) != want)
+                    return disagree(recName(int(r)) + "'s Readback slot last written in segment " + std::to_string(s) +
+                                    (want ? " was not readable in its hook" : " was readable in its hook") +
+                                    ", the segment " + (want ? "Completed" : "not Completed"));
+            }
+            for (uint32_t s = 0; s < g.segs; ++s)
+                for (uint32_t l = g.g.segments[s].firstList; l < g.g.segments[s].firstList + g.g.segments[s].listCount; ++l)
+                    for (uint32_t p = g.g.lists[l].firstPass; p < g.g.lists[l].firstPass + g.g.lists[l].passCount; ++p)
+                        if (g.g.passes[p].kind == PassKind::Timestamp &&
+                            recs_[r]->timestamp(p).has_value() != (m.out[s] == OCompleted))
+                            return disagree(recName(int(r)) + "'s timestamp " + std::to_string(p) +
+                                            (m.out[s] == OCompleted ? " has no value" : " has a value") +
+                                            ", its segment " + std::to_string(s) + " not Completed or Completed");
+            const RecordingState st = recs_[r]->state();
+            const bool quiet = m.completed == m.next;
+            std::vector<RecordingState> ok;
+            if (m.stateAdopted) continue;
+            // gpu.h, RecordingState: "Refused and Dropped are terminal and say why the recording stopped; Done is
+            // reached only from Submitted. A recording a segment of which failed or was rejected is Refused when it has
+            // segments not yet submitted ...; with every segment submitted it stays Submitted, and is Done at its last
+            // segment's completion."
+            if (m.stop == Stop::Refused) {
+                ok = {RecordingState::Refused};
+            } else if (m.stop == Stop::Dropped) {
+                ok = {RecordingState::Dropped};
+            } else if (m.failed && m.next < int(g.segs)) {
+                ok = {RecordingState::Refused};
+            } else if (m.next < int(g.segs)) {
+                ok = {RecordingState::Recording};
+            } else {
+                ok = {quiet ? RecordingState::Done : RecordingState::Submitted};
+            }
+            if (std::find(ok.begin(), ok.end(), st) == ok.end()) {
+                std::string want;
+                for (RecordingState x : ok) want += std::string(want.empty() ? "" : " or ") + rsName(x);
+                return disagree(recName(int(r)) + " is " + rsName(st) + ", the model " + want);
+            }
+            if ((m.stop == Stop::Refused) != (st == RecordingState::Refused || !recs_[r]->refusal().empty()) &&
+                m.stop == Stop::Refused && recs_[r]->refusal().empty())
+                return disagree(recName(int(r)) + " was refused and names no refusal");
+        }
+        for (size_t p = 0; p < mp_.size(); ++p) {
+            if (!prods_[p]) continue;
+            const PS st = fromProductState(prods_[p]->state());
+            if (mp_[p].st == PS::Unknown) {
+                unstated(std::string("a product's state after its producer stopped before submitting its last write (") +
+                         psName(st) + ")");
+                mp_[p].st = st;
+            } else if (st != mp_[p].st) {
+                return disagree("prod" + std::to_string(p) + " is " + psName(st) + ", the model " + psName(mp_[p].st));
+            }
+        }
+        // Stored histories bounded (the plan's item as ruled): the readers of a kept slot a frame retains (its kept
+        // slots' and its live recordings' bindings', detail::retainedReaders) are at most the readers since the last
+        // write, one per recording, plus those an overwrite binds; the core prunes them at the next record.
+        if (w_.frames == Frames::Shared)
+            for (size_t f = 0; f < mf_.size(); ++f) {
+                auto fr = weakFrames_[f].lock();
+                if (!fr) continue;
+                const size_t held = detail::retainedReaders(*fr);
+                // since: the readers of what the slot holds since its last write, one per recording, and those an
+                // overwrite binds (a graph that only reads the slot binds none: it passes them on through the frame).
+                size_t pending = 0, since = mf_[f].kept.readers.size();
+                auto counts = [&](const SegRef& q) { return !closedEarly(mr_[q.rec]) && mr_[q.rec].next <= q.seg; };
+                for (const SegRef& q : mf_[f].kept.readers) pending += counts(q);
+                for (size_t r = 0; r < mr_.size(); ++r) {
+                    const GraphT& t = w_.graphs[mr_[r].graph];
+                    if (!(recs_[r] || mr_[r].completed < mr_[r].next) || !t.carries || t.keptFirstWrite < 0) continue;
+                    since += mr_[r].carriedReaders.size();
+                    for (const SegRef& q : mr_[r].carriedReaders) pending += counts(q);
+                }
+                if (held > since)
+                    return disagree("the frame retains " + std::to_string(held) + " readers of kept slots, more than " +
+                                    std::to_string(since) + " since the last write (" + std::to_string(pending) +
+                                    " of them pending)");
+            }
+    }
+
+    const World& w_;
+    Shared& sh_;
+    std::unique_ptr<Harness> h_;
+    std::vector<std::shared_ptr<Recording>> recs_;
+    std::vector<std::shared_ptr<Counters>> ctr_;
+    std::vector<std::vector<PassEncoder*>> enc_;
+    std::vector<std::shared_ptr<Frame>> frames_;
+    std::vector<std::weak_ptr<Frame>> weakFrames_;
+    std::vector<std::shared_ptr<Product>> prods_;
+    std::vector<MRec> mr_;
+    std::vector<MFrame> mf_;
+    std::vector<MProduct> mp_;
+    std::deque<MSub> mpending_;
+    uint64_t errors_ = 0;
+    uint64_t used0_[4] = {};
+    uint64_t live0_ = 0;
+    std::vector<std::string> seq_;
+    size_t opsInPrefix_ = 0;
+    bool closing_ = false;
+    bool dying_ = false, waiting_[2] = {false, false};
+    bool rejectArmed_ = false;  // K::Reject: the next Completed segment's hook rejects it
+    bool inSubmit_ = false;     // inside Device::submit: no hook runs there under Derived
+    // K::CompleteByMark: mark() on this thread is delivering; a hook seen elsewhere meanwhile is a delivery the held
+    // completer made.
+    std::atomic<bool> byMark_{false}, notByMark_{false};
+    std::atomic<uint64_t> hooksByMark_{0};
+    std::thread::id markThread_;
+    void markWitness() {  // every hook, onSegment and onDone
+        if (!byMark_) return;
+        if (std::this_thread::get_id() == markThread_) ++hooksByMark_;
+        else notByMark_ = true;
+    }
+    uint64_t allowed_ = ~uint64_t(0);
+    std::string fail_;
+};
+
+// ---- The enumeration ------------------------------------------------------------------------------------------------
+
+// Disagreements between the core and gpu.h reported to the design's writer and not yet ruled on: printed, not failed.
+// Each goes when its ruling lands (gpu.h's sentence changes, or the core does).
+const std::vector<std::string> kAwaitingRuling = {};
+
+// Replays `prefix` on a new device, checks the end of the sequence, and returns the operations that extend it (none
+// when the replay failed before its end: the failure is recorded, and its extensions share it).
+std::vector<Op> visit(const World& w, Shared& sh, const std::vector<Op>& prefix) {
+    std::vector<Op> next;
+    {
+        Run run(w, sh);
+        bool ok = true;
+        for (const Op& o : prefix)
+            if (!run.apply(o)) {
+                ok = false;
+                break;
+            }
+        if (ok) next = run.candidates();
+        if (ok) run.finish();
+        sh.sequences.fetch_add(1);
+        uint64_t m = sh.maxOps.load();
+        while (prefix.size() > m && !sh.maxOps.compare_exchange_weak(m, prefix.size())) {
+        }
+        if (run.failed()) {
+            const std::string s = run.sequence();
+            const std::string what = run.failure();
+            const std::string kind = generic(what.substr(0, what.find('\n')));
+            std::lock_guard<std::mutex> l(sh.m);
+            if (const char* e = std::getenv("PALLADION_LIFECYCLE_ALL_FAILURES"); e && *e == '1')
+                std::printf("[lifecycle] failed: %s\n[lifecycle]   %s\n", s.c_str(), kind.c_str());
+            if (sh.failures.size() < 8) sh.failures.push_back({s, what});
+            auto it = sh.failureKinds.find(kind);
+            if (it == sh.failureKinds.end()) sh.failureKinds[kind] = {1, s};
+            else {
+                ++it->second.first;
+                if (s.size() < it->second.second.size()) it->second.second = s;
+            }
+        }
+    }
+    return next;
+}
+
+void dfs(const World& w, Shared& sh, std::vector<Op>& prefix, int depth) {
+    const std::vector<Op> next = visit(w, sh, prefix);
+    if (int(prefix.size()) >= depth) return;
+    for (const Op& o : next) {
+        prefix.push_back(o);
+        dfs(w, sh, prefix, depth);
+        prefix.pop_back();
+    }
+}
+
+#if defined(__SANITIZE_THREAD__)
+constexpr int kSanitizerLowers = 2;
+#elif defined(__SANITIZE_ADDRESS__)
+constexpr int kSanitizerLowers = 1;
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+constexpr int kSanitizerLowers = 2;
+#elif __has_feature(address_sanitizer)
+constexpr int kSanitizerLowers = 1;
+#else
+constexpr int kSanitizerLowers = 0;
+#endif
+#else
+constexpr int kSanitizerLowers = 0;
+#endif
+
+int envDepth(int base) {
+    const char* e = std::getenv("PALLADION_LIFECYCLE_DEPTH");
+    if (!e || !*e) return std::max(0, base - kSanitizerLowers);
+    if (*e == '+' || *e == '-') return std::max(0, base + std::atoi(e));
+    return std::max(0, std::atoi(e));
+}
+unsigned envThreads() {
+    if (const char* e = std::getenv("PALLADION_LIFECYCLE_THREADS"); e && *e) return std::max(1, std::atoi(e));
+    return std::max(1u, std::min(8u, std::thread::hardware_concurrency()));
+}
+bool worldSelected(const std::string& name) {
+    const char* e = std::getenv("PALLADION_LIFECYCLE_WORLDS");
+    if (!e || !*e) return true;
+    const std::string s = std::string(",") + e + ",";
+    return s.find("," + name + ",") != std::string::npos;
+}
+
+std::string alphabetOf(const World& w) {
+    std::string s;
+    for (K k : w.alphabet) s += std::string(s.empty() ? "" : " ") + kName[int(k)];
+    return s;
+}
+
+void explore(const World& w) {
+    if (!worldSelected(w.name)) GTEST_SKIP() << "not in PALLADION_LIFECYCLE_WORLDS";
+    const int depth = envDepth(w.depth);
+    const unsigned threads = envThreads();
+    Shared sh;
+    const auto t0 = std::chrono::steady_clock::now();
+    // Work items: the prefixes at the first level that has enough of them for the threads; the levels above are
+    // visited here.
+    std::vector<std::vector<Op>> level{{}};
+    int lv = 0;
+    while (lv < depth && level.size() < size_t(threads) * 8) {
+        std::vector<std::vector<Op>> deeper;
+        for (const auto& p : level)
+            for (const Op& o : visit(w, sh, p)) {
+                deeper.push_back(p);
+                deeper.back().push_back(o);
+            }
+        level = std::move(deeper);
+        ++lv;
+    }
+    std::atomic<size_t> nextItem{0};
+    auto worker = [&]() {
+        for (size_t i; (i = nextItem.fetch_add(1)) < level.size();) {
+            std::vector<Op> p = level[i];
+            dfs(w, sh, p, depth);
+        }
+    };
+    std::vector<std::thread> pool;
+    for (unsigned i = 0; i < threads; ++i) pool.emplace_back(worker);
+    for (auto& t : pool) t.join();
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    std::printf("[lifecycle] world %s on %s: operations {%s}; depth %d; %llu sequences (longest %llu operations) in "
+                "%.1f s on %u threads\n",
+                w.name.c_str(), nameOf(w.cfg), alphabetOf(w).c_str(), depth,
+                (unsigned long long)sh.sequences.load(), (unsigned long long)sh.maxOps.load(), secs, threads);
+    for (const auto& [what, v] : sh.unstated)
+        std::printf("[lifecycle]   unstated by gpu.h: %s\n[lifecycle]     shortest: %s\n", what.c_str(), v.second.c_str());
+    for (const auto& [what, v] : sh.reached)
+        std::printf("[lifecycle]   reached (%zu sequences): %s\n[lifecycle]     shortest: %s\n", v.count, what.c_str(),
+                    v.shortest.c_str());
+    if (depth >= w.depth)  // a shallower run (a sanitizer's) need not reach them
+        for (const std::string& want : w.mustReach)
+            EXPECT_TRUE(sh.reached.count(want)) << "world " << w.name << " never reached: " << want;
+    std::string unruled;
+    for (const auto& [what, v] : sh.findings) {
+        bool known = false;
+        for (const std::string& k : kAwaitingRuling) known |= what.find(k) != std::string::npos;
+        std::printf("[lifecycle]   finding%s (%zu sequences): %s\n[lifecycle]     shortest: %s\n",
+                    known ? " awaiting a ruling" : "", v.first, what.c_str(), v.second.c_str());
+        if (!known) unruled += "  " + what + "\n    shortest: " + v.second + "\n";
+    }
+    EXPECT_TRUE(unruled.empty()) << "world " << w.name << ": findings not listed in kAwaitingRuling:\n" << unruled;
+    std::fflush(stdout);
+    ::testing::Test::RecordProperty("sequences", int(sh.sequences.load()));
+    ::testing::Test::RecordProperty("depth", depth);
+    std::string kinds;
+    for (const auto& [k, v] : sh.failureKinds)
+        kinds += "  " + std::to_string(v.first) + "x " + k + "\n    shortest: " + v.second + "\n";
+    std::string first;
+    for (size_t i = 0; i < sh.failures.size() && i < 2; ++i)
+        first += "  " + sh.failures[i].sequence + "\n    " + sh.failures[i].what + "\n";
+    EXPECT_TRUE(sh.failureKinds.empty()) << "world " << w.name << ": the core and the model disagree, or an invariant "
+                                         << "broke:\n"
+                                         << kinds << "first:\n"
+                                         << first;
+}
+
+TEST(Lifecycle, ACarriedSlotOnVulkan) { explore(carriedWorld(sc::Api::Vulkan)); }
+TEST(Lifecycle, ACarriedSlotOnMetal) { explore(carriedWorld(sc::Api::Metal)); }
+TEST(Lifecycle, ACarriedScratchSlotOnVulkan) { explore(carriedWorld(sc::Api::Vulkan, Memory::Scratch)); }
+TEST(Lifecycle, ACarriedScratchSlotOnMetal) { explore(carriedWorld(sc::Api::Metal, Memory::Scratch)); }
+TEST(Lifecycle, RetriesOfAProductOnVulkan) { explore(retryWorld(sc::Api::Vulkan)); }
+TEST(Lifecycle, RetriesOfAProductOnMetal) { explore(retryWorld(sc::Api::Metal)); }
+TEST(Lifecycle, TheComponentsOfAProductOnVulkan) { explore(componentsWorld(sc::Api::Vulkan)); }
+TEST(Lifecycle, AListLeftUnendedOnVulkan) { explore(listWorld(sc::Api::Vulkan)); }
+TEST(Lifecycle, ThreeRecordingsMixedOnVulkan) { explore(mixedWorld(sc::Api::Vulkan)); }
+TEST(Lifecycle, ThreeRecordingsMixedOnMetal) { explore(mixedWorld(sc::Api::Metal)); }
+TEST(Lifecycle, ARecordingsSegmentsAgainstAProductOnVulkan) { explore(segmentsWorld(sc::Api::Vulkan)); }
+TEST(Lifecycle, ARecordingsSegmentsAgainstAProductOnMetal) { explore(segmentsWorld(sc::Api::Metal)); }
+
+// The comparison run for the Failed generation's key: with the key off (detail::setFailedGenerationEmpty), every read
+// it would have emptied runs on the path a dependency found bad at completion takes, and ends Invalidated.
+World comparison(World w) {
+    w.name += "-comparison";
+    w.failedGenerationEmpty = false;
+    w.mustReach = {"comparison: a read the Failed generation's key would have emptied, run instead"};
+    return w;
+}
+TEST(Lifecycle, TheFailedGenerationKeyChangesNoOutcomeInTheComponents) {
+    explore(comparison(componentsWorld(sc::Api::Vulkan)));
+}
+TEST(Lifecycle, TheFailedGenerationKeyChangesNoOutcomeInARecordingsSegments) {
+    explore(comparison(segmentsWorld(sc::Api::Vulkan)));
+}
+TEST(Lifecycle, TheFailedGenerationKeyChangesNoOutcomeInThreeRecordings) {
+    World w = comparison(mixedWorld(sc::Api::Vulkan));
+    w.mustReach.clear();  // where a failure leaves a producer's last write in flight, if any; required in the components
+    explore(w);
+}
+
+// One named sequence, replayed in a world and finished as the enumeration finishes it: the failure, or empty.
+std::string replay(const World& w, const std::vector<std::string>& names) {
+    Shared sh;
+    Run run(w, sh);
+    for (const std::string& n : names) {
+        std::optional<Op> pick;
+        for (const Op& o : run.candidates())
+            if (run.opName(o) == n) pick = o;
+        if (!pick) return "no operation " + n + " after " + run.sequence();
+        if (!run.apply(*pick)) break;
+    }
+    if (!run.failed()) run.finish();
+    return run.failed() ? run.sequence() + ": " + run.failure() : "";
+}
+
+// A device fault on a reader the Failed generation's key would have emptied is that reader's own verdict, Failed:
+// the comparison run's assertion holds for clean completions only.
+TEST(Lifecycle, AFaultOnAReaderTheKeyWouldHaveEmptiedIsItsOwnVerdict) {
+    EXPECT_EQ(replay(comparison(componentsWorld(sc::Api::Vulkan)),
+                     {"record(produce|refill)=A", "record(read-b)=B", "submit(A)", "submit(A)", "fail", "submit(B)",
+                      "complete", "fail"}),
+              "");
+}
+
+// A recording's worst outcome: its first segment rejected, its second empty (its product's producer dropped before
+// its write) in the same submission; onDone says Failed.
+TEST(Lifecycle, ARejectedSegmentBeforeAnEmptyOneMakesTheRecordingFailed) {
+    EXPECT_EQ(replay(segmentsWorld(sc::Api::Vulkan),
+                     {"record(produce)=A", "record(fill|read-p)=B", "drop(A)", "submit-both(B)", "reject"}),
+              "");
+}
+
+}  // namespace
+}  // namespace palladion::gpu
