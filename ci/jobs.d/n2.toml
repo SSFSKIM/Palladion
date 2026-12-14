@@ -89,7 +89,7 @@ timeout = 10
 name = "gpu-heap-churn"
 hosts = ["mac"]
 needs = ["build"]
-run = 'export PALLADION_GPU_HEAP_CHURN=1 PALLADION_REQUIRE_GPU=1 PALLADION_GPU_EXECUTOR=metal PALLADION_GPU_ARTIFACTS="$PALLADION_ARTIFACTS" && MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert build/release/cpp/gpu/tests/pld_gpu_battery --gtest_filter="HeapChurn.*" && PALLADION_GPU_NO_VALIDATION=1 NSZombieEnabled=YES build/release/cpp/gpu/tests/pld_gpu_battery --gtest_filter="HeapChurn.*"'
+run = 'export PALLADION_GPU_HEAP_CHURN=1 PALLADION_REQUIRE_GPU=1 PALLADION_GPU_EXECUTOR=metal PALLADION_GPU_ARTIFACTS="$PALLADION_ARTIFACTS" && MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert build/release/cpp/gpu/tests/pld_gpu_battery --gtest_filter="HeapChurn.*" && env -u MTL_DEBUG_LAYER -u MTL_SHADER_VALIDATION -u MTL_DEBUG_LAYER_ERROR_MODE PALLADION_GPU_NO_VALIDATION=1 NSZombieEnabled=YES build/release/cpp/gpu/tests/pld_gpu_battery --gtest_filter="HeapChurn.*"'
 timeout = 10
 
 [[job]]
