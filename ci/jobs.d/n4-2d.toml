@@ -1,0 +1,44 @@
+# C12 N4's 2D nodes (plan docs/doperpowers/plans/2026-12-14-p1-c12-n4-2d-nodes.md). On demand; it joins premerge only
+# on the Phase 1 writer's word. On each executor the validated covering battery runs before anything unvalidated.
+#   CPU: the adapter's strips against today's, every frame of every supported scene, 1 and 8 shutter steps, every
+#        wide-tile width (D4). mac and l4 carry the narrated scenes' blobs (k9.json) and require every scene; linux,
+#        which takes no blobs, skips them by name with the reason.
+#   GPU (cpp/render/overlay2d/check.sh): per executor, (a) validated over each scene's covering subset: node-level
+#        identity with today's GpuResolve on the same device (Y5 and opening ids, byte for byte), the forced cut to the
+#        finest chunk, D8's zeros, two poison patterns (with the ids texture prefilled) and the negative controls; then
+#        (b), only if (a) passed: identity and the forced cut over every frame, unvalidated. mac: metal, kosmickrisp;
+#        l4: vulkan; linux: the lock's lavapipe, single-threaded on the shared CPU host, where the harness falls back to
+#        the node's determinism if today's cpp/rhi resolve cannot open there, and says so.
+[[job]]
+name = "n4-2d"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k9.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS"'
+timeout = 120
+
+# The mini's two spans: (a) alone, then, only once its result has been read as passed at the same head, (b) alone.
+[[job]]
+name = "n4-2d-cover"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k9.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" cover'
+timeout = 50
+
+[[job]]
+name = "n4-2d-identity"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k9.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" identity'
+timeout = 70
+
+[[job]]
+name = "n4-2d"
+hosts = ["linux"]
+needs = ["build"]
+run = '''tools/bootstrap --require-extra cpu-vulkan || exit $?
+export LP_NUM_THREADS=1
+cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS"'''
+timeout = 240
