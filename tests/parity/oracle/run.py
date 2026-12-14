@@ -12,13 +12,15 @@ The comparator (`compare`, pure: no Manim, no SDK) takes a case's release record
   release spelling), each reported apart; `release-refused` where both sides refuse; `harness` where either
   recorder failed (never a refusal).
 
-A row's `key` is its mismatch kind (`differs:order`, `failure:RuntimeError`, ...), what the shrinker keeps.
+A row's `key` is its mismatch kind (`differs:order`, `failure:RuntimeError`, ...); its `signature` adds a
+failure's message (masked), and is what pick.py groups by, the shrinker keeps and a golden is checked against.
 
 The list adapter's names: the release's drawn mobjects by the case's names (a copy `x'n` as `x'`, an unnamed
 mobject `?`), the SDK's drawn nodes by key, a morph's own node (`<key>.morph`) as its subject (Manim morphs the
 subject itself) and a fade-transform's copy (`<key>.target.<i>`, a matching transform's `<key>.part.<i>.target.<j>`)
-as its target's copy (`t'`); `?` entries are
-left out on both sides. Frames compared: every frame, inside plays too, on what paints (`shown`). Where the two
+as its target's copy (`t'`); a family morph's pairs (`<key>.morph.<i>`, the adapter's `morph_groups`) as the
+subject's members in order, `unknown:morph-pairs` where they cannot be matched; `?` entries are left out on both
+sides. Frames compared: every frame, inside plays too, on what paints (`shown`). Where the two
 sides draw different counts of frames (the SDK's exact clock against Manim's arithmetic), each item of the root
 `Sequential` is compared from its own start over the frames both draw (`_segments`): a difference there is
 `differs`; items of unequal length and no difference are `unknown:frame-count`.
@@ -27,21 +29,30 @@ Driver (on palladion-cpu, every start through the gate script):
     python3 run.py pipeline --cases c.jsonl --head <tree>/python --adapter list --out <dir> \
         --manim <venv python> --sdk-python "<tools/env> python3" --pld-ir <exe> [--workers 16]
     python3 run.py compare --release r.jsonl --sdk s.jsonl --cases c.jsonl --adapter list --out rows.jsonl
-    python3 pick.py rows.jsonl pick.jsonl keys.json      (one case per (row, message) key, the lowest seed)
+    python3 pick.py rows.jsonl pick.jsonl keys.json      (one case per (row, message) signature, the lowest seed)
     python3 run.py goldens --shrunk shrunk.jsonl --cases c.jsonl --release r.jsonl --sdk s.jsonl --adapter list \
-        --head <sha> --seeds 1-50000 --tally tally.json --pick pick.jsonl --keys keys.json
-        (shrink.py's cases re-recorded by both sides at the head: one golden per key)
+        --head <sha> --seeds 1-50000 --tally tally.json --pick pick.jsonl --keys keys.json \
+        [--root <tree>/python=python ...]
+        (shrink.py's cases re-recorded by both sides at the head: one golden per signature; refuses a golden that
+        lost its signature or still holds a host path)
+    python3 run.py replay --head <tree>/python --sdk-python "<tools/env> python3" --pld-ir <exe> [--adapter list]
+        (each golden's case recorded fresh at a head against its stored release record: a report, exits 0)
+
+The pipeline reuses `<out>/release.jsonl` only where its sidecar `release.jsonl.meta` binds it to these cases, this
+grammar version and this recorder.
 """
 
 from __future__ import annotations
 
 import argparse
 import collections
+import hashlib
 import json
 import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -143,7 +154,7 @@ def _segments(case, rel, sdk):
         nonlocal i, j, prev
         if i >= len(steps) or steps[i][0] not in ops or j + n_kids > len(kids):
             return False
-        (_op, a, b), (c, d) = steps[i], (kids[j][0], kids[j + n_kids - 1][1])
+        (a, b), (c, d) = steps[i][1:], (kids[j][0], kids[j + n_kids - 1][1])
         if c != prev or any(kids[k][1] != kids[k + 1][0] for k in range(j, j + n_kids - 1)):
             return False  # an SDK child the release has no step for
         out.append(((a, b), (c, d)))
@@ -309,14 +320,47 @@ def tally(rows):
 
 
 # ---- the pipeline
+def _sha256(path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def release_meta(cases_path) -> dict:
+    """What a release records file is a function of: the cases, the grammar version, and the recorder."""
+    return {"cases_sha256": _sha256(cases_path), "grammar": grammar.GRAMMAR_VERSION,
+            "recorder_sha256": _sha256(HERE / "release.py")}
+
+
+def release_cached(rel: Path, meta: dict) -> bool:
+    """Whether `rel` holds the release's records of these cases: complete (release.py renames it into place only
+    once every case is written) and bound to them by its sidecar `<rel>.meta`."""
+    side = rel.with_name(rel.name + ".meta")
+    if not (rel.exists() and side.exists()):
+        return False
+    try:
+        return json.loads(side.read_text()) == meta
+    except ValueError:
+        return False
+
+
+def release_step(a, rel: Path) -> bool:
+    """The release's records of `a.cases` at `rel`, recorded unless cached; True where recorded now."""
+    meta = release_meta(a.cases)
+    if release_cached(rel, meta):
+        return False
+    side = rel.with_name(rel.name + ".meta")
+    side.unlink(missing_ok=True)
+    subprocess.run([a.manim, "-I", "-W", "ignore", str(HERE / "release.py"), "--cases", a.cases, "--out",
+                    str(rel), "--workers", str(a.workers)], check=True)
+    side.write_text(json.dumps(meta) + "\n")
+    return True
+
+
 def pipeline(a):
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     rel, sdk, rows = out / "release.jsonl", out / f"sdk.{a.adapter}.jsonl", out / f"rows.{a.adapter}.jsonl"
     t0 = time.perf_counter()
-    if not rel.exists():
-        subprocess.run([a.manim, "-I", "-W", "ignore", str(HERE / "release.py"), "--cases", a.cases, "--out",
-                        str(rel), "--workers", str(a.workers)], check=True)
+    recorded = release_step(a, rel)
     t1 = time.perf_counter()
     cmd = shlex.split(a.sdk_python) + ["-W", "ignore", str(HERE / "adapter.py"), "--head", a.head, "--adapter",
                                        a.adapter, "--cases", a.cases, "--out", str(sdk), "--workers",
@@ -329,7 +373,57 @@ def pipeline(a):
     with open(rows, "w") as f:
         for r in got:
             f.write(json.dumps(r, separators=(",", ":")) + "\n")
-    print(json.dumps({"release_wall": round(t1 - t0, 2), "sdk_wall": round(t2 - t1, 2), "rows": tally(got)}))
+    print(json.dumps({"release": "recorded" if recorded else "cached", "release_wall": round(t1 - t0, 2),
+                      "sdk_wall": round(t2 - t1, 2), "rows": tally(got)}))
+
+
+# ---- replaying the goldens at another head
+def replay_report(goldens: list, fresh: dict, roots=None) -> list:
+    """Per golden, its stored row's key and signature against the row its stored release record gives with the SDK
+    record `fresh[case id]` (recorded at another head; scrubbed with `roots` as the goldens were)."""
+    out = []
+    for g in goldens:
+        cid = g["case"]["id"]
+        was = (g["row"]["key"], g.get("pick_key") or signature(g["row"]))
+        sdk = fresh.get(cid)
+        if sdk is None:
+            now = ("missing", "the adapter wrote no record")
+        else:
+            row = compare(g["case"], g["release"], scrub(sdk, roots), g["adapter"])
+            now = (row["key"], signature(row))
+        out.append({"golden": g["id"], "adapter": g["adapter"], "key": was[0], "signature": was[1],
+                    "new_key": now[0], "new_signature": now[1], "changed": now != was})
+    return out
+
+
+def replay(a, goldens_dir: Path | None = None) -> list:
+    """Every golden's case recorded fresh on the SDK side at `a.head` (adapter.py), compared with the golden's stored
+    release record: a report of each golden's row then and now, not an assertion."""
+    gs = [json.loads(p.read_text()) for p in sorted((goldens_dir or GOLDENS).glob("oracle_*.json"))]
+    if a.adapter:
+        gs = [g for g in gs if g["adapter"] == a.adapter]
+    groups: dict = {}
+    for g in gs:  # the clock each was recorded on, where its record says
+        groups.setdefault((g["adapter"], g["sdk"].get("clock") or a.clock), []).append(g)
+    fresh = {}
+    with tempfile.TemporaryDirectory() as d:
+        for n, ((adapter, clock), group) in enumerate(sorted(groups.items())):
+            cp, sp = Path(d) / f"c{n}.jsonl", Path(d) / f"s{n}.jsonl"
+            cp.write_text("".join(json.dumps(g["case"]) + "\n" for g in group))
+            cmd = shlex.split(a.sdk_python) + ["-W", "ignore", str(HERE / "adapter.py"), "--head", a.head,
+                                               "--adapter", adapter, "--cases", str(cp), "--out", str(sp),
+                                               "--workers", str(a.workers), "--clock", clock]
+            if a.pld_ir:
+                cmd += ["--pld-ir", a.pld_ir]
+            subprocess.run(cmd, check=True)
+            fresh.update(_load(sp))
+    report = replay_report(gs, fresh, default_roots() + [(str(Path(a.head).resolve()), "python")])
+    for r in report:
+        print(f"{r['golden']:22s} {'CHANGED' if r['changed'] else 'same   '}  stored {r['key']} || {r['signature']}")
+        if r["changed"]:
+            print(f"{'':31s}now    {r['new_key']} || {r['new_signature']}")
+    print(json.dumps({"head": a.head, "goldens": len(report), "changed": sum(r["changed"] for r in report)}))
+    return report
 
 
 # ---- the goldens' writer
@@ -532,8 +626,18 @@ def main():
     g.add_argument("--root", action="append", default=[], metavar="PATH=LABEL",
                    help="a host root the records name, written as LABEL (e.g. <tree>/python=python); this "
                         "checkout's oracle directory and python/ tree are known")
+    rp = sub.add_parser("replay", help="each golden's case recorded fresh at a head, against its stored release "
+                                       "record: a report (exits 0)")
+    for k in ("--head", "--sdk-python"):
+        rp.add_argument(k, required=True)
+    rp.add_argument("--pld-ir")
+    rp.add_argument("--adapter", choices=("list", "spans"), help="only the goldens of this adapter")
+    rp.add_argument("--clock", default="exact", help="for a golden whose SDK record names no clock")
+    rp.add_argument("--workers", type=int, default=4)
     a = ap.parse_args()
-    if a.cmd == "accept":
+    if a.cmd == "replay":
+        replay(a)
+    elif a.cmd == "accept":
         rows = {}
         for spec in a.rows:
             adapter, head, path = spec.split(":", 2)

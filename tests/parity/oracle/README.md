@@ -8,11 +8,18 @@ Layout (plan-v1's, as amended by C3 on 2026-12-13: the goldens live here, not in
 rule wants a generator of the same stem per golden):
 
 - `grammar.py`: the grammar and its version, the sampler, the release spelling and the SDK spelling.
-- `release.py`: the release recorder (pinned venv only, on the host).
+- `release.py`: the release recorder (pinned venv only, on the host). Its records hold no wall time, so the
+  file's digest depends only on the cases and the release.
 - `adapter.py`: the SDK side on a head's own `python/` tree (on the host): the `list` and `spans` adapters.
-- `run.py`: the comparator, the pipeline, the acceptance of v1, and the goldens' writer.
-- `shrink.py`: delta debugging that keeps a row's mismatch kind.
-- `pick.py`: one case per (row, message) key from a rows file, the lowest seed of each, and the count per key.
+- `casetime.py`: both recorders' per-case timeout (a harness record, the worker going on) and their output
+  file, renamed into place only once complete.
+- `run.py`: the comparator, its `signature` of a row, the pipeline (its cached release bound to the cases by
+  `release.jsonl.meta`), the acceptance of v1, the goldens' writer (which re-checks each golden's picked signature
+  and refuses any host path left by `scrub`), and `replay`, the goldens' cases recorded fresh at a later head
+  against their stored release records (a report).
+- `shrink.py`: delta debugging that keeps the (row, message) signature a case was picked for.
+- `pick.py`: one case per (row, message) signature from a rows file, the lowest seed of each, and the count per
+  signature.
 - `shapes.py`: the named cases (the seventeen shapes, stage C's five criticals) and their release checks.
 - `hand.jsonl`: cases written by hand outside the sampler and the named shapes: a structural `Sequential` nested in a
   `Parallel` (`StructuralSeq`, the release's `Succession(group=Group())`), its subject absent at the inner play's
@@ -20,4 +27,8 @@ rule wants a generator of the same stem per golden):
 - `manifest.json`: the grammar version, the seeds run, the counts per row, the goldens.
 - `goldens/oracle_<id>.json`: one shrunk failure each: its case, its release record and its row, the field
   `generator` naming `tests/parity/oracle/run.py`.
-- `test_compare.py`: the comparator on hand-made records.
+- `test_compare.py`: the comparator, the signature, the scrub, the goldens' writer and replay on hand-made records;
+  `test_grammar.py`: the sampler's invariants over many seeds (a pin means one time on both sides; a morph's
+  operands and a map's group are used by no other animation of their play; one `.animate` per object per play);
+  `test_recorders.py`: the timeout and the output files. Run with
+  `python3 -m pytest -q tests/parity/oracle/` (no Manim, no SDK).

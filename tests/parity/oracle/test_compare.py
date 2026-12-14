@@ -272,3 +272,60 @@ def test_a_one_member_subjects_morph_is_the_subject() -> None:
     rel = {**MORPH_REL, "shown": [[0, "a"], [9, "y"]]}
     sdk = {"sdk": "compiled", "frames": 10, "children": [[0, 10]], "shown": [[0, "m0.morph"], [9, "y"]]}
     assert run.compare(case, rel, sdk, "list")["key"] == "equal"
+
+
+# ---- the pipeline's release cache: bound to its cases, never a partial file
+def _fake_run(calls, records):
+    def run_(cmd, check=True, **kw):
+        calls.append(cmd)
+        out, cases = cmd[cmd.index("--out") + 1], cmd[cmd.index("--cases") + 1]
+        with open(out, "w") as f:
+            for line in open(cases):
+                c = json.loads(line)
+                f.write(json.dumps({"id": c["id"], **records(c)}) + "\n")
+    return run_
+
+
+def test_the_release_is_reused_only_for_the_cases_it_recorded(tmp_path, monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr(run.subprocess, "run", _fake_run(calls, lambda c: {"status": "ok"}))
+    cases, rel = tmp_path / "c.jsonl", tmp_path / "release.jsonl"
+    cases.write_text(json.dumps({"id": "v1-1"}) + "\n")
+    a = types.SimpleNamespace(cases=str(cases), manim="py", workers=1)
+    assert run.release_step(a, rel) is True and len(calls) == 1
+    assert run.release_step(a, rel) is False and len(calls) == 1  # the same cases: cached
+    cases.write_text(json.dumps({"id": "v1-2"}) + "\n")
+    assert run.release_step(a, rel) is True and len(calls) == 2  # other cases: recorded again
+    (tmp_path / "release.jsonl.meta").unlink()  # a file of unknown provenance (an older run's): recorded again
+    assert run.release_step(a, rel) is True and len(calls) == 3
+    meta = json.loads((tmp_path / "release.jsonl.meta").read_text())
+    assert meta["grammar"] == grammar.GRAMMAR_VERSION and set(meta) == {"cases_sha256", "grammar", "recorder_sha256"}
+
+
+# ---- replaying the goldens at another head
+def _golden(gid, sdk_msg, adapter="list", clock=None):
+    case = {**CASE, "id": f"{gid}~shrunk", "version": "oracle-v1.2", "fps": 10, "tail": 0}
+    sdk = {"id": case["id"], "sdk": "failure", "phase": "compile", "type": "RuntimeError", "msg": sdk_msg,
+           **({"clock": clock} if clock else {})}
+    row = run.compare(case, OK, sdk, adapter)
+    return {"id": gid, "generator": "tests/parity/oracle/run.py", "grammar": "oracle-v1.2", "adapter": adapter,
+            "case": case, "release": OK, "sdk": sdk, "row": row, "key": row["key"], "pick_key": run.signature(row)}
+
+
+def test_replay_reports_each_goldens_row_then_and_now(tmp_path, monkeypatch, capsys) -> None:
+    gd = tmp_path / "goldens"
+    gd.mkdir()
+    for g in (_golden("v1-1", "boom 'a'"), _golden("v1-2", "boom 'b'", clock="manim")):
+        (gd / f"oracle_{g['id']}.json").write_text(json.dumps(g))
+    calls = []
+    fixed = {"v1-1~shrunk": {"sdk": "compiled", "frames": 1, "shown": [[0, "x"]], "children": [[0, 1]]},
+             "v1-2~shrunk": {"sdk": "failure", "phase": "compile", "type": "RuntimeError", "msg": "boom 'c'"}}
+    monkeypatch.setattr(run.subprocess, "run", _fake_run(calls, lambda c: fixed[c["id"]]))
+    a = types.SimpleNamespace(head=str(tmp_path / "tree" / "python"), sdk_python="env python3", pld_ir="pld-ir",
+                              adapter=None, clock="exact", workers=2)
+    report = run.replay(a, gd)
+    assert [(r["golden"], r["changed"], r["new_key"]) for r in report] == \
+        [("v1-1", True, "equal"), ("v1-2", False, "failure:RuntimeError")]
+    assert sorted(c[c.index("--clock") + 1] for c in calls) == ["exact", "manim"]
+    assert all(c[:2] == ["env", "python3"] and c[c.index("--head") + 1] == a.head and "--pld-ir" in c for c in calls)
+    assert '"changed": 1' in capsys.readouterr().out
