@@ -50,7 +50,7 @@ constexpr std::array poses{placement(-192.25f, 8), placement(-160.25f, 60)};
 struct ClusterPush {
   std::uint64_t vertices, indices;
   scene::Mat4 clip;
-  U first_index, first_primitive, draw_id, pad;
+  U first_index, first_primitive, draw_id, map_offset;
 };
 static_assert(sizeof(ClusterPush) == 96);
 
@@ -60,11 +60,26 @@ struct Image {
 };
 
 void render(gpu::Device& d, gpu::Pipeline* pipeline, const Sheet& sheet, const MeshClusters* clusters,
-            Rect query, Rect scissor, Image& out) {
+            Rect query, Rect scissor, Image& out, bool packed = false) {
   using enum gpu::Access;
   constexpr U usage = gpu::kTexColorTarget | gpu::kTexCopySrc;
   const auto vertices = std::as_bytes(std::span(sheet.vertices));
-  const auto indices = std::as_bytes(std::span(sheet.indices));
+  std::array<std::vector<IndexRange>, poses.size()> selections;
+  std::array<PackedDraw, poses.size()> compact;
+  std::array<U, poses.size()> offsets{};
+  auto stream = sheet.indices;
+  for (U draw = 0; draw < poses.size(); ++draw) {
+    auto& runs = selections[draw];
+    if (clusters) clusters->select(poses[draw], side, side, {&query, 1}, runs);
+    else runs.push_back({0, U(sheet.indices.size())});
+    if (clusters && query == view) EXPECT_GT(runs.size(), 1u) << "expected a split draw";
+    if (packed) {
+      compact[draw] = pack_draw(runs);
+      offsets[draw] = U(stream.size());
+      stream.insert(stream.end(), compact[draw].blocks.begin(), compact[draw].blocks.end());
+    }
+  }
+  const auto indices = std::as_bytes(std::span(stream));
   gpu::PassGraph graph;
   graph.slots = {
       {.memory = gpu::Memory::Stream, .key = 1, .bytes = vertices.size(), .texture = {}},
@@ -94,13 +109,14 @@ void render(gpu::Device& d, gpu::Pipeline* pipeline, const Sheet& sheet, const M
   const std::array<gpu::Attachment, 2> targets{{{.use = 2}, {.use = 3}}};
   auto* e = list->render(0, targets, {scissor.x0, scissor.y0, scissor.x1 - scissor.x0, scissor.y1 - scissor.y0});
   ASSERT_TRUE(e) << rec->refusal();
-  std::vector<IndexRange> runs{{0, U(sheet.indices.size())}};
   for (U draw = 0; draw < poses.size(); ++draw) {
-    if (clusters) clusters->select(poses[draw], side, side, {&query, 1}, runs);
-    if (clusters && query == view) {
-      EXPECT_GT(runs.size(), 1u) << "expected a split draw";
+    if (packed) {
+      const ClusterPush push{e->address(0), e->address(1), poses[draw], 0, 0, draw + 1, offsets[draw]};
+      if (compact[draw].vertices) e->draw(pipeline, &push, sizeof push, compact[draw].vertices);
+      out.submitted += compact[draw].vertices / 3;
+      continue;
     }
-    for (auto run : runs) {
+    for (auto run : selections[draw]) {
       ASSERT_LE(std::uint64_t(run.first_index) + run.index_count, sheet.indices.size());
       const ClusterPush push{e->address(0), e->address(1), poses[draw], run.first_index, run.first_primitive(),
                              draw + 1, 0};
@@ -170,16 +186,20 @@ TEST(RegionsGpu, ClusteredSubmissionPreservesColourAndOriginalIds) {
   ASSERT_NO_FATAL_FAILURE(render(*d, pipeline.get(), sheet, &clusters, view, view, visible));
   EXPECT_LT(visible.submitted, all.submitted);
   compare(all, visible, view);
+  Image packed;
+  ASSERT_NO_FATAL_FAILURE(render(*d, pipeline.get(), sheet, &clusters, view, view, packed, true));
+  EXPECT_EQ(packed.submitted, visible.submitted);
+  compare(all, packed, view);
 
   // Ragged edges cut through cells on both sides of the overlap. Only these pixels are requested.
   constexpr Rect band{5, 57, 123, 63};
-  ASSERT_NO_FATAL_FAILURE(render(*d, pipeline.get(), sheet, &clusters, band, band, swept));
+  ASSERT_NO_FATAL_FAILURE(render(*d, pipeline.get(), sheet, &clusters, band, band, swept, true));
   EXPECT_LT(swept.submitted, visible.submitted);
   compare(all, swept, band);
 
   // Negative control: shrink only the swept bound used for selection, never the raster scissor.
   constexpr Rect too_small{band.x0, band.y0, 13, band.y1};
-  ASSERT_NO_FATAL_FAILURE(render(*d, pipeline.get(), sheet, &clusters, too_small, band, missed));
+  ASSERT_NO_FATAL_FAILURE(render(*d, pipeline.get(), sheet, &clusters, too_small, band, missed, true));
   constexpr U edge = (band.y1 - 1) * side + band.x1 - 1;
   EXPECT_NE(all.colour[edge], missed.colour[edge]);
   EXPECT_NE(all.ids[edge], missed.ids[edge]);
