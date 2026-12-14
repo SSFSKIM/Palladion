@@ -4,6 +4,7 @@
 #include "flow.h"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
@@ -235,19 +236,49 @@ struct Loop {
         slots->cv.wait(l, [&] { return slots->out == 0; });
         if (slots->bad) fail("a frame did not complete");
     }
-    // `n` frames at once (a burst), then every one waited for. The burst is the loop's peak whatever the device's
-    // speed, and without holding the completion thread: every frame is admitted and its staging taken before any copy
-    // is committed, and every frame and range is held until the last is submitted, so nothing of one comes back for a
-    // later frame of the burst to reuse.
+    // `n` frames at once (a burst), then every one waited for: the pools' provision for a loop of depth up to `n`,
+    // from that declared bound rather than from what a loop happened to reach. First a small submission holds the
+    // completion thread in its hook: that thread ends submissions and delivers them (Derived sync: no submit waits for
+    // a delivery), so nothing submitted after it ends until the hold goes. Then every frame is admitted and its staging
+    // taken, and each in turn has its copy committed, its graph recorded and its own submission, as a loop does it: so
+    // what rides a frame's submission (its copy, its new or reused textures' transitions in the submission's head) is
+    // its own, as in the loop, and every frame's memory, staging and command buffers (its list's, its copy's, its
+    // submission's glue) are held at once whatever the device's speed. A frame's command buffers go back when its
+    // submission ends, before its delivery, so a loop whose slot comes back with the delivery never holds more than
+    // its depth's.
     void burst(const Shape& s, uint32_t n) {
+        std::atomic<bool> holding{false}, go{false};
+        struct Let {  // the hold goes on every path, so the device can drain
+            std::atomic<bool>& g;
+            ~Let() { g = true; }
+        } let{go};
+        {
+            Builder h;
+            h.fill(h.scratch(256));
+            const PassGraph hg = h.build();
+            Admission ha = d.admit(d.frameBudget(), d.need(hg));
+            if (!ha.frame) return fail("the burst's hold was not admitted: " + ha.what);
+            auto hr = d.record(ha.frame, hg);
+            hr->onSegment([&holding, &go](SegmentEvent&) {
+                holding = true;
+                while (!go.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            });
+            const Serial hs = recordAndSubmit(d, hr, hg, 0, *ha.frame,
+                                              [](List& l, uint32_t p, Frame&) { return l.fill(p, 0, 256, 0); });
+            ha.frame->release();
+            if (!hs) return fail("the burst's hold was not submitted: " + hr->refusal());
+            inFlight.push_back(hs);
+            while (!holding.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
         std::vector<Pending> fs(n);
         uint32_t ready = 0;
-        while (ready < n && prepare(s, fs[ready])) ++ready;
+        while (ready < n && !failed && prepare(s, fs[ready])) ++ready;
         for (uint32_t i = 0; i < ready && !failed; ++i)
             if (const Serial x = submit(s, fs[i])) inFlight.push_back(x);
         for (Pending& f : fs)
             if (f.a.frame) f.a.frame->release();
         fs.clear();
+        go = true;
         drain();
     }
     void drain() {

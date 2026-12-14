@@ -59,10 +59,9 @@ TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath
     for (uint32_t workers : workerArms())
     for (uint32_t depth : {1u, 2u, 3u, 4u, 6u, 8u}) {
         // The warm-up this depth needs: blocks of 2 * depth + 4 frames until one makes no driver object on a frame's
-        // path, at most 8. The command sets' pools grow to the most this shape ever holds at once, which depends on how
-        // deliveries interleave with recording (one worker on the L4 on 2026-12-12: 8 to 14 made after one block), so
-        // a fixed block need not reach it; a pool that keeps growing never settles and fails here, a bound reached
-        // late shows as the frames the warm-up took.
+        // path, at most 8. The burst provisioned the row's deepest point (8 frames held at once, whatever the device's
+        // speed), and a frame's command sets go back before its slot does, so the first block makes none; a pool that
+        // keeps growing never settles and fails here, a bound reached late shows as the frames the warm-up took.
         uint32_t warmed = 0;
         uint64_t lastBlock = ~0ull;
         for (uint32_t block = 0; block < 8 && lastBlock != 0; ++block) {
