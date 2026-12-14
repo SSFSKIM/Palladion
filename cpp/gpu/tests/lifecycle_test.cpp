@@ -2996,7 +2996,20 @@ PWorld childCircleWorld() {
     w.mustReach = {"a growth told to wait", "a waiting growth refused"};
     return w;
 }
+// Admissions on two roots under one capped device: one root's frame in flight holds the device's memory another
+// root's admission is refused for (D13).
+PWorld twoRootsWorld() {
+    PWorld w;
+    w.name = "pressure-two-roots";
+    AgentSpec x{"X", 8 * KiB}, y{"Y", 8 * KiB};
+    x.root = 1;
+    w.agents = {x, y};
+    w.alphabet = {P::Admit, P::Submit, P::Release, P::Complete, P::Reclaim, P::Cap, P::Uncap};
+    w.depth = 6;
+    return w;
+}
 TEST(Pressure, CreationsUnderACappedDevice) { explore(creationWorld()); }
+TEST(Pressure, AdmissionsOnTwoRootsUnderOneDevice) { explore(twoRootsWorld()); }
 TEST(Pressure, AGrowthCircleUnderAChildBudget) { explore(childCircleWorld()); }
 TEST(Pressure, RangesWaitingOnABareEpoch) { explore(residentBareWorld()); }
 TEST(Pressure, AdmissionsOnTheResidentRootBesideHeldRanges) { explore(residentAdmitWorld()); }
@@ -3041,6 +3054,8 @@ const Named kNamed[] = {
     {"R6", surfaceRootsWorld, {"admit(X)", "admit(Y)", "release(X)"}, false},
     // D2: a release lands between a range's refusal by the device and its record (the device's state sampled after).
     {"D2", residentWorld, {"range(R1)", "cap", "range-made(R2)", "release-range(R1)", "resume(R2)"}, false},
+    // D13: another root's frame in flight holds the device's memory: a wait, not never.
+    {"D13", twoRootsWorld, {"admit(X)", "submit(X)", "release(X)", "cap", "admit(Y)"}, false},
 };
 void PrintTo(const Named& n, std::ostream* os) { *os << n.name; }
 

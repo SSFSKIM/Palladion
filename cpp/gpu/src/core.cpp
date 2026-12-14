@@ -1417,7 +1417,8 @@ public:
     // idle chunk and all idle staging freed (counted). Called without the lock.
     void reclaimStep(bool idle);
     bool idleLocked() const { return framesInFlight_ == 0 && subs_.empty(); }
-    bool canComeBack(BudgetImpl* b) const;
+    // `device`: for a refusal by the device, whose memory any root's frames, ranges, products and surfaces hold.
+    bool canComeBack(BudgetImpl* b, bool device) const;
     void becameIdle() {
         idleSince_ = std::chrono::steady_clock::now();
         idleStepDone_ = false;
@@ -1703,10 +1704,13 @@ DeviceImpl::Answer DeviceImpl::admissionAnswer(const Need& n) {
         bound = true;
     }
     if (!bound && !device) return Answer::Grant;
-    if (!canComeBack(n.budget)) return Answer::Never;
-    // Idle chunks that do not serve it, at the bound or under a refusing device: only the reclaim step's pressure frees
-    // them.
+    if (!canComeBack(n.budget, device)) return Answer::Never;
+    // Idle chunks that do not serve it, at the bound or under a refusing device (any root's, then): only the reclaim
+    // step's pressure frees them.
     if (!p.idle.empty() || heldChunkLocked(root)) notePressure();
+    if (device)
+        for (const BudgetImpl* x : {resident_.get(), derived_.get(), frame_.get(), surface_.get()})
+            if (!x->pool.idle.empty() || heldChunkLocked(x)) notePressure();
     return Answer::Stays;
 }
 
@@ -3705,7 +3709,7 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
             out = {};
             out.what = std::string("the device refused ") + std::to_string(need.size) + " bytes of " +
                        memKindName(need.kind);
-            out.never = b->epochLocked() == since && !canComeBack(b);
+            out.never = b->epochLocked() == since && !canComeBack(b, true);
             out.roomEpoch = out.never ? b->epochLocked() << kTicketBits : ticket(b, admissionNeed(r, Why::Device, {need.released, need.rolled, need.credits}));
             return counted(out);
         }
@@ -3730,8 +3734,13 @@ void DeviceImpl::rollBackOwn(BudgetImpl* root, std::vector<OwnChunk>& mine) {
 
 // Whether memory under `b`'s root can come back (a frame's, or what the reclaim step can free): a refusal by the
 // device then is a wait, not a refusal for good.
-bool DeviceImpl::canComeBack(BudgetImpl* b) const {
+bool DeviceImpl::canComeBack(BudgetImpl* b, bool device) const {
     if (b->root()->usedLocked() != 0 || b->root()->pool.growing || !spare_.empty() || freesInProgress_) return true;
+    // The device's memory another root holds comes back to the device as its frames finish and its owners release
+    // (D13): the reclaim step then frees it, under the pressure the waiter keeps marked (admissionAnswer).
+    if (device)
+        for (const BudgetImpl* x : {resident_.get(), derived_.get(), frame_.get(), surface_.get()})
+            if (x->usedLocked() != 0 || x->pool.growing) return true;
     // What the reclaim step can free, and what the backend still holds until a submission ends.
     if (retiredReturns_) return true;  // a rollback's free on the list is none
     for (const BudgetImpl* x : {resident_.get(), derived_.get(), frame_.get(), surface_.get()})
@@ -3821,7 +3830,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
             // Refused by the device: what it made itself goes back (rollBackOwn). A wait when memory under this
             // budget's root may come back; never when nothing could then answer it.
             if (!bound && mine) rollBackOwn(b->root(), *mine);
-            out.never = !canComeBack(b);
+            out.never = !canComeBack(b, !bound);
             // At the bound, the chunks this one took went back idle: none of them may be under the floor the reclaim
             // step keeps at an idle point, and no frame owes a credit, so only a pressure step makes the room.
             if (bound && !b->root()->pool.idle.empty()) notePressure();
