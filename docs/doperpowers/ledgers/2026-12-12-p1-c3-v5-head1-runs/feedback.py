@@ -12,9 +12,9 @@ the admission already cuts to the lists,
   d.add_updater(lambda m: m.set_stroke(opacity=m.get_stroke_opacity() / 2)), the same scene,
 whose rows show the same entry as the pair's where the two are drawn alike.
 
-Tree: none (the pinned release only). Host: the MacBook. Run from this directory in the
-pinned Manim CE 0.20.1 env (tests/parity/README.md):
-~/.local/share/palladion-spikes/s2/venv/bin/python -I feedback.py > feedback.out
+Tree: none (the pinned release only). Host: a macOS machine with the pinned Manim CE
+0.20.1 env (tests/parity/README.md). Run from this directory with that env's interpreter:
+<release python> -I feedback.py > feedback.out
 Progress bars and log lines are off, so the .out is exactly what the script prints."""
 from manim import *
 

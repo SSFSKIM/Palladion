@@ -218,10 +218,16 @@ updater reaches here (clause 5), and only through its first parameter (clause 1)
   `admitted_build.out`, cases (step) and (counter), in
   `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`). Head 2 restores those calls
   under `frame_clock="manim"`.
-- An updater's first write shows one frame after its attachment; Manim shows it on the
-  attachment's frame. It is seen where the value in force differs from the function's
-  first write (an absolute follower attached away from its target; `admitted_build.out`,
-  case (follower), frame 0). Head 2 removes it under `frame_clock="manim"`.
+- On the default clock, an updater's first write in a window shows one frame after the
+  window starts, whether by its attachment or by its object's entry onto the scene's lists;
+  Manim shows it on that frame. It
+  is seen where the value in force differs from the function's first write (an absolute
+  follower attached away from its target; `admitted_build.out`, case (follower), frame 0),
+  and in a write cut to the lists that a recurrence makes, one updater's or a handle's
+  updaters' together, which is one step behind from the entry (`feedback.out` and
+  `feedback_build.out`, cases (feedback) and (single), frames 10 on, in
+  `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`). Head 2 removes it under
+  `frame_clock="manim"`.
 - A stateless write split around a play member shorter than its play, under frozen copies
   (`AnimationGroup(Indicate(x))` beside a longer member), follows again from the member's
   end, where Manim holds it to the play's end, and equals the release from there (in

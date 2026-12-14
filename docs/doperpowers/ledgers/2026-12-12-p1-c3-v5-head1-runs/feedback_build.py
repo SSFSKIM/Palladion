@@ -21,7 +21,7 @@ named first-write difference (`palladion.animation.updaters`). Before the compos
 (4cd21de9f's parent), the pair was stepped from the scene's start, halving from frame 1.
 
 feedback_build.out: run at 4cd21de9f on palladion-cpu with that checkout's existing
-build/release pld-ir; feedback.out by the pinned release on the MacBook.
+build/release pld-ir; feedback.out by the pinned release on a macOS machine.
 
 Run on a Linux host from the checkout's root, under tools/env, with a pld-ir built:
 PALLADION_PLD_IR=<pld-ir> tools/env python3 <this file> > feedback_build.out"""

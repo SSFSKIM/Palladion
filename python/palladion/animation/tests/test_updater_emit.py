@@ -3641,17 +3641,48 @@ def test_an_updater_whose_ancestors_update_reaches_it_builds(suspending, form):
     scene(a, e, timeline=Sequential(e.animate.shift(C.UP))).to_wire()
 
 
-def test_feedback_across_one_carriers_updaters_is_cut_to_the_lists(emitting, pld_ir, tmp_path):
-    """Each updater alone is stateless; together they halve the stroke's opacity each frame,
-    a recurrence, so the write is cut to where `d` is on the lists, from `Add`'s start: no
-    halving while it is off."""
+def _halving(form):
     d = dot("d").set_stroke(opacity=1)
-    d.add_updater(lambda m: m.set_fill(opacity=m.get_stroke_opacity() / 2))
-    d.add_updater(lambda m: m.set_stroke(opacity=m.get_fill_opacity()))
-    ev = golden.Evaluated(pld_ir, scene(timeline=Sequential(Wait(1), Add(d, run_time=1))), tmp_path)
-    got = [ev.prop("d", "stroke_opacity", k)[0] for k in range(2 * FPS + 1)]
-    assert got[:FPS + 1] == pytest.approx([1.0] * (FPS + 1), abs=1e-12)
-    assert got[FPS + 1:] == pytest.approx([0.5 ** k for k in range(1, FPS + 1)], abs=1e-12)
+    if form == "the pair":
+        d.add_updater(lambda m: m.set_fill(opacity=m.get_stroke_opacity() / 2))
+        d.add_updater(lambda m: m.set_stroke(opacity=m.get_fill_opacity()))
+    else:
+        d.add_updater(lambda m: m.set_stroke(opacity=m.get_stroke_opacity() / 2))
+    return d, scene(timeline=Sequential(Wait(1), Add(d, run_time=1)))
+
+
+def test_feedback_across_one_carriers_updaters_is_cut_to_the_lists_as_one_updater_is(emitting, pld_ir, tmp_path):
+    """Each of the pair is stateless alone; together they halve the stroke's opacity each
+    frame, a recurrence, so the write is cut to where `d` is on the lists, from `Add`'s start,
+    and draws as one updater halving it alone, which the admission cuts so already. Against
+    the release (`feedback.out`, `feedback_build.out` in
+    `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`): equal while `d` is off, one
+    halving behind from its entry, both alike (the named first-write difference)."""
+    got = {}
+    for form in ("the pair", "one updater"):
+        _, s = _halving(form)
+        ev = golden.Evaluated(pld_ir, s, tmp_path, name=form.replace(" ", "_"))
+        got[form] = [ev.prop("d", "stroke_opacity", k)[0] for k in range(2 * FPS + 1)]
+    assert got["the pair"] == got["one updater"]
+    assert got["the pair"][:FPS + 1] == pytest.approx([1.0] * (FPS + 1), abs=1e-12)
+    assert got["the pair"][FPS + 1:] == pytest.approx([0.5 ** k for k in range(1, FPS + 1)], abs=1e-12)
+
+
+@pytest.mark.parametrize("form", ["the pair", "one updater"])
+def test_a_halving_recurrence_is_cut_to_the_lists(emitting, form, monkeypatch):
+    """Both writes are stateful, so `_Lists.cut` places them: neither steps before `d` comes on."""
+    cuts = []
+    real = updaters._Lists.cut
+
+    def cut(self, fn, s0, s1):
+        got = real(self, fn, s0, s1)
+        cuts.append((self.h, got))
+        return got
+
+    monkeypatch.setattr(updaters._Lists, "cut", cut)
+    d, s = _halving(form)
+    s.to_wire()
+    assert cuts and all(h is d and got is not None and got[0].item is not None for h, got in cuts)
 
 
 def test_a_no_dt_recurrence_over_a_lone_wait_steps_every_frame(emitting, pld_ir, tmp_path):
