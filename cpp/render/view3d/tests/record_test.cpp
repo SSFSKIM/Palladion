@@ -835,6 +835,40 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       if (tight) ASSERT_NO_FATAL_FAILURE(check_rows(instance, 50'000'000, true));
       if (restart) {
         ASSERT_NO_FATAL_FAILURE(check_recycled(instance, *ctx.plan));
+        if (replay && !edges_only) {
+          // Step zero's view IDs and the final pick are separate products.
+          // The pick is written *after* the first view's verdict.
+          const auto& picture = ctx.plan->nodes[ctx.plan->picture];
+          const auto view_ids = ctx.plan->nodes[picture.wiring[0][0].node].ids;
+          const auto pick = picture.ids;
+          ASSERT_TRUE(view_ids && pick);
+          U read = 0, written = 0, carried_pick = 0;
+          for (U i = 0; i < u.slots.size(); ++i) {
+            const auto& slot = u.slots[i];
+            if (slot.role == SlotSite::Role::Product && slot.index == *pick && u.graph.slots[i].carried)
+              ++carried_pick;
+          }
+          for (U i = 0; i < u.passes.size(); ++i) {
+            const auto& pass = u.passes[i];
+            if (pass.kind != PassSite::Kind::Work || pass.tmpl ||
+                instance.works[pass.work].node != ctx.plan->picture) continue;
+            const auto& decl = u.graph.passes[i];
+            for (U j = 0; j < decl.useCount; ++j) {
+              const auto& use = u.graph.uses[decl.firstUse + j];
+              const auto& slot = u.slots[use.slot];
+              if (slot.role != SlotSite::Role::Product) continue;
+              if (slot.index == *view_ids) {
+                ++read;
+                EXPECT_EQ(use.access, gpu::Access::Read);
+                EXPECT_EQ(u.graph.slots[use.slot].carried, restart_at == 1);
+              }
+              if (slot.index == *pick && use.access != gpu::Access::Read) ++written;
+            }
+          }
+          EXPECT_EQ(carried_pick, U(restart_at >= 2));
+          EXPECT_EQ(read > 0, restart_at < 2);
+          EXPECT_EQ(written, read);
+        }
       } else {
         ASSERT_NO_FATAL_FAILURE(check_fold(instance, *ctx.plan, replay));
       }
@@ -894,6 +928,8 @@ TEST(View3dRecord, QueueOverflowAloneRegrowsTheTicketStoreAndKeepsThreeViews) {
 
 TEST(View3dRecord, RecycleOnlyAfterTheFinalBandAndRestartEveryOverflowFromZero) {
   check_replay(Fault::Queue, Schedule::Large, false, 0);
+  ASSERT_NO_FATAL_FAILURE(check_replay(Fault::Edge, Schedule::Tight, false, 3));
+  ASSERT_NO_FATAL_FAILURE(check_replay(Fault::NodeAndEdge, Schedule::Tight, false, 3));
   for (int k = 0; k < 8; ++k) {
     SCOPED_TRACE(k);
     ASSERT_NO_FATAL_FAILURE(check_replay(Fault::Queue, Schedule::Tight, false, k));
