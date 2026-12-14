@@ -40,7 +40,7 @@ TEST(Composite, SingletonOnlyNeedsContiguousBuffersForPresentProducts) {
   register_composite(r);
   const auto* impl = r.implementation("engine.composite", "motion.composite");
   ASSERT_NE(impl, nullptr);
-  auto fits = [&](U width, U height, bool overlay, bool ids) {
+  auto fits = [&](U width, U height, bool overlay, bool ids, bool view = false) {
     schema::PresetSettingsT p;
     p.output_width = width;
     p.output_height = height;
@@ -49,10 +49,11 @@ TEST(Composite, SingletonOnlyNeedsContiguousBuffersForPresentProducts) {
     p.view_transform = "test:reinhard-w4";
     const CompositeFrame frame({}, p);
     Node node;
-    node.inputs = {{Input::absent()}, {overlay ? Input::of({0}) : Input::absent()}};
+    node.inputs = {{view ? Input::of({0}) : Input::absent()}, {overlay ? Input::of({0}) : Input::absent()}};
     const Node* nodes[] = {&node};
     NodeShape shape;
     shape.inputs = {{InputShape{}}, {InputShape{}}};
+    if (view) shape.inputs[0][0].from = InputShape::From::Node;
     if (overlay) shape.inputs[1][0].from = InputShape::From::Node;
     shape.ids = ids;
     const auto fragment = impl->exec.plan({&shape, 1}, {});
@@ -60,6 +61,7 @@ TEST(Composite, SingletonOnlyNeedsContiguousBuffersForPresentProducts) {
     return impl->exec.sizes(context).error.empty();
   };
   EXPECT_TRUE(fits(64, 64, true, false));
+  EXPECT_FALSE(fits(64, 64, true, false, true));
   EXPECT_FALSE(fits(4097, 1, true, false));
   EXPECT_TRUE(fits(128, 128, false, true));
   EXPECT_FALSE(fits(16385, 1, false, true));

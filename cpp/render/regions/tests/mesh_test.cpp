@@ -36,6 +36,25 @@ struct Surface {
   }
 };
 
+TEST(MeshClusters, AThinObliqueMeshDoesNotInvalidateTheWholeView) {
+  std::vector<float> vertices;
+  std::vector<U> indices;
+  for (U i = 0; i < 1024; ++i) {
+    const float x = (float(i) - 512) / 512;
+    vertices.insert(vertices.end(), {x, x, .5f, x + .001f, x, .5f, x, x + .001f, .5f});
+    indices.insert(indices.end(), {3*i, 3*i+1, 3*i+2});
+  }
+  MeshClusters mesh(vertices, indices);
+  auto m = identity;
+  m[1] = .5f;
+  m[5] = -.5f;
+  const auto r = project(mesh.bounds(), m, 512, 512);
+  ASSERT_TRUE(r);
+  EXPECT_LT(r->y1 - r->y0, 160u);
+  EXPECT_LT(r->y0, 256u);
+  EXPECT_GT(r->y1, 256u);
+}
+
 TEST(MeshClusters, DistantRaggedSpansSkipTheMiddleAndCoalesceRows) {
   // A million triangles; touching opposite corners mustn't turn into one frame-wide union.
   constexpr U nx = 1024, ny = 512, w = 3841, h = 2161;
