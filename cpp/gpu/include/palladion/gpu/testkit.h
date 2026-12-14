@@ -45,7 +45,8 @@ bool appleGpu();
 // Metal) asks for no shader validation; PALLADION_GPU_NO_VALIDATION=1 (the script's cost run) for none.
 DeviceOptions options();
 // A device of this process's executor with `o` (its backend, adapter and validation set from options() unless the
-// caller set them). Null, with `why`, when none opens.
+// caller set them). Null, with `why`, when none opens. The first device a process opens prints its header: the device,
+// driver and API version as the device reports them.
 std::unique_ptr<Device> open(DeviceOptions o = options(), std::string* why = nullptr);
 // Opens one with `opts` as `dev`, or skips the test (fails it under PALLADION_REQUIRE_GPU=1, which the script sets).
 #define PLD_GPU_OPEN(dev, opts)                                                          \

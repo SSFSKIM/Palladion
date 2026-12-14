@@ -6,10 +6,12 @@
 #include "../src/backends.h"
 #include "../src/core.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 
 namespace palladion::gpu::testkit {
@@ -48,6 +50,24 @@ DeviceOptions options() {
     return o;
 }
 
+// The process's device header, printed once, at the first device it opens: the device, driver and API version as the
+// device itself reports them (DeviceFacts), so that every run's log names what it ran on, read in that run.
+static void deviceHeader(const Device& d) {
+    static std::once_flag once;
+    std::call_once(once, [&] {
+        const DeviceFacts f = d.facts();
+        char api[32];
+        if (f.backend == Backend::Metal)
+            std::snprintf(api, sizeof api, "Metal %u", f.apiVersion);
+        else
+            std::snprintf(api, sizeof api, "Vulkan %u.%u.%u", (f.apiVersion >> 22) & 0x7Fu, (f.apiVersion >> 12) & 0x3FFu,
+                          f.apiVersion & 0xFFFu);
+        std::printf("[gpu-battery] %s: device %s, driver %s, api %s (as the device reports them)\n", executor().c_str(),
+                    f.adapter.c_str(), f.driver.c_str(), api);
+        std::fflush(stdout);
+    });
+}
+
 std::unique_ptr<Device> open(DeviceOptions o, std::string* why) {
     const std::string e = executor();
     if (e == "trace-apple" || e == "trace-vulkan") {
@@ -55,7 +75,9 @@ std::unique_ptr<Device> open(DeviceOptions o, std::string* why) {
             if (why) *why = m;
             return nullptr;
         }
-        return trace::TraceDevice::running(e == "trace-apple" ? DeviceClass::AppleTile : DeviceClass::VulkanCore, o);
+        auto t = trace::TraceDevice::running(e == "trace-apple" ? DeviceClass::AppleTile : DeviceClass::VulkanCore, o);
+        if (t) deviceHeader(*t);
+        return t;
     }
     const DeviceOptions base = options();
     if (!o.backend) o.backend = base.backend;
@@ -63,6 +85,7 @@ std::unique_ptr<Device> open(DeviceOptions o, std::string* why) {
     std::string error;
     std::unique_ptr<Device> d = Device::create(o, &error);
     if (!d && why) *why = error;
+    if (d) deviceHeader(*d);
     return d;
 }
 
