@@ -106,9 +106,9 @@ void upload(const CpuContext& c) {
   else std::memset(c.stream[1].data(), 0, sizeof(U));
 }
 
-}  // namespace
-
-void record_rectangle(graph::RecordContext& c, Rect rect) {
+void record(RecordContext& c) {
+  const auto& a = c.region;
+  const Rect rect{a.x, a.y, a.x + a.width, a.y + a.height};
   const auto& f = *static_cast<const CompositeFrame*>(c.frame);
   for (const auto& binding : c.uses)
     if (binding.size() > 1) throw std::runtime_error("motion composite received a split product");
@@ -181,6 +181,8 @@ void record_rectangle(graph::RecordContext& c, Rect rect) {
   }
   e->end();
 }
+
+}  // namespace
 
 CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::PresetSettingsT& s,
                                const Footprint& bounds, bool restrict)
@@ -265,7 +267,8 @@ void register_composite(graph::Registry& r) {
   i.exec.plan = plan;
   i.exec.sizes = sizes;
   i.exec.cpu = upload;
-  i.exec.record = [](RecordContext& c) { record_rectangle(c, {0, 0, c.width, c.height}); };
+  i.exec.record = record;
+  i.exec.regional = true;
   require(r.add_implementation(i, &error));
   for (auto cls : i.classes) require(r.prefer(i.kind, cls, {i.id}, &error));
 }
