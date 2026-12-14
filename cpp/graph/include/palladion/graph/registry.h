@@ -89,8 +89,8 @@ class RegistryContent {
   /// A hash of what the registry holds that a plan depends on: every kind's declaration (its id, stage, conversion,
   /// scene form, ports with their types and flags, parameters with their types and which are shape, ids port, identity
   /// input, entity rule, reuse and stochastic flag, and of its functions whether each is there), every implementation's
-  /// kind, id, group, classes, needs' names, forms and modules (id and marks), every form, every fused form, every
-  /// tuning field's name, in registration order. The plan's memo is keyed by it, so the plans of two snapshots never
+  /// kind, id, group, classes, needs' names, forms, modules (id and marks) and regional declaration, every form, every
+  /// fused form, every tuning field's name, in registration order. The plan's memo is keyed by it, so the plans of two snapshots never
   /// mix. The functions themselves are code of the engine build, which the render epoch holds.
   const ir::Hash& content_hash() const { return content_; }
   /// How many items of each sort it holds (each an immutable item shared by pointer), and its preset lines (copied
@@ -163,8 +163,9 @@ class Registry : public RegistryContent {
 };
 
 /// N3's own tuning fields (NX8's table): unfused, no_reuse, timed, lists_per_frame, slot_bytes_limit, dispatch_limit,
-/// target_memory, capacities. `target_memory` is 0 for a frame target in device memory with a copy out, 1 for one in
-/// readback memory.
+/// target_memory, capacities, band_bytes. `target_memory` is 0 for a frame target in device memory with a copy out, 1
+/// for one in readback memory. `band_bytes` is the bytes one row band of a run touches across the run's products (L8),
+/// per class; 0 lowers every run whole-extent.
 void register_graph_tuning(Registry& r);
 
 }  // namespace palladion::graph
