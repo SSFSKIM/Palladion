@@ -2321,10 +2321,11 @@ std::span<const std::byte> RecordingImpl::readback(uint32_t slot) const {
     if (sd.own != Ownership::FrameLocal || sd.kind != SlotKind::Bytes || sd.memory != Memory::Readback) return {};
     const SlotBind& sb = slots[slot];
     if (!sb.cpu) return {};
-    // Every segment that wrote it has completed and none failed or was invalidated. The segment that holds its last
-    // write is readable inside its own hook, where it has completed and is not yet judged.
+    // Only inside the onSegment hook of the segment that holds its last write (gpu.h): a later segment's hook may run
+    // after a carried write of the slot by another graph. Every earlier segment that wrote it completed Good, and the
+    // last one has completed and is not yet judged.
     const SlotFacts& f = derived->slots[slot];
-    if (f.lastWriteSegment < 0) return {};
+    if (f.lastWriteSegment < 0 || !segs[f.lastWriteSegment].inHook) return {};
     for (uint32_t s : f.segments) {
         if (int32_t(s) > f.lastWriteSegment) break;
         const SegState& st = segs[s];

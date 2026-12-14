@@ -3456,9 +3456,46 @@ TEST(Outcome, AReadbackSlotIsReadableInTheHookOfTheSegmentHoldingItsLastWrite) {
     const uint32_t demand = 12345;
     std::memcpy(f.t->bytes(*r, t.readback).data(), &demand, 4);
     f.t->completeAll();
-    EXPECT_EQ(sizes, (std::vector<size_t>{256, 256, 256}));
+    EXPECT_EQ(sizes, (std::vector<size_t>{256, 0, 0})) << "readable only in its last writer's hook";
     EXPECT_EQ(value, demand);
     EXPECT_EQ(r->readback(t.readback).size(), 0u) << "released with the recording, once done";
+}
+
+// A Readback slot is readable only in its last writer's hook (whole-layer re-read R7): a later segment's hook of the same
+// recording may run after another graph's carried write of the slot was submitted and completed, so it would read that
+// graph's bytes, or race them.
+TEST(Outcome, AReadbackSlotIsNotReadableInALaterSegmentsHook) {
+    Fixture f;
+    auto frame = f.admit(8 * KiB, 0, 4 * KiB);
+    Builder a;
+    const uint32_t rb = a.readback(256, 9);
+    a.slot(rb).kept = true;
+    a.compute({{rb, W, kStageCompute}});
+    a.compute({{a.scratch(), W, kStageCompute}});
+    const PassGraph ga = a.lists({1}).segments({1}).build();
+    GraphLabels la;
+    la.slots = {"counts", "s"};
+    auto r1 = f.d().record(frame, ga, {}, la);
+    ASSERT_TRUE(Fixture::recordAll(*r1, ga));
+    Builder b;
+    const uint32_t c = b.readback(256, 9);
+    b.slot(c).carried = true;
+    b.compute({{c, W, kStageCompute}});
+    GraphLabels lb;
+    lb.slots = {"counts"};
+    auto r2 = f.d().record(frame, b.build(), {}, lb);
+    ASSERT_TRUE(Fixture::recordAll(*r2, b.build()));
+    std::vector<size_t> sizes;
+    r1->onSegment([&](SegmentEvent&) { sizes.push_back(r1->readback(rb).size()); });
+    f.t->completeAll();
+    ASSERT_NE(f.submit(r1, 0), 0u);
+    f.t->completeAll();  // its last writer's hook has returned
+    ASSERT_NE(f.submit(r2, 0), 0u);  // the carried overwrite, completed before the first graph's next segment
+    f.t->bytes(*r2, c)[0] = std::byte{'b'};
+    f.t->completeAll();
+    ASSERT_NE(f.submit(r1, 1), 0u);
+    f.t->completeAll();
+    EXPECT_EQ(sizes, (std::vector<size_t>{256, 0})) << "a later segment's hook read what another graph wrote";
 }
 
 TEST(Outcome, AReadbackOfAFailedWriterIsRefused) {
@@ -3470,7 +3507,7 @@ TEST(Outcome, AReadbackOfAFailedWriterIsRefused) {
     auto r = f.record(f.admit(), b.lists({1}).segments({1}).build());
     size_t inHook = 99;
     r->onSegment([&](SegmentEvent& e) {
-        if (e.segment() == 1) inHook = r->readback(rb).size();
+        if (e.segment() == 0) inHook = r->readback(rb).size();
     });
     const Serial s0 = f.submit(r, 0);
     f.submit(r, 1);
