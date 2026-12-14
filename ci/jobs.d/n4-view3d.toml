@@ -33,3 +33,12 @@ needs = ["build"]
 timed = true
 run = 'tools/measure bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" timing'
 timeout = 10
+
+# Separate validation: materialized, recycled, and a real guarded overflow
+# at each shutter position. Never run as part of the timing job.
+[[job]]
+name = "n4-view3d-cycle"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" cycle'
+timeout = 10
