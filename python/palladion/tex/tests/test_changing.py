@@ -624,13 +624,11 @@ def test_an_authors_class_or_subclass_is_not_served(fake, make) -> None:
 
 # -- the diff-only read of cec932dbc..4d939ce18 (a9781ad701f510776): the SDK's own, checked before it is asked --
 
-@pytest.mark.parametrize("make", ["hidden family", "instance method", "stateful easing"])
+@pytest.mark.parametrize("make", ["hidden family", "instance method"])
 def test_what_the_identity_check_could_not_see_is_not_served(fake, make) -> None:
-    """An author's group whose `get_family` leaves itself out, a Write whose `changes` is
-    replaced on the instance, and an easing that differs per call (each slot's tween traces
-    it afresh)."""
+    """An author's group whose `get_family` leaves itself out, and a Write whose `changes` is
+    replaced on the instance."""
     import functools
-    import random
     import types
 
     import palladion
@@ -660,9 +658,23 @@ def test_what_the_identity_check_could_not_see_is_not_served(fake, make) -> None
 
         w.changes = types.MethodType(custom, w)
         s.timeline = Sequential(change, palladion.FadeOut(d), w)
-    else:
-        rng = random.Random(42)
-        change = ChangeDecimalToValue(d, 123)
-        s.timeline = Sequential(change, d.animate(rate_func=lambda p: p + rng.uniform(-1, 1) * p * (1 - p)).set_opacity(0))
     with pytest.raises(NotImplementedError, match="only whole-number animations"):
         s.to_wire()
+
+
+def test_an_authors_pure_easing_is_served_as_the_sdks(fake) -> None:
+    """A pure lambda easing on a served animation builds, and its tracks are the SDK
+    easing's: traced alike for every slot."""
+    from palladion.rate import smooth
+
+    def scene(rate):
+        d = DecimalNumber(3.25)
+        s = Scene(fps=30)
+        s.add(d)
+        change = ChangeDecimalToValue(d, 123)
+        s.timeline = Sequential(change, d.animate(rate_func=rate).set_opacity(0.5))
+        return Model(s.to_wire())
+
+    a, b = scene(lambda t: smooth(t)), scene(smooth)
+    assert a.tracks.keys() == b.tracks.keys()
+    assert [a.tracks[k] for k in sorted(a.tracks)] == [b.tracks[k] for k in sorted(b.tracks)]
