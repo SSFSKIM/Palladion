@@ -37,6 +37,7 @@ struct { std::vector<uint> nodes; } gRes;
 uint tailOrder[4096];
 #define TAIL_ACC Acc&
 #include "tail_order.slang"
+#include "tail_route.slang"
 #undef TAIL_ACC
 
 void check(uint n, uint limit, uint seed, bool coincident) {
@@ -95,6 +96,33 @@ TEST(ViewTail, CrossingsMasksAndPackedColourTies) {
   // One key straddles every sort partition. The largest colour may
   // be uncovered at a sample; the first covered colour wins there.
   check(4096, 4096, 7, true);
+}
+
+TEST(ViewTail, RawLengthsPickAClassBeforeMaskOrCoincidentKeyRemoval) {
+  constexpr uint limits[] = {8, 32, 128, 512, 4096};
+  for (uint n = 0; n <= 4097; ++n)
+    ASSERT_EQ(tailClass(n), uint(std::lower_bound(std::begin(limits), std::end(limits), n) - limits));
+  EXPECT_EQ(tailClass(UINT32_MAX), 5u);
+}
+
+TEST(ViewTail, IndirectPagesCoverOnlyGrantedPairsEvenWhenCounterOvershoots) {
+  for (uint tickets : {1, 2, 31, 128, 179, 2251, 65536}) {
+    for (uint quantum : {1, 3, 32, 65535}) {
+      for (uint used : {0u, 2u, 14u, 256u, 392u, 65536u, UINT32_MAX}) {
+        uint next = 0;
+        for (uint page = 0; page < tailPages(2 * tickets, quantum); ++page) {
+          const uint groups = tailGroups(used, 2 * tickets, quantum, page);
+          ASSERT_LE(groups, quantum);
+          if (groups) ASSERT_EQ(page * quantum, next);
+          next += groups;
+        }
+        ASSERT_EQ(next, std::min(used / 2, tickets));
+      }
+    }
+  }
+  EXPECT_EQ(tailPages(0, 32), 0u);
+  EXPECT_EQ(tailGroups(UINT32_MAX, 0, 32, 0), 0u);
+  EXPECT_EQ(tailGroups(256, 256, 32, UINT32_MAX), 0u);
 }
 
 TEST(ViewTail, RefuseBeforeDestructiveReuse) {

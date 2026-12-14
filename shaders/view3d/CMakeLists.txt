@@ -15,7 +15,7 @@ add_custom_command(OUTPUT ${_modules}
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
   DEPENDS ${_sources} bind.py raster.slang resolve.slang tail.slang tail_order.slang VERBATIM)
 # Match the production compiler's contraction policy; no graph fusion of these modules.
-pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders SOURCES ${_modules})
+pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders SOURCES ${_modules} tail_args.slang)
 
 pld_gpu_shader_library(pld_view3d_control_shaders NAMESPACE palladion::render::view3d::check
   SOURCES control.slang)
