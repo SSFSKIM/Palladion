@@ -1,5 +1,6 @@
 #pragma once
 #include <gtest/gtest.h>
+#include <bit>
 #include <span>
 #include "pressure.h"
 #include "store.h"
@@ -9,6 +10,58 @@
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::view3d::testing {
+
+// A held 14x14 stack. Scramble draw order relative to depth, including
+// the nearest draw (17 * 15 == 63 mod 64), and keep the back visible.
+inline PressureShot deep_colour(std::uint32_t w, std::uint32_t h) {
+  auto shot = pressure(w, h, 64, 1);
+  scene::DescriptionBuilder b;
+  b.view(*shot.frame->view);
+  for (auto draw : shot.frame->scene3->draws) {
+    const auto z = (draw.entity - 1) * 17 % 64;
+    auto& m = draw.model.front();
+    m[0] = m[5] = .125f;
+    m[14] = z / 1024.f;
+    auto& c = draw.material.base_color;
+    c = {0, 0, 0, 1.f / 32};
+    c[z < 32 ? 0 : z < 56 ? 1 : 2] = 1;
+    b.draw3(draw);
+  }
+  b.overlay_step({});
+  shot.frame = b.finish();
+  return shot;
+}
+
+inline ::testing::AssertionResult check_deep_colour(std::uint32_t w, std::uint32_t h,
+    std::span<const std::uint32_t> linear, std::span<const std::uint8_t> rgba,
+    std::span<const std::uint32_t> ids) {
+  using U = std::uint32_t;
+  if (w < 14 || h < 14 || ids.size() != std::size_t(w) * h ||
+      linear.size() != 4 * ids.size() || rgba.size() != linear.size())
+    return ::testing::AssertionFailure() << "wrong deep colour extent";
+  // With r=31/32, front to back: B=1-r^8, G=r^8-r^32, R=r^32-r^64.
+  // Binary16 at Y10, then eight equal terms summed and divided exactly.
+  constexpr float value[] = {1892.f / 8192, 1694.f / 4096, 1837.f / 8192};
+  constexpr U code[] = {132, 172, 130};
+  for (U y = 0; y < h; ++y) {
+    for (U x = 0; x < w; ++x) {
+      const auto i = std::size_t(y) * w + x;
+      const bool hot = x >= w / 2 - 7 && x < w / 2 + 7 && y >= h / 2 - 7 && y < h / 2 + 7;
+      if (ids[i] != (hot ? 16u : 0u))
+        return ::testing::AssertionFailure() << "wrong ID at (" << x << ", " << y << "): " << ids[i];
+      for (U k = 0; k < 4; ++k) {
+        const auto j = 4 * i + k;
+        const float want = k == 3 ? 1.f : hot ? value[k] : 0.f;
+        const U packed = k == 3 ? 255 : hot ? code[k] : 0;
+        if (linear[j] != std::bit_cast<U>(want) || rgba[j] != packed)
+          return ::testing::AssertionFailure() << "colour (" << x << ", " << y << ") channel " << k
+              << ": linear bits " << linear[j] << " vs " << std::bit_cast<U>(want)
+              << ", code " << U(rgba[j]) << " vs " << packed;
+      }
+    }
+  }
+  return ::testing::AssertionSuccess();
+}
 
 // The maximum layer count can come from just one hot row. Also check
 // the entire opening pick plane so a missed band cannot look fast.

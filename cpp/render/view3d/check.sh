@@ -19,7 +19,7 @@ case "${PALLADION_GATE_HOST-}" in
 esac
 suite=ViewControl
 case "${3-pixels}" in
-  pixels) cases=(LegacyOverlayAfterOverlayFree FourMoversWithFixedCameraAndCards) ;;
+  pixels) cases=(LegacyOverlayAfterOverlayFree FourMoversWithFixedCameraAndCards DeepColourAndOpeningPick) ;;
   pressure|timing)
     cases=(PressureManyDraws PressureOneMesh)
     if [[ $3 == timing ]]; then

@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cmath>
 #include <cstring>
 #include <iostream>
 
@@ -406,6 +408,53 @@ TEST(View3dRecord, NativePressureFitsTimestampStorageIncludingTheComposite) {
       });
     }
   }
+}
+
+TEST(View3dRecord, DeepColourChecksTheBackOfTheStackAndEveryOpeningId) {
+  constexpr U w = 320, h = 180;
+  const auto shot = testing::deep_colour(w, h);
+  ASSERT_FALSE(scene::validate_description(*shot.frame, 8).has_errors());
+  ASSERT_EQ(scene::scene3_steps(*shot.frame), 1u);
+  auto draws = shot.frame->scene3->draws;
+  ASSERT_EQ(draws.size(), 64u);
+  std::ranges::sort(draws, std::greater{}, [](const auto& d) { return d.model.front()[14]; });
+  ASSERT_EQ(draws.front().entity, 16u);
+  // Independent serial reference for the actual materials, rounded at Y10.
+  float rgb[3]{}, t = 1;
+  for (const auto& draw : draws) {
+    const auto& color = draw.material.base_color;
+    for (U k = 0; k < 3; ++k) rgb[k] += t * (color[k] * color[3]);
+    t *= 1 - color[3];
+  }
+  std::vector<U> ids(w * h), linear(4 * w * h);
+  std::vector<std::uint8_t> packed(4 * w * h);
+  for (U i = 0; i < w * h; ++i) {
+    linear[4 * i + 3] = std::bit_cast<U>(1.f);
+    packed[4 * i + 3] = 255;
+    if (i / w < 83 || i / w >= 97 || i % w < 153 || i % w >= 167) continue;
+    ids[i] = draws.front().entity;
+    for (U k = 0; k < 3; ++k) {
+      const float scale = rgb[k] >= .25f ? 4096.f : 8192.f;
+      const float v = std::round(rgb[k] * scale) / scale;
+      linear[4 * i + k] = std::bit_cast<U>(v);
+      packed[4 * i + k] = std::uint8_t(std::lround(255 * (1.055 * std::pow(v, 1 / 2.4) - .055)));
+    }
+  }
+  const auto check = [&] { return testing::check_deep_colour(w, h, linear, packed, ids); };
+  ASSERT_TRUE(check());
+  const U i = 84 * w + 154;
+  linear[4 * i] ^= 1;  // a red-channel error invisible in the packed result
+  EXPECT_FALSE(check());
+  linear[4 * i] ^= 1;
+  packed[4 * i] = 131;  // omit just the furthest red sheet
+  EXPECT_FALSE(check());
+  packed[4 * i] = 132;
+  ids[0] = 16;
+  EXPECT_FALSE(check());
+  ids[0] = 0;
+  ASSERT_TRUE(check());
+  linear.pop_back();
+  EXPECT_FALSE(check());
 }
 
 TEST(View3dRecord, PressureRejectsAPartialResolveEvenWithTheRightPeakAndCenter) {

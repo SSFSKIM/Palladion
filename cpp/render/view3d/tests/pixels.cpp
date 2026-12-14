@@ -15,6 +15,7 @@
 #include "closedform_render.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
+#include "pressure_graph.h"
 #include "scratch.h"
 #include "store.h"
 #include "palladion/graph/forms.h"
@@ -467,6 +468,39 @@ void check_movers(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   compare_pixels(whole, swept);
   const auto mismatch = std::ranges::mismatch(whole.linear, swept.linear);
   EXPECT_EQ(mismatch.in1, whole.linear.end()) << "first differing linear word " << mismatch.in1 - whole.linear.begin();
+}
+
+void check_deep(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  const auto shot = testing::deep_colour(width, height);
+  const ResourceFn resources = [&](const ir::Hash&) { return std::span<const std::uint8_t>(shot.mesh); };
+  TestStore cache(d);
+  ShapeCache shapes;
+  Result result;
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, shot.frame, resources, cache, shapes, {}, result));
+  if (!trace) ASSERT_TRUE(testing::check_deep_colour(width, height, result.linear, result.rgba8, result.entity));
+}
+
+TEST(ViewControlTrace, DeepColourAndOpeningPick) {
+  for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+    auto trace = gpu::trace::TraceDevice::create(cls);
+    ASSERT_NO_FATAL_FAILURE(check_deep(trace->device(), trace.get()));
+    EXPECT_EQ(trace->device().errorCount(), 0u);
+    EXPECT_EQ(trace->lifetimeViolations(), 0u);
+  }
+}
+
+TEST(ViewControl, DeepColourAndOpeningPick) {
+#ifdef __APPLE__
+  ASSERT_EQ(tk::executor(), "metal");
+#else
+  ASSERT_EQ(tk::executor(), "vulkan");
+#endif
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
+  ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
+  if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
+  ASSERT_NO_FATAL_FAILURE(check_deep(*d, nullptr));
+  EXPECT_TRUE(tk::noErrors(*d));
 }
 
 TEST(ViewControlTrace, FourMoversWithFixedCameraAndCards) {

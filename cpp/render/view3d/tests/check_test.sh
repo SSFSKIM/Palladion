@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Each native job has two required cases. Neither a skip nor a pass from a
+# Each native job has a fixed list of required cases. Neither a skip nor a pass from a
 # different executor is evidence, and no GPU work follows a failed first case.
 set -euo pipefail
 tmp=$(mktemp -d)
@@ -37,7 +37,7 @@ cat > stub <<'STUB'
 set -eu
 if [[ $mode == fail ]]; then exit 1; fi
 if [[ $mode == skip ]]; then echo "[  SKIPPED ] $GTEST_FILTER"; exit 0; fi
-if [[ $mode == other && ( $GTEST_FILTER == *FourMovers* || $GTEST_FILTER == *PressureOneMesh ) ]]; then echo "[       OK ] ViewControl.Other"; exit 0; fi
+if [[ $mode == other && ( $GTEST_FILTER == *DeepColour* || $GTEST_FILTER == *PressureOneMesh ) ]]; then echo "[       OK ] ViewControl.Other"; exit 0; fi
 echo "[       OK ] $GTEST_FILTER (3 ms)"
 STUB
 chmod +x cpp/gpu/testkit/run_battery.sh bin stub
@@ -67,6 +67,7 @@ CASES
           diff -u - calls <<'CASES'
 ViewControl.LegacyOverlayAfterOverlayFree
 ViewControl.FourMoversWithFixedCameraAndCards
+ViewControl.DeepColourAndOpeningPick
 CASES
         fi
       else
