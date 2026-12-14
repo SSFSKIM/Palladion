@@ -837,16 +837,23 @@ def _segments(compiler, clock: _Clock, h, timed: list) -> list:
     def index(p):
         return next(k for k, q in enumerate(pts) if clock.same(p, q))
 
-    runs = [(key, fn, index(a), index(b), site) for key, fn, a, b, site, _ in windows]
+    runs = [(key, fn, index(a), index(b), site, j) for j, (key, fn, a, b, site, _) in enumerate(windows)]
     out: list = []
+    last = None  # the windows in force over the segment `out[-1]`
     for k in range(len(pts) - 1):
-        entries = sorted(((key, fn, site) for key, fn, a, b, site in runs if a <= k < b), key=lambda e: e[0])
-        if not entries:
+        here = [r for r in runs if r[2] <= k < r[3]]
+        if not here:
+            last = None
             continue
-        if out and out[-1][1] is pts[k] and [e[1] for e in out[-1][2]] == [e[1] for e in entries]:
+        entries = sorted(((key, fn, site) for key, fn, _, _, site, _ in here), key=lambda e: e[0])
+        ws = frozenset(r[5] for r in here)
+        # one segment only over the same attachment windows: a clear and a reattachment at one
+        # point are two windows, so each segment lies inside a window of each of its updaters
+        if out and out[-1][1] is pts[k] and ws == last:
             out[-1] = (out[-1][0], pts[k + 1], entries)
         else:
             out.append((pts[k], pts[k + 1], entries))
+        last = ws
     return out, windows
 
 
@@ -869,16 +876,42 @@ class _Lists:
         """[s0, s1), a segment of `fn`'s window, cut to the lists: `(start, end)`, or None."""
         clock = self.clock
         w = next((w for w in self.windows if w[1] is fn and clock.le(w[2], s0) and clock.le(s1, w[3])), None)
-        if w is None:
-            return s0, s1
-        if id(w) not in self.cuts:
-            self.cuts[id(w)] = self._window(w)
-        got = self.cuts[id(w)]
+        if w is None:  # not reached (`_segments`): the segment itself cut to the lists, never the whole span
+            got = self._window((None, fn, s0, s1, next((x[4] for x in self.windows if x[1] is fn), None), True))
+        else:
+            if id(w) not in self.cuts:
+                self.cuts[id(w)] = self._window(w)
+            got = self.cuts[id(w)]
         if got is None:
             return None
         start = got[0] if clock.le(s0, got[0]) else s0
         end = got[1] if clock.le(got[1], s1) else s1
         return None if clock.le(end, start) else (start, end)
+
+    def on_over(self, a: _Pt, b: _Pt) -> bool:
+        """Whether `h` is proved on the lists over [a, b) (one span of the model's covers it; a
+        span open at the model's stop runs to the scene's end, as `cut` takes it)."""
+        clock = self.clock
+        if clock.le(b, a):
+            return True
+        if self.got is None:
+            self.got = on_lists(self.c, self.h)
+        return any(clock.le(_edge_pt(self.c, x.on), a) and clock.le(b, _edge_pt(self.c, x.off) if _is_edge(x.off)
+                                                                     else END) for x in self.got.spans)
+
+    def meets(self, a: _Pt, b: _Pt) -> bool:
+        """Whether a span of `h` on the lists is proved to overlap [a, b) (as `on_over` reads
+        the spans)."""
+        clock = self.clock
+        if self.got is None:
+            self.got = on_lists(self.c, self.h)
+        for x in self.got.spans:
+            on, off = _edge_pt(self.c, x.on), _edge_pt(self.c, x.off) if _is_edge(x.off) else END
+            lo = a if clock.le(on, a) else on if clock.le(a, on) else None
+            hi = b if clock.le(b, off) else off if clock.le(off, b) else None
+            if lo is not None and hi is not None and clock.le(lo, hi) and not clock.same(lo, hi):
+                return True
+        return False
 
     def stranded(self, fn, s0: _Pt, s1: _Pt):
         """For a stateless write of `fn` over [s0, s1): `(the window's end, what follows)` where
