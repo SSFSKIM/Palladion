@@ -622,3 +622,47 @@ def test_an_item_write_into_points_in_a_step_is_the_points_rows_refusal_before_i
         step(d, write)
     np.testing.assert_array_equal(d._pts, pts)
     assert d._pts.flags.writeable
+
+
+def _placed_scene():
+    from palladion import Axes, Dot, FadeIn, VMobject
+    from palladion.core import Group as CoreGroup
+    from palladion.mobject import Owner
+    from palladion.timeline import Scene, Sequential, Wait
+
+    ax = Axes(x_range=[0, 4, 1], y_range=[0, 4, 1]).shift(C.LEFT * 0.5)
+    child = VMobject(key="c").set_points_as_corners([[0, 0, 0], [1, 0, 0], [1, 1, 0]])
+    owner = Owner(CoreGroup(key="o"), child)
+    owner.node.translation = (2.0, 0.0, 0.0)
+    a, b = Dot(key="a").move_to(ax.c2p(1.0, 2.0)), Dot(key="b").move_to(child.get_end())
+    s = Scene(fps=30)
+    s.add(ax, owner, a, b)
+    s.timeline = Sequential(FadeIn(a, run_time=0.2), Wait(0.1))
+    return s
+
+
+def test_outside_a_call_the_migrated_reads_leave_the_wire_byte_equal(monkeypatch):
+    """A scene placed through `c2p` and an owner member's points compiles to the same bytes
+    with `Node.current` as with the base reads it replaced."""
+    from palladion.core.nodes import Node
+
+    after = _placed_scene().to_wire()
+    monkeypatch.setattr(Node, "current", Node.base)
+    before = _placed_scene().to_wire()
+    assert after == before
+
+
+def test_a_step_reading_a_moving_regions_paint_is_served():
+    """A region whose bound varies (`MovingRegion`) reads its paint through `Node.current` in a
+    step: served, where the base read it made before was refused by the node guard."""
+    from palladion import Axes
+    from palladion.core import Tracker
+    from palladion.plot.regions import MovingRegion
+
+    ax, d, e = Axes(), dot("d"), dot("e")
+    bound = Tracker().read("value")
+    area = ax.get_area(ax.plot(lambda x: x), x_range=(0, bound), color="#3366ff")
+    assert isinstance(area, MovingRegion)
+    e.set_fill(color=area.get_fill_color())
+    got = step(d, lambda m: m.set_fill(color=area.get_fill_color()))
+    assert value(got, d, "fill_color") == pytest.approx(tuple(e.node.base("fill_color")))

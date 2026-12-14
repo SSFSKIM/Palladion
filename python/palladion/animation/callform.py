@@ -92,6 +92,14 @@ class Call:
             self.latched = error
         raise error
 
+    def _at(self, site) -> str:
+        """The updater (or `Do`) and the author's line: a name that already carries its line (a
+        lambda's) is not given it twice."""
+        who = self.who()
+        if " at " in who:
+            return who
+        return f"{who} at {_where(site) if site else 'an unknown line'}"
+
     def check(self) -> None:
         if self.latched is not None:
             raise self.latched
@@ -121,7 +129,7 @@ class Call:
 
         site = bake._author_site()
         return bake._diagnostic("BAKE_ANIMATED_READ",
-                                f"{self.who()} at {_where(site) if site else 'an unknown line'} reads {what}, a value "
+                                f"{self._at(site)} reads {what}, a value "
                                 "another clip animates before or within the bake's window; the bake records numbers "
                                 "each frame.", site)
 
@@ -142,7 +150,7 @@ class Call:
         site = bake._author_site()
         remedy = (_WRITE_REMEDY if verb == "writes" else _READ_REMEDY).get(prop)
         self.refuse(UpdaterRefused(
-            f"{self.who()} at {_where(site) if site else 'an unknown line'} {verb} {prop} of {_node_text(node)} while "
+            f"{self._at(site)} {verb} {prop} of {_node_text(node)} while "
             "it steps, which reaches the node behind the object: the value the compile holds, not the frame's"
             + (f". {remedy}" if remedy else ".")))
 
@@ -273,7 +281,7 @@ class Call:
         from . import bake
 
         site = bake._author_site()
-        self.refuse(UpdaterRefused(f"{self.who()} at {_where(site) if site else 'an unknown line'} changes {what} of "
+        self.refuse(UpdaterRefused(f"{self._at(site)} changes {what} of "
                                    f"{h!r} while it steps, by a path the bake does not record; a bake records the "
                                    "moves, turns, sizes and paint of an object's own methods."))
 
@@ -283,7 +291,7 @@ class Call:
 
         site = bake._author_site()
         name = f"{type(h).__name__}[{h.node.key!r}]" if h.node.key else type(h).__name__  # its repr reads the base
-        self.refuse(UpdaterRefused(f"{self.who()} at {_where(site) if site else 'an unknown line'} reads the base of "
+        self.refuse(UpdaterRefused(f"{self._at(site)} reads the base of "
                                    f"{name} while it steps, the value the compile holds, not the frame's. Read "
                                    "get_value() instead."))
 
@@ -292,7 +300,7 @@ class Call:
         from . import bake
 
         site = bake._author_site()
-        self.refuse(UpdaterRefused(f"{self.who()} at {_where(site) if site else 'an unknown line'} moves the camera's "
+        self.refuse(UpdaterRefused(f"{self._at(site)} moves the camera's "
                                    "frame while it runs, which the bake does not record yet; a bake records the "
                                    "objects' own moves, turns, sizes and paint."))
 
@@ -302,9 +310,8 @@ class Call:
         site = bake._author_site()
         what = f"adds a member to {h!r}" if len(new) > len(old) else f"removes a member from {h!r}" \
             if len(new) < len(old) else f"changes the members of {h!r}"
-        self.refuse(bake._diagnostic("BAKE_MAKES_MOBJECT", f"{self.who()} at {_where(site) if site else 'an unknown '
-                                                                                                    'line'} {what} "
-                                     "while it steps; a package has a fixed set of nodes.", site))
+        self.refuse(bake._diagnostic("BAKE_MAKES_MOBJECT", f"{self._at(site)} {what} while it steps; a package has a "
+                                     "fixed set of nodes.", site))
 
     def points(self, h) -> tuple:
         """A path's points as the call has them, `(points, (None,) * 3)` in the coordinates
