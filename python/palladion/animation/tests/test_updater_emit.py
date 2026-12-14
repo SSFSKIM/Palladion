@@ -966,6 +966,67 @@ def test_suspend_and_resume_on_the_handle_are_at_the_scenes_start(emitting, step
     assert on(steps, d.node) == [] and len(on(steps, e.node)) == 1
 
 
+@pytest.mark.parametrize("recursive", [True, False])
+def test_a_resume_on_the_handle_calls_in_manims_order(emitting, recursive):
+    """Manim 0.20.1's `resume_updating(recursive=True)` resumes each member first (its own
+    resume calls its family), then `update(dt=0, recursive)` calls the object's updaters and
+    each member's family: a parent and a member calls member, parent, member. Without
+    `recursive`, the object's updaters alone."""
+    p, c = dot("p"), dot("c")
+    p.add(c)
+    calls = []
+    p.add_updater(lambda m: calls.append("p"))
+    c.add_updater(lambda m: calls.append("c"))
+    p.suspend_updating(recursive=recursive)
+    p.resume_updating(recursive=recursive)
+    assert calls == (["c", "p", "c"] if recursive else ["p"])
+
+
+def _resume_edit(caller: str, target: str) -> str:
+    return (_clause(3) + rf"it calls (remove|clear)_updaters? on <Dot key='{target}'> at test_updater_emit\.py:\d+, "
+            rf"while resume_updating at test_updater_emit\.py:\d+ calls the updaters of <Dot key='{caller}'>: Manim "
+            r"honours that edit partway through the resume's calls")
+
+
+def test_an_updater_editing_the_schedule_during_a_resume_is_refused(emitting):
+    """Manim calls `once` on the member's own resume, and it takes itself off before the
+    parent's update reaches the member again; this build reads the resume's calls whole before
+    making them, so it would call `once` twice: refused at the resume's line, the edit named."""
+    p, c = dot("p"), dot("c")
+    p.add(c)
+
+    def once(m):
+        m.shift(C.RIGHT)
+        m.remove_updater(once)
+
+    c.add_updater(once)
+    p.suspend_updating()
+    with pytest.raises(updaters.Inadmissible, match=_resume_edit("p", "c")):
+        p.resume_updating()
+
+
+def test_an_edit_of_another_handle_during_a_resume_off_the_scene_is_refused_at_the_line(emitting):
+    """The helper is never on the scene, so nothing the admission reads names it; the clear its
+    updater makes at the resume is refused at the resume's line, where Manim clears `d`'s mover
+    and this build would keep it."""
+    d, helper = dot("d"), dot("helper")
+    d.add_updater(mover())
+    helper.add_updater(lambda m: d.clear_updaters())
+    helper.suspend_updating()
+    with pytest.raises(updaters.Inadmissible, match=_resume_edit("helper", "d")):
+        helper.resume_updating()
+
+
+def test_a_resume_whose_updaters_edit_nothing_builds(emitting, steps):
+    d, helper = dot("d"), dot("helper")
+    d.add_updater(mover())
+    helper.add_updater(lambda m: m.set_x(d.get_x()))
+    helper.suspend_updating()
+    helper.resume_updating()
+    scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    assert len(on(steps, d.node)) == 1
+
+
 @pytest.mark.parametrize("where", ["Parallel", "Succession", "LaggedStart", ".at"])
 def test_an_item_off_the_roots_sequential_is_refused_and_the_remedy_builds(emitting, where):
     d = dot("d")
@@ -3675,7 +3736,11 @@ def test_feedback_across_one_carriers_updaters_is_cut_to_the_lists_as_one_update
     and draws as one updater halving it alone, which the admission cuts so already. Against
     the release (`feedback.out`, `feedback_build.out` in
     `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`): equal while `d` is off, one
-    halving behind from its entry, both alike (the named first-write difference)."""
+    halving behind from its entry, both alike. That is the named first-write difference, in the
+    module's words: "On the default clock, an updater's first write in a window shows one frame
+    after the window starts, whether by its attachment or by its object's entry onto the scene's
+    lists". So frames 0 to 9 equal the release's, frame 10 is the first write (shown at 11), and
+    from frame 11 the build's frame k is the release's frame k - 1."""
     got = {}
     for form in ("the pair", "one updater"):
         _, s = _halving(form)
@@ -3684,6 +3749,11 @@ def test_feedback_across_one_carriers_updaters_is_cut_to_the_lists_as_one_update
     assert got["the pair"] == got["one updater"]
     assert got["the pair"][:FPS + 1] == pytest.approx([1.0] * (FPS + 1), abs=1e-12)
     assert got["the pair"][FPS + 1:] == pytest.approx([0.5 ** k for k in range(1, FPS + 1)], abs=1e-12)
+    # against the release's rows (`feedback.out`, case (feedback), stroke at t = k / 10): equal over the
+    # wait, then one frame behind from the entry, the named first-write difference
+    release = [1.0] * FPS + [0.5 ** k for k in range(1, FPS + 1)]
+    assert got["the pair"][:FPS] == pytest.approx(release[:FPS], abs=1e-12)
+    assert got["the pair"][FPS + 1:] == pytest.approx(release[FPS:2 * FPS], abs=1e-12)
 
 
 @pytest.mark.parametrize("form", ["the pair", "one updater"])
@@ -3701,6 +3771,116 @@ def test_a_halving_recurrence_is_cut_to_the_lists(emitting, form, monkeypatch):
     d, s = _halving(form)
     s.to_wire()
     assert cuts and all(h is d and got is not None and got[0].item is not None for h, got in cuts)
+
+
+def _halve_fill(m):
+    m.set_fill(opacity=m.get_stroke_opacity() / 2)
+
+
+def _copy_fill(m):
+    m.set_stroke(opacity=m.get_fill_opacity())
+
+
+def test_an_off_list_write_seeding_a_later_recurrence_is_refused_by_clause_5(emitting):
+    """`_halve_fill` alone is stateless, so over the wait, while `d` is off the lists, it would
+    be emitted and zero the fill; from `Add`'s start the pair halves from that zero, where
+    Manim, which calls no updater of `d` while it is off, starts it from fill 1. The pair is in
+    force together over part of `_halve_fill`'s attachment only: refused."""
+    d = dot("d").set_stroke(opacity=0)
+    d.add_updater(_halve_fill)
+    s = scene(timeline=Sequential(Wait(1), AddUpdater(d, _copy_fill, index=0), Add(d, run_time=1)))
+    _refused(s, 5, r"traced with (the updater )?_copy_fill, in force with it on <Dot key='d'> as Manim runs them "
+                   r"together, it is stateful \(together they read Dot\['d'\]'s \w+_opacity, which they write\), "
+                   r"and they are in force together over part of its attachment only")
+
+
+def test_a_recurrence_attached_at_once_by_items_starts_from_its_objects_entry(emitting, pld_ir, tmp_path):
+    """The same pair, both attached at `Add`'s start: one window, nothing written while `d` is
+    off, so the fill halves from 1 (one frame behind from the entry, the named first-write
+    difference)."""
+    d = dot("d").set_stroke(opacity=0)
+    s = scene(timeline=Sequential(Wait(1), AddUpdater(d, _copy_fill), AddUpdater(d, _halve_fill),
+                                  Add(d, run_time=1)))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    fill = [ev.prop("d", "fill_opacity", k)[0] for k in range(2 * FPS + 1)]
+    assert fill == pytest.approx([1.0] * (FPS + 1) + [0.5 ** k for k in range(1, FPS + 1)], abs=1e-12)
+
+
+def _seeding(on_from_start: bool):
+    """A stateless fill write attached at the scene's start, then a stateful stroke write that
+    reads the fill, ahead of it in Manim's list, from `Add`'s start."""
+    d = dot("d").set_stroke(opacity=0.5)
+    d.add_updater(lambda m: m.set_fill(opacity=0.25))
+    grow = AddUpdater(d, lambda m: m.set_stroke(opacity=m.get_stroke_opacity() * m.get_fill_opacity() + 0.1),
+                      index=0)
+    return d, scene(*([d] if on_from_start else []), timeline=Sequential(Wait(1), grow, Add(d, run_time=1)))
+
+
+def test_a_stateless_write_off_the_lists_seeding_a_stateful_one_is_refused_by_clause_5(emitting):
+    """The fill write, stateless, would be emitted over the wait while `d` is off; the stroke
+    write, cut to the lists, would start from that fill, which Manim never wrote there."""
+    _, s = _seeding(False)
+    _refused(s, 5, r"it is stateful, and its write of Dot\['d'\]'s stroke_opacity \(at .*\) reads Dot\['d'\]'s "
+                   r"fill_opacity, which .* writes \(at .*\) from the scene's start while <Dot key='d'> is not "
+                   r"proved on the scene's lists")
+
+
+def test_a_stateless_write_on_the_lists_before_a_stateful_one_builds(emitting, pld_ir, tmp_path):
+    """`d` on the lists from the start: Manim calls the fill write over the wait too."""
+    _, s = _seeding(True)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert ev.prop("d", "fill_opacity", FPS)[0] == pytest.approx(0.25, abs=1e-12)
+
+
+def test_a_recurrence_cleared_and_attached_again_over_an_off_list_wait_starts_from_the_entry(emitting, pld_ir,
+                                                                                                tmp_path):
+    """The halving pair cleared at the wait's end and attached again at `Add`'s start: two
+    attachment windows, not one span, so the first, wholly while `d` is off, steps nothing, and
+    the stroke halves from `Add`'s start as the pinned single attachment does
+    (`test_feedback_across_one_carriers_updaters_is_cut_to_the_lists_as_one_updater_is`)."""
+    d = dot("d").set_stroke(opacity=1)
+    f = lambda m: m.set_fill(opacity=m.get_stroke_opacity() / 2)  # noqa: E731
+    g = lambda m: m.set_stroke(opacity=m.get_fill_opacity())  # noqa: E731
+    d.add_updater(f)
+    d.add_updater(g)
+    s = scene(timeline=Sequential(Wait(1), ClearUpdaters(d), AddUpdater(d, f), AddUpdater(d, g), Add(d, run_time=1)))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    got = [ev.prop("d", "stroke_opacity", k)[0] for k in range(2 * FPS + 1)]
+    assert got == pytest.approx([1.0] * (FPS + 1) + [0.5 ** k for k in range(1, FPS + 1)], abs=1e-12)
+
+
+def test_a_recurrence_across_a_return_is_refused(emitting):
+    """The pair's one window meets two spans of `d` on the lists: cut to the lists it is the
+    return refusal, as one stateful updater's is."""
+    d = dot("d").set_stroke(opacity=1)
+    d.add_updater(_halve_fill)
+    d.add_updater(_copy_fill)
+    with pytest.raises(UpdaterRefused, match=r"covers <Dot key='d'> leaving the scene at the end of FadeOut at .* and "
+                                             r"coming back at the start of FadeIn at "):
+        scene(d, timeline=Sequential(Wait(0.5), _off(d), Wait(0.5), _on(d), Wait(0.5))).to_wire()
+
+
+def test_segments_keep_attachment_windows_apart_across_a_clear(emitting, monkeypatch):
+    """`_segments` keeps a clear and a reattachment of the same updaters at one point as two
+    segments, each inside its windows, so `_Lists.cut` meets a window for each."""
+    seen = []
+    real = updaters._segments
+
+    def segments(compiler, clock, h, timed):
+        got = real(compiler, clock, h, timed)
+        seen.append(got)
+        return got
+
+    monkeypatch.setattr(updaters, "_segments", segments)
+    d = dot("d").set_stroke(opacity=1)
+    f = lambda m: m.set_fill(opacity=m.get_stroke_opacity() / 2)  # noqa: E731
+    g = lambda m: m.set_stroke(opacity=m.get_fill_opacity())  # noqa: E731
+    d.add_updater(f)
+    d.add_updater(g)
+    scene(timeline=Sequential(Wait(1), ClearUpdaters(d), AddUpdater(d, f), AddUpdater(d, g),
+                              Add(d, run_time=1))).to_wire()
+    (segs, windows), = seen
+    assert len(segs) == 2 and len(windows) == 4
 
 
 def test_a_no_dt_recurrence_over_a_lone_wait_steps_every_frame(emitting, pld_ir, tmp_path):

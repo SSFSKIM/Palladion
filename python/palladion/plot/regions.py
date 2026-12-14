@@ -91,7 +91,7 @@ class _AtBase(X._Eval):
         if target in self.reading:
             raise ValueError(f"{self.who}: the base value of {target!r} reads itself")
         p = _prop_named(target.node, target.property)
-        v = target.node.base(p.name)
+        v = target.node.current(p.name)  # the frame's, in a baked call
         if isinstance(v, FromCurrent):
             raise ValueError(f"{self.who}: {target!r} has no base value (FROM_CURRENT)")
         c = v if p.components == 1 else v[target.component]
@@ -250,7 +250,7 @@ class MovingRegion(Mobject):
         """A colour that is an expression (a Riemann rectangle's colour by the sign of its
         height) reads as its value at the base values."""
         if name.endswith("color"):
-            v = self.node.base(name)
+            v = self.node.current(name)  # the frame's, in a baked call
             if any(isinstance(c, Expr) for c in v):
                 return Color(tuple(at_base(list(v), type(self).__name__)))
         return super()._get_paint(name)

@@ -1,0 +1,1867 @@
+{
+ "call_sources": {
+  "A": "after-loop update (play_internal)",
+  "B": "begin",
+  "C": "clean_up_from_scene",
+  "F": "finish",
+  "L": "loop: a frame's update (update_to_time), dt not 0",
+  "O": "other",
+  "P": "play entry: update_to_time with dt 0",
+  "R": "resume_updating (an animation's finish)",
+  "U": "add_updater",
+  "W": "wait entry: compile_animation_data"
+ },
+ "cases": [
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "7777777777777776666666666",
+   "marks": "cccccccccccccccuuuuuuuuuu",
+   "name": "Indicate top-level 1.5 s | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Indicate(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGdmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwAAAAAAAAPA/AAAAAAAAAMCamZmZmZnxPwAAAAAAAADANDMzMzMz8z8AAAAAAAAAwM3MzMzMzPQ/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwAEAAAAAAPg/AAAAAAAAAMCbmZmZmZn5PwAAAAAAAADANTMzMzMz+z8AAAAAAAAAwM7MzMzMzPw/AAAAAAAAAMBoZmZmZmb+PwAAAAAAAADAAQAAAAAAAEAAAAAAAAAAwM7MzMzMzABAAAAAAAAAAMCbmZmZmZkBQAAAAAAAAADAaGZmZmZmAkAAAAAAAAAAwA==",
+    "shape": [
+     25,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "7777777777777776666666666",
+   "marks": "cccccccccccccccuuuuuuuuuu",
+   "name": "Indicate top-level 1.5 s | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "Indicate(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGdmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwA==",
+    "shape": [
+     25,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "7777777777777776666666666",
+   "marks": "cccccccccccccccuuuuuuuuuu",
+   "name": "Indicate top-level 1.5 s + M bare d=1 | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Indicate(x, run_time=1.5)",
+     "y.animate(run_time=1).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/CK8zZB3R/7+amZmZmZnJP8/RFtnkVv+/NDMzMzMz0z+ndgsI6Cz+v5qZmZmZmdk/2n4DmkG/+78AAAAAAADgPwAAAAAAAPi/NDMzMzMz4z8kgfxlvkD0v2dmZmZmZuY/WIn09xfT8b+amZmZmZnpPy8u6SYbqfC/zczMzMzM7D/6UMyb4i7wvwAAAAAAAPA/AAAAAAAA8L+amZmZmZnxPwAAAAAAAPC/NDMzMzMz8z8AAAAAAADwv83MzMzMzPQ/AAAAAAAA8L9nZmZmZmb2PwAAAAAAAPC/Z2ZmZmZm9j8AAAAAAADwvwEAAAAAAPg/AAAAAAAA8L+bmZmZmZn5PwAAAAAAAPC/NTMzMzMz+z8AAAAAAADwv87MzMzMzPw/AAAAAAAA8L9oZmZmZmb+PwAAAAAAAPC/AQAAAAAAAEAAAAAAAADwv87MzMzMzABAAAAAAAAA8L+bmZmZmZkBQAAAAAAAAPC/aGZmZmZmAkAAAAAAAADwvw==",
+    "shape": [
+     25,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "7777777777777776666666666",
+   "marks": "cccccccccccccccuuuuuuuuuu",
+   "name": "Indicate top-level 1.5 s + M bare d=1 | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "Indicate(x, run_time=1.5)",
+     "y.animate(run_time=1).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAACK8zZB3R/78AAAAAAAAAAM/RFtnkVv+/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAA2n4DmkG/+78AAAAAAAAAAAAAAAAAAPi/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAWIn09xfT8b8AAAAAAAAAAC8u6SYbqfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAAAAAAAAA8L8AAAAAAAAAAAAAAAAAAPC/AAAAAAAAAAAAAAAAAADwvwAAAAAAAAAAAAAAAAAA8L8AAAAAAAAAAAAAAAAAAPC/AAAAAAAAAAAAAAAAAADwv5qZmZmZmbk/AAAAAAAA8L+amZmZmZnJPwAAAAAAAPC/NDMzMzMz0z8AAAAAAADwv5qZmZmZmdk/AAAAAAAA8L8AAAAAAADgPwAAAAAAAPC/NDMzMzMz4z8AAAAAAADwv2dmZmZmZuY/AAAAAAAA8L+amZmZmZnpPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwvw==",
+    "shape": [
+     25,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|l1l1l1|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;20:c:0.0",
+   "flags": "777777777777777777776666666666",
+   "marks": "ccccccccccccccccccccuuuuuuuuuu",
+   "name": "Indicate top-level 1.5 s + M bare d=2 | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Indicate(x, run_time=1.5)",
+     "y.animate(run_time=2).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/cimuOizu/7+amZmZmZnJPwivM2Qd0f+/NDMzMzMz0z+AF+ERGKL/v5qZmZmZmdk/z9EW2eRW/78AAAAAAADgP3TF4eza4P6/NDMzMzMz4z+ndgsI6Cz+v2dmZmZmZuY/xJu95m4m/b+amZmZmZnpP9p+A5pBv/u/zczMzMzM7D/CWc4QZvz5vwAAAAAAAPA/AAAAAAAA+L+amZmZmZnxPz2mMe+ZA/a/NDMzMzMz8z8kgfxlvkD0v83MzMzMzPQ/PGRCGZHZ8r9nZmZmZmb2P1iJ9PcX0/G/AAAAAAAA+D+MOh4TJR/xv5qZmZmZmfk/Ly7pJhup8L80MzMzMzP7P3/oHu7nXfC/zczMzMzM/D/6UMyb4i7wv2dmZmZmZv4/jdZRxdMR8L9nZmZmZmb+PwAAAAAAAPC/AAAAAAAAAEAAAAAAAADwv83MzMzMzABAAAAAAAAA8L+amZmZmZkBQAAAAAAAAPC/Z2ZmZmZmAkAAAAAAAADwvzQzMzMzMwNAAAAAAAAA8L8BAAAAAAAEQAAAAAAAAPC/zszMzMzMBEAAAAAAAADwv5uZmZmZmQVAAAAAAAAA8L9oZmZmZmYGQAAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|l1l1l1|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;20:c:0.0",
+   "flags": "777777777777777777776666666666",
+   "marks": "ccccccccccccccccccccuuuuuuuuuu",
+   "name": "Indicate top-level 1.5 s + M bare d=2 | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "Indicate(x, run_time=1.5)",
+     "y.animate(run_time=2).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAAz9EW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANp+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0;15:s:1.0;30:c:1.0",
+   "flags": "7777777777777777777777777777776666666666",
+   "marks": "cccccccccccccccuccccccccccccccuuuuuuuuuu",
+   "name": "Indicate top-level 1.5 s ; Indicate top-level 1.5 s | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Indicate(x, run_time=1.5)"
+    ],
+    [
+     "Indicate(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGdmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwAAAAAAAAPA/AAAAAAAAAMCamZmZmZnxPwAAAAAAAADANDMzMzMz8z8AAAAAAAAAwM3MzMzMzPQ/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwAEAAAAAAPg/AAAAAAAAAMCbmZmZmZn5PwAAAAAAAADANjMzMzMz+z8AAAAAAAAAwM7MzMzMzPw/AAAAAAAAAMBoZmZmZmb+PwAAAAAAAADAAQAAAAAAAEAAAAAAAAAAwM7MzMzMzABAAAAAAAAAAMCbmZmZmZkBQAAAAAAAAADAaGZmZmZmAkAAAAAAAAAAwDUzMzMzMwNAAAAAAAAAAMACAAAAAAAEQAAAAAAAAADAzszMzMzMBEAAAAAAAAAAwJyZmZmZmQVAAAAAAAAAAMBpZmZmZmYGQAAAAAAAAADAaWZmZmZmBkAAAAAAAAAAwDYzMzMzMwdAAAAAAAAAAMADAAAAAAAIQAAAAAAAAADA0MzMzMzMCEAAAAAAAAAAwJ2ZmZmZmQlAAAAAAAAAAMBqZmZmZmYKQAAAAAAAAADANzMzMzMzC0AAAAAAAAAAwAQAAAAAAAxAAAAAAAAAAMDRzMzMzMwMQAAAAAAAAADAnpmZmZmZDUAAAAAAAAAAwA==",
+    "shape": [
+     40,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0;15:s:1.0;30:c:1.0",
+   "flags": "7777777777777777777777777777776666666666",
+   "marks": "cccccccccccccccuccccccccccccccuuuuuuuuuu",
+   "name": "Indicate top-level 1.5 s ; Indicate top-level 1.5 s | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "Indicate(x, run_time=1.5)"
+    ],
+    [
+     "Indicate(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGdmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwA==",
+    "shape": [
+     40,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2|A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "77777777777777766666666666666666666",
+   "marks": "cccccccccccccccuuuuuuuuuuuuuuuuuuuu",
+   "name": "Indicate top-level 1.5 s ; M bare d=1 | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Indicate(x, run_time=1.5)"
+    ],
+    [
+     "y.animate(run_time=1).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGdmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwAAAAAAAAPA/AAAAAAAAAMCamZmZmZnxPwAAAAAAAADANDMzMzMz8z8AAAAAAAAAwM3MzMzMzPQ/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwAEAAAAAAPg/CK8zZB3R/7+bmZmZmZn5P8/RFtnkVv+/NTMzMzMz+z+ndgsI6Cz+v87MzMzMzPw/2n4DmkG/+79oZmZmZmb+PwAAAAAAAPi/AQAAAAAAAEAkgfxlvkD0v87MzMzMzABAWIn09xfT8b+bmZmZmZkBQC8u6SYbqfC/aGZmZmZmAkD6UMyb4i7wv2hmZmZmZgJAAAAAAAAA8L81MzMzMzMDQAAAAAAAAPC/AgAAAAAABEAAAAAAAADwv8/MzMzMzARAAAAAAAAA8L+cmZmZmZkFQAAAAAAAAPC/aWZmZmZmBkAAAAAAAADwvzYzMzMzMwdAAAAAAAAA8L8DAAAAAAAIQAAAAAAAAPC/0MzMzMzMCEAAAAAAAADwv52ZmZmZmQlAAAAAAAAA8L8=",
+    "shape": [
+     35,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2|A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "77777777777777766666666666666666666",
+   "marks": "cccccccccccccccuuuuuuuuuuuuuuuuuuuu",
+   "name": "Indicate top-level 1.5 s ; M bare d=1 | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "Indicate(x, run_time=1.5)"
+    ],
+    [
+     "y.animate(run_time=1).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/CK8zZB3R/7+amZmZmZnJP8/RFtnkVv+/NDMzMzMz0z+ndgsI6Cz+v5qZmZmZmdk/2n4DmkG/+78AAAAAAADgPwAAAAAAAPi/NDMzMzMz4z8kgfxlvkD0v2dmZmZmZuY/WIn09xfT8b+amZmZmZnpPy8u6SYbqfC/zczMzMzM7D/6UMyb4i7wv83MzMzMzOw/AAAAAAAA8L8AAAAAAADwPwAAAAAAAPC/mpmZmZmZ8T8AAAAAAADwvzQzMzMzM/M/AAAAAAAA8L/OzMzMzMz0PwAAAAAAAPC/aGZmZmZm9j8AAAAAAADwvwIAAAAAAPg/AAAAAAAA8L+cmZmZmZn5PwAAAAAAAPC/NjMzMzMz+z8AAAAAAADwv9DMzMzMzPw/AAAAAAAA8L8=",
+    "shape": [
+     35,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "P0|L3|L3|L4|L2|L2|L5|L2|L2|L2|A0p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "10:s:1.0;25:c:1.0",
+   "flags": "66666666667777777777777776666666666",
+   "marks": "uuuuuuuuuuuccccccccccccccuuuuuuuuuu",
+   "name": "M bare d=1 ; Indicate top-level 1.5 s | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "y.animate(run_time=1).shift(RIGHT)"
+    ],
+    [
+     "Indicate(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/CK8zZB3R/7+amZmZmZnJP8/RFtnkVv+/NDMzMzMz0z+ndgsI6Cz+v5qZmZmZmdk/2n4DmkG/+78AAAAAAADgPwAAAAAAAPi/NDMzMzMz4z8kgfxlvkD0v2dmZmZmZuY/WIn09xfT8b+amZmZmZnpPy8u6SYbqfC/zczMzMzM7D/6UMyb4i7wv83MzMzMzOw/AAAAAAAA8L8AAAAAAADwPwAAAAAAAPC/mpmZmZmZ8T8AAAAAAADwvzQzMzMzM/M/AAAAAAAA8L/OzMzMzMz0PwAAAAAAAPC/aGZmZmZm9j8AAAAAAADwvwIAAAAAAPg/AAAAAAAA8L+cmZmZmZn5PwAAAAAAAPC/NjMzMzMz+z8AAAAAAADwv9DMzMzMzPw/AAAAAAAA8L9qZmZmZmb+PwAAAAAAAPC/AgAAAAAAAEAAAAAAAADwv87MzMzMzABAAAAAAAAA8L+cmZmZmZkBQAAAAAAAAPC/aWZmZmZmAkAAAAAAAADwv2lmZmZmZgJAAAAAAAAA8L82MzMzMzMDQAAAAAAAAPC/AwAAAAAABEAAAAAAAADwv9DMzMzMzARAAAAAAAAA8L+dmZmZmZkFQAAAAAAAAPC/amZmZmZmBkAAAAAAAADwvzczMzMzMwdAAAAAAAAA8L8EAAAAAAAIQAAAAAAAAPC/0czMzMzMCEAAAAAAAADwv56ZmZmZmQlAAAAAAAAA8L8=",
+    "shape": [
+     35,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "P0|L3|L3|L4|L2|L2|L5|L2|L2|L2|A0p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "10:s:1.0;25:c:1.0",
+   "flags": "66666666667777777777777776666666666",
+   "marks": "uuuuuuuuuuuccccccccccccccuuuuuuuuuu",
+   "name": "M bare d=1 ; Indicate top-level 1.5 s | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "y.animate(run_time=1).shift(RIGHT)"
+    ],
+    [
+     "Indicate(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/CK8zZB3R/7+amZmZmZnJP8/RFtnkVv+/NDMzMzMz0z+ndgsI6Cz+v5qZmZmZmdk/2n4DmkG/+78AAAAAAADgPwAAAAAAAPi/NDMzMzMz4z8kgfxlvkD0v2dmZmZmZuY/WIn09xfT8b+amZmZmZnpPy8u6SYbqfC/zczMzMzM7D/6UMyb4i7wv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L8AAAAAAADwPwAAAAAAAPC/mpmZmZmZ8T8AAAAAAADwvzQzMzMzM/M/AAAAAAAA8L/OzMzMzMz0PwAAAAAAAPC/aGZmZmZm9j8AAAAAAADwvwIAAAAAAPg/AAAAAAAA8L+cmZmZmZn5PwAAAAAAAPC/NjMzMzMz+z8AAAAAAADwv9DMzMzMzPw/AAAAAAAA8L8=",
+    "shape": [
+     35,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0|l3l3|l3l3|l4l4|l2l2|l2l2|l5l5|l2l2|l2l2|l2l2|l2l2|l5l5|l5l5|l1l1|l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "7777777777777776666666666",
+   "marks": "cccccccccccccccuuuuuuuuuu",
+   "name": "FadeIn top-level 1.5 s | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "FadeIn(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGdmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwAAAAAAAAPA/AAAAAAAAAMCamZmZmZnxPwAAAAAAAADANDMzMzMz8z8AAAAAAAAAwM3MzMzMzPQ/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwAEAAAAAAPg/AAAAAAAAAMCbmZmZmZn5PwAAAAAAAADANTMzMzMz+z8AAAAAAAAAwM7MzMzMzPw/AAAAAAAAAMBoZmZmZmb+PwAAAAAAAADAAQAAAAAAAEAAAAAAAAAAwM7MzMzMzABAAAAAAAAAAMCbmZmZmZkBQAAAAAAAAADAaGZmZmZmAkAAAAAAAAAAwA==",
+    "shape": [
+     25,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0|l3l3|l3l3|l4l4|l2l2|l2l2|l5l5|l2l2|l2l2|l2l2|l2l2|l5l5|l5l5|l1l1|l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "7777777777777776666666666",
+   "marks": "cccccccccccccccuuuuuuuuuu",
+   "name": "FadeIn top-level 1.5 s | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "FadeIn(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJuZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGhmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwAAAAAAAAPA/AAAAAAAAAMCamZmZmZnxPwAAAAAAAADANDMzMzMz8z8AAAAAAAAAwM3MzMzMzPQ/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwAEAAAAAAPg/AAAAAAAAAMCbmZmZmZn5PwAAAAAAAADANTMzMzMz+z8AAAAAAAAAwM7MzMzMzPw/AAAAAAAAAMBoZmZmZmb+PwAAAAAAAADAAQAAAAAAAEAAAAAAAAAAwM7MzMzMzABAAAAAAAAAAMCbmZmZmZkBQAAAAAAAAADAaGZmZmZmAkAAAAAAAAAAwA==",
+    "shape": [
+     25,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "p0p0|l3l3|l3l3|l4l4|l2l2|l2l2|l5l5|l2l2|l2l2|l2l2|l2l2|l5l5|l5l5|l1l1|l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "7777777777777776666666666",
+   "marks": "cccccccccccccccuuuuuuuuuu",
+   "name": "FadeIn top-level 1.5 s | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "FadeIn(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGdmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwA==",
+    "shape": [
+     25,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0|l3l3|l3l3|l4l4|l2l2|l2l2|l5l5|l2l2|l2l2|l2l2|l2l2|l5l5|l5l5|l1l1|l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "7777777777777776666666666",
+   "marks": "cccccccccccccccuuuuuuuuuu",
+   "name": "FadeIn top-level 1.5 s + M bare d=1 | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "FadeIn(x, run_time=1.5)",
+     "y.animate(run_time=1).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/CK8zZB3R/7+amZmZmZnJP8/RFtnkVv+/NDMzMzMz0z+ndgsI6Cz+v5qZmZmZmdk/2n4DmkG/+78AAAAAAADgPwAAAAAAAPi/NDMzMzMz4z8kgfxlvkD0v2dmZmZmZuY/WIn09xfT8b+amZmZmZnpPy8u6SYbqfC/zczMzMzM7D/6UMyb4i7wvwAAAAAAAPA/AAAAAAAA8L+amZmZmZnxPwAAAAAAAPC/NDMzMzMz8z8AAAAAAADwv83MzMzMzPQ/AAAAAAAA8L9nZmZmZmb2PwAAAAAAAPC/Z2ZmZmZm9j8AAAAAAADwvwEAAAAAAPg/AAAAAAAA8L+bmZmZmZn5PwAAAAAAAPC/NTMzMzMz+z8AAAAAAADwv87MzMzMzPw/AAAAAAAA8L9oZmZmZmb+PwAAAAAAAPC/AQAAAAAAAEAAAAAAAADwv87MzMzMzABAAAAAAAAA8L+bmZmZmZkBQAAAAAAAAPC/aGZmZmZmAkAAAAAAAADwvw==",
+    "shape": [
+     25,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0|l3l3|l3l3|l4l4|l2l2|l2l2|l5l5|l2l2|l2l2|l2l2|l2l2|l5l5|l5l5|l1l1|l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "7777777777777776666666666",
+   "marks": "cccccccccccccccuuuuuuuuuu",
+   "name": "FadeIn top-level 1.5 s + M bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "FadeIn(x, run_time=1.5)",
+     "y.animate(run_time=1).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/CK8zZB3R/7+amZmZmZnJP8/RFtnkVv+/NDMzMzMz0z+ndgsI6Cz+v5uZmZmZmdk/2n4DmkG/+78AAAAAAADgPwAAAAAAAPi/NDMzMzMz4z8kgfxlvkD0v2hmZmZmZuY/WIn09xfT8b+amZmZmZnpPy8u6SYbqfC/zczMzMzM7D/6UMyb4i7wvwAAAAAAAPA/AAAAAAAA8L+amZmZmZnxPwAAAAAAAPC/NDMzMzMz8z8AAAAAAADwv83MzMzMzPQ/AAAAAAAA8L9nZmZmZmb2PwAAAAAAAPC/Z2ZmZmZm9j8AAAAAAADwvwEAAAAAAPg/AAAAAAAA8L+bmZmZmZn5PwAAAAAAAPC/NTMzMzMz+z8AAAAAAADwv87MzMzMzPw/AAAAAAAA8L9oZmZmZmb+PwAAAAAAAPC/AQAAAAAAAEAAAAAAAADwv87MzMzMzABAAAAAAAAA8L+bmZmZmZkBQAAAAAAAAPC/aGZmZmZmAkAAAAAAAADwvw==",
+    "shape": [
+     25,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "p0p0|l3l3|l3l3|l4l4|l2l2|l2l2|l5l5|l2l2|l2l2|l2l2|l2l2|l5l5|l5l5|l1l1|l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "7777777777777776666666666",
+   "marks": "cccccccccccccccuuuuuuuuuu",
+   "name": "FadeIn top-level 1.5 s + M bare d=1 | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "FadeIn(x, run_time=1.5)",
+     "y.animate(run_time=1).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAACK8zZB3R/78AAAAAAAAAAM/RFtnkVv+/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAA2n4DmkG/+78AAAAAAAAAAAAAAAAAAPi/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAWIn09xfT8b8AAAAAAAAAAC8u6SYbqfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAAAAAAAAA8L8AAAAAAAAAAAAAAAAAAPC/AAAAAAAAAAAAAAAAAADwvwAAAAAAAAAAAAAAAAAA8L8AAAAAAAAAAAAAAAAAAPC/AAAAAAAAAAAAAAAAAADwv5qZmZmZmbk/AAAAAAAA8L+amZmZmZnJPwAAAAAAAPC/NDMzMzMz0z8AAAAAAADwv5qZmZmZmdk/AAAAAAAA8L8AAAAAAADgPwAAAAAAAPC/NDMzMzMz4z8AAAAAAADwv2dmZmZmZuY/AAAAAAAA8L+amZmZmZnpPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwvw==",
+    "shape": [
+     25,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0|l3l3|l3l3|l4l4|l2l2|l2l2|l5l5|l2l2|l2l2|l2l2|l2l2|l5l5|l5l5|l1l1|l5l5|l1l1|l5l5|l5l5|l1l1|l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;20:c:0.0",
+   "flags": "777777777777777777776666666666",
+   "marks": "ccccccccccccccccccccuuuuuuuuuu",
+   "name": "FadeIn top-level 1.5 s + M bare d=2 | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "FadeIn(x, run_time=1.5)",
+     "y.animate(run_time=2).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/cimuOizu/7+amZmZmZnJPwivM2Qd0f+/NDMzMzMz0z+AF+ERGKL/v5qZmZmZmdk/z9EW2eRW/78AAAAAAADgP3TF4eza4P6/NDMzMzMz4z+ndgsI6Cz+v2dmZmZmZuY/xJu95m4m/b+amZmZmZnpP9p+A5pBv/u/zczMzMzM7D/CWc4QZvz5vwAAAAAAAPA/AAAAAAAA+L+amZmZmZnxPz2mMe+ZA/a/NDMzMzMz8z8kgfxlvkD0v83MzMzMzPQ/PGRCGZHZ8r9nZmZmZmb2P1iJ9PcX0/G/AAAAAAAA+D+MOh4TJR/xv5qZmZmZmfk/Ly7pJhup8L80MzMzMzP7P3/oHu7nXfC/zczMzMzM/D/6UMyb4i7wv2dmZmZmZv4/jdZRxdMR8L9nZmZmZmb+PwAAAAAAAPC/AAAAAAAAAEAAAAAAAADwv83MzMzMzABAAAAAAAAA8L+amZmZmZkBQAAAAAAAAPC/Z2ZmZmZmAkAAAAAAAADwvzQzMzMzMwNAAAAAAAAA8L8BAAAAAAAEQAAAAAAAAPC/zszMzMzMBEAAAAAAAADwv5uZmZmZmQVAAAAAAAAA8L9oZmZmZmYGQAAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0|l3l3|l3l3|l4l4|l2l2|l2l2|l5l5|l2l2|l2l2|l2l2|l2l2|l5l5|l5l5|l1l1|l5l5|l1l1|l5l5|l5l5|l1l1|l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;20:c:0.0",
+   "flags": "777777777777777777776666666666",
+   "marks": "ccccccccccccccccccccuuuuuuuuuu",
+   "name": "FadeIn top-level 1.5 s + M bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "FadeIn(x, run_time=1.5)",
+     "y.animate(run_time=2).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/cimuOizu/7+amZmZmZnJPwivM2Qd0f+/NDMzMzMz0z+AF+ERGKL/v5uZmZmZmdk/z9EW2eRW/78AAAAAAADgP3TF4eza4P6/NDMzMzMz4z+ndgsI6Cz+v2hmZmZmZuY/xJu95m4m/b+amZmZmZnpP9p+A5pBv/u/zczMzMzM7D/CWc4QZvz5vwAAAAAAAPA/AAAAAAAA+L+amZmZmZnxPz2mMe+ZA/a/NDMzMzMz8z8kgfxlvkD0v83MzMzMzPQ/PGRCGZHZ8r9nZmZmZmb2P1iJ9PcX0/G/AAAAAAAA+D+MOh4TJR/xv5qZmZmZmfk/Ly7pJhup8L80MzMzMzP7P3/oHu7nXfC/zczMzMzM/D/6UMyb4i7wv2dmZmZmZv4/jdZRxdMR8L9nZmZmZmb+PwAAAAAAAPC/AAAAAAAAAEAAAAAAAADwv83MzMzMzABAAAAAAAAA8L+amZmZmZkBQAAAAAAAAPC/Z2ZmZmZmAkAAAAAAAADwvzQzMzMzMwNAAAAAAAAA8L8BAAAAAAAEQAAAAAAAAPC/zszMzMzMBEAAAAAAAADwv5uZmZmZmQVAAAAAAAAA8L9oZmZmZmYGQAAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "p0p0|l3l3|l3l3|l4l4|l2l2|l2l2|l5l5|l2l2|l2l2|l2l2|l2l2|l5l5|l5l5|l1l1|l5l5|l1l1|l5l5|l5l5|l1l1|l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;20:c:0.0",
+   "flags": "777777777777777777776666666666",
+   "marks": "ccccccccccccccccccccuuuuuuuuuu",
+   "name": "FadeIn top-level 1.5 s + M bare d=2 | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "FadeIn(x, run_time=1.5)",
+     "y.animate(run_time=2).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAAz9EW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANp+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0|l3l3|l3l3|l4l4|l2l2|l2l2|l5l5|l2l2|l2l2|l2l2|l2l2|l5l5|l5l5|l1l1|l5l5|R0A0p0p0|l3l3|l3l3|l4l4|l2l2|l2l2|l5l5|l2l2|l2l2|l2l2|l2l2|l5l5|l5l5|l1l1|l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0;15:s:1.0;30:c:1.0",
+   "flags": "7777777777777777777777777777776666666666",
+   "marks": "cccccccccccccccuccccccccccccccuuuuuuuuuu",
+   "name": "FadeIn top-level 1.5 s ; FadeIn top-level 1.5 s | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "FadeIn(x, run_time=1.5)"
+    ],
+    [
+     "FadeIn(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGdmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwAAAAAAAAPA/AAAAAAAAAMCamZmZmZnxPwAAAAAAAADANDMzMzMz8z8AAAAAAAAAwM3MzMzMzPQ/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwAEAAAAAAPg/AAAAAAAAAMCbmZmZmZn5PwAAAAAAAADANTMzMzMz+z8AAAAAAAAAwM/MzMzMzPw/AAAAAAAAAMBoZmZmZmb+PwAAAAAAAADAAQAAAAAAAEAAAAAAAAAAwM7MzMzMzABAAAAAAAAAAMCbmZmZmZkBQAAAAAAAAADAaGZmZmZmAkAAAAAAAAAAwDUzMzMzMwNAAAAAAAAAAMACAAAAAAAEQAAAAAAAAADAz8zMzMzMBEAAAAAAAAAAwJyZmZmZmQVAAAAAAAAAAMBpZmZmZmYGQAAAAAAAAADAaWZmZmZmBkAAAAAAAAAAwDYzMzMzMwdAAAAAAAAAAMADAAAAAAAIQAAAAAAAAADA0MzMzMzMCEAAAAAAAAAAwJ2ZmZmZmQlAAAAAAAAAAMBqZmZmZmYKQAAAAAAAAADANzMzMzMzC0AAAAAAAAAAwAQAAAAAAAxAAAAAAAAAAMDRzMzMzMwMQAAAAAAAAADAnpmZmZmZDUAAAAAAAAAAwA==",
+    "shape": [
+     40,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0|l3l3|l3l3|l4l4|l2l2|l2l2|l5l5|l2l2|l2l2|l2l2|l2l2|l5l5|l5l5|l1l1|l5l5|R0A0p0p0|l3l3|l3l3|l4l4|l2l2|l2l2|l5l5|l2l2|l2l2|l2l2|l2l2|l5l5|l5l5|l1l1|l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0;15:s:1.0;30:c:1.0",
+   "flags": "7777777777777777777777777777776666666666",
+   "marks": "cccccccccccccccuccccccccccccccuuuuuuuuuu",
+   "name": "FadeIn top-level 1.5 s ; FadeIn top-level 1.5 s | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "FadeIn(x, run_time=1.5)"
+    ],
+    [
+     "FadeIn(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJuZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGhmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwAAAAAAAAPA/AAAAAAAAAMCamZmZmZnxPwAAAAAAAADANDMzMzMz8z8AAAAAAAAAwM3MzMzMzPQ/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwAAAAAAAAPg/AAAAAAAAAMCbmZmZmZn5PwAAAAAAAADANTMzMzMz+z8AAAAAAAAAwM7MzMzMzPw/AAAAAAAAAMBoZmZmZmb+PwAAAAAAAADAAQAAAAAAAEAAAAAAAAAAwM7MzMzMzABAAAAAAAAAAMCbmZmZmZkBQAAAAAAAAADAaGZmZmZmAkAAAAAAAAAAwDUzMzMzMwNAAAAAAAAAAMACAAAAAAAEQAAAAAAAAADAz8zMzMzMBEAAAAAAAAAAwJyZmZmZmQVAAAAAAAAAAMBpZmZmZmYGQAAAAAAAAADAaWZmZmZmBkAAAAAAAAAAwDYzMzMzMwdAAAAAAAAAAMADAAAAAAAIQAAAAAAAAADA0MzMzMzMCEAAAAAAAAAAwJ2ZmZmZmQlAAAAAAAAAAMBqZmZmZmYKQAAAAAAAAADANzMzMzMzC0AAAAAAAAAAwAQAAAAAAAxAAAAAAAAAAMDRzMzMzMwMQAAAAAAAAADAnpmZmZmZDUAAAAAAAAAAwA==",
+    "shape": [
+     40,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "p0p0|l3l3|l3l3|l4l4|l2l2|l2l2|l5l5|l2l2|l2l2|l2l2|l2l2|l5l5|l5l5|l1l1|l5l5|R0A0p0p0|l3l3|l3l3|l4l4|l2l2|l2l2|l5l5|l2l2|l2l2|l2l2|l2l2|l5l5|l5l5|l1l1|l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0;15:s:1.0;30:c:1.0",
+   "flags": "7777777777777777777777777777776666666666",
+   "marks": "cccccccccccccccuccccccccccccccuuuuuuuuuu",
+   "name": "FadeIn top-level 1.5 s ; FadeIn top-level 1.5 s | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "FadeIn(x, run_time=1.5)"
+    ],
+    [
+     "FadeIn(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGdmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwA==",
+    "shape": [
+     40,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0|l3l3|l3l3|l4l4|l2l2|l2l2|l5l5|l2l2|l2l2|l2l2|l2l2|l5l5|l5l5|l1l1|l5l5|R0A0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2|A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "77777777777777766666666666666666666",
+   "marks": "cccccccccccccccuuuuuuuuuuuuuuuuuuuu",
+   "name": "FadeIn top-level 1.5 s ; M bare d=1 | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "FadeIn(x, run_time=1.5)"
+    ],
+    [
+     "y.animate(run_time=1).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGdmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwAAAAAAAAPA/AAAAAAAAAMCamZmZmZnxPwAAAAAAAADANDMzMzMz8z8AAAAAAAAAwM3MzMzMzPQ/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwAEAAAAAAPg/CK8zZB3R/7+bmZmZmZn5P8/RFtnkVv+/NTMzMzMz+z+ndgsI6Cz+v87MzMzMzPw/2n4DmkG/+79oZmZmZmb+PwAAAAAAAPi/AQAAAAAAAEAkgfxlvkD0v87MzMzMzABAWIn09xfT8b+bmZmZmZkBQC8u6SYbqfC/aGZmZmZmAkD6UMyb4i7wv2hmZmZmZgJAAAAAAAAA8L81MzMzMzMDQAAAAAAAAPC/AgAAAAAABEAAAAAAAADwv8/MzMzMzARAAAAAAAAA8L+cmZmZmZkFQAAAAAAAAPC/aWZmZmZmBkAAAAAAAADwvzYzMzMzMwdAAAAAAAAA8L8DAAAAAAAIQAAAAAAAAPC/0MzMzMzMCEAAAAAAAADwv52ZmZmZmQlAAAAAAAAA8L8=",
+    "shape": [
+     35,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0|l3l3|l3l3|l4l4|l2l2|l2l2|l5l5|l2l2|l2l2|l2l2|l2l2|l5l5|l5l5|l1l1|l5l5|R0A0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2|A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "77777777777777766666666666666666666",
+   "marks": "cccccccccccccccuuuuuuuuuuuuuuuuuuuu",
+   "name": "FadeIn top-level 1.5 s ; M bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "FadeIn(x, run_time=1.5)"
+    ],
+    [
+     "y.animate(run_time=1).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJuZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGhmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwAAAAAAAAPA/AAAAAAAAAMCamZmZmZnxPwAAAAAAAADANDMzMzMz8z8AAAAAAAAAwM3MzMzMzPQ/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwAEAAAAAAPg/CK8zZB3R/7+bmZmZmZn5P8/RFtnkVv+/NTMzMzMz+z+ndgsI6Cz+v87MzMzMzPw/2n4DmkG/+79oZmZmZmb+PwAAAAAAAPi/AQAAAAAAAEAkgfxlvkD0v87MzMzMzABAWIn09xfT8b+bmZmZmZkBQC8u6SYbqfC/aGZmZmZmAkD6UMyb4i7wv2hmZmZmZgJAAAAAAAAA8L81MzMzMzMDQAAAAAAAAPC/AgAAAAAABEAAAAAAAADwv8/MzMzMzARAAAAAAAAA8L+cmZmZmZkFQAAAAAAAAPC/aWZmZmZmBkAAAAAAAADwvzYzMzMzMwdAAAAAAAAA8L8DAAAAAAAIQAAAAAAAAPC/0MzMzMzMCEAAAAAAAADwv52ZmZmZmQlAAAAAAAAA8L8=",
+    "shape": [
+     35,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "p0p0|l3l3|l3l3|l4l4|l2l2|l2l2|l5l5|l2l2|l2l2|l2l2|l2l2|l5l5|l5l5|l1l1|l5l5|R0A0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2|A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "77777777777777766666666666666666666",
+   "marks": "cccccccccccccccuuuuuuuuuuuuuuuuuuuu",
+   "name": "FadeIn top-level 1.5 s ; M bare d=1 | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "FadeIn(x, run_time=1.5)"
+    ],
+    [
+     "y.animate(run_time=1).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/CK8zZB3R/7+amZmZmZnJP8/RFtnkVv+/NDMzMzMz0z+ndgsI6Cz+v5qZmZmZmdk/2n4DmkG/+78AAAAAAADgPwAAAAAAAPi/NDMzMzMz4z8kgfxlvkD0v2dmZmZmZuY/WIn09xfT8b+amZmZmZnpPy8u6SYbqfC/zczMzMzM7D/6UMyb4i7wv83MzMzMzOw/AAAAAAAA8L8AAAAAAADwPwAAAAAAAPC/mpmZmZmZ8T8AAAAAAADwvzQzMzMzM/M/AAAAAAAA8L/OzMzMzMz0PwAAAAAAAPC/aGZmZmZm9j8AAAAAAADwvwIAAAAAAPg/AAAAAAAA8L+cmZmZmZn5PwAAAAAAAPC/NjMzMzMz+z8AAAAAAADwv9DMzMzMzPw/AAAAAAAA8L8=",
+    "shape": [
+     35,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "P0|L3|L3|L4|L2|L2|L5|L2|L2|L2|A0p0p0|l3l3|l3l3|l4l4|l2l2|l2l2|l5l5|l2l2|l2l2|l2l2|l2l2|l5l5|l5l5|l1l1|l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "10:s:1.0;25:c:1.0",
+   "flags": "66666666667777777777777776666666666",
+   "marks": "uuuuuuuuuuuccccccccccccccuuuuuuuuuu",
+   "name": "M bare d=1 ; FadeIn top-level 1.5 s | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "y.animate(run_time=1).shift(RIGHT)"
+    ],
+    [
+     "FadeIn(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/CK8zZB3R/7+amZmZmZnJP8/RFtnkVv+/NDMzMzMz0z+ndgsI6Cz+v5qZmZmZmdk/2n4DmkG/+78AAAAAAADgPwAAAAAAAPi/NDMzMzMz4z8kgfxlvkD0v2dmZmZmZuY/WIn09xfT8b+amZmZmZnpPy8u6SYbqfC/zczMzMzM7D/6UMyb4i7wv83MzMzMzOw/AAAAAAAA8L8AAAAAAADwPwAAAAAAAPC/mpmZmZmZ8T8AAAAAAADwvzQzMzMzM/M/AAAAAAAA8L/PzMzMzMz0PwAAAAAAAPC/aGZmZmZm9j8AAAAAAADwvwIAAAAAAPg/AAAAAAAA8L+cmZmZmZn5PwAAAAAAAPC/NjMzMzMz+z8AAAAAAADwv9DMzMzMzPw/AAAAAAAA8L9qZmZmZmb+PwAAAAAAAPC/AgAAAAAAAEAAAAAAAADwv8/MzMzMzABAAAAAAAAA8L+cmZmZmZkBQAAAAAAAAPC/aWZmZmZmAkAAAAAAAADwv2lmZmZmZgJAAAAAAAAA8L82MzMzMzMDQAAAAAAAAPC/AwAAAAAABEAAAAAAAADwv9DMzMzMzARAAAAAAAAA8L+dmZmZmZkFQAAAAAAAAPC/amZmZmZmBkAAAAAAAADwvzczMzMzMwdAAAAAAAAA8L8EAAAAAAAIQAAAAAAAAPC/0czMzMzMCEAAAAAAAADwv56ZmZmZmQlAAAAAAAAA8L8=",
+    "shape": [
+     35,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "P0|L3|L3|L4|L2|L2|L5|L2|L2|L2|A0p0p0|l3l3|l3l3|l4l4|l2l2|l2l2|l5l5|l2l2|l2l2|l2l2|l2l2|l5l5|l5l5|l1l1|l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "10:s:1.0;25:c:1.0",
+   "flags": "66666666667777777777777776666666666",
+   "marks": "uuuuuuuuuuuccccccccccccccuuuuuuuuuu",
+   "name": "M bare d=1 ; FadeIn top-level 1.5 s | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "y.animate(run_time=1).shift(RIGHT)"
+    ],
+    [
+     "FadeIn(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/CK8zZB3R/7+amZmZmZnJP8/RFtnkVv+/NDMzMzMz0z+ndgsI6Cz+v5qZmZmZmdk/2n4DmkG/+78AAAAAAADgPwAAAAAAAPi/NDMzMzMz4z8kgfxlvkD0v2dmZmZmZuY/WIn09xfT8b+amZmZmZnpPy8u6SYbqfC/zczMzMzM7D/6UMyb4i7wv83MzMzMzOw/AAAAAAAA8L/////////vPwAAAAAAAPC/mpmZmZmZ8T8AAAAAAADwvzQzMzMzM/M/AAAAAAAA8L/OzMzMzMz0PwAAAAAAAPC/aGZmZmZm9j8AAAAAAADwvwIAAAAAAPg/AAAAAAAA8L+cmZmZmZn5PwAAAAAAAPC/NjMzMzMz+z8AAAAAAADwv9DMzMzMzPw/AAAAAAAA8L9qZmZmZmb+PwAAAAAAAPC/AgAAAAAAAEAAAAAAAADwv8/MzMzMzABAAAAAAAAA8L+cmZmZmZkBQAAAAAAAAPC/aWZmZmZmAkAAAAAAAADwv2lmZmZmZgJAAAAAAAAA8L82MzMzMzMDQAAAAAAAAPC/AwAAAAAABEAAAAAAAADwv9DMzMzMzARAAAAAAAAA8L+dmZmZmZkFQAAAAAAAAPC/amZmZmZmBkAAAAAAAADwvzczMzMzMwdAAAAAAAAA8L8EAAAAAAAIQAAAAAAAAPC/0czMzMzMCEAAAAAAAADwv56ZmZmZmQlAAAAAAAAA8L8=",
+    "shape": [
+     35,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "P0|L3|L3|L4|L2|L2|L5|L2|L2|L2|A0p0p0|l3l3|l3l3|l4l4|l2l2|l2l2|l5l5|l2l2|l2l2|l2l2|l2l2|l5l5|l5l5|l1l1|l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "10:s:1.0;25:c:1.0",
+   "flags": "66666666667777777777777776666666666",
+   "marks": "uuuuuuuuuuuccccccccccccccuuuuuuuuuu",
+   "name": "M bare d=1 ; FadeIn top-level 1.5 s | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "y.animate(run_time=1).shift(RIGHT)"
+    ],
+    [
+     "FadeIn(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/CK8zZB3R/7+amZmZmZnJP8/RFtnkVv+/NDMzMzMz0z+ndgsI6Cz+v5qZmZmZmdk/2n4DmkG/+78AAAAAAADgPwAAAAAAAPi/NDMzMzMz4z8kgfxlvkD0v2dmZmZmZuY/WIn09xfT8b+amZmZmZnpPy8u6SYbqfC/zczMzMzM7D/6UMyb4i7wv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L8AAAAAAADwPwAAAAAAAPC/mpmZmZmZ8T8AAAAAAADwvzQzMzMzM/M/AAAAAAAA8L/OzMzMzMz0PwAAAAAAAPC/aGZmZmZm9j8AAAAAAADwvwIAAAAAAPg/AAAAAAAA8L+cmZmZmZn5PwAAAAAAAPC/NjMzMzMz+z8AAAAAAADwv9DMzMzMzPw/AAAAAAAA8L8=",
+    "shape": [
+     35,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0|||||||||",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "7777777777777770000000000",
+   "marks": "cccccccccccccccu---------",
+   "name": "FadeOut top-level 1.5 s | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "FadeOut(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGdmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwAAAAAAAAPA/AAAAAAAAAMCamZmZmZnxPwAAAAAAAADANDMzMzMz8z8AAAAAAAAAwM3MzMzMzPQ/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwGdmZmZmZvY/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwGdmZmZmZvY/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwGdmZmZmZvY/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwA==",
+    "shape": [
+     25,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0|||||||||",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "7777777777777770000000000",
+   "marks": "cccccccccccccccu---------",
+   "name": "FadeOut top-level 1.5 s | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "FadeOut(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJuZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGhmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwAAAAAAAAPA/AAAAAAAAAMCamZmZmZnxPwAAAAAAAADANDMzMzMz8z8AAAAAAAAAwM3MzMzMzPQ/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwGdmZmZmZvY/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwGdmZmZmZvY/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwGdmZmZmZvY/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwA==",
+    "shape": [
+     25,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0|||||||||",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "7777777777777770000000000",
+   "marks": "cccccccccccccccu---------",
+   "name": "FadeOut top-level 1.5 s | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "FadeOut(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwA==",
+    "shape": [
+     25,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0|||||||||",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "7777777777777770000000000",
+   "marks": "cccccccccccccccu---------",
+   "name": "FadeOut top-level 1.5 s + M bare d=1 | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "FadeOut(x, run_time=1.5)",
+     "y.animate(run_time=1).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/CK8zZB3R/7+amZmZmZnJP8/RFtnkVv+/NDMzMzMz0z+ndgsI6Cz+v5qZmZmZmdk/2n4DmkG/+78AAAAAAADgPwAAAAAAAPi/NDMzMzMz4z8kgfxlvkD0v2dmZmZmZuY/WIn09xfT8b+amZmZmZnpPy8u6SYbqfC/zczMzMzM7D/6UMyb4i7wvwAAAAAAAPA/AAAAAAAA8L+amZmZmZnxPwAAAAAAAPC/NDMzMzMz8z8AAAAAAADwv83MzMzMzPQ/AAAAAAAA8L9nZmZmZmb2PwAAAAAAAPC/Z2ZmZmZm9j8AAAAAAADwv2dmZmZmZvY/AAAAAAAA8L9nZmZmZmb2PwAAAAAAAPC/Z2ZmZmZm9j8AAAAAAADwv2dmZmZmZvY/AAAAAAAA8L9nZmZmZmb2PwAAAAAAAPC/Z2ZmZmZm9j8AAAAAAADwv2dmZmZmZvY/AAAAAAAA8L9nZmZmZmb2PwAAAAAAAPC/Z2ZmZmZm9j8AAAAAAADwvw==",
+    "shape": [
+     25,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0|||||||||",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "7777777777777770000000000",
+   "marks": "cccccccccccccccu---------",
+   "name": "FadeOut top-level 1.5 s + M bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "FadeOut(x, run_time=1.5)",
+     "y.animate(run_time=1).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/CK8zZB3R/7+amZmZmZnJP8/RFtnkVv+/NDMzMzMz0z+ndgsI6Cz+v5uZmZmZmdk/2n4DmkG/+78AAAAAAADgPwAAAAAAAPi/NDMzMzMz4z8kgfxlvkD0v2hmZmZmZuY/WIn09xfT8b+amZmZmZnpPy8u6SYbqfC/zczMzMzM7D/6UMyb4i7wvwAAAAAAAPA/AAAAAAAA8L+amZmZmZnxPwAAAAAAAPC/NDMzMzMz8z8AAAAAAADwv83MzMzMzPQ/AAAAAAAA8L9nZmZmZmb2PwAAAAAAAPC/Z2ZmZmZm9j8AAAAAAADwv2dmZmZmZvY/AAAAAAAA8L9nZmZmZmb2PwAAAAAAAPC/Z2ZmZmZm9j8AAAAAAADwv2dmZmZmZvY/AAAAAAAA8L9nZmZmZmb2PwAAAAAAAPC/Z2ZmZmZm9j8AAAAAAADwv2dmZmZmZvY/AAAAAAAA8L9nZmZmZmb2PwAAAAAAAPC/Z2ZmZmZm9j8AAAAAAADwvw==",
+    "shape": [
+     25,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0|||||||||",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "7777777777777770000000000",
+   "marks": "cccccccccccccccu---------",
+   "name": "FadeOut top-level 1.5 s + M bare d=1 | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "FadeOut(x, run_time=1.5)",
+     "y.animate(run_time=1).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAACK8zZB3R/78AAAAAAAAAAM/RFtnkVv+/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAA2n4DmkG/+78AAAAAAAAAAAAAAAAAAPi/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAWIn09xfT8b8AAAAAAAAAAC8u6SYbqfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAAAAAAAAA8L8AAAAAAAAAAAAAAAAAAPC/AAAAAAAAAAAAAAAAAADwvwAAAAAAAAAAAAAAAAAA8L8AAAAAAAAAAAAAAAAAAPC/AAAAAAAAAAAAAAAAAADwvwAAAAAAAAAAAAAAAAAA8L8AAAAAAAAAAAAAAAAAAPC/AAAAAAAAAAAAAAAAAADwvwAAAAAAAAAAAAAAAAAA8L8AAAAAAAAAAAAAAAAAAPC/AAAAAAAAAAAAAAAAAADwvwAAAAAAAAAAAAAAAAAA8L8AAAAAAAAAAAAAAAAAAPC/AAAAAAAAAAAAAAAAAADwvw==",
+    "shape": [
+     25,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|l1l1l1|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0|||||||||",
+   "flag_events": "0:s:0.0;20:c:0.0",
+   "flags": "777777777777777777770000000000",
+   "marks": "ccccccccccccccccccccu---------",
+   "name": "FadeOut top-level 1.5 s + M bare d=2 | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "FadeOut(x, run_time=1.5)",
+     "y.animate(run_time=2).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/cimuOizu/7+amZmZmZnJPwivM2Qd0f+/NDMzMzMz0z+AF+ERGKL/v5qZmZmZmdk/z9EW2eRW/78AAAAAAADgP3TF4eza4P6/NDMzMzMz4z+ndgsI6Cz+v2dmZmZmZuY/xJu95m4m/b+amZmZmZnpP9p+A5pBv/u/zczMzMzM7D/CWc4QZvz5vwAAAAAAAPA/AAAAAAAA+L+amZmZmZnxPz2mMe+ZA/a/NDMzMzMz8z8kgfxlvkD0v83MzMzMzPQ/PGRCGZHZ8r9nZmZmZmb2P1iJ9PcX0/G/AAAAAAAA+D+MOh4TJR/xv5qZmZmZmfk/Ly7pJhup8L80MzMzMzP7P3/oHu7nXfC/zczMzMzM/D/6UMyb4i7wv2dmZmZmZv4/jdZRxdMR8L9nZmZmZmb+PwAAAAAAAPC/Z2ZmZmZm/j8AAAAAAADwv2dmZmZmZv4/AAAAAAAA8L9nZmZmZmb+PwAAAAAAAPC/Z2ZmZmZm/j8AAAAAAADwv2dmZmZmZv4/AAAAAAAA8L9nZmZmZmb+PwAAAAAAAPC/Z2ZmZmZm/j8AAAAAAADwv2dmZmZmZv4/AAAAAAAA8L9nZmZmZmb+PwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|l1l1l1|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0|||||||||",
+   "flag_events": "0:s:0.0;20:c:0.0",
+   "flags": "777777777777777777770000000000",
+   "marks": "ccccccccccccccccccccu---------",
+   "name": "FadeOut top-level 1.5 s + M bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "FadeOut(x, run_time=1.5)",
+     "y.animate(run_time=2).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/cimuOizu/7+amZmZmZnJPwivM2Qd0f+/NDMzMzMz0z+AF+ERGKL/v5uZmZmZmdk/z9EW2eRW/78AAAAAAADgP3TF4eza4P6/NDMzMzMz4z+ndgsI6Cz+v2hmZmZmZuY/xJu95m4m/b+amZmZmZnpP9p+A5pBv/u/zczMzMzM7D/CWc4QZvz5vwAAAAAAAPA/AAAAAAAA+L+amZmZmZnxPz2mMe+ZA/a/NDMzMzMz8z8kgfxlvkD0v83MzMzMzPQ/PGRCGZHZ8r9nZmZmZmb2P1iJ9PcX0/G/AAAAAAAA+D+MOh4TJR/xv5qZmZmZmfk/Ly7pJhup8L80MzMzMzP7P3/oHu7nXfC/zczMzMzM/D/6UMyb4i7wv2dmZmZmZv4/jdZRxdMR8L9nZmZmZmb+PwAAAAAAAPC/Z2ZmZmZm/j8AAAAAAADwv2dmZmZmZv4/AAAAAAAA8L9nZmZmZmb+PwAAAAAAAPC/Z2ZmZmZm/j8AAAAAAADwv2dmZmZmZv4/AAAAAAAA8L9nZmZmZmb+PwAAAAAAAPC/Z2ZmZmZm/j8AAAAAAADwv2dmZmZmZv4/AAAAAAAA8L9nZmZmZmb+PwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|l1l1l1|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0|||||||||",
+   "flag_events": "0:s:0.0;20:c:0.0",
+   "flags": "777777777777777777770000000000",
+   "marks": "ccccccccccccccccccccu---------",
+   "name": "FadeOut top-level 1.5 s + M bare d=2 | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "FadeOut(x, run_time=1.5)",
+     "y.animate(run_time=2).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAAz9EW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANp+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/AAAAAAAAAAAAAAAAAADwvwAAAAAAAAAAAAAAAAAA8L8AAAAAAAAAAAAAAAAAAPC/AAAAAAAAAAAAAAAAAADwvwAAAAAAAAAAAAAAAAAA8L8AAAAAAAAAAAAAAAAAAPC/AAAAAAAAAAAAAAAAAADwvwAAAAAAAAAAAAAAAAAA8L8AAAAAAAAAAAAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0|||||||||",
+   "flag_events": "0:s:0.0;15:c:0.0;15:s:1.0;30:c:1.0",
+   "flags": "7777777777777777777777777777770000000000",
+   "marks": "cccccccccccccccuccccccccccccccu---------",
+   "name": "FadeOut top-level 1.5 s ; FadeOut top-level 1.5 s | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "FadeOut(x, run_time=1.5)"
+    ],
+    [
+     "FadeOut(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGdmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwAAAAAAAAPA/AAAAAAAAAMCamZmZmZnxPwAAAAAAAADANDMzMzMz8z8AAAAAAAAAwM3MzMzMzPQ/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwAEAAAAAAPg/AAAAAAAAAMCbmZmZmZn5PwAAAAAAAADANTMzMzMz+z8AAAAAAAAAwM/MzMzMzPw/AAAAAAAAAMBoZmZmZmb+PwAAAAAAAADAAQAAAAAAAEAAAAAAAAAAwM7MzMzMzABAAAAAAAAAAMCbmZmZmZkBQAAAAAAAAADAaGZmZmZmAkAAAAAAAAAAwDUzMzMzMwNAAAAAAAAAAMACAAAAAAAEQAAAAAAAAADAz8zMzMzMBEAAAAAAAAAAwJyZmZmZmQVAAAAAAAAAAMBpZmZmZmYGQAAAAAAAAADAaWZmZmZmBkAAAAAAAAAAwGlmZmZmZgZAAAAAAAAAAMBpZmZmZmYGQAAAAAAAAADAaWZmZmZmBkAAAAAAAAAAwGlmZmZmZgZAAAAAAAAAAMBpZmZmZmYGQAAAAAAAAADAaWZmZmZmBkAAAAAAAAAAwGlmZmZmZgZAAAAAAAAAAMBpZmZmZmYGQAAAAAAAAADAaWZmZmZmBkAAAAAAAAAAwA==",
+    "shape": [
+     40,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0|||||||||",
+   "flag_events": "0:s:0.0;15:c:0.0;15:s:1.0;30:c:1.0",
+   "flags": "7777777777777777777777777777770000000000",
+   "marks": "cccccccccccccccuccccccccccccccu---------",
+   "name": "FadeOut top-level 1.5 s ; FadeOut top-level 1.5 s | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "FadeOut(x, run_time=1.5)"
+    ],
+    [
+     "FadeOut(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJuZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGhmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwAAAAAAAAPA/AAAAAAAAAMCamZmZmZnxPwAAAAAAAADANDMzMzMz8z8AAAAAAAAAwM3MzMzMzPQ/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwAAAAAAAAPg/AAAAAAAAAMCbmZmZmZn5PwAAAAAAAADANTMzMzMz+z8AAAAAAAAAwM7MzMzMzPw/AAAAAAAAAMBoZmZmZmb+PwAAAAAAAADAAQAAAAAAAEAAAAAAAAAAwM7MzMzMzABAAAAAAAAAAMCbmZmZmZkBQAAAAAAAAADAaGZmZmZmAkAAAAAAAAAAwDUzMzMzMwNAAAAAAAAAAMACAAAAAAAEQAAAAAAAAADAz8zMzMzMBEAAAAAAAAAAwJyZmZmZmQVAAAAAAAAAAMBpZmZmZmYGQAAAAAAAAADAaWZmZmZmBkAAAAAAAAAAwGlmZmZmZgZAAAAAAAAAAMBpZmZmZmYGQAAAAAAAAADAaWZmZmZmBkAAAAAAAAAAwGlmZmZmZgZAAAAAAAAAAMBpZmZmZmYGQAAAAAAAAADAaWZmZmZmBkAAAAAAAAAAwGlmZmZmZgZAAAAAAAAAAMBpZmZmZmYGQAAAAAAAAADAaWZmZmZmBkAAAAAAAAAAwA==",
+    "shape": [
+     40,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0|||||||||",
+   "flag_events": "0:s:0.0;15:c:0.0;15:s:1.0;30:c:1.0",
+   "flags": "7777777777777777777777777777770000000000",
+   "marks": "cccccccccccccccuccccccccccccccu---------",
+   "name": "FadeOut top-level 1.5 s ; FadeOut top-level 1.5 s | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "FadeOut(x, run_time=1.5)"
+    ],
+    [
+     "FadeOut(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwA==",
+    "shape": [
+     40,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0|||||||||||||||||||",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "77777777777777700000000000000000000",
+   "marks": "cccccccccccccccu-------------------",
+   "name": "FadeOut top-level 1.5 s ; M bare d=1 | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "FadeOut(x, run_time=1.5)"
+    ],
+    [
+     "y.animate(run_time=1).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGdmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwAAAAAAAAPA/AAAAAAAAAMCamZmZmZnxPwAAAAAAAADANDMzMzMz8z8AAAAAAAAAwM3MzMzMzPQ/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwGdmZmZmZvY/CK8zZB3R/79nZmZmZmb2P8/RFtnkVv+/Z2ZmZmZm9j+ndgsI6Cz+v2dmZmZmZvY/2n4DmkG/+79nZmZmZmb2PwAAAAAAAPi/Z2ZmZmZm9j8kgfxlvkD0v2dmZmZmZvY/WIn09xfT8b9nZmZmZmb2Py8u6SYbqfC/Z2ZmZmZm9j/6UMyb4i7wv2dmZmZmZvY/AAAAAAAA8L9nZmZmZmb2PwAAAAAAAPC/Z2ZmZmZm9j8AAAAAAADwv2dmZmZmZvY/AAAAAAAA8L9nZmZmZmb2PwAAAAAAAPC/Z2ZmZmZm9j8AAAAAAADwv2dmZmZmZvY/AAAAAAAA8L9nZmZmZmb2PwAAAAAAAPC/Z2ZmZmZm9j8AAAAAAADwv2dmZmZmZvY/AAAAAAAA8L8=",
+    "shape": [
+     35,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0|||||||||||||||||||",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "77777777777777700000000000000000000",
+   "marks": "cccccccccccccccu-------------------",
+   "name": "FadeOut top-level 1.5 s ; M bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "FadeOut(x, run_time=1.5)"
+    ],
+    [
+     "y.animate(run_time=1).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJuZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGhmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwAAAAAAAAPA/AAAAAAAAAMCamZmZmZnxPwAAAAAAAADANDMzMzMz8z8AAAAAAAAAwM3MzMzMzPQ/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwGdmZmZmZvY/CK8zZB3R/79nZmZmZmb2P8/RFtnkVv+/Z2ZmZmZm9j+ndgsI6Cz+v2dmZmZmZvY/2n4DmkG/+79nZmZmZmb2PwAAAAAAAPi/Z2ZmZmZm9j8kgfxlvkD0v2dmZmZmZvY/WIn09xfT8b9nZmZmZmb2Py8u6SYbqfC/Z2ZmZmZm9j/6UMyb4i7wv2dmZmZmZvY/AAAAAAAA8L9nZmZmZmb2PwAAAAAAAPC/Z2ZmZmZm9j8AAAAAAADwv2dmZmZmZvY/AAAAAAAA8L9nZmZmZmb2PwAAAAAAAPC/Z2ZmZmZm9j8AAAAAAADwv2dmZmZmZvY/AAAAAAAA8L9nZmZmZmb2PwAAAAAAAPC/Z2ZmZmZm9j8AAAAAAADwv2dmZmZmZvY/AAAAAAAA8L8=",
+    "shape": [
+     35,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0|||||||||||||||||||",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "77777777777777700000000000000000000",
+   "marks": "cccccccccccccccu-------------------",
+   "name": "FadeOut top-level 1.5 s ; M bare d=1 | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "FadeOut(x, run_time=1.5)"
+    ],
+    [
+     "y.animate(run_time=1).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAACK8zZB3R/78AAAAAAAAAAM/RFtnkVv+/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAA2n4DmkG/+78AAAAAAAAAAAAAAAAAAPi/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAWIn09xfT8b8AAAAAAAAAAC8u6SYbqfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAAAAAAAAA8L8AAAAAAAAAAAAAAAAAAPC/AAAAAAAAAAAAAAAAAADwvwAAAAAAAAAAAAAAAAAA8L8AAAAAAAAAAAAAAAAAAPC/AAAAAAAAAAAAAAAAAADwvwAAAAAAAAAAAAAAAAAA8L8AAAAAAAAAAAAAAAAAAPC/AAAAAAAAAAAAAAAAAADwvwAAAAAAAAAAAAAAAAAA8L8=",
+    "shape": [
+     35,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "P0|L3|L3|L4|L2|L2|L5|L2|L2|L2|A0p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0|||||||||",
+   "flag_events": "10:s:1.0;25:c:1.0",
+   "flags": "66666666667777777777777770000000000",
+   "marks": "uuuuuuuuuuuccccccccccccccu---------",
+   "name": "M bare d=1 ; FadeOut top-level 1.5 s | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "y.animate(run_time=1).shift(RIGHT)"
+    ],
+    [
+     "FadeOut(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/CK8zZB3R/7+amZmZmZnJP8/RFtnkVv+/NDMzMzMz0z+ndgsI6Cz+v5qZmZmZmdk/2n4DmkG/+78AAAAAAADgPwAAAAAAAPi/NDMzMzMz4z8kgfxlvkD0v2dmZmZmZuY/WIn09xfT8b+amZmZmZnpPy8u6SYbqfC/zczMzMzM7D/6UMyb4i7wv83MzMzMzOw/AAAAAAAA8L8AAAAAAADwPwAAAAAAAPC/mpmZmZmZ8T8AAAAAAADwvzQzMzMzM/M/AAAAAAAA8L/PzMzMzMz0PwAAAAAAAPC/aGZmZmZm9j8AAAAAAADwvwIAAAAAAPg/AAAAAAAA8L+cmZmZmZn5PwAAAAAAAPC/NjMzMzMz+z8AAAAAAADwv9DMzMzMzPw/AAAAAAAA8L9qZmZmZmb+PwAAAAAAAPC/AgAAAAAAAEAAAAAAAADwv8/MzMzMzABAAAAAAAAA8L+cmZmZmZkBQAAAAAAAAPC/aWZmZmZmAkAAAAAAAADwv2lmZmZmZgJAAAAAAAAA8L9pZmZmZmYCQAAAAAAAAPC/aWZmZmZmAkAAAAAAAADwv2lmZmZmZgJAAAAAAAAA8L9pZmZmZmYCQAAAAAAAAPC/aWZmZmZmAkAAAAAAAADwv2lmZmZmZgJAAAAAAAAA8L9pZmZmZmYCQAAAAAAAAPC/aWZmZmZmAkAAAAAAAADwv2lmZmZmZgJAAAAAAAAA8L8=",
+    "shape": [
+     35,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "P0|L3|L3|L4|L2|L2|L5|L2|L2|L2|A0p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0|||||||||",
+   "flag_events": "10:s:1.0;25:c:1.0",
+   "flags": "66666666667777777777777770000000000",
+   "marks": "uuuuuuuuuuuccccccccccccccu---------",
+   "name": "M bare d=1 ; FadeOut top-level 1.5 s | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "y.animate(run_time=1).shift(RIGHT)"
+    ],
+    [
+     "FadeOut(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/CK8zZB3R/7+amZmZmZnJP8/RFtnkVv+/NDMzMzMz0z+ndgsI6Cz+v5qZmZmZmdk/2n4DmkG/+78AAAAAAADgPwAAAAAAAPi/NDMzMzMz4z8kgfxlvkD0v2dmZmZmZuY/WIn09xfT8b+amZmZmZnpPy8u6SYbqfC/zczMzMzM7D/6UMyb4i7wv83MzMzMzOw/AAAAAAAA8L/////////vPwAAAAAAAPC/mpmZmZmZ8T8AAAAAAADwvzQzMzMzM/M/AAAAAAAA8L/OzMzMzMz0PwAAAAAAAPC/aGZmZmZm9j8AAAAAAADwvwIAAAAAAPg/AAAAAAAA8L+cmZmZmZn5PwAAAAAAAPC/NjMzMzMz+z8AAAAAAADwv9DMzMzMzPw/AAAAAAAA8L9qZmZmZmb+PwAAAAAAAPC/AgAAAAAAAEAAAAAAAADwv8/MzMzMzABAAAAAAAAA8L+cmZmZmZkBQAAAAAAAAPC/aWZmZmZmAkAAAAAAAADwv2lmZmZmZgJAAAAAAAAA8L9pZmZmZmYCQAAAAAAAAPC/aWZmZmZmAkAAAAAAAADwv2lmZmZmZgJAAAAAAAAA8L9pZmZmZmYCQAAAAAAAAPC/aWZmZmZmAkAAAAAAAADwv2lmZmZmZgJAAAAAAAAA8L9pZmZmZmYCQAAAAAAAAPC/aWZmZmZmAkAAAAAAAADwv2lmZmZmZgJAAAAAAAAA8L8=",
+    "shape": [
+     35,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "P0|L3|L3|L4|L2|L2|L5|L2|L2|L2|A0p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0|||||||||",
+   "flag_events": "10:s:1.0;25:c:1.0",
+   "flags": "66666666667777777777777770000000000",
+   "marks": "uuuuuuuuuuuccccccccccccccu---------",
+   "name": "M bare d=1 ; FadeOut top-level 1.5 s | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "y.animate(run_time=1).shift(RIGHT)"
+    ],
+    [
+     "FadeOut(x, run_time=1.5)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/CK8zZB3R/7+amZmZmZnJP8/RFtnkVv+/NDMzMzMz0z+ndgsI6Cz+v5qZmZmZmdk/2n4DmkG/+78AAAAAAADgPwAAAAAAAPi/NDMzMzMz4z8kgfxlvkD0v2dmZmZmZuY/WIn09xfT8b+amZmZmZnpPy8u6SYbqfC/zczMzMzM7D/6UMyb4i7wv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L8=",
+    "shape": [
+     35,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "7777777777777776666666666",
+   "marks": "cccccccccccccccuuuuuuuuuu",
+   "name": ".animate top-level 1.5 s | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "x.animate(run_time=1.5).shift(UP)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGdmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwAAAAAAAAPA/AAAAAAAAAMCamZmZmZnxPwAAAAAAAADANDMzMzMz8z8AAAAAAAAAwM3MzMzMzPQ/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwAEAAAAAAPg/AAAAAAAAAMCbmZmZmZn5PwAAAAAAAADANTMzMzMz+z8AAAAAAAAAwM7MzMzMzPw/AAAAAAAAAMBoZmZmZmb+PwAAAAAAAADAAQAAAAAAAEAAAAAAAAAAwM7MzMzMzABAAAAAAAAAAMCbmZmZmZkBQAAAAAAAAADAaGZmZmZmAkAAAAAAAAAAwA==",
+    "shape": [
+     25,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "7777777777777776666666666",
+   "marks": "cccccccccccccccuuuuuuuuuu",
+   "name": ".animate top-level 1.5 s | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "x.animate(run_time=1.5).shift(UP)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGdmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwA==",
+    "shape": [
+     25,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "7777777777777776666666666",
+   "marks": "cccccccccccccccuuuuuuuuuu",
+   "name": ".animate top-level 1.5 s + M bare d=1 | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "x.animate(run_time=1.5).shift(UP)",
+     "y.animate(run_time=1).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/CK8zZB3R/7+amZmZmZnJP8/RFtnkVv+/NDMzMzMz0z+ndgsI6Cz+v5qZmZmZmdk/2n4DmkG/+78AAAAAAADgPwAAAAAAAPi/NDMzMzMz4z8kgfxlvkD0v2dmZmZmZuY/WIn09xfT8b+amZmZmZnpPy8u6SYbqfC/zczMzMzM7D/6UMyb4i7wvwAAAAAAAPA/AAAAAAAA8L+amZmZmZnxPwAAAAAAAPC/NDMzMzMz8z8AAAAAAADwv83MzMzMzPQ/AAAAAAAA8L9nZmZmZmb2PwAAAAAAAPC/Z2ZmZmZm9j8AAAAAAADwvwEAAAAAAPg/AAAAAAAA8L+bmZmZmZn5PwAAAAAAAPC/NTMzMzMz+z8AAAAAAADwv87MzMzMzPw/AAAAAAAA8L9oZmZmZmb+PwAAAAAAAPC/AQAAAAAAAEAAAAAAAADwv87MzMzMzABAAAAAAAAA8L+bmZmZmZkBQAAAAAAAAPC/aGZmZmZmAkAAAAAAAADwvw==",
+    "shape": [
+     25,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "7777777777777776666666666",
+   "marks": "cccccccccccccccuuuuuuuuuu",
+   "name": ".animate top-level 1.5 s + M bare d=1 | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "x.animate(run_time=1.5).shift(UP)",
+     "y.animate(run_time=1).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAACK8zZB3R/78AAAAAAAAAAM/RFtnkVv+/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAA2n4DmkG/+78AAAAAAAAAAAAAAAAAAPi/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAWIn09xfT8b8AAAAAAAAAAC8u6SYbqfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAAAAAAAAA8L8AAAAAAAAAAAAAAAAAAPC/AAAAAAAAAAAAAAAAAADwvwAAAAAAAAAAAAAAAAAA8L8AAAAAAAAAAAAAAAAAAPC/AAAAAAAAAAAAAAAAAADwv5qZmZmZmbk/AAAAAAAA8L+amZmZmZnJPwAAAAAAAPC/NDMzMzMz0z8AAAAAAADwv5qZmZmZmdk/AAAAAAAA8L8AAAAAAADgPwAAAAAAAPC/NDMzMzMz4z8AAAAAAADwv2dmZmZmZuY/AAAAAAAA8L+amZmZmZnpPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwvw==",
+    "shape": [
+     25,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|l1l1l1|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;20:c:0.0",
+   "flags": "777777777777777777776666666666",
+   "marks": "ccccccccccccccccccccuuuuuuuuuu",
+   "name": ".animate top-level 1.5 s + M bare d=2 | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "x.animate(run_time=1.5).shift(UP)",
+     "y.animate(run_time=2).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/cimuOizu/7+amZmZmZnJPwivM2Qd0f+/NDMzMzMz0z+AF+ERGKL/v5qZmZmZmdk/z9EW2eRW/78AAAAAAADgP3TF4eza4P6/NDMzMzMz4z+ndgsI6Cz+v2dmZmZmZuY/xJu95m4m/b+amZmZmZnpP9p+A5pBv/u/zczMzMzM7D/CWc4QZvz5vwAAAAAAAPA/AAAAAAAA+L+amZmZmZnxPz2mMe+ZA/a/NDMzMzMz8z8kgfxlvkD0v83MzMzMzPQ/PGRCGZHZ8r9nZmZmZmb2P1iJ9PcX0/G/AAAAAAAA+D+MOh4TJR/xv5qZmZmZmfk/Ly7pJhup8L80MzMzMzP7P3/oHu7nXfC/zczMzMzM/D/6UMyb4i7wv2dmZmZmZv4/jdZRxdMR8L9nZmZmZmb+PwAAAAAAAPC/AAAAAAAAAEAAAAAAAADwv83MzMzMzABAAAAAAAAA8L+amZmZmZkBQAAAAAAAAPC/Z2ZmZmZmAkAAAAAAAADwvzQzMzMzMwNAAAAAAAAA8L8BAAAAAAAEQAAAAAAAAPC/zszMzMzMBEAAAAAAAADwv5uZmZmZmQVAAAAAAAAA8L9oZmZmZmYGQAAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|l1l1l1|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;20:c:0.0",
+   "flags": "777777777777777777776666666666",
+   "marks": "ccccccccccccccccccccuuuuuuuuuu",
+   "name": ".animate top-level 1.5 s + M bare d=2 | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "x.animate(run_time=1.5).shift(UP)",
+     "y.animate(run_time=2).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAAz9EW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANp+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0;15:s:1.0;30:c:1.0",
+   "flags": "7777777777777777777777777777776666666666",
+   "marks": "cccccccccccccccuccccccccccccccuuuuuuuuuu",
+   "name": ".animate top-level 1.5 s ; .animate top-level 1.5 s | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "x.animate(run_time=1.5).shift(UP)"
+    ],
+    [
+     "x.animate(run_time=1.5).shift(UP)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGdmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwAAAAAAAAPA/AAAAAAAAAMCamZmZmZnxPwAAAAAAAADANDMzMzMz8z8AAAAAAAAAwM3MzMzMzPQ/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwAEAAAAAAPg/AAAAAAAAAMCbmZmZmZn5PwAAAAAAAADANTMzMzMz+z8AAAAAAAAAwM/MzMzMzPw/AAAAAAAAAMBoZmZmZmb+PwAAAAAAAADAAQAAAAAAAEAAAAAAAAAAwM7MzMzMzABAAAAAAAAAAMCbmZmZmZkBQAAAAAAAAADAaGZmZmZmAkAAAAAAAAAAwDUzMzMzMwNAAAAAAAAAAMACAAAAAAAEQAAAAAAAAADAz8zMzMzMBEAAAAAAAAAAwJyZmZmZmQVAAAAAAAAAAMBpZmZmZmYGQAAAAAAAAADAaWZmZmZmBkAAAAAAAAAAwDYzMzMzMwdAAAAAAAAAAMADAAAAAAAIQAAAAAAAAADA0MzMzMzMCEAAAAAAAAAAwJ2ZmZmZmQlAAAAAAAAAAMBqZmZmZmYKQAAAAAAAAADANzMzMzMzC0AAAAAAAAAAwAQAAAAAAAxAAAAAAAAAAMDRzMzMzMwMQAAAAAAAAADAnpmZmZmZDUAAAAAAAAAAwA==",
+    "shape": [
+     40,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0;15:s:1.0;30:c:1.0",
+   "flags": "7777777777777777777777777777776666666666",
+   "marks": "cccccccccccccccuccccccccccccccuuuuuuuuuu",
+   "name": ".animate top-level 1.5 s ; .animate top-level 1.5 s | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "x.animate(run_time=1.5).shift(UP)"
+    ],
+    [
+     "x.animate(run_time=1.5).shift(UP)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGdmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwA==",
+    "shape": [
+     40,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2|A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "77777777777777766666666666666666666",
+   "marks": "cccccccccccccccuuuuuuuuuuuuuuuuuuuu",
+   "name": ".animate top-level 1.5 s ; M bare d=1 | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "x.animate(run_time=1.5).shift(UP)"
+    ],
+    [
+     "y.animate(run_time=1).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGdmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwAAAAAAAAPA/AAAAAAAAAMCamZmZmZnxPwAAAAAAAADANDMzMzMz8z8AAAAAAAAAwM3MzMzMzPQ/AAAAAAAAAMBnZmZmZmb2PwAAAAAAAADAZ2ZmZmZm9j8AAAAAAAAAwAEAAAAAAPg/CK8zZB3R/7+bmZmZmZn5P8/RFtnkVv+/NTMzMzMz+z+ndgsI6Cz+v87MzMzMzPw/2n4DmkG/+79oZmZmZmb+PwAAAAAAAPi/AQAAAAAAAEAkgfxlvkD0v87MzMzMzABAWIn09xfT8b+bmZmZmZkBQC8u6SYbqfC/aGZmZmZmAkD6UMyb4i7wv2hmZmZmZgJAAAAAAAAA8L81MzMzMzMDQAAAAAAAAPC/AgAAAAAABEAAAAAAAADwv8/MzMzMzARAAAAAAAAA8L+cmZmZmZkFQAAAAAAAAPC/aWZmZmZmBkAAAAAAAADwvzYzMzMzMwdAAAAAAAAA8L8DAAAAAAAIQAAAAAAAAPC/0MzMzMzMCEAAAAAAAADwv52ZmZmZmQlAAAAAAAAA8L8=",
+    "shape": [
+     35,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2|A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;15:c:0.0",
+   "flags": "77777777777777766666666666666666666",
+   "marks": "cccccccccccccccuuuuuuuuuuuuuuuuuuuu",
+   "name": ".animate top-level 1.5 s ; M bare d=1 | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "x.animate(run_time=1.5).shift(UP)"
+    ],
+    [
+     "y.animate(run_time=1).shift(RIGHT)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/CK8zZB3R/7+amZmZmZnJP8/RFtnkVv+/NDMzMzMz0z+ndgsI6Cz+v5qZmZmZmdk/2n4DmkG/+78AAAAAAADgPwAAAAAAAPi/NDMzMzMz4z8kgfxlvkD0v2dmZmZmZuY/WIn09xfT8b+amZmZmZnpPy8u6SYbqfC/zczMzMzM7D/6UMyb4i7wv83MzMzMzOw/AAAAAAAA8L8AAAAAAADwPwAAAAAAAPC/mpmZmZmZ8T8AAAAAAADwvzQzMzMzM/M/AAAAAAAA8L/OzMzMzMz0PwAAAAAAAPC/aGZmZmZm9j8AAAAAAADwvwIAAAAAAPg/AAAAAAAA8L+cmZmZmZn5PwAAAAAAAPC/NjMzMzMz+z8AAAAAAADwv9DMzMzMzPw/AAAAAAAA8L8=",
+    "shape": [
+     35,
+     2
+    ]
+   },
+   "write": "argument"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "P0|L3|L3|L4|L2|L2|L5|L2|L2|L2|A0p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "10:s:1.0;25:c:1.0",
+   "flags": "66666666667777777777777776666666666",
+   "marks": "uuuuuuuuuuuccccccccccccccuuuuuuuuuu",
+   "name": "M bare d=1 ; .animate top-level 1.5 s | stroke",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "y.animate(run_time=1).shift(RIGHT)"
+    ],
+    [
+     "x.animate(run_time=1.5).shift(UP)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/CK8zZB3R/7+amZmZmZnJP8/RFtnkVv+/NDMzMzMz0z+ndgsI6Cz+v5qZmZmZmdk/2n4DmkG/+78AAAAAAADgPwAAAAAAAPi/NDMzMzMz4z8kgfxlvkD0v2dmZmZmZuY/WIn09xfT8b+amZmZmZnpPy8u6SYbqfC/zczMzMzM7D/6UMyb4i7wv83MzMzMzOw/AAAAAAAA8L8AAAAAAADwPwAAAAAAAPC/mpmZmZmZ8T8AAAAAAADwvzQzMzMzM/M/AAAAAAAA8L/PzMzMzMz0PwAAAAAAAPC/aGZmZmZm9j8AAAAAAADwvwIAAAAAAPg/AAAAAAAA8L+cmZmZmZn5PwAAAAAAAPC/NjMzMzMz+z8AAAAAAADwv9DMzMzMzPw/AAAAAAAA8L9qZmZmZmb+PwAAAAAAAPC/AgAAAAAAAEAAAAAAAADwv8/MzMzMzABAAAAAAAAA8L+cmZmZmZkBQAAAAAAAAPC/aWZmZmZmAkAAAAAAAADwv2lmZmZmZgJAAAAAAAAA8L82MzMzMzMDQAAAAAAAAPC/AwAAAAAABEAAAAAAAADwv9DMzMzMzARAAAAAAAAA8L+dmZmZmZkFQAAAAAAAAPC/amZmZmZmBkAAAAAAAADwvzczMzMzMwdAAAAAAAAA8L8EAAAAAAAIQAAAAAAAAPC/0czMzMzMCEAAAAAAAADwv56ZmZmZmQlAAAAAAAAA8L8=",
+    "shape": [
+     35,
+     2
+    ]
+   },
+   "write": "stroke"
+  },
+  {
+   "add": [
+    "x",
+    "y",
+    "w"
+   ],
+   "calls": "P0|L3|L3|L4|L2|L2|L5|L2|L2|L2|A0p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2|l5l5l5|l5l5l5|l1l1l1|l5l5l5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "10:s:1.0;25:c:1.0",
+   "flags": "66666666667777777777777776666666666",
+   "marks": "uuuuuuuuuuuccccccccccccccuuuuuuuuuu",
+   "name": "M bare d=1 ; .animate top-level 1.5 s | argument",
+   "objects": [
+    "x",
+    "y",
+    "w"
+   ],
+   "plays": [
+    [
+     "y.animate(run_time=1).shift(RIGHT)"
+    ],
+    [
+     "x.animate(run_time=1.5).shift(UP)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJqZmZmZmbk/CK8zZB3R/7+amZmZmZnJP8/RFtnkVv+/NDMzMzMz0z+ndgsI6Cz+v5qZmZmZmdk/2n4DmkG/+78AAAAAAADgPwAAAAAAAPi/NDMzMzMz4z8kgfxlvkD0v2dmZmZmZuY/WIn09xfT8b+amZmZmZnpPy8u6SYbqfC/zczMzMzM7D/6UMyb4i7wv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/zczMzMzM7D8AAAAAAADwv83MzMzMzOw/AAAAAAAA8L8AAAAAAADwPwAAAAAAAPC/mpmZmZmZ8T8AAAAAAADwvzQzMzMzM/M/AAAAAAAA8L/OzMzMzMz0PwAAAAAAAPC/aGZmZmZm9j8AAAAAAADwvwIAAAAAAPg/AAAAAAAA8L+cmZmZmZn5PwAAAAAAAPC/NjMzMzMz+z8AAAAAAADwv9DMzMzMzPw/AAAAAAAA8L8=",
+    "shape": [
+     35,
+     2
+    ]
+   },
+   "write": "argument"
+  }
+ ],
+ "dt_table": {
+  "f64le": "AAAAAAAAAACQmZmZmZm5P5iZmZmZmbk/mpmZmZmZuT+cmZmZmZm5P6CZmZmZmbk/",
+  "shape": [
+   6
+  ]
+ },
+ "fps": 10,
+ "generator": "tests/parity/generators/release_parity_exemption.py",
+ "manim": "0.20.1",
+ "row_fields": [
+  "value",
+  "y.x"
+ ]
+}

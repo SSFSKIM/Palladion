@@ -655,7 +655,7 @@ class Schedule:
             return c.solved_frame(c.core.timeline, pt.which)
         return c.solved_frame(pt.item, pt.which)
 
-    def frame_calls(self, frame: int) -> list:
+    def frame_calls(self, frame: int, windows: dict | None = None) -> list:
         """Every `(run, call)` Manim makes at `frame`, in `seq` order. Under Manim's frame clock
         the producer's (`calls.produce_frame`, the release's order executed). On the default
         clock, each run's updaters in Manim's list order, one call each, the runs in place
@@ -664,7 +664,9 @@ class Schedule:
         updater of a bake scene takes it, M1's acceptance 18), so a starting run's first call
         sees what the runs ending at that frame left; none outside [f0, f1]. Before both, at
         frame 0 (side "before"), the calls the script made before the first play, as Manim's
-        frame clock gives them (`_line_calls`)."""
+        frame clock gives them (`_line_calls`). `windows` (`id(run)` -> its first and last
+        frame, or None for none) stands in for a run's solved frames on the default clock: its
+        window cut to Manim's scene lists (the bake's, `bake._cuts`)."""
         if self.frame_clock == "manim":
             from . import calls
 
@@ -675,7 +677,10 @@ class Schedule:
         out: list = self._line_calls() if frame == 0 else []
         for phase in (FRAME, FIRST_FRAME):
             for run in self.made:
-                f0, f1 = self._frames_of(run)
+                got = windows.get(id(run), ()) if windows is not None else ()
+                if got is None:
+                    continue
+                f0, f1 = got or self._frames_of(run)
                 if not (f0 < frame <= f1 if phase == FRAME else frame == f0):
                     continue
                 dt = period if phase == FRAME else 0.0
@@ -691,7 +696,7 @@ class Schedule:
         run of its handle that starts at frame 0 and holds the updater (none where none
         does: an updater removed before the timeline). Made at the line where they could be
         (`updaters._call_now`); the bake makes the ones left pending."""
-        from .updaters import _events, _takes_dt
+        from .updaters import _events, _resume_calls, _takes_dt
 
         starting = [r for r in self.made if self._frames_of(r)[0] == 0]
         handles = {id(r.handle): r.handle for r in starting}
@@ -699,6 +704,7 @@ class Schedule:
                       if not e.item), key=lambda x: x[:3])
         out: list = []
         attached: dict = {}
+        resumed: set = set()
         for n, _, _, h, e in evs:
             fns = attached.setdefault(id(h), [])
             if e.kind == "add":
@@ -709,9 +715,12 @@ class Schedule:
                 attached[id(h)] = [f for f in fns if not f == e.fn]
             elif e.kind == "clear":
                 attached[id(h)] = []
-            elif e.kind == "resume":
-                for fn in list(fns):
-                    self._line_call(out, starting, h, fn, BODY_RESUME, _takes_dt)
+            elif e.kind == "resume" and n not in resumed:  # one call of Manim's recursive method, in its order
+                resumed.add(n)
+                top = e.top if e.top is not None else h
+                for x, fn in _resume_calls(top, e.recursive, lambda x: x.submobjects,
+                                           lambda x: list(attached.get(id(x), ()))):
+                    self._line_call(out, starting, x, fn, BODY_RESUME, _takes_dt)
         return out
 
     def _line_call(self, out: list, starting: list, h, fn, phase: str, takes_dt) -> None:
@@ -828,16 +837,23 @@ def _segments(compiler, clock: _Clock, h, timed: list) -> list:
     def index(p):
         return next(k for k, q in enumerate(pts) if clock.same(p, q))
 
-    runs = [(key, fn, index(a), index(b), site) for key, fn, a, b, site, _ in windows]
+    runs = [(key, fn, index(a), index(b), site, j) for j, (key, fn, a, b, site, _) in enumerate(windows)]
     out: list = []
+    last = None  # the windows in force over the segment `out[-1]`
     for k in range(len(pts) - 1):
-        entries = sorted(((key, fn, site) for key, fn, a, b, site in runs if a <= k < b), key=lambda e: e[0])
-        if not entries:
+        here = [r for r in runs if r[2] <= k < r[3]]
+        if not here:
+            last = None
             continue
-        if out and out[-1][1] is pts[k] and [e[1] for e in out[-1][2]] == [e[1] for e in entries]:
+        entries = sorted(((key, fn, site) for key, fn, _, _, site, _ in here), key=lambda e: e[0])
+        ws = frozenset(r[5] for r in here)
+        # one segment only over the same attachment windows: a clear and a reattachment at one
+        # point are two windows, so each segment lies inside a window of each of its updaters
+        if out and out[-1][1] is pts[k] and ws == last:
             out[-1] = (out[-1][0], pts[k + 1], entries)
         else:
             out.append((pts[k], pts[k + 1], entries))
+        last = ws
     return out, windows
 
 
@@ -860,16 +876,42 @@ class _Lists:
         """[s0, s1), a segment of `fn`'s window, cut to the lists: `(start, end)`, or None."""
         clock = self.clock
         w = next((w for w in self.windows if w[1] is fn and clock.le(w[2], s0) and clock.le(s1, w[3])), None)
-        if w is None:
-            return s0, s1
-        if id(w) not in self.cuts:
-            self.cuts[id(w)] = self._window(w)
-        got = self.cuts[id(w)]
+        if w is None:  # not reached (`_segments`): the segment itself cut to the lists, never the whole span
+            got = self._window((None, fn, s0, s1, next((x[4] for x in self.windows if x[1] is fn), None), True))
+        else:
+            if id(w) not in self.cuts:
+                self.cuts[id(w)] = self._window(w)
+            got = self.cuts[id(w)]
         if got is None:
             return None
         start = got[0] if clock.le(s0, got[0]) else s0
         end = got[1] if clock.le(got[1], s1) else s1
         return None if clock.le(end, start) else (start, end)
+
+    def on_over(self, a: _Pt, b: _Pt) -> bool:
+        """Whether `h` is proved on the lists over [a, b) (one span of the model's covers it; a
+        span open at the model's stop runs to the scene's end, as `cut` takes it)."""
+        clock = self.clock
+        if clock.le(b, a):
+            return True
+        if self.got is None:
+            self.got = on_lists(self.c, self.h)
+        return any(clock.le(_edge_pt(self.c, x.on), a) and clock.le(b, _edge_pt(self.c, x.off) if _is_edge(x.off)
+                                                                     else END) for x in self.got.spans)
+
+    def meets(self, a: _Pt, b: _Pt) -> bool:
+        """Whether a span of `h` on the lists is proved to overlap [a, b) (as `on_over` reads
+        the spans)."""
+        clock = self.clock
+        if self.got is None:
+            self.got = on_lists(self.c, self.h)
+        for x in self.got.spans:
+            on, off = _edge_pt(self.c, x.on), _edge_pt(self.c, x.off) if _is_edge(x.off) else END
+            lo = a if clock.le(on, a) else on if clock.le(a, on) else None
+            hi = b if clock.le(b, off) else off if clock.le(off, b) else None
+            if lo is not None and hi is not None and clock.le(lo, hi) and not clock.same(lo, hi):
+                return True
+        return False
 
     def stranded(self, fn, s0: _Pt, s1: _Pt):
         """For a stateless write of `fn` over [s0, s1): `(the window's end, what follows)` where

@@ -164,8 +164,7 @@ def test_every_read_of_a_property_goes_through_the_source_but_one_the_call_wrote
     for k in ("rotation", "angle", "scale"):
         for n in ("d", "e"):
             source.values[(n, k)] = {"rotation": (0.0, 0.0, 0.0, 1.0), "angle": (0.0,), "scale": (1.0, 1.0, 1.0)}[k]
-    with bake._redirected([d, e]):
-        writes = bake.Builder(source).call(d, [(step, 0.5)], 0)
+    writes = bake.Builder(source).call(d, [(step, 0.5)], 0)
     assert seen == {"e before": -3.0, "d before": 5.0, "d after": 5.5}
     ((node, value),) = writes.values()
     assert node is d.node and value == (5.5, 0.0, 0.0)
@@ -180,9 +179,176 @@ def test_a_read_the_source_cannot_give_stays_traced_and_raises_where_used():
             m.shift(C.RIGHT * dt)
 
     source = _Fixed({})  # nothing is a number: every value varies
-    with bake._redirected([d]), pytest.raises(DiagnosticError, match="TIME_VARYING_READ") as e:
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as e:
         bake.Builder(source).call(d, [(step, 0.1)], 0)
-    assert "test_bake.py" in str(e.value)  # the author's line
+    msg = str(e.value)
+    # the updater and its line, the value as it is read, and what it reads
+    assert "the updater step at test_bake.py:" in msg and "as a number (bool()) while it steps, which reads " in msg
+    assert "of Dot['d'], a value another clip animates before or within the bake's window" in msg
+
+
+def test_a_concrete_read_inside_an_sdk_method_the_step_calls_is_the_bakes_refusal():
+    """Root I1's refusal raised inside SDK code the step calls (a colour's interpolate takes
+    float() of its alpha) escapes the step: at the step's boundary it is the bake's refusal,
+    chained from root I1's."""
+    from palladion.theme.colors import ManimColor
+
+    d = dot("d")
+    red, blue = ManimColor("#ff0000"), ManimColor("#0000ff")
+
+    def tint(m):
+        m.set_fill(red.interpolate(blue, m.get_x()))
+
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as e:
+        bake.Builder(_Fixed({})).call(d, [(tint, None)], 0)
+    msg = str(e.value)
+    assert "the updater tint at test_bake.py:" in msg and ", in code it calls, while it steps, which reads " in msg
+    assert "of Dot['d'], a value another clip animates before or within the bake's window" in msg
+    assert isinstance(e.value.__cause__, DiagnosticError) and e.value.__cause__.code == "TIME_VARYING_READ"
+
+
+# SDK code that catches one of root I1's refusals and lets another escape, compiled under a
+# file name inside the package so the bake reads it as the SDK's (`updaters._internal`)
+_CATCH_THEN_ESCAPE = """
+def catch_then_escape(a, b):
+    from palladion.ir.diagnostics import DiagnosticError
+
+    try:
+        float(a)
+    except DiagnosticError:
+        pass
+    return float(b)
+"""
+
+
+def _sdk_stand_in():
+    import os
+
+    import palladion.animation as A
+
+    ns: dict = {}
+    exec(compile(_CATCH_THEN_ESCAPE, os.path.join(os.path.dirname(A.__file__), "_sdk_stand_in.py"), "exec"), ns)
+    return ns["catch_then_escape"]
+
+
+def test_the_escaping_refusal_names_the_value_that_escaped_not_one_the_sdk_kept_symbolic():
+    from palladion.plot._values import constant
+
+    d = dot("d")
+
+    def step(m):
+        constant(m.get_x())  # the SDK's catch of x's refusal: not a constant, kept an expression
+        m.set_x(float(m.get_y()))  # y's escapes
+
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as e:
+        bake.Builder(_Fixed({})).call(d, [(step, None)], 0)
+    msg = str(e.value)
+    assert "the updater step at test_bake.py:" in msg
+    assert "anchor_box[1]" in msg and "anchor_box[0]" not in msg
+
+
+def test_a_catch_in_code_placed_beside_the_sdk_is_not_the_sdks_and_latches():
+    """Which catches are the SDK's is decided by code identity, not by the file a code says it
+    comes from: a function compiled under an SDK path that swallows x's refusal still fails the
+    call, naming x."""
+    d = dot("d")
+    sdk = _sdk_stand_in()
+
+    def step(m):
+        m.set_x(sdk(m.get_x(), 1.0))  # x's read is swallowed inside; nothing escapes
+
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as e:
+        bake.Builder(_Fixed({})).call(d, [(step, None)], 0)
+    assert "anchor_box[0]" in str(e.value)
+
+
+def test_a_refusal_the_step_catches_fails_the_call_before_what_escapes_after():
+    """The step catches root I1's refusal of x's read inside a colour's interpolate, then reads
+    a property with clips as a number, which escapes: the caught refusal is the first forbidden
+    operation and fails the call (the latch), chained from the one that escaped."""
+    from palladion.core.nodes import Tracked
+    from palladion.theme.colors import ManimColor
+
+    d, e = dot("d"), dot("e")
+    red, blue = ManimColor("#ff0000"), ManimColor("#0000ff")
+    animated = Tracked(e.node, type(e.node).fill_opacity)  # e's opacity, which a clip writes
+
+    def step(m):
+        try:
+            red.interpolate(blue, m.get_x())
+        except DiagnosticError:
+            float(animated)
+
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as err:
+        bake.Builder(_Fixed({})).call(d, [(step, None)], 0)
+    msg = str(err.value)
+    assert "the updater step at test_bake.py:" in msg and "anchor_box[0]" in msg
+    chain, x = [], err.value
+    while x is not None:
+        chain.append(str(x))
+        x = x.__cause__
+    assert any("float() of Path.fill_opacity" in c for c in chain[1:])
+
+
+def test_an_escaping_refusal_inside_the_standard_library_names_the_authors_line():
+    import statistics
+
+    d = dot("d")
+
+    def step(m):
+        m.set_x(statistics.fmean([m.get_x(), 0.0]))  # math.fsum converts it inside statistics.py
+
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as err:
+        bake.Builder(_Fixed({})).call(d, [(step, None)], 0)
+    msg = str(err.value)
+    line = step.__code__.co_firstlineno + 1
+    assert f"the updater step at test_bake.py:{line} " in msg and "statistics.py" not in msg
+
+
+def test_a_property_written_from_a_value_the_source_cannot_give_is_refused_by_name():
+    d, e = dot("d"), dot("e", 0.0, 1.0)
+
+    def follow(m):
+        m.set_y(e.get_y())  # e's y, which varies: the write carries it
+
+    source = _Fixed({(k, p): v for k in ("d", "e") for p, v in (("rotation", (0.0, 0.0, 0.0, 1.0)),
+                                                              ("angle", (0.0,)), ("scale", (1.0, 1.0, 1.0)))})
+    source.values[("d", "translation")] = (0.0, 0.0, 0.0)
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as err:
+        bake.Builder(source).call(d, [(follow, None)], 0)
+    msg = str(err.value)
+    assert "the updater follow at test_bake.py:" in msg
+    assert "writes translation of Dot['d'] from " in msg and "which reads the anchor box of Dot['e']" in msg
+
+
+def test_a_lambdas_written_value_refusal_names_its_line_once():
+    """A lambda's name already carries its line ("the updater at f.py:15"): the refusal of the
+    value it writes does not name the line again."""
+    d, e = dot("d"), dot("e", 0.0, 1.0)
+    follow = lambda m: m.set_y(e.get_y())  # noqa: E731  # an author's lambda updater
+    source = _Fixed({(k, p): v for k in ("d", "e") for p, v in (("rotation", (0.0, 0.0, 0.0, 1.0)),
+                                                              ("angle", (0.0,)), ("scale", (1.0, 1.0, 1.0)))})
+    source.values[("d", "translation")] = (0.0, 0.0, 0.0)
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as err:
+        bake.Builder(source).call(d, [(follow, None)], 0)
+    msg = str(err.value).split("BAKE_ANIMATED_READ: ", 1)[1]
+    assert msg.startswith("the updater at test_bake.py:") and msg.count(" at test_bake.py:") == 1
+
+
+def test_a_concrete_read_in_an_updater_that_traces_keeps_root_i1s_refusal(pld_ir):
+    """Outside a bake (the admission's own run of the updater) a concrete use of a value
+    that varies with time is root I1's `TIME_VARYING_READ`, as it was."""
+    d = dot("d")
+
+    def step(m, dt):
+        if m.get_x() > 0:
+            m.shift(C.RIGHT * dt)
+
+    d.add_updater(step)
+    s = scene(d, timeline=Sequential(Wait(0.3)))
+    with bake._withheld(), pytest.raises(Exception, match="TIME_VARYING_READ: bool\\(\\) of a value that varies "
+                                                          "with time"):
+        s.to_wire()
 
 
 # -- acceptance 2: traced and baked agree --------------------------------------------------------
@@ -220,9 +386,11 @@ def test_a_step_reading_an_animated_property_raises_at_its_line(pld_ir):
 
     d.add_updater(follow)
     s = scene(d, e, timeline=Sequential(e.animate.shift(C.RIGHT), Wait(0.3)))
-    with pytest.raises(DiagnosticError, match="TIME_VARYING_READ") as err:
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as err:
         bake.record(s)
-    assert "test_bake.py" in str(err.value)
+    msg = str(err.value)
+    assert "the updater follow at test_bake.py:" in msg and "as a number (bool()) while it steps" in msg
+    assert "which reads " in msg and "of Dot['e']" in msg
 
 
 # -- acceptance 17: the solve whatever the order route ---------------------------------------------
@@ -452,14 +620,18 @@ def _refused_live(s, path: str, play: str):
         s.to_wire()
 
 
-def test_a_captured_write_of_the_object_under_an_indicate_is_refused(pld_ir):
-    """The object's own updater, stateless, writes the object through a captured name: under
-    a live `Indicate` Manim calls it on the play's copies and the play rewrites the object,
-    so the release draws the play's value."""
+def test_a_captured_write_of_the_object_under_an_indicate_is_the_holds_refusal(pld_ir):
+    """The object's own updater writes the object through a captured name: the argument is
+    the object itself (`m is x`, as Manim's call outside a play gives it), so the write is
+    the call's own, and under a live `Indicate` the hold's refusal stands, from the play's
+    first frame."""
     x = dot("x")
     x.add_updater(lambda m: x.set_x(1.0))
     s = scene(x, timeline=Sequential(Wait(0.2), Indicate(x), Wait(0.2)))
-    _refused_live(s, "the real object, not its argument", "Indicate")
+    with pytest.raises(UpdaterRefused, match=r"steps <Dot key='x'> in Python, and Indicate at test_bake\.py:\d+ "
+                                             r"suspends it within its window: a bake does not step around a hold "
+                                             r"yet\."):
+        bake.record(s)
 
 
 def test_another_objects_updater_writing_the_object_under_a_fade_in_is_refused(pld_ir):
@@ -551,7 +723,7 @@ def test_a_call_the_line_cannot_serve_is_left_pending_and_made_by_the_bake_at_fr
     d.add_updater(_reads_varying(log), call_updater=True)
     assert log == [0] and [p.verb for p in updaters.pending_calls(d)] == ["add_updater(..., call_updater=True)"]
     s = scene(d, timeline=Sequential(Wait(0.3)))
-    with bake.forced(s), pytest.raises(DiagnosticError, match="TIME_VARYING_READ"):
+    with bake.forced(s), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ"):
         bake.record(s)
     assert log == [0, 1]  # the line's attempt, then the loop's call at frame 0, before the first frame's
 
@@ -599,9 +771,10 @@ def test_a_step_that_reaches_the_node_behind_its_object_is_refused_by_name(pld_i
     d = dot("d")
     d.add_updater(move)
     s = scene(d, timeline=Sequential(Wait(0.3)))
-    with pytest.raises(UpdaterRefused, match=r"^the updater move reaches the node behind <Dot key='d'> at "
-                                             r"test_bake\.py:\d+ while it steps; .* Change and read the object "
-                                             r"through its methods \(set_x, get_x, set_fill, \.\.\.\)\.$"):
+    with pytest.raises(UpdaterRefused, match=r"^the updater move at test_bake\.py:\d+ writes translation of "
+                                             r"Dot\['d'\] while it steps, which reaches the node behind the object: "
+                                             r"the value the compile holds, not the frame's\. Move the object with "
+                                             r"move_to\(\) instead\.$"):
         bake.record(s)
 
 

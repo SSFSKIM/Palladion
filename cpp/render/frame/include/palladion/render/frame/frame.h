@@ -100,7 +100,7 @@
 // every frame after it in serial order throw, frames before it finish normally, and a renderer whose
 // window holds a failure is spent: make a new FrameRenderer on the same device and submit the input
 // again (a failure such as a watchdog timeout is transient). The refusal comes at finish, not at submit:
-// a spent renderer still accepts submissions, and finish throws for each. read() throws FrameFailed
+// a spent renderer still accepts submissions, and finish throws for each. read() and read_entities() throw FrameFailed
 // when its copy fails, or when the window up to the last frame submitted on the output's slot holds a
 // failure. A capture's results come from the frame's submission: valid only once finish has returned
 // normally (a readback buffer the failed submission wrote is also refused by its mapRead).
@@ -276,6 +276,11 @@ class FrameRenderer {
 
   // Copies a finished frame's target (and entity buffer) to the CPU; blocks.
   CpuFrame read(const FrameOutput&);
+
+  // IDs in request order (including duplicates) at row-major pixel indices. No colour readback.
+  // Requires a finished frame with entity IDs (invalid_argument); an index outside it throws
+  // out_of_range. Like read(), blocks and must be called while the output still owns its slot.
+  std::vector<std::uint32_t> read_entities(const FrameOutput&, std::span<const std::uint64_t> pixels);
 
   std::uint32_t slots() const;
   std::uint32_t width() const;

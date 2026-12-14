@@ -74,6 +74,7 @@ from .frame import add, add_column, affine_vector, linear_of, map_rows
 from .handle import Mobject
 from .membership import member_read, owner_of, scene_affine, to_scene
 from .placement import _EXPRESSION_PATH, _stack
+from .stepping import CALL
 from .vector import VectorFamily
 from .values import Vector, as_point, fold, is_expr, pack, point, split_constant, static
 
@@ -82,8 +83,9 @@ _NONE3 = (None, None, None)
 
 
 def _identity(node) -> bool:
+    """Whether the node's linear part is the identity: its base, the frame's in a baked call."""
     return all(not is_expr(a) and a == b
-               for a, b in zip((*node.base("rotation"), node.base("angle"), *node.base("scale")),
+               for a, b in zip((*node.current("rotation"), node.current("angle"), *node.current("scale")),
                                (0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0), strict=True))
 
 
@@ -256,7 +258,10 @@ class VMobject(VectorFamily, Mobject):
     # Manim would hold; whether a read happened before it makes no difference.
     def _view(self) -> tuple[np.ndarray, tuple]:
         """The points with the node's constant transform applied (the path's own array
-        when that is the identity), and the translation's expression parts."""
+        when that is the identity), and the translation's expression parts. In a baked call,
+        the points as the call has them in the scene's frame (`Call.points`), or a refusal."""
+        if (call := CALL.get()) is not None:
+            return call.points(self)
         node = self.node
         T, c = [], np.zeros(3)
         for i, v in enumerate(node.base("translation")):
@@ -602,6 +607,8 @@ class VMobject(VectorFamily, Mobject):
             self._refuse_captured(found)
 
     def _shift_own(self, v) -> None:
+        if (call := CALL.get()) is not None:  # reached around the placement verbs, which journal
+            call.refuse_edit(self, "the points")
         self._refuse_captured_operands(v)
         if self._in_layout():
             self.node.translation = tuple(add(t, v[i]) for i, t in enumerate(self.node.translation))
@@ -619,6 +626,8 @@ class VMobject(VectorFamily, Mobject):
         self._move_translation([add(self._T[i] if self._T[i] is not None else 0.0, v[i]) for i in range(3)])
 
     def _affine_own(self, func, L, about) -> None:
+        if (call := CALL.get()) is not None:
+            call.refuse_edit(self, "the points")
         objects = self._pts.dtype == object
         if L is not None and L.dtype == object and not objects:
             for v in L.reshape(-1):
