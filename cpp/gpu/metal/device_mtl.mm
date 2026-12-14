@@ -2018,34 +2018,43 @@ void MtlBackend::retire(Flight&& done) {
 
 void MtlBackend::reap(bool wait) {
     if (graveyard.empty()) return;
+    // Taken off the graveyard first: retire puts a flight back on it (still running, or the device lost meanwhile),
+    // which must not grow the vector being walked.
+    std::vector<Flight> all;
+    all.swap(graveyard);
     if (!wait) {  // after a loss nothing is given back before the close
-        std::lock_guard<std::mutex> l(m);
-        if (lost) return;
+        bool isLost;
+        {
+            std::lock_guard<std::mutex> l(m);
+            isLost = lost;
+        }
+        for (Flight& x : all)
+            if (!isLost && event.signaledValue >= x.serial) retire(std::move(x));
+            else graveyard.push_back(std::move(x));
+        return;
     }
-    if (wait) {  // the close: a lost device's work is waited for once, up to the feedback's bound
-        Serial last = 0;
-        for (const Flight& x : graveyard) last = std::max(last, x.serial);
-        const auto until = std::chrono::steady_clock::now() + kFeedbackBound;
-        while (event.signaledValue < last && std::chrono::steady_clock::now() < until)
-            [event waitUntilSignaledValue:last timeoutMS:100];
-    }
-    std::vector<Flight> keep, outlived;
-    for (Flight& x : graveyard)
-        if (event.signaledValue >= x.serial) retire(std::move(x));
-        else (wait ? outlived : keep).push_back(std::move(x));
-    graveyard.swap(keep);
-    if (outlived.empty()) return;
-    // Their work may still run: their command buffers, allocators, tables and chunks are released, never reset or
-    // pooled (giveBack gives nothing from here; only the close comes here, after the completion thread is joined).
-    std::fprintf(stderr,
-                 "[gpu][metal] the close waited %lld s for %zu submissions of a lost device that did not signal: their "
-                 "command buffers are released, not reused\n",
-                 (long long)kFeedbackBound.count(), outlived.size());
-    {
+    // The close: the queue's work is waited for once, up to the feedback's bound, and every flight kept (a lost
+    // device's, or one whose work was still running) is released here, in one place, outside m, not through retire.
+    // Only a committed flight can signal: one made after the loss never reached the queue.
+    Serial last = 0;
+    for (const Flight& x : all)
+        if (x.committed) last = std::max(last, x.serial);
+    const auto until = std::chrono::steady_clock::now() + kFeedbackBound;
+    while (event.signaledValue < last && std::chrono::steady_clock::now() < until)
+        [event waitUntilSignaledValue:last timeoutMS:100];
+    size_t outlived = 0;
+    for (const Flight& x : all) outlived += x.committed && event.signaledValue < x.serial;
+    if (outlived) {
+        // Their work may still run: their command buffers, allocators, tables and chunks are released, never reset or
+        // pooled (giveBack gives nothing from here; only the close comes here, after the completion thread is joined).
+        std::fprintf(stderr,
+                     "[gpu][metal] the close waited %lld s for %zu submissions of a lost device that did not signal: "
+                     "their command buffers are released, not reused\n",
+                     (long long)kFeedbackBound.count(), outlived);
         std::lock_guard<std::mutex> l(m);
         dropGives = true;
     }
-    outlived.clear();
+    all.clear();
 }
 
 // A failed submission's bracket entry, read no further (under m): nothing of a lost device's is given out.
