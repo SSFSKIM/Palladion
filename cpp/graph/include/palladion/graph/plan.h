@@ -61,7 +61,8 @@ struct ShapeNode {
   std::vector<std::pair<std::string, Value>> shape;  // shape parameters only
   std::vector<std::vector<ShapeInput>> inputs;
   ProductType type;
-  bool ids = false;          // its ids port is demanded (an ids root on it, or on a node it feeds)
+  bool ids = false;          // its ids port is demanded (an ids root on it, or on a node that reads its ids through
+                             // an element whose ids that node's kind declares it reads: PortDecl::ids_reads)
   std::int32_t frame = 0;    // the frame whose values it holds, from the host's (never the absolute frame)
   bool offset_read = false;  // a port with an offset reaches it: another frame wants it, and it is never elided
   bool place_read = false;   // its place is read at an offset, so other frames' graphs likely read it too

@@ -575,8 +575,14 @@ TEST(Roots, ANodeAskedForIdsIsAskedOfTheResolverAndItsIdsAreFrameLocal) {
   const Graph g = built(today_3d(*s.snapshot(), 2, true, false));
   const Planned p = plan_of(g, pr, s.r);
   ASSERT_TRUE(p.plan) << p.error;
-  for (const PlanNode& n : p.plan->nodes) {
+  for (std::size_t i = 0; i < p.plan->nodes.size(); ++i) {
+    const PlanNode& n = p.plan->nodes[i];
     if (n.shape.kind != "engine.view3d" && n.shape.kind != "engine.overlay2d") continue;
+    // The composite reads the ids of its first step's view alone (IdsRead, below).
+    if (n.shape.kind == "engine.view3d" && g.nodes()[p.canonical.graph_node[i]].params[2].u != 0) {
+      EXPECT_FALSE(n.shape.ids);
+      continue;
+    }
     EXPECT_TRUE(n.shape.ids) << n.shape.kind;
     ASSERT_TRUE(n.main && n.ids) << n.shape.kind;
     EXPECT_EQ(p.plan->products[*n.main].storage, Storage::Shared) << n.shape.kind;
@@ -600,6 +606,98 @@ TEST(Roots, ANodeAskedForIdsIsAskedOfTheResolverAndItsIdsAreFrameLocal) {
   EXPECT_EQ(u.graph.slots[std::size_t(main)].own, gpu::Ownership::SharedDerived);
   EXPECT_GE(slot_of(u, "engine.view3d#0.shadow.y10.v1.ow"), 0);
   EXPECT_GT(shadow_passes(*in.instance), 0u);
+}
+
+// ---- Which elements' ids a node reads ------------------------------------------------------------------------
+
+/// The shape's hash and the plan's hash of each graph whose kinds read every element's ids, or whose ports read one
+/// element each: pinned at the commit before a kind could declare which elements' ids it reads.
+TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
+  std::vector<std::string> got;
+  const auto pin = [&](const std::string& name, World& w, const Graph& g, const ResolvedPreset& pr) {
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << name << ": " << p.error;
+    got.push_back(name + " " + p.canonical.shape.hash.hex().substr(0, 16) + " " + p.plan->hash().hex().substr(0, 16));
+  };
+  World w;
+  const ResolvedPreset pr = w.preset();
+  pin("test graph of 40", w, built(test_graph(*w.snapshot(), 40)), pr);
+  pin("shared chain", w, shared_chain(*w.snapshot()), pr);
+  pin("three segments", w, three_segments(*w.snapshot()), pr);
+  pin("ids chain", w, ids_chain(*w.snapshot(), true), pr);
+  World s(true);
+  const ResolvedPreset p1 = s.preset();
+  pin("today 2d with ids", s, built(today_2d(*s.snapshot(), true, true)), p1);
+  pin("today 3d at one step with ids", s, built(today_3d(*s.snapshot(), 1, true, true)), p1);
+  EXPECT_EQ(got, (std::vector<std::string>{
+                     "test graph of 40 c94c6b4e293885f2 a9f9c920f0cfcdf2",
+                     "shared chain b4f12bb5d40e48c7 485eb6b943476e0a",
+                     "three segments 68709ffa32e753d0 6166a1d2463aa5fe",
+                     "ids chain 3efcb2e2dcb0784a e07b38281b34c2a1",
+                     "today 2d with ids 83a5f5fc38e36bc0 5b1dafe4f2dc5802",
+                     "today 3d at one step with ids 865fc60f43b65304 a9dfc61910e10a98",
+                 }));
+  // At eight steps with no ids asked for, the plan is as before too (pld-graph's figure at the same commit).
+  const Planned eight = plan_of(built(today_3d(*s.snapshot(), 8)), s.preset({}, 8), s.r);
+  ASSERT_TRUE(eight.plan) << eight.error;
+  EXPECT_EQ(eight.plan->hash().hex().substr(0, 16), "ccd46efac839debd");
+}
+
+/// The ids products of the plan's nodes of `kind`.
+std::size_t ids_products(const Plan& P, std::string_view kind) {
+  std::size_t n = 0;
+  for (const PlanProduct& q : P.products) n += q.port == Port::Ids && P.nodes[q.node].shape.kind == kind;
+  return n;
+}
+
+// engine.composite composites ids at the shutter's first step only and declares the first element of each port: at
+// eight distinct views, one view's ids are demanded, not eight.
+TEST(IdsRead, AtEightStepsOnlyElementZerosNodesAreDemanded) {
+  World s(true);
+  const Graph g = built(today_3d(*s.snapshot(), 8, true, true));
+  const Canonical c = canonical(g);
+  EXPECT_EQ(demanded_views(g, c), (std::set<std::uint32_t>{0}));
+  EXPECT_TRUE(demanded(c, "engine.overlay2d"));
+  EXPECT_TRUE(demanded(c, "engine.composite"));
+  const Planned p = plan_of(g, s.preset({}, 8), s.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  EXPECT_EQ(ids_products(*p.plan, "engine.view3d"), 1u);
+  EXPECT_EQ(ids_products(*p.plan, "engine.overlay2d"), 1u);
+  EXPECT_EQ(ids_products(*p.plan, "engine.composite"), 1u);
+}
+
+TEST(IdsRead, AnIdsRootOnAnotherStepsViewIsStillDemanded) {
+  World s(true);
+  const Graph both = views(*s.snapshot(), 8, {}, {3});
+  EXPECT_EQ(demanded_views(both, canonical(both)), (std::set<std::uint32_t>{0, 3}));
+  // With no ids root on the composite, the view the root names and nothing the composite reads.
+  const Graph alone = views(*s.snapshot(), 8, {}, {3}, false);
+  const Canonical c = canonical(alone);
+  EXPECT_EQ(demanded_views(alone, c), (std::set<std::uint32_t>{3}));
+  EXPECT_FALSE(demanded(c, "engine.overlay2d"));
+  EXPECT_FALSE(demanded(c, "engine.composite"));
+  for (const Graph* g : {&both, &alone}) {
+    const Planned p = plan_of(*g, s.preset({}, 8), s.r);
+    EXPECT_TRUE(p.plan) << p.error;
+  }
+}
+
+TEST(IdsRead, ABroadcastNodeIsDemandedOnceThroughTheElementThatReachesIt) {
+  World s(true);
+  // The overlay on every step: demanded through element 0, one ids product.
+  const Graph every = views(*s.snapshot(), 8);
+  EXPECT_TRUE(demanded(canonical(every), "engine.overlay2d"));
+  const Planned p = plan_of(every, s.preset({}, 8), s.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  EXPECT_EQ(ids_products(*p.plan, "engine.overlay2d"), 1u);
+  // The overlay on every step but the first: no element the composite reads the ids of reaches it.
+  std::vector<bool> on(8, true);
+  on[0] = false;
+  const Graph late = views(*s.snapshot(), 8, on);
+  EXPECT_FALSE(demanded(canonical(late), "engine.overlay2d"));
+  const Planned q = plan_of(late, s.preset({}, 8), s.r);
+  ASSERT_TRUE(q.plan) << q.error;
+  EXPECT_EQ(ids_products(*q.plan, "engine.overlay2d"), 0u);
 }
 
 // ---- What the plan is a function of ---------------------------------------------------------------------------
@@ -669,6 +767,7 @@ TEST(Registry, TheContentHashCoversAKindsWholeDeclaration) {
       {"a list port", [](NodeKind& k) { k.inputs[0].list = true; }},
       {"an optional port", [](NodeKind& k) { k.inputs[0].optional = true; }},
       {"a port that reads other frames", [](NodeKind& k) { k.inputs[0].other_frames = k.inputs[0].optional = true; }},
+      {"which elements' ids a port reads", [](NodeKind& k) { k.inputs[0].ids_reads = ids_of_first(); }},
       {"a shape parameter", [](NodeKind& k) { k.params[0].shape = true; }},
       {"a parameter's name", [](NodeKind& k) { k.params[0].name = "gain2"; }},
       {"a parameter's type", [](NodeKind& k) { k.params[0] = u32("gain"); }},

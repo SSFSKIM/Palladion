@@ -60,7 +60,8 @@ class Item {
     return *this;
   }
   /// Everything a kind declares that is data (what the lowering, canonical() and the type rules read); of its functions
-  /// (output, identity, reach), only whether each is there, since they are code of the engine build.
+  /// (output, identity, reach, each port's ids_reads), only whether each is there, since they are code of the engine
+  /// build.
   Item& kind(const NodeKind& k) {
     text(k.id).u8(std::uint8_t(k.stage)).u8(std::uint8_t(k.conversion)).u8(std::uint8_t(k.scene_form));
     u32(std::uint32_t(k.inputs.size()));
@@ -68,7 +69,7 @@ class Item {
       text(p.name).u8(std::uint8_t(p.domain)).u8(std::uint8_t(p.structure)).u8(std::uint8_t(p.coverage));
       u8(p.raster.has_value());
       if (p.raster) raster(*p.raster);
-      u8(p.list).u8(p.optional).u8(p.resampled).u8(p.other_frames);
+      u8(p.list).u8(p.optional).u8(p.resampled).u8(p.other_frames).u8(bool(p.ids_reads));
     }
     u32(std::uint32_t(k.params.size()));
     for (const ParamDecl& d : k.params) {

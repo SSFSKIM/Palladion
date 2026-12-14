@@ -2134,5 +2134,119 @@ TEST(RecordPin, ThePinIsReleasedWithTheRecording) {
   EXPECT_EQ(run.w.td->lifetimeViolations(), 0u) << run.w.td->lastLifetimeViolation();
 }
 
+// ---- Which elements' ids a node reads -------------------------------------------------------------------------
+
+/// The frame unit's slots whose label holds `part`.
+std::size_t slots_with(const Unit& u, const std::string& part) {
+  return std::size_t(std::count_if(u.labels.slots.begin(), u.labels.slots.end(),
+                                   [&](const std::string& l) { return l.find(part) != std::string::npos; }));
+}
+
+/// The labels of a unit's passes that use slot `slot`.
+std::vector<std::string> passes_using(const Unit& u, std::int64_t slot) {
+  std::vector<std::string> out;
+  for (std::size_t p = 0; p < u.graph.passes.size(); ++p) {
+    const gpu::PassDecl& d = u.graph.passes[p];
+    for (std::uint32_t k = 0; k < d.useCount; ++k)
+      if (std::int64_t(u.graph.uses[d.firstUse + k].slot) == slot) {
+        out.push_back(u.labels.passes[p]);
+        break;
+      }
+  }
+  return out;
+}
+
+// Today's eight-step 3D frame asking for ids: kept, the views' ids ride on their own productions, one view's of eight;
+// read, one view is produced once more for its ids, not eight.
+TEST(IdsRead, OneIdsSlotInsteadOfEightWithEverythingKept) {
+  World s(true);
+  const ResolvedPreset pr = s.preset({}, 8);
+  const Graph plain = built(today_3d(*s.snapshot(), 8, false, false));
+  const Graph with = built(today_3d(*s.snapshot(), 8, true, false));
+  const Planned pp = plan_of(plain, pr, s.r), pw = plan_of(with, pr, s.r);
+  ASSERT_TRUE(pp.plan && pw.plan) << pp.error << pw.error;
+  for (Answer a : {Answer::Keep, Answer::Read}) {
+    FixedResolver rp(s.td->device(), a), rw(s.td->device(), a);
+    const Instantiated ip = instantiate(s.context(plain, pp.canonical, *pp.plan, pr, rp));
+    const Instantiated iw = instantiate(s.context(with, pw.canonical, *pw.plan, pr, rw));
+    ASSERT_TRUE(ip.instance && iw.instance) << ip.error << iw.error;
+    ASSERT_EQ(iw.instance->units.size(), 1u);
+    const Unit& u = iw.instance->units[0];
+    EXPECT_EQ(slots_with(u, ".ids.v1.entity"), 3u) << name(a);  // the view's, the overlay's, the composite's
+    EXPECT_EQ(slots_with(u, "engine.view3d#0.ids.v1.entity"), 1u) << name(a);
+    if (a == Answer::Keep) {
+      EXPECT_EQ(u.graph.passes.size(), ip.instance->units[0].graph.passes.size());
+      EXPECT_EQ(slots_with(u, ".shadow."), 0u);
+    } else {
+      // Every view's main product is read: only the first is produced again, for its ids, with the overlay.
+      std::set<std::string> shadows;
+      for (const std::string& l : u.labels.passes)
+        if (const auto at = l.find(".shadow."); at != std::string::npos) shadows.insert(l.substr(0, at));
+      EXPECT_EQ(shadows, (std::set<std::string>{"engine.view3d#0", "engine.overlay2d#8"}));
+    }
+  }
+}
+
+// A step whose element the composite does not declare is bound no ids, even where something else demanded them: the
+// overlay on every step and the view an ids root names at step 3.
+TEST(IdsRead, AStepWhoseElementIsNotDeclaredIsBoundNoIds) {
+  World s(true);
+  const ResolvedPreset pr = s.preset({}, 8);
+  const Graph g = views(*s.snapshot(), 8, {}, {3});
+  const Planned p = plan_of(g, pr, s.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(s.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(s.context(g, p.canonical, *p.plan, pr, res));
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units.back();
+  const std::int64_t step3 = slot_of(u, "engine.view3d#3.ids.v1.entity");
+  const std::int64_t overlay = slot_of(u, "engine.overlay2d#8.ids.v1.entity");
+  ASSERT_GE(step3, 0);
+  ASSERT_GE(overlay, 0);
+  for (const std::string& l : passes_using(u, step3)) EXPECT_EQ(l.find("engine.composite"), std::string::npos) << l;
+  std::vector<std::string> reads;
+  for (const std::string& l : passes_using(u, overlay))
+    if (l.find("engine.composite") != std::string::npos) reads.push_back(l);
+  EXPECT_EQ(reads, (std::vector<std::string>{"engine.composite#9.composite[0]"}));
+}
+
+/// The stand-in composite's group with a second member whose fragment, with ids, reads the ids of element `e` of the
+/// view3d port.
+void composite_reading(Registry& r, std::int32_t e) {
+  using gpu::Access;
+  const PortForms forms{"t.picture", kIds, {{kY10}, {"t.overlay"}}};
+  add(r, impl("engine.composite", "standin.composite.reads", "standin.composite", forms,
+              [e](std::span<const NodeShape> sh, const PlanContext&) {
+                std::vector<UseTemplate> uses{use(SlotRef::input(0, SlotRef::kStep), Access::Read, kC),
+                                              use(SlotRef::input(1, SlotRef::kStep), Access::Read, kC),
+                                              use(SlotRef::output(), Access::Write, kC, 0, true)};
+                if (sh[0].ids) {
+                  uses.push_back(use(SlotRef::input(0, e, SlotRef::kAll, Port::Ids), Access::Read, kC));
+                  uses.push_back(use(SlotRef::output(Port::Ids), Access::Write, kC, 0, true));
+                }
+                Fragment f;
+                f.passes = {pass("composite", gpu::PassKind::Compute, std::move(uses), Axis::Step)};
+                return f;
+              }));
+}
+
+TEST(IdsRead, ACompositeThatReadsAnUndeclaredElementsIdsIsRefusedByName) {
+  World bad(true);
+  composite_reading(bad.r, 3);
+  const Planned p = plan_of(built(today_3d(*bad.snapshot(), 8, true, false)), bad.preset({}, 8), bad.r);
+  EXPECT_FALSE(p.plan);
+  EXPECT_NE(p.error.find("implementation 'standin.composite.reads' with ids"), std::string::npos) << p.error;
+  EXPECT_NE(p.error.find("reads the ids of element 3 of port 'view3d', which kind 'engine.composite' does not declare"),
+            std::string::npos)
+      << p.error;
+  // The same member reading the first element's ids lowers, and so does the bad one where no ids are asked for.
+  World good(true);
+  composite_reading(good.r, 0);
+  const Planned q = plan_of(built(today_3d(*good.snapshot(), 8, true, false)), good.preset({}, 8), good.r);
+  EXPECT_TRUE(q.plan) << q.error;
+  const Planned r = plan_of(built(today_3d(*bad.snapshot(), 8, false, false)), bad.preset({}, 8), bad.r);
+  EXPECT_TRUE(r.plan) << r.error;
+}
+
 }  // namespace
 }  // namespace palladion::graph
