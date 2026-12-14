@@ -300,8 +300,20 @@ void check_pressure(U draws, U sheets, bool learned) {
       // Even ONE full row costs 112 * 512 * 64 node visits at 3000 ps each.
       // The current row-only implementation cannot dispatch it under 8 ms.
       ASSERT_FALSE(inst.instance);
+      ASSERT_TRUE(inst.refusal) << inst.error;
+      const auto& why = *inst.refusal;
+      ASSERT_EQ(why.kind, Refusal::Kind::DispatchBound);
+      const auto& views = ctx.plan->nodes.at(ctx.plan->picture).wiring.at(0);
+      ASSERT_EQ(views.size(), 1u);
+      ASSERT_EQ(why.node, views.front().node);
+      const auto& view = ctx.plan->nodes.at(why.node);
+      ASSERT_EQ(view.shape.kind, "engine.view3d");
+      ASSERT_EQ(view.ids_fragments.size(), 1u);
+      EXPECT_EQ(view.ids_fragments.front().passes.at(why.pass).name, "resolve");
+      EXPECT_EQ(why.bound_ps, 8'000'000'000ull);
+      EXPECT_GT(why.estimate_ps, why.bound_ps);
       EXPECT_NE(inst.error.find("resolve"), std::string::npos) << inst.error;
-      EXPECT_NE(inst.error.find("above dispatch_ns"), std::string::npos) << inst.error;
+      EXPECT_TRUE(trace->submitted().empty());
     } else {
       ASSERT_TRUE(inst.instance) << inst.error;
       const auto& unit = inst.instance->units.front();
@@ -327,6 +339,30 @@ void check_pressure(U draws, U sheets, bool learned) {
       }
     }
   });
+}
+
+TEST(View3dRecord, NativePressureFitsTimestampStorageIncludingTheComposite) {
+  for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+    auto trace = gpu::trace::TraceDevice::create(cls);
+    for (U draws : {1u, 64u}) {
+      testing::with_pressure(trace->device(), 3840, 2160, draws, 64 / draws, false, 0, [&](InstanceContext& ctx) {
+        const auto built = instantiate(ctx);
+        ASSERT_TRUE(built.instance) << built.error;
+        const auto& unit = built.instance->units.at(0);
+        U dispatches = 0, stamps = 0;
+        for (const auto& p : unit.graph.passes) {
+          if (p.kind == gpu::PassKind::Compute || p.kind == gpu::PassKind::Render) ++dispatches;
+          if (p.kind == gpu::PassKind::Timestamp) ++stamps;
+        }
+        EXPECT_GE(dispatches, 4u);  // two rasters, resolve and opening pick
+        EXPECT_EQ(stamps, 2 * dispatches);
+        // Native Vulkan answers 64 per list; check even the one-list case.
+        EXPECT_LE(stamps, cls == gpu::DeviceClass::AppleTile ? 256u : 64u);
+        std::cout << "4K pressure " << gpu::className(cls) << ": " << stamps << " stamps, "
+                  << unit.reservation.total() << " frame bytes (trace layout)\n";
+      });
+    }
+  }
 }
 
 TEST(View3dRecord, PressureRejectsAPartialResolveEvenWithTheRightPeakAndCenter) {

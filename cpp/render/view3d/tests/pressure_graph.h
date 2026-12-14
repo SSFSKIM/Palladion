@@ -81,6 +81,9 @@ void with_pressure(gpu::Device& device, std::uint32_t width, std::uint32_t heigh
   data.view = std::make_shared<const FrameData>(desc, s, resources, store);
   const regions::FrameContext frame(desc, s, resources, data);
   InstanceContext ctx;
+  // Validation, the timed job and the CPU trace must use the same cuts
+  // and encoder boundaries. Instrumentation never enters the preset key.
+  ctx.time_each_dispatch = true;
   ctx.graph = &*built.graph;
   ctx.canonical = &canon;
   ctx.plan = plan.plan.get();

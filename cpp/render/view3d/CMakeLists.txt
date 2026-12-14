@@ -25,7 +25,7 @@ set_target_properties(pld-view3d-compare PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${
 
 # Explicit wiring control, no production target links either the fixture or the legacy renderer.
 add_executable(pld-view3d-pixels tests/pixels.cpp tests/pressure.cpp)
-target_link_libraries(pld-view3d-pixels PRIVATE pld_view3d pld_view3d_control_shaders pld_motion_reference pld_gpu_testkit
+target_link_libraries(pld-view3d-pixels PRIVATE pld_view3d pld_view3d_control_shaders pld_motion_reference pld_gpu_testkit pld_graph_dispatch_timing
   pld_gpu_trace pld_perf_w3d pld_render_frame_testing GTest::gtest_main pld_gpu_test_guard)
 set_target_properties(pld-view3d-pixels PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_test(NAME pld_view3d_check_script_test COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_test.sh")

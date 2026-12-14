@@ -1,12 +1,17 @@
 #include "pressure_graph.h"
 
+#include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
+#include "palladion/graph/check/dispatch_timing.h"
 
 namespace palladion::render::view3d {
 namespace {
@@ -14,7 +19,10 @@ using namespace graph;
 namespace tk = gpu::testkit;
 using U = std::uint32_t;
 
-void pressure_run(gpu::Device& d, gpu::trace::TraceDevice* trace, U draws) {
+enum class Mode { Validate, Timing, Trace };
+
+void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* trace = nullptr) {
+  ASSERT_EQ(mode == Mode::Trace, trace != nullptr);
   // The trace records the same view in a smaller raster with storage for
   // the patch. No timing or rendered result can come from that device.
   const U width = trace ? 320 : 3840, height = trace ? 180 : 2160;
@@ -53,6 +61,10 @@ void pressure_run(gpu::Device& d, gpu::trace::TraceDevice* trace, U draws) {
       }
     }
     ASSERT_NE(picking, UINT32_MAX);
+    const U stamps = U(std::ranges::count(u.passes, PassSite::Kind::Timestamp, &PassSite::kind));
+    ASSERT_GE(stamps, 2 * (chunks + 2));
+    ASSERT_LE(stamps, d.facts().limits.timestampsPerSubmission);
+    ASSERT_LE(stamps, d.facts().limits.timestampsInFlight);
     auto a = d.admit(d.frameBudget(), u.reservation);
     ASSERT_TRUE(a.frame) << a.what;
     ASSERT_TRUE(prepare(instance, 0, *a.frame, ctx, &why)) << why;
@@ -98,15 +110,37 @@ void pressure_run(gpu::Device& d, gpu::trace::TraceDevice* trace, U draws) {
     ASSERT_EQ(done.outcome, gpu::Outcome::Completed) << done.what;
     ASSERT_FALSE(failed);
     ASSERT_TRUE(reported && picked);
-    if (trace) return;
-    ASSERT_TRUE(evidence.matches(picks, width, height, draws));
-    std::cout << "pressure 4K draws=" << draws << " chunks=" << chunks << " nodes=" << evidence.nodes
-              << " layers=" << evidence.layers << " picks=" << width * height << " exact"
-              << " " << tk::validationTag(d) << "\n";
+    if (!trace) {
+      ASSERT_TRUE(evidence.matches(picks, width, height, draws));
+      std::cout << "pressure 4K draws=" << draws << " chunks=" << chunks << " nodes=" << evidence.nodes
+                << " layers=" << evidence.layers << " picks=" << width * height << " exact"
+                << " stamps=" << stamps << " " << tk::validationTag(d) << "\n";
+    }
+    if (mode == Mode::Validate) return;
+
+    // The trace only tests coverage of the brackets, never device speed.
+    // Keep the judged view, not the picking composite that consumes it.
+    const auto times = graph::check::dispatch_times(d, u, *rec, "view3d draws=" + std::to_string(draws),
+        [&](const PassSite& site) { return site.work == verdict.work; });
+    if (!trace)
+      for (const auto& line : times.lines) std::cout << line << " " << tk::validationTag(d) << "\n";
+    ASSERT_TRUE(times.error.empty()) << times.error;
+    ASSERT_TRUE(times.timestamps);
+    ASSERT_EQ(times.unanswered, 0u) << "missing GPU intervals; reduce the number of brackets";
+    ASSERT_EQ(times.compared, chunks + 2u);  // opaque, build and every resolve band
+    ASSERT_EQ(times.dispatches.size(), times.compared);
+    for (const auto& failure : times.failures) ADD_FAILURE() << failure;
   });
 }
 
-void validate_pressure(U draws) {
+void native_pressure(Mode mode, U draws) {
+  if (mode == Mode::Timing) {
+    const char* selected = std::getenv("PALLADION_VIEW_TIMING");
+    if (!selected || std::string_view(selected) != "1") GTEST_SKIP() << "requires the separate pressure timing job";
+    ASSERT_FALSE(tk::options().validation);
+  } else {
+    ASSERT_TRUE(tk::options().validation);
+  }
 #ifdef __APPLE__
   ASSERT_EQ(tk::executor(), "metal");
 #else
@@ -114,19 +148,28 @@ void validate_pressure(U draws) {
 #endif
   PLD_GPU_OPEN(d, tk::options());
   ASSERT_TRUE(tk::runsKernels(*d));
-  ASSERT_TRUE(d->validationState().api);
-  if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
-  ASSERT_NO_FATAL_FAILURE(pressure_run(*d, nullptr, draws));
+  ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
+  ASSERT_TRUE(d->facts().timestamps);
+  if (mode == Mode::Timing) {
+    ASSERT_TRUE(tk::unvalidated(*d));
+  } else {
+    ASSERT_TRUE(d->validationState().api);
+    if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
+  }
+  ASSERT_NO_FATAL_FAILURE(pressure_run(*d, mode, draws));
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
-TEST(ViewControl, PressureManyDraws) { validate_pressure(64); }
-TEST(ViewControl, PressureOneMesh) { validate_pressure(1); }
+TEST(ViewControl, PressureManyDraws) { native_pressure(Mode::Validate, 64); }
+TEST(ViewControl, PressureOneMesh) { native_pressure(Mode::Validate, 1); }
+
+TEST(ViewTiming, PressureManyDraws) { native_pressure(Mode::Timing, 64); }
+TEST(ViewTiming, PressureOneMesh) { native_pressure(Mode::Timing, 1); }
 
 TEST(ViewControlTrace, PressureReadsBothJudgementAndOpeningPick) {
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
     auto trace = gpu::trace::TraceDevice::create(cls);
-    for (U draws : {64u, 1u}) ASSERT_NO_FATAL_FAILURE(pressure_run(trace->device(), trace.get(), draws));
+    for (U draws : {64u, 1u}) ASSERT_NO_FATAL_FAILURE(pressure_run(trace->device(), Mode::Trace, draws, trace.get()));
     EXPECT_EQ(trace->device().errorCount(), 0u);
     EXPECT_EQ(trace->lifetimeViolations(), 0u);
   }
