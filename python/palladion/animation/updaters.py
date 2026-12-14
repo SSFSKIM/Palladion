@@ -139,6 +139,12 @@ Residue (#2), each needing code written to evade the watch, not an authoring idi
   which reads or writes it unwatched (the watch sees nodes touched by the author's code
   itself; palladion's code touches nodes for every view).
 
+Outside the trust model, dismissed under root I1 and not residue: a refusal of this module
+that the script or the updater catches, after which the build goes on (a `resume_updating`
+whose refusal the script catches, so the members it marked resumed keep running; an updater
+that raises its own error over the refusal). An author does not build on past the build's
+own refusal.
+
 Clause 3's stops end the trace before clause 1 is decided, so "the first clause" is the
 first one found. Clause 6 takes any suspender of the family as a gap (wider than the gaps).
 Statefulness is the updater's, not its write's, so a stateless write of a stateful updater
