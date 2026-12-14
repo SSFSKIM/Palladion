@@ -433,8 +433,10 @@ def test_the_scripts_calls_before_the_first_play_fall_at_frame_0_before_its_pict
 
 
 def pinned(name):
+    """An updater that sets every component of the position (a `set_x` passes y and z through,
+    which a play that moves them refuses on the default clock: head 1's finding 8)."""
     def pin(m):
-        m.set_x(1.0)
+        m.move_to((1.0, 0.0, 0.0))
 
     pin.__name__ = pin.__qualname__ = name
     return pin
