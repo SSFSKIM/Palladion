@@ -1004,22 +1004,19 @@ TEST(CurveClip, ADecisionIsAComparisonOfWorldCoordinates) {
     EXPECT_TRUE(clip_curve(p, bounds_of(*p), kIdentity, half)->verbs.empty());
   }
   {  // World ends exactly 0 and 4000 through a local offset of 1e12: local doubles there are
-     // coarser than the edge; the part in the box is drawn, not dropped. Float32's step at 1e12 is
-     // 65536, so the snapshot narrows both ends to one point, and the stroker closes the chord
-     // drawn whole: the clip draws its closing edge too, the chord reversed, cut at the same edge
-     // and joined at the first end (the closure, curve_clip.h). One run: the closing piece's
-     // crossing, the first end, the authored piece's crossing.
+     // coarser than the edge; the part in the box is drawn, not dropped.
+     // Float32's step at 1e12 is 65536, so the snapshot narrows both ends, and the crossings, to one
+     // point at the frame's centre, and the stroker closes the chord drawn whole; the clip writes
+     // the authored piece alone, since its closed form's run would end at two points the guard
+     // cannot place off the frame (the closure, curve_clip.h).
     Mat4 m = kIdentity;
     m[12] = -1e12;
     const auto p = polyline({{V::MoveTo, {1e12, 0}}, {V::LineTo, {1e12 + 4000, 0}}});
-    ASSERT_EQ(float(1e12), float(1e12 + 4000));
     const auto out = clip_curve(p, bounds_of(*p), m, half);
-    ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo, V::LineTo}));
+    ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo}));
     expect_in_box(*out, m, half, "offset");
-    EXPECT_EQ(out->points[2], 1e12);  // the seam: the first end as given
-    EXPECT_EQ(out->points[3], 0);
-    EXPECT_GT(m[0] * out->points[0] + m[12], half[0] - 1e-3);  // the closing piece's crossing
-    EXPECT_GT(m[0] * out->points[4] + m[12], half[0] - 1e-3);  // the authored piece's
+    EXPECT_EQ(out->points[0], 1e12);
+    EXPECT_GT(m[0] * out->points[2] + m[12], half[0] - 1e-3);
   }
 }
 
@@ -3452,21 +3449,22 @@ TEST(CurveClip, ACutsSeamsRecutToTheOtherFormAndBack) {
   // ends in and out of it, with several runs and one or none, their ends apart and the same
   // doubles. Under a map that closes everything (all to one point), a loop whose closing makes a
   // run of three points or more is written open (the closure, curve_clip.h), as kNoClosure writes it,
-  // unless that run's ends both lie on one edge of the box (the first two: its top edge).
+  // unless that run's ends both lie beyond three quarters of the box on one side (the first two: on
+  // its top edge; the fifth: its left edge and x -8 on the top one).
   const std::array<double, 2> half{10, 10};
   const curve::Affine identity{1, 0, 0, 1, 0, 0}, lifted{1, 0, 0, 1, 1e7, 1e7}, all_one{0, 0, 0, 0, 0, 0};
   struct Loop {
     std::vector<std::array<double, 2>> pts;
     curve::Affine map;
     bool reopened;  // its closed form ends with a run the closing made of three points or more, which
-                    // the guard tests: its ends are not on one edge of the box
+                    // the guard tests: its ends are not both beyond three quarters of the box on a side
   };
   const std::vector<Loop> loops = {
       {{{0, 0}, {0, 50}, {5, 50}, {1e-7, 0}}, identity, false},                              // both ends in, two runs
       {{{0, 0}, {0, 50}, {5, 50}, {0, 0}}, identity, false},                                 // the same doubles
       {{{0, 0}, {50, 0}, {50, 50}, {-50, 50}, {-50, 0}, {-5e-7, 0}}, identity, true},        // the closing edge inside
       {{{-10.0000002, 0}, {0, 50}, {20, 0}, {-9.9999998, 0}}, identity, true},               // first out, last in
-      {{{-9.9999998, 0}, {0, 50}, {20, 0}, {-10.0000002, 0}}, identity, true},               // first in, last out
+      {{{-9.9999998, 0}, {0, 50}, {20, 0}, {-10.0000002, 0}}, identity, false},              // first in, last out
       {{{-20, 0}, {0, 5}, {20, 1}}, lifted, false},                      // both out, the closing edge across the box
       {{{-20, 0}, {0, 5}, {20, 0}, {0, -5}, {-20, 0.5}}, lifted, false},  // both out, through the box twice
       {{{0, 0}, {0, 50}, {50, 50}, {50, 0}, {0, 2.5e-7}}, identity, true},  // the closing edge one segment of a run
@@ -3499,7 +3497,7 @@ TEST(CurveClip, ACutsSeamsRecutToTheOtherFormAndBack) {
     reopened += !one_seams[0].joined;
   }
   EXPECT_EQ(recut, loops.size());
-  EXPECT_EQ(reopened, 4u);
+  EXPECT_EQ(reopened, 3u);
 }
 
 TEST(CurveClip, AWholeFrameShiftOfTheViewMovesTheCutWithIt) {
