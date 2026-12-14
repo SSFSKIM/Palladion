@@ -111,5 +111,10 @@
    "list": "stage C presence, listdiff reader over the build solve, pld-ir build",
    "spans": "release_spans and release_calls asked from Mobject._emit_updaters"
   }
+ },
+ "layout": {
+  "goldens": "tests/parity/oracle/goldens/oracle_<id>.json",
+  "golden generator": "tests/parity/oracle/run.py",
+  "why": "C3 (2026-12-13): tests/parity/goldens/ wants a same-stem generator per golden (test_parity_harness)"
  }
 }

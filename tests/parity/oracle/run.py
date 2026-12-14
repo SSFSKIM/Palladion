@@ -7,7 +7,8 @@ The comparator (`compare`, pure: no Manim, no SDK) takes a case's release record
   `Unknown`, or the comparison cannot be made: `frame-count`, the SDK's frames not the release's, counted apart);
 - `failure`: the compile aborted (`TIME_VARYING_READ`, a `RuntimeError`, any undeclared exception) or the engine
   rejected a wire the SDK accepted (V3's 1c);
-- `refused` (a declared SDK refusal, by its type) and `unspellable` (a constructor refusing an argument of the
+- `refused` (a declared SDK refusal, by its type), `refused-undeclared` (a refusal raised as an undeclared type
+  whose message `UNDECLARED` names, by its label) and `unspellable` (a constructor refusing an argument of the
   release spelling), each reported apart; `release-refused` where both sides refuse; `harness` where either
   recorder failed (never a refusal).
 
@@ -80,12 +81,33 @@ def kind_of(got: list, want: list) -> str:
 
 
 # ---- the comparator
+# Refusals the SDK raises as an undeclared type (C3, 2026-12-13): a closed map from the exception's type and a
+# signature of its message to the row's label. Anything of these types outside the map is a failure.
+UNDECLARED = (
+    ("ValueError", "which is never on screen: add it", "Manim's implicit add on play (AD17's territory)"),
+    ("TypeError", "in a Succession that maps its members' time", "a Succession that maps its members' time"),
+)
+
+
+def undeclared(type_: str | None, msg: str | None) -> str | None:
+    """The label of a refusal of an undeclared type that `UNDECLARED` names, else None."""
+    for t, sig, label in UNDECLARED:
+        if type_ == t and sig in (msg or ""):
+            return label
+    return None
+
+
 def compare(case: dict, rel: dict, sdk: dict, adapter: str) -> dict:
     row = {"id": case["id"], "label": sdk.get("label")}
     rs, ss = rel.get("status"), sdk.get("sdk")
     if rs == "harness" or ss == "harness":
         return {**row, "row": "harness", "key": "harness", "why": rel.get("error") if rs == "harness" else sdk.get("msg")}
-    if ss in ("failure", "refused", "unspellable"):
+    if ss == "failure" and sdk.get("phase") != "build":
+        label = undeclared(sdk.get("type"), sdk.get("msg"))
+        if label is not None:
+            ss = "refused-undeclared"
+            sdk = {**sdk, "type": label}
+    if ss in ("failure", "refused", "unspellable", "refused-undeclared"):
         why = {"type": sdk.get("type"), "phase": sdk.get("phase"), "msg": sdk.get("msg")}
         if ss != "failure" and rs == "refused":
             return {**row, "row": "release-refused", "key": "release-refused", **why}
