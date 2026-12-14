@@ -18,6 +18,7 @@
 #include "palladion/graph/instance.h"
 #include "palladion/graph/today.h"
 #include "palladion/perf/w3d.h"
+#include "palladion/render/regions/worker.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/shaders/pld_motion_reference_shaders.h"
@@ -262,11 +263,14 @@ void default_contraction(Registry& r) {
   for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
 }
 
+enum class Fold { Whole, Swept };
 enum class Arithmetic { Pinned, Default };
 
-void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace, const scene::FrameDescription& desc,
+void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
+               const std::shared_ptr<const scene::FrameDescription>& source,
                const ResourceFn& resources, MeshCache& meshes, ShapeCache& shapes, const Overlay& y,
                Result& result, Fold fold = Fold::Whole, Arithmetic arithmetic = Arithmetic::Pinned) {
+  const auto& desc = *source;
   Registry r;
   register_today_kinds(r);
   register_engine_forms(r);
@@ -304,7 +308,12 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace, const scene::Fram
   const auto impl = d.deviceClass() == gpu::DeviceClass::AppleTile ? "abuf_px_cs.metal" : "abuf_px_cs";
   capacities.learn({"engine.view3d", impl, "nodes", resolved->key}, count * 16);
   capacities.learn({"engine.view3d", impl, "edges", resolved->key}, count);
-  ViewFrame view(desc, s, resources, meshes, shapes, fold);
+  regions::Producers data;
+  {
+    regions::WorkerScope scope(nullptr, &shapes);
+    data.view = std::make_shared<const FrameData>(source, s, resources, meshes);
+  }
+  const regions::FrameContext view(source, s, resources, data, footprint(data.view), fold == Fold::Swept);
   InstanceContext ctx;
   ctx.graph = &*built.graph;
   ctx.canonical = &canon;
@@ -396,8 +405,8 @@ void check_movers(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   MeshCache cache(d);
   ShapeCache shapes;
   Result whole, swept;
-  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, *desc, resources, cache, shapes, {}, whole));
-  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, *desc, resources, cache, shapes, {}, swept, Fold::Swept));
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, whole));
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, swept, Fold::Swept));
   // The two paths could agree by accidentally repeating the opening pose.
   // Actually broadcast that pose through the same eight-step whole fold.
   const auto frozen_bytes = snapshot(workload, Shot::Frozen);
@@ -407,7 +416,7 @@ void check_movers(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   ASSERT_EQ(scene::scene3_steps(*first), 1u);
   ASSERT_NE(first->scene3->hash, desc->scene3->hash);
   Result frozen;
-  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, *first, resources, cache, shapes, {}, frozen));
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, first, resources, cache, shapes, {}, frozen));
   if (trace) return;  // recorded the graph and checked sizing, no shader results
   ASSERT_TRUE(std::ranges::any_of(whole.entity, [](U id) { return id != 0; }));
   EXPECT_EQ(whole.entity, frozen.entity);
@@ -487,12 +496,12 @@ TEST(ViewControl, LegacyOverlayAfterOverlayFree) {
       ASSERT_FALSE(capture.records || capture.ids);
     }
     Result control, actual, repeat;
-    ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, *desc, resources, cache, shapes, y, control,
+    ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, control,
                                       Fold::Whole, Arithmetic::Default));
     compare_pixels(expected, control);
     if (HasFailure()) return;  // no attribution is possible without an exact control
-    ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, *desc, resources, cache, shapes, y, actual));
-    ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, *desc, resources, cache, shapes, y, repeat));
+    ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, actual));
+    ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, repeat));
     compare_pixels(actual, repeat);
     ASSERT_EQ(actual.linear, repeat.linear);
     ASSERT_EQ(actual.entity, expected.entity);
@@ -534,7 +543,7 @@ TEST(ViewControlTrace, EveryCapturedStepReachesItsOwnUpload) {
     MeshCache cache(d);
     ShapeCache shapes;
     Result result;
-    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace.get(), *desc, resources, cache, shapes, y, result));
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace.get(), desc, resources, cache, shapes, y, result));
     EXPECT_EQ(d.errorCount(), 0u);
     EXPECT_EQ(trace->lifetimeViolations(), 0u);
   }

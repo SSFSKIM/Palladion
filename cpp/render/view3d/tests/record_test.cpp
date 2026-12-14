@@ -10,6 +10,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/perf/w3d.h"
 #include "palladion/render/view3d/view.h"
+#include "palladion/render/regions/worker.h"
 #include "palladion/scene/bridge.h"
 
 namespace palladion::render::view3d {
@@ -226,8 +227,17 @@ TEST(View3dRecord, SweptFoldUsesPackedVerticesAndEveryProjectedPoseOnCacheHits) 
     b.overlay_step({});
     const auto desc = b.finish();
     ASSERT_FALSE(scene::validate_description(*desc, 3).has_errors());
-    const ViewFrame whole(*desc, settings, [&](const ir::Hash&) { return bytes; }, cache, shapes);
-    const ViewFrame swept(*desc, settings, {}, cache, shapes, Fold::Swept);
+    const ResourceFn resources = [&](const ir::Hash&) { return std::span<const std::uint8_t>(bytes); };
+    // The first preparation has no worker. The second sees cached meshes,
+    // uses this worker's shape cache, and needs no lookup of the packed bytes.
+    regions::Producers a, bdata;
+    a.view = std::make_shared<const FrameData>(desc, settings, resources, cache);
+    {
+      regions::WorkerScope scope(nullptr, &shapes);
+      bdata.view = std::make_shared<const FrameData>(desc, settings, ResourceFn{}, cache);
+    }
+    const regions::FrameContext whole(desc, settings, resources, a);
+    const regions::FrameContext swept(desc, settings, resources, bdata, footprint(bdata.view), true);
     ASSERT_FALSE(whole.local());
     ASSERT_TRUE(swept.local());
     EXPECT_LT(swept.run_bytes(), whole.run_bytes() / 4);
@@ -285,9 +295,14 @@ TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
     auto& d = trace->device();
     MeshCache cache(d);
     ShapeCache shapes;
-    auto frame = std::make_unique<ViewFrame>(*desc, s, resources, cache, shapes);
-    ASSERT_EQ(frame->view3d.cards.size(), 9u);
-    ASSERT_EQ(frame->view3d.steps3d, 8u);
+    auto frame = [&] {
+      regions::WorkerScope scope(nullptr, &shapes);
+      regions::Producers data;
+      data.view = std::make_shared<const FrameData>(desc, s, resources, cache);
+      return std::make_shared<const regions::FrameContext>(desc, s, resources, std::move(data));
+    }();
+    ASSERT_EQ(frame->producers.view->view3d.cards.size(), 9u);
+    ASSERT_EQ(frame->producers.view->view3d.steps3d, 8u);
     std::string why;
     auto resolved = resolve_preset(*preset, *registry, cls, d.facts(), &why);
     ASSERT_TRUE(resolved) << why;
@@ -306,6 +321,26 @@ TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
     ctx.frame = frame->context();
     ctx.pipelines = Pipelines::warm(*registry, d, nullptr, &why);
     ASSERT_TRUE(ctx.pipelines) << why;
+    {
+      // Entity IDs are outside the colour key. Another frame's prepared
+      // data must not pass as ours, even with identical colour sections.
+      auto changed = std::make_shared<scene::FrameDescription>(*desc);
+      auto scene3 = std::make_shared<scene::Scene3>(*desc->scene3);
+      ++scene3->draws.at(0).entity;
+      changed->scene3 = scene3;
+      const regions::FrameContext wrong(changed, s, resources, frame->producers);
+      auto mismatched = ctx;
+      mismatched.frame = wrong.context();
+      auto invalid = instantiate(mismatched);
+      ASSERT_FALSE(invalid.instance);
+      EXPECT_NE(invalid.error.find("view3d"), std::string::npos) << invalid.error;
+      const regions::FrameContext missing(desc, s, resources);
+      mismatched.frame = missing.context();
+      EXPECT_FALSE(instantiate(mismatched).instance);
+      const regions::CompositeFrame fixture(*desc, s);
+      mismatched.frame = &fixture;
+      EXPECT_FALSE(instantiate(mismatched).instance);
+    }
     ASSERT_NO_FATAL_FAILURE(check_pick(*trace, ctx, *desc));
     auto inst = instantiate(ctx);
     ASSERT_TRUE(inst.instance) << inst.error;
@@ -329,7 +364,7 @@ TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
       ASSERT_TRUE(record(instance, 0, *rec, d, ctx, &why)) << why;
 
       ASSERT_NO_FATAL_FAILURE(check_fold(instance, *ctx.plan, replay));
-      ASSERT_NO_FATAL_FAILURE(pools.inject(*trace, *rec, instance, frame->view3d, replay));
+      ASSERT_NO_FATAL_FAILURE(pools.inject(*trace, *rec, instance, frame->producers.view->view3d, replay));
       std::vector<gpu::SegmentRef> refs;
       for (U k = 0; k < u.graph.segments.size(); ++k) refs.push_back({rec, k});
       UnitOutcome out(refs.size(), {false, gpu::Outcome::Completed, {}});

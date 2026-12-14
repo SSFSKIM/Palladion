@@ -7,35 +7,35 @@
 
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
+#include "palladion/render/regions/worker.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 
 namespace palladion::render::view3d {
 
-// Resolve meshes once, before building the composite's CPU-only footprint.
-// The callback runs synchronously, before these inputs move into the frame.
-struct ViewFrame::Inputs {
-  PreparedView view;
-  std::vector<std::shared_ptr<const ResidentMesh>> meshes;
+FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s,
+                     const ResourceFn& resources, MeshCache& cache)
+    : source(std::move(d)), width(s.output_width), height(s.output_height), steps(s.shutter_steps),
+      view3d([&] {
+        if (!source || !source->view || !source->scene3) throw std::invalid_argument("view3d: missing frame");
+        regions::WorkerLease lease;
+        if (auto* shapes = lease.shapes()) return prepare_view(*source, s, resources, *shapes);
+        return prepare_view(*source, s, resources);
+      }()) {
+  meshes_.reserve(view3d.meshes.size());
+  for (const auto& hash : view3d.meshes) meshes_.push_back(cache.get(hash, resources));
+}
 
-  Inputs(PreparedView&& v, MeshCache& cache, const ResourceFn& resources) : view(std::move(v)) {
-    meshes.reserve(view.meshes.size());
-    for (const auto& hash : view.meshes) meshes.push_back(cache.get(hash, resources));
-  }
-};
-
-ViewFrame::ViewFrame(const scene::FrameDescription& d, const schema::PresetSettingsT& s, const ResourceFn& resources,
-                     MeshCache& meshes, ShapeCache& shapes, Fold fold)
-    : ViewFrame(d, s, Inputs{prepare_view(d, s, resources, shapes), meshes, resources}, fold) {}
-
-ViewFrame::ViewFrame(const scene::FrameDescription& d, const schema::PresetSettingsT& s, Inputs&& in, Fold fold)
-    : CompositeFrame(d, s, [&](std::size_t draw, std::uint32_t step) {
-        const auto& record = in.view.records.at(std::size_t(step) * in.view.record_count + draw);
-        scene::Mat4 clip;
-        std::copy_n(record.mvp, clip.size(), clip.begin());
-        return regions::project({&in.meshes.at(draw)->bounds, 1}, clip, s.output_width, s.output_height);
-      }, fold == Fold::Swept),
-      description(d), view3d(std::move(in.view)), meshes_(std::move(in.meshes)) {}
+regions::Footprint footprint(std::shared_ptr<const FrameData> data) {
+  if (!data) return {};
+  return [data = std::move(data)](std::size_t draw, std::uint32_t step) {
+    const auto& view = data->view3d;
+    const auto& record = view.records.at(std::size_t(step) * view.record_count + draw);
+    scene::Mat4 clip;
+    std::copy_n(record.mvp, clip.size(), clip.begin());
+    return regions::project({&data->mesh(draw).bounds, 1}, clip, data->width, data->height);
+  };
+}
 
 namespace {
 using namespace graph;
@@ -44,8 +44,13 @@ using Bytes = std::uint64_t;
 using enum gpu::Access;
 using enum gpu::PassKind;
 
-const ViewFrame& frame(const void* context) {
-  return *static_cast<const ViewFrame*>(static_cast<const regions::CompositeFrame*>(context));
+const FrameData& frame(const void* context) {
+  const auto& f = regions::FrameContext::from(context);
+  const auto& data = f.producers.view;
+  if (!data || data->source != f.description || data->width != f.width() || data->height != f.height() ||
+      data->steps != f.steps())
+    throw std::invalid_argument("view3d: missing or mismatched prepared data");
+  return *data;
 }
 
 // Counters are initialized with one copy. Both headers and the diagnostics are
@@ -109,16 +114,19 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
 
 Sizes sizes(const SizeContext& c) {
   Sizes s;
-  if (!c.frame) {
-    s.error = "missing ViewFrame";
+  const FrameData* data;
+  try {
+    data = &frame(c.frame);
+  } catch (const std::invalid_argument& error) {
+    s.error = error.what();
     return s;
   }
-  const auto& f = frame(c.frame);
+  const auto& f = *data;
   const auto& v = f.view3d;
   const auto& p = c.nodes.front()->params;
-  if (!f.description.view || !f.description.scene3 || p[0].hash != f.description.view->hash ||
-      p[1].hash != f.description.scene3->hash || p[2].u >= v.steps3d ||
-      f.width() != c.width || f.height() != c.height) {
+  if (p[0].hash != f.source->view->hash ||
+      p[1].hash != f.source->scene3->hash || p[2].u >= v.steps3d ||
+      f.width != c.width || f.height != c.height) {
     s.error = "view does not match the prepared description, step or preset";
     return s;
   }
