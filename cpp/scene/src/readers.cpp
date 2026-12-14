@@ -33,4 +33,12 @@ void inexact_read(std::uint32_t node, const char* field, Reader reader) {
   std::abort();
 }
 
+eval::EvaluatedNode with_exact(const NodeRef& r) {
+  eval::EvaluatedNode out = r.n;
+  out.world = r.x->world;
+  out.stroke_scale = r.x->stroke_scale;
+  out.bounds = r.x->bounds;
+  return out;
+}
+
 }  // namespace palladion::scene::detail

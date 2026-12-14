@@ -153,6 +153,11 @@ struct PlainForm {
                           // path that is not complete, or a form that is not the switch's)
   bool switches = false;  // K5.d's switch applies (keeps_plain's kinds, non-empty bounds): `q` bounds it
   std::array<double, 4> q{};  // compare.h certifies_plain's q, from the locals below the group and the bounds
+  /// The record's own factors below the group, which an exact draw of it reads as they are (none of
+  /// them can change while the form is held): its width below the group (Writer::width_below_group),
+  /// made for a draw in view; its record's range is within (else the form is per_step).
+  double below = 0;
+  bool has_below = false;
 };
 
 struct NodeRecords {

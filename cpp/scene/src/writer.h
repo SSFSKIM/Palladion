@@ -117,11 +117,12 @@ struct Kept {
   // groups over the stretch between the two lists' common prefix and common suffix, and those
   // holding a record written again, are hashed again (the composite's 4.4, form A: D6).
   struct Piece {
-    std::uint64_t id = 0;  // a node, or kRunPiece | a run
+    std::uint64_t id = 0;  // a node, kExactPiece | a node, or kRunPiece | a run
     std::uint32_t start = 0, size = 0;  // the piece's draws are its source's [start, start + size)
     bool operator==(const Piece&) const = default;
   };
   static constexpr std::uint64_t kRunPiece = std::uint64_t(1) << 63;
+  static constexpr std::uint64_t kExactPiece = std::uint64_t(1) << 62;  // a node's exact draws (D19)
   std::vector<Piece> pieces;
   std::size_t length = 0;  // the list's draws
   std::vector<ir::Hash> groups;
@@ -216,32 +217,34 @@ class Writer {
   /// placed by its world; or a card's content's (`frame`: its transform in the card's frame).
   /// `plain` (D19, a node whose world is not exact): the plain form in view, which reads no world,
   /// with what decides it per step.
+  /// `known` (an exact draw of a node with a plain form not decided per step): its record's range,
+  /// within, and its width below the group, as the form holds them.
   void draws(const NodeRef& r, std::int64_t time, std::vector<Draw2>& out, const Scene* scene, std::size_t k,
-             const eval::Mat4* frame = nullptr, PlainForm* plain = nullptr);
-  /// D19's exact world on demand: node i's world transform and stroke scale in scene k, made by the
+             const eval::Mat4* frame = nullptr, PlainForm* plain = nullptr, const PlainForm* known = nullptr);
+  /// D19's exact values on demand: node i's world transform and stroke scale in scene k, made by the
   /// evaluator's own fold from the view group's (below(), parent first; the stroke scale's left
-  /// product), compared under the self-check with the full evaluation's bit for bit.
-  struct ExactWorld {
-    eval::Mat4 world{};
-    double stroke_scale = 0;
-  };
-  ExactWorld exact_world(std::uint32_t i, std::size_t k);
-  /// Node i of scene k with that world, its stroke scale and the world bounds the transform step
-  /// writes from them (the bounds compared under the self-check as the world is).
-  eval::EvaluatedNode exact_node(std::uint32_t i, std::size_t k, const ExactWorld& w);
+  /// product), and the world bounds the transform step writes from them; each compared under the
+  /// self-check with the full evaluation's bit for bit. `bounds`: make the world bounds too (the
+  /// switch's test reads only the world).
+  ExactValues exact_values(std::uint32_t i, std::size_t k, bool bounds);
   /// Under the self-check: node i in the full evaluation at scene k's instant (the frame's, else one
   /// evaluated here once a step); and the abort when an exact value made on demand differs from it.
   const EvaluatedNode& full_node(std::uint32_t i, std::size_t k);
   [[noreturn]] void exact_differs(std::uint32_t i, std::size_t k, const char* what) const;
+  /// Under the self-check: a value an exact draw read from the plain form differs from the one made again.
+  [[noreturn]] void known_differs(std::uint32_t i, std::size_t k, const char* what) const;
   /// D19: whether node i (its plain form `pf`, its world not exact) is not drawn at step k as its
   /// plain form says: decided per step, past K5.d's switch by its exact world, or under a header
   /// outside its range. `certified`: its stretch's bound already certified it. `made`: the exact
-  /// world, when the decision made it (exact_draws then writes from it rather than fold again).
+  /// values, when the decision made them (exact_draws then writes from them rather than fold again).
   bool exceptional(std::uint32_t i, std::size_t k, const PlainForm& pf, bool certified = false,
-                   std::optional<ExactWorld>* made = nullptr);
-  /// Node i's draws at step k from its exact world (production's whole order), into a new block;
-  /// `known`: that world, made already by exceptional().
-  std::shared_ptr<std::vector<Draw2>> exact_draws(std::uint32_t i, std::size_t k, const ExactWorld* known = nullptr);
+                   std::optional<ExactValues>* made = nullptr);
+  /// Node i's draws at step k from its exact values (production's whole order), into a new block,
+  /// read from the scene's own node with those values in place (NodeRef::x). `made`: the values
+  /// exceptional() made; `pf`: its plain form, whose record range and width below the group (its
+  /// own factors below the group, unchanged since it was made) the draw reads rather than make again.
+  std::shared_ptr<std::vector<Draw2>> exact_draws(std::uint32_t i, std::size_t k, const PlainForm& pf,
+                                                  std::optional<ExactValues>* made = nullptr);
   /// The plain form's q for node i (compare.h certifies_plain), from the locals below the group.
   std::array<double, 4> switch_q(const NodeRef& r, const Scene& sc) const;
   /// Impl::relative of node i to the view group in `sc`, which keeps its products in sc.in_frame:
@@ -304,7 +307,7 @@ class Writer {
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
   std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;
   std::vector<std::optional<EvaluatedScene>> own_full_;  // full_node's, by scene, when the frame lends none
-  std::vector<std::uint32_t> chain_;  // exact_world's scratch: a node and its ancestors below the group
+  std::vector<std::uint32_t> chain_;  // exact_values' scratch: a node and its ancestors below the group
   bool finite_ = true;
   /// K5.d's cheap test (Realizer::keeps_plain): whether node i's draw at `transform` keeps the
   /// plain form before anything is looked up (the form; a resource's and a path's own bounds).

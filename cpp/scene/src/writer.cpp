@@ -555,7 +555,7 @@ void Writer::lattice(const NodeRef& r, std::vector<Draw2>& out, const Scene* sce
 }
 
 void Writer::draws(const NodeRef& r, std::int64_t time, std::vector<Draw2>& out, const Scene* scene, std::size_t k,
-                   const eval::Mat4* frame, PlainForm* plain) {
+                   const eval::Mat4* frame, PlainForm* plain, const PlainForm* known) {
   const EvaluatedNode& n = r.n;
   const std::uint32_t i = r.i;
   // Its transform: in a card's frame, or its world, read by the reader that takes it.
@@ -569,7 +569,13 @@ void Writer::draws(const NodeRef& r, std::int64_t time, std::vector<Draw2>& out,
   // record's own factors below the group.
   bool by_range = false, stroke_by_range = false;  // the whole draw own, or its stroke
   if (place == Place::InView) {
-    const detail::HeaderRange rr = record_in_range(i, *scene);
+    // An exact draw of a node with a plain form (`known`) reads the form's verdict, within: the
+    // record's own factors below the group, which cannot have changed while the form is held.
+    const detail::HeaderRange rr = known ? detail::HeaderRange{true, true} : record_in_range(i, *scene);
+    if (known && ctx_.check) {
+      const detail::HeaderRange made = record_in_range(i, *scene);
+      if (!(made.transform && made.scale)) known_differs(i, k, "record range");
+    }
     if (plain) {
       // D19's plain form reads no header: a record outside its own range is decided at every step
       // from its exact world, as production writes it own (W3).
@@ -595,7 +601,16 @@ void Writer::draws(const NodeRef& r, std::int64_t time, std::vector<Draw2>& out,
   double below = 0;
   bool strokes = false;
   if (place == Place::InView && !stroke_by_range) {
-    below = width_below_group(n, i, *scene);
+    if (known && known->has_below) {
+      below = known->below;
+      if (ctx_.check && !same_bits(below, width_below_group(n, i, *scene))) known_differs(i, k, "width below the group");
+    } else {
+      below = width_below_group(n, i, *scene);
+    }
+    if (plain) {
+      plain->below = below;
+      plain->has_below = true;
+    }
     strokes = eval::stroke_shows(1.0, alpha) && below != 0 && !std::isnan(below);
   } else {
     strokes = eval::stroke_shows(stroke_width(r, stroke_by_range ? Reader::W3 : Reader::W7), alpha);
@@ -894,7 +909,7 @@ std::array<double, 4> Writer::switch_q(const NodeRef& r, const Scene& sc) const 
   return q;
 }
 
-Writer::ExactWorld Writer::exact_world(std::uint32_t i, std::size_t k) {
+ExactValues Writer::exact_values(std::uint32_t i, std::size_t k, bool bounds) {
   // The evaluator's own fold (scene.cpp run_step): from the view group's evaluated world and stroke
   // scale (the group is evaluated whenever it varies, W8), each node below it parent first,
   // world = below(parent's world, local) and stroke scale = parent's times its StrokeScale. The
@@ -904,30 +919,27 @@ Writer::ExactWorld Writer::exact_world(std::uint32_t i, std::size_t k) {
   for (std::int32_t m = std::int32_t(i); m >= 0 && std::uint32_t(m) != e_.view_group; m = prep(std::uint32_t(m)).parent)
     chain_.push_back(std::uint32_t(m));
   const NodeRef g = at(sc, e_.view_group);
-  ExactWorld out{world(g, Reader::W8), stroke_scale(g, Reader::W8)};
+  ExactValues out;
+  out.world = world(g, Reader::W8);
+  out.stroke_scale = stroke_scale(g, Reader::W8);
   for (std::size_t x = chain_.size(); x-- > 0;) {
     const EvaluatedNode& m = node(sc, chain_[x]);
     out.world = eval::below(&out.world, m.local);
     out.stroke_scale = out.stroke_scale * m[P::StrokeScale][0];
   }
+  const EvaluatedNode& n = node(sc, i);
+  // The transform step's own rule for the world bounds (a geometry step writes the same after it);
+  // where it writes none, the node's own (a node with no geometry and placed).
+  if (bounds) out.bounds = prep(i).unplaced || !n.local_bounds.empty() ? eval::world_bounds(n.local_bounds, out.world) : n.bounds;
   if (ctx_.check) {
     // Bit for bit with the full evaluation at the scene's instant.
     const EvaluatedNode& f = full_node(i, k);
     const char* what = !same_bits(f.world, out.world)                 ? "world transform"
                        : !same_bits(f.stroke_scale, out.stroke_scale) ? "stroke scale"
+                       : bounds && !same_bits(f.bounds, out.bounds)   ? "world bounds"
                                                                       : nullptr;
     if (what) exact_differs(i, k, what);
   }
-  return out;
-}
-
-eval::EvaluatedNode Writer::exact_node(std::uint32_t i, std::size_t k, const ExactWorld& w) {
-  EvaluatedNode out = node(*scenes_[k], i);
-  out.world = w.world;
-  out.stroke_scale = w.stroke_scale;
-  // The transform step's own rule for the world bounds (a geometry step writes the same after it).
-  if (prep(i).unplaced || !out.local_bounds.empty()) out.bounds = eval::world_bounds(out.local_bounds, w.world);
-  if (ctx_.check && !same_bits(full_node(i, k).bounds, out.bounds)) exact_differs(i, k, "world bounds");
   return out;
 }
 
@@ -936,6 +948,14 @@ const EvaluatedNode& Writer::full_node(std::uint32_t i, std::size_t k) {
   if (own_full_.size() <= k) own_full_.resize(k + 1);
   if (!own_full_[k]) own_full_[k].emplace(e_.evaluate(times_[k]));
   return own_full_[k]->nodes[i];
+}
+
+void Writer::known_differs(std::uint32_t i, std::size_t k, const char* what) const {
+  std::fprintf(stderr,
+               "palladion: N1 frame %lld at %u shutter steps: node %u's %s held by its plain form (D19) differs from "
+               "the one made again at step %zu\n",
+               static_cast<long long>(ctx_.frame), ctx_.steps, i, what, k);
+  std::abort();
 }
 
 void Writer::exact_differs(std::uint32_t i, std::size_t k, const char* what) const {
@@ -947,7 +967,7 @@ void Writer::exact_differs(std::uint32_t i, std::size_t k, const char* what) con
 }
 
 bool Writer::exceptional(std::uint32_t i, std::size_t k, const PlainForm& pf, bool certified,
-                         std::optional<ExactWorld>* made) {
+                         std::optional<ExactValues>* made) {
   if (!step_header_ok_ || pf.per_step) return true;  // own by range, or decided per step
   if (!pf.switches || certified) return false;
   ++ctx_.counts->node_bound_tests;
@@ -957,17 +977,27 @@ bool Writer::exceptional(std::uint32_t i, std::size_t k, const PlainForm& pf, bo
     return false;
   }
   ++ctx_.counts->exact_tests;
-  const ExactWorld x = exact_world(i, k);
-  // keeps_plain reads the node's form, kind and local bounds, which its exact node shares.
+  ExactValues x = exact_values(i, k, false);
+  // K5.d's cheap test reads the node's form, kind and local bounds, and the world given it.
   const bool exception = !keeps_plain(NodeRef{node(sc, i), i, true}, x.world);
-  if (exception && made) *made = x;
+  if (exception && made) *made = std::move(x);
   return exception;
 }
 
-std::shared_ptr<std::vector<Draw2>> Writer::exact_draws(std::uint32_t i, std::size_t k, const ExactWorld* known) {
-  const EvaluatedNode x = exact_node(i, k, known ? *known : exact_world(i, k));
+std::shared_ptr<std::vector<Draw2>> Writer::exact_draws(std::uint32_t i, std::size_t k, const PlainForm& pf,
+                                                        std::optional<ExactValues>* made) {
+  ExactValues x;
+  if (made && *made) {
+    x = std::move(**made);
+    const EvaluatedNode& n = node(*scenes_[k], i);
+    x.bounds = prep(i).unplaced || !n.local_bounds.empty() ? eval::world_bounds(n.local_bounds, x.world) : n.bounds;
+    if (ctx_.check && !same_bits(full_node(i, k).bounds, x.bounds)) exact_differs(i, k, "world bounds");
+  } else {
+    x = exact_values(i, k, true);
+  }
   auto block = std::make_shared<std::vector<Draw2>>();
-  draws(NodeRef{x, i, true}, times_[k], *block, scenes_[k], k);
+  draws(NodeRef{node(*scenes_[k], i), i, true, &x}, times_[k], *block, scenes_[k], k, nullptr, nullptr,
+        pf.per_step ? nullptr : &pf);
   ++ctx_.counts->exact_written;
   ctx_.counts->records_made += block->size();
   return block;
@@ -1114,13 +1144,15 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     }
     return st.certified;
   };
-  // D19: node i's draws at this step from its exact world, in its records' place (written).
-  auto emit_exact = [&](std::uint32_t i) {
-    const std::shared_ptr<std::vector<Draw2>> x = exact_draws(i, k);
+  // D19: node i's draws at this step from its exact values (`made`: those its decision made), in its
+  // records' place (written). Its piece is its exact draws' own, so a list that held them at the
+  // previous instant never shares a group with the plain draws in their place (common()).
+  auto emit_exact = [&](std::uint32_t i, const PlainForm& pf, std::optional<ExactValues>* made) {
+    const std::shared_ptr<std::vector<Draw2>> x = exact_draws(i, k, pf, made);
     finite_ = finite_ && finite_draws(*x);
     ++counts.presence_reads;
     in_view = in_view || std::any_of(x->begin(), x->end(), [](const Draw2& d) { return d.place == Place::InView; });
-    piece(i, 0, x->size());
+    piece(Kept::kExactPiece | i, 0, x->size());
     if (x->empty()) return;
     written.emplace_back(list.size(), x->size());
     for (const Draw2& d : *x) list.push_back(&d);
@@ -1131,16 +1163,10 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     if (!p.draws_2d() || p.embedding != S::Embedding::Screen) return;
     if (ctx_.check) walked.push_back(i);
     if (o_.record_resident[i]) {
-      const NodeRecords& r = resident_records(i);
-      if (r.plain && exceptional(i, k, *r.plain)) return emit_exact(i);
-      if (r.unresolved) unresolved_.emplace_back(i, times_[k]);
-      finite_ = finite_ && r.finite;
-      piece(i, 0, r.draws.size());
-      for (const Draw2& d : r.draws) list.push_back(&d);
-      resident = true;
-      ++counts.presence_reads;
-      in_view = in_view || r.in_view;
-      return;
+      // The walk holds a node with resident records only in a run (open.cpp: a Node item has none,
+      // and a Check item's paint step varies, so its node does).
+      std::fprintf(stderr, "palladion: N1's paint walk reached node %u, whose records are resident, outside a run\n", i);
+      std::abort();
     }
     // A varying node: its records from this scene's previous instant unless a step of it ran
     // since, or something else they read changed (Kept); else written again into a block of its own.
@@ -1201,9 +1227,10 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       kn.block = block->empty() ? nullptr : std::move(block);
     }
     kept.moved[slot] = 0;
-    if (kn.plain && exceptional(i, k, *kn.plain, stretch_certifies(i, *kn.plain, fresh))) {
+    if (std::optional<ExactValues> made;
+        kn.plain && exceptional(i, k, *kn.plain, stretch_certifies(i, *kn.plain, fresh), &made)) {
       kn.exact_shown = true;
-      return emit_exact(i);
+      return emit_exact(i, *kn.plain, &made);
     }
     // Its leaves are made again where its block was written, or where the step before drew its
     // exact draws in its place.
@@ -1219,35 +1246,30 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       blocks.push_back(kn.block);
     }
   };
-  // D19: the places in a run whose nodes this step does not draw as their plain form says (ascending):
-  // each kept stretch tested on its bound first, then node by node where it does not certify. Each
-  // run's own: the walk goes into a mover's segment in the middle of a run, and that segment's runs
-  // take theirs while the outer run's are still to be read.
-  auto exceptions_of = [&](std::uint32_t run, const RunRecords& r) {
-    std::vector<std::uint32_t> exceptions;
-    if (r.inexact.empty()) return exceptions;
-    if (!step_header_ok_) {  // every draw in view of the step own, by range
-      exceptions = r.inexact;
-      return exceptions;
+  // D19: which of a run's kept stretches this step does not certify by their bound, each tested once
+  // per run item (the walk goes into a mover's segment in the middle of a run, and that segment's
+  // runs take theirs while the outer run's are still to be read); `all`: the step's header is out of
+  // its range, so every place not exact is drawn own.
+  struct RunPlan {
+    bool all = false;
+    std::vector<char> failing;  // by stretch
+  };
+  auto plan_of = [&](const RunRecords& r) {
+    RunPlan plan;
+    if (r.inexact.empty()) return plan;
+    if (!step_header_ok_) {
+      plan.all = true;
+      return plan;
     }
-    exceptions = r.per_step;
+    plan.failing.assign(r.stretches.size(), 1);
+    if (!ctx_.stretch_bound) return plan;
     const std::span<const double, 16> header = world(at(sc, e_.view_group), Reader::W8);
-    const std::uint32_t base = o_.run_starts[run];
-    for (const RunRecords::Stretch& st : r.stretches) {
-      if (ctx_.stretch_bound) {
-        const bool certified = certifies_plain(header, st.q);
-        ++(certified ? counts.stretches_certified : counts.stretches_tested);
-        if (certified) continue;
-      }
-      for (std::uint32_t x = st.from; x < st.to; ++x) {
-        const std::uint32_t i = o_.run_nodes[base + x];
-        const NodeRecords& nr = resident_records(i);
-        if (nr.plain && !nr.plain->per_step && nr.plain->switches && exceptional(i, k, *nr.plain))
-          exceptions.push_back(x);
-      }
+    for (std::size_t g = 0; g < r.stretches.size(); ++g) {
+      const bool certified = certifies_plain(header, r.stretches[g].q);
+      ++(certified ? counts.stretches_certified : counts.stretches_tested);
+      plan.failing[g] = !certified;
     }
-    if (!r.per_step.empty()) std::sort(exceptions.begin(), exceptions.end());
-    return exceptions;
+    return plan;
   };
   // Nodes [from, to) of run `run` (by their place in it), appended as one stretch.
   auto run_part = [&](std::uint32_t run, const RunRecords& r, std::uint32_t from, std::uint32_t to) {
@@ -1265,19 +1287,51 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       walked.insert(walked.end(), o_.run_nodes.begin() + o_.run_starts[run] + from,
                     o_.run_nodes.begin() + o_.run_starts[run] + to);
   };
-
-  // Nodes [from, to) of run `run`, its exceptions at this step drawn from their exact worlds.
-  auto run_span = [&](std::uint32_t run, const RunRecords& r, const std::vector<std::uint32_t>& exceptions,
-                      std::uint32_t from, std::uint32_t to) {
-    auto x = std::lower_bound(exceptions.begin(), exceptions.end(), from);
-    for (; x != exceptions.end() && *x < to; ++x) {
-      run_part(run, r, from, *x);
-      const std::uint32_t i = o_.run_nodes[o_.run_starts[run] + *x];
+  // Nodes [from, to) of run `run`, each place this step does not draw as its plain form says drawn
+  // from its exact values where it is decided, in order: those decided per step (or every place not
+  // exact, under a header out of range), and in a stretch its bound did not certify, each node tested
+  // on its own bound and then on its exact world. Nothing is kept per place between the decision and
+  // the draw.
+  auto run_span = [&](std::uint32_t run, const RunRecords& r, const RunPlan& plan, std::uint32_t from,
+                      std::uint32_t to) {
+    const std::uint32_t base = o_.run_starts[run];
+    std::uint32_t cur = from;  // the first place not yet appended
+    auto exception = [&](std::uint32_t x, const PlainForm& pf, std::optional<ExactValues>* made) {
+      run_part(run, r, cur, x);
+      const std::uint32_t i = o_.run_nodes[base + x];
       if (ctx_.check) walked.push_back(i);
-      emit_exact(i);
-      from = *x + 1;
+      emit_exact(i, pf, made);
+      cur = x + 1;
+    };
+    auto form = [&](std::uint32_t x) -> const PlainForm& { return *resident_records(o_.run_nodes[base + x]).plain; };
+    if (plan.all) {
+      for (auto x = std::lower_bound(r.inexact.begin(), r.inexact.end(), from); x != r.inexact.end() && *x < to; ++x)
+        exception(*x, form(*x), nullptr);
+    } else if (!r.inexact.empty()) {
+      auto ps = std::lower_bound(r.per_step.begin(), r.per_step.end(), from);
+      auto st = std::partition_point(r.stretches.begin(), r.stretches.end(),
+                                     [&](const RunRecords::Stretch& g) { return g.to <= from; });
+      std::uint32_t y = from;  // the first place not yet decided
+      for (;;) {
+        const std::uint32_t next = ps != r.per_step.end() && *ps < to ? *ps : to;
+        // The failing stretches' places in [y, next), node by node.
+        for (; st != r.stretches.end() && st->from < next; ++st) {
+          if (plan.failing[std::size_t(st - r.stretches.begin())])
+            for (std::uint32_t x = std::max(y, st->from); x < std::min(next, st->to); ++x) {
+              const NodeRecords& nr = resident_records(o_.run_nodes[base + x]);
+              if (!nr.plain || nr.plain->per_step || !nr.plain->switches) continue;
+              if (std::optional<ExactValues> made; exceptional(o_.run_nodes[base + x], k, *nr.plain, false, &made))
+                exception(x, *nr.plain, &made);
+            }
+          if (st->to > next) break;  // the stretch goes on past the next place decided per step
+        }
+        if (next == to) break;
+        exception(*ps, form(*ps), nullptr);
+        y = *ps + 1;
+        ++ps;
+      }
     }
-    run_part(run, r, from, to);
+    run_part(run, r, cur, to);
   };
 
   // Where each mover goes (D6), in order: by segment, skeleton position, deeper parent first, then
@@ -1351,17 +1405,17 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       ++counts.paint_visits;
       if (item.kind == W::Run) {
         const RunRecords& r = resident_run(item.index);
-        const std::vector<std::uint32_t> exceptions = exceptions_of(item.index, r);
+        const RunPlan plan = plan_of(r);
         const std::uint32_t base = o_.run_starts[item.index], n = o_.run_starts[item.index + 1] - base;
         const std::uint32_t* pos = o_.run_pos.data() + base;
         std::uint32_t from = 0;
         while (c != inserts.end() && c->segment == seg && c->at <= pos[n - 1]) {
           const std::uint32_t to = std::uint32_t(std::lower_bound(pos + from, pos + n, c->at) - pos);
-          run_span(item.index, r, exceptions, from, to);
+          run_span(item.index, r, plan, from, to);
           from = to;
           place(c->at);
         }
-        run_span(item.index, r, exceptions, from, n);
+        run_span(item.index, r, plan, from, n);
       } else if (item.kind == W::Check && !node(sc, item.index).visible) {
         // Hidden: its subtree is skipped, and the movers placed inside it (each dropped already by
         // its hidden ancestor) with it.
