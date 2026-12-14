@@ -101,7 +101,9 @@ def world(checkout, tmp_path):
     machines = tmp_path / "machines"
     driver = tmp_path / "driver"
     driver.mkdir()
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("PALLADION", "FAKE_"))}
+    # the machines stand for the owner's, which never carry the GitHub runner's GITHUB_ACTIONS: under it
+    # a node refuses to run a job that reads blobs, as it would on the hosted runner itself
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PALLADION", "FAKE_")) and k != "GITHUB_ACTIONS"}
     env.update(HOME=str(driver), PATH=f"{FAKES}:{env['PATH']}", FAKE_REAL_RSYNC=shutil.which("rsync"),
                FAKE_MACHINES=str(machines), PALLADION_GATE_RECONNECT_S=RECONNECT_S)
     sh = lambda *a: subprocess.run([str(checkout / "tools/env"), *a], cwd=checkout, env=env,  # noqa: E731
