@@ -367,7 +367,8 @@ void register_graph_tuning(Registry& r) {
                 {0, 1, std::uint64_t(1) << 16, std::uint64_t(1) << 20, std::uint64_t(1) << 24}});
   // The bound on one dispatch's estimated GPU time (Cost, CutAxis), in nanoseconds; 0 holds none. apple_tile: 8 ms, from
   // the mini's measured cost of one added dispatch (3.8 to 6.5 us a pass: L8's graph-cost run at 5ee34d39c, one-row
-  // bands against the whole frame), under the binding ceiling of 100 ms (design 4.6), which resolution enforces.
+  // bands against the whole frame), under the ceiling of 25 ms (kDispatchNsCeiling, provisional), which resolution
+  // enforces.
   // vulkan_core: none until the L4's probe has run. The sweep stays inside apple_tile's range: every value is one a
   // device of either class may run.
   r.add_tuning({"dispatch_ns",

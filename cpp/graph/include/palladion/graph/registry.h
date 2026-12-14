@@ -169,9 +169,11 @@ class Registry : public RegistryContent {
 /// time (exec.h, Cost and CutAxis), 0 holding none: it changes the plan (through the tuning's hash) and no byte.
 void register_graph_tuning(Registry& r);
 
-/// `dispatch_ns`'s default on apple_tile (8 ms) and its ceiling there (100 ms, binding: design 4.6). Resolution on
-/// apple_tile refuses a value of 0 (no bound) or above the ceiling, by name.
+/// `dispatch_ns`'s default on apple_tile (8 ms) and its ceiling there (25 ms, provisional: a quarter of the shortest
+/// dispatch Metal's watchdog has been seen to end, about 0.09 s, until that early end is diagnosed and graph-check's
+/// timestamp case has run on the mini). Resolution on apple_tile refuses a value of 0 (no bound) or above the ceiling,
+/// by name.
 inline constexpr std::uint64_t kAppleTileDispatchNs = 8'000'000;
-inline constexpr std::uint64_t kDispatchNsCeiling = 100'000'000;
+inline constexpr std::uint64_t kDispatchNsCeiling = 25'000'000;
 
 }  // namespace palladion::graph

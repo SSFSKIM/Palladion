@@ -63,7 +63,7 @@ std::optional<ResolvedPreset> admit_class_preset(std::span<const std::uint8_t> b
 /// has two lines, a line names a kind or group the registry
 /// does not hold, `device_class` is no class the schema names, or the tuning names a field the registry holds no sweep for or names one twice. Each tuning field
 /// takes the preset's value, else the default the facts and `device_class` give. On apple_tile it fails too when
-/// `dispatch_ns` is 0 (no bound) or above 100 ms (design 4.6, binding).
+/// `dispatch_ns` is 0 (no bound) or above its ceiling there, 25 ms (registry.h, kDispatchNsCeiling).
 std::optional<ResolvedPreset> resolve_preset(const schema::PresetT& preset, const RegistrySnapshot& registry,
                                              gpu::DeviceClass device_class, const gpu::DeviceFacts& facts,
                                              std::string* error = nullptr);

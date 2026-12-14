@@ -212,16 +212,17 @@ TEST(Resolution, TuningTakesThePresetsValueElseTheFactsAndRefusesANameWithNoSwee
 }
 
 // dispatch_ns, the bound on one dispatch's estimated GPU time (exec.h, Cost): 8 ms on apple_tile, where a bound is always
-// held and is at most 100 ms (design 4.6, binding); none on vulkan_core until the L4's probe. Its sweep holds values
+// held and is at most 25 ms (provisional: a quarter of the shortest dispatch the watchdog was seen to end); none on
+// vulkan_core until the L4's probe. Its sweep holds values
 // either class may run.
-TEST(Resolution, DispatchNsDefaultsPerClassAndAppleTileHoldsABoundOfAtMost100Ms) {
+TEST(Resolution, DispatchNsDefaultsPerClassAndAppleTileHoldsABoundOfAtMost25Ms) {
   const Registry r = registry();
   const TuningField* f = r.tuning("dispatch_ns");
   ASSERT_TRUE(f);
   EXPECT_GE(f->sweep.size(), 2u);
   for (std::uint64_t v : f->sweep) {
     EXPECT_GT(v, 0u);
-    EXPECT_LE(v, 100'000'000u);
+    EXPECT_LE(v, 25'000'000u);
   }
   std::string e;
   const auto apple = resolve(preset(r), r, kApple, &e);
@@ -238,14 +239,15 @@ TEST(Resolution, DispatchNsDefaultsPerClassAndAppleTileHoldsABoundOfAtMost100Ms)
     p.tuning->entries.push_back(std::move(entry));
     return p;
   };
-  for (std::uint64_t v : {std::uint64_t(0), std::uint64_t(100'000'001)}) {
+  for (std::uint64_t v : {std::uint64_t(0), std::uint64_t(25'000'001)}) {
     EXPECT_FALSE(resolve(with(v), r, kApple, &e)) << v;
     EXPECT_NE(e.find("'dispatch_ns'"), std::string::npos) << e;
-    EXPECT_NE(e.find("100 ms"), std::string::npos) << e;
+    EXPECT_NE(e.find("25 ms"), std::string::npos) << e;
   }
-  const auto ceiling = resolve(with(100'000'000), r, kApple, &e);
+  const auto ceiling = resolve(with(25'000'000), r, kApple, &e);
   ASSERT_TRUE(ceiling) << e;
-  EXPECT_EQ(ceiling->tuning("dispatch_ns"), 100'000'000u);
+  EXPECT_EQ(ceiling->tuning("dispatch_ns"), 25'000'000u);
+  EXPECT_EQ(f->sweep, (std::vector<std::uint64_t>{100'000, 1'000'000, 8'000'000, 25'000'000}));
   EXPECT_EQ(ceiling->key, apple->key) << "tuning, outside the preset key";
   EXPECT_TRUE(resolve(with(0), r, kVulkan, &e)) << e;
 }
