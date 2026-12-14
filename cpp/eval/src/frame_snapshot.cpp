@@ -7,7 +7,8 @@
 //   Every per-step vector collapses on its own to one entry when its entries are
 //   bit-identical as stored; overlay steps compare whole step tables as their
 //   canonical encodings do (every field but the entity, scalars by their bits), a
-//   kernel's params per step slice.
+//   kernel's params per step slice. A node whose evaluation no later step runs again
+//   draws at each later step its step-0 draws, the same objects (Realizer::overlay).
 // - What is not per step (the background, exposure, lights, materials, which Tier-1
 //   draws and cards exist, a card's draws) is read at the shutter's opening, step 0.
 // - Tier 1 is view-relative: the world's axes with the origin at the camera's
@@ -56,9 +57,11 @@
 //   limit). A draw past the switch that
 //   keeps the plain form (a stroke's reach past float32's, a refused fill), and every draw below
 //   the switch, refuses as the plain form does.
-//   So a draw past the switch is written inline, cut and re-based at every shutter step, with
-//   no reuse within the frame (view_cut runs on every call; only a clipped plot's own cut is
-//   reused, drawn_once, as in the plain form): it no longer draws by its resource's hash, and
+//   So a draw past the switch is written inline, cut and re-based at every shutter step it is
+//   drawn at, with no reuse of that work between draws (view_cut runs on every call; only a
+//   clipped plot's own cut is reused, drawn_once, as in the plain form), except that a node no
+//   later step evaluates again replays its step-0 draws, cut geometry included, at the later
+//   steps of the frame (Realizer::overlay): it no longer draws by its resource's hash, and
 //   while the view moves it shares no path bytes between steps or frames; one whose box test
 //   fails is absent, so a frame's key changes where a far draw crosses that box (twice the
 //   frame about its centre, grown by the stroke's reach), not where it crosses the frame's
@@ -260,9 +263,42 @@ bool same_draw(const S::Draw2DT& a, const S::Draw2DT& b) {
 bool same_step(const S::OverlayStepT& a, const S::OverlayStepT& b) {
   if (a.draws.size() != b.draws.size()) return false;
   for (std::size_t k = 0; k < a.draws.size(); ++k)
-    if (!same_draw(*a.draws[k], *b.draws[k])) return false;
+    if (a.draws[k] != b.draws[k] && !same_draw(*a.draws[k], *b.draws[k])) return false;  // a shared draw is itself
   return true;
 }
+
+/// A frame's object tree, with the draws its later overlay steps borrow from step 0
+/// (Realizer::overlay: a node whose evaluation no later shutter step ran again draws there what
+/// it drew at step 0, the same objects). One owner, one lifetime: the generated object API owns
+/// every draw through a unique_ptr, so each borrowed slot is released, never deleted, before the
+/// tree goes (here, on any path out) or before a collapse drops its step. Packing reads a borrowed
+/// draw as any other, so the bytes are those of a copy.
+class FrameObjects {
+ public:
+  FrameObjects() = default;
+  FrameObjects(const FrameObjects&) = delete;
+  FrameObjects& operator=(const FrameObjects&) = delete;
+  ~FrameObjects() { release(); }
+
+  S::FrameSnapshotT& tree() { return tree_; }
+  const S::FrameSnapshotT& tree() const { return tree_; }
+  /// Appends the overlay's step 0 draw `draw` to its step `step`. Noexcept: a slot is never held
+  /// without its record (an allocation that fails ends the process).
+  void borrow(std::size_t step, std::size_t draw) noexcept {
+    S::OverlaySectionT& o = *tree_.overlay;
+    borrowed_.emplace_back(std::uint32_t(step), std::uint32_t(o.steps[step]->draws.size()));
+    o.steps[step]->draws.emplace_back(o.steps[0]->draws[draw].get());
+  }
+  /// Gives every borrowed slot back to step 0, which owns it; those slots are then null.
+  void release() noexcept {
+    for (const auto& [step, k] : borrowed_) (void)tree_.overlay->steps[step]->draws[k].release();
+    borrowed_.clear();
+  }
+
+ private:
+  S::FrameSnapshotT tree_;
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> borrowed_;  // (step, draw)
+};
 
 class Realizer {
  public:
@@ -270,20 +306,22 @@ class Realizer {
   Realizer(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference)
       : e_(e), reference_(reference), times_(times) {
     if (reference)
-      for (std::int64_t t : times) scenes_.push_back(e.evaluate(t));
+      for (std::int64_t t : times) steps_.scenes.push_back(e.evaluate(t));
     else
-      e.evaluate_steps(times, scenes_);
+      e.evaluate_steps(times, steps_);
     if (e.camera >= 0) {
-      const Mat4& cam = scenes_[0].nodes[std::size_t(e.camera)].world;
+      const Mat4& cam = steps_.scenes[0].nodes[std::size_t(e.camera)].world;
       origin_ = {cam[12], cam[13], cam[14]};
     }
     // A resource under path operations goes out by its hash only when every step draws it so;
     // with one scene, each draw is that scene's own route.
-    if (scenes_.size() > 1)
+    if (steps_.size() > 1)
       for (std::uint32_t i : e.ops_on_resources)
-        if (std::any_of(scenes_.begin(), scenes_.end(),
-                        [&](const EvaluatedScene& sc) { return sc.nodes[i].geometry.kind == NodeGeometry::Kind::Path; }))
-          inline_.push_back(i);
+        for (std::size_t k = 0; k < steps_.size(); ++k)
+          if (steps_.node(k, i).geometry.kind == NodeGeometry::Kind::Path) {
+            inline_.push_back(i);
+            break;
+          }
   }
 
   /// The curves a draw of run() read while they were incomplete: (node, Flicks).
@@ -292,17 +330,16 @@ class Realizer {
   std::pair<std::uint64_t, std::uint64_t> rebase_counts() const { return {rebased_, culled_}; }
   /// The draws past the switch in the frame run() wrote (the census's count).
   std::uint64_t switched_count() const { return switched_; }
-
-  std::unique_ptr<S::FrameSnapshotT> run() const {
-    auto s = std::make_unique<S::FrameSnapshotT>();
-    s->tier1 = tier1();
-    s->view = view(s->tier1->draws.empty() && s->tier1->cards.empty());
-    s->overlay = overlay();
-    return s;
+  /// The frame's object tree, written into `frame`'s.
+  void run(FrameObjects& frame) const {
+    S::FrameSnapshotT& s = frame.tree();
+    s.tier1 = tier1();
+    s.view = view(s.tier1->draws.empty() && s.tier1->cards.empty());
+    overlay(frame);
   }
 
  private:
-  std::size_t steps() const { return scenes_.size(); }  // 1 for a held frame, however many shutter steps
+  std::size_t steps() const { return steps_.size(); }  // 1 for a held frame, however many shutter steps
   const NodePrep& prep(std::uint32_t i) const { return e_.nodes[i]; }
 
   /// A world matrix in the view-relative frame.
@@ -315,26 +352,27 @@ class Realizer {
   }
   std::vector<S::Mat4f> per_step(std::uint32_t node) const {
     std::vector<S::Mat4f> out;
-    for (const EvaluatedScene& sc : scenes_) out.push_back(mat4f(relative(sc.nodes[node].world)));
+    for (std::size_t k = 0; k < steps_.size(); ++k) out.push_back(mat4f(relative(steps_.node(k, node).world)));
     collapse(out);
     return out;
   }
 
   // -- 2D ---------------------------------------------------------------------------
 
-  /// Calls `emit` on the nodes under `siblings` in paint order, skipping hidden subtrees.
+  /// Calls `emit` on the nodes under `siblings` in paint order at step `k`, skipping hidden
+  /// subtrees.
   template <class Emit>
-  void paint(const EvaluatedScene& sc, std::span<const std::uint32_t> siblings, Emit&& emit) const {
+  void paint(std::size_t k, std::span<const std::uint32_t> siblings, Emit&& emit) const {
     std::vector<std::uint32_t> order(siblings.begin(), siblings.end());
     const auto key = [&](std::uint32_t i) {
-      const EvaluatedNode& n = sc.nodes[i];
+      const EvaluatedNode& n = steps_.node(k, i);
       return std::pair{z_order(n[S::PropertyId::ZIndex][0]), z_order(n[S::PropertyId::PaintRank][0])};
     };
     std::stable_sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) { return key(a) < key(b); });
     for (std::uint32_t i : order) {
-      if (!sc.nodes[i].visible) continue;
+      if (!steps_.node(k, i).visible) continue;
       emit(i);
-      paint(sc, prep(i).children, emit);
+      paint(k, prep(i).children, emit);
     }
   }
 
@@ -397,19 +435,19 @@ class Realizer {
   /// the StrokeScale of the node and of each ancestor except the view group, multiplied
   /// root-down as the inherited scale is (so at a view scale of 1 its bits are stroke_width's).
   void lattice(const EvaluatedNode& n, std::uint32_t i, std::vector<std::unique_ptr<S::Draw2DT>>& out,
-               EvaluatedScene* scene) const {
+               const StepScene* scene) const {
     if (!scene) return;  // a card's draws: preparation refuses a lattice on a card
     std::vector<std::uint32_t> chain;
     for (std::int32_t x = std::int32_t(i); x >= 0; x = prep(std::uint32_t(x)).parent) chain.push_back(std::uint32_t(x));
     double scale = 1;
     for (auto it = chain.rbegin(); it != chain.rend(); ++it)
-      if (*it != e_.view_group) scale *= scene->nodes[*it][S::PropertyId::StrokeScale][0];
+      if (*it != e_.view_group) scale *= scene->node(*it)[S::PropertyId::StrokeScale][0];
     const double width = n[S::PropertyId::StrokeWidth][0] * scale;
     const double alpha = n[S::PropertyId::StrokeOpacity][0];
     if (!stroke_shows(width, alpha)) return;
     double z = 1;
     if (e_.view_group != kWorldFrame) {
-      const Mat4& v = scene->nodes[e_.view_group].world;
+      const Mat4& v = scene->node(e_.view_group).world;
       z = std::hypot(v[0], v[1]);
     }
     const Mat4& world = n.world;
@@ -448,7 +486,7 @@ class Realizer {
   /// and narrowed once. True when the decision is Rebased (the draws written, culled or empty);
   /// false for the plain form. `fill` and `stroke`: the alphas of the draws that show.
   bool rebased_draws(const EvaluatedNode& n, std::uint32_t i, const Mat4& transform,
-                     std::vector<std::unique_ptr<S::Draw2DT>>& out, EvaluatedScene& scene, std::optional<float> fill,
+                     std::vector<std::unique_ptr<S::Draw2DT>>& out, const StepScene& scene, std::optional<float> fill,
                      std::optional<float> stroke, float width, float opacity) const {
     RebaseInput in;
     std::shared_ptr<const EvaluatedPath> cut;  // a clipped plot's, held while it is read
@@ -546,7 +584,7 @@ class Realizer {
   /// identity for the screen). `scene`, for an overlay draw: the state whose relative()
   /// gives a node under the view group its scene map (Draw2D.scene_map).
   void draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, const Mat4& transform,
-             std::vector<std::unique_ptr<S::Draw2DT>>& out, EvaluatedScene* scene = nullptr) const {
+             std::vector<std::unique_ptr<S::Draw2DT>>& out, const StepScene* scene = nullptr) const {
     if (!opacity_shows(n.opacity)) return;
     if (prep(i).lattice) return lattice(n, i, out, scene);
     const float opacity = f32(clamp01(n.opacity));
@@ -613,46 +651,93 @@ class Realizer {
     }
   }
 
-  std::unique_ptr<S::OverlaySectionT> overlay() const {
-    auto o = std::make_unique<S::OverlaySectionT>();
+  /// Per node, whether no step of its evaluation ran again after the first shutter step
+  /// (static_path.cpp evaluate_steps), so that its values, and its ancestors' that its draws read,
+  /// are the first step's bit for bit at every step. Empty, none held, for one scene and under
+  /// the reference path, which shares nothing. Left out: a lattice, which reads the view group's
+  /// world whether or not it is an ancestor; and a clipped curve while clip reuse is off, which
+  /// then cuts at every step (set_clip_reuse).
+  std::vector<char> held_nodes() const {
+    std::vector<char> held;
+    if (reference_ || steps() < 2) return held;
+    held.assign(e_.nodes.size(), 1);
+    for (std::uint32_t s : steps_.rerun) held[e_.order[s].node] = 0;  // evaluate_steps' own list
+    const bool clip_reuse = g_clip_reuse.load(std::memory_order_relaxed);
+    for (std::uint32_t i = 0; i < held.size(); ++i)
+      if (prep(i).lattice || (prep(i).clipped_curve && !clip_reuse)) held[i] = 0;
+    return held;
+  }
+
+  /// The overlay's steps, written into `frame`'s tree. A held node (held_nodes) draws at a later
+  /// step what it drew at step 0: the same objects (FrameObjects::borrow), the same curves
+  /// unresolved at that step's time, and the same K5.d counts, as draws() would give again.
+  void overlay(FrameObjects& frame) const {
+    frame.release();  // a section already in `frame` gives its borrowed slots back before it goes
+    frame.tree().overlay = std::make_unique<S::OverlaySectionT>();
+    S::OverlaySectionT* const o = frame.tree().overlay.get();
     std::vector<std::vector<std::uint8_t>> encodings;
     const std::size_t first = unresolved_.size();
-    for (EvaluatedScene& sc : scenes_) {
-      auto step = std::make_unique<S::OverlayStepT>();
-      paint(sc, e_.roots, [&](std::uint32_t i) {
-        if (prep(i).draws_2d() && prep(i).embedding == S::Embedding::Screen)
-          draws(sc.nodes[i], i, sc.time, sc.nodes[i].world, step->draws, &sc);
+    const std::vector<char> held_node = held_nodes();
+    struct AtFirst {  // a held node's draws at step 0, and what drawing them counted
+      std::uint32_t begin = 0, end = 0;
+      std::uint64_t rebased = 0, culled = 0, switched = 0;
+      bool drawn = false, unresolved = false;
+    };
+    std::vector<AtFirst> at_first(held_node.size());
+    for (std::size_t k = 0; k < steps_.size(); ++k) {
+      const StepScene sc = steps_.step(k);
+      o->steps.push_back(std::make_unique<S::OverlayStepT>());
+      S::OverlayStepT& step = *o->steps.back();
+      paint(k, e_.roots, [&](std::uint32_t i) {
+        if (!prep(i).draws_2d() || prep(i).embedding != S::Embedding::Screen) return;
+        const EvaluatedNode& n = steps_.node(k, i);
+        if (held_node.empty() || !held_node[i]) return draws(n, i, sc.time, n.world, step.draws, &sc);
+        AtFirst& a = at_first[i];
+        if (k == 0) {
+          const std::size_t begin = step.draws.size(), unresolved = unresolved_.size();
+          const std::uint64_t rebased = rebased_, culled = culled_, switched = switched_;
+          draws(n, i, sc.time, n.world, step.draws, &sc);
+          a = {std::uint32_t(begin), std::uint32_t(step.draws.size()), rebased_ - rebased, culled_ - culled,
+               switched_ - switched, true, unresolved_.size() != unresolved};
+        } else if (a.drawn) {
+          for (std::uint32_t d = a.begin; d < a.end; ++d) frame.borrow(k, d);
+          if (a.unresolved) unresolved_.emplace_back(i, sc.time);
+          rebased_ += a.rebased, culled_ += a.culled, switched_ += a.switched;
+        } else {  // not reached at step 0 (paint skipped it): drawn as its own
+          draws(n, i, sc.time, n.world, step.draws, &sc);
+        }
       });
       if (reference_ && steps() > 1) {
         flatbuffers::FlatBufferBuilder fbb;
         fbb.ForceDefaults(true);
-        fbb.Finish(S::OverlayStep::Pack(fbb, step.get()));
+        fbb.Finish(S::OverlayStep::Pack(fbb, &step));
         encodings.push_back(ir::canonical_encoding(ir::object_of<S::OverlayStep>(),
                                                    *flatbuffers::GetRoot<flatbuffers::Table>(fbb.GetBufferPointer())));
       }
-      o->steps.push_back(std::move(step));
     }
     const bool held =
         reference_ ? std::all_of(encodings.begin(), encodings.end(), [&](const auto& e) { return e == encodings[0]; })
                    : std::all_of(o->steps.begin() + 1, o->steps.end(),
                                  [&](const auto& step) { return same_step(*step, *o->steps[0]); });
-    if (held) o->steps.resize(1);
+    if (held) {
+      frame.release();
+      o->steps.resize(1);
+    }
     // A held frame's one scene stands for every shutter step: the curves its draws
     // read unresolved are so at each step's time, as the reference path names them.
     const std::size_t last = unresolved_.size();
-    for (std::size_t k = scenes_.size(); k < times_.size(); ++k)
+    for (std::size_t k = steps_.size(); k < times_.size(); ++k)
       for (std::size_t u = first; u < last; ++u) {
         const std::uint32_t node = unresolved_[u].first;
         unresolved_.emplace_back(node, times_[k]);
       }
-    return o;
   }
 
   // -- Tier 1 ---------------------------------------------------------------------
 
   std::unique_ptr<S::Tier1SectionT> tier1() const {
     auto t = std::make_unique<S::Tier1SectionT>();
-    const EvaluatedScene& s0 = scenes_[0];
+    const EvaluatedScene& s0 = steps_.scenes[0];
     for (std::uint32_t i = 0; i < e_.nodes.size(); ++i) {
       const NodePrep& p = prep(i);
       const EvaluatedNode& n = s0.nodes[i];
@@ -692,7 +777,7 @@ class Realizer {
 
   std::unique_ptr<S::Tier1DrawT> draw3d(std::uint32_t i) const {
     const NodePrep& p = prep(i);
-    const EvaluatedNode& n = scenes_[0].nodes[i];
+    const EvaluatedNode& n = steps_.scenes[0].nodes[i];
     const float alpha = f32(clamp01(n.opacity));
     if (!(alpha > 0)) return nullptr;
     auto d = std::make_unique<S::Tier1DrawT>();
@@ -708,7 +793,7 @@ class Realizer {
       g.outputs.assign(k.outputs.begin(), k.outputs.end());
       g.leaf_count = std::uint32_t(k.leaves.size());
       std::vector<std::vector<float>> slices;
-      for (const EvaluatedScene& sc : scenes_) {
+      for (const EvaluatedScene& sc : steps_.scenes) {  // each step's own time and reads
         std::vector<float> slice;
         for (std::uint32_t leaf : k.leaves)
           slice.push_back(f32(leaf == kTimeLeaf          ? FrameGrid::seconds(sc.time)
@@ -758,10 +843,10 @@ class Realizer {
   /// An in-world card: its root's plane per step, and the 2D content on it at step 0
   /// in plane units.
   std::unique_ptr<S::InWorldCardT> card(std::uint32_t root) const {
-    const EvaluatedScene& s0 = scenes_[0];
+    const EvaluatedScene& s0 = steps_.scenes[0];
     auto c = std::make_unique<S::InWorldCardT>();
     const std::uint32_t self[1] = {root};
-    paint(s0, self, [&](std::uint32_t i) {
+    paint(0, self, [&](std::uint32_t i) {
       if (prep(i).draws_2d() && prep(i).card == std::int32_t(root))
         draws(s0.nodes[i], i, s0.time, in_card_frame(s0, i, root), c->draws);
     });
@@ -789,10 +874,10 @@ class Realizer {
     }
     const std::uint32_t cam = std::uint32_t(e_.camera);
     const NodePrep& p = prep(cam);
-    v->exposure_ev100 = f32(scenes_[0].nodes[cam][S::PropertyId::ExposureEv100][0]);
+    v->exposure_ev100 = f32(steps_.scenes[0].nodes[cam][S::PropertyId::ExposureEv100][0]);
     std::vector<std::unique_ptr<S::CameraStepT>> steps;
-    for (const EvaluatedScene& sc : scenes_) {
-      const EvaluatedNode& n = sc.nodes[cam];
+    for (std::size_t k = 0; k < steps_.size(); ++k) {
+      const EvaluatedNode& n = steps_.node(k, cam);
       auto step = std::make_unique<S::CameraStepT>();
       step->view_from_world = std::make_unique<S::Mat4f>(mat4f(inverse(relative(n.world))));
       step->projection = p.projection;
@@ -822,9 +907,10 @@ class Realizer {
   const SceneEvaluator::Impl& e_;
   const bool reference_;
   const std::span<const std::int64_t> times_;
-  // Mutable for relative()'s products (EvaluatedScene::in_frame), which draws() keeps in the
-  // step's own scene: one Realizer per realize() call, on one thread, as cuts_.
-  mutable std::vector<EvaluatedScene> scenes_;
+  // The frame's steps (FrameSteps: a later step owns only the nodes it ran again). Mutable for
+  // relative()'s products (EvaluatedScene::in_frame), which draws() keeps in the step's own
+  // scene: one Realizer per realize() call, on one thread, as cuts_.
+  mutable FrameSteps steps_;
   mutable std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;  // run()'s, by draws()
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
@@ -853,6 +939,10 @@ std::atomic<bool> g_static_path{true};
 constexpr std::int64_t kReferenceEvery = 1;
 bool reference_checked(std::int64_t frame) { return kReferenceEvery == 1 || frame % kReferenceEvery == 0; }
 
+/// About what one overlay draw by a resource's hash packs to, with its stroke (a transform, a
+/// paint, the hash and their tables): the builder's first size per draw (realize).
+constexpr std::size_t kPackedDrawBytes = 160;
+
 /// A frame realized and serialized, or the curves it read unresolved.
 struct Realized {
   std::vector<std::uint8_t> bytes;
@@ -863,15 +953,21 @@ struct Realized {
 
 Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference) {
   const Realizer realizer(e, times, reference);
-  const auto snapshot = realizer.run();
+  FrameObjects frame;  // its borrowed slots are null once it goes: only the packed bytes leave
+  realizer.run(frame);
+  const S::FrameSnapshotT* const snapshot = &frame.tree();
   Realized out;
   out.unresolved = realizer.unresolved();
   out.rebase = realizer.rebase_counts();
   out.switched = realizer.switched_count();
   if (!out.unresolved.empty()) return out;
-  flatbuffers::FlatBufferBuilder fbb(4096);
+  // Sized for the overlay's draws, which are most of a large frame, so that the builder seldom
+  // grows (each growth copies what it holds); its size does not change a byte it writes.
+  std::size_t size = 4096;
+  for (const auto& step : snapshot->overlay->steps) size += kPackedDrawBytes * step->draws.size();
+  flatbuffers::FlatBufferBuilder fbb(size);
   fbb.ForceDefaults(true);
-  fbb.Finish(S::FrameSnapshot::Pack(fbb, snapshot.get()));
+  fbb.Finish(S::FrameSnapshot::Pack(fbb, snapshot));
   out.bytes.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
   return out;
 }

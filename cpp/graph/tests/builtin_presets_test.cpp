@@ -67,7 +67,7 @@ TEST(BuiltinPresets, NamesAndSettingsEqualThePresentRegistrys) {
   EXPECT_FALSE(differences("p", "setting", {{"a", "1"}}, {{"a", "2"}}).empty());
   for (const std::string& name : names) {
     auto old = rhi::builtinPreset(name, present);
-    auto now = builtin_preset(name, fresh);
+    auto now = builtin_preset(name, *fresh.freeze());
     ASSERT_TRUE(old) << name;
     ASSERT_TRUE(now) << "preset '" << name << "' is built in to cpp/rhi and not to cpp/graph";
     ASSERT_TRUE(old->settings && now->settings) << name;

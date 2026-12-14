@@ -1,0 +1,121 @@
+load 15.59
+
+== sin default axes: full sampling 229 points in 1 runs; tolerance 0.0165 px
+  end of the visible part vs the release's end (px; ends inside the frame only): worst over k/240 | at | worst at registered
+    param           0.0065 | 0.9916666666666667 | 0.0000   (n=240)
+    param_lerp      0.0095 | 0.44166666666666665 | 0.0045   (n=240)
+    uniform         0.0065 | 0.9916666666666667 | 0.0000   (n=240)
+    proportion     28.5146 | 0.4666666666666667 | 7.0492   (n=240)
+    arclength      10.1818 | 0.6375 | 7.3610   (n=240)
+    trunk           0.0065 | 0.008333333333333333 | 0.0000   (n=240)
+  whole visible curve vs the release's partial curve, Hausdorff inside |y|<=4.6 (px): worst | at | registered
+    param           0.0075 | 1.0 | 0.0075  (nan 0)
+    trunk           0.0125 | 0.6708333333333333 | 0.0082  (nan 0)
+    proportion     28.5146 | 0.4666666666666667 | 7.0492  (nan 0)
+    arclength      10.1818 | 0.6375 | 7.3610  (nan 0)
+  parameter cut vs trunk's own frame (Hausdorff, px): worst 0.01246 at 0.6708333333333333; registered 0.00755; ends differ by at most 2.67e-15 units
+
+== x^2 foundation axes (workload arm): full sampling 164 points in 1 runs; tolerance 0.0165 px
+  end of the visible part vs the release's end (px; ends inside the frame only): worst over k/240 | at | worst at registered
+    param           0.0364 | 0.9916666666666667 | 0.0000   (n=240)
+    param_lerp      0.0353 | 0.008333333333333333 | 0.0059   (n=240)
+    uniform         0.0364 | 0.9916666666666667 | 0.0000   (n=240)
+    proportion    123.6703 | 0.42916666666666664 | 115.9941   (n=240)
+    arclength      94.7534 | 0.55 | 93.7845   (n=240)
+    trunk           0.0364 | 0.9916666666666667 | 0.0000   (n=240)
+  whole visible curve vs the release's partial curve, Hausdorff inside |y|<=4.6 (px): worst | at | registered
+    param           0.0364 | 0.9916666666666667 | 0.0359  (nan 0)
+    trunk           0.0369 | 0.6291666666666667 | 0.0368  (nan 0)
+    proportion    123.6703 | 0.42916666666666664 | 115.9941  (nan 0)
+    arclength      94.7534 | 0.55 | 93.7845  (nan 0)
+  parameter cut vs trunk's own frame (Hausdorff, px): worst 0.00822 at 0.5166666666666667; registered 0.00811; ends differ by at most 2.51e-15 units
+
+== sin, short last curve: full sampling 229 points in 1 runs; tolerance 0.0165 px
+  end of the visible part vs the release's end (px; ends inside the frame only): worst over k/240 | at | worst at registered
+    param           0.0799 | 0.9916666666666667 | 0.0000   (n=240)
+    param_lerp      0.0797 | 0.9916666666666667 | 0.0045   (n=240)
+    uniform         0.7945 | 0.9791666666666666 | 0.6193   (n=240)
+    proportion     28.8384 | 0.4666666666666667 | 7.6540   (n=240)
+    arclength      10.6696 | 0.6375 | 7.4376   (n=240)
+    trunk           0.0799 | 0.9916666666666667 | 0.0000   (n=240)
+  whole visible curve vs the release's partial curve, Hausdorff inside |y|<=4.6 (px): worst | at | registered
+    param           0.0799 | 0.9916666666666667 | 0.0075  (nan 0)
+    trunk           0.0799 | 0.9916666666666667 | 0.0082  (nan 0)
+    proportion     28.8384 | 0.4666666666666667 | 7.6540  (nan 0)
+    arclength      10.6696 | 0.6375 | 7.4376  (nan 0)
+  parameter cut vs trunk's own frame (Hausdorff, px): worst 0.01225 at 0.6708333333333333; registered 0.00786; ends differ by at most 2.67e-15 units
+
+== tan, no breaks declared: full sampling 733 points in 3 runs; tolerance 0.0165 px
+  end of the visible part vs the release's end (px; ends inside the frame only): worst over k/240 | at | worst at registered
+    param         201.1603 | 0.275 | 0.0000   (n=210)
+    param_lerp    201.1660 | 0.275 | 0.0041   (n=210)
+    uniform       201.1603 | 0.275 | 0.0000   (n=210)
+    proportion    393.7449 | 0.35 | 161.2034   (n=146)
+    arclength       0.0001 | 0.5 | 0.0001   (n=2)
+    trunk         201.1603 | 0.275 | 0.0000   (n=210)
+  whole visible curve vs the release's partial curve, Hausdorff inside |y|<=4.6 (px): worst | at | registered
+    param        2866.2724 | 0.7875 | 2845.0852  (nan 0)
+    trunk        2866.2724 | 0.7791666666666667 | 2845.0852  (nan 0)
+    proportion   2866.2724 | 0.8416666666666667 | 2845.0852  (nan 0)
+    arclength    2866.2724 | 0.9958333333333333 | 2866.2724  (nan 0)
+  parameter cut vs trunk's own frame (Hausdorff, px): worst 0.00822 at 0.9791666666666666; registered 0.00814; ends differ by at most 7.75e-13 units
+
+== tan, breaks declared: full sampling 733 points in 3 runs; tolerance 0.0165 px
+  end of the visible part vs the release's end (px; ends inside the frame only): worst over k/240 | at | worst at registered
+    param         408.5107 | 0.44166666666666665 | 0.0000   (n=58)
+    param_lerp    408.5084 | 0.5583333333333333 | 0.0015   (n=58)
+    uniform       413.3007 | 0.5583333333333333 | 4.4908   (n=58)
+    proportion    473.7474 | 0.43333333333333335 | 4.4908   (n=58)
+    arclength       4.4907 | 0.5 | 4.4907   (n=2)
+    trunk         408.5107 | 0.44166666666666665 | 0.0000   (n=58)
+  whole visible curve vs the release's partial curve, Hausdorff inside |y|<=4.6 (px): worst | at | registered
+    param        2845.0852 | 1.0 | 2845.0852  (nan 0)
+    trunk        2845.0852 | 0.23333333333333334 | 2845.0852  (nan 0)
+    proportion   2845.0852 | 1.0 | 2845.0852  (nan 0)
+    arclength    2845.0852 | 1.0 | 2845.0852  (nan 0)
+  parameter cut vs trunk's own frame (Hausdorff, px): worst 0.00822 at 0.9333333333333333; registered 0.00807; ends differ by at most 1.2e-10 units
+
+== tan, breaks declared, dt 0.1: full sampling 733 points in 3 runs; tolerance 0.0165 px
+  end of the visible part vs the release's end (px; ends inside the frame only): worst over k/240 | at | worst at registered
+    param          27.7683 | 0.2125 | 0.0038   (n=220)
+    param_lerp     27.6952 | 0.2125 | 0.0048   (n=220)
+    uniform       176.7456 | 0.7958333333333333 | 18.8492   (n=210)
+    proportion    409.0247 | 0.35 | 179.4348   (n=146)
+    arclength       4.4907 | 0.5 | 4.4907   (n=2)
+    trunk          27.7683 | 0.2125 | 0.0038   (n=220)
+  whole visible curve vs the release's partial curve, Hausdorff inside |y|<=4.6 (px): worst | at | registered
+    param         158.3254 | 1.0 | 158.3254  (nan 0)
+    trunk         158.3255 | 0.2375 | 158.3254  (nan 0)
+    proportion   1777.0451 | 0.2 | 179.4348  (nan 0)
+    arclength     661.8382 | 0.25833333333333336 | 537.8324  (nan 0)
+  parameter cut vs trunk's own frame (Hausdorff, px): worst 0.00822 at 0.5375; registered 0.00807; ends differ by at most 2.68e-14 units
+
+== 1/x, break declared: full sampling 466 points in 2 runs; tolerance 0.0165 px
+  end of the visible part vs the release's end (px; ends inside the frame only): worst over k/240 | at | worst at registered
+    param         380.7121 | 0.7083333333333334 | 0.0000   (n=165)
+    param_lerp    380.7058 | 0.2916666666666667 | 0.0025   (n=165)
+    uniform       380.7121 | 0.2916666666666667 | 0.0000   (n=165)
+    proportion    385.3442 | 0.6666666666666666 | 203.9527   (n=149)
+    arclength       0.0000 | 1.0 | 0.0000   (n=1)
+    trunk         380.7121 | 0.7083333333333334 | 0.0000   (n=165)
+  whole visible curve vs the release's partial curve, Hausdorff inside |y|<=4.6 (px): worst | at | registered
+    param       10125000033.7500 | 0.5 | 10125000033.7500  (nan 0)
+    trunk       10125000033.7500 | 0.5 | 10125000033.7500  (nan 0)
+    proportion  62352573120.0000 | 0.5 | 62352573120.0000  (nan 0)
+    arclength   10125000033.7500 | 0.5 | 10125000033.7500  (nan 0)
+  parameter cut vs trunk's own frame (Hausdorff, px): worst 0.00823 at 0.4375; registered 0.00790; ends differ by at most 6.12e+08 units
+
+== exp(x) steep: full sampling 164 points in 1 runs; tolerance 0.0165 px
+  end of the visible part vs the release's end (px; ends inside the frame only): worst over k/240 | at | worst at registered
+    param           0.1817 | 0.9916666666666667 | 0.0009   (n=240)
+    param_lerp      0.1759 | 0.9916666666666667 | 0.0073   (n=240)
+    uniform         0.1817 | 0.9916666666666667 | 0.0009   (n=240)
+    proportion    120.4709 | 0.375 | 103.8900   (n=240)
+    arclength     107.1674 | 0.7125 | 106.2215   (n=240)
+    trunk           0.1817 | 0.9916666666666667 | 0.0009   (n=240)
+  whole visible curve vs the release's partial curve, Hausdorff inside |y|<=4.6 (px): worst | at | registered
+    param           0.1817 | 0.9916666666666667 | 0.0556  (nan 0)
+    trunk           0.1817 | 0.9916666666666667 | 0.0556  (nan 0)
+    proportion    120.4709 | 0.375 | 103.8900  (nan 0)
+    arclength     107.1674 | 0.7125 | 106.2215  (nan 0)
+  parameter cut vs trunk's own frame (Hausdorff, px): worst 0.00821 at 0.8083333333333333; registered 0.00807; ends differ by at most 2.66e-15 units

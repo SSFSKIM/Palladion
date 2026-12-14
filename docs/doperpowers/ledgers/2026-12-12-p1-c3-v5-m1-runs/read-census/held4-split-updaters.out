@@ -1,0 +1,41 @@
+FILES COUNTED WITH THEIR COPIES
+label: a run of each core scene through the pinned release, with head 1's deciders mirrored on Manim objects, not a compile through the SDK; the split a run at held4's head (deciders ['python/palladion/animation/updaters.py at 1716b4b70'])
+core scenes 557; with an author updater (held4) 557
+
+######## bucket K
+per author updater (each updater's own reads, by held4's site):
+   c               192 updaters     4 scenes (a scene's class the worst of its updaters')
+   a               681 updaters    90 scenes (a scene's class the worst of its updaters')
+   b-served       1530 updaters   281 scenes (a scene's class the worst of its updaters')
+   b-refused       334 updaters   181 scenes (a scene's class the worst of its updaters')
+   off-table         0 updaters     0 scenes (a scene's class the worst of its updaters')
+   unclassified      0 updaters     0 scenes (a scene's class the worst of its updaters')
+   unclassified (held4 raised)     6 updaters     1 scenes (a scene's class the worst of its updaters')
+   (c) traced, by bake class were head 1 to refuse it (updaters): {'b-served': 93, 'a': 97, 'b-refused': 2}
+   b-served updaters by row (an updater once per row): {'3e': 1394, '3': 1393, '1': 1317, '7': 491, 'rule 4 narrow a': 111, '1 (8: frame 0)': 110, '2': 24, '5': 24, '2b': 9, 'rule 4 narrow b': 2, '5 (8: frame 0)': 1}
+   b-refused updaters by refusing row or rule: {'rule 2': 122, 'clock (unpinned)': 104, 'rule 4 narrow e': 59, 'phase other': 32, 'rule 3': 29, 'rule 4 narrow d': 24, '3e': 2, '4': 1}
+   clock readers (b-refused, row 'clock (unpinned)'), by source: {' rider': 104}
+   sites with no recorded read, counted (a): 165 updaters
+   approximation: 1522 author updaters sit on a site shared with another in the same scene
+   off-table: 0 updaters
+   unclassified: 1
+      (('apchem-u5c01-rates-rate-law', 'scenes.py', 'S07_TempCatalyst'), '-', 'held4 raised: ValueError: zip() argument 2 is shorter than argument 1')
+
+######## buckets K or R
+per author updater (each updater's own reads, by held4's site):
+   c               192 updaters     4 scenes (a scene's class the worst of its updaters')
+   a               516 updaters    68 scenes (a scene's class the worst of its updaters')
+   b-served       1684 updaters   301 scenes (a scene's class the worst of its updaters')
+   b-refused       345 updaters   183 scenes (a scene's class the worst of its updaters')
+   off-table         0 updaters     0 scenes (a scene's class the worst of its updaters')
+   unclassified      0 updaters     0 scenes (a scene's class the worst of its updaters')
+   unclassified (held4 raised)     6 updaters     1 scenes (a scene's class the worst of its updaters')
+   (c) traced, by bake class were head 1 to refuse it (updaters): {'b-served': 92, 'a': 97, 'b-refused': 3}
+   b-served updaters by row (an updater once per row): {'3': 1416, '3e': 1411, '1': 1308, '7': 486, 'rule 4 narrow a': 421, '1 (8: frame 0)': 110, '2': 50, '5': 50, '2b': 9, 'rule 4 narrow b': 2, '5 (8: frame 0)': 1}
+   b-refused updaters by refusing row or rule: {'rule 2': 127, 'clock (unpinned)': 104, 'rule 3': 63, 'rule 4 narrow e': 59, 'phase other': 34, 'rule 4 narrow d': 24, 'rule 4 narrow f': 8, '4': 3, '3e': 2}
+   clock readers (b-refused, row 'clock (unpinned)'), by source: {' rider': 104}
+   sites with no recorded read, counted (a): 165 updaters
+   approximation: 1522 author updaters sit on a site shared with another in the same scene
+   off-table: 0 updaters
+   unclassified: 1
+      (('apchem-u5c01-rates-rate-law', 'scenes.py', 'S07_TempCatalyst'), '-', 'held4 raised: ValueError: zip() argument 2 is shorter than argument 1')

@@ -18,6 +18,7 @@
 #include <functional>
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -63,31 +64,14 @@ struct TuningField {
   std::vector<std::uint64_t> sweep;
 };
 
-class Registry {
+/// What a registry holds, read-only: the readers of RegistrySnapshot and Registry. Its items (kinds, implementations,
+/// forms, tuning fields, fused forms) are immutable once registered and shared, by pointer, between a builder and
+/// every snapshot made from it, so a snapshot made from another plus a package's items copies pointers only.
+class RegistryContent {
  public:
-  /// Each refuses, with the reason in `error` and nothing registered: a kind that is not well formed or whose id is
-  /// taken; an implementation of a kind not registered, with an empty or taken id, with no class, on a class the
-  /// schema does not name (named_class), or joining a group that a registered fused form replaces with a module that
-  /// lacks the noContract mark; a line on a class the schema does not name, for a kind or class that already has one,
-  /// that is empty, or that names a group with no member registered for the class; a
-  /// tuning field with an empty or taken name, no default or no sweep.
-  bool add_kind(NodeKind k, std::string* error = nullptr);
-  bool add_implementation(Implementation i, std::string* error = nullptr);
-  bool prefer(std::string_view kind, gpu::DeviceClass c, std::initializer_list<std::string_view> groups,
-              std::string* error = nullptr);
-  bool add_tuning(TuningField f, std::string* error = nullptr);
-  /// A form: refused when its id is empty or taken, it has no component, a texture component has no format or a byte
-  /// component no record size, or a surface form has a byte component.
-  bool add_form(Form f, std::string* error = nullptr);
-  /// A fused form: refused when its id is empty or taken, its chain has fewer than two links, a link names a kind not
-  /// registered or a group with no member, it runs on no class, a link after the first names a port its kind has not or
-  /// a list port, or any shader module of it or of a member of a group it replaces lacks the layer's noContract mark
-  /// (fusion's fourth condition: a module from any builder but the layer's shader tool has none). Register it after the
-  /// members of the groups it replaces.
-  bool add_fused(FusedForm f, std::string* error = nullptr);
-
   const NodeKind* kind(std::string_view id) const;
-  const std::vector<Implementation>& implementations() const { return implementations_; }
+  /// Every implementation, in registration order.
+  const std::vector<std::shared_ptr<const Implementation>>& implementations() const { return implementations_; }
   /// The members of a kind's identity group, in registration order.
   std::vector<const Implementation*> members(std::string_view kind, std::string_view group) const;
   /// Every kind with an implementation, sorted.
@@ -106,18 +90,75 @@ class Registry {
   /// scene form, ports with their types and flags, parameters with their types and which are shape, ids port, identity
   /// input, entity rule, reuse and stochastic flag, and of its functions whether each is there), every implementation's
   /// kind, id, group, classes, needs' names, forms and modules (id and marks), every form, every fused form, every
-  /// tuning field's name, in registration order. The plan's memo is keyed by it, so an opened package's fused forms make new plans. The
-  /// functions themselves are code of the engine build, which the render epoch holds.
+  /// tuning field's name, in registration order. The plan's memo is keyed by it, so the plans of two snapshots never
+  /// mix. The functions themselves are code of the engine build, which the render epoch holds.
   const ir::Hash& content_hash() const { return content_; }
+  /// How many items of each sort it holds (each an immutable item shared by pointer), and its preset lines (copied
+  /// with the snapshot: the one part of a registry a freeze copies by value).
+  struct Counts {
+    std::size_t kinds = 0, implementations = 0, forms = 0, tuning = 0, fused = 0, lines = 0;
+  };
+  Counts counts() const {
+    return {kinds_.size(), implementations_.size(), forms_.size(), tuning_.size(), fused_.size(), preferences_.size()};
+  }
+
+ protected:
+  friend class Pipelines;  // warms from the items themselves, held, as their identity (exec.h)
+  RegistryContent() = default;
+  std::map<std::string, std::shared_ptr<const NodeKind>, std::less<>> kinds_;
+  std::vector<std::shared_ptr<const Implementation>> implementations_;
+  std::vector<schema::ClassPreferenceT> preferences_;
+  std::map<std::string, std::shared_ptr<const TuningField>, std::less<>> tuning_;
+  std::map<std::string, std::shared_ptr<const Form>, std::less<>> forms_;
+  std::map<std::string, std::shared_ptr<const FusedForm>, std::less<>> fused_;
+  ir::Hash content_;
+};
+
+/// A registry as frames read it: an immutable value, its content hash computed once (Registry::freeze). Everything a
+/// frame does takes one: preset resolution (resolve_preset), lowering (lower, PlanMemo), warming (Pipelines::warm) and
+/// instantiation (InstanceContext::registry), so nothing on a frame's path can be handed the builder, which a package
+/// that opens changes. An instance holds the snapshot it was made against (Instance::registry), kept as long as the
+/// instance is (until every recording made from it is done: instance.h), and its retry uses that one, not the newest. Shared by const pointer across threads.
+class RegistrySnapshot final : public RegistryContent {
+ private:
+  friend class Registry;
+  RegistrySnapshot() = default;
+};
+
+/// The way a snapshot is made: registration (an Owner's work, off every frame's path). A builder starts empty or from
+/// a snapshot (a package's items on top of what the engine registered), and `freeze` makes the next snapshot, which
+/// shares every item it did not add; making it takes no lock a frame's path takes, and frames reading earlier snapshots
+/// go on reading them.
+class Registry : public RegistryContent {
+ public:
+  Registry() = default;
+  /// A builder holding what `base` holds, to extend it.
+  explicit Registry(const RegistrySnapshot& base) : RegistryContent(base) {}
+  /// The registry as it is now, as an immutable value.
+  std::shared_ptr<const RegistrySnapshot> freeze() const;
+
+  /// Each refuses, with the reason in `error` and nothing registered: a kind that is not well formed or whose id is
+  /// taken; an implementation of a kind not registered, with an empty or taken id, with no class, on a class the
+  /// schema does not name (named_class), declaring a pipeline from a module that is not one of its modules, or joining
+  /// a group that a registered fused form replaces with a module that lacks the noContract mark; a line on a class the
+  /// schema does not name, for a kind or class that already has one, that is empty, or that names a group with no
+  /// member registered for the class; a tuning field with an empty or taken name, no default or no sweep.
+  bool add_kind(NodeKind k, std::string* error = nullptr);
+  bool add_implementation(Implementation i, std::string* error = nullptr);
+  bool prefer(std::string_view kind, gpu::DeviceClass c, std::initializer_list<std::string_view> groups,
+              std::string* error = nullptr);
+  bool add_tuning(TuningField f, std::string* error = nullptr);
+  /// A form: refused when its id is empty or taken, it has no component, a texture component has no format or a byte
+  /// component no record size, or a surface form has a byte component.
+  bool add_form(Form f, std::string* error = nullptr);
+  /// A fused form: refused when its id is empty or taken, its chain has fewer than two links, a link names a kind not
+  /// registered or a group with no member, it runs on no class, a link after the first names a port its kind has not or
+  /// a port reading other frames (same-frame lists need one step or an explicit reduction), it declares a pipeline from
+  /// outside its modules, or a shader module of it or a member it replaces lacks the layer's noContract mark
+  /// (fusion's fourth condition). Register it after the members of the groups it replaces.
+  bool add_fused(FusedForm f, std::string* error = nullptr);
 
  private:
-  std::map<std::string, NodeKind, std::less<>> kinds_;
-  std::vector<Implementation> implementations_;
-  std::vector<schema::ClassPreferenceT> preferences_;
-  std::map<std::string, TuningField, std::less<>> tuning_;
-  std::map<std::string, Form, std::less<>> forms_;
-  std::map<std::string, FusedForm, std::less<>> fused_;
-  ir::Hash content_;
   void extend(const std::vector<std::uint8_t>& item);
 };
 

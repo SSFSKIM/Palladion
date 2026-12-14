@@ -5,7 +5,7 @@
 //                    [--memo-cap n | --no-memo] [--empty-memos]] [--frames a:b]
 //       Every frame's description against the snapshot of a second evaluator, byte for byte, and
 //       the two key partitions, on one worker or one per thread. Exits 0 when every run has
-//       differing 0, refused_one_side 0, split 0, merged 0, past_switch 0.
+//       differing 0, refused_one_side 0, split 0, merged 0.
 //   pld-scene keys <package> [--steps n] [--frames a:b]
 //       Per frame: its sections_digest and ir::frame_key, or the refusal.
 //   pld-scene edit <base> <edited> [--steps n] [--frames a:b]
@@ -24,6 +24,14 @@
 //       A measurement for a proposal, no form of the description: the list hash in the leaf form
 //       against a group hashed over its records' encodings (record_form, below). Frames N1 refuses
 //       are counted and not measured; with one, the run prints "complete": false and exits 1.
+//   pld-scene leaf-table <package> [--fill <package>] [--stroke <package>] [--frames a:b] [--rounds n]
+//                        [--check-only]
+//       A measurement, no form of the description: D18's table in draw2.v2 (leaf_table, below). The
+//       forms (a hash per draw; records 512 to a group; records g = 1, 2, 4, 8 to a leaf through the
+//       many-input routine, with and without each block count's remainder kept across windows; the
+//       built Leaf4Hasher) over the package's last list and its frames' change pattern, and with
+//       --fill and --stroke over lists mixing record sizes and the three-block-count order. Each
+//       form is checked against the public hash before anything is timed.
 //   pld-scene cost <package> [--steps n] [--frames a:b]
 //       Production (snapshot, and snapshot with ir::frame_key) beside N1's describe over the same
 //       frames in one run, with N1's steps run and records made per frame; the overlay step's cost
@@ -39,11 +47,15 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <numeric>
 #include <set>
 #include <string>
 #include <vector>
 
 #include <blake3.h>
+#if defined(__APPLE__)
+#include <pthread/qos.h>
+#endif
 
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
@@ -52,6 +64,8 @@
 #include "palladion/scene/frame_program.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/verify.h"
+#include "../src/blake3_many.h"
+#include "palladion/scene/leaf4.h"
 
 namespace {
 
@@ -155,8 +169,7 @@ int verify(const Args& a) {
     std::printf("%s\n", scene::summary(*r).c_str());
     for (const std::string& x : r->examples) std::printf("  %s\n", x.c_str());
     std::fflush(stdout);
-    // A frame past K5.d's switch fails the gate's run: no package the gate builds crosses it.
-    ok = ok && r->ok() && r->refused_past_switch == 0;
+    ok = ok && r->ok();
   }
   std::fflush(stdout);
   return ok ? 0 : 1;
@@ -362,12 +375,63 @@ int cost(const Args& a) {
   double first_ms = 0;  // the worker's first frame described: its scene copies and every varying record
   std::uint64_t overlay_ns = 0, hash_ns = 0, overlay_steps = 0, draws = 0;  // after the first frame
   std::uint64_t groups_hashed = 0, groups_all = 0;
+  std::uint64_t advance_ns = 0, by_class[3] = {};  // after the first frame: the steps, as a whole and by class
+  double made_after = 0;  // records made after the first frame
+  std::uint64_t frames_ns = 0, steps_after = 0, varies_ns = 0, sections_ns = 0;  // after the first frame (describe as timed)
   double list_ns = 0;  // a list of every draw made again from the last description, per overlay step
   double flat_ms = 0, l2_ms[3] = {}, one_ms[3] = {};  // the list hash's forms, per overlay step
   double leaf_ms = 0, bare_ms = 0, all_leaf_ms = 0, all_group_ms = 0, all_encode_ms = 0, one_leaf_ms = 0,
          one_group_ms = 0, one_encode_ms = 0, preimage_bytes = 0;  // proposals measured (below)
   std::size_t records = 0;
-  for (std::int64_t f = first; f < last; ++f) {
+  // Single frames after the first, apart from the average: the one that hashed the most leaves (a
+  // root mover's crossing: every group after its old place made again) and the slowest one.
+  struct OneFrame {
+    std::int64_t frame = -1;
+    double ms = 0, overlay_ms = 0, hash_ms = 0;
+    std::uint64_t leaves_hashed = 0, groups_hashed = 0, groups = 0, records_made = 0;
+  };
+  OneFrame most_leaves, slowest;
+  // The steps by class, timed one by one on a second worker (WorkerOptions::time_steps), with
+  // still_holds and its keeps_plain: a transform and a paint step of a node under the view group,
+  // and the rest, per frame after the first. The two workers take each frame in turn, in an order
+  // that alternates frame by frame, so a drift of the machine (a core's or a clock's) falls on both;
+  // each one's whole frame and advance are printed beside the other's, so a gap between them shows.
+  std::uint64_t timed_ns[3] = {}, timed_n[3] = {}, timed_frames = 0;
+  std::uint64_t range_header = 0, range_record = 0, range_ns = 0;  // compare.h's range tests, timed
+  std::uint64_t sh_n = 0, sh_ns = 0, kp_n = 0, kp_ns = 0;  // still_holds and its keeps_plain, timed
+  std::uint64_t tw_frames_ns = 0, tw_advance_ns = 0;      // the timed worker's frames after its first, whole
+  scene::WorkerOptions timed_options;
+  timed_options.time_steps = true;
+  scene::Worker tw(opened, timed_options);
+  bool tw_first = true;
+  const auto timed_frame = [&](std::int64_t f) {
+    ir::Diagnostics x;
+    const scene::WorkerCounts before = tw.counts();
+    const auto t0 = Clock::now();
+    const auto desc = tw.describe(f, steps, x);
+    const double dt = ms(t0);
+    if (!desc) return;
+    if (tw_first) {
+      tw_first = false;
+      return;
+    }
+    const scene::WorkerCounts after = tw.counts();
+    ++timed_frames;
+    tw_frames_ns += std::uint64_t(dt * 1e6);
+    tw_advance_ns += after.advance_ns - before.advance_ns;
+    for (int k = 0; k < 3; ++k) {
+      timed_ns[k] += after.steps_ns_by_class[k] - before.steps_ns_by_class[k];
+      timed_n[k] += after.steps_by_class[k] - before.steps_by_class[k];
+    }
+    range_header += after.range_header_tests - before.range_header_tests;
+    range_record += after.range_record_tests - before.range_record_tests;
+    range_ns += after.range_ns - before.range_ns;
+    sh_n += after.still_holds_calls - before.still_holds_calls;
+    sh_ns += after.still_holds_ns - before.still_holds_ns;
+    kp_n += after.keeps_plain_calls - before.keeps_plain_calls;
+    kp_ns += after.keeps_plain_ns - before.keeps_plain_ns;
+  };
+  const auto describing_frame = [&](std::int64_t f) {
     ir::Diagnostics x;
     const scene::WorkerCounts before = w.counts();
     const auto t0 = Clock::now();
@@ -375,7 +439,7 @@ int cost(const Args& a) {
     const double dt = ms(t0);
     if (!desc) {
       ++n1_refused;
-      continue;
+      return;
     }
     const scene::WorkerCounts after = w.counts();
     n1_ms += dt;
@@ -385,14 +449,40 @@ int cost(const Args& a) {
     maps_kept += after.scene_maps_kept - before.scene_maps_kept;
     if (described++ == 0) {
       first_ms = dt;
-      continue;
+      return;
     }
+    made_after += double(after.records_made - before.records_made);
+    steps_after += after.steps_run - before.steps_run;
+    varies_ns += after.varies_ns - before.varies_ns;
+    sections_ns += after.sections_ns - before.sections_ns;
+    const OneFrame one{f,
+                       dt,
+                       double(after.overlay_ns - before.overlay_ns) * 1e-6,
+                       double(after.overlay_hash_ns - before.overlay_hash_ns) * 1e-6,
+                       after.overlay_leaves_hashed - before.overlay_leaves_hashed,
+                       after.overlay_groups_hashed - before.overlay_groups_hashed,
+                       after.overlay_groups - before.overlay_groups,
+                       after.records_made - before.records_made};
+    if (most_leaves.frame < 0 || one.leaves_hashed > most_leaves.leaves_hashed) most_leaves = one;
+    if (slowest.frame < 0 || one.ms > slowest.ms) slowest = one;
     overlay_ns += after.overlay_ns - before.overlay_ns;
     hash_ns += after.overlay_hash_ns - before.overlay_hash_ns;
+    advance_ns += after.advance_ns - before.advance_ns;
+    frames_ns += std::uint64_t(dt * 1e6);
+    for (int k = 0; k < 3; ++k) by_class[k] += after.steps_by_class[k] - before.steps_by_class[k];
     groups_hashed += after.overlay_groups_hashed - before.overlay_groups_hashed;
     groups_all += after.overlay_groups - before.overlay_groups;
     overlay_steps += desc->overlay.size();
     for (const auto& step : desc->overlay) draws += step->draws.size();
+  };
+  for (std::int64_t f = first; f < last; ++f) {
+    if ((f - first) % 2 == 0) {
+      describing_frame(f);
+      timed_frame(f);
+    } else {
+      timed_frame(f);
+      describing_frame(f);
+    }
   }
   {
     // The list's own cost: every draw pointer of the last frame's overlay steps pushed into a new
@@ -414,36 +504,42 @@ int cost(const Args& a) {
       // 512 (the contract's) and 2,048, and L2 with one group hashed again (one record written in
       // place) at each. For the group size, on a host other than this one.
       constexpr std::size_t sizes[] = {128, scene::kLeafGroup, 2048};
+      // Each record's hash (draw2_hash, what M3 stored as its leaf), made beforehand as M3's were.
+      std::vector<std::vector<scene::Hash>> stored;
+      for (const auto& step : desc->overlay) {
+        stored.emplace_back();
+        for (const scene::Draw2* d : step->draws) stored.back().push_back(scene::draw2_hash(*d));
+      }
       std::vector<scene::Hash> groups;
-      const auto t_flat = [&](const scene::OverlayStep& st) {
+      const auto t_flat = [&](const std::vector<scene::Hash>& lv) {
         scene::Encoder e("palladion.scene.overlay-step.v1");
-        e.count(st.draws);
-        for (const scene::Draw2* d : st.draws) e.hash(d->leaf);
+        e.u64(lv.size());
+        for (const scene::Hash& h : lv) e.hash(h);
         sink += e.done().bytes[0];
       };
-      const auto t_l2 = [&](const scene::OverlayStep& st, std::size_t g) {
-        const auto leaf = [&](std::size_t i) -> const scene::Hash& { return st.draws[i]->leaf; };
-        sink += scene::list2_hash(scene::kOverlayStepDomain, st.draws.size(), leaf, nullptr, g).bytes[0];
+      const auto t_l2 = [&](const std::vector<scene::Hash>& lv, std::size_t g) {
+        const auto leaf = [&](std::size_t i) -> const scene::Hash& { return lv[i]; };
+        sink += scene::list2_hash(scene::kOverlayStepDomain, lv.size(), leaf, nullptr, g).bytes[0];
       };
-      const auto t_one = [&](const scene::OverlayStep& st, std::size_t g) {
-        const auto leaf = [&](std::size_t i) -> const scene::Hash& { return st.draws[i]->leaf; };
-        groups.assign(scene::leaf_groups(st.draws.size(), g), scene::Hash{});
+      const auto t_one = [&](const std::vector<scene::Hash>& lv, std::size_t g) {
+        const auto leaf = [&](std::size_t i) -> const scene::Hash& { return lv[i]; };
+        groups.assign(scene::leaf_groups(lv.size(), g), scene::Hash{});
         const auto t = Clock::now();
-        if (!groups.empty()) groups[0] = scene::leaf_group_hash(0, std::min(g, st.draws.size()), leaf);
-        sink += scene::list_root(scene::kOverlayStepDomain, st.draws.size(), groups).bytes[0];
+        if (!groups.empty()) groups[0] = scene::leaf_group_hash(0, std::min(g, lv.size()), leaf);
+        sink += scene::list_root(scene::kOverlayStepDomain, lv.size(), groups).bytes[0];
         return ms(t);
       };
       const int hreps = 10;
       for (int r = 0; r < hreps; ++r)
-        for (const auto& step : desc->overlay) {
+        for (const auto& lv : stored) {
           auto t1 = Clock::now();
-          t_flat(*step);
+          t_flat(lv);
           flat_ms += ms(t1);
           for (std::size_t v = 0; v < 3; ++v) {
             t1 = Clock::now();
-            t_l2(*step, sizes[v]);
+            t_l2(lv, sizes[v]);
             l2_ms[v] += ms(t1);
-            one_ms[v] += t_one(*step, sizes[v]);
+            one_ms[v] += t_one(lv, sizes[v]);
           }
         }
       const double per = hreps * double(desc->overlay.size());
@@ -461,7 +557,7 @@ int cost(const Args& a) {
       std::vector<std::size_t> pre_at;
       for (const scene::Draw2* d : draws) {
         scene::Bytes pre;
-        scene::draw2_leaf(*d, &pre);
+        scene::draw2_hash(*d, &pre);
         pre_at.push_back(pre_all.size());
         pre_all.insert(pre_all.end(), pre.begin(), pre.end());
       }
@@ -504,7 +600,7 @@ int cost(const Args& a) {
       const auto leaf_of = [&](std::size_t i) -> const scene::Hash& { return leaves[i]; };
       for (int r = 0; r < hreps; ++r) {
         auto t = Clock::now();
-        for (const scene::Draw2* d : draws) sink += scene::draw2_leaf(*d).bytes[0];
+        for (const scene::Draw2* d : draws) sink += scene::draw2_hash(*d).bytes[0];
         leaf_ms += ms(t);
         t = Clock::now();
         for (std::size_t i = 0; i < n; ++i) {
@@ -518,7 +614,7 @@ int cost(const Args& a) {
         bare_ms += ms(t);
         // (a) every record remade.
         t = Clock::now();
-        for (std::size_t i = 0; i < n; ++i) leaves[i] = scene::draw2_leaf(*draws[i]);
+        for (std::size_t i = 0; i < n; ++i) leaves[i] = scene::draw2_hash(*draws[i]);
         sink += scene::list2_hash(scene::kOverlayStepDomain, n, leaf_of).bytes[0];
         all_leaf_ms += ms(t);
         t = Clock::now();
@@ -528,7 +624,7 @@ int cost(const Args& a) {
         // (b) one record changed: record 0 (an empty list has none).
         if (n == 0) continue;
         t = Clock::now();
-        leaves[0] = scene::draw2_leaf(*draws[0]);
+        leaves[0] = scene::draw2_hash(*draws[0]);
         gh[0] = scene::leaf_group_hash(0, std::min(n, scene::kLeafGroup), leaf_of);
         sink += scene::list_root(scene::kOverlayStepDomain, n, gh).bytes[0];
         one_leaf_ms += ms(t);
@@ -543,6 +639,88 @@ int cost(const Args& a) {
       records = n;
       preimage_bytes = n ? double(pre_all.size()) / double(n) : 0.0;
     }
+  }
+  // The clock's own cost per read, taken out of each timed step.
+  double clock_ns = 0;
+  {
+    constexpr int kReads = 1 << 16;
+    const auto c0 = Clock::now();
+    for (int r = 0; r < kReads; ++r) sink += std::uint64_t(Clock::now().time_since_epoch().count() & 1);
+    clock_ns = std::chrono::duration<double, std::nano>(Clock::now() - c0).count() / kReads;
+  }
+  const auto per_frame = [&](double v) { return timed_frames ? v / double(timed_frames) : 0.0; };
+  const auto step_ms = [&](int k) {  // one clock read taken out per step
+    return per_frame((double(timed_ns[k]) - clock_ns * double(timed_n[k])) * 1e-6);
+  };
+  const double after_first = described > 1 ? double(described - 1) : 1.0;
+  std::printf("{\"n1_steps_per_frame\": {\"frames\": %llu, \"advance_ms_untimed\": %.4f, "
+              "\"under_group_transform\": {\"count\": %.1f, \"ms\": %.4f}, "
+              "\"under_group_paint\": {\"count\": %.1f, \"ms\": %.4f}, \"rest\": {\"count\": %.1f, \"ms\": %.4f}, "
+              "\"range_tests\": {\"header\": %.1f, \"record\": %.1f, \"ms\": %.5f}, "
+              "\"still_holds\": {\"count\": %.1f, \"ms\": %.4f}, \"of_which_keeps_plain\": {\"count\": %.1f, \"ms\": %.4f}, "
+              "\"workers\": {\"describing\": {\"frame_ms\": %.4f, \"advance_ms\": %.4f}, "
+              "\"timed\": {\"frame_ms\": %.4f, \"advance_ms\": %.4f, \"advance_less_clocks_ms\": %.4f}}, "
+              "\"clock_read_ns\": %.1f}}\n",
+              static_cast<unsigned long long>(timed_frames), double(advance_ns) * 1e-6 / after_first,
+              double(by_class[0]) / after_first, step_ms(0), double(by_class[1]) / after_first, step_ms(1),
+              double(by_class[2]) / after_first, step_ms(2), per_frame(double(range_header)),
+              per_frame(double(range_record)),
+              per_frame(std::max(0.0, double(range_ns) - clock_ns * double(range_header + range_record)) * 1e-6),
+              per_frame(double(sh_n)), per_frame(std::max(0.0, double(sh_ns) - clock_ns * double(sh_n + kp_n)) * 1e-6),
+              per_frame(double(kp_n)), per_frame(std::max(0.0, double(kp_ns) - clock_ns * double(kp_n)) * 1e-6),
+              double(frames_ns) * 1e-6 / after_first, double(advance_ns) * 1e-6 / after_first,
+              per_frame(double(tw_frames_ns) * 1e-6), per_frame(double(tw_advance_ns) * 1e-6),
+              per_frame((double(tw_advance_ns) - 2.0 * clock_ns * double(timed_n[0] + timed_n[1] + timed_n[2])) * 1e-6),
+              clock_ns);
+  {
+    // A frame after the first, whole: describe as timed, split into the evaluation steps run
+    // (advance), finding which steps run again and clearing the scenes' reads (varies), the view
+    // and 3D sections, the overlay steps (the walk, with still_holds inside it, then the list's
+    // hash), and what none of those clocks covers (the writer's set-up, the digest, describe's
+    // checks); with the steps and the walk per unit.
+    const double f = described > 1 ? double(described - 1) : 1.0;
+    const double total = double(frames_ns) * 1e-6 / f, adv = double(advance_ns) * 1e-6 / f,
+                 var = double(varies_ns) * 1e-6 / f, sec = double(sections_ns) * 1e-6 / f,
+                 ov = double(overlay_ns) * 1e-6 / f, hs = double(hash_ns) * 1e-6 / f;
+    const double run_after = double(steps_after) / f, draws_after = double(draws) / f;
+    std::printf("{\"n1_frame_split_ms\": {\"total\": %.4f, \"advance\": %.4f, \"varies\": %.4f, \"sections\": %.4f, "
+                "\"walk\": %.4f, \"list_hash\": %.4f, \"rest\": %.4f, \"records_made\": %.1f, \"steps_run\": %.1f, "
+                "\"draws\": %.1f, \"ns_per_step_run\": {\"advance\": %.1f, \"varies\": %.1f}, "
+                "\"ns_per_draw\": {\"walk\": %.1f, \"list_hash\": %.1f}}}\n",
+                total, adv, var, sec, ov - hs, hs, total - adv - var - sec - ov, made_after / f, run_after, draws_after,
+                run_after ? adv * 1e6 / run_after : 0.0, run_after ? var * 1e6 / run_after : 0.0,
+                draws_after ? (ov - hs) * 1e6 / draws_after : 0.0, draws_after ? hs * 1e6 / draws_after : 0.0);
+  }
+  {
+    // The worker's state by what holds it, after the last frame (Worker::state_parts), with each
+    // part per owned node (per shutter-step scene), per kept record, or per draw a step's list holds.
+    const scene::Worker::StateParts p = w.state_parts();
+    const double per_node = p.owned_nodes && p.step_scenes ? 1.0 / double(p.owned_nodes * p.step_scenes) : 0.0;
+    const double per_record = p.kept_records ? 1.0 / double(p.kept_records) : 0.0;
+    const double listed = overlay_steps ? double(draws) / double(overlay_steps) * double(p.step_scenes) : 0.0;
+    std::printf("{\"n1_worker_state_parts\": {\"bytes\": {\"fixed\": %zu, \"nodes\": %zu, \"node_paths\": %zu, "
+                "\"slots\": %zu, \"records\": %zu, \"record_paths\": %zu, \"lists\": %zu}, \"step_scenes\": %zu, "
+                "\"owned_nodes\": %zu, \"draw_slots\": %zu, \"kept_records\": %zu, "
+                "\"per_owned_node_per_step\": {\"nodes\": %.1f, \"node_paths\": %.1f, \"slots\": %.1f}, "
+                "\"per_kept_record\": {\"records\": %.1f, \"record_paths\": %.1f}, \"lists_per_listed_draw\": %.1f}}\n",
+                p.fixed, p.nodes, p.node_paths, p.slots, p.records, p.record_paths, p.lists, p.step_scenes, p.owned_nodes,
+                p.draw_slots, p.kept_records, double(p.nodes) * per_node, double(p.node_paths) * per_node,
+                double(p.slots) * per_node, double(p.records) * per_record, double(p.record_paths) * per_record,
+                listed ? double(p.lists) / listed : 0.0);
+  }
+  {
+    const auto one = [](const char* name, const OneFrame& o) {
+      std::printf("\"%s\": {\"frame\": %lld, \"ms\": %.4f, \"overlay_ms\": %.4f, \"hash_ms\": %.4f, "
+                  "\"leaves_hashed\": %llu, \"groups_hashed\": %llu, \"groups\": %llu, \"records_made\": %llu}",
+                  name, static_cast<long long>(o.frame), o.ms, o.overlay_ms, o.hash_ms,
+                  static_cast<unsigned long long>(o.leaves_hashed), static_cast<unsigned long long>(o.groups_hashed),
+                  static_cast<unsigned long long>(o.groups), static_cast<unsigned long long>(o.records_made));
+    };
+    std::printf("{\"n1_single_frames_after_first\": {");
+    one("most_leaves_hashed", most_leaves);
+    std::printf(", ");
+    one("slowest", slowest);
+    std::printf("}}\n");
   }
   const bool complete = n1_refused == 0 && snapshot_refused == 0 && key_refused == 0;
   std::printf(
@@ -643,7 +821,7 @@ int record_form(const Args& a) {
   constexpr std::size_t G[] = {128, 256, 512};
   std::uint64_t sink = 0;
   std::vector<std::uint8_t> buf;
-  const auto group_hash = [&](const std::vector<const scene::Draw2*>& draws, std::size_t g, std::size_t size,
+  const auto group_hash = [&](std::span<const scene::Draw2* const> draws, std::size_t g, std::size_t size,
                               bool v2) {
     buf.clear();
     for (std::size_t i = g * size; i < std::min(draws.size(), (g + 1) * size); ++i) encode_draw2(*draws[i], buf, v2);
@@ -679,7 +857,7 @@ int record_form(const Args& a) {
     if (!same) {  // every group, both forms (as built: the pieces differ); not counted
       shifted += prev != nullptr;
       leaves.resize(n);
-      for (std::size_t i = 0; i < n; ++i) leaves[i] = scene::draw2_leaf(*now[i]);
+      for (std::size_t i = 0; i < n; ++i) leaves[i] = scene::draw2_hash(*now[i]);
       leaf_groups.resize(scene::leaf_groups(n));
       for (std::size_t g = 0; g < leaf_groups.size(); ++g)
         leaf_groups[g] = scene::leaf_group_hash(g * 512, std::min<std::size_t>(512, n - g * 512), leaf_of);
@@ -693,7 +871,7 @@ int record_form(const Args& a) {
     ++steps_seen;
     changed += at.size();
     auto t = Clock::now();
-    for (std::size_t i : at) leaves[i] = scene::draw2_leaf(*now[i]);
+    for (std::size_t i : at) leaves[i] = scene::draw2_hash(*now[i]);
     std::size_t last_g = ~std::size_t(0);
     for (std::size_t i : at)
       if (i / 512 != last_g) {
@@ -747,13 +925,13 @@ int record_form(const Args& a) {
   const auto lv_of = [&](std::size_t i) -> const scene::Hash& { return lv[i]; };
   for (int r = 0; r < reps; ++r) {
     auto t = Clock::now();
-    for (std::size_t i = 0; i < n; ++i) lv[i] = scene::draw2_leaf(*draws[i]);
+    for (std::size_t i = 0; i < n; ++i) lv[i] = scene::draw2_hash(*draws[i]);
     for (std::size_t g = 0; g < lg.size(); ++g)
       lg[g] = scene::leaf_group_hash(g * 512, std::min<std::size_t>(512, n - g * 512), lv_of);
     sink += scene::list_root(scene::kOverlayStepDomain, n, lg).bytes[0];
     leaf_all += ms(t);
     t = Clock::now();
-    lv[0] = scene::draw2_leaf(*draws[0]);
+    lv[0] = scene::draw2_hash(*draws[0]);
     lg[0] = scene::leaf_group_hash(0, std::min<std::size_t>(512, n), lv_of);
     sink += scene::list_root(scene::kOverlayStepDomain, n, lg).bytes[0];
     leaf_one += ms(t);
@@ -816,15 +994,537 @@ int sheet(const Args& a) {
   return r->ok() ? 0 : 1;
 }
 
+// -- leaf-table: D18's table in the record's second version (a measurement, no form) ---------------
+
+namespace leaf_table {
+
+using scene::Draw2;
+using scene::Hash;
+using Clock = std::chrono::steady_clock;
+
+struct List {
+  std::string name;
+  std::vector<const Draw2*> recs;
+  std::size_t size() const { return recs.size(); }
+};
+
+void put_u32(std::uint8_t* p, std::uint32_t v) {
+  const std::uint8_t le[4] = {std::uint8_t(v), std::uint8_t(v >> 8), std::uint8_t(v >> 16), std::uint8_t(v >> 24)};
+  std::memcpy(p, le, 4);
+}
+
+struct Key {
+  std::uint8_t bytes[32];
+  std::uint32_t words[8];
+  explicit Key(std::string_view domain) {
+    blake3_hasher h;
+    blake3_hasher_init(&h);
+    blake3_hasher_update(&h, domain.data(), domain.size());
+    blake3_hasher_finalize(&h, bytes, 32);
+    for (int k = 0; k < 8; ++k)
+      words[k] = std::uint32_t(bytes[4 * k]) | std::uint32_t(bytes[4 * k + 1]) << 8 |
+                 std::uint32_t(bytes[4 * k + 2]) << 16 | std::uint32_t(bytes[4 * k + 3]) << 24;
+  }
+  Hash keyed(const std::uint8_t* p, std::size_t n) const {
+    blake3_hasher h;
+    blake3_hasher_init_keyed(&h, bytes);
+    blake3_hasher_update(&h, p, n);
+    Hash r;
+    blake3_hasher_finalize(&h, r.bytes.data(), 32);
+    return r;
+  }
+};
+
+/// Records g to a leaf, the built framing, batched by block count over 512-record windows.
+struct Groups {
+  struct Counts {
+    std::uint64_t leaves = 0, many = 0, calls = 0, alone = 0, large = 0;
+  };
+  Groups(std::size_t g_, bool acc_, std::string_view domain) : g(g_), acc(acc_), key(domain) {
+    scratch.resize((4 + g * (4 + scene::kRecordMax) + 63) / 64 * 64);
+  }
+  std::size_t leaves(std::size_t n) const { return (n + g - 1) / g; }
+  std::size_t stage(const List& l, std::size_t leaf) {
+    const std::size_t first = leaf * g, count = std::min(g, l.size() - first);
+    std::size_t o = 4;
+    put_u32(scratch.data(), std::uint32_t(count));
+    for (std::size_t r = first; r < first + count; ++r) {
+      const std::size_t len = scene::encode_draw2(*l.recs[r], scratch.data() + o + 4);
+      put_u32(scratch.data() + o, std::uint32_t(len));
+      o += 4 + len;
+    }
+    const std::size_t padded = (o + 63) / 64 * 64;
+    std::memset(scratch.data() + o, 0, padded - o);
+    return padded;
+  }
+  void flush(std::size_t blocks, bool all, Hash* out) {
+    auto& b = bufs[blocks];
+    auto& at = slots[blocks];
+    const std::size_t have = at.size(), take = all ? have : have / degree * degree;
+    if (take == 0) return;
+    const std::size_t size = 64 * blocks;
+    if (take == 1) {
+      ++c.alone;
+      out[at[0]] = key.keyed(b.data(), size);
+    } else {
+      ptrs.resize(take);
+      for (std::size_t k = 0; k < take; ++k) ptrs[k] = b.data() + size * k;
+      many_out.resize(32 * take);
+      namespace F = scene::blake3_flags;
+      blake3_hash_many(ptrs.data(), take, blocks, key.words, 0, false, F::kKeyedHash, F::kChunkStart,
+                       F::kChunkEnd | F::kRoot, many_out.data());
+      for (std::size_t k = 0; k < take; ++k) std::memcpy(out[at[k]].bytes.data(), many_out.data() + 32 * k, 32);
+      c.many += take;
+      ++c.calls;
+    }
+    b.erase(b.begin(), b.begin() + std::ptrdiff_t(size * take));
+    at.erase(at.begin(), at.begin() + std::ptrdiff_t(take));
+  }
+  /// Leaves `which` of l into out[leaf] (out sized leaves(l.size())).
+  void hash(const List& l, std::span<const std::size_t> which, Hash* out) {
+    const std::size_t window = std::max<std::size_t>(1, scene::kWindowRecords / g);
+    for (std::size_t w = 0; w < which.size(); w += window) {
+      for (std::size_t x = w; x < std::min(which.size(), w + window); ++x) {
+        ++c.leaves;
+        const std::size_t n = stage(l, which[x]);
+        if (n > scene::kChunkBytes) {
+          ++c.large;
+          out[which[x]] = key.keyed(scratch.data(), n);
+          continue;
+        }
+        bufs[n / 64].insert(bufs[n / 64].end(), scratch.begin(), scratch.begin() + std::ptrdiff_t(n));
+        slots[n / 64].push_back(which[x]);
+      }
+      for (std::size_t blocks = 1; blocks <= 16; ++blocks) flush(blocks, !acc, out);
+    }
+    for (std::size_t blocks = 1; blocks <= 16; ++blocks) flush(blocks, true, out);
+  }
+  std::size_t g;
+  bool acc;
+  Key key;
+  std::size_t degree = std::max<std::size_t>(1, blake3_simd_degree());
+  std::vector<std::uint8_t> scratch;
+  std::vector<std::uint8_t> bufs[17];
+  std::vector<std::size_t> slots[17];
+  std::vector<const std::uint8_t*> ptrs;
+  std::vector<std::uint8_t> many_out;
+  Counts c;
+};
+
+constexpr std::string_view kListDomain = "palladion.scene.draw2-list.v1";
+constexpr std::string_view kRecGroupDomain = "palladion.scene.draw2-group.measure";
+
+/// L2 at 512 over `leaves`, the groups in `gh` (sized), only `groups` remade; the root.
+Hash l2(std::span<const Hash> leaves, std::vector<Hash>& gh, std::span<const std::size_t> groups) {
+  const std::size_t n = leaves.size();
+  gh.resize(scene::leaf_groups(n));
+  for (std::size_t g : groups)
+    gh[g] = scene::leaf_group_hash(g * scene::kLeafGroup, std::min(scene::kLeafGroup, n - g * scene::kLeafGroup),
+                                   [&](std::size_t y) -> const Hash& { return leaves[y]; });  // y: the leaf's index in the list
+  return scene::list_root(kListDomain, n, gh);
+}
+
+/// The block counts of a list's whole leaves of four (the built framing; the short last leaf left
+/// out), counted.
+std::map<std::size_t, std::size_t> blocks_g4(const List& l);
+std::vector<std::map<std::size_t, std::size_t>> window_blocks_g4(const List& l);
+std::string histogram(const std::map<std::size_t, std::size_t>& h);
+std::string histogram(const std::map<std::size_t, std::size_t>& h);
+
+std::vector<std::size_t> iota(std::size_t n) {
+  std::vector<std::size_t> v(n);
+  std::iota(v.begin(), v.end(), 0);
+  return v;
+}
+
+/// One form's state over a list: its leaves and groups, so a change pattern remakes only what it
+/// touches.
+struct Form {
+  std::string name;
+  std::size_t g = 0;  // records a leaf; 0: rec512 (no leaves)
+  bool draw = false, built = false, acc = true;
+  std::vector<Hash> leaves, groups;
+  std::unique_ptr<Groups> batch;
+  scene::Leaf4Hasher hasher;
+  std::vector<std::uint8_t> buf;
+  Form(std::string n, std::size_t g_, bool draw_, bool built_, bool acc_)
+      : name(std::move(n)), g(g_), draw(draw_), built(built_), acc(acc_) {
+    if (g && !draw && !built) batch = std::make_unique<Groups>(g, acc, g == 4 ? scene::kDraw2Leaf4Domain : "palladion.scene.draw2-leafg.measure");
+  }
+  Hash rec_group(const List& l, std::size_t k) {
+    buf.resize(512 * scene::kRecordMax);
+    std::size_t o = 0;
+    for (std::size_t i = k * 512; i < std::min(l.size(), (k + 1) * 512); ++i) o += scene::encode_draw2(*l.recs[i], buf.data() + o);
+    return scene::Encoder(kRecGroupDomain).u64(o).raw(buf.data(), o).done();
+  }
+  /// Every record remade; the root.
+  Hash full(const List& l) {
+    const std::size_t n = l.size();
+    if (!g) {
+      groups.resize((n + 511) / 512);
+      for (std::size_t k = 0; k < groups.size(); ++k) groups[k] = rec_group(l, k);
+      return scene::list_root(kListDomain, n, groups);
+    }
+    const std::size_t nl = draw ? n : built ? scene::leaf4_count(n) : batch->leaves(n);
+    leaves.resize(nl);
+    if (draw) {
+      for (std::size_t i = 0; i < n; ++i) leaves[i] = scene::draw2_hash(*l.recs[i]);
+    } else if (built) {
+      hasher.hash_all(n, [&](std::size_t r, std::uint8_t* out) { return scene::encode_draw2(*l.recs[r], out); },
+                      leaves.data());
+    } else {
+      const auto all = iota(nl);
+      batch->hash(l, all, leaves.data());
+    }
+    return l2(leaves, groups, iota(scene::leaf_groups(nl)));
+  }
+  /// The records at `at` (sorted) remade, with what holds them; the root (after full(l) on a list
+  /// of the same length).
+  Hash change(const List& l, std::span<const std::size_t> at) {
+    const std::size_t n = l.size();
+    if (!g) {
+      std::vector<std::size_t> ks;
+      for (std::size_t i : at)
+        if (ks.empty() || ks.back() != i / 512) ks.push_back(i / 512);
+      for (std::size_t k : ks) groups[k] = rec_group(l, k);
+      return scene::list_root(kListDomain, n, groups);
+    }
+    const std::size_t per = draw ? 1 : built ? scene::kLeafRecords : g;
+    std::vector<std::size_t> which;
+    for (std::size_t i : at)
+      if (which.empty() || which.back() != i / per) which.push_back(i / per);
+    if (draw) {
+      for (std::size_t i : which) leaves[i] = scene::draw2_hash(*l.recs[i]);
+    } else if (built) {
+      std::vector<Hash> made(which.size());
+      hasher.hash(n, which, [&](std::size_t r, std::uint8_t* out) { return scene::encode_draw2(*l.recs[r], out); },
+                  made.data());
+      for (std::size_t x = 0; x < which.size(); ++x) leaves[which[x]] = made[x];
+    } else {
+      batch->hash(l, which, leaves.data());
+    }
+    std::vector<std::size_t> gs;
+    for (std::size_t lf : which)
+      if (gs.empty() || gs.back() != lf / scene::kLeafGroup) gs.push_back(lf / scene::kLeafGroup);
+    return l2(leaves, groups, gs);
+  }
+};
+
+std::vector<std::unique_ptr<Form>> forms() {
+  std::vector<std::unique_ptr<Form>> f;
+  f.push_back(std::make_unique<Form>("draw", 1, true, false, true));
+  f.push_back(std::make_unique<Form>("rec512", 0, false, false, true));
+  for (std::size_t g : {1, 2, 4, 8}) {
+    f.push_back(std::make_unique<Form>("g" + std::to_string(g) + "-acc", g, false, false, true));
+    f.push_back(std::make_unique<Form>("g" + std::to_string(g) + "-flush", g, false, false, false));
+  }
+  f.push_back(std::make_unique<Form>("built", 4, false, true, true));
+  return f;
+}
+
+/// The checks: every routine leaf against the public keyed hash; g4 against leaf4(); built against
+/// draw2_list_hash. A difference names the list and the form.
+bool check(const List& l) {
+  const scene::RecordEncoder enc = [&](std::size_t r, std::uint8_t* out) { return scene::encode_draw2(*l.recs[r], out); };
+  const std::size_t n = l.size();
+  bool ok = true;
+  for (std::size_t g : {1, 2, 4, 8})
+    for (bool acc : {true, false}) {
+      Groups b(g, acc, g == 4 ? scene::kDraw2Leaf4Domain : "palladion.scene.draw2-leafg.measure");
+      std::vector<Hash> got(b.leaves(n));
+      const auto all = iota(got.size());
+      b.hash(l, all, got.data());
+      for (std::size_t lf = 0; lf < got.size() && ok; ++lf) {
+        const std::size_t bytes = b.stage(l, lf);
+        if (got[lf] != b.key.keyed(b.scratch.data(), bytes) || (g == 4 && got[lf] != scene::leaf4(n, lf, enc))) {
+          std::fprintf(stderr, "pld-scene leaf-table: %s: g%zu%s leaf %zu differs\n", l.name.c_str(), g, acc ? "-acc" : "-flush", lf);
+          ok = false;
+        }
+      }
+    }
+  // adv3's worst order: three block counts in every full staging window (Leaf4Hasher stages one
+  // window of kWindowRecords records at a time), not only over the whole list.
+  if (l.name.rfind("adv3-", 0) == 0 && l.name.find("sorted") == std::string::npos) {
+    const auto windows = window_blocks_g4(l);
+    for (std::size_t w = 0; w < windows.size(); ++w)
+      if (windows[w].size() < 3) {
+        std::fprintf(stderr, "pld-scene leaf-table: %s: window %zu's leaves fall in %zu block counts, not three: %s\n",
+                     l.name.c_str(), w, windows[w].size(), histogram(windows[w]).c_str());
+        ok = false;
+        break;
+      }
+    if (windows.empty()) {
+      std::fprintf(stderr, "pld-scene leaf-table: %s: no full staging window\n", l.name.c_str());
+      ok = false;
+    }
+  }
+  Form built("built", 4, false, true, true);
+  if (ok && built.full(l) != scene::draw2_list_hash(kListDomain, n, enc)) {
+    std::fprintf(stderr, "pld-scene leaf-table: %s: the built list hash differs from draw2_list_hash\n", l.name.c_str());
+    ok = false;
+  }
+  return ok;
+}
+
+std::map<std::size_t, std::size_t> blocks_g4(const List& l) {
+  Groups g(4, true, scene::kDraw2Leaf4Domain);
+  std::map<std::size_t, std::size_t> h;
+  for (std::size_t lf = 0; lf < l.size() / 4; ++lf) ++h[g.stage(l, lf) / 64];  // whole leaves only
+  return h;
+}
+
+std::vector<std::map<std::size_t, std::size_t>> window_blocks_g4(const List& l) {
+  Groups g(4, true, scene::kDraw2Leaf4Domain);
+  constexpr std::size_t kLeaves = scene::kWindowRecords / 4;
+  std::vector<std::map<std::size_t, std::size_t>> out(l.size() / scene::kWindowRecords);
+  for (std::size_t w = 0; w < out.size(); ++w)
+    for (std::size_t lf = w * kLeaves; lf < (w + 1) * kLeaves; ++lf) ++out[w][g.stage(l, lf) / 64];
+  return out;
+}
+
+std::string histogram(const std::map<std::size_t, std::size_t>& h) {
+  std::string out = "{";
+  for (const auto& [b, n] : h) out += (out.size() > 1 ? ", " : "") + ("\"" + std::to_string(b) + "\": " + std::to_string(n));
+  return out + "}";
+}
+
+double median(std::vector<double> v) {
+  if (v.empty()) return 0;
+  std::sort(v.begin(), v.end());
+  return v[v.size() / 2];
+}
+
+/// The frames in order: per step, the list and its rewritten positions.
+struct Pattern {
+  std::vector<std::shared_ptr<const scene::FrameDescription>> held;
+  std::vector<List> lists;
+  std::vector<std::vector<std::size_t>> at;  // at[0] empty: the first list is made whole
+};
+
+}  // namespace leaf_table
+
+int leaf_table_cmd(const Args& a) {
+  using namespace leaf_table;
+  if (a.pos.empty()) return 2;
+  const std::size_t rounds = std::stoul(a.get("--rounds", "6"));
+  const auto last_list = [&](const std::string& path, Pattern* pattern,
+                             std::shared_ptr<const scene::FrameDescription>& keep) -> std::optional<List> {
+    ir::Diagnostics d;
+    const auto opened = scene::OpenedScene::open_file(path, d);
+    if (!opened) {
+      std::fprintf(stderr, "pld-scene: %s", messages(d).c_str());
+      return std::nullopt;
+    }
+    const auto [first, last0] = frames_of(a);
+    const std::int64_t last = last0 < 0 ? std::max(opened->duration(), first + 1) : last0;
+    scene::Worker w(opened);
+    for (std::int64_t f = first; f < last; ++f) {
+      ir::Diagnostics x;
+      auto desc = w.describe(f, 1, x);
+      if (!desc) continue;
+      if (pattern) {
+        List l{path + "#" + std::to_string(f), {desc->overlay[0]->draws.begin(), desc->overlay[0]->draws.end()}};
+        std::vector<std::size_t> at;
+        if (!pattern->lists.empty() && pattern->lists.back().size() == l.size()) {
+          for (std::size_t i = 0; i < l.size(); ++i)
+            if (l.recs[i] != pattern->lists.back().recs[i]) at.push_back(i);
+        } else if (!pattern->lists.empty()) {
+          at = iota(l.size());
+        }
+        pattern->held.push_back(desc);
+        pattern->lists.push_back(std::move(l));
+        pattern->at.push_back(std::move(at));
+      }
+      keep = desc;
+    }
+    if (!keep) {
+      std::fprintf(stderr, "pld-scene leaf-table: %s: no frame described\n", path.c_str());
+      return std::nullopt;
+    }
+    return List{path, {keep->overlay[0]->draws.begin(), keep->overlay[0]->draws.end()}};
+  };
+  std::vector<List> lists;
+  Pattern pattern;
+  std::shared_ptr<const scene::FrameDescription> pkg_desc, fill_desc, stroke_desc;
+  auto pkg = last_list(a.pos[0], &pattern, pkg_desc);
+  if (!pkg) return 1;
+  pkg->name = "pkg";
+  lists.push_back(*pkg);
+  if (a.has("--fill") && a.has("--stroke")) {
+    auto fills = last_list(a.get("--fill", ""), nullptr, fill_desc);
+    auto strokes = last_list(a.get("--stroke", ""), nullptr, stroke_desc);
+    if (!fills || !strokes) return 1;
+    std::vector<const Draw2*> F, S;
+    for (const Draw2* r : fills->recs)
+      if (!r->stroke) F.push_back(r);
+    for (const Draw2* r : strokes->recs)
+      if (r->stroke) S.push_back(r);
+    if (F.empty() || S.empty()) {
+      std::fprintf(stderr, "pld-scene leaf-table: --fill needs fills and --stroke strokes\n");
+      return 1;
+    }
+    // adv3's records: the shortest-encoded fills and the longest-encoded strokes (a stroke in view,
+    // 119 bytes in draw2.v2), so that its leaves' block counts are three in every staging window
+    // whatever else the packages hold.
+    std::vector<const Draw2*> F_short, S_long;
+    {
+      std::uint8_t buf[scene::kRecordMax];
+      std::size_t shortest = scene::kRecordMax, longest = 0;
+      for (const Draw2* r : F) shortest = std::min(shortest, scene::encode_draw2(*r, buf));
+      for (const Draw2* r : S) longest = std::max(longest, scene::encode_draw2(*r, buf));
+      for (const Draw2* r : F)
+        if (scene::encode_draw2(*r, buf) == shortest) F_short.push_back(r);
+      for (const Draw2* r : S)
+        if (scene::encode_draw2(*r, buf) == longest) S_long.push_back(r);
+    }
+    for (std::size_t n : {std::size_t(2337), std::size_t(100002)}) {
+      for (std::size_t k : {2, 4, 10}) {
+        List l{"1in" + std::to_string(k) + "-" + std::to_string(n), {}};
+        for (std::size_t i = 0, fi = 0, si = 0; i < n; ++i)
+          l.recs.push_back(i % k == k - 1 ? S[si++ % S.size()] : F[fi++ % F.size()]);
+        lists.push_back(std::move(l));
+      }
+      // adv3: six fills then six strokes repeated (leaf4_test's order), so that one window's leaves
+      // of four fall in three block counts (F F F F, F F S S, S S S S: with 81-byte fills and
+      // 119-byte strokes, 6, 7 and 8 blocks); and the same records sorted.
+      List adv{"adv3-" + std::to_string(n), {}};
+      static constexpr bool kStroke[12] = {0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1};
+      for (std::size_t i = 0, fi = 0, si = 0; i < n; ++i)
+        adv.recs.push_back(kStroke[i % 12] ? S_long[si++ % S_long.size()] : F_short[fi++ % F_short.size()]);
+      List sorted{"adv3-sorted-" + std::to_string(n), adv.recs};
+      std::stable_sort(sorted.recs.begin(), sorted.recs.end(),
+                       [](const Draw2* x, const Draw2* y) { return !x->stroke && y->stroke; });
+      lists.push_back(std::move(adv));
+      lists.push_back(std::move(sorted));
+    }
+  }
+  // The checks, before anything is timed.
+  bool ok = true;
+  for (const List& l : lists) ok = check(l) && ok;
+  for (std::size_t s = 1; s < pattern.lists.size() && ok; ++s) {
+    if (pattern.lists[s].size() != pattern.lists[s - 1].size()) continue;  // remade whole when timed
+    auto fs = forms();
+    for (auto& f : fs) {
+      f->full(pattern.lists[s - 1]);
+      const Hash inc = f->change(pattern.lists[s], pattern.at[s]);
+      if (inc != f->full(pattern.lists[s])) {
+        std::fprintf(stderr, "pld-scene leaf-table: step %zu: %s's change differs from its full rewrite\n", s,
+                     f->name.c_str());
+        ok = false;
+      }
+    }
+    if (s > 3) break;  // a few steps check the change path; the full rewrite above checks the rest
+  }
+  std::printf("{\"checked\": %s, \"lists\": %zu, \"pattern_steps\": %zu, \"degree\": %zu", ok ? "true" : "false",
+              lists.size(), pattern.lists.size(), std::max<std::size_t>(1, blake3_simd_degree()));
+  std::printf(", \"g4_blocks\": {");
+  for (std::size_t li = 0; li < lists.size(); ++li)
+    std::printf("%s\"%s\": %s", li ? ", " : "", lists[li].name.c_str(), histogram(blocks_g4(lists[li])).c_str());
+  std::printf("}");
+  // Every full staging window's histogram, by list: each distinct one with the windows that have it.
+  std::printf(", \"g4_window_blocks\": {");
+  for (std::size_t li = 0; li < lists.size(); ++li) {
+    std::map<std::string, std::size_t> distinct;
+    for (const auto& h : window_blocks_g4(lists[li])) ++distinct[histogram(h)];
+    std::printf("%s\"%s\": {", li ? ", " : "", lists[li].name.c_str());
+    std::size_t k = 0;
+    for (const auto& [h, count] : distinct) {
+      std::string quoted;
+      for (char ch : h) quoted += ch == '"' ? std::string("\\\"") : std::string(1, ch);
+      std::printf("%s\"%s\": %zu", k++ ? ", " : "", quoted.c_str(), count);
+    }
+    std::printf("}");
+  }
+  std::printf("}");
+  if (!ok || a.has("--check-only")) {
+    std::printf("}\n");
+    return ok ? 0 : 1;
+  }
+  std::uint64_t sink = 0;
+  // Full rewrite, ns a record, interleaved by form within each round.
+  std::printf(", \"full_ns_per_record\": {");
+  for (std::size_t li = 0; li < lists.size(); ++li) {
+    const List& l = lists[li];
+    auto fs = forms();
+    std::vector<std::vector<double>> t(fs.size());
+    for (std::size_t r = 0; r < rounds; ++r)
+      for (std::size_t k = 0; k < fs.size(); ++k) {
+        const auto t0 = Clock::now();
+        sink += fs[k]->full(l).bytes[0];
+        t[k].push_back(std::chrono::duration<double, std::nano>(Clock::now() - t0).count() / double(std::max<std::size_t>(1, l.size())));
+      }
+    std::printf("%s\"%s\": {\"records\": %zu, \"g4_blocks\": %s", li ? ", " : "", l.name.c_str(), l.size(),
+                histogram(blocks_g4(l)).c_str());
+    for (std::size_t k = 0; k < fs.size(); ++k) std::printf(", \"%s\": %.1f", fs[k]->name.c_str(), median(t[k]));
+    std::printf("}");
+  }
+  std::printf("}");
+  // The change pattern, ms a step (the first list made whole and not counted; a step whose length
+  // changed remakes every record and is counted as one).
+  std::printf(", \"pattern_ms_per_step\": {");
+  {
+    auto fs = forms();
+    std::vector<std::vector<double>> t(fs.size());
+    std::uint64_t changed = 0;
+    for (std::size_t r = 0; r < rounds; ++r)
+      for (std::size_t k = 0; k < fs.size(); ++k) {
+        if (pattern.lists.empty()) break;
+        fs[k]->full(pattern.lists[0]);
+        double total = 0;
+        for (std::size_t s = 1; s < pattern.lists.size(); ++s) {
+          const auto t0 = Clock::now();
+          sink += (pattern.lists[s].size() == pattern.lists[s - 1].size() ? fs[k]->change(pattern.lists[s], pattern.at[s])
+                                                                           : fs[k]->full(pattern.lists[s]))
+                      .bytes[0];
+          total += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+          if (r == 0 && k == 0) changed += pattern.at[s].size();
+        }
+        t[k].push_back(total / double(std::max<std::size_t>(1, pattern.lists.size() - 1)));
+      }
+    std::printf("\"steps\": %zu, \"records_changed\": %llu", pattern.lists.empty() ? 0 : pattern.lists.size() - 1,
+                static_cast<unsigned long long>(changed));
+    for (std::size_t k = 0; k < fs.size(); ++k) std::printf(", \"%s\": %.4f", fs[k]->name.c_str(), median(t[k]));
+  }
+  std::printf("}, \"rounds\": %zu, \"sink\": %llu}\n", rounds, static_cast<unsigned long long>(sink % 7));
+  return 0;
+}
+
+/// D18's second figure, untimed (verify.h view_form_counts): each draw in view written both ways.
+int view_forms(const Args& a) {
+  if (a.pos.empty()) return 2;
+  const auto bytes = read(a.pos[0]);
+  if (!bytes) return 1;
+  const auto [first, last] = frames_of(a);
+  ir::Diagnostics d;
+  const auto c = palladion::scene::view_form_counts(*bytes, std::uint32_t(std::stoul(a.get("--steps", "1"))), first, last, d);
+  if (!c) {
+    for (const auto& item : d.items()) std::fprintf(stderr, "%s\n", item.message.c_str());
+    return 1;
+  }
+  auto u = [](std::uint64_t v) { return static_cast<unsigned long long>(v); };
+  std::printf("{\"view_forms\": {\"frames\": %llu, \"instants\": %llu, \"draws\": %llu, \"past_switch_world\": %llu, "
+              "\"past_switch_composed\": %llu, \"other_form\": %llu, \"values\": %llu, \"values_differ\": %llu, "
+              "\"values_at_zero\": %llu, \"values_one_ulp\": %llu, \"largest_ulps\": %llu, \"not_finite\": %llu}}\n",
+              u(c->frames), u(c->instants), u(c->draws), u(c->past_switch_world), u(c->past_switch_composed),
+              u(c->other_form), u(c->values), u(c->values_differ), u(c->values_at_zero), u(c->values_one_ulp), u(c->largest_ulps),
+              u(c->not_finite));
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|record-form ...\n");
+    std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|record-form|leaf-table|view-forms ...\n");
     return 2;
   }
   const std::string cmd = argv[1];
   const Args a = parse(argc, argv);
+#if defined(__APPLE__)
+  // The measurements run on a performance core: macOS places a thread by its QoS class (it has no
+  // affinity), and a thread left at the default may run on an efficiency core or move between the two.
+  pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
   int rc = 2;
   if (cmd == "verify") rc = verify(a);
   else if (cmd == "keys") rc = keys(a);
@@ -833,6 +1533,8 @@ int main(int argc, char** argv) {
   else if (cmd == "sheet") rc = sheet(a);
   else if (cmd == "cost") rc = cost(a);
   else if (cmd == "record-form") rc = record_form(a);
-  if (rc == 2) std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|record-form <package> ...\n");
+  else if (cmd == "leaf-table") rc = leaf_table_cmd(a);
+  else if (cmd == "view-forms") rc = view_forms(a);
+  if (rc == 2) std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|record-form|leaf-table|view-forms <package> ...\n");
   return rc;
 }

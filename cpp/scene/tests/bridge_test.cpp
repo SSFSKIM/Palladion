@@ -130,7 +130,7 @@ TEST(SceneBridge, ADescriptionOwnsWhatItReferences) {
   const Draw2* first = step->draws[0];
   d.reset();  // a step held alone keeps its records
   EXPECT_EQ(first->entity, 21u);
-  EXPECT_EQ(draw2_leaf(*first), first->leaf);
+  EXPECT_EQ(step->list, overlay_list_hash(step->draws));
 }
 
 TEST(SceneBridge, RefusesWhatARecordCannotHold) {

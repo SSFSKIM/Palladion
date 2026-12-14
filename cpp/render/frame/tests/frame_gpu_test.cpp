@@ -1367,6 +1367,83 @@ TEST_P(FrameGpuTest, EachFrameInFlightCapturesItsOwnY10) {
   same_y10(cb, rb, "frame B");
 }
 
+// Coincident triangles in one draw count once, even across register pages or tile-list runs.
+// Different draws at the same depth still count separately, later draw first.
+TEST_P(FrameGpuTest, DeepTransparencyPreservesOrderAndDuplicateKeys) {
+  auto stack = [](uint32_t layers, uint32_t copies, bool shuffle) {
+    kit::Scene scene(32, 32, 1);
+    scene.snapshot().view->background = std::make_unique<S::Vec3f>(0, 0, 0);
+    cf::Built b;
+    for (uint32_t i = 0; i < layers; ++i) {
+      // In the shuffled case each pair ties in depth. Emit its farther member first.
+      const uint32_t rank = shuffle ? ((i / 2 * 7) % (layers / 2)) * 2 + 1 - i % 2 : i;
+      const double z = 5.0 + (shuffle ? rank / 2 : rank);
+      S::MeshDataT m;
+      m.positions = {0, 0, -z, 2, 0, -z, 0, 2, -z};
+      for (uint32_t j = 0; j < copies; ++j) m.indices.insert(m.indices.end(), {0, 1, 2});
+      cf::Bytes bytes = pack(m);
+      const Hash h = palladion::ir::blake3(bytes);
+      b.resources.emplace(h, std::move(bytes));
+      scene.draw(h, 101 + rank, S::RadiometricDomain::DisplayReferred, true,
+                 {double(rank % 3 == 0), double(rank % 3 == 1), double(rank % 3 == 2)}, 1.0 / 32, {0, 0, 0});
+    }
+    cf::Built tables;
+    scene.finish(tables, "test:reinhard-w4", 4);
+    b.snapshot = std::move(tables.snapshot);
+    b.preset = std::move(tables.preset);
+    return b;
+  };
+  // The reference traverses distinct depths. The second frame has the same ordered layers,
+  // but interleaved with ties and enough copies to span several merges. Force a pool retry.
+  const auto reference = render(*dev_, stack(34, 1, false));
+  EXPECT_EQ(reference.entity[15 * 32 + 16], 101u);
+  fr::FrameOptions o = options();
+  o.limits.initial_nodes = 128;
+  fr::FrameStats stats;
+  const auto deep = render(*dev_, stack(34, 9, true), o, &stats);
+  EXPECT_GT(stats.renders, 1u);
+  EXPECT_EQ(stats.max_layers, 34u);
+  expect_same(deep, reference, "306 fragments, 34 distinct layers");
+
+  // All but one of the maximum legal number of entries have the same key as the first.
+  expect_same(render(*dev_, stack(1, 4096, false)), render(*dev_, stack(1, 1, false)), "one layer at the walk limit");
+}
+
+// One draw, one depth, two normals. The triangle facing the light wins on packed colour,
+// including when the losing triangles would otherwise fill subsequent pages by themselves.
+TEST_P(FrameGpuTest, DeepTransparencyKeepsTheLargestCoincidentColourOnce) {
+  auto triangle = [&](unsigned copies, unsigned first_bright, unsigned bright_count) {
+    kit::Scene s(32, 32, 1);
+    auto light = std::make_unique<S::DirectionalLightT>();
+    light->direction = std::make_unique<S::Vec3f>(0, 0, 1);
+    light->color = std::make_unique<S::Vec3f>(1, 1, 1);
+    light->illuminance = 2.0f;
+    s.snapshot().tier1->lights.push_back(std::move(light));
+    S::MeshDataT m;
+    for (uint32_t i = 0; i < copies; ++i) {
+      m.positions.insert(m.positions.end(), {0, 0, -5, 2, 0, -5, 0, 2, -5});
+      const bool lit = first_bright <= i && i < first_bright + bright_count;
+      for (int j = 0; j < 3; ++j) m.normals.insert(m.normals.end(), {float(!lit), 0, float(lit)});
+      m.indices.insert(m.indices.end(), {3 * i, 3 * i + 1, 3 * i + 2});
+    }
+    cf::Bytes bytes = pack(m);
+    const Hash h = palladion::ir::blake3(bytes);
+    s.draw(h, 1, S::RadiometricDomain::SceneReferred, true, {0.5, 0.25, 0.75}, 0.5, {0, 0, 0});
+    cf::Built b;
+    s.finish(b, "test:reinhard-w4", 4);
+    b.resources.emplace(h, std::move(bytes));
+    fr::FrameStats stats;
+    auto frame = render(*dev_, b, options(), &stats);
+    EXPECT_EQ(stats.max_layers, 1u);
+    return frame;
+  };
+  const auto bright = triangle(1, 0, 1);
+  ASSERT_NE(bright.rgba8, triangle(1, 0, 0).rgba8);
+  // Eight winners fill the first register page. Every fragment left behind has smaller
+  // colour words but the same depth and draw, and must not start another layer.
+  for (unsigned first : {0u, 16u, 41u}) expect_same(triangle(49, first, 8), bright, "unequal coincident colours");
+}
+
 // A pixel whose list is longer than the resolve walks (4096 fragments) refuses the frame, also when
 // the node pool holds every fragment, rather than dropping layers.
 TEST_P(FrameGpuTest, AListLongerThanTheResolveWalksIsRefusedNotCut) {
@@ -1626,6 +1703,23 @@ TEST_P(FrameGpuTest, AFailureAnywhereOnTheDeviceSinceTheRendererWasMadeSpendsIt)
     const auto [failed, nested] = frame_failed([&] { r.read(out); });
     EXPECT_TRUE(failed && nested) << "read() returned bytes its failed copy wrote";
     EXPECT_TRUE(frame_failed([&] { r.render(input(a)); }).first) << "the frame after a failed read()";
+  }
+  {  // A failure on another slot after this frame does not invalidate its IDs.
+    fr::FrameRenderer r(dev, resolve(a.preset, dev.caps()), options(2));
+    const auto earlier = r.render(input(a));
+    const uint64_t points[] = {0, 1, 0};
+    const auto before = r.read_entities(earlier, points);
+    hook::failSubmission(dev, dev.lastSubmitted() + 1);
+    ASSERT_TRUE(frame_failed([&] { r.render(input(a)); }).first);
+    EXPECT_EQ(r.read_entities(earlier, points), before);
+  }
+  {  // A pick must not return IDs from a failed transfer.
+    fr::FrameRenderer r(dev, resolve(a.preset, dev.caps()), options(1));
+    const fr::FrameOutput out = r.render(input(a));
+    hook::failSubmission(dev, dev.lastSubmitted() + 1);
+    const uint64_t points[] = {0};
+    const auto [failed, nested] = frame_failed([&] { r.read_entities(out, points); });
+    EXPECT_TRUE(failed && nested);
   }
   {  // finish's re-render after a pool overflow, a submission later than the frame's own
     fr::FrameOptions o = options(1);
@@ -2590,7 +2684,11 @@ class FailingDevice final : public rhi::Device {
   bool failedBetween(rhi::SubmitSerial a, rhi::SubmitSerial b) override { return d_.failedBetween(a, b); }
   rhi::SubmitSerial lastSubmitted() const override { return d_.lastSubmitted(); }
   void notifyCompleted(rhi::SubmitSerial s, std::function<void(rhi::SubmitOutcome)> fn) override { d_.notifyCompleted(s, std::move(fn)); }
-  const void* mapRead(rhi::Buffer* b) override { return d_.mapRead(b); }
+  std::vector<uint64_t> mapped_sizes;
+  const void* mapRead(rhi::Buffer* b) override {
+    mapped_sizes.push_back(b->desc.size);
+    return d_.mapRead(b);
+  }
   bool readTimestamps(rhi::SubmitSerial s, std::span<uint64_t> ns) override {
     return read_timestamps ? read_timestamps(d_, s, ns) : d_.readTimestamps(s, ns);
   }
@@ -2601,6 +2699,37 @@ class FailingDevice final : public rhi::Device {
  private:
   rhi::Device& d_;
 };
+
+TEST_P(FrameGpuTest, PickReadbackIsBoundedAndPreservesOrder) {
+  // A native tile pass needs the actual Metal device. Keep the forwarding map probe 2D-only.
+  const cf::Built scene = stress(331, 197, false);
+  FailingDevice dev(*dev_);
+  fr::FrameRenderer r(dev, resolve(scene.preset, dev.caps()), options());
+  const auto out = r.render(input(scene));
+  const uint64_t count = uint64_t(out.width) * out.height;
+  const uint64_t points[] = {count - 1, 0, count / 2, 0};
+  dev.mapped_sizes.clear();
+  const auto picks = r.read_entities(out, points);
+  ASSERT_EQ(dev.mapped_sizes.size(), 1u);
+  EXPECT_LE(dev.mapped_sizes.front(), 1024u);
+  const auto all = r.read(out);
+  ASSERT_EQ(picks.size(), std::size(points));
+  for (size_t i = 0; i < picks.size(); ++i) EXPECT_EQ(picks[i], all.entity.at(points[i]));
+  dev.mapped_sizes.clear();
+  std::vector<uint64_t> sweep;
+  for (uint64_t i = 0; i < count; i += 17) sweep.push_back(count - 1 - i);
+  const auto many = r.read_entities(out, sweep);
+  EXPECT_EQ(dev.mapped_sizes.size(), 1u);
+  ASSERT_EQ(many.size(), sweep.size());
+  for (size_t i = 0; i < many.size(); ++i) ASSERT_EQ(many[i], all.entity.at(sweep[i]));
+  EXPECT_EQ(r.read_entities(out, points), picks);
+  const auto before = dev.lastSubmitted();
+  EXPECT_TRUE(r.read_entities(out, {}).empty());
+  EXPECT_THROW(r.read_entities(out, std::span(&count, 1)), std::out_of_range);
+  EXPECT_EQ(dev.lastSubmitted(), before);
+  const auto colour_only = r.render(input(scene, false));
+  EXPECT_THROW(r.read_entities(colour_only, points), std::invalid_argument);
+}
 
 // A refused frame records nothing (every limit is checked before the first command): the device's
 // passes and the slot's Y5 (the overlay's records, in the slot's buffers) stay as the last frame left

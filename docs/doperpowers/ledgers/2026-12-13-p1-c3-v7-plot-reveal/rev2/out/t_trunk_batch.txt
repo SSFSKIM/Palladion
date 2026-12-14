@@ -1,0 +1,84 @@
+load 13.35
+
+==== T1: Equal polylines, different interior values: x = 8t - 4 + w max(0, min(t, 1/64 - t)), y = 0, w a tracker 0 -> 4.
+  w at frame 0 and 60: 0.0 4.0
+  points: 65 65 | verbs equal: True | points bit-equal: True | complete: True True
+  the function at t = 1/128: w=0 -> -3.9375  w=4 -> -3.90625 | apart 4.21875 px
+  the sampling's first vertices x: [-4.0, -3.875, -3.75] (t = 0, 1/64, 2/64 give -4.0 -3.875 -3.75 )
+  distinct samplings over the 61 frames: 1
+
+==== T2: Readers at empty states on trunk: a dot on the subject's live anchor box, for a traced plot, a sampled plot and a Line.
+  traced  create   frame  0: trim (0.0000, 1.0000) other values [] | geometry Path 65 points first [-6.4, -3.05] last [-6.4, -3.05] | visible True | dot at (-6.2500, -3.0500)
+  traced  create   frame  1: trim (0.0000, 1.0000) other values [[0.0, 0.016666666666666666]] | geometry Path 65 points first [-6.4, -3.05] last [-6.317, -3.0488] | visible True | dot at (-6.1670, -3.0494)
+  traced  create   frame 30: trim (0.0000, 1.0000) other values [[0.0, 0.5]] | geometry Path 100 points first [-6.4, -3.05] last [-3.9111, -1.9389] | visible True | dot at (-3.7611, -2.4944)
+  traced  create   frame 60: trim (0.0000, 1.0000) other values [[0.0, 1.0]] | geometry Path 164 points first [-6.4, -3.05] last [-1.4222, 1.3944] | visible True | dot at (-1.2722, -0.8278)
+  traced  uncreate frame  0: trim (0.0000, 1.0000) other values [[0.0, 1.0]] | geometry Path 164 points first [-6.4, -3.05] last [-1.4222, 1.3944] | visible True | dot at (-1.2722, -0.8278)
+  traced  uncreate frame 30: trim (0.0000, 1.0000) other values [[0.0, 0.5]] | geometry Path 100 points first [-6.4, -3.05] last [-3.9111, -1.9389] | visible True | dot at (-3.7611, -2.4944)
+  traced  uncreate frame 59: trim (0.0000, 1.0000) other values [[0.0, 0.01666666666666672]] | geometry Path 65 points first [-6.4, -3.05] last [-6.317, -3.0488] | visible True | dot at (-6.1670, -3.0494)
+  traced  uncreate frame 60: trim (0.0000, 1.0000) other values [] | geometry Path 65 points first [-6.4, -3.05] last [-6.4, -3.05] | visible False | dot at (-6.2500, -3.0500)
+  traced  uncreate frame 63: trim (0.0000, 1.0000) other values [] | geometry Path 65 points first [-6.4, -3.05] last [-6.4, -3.05] | visible False | dot at (-6.2500, -3.0500)
+  traced  flash    frame  0: trim (0.0000, 1.0000) other values [] | geometry Path 65 points first [-6.4, -3.05] last [-6.4, -3.05] | visible True | dot at (-6.2500, -3.0500)
+  traced  flash    frame  1: trim (0.0000, 1.0000) other values [[0.0, 0.02333333333333333]] | geometry Path 65 points first [-6.4, -3.05] last [-6.2839, -3.0476] | visible True | dot at (-6.1339, -3.0488)
+  traced  flash    frame 30: trim (0.0000, 1.0000) other values [[0.29999999999999993, 0.7]] | geometry Path 65 points first [-4.9067, -2.65] last [-2.9156, -0.8722] | visible True | dot at (-2.7656, -1.7611)
+  traced  flash    frame 59: trim (0.0000, 1.0000) other values [[0.9766666666666665, 1.0]] | geometry Path 65 points first [-1.5384, 1.1895] last [-1.4222, 1.3944] | visible True | dot at (-1.2722, 1.2920)
+  traced  flash    frame 60: trim (0.0000, 1.0000) other values [[0.0, 1.0]] | geometry Path 164 points first [-6.4, -3.05] last [-1.4222, 1.3944] | visible False | dot at (-1.2722, -0.8278)
+  traced  flash    frame 63: trim (0.0000, 1.0000) other values [[0.0, 1.0]] | geometry Path 164 points first [-6.4, -3.05] last [-1.4222, 1.3944] | visible False | dot at (-1.2722, -0.8278)
+  traced  lagged   frame  0: trim (0.0000, 1.0000) other values [] | geometry Path 65 points first [-6.4, -3.05] last [-6.4, -3.05] | visible True | dot at (-6.2500, -3.0500)
+  traced  lagged   frame 15: trim (0.0000, 1.0000) other values [] | geometry Path 65 points first [-6.4, -3.05] last [-6.4, -3.05] | visible True | dot at (-6.2500, -3.0500)
+  traced  lagged   frame 29: trim (0.0000, 1.0000) other values [] | geometry Path 65 points first [-6.4, -3.05] last [-6.4, -3.05] | visible True | dot at (-6.2500, -3.0500)
+  traced  lagged   frame 31: trim (0.0000, 1.0000) other values [[0.0, 0.03333333333333344]] | geometry Path 65 points first [-6.4, -3.05] last [-6.2341, -3.0451] | visible True | dot at (-6.0841, -3.0475)
+  traced  lagged   frame 45: trim (0.0000, 1.0000) other values [[0.0, 0.5]] | geometry Path 100 points first [-6.4, -3.05] last [-3.9111, -1.9389] | visible True | dot at (-3.7611, -2.4944)
+  traced  lagged   frame 60: trim (0.0000, 1.0000) other values [[0.0, 1.0]] | geometry Path 164 points first [-6.4, -3.05] last [-1.4222, 1.3944] | visible True | dot at (-1.2722, -0.8278)
+  sampled create   frame  0: trim (0.0000, 0.0000) other values [] | geometry Path 2 points first [-6.4, -3.05] last [-6.4, -3.05] | visible True | dot at (-6.2500, -3.0500)
+  sampled create   frame  1: trim (0.0000, 0.0167) other values [] | geometry Path 2 points first [-6.4, -3.05] last [-6.317, -3.0481] | visible True | dot at (-6.1670, -3.0491)
+  sampled create   frame 30: trim (0.0000, 0.5000) other values [] | geometry Path 22 points first [-6.4, -3.05] last [-3.9111, -1.9389] | visible True | dot at (-3.7611, -2.4944)
+  sampled create   frame 60: trim (0.0000, 1.0000) other values [] | geometry Path 41 points first [-6.4, -3.05] last [-1.4222, 1.3944] | visible True | dot at (-1.2722, -0.8278)
+  sampled uncreate frame  0: trim (0.0000, 1.0000) other values [] | geometry Path 41 points first [-6.4, -3.05] last [-1.4222, 1.3944] | visible True | dot at (-1.2722, -0.8278)
+  sampled uncreate frame 30: trim (0.0000, 0.5000) other values [] | geometry Path 22 points first [-6.4, -3.05] last [-3.9111, -1.9389] | visible True | dot at (-3.7611, -2.4944)
+  sampled uncreate frame 59: trim (0.0000, 0.0167) other values [] | geometry Path 2 points first [-6.4, -3.05] last [-6.317, -3.0481] | visible True | dot at (-6.1670, -3.0491)
+  sampled uncreate frame 60: trim (0.0000, 0.0000) other values [] | geometry Path 2 points first [-6.4, -3.05] last [-6.4, -3.05] | visible False | dot at (-6.2500, -3.0500)
+  sampled uncreate frame 63: trim (0.0000, 0.0000) other values [] | geometry Path 2 points first [-6.4, -3.05] last [-6.4, -3.05] | visible False | dot at (-6.2500, -3.0500)
+  sampled flash    frame  0: trim (0.0000, 0.0000) other values [] | geometry Path 2 points first [-6.4, -3.05] last [-6.4, -3.05] | visible True | dot at (-6.2500, -3.0500)
+  sampled flash    frame  1: trim (0.0000, 0.0233) other values [] | geometry Path 2 points first [-6.4, -3.05] last [-6.2839, -3.0474] | visible True | dot at (-6.1339, -3.0487)
+  sampled flash    frame 30: trim (0.3000, 0.7000) other values [] | geometry Path 18 points first [-4.9067, -2.65] last [-2.9156, -0.8722] | visible True | dot at (-2.7656, -1.7611)
+  sampled flash    frame 59: trim (0.9767, 1.0000) other values [] | geometry Path 2 points first [-1.5384, 1.1896] last [-1.4222, 1.3944] | visible True | dot at (-1.2722, 1.2920)
+  sampled flash    frame 60: trim (0.0000, 1.0000) other values [] | geometry Path 41 points first [-6.4, -3.05] last [-1.4222, 1.3944] | visible False | dot at (-1.2722, -0.8278)
+  sampled flash    frame 63: trim (0.0000, 1.0000) other values [] | geometry Path 41 points first [-6.4, -3.05] last [-1.4222, 1.3944] | visible False | dot at (-1.2722, -0.8278)
+  sampled lagged   frame  0: trim (0.0000, 0.0000) other values [] | geometry Path 2 points first [-6.4, -3.05] last [-6.4, -3.05] | visible True | dot at (-6.2500, -3.0500)
+  sampled lagged   frame 15: trim (0.0000, 0.0000) other values [] | geometry Path 2 points first [-6.4, -3.05] last [-6.4, -3.05] | visible True | dot at (-6.2500, -3.0500)
+  sampled lagged   frame 29: trim (0.0000, 0.0000) other values [] | geometry Path 2 points first [-6.4, -3.05] last [-6.4, -3.05] | visible True | dot at (-6.2500, -3.0500)
+  sampled lagged   frame 31: trim (0.0000, 0.0333) other values [] | geometry Path 3 points first [-6.4, -3.05] last [-6.2341, -3.0444] | visible True | dot at (-6.0841, -3.0472)
+  sampled lagged   frame 45: trim (0.0000, 0.5000) other values [] | geometry Path 22 points first [-6.4, -3.05] last [-3.9111, -1.9389] | visible True | dot at (-3.7611, -2.4944)
+  sampled lagged   frame 60: trim (0.0000, 1.0000) other values [] | geometry Path 41 points first [-6.4, -3.05] last [-1.4222, 1.3944] | visible True | dot at (-1.2722, -0.8278)
+  line    create   frame  0: trim (0.0000, 0.0000) other values [] | geometry Path 4 points first [-3.0, -1.0] last [-3.0, -1.0] | visible True | dot at (-2.8500, -1.0000)
+  line    create   frame  1: trim (0.0000, 0.0167) other values [] | geometry Path 4 points first [-3.0, -1.0] last [-2.9167, -0.9667] | visible True | dot at (-2.7667, -0.9833)
+  line    create   frame 30: trim (0.0000, 0.5000) other values [] | geometry Path 4 points first [-3.0, -1.0] last [-0.5, -0.0] | visible True | dot at (-0.3500, -0.5000)
+  line    create   frame 60: trim (0.0000, 1.0000) other values [] | geometry PathResource 0 points first [] last [] | visible True | dot at (2.1500, 0.0000)
+  line    uncreate frame  0: trim (0.0000, 1.0000) other values [] | geometry PathResource 0 points first [] last [] | visible True | dot at (2.1500, 0.0000)
+  line    uncreate frame 30: trim (0.0000, 0.5000) other values [] | geometry Path 4 points first [-3.0, -1.0] last [-0.5, -0.0] | visible True | dot at (-0.3500, -0.5000)
+  line    uncreate frame 59: trim (0.0000, 0.0167) other values [] | geometry Path 4 points first [-3.0, -1.0] last [-2.9167, -0.9667] | visible True | dot at (-2.7667, -0.9833)
+  line    uncreate frame 60: trim (0.0000, 0.0000) other values [] | geometry Path 4 points first [-3.0, -1.0] last [-3.0, -1.0] | visible False | dot at (-2.8500, -1.0000)
+  line    uncreate frame 63: trim (0.0000, 0.0000) other values [] | geometry Path 4 points first [-3.0, -1.0] last [-3.0, -1.0] | visible False | dot at (-2.8500, -1.0000)
+  line    flash    frame  0: trim (0.0000, 0.0000) other values [] | geometry Path 4 points first [-3.0, -1.0] last [-3.0, -1.0] | visible True | dot at (-2.8500, -1.0000)
+  line    flash    frame  1: trim (0.0000, 0.0233) other values [] | geometry Path 4 points first [-3.0, -1.0] last [-2.8833, -0.9533] | visible True | dot at (-2.7333, -0.9767)
+  line    flash    frame 30: trim (0.3000, 0.7000) other values [] | geometry Path 4 points first [-1.5, -0.4] last [0.5, 0.4] | visible True | dot at (0.6500, -0.0000)
+  line    flash    frame 59: trim (0.9767, 1.0000) other values [] | geometry Path 4 points first [1.8833, 0.9533] last [2.0, 1.0] | visible True | dot at (2.1500, 0.9767)
+  line    flash    frame 60: trim (0.0000, 1.0000) other values [] | geometry PathResource 0 points first [] last [] | visible False | dot at (2.1500, 0.0000)
+  line    flash    frame 63: trim (0.0000, 1.0000) other values [] | geometry PathResource 0 points first [] last [] | visible False | dot at (2.1500, 0.0000)
+  line    lagged   frame  0: trim (0.0000, 0.0000) other values [] | geometry Path 4 points first [-3.0, -1.0] last [-3.0, -1.0] | visible True | dot at (-2.8500, -1.0000)
+  line    lagged   frame 15: trim (0.0000, 0.0000) other values [] | geometry Path 4 points first [-3.0, -1.0] last [-3.0, -1.0] | visible True | dot at (-2.8500, -1.0000)
+  line    lagged   frame 29: trim (0.0000, 0.0000) other values [] | geometry Path 4 points first [-3.0, -1.0] last [-3.0, -1.0] | visible True | dot at (-2.8500, -1.0000)
+  line    lagged   frame 31: trim (0.0000, 0.0333) other values [] | geometry Path 4 points first [-3.0, -1.0] last [-2.8333, -0.9333] | visible True | dot at (-2.6833, -0.9667)
+  line    lagged   frame 45: trim (0.0000, 0.5000) other values [] | geometry Path 4 points first [-3.0, -1.0] last [-0.5, -0.0] | visible True | dot at (-0.3500, -0.5000)
+  line    lagged   frame 60: trim (0.0000, 1.0000) other values [] | geometry PathResource 0 points first [] last [] | visible True | dot at (2.1500, 0.0000)
+
+==== T5: An authored trim (start 0.25, end 0.75) and then Create, on trunk: a Line, a sampled plot, a traced plot.
+  line: f0: (0.250, 0.000) 0pts | f10: (0.250, 0.167) 0pts | f15: (0.250, 0.250) 4pts | f16: (0.250, 0.267) 4pts | f30: (0.250, 0.500) 4pts | f45: (0.250, 0.750) 4pts | f59: (0.250, 0.983) 4pts | f60: (0.250, 1.000) 4pts | f63: (0.250, 1.000) 4pts
+  sampled: f0: (0.250, 0.000) 0pts | f10: (0.250, 0.167) 0pts | f15: (0.250, 0.250) 2pts | f16: (0.250, 0.267) 2pts | f30: (0.250, 0.500) 12pts | f45: (0.250, 0.750) 22pts | f59: (0.250, 0.983) 31pts | f60: (0.250, 1.000) 31pts | f63: (0.250, 1.000) 31pts
+  traced: NotImplementedError: a reveal of <ParametricFunction key='subj'>, which has a trim_start and a trim_end of its own: a plot is revealed by its parameter range, and its own trim would cut the revealed part, not the curve; reveal it without its own trim (set the plot's x_range to the part to show), or animate trim_start and trim_end
+
+==== T6: E7's traced control: the never-revealed tan against the reveal's frame 59 (alpha 59/60) and a frame held after it.
+  never revealed vs the reveal at frame 59: pixels differing 576, by more than 8 codes 110, largest 255; the >8 pixels span columns 1212..1308
+  never revealed vs the reveal at frame 60: pixels differing 0, by more than 8 codes 0, largest 0
+  never revealed vs the reveal at frame 75: pixels differing 0, by more than 8 codes 0, largest 0
+  x = 2.95 and x = 3 fall at columns 1301.4 1307.1 (default axes: 12 units over 14)

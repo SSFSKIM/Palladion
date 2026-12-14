@@ -53,7 +53,7 @@ std::string same_cold_and_warm(World& w, const Graph& g, const ResolvedPreset& p
   return out;
 }
 
-Graph shared_chain(const Registry& r) { return chain(r, {{"t.tint_shared", tint(0.2f)}, {"t.blur", amount(1)}}); }
+Graph shared_chain(const RegistrySnapshot& r) { return chain(r, {{"t.tint_shared", tint(0.2f)}, {"t.blur", amount(1)}}); }
 
 /// The ids of the matches an instance took.
 std::vector<std::string> taken(const Instance& I, const Plan& P) {
@@ -73,7 +73,7 @@ Instantiated instance_of(World& w, const Graph& g, const Planned& p, const Resol
   res.by = std::move(by);
   return instantiate(w.context(g, p.canonical, *p.plan, pr, res));
 }
-Graph pool_chain(const Registry& r) {
+Graph pool_chain(const RegistrySnapshot& r) {
   return chain(r, {{"t.pool", seed(1)}, {"t.pool_shared", seed(2)}, {"t.offset", amount(0.5f)}});
 }
 
@@ -81,25 +81,25 @@ TEST(GraphPlan, SameColdAndWarmForEveryTestGraph) {
   World w;
   const ResolvedPreset pr = w.preset();
   const std::vector<std::pair<std::string, Graph>> graphs = {
-      {"test graph of 40", built(test_graph(w.r, 40))},
-      {"shared chain", shared_chain(w.r)},
-      {"pools", pool_chain(w.r)},
-      {"three segments", three_segments(w.r)},
+      {"test graph of 40", built(test_graph(*w.snapshot(), 40))},
+      {"shared chain", shared_chain(*w.snapshot())},
+      {"pools", pool_chain(*w.snapshot())},
+      {"three segments", three_segments(*w.snapshot())},
   };
   for (const auto& [name, g] : graphs) EXPECT_EQ(same_cold_and_warm(w, g, pr), "") << name;
 
   World s(true);
   const ResolvedPreset p2 = s.preset();
-  EXPECT_EQ(same_cold_and_warm(s, built(today_2d(s.r)), p2), "") << "today's 2D frame";
+  EXPECT_EQ(same_cold_and_warm(s, built(today_2d(*s.snapshot())), p2), "") << "today's 2D frame";
   const ResolvedPreset p3 = s.preset({}, 4);
-  EXPECT_EQ(same_cold_and_warm(s, built(today_3d(s.r, 4)), p3), "") << "today's 3D frame";
+  EXPECT_EQ(same_cold_and_warm(s, built(today_3d(*s.snapshot(), 4)), p3), "") << "today's 3D frame";
 }
 
 TEST(GraphPlan, TheChooserPicksMembersWithOtherPassesAndScratch) {
   // The arm above runs every pick over t.grade, whose two members differ: the instances show they were taken.
   World w;
   const ResolvedPreset pr = w.preset();
-  const Graph g = built(test_graph(w.r, 40));
+  const Graph g = built(test_graph(*w.snapshot(), 40));
   const Planned p = plan_of(g, pr, w.r);
   ASSERT_TRUE(p.plan) << p.error;
   FixedResolver res(w.td->device(), Answer::Keep);
@@ -118,11 +118,11 @@ TEST(GraphPlan, TheChooserPicksMembersWithOtherPassesAndScratch) {
 TEST(GraphPlan, ShuffledInsertionGivesTheSamePlan) {
   World w;
   const ResolvedPreset pr = w.preset();
-  const Graph g0 = built(test_graph(w.r, 60, 0));
+  const Graph g0 = built(test_graph(*w.snapshot(), 60, 0));
   const Planned p0 = plan_of(g0, pr, w.r);
   ASSERT_TRUE(p0.plan) << p0.error;
   for (std::uint32_t shuffle = 1; shuffle <= 4; ++shuffle) {
-    const Graph g = built(test_graph(w.r, 60, shuffle));
+    const Graph g = built(test_graph(*w.snapshot(), 60, shuffle));
     const Planned p = plan_of(g, pr, w.r);
     ASSERT_TRUE(p.plan) << p.error;
     EXPECT_EQ(p.canonical.shape.hash, p0.canonical.shape.hash) << shuffle;
@@ -135,7 +135,7 @@ TEST(GraphPlan, TheArmFailsForAFragmentThatReadsTheCapacityTable) {
   // t.sneaky's fragment reads the capacity table through a test hook: the same arm catches it.
   World w;
   const ResolvedPreset pr = w.preset();
-  const Graph g = chain(w.r, {{"t.pool", seed(1)}, {"t.sneaky", {}}});
+  const Graph g = chain(*w.snapshot(), {{"t.pool", seed(1)}, {"t.sneaky", {}}});
   const std::string why = same_cold_and_warm(w, g, pr);
   EXPECT_NE(why, "");
   EXPECT_NE(why.find("the capacity table warm"), std::string::npos) << why;
@@ -144,7 +144,7 @@ TEST(GraphPlan, TheArmFailsForAFragmentThatReadsTheCapacityTable) {
 TEST(GraphPlan, InstancesDifferOnlyAsL2Says) {
   World w;
   const ResolvedPreset pr = w.preset();
-  const Graph g = shared_chain(w.r);
+  const Graph g = shared_chain(*w.snapshot());
   const Planned p = plan_of(g, pr, w.r);
   ASSERT_TRUE(p.plan) << p.error;
   const auto shared = std::count_if(p.plan->products.begin(), p.plan->products.end(),
@@ -189,7 +189,7 @@ TEST(GraphPlan, InstancesDifferOnlyAsL2Says) {
 TEST(Fusion, AChainFusesAndTheLongestWins) {
   World w;
   const ResolvedPreset pr = w.preset();
-  const Graph g = chain(w.r, {{"t.tint", tint(0.1f)}, {"t.offset", amount(0.5f)}, {"t.blur", amount(1)}});
+  const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.offset", amount(0.5f)}, {"t.blur", amount(1)}});
   const Planned p = plan_of(g, pr, w.r);
   ASSERT_TRUE(p.plan) << p.error;
   // The plan holds both matches, longest first; the instance takes the longest.
@@ -210,7 +210,7 @@ TEST(Fusion, OfEqualLengthTheLexicallyFirstWins) {
   World w;
   fused(w.r, "t.fuse.aa_tint_offset", {{"t.tint", "t.tint", 0}, {"t.offset", "t.offset", 0}});
   const ResolvedPreset pr = w.preset();
-  const Graph g = chain(w.r, {{"t.blur", amount(1)}, {"t.tint", tint(0.1f)}, {"t.offset", amount(0.5f)}});
+  const Graph g = chain(*w.snapshot(), {{"t.blur", amount(1)}, {"t.tint", tint(0.1f)}, {"t.offset", amount(0.5f)}});
   const Planned p = plan_of(g, pr, w.r);
   ASSERT_TRUE(p.plan) << p.error;
   const Instantiated in = instance_of(w, g, p, pr, Answer::Keep);
@@ -222,7 +222,7 @@ TEST(Fusion, AcrossASharedProductOnlyWhereTheResolverKeepsIt) {
   World w;
   const ResolvedPreset pr = w.preset();
   // (A blur after the offset, so that offset -> encode is no chain either.)
-  const Graph g = chain(w.r, {{"t.tint_shared", tint(0.1f)}, {"t.offset", amount(0.5f)}, {"t.blur", amount(1)}});
+  const Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.1f)}, {"t.offset", amount(0.5f)}, {"t.blur", amount(1)}});
   const Planned p = plan_of(g, pr, w.r);
   ASSERT_TRUE(p.plan) << p.error;
   // One plan for all three answers: it holds the match, with the shared product it elides, and every node's fragments.
@@ -252,7 +252,7 @@ TEST(Fusion, OfTwoSharedProductsTheLongestMatchWhoseSharedProductsAreAllKept) {
   fused(w.r, "t.fuse.ts_ts_offset", {{"t.tint_shared", "t.tint_shared", 0}, {"t.tint_shared", "t.tint_shared", 0},
                                      {"t.offset", "t.offset", 0}});
   const ResolvedPreset pr = w.preset();
-  const Graph g = chain(w.r, {{"t.tint_shared", tint(0.1f)}, {"t.tint_shared", tint(0.2f)}, {"t.offset", amount(0.5f)},
+  const Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.1f)}, {"t.tint_shared", tint(0.2f)}, {"t.offset", amount(0.5f)},
                               {"t.blur", amount(1)}});
   const Planned p = plan_of(g, pr, w.r);
   ASSERT_TRUE(p.plan) << p.error;
@@ -286,7 +286,7 @@ TEST(Fusion, OfTwoSharedProductsTheLongestMatchWhoseSharedProductsAreAllKept) {
 TEST(Fusion, NotAcrossAProductWithTwoConsumers) {
   World w;
   const ResolvedPreset pr = w.preset();
-  GraphBuilder b(w.r);
+  GraphBuilder b(*w.snapshot());
   const NodeRef f = b.add("t.fill", den1());
   const NodeRef t = b.add("t.tint", tint(0.1f), {{Input::of(f)}});
   const NodeRef o = b.add("t.offset", amount(0.5f), {{Input::of(t)}});
@@ -302,17 +302,17 @@ TEST(Fusion, NotAcrossARoot) {
   World w;
   const ResolvedPreset pr = w.preset();
   // offset -> encode elides the picture; with the cache root on it, it does not.
-  const Planned open = plan_of(chain(w.r, {{"t.blur", amount(1)}, {"t.offset", amount(0.5f)}}), pr, w.r);
+  const Planned open = plan_of(chain(*w.snapshot(), {{"t.blur", amount(1)}, {"t.offset", amount(0.5f)}}), pr, w.r);
   ASSERT_TRUE(open.plan) << open.error;
   EXPECT_EQ(chain_ids(*open.plan), std::vector<std::string>{"t.fuse.offset_encode"});
-  const Planned root = plan_of(chain(w.r, {{"t.blur", amount(1)}, {"t.offset", amount(0.5f)}}, true), pr, w.r);
+  const Planned root = plan_of(chain(*w.snapshot(), {{"t.blur", amount(1)}, {"t.offset", amount(0.5f)}}, true), pr, w.r);
   ASSERT_TRUE(root.plan) << root.error;
   EXPECT_TRUE(root.plan->chains.empty());
 }
 
 /// fill -> tint (at "tinted") -> offset -> t.temporal, which reads "tinted" at -1 when `other`: the previous frame's tint,
 /// a node of this graph at frame -1 (with its own fill), of colour `prev` (equal to this frame's in a still scene).
-Graph read_by_other_frame(const Registry& r, bool other, float prev = 0.7f) {
+Graph read_by_other_frame(const RegistrySnapshot& r, bool other, float prev = 0.7f) {
   GraphBuilder b(r);
   const NodeRef f = b.add("t.fill", den1());
   const NodeRef t = b.add("t.tint", tint(0.1f), {{Input::of(f)}}, "tinted");
@@ -329,14 +329,14 @@ Graph read_by_other_frame(const Registry& r, bool other, float prev = 0.7f) {
 TEST(Fusion, NeverAcrossAProductReachedThroughAPortWithAnOffset) {
   World w;
   const ResolvedPreset pr = w.preset();
-  const Graph alone_g = read_by_other_frame(w.r, false);
+  const Graph alone_g = read_by_other_frame(*w.snapshot(), false);
   const Planned alone = plan_of(alone_g, pr, w.r);
   ASSERT_TRUE(alone.plan) << alone.error;
   const Instantiated a = instance_of(w, alone_g, alone, pr, Answer::Keep);
   ASSERT_TRUE(a.instance) << a.error;
   EXPECT_EQ(taken(*a.instance, *alone.plan), std::vector<std::string>{"t.fuse.fill_tint_offset"});
 
-  const Graph g = read_by_other_frame(w.r, true);
+  const Graph g = read_by_other_frame(*w.snapshot(), true);
   const Planned read = plan_of(g, pr, w.r);
   ASSERT_TRUE(read.plan) << read.error;
   // The previous frame's tint: an ordinary node of the plan at frame -1, reached through a port with an offset, so
@@ -378,7 +378,7 @@ TEST(Fusion, AStillSceneCollapsesItsWindowAndItsReadersAgree) {
   // never disagree about its consumers or its fusion.
   World w;
   const ResolvedPreset pr = w.preset();
-  const Graph still = read_by_other_frame(w.r, true, 0.1f), moving = read_by_other_frame(w.r, true, 0.7f);
+  const Graph still = read_by_other_frame(*w.snapshot(), true, 0.1f), moving = read_by_other_frame(*w.snapshot(), true, 0.7f);
   std::size_t tints = 0;
   for (const Node& n : still.nodes()) tints += n.kind->id == "t.tint";
   EXPECT_EQ(tints, 1u);
@@ -418,15 +418,132 @@ TEST(Fusion, NotAcrossAFormWithNoRoundingFunction) {
   World w;
   const ResolvedPreset pr = w.preset();
   const Planned p =
-      plan_of(chain(w.r, {{"t.rawtint", tint(0.1f)}, {"t.offset", amount(0.5f)}, {"t.blur", amount(1)}}), pr, w.r);
+      plan_of(chain(*w.snapshot(), {{"t.rawtint", tint(0.1f)}, {"t.offset", amount(0.5f)}, {"t.blur", amount(1)}}), pr, w.r);
   ASSERT_TRUE(p.plan) << p.error;
   EXPECT_TRUE(p.plan->chains.empty());
+}
+
+// A one-element shutter list must not force a full overlay and picture between the resolve and output.
+TEST(Fusion, SingletonCompositeReachesSinkOnlyWhenKept) {
+  for (auto cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    World w(true, cls);
+    std::string e;
+    ASSERT_TRUE(fused(w.r, "direct", {{"engine.overlay2d", "standin.tier0", 0},
+                                       {"engine.composite", "standin.composite", 1},
+                                       {"engine.encode", "standin.encode", 0}}, true, &e)) << e;
+    // A single overlay held across the shutter still passes through the running sum eight
+    // times. A singleton kernel is not an implementation of that arithmetic.
+    const Graph still = built(today_2d(*w.snapshot()));
+    const ResolvedPreset exposure = w.preset({}, 8);
+    const Planned held = plan_of(still, exposure, w.r);
+    ASSERT_TRUE(held.plan) << held.error;
+    EXPECT_TRUE(held.plan->chains.empty());
+    const Instantiated broadcast = instance_of(w, still, held, exposure, Answer::Keep);
+    ASSERT_TRUE(broadcast.instance) << broadcast.error;
+    unsigned added = 0;
+    for (const auto& label : broadcast.instance->units.back().labels.passes)
+      if (label.find(".composite[") != std::string::npos) ++added;
+    EXPECT_EQ(added, 8u);
+    const ResolvedPreset pr = w.preset();
+    for (bool cache : {false, true}) {
+      const Graph g = built(today_2d(*w.snapshot(), false, cache));
+      const Planned p = plan_of(g, pr, w.r);
+      ASSERT_TRUE(p.plan) << p.error;
+      for (auto answer : {Answer::Keep, Answer::Read, Answer::Publish}) {
+        const Instantiated in = instance_of(w, g, p, pr, answer);
+        ASSERT_TRUE(in.instance) << in.error;
+        const bool direct = answer == Answer::Keep && !cache;
+        const Unit& host = in.instance->units.back();
+        EXPECT_EQ(elided(*in.instance), direct ? 2u : 0u);
+        EXPECT_EQ(slot_of(host, "t.overlay.") < 0, direct);
+        EXPECT_EQ(slot_of(host, "t.picture.") < 0, direct);
+        EXPECT_GE(slot_of(host, "t.readback8."), 0);
+      }
+    }
+  }
+}
+
+TEST(Fusion, OneReadPerViewDoesNotMakeAShutterAChain) {
+  World w(true);
+  std::string e;
+  ASSERT_TRUE(fused(w.r, "view-step", {{"engine.view3d", "standin.abuf", 0},
+                                        {"engine.composite", "standin.composite", 0}}, true, &e)) << e;
+  for (unsigned steps : {1u, 2u, 8u}) {
+    const ResolvedPreset pr = w.preset({}, steps);
+    const Graph g = built(today_3d(*w.snapshot(), steps));
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    const Instantiated in = instance_of(w, g, p, pr, Answer::Keep);
+    ASSERT_TRUE(in.instance) << in.error;
+    const Unit& host = in.instance->units.back();
+    EXPECT_EQ(elided(*in.instance), steps == 1 ? 1u : 0u);
+    EXPECT_GE(slot_of(host, "t.overlay."), 0);  // the other port remains an input
+    EXPECT_EQ(slot_of(host, "y10.v1.") < 0, steps == 1);
+  }
+}
+
+// A reduction owns all sibling producers or none. Its callback must still be able
+// to read the overlay, and its result must leave through the consumer's own slot.
+FusedForm view_fold(unsigned steps) {
+  FusedForm f;
+  f.id = "test.view_fold";
+  f.chain = {{"engine.view3d", "standin.abuf", 0}, {"engine.composite", "standin.composite", 0}};
+  f.reduction_steps = steps;
+  f.classes = {DeviceClass::AppleTile, DeviceClass::VulkanCore};
+  f.exec.plan = [steps](std::span<const NodeShape> links, const PlanContext&) {
+    EXPECT_EQ(links.size(), steps + 1);
+    Fragment result;
+    result.passes = {pass("fold", gpu::PassKind::Compute,
+                          {use(SlotRef::input(1, SlotRef::kStep, SlotRef::kAll, Port::Main, steps), gpu::Access::Read, gpu::kStageCompute),
+                           use(SlotRef::output(Port::Main, SlotRef::kAll, steps), gpu::Access::Write, gpu::kStageCompute, 0, true)},
+                          Axis::Step)};
+    return result;
+  };
+  runs(f.exec, module("test.fold"));
+  return f;
+}
+
+TEST(Fusion, OrderedReductionIsAtomicAcrossAllItsInputs) {
+  World w(true);
+  std::string e;
+  ASSERT_TRUE(w.r.add_fused(view_fold(8), &e)) << e;
+  const auto g = built(today_3d(*w.snapshot(), 8));
+  const auto pr = w.preset({}, 8);
+  const auto p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  ASSERT_EQ(p.plan->chains.size(), 1u);
+  for (const auto answer : {Answer::Keep, Answer::Read, Answer::Publish}) {
+    unsigned views = 0;
+    const auto in = instance_of(w, g, p, pr, Answer::Keep, [&](const ProductRequest& req) {
+      return req.label.starts_with("y10.") && ++views == 4 ? answer : Answer::Keep;
+    });
+    ASSERT_TRUE(in.instance) << in.error;
+    const auto& u = in.instance->units.back();
+    EXPECT_EQ(views, 8u);
+    EXPECT_EQ(elided(*in.instance), answer == Answer::Keep ? 8u : 0u);
+    EXPECT_EQ(slot_of(u, "y10.v1.") < 0, answer == Answer::Keep);
+    EXPECT_GE(slot_of(u, "t.overlay."), 0);
+    EXPECT_GE(slot_of(u, "t.picture."), 0);
+  }
+  const auto short_run = plan_of(built(today_3d(*w.snapshot(), 2)), w.preset({}, 2), w.r);
+  ASSERT_TRUE(short_run.plan) << short_run.error;
+  EXPECT_TRUE(short_run.plan->chains.empty());
+}
+
+TEST(Fusion, AReductionNeedsAnOrderedListAndItsExactArity) {
+  World w(true);
+  std::string e;
+  EXPECT_FALSE(w.r.add_fused(view_fold(1), &e));
+  auto f = view_fold(8);
+  f.id = "scalar";
+  f.chain = {{"engine.composite", "standin.composite", 0}, {"engine.encode", "standin.encode", 0}};
+  EXPECT_FALSE(w.r.add_fused(std::move(f), &e));
 }
 
 TEST(Fusion, NotWhenUnfusedIsOn) {
   World w;
   const ResolvedPreset pr = w.preset({{"unfused", 1}});
-  const Planned p = plan_of(chain(w.r, {{"t.tint", tint(0.1f)}, {"t.offset", amount(0.5f)}}), pr, w.r);
+  const Planned p = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.offset", amount(0.5f)}}), pr, w.r);
   ASSERT_TRUE(p.plan) << p.error;
   EXPECT_TRUE(p.plan->chains.empty());
 }
@@ -499,7 +616,7 @@ TEST(Roots, TheIdsAndCacheRootsLeaveThePicturesPassesUnchangedUnderEveryAnswer) 
     std::optional<std::set<std::string>> base;
     for (int ids = 0; ids < 2; ++ids)
       for (int cache = 0; cache < 2; ++cache) {
-        const Graph g = built(today_3d(s.r, 2, ids, cache));
+        const Graph g = built(today_3d(*s.snapshot(), 2, ids, cache));
         const Planned p = plan_of(g, pr, s.r);
         ASSERT_TRUE(p.plan) << p.error;
         const Instantiated in = instance_of(s, g, p, pr, a);
@@ -514,7 +631,7 @@ TEST(Roots, TheIdsAndCacheRootsLeaveThePicturesPassesUnchangedUnderEveryAnswer) 
 
 /// fill -> t.ids_shared (A) -> t.ids_offset (B) -> blur (the picture) -> encode, with an ids root on B when asked: a
 /// chain that fuses across A, a `shared` product, where A is kept.
-Graph ids_chain(const Registry& r, bool ids) {
+Graph ids_chain(const RegistrySnapshot& r, bool ids) {
   GraphBuilder b(r);
   const NodeRef f = b.add("t.fill", den1());
   const NodeRef a = b.add("t.ids_shared", tint(0.3f), {{Input::of(f)}});
@@ -532,7 +649,7 @@ TEST(Roots, AnIdsDemandNeverChangesHowTheMainProductsAreLowered) {
     o.fused_ids = fused_ids;
     World w(false, DeviceClass::VulkanCore, o);
     const ResolvedPreset pr = w.preset();
-    const Graph plain = ids_chain(w.r, false), with = ids_chain(w.r, true);
+    const Graph plain = ids_chain(*w.snapshot(), false), with = ids_chain(*w.snapshot(), true);
     const Planned pp = plan_of(plain, pr, w.r), pw = plan_of(with, pr, w.r);
     ASSERT_TRUE(pp.plan && pw.plan) << pp.error << pw.error;
     // A, whose ids are demanded, is asked of the resolver as without the root.
@@ -572,7 +689,7 @@ TEST(Roots, AnIdsDemandNeverChangesHowTheMainProductsAreLowered) {
 TEST(Roots, ANodeAskedForIdsIsAskedOfTheResolverAndItsIdsAreFrameLocal) {
   World s(true);
   const ResolvedPreset pr = s.preset({}, 2);
-  const Graph g = built(today_3d(s.r, 2, true, false));
+  const Graph g = built(today_3d(*s.snapshot(), 2, true, false));
   const Planned p = plan_of(g, pr, s.r);
   ASSERT_TRUE(p.plan) << p.error;
   for (const PlanNode& n : p.plan->nodes) {
@@ -617,11 +734,11 @@ TEST(GraphPlan, ThePlanHoldsEveryMemberOfTheClassWhateverTheDevicesFacts) {
   const std::optional<ResolvedPreset> pl = preset_for(w.r, w.cls, {}, 1, 64, 64, &e, &lacks);
   ASSERT_TRUE(pl) << e;
   EXPECT_EQ(pm->key, pl->key);
-  const Graph g = built(test_graph(w.r, 40));
+  const Graph g = built(test_graph(*w.snapshot(), 40));
   const Planned a = plan_of(g, *pm, w.r), b = plan_of(g, *pl, w.r);
   ASSERT_TRUE(a.plan && b.plan) << a.error << b.error;
   EXPECT_EQ(*a.plan, *b.plan);
-  EXPECT_EQ(plan_key(a.canonical.shape, *pm, w.r), plan_key(b.canonical.shape, *pl, w.r));
+  EXPECT_EQ(plan_key(a.canonical.shape, *pm, *w.snapshot()), plan_key(b.canonical.shape, *pl, *w.snapshot()));
   std::optional<std::uint32_t> grade;
   for (std::uint32_t i = 0; i < a.plan->nodes.size(); ++i)
     if (a.plan->nodes[i].shape.kind == "t.grade") grade = i;
@@ -643,7 +760,7 @@ TEST(GraphPlan, APresetWhoseClassTheLayerDoesNotNameIsRefused) {
   World w;
   ResolvedPreset pr = w.preset();
   pr.table.device_class = schema::DeviceClass::unset;
-  const Planned p = plan_of(chain(w.r, {{"t.tint", tint(0.1f)}}), pr, w.r);
+  const Planned p = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}}), pr, w.r);
   EXPECT_FALSE(p.plan);
   EXPECT_NE(p.error.find("names no class of the layer"), std::string::npos) << p.error;
 }
@@ -698,8 +815,8 @@ TEST(OtherFrames, ARunOfFramesAtAWindowOfKLowersOneShapeInsideAndKAtEachEnd) {
       PlanMemo memo;
       std::optional<ir::Hash> inside;
       for (std::int64_t f = 0; f < scene.count; ++f) {
-        const Graph g = built(temporal_frame(w.r, f, k, scene, still));
-        const ShapedPlan sp = memo.get(g, pr, w.r);
+        const Graph g = built(temporal_frame(*w.snapshot(), f, k, scene, still));
+        const ShapedPlan sp = memo.get(g, pr, *w.r.freeze());
         ASSERT_TRUE(sp.plan) << sp.error;
         if (f >= std::int64_t(k) && f + std::int64_t(k) < scene.count) {
           if (!inside) inside = sp.canonical->shape.hash;
@@ -762,13 +879,13 @@ TEST(Forms, Y10IsTier1sY10) {
 TEST(OrderKey, EqualBuildOrderIsServedWithoutTheWalk) {
   World w;
   const ResolvedPreset pr = w.preset();
-  const Graph g1 = chain(w.r, {{"t.tint", tint(0.1f)}, {"t.blur", amount(1)}});
-  const Graph g2 = chain(w.r, {{"t.tint", tint(0.9f)}, {"t.blur", amount(1)}});
+  const Graph g1 = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.blur", amount(1)}});
+  const Graph g2 = chain(*w.snapshot(), {{"t.tint", tint(0.9f)}, {"t.blur", amount(1)}});
   EXPECT_EQ(g1.order_key(), g2.order_key());
   EXPECT_NE(g1.picture().hash, g2.picture().hash);
   PlanMemo memo;
-  const ShapedPlan a = memo.get(g1, pr, w.r);
-  const ShapedPlan b = memo.get(g2, pr, w.r);
+  const ShapedPlan a = memo.get(g1, pr, *w.r.freeze());
+  const ShapedPlan b = memo.get(g2, pr, *w.r.freeze());
   ASSERT_TRUE(a.plan && b.plan) << a.error << b.error;
   EXPECT_EQ(memo.order_hits(), 1u);
   EXPECT_EQ(a.plan, b.plan);
@@ -795,12 +912,12 @@ TEST(OrderKey, EqualBuildOrderIsServedWithoutTheWalk) {
 TEST(OrderKey, OtherOrdersMeetAtTheShape) {
   World w;
   const ResolvedPreset pr = w.preset();
-  const Graph g0 = built(test_graph(w.r, 40, 0));
-  const Graph g3 = built(test_graph(w.r, 40, 3));
+  const Graph g0 = built(test_graph(*w.snapshot(), 40, 0));
+  const Graph g3 = built(test_graph(*w.snapshot(), 40, 3));
   EXPECT_NE(g0.order_key(), g3.order_key());
   PlanMemo memo;
-  const ShapedPlan a = memo.get(g0, pr, w.r);
-  const ShapedPlan b = memo.get(g3, pr, w.r);
+  const ShapedPlan a = memo.get(g0, pr, *w.r.freeze());
+  const ShapedPlan b = memo.get(g3, pr, *w.r.freeze());
   ASSERT_TRUE(a.plan && b.plan) << a.error << b.error;
   EXPECT_EQ(memo.order_hits(), 0u);
   EXPECT_EQ(memo.hits(), 1u);  // by the shape's hash
@@ -808,7 +925,7 @@ TEST(OrderKey, OtherOrdersMeetAtTheShape) {
   EXPECT_EQ(a.canonical->shape.hash, b.canonical->shape.hash);
   EXPECT_NE(a.canonical->graph_node, b.canonical->graph_node);
   // Through the key, and afresh with no memo, the plans are equal.
-  const ShapedPlan c = memo.get(g3, pr, w.r);
+  const ShapedPlan c = memo.get(g3, pr, *w.r.freeze());
   EXPECT_EQ(memo.order_hits(), 1u);
   EXPECT_EQ(c.plan, a.plan);
   const Planned fresh = plan_of(g3, pr, w.r);
@@ -819,7 +936,7 @@ TEST(OrderKey, OtherOrdersMeetAtTheShape) {
 TEST(OrderKey, AShapeParameterChangesIt) {
   World s(true);
   const auto make = [&](SinkKind sink) {
-    GraphBuilder b(s.r);
+    GraphBuilder b(*s.snapshot());
     const std::array<float, 2> size{64, 64};
     const NodeRef ov = b.add("engine.overlay2d", {Value::of(ir::blake3({})), Value::f32s(size)});
     const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},

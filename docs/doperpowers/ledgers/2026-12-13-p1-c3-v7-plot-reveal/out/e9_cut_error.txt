@@ -1,0 +1,6 @@
+load 10.38
+sin on default axes: 229 points, longest chord 14.4 px | chord's distance from the curve at its middle 0.0074 px | end placed: projected 0.0074 px, lerp by parameter 0.0096 px from f(t) | exact end: the last chord within 0.0070 px of the curve
+x^2 on the workload's axes: 164 points, longest chord 10.7 px | chord's distance from the curve at its middle 0.0082 px | end placed: projected 0.0082 px, lerp by parameter 0.0091 px from f(t) | exact end: the last chord within 0.0082 px of the curve
+exp on default axes: 164 points, longest chord 7.8 px | chord's distance from the curve at its middle 0.0081 px | end placed: projected 0.0080 px, lerp by parameter 0.0129 px from f(t) | exact end: the last chord within 0.0075 px of the curve
+a straight line traversed unevenly, (10 t^8 - 5, t/2): 104 points, longest chord 82.1 px | chord's distance from the curve at its middle 0.0071 px | end placed: projected 0.0071 px, lerp by parameter 0.5606 px from f(t) | exact end: the last chord within 0.0062 px of the curve
+a parabola traversed unevenly, (6 t^3 - 3, 3 t^6 - 1.5): 241 points, longest chord 6.7 px | chord's distance from the curve at its middle 0.0035 px | end placed: projected 0.0035 px, lerp by parameter 0.0522 px from f(t) | exact end: the last chord within 0.0029 px of the curve
