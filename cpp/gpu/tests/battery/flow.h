@@ -1,5 +1,6 @@
 // The M3 cases' helpers: a delayed workload, recording a list or a segment, a submission's outcome, csWrite's words.
 #pragma once
+#include <cstdio>
 
 #include "battery.h"
 
@@ -62,6 +63,19 @@ inline Outcome outcomeOf(Device& d, Serial s) {
     try {
         return d.wait(s).outcome;
     } catch (const SubmissionFailed& e) {
+        return e.outcome;
+    }
+}
+
+// The same, and when it is not Completed, the submission's text printed (Completion::what, as wait() throws it), which
+// outcomeOf discards: a case's diagnostic for a failure it did not expect.
+inline Outcome outcomeSaying(Device& d, Serial s, const char* where) {
+    try {
+        return d.wait(s).outcome;
+    } catch (const SubmissionFailed& e) {
+        std::printf("[gpu-battery] %s: submission %llu %s: %s\n", where, (unsigned long long)s, outcomeName(e.outcome),
+                    e.what());
+        std::fflush(stdout);
         return e.outcome;
     }
 }

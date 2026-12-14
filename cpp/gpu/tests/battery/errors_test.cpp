@@ -615,7 +615,7 @@ TEST(ImageInitialisation, AProductDroppedBeforeItsFirstUseWaitsForTheSubmissionI
     // object with no separate allocation, so its release is the Texture count's alone.
     const bool ownMemory = d->facts().backend != Backend::Metal;
     if (ownMemory) EXPECT_EQ(releasedOf(testkit::DriverClass::Memory), memory) << "the image's memory was freed " << how;
-    EXPECT_EQ(outcomeOf(*d, busy.serial), Outcome::Completed);
+    EXPECT_EQ(outcomeSaying(*d, busy.serial, "the busy submission (product dropped)"), Outcome::Completed);
     ASSERT_TRUE(d->reclaim());  // and after it: freed now (the check above is not vacuous)
     EXPECT_GT(releasedOf(testkit::DriverClass::Texture), textures) << "the image was never freed";
     if (ownMemory) EXPECT_GT(releasedOf(testkit::DriverClass::Memory), memory) << "the image's memory was never freed";
@@ -676,7 +676,7 @@ TEST(ImageInitialisation, APlacedTextureFreedUnderArenaPressureWaitsForTheSubmis
         EXPECT_FALSE(b.never) << b.what;
         if (b.frame) b.frame->release();
     }
-    EXPECT_EQ(outcomeOf(*d, busy.serial), Outcome::Completed);
+    EXPECT_EQ(outcomeSaying(*d, busy.serial, "the busy submission (placed texture)"), Outcome::Completed);
     EXPECT_NO_THROW(d->wait(d->mark()));
     ASSERT_TRUE(d->reclaim());
     b = d->admit(d->frameBudget(), want);
