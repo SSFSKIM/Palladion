@@ -518,12 +518,20 @@ int main(int argc, char** argv) {
       auto record = read(argv[6]);
       if (!record) return 1;
       std::string error;
-      auto calls = ir::tools::decode_record(*record, error);
-      if (!calls) {
+      auto rec = ir::tools::decode_record(*record, error);
+      if (!rec) {
         std::fprintf(stderr, "pld-ir: %s: %s\n", argv[6], error.c_str());
         return 1;
       }
-      replay.emplace(std::move(*calls));
+      // The record's indices are its package's own: replayed on another, a builder's writes would
+      // land on whichever tracks hold those numbers there.
+      if (rec->wire != ir::blake3(*wire)) {
+        diagnostics.add(ir::code("STEP_REPLY_INVALID"),
+                        "the step record is of another package: it was recorded on wire " + rec->wire.hex() +
+                            ", this wire is " + ir::blake3(*wire).hex() + " (record a new session)");
+        return report(diagnostics) | 1;
+      }
+      replay.emplace(std::move(rec->calls));
       options.step_callout = &*replay;
       options.step_outcome = &outcome;
     }

@@ -101,9 +101,10 @@ eval::StepReply refusal(std::size_t call, const std::string& why) {
 
 }  // namespace
 
-std::vector<std::uint8_t> encode_record(std::span<const RecordedCall> calls) {
+std::vector<std::uint8_t> encode_record(const Hash& wire, std::span<const RecordedCall> calls) {
   Writer w;
   w.out.assign(std::begin(kMagic), std::end(kMagic));
+  w.out.insert(w.out.end(), wire.bytes.begin(), wire.bytes.end());
   for (const RecordedCall& c : calls) {
     const eval::StepRequest& q = c.request;
     w.i64(q.frame);
@@ -148,13 +149,18 @@ std::vector<std::uint8_t> encode_record(std::span<const RecordedCall> calls) {
   return std::move(w.out);
 }
 
-std::optional<std::vector<RecordedCall>> decode_record(std::span<const std::uint8_t> bytes, std::string& error) {
+std::optional<Record> decode_record(std::span<const std::uint8_t> bytes, std::string& error) {
   if (bytes.size() < sizeof kMagic || std::memcmp(bytes.data(), kMagic, sizeof kMagic) != 0) {
     error = "not a step record (no PLDSTEP1 header)";
     return std::nullopt;
   }
-  Reader in{bytes, sizeof kMagic};
-  std::vector<RecordedCall> out;
+  Record out;
+  if (bytes.size() < sizeof kMagic + out.wire.bytes.size()) {
+    error = "a step record cut short in its wire digest";
+    return std::nullopt;
+  }
+  std::memcpy(out.wire.bytes.data(), bytes.data() + sizeof kMagic, out.wire.bytes.size());
+  Reader in{bytes, sizeof kMagic + out.wire.bytes.size()};
   while (in.ok && in.at < bytes.size()) {
     RecordedCall c;
     eval::StepRequest& q = c.request;
@@ -200,10 +206,10 @@ std::optional<std::vector<RecordedCall>> decode_record(std::span<const std::uint
     r.moves = in.bytes();
     r.code = in.str();
     r.text = in.str();
-    if (in.ok) out.push_back(std::move(c));
+    if (in.ok) out.calls.push_back(std::move(c));
   }
   if (!in.ok) {
-    error = "a step record cut short in call " + std::to_string(out.size());
+    error = "a step record cut short in call " + std::to_string(out.calls.size());
     return std::nullopt;
   }
   return out;
@@ -213,19 +219,31 @@ eval::StepReply RecordingCallout::call(const eval::StepRequest& request, eval::S
   struct Recording final : eval::StepQuery {
     eval::StepQuery& inner;
     std::vector<RecordedQuery>& into;
+    bool refused = false;
     Recording(eval::StepQuery& q, std::vector<RecordedQuery>& v) : inner(q), into(v) {}
     std::optional<double> query(const eval::ReadKey& read, eval::ReadState state) override {
       const std::optional<double> v = inner.query(read, state);
       if (v) into.push_back({read, state, *v});
+      else refused = true;
       return v;
     }
   };
   RecordedCall c;
   c.request = request;
   Recording q(query, c.queries);
-  c.reply = inner_.call(request, q);
-  calls_.push_back(c);
-  return c.reply;
+  const eval::StepReply reply = inner_.call(request, q);
+  c.reply = reply;
+  if (q.refused) {
+    // The stage refused a query in this call, so this session failed: a reply the builder made
+    // past it (a fallback) must not replay to a package. The record keeps a terminal refusal.
+    c.reply = eval::StepReply{};
+    c.reply.kind = eval::StepReply::Kind::Refusal;
+    c.reply.code = "STEP_REPLY_INVALID";
+    c.reply.text = "the recorded builder session made a query the stage refused at call " +
+                   std::to_string(calls_.size()) + ": a refused session does not replay (record a new session)";
+  }
+  calls_.push_back(std::move(c));
+  return reply;
 }
 
 eval::StepReply ReplayCallout::call(const eval::StepRequest& request, eval::StepQuery& query) {
