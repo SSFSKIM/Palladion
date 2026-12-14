@@ -3406,6 +3406,45 @@ TEST(Pressure, D12AnothersRollbackIsRoomThatCanComeBack) {
     if (retry.frame) retry.frame->release();
 }
 
+// F3: a creation refused while another's memory was made by the driver but not yet counted (at every sample point
+// before the lock is taken again) records a bound that counts it once that memory is counted before it registers: B's
+// product is held after its driver call made it, A's range is refused and held before it takes the lock, B goes on
+// (counted, published), A registers; B's product dropped, A is called (its retry fits).
+TEST(Pressure, F3MemoryCountedBeforeTheWaiterRegistersIsInItsBound) {
+    DeviceOptions o;
+    o.reclaimThread = false;
+    o.budgets.resident = 64 * KiB, o.budgets.derived = 64 * KiB;
+    auto t = TraceDevice::create(DeviceClass::VulkanCore, trace::factsFor(DeviceClass::VulkanCore), o);
+    Device& d = t->device();
+    detail::Core& core = detail::coreOf(d);
+    t->capMemory(t->liveBytes() + 8 * KiB);
+    core.armPark(detail::Core::ParkPoint::Driven);
+    std::shared_ptr<Product> product;
+    std::thread tb([&] {
+        ComponentDesc c;
+        c.kind = SlotKind::Bytes, c.bytes = 8 * KiB, c.label = "c";
+        product = d.product(d.derivedBudget(), {c}, "b");
+    });
+    const bool bParked = core.waitParked(detail::Core::ParkPoint::Driven, 5000);
+    core.armPark(detail::Core::ParkPoint::Made);
+    std::shared_ptr<ResidentRange> range;
+    std::thread ta([&] { range = d.allocate(d.residentBudget(), 8 * KiB, "a"); });
+    const bool aParked = core.waitParked(detail::Core::ParkPoint::Made, 5000);
+    core.releasePark(detail::Core::ParkPoint::Driven);
+    tb.join();
+    core.releasePark(detail::Core::ParkPoint::Made);
+    ta.join();
+    ASSERT_TRUE(bParked);
+    ASSERT_TRUE(aParked);
+    ASSERT_NE(product->state(), ProductState::Refused);
+    ASSERT_EQ(range->state(), RangeState::Refused);
+    std::atomic<int> calls{0};
+    d.residentBudget().whenRoom(range->roomEpoch(), [&] { ++calls; });
+    product.reset();
+    EXPECT_EQ(calls.load(), 1) << "A's bound did not count B's memory, counted before A registered";
+    EXPECT_NE(d.allocate(d.residentBudget(), 8 * KiB, "a")->state(), RangeState::Refused);
+}
+
 TEST(Pressure, D1ATicketPassedBackAfterItsIdWrapped) {
     D1Device x;
     auto full = x.range(64 * KiB);

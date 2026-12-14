@@ -530,8 +530,9 @@ public:
     // gap in Core::backendFinished between marking a submission finished and pumping its delivery, where another
     // deliverer (mark, another completion) may take the delivery. The other points hold every arrival.
     // Create: before a creation's driver call; Made: after it (refused or made), before the lock is taken again.
-    // Freed: the reclaim step's frees made, before it takes the lock again.
-    enum class ParkPoint : uint8_t { Submission, Growth, Delivery, PipelineCreate, Finished, Commit, Pin, Create, Made, Freed };
+    // Freed: the reclaim step's frees made, before it takes the lock again. Driven: a creation's driver call returned,
+    // before the core counts what it made.
+    enum class ParkPoint : uint8_t { Submission, Growth, Delivery, PipelineCreate, Finished, Commit, Pin, Create, Made, Freed, Driven };
     virtual void armPark(ParkPoint) = 0;
     virtual bool waitParked(ParkPoint, uint32_t ms) = 0;  // a thread is held there
     virtual void releasePark(ParkPoint) = 0;              // it goes on, as does any later arrival

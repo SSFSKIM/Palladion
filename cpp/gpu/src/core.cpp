@@ -1318,6 +1318,7 @@ public:
         assert(layerLocksHeld() == 0 && "a creating driver call under a lock of the layer's");
         parkAt(ParkPoint::Create);  // testing: a reservation held while its memory is made
         const bool ok = kind == SlotKind::Bytes ? backend_->allocate(k, bytes, out) : backend_->allocateTexture(k, t, out);
+        parkAt(ParkPoint::Driven);  // testing: made by the driver, not yet counted
         if (ok) out.kind = k, made_ += out.bytes;
         at.live = std::max(at.live, liveNow());
         parkAt(ParkPoint::Made);  // testing: its answer held before the lock is taken again
@@ -1408,7 +1409,10 @@ public:
     uint64_t creationTicket(BudgetImpl* b, uint64_t bytes, Why why, const Sample& at, uint64_t own = 0) {
         Need n;
         n.why = why, n.bytes = bytes;
-        n.device = at.live > own ? at.live - own : 0;
+        // Raised to the live bytes now, at registration under the lock: memory another call's driver made before this
+        // attempt's samples but counted only since is in the bound (its release then answers this wait).
+        const uint64_t live = std::max(at.live, liveNow());
+        n.device = live > own ? live - own : 0;
         n.credits = at.credits;
         return ticket(b, std::move(n));
     }
@@ -1468,7 +1472,7 @@ public:
         if (!k.armed) return;
         // Only the first arrival is held at these: a test holds one call there and goes on with the rest.
         if ((p == ParkPoint::PipelineCreate || p == ParkPoint::Commit || p == ParkPoint::Pin || p == ParkPoint::Growth ||
-             p == ParkPoint::Create || p == ParkPoint::Made) &&
+             p == ParkPoint::Create || p == ParkPoint::Made || p == ParkPoint::Driven) &&
             k.parked)
             return;
         k.parked = true;
@@ -1526,7 +1530,7 @@ public:
         std::atomic<bool> armed{false};
         bool parked = false;
     };
-    Park parks_[10];  // by ParkPoint
+    Park parks_[11];  // by ParkPoint
     // The reclaim step's state (under the lock).
     std::vector<Retired> retired_;
     Serial heldNext_ = 0;  // the smallest `after` of what the backend held (0: none): its delivery wakes the reclaim step
@@ -3793,7 +3797,8 @@ DeviceImpl::Need DeviceImpl::admissionNeed(const Reservation& r, Why why, const 
     for (int k = 0; k < 4; ++k) n.parts[k] = parts[k];
     for (const auto& sf : r.surfaces)
         if (sf) n.surfaces.push_back(std::static_pointer_cast<SurfaceImpl>(sf));
-    n.device = at.live > own ? at.live - own : 0;
+    const uint64_t live = std::max(at.live, liveNow());  // as creationTicket: raised to now, under the lock
+    n.device = live > own ? live - own : 0;
     return n;
 }
 
