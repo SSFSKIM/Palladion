@@ -2738,6 +2738,31 @@ TEST(Device, ResidentTexturesAllocatedAtOnceOnSeveralThreadsHaveDistinctTableInd
     EXPECT_EQ(seen.size(), live) << "two live resident textures share a table index";
 }
 
+// A resident texture the backend can give no table entry (a full table) is refused: its reservation and its memory go
+// back, and the refusal names the table. A table entry is the only name long-lived data may hold (gpu.h).
+TEST(Device, AResidentTextureWithNoTableEntryLeftIsRefusedAndGivesItsMemoryBack) {
+    Fixture f;
+    TextureDesc td;
+    td.format = Format::R8Unorm, td.width = td.height = 16, td.usage = kTexSampled;
+    f.t->capTableEntries(1);
+    auto first = f.d().allocateTexture(f.d().residentBudget(), td, "first");
+    ASSERT_EQ(first->state(), RangeState::Allocated) << first->refusal();
+    const uint64_t used = f.d().residentBudget().used(), live = f.t->liveAllocations();
+    auto second = f.d().allocateTexture(f.d().residentBudget(), td, "second");
+    EXPECT_EQ(second->state(), RangeState::Refused) << "a resident texture with no table entry was handed out";
+    EXPECT_NE(second->refusal().find("table"), std::string::npos) << second->refusal();
+    EXPECT_EQ(f.d().residentBudget().used(), used) << "a refused texture kept its reservation";
+    f.d().reclaim();
+    EXPECT_EQ(f.t->liveAllocations(), live) << "a refused texture kept its memory";
+    EXPECT_EQ(f.t->tableEntriesLive(), 1u);
+    first.reset();
+    f.d().reclaim();
+    EXPECT_EQ(f.t->tableEntriesLive(), 0u) << "a texture's table entry outlived it";
+    auto third = f.d().allocateTexture(f.d().residentBudget(), td, "third");
+    EXPECT_EQ(third->state(), RangeState::Allocated) << third->refusal();
+    f.t->capTableEntries(~uint64_t(0));
+}
+
 // What an owner lets go of at an idle point is freed at once, but with no lock of the layer's held (the threading model:
 // a freeing driver call is made outside the device's lock): a product's memory, a range's, a surface's planes.
 TEST(Device, AnIdleOwnersFreesAreMadeWithNoLayerLockHeld) {
