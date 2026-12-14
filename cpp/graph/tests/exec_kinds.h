@@ -163,6 +163,7 @@ struct Planned {
   Canonical canonical;
   std::shared_ptr<const Plan> plan;
   std::string error;
+  std::optional<Refusal> refusal;  // Lowered::refusal
 };
 Planned plan_of(const Graph& g, const ResolvedPreset& p, const Registry& r);
 

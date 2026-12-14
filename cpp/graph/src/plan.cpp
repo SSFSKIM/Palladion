@@ -722,7 +722,10 @@ void runs(Plan& P, const GraphShape& s, const std::vector<const NodeKind*>& kind
 }  // namespace
 
 Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistrySnapshot& reg) {
-  const auto fail = [](std::string m) { return Lowered{nullptr, std::move(m)}; };
+  // Every refusal of the lowering is a Defect (plan.h, Refusal), with its node where one is known.
+  const auto fail = [](std::string m, std::uint32_t node = Refusal::kUnknown) {
+    return Lowered{nullptr, std::move(m), Refusal{Refusal::Kind::Defect, node}};
+  };
   const std::optional<gpu::DeviceClass> on = gpu_class(preset.table.device_class);
   if (!on)
     return fail("the preset's device class " + std::to_string(std::uint32_t(preset.table.device_class)) +
@@ -750,26 +753,26 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     const ShapeNode& sn = s.nodes[i];
     PlanNode& pn = P.nodes[i];
     kinds[i] = reg.kind(sn.kind);
-    if (!kinds[i]) return fail(who(i) + ": the kind is not registered");
+    if (!kinds[i]) return fail(who(i) + ": the kind is not registered", i);
     pn.group = std::string(preset.group(sn.kind));
     pn.frame = sn.frame;
     if (pn.group.empty())
-      return fail(who(i) + ": the preset resolved no implementation of the kind on " + gpu::className(cls));
+      return fail(who(i) + ": the preset resolved no implementation of the kind on " + gpu::className(cls), i);
     for (const Implementation* impl : reg.members(sn.kind, pn.group)) {
       if (!impl->runs_on(cls)) continue;
-      if (!impl->exec.plan) return fail(who(i) + ": implementation '" + impl->id + "' has no plan fragment");
+      if (!impl->exec.plan) return fail(who(i) + ": implementation '" + impl->id + "' has no plan fragment", i);
       pn.members.push_back(impl->id);
       impls[i].push_back(impl);
     }
-    if (impls[i].empty()) return fail(who(i) + ": group '" + pn.group + "' has no member on " + gpu::className(cls));
+    if (impls[i].empty()) return fail(who(i) + ": group '" + pn.group + "' has no member on " + gpu::className(cls), i);
     if (impls[i][0]->forms.main.empty())
-      return fail(who(i) + ": implementation '" + impls[i][0]->id + "' names no form for its main product");
+      return fail(who(i) + ": implementation '" + impls[i][0]->id + "' names no form for its main product", i);
     if (sn.ids && impls[i][0]->forms.ids.empty())
-      return fail(who(i) + ": its ids are demanded and implementation '" + impls[i][0]->id + "' names no ids form");
+      return fail(who(i) + ": its ids are demanded and implementation '" + impls[i][0]->id + "' names no ids form", i);
     if (sn.type.structure == Structure::Records)
       if (const Form* f = reg.form(impls[i][0]->forms.main); !f || !bytes_only(*f))
         return fail(who(i) + ": it writes Records, and implementation '" + impls[i][0]->id + "' stores it in form '" +
-                    impls[i][0]->forms.main + "': a table is stored in byte components only");
+                    impls[i][0]->forms.main + "': a table is stored in byte components only", i);
   }
   const auto main_form = [&](std::uint32_t i) -> const std::string& { return impls[i][0]->forms.main; };
 
@@ -810,7 +813,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
           std::string list;
           for (const std::string& f : *accepted) list += (list.empty() ? "" : ", ") + f;
           return fail(who(i) + ", port '" + kinds[i]->inputs[p].name + "': it arrives in form '" + is.form +
-                      "', and group '" + pn.group + "' reads only " + list);
+                      "', and group '" + pn.group + "' reads only " + list, i);
         }
         elems.push_back(std::move(is));
       }
@@ -945,9 +948,9 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
         Fragment f = impl->exec.plan({&shape, 1}, P.context);
         const PortForms* forms = &impl->forms;
         if (std::string e = check_fragment(f, {&shape, 1}, {&k, 1}, {&forms, 1}, reg, nullptr); !e.empty())
-          return fail(who(i) + ", implementation '" + impl->id + "'" + (with_ids ? " with ids" : "") + ": " + e);
+          return fail(who(i) + ", implementation '" + impl->id + "'" + (with_ids ? " with ids" : "") + ": " + e, i);
         if (std::string e = check_cost(f, impl->exec.regional, cls); !e.empty())
-          return fail(who(i) + ", implementation '" + impl->id + "'" + (with_ids ? " with ids" : "") + ": " + e);
+          return fail(who(i) + ", implementation '" + impl->id + "'" + (with_ids ? " with ids" : "") + ": " + e, i);
         (with_ids ? pn.ids_fragments : pn.fragments).push_back(std::move(f));
       }
     }
@@ -969,17 +972,19 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     }
     c.fragment = F->exec.plan(shapes, P.context);
     if (std::string e = check_fragment(c.fragment, shapes, ks, forms, reg, F); !e.empty())
-      return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e);
+      return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e, c.nodes.back());
     if (std::string e = check_cost(c.fragment, F->exec.regional, cls); !e.empty())
-      return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e);
+      return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e, c.nodes.back());
     if (F->ids && any_ids) {
       for (std::size_t l = 0; l < c.nodes.size(); ++l) shapes[l].ids = P.nodes[c.nodes[l]].shape.ids;
       c.with_ids = true;
       c.ids_fragment = F->exec.plan(shapes, P.context);
       if (std::string e = check_fragment(c.ids_fragment, shapes, ks, forms, reg, F); !e.empty())
-        return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + " with ids: " + e);
+        return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + " with ids: " + e,
+                    c.nodes.back());
       if (std::string e = check_cost(c.ids_fragment, F->exec.regional, cls); !e.empty())
-        return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + " with ids: " + e);
+        return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + " with ids: " + e,
+                    c.nodes.back());
     }
   }
   // A regional declaration that cannot take effect is named beside its node: a node that writes Records has no rows,
@@ -997,7 +1002,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
       for (const Fragment* f : {&pn.fragments[m], m < pn.ids_fragments.size() ? &pn.ids_fragments[m] : nullptr})
         if (f)
           if (std::string e = check_regional(*f); !e.empty())
-            return fail(who(i) + ", implementation '" + impls[i][m]->id + "': " + e);
+            return fail(who(i) + ", implementation '" + impls[i][m]->id + "': " + e, i);
     }
   }
   for (const PlanChain& c : P.chains) {
@@ -1008,12 +1013,13 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     for (const Fragment* f : {&c.fragment, c.with_ids ? &c.ids_fragment : nullptr})
       if (f)
         if (std::string e = check_regional(*f); !e.empty())
-          return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e);
+          return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e,
+                      c.nodes.back());
   }
   if (P.context.tuning_value("band_bytes") != 0) runs(P, s, kinds, impls, readers, reg);
   P.roots = s.roots;
   P.picture = s.picture;
-  return {plan, {}};
+  return {plan, {}, std::nullopt};
 }
 
 Lowered PlanMemo::get(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry) {
@@ -1022,7 +1028,7 @@ Lowered PlanMemo::get(const GraphShape& shape, const ResolvedPreset& preset, con
     std::lock_guard<std::mutex> l(m_);
     if (auto it = plans_.find(key); it != plans_.end()) {
       ++hits_;
-      return {it->second, {}};
+      return {it->second, {}, std::nullopt};
     }
   }
   Lowered out = lower(shape, preset, registry);
@@ -1043,7 +1049,7 @@ ShapedPlan PlanMemo::get(const Graph& graph, const ResolvedPreset& preset, const
   }
   auto c = std::make_shared<const Canonical>(canonical(graph));
   Lowered l = get(c->shape, preset, registry);
-  ShapedPlan out{std::move(c), std::move(l.plan), std::move(l.error)};
+  ShapedPlan out{std::move(c), std::move(l.plan), std::move(l.error), l.refusal};
   if (out.plan) {
     std::lock_guard<std::mutex> lock(m_);
     ordered_.emplace(key, out);

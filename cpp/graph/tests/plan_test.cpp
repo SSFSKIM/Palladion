@@ -1196,6 +1196,38 @@ TEST(GraphPlan, APresetWhoseClassTheLayerDoesNotNameIsRefused) {
   EXPECT_NE(p.error.find("names no class of the layer"), std::string::npos) << p.error;
 }
 
+// Lowering refusals are typed Defect, whatever the text: a preset of no class (no node), a kind the registry does not
+// hold, and an input arriving in a form its group does not read (each naming its node).
+TEST(LoweringRefusals, PresetKindAndFormRefusalsAreDefects) {
+  {
+    World w;
+    ResolvedPreset pr = w.preset();
+    pr.table.device_class = schema::DeviceClass::unset;
+    defect_at(plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}}), pr, w.r), Refusal::kUnknown, "no class");
+  }
+  {
+    // Built against a registry that holds t.extra, lowered against one that does not.
+    World with, without;
+    NodeKind k = *with.r.kind("t.tint");
+    k.id = "t.extra";
+    with.r.add_kind(k);
+    const Graph g = chain(*with.snapshot(), {{"t.extra", tint(0.1f)}});
+    const Planned p = plan_of(g, without.preset(), without.r);
+    defect_at(p, node_of(p, "t.extra"), "an unregistered kind");
+  }
+  {
+    // t.offset's group reads only t.r32f, and t.tint writes t.rgba16.
+    ExecOptions o;
+    o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+      if (kind != "t.offset") return std::nullopt;
+      return impl("t.offset", "t.offset", "", {"t.rgba16", "", {{"t.r32f"}}}, generic);
+    };
+    World w(false, DeviceClass::VulkanCore, o);
+    const Planned p = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.offset", amount(0.5f)}}), w.preset(), w.r);
+    defect_at(p, node_of(p, "t.offset"), "an input in a form its group does not read");
+  }
+}
+
 TEST(Registry, TheContentHashCoversAKindsWholeDeclaration) {
   const auto hash_of = [](const std::function<void(NodeKind&)>& edit) {
     Registry r;

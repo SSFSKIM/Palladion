@@ -186,10 +186,40 @@ struct PlanKey {
 };
 PlanKey plan_key(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry);
 
+/// Why a lowering (Lowered) or an instance (Instantiated) was refused, typed by how the frame loop routes it. None of
+/// the kinds is an incident, a timeout or a growth request, and no retry of the same frame cures one. The text beside
+/// it (Lowered::error, Instantiated::error) is for people and is not a contract: the loop never parses it, nor the ids
+/// in it.
+struct Refusal {
+  enum class Kind : std::uint8_t {
+    /// A unit's finest chunk still exceeds dispatch_ns (on apple_tile, a compute dispatch above the bound at the finest
+    /// cut its axis allows, or a regional work in parts the time rule would cut): cured only by a cut axis or another
+    /// preset, never by a retry; the loop fails the position by name and stops the job.
+    DispatchBound,
+    /// An implementation's `sizes` gave an error on a work the instance records: this frame's data cannot be sized.
+    Unsizable,
+    /// A programming or registration error: every refusal of the lowering, and at instantiation a check of L5, a stored
+    /// product whose form differs from this frame's, an unregistered implementation, a Records output that is no whole
+    /// number of records, ...: a defect to report.
+    Defect,
+  };
+  static constexpr std::uint32_t kUnknown = ~0u;
+  Kind kind = Kind::Defect;
+  std::uint32_t node = kUnknown;  // the plan's node, where one is known (a fused form's: its last link)
+  std::uint32_t pass = kUnknown;  // DispatchBound: the pass template, in the fragment of the node's work
+  std::uint64_t estimate_ps = 0;  // DispatchBound: the estimate at its finest chunk
+  std::uint64_t bound_ps = 0;     // DispatchBound: dispatch_ns, in picoseconds
+  bool operator==(const Refusal&) const = default;
+};
+
 struct Lowered {
   std::shared_ptr<const Plan> plan;
   std::string error;  // a kind with no implementation on the class, forms that do not meet, a fragment that names what
                       // it has not
+  /// Every refusal's type: always Refusal::Kind::Defect (a registration, preset or fragment that cannot be lowered;
+  /// no retry or other frame cures it), with the node where one is known (a fused form's: its last link). None on
+  /// success. The text is not a contract.
+  std::optional<Refusal> refusal;
 };
 
 /// Lowers a shape afresh (no memo).
@@ -200,6 +230,7 @@ struct ShapedPlan {
   std::shared_ptr<const Canonical> canonical;
   std::shared_ptr<const Plan> plan;
   std::string error;
+  std::optional<Refusal> refusal;  // Lowered::refusal
 };
 
 /// The plan's memo, by PlanKey, with a key in front of it: the graph's order key (Graph::order_key) with the preset key,

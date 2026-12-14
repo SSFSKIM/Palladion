@@ -2021,6 +2021,18 @@ TEST(Refusals, AnL5RefusalIsADefectAndTheCallersOwnWiringIsUntyped) {
   EXPECT_FALSE(fine.refusal);
 }
 
+// A lowering refusal is typed Defect and names its node: a Records node stored in a form that is not bytes only.
+TEST(LoweringRefusals, ARecordsFormRefusalIsADefectNamingItsNode) {
+  for (const char* form : {"t.rgba16", "t.surface8"}) {
+    RecordsWorld rw(form);
+    ASSERT_EQ(rw.error, "") << form;
+    const BuildResult b = rw.graph();
+    ASSERT_TRUE(b.graph) << form;
+    const Planned p = plan_of(*b.graph, rw.w.preset(), rw.w.r);
+    defect_at(p, node_of(p, "t.rec.make"), form);
+  }
+}
+
 // A node that reads Records and writes a raster may have reach (with its entity rule): it bounds what the node does to
 // its raster inputs, and the table is read whole. Such a node builds, lowers and instantiates.
 TEST(Records, ANodeThatReadsRecordsMayHaveReach) {
@@ -2478,6 +2490,18 @@ TEST(Judge, UnderTimeEachDispatchASegmentEndsAfterTheReadbackWritersClosingStamp
   EXPECT_TRUE(report) << "the readback's writer is bracketed";
   EXPECT_GE(bracketed, 4u);
   EXPECT_EQ(check_unit(u, w.cls), "");
+}
+
+// So is a fragment check's refusal when lowered: a fragment past the judge's fixed storage.
+TEST(LoweringRefusals, AFragmentCheckRefusalIsADefectNamingItsNode) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint") return std::nullopt;
+    return many_capacities(std::uint32_t(kMaxCapacitiesPerFragment + 1), 1);
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const Planned p = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}}), w.preset(), w.r);
+  defect_at(p, node_of(p, "t.tint"), "past the judge's storage");
 }
 
 TEST(Judge, AFragmentPastTheJudgesFixedStorageIsRefusedWhenLowered) {

@@ -1533,6 +1533,46 @@ TEST(DispatchBound, AnIndirectDispatchPerBandIsEstimatedOncePerBandAtItsDeclared
   }
 }
 
+// Every refusal of the lowering is typed Defect and names its node, whatever the text: a compute pass with no estimate
+// on apple_tile, each malformed cut axis, two passes naming one combine, each regional misdeclaration, and a fused
+// form's fragment (its node: its last link).
+TEST(LoweringRefusals, CostAndCutAxisRefusalsAreDefectsNamingTheirNode) {
+  {
+    Runs apple(DeviceClass::AppleTile);
+    const Planned p = plan_of(chain(*apple.snapshot(), {{"t.nocost", reach(0)}}), apple.preset(), apple.r);
+    defect_at(p, node_of(p, "t.nocost"), "t.nocost on apple_tile");
+  }
+  Runs w;
+  for (const char* kind : {"t.badcut.regional", "t.badcut.extent", "t.badcut.finest", "t.badcut.combine",
+                           "t.badcut.twocombines"}) {
+    const Planned p = plan_of(chain(*w.snapshot(), {{kind, reach(0)}}), w.preset(), w.r);
+    defect_at(p, node_of(p, kind), kind);
+  }
+}
+
+TEST(LoweringRefusals, RegionalMisdeclarationsAreDefectsNamingTheirNode) {
+  for (const char* kind : {"t.rbad.axis", "t.rbad.judged", "t.rbad.render", "t.rbad.twice"}) {
+    Runs w;
+    const Planned p = plan_of(chain(*w.snapshot(), {{"t.blur", radius(1)}, {kind, reach(0)}}), w.preset(), w.r);
+    defect_at(p, node_of(p, kind), kind);
+  }
+}
+
+TEST(LoweringRefusals, AFusedFormsFragmentRefusalIsADefectNamingItsLastLink) {
+  World w;
+  // A fused form whose fragment declares a cut axis with no extent.
+  fused(w.r, "t.fuse.badcut", {{"t.tint", "t.tint", 0}, {"t.offset", "t.offset", 0}}, true, nullptr, false, false,
+        [](const std::string&, Executable& e) {
+          e.plan = [plan = e.plan](std::span<const NodeShape> s, const PlanContext& c) {
+            Fragment f = plan(s, c);
+            f.passes[0].cut = CutAxis{"", 1, std::nullopt};
+            return f;
+          };
+        });
+  const Planned p = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.offset", amount(0.5f)}}), w.preset(), w.r);
+  defect_at(p, node_of(p, "t.offset"), "t.fuse.badcut");
+}
+
 // The frame loop routes a refusal by its type, never by its text: a dispatch above the bound at its finest chunk on
 // apple_tile is DispatchBound, naming its node and pass template with its estimate at that chunk and the bound; so is a
 // regional work in parts that the time rule would cut (its finest chunk is the whole raster).
