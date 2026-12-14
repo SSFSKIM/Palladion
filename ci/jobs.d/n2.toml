@@ -74,3 +74,14 @@ hosts = ["l4", "mac"]
 needs = ["build"]
 run = 'PALLADION_GPU_DRIVER_CASES=1 GTEST_FILTER="VkCopyOrder.*" cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
 timeout = 15
+
+[[job]]
+# On demand (no group: `tools/gate run gpu-driver-repro --host l4`, or `--machine l4=l40s`; issue #343): the standalone
+# program a vendor gets (cpp/gpu/tests/battery/vk_copy_order_repro.cpp, Vulkan only, no part of the layer and no
+# GoogleTest), compiled with the host's compiler against the install's loader and run once. It prints both
+# reproductions and their neighbours as right or wrong k/4 and exits 1 when either reproduction reads wrong, which fails
+# the job by design; the log's lines are the result.
+name = "gpu-driver-repro"
+hosts = ["l4"]
+run = 'mkdir -p build/repro && c++ -std=c++17 -O1 -I"$VULKAN_SDK/include" cpp/gpu/tests/battery/vk_copy_order_repro.cpp -o build/repro/vk_copy_order_repro -L"$VULKAN_SDK/lib/VulkanLoader/lib" -lvulkan && build/repro/vk_copy_order_repro'
+timeout = 10
