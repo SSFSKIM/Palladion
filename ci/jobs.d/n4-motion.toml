@@ -1,0 +1,12 @@
+# C12 N4 motion child (below-package design, sections 4.12 and 14). On demand;
+# only the Phase 1 writer admits it to premerge after an untimed pass per host.
+# CPU tests cannot see an incorrect packed sample, a tile dispatch hole or a draw
+# with renumbered primitive IDs. Graph-check does not execute these kernels.
+# Compare local and whole exposures and culled and unculled geometry, with
+# undersized bounds as negative controls, under each native host's validation.
+[[job]]
+name = "n4-motion"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'cpp/render/regions/check.sh build/release/bin/pld-motion-check "$PALLADION_ARTIFACTS"'
+timeout = 15

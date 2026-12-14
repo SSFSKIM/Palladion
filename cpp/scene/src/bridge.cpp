@@ -1,11 +1,14 @@
 #include "palladion/scene/bridge.h"
 
+#include <algorithm>
+#include <utility>
 #include <cstring>
 #include <string>
 
 #include <flatbuffers/flatbuffers.h>
 
 #include "palladion/ir/verifier.h"
+#include "palladion/scene/compose.h"
 #include "palladion/scene/hashes.h"
 
 namespace palladion::scene {
@@ -106,7 +109,10 @@ class Reader {
     const S::Affine2f* t = need(d.transform(), path + ".transform");
     if (!t) return std::nullopt;
     r.transform = affine(*t);
-    if (d.scene_map()) r.scene_map = affine(*d.scene_map());
+    if (d.scene_map()) {
+      r.place = Place::Own;
+      r.scene_map = affine(*d.scene_map());
+    }
     r.fill_rule = d.fill_rule();
     if (const S::Stroke* s = d.stroke()) r.stroke = Stroke{s->width(), s->join(), s->cap(), s->miter_limit()};
     if (d.paint_type() != S::Paint2D::SolidPaint) {
@@ -120,7 +126,6 @@ class Reader {
     r.color = vec(*color);
     r.opacity = d.opacity();
     r.entity = d.entity();
-    seal(r);
     return r;
   }
 
@@ -389,9 +394,35 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
   s.overlay = std::make_unique<S::OverlaySectionT>();
   for (const auto& step : d.overlay) {
     auto o = std::make_unique<S::OverlayStepT>();
-    if (step)
-      for (const Draw2* r : step->draws) o->draws.push_back(draw2d(*r));
+    if (step) {
+      for (const Draw2* r : step->draws) {  // a draw in view composed (D18): as production writes it
+        if (r->place != Place::InView)
+          o->draws.push_back(draw2d(*r));
+        else if (const std::optional<Draw2> c = composed_draw(*r, step->header))
+          o->draws.push_back(draw2d(*c));
+      }
+    }
     s.overlay->steps.push_back(std::move(o));
+  }
+  // Steps that differ only by what composing removes (a header whose strokes all fail to show, or
+  // equal products from different headers) are one step in production's encoding: stored once.
+  const bool composed = std::any_of(d.overlay.begin(), d.overlay.end(), [](const auto& st) { return st && st->header; });
+  if (composed && s.overlay->steps.size() > 1) {
+    // Compared as production's same_draw compares: every field but the non-semantic entity. The
+    // step kept is the first, with its entities.
+    const auto packed = [](S::OverlayStepT& st) {
+      std::vector<std::uint32_t> entities;
+      for (auto& d : st.draws) entities.push_back(std::exchange(d->entity, 0u));
+      flatbuffers::FlatBufferBuilder b;
+      b.ForceDefaults(true);
+      b.Finish(S::OverlayStep::Pack(b, &st));
+      for (std::size_t k = 0; k < st.draws.size(); ++k) st.draws[k]->entity = entities[k];
+      return std::vector<std::uint8_t>(b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize());
+    };
+    const std::vector<std::uint8_t> first = packed(*s.overlay->steps[0]);
+    if (std::all_of(s.overlay->steps.begin() + 1, s.overlay->steps.end(),
+                    [&](auto& st) { return packed(*st) == first; }))
+      s.overlay->steps.resize(1);
   }
   flatbuffers::FlatBufferBuilder fbb(4096);
   fbb.ForceDefaults(true);

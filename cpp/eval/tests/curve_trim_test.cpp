@@ -682,6 +682,28 @@ TEST(CurveTrim, APartialTrimUnderAWarpIsRefusedWhereItDraws) {
     for (std::uint32_t steps : {1u, 2u}) EXPECT_EQ(snapshot_of(*w, f, steps), snapshot_of(*n, f, steps)) << f;
 }
 
+TEST(CurveTrim, AHeldCurvesRefusalIsNamedAtEveryStepItIsReplayed) {
+  // A curve whose partial trim is under a held warp, beside a mover: its evaluation does not run
+  // again after the first shutter step, so later steps replay its step-0 draw (frame_snapshot.cpp
+  // overlay), and each replays the refusal by its own name, not as an unresolved curve.
+  Package s;
+  const auto iv = s.frames(10), moving = s.frames(10);
+  s.t().root = s.par({s.seq({s.frames(5), iv, s.frames(10)}), s.seq({s.frames(15), moving})});
+  const E t = s.b.param(0);
+  const auto plot = s.curve(0, t * 2.0 - 2.0, sin(t * 3.0), 0, 2);
+  s.base(plot, P::TrimEnd, constant({0.5}));
+  warp(s, plot, iv, s.b.param(1) + s.b.param(0) * 0.5 * s.b.param(2), s.b.param(2));
+  const auto mover = s.path(0, unit_square());
+  s.tween(mover, P::Translation, moving, constant({0, 0, 0}), constant({3, 1, 0}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  ir::Diagnostics d;
+  EXPECT_FALSE(e->snapshot(20, 8, d));
+  EXPECT_EQ(codes(d), std::vector<std::string>(8, "PLOT_TRIM_UNDER_WARP")) << messages(d);
+}
+
 TEST(CurveTrim, AReadOfARefusedTrimSeesTheWarpsSegmentsTrimmed) {
   // What a box read takes of a curve whose partial trim is under a warp (pinned, not endorsed; the
   // read hole is #2's, issuecomment-7664983952): trunk's proportion of the warp output's segments,

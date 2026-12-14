@@ -179,17 +179,22 @@ void ClipGraph::in_force(std::uint32_t t, const Leave& leave, const Memo* reader
 }
 
 std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(std::vector<std::uint32_t> reads, std::int64_t geometry_of,
-                                                       const Leave& leave, const Memo& reader, std::int64_t step) const {
+                                                       const Leave& leave, const Memo& reader,
+                                                       std::vector<std::uint32_t> steps) const {
   std::sort(reads.begin(), reads.end());
   reads.erase(std::unique(reads.begin(), reads.end()), reads.end());
-  if (reads.empty() && geometry_of < 0 && step < 0) return nullptr;
+  if (reads.empty() && geometry_of < 0 && steps.empty()) return nullptr;
   // Keyed by the reads (a box read's steps are its whole subtree), the node, the
   // state and, where it changes the state, the reader.
   const Clip& rc = clip(reader.track, reader.clip);
   const bool by_reader = leave.self && !leave.shows && !(rc.end > rc.start && rc.start == leave.at);
   std::vector<std::int64_t> key(reads.begin(), reads.end());
-  key.insert(key.end(), {-1, geometry_of, step, leave.at, leave.shows ? 2 : leave.steps ? 1 : 0,
-                         by_reader ? std::int64_t(reader.track) : -1, by_reader ? std::int64_t(reader.clip) : -1});
+  key.insert(key.end(), {-1, geometry_of});
+  key.insert(key.end(), steps.begin(), steps.end());
+  key.push_back(-2);
+  const std::size_t closure_size = key.size();  // what the reads take with every clip in force
+  key.insert(key.end(), {leave.at, leave.shows ? 2 : leave.steps ? 1 : 0, by_reader ? std::int64_t(reader.track) : -1,
+                         by_reader ? std::int64_t(reader.clip) : -1});
   {
     std::lock_guard lock(walks_->mutex);
     if (auto it = walks_->by_key.find(key); it != walks_->by_key.end()) return it->second;
@@ -211,28 +216,28 @@ std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(std::vector<std::uint32_t
       seeds.insert(seeds.end(), w.begin(), w.end());
     }
   }
-  if (step >= 0) seeds.push_back(std::uint32_t(step));
+  seeds.insert(seeds.end(), steps.begin(), steps.end());
   // A step waits only for earlier positions: taken latest first, each position
   // comes out once, after every step that waits for it.
   auto traverse = [&](auto&& waits_of) {
-    auto steps = std::make_shared<std::vector<std::uint32_t>>();
+    auto ran = std::make_shared<std::vector<std::uint32_t>>();
     std::priority_queue<std::uint32_t> queue(std::less<std::uint32_t>{}, seeds);
     while (!queue.empty()) {
       const std::uint32_t s = queue.top();
       queue.pop();
-      if (!steps->empty() && steps->back() == s) continue;
-      steps->push_back(s);
+      if (!ran->empty() && ran->back() == s) continue;
+      ran->push_back(s);
       waits_of(s, queue);
     }
-    std::reverse(steps->begin(), steps->end());
-    return steps;
+    std::reverse(ran->begin(), ran->end());
+    return ran;
   };
   auto tracked = [&](std::uint32_t s) {
     const EvalStep& step = steps_.order[s];
     return step.kind == EvalStep::Kind::Property ? track_of(step.node, step.property) : -1;
   };
   // Every clip in force, once per set of reads.
-  const std::vector<std::int64_t> closure_key(key.begin(), key.begin() + std::ptrdiff_t(reads.size() + 3));
+  const std::vector<std::int64_t> closure_key(key.begin(), key.begin() + std::ptrdiff_t(closure_size));
   std::shared_ptr<const Closure> closure;
   {
     std::lock_guard lock(walks_->mutex);
@@ -296,7 +301,9 @@ ClipGraph::Plan ClipGraph::plan(const Memo& m) const {
         out.needs.push_back({Memo::Kind::End, m.track, std::uint32_t(c.pred)});
         return out;
       }
-      out.walk = walk(tr.base_live, -1, out.leave, m, tr.base_step);
+      out.walk = walk(tr.base_live, -1, out.leave, m,
+                      tr.base_step >= 0 ? std::vector<std::uint32_t>{std::uint32_t(tr.base_step)}
+                                        : std::vector<std::uint32_t>{});
       return out;
     case Memo::Kind::End:  // state 1 at its end; a step's, state 2
       out.leave = c.end > c.start ? Leave{c.end, true, false} : Leave{c.end, false, true};
@@ -314,13 +321,24 @@ ClipGraph::Plan ClipGraph::plan(const Memo& m) const {
 }
 
 void ClipGraph::steps_reached(std::vector<std::uint32_t> reads, const Leave& leave, const Memo& reader,
-                              std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) const {
+                              std::vector<std::pair<std::uint32_t, std::uint32_t>>& out, bool starting,
+                              std::vector<std::uint32_t> positions) const {
+  reach(walk(std::move(reads), -1, leave, reader, std::move(positions)).get(), leave, reader, {}, starting, out);
+}
+
+void ClipGraph::steps_reached_from(const Memo& m, std::int64_t at,
+                                   std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) const {
+  reach(nullptr, Leave{at, true, false, false}, m, {m}, false, out);
+}
+
+void ClipGraph::reach(const Walk* first, const Leave& leave, const Memo& reader, std::vector<Memo> memos,
+                      bool starting,
+                      std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) const {
   // The clips a walk's tracked steps select in its state (as in_force), and the
   // computations it needs at the same instant, each through its own plan; a computation
   // at an earlier instant reads only frames before this one.
   const std::int64_t at = leave.at;
   std::set<std::tuple<std::uint32_t, std::uint32_t, int>> seen;
-  std::vector<Memo> memos;
   auto visit = [&](const Walk* w, const Leave& lv, const Memo& by) {
     if (!w) return;
     for (std::uint32_t pos : *w->steps) {
@@ -334,12 +352,12 @@ void ClipGraph::steps_reached(std::vector<std::uint32_t> reads, const Leave& lea
                              (c.start == at && (lv.steps || c.end > c.start)));
       }, false);
       if (sel.active >= 0 && tr.clips[std::size_t(sel.active)].kind == S::ClipContent::StepClip &&
-          tr.clips[std::size_t(sel.active)].start < at)
+          (tr.clips[std::size_t(sel.active)].start < at || (starting && tr.clips[std::size_t(sel.active)].start == at)))
         out.emplace_back(std::uint32_t(t), std::uint32_t(sel.active));
     }
     memos.insert(memos.end(), w->needs.begin(), w->needs.end());
   };
-  visit(walk(std::move(reads), -1, leave, reader).get(), leave, reader);
+  visit(first, leave, reader);
   while (!memos.empty()) {
     const Memo m = memos.back();
     memos.pop_back();

@@ -359,11 +359,54 @@ class StepScene {
   const std::int32_t* place_ = nullptr;  // null for a whole scene
 };
 
+/// A frame's shutter steps on the static path (static_path.cpp evaluate_steps): step 0's whole
+/// scene and, at each later step, a scene that owns only the nodes of the steps that ran again
+/// (`place`), every other node read from step 0's, whose values it holds bit for bit there. With
+/// `place` empty every scene is whole: one scene (a held frame), or a scene per step evaluated
+/// in full (the reference path).
+struct FrameSteps {
+  /// One per step evaluated: [0] whole; a later one's `nodes` its owned nodes alone, in `place`'s
+  /// order, and its time, reads, has_read and in_frame its own.
+  std::vector<EvaluatedScene> scenes;
+  std::vector<std::int32_t> place;    // node -> its index in a later scene's `nodes`, else -1
+  std::vector<std::uint32_t> rerun;   // the steps of `order` each later step ran again (varying_steps)
+
+  std::size_t size() const { return scenes.size(); }
+  /// Node i at step k.
+  const EvaluatedNode& node(std::size_t k, std::uint32_t i) const {
+    if (k == 0 || place.empty()) return scenes[k].nodes[i];
+    const std::int32_t at = place[i];
+    return at >= 0 ? scenes[k].nodes[std::size_t(at)] : scenes[0].nodes[i];
+  }
+  /// Step k as the step functions take it (whole, or the subset over step 0's nodes).
+  StepScene step(std::size_t k) {
+    if (k == 0 || place.empty()) return StepScene(scenes[k]);
+    return StepScene(scenes[k], scenes[0].nodes, place);
+  }
+};
+
 /// The form the writer takes (Switch, the default, decides by the magnitude; Plain and Rebased,
 /// for tests, force one for every draw the switch reaches). An evaluator's own
 /// (SceneEvaluator::Impl::rebase), never ambient: a frame is a function of the package, the
 /// instant and the settings.
 enum class RebaseForm : std::uint8_t { Switch, Plain, Rebased };
+
+/// Marks the subtree of `node` (through `children`) under a box read in a frame: `mark(m)` for
+/// each node not `marked(m)` already, whose subtree is then marked too. True when it marked one.
+template <class Marked, class Mark>
+bool mark_framed_subtree(std::uint32_t node, const std::vector<std::vector<std::uint32_t>>& children, Marked&& marked,
+                         Mark&& mark) {
+  bool any = false;
+  for (std::vector<std::uint32_t> stack{node}; !stack.empty();) {
+    const std::uint32_t m = stack.back();
+    stack.pop_back();
+    if (marked(m)) continue;  // its subtree is marked
+    mark(m);
+    any = true;
+    stack.insert(stack.end(), children[m].begin(), children[m].end());
+  }
+  return any;
+}
 
 struct SceneEvaluator::Impl {
   const ir::Container* container = nullptr;  // `verified`, or the caller's when it was Full
@@ -431,6 +474,17 @@ struct SceneEvaluator::Impl {
     std::int64_t frame = 0;
   };
   mutable StepMisread step_misread;
+  /// Per node (empty for none), whether it lies under a box read in a frame that the external
+  /// step stage first met in a query (step_bake.h): that read marks it as a declared one marks
+  /// NodePrep::in_framed_box, so the two agree. Only the stage sets it, on one thread.
+  mutable std::vector<char> query_framed_box;
+  /// Under a box read in a frame, declared or queried: run_geometry's stretch.
+  bool framed_box(std::uint32_t i) const {
+    return nodes[i].in_framed_box || (!query_framed_box.empty() && query_framed_box[i]);
+  }
+  /// Marks the subtree of `node`, as under a box read in a frame that a query names; true when
+  /// a node was not marked before (what this state has computed may then differ).
+  bool mark_query_framed_box(std::uint32_t node) const;
   /// A StepClip's value at clip-local `local` from its samples in the step stage, by
   /// sample_step's rule: sample 0 is its start (start_of); a sample not yet written records
   /// `step_defect` and gives NaN.
@@ -517,9 +571,11 @@ struct SceneEvaluator::Impl {
   /// The steps of `order` whose values change between instants t0 and t1 of one
   /// frame (ascending): those whose own inputs change, and those that wait on one.
   std::vector<std::uint32_t> varying_steps(std::int64_t t0, std::int64_t t1) const;
-  /// The scene at each of a frame's shutter step `times`: the first in full, each
-  /// later one a copy of it with the varying steps run again; the first alone when
-  /// no step varies (the others would equal it).
+  /// The scene at each of a frame's shutter step `times` (FrameSteps): the first in full, each
+  /// later one owning only the nodes of the varying steps, which it runs again over the
+  /// first's; the first alone when no step varies (the others would equal it).
+  void evaluate_steps(std::span<const std::int64_t> times, FrameSteps& out) const;
+  /// The same with every later scene whole: the first's nodes with the later step's own over them.
   void evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const;
   /// A scene with every node blank and no read taken, for `run_step`.
   EvaluatedScene blank_scene(std::int64_t t) const;
@@ -546,6 +602,12 @@ struct SceneEvaluator::Impl {
   /// `activation` evaluates (a layout pose in a read in a frame follows it).
   void take_reads(const EvalStep& step, const StepScene& scene, const Activation& activation) const;
   void take_reads(std::span<const std::uint32_t> reads, const StepScene& scene, const Activation& activation) const;
+  /// The box of a box read `e` (all six components), as take_reads takes it.
+  std::array<double, 6> read_box(const ReadEntry& e, const StepScene& scene, const Activation& activation) const;
+  /// One read's value, from the steps it waits for having run in `scene`: a read the package
+  /// does not declare (the external step stage, step_bake.h) is taken through this, as
+  /// take_reads takes a declared one.
+  double read_value(const ReadEntry& e, const StepScene& scene, const Activation& activation) const;
   /// The base value of node `node`'s `property` at `t`: what holds where no clip of its track
   /// is in force or held, and what a clip that starts from the current value with no
   /// predecessor starts from. A Morph's fill and stroke (C3 AD15): its bake's at the progress

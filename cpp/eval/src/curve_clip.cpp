@@ -282,7 +282,12 @@ bool ends_close(const std::array<double, 2>& a, const std::array<double, 2>& b, 
 /// image sums. The step's error is a few float32 roundings (2^-24 each) of those magnitudes and of
 /// the frame's half (the device origin's offset), and an image beyond `beyond` sums at least that
 /// half; at the largest output, 16384x16384 (3840x2160 the largest built-in), the read of
-/// 6a4a9b8fb puts it under 0.0069 px against the margin's 0.0234 px. A margin of `beyond` too
+/// 6a4a9b8fb puts it under 0.0069 px against the margin's 0.0234 px. A draw in view in N1's
+/// description is placed by the view group's world times its placement, in binary64 and narrowed
+/// once (scene/compose.h), not by narrowed_transform(world); a chain below the group that cancels
+/// can put that frames away from it. So N1 writes a plot whose cut holds a seam own, as the snapshot
+/// writes it, wherever the two differ in any bit (scene/writer.cpp, weld_placed_apart): every chord
+/// a weld keeps is placed through exactly the transform tested here. A margin of `beyond` too
 /// would open a weld whose chord lies just beyond it, which the stroker then draws as two chords
 /// through the frame (TheMarginIsTheImagesMagnitudesAlone). The guard assumes the output's aspect
 /// matches the frame's, enforced by #360. The caller's

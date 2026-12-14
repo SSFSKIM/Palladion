@@ -30,6 +30,9 @@
 
 namespace palladion::graph::check {
 
+/// The shutter arm extends the base registry and pipeline set, leaving the cold-cost snapshot unchanged.
+/// Append its pictures after the base runs when the whole job runs under the oracle and poison.
+void shutter_arm(const Exec& base, std::vector<std::vector<std::uint8_t>>* captures = nullptr);
 void fusion_arm(const Exec& ex);
 void insertion_arm(const Exec& ex);
 void identity_arm(const Exec& ex);
@@ -39,17 +42,23 @@ void tuning_arm(const Exec& ex);
 /// The recorded hardware-rounding comparison: per form, a line (also printed). Fails only on a run that does not run.
 std::string hardware_rounding_record(const Exec& ex);
 
-/// Every run the arms judge, in their order: the one enumeration the arms check and the oracle and poison passes run.
+/// Every run over the base snapshot, in arm order. The shutter runs use a separate extension (shutter_arm).
 /// The hardware-rounding record's runs are not among them (recorded, failing nothing).
 std::vector<Run> acceptance_runs();
+/// What the acceptance runs leave undispatched of the warmed class, each once (seed 1): each hardware-rounding kind
+/// (its chain as one node of the kind; the pointwise kinds alone are acceptance runs now). graph-cost runs them beside
+/// the acceptance runs so every pipeline of the class is dispatched.
+std::vector<Run> coverage_runs();
 /// Each of the nine pointwise kinds alone over g.source (seed 1; runs "coverage.<kind>", among the acceptance runs)
 /// against the CPU's model (exact.h's chain_texel, the forms' integer rounding step for step), word for word, each a
 /// required assertion on `executor`: a run that fails, captures no picture or does not dispatch its kind fails by
 /// name, never skips; a difference names the executor, the run and the first differing word. Before it no run
 /// compared a chain's or a pointwise kind's words with the model (the fusion arm holds fused equal to unfused), and
 /// none dispatched g.lerp.u8 or g.over.h16. Per run, by name: whether its words equal the model's (with ex.kernels;
-/// without, every run is false and nothing is compared).
-std::map<std::string, bool> pointwise_against_model(const Exec& ex, const std::string& executor);
+/// without, every run is false and nothing is compared). With `required` false nothing is asserted or printed: a
+/// read of the same comparison for another case's lines (graph-cost's validated salted case).
+std::map<std::string, bool> pointwise_against_model(const Exec& ex, const std::string& executor,
+                                                    bool required = true);
 /// The captures of every acceptance run in order, each run's in its root order; a run that failed or captured anything
 /// but one picture of the picture's size adds a test failure.
 std::vector<std::vector<std::uint8_t>> job_captures(const Exec& ex);

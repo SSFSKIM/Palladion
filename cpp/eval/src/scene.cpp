@@ -626,13 +626,9 @@ bool Preparer::run(std::span<const double> inputs) {
       if (box || (e.channel() == S::ReadChannel::World && e.frame() != kWorldFrame))
         e_.read_groups[{e.node(), e.channel(), e.frame()}].push_back(r);
       if (box && e.frame() != kWorldFrame)
-        for (std::vector<std::uint32_t> stack{e.node()}; !stack.empty();) {
-          const std::uint32_t m = stack.back();
-          stack.pop_back();
-          if (e_.nodes[m].in_framed_box) continue;  // its subtree is marked
-          e_.nodes[m].in_framed_box = true;
-          stack.insert(stack.end(), e_.children[m].begin(), e_.children[m].end());
-        }
+        mark_framed_subtree(
+            e.node(), e_.children, [&](std::uint32_t m) { return e_.nodes[m].in_framed_box; },
+            [&](std::uint32_t m) { e_.nodes[m].in_framed_box = true; });
     }
 
   bool three_d = false;
@@ -1184,6 +1180,12 @@ bool Preparer::tracks() {
           auto r = resolved_.find({t, c});
           preds[c] = r == resolved_.end() ? -1 : r->second;
           auto it = bakes_.find({t, c});
+          if (it == bakes_.end() && e_.step_stage && clip.content_as_StepClip()->source() != S::StepSource::Traced) {
+            // An external piece (step_bake.h): its samples are the builder's, and it has no step.
+            ce.store = std::int32_t(e_.step_samples.size());
+            e_.step_samples.emplace_back();
+            break;
+          }
           if (it == bakes_.end() && e_.step_stage) {
             // The step stage's own (step_bake.h): read from the samples it writes, its step
             // compiled for it (progress, the previous sample, elapsed seconds, the frame period).
@@ -1624,11 +1626,11 @@ void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, cons
     };
     switch (e.channel) {
       case S::ReadChannel::Property:
-        scene.reads[r] = scene.node(e.node).properties[std::size_t(e.property)][e.component];
+        scene.reads[r] = read_value(e, scene, activation);
         break;
       case S::ReadChannel::World:
         if (e.frame == kWorldFrame) {
-          scene.reads[r] = scene.node(e.node).world[e.component];
+          scene.reads[r] = read_value(e, scene, activation);
         } else if (e.node != e.frame && !masked.empty() && masked[e.node]) {
           // A masked node's values are NaN, its local transform's every component with
           // them (run_step): so is its place in any frame but its own (the identity).
@@ -1639,36 +1641,60 @@ void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, cons
         }
         break;
       default: {
-        // A subtree holding a node that reaches an unbaked spring has no box: NaN. In a
-        // frame: R(m) of each node of the subtree, one product of locals per node
-        // (relative continues from its parent's, which this state holds).
-        const std::array<double, 6> box = !box_masked.empty() && box_masked[e.node]
-            ? std::array<double, 6>{nan, nan, nan, nan, nan, nan}
-            : subtree_box(
-            e.node, e.channel == S::ReadChannel::AnchorBox, scene, children,
-            [&](std::uint32_t m) -> std::optional<LocalPath> {
-              const NodeGeometry& g = scene.node(m).geometry;
-              if (g.kind == NodeGeometry::Kind::Path && g.path) return LocalPath{g.path->verbs, g.path->points};
-              if (g.kind == NodeGeometry::Kind::Trail && nodes[m].trail && nodes[m].trail->baked)
-                return LocalPath{{}, nodes[m].trail->points};  // its whole polyline; the box takes the range's
-
-              if (const S::PathData* data = nodes[m].path_data_at(scene.node(m));
-                  g.kind == NodeGeometry::Kind::PathResource && data) {
-                const S::PathData& d = *data;
-                return LocalPath{d.verbs() ? std::span<const std::uint8_t>(d.verbs()->data(), d.verbs()->size())
-                                           : std::span<const std::uint8_t>{},
-                                 d.points() ? std::span<const double>(d.points()->data(), d.points()->size())
-                                            : std::span<const double>{}};
-              }
-              return std::nullopt;
-            },
-            e.frame == kWorldFrame
-                ? std::function<const Mat4&(std::uint32_t)>{}
-                : [&](std::uint32_t m) -> const Mat4& { return relative(scene, m, e.frame, activation); });
+        const std::array<double, 6> box = read_box(e, scene, activation);
         take_group([&](std::uint32_t c) { return box[c]; });
       }
     }
     scene.has_read[r] = 1;
+  }
+}
+
+std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const StepScene& scene,
+                                                     const Activation& activation) const {
+  constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+  // A subtree holding a node that reaches an unbaked spring has no box: NaN. In a
+  // frame: R(m) of each node of the subtree, one product of locals per node
+  // (relative continues from its parent's, which this state holds).
+  if (!box_masked.empty() && box_masked[e.node]) return {nan, nan, nan, nan, nan, nan};
+  return subtree_box(
+      e.node, e.channel == S::ReadChannel::AnchorBox, scene, children,
+      [&](std::uint32_t m) -> std::optional<LocalPath> {
+        const NodeGeometry& g = scene.node(m).geometry;
+        if (g.kind == NodeGeometry::Kind::Path && g.path) return LocalPath{g.path->verbs, g.path->points};
+        if (g.kind == NodeGeometry::Kind::Trail && nodes[m].trail && nodes[m].trail->baked)
+          return LocalPath{{}, nodes[m].trail->points};  // its whole polyline; the box takes the range's
+
+        if (const S::PathData* data = nodes[m].path_data_at(scene.node(m));
+            g.kind == NodeGeometry::Kind::PathResource && data) {
+          const S::PathData& d = *data;
+          return LocalPath{d.verbs() ? std::span<const std::uint8_t>(d.verbs()->data(), d.verbs()->size())
+                                     : std::span<const std::uint8_t>{},
+                           d.points() ? std::span<const double>(d.points()->data(), d.points()->size())
+                                      : std::span<const double>{}};
+        }
+        return std::nullopt;
+      },
+      e.frame == kWorldFrame
+          ? std::function<const Mat4&(std::uint32_t)>{}
+          : [&](std::uint32_t m) -> const Mat4& { return relative(scene, m, e.frame, activation); });
+}
+
+bool SceneEvaluator::Impl::mark_query_framed_box(std::uint32_t node) const {
+  if (query_framed_box.empty()) query_framed_box.assign(nodes.size(), 0);
+  return mark_framed_subtree(
+      node, children, [&](std::uint32_t m) { return framed_box(m); },
+      [&](std::uint32_t m) { query_framed_box[m] = 1; });
+}
+
+double SceneEvaluator::Impl::read_value(const ReadEntry& e, const StepScene& scene,
+                                        const Activation& activation) const {
+  switch (e.channel) {
+    case S::ReadChannel::Property: return scene.node(e.node).properties[std::size_t(e.property)][e.component];
+    case S::ReadChannel::World:
+      if (e.frame == kWorldFrame) return scene.node(e.node).world[e.component];
+      if (e.node != e.frame && !masked.empty() && masked[e.node]) return std::numeric_limits<double>::quiet_NaN();
+      return relative(scene, e.node, e.frame, activation)[e.component];
+    default: return read_box(e, scene, activation)[e.component];
   }
 }
 
@@ -1808,7 +1834,7 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
     // world x, y and z (a card turned about X stretches the curve along Z).
     const double z = p.embedding == S::Embedding::Screen ? 0.0 : 1.0;
     Mat4 linear = n.world;
-    if (p.in_framed_box &&
+    if (framed_box(i) &&
         (!std::isfinite(linear[0]) || !std::isfinite(linear[1]) || !std::isfinite(linear[2]) ||
          !std::isfinite(linear[4]) || !std::isfinite(linear[5]) || !std::isfinite(linear[6]))) {
       // A translation that is not finite makes the world product's translation * 0 NaN

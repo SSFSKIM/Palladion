@@ -64,6 +64,10 @@ class TransformFromCopy(Morphing):
     def _path_arc(self) -> float:
         return -self._arc  # the same arc, travelled from the other end
 
+    def drawn_elsewhere(self) -> list:
+        # `ReplacementTransform.drawn_elsewhere`: the target, drawn from the source's place
+        return [(self.target_mobject, self.mobject, "play")]
+
 
 class ClockwiseTransform(ReplacementTransform):
     """`ReplacementTransform` along an arc of half a turn clockwise by default (Manim's
