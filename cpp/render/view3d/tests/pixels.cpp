@@ -310,9 +310,17 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   if (fold == Fold::Swept) {
     ASSERT_TRUE(view.local());
     ASSERT_GT(view.active(), 0u);
-    const auto work = std::ranges::find(inst.instance->works, plan.plan->picture, &Work::node);
-    ASSERT_NE(work, inst.instance->works.end());
-    const auto runs = work->sizes.slots.at(2);
+    // Only recorded work has sizes. An earlier colour-only draft for
+    // the same picture can be superseded when its opening pick is demanded.
+    const auto active = std::ranges::find_if(u.works, [&](U i) {
+      return inst.instance->works[i].node == plan.plan->picture;
+    });
+    ASSERT_NE(active, u.works.end());
+    const auto& work = inst.instance->works[*active];
+    const auto& slots = work.fragment->slots;
+    const auto slot = std::ranges::find(slots, "runs", &SlotTemplate::role);
+    ASSERT_NE(slot, slots.end());
+    const auto runs = work.sizes.slots.at(slot - slots.begin());
     EXPECT_EQ(runs, view.run_bytes());
     EXPECT_LT(runs, count * 32);
   }

@@ -126,6 +126,13 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   return f;
 }
 
+// One edge record at most per pixel. The graph may ask for the layout
+// before there is any view work; no CPU preparation or resident read here.
+Bytes edge_records(const SizeContext& c) {
+  const Bytes pixels = Bytes(c.width) * c.height;
+  return std::min(pixels, c.learned[1].value_or(std::max<Bytes>(1, pixels / 16)));
+}
+
 Sizes sizes(const SizeContext& c) {
   Sizes s;
   const FrameData* data;
@@ -146,7 +153,7 @@ Sizes sizes(const SizeContext& c) {
   }
   const Bytes pixels = Bytes(c.width) * c.height;
   const Bytes nodes = c.learned[0].value_or(pixels);
-  const Bytes edges = c.learned[1].value_or(std::max<Bytes>(1, pixels / 16));
+  const Bytes edges = edge_records(c);
   // Capacities are in records at the graph boundary and words at the GPU boundary.
   auto fits = [](Bytes count, U words) {
     return count && count <= (UINT32_MAX - gpu::kBumpInFlight * words) / words;
@@ -162,7 +169,6 @@ Sizes sizes(const SizeContext& c) {
   s.slots = {sizeof(StepUniforms), v.record_count * sizeof(DrawRecord), v.glyphs.size() * sizeof(CardGlyph),
              v.curves.size() * sizeof(float), v.words.size() * sizeof(U), v.entities.size() * sizeof(U),
              sizeof(Report), sizeof(Report), sizeof(Report), 0, 0, 0, 0, pixels * 4, nodes * 32};
-  s.outputs = {{0, 0, 0, 0, edges * 64}, {0}};
   if (c.slot_bytes_limit && std::max(std::ranges::max(s.slots), edges * 64) > c.slot_bytes_limit)
     s.error = "view requires banding: a slot exceeds the contiguous byte limit";
   return s;
@@ -171,7 +177,7 @@ Sizes sizes(const SizeContext& c) {
 void prepare_step(const CpuContext& c) {
   const auto& v = frame(c.frame).view3d;
   const U k = c.nodes.front()->params[2].u;
-  const Report report{{0, U(c.sizes.slots[Nodes] / 4)}, {0, U(c.sizes.outputs[0][4] / 4)}, 0, 0};
+  const Report report{{0, U(c.sizes.slots[Nodes] / 4)}, {0, U(c.sizes.output_bytes[0][4] / 4)}, 0, 0};
   std::uint64_t written = 0;
   auto put = [&](Slot slot, auto data) {
     if (data.empty() || c.stream[slot].empty()) return;
@@ -223,7 +229,7 @@ void record(RecordContext& c) {
   if (c.template_index == Resolve) {
     const auto& y = c.uses[8];
     const bool ids = c.uses.size() > 9;
-    e->bump({4, offsetof(Report, samples), U(c.sizes.outputs[0][4] / 4), 16, 0, gpu::BumpForm::Guarded});
+    e->bump({4, offsetof(Report, samples), U(c.sizes.output_bytes[0][4] / 4), 16, 0, gpu::BumpForm::Guarded});
     const abi::Resolve push{addr(0), addr(1), addr(2), addr(3), ids ? addr(9) : 0,
                             addr(4) + offsetof(Report, layers), addr(4) + offsetof(Report, samples), e->address(y[4]),
                             tex(5), tex(6), tex(7), e->handle(y[0]), e->handle(y[1]), e->handle(y[2]),
@@ -300,6 +306,9 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls) {
   }
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csResolve", "view3d.resolve"});
   x.plan = plan;
+  x.outputs = [](const SizeContext& c) {
+    return std::vector<std::vector<Bytes>>{{0, 0, 0, 0, edge_records(c) * 64}, {0}};
+  };
   x.sizes = sizes;
   x.cpu = prepare_step;
   x.record = record;
