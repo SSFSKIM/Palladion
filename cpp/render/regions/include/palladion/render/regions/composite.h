@@ -16,13 +16,16 @@ inline constexpr char kPicking[] = "motion.picking.v1";         // uint32 Readba
 class CompositeFrame {
  public:
   // The same validated description and settings as build_today and the resolved preset.
-  // By default render the full extent. Supply bounds only for local primary visibility.
+  // Default: the general full-extent oracle. With restrict, specialize held
+  // overlays even if the view changes everywhere. Bounds are optional and
+  // only valid for local primary visibility.
   CompositeFrame(const scene::FrameDescription&, const schema::PresetSettingsT&,
                  const Footprint& bounds = {}, bool restrict = false);
   U width() const { return width_; }
   U height() const { return height_; }
   U steps() const { return steps_; }
   U view() const { return view_; }
+  bool single_run() const { return single_run_; }
   bool local() const { return !tiles_.empty(); }
   U active() const { return active_; }
   std::uint64_t run_bytes() const;
@@ -30,6 +33,7 @@ class CompositeFrame {
 
  private:
   U width_, height_, steps_, view_, active_ = 0;
+  bool single_run_ = false;
   std::vector<U> tiles_;  // one-based run slots by tile, then compact tile indices
 };
 

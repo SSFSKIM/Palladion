@@ -4,7 +4,9 @@
 #include "battery.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
+#include <map>
 #include <numeric>
 
 namespace palladion::gpu::battery {
@@ -909,6 +911,93 @@ TEST(BumpCost, FormsWithoutValidation) {
                         cell.noPowerBecause ? ", by construction: " : "", cell.noPowerBecause ? cell.noPowerBecause : "");
         RecordProperty(std::string("take_back_failed: ") + cell.what, int(takeBackFailed));
     }
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// ---- Command buffers across heaps released, under validation and without -------------------------------------------
+
+// The shortest life that releases heaps while command buffers are reused: frame i fills a scratch slot of 192 MiB +
+// i * 320 KiB and clears and stores a placed RGBA16F target of 4096 + 8i texels square (about 128 MiB), so no two
+// frames take memory of the same size; each is submitted, completes and is released. The Metal backend keeps a freed
+// allocation on its spare list for reuse at its exact kind and size while the list holds at most 2 GiB
+// (MtlBackend::free), so from about the seventh frame on every heap and buffer a frame frees is released. Apple's
+// validation layer faulted inside a later commit (MetalTools HeapUsageTable::processHeapEntry from
+// MTL4GPUDebugCommandQueue preCommit) on a command buffer reused after a heap it had used was released: the backend
+// takes a fresh command buffer under validation (device_mtl.mm, freshCommandBuffers). The validated arm runs that path;
+// the unvalidated arm, which the job runs with NSZombieEnabled=YES, runs the pooled path across the same releases.
+// Asserts that every frame completed with no error, and that the backend's spare list, replayed over each frame's
+// admitted parts (from d->need, 256-byte aligned, in admit's order), evicted at least one heap: a life that never passes
+// the bound has no power. Prints a flushed line every 4 frames and a last line. The 120 s assertion bounds the loop
+// between frames; a hang inside a frame is the delivery watchdog's. Only when PALLADION_GPU_HEAP_CHURN=1 (the job
+// gpu-heap-churn; not one of the battery's own passes), and on Metal.
+TEST(HeapChurn, CommandBuffersAcrossReleasedHeaps) {
+    const char* on = std::getenv("PALLADION_GPU_HEAP_CHURN");
+    if (!on || std::string(on) != "1") GTEST_SKIP() << "a run of its own: PALLADION_GPU_HEAP_CHURN=1 (gpu-heap-churn)";
+    if (testkit::executor() != "metal")
+        GTEST_SKIP() << testkit::executor() << ": the case is Metal's (its command buffers under its validation)";
+    PLD_GPU_OPEN(d, testkit::options());
+    // The unvalidated arm is the pooled path only when nothing validates: asked for, it is asserted (as BumpCost does).
+    if (const char* nv = std::getenv("PALLADION_GPU_NO_VALIDATION"); nv && std::string(nv) == "1")
+        ASSERT_TRUE(testkit::unvalidated(*d));
+    const char* arm = d->validationState().on() ? "validated arm" : "unvalidated arm";
+    constexpr uint64_t KiB = 1024, MiB = KiB * KiB, kTotal = uint64_t(7) << 29, kSpareBound = uint64_t(2) << 30;
+    std::map<std::pair<int, uint64_t>, uint32_t> spare;  // the replay of MtlBackend::allocate and ::free
+    uint64_t spareBytes = 0, made = 0, reused = 0, evictedBuffers = 0, evictedHeaps = 0;
+    const auto seconds = [t0 = std::chrono::steady_clock::now()] {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    };
+    const auto line = [&](const char* what, uint32_t frames, uint64_t passed) {
+        std::printf("[gpu-battery] %s: %s; heap churn, %s, %s: %u frames, %.2f GiB in %.1f s; the spare list (replayed): "
+                    "made %llu, reused %llu, holds %.2f GiB; past its bound, released %llu buffers and %llu heaps\n",
+                    testkit::executor().c_str(), testkit::validationTag(*d).c_str(), arm, what, frames,
+                    double(passed) / double(uint64_t(1) << 30), seconds(), (unsigned long long)made,
+                    (unsigned long long)reused, double(spareBytes) / double(uint64_t(1) << 30),
+                    (unsigned long long)evictedBuffers, (unsigned long long)evictedHeaps);
+        std::fflush(stdout);
+    };
+    uint64_t passed = 0;
+    uint32_t frames = 0;
+    for (; passed < kTotal; ++frames) {
+        ASSERT_LT(seconds(), 120.0) << "past the bound after " << frames << " frames, " << passed / MiB << " MiB";
+        Builder b;
+        const uint64_t bytes = 192 * MiB + uint64_t(frames) * 320 * KiB;
+        const uint32_t side = 4096 + 8 * frames;
+        const uint32_t S = b.scratch(bytes), T = b.texture(kTexColorTarget, Format::RGBA16Float, side, side);
+        b.fill(S);
+        b.render({{T, W, kStageColorTarget}});
+        const PassGraph g = b.build();
+        const Reservation need = d->need(g);
+        const uint64_t parts[4] = {need.scratch, need.stream, need.readback, need.textures};
+        std::vector<std::pair<int, uint64_t>> arenas;
+        for (int k = 0; k < 4; ++k) {
+            if (!parts[k]) continue;
+            const std::pair<int, uint64_t> key{k, std::max<uint64_t>((parts[k] + 255) & ~uint64_t(255), 256)};
+            if (auto it = spare.find(key); it != spare.end()) {
+                if (--it->second == 0) spare.erase(it);
+                spareBytes -= key.second, ++reused;
+            } else {
+                ++made;
+            }
+            arenas.push_back(key);
+        }
+        runGraph(*d, g, [&](List& l, uint32_t p, Frame&) {
+            if (p == 0) return l.fill(p, 0, bytes, 0x01020304u);
+            Attachment at;
+            at.use = 0, at.clear[0] = float(frames % 7) / 7.0f, at.clear[3] = 1.0f;
+            PassEncoder* e = l.render(p, {&at, 1});
+            if (!e) return false;
+            e->end();
+            return true;
+        }, {});
+        ASSERT_FALSE(HasFailure()) << "frame " << frames;
+        for (const auto& key : arenas)  // the frame and its recording are gone: its arenas were freed
+            if (spareBytes + key.second <= kSpareBound) spareBytes += key.second, ++spare[key];
+            else ++(key.first == 3 ? evictedHeaps : evictedBuffers);
+        passed += bytes + uint64_t(side) * side * 8;
+        if ((frames + 1) % 4 == 0) line("so far", frames + 1, passed);
+    }
+    line("done", frames, passed);
+    EXPECT_GT(evictedHeaps, 0u) << "no heap was released: the case has no power";
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
