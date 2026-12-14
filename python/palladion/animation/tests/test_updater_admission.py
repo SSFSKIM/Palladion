@@ -625,12 +625,14 @@ def test_c3_an_identity_test_through_an_authors_private_attribute_is_refused(sus
 
 
 def test_c3_a_private_tuple_of_members_tested_by_identity_draws_the_release(suspending, pld_ir, tmp_path):
-    """Members a private attribute holds are views, as `m[0]` gives them: the identity holds as
-    in Manim, so x is set to 1 from the first step."""
-    d, a, b = dot("d"), dot("a", (1.0, 0.0, 0.0)), dot("b", (2.0, 0.0, 0.0))
+    """Members a private attribute holds are views, as `m.submobjects` gives them: the identity
+    holds as in Manim. The family's box is centred on x = 0, so the true branch (`set_x(1)`)
+    moves `d` by 1 and holds it there, and the false branch (`set_x(2)`), which a real handle
+    in the tuple would take, by 2."""
+    d, a, b = dot("d"), dot("a", (-1.0, 0.0, 0.0)), dot("b", (1.0, 0.0, 0.0))
     d.add(a, b)
     d._pair = (a, b)
-    d.add_updater(lambda m: m.set_x(1 if m._pair[0] is m[0] else 2))
+    d.add_updater(lambda m: m.set_x(1 if m._pair[0] is m.submobjects[0] else 2))
     ev = golden.Evaluated(pld_ir, scene(d, timeline=Sequential(Wait(1))), tmp_path)
     assert [x_of(ev, "d", k) for k in range(1, FPS + 1)] == pytest.approx([1.0] * FPS, abs=1e-12)
 

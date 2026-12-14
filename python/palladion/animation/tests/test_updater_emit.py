@@ -982,6 +982,26 @@ def test_a_resume_on_the_handle_calls_in_manims_order(emitting, recursive):
     assert calls == (["c", "p", "c"] if recursive else ["p"])
 
 
+def test_an_updater_editing_the_schedule_during_a_resume_is_refused(emitting):
+    """Manim calls `once` on the member's own resume, and it takes itself off before the
+    parent's update reaches the member again; this build reads the resume's calls whole before
+    making them, so it would call `once` twice: refused, the edit named."""
+    p, c = dot("p"), dot("c")
+    p.add(c)
+
+    def once(m):
+        m.shift(C.RIGHT)
+        m.remove_updater(once)
+
+    c.add_updater(once)
+    p.suspend_updating()
+    p.resume_updating()
+    _refused(scene(p, timeline=Sequential(Wait(1))), 3,
+             r"it calls remove_updater on <Dot key='c'> at test_updater_emit\.py:\d+, while resume_updating at "
+             r"test_updater_emit\.py:\d+ calls the updaters of <Dot key='p'>: Manim honours that edit partway "
+             r"through the resume's calls")
+
+
 @pytest.mark.parametrize("where", ["Parallel", "Succession", "LaggedStart", ".at"])
 def test_an_item_off_the_roots_sequential_is_refused_and_the_remedy_builds(emitting, where):
     d = dot("d")
