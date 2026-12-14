@@ -1060,3 +1060,14 @@ def test_a_core_scene_written_during_another_compile_proves_its_own_reads() -> N
     outer.timeline = Sequential(writer)
     outer.to_wire()
     assert writer.wire  # the inner scene's read was served: no compile of its own was running
+
+
+@pytest.mark.parametrize("lift", [lambda l: l.animate.shift(P.OUT), lambda l: l.animate.move_to([0.25, 0.25, 1.0])],
+                         ids=["shift out", "move_to with z"])
+def test_a_rotate_after_a_write_of_depth_is_refused(lift) -> None:
+    """The depth check counts a clip's current z as 0 only by induction: here an earlier
+    clip lifts the line off z = 0, so the Rotate after it (whose z is the current z plus a
+    zero by form) does not make the read served."""
+    text = _refused(lambda l: l.live.get_end(), lambda l, o: [lift(l), P.Rotate(l, 1.2)],
+                    "has a track of its translation written whose depth may leave 0")
+    assert "get_end at " in text
