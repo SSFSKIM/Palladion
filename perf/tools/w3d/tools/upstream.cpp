@@ -54,98 +54,83 @@ fr::FrameInput source(const w3d::Workload& scene, const Bytes& bytes) {
   return in;
 }
 
-// The diagnostic shader writes fingerprints of the actual sorted, duplicate-coalesced stack.
-// x: draw/subdraw order, y: translucent depth, z: packed colours, w: accepted layers.
-// Opaque depth at sample 0 is captured separately (the tile pass only exports that sample).
-struct Pixel { uint32_t v[4][4]; };
-struct Plane {
-  rhi::Device& d;
-  size_t n;
-  rhi::Buffer *data,*z;
-  Plane(rhi::Device& dev,size_t count):d(dev),n(count){
-    auto make=[&](size_t b){return d.createBuffer({b,rhi::kBufReadback|rhi::kBufCopyDst,"census"});};
-    data=make(n*64); z=make(n*4);
-    check(data && z,"readback");
-  }
-  ~Plane(){d.destroy(data);d.destroy(z);}
-  void capture(rhi::CommandEncoder& e,const fr::StepCapture& c){
-    auto& v=*c.backdrop;
-    check(v.store->desc.size>=n*64,"store too small");
-    e.copyBufferToBuffer(v.store,v.store->desc.size-n*64,data,0,n*64);
-    e.copyTextureToBuffer(v.depth,z,0,v.width*4);
-  }
-  const Pixel* pixels(){auto p=d.mapRead(data);check(p,"read data");return static_cast<const Pixel*>(p);}
-  const uint32_t* depth(){auto p=d.mapRead(z);check(p,"read depth");return static_cast<const uint32_t*>(p);}
-};
-struct Census {
-  uint64_t pixels=0,active=0,order=0,visibility=0,colours=0,both=0,tiles=0,sameTiles=0,layers=0,shared=0;
-  void compare(Plane& a,Plane& b,unsigned w,unsigned h){
-    auto x=a.pixels(),y=b.pixels();
-    auto za=a.depth(),zb=b.depth();
-    unsigned stride=(w+15)/16;
-    Bytes dirty(stride*((h+15)/16));
-    for(size_t i=0;i<a.n;i++){
-      bool o=true,v=za[i]==zb[i],c=true;
-      unsigned n=0,m=0;
-      for(int j=0;j<4;j++){
-        auto p=x[i].v[j],q=y[i].v[j];
-        n+=q[3]; m+=p[3];
-        o &= p[0]==q[0] && p[3]==q[3];
-        v &= p[1]==q[1];
-        c &= p[2]==q[2];
+double med(std::vector<double> v){
+  std::sort(v.begin(),v.end());
+  return .5*(v[v.size()/2]+v[(v.size()-1)/2]);
+}
+struct Score {
+  std::vector<double> gpu,wall,submit,prepare,step,area,mb;
+  std::array<std::vector<double>,fr::kPassCount> pass;
+  void add(fr::FrameStats s,double ms,double fraction,bool brackets){
+    check(s.gpu_time==fr::GpuTime::Measured && s.renders==1,"invalid timing");
+    auto& phase=s.passes[size_t(fr::Pass::Step3D)];
+    if(brackets){
+      check(phase.measured==s.steps_3d && phase.missing==0,"missing 3D timestamps");
+      for(size_t i=0;i<pass.size();i++){
+        check(!s.passes[i].missing,"missing timestamps");
+        if(s.passes[i].measured)pass[i].push_back(s.passes[i].ns*1e-6);
       }
-      pixels++;
-      if(!(n||m))continue;
-      active++; order+=o; visibility+=v&&o; colours+=c&&o; both+=c&&v&&o;
-      layers+=n; if(c&&v&&o)shared+=n;
-      if(!(c&&v&&o)) dirty[(i/w/16)*stride+(i%w/16)]=1;
+      return;
     }
-    tiles+=dirty.size(); sameTiles+=std::count(dirty.begin(),dirty.end(),0);
+    gpu.push_back(s.gpu_ns*1e-6);
+    wall.push_back(ms);
+    submit.push_back(s.cpu_submit_ns*1e-6);
+    prepare.push_back(s.prepare_ns*1e-6);
+    area.push_back(fraction);
+    mb.push_back(s.tier1_bytes/1048576.);
   }
-  void report(Case mode)const{
-    check(active && layers,"empty census");
-    printf("CENSUS %s %s pairs_px=%llu active=%llu order=%llu vis=%llu shade=%llu both=%llu layers=%llu shared=%llu tiles=%llu clean=%llu\n",
-      variant,names[mode],(unsigned long long)pixels,(unsigned long long)active,(unsigned long long)order,
-      (unsigned long long)visibility,(unsigned long long)colours,(unsigned long long)both,
-      (unsigned long long)layers,(unsigned long long)shared,(unsigned long long)tiles,(unsigned long long)sameTiles);
-    if(mode==Light)check(visibility==active && colours<active,"light must preserve visibility but change colour");
-    if(mode==Camera||mode==Objects||mode==Torus)check(visibility<active && colours<active,"missing motion");
+  void report(unsigned w,const char* name,bool reuse){
+    printf("TIME %s %u %s %s n=%zu gpu=%.4f wall=%.4f cpu=%.4f prep=%.4f area=%.4f poolMiB=%.1f",
+      variant,w,name,reuse?"reuse":"full",wall.size(),med(gpu),med(wall),med(submit),med(prepare),med(area),med(mb));
+    for(size_t i=0;i<pass.size();i++)if(!pass[i].empty())
+      printf(" %s=%.4f",std::string(fr::pass_name(fr::Pass(i))).c_str(),med(pass[i]));
+    puts("");
   }
 };
-void census(rhi::Device& d,const w3d::Workload& scene,bool validation){
-  unsigned w=validation?640:1920,h=w*9/16;
-  auto resolved=fr::testing::resolve(scene.preset(w,h),d.caps(),variant);
-  auto make=[&](bool ramp){
-    fr::FrameOptions o;
-    o.slots=1;
-    o.limits.initial_store=2*w*h;
-    o.limits.ramp=ramp;
-    return std::make_unique<fr::FrameRenderer>(d,resolved,o);
-  };
-  std::vector<std::unique_ptr<Plane>> images;
-  for(int i=0;i<9;i++)images.emplace_back(std::make_unique<Plane>(d,w*h));
-  auto plain=make(false),light=make(true);
-  for(Case mode:{Camera,Objects,Torus,Light}){
-    Census c;
-    for(unsigned frame:validation?std::vector<unsigned>{37}:std::vector<unsigned>{0,17,34,51,68,85,102,119}){
-      Bytes b=input(scene,frame,mode);
-      auto in=source(scene,b);
-      in.capture=[&](auto& e,const auto& s){images[s.step]->capture(e,s);};
-      auto out=(mode==Light?light:plain)->render(in);
-      check(out.stats.steps_3d==8 && out.stats.overlay_steps==1,"eight distinct 3D steps required");
-      for(unsigned k=1;k<8;k++)c.compare(*images[0],*images[k],w,h);
-      if(validation)for(int k=0;k<(mode==Light?8:1);k++){
-        auto ref=input(scene,frame,Held,k);
-        auto ri=source(scene,ref);
-        ri.capture=[&](auto& e,const auto& s){if(!s.step)images[8]->capture(e,s);};
-        check(plain->render(ri).stats.steps_3d==1,"held reference");
-        check(!memcmp(images[8]->pixels(),images[k]->pixels(),w*h*64) &&
-              !memcmp(images[8]->depth(),images[k]->depth(),w*h*4),"independent sample mismatch");
-      }
-      check(!d.errorCount(),"device errors");
+void run(rhi::Device& d,const w3d::Workload& scene,unsigned w,Case mode,bool ambient,bool validation,bool compare){
+  auto resolved=fr::testing::resolve(scene.preset(w,w*9/16),d.caps(),variant);
+  std::vector<Bytes> frames;
+  for(unsigned f:{0,17,34,51,68,85,102,119})frames.push_back(input(scene,f,mode,-1,ambient));
+  const int arms=compare?2:1;
+  Score scores[2];
+  const char* name=ambient?"ambient":names[mode];
+  for(bool brackets:{false,true}){
+    if(validation && brackets)break;
+    double area[2]={1.,1.};
+    std::unique_ptr<fr::FrameRenderer> rr[2];
+    for(int a=0;a<arms;a++){
+      fr::FrameOptions o;
+      o.slots=1;
+      o.profile=!validation;
+      o.passes=brackets?fr::kAllPasses:0;
+      o.limits.ramp=mode==Light;
+      o.limits.reuse=a==1;
+      o.limits.area=&area[a];
+      if(validation && a)o.limits.initial_nodes=1024;
+      rr[a]=std::make_unique<fr::FrameRenderer>(d,resolved,o);
     }
-    c.report(mode);
+    // Warm the entire sequence before timing: no capacity growth inside measured pairs.
+    for(int j=validation?0:-8;j<(validation||brackets?8:16);j++){
+      auto in=source(scene,frames[(j+8)%8]);
+      fr::CpuFrame bytes[2];
+      for(int k=0;k<arms;k++){
+        int a=(j+8+j/8+k)%arms;
+        auto start=Clock::now();
+        auto out=rr[a]->render(in);
+        double ms=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+        auto& s=out.stats;
+        check(s.steps_3d==(mode==Held?1:8) && s.overlay_steps==1,"step count");
+        if(validation && a && !j)check(s.renders>1,"no forced retry");
+        if(a && (mode==Objects||mode==Torus))check(area[a]>0 && area[a]<1,"no spatial reuse");
+        if(j>=0 && !validation)scores[a].add(s,ms,area[a],brackets);
+        if(compare)bytes[a]=rr[a]->read(out);
+        check(!d.errorCount(),"device error");
+      }
+      if(compare)check(bytes[0].rgba8==bytes[1].rgba8 && bytes[0].entity==bytes[1].entity,"different colour or ID");
+    }
   }
+  if(validation)printf("OK %s %s arms=%d\n",variant,name,arms);
+  else for(int i=0;i<arms;i++)scores[i].report(w,name,i!=0);
 }
 int main(int argc,char** argv) try {
   std::setvbuf(stdout,nullptr,_IOLBF,0);
@@ -158,6 +143,9 @@ int main(int argc,char** argv) try {
 #endif
   check(dev && dev->caps().validation==validation,"device/validation");
   w3d::Workload scene;
-  census(*dev,scene,validation);
+  for(unsigned w:validation?std::vector<unsigned>{640}:std::vector<unsigned>{1920,3840}){
+    for(Case mode:{Held,Camera,Objects,Torus,Light})run(*dev,scene,w,mode,false,validation,false);
+    run(*dev,scene,w,Camera,true,validation,false);
+  }
   return 0;
 } catch(const std::exception&e){fprintf(stderr,"FAIL %s\n",e.what());return 1;}

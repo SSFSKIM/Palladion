@@ -289,11 +289,7 @@ static uint tileSortedPrefix(uint extra, thread uint& head, device uint* nodes) 
 
 // One sample's list, sorted front to back by tileInFront, coinciding fragments of one key once,
 // composited under one another (tier1_resolve.slang's compositeList's order). Returns the layers composited.
-static void observe(thread uint3& trace, TileFrag f) {
-    trace = (trace ^ uint3(f.key,as_type<uint>(f.z),f.rg))*16777619u;
-    trace.z = (trace.z ^ f.ba)*16777619u;
-}
-static uint tileComposite(thread uint3& trace, uint4 slot, uint n, uint head, device uint* nodes, thread float4& ow, thread float4& st, thread uint& front,
+static uint tileComposite(uint4 slot, uint n, uint head, device uint* nodes, thread float4& ow, thread float4& st, thread uint& front,
                           KernelContext_0 thread* kc) {
     if (n == 0u) return 0u;
     uint layers = 0u;
@@ -324,7 +320,6 @@ static uint tileComposite(thread uint3& trace, uint4 slot, uint n, uint head, de
                 if (prefix != 0u) next = tileNode(nodes, prefix);
             }
             if (layers != 0u && tileSameKey(f, last)) continue;
-            observe(trace,f);
             tileUnder_0(f.key, f.rg, f.ba, &ow, &st, &front, kc);
             ++layers;
             last = f;
@@ -333,7 +328,6 @@ static uint tileComposite(thread uint3& trace, uint4 slot, uint n, uint head, de
     }
     for (int k = 0; k < m; ++k) {
         if (k > 0 && tileSameKey(local[k], local[k - 1])) continue;
-        observe(trace,local[k]);
         tileUnder_0(local[k].key, local[k].rg, local[k].ba, &ow, &st, &front, kc);
         ++layers;
     }
@@ -358,17 +352,8 @@ kernel void tkTileResolve(imageblock<TileBlk, imageblock_layout_implicit> blk, u
         const TileBlk f = blk.read(lid, s, imageblock_data_rate::sample);
         thread float4 ow = float4(0.0f), st = float4(0.0f, 0.0f, 0.0f, 1.0f);
         thread uint front = TILE_NO_DRAW;
-        uint3 trace = uint3(0u);
-        uint layers = 0u;
         if (f.h.z > TILE_MAX_WALK) cut = true;
-        else layers = tileComposite(trace, f.s0, f.h.z, f.h.w, nodes, ow, st, front, &kc);
-        most = max(most,layers);
-        uint off = (size.w + uint(gid.y)*size.x + uint(gid.x))*16u + uint(s)*4u;
-        uint od = f.h.y >> 16;
-        store[off] = trace.x ^ od;
-        store[off+1u] = trace.y;
-        store[off+2u] = ((trace.z ^ f.h.x)*16777619u) ^ (f.h.y & 65535u);
-        store[off+3u] = layers + uint(od!=0u);
+        else most = max(most, tileComposite(f.s0, f.h.z, f.h.w, nodes, ow, st, front, &kc));
         w[s] = tileEndStack_0(f.h.x, f.h.y, &ow, &st, &front, &kc);
         if (s == 0) front0 = front;
     }

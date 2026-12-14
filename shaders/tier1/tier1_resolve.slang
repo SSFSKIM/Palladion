@@ -43,8 +43,7 @@ bool readNode(uint n, uint s, out Frag f, out uint next) {
 // the Metal tile lists these links belong to all four samples; sorting cannot relink them.
 // A page boundary can bisect a group of coincident fragments. Its largest colour words have
 // already won, so skip the entire depth/key on the next walk, not just the exact last fragment.
-uint compositeList(uint head, uint s, inout Acc acc, out bool cut, out uint3 trace) {
-    trace = uint3(0);
+uint compositeList(uint head, uint s, inout Acc acc, out bool cut) {
     cut = false;
     if (head == 0) return 0;
     uint layers = 0;
@@ -69,11 +68,7 @@ uint compositeList(uint head, uint s, inout Acc acc, out bool cut, out uint3 tra
         }
         if (cur != 0) { cut = true; return 0; }
         [ForceUnroll] for (int k = 0; k < kReg; ++k) {
-            if (k < n && (k == 0 || !sameKey(a[k], a[k - 1]))) {
-                trace = (trace ^ uint3(a[k].id, asuint(a[k].z), a[k].rg)) * 16777619u;
-                trace.z = (trace.z ^ a[k].ba) * 16777619u;
-                under(acc, a[k]); ++layers;
-            }
+            if (k < n && (k == 0 || !sameKey(a[k], a[k - 1]))) { under(acc, a[k]); ++layers; }
         }
         if (n <= kReg) break;
         last = a[kReg - 1];
@@ -93,16 +88,11 @@ void csResolve(uint3 gid : SV_GroupID) {
     if (p.x >= int(gScene.step.size.x)) return;  // a pixel's four lanes leave together
 
     Acc acc = emptyAcc();
-    bool cut; uint3 trace;
-    uint layers = compositeList(gRes.heads[uint(p.y) * gScene.step.size.x + uint(p.x)], s, acc, cut, trace);
+    bool cut;
+    uint layers = compositeList(gRes.heads[uint(p.y) * gScene.step.size.x + uint(p.x)], s, acc, cut);
     if (cut) gRes.counters[2].max(1u);
     uint od = loadMS(gRes.opaqueDraw, p, int(s));
     float4 oc = od != 0u ? loadMS(gRes.opaqueColor, p, int(s)) : float4(0);
-    uint off = (gScene.step.size.w + uint(p.y)*gScene.step.size.x + uint(p.x))*16 + s*4;
-    gRes.store[off] = trace.x ^ od;
-    gRes.store[off+1] = trace.y;
-    gRes.store[off+2] = ((trace.z ^ packHalf2(oc.x,oc.y))*16777619u) ^ packHalf2(oc.z,0.0);
-    gRes.store[off+3] = layers + uint(od!=0);
     uint4 w = endStack(acc, od, oc.rgb, oc.a > 0.5, gScene.step.background.rgb);
 
     float4 ow;

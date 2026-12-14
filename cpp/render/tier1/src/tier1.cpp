@@ -1356,7 +1356,7 @@ void Tier1Pass::begin(uint32_t s, const Prepared& p) {
     for (uint32_t b = 0; b < I.bands; ++b) {
       StepUniforms x = p.steps[k];
       x.size[2] = uint32_t(std::min<uint64_t>(I.node_cap, 0xFFFFFFFFu));
-      x.size[3] = uint32_t(std::min<uint64_t>(I.store_cap - uint64_t(I.width)*I.height, 0xFFFFFFFFu));
+      x.size[3] = uint32_t(std::min<uint64_t>(I.store_cap, 0xFFFFFFFFu));
       x.band[0] = uint32_t(uint64_t(I.height) * b / I.bands);
       x.band[2] = uint32_t(uint64_t(I.height) * (b + 1) / I.bands);
       std::memcpy(&u[(uint64_t(k) * I.bands + b) * kUniformStride], &x, sizeof x);
