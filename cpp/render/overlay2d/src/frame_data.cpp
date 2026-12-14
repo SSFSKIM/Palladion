@@ -86,6 +86,17 @@ const Section* FrameData::find(const ir::Hash& h) const {
   return nullptr;
 }
 
+Counters FrameData::counters() const {
+  Counters c;
+  for (const auto& s : slots_) {
+    if (!s->ready.load(std::memory_order_acquire)) continue;
+    ++c.builds;
+    c.fresh_builders += s->section.fresh_builder ? 1 : 0;
+    c.parses += s->section.parses;
+  }
+  return c;
+}
+
 const Section* FrameData::build(const ir::Hash& h, const scene::Vec2& frame_size, const regions::FrameContext& ctx) const {
   Slot* slot = nullptr;
   for (const auto& s : slots_)
@@ -94,7 +105,6 @@ const Section* FrameData::build(const ir::Hash& h, const scene::Vec2& frame_size
   std::call_once(slot->once, [&] {
     Section& sec = slot->section;
     sec.step = slot->step;
-    counters_.builds.fetch_add(1, std::memory_order_relaxed);
     PathCache& cache = thread_path_cache();
     const std::uint64_t parsed = cache.parses();
     try {
@@ -109,18 +119,20 @@ const Section* FrameData::build(const ir::Hash& h, const scene::Vec2& frame_size
       if (tier0::StripBuilder* b = lease.strips()) {
         b->build(list.list, cfg, sec.strips);
       } else {
-        counters_.fresh_builders.fetch_add(1, std::memory_order_relaxed);
+        sec.fresh_builder = true;
         tier0::ThreadPool pool(1);
         tier0::StripBuilder fresh(pool);
         fresh.build(list.list, cfg, sec.strips);
       }
       finish(sec);
     } catch (const std::exception& e) {
+      const bool fresh = sec.fresh_builder;
       sec = Section{};
       sec.step = slot->step;
       sec.error = e.what();
+      sec.fresh_builder = fresh;
     }
-    counters_.parses.fetch_add(cache.parses() - parsed, std::memory_order_relaxed);
+    sec.parses = cache.parses() - parsed;
     slot->ready.store(true, std::memory_order_release);
   });
   return &slot->section;

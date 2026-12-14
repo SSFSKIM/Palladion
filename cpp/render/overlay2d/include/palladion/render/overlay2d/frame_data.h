@@ -50,16 +50,20 @@ struct Section {
   std::uint64_t paints = 0;  // the paints stream's records
   Work work;                 // the cut's counts (D21)
   std::string error;         // non-empty: the build failed (today's message); nothing else is set
+  bool fresh_builder = false;  // built with a builder made for the call (no lease; D3's count)
+  std::uint64_t parses = 0;    // PathData resources parsed for it (D4's count)
 };
 
 /// The words and paints exactly as the CPU work writes them into the two stream regions, in today's
 /// order (gpu_resolve.cpp's record for one step). `words` holds Section::words, `paints` Section::paints records.
 void pack(const Section& s, std::span<std::uint32_t> words, std::span<tier0::Paint> paints);
 
+/// Plain test-visible counts, summed over the built sections when read (nothing is counted on the build's path beyond
+/// the section's own two fields).
 struct Counters {
-  std::atomic<std::uint64_t> builds{0};          // sections built (a failure included)
-  std::atomic<std::uint64_t> fresh_builders{0};  // of them, built with a builder made for the call (no lease)
-  std::atomic<std::uint64_t> parses{0};          // PathData resources parsed for them
+  std::uint64_t builds = 0;          // sections built (a failure included)
+  std::uint64_t fresh_builders = 0;  // of them, built with a builder made for the call (no lease)
+  std::uint64_t parses = 0;          // PathData resources parsed for them
 };
 
 struct FrameData {
@@ -76,7 +80,7 @@ struct FrameData {
   const Section* find(const ir::Hash& step) const;
 
   std::size_t sections() const { return slots_.size(); }
-  const Counters& counters() const { return counters_; }
+  Counters counters() const;
 
   int wide_w() const { return wide_w_; }
 
@@ -90,7 +94,6 @@ struct FrameData {
     mutable Section section;
   };
   std::vector<std::unique_ptr<Slot>> slots_;
-  mutable Counters counters_;
 };
 
 }  // namespace palladion::render::overlay2d
