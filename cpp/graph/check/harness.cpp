@@ -266,6 +266,7 @@ Outcome execute(const Exec& ex, const Run& run) {
     const bool frame_unit = u.kind == Unit::Kind::Frame;
     std::vector<Want> wants;
     out.dependencies += modelled_dependencies(u.graph);
+    out.all_passes += u.graph.passes.size();
     for (std::uint32_t ri = 0; ri < u.runs.size(); ++ri) {
       const RunSite& x = u.runs[ri];
       RunFigure f;
@@ -274,18 +275,35 @@ Outcome execute(const Exec& ex, const Run& run) {
       f.stages = std::uint32_t(x.works.size());
       f.width = x.width, f.height = x.height, f.band_rows = x.band_rows, f.bands = x.bands;
       f.reaches = x.reaches, f.lags = x.lags;
+      for (std::uint32_t w : x.works) f.kinds.push_back(plan.nodes[I.works[w].node].shape.kind);
       f.covered.assign(x.works.size(), 0);
+      f.rects.resize(x.works.size());
       for (const PassSite& ps : u.passes) {
         if (ps.kind != PassSite::Kind::Work || ps.run != std::int32_t(ri)) continue;
         ++f.passes;
         const auto k = std::find(x.works.begin(), x.works.end(), ps.work);
-        if (k != x.works.end()) f.covered[std::size_t(k - x.works.begin())] += std::uint64_t(ps.region.width) * ps.region.height;
+        if (k == x.works.end()) continue;
+        const std::size_t st = std::size_t(k - x.works.begin());
+        f.covered[st] += std::uint64_t(ps.region.width) * ps.region.height;
+        f.rects[st].push_back({ps.band, ps.region.x, ps.region.y, ps.region.width, ps.region.height});
       }
       for (std::uint32_t q : x.order) {
         std::size_t k = 0;
         while (k < x.works.size() && plan.nodes[I.works[x.works[k]].node].main != q) ++k;
-        const std::uint32_t next_reach = k + 1 < x.reaches.size() ? x.reaches[k + 1] : 0;
-        const std::uint64_t ring_rows = std::min<std::uint64_t>(x.height, std::uint64_t(x.band_rows) + 2ull * next_reach);
+        if (k + 1 >= x.works.size()) continue;
+        // After band j's passes of stage k, before stage k + 1's: rows [the earliest stage k + 1 still reads, the end
+        // of what stage k has written) are live.
+        const std::uint32_t reach = x.reaches[k + 1];
+        std::uint64_t ring_rows = 0, written = 0;
+        for (std::uint32_t j = 0; j < x.bands; ++j) {
+          for (const RunFigure::Rect& r : f.rects[k])
+            if (r.band == j) written = std::max<std::uint64_t>(written, std::uint64_t(r.y) + r.height);
+          std::uint64_t need = x.height;
+          for (const RunFigure::Rect& r : f.rects[k + 1])
+            if (r.band >= j) need = std::min<std::uint64_t>(need, r.y >= reach ? r.y - reach : 0);
+          if (written > need) ring_rows = std::max(ring_rows, written - need);
+        }
+        ring_rows = std::min<std::uint64_t>(ring_rows, x.height);
         ++f.elided;
         for (std::uint32_t s = 0; s < u.slots.size(); ++s) {
           const SlotSite& site = u.slots[s];
@@ -368,7 +386,8 @@ Outcome execute(const Exec& ex, const Run& run) {
     // The hook copies each wanted slot's bytes once readable (the segment holding its last write, or a later one).
     struct Taken {
       std::mutex m;
-      std::uint64_t gpu_start = 0, gpu_end = 0;  // the unit's segments' GPU interval (submissionTiming)
+      std::uint64_t gpu_start = 0, gpu_end = 0, gpu_sum = 0;  // the unit's segments' intervals (submissionTiming)
+      std::uint32_t segments = 0, timed = 0;
       std::vector<std::vector<std::vector<std::uint8_t>>> bytes;  // per want, per slot
     };
     auto taken = std::make_shared<Taken>();
@@ -378,7 +397,10 @@ Outcome execute(const Exec& ex, const Run& run) {
     rec->onSegment([taken, raw, wants](gpu::SegmentEvent& ev) {
       std::lock_guard<std::mutex> l(taken->m);
       const gpu::Completion& c = ev.completion();
+      ++taken->segments;
       if (c.gpuEndNs > c.gpuStartNs) {
+        ++taken->timed;
+        taken->gpu_sum += c.gpuEndNs - c.gpuStartNs;
         if (!taken->gpu_start || c.gpuStartNs < taken->gpu_start) taken->gpu_start = c.gpuStartNs;
         taken->gpu_end = std::max(taken->gpu_end, c.gpuEndNs);
       }
@@ -444,6 +466,9 @@ Outcome execute(const Exec& ex, const Run& run) {
         if (!gpu_start || taken->gpu_start < gpu_start) gpu_start = taken->gpu_start;
         gpu_end = std::max(gpu_end, taken->gpu_end);
       }
+      out.gpu_ns += taken->gpu_sum;
+      out.segments_run += taken->segments;
+      out.segments_timed += taken->timed;
       for (std::size_t k = 0; k < wants.size(); ++k) {
         Capture c{wants[k].kind, wants[k].node, {}};
         for (const auto& part : taken->bytes[k]) {
@@ -455,7 +480,7 @@ Outcome execute(const Exec& ex, const Run& run) {
     }
     finish({});
   }
-  out.gpu_ns = gpu_end > gpu_start ? gpu_end - gpu_start : 0;
+  out.gpu_span_ns = gpu_end > gpu_start ? gpu_end - gpu_start : 0;
   out.errors = dev.errorCount() - errors_before;
   if (out.errors) out.error = run.name + ": " + std::to_string(out.errors) + " backend error(s)";
   return out;

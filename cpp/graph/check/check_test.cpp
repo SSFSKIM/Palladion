@@ -129,9 +129,12 @@ TEST_P(Trace, Runs) { runs_arm(ex_, {{200, 150}, {96, 64}}); }
 // What graph-cost's runs arm prints, on the trace device: the elided products against their rings, and a dependency
 // per band where the whole lowering has one per stage.
 TEST_P(Trace, RunFiguresForTheCostArm) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
   const RunChain& ch = run_chains()[2];  // four stages, two filters, binary16 products elided
-  const Outcome whole = execute(ex_, run_of(ch, "figures.whole", 200, 150, {{"band_bytes", 0}}));
-  const Outcome banded = execute(ex_, run_of(ch, "figures.n7", 200, 150, {{"band_bytes", 22 * run_row_bytes(ch, 200)}}));
+  const Outcome whole = execute(rx, run_of(ch, "figures.whole", 200, 150, {{"band_bytes", 0}}));
+  const Outcome banded = execute(rx, run_of(ch, "figures.n7", 200, 150, {{"band_bytes", 22 * run_row_bytes(ch, 200)}}));
   ASSERT_EQ(whole.error, "");
   ASSERT_EQ(banded.error, "");
   ASSERT_EQ(banded.runs.size(), 1u);
@@ -149,12 +152,55 @@ TEST_P(Trace, RunFiguresForTheCostArm) {
 // binary32): the over's 9 rows (1 + 2 * 4, steady and last alike), the first filter's 7 (its flush of 5 rows read
 // with the second filter's reach of 1 below), the second filter's 6 (its flush, read by the lerp whole).
 TEST_P(Trace, RingsHoldTheLastBandsFlush) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
   const RunChain& ch = run_chains()[3];  // over32.filter4.filter1.lerp32
-  const Outcome banded = execute(ex_, run_of(ch, "rings.onerow", 200, 150, {{"band_bytes", 1}}));
+  const Outcome banded = execute(rx, run_of(ch, "rings.onerow", 200, 150, {{"band_bytes", 1}}));
   ASSERT_EQ(banded.error, "");
   ASSERT_EQ(banded.runs.size(), 1u);
   EXPECT_EQ(banded.runs[0].bands, 150u);
   EXPECT_EQ(banded.runs[0].ring_bytes, 200ull * 16 * (9 + 7 + 6));
+}
+// The oracle's structure check reads the passes the unit emitted, not only their total: one full-raster pass per stage
+// under an unchanged multi-band site covers every row once, and is refused; so is a band's pass moved to another band.
+TEST_P(Trace, RunStructureRefusesPassesOffTheSchedule) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
+  const RunChain& ch = run_chains()[2];
+  const RunConfig cfg = run_configs(ch, 200, 150, false)[3];  // 7 bands of 22 rows
+  ASSERT_EQ(cfg.bands, 7u);
+  const Outcome o = execute(rx, run_of(ch, "structure." + cfg.name, 200, 150, cfg.tuning));
+  ASSERT_EQ(o.error, "");
+  ASSERT_EQ(run_structure(o, ch, cfg, 200, 150), "");
+  Outcome whole_passes = o;
+  for (auto& stage : whole_passes.runs[0].rects) stage = {{0, 0, 0, 200, 150}};
+  EXPECT_NE(run_structure(whole_passes, ch, cfg, 200, 150), "") << "one pass per stage over the whole raster";
+  Outcome moved = o;
+  moved.runs[0].rects[1].back().band -= 1;
+  EXPECT_NE(run_structure(moved, ch, cfg, 200, 150), "") << "the last band's pass taken as the band before's";
+}
+// The published chain: the Producer unit's run divides band_bytes by its own stages' row bytes (a binary32 filter and
+// the binary16 shared mad: 24 bytes a pixel), the frame's by its own (two binary32 stages: 32), and its passes count
+// in the per-frame total.
+TEST_P(Trace, PublishedRunsTakeEachUnitsOwnRows) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
+  const RunChain& ch = run_chains()[4];
+  ASSERT_TRUE(ch.published);
+  const std::uint64_t budget = 200ull * 96 * 10;  // 40 rows of the head's, 30 of the tail's
+  const RunConfig cfg{"published", {{"band_bytes", budget}}, 0, 0};
+  const Outcome o = execute(rx, run_of(ch, "published.rows", 200, 150, cfg.tuning));
+  ASSERT_EQ(o.error, "");
+  EXPECT_EQ(run_structure(o, ch, cfg, 200, 150), "");
+  ASSERT_EQ(o.runs.size(), 2u);
+  EXPECT_EQ(o.runs[0].band_rows, 40u);
+  EXPECT_EQ(o.runs[1].band_rows, 30u);
+  EXPECT_GE(o.all_passes, o.passes.size() + o.runs[0].passes) << "the Producer unit's run is in the total";
+  EXPECT_EQ(o.segments_timed, 0u) << "the trace device times nothing";
+  EXPECT_GT(o.segments_run, 0u);
 }
 // The recorded hardware rounding runs its graphs; the trace device runs no kernel, so nothing is compared or printed.
 TEST_P(Trace, HardwareRoundingRecorded) {

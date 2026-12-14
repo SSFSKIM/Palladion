@@ -951,9 +951,12 @@ void register_check(Registry& r, const ModuleOf& module_of) {
     };
     g.fused(std::move(f), {{sp.module, sp.entry}});
   }
+}
 
-  // L8's oracle arm: the same kernels as regional kinds (Executable::regional), each recording the rectangle it is
-  // handed (RecordContext::region; the whole raster outside a run). Never fused: no fused form names them.
+void register_runs(Registry& r) {
+  Reg g{r, {}};
+  // The same kernels as regional kinds (Executable::regional), each recording the rectangle it is handed
+  // (RecordContext::region; the whole raster outside a run). Never fused: no fused form names them.
   const auto at_region = [](const RecordContext& c, auto& push) {
     push.origin[0] = c.region.x, push.origin[1] = c.region.y;
     push.extent[0] = c.region.width, push.extent[1] = c.region.height;

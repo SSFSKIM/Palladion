@@ -7,10 +7,12 @@
 # capture with scratch reuse against separate slots; the separate-slot bytes must match across patterns.
 # graph-check (M3 part 1): fused equals unfused with its control, insertion, identity groups, roots, the entity rule,
 # every tuning field's sweep, each of the nine pointwise kinds alone equal to the CPU's model word for word (a missing
-# run failing by name; its runs are among those the oracle and poison passes cross-check), runs of regional nodes (L8:
-# six chains of 2 to 4 stages at 2560x1440 and 3840x2160, banded against band_bytes 0 byte for byte, bands forced from
-# 1 to 64, one-row bands and bands shorter than the summed reach, a product published in mid-run, a stage with CPU
-# work; each stage's rectangles covering every row once; the four-stage chains at 128x128 among the acceptance runs),
+# run failing by name; its runs are among those the oracle and poison passes cross-check), runs of regional nodes (L8,
+# on an extension of the class like the shutter's, outside what graph-cost salts: six chains of 2 to 4 stages at
+# 2560x1440 and 3840x2160, banded against band_bytes 0 byte for byte, band heights giving 1 to 64 bands (64 at 2160
+# rows), one-row bands and bands shorter than the summed reach, a product published in mid-run, a stage with CPU work;
+# each stage's passes on exactly the rows L8 gives each band, the last band's flush included; the four-stage chains at
+# 128x128 cross-checked under the oracle and the poison mode),
 # the whole job once under the oracle and twice under the poison mode, and graph-cost's salted copy of the class (a
 # fixed salt) dispatched through the job's runs to the shipped class's bytes, so it meets validation before graph-cost
 # runs it unvalidated,

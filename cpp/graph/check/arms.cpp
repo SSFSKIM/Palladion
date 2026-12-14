@@ -827,8 +827,7 @@ std::string hardware_rounding_record(const Exec& ex) {
 std::vector<Run> acceptance_runs() {
   std::vector<Run> out;
   for (std::vector<Run> (*arm)() :
-       {fusion_runs, insertion_runs, identity_runs, roots_runs, entity_runs, tuning_runs, pointwise_runs,
-        run_acceptance_runs}) {
+       {fusion_runs, insertion_runs, identity_runs, roots_runs, entity_runs, tuning_runs, pointwise_runs}) {
     std::vector<Run> r = arm();
     out.insert(out.end(), std::make_move_iterator(r.begin()), std::make_move_iterator(r.end()));
   }
@@ -902,6 +901,7 @@ std::vector<std::vector<std::uint8_t>> job_captures(const Exec& ex) {
     for (const Capture& c : o.captures) out.push_back(c.bytes);
   }
   shutter_arm(ex, &out);
+  runs_captures(ex, &out);
   return out;
 }
 

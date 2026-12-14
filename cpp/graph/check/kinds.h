@@ -32,7 +32,8 @@
 //             g.pkg.filter {source, radius} keep: a package-style frame filter (a max over its reach)
 //             g.run.<op>.<form> {p: 8 floats}, form h16 or f32; g.run.mad.h16.shared (shared storage); g.run.filter
 //             {radius} keep; g.run.cpu {p: 8 floats} (CPU work puts p in a stream slot its kernel reads by address):
-//             regional (L8), each recording the rectangle it is handed, the oracle arm's stages; never fused
+//             regional (L8), each recording the rectangle it is handed, the oracle arm's stages; never fused;
+//             registered by register_runs, outside the world (below)
 //   stage 7   g.encode: the picture into Readback bytes, by bands; with target_memory 0 through a target and copies
 //   fused     g.fuse.F1 g.mad.h16 > g.over.f32          g.fuse.F2 g.over.u8 > g.lerp.f32
 //             g.fuse.F3 g.lerp.h16 > g.mad.u8 > g.over.f32   g.fuse.F4 g.mad.u8 > g.lerp.h16 > g.mad.f32
@@ -112,6 +113,10 @@ const std::vector<Chain>& chains();
 
 /// g.layers (moving coverage and ordered over), g.shutter (list resolve), and their singleton fused form.
 void register_shutter(Registry& r);
+
+/// L8's regional kinds (g.run.*, above), an extension of the world like the shutter's: outside the warmed class that
+/// graph-cost salts and times (their pipelines repeat module and entry pairs the world already declares).
+void register_runs(Registry& r);
 
 /// A seeded value for a link's 8 floats, in the ranges that keep each operation's result in [0, 1).
 std::array<float, 8> link_params(const std::string& kind, std::uint32_t seed);

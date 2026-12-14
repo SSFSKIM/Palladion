@@ -90,12 +90,20 @@ struct RunFigure {
   std::uint32_t unit = 0;  // its unit's index
   bool producer = false;   // in a Producer unit (a product published in mid-run)
   std::uint32_t stages = 0, width = 0, height = 0, band_rows = 0, bands = 0;
+  std::vector<std::string> kinds;            // per stage: its node's kind (a fused stage: its last link's)
   std::vector<std::uint32_t> reaches, lags;  // per stage
-  std::uint32_t passes = 0;                  // its passes, every band and stage
+  /// Per stage, in emission order: each pass's band and rectangle, as the unit handed it (PassSite::band, ::region).
+  struct Rect {
+    std::uint32_t band = 0, x = 0, y = 0, width = 0, height = 0;
+  };
+  std::vector<std::vector<Rect>> rects;
+  std::uint32_t passes = 0;  // its passes, every band and stage
   /// Per stage: the rectangles' summed area, each row of each stage once when the schedule computes nothing twice.
   std::vector<std::uint64_t> covered;
   /// The products it keeps in run order (RunSite::order): how many, their full-size bytes, and what a ring of each
-  /// product's band-plus-reach rows would hold (band_rows + 2 * the next stage's reach, at most the raster's height).
+  /// would hold: the most rows live at once over the bands as emitted, from the earliest row the reading stage still
+  /// needs (its next rectangle less its reach) to the last row the writing stage has written, the last band's flush
+  /// included.
   std::uint32_t elided = 0;
   std::uint64_t elided_bytes = 0, ring_bytes = 0;
 };
@@ -115,9 +123,13 @@ struct Outcome {
   /// Wall time of the record_list calls, per segment from the first list's start to the last list's end, summed over
   /// segments and units (CPU record time; with `threads`, a segment's lists overlap).
   double record_ms = 0;
-  /// From the first segment's GPU start to the last one's end over every unit (Completion::gpuStartNs, gpuEndNs): zero
-  /// unless the device was opened with DeviceOptions::submissionTiming.
-  std::uint64_t gpu_ns = 0;
+  /// GPU time: every submitted segment's measured interval (Completion::gpuStartNs to gpuEndNs), summed over every
+  /// unit; and the elapsed span from the first segment's start to the last one's end, which between two units includes
+  /// the runner's own work (the wait, the next unit's admission, preparation and recording). Both are zero unless the
+  /// device was opened with DeviceOptions::submissionTiming; `segments_timed` of `segments_run` carried an interval.
+  std::uint64_t gpu_ns = 0, gpu_span_ns = 0;
+  std::uint32_t segments_run = 0, segments_timed = 0;
+  std::uint64_t all_passes = 0;  // every unit's passes (`passes` holds the frame unit's labels alone)
   /// modelled_dependencies over every unit's graph.
   std::uint64_t dependencies = 0;
   /// The bytes of the first root of `kind` on a node of kind `node` (any node when empty), or null.
