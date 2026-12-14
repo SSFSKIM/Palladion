@@ -500,6 +500,10 @@ std::vector<std::uint8_t> Workload::snapshot(std::uint32_t frame) const {
     }
     snap.overlay->steps.push_back(std::move(step));
   }
+  if (opt_.renumber) {
+    for (auto& d:snap.tier1->draws) d->entity += 1000*frame;
+    for (auto& c:snap.tier1->cards) c->entity += 1000*frame;
+  }
   return pack(snap);
 }
 

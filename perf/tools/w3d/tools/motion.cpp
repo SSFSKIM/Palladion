@@ -25,7 +25,8 @@ struct Arm {const char *name; bool cache, fold, sparse, damage=false, step_tasks
 struct Stats {std::vector<double> wall, gpu, read; uint64_t capacity=0; int repeats=0;};
 int main(int argc,char**argv) try {
   std::setvbuf(stdout,nullptr,_IOLBF,0);
-  bool validate = argc==1;
+  bool ids=argc>1 && std::string(argv[1])=="ids";
+  bool validate = argc==(ids?2:1);
   rhi::DeviceOptions opt;
   opt.validation=validate;
 #ifdef __APPLE__
@@ -38,12 +39,18 @@ int main(int argc,char**argv) try {
   require(dev && dev->caps().validation==validate,"device/validation");
   for(bool freeze:{true,false}) {
     w3d::Options wo;
+    if(ids && !freeze) continue;
     wo.freeze=freeze;
+    wo.renumber=ids;
     w3d::Workload w(wo);
     auto sm=w.summary();
     printf("case=%s variant=%s validation=%d translucent_draws=%u triangles=%llu\n",freeze?"static":"moving",variant,validate,sm.translucent_draws,(unsigned long long)sm.triangles_translucent);
     std::vector<Arm> arms{{"production",false,false,false}};
-    if(freeze) {
+    if(ids) {
+      arms.push_back({"fresh+fold",false,true,false});
+      arms.push_back({"fresh+fold+tiles",false,true,true});
+      arms.push_back({"fresh+fold+tiles+tasks",false,true,true,false,true});
+    } else if(freeze) {
       arms.push_back({"retain",true,false,false});
       arms.push_back({"retain+fold",true,true,false});
       arms.push_back({"retain+fold+tiles",true,true,true});
@@ -77,6 +84,23 @@ int main(int argc,char**argv) try {
         for(auto& f:frames) {
           in.snapshot=f;
           refs.push_back(oracle.read(oracle.render(in)));
+          if(ids) {
+            uint32_t stamp=1000*(33+refs.size());
+            const auto& plane=refs.back().entity;
+            auto count3d=std::count_if(plane.begin(),plane.end(),[&](uint32_t e){return stamp<e && e<stamp+1000;});
+            require(count3d>0 && std::none_of(plane.begin(),plane.end(),[&](uint32_t e){return e>=1000 && (e<=stamp || e>=stamp+1000);}),"missing or stale 3D IDs");
+            if(refs.size()==1) {
+              w3d::Options original=wo;
+              original.renumber=false;
+              w3d::Workload fixed(original);
+              auto old=fixed.snapshot(34);
+              require(view(old)==view(f),"ID edit changed colour hash");
+              in.snapshot=old;
+              auto prior=oracle.read(oracle.render(in));
+              require(prior.rgba8==refs.back().rgba8 && prior.entity!=plane,"ID-only edit control");
+              printf("ID-only control: colour unchanged; %zu visible 3D IDs renumbered\n",size_t(count3d));
+            }
+          }
           if(refs.size()>1) require(refs.back().rgba8!=refs[refs.size()-2].rgba8 && refs.back().entity!=refs[refs.size()-2].entity,"static control");
         }
       }
