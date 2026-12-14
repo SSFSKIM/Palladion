@@ -138,6 +138,17 @@ TEST(Delegate, EveryBuiltInPresetsOutputMatchesTheExamplesFrame) {
   EXPECT_TRUE(fits(kSceneFrame, 640, 360));
 }
 
+TEST(Delegate, ABuiltInPresetsOutputSizeIsKnownWithoutADevice) {
+  // The size resolve_builtin gives the preset (both take it from replace_size), so palladiond holds
+  // it to the frame before it opens a device: the preset's own, replaced only when both sides are given.
+  using Size = std::array<std::uint32_t, 2>;
+  EXPECT_EQ(dl::builtin_output_size("preview", 0, 0), (Size{1920, 1080}));
+  EXPECT_EQ(dl::builtin_output_size("master-4k", 0, 0), (Size{3840, 2160}));
+  EXPECT_EQ(dl::builtin_output_size("master-4k", 640, 0), (Size{3840, 2160}));
+  EXPECT_EQ(dl::builtin_output_size("preview", 64, 64), (Size{64, 64}));
+  EXPECT_FALSE(dl::builtin_output_size("no-such-preset", 64, 36));
+}
+
 TEST(Delegate, PackageSideRefusesWhatIsNotABuiltPackage) {
   ir::Diagnostics d;
   EXPECT_EQ(dl::PackageFrames::open(std::vector<std::uint8_t>{1, 2, 3}, d), nullptr);

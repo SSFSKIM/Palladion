@@ -67,6 +67,26 @@ const rhi::VariantRegistry& registry() {
   return r;
 }
 
+namespace {
+
+// The request's size replaces the preset's only when both sides are given.
+void replace_size(schema::PresetT& p, std::uint32_t width, std::uint32_t height) {
+  if (width != 0 && height != 0 && p.settings) {
+    p.settings->output_width = width;
+    p.settings->output_height = height;
+  }
+}
+
+}  // namespace
+
+std::optional<std::array<std::uint32_t, 2>> builtin_output_size(std::string_view name, std::uint32_t width,
+                                                                std::uint32_t height) {
+  std::optional<schema::PresetT> p = rhi::builtinPreset(name, registry());
+  if (!p || !p->settings) return std::nullopt;
+  replace_size(*p, width, height);
+  return std::array<std::uint32_t, 2>{p->settings->output_width, p->settings->output_height};
+}
+
 std::optional<rhi::ResolvedPreset> resolve_builtin(std::string_view name, const rhi::Caps& device, std::uint32_t width,
                                                    std::uint32_t height, std::string* error) {
   std::optional<schema::PresetT> p = rhi::builtinPreset(name, registry());
@@ -78,10 +98,7 @@ std::optional<rhi::ResolvedPreset> resolve_builtin(std::string_view name, const 
     }
     return std::nullopt;
   }
-  if (width != 0 && height != 0 && p->settings) {
-    p->settings->output_width = width;
-    p->settings->output_height = height;
-  }
+  replace_size(*p, width, height);
   // The output is a 2D render target: a side the device cannot allocate is refused here, as
   // the preset is resolved and before any renderer is made, rather than failing the allocation.
   if (p->settings) {

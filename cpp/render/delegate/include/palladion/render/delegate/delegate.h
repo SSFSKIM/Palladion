@@ -66,6 +66,12 @@ std::optional<rhi::ResolvedPreset> resolve_builtin(std::string_view name, const 
                                                    std::uint32_t width = 0, std::uint32_t height = 0,
                                                    std::string* error = nullptr);
 
+/// The output size resolve_builtin gives preset `name` (the preset's own, or `width` x `height`
+/// when both are non-zero), without a device; nothing for an unknown name. Whether a device can
+/// allocate it is resolve_builtin's to say.
+std::optional<std::array<std::uint32_t, 2>> builtin_output_size(std::string_view name, std::uint32_t width,
+                                                                std::uint32_t height);
+
 /// Whether an output of `width` x `height` pixels shows the frame `frame_size` (its width and
 /// height in units) at the frame's own aspect, to within a pixel of rounding on each side
 /// (#360: both renderers scale both axes by output width over frame width, so an output of
