@@ -1041,6 +1041,13 @@ _EXPRESSION_PATH = ("build the path from expressions on an expression path (C3 A
                     "and apply_matrix take expressions; or animate the change on the timeline")
 
 
+def _refuse_animated(v) -> None:
+    """In a baked call, a factor or an angle that is an expression (`v`) is a value the call read
+    and the source did not serve: that read's refusal (`Call.check_unserved`), naming it."""
+    if (call := CALL.get()) is not None and call.unserved is not None:
+        call.refuse(call.unserved)
+
+
 def _linear_number(v, what: str) -> float:
     """A factor or an angle of a base edit that must be a number: an expression there
     makes the points vary, which only an expression path (AD6) holds."""
@@ -1048,6 +1055,7 @@ def _linear_number(v, what: str) -> float:
     if isinstance(v, (int, float, np.integer, np.floating)):
         return float(v)
     if is_expr(v):
+        _refuse_animated(v)
         turn = (" (a turn by an expression is `apply_matrix([[cos(a), -sin(a)], [sin(a), cos(a)]], about_point=...)` "
                 "there, which leaves the sheen direction as it is)") if what == "rotate" else ""
         raise TypeError(f"{what} by an expression ({v._shown()}) makes the points vary: {_EXPRESSION_PATH}{turn}")
@@ -1070,6 +1078,7 @@ def _linear_factor(handle, v, what: str):
     is an expression path (whose points are then polynomial in its leaves)."""
     v = fold(v)
     if is_expr(v) and not v.has_param and not v.has_loop:
+        _refuse_animated(v)
         _expression_carriers(handle, what, v)
         return v
     return _linear_number(v, what)

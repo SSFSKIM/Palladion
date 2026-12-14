@@ -925,3 +925,14 @@ def test_an_at_start_read_in_a_step_is_refused_by_name():
     with pytest.raises(UpdaterRefused, match=r"reads Dot\['leader'\] as it stood when an animation started "
                                              r"\(at_start\) while it steps; a step has no animation start\.$"):
         step(f, lambda m: m.move_to(at_start(leader).get_center()))
+
+
+@pytest.mark.parametrize("verb", [lambda m, x: m.rotate(x), lambda m, x: m.scale(x), lambda m, x: m.stretch(x, 0)],
+                         ids=["rotate", "scale", "stretch"])
+def test_a_turn_or_scale_by_an_animated_tracker_names_the_tracker(verb):
+    """A factor or angle read from a tracker another clip animates is that read's refusal, naming
+    the tracker and the updater's line (it was a base edit's TypeError about expression paths)."""
+    t, f = ValueTracker(1.0, key="t"), dot("f")
+    with pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: the updater at .* reads value of "
+                                              r"Tracker\['t'\], a value another clip animates"):
+        step(f, lambda m: verb(m, t.get_value()), source=_Unknown("t"))
