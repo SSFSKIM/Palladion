@@ -77,7 +77,7 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 blobs = "ci/blobs/k9.json"
 run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu scenes frames'
-timeout = 120
+timeout = 170
 
 [[job]]
 name = "n4-2d-frames"
@@ -86,3 +86,36 @@ needs = ["build"]
 blobs = "ci/blobs/k5.json"
 run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu wmath frames'
 timeout = 60
+
+# The same as two spans (the mini's way): (a) alone, then (b) alone once (a) was read as passed at the same head.
+[[job]]
+name = "n4-2d-frames-cover"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k9.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" cover scenes frames'
+timeout = 50
+
+[[job]]
+name = "n4-2d-frames-cover"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k5.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" cover wmath frames'
+timeout = 30
+
+[[job]]
+name = "n4-2d-frames-identity"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k9.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" identity scenes frames'
+timeout = 120
+
+[[job]]
+name = "n4-2d-frames-identity"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k5.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" identity wmath frames'
+timeout = 45
