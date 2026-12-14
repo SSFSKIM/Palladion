@@ -19,7 +19,8 @@ A case:
   - `{"k": "animate", "obj": name, "method": "shift" | "scale" | "set_color", "args": [text], "kw": {...}}`;
   - `{"k": "group", "cls": "AnimationGroup" | "Succession" | "LaggedStart" | "Structural" | "MyParallel" |
     "MySequential", "members": [node, ...], "kw": {...}}` (`kw["group"]`: a name or "empty", an empty `Group()`;
-    "Structural" is the release's form of an inner `Parallel`: `group=Group()`, suspension off);
+    "Structural" is the release's form of an inner `Parallel`: `group=Group()`, suspension off; "StructuralSeq",
+    written only by hand and never sampled, is its form of an inner `Sequential`: `Succession(group=Group())`);
   - `{"k": "map", "cls": "LaggedStartMap", "leaf": C, "over": name, "kw": {...}}`;
   - `{"k": "wrap", "cls": "ChangeSpeed", "speedinfo": [[t, v], ...], "member": node, "kw": {...}}`;
   a leaf may carry `"flags": {"introducer" | "remover": bool}`, set on the built animation (`FLAGS(...)`);
@@ -49,7 +50,7 @@ GROUPS = ("AnimationGroup", "Succession", "LaggedStart", "Structural", "MyParall
 DEFAULT_RT = {"Wait": 1.0, "FadeIn": 1.0, "FadeOut": 1.0, "Create": 1.0, "Write": 1.0, "Indicate": 1.0,
               "Rotate": 1.0, "MoveAlongPath": 1.0, "Transform": 1.0, "ReplacementTransform": 1.0,
               "TransformMatchingShapes": 1.0, "FadeTransform": 1.0, "Alias": 1.0, "Novel": 1.0, "animate": 1.0}
-DEFAULT_LAG = {"AnimationGroup": 0.0, "Succession": 1.0, "LaggedStart": 0.05, "Structural": 0.0,
+DEFAULT_LAG = {"AnimationGroup": 0.0, "Succession": 1.0, "LaggedStart": 0.05, "Structural": 0.0, "StructuralSeq": 1.0,
                "MyParallel": 0.0, "MySequential": 1.0, "LaggedStartMap": 0.05}
 # v1's features, listed in the manifest as present or not
 FEATURES = {
@@ -132,8 +133,9 @@ def _bare(n: dict) -> str:
         return f"{n['obj']}.animate({_kw(n.get('kw', {}))}).{n['method']}({', '.join(n.get('args', []))})"
     if k == "group":
         cls, kw = n["cls"], dict(n.get("kw", {}))
-        if cls == "Structural":
-            cls, kw = "AnimationGroup", {**kw, "group": "empty", "suspend_mobject_updating": False}
+        if cls in ("Structural", "StructuralSeq"):
+            cls = "AnimationGroup" if cls == "Structural" else "Succession"
+            kw = {**kw, "group": "empty", "suspend_mobject_updating": False}
         return f"{cls}({_join(', '.join(release_text(m) for m in n['members']), _kw(kw))})"
     if k == "map":
         return f"LaggedStartMap({_join(n['leaf'], n['over'], _kw(n.get('kw', {})))})"
@@ -238,8 +240,8 @@ def sdk_text(case: dict, clock: str = "manim") -> str:
             t = f"{n['cls']}({_join(', '.join(ops), ', '.join(n.get('args', [])), kw(extra))})"
         elif k == "animate":
             t = f"{n['obj']}.animate({kw(n.get('kw', {}))}).{n['method']}({', '.join(n.get('args', []))})"
-        elif k == "group" and n["cls"] == "Structural":
-            t = f"TL.Parallel({', '.join(node(m) for m in n['members'])})"
+        elif k == "group" and n["cls"] in ("Structural", "StructuralSeq"):
+            t = f"TL.{'Parallel' if n['cls'] == 'Structural' else 'Sequential'}({', '.join(node(m) for m in n['members'])})"
         elif k == "group":
             t = f"{n['cls']}({_join(', '.join(node(m) for m in n['members']), kw(n.get('kw', {})))})"
         elif k == "map":

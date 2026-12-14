@@ -13,6 +13,9 @@ rule wants a generator of the same stem per golden):
 - `run.py`: the comparator, the pipeline, the acceptance of v1, and the goldens' writer.
 - `shrink.py`: delta debugging that keeps a row's mismatch kind.
 - `shapes.py`: the named cases (the seventeen shapes, stage C's five criticals) and their release checks.
+- `hand.jsonl`: cases written by hand outside the sampler and the named shapes: a structural `Sequential` nested in a
+  `Parallel` (`StructuralSeq`, the release's `Succession(group=Group())`), its subject absent at the inner play's
+  begin, as a question beside s15's.
 - `manifest.json`: the grammar version, the seeds run, the counts per row, the goldens.
 - `goldens/oracle_<id>.json`: one shrunk failure each: its case, its release record and its row, the field
   `generator` naming `tests/parity/oracle/run.py`.
