@@ -833,10 +833,10 @@ class Builder:
         # the updater whose step last changed the value's component `k`, or any of them
         self.origin = lambda key, k=None: made.get(key if k is None else (key, k), last)
         changes = call.changes()
+        if self.targets is not None:  # the loop's refusals that hold whatever the values are: first
+            self.targets({(id(c.node), c.prop): c.node for _, cs in changes for c in cs}, self.origin)
         written = _written(call, changes, self.origin, frame)
         call.check_unserved()
-        if self.targets is not None:
-            self.targets({(id(c.node), c.prop): c.node for _, cs in changes for c in cs}, self.origin)
         return written
 
     def run_do(self, item) -> None:
