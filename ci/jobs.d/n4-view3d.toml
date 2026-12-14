@@ -15,3 +15,11 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS"'
 timeout = 10
+
+# Run and inspect separately on each executor before any timing.
+[[job]]
+name = "n4-view3d-pressure"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" pressure'
+timeout = 10
