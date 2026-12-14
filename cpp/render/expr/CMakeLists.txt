@@ -24,6 +24,7 @@ target_compile_definitions(pld_render_expr_test PRIVATE "PLD_SPIRV_VAL=\"${PLD_S
 add_executable(pld_render_expr_gpu_test tests/gpu_test.cpp)
 target_compile_options(pld_render_expr_gpu_test PRIVATE -Wall -Wextra)
 target_link_libraries(pld_render_expr_gpu_test PRIVATE pld_render_expr_gpu pld_render_expr_testing GTest::gtest)
+target_link_libraries(pld_render_expr_gpu_test PRIVATE pld_gpu_test_guard)  # load guard, crash report, end without exit handlers (#342)
 pld_shader_library(pld_render_expr_test_shaders NAMESPACE palladion::render::expr::test_shaders
   SOURCES tests/expr_draw.slang)
 target_link_libraries(pld_render_expr_gpu_test PRIVATE pld_render_expr_test_shaders)
