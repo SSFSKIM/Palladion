@@ -392,10 +392,8 @@ void bookkeeping_never_enters_the_key(const KeyFn& key) {
   // The same draws, each in a block of its own (as resident and per-frame records are held).
   auto first = std::make_shared<std::vector<Draw2>>(std::vector<Draw2>{a});
   auto second = std::make_shared<std::vector<Draw2>>(std::vector<Draw2>{b});
-  seal((*first)[0]);
-  seal((*second)[0]);
   auto d = std::make_shared<FrameDescription>(*overlay_only({}));
-  d->overlay = {make_overlay_step({&(*first)[0], &(*second)[0]}, {first, second})};
+  d->overlay = {make_overlay_step({&(*first)[0], &(*second)[0]}, {first, second}, std::nullopt)};
   d->pins.push_back(std::make_shared<int>(7));
   d->digest = sections_digest(d->view->hash, d->scene3->hash, std::vector<ir::Hash>{d->overlay[0]->hash});
   EXPECT_EQ(key(*one_block), key(*d));

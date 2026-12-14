@@ -1,6 +1,7 @@
 #include "palladion/scene/hashes.h"
 
 #include "palladion/scene/encoder.h"
+#include "palladion/scene/leaf4.h"
 
 namespace palladion::scene {
 
@@ -13,15 +14,48 @@ Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> poin
   return e.done();
 }
 
-Hash draw2_leaf(const Draw2& d, Bytes* preimage) {
-  Encoder e(kDraw2Domain, preimage);
-  e.u8(std::uint8_t(d.geometry.kind)).hash(d.geometry.hash).f32s(d.transform);
-  e.present(d.scene_map.has_value());
-  if (d.scene_map) e.f32s(*d.scene_map);
+namespace {
+
+/// draw2.v2's parts after the domain, into `e`.
+void draw2_parts(Encoder& e, const Draw2& d) {
+  e.u8(std::uint8_t(d.geometry.kind)).hash(d.geometry.hash).u8(std::uint8_t(d.place));
+  switch (d.place) {
+    case Place::InView:
+      e.raw(d.placement.data(), sizeof d.placement);
+      break;
+    case Place::Own:
+      e.f32s(d.transform).f32s(d.scene_map ? *d.scene_map : Affine2{});
+      break;
+    default:
+      e.f32s(d.transform);
+      break;
+  }
   e.u8(std::uint8_t(d.fill_rule));
   e.present(d.stroke.has_value());
-  if (d.stroke) e.f32(d.stroke->width).u8(std::uint8_t(d.stroke->join)).u8(std::uint8_t(d.stroke->cap)).f32(d.stroke->miter_limit);
+  if (d.stroke) {
+    if (d.place == Place::InView)
+      e.raw(&d.width_in_view, sizeof d.width_in_view);
+    else
+      e.f32(d.stroke->width);
+    e.u8(std::uint8_t(d.stroke->join)).u8(std::uint8_t(d.stroke->cap)).f32(d.stroke->miter_limit);
+  }
   e.u8(std::uint8_t(d.paint)).f32s(d.color).f32(d.opacity);
+}
+
+}  // namespace
+
+Bytes draw2_encoding(const Draw2& d) {
+  Bytes tap;
+  Encoder e(kDraw2Domain, &tap);
+  draw2_parts(e, d);
+  e.done();
+  tap.erase(tap.begin(), tap.begin() + std::ptrdiff_t(8 + kDraw2Domain.size()));
+  return tap;
+}
+
+Hash draw2_hash(const Draw2& d, Bytes* preimage) {
+  Encoder e(kDraw2Domain, preimage);
+  draw2_parts(e, d);
   return e.done();
 }
 
@@ -47,8 +81,8 @@ Hash draw3_leaf(const Draw3& d, Bytes* preimage) {
 }
 
 Hash card_content_hash(std::span<const Draw2> draws, Bytes* preimage) {
-  return list2_hash(kCardContentDomain, draws.size(), [&](std::size_t i) -> const Hash& { return draws[i].leaf; },
-                    preimage);
+  return draw2_list_hash(kCardContentDomain, draws.size(),
+                         [&](std::size_t r, std::uint8_t* out) { return encode_draw2(draws[r], out); }, preimage);
 }
 
 Hash card_leaf(const Card& c, Bytes* preimage) {
@@ -80,9 +114,17 @@ Hash scene3_hash(const Scene3& s, Bytes* preimage) {
   return e.done();
 }
 
-Hash overlay_step_hash(std::span<const Draw2* const> draws, Bytes* preimage) {
-  return list2_hash(kOverlayStepDomain, draws.size(), [&](std::size_t i) -> const Hash& { return draws[i]->leaf; },
-                    preimage);
+Hash overlay_list_hash(std::span<const Draw2* const> draws, Bytes* preimage) {
+  return draw2_list_hash(kDraw2ListDomain, draws.size(),
+                         [&](std::size_t r, std::uint8_t* out) { return encode_draw2(*draws[r], out); }, preimage);
+}
+
+Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& list, Bytes* preimage) {
+  Encoder e(kOverlayStepDomain, preimage);
+  e.present(header.has_value());
+  if (header) e.raw(header->transform.data(), sizeof header->transform).raw(&header->stroke_scale, sizeof(double));
+  e.hash(list);
+  return e.done();
 }
 
 Hash list_root(std::string_view domain, std::uint64_t leaves, std::span<const Hash> groups, Bytes* preimage) {

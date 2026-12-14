@@ -131,6 +131,9 @@ std::shared_ptr<const OpenedScene> SceneCache::lookup_or_open(const ir::Hash& pa
       mine = end_opening(key);
     }
     for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, x.message);
+    // The test hook, outside the mutex and inside the try: if it throws, the waiters are woken
+    // with its exception through `mine`, which the opening already detached.
+    if (made && published_) published_();
   } catch (...) {
     if (!mine) {
       std::lock_guard lock(mutex_);
@@ -139,7 +142,6 @@ std::shared_ptr<const OpenedScene> SceneCache::lookup_or_open(const ir::Hash& pa
     wake(*mine, nullptr, {}, std::current_exception());
     throw;
   }
-  if (made && published_) published_();
   wake(*mine, made, std::move(own), nullptr);
   return made;
 }
