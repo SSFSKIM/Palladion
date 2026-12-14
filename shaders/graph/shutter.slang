@@ -8,11 +8,13 @@ struct ShutterPush {
 };
 [[vk::push_constant]] ConstantBuffer<ShutterPush> g;
 
-float2 coverage(uint2 xy) {
+float2 coverStep(uint2 xy, uint step) {
     // A red vertical edge sweeping right and a blue horizontal edge sweeping up.
-    const float2 edge = float2(24.25, 96.75) + float(g.step) * float2(9, -7);
+    const float2 edge = float2(24.25, 96.75) + float(step) * float2(9, -7);
     return saturate(edge - float2(xy));
 }
+
+float2 coverage(uint2 xy) { return coverStep(xy, g.step); }
 
 float4 over(float2 area) {
     const float red = area.x * 0.75;
@@ -51,4 +53,16 @@ void csResolve(uint3 t : SV_DispatchThreadID) {
 void csSingleton(uint3 t : SV_DispatchThreadID) {
     if (any(t.xy >= g.extent)) return;
     g.output[t.xy] = over(coverage(t.xy));
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csLocal(uint3 t : SV_DispatchThreadID) {
+    if (any(t.xy >= g.extent)) return;
+    float4 sum = 0;
+    // count passed as step on the synthetic direct source
+    for (uint i = 0; i < g.step; ++i) {
+        sum += (float(2*i+1) / float(g.step*g.step)) * over(coverStep(t.xy, i));
+    }
+    g.output[t.xy] = sum;
 }

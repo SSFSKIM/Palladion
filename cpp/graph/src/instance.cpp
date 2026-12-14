@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <cstdlib>
 #include <deque>
 #include <map>
 #include <mutex>
@@ -1174,7 +1175,7 @@ class Build {
         const auto& pt = f.passes[prog[i].site.tmpl];
         // Never open a judged fold ahead of a later step's judged producer:
         // the producer's boundary could split the fold's readback.
-        const bool fold = f.judged.empty() && pt.repeat == Axis::Step &&
+        const bool fold = !std::getenv("PLD_STORE_FIRST") && f.judged.empty() && pt.repeat == Axis::Step &&
                           std::any_of(pt.uses.begin(), pt.uses.end(), [](const UseTemplate& v) { return v.accumulate; });
         late[i] = 2 * late[i] + !fold;
       }

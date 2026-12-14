@@ -986,6 +986,17 @@ void register_shutter(Registry& r) {
   layers.exec.record = record(draw);
   g.impl(std::move(layers), draw);
   g.line("g.layers", "g.layers");
+  g.kind(stage6("g.local", {}, {u32("steps")}));
+  Implementation local;
+  local.kind = local.id = "g.local";
+  local.forms = {"g.f32", "", {}};
+  local.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+    return one(pass("local", gpu::PassKind::Compute, {use(SlotRef::output(), W, kC)}));
+  };
+  const std::vector<PipelineDecl> direct{{module, "csLocal"}};
+  local.exec.record = record(direct);
+  g.impl(std::move(local), direct);
+  g.line("g.local", "g.local");
 
   PortDecl samples = port("samples", display());
   samples.list = true;

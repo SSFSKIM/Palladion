@@ -159,6 +159,7 @@ Outcome execute(const Exec& ex, const Run& run) {
     std::vector<Want> wants;
     if (frame_unit) {
       out.passes = u.labels.passes;
+      out.reserved = u.reservation.total();
       for (std::size_t s = 0; s < u.slots.size(); ++s)
         out.own_textures += u.slots[s].role == SlotSite::Role::Own && u.graph.slots[s].kind == gpu::SlotKind::Texture;
       out.lists = std::uint32_t(u.graph.lists.size());
@@ -280,7 +281,8 @@ Outcome execute(const Exec& ex, const Run& run) {
       ex.settle();
     } else {
       try {
-        dev.wait(last);
+        const auto t = dev.wait(last);
+        if (t.gpuEndNs > t.gpuStartNs) out.gpu_ns = t.gpuEndNs - t.gpuStartNs;
       } catch (const gpu::SubmissionFailed& f) {
         waited = std::string("submission ") + gpu::outcomeName(f.outcome) + ": " + f.what();
       }
