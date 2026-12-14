@@ -204,18 +204,29 @@ step() {
   esac
 }
 # The run's pid (a stop is by it: `kill -- -PID` ends its session, which setsid made, and nothing
-# else), its start, and a flag 15 minutes in while it still runs; the watcher is stopped at the end.
+# else), its start, and a flag 15 minutes in while it still runs. At exit, however it comes (a gate's
+# exit 3 included), the watcher is cancelled only while it is still a running job of this shell, and
+# waited for: no signal goes to a pid that may since have been reused.
 case "$1" in mini-build) PIDFILE=$ROOT/.m3c/mini-prep.pid ;; *) PIDFILE=$ROOT/.m3c/chain.pid ;; esac
 echo $$ > "$PIDFILE"
 log "chain start: $* (pid $$) at $(head_of)"
-( trap 'kill $SP 2>/dev/null; exit 0' TERM; sleep 900 & SP=$!; wait $SP; log "chain: still running 15 minutes in: $*" ) &
+WATCH=
+cancel_watch() {
+  if [ -n "$WATCH" ] && jobs -pr | grep -qx "$WATCH"; then kill "$WATCH" 2>/dev/null; fi
+  [ -n "$WATCH" ] && wait "$WATCH" 2>/dev/null
+  WATCH=
+}
+trap cancel_watch EXIT
+( trap 'for j in $(jobs -pr); do kill "$j" 2>/dev/null; done; exit 0' TERM
+  sleep "${M3C_WATCH_SECONDS:-900}" & wait $!
+  log "chain: still running $(( ${M3C_WATCH_SECONDS:-900} / 60 )) minutes in: $*" ) &
 WATCH=$!
 for s in "$@"; do
   step "$s"; rc=$?
-  if [ $rc = 2 ]; then log "chain: $s's build failed: stopping"; kill "$WATCH" 2>/dev/null; exit 2; fi
+  if [ $rc = 2 ]; then log "chain: $s's build failed: stopping"; exit 2; fi
   [ $rc = 0 ] || { log "chain: $s failed (rc $rc)"; FAILED=1; }
 done
-kill "$WATCH" 2>/dev/null
+cancel_watch
 if [ $FAILED = 0 ]; then log "chain done: $*"; else log "chain done with failures: $*"; fi
 touch "$OUT/done-$(echo "$*" | tr ' ' '-')"
 exit $FAILED
