@@ -507,14 +507,14 @@ class PresenceMixin:
 
     def classify_sub_frame_plays(self) -> None:
         """Once per compile, before the declaration pass and every `on_lists` answer on either
-        route: on the model's arm and the default clock, every play shorter than one frame
-        (`_sub_frame`), a remover or not, where the model stops (`listpresence._verdicts`) and
-        the tree draws the scene, as on trunk: no frame of it. Manim's frame loop draws such a
-        play's first frame (t = 0); that parity is to come as a proved feature of the compile's
-        timing solve, not of presence (C3's ruling D on the fail-closed wave's fourth read).
-        Read from the authored run times and the frame rate alone, never an interval and never
-        an author's method (no `removes()` is asked before its `_plan`), so every reader of the
-        model sees the one classification."""
+        route: on the model's arm and the default clock, every play whose authored duration is
+        under one frame (`_sub_frame`), a remover or not, where the model stops
+        (`listpresence._verdicts`) and the tree decides its timing, as on trunk. Manim draws such
+        a play once; parity is to come as a proved feature in the compile's timing solve, not in
+        presence (C3's ruling D on the fail-closed wave's fourth read). Read from the authored
+        run times and the frame rate, never an interval; it calls no author method (SDK
+        properties such as `Write.length` may compute lazily), so no `removes()` is asked before
+        its `_plan`, and every reader of the model sees the one classification."""
         from . import listpresence
         from .animation import Animation as SdkAnimation
 

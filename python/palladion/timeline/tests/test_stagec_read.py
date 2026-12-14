@@ -57,7 +57,7 @@ def test_a_remover_shorter_than_a_frame_before_a_pinned_sibling_builds_as_the_tr
     (`PresenceMixin.classify_sub_frame_plays`, C3's ruling D): the model stops and the scene
     is the tree's compile byte for byte, which builds, the fade taking no frame (frame 10 draws
     nothing), as trunk's."""
-    assert "play shorter than a frame" in (_stop_of(pinned_after_short_fade()) or "")
+    assert "authored duration is under one frame" in (_stop_of(pinned_after_short_fade()) or "")
     assert pinned_after_short_fade().to_wire() == pinned_after_short_fade()._to_wire(LP.TREE)
     got = drawn(pld_ir, pinned_after_short_fade(), range(12))
     assert all(got[f] == ["x"] for f in range(10)) and got[10] == [] and got[11] == [], got
@@ -382,7 +382,7 @@ def test_a_remover_shorter_than_a_frame_is_the_trees_compile(name, tmp_path, nee
     stop = _stop_of(make()) or ""
     # the model stops: on the remover, or before it where another stop comes first (a group shape
     # outside the proved set, a layout call)
-    assert "play shorter than a frame" in stop if name not in FIRST_STOPS else FIRST_STOPS[name] in stop, stop
+    assert "authored duration is under one frame" in stop if name not in FIRST_STOPS else FIRST_STOPS[name] in stop, stop
     arms.clear()
     got = _wire(make(), None)
     assert arms == [None], arms
@@ -418,7 +418,7 @@ def test_the_declaration_pass_sees_the_sub_frame_stop_on_either_route(asks, rout
     got = _wire(s, None)
     assert [c.order_route for c in made] == [route], [c.order_route for c in made]  # the route step 3 took
     assert got == _wire(asked_on_lists(asks), LP.TREE)
-    assert len(s.seen) == 1 and "play shorter than a frame" in str(s.seen[0][1]), s.seen
+    assert len(s.seen) == 1 and "authored duration is under one frame" in str(s.seen[0][1]), s.seen
     assert s.seen[0][0] in (None, False), s.seen  # the model stopped before the timeline: nothing reached
 
 

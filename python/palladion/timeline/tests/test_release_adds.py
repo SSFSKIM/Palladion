@@ -126,10 +126,29 @@ def _parity(names):
             if n in SHORT else n for n in names]
 
 
+# the known difference of a sub-frame shape that builds (its strict xfail's): the short remover's
+# subject missing from every release frame that draws it, the tree's built frames otherwise the
+# release's
+SHORT_MISSING = {"short_after_parallel": "z", "short_then_remover": "z"}
+
+
+def _known_missing(name: str, gone: str) -> list:
+    """`differences`' records where the built frames lack `gone` at each release frame drawing it."""
+    return [(f, "drawn", [k for k, o in d if o != 0.0 and k != gone], [k for k, o in d if o != 0.0])
+            for f, d, _ in release(name) if any(k == gone and o != 0.0 for k, o in d)]
+
+
 def no_differences(pld_ir, name: str, **kw) -> None:
+    """Raises `FramesDiffer` where the built frames leave the release's; for a `SHORT_MISSING`
+    shape, only with exactly its known difference (any other is a plain AssertionError, which
+    its strict xfail does not take)."""
     wrong = differences(pld_ir, name, **kw)
-    if wrong:
-        raise FramesDiffer(wrong)
+    if not wrong:
+        return
+    if name in SHORT_MISSING:
+        known = _known_missing(name, SHORT_MISSING[name])
+        assert wrong == known, ("not the sub-frame shape's known difference", wrong, known)
+    raise FramesDiffer(wrong)
 FACTS = {
     "L1": ["first", "whole", "alone", "uncreate", "fadetransform", "same_play"],
     "L2": ["on_already", "intro_on"],
@@ -306,6 +325,25 @@ def test_the_short_plays_outcomes(pld_ir, needs_solver) -> None:
         assert b.returncode == 0, (name, b.stderr)
 
 
+@pytest.mark.parametrize("name", list(SHORT_MISSING))
+def test_a_short_shapes_xfail_takes_only_its_known_difference(name, monkeypatch) -> None:
+    """The strict xfails of the sub-frame shapes that build: their known difference raises
+    `FramesDiffer` (what the xfail takes), and an unrelated difference planted beside it fails
+    as a plain AssertionError, so a frame regression cannot hide under the xfail."""
+    import sys
+
+    module = sys.modules[__name__]
+    known = _known_missing(name, SHORT_MISSING[name])
+    assert known  # the release draws the short remover's subject on at least its one frame
+    monkeypatch.setattr(module, "differences", lambda pld_ir, n, **kw: list(known))
+    with pytest.raises(FramesDiffer):
+        no_differences(None, name)
+    monkeypatch.setattr(module, "differences", lambda pld_ir, n, **kw: [*known, (99, "drawn", ["bys"], ["bys", "x"])])
+    with pytest.raises(AssertionError) as e:
+        no_differences(None, name)
+    assert not isinstance(e.value, FramesDiffer)
+
+
 @pytest.mark.parametrize("name", SHORT)
 def test_a_remover_shorter_than_a_frame_is_the_trees_compile(name) -> None:
     """A remover shorter than a frame is outside the model's proved set (C3's ruling D): the
@@ -327,5 +365,5 @@ def test_a_remover_shorter_than_a_frame_is_the_trees_compile(name) -> None:
         default = outcome(None)
     finally:
         LP._verdicts = real
-    assert len(stops) == 1 and "play shorter than a frame" in (stops[0].stop or ""), stops
+    assert len(stops) == 1 and "authored duration is under one frame" in (stops[0].stop or ""), stops
     assert default == outcome(LP.TREE)
