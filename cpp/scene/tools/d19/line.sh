@@ -4,8 +4,9 @@
 # The levers' retake (its own rows, below): cpu-retake|mini-retake, the packages read from M3C_PK
 # (default: this checkout's .m3c/pk, as chain.sh's retake-prep checks and hashes them; on palladion-cpu
 # the chain's .m3c/pk-head, every package built at the lever head, C3's five by c3-packages). Its baseline
-# is <base-checkout>'s pld-scene at main e88fc4d1e (M3b as it landed, with C3 V7's static draws), which
-# reads the same schema-31 files. The retake builds both binaries first (incremental) and prints each with
+# is <base-checkout>'s pld-scene at b7a578a14 (M3b as it landed, main e88fc4d1e with C3 V7's static
+# draws, and C3's stroke view, which the levers merge and their readers build), which reads the same
+# schema-31 files; chain.sh's retake-prep checks the base's head and builds it. The retake builds both binaries first (incremental) and prints each with
 # its checkout's head and its build time, before its rows and after them; a failed build stops it (exit
 # 2), and a row that fails makes it exit 1. Each floor row's production alone is `cost --production-only`
 # of the binary under test in its own process; the baseline's pld-scene has no such mode, so a baseline

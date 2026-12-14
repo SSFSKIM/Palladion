@@ -5,7 +5,8 @@
 # logs go under the checkout's .m3c/ (not tracked); M3C_OUT names the output directory.
 # Usage, inside tools/env, launched detached through tools/on --no-sync:
 #   bash cpp/scene/tools/d19/detach.sh .m3c/chainN.log nice -n 10 bash cpp/scene/tools/d19/chain.sh <step>...
-# Steps: base (the retake's baseline pld-scene in ../c12-n1-m3c-base, main at e88fc4d1e), release,
+# Steps: base (the retake's baseline pld-scene in ../c12-n1-m3c-base, at BASE_HEAD, b7a578a14: M3b as it landed
+# with C3's stroke view, the view the levers' readers build), release,
 # packages (N1's set rebuilt at this head into $PK), c3-packages (C3's four cut plots by C3's generator,
 # read only from $C3_CUT_PLOTS, and create_plot_sampled, into $PK), regimes, open, cost, allmodes,
 # sanitize, tsan;
@@ -59,6 +60,9 @@ build() {
   local rc=$?; echo "  rc $rc"; grep -c "warning:" "$OUT/$out" | sed 's/^/  warning lines: /'
   [ $rc = 0 ] || { grep -E "error:|FAILED" "$OUT/$out" | head -30; return 2; }
 }
+# The retake's baseline: ../c12-n1-m3c-base at this commit (M3b as it landed, main e88fc4d1e, with C3's
+# c3/v1-stroke-view merged into the levers), its head checked by retake-prep.
+BASE_HEAD=${M3C_BASE_HEAD:-b7a578a14}
 FAILED=0
 gate() {  # waits up to 30 minutes for a one-minute load below LIMIT and 40 GB free; else exits with 3
   for i in $(seq 1 60); do
@@ -112,6 +116,15 @@ step() {
       done
       (cd "$pk" && $SHA *.pldn) > "$OUT/retake-pk-sha256.txt" || { log "retake-prep: hashing failed"; return 1; }
       echo "  $(wc -l < "$OUT/retake-pk-sha256.txt") packages hashed"
+      # The baseline: ../c12-n1-m3c-base at $BASE_HEAD and clean (a git checkout) or synced from it, its
+      # pld-scene built (the base step) and printed with its head and build time.
+      local bh; bh=$(head_of ../c12-n1-m3c-base); log "retake-prep: base at $bh"
+      case "$bh" in
+        "$BASE_HEAD"*"(dirty)"*) log "retake-prep: the base is dirty"; return 1 ;;
+        "$BASE_HEAD"* | "synced at $BASE_HEAD"*) ;;
+        *) log "retake-prep: the base is not at $BASE_HEAD"; return 1 ;;
+      esac
+      step base || return $?
       [ $missing = 0 ] || return 1 ;;
     scene-test)  # N1's tests, the self-check off then on (scene-build first: it builds what they run)
       local bad=0
@@ -260,14 +273,17 @@ step() {
         [ $found = 1 ] || { log "all-modes: no packages in $d"; return 1; }
       done
       log "all-modes over ${dirs[*]}: ${#list[@]} packages"
-      # M3C_ALLMODES_PAR packages at a time (default 4), each in a job of this shell whose status is kept
-      # in its own file; every one is waited for, and a missing status is a failure.
-      local par=${M3C_ALLMODES_PAR:-4} running
+      # Packages at a time: .m3c/allmodes-par's number, read before each start (so a run is slowed or
+      # widened by writing it), else M3C_ALLMODES_PAR, else 4. Each runs in a job of this shell whose
+      # status is kept in its own file; every one is waited for, and a missing status is a failure.
+      local par=${M3C_ALLMODES_PAR:-4} parfile=$ROOT/.m3c/allmodes-par was="" want running
       local -a pids=()
       rm -f "$OUT"/allmodes-*.rc
       for p in "${list[@]}"; do
         b=$(basename "$p" .pldn); n=$((n + 1))
         while :; do  # this step's verifies still running
+          want=$(tr -dc 0-9 < "$parfile" 2>/dev/null); [ -n "$want" ] && [ "$want" -gt 0 ] && par=$want
+          [ "$par" != "$was" ] && { log "all-modes: $par at a time"; was=$par; }
           running=0
           for j in "${pids[@]}"; do kill -0 "$j" 2>/dev/null && running=$((running + 1)); done
           [ $running -lt "$par" ] && break; sleep 5
