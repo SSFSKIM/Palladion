@@ -107,6 +107,76 @@ TEST(Instances, ValidOverEveryTuningFieldsSweepAndRunThroughTheTraceBackend) {
   EXPECT_GT(runs, 600u);
 }
 
+// Eight views are separate logical producers, but once a view has resolved, its private
+// attachments and fragment pool can serve the next view. Kept products and the judged
+// readbacks still belong to their original steps.
+TEST(ShutterStorage, ViewsShareOnlyDeadScratchAndConsumeInOrder) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    World w(true, cls);
+    w.width = 3840;
+    w.height = 2160;
+    const Graph g = built(today_3d(*w.snapshot(), 8));
+    const ResolvedPreset pr = w.preset({{"lists_per_frame", 4}}, 8);
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    ctx.reuse_scratch = false;
+    const Instantiated control = instantiate(ctx);
+    ASSERT_TRUE(control.instance) << control.error;
+    ctx.reuse_scratch = true;
+    const Instantiated in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    const Unit& ref = control.instance->units.back();
+    const Unit& u = in.instance->units.back();
+    const auto& a = ref.reservation;
+    const auto& b = u.reservation;
+    EXPECT_GE(a.textures, b.textures + 7ull * 3840 * 2160 * 4 * (8 + 4 + 4));
+    EXPECT_GE(a.scratch, b.scratch + 7ull * 3840 * 2160 * 16);
+    EXPECT_EQ(a.stream, b.stream);
+    EXPECT_EQ(a.readback, b.readback);
+    std::set<std::uint32_t> readbacks;
+    for (const auto& j : u.judged)
+      for (auto s : j.readbacks) {
+        ASSERT_LT(s, u.graph.slots.size());
+        EXPECT_EQ(u.graph.slots[s].memory, gpu::Memory::Readback);
+        EXPECT_TRUE(readbacks.insert(s).second);
+      }
+    EXPECT_EQ(u.judged.size(), 8u);
+    // Compare each pass with its unpooled counterpart, including the last readers.
+    // A shared slot must not be reused until its earlier value has no remaining use.
+    ASSERT_EQ(u.labels.passes.size(), ref.labels.passes.size());
+    std::map<std::uint32_t, std::uint32_t> remap, owner;
+    unsigned views = 0, consumed = 0;
+    for (std::size_t i = 0; i < u.passes.size(); ++i) {
+      const std::string& label = u.labels.passes[i];
+      if (label.ends_with(".opaque")) ++views;
+      if (label.find(".composite[") != std::string::npos) {
+        EXPECT_EQ(u.passes[i].repetition, consumed);
+        EXPECT_EQ(views, ++consumed) << label;
+      }
+      const auto it = std::find(ref.labels.passes.begin(), ref.labels.passes.end(), label);
+      ASSERT_NE(it, ref.labels.passes.end());
+      const auto& x = ref.graph.passes[it - ref.labels.passes.begin()];
+      const auto& y = u.graph.passes[i];
+      ASSERT_EQ(x.useCount, y.useCount);
+      std::set<std::uint32_t> distinct;
+      for (unsigned k = 0; k < x.useCount; ++k) {
+        const auto& before = ref.graph.uses[x.firstUse + k];
+        const auto& after = u.graph.uses[y.firstUse + k];
+        EXPECT_TRUE(distinct.insert(after.slot).second);
+        auto [pos, fresh] = remap.emplace(before.slot, after.slot);
+        EXPECT_EQ(pos->second, after.slot);
+        if (fresh) owner[after.slot] = before.slot;
+        EXPECT_EQ(owner.at(after.slot), before.slot) << label;
+        EXPECT_EQ(before.access, after.access);
+        EXPECT_EQ(before.stages, after.stages);
+      }
+    }
+    EXPECT_EQ(consumed, 8u);
+  }
+}
+
 // ---- L5's checks refuse ---------------------------------------------------------------------------------------
 
 /// The error of instantiating fill -> tint -> offset -> encode with t.tint's implementation replaced by `replacement`.
