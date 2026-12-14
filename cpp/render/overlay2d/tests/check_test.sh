@@ -89,4 +89,29 @@ expect 0 linux skip PALLADION_LAVAPIPE_ICD="$tmp/examples/SUPPORTED"
 grep -q "n4-2d: circle_area skipped: its speech is not in the local blob store" "$tmp/log" ||
   { echo "FAIL: the linux skip is not printed by name"; exit 1; }
 expect 0 l4 ok
-echo "ok: check.sh runs every case once per executor, clears overrides, requires every scene on mac and l4"
+
+# The real launcher (cpp/gpu/testkit/run_battery.sh, taking its macOS branch under a uname that says Darwin) with a
+# harness stub that records the switches its process starts with: the covering run under Metal's validation, the
+# identity run on metal with none of Metal's switches and the layer's off.
+cp "$here/../../gpu/testkit/run_battery.sh" "$tmp/cpp/gpu/testkit/run_battery.sh"
+mkdir -p "$tmp/fakebin"
+printf '#!/bin/sh\necho Darwin\n' > "$tmp/fakebin/uname"
+cat > "$tmp/build/release/bin/pld-overlay2d-check" <<'STUB'
+#!/usr/bin/env bash
+if [[ ${1-} == --gtest_list_tests ]]; then
+  printf 'Overlay2dCheck.\n  NodeLevelIdentityWithTodaysResolve\n  AForcedCutToTheFinestChunkGivesEqualBytes\n'
+  printf '  AnOverlayThatDrawsNothingWritesZeros\n  TwoPoisonPatternsGiveEqualProducts\n'
+  printf '  EachNegativeControlFailsItsOwnComparisonOnly\n'
+  exit 0
+fi
+echo "$PALLADION_GPU_EXECUTOR $PLD_OVERLAY2D_FRAMES mtl=${MTL_DEBUG_LAYER-}${MTL_SHADER_VALIDATION-}${MTL_DEBUG_LAYER_ERROR_MODE-} novalidation=${PALLADION_GPU_NO_VALIDATION-}" >> "$CALLS"
+n=0
+for t in ${GTEST_FILTER//:/ }; do echo "[       OK ] $t (1 ms)"; n=$((n + 1)); done
+echo "[==========] $n tests from 1 test suite ran. (5 ms total)"
+STUB
+chmod +x "$tmp/fakebin/uname" "$tmp/build/release/bin/pld-overlay2d-check" "$tmp/cpp/gpu/testkit/run_battery.sh"
+expect 0 mac ok PATH="$tmp/fakebin:$PATH" TMPDIR="$tmp" PALLADION_KOSMICKRISP_ICD="$tmp/examples/SUPPORTED"
+[[ $(calls) == "metal cover mtl=11assert novalidation=|metal all mtl= novalidation=1|kosmickrisp cover mtl= novalidation=|kosmickrisp all mtl= novalidation=1" ]] ||
+  { echo "FAIL: the real launcher's children: $(calls)"; exit 1; }
+echo "ok: check.sh runs every case once per executor, clears overrides, requires every scene on mac and l4;" \
+  "metal's unvalidated arm starts without Metal's validation switches through the real launcher"

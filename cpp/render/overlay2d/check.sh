@@ -90,14 +90,28 @@ for required in ${covering//,/ }; do
   [[ ,$listed, == *",$required,"* ]] || { echo "n4-2d: missing $required in the test listing" >&2; exit 1; }
 done
 
-# battery <executor> <run> <cases> [VAR=value...]: one run_battery.sh process over exactly <cases>; fails unless the
-# executor ran once, its process completed once, and every case passed once.
+# The binary an unvalidated arm hands run_battery.sh. It starts every Metal child with the debug layer and shader
+# validation switched on (MTL_DEBUG_LAYER, MTL_SHADER_VALIDATION), which Metal reads as the process starts; so on metal
+# the arm's binary is a launcher of the harness's own name (the battery finds crash reports by it) that clears those
+# switches and execs the harness, whose own validation PALLADION_GPU_NO_VALIDATION=1 turns off. Elsewhere the harness.
+unvalidated_bin() {
+  local harness="$PWD/$bin/pld-overlay2d-check"
+  if [[ $1 != metal ]]; then echo "$harness"; return; fi
+  mkdir -p "$scratch/unvalidated"
+  printf '#!/usr/bin/env bash\nunset MTL_DEBUG_LAYER MTL_SHADER_VALIDATION MTL_DEBUG_LAYER_ERROR_MODE\nexec %q "$@"\n' \
+    "$harness" > "$scratch/unvalidated/pld-overlay2d-check"
+  chmod +x "$scratch/unvalidated/pld-overlay2d-check"
+  echo "$scratch/unvalidated/pld-overlay2d-check"
+}
+
+# battery <binary> <executor> <run> <cases> [VAR=value...]: one run_battery.sh process over exactly <cases>; fails
+# unless the executor ran once, its process completed once, and every case passed once.
 battery() {
-  local executor=$1 run=$2 cases=$3
-  shift 3
+  local binary=$1 executor=$2 run=$3 cases=$4
+  shift 4
   set +e
   env "$@" PALLADION_BATTERY_EXECUTORS="$executor" GTEST_FILTER="${cases//,/:}" \
-    cpp/gpu/testkit/run_battery.sh "$bin/pld-overlay2d-check" "$out/$executor-$run" 2>&1 \
+    cpp/gpu/testkit/run_battery.sh "$binary" "$out/$executor-$run" 2>&1 \
     | awk -v ex="$executor" -v run="$run" -v cases="$cases" -v scratch="$scratch" -v home="$HOME" '
       BEGIN { m=split(cases,test,",") }
       /^== / { ran[$2]++ }
@@ -116,11 +130,12 @@ battery() {
 
 rc=0
 for executor in ${executors//,/ }; do
-  if ! battery "$executor" cover "$covering" PLD_OVERLAY2D_FRAMES=cover; then
+  if ! battery "$PWD/$bin/pld-overlay2d-check" "$executor" cover "$covering" PLD_OVERLAY2D_FRAMES=cover; then
     echo "n4-2d: $executor: the validated covering battery failed; its identity arms do not run"
     rc=1
     continue
   fi
-  battery "$executor" identity "$identity" PLD_OVERLAY2D_FRAMES=all PALLADION_GPU_NO_VALIDATION=1 || rc=1
+  battery "$(unvalidated_bin "$executor")" "$executor" identity "$identity" PLD_OVERLAY2D_FRAMES=all \
+    PALLADION_GPU_NO_VALIDATION=1 || rc=1
 done
 exit $rc
