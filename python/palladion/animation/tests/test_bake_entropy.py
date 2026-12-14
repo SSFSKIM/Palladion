@@ -68,6 +68,40 @@ def test_the_scenes_part_is_its_lock_directory_relative_to_its_checkout(tmp_path
     assert all(str(tmp_path) not in k for k in got)
 
 
+# the keys the loop hands `entropy.serving` for `_keyed_scene`: the scene's lock directory, the
+# frame, the call's place (a run: its index, its calls' keys and their side; a Do: its root child
+# index), the place's occurrence in the frame and the callout
+_SEED = "scene:python/palladion/animation/tests/test_bake.lock"  # `scene` is test_bake's
+_RUN = "('run', 0, ('Fraction(1, 1)',), {})"  # the run's one updater: its key, the first slot's
+_LOOP_KEYS = [
+    (_SEED, 0, _RUN.format("'inf'"), 0, 0),  # the first frame's call at dt 0, after the instant
+    (_SEED, 1, _RUN.format("'-inf'"), 0, 0),  # each later frame's step, before every instant
+    (_SEED, 2, _RUN.format("'-inf'"), 0, 0),
+    (_SEED, 2, "('do', 1)", 0, 0),  # the Do: the root Sequential's second child, at 0.2 s
+    (_SEED, 3, _RUN.format("'-inf'"), 0, 0),
+]
+
+
+def _keyed_scene():
+    from palladion.timeline import Sequential, Wait
+
+    from .test_bake import scene
+
+    d = dot("d")
+    d.add_updater(lambda m, dt: m.shift(C.RIGHT * dt))
+    return scene(d, timeline=Sequential(Wait(0.2), Do(lambda: None), Wait(0.1)))
+
+
+def test_the_loop_keys_each_call_by_scene_frame_place_and_occurrence(pld_ir, monkeypatch):
+    keys = []
+    real = entropy.serving
+    monkeypatch.setattr(entropy, "serving", lambda key: keys.append(key) or real(key))
+    s = _keyed_scene()
+    with bake.forced(s):
+        bake.record(s)
+    assert keys == _LOOP_KEYS
+
+
 def test_two_calls_at_one_place_in_a_frame_draw_apart():
     """A non-static wait's first frame calls a handle twice on one side: the occurrence keys
     them apart, and a call at another place does not move them."""
