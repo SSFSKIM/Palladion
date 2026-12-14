@@ -3,12 +3,18 @@
 
 #include "../src/core.h"
 
+#include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <map>
 #include <set>
 #include <mutex>
+#include <set>
+#include <stdexcept>
+#include <thread>
+#include <utility>
 
 namespace palladion::gpu::trace {
 
@@ -76,6 +82,8 @@ struct TraceList;
 
 struct TraceDevice::Backend final : detail::BackendImpl {
     DeviceFacts facts_;
+    bool runsNoKernel() const override { return true; }
+    bool suspendsRenderPasses() const override { return true; }  // modelled: the core's checks are what it shows
     mutable std::mutex m;
     std::deque<std::shared_ptr<const detail::SubmissionRec>> pending;
     std::map<Serial, std::shared_ptr<const detail::SubmissionRec>> recs;
@@ -88,14 +96,66 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     std::map<uint64_t, Mem> live;
     std::multimap<uint64_t, std::pair<uint64_t, std::unique_ptr<std::byte[]>>> freed;  // size -> id, bytes
     uint64_t nextId = 0, made = 0;
+    uint64_t nextTexture = 0, texturesLive = 0, texturesMade = 0, texturesReused = 0;
+    uint64_t full = 0;  // full dependencies in what was submitted (Oracle's; none under Derived), as a backend counts
     uint64_t badFrees = 0;                 // frees of an id not live (unknown, or freed already)
     std::set<uint64_t> placed;             // textures placed and not unplaced
     uint64_t allowed = ~uint64_t(0);       // allocations still granted before the device refuses
+    uint64_t cap = ~uint64_t(0);           // the device refuses an allocation that would take live bytes past it
+    uint64_t liveBytes = 0;
+    Serial holdUntil = 0;  // testing (holdFrees): frees answer this serial until it has ended
+    uint64_t heldFrees = 0;
     uint64_t clock = 1000;
+    // Armed failures (armNext): serials the device reports failed when they complete.
+    bool failNext = false, dropNext = false, throwNext = false;
+    const char* loseNext = nullptr;  // armed LoseDevice or LoseDeviceUnknownResult: the result it is learned as
+    // Testing: every texture's footprint scripted to this many bytes (0: its bytes, textureBytes).
+    std::atomic<uint64_t> scriptedFootprint{0};
+    detail::TextureFootprint footprint(const TextureDesc& d) override {
+        const uint64_t b = scriptedFootprint.load();
+        return {b ? b : textureBytes(d), 1};
+    }
+    std::set<Serial> failSerials;
+    Serial loseAt = 0;  // armed LoseDevice: the device is lost as this serial completes
+    const char* loseAs = nullptr;
+    bool refuseNext = false;  // armed RefuseSubmission: the next submission's batch is refused
+    // A running device (TraceDevice::running): a thread completes each submission, in order, `latencyUs` after it was
+    // made at the earliest.
+    std::thread runner;
+    std::condition_variable runCv;
+    bool stopping = false;
+    uint32_t latencyUs = 0;
+    std::map<Serial, uint64_t> madeAt;  // a running device's submissions: when made (steady clock, ns)
+    // The delivery watchdog the GPU backends run always, on here from TraceDevice::watchDelivery (tests): its own lock,
+    // never `m`; `ended` is what this device has ended (completed or failed), read with no lock.
+    std::atomic<Serial> ended{0};
+    std::thread watcher;
+    std::mutex watchM;
+    std::condition_variable watchCv;
+    bool watchStop = false;
+    void watchDelivery(std::chrono::milliseconds bound, std::chrono::milliseconds every) {
+        watcher = std::thread([this, bound, every] {
+            detail::DeliveryWatch watch;
+            const bool lines = detail::deliveryLinesAsked();
+            std::unique_lock<std::mutex> l(watchM);
+            while (!watchCv.wait_for(l, std::chrono::milliseconds(50), [&] { return watchStop; })) {
+                char line[1024];
+                const auto now = detail::DeliveryWatch::Clock::now();
+                if (watch.observe(delivery, ended.load(), now, line, sizeof line, "trace", bound))
+                    detail::stallAbort("%s", line);
+                if (lines && watch.periodic(delivery, now, line, sizeof line, "trace", every))
+                    detail::watchdogWrite(line, std::strlen(line));
+            }
+        });
+    }
     // Native lists still being recorded or in flight (submitted, not completed), and the frees and unplacings of an
     // object one of them names (lifetimeViolations).
     std::set<TraceList*> activeLists;
     std::map<Serial, std::vector<TraceList*>> inFlight;
+    uint64_t listsAlive = 0;  // native lists made and not yet destroyed
+    uint64_t madeUnderLock[16] = {};  // allocations asked for by a thread holding a lock of the layer's, by MemKind
+    uint64_t freedUnderLock = 0;      // frees made by a thread holding a lock of the layer's
+    std::shared_ptr<TraceDevice::AtClose> atClose;  // raiseAtClose
     uint64_t violations = 0;
     std::string lastViolation;
     bool named(uint64_t object, const char* what);  // under m: counts a violation if an active list names `object`
@@ -106,15 +166,110 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     ~Backend() override {
         pending.clear();
         recs.clear();
+        // A message at close reaches no core: the core is gone (Vulkan's backend reports it on its own).
+        if (atClose) ++(core ? atClose->reachedCore : atClose->routedAway);
     }
 
     DeviceFacts facts() const override { return facts_; }
 
-    bool allocate(detail::MemKind, uint64_t bytes, detail::Allocation& out) override {
+    bool armNext(Hook h) override {
         std::lock_guard<std::mutex> l(m);
+        switch (h) {
+            case Hook::FailSubmission: failNext = true; return true;
+            case Hook::LoseDevice: loseNext = "LoseDevice"; return true;
+            case Hook::LoseDeviceUnknownResult: loseNext = "LoseDeviceUnknownResult"; return true;
+            case Hook::RefuseSubmission: refuseNext = true; return true;
+            case Hook::DropSubmission: dropNext = true; return true;
+            case Hook::ThrowSubmission: throwNext = true; return true;
+            case Hook::LoseObservedEnd:  // the observer's error, on a thread of its own, with nothing outstanding
+                std::thread([] {
+                    detail::deviceLost("trace", "LoseObservedEnd", "trace", 0, 0, "the end-time observer's wait failed");
+                }).detach();
+                return true;
+            case Hook::LoseCounterRead:  // a fault outside a wait or a submission, on a thread of its own
+                std::thread([] {
+                    detail::deviceLost("trace", "LoseCounterRead", "trace", 0, 0,
+                                       "the watchdog's read of the completion counter failed");
+                }).detach();
+                return true;
+            case Hook::LoseCompletionSignal:  // nothing signals here: the test completes each submission
+            case Hook::DropFeedback:
+            case Hook::ThrowSubmissionAfterCommit: return false;  // Metal's
+            case Hook::FailTextureView: return false;             // Vulkan's
+        }
+        return false;
+    }
+    // An armed loss as `serial` completes: the completion's wait fails, and the process ends (gpu.h, kDeviceLostExit).
+    [[noreturn]] static void loseAt_(const char* as, Serial serial) {
+        detail::deviceLost("trace", as, "trace", 0, serial, "the completion's wait failed (testing: armed)");
+    }
+    // Under the lock: whether `serial` was armed to fail (and no longer is).
+    bool takeFailure(Serial serial) { return failSerials.erase(serial) > 0; }
+    // Under the lock: the oldest pending submission taken as it completes, the one take of run(), drain() and
+    // TraceDevice::complete(). An armed loss ends the process first, before it leaves `pending`; else it leaves, its
+    // armed failure is read into `failed`, and it lands.
+    Serial takeFront(bool& failed) {
+        const Serial next = pending.front()->serial;
+        if (next == loseAt) loseAt_(loseAs, next);
+        pending.pop_front();
+        failed = takeFailure(next) || failed;
+        landed(next);
+        return next;
+    }
+    void finish(Serial serial, bool failed, const std::string& what, uint64_t hostEndNs = 0) {
+        std::string verdict = what;
+        if (failed && verdict.empty()) {
+            std::lock_guard<std::mutex> l(m);
+            verdict = "the trace device failed it (armed)";
+        }
+        core->backendFinished(serial, failed, verdict, 0, 0, hostEndNs);
+    }
+
+    void run() {
+        std::unique_lock<std::mutex> l(m);
+        for (;;) {
+            runCv.wait(l, [&] { return stopping || !pending.empty(); });
+            if (pending.empty()) return;  // stopping, nothing left
+            if (!stopping && latencyUs) {
+                l.unlock();
+                std::this_thread::sleep_for(std::chrono::microseconds(latencyUs));
+                l.lock();
+                if (pending.empty()) continue;
+            }
+            bool failed = false;
+            const Serial next = takeFront(failed);
+            // When this device ended it: `latencyUs` after it was made (the runner may be late, inside a hook).
+            uint64_t ended = 0;
+            if (auto it = madeAt.find(next); it != madeAt.end()) ended = it->second + uint64_t(latencyUs) * 1000, madeAt.erase(it);
+            l.unlock();
+            finish(next, failed, {}, ended);
+            l.lock();
+        }
+    }
+    void shutdown() override {
+        {
+            std::lock_guard<std::mutex> l(m);
+            stopping = true;
+        }
+        runCv.notify_all();
+        if (runner.joinable()) runner.join();
+        {
+            std::lock_guard<std::mutex> wl(watchM);
+            watchStop = true;
+        }
+        watchCv.notify_all();
+        if (watcher.joinable()) watcher.join();
+    }
+
+    bool allocate(detail::MemKind kind, uint64_t bytes, detail::Allocation& out) override {
+        const bool underLock = detail::layerLocksHeld() > 0;
+        std::lock_guard<std::mutex> l(m);
+        if (underLock) ++madeUnderLock[size_t(kind)];
         if (allowed == 0) return false;
-        if (allowed != ~uint64_t(0)) --allowed;
         const uint64_t size = bytes ? bytes : 1;
+        if (liveBytes + size > cap) return false;
+        if (allowed != ~uint64_t(0)) --allowed;
+        liveBytes += size;
         Mem mem;
         uint64_t id;
         auto it = freed.find(size);
@@ -128,6 +283,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         }
         mem.size = size;
         ++made;
+        detail::countDriver(detail::DriverOp::Made, detail::DriverClass::Memory);
         out.id = id;
         out.buffer = id;
         out.address = id << 32;
@@ -137,29 +293,36 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         return true;
     }
 
-    uint64_t placeTexture(const detail::Allocation& arena, uint64_t offset, const TextureDesc& d) override {
-        const uint64_t id = detail::BackendImpl::placeTexture(arena, offset, d);
-        std::lock_guard<std::mutex> l(m);
-        placed.insert(id);
-        return id;
+    // Under m: the serial a free answers while TraceDevice::holdFrees holds it (0: none).
+    Serial held() {
+        if (!holdUntil || ended.load() >= holdUntil) return 0;
+        ++heldFrees;
+        return holdUntil;
     }
-    void unplaceTexture(uint64_t id) override {
+    Serial free(const detail::Allocation& a) override {
+        const bool underLock = detail::layerLocksHeld() > 0;
         std::lock_guard<std::mutex> l(m);
-        named(id, "unplaced texture");
-        placed.erase(id);
-    }
-
-    void free(const detail::Allocation& a) override {
-        std::lock_guard<std::mutex> l(m);
+        if (const Serial h = held()) return h;
+        if (underLock) ++freedUnderLock;
+        detail::countDriver(detail::DriverOp::Released, detail::DriverClass::Memory);
         named(a.id, "freed allocation");
         if (a.texture) named(a.texture, "freed texture");
         auto it = live.find(a.id);
         if (it == live.end()) {
             ++badFrees;
-            return;
+            return 0;
         }
+        liveBytes -= it->second.size;
+        releasedHere(a.bytes);
         freed.emplace(it->second.size, std::make_pair(a.id, std::move(it->second.bytes)));
         live.erase(it);
+        return 0;
+    }
+    bool countsReleases() const override { return true; }
+
+    uint64_t fullBarriers() const override {
+        std::lock_guard<std::mutex> l(m);
+        return full;
     }
 
     void submit(const std::shared_ptr<const detail::SubmissionRec>& rec) override;
@@ -167,27 +330,73 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     void drain(Serial serial) override {
         for (;;) {
             Serial next = 0;
+            bool failed = false;
             {
                 std::lock_guard<std::mutex> l(m);
                 if (pending.empty() || pending.front()->serial > serial) return;
-                next = pending.front()->serial;
-                pending.pop_front();
-                landed(next);
+                next = takeFront(failed);
             }
-            core->backendFinished(next, false, {});
+            finish(next, failed, {});
         }
     }
 
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc& d, std::string&) override {
+        ++builds;
         return std::make_shared<TracePipeline>(d.module, d.label, groupThreadsOf(*d.module, d.entry));
     }
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc& d, std::string&) override {
+        ++builds;
         return std::make_shared<TracePipeline>(d.module, d.label);
+    }
+    // testkit::CacheStats: the creations that reached this backend (no cache: every one a miss, timed at nothing).
+    CacheStats cacheStats() const override {
+        CacheStats c;
+        c.missBuilds = builds.load();
+        return c;
+    }
+    std::atomic<uint64_t> builds{0};
+    // The resident textures' table entries, handed out under the device's lock (the core asks outside its own, from
+    // any number of threads at once), each once; at most `tableCap` live (TraceDevice::capTableEntries), past which
+    // the table is full and answers kNoTableIndex.
+    TableIndex tableNext = 0;
+    uint64_t tableLive = 0, tableCap = ~uint64_t(0);
+    TableIndex tableEntry(const detail::Allocation&) override {
+        std::lock_guard<std::mutex> l(m);
+        if (tableLive >= tableCap) return kNoTableIndex;
+        ++tableLive;
+        return tableNext++;
+    }
+    void releaseTableEntry(TableIndex) override {
+        std::lock_guard<std::mutex> l(m);
+        if (tableLive) --tableLive;
     }
     bool allocateTexture(detail::MemKind kind, const TextureDesc& d, detail::Allocation& out) override {
         if (!allocate(kind, textureBytes(d), out)) return false;
         out.texture = (out.id << 32) | 1;
         return true;
+    }
+    // A texture slot's object: made and destroyed as a driver's would be, so the core's calls are counted. Its id is
+    // unique (several kept images may sit at one place in a chunk).
+    uint64_t placeTexture(const detail::Allocation&, uint64_t, const TextureDesc&) override {
+        std::lock_guard<std::mutex> l(m);
+        detail::countDriver(detail::DriverOp::Made, detail::DriverClass::Texture);
+        ++texturesLive, ++texturesMade;
+        const uint64_t id = (uint64_t(1) << 62) | ++nextTexture;
+        placed.insert(id);
+        return id;
+    }
+    Serial unplaceTexture(uint64_t id) override {
+        std::lock_guard<std::mutex> l(m);
+        if (const Serial h = held()) return h;
+        detail::countDriver(detail::DriverOp::Released, detail::DriverClass::Texture);
+        named(id, "unplaced texture");
+        --texturesLive;
+        placed.erase(id);
+        return 0;
+    }
+    void reuseTexture(uint64_t) override {
+        std::lock_guard<std::mutex> l(m);
+        ++texturesReused;
     }
     uint64_t textureHandle(uint64_t texture, bool storage) override {
         return texture | (storage ? uint64_t(1) << 63 : 0);
@@ -214,6 +423,7 @@ struct TraceList final : detail::NativeList {
     ~TraceList() override {
         std::lock_guard<std::mutex> l(b_->m);
         b_->activeLists.erase(this);
+        --b_->listsAlive;
     }
     void open(const detail::PassOpen& po) override {
         std::lock_guard<std::mutex> l(b_->m);
@@ -265,6 +475,7 @@ std::unique_ptr<detail::NativeList> TraceDevice::Backend::list(const detail::Lis
     auto l = std::make_unique<TraceList>(this);
     std::lock_guard<std::mutex> g(m);
     activeLists.insert(l.get());
+    ++listsAlive;
     return l;
 }
 
@@ -280,15 +491,48 @@ bool TraceDevice::Backend::named(uint64_t object, const char* what) {
 }
 
 void TraceDevice::Backend::submit(const std::shared_ptr<const detail::SubmissionRec>& rec) {
-    std::lock_guard<std::mutex> l(m);
-    pending.push_back(rec);
-    recs[rec->serial] = rec;
-    for (const detail::SegmentRec& s : rec->segments)
-        for (const auto& n : s.native)
-            if (auto* tl = static_cast<TraceList*>(n.get())) activeLists.insert(tl), inFlight[rec->serial].push_back(tl);
+    // The full dependencies in what it is given (Oracle's; none under Derived), as a backend counts them.
+    uint64_t fulls = 0;
+    const auto count = [&](const std::vector<detail::Command>& cs) {
+        for (const detail::Command& c : cs)
+            if (c.kind == detail::Command::Barrier && c.barrier.full) ++fulls;  // by the Oracle's mark, never by value
+    };
+    for (const detail::SegmentRec& sg : rec->segments) {
+        for (const auto& list : sg.lists) count(list);
+        count(sg.end);
+    }
+    {
+        std::lock_guard<std::mutex> l(m);
+        if (dropNext) {  // testing: returns without taking it (DropSubmission)
+            dropNext = false;
+            return;
+        }
+        if (throwNext) {  // testing: throws before taking it (ThrowSubmission)
+            throwNext = false;
+            throw std::runtime_error("the trace device's submit threw (testing: ThrowSubmission)");
+        }
+        full += fulls;
+        pending.push_back(rec);
+        lastSubmitted.store(rec->serial, std::memory_order_relaxed);
+        recs[rec->serial] = rec;
+        for (const detail::SegmentRec& s : rec->segments)
+            for (const auto& n : s.native)
+                if (auto* tl = static_cast<TraceList*>(n.get())) activeLists.insert(tl), inFlight[rec->serial].push_back(tl);
+        if (runner.joinable())
+            madeAt[rec->serial] = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                               std::chrono::steady_clock::now().time_since_epoch())
+                                               .count());
+        if (failNext) failSerials.insert(rec->serial), failNext = false;
+        if (loseNext) loseAt = rec->serial, loseAs = std::exchange(loseNext, nullptr);
+        if (std::exchange(refuseNext, false))  // the queue refuses the batch: the process ends
+            detail::deviceLost("trace", "RefuseSubmission", "trace", 0, rec->serial,
+                               "the queue refused the batch (testing: armed)");
+    }
+    runCv.notify_all();
 }
 
 void TraceDevice::Backend::landed(Serial serial) {
+    if (serial > ended.load()) ended.store(serial);
     auto it = inFlight.find(serial);
     if (it == inFlight.end()) return;
     for (TraceList* tl : it->second) activeLists.erase(tl);
@@ -312,6 +556,17 @@ std::unique_ptr<TraceDevice> TraceDevice::create(DeviceClass cls, const DeviceFa
     return t;
 }
 
+std::unique_ptr<Device> TraceDevice::running(DeviceClass cls, const DeviceOptions& options, uint32_t latencyUs) {
+    auto b = std::make_unique<Backend>();
+    b->facts_ = factsFor(cls);
+    b->latencyUs = latencyUs;
+    Backend* raw = b.get();
+    std::string error;
+    std::unique_ptr<Device> d = detail::makeDevice(std::move(b), options, &error, cls);
+    if (d) raw->runner = std::thread([raw] { raw->run(); });
+    return d;
+}
+
 std::vector<Serial> TraceDevice::pending() const {
     std::lock_guard<std::mutex> l(backend_->m);
     std::vector<Serial> out;
@@ -324,12 +579,10 @@ bool TraceDevice::complete(Serial serial, bool failed, const std::string& what) 
     {
         std::lock_guard<std::mutex> l(backend_->m);
         if (backend_->pending.empty()) return false;
-        next = backend_->pending.front()->serial;
-        if (serial && serial != next) return false;
-        backend_->pending.pop_front();
-        backend_->landed(next);
+        if (serial && serial != backend_->pending.front()->serial) return false;
+        next = backend_->takeFront(failed);
     }
-    backend_->core->backendFinished(next, failed, what);
+    backend_->finish(next, failed, what);
     return true;
 }
 
@@ -339,15 +592,12 @@ void TraceDevice::completeAll() {
 }
 
 void TraceDevice::lose(const std::string& what) {
-    {
-        std::lock_guard<std::mutex> l(backend_->m);
-        backend_->pending.clear();
-        while (!backend_->inFlight.empty()) backend_->landed(backend_->inFlight.begin()->first);
-    }
-    backend_->core->backendLost(what);
+    detail::deviceLost("trace", "DeviceFault", "trace", 0, 0, what.c_str());
 }
 
 void TraceDevice::raise(const std::string& what) { backend_->core->raise(what); }
+
+void TraceDevice::raiseAtClose(std::shared_ptr<AtClose> seen) { backend_->atClose = std::move(seen); }
 
 std::span<std::byte> TraceDevice::bytes(Recording& r, uint32_t slot) { return backend_->core->slotBytes(r, slot); }
 
@@ -364,8 +614,8 @@ std::vector<std::shared_ptr<Surface>> TraceDevice::surfaces(Format format, uint3
     return out;
 }
 
-std::shared_ptr<Surface> TraceDevice::surface(std::vector<PlaneDesc> planes, std::string label) {
-    return backend_->core->makeSurface(std::move(planes), std::move(label));
+std::shared_ptr<Surface> TraceDevice::surface(std::vector<PlaneDesc> planes, std::string label, uint64_t* ticket) {
+    return backend_->core->makeSurface(std::move(planes), std::move(label), ticket);
 }
 
 std::vector<Serial> TraceDevice::submitted() const {
@@ -384,6 +634,27 @@ std::shared_ptr<const detail::SubmissionRec> TraceDevice::submission(Serial seri
 uint64_t TraceDevice::liveAllocations() const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->live.size();
+}
+
+uint64_t TraceDevice::allocationsUnderLock(detail::MemKind kind) const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->madeUnderLock[size_t(kind)];
+}
+
+void TraceDevice::scriptFootprint(uint64_t bytes) { backend_->scriptedFootprint = bytes; }
+
+void TraceDevice::watchDelivery(std::chrono::milliseconds bound, std::chrono::milliseconds every) {
+    backend_->watchDelivery(bound, every);
+}
+
+uint64_t TraceDevice::freesUnderLock() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->freedUnderLock;
+}
+
+uint64_t TraceDevice::nativeListsAlive() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->listsAlive;
 }
 
 uint64_t TraceDevice::placedTextures() const {
@@ -419,6 +690,46 @@ void TraceDevice::timestampChecks(bool held, bool refused) {
 void TraceDevice::refuseAllocationsAfter(uint64_t count) {
     std::lock_guard<std::mutex> l(backend_->m);
     backend_->allowed = count;
+}
+
+void TraceDevice::holdFrees(Serial until) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->holdUntil = until;
+}
+
+uint64_t TraceDevice::heldFrees() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->heldFrees;
+}
+
+void TraceDevice::capTableEntries(uint64_t count) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->tableCap = count;
+}
+
+uint64_t TraceDevice::tableEntriesLive() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->tableLive;
+}
+
+void TraceDevice::capMemory(uint64_t bytes) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->cap = bytes;
+}
+
+uint64_t TraceDevice::liveBytes() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->liveBytes;
+}
+
+TraceDevice::FramePool TraceDevice::framePool() const {
+    const detail::FramePoolStats s = backend_->core->framePool();
+    return {s.chunks, s.bytes, s.idleChunks, s.idleBytes, s.made, s.freed, s.reused, s.limit};
+}
+
+TraceDevice::Textures TraceDevice::textures() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return {backend_->texturesLive, backend_->texturesMade, backend_->texturesReused};
 }
 
 uint64_t TraceDevice::allocationsMade() const {
