@@ -106,7 +106,14 @@ Planes run_node(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot> reg,
     last = dev.submit({&seg, 1});
     if (!last) error = "submit refused: " + rec->refusal();
   }
-  const gpu::Completion done = dev.wait(last);
+  gpu::Completion done;
+  try {
+    done = dev.wait(last);
+  } catch (const std::exception& x) {  // wait throws on a Failed or Invalidated submission: the frame failed
+    a.frame->release();
+    error = std::string("not completed: ") + x.what();
+    return p;
+  }
   a.frame->release();
   if (done.outcome != gpu::Outcome::Completed) error = "not completed: " + done.what;
   else if (captured != 3) error = "not captured";
@@ -506,8 +513,15 @@ Differences run_corpus(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot>
       if (oracle) {
         want = oracle->run(*d, e.steps, e.width, e.height, e.resources, tier0::Mode::Hybrid64);
       } else {
+        // Test-only: PLD_OVERLAY2D_FAIL_REFERENCE=1 fails each reference run's submission (where the backend has the
+        // hook), to show a failed reference leaves the frame out.
+        if (std::getenv("PLD_OVERLAY2D_FAIL_REFERENCE")) tk::armNext(dev, tk::Hook::FailSubmission);
         want = run_node(dev, production, d, e.resources, e.steps, e.width, e.height, why, production_warmed);
-        EXPECT_TRUE(why.empty()) << e.name << " frame " << i << ": the reference run: " << why;
+        if (!why.empty()) {  // the frame failed: reported, and left out of the comparison and its totals
+          ADD_FAILURE() << e.name << " frame " << i << ": the reference run: " << why;
+          oracle_s += since(t);
+          continue;
+        }
       }
       oracle_s += since(t);
       t = Clock::now();
