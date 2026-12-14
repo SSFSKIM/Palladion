@@ -6612,5 +6612,21 @@ TEST(Delivery, EachHeldReadbackChunkIsChargedForItselfUntilItsDrop) {
     EXPECT_EQ(budget.used(), 0u) << "after the last drop";
 }
 
+// A cursor at or past the count reads nothing and has lost nothing, at any value. (The fix wave's finding 6:
+// errors(UINT64_MAX) wrapped the cursor to zero.)
+TEST(Delivery, ACursorAtOrPastTheCountReadsNothingAndLosesNothing) {
+    Fixture f;
+    f.t->raiseUnscoped("one");
+    for (uint64_t since : {uint64_t(1), uint64_t(5), ~uint64_t(0)}) {
+        SCOPED_TRACE(since);
+        const IncidentRead rd = f.d().errors(since);
+        EXPECT_TRUE(rd.incidents.empty());
+        EXPECT_EQ(rd.lost, 0u);
+        EXPECT_EQ(rd.count, 1u);
+        EXPECT_EQ(rd.firstHeld, 1u);
+    }
+}
+
+
 }  // namespace
 }  // namespace palladion::gpu

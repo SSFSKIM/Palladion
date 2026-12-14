@@ -5618,6 +5618,7 @@ IncidentRead DeviceImpl::errors(uint64_t sinceId) const {
     IncidentRead out;
     out.count = errors_.load(std::memory_order_relaxed);
     out.firstHeld = out.count >= kIncidentRecord ? out.count - kIncidentRecord + 1 : 1;
+    if (sinceId >= out.count) return out;  // nothing after the cursor, and nothing lost (sinceId + 1 may wrap)
     const uint64_t from = std::max(sinceId + 1, out.firstHeld);
     out.lost = out.firstHeld > sinceId + 1 ? out.firstHeld - (sinceId + 1) : 0;
     for (uint64_t id = from; id <= out.count; ++id) out.incidents.push_back(incidents_[(id - 1) % kIncidentRecord]);
