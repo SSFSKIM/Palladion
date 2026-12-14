@@ -18,10 +18,10 @@
 #include "palladion/graph/instance.h"
 #include "palladion/graph/today.h"
 #include "palladion/perf/w3d.h"
+#include "palladion/render/regions/reference.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
-#include "palladion/shaders/pld_motion_reference_shaders.h"
 #include "palladion/shaders/pld_view3d_control_shaders.h"
 
 namespace palladion::render::view3d {
@@ -127,7 +127,7 @@ void fixture(Registry& r, const scene::FrameDescription& desc, const Overlay& y,
   using enum gpu::Access;
   constexpr auto stage = gpu::kStageCompute;
   Implementation i;
-  i.kind = replay ? "engine.overlay2d" : "engine.encode";
+  i.kind = replay ? "engine.overlay2d" : output_kind_id(OutputKind::Rgba8);
   i.id = replay ? "control.overlay" : "control.encode";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   if (replay) {
@@ -239,30 +239,6 @@ void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
   }
 }
 
-// Register the same executable, with only its module exchanged. Never
-// register this variant in a real preset or a fusion identity group.
-void default_contraction(Registry& r) {
-  Registry source(*r.freeze());
-  regions::register_composite(source);
-  for (auto id : {regions::kOverlay, regions::kPicture, regions::kPicking}) {
-    ASSERT_NE(source.form(id), nullptr);
-    ASSERT_TRUE(r.add_form(*source.form(id)));
-  }
-  const auto* original = source.implementation("engine.composite", "motion.composite");
-  ASSERT_TRUE(original);
-  Implementation i = *original;
-  i.id = "control.default-contraction";
-  const auto m = regions::reference::motion();
-  ASSERT_EQ(i.exec.modules.size(), 1u);
-  ASSERT_TRUE(i.exec.modules.front()->noContract);
-  ASSERT_FALSE(m->noContract);
-  i.exec.modules = {m};
-  for (auto& pipeline : i.exec.pipelines) std::get<gpu::ComputePipelineDesc>(pipeline).module = m;
-  std::string why;
-  ASSERT_TRUE(r.add_implementation(i, &why)) << why;
-  for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
-}
-
 enum class Fold { Whole, Swept };
 enum class Arithmetic { Pinned, Default };
 
@@ -277,7 +253,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   register_graph_tuning(r);
   register_view3d(r);
   if (arithmetic == Arithmetic::Default) {
-    ASSERT_NO_FATAL_FAILURE(default_contraction(r));
+    regions::testing::default_contraction(r);
   } else {
     regions::register_composite(r);
   }
@@ -296,7 +272,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   std::string why;
   auto resolved = resolve_preset(*preset, *registry, d.deviceClass(), d.facts(), &why);
   ASSERT_TRUE(resolved) << why;
-  const auto built = build_today(desc, *registry, {SinkKind::Readback, false, true});
+  const auto built = build_today(desc, *registry, {{OutputKind::Rgba8}, false, true});
   ASSERT_TRUE(built.graph) << built.errors.front().to_string();
   const auto canon = canonical(*built.graph);
   const auto plan = lower(canon.shape, *resolved, *registry);

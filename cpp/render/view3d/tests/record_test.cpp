@@ -122,7 +122,7 @@ void check_pick(gpu::trace::TraceDevice& trace, const InstanceContext& input, co
   ctx.resolver = &resolver;
   for (bool pick : {false, true}) {
     SCOPED_TRACE(pick ? "cached pick" : "publish");
-    const auto built = build_today(desc, *ctx.registry, {.encode = {}, .cache_write = true, .ids = pick});
+    const auto built = build_today(desc, *ctx.registry, {.outputs = {}, .cache_write = false, .ids = pick});
     ASSERT_TRUE(built.graph);
     const auto canon = canonical(*built.graph);
     const auto plan = lower(canon.shape, *ctx.preset, *ctx.registry);
@@ -287,7 +287,7 @@ TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
   stream->name = "stream_steps";
   stream->value = 1;
   preset->tuning->entries.push_back(std::move(stream));
-  const auto built = build_today(*desc, *registry, {.encode = {}, .cache_write = true, .ids = true});
+  const auto built = build_today(*desc, *registry, {.outputs = {}, .cache_write = false, .ids = true});
   ASSERT_TRUE(built.graph) << built.errors.front().to_string();
   const auto canon = canonical(*built.graph);
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
