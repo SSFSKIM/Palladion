@@ -55,6 +55,17 @@ struct Report {
   U layers, truncated;
 };
 static_assert(sizeof(Report) == 40);
+static_assert(offsetof(Report, samples) == 16 && offsetof(Report, layers) == 32 && offsetof(Report, truncated) == 36);
+
+// The shared report and per-dispatch origin must fit alongside all eight handles on both targets.
+using ResolveBlock = shaders::push::view_resolve::gScene;
+static_assert(sizeof(abi::Resolve) == ResolveBlock::size && sizeof(abi::Resolve) <= gpu::kPushBytes);
+static_assert(offsetof(abi::Resolve, report) == ResolveBlock::offset::report);
+static_assert(offsetof(abi::Resolve, store) == ResolveBlock::offset::store);
+static_assert(offsetof(abi::Resolve, first_row) == ResolveBlock::offset::firstRow);
+static_assert(offsetof(abi::Resolve, width) == ResolveBlock::offset::width);
+static_assert(offsetof(abi::Resolve, opaque_color) == ResolveBlock::offset::opaqueColor);
+static_assert(offsetof(abi::Resolve, depth) == ResolveBlock::offset::outDepth);
 
 enum Slot : U {
   Step, Draws, Glyphs, Curves, Words, Entities, Initial, Counters, Readback,
@@ -199,7 +210,7 @@ void record(RecordContext& c) {
     const bool ids = c.uses.size() > 9;
     e->bump({4, offsetof(Report, samples), U(c.sizes.outputs[0][4] / 4), 16, 0, gpu::BumpForm::Guarded});
     const abi::Resolve push{addr(0), addr(1), addr(2), addr(3), ids ? addr(9) : 0,
-                            addr(4) + offsetof(Report, layers), addr(4) + offsetof(Report, samples), e->address(y[4]),
+                            addr(4) + offsetof(Report, samples), e->address(y[4]), 0, c.width,
                             tex(5), tex(6), tex(7), e->handle(y[0]), e->handle(y[1]), e->handle(y[2]),
                             ids ? tex(10) : 0, e->handle(y[3])};
     e->dispatch(c.pipelines[ResolveLists], &push, sizeof push, (c.width + 7) / 8, c.height);
