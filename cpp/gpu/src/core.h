@@ -534,6 +534,8 @@ public:
     // before the core counts what it made.
     enum class ParkPoint : uint8_t { Submission, Growth, Delivery, PipelineCreate, Finished, Commit, Pin, Create, Made, Freed, Driven };
     virtual void armPark(ParkPoint) = 0;
+    // Armed for `holds` arrivals past the first `skip` (each held until releasePark, which re-arms for the next).
+    virtual void armParkFor(ParkPoint, uint32_t holds, uint32_t skip) = 0;
     virtual bool waitParked(ParkPoint, uint32_t ms) = 0;  // a thread is held there
     virtual void releasePark(ParkPoint) = 0;              // it goes on, as does any later arrival
 };

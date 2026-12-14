@@ -3571,6 +3571,52 @@ TEST(Pressure, F2AKeptRangeIsFreedForADeviceWaitWhileAFrameStaysOpen) {
     open.frame->release();
 }
 
+// L1, a known defect (F3's registration uplift): two products of two 8 KiB components on an idle device with 16 KiB
+// of headroom. B's driver makes its first part, B held before it is counted (Driven); A counts its first, its second
+// refused, held after its sample (Made), which saw only A's part. B goes on: counted, its second refused while both
+// firsts are live, held again (Driven). A registers: the uplift puts B's 8 KiB in A's bound; A rolls back. B
+// registers and rolls back: its drop calls A, and B is called at once. Repeated, both retry with only rollbacks
+// between, past the rollback-only bound (one call per actor). Disabled: the follow-up's "bytes of attempts not yet
+// resolved, tracked apart from published bytes" fixes it.
+TEST(Pressure, DISABLED_L1TheUpliftLetsTwoRollbacksCallEachOther) {
+    std::atomic<int> callsA{0}, callsB{0};  // before the device
+    DeviceOptions o;
+    o.reclaimThread = false;
+    o.budgets.derived = 64 * KiB;
+    auto t = TraceDevice::create(DeviceClass::VulkanCore, trace::factsFor(DeviceClass::VulkanCore), o);
+    Device& d = t->device();
+    detail::Core& core = detail::coreOf(d);
+    t->capMemory(t->liveBytes() + 16 * KiB);
+    auto make = [&](const char* name) {
+        ComponentDesc c;
+        c.kind = SlotKind::Bytes, c.bytes = 8 * KiB, c.label = "c";
+        return d.product(d.derivedBudget(), {c, c}, name);
+    };
+    for (int round = 0; round < 3; ++round) {
+        std::shared_ptr<Product> pa, pb;
+        core.armParkFor(detail::Core::ParkPoint::Driven, 2, 0);  // B's first part, then its refused second
+        std::thread tb([&] { pb = make("B"); });
+        ASSERT_TRUE(core.waitParked(detail::Core::ParkPoint::Driven, 5000));
+        core.armParkFor(detail::Core::ParkPoint::Made, 1, 1);  // A's second (refused), after its sample
+        std::thread ta([&] { pa = make("A"); });
+        ASSERT_TRUE(core.waitParked(detail::Core::ParkPoint::Made, 5000));
+        core.releasePark(detail::Core::ParkPoint::Driven);  // B: counted, its second refused, held again
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        ASSERT_TRUE(core.waitParked(detail::Core::ParkPoint::Driven, 5000));
+        core.releasePark(detail::Core::ParkPoint::Made);  // A records its ticket, rolls back
+        ta.join();
+        ASSERT_EQ(pa->state(), ProductState::Refused);
+        d.derivedBudget().whenRoom(pa->roomEpoch(), [&callsA] { ++callsA; });
+        core.releasePark(detail::Core::ParkPoint::Driven);  // B records its ticket, rolls back: A is called
+        tb.join();
+        ASSERT_EQ(pb->state(), ProductState::Refused);
+        d.derivedBudget().whenRoom(pb->roomEpoch(), [&callsB] { ++callsB; });
+    }
+    // No release came, only rollbacks: at most one call per actor.
+    EXPECT_LE(callsA.load(), 2) << "A was called " << callsA.load() << " times with only rollbacks between";
+    EXPECT_LE(callsB.load(), 2) << "B was called " << callsB.load() << " times with only rollbacks between";
+}
+
 TEST(Pressure, D1ATicketPassedBackAfterItsIdWrapped) {
     D1Device x;
     auto full = x.range(64 * KiB);

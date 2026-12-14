@@ -1461,10 +1461,12 @@ public:
     CompletionStats completions() const override;
     ReclaimStats reclaimStats() const override;
     bool reclaim() override;
-    void armPark(ParkPoint p) override {
+    void armPark(ParkPoint p) override { armParkFor(p, 1, 0); }
+    void armParkFor(ParkPoint p, uint32_t holds, uint32_t skip) override {
         Park& k = parks_[size_t(p)];
         std::lock_guard<std::mutex> l(k.m);
-        k.armed = true;
+        k.holds = holds, k.skip = skip;
+        k.armed = holds > 0;
     }
     bool waitParked(ParkPoint p, uint32_t ms) override {
         Park& k = parks_[size_t(p)];
@@ -1474,7 +1476,9 @@ public:
     void releasePark(ParkPoint p) override {
         Park& k = parks_[size_t(p)];
         std::lock_guard<std::mutex> l(k.m);
-        k.armed = false;
+        ++k.gen;
+        if (k.holds > 1) --k.holds;
+        else k.armed = false, k.holds = 0;
         k.cv.notify_all();
     }
     // A park point: held while armed (testing only; one bool read otherwise).
@@ -1483,6 +1487,10 @@ public:
         if (!k.armed.load(std::memory_order_acquire)) return;
         std::unique_lock<std::mutex> l(k.m);
         if (!k.armed) return;
+        if (k.skip) {
+            --k.skip;
+            return;
+        }
         // Only the first arrival is held at these: a test holds one call there and goes on with the rest.
         if ((p == ParkPoint::PipelineCreate || p == ParkPoint::Commit || p == ParkPoint::Pin || p == ParkPoint::Growth ||
              p == ParkPoint::Create || p == ParkPoint::Made || p == ParkPoint::Driven) &&
@@ -1490,7 +1498,8 @@ public:
             return;
         k.parked = true;
         k.cv.notify_all();
-        k.cv.wait(l, [&] { return !k.armed; });
+        const uint64_t g = k.gen;
+        k.cv.wait(l, [&] { return k.gen != g; });
         k.parked = false;
     }
     uint64_t nextMemId() { return ++memIds_; }
@@ -1542,6 +1551,8 @@ public:
         std::condition_variable cv;
         std::atomic<bool> armed{false};
         bool parked = false;
+        uint32_t holds = 0, skip = 0;  // arrivals still to hold, and to let by first (armParkFor)
+        uint64_t gen = 0;              // moved by each release
     };
     Park parks_[11];  // by ParkPoint
     // The reclaim step's state (under the lock).
