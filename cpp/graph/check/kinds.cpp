@@ -150,6 +150,13 @@ UseTemplate use(SlotRef s, Access a, std::uint32_t stages, std::uint16_t parts =
   return u;
 }
 
+/// PLACEHOLDER estimate, not measured (the plan's Cost row): 10 us a dispatch and 0.5 ns a texel of the work's raster
+/// (the lowering's count `texels`), on every g.* pass that dispatches or draws, so that apple_tile, which refuses a
+/// compute dispatch with no estimate, lowers them. Real coefficients per kind and class come from graph-cost's sweep over
+/// extents and counts (a GPU run, not yet made); graph-check's timestamp case compares each pass with this figure. At 4K
+/// a whole pass is estimated at about 4.2 ms, under apple_tile's default bound of 8 ms, so no existing arm is cut.
+Cost placeholder_cost() { return Cost{10'000'000, 0, {{std::string(kTexels), 500}}}; }
+
 PassTemplate pass(std::string name, gpu::PassKind k, std::vector<UseTemplate> uses, Axis repeat = Axis::None,
                   std::uint32_t flags = 0) {
   PassTemplate p;
@@ -158,6 +165,7 @@ PassTemplate pass(std::string name, gpu::PassKind k, std::vector<UseTemplate> us
   p.uses = std::move(uses);
   p.repeat = repeat;
   p.flags = flags;
+  if (k != gpu::PassKind::Copy && k != gpu::PassKind::Fill) p.cost = placeholder_cost();
   return p;
 }
 

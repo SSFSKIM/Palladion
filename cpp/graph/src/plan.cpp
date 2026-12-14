@@ -150,6 +150,14 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
       else if (u.parts) o += "/part" + std::to_string(u.part) + "of" + std::to_string(u.parts);
       if (u.accumulate) o += "/acc";
     }
+    if (p.cost) {
+      o += " cost " + std::to_string(p.cost->fixed_ps) + "+" + std::to_string(p.cost->unit_ps) + "/unit";
+      for (const auto& [count, ps] : p.cost->counts) o += "+" + std::to_string(ps) + "/" + count;
+    }
+    if (p.cut) {
+      o += " cut " + p.cut->extent + "/" + std::to_string(p.cut->finest);
+      if (p.cut->combine) o += " combine " + std::to_string(*p.cut->combine);
+    }
     o += "\n";
   }
   for (const JudgedPoint& j : f.judged) {
@@ -245,6 +253,54 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
     return "it names " + std::to_string(f.capacities.size()) + " capacities, past the " +
            std::to_string(kMaxCapacitiesPerFragment) +
            " a judgement holds without allocating";
+  return {};
+}
+
+/// Whether a pass of a fragment is a compute dispatch for the bound on one dispatch: a Compute pass, or a Native one with
+/// no rasterised use (gpu::nativeIsRender's rule, on the template's stages).
+bool dispatches(const PassTemplate& pt) {
+  if (pt.kind == gpu::PassKind::Compute) return true;
+  if (pt.kind != gpu::PassKind::Native) return false;
+  for (const UseTemplate& u : pt.uses)
+    if (u.stages & (gpu::kStageVertex | gpu::kStageFragment | gpu::kStageColorTarget | gpu::kStageDepthTarget |
+                    gpu::kStageTile))
+      return false;
+  return true;
+}
+
+/// What a fragment's estimates and cut axes break (exec.h, Cost and CutAxis), or "": an own axis names its count and a
+/// finest chunk of at least 1, is declared by no pass of a regional fragment (whose passes are cut by rows) and by no
+/// Copy or Fill pass, and its combine is a later template with no axis of its own; a cost names no count twice. On
+/// apple_tile, where a bound is always held, a compute pass with no estimate is refused (design 4.6).
+std::string check_cost(const Fragment& f, bool regional, gpu::DeviceClass cls) {
+  for (std::size_t p = 0; p < f.passes.size(); ++p) {
+    const PassTemplate& pt = f.passes[p];
+    const std::string where = "pass " + std::to_string(p) + " '" + pt.name + "'";
+    if (pt.cost) {
+      std::set<std::string> named;
+      for (const auto& [count, ps] : pt.cost->counts)
+        if (count.empty() || !named.insert(count).second)
+          return where + " names work count '" + count + "' in its estimate twice or empty";
+    }
+    if (cls == gpu::DeviceClass::AppleTile && dispatches(pt) && !pt.cost)
+      return where + " is a compute dispatch with no estimate (Cost): apple_tile holds every dispatch to dispatch_ns";
+    if (!pt.cut) continue;
+    if (regional)
+      return where + " declares a cut axis of its own, and its implementation is regional: its passes are cut by rows";
+    if (pt.kind == gpu::PassKind::Copy || pt.kind == gpu::PassKind::Fill)
+      return where + " is a " + pass_kind_name(pt.kind) + " pass, which no cut axis divides";
+    if (pt.cut->extent.empty()) return where + "'s cut axis names no work count as its extent";
+    if (pt.cut->extent == kTexels) return where + "'s cut axis names the lowering's own count '" + pt.cut->extent + "'";
+    if (pt.cut->finest == 0) return where + "'s cut axis declares a finest chunk of 0";
+    if (pt.cut->combine) {
+      const std::uint32_t c = *pt.cut->combine;
+      if (c <= p || c >= f.passes.size())
+        return where + "'s combine is template " + std::to_string(c) + ", not a later template of the fragment";
+      if (f.passes[c].cut) return where + "'s combine, template " + std::to_string(c) + ", is cut on an axis of its own";
+      if (f.passes[c].repeat != pt.repeat)
+        return where + "'s combine, template " + std::to_string(c) + ", repeats on another axis";
+    }
+  }
   return {};
 }
 
@@ -865,6 +921,8 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
         const PortForms* forms = &impl->forms;
         if (std::string e = check_fragment(f, {&shape, 1}, {&k, 1}, {&forms, 1}, reg, nullptr); !e.empty())
           return fail(who(i) + ", implementation '" + impl->id + "'" + (with_ids ? " with ids" : "") + ": " + e);
+        if (std::string e = check_cost(f, impl->exec.regional, cls); !e.empty())
+          return fail(who(i) + ", implementation '" + impl->id + "'" + (with_ids ? " with ids" : "") + ": " + e);
         (with_ids ? pn.ids_fragments : pn.fragments).push_back(std::move(f));
       }
     }
@@ -887,11 +945,15 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     c.fragment = F->exec.plan(shapes, P.context);
     if (std::string e = check_fragment(c.fragment, shapes, ks, forms, reg, F); !e.empty())
       return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e);
+    if (std::string e = check_cost(c.fragment, F->exec.regional, cls); !e.empty())
+      return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e);
     if (F->ids && any_ids) {
       for (std::size_t l = 0; l < c.nodes.size(); ++l) shapes[l].ids = P.nodes[c.nodes[l]].shape.ids;
       c.with_ids = true;
       c.ids_fragment = F->exec.plan(shapes, P.context);
       if (std::string e = check_fragment(c.ids_fragment, shapes, ks, forms, reg, F); !e.empty())
+        return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + " with ids: " + e);
+      if (std::string e = check_cost(c.ids_fragment, F->exec.regional, cls); !e.empty())
         return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + " with ids: " + e);
     }
   }

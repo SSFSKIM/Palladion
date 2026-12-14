@@ -1,7 +1,9 @@
 // Runs of regional nodes (C12 N3, L8): which chains the plan holds as runs and which it refuses, the lagged row bands an
 // instance lowers a run into (every row of every product written once, no read before its rows, the last band, one-row
 // bands, reaches summing past a band, a product published in mid-run), the rectangle a record callback is handed, a
-// regional stage with CPU work, L5's row bookkeeping refusing, and that neither the plan's memo nor any key moves.
+// regional stage with CPU work, L5's row bookkeeping refusing, and that neither the plan's memo nor any key moves. And the
+// bound on one dispatch (Cost, Cut axis, dispatch_ns): a pass cut into the fewest chunks within the bound, the band
+// height the smaller of the bytes rule and the time rule, a run of one node cut too, and the refusals on apple_tile.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -30,12 +32,18 @@ std::map<std::string, Region>& handed() {
   static std::map<std::string, Region> m;
   return m;
 }
+/// The chunk each recorded pass was handed, by template name and chunk index (the last recording's).
+std::map<std::string, Chunk>& chunked() {
+  static std::map<std::string, Chunk> m;
+  return m;
+}
 int cpu_runs = 0;
 
 /// Records as the test implementations do (exec_kinds.cpp's recorder), keeping the rectangle each pass is handed.
 std::function<void(RecordContext&)> capture() {
   return [](RecordContext& c) {
     handed()[std::to_string(c.pass)] = c.region;
+    chunked()[c.tmpl.name + "#" + std::to_string(c.chunk.index)] = c.chunk;
     gpu::PassEncoder* e = c.open();
     if (!e) return;
     if (!c.pipelines.empty()) e->dispatch(c.pipelines[0], nullptr, 0, 1);
@@ -125,6 +133,106 @@ void register_run_kinds(Registry& r) {
                 pass("again", gpu::PassKind::Compute, {use(SlotRef::output(), gpu::Access::ReadWrite, kC)})};
     return f;
   });
+  // ---- The bound on one dispatch: kinds whose estimates the tests below choose -------------------------------------
+  // t.rcost: regional, `reach`, `items` and `worst` (0: no worst row counted); one pass estimated at 1 us, 1 us a row
+  // and 0.1 us an item.
+  {
+    NodeKind k = reaching("t.rcost");
+    k.params = {u32("reach"), u32("items"), u32("worst")};
+    r.add_kind(k);
+    Implementation i = impl("t.rcost", "t.rcost", "", rgba, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
+      f.passes[0].cost = Cost{1'000'000, 1'000'000, {{"items", 100'000}}};
+      return f;
+    });
+    i.exec.regional = true;
+    i.exec.record = capture();
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      const std::uint32_t worst = c.nodes[0]->params[2].u;
+      z.counts = {{"items", c.nodes[0]->params[1].u, worst ? std::optional<std::uint64_t>(worst) : std::nullopt}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, "t.rcost", {"t.rcost"});
+  }
+  // t.list: `in`, `items`; "items" is cut along its own axis (the count `items`, finest 8) and writes per-chunk partials
+  // into own scratch, which "combine" reads into the output. Estimated at 1 us and 10 us an item; the combine at 1 us.
+  {
+    NodeKind k = reaching("t.list");
+    k.params = {u32("items")};
+    k.reach = nullptr;
+    r.add_kind(k);
+    Implementation i = impl("t.list", "t.list", "", rgba, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("partials")};
+      f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                  pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+      f.passes[0].cost = Cost{1'000'000, 10'000'000, {}};
+      f.passes[0].cut = CutAxis{"items", 8, 1};
+      f.passes[1].cost = Cost{1'000'000, 0, {}};
+      return f;
+    });
+    i.exec.record = capture();
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.counts = {{"items", c.nodes[0]->params[0].u, std::nullopt}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, "t.list", {"t.list"});
+  }
+  // t.draw: `in`, `items`; a render pass into own scratch, cut along `items` (finest 1) and estimated at 1 us and 100
+  // us an item, then a compute resolve into the output. t.draw.bare: the same with no estimate on either pass but the
+  // resolve's.
+  for (const bool bare : {false, true}) {
+    const std::string id = bare ? "t.draw.bare" : "t.draw";
+    NodeKind k = reaching(id);
+    k.params = {u32("items")};
+    k.reach = nullptr;
+    r.add_kind(k);
+    Implementation i = impl(id, id, "", rgba, [bare](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {texture("canvas", gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled)};
+      f.passes = {pass("draw", gpu::PassKind::Render, {use(SlotRef::own(0), W, gpu::kStageColorTarget)}),
+                  pass("resolve", gpu::PassKind::Compute,
+                       {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+      f.passes[0].cost = bare ? std::nullopt : std::optional<Cost>(Cost{1'000'000, 100'000'000, {}});
+      if (!bare) f.passes[0].cut = CutAxis{"items", 1, std::nullopt};
+      f.passes[1].cost = Cost{1'000'000, 0, {}};
+      return f;
+    });
+    i.exec.record = capture();
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.counts = {{"items", c.nodes[0]->params[0].u, std::nullopt}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, id, {id});
+  }
+  // t.nocost: `in`; one compute pass with no estimate. t.badcut.*: fragments whose cut axis is malformed.
+  const auto plain = [&](const std::string& id, bool regional, std::function<void(Fragment&)> edit) {
+    r.add_kind(reaching(id));
+    Implementation i = impl(id, id, "", rgba, [edit](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("partials")};
+      f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                  pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+      edit(f);
+      return f;
+    });
+    i.exec.regional = regional;
+    add(r, std::move(i));
+    line(r, id, {id});
+  };
+  plain("t.nocost", false, [](Fragment& f) { f.passes[0].cost.reset(); });
+  plain("t.badcut.regional", true, [](Fragment& f) { f.passes[0].cut = CutAxis{"items", 1, std::nullopt}; });
+  plain("t.badcut.extent", false, [](Fragment& f) { f.passes[0].cut = CutAxis{"", 1, std::nullopt}; });
+  plain("t.badcut.finest", false, [](Fragment& f) { f.passes[0].cut = CutAxis{"items", 0, std::nullopt}; });
+  plain("t.badcut.combine", false, [](Fragment& f) { f.passes[1].cut = CutAxis{"items", 1, 0}; });
+
   bad("t.rbad.render", [] {
     Fragment f;
     f.passes = {pass("main", gpu::PassKind::Render,
@@ -665,6 +773,279 @@ TEST(Runs, OwnScratchWrittenAndReadByTwoPassesIsStillARun) {
   ASSERT_EQ(u.runs.size(), 1u) << "two passes, one writer of the output: a run";
   EXPECT_EQ(check_unit(u, w.cls), "");
   EXPECT_EQ(rows_hold(u), "");
+}
+
+// ---- The bound on one dispatch (Cost, Cut axis, dispatch_ns) -------------------------------------------------------
+
+Params costed(std::uint32_t reach, std::uint32_t items = 0, std::uint32_t worst = 0) {
+  return {Value::u32(reach), Value::u32(items), Value::u32(worst)};
+}
+Params items(std::uint32_t n) { return {Value::u32(n)}; }
+
+/// The passes of a unit made from template `tmpl` of the work of `kind`, in pass order.
+std::vector<const PassSite*> sites_of(const Unit& u, const std::string& kind, std::uint32_t tmpl = 0) {
+  std::vector<const PassSite*> out;
+  for (std::size_t p = 0; p < u.passes.size(); ++p)
+    if (u.passes[p].kind == PassSite::Kind::Work && u.passes[p].tmpl == tmpl && u.labels.passes[p].rfind(kind + "#", 0) == 0)
+      out.push_back(&u.passes[p]);
+  return out;
+}
+
+/// What the lowering may make of a whole pass of t.rcost at 64 rows: 1 us + 1 us a row, items at 0.1 us.
+constexpr std::uint64_t us(std::uint64_t n) { return n * 1'000'000; }  // picoseconds
+
+TEST(DispatchBound, ARegionalNodeAloneIsCutIntoTheFewestRowChunksWithinTheBoundEvenAtBandBytes0) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    Runs w(cls);
+    // 1 us + r us <= 17 us: 16 rows, so four chunks of 64 rows.
+    const auto m = make(w, chain(*w.snapshot(), {{"t.rcost", costed(0)}}), {{"band_bytes", 0}, {"dispatch_ns", 17'000}});
+    ASSERT_TRUE(m->in.instance);
+    const Unit& u = frame_unit(*m);
+    ASSERT_EQ(u.runs.size(), 1u) << m->instance().print();
+    EXPECT_EQ(u.runs[0].run, RunSite::kAlone) << "a run of one node";
+    EXPECT_EQ(u.runs[0].band_rows, 16u);
+    EXPECT_EQ(u.runs[0].bands, 4u);
+    EXPECT_EQ(bands_of(u, "t.rcost"),
+              (std::vector<std::array<std::uint32_t, 3>>{{0, 0, 16}, {1, 16, 16}, {2, 32, 16}, {3, 48, 16}}));
+    for (const PassSite* s : sites_of(u, "t.rcost")) {
+      EXPECT_TRUE(s->estimated);
+      EXPECT_EQ(s->estimate_ps, us(17));
+    }
+    EXPECT_EQ(rows_hold(u), "");
+    EXPECT_EQ(check_unit(u, w.cls), "");
+    Runner run(*w.td);
+    std::string e;
+    handed().clear();
+    const std::vector<UnitOutcome> out = run.run(m->instance(), m->ctx, &e);
+    ASSERT_FALSE(out.empty()) << e;
+    EXPECT_EQ(all_completed(out), "");
+    run.release();
+  }
+}
+
+TEST(DispatchBound, AWholePassWithinTheBoundIsNotCutAndCarriesItsEstimate) {
+  Runs w;
+  const auto m = make(w, chain(*w.snapshot(), {{"t.rcost", costed(0, 30)}}), {{"band_bytes", 0}, {"dispatch_ns", 70'000}});
+  ASSERT_TRUE(m->in.instance);
+  const Unit& u = frame_unit(*m);
+  EXPECT_TRUE(u.runs.empty()) << m->instance().print();
+  const auto sites = sites_of(u, "t.rcost");
+  ASSERT_EQ(sites.size(), 1u);
+  EXPECT_EQ(sites[0]->estimate_ps, us(1) + us(64) + 30 * 100'000) << "1 us + 64 rows + 30 items";
+  // No bound (vulkan_core's default): nothing is cut, and the estimate is still there for graph-check to compare.
+  const auto none = make(w, chain(*w.snapshot(), {{"t.rcost", costed(0, 30)}}), {{"band_bytes", 0}});
+  ASSERT_TRUE(none->in.instance);
+  EXPECT_TRUE(frame_unit(*none).runs.empty());
+  ASSERT_EQ(sites_of(frame_unit(*none), "t.rcost").size(), 1u);
+  EXPECT_EQ(sites_of(frame_unit(*none), "t.rcost")[0]->estimate_ps, us(1) + us(64) + 30 * 100'000);
+  // A placeholder declaration of the stand-ins: 10 us and 0.5 ns a texel, the lowering's own count.
+  const auto blur = make(w, chain(*w.snapshot(), {{"t.blur", radius(1)}}), {{"band_bytes", 0}});
+  ASSERT_TRUE(blur->in.instance);
+  ASSERT_EQ(sites_of(frame_unit(*blur), "t.blur").size(), 1u);
+  EXPECT_EQ(sites_of(frame_unit(*blur), "t.blur")[0]->estimate_ps, us(10) + 64 * 64 * 500);
+}
+
+TEST(DispatchBound, ARunsBandHeightIsTheSmallerOfTheBytesRuleAndTheTimeRule) {
+  Runs w;
+  // Two stages of t.rgba16 at 64 wide: 1,024 bytes a row. band_bytes 8,192: 8 rows by bytes.
+  const auto g = [&] { return chain(*w.snapshot(), {{"t.rcost", costed(0)}, {"t.rcost", costed(0)}}); };
+  struct Case {
+    std::uint64_t band_bytes, dispatch_ns;
+    std::uint32_t rows;
+  };
+  for (const Case c : {Case{8192, 17'000, 8}, Case{8192, 5'000, 4}, Case{std::uint64_t(1) << 30, 17'000, 16},
+                       Case{8192, 0, 8}}) {
+    const auto m = make(w, g(), {{"band_bytes", c.band_bytes}, {"dispatch_ns", c.dispatch_ns}});
+    ASSERT_TRUE(m->in.instance);
+    const Unit& u = frame_unit(*m);
+    ASSERT_EQ(u.runs.size(), 1u) << m->instance().print();
+    EXPECT_NE(u.runs[0].run, RunSite::kAlone);
+    EXPECT_EQ(u.runs[0].band_rows, c.rows) << "band_bytes " << c.band_bytes << " dispatch_ns " << c.dispatch_ns;
+    EXPECT_EQ(rows_hold(u), "");
+    if (c.dispatch_ns)
+      for (const PassSite& s : u.passes)
+        if (s.kind == PassSite::Kind::Work && s.run >= 0) EXPECT_LE(s.estimate_ps, c.dispatch_ns * 1000);
+  }
+}
+
+TEST(DispatchBound, TheLastBandsFlushIsCutTooSoNoDispatchPassesTheBound) {
+  Runs w;
+  // Reaches 0 and 6: the second stage lags 6 rows, and the last band carries it 22 rows to the raster's end.
+  const auto m = make(w, chain(*w.snapshot(), {{"t.rcost", costed(0)}, {"t.rcost", costed(6)}}),
+                      {{"band_bytes", std::uint64_t(1) << 30}, {"dispatch_ns", 17'000}});
+  ASSERT_TRUE(m->in.instance);
+  const Unit& u = frame_unit(*m);
+  ASSERT_EQ(u.runs.size(), 1u);
+  EXPECT_EQ(u.runs[0].lags, (std::vector<std::uint32_t>{0, 6}));
+  EXPECT_EQ(u.runs[0].band_rows, 16u);
+  std::uint32_t covered = 0;
+  for (const PassSite& s : u.passes) {
+    if (s.kind != PassSite::Kind::Work || s.run < 0) continue;  // t.fill and t.encode: whole, within the bound
+    EXPECT_LE(s.region.height, 16u) << m->instance().print();
+    EXPECT_LE(s.estimate_ps, us(17));
+    if (s.work == u.runs[0].works[1]) covered += s.region.height;
+  }
+  EXPECT_EQ(covered, 64u);
+  EXPECT_EQ(rows_hold(u), "");
+  EXPECT_EQ(check_unit(u, w.cls), "");
+}
+
+TEST(DispatchBound, ThePerRowFigureIsTheWorstRowWhereItIsCountedAndAMarginOtherwise) {
+  Runs w;
+  // 640 items over 64 rows. Counted, the worst row holds 12: 1 + r * (1 + 1.2) us <= 21 us takes 9 rows. Not counted, a
+  // row is taken at 4 times the average of 10: 1 + r + 0.1 * min(640, 40 r) us <= 21 us takes 4 rows.
+  const auto counted = make(w, chain(*w.snapshot(), {{"t.rcost", costed(0, 640, 12)}}),
+                            {{"band_bytes", 0}, {"dispatch_ns", 21'000}});
+  const auto margin = make(w, chain(*w.snapshot(), {{"t.rcost", costed(0, 640, 0)}}),
+                           {{"band_bytes", 0}, {"dispatch_ns", 21'000}});
+  ASSERT_TRUE(counted->in.instance && margin->in.instance);
+  ASSERT_EQ(frame_unit(*counted).runs.size(), 1u);
+  ASSERT_EQ(frame_unit(*margin).runs.size(), 1u);
+  EXPECT_EQ(frame_unit(*counted).runs[0].band_rows, 9u);
+  EXPECT_EQ(frame_unit(*margin).runs[0].band_rows, 4u);
+  // The whole pass is estimated with every item once, whichever figure cuts it.
+  const auto whole = make(w, chain(*w.snapshot(), {{"t.rcost", costed(0, 640, 0)}}), {{"band_bytes", 0}});
+  ASSERT_TRUE(whole->in.instance);
+  EXPECT_EQ(sites_of(frame_unit(*whole), "t.rcost")[0]->estimate_ps, us(1) + us(64) + 640 * 100'000);
+}
+
+TEST(DispatchBound, APassOnAnAxisOfItsOwnIsCutAtMultiplesOfItsFinestChunkAndItsCombineIsHandedTheCount) {
+  Runs w;
+  // 100 items at 1 us + 10 us an item <= 330 us: 32 items a chunk (a multiple of 8), so four chunks.
+  const auto m = make(w, chain(*w.snapshot(), {{"t.list", items(100)}}), {{"dispatch_ns", 330'000}});
+  ASSERT_TRUE(m->in.instance);
+  const Unit& u = frame_unit(*m);
+  const auto chunks = sites_of(u, "t.list", 0);
+  ASSERT_EQ(chunks.size(), 4u) << m->instance().print();
+  const std::vector<std::array<std::uint64_t, 2>> want{{0, 32}, {32, 64}, {64, 96}, {96, 100}};
+  for (std::size_t k = 0; k < chunks.size(); ++k) {
+    EXPECT_EQ(chunks[k]->chunk.begin, want[k][0]);
+    EXPECT_EQ(chunks[k]->chunk.end, want[k][1]);
+    EXPECT_EQ(chunks[k]->chunk.index, k);
+    EXPECT_EQ(chunks[k]->chunk.count, 4u);
+    EXPECT_LE(chunks[k]->estimate_ps, us(330));
+    // The first chunk writes its partials slot; every later one keeps what the earlier ones wrote.
+    const std::size_t p = std::size_t(chunks[k] - u.passes.data());
+    for (std::uint32_t x = 0; x < u.graph.passes[p].useCount; ++x) {
+      const gpu::UseDecl& use = u.graph.uses[u.graph.passes[p].firstUse + x];
+      if (u.labels.slots[use.slot].find("partials") != std::string::npos)
+        EXPECT_EQ(use.access, k ? gpu::Access::ReadWrite : gpu::Access::Write) << k;
+    }
+  }
+  const auto combine = sites_of(u, "t.list", 1);
+  ASSERT_EQ(combine.size(), 1u);
+  EXPECT_EQ(combine[0]->chunk, (Chunk{0, 100, 0, 4}));
+  EXPECT_EQ(check_unit(u, w.cls), "");
+  // What a record callback is handed.
+  chunked().clear();
+  Runner run(*w.td);
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(m->instance(), m->ctx, &e);
+  ASSERT_FALSE(out.empty()) << e;
+  EXPECT_EQ(all_completed(out), "");
+  run.release();
+  EXPECT_EQ(chunked()["items#2"], (Chunk{64, 96, 2, 4}));
+  EXPECT_EQ(chunked()["combine#0"], (Chunk{0, 100, 0, 4}));
+  // With no bound the pass is one chunk over its whole extent.
+  const auto whole = make(w, chain(*w.snapshot(), {{"t.list", items(100)}}), {{"dispatch_ns", 0}});
+  ASSERT_TRUE(whole->in.instance);
+  ASSERT_EQ(sites_of(frame_unit(*whole), "t.list", 0).size(), 1u);
+  EXPECT_EQ(sites_of(frame_unit(*whole), "t.list", 0)[0]->chunk, (Chunk{0, 100, 0, 1}));
+}
+
+TEST(DispatchBound, OnAppleTileAComputePassAboveTheBoundAtItsFinestCutIsRefusedByName) {
+  Runs apple(DeviceClass::AppleTile), vulkan;
+  // One row of t.rcost whose worst row holds 1,000 items is 1 + 1 + 100 us; the finest chunk of t.list is 1 + 80 us. The
+  // bound, 50 us, is above the placeholder estimates of t.fill and t.encode at 64 by 64 (12 us).
+  for (const auto& [kind, params, bound] : std::vector<std::tuple<std::string, Params, std::uint64_t>>{
+           {"t.rcost", costed(0, 64'000, 1'000), 50'000}, {"t.list", items(100), 50'000}}) {
+    const Graph g = chain(*apple.snapshot(), {{kind, params}});
+    const ResolvedPreset pr = apple.preset({{"dispatch_ns", bound}});
+    const Planned p = plan_of(g, pr, apple.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(apple.td->device(), Answer::Keep);
+    const Instantiated in = instantiate(apple.context(g, p.canonical, *p.plan, pr, res));
+    EXPECT_FALSE(in.instance) << kind;
+    EXPECT_NE(in.error.find("dispatch_ns"), std::string::npos) << in.error;
+    EXPECT_NE(in.error.find(kind), std::string::npos) << in.error;
+    EXPECT_NE(in.error.find("'" + std::string(kind == "t.list" ? "items" : "main") + "'"), std::string::npos) << in.error;
+    // vulkan_core is not refused on that ground: the pass is cut as finely as it can be, and reported.
+    const auto m = make(vulkan, chain(*vulkan.snapshot(), {{kind, params}}), {{"dispatch_ns", bound}});
+    ASSERT_TRUE(m->in.instance);
+    ASSERT_FALSE(m->instance().reports.empty());
+    EXPECT_NE(m->instance().reports[0].find(kind), std::string::npos) << m->instance().reports[0];
+  }
+}
+
+TEST(DispatchBound, OnAppleTileAComputePassWithNoEstimateIsRefusedWhenLowered) {
+  Runs apple(DeviceClass::AppleTile), vulkan;
+  const Graph g = chain(*apple.snapshot(), {{"t.nocost", reach(0)}});
+  const Planned p = plan_of(g, apple.preset(), apple.r);
+  ASSERT_FALSE(p.plan);
+  EXPECT_NE(p.error.find("t.nocost"), std::string::npos) << p.error;
+  EXPECT_NE(p.error.find("'main'"), std::string::npos) << p.error;
+  EXPECT_NE(p.error.find("no estimate"), std::string::npos) << p.error;
+  EXPECT_NE(p.error.find("dispatch_ns"), std::string::npos) << p.error;
+  // vulkan_core holds no bound by default, and with one it does not refuse: the pass is lowered uncut and reported.
+  EXPECT_TRUE(plan_of(chain(*vulkan.snapshot(), {{"t.nocost", reach(0)}}), vulkan.preset(), vulkan.r).plan);
+  const auto m = make(vulkan, chain(*vulkan.snapshot(), {{"t.nocost", reach(0)}}), {{"dispatch_ns", 8'000'000}});
+  ASSERT_TRUE(m->in.instance);
+  ASSERT_EQ(m->instance().reports.size(), 1u);
+  EXPECT_NE(m->instance().reports[0].find("no estimate"), std::string::npos) << m->instance().reports[0];
+}
+
+TEST(DispatchBound, ARenderPassIsReportedAgainstTheBoundAndNotRefused) {
+  Runs apple(DeviceClass::AppleTile);
+  // No estimate: lowered, and reported.
+  const auto bare = make(apple, chain(*apple.snapshot(), {{"t.draw.bare", items(4)}}));
+  ASSERT_TRUE(bare->in.instance);
+  ASSERT_EQ(bare->instance().reports.size(), 1u);
+  EXPECT_NE(bare->instance().reports[0].find("'draw'"), std::string::npos) << bare->instance().reports[0];
+  EXPECT_NE(bare->instance().reports[0].find("no estimate"), std::string::npos) << bare->instance().reports[0];
+  // Above the bound at its finest chunk (1 + 100 us an item against 50 us): cut item by item, and reported.
+  const auto over = make(apple, chain(*apple.snapshot(), {{"t.draw", items(4)}}), {{"dispatch_ns", 50'000}});
+  ASSERT_TRUE(over->in.instance);
+  EXPECT_EQ(sites_of(frame_unit(*over), "t.draw", 0).size(), 4u);
+  ASSERT_EQ(over->instance().reports.size(), 1u);
+  EXPECT_NE(over->instance().reports[0].find("'draw'"), std::string::npos) << over->instance().reports[0];
+  // Within it: cut into the fewest chunks, a later chunk loading what an earlier one drew.
+  const auto within = make(apple, chain(*apple.snapshot(), {{"t.draw", items(4)}}), {{"dispatch_ns", 250'000}});
+  ASSERT_TRUE(within->in.instance);
+  EXPECT_TRUE(within->instance().reports.empty());
+  EXPECT_EQ(sites_of(frame_unit(*within), "t.draw", 0).size(), 2u);
+  EXPECT_EQ(check_unit(frame_unit(*within), apple.cls), "");
+}
+
+TEST(DispatchBound, AMalformedCutAxisIsRefusedByNameWhenLowered) {
+  Runs w;
+  for (const auto& [kind, what] : std::vector<std::pair<std::string, std::string>>{
+           {"t.badcut.regional", "regional"},
+           {"t.badcut.extent", "names no work count"},
+           {"t.badcut.finest", "finest chunk of 0"},
+           {"t.badcut.combine", "combine"}}) {
+    const Planned p = plan_of(chain(*w.snapshot(), {{kind, reach(0)}}), w.preset(), w.r);
+    EXPECT_FALSE(p.plan) << kind;
+    EXPECT_NE(p.error.find(kind), std::string::npos) << p.error;
+    EXPECT_NE(p.error.find(what), std::string::npos) << kind << ": " << p.error;
+  }
+}
+
+TEST(DispatchBound, DispatchNsMovesThePlansMemoKeyAndNoOtherKey) {
+  const auto g = [](const RegistrySnapshot& r) {
+    return chain(r, {{"t.blur", radius(1)}, {"t.tint_shared", tint(0.2f)}, {"t.blur", radius(2)}});
+  };
+  Runs w(DeviceClass::AppleTile);
+  const ResolvedPreset a = w.preset(), b = w.preset({{"dispatch_ns", 1'000'000}});
+  EXPECT_EQ(a.key, b.key) << "tuning, outside the preset key";
+  EXPECT_NE(tuning_hash(a), tuning_hash(b));
+  const Graph x = g(*w.snapshot());
+  EXPECT_NE(plan_key(canonical(x).shape, a, *w.snapshot()), plan_key(canonical(x).shape, b, *w.snapshot()));
+  const auto ma = make(w, g(*w.snapshot()), {}, Answer::Publish);
+  const auto mb = make(w, g(*w.snapshot()), {{"dispatch_ns", 1'000'000}}, Answer::Publish);
+  ASSERT_TRUE(ma->in.instance && mb->in.instance);
+  EXPECT_EQ(frame_key(ma->g), frame_key(mb->g));
+  for (std::size_t q = 0; q < ma->instance().answers.size(); ++q)
+    if (ma->instance().answers[q].asked) EXPECT_EQ(ma->instance().answers[q].key, mb->instance().answers[q].key) << q;
 }
 
 // ---- The memo and the keys ---------------------------------------------------------------------------------------
