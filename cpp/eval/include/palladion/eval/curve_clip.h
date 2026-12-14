@@ -52,9 +52,13 @@
 // closing piece after it) and its ends pass that test, the subpath is written open instead, as
 // it would be without the closure (AJoinedRunTheStrokerWouldCloseIsNotWritten), unless the chord
 // between them stays off the frame as the draw places it: both ends, narrowed to float32 as the
-// snapshot writes them and placed through the world, beyond three quarters of the box on one side
-// of one axis, by more than 2^-20 of the magnitudes the placement sums (so a narrowing that moves
-// a cut onto the frame is seen: ANarrowedRunEndOnTheFrameIsTested). The box is at least the frame
+// snapshot writes them and imaged through the float32 transform it writes for the draw, beyond
+// three quarters of the box on one side of one axis, with a margin for the renderer's own step to
+// device pixels (so a narrowing that moves a cut onto the frame is seen,
+// ANarrowedRunEndOnTheFrameIsTested, and so is a coefficient float32 holds only coarsely,
+// TheGuardPlacesTheEndsThroughTheTransformAsWritten). The stroker's closure is the scene map's
+// question; where the chord lands is the transform's, which under a view group is another map
+// (AJoinedRunTheStrokerWouldCloseIsNotWritten). The box is at least the frame
 // plus twice the stroke's reach on each axis (curve_clip_half_extents), so three quarters of it is
 // the frame's half plus the reach plus a quarter frame or more, and such a chord and its stroke,
 // joins and antialiasing included, stay that quarter off the frame
@@ -321,8 +325,8 @@ struct CutSeam {
   // whose end is a cut (`closing_cut1`, so the pen is not at `first` after it).
   bool closing_tried = false, has_closing = false, closing_move = false, closing_cut1 = false;
   // Whether the plain draw's stroker test is taken on closed_run0 and closed_run1 (below): there is
-  // such a run, and the chord between its ends, as the plain draw narrows and places them, does not
-  // stay off the frame (the closure, above).
+  // such a run, and the chord between its ends, narrowed and imaged through the transform the
+  // snapshot writes, does not stay off the frame (the closure, above).
   bool closed_run_tested = false;
   std::array<double, 2> closing0{}, closing1{};
   // The ends of the run the closed form ends with, where the closing makes one of three points or
@@ -386,10 +390,11 @@ bool rebased_seam_closes(const CutSeam& s, const curve::Affine& scene_map, const
 /// more), the view cut through `world` to the stroke's box `box` (view_cut) leaves a run of three
 /// points or more whose ends the stroker closes (tested as rebased_seam_closes tests the seam's)
 /// and whose chord does not stay beyond `beyond` on one side of one axis as the draw places it:
-/// both ends less q0, narrowed to float32, through `world` re-based about q0, each beyond by more
-/// than 2^-20 of the magnitudes that placement sums. `cut` holds the seam as written (`s.joined`
-/// its form, at verbs [s.begin, s.end)). decide_rebase passes the frame's half plus the stroke's
-/// reach plus a quarter frame as `beyond`.
+/// both ends less q0, narrowed to float32, through the transform the writer writes for the draw
+/// (`world` composed with T(q0) by rebased_affine, narrowed), with the margin the plain draw's guard
+/// takes for the renderer's step to device pixels (the closure, above). `cut` holds the seam as
+/// written (`s.joined` its form, at verbs [s.begin, s.end)). decide_rebase passes the frame's half
+/// plus the stroke's reach plus a quarter frame as `beyond`.
 bool rebased_seam_shows_chord(const EvaluatedPath& cut, const CutSeam& s, const Mat4& world,
                               const std::array<double, 2>& box, const std::array<double, 2>& beyond,
                               const curve::Affine& scene_map, const std::array<double, 2>& q0);

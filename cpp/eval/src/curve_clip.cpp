@@ -266,29 +266,48 @@ bool ends_close(const std::array<double, 2>& a, const std::array<double, 2>& b, 
 }
 
 /// Whether the straight chord the stroker would close from local `a` to local `b` stays off the
-/// frame at a draw that writes each point less `q0` narrowed to float32 and places it through `m`
-/// re-based about q0 (its linear part, its translation m(q0)): both narrowed ends' images lie
-/// beyond `beyond` on one side of one axis, each by more than 2^-20 of the magnitudes its placement
-/// sums (the float32 arithmetic that places it and the narrowing of the transform's entries, with
-/// a margin). The caller's `beyond` is the frame's half plus the stroke's reach plus a quarter of
-/// the frame or more, so the chord's stroke, joins and antialiasing included, stays that quarter
-/// off it. False where an end less q0 does not hold in float32, an image is not finite, or `beyond`
-/// is not finite on an axis (nothing is beyond it there).
-bool chord_stays_off(const Affine& m, const std::array<double, 2>& a, const std::array<double, 2>& b,
+/// frame at a draw the writer writes with each point less `q0` narrowed to float32 (narrowed_path)
+/// and with the float32 transform `transform` (Draw2D.transform: narrowed_transform(world) for the
+/// plain draw; for a re-based one, its world composed with T(q0) by rebased_affine, narrowed):
+/// both ends, so narrowed and imaged through `transform` in double, lie beyond `beyond` on one side
+/// of one axis, and so does the line between them. Those images are taken from the writer's values
+/// as it writes them (each product of two floats is exact in double, and the sums round by 2^-53),
+/// so a coefficient float32 holds only coarsely, or an end's rounding, is taken as the renderer gets
+/// it. Which of them the stroker
+/// closes is the scene map's question (ends_close); where the chord lands is this transform's. What
+/// is not replicated is the renderer's step to device pixels, which depends on the output's size,
+/// unknown to the snapshot: render/tier0 overlay.cpp composes its frame-to-pixel map with the
+/// transform in float32 (`to_px`) and places each point in float32, and daemon/lint
+/// overlay_pdl.cpp does both in double. That step is the one margin: 2^-20 of the magnitudes each
+/// image sums and of `beyond` (float32 rounds by 2^-24 of them an operation). The caller's
+/// `beyond` is the frame's half plus the stroke's reach plus a quarter frame or more, so the chord's
+/// stroke, joins and antialiasing included, stays that quarter off the frame. False where an end
+/// less q0 does not hold in float32, where an image's magnitudes are not finite or exceed float32's
+/// range (the renderer's placement would not hold it), or on an axis where `beyond` is not finite.
+bool chord_stays_off(const curve::Affine& transform, const std::array<double, 2>& a, const std::array<double, 2>& b,
                      const std::array<double, 2>& q0, const std::array<double, 2>& beyond) {
   const double ax = a[0] - q0[0], ay = a[1] - q0[1], bx = b[0] - q0[0], by = b[1] - q0[1];
   if (!f32(ax, ay) || !f32(bx, by)) return false;
   const double na[2] = {double(float(ax)), double(float(ay))}, nb[2] = {double(float(bx)), double(float(by))};
-  const double lin[2][2] = {{m.a, m.c}, {m.b, m.d}}, t[2] = {m.x(q0[0], q0[1]), m.y(q0[0], q0[1])};
+  const double row[2][3] = {{double(transform.a), double(transform.c), double(transform.e)},
+                            {double(transform.b), double(transform.d), double(transform.f)}};
+  constexpr double kFloatMax = std::numeric_limits<float>::max();
+  bool off = false;
   for (int k = 0; k < 2; ++k) {
+    // An image and the magnitudes it sums.
+    const auto image = [&](const double* n, double& sum) {
+      const double x = row[k][0] * n[0], y = row[k][1] * n[1];
+      sum = std::abs(x) + std::abs(y) + std::abs(row[k][2]);
+      return x + y + row[k][2];
+    };
+    double sa = 0, sb = 0;
+    const double ia = image(na, sa), ib = image(nb, sb);
+    if (!(sa <= kFloatMax && sb <= kFloatMax)) return false;  // NaN included
     if (!std::isfinite(beyond[k])) continue;
-    const double xa = lin[k][0] * na[0], ya = lin[k][1] * na[1], xb = lin[k][0] * nb[0], yb = lin[k][1] * nb[1];
-    const double ia = xa + ya + t[k], ib = xb + yb + t[k];
-    const double ta = beyond[k] + 0x1p-20 * (std::abs(xa) + std::abs(ya) + std::abs(t[k])) + 0x1p-140;
-    const double tb = beyond[k] + 0x1p-20 * (std::abs(xb) + std::abs(yb) + std::abs(t[k])) + 0x1p-140;
-    if ((ia >= ta && ib >= tb) || (ia <= -ta && ib <= -tb)) return true;
+    const double ta = beyond[k] + 0x1p-20 * (sa + beyond[k]), tb = beyond[k] + 0x1p-20 * (sb + beyond[k]);
+    off = off || (ia >= ta && ib >= tb) || (ia <= -ta && ib <= -tb);
   }
-  return false;
+  return off;
 }
 
 /// The stroker's closure of the subpath of `path` from point `sub` to point `end` (exclusive) as the
@@ -561,7 +580,8 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
       } else {
         r.closed_run1 = r.closing1;
       }
-      r.closed_run_tested = !chord_stays_off(m, r.closed_run0, r.closed_run1, {0, 0}, {0.75 * half[0], 0.75 * half[1]});
+      r.closed_run_tested = !chord_stays_off(narrowed_transform(world), r.closed_run0, r.closed_run1, {0, 0},
+                                             {0.75 * half[0], 0.75 * half[1]});
       if (r.joined && r.closed_run_tested && ends_close(r.closed_run0, r.closed_run1, to_scene, {0, 0}))
         r.joined = false;
     }
@@ -662,12 +682,13 @@ bool rebased_seam_shows_chord(const EvaluatedPath& cut, const CutSeam& s, const 
   // The view cut decides each segment alone and each subpath apart, so what it leaves of this run is
   // what it leaves of it within the closed form; the stroker tests each run it leaves by its ends.
   const EvaluatedPath left = view_cut(run, world, box, ViewCut::Stroke);
-  const Affine m(world);
+  const std::array<double, 6> t = rebased_affine(affine2(world), q0);  // the transform the writer writes
+  const curve::Affine transform{float(t[0]), float(t[1]), float(t[2]), float(t[3]), float(t[4]), float(t[5])};
   const auto at = [&](std::size_t k) { return std::array<double, 2>{left.points[2 * k], left.points[2 * k + 1]}; };
   for (std::size_t k = 1, start = 0; k <= left.verbs.size(); ++k) {
     if (k < left.verbs.size() && left.verbs[k] != std::uint8_t(S::PathVerb::MoveTo)) continue;
     if (k - start >= 3 && ends_close(at(start), at(k - 1), scene_map, q0) &&
-        !chord_stays_off(m, at(start), at(k - 1), q0, beyond))
+        !chord_stays_off(transform, at(start), at(k - 1), q0, beyond))
       return true;
     start = k;
   }
