@@ -2028,6 +2028,41 @@ TEST(Budget, ARefusedReservationCallsWhomItsBytesRefused) {
     EXPECT_TRUE(called) << "the first one's rollback left the call it refused waiting";
 }
 
+// A rollback calls only the calls refused while it was in flight (the pressure world's sequence range-held(R1)
+// range(R3) cap range(R2) range(R2)): R3 is refused beside R1's reservation; R2's, begun after, is refused by the
+// device and calls no one, R3 (refused for R1's bytes) nor R2 itself, so that neither retries with nothing returned
+// to it (each retry refused again would call the other, for as long as R1 is held); R1's rollback calls R3.
+TEST(Budget, ARollbackCallsOnlyTheCallsRefusedWhileItWasInFlight) {
+    Fixture f;  // a resident budget of 64 KiB
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Create);
+    std::shared_ptr<ResidentRange> r1;
+    std::thread maker([&] { r1 = f.d().allocate(f.d().residentBudget(), 32 * KiB, "R1"); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Create, 5000);
+    int r3Calls = 0, r2Calls = 0;
+    if (parked) {
+        const uint64_t since3 = f.d().residentBudget().roomEpoch();
+        auto r3 = f.d().allocate(f.d().residentBudget(), 48 * KiB, "R3");
+        EXPECT_EQ(r3->state(), RangeState::Refused) << "the budget held R1's bytes";
+        f.d().residentBudget().whenRoom(since3, [&] { ++r3Calls; });
+        f.t->capMemory(f.t->liveBytes());  // the device refuses what is made from here
+        for (int i = 0; i < 2; ++i) {
+            const uint64_t since2 = f.d().residentBudget().roomEpoch();
+            auto r2 = f.d().allocate(f.d().residentBudget(), 32 * KiB, "R2");
+            EXPECT_EQ(r2->state(), RangeState::Refused);
+            f.d().residentBudget().whenRoom(since2, [&] { ++r2Calls; });
+        }
+        EXPECT_EQ(r3Calls, 0) << "R2's rollback, begun after R3 was refused, called R3";
+        EXPECT_EQ(r2Calls, 0) << "R2's rollback called its own owner";
+    }
+    core.releasePark(detail::Core::ParkPoint::Create);
+    maker.join();
+    ASSERT_TRUE(parked);
+    EXPECT_EQ(r1->state(), RangeState::Refused);
+    EXPECT_EQ(r3Calls, 1) << "R1's rollback left the call it refused waiting";
+    f.t->capMemory(~uint64_t(0));
+}
+
 // A frame of surfaces only reserves no bytes: released with its surface unused, it credits nothing, and an admission
 // waiting for that surface is called all the same. A null surface in a reservation is refused by name, for good.
 TEST(Budget, ASurfaceOnlyFrameReleasedUnusedCallsTheAdmissionWaitingForItsSurface) {
@@ -4353,6 +4388,46 @@ TEST(FramePool, ARefusedGrowthCallsTheAdmissionBesideItAndNotItsGrower) {
     int growerCalls = 0;
     if (!grown.never) f.d().frameBudget().whenRoom(grown.roomEpoch, [&] { ++growerCalls; });
     EXPECT_EQ(growerCalls, 0) << "the refused grower was called at once by the call its own refusal made for the other";
+    f.t->capMemory(~uint64_t(0));
+}
+
+// A refused growth calls only the admissions told to wait after it began (the pressure world's S1, admit-held(C) cap
+// admit(A) admit(B) admit(A) admit(B)): with C's growth held outside the lock, A's and B's own growths are refused by
+// the device in turn and each is told to wait beside C's. Neither refusal is for the other's sake, so neither calls
+// the other: otherwise each call is a retry that is refused and calls back, for as long as C's growth is held. C's
+// refusal calls both.
+TEST(FramePool, GrowthsRefusedBesideAHeldOneDoNotCallEachOther) {
+    Fixture f;  // a frame budget of 64 KiB
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Growth);
+    Admission c;
+    std::thread grower([&] {
+        Reservation r;
+        r.scratch = 8 * KiB;
+        c = f.d().admit(f.d().frameBudget(), r);
+    });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);
+    int aCalls = 0, bCalls = 0;
+    if (parked) {
+        f.t->capMemory(f.t->liveBytes());
+        for (int round = 0; round < 2; ++round)
+            for (auto [bytes, calls] : {std::pair{56 * KiB, &aCalls}, std::pair{16 * KiB, &bCalls}}) {
+                Reservation r;
+                r.scratch = bytes;
+                const Admission a = f.d().admit(f.d().frameBudget(), r);
+                EXPECT_FALSE(a.frame);  // EXPECT: an ASSERT here would leave the held growth parked
+                EXPECT_FALSE(a.never) << "refused for good beside a growth that can come back: " << a.what;
+                if (!a.frame && !a.never && *calls == round) f.d().frameBudget().whenRoom(a.roomEpoch, [calls] { ++*calls; });
+            }
+        EXPECT_EQ(aCalls, 0) << "a growth begun after A was told to wait, refused, called A";
+        EXPECT_EQ(bCalls, 0) << "a growth begun after B was told to wait, refused, called B";
+    }
+    core.releasePark(detail::Core::ParkPoint::Growth);
+    grower.join();
+    ASSERT_TRUE(parked);
+    EXPECT_FALSE(c.frame);
+    EXPECT_EQ(aCalls, 1) << "C's refusal left A waiting";
+    EXPECT_EQ(bCalls, 1) << "C's refusal left B waiting";
     f.t->capMemory(~uint64_t(0));
 }
 
