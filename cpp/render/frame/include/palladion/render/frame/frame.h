@@ -189,6 +189,7 @@ struct PassTime {
 };
 
 struct FrameStats {
+  int threads=0;
   uint32_t composites = 0, views = 0;
   bool tier1 = false;              // the 3D pass ran (the Tier-1 section has content)
   std::uint32_t steps = 1;         // shutter steps composited (the preset's n)
@@ -232,7 +233,7 @@ struct Ticket {
 };
 
 struct FrameOptions {
-  bool hold_view = false, fold = false, sparse = false, damage = false;
+  bool hold_view = false, fold = false, sparse = false, damage = false, step_tasks=false;
   std::uint32_t slots = 0;          // frames in flight; 0: the preset's tuning.frames_in_flight (at least 1)
   int worker_threads = -1;          // Tier 0's strip builder; -1: the preset's tuning.worker_threads (0: one per core)
   tier1::Limits limits;             // Tier 1's pool sizes and binding limit (tests provoke overflow with small ones)

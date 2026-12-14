@@ -240,6 +240,11 @@ struct FrameRenderer::Impl {
 
   tier0::ThreadPool pool;
   tier0::StripBuilder builder;
+  struct Step {
+    tier0::ThreadPool local{1};
+    tier0::StripBuilder builder{local};
+  };
+  std::vector<std::unique_ptr<Step>> tasks;
   tier0::GpuResolve overlay;
   std::unique_ptr<tier1::Tier1Pass> tier1;  // made by the first frame with Tier-1 content
   FrameSlots frame_slots;
@@ -305,6 +310,7 @@ struct FrameRenderer::Impl {
     width = settings.output_width;
     height = settings.output_height;
     steps = settings.shutter_steps;
+    if(o.step_tasks) for(uint32_t k=0;k<steps;k++) tasks.push_back(std::make_unique<Step>());
     if (!width || !height || !steps) throw std::invalid_argument("FrameRenderer: zero output size or shutter steps");
     if (settings.output_transform != "sRGB")
       refuse(ir::code("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE"),
@@ -624,6 +630,7 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
 
   FrameStats stats;
   stats.steps = I.steps;
+  stats.threads=I.pool.size();
   stats.tier1 = tier1::Tier1Pass::has_content(snap);
   uint32_t view_id = 0;
   if (const ViewTransformEntry* v = find_view_transform(I.settings.view_transform)) view_id = v->shader_id;
@@ -668,7 +675,12 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
   cfg.mode = tier0_mode(I.settings.tier0_mode);
   std::vector<const tier0::StripBuffer*> strip_ptrs;
   try {
-    for (size_t k = 0; k < I.lists.steps.size(); ++k) {
+    if(I.opt.step_tasks) {
+      I.pool.parallel_for(int(I.lists.steps.size()),[&](int k,int) {
+        I.tasks.at(k)->builder.build(I.lists.steps[k],cfg,I.strips[k]);
+      });
+      for(auto& strip:I.strips) strip_ptrs.push_back(&strip);
+    } else for (size_t k = 0; k < I.lists.steps.size(); ++k) {
       I.builder.build(I.lists.steps[k], cfg, I.strips[k]);
       strip_ptrs.push_back(&I.strips[k]);
     }

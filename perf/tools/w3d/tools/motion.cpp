@@ -21,7 +21,7 @@ double median(std::vector<double> x) {
   std::sort(x.begin(),x.end());
   return (x[(x.size()-1)/2]+x[x.size()/2])*0.5;
 }
-struct Arm {const char *name; bool cache, fold, sparse, damage=false;};
+struct Arm {const char *name; bool cache, fold, sparse, damage=false, step_tasks=false;};
 struct Stats {std::vector<double> wall, gpu, read; uint64_t capacity=0; int repeats=0;};
 int main(int argc,char**argv) try {
   std::setvbuf(stdout,nullptr,_IOLBF,0);
@@ -48,7 +48,12 @@ int main(int argc,char**argv) try {
       arms.push_back({"retain+fold",true,true,false});
       arms.push_back({"retain+fold+tiles",true,true,true});
       arms.push_back({"retain+fold+tiles+damage",true,true,true,true});
-    } else arms.push_back({"tiles",false,false,true});
+      arms.push_back({"retain+fold+tiles+tasks",true,true,true,false,true});
+      arms.push_back({"retain+fold+tiles+damage+tasks",true,true,true,true,true});
+    } else {
+      arms.push_back({"tiles",false,false,true});
+      arms.push_back({"tiles+tasks",false,false,true,false,true});
+    }
     for(unsigned W:validate?std::vector<unsigned>{640}:std::vector<unsigned>{1920,3840}) {
       auto preset=fr::testing::resolve(w.preset(W,W*9/16),dev->caps(),variant);
       std::vector<fr::CpuFrame> refs;
@@ -61,11 +66,25 @@ int main(int argc,char**argv) try {
         return std::pair(ir::canonical_hash(*s->view()),ir::canonical_hash(*s->tier1()));
       };
       for(int i=1;i<count;i++) require((view(frames[i])==view(frames[0]))==freeze,"view identity");
+      // Untimed independent production reference: all timed CPU outputs have the same lifetime.
+      {
+        fr::FrameOptions fo;
+        fo.slots=1;
+        fr::FrameRenderer oracle(*dev,preset,fo);
+        fr::FrameInput in;
+        in.entity=true;
+        in.resources=[&](const ir::Hash& h)->std::span<const uint8_t>{return w.resources().at(h);};
+        for(auto& f:frames) {
+          in.snapshot=f;
+          refs.push_back(oracle.read(oracle.render(in)));
+          if(refs.size()>1) require(refs.back().rgba8!=refs[refs.size()-2].rgba8 && refs.back().entity!=refs[refs.size()-2].entity,"static control");
+        }
+      }
       for(int round=0;round<(validate?1:2);++round) {
-        if(round) std::reverse(arms.begin(),arms.end());
+        if(round>0) std::reverse(arms.begin(),arms.end());
         for(auto arm:arms) {
           fr::FrameOptions fo;
-          fo.slots=1; fo.profile=!validate; fo.hold_view=arm.cache; fo.fold=arm.fold; fo.sparse=arm.sparse; fo.damage=arm.damage;
+          fo.slots=1; fo.profile=!validate; fo.hold_view=arm.cache; fo.fold=arm.fold; fo.sparse=arm.sparse; fo.damage=arm.damage; fo.step_tasks=arm.step_tasks;
           fr::FrameRenderer r(*dev,preset,fo);
           fr::FrameInput in;
           in.resources=[&](const ir::Hash& h)->std::span<const uint8_t>{return w.resources().at(h);};
@@ -86,8 +105,11 @@ int main(int argc,char**argv) try {
             require(s.views==(arm.cache && j!=-warm?0:s.steps_3d),"wrong view count");
             require(s.composites==(arm.fold?1:8),"wrong composite count");
             if(arm.sparse) require(out.overlay.stride<cpu.entity.size()/4,"tile packing absent");
-            if(j<0) continue;
-            if(i==0) printf("  %u %s round=%d views=%u comps=%u layers=%u unresolved=%llu y5=%llu\n",W,arm.name,round,s.views,s.composites,s.max_layers,(unsigned long long)s.unresolved,(unsigned long long)out.overlay.overlay->desc.size);
+            if(j<0) {
+              require(refs[i].rgba8==cpu.rgba8 && refs[i].entity==cpu.entity,"warmup parity");
+              continue;
+            }
+            if(i==0) printf("  %u %s round=%d threads=%d views=%u comps=%u layers=%u unresolved=%llu y5=%llu\n",W,arm.name,round,s.threads,s.views,s.composites,s.max_layers,(unsigned long long)s.unresolved,(unsigned long long)out.overlay.overlay->desc.size);
             if(!validate) {
               require(s.gpu_time==fr::GpuTime::Measured,"missing timestamp");
               stats.wall.push_back(std::chrono::duration<double,std::milli>(t1-t0).count());
@@ -96,10 +118,7 @@ int main(int argc,char**argv) try {
               stats.repeats+=s.renders-1;
               stats.capacity=std::max(stats.capacity,uint64_t(out.overlay.overlay->desc.size));
             }
-            if(refs.size()<=size_t(i)) {
-              if(i) require(refs.back().rgba8!=cpu.rgba8 && refs.back().entity!=cpu.entity,"static control");
-              refs.push_back(std::move(cpu));
-            } else {
+            {
               auto &ref=refs[i];
               if(ref.rgba8!=cpu.rgba8 || ref.entity!=cpu.entity) {
                 int diff=0,worst=0,ids=0;
