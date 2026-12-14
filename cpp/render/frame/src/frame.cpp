@@ -249,7 +249,7 @@ struct FrameRenderer::Impl {
   Buffer* dummy_ro = nullptr;  // Y5's buffers when Tier 0 drew nothing (read only)
   Buffer* view_tables = nullptr;  // the OpenColorIO views' tables, written once
   Buffer *run_ow = nullptr, *run_s = nullptr, *frame_out = nullptr;  // shutter steps > 1
-  Buffer *read_rgba = nullptr, *read_entity = nullptr;
+  Buffer *read_rgba = nullptr, *read_entity = nullptr, *read_points = nullptr;
 
   std::vector<tier0::StripBuffer> strips;
   tier0::OverlayLists lists;
@@ -375,7 +375,7 @@ struct FrameRenderer::Impl {
       if (s.entity) dev.destroy(s.entity);
       if (s.uniforms) dev.destroy(s.uniforms);
     }
-    for (Buffer* b : {dummy_ro, view_tables, run_ow, run_s, frame_out, read_rgba, read_entity})
+    for (Buffer* b : {dummy_ro, view_tables, run_ow, run_s, frame_out, read_rgba, read_entity, read_points})
       if (b) dev.destroy(b);
     for (auto& row : composites)
       for (Composite& c : row) {
@@ -813,16 +813,24 @@ std::vector<uint32_t> FrameRenderer::read_entities(const FrameOutput& o, std::sp
   constexpr size_t kMaxPointCopies = 64;
   const bool sparse = pixels.size() <= kMaxPointCopies && pixels.size() < count;
   Impl& I = *impl_;
-  I.ensure_entity_readback((sparse ? pixels.size() : count) * sizeof(uint32_t));
+  if (sparse) {
+    if (!I.read_points) I.read_points = I.buffer(kMaxPointCopies * 4, kBufReadback | kBufCopyDst, "frame.read.points");
+  } else {
+    I.ensure_entity_readback(count * 4);
+  }
+  Buffer* dst = sparse ? I.read_points : I.read_entity;
   CommandEncoder* enc = I.dev.beginCommands();
+  // Partial writes otherwise retain the readback's earlier failure window, including failures
+  // on unrelated slots after this frame. Cover the entire small buffer in this submission.
+  if (sparse || count * 4 < dst->desc.size) enc->clearBuffer(dst, 0, dst->desc.size);
   if (sparse) {
     for (size_t i = 0; i < pixels.size(); ++i)
-      enc->copyBufferToBuffer(o.entity, pixels[i] * 4, I.read_entity, i * 4, 4);
+      enc->copyBufferToBuffer(o.entity, pixels[i] * 4, dst, i * 4, 4);
   } else {
-    enc->copyBufferToBuffer(o.entity, 0, I.read_entity, 0, count * 4);
+    enc->copyBufferToBuffer(o.entity, 0, dst, 0, count * 4);
   }
   I.finish_read(enc, o);
-  const auto* ids = static_cast<const uint32_t*>(I.dev.mapRead(I.read_entity));
+  const auto* ids = static_cast<const uint32_t*>(I.dev.mapRead(dst));
   if (!ids) frame_failed("FrameRenderer::read_entities: refused entity readback; make a new renderer");
   std::vector<uint32_t> result;
   result.reserve(pixels.size());

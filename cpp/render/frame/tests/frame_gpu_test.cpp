@@ -1627,6 +1627,15 @@ TEST_P(FrameGpuTest, AFailureAnywhereOnTheDeviceSinceTheRendererWasMadeSpendsIt)
     EXPECT_TRUE(failed && nested) << "read() returned bytes its failed copy wrote";
     EXPECT_TRUE(frame_failed([&] { r.render(input(a)); }).first) << "the frame after a failed read()";
   }
+  {  // A failure on another slot after this frame does not invalidate its IDs.
+    fr::FrameRenderer r(dev, resolve(a.preset, dev.caps()), options(2));
+    const auto earlier = r.render(input(a));
+    const uint64_t points[] = {0, 1, 0};
+    const auto before = r.read_entities(earlier, points);
+    hook::failSubmission(dev, dev.lastSubmitted() + 1);
+    ASSERT_TRUE(frame_failed([&] { r.render(input(a)); }).first);
+    EXPECT_EQ(r.read_entities(earlier, points), before);
+  }
   {  // A pick must not return IDs from a failed transfer.
     fr::FrameRenderer r(dev, resolve(a.preset, dev.caps()), options(1));
     const fr::FrameOutput out = r.render(input(a));
@@ -2615,7 +2624,8 @@ class FailingDevice final : public rhi::Device {
 };
 
 TEST_P(FrameGpuTest, PickReadbackIsBoundedAndPreservesOrder) {
-  const cf::Built scene = stress(331, 197);
+  // A native tile pass needs the actual Metal device. Keep the forwarding map probe 2D-only.
+  const cf::Built scene = stress(331, 197, false);
   FailingDevice dev(*dev_);
   fr::FrameRenderer r(dev, resolve(scene.preset, dev.caps()), options());
   const auto out = r.render(input(scene));
@@ -2623,7 +2633,8 @@ TEST_P(FrameGpuTest, PickReadbackIsBoundedAndPreservesOrder) {
   const uint64_t points[] = {count - 1, 0, count / 2, 0};
   dev.mapped_sizes.clear();
   const auto picks = r.read_entities(out, points);
-  EXPECT_EQ(dev.mapped_sizes, (std::vector<uint64_t>{sizeof(uint32_t) * 4}));
+  ASSERT_EQ(dev.mapped_sizes.size(), 1u);
+  EXPECT_LE(dev.mapped_sizes.front(), 256u);
   const auto all = r.read(out);
   ASSERT_EQ(picks.size(), std::size(points));
   for (size_t i = 0; i < picks.size(); ++i) EXPECT_EQ(picks[i], all.entity.at(points[i]));
