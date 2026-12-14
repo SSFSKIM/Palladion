@@ -470,6 +470,7 @@ class _Piece:
     end: _Pt
     rank: int
     fns: list  # the updaters traced together (for messages)
+    h: object = None  # the handle they are attached to
 
 
 @dataclass
@@ -869,6 +870,27 @@ class _Lists:
         start = got[0] if clock.le(s0, got[0]) else s0
         end = got[1] if clock.le(got[1], s1) else s1
         return None if clock.le(end, start) else (start, end)
+
+    def stranded(self, fn, s0: _Pt, s1: _Pt):
+        """For a stateless write of `fn` over [s0, s1): `(the window's end, what follows)` where
+        [s0, s1) ends `fn`'s window before the scene's end, `h` is not proved on the lists over
+        the window's last frame, and it may come on after it (`what follows` the span it comes
+        on with, or the model's stop); None otherwise."""
+        clock = self.clock
+        w = next((w for w in self.windows if w[1] is fn and clock.le(w[2], s0) and clock.le(s1, w[3])), None)
+        if w is None or not clock.same(s1, w[3]) or clock.same(w[3], END):
+            return None
+        if self.got is None:
+            self.got = on_lists(self.c, self.h)
+        end = w[3]
+        spans = [(_edge_pt(self.c, x.on), _edge_pt(self.c, x.off) if _is_edge(x.off) else END, x)
+                 for x in self.got.spans]
+        if any(clock.le(on, end) and not clock.same(on, end) and clock.le(end, off) for on, off, _ in spans):
+            return None
+        after = next((x for _, off, x in spans if not clock.le(off, end)), None)
+        if after is not None:
+            return end, after
+        return (end, self.got.stop) if self.got.stop is not None else None
 
     def _window(self, w):
         clock, h = self.clock, self.h
