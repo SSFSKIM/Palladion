@@ -119,7 +119,7 @@ uint more(uint head,uint s,inout Acc acc,out bool cut) {
     Frag last;
     last.z=2.0; last.id=0xffffffffu; last.rg=0xffffffffu; last.ba=0xffffffffu;
 #ifdef ROLL
-    static const int N=8;
+    static const int N=4;
 #else
     static const int N=16;
 #endif
