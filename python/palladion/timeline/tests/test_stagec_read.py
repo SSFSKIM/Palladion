@@ -558,16 +558,17 @@ def test_an_incompatible_solver_refuses_a_short_fades_compile(monkeypatch, tmp_p
     assert solve.unreadable(e.value) and e.value.code == "PACKAGE_INVALID"
 
 
-def once_replaces():
-    """An author animation whose `replaces()` answers once and raises if asked again: the
-    compile reads each item's replacements once (`replacements.of`), the model's order
-    writer included (the stage C merge read, presence's `_model_order`)."""
+def once_replaces(once: bool = True):
+    """An author animation whose `replaces()` answers once and raises if asked again (with
+    `once`; else it answers the same every time): the compile reads each item's replacements
+    once (`replacements.of`), the model's order writer included (the stage C merge read,
+    presence's `_model_order`)."""
     class Once(TL.Animation):
         asked = 0
 
         def replaces(self):
             type(self).asked += 1
-            if type(self).asked > 1:
+            if once and type(self).asked > 1:
                 raise AssertionError("replaces() asked twice in one compile")
             return []
 
@@ -581,4 +582,4 @@ def once_replaces():
 def test_the_model_order_reads_each_items_replacements_once(needs_solver) -> None:
     got = once_replaces().to_wire()
     _model_drew(needs_solver)  # the model drew it, so its order writer ran on the frozen answer
-    assert got == once_replaces()._to_wire(LP.TREE)
+    assert got == once_replaces(once=False).to_wire()  # the wire of an answer that never changes
