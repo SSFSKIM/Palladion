@@ -31,6 +31,13 @@ struct Quiet {
   Quiet() { ir::set_self_check(false); }
   ~Quiet() { ir::set_self_check(was); }
 };
+/// The self-check on for a scope, whatever the run's setting (a fixture whose point is a comparison
+/// the self-check makes).
+struct Checked {
+  bool was = ir::self_check();
+  Checked() { ir::set_self_check(true); }
+  ~Checked() { ir::set_self_check(was); }
+};
 
 /// What one worker did, frame by frame in the order asked: the counters' deltas, and per overlay
 /// step the places of its draws.
@@ -1034,6 +1041,70 @@ TEST(SceneCarry, WorkersRealizeADeepRunsRecordsLateAtOnceFromWhatIsPublished) {
   const RealizedSlots after = o->realized();
   ASSERT_EQ(after.draws, before.draws);  // the same records, at the same addresses
   for (std::size_t r = 0; r < before.draws.size(); ++r) EXPECT_EQ(draw2_encoding(*before.draws[r]), encodings[r]);
+}
+
+/// The deep zoom with every stroke property set away from its default on its 300 squares: StrokeWidth
+/// and StrokeScale (the node's own, under the group's), StrokeOpacity, StrokeColor; every join (a Miter
+/// with limits of 1.5 and 20 against the default 4) and every cap; and a dash with an offset on every
+/// fifth. Its exact draws' widths and reaches (the join's and cap's factors) decide whether each square
+/// is culled, re-based or drawn plain at each step, and the self-check compares every exact stroke read
+/// with one from the whole node.
+std::unique_ptr<Built> stroked_deep_zoom() {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.base(view, P::StrokeScale, expr({s.b.op(eval::ExprOp::Abs, read(s, view, C::Property, 0, P::Scale)).id}));
+  s.tween(view, P::Scale, span(0, 12), constant({20000, 20000, 1}), constant({1, 1, 1}));
+  constexpr S::LineJoin joins[] = {S::LineJoin::Miter, S::LineJoin::Round, S::LineJoin::Bevel};
+  constexpr S::LineCap caps[] = {S::LineCap::Butt, S::LineCap::Round, S::LineCap::Square};
+  for (int k = 0; k < 300; ++k) {
+    S::PathResourceT res;
+    res.data = std::make_unique<S::ResourceRef>(s.ref(unit_square()));
+    S::Path2DT p;
+    p.source.Set(std::move(res));
+    p.join = joins[k % 3];
+    p.cap = caps[(k / 3) % 3];
+    p.miter_limit = k % 2 ? 1.5 : 20;
+    if (k % 5 == 0) {
+      p.dash = std::make_unique<S::DashT>();
+      p.dash->pattern = {0.3, 0.2};
+    }
+    S::NodeKindUnion kind;
+    kind.Set(std::move(p));
+    const auto q = s.add(std::move(kind), view, "StrokedSquare");
+    s.base(q, P::FillColor, constant({0.2, 0.4, 0.8}));
+    s.base(q, P::FillOpacity, constant({k % 4 ? 0.7 : 0.0}));  // a quarter of them stroke only
+    s.base(q, P::StrokeColor, constant({0.9, 0.3, 0.1}));
+    s.base(q, P::StrokeOpacity, constant({0.6}));
+    s.base(q, P::StrokeWidth, constant({0.005 + 0.0001 * (k % 7)}));
+    s.base(q, P::StrokeScale, constant({1.25 + 0.25 * (k % 3)}));
+    if (k % 5 == 0) s.base(q, P::DashOffset, constant({0.1}));
+    s.base(q, P::Scale, constant({0.02, 0.02, 1}));
+    s.base(q, P::Translation, constant({0.01 * (k % 30) - 0.15, 0.01 * (k / 30) - 0.05, 0}));
+  }
+  span.finish(12);
+  return build(s);
+}
+
+/// Every mode against the oracle with the self-check on, each exact stroke read compared with the whole
+/// node's; the squares past the switch, drawn from their exact values, on the deepest frames.
+TEST(SceneCarry, AStrokedDeepZoomDrawsEveryStrokeKindFromItsExactValues) {
+  const auto b = stroked_deep_zoom();
+  ASSERT_TRUE(b);
+  {
+    Checked checked;
+    expect_same("carry-stroked-deep-zoom", *b);
+  }
+  Quiet quiet;
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  ASSERT_EQ(o->counts().carry, OpenCounts::Carry::On) << o->counts().carry_why;
+  Worker w(o);
+  ir::Diagnostics x;
+  ASSERT_TRUE(w.describe(0, 8, x)) << messages(x);
+  EXPECT_GT(w.counts().exact_written, 0u);
 }
 
 /// D19's exact stroke readers (readers.h) call cpp/eval's stroke_width, stroke_reach and

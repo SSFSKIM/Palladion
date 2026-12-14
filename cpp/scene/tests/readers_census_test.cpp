@@ -6,11 +6,14 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <regex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -130,6 +133,139 @@ TEST(ReadersCensus, AChangedCountFailsNamingTheFileAndD19) {
   EXPECT_NE(d[0].find("cpp/eval/src/scene.cpp"), std::string::npos) << d[0];
   // A comment that names a field is no reader.
   EXPECT_EQ(count_tokens(code_of("x = n.world; // n.world\n/* stroke_width( */ y = n.bounds;")), 2u);
+}
+
+// -- the stroke proxy (readers.cpp stroke_node) --------------------------------------------------
+
+/// A function's body in `code` (comments taken out): from the brace after `signature` to its match,
+/// its whitespace collapsed to single spaces; empty when the signature is not found.
+std::string body_of(const std::string& code, const std::string& signature) {
+  const std::size_t at = code.find(signature);
+  if (at == std::string::npos) return {};
+  std::size_t k = code.find('{', at + signature.size());
+  if (k == std::string::npos) return {};
+  std::string out;
+  int depth = 0;
+  for (; k < code.size(); ++k) {
+    const char c = code[k];
+    depth += c == '{' ? 1 : c == '}' ? -1 : 0;
+    const bool space = c == ' ' || c == '\n' || c == '\t' || c == '\r';
+    if (!space) out += c;
+    else if (!out.empty() && out.back() != ' ') out += ' ';
+    if (depth == 0) break;
+  }
+  return out;
+}
+
+std::uint64_t fnv1a(const std::string& s) {
+  std::uint64_t h = 1469598103934665603u;
+  for (unsigned char c : s) h = (h ^ c) * 1099511628211u;
+  return h;
+}
+
+std::string text_of(const fs::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  std::stringstream text;
+  text << in.rdbuf();
+  return code_of(text.str());
+}
+
+/// What a body reads of its node `n`: a property by name (`n[S::PropertyId::StrokeWidth]`) or a field
+/// (`n.stroke_scale`); and the functions it hands `n` to.
+struct NodeReads {
+  std::set<std::string> values, through;
+};
+NodeReads node_reads(const std::string& body) {
+  NodeReads out;
+  static const std::regex access(R"(\bn\s*(\.\s*(\w+)|\[([^\]]*)\]))");
+  for (auto it = std::sregex_iterator(body.begin(), body.end(), access); it != std::sregex_iterator(); ++it) {
+    const std::smatch& m = *it;
+    if (m[2].matched) {
+      out.values.insert(m[2].str());
+    } else {
+      static const std::regex property(R"(PropertyId::(\w+))");
+      std::smatch p;
+      const std::string inside = m[3].str();
+      out.values.insert(std::regex_search(inside, p, property) ? "property " + p[1].str() : "[" + inside + "]");
+    }
+  }
+  static const std::regex call(R"((\w+)\s*\(([^()]*)\))");
+  static const std::regex bare_n(R"((^|[^\w.])n($|[^\w]))");
+  for (auto it = std::sregex_iterator(body.begin(), body.end(), call); it != std::sregex_iterator(); ++it)
+    if (std::regex_search((*it)[2].str(), bare_n)) out.through.insert((*it)[1].str());
+  return out;
+}
+
+/// The three cpp/eval functions the proxy is handed to, by the signature of their definition in
+/// cpp/eval/src/frame_snapshot.cpp, and the hash of each body as the proxy's field list was checked
+/// against it (readers.cpp stroke_node's comment).
+struct EvalFunction {
+  const char* name;
+  const char* signature;
+  std::uint64_t hash;
+};
+constexpr EvalFunction kStrokeFunctions[] = {
+    {"stroke_width", "double stroke_width(const EvaluatedNode& n)", 2988831828522637058u},
+    {"stroke_reach", "double stroke_reach(const SceneEvaluator::Impl& e, const EvaluatedNode& n, std::uint32_t i)",
+     18242379463853137668u},
+    {"drawn_half_extents",
+     "std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const EvaluatedNode& n, std::uint32_t i)",
+     2823019359733423568u},
+};
+
+/// The proxy's trap: the three functions' code as checked (a body changed fails, printing what it now
+/// reads of a node), and what they read of a node, following the calls among them, against what
+/// stroke_node copies into its node. A read through any other function fails, as it is not followed.
+TEST(ReadersCensus, TheStrokeProxyCopiesWhatItsThreeEvalFunctionsReadOfANode) {
+  const fs::path root = PLD_SOURCE_ROOT;
+  const std::string eval = text_of(root / "cpp/eval/src/frame_snapshot.cpp");
+  std::map<std::string, NodeReads> reads;
+  for (const EvalFunction& f : kStrokeFunctions) {
+    const std::string body = body_of(eval, f.signature);
+    ASSERT_FALSE(body.empty()) << f.name << "'s definition was not found in cpp/eval/src/frame_snapshot.cpp as `"
+                               << f.signature << "`: the stroke proxy (readers.cpp stroke_node) is checked again";
+    reads[f.name] = node_reads(body);
+    std::string now;
+    for (const std::string& v : reads[f.name].values) now += " " + v;
+    for (const std::string& t : reads[f.name].through) now += " through " + t;
+    EXPECT_EQ(fnv1a(body), f.hash) << f.name << " changed in cpp/eval/src/frame_snapshot.cpp; it reads of a node:" << now
+                                   << ". Check the stroke proxy (readers.cpp stroke_node) and its list against it, "
+                                      "then set this hash to "
+                                   << fnv1a(body) << "\n" << body;
+  }
+  std::set<std::string> read;
+  for (const auto& [name, r] : reads) {
+    read.insert(r.values.begin(), r.values.end());
+    for (const std::string& t : r.through)
+      EXPECT_TRUE(reads.contains(t)) << name << " hands the node to " << t << ", which this census does not follow";
+  }
+  const std::string proxy = body_of(text_of(root / "cpp/scene/src/readers.cpp"),
+                                    "const eval::EvaluatedNode& stroke_node(const NodeRef& r)");
+  ASSERT_FALSE(proxy.empty()) << "readers.cpp's stroke_node was not found";
+  std::set<std::string> copied;
+  static const std::regex field(R"(\bn\.(\w+)\s*(\[([^\]]*)\])?\s*=[^=])");
+  static const std::regex property(R"(PropertyId::(\w+))");
+  for (auto it = std::sregex_iterator(proxy.begin(), proxy.end(), field); it != std::sregex_iterator(); ++it) {
+    std::smatch p;
+    const std::string index = (*it)[3].str();
+    copied.insert((*it)[1].str() == "properties" && std::regex_search(index, p, property) ? "property " + p[1].str()
+                                                                                         : (*it)[1].str());
+  }
+  EXPECT_EQ(copied, read) << "the stroke proxy (readers.cpp stroke_node) copies other values than its three cpp/eval "
+                             "functions read of a node";
+  EXPECT_EQ(read, (std::set<std::string>{"property StrokeWidth", "stroke_scale"}));
+}
+
+TEST(ReadersCensus, AStrokeFunctionReadingAnotherValueOfANodeFailsTheProxysTrap) {
+  const std::string held = "{ return n[S::PropertyId::StrokeWidth][0] * n.stroke_scale; }";
+  const std::string changed = "{ return n[S::PropertyId::StrokeWidth][0] * n.stroke_scale * n.opacity; }";
+  EXPECT_NE(fnv1a(held), fnv1a(changed));
+  EXPECT_EQ(node_reads(held).values, (std::set<std::string>{"property StrokeWidth", "stroke_scale"}));
+  EXPECT_EQ(node_reads(changed).values, (std::set<std::string>{"opacity", "property StrokeWidth", "stroke_scale"}));
+  // Handed on: `e.nodes[i]` is no read of the node, and a call with `n` among its arguments is.
+  const NodeReads r = node_reads("{ const NodePrep& p = e.nodes[i]; return f32(stroke_width(n)) + g(e, n, i); }");
+  EXPECT_TRUE(r.values.empty());
+  EXPECT_EQ(r.through, (std::set<std::string>{"g", "stroke_width"}));
 }
 
 TEST(ReadersCensus, DISABLED_PrintTable) {

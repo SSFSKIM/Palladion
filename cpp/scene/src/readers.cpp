@@ -1,9 +1,11 @@
 // The readers' accessors (readers.h): the abort that names an inexact read (D19's first trap).
 #include "readers.h"
 
+#include <array>
 #include <bit>
 #include <cstdio>
 #include <cstdlib>
+#include <type_traits>
 
 namespace palladion::scene::detail {
 
@@ -44,19 +46,44 @@ eval::EvaluatedNode with_exact(const NodeRef& r) {
 
 namespace {
 
-/// What the three cpp/eval functions read of a node, at this code: eval::stroke_width (frame_snapshot.cpp)
-/// reads `properties[StrokeWidth][0]` and `stroke_scale`; eval::stroke_reach reads the node only through
-/// stroke_width (its join, miter limit and cap are the preparation's, `e.nodes[i]`); and
-/// eval::drawn_half_extents only through stroke_reach (and `e.frame_size`). So a node holding those two
-/// values, every other one never read, gives their results. One per thread, valid until this thread's next
-/// call. A change in cpp/eval that reads another value of the node fails
-/// SceneCarry.TheExactStrokeReadersReadOnlyAStrokeWidthAndAStrokeScaleOfANode by name, and the self-check
-/// (ExactValues::check) at every such read.
+/// What the three cpp/eval functions read of an eval::EvaluatedNode, at this code (cpp/eval/src/frame_snapshot.cpp):
+/// - eval::stroke_width (line 1041): `n[S::PropertyId::StrokeWidth][0]` and `n.stroke_scale`;
+/// - eval::stroke_reach (lines 1019-1034): the node only through stroke_width(n) (line 1029); its join, miter
+///   limit and cap are the preparation's, `e.nodes[i]`;
+/// - eval::drawn_half_extents (lines 1015-1017): the node only through stroke_reach (and `e.frame_size`).
+/// No other field of the node: world, local, visible, opacity, embedding, domain, geometry, bounds,
+/// local_bounds and every other property are never read. So a node holding those two values gives their
+/// results. One per thread, valid until this thread's next call.
+///
+/// Three traps hold this list. ReadersCensus.TheStrokeProxyCopiesWhatItsThreeEvalFunctionsReadOfANode reads
+/// the three functions' code and this one's: it fails when a function's code changes (a hash of each) or
+/// when what they read of a node and what this copies differ. evaluated_node_shape (below) fails the build
+/// when the node's fields change. The self-check (ExactValues::check) compares every read with a whole
+/// copy's, and SceneCarry.AStrokedDeepZoomDrawsEveryStrokeKindFromItsExactValues sets every stroke
+/// property under it.
 const eval::EvaluatedNode& stroke_node(const NodeRef& r) {
   thread_local eval::EvaluatedNode n;
   n.properties[std::size_t(schema::PropertyId::StrokeWidth)] = r.n[schema::PropertyId::StrokeWidth];
   n.stroke_scale = r.x->stroke_scale;
   return n;
+}
+
+/// The shape trap: eval::EvaluatedNode's fields bound in order, each by its type. A field added, removed,
+/// reordered or retyped fails this build; stroke_node's list above is then checked again.
+[[maybe_unused]] void evaluated_node_shape(const eval::EvaluatedNode& n) {
+  const auto& [world, local, properties, visible, opacity, stroke_scale, embedding, domain, geometry, bounds,
+               local_bounds] = n;
+  static_assert(std::is_same_v<decltype(world), const eval::Mat4>);
+  static_assert(std::is_same_v<decltype(local), const eval::Mat4>);
+  static_assert(std::is_same_v<decltype(properties), const std::array<std::array<double, 4>, eval::kPropertyCount>>);
+  static_assert(std::is_same_v<decltype(visible), const bool>);
+  static_assert(std::is_same_v<decltype(opacity), const double>);
+  static_assert(std::is_same_v<decltype(stroke_scale), const double>);
+  static_assert(std::is_same_v<decltype(embedding), const schema::Embedding>);
+  static_assert(std::is_same_v<decltype(domain), const schema::RadiometricDomain>);
+  static_assert(std::is_same_v<decltype(geometry), const eval::NodeGeometry>);
+  static_assert(std::is_same_v<decltype(bounds), const eval::Bounds>);
+  static_assert(std::is_same_v<decltype(local_bounds), const eval::Bounds>);
 }
 
 [[noreturn]] void stroke_differs(const NodeRef& r, const char* what) {
