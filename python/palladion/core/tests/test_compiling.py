@@ -102,7 +102,15 @@ def every_node_class() -> list[type]:
         c = todo.pop()
         out.append(c)
         todo.extend(c.__subclasses__())
-    return [c for c in out if not c.__name__.startswith("_")]
+    # A subclass a test defines in its body outlives the test (`__subclasses__` holds it until
+    # it is collected), so which classes are alive depends on the test order: only the
+    # package's own classes count, not a private one or one defined in a test module.
+    return [c for c in out if not c.__name__.startswith("_") and not _in_a_test(c)]
+
+
+def _in_a_test(cls: type) -> bool:
+    mod = cls.__module__
+    return ".tests." in mod or mod.rsplit(".", 1)[-1].startswith("test_")
 
 
 def one_of(cls: type) -> N.Node:
