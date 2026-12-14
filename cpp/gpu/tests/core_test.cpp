@@ -50,12 +50,12 @@ struct Fixture {
         EXPECT_EQ(t->lifetimeViolations(), 0u) << t->lastLifetimeViolation();
         EXPECT_EQ(detail::budgetUnderruns(t->device()), 0u) << "a budget was credited past what it had charged";
     }
-    explicit Fixture(DeviceClass c = DeviceClass::VulkanCore, DeviceOptions o = {}) {
+    explicit Fixture(DeviceClass c = DeviceClass::VulkanCore, DeviceOptions o = {}, bool reclaimThread = false) {
         if (!o.budgets.frame) o.budgets.frame = 64 * KiB;
         if (!o.budgets.resident) o.budgets.resident = 64 * KiB;
         if (!o.budgets.derived) o.budgets.derived = 64 * KiB;
         if (!o.budgets.surface) o.budgets.surface = 64 * KiB;
-        o.reclaimThread = false;  // the reclaim step runs only where a test calls Device::reclaim
+        o.reclaimThread = reclaimThread;  // by default the reclaim step runs only where a test calls Device::reclaim
         t = TraceDevice::create(c, o);
     }
     Device& d() { return t->device(); }
@@ -3345,10 +3345,11 @@ TEST(Errors, TheDevicesVerdictAndALostDevice) {
     EXPECT_EQ(f.d().errorCount(), 2u);
 }
 
-// A lost device fails what was outstanding, and the native lists those submissions held go once the core has failed
-// them, with no lock of the backend's held (a list's destructor takes it: under the lock this hangs or aborts). A wait
-// on a mark made after the loss returns.
-TEST(Errors, ALostDeviceDropsTheNativeListsOfWhatWasOutstandingOutsideItsOwnLock) {
+// A lost device fails what was outstanding, and keeps the native lists those submissions held until it closes (gpu.h,
+// Device::wait: nothing let go after a loss goes before the close); at the close they go with no lock of the backend's
+// held (a list's destructor takes it: under the lock this hangs or aborts). A wait on a mark made after the loss
+// returns. Before the loss rule this case asserted the lists went at the loss itself.
+TEST(Errors, ALostDeviceKeepsTheNativeListsOfWhatWasOutstandingUntilItClosesAndDropsThemOutsideItsOwnLock) {
     Fixture f;
     Builder b;
     b.compute({{b.scratch(), W, kStageCompute}});
@@ -3356,15 +3357,51 @@ TEST(Errors, ALostDeviceDropsTheNativeListsOfWhatWasOutstandingOutsideItsOwnLock
     const PassGraph g = b.build();
     std::vector<Serial> serials;
     for (int i = 0; i < 3; ++i) serials.push_back(f.submitAll(f.record(f.admit(), g)));  // only the submissions hold
-    ASSERT_GT(f.t->nativeListsAlive(), 0u) << "nothing native is held: the case is vacuous";
+    const uint64_t held = f.t->nativeListsAlive();
+    ASSERT_GT(held, 0u) << "nothing native is held: the case is vacuous";
     std::vector<Outcome> got;
     for (Serial x : serials) f.d().onComplete(x, [&](const Completion& c) { got.push_back(c.outcome); });
     f.t->lose("VK_ERROR_DEVICE_LOST");
     EXPECT_EQ(got, (std::vector<Outcome>{Outcome::Failed, Outcome::Failed, Outcome::Failed}));
-    EXPECT_EQ(f.t->nativeListsAlive(), 0u) << "a lost submission's native lists outlived the loss";
+    EXPECT_EQ(f.t->nativeListsAlive(), held) << "a lost submission's native lists went before the device closed";
     EXPECT_TRUE(f.t->submitted().empty());
     EXPECT_NO_THROW(f.d().wait(f.d().mark()));
     for (Serial x : serials) EXPECT_THROW(f.d().wait(x), SubmissionFailed);
+}
+
+// After a loss nothing comes back and nothing is lent again (gpu.h, Device::wait): an admission answers never at once,
+// a waiter for room is called at once, staging and stream memory are refused, and what is let go is parked (the
+// device's live memory does not fall, and the reclaim step frees none of it) until the close.
+TEST(Errors, ALostDeviceAdmitsNothingCallsWaitersAtOnceRefusesStagingAndStreamAndParksWhatIsLetGo) {
+    Fixture f;
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 4 * KiB, {}, "component"}}, "let go");
+    ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
+    auto range = f.d().allocate(f.d().residentBudget(), 4 * KiB, "range");
+    ASSERT_NE(range->state(), RangeState::Refused);
+    auto fr = f.admit(8 * KiB, 4 * KiB);
+    ASSERT_TRUE(fr);
+    ASSERT_FALSE(fr->stream(0, 256).empty()) << "no stream memory before the loss: the case is vacuous";
+    f.t->lose("VK_ERROR_DEVICE_LOST");
+    Reservation r;
+    r.scratch = 8 * KiB;
+    const Admission a = f.d().admit(f.d().frameBudget(), r);
+    EXPECT_FALSE(a.frame);
+    EXPECT_TRUE(a.never) << "an admission waited on a lost device: " << a.what;
+    EXPECT_NE(a.what.find("lost"), std::string::npos) << a.what;
+    bool called = false;
+    f.d().frameBudget().whenRoom(f.d().frameBudget().roomEpoch(), [&] { called = true; });
+    EXPECT_TRUE(called) << "a waiter for room on a lost device was not called at once";
+    auto staged = f.d().stage(range);
+    EXPECT_TRUE(staged->bytes().empty()) << "a lost device staged bytes";
+    EXPECT_TRUE(fr->stream(1, 256).empty()) << "a lost device gave stream memory";
+    const uint64_t live = f.t->liveBytes();
+    p.reset();
+    range.reset();
+    fr->release();
+    fr.reset();
+    ASSERT_TRUE(f.d().reclaim());
+    EXPECT_EQ(f.t->liveBytes(), live) << "memory let go after the loss was freed before the close";
+    EXPECT_GT(detail::coreOf(f.d()).reclaimStats().retired, 0u) << "nothing parked";
 }
 
 // A validation message raised as the device closes, after the core has gone (vkDestroyDevice's own findings), reaches
@@ -3391,8 +3428,9 @@ TEST(Errors, ASubmissionArrivingAfterALossIsFailedNeverRun) {
     b.compute({{b.scratch(), W, kStageCompute}});
     const PassGraph g = b.build();
     f.submitAll(f.record(f.admit(), g));
+    auto late = f.record(f.admit(), g);  // admitted before the loss: a lost device admits nothing
     f.t->lose("VK_ERROR_DEVICE_LOST");
-    const Serial after = f.submitAll(f.record(f.admit(), g));
+    const Serial after = f.submitAll(late);
     ASSERT_NE(after, 0u);
     Outcome seen = Outcome::Completed;
     std::string what;
@@ -4385,6 +4423,53 @@ TEST(FramePool, MemoryTheBackendStillHoldsIsMemoryThatCanComeBack) {
     a = f.d().admit(derived, want);
     EXPECT_TRUE(a.frame) << a.what;
     if (a.frame) a.frame->release();
+}
+
+// A free the backend held comes due when its submission is delivered: the reclaim thread frees it then, though
+// frames are still in flight (no idle point), and a waiter for room is called. Before, a due held free waited for
+// the next idle point.
+TEST(FramePool, AHeldFreeComesDueAndIsFreedWhileFramesAreInFlight) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB, o.budgets.resident = 64 * MiB, o.budgets.derived = 64 * MiB;
+    o.reclaimIdleMs = 60'000;  // no idle step inside the case: only a due held free can wake the step
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 2 * MiB, {}, "component"}}, "held");
+    ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto f1 = f.admit();
+    const Serial s1 = f.submitAll(f.record(f1, g));
+    auto f2 = f.admit();
+    const Serial s2 = f.submitAll(f.record(f2, g));  // stays in flight to the end: no idle point
+    ASSERT_TRUE(s1 && s2);
+    f1->release(), f2->release();
+    f1.reset(), f2.reset();
+    f.t->holdFrees(s1);
+    p.reset();  // frames are in flight: to the retire list
+    f.t->capMemory(f.t->liveBytes());
+    Budget& derived = f.d().derivedBudget();
+    Reservation want;
+    want.scratch = 1 * MiB;
+    const uint64_t runs = detail::coreOf(f.d()).reclaimStats().runs;
+    const Admission a = f.d().admit(derived, want);  // the device refuses: pressure, and the step asks the backend
+    ASSERT_FALSE(a.frame);
+    ASSERT_FALSE(a.never) << a.what;
+    std::atomic<bool> room{false};
+    derived.whenRoom(a.roomEpoch, [&] { room = true; });
+    auto waitFor = [](auto pred) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!pred() && std::chrono::steady_clock::now() < until)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return pred();
+    };
+    ASSERT_TRUE(waitFor([&] { return detail::coreOf(f.d()).reclaimStats().runs > runs && f.t->heldFrees() >= 1; }))
+        << "the reclaim thread did not ask the backend to free it";
+    ASSERT_FALSE(room.load()) << "room reported for memory the backend still holds";
+    ASSERT_EQ(detail::coreOf(f.d()).reclaimStats().retired, 1u);
+    ASSERT_TRUE(f.t->complete(s1));  // s2 is still in flight
+    EXPECT_TRUE(waitFor([&] { return room.load(); })) << "a due held free waited for an idle point";
+    EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().retired, 0u);
 }
 
 // Frame-local textures stay placed between frames: a slot's image is kept where it sits in its chunk and bound again by

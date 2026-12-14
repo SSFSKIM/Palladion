@@ -271,8 +271,25 @@ struct MtlTex {
     bool resident = false;  // in the residency set on its own (not placed in a heap, not memoryless)
 };
 
+// After a loss, a pipeline let go is not released: its objects are parked here until the backend's teardown releases
+// them (the queue may still run work that uses it).
+struct MtlPipeYard {
+    std::mutex m;
+    bool lost = false;
+    std::vector<id> parked;
+};
+
 class MtlPipe final : public Pipeline {
 public:
+    ~MtlPipe() override {
+        if (!yard) return;
+        std::lock_guard<std::mutex> l(yard->m);
+        if (!yard->lost) return;
+        if (compute) yard->parked.push_back(compute);
+        if (render) yard->parked.push_back(render);
+        if (depth) yard->parked.push_back(depth);
+    }
+    std::shared_ptr<MtlPipeYard> yard;
     const std::string& label() const override { return label_; }
     const ShaderModule& module() const override { return *module_; }
     uint32_t groupThreads() const override {
@@ -577,9 +594,13 @@ private:
         Inject inject = Inject::None;  // testing: the error its feedback is taken to carry (armNext)
         bool committed = false;        // false: made after the device was lost, so never committed
     };
-    // A lost device's flights whose work may still run (an injected loss): kept, nothing of theirs given back, until
-    // the shared event shows them ended (reap). The completion thread's alone, and the close's after it is joined.
+    // After a loss nothing native is released or returned to a pool until teardown: a lost device's flights, kept
+    // whole (the graveyard), and what giveBack and the pipelines would give back (lostParked). The close waits for the
+    // queue once, up to the feedback's bound (reap), and releases all of it in one place. The graveyard is the
+    // completion thread's alone, and the close's after it is joined; `lostParked` is under m.
     std::vector<Flight> graveyard;
+    std::vector<id> lostParked;
+    std::shared_ptr<MtlPipeYard> yard = std::make_shared<MtlPipeYard>();
     void retire(Flight&&);   // gives a finished flight's pieces back, or keeps it in the graveyard; no lock held
     void reap(bool wait);    // gives back the graveyard's ended flights (all of them, after a bounded wait, if `wait`)
     void lose(const std::string& what);  // the completion thread's, on a feedback that means the device is lost
@@ -797,10 +818,16 @@ MtlBackend::~MtlBackend() {
             }
         }
         // Released inside this pool: their deallocation autoreleases. The removals still held (item G) go first: no
-        // submission is left to complete, and the set goes below.
+        // submission is left to complete, and the set goes below. Then what a loss parked, after reap's wait.
         removing.clear();
         removed.clear();
         parked.clear();
+        lostParked.clear();
+        {
+            std::lock_guard<std::mutex> yl(yard->m);
+            yard->parked.clear();
+            yard->lost = false;  // a pipeline that outlives the backend is released by its owner, as before
+        }
         mems.clear();
         textures.clear();
         libraries.clear();
@@ -927,6 +954,10 @@ bool MtlBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out)
 
 Serial MtlBackend::free(const Allocation& a) {
     Pool pool;
+    {
+        std::lock_guard<std::mutex> l(m);
+        if (lost) return kHeldUntilTeardown;  // after a loss nothing is released before the close
+    }
     if (a.texture) {
         std::unique_ptr<MtlTex> t;
         {
@@ -1010,6 +1041,7 @@ Serial MtlBackend::unplaceTexture(uint64_t id) {
     Pool pool;
     std::unique_ptr<MtlTex> t;  // released outside the lock
     std::lock_guard<std::mutex> l(m);
+    if (lost) return kHeldUntilTeardown;  // after a loss nothing is released before the close
     auto it = textures.find(id);
     if (it == textures.end()) return 0;
     t = std::move(it->second);
@@ -1138,6 +1170,7 @@ std::shared_ptr<Pipeline> MtlBackend::computePipeline(const ComputePipelineDesc&
         return nullptr;
     }
     auto p = std::make_shared<MtlPipe>();
+    p->yard = yard;
     p->module_ = d.module, p->label_ = d.label, p->compute = s;
     p->threads = MTLSizeMake(e->threads[0], e->threads[1], e->threads[2]);
     p->slots = entrySlots(*e);
@@ -1216,6 +1249,7 @@ std::shared_ptr<Pipeline> MtlBackend::renderPipeline(const RenderPipelineDesc& d
         dd.depthWriteEnabled = d.depthWrite;
     }
     auto p = std::make_shared<MtlPipe>();
+    p->yard = yard;
     p->module_ = d.module, p->label_ = d.label, p->render = s;
     p->depth = [device newDepthStencilStateWithDescriptor:dd];
     p->slots = entrySlots(*ve) | (fe != mod.entries.end() ? entrySlots(*fe) : 0u);
@@ -1272,6 +1306,13 @@ void MtlBackend::giveBack(id<MTL4CommandAllocator> a, std::vector<Piece>& pieces
                           std::vector<id<MTLBuffer>>& chunks) {
     std::lock_guard<std::mutex> l(m);
     if (dropGives) return;  // the close, after a lost device's work did not signal: released by their holders, not kept
+    if (lost) {  // after a loss nothing goes back to be used again: parked until the close
+        if (a) lostParked.push_back(a);
+        for (Piece& p : pieces) lostParked.push_back(p.cmd);
+        if (t) lostParked.push_back(t);
+        for (id<MTLBuffer> c : chunks) lostParked.push_back(c);
+        return;
+    }
     if (a) freeAllocators.give(a);
     for (Piece& p : pieces) {
         recycledUncommitted += !p.committed;  // testing (testkit::commandBuffersRecycledUncommitted): stays 0
@@ -2050,7 +2091,13 @@ void MtlBackend::complete() {
 }
 
 void MtlBackend::retire(Flight&& done) {
-    if (done.committed && event.signaledValue < done.serial) {  // its work may still run: nothing of it is reused
+    bool isLost;
+    {
+        std::lock_guard<std::mutex> l(m);
+        isLost = lost;
+    }
+    // After a loss, kept whole until teardown; before, kept while its work may still run: nothing of it is reused.
+    if (isLost || (done.committed && event.signaledValue < done.serial)) {
         graveyard.push_back(std::move(done));
         return;
     }
@@ -2062,6 +2109,10 @@ void MtlBackend::retire(Flight&& done) {
 
 void MtlBackend::reap(bool wait) {
     if (graveyard.empty()) return;
+    if (!wait) {  // after a loss nothing is given back before the close
+        std::lock_guard<std::mutex> l(m);
+        if (lost) return;
+    }
     if (wait) {  // the close: a lost device's work is waited for once, up to the feedback's bound
         Serial last = 0;
         for (const Flight& x : graveyard) last = std::max(last, x.serial);
@@ -2112,6 +2163,10 @@ void MtlBackend::lose(const std::string& what) {
         std::lock_guard<std::mutex> l(m);
         lost = true, lostWhat = what;
         doneSerial = lastSubmitted.load(std::memory_order_relaxed);
+        {
+            std::lock_guard<std::mutex> yl(yard->m);
+            yard->lost = true;
+        }
         gone.swap(flights);
         for (const Flight& x : gone) abandon(x.serial);
     }

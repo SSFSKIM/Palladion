@@ -1189,6 +1189,7 @@ public:
         // delivered (kHeldUntilTeardown: not before the device closes). 0: free it at the next step.
         Serial after = 0;
         BudgetImpl* pool = nullptr;  // a frame pool's chunk: its root, whose pool counts the chunk until it is freed
+        bool staging = false;        // an idle staging buffer: counted in stagingHeld_ until it is freed
     };
     bool allocateNow(MemKind k, SlotKind kind, uint64_t bytes, const TextureDesc& t, Allocation& out) {
         const bool ok = kind == SlotKind::Bytes ? backend_->allocate(k, bytes, out) : backend_->allocateTexture(k, t, out);
@@ -1212,10 +1213,31 @@ public:
     void keepHeld(const Retired& r);
     void freeAlloc(const Allocation& a) { retire({a}); }
     bool freesHere() const { return role() == Role::Other && framesInFlight_ == 0; }
-    // The backend calls, in order: objects, entries, then memory. What the backend still held comes back, each with
-    // its `after`, for the retire list.
+    // The backend calls, in order: objects, entries, then memory. Each entry comes back, in order, with what the
+    // backend still holds of it and its `after` (0: all of it freed). After a loss nothing is asked: all of it comes
+    // back held until teardown.
     std::vector<Retired> freeNow(const std::vector<Retired>& rs);
     bool takeable(const Retired& r) const { return r.after <= delivered_; }  // under the lock
+    // Under the lock: an entry the backend held whose serial has been delivered (the step frees it now, idle or not).
+    bool dueHeldLocked() const {
+        if (lost_.load()) return false;  // nothing is freed after a loss
+        for (const Retired& r : retired_)
+            if (r.after && r.after != kHeldUntilTeardown && r.after <= delivered_) return true;
+        return false;
+    }
+    // Under the lock: a chunk of `root`'s pool the backend still holds, which can come back.
+    bool heldChunkLocked(const BudgetImpl* root) const {
+        for (const Retired& r : retired_)
+            if (r.pool == root && r.after != kHeldUntilTeardown) return true;
+        return false;
+    }
+    // After a loss, nothing native is freed or returned to a pool for reuse until teardown (gpu.h, Device::wait):
+    // what is let go is parked on the retire list, held until teardown. Set under the lock before backendLost pumps.
+    std::atomic<bool> lost_{false};
+    void park(Retired r) {  // under the lock
+        r.after = kHeldUntilTeardown;
+        retired_.push_back(r);
+    }
     void notePressure() {
         pressure_ = true;
         reclaimCv_.notify_all();
@@ -1353,6 +1375,9 @@ public:
     // The reclaim step's state (under the lock).
     std::vector<Retired> retired_;
     Serial heldNext_ = 0;  // the smallest `after` of what the backend held (0: none): its delivery wakes the reclaim step
+    // Frees taken off the lists and not yet published (a reclaim step's, an owner's at an idle point): memory that can
+    // come back (canComeBack) while their lock is let go.
+    uint64_t freesInProgress_ = 0;
     std::multimap<std::pair<int, uint64_t>, Allocation> spare_;  // idle staging and kept resident ranges, by (kind, bytes)
     uint64_t stagingHeld_ = 0, stagingIdle_ = 0, stagingMade_ = 0, stagingReused_ = 0;
     std::unordered_map<uint64_t, std::vector<KeptImage>> keptImages_;
@@ -1449,6 +1474,7 @@ uint64_t BudgetImpl::roomEpoch() const {
 void BudgetImpl::whenRoom(uint64_t since, std::function<void()> fn) {
     DeviceLock l(dev_->m_);
     if (dev_->m_.closing()) dev_->m_.defer(std::move(fn));  // discarded: a closing device calls no waiter
+    else if (dev_->lost_.load()) dev_->m_.defer(std::move(fn));  // lost: at once (its admission says never)
     else if (epochLocked() == since) room_.push_back(std::move(fn)), ++root()->waitersInTree_;
     else dev_->m_.defer(std::move(fn));  // room came back since the refusal: called once this call unlocks
 }
@@ -1632,7 +1658,7 @@ std::span<std::byte> FrameImpl::stream(uint32_t key, uint64_t bytes) {
 
 std::span<std::byte> FrameImpl::streamOnce(uint32_t key, uint64_t bytes, Growth* need) {
     DeviceLock l(dev_->m_);
-    if (released_) return {};
+    if (released_ || dev_->lost_.load()) return {};  // a lost device gives no stream memory
     auto it = streams.find(key);
     Block* cur = it == streams.end() ? nullptr : it->second;
     // The current region when it is large enough; else a new one. A region no recording holds moves (it is
@@ -2909,7 +2935,7 @@ DeviceImpl::~DeviceImpl() {
     for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) {
         for (const auto& c : b->pool.idle.takeAll()) all.push_back({c.alloc});
     }
-    freeNow(all);  // what the backend still holds (after a lost device) it destroys at its own teardown
+    freeNow(all);  // after a loss this frees nothing: the backend destroys what it holds at its own teardown
     // The core's state goes now: what the backend reports from here (a validation layer's findings at its own close)
     // reaches no core.
     backend_->core = nullptr;
@@ -2941,8 +2967,9 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
     }
     // At the bound: an idle chunk of the kind that holds it serves in place, the smallest.
     if (p.idle.takeAtLeast(kind, size, c)) return take();
-    // Else the caller waits for room; the reclaim step frees idle chunks of other kinds and sizes.
-    if (!p.idle.empty()) notePressure();
+    // Else the caller waits for room; the reclaim step frees idle chunks of other kinds and sizes, and the chunks of
+    // this pool the backend still holds once they are due.
+    if (!p.idle.empty() || heldChunkLocked(root)) notePressure();
     return false;
 }
 
@@ -2965,6 +2992,14 @@ bool DeviceImpl::makeChunk(const Growth& g) {
 
 void DeviceImpl::giveChunk(BudgetImpl* root, const Allocation& a, bool fresh) {
     if (!a.id) return;
+    if (lost_.load()) {  // not lent again: parked with the images kept in it, still the pool's
+        std::vector<Retired> images;
+        retireImagesOf(a.id, images);
+        for (const Retired& i : images) park(i);
+        Retired c{a};
+        c.pool = root;
+        return park(c);
+    }
     root->pool.idle.push(a, fresh);
     if (idleLocked()) reclaimCv_.notify_all();
 }
@@ -3028,6 +3063,11 @@ bool DeviceImpl::takeStaging(uint64_t size, Allocation& out) {
 
 void DeviceImpl::giveStaging(const Allocation& a) {
     if (!a.id) return;
+    if (lost_.load()) {  // not handed out again: parked, still held
+        Retired x{a};
+        x.staging = true;
+        return park(x);
+    }
     spare_.emplace(std::make_pair(int(MemKind::Staging), a.bytes), a);
     stagingIdle_ += a.bytes;
     if (idleLocked()) reclaimCv_.notify_all();
@@ -3037,16 +3077,21 @@ void DeviceImpl::giveStaging(const Allocation& a) {
 
 void DeviceImpl::retire(Retired r) {
     if (!r.alloc.id && !r.placed && r.entry == kNoTableIndex) return;
+    if (lost_.load()) return park(r);
     // At an idle point an owner's drop is freed at once, but once its hold of the lock is released (a freeing driver call
     // runs under no lock of the layer's): deferred like a callback. A closing device runs nothing deferred, so its are
     // kept below and freed by the destructor.
-    if (freesHere() && !m_.closing())
+    if (freesHere() && !m_.closing()) {
+        ++freesInProgress_;  // counted as able to come back until it is published
         return m_.defer([this, r] {
-            const std::vector<Retired> held = freeNow({r});
-            if (held.empty()) return;
+            const std::vector<Retired> left = freeNow({r});
             DeviceLock l(m_);
-            for (const Retired& h : held) keepHeld(h);
+            --freesInProgress_;
+            if (left[0].after) return keepHeld(left[0]);
+            // Memory came back: a waiter that counted it may retry.
+            for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) b->roomCameBack();
         });
+    }
     if (r.alloc.id && !r.alloc.texture && r.alloc.kind == MemKind::Resident && r.entry == kNoTableIndex) {
         spare_.emplace(std::make_pair(int(MemKind::Resident), r.alloc.bytes), r.alloc);
     } else {
@@ -3058,6 +3103,10 @@ void DeviceImpl::retire(Retired r) {
 std::vector<DeviceImpl::Retired> DeviceImpl::freeNow(const std::vector<Retired>& rs) {
     RoleScope role_(Role::Reclaiming);
     std::vector<Retired> left = rs;  // each one's parts the backend still holds
+    if (lost_.load()) {
+        for (Retired& r : left) r.after = kHeldUntilTeardown;
+        return left;
+    }
     for (Retired& r : left) r.after = 0;  // asked again now: only this answer counts
     for (Retired& r : left)
         if (r.placed) {
@@ -3073,19 +3122,19 @@ std::vector<DeviceImpl::Retired> DeviceImpl::freeNow(const std::vector<Retired>&
             if (!s) r.alloc = {};
         }
     backend_->reclaim();
-    std::vector<Retired> held;
-    for (const Retired& r : left)
-        if (r.after) held.push_back(r);
-    return held;
+    return left;
 }
 
 // Under the lock: what the backend still held goes back on the retire list, asked again once its `after` is delivered.
 void DeviceImpl::keepHeld(const Retired& r) {
     retired_.push_back(r);
-    if (r.after != kHeldUntilTeardown && (!heldNext_ || r.after < heldNext_)) heldNext_ = r.after;
+    if (r.after == kHeldUntilTeardown) return;
+    if (r.after <= delivered_) return reclaimCv_.notify_all();  // already due: the step frees it, idle or not
+    if (!heldNext_ || r.after < heldNext_) heldNext_ = r.after;
 }
 
 bool DeviceImpl::reclaimWorkLocked() const {
+    if (lost_.load()) return false;  // nothing is freed after a loss
     if (pressure_) return true;
     for (const Retired& r : retired_)
         if (takeable(r)) return true;
@@ -3109,10 +3158,15 @@ void DeviceImpl::reclaimStep(bool idle) {
         DeviceLock l(m_);
         const bool pressure = std::exchange(pressure_, false);
         idle = idle && idleLocked();
-        // What the backend still holds stays (Retired::after) until its serial is delivered.
-        for (auto it = retired_.begin(); it != retired_.end();)
-            if (takeable(*it)) todo.push_back(*it), it = retired_.erase(it);
-            else ++it;
+        if (lost_.load()) {  // nothing is freed after a loss: what is let go stays parked until teardown
+            ++reclaimRuns_;
+            if (idle) idleStepDone_ = true;
+            return;
+        }
+        // What the backend still holds stays (Retired::after) until its serial is delivered: one pass.
+        std::vector<Retired> stay;
+        for (Retired& r : retired_) (takeable(r) ? todo : stay).push_back(r);
+        retired_.swap(stay);
         // Idle chunks: all under pressure; at an idle point those beyond the floor (the most recently used stay).
         if (pressure || idle)
             for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) {
@@ -3141,33 +3195,37 @@ void DeviceImpl::reclaimStep(bool idle) {
                     ++it;
                     continue;
                 }
-                if (a.kind == MemKind::Staging) stagingIdle_ -= a.bytes, stagingHeld_ -= a.bytes;
+                Retired x{a};
+                if (a.kind == MemKind::Staging) stagingIdle_ -= a.bytes, x.staging = true;  // held until it is freed
                 it = spare_.erase(it);
-                todo.push_back({a});
+                todo.push_back(x);
             }
         }
         pressureStep = pressure;
+        if (!todo.empty()) ++freesInProgress_;
     }
     // Images before the chunks they sit in, entries, then memory (freeNow's order), outside the lock.
-    std::vector<Retired> held;
-    if (!todo.empty()) held = freeNow(todo);
+    std::vector<Retired> left;
+    if (!todo.empty()) left = freeNow(todo);
     {
         DeviceLock l(m_);
+        if (!todo.empty()) --freesInProgress_;
         // Only what was freed counts and makes room: what the backend still holds goes back on the retire list, and a
-        // pool's chunk stays counted in its pool until it is freed.
+        // pool's chunk (an idle staging buffer) stays counted in its pool until it is freed.
         uint64_t freed = 0;
-        for (const Retired& r : todo) {
-            const bool kept = std::any_of(held.begin(), held.end(), [&](const Retired& h) {
-                return (r.alloc.id && h.alloc.id == r.alloc.id) || (r.placed && h.placed == r.placed);
-            });
-            if (kept) continue;
+        for (size_t i = 0; i < todo.size(); ++i) {
+            const Retired& r = todo[i];
+            if (left[i].after) {
+                keepHeld(left[i]);
+                continue;
+            }
             ++freed;
             if (r.pool) {
                 FramePool& p = r.pool->pool;
                 p.held -= r.alloc.bytes, --p.chunks, ++p.freed, p.textureFreed += r.alloc.kind == MemKind::Textures;
             }
+            if (r.staging) stagingHeld_ -= r.alloc.bytes;
         }
-        for (const Retired& h : held) keepHeld(h);
         (pressureStep ? pressureFrees_ : idleFrees_) += freed;
         ++reclaimRuns_;
         if (idle) idleStepDone_ = true;
@@ -3181,7 +3239,7 @@ void DeviceImpl::reclaimStep(bool idle) {
 void DeviceImpl::reclaimLoop() {
     DeviceUniqueLock l(m_);
     while (!stopping_) {
-        if (pressure_) {
+        if (pressure_ || dueHeldLocked()) {  // a held free that is due runs now, idle or not
             const bool idle = idleLocked();
             l.unlock();
             l.runTaken();
@@ -3318,6 +3376,12 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
         out.what = foreign(budget);
         return out;
     }
+    if (lost_.load()) {  // a lost device admits nothing, and nothing will come back to wait for
+        Admission out;
+        out.never = true;
+        out.what = "the device was lost";
+        return out;
+    }
     inst.admissions.fetch_add(1, std::memory_order_relaxed);
     auto counted = [](Admission a) {
         if (!a.frame && !a.never) inst.admissionsWaited.fetch_add(1, std::memory_order_relaxed);
@@ -3343,7 +3407,7 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
 // Whether memory under `b`'s root can come back (a frame's, or what the reclaim step can free): a refusal by the
 // device then is a wait, not a refusal for good.
 bool DeviceImpl::canComeBack(BudgetImpl* b) const {
-    if (b->root()->usedLocked() != 0 || !spare_.empty()) return true;
+    if (b->root()->usedLocked() != 0 || !spare_.empty() || freesInProgress_) return true;
     // What the reclaim step can free, and what the backend still holds until a submission ends (not what it holds
     // until the device closes).
     for (const Retired& r : retired_)
@@ -4547,6 +4611,7 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
         DeviceLock l(m_);
         // Another device's range: nothing to stage (its commit returns false), and no memory of this device's.
         if (!r || r->dev_ != this || r->state_ != RangeState::Allocated) return s;
+        if (lost_.load()) return s;  // a lost device stages nothing: no bytes, and the range stays Allocated
         // The budget counts the copy's bytes; the pool's memory is of a few sizes (stagingClass), its rounding no budget's.
         size = stagingClass(r->bytes_);
         const uint64_t charge = alignUp(r->bytes_);
@@ -4801,6 +4866,7 @@ void DeviceImpl::backendLost(const std::string& what) {
     RoleScope role_(Role::Delivering);
     {
         DeviceLock l(m_);
+        lost_.store(true);  // before the pump: what its deliveries let go is parked
         ++errors_;
         for (auto& [serial, s] : subs_) {
             if (s->rec->mark) continue;

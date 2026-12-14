@@ -567,7 +567,8 @@ public:
     std::vector<Op> candidates() const {
         std::vector<Op> c;
         auto has = [&](K k) { return w_.alphabet.count(k) != 0; };
-        if (has(K::Record) && int(mr_.size()) < w_.maxRecordings)
+        // A lost device admits nothing (gpu.h, Device::wait): a frame per recording ends recording at the loss.
+        if (has(K::Record) && int(mr_.size()) < w_.maxRecordings && !(lost_ && w_.frames != Frames::Shared))
             for (size_t g = 0; g < w_.graphs.size(); ++g) {
                 const GraphT& t = w_.graphs[g];
                 bool ok = true;
@@ -765,8 +766,10 @@ public:
             if (b[i]->used() != used0_[i])
                 return disagree("after the wind-down, budget " + b[i]->name() + " uses " + std::to_string(b[i]->used()) +
                                 " bytes, " + std::to_string(used0_[i]) + " before");
+        // After a loss what is let go stays with the device until it closes (checkState), so the opening's count is
+        // not reached.
         const uint64_t live = t.liveAllocations() - t.framePool().idleChunks;
-        if (live != live0_)
+        if (!lost_ && live != live0_)
             return disagree("after the wind-down, " + std::to_string(live) +
                             " allocations alive beside the frame pool's idle chunks, " + std::to_string(live0_) +
                             " when the device opened");
@@ -1426,6 +1429,7 @@ private:
         rejectArmed_ = false;
         h_->noteSubmissions();  // the checker's program ends at the first submission the loss took
         h_->trace().lose("VK_ERROR_DEVICE_LOST");
+        liveAtLoss_ = h_->trace().liveAllocations();
         ++errors_;
         for (const MSub& sub : gone) {
             if (!sub.allEmpty)
@@ -1561,14 +1565,15 @@ private:
         }
     }
     // The lists of submitted segments the device's records hold: an empty segment's are held by the core until its
-    // delivery (`undelivered`), never by the device.
+    // delivery (`undelivered`), never by the device. A lost segment's are kept with the rest of what the loss took
+    // until the device closes (gpu.h, Device::wait).
     uint64_t submittedLists(bool undelivered = false) const {
         uint64_t n = 0;
         for (const MRec& m : mr_) {
             const GraphT& t = w_.graphs[m.graph];
             for (size_t l = 0; l < t.g.lists.size(); ++l) {
                 const int s = int(t.listSeg[l]);
-                if (s < m.next && !m.lost[s] && (!m.empty[s] || (undelivered && m.out[s] == NotYet))) ++n;
+                if (s < m.next && (!m.empty[s] || (undelivered && m.out[s] == NotYet))) ++n;
             }
         }
         return n;
@@ -1599,6 +1604,14 @@ private:
         if (t.lifetimeViolations() != 0) return disagree("lifetime violation: " + t.lastLifetimeViolation());
         if (t.badFrees() != 0) return disagree("the core freed an allocation that was not alive");
         if (detail::budgetUnderruns(h_->d()) != 0) return disagree("a budget was credited past what it had charged");
+        // gpu.h, Device::wait: after a loss nothing native is freed until the device closes.
+        if (lost_) {
+            const uint64_t live = t.liveAllocations();
+            if (live < liveAtLoss_)
+                return disagree("after the loss " + std::to_string(liveAtLoss_ - live) +
+                                " allocation(s) were freed before the device closed");
+            liveAtLoss_ = live;
+        }
         const size_t realPending = mpending_.size();
         if (t.pending().size() != realPending)
             return disagree(std::to_string(t.pending().size()) + " submissions pending on the device, the model has " +
@@ -1758,6 +1771,7 @@ private:
     uint64_t errors_ = 0;
     uint64_t used0_[4] = {};
     uint64_t live0_ = 0;
+    uint64_t liveAtLoss_ = 0;  // after K::Lose: the most allocations alive since, which may not fall until the close
     std::vector<std::string> seq_;
     size_t opsInPrefix_ = 0;
     bool closing_ = false;
