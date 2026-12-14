@@ -1,0 +1,68 @@
+// Y10 and overlay producers for the N4 motion slice, not an implementation of either rasterizer.
+struct ViewPush {
+    uint4* store;
+    uint2 extent;
+    uint x;
+    uint id;
+    DescriptorHandle<RWTexture2D<float4>> ow;
+    DescriptorHandle<RWTexture2D<float4>> s;
+    DescriptorHandle<RWTexture2D<uint>> edge;
+    DescriptorHandle<RWTexture2D<float>> depth;
+    DescriptorHandle<RWTexture2D<uint>> entity;
+};
+[[vk::push_constant]] ConstantBuffer<ViewPush> v;
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csView(uint3 t : SV_DispatchThreadID) {
+    uint2 p = t.xy;
+    if (any(p >= v.extent)) return;
+    uint i = p.y * v.extent.x + p.x;
+    bool mover = p.x >= v.x && p.x < v.x + 6 && p.y >= 9 && p.y < 19;
+    bool edge = p.y == 1u || p.y == 9u;
+    float light = mover ? 2.0 : 0.0;
+    v.ow[p] = float4(0, 0, 0, 1);
+    v.s[p] = float4(light, 0, 0, 0);
+    v.edge[p] = edge ? i + 1u : 0u;
+    v.depth[p] = mover ? 0.5 : 0.0;
+    // Only sample zero has green light. The overlay occludes just this sample.
+    for (uint j = 0; j < 4u; ++j) {
+        uint rg = (mover ? 0x4000u : 0u) | (j == 0 ? 0x40000000u : 0u);
+        v.store[i * 4u + j] = uint4(0u, 0x3c000000u, rg, 0u);
+    }
+    if (v.id != 0u) v.entity[p] = mover ? v.id : 0u;
+}
+
+struct OverlayPush {
+    uint4* records;
+    uint2 extent;
+    uint id;
+    uint opaque;
+    DescriptorHandle<RWTexture2D<uint>> entity;
+};
+[[vk::push_constant]] ConstantBuffer<OverlayPush> o;
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csOverlay(uint3 t : SV_DispatchThreadID) {
+    uint2 p = t.xy;
+    if (any(p >= o.extent)) return;
+    bool edge = p.y == 1u || p.y == 9u;
+    bool blue = p.x == 4u || o.opaque != 0u;
+    uint4 packed = blue ? uint4(0, 0x3c003c00u, 0x3c003c00u, 0x3c003c00u) :
+                   edge ? uint4(0, 0x34000000u, 0x3c00u, 0u) : uint4(0u);
+    o.records[p.y * o.extent.x + p.x] = packed;
+    if (o.id != 0u) o.entity[p] = blue ? o.id : 0u;
+}
+
+struct CapturePush {
+    float4* pixels;
+    uint2 extent;
+    DescriptorHandle<Texture2D<float4>> picture;
+};
+[[vk::push_constant]] ConstantBuffer<CapturePush> c;
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csCapture(uint3 t : SV_DispatchThreadID) {
+    if (any(t.xy >= c.extent)) return;
+    c.pixels[t.y * c.extent.x + t.x] = c.picture.Load(int3(t.xy, 0));
+}

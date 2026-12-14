@@ -1,7 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
-#include <random>
+#include <algorithm>
 #include "palladion/render/regions/regions.h"
 
 namespace palladion::render::regions {
@@ -49,6 +49,13 @@ TEST_F(Motion, VaryingOverlayDoesNotInvalidateHeldGeometry) {
   c = changes(frame, preset, {}, std::span<const Rect>(overlay));
   EXPECT_TRUE(c.backdrop.empty());
   EXPECT_EQ(c.composite, overlay);
+}
+
+TEST_F(Motion, CameraMotionIsIndependentOfResidentDraws) {
+  view->steps.resize(3);
+  auto changes3d = changes(frame, preset, {});
+  EXPECT_EQ(changes3d.backdrop, full);
+  EXPECT_EQ(changes3d.composite, full);
 }
 
 TEST_F(Motion, NoBoundsOrMovingCameraCardOrDeformationForcesWhole) {
