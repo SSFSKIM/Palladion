@@ -83,16 +83,24 @@ struct Kept {
     bool by_width = false;    // an unresolved curve in view, refused by the composed stroke width: per step
     bool in_view = false;          // a draw of its block is in view (Writer::header_of)
     bool by_range = false;  // written own at exceptional values (compare.h's range): per step
-    /// D19: the node's world is not exact, and `block` is its plain form (decided per step); and
-    /// whether the step before took its exact draws in its place (so the list's leaves differ).
-    std::optional<PlainForm> plain;
+    bool has_map = false;     // `map` holds the scene map made at advance `map_at`
+    /// D19: the node's world is not exact, and `block` is its plain form (decided per step), held in
+    /// Kept::plains; and whether the step before took its exact draws in its place (so the list's
+    /// leaves differ).
+    bool plain = false;
     bool exact_shown = false;
     std::uint64_t made_at = 0;  // the advance in which its records were written
-    bool has_map = false;     // `map` holds the scene map made at advance `map_at`
     std::uint64_t map_at = 0;
     eval::Mat4 map{};
   };
+  // Every walk and advance strides this array (one entry per draw slot per shutter step), so it holds
+  // only what every package reads: D19's plain forms live apart, in `plains`. Grown here, it slowed a
+  // package with no view group by its footprint alone (W-math's later frames, 17%).
+  static_assert(sizeof(Node) <= 176, "Kept::Node is strided by every walk: keep D19's state apart");
   std::vector<Node> nodes;          // by OpenedScene::Impl::draw_slot
+  /// D19: by draw_slot, the plain form of a node whose Node::plain is set; sized at the first one
+  /// written, so a package without a moving view group never holds it.
+  std::vector<PlainForm> plains;
   /// D19, by OpenedScene::Impl's stretch of owned nodes: the maximum of its members' `q` over the
   /// plain forms now kept (stale once a member's is written again, made again at most once an
   /// advance), the advance it was made at, and its bound's answer at the advance it was last taken.

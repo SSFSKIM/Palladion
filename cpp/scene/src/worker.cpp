@@ -436,7 +436,8 @@ Worker::StateParts Worker::state_parts() const {
     out.slots += k.nodes.capacity() * sizeof(detail::Kept::Node) + k.dirty.capacity() + k.moved.capacity() +
                  k.identity.capacity() * sizeof(ir::Hash) + k.local_at.capacity() * sizeof(std::uint64_t) +
                  k.movers.capacity() * sizeof(detail::Kept::Placed) +
-                 k.node_stretches.capacity() * sizeof(detail::Kept::NodeStretch);
+                 k.node_stretches.capacity() * sizeof(detail::Kept::NodeStretch) +
+                 k.plains.capacity() * sizeof(detail::PlainForm);
     out.lists += k.pieces.capacity() * sizeof(detail::Kept::Piece) + k.groups.capacity() * sizeof(ir::Hash) +
                  k.leaves.capacity() * sizeof(std::vector<ir::Hash>);
     for (const std::vector<ir::Hash>& l : k.leaves) out.lists += l.capacity() * sizeof(ir::Hash);

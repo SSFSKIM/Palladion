@@ -1229,12 +1229,14 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       if (st.made_at == kept.advance) return false;  // made once at this advance already
       st.q = {};
       for (std::uint32_t at = o_.stretch_starts[g]; at < o_.stretch_starts[g + 1]; ++at) {
-        const Kept::Node& m = kept.nodes[std::size_t(o_.draw_slot[o_.stretch_nodes[at]])];
+        const std::size_t ms = std::size_t(o_.draw_slot[o_.stretch_nodes[at]]);
         ++counts.stretch_members_read;
-        if (!m.plain || m.plain->per_step || !m.plain->switches) continue;
+        if (!kept.nodes[ms].plain) continue;
+        const PlainForm& mf = kept.plains[ms];
+        if (mf.per_step || !mf.switches) continue;
         for (std::size_t j = 0; j < 4; ++j) {  // a NaN is kept: it never certifies
           double& x = st.q[j];
-          const double v = m.plain->q[j];
+          const double v = mf.q[j];
           x = std::isnan(x) || std::isnan(v) ? std::numeric_limits<double>::quiet_NaN() : std::max(x, v);
         }
       }
@@ -1296,7 +1298,9 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       auto block = std::make_shared<std::vector<Draw2>>();
       PlainForm pf;
       draws(at(sc, i), times_[k], *block, &sc, k, nullptr, &pf);
-      kn.plain = pf;
+      if (kept.plains.empty()) kept.plains.resize(kept.nodes.size());
+      kept.plains[slot] = pf;
+      kn.plain = true;
       if (const std::uint32_t g = o_.node_stretch[i]; g != OpenedScene::Impl::kNoStretch)
         node_stretches()[g].valid = false;  // stale: its maximum is made again with this q
       kn.unresolved = kn.rebased = kn.by_width = kn.by_range = false;
@@ -1313,7 +1317,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       auto block = std::make_shared<std::vector<Draw2>>();
       const std::size_t u = unresolved_.size();
       draws(at(sc, i), times_[k], *block, &sc, k);
-      kn.plain.reset();
+      kn.plain = false;
       kn.unresolved = unresolved_.size() > u;
       unresolved_.resize(u);
       // Written past the plain test (re-based, culled or empty, or plain by decide_rebase): the
@@ -1333,9 +1337,9 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     }
     kept.moved[slot] = 0;
     if (std::optional<ExactValues> made;
-        kn.plain && exceptional(i, k, *kn.plain, stretch_certifies(i, *kn.plain, fresh), &made)) {
+        kn.plain && exceptional(i, k, kept.plains[slot], stretch_certifies(i, kept.plains[slot], fresh), &made)) {
       kn.exact_shown = true;
-      return emit_exact(i, *kn.plain, &made);
+      return emit_exact(i, kept.plains[slot], &made);
     }
     // Its leaves are made again where its block was written, or where the step before drew its
     // exact draws in its place.
