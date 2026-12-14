@@ -80,7 +80,8 @@ struct Reply {
 
 /// $PALLADION_DAEMON, else `palladiond` beside this executable.
 fs::path default_daemon();
-/// The daemon's engine build id, computed by the binary itself (`--print-build-id`).
+/// The daemon's engine build id, computed by the binary itself (`--print-build-id`), or the id
+/// remembered in the runtime directory for those same bytes (the Python client's rule and entries).
 std::string build_id_of(const fs::path& daemon);
 fs::path runtime_dir();
 fs::path socket_path(const std::string& build_id, const fs::path& directory = {});

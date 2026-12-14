@@ -18,7 +18,6 @@ standard library.
 
 from __future__ import annotations
 
-import argparse
 import functools
 import re
 import sys
@@ -131,6 +130,8 @@ class DiagnosticError(Exception):
 
 
 def main(argv: list[str] | None = None) -> int:
+    import argparse
+
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--dir", type=Path, default=DEFAULT_DIR, help="registry directory")
     p.add_argument("--emit-cpp", type=Path, metavar="HEADER", help="write the C++ table")
