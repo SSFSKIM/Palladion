@@ -180,6 +180,7 @@ _SEEDED_BY = {random.Random: "random.Random", random.seed: "random.seed",
 _BIT_GENERATORS = tuple(c for c in (getattr(np.random, n, None) for n in ("PCG64", "PCG64DXSM", "MT19937", "Philox",
                                                                           "SFC64")) if c is not None)
 _SEED_NAMES = ("seed", "x", "a", "entropy")
+_KEYED = tuple(c for c in (getattr(np.random, "Philox", None),) if c is not None)  # seeded by a seed or a key
 _ALWAYS_ENTROPY = {random.SystemRandom: "random.SystemRandom"}  # its draws are the system's, seeded or not
 
 
@@ -214,13 +215,25 @@ def _generator_made(callee, first, shape):
     if got is None:  # the call's arguments are spread: its seed, if it passes one, is not seen
         return name, None
     npos, names = got
-    if npos > 0:  # the call's first argument, by position, is the seed
-        return name, first is not None
-    given = next((k for k in names if k in _SEED_NAMES), None)
-    if given is not None:  # the call's keyword, over the partial's: seen only as its first argument
-        return (name, first is not None) if names[0] == given else (name, None)
-    preset = next((k for k in _SEED_NAMES if k in kw), None)
-    return name, preset is not None and kw[preset] is not None
+    seeds = _SEED_NAMES + (("key",) if callee in _KEYED else ())  # Philox: a key seeds it as a seed does
+    known, unseen = {}, False  # the seed arguments whose values are seen, and whether one is not
+    if npos > 0:  # the call's first argument, by position, is the seed; a key after it is not seen
+        known["seed"] = first
+        unseen = callee in _KEYED and (npos > 1 or "key" in names)
+    else:
+        for j, k in enumerate(names):
+            if k in seeds:
+                if j == 0:
+                    known[k] = first
+                else:
+                    unseen = True
+                    known.pop(k, None)
+    for k in seeds:  # the partial's, where the call does not give its own
+        if k in kw and k not in names and not (npos > 0 and k in _SEED_NAMES):
+            known[k] = kw[k]
+    if any(v is not None for v in known.values()):
+        return name, True
+    return name, None if unseen else False
 
 
 _SHAPES: dict = {}  # (code, offset) -> its call's shape (`_call_shape`)
@@ -276,9 +289,10 @@ def _watching(who):
         site = (frame.f_code.co_filename, frame.f_lineno) if frame is not None else ("<unknown>", 0)
         if got[1] is None:
             raise _diagnostic("BAKE_UNSEEDED_GENERATOR",
-                              f"{who()} at {_where(site)} makes a {name} while it steps, whose arguments it spreads "
-                              "with * or **, so the build does not see whether it gives a seed; one made with none "
-                              "draws from the operating system's entropy, which the build cannot repeat.", site)
+                              f"{who()} at {_where(site)} makes a {name} while it steps, and the build does not "
+                              "see from its arguments whether it gives a seed (they are spread with * or **, or the "
+                              "seed follows another argument); one made with none draws from the operating "
+                              "system's entropy, which the build cannot repeat.", site)
         raise _diagnostic("BAKE_UNSEEDED_GENERATOR",
                           f"{who()} at {_where(site)} makes a {name} with no seed while it steps; its draws come "
                           "from the operating system's entropy, so the build cannot repeat them.", site)
@@ -523,8 +537,9 @@ def _refuse_under_suspended(compiler, sched, runs, handles, items) -> None:
             ids.add(id(x))
             tops.append(x)
     spans: dict = {}  # id(ancestor) -> [(start, end, the event that suspends it)]
+    timed = _timed(clock, tops, manim)  # one walk of the timeline for every candidate
     for a in tops:
-        events = _timed(clock, [a], manim).get(id(a), [])
+        events = timed.get(id(a), [])
         out, opened = [], None
         for e, at in events:
             if e.kind == "suspend" and opened is None:
@@ -1085,14 +1100,17 @@ class Builder:
                         finally:
                             _CALL.family = fam
                         for key, sig in now.items():
-                            if key not in seen or seen[key] != sig:
-                                made[key] = fn
+                            was = seen.get(key)
+                            for k, x in enumerate(sig):
+                                if was is None or len(was) != len(sig) or was[k] != x:
+                                    made[(key, k)] = made[key] = fn
                         seen = now
         finally:
             _CALL.family = None
             _STEP.fn = None
         last = who[0]
-        self.origin = lambda key: made.get(key, last)
+        # the updater whose step last changed the value's component `k`, or any of them
+        self.origin = lambda key, k=None: made.get(key if k is None else (key, k), last)
         if self.targets is not None:
             self.targets({(id(c.node), c.prop): c.node for _, changes in _changes(fam) for c in changes}, self.origin)
         return _written(fam, reads, self.origin, frame)
@@ -1145,7 +1163,8 @@ def _written(fam, reads, origin, frame: int) -> dict:
     out = {}
     for c, s in _before(fam, reads):
         node = c.node
-        out[(id(node), c.prop)] = (node, _value(c, s, origin((id(node), c.prop)), node, frame))
+        key = (id(node), c.prop)
+        out[key] = (node, _value(c, s, lambda k, key=key: origin(key, k), node, frame))
     _write_back(fam)
     return out
 
@@ -1171,9 +1190,9 @@ def _signatures(fam, reads) -> dict:
         try:
             sig = tuple(x._shown() if running.varies(x) else float(x) for x in _components(c, s))
         except Exception:
-            sig = object()
+            sig = tuple(object() for _ in range(c.node._prop(c.prop).components))
         out[(id(c.node), c.prop)] = sig
-    return out
+    return out  # a component that cannot be taken is `object()`, new at every step
 
 
 def _components(c, s) -> tuple:
@@ -1188,12 +1207,13 @@ def _components(c, s) -> tuple:
     return tuple(c.value(1.0, tuple(s)))
 
 
-def _value(c, s, fn, node, frame: int) -> tuple:
-    """A change's value at the end of the call, as numbers (`_components`), refused in the
-    name of `fn` where it varies."""
+def _value(c, s, fn_of, node, frame: int) -> tuple:
+    """A change's value at the end of the call, as numbers (`_components`), refused where a
+    component varies in the name of the updater that made it (`fn_of(component)`)."""
     vals = _components(c, s)
     out = []
     for k, x in enumerate(vals):
+        fn = fn_of(k)
         if running.varies(x) and x.has_time:
             site = _site(fn)
             raise _diagnostic("BAKE_ANIMATED_READ",
@@ -1592,6 +1612,37 @@ def _unplaced(what: str, cause) -> UpdaterRefused:
                           "bake's samples meet there.")
 
 
+BEFORE, AFTER = -math.inf, math.inf  # a call before every instant of its frame, or after every one
+
+
+def _precedes(i, at):
+    """Whether the instant at root child `i` comes before a call standing at `at` (`_Working.side`):
+    True, False, or None where the order is not known."""
+    if at == AFTER:
+        return True
+    if at == BEFORE:
+        return False
+    if i is None:
+        return None
+    if isinstance(at, tuple):  # ("body", the indices of the items that make calls at the instant)
+        idx = at[1]
+        return True if min(idx) > i else False if max(idx) < i else None
+    return i < at
+
+
+def _root_index(compiler, item):
+    """The index among the root's children (`Compiler.root_child`, B2's flattening) of the
+    child that holds `item`; None where it has none."""
+    if item is None:
+        return None
+    try:
+        kids, _ = compiler._root_children()
+        child = compiler.root_child(item)
+    except Exception:  # not placed on the root: its order is not known
+        return None
+    return next((j for j, k in enumerate(kids) if k is child), None)
+
+
 class _Working:
     """The loop's working values (`running.Source`): each property a bake wrote, as numbers,
     where no clip other than the bake writes it between that write and the frame (one does
@@ -1603,11 +1654,16 @@ class _Working:
         self.compiler = compiler
         self.values: dict = {}  # (id(node), prop) -> components
         self.last: dict = {}  # (id(node), prop) -> the frame of the bake's last write of it
-        self.after: dict = {}  # (id(node), prop) -> whether that write came after the frame's instants
+        self.after: dict = {}  # (id(node), prop) -> where that write stood among its frame's instants
         self.frame = 0
-        self.side = False  # whether the calls running come after the frame's instants (`_Loop.run`)
+        # where the call running stands among the frame's instants (`_Loop.run`): BEFORE or AFTER
+        # them all, the root child index of a `Do`, or ("body", indices) for a call an item makes
+        # at the instant (`AddUpdater(..., call_updater=True)`, `ResumeUpdating`) under Manim's clock
+        self.side = BEFORE
+        self.reader = None  # what the call running is, for a refusal of an order not known
         self._first: dict = {}  # (id(node), prop) -> the first frame a clip other than the bake writes it
         self._spans: dict = {}  # (id(node), prop) -> the frames of each clip other than the bake's
+        self._instants: dict = {}  # (id(node), prop) -> those frames, each clip's root child and the clip
 
     def write(self, node, prop: str, value: tuple, frame: int) -> None:
         key = (id(node), prop)
@@ -1648,16 +1704,42 @@ class _Working:
         spans = self._spans_of(node, prop)
         return any(a <= frame - 1 and b >= last + 1 for a, b in spans)
 
-    def _instant_between(self, node, prop: str, last: int, last_after: bool, frame: int, after: bool) -> bool:
+    def _instant_between(self, node, prop: str, last: int, last_at, frame: int, at) -> bool:
         """Whether a zero-length clip other than the bake's (an instant edit) writes `prop` of
-        `node` between the bake's last write, at frame `last`, and a read at `frame`: an
-        instant at a frame stands after that frame's calls before the boundary and before
-        those after it (`side`), so one at `last` follows a write made before it, and one at
-        `frame` precedes a read made after it."""
+        `node` between the bake's last write, at frame `last`, and a read at `frame`: at a
+        frame, an instant stands after the calls before the boundary and before those after it,
+        and among the boundary's items in the timeline's order (a `Do`, a call an item makes
+        there). Where that order is not known, the read is refused by name."""
         if frame < last:
             return False
-        return any(a == b and (a > last or a == last and not last_after) and (a < frame or a == frame and after)
-                   for a, b in self._spans_of(node, prop))
+        for (a, b), i, c in self._instants_of(node, prop):
+            if a != b:
+                continue
+            if a != last:  # after the bake's write, or before it
+                after = a > last
+            else:
+                p = _precedes(i, last_at)
+                after = None if p is None else not p
+            before = a < frame if a != frame else _precedes(i, at)
+            if after is False or before is False:
+                continue
+            if after and before:
+                return True
+            raise UpdaterRefused(f"{self.reader or 'a baked call'} reads {prop} of {_node_text(node)} at frame "
+                                 f"{frame}, which {_clip_text(c, node)} sets at once there, and the bake does not "
+                                 "know whether Manim makes the call before the edit or after it.")
+        return False
+
+    def _instants_of(self, node, prop: str) -> list:
+        """`((first frame, last frame), root child index or None, clip)` of each clip of `prop` of
+        `node` other than the bake's."""
+        key = (id(node), prop)
+        got = self._instants.get(key)
+        if got is None:
+            got = self._instants[key] = [(_frames(self.compiler, c.interval, _clip_text(c, node)),
+                                          _root_index(self.compiler, _item_of(self.compiler, c.interval)), c)
+                                         for c in node.clips(prop)]
+        return got
 
     def _spans_of(self, node, prop: str) -> list:
         key = (id(node), prop)
@@ -1722,15 +1804,15 @@ class _Loop:
         self.made_at_line = {id(x): [fn for _, fn in made_at_the_line(x)] for x in fam if made_at_the_line(x)}
         with _redirected(p.handles):
             for k in range(last + 1):
-                self.working.frame, self.working.side = k, False
+                self.working.frame = k
                 calls = [rc for rc in sched.frame_calls(k, windows) if self._due(rc[1])]
                 cut = next((j for j, (_, c) in enumerate(calls)
                             if c.side == "after" or c.phase == "first_frame"), len(calls))
-                self._calls(calls[:cut], index, k)
-                self.working.side = True  # the frame's instants, its Dos among them, stand here
-                for d in dos.get(k, ()):
+                self._calls(calls[:cut], index, k, BEFORE)
+                for d in dos.get(k, ()):  # among the frame's instants, in the timeline's order
+                    self.working.side, self.working.reader = _root_index(self.compiler, d), d._text()
                     self.builder.run_do(d)
-                self._calls(calls[cut:], index, k)
+                self._calls(calls[cut:], index, k, AFTER)
                 for key, v in self.working.values.items():
                     self.history.setdefault(key, {})[k] = v
         for _, refusal in self.overlaps.values():  # the step clip holds its value over the whole window
@@ -1769,7 +1851,7 @@ class _Loop:
                         return fn
         return None
 
-    def _calls(self, calls, index, k) -> None:
+    def _calls(self, calls, index, k, side) -> None:
         j = 0
         while j < len(calls):
             run, c = calls[j]
@@ -1780,6 +1862,10 @@ class _Loop:
             j += len(group)
             fns = {key: fn for key, fn, _ in run.entries}
             steps = [(fns[g.key], g.dt) for g in group]
+            # a call an item makes at the instant stands among the boundary's items, in their order
+            body = c.side is None and c.phase in (CALL_UPDATER, BODY_RESUME) and self._body_items(k)
+            self.working.side = ("body", body) if body else side
+            self.working.reader = _updater_name(steps[0][0])
             if c.bound is not run.handle:
                 raise UpdaterRefused(f"{_updater_name(steps[0][0])} is called on a live copy of {run.handle!r}, "
                                      "which a bake does not draw yet: the copies' writes reach the picture through "
@@ -1792,7 +1878,7 @@ class _Loop:
                 pending = self.overlaps.get(key)
                 if pending is not None and k >= pending[0]:
                     raise pending[1]
-                self._check_finite(fn, node, key[1], value, k)
+                self._check_finite(lambda i, key=key: self.builder.origin(key, i), node, key[1], value, k)
                 if id(node) not in self.p.nodes:
                     raise UpdaterRefused(f"{_updater_name(fn)} writes {key[1]} of {_node_text(node)}, a node "
                                          "on no tree the compile writes, so nothing draws it.")
@@ -1803,6 +1889,21 @@ class _Loop:
                 self.working.write(node, key[1], value, k)
                 self.writers.setdefault(key, set()).add(index[id(run)])
                 self.sites[key] = _site(fn)
+
+    def _body_items(self, k: int) -> tuple:
+        """The root child indices of the items that make calls at frame `k`'s instant (an
+        `AddUpdater` with `call_updater`, a `ResumeUpdating`), in order."""
+        got = self.__dict__.setdefault("_bodies", None)
+        if got is None:
+            from .updaters import _UpdaterItem
+
+            got = self._bodies = {}
+            kids, _ = self.compiler._root_children()
+            for j, kid in enumerate(kids):
+                if isinstance(kid, _UpdaterItem) and (kid.kind == "resume" or getattr(kid, "call_updater", False)):
+                    a = _frames(self.compiler, kid, f"{kid._text()} at {_where(kid.site)}")[0]
+                    got.setdefault(a, []).append(j)
+        return tuple(got.get(k, ()))
 
     def _first_write(self, node, key, k: int, fn, window) -> None:
         """A bake's first write of a property, at frame `k` of its run's `window`: no clip other
@@ -1833,12 +1934,13 @@ class _Loop:
         for j in range(f0, k):
             hist.setdefault(j, before)
 
-    def _check_finite(self, fn, node, prop, value, k) -> None:
+    def _check_finite(self, fn_of, node, prop, value, k) -> None:
         prev = self.working.values.get((id(node), prop))
         for c, x in enumerate(value):
             before = prev[c] if prev is not None else None
             if math.isfinite(x) and (before is None or math.isfinite(x - before)):
                 continue
+            fn = fn_of(c)
             site = _site(fn)
             what = "a value that is not finite" if not math.isfinite(x) else "a value whose change from the frame " \
                 "before overflows"

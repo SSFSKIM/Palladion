@@ -120,8 +120,8 @@ def test_a_removal_and_reattachment_at_one_point_stay_two_windows_cut_to_the_lis
 
 # -- an ancestor whose own updating is suspended -------------------------------------------------
 
-_BLOCKED = (r"is under <VGroup.*>, whose own updating the suspend_updating at test_bake_faithful\.py:\d+ leaves "
-            r"suspended: Manim's update of <VGroup.*> returns before it reaches <Dot key='c'>")
+_BLOCKED = (r"is under VGroup\(<Dot key='c'>\), whose own updating the suspend_updating at test_bake_faithful\.py:\d+ leaves "
+            r"suspended: Manim's update of VGroup\(<Dot key='c'>\) returns before it reaches <Dot key='c'>")
 
 
 @pytest.mark.parametrize("clock", ["exact", "manim"])
@@ -145,8 +145,8 @@ def test_a_suspend_updating_item_on_an_ancestor_alone_is_refused(pld_ir, clock):
     s = Scene(fps=FPS, frame_clock=clock)
     s.add(a)
     s.timeline = Sequential(Wait(0.1), SuspendUpdating(a, recursive=False), Wait(0.2))
-    with bake.forced(s), pytest.raises(UpdaterRefused, match=r"SuspendUpdating\(<VGroup.*>\) at test_bake_faithful"
-                                                             r"\.py:\d+ suspends <VGroup.*>'s own updating alone, "
+    with bake.forced(s), pytest.raises(UpdaterRefused, match=r"SuspendUpdating\(VGroup\(<Dot key='c'>\)\) at test_bake_faithful"
+                                                             r"\.py:\d+ suspends VGroup\(<Dot key='c'>\)'s own updating alone, "
                                                              r"and <Dot key='c'> under it has an updater"):
         bake.record(s)
 
@@ -751,9 +751,9 @@ def test_a_step_that_pickles_its_object_is_refused(pld_ir):
 
 # -- an ancestor left suspended while a member's updating is resumed ---------------------------------
 
-_LEFT_SUSPENDED = (r"shift_right, attached to <Dot key='c'> at test_bake_faithful\.py:\d+, runs while <VGroup.*> "
+_LEFT_SUSPENDED = (r"shift_right, attached to <Dot key='c'> at test_bake_faithful\.py:\d+, runs while VGroup\(<Dot key='c'>\) "
                    r"above it is suspended \(the (SuspendUpdating|suspend_updating) at test_bake_faithful\.py:\d+\): "
-                   r"Manim's update of <VGroup.*> returns before it reaches <Dot key='c'>")
+                   r"Manim's update of VGroup\(<Dot key='c'>\) returns before it reaches <Dot key='c'>")
 
 
 def _member_resumed(clock, how, resume):
@@ -796,7 +796,7 @@ def _instant(edit, clock="exact"):
     d.add_updater(shift_right)
     cache = []
 
-    def follow(m):
+    def follow(m, dt):  # takes dt, so Manim's waits are not static
         if not cache:
             cache.append(d.get_x())  # read once, on its first call: the frame of the edit
         m.set_y(cache[0])
@@ -823,6 +823,41 @@ def test_a_read_after_an_instant_edit_of_another_property_builds(pld_ir):
         got = baked(s)
     (t,) = [t for t in got.tracks if t.prop == "translation" and t.frames[0] == 3]
     assert [v[1] for v in t.values] == pytest.approx([0.2, 0.2, 0.2])
+
+
+def _instant_and_call(edit_first):
+    """`follow`, attached by an item that also calls it at the instant (Manim's clock), caches
+    d's x on that call; the instant edit of d stands before or after the item."""
+    d, e = dot("d"), dot("e", 1.0)
+    d.add_updater(shift_right)
+    cache = []
+
+    def follow(m, dt):  # takes dt, so Manim's waits are not static
+        if not cache:
+            cache.append(d.get_x())
+        m.set_y(cache[0])
+
+    edit, item = d.animate(run_time=0).set_x(4.0), AddUpdater(e, follow, call_updater=True)
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(d, e)
+    s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, shift_right), Wait(0.1),
+                            *((edit, item) if edit_first else (item, edit)), Wait(0.2))
+    return s
+
+
+def test_a_call_an_item_makes_after_an_instant_edit_of_what_it_reads_is_refused(pld_ir):
+    s = _instant_and_call(edit_first=True)
+    with bake.forced(s), pytest.raises(DiagnosticError, match=ANIMATED_READ):
+        bake.record(s)
+
+
+def test_a_call_an_item_makes_before_an_instant_edit_reads_the_value_before_it(pld_ir):
+    s = _instant_and_call(edit_first=False)
+    with bake.forced(s):
+        got = baked(s)
+    (d_x,) = [t for t in got.tracks if t.prop == "translation" and t.frames[0] == 0]
+    (e_y,) = [t for t in got.tracks if t.prop == "translation" and t.frames[0] == 3]
+    assert [v[1] for v in e_y.values] == pytest.approx([d_x.values[-1][0]] * 3)  # d's x before the edit
 
 
 # -- a generator's seed: the call's own arguments over a partial's ------------------------------------
@@ -860,6 +895,17 @@ def test_a_partials_missing_seed_given_at_the_call_builds(pld_ir, make):
         baked(s)
 
 
+def test_a_philox_made_with_a_key_is_seeded(pld_ir):
+    def jitter(m):
+        m.set_x(0.1 * np.random.Generator(np.random.Philox(key=7)).random())
+
+    d = dot("d")
+    d.add_updater(jitter)
+    s = scene(d, timeline=Sequential(Wait(0.2)))
+    with bake.forced(s):
+        baked(s)
+
+
 def test_a_seed_spread_from_a_dict_is_refused_as_unseen_and_the_named_seed_builds(pld_ir):
     """A seed passed through `**` is not seen by the bake: refused with its facts, and the remedy,
     a number as the seed where the step makes the generator, builds."""
@@ -874,8 +920,9 @@ def test_a_seed_spread_from_a_dict_is_refused_as_unseen_and_the_named_seed_build
     d = dot("d")
     d.add_updater(spread)
     s = scene(d, timeline=Sequential(Wait(0.2)))
-    with bake.forced(s), pytest.raises(DiagnosticError, match=r"BAKE_UNSEEDED_GENERATOR.*whose arguments it spreads "
-                                                              r"with \* or \*\*.*Fix: Give the generator a number"):
+    with bake.forced(s), pytest.raises(DiagnosticError, match=r"BAKE_UNSEEDED_GENERATOR.*does not see from its "
+                                                              r"arguments whether it gives a seed.*Fix: Give the "
+                                                              r"generator a number"):
         bake.record(s)
     e = dot("e")
     e.add_updater(named)
@@ -915,6 +962,25 @@ def test_an_animated_read_is_named_by_the_updater_that_made_it(pld_ir):
     assert "the updater follow at test_bake_faithful.py:" in str(e.value) and "shade" not in str(e.value)
 
 
+def test_an_animated_component_is_named_by_its_updater_beside_another_of_the_same_property(pld_ir):
+    """The follower makes y from an animated value; the shifter, after it, moves x: the
+    refusal of the y component names the follower, though both change the translation."""
+    d, e = dot("d"), dot("e")
+
+    def follow(m):
+        m.set_y(e.get_y())
+
+    def nudge(m):
+        m.shift(C.RIGHT * 0.1)
+
+    d.add_updater(follow)
+    d.add_updater(nudge)
+    s = scene(d, e, timeline=Sequential(e.animate(run_time=0.3).shift(C.UP)))
+    with bake.forced(s), pytest.raises(DiagnosticError, match=ANIMATED_READ) as err:
+        bake.record(s)
+    assert "the updater follow at test_bake_faithful.py:" in str(err.value) and "nudge" not in str(err.value)
+
+
 def test_an_animated_read_by_a_partial_is_named_with_its_functions_line(pld_ir):
     s = _follow_and_shade(lambda e: functools.partial(_follow_of, e))
     with bake.forced(s), pytest.raises(DiagnosticError, match=ANIMATED_READ) as e:
@@ -951,8 +1017,11 @@ def test_a_builder_call_inside_a_step_is_refused_and_leaves_the_call_whole():
             seen.append(str(e))
         m.set_x(2.0)
 
+    source = _Fixed({(k, p): v for k in ("d", "o") for p, v in (("translation", (0.0, 0.0, 0.0)),
+                                                                ("rotation", (0.0, 0.0, 0.0, 1.0)),
+                                                                ("angle", (0.0,)), ("scale", (1.0, 1.0, 1.0)))})
     with bake._redirected([d, other]):
-        writes = bake.Builder(_Fixed({})).call(d, [(outer, None)], 0)
+        writes = bake.Builder(source).call(d, [(outer, None)], 0)
     assert seen and "while another runs" in seen[0]
     assert writes[(id(d.node), "translation")][1][0] == 2.0
     assert d.get_x() == 0.0 and other.get_x() == 0.0
