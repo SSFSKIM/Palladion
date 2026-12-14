@@ -231,7 +231,7 @@ TEST(Overlay2dNode, EqualStepsAreOneNodeBuiltOnceWithTheFirstStepsEntities) {
   const Instantiated in = instantiate(f.ic);
   ASSERT_TRUE(in.instance) << in.error;
   EXPECT_EQ(f.data->sections(), 2u);
-  EXPECT_EQ(f.data->counters().builds, 2u);
+  EXPECT_EQ(f.data->counters().strip_builds, 2u);
   const Section& a = *f.data->find(d->overlay[0]->hash);
   EXPECT_EQ(a.step, 0u);
   ASSERT_FALSE(a.strips.paints.empty());
@@ -255,11 +255,11 @@ TEST(Overlay2dNode, TheWorkersLeaseBuildsAndAFreshBuilderIsCounted) {
     std::optional<regions::WorkerScope> scope;
     if (leased) scope.emplace(&builder, nullptr);
     ASSERT_TRUE(instantiate(f.ic).instance);
-    EXPECT_EQ(f.data->counters().builds, 1u);
+    EXPECT_EQ(f.data->counters().strip_builds, 1u);
     EXPECT_EQ(f.data->counters().fresh_builders, leased ? 0u : 1u);
     // A second instance of the frame (a retry's, a shadow production's) builds nothing more.
     ASSERT_TRUE(instantiate(f.ic).instance);
-    EXPECT_EQ(f.data->counters().builds, 1u);
+    EXPECT_EQ(f.data->counters().strip_builds, 1u);
   }
 }
 

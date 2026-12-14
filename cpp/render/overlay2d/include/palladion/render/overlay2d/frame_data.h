@@ -51,19 +51,19 @@ struct Section {
   Work work;                 // the cut's counts (D21)
   std::string error;         // non-empty: the build failed (today's message); nothing else is set
   bool fresh_builder = false;  // built with a builder made for the call (no lease; D3's count)
-  std::uint64_t parses = 0;    // PathData resources parsed for it (D4's count)
+  std::uint64_t path_parses = 0;  // PathData resources parsed for it (D4's count)
 };
 
 /// The words and paints exactly as the CPU work writes them into the two stream regions, in today's
 /// order (gpu_resolve.cpp's record for one step). `words` holds Section::words, `paints` Section::paints records.
 void pack(const Section& s, std::span<std::uint32_t> words, std::span<tier0::Paint> paints);
 
-/// Plain test-visible counts, summed over the built sections when read (nothing is counted on the build's path beyond
+/// Plain test-visible counts, named as regions::ProducerCounts names them, summed over the built sections when read (nothing is counted on the build's path beyond
 /// the section's own two fields).
 struct Counters {
-  std::uint64_t builds = 0;          // sections built (a failure included)
+  std::uint64_t strip_builds = 0;    // sections built (a failure included)
   std::uint64_t fresh_builders = 0;  // of them, built with a builder made for the call (no lease)
-  std::uint64_t parses = 0;          // PathData resources parsed for them
+  std::uint64_t path_parses = 0;     // PathData resources parsed for them
 };
 
 struct FrameData {
