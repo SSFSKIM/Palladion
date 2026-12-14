@@ -19,12 +19,14 @@ std::optional<Rect> project(std::span<const Box> boxes, const scene::Mat4& clip,
   const double inf = std::numeric_limits<double>::infinity();
   double left = inf, right = -inf, bottom = inf, top = -inf;
   for (const Box& b : boxes) {
+    for (int j = 0; j < 3; ++j) {
+      if (!std::isfinite(b.lo[j]) || !std::isfinite(b.hi[j]) || b.lo[j] > b.hi[j]) return std::nullopt;
+    }
     double lo[4], hi[4];
     for (int r = 0; r < 4; ++r) {
       lo[r] = hi[r] = clip[12 + r];
       double scale = std::abs(lo[r]);
       for (int j = 0; j < 3; ++j) {
-        if (!(b.lo[j] <= b.hi[j])) return std::nullopt;
         const double m = clip[4 * j + r];
         const double a = m * (std::fpclassify(b.lo[j]) == FP_SUBNORMAL ? std::min(0.f, b.lo[j]) : b.lo[j]);
         const double z = m * (std::fpclassify(b.hi[j]) == FP_SUBNORMAL ? std::max(0.f, b.hi[j]) : b.hi[j]);
