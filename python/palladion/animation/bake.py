@@ -1852,19 +1852,22 @@ class _Loop:
         return None
 
     def _calls(self, calls, index, k, side) -> None:
+        def at(c):  # a call an item makes at the instant stands among the boundary's items, in their order
+            body = c.side is None and c.phase in (CALL_UPDATER, BODY_RESUME) and self._body_items(k)
+            return ("body", body) if body else side
+
         j = 0
         while j < len(calls):
             run, c = calls[j]
             group = [c]
+            # one call of the builder per run of calls on one handle at one place among the instants
             while j + len(group) < len(calls) and calls[j + len(group)][0] is run \
-                    and calls[j + len(group)][1].bound is c.bound:
+                    and calls[j + len(group)][1].bound is c.bound and at(calls[j + len(group)][1]) == at(c):
                 group.append(calls[j + len(group)][1])
             j += len(group)
             fns = {key: fn for key, fn, _ in run.entries}
             steps = [(fns[g.key], g.dt) for g in group]
-            # a call an item makes at the instant stands among the boundary's items, in their order
-            body = c.side is None and c.phase in (CALL_UPDATER, BODY_RESUME) and self._body_items(k)
-            self.working.side = ("body", body) if body else side
+            self.working.side = at(c)
             self.working.reader = _updater_name(steps[0][0])
             if c.bound is not run.handle:
                 raise UpdaterRefused(f"{_updater_name(steps[0][0])} is called on a live copy of {run.handle!r}, "

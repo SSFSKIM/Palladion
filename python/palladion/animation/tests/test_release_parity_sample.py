@@ -59,14 +59,25 @@ def test_a_sampled_case_refuses_as_pinned(name):
     assert kind in ("admission", "refused") and why == REFUSED[name], (kind, why)
 
 
+# With the bake on, each scene's outcome, pinned: the release's frames by the alignment below
+# ("match"), or the one refusal by name expected of it, from the phase that raises it. Every
+# other outcome fails, an admission refusal among them (the bake takes every case the
+# admission refuses), and the bake's own `BAKE_NEEDS_RUNNER` (its samples dropped).
+BAKED = {name: ("match", None) for name in REFUSED}
+BAKED.update({
+    "6 H, its Wait frozen_frame=True d=1 | step": ("refused", "ValueError at _check_frame_clock"),  # before the bake
+    "FadeOut top-level 1.5 s ; FadeOut top-level 1.5 s | step": ("refused", "UpdaterRefused at _refuse_return"),
+})
+
+
 @needs_grid
 @pytest.mark.parametrize("name", list(REFUSED))
-def test_a_sampled_case_the_bake_takes_draws_the_releases_frames_or_is_refused_by_name(name, pld_ir, bake_on):
-    """The same scenes with the bake on: each one the admission refuses is the bake's (every updater of
-    the grid takes dt, which clause 5 refuses under a suspender), and builds frame for frame as the
-    pinned release draws it, by the alignment below, or is refused by name."""
+def test_a_sampled_case_the_bake_takes_draws_the_releases_frames_or_is_refused_as_pinned(name, pld_ir, bake_on):
+    """The same scenes with the bake on: each builds from its two compiles and draws the pinned
+    release's frames, or is refused by name as pinned (`BAKED`)."""
     kind, why = G.run(RP, _case(name), pld_ir=pld_ir, baked=True)
-    assert kind in ("match", "refused", "admission"), (kind, why)
+    want, reason = BAKED[name]
+    assert kind == want and (reason is None or why == reason), (kind, why)
 
 
 def test_the_alignment_holds_y_at_every_frame_it_compares():

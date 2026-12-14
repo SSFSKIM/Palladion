@@ -860,6 +860,24 @@ def test_a_call_an_item_makes_before_an_instant_edit_reads_the_value_before_it(p
     assert [v[1] for v in e_y.values] == pytest.approx([d_x.values[-1][0]] * 3)  # d's x before the edit
 
 
+def test_a_resume_after_an_instant_edit_is_not_one_call_with_the_frames_call_before_it(pld_ir):
+    """Manim's clock: e's after-loop call stands before the boundary's instant edit of d, and the
+    resume's call after it; the two are two calls, so the resume reads d after the edit."""
+    d, e = dot("d"), dot("e", 1.0)
+    d.add_updater(shift_right)
+
+    def follow(m):
+        m.set_y(d.get_x())
+
+    e.add_updater(follow)
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(d, e)
+    s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, shift_right), Wait(0.2, frozen_frame=False),
+                            d.animate(run_time=0).set_x(4.0), ResumeUpdating(e), Wait(0.2, frozen_frame=True))
+    with bake.forced(s), pytest.raises(DiagnosticError, match=ANIMATED_READ):
+        bake.record(s)
+
+
 # -- a generator's seed: the call's own arguments over a partial's ------------------------------------
 
 @pytest.mark.parametrize("make", [
