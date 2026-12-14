@@ -16,6 +16,11 @@
 # them without validation (PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1), PALLADION_GPU_RATE_REPEATS repetitions
 # (5 by default). The environment reaches the test process, PALLADION_GPU_RATE_* and a rule candidate's variable
 # included.
+# After a Metal process exits non-zero (every Metal pass, FrameChurn's and GpuHang's included), the newest crash report
+# macOS wrote for that pid since the process started (<binary's name>-*.ips in ~/Library/Logs/DiagnosticReports, or
+# PALLADION_GPU_CRASH_REPORTS) is copied, user paths cut, to <out>/metal/crash-reports/. The log gets one line naming
+# the copy, never the report. After a signal's exit it waits up to PALLADION_GPU_CRASH_REPORT_WAIT_S seconds (30) for
+# the report to be written; after a plain failing exit it looks once.
 # PALLADION_LAVAPIPE_ICD adds lavapipe when it names a file (below).
 # PALLADION_BATTERY_EXECUTORS (a comma-separated list of metal, kosmickrisp, vulkan, lavapipe) runs only those, so a
 # job on a host with no GPU runs lavapipe alone and its exit is that arm's; unset, every executor of the host runs.
@@ -80,6 +85,42 @@ export PALLADION_GPU_DELIVERY_LINES=1
 # The scheduler's readings (battery/sched_test.cpp: a sleeping process's run-queue wait): set here, where the battery
 # runs on the gate's hosts, and nowhere by default.
 export PALLADION_GPU_SCHED_TESTS=1
+# crash_report <executor> <pid> <status> <stamp>: after a Metal process's non-zero exit, copy the newest crash report
+# for that pid written since <stamp> (a file touched before the process started) into the artifacts.
+crash_report() {
+  local executor="$1" pid="$2" status="$3" stamp="$4"
+  [ "$executor" = metal ] && [ "$status" != 0 ] && [ "$(uname -s)" = Darwin ] || return 0
+  local dir="${PALLADION_GPU_CRASH_REPORTS:-$HOME/Library/Logs/DiagnosticReports}" name bound=0 found="" f
+  name="$(basename "$bin")"
+  [ "$status" -gt 128 ] && bound="${PALLADION_GPU_CRASH_REPORT_WAIT_S:-30}"
+  local deadline=$((SECONDS + bound)) reports=()
+  while :; do
+    shopt -s nullglob
+    reports=("$dir/$name"-*.ips)
+    shopt -u nullglob
+    # Newest first, none older than the process; the pid is the report body's "pid" field.
+    if [ "${#reports[@]}" -gt 0 ]; then
+      while IFS= read -r f; do
+        [ "$stamp" -nt "$f" ] && continue
+        if grep -qE "\"pid\" *: *$pid[^0-9]" "$f"; then found="$f"; break; fi
+      done < <(ls -t "${reports[@]}")
+    fi
+    [ -n "$found" ] || [ "$SECONDS" -ge "$deadline" ] && break
+    sleep 1
+  done
+  if [ -z "$found" ]; then
+    echo "run_battery.sh: no crash report for metal's pid $pid (exit $status) within $bound s"
+    return 0
+  fi
+  local dest="$out/metal/crash-reports"
+  mkdir -p "$dest"
+  # User paths cut (the report spells them JSON-escaped, \/Users\/<name>), and the machine's report identifiers.
+  sed -E -e 's#(\\?/)(Users|home)\\?/[^/\\"[:space:]]+#~#g' \
+    -e 's#"(crashReporterKey|sleepWakeUUID|bootSessionUUID)" *: *"[^"]*"#"\1" : "<cut>"#g' "$found" \
+    > "$dest/$(basename "$found")"
+  echo "run_battery.sh: metal's crash report for pid $pid (exit $status) copied to <out>/metal/crash-reports/$(basename "$found")"
+}
+
 rc=0
 runs=0
 last=0
@@ -96,15 +137,20 @@ run() {
   # report of the run) is a hardware-only case that did not run, and fails the run.
   local report="$out/$executor-run$runs.xml"
   rm -f "$report"
+  local stamp="$out/.started-$runs"
+  : > "$stamp"
   env PALLADION_GPU_EXECUTOR="$executor" ${vars[@]+"${vars[@]}"} "$bin" "$@" --gtest_output="xml:$report" &
   local pid=$!
   echo "$pid" > "$lock"
   last=0
+  local status=0
   # Stopped (run_fuzz_parallel.sh's bound, or a person by this script's pid): the test process goes too, by its pid.
   trap 'kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rm -f "$lock"; exit 143' TERM INT
-  wait "$pid" || { rc=1; last=1; }
+  wait "$pid" || { status=$?; rc=1; last=1; }
   trap - TERM INT
   rm -f "$lock"
+  crash_report "$executor" "$pid" "$status" "$stamp"
+  rm -f "$stamp"
   if [ -f "$report" ] && grep -q "this executor runs no kernels" "$report"; then
     echo "run_battery.sh: $executor runs kernels, and $(grep -c 'this executor runs no kernels' "$report") case(s) skipped" \
       "as on a device that runs none (see $report): a hardware-only case did not run"
@@ -144,6 +190,7 @@ if [ "${PALLADION_GPU_FRAME_CHURN:-}" = 1 ]; then
   # As run does, but the exit is the process's own status (a signal's 128 + n), and it is printed: a crash under
   # the debug layer leaves that line, after the case's last flushed one, in the log.
   echo "== metal MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert"
+  : > "$out/.started-churn"
   env PALLADION_GPU_EXECUTOR=metal MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert \
     "$bin" --gtest_filter='FrameChurn.*' "$@" &
   pid=$!
@@ -152,6 +199,8 @@ if [ "${PALLADION_GPU_FRAME_CHURN:-}" = 1 ]; then
   wait "$pid" || status=$?
   rm -f "$lock"
   echo "run_battery.sh: FrameChurn on metal exited with status $status"
+  crash_report metal "$pid" "$status" "$out/.started-churn"
+  rm -f "$out/.started-churn"
   exit "$status"
 fi
 

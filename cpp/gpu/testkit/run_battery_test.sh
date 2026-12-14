@@ -26,6 +26,18 @@ for a in "$@"; do
     fi ;;
   esac
 done
+# FAKE_CRASH=1: a validated Metal run writes a crash report for its own pid, as macOS does, then aborts. Beside it, the
+# reports the script must pass over: an older one for the same pid, and a newer one for another pid.
+if [ "${FAKE_CRASH:-}" = 1 ] && [ "$PALLADION_GPU_EXECUTOR" = metal ] && [ -n "${MTL_DEBUG_LAYER:-}" ]; then
+  r="$PALLADION_GPU_CRASH_REPORTS"
+  mkdir -p "$r"
+  printf '{"app_name":"fake"}\n{"pid" : %s, "procPath" : "\\/Users\\/someone\\/x\\/fake", "crashReporterKey" : "K-1", "marker" : "OLD"}\n' $$ > "$r/fake-2020-01-01-000000.ips"
+  touch -t 202001010000 "$r/fake-2020-01-01-000000.ips"
+  printf '{"app_name":"fake"}\n{"pid" : %s, "procPath" : "\\/Users\\/someone\\/x\\/fake", "crashReporterKey" : "K-1", "marker" : "REPORT-BODY"}\n' $$ > "$r/fake-2030-01-01-000000.ips"
+  sleep 1
+  printf '{"app_name":"fake"}\n{"pid" : 1%s, "marker" : "OTHER"}\n' $$ > "$r/fake-2030-01-01-000001.ips"
+  kill -ABRT $$
+fi
 [ "${FAKE_FAIL_VALIDATED:-}" = 1 ] && [ -z "${PALLADION_GPU_NO_VALIDATION:-}" ] && exit 1
 exit 0
 EOF
@@ -39,7 +51,8 @@ expect() {
   shift 2
   local out rc
   out="$(env -u PALLADION_KOSMICKRISP_ICD -u PALLADION_LAVAPIPE_ICD -u PALLADION_LAVAPIPE_LIBRARY_PATH \
-    -u PALLADION_BATTERY_EXECUTORS -u GTEST_FILTER -u PALLADION_GPU_HANG_TESTS -u PALLADION_GPU_FRAME_CHURN TMPDIR="$tmp" "$@" \
+    -u PALLADION_BATTERY_EXECUTORS -u GTEST_FILTER -u PALLADION_GPU_HANG_TESTS -u PALLADION_GPU_FRAME_CHURN TMPDIR="$tmp" \
+    PALLADION_GPU_CRASH_REPORTS="$tmp/reports" PALLADION_GPU_CRASH_REPORT_WAIT_S=2 "$@" \
     bash "$here/run_battery.sh" "$tmp/fake" "$tmp/out" 2>&1)"
   rc=$?
   if [ "$rc" != "$want" ] || ! grep -qE "$pattern" <<<"$out" || { [ -n "$absent" ] && grep -qE "$absent" <<<"$out"; }; then
@@ -54,7 +67,8 @@ expect_not() {
   shift
   local out
   out="$(env -u PALLADION_KOSMICKRISP_ICD -u PALLADION_LAVAPIPE_ICD -u PALLADION_LAVAPIPE_LIBRARY_PATH \
-    -u PALLADION_BATTERY_EXECUTORS -u GTEST_FILTER -u PALLADION_GPU_HANG_TESTS -u PALLADION_GPU_FRAME_CHURN TMPDIR="$tmp" "$@" \
+    -u PALLADION_BATTERY_EXECUTORS -u GTEST_FILTER -u PALLADION_GPU_HANG_TESTS -u PALLADION_GPU_FRAME_CHURN TMPDIR="$tmp" \
+    PALLADION_GPU_CRASH_REPORTS="$tmp/reports" PALLADION_GPU_CRASH_REPORT_WAIT_S=2 "$@" \
     bash "$here/run_battery.sh" "$tmp/fake" "$tmp/out" 2>&1)"
   if grep -qE "$pattern" <<<"$out"; then
     echo "FAIL: $* -> a line matches '$pattern', output:" >&2
@@ -72,6 +86,34 @@ if [ "$(uname -s)" = Darwin ]; then
     PALLADION_KOSMICKRISP_ICD="$tmp/icd.json"
   expect 1 'FrameChurn on metal exited with status 1' PALLADION_GPU_FRAME_CHURN=1 FAKE_FAIL_VALIDATED=1
   expect 2 'FrameChurn' PALLADION_GPU_FRAME_CHURN=1 PALLADION_BATTERY_EXECUTORS=lavapipe PALLADION_LAVAPIPE_ICD="$tmp/icd.json"
+  # After a Metal process's non-zero exit, the newest crash report for its pid written since it started is copied,
+  # user paths and the machine's report identifiers cut, into <out>/metal/crash-reports/; the log names the copy and
+  # never carries the report. FrameChurn's job and gpu-battery's Metal pass alike.
+  # crashed <what>: the copy is the crashed process's own report, cut, and alone.
+  crashed() {
+    local copies=("$tmp/out/metal/crash-reports"/*.ips)
+    if [ "${#copies[@]}" != 1 ] || [ "$(basename "${copies[0]}")" != fake-2030-01-01-000000.ips ] ||
+       ! grep -q REPORT-BODY "${copies[0]}" || grep -qE 'Users|K-1' "${copies[0]}"; then
+      echo "FAIL: $1: the copied crash report is not the process's own, cut:" >&2
+      ls "$tmp/out/metal/crash-reports" >&2
+      sed 's/^/  /' "${copies[@]}" >&2
+      fail=1
+    fi
+  }
+  for job in "PALLADION_GPU_FRAME_CHURN=1" "PALLADION_BATTERY_EXECUTORS=metal"; do
+    rm -rf "$tmp/out" "$tmp/reports"
+    [ "$job" = PALLADION_GPU_FRAME_CHURN=1 ] && want=134 || want=1
+    ABSENT='REPORT-BODY|OTHER|OLD' expect "$want" "metal's crash report for pid [0-9]+ \(exit 134\) copied to <out>/metal/crash-reports/fake-2030-01-01-000000\.ips" \
+      "$job" FAKE_CRASH=1
+    crashed "$job"
+  done
+  # A failing exit with no report: one line, no wait, and nothing copied.
+  rm -rf "$tmp/out" "$tmp/reports"
+  expect 1 "no crash report for metal's pid [0-9]+ \(exit 1\) within 0 s" PALLADION_GPU_FRAME_CHURN=1 FAKE_FAIL_VALIDATED=1
+  [ ! -e "$tmp/out/metal/crash-reports" ] || { echo "FAIL: a crash report was copied after a plain failing exit" >&2; fail=1; }
+  # A passing run, or another executor's failure, looks for none.
+  expect_not 'crash report' PALLADION_GPU_FRAME_CHURN=1
+  expect_not 'crash report' PALLADION_BATTERY_EXECUTORS=kosmickrisp PALLADION_KOSMICKRISP_ICD="$tmp/icd.json" FAKE_FAIL_VALIDATED=1
 else
   expect 2 'FrameChurn' PALLADION_GPU_FRAME_CHURN=1
   foreign=metal
