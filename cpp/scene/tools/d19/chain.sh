@@ -17,6 +17,8 @@ ROOT=$PWD
 OUT=${M3C_OUT:-$ROOT/.m3c/out}; case $OUT in /*) ;; *) OUT=$ROOT/$OUT ;; esac; mkdir -p "$OUT"
 export PALLADION_RUNTIME_DIR=$ROOT/.m3c/runtime; mkdir -p "$PALLADION_RUNTIME_DIR"; chmod 700 "$PALLADION_RUNTIME_DIR"
 PK=${M3C_PK:-$ROOT/.m3c/pk}  # the packages; the chain's own .m3c/pk is read by allmodes too
+# A package directory named by M3C_PK must exist: a step reading it never falls back to another.
+[ -z "${M3C_PK:-}" ] || [ -d "$M3C_PK" ] || { echo "chain: M3C_PK names no directory: $M3C_PK" >&2; exit 2; }
 JOBS=${M3C_JOBS:-16}  # build jobs (a host shared with others sets fewer)
 if [ "$(uname -s)" = Darwin ]; then  # the mini: no taskset; its gate is the line's (load below 4)
   TS=""; LIMIT=${M3C_LOAD_LIMIT:-4}
@@ -166,10 +168,21 @@ step() {
       return $bad ;;
     allmodes)  # every package in every mode, D19's state printed per package first (pld-scene open)
       gate; build allmodes-build.log pld-scene || return 2; stamp $P
-      local bad=0 n=0 dirs=("$PK")
+      local bad=0 n=0 d p b found names=" "
+      local -a dirs=("$PK") list=()
       [ "$PK" -ef "$ROOT/.m3c/pk" ] || dirs+=("$ROOT/.m3c/pk")
-      log "all-modes over ${dirs[*]}"
-      for p in $(for d in "${dirs[@]}"; do ls "$d"/*.pldn 2>/dev/null; done | awk -F/ '!seen[$NF]++'); do
+      for d in "${dirs[@]}"; do  # each directory must hold packages: none read is a failure, not a pass
+        found=0
+        for p in "$d"/*.pldn; do
+          [ -f "$p" ] || continue
+          found=1; b=$(basename "$p")
+          case "$names" in *" $b "*) continue ;; esac  # each package once by name, the first directory's
+          names="$names$b "; list+=("$p")
+        done
+        [ $found = 1 ] || { log "all-modes: no packages in $d"; return 1; }
+      done
+      log "all-modes over ${dirs[*]}: ${#list[@]} packages"
+      for p in "${list[@]}"; do
         b=$(basename "$p" .pldn); n=$((n + 1))
         gate; log "all-modes $b: $($TS $P open "$p" --frames 0:1 --steps 1 2>&1 | grep -o '"d19": {[^}]*}' || echo 'd19 state not printed')"
         if [ "$b" = w_math ]; then
@@ -183,6 +196,7 @@ step() {
         fi
       done
       log "all-modes: $n packages"; stamp $P
+      [ $n -gt 0 ] || return 1
       return $bad ;;
     sanitize)
       gate; log "sanitize build at $(head_of)"
