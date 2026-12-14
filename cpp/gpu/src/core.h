@@ -493,7 +493,7 @@ public:
     // thread to arrive is held: its test needs a second creation to pass the same point while the first is held. The
     // gap in Core::backendFinished between marking a submission finished and pumping its delivery, where another
     // deliverer (mark, another completion) may take the delivery. The other points hold every arrival.
-    enum class ParkPoint : uint8_t { Submission, Growth, Delivery, PipelineCreate, Finished };
+    enum class ParkPoint : uint8_t { Submission, Growth, Delivery, PipelineCreate, Finished, Create };
     virtual void armPark(ParkPoint) = 0;
     virtual bool waitParked(ParkPoint, uint32_t ms) = 0;  // a thread is held there
     virtual void releasePark(ParkPoint) = 0;              // it goes on, as does any later arrival
