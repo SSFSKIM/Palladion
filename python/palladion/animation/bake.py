@@ -936,10 +936,12 @@ def _context(source, who, handle, watch, carried=None, whole: bool = True):
         _active(-1)  # after the reset
         _CALL.family = None
         _STEP.fn = None
-        written = watch.end(call, own + [r._real for r in call.views.values()], whole)  # on an exception too
-        _carry_records(call)
-        _carry_back(applied)
-        watch.carried(applied)  # what the carry took back is the handles' own again
+        try:
+            written = watch.end(call, own + [r._real for r in call.views.values()], whole)  # on an exception too
+            _carry_records(call)
+        finally:
+            _carry_back(applied)
+            watch.carried(applied)  # what the carry took back is the handles' own again
     _refuse_sdk_writes(written, who)
 
 
@@ -1031,8 +1033,15 @@ def _carry_records(call) -> None:
     for r in call.views.values():
         d = r._real.__dict__
         for n, record in (("_style", r.style), ("_background", r.background)):
-            if record is not None and record != d.get(n):
+            if record is not None and _edited(record, d.get(n)):
                 call.carry.setdefault(id(r._real), (r._real, {}))[1][n] = dict(record)
+
+
+def _edited(record: dict, base) -> bool:
+    """Whether the call's copy of a record (`Call.style_of`) holds a value its base does not, by
+    identity: a value may be an expression, whose `==` builds a condition rather than answering."""
+    return not isinstance(base, dict) or record.keys() != base.keys() \
+        or any(v is not base[k] for k, v in record.items())
 
 
 def _merge(carried, staged) -> None:

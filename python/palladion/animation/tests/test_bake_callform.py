@@ -1127,3 +1127,21 @@ def test_the_frames_settle_keeps_what_the_carry_put_and_took_back():
     assert seen[0][0].to_hex() == PURE_RED.to_hex()
     np.testing.assert_allclose(seen[0][1], mm.rotate_vector(original, 0.5, C.OUT))
     assert d.sheen_direction is original
+
+
+def test_an_unserved_opacity_is_the_bakes_refusal_and_the_carry_is_put_back():
+    """`set_opacity` of an unserved tracker's value also sets the background stroke's record:
+    the call is refused by the bake's code for the read, not root I1's raw refusal of a value
+    that varies met after the call, and the background record an earlier call left for later
+    ones (the carry) is taken back off the handle."""
+    from palladion.theme.colors import PURE_RED
+
+    d, t = dot("d"), ValueTracker(0.5, key="t")
+    mine = d._background
+    b = bake.Builder(_Unknown("t"))
+    b.call(d, [(lambda m: m.set_stroke(color=PURE_RED, background=True), None)], 0)
+    carried = dict(b.carried[id(d)][1]["_background"])
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ"):
+        b.call(d, [(lambda m: m.set_opacity(t.get_value()), None)], 1)
+    assert d._background is mine  # the handle's own, not the carry's
+    assert b.carried[id(d)][1]["_background"] == carried  # the refused call left nothing
