@@ -30,6 +30,7 @@ from palladion.theme.default import current_theme
 from . import manim_math as mm
 from .frame import add, affine_vector, matmul3, mul
 from .membership import member_read, owner_of, scene_affine, scene_linear, to_scene
+from .stepping import CALL
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
                      split_constant, static)
 
@@ -190,6 +191,8 @@ class Placement:
         None where no member is a view (the points are read)."""
         from .handle import is_view
 
+        if (call := CALL.get()) is not None:  # a baked call: each carrier's box as the call has it
+            return call.boxes(self, "anchor" if self._BOUNDARY_ANCHORS else "points"), None
         if is_view(self):
             return None, None
         anchors = bool(self._BOUNDARY_ANCHORS)
@@ -326,6 +329,8 @@ class Placement:
         return rv
 
     def _reduced(self, take_min: bool, dim: int) -> Lin:
+        if (call := CALL.get()) is not None:
+            return call.reduced(self, take_min, dim)
         v = self._reduce_across_dimension(take_min, dim)
         return Lin(0.0) if v is None else v
 
@@ -416,7 +421,9 @@ class Placement:
 
     # -- base edits (the `place` family) -------------------------------------------------
     def shift(self, *vectors) -> Placement:
-        _guard_family(self)
+        call = CALL.get()
+        if call is None:
+            _guard_family(self)
         total = reduce(lambda a, b: a + b, [as_point(v, "shift") for v in vectors])
         from .typeset import refuse_bent_glyph_edit
 
@@ -424,7 +431,10 @@ class Placement:
         for m in carriers:
             refuse_bent_glyph_edit(m)  # each before any moves
         for m in carriers:
-            m._shift_own(m._shift_in(total))
+            if call is not None:  # journalled in the scene's coordinates, once per carrier
+                call.shift(m, total)
+            else:
+                m._shift_own(m._shift_in(total))
         return self
 
     def _shift_in(self, v):
@@ -449,7 +459,9 @@ class Placement:
     def apply_points_function_about_point(self, func, about_point=None, about_edge=None, *, linear=None):
         """Applies `func` (of an n×3 array of points) about a point to the family's points.
         `linear` is its constant 3×3 linear part, which carries an expression translation."""
-        _guard_family(self)
+        call = CALL.get()
+        if call is None:
+            _guard_family(self)
         if about_point is None:
             if about_edge is None:
                 about_edge = C.ORIGIN
@@ -465,7 +477,10 @@ class Placement:
         for m in carriers:
             refuse_bent_glyph_edit(m)  # each before any moves
         for m in carriers:
-            m._affine_own(*m._affine_in(func, L, about))
+            if call is not None:  # journalled in the scene's coordinates, once per carrier
+                call.affine(m, func, L, about)
+            else:
+                m._affine_own(*m._affine_in(func, L, about))
         return self
 
     @plain_scale
@@ -478,9 +493,20 @@ class Placement:
         return self.rotate(angle, axis, about_point=C.ORIGIN)
 
     def rotate(self, angle, axis=C.OUT, *, about_point=None, about_edge=None) -> Placement:
-        rot_matrix = mm.rotation_matrix(_linear_number(angle, "rotate"), _direction(axis))
-        return self.apply_points_function_about_point(lambda points: np.dot(points, rot_matrix.T), about_point,
-                                                      about_edge, linear=rot_matrix)
+        a, axis_ = _linear_number(angle, "rotate"), _direction(axis)
+        rot_matrix = mm.rotation_matrix(a, axis_)
+        call = CALL.get()
+        if call is None:
+            return self.apply_points_function_about_point(lambda points: np.dot(points, rot_matrix.T), about_point,
+                                                          about_edge, linear=rot_matrix)
+        if abs(axis_[0]) > 1e-9 or abs(axis_[1]) > 1e-9 or axis_[2] == 0:  # the journal turns about OUT
+            call.refuse_edit(self, "the turn out of the plane")
+        call.turning.append(a if axis_[2] > 0 else -a)  # the signed angle, as `.animate`'s record keeps it
+        try:
+            return self.apply_points_function_about_point(lambda points: np.dot(points, rot_matrix.T), about_point,
+                                                          about_edge, linear=rot_matrix)
+        finally:
+            call.turning.pop()
 
     def flip(self, axis=C.UP, *, about_point=None, about_edge=None) -> Placement:
         return self.rotate(C.TAU / 2, axis, about_point=about_point, about_edge=about_edge)
