@@ -1,6 +1,11 @@
 #!/bin/bash
 # D19's (C12 N1 M3c) measured line. Usage, from the checkout inside tools/env, detached:
 #   bash cpp/scene/tools/d19/detach.sh .m3c/line-<host>.log bash cpp/scene/tools/d19/line.sh cpu|mini <base-checkout> <rounds>
+# The levers' retake (its own rows, below): cpu-retake|mini-retake, the packages read from
+# M3C_PK (default: this checkout's .m3c/pk; the retake from the levers' checkout reads M3c's,
+# ../c12-n1-m3c/.m3c/pk, read only). Each floor row's production alone is `cost --production-only`
+# of the binary under test in its own process; M3b's pld-scene at 09983751b has no such mode, so an
+# M3b row carries its interleaved production only.
 # One cost process at a time, each under tools/measure behind its own gate (palladion-cpu: one-minute
 # load below 16; mini: below 4), self-check off, own runtime directory, one describing worker (cost's
 # own; its timed second worker takes the frames in turn, as at M3b). M3c's binary is this checkout's
@@ -12,9 +17,9 @@ ROOT=$PWD; HOST=$1; BASE=$2; ROUNDS=$3
 OUT=$ROOT/.m3c/line-$HOST; mkdir -p "$OUT"
 export PALLADION_RUNTIME_DIR=$ROOT/.m3c/runtime; mkdir -p "$PALLADION_RUNTIME_DIR"; chmod 700 "$PALLADION_RUNTIME_DIR"
 export PALLADION_SELF_CHECK=0
-PK=$ROOT/.m3c/pk
+PK=${M3C_PK:-$ROOT/.m3c/pk}
 M3C=$ROOT/build/release/bin/pld-scene; M3B=$BASE/build/release/bin/pld-scene
-LIMIT=16; [ "$HOST" = mini ] && LIMIT=4
+LIMIT=16; case $HOST in mini|mini-retake) LIMIT=4 ;; esac
 load() { if [ -r /proc/loadavg ]; then cut -d' ' -f1 /proc/loadavg; else sysctl -n vm.loadavg | awk '{print $2}'; fi; }
 gate() {
   for i in $(seq 1 120); do
@@ -32,6 +37,59 @@ row() {  # row <name> <binary> <package> <steps> [flags]
   local rc=$?
   echo "[$(date -u +%H:%M:%SZ)] END $name rc $rc load $(load)"
 }
+alone() {  # alone <name> <package> <steps>: production alone, in its own process of the lever binary
+  local name=$1 pkg=$2 steps=$3
+  gate
+  echo "[$(date -u +%H:%M:%SZ)] START $name load $(load)"
+  tools/measure "$M3C" cost "$PK/$pkg.pldn" --steps "$steps" --production-only > "$OUT/$name.json" 2>&1
+  local rc=$?
+  echo "[$(date -u +%H:%M:%SZ)] END $name rc $rc load $(load)"
+}
+if [ "$HOST" = cpu-retake ] || [ "$HOST" = mini-retake ]; then
+  # The levers' retake (M3C is the lever binary here). Per round, in order:
+  #   cpu: the regime rows (vzoom_cross and vzoom_deep at 7,143, 1 and 8 steps, the lever binary and
+  #   M3b's alternating by round); property 5's floor rows (vpan and vzoom at 715 and 7,143, root_rank
+  #   at 715 and 7,143, the cut plots, create_plot_sampled and W-math, 1 and 8 steps), each with
+  #   production alone; M3b beside the vpan and vzoom rows; cost_plotscut_pan at 8 steps with M3b's
+  #   binary beside; and the stretch bound off at 1 step on the four 7,143 camera tilings.
+  #   mini: vpan and vzoom at 7,143, 1 and 8 steps, the lever binary and M3b's, each with production alone.
+  for r in $(seq 1 "$ROUNDS"); do
+    if [ $((r % 2)) = 1 ]; then order="lev m3b"; else order="m3b lev"; fi
+    if [ "$HOST" = cpu-retake ]; then
+      for t in vzoom_cross_7143 vzoom_deep_7143; do for s in 1 8; do
+        alone "r$r-alone-$t-s$s" "glyph_tiling_$t" $s
+        for b in $order; do bin=$M3C; [ $b = m3b ] && bin=$M3B; row "r$r-$b-$t-s$s" "$bin" "glyph_tiling_$t" $s; done
+      done; done
+      for p in glyph_tiling_vpan_715 glyph_tiling_vpan_7143 glyph_tiling_vzoom_715 glyph_tiling_vzoom_7143 \
+               glyph_tiling_root_rank_715 glyph_tiling_root_rank_7143 cost_plotscut_pan cost_plotsxcut_pan \
+               create_plot_sampled w_math; do
+        for s in 1 8; do
+          alone "r$r-alone-$p-s$s" $p $s
+          case $p in
+            glyph_tiling_vpan_*|glyph_tiling_vzoom_*|cost_plotscut_pan)
+              if [ $p != cost_plotscut_pan ] || [ $s = 8 ]; then
+                for b in $order; do bin=$M3C; [ $b = m3b ] && bin=$M3B; row "r$r-$b-$p-s$s" "$bin" $p $s; done
+              else
+                row "r$r-lev-$p-s$s" "$M3C" $p $s
+              fi ;;
+            *) row "r$r-lev-$p-s$s" "$M3C" $p $s ;;
+          esac
+        done
+      done
+      for t in vpan_7143 vzoom_7143 vzoom_cross_7143 vzoom_deep_7143; do
+        row "r$r-lev-$t-s1-nostretch" "$M3C" "glyph_tiling_$t" 1 --no-stretch
+      done
+    else
+      for t in vpan_7143 vzoom_7143; do for s in 1 8; do
+        alone "r$r-alone-$t-s$s" "glyph_tiling_$t" $s
+        for b in $order; do bin=$M3C; [ $b = m3b ] && bin=$M3B; row "r$r-$b-$t-s$s" "$bin" "glyph_tiling_$t" $s; done
+      done; done
+    fi
+  done
+  echo "[$(date -u +%H:%M:%SZ)] line done"
+  touch "$OUT/done"
+  exit 0
+fi
 for r in $(seq 1 "$ROUNDS"); do
   # Rows 1 (cpu and mini) and 5 (cpu): beside M3b's binary, the two alternating in order by round.
   if [ "$HOST" = cpu ]; then SETS="vpan_715 vpan_7143 vzoom_715 vzoom_7143 vzoom_cross_7143 vzoom_deep_7143"; else SETS="vpan_715 vpan_7143 vzoom_715 vzoom_7143"; fi
