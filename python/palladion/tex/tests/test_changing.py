@@ -673,8 +673,9 @@ def test_an_authors_pure_easing_is_served_as_the_sdks(fake) -> None:
         s.add(d)
         change = ChangeDecimalToValue(d, 123)
         s.timeline = Sequential(change, d.animate(rate_func=rate).set_opacity(0.5))
-        return Model(s.to_wire())
+        return s.to_wire()
 
+    # One builder line for both, so the packages are byte-equal exactly when the traced easings are.
     a, b = scene(lambda t: smooth(t)), scene(smooth)
-    assert a.tracks.keys() == b.tracks.keys()
-    assert [a.tracks[k] for k in sorted(a.tracks)] == [b.tracks[k] for k in sorted(b.tracks)]
+    assert a == b
+    assert scene(lambda t: smooth(t) * 0.5) != b  # and the comparison sees the easing
