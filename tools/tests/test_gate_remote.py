@@ -13,6 +13,10 @@ import pytest
 from conftest import run_group, write
 
 FAKES = Path(__file__).resolve().parent / "fake_remote"
+# A machine that stops answering is given up on this many seconds after the last contact (the
+# gate's 15 minutes would hold a test that long); a detached node nobody follows ends itself twice
+# this long after its last follow.
+RECONNECT_S = "8"
 HOSTS = """
 [host.r]
 description = "a machine reached over ssh"
@@ -29,7 +33,7 @@ def remote(checkout, tmp_path):
     write(checkout, "ci/hosts.toml", HOSTS)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PALLADION", "FAKE_"))}
     env.update(HOME=str(home), PATH=f"{FAKES}:{env['PATH']}", FAKE_REAL_RSYNC=shutil.which("rsync"),
-               PALLADION_GATE_SLOTS_DIR=str(tmp_path / "slots"))
+               PALLADION_GATE_SLOTS_DIR=str(tmp_path / "slots"), PALLADION_GATE_RECONNECT_S=RECONNECT_S)
     sh = lambda *a: subprocess.run([str(checkout / "tools/env"), *a], cwd=checkout, env=env,  # noqa: E731
                                    capture_output=True, text=True, check=True).stdout.strip()
     install = home / ".local/share/palladion-deps" / sh("--platform") / sh("--lock-hash")

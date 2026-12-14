@@ -1,7 +1,7 @@
-// The hang rule, kept by the device (gpu.h, Mutation; the plan's residue 29): a device made with a mutation on an Apple
-// GPU (Metal, and KosmicKrisp) refuses a pipeline from a module without the mutation-safe mark, a Native pass its
-// recording call does not declare mutation-safe, and a pass with a use at kStageIndirect of anything but a Stream slot
-// (its recording is Refused at record). Elsewhere all are made.
+// The hang rule, kept by the device (gpu.h, Mutation; the plan's residue 29): a device made with a mutation on any
+// executor refuses a pass with a use at kStageIndirect of anything but a Stream slot (its recording is Refused at
+// record); on an Apple GPU (Metal, and KosmicKrisp) it also refuses a pipeline from a module without the mutation-safe
+// mark and a Native pass its recording call does not declare mutation-safe, which elsewhere are made.
 // Nothing here is submitted.
 #include "battery.h"
 
@@ -12,7 +12,7 @@ namespace {
 
 namespace shaders = palladion::gpu::battery;
 
-TEST(HangRule, AMutatedDeviceOnAnAppleGpuRefusesUnmarkedModulesAndGpuWrittenArguments) {
+TEST(HangRule, AMutatedDeviceRefusesGpuWrittenArgumentsEverywhereAndUnmarkedModulesOnAnAppleGpu) {
     const char* v = std::getenv("PALLADION_GPU_MUTATIONS");
     if (!v || std::string(v) != "1") GTEST_SKIP() << "mutations need PALLADION_GPU_MUTATIONS=1 (run_battery.sh)";
     DeviceOptions o = testkit::options();
@@ -41,9 +41,9 @@ TEST(HangRule, AMutatedDeviceOnAnAppleGpuRefusesUnmarkedModulesAndGpuWrittenArgu
         if (!gpuWritten) ASSERT_FALSE(f->stream(g.slots[A].key, 256).empty()) << "the stream region handed out";
         auto r = d->record(f, g);
         const bool refused = r->state() == RecordingState::Refused;
-        EXPECT_EQ(refused, apple && gpuWritten) << (gpuWritten ? "GPU-written" : "CPU-written")
-                                                << " indirect arguments on a mutated device, appleGpu " << apple << ": "
-                                                << r->refusal();
+        EXPECT_EQ(refused, gpuWritten) << (gpuWritten ? "GPU-written" : "CPU-written")
+                                       << " indirect arguments on a mutated device, appleGpu " << apple << ": "
+                                       << r->refusal();
         // The refusal this case means to show, and no other.
         if (refused)
             EXPECT_NE(r->refusal().find("indirect arguments come only from a Stream slot"), std::string::npos)

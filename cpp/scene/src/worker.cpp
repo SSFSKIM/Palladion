@@ -114,6 +114,7 @@ std::string effect_difference(const eval::EvaluatedNode& a, const eval::Evaluate
     return "geometry";
   if (a.geometry.path && a.geometry.path != b.geometry.path &&
       (a.geometry.path->verbs != b.geometry.path->verbs || a.geometry.path->complete != b.geometry.path->complete ||
+       (!a.geometry.path->complete && a.geometry.path->refusal != b.geometry.path->refusal) ||
        a.geometry.path->points.size() != b.geometry.path->points.size() ||
        std::memcmp(a.geometry.path->points.data(), b.geometry.path->points.data(),
                    a.geometry.path->points.size() * sizeof(double)) != 0))
@@ -165,7 +166,8 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
       return at + "trail";
     if (x.geometry.path && x.geometry.path != y.geometry.path &&
         (x.geometry.path->verbs != y.geometry.path->verbs || !bits(x.geometry.path->points, y.geometry.path->points) ||
-         x.geometry.path->complete != y.geometry.path->complete))
+         x.geometry.path->complete != y.geometry.path->complete ||
+         (!x.geometry.path->complete && x.geometry.path->refusal != y.geometry.path->refusal)))
       return at + "points";
   }
   if (a.reads.size() != b.reads.size()) return "read count";
@@ -541,10 +543,10 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
     ctx.time = s.time_steps;
     detail::Writer w(o, scenes, times, ctx);
     auto d = w.run(s.scene);
-    for (const auto& [node, time] : w.unresolved())
-      own.add(ir::code("PLOT_UNRESOLVED"), "frame " + std::to_string(frame) + ", node " + std::to_string(node) +
-                                               ": its curve was not resolved within the sampling limits at t = " +
-                                               std::to_string(time) + " Flicks");
+    for (const auto& [node, time] : w.unresolved()) {
+      const eval::PathRefusal why = eval::path_refusal(w.refusal(node, time), time);
+      own.add(why.code, "frame " + std::to_string(frame) + ", node " + std::to_string(node) + ": " + why.text);
+    }
     if (d) {
       // Every transform finite (validate_snapshot's rule); where one is not, the snapshot's own
       // check names it, with its message.

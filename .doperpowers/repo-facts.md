@@ -131,6 +131,9 @@ requirements and never relaxes a plan.
   - A sync is refused while a process still works in that checkout there (an earlier run's node, a
     test's `palladiond`). The message names each pid, its command and any gate run that left
     it; `--no-sync` runs beside them.
+  - A sync uploads into `~/c1/.stage.<worktree>.*` beside the checkout and changes the checkout
+    only in its last step, which needs the whole file list; a gate run's last step is refused once
+    a later attempt of the run has begun there or the attempt was stopped.
   - `palladion-cpu` (64 cores) is shared by every session's builds, so four rules hold there.
     A build passes ninja a load limit: `tools/on` exports `PALLADION_BUILD_LOAD` there
     (`build_load`), so `cmake --build --preset <p> ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD}`
@@ -233,12 +236,25 @@ requirements and never relaxes a plan.
     keeps the pick unless that machine was lost.
   - A machine that can be down (paused, powered off, a pod) is brought up by the run's first
     contact, within its `wake_s`, before its first node.
-  - **A lost node is not a failure, and is run again without asking.** A machine that stops
-    answering mid-run ends its remaining nodes as `lost`. The run exits 75, and `--post` sets
-    that context to `error`, which `tools/land` refuses as it refuses a failure.
+  - A remote node runs detached on its machine, and the run follows its output over ssh,
+    taking up where a dropped session left off: a machine that answers again within 15 minutes of
+    its last contact (`RECONNECT_BUDGET_S` in `tools/lib/gate.py`) loses nothing, and the node's
+    verdict, log and figures are as if the link had held. Every other contact of a node (the sync,
+    blobs, inputs, its start, the artifacts' fetch), and the run's first contact with a machine
+    that is always up (the mini), is tried again on the same budget, which counts silence (the
+    last bytes a link carried back, as `tools/lib/ssh_relay.py` records them for rsync); a
+    transfer that stalls on a machine that answers is tried twice more, then fails. The node
+    keeps its own deadline there (its entries' timeouts and 5 minutes, from its start) and ends
+    itself when no run has asked for its output for 25 minutes. A stopped run ends its nodes by
+    pid, trying for up to 3 minutes, and a resume ends its earlier attempt's nodes before it
+    checks or syncs the checkout; a late call of an earlier attempt's (a dead driver's) never
+    touches a later one's nodes, processes or line.
+  - **A lost node is not a failure, and is run again without asking.** A machine that stays
+    silent past that budget mid-run ends its remaining nodes as `lost`. The run exits 75, and
+    `--post` sets that context to `error`, which `tools/land` refuses as it refuses a failure.
   - `summary.json` gives each node `run_s` (its job on the machine, from its slot to its end)
-    and `wait_s` (reaching the machine, transfers, the slot and foreign-job waits); `seconds`
-    is their sum. Quote `run_s` for machine use.
+    and `wait_s` (reaching the machine, transfers, reconnecting, the slot and foreign-job waits);
+    `seconds` is their sum. Quote `run_s` for machine use.
   - A run's own processes are its own: a `palladiond` one of its nodes left (each node's
     daemons live in `/tmp/pld-run-<tag>`, `PALLADION_RUNTIME_DIR`) passes the checks, and when
     a machine's last node is done the gate ends them there (`ended the run's own processes`).

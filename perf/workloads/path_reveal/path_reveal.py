@@ -106,7 +106,9 @@ def sizes(pld_ir: str, package: str) -> dict:
     - `trimmed_resources`, `trimmed_curves`: the nodes whose constant path the trim cuts at frame 1,
       and their curves: drawn from their path resource once the reveal is over (a glyph's outline,
       the orbit), or a Path2D whose source is a SampledCurve (a plot given `samples=`) or an
-      ExprPath, its curves read from that source;
+      ExprPath, its curves read from that source, or a ParametricCurve whose own trim moves (a
+      traced plot's reveal since the plot reveal, C3 V7), its curves the segments of the sampling
+      the engine keeps, read once the reveal is over;
     - `dashed`: each dashed node's source curves and dash count;
     - `changing`: over frames 1..frames-1, the nodes whose trim or dash offset differs from the
       frame before and that are cut (not drawn whole as their source): only these are cut
@@ -168,6 +170,8 @@ def sizes(pld_ir: str, package: str) -> dict:
             n = sampled_curves(resources[path["source"]["value"]["data"]["index"]][1])
         elif kind_ == "ExprPath" and (path.get("dash") or not whole(seq[1][k])):
             n = expr_curves(resources[path["source"]["value"]["verbs"]["index"]][1])
+        elif kind_ == "ParametricCurve" and not whole(seq[1][k]):
+            n = seq[frames][k]["geometry"]["verbs"].count("LineTo")
         else:
             continue
         source[k] = n

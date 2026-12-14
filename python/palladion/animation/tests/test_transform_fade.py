@@ -64,7 +64,7 @@ def _drawn(ev, frame: int) -> list:
                                       check=True).stdout)["composition"]["nodes"]
     fr = ev.frames[frame]
     top = [n for n in nodes if n["parent"] == 0 and fr[str(n["id"])]["visible"]]
-    top.sort(key=lambda n: float.fromhex(fr[str(n["id"])]["properties"]["z_index"][0]))
+    top.sort(key=lambda n: golden.paint_key(fr[str(n["id"])]))
     return [n.get("key") for n in top]
 
 
@@ -395,7 +395,7 @@ def _effectively_visible(ev, nid: str, frame: int) -> bool:
 
 def _painted(ev, frame: int) -> list:
     """What draws at `frame`, flattened, in paint order: every leaf node visible with every
-    node that holds it, siblings by `z_index` and then by their order (AD5), an owner's
+    node that holds it, siblings by `z_index`, `paint_rank` and then their order (AD5), an owner's
     members where the owner paints. Keys, or the type of an unkeyed node."""
     children: dict[int, list] = {}
     for i, n in enumerate(ev.nodes):
@@ -410,7 +410,7 @@ def _painted(ev, frame: int) -> list:
         kids = children.get(i, [])
         if not kids:
             out.append(n.get("key", n["type_name"]))
-        z = {k: float.fromhex(at[str(ev.nodes[k]["id"])]["properties"].get("z_index", ["0x0p+0"])[0]) for k in kids}
+        z = {k: golden.paint_key(at[str(ev.nodes[k]["id"])]) for k in kids}
         for k in sorted(kids, key=lambda k: (z[k], k)):
             walk(k)
 
@@ -447,7 +447,7 @@ def test_an_equation_part_off_screen_is_introduced_alone_at_the_clean_up(cls_nam
     from palladion.ir import schema_fb as fb
 
     m = _wire(_owned_play(cls_name, kind, on_screen=False))
-    vis, z = fb.PropertyId.Visible, fb.PropertyId.ZIndex
+    vis, z = fb.PropertyId.Visible, fb.PropertyId.PaintRank  # presence's rank (AD17 stage B')
     for key in ("y", "own"):
         n = m.node(key)
         clips = m.clips(n, vis)
@@ -455,9 +455,16 @@ def test_an_equation_part_off_screen_is_introduced_alone_at_the_clean_up(cls_nam
         assert _at_end(m, clips[0].interval), key
     x = m.node("x")
     assert m.base[(x, vis)] == (0.0,) and not m.clips(x, vis)
+    # above the triangle once on: a rank step where the play ends, or none where its rank before
+    # the timeline already puts it above (the model's order writer, C3 AD17 stage C)
     placed = m.clips(m.node("own"), z)
-    assert len(placed) == 1 and _at_end(m, placed[0].interval)
-    assert placed[0].end[0] > m.base[(m.node("o"), z)][0]
+    assert len(placed) <= 1 and all(_at_end(m, c.interval) for c in placed)
+
+    def last(key):  # the rank written last: the latest boundary's
+        clips = m.clips(m.node(key), z)
+        return (clips[-1].end if clips else m.base[(m.node(key), z)])[0]
+
+    assert last("own") > last("o")
 
 
 @pytest.mark.parametrize("cls_name, kind", TYPESET, ids=[f"{c}-{k}" for c, k in TYPESET])

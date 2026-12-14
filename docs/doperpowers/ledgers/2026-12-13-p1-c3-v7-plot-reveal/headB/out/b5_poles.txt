@@ -1,0 +1,79 @@
+B5's pole cases (C3 V7 head B): composite frames with section 9.2's reader dot, against the release's updater
+(rev2/out/r8_release.json), on palladion-cpu. trunk 7444e3931 and the head without A2 (cd03eaeab), started
+2026-12-14T04:24:53Z at load 16.85; the head with A2 (7f363f177), started after B2 of 04:28:03Z at load 38.22.
+'drawn at': the red ink's centre read by tests/parity/measure.py; px: the larger of |dx|, |dy| to the release's.
+Between tan's poles every engine's frame is refused for the dot itself (y = 5.48e8 on the head), as the design says.
+Rerun at a0848e2e9 and at f7a962182 (A2 at 2e89090bb), the latter's trunk main cbdcfcf9a (see b2_frames.txt):
+b5_head.json and b5_trunk.json byte-identical to these, pictures too.
+== trunk tan_breaks
+    0 [before the first pole]: dot (-2.4214, 0.1069), drawn at (-2.4214, 0.1069) | release drawn at (-2.4214, 0.1069), 0.005 px apart
+   30 [before the first pole]: dot (-1.7571, 0.5425), drawn at (-1.7572, 0.5425) | release drawn at none
+   57 [before the first pole]: dot (-1.2033, 46.7464), drawn at none | release drawn at none
+   58 [before the first pole]: dot (-1.1968, 770.4889), drawn at none | release drawn at none
+   59 [between the poles]: dot (-1.1757, -8054658097.1645), drawn at none | release drawn at (-1.1757, 0.4592) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 59: overlay.steps[0].draws[0]: a point 1087378828918.396362 pixels from the origin, beyond the reference's range of 2^24
+   60 [between the poles]: dot (-1.1535, -83270758183.1554), drawn at none | release drawn at (-1.1536, 0.4592) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 60: overlay.steps[0].draws[0]: a point 11241551747823.912109 pixels from the origin, beyond the reference's range of 2^24
+  100 [between the poles]: dot (-0.2678, -355514058.4725), drawn at none | release drawn at (-0.2679, 0.4592) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 100: overlay.steps[0].draws[0]: a point 47994396662.413879 pixels from the origin, beyond the reference's range of 2^24
+  150 [between the poles]: dot (0.8393, 322524035.3592), drawn at none | release drawn at (0.8392, 0.4592) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 150: overlay.steps[0].draws[0]: a point -43540743455.596176 pixels from the origin, beyond the reference's range of 2^24
+  181 [between the poles]: dot (1.4878, 736595447.4797), drawn at none | release drawn at (1.4908, 0.4592) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 181: overlay.steps[0].draws[0]: a point -99440385279.111389 pixels from the origin, beyond the reference's range of 2^24
+  182 [after the last pole]: dot (1.4978, -1034834425.9856), drawn at none | release drawn at (1.4978, 0.0000) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 182: overlay.steps[0].draws[0]: a point 139702647819.134155 pixels from the origin, beyond the reference's range of 2^24
+  183 [after the last pole]: dot (1.5200, -1461618051.4509), drawn at none | release drawn at (1.5199, 0.0000) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 183: overlay.steps[0].draws[0]: a point 197318435549.863098 pixels from the origin, beyond the reference's range of 2^24
+  200 [after the last pole]: dot (1.8964, -78133967.3231), drawn at none | release drawn at (1.8964, 0.0000) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 200: overlay.steps[0].draws[0]: a point 10548086141.410637 pixels from the origin, beyond the reference's range of 2^24
+  239 [after the last pole]: dot (2.7150, -2324343581.5162), drawn at none | release drawn at (2.7189, 0.0000) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 239: overlay.steps[0].draws[0]: a point 313786377722.109314 pixels from the origin, beyond the reference's range of 2^24
+  240 [the end]: dot (2.7214, 0.0000), drawn at (2.7214, 0.0000) | release drawn at (2.7214, 0.0000), 0.003 px apart
+== trunk inv_break
+    0 [before the first pole]: dot (-2.4214, -0.2500), drawn at (-2.4214, -0.2500) | release drawn at (-2.4215, -0.2499), 0.013 px apart
+   60 [before the first pole]: dot (-1.1357, -0.3750), drawn at (-1.1355, -0.3750) | release drawn at (-1.1355, -0.3750), 0.006 px apart
+  119 [before the first pole]: dot (0.1286, -15.1250), drawn at none | release drawn at none
+  120 [at the pole]: dot (0.1500, 910426803.3475), drawn at none | release drawn at (0.1500, 0.0000) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 120: overlay.steps[0].draws[0]: a point -122907618704.266876 pixels from the origin, beyond the reference's range of 2^24
+  121 [after the last pole]: dot (0.1714, -297360165.3871), drawn at none | release drawn at (0.1714, 0.0000) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 121: overlay.steps[0].draws[0]: a point 40143621840.906715 pixels from the origin, beyond the reference's range of 2^24
+  150 [after the last pole]: dot (0.7929, 510680282.1117), drawn at none | release drawn at (0.7928, 0.0000) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 150: overlay.steps[0].draws[0]: a point -68941837826.343277 pixels from the origin, beyond the reference's range of 2^24
+  200 [after the last pole]: dot (1.8643, -140695621.4166), drawn at none | release drawn at (1.8644, 0.0000) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 200: overlay.steps[0].draws[0]: a point 18993908558.484356 pixels from the origin, beyond the reference's range of 2^24
+  240 [the end]: dot (2.7214, 0.0000), drawn at (2.7214, 0.0000) | release drawn at (2.7214, 0.0000), 0.003 px apart
+== head-pre tan_breaks
+    0 [before the first pole]: dot (-2.4214, 0.1069), drawn at (-2.4214, 0.1069) | release drawn at (-2.4214, 0.1069), 0.005 px apart
+   30 [before the first pole]: dot (-1.7572, 0.5425), drawn at (-1.7572, 0.5425) | release drawn at none
+   57 [before the first pole]: dot (-1.2033, 46.7464), drawn at none | release drawn at none
+   58 [before the first pole]: dot (-1.1969, 770.4889), drawn at none | release drawn at none
+   59 [between the poles]: dot (-1.1757, 548188298.4360), drawn at none | release drawn at (-1.1757, 0.4592) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 59: overlay.steps[0].draws[0]: a point -74005417788.616669 pixels from the origin, beyond the reference's range of 2^24
+   60 [between the poles]: dot (-1.1535, 548188298.4360), drawn at none | release drawn at (-1.1536, 0.4592) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 60: overlay.steps[0].draws[0]: a point -74005417788.616669 pixels from the origin, beyond the reference's range of 2^24
+  100 [between the poles]: dot (-0.2678, 548188298.4360), drawn at none | release drawn at (-0.2679, 0.4592) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 100: overlay.steps[0].draws[0]: a point -74005417788.616669 pixels from the origin, beyond the reference's range of 2^24
+  150 [between the poles]: dot (0.8393, 548188298.4360), drawn at none | release drawn at (0.8392, 0.4592) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 150: overlay.steps[0].draws[0]: a point -74005417788.616669 pixels from the origin, beyond the reference's range of 2^24
+  181 [between the poles]: dot (1.4877, 548188298.4360), drawn at none | release drawn at (1.4908, 0.4592) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 181: overlay.steps[0].draws[0]: a point -74005417788.616669 pixels from the origin, beyond the reference's range of 2^24
+  182 [after the last pole]: dot (1.4979, 0.0000), drawn at none | release drawn at (1.4978, 0.0000) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 182: overlay.steps[0].draws[1]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24
+  183 [after the last pole]: dot (1.5200, 0.0000), drawn at none | release drawn at (1.5199, 0.0000) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 183: overlay.steps[0].draws[1]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24
+  200 [after the last pole]: dot (1.8964, 0.0000), drawn at none | release drawn at (1.8964, 0.0000) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 200: overlay.steps[0].draws[1]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24
+  239 [after the last pole]: dot (2.7150, 0.0000), drawn at none | release drawn at (2.7189, 0.0000) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 239: overlay.steps[0].draws[1]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24
+  240 [the end]: dot (2.7214, 0.0000), drawn at none | release drawn at (2.7214, 0.0000) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 240: overlay.steps[0].draws[1]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24
+== head-pre inv_break
+    0 [before the first pole]: dot (-2.4214, -0.2500), drawn at (-2.4214, -0.2500) | release drawn at (-2.4215, -0.2499), 0.013 px apart
+   60 [before the first pole]: dot (-1.1357, -0.3750), drawn at (-1.1355, -0.3750) | release drawn at (-1.1355, -0.3750), 0.006 px apart
+  119 [before the first pole]: dot (0.1286, -15.1250), drawn at none | release drawn at none
+  120 [at the pole]: dot (0.1501, 0.0000), drawn at none | release drawn at (0.1500, 0.0000) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 120: overlay.steps[0].draws[1]: a point 72477573120.000000 pixels from the origin, beyond the reference's range of 2^24
+  121 [after the last pole]: dot (0.1714, 0.0000), drawn at none | release drawn at (0.1714, 0.0000) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 121: overlay.steps[0].draws[1]: a point 72477573120.000000 pixels from the origin, beyond the reference's range of 2^24
+  150 [after the last pole]: dot (0.7929, 0.0000), drawn at none | release drawn at (0.7928, 0.0000) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 150: overlay.steps[0].draws[1]: a point 72477573120.000000 pixels from the origin, beyond the reference's range of 2^24
+  200 [after the last pole]: dot (1.8643, 0.0000), drawn at none | release drawn at (1.8644, 0.0000) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 200: overlay.steps[0].draws[1]: a point 72477573120.000000 pixels from the origin, beyond the reference's range of 2^24
+  240 [the end]: dot (2.7214, 0.0000), drawn at none | release drawn at (2.7214, 0.0000) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 240: overlay.steps[0].draws[1]: a point 72477573120.000000 pixels from the origin, beyond the reference's range of 2^24
+== head tan_breaks
+    0 [before the first pole]: dot (-2.4214, 0.1069), drawn at (-2.4214, 0.1069) | release drawn at (-2.4214, 0.1069), 0.005 px apart
+   30 [before the first pole]: dot (-1.7572, 0.5425), drawn at (-1.7572, 0.5425) | release drawn at none
+   57 [before the first pole]: dot (-1.2033, 46.7464), drawn at none | release drawn at none
+   58 [before the first pole]: dot (-1.1969, 770.4889), drawn at none | release drawn at none
+   59 [between the poles]: dot (-1.1757, 548188298.4360), drawn at none | release drawn at (-1.1757, 0.4592) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 59: overlay.steps[0].draws[0]: a point -74005417788.616669 pixels from the origin, beyond the reference's range of 2^24
+   60 [between the poles]: dot (-1.1535, 548188298.4360), drawn at none | release drawn at (-1.1536, 0.4592) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 60: overlay.steps[0].draws[0]: a point -74005417788.616669 pixels from the origin, beyond the reference's range of 2^24
+  100 [between the poles]: dot (-0.2678, 548188298.4360), drawn at none | release drawn at (-0.2679, 0.4592) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 100: overlay.steps[0].draws[0]: a point -74005417788.616669 pixels from the origin, beyond the reference's range of 2^24
+  150 [between the poles]: dot (0.8393, 548188298.4360), drawn at none | release drawn at (0.8392, 0.4592) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 150: overlay.steps[0].draws[0]: a point -74005417788.616669 pixels from the origin, beyond the reference's range of 2^24
+  181 [between the poles]: dot (1.4877, 548188298.4360), drawn at none | release drawn at (1.4908, 0.4592) | pld-overlay-pdl exited 1: pld-overlay-pdl: frame 181: overlay.steps[0].draws[0]: a point -74005417788.616669 pixels from the origin, beyond the reference's range of 2^24
+  182 [after the last pole]: dot (1.4979, 0.0000), drawn at (1.4979, 0.0000) | release drawn at (1.4978, 0.0000), 0.011 px apart
+  183 [after the last pole]: dot (1.5200, 0.0000), drawn at (1.5200, 0.0000) | release drawn at (1.5199, 0.0000), 0.012 px apart
+  200 [after the last pole]: dot (1.8964, 0.0000), drawn at (1.8964, 0.0000) | release drawn at (1.8964, 0.0000), 0.004 px apart
+  239 [after the last pole]: dot (2.7150, 0.0000), drawn at (2.7150, 0.0000) | release drawn at (2.7189, 0.0000), 0.532 px apart
+  240 [the end]: dot (2.7214, 0.0000), drawn at (2.7214, 0.0000) | release drawn at (2.7214, 0.0000), 0.003 px apart
+== head inv_break
+    0 [before the first pole]: dot (-2.4214, -0.2500), drawn at (-2.4214, -0.2500) | release drawn at (-2.4215, -0.2499), 0.013 px apart
+   60 [before the first pole]: dot (-1.1357, -0.3750), drawn at (-1.1355, -0.3750) | release drawn at (-1.1355, -0.3750), 0.006 px apart
+  119 [before the first pole]: dot (0.1286, -15.1250), drawn at none | release drawn at none
+  120 [at the pole]: dot (0.1501, 0.0000), drawn at (0.1501, 0.0001) | release drawn at (0.1500, 0.0000), 0.016 px apart
+  121 [after the last pole]: dot (0.1714, 0.0000), drawn at (0.1714, 0.0000) | release drawn at (0.1714, 0.0000), 0.004 px apart
+  150 [after the last pole]: dot (0.7929, 0.0000), drawn at (0.7929, 0.0000) | release drawn at (0.7928, 0.0000), 0.007 px apart
+  200 [after the last pole]: dot (1.8643, 0.0000), drawn at (1.8644, 0.0000) | release drawn at (1.8644, 0.0000), 0.002 px apart
+  240 [the end]: dot (2.7214, 0.0000), drawn at (2.7214, 0.0000) | release drawn at (2.7214, 0.0000), 0.003 px apart
