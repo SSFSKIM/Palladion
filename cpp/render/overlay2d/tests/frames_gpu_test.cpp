@@ -95,9 +95,16 @@ std::shared_ptr<const RegistrySnapshot> frame_registry(bool control) {
   register_today_kinds(r);
   register_engine_forms(r);
   register_graph_tuning(r);
-  register_overlay2d(r);  // registers the overlay form first; the control accepts an equal one
-  if (control) regions::testing::default_contraction(r);
-  else regions::register_composite(r);
+  // The production composite registers the overlay form itself and refuses one registered before it, so it comes
+  // first and this node checks the form it finds; the control accepts an equal form registered first (#402), so the
+  // node comes first there. regions::ensure_overlay_form (the advisor's follow-up row) makes the order free.
+  if (control) {
+    register_overlay2d(r);
+    regions::testing::default_contraction(r);
+  } else {
+    regions::register_composite(r);
+    register_overlay2d(r);
+  }
   register_encode(r);
   return r.freeze();
 }
@@ -456,15 +463,18 @@ TEST(Overlay2dFrames, AHeldOverlayGivesTheSameFrameReadFromTheStorePublishedOrKe
     LocalResolver published(*f.dev, f.dev->derivedBudget());
     published.policy = [](const ProductRequest&) { return Answer::Publish; };
     const Picture publish = run(second, published);
+    // The store answers Read for a key it holds (LocalResolver consults its policy only for an absent one): the second
+    // frame reads every product the first published under a key it asks again.
     LocalResolver shared(*f.dev, f.dev->derivedBudget());
-    std::uint64_t reads = 0;
-    shared.policy = [&](const ProductRequest& q) {
-      if (shared.find(q.key)) return ++reads, Answer::Read;
-      return Answer::Publish;
-    };
+    shared.policy = [](const ProductRequest&) { return Answer::Publish; };
     const Picture opener = run(first, shared);
-    EXPECT_EQ(reads, 0u);
+    std::set<ir::Hash> held;
+    for (const ir::Hash& k : shared.asked())
+      if (shared.find(k)) held.insert(k);
+    const std::size_t asked_before = shared.asked().size();
     const Picture read = run(second, shared);
+    std::uint64_t reads = 0;
+    for (std::size_t i = asked_before; i < shared.asked().size(); ++i) reads += held.count(shared.asked()[i]);
     EXPECT_GE(reads, 1u) << "the second frame's overlay was not read from the store";
     if (!f.compares()) continue;
     EXPECT_EQ(keep.rgba8, publish.rgba8);
