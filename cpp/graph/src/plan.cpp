@@ -248,6 +248,22 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
   return {};
 }
 
+/// What a fragment of an implementation declared regional breaks of the declaration (exec.h, Executable::regional), or
+/// "": its passes compute a rectangle, so each is a Compute pass on no axis, writing no part and no accumulator, and it
+/// has no judged point. CPU work is allowed: it runs once per instance before any pass.
+std::string check_regional(const Fragment& f) {
+  if (!f.judged.empty()) return "it is declared regional and has judged point '" + f.judged[0].name + "'";
+  for (std::size_t p = 0; p < f.passes.size(); ++p) {
+    const PassTemplate& pt = f.passes[p];
+    const std::string where = "it is declared regional and pass " + std::to_string(p) + " '" + pt.name + "'";
+    if (pt.kind != gpu::PassKind::Compute) return where + " is a " + pass_kind_name(pt.kind) + " pass, not a compute pass";
+    if (pt.repeat != Axis::None) return where + " repeats per " + axis_name(pt.repeat);
+    for (const UseTemplate& u : pt.uses)
+      if (u.parts != 0 || u.accumulate) return where + " declares a use as a part or an accumulator";
+  }
+  return {};
+}
+
 }  // namespace
 
 // ---- The shape ------------------------------------------------------------------------------------------------
@@ -492,6 +508,15 @@ std::string Plan::print() const {
       print_fragment(o, chains[i].ids_fragment, "    ");
     }
   }
+  for (std::size_t i = 0; i < runs.size(); ++i) {
+    o += "run " + std::to_string(i) + " nodes";
+    for (std::uint32_t v : runs[i].nodes) o += " " + std::to_string(v);
+    o += " order";
+    for (std::uint32_t q : runs[i].order) o += " " + std::to_string(q);
+    o += " shared";
+    for (std::uint32_t q : runs[i].shared) o += " " + std::to_string(q);
+    o += "\n";
+  }
   o += "roots";
   for (const Root& r : roots) o += std::string(" ") + root_name(r.kind) + ":" + std::to_string(r.node);
   o += " picture " + std::to_string(picture) + "\n";
@@ -518,6 +543,104 @@ ir::Hash tuning_hash(const ResolvedPreset& preset) {
 PlanKey plan_key(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry) {
   return {shape.hash, preset.key, tuning_hash(preset), registry.content_hash()};
 }
+
+namespace {
+
+/// The plan's runs of regional nodes (plan.h, Runs), from the shape alone.
+void runs(Plan& P, const GraphShape& s, const std::vector<const NodeKind*>& kinds,
+          const std::vector<std::vector<const Implementation*>>& impls,
+          const std::vector<std::vector<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>>>& readers,
+          const RegistrySnapshot& reg) {
+  const std::uint32_t N = std::uint32_t(s.nodes.size());
+  const auto producer = [](const ShapeInput& in) -> std::optional<std::uint32_t> {
+    if (in.from == InputShape::From::Node || (in.from == InputShape::From::OtherFrame && in.present)) return in.node;
+    return std::nullopt;
+  };
+  std::vector<std::uint8_t> regional(N, 0);
+  for (std::uint32_t i = 0; i < N; ++i) {
+    bool all = !impls[i].empty();
+    for (const Implementation* impl : impls[i]) all &= impl->exec.regional;
+    const Form* form = reg.form(P.products[*P.nodes[i].main].form);
+    regional[i] = all && form && !form->surface;
+  }
+  // b continues a run at a: it reads a's main product through a single port of its own frame, not resampled, at a's
+  // raster.
+  const auto links = [&](std::uint32_t a, std::uint32_t b, std::uint32_t p, std::uint32_t e) {
+    const PortDecl& port = kinds[b]->inputs[p];
+    return regional[a] && regional[b] && s.nodes[b].inputs[p][e].from == InputShape::From::Node && !port.list &&
+           !port.resampled && !port.other_frames && s.nodes[a].type.raster == s.nodes[b].type.raster;
+  };
+  // Whether `from`'s inputs reach, through nodes outside `stages`, a node of `stages` (canonical order: nothing below
+  // the run's first node can).
+  const auto reenters = [&](std::uint32_t from, const std::vector<std::uint32_t>& stages) {
+    const std::uint32_t floor = stages.front();
+    std::vector<std::uint8_t> seen(N, 0);
+    std::vector<std::uint32_t> stack;
+    const auto push_inputs = [&](std::uint32_t v) {
+      for (const auto& port : s.nodes[v].inputs)
+        for (const ShapeInput& in : port)
+          if (const std::optional<std::uint32_t> u = producer(in); u && *u >= floor && !seen[*u]) {
+            seen[*u] = 1;
+            stack.push_back(*u);
+          }
+    };
+    // Its direct inputs that are stages are read by rows; every other input is walked.
+    for (const auto& port : s.nodes[from].inputs)
+      for (const ShapeInput& in : port)
+        if (const std::optional<std::uint32_t> u = producer(in); u && *u >= floor && !seen[*u] &&
+                                                               std::find(stages.begin(), stages.end(), *u) == stages.end()) {
+          seen[*u] = 1;
+          stack.push_back(*u);
+        }
+    while (!stack.empty()) {
+      const std::uint32_t v = stack.back();
+      stack.pop_back();
+      if (std::find(stages.begin(), stages.end(), v) != stages.end()) return true;
+      push_inputs(v);
+    }
+    return false;
+  };
+  std::vector<std::uint8_t> claimed(N, 0);
+  const auto keep = [&](std::vector<std::uint32_t> nodes) {
+    if (nodes.size() < 2) return;
+    PlanRun run;
+    for (std::size_t k = 0; k + 1 < nodes.size(); ++k) {
+      const std::uint32_t q = *P.nodes[nodes[k]].main;
+      const PlanProduct& pp = P.products[q];
+      if (pp.reads != 1 || pp.root || pp.offset_read) continue;
+      run.order.push_back(q);
+      if (pp.storage == Storage::Shared) run.shared.push_back(q);
+    }
+    run.nodes = std::move(nodes);
+    P.runs.push_back(std::move(run));
+  };
+  for (std::uint32_t a = 0; a < N; ++a) {
+    if (claimed[a] || !regional[a]) continue;
+    claimed[a] = 1;
+    std::vector<std::uint32_t> stages{a};
+    for (std::uint32_t cur = a;;) {
+      std::optional<std::uint32_t> next;
+      for (const auto& [b, p, e] : readers[cur])
+        if (!claimed[b] && links(cur, b, p, e)) {
+          next = b;
+          break;
+        }
+      if (!next) break;
+      claimed[*next] = 1;
+      if (reenters(*next, stages)) {  // cut before it: it starts the next run
+        keep(std::move(stages));
+        stages = {*next};
+      } else {
+        stages.push_back(*next);
+      }
+      cur = *next;
+    }
+    keep(std::move(stages));
+  }
+  std::sort(P.runs.begin(), P.runs.end(), [](const PlanRun& x, const PlanRun& y) { return x.nodes.front() < y.nodes.front(); });
+}
+
+}  // namespace
 
 Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistrySnapshot& reg) {
   const auto fail = [](std::string m) { return Lowered{nullptr, std::move(m)}; };
@@ -756,6 +879,28 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
         return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + " with ids: " + e);
     }
   }
+  // A regional declaration holds of every fragment it covers, whatever the tuning (refused by name otherwise).
+  for (std::uint32_t i = 0; i < N; ++i) {
+    const PlanNode& pn = P.nodes[i];
+    for (std::size_t m = 0; m < impls[i].size(); ++m) {
+      if (!impls[i][m]->exec.regional) continue;
+      for (const Fragment* f : {&pn.fragments[m], m < pn.ids_fragments.size() ? &pn.ids_fragments[m] : nullptr})
+        if (f)
+          if (std::string e = check_regional(*f); !e.empty())
+            return fail(who(i) + ", implementation '" + impls[i][m]->id + "': " + e);
+    }
+  }
+  for (const PlanChain& c : P.chains) {
+    const FusedForm* F = nullptr;
+    for (const FusedForm* x : reg.fused_forms())
+      if (x->id == c.id) F = x;
+    if (!F->exec.regional) continue;
+    for (const Fragment* f : {&c.fragment, c.with_ids ? &c.ids_fragment : nullptr})
+      if (f)
+        if (std::string e = check_regional(*f); !e.empty())
+          return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e);
+  }
+  if (P.context.tuning_value("band_bytes") != 0) runs(P, s, kinds, impls, readers, reg);
   P.roots = s.roots;
   P.picture = s.picture;
   return {plan, {}};
