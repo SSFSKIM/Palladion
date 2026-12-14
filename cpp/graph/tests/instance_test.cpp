@@ -381,23 +381,25 @@ TEST(L5, AReservationBelowTheSumIsRefused) {
 
 // A pass's uses of one slot are coalesced into one graph use, which records exactly the parts they wrote: it is whole
 // only when one of them was whole or its parts cover the slot exactly. Each t.pool of fill -> t.pool -> t.pool ->
-// encode on apple_tile has pass "halves", which writes `first` of its scratch's 3 parts and reads its input; then,
-// when `later` is not empty, pass "rest", which writes those; then pass "use", which reads the scratch and the input
-// and writes the output.
+// encode on apple_tile has pass "halves", which writes the parts `first` of its scratch, each {part, parts}, and reads
+// its input; then, when `later` is not empty, pass "rest", which writes those; then pass "use", which reads the scratch
+// and the input and writes the output.
 struct Coalesced {
   std::string error;
   std::vector<std::string> scratch;  // the labels of the unit's slots that hold a scratch
   bool whole = false;                // the first t.pool's "halves" use of its scratch is a whole Write
 };
 
-Coalesced coalesced(bool reuse, std::vector<std::uint16_t> first, std::vector<std::uint16_t> later = {}) {
+using Parts = std::vector<std::pair<std::uint16_t, std::uint16_t>>;
+
+Coalesced coalesced(bool reuse, Parts first, Parts later = {}) {
   ExecOptions opts;
   opts.replace = [first, later](const std::string& kind) -> std::optional<Implementation> {
     if (kind != "t.pool") return std::nullopt;
     return impl(kind, kind, "", {"t.rgba16", "", {}}, [first, later](std::span<const NodeShape>, const PlanContext&) {
-      const auto parts = [](const std::vector<std::uint16_t>& of) {
+      const auto parts = [](const Parts& of) {
         std::vector<UseTemplate> uses;
-        for (std::uint16_t k : of) uses.push_back(use(SlotRef::own(0), gpu::Access::Write, kC, 3, false, k));
+        for (const auto& [k, n] : of) uses.push_back(use(SlotRef::own(0), gpu::Access::Write, kC, n, false, k));
         uses.push_back(use(SlotRef::input(0), gpu::Access::Read, kC));
         return uses;
       };
@@ -440,7 +442,7 @@ TEST(L5, CoalescedPartsThatLeaveOneUnwrittenAreNoWholeWrite) {
   // Parts 0 and 1 of 3 in one pass, then a read of the whole: part 2 was never written, whether or not scratch is
   // reused (reused, node 2 would read node 1's part 2).
   for (bool reuse : {false, true}) {
-    const Coalesced c = coalesced(reuse, {0, 1});
+    const Coalesced c = coalesced(reuse, {{0, 3}, {1, 3}});
     std::string scratch;
     for (const std::string& l : c.scratch) scratch += " [" + l + "]";
     EXPECT_NE(c.error.find("L5.parts"), std::string::npos) << "reuse " << reuse << ": " << c.error << "; scratch" << scratch;
@@ -454,7 +456,7 @@ TEST(L5, CoalescedPartsCompletedByALaterPassStayOutOfReuse) {
   // The slot's first use writes parts 0 and 1 of 3, and the next pass part 2: a complete set before the read, so it
   // instantiates, but its first use is no whole Write, so its scratch is never another node's.
   for (bool reuse : {false, true}) {
-    const Coalesced c = coalesced(reuse, {0, 1}, {2});
+    const Coalesced c = coalesced(reuse, {{0, 3}, {1, 3}}, {{2, 3}});
     ASSERT_EQ(c.error, "") << "reuse " << reuse;
     EXPECT_FALSE(c.whole);
     EXPECT_EQ(c.scratch.size(), 2u) << "reuse " << reuse;
@@ -466,7 +468,7 @@ TEST(L5, CoalescedPartsThatCoverTheSlotAreAWholeWrite) {
   // Parts 2, 0 and 1 of 3 in one pass cover the slot exactly: one whole Write, which reuse may give node 1's scratch to
   // node 2.
   for (bool reuse : {false, true}) {
-    const Coalesced c = coalesced(reuse, {2, 0, 1});
+    const Coalesced c = coalesced(reuse, {{2, 3}, {0, 3}, {1, 3}});
     ASSERT_EQ(c.error, "") << "reuse " << reuse;
     EXPECT_TRUE(c.whole) << "reuse " << reuse;
     if (reuse) {
@@ -476,6 +478,46 @@ TEST(L5, CoalescedPartsThatCoverTheSlotAreAWholeWrite) {
       EXPECT_EQ(c.scratch.size(), 2u);
     }
   }
+}
+
+TEST(L5, PartsOfDifferentCountsAreCountedApart) {
+  // Thirds 0, 1 and 2 cover the slot whatever part of 4 is written between them; without third 2, the read of the
+  // whole is still refused.
+  for (bool reuse : {false, true}) {
+    const Coalesced c = coalesced(reuse, {{0, 3}, {3, 4}}, {{1, 3}, {2, 3}});
+    EXPECT_EQ(c.error, "") << "reuse " << reuse;
+    EXPECT_EQ(c.scratch.size(), 2u) << "reuse " << reuse;
+    const Coalesced d = coalesced(reuse, {{0, 3}, {3, 4}}, {{1, 3}});
+    EXPECT_NE(d.error.find("L5.parts"), std::string::npos) << "reuse " << reuse << ": " << d.error;
+    EXPECT_NE(d.error.find("parts {0, 1} of 3, parts {3} of 4 were written"), std::string::npos) << d.error;
+  }
+}
+
+TEST(L5, APartPerRepetitionPastWhatAUseCanNameIsRefused) {
+  // 65,538 bands: band 64's part of an unsplit scratch slot is part 64 of 65,538, which a use's 16 bits cannot hold
+  // (narrowed, it would be part 64 of 2 beside the pass's part 0 of 2).
+  const std::string e = with_tint(
+      [](std::span<const NodeShape>, const PlanContext&) {
+        Fragment f;
+        f.slots = {bytes("scratch")};
+        f.passes = {pass("bands", gpu::PassKind::Compute,
+                         {use(SlotRef::own(0), gpu::Access::Write, kC, 2, false, 0),
+                          use(SlotRef::own(0), gpu::Access::Write, kC, UseTemplate::kPerRepetition),
+                          use(SlotRef::input(0), gpu::Access::Read, kC)},
+                         Axis::Band),
+                    pass("resolve", gpu::PassKind::Compute,
+                         {use(SlotRef::input(0), gpu::Access::Read, kC), use(SlotRef::own(0), gpu::Access::Read, kC),
+                          use(SlotRef::output(), gpu::Access::Write, kC)})};
+        return f;
+      },
+      [](const SizeContext&) {
+        Sizes s;
+        s.bands = 65538;
+        return s;
+      });
+  EXPECT_NE(e.find("L5.parts"), std::string::npos) << e;
+  EXPECT_NE(e.find("bands[0]"), std::string::npos) << e;
+  EXPECT_NE(e.find("part 0 of 65538"), std::string::npos) << e;
 }
 
 // ---- List cuts on a tile GPU ------------------------------------------------------------------------------------

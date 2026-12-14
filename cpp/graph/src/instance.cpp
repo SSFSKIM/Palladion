@@ -1335,6 +1335,7 @@ class Build {
     /// One pass of a work's template at a repetition, computing `region`; inside a run, `rows` gives each use's rows.
     const auto emit = [&](std::uint32_t w, std::size_t t, std::uint32_t rep, std::uint32_t count, const Region& region,
                           std::int32_t run, std::uint32_t band, const std::function<UsePart(const UseTemplate&)>& rows) {
+      if (!a.error.empty()) return;  // the first refusal stands; the work's later passes are not made
       const Work& work = I_.works[w];
       const PassTemplate& pt = work.fragment->passes[t];
       Pending pd;
@@ -1354,11 +1355,19 @@ class Build {
       for (const UseTemplate& ut : pt.uses) {
         std::vector<std::uint32_t> at_uses;
         const gpu::Access acc = ut.accumulate ? (rep == 0 ? gpu::Access::Write : gpu::Access::ReadWrite) : ut.access;
+        // The part this use writes of a slot it does not cut, before it is narrowed to a use's 16 bits.
+        std::uint32_t part_k = 0, part_n = 0;
+        if (ut.parts == UseTemplate::kPerRepetition) part_k = rep, part_n = count;
+        else if (ut.parts) part_k = ut.part, part_n = ut.parts;
         UsePart part;
-        if (ut.parts == UseTemplate::kPerRepetition) part.part = std::uint16_t(rep), part.parts = std::uint16_t(count);
-        else if (ut.parts) part.part = ut.part, part.parts = ut.parts;
+        part.part = std::uint16_t(part_k), part.parts = std::uint16_t(part_n);
         const UsePart by_rows = rows ? rows(ut) : UsePart{};
         for (const auto& [slot, whole] : resolve(a, w, ut, rep, count)) {
+          if (!whole && part_n && (part_n > 0xFFFF || part_k >= part_n)) {
+            a.error = "L5.parts: pass '" + pd.label + "' writes part " + std::to_string(part_k) + " of " +
+                      std::to_string(part_n) + " of " + a.labels[slot] + ", past the 65,535 parts a use can name";
+            return;
+          }
           UsePart this_part = whole ? UsePart{} : part;
           this_part.row0 = by_rows.row0, this_part.row1 = by_rows.row1, this_part.rows = by_rows.rows;
           std::uint32_t at = kNone;
@@ -1887,8 +1896,7 @@ std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
     // L5.parts
     struct State {
       bool complete = false;
-      std::uint16_t parts = 0;
-      std::vector<bool> have;
+      std::map<std::uint16_t, std::vector<bool>> have;  // per count of parts, the parts of that count written
       std::vector<std::pair<std::uint32_t, std::uint32_t>> rows;  // rows written (L8): disjoint, sorted, not touching
       bool covers(std::uint32_t a, std::uint32_t b) const {
         for (const auto& [lo, hi] : rows)
@@ -1935,15 +1943,19 @@ std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
         if (reads && !x.complete && !part.rows) {
           std::string written = "nothing wrote it";
           if (!x.rows.empty()) written = x.written() + " were written";
-          if (x.parts) {
-            written = "parts {";
-            bool first = true;
-            for (std::size_t i = 0; i < x.have.size(); ++i)
-              if (x.have[i]) {
-                written += (first ? "" : ", ") + std::to_string(i);
-                first = false;
-              }
-            written += "} of " + std::to_string(x.parts) + " were written";
+          if (!x.have.empty()) {
+            written.clear();
+            for (const auto& [n, have] : x.have) {
+              written += (written.empty() ? "" : ", ") + std::string("parts {");
+              bool first = true;
+              for (std::size_t i = 0; i < have.size(); ++i)
+                if (have[i]) {
+                  written += (first ? "" : ", ") + std::to_string(i);
+                  first = false;
+                }
+              written += "} of " + std::to_string(n);
+            }
+            written += " were written";
           }
           return "L5.parts: " + pass_name(u, p) + " reads " + slot_name(u, use.slot) + ", and before it " + written +
                  ": a read follows one whole write or a complete set of parts";
@@ -1967,13 +1979,12 @@ std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
           x.complete = true;
           continue;
         }
+        // Parts of different counts are tallied apart: the slot is complete once every part of one count is written.
         const auto wrote = [&x](std::uint16_t k, std::uint16_t n) {
-          if (x.parts != n) {
-            x.parts = n;
-            x.have.assign(n, false);
-          }
-          x.have[k] = true;
-          x.complete |= std::all_of(x.have.begin(), x.have.end(), [](bool b) { return b; });
+          std::vector<bool>& have = x.have[n];
+          if (have.empty()) have.assign(n, false);
+          have[k] = true;
+          x.complete |= std::all_of(have.begin(), have.end(), [](bool b) { return b; });
         };
         wrote(part.part, part.parts);
         for (const auto& [k, n] : part.more) wrote(k, n);
