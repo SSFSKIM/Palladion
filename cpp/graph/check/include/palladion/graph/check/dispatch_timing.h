@@ -10,8 +10,10 @@
 //  - `keep` chooses the dispatches by their PassSite (its work, an index into Instance::works, and its template); none
 //    keeps every dispatch.
 //  - Each kept dispatch gets one line: its estimate over its measured interval. The rule fails only on an underestimate
-//    (measured above the estimate); a high estimate, a dispatch with no estimate and a stamp the device did not answer
-//    are lines and never failures.
+//    (measured above the estimate); a high estimate and a dispatch with no estimate are lines and never failures.
+//  - A bracketed dispatch whose stamps the device did not answer (Vulkan answers 64 stamps a list) counts in
+//    `unanswered`, apart from the failures; the caller fails its arm when it is above 0 ("the device did not answer N of
+//    M brackets; lower the dispatch count"), so the rule never compares the first dispatches alone.
 //  - A kept dispatch without a bracket of its own (an instance made without the option) is `error`, not compared; a
 //    device whose facts report no timestamps compares nothing and says so in `lines`.
 #pragma once
@@ -42,6 +44,7 @@ struct DispatchTimes {
   bool timestamps = false;               // the device reports timestamps; false: nothing was read
   std::vector<DispatchTime> dispatches;  // every kept dispatch, in pass order
   std::size_t compared = 0;              // of those, estimated and measured
+  std::size_t unanswered = 0;            // of those, bracketed and not measured: a stamp the device did not answer
   std::vector<std::string> lines;        // one per kept dispatch (or one saying the device has no timestamps)
   std::vector<std::string> failures;     // one per underestimate
   std::string error;                     // a kept dispatch without a bracket of its own

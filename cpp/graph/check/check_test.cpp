@@ -3,6 +3,7 @@
 // their structure holds (the fused forms taken, the splits and cuts, the roots read back), so the structure is proved
 // before a GPU sees it. The trace device runs no kernel: bytes are graph-check's.
 #include <gtest/gtest.h>
+#include <gtest/gtest-spi.h>
 
 #include <algorithm>
 #include <bit>
@@ -182,6 +183,13 @@ TEST_P(Trace, EachDispatchIsComparedAgainstItsOwnEstimate) {
   timestamps_arm(ex_, {{200, 150}});
 }
 
+// Case (f) never compares the first dispatches alone: brackets the device leaves unanswered (Vulkan answers 64 stamps
+// a list) fail the arm, naming how many; here the trace device refuses every stamp.
+TEST_P(Trace, UnansweredBracketsFailTheTimestampArm) {
+  td_->timestampChecks(false, true);
+  EXPECT_NONFATAL_FAILURE(timestamps_arm(ex_, {{200, 150}}), "brackets; lower the dispatch count");
+  td_->timestampChecks(false, false);
+}
 // What graph-cost's runs arm prints, on the trace device: the elided products against their rings, and a dependency
 // per band where the whole lowering has one per stage.
 TEST_P(Trace, RunFiguresForTheCostArm) {

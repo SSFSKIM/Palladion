@@ -331,7 +331,7 @@ void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t,
     std::printf("timestamps against estimates: this device reports no timestamps; nothing compared\n");
     return;
   }
-  std::size_t compared = 0;
+  std::size_t compared = 0, unanswered = 0, bracketed = 0;
   for (const auto [w, h] : sizes)
     for (const RunChain& ch : run_chains()) {
       Run r = run_of(ch, "estimates." + ch.name + "." + size_name(w, h), w, h, {{"band_bytes", 0}});
@@ -344,11 +344,18 @@ void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t,
         EXPECT_EQ(t.error, "");
         for (const std::string& f : t.failures) ADD_FAILURE() << f;
         compared += t.compared;
+        unanswered += t.unanswered;
+        bracketed += t.dispatches.size();
       };
       const Outcome o = execute(ex, r);
       ASSERT_EQ(o.error, "") << r.name;
     }
-  EXPECT_GT(compared, 0u) << "no dispatch was timed";
+  // Brackets left unanswered would leave the later dispatches uncompared: an error of the arm, not a pass.
+  if (unanswered)
+    ADD_FAILURE() << "the device did not answer " << unanswered << " of " << bracketed
+                  << " brackets; lower the dispatch count";
+  else
+    EXPECT_GT(compared, 0u) << "no dispatch was timed";
 }
 
 }  // namespace palladion::graph::check

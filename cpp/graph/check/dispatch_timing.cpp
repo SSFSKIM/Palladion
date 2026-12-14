@@ -63,6 +63,7 @@ DispatchTimes dispatch_times(const gpu::Device& device, const Unit& unit, const 
     const std::optional<std::uint64_t> began = stamp(std::uint32_t(p - 1)), ended = stamp(std::uint32_t(p + 1));
     if (began && ended && *ended >= *began) d.measured_ns = *ended - *began;
     if (!d.measured_ns) {
+      ++out.unanswered;
       out.lines.push_back(where + ": no interval (a timestamp not answered)");
     } else if (!d.estimate_ps) {
       out.lines.push_back(where + ": measured " + ns(double(*d.measured_ns)) + ", no estimate");

@@ -26,7 +26,8 @@ struct Ran {
   InstanceContext ctx;
   Instantiated in;
   Runner run{*w.td};
-  explicit Ran(bool each) {
+  explicit Ran(bool each, bool refuse_stamps = false) {
+    w.td->timestampChecks(false, refuse_stamps);
     g = chain(*w.snapshot(), {{"t.blur", amount(1)}});
     pr = w.preset();
     p = plan_of(g, pr, w.r);
@@ -121,6 +122,23 @@ TEST(DispatchTiming, OnlyAnUnderestimateFails) {
   EXPECT_EQ(t.error, "");
   EXPECT_EQ(t.lines.size(), t.dispatches.size());
   EXPECT_EQ(t.compared, dispatch_times(r.device(), r.unit(), r.recording(), "all").compared - 1);
+}
+
+// A bracket the device did not answer (Vulkan answers 64 stamps a list) is counted apart from the failures, so a caller
+// can fail its arm rather than compare the first dispatches alone; on the trace device, its stamps refused.
+TEST(DispatchTiming, AnUnansweredBracketIsCountedApartFromTheFailures) {
+  Ran r(true);
+  ASSERT_TRUE(r.in.instance);
+  const DispatchTimes answered = dispatch_times(r.device(), r.unit(), r.recording(), "answered");
+  EXPECT_EQ(answered.unanswered, 0u);
+  Ran refused(true, true);
+  ASSERT_TRUE(refused.in.instance);
+  const DispatchTimes t = dispatch_times(refused.device(), refused.unit(), refused.recording(), "refused");
+  EXPECT_EQ(t.error, "");
+  EXPECT_TRUE(t.failures.empty());
+  EXPECT_EQ(t.compared, 0u);
+  EXPECT_EQ(t.unanswered, t.dispatches.size());
+  EXPECT_GE(t.unanswered, 3u);
 }
 
 // Without per-dispatch brackets nothing is compared silently: a kept dispatch with no bracket of its own is an error.
