@@ -1769,6 +1769,15 @@ class _Loop:
                     got.setdefault(a, []).append(j)
         return tuple(got.get(k, ()))
 
+    def _ends_the_item_before(self, f: int) -> bool:
+        """Whether the current run's calls at frame `f` all end the item before the one that
+        begins there (an after-loop's or a finish's, `AFTER_LOOP`, `FINISH_RESUME`): Manim makes
+        them before that item's begin, which starts from what they wrote."""
+        from .schedule import AFTER_LOOP, FINISH_RESUME
+
+        calls = self.p.sched.calls(self.current[0], f)
+        return bool(calls) and all(c.phase in (AFTER_LOOP, FINISH_RESUME) for c in calls)
+
     def _first_write(self, node, key, k: int, fn, window) -> None:
         """A bake's first write of a property, at frame `k` of its run's `window`: no clip other
         than the bake writes the property within the window (a zero-length one at its first
@@ -1780,6 +1789,8 @@ class _Loop:
             a, b = _frames(self.compiler, c.interval, _clip_text(c, node))
             if a == b == f0 == k or b < k or a > f1 or (b == k and a < b):
                 continue  # the instant, before the window, after it, or ending where the step starts
+            if a == f1 and a < b and self._ends_the_item_before(f1):
+                continue  # starting where the window's last calls end the item before: the item begins from them
             # raised from the first frame they share, after that frame's other refusals
             self.overlaps.setdefault(key, (max(a, k), UpdaterRefused(
                 f"{_updater_name(fn)} writes {key[1]} of {_node_text(node)} at frames {k} to {f1}, and the item at "

@@ -202,6 +202,16 @@ def test_a_second_window_an_animation_of_its_property_overlaps_is_refused(pld_ir
         bake.record(s)
 
 
+def test_an_animation_beginning_at_the_frame_of_an_updaters_last_step_is_two_writers(pld_ir):
+    """The updater's last call of its window is that frame's step, not the end of the item
+    before (after-loop or finish), so the .animate beginning there writes the same frame."""
+    d = dot("d")
+    d.add_updater(shift_right)
+    s = scene(d, timeline=Sequential(Wait(0.2), RemoveUpdater(d, shift_right), d.animate(run_time=0.2).shift(C.UP)))
+    with bake.forced(s), pytest.raises(UpdaterRefused, match="two writers of one property in one frame"):
+        bake.record(s)
+
+
 # -- the author's objects: state, saved methods, identity ---------------------------------------
 
 def test_a_list_kept_on_the_object_is_the_objects_own(pld_ir):
