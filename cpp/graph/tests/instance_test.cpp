@@ -2606,6 +2606,38 @@ TEST(Sizing, ANodeThatCannotBeSizedFailsTheFrameOnlyWhereItIsProduced) {
   }
 }
 
+TEST(Sizing, AHitIsNeverSizedWhereItsImplementationLaysItsOutputsOut) {
+  // The tint (shared) declares `outputs`, as the overlay's implementation will: read, its layout is asked for and it is
+  // never sized; kept or published, it is sized once.
+  for (Answer a : {Answer::Read, Answer::Keep, Answer::Publish}) {
+    auto outputs = std::make_shared<int>(0), sizes = std::make_shared<int>(0);
+    ExecOptions o;
+    o.replace = [&](const std::string& kind) -> std::optional<Implementation> {
+      if (kind != "t.tint_shared") return std::nullopt;
+      Implementation i = impl("t.tint_shared", "t.tint_shared", "", {"t.rgba16", "", {}}, generic);
+      i.exec.outputs = [outputs](const SizeContext&) {
+        ++*outputs;
+        return std::vector<std::vector<std::uint64_t>>{{0}};
+      };
+      i.exec.sizes = [sizes](const SizeContext&) {
+        ++*sizes;
+        return Sizes{};
+      };
+      return i;
+    };
+    World w(false, DeviceClass::VulkanCore, o);
+    const ResolvedPreset pr = w.preset();
+    const Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.2f)}, {"t.blur", amount(1)}});
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), a);
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+    ASSERT_TRUE(in.instance) << name(a) << ": " << in.error;
+    EXPECT_EQ(*outputs, 1) << name(a);  // its layout, before the ask
+    EXPECT_EQ(*sizes, a == Answer::Read ? 0 : 1) << name(a);
+  }
+}
+
 TEST(Sizing, AHitsRequestIsLaidOutFromItsOutputsAndLearnedCapacity) {
   // The 3D view's store is a byte component its implementation lays out from its learned capacity: read, the view is
   // asked for with this frame's layout of it, 4000 records of 64 bytes in 4 parts, and is not sized.
