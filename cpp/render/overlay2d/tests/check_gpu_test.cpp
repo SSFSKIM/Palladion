@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <set>
@@ -275,6 +276,42 @@ std::string signature(gpu::Device& trace, const std::shared_ptr<const RegistrySn
   return out;
 }
 
+/// The scenes a run must cover: PLD_OVERLAY2D_SCENES (comma-separated, as examples/SUPPORTED lists them), less those
+/// PLD_OVERLAY2D_SKIPPED names ("<scene>:<reason>;..."), each skip printed with its reason. Prints the expected and the
+/// run lists and fails on a difference; with no expected list it prints the run list and says so.
+void check_scenes(const std::vector<std::string>& run) {
+  const auto split = [](const char* v, char sep) {
+    std::vector<std::string> out;
+    std::stringstream ss(v ? v : "");
+    for (std::string t; std::getline(ss, t, sep);)
+      if (!t.empty()) out.push_back(t);
+    return out;
+  };
+  const auto join = [](const std::vector<std::string>& v) {
+    std::string o;
+    for (const std::string& t : v) o += (o.empty() ? "" : ",") + t;
+    return o;
+  };
+  const char* listed = std::getenv("PLD_OVERLAY2D_SCENES");
+  std::vector<std::string> expected = split(listed, ','), skipped;
+  for (const std::string& item : split(std::getenv("PLD_OVERLAY2D_SKIPPED"), ';')) {
+    const std::size_t colon = item.find(':');
+    const std::string name = item.substr(0, colon), why = colon == std::string::npos ? "" : item.substr(colon + 1);
+    EXPECT_FALSE(why.empty()) << "a skip without a reason: " << name;
+    std::printf("{\"scene_skipped\": \"%s\", \"reason\": \"%s\"}\n", name.c_str(), why.c_str());
+    skipped.push_back(name);
+    std::erase(expected, name);
+  }
+  std::vector<std::string> sorted_run = run, sorted_expected = expected;
+  std::sort(sorted_run.begin(), sorted_run.end());
+  std::sort(sorted_expected.begin(), sorted_expected.end());
+  std::printf("{\"scenes_expected\": \"%s\", \"scenes_run\": \"%s\", \"scenes_skipped\": \"%s\"%s}\n",
+              join(sorted_expected).c_str(), join(sorted_run).c_str(), join(skipped).c_str(),
+              listed ? "" : ", \"note\": \"no expected list (PLD_OVERLAY2D_SCENES unset)\"");
+  std::fflush(stdout);
+  if (listed) EXPECT_EQ(sorted_run, sorted_expected) << "the scenes run are not the scenes expected";
+}
+
 /// The corpus: the fixtures, then each package's frames at each step count; under "cover", each entry's frames are
 /// its covering subset, chosen from signatures read on a trace device of `cls`.
 std::vector<Entry> corpus(PathStore& store, gpu::DeviceClass cls) {
@@ -294,9 +331,13 @@ std::vector<Entry> corpus(PathStore& store, gpu::DeviceClass cls) {
     warmed = graph::Pipelines::warm(*reg, *trace, nullptr, &error);
     if (!warmed) ADD_FAILURE() << "the trace device's pipelines: " << error;
   }
+  std::vector<std::string> run_scenes;
   for (std::string item; std::getline(ss, item, ',');) {
     const std::size_t at = item.rfind('@'), x = item.rfind('x');
     const std::string path = item.substr(0, at);
+    // The scene's name: the package's directory (strips_corpus.py writes <out>/<scene>/scene.pldn).
+    const std::filesystem::path pp(path);
+    const std::string scene_name = pp.has_parent_path() ? pp.parent_path().filename().string() : path;
     const std::uint32_t w = std::uint32_t(std::stoul(item.substr(at + 1, x - at - 1)));
     const std::uint32_t h = std::uint32_t(std::stoul(item.substr(x + 1)));
     ir::Diagnostics diags;
@@ -305,8 +346,9 @@ std::vector<Entry> corpus(PathStore& store, gpu::DeviceClass cls) {
       ADD_FAILURE() << "package does not open: " << path;
       continue;
     }
+    run_scenes.push_back(scene_name);
     for (std::uint32_t n : steps_list()) {
-      Entry e{path + " steps " + std::to_string(n), {}, {}, n, w, h,
+      Entry e{scene_name + " steps " + std::to_string(n), {}, {}, n, w, h,
               [scene](const ir::Hash& k) -> std::span<const std::uint8_t> {
                 const auto r = scene->evaluator().resource(k);
                 return r ? *r : std::span<const std::uint8_t>{};
@@ -350,12 +392,47 @@ std::vector<Entry> corpus(PathStore& store, gpu::DeviceClass cls) {
       out.push_back(std::move(e));
     }
   }
+  check_scenes(run_scenes);
   return out;
+}
+
+/// The reference a GPU arm compares against: today's GpuResolve (the oracle) on the same physical device; or, where
+/// the oracle cannot open on lavapipe, or PLD_OVERLAY2D_REFERENCE=determinism asks, the production node itself (the
+/// plan's determinism fallback: the node against a second run of itself, the forced cut and the controls against the
+/// production node), said on a line. None on a device that runs no kernels, unless determinism is asked.
+struct Reference {
+  std::unique_ptr<Oracle> oracle;
+  bool determinism = false;
+  explicit operator bool() const { return oracle || determinism; }
+};
+
+Reference reference_for(gpu::Device& d) {
+  Reference r;
+  const char* v = std::getenv("PLD_OVERLAY2D_REFERENCE");
+  const std::string asked = v && *v ? v : "oracle";
+  if (asked != "oracle" && asked != "determinism") ADD_FAILURE() << "PLD_OVERLAY2D_REFERENCE is oracle or determinism";
+  std::string why;
+  if (asked == "determinism") {
+    r.determinism = true;
+    why = "asked";
+  } else if (tk::runsKernels(d)) {
+    r.oracle = Oracle::open(tk::executor(), tk::options().validation, why);
+    if (!r.oracle && tk::executor() == "lavapipe") r.determinism = true;
+    else if (!r.oracle) ADD_FAILURE() << why;
+  }
+  if (r.determinism) {
+    std::printf("{\"reference\": \"determinism\", \"why\": \"%s\"}\n", why.c_str());
+    std::fflush(stdout);
+  }
+  return r;
 }
 
 /// Runs the corpus on `dev` with `reg`, against the oracle when there is one; returns the totals and prints a line per
 /// entry, then its first mismatches.
-Differences run_corpus(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot> reg, Oracle* oracle, const char* arm) {
+Differences run_corpus(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot> reg, const Reference& ref,
+                       const char* arm) {
+  Oracle* oracle = ref.oracle.get();
+  const bool compared = bool(ref);
   say_validation(dev);
   PathStore store;
   Differences total;
@@ -364,6 +441,16 @@ Differences run_corpus(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot>
   if (!warmed) {
     ADD_FAILURE() << "pipelines: " << error;
     return total;
+  }
+  std::shared_ptr<const RegistrySnapshot> production;
+  std::shared_ptr<const graph::Pipelines> production_warmed;
+  if (ref.determinism) {
+    production = harness_registry();
+    production_warmed = graph::Pipelines::warm(*production, dev, nullptr, &error);
+    if (!production_warmed) {
+      ADD_FAILURE() << "the production node's pipelines: " << error;
+      return total;
+    }
   }
   const auto start = Clock::now();
   const std::uint64_t warms = setup_warms();
@@ -382,9 +469,15 @@ Differences run_corpus(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot>
       if (!why.empty()) continue;
       ++frames_run;  // recorded, submitted, completed and captured, compared or not
       expected_steps += e.steps;
-      if (!oracle) continue;
+      if (!compared) continue;
       t = Clock::now();
-      const Planes want = oracle->run(*d, e.steps, e.width, e.height, e.resources, tier0::Mode::Hybrid64);
+      Planes want;
+      if (oracle) {
+        want = oracle->run(*d, e.steps, e.width, e.height, e.resources, tier0::Mode::Hybrid64);
+      } else {
+        want = run_node(dev, production, d, e.resources, e.steps, e.width, e.height, why, production_warmed);
+        EXPECT_TRUE(why.empty()) << e.name << " frame " << i << ": the reference run: " << why;
+      }
       oracle_s += since(t);
       t = Clock::now();
       compare(node, want, i, r);
@@ -397,9 +490,9 @@ Differences run_corpus(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot>
                 "\"bs_words_differing\": %llu, \"ids_differing\": %llu, \"node_s\": %.2f, \"oracle_s\": %.2f, "
                 "\"compare_s\": %.2f}\n",
                 arm, e.name.c_str(), (unsigned long long)frames_run, (unsigned long long)r.frames, e.pick.size(),
-                e.frames.size(), (unsigned long long)r.steps, (unsigned long long)(oracle ? expected_steps : 0),
+                e.frames.size(), (unsigned long long)r.steps, (unsigned long long)(compared ? expected_steps : 0),
                 (unsigned long long)r.pixels,
-                (unsigned long long)(oracle ? expected_steps * std::uint64_t(e.width) * e.height : 0),
+                (unsigned long long)(compared ? expected_steps * std::uint64_t(e.width) * e.height : 0),
                 (unsigned long long)r.id_planes, (unsigned long long)r.colour, (unsigned long long)r.bs,
                 (unsigned long long)r.ids, node_s, oracle_s, compare_s);
     for (const Miss& m : r.first)
@@ -407,7 +500,7 @@ Differences run_corpus(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot>
                   "\"y\": %u, \"word\": %u, \"node\": \"0x%08x\", \"oracle\": \"0x%08x\"}\n",
                   arm, e.name.c_str(), m.what, (unsigned long long)m.frame, m.step, m.x, m.y, m.word, m.node, m.oracle);
     std::fflush(stdout);
-    if (oracle) {
+    if (compared) {
       EXPECT_EQ(r.frames, e.pick.size()) << e.name << ": coverage";
       EXPECT_EQ(r.steps, expected_steps) << e.name << ": coverage";
     }
@@ -426,40 +519,32 @@ Differences run_corpus(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot>
   return total;
 }
 
-std::unique_ptr<Oracle> oracle_for(gpu::Device& d) {
-  if (!tk::runsKernels(d)) return nullptr;
-  std::string why;
-  auto o = Oracle::open(tk::executor(), tk::options().validation, why);
-  if (!o) ADD_FAILURE() << why;
-  return o;
-}
-
 TEST(Overlay2dCheck, NodeLevelIdentityWithTodaysResolve) {
   PLD_GPU_OPEN(d, tk::options());
   say_validation(*d);
   if (tk::runsKernels(*d)) {
     ASSERT_EQ(d->validationState().api, tk::options().validation) << "the layer is as the run asked";
   }
-  auto oracle = oracle_for(*d);
-  const Differences r = run_corpus(*d, harness_registry(), oracle.get(), "node");
+  const Reference ref = reference_for(*d);
+  const Differences r = run_corpus(*d, harness_registry(), ref, "node");
   EXPECT_EQ(r.colour, 0u);
   EXPECT_EQ(r.bs, 0u);
   EXPECT_EQ(r.ids, 0u);
-  if (oracle) EXPECT_GT(r.frames, 0u);
+  if (ref) EXPECT_GT(r.frames, 0u);
   EXPECT_TRUE(tk::noErrors(*d));
-  if (oracle) EXPECT_EQ(oracle->errors(), 0u);
+  if (ref.oracle) EXPECT_EQ(ref.oracle->errors(), 0u) << "the oracle's device reported errors";
 }
 
 TEST(Overlay2dCheck, AForcedCutToTheFinestChunkGivesEqualBytes) {
   PLD_GPU_OPEN(d, tk::options());
   say_validation(*d);
-  auto oracle = oracle_for(*d);
+  const Reference ref = reference_for(*d);
   Options o;
   o.cut = Cut::Finest;
-  const Differences r = run_corpus(*d, harness_registry(o), oracle.get(), "finest-cut");
+  const Differences r = run_corpus(*d, harness_registry(o), ref, "finest-cut");
   EXPECT_EQ(r.ok(), 0u);
   EXPECT_TRUE(tk::noErrors(*d));
-  if (oracle) EXPECT_EQ(oracle->errors(), 0u) << "the oracle's device reported errors";
+  if (ref.oracle) EXPECT_EQ(ref.oracle->errors(), 0u) << "the oracle's device reported errors";
 }
 
 // D8: a section with no command writes zero records over every wide tile of its steps, and zero ids when it opens.
@@ -531,8 +616,9 @@ TEST(Overlay2dCheck, TwoPoisonPatternsGiveEqualProducts) {
 TEST(Overlay2dCheck, EachNegativeControlFailsItsOwnComparisonOnly) {
   PLD_GPU_OPEN(d, tk::options());
   say_validation(*d);
-  auto oracle = oracle_for(*d);
-  if (!oracle) GTEST_SKIP() << tk::kRunsNoKernels;
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);  // a control moves bytes only a kernel writes
+  const Reference ref = reference_for(*d);
+  ASSERT_TRUE(ref) << "no reference to compare the controls with";
   struct Control {
     const char* name;
     std::shared_ptr<const gpu::ShaderModule> plain, ids;
@@ -544,11 +630,11 @@ TEST(Overlay2dCheck, EachNegativeControlFailsItsOwnComparisonOnly) {
     Options o;
     o.plain = c.plain;
     o.ids = c.ids;
-    const Differences r = run_corpus(*d, harness_registry(o), oracle.get(), c.name);
+    const Differences r = run_corpus(*d, harness_registry(o), ref, c.name);
     EXPECT_EQ(r.colour > 0, c.observable == 0) << c.name;
     EXPECT_EQ(r.bs > 0, c.observable == 1) << c.name;
     EXPECT_EQ(r.ids > 0, c.observable == 2) << c.name;
-    EXPECT_EQ(oracle->errors(), 0u) << c.name << ": the oracle's device reported errors";
+    if (ref.oracle) EXPECT_EQ(ref.oracle->errors(), 0u) << c.name << ": the oracle's device reported errors";
   }
   EXPECT_TRUE(tk::noErrors(*d));
 }
