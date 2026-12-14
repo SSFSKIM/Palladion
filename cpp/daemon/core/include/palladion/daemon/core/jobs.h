@@ -5,7 +5,9 @@
 // on its worker thread in arrival order, and sends the function's reply (or its
 // failure) back to the client that submitted it. A job reads and writes only through
 // the roots its request carries: the daemon holds no project state between jobs, so
-// clients from different worktrees can share it (FD14).
+// clients from different worktrees can share it (FD14). A job registered Calls::Yes (the
+// session of the Python stepped bake, C3) may call its client and wait for the answer; it
+// gives up the worker at its first call and runs on beside it (Calls, Session below).
 //
 // A job runs only after its Started is on its client's socket, so a client that loses
 // the daemon before reading Started knows the job ran nothing and sends it again. A job
@@ -27,6 +29,8 @@
 // palladiond links pld_daemon_jobs whole (cpp/daemon/core/CMakeLists.txt), so every
 // object file of that library, and with it every registration, is in the daemon.
 #pragma once
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -50,12 +54,15 @@ struct Roots {
   std::filesystem::path output;
 };
 
+class Session;
+
 struct JobRequest {
   std::string_view job;
   const Roots& roots;
   std::span<const std::uint8_t> payload;  // already passed the job's verifier
   std::span<const Bytes> resources;       // the request's resource frames, in order
   std::string_view build_id;              // the engine build id (build_id.h), 64 hex digits
+  Session* session = nullptr;             // the channel to the client: set for Calls::Yes jobs only
 };
 
 struct JobReply {
@@ -76,6 +83,65 @@ struct JobError : std::runtime_error {
 // and then all of it, leaves what running it once leaves. Any other job is Replay::No.
 enum class Replay : bool { No, Yes };
 
+// Whether a job may call the client that submitted it (contract Y8, as amended for the
+// Python stepped bake). A property of the registration, never of a job's name. A job
+// registered Calls::Yes gets a Session in its request; it runs on the serial worker until
+// its first call, then gives up the worker for good and runs on beside it (parked) until it
+// returns. It must hold nothing another job needs when it calls: no device, renderer or
+// frame state, no lock another job waits on.
+enum class Calls : bool { No, Yes };
+
+// One read query of a call: its index within the call and what it reads, (read, state):
+// `read` in the job's own encoding, `state` a tag of the job's closed set. The daemon
+// checks only the envelope (the index, both written and not empty, the pair not asked
+// before in this call, compared byte for byte, so the job must refuse any spelling of a
+// read that is not its one canonical form); the job judges the rest and refuses what it
+// cannot serve by throwing JobError.
+struct SessionQuery {
+  std::uint32_t index = 0;
+  std::span<const std::uint8_t> read;
+  std::string_view state;
+  std::span<const std::uint8_t> payload;
+};
+
+// What Session::call throws when the session is over before the call's answer: a turn
+// refused by name, the per-call timeout, a stalled transfer to the client, its closed
+// connection, or the daemon stopping. The job fails with this message.
+struct SessionEnded : JobError {
+  using JobError::JobError;
+};
+
+// The channel of a Calls::Yes job to its client. One call is in flight at a time; calls
+// are numbered from 1. Used only from the job's own thread.
+class Session {
+ public:
+  using Serve = std::function<Bytes(const SessionQuery&)>;
+  virtual ~Session() = default;
+
+  // Sends a call and waits for its answer, which it returns. Each query the client sends
+  // first is served on this thread by `serve` (its value's payload; JobError refuses it
+  // and fails the job) before the wait goes on. The first call gives up the worker.
+  // Throws SessionEnded.
+  virtual Bytes call(std::span<const std::uint8_t> payload, const Serve& serve) = 0;
+
+  // The per-call timeout: the client's turns of one call, summed, each from the completed
+  // flush of the daemon's frame to the complete receipt of the client's turn. 30 s unless
+  // set (per build).
+  virtual void set_call_timeout(std::chrono::milliseconds timeout) = 0;
+  // How long a frame to the client may make no progress (the client not reading) before
+  // the session fails. 30 s unless set.
+  virtual void set_stall_bound(std::chrono::milliseconds bound) = 0;
+
+  // The queries served in each call so far, in call order.
+  virtual std::vector<std::uint32_t> queries_per_call() const = 0;
+
+  // Throws SessionEnded if the session is over (its client gone, a turn refused, the
+  // daemon stopping). A job calls it just before its commit point (an atomic publication):
+  // a session that ended before the commit publishes nothing; one lost after it may leave
+  // one complete publication, never a partial one.
+  virtual void check_open() const = 0;
+};
+
 using PayloadVerifier = std::function<bool(std::span<const std::uint8_t>)>;
 using JobFunction = std::function<JobReply(const JobRequest&)>;
 
@@ -85,16 +151,17 @@ class JobRegistry {
     Replay replay;
     PayloadVerifier verify;
     JobFunction run;
+    Calls calls = Calls::No;
   };
 
   // Registers a job; throws std::logic_error if the name is taken or empty.
-  void add(std::string name, Replay replay, PayloadVerifier verify, JobFunction run);
+  void add(std::string name, Replay replay, PayloadVerifier verify, JobFunction run, Calls calls = Calls::No);
 
   // A job whose payload is a FlatBuffer with root table T (no file identifier).
   template <class T>
-  void add_flatbuffer(std::string name, Replay replay, JobFunction run) {
+  void add_flatbuffer(std::string name, Replay replay, JobFunction run, Calls calls = Calls::No) {
     add(std::move(name), replay, [](std::span<const std::uint8_t> p) { return ipc::verify_root<T>(p); },
-        std::move(run));
+        std::move(run), calls);
   }
 
   const Job* find(std::string_view name) const;

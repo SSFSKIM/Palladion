@@ -3,7 +3,9 @@
 #include "palladion/graph/preset.h"
 
 #include <algorithm>
+#include <optional>
 #include <set>
+#include <variant>
 
 #include "palladion/scene/encoder.h"
 
@@ -14,6 +16,17 @@ namespace {
 bool fail(std::string* error, std::string m) {
   if (error) *error = std::move(m);
   return false;
+}
+
+/// A pipeline an executable declares whose module is not one of its modules, by index, or none: the modules are what
+/// the noContract check reads, so a pipeline from another module would make a kernel the check never saw.
+std::optional<std::size_t> stray_pipeline(const Executable& e) {
+  for (std::size_t k = 0; k < e.pipelines.size(); ++k) {
+    const auto& m = std::visit([](const auto& d) -> const std::shared_ptr<const gpu::ShaderModule>& { return d.module; },
+                               e.pipelines[k]);
+    if (!m || std::find(e.modules.begin(), e.modules.end(), m) == e.modules.end()) return k;
+  }
+  return std::nullopt;
 }
 
 const char* class_name(gpu::DeviceClass c) { return gpu::className(c); }
@@ -77,7 +90,7 @@ class Item {
   std::vector<std::uint8_t> b;
 };
 
-bool form_known(const Registry& r, const std::string& id) { return id.empty() || r.form(id); }
+bool form_known(const RegistryContent& r, const std::string& id) { return id.empty() || r.form(id); }
 
 }  // namespace
 
@@ -94,7 +107,7 @@ bool Registry::add_kind(NodeKind k, std::string* error) {
   if (kinds_.count(k.id)) return fail(error, "kind '" + k.id + "' is registered already");
   std::string id = k.id;
   extend(Item(1).kind(k).b);
-  kinds_.emplace(std::move(id), std::move(k));
+  kinds_.emplace(std::move(id), std::make_shared<const NodeKind>(std::move(k)));
   return true;
 }
 
@@ -106,14 +119,16 @@ bool Registry::add_implementation(Implementation i, std::string* error) {
     if (!named_class(c))
       return fail(error, "implementation '" + i.id + "' of kind '" + i.kind + "' runs on class " +
                              std::to_string(std::uint32_t(c)) + ", which is no device class");
-  for (const Implementation& x : implementations_)
-    if (x.kind == i.kind && x.id == i.id)
+  for (const auto& xp : implementations_)
+    if (const Implementation& x = *xp; x.kind == i.kind && x.id == i.id)
       return fail(error, "implementation '" + i.id + "' of kind '" + i.kind + "' is registered already");
   for (const Need& n : i.needs)
     if (n.name.empty() || !n.holds)
       return fail(error, "implementation '" + i.id + "' of kind '" + i.kind + "' has a need with no name or predicate");
   const NodeKind& k = *kind(i.kind);
   const std::string who = "implementation '" + i.id + "' of kind '" + i.kind + "'";
+  if (auto k2 = stray_pipeline(i.exec))
+    return fail(error, who + " declares pipeline " + std::to_string(*k2) + " from a module that is not one of its modules");
   if (!form_known(*this, i.forms.main) || !form_known(*this, i.forms.ids))
     return fail(error, who + " writes a form that is not registered");
   if (!i.forms.ids.empty() && !k.ids) return fail(error, who + " names an ids form, and the kind has no ids port");
@@ -123,12 +138,12 @@ bool Registry::add_implementation(Implementation i, std::string* error) {
   for (const auto& port : i.forms.inputs)
     for (const std::string& f : port)
       if (!form(f)) return fail(error, who + " reads form '" + f + "', which is not registered");
-  for (const Implementation& x : implementations_)
-    if (x.kind == i.kind && x.group_id() == i.group_id() && !(x.forms == i.forms))
+  for (const auto& xp : implementations_)
+    if (const Implementation& x = *xp; x.kind == i.kind && x.group_id() == i.group_id() && !(x.forms == i.forms))
       return fail(error, who + " declares other forms than '" + x.id + "', a member of its identity group '" +
                              i.group_id() + "': what one member stores another must read");
   for (const auto& [fid, f] : fused_)
-    for (const ChainLink& link : f.chain)
+    for (const ChainLink& link : f->chain)
       if (link.kind == i.kind && link.group == i.group_id())
         for (const auto& m : i.exec.modules)
           if (!m || !m->noContract)
@@ -147,7 +162,7 @@ bool Registry::add_implementation(Implementation i, std::string* error) {
   }
   item.exec(i.exec);
   extend(item.b);
-  implementations_.push_back(std::move(i));
+  implementations_.push_back(std::make_shared<const Implementation>(std::move(i)));
   return true;
 }
 
@@ -184,7 +199,7 @@ bool Registry::add_tuning(TuningField f, std::string* error) {
   if (f.sweep.empty()) return fail(error, "tuning field '" + f.name + "' has no sweep");
   std::string name = f.name;
   extend(Item(3).text(name).b);
-  tuning_.emplace(std::move(name), std::move(f));
+  tuning_.emplace(std::move(name), std::make_shared<const TuningField>(std::move(f)));
   return true;
 }
 
@@ -204,7 +219,7 @@ bool Registry::add_form(Form f, std::string* error) {
   }
   extend(Item(4).form(f).b);
   std::string id = f.id;
-  forms_.emplace(std::move(id), std::move(f));
+  forms_.emplace(std::move(id), std::make_shared<const Form>(std::move(f)));
   return true;
 }
 
@@ -220,6 +235,8 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
       if (!m || !m->noContract) return m ? m->id : std::string("(null)");
     return {};
   };
+  if (auto k = stray_pipeline(f.exec))
+    return fail(error, who + " declares pipeline " + std::to_string(*k) + " from a module that is not one of its modules");
   if (std::string m = unmarked(f.exec); !m.empty())
     return fail(error, who + ": its module '" + m + "' lacks the noContract mark, so equal bits with the chain unfused "
                                  "are not claimed");
@@ -247,53 +264,59 @@ bool Registry::add_fused(FusedForm f, std::string* error) {
   item.exec(f.exec);
   extend(item.b);
   std::string id = f.id;
-  fused_.emplace(std::move(id), std::move(f));
+  fused_.emplace(std::move(id), std::make_shared<const FusedForm>(std::move(f)));
   return true;
 }
 
-const Form* Registry::form(std::string_view id) const {
-  auto it = forms_.find(id);
-  return it == forms_.end() ? nullptr : &it->second;
+std::shared_ptr<const RegistrySnapshot> Registry::freeze() const {
+  std::shared_ptr<RegistrySnapshot> s(new RegistrySnapshot());
+  static_cast<RegistryContent&>(*s) = *this;  // the items' pointers: shared, never copied
+  return s;
 }
 
-std::vector<const FusedForm*> Registry::fused_forms() const {
+const Form* RegistryContent::form(std::string_view id) const {
+  auto it = forms_.find(id);
+  return it == forms_.end() ? nullptr : it->second.get();
+}
+
+std::vector<const FusedForm*> RegistryContent::fused_forms() const {
   std::vector<const FusedForm*> out;
-  for (const auto& [id, f] : fused_) out.push_back(&f);
+  for (const auto& [id, f] : fused_) out.push_back(f.get());
   return out;
 }
 
-const Implementation* Registry::implementation(std::string_view kind_id, std::string_view id) const {
-  for (const Implementation& i : implementations_)
-    if (i.kind == kind_id && i.id == id) return &i;
+const Implementation* RegistryContent::implementation(std::string_view kind_id, std::string_view id) const {
+  for (const auto& i : implementations_)
+    if (i->kind == kind_id && i->id == id) return i.get();
   return nullptr;
 }
 
-const NodeKind* Registry::kind(std::string_view id) const {
+const NodeKind* RegistryContent::kind(std::string_view id) const {
   auto it = kinds_.find(id);
-  return it == kinds_.end() ? nullptr : &it->second;
+  return it == kinds_.end() ? nullptr : it->second.get();
 }
 
-std::vector<const Implementation*> Registry::members(std::string_view kind_id, std::string_view group) const {
+std::vector<const Implementation*> RegistryContent::members(std::string_view kind_id, std::string_view group) const {
   std::vector<const Implementation*> out;
-  for (const Implementation& i : implementations_)
-    if (i.kind == kind_id && i.group_id() == group) out.push_back(&i);
+  for (const auto& i : implementations_)
+    if (i->kind == kind_id && i->group_id() == group) out.push_back(i.get());
   return out;
 }
 
-std::vector<std::string> Registry::implemented_kinds() const {
+std::vector<std::string> RegistryContent::implemented_kinds() const {
   std::set<std::string> s;
-  for (const Implementation& i : implementations_) s.insert(i.kind);
+  for (const auto& i : implementations_) s.insert(i->kind);
   return {s.begin(), s.end()};
 }
 
-const TuningField* Registry::tuning(std::string_view name) const {
+const TuningField* RegistryContent::tuning(std::string_view name) const {
   auto it = tuning_.find(name);
-  return it == tuning_.end() ? nullptr : &it->second;
+  return it == tuning_.end() ? nullptr : it->second.get();
 }
 
-std::vector<const TuningField*> Registry::tuning_fields() const {
+std::vector<const TuningField*> RegistryContent::tuning_fields() const {
   std::vector<const TuningField*> out;
-  for (const auto& [name, f] : tuning_) out.push_back(&f);
+  for (const auto& [name, f] : tuning_) out.push_back(f.get());
   return out;
 }
 

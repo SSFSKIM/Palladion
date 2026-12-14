@@ -1,0 +1,954 @@
+#include "kinds.h"
+#include "exact.h"
+#include "pushes.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <stdexcept>
+
+#include "../tests/test_kinds.h"
+#include "palladion/graph/graph.h"
+#include "palladion/shaders/pld_graph_hw_shaders.h"
+#include "palladion/shaders/pld_graph_shaders.h"
+
+namespace palladion::graph::check {
+
+namespace sh = palladion::graph::shaders;
+using gpu::Access;
+using test::data;
+using test::display;
+using test::f32;
+using test::port;
+using test::u32;
+
+namespace {
+
+constexpr Access R = Access::Read, W = Access::Write;
+constexpr std::uint32_t kC = gpu::kStageCompute, kCopy = gpu::kStageCopy;
+constexpr gpu::DeviceClass kClasses[] = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+constexpr std::uint32_t kTexUsage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc | gpu::kTexCopyDst;
+
+}  // namespace
+
+// ---- CPU twins -----------------------------------------------------------------------------------------------------
+
+std::uint32_t mix(std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t d) {
+  std::uint32_t x = (a * 0x9E3779B1u) ^ ((b + 0x7F4A7C15u) * 0x85EBCA77u) ^ (c + d * 0xC2B2AE3Du);
+  x ^= x >> 16;
+  x *= 0x7FEB352Du;
+  x ^= x >> 15;
+  x *= 0x846CA68Bu;
+  x ^= x >> 16;
+  return x;
+}
+
+float unit(std::uint32_t h) { return float(h >> 8) * (1.0f / 16777216.0f); }
+
+std::array<float, 4> source_texel(std::uint32_t x, std::uint32_t y, std::uint32_t seed) {
+  return {unit(mix(x, y, seed, 0)), unit(mix(x, y, seed, 1)), unit(mix(x, y, seed, 2)), unit(mix(x, y, seed, 3))};
+}
+
+std::array<float, 4> shapes_texel(std::uint32_t x, std::uint32_t y, std::uint32_t seed, std::uint32_t cell) {
+  return source_texel(x / cell, y / cell, seed);
+}
+
+std::uint32_t shapes_id(std::uint32_t x, std::uint32_t y, std::uint32_t seed, std::uint32_t cell) {
+  const std::uint32_t h = mix(x / cell, y / cell, seed, 7);
+  return (h & 7u) == 0 ? 0 : (h >> 8) % 1000u + 1;
+}
+
+std::uint32_t node_seed(const ir::Hash& h) {
+  return std::uint32_t(h.bytes[0]) | std::uint32_t(h.bytes[1]) << 8 | std::uint32_t(h.bytes[2]) << 16 |
+         std::uint32_t(h.bytes[3]) << 24;
+}
+
+std::uint32_t field_value(std::uint32_t x, std::uint32_t y, std::uint32_t seed) { return mix(x, y, 0xF1E1Du, seed) & 0xFFFFFFu; }
+
+std::uint32_t hash_texel(std::uint32_t x, std::uint32_t y, std::uint32_t width, std::uint32_t salt, std::uint32_t mask,
+                         std::uint32_t seed) {
+  return mix(x, y, salt, seed ^ (width << 16)) & mask;
+}
+
+bool warp_source(std::uint32_t x, std::uint32_t y, const std::array<float, 4>& k, std::uint32_t width, std::uint32_t height,
+                 std::uint32_t& sx, std::uint32_t& sy) {
+  // The kernel's arithmetic, each operation rounded once (the coefficients are dyadic, so every value is exact).
+  volatile float px = float(x) + 0.5f, py = float(y) + 0.5f;
+  volatile float dx = k[0] * float((y >> 3) & 3u), dy = k[1] * float((x >> 3) & 3u);
+  volatile float ex = dx + k[2], ey = dy + k[3];
+  const float qx = px + ex, qy = py + ey;
+  const float nx = std::floor(qx), ny = std::floor(qy);
+  if (nx < 0 || ny < 0 || nx >= float(width) || ny >= float(height)) return false;
+  sx = std::uint32_t(nx);
+  sy = std::uint32_t(ny);
+  return true;
+}
+
+Threads threads(const std::shared_ptr<const gpu::ShaderModule>& m, std::string_view entry) {
+  for (const gpu::ShaderEntry& e : m->entries)
+    if (e.name == entry && e.stage == gpu::EntryStage::Compute && e.threads[0] && e.threads[1] && e.threads[2])
+      return {e.threads[0], e.threads[1], e.threads[2]};
+  throw std::runtime_error("graph-check: module '" + m->id + "' describes no compute entry '" + std::string(entry) + "'");
+}
+
+Threads threads_1d(const std::shared_ptr<const gpu::ShaderModule>& m, std::string_view entry) {
+  const Threads t = threads(m, entry);
+  if (t[1] != 1 || t[2] != 1)
+    throw std::runtime_error("graph-check: entry '" + std::string(entry) + "' of '" + m->id + "' is not one-dimensional");
+  return t;
+}
+
+namespace {
+
+// ---- Recording helpers -----------------------------------------------------------------------------------------
+
+/// The warmed pipeline `i` of the pass's implementation (Executable::pipelines' order), or null: a record callback that
+/// gets null records nothing, so its list does not end and the recording is refused (an unwarmed implementation is
+/// refused by name before that, by instantiate and record_list).
+gpu::Pipeline* pipe(const RecordContext& c, std::size_t i) { return i < c.pipelines.size() ? c.pipelines[i] : nullptr; }
+
+/// A pass's uses by template index.
+struct Pass {
+  RecordContext& c;
+  gpu::PassEncoder* e = nullptr;
+  bool has(std::size_t t) const { return t < c.uses.size() && !c.uses[t].empty(); }
+  /// The graph use template use `t` became; for a read of a component cut into parts (which names every part), the
+  /// part of this repetition when the axis has as many repetitions as there are parts.
+  std::uint32_t use(std::size_t t) const {
+    const auto& u = c.uses[t];
+    return u.size() > 1 && u.size() == c.count ? u[c.repetition] : u[0];
+  }
+  std::uint64_t handle(std::size_t t) const { return has(t) ? e->handle(use(t)) : 0; }
+  std::uint64_t address(std::size_t t) const { return has(t) ? e->address(use(t)) : 0; }
+  /// The bytes of the slot template use `t` names (a byte slot: a part's own size).
+  std::uint64_t bytes(std::size_t t) const {
+    const gpu::PassDecl& p = c.graph.passes[c.pass];
+    return c.graph.slots[c.graph.uses[p.firstUse + use(t)].slot].bytes;
+  }
+};
+
+/// The records a band covers of a byte component of `total` records cut into `count` parts, from the part's own bytes:
+/// every part but the last holds `per` records, which the last part's bytes give back when it is the one in hand.
+std::pair<std::uint32_t, std::uint32_t> band_records(std::uint64_t part_bytes, std::uint32_t rep, std::uint32_t count,
+                                                     std::uint64_t total, std::uint32_t record) {
+  const std::uint64_t n = part_bytes / record;
+  if (count <= 1) return {0, std::uint32_t(total)};
+  const std::uint64_t per = rep + 1 < count ? n : (total - n) / (count - 1);
+  return {std::uint32_t(per * rep), std::uint32_t(n)};
+}
+
+/// Groups covering n threads at `size` a group (none when the size is 0: an entry the module does not describe).
+std::uint32_t groups(std::uint32_t n, std::uint32_t size) { return size ? (n + size - 1) / size : 0; }
+
+UseTemplate use(SlotRef s, Access a, std::uint32_t stages, std::uint16_t parts = 0) {
+  UseTemplate u;
+  u.slot = s;
+  u.access = a;
+  u.stages = stages;
+  u.parts = parts;
+  return u;
+}
+
+PassTemplate pass(std::string name, gpu::PassKind k, std::vector<UseTemplate> uses, Axis repeat = Axis::None,
+                  std::uint32_t flags = 0) {
+  PassTemplate p;
+  p.name = std::move(name);
+  p.kind = k;
+  p.uses = std::move(uses);
+  p.repeat = repeat;
+  p.flags = flags;
+  return p;
+}
+
+Fragment one(PassTemplate p) {
+  Fragment f;
+  f.passes.push_back(std::move(p));
+  return f;
+}
+
+bool present(const NodeShape& s, std::size_t port) {
+  return port < s.inputs.size() && !s.inputs[port].empty() && s.inputs[port][0].from != InputShape::From::Absent;
+}
+
+std::array<float, 4> f4(const Value& v, std::size_t at = 0) { return {v.f[at], v.f[at + 1], v.f[at + 2], v.f[at + 3]}; }
+
+template <class T>
+void dispatch(Pass& p, gpu::Pipeline* pl, const T& push, std::uint32_t x, std::uint32_t y = 1) {
+  p.e->dispatch(pl, &push, sizeof push, x, y);
+}
+
+/// Opens the pass, runs `body` with its uses, and ends it; records nothing when the pipeline is missing.
+template <class F>
+void with_pass(RecordContext& c, gpu::Pipeline* pl, F body) {
+  if (!pl) return;
+  Pass p{c};
+  p.e = c.open();
+  if (!p.e) return;
+  body(p);
+  p.e->end();
+}
+
+// ---- Registration helpers ------------------------------------------------------------------------------------------
+
+/// One pipeline an implementation or a fused form declares.
+struct PipelineDecl {
+  std::shared_ptr<const gpu::ShaderModule> module;
+  std::string entry;
+};
+
+struct Reg {
+  Registry& r;
+  void kind(NodeKind k) {
+    std::string e;
+    if (!r.add_kind(std::move(k), &e)) throw std::runtime_error("graph-check kind: " + e);
+  }
+  void form(Form f) {
+    std::string e;
+    if (!r.add_form(std::move(f), &e)) throw std::runtime_error("graph-check form: " + e);
+  }
+  static void declare(Executable& x, const std::vector<PipelineDecl>& pipes) {
+    for (const PipelineDecl& d : pipes) {
+      if (std::find(x.modules.begin(), x.modules.end(), d.module) == x.modules.end()) x.modules.push_back(d.module);
+      x.pipelines.push_back(gpu::ComputePipelineDesc{d.module, d.entry, d.module->id + "." + d.entry});
+    }
+  }
+  void impl(Implementation i, const std::vector<PipelineDecl>& pipes) {
+    declare(i.exec, pipes);
+    if (i.classes.empty()) i.classes = {kClasses[0], kClasses[1]};
+    std::string e;
+    if (!r.add_implementation(std::move(i), &e)) throw std::runtime_error("graph-check implementation: " + e);
+  }
+  void line(const std::string& kind, std::string_view group) {
+    for (gpu::DeviceClass c : kClasses) {
+      std::string e;
+      if (!r.prefer(kind, c, {group}, &e)) throw std::runtime_error("graph-check line: " + e);
+    }
+  }
+  void fused(FusedForm f, const std::vector<PipelineDecl>& pipes) {
+    declare(f.exec, pipes);
+    f.classes = {kClasses[0], kClasses[1]};
+    std::string e;
+    if (!r.add_fused(std::move(f), &e)) throw std::runtime_error("graph-check fused form: " + e);
+  }
+};
+
+Component tex(std::string name, gpu::Format f) {
+  Component c;
+  c.name = std::move(name);
+  c.format = f;
+  c.usage = kTexUsage;
+  return c;
+}
+Component records(std::string name, std::uint32_t bytes, gpu::Memory m) {
+  Component c;
+  c.name = std::move(name);
+  c.kind = gpu::SlotKind::Bytes;
+  c.record_bytes = bytes;
+  c.memory = m;
+  return c;
+}
+
+ParamDecl hash_param(std::string name) {
+  ParamDecl d;
+  d.name = std::move(name);
+  d.type = ParamType::Hash;
+  return d;
+}
+
+NodeKind stage6(std::string id, std::vector<PortDecl> inputs, std::vector<ParamDecl> params) {
+  NodeKind k;
+  k.id = std::move(id);
+  k.stage = Stage::Frame;
+  k.inputs = std::move(inputs);
+  k.params = std::move(params);
+  k.output = k.inputs.empty() ? fixed(display()) : as_port(0);
+  return k;
+}
+
+struct OpDef {
+  const char* op;     // mad, over, lerp
+  const char* fn;     // the Slang function
+  const char* entry;  // csMad etc.
+};
+constexpr OpDef kOps[] = {{"mad", "opMad", "csMad"}, {"over", "opOver", "csOver"}, {"lerp", "opLerp", "csLerp"}};
+struct FormDef {
+  const char* form;
+  const char* rounding;
+};
+constexpr FormDef kForms[] = {{"h16", "roundHalf"}, {"u8", "roundUnorm8"}, {"f32", "exact"}};
+
+/// The fragment of a single-pass texture kind: its inputs read, its main product (and its ids, when demanded) written.
+Fragment texture_pass(const NodeShape& s, const char* name, std::uint32_t flags = 0, bool with_ids = false) {
+  std::vector<UseTemplate> u;
+  for (std::uint32_t p = 0; p < s.inputs.size(); ++p)
+    if (present(s, p)) u.push_back(use(SlotRef::input(p), R, kC));
+  u.push_back(use(SlotRef::output(), W, kC));
+  if (with_ids && s.ids) {
+    u.push_back(use(SlotRef::input(0, 0, SlotRef::kAll, Port::Ids), R, kC));
+    u.push_back(use(SlotRef::output(Port::Ids), W, kC));
+  }
+  return one(pass(name, gpu::PassKind::Compute, std::move(u), Axis::None, flags));
+}
+
+/// Bands of a byte component of a picture of 16-byte records under the preset's split size.
+std::uint32_t record_bands(const SizeContext& c) {
+  return parts_of(std::uint64_t(c.width) * c.height * 16, 16, c.slot_bytes_limit);
+}
+
+}  // namespace
+
+// ---- The kinds -------------------------------------------------------------------------------------------------------
+
+const std::vector<Chain>& chains() {
+  static const std::vector<Chain> c = {
+      {"g.fuse.F1", {"g.mad.h16", "g.over.f32"}, "", "g.hw16.F1"},
+      {"g.fuse.F2", {"g.over.u8", "g.lerp.f32"}, "g.hw8.F2", ""},
+      {"g.fuse.F3", {"g.lerp.h16", "g.mad.u8", "g.over.f32"}, "g.hw8.F3", "g.hw16.F3"},
+      {"g.fuse.F4", {"g.mad.u8", "g.lerp.h16", "g.mad.f32"}, "g.hw8.F4", "g.hw16.F4"},
+  };
+  return c;
+}
+
+std::array<float, 8> link_params(const std::string& kind, std::uint32_t seed) {
+  std::array<float, 8> p{};
+  std::uint32_t k = 0;
+  const auto next = [&] { return unit(mix(seed, k++, 0x5EED, std::uint32_t(kind.size()))); };
+  const bool lerp = kind.rfind("g.lerp", 0) == 0;
+  for (int i = 0; i < 4; ++i) p[i] = lerp ? next() : 0.6f * next();  // mad, over: the product's factor below 0.6
+  for (int i = 4; i < 8; ++i) p[i] = lerp ? next() : 0.4f * next();  // the addend below 0.4: the result below 1
+  return p;
+}
+
+void register_check(Registry& r) {
+  Reg g{r};
+  auto kinds = sh::kinds();
+
+  g.form({"g.f32", {tex("rgba", gpu::Format::RGBA32Float)}, "exact", false});
+  g.form({"g.h16", {tex("rgba", gpu::Format::RGBA16Float)}, "roundHalf", false});
+  g.form({"g.u8", {tex("rgba", gpu::Format::RGBA8Unorm)}, "roundUnorm8", false});
+  g.form({"g.u32", {tex("value", gpu::Format::R32Uint)}, "exact", false});
+  g.form({"g.f32b", {records("records", 16, gpu::Memory::Scratch)}, "exact", false});
+  g.form({"g.ids", {records("entity", 4, gpu::Memory::Readback)}, "exact", false});
+  g.form({"g.out", {records("bytes", 16, gpu::Memory::Readback)}, "", false});
+  register_graph_tuning(r);
+
+  // g.source: in tiles of at most dispatch_limit groups.
+  {
+    g.kind(stage6("g.source", {}, {u32("seed")}));
+    Implementation i;
+    i.kind = i.id = "g.source";
+    i.forms = {"g.f32", "", {}};
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+      return one(pass("source", gpu::PassKind::Compute, {use(SlotRef::output(), W, kC, UseTemplate::kPerRepetition)},
+                      Axis::Tile));
+    };
+    i.exec.sizes = [t = threads(kinds, "csSource")](const SizeContext& c) {
+      Sizes s;
+      const std::uint32_t gx = groups(c.width, t[0]), gy = groups(c.height, t[1]);
+      const std::uint64_t rows = c.dispatch_limit ? std::max<std::uint64_t>(1, c.dispatch_limit / gx) : gy;
+      s.tiles = std::uint32_t((gy + rows - 1) / rows);
+      return s;
+    };
+    i.exec.record = [t = threads(kinds, "csSource")](RecordContext& c) {
+      with_pass(c, pipe(c, 0), [&](Pass& p) {
+        const std::uint32_t gy = groups(c.height, t[1]), rows = (gy + c.count - 1) / c.count;
+        const std::uint32_t y0 = std::min(gy, c.repetition * rows), y1 = std::min(gy, y0 + rows);
+        SourcePush push{{0, y0 * t[1]}, {c.width, std::min(c.height, y1 * t[1]) - std::min(c.height, y0 * t[1])},
+                        c.nodes[0]->params[0].u, 0, p.handle(0)};
+        dispatch(p, pipe(c, 0), push, groups(c.width, t[0]), y1 - y0);
+      });
+    };
+    g.impl(std::move(i), {{kinds, "csSource"}});
+    g.line("g.source", "g.source");
+  }
+
+  // g.shapes: cells with entity ids.
+  {
+    NodeKind k = stage6("g.shapes", {}, {u32("seed"), u32("cell")});
+    k.ids = true;
+    g.kind(std::move(k));
+    Implementation i;
+    i.kind = i.id = "g.shapes";
+    i.forms = {"g.f32", "g.ids", {}};
+    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) {
+      std::vector<UseTemplate> u{use(SlotRef::output(), W, kC)};
+      if (s[0].ids) u.push_back(use(SlotRef::output(Port::Ids), W, kC));
+      return one(pass("shapes", gpu::PassKind::Compute, std::move(u)));
+    };
+    i.exec.record = [t = threads(kinds, "csShapes")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        ShapesPush push{p.address(1), {c.width, c.height}, c.nodes[0]->params[0].u, std::max(1u, c.nodes[0]->params[1].u),
+                        p.has(1) ? 1u : 0u, 0, p.handle(0)};
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
+      });
+    };
+    g.impl(std::move(i), {{kinds, "csShapes"}});
+    g.line("g.shapes", "g.shapes");
+  }
+
+  // The pointwise operations, per form.
+  for (const OpDef& op : kOps)
+    for (const FormDef& fm : kForms) {
+      const std::string id = std::string("g.") + op.op + "." + fm.form;
+      g.kind(stage6(id, {port("in", display())}, {f32("p", 8)}));
+      Implementation i;
+      i.kind = i.id = id;
+      i.forms = {std::string("g.") + fm.form, "", {}};
+      i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) { return texture_pass(s[0], "op"); };
+      i.exec.record = [t = threads(sh::ops(), std::string(op.entry) + "_" + fm.form)](RecordContext& c) {
+        gpu::Pipeline* pl = pipe(c, 0);
+        with_pass(c, pl, [&](Pass& p) {
+          const Value& v = c.nodes[0]->params[0];
+          OpPush push{{v.f[0], v.f[1], v.f[2], v.f[3]}, {v.f[4], v.f[5], v.f[6], v.f[7]}, {0, 0}, {c.width, c.height},
+                      p.handle(0), p.handle(1)};
+          dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
+        });
+      };
+      i.exec.pointwise = Pointwise{op.fn, fm.rounding};
+      g.impl(std::move(i), {{sh::ops(), std::string(op.entry) + "_" + fm.form}});
+      g.line(id, id);
+    }
+
+  // One node per chain computing the whole chain with one of the fused kernels, registered as a plain implementation
+  // (never a fused form): the recorded hardware-rounding kinds.
+  const auto whole_chain = [&](const std::string& id, std::shared_ptr<const gpu::ShaderModule> module, std::size_t n) {
+    g.kind(stage6(id, {port("in", display())}, {f32("p0", 8), f32("p1", 8), f32("p2", 8)}));
+    Implementation i;
+    i.kind = i.id = id;
+    i.forms = {"g.f32", "", {}};
+    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) { return texture_pass(s[0], "chain"); };
+    i.exec.record = [t = threads(module, "csF" + std::to_string(n + 1))](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        FusedPush push{};
+        for (int l = 0; l < 3; ++l)
+          for (int q = 0; q < 8; ++q) push.p[l * 2 + q / 4][q % 4] = c.nodes[0]->params[l].f[q];
+        push.extent[0] = c.width, push.extent[1] = c.height;
+        push.input = p.handle(0), push.output = p.handle(1);
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
+      });
+    };
+    g.impl(std::move(i), {{std::move(module), "csF" + std::to_string(n + 1)}});
+    g.line(id, id);
+  };
+  for (std::size_t n = 0; n < chains().size(); ++n) {
+    const Chain& ch = chains()[n];
+    if (!ch.hw8.empty()) whole_chain(ch.hw8, palladion::graph::hw::fused_hw8(), n);
+    if (!ch.hw16.empty()) whole_chain(ch.hw16, palladion::graph::hw::fused_hw16(), n);
+  }
+
+  // g.blur (keep) and g.warp (remap), with ids ports.
+  {
+    NodeKind k = stage6("g.blur", {port("in", display())}, {f32("radius")});
+    k.ids = true;
+    k.identity = NodeKind::Identity{[](std::span<const Value> p) { return p[0].f[0] == 0.0f; }, 0};
+    k.reach = [](std::span<const Value> p) { return std::uint32_t(std::ceil(std::fabs(p[0].f[0]))); };
+    k.entity = EntityRule::Keep;
+    g.kind(std::move(k));
+    Implementation i;
+    i.kind = i.id = "g.blur";
+    i.forms = {"g.f32", "g.ids", {}};
+    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) { return texture_pass(s[0], "blur", 0, true); };
+    i.exec.record = [t = threads(kinds, "csBlur")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        BlurPush push{p.address(2), p.address(3), {c.width, c.height}, std::int32_t(std::fabs(c.nodes[0]->params[0].f[0])),
+                      p.has(3) ? 1u : 0u, p.handle(0), p.handle(1)};
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
+      });
+    };
+    g.impl(std::move(i), {{kinds, "csBlur"}});
+    g.line("g.blur", "g.blur");
+  }
+  {
+    NodeKind k = stage6("g.warp", {port("in", display())}, {f32("k", 4)});
+    k.ids = true;
+    k.reach = [](std::span<const Value> p) {
+      const float m = std::max(std::fabs(p[0].f[0]), std::fabs(p[0].f[1])) * 3 + std::max(std::fabs(p[0].f[2]), std::fabs(p[0].f[3]));
+      return std::uint32_t(std::ceil(m)) + 1;
+    };
+    k.entity = EntityRule::Remap;
+    g.kind(std::move(k));
+    Implementation i;
+    i.kind = i.id = "g.warp";
+    i.forms = {"g.f32", "g.ids", {}};
+    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) { return texture_pass(s[0], "warp", 0, true); };
+    i.exec.record = [t = threads(kinds, "csWarp")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        const Value& v = c.nodes[0]->params[0];
+        WarpPush push{p.address(2), p.address(3), {v.f[0], v.f[1], v.f[2], v.f[3]}, {c.width, c.height},
+                      p.has(3) ? 1u : 0u, 0, p.handle(0), p.handle(1)};
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
+      });
+    };
+    g.impl(std::move(i), {{kinds, "csWarp"}});
+    g.line("g.warp", "g.warp");
+  }
+
+  // g.tag: reads an optional Data field.
+  {
+    PortDecl field = port("field", data());
+    field.optional = true;
+    g.kind(stage6("g.tag", {port("in", display()), field}, {}));
+    Implementation i;
+    i.kind = i.id = "g.tag";
+    i.forms = {"g.f32", "", {}};
+    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) {
+      std::vector<UseTemplate> u{use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)};
+      if (present(s[0], 1)) u.push_back(use(SlotRef::input(1), R, kC));
+      return one(pass("tag", gpu::PassKind::Compute, std::move(u)));
+    };
+    i.exec.record = [t = threads(kinds, "csTag")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        TagPush push{{c.width, c.height}, p.has(2) ? 1u : 0u, 0, p.handle(0), p.handle(2), p.handle(1)};
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
+      });
+    };
+    g.impl(std::move(i), {{kinds, "csTag"}});
+    g.line("g.tag", "g.tag");
+  }
+
+  // g.tagf: reads an optional float Data field.
+  {
+    PortDecl field = port("field", data());
+    field.optional = true;
+    g.kind(stage6("g.tagf", {port("in", display()), field}, {}));
+    Implementation i;
+    i.kind = i.id = "g.tagf";
+    i.forms = {"g.f32", "", {}};
+    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) {
+      std::vector<UseTemplate> u{use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)};
+      if (present(s[0], 1)) u.push_back(use(SlotRef::input(1), R, kC));
+      return one(pass("tagf", gpu::PassKind::Compute, std::move(u)));
+    };
+    i.exec.record = [t = threads(kinds, "csTagF")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        TagFPush push{{c.width, c.height}, p.has(2) ? 1u : 0u, 0, p.handle(0), p.handle(2), p.handle(1)};
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
+      });
+    };
+    g.impl(std::move(i), {{kinds, "csTagF"}});
+    g.line("g.tagf", "g.tagf");
+  }
+
+  // g.throws: a record callback that throws (the harness's test: a worker's exception is joined and reported).
+  {
+    g.kind(stage6("g.throws", {port("in", display())}, {}));
+    Implementation i;
+    i.kind = i.id = "g.throws";
+    i.forms = {"g.f32", "", {}};
+    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) { return texture_pass(s[0], "throws"); };
+    i.exec.record = [](RecordContext&) { throw std::runtime_error("g.throws' record callback"); };
+    g.impl(std::move(i), {});
+    g.line("g.throws", "g.throws");
+  }
+
+  // g.points: the fusion control's inputs, CPU work into a stream slot copied to the texture.
+  {
+    g.kind(stage6("g.points", {}, {u32("chain"), u32("seed")}));
+    Implementation i;
+    i.kind = i.id = "g.points";
+    i.forms = {"g.f32", "", {}};
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      SlotTemplate values;
+      values.role = "values";
+      values.kind = gpu::SlotKind::Bytes;
+      values.memory = gpu::Memory::Stream;
+      f.slots = {values};
+      f.passes = {pass("upload", gpu::PassKind::Copy, {use(SlotRef::own(0), R, kCopy), use(SlotRef::output(), W, kCopy)})};
+      f.cpu = true;
+      return f;
+    };
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes s;
+      s.slots = {std::uint64_t(c.width) * c.height * 16};
+      return s;
+    };
+    i.exec.cpu = [](const CpuContext& c) {
+      if (c.stream.empty() || c.stream[0].empty()) return;
+      const std::uint32_t chain = c.nodes[0]->params[0].u, seed = c.nodes[0]->params[1].u;
+      const CheckFrame* f = static_cast<const CheckFrame*>(c.frame);
+      if (!f || !f->width || chain >= chains().size()) return;
+      const std::vector<std::array<float, 4>> in = control_inputs(chains()[chain], seed);
+      const std::uint64_t n = c.sizes.slots[0] / 16;
+      float* out = reinterpret_cast<float*>(c.stream[0].data());
+      for (std::uint64_t t = 0; t < n; ++t) std::memcpy(out + t * 4, in[t % kControlInputs].data(), 16);
+    };
+    i.exec.record = [](RecordContext& c) {
+      c.list.copy(c.pass, 0, 0, std::uint64_t(c.width) * c.height * 16, 0, c.width * 16);
+    };
+    g.impl(std::move(i), {});
+    g.line("g.points", "g.points");
+  }
+
+  // g.field: one identity group, a GPU member and a CPU member.
+  {
+    NodeKind k;
+    k.id = "g.field";
+    k.stage = Stage::Data;
+    k.params = {u32("seed")};
+    k.output = fixed(data());
+    g.kind(std::move(k));
+    Implementation gpu_member;
+    gpu_member.kind = "g.field";
+    gpu_member.id = "g.field.gpu";
+    gpu_member.group = "g.field";
+    gpu_member.forms = {"g.u32", "", {}};
+    gpu_member.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+      return one(pass("field", gpu::PassKind::Compute, {use(SlotRef::output(), W, kC)}));
+    };
+    gpu_member.exec.record = [t = threads(kinds, "csField")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        FieldPush push{{c.width, c.height}, c.nodes[0]->params[0].u, 0, p.handle(0)};
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
+      });
+    };
+    g.impl(std::move(gpu_member), {{kinds, "csField"}});
+    Implementation cpu_member;
+    cpu_member.kind = "g.field";
+    cpu_member.id = "g.field.cpu";
+    cpu_member.group = "g.field";
+    cpu_member.forms = {"g.u32", "", {}};
+    cpu_member.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      SlotTemplate values;
+      values.role = "values";
+      values.kind = gpu::SlotKind::Bytes;
+      values.memory = gpu::Memory::Stream;
+      f.slots = {values};
+      f.passes = {pass("upload", gpu::PassKind::Copy, {use(SlotRef::own(0), R, kCopy), use(SlotRef::output(), W, kCopy)})};
+      f.cpu = true;
+      return f;
+    };
+    cpu_member.exec.sizes = [](const SizeContext& c) {
+      Sizes s;
+      s.slots = {std::uint64_t(c.width) * c.height * 4};
+      return s;
+    };
+    cpu_member.exec.cpu = [](const CpuContext& c) {
+      if (c.stream.empty() || c.stream[0].empty()) return;
+      const std::uint32_t seed = c.nodes[0]->params[0].u;
+      const std::uint64_t n = c.sizes.slots[0] / 4;
+      // CpuContext carries no raster: the node's is the frame's grid, whose extent the frame data gives.
+      const CheckFrame* f = static_cast<const CheckFrame*>(c.frame);
+      if (!f || !f->width) return;  // the harness always gives one
+      std::uint32_t* out = reinterpret_cast<std::uint32_t*>(c.stream[0].data());
+      const std::uint32_t width = f->width;
+      for (std::uint64_t i = 0; i < n; ++i) out[i] = field_value(std::uint32_t(i % width), std::uint32_t(i / width), seed);
+    };
+    cpu_member.exec.record = [](RecordContext& c) {
+      c.list.copy(c.pass, 0, 0, std::uint64_t(c.width) * c.height * 4, 0, c.width * 4);
+    };
+    g.impl(std::move(cpu_member), {});
+    g.line("g.field", "g.field");
+  }
+
+  // g.tobytes and g.frombytes: a picture through a byte product cut into parts (the product split), by bands.
+  {
+    g.kind(stage6("g.tobytes", {port("in", display())}, {}));
+    g.kind(stage6("g.frombytes", {port("in", display())}, {}));
+    Implementation to;
+    to.kind = to.id = "g.tobytes";
+    to.forms = {"g.f32b", "", {}};
+    to.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+      return one(pass("tobytes", gpu::PassKind::Compute,
+                      {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC, UseTemplate::kPerRepetition)}, Axis::Band));
+    };
+    to.exec.sizes = [](const SizeContext& c) {
+      Sizes s;
+      s.bands = record_bands(c);
+      return s;
+    };
+    to.exec.record = [t = threads_1d(kinds, "csToBytes")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        const auto [first, n] = band_records(p.bytes(1), c.repetition, c.count, std::uint64_t(c.width) * c.height, 16);
+        RecordsPush push{p.address(1), c.width, first, n, 0, p.handle(0), 0};
+        dispatch(p, pl, push, groups(n, pl->groupThreads() == t[0] ? t[0] : 0));
+      });
+    };
+    g.impl(std::move(to), {{kinds, "csToBytes"}});
+    g.line("g.tobytes", "g.tobytes");
+    Implementation from;
+    from.kind = from.id = "g.frombytes";
+    from.forms = {"g.f32", "", {{"g.f32b"}}};
+    from.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+      return one(pass("frombytes", gpu::PassKind::Compute,
+                      // A read is never declared as a part (the lowering refuses it): every band's pass reads every
+                      // part of the input, and its dispatch reads its own.
+                      {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC, UseTemplate::kPerRepetition)},
+                      Axis::Band));
+    };
+    from.exec.sizes = [](const SizeContext& c) {
+      Sizes s;
+      s.bands = record_bands(c);
+      return s;
+    };
+    from.exec.record = [t = threads_1d(kinds, "csFromBytes")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        const auto [first, n] = band_records(p.bytes(0), c.repetition, c.count, std::uint64_t(c.width) * c.height, 16);
+        RecordsPush push{p.address(0), c.width, first, n, 0, 0, p.handle(1)};
+        dispatch(p, pl, push, groups(n, pl->groupThreads() == t[0] ? t[0] : 0));
+      });
+    };
+    g.impl(std::move(from), {{kinds, "csFromBytes"}});
+    g.line("g.frombytes", "g.frombytes");
+  }
+
+  // g.encode: the picture's records into Readback bytes, by bands; with target_memory 0 into a target, copied out.
+  {
+    NodeKind k;
+    k.id = "g.encode";
+    k.stage = Stage::Output;
+    k.conversion = Conversion::OutputEncode;
+    k.inputs = {port("picture", display())};
+    k.output = fixed({Domain::SrgbEncoded, Structure::PerPixel, Coverage::None, test::frame_raster()});
+    g.kind(std::move(k));
+    Implementation i;
+    i.kind = i.id = "g.encode";
+    i.forms = {"g.out", "", {}};
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext& pc) {
+      Fragment f;
+      if (pc.tuning_value("target_memory", 1) == 0) {
+        SlotTemplate target;
+        target.role = "target";
+        target.kind = gpu::SlotKind::Bytes;
+        f.slots = {target};
+        f.passes = {pass("encode", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                    pass("copy_out", gpu::PassKind::Copy,
+                         {use(SlotRef::own(0), R, kCopy), use(SlotRef::output(), W, kCopy, UseTemplate::kPerRepetition)},
+                         Axis::Band)};
+      } else {
+        f.passes = {pass("encode", gpu::PassKind::Compute,
+                         {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC, UseTemplate::kPerRepetition)},
+                         Axis::Band)};
+      }
+      return f;
+    };
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes s;
+      s.slots = {std::uint64_t(c.width) * c.height * 16};
+      s.bands = record_bands(c);
+      return s;
+    };
+    i.exec.record = [t = threads_1d(kinds, "csToBytes")](RecordContext& c) {
+      const std::uint64_t total = std::uint64_t(c.width) * c.height;
+      if (c.tmpl.kind == gpu::PassKind::Copy) {
+        Pass p{c};
+        const auto [first, n] = band_records(p.bytes(1), c.repetition, c.count, total, 16);
+        c.list.copy(c.pass, std::uint64_t(first) * 16, 0, std::uint64_t(n) * 16);
+        return;
+      }
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        const bool whole = c.tmpl.repeat == Axis::None;
+        const auto [first, n] = whole ? std::pair<std::uint32_t, std::uint32_t>{0, std::uint32_t(total)}
+                                      : band_records(p.bytes(1), c.repetition, c.count, total, 16);
+        RecordsPush push{p.address(1), c.width, first, n, 0, p.handle(0), 0};
+        dispatch(p, pl, push, groups(n, pl->groupThreads() == t[0] ? t[0] : 0));
+      });
+    };
+    g.impl(std::move(i), {{kinds, "csToBytes"}});
+    g.line("g.encode", "g.encode");
+  }
+
+  // Package-style kernels: Compute passes flagged kPassNoAddress, textures only.
+  {
+    NodeKind k;
+    k.id = "g.pkg.texel";
+    k.stage = Stage::Data;
+    k.params = {hash_param("source"), u32("salt"), u32("mask")};
+    k.output = fixed(data());
+    g.kind(std::move(k));
+    Implementation i;
+    i.kind = i.id = "g.pkg.texel";
+    i.forms = {"g.u32", "", {}};
+    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) {
+      return texture_pass(s[0], "data_texel", gpu::kPassNoAddress);
+    };
+    i.exec.record = [t = threads(sh::pkg_texel(), "csDataTexel")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        PackagePush<HashTexelParams> push{{0, 0}, {c.width, c.height}, {c.width, c.height}, node_seed(c.nodes[0]->hash), 0,
+                                          {c.nodes[0]->params[1].u, c.nodes[0]->params[2].u}, p.handle(0), 0};
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
+      });
+    };
+    g.impl(std::move(i), {{sh::pkg_texel(), "csDataTexel"}});
+    g.line("g.pkg.texel", "g.pkg.texel");
+  }
+  {
+    NodeKind k;
+    k.id = "g.pkg.texel.h16";
+    k.stage = Stage::Data;
+    k.params = {hash_param("source"), u32("salt")};
+    k.output = fixed(data());
+    g.kind(std::move(k));
+    Implementation i;
+    i.kind = i.id = "g.pkg.texel.h16";
+    i.forms = {"g.h16", "", {}};
+    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) {
+      return texture_pass(s[0], "data_texel", gpu::kPassNoAddress);
+    };
+    i.exec.record = [t = threads(sh::pkg_texel_h16(), "csDataTexel")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        PackagePush<HashTexelParams> push{{0, 0}, {c.width, c.height}, {c.width, c.height}, node_seed(c.nodes[0]->hash), 0,
+                                          {c.nodes[0]->params[1].u, 0}, p.handle(0), 0};
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
+      });
+    };
+    g.impl(std::move(i), {{sh::pkg_texel_h16(), "csDataTexel"}});
+    g.line("g.pkg.texel.h16", "g.pkg.texel.h16");
+  }
+  {
+    g.kind(stage6("g.pkg.effect", {port("in", display())}, {hash_param("source"), f32("gain", 4), f32("bias", 4)}));
+    Implementation i;
+    i.kind = i.id = "g.pkg.effect";
+    i.forms = {"g.h16", "", {}};
+    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) {
+      return texture_pass(s[0], "frame_effect", gpu::kPassNoAddress);
+    };
+    i.exec.record = [t = threads(sh::pkg_effect(), "csFrameEffect")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        const auto gain = f4(c.nodes[0]->params[1]), bias = f4(c.nodes[0]->params[2]);
+        PackagePush<TintParams> push{{0, 0}, {c.width, c.height}, {c.width, c.height}, node_seed(c.nodes[0]->hash), 0,
+                                     {{gain[0], gain[1], gain[2], gain[3]}, {bias[0], bias[1], bias[2], bias[3]}},
+                                     p.handle(1), p.handle(0)};
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
+      });
+    };
+    i.exec.pointwise = Pointwise{"Tint.eval", "roundHalf"};
+    g.impl(std::move(i), {{sh::pkg_effect(), "csFrameEffect"}});
+    g.line("g.pkg.effect", "g.pkg.effect");
+  }
+  {
+    NodeKind k = stage6("g.pkg.grain", {port("in", display())}, {hash_param("source"), f32("amount", 4)});
+    k.stochastic = true;
+    g.kind(std::move(k));
+    Implementation i;
+    i.kind = i.id = "g.pkg.grain";
+    i.forms = {"g.u8", "", {}};
+    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) {
+      return texture_pass(s[0], "frame_effect", gpu::kPassNoAddress);
+    };
+    i.exec.record = [t = threads(sh::pkg_grain(), "csFrameEffect")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        const auto amount = f4(c.nodes[0]->params[1]);
+        PackagePush<GrainParams> push{{0, 0}, {c.width, c.height}, {c.width, c.height}, node_seed(c.nodes[0]->hash), 0,
+                                      {{amount[0], amount[1], amount[2], amount[3]}}, p.handle(1), p.handle(0)};
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
+      });
+    };
+    i.exec.pointwise = Pointwise{"Grain.eval", "roundUnorm8"};
+    g.impl(std::move(i), {{sh::pkg_grain(), "csFrameEffect"}});
+    g.line("g.pkg.grain", "g.pkg.grain");
+  }
+  {
+    NodeKind k = stage6("g.pkg.filter", {port("in", display())}, {hash_param("source"), u32("radius")});
+    k.reach = [](std::span<const Value> p) { return p[1].u; };
+    k.entity = EntityRule::Keep;
+    g.kind(std::move(k));
+    Implementation i;
+    i.kind = i.id = "g.pkg.filter";
+    i.forms = {"g.f32", "", {}};
+    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) {
+      return texture_pass(s[0], "frame_filter", gpu::kPassNoAddress);
+    };
+    i.exec.record = [t = threads(sh::pkg_filter(), "csFrameFilter")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        const std::uint32_t radius = c.nodes[0]->params[1].u;
+        PackagePush<MaxFilterParams> push{{0, 0}, {c.width, c.height}, {c.width, c.height}, node_seed(c.nodes[0]->hash), radius,
+                                          {std::int32_t(radius), 0}, p.handle(1), p.handle(0)};
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
+      });
+    };
+    g.impl(std::move(i), {{sh::pkg_filter(), "csFrameFilter"}});
+    g.line("g.pkg.filter", "g.pkg.filter");
+  }
+
+  // The fused forms of the fusion arm.
+  for (std::size_t n = 0; n < chains().size(); ++n) {
+    const Chain& ch = chains()[n];
+    FusedForm f;
+    f.id = ch.fused;
+    for (const std::string& k : ch.links) f.chain.push_back({k, k, 0});
+    const std::uint32_t last = std::uint32_t(ch.links.size() - 1);
+    f.exec.plan = [last](std::span<const NodeShape>, const PlanContext&) {
+      return one(pass("fused", gpu::PassKind::Compute,
+                      {use(SlotRef::input(0, 0, SlotRef::kAll, Port::Main, 0), R, kC),
+                       use(SlotRef::output(Port::Main, SlotRef::kAll, last), W, kC)}));
+    };
+    f.exec.record = [t = threads(sh::fused(), "csF" + std::to_string(n + 1))](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        FusedPush push{};
+        for (std::size_t l = 0; l < c.nodes.size(); ++l)
+          for (int q = 0; q < 8; ++q) push.p[l * 2 + q / 4][q % 4] = c.nodes[l]->params[0].f[q];
+        push.extent[0] = c.width, push.extent[1] = c.height;
+        push.input = p.handle(0), push.output = p.handle(1);
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
+      });
+    };
+    g.fused(std::move(f), {{sh::fused(), "csF" + std::to_string(n + 1)}});
+  }
+
+  // The frame effects' specialised forms: the encode compiled over each effect's type, pushed the effect node's seed.
+  struct Specialised {
+    const char* id;
+    const char* effect;
+    std::shared_ptr<const gpu::ShaderModule> module;
+    const char* entry;
+  };
+  for (const Specialised& sp : {Specialised{"g.fuse.effect_encode", "g.pkg.effect", sh::effect_encode(), "csEffectEncode"},
+                                Specialised{"g.fuse.grain_encode", "g.pkg.grain", sh::grain_encode(), "csGrainEncode"}}) {
+    FusedForm f;
+    f.id = sp.id;
+    f.chain = {{sp.effect, sp.effect, 0}, {"g.encode", "g.encode", 0}};
+    f.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+      return one(pass("effect_encode", gpu::PassKind::Compute,
+                      {use(SlotRef::input(0, 0, SlotRef::kAll, Port::Main, 0), R, kC),
+                       use(SlotRef::output(Port::Main, SlotRef::kAll, 1), W, kC, UseTemplate::kPerRepetition)},
+                      Axis::Band));
+    };
+    f.exec.sizes = [](const SizeContext& c) {
+      Sizes s;
+      s.bands = record_bands(c);
+      return s;
+    };
+    const bool grain = std::string_view(sp.effect) == "g.pkg.grain";
+    f.exec.record = [t = threads_1d(sp.module, sp.entry), grain](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        const auto [first, n] = band_records(p.bytes(1), c.repetition, c.count, std::uint64_t(c.width) * c.height, 16);
+        const std::uint32_t seed = node_seed(c.nodes[0]->hash);
+        if (grain) {
+          const auto a = f4(c.nodes[0]->params[1]);
+          EffectEncodePush<GrainParams> push{p.address(1), c.width, first, n, seed, 0, 0, {{a[0], a[1], a[2], a[3]}},
+                                             p.handle(0)};
+          dispatch(p, pl, push, groups(n, pl->groupThreads() == t[0] ? t[0] : 0));
+        } else {
+          const auto gain = f4(c.nodes[0]->params[1]), bias = f4(c.nodes[0]->params[2]);
+          EffectEncodePush<TintParams> push{p.address(1), c.width, first, n, seed, 0, 0,
+                                            {{gain[0], gain[1], gain[2], gain[3]}, {bias[0], bias[1], bias[2], bias[3]}},
+                                            p.handle(0)};
+          dispatch(p, pl, push, groups(n, pl->groupThreads() == t[0] ? t[0] : 0));
+        }
+      });
+    };
+    g.fused(std::move(f), {{sp.module, sp.entry}});
+  }
+}
+
+}  // namespace palladion::graph::check
