@@ -262,6 +262,8 @@ INSTANTIATE_TEST_SUITE_P(Errors, SubmitThatThrows,
                          });
 TEST_P(SubmitThatThrows, IsALostDeviceAndTheCloseWaitsOnlyForWhatReachedTheQueue) {
     PLD_GPU_OPEN(d, testkit::options());
+    // The trace device arms ThrowSubmission too, but completes nothing on its own in a flow (core_test drives its case).
+    if (testkit::executor() != "metal") GTEST_SKIP() << "Metal's case";
     Kernels k(*d);
     auto write = k.compute(shaders::basics(), "csWrite");
     ASSERT_TRUE(write);
