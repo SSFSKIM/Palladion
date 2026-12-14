@@ -727,15 +727,24 @@ TEST(Roots, ANodeAskedForIdsIsAskedOfTheResolverAndItsIdsAreFrameLocal) {
 
 // ---- Which elements' ids a node reads ------------------------------------------------------------------------
 
+/// The hash of a plan's print without the tuning field `band_bytes` (L8), which a plan lowered before the field existed
+/// did not print: with no regional implementation registered, nothing else of a plan changes with it.
+std::string hash_before_band_bytes(const Plan& p) {
+  std::string s = p.print();
+  const std::size_t at = s.find(" band_bytes=");
+  if (at != std::string::npos) s.erase(at, s.find_first_of(" \n", at + 1) - at);
+  return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}).hex().substr(0, 16);
+}
+
 /// The shape's hash and the plan's hash of each graph whose kinds read every element's ids, or whose ports read one
 /// element each: pinned at the commit before a kind could declare which elements' ids it reads. A compatibility test,
-/// which passes there as here.
+/// which passes there as here (the plan's hash taken without band_bytes, which came later).
 TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
   std::vector<std::string> got;
   const auto pin = [&](const std::string& name, World& w, const Graph& g, const ResolvedPreset& pr) {
     const Planned p = plan_of(g, pr, w.r);
     ASSERT_TRUE(p.plan) << name << ": " << p.error;
-    got.push_back(name + " " + p.canonical.shape.hash.hex().substr(0, 16) + " " + p.plan->hash().hex().substr(0, 16));
+    got.push_back(name + " " + p.canonical.shape.hash.hex().substr(0, 16) + " " + hash_before_band_bytes(*p.plan));
   };
   World w;
   const ResolvedPreset pr = w.preset();
@@ -759,7 +768,7 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
   // same graphs at main without this change (3885a2a97): the plan print's tuning line carries main's stream_steps.
   const Planned eight = plan_of(built(today_3d(*s.snapshot(), 8)), s.preset({}, 8), s.r);
   ASSERT_TRUE(eight.plan) << eight.error;
-  EXPECT_EQ(eight.plan->hash().hex().substr(0, 16), "8289f246190aed6b");
+  EXPECT_EQ(hash_before_band_bytes(*eight.plan), "8289f246190aed6b");
 }
 
 /// The ids products of the plan's nodes of `kind`.
@@ -1003,13 +1012,16 @@ TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
     const PlanKey k = plan_key(p.canonical.shape, pr, *s.snapshot());
     got.push_back(c.name + " " + p.canonical.shape.hash.hex().substr(0, 16) + " key " + k.shape.hex().substr(0, 8) +
                   k.preset.hex().substr(0, 8) + k.tuning.hex().substr(0, 8) + k.registry.hex().substr(0, 8) + " " +
-                  p.plan->hash().hex().substr(0, 16));
+                  hash_before_band_bytes(*p.plan));
   }
+  // Merged with #387 (runs of regional nodes): `band_bytes` joined the tuning (the memo key's tuning part moved, and
+  // the plan print's tuning line, so the plan hash is taken as before band_bytes) and the runs kinds joined the
+  // registry (its part moved). The shape hashes and preset parts hold.
   EXPECT_EQ(got, (std::vector<std::string>{
-                     "moving overlay, one view 363b11495983b357 key 363b114957898373389f211b0308be03 aac3de403b6a5925",
-                     "today 3d at eight steps 231ea9c82e2bd4f4 key 231ea9c857898373389f211b0308be03 8289f246190aed6b",
-                     "partial repeat bc346fc84e1de5e2 key bc346fc857898373389f211b0308be03 558bf16a80eb3ac3",
-                     "other frames, still 373907566b37022b key 373907566313b7bd389f211b01d02f04 839c7032862f8dd7",
+                     "moving overlay, one view 363b11495983b357 key 363b114957898373abe6388fdb99c687 aac3de403b6a5925",
+                     "today 3d at eight steps 231ea9c82e2bd4f4 key 231ea9c857898373abe6388fdb99c687 8289f246190aed6b",
+                     "partial repeat bc346fc84e1de5e2 key bc346fc857898373abe6388fdb99c687 558bf16a80eb3ac3",
+                     "other frames, still 373907566b37022b key 373907566313b7bdabe6388f1d0e3363 839c7032862f8dd7",
                  }));
 }
 

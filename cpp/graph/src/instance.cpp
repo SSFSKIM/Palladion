@@ -876,6 +876,7 @@ class Build {
         const Work &x = I_.works[a], &y = I_.works[b];
         return std::tie(x.node, x.shadow, a) < std::tie(y.node, y.shadow, b);
       });
+      u.runs = take_runs(u, want.id);
       if (std::string e = assemble(u, want.id); !e.empty()) return where + e;
       if (u.graph.passes.empty() && u.graph.slots.empty()) continue;
       if (std::string e = check_unit(u, cls_); !e.empty()) return where + e;
@@ -883,6 +884,172 @@ class Build {
       I_.units.push_back(std::move(u));
     }
     return {};
+  }
+
+  // ---- The runs a unit takes (L8): each plan run's consecutive stages that are works of the unit, regional, written
+  // here and in one slot per component; two or more make a run.
+  bool whole_pieces(std::uint32_t q) const {
+    for (const Piece& pc : layout_[q])
+      if (pc.parts != 1) return false;
+    return true;
+  }
+
+  /// The bytes one row of the products a stage writes holds (its main product, and its links' ids where it writes them).
+  std::uint64_t row_bytes(const Work& w, std::uint32_t height) const {
+    const Plan& P = *ctx_.plan;
+    std::vector<std::uint32_t> written{*P.nodes[w.node].main};
+    if (w.ids)
+      for (std::uint32_t v : w.links)
+        if (P.nodes[v].ids) written.push_back(*P.nodes[v].ids);
+    std::uint64_t total = 0;
+    for (std::uint32_t q : written)
+      for (const Piece& pc : layout_[q]) {
+        const std::uint64_t b = pc.desc.kind == gpu::SlotKind::Texture ? gpu::textureBytes(pc.desc.texture) : pc.desc.bytes;
+        total += (b + height - 1) / std::max<std::uint32_t>(height, 1);
+      }
+    return total;
+  }
+
+  std::vector<RunSite> take_runs(const Unit& u, std::uint32_t unit_id) const {
+    const Plan& P = *ctx_.plan;
+    std::vector<RunSite> out;
+    const std::uint64_t budget = P.context.tuning_value("band_bytes");
+    if (!budget || P.runs.empty()) return out;
+    std::map<std::uint32_t, std::uint32_t> work_at;  // node -> the unit's main work that holds it
+    for (std::uint32_t w : u.works)
+      if (!I_.works[w].shadow)
+        for (std::uint32_t v : I_.works[w].links) work_at[v] = w;
+    for (std::uint32_t r = 0; r < P.runs.size(); ++r) {
+      const PlanRun& run = P.runs[r];
+      std::vector<std::uint32_t> stages;
+      const auto flush = [&]() {
+        if (stages.size() >= 2) out.push_back(site(r, stages));
+        stages.clear();
+      };
+      for (std::size_t k = 0; k < run.nodes.size();) {
+        const std::uint32_t v = run.nodes[k];
+        auto it = work_at.find(v);
+        if (it == work_at.end()) {
+          flush();
+          ++k;
+          continue;
+        }
+        const std::uint32_t w = it->second;
+        const Work& W = I_.works[w];
+        // A stage's links lie in the run, consecutive from here (a fused form taken inside it); its implementation, or
+        // its fused form, is regional; what it writes is in one slot per component.
+        bool ok = W.exec->regional && W.links.front() == v && k + W.links.size() <= run.nodes.size();
+        for (std::size_t l = 0; ok && l < W.links.size(); ++l) ok = run.nodes[k + l] == W.links[l];
+        ok = ok && whole_pieces(*P.nodes[W.node].main);
+        if (ok && W.ids)
+          for (std::uint32_t x : W.links)
+            if (P.nodes[x].ids) ok = ok && whole_pieces(*P.nodes[x].ids);
+        if (!ok) {
+          flush();
+          k += std::max<std::size_t>(1, W.links.front() == v ? W.links.size() : 1);
+          continue;
+        }
+        // It continues the stage before it when it reads that stage's main product from this unit's own slot.
+        if (!stages.empty()) {
+          const std::uint32_t q = *P.nodes[run.nodes[k - 1]].main;
+          const bool joined = I_.works[stages.back()].node == run.nodes[k - 1] && !read_here(q, unit_id) &&
+                              !carried_in(unit_id, q) && !elided_[q];
+          if (!joined) flush();
+        }
+        stages.push_back(w);
+        k += W.links.size();
+      }
+      flush();
+    }
+    return out;
+  }
+
+  RunSite site(std::uint32_t r, const std::vector<std::uint32_t>& stages) const {
+    const Plan& P = *ctx_.plan;
+    RunSite x;
+    x.run = r;
+    x.works = stages;
+    x.width = I_.works[stages.front()].width;
+    x.height = I_.works[stages.front()].height;
+    std::uint64_t lag = 0, bytes = 0;
+    for (std::size_t k = 0; k < stages.size(); ++k) {
+      const Work& W = I_.works[stages[k]];
+      std::uint64_t reach = 0;
+      for (const Node* n : W.nodes) reach += n->reach;
+      reach = std::min<std::uint64_t>(reach, x.height);
+      if (k) lag = std::min<std::uint64_t>(lag + reach, x.height);
+      x.reaches.push_back(std::uint32_t(reach));
+      x.lags.push_back(std::uint32_t(lag));
+      bytes += row_bytes(W, x.height);
+      const std::uint32_t q = *P.nodes[W.node].main;
+      const ProductAnswer& a = I_.answers[q];
+      const std::vector<std::uint32_t>& order = P.runs[r].order;
+      if (k + 1 < stages.size() && std::find(order.begin(), order.end(), q) != order.end() &&
+          (!a.asked || a.answer == Answer::Keep))
+        x.order.push_back(q);
+    }
+    const std::uint64_t rows = std::clamp<std::uint64_t>(P.context.tuning_value("band_bytes") / std::max<std::uint64_t>(bytes, 1),
+                                                         1, std::max<std::uint32_t>(x.height, 1));
+    x.band_rows = std::uint32_t(rows);
+    x.bands = std::uint32_t((x.height + rows - 1) / rows);
+    return x;
+  }
+
+  /// The order of a unit's works with each run one block (at its last stage's place): a topological order by what
+  /// each work reads, earliest (node, shadow, index) first, which is the sorted order where there is no run. None when
+  /// a run's block would have to come both before and after another work.
+  std::optional<std::vector<std::int64_t>> blocks(const Unit& u) const {
+    const Plan& P = *ctx_.plan;
+    const std::size_t R = u.runs.size();
+    std::map<std::uint32_t, std::size_t> item_of;  // work -> item: a run's block (0..R-1), else R + its place in u.works
+    for (std::size_t r = 0; r < R; ++r)
+      for (std::uint32_t w : u.runs[r].works) item_of[w] = r;
+    std::vector<std::uint32_t> loose;
+    for (std::uint32_t w : u.works)
+      if (!item_of.count(w)) {
+        item_of[w] = R + loose.size();
+        loose.push_back(w);
+      }
+    const std::size_t n = R + loose.size();
+    std::vector<std::tuple<std::uint32_t, bool, std::uint32_t>> key(n);
+    for (std::size_t r = 0; r < R; ++r) {
+      const std::uint32_t w = u.runs[r].works.back();
+      key[r] = {I_.works[w].node, false, w};
+    }
+    for (std::size_t i = 0; i < loose.size(); ++i) key[R + i] = {I_.works[loose[i]].node, I_.works[loose[i]].shadow, loose[i]};
+    std::map<std::uint32_t, std::vector<std::uint32_t>> holding;  // node -> the unit's works that hold it
+    for (std::uint32_t w : u.works)
+      for (std::uint32_t v : I_.works[w].links) holding[v].push_back(w);
+    std::vector<std::set<std::size_t>> succ(n);
+    std::vector<std::uint32_t> indeg(n, 0);
+    for (std::uint32_t w : u.works) {
+      const Work& W = I_.works[w];
+      for (std::uint32_t v : W.links)
+        for (const auto& port : P.nodes[v].wiring)
+          for (const ShapeInput& in : port) {
+            const std::optional<std::uint32_t> from = producer(in);
+            if (!from || std::find(W.links.begin(), W.links.end(), *from) != W.links.end()) continue;
+            auto h = holding.find(*from);
+            if (h == holding.end()) continue;
+            for (std::uint32_t d : h->second) {
+              const std::size_t a = item_of[d], b = item_of[w];
+              if (a != b && succ[a].insert(b).second) ++indeg[b];
+            }
+          }
+    }
+    std::set<std::pair<std::tuple<std::uint32_t, bool, std::uint32_t>, std::size_t>> ready;
+    for (std::size_t i = 0; i < n; ++i)
+      if (!indeg[i]) ready.insert({key[i], i});
+    std::vector<std::int64_t> order;  // a run's block as -(r + 1), a work as itself
+    while (!ready.empty()) {
+      const std::size_t i = ready.begin()->second;
+      ready.erase(ready.begin());
+      order.push_back(i < R ? -std::int64_t(i + 1) : std::int64_t(loose[i - R]));
+      for (std::size_t s : succ[i])
+        if (!--indeg[s]) ready.insert({key[s], s});
+    }
+    if (order.size() != n) return std::nullopt;
+    return order;
   }
 
   // ---- One unit's graph.
@@ -1081,7 +1248,62 @@ class Build {
     a.id = unit_id;
     std::vector<Pending> prog;
     std::vector<std::uint32_t> work_of_pass;
-    for (std::uint32_t w : u.works) {
+    /// One pass of a work's template at a repetition, computing `region`; inside a run, `rows` gives each use's rows.
+    const auto emit = [&](std::uint32_t w, std::size_t t, std::uint32_t rep, std::uint32_t count, const Region& region,
+                          std::int32_t run, std::uint32_t band, const std::function<UsePart(const UseTemplate&)>& rows) {
+      const Work& work = I_.works[w];
+      const PassTemplate& pt = work.fragment->passes[t];
+      Pending pd;
+      pd.decl.kind = pt.kind;
+      pd.decl.flags = pt.flags;
+      pd.site.kind = PassSite::Kind::Work;
+      pd.site.work = w;
+      pd.site.tmpl = std::uint32_t(t);
+      pd.site.repetition = rep;
+      pd.site.count = count;
+      pd.site.region = region;
+      pd.site.run = run;
+      pd.site.band = band;
+      pd.label = P.nodes[work.node].shape.kind + "#" + std::to_string(work.node) + (work.shadow ? ".shadow." : ".") +
+                 pt.name + (count > 1 ? "[" + std::to_string(rep) + "]" : "") +
+                 (run >= 0 ? "{" + std::to_string(region.y) + "+" + std::to_string(region.height) + "}" : "");
+      for (const UseTemplate& ut : pt.uses) {
+        std::vector<std::uint32_t> at_uses;
+        const gpu::Access acc = ut.accumulate ? (rep == 0 ? gpu::Access::Write : gpu::Access::ReadWrite) : ut.access;
+        UsePart part;
+        if (ut.parts == UseTemplate::kPerRepetition) part = {std::uint16_t(rep), std::uint16_t(count)};
+        else if (ut.parts) part = {ut.part, ut.parts};
+        const UsePart by_rows = rows ? rows(ut) : UsePart{};
+        for (const auto& [slot, whole] : resolve(a, w, ut, rep, count)) {
+          UsePart this_part = whole ? UsePart{} : part;
+          this_part.row0 = by_rows.row0, this_part.row1 = by_rows.row1, this_part.rows = by_rows.rows;
+          std::uint32_t at = kNone;
+          for (std::uint32_t x = 0; x < pd.uses.size(); ++x)
+            if (pd.uses[x].slot == slot) at = x;
+          if (at == kNone) {
+            pd.uses.push_back({slot, acc, ut.stages});
+            pd.parts.push_back(this_part);
+            at = std::uint32_t(pd.uses.size() - 1);
+          } else {
+            pd.uses[at].access = merge(pd.uses[at].access, acc);
+            pd.uses[at].stages |= ut.stages;
+            UsePart& had = pd.parts[at];
+            if (had.parts != this_part.parts || had.part != this_part.part) had.part = had.parts = 0;
+            if (had.rows != this_part.rows) {
+              had.row0 = had.row1 = had.rows = 0;  // by rows and whole: whole
+            } else if (had.rows) {
+              had.row0 = std::min(had.row0, this_part.row0);
+              had.row1 = std::max(had.row1, this_part.row1);
+            }
+          }
+          at_uses.push_back(at);
+        }
+        pd.site.uses.push_back(std::move(at_uses));
+      }
+      prog.push_back(std::move(pd));
+      work_of_pass.push_back(w);
+    };
+    const auto emit_work = [&](std::uint32_t w) {
       const Work& work = I_.works[w];
       const Fragment& f = *work.fragment;
       const auto count_of = [&](Axis axis) -> std::uint32_t {
@@ -1093,52 +1315,77 @@ class Build {
         }
         return 1;
       };
+      const Region whole{0, 0, work.width, work.height};
       for (std::size_t i = 0; i < f.passes.size();) {
         std::size_t j = i;
         while (j < f.passes.size() && f.passes[j].repeat == f.passes[i].repeat) ++j;
         const std::uint32_t count = count_of(f.passes[i].repeat);
         for (std::uint32_t rep = 0; rep < count; ++rep)
-          for (std::size_t t = i; t < j; ++t) {
-            const PassTemplate& pt = f.passes[t];
-            Pending pd;
-            pd.decl.kind = pt.kind;
-            pd.decl.flags = pt.flags;
-            pd.site.kind = PassSite::Kind::Work;
-            pd.site.work = w;
-            pd.site.tmpl = std::uint32_t(t);
-            pd.site.repetition = rep;
-            pd.site.count = count;
-            pd.label = P.nodes[work.node].shape.kind + "#" + std::to_string(work.node) + (work.shadow ? ".shadow." : ".") +
-                       pt.name + (count > 1 ? "[" + std::to_string(rep) + "]" : "");
-            for (const UseTemplate& ut : pt.uses) {
-              std::vector<std::uint32_t> run;
-              const gpu::Access acc = ut.accumulate ? (rep == 0 ? gpu::Access::Write : gpu::Access::ReadWrite) : ut.access;
-              UsePart part;
-              if (ut.parts == UseTemplate::kPerRepetition) part = {std::uint16_t(rep), std::uint16_t(count)};
-              else if (ut.parts) part = {ut.part, ut.parts};
-              for (const auto& [s, whole] : resolve(a, w, ut, rep, count)) {
-                const UsePart this_part = whole ? UsePart{} : part;
-                std::uint32_t at = kNone;
-                for (std::uint32_t x = 0; x < pd.uses.size(); ++x)
-                  if (pd.uses[x].slot == s) at = x;
-                if (at == kNone) {
-                  pd.uses.push_back({s, acc, ut.stages});
-                  pd.parts.push_back(this_part);
-                  at = std::uint32_t(pd.uses.size() - 1);
-                } else {
-                  pd.uses[at].access = merge(pd.uses[at].access, acc);
-                  pd.uses[at].stages |= ut.stages;
-                  if (pd.parts[at].parts != this_part.parts || pd.parts[at].part != this_part.part) pd.parts[at] = {};
-                }
-                run.push_back(at);
-              }
-              pd.site.uses.push_back(std::move(run));
-            }
-            if (!a.error.empty()) return a.error;
-            prog.push_back(std::move(pd));
-            work_of_pass.push_back(w);
-          }
+          for (std::size_t t = i; t < j; ++t) emit(w, t, rep, count, whole, -1, 0, nullptr);
         i = j;
+      }
+    };
+    // A run (L8): band by band, each stage on the band's rows less its lag, clipped at the raster; the last band carries
+    // each stage to the raster's end. A stage's main product, and its ids, are written by rows; a stage reads by rows
+    // what an earlier stage wrote, within its rows grown by its reach; its own slots by its rows (a Stream slot whole).
+    const auto emit_run = [&](std::size_t r) {
+      const RunSite& x = u.runs[r];
+      const std::uint32_t H = x.height;
+      std::set<std::uint32_t> by_rows;  // nodes whose products an earlier stage writes by rows
+      for (std::uint32_t band = 0; band < x.bands; ++band) {
+        const bool last = band + 1 == x.bands;
+        const std::int64_t a0 = std::int64_t(band) * x.band_rows, b0 = std::int64_t(band + 1) * x.band_rows;
+        by_rows.clear();
+        for (std::size_t k = 0; k < x.works.size(); ++k) {
+          const std::uint32_t w = x.works[k];
+          const Work& work = I_.works[w];
+          const std::int64_t y0 = std::clamp<std::int64_t>(a0 - x.lags[k], 0, H);
+          const std::int64_t y1 = last ? H : std::clamp<std::int64_t>(b0 - x.lags[k], 0, H);
+          if (y0 < y1) {
+            const std::uint32_t r0 = std::uint32_t(y0), r1 = std::uint32_t(y1), reach = x.reaches[k];
+            const auto rows = [&](const UseTemplate& ut) -> UsePart {
+              UsePart p;
+              switch (ut.slot.space) {
+                case SlotRef::Space::Output: p.row0 = r0, p.row1 = r1, p.rows = H; break;
+                case SlotRef::Space::Own: {
+                  const SlotTemplate& st = work.fragment->slots[ut.slot.index];
+                  if (!(st.kind == gpu::SlotKind::Bytes && st.memory == gpu::Memory::Stream)) p.row0 = r0, p.row1 = r1, p.rows = H;
+                  break;
+                }
+                case SlotRef::Space::Input: {
+                  const auto& port = P.nodes[work.links[ut.slot.link]].wiring[ut.slot.index];
+                  const std::uint32_t e = ut.slot.element == SlotRef::kStep ? 0 : std::uint32_t(ut.slot.element);
+                  const std::optional<std::uint32_t> from = e < port.size() ? producer(port[e]) : std::nullopt;
+                  if (from && by_rows.count(*from)) {
+                    p.row0 = r0 > reach ? r0 - reach : 0;
+                    p.row1 = std::uint32_t(std::min<std::uint64_t>(std::uint64_t(r1) + reach, H));
+                    p.rows = H;
+                  }
+                  break;
+                }
+              }
+              return p;
+            };
+            const Region region{0, r0, x.width, r1 - r0};
+            for (std::size_t t = 0; t < work.fragment->passes.size(); ++t)
+              emit(w, t, 0, 1, region, std::int32_t(r), band, rows);
+          }
+          by_rows.insert(work.links.begin(), work.links.end());  // a fused stage's links' ids too
+        }
+      }
+    };
+    std::optional<std::vector<std::int64_t>> order_of_works;
+    while (!u.runs.empty() && !(order_of_works = blocks(u))) u.runs.pop_back();  // a run that cannot be one block lowers whole
+    if (order_of_works) {
+      for (std::int64_t item : *order_of_works) {
+        if (item < 0) emit_run(std::size_t(-item - 1));
+        else emit_work(std::uint32_t(item));
+        if (!a.error.empty()) return a.error;
+      }
+    } else {
+      for (std::uint32_t w : u.works) {
+        emit_work(w);
+        if (!a.error.empty()) return a.error;
       }
     }
     // A root kept by the frame and carried, which nothing here reads, passes through so the frame keeps it.
@@ -1262,11 +1509,16 @@ class Build {
     // The final sequence: timestamps around each node's passes (timed), hand-offs after a surface's last write. On
     // Metal a timestamp ends an encoder (gpu.h, Synchronisation), so a timed sequence opens a new one around each
     // node's passes whatever the order above preferred: timed runs are for attribution, not for the untimed count.
+    // A run's passes are timed together: its stages' bands interleave.
     std::vector<Pending> seq;
+    const auto together = [&](std::size_t x, std::size_t y) {
+      const std::int32_t rx = prog[x].site.run, ry = prog[y].site.run;
+      return rx >= 0 || ry >= 0 ? rx == ry : work_of_pass[x] == work_of_pass[y];
+    };
     for (std::size_t k = 0; k < order.size(); ++k) {
       const std::size_t i = order[k];
-      const bool first = k == 0 || work_of_pass[order[k - 1]] != work_of_pass[i];
-      const bool last = k + 1 == order.size() || work_of_pass[order[k + 1]] != work_of_pass[i];
+      const bool first = k == 0 || !together(order[k - 1], i);
+      const bool last = k + 1 == order.size() || !together(order[k + 1], i);
       const auto stamp = [&]() {
         Pending t;
         t.decl.kind = gpu::PassKind::Timestamp;
@@ -1479,7 +1731,7 @@ std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
   scene::Encoder e("palladion.graph.l5.v1");
   const gpu::Hash128 sh = gpu::shapeOf(g);
   e.u64(sh.lo).u64(sh.hi).u64(u.parts.size());
-  for (const UsePart& p : u.parts) e.u32(p.part).u32(p.parts);
+  for (const UsePart& p : u.parts) e.u32(p.part).u32(p.parts).u32(p.row0).u32(p.row1).u32(p.rows);
   e.u64(u.judged.size());
   for (const JudgedSegment& j : u.judged) {
     e.u32(j.segment).u64(j.readbacks.size());
@@ -1502,6 +1754,31 @@ std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
       bool complete = false;
       std::uint16_t parts = 0;
       std::vector<bool> have;
+      std::vector<std::pair<std::uint32_t, std::uint32_t>> rows;  // rows written (L8): disjoint, sorted, not touching
+      bool covers(std::uint32_t a, std::uint32_t b) const {
+        for (const auto& [lo, hi] : rows)
+          if (lo <= a && b <= hi) return true;
+        return a >= b;
+      }
+      void add(std::uint32_t a, std::uint32_t b) {
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> out;
+        for (const auto& [lo, hi] : rows) {
+          if (hi < a || b < lo) {
+            out.emplace_back(lo, hi);
+          } else {
+            a = std::min(a, lo);
+            b = std::max(b, hi);
+          }
+        }
+        out.emplace_back(a, b);
+        std::sort(out.begin(), out.end());
+        rows = std::move(out);
+      }
+      std::string written() const {
+        std::string o;
+        for (const auto& [lo, hi] : rows) o += (o.empty() ? "" : ", ") + std::string("[") + std::to_string(lo) + ", " + std::to_string(hi) + ")";
+        return o.empty() ? "no row" : "rows " + o;
+      }
     };
     std::vector<State> st(g.slots.size());
     for (std::uint32_t s = 0; s < g.slots.size(); ++s) {
@@ -1516,8 +1793,13 @@ std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
         const UsePart part = ui < u.parts.size() ? u.parts[ui] : UsePart{};
         State& x = st[use.slot];
         const bool reads = use.access == gpu::Access::Read || (use.access == gpu::Access::ReadWrite && part.parts == 0);
-        if (reads && !x.complete) {
+        if (reads && !x.complete && part.rows && !x.covers(part.row0, part.row1))
+          return "L5.parts: " + pass_name(u, p) + " reads rows [" + std::to_string(part.row0) + ", " +
+                 std::to_string(part.row1) + ") of " + slot_name(u, use.slot) + ", and before it " + x.written() +
+                 " were written: a read by rows follows writes covering those rows";
+        if (reads && !x.complete && !part.rows) {
           std::string written = "nothing wrote it";
+          if (!x.rows.empty()) written = x.written() + " were written";
           if (x.parts) {
             written = "parts {";
             bool first = true;
@@ -1532,6 +1814,20 @@ std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
                  ": a read follows one whole write or a complete set of parts";
         }
         if (use.access == gpu::Access::Read) continue;
+        if (part.rows) {
+          // A product's row is written once (L8); own scratch is written, then read, by each rectangle's rows.
+          if (u.slots[use.slot].role == SlotSite::Role::Product)
+            for (const auto& [lo, hi] : x.rows)
+              if (lo < part.row1 && part.row0 < hi)
+                return "L5.parts: " + pass_name(u, p) + " writes rows [" + std::to_string(part.row0) + ", " +
+                       std::to_string(part.row1) + ") of " + slot_name(u, use.slot) + ", and " + x.written() +
+                       " were written before it: rows [" + std::to_string(std::max(lo, part.row0)) + ", " +
+                       std::to_string(std::min(hi, part.row1)) +
+                       ") again: a product's row is written once by a run";
+          x.add(part.row0, part.row1);
+          x.complete |= x.covers(0, part.rows);
+          continue;
+        }
         if (part.parts == 0) {
           x.complete = true;
           continue;
@@ -1717,6 +2013,7 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
       RecordContext rc{*list,     device,           work.pipelines,           g,           p,          pt,
                        site.tmpl, site.repetition,  site.count,               site.uses,   work.nodes, work.sizes,
                        work.width, work.height,     work.frame,               RecordingReach(rec)};
+      rc.region = site.region;
       work.exec->record(rc);
       if (!rc.refusal().empty()) return fail(pass_name(u, p) + ": " + rc.refusal());
       continue;
@@ -1729,9 +2026,10 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
         if (!list->fill(p, 0, 4, 0)) return fail(pass_name(u, p) + " was refused");
         break;
       default: {
-        const RecordContext rc{*list,     device,          {},         g,         p,          pt,
-                               site.tmpl, site.repetition, site.count, site.uses, work.nodes, work.sizes,
-                               work.width, work.height,    work.frame, RecordingReach(rec)};
+        RecordContext rc{*list,     device,          {},         g,         p,          pt,
+                         site.tmpl, site.repetition, site.count, site.uses, work.nodes, work.sizes,
+                         work.width, work.height,    work.frame, RecordingReach(rec)};
+        rc.region = site.region;
         gpu::PassEncoder* enc = rc.open();
         if (!enc) return fail(pass_name(u, p) + " was refused");
         enc->end();
@@ -1892,10 +2190,20 @@ std::string Instance::print() const {
             const gpu::UseDecl& use = g.uses[ui2];
             o += " s" + std::to_string(use.slot) + ":" + acc_name(use.access);
             if (u.parts[ui2].parts) o += "(" + std::to_string(u.parts[ui2].part) + "/" + std::to_string(u.parts[ui2].parts) + ")";
+            if (u.parts[ui2].rows)
+              o += "[" + std::to_string(u.parts[ui2].row0) + "," + std::to_string(u.parts[ui2].row1) + ")";
           }
           o += "\n";
         }
       }
+    }
+    for (const RunSite& r : u.runs) {
+      o += "  run " + std::to_string(r.run) + " stages";
+      for (std::size_t k = 0; k < r.works.size(); ++k)
+        o += " " + std::to_string(works[r.works[k]].node) + "(reach " + std::to_string(r.reaches[k]) + " lag " +
+             std::to_string(r.lags[k]) + ")";
+      o += " bands " + std::to_string(r.bands) + " of " + std::to_string(r.band_rows) + " rows of " +
+           std::to_string(r.height) + "\n";
     }
     for (const JudgedSegment& j : u.judged)
       o += "  judged segment " + std::to_string(j.segment) + " node " + std::to_string(works[j.work].node) + " point " +
