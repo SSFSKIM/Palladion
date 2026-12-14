@@ -90,10 +90,23 @@ void csCapture(uint3 t : SV_DispatchThreadID) {
     uint2 p = c.origin + t.xy;
     c.pixels[p.y * c.pitch + p.x] = c.picture.Load(int3(p, 0));
 }
+
+uint srgb8(float x) {
+    float a = saturate(x);
+    float e = a <= 0.0031308 ? 12.92 * a : 1.055 * pow(a, 1.0 / 2.4) - 0.055;
+    return uint(floor(e * 255.0 + 0.5));
+}
+void codeAt(uint2 xy) {
+    if (any(xy >= c.extent)) return;
+    uint2 p = c.origin + xy;
+    float3 rgb = c.picture.Load(int3(p, 0)).xyz;
+    uint result = srgb8(rgb.x) | (srgb8(rgb.y) << 8) | (srgb8(rgb.z) << 16) | 0xff000000u;
+    ((uint*)c.pixels)[p.y * c.pitch + p.x] = result;
+}
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csCode(uint3 t : SV_DispatchThreadID) { codeAt(t.xy); }
+
 [shader("compute")]
 [numthreads(256, 1, 1)]
-void csLinear(uint3 t : SV_DispatchThreadID) {
-    if (any(t.xy >= c.extent)) return;
-    uint2 p = c.origin + t.xy;
-    c.pixels[p.y * c.pitch + p.x] = c.picture.Load(int3(p, 0));
-}
+void csCodeLinear(uint3 t : SV_DispatchThreadID) { codeAt(t.xy); }

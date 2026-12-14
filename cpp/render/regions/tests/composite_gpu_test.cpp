@@ -80,7 +80,7 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
     }
     return s;
   };
-  impl.exec.record = [what, linear = std::string_view(entry) == "csLinear"](RecordContext& c) {
+  impl.exec.record = [what, linear = std::string_view(entry) == "csCodeLinear"](RecordContext& c) {
     auto* e = c.open();
     if (!e) return;
     auto emit = [&](auto p) { e->dispatch(c.pipelines[0], &p, sizeof p, (width + 7) / 8, (height + 7) / 8); };
@@ -116,6 +116,7 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
 struct Output {
   std::vector<std::array<float, 4>> picture;
   std::vector<U> ids;
+  std::vector<U> rgba;
   double ms = 0, through = 0, record = 0, instance = 0;
   U bands = 0;
 };
@@ -130,7 +131,7 @@ void via_scratch(Registry& r, const char* entry) {
   c.name = "local";
   c.kind = gpu::SlotKind::Bytes;
   c.memory = gpu::Memory::Scratch;
-  c.record_bytes = 16;
+  c.record_bytes = 4;
   ASSERT_TRUE(r.add_form({"control.scratch", {c}, "exact"}));
   fixture(r, Capture, n.id, {"control.scratch", "", {{kPicture}}}, entry);
   Implementation i;
@@ -145,7 +146,7 @@ void via_scratch(Registry& r, const char* entry) {
        {SlotRef::output(),gpu::Access::Write,gpu::kStageCopy}}}};
     return f;
   };
-  i.exec.record = [](RecordContext& c) { c.list.copy(c.pass,0,0,A(c.width)*c.height*16); };
+  i.exec.record = [](RecordContext& c) { c.list.copy(c.pass,0,0,A(c.width)*c.height*4); };
   std::string error;
   ASSERT_TRUE(r.add_implementation(i,&error)) << error;
   for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind,cls,{i.id},&error)) << error;
@@ -183,7 +184,7 @@ struct Runner {
     }
     auto band = std::make_unique<schema::TuningEntryT>();
     band->name = "band_bytes";
-    band->value = rows * width * (ids ? 36u : 32u);  // two float4 outputs, optional picking
+    band->value = rows * width * (16u + (bench ? 4u : 16u) + (ids ? 4u : 0u));
     p->tuning->entries.push_back(std::move(band));
     auto& s = *p->settings;
     s.shutter_steps = steps;
@@ -239,14 +240,19 @@ struct Runner {
     ASSERT_TRUE(record(*inst.instance, 0, *rec, device, ctx, &why)) << why;
     result.record = std::chrono::duration<double,std::milli>(Clock::now() - before).count();
     ASSERT_EQ(unit.graph.segments.size(), 1u);
-    result.picture.resize(width * height);
+    if (bench) result.rgba.resize(width * height);
+    else result.picture.resize(width * height);
     if (ids) result.ids.resize(width * height);
     U captured = 0;
     rec->onSegment([&, raw = rec.get()](gpu::SegmentEvent&) {
       for (U i = 0; i < unit.slots.size(); ++i) {
         if (unit.graph.slots[i].memory != gpu::Memory::Readback) continue;
         const auto bytes = raw->readback(i);
-        if (bytes.size() == result.picture.size() * 16) {
+        if (bench && bytes.size() == result.rgba.size()*4 &&
+            ctx.plan->products[unit.slots[i].index].form == "check.out") {
+          std::memcpy(result.rgba.data(),bytes.data(),bytes.size());
+          captured |= 1;
+        } else if (!bench && bytes.size() == result.picture.size() * 16) {
           std::memcpy(result.picture.data(), bytes.data(), bytes.size());
           captured |= 1;
         } else if (ids && bytes.size() == result.ids.size() * 4) {
@@ -422,11 +428,11 @@ TEST(BandCost, Matrix) {
   sink.name = "pixels";
   sink.kind = gpu::SlotKind::Bytes;
   sink.memory = gpu::Memory::Readback;
-  sink.record_bytes = 16;
+  sink.record_bytes = 4;
   ASSERT_TRUE(r.add_form({"check.out", {sink}, "exact"}));
   fixture(r, View, "engine.view3d", {kY10, kIds, {}}, "csView");
   fixture(r, Overlay, "engine.overlay2d", {kOverlay, kIds, {}}, "csOverlay");
-  const char* entry = (layout & 1) ? "csLinear" : "csCapture";
+  const char* entry = (layout & 1) ? "csCodeLinear" : "csCode";
   if (layout >= 2) { ASSERT_NO_FATAL_FAILURE(via_scratch(r, entry)); }
   else fixture(r, Capture, "engine.encode", {"check.out", "", {{kPicture}}}, entry);
   runners.push_back({*d,r.freeze(),{},layout>=2});
@@ -439,7 +445,7 @@ TEST(BandCost, Matrix) {
   width=3840; height=2160;
   for (U n : {1u,8u}) {
     const auto desc = scene_for(n, true, false, 42);
-    const U rows[] = {height,121,7};
+    const U rows[] = {height,182,32,8};
     struct Arm { std::vector<double> gpu, through, cpu, build; Output out; };
     for (U band : rows) {
       Arm arms[4];
@@ -455,11 +461,13 @@ TEST(BandCost, Matrix) {
             a.build.push_back(a.out.instance);
           }
         }
+        ASSERT_EQ(arms[0].out.rgba[10*width+4],0xffff0000u);
+        ASSERT_NE(arms[0].out.rgba[10*width+3],0xffff0000u);
         ASSERT_EQ(arms[0].out.ids[10*width+3],42u);
         ASSERT_EQ(arms[0].out.ids[10*width+4],43u);
         for (U k=1;k<4;++k) {
           ASSERT_EQ(arms[k].out.ids,arms[0].out.ids);
-          ASSERT_EQ(std::memcmp(arms[0].out.picture.data(),arms[k].out.picture.data(),width*height*16),0);
+          ASSERT_EQ(std::memcmp(arms[0].out.rgba.data(),arms[k].out.rgba.data(),width*height*4),0);
         }
       }
       auto median = [](auto t) { std::sort(t.begin(),t.end()); return (t[(t.size()-1)/2]+t[t.size()/2])/2; };
