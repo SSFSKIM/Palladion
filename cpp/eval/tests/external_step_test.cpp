@@ -729,13 +729,244 @@ TEST(ExternalStep, Refusal4ALeftSideValueWithNoEndingPiece) {
 }
 
 TEST(ExternalStep, Refusal5AnAdditiveLayerUnderAnExternalClip) {
+  // An additive layer in force at any of a piece's samples [f0, f1]: over its span (how 0), ended
+  // before it without release, still adding its end value (1), written at its last sample alone
+  // (2). A released one that ended before it (3) is not in force there.
+  for (int how : {0, 1, 2, 3}) {
+    SCOPED_TRACE(how);
+    CutScene s;
+    const auto add = [&](std::uint32_t node, std::uint32_t iv) {
+      return s.f.s.tween(node, P::Value, iv, constant({0, 0}), constant({1, 0}), S::ClipMode::Additive);
+    };
+    if (how == 0) add(s.x, s.f.span(1, 2));
+    if (how == 1 || how == 3) {
+      const std::uint32_t c = add(s.y, s.f.span(0, 1));
+      if (how == 3) s.f.s.track(s.y, P::Value).clips[c]->release = true;
+    }
+    if (how == 2) add(s.y, s.f.instant(4));
+    Fake fake;
+    Stage r;
+    r.go(s.f, Marks(s.hb), fake);
+    if (how == 3) {
+      EXPECT_EQ(r.o.kind, ExternalOutcome::Kind::Baked) << messages(r.d);
+      continue;
+    }
+    const char* at[] = {"frame 1", "frame 2", "frame 4"};
+    EXPECT_TRUE(r.refused_with("STEP_EXTERNAL_REFUSED", {"refusal 5", at[how], how == 0 ? "X.value" : "Y.value",
+                                                         "scene.py"}))
+        << messages(r.d);
+    EXPECT_TRUE(fake.requests.empty());
+  }
+}
+
+TEST(ExternalStep, AnExternalTrackMixesItsSamplesAsATweenAndHoldsADiscreteOne) {
+  // The StepClip contract, the same as a traced clip's: inside a frame, a numeric property mixes
+  // v[i] and v[i + 1] at the frame's fraction as a Tween mixes it (X's value, its sample 0 the
+  // marked piece's reply at j = 0 and its sample N the ending reply); a discrete one holds v[i]
+  // (V's visibility).
   CutScene s;
-  s.f.s.tween(s.x, P::Value, s.f.span(1, 2), constant({0, 0}), constant({1, 0}), S::ClipMode::Additive);
+  const auto v = s.f.tracker(0, "V");
+  s.f.s.step(v, P::Visible, s.f.span(1, 4), {s.f.s.b.param(1).id}, 7);
+  const std::uint32_t tx = s.f.track(s.x);
+  std::uint32_t tv = 0;
+  for (std::uint32_t t = 0; t < s.f.s.pkg->composition->tracks.size(); ++t)
+    if (s.f.s.pkg->composition->tracks[t]->node == v) tv = t;
   Fake fake;
+  fake.answer = [&](const StepRequest& r, StepQuery&) -> std::optional<StepReply> {
+    StepReply reply;
+    for (const StepRequest::Due& d : r.due)
+      reply.values.push_back(d.heartbeat     ? std::vector<double>{double(d.j), 0}
+                             : d.track == tv ? std::vector<double>{double(r.frame % 2)}
+                                             : std::vector<double>{fake.value(r, d), 0});
+    return reply;
+  };
   Stage r;
   r.go(s.f, Marks(s.hb), fake);
-  EXPECT_TRUE(r.refused_with("STEP_EXTERNAL_REFUSED", {"refusal 5", "frame 1", "X.value", "scene.py"})) << messages(r.d);
-  EXPECT_TRUE(fake.requests.empty());
+  ASSERT_EQ(r.o.kind, ExternalOutcome::Kind::Baked) << messages(r.d);
+  const std::int64_t F = r.e->grid().frame_start(1);
+  auto at = [&](std::int64_t frame, std::int64_t num, std::int64_t den, std::uint32_t node, S::PropertyId p) {
+    return r.e->evaluate(frame * F + F * num / den).nodes[node][p][0];
+  };
+  const double base = 1000.0 * tx;
+  EXPECT_EQ(at(0, 1, 2, s.x, P::Value), base + 5);     // sample 0 (the reply at j = 0) and 1
+  EXPECT_EQ(at(2, 1, 4, s.x, P::Value), base + 22.5);  // samples 2 and 3, a quarter of the way
+  EXPECT_EQ(at(4, 1, 2, s.x, P::Value), base + 45.5);  // sample 4 and the ending reply, 51
+  EXPECT_EQ(at(2, 1, 2, v, P::Visible), 0);            // V's sample at frame 2 (frame % 2), held
+  EXPECT_EQ(at(3, 3, 4, v, P::Visible), 1);
+}
+
+TEST(ExternalStep, AReadThatCarriesARuntimeInputIsRefusedInEveryState) {
+  // G follows a slider. A declared read of it (how 0); a query in shown_before of K, which follows
+  // G's read (1, through it); K following a constant instead is served (2).
+  for (int how : {0, 1, 2}) {
+    SCOPED_TRACE(how);
+    CutScene s;
+    const auto g = s.f.tracker(0, "G"), k = s.f.tracker(0, "K");
+    s.f.follow(g, s.f.s.slider("knob"));
+    const auto rg = s.f.read_index(g);
+    s.f.follow(k, how == 2 ? s.f.s.b.constant(3) : s.f.read(rg) * s.f.s.b.constant(2));
+    Marks mk(s.hb);
+    if (how == 0) mk.reads[{s.f.track(s.y), 0}] = {{rg, ReadState::Shown}};
+    Fake fake;
+    fake.answer = [&](const StepRequest& r, StepQuery& q) -> std::optional<StepReply> {
+      if (how != 0 && r.frame == 3)
+        q.query({k, S::ReadChannel::Property, P::Value, 0, kWorldFrame}, ReadState::ShownBefore);
+      return std::nullopt;
+    };
+    Stage r;
+    r.go(s.f, mk, fake);
+    if (how == 2) {
+      EXPECT_EQ(r.o.kind, ExternalOutcome::Kind::Baked) << messages(r.d);
+      continue;
+    }
+    EXPECT_TRUE(r.refused_with("RUNTIME_INPUT_IN_BAKED_SINK",
+                               {how == 0 ? "G (node " : "K (node ", "depends on a runtime input", "frame "}))
+        << messages(r.d);
+  }
+}
+
+/// A Morph under `parent` between two unit squares at the root, its progress tweened over `iv`:
+/// its bake is made after the step stage (step_bake_test's).
+std::uint32_t morph_under(Package& s, std::uint32_t parent, std::uint32_t iv) {
+  const auto from = s.path(0, unit_square()), to = s.path(0, unit_square());
+  S::MorphT m;
+  m.source = from;
+  m.target = to;
+  m.interval = iv;
+  S::Path2DT path;
+  path.source.Set(std::move(m));
+  S::NodeKindUnion k;
+  k.Set(std::move(path));
+  const auto n = s.add(std::move(k), parent, "Morph");
+  s.tween(n, P::MorphProgress, iv, constant({0}), constant({1}));
+  return n;
+}
+
+TEST(ExternalStep, AReadOfABakeMadeAfterTheStageIsRefusedBeforeItsValue) {
+  // A declared World read of a Morph (how 0); a query of the box of a group holding one (1); a
+  // query of a StepTrail's box over X's track (2); a piece whose start reads a Morph (3).
+  for (int how : {0, 1, 2, 3}) {
+    SCOPED_TRACE(how);
+    CutScene s;
+    auto& p = s.f.s;
+    const auto holder = p.group();
+    const auto morph = morph_under(p, holder, s.f.span(0, 11));
+    std::uint32_t trail = 0;
+    if (how == 2) {
+      S::StepTrailT st;
+      st.track = s.f.track(s.x);
+      S::Path2DT path;
+      path.source.Set(std::move(st));
+      S::NodeKindUnion k;
+      k.Set(std::move(path));
+      trail = p.add(std::move(k), 0, "TracedPath");
+      p.base(trail, P::StrokeColor, constant({1, 1, 0}));
+      p.base(trail, P::StrokeOpacity, constant({1}));
+      p.base(trail, P::StrokeWidth, constant({0.04}));
+    }
+    const std::uint32_t rm = s.f.declare({morph, S::ReadChannel::World, P::Translation, 12, kWorldFrame});
+    Marks mk(s.hb);
+    if (how == 0) mk.reads[{s.f.track(s.y), 0}] = {{rm, ReadState::Shown}};
+    if (how == 3) s.f.follow(s.y, s.f.read(rm));
+    Fake fake;
+    fake.answer = [&](const StepRequest& r, StepQuery& q) -> std::optional<StepReply> {
+      if (r.frame != 3) return std::nullopt;
+      if (how == 1) q.query({holder, S::ReadChannel::PointsBox, P::Translation, 0, kWorldFrame}, ReadState::Shown);
+      if (how == 2) q.query({trail, S::ReadChannel::PointsBox, P::Translation, 0, kWorldFrame}, ReadState::Shown);
+      return std::nullopt;
+    };
+    Stage r;
+    r.go(s.f, mk, fake);
+    const char* facts[] = {"reaches a bake made after the step stage", "reaches a bake made after the step stage",
+                           "the StepTrail", "Y.value"};
+    EXPECT_TRUE(r.refused_with("BAKE_INPUT_UNAVAILABLE", {facts[how]})) << messages(r.d);
+    if (how == 3) EXPECT_TRUE(fake.requests.empty());
+  }
+}
+
+TEST(ExternalStep, AMarkedStartThatReachesAPieceThisCalloutWritesIsRefusedByName) {
+  // X written over [0, 6]; Y, marked, starts at 2 with no predecessor from its base value, which
+  // reads X: at frame 2 X's sample 2 is the builder's to write in that same callout.
+  Ext f;
+  const auto hb = f.tracker(0, "Heartbeat"), x = f.tracker(0, "X"), y = f.tracker(0, "Y");
+  const auto rx = f.read_index(x);
+  f.follow(y, f.read(rx));
+  f.piece(hb, 0, 10);
+  f.piece(x, 0, 6);
+  f.piece(y, 2, 3);
+  Fake fake;
+  Stage r;
+  r.go(f, Marks(hb), fake);
+  EXPECT_TRUE(r.refused_with("STEP_EXTERNAL_REFUSED",
+                             {"refusal 1 (a start", "the start of Y.value", "at frame 2", "reaches X.value"}))
+      << messages(r.d);
+  EXPECT_EQ(fake.requests.size(), 2u);  // frames 0 and 1
+}
+
+TEST(ExternalStep, AReadOfATieTheStateHoldsIsRefused) {
+  // Two zero-length writes of G at 5 (0.2 and 0.6) under a tween that starts there from an
+  // explicit value: no frame shows them, but the capture state at 5 holds both (how 0). The
+  // shown state takes the tween (1).
+  for (int how : {0, 1}) {
+    SCOPED_TRACE(how);
+    CutScene s;
+    const auto g = s.f.tracker(0, "G");
+    s.f.s.tween(g, P::Value, s.f.instant(5), constant({0.2, 0}), constant({0.2, 0}));
+    s.f.s.tween(g, P::Value, s.f.instant(5), constant({0.6, 0}), constant({0.6, 0}));
+    s.f.s.tween(g, P::Value, s.f.span(5, 3), constant({1, 0}), constant({2, 0}));
+    const auto rg = s.f.read_index(g);
+    Marks mk(s.hb);
+    mk.reads[{s.f.track(s.x), 1}] = {{rg, how == 0 ? ReadState::Capture : ReadState::Shown}};
+    Fake fake;
+    Stage r;
+    r.go(s.f, mk, fake);
+    if (how == 1) {
+      EXPECT_EQ(r.o.kind, ExternalOutcome::Kind::Baked) << messages(r.d);
+      continue;
+    }
+    EXPECT_TRUE(r.refused_with("AMBIGUOUS_PREDECESSOR", {"G (node ", "in state capture at frame 5", "G.value",
+                                                          "neither before the other"}))
+        << messages(r.d);
+  }
+}
+
+TEST(ExternalStep, TheHeartbeatIsAValueChainToTheScenesEnd) {
+  // A heartbeat that stops short of the scene's end (how 0: another clip runs to frame 14); one
+  // on another property (1, a plan edited as a compile defect would write it).
+  for (int how : {0, 1}) {
+    SCOPED_TRACE(how);
+    CutScene s;
+    if (how == 0) s.f.s.tween(s.y, P::Translation, s.f.span(0, 14), constant({0, 0, 0}), constant({1, 0, 0}));
+    Fake fake;
+    Stage r;
+    r.go(s.f, Marks(s.hb), fake, [&](std::vector<ExternalClipPlan>& plan) {
+      if (how == 1)
+        for (ExternalClipPlan& x : plan)
+          if (x.heartbeat) x.clip.property = P::Opacity;
+    });
+    const char* facts[] = {"ends at frame 11, not at the scene's end, frame 14", "is a heartbeat piece on opacity"};
+    EXPECT_TRUE(r.refused_with("BUILD_INTERNAL", {facts[how]})) << messages(r.d);
+    EXPECT_TRUE(fake.requests.empty());
+  }
+}
+
+TEST(ExternalStep, AQueryOnAPlanOverTracedClipsWithNoReadGraphIsRefusedByName) {
+  // A hand plan over traced clips in a package that declares no read builds no read graph: a
+  // query of an undeclared read there is refused, not served from an empty one.
+  Ext f;
+  const auto hb = f.tracker(0, "Heartbeat"), g = f.tracker(0, "G"), q = f.tracker(0, "Q");
+  f.s.tween(g, P::Value, f.span(0, 6), constant({0, 0}), constant({6, 0}));
+  f.piece(hb, 0, 6);
+  f.piece(q, 2, 2);
+  ASSERT_TRUE(f.s.pkg->composition->reads.empty());
+  Fake fake;
+  fake.answer = [&](const StepRequest& r, StepQuery& qy) -> std::optional<StepReply> {
+    if (r.frame == 3) qy.query({g, S::ReadChannel::Property, P::Value, 0, kWorldFrame}, ReadState::Shown);
+    return std::nullopt;
+  };
+  Stage r;
+  r.go(f, Marks(hb), fake);
+  EXPECT_TRUE(r.refused_with("BUILD_INTERNAL", {"has no read graph to serve it from"})) << messages(r.d);
 }
 
 TEST(ExternalStep, Refusal6AKeyWrittenAtOneInstantIsAnEngineDefect) {
@@ -1034,6 +1265,13 @@ TEST(ExternalStepSchema, ValidationRefusesEachMalformedExternalForm) {
       {"no heartbeat",
        [&](RealScene& w) { w.f.s.pkg->composition->nodes[w.hb]->kind.AsTracker()->heartbeat = false; },
        "an external StepClip in a scene with no heartbeat"},
+      {"an unmarked heartbeat piece", [&](RealScene& w) { clip0(w, w.hb, 1).source = S::StepSource::External; },
+       "the heartbeat's clip is not a marked external StepClip"},
+      {"a heartbeat track off Value",
+       [&](RealScene& w) {
+         w.f.s.tween(w.hb, P::Translation, w.f.span(0, 2), constant({0, 0, 0}), constant({1, 0, 0}));
+       },
+       "its pieces are on its Value track"},
   };
   for (const Case& c : cases) {
     SCOPED_TRACE(c.name);
@@ -1048,6 +1286,36 @@ TEST(ExternalStepSchema, ValidationRefusesEachMalformedExternalForm) {
   f.heartbeat();
   const std::string got = validated(f);
   EXPECT_NE(got.find("is a heartbeat in a scene with no external StepClip"), std::string::npos) << got;
+}
+
+TEST(ExternalStepSchema, AZeroLengthExternalClipIsRefusal6AtResolution) {
+  // An external clip written at one frame is the compile's defect (refusal 6), named so at
+  // resolution; a traced one keeps the author's diagnostic.
+  for (const bool external : {true, false}) {
+    SCOPED_TRACE(external);
+    RealScene w;  // traced: a scene of its own, as no traced clip stands beside an external one
+    Ext traced;
+    Ext& f = external ? w.f : traced;
+    const auto z = f.tracker(0, "Z");
+    if (external)
+      f.source_piece(z, 3, 0, S::StepSource::External);
+    else
+      f.s.step(z, P::Value, f.span(3, 0), {f.s.b.param(1).id, f.s.b.param(2).id});
+    f.finish();
+    ir::Diagnostics d;
+    const std::vector<std::uint8_t> wire = f.s.wire();
+    auto pb = ir::PackageBuild::from_wire(wire, d);
+    ASSERT_TRUE(pb);
+    const bool ok = ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d);
+    EXPECT_FALSE(ok);
+    const std::string got = messages(d);
+    if (external) {
+      EXPECT_NE(got.find("BUILD_INTERNAL"), std::string::npos) << got;
+      EXPECT_NE(got.find("refusal 6"), std::string::npos) << got;
+    } else {
+      EXPECT_NE(got.find("solves to zero length: it takes no step"), std::string::npos) << got;
+    }
+  }
 }
 
 /// Main's check of the struct's padding: a StepClip with reads has one encoding, the C++ object

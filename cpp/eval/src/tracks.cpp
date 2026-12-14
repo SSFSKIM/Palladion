@@ -388,6 +388,25 @@ bool Resolver::external_whole(bool traced_steps,
                          : invalid(std::get<0>(*external_order), std::get<1>(*external_order),
                                    "an external StepClip in a scene with no heartbeat")) &&
          ok;
+  // Its pieces: on its Value track (two components), each a marked external StepClip; that they
+  // chain from frame 0 to the scene's end is the stage's to check, on solved spans.
+  if (heartbeat >= 0 && comp_.tracks())
+    for (std::uint32_t t = 0; t < comp_.tracks()->size(); ++t) {
+      const S::Track& tr = *comp_.tracks()->Get(t);
+      if (tr.node() != std::uint32_t(heartbeat) || !tr.clips() || tr.clips()->size() == 0) continue;
+      if (tr.property() != S::PropertyId::Value) {
+        ok = invalid(t, 0, "the heartbeat's track is on " + std::string(S::EnumNamePropertyId(tr.property())) +
+                               ": its pieces are on its Value track") &&
+             ok;
+        continue;
+      }
+      for (std::uint32_t c = 0; c < tr.clips()->size(); ++c) {
+        const S::StepClip* st = tr.clips()->Get(c)->content_as_StepClip();
+        if (!st || st->source() != S::StepSource::Marked)
+          ok = invalid(t, c, "the heartbeat's clip is not a marked external StepClip: its pieces are a chain of them") &&
+               ok;
+      }
+    }
   if (heartbeat >= 0 && comp_.reads())
     for (std::uint32_t r = 0; r < comp_.reads()->size(); ++r)
       if (comp_.reads()->Get(r)->node() == std::uint32_t(heartbeat))
@@ -412,10 +431,19 @@ void Resolver::zero_length_releases(std::uint32_t t) {
 void Resolver::zero_length_steps(std::uint32_t t) {
   for (std::uint32_t c = 0; c < track(t).clips()->size(); ++c)
     if (clip(t, c).content_type() == S::ClipContent::StepClip && span(t, c).empty()) {
-      ir::Diagnostic& diag = add(ir::code("PACKAGE_INVALID"), t, c,
-                                 subject(t) + ": " + where(t, c) +
-                                     " is a StepClip and solves to zero length: it takes no step. Give its interval a "
-                                     "positive minimum length.");
+      // An external one is the bake scene's record of an updater (the stage page, section 4): one
+      // written at a single frame is refusal 6, a defect of that scene's compile, not the author's.
+      const bool external = clip(t, c).content_as_StepClip()->source() != S::StepSource::Traced;
+      ir::Diagnostic& diag =
+          external ? add(ir::code("BUILD_INTERNAL"), t, c,
+                         subject(t) + ": " + where(t, c) +
+                             " is an external StepClip written at frame " + std::to_string(span(t, c).start) +
+                             " only (refusal 6: an updater attached and removed within one frame has no samples to "
+                             "write): a defect of the engine or of the compile, not of the scene.")
+                   : add(ir::code("PACKAGE_INVALID"), t, c,
+                         subject(t) + ": " + where(t, c) +
+                             " is a StepClip and solves to zero length: it takes no step. Give its interval a "
+                             "positive minimum length.");
       diag.time_start = grid_.frame_start(span(t, c).start);
     }
 }

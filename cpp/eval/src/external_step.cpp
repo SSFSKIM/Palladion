@@ -12,9 +12,10 @@
 
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
-#include "palladion/eval/validate.h"
 #include "palladion/eval/step_bake.h"
 #include "palladion/eval/time.h"
+#include "palladion/eval/trail.h"
+#include "palladion/eval/validate.h"
 #include "scene_impl.h"
 #include "step_stage_impl.h"
 
@@ -156,9 +157,22 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
       internal(beats[i]->plan->clip, "is a heartbeat piece that is unmarked or does not start where the one before ends");
       return out;
     }
+    if (beats[i]->plan->clip.property != S::PropertyId::Value || beats[i]->dims != 2) {
+      internal(beats[i]->plan->clip, "is a heartbeat piece on " + property_name(beats[i]->plan->clip.property) +
+                                         " with " + std::to_string(beats[i]->dims) +
+                                         " components, not on Value with two");
+      return out;
+    }
     if (i > 0) cuts.insert(beats[i]->plan->clip.f0);
   }
   const std::int64_t last = beats.back()->plan->clip.f1;
+  // Every frame of the bake scene is called: the heartbeat runs to its end.
+  if (last != e.duration) {
+    internal(beats.back()->plan->clip, "is the heartbeat's last piece and ends at frame " + std::to_string(last) +
+                                           ", not at the scene's end, frame " + std::to_string(e.duration) +
+                                           ": the frames after it would go uncalled");
+    return out;
+  }
   for (const Piece& pc : pieces) {
     const StepClipPlan& p = pc.plan->clip;
     if (p.f0 < 0 || p.f1 > last) {
@@ -171,14 +185,17 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
       return out;
     }
     // Refusal 5: Python reads the composed value, but the start value and the reply are absolute.
+    // An additive clip is in force at frame k from its start on, through its end and after it
+    // (adding its end value) unless it is released (track_value): refused when that holds at any
+    // of the piece's samples [f0, f1].
     const ClipGraph::Track& gt = graph.tracks()[p.track];
     for (std::uint32_t k : gt.index.additive) {
       const ClipGraph::Clip& c = gt.clips[k];
-      if (c.start < p.f1 && (c.end > p.f0 || (c.end == c.start && c.start >= p.f0))) {
+      if (c.start <= p.f1 && (!c.released || c.end > std::max(c.start, p.f0))) {
         at_clip(d, ir::code("STEP_EXTERNAL_REFUSED"), comp, p,
                 "refusal 5 (an additive layer under an external clip): " + subject(comp, p.node, p.property) +
                     ": the external StepClip at " + written_at(comp, p.track, p.clip) + " [" + std::to_string(p.f0) +
-                    ", " + std::to_string(p.f1) + ") lies over the additive clip at " + written_at(comp, p.track, k) +
+                    ", " + std::to_string(p.f1) + "] lies over the additive clip at " + written_at(comp, p.track, k) +
                     ", from frame " + std::to_string(std::max(c.start, p.f0)) +
                     "; the builder's value is absolute and would apply the layer twice.");
         return out;
@@ -251,6 +268,17 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
     }
   };
   // Read r's value in state `st` at frame k: the steps it waits for run there first.
+  // The part of state st at frame k that read r takes (ClipGraph::walk_of), cached by interval.
+  auto walk_for = [&](ReadState st, std::int64_t k, std::uint32_t r, const Memo& reader) {
+    const std::int64_t f = st == ReadState::ShownBefore ? k - 1 : k;
+    const Leave leave = leave_of(st, k);
+    if (const std::int64_t iv = interval_of(f); iv >= 0) {
+      auto& slot = walks[{r, iv, std::uint8_t(st)}];
+      if (!slot) slot = graph.walk_of(reads_of(r), leave, reader, positions_of(r));
+      return slot;
+    }
+    return graph.walk_of(reads_of(r), leave, reader, positions_of(r));
+  };
   auto take = [&](ReadState st, std::int64_t k, std::uint32_t r, const Memo& reader) {
     StateScene* sc = st == ReadState::Left      ? left
                      : st == ReadState::Capture ? capture
@@ -262,15 +290,7 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
     const Activation activation = st == ReadState::Left      ? Activation{t, nullptr, true}
                                   : st == ReadState::Capture ? Activation{t, nullptr, false}
                                                              : Activation{};
-    const Leave leave = leave_of(st, k);
-    std::shared_ptr<const ClipGraph::Walk> w;
-    if (const std::int64_t iv = interval_of(f); iv >= 0) {
-      auto& slot = walks[{r, iv, std::uint8_t(st)}];
-      if (!slot) slot = graph.walk_of(reads_of(r), leave, reader, positions_of(r));
-      w = slot;
-    } else {
-      w = graph.walk_of(reads_of(r), leave, reader, positions_of(r));
-    }
+    const std::shared_ptr<const ClipGraph::Walk> w = walk_for(st, k, r, reader);
     if (w)
       for (std::uint32_t pos : *w->steps) {
         const std::int32_t s = e.order_of[pos];
@@ -307,7 +327,57 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
     std::set<std::pair<std::uint32_t, std::uint32_t>> unpublished;
     Memo reader;
   };
-  // Serve read r in state st within call c: refusal 1, then the value; nothing when refused.
+  // What a read may not take, asked once a read, before any value of it is served (the stage
+  // page's refusals 7 and 8 of the traced kind, which the external kind refuses the same): a
+  // runtime input (its value would bake the input's default), a bake made after this stage (a
+  // Morph: reaches_no_later_bake), a StepTrail's geometry (drawn from the step clips' samples).
+  std::optional<ReadInputs> inputs;
+  {
+    std::string error;
+    const std::uint32_t slots = e.pkg->runtime_inputs() ? e.pkg->runtime_inputs()->size() : 0;
+    const std::vector<NodeFacts> own = validate(e.graph, slots, error);
+    ir::Diagnostics unreported;  // the package validated: nothing here is new
+    auto through = facts_through_reads(*e.pkg, e.graph, own, unreported);
+    if ((own.empty() && !e.graph.nodes.empty()) || !through) {
+      internal(pieces[0].plan->clip, "found the package's binding times unreadable (" +
+                                         (unreported.items().empty() ? error : unreported.items()[0].message) + ")");
+      return out;
+    }
+    inputs.emplace(*e.pkg, std::move(*through));
+  }
+  const TrailReach trails(*e.pkg);
+  std::map<std::uint32_t, bool> allowed;  // read -> whether it may be served
+  auto read_allowed = [&](std::uint32_t r, const StepClipPlan& at, std::int64_t k, const std::string& as) {
+    if (auto it = allowed.find(r); it != allowed.end()) return it->second;
+    const Entry& re = entry_of(r);
+    const ReadAt ra{re.node, re.channel, re.property, re.frame};
+    const bool box = re.channel == S::ReadChannel::AnchorBox || re.channel == S::ReadChannel::PointsBox;
+    bool ok = true;
+    ir::Diagnostics why;
+    if (inputs->carries(ra)) {
+      ir::Diagnostic& diag = at_clip(
+          d, ir::code("RUNTIME_INPUT_IN_BAKED_SINK"), comp, at,
+          as + read_name(r) + ", which the builder takes at frame " + std::to_string(k) +
+              ", depends on a runtime input: the external StepClip's samples are baked at build, and would hold the "
+              "input's default. Make what the builder reads independent of the runtime input.");
+      diag.time_start = e.grid.frame_start(k);
+      ok = false;
+    } else if (!reaches_no_later_bake(evaluator, re.node, box, why)) {
+      for (const ir::Diagnostic& x : why.items())
+        at_clip(d, *x.code, comp, at, as + read_name(r) + " reaches a bake made after the step stage: " + x.message);
+      ok = false;
+    } else if (const auto trail = trails.of(ra)) {
+      at_clip(d, ir::code("BAKE_INPUT_UNAVAILABLE"), comp, at,
+              as + read_name(r) + " can take the geometry of the StepTrail " + node_name(comp, *trail) +
+                  ": trails are drawn from step clips' samples, baked after them, so the builder cannot read one");
+      ok = false;
+    }
+    allowed[r] = ok;
+    return ok;
+  };
+
+  // Serve read r in state st within call c: the reads it may not take, refusal 1, a tie, then
+  // the value; nothing when refused.
   auto serve = [&](const Call& c, std::uint32_t r, ReadState st) -> std::optional<double> {
     const std::int64_t k = c.k;
     const StepClipPlan& at = pieces[c.due.empty() ? 0 : c.due[0]].plan->clip;
@@ -318,6 +388,7 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
       diag.time_start = 0;
       return std::nullopt;
     }
+    if (!read_allowed(r, at, k, "")) return std::nullopt;
     if (st != ReadState::ShownBefore) {  // k - 1 is published whole before any callout at k
       const std::int64_t iv = interval_of(k);
       std::vector<std::pair<std::uint32_t, std::uint32_t>> fresh;
@@ -345,6 +416,20 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
           diag.time_start = e.grid.frame_start(k);
           return std::nullopt;
         }
+    }
+    // Two zero-length writers of one property at k that neither comes before, which this state
+    // holds and no frame shows: its value would be one of the two (SceneEvaluator::evaluate_in).
+    if (const auto w = walk_for(st, k, r, c.reader); w && !w->ties.empty()) {
+      const auto& tie = w->ties.front();  // track, clip, clip
+      const ClipGraph::Track& tt = graph.tracks()[tie[0]];
+      ir::Diagnostic& diag = at_clip(
+          d, ir::code("AMBIGUOUS_PREDECESSOR"), comp, at,
+          read_name(r) + " in state " + state_name(st) + " at frame " + std::to_string(k) + " takes " +
+              subject(comp, tt.node, tt.property) + ", which " + written_at(comp, tie[0], tie[1]) + " and " +
+              written_at(comp, tie[0], tie[2]) +
+              " both write there with neither before the other: order them, or read it in another state.");
+      diag.time_start = e.grid.frame_start(k);
+      return std::nullopt;
     }
     const double v = take(st, k, r, c.reader);
     if (defect(at, k)) return std::nullopt;
@@ -378,6 +463,24 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
     }
     return false;
   };
+
+  // -- before any call: each piece's own node, and what its start reads (refusals 7 and 8, as the
+  // traced loop asks of a step clip and its start); its declared reads are asked as they are served.
+  for (const Piece& pc : pieces) {
+    const StepClipPlan& p = pc.plan->clip;
+    ir::Diagnostics why;
+    if (!reaches_no_later_bake(evaluator, p.node, false, why)) {
+      for (const ir::Diagnostic& x : why.items())
+        at_clip(d, *x.code, comp, p,
+                "the external StepClip on " + subject(comp, p.node, p.property) + " at " +
+                    written_at(comp, p.track, p.clip) + " reaches a bake made after the step stage: " + x.message);
+      return out;
+    }
+    const ClipGraph::Track& gt = graph.tracks()[p.track];
+    for (const auto* list : start_reads(gt, gt.clips[p.clip]))
+      for (std::uint32_t r : *list)
+        if (!read_allowed(r, p, p.f0, "the start of " + subject(comp, p.node, p.property) + " reads ")) return out;
+  }
 
   // -- the loop
   std::vector<std::size_t> order(pieces.size());
@@ -470,6 +573,26 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
         due.entry_calls = pc.plan->entry_calls;
         due.heartbeat = pc.plan->heartbeat;
         due.has_start = (due.marked && due.j == 0) || (!due.marked && due.j == 1);
+        if (due.has_start && due.j == 0) {
+          // Refusal 1's form for a marked piece's start, taken at k before the call: it may reach
+          // a value this callout writes (another piece advancing at k), unwritten until the reply.
+          std::vector<std::pair<std::uint32_t, std::uint32_t>> reached;
+          graph.steps_reached_from({Memo::Kind::Start, p.track, p.clip}, k, reached);
+          for (const auto& x : reached)
+            if (call.unpublished.count(x)) {
+              const Piece& w = pieces[piece_of.at(x)];
+              ir::Diagnostic& diag = at_clip(
+                  d, ir::code("STEP_EXTERNAL_REFUSED"), comp, p,
+                  "refusal 1 (a start that reaches a value this callout writes): the start of " +
+                      subject(comp, p.node, p.property) + " at frame " + std::to_string(k) + " (the " +
+                      kind_name(kind) + " callout, the external StepClip at " + written_at(comp, p.track, p.clip) +
+                      ") reaches " + subject(comp, w.plan->clip.node, w.plan->clip.property) +
+                      ", whose value at that frame the builder writes in that same callout (the external StepClip "
+                      "at " + written_at(comp, x.first, x.second) + ").");
+              diag.time_start = e.grid.frame_start(k);
+              return out;
+            }
+        }
         if (due.has_start) {
           const Vec4& v = e.start_of(*pc.track, *pc.clip);
           if (defect(p, k)) return out;
@@ -543,6 +666,12 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
                           " channel " + std::to_string(int(key.channel)) + " property " +
                           std::to_string(int(key.property)) + "[" + std::to_string(key.component) +
                           "] is no read a package could declare: " + *why + ".");
+              query_refused = true;
+              return std::nullopt;
+            }
+            if (graph.steps().position.empty()) {  // read_graph builds it for a package with an external clip
+              internal(at, "meets a query of a read the package does not declare, and the package has no read "
+                           "graph to serve it from (a plan that names traced StepClips as external)");
               query_refused = true;
               return std::nullopt;
             }

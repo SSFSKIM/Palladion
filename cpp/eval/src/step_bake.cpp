@@ -344,8 +344,7 @@ std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsign
     if (e.unbaked.empty()) break;
     auto refuse = [&](std::uint32_t node, bool subtree, const std::string& how) {
       ir::Diagnostics why;
-      const std::uint32_t one[1] = {node};
-      if (subtree ? evaluator->bakes_available(one, why) : e.missing_bakes(one, why)) return;
+      if (reaches_no_later_bake(*evaluator, node, subtree, why)) return;
       ok = false;
       for (const ir::Diagnostic& x : why.items())
         at_clip(d, *x.code, comp, p,
@@ -373,18 +372,7 @@ std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsign
       const ClipGraph::Track& gt = e.clip_graph->tracks()[p.track];
       const ClipGraph::Clip& gc = gt.clips[p.clip];
       std::vector<const std::vector<std::uint32_t>*> lists{&gc.step_live, &gc.captured};
-      for (std::int32_t k = gc.pred, hops = 0; hops <= std::int32_t(gt.clips.size()); ++hops) {
-        if (k < 0) {
-          lists.push_back(&gt.base_live);
-          break;
-        }
-        const ClipGraph::Clip& pc = gt.clips[std::size_t(k)];
-        if (pc.kind == S::ClipContent::StepClip || pc.kind == S::ClipContent::Spring) break;
-        lists.push_back(&pc.live);
-        lists.push_back(&pc.captured);
-        if (!pc.from_current) break;
-        k = pc.pred;
-      }
+      for (const auto* list : start_reads(gt, gc)) lists.push_back(list);
       bool refused = false;
       for (const auto* list : lists)
         for (std::uint32_t r : *list)

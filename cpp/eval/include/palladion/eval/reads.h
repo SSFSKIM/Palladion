@@ -81,6 +81,16 @@ namespace palladion::eval {
 /// Read.frame's default: the world (no frame).
 inline constexpr std::uint32_t kWorldFrame = 0xFFFFFFFFu;
 
+/// A read by what it names, Composition.reads' fields but its component and `captured`: a
+/// declared read's, or one the external step stage first meets in a query (step_bake.h).
+struct ReadAt {
+  std::uint32_t node = 0;
+  schema::ReadChannel channel = schema::ReadChannel::Property;
+  schema::PropertyId property = schema::PropertyId::Translation;
+  std::uint32_t frame = kWorldFrame;
+  static ReadAt of(const schema::Read& r) { return {r.node(), r.channel(), r.property(), r.frame()}; }
+};
+
 /// How many components a read channel has: a property's own count, 16 for a world
 /// transform, 6 for a box (min x, y, z, max x, y, z).
 std::uint32_t read_components(schema::ReadChannel channel, schema::PropertyId property);
@@ -124,6 +134,24 @@ struct ReadSource {
   std::optional<schema::PropertyId> property;
 };
 std::vector<ReadSource> read_sources(const schema::Composition& composition, std::uint32_t read);
+/// The same for any read by what it names (in range: read_entry_invalid).
+std::vector<ReadSource> read_sources(const schema::Composition& composition, const ReadAt& read);
+
+/// Whether a read's value carries a runtime input, as facts_through_reads carries binding times
+/// into a Read leaf (`facts` are its), for any read by what it names: the external step stage
+/// refuses such a read as a baked sink refuses one (step_bake.h, refusal 7 of the stage page).
+class ReadInputs {
+ public:
+  ReadInputs(const schema::ScenePackage& package, std::vector<NodeFacts> facts);
+  ~ReadInputs();
+  ReadInputs(const ReadInputs&) = delete;
+  ReadInputs& operator=(const ReadInputs&) = delete;
+  bool carries(const ReadAt& read) const;
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
 
 /// The Read leaves an expression reaches, by Composition.reads index (sorted, unique).
 std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots);

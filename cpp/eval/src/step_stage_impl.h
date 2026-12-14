@@ -96,4 +96,37 @@ struct StateScene {
   }
 };
 
+/// Refusal 7 for one node (step_bake.h): whether it reaches a bake made after this stage (a
+/// Morph without its bake), its subtree too for a box read. A node is taken with what it reaches
+/// (its ancestors and its values' reads: NodeReach), not its children. Adds each diagnostic to
+/// `why`; true when it reaches none.
+inline bool reaches_no_later_bake(const SceneEvaluator& evaluator, std::uint32_t node, bool subtree,
+                                  ir::Diagnostics& why) {
+  const SceneEvaluator::Impl& e = impl_of(evaluator);
+  if (e.unbaked.empty()) return true;
+  const std::uint32_t one[1] = {node};
+  return subtree ? evaluator.bakes_available(one, why) : e.missing_bakes(one, why);
+}
+
+/// The reads a step clip's start (sample 0) takes: its track's base value's, or its predecessor's
+/// end's, back along the clips that start from the current value (make_start, make_end). A step
+/// or spring predecessor ends at its bake, whose reads are refused as its own.
+inline std::vector<const std::vector<std::uint32_t>*> start_reads(const ClipGraph::Track& gt,
+                                                                   const ClipGraph::Clip& gc) {
+  std::vector<const std::vector<std::uint32_t>*> lists;
+  for (std::int32_t k = gc.pred, hops = 0; hops <= std::int32_t(gt.clips.size()); ++hops) {
+    if (k < 0) {
+      lists.push_back(&gt.base_live);
+      break;
+    }
+    const ClipGraph::Clip& pc = gt.clips[std::size_t(k)];
+    if (pc.kind == S::ClipContent::StepClip || pc.kind == S::ClipContent::Spring) break;
+    lists.push_back(&pc.live);
+    lists.push_back(&pc.captured);
+    if (!pc.from_current) break;
+    k = pc.pred;
+  }
+  return lists;
+}
+
 }  // namespace palladion::eval::step_stage

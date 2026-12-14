@@ -392,7 +392,7 @@ namespace {
 /// sampling stretch above it and a warp's captured transform. facts_through_reads and read_sources
 /// both walk it, so a diagnostic names what the binding times found.
 template <class Value, class Geometry, class Placed>
-void each_source(const S::Composition& comp, const S::Read& e, std::span<const std::vector<std::uint32_t>> children,
+void each_source(const S::Composition& comp, const ReadAt& e, std::span<const std::vector<std::uint32_t>> children,
                  std::span<const std::uint32_t> warped, Value&& value, Geometry&& geometry, Placed&& placed) {
   const auto* nodes = comp.nodes();
   const auto of_property = [&](std::uint32_t node, S::PropertyId p) {
@@ -408,16 +408,16 @@ void each_source(const S::Composition& comp, const S::Read& e, std::span<const s
       placed(std::uint32_t(m));
     }
   };
-  switch (e.channel()) {
+  switch (e.channel) {
     case S::ReadChannel::Property:
-      of_property(e.node(), e.property());
+      of_property(e.node, e.property);
       return;
     case S::ReadChannel::World:
-      of_world(e.node(), e.frame());
+      of_world(e.node, e.frame);
       return;
     default: {
       std::vector<std::uint32_t> sub;
-      subtree(e.node(), children, sub);
+      subtree(e.node, children, sub);
       bool curve = false;
       for (std::uint32_t m : sub) {
         for (S::PropertyId p : kGeometryProps) of_property(m, p);
@@ -425,7 +425,7 @@ void each_source(const S::Composition& comp, const S::Read& e, std::span<const s
         // only with its placement, which a read in its own frame leaves out).
         if (is_glyph(*nodes->Get(m))) of_property(m, S::PropertyId::Choice);
         geometry(m);
-        of_world(m, e.frame());
+        of_world(m, e.frame);
         curve = curve || is_curve(*nodes->Get(m));
         // A warp's points went through the transform into its embedding it captured
         // (a curve's too: that placement is not its sampling's linear part).
@@ -433,8 +433,8 @@ void each_source(const S::Composition& comp, const S::Read& e, std::span<const s
       }
       // A curve's points in a frame follow the linear part above it too (a Glyph's is
       // its chosen item's, glyph_nodes.h).
-      if (curve && e.frame() != kWorldFrame)
-        for (std::int32_t m = std::int32_t(e.frame()); m >= 0; m = nodes->Get(std::uint32_t(m))->parent()) {
+      if (curve && e.frame != kWorldFrame)
+        for (std::int32_t m = std::int32_t(e.frame); m >= 0; m = nodes->Get(std::uint32_t(m))->parent()) {
           for (S::PropertyId p : kLinearProps) of_property(std::uint32_t(m), p);
           if (is_glyph(*nodes->Get(std::uint32_t(m)))) of_property(std::uint32_t(m), S::PropertyId::Choice);
         }
@@ -450,10 +450,54 @@ std::vector<ReadSource> read_sources(const S::Composition& comp, std::uint32_t r
   const auto children = children_of(comp);
   const std::vector<std::uint32_t> warped = warp_frames(comp);
   each_source(
-      comp, *comp.reads()->Get(read), children, warped,
+      comp, ReadAt::of(*comp.reads()->Get(read)), children, warped,
       [&](std::uint32_t node, S::PropertyId p) { out.push_back({node, p}); },
       [&](std::uint32_t node) { out.push_back({node, std::nullopt}); }, [](std::uint32_t) {});
   return out;
+}
+
+std::vector<ReadSource> read_sources(const S::Composition& comp, const ReadAt& read) {
+  std::vector<ReadSource> out;
+  if (!comp.nodes() || read.node >= comp.nodes()->size()) return out;
+  const auto children = children_of(comp);
+  const std::vector<std::uint32_t> warped = warp_frames(comp);
+  each_source(
+      comp, read, children, warped, [&](std::uint32_t node, S::PropertyId p) { out.push_back({node, p}); },
+      [&](std::uint32_t node) { out.push_back({node, std::nullopt}); }, [](std::uint32_t) {});
+  return out;
+}
+
+struct ReadInputs::Impl {
+  const S::Composition* comp = nullptr;
+  std::unique_ptr<Roots> roots;
+  std::vector<std::vector<std::uint32_t>> children;
+  std::vector<std::uint32_t> warped;
+  std::vector<NodeFacts> facts;
+};
+
+ReadInputs::ReadInputs(const S::ScenePackage& pkg, std::vector<NodeFacts> facts) : impl_(std::make_unique<Impl>()) {
+  impl_->comp = pkg.composition();
+  if (!impl_->comp) return;
+  impl_->roots = std::make_unique<Roots>(*impl_->comp);
+  impl_->children = children_of(*impl_->comp);
+  impl_->warped = warp_frames(*impl_->comp);
+  impl_->facts = std::move(facts);
+}
+ReadInputs::~ReadInputs() = default;
+
+bool ReadInputs::carries(const ReadAt& read) const {
+  const Impl& m = *impl_;
+  if (!m.comp || !m.comp->nodes() || read.node >= m.comp->nodes()->size()) return false;
+  // facts_through_reads' taint of a read, its input half: what its sources' expressions carry,
+  // those facts already carrying their own reads' (a placement or a track moves only time).
+  bool input = false;
+  auto of_roots = [&](std::span<const std::uint32_t> rs) {
+    for (std::uint32_t o : rs) input = input || (o < m.facts.size() && m.facts[o].has_runtime_input);
+  };
+  each_source(
+      *m.comp, read, m.children, m.warped, [&](std::uint32_t node, S::PropertyId p) { of_roots(m.roots->of(node, p)); },
+      [&](std::uint32_t node) { of_roots(m.roots->of_geometry(node)); }, [](std::uint32_t) {});
+  return input;
 }
 
 std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage& pkg, const Graph& graph,
@@ -544,7 +588,8 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
     for (std::uint32_t r = 0; r < count; ++r) {
       Taint t;
       each_source(
-          *comp, *reads->Get(r), children, warped, [&](std::uint32_t node, S::PropertyId p) { of_own(node, p, t); },
+          *comp, ReadAt::of(*reads->Get(r)), children, warped,
+          [&](std::uint32_t node, S::PropertyId p) { of_own(node, p, t); },
           [&](std::uint32_t node) {
             of_roots(roots.of_geometry(node), t);
             // A StepTrail's range moves with time over its clips (trail.h), with no expression of its own.
