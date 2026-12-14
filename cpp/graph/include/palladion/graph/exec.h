@@ -178,6 +178,21 @@ struct SlotTemplate {
   gpu::Memory memory = gpu::Memory::Scratch;  // Bytes
   gpu::Format format = gpu::Format::Undefined;
   std::uint32_t usage = 0, samples = 1;       // Texture
+  /// Declares that the slot's contents live for one lifetime at a time, so the allocator may give a Scratch byte slot
+  /// with ReadWrite uses the storage of an earlier, dead temporary of the same descriptor (instance.cpp's
+  /// reuse_scratch, which otherwise keeps every such slot to itself in case it holds a bump pool's header). The
+  /// property it states:
+  ///   - each lifetime begins with a whole Write (no part, no rows);
+  ///   - every later read in the lifetime is of words written in that lifetime;
+  ///   - no word of the slot is identified past its last use, so the slot holds no bump pool's header (the layer keys a
+  ///     pool by slot and offset for the whole recording).
+  /// What the lowering proves of it: the first half is checked by name at instantiation (a declared slot whose first
+  /// use is not a whole Write is a Refusal::Kind::Defect); the third, for pools declared through PassEncoder::bump, at
+  /// recording (a bump naming the slot is a Defect). The second is not proved: a whole Write is an access declaration,
+  /// not a proof that the pass wrote every word, which is the same trust reuse already places in a Write-first slot.
+  /// Only graph-check's per-lifetime fill (InstanceContext::lifetime_fill) checks it, on a GPU; the plan does not. A
+  /// declared slot is marked "lifetime-local" in the plan's print, so the flag moves the hash of the plans that use it.
+  bool lifetime_local = false;
   bool operator==(const SlotTemplate&) const = default;
 };
 
