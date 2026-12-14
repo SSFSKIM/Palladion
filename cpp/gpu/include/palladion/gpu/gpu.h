@@ -212,7 +212,10 @@ const char* outcomeName(Outcome);
 //    refused submit of a Done recording is one too, delivered by nothing (Device::submit);
 //  - a submission (scope Submission, one serial): raised inside submit, or the device's verdict on it (on Metal each
 //    error a commit's feedback reports is an incident of its own, so a submission split into several commits can carry
-//    several);
+//    several). Metal's window for them is bounded: the layer waits for every commit's feedback up to 10 s after the
+//    submission's completion signal, and past that its outcome is unknown and it carries one incident of the layer's
+//    own (LayerRule::FeedbackLate) in place of what has not arrived. A non-loss error whose feedback arrives after
+//    that is dropped, never counted against another submission (a loss in it still ends the process);
 //  - nothing in scope (scope Unscoped: a validation message on a driver thread, a late callback): every submission of
 //    work outstanding when it is counted, listed in `serials`, each of whose completions carries its id; with none
 //    outstanding, pendingNext (above). It is one incident however many submissions it stops.
