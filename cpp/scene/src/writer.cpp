@@ -894,65 +894,78 @@ std::array<double, 4> Writer::switch_q(const NodeRef& r, const Scene& sc) const 
   return q;
 }
 
-eval::EvaluatedNode Writer::exact_node(std::uint32_t i, std::size_t k) {
+Writer::ExactWorld Writer::exact_world(std::uint32_t i, std::size_t k) {
   // The evaluator's own fold (scene.cpp run_step): from the view group's evaluated world and stroke
   // scale (the group is evaluated whenever it varies, W8), each node below it parent first,
   // world = below(parent's world, local) and stroke scale = parent's times its StrokeScale. The
   // locals and StrokeScale values are exact in any scene (they read nothing above their node).
   const Scene& sc = *scenes_[k];
-  std::vector<std::uint32_t> chain;
+  chain_.clear();
   for (std::int32_t m = std::int32_t(i); m >= 0 && std::uint32_t(m) != e_.view_group; m = prep(std::uint32_t(m)).parent)
-    chain.push_back(std::uint32_t(m));
-  const std::size_t n = chain.size();
+    chain_.push_back(std::uint32_t(m));
   const NodeRef g = at(sc, e_.view_group);
-  eval::Mat4 w = world(g, Reader::W8);
-  double scale = stroke_scale(g, Reader::W8);
-  for (std::size_t x = n; x-- > 0;) {
-    const EvaluatedNode& m = node(sc, chain[x]);
-    w = eval::below(&w, m.local);
-    scale = scale * m[P::StrokeScale][0];
+  ExactWorld out{world(g, Reader::W8), stroke_scale(g, Reader::W8)};
+  for (std::size_t x = chain_.size(); x-- > 0;) {
+    const EvaluatedNode& m = node(sc, chain_[x]);
+    out.world = eval::below(&out.world, m.local);
+    out.stroke_scale = out.stroke_scale * m[P::StrokeScale][0];
   }
-  EvaluatedNode out = node(sc, i);
-  out.world = w;
-  out.stroke_scale = scale;
-  // The transform step's own rule for the world bounds (a geometry step writes the same after it).
-  if (prep(i).unplaced || !out.local_bounds.empty()) out.bounds = eval::world_bounds(out.local_bounds, w);
   if (ctx_.check) {
     // Bit for bit with the full evaluation at the scene's instant.
-    std::optional<EvaluatedScene> own;
-    const EvaluatedScene* full = k < ctx_.full.size() ? &ctx_.full[k] : nullptr;
-    if (!full) full = &own.emplace(e_.evaluate(times_[k]));
-    const EvaluatedNode& f = full->nodes[i];
-    const char* what = !same_bits(f.world, out.world)               ? "world transform"
+    const EvaluatedNode& f = full_node(i, k);
+    const char* what = !same_bits(f.world, out.world)                 ? "world transform"
                        : !same_bits(f.stroke_scale, out.stroke_scale) ? "stroke scale"
-                       : !same_bits(f.bounds, out.bounds)             ? "world bounds"
                                                                       : nullptr;
-    if (what) {
-      std::fprintf(stderr,
-                   "palladion: N1 frame %lld at %u shutter steps: node %u's %s made on demand (D19) differs from "
-                   "the full evaluation at step %zu\n",
-                   static_cast<long long>(ctx_.frame), ctx_.steps, i, what, k);
-      std::abort();
-    }
+    if (what) exact_differs(i, k, what);
   }
   return out;
 }
 
-bool Writer::exceptional(std::uint32_t i, std::size_t k, const PlainForm& pf, bool certified) {
+eval::EvaluatedNode Writer::exact_node(std::uint32_t i, std::size_t k, const ExactWorld& w) {
+  EvaluatedNode out = node(*scenes_[k], i);
+  out.world = w.world;
+  out.stroke_scale = w.stroke_scale;
+  // The transform step's own rule for the world bounds (a geometry step writes the same after it).
+  if (prep(i).unplaced || !out.local_bounds.empty()) out.bounds = eval::world_bounds(out.local_bounds, w.world);
+  if (ctx_.check && !same_bits(full_node(i, k).bounds, out.bounds)) exact_differs(i, k, "world bounds");
+  return out;
+}
+
+const EvaluatedNode& Writer::full_node(std::uint32_t i, std::size_t k) {
+  if (k < ctx_.full.size()) return ctx_.full[k].nodes[i];
+  if (own_full_.size() <= k) own_full_.resize(k + 1);
+  if (!own_full_[k]) own_full_[k].emplace(e_.evaluate(times_[k]));
+  return own_full_[k]->nodes[i];
+}
+
+void Writer::exact_differs(std::uint32_t i, std::size_t k, const char* what) const {
+  std::fprintf(stderr,
+               "palladion: N1 frame %lld at %u shutter steps: node %u's %s made on demand (D19) differs from "
+               "the full evaluation at step %zu\n",
+               static_cast<long long>(ctx_.frame), ctx_.steps, i, what, k);
+  std::abort();
+}
+
+bool Writer::exceptional(std::uint32_t i, std::size_t k, const PlainForm& pf, bool certified,
+                         std::optional<ExactWorld>* made) {
   if (!step_header_ok_ || pf.per_step) return true;  // own by range, or decided per step
   if (!pf.switches || certified) return false;
   ++ctx_.counts->node_bound_tests;
-  if (certifies_plain(world(at(*scenes_[k], e_.view_group), Reader::W8), pf.q)) {
+  const Scene& sc = *scenes_[k];
+  if (certifies_plain(world(at(sc, e_.view_group), Reader::W8), pf.q)) {
     ++ctx_.counts->node_bound_certified;
     return false;
   }
   ++ctx_.counts->exact_tests;
-  const EvaluatedNode x = exact_node(i, k);
-  return !keeps_plain(NodeRef{x, i, true}, x.world);
+  const ExactWorld x = exact_world(i, k);
+  // keeps_plain reads the node's form, kind and local bounds, which its exact node shares.
+  const bool exception = !keeps_plain(NodeRef{node(sc, i), i, true}, x.world);
+  if (exception && made) *made = x;
+  return exception;
 }
 
-std::shared_ptr<std::vector<Draw2>> Writer::exact_draws(std::uint32_t i, std::size_t k) {
-  const EvaluatedNode x = exact_node(i, k);
+std::shared_ptr<std::vector<Draw2>> Writer::exact_draws(std::uint32_t i, std::size_t k, const ExactWorld* known) {
+  const EvaluatedNode x = exact_node(i, k, known ? *known : exact_world(i, k));
   auto block = std::make_shared<std::vector<Draw2>>();
   draws(NodeRef{x, i, true}, times_[k], *block, scenes_[k], k);
   ++ctx_.counts->exact_written;

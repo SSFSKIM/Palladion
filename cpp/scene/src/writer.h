@@ -218,16 +218,30 @@ class Writer {
   /// with what decides it per step.
   void draws(const NodeRef& r, std::int64_t time, std::vector<Draw2>& out, const Scene* scene, std::size_t k,
              const eval::Mat4* frame = nullptr, PlainForm* plain = nullptr);
-  /// D19's exact world on demand: node i of scene k with its world, world bounds and stroke scale made
-  /// by the evaluator's own fold from the view group's (below(), parent first; the stroke scale's
-  /// left product), compared under the self-check with the full evaluation's bit for bit.
-  eval::EvaluatedNode exact_node(std::uint32_t i, std::size_t k);
+  /// D19's exact world on demand: node i's world transform and stroke scale in scene k, made by the
+  /// evaluator's own fold from the view group's (below(), parent first; the stroke scale's left
+  /// product), compared under the self-check with the full evaluation's bit for bit.
+  struct ExactWorld {
+    eval::Mat4 world{};
+    double stroke_scale = 0;
+  };
+  ExactWorld exact_world(std::uint32_t i, std::size_t k);
+  /// Node i of scene k with that world, its stroke scale and the world bounds the transform step
+  /// writes from them (the bounds compared under the self-check as the world is).
+  eval::EvaluatedNode exact_node(std::uint32_t i, std::size_t k, const ExactWorld& w);
+  /// Under the self-check: node i in the full evaluation at scene k's instant (the frame's, else one
+  /// evaluated here once a step); and the abort when an exact value made on demand differs from it.
+  const EvaluatedNode& full_node(std::uint32_t i, std::size_t k);
+  [[noreturn]] void exact_differs(std::uint32_t i, std::size_t k, const char* what) const;
   /// D19: whether node i (its plain form `pf`, its world not exact) is not drawn at step k as its
   /// plain form says: decided per step, past K5.d's switch by its exact world, or under a header
-  /// outside its range. `certified`: its stretch's bound already certified it.
-  bool exceptional(std::uint32_t i, std::size_t k, const PlainForm& pf, bool certified = false);
-  /// Node i's draws at step k from its exact world (production's whole order), into a new block.
-  std::shared_ptr<std::vector<Draw2>> exact_draws(std::uint32_t i, std::size_t k);
+  /// outside its range. `certified`: its stretch's bound already certified it. `made`: the exact
+  /// world, when the decision made it (exact_draws then writes from it rather than fold again).
+  bool exceptional(std::uint32_t i, std::size_t k, const PlainForm& pf, bool certified = false,
+                   std::optional<ExactWorld>* made = nullptr);
+  /// Node i's draws at step k from its exact world (production's whole order), into a new block;
+  /// `known`: that world, made already by exceptional().
+  std::shared_ptr<std::vector<Draw2>> exact_draws(std::uint32_t i, std::size_t k, const ExactWorld* known = nullptr);
   /// The plain form's q for node i (compare.h certifies_plain), from the locals below the group.
   std::array<double, 4> switch_q(const NodeRef& r, const Scene& sc) const;
   /// Impl::relative of node i to the view group in `sc`, which keeps its products in sc.in_frame:
@@ -289,6 +303,8 @@ class Writer {
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
   std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;
+  std::vector<std::optional<EvaluatedScene>> own_full_;  // full_node's, by scene, when the frame lends none
+  std::vector<std::uint32_t> chain_;  // exact_world's scratch: a node and its ancestors below the group
   bool finite_ = true;
   /// K5.d's cheap test (Realizer::keeps_plain): whether node i's draw at `transform` keeps the
   /// plain form before anything is looked up (the form; a resource's and a path's own bounds).
