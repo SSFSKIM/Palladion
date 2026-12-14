@@ -253,13 +253,29 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
 /// has no judged point. CPU work is allowed: it runs once per instance before any pass.
 std::string check_regional(const Fragment& f) {
   if (!f.judged.empty()) return "it is declared regional and has judged point '" + f.judged[0].name + "'";
+  // One writer per product component: a run writes each row of a product once, so a second pass writing a component
+  // (an in-place ReadWrite after the Write, say) would write its rectangle's rows again. Own slots may be written by
+  // several passes (written, then read, by the rectangle's rows).
+  std::vector<std::pair<std::size_t, const SlotRef*>> writers;
   for (std::size_t p = 0; p < f.passes.size(); ++p) {
     const PassTemplate& pt = f.passes[p];
     const std::string where = "it is declared regional and pass " + std::to_string(p) + " '" + pt.name + "'";
     if (pt.kind != gpu::PassKind::Compute) return where + " is a " + pass_kind_name(pt.kind) + " pass, not a compute pass";
     if (pt.repeat != Axis::None) return where + " repeats per " + axis_name(pt.repeat);
-    for (const UseTemplate& u : pt.uses)
+    for (const UseTemplate& u : pt.uses) {
       if (u.parts != 0 || u.accumulate) return where + " declares a use as a part or an accumulator";
+      if (u.slot.space != SlotRef::Space::Output || u.access == gpu::Access::Read) continue;
+      for (const auto& [q, r] : writers) {
+        const bool same = q != p && r->link == u.slot.link && r->index == u.slot.index &&
+                          (r->component == u.slot.component || r->component == SlotRef::kAll ||
+                           u.slot.component == SlotRef::kAll);
+        if (same)
+          return "it is declared regional and passes " + std::to_string(q) + " '" + f.passes[q].name + "' and " +
+                 std::to_string(p) + " '" + pt.name + "' both write " + fmt_ref(u.slot) +
+                 ": a regional fragment has one writer per product component";
+      }
+      writers.emplace_back(p, &u.slot);
+    }
   }
   return {};
 }
