@@ -996,17 +996,19 @@ TEST(SceneCorpus, ASeamsClosingPieceCountsInTheAnchorAndTheCullWhateverItsDecisi
 
 /// C3 V7's A2 below K5.d's switch: the clip keeps a closed subpath's weld only where the chord the
 /// stroker closes stays off the frame through narrowed_transform(world), while a draw in view is
-/// placed by its step's header times its placement (compose.h), which associates otherwise. The
-/// medium read of d364e1259's scene: a 4 x 4 frame, the view group at scale 2^32 and y 512, a group
-/// below it at y 2^31, and a plot at y -2^31 and scale 2^-32 through (0, 0), (-2, -1024),
-/// (2, -1024) and back. Production composes 2^63 + 512 to 2^63, so the plot's world is the
-/// identity; the placement cancels first (2^31 - 2^31) and the header keeps its 512. The clip cuts
-/// the loop at the box's edge, y -512, and welds it through its seam; the run's ends lie about
-/// 2^-31 apart in scene units, so the stroker closes them, with a chord beyond three quarters of
-/// the box at production's transform and through the frame at the composed one. So the plot, whose
-/// cut holds a seam, is written own (Writer::weld_placed_apart): every draw of it is placed as
-/// production places it, bit for bit. The same plot left open holds no seam, and stays in view,
-/// composed apart from production's transform (compare.h's bound admits it).
+/// placed by its step's header times its placement (compose.h), which associates otherwise.
+/// Closed: the medium read of d364e1259's scene. A 4 x 4 frame, the view group at scale 2^32 and
+/// y 512, a group below it at y 2^31, and a plot at y -2^31 and scale 2^-32 through (0, 0),
+/// (-2, -1024), (2, -1024) and back. Production composes 2^63 + 512 to 2^63, so the plot's world is
+/// the identity; the placement cancels first (2^31 - 2^31) and the header keeps its 512. The clip
+/// cuts the loop at the box's edge, y -512, and welds it through its seam; the run's ends lie about
+/// 2^-31 apart in scene units, so the stroker closes them, with a chord beyond three quarters of the
+/// box at production's transform and through the frame at the composed one (and the self-check
+/// reports the 512: compare.h's bound is taken on the composed placement). So the plot, whose cut
+/// holds a seam, is written own (Writer::weld_placed_apart): every draw of it is placed as
+/// production places it, bit for bit. Open: unit scales and y 0.1, 0.2 and -0.3, so the world's
+/// translation is 2^-54 and the composed one 2^-55 (apart in float32, within the bound), and the
+/// plot ends 0.5 short of its start in scene units: no seam, so it stays in view, composed apart.
 TEST(SceneCorpus, AWeldInViewIsPlacedWhereTheGuardTestedItsChord) {
   for (const bool closed : {true, false}) {
     const char* name = closed ? "weld-in-view-placed-closed" : "weld-in-view-placed-open";
@@ -1015,13 +1017,14 @@ TEST(SceneCorpus, AWeldInViewIsPlacedWhereTheGuardTestedItsChord) {
     s.t().root = s.frames(2);
     const auto view = s.group();
     s.pkg->composition->view_group = view;
-    s.base(view, P::Scale, constant({0x1p32, 0x1p32, 1}));
-    s.base(view, P::Translation, constant({0, 512, 0}));
+    const double scale = closed ? 0x1p32 : 1;
+    s.base(view, P::Scale, constant({scale, scale, 1}));
+    s.base(view, P::Translation, constant({0, closed ? 512 : 0.1, 0}));
     const auto mid = s.group(view);
-    s.base(mid, P::Translation, constant({0, 0x1p31, 0}));
+    s.base(mid, P::Translation, constant({0, closed ? 0x1p31 : 0.2, 0}));
     const auto plot = s.sampled(mid, 0, 1, 2, {0, 0, -2, -1024, 2, -1024, 0, closed ? 0.0 : -0.5});
-    s.base(plot, P::Translation, constant({0, -0x1p31, 0}));
-    s.base(plot, P::Scale, constant({0x1p-32, 0x1p-32, 1}));
+    s.base(plot, P::Translation, constant({0, closed ? -0x1p31 : -0.3, 0}));
+    s.base(plot, P::Scale, constant({1 / scale, 1 / scale, 1}));
     styled(s, plot, 0.04, 0);
     auto built = build(s);
     ASSERT_TRUE(built) << name;
