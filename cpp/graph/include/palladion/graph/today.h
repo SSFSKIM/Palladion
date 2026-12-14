@@ -8,7 +8,8 @@
 //                     selector (0 when scene3_steps is 1, else the step's index).
 //   engine.composite  always: the background and frame_size by value (two blank frames under a 2D zoom keep two
 //                     keys), and per shutter step the 3D view's node and the overlay's node, each optional; a list of
-//                     one holds for every step. The picture node.
+//                     one holds for every step. The picture node. It reads the ids of each port's first element only:
+//                     the entity buffer is composited at the shutter's first step.
 //   engine.encode     a root: the sink's kind as a parameter.
 //
 // None has an identity condition: the description already leaves out what cannot show and gives an empty section one

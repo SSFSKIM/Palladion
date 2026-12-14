@@ -92,6 +92,114 @@
     -3.0,
     3.0
    ]
+  },
+  {
+   "animation": "Uncreate",
+   "end_x": {
+    "f64le": "EAAAAAAA+D8AAAAAAADwPPj///////e//f//////B8A=",
+    "shape": [
+     4
+    ]
+   },
+   "function": "sin",
+   "name": "sin, Uncreate",
+   "proportions": {
+    "f64le": "AAAAAAAA0D8AAAAAAADgPwAAAAAAAOg/AAAAAAAA8D8=",
+    "shape": [
+     4
+    ]
+   },
+   "start_x": {
+    "f64le": "/f//////B8D9//////8HwP3//////wfA/f//////B8A=",
+    "shape": [
+     4
+    ]
+   },
+   "x_range": [
+    -3.0,
+    3.0
+   ]
+  },
+  {
+   "animation": "ShowPassingFlash",
+   "end_x": {
+    "f64le": "/f//////B8DhehSuR+EGwEIzMzMzM/M/AAAAAAAACEA=",
+    "shape": [
+     4
+    ]
+   },
+   "function": "sin",
+   "name": "sin, ShowPassingFlash",
+   "proportions": {
+    "f64le": "AAAAAAAAAAARERERERGRPwAAAAAAAOA/d3d3d3d37z8=",
+    "shape": [
+     4
+    ]
+   },
+   "start_x": {
+    "f64le": "/f//////B8D9//////8HwDAzMzMzM/O/7HoUrkfhBkA=",
+    "shape": [
+     4
+    ]
+   },
+   "x_range": [
+    -3.0,
+    3.0
+   ]
+  },
+  {
+   "animation": "Uncreate",
+   "end_x": {
+    "f64le": "EAAAAAAA+D8AAAAAAADwPPj///////e//f//////B8A=",
+    "shape": [
+     4
+    ]
+   },
+   "function": "sin",
+   "name": "sin, a short last curve, Uncreate",
+   "proportions": {
+    "f64le": "AAAAAAAA0D8AAAAAAADgPwAAAAAAAOg/AAAAAAAA8D8=",
+    "shape": [
+     4
+    ]
+   },
+   "start_x": {
+    "f64le": "/f//////B8D9//////8HwP3//////wfA/f//////B8A=",
+    "shape": [
+     4
+    ]
+   },
+   "x_range": [
+    -3.0,
+    2.995
+   ]
+  },
+  {
+   "animation": "ShowPassingFlash",
+   "end_x": {
+    "f64le": "/f//////B8DhehSuR+EGwEIzMzMzM/M/+yhcj8L1B0A=",
+    "shape": [
+     4
+    ]
+   },
+   "function": "sin",
+   "name": "sin, a short last curve, ShowPassingFlash",
+   "proportions": {
+    "f64le": "AAAAAAAAAAARERERERGRPwAAAAAAAOA/d3d3d3d37z8=",
+    "shape": [
+     4
+    ]
+   },
+   "start_x": {
+    "f64le": "/f//////B8D9//////8HwDAzMzMzM/O/XAfpKhbiBkA=",
+    "shape": [
+     4
+    ]
+   },
+   "x_range": [
+    -3.0,
+    2.995
+   ]
   }
  ],
  "generator": "tests/parity/generators/v7_reveal.py",

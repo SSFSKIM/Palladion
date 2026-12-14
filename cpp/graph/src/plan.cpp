@@ -203,6 +203,9 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
           const auto& port = sh.inputs[r.index];
           if (r.element != SlotRef::kStep && (r.element < 0 || std::size_t(r.element) >= port.size()))
             return where + " names element " + std::to_string(r.element) + " of port " + std::to_string(r.index);
+          if (r.product == Port::Ids && r.element != SlotRef::kStep && !port[std::size_t(r.element)].ids_read)
+            return where + " reads the ids of element " + std::to_string(r.element) + " of port '" +
+                   kinds[r.link]->inputs[r.index].name + "', which kind '" + sh.kind + "' does not declare it reads";
           if (r.component != SlotRef::kAll && r.product == Port::Main)
             for (const InputShape& in : port)
               if (!in.form.empty() && r.component >= comps(in.form))
@@ -292,9 +295,11 @@ Canonical canonical(const Graph& g) {
     reach[i] = e.done();
   }
 
-  // Ids: an ids root's node and every node with an ids port it reaches through ports of its own frame (the entity
-  // buffer is composited by the nodes that composite the picture). What is live (what the picture and the roots reach,
-  // other frames' nodes included) is what the canonical walk below visits.
+  // Ids: an ids root's node and every node with an ids port it reaches through ports of its own frame, at each node
+  // through only the elements whose ids its kind reads (PortDecl::ids_reads): the entity buffer is composited by the
+  // nodes that composite the picture, from the elements they declare. A node an ids root names is demanded wherever it
+  // sits; a node on several elements, once, if any of them is followed. What is live (what the picture and the roots
+  // reach, other frames' nodes included) is what the canonical walk below visits.
   std::vector<std::uint8_t> ids(n, 0);
   for (const Root& r : g.roots())
     if (r.kind == RootKind::Ids) {
@@ -307,9 +312,12 @@ Canonical canonical(const Graph& g) {
         if (seen[v]) continue;
         seen[v] = 1;
         if (nodes[v].kind->ids) ids[v] = 1;
-        for (const auto& port : nodes[v].inputs)
-          for (const Input& in : port)
-            if (in.from == Input::From::Node) stack.push_back(in.node.index);
+        for (std::size_t p = 0; p < nodes[v].inputs.size(); ++p) {
+          const std::vector<Input>& port = nodes[v].inputs[p];
+          for (std::uint32_t e = 0; e < port.size(); ++e)
+            if (port[e].from == Input::From::Node && reads_ids(nodes[v].kind->inputs[p], e))
+              stack.push_back(port[e].node.index);
+        }
       }
     }
 
@@ -450,6 +458,7 @@ std::string Plan::print() const {
             break;
         }
         if (!is.form.empty()) o += ":" + is.form;
+        if (n.shape.ids && !is.ids_read) o += "/ids-unread";  // only where the node's ids are demanded is it read
       }
       o += "]";
     }
@@ -579,6 +588,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
         InputShape is;
         is.from = in.from;
         is.offset = in.offset;
+        is.ids_read = reads_ids(kinds[i]->inputs[p], std::uint32_t(elems.size()));
         if (in.from == InputShape::From::Node || (in.from == InputShape::From::OtherFrame && in.present)) {
           is.type = s.nodes[in.node].type;
           is.form = main_form(in.node);

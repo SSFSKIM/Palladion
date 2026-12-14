@@ -182,11 +182,20 @@ def test_an_item_and_its_owner_introduced_in_either_order(pld_ir) -> None:
 
 
 def test_an_animation_of_a_node_never_on_screen_is_refused() -> None:
+    """On the tree's presence (a scene the scene-list model stops on). Where the model decides
+    the scene, Manim's play adds the animation's mobject at its start (C3 AD17's release fact
+    L1), and so does the model: the scene builds, `b` drawn from the play's start."""
+    from palladion.timeline.listpresence import TREE
+
+    from .wiremodel import Model
+
     s = Scene(fps=30)
     b = square("b")
     s.timeline = Sequential(SpringTo(b, (1, 0), stiffness=100, damping=20))
     with pytest.raises(ValueError, match="never on screen"):
-        s.to_wire()
+        s._to_wire(TREE)
+    m = Model(s.to_wire())
+    assert "b" in m.keys
 
 
 def test_an_animation_of_a_handle_that_draws_and_holds_nothing_records_nothing() -> None:
@@ -196,6 +205,7 @@ def test_an_animation_of_a_handle_that_draws_and_holds_nothing_records_nothing()
     from palladion.mobject import VMobject
     from palladion.timeline import AnimationGroup
 
+    from palladion.timeline.listpresence import TREE
     from .wiremodel import Model
 
     for on_screen in (False, True):
@@ -205,7 +215,9 @@ def test_an_animation_of_a_handle_that_draws_and_holds_nothing_records_nothing()
         s.add(a, *([dummy] if on_screen else []))
         s.timeline = Sequential(dummy.animate.set_opacity(0.5).shift((1, 0, 0)),
                                 AnimationGroup(dummy.animate.set_color("#FF0000"), a.animate.shift((1, 0, 0))))
-        m = Model(s.to_wire())
+        # the tree's presence: the model's arm adds the dummy at the play's start as Manim's play
+        # does (C3 AD17's release fact L1), a node with no points that draws nothing
+        m = Model(s._to_wire(TREE))
         assert ("dummy" in m.keys) == on_screen
         if on_screen:
             k = m.node("dummy")
