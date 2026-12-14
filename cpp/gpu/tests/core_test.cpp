@@ -1957,6 +1957,77 @@ TEST(Submit, AnAllEmptySubmissionIsDeliveredAtItsCompletionNotInsideSubmitExcept
 // is the case that stranded the wake: a two-segment producer whose first segment is in flight is dropped before its
 // final write, its failed product resized, and the completion frees and credits the old memory with no other call
 // after it. PLD_WAKE_SEEDS sets how many random sequences run. The threaded arm is below.
+// A device's refusal gives back only what the caller itself reserved: a waiter registered with the epoch sampled before
+// the call is not called at once (it would retry and be refused again, without end, under a refusing device), for a
+// range, a texture, a product, a staging buffer and a surface. Memory coming back calls it.
+TEST(Budget, ADeviceRefusalDoesNotCallItsOwnCallerAtOnce) {
+    Fixture f;
+    auto range = f.d().allocate(f.d().residentBudget(), 4 * KiB, "staged");
+    ASSERT_EQ(range->state(), RangeState::Allocated);
+    auto keep = f.d().allocate(f.d().residentBudget(), 4 * KiB, "comes back");
+    ASSERT_EQ(keep->state(), RangeState::Allocated);
+    f.t->capMemory(f.t->liveBytes());
+    const PlaneDesc y{SlotKind::Texture, 0, {Format::R8Unorm, 16, 16, 1, 1, 1, kTexStorage | kTexColorTarget}};
+    struct Try {
+        const char* what;
+        Budget& budget;
+        std::function<bool()> refused;  // true: the device refused it
+    };
+    std::vector<Try> tries = {
+        {"range", f.d().residentBudget(),
+         [&] { return f.d().allocate(f.d().residentBudget(), 4 * KiB, "r")->state() == RangeState::Refused; }},
+        {"texture", f.d().residentBudget(),
+         [&] {
+             return f.d().allocateTexture(f.d().residentBudget(), {Format::RGBA8Unorm, 16, 16, 1, 1, 1, kTexSampled}, "t")
+                        ->state() == RangeState::Refused;
+         }},
+        {"product", f.d().derivedBudget(),
+         [&] {
+             return f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 4 * KiB, {}, "c"}}, "p")->state() ==
+                    ProductState::Refused;
+         }},
+        {"staging", f.d().residentBudget(), [&] { return f.d().stage(range)->bytes().empty(); }},
+        {"surface", f.d().surfaceBudget(), [&] { return f.t->surface({y}, "s") == nullptr; }},
+    };
+    std::vector<int> calls(tries.size(), 0);
+    for (size_t i = 0; i < tries.size(); ++i) {
+        const uint64_t since = tries[i].budget.roomEpoch();
+        ASSERT_TRUE(tries[i].refused()) << tries[i].what << " was not refused by the device";
+        tries[i].budget.whenRoom(since, [&calls, i] { ++calls[i]; });
+        EXPECT_EQ(calls[i], 0) << "the " << tries[i].what << "'s own refusal called its waiter";
+    }
+    keep.reset();  // the resident budget's memory comes back (its root's waiters are called)
+    for (size_t i = 0; i < tries.size(); ++i)
+        if (&tries[i].budget == &f.d().residentBudget()) EXPECT_EQ(calls[i], 1) << tries[i].what;
+}
+
+// The rollback still calls a caller its reservation refused: with a reservation's memory held in the making, a second
+// call the budget refuses for its bytes waits, and is called when the device refuses the first.
+TEST(Budget, ARefusedReservationCallsWhomItsBytesRefused) {
+    DeviceOptions o;
+    o.budgets.resident = 8 * KiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    f.t->capMemory(f.t->liveBytes());  // the first one's memory is refused when it is made
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Create);
+    std::shared_ptr<ResidentRange> first;
+    std::thread maker([&] { first = f.d().allocate(f.d().residentBudget(), 8 * KiB, "first"); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Create, 5000);
+    bool called = false;
+    if (parked) {
+        const uint64_t since = f.d().residentBudget().roomEpoch();
+        auto second = f.d().allocate(f.d().residentBudget(), 8 * KiB, "second");
+        EXPECT_EQ(second->state(), RangeState::Refused) << "the budget held the first one's bytes";
+        f.d().residentBudget().whenRoom(since, [&] { called = true; });
+        EXPECT_FALSE(called);
+    }
+    core.releasePark(detail::Core::ParkPoint::Create);
+    maker.join();
+    ASSERT_TRUE(parked);
+    EXPECT_EQ(first->state(), RangeState::Refused);
+    EXPECT_TRUE(called) << "the first one's rollback left the call it refused waiting";
+}
+
 // A frame of surfaces only reserves no bytes: released with its surface unused, it credits nothing, and an admission
 // waiting for that surface is called all the same. A null surface in a reservation is refused by name, for good.
 TEST(Budget, ASurfaceOnlyFrameReleasedUnusedCallsTheAdmissionWaitingForItsSurface) {
