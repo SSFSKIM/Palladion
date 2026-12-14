@@ -258,6 +258,11 @@ bool SessionChannel::ended() const {
   return ended_.has_value();
 }
 
+bool SessionChannel::holds_turn() const {
+  std::lock_guard lock(m_);
+  return !ended_ && grant_ != 0;
+}
+
 // ------------------------------------------------------------------ the queue
 
 JobQueue::JobQueue(std::string build_id, std::function<void()> wake)

@@ -35,6 +35,9 @@ using Clock = std::chrono::steady_clock;
 // charged that much; never more.
 constexpr auto kSessionSample = std::chrono::milliseconds(10);
 constexpr auto kWakeSlack = std::chrono::milliseconds(2);
+// The largest Withdraw admitted while a client holds a session's turn: a canonical one is under
+// 64 bytes.
+constexpr std::size_t kMaxSessionWithdraw = 256;
 
 int g_signal_pipe = -1;
 
@@ -72,6 +75,7 @@ struct Conn {
   int fd = -1;
   bool greeted = false;
   std::optional<std::uint64_t> request;  // queued or running, not yet answered
+  bool withdrew = false;  // a Withdraw of `request` has been read (the cancel is admitted once in a session)
   bool closing = false;  // after a protocol error or refusal: read nothing more, close once flushed
   ipc::FrameReader reader;
   Bytes out;
@@ -227,6 +231,7 @@ void Server::dispatch(std::uint64_t id, Conn& c, Pending p) {
     }
   }
   c.request = p.request;
+  c.withdrew = false;
   const std::uint64_t request = p.request;
   if (job->calls == Calls::Yes) c.session = std::make_shared<SessionChannel>(id, request, [this] { wake(); });
   const std::uint32_t ahead = jobs_.push(QueuedJob{id, request, std::move(p.job), job, std::move(p.roots),
@@ -267,9 +272,22 @@ void Server::on_message(std::uint64_t id, Conn& c, const wire::Message& m) {
     return;
   }
   if (const wire::Withdraw* w = m.body_as_Withdraw()) {
+    // While the client holds a session's turn, only that turn and the session's own Withdraw
+    // (the cancel, which may race the job's start) are admitted, the cancel once (C12's ruling).
+    // Anything else is refused by name and ends that session's job alone. So nothing a client
+    // sends can keep its socket from emptying while it computes, and the per-call clock credits
+    // its turn no earlier than the loop last saw the socket empty (Y8), whatever else it sends.
+    const bool own = c.request && *c.request == w->request();
+    if (c.session && c.session->holds_turn() && (!own || c.withdrew)) {
+      c.session->end("refused " + std::string(own ? "a second Withdraw" : "a Withdraw") + " of request " +
+                     std::to_string(w->request()) + " while its client holds the turn (only the turn and one "
+                     "Withdraw of the session's own request are admitted then)");
+      return;
+    }
+    if (own) c.withdrew = true;
     // Decided under the queue's lock: a request still queued never runs; one already
     // admitted is not withdrawn and answers as usual.
-    if (c.request && *c.request == w->request() && jobs_.withdraw(id, w->request())) {
+    if (own && jobs_.withdraw(id, w->request())) {
       c.request.reset();
       c.session.reset();
       send_result(c, w->request(), wire::JobStatus::Withdrawn, "withdrawn before it started", nullptr);
@@ -336,6 +354,15 @@ void Server::on_frame(std::uint64_t id, Conn& c, ipc::Frame& f) {
   std::string error;
   const wire::Message* m = ipc::verify_message(f.body, error);
   if (!m) return protocol_error(id, c, error);
+  // The one cancel admitted while the client holds a session's turn (on_message) is one small
+  // frame: a Withdraw padded to many reads would keep the socket from emptying as a stream would.
+  if (m->body_type() == wire::Body::Withdraw && f.body.size() > kMaxSessionWithdraw && c.session &&
+      c.session->holds_turn()) {
+    c.session->end("refused a Withdraw of " + std::to_string(f.body.size()) +
+                   " bytes while its client holds the turn (a Withdraw then is at most " +
+                   std::to_string(kMaxSessionWithdraw) + " bytes)");
+    return;
+  }
   on_message(id, c, *m);
 }
 
