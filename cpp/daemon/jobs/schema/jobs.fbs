@@ -1,7 +1,7 @@
 // The payloads of palladiond's jobs (C1 FD14, contract Y8 extended): those src/jobs.cpp registers,
-// build, render, sheet, keys, lint, dump, blobs, pick, encode and frame; and `solve`, which
-// registers itself from src/solve.cpp (C3, on leave: it touches no device, renderer or frame
-// state).
+// build, render, sheet, keys, lint, dump, blobs, pick, encode and frame; and `solve` and
+// `session.build`, which register themselves from src/solve.cpp and src/session_build.cpp (C3,
+// on leave: `solve` touches no device, renderer or frame state).
 //
 // The frame cache (C1 FD6, FD14; cpp/render/delegate/frame_cache.h): a request with `cache`
 // set (the default) serves each frame whose render key has a verified entry under
@@ -344,4 +344,36 @@ table SolveReply {
   frames: long;                // the root interval's end
   rate_num: long;              // the frame rate solved on, num/den
   rate_den: long;
+}
+
+// session.build (C3's bake session; Y8 as amended for the Python stepped bake): the build of
+// `build`, as a job that may call its client (Calls::Yes), so its step stage can ask the
+// builder for each step. It registers itself from src/session_build.cpp. Replay::No under its
+// own name: a builder process that has sent its first turn never submits it again. Its calls'
+// payloads are the step stage's; each answer is a StepAnswer. A query names its read by the
+// canonical read record, 15 bytes little-endian, the package's Read without `captured` (the
+// state tag carries it): node u32, channel u8, property u16, component u32, frame u32, with
+// property Translation unless the channel is Property and frame 0xFFFFFFFF (the world) on a
+// Property read. A query's record is decoded, validated as a declared read is, encoded again
+// and refused by name unless the bytes are equal.
+table SessionBuildRequest {
+  jobs_schema: string;
+  package: string;          // the .pldn to write
+  threads: uint;            // the stage's threads, as `build`'s (until N4's budgets, the request's own)
+  call_timeout_ms: uint;    // the per-call timeout (Y8); 0 the default, 30 s
+}
+// A builder's answer to one call: a kind from a closed set, always written, with opaque bytes.
+// None, or any kind this schema does not name, is STEP_REPLY_INVALID.
+enum StepAnswerKind : ubyte { None = 0, Writes = 1, Rebuild = 2, Refusal = 3 }
+table StepAnswer {
+  kind: StepAnswerKind;
+  // Writes: the call's writes, to the stage; Rebuild: the moves, to the reply; Refusal: the
+  // builder's name for it (UTF-8, not empty), which the job fails with.
+  bytes: [ubyte];
+}
+table SessionBuildReply {
+  build: BuildReply;          // as `build` replies (its typeset_calls this job's own); absent when a rebuild was asked
+  rebuild_asked: bool;        // the named outcome "a rebuild was asked": the builder answered Rebuild, nothing was committed
+  rebuild_moves: [ubyte];     // the Rebuild answer's bytes
+  queries_per_call: [uint];   // queries served in each call, in call order (its length the calls made)
 }

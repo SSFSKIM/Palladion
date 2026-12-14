@@ -1,0 +1,30 @@
+load 45.97
+
+== x2
+  frame   0: trunk dot (-6.25, -3.05), drawn at [np.float64(-6.2499), np.float64(-3.05)]  | proposal dot (-6.25, -3.05), drawn at [np.float64(-6.2499), np.float64(-3.05)] 
+  frame   1: trunk dot (-6.229, -3.05), drawn at [np.float64(-6.2293), np.float64(-3.0499)]  | proposal dot (-6.229, -3.05), drawn at [np.float64(-6.2293), np.float64(-3.0499)] 
+  frame   7: trunk dot (-6.105, -3.048), drawn at [np.float64(-6.1048), np.float64(-3.0481)]  | proposal dot (-6.105, -3.048), drawn at [np.float64(-6.1048), np.float64(-3.0481)] 
+  frame 120: trunk dot (-3.761, -2.494), drawn at [np.float64(-3.7611), np.float64(-2.4945)]  | proposal dot (-3.761, -2.494), drawn at [np.float64(-3.7611), np.float64(-2.4945)] 
+  frame 240: trunk dot (-1.272, -0.8278), drawn at [np.float64(-1.2722), np.float64(-0.8278)]  | proposal dot (-1.272, -0.8278), drawn at [np.float64(-1.2722), np.float64(-0.8278)] 
+
+== tan_breaks
+  frame   0: trunk dot (-2.421, 0.1069), drawn at [np.float64(-2.4214), np.float64(0.1069)]  | proposal dot (-2.421, 0.1069), drawn at [np.float64(-2.4214), np.float64(0.1069)] 
+  frame  30: trunk dot (-1.757, 0.5425), drawn at [np.float64(-1.7572), np.float64(0.5425)]  | proposal dot (-1.757, 0.5425), drawn at [np.float64(-1.7572), np.float64(0.5425)] 
+  frame  57: trunk dot (-1.203, 46.75), drawn at None  | proposal dot (-1.203, 46.75), drawn at None 
+  frame  60: trunk dot (-1.154, -8.327e+10), drawn at None pld-overlay-pdl exited 1: pld-overlay-pdl: frame 60: overlay.steps[0].draws[0]: a point 11241551747823.912109 pixels from the origin, beyond the reference's range of 2^24 | proposal dot (-1.154, 5.482e+08), drawn at None pld-overlay-pdl exited 1: pld-overlay-pdl: frame 0: overlay.steps[0].draws[1]: a point -74005417788.616669 pixels from the origin, beyond the reference's range of 2^24
+  frame 100: trunk dot (-0.2678, -3.555e+08), drawn at None pld-overlay-pdl exited 1: pld-overlay-pdl: frame 100: overlay.steps[0].draws[0]: a point 47994396662.413879 pixels from the origin, beyond the reference's range of 2^24 | proposal dot (-0.2678, 5.482e+08), drawn at None pld-overlay-pdl exited 1: pld-overlay-pdl: frame 0: overlay.steps[0].draws[1]: a point -74005417788.616669 pixels from the origin, beyond the reference's range of 2^24
+  frame 150: trunk dot (0.8393, 3.225e+08), drawn at None pld-overlay-pdl exited 1: pld-overlay-pdl: frame 150: overlay.steps[0].draws[0]: a point -43540743455.596176 pixels from the origin, beyond the reference's range of 2^24 | proposal dot (0.8393, 5.482e+08), drawn at None pld-overlay-pdl exited 1: pld-overlay-pdl: frame 0: overlay.steps[0].draws[1]: a point -74005417788.616669 pixels from the origin, beyond the reference's range of 2^24
+  frame 181: trunk dot (1.488, 7.366e+08), drawn at None pld-overlay-pdl exited 1: pld-overlay-pdl: frame 181: overlay.steps[0].draws[0]: a point -99440385279.111389 pixels from the origin, beyond the reference's range of 2^24 | proposal dot (1.488, 5.482e+08), drawn at None pld-overlay-pdl exited 1: pld-overlay-pdl: frame 0: overlay.steps[0].draws[1]: a point -74005417788.616669 pixels from the origin, beyond the reference's range of 2^24
+  frame 182: trunk dot (1.498, -1.035e+09), drawn at None pld-overlay-pdl exited 1: pld-overlay-pdl: frame 182: overlay.steps[0].draws[0]: a point 139702647819.134155 pixels from the origin, beyond the reference's range of 2^24 | proposal dot (1.498, 0), drawn at [np.float64(1.4978), np.float64(0.0)] 
+  frame 200: trunk dot (1.896, -7.813e+07), drawn at None pld-overlay-pdl exited 1: pld-overlay-pdl: frame 200: overlay.steps[0].draws[0]: a point 10548086141.410637 pixels from the origin, beyond the reference's range of 2^24 | proposal dot (1.896, 0), drawn at [np.float64(1.8964), np.float64(0.0)] 
+  frame 239: trunk dot (2.715, -2.324e+09), drawn at None pld-overlay-pdl exited 1: pld-overlay-pdl: frame 239: overlay.steps[0].draws[0]: a point 313786377722.109314 pixels from the origin, beyond the reference's range of 2^24 | proposal dot (2.715, 0), drawn at [np.float64(2.715), np.float64(0.0)] 
+  frame 240: trunk dot (2.721, 0), drawn at [np.float64(2.7214), np.float64(0.0)]  | proposal dot (2.721, 0), drawn at [np.float64(2.7214), np.float64(0.0)] 
+
+== inv_break
+  frame   0: trunk dot (-2.421, -0.25), drawn at [np.float64(-2.4214), np.float64(-0.25)]  | proposal dot (-2.421, -0.25), drawn at [np.float64(-2.4214), np.float64(-0.25)] 
+  frame  60: trunk dot (-1.136, -0.375), drawn at [np.float64(-1.1355), np.float64(-0.375)]  | proposal dot (-1.136, -0.375), drawn at [np.float64(-1.1355), np.float64(-0.375)] 
+  frame 119: trunk dot (0.1286, -15.12), drawn at None  | proposal dot (0.1286, -15.12), drawn at None 
+  frame 121: trunk dot (0.1714, -2.974e+08), drawn at None pld-overlay-pdl exited 1: pld-overlay-pdl: frame 121: overlay.steps[0].draws[0]: a point 40143621840.906715 pixels from the origin, beyond the reference's range of 2^24 | proposal dot (0.1714, 0), drawn at [np.float64(0.1714), np.float64(0.0)] 
+  frame 150: trunk dot (0.7929, 5.107e+08), drawn at None pld-overlay-pdl exited 1: pld-overlay-pdl: frame 150: overlay.steps[0].draws[0]: a point -68941837826.343277 pixels from the origin, beyond the reference's range of 2^24 | proposal dot (0.7929, 0), drawn at [np.float64(0.7929), np.float64(0.0)] 
+  frame 200: trunk dot (1.864, -1.407e+08), drawn at None pld-overlay-pdl exited 1: pld-overlay-pdl: frame 200: overlay.steps[0].draws[0]: a point 18993908558.484356 pixels from the origin, beyond the reference's range of 2^24 | proposal dot (1.864, 0), drawn at [np.float64(1.8644), np.float64(0.0)] 
+  frame 240: trunk dot (2.721, 0), drawn at [np.float64(2.7214), np.float64(0.0)]  | proposal dot (2.721, 0), drawn at [np.float64(2.7214), np.float64(0.0)] 

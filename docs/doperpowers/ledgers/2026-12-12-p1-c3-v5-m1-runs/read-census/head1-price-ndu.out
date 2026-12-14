@@ -1,0 +1,73 @@
+plays recorded (two or more leaves, or a group): scenes 4877, of them core 520
+scenes with a holder (a leaf whose receiver's family carries a non-dt updater) in such a play: 1879, core 328
+
+plays and scenes by class (all bake scenes; core 557 in the last column):
+    3682 plays  1858 scenes   324 core   every holder spans its play
+      73 plays    63 scenes    12 core   non-spanning holders only, every one finished by the release at the play's end
+       2 plays     2 scenes     0 core   a holder under a Succession, not spanning
+       2 plays     2 scenes     1 core   a non-spanning holder beside a spanning one, every holder finished by the release at the play's end
+
+holders by class, place, span, the release's begin and finish, and leaf class:
+       2  a holder under a Succession, not spanning | Succession middle member, inside an AnimationGroup member | does not span | release begins at play's begin False | finishes at its end False | FadeIn
+       1  a holder under a Succession, not spanning | Succession first member, inside an AnimationGroup member | does not span | release begins at play's begin True | finishes at its end False | FadeIn
+       1  a holder under a Succession, not spanning | Succession last member, inside an AnimationGroup member | does not span | release begins at play's begin False | finishes at its end True | FadeIn
+       1  a holder under a Succession, not spanning | Succession last member | does not span | release begins at play's begin False | finishes at its end True | FadeIn
+       7  a non-spanning holder beside a spanning one, every holder finished by the release at the play's end | no Succession | does not span | release begins at play's begin True | finishes at its end True | FadeIn
+       3  a non-spanning holder beside a spanning one, every holder finished by the release at the play's end | no Succession | spans | release begins at play's begin True | finishes at its end True | FadeIn
+    3790  every holder spans its play | no Succession | spans | release begins at play's begin True | finishes at its end True | FadeIn
+    2187  every holder spans its play | no Succession | spans | release begins at play's begin True | finishes at its end True | FadeOut
+     407  every holder spans its play | no Succession | spans | release begins at play's begin True | finishes at its end True | Indicate
+     317  every holder spans its play | no Succession | spans | release begins at play's begin True | finishes at its end True | Create
+     140  every holder spans its play | no Succession | spans | release begins at play's begin True | finishes at its end True | _MethodAnimation
+      87  every holder spans its play | no Succession | spans | release begins at play's begin True | finishes at its end True | GrowArrow
+      15  every holder spans its play | no Succession | spans | release begins at play's begin True | finishes at its end True | Write
+      14  every holder spans its play | no Succession | spans | release begins at play's begin True | finishes at its end True | GrowFromEdge
+      13  every holder spans its play | no Succession | spans | release begins at play's begin True | finishes at its end True | GrowFromCenter
+      13  every holder spans its play | no Succession | spans | release begins at play's begin True | finishes at its end True | ReplacementTransform
+       6  every holder spans its play | no Succession | spans | release begins at play's begin True | finishes at its end True | ChangeDecimalToValue
+       6  every holder spans its play | no Succession | spans | release begins at play's begin True | finishes at its end True | Transform
+       3  every holder spans its play | no Succession | spans | release begins at play's begin True | finishes at its end True | FadeTransform
+       2  every holder spans its play | no Succession | spans | release begins at play's begin True | finishes at its end True | GrowFromPoint
+     189  non-spanning holders only, every one finished by the release at the play's end | no Succession | does not span | release begins at play's begin True | finishes at its end True | FadeIn
+      24  non-spanning holders only, every one finished by the release at the play's end | no Succession | does not span | release begins at play's begin True | finishes at its end True | Create
+      10  non-spanning holders only, every one finished by the release at the play's end | no Succession | does not span | release begins at play's begin True | finishes at its end True | Indicate
+       5  non-spanning holders only, every one finished by the release at the play's end | no Succession | does not span | release begins at play's begin True | finishes at its end True | _MethodAnimation
+       5  non-spanning holders only, every one finished by the release at the play's end | no Succession | does not span | release begins at play's begin True | finishes at its end True | Write
+       4  non-spanning holders only, every one finished by the release at the play's end | no Succession | does not span | release begins at play's begin True | finishes at its end True | FadeOut
+       4  non-spanning holders only, every one finished by the release at the play's end | no Succession | does not span | release begins at play's begin True | finishes at its end True | GrowFromEdge
+       3  non-spanning holders only, every one finished by the release at the play's end | no Succession | does not span | release begins at play's begin True | finishes at its end True | GrowFromCenter
+       2  non-spanning holders only, every one finished by the release at the play's end | no Succession | does not span | release begins at play's begin True | finishes at its end True | GrowArrow
+
+plays, by class (first 12):
+   every holder spans its play:
+      c46val-higgs-mass-d0/S12_MirrorBox.py/S12_MirrorBox play 20 (S12_MirrorBox.py:165), duration 1.0
+      regress-c46-15020d2a-eval23-gebs9w/S03_Rate.py/S03_Rate play 31 (S03_Rate.py:144), duration 0.8
+      c2-2-proof-rlay-interest-rates-d0-2dffbb86-20261111-193719-0c32/S16_PricedIn.py/S16_PricedIn play 7 (S16_PricedIn.py:132), duration 1.0
+      local-apcmp2-u12c03-induction-faraday/S06_FaradayExample.py/S06_FaradayExample play 19 (S06_FaradayExample.py:113), duration 1.0
+      local-apcmp2-u12c03-induction-faraday/S06_FaradayExample.py/S06_FaradayExample play 39 (S06_FaradayExample.py:163), duration 0.8
+      local-apcmp2-u12c03-induction-faraday/S06_FaradayExample.py/S06_FaradayExample play 40 (S06_FaradayExample.py:179), duration 1.2
+      pilot-r1b-u6c03-ftc-accumulation-k1/scenes.py/S01_Hook play 3 (scenes.py:133), duration 1.3
+      pilot-r1b-u6c03-ftc-accumulation-k1/scenes.py/S01_Hook play 7 (scenes.py:146), duration 1.2
+      pilot-r1b-u6c03-ftc-accumulation-k1/scenes.py/S02_Definition play 12 (scenes.py:294), duration 0.8
+      pilot-r1b-u6c03-ftc-accumulation-k1/scenes.py/S04_Sliver play 4 (scenes.py:601), duration 1.5
+      pilot-r1b-u6c03-ftc-accumulation-k1/scenes.py/S04_Sliver play 6 (scenes.py:605), duration 1.6
+      pilot-r1b-u6c03-ftc-accumulation-k1/scenes.py/S04_Sliver play 11 (scenes.py:617), duration 1.7
+   non-spanning holders only, every one finished by the release at the play's end:
+      ap2-u9c04-entropy-second-law/scenes.py/S03_FourMolecules play 8 (scenes.py:284), duration 4.18
+      regress-g2-w5-eval925-56hxry/S07_PassingShip.py/S07_PassingShip play 3 (S07_PassingShip.py:43), duration 3.5
+      pilot-spec2-opus-u5c02-torque-rotational-inertia/scenes.py/S10_ManyMasses play 7 (scenes.py:1722), duration 1.2
+      pilot-spec2-opus-u5c02-torque-rotational-inertia/scenes.py/S10_ManyMasses play 9 (scenes.py:1742), duration 1.3
+      local-apcmp1-u12c03-induction-faraday/S07_FaradayNumbers.py/S07_FaradayNumbers play 1 (S07_FaradayNumbers.py:106), duration 2.1
+      pilot-r1b-u2c01-defining-derivative-k2/scenes.py/S01_Hook play 11 (scenes.py:243), duration 1.4
+      c2-2-proof-owner-kubernetes-d0-97b61d02-20261104-141858-10fd/S08_ControlLoop.py/S08_ControlLoop play 0 (S08_ControlLoop.py:125), duration 1.9
+      amc10-u6c05-circles/repair/scenes.py/S17_Recap play 0 (repair/scenes.py:1333), duration 2.0
+      apchem-u5c01-rates-rate-law/scenes.py/S01_Hook play 4 (scenes.py:47), duration 2.6
+      c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1/S09_Competition.py/S09_Competition play 5 (S09_Competition.py:194), duration 2.0
+      linalg-u2c05-graphs/scenes.py/S04_Nullspace play 25 (scenes.py:379), duration 1.2
+      linalg-u2c05-graphs/scenes.py/S06_VoltageLaw play 1 (scenes.py:548), duration 2.0
+   a holder under a Succession, not spanning:
+      linalg-u2c05-graphs/scenes.py/S03_Potentials play 15 (scenes.py:285), duration 4.4
+      regress-g2-w5-eval928-m8jg9u/S05_Lift.py/S05_Lift play 13 (S05_Lift.py:73), duration 13.420000000000002
+   a non-spanning holder beside a spanning one, every holder finished by the release at the play's end:
+      c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-144603-ffc9/S14_FutureBasis.py/S14_FutureBasis play 17 (S14_FutureBasis.py:190), duration 1.2
+      pilot-holdb-u3c01-kinetic-energy-work-k1/scenes.py/S08_WorkEnergyTheorem play 11 (scenes.py:990), duration 1.4
