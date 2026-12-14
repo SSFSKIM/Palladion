@@ -589,6 +589,13 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
         is.from = in.from;
         is.offset = in.offset;
         is.ids_read = reads_ids(kinds[i]->inputs[p], std::uint32_t(elems.size()));
+        is.first_same = std::uint32_t(elems.size());
+        if (in.from == InputShape::From::Node)
+          for (std::uint32_t e = 0; e < is.first_same; ++e)
+            if (sn.inputs[p][e].from == InputShape::From::Node && sn.inputs[p][e].node == in.node) {
+              is.first_same = e;
+              break;
+            }
         if (in.from == InputShape::From::Node || (in.from == InputShape::From::OtherFrame && in.present)) {
           is.type = s.nodes[in.node].type;
           is.form = main_form(in.node);
