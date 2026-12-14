@@ -4254,6 +4254,37 @@ TEST(FramePool, AWaiterForRoomRegisteredBeforeALossIsCalledAtTheLoss) {
     EXPECT_TRUE(retry.never) << retry.what;
 }
 
+// An admission whose new chunk the device refuses, while room came back meanwhile (a frame released as the chunk was
+// asked for outside the lock), answers wait with the epoch it was decided at, not never: its waiter is called at once.
+TEST(FramePool, RoomThatCameBackWhileAChunkWasRefusedIsNotMissed) {
+    Fixture f;
+    auto& core = detail::coreOf(f.d());
+    auto fr = f.admit(8 * KiB);
+    ASSERT_TRUE(fr);
+    core.armPark(detail::Core::ParkPoint::Growth);
+    Admission got;
+    std::thread admitter([&] {
+        Reservation r;
+        r.scratch = 16 * KiB;  // no chunk of this size: the pool grows, outside the lock
+        got = f.d().admit(f.d().frameBudget(), r);
+    });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);
+    if (parked) {
+        f.t->refuseAllocationsAfter(0);
+        fr->release();  // room comes back while the growth is outside the lock
+        fr.reset();
+    }
+    core.releasePark(detail::Core::ParkPoint::Growth);
+    admitter.join();
+    ASSERT_TRUE(parked) << "the admission did not grow the pool";
+    ASSERT_FALSE(got.frame);
+    EXPECT_FALSE(got.never) << "room came back during the refused growth, and the answer was never: " << got.what;
+    bool called = false;
+    f.d().frameBudget().whenRoom(got.roomEpoch, [&] { called = true; });
+    EXPECT_TRUE(called) << "the room that came back during the refused growth was missed";
+    f.t->refuseAllocationsAfter(~uint64_t(0));
+}
+
 // A free the backend held comes due when its submission is delivered: the reclaim thread frees it then, though
 // frames are still in flight (no idle point), and a waiter for room is called. Before, a due held free waited for
 // the next idle point.
