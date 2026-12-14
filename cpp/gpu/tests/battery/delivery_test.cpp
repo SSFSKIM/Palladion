@@ -6,6 +6,7 @@
 #include "flow.h"
 
 #include <atomic>
+#include <cstdlib>
 #include <thread>
 
 namespace palladion::gpu::battery {
@@ -354,6 +355,63 @@ TEST(Delivery, AReadbackHoldKeepsItsBytesWhileLaterFramesRun) {
     EXPECT_EQ(heldWords(), before) << "a held chunk was written by a later frame";
     std::thread([&] { hold.reset(); }).join();  // the drop, from another thread
     EXPECT_EQ(d->errorCount(), 0u);
+}
+
+// On demand, Metal under shader validation, the mini only (PALLADION_GPU_FEEDBACK_PROBE=1): a store far outside any
+// allocation in each of the two commits one Timestamp pass splits a submission into. The question it answers is whether
+// shader validation reports such a store as a commit-feedback error that is not a loss, one per commit; if it does,
+// each is its own incident with Metal's native domain and code. Unvalidated, the stores would land wherever the address
+// points, so the case refuses to run without shader validation.
+TEST(Delivery, ProbeAFeedbackErrorPerCommit) {
+    const char* on = std::getenv("PALLADION_GPU_FEEDBACK_PROBE");
+    if (!on || std::string(on) != "1") GTEST_SKIP() << "on demand: PALLADION_GPU_FEEDBACK_PROBE=1 (Metal, the mini)";
+    const char* sv = std::getenv("MTL_SHADER_VALIDATION");
+    if (testkit::executor() != "metal" || !sv || std::string(sv) != "1")
+        GTEST_SKIP() << "Metal under MTL_SHADER_VALIDATION=1 only";
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    Builder b;
+    const uint32_t A = b.scratch(256), B = b.scratch(256);
+    b.compute({{A, W, kStageCompute}});
+    b.timestamp();
+    b.compute({{B, W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto f = testkit::admit(*d, g);
+    ASSERT_TRUE(f);
+    auto r = d->record(f, g);
+    List& l = *r->list(0);
+    const auto stray = [&](uint32_t pass) {
+        PassEncoder* e = l.compute(pass);
+        ASSERT_TRUE(e);
+        WritePush w;
+        w.dst = e->address(0) + (uint64_t(1) << 36), w.n = 64, w.salt = 1;  // 64 GiB past its slot
+        e->dispatch(write.get(), &w, sizeof w, 1);
+        e->end();
+    };
+    stray(0);
+    ASSERT_TRUE(l.timestamp(1));
+    stray(2);
+    ASSERT_TRUE(l.end());
+    const SegmentRef ref{r, 0};
+    const Serial s = d->submit({&ref, 1});
+    ASSERT_NE(s, 0u) << r->refusal();
+    Completion c;
+    try {
+        c = d->wait(s);
+    } catch (const SubmissionFailed& e) {
+        c.outcome = e.outcome;
+    }
+    d->wait(d->mark());
+    const IncidentRead rd = d->errors(0);
+    std::printf("[gpu-battery] %s: feedback probe: outcome %d, %zu incident(s)\n", testkit::executor().c_str(),
+                int(c.outcome), rd.incidents.size());
+    for (const Incident& i : rd.incidents)
+        std::printf("[gpu-battery]   #%llu %s %s %lld (%s) serials %zu: %s\n", (unsigned long long)i.id,
+                    incidentSourceName(i.source), incidentDomainName(i.domain), (long long)i.code, i.codeName.c_str(),
+                    i.serials.size(), i.text.c_str());
+    f->release();
 }
 
 }  // namespace
