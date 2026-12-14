@@ -526,10 +526,10 @@ class PresenceMixin:
         if getattr(self, "arm", None) in (None, listpresence.TREE, listpresence.TREE_ONLY) or self._manim_clock():
             return
         root = self.root_item
-        if root is None:
+        if root is None or self._holds_unproved(root):
             return
         fps = float(self.s.frame_rate)
-        targets = _anchor_targets(root)
+        targets = _anchor_targets(root) | self._cue_targets(root)
         fixed_out: set = set()  # items an anchor reaches: their frames are the solve's to settle
         def out(x) -> None:
             fixed_out.update(id(y) for y in _subtree(x))
@@ -560,11 +560,40 @@ class PresenceMixin:
                 continue
             iv = self.intervals.get(id(it))
             if iv is None or id(it) in fixed_out or id(it) in self.member_group or id(it) in self.fold_of \
-                    or not any(it is a for a, _ in self.leaves):
+                    or not any(it is a for a, _ in self.leaves) or self._too_short_to_hold(iv):
                 unheld.append(it)
                 continue
             self.core.constrain(iv.start, iv.end, lo=T.Flicks(self.core.frame), label="presence", site=it.site)
             held.append(it)
+
+    def _holds_unproved(self, root) -> bool:
+        """Whether the scene's group shapes put it outside the model's proved set
+        (`listpresence._unproved`): the model stops before playing anything, so no remover's frame
+        is held for it, and the solve, the owners' table included, reads the tree's timing."""
+        from . import listpresence
+
+        return listpresence._unproved(root) is not None
+
+    @staticmethod
+    def _cue_targets(root) -> set:
+        """The ids of the narrations a cue anchors to (`_at`, `_until`): a narration's times are
+        the solve's to settle, as an anchor's target's are (`scenelist._anchor_targets` sees
+        only `TimePoint`s)."""
+        from .animation import played
+        from .scenelist import _subtree
+
+        out: set = set()
+        for x in _subtree(root):
+            for k in ("_at", "_until"):
+                n = getattr(getattr(x, k, None), "narration", None)
+                if n is not None:
+                    out.update((id(n), id(played(n))))
+        return out
+
+    def _too_short_to_hold(self, iv) -> bool:
+        """Whether a remover's interval is fixed shorter than a frame by its own bounds (a run time
+        under half a Flick rounds to none), so holding it a frame contradicts its length."""
+        return iv.max < self.core.frame
 
     def _model_presence(self, model, arm, events: dict, own: dict, targets: dict, removed: set, after: dict,
                         band_of: dict | None = None) -> None:

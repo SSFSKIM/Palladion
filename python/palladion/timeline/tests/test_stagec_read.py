@@ -190,3 +190,125 @@ def test_a_leaf_that_begins_apart_from_its_parallels_play_is_the_trees(needs_sol
     set (`listpresence._unproved`), the tree's compile, byte for byte."""
     assert "does not begin with them" in (_stop_of(anchored_beside_a_play()) or "")
     assert anchored_beside_a_play().to_wire() == anchored_beside_a_play()._to_wire(LP.TREE)
+
+
+def owner_refused_by_holds():
+    s = TL.Scene(fps=10)
+    a, b, x, z, y = P.Square(key="a"), P.Circle(key="b"), P.Square(key="x"), P.Square(key="z"), P.Circle(key="y")
+    g = P.VGroup(a, b)
+    s.add(g, x, z, y)
+    s.timeline = TL.Parallel(TL.Sequential(TL.Wait(.9), P.FadeOut(x, run_time=.01), P.FadeOut(z, run_time=.01),
+                                           P.FadeOut(y, target_position=g)),
+                             P.ReplacementTransform(a, P.Triangle(key="u")))
+    return s
+
+
+def narrated_after_a_short_fade(tmp_path):
+    from palladion.narration.tests.test_narration import FIXTURE, REQUEST, SPEC, fake_store
+
+    s = TL.Scene(fps=10)
+    s.lock_dir, s.blob_store = FIXTURE / "riemann.lock", fake_store(tmp_path / "blobs")
+    n = s.narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
+    x = P.Square(key="x")
+    s.add(x)
+    s.timeline = TL.Sequential(TL.Wait(1).until(n.cue("Here")), P.FadeOut(x, run_time=.04), n)
+    return s
+
+
+def shorter_than_a_flick():
+    s = TL.Scene(fps=10)
+    x = P.Square(key="x")
+    s.add(x)
+    s.timeline = TL.Sequential(TL.Wait(1), P.FadeOut(x, run_time=1e-10), TL.Wait(1))
+    return s
+
+
+@pytest.fixture(params=["point_fixes", "net_alone"])
+def holds(request, monkeypatch):
+    """The read's findings 2 to 4 with their point fixes (`PresenceMixin._holds_unproved`,
+    `_cue_targets`, `_too_short_to_hold`), and with the fixes off, where the refusal net alone
+    (`compile.wire`) must give the tree's compile."""
+    if request.param == "net_alone":
+        from palladion.timeline.presence import PresenceMixin
+
+        monkeypatch.setattr(PresenceMixin, "_holds_unproved", lambda self, root: False)
+        monkeypatch.setattr(PresenceMixin, "_cue_targets", staticmethod(lambda root: set()))
+        monkeypatch.setattr(PresenceMixin, "_too_short_to_hold", lambda self, iv: False)
+    return request.param
+
+
+@pytest.mark.parametrize("name", ["owner", "narrated", "flick"])
+def test_a_scene_trunk_builds_is_never_refused_for_the_models_holds(name, holds, tmp_path, needs_solver,
+                                                                    monkeypatch) -> None:
+    """Read findings 2 to 4 (AD14): a remover's frame held for the model where the group shape is
+    unproved (the owners' table then refuses, `OwnerRefused`), before a narration a cue anchors
+    to, or for a run time under half a Flick, refused a scene trunk builds. Each builds, its
+    timing solved, as the tree's compile, byte for byte: with the point fixes in one compile
+    (nothing held), with the fixes off by the net (`compile.wire`), which compiles it again on
+    the tree's arm."""
+    from palladion.timeline import solve
+    from palladion.timeline.compile import Compiler
+
+    arms: list = []
+    real = Compiler.__init__
+
+    def init(self, scene, arm=None, **kw):
+        arms.append(arm)
+        real(self, scene, arm, **kw)
+
+    monkeypatch.setattr(Compiler, "__init__", init)
+
+    made = iter(range(2))
+    make = {"owner": owner_refused_by_holds, "narrated": lambda: narrated_after_a_short_fade(tmp_path / str(next(made))),
+            "flick": shorter_than_a_flick}[name]
+    got = _wire(make(), None)
+    assert arms == ([None] if holds == "point_fixes" else [None, LP.TREE]), arms
+    assert got == _wire(make(), LP.TREE)
+    solve.solved_frames(got)  # the timing is feasible: the build's solve answers
+
+
+def _wire(scene, arm) -> bytes:
+    return scene._to_wire(arm)  # one line for both arms: a morph made at compile names its caller's line
+
+
+class _Refusal(ValueError):
+    code = "A_REFUSAL_THIS_TEST_SETS"
+
+
+def held_scene():
+    s = TL.Scene(fps=10)
+    x = P.Square(key="x")
+    s.add(x)
+    s.timeline = TL.Sequential(TL.Wait(1), P.FadeOut(x, run_time=.04), TL.Wait(1))
+    return s
+
+
+def test_a_refusal_the_tree_raises_too_is_the_trees(monkeypatch, needs_solver) -> None:
+    """The net never masks a real refusal: where the tree's compile refuses too, its refusal is
+    the one raised, with its code and its text."""
+    from palladion.timeline.compile import Compiler
+
+    def refuse(self, wire):
+        raise _Refusal(f"refused on the {self.arm!r} arm")
+
+    monkeypatch.setattr(Compiler, "check_solve", refuse)
+    with pytest.raises(_Refusal) as default:
+        held_scene().to_wire()
+    with pytest.raises(_Refusal) as tree:
+        held_scene()._to_wire(LP.TREE)
+    assert (default.value.code, str(default.value)) == (tree.value.code, str(tree.value)) == (
+        "A_REFUSAL_THIS_TEST_SETS", "refused on the TREE arm")
+
+
+def test_a_refusal_of_the_models_arm_alone_is_the_trees_compile_and_an_internal_error_is_raised(
+        monkeypatch, needs_solver) -> None:
+    """A refusal only the model's arm raises (here from its order writer) is the tree's compile;
+    an internal error there (`RuntimeError`) is raised, never masked."""
+    from palladion.timeline.presence import PresenceMixin
+
+    monkeypatch.setattr(PresenceMixin, "write_model_order", lambda self, order: (_ for _ in ()).throw(_Refusal("x")))
+    assert held_scene().to_wire() == held_scene()._to_wire(LP.TREE)
+    monkeypatch.setattr(PresenceMixin, "write_model_order",
+                        lambda self, order: (_ for _ in ()).throw(RuntimeError("internal: a test's")))
+    with pytest.raises(RuntimeError, match="internal: a test's"):
+        held_scene().to_wire()
