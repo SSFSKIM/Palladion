@@ -32,7 +32,6 @@ serves no read of points.
 - the read's handle still holds the node, has the same members and no tip;
 - the node's path (its verbs and points, which the wire writes) is exactly the lowering of
   the points the read took;
-- it lies flat: the node and every node above it at a translation of z = 0;
 - every clip on the node writes a property in `KEEPS_GEOMETRY` (its transform, paint,
   visibility, paint order). This is an allow-list: a warp (`geometry`), a trim, a dash
   offset and any property not named count as changes. Its trim is whole, it has no dash;
@@ -45,7 +44,7 @@ serves no read of points.
 **What the wire's second stage requires** (`check_written`), from the bytes written, of
 each served read's node: its path resource is the lowering of the points the read took;
 its trim is whole and it has no dash; every track on it or on a node above it writes a
-property in `KEEPS_GEOMETRY`; it and every node above it stand at a constant z of 0; and
+property in `KEEPS_GEOMETRY`; and
 no `Morph` node written draws from or to a node of its subtree.
 
 `point_from_proportion` walks Manim's length table of the path's points under the
@@ -431,10 +430,10 @@ class _Written:
         self.children: dict[int, list] = {}
         for i, p in enumerate(self.parent):
             self.children.setdefault(p, []).append(i)
-        self.tracks: dict[int, list] = {}  # node -> [(property, track)]
+        self.tracks: dict[int, list] = {}
         for k in range(comp.TracksLength()):
             t = comp.Tracks(k)
-            self.tracks.setdefault(t.Node(), []).append((t.Property(), t))
+            self.tracks.setdefault(t.Node(), []).append(t.Property())
         self.morphed: set[int] = set()  # every node a Morph written draws from or to, with its subtree
         for i in range(n):
             node = comp.Nodes(i)
@@ -459,117 +458,6 @@ class _Written:
                 stack.extend(self.children.get(k, ()))
         return out
 
-    def flat(self, track) -> bool:
-        """Whether every clip of the translation track `track` keeps z at 0, given that the
-        base and every other clip do: each z it can give is a constant 0 or the current z."""
-        for j in range(track.ClipsLength()):
-            clip = track.Clips(j)
-            kind, t = clip.ContentType(), clip.Content()
-            if t is None:
-                return False
-            if kind == fb.ClipContent.Tween:
-                tw = fb.Tween()
-                tw.Init(t.Bytes, t.Pos)
-                if not (self.zero(tw.FromType(), tw.From()) and self.zero(tw.ToType(), tw.To())):
-                    return False
-            elif kind == fb.ClipContent.Spring:
-                sp = fb.Spring()
-                sp.Init(t.Bytes, t.Pos)
-                if not self.zero(sp.TargetType(), sp.Target()):
-                    return False
-            elif kind in (fb.ClipContent.ExprClip, fb.ClipContent.ProgressClip, fb.ClipContent.StepClip):
-                c = {fb.ClipContent.ExprClip: fb.ExprClip, fb.ClipContent.ProgressClip: fb.ProgressClip,
-                     fb.ClipContent.StepClip: fb.StepClip}[kind]()
-                c.Init(t.Bytes, t.Pos)
-                ref = c.Step() if kind == fb.ClipContent.StepClip else c.Value()
-                # Param 3 is the current z (a ProgressClip's state, a StepClip's last sample)
-                if not self.zero_output(ref, 3 if kind != fb.ClipContent.ExprClip else None):
-                    return False
-            else:
-                return False
-        return True
-
-    def zero(self, kind, t) -> bool:
-        """Whether a `Value`'s z is a constant 0, or the current value (a `FromCurrent`)."""
-        if kind == fb.Value.FromCurrent:
-            return True
-        if t is None:
-            return False
-        if kind == fb.Value.Constant:
-            v = fb.Constant()
-            v.Init(t.Bytes, t.Pos)
-            return v.ValuesLength() == 3 and float(v.Values(2)) == 0.0
-        if kind == fb.Value.ExprRef:
-            ref = fb.ExprRef()
-            ref.Init(t.Bytes, t.Pos)
-            return self.zero_output(ref, None)
-        return False
-
-    def zero_output(self, ref, current: int | None) -> bool:
-        """Whether output 2 of `ref` is 0 by its form (`zero`), Param `current` (the current
-        z) counting as 0."""
-        if ref is None or ref.OutputsLength() != 3 or self.graph is None:
-            return False
-        return self.zero_expr(ref.Outputs(2), current, 0)
-
-    def zero_expr(self, i: int, current: int | None, depth: int) -> bool:
-        """Whether expression node `i` is 0 by its form alone, whatever its other inputs:
-        a `Const` 0, Param `current`, or a sum, difference, product, negation or choice that
-        only zeros reach, and `x - x` (`-x + x`) for one expression `x`. A transform about
-        a point writes its depth so (`cz + rate * (-cz + cz)`)."""
-        Op = fb.ExprOp
-        e = self.graph.Nodes(i) if depth < 64 else None
-        if e is None:
-            return False
-        op, a, b, c = e.Op(), e.A(), e.B(), e.C()
-
-        def z(k):
-            return self.zero_expr(k, current, depth + 1)
-
-        if op == Op.Const:
-            return float(e.Value()) == 0.0
-        if op == Op.Param:
-            return current is not None and e.Index() == current
-        if op == Op.Neg:
-            return z(a)
-        if op in (Op.Add, Op.Sub):
-            if z(a) and z(b):
-                return True
-            na, nb = self.graph.Nodes(a), self.graph.Nodes(b)
-            if op == Op.Sub:
-                return self.same(a, b, 0)
-            return ((na is not None and na.Op() == Op.Neg and self.same(na.A(), b, 0))
-                    or (nb is not None and nb.Op() == Op.Neg and self.same(a, nb.A(), 0)))
-        if op == Op.Mul:
-            return z(a) or z(b)
-        if op == Op.Div:
-            d = self.graph.Nodes(b)
-            return z(a) and d is not None and d.Op() == Op.Const and float(d.Value()) != 0.0
-        if op in (Op.Min, Op.Max):
-            return z(a) and z(b)
-        if op == Op.Select:
-            return z(b) and z(c)
-        return False
-
-    def same(self, i: int, j: int, depth: int) -> bool:
-        """Whether expression nodes `i` and `j` are one expression (the same node, or the
-        same operation of the same fields on the same inputs)."""
-        if i == j:
-            return True
-        x, y = self.graph.Nodes(i), self.graph.Nodes(j)
-        if x is None or y is None or depth > 64:
-            return False
-        if (x.Op(), x.Type(), x.Value(), x.Index(), x.ArgsLength()) != (y.Op(), y.Type(), y.Value(), y.Index(),
-                                                                      y.ArgsLength()):
-            return False
-        if x.Op() in (fb.ExprOp.Sampled, fb.ExprOp.Loop):
-            return False  # fields beyond these: never taken as one
-        none = 4294967295
-        for p, q in ((x.A(), y.A()), (x.B(), y.B()), (x.C(), y.C())):
-            if (p == none) != (q == none) or (p != none and not self.same(p, q, depth + 1)):
-                return False
-        return True
-
     def change(self, index: int) -> str | None:
         """What the bytes apply to node `index`'s drawn path beyond its points under its
         transform, in words; None where nothing does."""
@@ -588,15 +476,9 @@ class _Written:
         k = index
         while 0 <= k < len(self.parent):
             who = "it" if k == index else f"the {(self.comp.Nodes(k).TypeName() or b'node').decode()} above it"
-            for pid, track in self.tracks.get(k, ()):
+            for pid in self.tracks.get(k, ()):
                 if pid not in _KEEPS_IDS:
                     return f"{who} has a track of its {_PROP_NAMES.get(pid, f'property {pid}')} written"
-                if pid == fb.PropertyId.Translation and not self.flat(track):
-                    return f"{who} has a track of its translation written whose depth may leave 0"
-            z = _constants(self.comp.Nodes(k), self.graph).get(fb.PropertyId.Translation, (0.0, 0.0, 0.0))
-            z = z[2] if z is not None and len(z) == 3 else None
-            if z != 0.0:
-                return f"{who} is written at {'a depth that is not a constant' if z is None else f'a depth ({z:g})'}"
             k = self.parent[k]
         if self.subtree(index) & self.morphed:
             return "a morph written draws from it or to it"
@@ -700,17 +582,6 @@ def _prove(node, r: Read, done, morphed: set) -> None:
     if _shape(h) != r.shape:
         raise NotImplementedError(f"{head}, and its members or tips changed after that line: the read took them as "
                                   "they were. Change them before the read")
-    n = node
-    while n is not None:
-        try:
-            z = fold(n.base("translation")[2])
-        except Exception:  # noqa: BLE001 - a translation that is no value counts as a depth
-            z = X.time()
-        if is_expr(z) or float(z) != 0.0:
-            raise NotImplementedError(f"{head}, and {'it' if n is node else n.type_name} stands at a depth "
-                                      f"({'an expression' if is_expr(z) else f'{float(z):g}'}), which its drawn path "
-                                      "does not hold. Place it at z = 0")
-        n = n.parent
     cause = _change(node, done, morphed)
     if cause is not None:
         raise NotImplementedError(f"{head}, and the geometry changes: {cause}. Read a copy that nothing reshapes "

@@ -946,25 +946,6 @@ def test_a_transform_track_on_the_parent_added_after_the_proof_is_followed(pld_i
     assert moved  # the parent's tracks moved the line, and the dot with it
 
 
-def test_a_translation_track_on_the_parent_that_leaves_depth_0_is_refused_from_the_bytes() -> None:
-    """The parent's late translation track lifts it off z = 0: the drawn path leaves the
-    plane its points were proved in, so the read is refused."""
-    from palladion.core import scene as core_scene
-
-    def lift(above, span):
-        above.tween("translation", to=(1.0, 0.5, 1.0), during=span)
-
-    s, read, late = _parented(lift)
-    core_scene.WIRE_CHECKS.append(late)
-    try:
-        with pytest.raises(NotImplementedError, match="the Line above it has a track of its translation written "
-                           "whose depth may leave 0") as raised:
-            s.to_wire()
-    finally:
-        core_scene.WIRE_CHECKS.remove(late)
-    _at_line(str(raised.value), "get_end", read)
-
-
 class _Unhashable:
     """A `replaces` descriptor that defines equality and so has no hash (as a dataclass's)."""
 
@@ -1062,12 +1043,49 @@ def test_a_core_scene_written_during_another_compile_proves_its_own_reads() -> N
     assert writer.wire  # the inner scene's read was served: no compile of its own was running
 
 
-@pytest.mark.parametrize("lift", [lambda l: l.animate.shift(P.OUT), lambda l: l.animate.move_to([0.25, 0.25, 1.0])],
-                         ids=["shift out", "move_to with z"])
-def test_a_rotate_after_a_write_of_depth_is_refused(lift) -> None:
-    """The depth check counts a clip's current z as 0 only by induction: here an earlier
-    clip lifts the line off z = 0, so the Rotate after it (whose z is the current z plus a
-    zero by form) does not make the read served."""
-    text = _refused(lambda l: l.live.get_end(), lambda l, o: [lift(l), P.Rotate(l, 1.2)],
-                    "has a track of its translation written whose depth may leave 0")
-    assert "get_end at " in text
+def _lifted_then_rotated(subject_of):
+    """A line whose end a dot follows, and a second dot whose x is the read's z: the line,
+    or the parent `subject_of(line)` returns, is shifted out by 1 and then rotated a quarter
+    turn about +x through the origin, each over a second at 10 frames a second."""
+    line = P.Line(P.LEFT, P.RIGHT, key="line")
+    subject = subject_of(line)
+    from palladion.mobject.values import Vector
+
+    dot = P.Dot(key="dot").move_to(line.live.get_end())
+    depth = P.Dot(key="depth").move_to(Vector([line.live.get_end()[2], -3.0, 0.0]))
+    scene = Scene(fps=10)
+    scene.add(subject, dot, depth)
+    scene.timeline = Sequential(subject.animate(rate_func=P.linear, run_time=1).shift(P.OUT),
+                                P.Rotate(subject, np.pi / 2, axis=P.RIGHT, about_point=P.ORIGIN,
+                                         rate_func=P.linear, run_time=1))
+    return scene
+
+
+def _release_end(k: int) -> np.ndarray:
+    """The release's `get_end()` of `Line(LEFT, RIGHT)` at frame k of that timeline, worked
+    by hand from Manim's math, not recorded: `shift(OUT)` moves the end (1, 0, 0) to
+    (1, 0, k/10) under `linear`; then `Rotate` about +x through the origin carries
+    (1, 0, 1) along its arc (`path_along_arc`, whose centre (1, 0, 0) is on the axis) by
+    the angle (pi/2)(k-10)/10: (1, -sin a, cos a)."""
+    if k <= 10:
+        return np.array([1.0, 0.0, k / 10])
+    a = np.pi / 2 * (k - 10) / 10
+    return np.array([1.0, -np.sin(a), np.cos(a)])
+
+
+@pytest.mark.parametrize("subject_of", [lambda line: line, lambda line: P.Square(side_length=0.5).add(line)],
+                         ids=["the line itself", "a parent of the line"])
+def test_a_read_of_a_line_lifted_off_z_0_and_rotated_is_served(subject_of, pld_ir, tmp_path) -> None:
+    """A translation's depth on the node or above it is in the one composed world matrix the
+    read and the draw both take (the renderer draws a path by that matrix's 2D part): the
+    read is served, the dot is on the drawn end, and the read's z is the release's."""
+    ev = golden.Evaluated(pld_ir.exe, _lifted_then_rotated(subject_of), tmp_path)
+    assert len(ev.frames) >= 20
+    for k in range(21):
+        end = ev.points("line", k)[-1]
+        want = _release_end(k)
+        np.testing.assert_allclose(end[:2], want[:2], rtol=0, atol=1e-6, err_msg=f"drawn end, frame {k}")
+        np.testing.assert_allclose(_centre(ev, "dot", k)[:2], end[:2], rtol=0, atol=1e-9, err_msg=f"frame {k}")
+        np.testing.assert_allclose(_centre(ev, "depth", k)[0], want[2], rtol=0, atol=1e-6,
+                                   err_msg=f"the read's z, frame {k}")
+
