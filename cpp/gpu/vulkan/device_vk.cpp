@@ -453,6 +453,7 @@ public:
                 armObservedLoss = true;
                 return true;
             case Hook::LoseCounterRead: armCounterLoss = true; return true;
+            case Hook::FailTextureView: armViewFail = true; return true;
             case Hook::DropFeedback: return false;  // Metal's: Vulkan has no commit feedback
             case Hook::ThrowSubmission: armThrow = true; return true;
             case Hook::DropSubmission: return false;  // the trace device's
@@ -647,6 +648,7 @@ private:
     // carries nothing of it.
     std::atomic<bool> observerOn{false}, obsStop{false};
     std::atomic<bool> armObservedLoss{false};  // testing (Hook::LoseObservedEnd): the observer's next wait fails
+    std::atomic<bool> armViewFail{false};  // testing (Hook::FailTextureView): the next view creation fails
     std::atomic<bool> armCounterLoss{false};   // testing (Hook::LoseCounterRead): the watchdog's next read fails
     std::mutex obsM;  // starting and joining it
     std::thread observer;
@@ -1434,7 +1436,19 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
         vi.format = ci.format;
         vi.subresourceRange = {aspectOf(d.format), 0, ci.mipLevels, 0, ci.arrayLayers};
         countDriver(DriverOp::Made, DriverClass::TextureView);
-        vkCreateImageView(dev, &vi, nullptr, &t.view);
+        // testing (FailTextureView): refused as a driver out of memory would be; the driver is not called.
+        const VkResult vr =
+            armViewFail.exchange(false) ? VK_ERROR_OUT_OF_DEVICE_MEMORY : vkCreateImageView(dev, &vi, nullptr, &t.view);
+        if (vr != VK_SUCCESS) {  // refused before any descriptor names it: the image and its own memory undone
+            t.view = VK_NULL_HANDLE;  // never the failed call's output
+            countDriver(DriverOp::Released, DriverClass::TextureView);
+            countDriver(DriverOp::Released, DriverClass::Texture);
+            countDriver(DriverOp::Released, DriverClass::Memory, t.own != VK_NULL_HANDLE);
+            vkDestroyImage(dev, t.image, nullptr), t.image = VK_NULL_HANDLE;
+            if (t.own) vkFreeMemory(dev, t.own, nullptr), t.own = VK_NULL_HANDLE;
+            t.bound = VK_NULL_HANDLE;
+            return false;
+        }
     }
     bool slots = true;
     {

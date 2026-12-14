@@ -298,6 +298,27 @@ TEST(DeviceLoss, AThrowingSubmitEndsTheProcess) {
                 testkit::executor().c_str(), realMetal(*d) ? ", before its commit and after it" : "");
 }
 
+// A texture whose view the device refuses is refused whole, as the device's refusal: no descriptor names the failed
+// view, its image and memory are undone, the budget is credited, and the next texture is made and used as before.
+TEST(Errors, ATextureWhoseViewTheDeviceRefusesIsRefusedWhole) {
+    PLD_GPU_OPEN(d, testkit::options());
+    const TextureDesc desc{Format::RGBA8Unorm, 64, 64, 1, 1, 1, kTexSampled | kTexStorage};
+    if (!detail::backendOf(*d).armNext(detail::BackendImpl::Hook::FailTextureView))
+        GTEST_SKIP() << "Vulkan's: no view refusal to inject on this backend";
+    const uint64_t usedBefore = d->residentBudget().used();
+    auto refused = d->allocateTexture(d->residentBudget(), desc, "refused view");
+    EXPECT_EQ(refused->state(), RangeState::Refused);
+    EXPECT_NE(refused->refusal().find("refused by the device"), std::string::npos) << refused->refusal();
+    EXPECT_EQ(d->residentBudget().used(), usedBefore) << "the refused texture's charge was kept";
+    auto made = d->allocateTexture(d->residentBudget(), desc, "after");
+    EXPECT_EQ(made->state(), RangeState::Allocated) << made->refusal();
+    refused.reset(), made.reset();
+    EXPECT_NO_THROW(d->wait(d->mark()));
+    EXPECT_TRUE(testkit::noErrors(*d));
+    std::printf("[gpu-battery] %s: a refused texture view refused its texture whole, the next one made\n",
+                testkit::executor().c_str());
+}
+
 // mark() completes after everything submitted before it, from any thread, at no GPU cost; drop() of a recording with a
 // segment in flight ends it, submits nothing more of it, and calls onDone after that segment's completion.
 TEST(Interface, MarkFollowsEverythingSubmittedBeforeAndDropWaitsForWhatIsInFlight) {

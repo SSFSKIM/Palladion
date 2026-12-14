@@ -389,6 +389,8 @@ public:
         LoseObservedEnd,  // the end-time observer's next wait fails, nothing outstanding (Vulkan only: a loss)
         LoseCounterRead,  // the next read of the completion counter outside a wait fails, nothing outstanding (Vulkan:
                           // the stall watchdog's, every 250 ms; the trace device: at once): a fault outside a wait
+        FailTextureView,  // Vulkan: the next texture's view creation fails, as a driver out of memory would (the
+                          // texture is refused; not in testkit.h)
     };
     // Each backend names the hooks it has in a switch with no default, and refuses every other one: a hook added here
     // is refused (and warned of, -Wswitch) until a backend names it.
