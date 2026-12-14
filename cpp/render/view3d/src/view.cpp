@@ -159,7 +159,7 @@ Judgement judge_pools(U, std::span<const std::span<const std::byte>> words) {
   return j;
 }
 
-enum Pipeline : U { OpaqueMesh, BuildMesh, BuildMeshMetal, BuildCards, BuildCardsMetal, ResolveLists };
+enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists };
 
 void record(RecordContext& c) {
   switch (c.template_index) {
@@ -187,7 +187,6 @@ void record(RecordContext& c) {
     e->end();
     return;
   }
-  const bool metal = c.device.facts().backend == gpu::Backend::Metal;
   abi::Raster push{};
   push.step = addr(0);
   push.draws = addr(1);
@@ -209,30 +208,32 @@ void record(RecordContext& c) {
     push.indices = indices.address;
     push.draw = draw;
     push.double_sided = v.double_sided[draw];
-    e->draw(c.pipelines[build ? (metal ? BuildMeshMetal : BuildMesh) : OpaqueMesh], &push, sizeof push, mesh.index_count);
+    e->draw(c.pipelines[build ? BuildMesh : OpaqueMesh], &push, sizeof push, mesh.index_count);
   }
   if (build && !v.glyphs.empty()) {
     push.glyphs = addr(2);
     push.curves = addr(3);
     push.words = addr(4);
     push.draw = 0;
-    e->draw(c.pipelines[metal ? BuildCardsMetal : BuildCards], &push, sizeof push, U(v.glyphs.size() * 6));
+    e->draw(c.pipelines[BuildCards], &push, sizeof push, U(v.glyphs.size() * 6));
   }
   e->end();
 }
 
 }  // namespace
 
-void register_view3d(graph::Registry& r) {
+static void register_variant(graph::Registry& r, gpu::DeviceClass cls) {
+  const bool metal = cls == gpu::DeviceClass::AppleTile;
   graph::Implementation i;
   i.kind = "engine.view3d";
-  i.id = "abuf_px_cs";
-  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+  i.id = metal ? "abuf_px_cs.metal" : "abuf_px_cs";
+  i.classes = {cls};
   i.needs = {{"32-lane subgroup", [](const auto& f) { return f.subgroupSize == 32; }},
              {"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }}};
   i.forms = {graph::kY10, graph::kIds, {}};
   auto& x = i.exec;
-  x.modules = {shaders::view_opaque(), shaders::view_build(), shaders::view_card_build(), shaders::view_resolve()};
+  x.modules = {shaders::view_opaque(), metal ? shaders::view_build_metal() : shaders::view_build(),
+               metal ? shaders::view_card_build_metal() : shaders::view_card_build(), shaders::view_resolve()};
   gpu::RenderPipelineDesc p;
   p.module = x.modules[0];
   p.vertex = "vsMesh";
@@ -250,11 +251,9 @@ void register_view3d(graph::Registry& r) {
   for (bool card : {false, true}) {
     p.module = x.modules[card ? 2 : 1];
     p.vertex = card ? "vsCard" : "vsMesh";
-    for (bool gated : {false, true}) {
-      p.fragment = std::string(card ? "fsCardBuild" : "fsBuild") + (gated ? "Gated" : "");
-      p.label = "view3d." + p.fragment;
-      x.pipelines.push_back(p);
-    }
+    p.fragment = std::string(card ? "fsCardBuild" : "fsBuild") + (metal ? "Gated" : "");
+    p.label = "view3d." + p.fragment;
+    x.pipelines.push_back(p);
   }
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csResolve", "view3d.resolve"});
   x.plan = plan;
@@ -264,8 +263,12 @@ void register_view3d(graph::Registry& r) {
   x.judge = judge_pools;
   std::string error;
   if (!r.add_implementation(i, &error)) throw std::logic_error(error);
-  for (auto cls : i.classes)
-    if (!r.prefer(i.kind, cls, {i.id}, &error)) throw std::logic_error(error);
+  if (!r.prefer(i.kind, cls, {i.id}, &error)) throw std::logic_error(error);
+}
+
+void register_view3d(graph::Registry& r) {
+  register_variant(r, gpu::DeviceClass::VulkanCore);
+  register_variant(r, gpu::DeviceClass::AppleTile);
 }
 
 }  // namespace palladion::render::view3d
