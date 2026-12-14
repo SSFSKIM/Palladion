@@ -2,8 +2,7 @@
 # D19's (C12 N1 M3c) measured line. Usage, from the checkout inside tools/env, detached:
 #   bash cpp/scene/tools/d19/detach.sh .m3c/line-<host>.log bash cpp/scene/tools/d19/line.sh cpu|mini <base-checkout> <rounds>
 # The levers' retake (its own rows, below): cpu-retake|mini-retake, the packages read from
-# M3C_PK (default: this checkout's .m3c/pk; the retake from the levers' checkout reads M3c's,
-# ../c12-n1-m3c/.m3c/pk, read only). The retake builds
+# M3C_PK (default: this checkout's .m3c/pk, as chain.sh's retake-prep hashes them). The retake builds
 # both binaries first (incremental) and prints each with its checkout's head and its build time, before
 # its rows and after them; a failed build stops it (exit 2), and a row that fails makes it exit 1.
 # Each floor row's production alone is `cost --production-only`

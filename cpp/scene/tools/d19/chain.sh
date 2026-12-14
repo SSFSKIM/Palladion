@@ -16,7 +16,7 @@ cd "$(dirname "$0")/../../../.."
 ROOT=$PWD
 OUT=${M3C_OUT:-$ROOT/.m3c/out}; case $OUT in /*) ;; *) OUT=$ROOT/$OUT ;; esac; mkdir -p "$OUT"
 export PALLADION_RUNTIME_DIR=$ROOT/.m3c/runtime; mkdir -p "$PALLADION_RUNTIME_DIR"; chmod 700 "$PALLADION_RUNTIME_DIR"
-PK=$ROOT/.m3c/pk
+PK=${M3C_PK:-$ROOT/.m3c/pk}  # the packages; the chain's own .m3c/pk is read by allmodes too
 JOBS=${M3C_JOBS:-16}  # build jobs (a host shared with others sets fewer)
 if [ "$(uname -s)" = Darwin ]; then  # the mini: no taskset; its gate is the line's (load below 4)
   TS=""; LIMIT=${M3C_LOAD_LIMIT:-4}
@@ -81,7 +81,7 @@ step() {
       for b in $P build/release/cpp/scene/pld_scene_corpus_test; do [ -x "$b" ] && stamp "$b"; done ;;
     retake-prep)  # before the retake, untimed: the packages it reads hashed (compared by hand with the
       # build hosts' and the MacBook's) and C3's five checked present. The retake builds its own binaries.
-      local pk=${M3C_PK:-../c12-n1-m3c/.m3c/pk} missing=0
+      local pk=${M3C_PK:-$ROOT/.m3c/pk} missing=0
       log "retake-prep: packages in $pk and ../c12-n1-m3b/pk-m3b/cc"
       (cd "$pk" && $SHA *.pldn) > "$OUT/retake-pk-sha256.txt" || return 1
       wc -l < "$OUT/retake-pk-sha256.txt"
@@ -166,8 +166,10 @@ step() {
       return $bad ;;
     allmodes)  # every package in every mode, D19's state printed per package first (pld-scene open)
       gate; build allmodes-build.log pld-scene || return 2; stamp $P
-      local bad=0 n=0
-      for p in "$PK"/*.pldn; do
+      local bad=0 n=0 dirs=("$PK")
+      [ "$PK" -ef "$ROOT/.m3c/pk" ] || dirs+=("$ROOT/.m3c/pk")
+      log "all-modes over ${dirs[*]}"
+      for p in $(for d in "${dirs[@]}"; do ls "$d"/*.pldn 2>/dev/null; done | awk -F/ '!seen[$NF]++'); do
         b=$(basename "$p" .pldn); n=$((n + 1))
         gate; log "all-modes $b: $($TS $P open "$p" --frames 0:1 --steps 1 2>&1 | grep -o '"d19": {[^}]*}' || echo 'd19 state not printed')"
         if [ "$b" = w_math ]; then
