@@ -561,6 +561,10 @@ The MacBook compiles `cpp/scene/`'s own targets at four jobs inside `tools/env` 
 - Example packages for the edit loop: `python3 examples/<dir>/scene.py --build --out <dir>` through a daemon of the checkout, or the packages a gate run of `replay` kept.
 - Spike C's suspects for the stop in thread scaling were its shared memo and its copy of the resident scene per worker. If the stop survives `D7`, the next places to look are the allocator under `shared_ptr` churn and the evaluator's own mutexes; the report names what the profile shows.
 
+## Known shortfalls (shipped with, logged once)
+
+- **`#350`'s scene tests under the sanitizer on the hosted runner** (ruled by `C12`'s writer, 2026-12-14 06:55Z: ship with it). At `74555c2fc` the hosted `premerge (linux)` passed with `pld_scene_corpus_test` at 982.8 s and `pld_scene_sparse_test` at 903.9 s against their 1,800 s timeout, about 1.8 times under it: the runner runs the suite in parallel on 2 cores, so each test there takes 3.5 to 4 times its figure alone on 2 cores of `palladion-cpu` (262 s and 229 s). No change to their ctest properties; a reduced corpus under the sanitizer on the hosted runner alone (the gate hosts keeping the whole) is with the Phase 1 writer as a possible row after the twenty-eighth, and nothing of `N1` acts on it before that writer's answer.
+
 ## Outcomes & Retrospective
 
 Pending.
