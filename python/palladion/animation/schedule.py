@@ -655,7 +655,7 @@ class Schedule:
             return c.solved_frame(c.core.timeline, pt.which)
         return c.solved_frame(pt.item, pt.which)
 
-    def frame_calls(self, frame: int) -> list:
+    def frame_calls(self, frame: int, windows: dict | None = None) -> list:
         """Every `(run, call)` Manim makes at `frame`, in `seq` order. Under Manim's frame clock
         the producer's (`calls.produce_frame`, the release's order executed). On the default
         clock, each run's updaters in Manim's list order, one call each, the runs in place
@@ -664,7 +664,9 @@ class Schedule:
         updater of a bake scene takes it, M1's acceptance 18), so a starting run's first call
         sees what the runs ending at that frame left; none outside [f0, f1]. Before both, at
         frame 0 (side "before"), the calls the script made before the first play, as Manim's
-        frame clock gives them (`_line_calls`)."""
+        frame clock gives them (`_line_calls`). `windows` (`id(run)` -> its first and last
+        frame, or None for none) stands in for a run's solved frames on the default clock: its
+        window cut to Manim's scene lists (the bake's, `bake._cuts`)."""
         if self.frame_clock == "manim":
             from . import calls
 
@@ -675,7 +677,10 @@ class Schedule:
         out: list = self._line_calls() if frame == 0 else []
         for phase in (FRAME, FIRST_FRAME):
             for run in self.made:
-                f0, f1 = self._frames_of(run)
+                got = windows.get(id(run), ()) if windows is not None else ()
+                if got is None:
+                    continue
+                f0, f1 = got or self._frames_of(run)
                 if not (f0 < frame <= f1 if phase == FRAME else frame == f0):
                     continue
                 dt = period if phase == FRAME else 0.0

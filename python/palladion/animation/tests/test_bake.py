@@ -452,14 +452,18 @@ def _refused_live(s, path: str, play: str):
         s.to_wire()
 
 
-def test_a_captured_write_of_the_object_under_an_indicate_is_refused(pld_ir):
-    """The object's own updater, stateless, writes the object through a captured name: under
-    a live `Indicate` Manim calls it on the play's copies and the play rewrites the object,
-    so the release draws the play's value."""
+def test_a_captured_write_of_the_object_under_an_indicate_is_the_holds_refusal(pld_ir):
+    """The object's own updater writes the object through a captured name: the argument is
+    the object itself (`m is x`, as Manim's call outside a play gives it), so the write is
+    the call's own, and under a live `Indicate` the hold's refusal stands, from the play's
+    first frame."""
     x = dot("x")
     x.add_updater(lambda m: x.set_x(1.0))
     s = scene(x, timeline=Sequential(Wait(0.2), Indicate(x), Wait(0.2)))
-    _refused_live(s, "the real object, not its argument", "Indicate")
+    with pytest.raises(UpdaterRefused, match=r"steps <Dot key='x'> in Python, and Indicate at test_bake\.py:\d+ "
+                                             r"suspends it within its window: a bake does not step around a hold "
+                                             r"yet\."):
+        bake.record(s)
 
 
 def test_another_objects_updater_writing_the_object_under_a_fade_in_is_refused(pld_ir):

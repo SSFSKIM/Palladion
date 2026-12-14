@@ -6,8 +6,9 @@ the author's own objects once per call Manim makes, and played back from what th
 refuses it, any clause but 2, whose carrier has no node to write) or when it holds a `Do` and
 an updater (the stage page's section 1, item 1: found at the compile, before any probe). A
 bake scene runs *every* updater the schedule calls in the bake, in Manim's update order, so no
-traced updater ever runs beside a baked call or a `Do`. The default frame clock only: under
-`frame_clock="manim"` head 1's refusal stands until that clock's producer of calls is built.
+traced updater ever runs beside a baked call or a `Do`. On the default clock an updater is
+called only while its object is on Manim's scene lists (`_cuts`); under `frame_clock="manim"`
+the calls are the producer's (`calls`), which keeps the lists itself.
 
 **Two compiles, never one.** A bake runs the author's code on the author's objects, so the
 package is built by a compile that reads none of the Python state the bake touched (root
@@ -20,10 +21,12 @@ them takes them, and a later compile finds none.
 **The loop** (`_Loop`) iterates the scene's frames ascending and, at each, the schedule's calls
 (`Schedule.frame_calls`) in their order, a handle's consecutive calls as one call of its
 updaters in Manim's list order (the handle's call is the unit), and each `Do` at its solved
-instant, between the calls before a boundary's body and those after. A call runs on running
-views (`running`): head 1's views of the handle, whose reads are the read source's numbers
-(`Builder`). What a call writes is taken from the views' recorded edits as numbers and becomes
-the property's working value, which every later read takes.
+instant, between the calls before a boundary's body and those after. A call's argument is
+the handle itself, as Manim's is (`_redirecting`): the author's own state on it is the
+handle's, and its methods run on running views (`running`), head 1's views of the handle,
+whose reads are the read source's numbers (`Builder`). What a call writes is taken from the
+views' recorded edits as numbers and becomes the property's working value, which every later
+read takes until a clip other than the bake writes the property (`_Working`).
 
 **Playback** (M1's page, section 4, `V1`'s exact table): each baked property is one step clip
 over the union of the windows of the runs that write it, whose step reads its table of
@@ -40,7 +43,6 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-import dis
 import hashlib
 import math
 import os
@@ -169,32 +171,52 @@ def seed_generators(key: str) -> None:
 
 
 # The generators a step may make, by what is called: each draws from the operating system's
-# entropy when made with no seed (or None).
-_SEEDED_BY = {random.Random: "random.Random", np.random.default_rng: "numpy.random.default_rng",
-              np.random.RandomState: "numpy.random.RandomState"}
+# entropy when made with no seed (or None). Each takes its seed as its one argument (by
+# position or by keyword), so the call's first argument is the seed wherever one is given.
+_SEEDED_BY = {random.Random: "random.Random", random.seed: "random.seed",
+              np.random.default_rng: "numpy.random.default_rng", np.random.RandomState: "numpy.random.RandomState",
+              np.random.seed: "numpy.random.seed", np.random.SeedSequence: "numpy.random.SeedSequence"}
 _BIT_GENERATORS = tuple(c for c in (getattr(np.random, n, None) for n in ("PCG64", "PCG64DXSM", "MT19937", "Philox",
                                                                           "SFC64")) if c is not None)
+_SEED_NAMES = ("seed", "x", "a", "entropy")
+_ALWAYS_ENTROPY = {random.SystemRandom: "random.SystemRandom"}  # its draws are the system's, seeded or not
 
 
-def _keywords(code, offset: int) -> tuple:
-    """The keyword names of the call at `offset` of `code` (3.12's KW_NAMES before CALL, 3.13's
-    CALL_KW after the names' constant)."""
-    prev = None
-    for ins in dis.get_instructions(code):
-        if ins.offset == offset:
-            if ins.opname == "CALL_KW" and prev is not None and prev.opname == "LOAD_CONST":
-                return tuple(prev.argval)
-            if prev is not None and prev.opname == "KW_NAMES":
-                return tuple(prev.argval)
-            return ()
-        prev = ins
-    return ()
+def _generator_made(callee, first):
+    """`(name, seeded)` for a call of `callee` with first argument `first` that makes a
+    generator (a `functools.partial` read as the call it makes: its bound arguments first,
+    its keywords, then the call's); None for any other call."""
+    import functools
+
+    args, kw = (), {}
+    while isinstance(callee, functools.partial):
+        args, kw = callee.args + args, {**callee.keywords, **kw}
+        callee = callee.func
+    try:
+        name = _SEEDED_BY.get(callee)
+        always = _ALWAYS_ENTROPY.get(callee)
+    except TypeError:  # not hashable: not one of these
+        return None
+    if always is not None:
+        return always, False
+    if name is None and isinstance(callee, type) and callee in _BIT_GENERATORS:
+        name = f"numpy.random.{callee.__name__}"
+    if name is None:
+        return None
+    if args:
+        seed = args[0]
+    elif any(k in kw for k in _SEED_NAMES):
+        seed = next(kw[k] for k in _SEED_NAMES if k in kw)
+    else:
+        seed = None if first is sys.monitoring.MISSING else first
+    return name, seed is not None
 
 
 @contextlib.contextmanager
 def _watching(who):
-    """Refuses a generator made with no seed while a baked step runs (`BAKE_UNSEEDED_GENERATOR`),
-    at the author's line. A seed passed by keyword counts as a seed, whatever its value."""
+    """Refuses a generator made with no seed, or with a seed that is None, while a baked
+    step runs (`BAKE_UNSEEDED_GENERATOR`), at the author's line, a `functools.partial` read
+    as the call it makes."""
     mon = sys.monitoring
     tool = next((i for i in (5, 4, 3, 2, 1, 0) if mon.get_tool(i) is None), None)
     if tool is None:
@@ -206,16 +228,12 @@ def _watching(who):
     def on_call(code, offset, callee, first):
         if threading.get_ident() != thread:
             return None
-        name = _SEEDED_BY.get(callee) if isinstance(callee, (type, types.FunctionType, types.BuiltinFunctionType)) \
-            else None
-        if name is None and isinstance(callee, type) and callee in _BIT_GENERATORS:
-            name = f"numpy.random.{callee.__name__}"
-        if name is None:
+        if callee is type and first is not mon.MISSING and type(first) in _ORIGINAL and _author_code(code):
+            _refuse_type(who, first, sys._getframe(1))
+        got = _generator_made(callee, first)
+        if got is None or got[1]:
             return None
-        if first is not mon.MISSING and first is not None:
-            return None
-        if first is mon.MISSING and _keywords(code, offset):
-            return None
+        name = got[0]
         frame = sys._getframe(1)
         while frame is not None and not _author_frame(frame):
             frame = frame.f_back
@@ -233,6 +251,25 @@ def _watching(who):
         mon.set_events(tool, 0)
         mon.register_callback(tool, mon.events.CALL, None)
         mon.free_tool_id(tool)
+
+
+def _author_code(code) -> bool:
+    from .updaters import _author_file
+
+    return _author_file(code.co_filename)
+
+
+def _refuse_type(who, real, frame) -> None:
+    """`type(m)` in the author's code of a handle the bake stands in for while it steps: its
+    class there is a subclass of the author's, so `type(m) is C` would not hold. Refused by
+    name, with the comparison that holds."""
+    while frame is not None and not _author_frame(frame):
+        frame = frame.f_back
+    site = (frame.f_code.co_filename, frame.f_lineno) if frame is not None else None
+    cls = _ORIGINAL[type(real)]
+    raise UpdaterRefused(f"{who()} at {_where(site) if site else 'an unknown line'} asks type() of {real!r} while it "
+                         f"steps, where a bake stands a subclass of {cls.__name__} in for its class, so type() is not "
+                         f"{cls.__name__} there. Compare with isinstance(..., {cls.__name__}).")
 
 
 def _author_frame(frame) -> bool:
@@ -270,6 +307,9 @@ class _Plan:
     cause: object = None
     nodes: dict = field(default_factory=dict)  # id(node) -> its index (`_node_index`)
     by_index: list = field(default_factory=list)
+    # on the default clock, each run's window cut to Manim's scene lists (`_cuts`): its start
+    # and end points, or None where its object is on no list over it; None under Manim's clock
+    cuts: list | None = None
 
 
 _PLANS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # compiler -> _Plan
@@ -280,12 +320,12 @@ def plan(compiler, handles, cause=None) -> bool:
     `cause` an updater the admission refused, or a test's `forced`), after which the tracer
     plans nothing. A `Do` in a scene with no updater is refused here."""
     from .do import Do
-    from .updaters import _LOG, _UpdaterItem
+    from .updaters import _UpdaterItem
 
     _PLANS.pop(compiler, None)
     dos = [it for it in compiler.items if isinstance(it, Do)]
     items = [it for it in compiler.items if isinstance(it, _UpdaterItem)]
-    has_updater = bool(items) or any(h.__dict__.get(_LOG) for h in handles)
+    has_updater = _attached(handles, items)
     if dos and not has_updater:
         d = dos[0]
         raise UpdaterRefused(f"{d._text()} at {_where(d.site)} changes nothing any updater of this scene reads at "
@@ -298,8 +338,41 @@ def plan(compiler, handles, cause=None) -> bool:
         return False
     if not has_updater:
         return False
+    if compiler.frame_clock != "manim":  # its refusal holds in a bake scene too, before either entry
+        from .updaters import _refuse_call_updater
+
+        _refuse_call_updater(items)
     _begin(compiler, handles, items, dos, cause)
     return True
+
+
+def _attached(handles, items) -> bool:
+    """Whether an updater is attached anywhere in the scene: an `AddUpdater` item, or a
+    handle whose calls before the timeline leave one attached (its additions, removals and
+    clears replayed in order; a suspension or an item that only suspends attaches nothing)."""
+    from .updaters import _events
+
+    if any(it.kind == "add" for it in items):
+        return True
+    seen: set = set()
+    for h in handles:
+        for x in h.get_family():
+            if id(x) in seen:
+                continue
+            seen.add(id(x))
+            fns: list = []
+            for e in _events(x):
+                if e.item:
+                    continue
+                if e.kind == "add":
+                    fns.append(e.fn)
+                elif e.kind == "remove":
+                    fns = [f for f in fns if not f == e.fn]
+                elif e.kind == "clear":
+                    fns = []
+            if fns:
+                return True
+    return False
 
 
 def takes(compiler, handles, error) -> bool:
@@ -330,6 +403,10 @@ def _begin(compiler, handles, items, dos, cause) -> None:
     for d in dos:
         _placed(sched.clock, d)
     runs = list(sched.produce(handles))
+    _refuse_blocked(compiler, sched, runs, handles, items)
+    cuts = None if manim else _cuts(sched, runs)
+    if manim:
+        _refuse_unkeyed(sched, items)
     scene = compiler.s
     recording = getattr(_RECORDING, "scene", None) is scene
     samples = None if recording else _SAMPLES.pop(scene, None)
@@ -338,7 +415,7 @@ def _begin(compiler, handles, items, dos, cause) -> None:
                           "which needs two builder runs, and this compile was given no samples.")
     if not manim:  # the solver's frames, whatever the order route; never a windows answer (none is read
         compiler.require_solve()  # under Manim's clock, whose frames are its arithmetic: `_frames`)
-    p = _Plan(sched, runs, dos, list(handles), samples, recording, cause)
+    p = _Plan(sched, runs, dos, list(handles), samples, recording, cause, cuts=cuts)
     p.nodes, p.by_index = _node_index(compiler, handles)
     _PLANS[compiler] = p
     if samples is not None:
@@ -349,6 +426,92 @@ def _begin(compiler, handles, items, dos, cause) -> None:
                 raise RuntimeError(f"internal: a bake's track names node {t.node}, and this compile has "
                                    f"{len(p.by_index)}")
             _declare_stepped(compiler, p.by_index[t.node], t.prop)
+
+
+def _refuse_blocked(compiler, sched, runs, handles, items) -> None:
+    """Manim's `Mobject.update` returns at an object whose own updating is suspended, before it
+    reaches its members: an updater under an ancestor suspended alone is never called there.
+    Before the timeline, head 1's refusal (`updaters._refuse_blocked`), on either clock; on
+    the timeline, a `SuspendUpdating(..., recursive=False)` of an ancestor of a handle whose
+    updaters run after it, refused by name: the bake would call them."""
+    from .schedule import _Pt, _segments
+    from .updaters import _refuse_blocked as blocked
+
+    seen: set = set()
+    for run in runs:
+        h = run.handle
+        if id(h) in seen:
+            continue
+        seen.add(id(h))
+        blocked(h, handles, _segments(compiler, sched.clock, h, sched.timed[id(h)])[1])
+    for it in items:
+        if it.kind != "suspend" or it.recursive:
+            continue
+        at = _Pt(it, "start")
+        for run in runs:
+            h = run.handle
+            if h is it.mobject or not any(m is h for m in it.mobject.get_family()):
+                continue
+            if sched.clock.le(run.end, at) and not sched.clock.same(run.end, at):
+                continue  # its updaters stop before the suspension
+            fn = run.entries[0][1]
+            raise UpdaterRefused(
+                f"{it._text()} at {_where(it.site)} suspends {it.mobject!r}'s own updating alone, and {h!r} under it "
+                f"has an updater ({_updater_name(fn)}) that runs after it: Manim's update of {it.mobject!r} returns "
+                f"before it reaches {h!r} while {it.mobject!r} stays suspended, so Manim does not call "
+                f"{_updater_name(fn)} there, and this build would.")
+
+
+def _cuts(sched, runs) -> list:
+    """Each run's window cut to Manim's scene lists (`schedule._Lists.cut`), as Manim calls an
+    updater only while its object is on them: `(start, end)`, or None where it is on none over
+    the window. A window meeting two spans of the lists (a return), or one the model of the
+    lists stops before, is refused there (`_Lists`), as membership is not known."""
+    out = []
+    clock = sched.clock
+    for r in runs:
+        got = [r.lists.cut(fn, r.start, r.end) for _, fn, _ in r.entries]
+        first = got[0]
+        for g in got[1:]:
+            if (g is None) != (first is None) or g is not None and not (clock.same(g[0], first[0])
+                                                                       and clock.same(g[1], first[1])):
+                raise UpdaterRefused(f"the updaters of {r.handle!r} running together from {_where(r.entries[0][2])} "
+                                     "are cut to the scene's lists over different spans, so the bake cannot say "
+                                     "which of them Manim calls in a frame.")
+        out.append(first)
+    return out
+
+
+def _refuse_unkeyed(sched, items) -> None:
+    """Under Manim's frame clock, a call the producer makes (`calls`) that no run of its
+    updater covers: Manim makes it, and the bake would have no samples to hold what it writes
+    (an `AddUpdater(..., call_updater=True)` whose updater is removed or suspended before its
+    next frame). Refused by name. A call at the line made there (`updaters._call_now`) or left
+    pending (refused by the loop) is not this refusal's."""
+    from . import calls
+    from .updaters import _UpdaterItem
+
+    t = calls._trace(sched)
+    by_handle: dict = {}
+    for r in sched.runs():
+        by_handle.setdefault(id(r.handle), []).append(r)
+    for rec in t.records:
+        if t._covering(by_handle.get(id(rec.handle), ()), rec) is not None:
+            continue
+        if rec.side == "before" and (any(f == rec.fn for _, f in made_at_the_line(rec.handle))
+                                     or any(p.fn == rec.fn for p in pending_calls(rec.handle))):
+            continue
+        it = next((i for i in items if isinstance(i, _UpdaterItem) and i.kind == "add"
+                   and getattr(i, "call_updater", False) and i.mobject is rec.handle and i.update_function == rec.fn),
+                  None)
+        if it is not None:
+            raise UpdaterRefused(
+                f"{it._text()[:-1]}, call_updater=True) at {_where(it.site)}: Manim calls {_updater_name(rec.fn)} "
+                f"once there, at frame {rec.frame}, and it runs no frame of its own after that call (it is removed "
+                "or suspended first), so a bake has no samples to hold what the call writes.")
+        raise UpdaterRefused(
+            f"Manim calls {_updater_name(rec.fn)} on {rec.handle!r} at frame {rec.frame}, where no run of its "
+            "updaters covers that call, so a bake has no samples to hold what the call writes.")
 
 
 def _why(cause, dos) -> str:
@@ -410,9 +573,12 @@ _ORIGINAL: dict = {}  # a redirecting subclass -> the class it stands for
 
 
 def _redirecting(cls):
-    """`cls` with every attribute the author's code reads or sets on an instance taken from or
-    put on that instance's view in the call running: a handle the step reaches by any path
-    (a helper's attribute, a closure, a global) is its view there, as the argument is."""
+    """`cls` with every attribute the author's code reads or sets on an instance served as the
+    call running serves it (`BakeFamily.author_get`, `author_set`): the handle itself is the
+    argument, so `m is d` holds, and a handle the step reaches by any path (a helper's
+    attribute, a closure, a global) is the same object; what its methods read and write is
+    its view's, and the author's own attributes are the handle's. SDK code that reaches the
+    handle while a call runs is checked (`BakeFamily.check_entry`)."""
     got = _REDIRECTS.get(cls)
     if got is not None:
         return got
@@ -420,11 +586,14 @@ def _redirecting(cls):
 
     def __getattribute__(self, name):
         fam = getattr(_CALL, "family", None)
-        if fam is not None and name not in ("__class__", "__dict__"):
+        if fam is not None and name != "__dict__":
             f = sys._getframe(1)
             if not _internal(f.f_code.co_filename):
-                fam.captured.add(id(self))  # reached by a path other than the argument
-                return getattr(fam.view(self), name)
+                if name == "__class__":  # the author's class, never the stand-in
+                    return cls
+                return fam.author_get(self, name, f)
+            if name != "__class__":
+                fam.check_entry(self, f)
         return super(got, self).__getattribute__(name)
 
     def __setattr__(self, name, value):
@@ -432,9 +601,9 @@ def _redirecting(cls):
         if fam is not None:
             f = sys._getframe(1)
             if not _internal(f.f_code.co_filename):
-                fam.captured.add(id(self))
-                setattr(fam.view(self), name, value)
+                fam.author_set(self, name, value, f)
                 return
+            fam.check_entry(self, f)
         super(got, self).__setattr__(name, value)
 
     got = type(cls.__name__, (cls,), {"__getattribute__": __getattribute__, "__setattr__": __setattr__,
@@ -481,22 +650,247 @@ def _original_class(real):
         object.__setattr__(real, "__class__", cls)
 
 
+_MISSING = object()
+
+
+def _data_descriptor(cls, name: str) -> bool:
+    """Whether `name` on `cls` is a property or another descriptor that takes a write: it,
+    not the instance's own dictionary, answers a read of that name."""
+    return hasattr(type(_static(cls, name)), "__set__")
+
+
+def _static(cls, name: str):
+    for k in cls.__mro__:
+        if name in k.__dict__:
+            return k.__dict__[name]
+    return _MISSING
+
+
+def _owner(cls, name: str):
+    for k in cls.__mro__:
+        if name in k.__dict__:
+            return k
+    return None
+
+
+def _authors_class(k) -> bool:
+    """Whether class `k` is the author's (defined outside palladion, Python and the
+    libraries it uses)."""
+    from .updaters import _author_file
+
+    mod = sys.modules.get(k.__module__)
+    f = getattr(mod, "__file__", None)
+    return f is not None and _author_file(f)
+
+
+_SDK_NAMES: dict = {}  # a class -> the instance attributes the SDK keeps on its objects
+_SDK_PRIVATE: list = []  # [the private names the SDK sets on any object], once read
+
+
+def sdk_names(cls) -> frozenset:
+    """The instance attributes the SDK's own code keeps on an object of `cls`: the views'
+    bookkeeping (`VIEW_BOOKKEEPING`), each name an SDK class of its MRO assigns on its own
+    instance (`self.name = ...` in its methods), and each private name any SDK code sets on
+    an object (`x._name = ...`, `x.__dict__["_name"] = ...`, `setattr(x, "_name", ...)`).
+    The author's own state on a handle is every other name."""
+    got = _SDK_NAMES.get(cls)
+    if got is not None:
+        return got
+    import ast
+    import inspect
+
+    from palladion.mobject.animate import VIEW_BOOKKEEPING
+
+    names = set(VIEW_BOOKKEEPING) | _sdk_private()
+    for k in cls.__mro__:
+        if k is object or _authors_class(k):
+            continue
+        try:
+            tree = ast.parse(textwrap_dedent(inspect.getsource(k)))
+        except (OSError, TypeError, SyntaxError):
+            continue
+        for fn in ast.walk(tree):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or not fn.args.args:
+                continue
+            me = fn.args.args[0].arg
+            for node in ast.walk(fn):
+                targets = node.targets if isinstance(node, ast.Assign) else \
+                    [node.target] if isinstance(node, (ast.AugAssign, ast.AnnAssign)) else []
+                for t in targets:
+                    for x in ast.walk(t):
+                        if isinstance(x, ast.Attribute) and isinstance(x.value, ast.Name) and x.value.id == me:
+                            names.add(x.attr)
+    got = _SDK_NAMES[cls] = frozenset(names)
+    return got
+
+
+def textwrap_dedent(src: str) -> str:
+    import textwrap
+
+    return textwrap.dedent(src)
+
+
+def _sdk_private() -> set:
+    if not _SDK_PRIVATE:
+        import pathlib
+        import re
+
+        import palladion
+
+        pats = (re.compile(r"\.(_\w+)\s*(?:[-+*/|&]?=)(?!=)"),
+                re.compile(r"__dict__\[\s*[\"'](\w+)[\"']\s*\]\s*=(?!=)"),
+                re.compile(r"(?:setattr|__setattr__)\(\s*[\w.]+\s*,\s*[\"'](\w+)[\"']"))
+        out: set = set()
+        for f in pathlib.Path(palladion.__file__).parent.rglob("*.py"):
+            if "tests" in f.parts:
+                continue
+            text = f.read_text(encoding="utf-8")
+            for pat in pats:
+                out.update(n for n in pat.findall(text) if n.startswith("_") and not n.startswith("__"))
+        _SDK_PRIVATE.append(frozenset(out))
+    return set(_SDK_PRIVATE[0])
+
+
 def _bake_family():
+    from palladion.mobject.animate import VIEW_BOOKKEEPING, _family_ids, _View
+
     from . import updaters
 
     base = type(updaters._new_family())
 
     class BakeFamily(base):
-        """The views of one baked call: head 1's, made of a handle as it stands as itself."""
+        """The views of one baked call: head 1's, made of a handle as it stands as itself, and
+        what the author's code reaches through the handles (the module's `_redirecting`)."""
 
         def _make(self, real):
             with _original_class(real):
                 v = super()._make(real)
-            self.made.append((v, dict(v.__dict__)))
+            made = dict(v.__dict__)
+            self.made.append((v, made))
+            self.made_from[id(v)] = made
             return v
 
+        # -- the author's reads and writes of a handle ------------------------------------
+        def author_get(self, real, name: str, frame):
+            """A read by the author's code of `real`'s attribute `name`, in Python's order: a
+            descriptor that takes writes (the author's class's, run on the handle itself; the
+            SDK's, the view's: a property the call's edits feed), then the handle's own
+            dictionary (the author's state as the handle holds it, aliases and in-place edits
+            kept; the SDK's own state as the view holds it), then the class (the author's
+            methods bound to the handle itself, the SDK's to its view), then an author's
+            `__getattr__` on the handle. What the view gives as itself is the handle."""
+            if name == "node":
+                self.on_node(real, (frame.f_code.co_filename, frame.f_lineno))
+            cls = _ORIGINAL.get(type(real), type(real))
+            attr = _static(cls, name)
+            mine = attr is not _MISSING and _authors_class(_owner(cls, name))
+            if hasattr(type(attr), "__set__"):
+                return object.__getattribute__(real, name) if mine else self._viewed(real, name)
+            own = object.__getattribute__(real, "__dict__")
+            if name in own:
+                return self._viewed(real, name) if name in sdk_names(cls) else own[name]
+            if attr is not _MISSING:
+                return object.__getattribute__(real, name) if mine else self._viewed(real, name)
+            hook = _static(cls, "__getattr__")
+            if hook is not _MISSING and _authors_class(_owner(cls, "__getattr__")):
+                return hook(real, name)
+            return self._viewed(real, name)
+
+        def _viewed(self, real, name: str):
+            v = self.view(real)
+            got = getattr(v, name)
+            if got is v:
+                return real
+            if isinstance(got, types.MethodType) and got.__self__ is v:
+                meth = got
+
+                def handed(*args, **kwargs):
+                    out = meth(*args, **kwargs)
+                    return real if out is v else out
+
+                handed.__name__ = getattr(meth, "__name__", name)
+                handed.__doc__ = getattr(meth, "__doc__", None)
+                return handed
+            return got
+
+        def author_set(self, real, name: str, value, frame) -> None:
+            """A write by the author's code of `real`'s attribute `name`: through an author's
+            `__setattr__` or descriptor, on the handle itself; through the SDK's descriptor (a
+            property), on the view, an edit the call records; an attribute of the SDK's own
+            (`sdk_names`, or the SDK class's) is refused by name, since a write of it feeds
+            the frame through no edit the bake records; any other is the author's state, set
+            on the handle, and on its view as the view binds it, so the call's SDK code and
+            the next call both see it."""
+            if name == "node":
+                self.on_node(real, (frame.f_code.co_filename, frame.f_lineno))
+            cls = _ORIGINAL.get(type(real), type(real))
+            hook = _static(cls, "__setattr__")
+            if hook is not _MISSING and _authors_class(_owner(cls, "__setattr__")):
+                hook(real, name, value)
+                return
+            attr = _static(cls, name)
+            mine = attr is not _MISSING and _authors_class(_owner(cls, name))
+            if hasattr(type(attr), "__set__"):
+                if mine:
+                    attr.__set__(real, value)
+                else:
+                    setattr(self.view(real), name, value)
+                return
+            if name in sdk_names(cls) or (attr is not _MISSING and not mine):
+                who_ = getattr(_STEP, "who", None)
+                site = (frame.f_code.co_filename, frame.f_lineno)
+                raise UpdaterRefused(
+                    f"{who_() if who_ is not None else 'a baked call'} at {_where(site)} sets {name} on {real!r}, "
+                    "which the SDK keeps for the object itself; a bake records what the object's methods change, "
+                    "not a write of that state. Change the object through its methods, and keep the step's own "
+                    "state under a name of its own.")
+            object.__getattribute__(real, "__dict__")[name] = _unviewed(value)
+            v = self.view(real)
+            with _original_class(real):
+                bound = self._rebound(_unviewed(value), None if not name.startswith("_") else _family_ids(real))
+            v.__dict__[name] = bound
+            self.made_from.setdefault(id(v), {})[name] = bound
+
+        def check_entry(self, real, frame) -> None:
+            """SDK code reached `real` while a call runs: allowed where the author's code
+            entered the SDK through a view (a method of the handle, which the handle gives as
+            its view's) or through a special method (`for x in m`, `m[0]`, `m == d`), or
+            where no author's code is running (the bake's own work). Refused by name where
+            the author entered it on the handle itself, through a method taken from the
+            handle outside the call (bound before the timeline, or called on its class) or a
+            function given the handle: it would read the handle's state as the compile holds
+            it, not the frame's."""
+            base = getattr(_CALL, "base", None)
+            if base is None:  # no author's code is running: the bake's own work
+                return
+            entry, g = None, frame
+            while g is not None and g is not base and _internal_file(g.f_code.co_filename):
+                if g.f_code.co_filename == __file__:  # the bake's own frames (a monitor, a handed method)
+                    return
+                entry, g = g, g.f_back
+            if g is None or entry is None:
+                return
+            co = entry.f_code
+            if co.co_name.startswith("__") and co.co_name.endswith("__"):
+                return
+            first = entry.f_locals.get(co.co_varnames[0], None) if co.co_argcount else None
+            if isinstance(first, _View):
+                return
+            who_ = getattr(_STEP, "who", None)
+            who = who_() if who_ is not None else "a baked call"
+            site = (g.f_code.co_filename, g.f_lineno) if g is not base else _site(getattr(_STEP, "fn", None))
+            if first is real:
+                raise UpdaterRefused(
+                    f"{who} at {_where(site)} reads {real!r} through {co.co_name}, a method taken from it outside "
+                    "the call (bound before the scene ran, called on its class, or reached through super()), which "
+                    "reads the object as the compile holds it, not as the frame has it. Call the method on the "
+                    "object inside the updater.")
+            raise UpdaterRefused(
+                f"{who} at {_where(site)} passes {real!r} to {co.co_qualname}, which reads the object as the "
+                "compile holds it, not as the frame has it.")
+
         def on_node(self, real, site):
-            """The author's code reached the node behind a view: a bake records what the
+            """The author's code reached the node behind a handle: a bake records what the
             object's methods change, and the node holds the compile's values, not the frame's,
             so a read of it is stale and a write of it is lost. Refused by name."""
             who = getattr(_STEP, "fn", None)
@@ -509,9 +903,27 @@ def _bake_family():
         def __init__(self):
             super().__init__()
             self.made: list = []  # (view, its attributes as made): what the call sets on a handle
-            self.captured: set = set()  # ids of the real handles the author's code reached itself
+            self.made_from: dict = {}  # id(view) -> its attributes as made, as the author's writes keep them
 
     return BakeFamily
+
+
+def _internal_file(f: str) -> bool:
+    from .updaters import _internal
+
+    return _internal(f)
+
+
+def _author(fn) -> bool:
+    """Whether `fn` is the author's code, which takes the object itself (a functools.partial
+    as the function it wraps)."""
+    import functools
+
+    from .updaters import _author as author
+
+    while isinstance(fn, functools.partial):
+        fn = fn.func
+    return author(getattr(fn, "__func__", fn))
 
 
 _FAMILY = None
@@ -535,7 +947,6 @@ class Builder:
         # called with `(id(node), prop) -> node` for what a call wrote, before its values are
         # taken (the loop's refusals that hold whatever the values are)
         self.targets = targets
-        self.captured: frozenset = frozenset()
 
     def call(self, handle, steps, frame: int) -> dict:
         """Runs `steps`, each `(fn, dt)` (`dt` None for an updater that takes none), in order on
@@ -546,19 +957,24 @@ class Builder:
         who = [None]
         _CALL.family = fam
         try:
-            with running.concrete(reads), _guards(lambda: _updater_name(who[0])):
-                arg = fam.view(handle)
+            with _redirected([handle]), running.concrete(reads), _guards(lambda: _updater_name(who[0])):
                 for fn, dt in steps:
                     who[0] = fn
                     _STEP.fn = fn
-                    if dt is None:
-                        fn(arg)
-                    else:
-                        fn(arg, dt)
+                    # the object itself, Manim's argument, whose methods run on its view; an
+                    # updater of the SDK's own (a bound method, `f_always`'s) takes the view
+                    arg = handle if _author(fn) else fam.view(handle)
+                    _CALL.base = sys._getframe()
+                    try:
+                        if dt is None:
+                            fn(arg)
+                        else:
+                            fn(arg, dt)
+                    finally:
+                        _CALL.base = None
         finally:
             _CALL.family = None
             _STEP.fn = None
-        self.captured = frozenset(fam.captured)
         if self.targets is not None:
             self.targets({(id(c.node), c.prop): c.node for _, changes in _changes(fam) for c in changes}, who[0])
         return _written(fam, reads, who[0], frame)
@@ -571,7 +987,11 @@ class Builder:
         _CALL.family = fam
         try:
             with running.concrete(reads), _guards(lambda: item._text()):
-                item.fn(*item.args, **item.kwargs)
+                _CALL.base = sys._getframe()
+                try:
+                    item.fn(*item.args, **item.kwargs)
+                finally:
+                    _CALL.base = None
         finally:
             _CALL.family = None
         for v, changes in _changes(fam):
@@ -683,9 +1103,10 @@ def _guards(who):
 
     from .updaters import _internal
 
-    saved = [(Mobject, "__init__"), (Mobject, "copy"), (Mobject, "add"), (Mobject, "add_to_back"),
-             (Mobject, "remove"), (Scene, "add"), (Scene, "remove"), (Item, "__init__")]
-    real = {(c, n): c.__dict__[n] for c, n in saved}
+    saved = [(Mobject, "__init__"), (Mobject, "copy"), (Mobject, "deepcopy"), (Mobject, "__deepcopy__"),
+             (Mobject, "__copy__"), (Mobject, "__reduce_ex__"), (Mobject, "__reduce__"), (Mobject, "add"),
+             (Mobject, "add_to_back"), (Mobject, "remove"), (Scene, "add"), (Scene, "remove"), (Item, "__init__")]
+    real = {(c, n): c.__dict__.get(n, _MISSING) for c, n in saved}
 
     def refuse(what):
         site = _author_site()
@@ -694,10 +1115,14 @@ def _guards(who):
                           "has a fixed set of nodes.", site)
 
     def made(self, *args, **kwargs):
-        refuse(f"makes a {type(self).__name__}")
+        refuse(f"makes a {class_name(self)}")
+
+    def class_name(self) -> str:  # the author's class, of a view or a stood-in handle
+        real = self.__dict__.get("_real", self)
+        return _ORIGINAL.get(type(real), type(real)).__name__
 
     def copied(self, *args, **kwargs):
-        refuse(f"makes a copy of {type(self).__name__}")
+        refuse(f"makes a copy of {class_name(self)}")
 
     def membership(name, verb):
         orig = real[(Mobject, name)]
@@ -738,8 +1163,12 @@ def _guards(who):
         return _diagnostic("BAKE_MAKES_MOBJECT", f"{who()} at {_where(site) if site else 'an unknown line'} {what} "
                            "while it steps; a package has a fixed set of nodes.", site)
 
+    def reduced(self, *args, **kwargs):  # copy.copy, copy.deepcopy's fallback, pickle
+        refuse(f"makes a copy of {class_name(self)}")
+
     A._membership = view_membership
-    Mobject.__init__, Mobject.copy = made, copied
+    Mobject.__init__, Mobject.copy, Mobject.deepcopy, Mobject.__deepcopy__ = made, copied, copied, copied
+    Mobject.__copy__, Mobject.__reduce_ex__, Mobject.__reduce__ = copied, reduced, reduced
     Mobject.add, Mobject.add_to_back, Mobject.remove = (membership("add", "adds"), membership("add_to_back", "adds"),
                                                         membership("remove", "removes"))
     Scene.add, Scene.remove = listed("add", "adds"), listed("remove", "removes")
@@ -750,7 +1179,10 @@ def _guards(who):
             yield
     finally:
         for (c, n), f in real.items():
-            setattr(c, n, f)
+            if f is _MISSING:
+                delattr(c, n)
+            else:
+                setattr(c, n, f)
         A._membership = membership_error
         _STEP.who = None
 
@@ -837,20 +1269,28 @@ def _unplaced(what: str, cause) -> UpdaterRefused:
 
 class _Working:
     """The loop's working values (`running.Source`): each property a bake wrote, as numbers,
-    else its base where no clip other than the bake writes it at or before the frame; None
-    (it varies with time) otherwise."""
+    where no clip other than the bake writes it between that write and the frame (one does
+    across the gap between two windows of its updaters: an animation, an instant edit); else
+    its base where no such clip writes it at or before the frame; None (it varies with time)
+    otherwise."""
 
     def __init__(self, compiler):
         self.compiler = compiler
         self.values: dict = {}  # (id(node), prop) -> components
+        self.last: dict = {}  # (id(node), prop) -> the frame of the bake's last write of it
         self.frame = 0
         self._first: dict = {}  # (id(node), prop) -> the first frame a clip other than the bake writes it
+        self._spans: dict = {}  # (id(node), prop) -> the frames of each clip other than the bake's
+
+    def write(self, node, prop: str, value: tuple, frame: int) -> None:
+        key = (id(node), prop)
+        self.values[key], self.last[key] = value, frame
 
     def read(self, node, prop: str):
         key = (id(node), prop)
         got = self.values.get(key)
         if got is not None:
-            return got
+            return None if self._written_between(node, prop, self.last[key], self.frame) else got
         if self._first_clip(node, prop) <= self.frame:
             return None
         b = node.base(prop)
@@ -868,6 +1308,19 @@ class _Working:
             out.append(float(c))
         return tuple(out)
 
+    def _written_between(self, node, prop: str, last: int, frame: int) -> bool:
+        """Whether a clip other than the bake writes `prop` of `node` at a frame strictly between
+        the bake's last write, at `last`, and `frame` (a clip that meets either end overlaps a
+        window of the bake, the two writers' refusal, `_Loop._first_write`)."""
+        if frame - last < 2:
+            return False
+        key = (id(node), prop)
+        spans = self._spans.get(key)
+        if spans is None:
+            spans = self._spans[key] = [_frames(self.compiler, c.interval, _clip_text(c, node))
+                                        for c in node.clips(prop)]
+        return any(a <= frame - 1 and b >= last + 1 for a, b in spans)
+
     def _first_clip(self, node, prop: str) -> float:
         key = (id(node), prop)
         got = self._first.get(key)
@@ -877,6 +1330,19 @@ class _Working:
                 got = min(got, _frames(self.compiler, c.interval, _clip_text(c, node))[0])
             self._first[key] = got
         return got
+
+
+def _run_frames(p: _Plan, i: int):
+    """Run `i`'s first and last frame: its window cut to the lists on the default clock
+    (`_Plan.cuts`; None where it is on none), its solved frames under Manim's clock."""
+    sched, run = p.sched, p.runs[i]
+    if p.cuts is None:
+        return sched.frames(run)
+    got = p.cuts[i]
+    if got is None:
+        return None
+    sched.compiler.require_solve()
+    return sched._frame_of(got[0]), sched._frame_of(got[1])
 
 
 class _Loop:
@@ -892,24 +1358,26 @@ class _Loop:
         self.writers: dict = {}  # (id(node), prop) -> {run index}
         self.sites: dict = {}  # (id(node), prop) -> the last writer's site
         self.overlaps: dict = {}  # (id(node), prop) -> (frame, refusal): another clip writes it there
+        self.window_of: dict = {}  # (id(node), prop) -> the window of the run that last wrote it
 
     def run(self) -> Samples:
         p, sched = self.p, self.p.sched
         index = self.index = {id(r): i for i, r in enumerate(p.runs)}
-        self.frames = [sched.frames(r) for r in p.runs]
+        self.frames = [_run_frames(p, i) for i in range(len(p.runs))]
+        windows = None if p.cuts is None else {id(r): self.frames[i] for i, r in enumerate(p.runs)}
         self.held = {i: self._held(r) for i, r in enumerate(p.runs)}
         self.plays = self._plays()
         dos = {}
         for d in p.dos:
             dos.setdefault(_frames(self.compiler, d, f"{d._text()} at {_where(d.site)}")[0], []).append(d)
-        last = max([f1 for _, f1 in self.frames] + list(dos), default=0)
+        last = max([w[1] for w in self.frames if w is not None] + list(dos), default=0)
         fam = [x for h in p.handles for x in h.get_family()]
         self.pending = {id(x): list(pending_calls(x)) for x in fam if pending_calls(x)}
         self.made_at_line = {id(x): [fn for _, fn in made_at_the_line(x)] for x in fam if made_at_the_line(x)}
         with _redirected(p.handles):
             for k in range(last + 1):
                 self.working.frame = k
-                calls = [rc for rc in sched.frame_calls(k) if self._due(rc[1])]
+                calls = [rc for rc in sched.frame_calls(k, windows) if self._due(rc[1])]
                 cut = next((j for j, (_, c) in enumerate(calls)
                             if c.side == "after" or c.phase == "first_frame"), len(calls))
                 self._calls(calls[:cut], index, k)
@@ -980,9 +1448,11 @@ class _Loop:
                 if id(node) not in self.p.nodes:
                     raise UpdaterRefused(f"{_updater_name(steps[0][0])} writes {key[1]} of {_node_text(node)}, a node "
                                          "on no tree the compile writes, so nothing draws it.")
-                if key not in self.working.values:
-                    self._first_write(node, key, k, steps[0][0], self.frames[index[id(run)]])
-                self.working.values[key] = value
+                window = self.frames[index[id(run)]]
+                if self.window_of.get(key) != window:  # its first write in this window: checked anew
+                    self._first_write(node, key, k, steps[0][0], window)
+                    self.window_of[key] = window
+                self.working.write(node, key[1], value, k)
                 self.writers.setdefault(key, set()).add(index[id(run)])
                 self.sites[key] = _site(steps[-1][0])
 
@@ -1094,15 +1564,14 @@ class _Loop:
 
     def _refuse_live_object(self, targets, run, fn, k: int) -> None:
         """A write by a baked call, at frame `k`, of a node a play animates over frames that hold
-        `k`, made by a path other than the call's argument (the real object through a captured
-        name, or another object's node): Manim's play rewrites the object from its copies in
-        that frame, so the release draws the play's value, not the write. Refused by name,
-        facts only (`BAKE_LIVE_OBJECT_WRITE`); a write that reaches the play's copies through
-        the argument is not this refusal's (the hold's, while the bake draws no copies)."""
+        `k`, made by another object's updater: Manim's play rewrites the object from its copies
+        in that frame, so the release draws the play's value, not the write. Refused by name,
+        facts only (`BAKE_LIVE_OBJECT_WRITE`). A write of the call's own object, by any name
+        (the argument is the object itself), is the hold's refusal while the bake draws no
+        copies (`_refuse_held`)."""
         if not self.plays or not targets:
             return
-        own = {id(x.node) for x in run.handle.get_family() if getattr(x, "node", None) is not None
-               and id(x) not in self.builder.captured}
+        own = {id(x.node) for x in run.handle.get_family() if getattr(x, "node", None) is not None}
         for (nid, prop), node in targets.items():
             if self._argument_reaches(node, own):
                 continue
@@ -1126,12 +1595,6 @@ class _Loop:
         return False
 
     def _path(self, node, run) -> str:
-        fam = {id(x.node) for x in run.handle.get_family() if getattr(x, "node", None) is not None}
-        n = node
-        while n is not None:
-            if id(n) in fam:
-                return "the real object, not its argument"
-            n = n.parent
         return f"another object's updater (it is called on {run.handle!r})"
 
     def _samples(self) -> Samples:
@@ -1173,7 +1636,12 @@ def _play(compiler, p: _Plan) -> None:
     own: set = set()  # the clips this playback writes: not a body item's
     for t in p.samples.tracks:
         a, b = runs[t.start], runs[t.end]
-        f0, f1 = sched.frames(a)[0], sched.frames(b)[1]
+        wa, wb = _run_frames(p, t.start), _run_frames(p, t.end)
+        if wa is None or wb is None:
+            raise UpdaterRefused(f"the samples of {t.prop} of node {t.node} were recorded over frames {t.frames[0]} to "
+                                 f"{t.frames[1]}, where this compile finds the updater's object on none of the scene's "
+                                 "lists: the two runs of the script differ.")
+        f0, f1 = wa[0], wb[1]
         if (f0, f1) != tuple(t.frames):
             raise UpdaterRefused(f"the samples of {t.prop} of node {t.node} were recorded over frames {t.frames[0]} to "
                                  f"{t.frames[1]}, and this compile solves {f0} to {f1}: the two runs of the script "
@@ -1181,7 +1649,9 @@ def _play(compiler, p: _Plan) -> None:
         node = p.by_index[t.node]
         fn = a.entries[0][1]
         site = t.site
-        iv = _span(compiler, sched.clock, a.start, b.end, fn)
+        pa = a.start if p.cuts is None else p.cuts[t.start][0]
+        pb = b.end if p.cuts is None else p.cuts[t.end][1]
+        iv = _span(compiler, sched.clock, pa, pb, fn)
         if not _refuse_first_conflict(compiler, node, t, f0, a, own):  # an equal write there is the instant
             own.add(id(_instant(compiler, node, t.prop, t.values[0], iv, site)))
         n = f1 - f0

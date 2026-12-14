@@ -1,0 +1,728 @@
+"""The bake's calls and call environment against the release's (M1's page, sections 1a and
+4): each scene here is one the bake once built to a frame other than Manim's, or one it
+built where a refusal stood. Each is now built as Manim draws it or refused by name, beside
+a nearby scene that builds.
+
+The loop reads the build's solve, and the built package is evaluated frame by frame
+(`golden.Evaluated`): both need `pld-ir`."""
+
+from __future__ import annotations
+
+import copy
+import functools
+import pickle
+import random
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from palladion import Add, AddUpdater, Dot, RemoveUpdater, SuspendUpdating, VGroup, VMobject
+from palladion.animation import bake
+from palladion.animation.do import Do
+from palladion.animation.updaters import UpdaterRefused
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.theme import constants as C
+from palladion.timeline import Scene, Sequential, Wait
+
+from . import golden
+from .test_bake import _Fixed, baked, dot, scene
+
+FPS = 10
+# the code of the bake's refusal of a read that varies with time (one place to change it)
+ANIMATED_READ = "TIME_VARYING_READ"
+
+
+def xs(got, key="translation"):
+    """The samples of the scene's one baked track of `key`, component 0."""
+    (t,) = [t for t in got.tracks if t.prop == key]
+    return t.frames, [v[0] for v in t.values]
+
+
+def shift_right(m, dt):
+    m.shift(C.RIGHT * dt)
+
+
+# -- the scene's lists: an updater runs only while its object is on them -------------------------
+
+def test_an_updater_of_an_object_not_yet_on_the_scene_is_not_called(pld_ir, tmp_path):
+    """Manim calls no updater of an object off the scene's lists: removed before the object
+    comes on, the updater never runs, and the object enters where it was made."""
+    d = dot("d")
+
+    def to_three(m):
+        m.set_x(3.0)
+
+    d.add_updater(to_three)
+    s = Scene(fps=FPS)
+    s.timeline = Sequential(Wait(1), RemoveUpdater(d, to_three), Add(d, run_time=1))
+    with bake.forced(s):
+        got = baked(s)
+        ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert got.tracks == ()
+    assert [ev.prop("d", "translation", k)[0] for k in (10, 15, 20)] == [0.0, 0.0, 0.0]
+
+
+def test_the_same_updater_of_an_object_on_the_scene_runs(pld_ir, tmp_path):
+    d = dot("d")
+
+    def to_three(m):
+        m.set_x(3.0)
+
+    d.add_updater(to_three)
+    s = scene(d, timeline=Sequential(Wait(1), RemoveUpdater(d, to_three), Wait(1)))
+    with bake.forced(s):
+        got = baked(s)
+        ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert xs(got) == ((0, 10), [3.0] * 11)
+    assert [ev.prop("d", "translation", k)[0] for k in (0, 10, 20)] == [3.0, 3.0, 3.0]
+
+
+def test_an_updater_runs_from_the_frame_its_object_comes_on(pld_ir):
+    """An object that comes on partway through its updater's window is stepped from there:
+    the release's stateful count starts where the object enters."""
+    st = SimpleNamespace(k=0)
+
+    def count(m):
+        st.k += 1
+        m.set_x(0.1 * st.k)
+
+    d = dot("d")
+    d.add_updater(count)
+    s = Scene(fps=FPS)
+    s.timeline = Sequential(Wait(0.3), Add(d), Wait(0.3))
+    with bake.forced(s):
+        got = baked(s)
+    frames, values = xs(got)
+    assert frames[0] == 3 and values[0] == pytest.approx(0.1)
+
+
+# -- an ancestor whose own updating is suspended -------------------------------------------------
+
+_BLOCKED = (r"is under <VGroup.*>, whose own updating the suspend_updating at test_bake_faithful\.py:\d+ leaves "
+            r"suspended: Manim's update of <VGroup.*> returns before it reaches <Dot key='c'>")
+
+
+@pytest.mark.parametrize("clock", ["exact", "manim"])
+def test_an_updater_under_an_ancestor_suspended_alone_is_refused(pld_ir, clock):
+    c = dot("c")
+    a = VGroup(c)
+    c.add_updater(shift_right)
+    a.suspend_updating(recursive=False)
+    s = Scene(fps=FPS, frame_clock=clock)
+    s.add(a)
+    s.timeline = Sequential(Wait(0.3))
+    with bake.forced(s), pytest.raises(UpdaterRefused, match=_BLOCKED):
+        bake.record(s)
+
+
+@pytest.mark.parametrize("clock", ["exact", "manim"])
+def test_a_suspend_updating_item_on_an_ancestor_alone_is_refused(pld_ir, clock):
+    c = dot("c")
+    a = VGroup(c)
+    c.add_updater(shift_right)
+    s = Scene(fps=FPS, frame_clock=clock)
+    s.add(a)
+    s.timeline = Sequential(Wait(0.1), SuspendUpdating(a, recursive=False), Wait(0.2))
+    with bake.forced(s), pytest.raises(UpdaterRefused, match=r"SuspendUpdating\(<VGroup.*>\) at test_bake_faithful"
+                                                             r"\.py:\d+ suspends <VGroup.*>'s own updating alone, "
+                                                             r"and <Dot key='c'> under it has an updater"):
+        bake.record(s)
+
+
+@pytest.mark.parametrize("clock", ["exact", "manim"])
+def test_the_family_suspended_together_builds(pld_ir, clock):
+    c = dot("c")
+    a = VGroup(c)
+    c.add_updater(shift_right)
+    a.suspend_updating()
+    s = Scene(fps=FPS, frame_clock=clock)
+    s.add(a)
+    s.timeline = Sequential(Wait(0.3))
+    with bake.forced(s):
+        got = baked(s)
+        s.to_wire()
+    assert got.tracks == ()
+
+
+# -- a working value across two windows -------------------------------------------------------------
+
+def _two_windows(gap):
+    d = dot("d")
+    d.add_updater(shift_right)
+    s = scene(d, timeline=Sequential(Wait(0.2), RemoveUpdater(d, shift_right), Wait(0.1), gap(d),
+                                     AddUpdater(d, shift_right), Wait(0.2)))
+    return s
+
+
+def test_a_relative_step_after_an_animation_of_its_property_between_windows_is_refused(pld_ir):
+    s = _two_windows(lambda d: d.animate(run_time=0.2).shift(C.RIGHT))
+    with bake.forced(s), pytest.raises(DiagnosticError, match=ANIMATED_READ):
+        bake.record(s)
+
+
+def test_the_same_windows_around_an_animation_of_another_property_build(pld_ir, tmp_path):
+    s = _two_windows(lambda d: d.animate(run_time=0.2).set_fill(opacity=0.2))
+    with bake.forced(s):
+        got = baked(s)
+        ev = golden.Evaluated(pld_ir, s, tmp_path)
+    xt = sorted((t.frames, [v[0] for v in t.values]) for t in got.tracks if t.prop == "translation")
+    assert [f for f, _ in xt] == [(0, 2), (5, 7)]
+    assert xt[0][1] == pytest.approx([0.0, 0.1, 0.2]) and xt[1][1] == pytest.approx([0.2, 0.3, 0.4])
+    assert ev.prop("d", "translation", 7)[0] == pytest.approx(0.4)
+
+
+def test_a_second_window_an_animation_of_its_property_overlaps_is_refused(pld_ir):
+    d = dot("d")
+    d.add_updater(shift_right)
+    s = scene(d, timeline=Sequential(Wait(0.2), RemoveUpdater(d, shift_right), Wait(0.1),
+                                     AddUpdater(d, shift_right), d.animate(run_time=0.2).shift(C.UP)))
+    with bake.forced(s), pytest.raises(UpdaterRefused, match="two writers of one property in one frame"):
+        bake.record(s)
+
+
+# -- the author's objects: state, saved methods, identity ---------------------------------------
+
+def test_a_list_kept_on_the_object_is_the_objects_own(pld_ir):
+    d = dot("d")
+    d.history = []
+    alias = d.history
+
+    def step(m, dt):
+        m.history.append(dt)
+        m.set_x(float(len(m.history)))
+
+    d.add_updater(step)
+    s = scene(d, timeline=Sequential(Wait(0.3)))
+    got = baked(s)
+    assert xs(got) == ((0, 3), [1.0, 2.0, 3.0, 4.0])
+    assert d.history is alias and len(alias) == 4
+
+
+def test_a_private_number_rebound_on_the_object_is_kept(pld_ir):
+    d = dot("d")
+    d._age = 0
+
+    def step(m):
+        m._age += 1
+        m.set_x(float(m._age))
+
+    d.add_updater(step)
+    s = scene(d, timeline=Sequential(Wait(0.3)))
+    with bake.forced(s):
+        got = baked(s)
+    assert xs(got) == ((0, 3), [1.0, 2.0, 3.0, 4.0])
+    assert d._age == 4
+
+
+_SAVED = (r"the updater halve at test_bake_faithful\.py:\d+ reads <Dot key='d'> through get_fill_opacity, a method "
+          r"taken from it outside the call")
+
+
+def test_a_getter_saved_before_the_timeline_is_refused(pld_ir):
+    d = dot("d")
+    read = d.get_fill_opacity
+
+    def halve(m):
+        m.set_fill(opacity=read() / 2)
+
+    d.add_updater(halve)
+    s = scene(d, timeline=Sequential(Wait(0.3)))
+    with bake.forced(s), pytest.raises(UpdaterRefused, match=_SAVED):
+        bake.record(s)
+
+
+def test_a_getter_saved_before_the_timeline_is_refused_whatever_the_source():
+    d = dot("d")
+    read = d.get_fill_opacity
+
+    def halve(m):
+        m.set_fill(opacity=read() / 2)
+
+    with bake._redirected([d]), pytest.raises(UpdaterRefused, match=_SAVED):
+        bake.Builder(_Fixed({("d", "fill_opacity"): (0.8,)})).call(d, [(halve, None)], 0)
+
+
+def test_the_getter_called_on_the_object_reads_the_source():
+    d = dot("d")
+
+    def halve(m):
+        m.set_fill(opacity=d.get_fill_opacity() / 2)
+
+    with bake._redirected([d]):
+        writes = bake.Builder(_Fixed({("d", "fill_opacity"): (0.8,)})).call(d, [(halve, None)], 0)
+    assert writes[(id(d.node), "fill_opacity")][1] == (0.4,)
+
+
+def test_the_getter_called_on_the_object_builds(pld_ir, tmp_path):
+    d = dot("d")
+
+    def halve(m):
+        m.set_fill(opacity=d.get_fill_opacity() / 2)
+
+    d.add_updater(halve)
+    s = scene(d, timeline=Sequential(Wait(0.3)))
+    with bake.forced(s):
+        got = baked(s)
+    assert xs(got, "fill_opacity") == ((0, 3), [0.5, 0.25, 0.125, 0.0625])
+
+
+def test_the_argument_is_the_object_itself(pld_ir):
+    d = dot("d")
+
+    def place(m):
+        m.set_x(1.0 if m is d else -1.0)
+
+    d.add_updater(place)
+    s = scene(d, timeline=Sequential(Wait(0.2)))
+    with bake.forced(s):
+        got = baked(s)
+    assert xs(got) == ((0, 2), [1.0, 1.0, 1.0])
+
+
+def test_a_step_that_reaches_its_objects_node_through_a_captured_name_is_refused(pld_ir):
+    d = dot("d")
+
+    def move(m):
+        d.node.translation = (1.0, 0.0, 0.0)
+
+    d.add_updater(move)
+    s = scene(d, timeline=Sequential(Wait(0.2)))
+    with bake.forced(s), pytest.raises(UpdaterRefused, match="reaches the node behind <Dot key='d'>"):
+        bake.record(s)
+
+
+# -- the calls Manim makes once, at an item's instant -----------------------------------------------
+
+def _stateful():
+    st = SimpleNamespace(k=0)
+
+    def count(m):
+        st.k += 1
+        m.set_x(0.1 * st.k)
+
+    return count
+
+
+_CALL_UPDATER = (r"AddUpdater\(<Dot key='d'>, count, call_updater=True\) at test_bake_faithful\.py:\d+: Manim calls "
+                 r"the updater count once when it is attached, a zero step between two plays, which the default "
+                 r"clock does not make\. Write AddUpdater\(<Dot key='d'>, count\) without call_updater=True\.$")
+
+
+def test_call_updater_on_the_default_clock_is_refused_in_a_bake_scene(pld_ir):
+    d = dot("d")
+    count = _stateful()
+    s = scene(d, timeline=Sequential(Wait(0.2), AddUpdater(d, count, call_updater=True), Wait(0.2)))
+    with pytest.raises(UpdaterRefused, match=_CALL_UPDATER):
+        bake.record(s)
+
+
+def test_call_updater_on_the_default_clock_is_refused_beside_a_do(pld_ir):
+    d = dot("d")
+    count = _stateful()
+    s = scene(d, timeline=Sequential(Wait(0.2), AddUpdater(d, count, call_updater=True), Do(lambda: None),
+                                     Wait(0.2)))
+    with pytest.raises(UpdaterRefused, match=_CALL_UPDATER):
+        bake.record(s)
+
+
+def test_the_item_without_call_updater_bakes(pld_ir):
+    d = dot("d")
+    count = _stateful()
+    s = scene(d, timeline=Sequential(Wait(0.2), AddUpdater(d, count), Wait(0.2)))
+    got = baked(s)
+    assert xs(got) == ((2, 4), pytest.approx([0.1, 0.2, 0.3]))
+
+
+_NO_FRAMES = (r"AddUpdater\(<Dot key='d'>, to_three, call_updater=True\) at test_bake_faithful\.py:\d+: Manim calls "
+              r"the updater to_three once there, at frame 2, and it runs no frame of its own after that call \(it "
+              r"is removed or suspended first\), so a bake has no samples to hold what the call writes\.")
+
+
+def _to_three(m):
+    m.set_x(3.0)
+
+
+_to_three.__name__ = "to_three"
+
+
+def test_call_updater_with_no_frames_of_its_own_on_the_frame_clock_is_refused(pld_ir):
+    d = dot("d")
+    d.add_updater(_stateful())
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(d)
+    s.timeline = Sequential(Wait(0.2), AddUpdater(d, _to_three, call_updater=True), RemoveUpdater(d, _to_three),
+                            Wait(0.2))
+    with bake.forced(s), pytest.raises(UpdaterRefused, match=_NO_FRAMES):
+        bake.record(s)
+
+
+def test_call_updater_while_suspended_on_the_frame_clock_is_refused(pld_ir):
+    d = dot("d")
+    d.add_updater(_stateful())
+    d.suspend_updating()
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(d)
+    s.timeline = Sequential(Wait(0.2), AddUpdater(d, _to_three, call_updater=True), Wait(0.2))
+    with bake.forced(s), pytest.raises(UpdaterRefused, match=_NO_FRAMES):
+        bake.record(s)
+
+
+def test_call_updater_whose_updater_runs_after_it_on_the_frame_clock_builds(pld_ir):
+    d = dot("d")
+    d.add_updater(_stateful())
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(d)
+    s.timeline = Sequential(Wait(0.2), AddUpdater(d, _to_three, call_updater=True), Wait(0.2))
+    with bake.forced(s):
+        baked(s)
+        s.to_wire()
+
+
+# -- a recursive resume before the timeline: Manim's order -------------------------------------------
+
+def _resumed(clock):
+    ticks = []
+    p, c = dot("p"), dot("c", 1.0)
+    p.add(c)
+
+    def tick(m):
+        ticks.append(len(ticks))
+
+    def shade(m):
+        m.set_fill(opacity=0.5 if ticks else 1.0, family=False)
+
+    c.add_updater(tick)
+    p.add_updater(shade)
+    p.suspend_updating()
+    p.resume_updating()
+    s = Scene(fps=FPS, frame_clock=clock)
+    s.add(p)
+    s.timeline = Sequential(Wait(0.2))
+    return s, p, ticks
+
+
+def test_a_recursive_resume_at_the_line_calls_members_first_as_manim_does(pld_ir, tmp_path):
+    s, p, ticks = _resumed("manim")
+    assert ticks == [0, 1]  # Manim's order: the member, then the object, then the member again
+    assert p.node.base("fill_opacity") == 0.5
+    with bake.forced(s):
+        baked(s)
+        ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert ev.prop("p", "fill_opacity", 0)[0] == 0.5
+
+
+def test_the_line_calls_of_a_recursive_resume_follow_manims_order(pld_ir, monkeypatch):
+    """The default clock's frame-0 calls at the line, which the loop matches against those the
+    line made: the member, the object, the member again."""
+    from palladion.animation.schedule import Schedule
+
+    s, p, _ = _resumed("exact")
+    c = p.submobjects[0]
+    seen = []
+    real = Schedule._line_calls
+
+    def line_calls(self):
+        out = real(self)
+        seen.append([id(call.bound) for _, call in out])
+        return out
+
+    monkeypatch.setattr(Schedule, "_line_calls", line_calls)
+    with bake.forced(s):
+        bake.record(s)
+    assert seen and seen[0] == [id(c), id(p), id(c)]
+
+
+# -- generators and copies -----------------------------------------------------------------------
+
+@pytest.mark.parametrize("make", [
+    lambda: functools.partial(random.Random, None),
+    lambda: functools.partial(random.Random),
+    lambda: functools.partial(np.random.default_rng, seed=None),
+    lambda: functools.partial(np.random.default_rng, None),
+    lambda: functools.partial(functools.partial(np.random.default_rng), seed=None),
+], ids=["random-none", "random-bare", "numpy-kw-none", "numpy-none", "nested"])
+def test_a_partial_that_makes_an_unseeded_generator_is_refused(pld_ir, make):
+    rng = make()
+
+    def jitter(m):
+        g = rng()
+        m.set_x(0.0 * g.random())
+
+    d = dot("d")
+    d.add_updater(jitter)
+    s = scene(d, timeline=Sequential(Wait(0.2)))
+    with bake.forced(s), pytest.raises(DiagnosticError, match="BAKE_UNSEEDED_GENERATOR"):
+        bake.record(s)
+
+
+@pytest.mark.parametrize("call", [lambda: random.Random(x=None), lambda: np.random.default_rng(seed=None)],
+                         ids=["random", "numpy"])
+def test_a_seed_keyword_that_is_none_is_refused(pld_ir, call):
+    def jitter(m):
+        g = call()
+        m.set_x(0.0 * g.random())
+
+    d = dot("d")
+    d.add_updater(jitter)
+    s = scene(d, timeline=Sequential(Wait(0.2)))
+    with bake.forced(s), pytest.raises(DiagnosticError, match="BAKE_UNSEEDED_GENERATOR"):
+        bake.record(s)
+
+
+@pytest.mark.parametrize("make", [
+    lambda: functools.partial(random.Random, 7),
+    lambda: functools.partial(np.random.default_rng, seed=7),
+    lambda: (lambda: random.Random(x=7)),
+    lambda: (lambda: np.random.default_rng(seed=7)),
+], ids=["random", "numpy-kw", "random-kw", "numpy-call-kw"])
+def test_a_seeded_generator_builds(pld_ir, make):
+    rng = make()
+
+    def jitter(m):
+        g = rng()
+        m.set_x(0.1 * g.random())
+
+    d = dot("d")
+    d.add_updater(jitter)
+    s = scene(d, timeline=Sequential(Wait(0.2)))
+    with bake.forced(s):
+        baked(s)
+
+
+def test_a_do_that_deep_copies_a_mobject_is_refused(pld_ir):
+    d, template = dot("d"), dot("t")
+    d.add_updater(shift_right)
+    made = []
+    s = scene(d, template, timeline=Sequential(Wait(0.2), Do(lambda: made.append(copy.deepcopy(template))),
+                                               Wait(0.2)))
+    with pytest.raises(DiagnosticError, match="BAKE_MAKES_MOBJECT") as e:
+        bake.record(s)
+    assert "makes a copy of Dot" in str(e.value) and made == []
+
+
+@pytest.mark.parametrize("how", [copy.copy, copy.deepcopy], ids=["copy", "deepcopy"])
+def test_a_step_that_copies_a_mobject_with_the_copy_module_is_refused(pld_ir, how):
+    d = dot("d")
+    kept = []
+
+    def step(m):
+        kept.append(how(m))
+
+    d.add_updater(step)
+    s = scene(d, timeline=Sequential(Wait(0.2)))
+    with bake.forced(s), pytest.raises(DiagnosticError, match="BAKE_MAKES_MOBJECT"):
+        bake.record(s)
+
+
+def test_a_do_that_deep_copies_plain_state_builds(pld_ir):
+    d = dot("d")
+    d.add_updater(shift_right)
+    state = {"a": [1, 2]}
+    out = []
+    s = scene(d, timeline=Sequential(Wait(0.2), Do(lambda: out.append(copy.deepcopy(state))), Wait(0.2)))
+    baked(s)
+    assert out == [{"a": [1, 2]}]
+
+
+# -- a Do beside updaters that are no longer attached ---------------------------------------------
+
+_NO_UPDATER = r"changes nothing any updater of this scene reads at build, since the scene has none"
+
+
+def test_a_do_after_the_updaters_are_cleared_is_refused(pld_ir):
+    d = dot("d")
+    d.add_updater(shift_right)
+    d.clear_updaters()
+    s = scene(d, timeline=Sequential(Wait(0.2), Do(lambda: None), Wait(0.2)))
+    with pytest.raises(UpdaterRefused, match=_NO_UPDATER):
+        s.to_wire()
+
+
+def test_a_do_beside_only_a_suspend_item_is_refused(pld_ir):
+    d = dot("d")
+    s = scene(d, timeline=Sequential(Wait(0.2), SuspendUpdating(d), Do(lambda: None), Wait(0.2)))
+    with pytest.raises(UpdaterRefused, match=_NO_UPDATER):
+        s.to_wire()
+
+
+# -- the stand-in class: undone, invisible to the author, and the author's classes kept ---------
+
+def _keyed(cls, key="d"):
+    m = cls((0.0, 0.0, 0.0))
+    m.node.key = key
+    return m
+
+
+def test_the_stand_in_class_is_undone_after_a_refusal_and_after_an_authors_exception(pld_ir):
+    kept = []
+
+    def leaks(m):
+        kept.append(m)
+        m.my_note = "x"  # a write of its own, then a refusal
+        type(m)
+
+    d = dot("d")
+    d.add_updater(leaks)
+    s = scene(d, timeline=Sequential(Wait(0.2)))
+    with bake.forced(s), pytest.raises(UpdaterRefused, match="asks type"):
+        bake.record(s)
+    assert type(d) is Dot and d.__class__ is Dot and type(kept[0]) is Dot
+
+    class Boom(Exception):
+        pass
+
+    def raises(m):
+        kept.append(m)
+        raise Boom()
+
+    e = dot("e")
+    e.add_updater(raises)
+    s = scene(e, timeline=Sequential(Wait(0.2)))
+    with bake.forced(s), pytest.raises(Boom):
+        bake.record(s)
+    assert type(e) is Dot and type(kept[-1]) is Dot
+
+
+def test_an_updater_calling_another_on_the_same_object_leaves_its_class_its_own(pld_ir):
+    st = SimpleNamespace(k=0)
+
+    def inner(m):
+        st.k += 1
+        m.set_x(0.1 * st.k)
+
+    def outer(m):
+        inner(m)
+        inner(m)
+
+    d = dot("d")
+    d.add_updater(outer)
+    s = scene(d, timeline=Sequential(Wait(0.2)))
+    with bake.forced(s):
+        got = baked(s)
+    assert xs(got)[1] == pytest.approx([0.2, 0.4, 0.6])
+    assert type(d) is Dot
+
+
+def test_isinstance_and_class_hold_in_a_step(pld_ir):
+    seen = []
+
+    def look(m):
+        seen.append((isinstance(m, Dot), isinstance(m, VMobject), m.__class__ is Dot))
+        m.set_x(1.0)
+
+    d = dot("d")
+    d.add_updater(look)
+    s = scene(d, timeline=Sequential(Wait(0.1)))
+    with bake.forced(s):
+        baked(s)
+    assert seen and all(x == (True, True, True) for x in seen)
+
+
+@pytest.mark.parametrize("use", [lambda m: type(m) is Dot, lambda m: type(m)((0.0, 0.0, 0.0)),
+                                 lambda m: m.__class__((0.0, 0.0, 0.0))], ids=["is", "type-call", "class-call"])
+def test_type_of_the_object_in_a_step_is_refused_or_makes_nothing(pld_ir, use):
+    def step(m):
+        use(m)
+        m.set_x(1.0)
+
+    d = dot("d")
+    d.add_updater(step)
+    s = scene(d, timeline=Sequential(Wait(0.1)))
+    with bake.forced(s), pytest.raises((UpdaterRefused, DiagnosticError),
+                                       match=r"asks type\(\) of <Dot key='d'>|BAKE_MAKES_MOBJECT"):
+        bake.record(s)
+
+
+def test_isinstance_in_place_of_type_builds(pld_ir):
+    def step(m):
+        m.set_x(1.0 if isinstance(m, Dot) else -1.0)
+
+    d = dot("d")
+    d.add_updater(step)
+    s = scene(d, timeline=Sequential(Wait(0.1)))
+    with bake.forced(s):
+        assert xs(baked(s)) == ((0, 1), [1.0, 1.0])
+
+
+class Mover(Dot):
+    """An author's subclass with a property over its own state."""
+
+    @property
+    def speed(self):
+        return self._speed
+
+    @speed.setter
+    def speed(self, v):
+        self._speed = v
+
+    def advance(self):
+        self.speed = self.speed + 1.0
+        self.set_x(self.speed)
+
+
+class Slotted(Dot):
+    __slots__ = ("count",)
+
+
+def test_an_authors_property_and_method_run_on_the_object_itself(pld_ir):
+    d = _keyed(Mover)
+    d.speed = 0.0
+    d.add_updater(lambda m: m.advance())
+    s = scene(d, timeline=Sequential(Wait(0.2)))
+    with bake.forced(s):
+        got = baked(s)
+    assert xs(got) == ((0, 2), [1.0, 2.0, 3.0])
+    assert d.speed == 3.0 and type(d) is Mover
+
+
+def test_an_authors_slot_is_the_objects_own(pld_ir):
+    d = _keyed(Slotted)
+    d.count = 0
+
+    def step(m):
+        m.count += 1
+        m.set_x(float(m.count))
+
+    d.add_updater(step)
+    s = scene(d, timeline=Sequential(Wait(0.2)))
+    with bake.forced(s):
+        got = baked(s)
+    assert xs(got) == ((0, 2), [1.0, 2.0, 3.0])
+    assert d.count == 3
+
+
+def test_a_write_of_the_sdks_own_state_of_the_object_is_refused(pld_ir):
+    def step(m):
+        m._z_index = 3
+
+    d = dot("d")
+    d.add_updater(step)
+    s = scene(d, timeline=Sequential(Wait(0.1)))
+    with bake.forced(s), pytest.raises(UpdaterRefused, match=r"sets _z_index on <Dot key='d'>, which the SDK keeps "
+                                                             r"for the object itself"):
+        bake.record(s)
+
+
+def test_the_same_state_under_a_name_of_its_own_builds(pld_ir):
+    def step(m):
+        m.my_z = 3
+        m.set_x(1.0)
+
+    d = dot("d")
+    d.add_updater(step)
+    s = scene(d, timeline=Sequential(Wait(0.1)))
+    with bake.forced(s):
+        baked(s)
+    assert d.my_z == 3
+
+
+def test_a_step_that_pickles_its_object_is_refused(pld_ir):
+    def step(m):
+        pickle.dumps(m)
+
+    d = dot("d")
+    d.add_updater(step)
+    s = scene(d, timeline=Sequential(Wait(0.1)))
+    with bake.forced(s), pytest.raises(DiagnosticError, match="BAKE_MAKES_MOBJECT"):
+        bake.record(s)
