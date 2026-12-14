@@ -45,6 +45,42 @@ class Trace : public ::testing::TestWithParam<gpu::DeviceClass> {
 TEST_P(Trace, Fusion) { fusion_arm(ex_); }
 TEST_P(Trace, Insertion) { insertion_arm(ex_); }
 TEST_P(Trace, IdentityGroup) { identity_arm(ex_); }
+TEST_P(Trace, Shutter) { shutter_arm(ex_); }
+
+// Each output does a compute write to its own target and a copy out of it. A second
+// target of the same size would introduce a transfer-read -> compute-write dependency.
+TEST_P(Trace, CopyReadScratchIsRetiredOnVulkanUntil343) {
+  // Equal nodes collapse, so give the second output a distinct kind with the same implementation.
+  Registry reg(*world());
+  auto kind = *reg.kind("g.encode");
+  auto impl = *reg.implementation("g.encode", "g.encode");
+  kind.id = impl.kind = impl.id = "g.second";
+  ASSERT_TRUE(reg.add_kind(kind));
+  ASSERT_TRUE(reg.add_implementation(impl));
+  for (auto cls : impl.classes) ASSERT_TRUE(reg.prefer(kind.id, cls, {impl.group_id()}));
+  ex_.registry = reg.freeze();
+  std::string error;
+  ex_.pipelines = Pipelines::warm(*ex_.registry, *ex_.device, ex_.pipelines.get(), &error);
+  ASSERT_TRUE(ex_.pipelines) << error;
+  check::Run r;
+  r.name = "two-encodes";
+  r.tuning = {{"target_memory", 0}, {"unfused", 1}};
+  r.build = [](const RegistrySnapshot& registry) {
+    GraphBuilder b(registry);
+    const auto picture = b.add("g.source", {Value::u32(1)});
+    b.picture(picture);
+    for (auto id : {"g.encode", "g.second"}) b.root(RootKind::Output, b.add(id, {}, {{Input::of(picture)}}));
+    return b.build();
+  };
+  for (bool reuse : {false, true}) {
+    r.reuse_scratch = reuse;
+    const auto out = execute(ex_, r);
+    ASSERT_TRUE(out.error.empty()) << out.error;
+    EXPECT_EQ(out.captures.size(), 2u);
+    EXPECT_EQ(out.count(".copy_out"), 2u);
+    EXPECT_EQ(out.own_byte_slots, reuse && GetParam() == gpu::DeviceClass::AppleTile ? 1u : 2u);
+  }
+}
 TEST_P(Trace, Roots) { roots_arm(ex_); }
 TEST_P(Trace, EntityRule) { entity_arm(ex_); }
 TEST_P(Trace, Tuning) { tuning_arm(ex_); }
@@ -100,7 +136,14 @@ TEST_P(Trace, Unorm8ProbeRuns) {
   EXPECT_EQ(w.size(), in.size() * 2);
   EXPECT_EQ(td_->device().frameBudget().used(), before);
 }
-TEST_P(Trace, TheWholeJobRuns) { EXPECT_FALSE(job_captures(ex_).empty()); }
+TEST_P(Trace, TheWholeJobRuns) {
+  const auto pooled = job_captures(ex_);
+  ASSERT_FALSE(pooled.empty());
+  ex_.reuse_scratch = false;
+  const auto separate = job_captures(ex_);
+  ASSERT_EQ(separate.size(), pooled.size());
+  for (std::size_t i = 0; i < pooled.size(); ++i) EXPECT_EQ(separate[i].size(), pooled[i].size()) << i;
+}
 
 // The pointwise kinds alone: nine runs among the acceptance runs (so the oracle and poison passes cross-check them),
 // each planned, run and captured, g.lerp.u8 and g.over.h16 among them. Their words against the model are a GPU's.
