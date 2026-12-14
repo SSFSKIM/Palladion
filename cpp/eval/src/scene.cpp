@@ -172,13 +172,14 @@ Bounds path_bounds(const EvaluatedPath& p) {
 /// Clipped is only a FillOpacity whose base is a constant not above 0 and that has no
 /// track: every clip kind (a tween, a step, a spring, a progress, expression or
 /// released clip) lives in the property's track, so "no track" is no writer of any
-/// kind. Nor a curve with a trim or a dash (prepared before this is narrowed): they
-/// are measured along the whole curve, and on a clipped remainder they would slide as
-/// the view moves.
+/// kind. Nor a dashed curve (prepared before this is narrowed): its dashes are laid
+/// along the whole curve, and on a clipped remainder they would slide as the view
+/// moves. A trimmed curve is clipped: the snapshot's cut runs after the trim, which is
+/// taken on the whole curve, so the trim does not slide (curve_clip.h).
 bool clips_curve(const NodePrep& p) {
   const ValueSource& fill = p.base[std::size_t(S::PropertyId::FillOpacity)];
   return p.embedding == S::Embedding::Screen && p.track[std::size_t(S::PropertyId::FillOpacity)] < 0 &&
-         !fill.program && !fill.reads && !(fill.values[0] > 0) && !p.ops.any;
+         !fill.program && !fill.reads && !(fill.values[0] > 0) && !p.ops.dash;
 }
 
 // ------------------------------------------------------------------ curves
