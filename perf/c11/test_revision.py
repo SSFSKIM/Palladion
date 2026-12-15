@@ -67,6 +67,12 @@ def test_collect_stops_on_validation_or_output_drift(tmp_path, monkeypatch, scen
     assert pair["control_counters"]["first_ns_median"] == 200
     assert rows[1]["revision_work"]["prior_cache_hits"] == (380 if scene == "vertex_form" else 0)
     assert "timeline" not in rows[1]["files"][1]
+    screen = pair["control_counters"]["direct_encode"]
+    assert screen["takes"] == 4 and screen["rendered"] == [c["frames"]]*4
+    assert screen["committed"] == c["frames"]*4
+    assert screen["elapsed_ns"] == [200]*4
+    assert screen["fps"] == c["frames"]*1e9/200
+    assert "direct_encode" not in pair["candidate_counters"]
     def rejected(part, **change):
         key = tmp_path / part
         saved = artifacts[key]
@@ -141,3 +147,17 @@ def test_gate_records_timeout_without_copying_raw_logs(tmp_path, monkeypatch):
     assert report["error"] == "metal-timeout-341" and report["index"] == 1
     assert "private" not in str(report)
     assert not (tmp_path / "pending.json").exists()
+
+
+def test_direct_encode_screen_uses_total_wall_time_and_requires_fresh_work():
+    plan = evidence.make_plan(revision.spec("mini", "vertex_form", "master-1080p"))
+    rows = [dict(job, commit="a"*40, first_ns=elapsed, wall_ns=900,
+                 files=[dict(committed=522, cache=False, readbacks=0, drained=True,
+                             sources=dict(rendered=487, reused=35)), {}])
+            for job, elapsed in zip((j for j in plan["jobs"] if j["arm"] == "redraw"), (100, 200, 200, 500))]
+    screen = evidence._stats(rows)["direct_encode"]
+    assert screen["fps"] == 522*4*1e9/1000
+    assert screen["rendered"] == [487]*4 and screen["reused"] == [35]*4
+    rows[0]["files"][0]["sources"] = dict(rendered=0, cached=487, reused=35)
+    with pytest.raises(ValueError):
+        evidence._stats(rows)

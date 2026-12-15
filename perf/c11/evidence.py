@@ -136,12 +136,33 @@ def _metric(row):
     return row["wall_ns"] if method == "wall" else row["gpu_ns"]
 
 
+def _direct_encode(rows):
+    """The pilot's first, uncached files, not the edits or their cache-writing controls."""
+    frames = rows[0]["case"]["frames"]
+    rendered, reused, times = [], [], []
+    for r in rows:
+        original, _ = r["files"]
+        sources = original["sources"]
+        draws, repeats = sources.get("rendered", 0), sources.get("reused", 0)
+        require(original["cache"] is False and original["drained"] is True and original["readbacks"] == 0
+                and _positive(draws) and type(repeats) is int and repeats >= 0 and not sources.get("cached", 0)
+                and original["committed"] == frames == draws + repeats, "not a fresh direct encode")
+        rendered.append(draws)
+        reused.append(repeats)
+        times.append(r["first_ns"])
+    total = frames*len(rows)
+    return dict(commit=rows[0]["commit"], takes=len(rows), elapsed_ns=times, rendered=rendered,
+                reused=reused, committed=total, fps=total*1e9/sum(times))
+
+
 def _stats(rows):
     counters = {}
     if "requests" in rows[0]["case"]:
         counters["interaction"] = interaction.summarize(rows)
     if all("first_ns" in r for r in rows):
         require(all(_positive(r["first_ns"]) for r in rows), "invalid first-file interval")
+        if rows[0]["case"]["cache"] == "cold-then-revise" and rows[0]["arm"] == "redraw":
+            counters["direct_encode"] = _direct_encode(rows)
         counters["first_ns_median"] = median(r["first_ns"] for r in rows)
         counters["two_files_ns_median"] = median(r["first_ns"] + r["wall_ns"] for r in rows)
     for field in ("pick_ns", "sheet_ns"):
