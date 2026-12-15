@@ -195,6 +195,12 @@ SweepPoint measure_point(const gpu::Device& device, const std::function<RunExecu
   p.eligible = facts.timestamps && !v.on() && facts.executor == gpu::Executor::Hardware && !trace;
   p.device = std::string(gpu::className(device.deviceClass())) + " " + (trace ? "trace" : facts.executor == gpu::Executor::Hardware ? "hardware" : "not hardware") +
              ", validation " + (v.on() ? "on" : "off") + (facts.timestamps ? "" : ", no timestamps");
+  p.executor = trace ? "trace"
+               : facts.executor == gpu::Executor::Hardware   ? "hardware"
+               : facts.executor == gpu::Executor::Translated ? "translated"
+                                                             : "cpu";
+  p.validated = v.on();
+  p.timestamps = facts.timestamps;
   const std::string where = point_name(p);
   const auto refuse = [&](const std::string& why) {
     p.refusal = where + ": " + why;
