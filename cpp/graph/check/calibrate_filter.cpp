@@ -152,6 +152,11 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
       std::string why;  // why it did not settle, where it ended otherwise than by the bound before a round
       // At least one round; a round that ends past the bound cannot settle.
       do {
+        // No round starts past the bound (the first always runs).
+        if (rounds > 0 && elapsed_ms() > double(cfg.warmup_ms)) {
+          why = fmt_line(" (the bound of %u ms passed before round %u)", cfg.warmup_ms, rounds + 1);
+          break;
+        }
         const SweepPoint w = measure_point(dev, once_for(k, *heavy, name_of(shape, heavy->chunks, "warmup")),
                                            std::uint64_t(heavy->chunks) * heavy->rows, heavy->chunks, 0,
                                            PointShape{shape, false, RunGranularity::Node, select});
@@ -199,12 +204,19 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
       ADD_FAILURE() << "calibrate-filter: the artifact " << record_name << ": " << e;
     out.points.push_back(std::move(p));
   };
+  // Every radius either list names, ascending: the tiny shape at its radii, the others at `radii`.
+  std::vector<std::uint32_t> every = cfg.radii;
+  if (cfg.tiny) every.insert(every.end(), cfg.tiny_radii.begin(), cfg.tiny_radii.end());
+  std::sort(every.begin(), every.end());
+  every.erase(std::unique(every.begin(), every.end()), every.end());
+  const auto has = [](const std::vector<std::uint32_t>& v, std::uint32_t r) { return std::find(v.begin(), v.end(), r) != v.end(); };
   for (std::uint32_t pass = 0; pass < cfg.passes; ++pass)
-    for (std::uint32_t radius : cfg.radii) {
-      if (cfg.tiny)
+    for (std::uint32_t radius : every) {
+      if (cfg.tiny && has(cfg.tiny_radii, radius))
         for (std::uint32_t k : cfg.tiny_k)
           measure(grow_name(cfg.tiny->first, cfg.tiny->second, radius), true, radius, ChunkRun{k, cfg.tiny->first, cfg.tiny->second},
                   pass);
+      if (!has(cfg.radii, radius)) continue;
       for (const auto [width, rows] : cfg.growing)
         for (std::uint32_t k : cfg.growing_k) measure(grow_name(width, rows, radius), true, radius, ChunkRun{k, width, rows}, pass);
       for (const auto [width, height] : cfg.split)

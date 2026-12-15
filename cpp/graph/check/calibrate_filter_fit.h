@@ -22,6 +22,11 @@ inline constexpr std::string_view kFilterRowFit = "fixed+taps+texels+depth";
 /// name as a fit this build does not fit, and the row, not recorded there, is refused by name.
 inline constexpr std::string_view kFilterComparisonFit = "fixed+taps+texels";
 
+/// A fit as the filter reports it: the row as calibrate_cost made it; any other (the comparison) with the same numbers
+/// but no Cost (an empty envelope, never Calibrated, no term calibrated), its refusal "a comparison, not a Cost" where
+/// it had none, and its lines naming no Cost.
+CostCalibration as_filter_fit(const std::string& name, CostCalibration c);
+
 /// Every fit of the filter's sweep, by name: the row, then the comparison, for the run and the class.
 std::vector<NamedSpec> calibrate_filter_specs(const std::string& run_id, std::optional<gpu::DeviceClass> device_class);
 

@@ -7,8 +7,8 @@
 // node's bracket is its pass's), its K chunks cut by the instance's own time rule (chunk_runs.h: dispatch_ns set so
 // the cut is exactly K full-width chunks), between g.source and g.encode, the filter alone bracketed beside the empty
 // pair (4 stamps, 5 commits a submission, within kCalibrationMaxCommits), its dispatches counted:
-//   radius 1, 2 and 4 (10, 26 and 82 taps a pixel), each with
-//   tiny     K equal chunks of 80 x 2 (160 pixels), K = 1, 2, 4, 8, 12: calibrate.h's tiny growing shape, under about
+//   tiny     at radius 0 to 4 (2, 10, 26, 50 and 82 taps a pixel: the kind's whole domain, kFilterMaxRadius), K equal
+//            chunks of 80 x 2 (160 pixels), K = 1, 2, 4, 8, 12: calibrate.h's tiny growing shape, under about
 //            200 us at its largest K. Its intercept reads B and its empty brackets are B's (i); it keeps the fixed
 //            and depth terms priced, which large chunks alone let the volume terms cover. A chunk this small is
 //            latency-bound, not volume-bound: one thread's serial loop of taps (8 x 8 groups, a runtime radius) sets
@@ -16,13 +16,15 @@
 //            about 16 us, 2560 x 8 31.7 us), and the cap is on K, not the pixels. Expected K = 12 medians, from the
 //            mini's per-chunk slopes (run 20261215-135200-c12-n3-gate-cal-2520277-67680, pass 1, K <= 12): radius 1
 //            about 52 us (3.9 us a chunk), radius 2 about 80 us (6.2), radius 4 about 175 us (14.4). At K = 36 they
-//            were 151 to 214, 240 and 522 us.
+//            were 151 to 214, 240 and 522 us. At radius 3 and 0, from the same slopes (about 2.5 us + 0.145 us a tap
+//            a pixel, a chunk), about 120 us (9.7 us a chunk) and about 38 us (2.8).
+//   and at radius 1, 2 and 4 (10, 26 and 82 taps a pixel)
 //   growing  K equal chunks of 1920 x 16 and 2560 x 8 (30,720 and 20,480 pixels), K = 1, 4, 12, 36: ordinary points
 //            whose slope across K carries every term (their intercepts spread too wide to read B); K = 1 is the
-//            one-dispatch run the single check needs (three a radius with the tiny one's, nine a pass)
+//            one-dispatch run the single check needs (eleven a pass with the tiny shape's five)
 //   split    the sizes graph-cost renders, 2560 x 1440 and 3840 x 2160, each split K = 4, 12, 36 ways (360/120/40 and
 //            540/180/60 rows a chunk): the fixed term against the volume terms at a fixed total
-// 57 points a pass, 114 in all, each 1 warm-up and 7 judged executions (912 executions; the mini measured the earlier
+// 67 points a pass, 134 in all, each 1 warm-up and 7 judged executions (1,072 executions; the mini measured the earlier
 // 108 points in about 9 s). Before pass 0 a warm-up repeats the heaviest run (radius 4, 3840 x 2160 split 4 ways)
 // until two successive medians agree within kWarmupAgreement, bounded at warmup_ms (the earlier sitting's pass 0 timed
 // its radius-1 points 30 to 170% above pass 1: calibrate.h now refuses points further apart than 10%); after the last
@@ -54,9 +56,11 @@ inline constexpr double kWarmupAgreement = 0.02;
 
 struct CalibrateFilterConfig {
   std::vector<std::uint32_t> radii{1, 2, 4};
-  /// The tiny growing shape (a chunk's width x rows) and its K, at every radius; none: no tiny shape of its own.
+  /// The tiny growing shape (a chunk's width x rows), its K and its radii (the kind's whole domain, 0 to
+  /// kFilterMaxRadius); none: no tiny shape of its own. The other shapes take `radii`.
   std::optional<std::pair<std::uint32_t, std::uint32_t>> tiny{{80, 2}};
   std::vector<std::uint32_t> tiny_k{1, 2, 4, 8, 12};
+  std::vector<std::uint32_t> tiny_radii{0, 1, 2, 3, 4};
   std::vector<std::pair<std::uint32_t, std::uint32_t>> growing{{1920, 16}, {2560, 8}};  // a chunk's width x rows
   std::vector<std::uint32_t> growing_k{1, 4, 12, 36};
   std::vector<std::pair<std::uint32_t, std::uint32_t>> split{{2560, 1440}, {3840, 2160}};  // the raster
@@ -77,10 +81,11 @@ struct CalibrateFilterResult {
   bool measured = false;  // unvalidated, with timestamps, on a hardware executor
 };
 
-/// The points a sitting of `cfg` plans: passes x radii x (tiny K + growing shapes x K + split rasters x K).
+/// The points a sitting of `cfg` plans: passes x (tiny radii x tiny K + radii x (growing shapes x K + split rasters x K)).
 inline std::size_t planned_points(const CalibrateFilterConfig& cfg) {
-  return std::size_t(cfg.passes) * cfg.radii.size() *
-         ((cfg.tiny ? cfg.tiny_k.size() : 0) + cfg.growing.size() * cfg.growing_k.size() + cfg.split.size() * cfg.split_k.size());
+  return std::size_t(cfg.passes) *
+         ((cfg.tiny ? cfg.tiny_radii.size() * cfg.tiny_k.size() : 0) +
+          cfg.radii.size() * (cfg.growing.size() * cfg.growing_k.size() + cfg.split.size() * cfg.split_k.size()));
 }
 
 /// Measures the sweep and fits it, printing every point (its raw samples too) and both fits' lines. Every point must

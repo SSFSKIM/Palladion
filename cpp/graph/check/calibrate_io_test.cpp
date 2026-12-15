@@ -191,6 +191,35 @@ TEST(CalibrateIo, ACalibratedSittingsArtifactRefitsToTheSameCalibration) {
   round_trip(points);
 }
 
+// The comparison (fixed+taps+texels) shares the row's numerical fit but never yields a Cost: on a full-rank sweep the
+// row is Calibrated, and the comparison, fitted on every term, is neither Calibrated nor names a Cost in its lines.
+TEST(CalibrateIo, AFullRankComparisonIsNeverACost) {
+  const auto fits = fit_filter_points(filter_sweep(), kRun, gpu::DeviceClass::AppleTile);
+  ASSERT_EQ(fits.size(), 2u);
+  EXPECT_EQ(fits[0].second.provenance, Cost::Provenance::Calibrated) << fits[0].second.refusal;
+  const CostCalibration& c = fits[1].second;
+  ASSERT_EQ(fits[1].first, std::string(kFilterComparisonFit));
+  ASSERT_FALSE(c.refused) << c.refusal;
+  ASSERT_EQ(c.fit.size(), 3u);
+  for (const TermFit& f : c.fit) {
+    EXPECT_TRUE(f.fitted) << f.name << ": full rank";
+    EXPECT_FALSE(f.calibrated) << f.name;
+  }
+  EXPECT_NE(c.provenance, Cost::Provenance::Calibrated);
+  EXPECT_NE(c.envelope.provenance, Cost::Provenance::Calibrated);
+  EXPECT_EQ(c.envelope.fixed_ps, 0u);
+  EXPECT_TRUE(c.envelope.counts.empty());
+  EXPECT_EQ(c.refusal, "a comparison, not a Cost");
+  for (const std::string& l : c.lines) {
+    EXPECT_EQ(l.find("Calibrated"), std::string::npos) << l;
+    EXPECT_EQ(l.find("the Cost's comment"), std::string::npos) << l;
+  }
+  std::string lines;
+  for (const std::string& l : c.lines) lines += l + "\n";
+  EXPECT_NE(lines.find(": a comparison inside the swept ranges ("), std::string::npos) << lines;
+  EXPECT_NE(lines.find(": not a Cost: fitted on the stamp-free form"), std::string::npos) << lines;
+}
+
 TEST(CalibrateIo, ARefusedSittingsArtifactRefitsToTheSameRefusal) {
   std::vector<SweepPoint> points = filter_sweep();
   points[5].refusal = "grow K=4: execution 0: submission 0 makes 13 commits";

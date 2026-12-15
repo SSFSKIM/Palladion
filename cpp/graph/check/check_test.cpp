@@ -323,11 +323,37 @@ TEST_P(Trace, UnansweredBracketsFailTheTimestampArm) {
 // GraphCost.CalibrateFilter's arm on the trace device, a small sweep: every point measured (none refused), 1 + 7
 // executions each with its empty bracket, its run of K chunks of one recorded dispatch each; both fits refuse the
 // trace device's timings as ineligible, and the arm says it is not a measurement.
+// g.run.filter's domain is radius 0 to kFilterMaxRadius (4): radius 4 builds, radius 5 is refused by name (T12).
+TEST(GraphCheck, TheFilterRefusesARadiusAbove4) {
+  Registry reg(*world());
+  register_runs(reg);
+  const std::shared_ptr<const RegistrySnapshot> runs = reg.freeze();
+  const auto built = [&](std::uint32_t radius) {
+    GraphBuilder b(*runs);
+    const NodeRef f = b.add("g.run.filter", {Value::enumeration(radius)}, {{Input::of(b.add("g.source", {Value::u32(7)}))}});
+    b.picture(f);
+    b.root(RootKind::Output, b.add("g.encode", {}, {{Input::of(f)}}));
+    return b.build();
+  };
+  for (std::uint32_t r = 0; r <= kFilterMaxRadius; ++r) {
+    const BuildResult ok = built(r);
+    std::string why;
+    for (const GraphError& e : ok.errors) why += e.to_string() + "\n";
+    EXPECT_TRUE(ok.graph.has_value()) << "radius " << r << ": " << why;
+  }
+  const BuildResult five = built(kFilterMaxRadius + 1);
+  EXPECT_FALSE(five.graph.has_value());
+  std::string said;
+  for (const GraphError& e : five.errors) said += e.to_string() + "\n";
+  EXPECT_NE(said.find("T12"), std::string::npos) << said;
+  EXPECT_NE(said.find("parameter 'radius' holds 5, which is not a listed value"), std::string::npos) << said;
+}
 TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
   CalibrateFilterConfig cfg;
   cfg.radii = {1, 2};
   cfg.tiny = {{64, 2}};
   cfg.tiny_k = {1, 3};
+  cfg.tiny_radii = {1, 2};
   cfg.growing = {};
   cfg.split = {{96, 12}};
   cfg.split_k = {2, 4};
@@ -431,7 +457,7 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
   EXPECT_TRUE(r.fits.empty());
 }
 
-// The filter's sitting plan passes the plan check (calibrate.h, plan_recovery) before it meets a device: its 114 points
+// The filter's sitting plan passes the plan check (calibrate.h, plan_recovery) before it meets a device: its 134 points
 // built by the arm itself (shapes, K, radii, declared D, recorded counts, brackets), given times from a known row
 // (fixed 8 us, taps 0.05 ns, texels 0.2 ns, depth 0.14 us; B 6 us). Noise-free, the final row is exactly the truth x 1.10, rounded
 // up. Perturbed as a sitting is (each pass's work within +-2%, the empty bracket 1 ns off B, whole-ns medians, fixed
@@ -444,7 +470,7 @@ TEST_P(Trace, CalibrateFilterPlanRecoversAKnownRow) {
   ::testing::internal::CaptureStdout();
   const CalibrateFilterResult r = calibrate_filter_arm(ex_, CalibrateFilterConfig{});
   ::testing::internal::GetCapturedStdout();
-  ASSERT_EQ(r.points.size(), 114u);
+  ASSERT_EQ(r.points.size(), 134u);
   std::vector<SweepPoint> plan = r.points;
   for (SweepPoint& p : plan) {
     ASSERT_EQ(p.refusal, "") << p.shape;
@@ -470,6 +496,9 @@ TEST_P(Trace, CalibrateFilterPlanRecoversAKnownRow) {
                   t.name.c_str(), t.ratio);
     }
     std::printf("calibrate-filter plan %s noise-free slack %.4f\n", name.c_str(), e.fit.slack);
+    // The swept depth is the kind's whole domain, radius 0 to 4: 2 to 82 taps a texel, a dispatch.
+    for (const SweptRange& r : e.fit.swept)
+      if (r.name == "depth") EXPECT_TRUE(r.per_dispatch && r.min == filter_taps(0) && r.max == filter_taps(kFilterMaxRadius)) << r.min << " to " << r.max;
     EXPECT_LE(e.fit.slack, 1.5) << name;
     std::map<std::string, std::pair<double, double>> worst;  // per term, the least and the largest final ratio
     std::map<std::string, double> amplification;             // per term, the worst |fitted/truth - 1| / the spread

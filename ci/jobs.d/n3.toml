@@ -179,7 +179,8 @@ timeout = 30
 # chain again bracketed once, interleaved, one warm-up and seven repeats each; per dispatch its bracket, the GPU idle
 # before its commit and that commit's own span. Unvalidated, under tools/measure, through run_stamp_gaps.sh, which
 # refuses (75, nothing measured) unless, inside the lock right before the binary starts, the one-minute load is below 4
-# (waited for up to 10 minutes after the build), no Runner.Worker runs and no CI VM (tart run) does.
+# (waited for up to 10 minutes after the build), no Runner.Worker runs and no CI VM (tart run) does. The GPU-quiet guard
+# (gpu_quiet.sh, R1 to R3) also runs under the lock before and after the binary, exiting 75 before and 1 after.
 name = "graph-cost-stamp-gaps"
 hosts = ["mini"]
 timed = true
@@ -188,16 +189,19 @@ timeout = 30
 
 [[job]]
 # On demand, timed (no group: `tools/gate run graph-cost-calibrate-filter`): GraphCost.CalibrateFilter alone
-# (cpp/graph/check/calibrate_filter.h), the test filter's calibration on the stamp-free form (calibrate.h): g.run.filter
-# at radius 1, 2 and 4, K equal chunks of the tiny 80x2 (K 1, 2, 4, 8, 12) and of 1920x16 and 2560x8 (K 1, 4, 12, 36)
-# and 2560x1440 and 3840x2160 split K 4, 12, 36 ways, between g.source and g.encode, the filter alone bracketed once
-# beside the empty pair (5 commits a submission), two full passes over the sweep (57 points a pass, 114 in all), each
-# point one warm-up and seven judged executions; before the first pass a warm-up of the heaviest run, until two medians
-# agree within 2% or 2 s; after the last, 5 s idle and one cold execution, printed and not fitted. About 9 s of
-# measurement on the mini for the earlier 108 points, so about 17 s with the warm-up and the idle; fitted as a per-term
-# upper envelope and printed (it writes no Cost). Unvalidated, under tools/measure, through run_calibrate_filter.sh,
+# (cpp/graph/check/calibrate_filter.h), the test filter's calibration on the stamp-free form (calibrate.h): g.run.filter in
+# K equal chunks of the tiny 80x2 (K 1, 2, 4, 8, 12) at radius 0 to 4 (the kind's whole domain), and at radius 1, 2 and
+# 4 of 1920x16 and 2560x8 (K 1, 4, 12, 36) and 2560x1440 and 3840x2160 split K 4, 12, 36 ways, between g.source and
+# g.encode, the filter alone bracketed once beside the empty pair (5 commits a submission), two full passes over the
+# sweep (67 points a pass, 134 in all), each point one warm-up and seven judged executions; before the first pass a
+# warm-up of the heaviest run, until two medians agree within 2% or 2 s; after the last, 5 s idle and one cold
+# execution, printed and not fitted. About 9 s of measurement on the mini for the earlier 108 points (the 26 more are
+# tiny), so about 18 s with the warm-up and the idle; fitted as a per-term upper envelope and printed (it writes no
+# Cost). Unvalidated, under tools/measure, through run_calibrate_filter.sh,
 # which refuses (75, nothing measured) unless, inside the lock right before the binary starts, the one-minute load is
-# below 4 (waited for up to 10 minutes after the build), no Runner.Worker runs and no CI VM (tart run) does.
+# below 4 (waited for up to 10 minutes after the build), no Runner.Worker runs and no CI VM (tart run) does. The
+# GPU-quiet guard (gpu_quiet.sh, R1 to R3) also runs under the lock before and after the binary, exiting 75 before and 1
+# after.
 name = "graph-cost-calibrate-filter"
 hosts = ["mini"]
 timed = true
