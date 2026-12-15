@@ -566,7 +566,9 @@ TEST_F(Check, WarmCostPerStructure) {
 // evaluate pass, s sample-operations) is modelled as d * fixed + k * unit + s * operation:
 //   fit:   a least-squares fit raised to an upper envelope (scaled until every point sits at or under it, then by 10%
 //          more); prints the row (cost.h, Coefficients) and the largest measured-to-estimated ratio, at most 1;
-//   judge: the table's row (coefficients()) against every point; fails on any underestimate.
+//   judge: no fixture: the table's rows as the passes declare them, cut by N3's lowering under dispatch_ns of 8 ms and
+//          1 ms; each dispatch is judged by N3's own rule (graph::check::dispatch_times, against PassSite::estimate_ps)
+//          and any underestimate it reports fails the run.
 
 struct Timed {
   Pass pass;
@@ -647,13 +649,14 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
   for (const Pick* p : chosen)
     std::printf("{\"sweep_surface\": \"%s\", \"operations\": %llu}\n", p->c.name.c_str(), (unsigned long long)p->ops);
 
+  const bool fit = mode == "fit";
   Options o;
   Coefficients unit_fixture;
   unit_fixture.name = "sweep: one microsecond a unit";
   for (int p = 0; p < 3; ++p) unit_fixture.group_ps[p] = 1'000'000;
-  o.coefficients = unit_fixture;
+  if (fit) o.coefficients = unit_fixture;
   std::printf("{\"sweep\": \"%s\", \"executor\": \"%s\", \"coefficients\": \"%s\", \"repetitions\": %u}\n", mode.c_str(),
-              tk::executor().c_str(), unit_fixture.name, reps);
+              tk::executor().c_str(), fit ? unit_fixture.name : "the table's (coefficients())", reps);
 
   struct Point {
     std::string name;
@@ -666,6 +669,7 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
     StreamsLayout l;
     std::uint32_t steps = 1;
     std::uint64_t ops = 0, k = 1;
+    std::uint64_t dispatch_ns = 0;
   };
   std::vector<Point> points;
   std::string error;
@@ -706,17 +710,41 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
           most = std::min(most, lo);
         }
         const std::uint64_t whole = extent(Pass::Fixup, l);
-        std::set<std::uint64_t> ks;
-        for (std::uint64_t parts : {8u, 64u}) ks.insert(std::min(most, std::max<std::uint64_t>(1, (whole + parts - 1) / parts)));
         const std::string base = std::string(name(ev)) + " " + pick->c.name + " " + std::to_string(side) + "^2 steps " +
                                  std::to_string(steps);
+        if (!fit) {
+          // The table's rows as declared, cut by the lowering under two bounds; at most 256 chunks a pass.
+          for (std::uint64_t bound_ns : {8'000'000ull, 1'000'000ull}) {
+            std::uint64_t chunks = 0;
+            for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
+              std::uint64_t lo = 0, hi = extent(p, l);
+              while (lo < hi) {
+                const std::uint64_t mid_k = lo + (hi - lo + 1) / 2;
+                if (estimate_ps(p, table, counts, l, mid_k) <= bound_ns * 1000) lo = mid_k;
+                else hi = mid_k - 1;
+              }
+              chunks = std::max(chunks, lo ? (extent(p, l) + lo - 1) / lo : UINT64_MAX);
+            }
+            if (chunks > 256) {
+              std::printf("{\"sweep_point\": \"%s\", \"dispatch_ns\": %llu, \"skipped\": \"more than 256 chunks\"}\n",
+                          base.c_str(), (unsigned long long)bound_ns);
+              continue;
+            }
+            points.push_back({base + " dispatch_ns " + std::to_string(bound_ns), ev, frames[i], pkg, res, reg, warmed, l,
+                              steps, pick->ops, 0, bound_ns});
+          }
+          continue;
+        }
+        std::set<std::uint64_t> ks;
+        for (std::uint64_t parts : {8u, 64u}) ks.insert(std::min(most, std::max<std::uint64_t>(1, (whole + parts - 1) / parts)));
         for (std::uint64_t k : ks) {
           if (k == 0 || (whole + k - 1) / k > 256) {
             std::printf("{\"sweep_point\": \"%s\", \"skipped\": \"more than 256 chunks within 4 ms a dispatch\"}\n",
                         base.c_str());
             continue;
           }
-          points.push_back({base + " k " + std::to_string(k), ev, frames[i], pkg, res, reg, warmed, l, steps, pick->ops, k});
+          points.push_back(
+              {base + " k " + std::to_string(k), ev, frames[i], pkg, res, reg, warmed, l, steps, pick->ops, k, k * 1000});
         }
       }
     }
@@ -724,11 +752,13 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
   std::fflush(stdout);
 
   std::map<int, std::vector<Timed>> timed;  // by evaluator
-  std::size_t unanswered = 0;
+  std::size_t unanswered = 0, compared = 0;
+  std::vector<std::string> underestimates;  // judge: N3's rule's failures
+  double smallest = 0;                       // judge: the smallest estimate over measured
   for (unsigned r = 0; r < reps; ++r)
     for (const Point& pt : points) {
       FrameSetup f(*dev_, pt.reg, pt.frame, pt.pkg, *pt.res, pt.steps, Answer::Keep, pt.warmed,
-                   {{"dispatch_ns", pt.k * 1000}});
+                   {{"dispatch_ns", pt.dispatch_ns}});
       ASSERT_TRUE(f.error.empty()) << pt.name << ": " << f.error;
       f.ic.time_each_dispatch = true;
       const Products got = run_frame(f, [&](const Instance& in, std::uint32_t ui, const gpu::Recording& rec) {
@@ -736,6 +766,16 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
         const check::DispatchTimes t = check::dispatch_times(*dev_, u, rec, pt.name);
         EXPECT_EQ(t.error, "") << pt.name;
         unanswered += t.unanswered;
+        if (!fit) {
+          for (const check::DispatchTime& x : t.dispatches) {
+            if (!x.measured_ns || !x.estimate_ps || x.label.rfind(std::string(kKind) + "#", 0) != 0) continue;
+            ++compared;
+            const double ratio = double(*x.estimate_ps) / 1000.0 / std::max<double>(1.0, double(*x.measured_ns));
+            smallest = compared == 1 ? ratio : std::min(smallest, ratio);
+          }
+          for (const std::string& f : t.failures) underestimates.push_back(f);
+          return;
+        }
         for (const check::DispatchTime& x : t.dispatches) {
           if (!x.measured_ns || x.label.rfind(std::string(kKind) + "#", 0) != 0) continue;
           const PassSite& site = u.passes[x.pass];
@@ -755,10 +795,19 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
       EXPECT_TRUE(got.error.empty()) << pt.name << ": " << got.error;
     }
   EXPECT_EQ(unanswered, 0u) << "the device did not answer every bracket";
+  if (!fit) {
+    for (const std::string& f : underestimates) std::printf("%s\n", f.c_str());
+    std::printf("{\"judge\": \"%s\", \"compared\": %zu, \"underestimates\": %zu, "
+                "\"smallest_estimate_over_measured\": %.3f}\n",
+                gpu::className(cls), compared, underestimates.size(), smallest);
+    std::fflush(stdout);
+    EXPECT_GT(compared, 0u);
+    EXPECT_TRUE(underestimates.empty()) << underestimates.size() << " dispatches measured above their estimate (N3's rule)";
+    return;
+  }
 
   for (const auto& [evi, all] : timed) {
     const Evaluator ev = Evaluator(evi);
-    const Coefficients table = coefficients(cls, ev);
     Coefficients row;
     double worst = 0;
     std::size_t under = 0;
@@ -768,17 +817,10 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
       for (const Timed& x : all)
         if (x.pass == p) t.push_back(x);
       ASSERT_FALSE(t.empty()) << name(ev) << " pass " << int(p);
-      std::array<double, 3> c;
-      if (mode == "fit") {
-        c = least_squares(t, {true, true, p == Pass::Evaluate});
-        double s = 0;
-        for (const Timed& x : t) s = std::max(s, x.ps / std::max(1.0, estimate(x, c)));
-        for (double& v : c) v *= s * 1.1;
-        if (p == Pass::Evaluate) row.operation_ps = std::uint64_t(std::ceil(c[2]));
-      } else {
-        c = {double(table.dispatch_ps[int(p)]), double(table.group_ps[int(p)]),
-             p == Pass::Evaluate ? double(table.operation_ps) : 0};
-      }
+      std::array<double, 3> c = least_squares(t, {true, true, p == Pass::Evaluate});
+      double scale = 0;
+      for (const Timed& x : t) scale = std::max(scale, x.ps / std::max(1.0, estimate(x, c)));
+      for (double& v : c) v *= scale * 1.1;
       row.dispatch_ps[int(p)] = std::uint64_t(std::ceil(c[0]));
       row.group_ps[int(p)] = std::uint64_t(std::ceil(c[1]));
       c3[int(p)] = c;
@@ -788,14 +830,14 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
         if (ratio > 1) ++under;
       }
     }
-    if (mode == "fit") row.operation_ps = std::uint64_t(std::ceil(c3[0][2]));
+    row.operation_ps = std::uint64_t(std::ceil(c3[0][2]));
     std::printf("{\"row\": \"%s %s\", \"mode\": \"%s\", \"dispatch_ps\": [%llu, %llu, %llu], \"group_ps\": [%llu, %llu, "
                 "%llu], \"operation_ps\": %llu, \"points\": %zu, \"largest_measured_over_estimated\": %.3f, "
                 "\"underestimates\": %zu}\n",
                 gpu::className(cls), name(ev), mode.c_str(), (unsigned long long)row.dispatch_ps[0],
                 (unsigned long long)row.dispatch_ps[1], (unsigned long long)row.dispatch_ps[2],
                 (unsigned long long)row.group_ps[0], (unsigned long long)row.group_ps[1],
-                (unsigned long long)row.group_ps[2], (unsigned long long)(mode == "fit" ? row.operation_ps : table.operation_ps),
+                (unsigned long long)row.group_ps[2], (unsigned long long)row.operation_ps,
                 all.size(), worst, under);
     std::fflush(stdout);
     EXPECT_EQ(under, 0u) << name(ev) << ": " << under << " dispatches measured above their estimate";
