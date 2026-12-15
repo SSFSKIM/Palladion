@@ -131,6 +131,31 @@ gpu::Access merge(gpu::Access a, gpu::Access b) {
 
 bool writes(gpu::Access a) { return a != gpu::Access::Read; }
 
+/// Coalesces a pass's use of a part (or of the whole) into its earlier use of the same slot: one whole use makes it
+/// whole, and parts are recorded until they cover the slot, every part of one count (UsePart::more).
+void coalesce(UsePart& had, const UsePart& use) {
+  if (had.parts == 0) return;
+  if (use.parts == 0) {
+    had.part = had.parts = 0;
+    had.more.clear();
+    return;
+  }
+  const std::pair<std::uint16_t, std::uint16_t> p{use.part, use.parts};
+  if (p == std::pair{had.part, had.parts} || std::ranges::find(had.more, p) != had.more.end()) return;
+  had.more.push_back(p);
+  std::vector<bool> have(p.second, false);
+  std::uint32_t n = 0;
+  const auto count = [&](std::pair<std::uint16_t, std::uint16_t> q) {
+    if (q.second == p.second && !have[q.first]) have[q.first] = true, ++n;
+  };
+  count({had.part, had.parts});
+  for (const auto& q : had.more) count(q);
+  if (n == p.second) {
+    had.part = had.parts = 0;
+    had.more.clear();
+  }
+}
+
 struct Piece {
   std::uint32_t component = 0, part = 0, parts = 1;
   gpu::ComponentDesc desc;
@@ -1310,6 +1335,7 @@ class Build {
     /// One pass of a work's template at a repetition, computing `region`; inside a run, `rows` gives each use's rows.
     const auto emit = [&](std::uint32_t w, std::size_t t, std::uint32_t rep, std::uint32_t count, const Region& region,
                           std::int32_t run, std::uint32_t band, const std::function<UsePart(const UseTemplate&)>& rows) {
+      if (!a.error.empty()) return;  // the first refusal stands; the work's later passes are not made
       const Work& work = I_.works[w];
       const PassTemplate& pt = work.fragment->passes[t];
       Pending pd;
@@ -1329,11 +1355,19 @@ class Build {
       for (const UseTemplate& ut : pt.uses) {
         std::vector<std::uint32_t> at_uses;
         const gpu::Access acc = ut.accumulate ? (rep == 0 ? gpu::Access::Write : gpu::Access::ReadWrite) : ut.access;
+        // The part this use writes of a slot it does not cut, before it is narrowed to a use's 16 bits.
+        std::uint32_t part_k = 0, part_n = 0;
+        if (ut.parts == UseTemplate::kPerRepetition) part_k = rep, part_n = count;
+        else if (ut.parts) part_k = ut.part, part_n = ut.parts;
         UsePart part;
-        if (ut.parts == UseTemplate::kPerRepetition) part = {std::uint16_t(rep), std::uint16_t(count)};
-        else if (ut.parts) part = {ut.part, ut.parts};
+        part.part = std::uint16_t(part_k), part.parts = std::uint16_t(part_n);
         const UsePart by_rows = rows ? rows(ut) : UsePart{};
         for (const auto& [slot, whole] : resolve(a, w, ut, rep, count)) {
+          if (!whole && part_n && (part_n > 0xFFFF || part_k >= part_n)) {
+            a.error = "L5.parts: pass '" + pd.label + "' writes part " + std::to_string(part_k) + " of " +
+                      std::to_string(part_n) + " of " + a.labels[slot] + ", past the 65,535 parts a use can name";
+            return;
+          }
           UsePart this_part = whole ? UsePart{} : part;
           this_part.row0 = by_rows.row0, this_part.row1 = by_rows.row1, this_part.rows = by_rows.rows;
           std::uint32_t at = kNone;
@@ -1347,7 +1381,7 @@ class Build {
             pd.uses[at].access = merge(pd.uses[at].access, acc);
             pd.uses[at].stages |= ut.stages;
             UsePart& had = pd.parts[at];
-            if (had.parts != this_part.parts || had.part != this_part.part) had.part = had.parts = 0;
+            coalesce(had, this_part);
             if (had.rows != this_part.rows) {
               had.row0 = had.row1 = had.rows = 0;  // by rows and whole: whole
             } else if (had.rows) {
@@ -1833,7 +1867,15 @@ std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
   scene::Encoder e("palladion.graph.l5.v1");
   const gpu::Hash128 sh = gpu::shapeOf(g);
   e.u64(sh.lo).u64(sh.hi).u64(u.parts.size());
-  for (const UsePart& p : u.parts) e.u32(p.part).u32(p.parts).u32(p.row0).u32(p.row1).u32(p.rows);
+  for (const UsePart& p : u.parts) {
+    // The top bit marks a coalesced use's further parts, which follow it (UsePart::more); a use without them encodes
+    // as it always has.
+    e.u32(p.part).u32(p.parts | (p.more.empty() ? 0u : 0x80000000u)).u32(p.row0).u32(p.row1).u32(p.rows);
+    if (!p.more.empty()) {
+      e.u64(p.more.size());
+      for (const auto& [part, parts] : p.more) e.u32(part).u32(parts);
+    }
+  }
   e.u64(u.judged.size());
   for (const JudgedSegment& j : u.judged) {
     e.u32(j.segment).u64(j.readbacks.size());
@@ -1854,8 +1896,7 @@ std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
     // L5.parts
     struct State {
       bool complete = false;
-      std::uint16_t parts = 0;
-      std::vector<bool> have;
+      std::map<std::uint16_t, std::vector<bool>> have;  // per count of parts, the parts of that count written
       std::vector<std::pair<std::uint32_t, std::uint32_t>> rows;  // rows written (L8): disjoint, sorted, not touching
       bool covers(std::uint32_t a, std::uint32_t b) const {
         for (const auto& [lo, hi] : rows)
@@ -1902,15 +1943,19 @@ std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
         if (reads && !x.complete && !part.rows) {
           std::string written = "nothing wrote it";
           if (!x.rows.empty()) written = x.written() + " were written";
-          if (x.parts) {
-            written = "parts {";
-            bool first = true;
-            for (std::size_t i = 0; i < x.have.size(); ++i)
-              if (x.have[i]) {
-                written += (first ? "" : ", ") + std::to_string(i);
-                first = false;
-              }
-            written += "} of " + std::to_string(x.parts) + " were written";
+          if (!x.have.empty()) {
+            written.clear();
+            for (const auto& [n, have] : x.have) {
+              written += (written.empty() ? "" : ", ") + std::string("parts {");
+              bool first = true;
+              for (std::size_t i = 0; i < have.size(); ++i)
+                if (have[i]) {
+                  written += (first ? "" : ", ") + std::to_string(i);
+                  first = false;
+                }
+              written += "} of " + std::to_string(n);
+            }
+            written += " were written";
           }
           return "L5.parts: " + pass_name(u, p) + " reads " + slot_name(u, use.slot) + ", and before it " + written +
                  ": a read follows one whole write or a complete set of parts";
@@ -1934,12 +1979,15 @@ std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
           x.complete = true;
           continue;
         }
-        if (x.parts != part.parts) {
-          x.parts = part.parts;
-          x.have.assign(part.parts, false);
-        }
-        x.have[part.part] = true;
-        x.complete |= std::all_of(x.have.begin(), x.have.end(), [](bool b) { return b; });
+        // Parts of different counts are tallied apart: the slot is complete once every part of one count is written.
+        const auto wrote = [&x](std::uint16_t k, std::uint16_t n) {
+          std::vector<bool>& have = x.have[n];
+          if (have.empty()) have.assign(n, false);
+          have[k] = true;
+          x.complete |= std::all_of(have.begin(), have.end(), [](bool b) { return b; });
+        };
+        wrote(part.part, part.parts);
+        for (const auto& [k, n] : part.more) wrote(k, n);
       }
     }
     // L5.target
@@ -2323,6 +2371,7 @@ std::string Instance::print() const {
             const gpu::UseDecl& use = g.uses[ui2];
             o += " s" + std::to_string(use.slot) + ":" + acc_name(use.access);
             if (u.parts[ui2].parts) o += "(" + std::to_string(u.parts[ui2].part) + "/" + std::to_string(u.parts[ui2].parts) + ")";
+            for (const auto& [k, n] : u.parts[ui2].more) o += "(" + std::to_string(k) + "/" + std::to_string(n) + ")";
             if (u.parts[ui2].rows)
               o += "[" + std::to_string(u.parts[ui2].row0) + "," + std::to_string(u.parts[ui2].row1) + ")";
           }
