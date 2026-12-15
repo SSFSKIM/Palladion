@@ -366,6 +366,16 @@ TEST_P(Trace, RunStructureRefusesPassesOffTheSchedule) {
   Outcome moved = o;
   moved.runs[0].rects[1].back().band -= 1;
   EXPECT_NE(run_structure(moved, ch, cfg, 200, 150), "") << "the last band's pass taken as the band before's";
+  // A band the time rule lets whole, emitted as two full-width halves: every row covered once, one dispatch too many.
+  Outcome split = o;
+  auto& first = split.runs[0].rects[0];
+  ASSERT_FALSE(first.empty());
+  RunFigure::Rect& r = first.front();
+  ASSERT_GE(r.height, 2u);
+  const RunFigure::Rect lower{r.band, r.x, r.y + r.height / 2, r.width, r.height - r.height / 2};
+  r.height /= 2;
+  first.insert(first.begin() + 1, lower);
+  EXPECT_NE(run_structure(split, ch, cfg, 200, 150), "") << "a band split where the time rule takes it whole";
 }
 // The published chain: the Producer unit's run divides band_bytes by its own stages' row bytes (a binary32 filter and
 // the binary16 shared mad: 24 bytes a pixel), the frame's by its own (two binary32 stages: 32), and its passes count
