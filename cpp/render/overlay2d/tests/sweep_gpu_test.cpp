@@ -18,9 +18,10 @@
 //   validation). No chunk is timed above 6 ms: a growing shape's K = 1 run is its chunk, and where it reads above the
 //   cap (less the empty bracket) in the first pass the shape is dropped from every pass; a split point's chunks share
 //   one content, so its mean chunk decides; any other point's whole run does. Every point prints one line with all an
-//   offline check needs (its columns, per-chunk dispatches and columns, samples and empty samples, medians, its brackets and the empty
-//   brackets read beside them, the device), then calibrate_cost fits apple_tile's terms and the same without the depth terms, and prints each
-//   fit's lines, B's two readings and its refusal. It commits no row: the coordinator reads the fit.
+//   offline check needs (its columns, per-chunk dispatches and columns, samples and empty samples, medians, its brackets
+//   and the empty brackets read beside them, the device), then calibrate_cost fits apple_tile's terms and the same
+//   without the depth terms, and prints each fit's lines, B's two readings and its refusal. It commits no row: the
+//   coordinator reads the fit.
 //
 // Overlay2dJudge: production's rows over the corpus (check_corpus.h: the fixtures, PLD_OVERLAY2D_PACKAGES, the W-math
 // capture; PLD_OVERLAY2D_FRAMES picks every frame or the covering subset), at the production width (64), each frame set
