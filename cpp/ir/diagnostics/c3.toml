@@ -151,6 +151,11 @@ severity = "error"
 summary = "A Python stepped bake's step read a value that another clip animates before or within the bake's window (a tracker a play drives, time(), or a property a clip writes), and used it as a number or wrote a property from it. The bake records numbers each frame, and this build does not yet give a step such a value. The message names the updater and its line, the value read and the property."
 fix = "No form of this builds yet: a stepped bake's step is not yet given a value another clip animates in its window."
 
+[BAKE_SERVED_READ_DIFFERS]
+severity = "error"
+summary = "A Python stepped bake gave a step, as a number, a value an animation changes, read from a build of the scene without its bakes, and the package built with the bakes evaluates that value differently at that frame, bit for bit. The message names the property, its object, the frame and both values."
+fix = "No form of the script avoids this: the two builds of one scene disagree, which is a defect of the build, not of the script. Report the scene with this message."
+
 # -- V7, the plots: a plane with no ranges whose two forms can differ under the camera.
 
 [PLANE_LINES_END_IN_VIEW]
