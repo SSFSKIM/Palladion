@@ -104,6 +104,27 @@ TEST(PipelineCacheVerdict, ARefusedOrMissingFileFailsWhateverTheHits) {
     EXPECT_FALSE(v.failures.empty());
 }
 
+// The driver made the cache from the file and kept none of it: the reloaded cache holds the header alone. Refused,
+// whatever the backend's own flag says: with no hits that would otherwise be the reported skip.
+TEST(PipelineCacheVerdict, AReloadThatHoldsOnlyTheHeaderIsRefused) {
+    for (int which : {1, 2}) {
+        auto run = vulkanRun(proc(0, 5, 45.7), proc(0, 5, 8.2), loaded(proc(0, 5, 9.0), 71234),
+                             loaded(proc(0, 5, 9.0), 71234));
+        run[size_t(which)].initialHeldBytes = kVulkanPipelineCacheHeaderBytes;
+        const auto v = cacheVerdict(run);
+        ASSERT_FALSE(v.failures.empty()) << "process " << which + 1 << " held the header alone";
+        EXPECT_NE(v.failures[0].find("held 32 bytes of 71234 loaded"), std::string::npos) << v.failures[0];
+        EXPECT_EQ(v.skip, "");
+    }
+    // One byte past the header is data kept.
+    auto run = vulkanRun(proc(0, 5, 45.7), proc(0, 5, 8.2), loaded(proc(0, 5, 0.96), 71234),
+                         loaded(proc(0, 5, 0.94), 71234));
+    run[1].initialHeldBytes = run[2].initialHeldBytes = kVulkanPipelineCacheHeaderBytes + 1;
+    const auto v = cacheVerdict(run);
+    EXPECT_TRUE(v.failures.empty()) << (v.failures.empty() ? "" : v.failures[0]);
+    EXPECT_NE(v.skip, "");
+}
+
 TEST(PipelineCacheVerdict, HitsWithMissesOrALostHitStillFail) {
     // Hits in process 2 but not in 3 is not "hits 0 in every process": the rewrite lost them.
     auto v = cacheVerdict(

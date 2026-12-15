@@ -42,10 +42,15 @@ std::string armLine(const ArmCounts&, const std::string& executor, const std::st
 
 // One child of PipelineCache.ReloadsAcrossProcesses: what it reported (Child.MakePipelines' lines) and what the cache
 // directory held after it.
+// The Vulkan pipeline cache's header (VkPipelineCacheHeaderVersionOne): a reloaded cache that holds no more kept none of
+// the data it was offered.
+inline constexpr uint64_t kVulkanPipelineCacheHeaderBytes = 32;
+
 struct CacheProcess {
     uint64_t hits = 0, misses = 0;
     double driverMs = 0;  // the driver's own creation time, summed (Vulkan's creation feedback; 0 on Metal)
-    // The cache the device opened with (testkit::CacheStats' initial fields): reported by Vulkan only. Metal and the
+    // The cache the device opened with (testkit::CacheStats' initial fields): reported by Vulkan only. Accepted needs
+    // initialHeldBytes above kVulkanPipelineCacheHeaderBytes as well as initialAccepted. Metal and the
     // trace device report none, and the verdict reads them as it did before the L40S row.
     bool initialReported = false, initialAccepted = false;
     uint64_t initialBytes = 0, initialHeldBytes = 0;

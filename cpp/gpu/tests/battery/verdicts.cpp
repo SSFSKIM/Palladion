@@ -23,7 +23,8 @@ std::string armLine(const ArmCounts& a, const std::string& executor, const std::
 }
 
 // The plan's L40S row. A backend that reports the cache it opened with (Vulkan) is held to the file: present and
-// non-empty after the first process, loaded and accepted by the second and third. Then hits with no misses, or, where
+// non-empty after the first process, loaded and accepted by the second and third (the reloaded cache holding more than
+// its header). Then hits with no misses, or, where
 // the driver reports no application-cache hit in any process while the file was accepted, a reported skip that names
 // the driver times beside it (a driver serving the file without setting the hit bit is told from one ignoring it by
 // those times). A backend that reports none (Metal, the trace device) keeps the rule it had.
@@ -38,11 +39,15 @@ CacheVerdict cacheVerdict(const std::array<CacheProcess, 4>& p) {
                                  " bytes)");
         for (int i : {1, 2}) {
             const std::string who = i == 1 ? "the second process" : "the third process";
-            if (p[size_t(i)].initialBytes == 0)
+            const CacheProcess& c = p[size_t(i)];
+            if (c.initialBytes == 0)
                 v.failures.push_back(who + " loaded no cache file");
-            else if (!p[size_t(i)].initialAccepted)
-                v.failures.push_back(who + "'s driver refused the cache file's " +
-                                     std::to_string(p[size_t(i)].initialBytes) + " bytes (it started empty)");
+            else if (!c.initialAccepted || c.initialHeldBytes <= kVulkanPipelineCacheHeaderBytes)
+                // Refused: the driver failed the creation, or made the cache and kept none of the data (its header
+                // alone), which the creation's success does not show.
+                v.failures.push_back(who + "'s driver refused the cache file: held " +
+                                     std::to_string(c.initialHeldBytes) + " bytes of " +
+                                     std::to_string(c.initialBytes) + " loaded (it started empty)");
         }
         if (!v.failures.empty()) return v;
     }

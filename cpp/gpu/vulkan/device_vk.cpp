@@ -1168,16 +1168,16 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     }
     cacheOffered = pci.initialDataSize;
     const VkResult made = vkCreatePipelineCache(dev, &pci, nullptr, &cache);
-    cacheAccepted = made == VK_SUCCESS && cacheOffered;
     if (made != VK_SUCCESS) {
         pci.initialDataSize = 0, pci.pInitialData = nullptr;  // a stale or foreign file: start empty
         vkCreatePipelineCache(dev, &pci, nullptr, &cache);
-    }
-    // What the driver kept of what it was offered (testkit::CacheStats): a driver may succeed on data it finds
-    // incompatible and start empty all the same.
-    if (cacheAccepted) {
+    } else if (cacheOffered) {
+        // What the driver kept of what it was offered (testkit::CacheStats), once, at open: a driver may succeed on
+        // data it finds incompatible and start empty all the same, so accepted means the cache holds more than its
+        // header (VkPipelineCacheHeaderVersionOne).
         size_t held = 0;
         if (vkGetPipelineCacheData(dev, cache, &held, nullptr) == VK_SUCCESS) cacheHeld = held;
+        cacheAccepted = cacheHeld > sizeof(VkPipelineCacheHeaderVersionOne);
     }
 
     completer = std::thread([this] { complete(); });
