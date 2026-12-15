@@ -80,12 +80,16 @@ enum class Mutation : std::uint8_t {
   NoEditDependency,          // an edit waiting on a master producer neither takes it over nor lends it its class -> progress
   NoReclaim,                 // a device with no reclaim thread is never asked to reclaim           -> progress
   RetryRoundsHeld,           // a retry round's holdings are not revocable (M1's rule)             -> progress
+  CoverAtAnswerOnly,         // the winner's waits are covered only when a wait is answered         -> progress
+  ReclaimForLiveOnly,        // a reclaim is asked only for a live attempt's wait                   -> no leak
+  LentSkipsCredit,           // master work lent an edit's class skips the backlog's bound          -> credit
 };
 const char* name(Mutation);
 
 // What an instance needs of the loop, per unit (graph::Unit as the core sees it: N3's L4).
 struct UnitSpec {
-  std::uint64_t bytes = 0;     // its reservation's total; a unit that continues a frame: the growth it needs (0: none)
+  std::uint64_t bytes = 0;     // what admitting its reservation charges the budget (the engine's frameCharge); a unit
+                               // that continues a frame: the growth it needs, charged exactly (0: none)
   std::uint32_t segments = 1;  // all submitted in one call (S3)
   std::uint64_t estimate = 0;  // estimated GPU time, ns (S6)
   std::optional<Key> publishes;   // a producer unit: the product it publishes (the attempt's claim)
@@ -287,8 +291,9 @@ struct Ledger {
   std::map<Req, Grant> grants;
   // Edit attempts not yet submitted (S5: while any is, no master unit is granted), set by the core before it asks.
   std::uint32_t editWaiting = 0;
-  // `c` is the class the act is decided at (an edit's, or a master's that an edit depends on, is never refused).
-  bool fits(Class c, std::uint64_t estimate) const;
+  // `c` is the class the act is decided at (an edit's, or a master's that an edit depends on, passes the gate S5 sets);
+  // `charged` is what the backlog would carry of it, held to T_q (S6, no backfill) whatever class decides it.
+  bool fits(Class c, std::uint64_t charged) const;
   // `charged` is what the backlog carries: a master job's estimate, whatever class it was decided at (the backlog an
   // edit's bound is stated against counts master work that runs ahead of it, lent the edit's class or not).
   void grant(Req r, std::uint64_t charged, bool debt = false);
@@ -598,6 +603,7 @@ class Core {
     std::vector<Effect::Entry> entries;
     RangeId range = 0;
     std::uint32_t stream = 0;
+    bool roomWait = false;  // an admission answered "wait": the layer keeps its room waiter until it runs
   };
 
   // Handlers.
@@ -661,6 +667,8 @@ class Core {
   void commitHeads();
   void startAttempts();
   bool winnerCover(Attempt& w, std::uint64_t need);  // revoke others for `need` bytes; false: nothing independent
+  bool residentCover(Attempt& w, std::uint64_t need);  // the same for resident memory
+  void coverWinner();  // the winner's outstanding waits, judged again
   void unwindCold(Attempt& a);
   void kill(Attempt& a, Death d);
   void maybeGone(Attempt& a);

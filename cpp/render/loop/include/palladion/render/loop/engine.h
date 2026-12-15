@@ -58,6 +58,13 @@
 
 namespace palladion::render::loop {
 
+// What admitting `r` charges the frame budget: each part a chunk of the frame pool, exact up to 1 MiB and above it
+// rounded up to one of eight sizes per doubling (gpu.h, Budget "Release"). The core's view of the budget is in these
+// charges, not in what the reservation asks for: a wait the core judged coverable by the free bytes of its view, when
+// the layer charges more, is a wait no return would end while the edit gate holds what could. A mirror of the layer's
+// rule until the layer names it (an R-item); a test holds it to what the trace device's admission reserves.
+std::uint64_t frameCharge(const gpu::Reservation& r);
+
 namespace standin {
 // regions::FrameContext's names (S11): const fields description, settings, resources, producers; context() is what
 // InstanceContext::frame receives, and from() gets the context back from it.

@@ -34,6 +34,9 @@ const char* name(Mutation m) {
     case Mutation::NoEditDependency: return "no-edit-dependency";
     case Mutation::NoReclaim: return "no-reclaim";
     case Mutation::RetryRoundsHeld: return "retry-rounds-held";
+    case Mutation::CoverAtAnswerOnly: return "cover-at-answer-only";
+    case Mutation::ReclaimForLiveOnly: return "reclaim-for-live-only";
+    case Mutation::LentSkipsCredit: return "lent-skips-credit";
   }
   return "?";
 }
@@ -195,10 +198,10 @@ const char* name(Event::Kind k) {
 
 // ---- The ledger ------------------------------------------------------------------------------------------------
 
-bool Ledger::fits(Class c, std::uint64_t estimate) const {
-  if (c == Class::Edit) return true;
-  if (editWaiting > 0) return false;
-  return backlog == 0 || backlog + estimate <= tq;
+bool Ledger::fits(Class c, std::uint64_t charged) const {
+  if (c == Class::Master && editWaiting > 0) return false;  // S5: the gate holds master acts, never an edit's
+  if (!charged) return true;                                 // edit work: the backlog carries none of it
+  return backlog == 0 || backlog + charged <= tq;            // S6, no backfill: master work, lent an edit's class or not
 }
 
 void Ledger::grant(Req r, std::uint64_t charged, bool debt) {
@@ -705,6 +708,75 @@ bool Core::winnerCover(Attempt& w, std::uint64_t need) {
   return true;
 }
 
+// The winner's wait for `need` bytes of resident memory (S4), as winnerCover: what is free, the staging of copies a
+// carrier returns, then the ranges revocable attempts are making and have not committed (a range and its staging that a
+// staged copy not yet committed holds: under the edit gate a master's copy is never committed while an edit waits, so
+// only its revocation returns them), the lowest class and the furthest from its head first.
+bool Core::residentCover(Attempt& w, std::uint64_t need) {
+  const std::uint64_t held = residentHeld();
+  std::uint64_t covered = config_.residentLimit > held ? config_.residentLimit - held : 0;
+  if (covered >= need) return true;
+  for (const auto& [rid, r] : ranges_)
+    if (r.state == Range::State::Queued || r.state == Range::State::Carried) covered += r.stagingHeld;
+  if (covered >= need) return true;
+  const auto making = [&](const Attempt& a) {
+    std::uint64_t b = 0;
+    for (const auto& [rid, r] : ranges_) {
+      if (r.maker != a.id || (r.state != Range::State::Allocated && r.state != Range::State::Staging &&
+                              r.state != Range::State::Staged))
+        continue;
+      bool pinnedByOther = false;
+      for (const auto& [oid, o] : attempts_) pinnedByOther |= oid != a.id && o.death == Death::None && o.pinned.count(rid);
+      if (!pinnedByOther) b += r.need.bytes + r.stagingHeld;
+    }
+    return b;
+  };
+  std::vector<std::tuple<Class, std::uint32_t, std::uint64_t, AttemptId>> victims;
+  std::uint64_t total = covered;
+  for (const auto& [id, a] : attempts_) {
+    if (id == w.id || !revocableAttempt(a)) continue;
+    const std::uint64_t b = making(a);
+    if (!b) continue;
+    total += b;
+    victims.emplace_back(effClass(a), std::uint32_t(~0u - (a.pos - streams_[a.stream].head)), ~jobs_.at(a.job).order, id);
+  }
+  if (total < need) return false;
+  std::sort(victims.begin(), victims.end(), [](const auto& x, const auto& y) {
+    if (std::get<0>(x) != std::get<0>(y)) return std::get<0>(x) > std::get<0>(y);
+    return std::make_tuple(std::get<1>(x), std::get<2>(x), std::get<3>(x)) <
+           std::make_tuple(std::get<1>(y), std::get<2>(y), std::get<3>(y));
+  });
+  for (const auto& v : victims) {
+    if (covered >= need) break;
+    Attempt* a = attempt(std::get<3>(v));
+    covered += making(*a);
+    cause(*a, Cause::Revoked);
+    kill(*a, Death::Revoked);
+  }
+  return true;
+}
+
+// The winner's outstanding waits, judged again each time the pump runs (S4), not only when a wait is answered: an
+// attempt that waited as a non-winner may since have become the winner, and a holder that was draining then may since
+// have become revocable (a retry round whose earlier rounds are final). The edit gate (S5) holds a master's admitted
+// frame unsubmitted and its staged copy uncommitted, so neither returns by its own progress; a wait counting on them
+// would wait for ever. What covers a wait is unchanged, so a wait already covered revokes nothing more.
+void Core::coverWinner() {
+  if (config_.mutation == Mutation::CoverAtAnswerOnly) return;
+  Attempt* w = attempt(winnerAttempt());
+  if (!w || w->death != Death::None) return;
+  for (const Unit& u : w->rounds.empty() ? std::vector<Unit>{} : w->rounds.back().units) {
+    if (u.wait == Unit::Wait::Room) {
+      if (!winnerCover(*w, u.spec.bytes) && heldBy(*w) > 0) unwindCold(*w);
+    } else if (u.wait == Unit::Wait::GrowDone) {
+      if (!winnerCover(*w, u.spec.bytes) && config_.mutation != Mutation::WinnerWaitsOnSelf) unwindCold(*w);
+    }
+    if (w->death != Death::None) return;
+  }
+  for (auto& [rid, r] : ranges_)
+    if (r.maker == w->id && r.waiting) residentCover(*w, r.need.bytes);
+}
+
 // ---- Events ------------------------------------------------------------------------------------------------------
 
 void Core::step(const Event& e, std::vector<Effect>& out) {
@@ -945,9 +1017,22 @@ void Core::onAdmitted(const Event& e) {
         }
     return;
   }
-  if (!a || pd.round >= a->rounds.size()) return;
+  // A "wait" leaves a room waiter with the layer whether or not its attempt still lives: it is kept (and a reclaim asked
+  // for it) until it runs, since the engine is quiescent only once every callback it registered has run.
+  const auto keepWaiter = [&] {
+    if (e.answer != Answer::Wait || early) return;
+    pending_[e.req] = pd;
+    pending_[e.req].kind = Effect::Kind::Admit;
+    pending_[e.req].roomWait = true;
+  };
+  if (!a || pd.round >= a->rounds.size()) {
+    keepWaiter();
+    return;
+  }
   Unit& u = a->rounds[pd.round].units[pd.unit];
   if (a->death != Death::None) {
+    if (!u.roomSeen) keepWaiter();
+    u.roomSeen = false;
     u.wait = Unit::Wait::None;
     maybeGone(*a);
     return;
@@ -967,6 +1052,7 @@ void Core::onAdmitted(const Event& e) {
   u.wait = Unit::Wait::Room;
   pending_[e.req] = pd;  // the room waiter's answer
   pending_[e.req].kind = Effect::Kind::Admit;
+  pending_[e.req].roomWait = true;
   if (isWinner(*a)) {
     if (!winnerCover(*a, u.spec.bytes)) {
       // Nothing independent can cover it: unwind its own partial set and go cold, unless it holds nothing (then the
@@ -1052,6 +1138,8 @@ void Core::onRoom(const Event& e) {
     pending_.erase(pit);
   } else if (u.wait == Unit::Wait::Admit) {
     u.roomSeen = true;  // the waiter ran inside whenRoom, before admit's answer was processed
+  } else {
+    pending_.erase(pit);  // the waiter kept for an attempt that died while it waited: it has run
   }
 }
 
@@ -1927,6 +2015,7 @@ void Core::onRangeAnswer(const Event& e) {
     return;
   }
   r.waiting = true;
+  pit->second.roomWait = true;  // kept until its waiter runs, the range retired or not
   if (maker && isWinner(*maker)) {
     // The winner's resident wait: flush queued copies a wait would strand; revoke others' unpinned ranges.
     if (ledger_.uncarriedDebt() && !flushOut_ && config_.mutation != Mutation::DebtBlocksCarrier) {
@@ -1985,6 +2074,7 @@ void Core::onStageAnswer(const Event& e) {
     return;
   }
   r.waiting = true;
+  pit->second.roomWait = true;
   if (maker && isWinner(*maker) && ledger_.uncarriedDebt() && !flushOut_ &&
       config_.mutation != Mutation::DebtBlocksCarrier) {
     // A queued copy holds staging that only its carrier returns: flush it (no grant needed).
@@ -2144,7 +2234,7 @@ bool Core::takeRanges(Attempt& a, bool winner) {
               for (const RangeNeed& n : pp.ranges) masterCharge |= n.id == need.id;
         ledger_.editWaiting = editUnsubmitted();
         if (copyCls == Class::Master && config_.mutation == Mutation::MasterSubmitUnderEdit) ledger_.editWaiting = 0;
-        if (!ledger_.fits(copyCls, need.estimate)) {
+        if (!ledger_.fits(copyCls, masterCharge ? need.estimate : 0)) {
           ++counters_.creditWaits;
           if (ledger_.uncarriedDebt() && !flushOut_ && config_.mutation != Mutation::DebtBlocksCarrier) {
             Effect f;
@@ -2388,16 +2478,23 @@ bool Core::submitUnits(Attempt& a) {
       if (ready && r.units.size() + o.rounds.back().units.size() <= config_.packMax) return false;
     }
   }
-  std::uint64_t est = 0;
-  for (const Unit& u : r.units) est += u.spec.estimate;
-  // S5 and S6: while any edit attempt is not yet submitted, no master unit is granted; a master an edit depends on is
-  // decided at the edit's class (Inherit).
+  // What the backlog carries of a round: a master job's estimates, whatever class it is decided at.
+  const auto chargeOf = [](const Attempt& g) {
+    std::uint64_t c = 0;
+    if (g.cls == Class::Master)
+      for (const Unit& u : g.rounds.back().units) c += u.spec.estimate;
+    return c;
+  };
+  std::uint64_t charged = chargeOf(a);
+  // S5 and S6: while any edit attempt is not yet submitted (the one asking included: an edit passes the gate, a master
+  // joining its pack does not), no master unit is granted; a master an edit depends on is decided at the edit's class
+  // (Inherit), and its work still waits for the backlog's bound (priority is what it inherits, not credit).
   const Class cls = effClass(a);
+  if (config_.mutation == Mutation::LentSkipsCredit && cls == Class::Edit) charged = 0;
   ledger_.editWaiting = editUnsubmitted();
-  if (cls == Class::Edit && ledger_.editWaiting) --ledger_.editWaiting;  // itself (an edit is never refused anyway)
   const bool underEdit = cls == Class::Master && ledger_.editWaiting > 0;
   if (config_.mutation == Mutation::MasterSubmitUnderEdit) ledger_.editWaiting = 0;
-  if (!ledger_.fits(cls, est)) {
+  if (!ledger_.fits(cls, charged)) {
     ++counters_.creditWaits;
     if (ledger_.uncarriedDebt() && !flushOut_ && config_.mutation != Mutation::DebtBlocksCarrier) {
       // Uncarried debt stops the grant, and its backlog has no serial to complete: flush it (no grant needed).
@@ -2420,12 +2517,11 @@ bool Core::submitUnits(Attempt& a) {
       if (units >= config_.packMax) break;
       Attempt* o = attempt(id);
       if (o == &a || o->phase != Phase::Recorded || o->death != Death::None) continue;
-      std::uint64_t oe = 0;
-      for (const Unit& u : round(*o).units) oe += u.spec.estimate;
+      const std::uint64_t oc = chargeOf(*o);
       if (units + round(*o).units.size() > config_.packMax) continue;
-      if (!ledger_.fits(effClass(*o), est + oe)) continue;
+      if (!ledger_.fits(effClass(*o), charged + oc)) continue;
       if (effClass(*o) == Class::Master && ledger_.editWaiting > 0) ++counters_.masterSubmitsUnderEdit;
-      est += oe;
+      charged += oc;
       units += std::uint32_t(round(*o).units.size());
       group.push_back(o);
     }
@@ -2839,6 +2935,7 @@ void Core::editClaims() {
 void Core::pump() {
   for (int pass = 0; pass < 256; ++pass) {
     const std::size_t before = out_->size();
+    coverWinner();
     editClaims();
     winnerClaims();
     finishStreams();
@@ -2855,11 +2952,15 @@ void Core::pump() {
   }
   // An admission waiting at the pool's bound with nothing in flight: no completion will call its waiter (the layer calls
   // it only once its retry gets further), so the reclaim step is asked now (gpu.h, "Release").
+  // A waiter counts while the layer keeps it, whether or not its attempt lives: the waiter of a cancelled attempt is
+  // answered only by the room it waits for, and nothing is quiescent until it is.
   if (!config_.reclaimThread) {
     bool waiting = false;
     for (const auto& [id, a] : attempts_)
       for (const Round& r : a.rounds)
         for (const Unit& u : r.units) waiting |= u.wait == Unit::Wait::Room || u.wait == Unit::Wait::GrowDone;
+    for (const auto& [req, p] : pending_) waiting |= p.roomWait && config_.mutation != Mutation::ReclaimForLiveOnly;
+    for (const auto& [rid, r] : ranges_) waiting |= r.waiting;
     if (waiting) maybeReclaim();
   }
   // A queued copy whose debt no attempt will carry (its job stopped or cancelled, nothing left to submit) is drained by
@@ -3069,7 +3170,7 @@ void Core::digest(std::vector<std::uint64_t>& words) const {
   }
   for (const auto& [r, p] : pending_) {
     h(r);
-    h(std::uint64_t(p.kind));
+    h(std::uint64_t(p.kind) | std::uint64_t(p.roomWait) << 8);
   }
   for (const auto& [r, b] : earlyRoom_) h(r);
   h(ledger_.backlog);

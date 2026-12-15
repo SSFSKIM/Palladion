@@ -76,6 +76,7 @@ struct WorldConfig {
   std::uint32_t earlyRooms = 0;        // a room waiter called inside whenRoom (a ticket the layer no longer keeps)
   std::uint32_t revokes = 0;           // external revocations (another stream's winner)
   std::uint32_t cancels = 0;           // attempts discarded and their positions produced again
+  std::uint32_t jobCancels = 0;        // a client's cancel of a whole job (Engine::cancel), at any point after it arrives
   std::uint32_t uncommittableCopies = 0;  // a Staged::commit() that finds nothing to commit
   // The frame pool (gpu.h, Budget "Release"): a finished frame's chunk stays idle at its size, counted against the
   // limit; an admission takes an idle chunk at least its size, else a new one while the limit allows, else waits. Only
@@ -97,7 +98,7 @@ struct WorldConfig {
 struct Action {
   enum class Kind : std::uint8_t {
     CoreStep, Sched, SchedEarlyRoom, Pool, PoolEnd, Stream, Deliver, Finalize, InjectSubmission, InjectLate,
-    InjectRecording, InjectIdle, InjectDone, ConsumerRelease, Revoke, CancelAttempt, AddJob,
+    InjectRecording, InjectIdle, InjectDone, ConsumerRelease, Revoke, CancelAttempt, AddJob, CancelJob,
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -277,7 +278,7 @@ class World {
   std::set<AttemptId> holdsDiscarded;
   std::vector<std::pair<Req, Serial>> markTrusts;  // onComplete(mark()) waiting: the mark's serial
   std::uint32_t usedSubmissionFaults = 0, usedLateFaults = 0, usedRecordingErrors = 0, usedIdle = 0, usedEarly = 0,
-                usedRevokes = 0, usedCancels = 0, usedUncommittable = 0, usedDone = 0;
+                usedRevokes = 0, usedCancels = 0, usedUncommittable = 0, usedDone = 0, usedJobCancels = 0;
   bool eagerGuards = true;  // guard writes run with their step when no commit is queued (they commute otherwise)
   std::string violation;  // set by apply for a breach seen at its moment (an effect on a released frame, ...)
   Witness witness_;
@@ -294,6 +295,7 @@ class World {
   void finalize(Core& core);
   void finishFrame(FrameId f);
   void memoryReturned();
+  void creditBound(std::uint64_t work, const char* what);
   void residentReturned();
   bool liveAnything() const;
   std::uint64_t idleBytes() const;

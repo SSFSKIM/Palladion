@@ -30,6 +30,7 @@ const char* name(Action::Kind k) {
     case Action::Kind::Revoke: return "revoke";
     case Action::Kind::CancelAttempt: return "cancel-attempt";
     case Action::Kind::AddJob: return "add-job";
+    case Action::Kind::CancelJob: return "cancel-job";
   }
   return "?";
 }
@@ -208,6 +209,13 @@ std::vector<Action> World::actions(const Core& core) const {
         break;
       }
   }
+  if (usedJobCancels < cfg.jobCancels) {
+    std::uint32_t late = 0;
+    for (const JobPlan& jp : cfg.jobs) {
+      if (jp.late && late++ >= lateAdded) continue;  // not arrived
+      if (!core.jobDone(jp.spec.id)) v.push_back({Action::Kind::CancelJob, jp.spec.id});
+    }
+  }
   if (usedRevokes < cfg.revokes || usedCancels < cfg.cancels)
     for (const auto& [j, g] : guards)
       for (const auto& [p, att] : g.current)
@@ -227,7 +235,8 @@ bool World::final(const Core& core) const {
       case Action::Kind::InjectIdle:
       case Action::Kind::InjectDone:
       case Action::Kind::Revoke:
-      case Action::Kind::CancelAttempt: continue;
+      case Action::Kind::CancelAttempt:
+      case Action::Kind::CancelJob: continue;
       default: return false;  // a late job yet to arrive is not a final state
     }
   return true;
@@ -571,6 +580,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
           for (const PositionPlan& pp : jp.positions)
             for (const RangeNeed& rn : pp.ranges)
               if (rn.id == e.range && jp.spec.cls == Class::Master) copyEstimates[e.req] = rn.estimate;
+        creditBound(copyEstimates.count(e.req) ? copyEstimates[e.req] : 0, "a copy's commit");
         if (cfg.core.transferQueue) {
           Sub s;
           s.serial = Serial(subs.size() + 1);
@@ -972,11 +982,16 @@ void World::execPool(Core& core, const Effect& e) {
         if (r.publishes) producedHere.insert({*r.publishes, r.gen});
       }
       std::set<AttemptId> atts;
+      std::uint64_t masterWork = 0;
+      std::set<Class> classes;
       for (std::uint32_t i : ri) {
         Rec& r = recs[i];
+        classes.insert(jobPlan(core.jobOf(r.att)).spec.cls);
         if (jobPlan(core.jobOf(r.att)).spec.cls == Class::Master && insts.count(r.att) &&
-            r.unit < insts[r.att].plans.size())
+            r.unit < insts[r.att].plans.size()) {
           sub.estimate += insts[r.att].plans[r.unit].estimate;
+          masterWork += insts[r.att].plans[r.unit].estimate;
+        }
         for (std::uint32_t g = 0; g < r.segments; ++g) sub.segs.push_back(Seg{i, g});
         r.submitted = r.segments;
         r.state = Rec::State::Submitted;
@@ -1011,6 +1026,11 @@ void World::execPool(Core& core, const Effect& e) {
         for (JobId j : sub.jobs) guards[j].stopped = true;
         idlePending = 0;
       }
+      // S5, judged from the submission itself: under Takeover no master work is lent an edit's class, so a submission
+      // that carries both classes granted master work while that edit was not yet submitted.
+      if (classes.size() > 1 && cfg.core.editDependency == EditDependency::Takeover && violation.empty())
+        violation = "class: one submission carries an edit's work and a master's";
+      creditBound(masterWork, "a submission's master work");
       s.serial = sub.serial;
       s.value = errorCount;
       s.copies = sub.copies;
@@ -1501,6 +1521,14 @@ void World::apply(Core& core, const Action& a) {
       post(r);
       break;
     }
+    case Action::Kind::CancelJob: {
+      ++usedJobCancels;
+      Event c;
+      c.kind = Event::Kind::Cancel;
+      c.job = a.index;
+      post(c);
+      break;
+    }
   }
   if (a.kind == Action::Kind::CoreStep) {
     // Effects parked when their attempt died: a prepare begun after its spans were given; a submit granted and not made.
@@ -1617,6 +1645,7 @@ std::string World::checkFinal(const Core& core) const {
       if (s.state == Surface::State::Bound || s.state == Surface::State::Finished)
         return "no leak: a surface was never returned";
   if (!queuedCopies.empty()) return "no leak: a queued copy was never carried";
+  if (!roomWaiters.empty()) return "no leak: a room waiter the layer keeps was never called";
   if (core.ledger().backlog || !core.ledger().grants.empty()) return "no leak: credit was never returned";
   if (!core.quiescent()) return "no leak: an attempt still holds something";
   for (const Rec& r : recs)
@@ -1741,12 +1770,26 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
   for (AttemptId a : holdsDiscarded) w.push_back(a ^ 0xee00000000ull);
   for (const auto& [r, s] : markTrusts) w.insert(w.end(), {r, s});
   w.insert(w.end(), {usedSubmissionFaults, usedLateFaults, usedRecordingErrors, usedIdle, usedEarly, usedRevokes,
-                     usedCancels, usedUncommittable, usedDone, doneWindow});
+                     usedCancels, usedUncommittable, usedDone, doneWindow, usedJobCancels});
   for (const IncidentNote& n : unread) {
     w.insert(w.end(), {0x7777, n.recording, std::uint64_t(n.pendingNext)});
     for (Serial s : n.serials) w.push_back(s);
   }
   for (Serial s : doneFaulted) w.push_back(s ^ 0x5500000000ull);
+}
+
+// S6's bound, from above: master work is granted only onto an empty backlog or within T_q of it (no backfill). The
+// backlog the world sees when the act is executed is at most the one its grant was decided on (acts of the scheduler
+// lane execute in order, and completions only lower it), so an act over the bound here was granted over it.
+void World::creditBound(std::uint64_t work, const char* what) {
+  if (!work || !violation.empty()) return;
+  std::uint64_t outstanding = 0;
+  for (const Sub& s : subs)
+    if (!s.final) outstanding += s.estimate;
+  for (Req c : queuedCopies) outstanding += copyEstimates.count(c) ? copyEstimates.at(c) : 0;
+  if (outstanding > 0 && outstanding + work > cfg.core.tq)
+    violation = std::string("credit: ") + what + " of " + std::to_string(work) + " was granted over a backlog of " +
+                std::to_string(outstanding) + " (T_q " + std::to_string(cfg.core.tq) + ")";
 }
 
 std::string World::describe(const Core& core) const {
@@ -1833,7 +1876,7 @@ Result explore(const WorldConfig& config, const std::vector<Action>& prefix) {
   }
   res.complete = true;
   const auto traceOf = [&](const Action& last) {
-    std::vector<Action> t;
+    std::vector<Action> t = prefix;  // a run from a walk replays the walk first
     for (std::size_t i = 1; i < stack.size(); ++i) t.push_back(stack[i]->via);
     t.push_back(last);
     return t;

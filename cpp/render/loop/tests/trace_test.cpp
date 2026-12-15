@@ -707,17 +707,19 @@ TEST(TraceLoop, PoolWaitIdleOtherSizeKeepsAdmitting) {
   EXPECT_EQ(r.w.td->device().errorCount(), 0u);
 }
 
-// Two classes on the trace device (S5, B17): a master of 32 positions runs on a GPU that takes its time; an edit job of
+// Two classes on the trace device (S5, B17): a master of 64 positions runs on a GPU that takes its time; an edit job of
 // 3 positions arrives once the master has committed two. Every position of both commits in order, the edit's last
-// before the master's last; no master unit was granted while an edit attempt was not yet submitted, and no master
-// admission was asked while an edit item was admissible (both counted by the core).
+// before the master's last (when the edit arrived with more of the master left than its window holds in flight); no
+// master unit was granted while an edit attempt was not yet submitted, and no master admission was asked while an edit
+// item was admissible (both counted by the core).
 TEST(TraceLoop, EditUnderMaster) {
   const char* const kName = "EditUnderMaster";
-  Rig r(/*jitterUs=*/400, /*shuffle=*/5, /*threads=*/4);
+  constexpr std::uint32_t kMaster = 64, kWindow = 4;
+  Rig r(/*jitterUs=*/1000, /*shuffle=*/5, /*threads=*/4);
   auto master = std::make_shared<TestSink>(0, Consumer::Eager);
   auto edit = std::make_shared<TestSink>(0, Consumer::Eager);
   r.gpu->start();
-  r.engine->add(jobAt(r, 20, Class::Master, 64, 32, 4, master));
+  r.engine->add(jobAt(r, 20, Class::Master, 64, kMaster, kWindow, master));
   for (int i = 0; i < 5000 && master->committed().size() < 2; ++i) std::this_thread::sleep_for(100us);
   const std::size_t before = master->committed().size();
   r.engine->add(jobAt(r, 21, Class::Edit, 64, 3, 3, edit));
@@ -725,22 +727,91 @@ TEST(TraceLoop, EditUnderMaster) {
     ASSERT_TRUE(r.engine->wait(j, 60s));
     EXPECT_EQ(r.engine->failure(j), Failure::None) << r.engine->failureText(j);
   }
-  EXPECT_LT(before, 32u) << "the master ended before the edit arrived";
-  EXPECT_EQ(master->committed().size(), 32u);
+  EXPECT_LT(before, kMaster) << "the master ended before the edit arrived";
+  EXPECT_EQ(master->committed().size(), kMaster);
   EXPECT_EQ(edit->committed().size(), 3u);
   r.engine->read([&](const Core& c) {
     const std::uint64_t editLast = c.positionRecords().at(Core::positionKey(21, 0, 2)).commitNs;
-    const std::uint64_t masterLast = c.positionRecords().at(Core::positionKey(20, 0, 31)).commitNs;
-    EXPECT_LT(editLast, masterLast) << "the edit did not overtake the master";
+    const std::uint64_t masterLast = c.positionRecords().at(Core::positionKey(20, 0, kMaster - 1)).commitNs;
+    // The master's window may be in flight when the edit arrives (submitted work drains): only beyond it must the edit
+    // come first. A host so loaded that the master ran to its window's end before the edit was added judges nothing.
+    if (before + kWindow + 1 < kMaster) EXPECT_LT(editLast, masterLast) << "the edit did not overtake the master";
+    else std::printf("[trace] %-34s the edit arrived after %zu of %u commits: overtaking not judged\n", kName, before, kMaster);
     const Core::Counters& k = c.counters();
-    std::printf("[trace] %-34s master admits %llu submits %llu, edit admits %llu submits %llu, edit takeovers %llu\n",
-                kName, (unsigned long long)k.masterAdmits, (unsigned long long)k.masterSubmits,
+    std::printf("[trace] %-34s edit added after %zu commits; master admits %llu submits %llu, edit admits %llu submits "
+                "%llu, edit takeovers %llu\n",
+                kName, before, (unsigned long long)k.masterAdmits, (unsigned long long)k.masterSubmits,
                 (unsigned long long)k.editAdmits, (unsigned long long)k.editSubmits,
                 (unsigned long long)k.editTakeovers);
     EXPECT_EQ(k.masterAdmitsUnderEdit, 0u);
     EXPECT_EQ(k.masterSubmitsUnderEdit, 0u);
     EXPECT_GT(k.editSubmits, 0u);
   });
+}
+
+// The loop's view of a frame's charge is the layer's: frameCharge (the mirror of the frame pool's chunk sizes, exact up
+// to 1 MiB and one of eight sizes per doubling above it, per part) is what the trace device's admission reserves.
+TEST(TraceLoop, FrameChargeIsWhatAdmissionReserves) {
+  Rig r;
+  gpu::Device& d = r.w.td->device();
+  const std::uint64_t MiB = std::uint64_t(1) << 20;
+  const std::vector<gpu::Reservation> cases = {
+      {1000, 0, 0, 0, {}},        {MiB, 0, 0, 0, {}},
+      {MiB + 1, 0, 0, 0, {}},     {1080 * 1024, 0, 0, 0, {}},
+      {0, 1080 * 1024, 4096, 3 * MiB + 5, {}}, {300, 2 * MiB + 1, 70'000, 5 * MiB - 3, {}},
+  };
+  for (const gpu::Reservation& res : cases) {
+    gpu::Admission a = d.admit(d.frameBudget(), res);
+    ASSERT_TRUE(a.frame) << a.what;
+    EXPECT_EQ(a.frame->reserved(), frameCharge(res))
+        << "parts " << res.scratch << " " << res.stream << " " << res.readback << " " << res.textures;
+    a.frame->release();
+  }
+}
+
+// Rounded charges under the edit gate: a master's frames and an edit's, each above 1 MiB, under a frame budget one byte
+// short of two frames' charge, so that what the reservations ask for may fit twice where what the layer charges fits
+// once. When the gate holds a master frame admitted and unsubmitted, the edit's wait needs it back, and the core sees
+// that only in the layer's charges (in the reservations' totals it judged the wait covered by free bytes, and waited).
+// The trace device does not force that interleaving (a run may revoke nothing): the model's edit-parks-behind-master
+// explores it, and FrameChargeIsWhatAdmissionReserves pins the charges the core is given; this run guards the path.
+TEST(TraceLoop, RoundedChargesUnderEdit) {
+  const char* const kName = "RoundedChargesUnderEdit";
+  const std::uint32_t side = 128;
+  const std::uint64_t charge = frameBytesAt(side);
+  std::printf("[trace] %-34s frame charge %llu at %u px\n", kName, (unsigned long long)charge, side);
+  ASSERT_GT(charge, std::uint64_t(1) << 20) << "the frame is not above 1 MiB: nothing is rounded";
+  gpu::DeviceOptions o;
+  o.budgets.frame = 2 * charge - 1;
+  Rig r(/*jitterUs=*/300, /*shuffle=*/7, /*threads=*/4, 0, {}, false, o);
+  auto master = std::make_shared<TestSink>(0, Consumer::Eager);
+  r.gpu->start();
+  r.engine->add(jobAt(r, 30, Class::Master, side, 16, 2, master));
+  std::vector<std::shared_ptr<TestSink>> edits;
+  for (JobId e : {JobId(31), JobId(32), JobId(33)}) {
+    for (int i = 0; i < 2000 && master->committed().size() < 2 * (e - 30); ++i) std::this_thread::sleep_for(100us);
+    edits.push_back(std::make_shared<TestSink>(0, Consumer::Eager));
+    r.engine->add(jobAt(r, e, Class::Edit, side, 2, 2, edits.back()));
+  }
+  for (JobId j : {JobId(30), JobId(31), JobId(32), JobId(33)}) {
+    if (!r.engine->wait(j, 60s)) {
+      r.engine->read([&](const Core& c) { std::printf("%s", c.describe().c_str()); });
+      FAIL() << "job " << j << " never ended";
+    }
+    EXPECT_EQ(r.engine->failure(j), Failure::None) << r.engine->failureText(j);
+  }
+  EXPECT_EQ(master->committed().size(), 16u);
+  for (const auto& e : edits) EXPECT_EQ(e->committed().size(), 2u);
+  EXPECT_TRUE(r.engine->settle(10s));
+  r.engine->read([&](const Core& c) {
+    const Core::Counters& k = c.counters();
+    std::printf("[trace] %-34s revocations %llu colds %llu edit submits %llu master submits %llu\n", kName,
+                (unsigned long long)k.revocations, (unsigned long long)k.cold, (unsigned long long)k.editSubmits,
+                (unsigned long long)k.masterSubmits);
+    EXPECT_EQ(k.masterAdmitsUnderEdit, 0u);
+    EXPECT_EQ(k.masterSubmitsUnderEdit, 0u);
+  });
+  EXPECT_EQ(r.w.td->device().errorCount(), 0u);
 }
 
 }  // namespace

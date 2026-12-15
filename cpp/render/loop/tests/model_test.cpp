@@ -1083,12 +1083,16 @@ WorldConfig sharedClaimTwoClasses(EditDependency d) {
   w.products[kK] = UnitPlan{1, 1, 1};
   return w;
 }
+// Bounded by design: three attempts of two classes over one claim do not close in minutes (16.9M states explored to
+// 30M transitions on the MacBook without closing). The narrow world that closes and reaches the same witnesses is
+// edit-behind-master-prefix; this one asserts no violation, both forms' witnesses and clean ends.
 TEST(Classes, SharedClaimTwoClasses) {
   for (EditDependency d : {EditDependency::Takeover, EditDependency::Inherit}) {
     WorldConfig w = sharedClaimTwoClasses(d);
-    const Result r = run(longWorld(w));
+    w.name += " (bounded by design)";
+    w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 1'000'000);
+    const Result r = run(w);
     ASSERT_TRUE(r.ok) << r.violation;
-    expectClosed(r, true);
     EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
     EXPECT_GT(r.witness.readerWaits, 0u);
     reportRework(name(d), r);
@@ -1401,6 +1405,133 @@ TEST(NamedCase, PoolWaitIdleOtherSize) {
 }
 TEST(Mutant, NoReclaim) { expectRed(poolWaitIdleOtherSize(false), Mutation::NoReclaim, "progress"); }
 
+// ---- M2: what the edit gate holds (the first stopping point's review) ---------------------------------------------
+// The edit gate (S5) keeps a master's holdings from returning by its own progress: an admitted master frame is never
+// submitted while an edit waits, a staged master copy is never committed. So every wait of the winner is covered by
+// the gate's holdings too, whenever they become revocable, not only at the moment the wait was answered.
+
+// edit-parks-behind-master: a master holds two of a budget of three; a late edit of two positions (one and two bytes)
+// parks its second as a non-winner. The first commits and returns one byte, which wakes nothing; the second, now the
+// winner, needs the master's frame, which the gate holds unsubmitted.
+WorldConfig editParksBehindMaster() {
+  WorldConfig w = world("edit-parks-behind-master", 3);
+  w.jobs.push_back(job(1, 1, 2));
+  JobPlan e = editJob(2, 2, 1, true);
+  e.positions[1].frame.bytes = 2;
+  w.jobs.push_back(e);
+  return w;
+}
+TEST(Classes, EditParksBehindMaster) {
+  const Result r = run(editParksBehindMaster());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_GT(r.witness.revocations, 0u);
+}
+
+// edit-needs-parked-master/tight: edit-needs-parked-master under a budget of three, so the edit can wait while the
+// master's retry is instantiating (draining then, revocable once its carried round is) and the gate holds it after.
+TEST(Classes, EditNeedsParkedMasterTight) {
+  WorldConfig w = editNeedsParkedMaster();
+  w.name += "/tight";
+  w.core.frameLimit = 3;
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+}
+
+// edit-behind-staged-master: a master allocates a range of two and stages two; an edit arriving at any point makes
+// another range of two and stages two under a resident limit of seven. The master's copy is a master act the gate
+// holds, so its range and staging return only by revoking the master. (A published range stays resident, so a world
+// where the edit's own range could not be allocated beside the master's peak could not finish the master afterwards
+// either: the edit's staging is what waits here.)
+WorldConfig editBehindStagedMaster() {
+  WorldConfig w = world("edit-behind-staged-master", 2);
+  w.core.residentLimit = 7;
+  JobPlan m = job(1, 1);
+  m.positions[0].ranges = {RangeNeed{1, 2, true, false, 1}};
+  w.jobs.push_back(m);
+  JobPlan e = editJob(2, 1, 1, true);
+  e.positions[0].ranges = {RangeNeed{2, 2, true, false, 1}};
+  w.jobs.push_back(e);
+  return w;
+}
+TEST(Classes, EditBehindStagedMaster) {
+  const Result r = run(editBehindStagedMaster());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_GT(r.witness.revocations, 0u);
+}
+
+// cancelled-room-waiter: under the pool's bound with no reclaim thread, a master's two-byte frame is in flight, an
+// edit's three-byte admission waits and its job is cancelled by its client; the waiter the layer keeps is answered only
+// by a reclaim (the idle two-byte chunk cannot serve it), which the core must still ask for although no live attempt
+// waits: nothing is quiescent until it is.
+WorldConfig cancelledRoomWaiter() {
+  WorldConfig w = world("cancelled-room-waiter", 3);
+  w.poolChunks = true;
+  w.core.reclaimThread = false;
+  w.jobCancels = 1;
+  w.jobs.push_back(job(1, 1, 2));
+  w.jobs.push_back(editJob(2, 1, 3, true));
+  return w;
+}
+TEST(Classes, CancelledRoomWaiter) {
+  const Result r = run(cancelledRoomWaiter());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_TRUE(r.witness.ends.count("none;cancelled;"));
+  EXPECT_GT(r.witness.reclaims, 0u);
+}
+
+// mixed-class-pack: with packs of two, a recorded master round never joins the edit's submission while the edit is
+// unsubmitted (the edit's completion would wait on the master's work).
+WorldConfig mixedClassPack() {
+  WorldConfig w = world("mixed-class-pack", 2);
+  w.core.packMax = 2;
+  w.jobs.push_back(job(1, 1));
+  w.jobs.push_back(editJob(2, 1));
+  return w;
+}
+TEST(Classes, MixedClassPack) {
+  const Result r = run(mixedClassPack());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+}
+
+// lent-master-over-backlog (Inherit): a master of cost four is in flight under T_q of four; a second master's round
+// (its producer of K costs four) waits for credit; an edit arriving reads K. The master work lent the edit's class
+// still waits for the backlog's bound (S6 has no backfill): priority, not credit, is what it inherits.
+WorldConfig lentMasterOverBacklog() {
+  WorldConfig w = world("lent-master-over-backlog", 3);
+  w.core.editDependency = EditDependency::Inherit;
+  JobPlan m = job(1, 2);
+  m.positions[0].frame.estimate = 4;
+  m.positions[1].reads = {kK};
+  w.jobs.push_back(m);
+  JobPlan e = editJob(2, 1, 1, true);
+  e.positions[0].reads = {kK};
+  w.jobs.push_back(e);
+  w.products[kK] = UnitPlan{1, 1, 4};
+  return w;
+}
+TEST(Classes, LentMasterOverBacklog) {
+  WorldConfig w = lentMasterOverBacklog();
+  const Result r = run(longWorld(w));
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectClosed(r, true);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+}
+TEST(Mutant, CoverAtAnswerOnly) {
+  expectRed(editParksBehindMaster(), Mutation::CoverAtAnswerOnly, "progress");
+  expectRed(editBehindStagedMaster(), Mutation::CoverAtAnswerOnly, "progress");
+}
+TEST(Mutant, ReclaimForLiveOnly) { expectRed(cancelledRoomWaiter(), Mutation::ReclaimForLiveOnly, "no leak"); }
+TEST(Mutant, LentSkipsCredit) { expectRed(lentMasterOverBacklog(), Mutation::LentSkipsCredit, "credit"); }
+
 // ---- The mutants (S1's list) -------------------------------------------------------------------------------------
 
 TEST(Mutant, SkipGate) { expectRed(countBeforeDelivery(), Mutation::SkipGate, "gate"); }
@@ -1410,8 +1541,11 @@ TEST(Mutant, ReadBeforeTrust) { expectRed(crossInstanceReader(2), Mutation::Read
 TEST(Mutant, KeepClaimOnRefusal) { expectRed(emptyAfterRefusal(), Mutation::KeepClaimOnRefusal, "progress"); }
 TEST(Mutant, NonWinnerWaitsHolding) { expectRed(twoHalfHeads(), Mutation::NonWinnerWaitsHolding, "progress"); }
 TEST(Mutant, NoColdRoute) { expectRed(fitsOnlyCold(), Mutation::NoColdRoute, "progress"); }
+// The lost answer leaves the winner waiting on a growth the layer already granted. Since the winner's waits are judged
+// again at every pump (coverWinner), the core no longer waits for ever: the wait, which nothing independent covers in its
+// view, unwinds cold, and the lost request is what is left at the end.
 TEST(Mutant, GrowthBeforeReturnLost) {
-  expectRed(callbackBeforeReturn(), Mutation::GrowthBeforeReturnLost, "progress");
+  expectRed(callbackBeforeReturn(), Mutation::GrowthBeforeReturnLost, "no leak");
 }
 TEST(Mutant, NoDrain) { expectRed(fullHandedRing(Consumer::Withhold), Mutation::NoDrain, "progress"); }
 TEST(Mutant, TrustFromHook) { expectRed(lateErrorSeedsReader(), Mutation::TrustFromHook, "trust"); }

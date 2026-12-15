@@ -235,6 +235,19 @@ class Engine::Resolver final : public graph::Resolver {
 
 // ---- Life ---------------------------------------------------------------------------------------------------------
 
+std::uint64_t frameCharge(const gpu::Reservation& r) {
+  const auto chunk = [](std::uint64_t bytes) -> std::uint64_t {
+    if (!bytes) return 0;
+    const std::uint64_t b = (bytes + 255) & ~std::uint64_t(255);
+    if (b <= (std::uint64_t(1) << 20)) return b;
+    std::uint64_t top = std::uint64_t(1) << 63;
+    while (!(b & top)) top >>= 1;
+    const std::uint64_t step = top / 8;
+    return (b + step - 1) / step * step;
+  };
+  return chunk(r.scratch) + chunk(r.stream) + chunk(r.readback) + chunk(r.textures);
+}
+
 namespace {
 Config configFor(gpu::Device& d, Config c) {
   if (!c.frameLimit) c.frameLimit = d.frameBudget().limit();
@@ -646,7 +659,7 @@ void Engine::execSched(const Effect& e) {
         std::lock_guard l(eM_);
         a.answer = Answer::Granted;
         a.frame = ++nextFrame_;
-        a.value = e.value;
+        a.value = adm.frame->reserved();  // what the budget charged: the layer's, not the core's estimate of it
         frames_[a.frame] = adm.frame;
         if (auto it = atts_.find(e.att); it != atts_.end()) it->second->frames[{e.round, e.unit}] = a.frame;
         post(a);
@@ -1117,9 +1130,9 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
     if (unit.continues) {
       s.continues = std::int32_t(*unit.continues);
       const auto& f = *unit.continues < prevFrames.size() ? prevFrames[*unit.continues] : nullptr;
-      s.bytes = f ? graph::growth(unit, *f) : unit.reservation.total();
+      s.bytes = f ? graph::growth(unit, *f) : frameCharge(unit.reservation);  // a growth is charged exactly
     } else {
-      s.bytes = unit.reservation.total();
+      s.bytes = frameCharge(unit.reservation);
     }
     if (unit.kind == graph::Unit::Kind::Producer && unit.product) s.publishes = keyOf(inst->answers[*unit.product].key);
     d.units.push_back(s);
