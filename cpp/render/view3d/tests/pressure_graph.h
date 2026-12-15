@@ -1,5 +1,6 @@
 #pragma once
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <bit>
 #include <span>
 #include "pressure.h"
@@ -100,6 +101,10 @@ void with_pressure(gpu::Device& device, std::uint32_t width, std::uint32_t heigh
   register_today_kinds(r);
   register_engine_forms(r);
   register_graph_tuning(r);
+  if (empty_pages) {
+    ASSERT_EQ(scale, 1u);
+    ASSERT_TRUE(empty_pages == 8 || empty_pages == 128 || empty_pages == 512);
+  }
   if (!scale) {
     register_view3d(r);
   } else {
@@ -118,6 +123,30 @@ void with_pressure(gpu::Device& device, std::uint32_t width, std::uint32_t heigh
           if (pass.name == "resolve") pass.cost.value().counts.at(0).second *= scale;
         return f;
       };
+      if (empty_pages) {
+        // Split only the empty first queue. The real size calculation
+        // still sets every capacity, live quantum and dispatch bound.
+        // Leave its peak charge intact even if the smaller pages cost less.
+        copy.exec.sizes = [size = impl->exec.sizes, empty_pages](const SizeContext& c) {
+          auto s = size(c);
+          if (!s.error.empty()) return s;
+          auto& idle = s.counts.at(0);
+          auto pages = std::ranges::find(s.counts, "pages", &Count::name);
+          auto args = std::ranges::find(c.fragment.slots, "tail arguments", &SlotTemplate::role);
+          const auto quantum = idle.total / empty_pages;
+          if (idle.name != "tail32" || idle.total != 32768 || !idle.worst || quantum > *idle.worst ||
+              pages == s.counts.end() || args == c.fragment.slots.end()) {
+            s.error = "cannot split the idle queue within its dispatch limit";
+            return s;
+          }
+          const auto old = 1 + (idle.total - 1) / *idle.worst;
+          idle.worst = quantum;
+          s.bands = s.bands - std::uint32_t(old) + empty_pages;
+          pages->total = s.bands;
+          s.slots.at(args - c.fragment.slots.begin()) = 12ull * s.bands;
+          return s;
+        };
+      }
       std::string error;
       ASSERT_TRUE(r.add_implementation(copy, &error)) << error;
       for (auto cls : copy.classes) ASSERT_TRUE(r.prefer(copy.kind, cls, {copy.id}, &error)) << error;

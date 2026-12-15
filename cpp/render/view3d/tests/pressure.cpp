@@ -20,15 +20,19 @@ namespace tk = gpu::testkit;
 using U = std::uint32_t;
 
 enum class Mode { Validate, Timing, Trace };
+enum class Sweep { None, Resolve, Empty };
 
 void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* trace = nullptr,
-                  bool sweep = false) {
+                  Sweep kind = Sweep::None) {
+  const bool sweep = kind != Sweep::None;
+  const bool idle = kind == Sweep::Empty;
+  constexpr std::array<U, 3> empty_pages{8, 128, 512};
   ASSERT_EQ(mode == Mode::Trace, trace != nullptr);
   // The trace records the same view in a smaller raster with storage for
   // the patch. No timing or rendered result can come from that device.
   const U width = trace ? 320 : 3840, height = trace ? 180 : 2160;
   ASSERT_TRUE(draws == 64 || draws == 1);
-  auto run = [&](InstanceContext& ctx, const Instance& instance, U scale, int round) {
+  auto run = [&](InstanceContext& ctx, const Instance& instance, U setting, int round) {
     std::string why;
     ASSERT_EQ(instance.units.size(), 1u);
     const Unit& u = instance.units.front();
@@ -59,7 +63,14 @@ void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* t
     }
     ASSERT_EQ(row, height);
     ASSERT_GT(writers, 0u);
-    ASSERT_EQ(pages, instance.works[verdict.work].sizes.bands);
+    const auto& sizes = instance.works[verdict.work].sizes;
+    ASSERT_EQ(pages, sizes.bands);
+    if (idle) {
+      ASSERT_EQ(writers, 1u);
+      ASSERT_EQ(sizes.counts.at(0).total, 32768u);
+      ASSERT_EQ(sizes.counts.at(0).worst, 32768u / setting);
+      ASSERT_EQ(pages, setting + (d.deviceClass() == gpu::DeviceClass::AppleTile ? 19u : 4u) + 2u);
+    }
     if (d.deviceClass() == gpu::DeviceClass::AppleTile && !trace) ASSERT_GT(chunks, 1u);
     const U dispatches = chunks + writers + pages + 2;  // includes the two raster passes
     for (U i = 0; i < u.slots.size(); ++i) {
@@ -121,6 +132,7 @@ void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* t
     ASSERT_NE(serial, 0u) << rec->refusal();
     if (trace) trace->completeAll();
     const auto done = d.wait(serial);
+    const auto charge = a.frame->reserved();
     a.frame->release();
     ASSERT_EQ(done.outcome, gpu::Outcome::Completed) << done.what;
     ASSERT_FALSE(failed);
@@ -150,9 +162,10 @@ void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* t
       ASSERT_NE(*end_ns, gpu::kTimestampNotYet);
       ASSERT_GT(*end_ns, *begin_ns);
       if (mode == Mode::Timing && round >= 0)
-        std::cout << "node-sweep round=" << round << " scale=" << scale << " chunks=" << chunks
+        std::cout << (idle ? "page-sweep" : "node-sweep") << " round=" << round
+                  << (idle ? " empty32=" : " scale=") << setting << " chunks=" << chunks
                   << " nodes=" << evidence.nodes << " pages=" << pages << " lists=" << u.graph.lists.size()
-                  << " frame_bytes=" << u.reservation.total() << " gpu_ns=" << *end_ns - *begin_ns
+                  << " charge=" << charge << " frame_bytes=" << u.reservation.total() << " gpu_ns=" << *end_ns - *begin_ns
                   << " " << tk::validationTag(d) << "\n";
       return;
     }
@@ -177,7 +190,7 @@ void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* t
   std::array<InstanceContext*, 3> contexts{};
   std::array<const Instance*, 3> instances{};
   auto build = [&](auto& self, U index) -> void {
-    const U scale = sweep ? 1u << index : 0;
+    const U scale = idle ? 1 : sweep ? 1u << index : 0;
     testing::with_pressure(d, width, height, draws, 64 / draws, trace != nullptr, sweep ? 8'000'000 : 0,
                            [&](InstanceContext& ctx) {
       std::string why;
@@ -192,16 +205,16 @@ void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* t
       for (int round = mode == Mode::Timing ? -3 : 0; round < (mode == Mode::Timing ? 12 : 1); ++round) {
         for (U j = 0; j < 3; ++j) {
           const U arm = (U(round + 3) + (round < 6 ? j : 2 - j)) % 3;
-          ASSERT_NO_FATAL_FAILURE(run(*contexts[arm], *instances[arm], 1u << arm, round));
+          ASSERT_NO_FATAL_FAILURE(run(*contexts[arm], *instances[arm], idle ? empty_pages[arm] : 1u << arm, round));
           ASSERT_EQ(d.errorCount(), 0u);
         }
       }
-    }, false, scale);
+    }, false, scale, idle ? empty_pages[index] : 0);
   };
   build(build, 0);
 }
 
-void native_pressure(Mode mode, U draws, bool sweep = false) {
+void native_pressure(Mode mode, U draws, Sweep sweep = Sweep::None) {
   if (mode == Mode::Timing) {
     const char* selected = std::getenv("PALLADION_VIEW_TIMING");
     if (!selected || std::string_view(selected) != "1") GTEST_SKIP() << "requires the separate pressure timing job";
@@ -231,8 +244,11 @@ void native_pressure(Mode mode, U draws, bool sweep = false) {
 TEST(ViewControl, PressureManyDraws) { native_pressure(Mode::Validate, 64); }
 TEST(ViewControl, PressureOneMesh) { native_pressure(Mode::Validate, 1); }
 
-TEST(ViewControl, PressureChunkSweep) { native_pressure(Mode::Validate, 1, true); }
-TEST(ViewTiming, PressureChunkSweep) { native_pressure(Mode::Timing, 1, true); }
+TEST(ViewControl, PressureChunkSweep) { native_pressure(Mode::Validate, 1, Sweep::Resolve); }
+TEST(ViewTiming, PressureChunkSweep) { native_pressure(Mode::Timing, 1, Sweep::Resolve); }
+
+TEST(ViewControl, PressureEmptyPages) { native_pressure(Mode::Validate, 1, Sweep::Empty); }
+TEST(ViewTiming, PressureEmptyPages) { native_pressure(Mode::Timing, 1, Sweep::Empty); }
 
 TEST(ViewTiming, PressureManyDraws) { native_pressure(Mode::Timing, 64); }
 TEST(ViewTiming, PressureOneMesh) { native_pressure(Mode::Timing, 1); }
@@ -241,7 +257,8 @@ TEST(ViewControlTrace, PressureReadsBothJudgementAndOpeningPick) {
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
     auto trace = gpu::trace::TraceDevice::create(cls);
     for (U draws : {64u, 1u}) ASSERT_NO_FATAL_FAILURE(pressure_run(trace->device(), Mode::Trace, draws, trace.get()));
-    ASSERT_NO_FATAL_FAILURE(pressure_run(trace->device(), Mode::Trace, 1, trace.get(), true));
+    for (auto kind : {Sweep::Resolve, Sweep::Empty})
+      ASSERT_NO_FATAL_FAILURE(pressure_run(trace->device(), Mode::Trace, 1, trace.get(), kind));
     EXPECT_EQ(trace->device().errorCount(), 0u);
     EXPECT_EQ(trace->lifetimeViolations(), 0u);
   }

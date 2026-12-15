@@ -21,9 +21,11 @@ suite=ViewControl
 case "${3-pixels}" in
   pixels) cases=(LegacyOverlayAfterOverlayFree FourMoversWithFixedCameraAndCards DeepColourAndOpeningPick) ;;
   pressure) cases=(PressureManyDraws PressureOneMesh PressureChunkSweep) ;;
-  timing|slope)
+  pages) cases=(PressureEmptyPages) ;;
+  timing|slope|pages-time)
     cases=(PressureManyDraws PressureOneMesh)
     if [[ $3 == slope ]]; then cases=(PressureChunkSweep); fi
+    if [[ $3 == pages-time ]]; then cases=(PressureEmptyPages); fi
     : "${PALLADION_MEASURE_LOCK_FILE:?timing job must run under tools/measure}"
     suite=ViewTiming
     export PALLADION_GPU_EXECUTOR="$PALLADION_BATTERY_EXECUTORS" PALLADION_REQUIRE_GPU=1

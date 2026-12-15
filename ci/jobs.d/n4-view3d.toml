@@ -43,3 +43,20 @@ needs = ["build"]
 timed = true
 run = 'tools/measure bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" slope'
 timeout = 10
+
+# Same live pressure, changing only the empty tail32 pages and their arguments.
+[[job]]
+name = "n4-view3d-pages"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" pages'
+timeout = 10
+
+# Only after n4-view3d-pages passes on this executor and head.
+[[job]]
+name = "n4-view3d-pages-time"
+hosts = ["mac", "l4"]
+needs = ["build"]
+timed = true
+run = 'tools/measure bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" pages-time'
+timeout = 10
