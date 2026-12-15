@@ -1262,14 +1262,17 @@ public:
     // their parts, an admission at the pool's bound may be lent an idle readback chunk larger than its part's charge,
     // and the first holdReadback on it charges the rest.
     //
-    // A grant of Frame::grow(graph) means that recording that graph next, with no other placement on the frame in
-    // between, places with no record-time budget charge; physical memory can still wait or be refused at the pool's
-    // bound. So a frame that records only graphs it was admitted or grown for is charged exactly frameCharge(r) plus
-    // its grants, the record-time charge of a new chunk being the named exception: charged where the budget has room,
-    // else the record is refused as RefusalKind::Placement, with the graph's shortfall then
-    // (Recording::refusalShortfall), so that one grow by it converges. Other placements on the frame between a grant
-    // and its record are its owner's own calls: another recording of the frame, Frame::stream placing or moving a
-    // region, and holdReadback taking a chunk.
+    // A grant of Frame::grow(graph) means that recording that graph next places with no record-time budget charge, if
+    // nothing is placed on the frame and no range of it is returned between the grant's dry run and the record;
+    // physical memory can still wait or be refused at the pool's bound. So a frame that records only graphs it was
+    // admitted or grown for is charged exactly frameCharge(r) plus its grants, the record-time charge of a new chunk
+    // being the named exception: charged where the budget has room, else the record is refused as
+    // RefusalKind::Placement, with the graph's shortfall then (Recording::refusalShortfall), so that one grow by it
+    // converges. Placements on the frame between a grant and its record are its owner's own calls: another recording
+    // of the frame, Frame::stream placing or moving a region, and holdReadback taking a chunk. A return in that window
+    // (a recording of the frame completing, its slots coming back) can change first fit, so that the graph no longer
+    // places in what the dry run saw: the backstop's refusal then carries the new shortfall, and one more grow
+    // converges unless another return lands in the new window.
     virtual uint64_t frameCharge(const Reservation& r) const = 0;
     // What Frame::grow(key, bytes) charges the frame's budget when granted (at once, or when its wait is served).
     virtual uint64_t growCharge(uint64_t bytes) const = 0;

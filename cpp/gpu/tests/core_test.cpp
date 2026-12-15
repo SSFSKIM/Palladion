@@ -7182,5 +7182,58 @@ TEST(Budget, APlacementRefusalAndAPhysicalOneAreToldApartByKind) {
     }
 }
 
+// The named exception (gpu.h, Device::frameCharge): a range of the frame returned between a grant and its record can
+// change first fit. The frame's scratch holds holes of 3, 2, 3 and 4 KiB, the 1 KiB after the first held by a
+// recording in flight; a graph of 4, 1, 2, 2 and 3 KiB places in them as they are (a grant of 0). The recording then
+// completes, the first hole becomes 4 KiB, the 4 KiB slot takes it, and the 3 KiB slot finds no hole: the record ends
+// in the backstop's refusal with the new shortfall, and one more grow records.
+TEST(Budget, ARangeReturnedBetweenAGrantAndItsRecordCanChangeFirstFit) {
+    Fixture f;
+    auto frame = f.admit(16 * KiB);
+    // [a 3][x 1][k1 1][b 2][k2 1][c 3][k3 1][d 4] KiB: x and the k's kept.
+    const uint64_t sizes[] = {3 * KiB, 1 * KiB, 1 * KiB, 2 * KiB, 1 * KiB, 3 * KiB, 1 * KiB, 4 * KiB};
+    const bool keep[] = {false, true, true, false, true, false, true, false};
+    Builder g1;
+    for (uint32_t i = 0; i < 8; ++i) {
+        g1.slot(g1.scratch(sizes[i], 100 + i)).kept = keep[i];
+        g1.compute({{i, W, kStageCompute}});
+    }
+    auto r1 = f.record(frame, g1.build());
+    ASSERT_EQ(r1->state(), RecordingState::Recording) << r1->refusal();
+    f.submitAll(r1);
+    f.t->completeAll();  // a, b, c and d return: holes of 3, 2, 3 and 4 KiB
+    // A recording that carries x without keeping it, and keeps the k's: in flight, it holds x.
+    Builder g2;
+    for (const uint32_t i : {1u, 2u, 4u, 6u}) {
+        const uint32_t s = g2.scratch(sizes[i], 100 + i);
+        g2.slot(s).carried = true, g2.slot(s).kept = i != 1;
+        g2.compute({{s, R, kStageCompute}});
+    }
+    auto r2 = f.record(frame, g2.build());
+    ASSERT_EQ(r2->state(), RecordingState::Recording) << r2->refusal();
+    f.submitAll(r2);
+    auto filler = f.admit(48 * KiB);
+    Builder g3;
+    for (const uint64_t bytes : {4 * KiB, 1 * KiB, 2 * KiB, 2 * KiB, 3 * KiB})
+        g3.compute({{g3.scratch(bytes), W, kStageCompute}});
+    const PassGraph graph = g3.build();
+    ASSERT_EQ(frame->shortfall(graph), 0u);
+    ASSERT_EQ(frame->grow(graph, {}), Grow::Granted);
+    f.t->completeAll();  // the second recording is done: x returns, and the first hole is 4 KiB
+    auto refused = f.record(frame, graph);
+    ASSERT_EQ(refused->state(), RecordingState::Refused);
+    EXPECT_EQ(refused->refusalKind(), RefusalKind::Placement) << refused->refusal();
+    EXPECT_EQ(refused->refusalShortfall(), 3 * KiB) << refused->refusal();
+    EXPECT_NE(refused->refusal().find("shortfall is 3072 bytes"), std::string::npos) << refused->refusal();
+    bool granted = false;
+    ASSERT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { granted = ok; }), Grow::Waiting);
+    filler->release();
+    EXPECT_TRUE(granted);
+    auto r = f.record(frame, graph);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(frame->reserved(), 19 * KiB);
+    EXPECT_EQ(f.d().frameBudget().used(), 19 * KiB);
+}
+
 }  // namespace
 }  // namespace palladion::gpu
