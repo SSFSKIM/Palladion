@@ -58,16 +58,27 @@ def collect(plan, directory):
     for job in plan["jobs"]:
         folder = directory / str(job["index"])
         take = json.loads((folder / "take.json").read_text())
-        identity = delivery.device((folder / "daemon.log").read_text())
+        identity = delivery.device((folder / "daemon.log").read_text(), first_log=(folder / "first.log").read_text())
         evidence.require(not identity["validation"], "validation active during timing")
+        if rows:
+            evidence.require(all(identity[k] == rows[0][k] for k in ("driver", "device")), "device changed")
         files = [delivery.verify(folder / phase) for phase in ("first", "edit")]
+        first, edit = files
+        # report.cache only says reads were enabled. Each written frame must also
+        # have been read back from the GPU, including new frames after the edit.
+        writing = first["readbacks"] > 0
+        route = "write-cache" if writing else "redraw"
+        evidence.require(route == job["arm"], "unexpected cache route")
         for video in files:
             evidence.require(video["device"] == identity["device"] and
-                             video["cache"] is (job["arm"] == "write-cache") and
+                             video["cache"] is writing and
+                             video["readbacks"] == (video["sources"].get("rendered", 0) if writing else 0) and
+                             (writing or not video["sources"].get("cached", 0)) and
                              video["committed"] == case["frames"] and
                              all(video[k] == case[k] for k in ("preset", "extent", "rate", "sink")),
                              "unexpected output or route")
-        first, edit = files
+        if writing and case["workload"] == "vertex_form":
+            evidence.require(edit["sources"].get("cached", 0) > 0, "late edit reused no cached frames")
         evidence.require(first["package_hash"] != edit["package_hash"] and
                          first["decoded_sha256"] != edit["decoded_sha256"], "edit did not change picture")
         signature = evidence.digest([{k: v[k] for k in ("device", "preset_key", "package_hash",
@@ -76,7 +87,7 @@ def collect(plan, directory):
             reference = signature
         evidence.require(signature == reference, "delivered picture or input changed between arms")
         take.update(identity, format=evidence.OBS, provenance="implementation", success=True,
-                    committed=edit["committed"], drained=edit["drained"], parity=True,
+                    actual_route=route, committed=edit["committed"], drained=edit["drained"], parity=True,
                     parity_ref=signature, files=files)
         rows.append(take)
     evidence.judge(plan, rows)

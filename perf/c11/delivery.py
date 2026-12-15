@@ -10,12 +10,24 @@ import re
 import subprocess
 
 
-def device(log):
-    found = re.findall(r"^palladiond: device: backend=(metal|vulkan) adapter=(.+?) driver=(.+?) validation=(on|api|api\+shader|shader|off)$",
-                       log, flags=re.MULTILINE)
-    if len(found) != 1:
+def device(log, *, first_log=None):
+    records = [line for line in log.splitlines() if line.startswith("palladiond: device:")]
+    if len(records) != 1:
         raise ValueError("need one actual device record per private daemon")
-    backend, adapter, driver, validation = found[0]
+    found = re.fullmatch(r"palladiond: device: backend=(metal|vulkan) adapter=(.+?) driver=(.+?) "
+                         r"validation=(on|api|api\+shader|shader|off)", records[0])
+    if not found:
+        raise ValueError("invalid device record")
+    if first_log is not None:
+        # Each take starts a private daemon. Even a different take on the same device
+        # has a different socket: match the server's startup to the client's.
+        starts = re.findall(r"palladiond\[(\d+)\]: serving build ([0-9a-f]{64}) at (.+?), idle exit ", log)
+        if len(starts) != 1:
+            raise ValueError("device record needs one daemon start")
+        pid, build, socket = starts[0]
+        if f"started palladiond pid {pid} (build {build[:16]}) at {socket}," not in first_log:
+            raise ValueError("stale device record for a different daemon")
+    backend, adapter, driver, validation = found.groups()
     return dict(device=f"{backend} {adapter}", driver=driver, validation=validation != "off", validation_level=validation)
 
 
@@ -60,6 +72,8 @@ def verify(directory):
             (["build", "encode"], ["build", "lint", "encode"]) or not all(j["ok"] is True for j in jobs)):
         raise ValueError("not a successful build-to-file run")
     build, enc = jobs[0], jobs[-1]
+    if any(d["code"] == "FRAME_CACHE_WRITE_FAILED" for d in enc["diagnostics"]):
+        raise ValueError("frame cache write failed")
     sink = enc["sink"]
     path = directory / {"hardware": "scene.mp4", "readback": "scene.mkv"}[sink]
     manifest = json.loads(path.with_suffix(path.suffix + ".json").read_text())
@@ -68,7 +82,7 @@ def verify(directory):
     rate = Fraction(*enc["rate"])
     if not (manifest["format"] == "palladion.encode/0" and manifest["sink"] == sink and
             size == [manifest["width"], manifest["height"]] and enc["backend_errors"] == 0 and
-            count == build["frames"] == len(manifest["frames"]) > 0 and
+            type(count) is int and count == build["frames"] == len(manifest["frames"]) > 0 and
             rate == Fraction(*build["rate"]) == Fraction(manifest["rate"]) > 0):
         raise ValueError("build, encoder and manifest disagree")
     entries = manifest["frames"]
@@ -78,6 +92,10 @@ def verify(directory):
     if (sum(enc[k] for k in ("rendered", "cached", "reused")) != count or
             any(counts[k] != enc[k] for k in ("rendered", "cached", "reused"))):
         raise ValueError("unaccounted frames")
+    reads, nbytes = enc["readbacks"], enc["cache_readback_bytes"]
+    if (type(reads) is not int or reads not in (0, counts["rendered"]) or
+            type(nbytes) is not int or nbytes != reads*size[0]*size[1]*4):
+        raise ValueError("inconsistent cache readback counters")
     keys = [item["render_key"] for item in entries]
     transitions = 1 + sum(a != b for a, b in zip(keys, keys[1:]))
     codec, sha = _decoded(path, size, rate, count)
@@ -87,4 +105,5 @@ def verify(directory):
                 preset=report["preset"], extent=size, rate=enc["rate"], cache=report["cache"],
                 package_hash=build["package_hash"], preset_key=manifest["preset_key"],
                 render_epoch=manifest["render_epoch"], codec=codec, decoded_sha256=sha, file_bytes=path.stat().st_size,
+                readbacks=reads, cache_readback_bytes=nbytes,
                 sources=counts, distinct_keys=len(set(keys)), key_runs=transitions)

@@ -158,13 +158,15 @@ def _distribution(rows):
 def _pair(case, control, candidate):
     a, b = _distribution(control), _distribution(candidate)
     shuffled = control[0]["link_mode"] == "lld-shuffled"
-    differences = [_metric(x) - _metric(y) for x, y in zip(control, candidate, strict=True)]
     if shuffled:
         # Deliberately conservative descriptive comparison; no distributional assumptions.
         lower, upper = min(a)-max(b), max(a)-min(b)
     else:
         # A rotation and its mirror form one block pair. Drift linear in order cancels.
-        mirror = [(l+r)/2 for l, r in zip(differences[::2], differences[1::2], strict=True)]
+        def mirrored(rows):
+            return [(_metric(l) + _metric(r))/2 for l, r in zip(rows[::2], rows[1::2], strict=True)]
+        a, b = mirrored(control), mirrored(candidate)
+        mirror = [x-y for x, y in zip(a, b, strict=True)]
         lower, upper = min(mirror), max(mirror)
     status = "faster" if lower > 0 else "slower" if upper < 0 else "indistinguishable"
     entry = dict(case=case, method=case["method"], control=control[0]["arm"], candidate=candidate[0]["arm"],
@@ -177,6 +179,8 @@ def _pair(case, control, candidate):
                      control_seed_medians=a, candidate_seed_medians=b)
     if case["method"] != "slope":
         entry["speedup"] = median(a)/median(b)
+    if case["endpoint"] in ("file", "master"):
+        entry.update(control_fps=case["frames"]*1e9/median(a), candidate_fps=case["frames"]*1e9/median(b))
     return entry
 
 

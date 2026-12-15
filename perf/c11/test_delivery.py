@@ -14,7 +14,8 @@ def test_actual_device_not_requested_settings():
         assert result["validation"] is (state != "off")
     assert delivery.device(line.replace("metal", "vulkan"))["validation"] is True
     assert delivery.device(line)["driver"] == "macOS Version 27 (Build 42)"
-    for log in ("", line+line, "MTL_DEBUG_LAYER=0", line.replace("=on", "=unknown")):
+    for log in ("", line+line, "MTL_DEBUG_LAYER=0", line.replace("=on", "=unknown"),
+                line.replace("=on", "=off") + line.replace("=on", "=unknown")):
         with pytest.raises(ValueError):
             delivery.device(log)
 
@@ -28,7 +29,8 @@ def test_short_duplicate_and_wrong_clock(tmp_path):
                    input=b"".join(bytes([i])*32*18*3 for i in range(6)))
     build = dict(job="build", ok=True, rate=[60, 1], frames=6, package_hash="a"*64)
     encode = dict(job="encode", ok=True, backend_errors=0, rate=[60, 1], size=[32, 18], frames=6,
-                  rendered=6, reused=0, cached=0, device="metal Apple M2 Pro", sink="readback")
+                  rendered=6, reused=0, cached=0, device="metal Apple M2 Pro", sink="readback",
+                  diagnostics=[], readbacks=0, cache_readback_bytes=0)
     report = dict(status=0, jobs=[build, encode], preset="preview", cache=False)
     entries = [dict(frame=i, source="rendered", render_key=f"{i:064x}") for i in range(6)]
     sidecar = dict(format="palladion.encode/0", sink="readback", frames=entries,
@@ -39,6 +41,17 @@ def test_short_duplicate_and_wrong_clock(tmp_path):
         (tmp_path / "scene.mkv.json").write_text(json.dumps(sidecar))
         return delivery.verify(tmp_path)
     assert check()["committed"] == 6
+    report["cache"] = True
+    encode.update(readbacks=6, cache_readback_bytes=6*32*18*4)
+    encode["diagnostics"] = [{"code": "FRAME_CACHE_WRITE_FAILED", "severity": "warning"}]
+    with pytest.raises(ValueError, match="cache write"):
+        check()
+    encode["diagnostics"] = []
+    assert check()["readbacks"] == 6
+    encode["cache_readback_bytes"] -= 1
+    with pytest.raises(ValueError, match="readback"):
+        check()
+    encode.update(readbacks=0, cache_readback_bytes=0)
     entries[3]["frame"] = 2
     with pytest.raises(ValueError, match="order"):
         check()

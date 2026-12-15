@@ -53,6 +53,16 @@ def test_schedule_and_complete_report():
     assert pair["method"] == "wall"
 
 
+def test_paired_direction_and_rate_agree_under_within_block_drift():
+    plan, rows = trial()
+    times = {"before": iter([100, 100, 100, 130]), "after": iter([90, 108, 112, 116])}
+    for row in rows:
+        row["wall_ns"] = next(times[row["arm"]])
+    pair, = e.judge(plan, rows)["comparisons"]
+    assert pair["status"] == "faster" and pair["speedup"] == 107.5 / 106.5
+    assert pair["control_ns"] == 107.5 and pair["candidate_ns"] == 106.5
+
+
 def test_seed_medians_not_lucky_link_or_one_observation():
     s = spec(host="palladion-cpu")
     s.pop("mode")
