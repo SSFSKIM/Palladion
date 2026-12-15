@@ -320,6 +320,52 @@ void register_short_view(Registry& r, U step, ViewStorage storage) {
   }
 }
 
+// This probe has exactly one extent, device and preset. The capacity
+// table is per arm. The policy consumes completed demand, not the amount
+// reserved or a failed step's partial view. All counts here are records.
+A forecast(A n, A previous, A limit) {
+  if (!n || n >= limit) return n;
+  const A rise = previous && previous < n ? n - previous : 0;
+  const A margin = std::max((n + 15) / 16, std::min((n + 3) / 4, 2 * rise));
+  return n + std::min(limit - n, margin);
+}
+
+// Retry projection, not a report. No previous complete frame yet: if the
+// node list failed, a downstream queue or edge count may still be hidden.
+// Budget one small-tail ticket per nine links (the minimum list length),
+// and scale the initial edge allowance by the observed list pressure.
+// Keep the real verdict and all bounds; the guess can still be too small.
+template<class F>
+auto project_cold(const SizeContext& c, const F& calculate) {
+  const A pixels = A(c.width) * c.height;
+  if (c.learned.empty()) return calculate(c);
+  const A nodes = c.learned[0].value_or(0);
+  if (nodes <= pixels || nodes > UINT32_MAX / 8) return calculate(c);
+  std::array<std::optional<A>, 6> projected;
+  if (c.learned.size() != projected.size()) throw std::logic_error("unexpected view pool layout");
+  std::copy_n(c.learned.begin(), projected.size(), projected.begin());
+  const A edges = std::min(pixels, (nodes + 15) / 16);
+  projected[1] = std::max(projected[1].value_or(0), forecast(edges, 0, pixels));
+  projected[2] = std::max(projected[2].value_or(0), std::min(pixels, nodes / 9));
+  auto hint = c;
+  hint.learned = projected;
+  return calculate(hint);
+}
+
+void register_projection(Registry& r, ViewStorage storage) {
+  Registry source = r;
+  register_view3d(source, storage);
+  for (const auto& item : source.implementations()) {
+    if (item->kind != "engine.view3d") continue;
+    auto copy = *item;
+    copy.exec.outputs = [f = item->exec.outputs](const SizeContext& c) { return project_cold(c, f); };
+    copy.exec.sizes = [f = item->exec.sizes](const SizeContext& c) { return project_cold(c, f); };
+    std::string error;
+    ASSERT_TRUE(r.add_implementation(copy, &error)) << error;
+    for (auto cls : copy.classes) ASSERT_TRUE(r.prefer(copy.kind, cls, {copy.id}, &error)) << error;
+  }
+}
+
 struct Cycle {
   bool enabled = false;
   U fail = UINT32_MAX;  // force just this view's node overflow
@@ -553,10 +599,13 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   register_today_kinds(r);
   register_engine_forms(r);
   register_graph_tuning(r);
+  if (cycle.previous) ASSERT_NE(cycle.history, nullptr);
   const auto storage = cycle.enabled ? ViewStorage::Recyclable : ViewStorage::Stored;
   if (cycle.fail != UINT32_MAX) {
     ASSERT_TRUE(!cycle.history && cycle.fail < steps);
     ASSERT_NO_FATAL_FAILURE(register_short_view(r, cycle.fail, storage));
+  } else if (cycle.previous && !cycle.history->size()) {
+    ASSERT_NO_FATAL_FAILURE(register_projection(r, storage));
   } else if (control) {
     ASSERT_NE(trace, nullptr);
     ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
@@ -718,8 +767,22 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   }
   a.frame->release();
   if (cycle.fail != UINT32_MAX) ASSERT_EQ(result.attempts, 2u) << "one-node pool did not overflow";
-  if (cycle.history)
+  if (cycle.previous) {
+    ASSERT_EQ(result.fitted, (1u << steps) - 1);
+    const auto& last = *inst.instance;
+    const auto& w = last.works.at(last.units.front().judged.front().work);
+    ASSERT_EQ(w.capacities.size(), result.demand.size());
+    LocalCapacityTable next;
+    for (U i = 0; i < result.demand.size(); ++i) {
+      const A n = result.demand[i];
+      const A cap = i ? count : UINT32_MAX / 8 - gpu::kBumpInFlight;
+      if (n) next.learn(last.capacities.at(w.capacities.at(i)), forecast(n, cycle.previous->at(i), cap));
+    }
+    *cycle.previous = result.demand;
+    *cycle.history = std::move(next);
+  } else if (cycle.history) {
     for (const auto& [key, n] : inst.instance->demands) cycle.history->learn(key, n);
+  }
 }
 
 // The producer still renders all eight 3D views. Change only how their
