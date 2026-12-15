@@ -1906,8 +1906,9 @@ def await_host_hold(ssh: str, machine: str, say) -> tuple[str, bool]:
     while True:
         r = bounded([*SSH, ssh, on.hold_line("status", machine, "--json")], 120)
         h = parse_hold(r.stdout.splitlines())
-        if h is not None and h.get("state") == "unreadable":
-            return hold_busy(h), bool(said)
+        if h is not None and h.get("state") == "unreadable":  # never taken as free
+            return (f"{hold_busy(h)}; once nobody holds {machine}, clear it with `tools/on {machine} --hold-release "
+                    "--force` (logged)"), bool(said)
         if h is not None and not hold_busy(h):
             if said:
                 say(f"{machine}: the host hold has ended; going on")

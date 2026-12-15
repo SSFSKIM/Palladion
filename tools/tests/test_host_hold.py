@@ -256,3 +256,13 @@ def test_gate_hold_waits_for_a_hold_then_runs(world):
                      {**env, "PALLADION_GATE_HOLD_POLL_S": "1"}, "waiting for it to end", hold.unlink)
     assert "gate: lin: cpu is held host-alone by c3-lane" in out and "going on" in out, out
     assert "held-ran" in out and "gate: hold pass" in out, out
+
+
+def test_a_run_meeting_an_unreadable_hold_fails_its_nodes_there_naming_the_fix(world, tmp_path):
+    checkout, machines, _ = world
+    put_hold(machines / "cpu", text="{")
+    r, s, _ = run(world, tmp_path, "build", "--host", "lin")
+    n = nodes(s)[("build", "lin")]
+    assert n["status"] == "fail" and "host hold cannot be read" in n["reason"], r.stdout + r.stderr
+    assert "tools/on cpu --hold-release --force" in n["reason"], n["reason"]
+    assert not (machines / "cpu/c1").exists() or not any((machines / "cpu/c1").iterdir())  # nothing synced
