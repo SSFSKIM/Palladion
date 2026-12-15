@@ -180,7 +180,8 @@ void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* t
   };
 
   // Keep all six warmed plans alive. In six rounds each arm visits
-  // each position once and follows every other arm exactly once.
+  // each position once. Within rounds, every ordered pair occurs once.
+  // Round boundaries add one same-variant transition each.
   constexpr std::array<U, 6> order{0, 1, 5, 2, 4, 3};
   std::array<InstanceContext*, order.size()> contexts{};
   std::array<const Instance*, order.size()> instances{};
