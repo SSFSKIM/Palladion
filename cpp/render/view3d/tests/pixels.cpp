@@ -41,6 +41,7 @@ constexpr char output[] = "control.rgba8-and-linear";
 struct Result : frame::CpuFrame {
   regions::ProducerCounts work;
   U attempts = 0;
+  CapacityId node_pool;
   std::vector<U> linear;  // compare float bits, including differences hidden by sRGB rounding
 };
 
@@ -549,6 +550,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   auto a = d.admit(d.frameBudget(), inst.instance->units.front().reservation);
   ASSERT_TRUE(a.frame) << a.what;
   result = {};
+  result.node_pool = {"engine.view3d", impl, "nodes", resolved->key};
   const auto& u = inst.instance->units.front();
   ASSERT_EQ(u.judged.size(), scene::scene3_steps(desc));
   {
@@ -746,6 +748,7 @@ void check_learning(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   TestStore cache(d);
   ShapeCache shapes;
   std::array<LocalCapacityTable, 2> tables;
+  std::array<CapacityId, 2> nodes;
   constexpr U frames = 4;
   std::array<Result, frames> expected;
   for (U lap : {0u, 1u}) {
@@ -765,6 +768,7 @@ void check_learning(gpu::Device& d, gpu::trace::TraceDevice* trace) {
         ASSERT_EQ(d.errorCount(), 0u);
         if (lap) ASSERT_EQ(actual.attempts, 1u) << "unexpected retry after learning the identical sequence";
         if (!trace) ASSERT_NO_FATAL_FAILURE(exact(expected[i], actual));
+        nodes[arm] = actual.node_pool;
         retried[arm] += actual.attempts > 1;
         extra[arm] += actual.attempts - 1;
       }
@@ -772,6 +776,28 @@ void check_learning(gpu::Device& d, gpu::trace::TraceDevice* trace) {
     for (U arm : {0u, 1u}) {
       std::cout << "learn lap=" << lap << " recycled=" << arm << " frames=" << frames
                 << " overflow_frames=" << retried[arm] << " retries=" << extra[arm] << "\n";
+      // If the defaults were sufficient, report that as zero natural
+      // retries, not as evidence that this device successfully learned.
+      if (!lap && (trace || !retried[arm])) {
+        if (!retried[arm]) ASSERT_EQ(tables[arm].size(), 0u);
+        std::cout << "forcing separate one-node learning control recycled=" << arm << "\n";
+        LocalCapacityTable tiny;
+        tiny.learn(nodes[arm], 1);
+        ir::Diagnostics diagnostics;
+        auto desc = scene::describe_snapshot(snapshot(workload, Shot::Movers), diagnostics);
+        ASSERT_TRUE(desc);
+        for (U n : {0u, 1u}) {
+          Result actual;
+          ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, actual,
+              Fold::Swept, Arithmetic::Pinned, false, false, {arm != 0, UINT32_MAX, &tiny}));
+          ASSERT_EQ(d.errorCount(), 0u);
+          ASSERT_GT(tiny.get(nodes[arm]).value_or(0), 1u);
+          ASSERT_EQ(actual.attempts > 1, n == 0);
+          if (!trace) ASSERT_NO_FATAL_FAILURE(exact(expected[0], actual));
+        }
+      } else if (!lap) {
+        ASSERT_GT(tables[arm].size(), 0u);
+      }
       // The trace models two dependent overflows on the first frame.
       if (trace && !lap) {
         ASSERT_EQ(retried[arm], 1u);
