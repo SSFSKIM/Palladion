@@ -16,7 +16,7 @@
 // least the device's timestamps answer for the frame (each dispatch is bracketed on its own) by fours to the whole.
 // Each point (pattern, n, size, width, k) is run 1 + 7 times per pass (the warm-up discarded, as the judge takes it),
 // over PLD_OVERLAY2D_SWEEP_PASSES passes (2), and every chunk of every pass prints one line: its own counts per list
-// (from the section's strips for its group range), the dispatches it records, its fixture estimate, its seven samples
+// (from the section's strips for its group range [begin, end)), the dispatches it records, its fixture estimate, its seven samples
 // and their median. sweep_fit.py turns the lines into the row.
 // - Validated: every point once, validated (fails on any validation error, any unanswered bracket, any refusal).
 // - Timed: the points, unvalidated (PALLADION_GPU_NO_VALIDATION; refused under validation), with the lines and, once
@@ -416,6 +416,7 @@ void sweep(bool timed) {
           std::printf("{\"sweep\": \"timed\", \"pass\": %u, \"class\": \"%s\", \"executor\": \"%s\", "
                       "\"validation\": \"%s\", \"diagnostic\": %s, \"pattern\": \"%s\", "
                       "\"n\": %u, \"size\": \"%ux%u\", \"width\": %d, \"k\": %llu, \"chunk\": %llu, \"chunks\": %llu, "
+                      "\"begin\": %llu, \"end\": %llu, "
                       "\"simple_groups\": %u, \"simple_commands\": %llu, \"simple_data_words\": %llu, "
                       "\"complex_groups\": %u, \"complex_commands\": %llu, \"complex_data_words\": %llu, "
                       "\"dispatches\": %u, \"estimate_ps\": %llu, \"warmup_ns\": %s, \"samples_ns\": [%s], "
@@ -423,6 +424,7 @@ void sweep(bool timed) {
                       pass, cls, tk::executor().c_str(), validation.on() ? "on" : "off",
                       diagnostic ? "true" : "false", pt.pattern.c_str(), pt.n, pt.width, pt.height, pt.wide_w,
                       (unsigned long long)k, (unsigned long long)ch.chunk.index, (unsigned long long)ch.chunk.count,
+                      (unsigned long long)ch.chunk.begin, (unsigned long long)ch.chunk.end,
                       ch.simple.groups, (unsigned long long)ch.simple.commands,
                       (unsigned long long)ch.simple.data_words, ch.complex.groups,
                       (unsigned long long)ch.complex.commands, (unsigned long long)ch.complex.data_words,
