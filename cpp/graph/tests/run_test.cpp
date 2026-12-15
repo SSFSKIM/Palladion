@@ -221,6 +221,38 @@ void register_run_kinds(Registry& r) {
     add(r, std::move(i));
     line(r, "t.many", {"t.many"});
   }
+  // t.depth: `in`, `fixed_us`, `declared`, `depth`, `flagged`; one compute pass with no cut axis whose Cost is
+  // `fixed_us` a dispatch and 1 ns a unit of the count "depth" (total = worst = `depth`, Count::per_dispatch when
+  // `flagged`), declaring `declared` dispatches (Cost::dispatches); its record call makes that many.
+  {
+    NodeKind k = reaching("t.depth");
+    ParamDecl fixed = u32("fixed_us"), declared = u32("declared");
+    fixed.shape = declared.shape = true;
+    k.params = {fixed, declared, u32("depth"), u32("flagged")};
+    k.reach = nullptr;
+    r.add_kind(k);
+    Implementation i = impl("t.depth", "t.depth", "", rgba, [](std::span<const NodeShape> s, const PlanContext&) {
+      Fragment f;
+      f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)})};
+      f.passes[0].cost = Cost{std::uint64_t(s[0].param("fixed_us")->u) * 1'000'000, 0, {{"depth", 1'000}}};
+      f.passes[0].cost->dispatches = s[0].param("declared")->u;
+      return f;
+    });
+    i.exec.record = [](RecordContext& c) {
+      gpu::PassEncoder* e = c.open();
+      if (!e) return;
+      for (std::uint32_t k = 0; k < c.nodes[0]->params[1].u; ++k) e->dispatch(c.pipelines[0], nullptr, 0, 1);
+      e->end();
+    };
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      const std::uint64_t depth = c.nodes[0]->params[2].u;
+      z.counts = {{"depth", depth, depth, c.nodes[0]->params[3].u != 0}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, "t.depth", {"t.depth"});
+  }
   // t.draw: `in`, `items`; a render pass into own scratch, cut along `items` (finest 1) and estimated at 1 us and 100
   // us an item, then a compute resolve into the output. t.draw.bare: the same with no estimate on either pass but the
   // resolve's.
@@ -1207,10 +1239,11 @@ Params many(std::uint32_t items, std::uint32_t declared, std::uint32_t calls) {
   return {Value::u32(items), Value::u32(declared), Value::u32(calls)};
 }
 
-// A record call of several dispatches (Cost::dispatches) is one chunk estimated at dispatches x fixed + unit x e, held
-// within dispatch_ns as a sum. 100 items at 10 us an item under 322 us: declaring one dispatch, 1 + 10 e <= 322 gives
-// 32 items a chunk (four chunks); declaring three, 3 + 10 e <= 322 gives 24 (a multiple of 8: five chunks).
-TEST(DispatchBound, APassDeclaringSeveralDispatchesIsCutAgainstTheirSum) {
+// A record call of several dispatches (Cost::dispatches) is one chunk whose worst single dispatch, fixed + unit x e, is
+// held within dispatch_ns; its estimate, the total, is dispatches x fixed + unit x e. 100 items at 10 us an item under
+// 322 us: 1 + 10 e <= 322 gives 32 items a chunk (four chunks) whether one dispatch or three is declared; declaring
+// three, the first chunk totals 3 + 320 us.
+TEST(DispatchBound, APassDeclaringSeveralDispatchesIsCutAgainstOneOfThem) {
   Runs w;
   const auto one = make(w, chain(*w.snapshot(), {{"t.many", many(100, 1, 1)}}), {{"dispatch_ns", 322'000}});
   const auto three = make(w, chain(*w.snapshot(), {{"t.many", many(100, 3, 3)}}), {{"dispatch_ns", 322'000}});
@@ -1218,32 +1251,86 @@ TEST(DispatchBound, APassDeclaringSeveralDispatchesIsCutAgainstTheirSum) {
   const auto ones = sites_of(frame_unit(*one), "t.many", 0), threes = sites_of(frame_unit(*three), "t.many", 0);
   ASSERT_EQ(ones.size(), 4u);
   EXPECT_EQ(ones[0]->estimate_ps, us(1) + 32 * us(10));
-  ASSERT_EQ(threes.size(), 5u) << three->instance().print();
-  EXPECT_EQ(threes[0]->chunk, (Chunk{0, 24, 0, 5}));
-  EXPECT_EQ(threes[0]->estimate_ps, 3 * us(1) + 24 * us(10));
-  EXPECT_EQ(threes[4]->estimate_ps, 3 * us(1) + 4 * us(10));
-  for (const PassSite* s : threes) EXPECT_LE(s->estimate_ps, us(322));
+  ASSERT_EQ(threes.size(), 4u) << three->instance().print();
+  EXPECT_EQ(threes[0]->chunk, (Chunk{0, 32, 0, 4}));
+  EXPECT_EQ(threes[0]->estimate_ps, 3 * us(1) + 32 * us(10));
+  EXPECT_EQ(threes[3]->estimate_ps, 3 * us(1) + 4 * us(10));
   // The combine declares one dispatch: estimated at its fixed term once.
   EXPECT_EQ(sites_of(frame_unit(*three), "t.many", 1)[0]->estimate_ps, us(1));
-  // On apple_tile, finest chunk above the bound: the refusal's estimate is the sum (3 x 1 us + 8 x 10 us = 83 us).
+  // On apple_tile, finest chunk above the bound: the refusal names one dispatch of it (1 us + 8 x 10 us = 81 us), and
+  // 81 us is within a bound of 81 us.
   Runs apple(DeviceClass::AppleTile);
   const Graph g = chain(*apple.snapshot(), {{"t.many", many(100, 3, 3)}});
-  const ResolvedPreset pr = apple.preset({{"dispatch_ns", 100'000}});
-  const Planned p = plan_of(g, pr, apple.r);
-  ASSERT_TRUE(p.plan) << p.error;
   FixedResolver res(apple.td->device(), Answer::Keep);
-  const InstanceContext ctx = apple.context(g, p.canonical, *p.plan, pr, res);
-  const Instantiated fits = instantiate(ctx);
+  const ResolvedPreset at = apple.preset({{"dispatch_ns", 81'000}});
+  const Planned p = plan_of(g, at, apple.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  const Instantiated fits = instantiate(apple.context(g, p.canonical, *p.plan, at, res));
   ASSERT_TRUE(fits.instance) << fits.error;
-  for (const PassSite* s : sites_of(fits.instance->units.back(), "t.many", 0)) EXPECT_LE(s->estimate_ps, us(100));
-  const ResolvedPreset tight = apple.preset({{"dispatch_ns", 82'000}});
+  const ResolvedPreset tight = apple.preset({{"dispatch_ns", 80'000}});
   const Planned q = plan_of(g, tight, apple.r);
   ASSERT_TRUE(q.plan) << q.error;
   const Instantiated over = instantiate(apple.context(g, q.canonical, *q.plan, tight, res));
   ASSERT_FALSE(over.instance);
   ASSERT_TRUE(over.refusal);
   EXPECT_EQ(over.refusal->kind, Refusal::Kind::DispatchBound);
-  EXPECT_EQ(over.refusal->estimate_ps, 3 * us(1) + 8 * us(10));
+  EXPECT_EQ(over.refusal->estimate_ps, us(1) + 8 * us(10));
+}
+
+Params depth(std::uint32_t fixed_us, std::uint32_t declared, std::uint32_t units, bool flagged) {
+  return {Value::u32(fixed_us), Value::u32(declared), Value::u32(units), Value::u32(flagged ? 1 : 0)};
+}
+
+/// t.depth instantiated on apple_tile under `bound_ns`: the instance, or the refusal.
+Instantiated depth_at(Runs& apple, const Params& p, std::uint64_t bound_ns) {
+  const Graph g = chain(*apple.snapshot(), {{"t.depth", p}});
+  const ResolvedPreset pr = apple.preset({{"dispatch_ns", bound_ns}});
+  const Planned pl = plan_of(g, pr, apple.r);
+  EXPECT_TRUE(pl.plan) << pl.error;
+  if (!pl.plan) return {};
+  FixedResolver res(apple.td->device(), Answer::Keep);
+  return instantiate(apple.context(g, pl.canonical, *pl.plan, pr, res));
+}
+
+// The dispatch bound holds the worst single dispatch of a chunk's record call to dispatch_ns: one fixed term with the
+// chunk's unit and count terms. Totals (the site's estimate, which the list rule and a submission's size read) keep the
+// fixed term once a declared dispatch. Three dispatches of 3 ms are accepted at 8 ms on apple_tile and total 9 ms.
+TEST(DispatchBound, TheBoundHoldsOneDispatchAndTotalsCountEveryOne) {
+  Runs apple(DeviceClass::AppleTile);
+  const Instantiated three = depth_at(apple, depth(3'000, 3, 0, false), 8'000'000);
+  ASSERT_TRUE(three.instance) << three.error;
+  const auto sites = sites_of(three.instance->units.back(), "t.depth", 0);
+  ASSERT_EQ(sites.size(), 1u);
+  EXPECT_EQ(sites[0]->estimate_ps, 3 * us(3'000)) << "the total counts each declared dispatch's fixed term";
+}
+
+// One dispatch of 9 ms is refused at 8 ms on apple_tile as DispatchBound, naming 9 ms, however many are declared.
+TEST(DispatchBound, ASingleDispatchOverTheBoundIsRefusedNamingItsOwnFigure) {
+  Runs apple(DeviceClass::AppleTile);
+  const Instantiated over = depth_at(apple, depth(9'000, 3, 0, false), 8'000'000);
+  ASSERT_FALSE(over.instance);
+  ASSERT_TRUE(over.refusal);
+  EXPECT_EQ(over.refusal->kind, Refusal::Kind::DispatchBound);
+  EXPECT_EQ(over.refusal->estimate_ps, us(9'000)) << "the single-dispatch figure";
+  EXPECT_NE(over.error.find("estimated at 9000000 ns"), std::string::npos) << over.error;
+}
+
+// Count::per_dispatch: with three declared dispatches, a flagged count is charged three times in the total and once
+// in the bound test; an unflagged count once in both. Fixed 1 ms a dispatch, 2 ms of depth (2,000,000 units at 1 ns).
+TEST(DispatchBound, APerDispatchCountIsChargedOnceInTheBoundAndPerDispatchInTotals) {
+  Runs apple(DeviceClass::AppleTile);
+  for (const bool flagged : {false, true}) {
+    SCOPED_TRACE(flagged ? "flagged" : "unflagged");
+    const Instantiated in = depth_at(apple, depth(1'000, 3, 2'000'000, flagged), 8'000'000);
+    ASSERT_TRUE(in.instance) << in.error;
+    const auto sites = sites_of(in.instance->units.back(), "t.depth", 0);
+    ASSERT_EQ(sites.size(), 1u);
+    EXPECT_EQ(sites[0]->estimate_ps, 3 * us(1'000) + (flagged ? 3 : 1) * us(2'000));
+    const Instantiated over = depth_at(apple, depth(1'000, 3, 2'000'000, flagged), 2'500'000);
+    ASSERT_FALSE(over.instance);
+    ASSERT_TRUE(over.refusal);
+    EXPECT_EQ(over.refusal->estimate_ps, us(1'000) + us(2'000)) << "one fixed term and one depth";
+  }
 }
 
 // The declaration is in the plan's print only where it is not 1, so a plan of default declarations prints as before.
@@ -1849,6 +1936,75 @@ TEST(DispatchBound, TimeEachDispatchBracketsEveryChunkOnItsOwnAndTimedStillBrack
   }
 }
 
+// The stamp-free calibration's brackets (dispatch_timing.h, run_times): with InstanceContext::time_each_pass, one pair
+// around each pass template's consecutive dispatches within a node, nothing inside (t.list's four chunks together, its
+// combine on its own); with ::empty_bracket, a pair with nothing between opens the unit (Unit::empty_bracket); with
+// ::bracket_only, only the works it accepts are bracketed. The unit still passes L5, and every chunk's estimate is
+// its columns priced (PassCut::charged).
+TEST(DispatchBound, TimeEachPassBracketsEachTemplatesDispatchesOnceAndTheEmptyPairOpensTheUnit) {
+  Runs w;
+  for (const bool only : {false, true}) {
+    auto m = make(w, chain(*w.snapshot(), {{"t.list", items(100)}}), {{"dispatch_ns", 330'000}});
+    m->ctx.time_each_pass = true;
+    m->ctx.empty_bracket = true;
+    if (only) m->ctx.bracket_only = [](const Work& x) { return x.implementation == "t.list"; };
+    m->in = instantiate(m->ctx);
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    const Unit& u = frame_unit(*m);
+    EXPECT_EQ(u.empty_bracket, 0);
+    ASSERT_GE(u.passes.size(), 2u);
+    EXPECT_EQ(u.passes[0].kind, PassSite::Kind::Timestamp);
+    EXPECT_EQ(u.passes[1].kind, PassSite::Kind::Timestamp);
+    const std::vector<std::vector<std::uint32_t>> b = brackets(u);
+    ASSERT_FALSE(b.empty());
+    EXPECT_TRUE(b[0].empty()) << "the empty pair first";
+    std::vector<std::size_t> list;  // the brackets holding t.list's passes: their sizes
+    std::size_t others = 0;
+    for (std::size_t k = 1; k < b.size(); ++k) {
+      if (u.labels.passes[b[k][0]].rfind("t.list#", 0) == 0) {
+        list.push_back(b[k].size());
+        for (std::uint32_t p : b[k]) EXPECT_EQ(u.passes[p].tmpl, u.passes[b[k][0]].tmpl) << "one template a bracket";
+      } else {
+        ++others;
+      }
+    }
+    EXPECT_EQ(list, (std::vector<std::size_t>{4, 1})) << "only " << only << ": the four chunks, then the combine\n"
+                                                       << m->instance().print();
+    EXPECT_EQ(others == 0, only) << "bracket_only leaves t.fill and t.encode unbracketed";
+    EXPECT_EQ(check_unit(u, w.cls), "");
+    for (const PassSite& s : u.passes) {
+      if (s.kind != PassSite::Kind::Work || !s.estimated) continue;
+      const Work& work = m->instance().works[s.work];
+      const PassCut& c = work.cuts[s.tmpl];
+      const std::vector<std::uint64_t> cols = c.charged(s.units);
+      std::uint64_t priced = c.fixed_ps * cols[0] + c.unit_ps * cols[1];
+      for (std::size_t k = 0; k < c.terms.size(); ++k) priced += c.terms[k].coefficient * cols[2 + k];
+      EXPECT_EQ(priced, s.estimate_ps) << work.implementation << " " << s.tmpl;
+      EXPECT_EQ(c.charged(s.units, 1)[0], 1u);
+    }
+  }
+  // Off, nothing moves: no empty pair, and today's brackets.
+  const auto plain = make(w, chain(*w.snapshot(), {{"t.list", items(100)}}), {{"dispatch_ns", 330'000}});
+  EXPECT_EQ(frame_unit(*plain).empty_bracket, -1);
+  EXPECT_TRUE(brackets(frame_unit(*plain)).empty());
+}
+
+// A per-dispatch count is charged once a dispatch: t.depth's "depth" column is its depth times the dispatches charged,
+// whatever the chunk's units, as the fixed term's is the dispatches.
+TEST(DispatchBound, APerDispatchCountsColumnIsItsDepthTimesTheDispatches) {
+  PassCut c;
+  c.axis = PassCut::Axis::Own;
+  c.extent = 100;
+  c.fixed_ps = 1'000;
+  c.dispatches = 3;
+  c.terms = {{1'000, 5'010, 5'010, true}, {7, 100, 1, false}};
+  for (const std::uint64_t units : {1u, 35u}) {
+    EXPECT_EQ(c.charged(units), (std::vector<std::uint64_t>{3, units, 3 * 5'010, units})) << units;
+    EXPECT_EQ(c.charged(units, 1), (std::vector<std::uint64_t>{1, units, 5'010, units})) << units;
+    EXPECT_EQ(c.at(units), 3 * 1'000 + 3 * 5'010 * 1'000 + 7 * units);
+  }
+}
+
 // ---- Acceptance: today's graphs on apple_tile at the default bound ------------------------------------------------
 
 // Today's graphs over the stand-ins, at 1080p, 1440p and 4K, at 1 and 8 steps, on apple_tile at its default bound (8
@@ -1941,3 +2097,20 @@ TEST(Runs, NoKeyMoves) {
 
 }  // namespace
 }  // namespace palladion::graph
+
+// A flagged count's charge times the declared dispatches saturates at the largest estimate before it can wrap: four
+// dispatches of a 2^63 x 2^63 term is 2^128 ps, which an unsaturated 128-bit product wraps to 0.
+TEST(PassCutEstimate, AFlaggedCountTimesItsDispatchesSaturates) {
+  palladion::graph::PassCut c;
+  c.dispatches = 4;
+  c.terms.push_back({std::uint64_t(1) << 63, std::uint64_t(1) << 63, std::uint64_t(1) << 63, true});
+  EXPECT_EQ(c.at(1), std::numeric_limits<std::uint64_t>::max());
+  EXPECT_EQ(c.single(1), std::numeric_limits<std::uint64_t>::max());
+  c.terms.back().per_dispatch = false;
+  EXPECT_EQ(c.at(1), std::numeric_limits<std::uint64_t>::max());
+  // Several saturated terms summed stay saturated.
+  c.terms.push_back(c.terms.back());
+  c.terms.back().per_dispatch = true;
+  c.fixed_ps = std::numeric_limits<std::uint64_t>::max();
+  EXPECT_EQ(c.at(1), std::numeric_limits<std::uint64_t>::max());
+}

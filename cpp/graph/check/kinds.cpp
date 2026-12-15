@@ -1037,11 +1037,18 @@ void register_runs(Registry& r, std::uint64_t texel_ps, RunCosts costs) {
     // no time cut, and times each of its dispatches against that ceiling. No production implementation may copy the
     // pattern; the fixture exists only in check's test world, so Plan::provisional_costs never meets it in a production
     // plan. Provisional, the only tag short of Calibrated.
+    //
+    // CALIBRATION HOOK. The Taps figure is the Provisional one. graph-cost-calibrate-filter (cost_runs.cpp,
+    // GraphCost.CalibrateFilter) fits the Calibrated row on the stamp-free form (calibrate.h); once its device run is
+    // accepted, its envelope replaces these terms with Provenance::Calibrated, this comment names the run id and its two
+    // passes over the sweep, and kinds.h's kFilterBracketNs takes the same run's B. RunCosts::Sweep is the sweep's own
+    // form: the Taps form with the texel count at 0 ps beside it, so a run's columns carry texels too.
     i.exec.plan = [texel_ps, costs](std::span<const NodeShape> s, const PlanContext&) {
       Fragment f = texture_pass(s[0], "filter", gpu::kPassNoAddress);
       for (PassTemplate& p : f.passes)
         if (p.cost) {
-          p.cost->counts = {{costs == RunCosts::Taps ? std::string("taps") : std::string(kTexels), texel_ps}};
+          p.cost->counts = {{costs == RunCosts::Reference ? std::string(kTexels) : std::string("taps"), texel_ps}};
+          if (costs == RunCosts::Sweep) p.cost->counts.push_back({std::string(kTexels), 0});
           p.cost->provenance = Cost::Provenance::Provisional;
         }
       return f;

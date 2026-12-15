@@ -84,8 +84,17 @@ struct Run {
   bool reuse_scratch = true;
   /// InstanceContext::time_each_dispatch: a timestamp pair around each dispatch (case f, dispatch_timing.h).
   bool time_each_dispatch = false;
+  /// InstanceContext::time_each_pass, ::empty_bracket and ::bracket_only (the stamp-free runs, dispatch_timing.h's
+  /// run_times).
+  bool time_each_pass = false;
+  bool empty_bracket = false;
+  std::function<bool(const Work&)> bracket_only;
+  /// InstanceContext::count_dispatches, with its counts kept per unit and per pass in `recorded` (resized and filled
+  /// before `waited` runs; 0 where a pass was not counted) where it is set.
+  bool count_dispatches = false;
+  std::shared_ptr<std::vector<std::vector<std::uint32_t>>> recorded;
   /// Called for each unit after the wait on its last submission, before its recording is let go: where case (f) reads
-  /// its timestamps (dispatch_times).
+  /// its timestamps (dispatch_times, run_times).
   std::function<void(const gpu::Device&, const Instance&, std::uint32_t unit, const gpu::Recording&)> waited;
 };
 

@@ -37,7 +37,9 @@
 //     on apple_tile the current encoder kind, then program order (canonical node order, production before shadow,
 //     fragment order). A judged work writes all its judged readbacks before another judged work's pass is taken.
 //     With `timed`, program order, with a timestamp before and after each node's passes; with the test-only
-//     InstanceContext::time_each_dispatch, a timestamp before and after each dispatch instead.
+//     InstanceContext::time_each_dispatch, a timestamp before and after each dispatch instead, and with the test-only
+//     InstanceContext::time_each_pass, before and after each pass template's consecutive dispatches. With the
+//     test-only InstanceContext::empty_bracket, two timestamps with nothing between open each unit.
 //     A segment ends after the last write of each judged point's
 //     readbacks (in a Producer unit, no later than its product's last write, so the product's last write lies in its
 //     last segment); lists follow `lists_per_frame` inside segments. On apple_tile no list starts inside a run of
@@ -85,9 +87,9 @@
 //     them. Where the answers or the picks leave fewer than two stages, the stages lower whole-extent, except that a
 //     regional work the time rule cuts is a run of one node (RunSite::kAlone), whatever `band_bytes` is.
 // The bound on one dispatch (exec.h, Cost and CutAxis; tuning `dispatch_ns`). When a work is sized, each pass's
-//     estimate is made from its counts; a pass on an axis of its own is cut into the fewest chunks whose estimates stay
-//     within the bound, at multiples of its finest chunk, each one record call of at most Cost::dispatches dispatches
-//     (estimated together) handed its range (PassSite::chunk), a later chunk's Write kept as a ReadWrite. On apple_tile
+//     estimate is made from its counts; a pass on an axis of its own is cut into the fewest chunks whose worst single
+//     dispatch stays within the bound (PassCut::single), at multiples of its finest chunk, each one record call of at
+//     most Cost::dispatches dispatches handed its range (PassSite::chunk), a later chunk's Write kept as a ReadWrite. On apple_tile
 //     a compute dispatch above the bound at its finest cut is refused
 //     by name (Refusal::Kind::DispatchBound: cured only by a cut axis or another preset, never by a retry; the loop
 //     fails the position by name and stops the job); a render pass, or anything on another class, is reported
@@ -236,6 +238,8 @@ ir::Hash stored_layout(const std::string& form, std::uint64_t slot_bytes_limit);
 
 // ---- The instance ---------------------------------------------------------------------------------------------
 
+struct Work;
+
 struct InstanceContext {
   const Graph* graph = nullptr;
   const Canonical* canonical = nullptr;
@@ -278,11 +282,30 @@ struct InstanceContext {
   /// node, which it supersedes; `timed` still sets the order. Off by default; it is not tuning and enters no key and no
   /// plan, so no production path pays for it.
   bool time_each_dispatch = false;
+  /// Test-only (the stamp-free calibration, dispatch_timing.h's run_times at RunGranularity::Pass): one Timestamp pair
+  /// around each pass template's dispatches within a node (its chunks, every pass but a Copy or a Fill), nothing
+  /// inside, in place of `timed`'s brackets around a node; `timed` still sets the order, and nothing is reordered. Each
+  /// template's dispatches must be consecutive in that order: where they interleave (a run's stages band by band, a
+  /// template repeated per step, passes alternating chunk by chunk) the instance is refused by name. Superseded by
+  /// time_each_dispatch. Off by default; not tuning, in no key, hash or plan.
+  bool time_each_pass = false;
+  /// Test-only (judge_runs and the calibration's B, dispatch_timing.h): one Timestamp pair with nothing between, at the
+  /// start of each unit (Unit::empty_bracket), so a run's bracket and the bracket constant are read in one execution.
+  /// Its stamps count toward a submission's commits (kCalibrationMaxCommits). Off by default; in no key, hash or plan.
+  bool empty_bracket = false;
+  /// Test-only: which works `timed`, time_each_dispatch and time_each_pass bracket (a run's stages together where its
+  /// first pass's work is accepted); empty: every work. It keeps a calibration's run, and its empty pair, within a
+  /// submission's commit cap (kCalibrationMaxCommits) beside neighbours it does not measure. In no key, hash or plan.
+  std::function<bool(const Work&)> bracket_only;
   /// Test-only: the over-count check. `record` counts the dispatches each record call of a pass with a Cost makes and
   /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches). It covers
   /// direct and indirect gpu::PassEncoder calls, not dispatches issued through the raw native() encoder. Off by
   /// default; it enters no key and no plan, and production counts nothing.
   bool count_dispatches = false;
+  /// Test-only, with count_dispatches: told, for each record call it counts, its unit, its pass and the dispatches the
+  /// call made (the calibration's recorded count, dispatch_timing.h; the n of a whole-call bracket). Called from the
+  /// recording threads, possibly at once for distinct passes. Empty: nothing is told. In no key, hash or plan.
+  std::function<void(std::uint32_t unit, std::uint32_t pass, std::uint64_t dispatches)> recorded_dispatches;
 };
 
 /// How one pass template of a work is cut under dispatch_ns (Cost, CutAxis): the extent of its axis (rows of the
@@ -294,13 +317,30 @@ struct PassCut {
   std::uint64_t most = 1;   // the most units one chunk may hold within the bound (the extent where nothing bounds it)
   bool estimated = false;   // the template declares a Cost
   bool over = false;        // above the bound at its finest chunk (refused for a compute pass on apple_tile)
-  /// Its estimate: fixed, unit, and per count (coefficient, total, per unit), in picoseconds (Cost), the fixed term
-  /// once for each of the `dispatches` dispatches a chunk's record call makes (Cost::dispatches).
+  /// Its estimate, in picoseconds (Cost): fixed, unit, and per count its coefficient, total and per unit, and whether
+  /// each dispatch does it again (Count::per_dispatch). `dispatches`: the most a chunk's record call makes.
   std::uint64_t fixed_ps = 0, unit_ps = 0;
   std::uint32_t dispatches = 1;
-  std::vector<std::array<std::uint64_t, 3>> terms;
-  /// The estimate of a chunk of `units` units of its axis, in picoseconds (saturating).
+  struct Term {
+    std::uint64_t coefficient = 0, total = 0, per_unit = 0;
+    bool per_dispatch = false;
+    bool operator==(const Term&) const = default;
+  };
+  std::vector<Term> terms;
+  /// A chunk of `units` units of its axis, every dispatch of its record call: the fixed term and each per-dispatch
+  /// count `dispatches` times, the unit and other count terms once (saturating). What the site's estimate, and every
+  /// total built from it, holds.
   std::uint64_t at(std::uint64_t units) const;
+  /// The worst single dispatch of that chunk: the fixed term and each per-dispatch count once, with the unit and other
+  /// count terms (saturating). What dispatch_ns holds, and a DispatchBound refusal names.
+  std::uint64_t single(std::uint64_t units) const;
+  /// The charged columns of that chunk over `times` dispatches (none: the declared `dispatches`), which `at` prices at
+  /// the declared count and `single` at 1: the fixed term's multiplier (`times`), the units (0 with no axis, where the
+  /// unit term is not charged), then per term of `terms` its charged count (min(total, per_unit x units), times `times`
+  /// for a per-dispatch count), saturating. at(units) is the sum of each coefficient times its column at the declared
+  /// count, so a fit over these columns and the site's estimate price a chunk identically; the calibration charges the
+  /// count each chunk recorded instead (dispatch_timing.h, RunTime::columns).
+  std::vector<std::uint64_t> charged(std::uint64_t units, std::optional<std::uint32_t> times = std::nullopt) const;
 };
 
 /// A node of the instance's own lowering, or a fused form's chain.
@@ -342,6 +382,9 @@ struct PassSite {
   /// picoseconds; `estimated` false where the template declares none (a Copy or Fill pass declares none).
   std::uint64_t estimate_ps = 0;
   bool estimated = false;
+  /// The units of its axis its estimate is taken at (PassCut::at): its rectangle's rows, its chunk's extent, or 1 with
+  /// no axis; 0 where not `estimated`. In no key, print or plan.
+  std::uint64_t units = 0;
   /// Its Cost's provenance (Cost::Provenance), where `estimated`: what case (f)'s print says of the figure. In no key,
   /// print or plan.
   Cost::Provenance provenance = Cost::Provenance::Provisional;
@@ -446,6 +489,9 @@ struct Unit {
   /// apple_tile (L4): the list starts and the judged segment starts this unit moved to the end of a run of render
   /// passes on the same attachments. Counts only: outside every hash and print.
   std::uint32_t moved_lists = 0, moved_judged = 0;
+  /// With InstanceContext::empty_bracket: the opening one of the unit's empty Timestamp pair (the closing one follows
+  /// it); -1 without. Outside every hash and print.
+  std::int32_t empty_bracket = -1;
 };
 
 /// The resolver's answer for a product of the plan, as this instance took it. Every product the plan stores Shared that

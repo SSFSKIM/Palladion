@@ -9,10 +9,18 @@ target_compile_options(pld_graph_dispatch_timing PRIVATE ${_pld_graph_prefix_map
 pld_graph_test(pld_graph_dispatch_timing_test SOURCES dispatch_timing_test.cpp
   DEPS pld_graph_dispatch_timing pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
 
+# The stamp-free calibration (include/palladion/graph/check/calibrate.h): measure_point over a caller's own graph and the
+# per-term envelope fit. Test-support only, linking pld_graph and the timing rule alone (never graph-check's kinds or
+# shaders), so any lane can calibrate its own Costs with it. Its test runs on the CPU and the trace device.
+pld_library(pld_graph_calibrate SOURCES calibrate.cpp PUBLIC_DEPS pld_graph pld_graph_dispatch_timing)
+target_compile_options(pld_graph_calibrate PRIVATE ${_pld_graph_prefix_map})
+pld_graph_test(pld_graph_calibrate_test SOURCES calibrate_test.cpp
+  DEPS pld_graph_calibrate pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
+
 add_library(pld_graph_check OBJECT kinds.cpp harness.cpp arms.cpp run_arms.cpp exact.cpp evidence.cpp salt.cpp
-  memory_arms.cpp
+  memory_arms.cpp chunk_runs.cpp stamp_gaps.cpp calibrate_filter.cpp
   ../tests/test_kinds.cpp)
-target_link_libraries(pld_graph_check PUBLIC pld_graph pld_graph_dispatch_timing pld_graph_shaders pld_graph_control_shaders pld_graph_hw_shaders
+target_link_libraries(pld_graph_check PUBLIC pld_graph pld_graph_dispatch_timing pld_graph_calibrate pld_graph_shaders pld_graph_control_shaders pld_graph_hw_shaders
   pld_graph_probe_shaders pld_graph_probe_free_shaders pld_graph_cost_salt_shaders GTest::gtest)
 target_compile_options(pld_graph_check PRIVATE -Wall -Wextra -ffp-contract=off ${_pld_graph_prefix_map})
 

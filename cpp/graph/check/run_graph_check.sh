@@ -84,11 +84,15 @@
 #      death included.
 #
 # judge: case (f)'s judge alone, GraphCost.TimestampsAgainstEstimates (dispatch_timing.h), the mini's timed row
-#   (graph-cost-judge, under tools/measure): cost mode's environment, lock, pid file, filter and log (<out>/graph-cost.log)
-#   with one launch and nothing else (no warming, archive, offline, kernel, memory or runs arm). It requires the binary
-#   to list that test by its exact name before anything launches, and takes no Metal setting. Its log says whether the
-#   run held the machine's measurement lock (PALLADION_MEASURE_LOCK_FILE, which tools/measure exports; its path is not
-#   printed) and the load average before and after the launch.
+#   (graph-cost-judge): cost mode's environment, lock, pid file, filter and log (<out>/graph-cost.log) with one launch and
+#   nothing else (no warming, archive, offline, kernel, memory or runs arm). It requires the binary to list that test by
+#   its exact name before anything launches, and takes no Metal setting. As run_stamp_gaps.sh does, it runs itself
+#   under the machine's measurement lock (tools/measure; calls do not nest, so the job line does not wrap it) and, inside
+#   it right before the binary starts, refuses (75, nothing measured) unless the one-minute load is below 4 (waited for
+#   up to PLD_JUDGE_LOAD_WAIT s, default 600, since the job's own build just raised it), no other project's CI job
+#   (Runner.Worker) and no CI VM (tart run) runs; the patterns never match this script's own command line. Its log says
+#   whether the run held the lock (PALLADION_MEASURE_LOCK_FILE, which tools/measure exports; its path is not printed)
+#   and the load average before and after the launch.
 set -euo pipefail
 usage() { echo "usage: run_graph_check.sh check|cost|judge <graph-check binary> <out> [<metal setting>...]" >&2; exit 2; }
 [ "$#" -ge 3 ] || usage
@@ -96,6 +100,14 @@ mode="$1" bin="$2" out="$3"
 case "$mode" in check|cost|judge) ;; *) usage ;; esac
 [ "$mode" != judge ] || [ "$#" = 3 ] || usage
 shift 3
+# Judge mode runs itself under the measurement lock. The script test's stand-in for tools/measure is honoured only
+# inside the run's TMPDIR (as PLD_XCRUN and PLD_GETCONF are).
+if [ "$mode" = judge ] && [ "${PLD_JUDGE_LOCKED-}" != 1 ]; then
+  [ -x "$bin" ] || { echo "run_graph_check.sh: no graph-check binary (build it first)" >&2; exit 2; }
+  measure=tools/measure
+  [ -n "${PLD_MEASURE-}" ] && [ -n "${TMPDIR-}" ] && [[ "$PLD_MEASURE" == "${TMPDIR%/}/"* ]] && measure="$PLD_MEASURE"
+  exec env PLD_JUDGE_LOCKED=1 "$measure" bash "${BASH_SOURCE[0]}" "$mode" "$bin" "$out"
+fi
 metal_settings=("$@")
 [ "${#metal_settings[@]}" -gt 0 ] || metal_settings=(none)
 [ "$mode" = check ] || [ "${#metal_settings[@]}" = 1 ] || usage
@@ -529,6 +541,26 @@ launch() {
 # Judge mode: the judge's one launch, then out. Its record: whether the run held the machine's measurement lock (the
 # variable tools/measure exports, its path not printed) and the load average either side of the launch.
 if [ "$mode" = judge ]; then
+  # Quiet, inside the lock, right before the binary starts.
+  load1() { sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}'; }
+  quiet_load() { awk -v l="$1" 'BEGIN { exit !(l != "" && l + 0 < 4) }'; }
+  wait_s="${PLD_JUDGE_LOAD_WAIT:-600}" waited=0
+  l="$(load1)"
+  until quiet_load "$l"; do
+    if [ "$waited" -ge "$wait_s" ]; then
+      echo "run_graph_check.sh: refused: one-minute load ${l:-unknown}, not below 4 after ${waited} s; nothing was measured" >&2
+      exit 75
+    fi
+    sleep 10; waited=$((waited + 10)); l="$(load1)"
+  done
+  if pgrep -f 'Runner[.]Worker' >/dev/null; then
+    echo "run_graph_check.sh: refused: another project's CI job runs here (Runner.Worker); nothing was measured" >&2; exit 75
+  fi
+  if pgrep -f 'tart [r]un' >/dev/null; then
+    echo "run_graph_check.sh: refused: a CI VM runs here (tart run); nothing was measured" >&2; exit 75
+  fi
+  echo "run_graph_check.sh: quiet: one-minute load $l (waited ${waited} s), no Runner.Worker, no tart run" |
+    tee -a "$out/graph-cost.log"
   loadavg() { if [ -r /proc/loadavg ]; then cut -d' ' -f1-3 /proc/loadavg; else sysctl -n vm.loadavg | tr -d '{}' | xargs; fi; }
   if [ -n "${PALLADION_MEASURE_LOCK_FILE-}" ]; then measured="under the measurement lock (tools/measure)"
   else measured="not under the measurement lock (tools/measure): no timed row"; fi
