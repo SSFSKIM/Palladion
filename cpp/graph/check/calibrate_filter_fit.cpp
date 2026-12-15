@@ -8,8 +8,8 @@ namespace palladion::graph::check {
 std::vector<NamedSpec> calibrate_filter_specs(const std::string& run_id, std::optional<gpu::DeviceClass> device_class) {
   std::vector<NamedSpec> out;
   for (const auto& [name, terms] :
-       {std::pair<std::string, std::vector<std::string>>{"fixed+taps+texels+depth", {"fixed", "taps", "texels", "depth"}},
-        {"fixed+taps+depth", {"fixed", "taps", "depth"}}}) {
+       {std::pair<std::string, std::vector<std::string>>{std::string(kFilterRowFit), {"fixed", "taps", "texels", "depth"}},
+        {std::string(kFilterComparisonFit), {"fixed", "taps", "texels"}}}) {
     NamedSpec n{name, {}};
     n.spec.terms = terms;
     n.spec.run_id = run_id;
@@ -20,11 +20,14 @@ std::vector<NamedSpec> calibrate_filter_specs(const std::string& run_id, std::op
 }
 
 void print_filter_fit(const std::string& name, const CostCalibration& c) {
-  for (const std::string& l : c.lines) std::printf("calibrate-filter fit=%s %s\n", name.c_str(), l.c_str());
-  std::printf("calibrate-filter fit=%s provenance=%s B_ns=%llu empty_ns=%s pooled_empty_ns=%llu overcharge_ns=%llu refusal=%s\n",
-              name.c_str(), c.provenance == Cost::Provenance::Calibrated ? "calibrated" : "provisional",
+  const char* role = name == kFilterRowFit ? "row" : name == kFilterComparisonFit ? "comparison, not a Cost" : "not one this build fits";
+  for (const std::string& l : c.lines) std::printf("calibrate-filter fit=%s (%s) %s\n", name.c_str(), role, l.c_str());
+  std::printf("calibrate-filter fit=%s role=%s provenance=%s B_ns=%llu empty_ns=%s pooled_empty_ns=%llu overcharge_ns=%llu "
+              "slack=%.4f tight=%zu refusal=%s\n",
+              name.c_str(), role,
+              name != kFilterRowFit ? "not a Cost" : c.provenance == Cost::Provenance::Calibrated ? "calibrated" : "provisional",
               (unsigned long long)c.bracket_ns, c.empty_median_ns ? std::to_string(*c.empty_median_ns).c_str() : "na",
-              (unsigned long long)c.pooled_empty_median_ns, (unsigned long long)c.bracket_overcharge_ns,
+              (unsigned long long)c.pooled_empty_median_ns, (unsigned long long)c.bracket_overcharge_ns, c.slack, c.tight.size(),
               c.refusal.empty() ? "none" : c.refusal.c_str());
   std::fflush(stdout);
 }

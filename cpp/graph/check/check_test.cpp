@@ -27,6 +27,7 @@
 #include "exact.h"
 #include "salt.h"
 #include "calibrate_filter.h"
+#include "calibrate_filter_fit.h"
 #include "palladion/graph/check/calibrate_io.h"
 #include "stamp_gaps.h"
 #include "palladion/gpu/trace.h"
@@ -339,7 +340,17 @@ TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
   // the mid-size run (radius 2, split 4 ways) once, with no idle off a measuring device, and is no point.
   EXPECT_NE(out.find("calibrate-filter warmup shape=split.96x12.r2 K=2 round=2 "), std::string::npos) << out.substr(0, 2000);
   EXPECT_NE(out.find("calibrate-filter warmup settled after 2 rounds"), std::string::npos) << out.substr(0, 2000);
-  EXPECT_NE(out.find("calibrate-filter cold shape=split.96x12.r2 K=4 idle_ms=0 first_ns="), std::string::npos) << out;
+  EXPECT_NE(out.find("calibrate-filter cold shape=split.96x12.r2 K=4 idle_ms=0 first_ns=5 warm_median_ns=5 ratio=1.000 "
+                     "(reported, never fitted)"),
+            std::string::npos)
+      << out;
+  // A warm-up whose round ends past its bound cannot settle, and says so.
+  cfg.warmup_ms = 0;
+  ::testing::internal::CaptureStdout();
+  calibrate_filter_arm(ex_, cfg);
+  const std::string bounded = ::testing::internal::GetCapturedStdout();
+  EXPECT_NE(bounded.find("calibrate-filter warmup not settled (the round ended at "), std::string::npos) << bounded.substr(0, 2000);
+  EXPECT_NE(bounded.find(" ms, past the 0 ms bound) after 1 rounds"), std::string::npos) << bounded.substr(0, 2000);
   ASSERT_EQ(r.points.size(), 2u * 2u * (2u + 2u));
   for (const SweepPoint& p : r.points) {
     EXPECT_EQ(p.refusal, "") << p.shape;
@@ -399,6 +410,10 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
     EXPECT_EQ(a->points[i].executor, "trace");
     EXPECT_FALSE(a->points[i].eligible);
   }
+  // The sitting's notes: the warm-up's rounds before the points, the cold arm's line after the end.
+  ASSERT_GE(a->notes.size(), 2u);
+  EXPECT_EQ(a->notes.front().rfind("calibrate-filter warmup shape=", 0), 0u) << a->notes.front();
+  EXPECT_EQ(a->notes.back().rfind("calibrate-filter cold shape=", 0), 0u) << a->notes.back();
   // A split that does not divide skips its point: the artifact is left incomplete, by name.
   cfg.split_k = {2, 5};
   std::string said = failures(cfg, &r);
@@ -438,8 +453,8 @@ TEST_P(Trace, CalibrateFilterPlanRecoversAKnownRow) {
   }
   for (const auto& [name, terms, truth] :
        {std::tuple<std::string, std::vector<std::string>, std::map<std::string, double>>{
-            "fixed+taps+texels+depth", {"fixed", "taps", "texels", "depth"}, {{"fixed", 8e6}, {"taps", 50}, {"texels", 200}, {"depth", 140e3}}},
-        {"fixed+taps+depth", {"fixed", "taps", "depth"}, {{"fixed", 8e6}, {"taps", 50}, {"depth", 140e3}}}}) {
+            std::string(kFilterRowFit), {"fixed", "taps", "texels", "depth"},
+            {{"fixed", 8e6}, {"taps", 50}, {"texels", 200}, {"depth", 140e3}}}}) {
     CalibrationSpec spec;
     spec.terms = terms;
     spec.run_id = "plan";

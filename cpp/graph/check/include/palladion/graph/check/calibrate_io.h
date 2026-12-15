@@ -64,6 +64,9 @@ struct CalibrationArtifact {
   std::vector<NamedSpec> specs;
   std::vector<SweepPoint> points;
   std::optional<ArtifactRefusal> refused;  // version 2's `refused` line: no refit fits the artifact
+  /// The sitting's notes (`# note <text>` comment lines: what it printed beside its points, such as the warm-up's
+  /// rounds and the cold arm's figure), in order. Comments to every reader, so no version change; never fitted.
+  std::vector<std::string> notes;
 };
 
 /// The `refused` line a refused run appends after the end line (the guard writes the same text in shell).
@@ -87,6 +90,9 @@ class CalibrationArtifactWriter {
   ~CalibrationArtifactWriter();  // closes without the end line (an incomplete artifact) where close was not called
   bool open(const std::string& path, std::span<const NamedSpec> specs, std::string* error = nullptr);
   bool add(const SweepPoint& p, std::string* error = nullptr);
+  /// A `# note <text>` line (one line of text): read back as CalibrationArtifact::notes, never fitted. A failed write
+  /// is sticky as a point's is.
+  bool note(const std::string& text, std::string* error = nullptr);
   bool close(std::string* error = nullptr);
   /// Closes without the end line: the artifact is left incomplete (a sweep that missed a point).
   void abandon();
@@ -99,6 +105,10 @@ class CalibrationArtifactWriter {
   std::size_t points_ = 0;
   bool failed_ = false;
 };
+
+/// Appends a `# note <text>` line to a written artifact, after its end line (a comment: it neither completes nor
+/// changes the artifact): what the sitting did after its sweep ended, such as the cold arm.
+bool append_calibration_note(const std::string& path, const std::string& text, std::string* error = nullptr);
 
 /// The whole artifact, written at once (CalibrationArtifactWriter); the single-spec form names its spec "fit".
 bool write_calibration_artifact(const std::string& path, std::span<const NamedSpec> specs,

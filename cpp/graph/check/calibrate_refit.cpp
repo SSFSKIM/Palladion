@@ -30,6 +30,8 @@ int main(int argc, char** argv) {
   }
   std::printf("calibrate-filter refit run=%s class=%s points=%zu specs=%zu\n", a->run_id.c_str(),
               a->device_class ? palladion::gpu::className(*a->device_class) : "na", a->points.size(), a->specs.size());
+  // The sitting's notes (its warm-up's rounds, its cold arm's figure), as it printed them; never fitted.
+  for (const std::string& n : a->notes) std::printf("calibrate-filter refit note %s\n", n.c_str());
   int rc = 0;
   for (const auto& [name, c] : refit_filter_artifact(*a))
     if (c.refusal.rfind("refit refused: ", 0) == 0) rc = 1;

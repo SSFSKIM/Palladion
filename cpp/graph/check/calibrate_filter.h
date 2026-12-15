@@ -30,9 +30,12 @@
 // never fitted). The columns are fixed (the dispatches), taps (pixels x taps a pixel), texels (pixels) and depth (taps
 // a pixel, charged per dispatch: a thread's serial loop), the last two the RunCosts::Sweep form's zero-priced counts,
 // so the volume terms separate through the radius and the shapes, and the fixed term through K at a fixed total. It
-// fits {fixed, taps, texels, depth} and {fixed, taps, depth} and prints both, with (i) the tiny shapes' empty bracket
-// against (ii) every growing shape's intercept.
-// Its points go to an artifact (calibrate_io.h) as they are measured, from which graph-calibrate-refit fits them again
+// fits the one candidate row {fixed, taps, texels, depth} and, beside it as a comparison and not a Cost, {fixed, taps,
+// texels} (calibrate_filter_fit.h), each printed with (i) the tiny shapes' empty bracket against (ii) every growing
+// shape's intercept, the row's swept ranges, its tight points and its slack.
+// Its points go to an artifact (calibrate_io.h) as they are measured, the warm-up's lines as notes before them; the
+// artifact is ended right after the sweep, before the cold arm, whose line is appended after the end line as a note;
+// graph-calibrate-refit prints both kinds of note and fits the points again from it
 // on the CPU through the same specs (calibrate_filter_fit.h). It writes no Cost: the coordinator names the run whose fit kinds.cpp takes (its CALIBRATION HOOK).
 #pragma once
 #include <cstdint>

@@ -392,10 +392,54 @@ TEST(CalibrateIo, TheRefitCommandPrintsTheSittingsFit) {
   ASSERT_TRUE(write_calibration_artifact(f.path, other, points));
   const auto [rc1, text1] = refit(f.path);
   EXPECT_EQ(rc1, 1) << text1;
-  EXPECT_NE(text1.find("calibrate-filter fit=fixed+taps+depth calibrate gate-run 7: refit refused: the spec fixed+taps+depth rebuilt "
-                       "for run gate-run 7 is not the recorded one (terms recorded fixed,texels, rebuilt fixed,taps,depth)"),
+  EXPECT_NE(text1.find("calibrate-filter fit=fixed+taps+texels (comparison, not a Cost) calibrate gate-run 7: refit refused: the "
+                       "spec fixed+taps+texels rebuilt for run gate-run 7 is not the recorded one (terms recorded fixed,texels, "
+                       "rebuilt fixed,taps,texels)"),
             std::string::npos)
       << text1;
+  // An artifact of the earlier specs (fixed+taps+texels and fixed+taps, as the sitting 20261215-135200 recorded): its
+  // fixed+taps+texels refits as the comparison, its fixed+taps is refused one to one, and the row, not recorded, is
+  // refused by name; the refit exits 1.
+  std::vector<NamedSpec> earlier = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
+  earlier[0] = earlier[1];
+  earlier[1].name = "fixed+taps";
+  earlier[1].spec.terms = {"fixed", "taps"};
+  ASSERT_TRUE(write_calibration_artifact(f.path, earlier, points));
+  const auto [rc3, text3] = refit(f.path);
+  EXPECT_EQ(rc3, 1) << text3;
+  EXPECT_NE(text3.find("calibrate-filter fit=fixed+taps+texels+depth role=row provenance=provisional"), std::string::npos) << text3;
+  EXPECT_NE(text3.find("refit refused: no spec named fixed+taps+texels+depth"), std::string::npos) << text3;
+  EXPECT_NE(text3.find("calibrate-filter fit=fixed+taps+texels role=comparison, not a Cost provenance=not a Cost"), std::string::npos)
+      << text3;
+  EXPECT_NE(text3.find("refit refused: the recorded fit fixed+taps is not one this build fits"), std::string::npos) << text3;
+  // A note (the sitting's warm-up and cold arm) reads back, after the end line too, and the refit prints it.
+  {
+    CalibrationArtifactWriter w;
+    ASSERT_TRUE(w.open(f.path, calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile)));
+    ASSERT_TRUE(w.note("calibrate-filter warmup settled after 2 rounds"));
+    for (const SweepPoint& p : points) ASSERT_TRUE(w.add(p));
+    ASSERT_TRUE(w.close());
+  }
+  ASSERT_TRUE(append_calibration_note(f.path, "calibrate-filter cold first_ns=5"));
+  const std::optional<CalibrationArtifact> noted = read_calibration_artifact(f.path);
+  ASSERT_TRUE(noted);
+  EXPECT_EQ(noted->notes, (std::vector<std::string>{"calibrate-filter warmup settled after 2 rounds", "calibrate-filter cold first_ns=5"}));
+  const auto [rc4, text4] = refit(f.path);
+  EXPECT_EQ(rc4, 0) << text4;
+  EXPECT_NE(text4.find("calibrate-filter refit note calibrate-filter warmup settled after 2 rounds\n"
+                       "calibrate-filter refit note calibrate-filter cold first_ns=5\n"),
+            std::string::npos)
+      << text4;
+  // The refit's checklist for the row: B's readings, the row, each term's swept range, the tight points, the slack.
+  for (const std::string& said :
+       {"fixed+taps+texels+depth (row) calibrate gate-run 7: B = ", "fixed+taps+texels+depth (row) calibrate gate-run 7: (ii) ",
+        "fixed+taps+texels+depth (row) calibrate gate-run 7: term depth: ",
+        "fixed+taps+texels+depth (row) calibrate gate-run 7: swept range depth: 10 to 82 a dispatch",
+        "fixed+taps+texels+depth (row) calibrate gate-run 7: swept range taps: ", "fixed+taps+texels+depth (row) calibrate gate-run 7: tight ",
+        "fixed+taps+texels+depth (row) calibrate gate-run 7: slack ",
+        "fixed+taps+texels+depth (row) calibrate gate-run 7: Calibrated inside the swept ranges",
+        "fixed+taps+texels+depth role=row provenance=calibrated", "fixed+taps+texels role=comparison, not a Cost"})
+    EXPECT_NE(text4.find(said), std::string::npos) << said << "\n" << text4;
   std::ofstream(f.path) << "palladion-calibration-artifact 1\n";
   const auto [rc2, text2] = refit(f.path);
   EXPECT_EQ(rc2, 2) << text2;

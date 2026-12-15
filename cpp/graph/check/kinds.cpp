@@ -1043,7 +1043,12 @@ void register_runs(Registry& r, std::uint64_t texel_ps, RunCosts costs) {
     // accepted, its envelope replaces these terms with Provenance::Calibrated, this comment names the run id and its two
     // passes over the sweep, and kinds.h's kFilterBracketNs takes the same run's B. RunCosts::Sweep is the sweep's own
     // form: the Taps form with the texel count at 0 ps beside it, so a run's columns carry texels too. Both carry the
-    // per-dispatch depth count (taps a texel) at 0 ps, Provisional, until a calibration prices it.
+    // per-dispatch depth count (taps a texel) at 0 ps, Provisional, until a calibration prices it. The row is the
+    // fixed+taps+texels+depth fit (calibrate_filter_fit.h), Calibrated only inside the ranges it swept: the sweep takes
+    // radius 1, 2 and 4 (depth 10, 26 and 82 a dispatch), so the row covers those radii and what lies between them in
+    // each column. The kernel itself admits any radius (a u32 parameter, no bound): graph-check's runs
+    // also take radius 3 (depth 50, inside the swept depth range) and a test radius 0 (depth 2, outside it); nothing
+    // is claimed there by fitting.
     i.exec.plan = [texel_ps, costs](std::span<const NodeShape> s, const PlanContext&) {
       Fragment f = texture_pass(s[0], "filter", gpu::kPassNoAddress);
       for (PassTemplate& p : f.passes)

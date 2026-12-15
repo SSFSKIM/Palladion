@@ -225,7 +225,9 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   // ---- Between passes: a point whose passes' medians differ by more than kMaxBetweenPassSpread is refused -------
   // A cold device (clocks still ramping) times a pass's points far above the same points warm; the envelope would price
   // the cold pass as if it were the work. Refused by name, every such point listed. Only the same work is compared:
-  // a point whose chunks recorded other dispatch counts in another pass is another run there.
+  // a point whose chunks recorded other dispatch counts in another pass is another run there. The refusal comes after
+  // B's readings are printed (below), so every refit shows them.
+  std::string spread_refusal;
   {
     std::map<std::pair<Key, std::vector<std::uint32_t>>, std::vector<const SweepPoint*>> across;
     for (const SweepPoint& p : points) across[{{p.shape, p.chunks, p.granularity}, p.chunk_dispatches}].push_back(&p);
@@ -244,8 +246,8 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
     if (!apart.empty()) {
       std::string list;
       for (const std::string& a : apart) list += (list.empty() ? "" : "; ") + a;
-      return refuse(std::to_string(apart.size()) + " points whose passes' medians differ by more than " +
-                    fmt("%.0f%%", kMaxBetweenPassSpread * 100) + " (a device not yet warm, or a sitting disturbed): " + list);
+      spread_refusal = std::to_string(apart.size()) + " points whose passes' medians differ by more than " +
+                       fmt("%.0f%%", kMaxBetweenPassSpread * 100) + " (a device not yet warm, or a sitting disturbed): " + list;
     }
   }
 
@@ -332,6 +334,7 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
                         (r.ks < 2 || r.se_ns < 0 ? r.why
                                                  : fmt("%.1f ns", r.intercept_ns) + ", standard error " + fmt("%.1f ns", r.se_ns) +
                                                        (r.qualified ? ", qualifies" : ", does not qualify")));
+  if (!spread_refusal.empty()) return refuse(spread_refusal);  // B's readings printed, no envelope fitted
   // Each run's target subtracts what the judge subtracts (judge_runs): min(its own empty-bracket median, B) a bracket,
   // the corrected median clamped at 0 (a run under the subtraction is a zero-work target).
   const auto exact_target = [&](const SweepPoint& p) {
@@ -607,6 +610,34 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
     out.lines.push_back("calibrate " + spec.run_id + ": slack " + fmt("%.4f", out.slack) +
                         " (the final row's summed charged estimate over the summed targets)" + (out.slack > 1.5 ? ": loose" : ""));
   }
+  // The swept range of each term's column over the fitted points, at one dispatch (PassCut::single's columns): a
+  // per-dispatch column as charged a dispatch, a volume column a chunk. The row claims nothing outside it.
+  for (std::size_t i = 0; i < n; ++i) {
+    SweptRange s;
+    s.name = spec.terms[i];
+    s.per_dispatch = per_dispatch(s.name);
+    s.min = UINT64_MAX;
+    for (const SweepPoint& p : points) {
+      std::size_t at = 0;
+      while (at < p.columns.size() && p.columns[at].first != s.name) ++at;
+      for (const std::vector<std::uint64_t>& c : p.chunk_columns)
+        if (at < c.size()) s.min = std::min(s.min, c[at]), s.max = std::max(s.max, c[at]);
+    }
+    if (s.min == UINT64_MAX) s.min = 0;
+    out.lines.push_back("calibrate " + spec.run_id + ": swept range " + s.name + ": " + std::to_string(s.min) + " to " +
+                        std::to_string(s.max) + (s.per_dispatch ? " a dispatch" : " a chunk"));
+    out.swept.push_back(std::move(s));
+  }
+  // Tight points: the fitted row (before the headroom) within kTightWithin of the target.
+  for (std::size_t j = 0; j < m; ++j) {
+    long double e = 0;
+    for (std::size_t i = 0; i < n; ++i) e += (long double)out.fit[i].fitted_ps * (long double)X[j][i];
+    if (e <= (long double)target[j] * (1 + kTightWithin)) {
+      out.tight.push_back(point_name(points[j]));
+      out.lines.push_back("calibrate " + spec.run_id + ": tight " + point_name(points[j]) + ": target " +
+                          fmt("%.0f", target[j] / 1000.0) + " ns, fitted row " + fmt("%.0f", double(e) / 1000.0) + " ns");
+    }
+  }
   for (std::size_t i : fitted) {
     TermFit& f = out.fit[i];
     f.calibrated = f.envelope_ps > 0;
@@ -667,6 +698,13 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
                       ": the Cost's comment: fitted on the stamp-free form from run " + spec.run_id + ", passes " + passes +
                       " over the sweep, " + std::to_string(m) + " points; terms " + varied + " over the ranges above; B " +
                       std::to_string(out.bracket_ns) + " ns; " + fmt("%.0f%%", spec.headroom * 100) + " headroom");
+  std::string ranges;
+  for (const SweptRange& s : out.swept)
+    ranges += (ranges.empty() ? "" : ", ") + s.name + " " + std::to_string(s.min) + " to " + std::to_string(s.max) +
+              (s.per_dispatch ? " a dispatch" : " a chunk");
+  out.lines.push_back("calibrate " + spec.run_id + ": " +
+                      (out.provenance == Cost::Provenance::Calibrated ? "Calibrated" : "Provisional") +
+                      " inside the swept ranges (" + ranges + ") and claiming nothing outside them");
   return out;
 }
 

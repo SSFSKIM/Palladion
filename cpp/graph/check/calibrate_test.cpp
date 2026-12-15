@@ -405,8 +405,43 @@ TEST(Calibrate, PassesFurtherApartThanTheSpreadAreRefusedByName) {
   EXPECT_NE(apart.refusal.find("3 points whose passes' medians differ by more than 10%"), std::string::npos) << apart.refusal;
   EXPECT_NE(apart.refusal.find("grow.2560x8.r1 K=4 (pass 0 "), std::string::npos) << apart.refusal;
   EXPECT_NE(apart.refusal.find("grow.2560x8.r4 K=4"), std::string::npos) << apart.refusal;
+  // B's readings are printed before the refusal, so every refit shows them; no envelope is fitted.
+  EXPECT_EQ(apart.empty_median_ns, std::optional<std::uint64_t>(kB));
+  EXPECT_EQ(apart.pooled_empty_median_ns, kB);
+  EXPECT_FALSE(apart.intercepts.empty());
+  EXPECT_TRUE(apart.fit.empty());
+  const std::string lines = all_lines(apart);
+  EXPECT_NE(lines.find("(i) the tiny shapes' empty-bracket median 6000 ns"), std::string::npos) << lines;
+  EXPECT_NE(lines.find("the sitting's pooled empty median 6000 ns"), std::string::npos) << lines;
+  EXPECT_NE(lines.find("(ii) grow.2560x8.r1"), std::string::npos) << lines;
+  EXPECT_LT(lines.find("(ii) grow.2560x8.r1"), lines.find("refused: 3 points whose passes")) << lines;
   const CostCalibration near = scaled(1.09);
   EXPECT_FALSE(near.refused) << near.refusal;
+}
+
+// The row records each term's swept range at one dispatch (a per-dispatch column a dispatch, a volume column a chunk)
+// and the points its fitted row meets within kTightWithin, and says it claims nothing outside those ranges.
+TEST(Calibrate, TheRowRecordsItsSweptRangesAndTightPoints) {
+  const CostCalibration c = calibrate_cost(growing_sweep(), spec());
+  ASSERT_FALSE(c.refused) << c.refusal;
+  ASSERT_EQ(c.swept.size(), 3u);
+  EXPECT_EQ(c.swept[0].name, "fixed");
+  EXPECT_TRUE(c.swept[0].per_dispatch);
+  EXPECT_EQ(c.swept[0].min, 1u);
+  EXPECT_EQ(c.swept[0].max, 1u);
+  EXPECT_EQ(c.swept[1].name, "taps");
+  EXPECT_FALSE(c.swept[1].per_dispatch);
+  EXPECT_EQ(c.swept[1].min, taps_of(1) * 2560 * 8);   // radius 1's 2560 x 8 chunk
+  EXPECT_EQ(c.swept[1].max, taps_of(4) * 1920 * 16);  // radius 4's 1920 x 16 chunk
+  EXPECT_EQ(c.swept[2].min, 2560u * 8);
+  EXPECT_EQ(c.swept[2].max, 1920u * 16);
+  EXPECT_FALSE(c.tight.empty()) << "an exact sweep: the fitted row meets its targets";
+  const std::string lines = all_lines(c);
+  EXPECT_NE(lines.find("swept range fixed: 1 to 1 a dispatch"), std::string::npos) << lines;
+  EXPECT_NE(lines.find("swept range texels: 20480 to 30720 a chunk"), std::string::npos) << lines;
+  EXPECT_NE(lines.find(": tight grow."), std::string::npos) << lines;
+  EXPECT_NE(lines.find("Calibrated inside the swept ranges (fixed 1 to 1 a dispatch, taps "), std::string::npos) << lines;
+  EXPECT_NE(lines.find(") and claiming nothing outside them"), std::string::npos) << lines;
 }
 
 // A mixed run (chunks of unequal content, not a growing shape) is an ordinary point: the envelope covers it.

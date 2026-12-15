@@ -61,7 +61,7 @@
 //    quality, not safety).
 //  - Before a sweep meets a device its plan passes the synthetic recovery check below (plan_recovery).
 //  - Calibrated only where every term's column varies across the points independently of the others (the fitted
-//    columns have full rank over them, by an exact elimination), and only over the range it covered (`fit`'s ranges, printed in `lines`). A
+//    columns have full rank over them, by an exact elimination), and only over the range it covered (`swept`: each term's column at one dispatch, a per-dispatch one a dispatch and a volume one a chunk; printed with the points the fitted row meets within kTightWithin, and the row says it claims nothing outside them). A
 //    column constant over the sweep (indistinguishable from B) or collinear with earlier ones is left unfitted, a term
 //    the envelope prices at 0 is zero-priced, and either keeps the Cost Provisional, named. At least two passes over
 //    the sweep (the same points in each) are required, whatever CalibrationSpec::min_passes asks below that; a single
@@ -94,6 +94,8 @@ namespace palladion::graph::check {
 
 /// A point whose passes over the sweep give medians further apart than this (max / min - 1) refuses the fit.
 inline constexpr double kMaxBetweenPassSpread = 0.10;
+/// A point is printed as tight where the fitted row (before the headroom) is within this of its target.
+inline constexpr double kTightWithin = 0.005;
 
 /// One measured run of a sweep, and what the fit reads of it.
 struct SweepPoint {
@@ -208,6 +210,13 @@ struct BracketReading {
 /// each dispatch inside it, so single >= its median - B); None where the pass holds neither.
 enum class SingleForm : std::uint8_t { None, OneDispatchRun, WholeChunkBound };
 
+/// One term's swept range (CostCalibration::swept).
+struct SweptRange {
+  std::string name;
+  bool per_dispatch = false;  // charged a dispatch (else a chunk)
+  std::uint64_t min = 0, max = 0;
+};
+
 struct CostCalibration {
   std::vector<TermFit> fit;  // per spec term
   Cost envelope;             // the fitted Cost (its provenance Calibrated only with no refusal)
@@ -233,6 +242,12 @@ struct CostCalibration {
   /// The final row's summed charged estimate over the summed targets of the run points (evidence of fit quality, not
   /// of safety: above 1.5 the lines print "loose").
   double slack = 0;
+  /// Per spec term, its column's least and largest value over the fitted points at one dispatch: a per-dispatch column
+  /// (fixed, a per-dispatch count) as charged a dispatch, a volume column a chunk. The row is Calibrated inside these
+  /// ranges and claims nothing outside them (its lines say so).
+  std::vector<SweptRange> swept;
+  /// The points the fitted row (before the headroom) meets within kTightWithin of their targets, by name.
+  std::vector<std::string> tight;
 };
 
 /// Pure: fits the points as the header says. CPU-testable.

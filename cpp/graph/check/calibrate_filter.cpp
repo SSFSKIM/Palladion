@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstdarg>
 #include <chrono>
 #include <cstdio>
 #include <functional>
@@ -25,6 +26,16 @@ std::string joined(const std::vector<std::uint64_t>& v) {
   std::string s;
   for (std::uint64_t x : v) s += (s.empty() ? "" : ",") + std::to_string(x);
   return s;
+}
+
+std::string fmt_line(const char* f, ...) __attribute__((format(printf, 1, 2)));
+std::string fmt_line(const char* f, ...) {
+  char buf[1024];
+  va_list ap;
+  va_start(ap, f);
+  std::vsnprintf(buf, sizeof buf, f, ap);
+  va_end(ap);
+  return buf;
 }
 
 }  // namespace
@@ -54,6 +65,13 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
       return out;
     }
   }
+  // A line the sitting prints beside its points (the warm-up's), kept in the artifact as a note for the refit to print.
+  const auto note = [&](const std::string& line) {
+    std::printf("%s\n", line.c_str());
+    std::fflush(stdout);
+    if (std::string e; record.is_open() && !record.failed() && !record.note(line, &e))
+      ADD_FAILURE() << "calibrate-filter: the artifact " << record_name << ": " << e;
+  };
   const std::size_t planned = planned_points(cfg);
   // One set of kernels per (radius, K): the bound that cuts the filter at a chunk keeps g.source and g.encode whole.
   std::map<std::pair<std::uint32_t, std::uint32_t>, ChunkKernels> kernels;
@@ -131,27 +149,35 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
       std::optional<std::uint64_t> last;
       bool settled = false;
       std::uint32_t rounds = 0;
-      while (!settled && elapsed_ms() < double(cfg.warmup_ms)) {
+      std::string why;  // why it did not settle, where it ended otherwise than by the bound before a round
+      // At least one round; a round that ends past the bound cannot settle.
+      do {
         const SweepPoint w = measure_point(dev, once_for(k, *heavy, name_of(shape, heavy->chunks, "warmup")),
                                            std::uint64_t(heavy->chunks) * heavy->rows, heavy->chunks, 0,
                                            PointShape{shape, false, RunGranularity::Node, select});
+        const double at = elapsed_ms();
         ++rounds;
         if (!w.median_ps) {
-          std::printf("calibrate-filter warmup shape=%s K=%u round=%u refusal=%s\n", shape.c_str(), heavy->chunks, rounds,
-                      w.refusal.c_str());
+          note(fmt_line("calibrate-filter warmup shape=%s K=%u round=%u refusal=%s", shape.c_str(), heavy->chunks, rounds,
+                        w.refusal.c_str()));
+          why = " (round " + std::to_string(rounds) + " was refused)";
           break;
         }
-        std::printf("calibrate-filter warmup shape=%s K=%u round=%u median_ns=%.0f elapsed_ms=%.0f\n", shape.c_str(), heavy->chunks,
-                    rounds, double(*w.median_ps) / 1000.0, elapsed_ms());
+        note(fmt_line("calibrate-filter warmup shape=%s K=%u round=%u median_ns=%.0f elapsed_ms=%.0f", shape.c_str(),
+                      heavy->chunks, rounds, double(*w.median_ps) / 1000.0, at));
+        if (at > double(cfg.warmup_ms)) {
+          why = fmt_line(" (the round ended at %.0f ms, past the %u ms bound)", at, cfg.warmup_ms);
+          break;
+        }
         if (last) {
           const double lo = double(std::min(*last, *w.median_ps)), hi = double(std::max(*last, *w.median_ps));
           settled = hi <= lo * (1 + kWarmupAgreement);
         }
         last = w.median_ps;
-      }
-      std::printf("calibrate-filter warmup %s after %u rounds, %.0f ms (two successive medians within %.0f%%, bounded at %u ms)\n",
-                  settled ? "settled" : "not settled", rounds, elapsed_ms(), kWarmupAgreement * 100, cfg.warmup_ms);
-      std::fflush(stdout);
+      } while (!settled);
+      note(fmt_line("calibrate-filter warmup %s%s after %u rounds, %.0f ms (two successive medians within %.0f%%, bounded at %u ms)",
+                    settled ? "settled" : "not settled", why.c_str(), rounds, elapsed_ms(), kWarmupAgreement * 100,
+                    cfg.warmup_ms));
     }
   }
   const auto measure = [&](const std::string& shape, bool growing, std::uint32_t radius, const ChunkRun& c, std::uint32_t pass) {
@@ -190,9 +216,28 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
           measure(split_name(width, height, radius), false, radius, ChunkRun{k, width, height / k}, pass);
         }
     }
-  // The cold arm (reported, never fitted): after the last pass the device idles cold_idle_ms (only where it measures),
-  // then one mid-size run (the first split raster at the middle radius, the middle split K) is executed once; its
-  // bracket against the same point's median in the last pass.
+  // Ended only whole: every planned point written, and ended before the cold arm, so a hang or kill there leaves a
+  // complete sweep. A point skipped (its kernels, a split that does not divide) or a failed write leaves the artifact
+  // without its end line, which no refit reads as complete.
+  bool ended = false;
+  if (record.is_open()) {
+    std::string e;
+    if (out.points.size() != planned || record.failed()) {
+      record.abandon();
+      ADD_FAILURE() << "calibrate-filter: the artifact " << record_name << " is left incomplete: " << out.points.size()
+                    << " of the " << planned << " planned points attempted" << (record.failed() ? " (a write failed: the artifact holds fewer)" : "");
+    } else if (!record.close(&e)) {
+      ADD_FAILURE() << "calibrate-filter: the artifact " << record_name << ": " << e;
+    } else {
+      ended = true;
+      std::printf("calibrate-filter artifact=%s points=%zu\n", record_name.c_str(), out.points.size());
+      std::fflush(stdout);
+    }
+  }
+  // The cold arm (reported, never fitted, no point): after the last pass the device idles cold_idle_ms (only where it
+  // measures), then one mid-size run (the first split raster at the middle radius, the middle split K) is executed
+  // once; its one answered filter bracket against the same point's median in the last pass. Its line is printed, and
+  // appended to an ended artifact as a note after the end line, for the refit to print.
   if (!cfg.split.empty() && !cfg.split_k.empty() && !cfg.radii.empty()) {
     const std::uint32_t radius = cfg.radii[cfg.radii.size() / 2], k = cfg.split_k[cfg.split_k.size() / 2];
     const auto [w, h] = cfg.split.front();
@@ -205,32 +250,26 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
       const std::uint32_t idle = out.measured ? cfg.cold_idle_ms : 0;
       std::this_thread::sleep_for(std::chrono::milliseconds(idle));
       const RunExecution x = once_for(kk, ChunkRun{k, w, h / k}, name_of(shape, k, "cold"))();
+      std::string refusal = x.error;
+      std::size_t brackets = 0;
       std::optional<std::uint64_t> first;
-      for (const RunTimes& u : x.units)
+      for (const RunTimes& u : x.units) {
+        if (!u.error.empty() && refusal.empty()) refusal = u.error;
         for (const RunTime& r : u.runs)
-          if (!r.empty && select(r)) first = r.measured_ns;
-      std::printf("calibrate-filter cold shape=%s K=%u idle_ms=%u first_ns=%s warm_median_ns=%s ratio=%s error=%s (reported, "
-                  "never fitted)\n",
-                  shape.c_str(), k, idle, first ? std::to_string(*first).c_str() : "na",
-                  warm ? std::to_string(*warm / 1000).c_str() : "na",
-                  first && warm && *warm ? std::to_string(double(*first) * 1000.0 / double(*warm)).c_str() : "na",
-                  x.error.empty() ? "none" : x.error.c_str());
+          if (!r.empty && select(r)) ++brackets, first = r.measured_ns;
+      }
+      if (refusal.empty() && brackets != 1) refusal = std::to_string(brackets) + " filter brackets, not one";
+      else if (refusal.empty() && !first) refusal = "its filter bracket was not answered (a missing stamp)";
+      std::string line = fmt_line("calibrate-filter cold shape=%s K=%u idle_ms=%u ", shape.c_str(), k, idle);
+      if (!refusal.empty()) line += "refused: " + refusal;
+      else
+        line += "first_ns=" + std::to_string(*first) + " warm_median_ns=" + (warm ? fmt_line("%.0f", double(*warm) / 1000.0) : "na") +
+                " ratio=" + (warm && *warm ? fmt_line("%.3f", double(*first) * 1000.0 / double(*warm)) : "na");
+      line += " (reported, never fitted)";
+      std::printf("%s\n", line.c_str());
       std::fflush(stdout);
-    }
-  }
-  // Ended only whole: every planned point written. A point skipped (its kernels, a split that does not divide) or a
-  // failed write leaves the artifact without its end line, which no refit reads as complete.
-  if (record.is_open()) {
-    std::string e;
-    if (out.points.size() != planned || record.failed()) {
-      record.abandon();
-      ADD_FAILURE() << "calibrate-filter: the artifact " << record_name << " is left incomplete: " << out.points.size()
-                    << " of the " << planned << " planned points attempted" << (record.failed() ? " (a write failed: the artifact holds fewer)" : "");
-    } else if (!record.close(&e)) {
-      ADD_FAILURE() << "calibrate-filter: the artifact " << record_name << ": " << e;
-    } else {
-      std::printf("calibrate-filter artifact=%s points=%zu\n", record_name.c_str(), out.points.size());
-      std::fflush(stdout);
+      if (std::string e; ended && !append_calibration_note(cfg.points_file, line, &e))
+        ADD_FAILURE() << "calibrate-filter: the artifact " << record_name << ": " << e;
     }
   }
   out.fits = fit_filter_points(out.points, cfg.run_id, dev.deviceClass());

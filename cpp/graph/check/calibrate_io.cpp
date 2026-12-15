@@ -331,6 +331,28 @@ bool CalibrationArtifactWriter::add(const SweepPoint& p, std::string* error) {
   return true;
 }
 
+bool CalibrationArtifactWriter::note(const std::string& text, std::string* error) {
+  if (failed_ || !f_ || text.find('\n') != std::string::npos ||
+      std::fputs(("# note " + text + "\n").c_str(), f_) < 0 || std::fflush(f_) != 0) {
+    if (error) *error = failed_ || !f_ ? "the writer is not writing" : "a note does not write";
+    if (f_ && text.find('\n') == std::string::npos) failed_ = true;
+    return false;
+  }
+  return true;
+}
+
+bool append_calibration_note(const std::string& path, const std::string& text, std::string* error) {
+  if (text.find('\n') != std::string::npos) {
+    if (error) *error = "a note is one line";
+    return false;
+  }
+  std::FILE* f = std::fopen(path.c_str(), "a");
+  const bool ok = f && std::fputs(("# note " + text + "\n").c_str(), f) >= 0;
+  const bool closed = f && std::fclose(f) == 0;
+  if (!(ok && closed) && error) *error = "a note does not append";
+  return ok && closed;
+}
+
 bool CalibrationArtifactWriter::close(std::string* error) {
   if (!f_) {
     if (error) *error = "the writer is not open";
@@ -397,7 +419,10 @@ std::optional<CalibrationArtifact> parse_calibration_artifact(std::string_view t
       versioned = true;
       continue;
     }
-    if (line.front() == '#') continue;
+    if (line.front() == '#') {
+      if (line.rfind("# note ", 0) == 0) r.notes.emplace_back(line.substr(7));
+      continue;
+    }
     const std::size_t sp = line.find(' ');
     const std::string_view kind = line.substr(0, sp);
     if (kind == "refused") {
