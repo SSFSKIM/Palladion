@@ -383,14 +383,24 @@ TEST_P(Trace, TheCutWriteArmRuns) { cut_write_arm(ex_); }
 
 // GraphCheck.Recycle's arm on the trace device: every gpu_subset() cell of the class plans, instantiates, records and
 // completes recycled and staged, recycling every view of the recycled run in one group in each attempt, and an
-// overflow cell is retried once. The trace device runs no kernel, so the hook writes what the overflowing view's
-// resolve writes on a GPU: its report's demand in the first attempt, and 0 (the store fits) after; the bytes are a
-// GPU's.
+// overflow cell is retried once. The trace device runs no kernel, so the hook writes what a view's resolve writes on a
+// GPU, by the same rule as its record callback (kinds.cpp, register_recycle): into the judged report, the view's
+// `demand` where it exceeds the records of the store bound to that resolve pass, else 0. The bytes are a GPU's.
 RecycleHook recycle_hook(gpu::trace::TraceDevice& td) {
-  return [&td](const Instance& I, std::uint32_t unit, std::uint32_t segment, gpu::Recording& rec, std::uint32_t attempt) {
-    for (const JudgedSegment& j : I.units[unit].judged) {
+  return [&td](const Instance& I, std::uint32_t unit, std::uint32_t segment, gpu::Recording& rec, std::uint32_t) {
+    const Unit& u = I.units[unit];
+    for (const JudgedSegment& j : u.judged) {
       if (j.segment != segment) continue;
-      const std::uint32_t demand = attempt == 0 ? I.works[j.work].nodes.front()->params[1].u : 0;
+      // The store the work's resolve (its template 1) writes: its template use 0, y10.v1's fifth component.
+      std::uint64_t records = 0;
+      for (std::uint32_t p = 0; p < u.passes.size(); ++p) {
+        const PassSite& site = u.passes[p];
+        if (site.kind != PassSite::Kind::Work || site.work != j.work || site.tmpl != 1 || site.uses.empty()) continue;
+        for (std::uint32_t k : site.uses[0])
+          records = u.graph.slots[u.graph.uses[u.graph.passes[p].firstUse + k].slot].bytes / 64;
+      }
+      const std::uint32_t asked = I.works[j.work].nodes.front()->params[1].u;
+      const std::uint32_t demand = asked > records ? asked : 0;
       for (std::uint32_t r : j.readbacks) {
         std::span<std::byte> b = td.bytes(rec, r);
         std::memset(b.data(), 0, b.size());

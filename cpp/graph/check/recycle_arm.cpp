@@ -192,7 +192,8 @@ Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, co
         return fail(where + e);
       }
       // Segment by segment, each completed before the next is submitted; a segment that failed or overflowed ends the
-      // unit's submissions (the recording dropped), as N4 ends them.
+      // unit's submissions (the recording dropped), as N4 ends them, and the attempt's outcomes go to the same retry()
+      // the frame loop uses (below).
       for (std::uint32_t s = 0; s < u.graph.segments.size(); ++s) {
         const gpu::SegmentRef ref{rec, s};
         const gpu::Serial serial = dev.submit({&ref, 1});
@@ -239,6 +240,8 @@ Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, co
     if (!again) break;
     if (attempt + 1 >= kMaxAttempts) return fail("still overflowing after " + std::to_string(kMaxAttempts) + " attempts");
     if (before_retry) before_retry(outcomes);
+    // The frame loop's own retry() (instance.h): the next instance from these outcomes, its cut units continuing their
+    // frames with every demand as the new capacity.
     made.push_back(retry(I, outcomes, ctx));
   }
   return out;
