@@ -111,7 +111,6 @@ Sizes sizes(const SizeContext& c, const Options& o) {
       }
     }
     s.slots = {words, paints};
-    s.outputs = {{product}};
   } catch (const std::exception& e) {
     s.error = e.what();
   }

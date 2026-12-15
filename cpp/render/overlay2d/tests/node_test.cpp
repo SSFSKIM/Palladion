@@ -447,7 +447,8 @@ TEST(Overlay2dNode, AProductPastTheSlotLimitFailsByName) {
     EXPECT_EQ(s.error, want);
     if (want.empty()) {
       ASSERT_EQ(s.slots.size(), 2u);
-      EXPECT_EQ(s.outputs.at(0).at(0), 230400u);
+      // The product (230400 bytes here) is the record size times the raster, which the instance lays out itself.
+      EXPECT_FALSE(impl.exec.outputs);
     }
   }
 }

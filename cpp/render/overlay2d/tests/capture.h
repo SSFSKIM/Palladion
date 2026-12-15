@@ -63,13 +63,13 @@ inline void register_capture(graph::Registry& r) {
     }
     return f;
   };
-  i.exec.sizes = [](const SizeContext& c) {
-    Sizes s;
+  // The main port holds every step's picture, so its bytes are not the record size times the raster: laid out here.
+  i.exec.outputs = [](const SizeContext& c) {
     const std::uint64_t plane = std::uint64_t(c.width) * c.height;
     const std::uint32_t steps = std::uint32_t(c.fragment.passes.size()) - (c.fragment.passes.back().name == "capture.ids");
-    s.outputs = {{plane * 16 * steps}, {plane * 4}};
-    return s;
+    return std::vector<std::vector<std::uint64_t>>{{plane * 16 * steps}, {plane * 4}};
   };
+  i.exec.sizes = [](const SizeContext&) { return Sizes{}; };
   i.exec.record = [](RecordContext& c) {
     const std::uint64_t plane = std::uint64_t(c.width) * c.height;
     const bool ids = c.tmpl.name == "capture.ids";
