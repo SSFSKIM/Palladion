@@ -133,3 +133,11 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" colour'
 timeout = 15
+
+# Private capture/replay experiment. Require validation, not timing.
+[[job]]
+name = "n4-view3d-relight"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" relight'
+timeout = 10
