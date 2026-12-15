@@ -129,8 +129,18 @@ void register_lifetime(Registry& r);
 /// L8's regional kinds (g.run.*, above), an extension of the world like the shutter's: outside the warmed class that
 /// graph-cost salts and times (their pipelines repeat module and entry pairs the world already declares). With them a
 /// Records table (g.rec.table) and its regional reader (g.run.rec). Their regional passes declare the placeholder's
-/// form at `texel_ps` a texel (500, the placeholder's, unless a time-cut arm raises it).
-void register_runs(Registry& r, std::uint64_t texel_ps = 500);
+/// form at `texel_ps` a tap (500, the placeholder's, unless a time-cut arm raises it): one tap a pixel, and
+/// filter_taps(radius) for g.run.filter (Provisional).
+/// How register_runs prices g.run.filter (kinds.cpp states both): Taps, its filter_taps(radius) taps a pixel (the Runs
+/// arm's banded and cut lowerings, the timing arm); Reference, the whole-extent oracle's figure, deliberately below the
+/// kernel's time so the oracle is never cut (test-world only; no production implementation may copy it).
+enum class RunCosts : std::uint8_t { Taps, Reference };
+void register_runs(Registry& r, std::uint64_t texel_ps = 500, RunCosts costs = RunCosts::Taps);
+/// The placeholder estimate every g.* pass that dispatches or draws declares (kinds.cpp): 10 us a dispatch and 0.5 ns a
+/// texel of the work's raster.
+Cost placeholder_cost();
+/// The texels g.run.filter's kernel (pkgtypes.slang's MaxFilter) reads a pixel at `radius`.
+std::uint64_t filter_taps(std::uint32_t radius);
 
 /// A seeded value for a link's 8 floats, in the ranges that keep each operation's result in [0, 1).
 std::array<float, 8> link_params(const std::string& kind, std::uint32_t seed);
