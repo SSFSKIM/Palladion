@@ -120,6 +120,15 @@ b revision-collect "$TIME/$ROLE/c11-revision-time/artifacts" "$RESULT" \
 b report "$RESULT" --strict
 ```
 
+The proposed first per-merge screen uses `control_counters.direct_encode`:
+the four original files from the redraw arm, with no preceding sheet or
+raw render. The row retains elapsed time, rendered and reused counts per
+take, and total delivered positions divided by total elapsed time. It
+requires fresh work, no frame cache hits or writes and complete drain.
+This costs no extra renders beside the pilot. It is not yet scheduled on
+every merge. A shift across merges is a signal to remeasure interleaved,
+not evidence attributing a slowdown to a particular change.
+
 For `cold-then-revise` the top-level speedup and fps refer to the **edit**.
 Read `first_file` for the cost of populating the cache and `two_files` for
 whether the edit actually paid that cost back. Both use the same comparison
