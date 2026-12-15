@@ -3932,7 +3932,9 @@ TEST(OutputBytes, AFusedFormIsHandedEachLinksIdsAndRunsAgainWhenOnlyAnEarlierLin
 // its node, template, repetition and the words it reads at that pixel, so a word read that no pass of the right run
 // wrote changes the result. An ids product's words reach only ids writes, as a pass's colour does not depend on whether
 // it also writes ids. Byte slots are read one word per pixel whatever their size, so a pool grown by a retry's demand
-// reads as the first fit's. After a run the frame holds the kept slots only (a retry carries no other).
+// reads as the first fit's. After a run the frame holds what a retry may carry: the kept slots, and of a run its
+// overflow cut off only those last written before the cutoff (retry's rule; a slot carried in and not written here
+// stays). A carried slot the frame does not hold is recorded in `misses`.
 using ModelWords = std::vector<std::uint32_t>;
 
 std::uint32_t model_mix(std::uint32_t h, std::uint32_t v) {
@@ -3943,8 +3945,9 @@ std::uint32_t model_mix(std::uint32_t h, std::uint32_t v) {
 
 struct PassModel {
   const Plan* plan = nullptr;
-  std::map<std::uint64_t, ModelWords> frame;  // by slot key: the kept slots after the last run
+  std::map<std::uint64_t, ModelWords> frame;  // by slot key: what a retry of the last run may carry
   std::uint32_t runs = 0;
+  std::vector<std::string> misses;  // the labels of carried slots the frame did not hold
 
   static std::uint32_t per_pixel(const gpu::SlotDecl& d, std::uint64_t px) {
     if (d.kind == gpu::SlotKind::Texture)
@@ -3952,8 +3955,10 @@ struct PassModel {
     return d.bytes >= 4 * px ? 1 : 0;
   }
 
-  /// Runs unit `ui` of `in`: the passes of its segments before `upto` (all by default).
-  void execute(const Instance& in, std::uint32_t ui, std::uint32_t upto = ~0u) {
+  /// Runs unit `ui` of `in`: every pass, or with a `cutoff` (the segment its overflow cut it at) the passes through
+  /// that segment, as the device ran them before the verdict.
+  void execute(const Instance& in, std::uint32_t ui, std::optional<std::uint32_t> cutoff = std::nullopt) {
+    const std::uint32_t upto = cutoff ? *cutoff + 1 : ~0u;
     const Unit& u = in.units[ui];
     const gpu::PassGraph& g = u.graph;
     ++runs;
@@ -3963,7 +3968,7 @@ struct PassModel {
       const std::uint64_t words = d.kind == gpu::SlotKind::Texture ? gpu::textureBytes(d.texture) / 4 : (d.bytes + 3) / 4;
       if (d.carried) {
         auto it = frame.find(d.key);
-        EXPECT_NE(it, frame.end()) << "carried slot " << u.labels.slots[s] << ", which the frame does not hold";
+        if (it == frame.end()) misses.push_back(u.labels.slots[s]);
         if (it != frame.end()) {
           mem[s] = it->second;
           mem[s].resize(words, 0xC0FFEEu);
@@ -4019,7 +4024,8 @@ struct PassModel {
     }
     frame.clear();
     for (std::uint32_t s = 0; s < g.slots.size(); ++s)
-      if (g.slots[s].kept) frame[g.slots[s].key] = std::move(mem[s]);
+      if (g.slots[s].kept && (!cutoff || u.slots[s].last_segment < std::int32_t(*cutoff)))
+        frame[g.slots[s].key] = std::move(mem[s]);
   }
 };
 
@@ -4195,33 +4201,58 @@ struct Successive {
     return true;
   }
   /// Byte equality at zero tolerance on the CPU model: the first fit run whole against the attempts run in turn on
-  /// one frame (each through its overflowed segment, the last whole), compared on every root product's words (the
-  /// output's, and the composite's ids when they are a root) as the frame holds them after the last run.
-  void same_root_bytes() {
+  /// one frame (each through its overflowed segment, carrying on what it wrote before it), compared on every root
+  /// product's pieces (the output's, and the composite's ids when they are a root). The last attempt must hold the
+  /// first fit's root pieces exactly (no root dropped or added), and no attempt may carry a slot the frame did not
+  /// hold. What differs, or "".
+  std::string root_bytes_finding() const {
     const Plan& P = *p.plan;
     PassModel fit, replay;
     fit.plan = replay.plan = &P;
     fit.execute(*made[0].instance, 0);
-    for (std::size_t a = 0; a < attempts.size(); ++a)
-      replay.execute(*made[a].instance, 0, attempts[a].cutoff ? *attempts[a].cutoff + 1 : ~0u);
-    const Unit& u = made.back().instance->units[0];
-    std::size_t roots = 0;
-    for (std::uint32_t sl = 0; sl < u.slots.size(); ++sl) {
-      const SlotSite& site = u.slots[sl];
-      if (site.role != SlotSite::Role::Product || site.shadow || !P.products[site.index].root) continue;
-      if (u.graph.slots[sl].own != gpu::Ownership::FrameLocal) continue;
-      ++roots;
-      const std::uint64_t key = u.graph.slots[sl].key;
-      ASSERT_TRUE(fit.frame.count(key)) << u.labels.slots[sl];
-      ASSERT_TRUE(replay.frame.count(key)) << u.labels.slots[sl];
-      const ModelWords &x = fit.frame.at(key), &y = replay.frame.at(key);
-      ASSERT_EQ(x.size(), y.size()) << u.labels.slots[sl];
+    for (std::size_t a = 0; a < attempts.size(); ++a) replay.execute(*made[a].instance, 0, attempts[a].cutoff);
+    std::string out;
+    for (const std::string& l : replay.misses) out += "carried slot " + l + ", which the frame does not hold; ";
+    // Root pieces by (product, component, part): their frame keys and labels.
+    using Piece = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>;
+    const auto roots = [&](const Unit& u) {
+      std::map<Piece, std::pair<std::uint64_t, std::string>> r;
+      for (std::uint32_t sl = 0; sl < u.slots.size(); ++sl) {
+        const SlotSite& site = u.slots[sl];
+        if (site.role != SlotSite::Role::Product || site.shadow || !P.products[site.index].root) continue;
+        if (u.graph.slots[sl].own != gpu::Ownership::FrameLocal) continue;
+        r[{site.index, site.component, site.part}] = {u.graph.slots[sl].key, u.labels.slots[sl]};
+      }
+      return r;
+    };
+    const auto first = roots(made[0].instance->units[0]), last = roots(made.back().instance->units[0]);
+    if (first.empty()) out += "the first fit holds no root piece; ";
+    for (const auto& [piece, kl] : first)
+      if (!last.count(piece)) out += "root piece " + kl.second + " is not in the last attempt; ";
+    for (const auto& [piece, kl] : last)
+      if (!first.count(piece)) out += "root piece " + kl.second + " is not in the first fit; ";
+    for (const auto& [piece, kl] : first) {
+      const auto it = last.find(piece);
+      if (it == last.end()) continue;
+      const auto x = fit.frame.find(kl.first), y = replay.frame.find(it->second.first);
+      if (x == fit.frame.end() || y == replay.frame.end()) {
+        out += "root piece " + kl.second + " is not held after the " + (x == fit.frame.end() ? "first fit; " : "last attempt; ");
+        continue;
+      }
+      if (x->second.size() != y->second.size()) {
+        out += "root piece " + kl.second + " holds " + std::to_string(y->second.size()) + " words, not " +
+               std::to_string(x->second.size()) + "; ";
+        continue;
+      }
       std::size_t differ = 0;
-      for (std::size_t i = 0; i < x.size(); ++i) differ += x[i] != y[i];
-      EXPECT_EQ(differ, 0u) << u.labels.slots[sl] << ": words differing from the first fit's, of " << x.size();
+      for (std::size_t i = 0; i < x->second.size(); ++i) differ += x->second[i] != y->second[i];
+      if (differ)
+        out += "root piece " + kl.second + ": " + std::to_string(differ) + " of " + std::to_string(x->second.size()) +
+               " words differ from the first fit's; ";
     }
-    EXPECT_GT(roots, 0u);
+    return out;
   }
+  void same_root_bytes() const { EXPECT_EQ(root_bytes_finding(), ""); }
 
   std::vector<std::uint32_t> views_per_attempt() const {
     std::vector<std::uint32_t> out;
@@ -4365,6 +4396,48 @@ TEST(Successive, IdsNoReaderStillRunsAreNotDemanded) {
   EXPECT_EQ(s.attempts.back().shadows, 0u) << s.attempts.back().print;
   ASSERT_NO_FATAL_FAILURE(s.same_bytes(pick));
   ASSERT_NO_FATAL_FAILURE(s.same_root_bytes());
+}
+
+/// The byte check's own misses, shown on instances altered after they ran (the model is all the check reads): a retry
+/// that carries a slot its predecessor last wrote in the overflowed segment, which the frame cannot hold; and a last
+/// attempt that dropped the output root, while the composite's ids root still compares equal.
+TEST(Successive, TheByteCheckFailsOnACarryOfAnOverflowedWriteAndOnADroppedRoot) {
+  {
+    Successive s(false);
+    ASSERT_NO_FATAL_FAILURE(s.go({{3, false}, {3, true}}, {}));
+    ASSERT_EQ(s.root_bytes_finding(), "");
+    // Attempt 1 last wrote view 3's product in its overflowed segment; mark it carried into the first retry.
+    const std::uint32_t q = *s.p.plan->nodes[s.view(3)].main;
+    const Unit& first = s.made[0].instance->units[0];
+    bool overflowed_write = false;
+    for (const auto& [piece, sl] : Successive::pieces(first, q))
+      overflowed_write |= first.slots[sl].last_segment == std::int32_t(*s.attempts[0].cutoff);
+    ASSERT_TRUE(overflowed_write);
+    Unit& retry1 = s.made[1].instance->units[0];
+    const auto in1 = Successive::pieces(retry1, q);
+    ASSERT_FALSE(in1.empty());
+    for (const auto& [piece, sl] : in1) retry1.graph.slots[sl].carried = true;
+    const std::string f = s.root_bytes_finding();
+    EXPECT_NE(f.find("carried slot engine.view3d#" + std::to_string(s.view(3)) + "."), std::string::npos) << f;
+  }
+  {
+    Successive s(true);
+    ASSERT_NO_FATAL_FAILURE(s.go({{3, false}, {4, false}, {4, true}}, {}));
+    ASSERT_EQ(s.root_bytes_finding(), "");
+    // The last attempt without the output root: its slot no longer a product's.
+    Unit& last = s.made.back().instance->units[0];
+    const std::uint32_t out = *s.p.plan->nodes[s.node("engine.out.rgba8")].main;
+    bool dropped = false;
+    for (SlotSite& site : last.slots)
+      if (site.role == SlotSite::Role::Product && site.index == out) {
+        site.role = SlotSite::Role::Own;
+        dropped = true;
+      }
+    ASSERT_TRUE(dropped);
+    const std::string f = s.root_bytes_finding();
+    EXPECT_NE(f.find("root piece engine.out.rgba8#"), std::string::npos) << f;
+    EXPECT_NE(f.find("is not in the last attempt"), std::string::npos) << f;
+  }
 }
 
 /// While a reader of the ids still runs, they stay demanded: two overflows at step 3, each before the pick completes
