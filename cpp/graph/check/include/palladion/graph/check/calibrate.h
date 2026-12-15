@@ -39,9 +39,16 @@
 //    chunk by up to D times. The totals the judge sums keep D, as production's estimate does. D itself is the measured
 //    template's declaration (SweepPoint::declared_dispatches): one over the points, equal to the spec's, never 0, and
 //    at least every chunk's recorded count, each refused by name otherwise. A point whose chunks'
-//    counts are unknown is ineligible. The single check: the row's single figure (the envelope, +10%) at the chunk of
-//    every K = 1 run recording one dispatch must cover that run's target; each pass over the sweep needs at least one
-//    such run, else the per-dispatch terms (fixed and the per-dispatch counts) stay Provisional, named.
+//    counts are unknown is ineligible. The single check, in either of two forms,
+//    at every K = 1 run: the row's single figure (the envelope, +10%, at the run's chunk at one dispatch) must cover the
+//    run's target. A run recording one dispatch brackets that dispatch alone; a run recording several (a template whose
+//    every record call makes several, as grid and seam, with no split in production) brackets them whole, and a bracket
+//    bounds each dispatch inside it, so single >= its median - B there (the whole-chunk bound), entered as one more
+//    constraint of the envelope per such point. Each pass over the sweep needs one run of either form, else the
+//    per-dispatch terms (fixed and the per-dispatch counts) stay Provisional, named; `single_forms` records which form
+//    proved each pass. The whole-chunk bound prices the fixed term once where a run prices it per dispatch, so a sweep
+//    of large chunks alone lets the envelope cover it through the area terms and zero-price it: such a sweep needs a
+//    small chunk content too.
 //  - Calibrated only where every term's column varies across the points independently of the others (the fitted
 //    columns have full rank over them), and only over the range it covered (`fit`'s ranges, printed in `lines`). A
 //    column constant over the sweep (indistinguishable from B) or collinear with earlier ones is left unfitted, a term
@@ -60,6 +67,7 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -167,6 +175,11 @@ struct BracketReading {
   double intercept_ns = 0;
 };
 
+/// Which form of the single check proved a pass over the sweep's `single` (PassCut::single): a K = 1 run recording one
+/// dispatch (its bracket is that dispatch), or a K = 1 run recording several (the whole-chunk bound: a bracket bounds
+/// each dispatch inside it, so single >= its median - B); None where the pass holds neither.
+enum class SingleForm : std::uint8_t { None, OneDispatchRun, WholeChunkBound };
+
 struct CostCalibration {
   std::vector<TermFit> fit;  // per spec term
   Cost envelope;             // the fitted Cost (its provenance Calibrated only with no refusal)
@@ -184,6 +197,9 @@ struct CostCalibration {
   std::string bracket_source;
   std::optional<std::uint64_t> empty_median_ns;  // (i)
   std::vector<BracketReading> intercepts;        // (ii)
+  /// Per pass over the sweep, the form of the single check that proved `single` there (OneDispatchRun where it holds
+  /// both). A pass with None keeps the fixed and per-dispatch terms Provisional, named.
+  std::map<std::uint32_t, SingleForm> single_forms;
 };
 
 /// Pure: fits the points as the header says. CPU-testable.
