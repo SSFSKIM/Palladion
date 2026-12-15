@@ -1,0 +1,248 @@
+// L8's oracle arm (graph-check's Runs case; runs_arm in arms.h): runs of regional nodes lowered by bands, each against
+// the whole-extent lowering of the same graph (band_bytes 0), byte for byte on each executor, and the structure the
+// lagged schedule promises (every row of every stage computed once, the last band carrying each stage to the frame's
+// end) on every device, the trace device included.
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <iterator>
+
+#include "arms.h"
+#include "kinds.h"
+
+namespace palladion::graph::check {
+
+namespace {
+
+using Tuning = std::vector<std::pair<std::string, std::uint64_t>>;
+
+std::uint32_t stage_bytes(const std::string& kind) { return kind.find(".h16") != std::string::npos ? 8 : 16; }
+
+std::uint32_t stage_reach(const RunStage& s) { return s.kind == "g.run.filter" ? s.radius : 0; }
+
+Params stage_params(const RunStage& s, std::uint32_t seed) {
+  if (s.kind == "g.run.filter") return {Value::u32(s.radius)};
+  // The pointwise ranges of the fusion arm's links (link_params reads the operation from the name's head).
+  std::string as = s.kind.substr(std::string("g.run").size());
+  as = "g" + as;
+  return {Value::f32s(link_params(as.rfind("g.cpu", 0) == 0 ? "g.mad.f32" : as, seed))};
+}
+
+std::string size_name(std::uint32_t w, std::uint32_t h) { return std::to_string(w) + "x" + std::to_string(h); }
+
+const std::vector<std::uint8_t>* only_picture(const Outcome& o, const Run& r) {
+  const std::vector<std::uint8_t>* found = nullptr;
+  std::size_t n = 0;
+  for (const Capture& c : o.captures)
+    if (c.kind == RootKind::Output) ++n, found = &c.bytes;
+  if (n != 1 || found->size() != std::size_t(r.width) * r.height * 16) {
+    ADD_FAILURE() << r.name << ": " << n << " pictures captured, not one of " << r.width << "x" << r.height;
+    return nullptr;
+  }
+  return found;
+}
+
+}  // namespace
+
+const std::vector<RunChain>& run_chains() {
+  static const std::vector<RunChain> c = {
+      {"filter2.mad16", {{"g.run.filter", 2}, {"g.run.mad.h16"}}},
+      {"mad32.filter3.over32", {{"g.run.mad.f32"}, {"g.run.filter", 3}, {"g.run.over.f32"}}},
+      {"filter1.lerp16.filter2.mad16", {{"g.run.filter", 1}, {"g.run.lerp.h16"}, {"g.run.filter", 2}, {"g.run.mad.h16"}}},
+      {"over32.filter4.filter1.lerp32", {{"g.run.over.f32"}, {"g.run.filter", 4}, {"g.run.filter", 1}, {"g.run.lerp.f32"}}},
+      // The shared tint's product is published (the harness's resolver answers Publish): its unit runs the run's head
+      // by rows, and the frame's unit reads it whole.
+      {"published", {{"g.run.filter", 1}, {"g.run.mad.h16.shared"}, {"g.run.filter", 2}, {"g.run.mad.f32"}}, true},
+      {"cpu", {{"g.run.filter", 1}, {"g.run.cpu"}, {"g.run.filter", 1}, {"g.run.over.h16"}}},
+  };
+  return c;
+}
+
+std::uint64_t run_row_bytes(const RunChain& ch, std::uint32_t width) {
+  std::uint64_t b = 0;
+  for (const RunStage& s : ch.stages) b += std::uint64_t(width) * stage_bytes(s.kind);
+  return b;
+}
+
+std::uint32_t run_reach(const RunChain& ch) {
+  std::uint32_t r = 0;
+  for (std::size_t k = 1; k < ch.stages.size(); ++k) r += stage_reach(ch.stages[k]);
+  return r;
+}
+
+Run run_of(const RunChain& ch, std::string name, std::uint32_t width, std::uint32_t height, Tuning tuning) {
+  Run r;
+  r.name = std::move(name);
+  r.width = width;
+  r.height = height;
+  r.tuning = std::move(tuning);
+  r.build = [ch](const RegistrySnapshot& reg) {
+    GraphBuilder b(reg);
+    NodeRef last = b.add("g.source", {Value::u32(7)});
+    std::uint32_t seed = 11;
+    for (const RunStage& s : ch.stages) last = b.add(s.kind, stage_params(s, seed++), {{Input::of(last)}});
+    b.picture(last);
+    b.root(RootKind::Output, b.add("g.encode", {}, {{Input::of(last)}}));
+    return b.build();
+  };
+  return r;
+}
+
+Exec runs_exec(const Exec& base, std::string* error) {
+  Registry reg(*(base.registry ? base.registry : world()));
+  register_runs(reg);
+  Exec ex = base;
+  ex.registry = reg.freeze();
+  ex.pipelines = Pipelines::warm(*ex.registry, *base.device, base.pipelines.get(), error);
+  return ex;
+}
+
+std::vector<RunConfig> run_configs(const RunChain& ch, std::uint32_t width, std::uint32_t height, bool one_row) {
+  const std::uint64_t row = run_row_bytes(ch, width);
+  const auto forced = [&](std::string why, std::uint32_t rows) {
+    const std::uint32_t bands = (height + rows - 1) / rows;
+    return RunConfig{why + "bands" + std::to_string(bands) + ".rows" + std::to_string(rows), {{"band_bytes", rows * row}},
+                     rows, bands};
+  };
+  std::vector<RunConfig> out{{"default", {}, 0, 0}};
+  // The band height that gives at most n bands; the name says the count it gives (at 1440p, 23 rows give 63).
+  for (std::uint32_t n : {1u, 2u, 7u, 64u}) out.push_back(forced("", std::max<std::uint32_t>(1, (height + n - 1) / n)));
+  if (one_row) out.push_back({"onerow.bands" + std::to_string(height), {{"band_bytes", 1}}, 1, height});
+  if (const std::uint32_t reach = run_reach(ch); reach >= 2) out.push_back(forced("pastband.", reach - 1));
+  return out;
+}
+
+namespace {
+
+std::uint64_t tuned_band_bytes(const RunConfig& cfg) {
+  for (const auto& [name, value] : cfg.tuning)
+    if (name == "band_bytes") return value;
+  return 0;
+}
+
+/// Stage k's rows in band j of `f`, as instance.h's L8 states them: [j * rows, (j + 1) * rows) less its lag, the last
+/// band to the raster's end, clipped at the raster ({0, 0}: no pass).
+std::pair<std::uint32_t, std::uint32_t> expected_rows(const RunFigure& f, std::size_t k, std::uint32_t j) {
+  const std::int64_t lag = f.lags[k], a = std::int64_t(j) * f.band_rows - lag;
+  const std::int64_t b = j + 1 == f.bands ? std::int64_t(f.height) : std::int64_t(j + 1) * f.band_rows - lag;
+  const std::int64_t lo = std::max<std::int64_t>(a, 0), hi = std::min<std::int64_t>(b, f.height);
+  return hi > lo ? std::pair{std::uint32_t(lo), std::uint32_t(hi)} : std::pair{0u, 0u};
+}
+
+}  // namespace
+
+std::string run_structure(const Outcome& o, const RunChain& ch, const RunConfig& cfg, std::uint32_t width,
+                          std::uint32_t height) {
+  if (o.runs.empty()) return "no run was lowered by bands";
+  std::vector<std::string> kinds;
+  const std::uint64_t budget = tuned_band_bytes(cfg);
+  for (std::size_t fi = 0; fi < o.runs.size(); ++fi) {
+    const RunFigure& f = o.runs[fi];
+    const std::string at = "run " + std::to_string(fi) + ": ";
+    kinds.insert(kinds.end(), f.kinds.begin(), f.kinds.end());
+    if (f.width != width || f.height != height) return at + "a run of another raster";
+    if (!f.band_rows || f.bands != (f.height + f.band_rows - 1) / f.band_rows) return at + "bands that do not cover the raster";
+    // The band height from this run's own rows (each unit's run divides band_bytes by its own stages' row bytes).
+    if (budget) {
+      std::uint64_t row = 0;
+      for (const std::string& k : f.kinds) row += std::uint64_t(width) * stage_bytes(k);
+      const std::uint64_t rows = std::clamp<std::uint64_t>(budget / std::max<std::uint64_t>(row, 1), 1, height);
+      if (f.band_rows != rows)
+        return at + "bands of " + std::to_string(f.band_rows) + " rows, not " + std::to_string(rows) + " (band_bytes " +
+               std::to_string(budget) + " over " + std::to_string(row) + " bytes a row)";
+    }
+    // Each stage's passes against the schedule: one full-width rectangle per band whose rows are not empty, in band
+    // order, on exactly those rows; none for an empty one.
+    for (std::size_t k = 0; k < f.rects.size(); ++k) {
+      std::size_t next = 0;
+      for (std::uint32_t j = 0; j < f.bands; ++j) {
+        const auto [lo, hi] = expected_rows(f, k, j);
+        const std::string where = at + "stage " + std::to_string(k) + " band " + std::to_string(j) + ": ";
+        if (hi == lo) {
+          if (next < f.rects[k].size() && f.rects[k][next].band == j) return where + "a pass on an empty band";
+          continue;
+        }
+        if (next == f.rects[k].size() || f.rects[k][next].band != j) return where + "no pass where rows [" +
+                                                                               std::to_string(lo) + ", " + std::to_string(hi) + ") are due";
+        const RunFigure::Rect& r = f.rects[k][next++];
+        if (r.x != 0 || r.width != width || r.y != lo || r.y + r.height != hi)
+          return where + "rectangle (" + std::to_string(r.x) + ", " + std::to_string(r.y) + ") " + std::to_string(r.width) +
+                 "x" + std::to_string(r.height) + ", not rows [" + std::to_string(lo) + ", " + std::to_string(hi) + ") at full width";
+      }
+      if (next != f.rects[k].size()) return at + "stage " + std::to_string(k) + ": passes beyond the schedule";
+      if (f.covered[k] != std::uint64_t(width) * height)
+        return at + "stage " + std::to_string(k) + " covers " + std::to_string(f.covered[k]) + " pixels, not " +
+               std::to_string(std::uint64_t(width) * height);
+    }
+  }
+  std::vector<std::string> want;
+  for (const RunStage& s : ch.stages) want.push_back(s.kind);
+  if (kinds != want) return "the runs' stages are not the chain's, in order";
+  if (ch.published) {
+    // The published product's unit runs the chain's head through it; the frame's unit, the rest.
+    if (o.runs.size() != 2 || !o.runs[0].producer || o.runs[1].producer || o.runs[0].stages != 2)
+      return "not two runs, the first two stages in the Producer unit and the rest in the frame's";
+  } else {
+    if (o.runs.size() != 1 || o.runs[0].producer) return "not one run, in the frame's unit";
+    if (cfg.bands && o.runs[0].bands != cfg.bands)
+      return std::to_string(o.runs[0].bands) + " bands, not " + std::to_string(cfg.bands);
+    if (cfg.name.rfind("pastband.", 0) == 0 && o.runs[0].lags.back() <= o.runs[0].band_rows)
+      return "the reaches do not sum past one band";
+  }
+  return {};
+}
+
+void runs_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes) {
+  std::string error;
+  const Exec ex = runs_exec(base, &error);
+  ASSERT_TRUE(ex.pipelines) << error;
+  for (std::size_t si = 0; si < sizes.size(); ++si) {
+    const auto [w, h] = sizes[si];
+    bool sixty_four = false;
+    for (std::size_t ci = 0; ci < run_chains().size(); ++ci) {
+      const RunChain& ch = run_chains()[ci];
+      const std::string base_name = "runs." + ch.name + "." + size_name(w, h);
+      const Run whole_run = run_of(ch, base_name + ".whole", w, h, {{"band_bytes", 0}});
+      const Outcome whole = execute(ex, whole_run);
+      ASSERT_EQ(whole.error, "") << whole_run.name;
+      EXPECT_TRUE(whole.runs.empty()) << whole_run.name << ": band_bytes 0 lowers no run";
+      const std::vector<std::uint8_t>* oracle = only_picture(whole, whole_run);
+      for (const RunConfig& cfg : run_configs(ch, w, h, si == 0 || ci == 0)) {
+        const Run r = run_of(ch, base_name + "." + cfg.name, w, h, cfg.tuning);
+        const Outcome o = execute(ex, r);
+        EXPECT_EQ(o.error, "") << r.name;
+        if (!o.error.empty()) continue;
+        EXPECT_EQ(run_structure(o, ch, cfg, w, h), "") << r.name;
+        sixty_four |= !ch.published && o.runs.size() == 1 && o.runs[0].bands == 64;
+        const std::vector<std::uint8_t>* banded = only_picture(o, r);
+        if (ex.kernels && oracle && banded) EXPECT_EQ(differing(*banded, *oracle), 0u) << r.name << " against " << whole_run.name;
+      }
+    }
+    // The 64-band endpoint, wherever a band height gives exactly 64 bands of this raster.
+    const std::uint32_t rows64 = (h + 63) / 64;
+    if ((h + rows64 - 1) / rows64 == 64) EXPECT_TRUE(sixty_four) << size_name(w, h) << ": no run of 64 bands";
+  }
+}
+
+void runs_captures(const Exec& base, std::vector<std::vector<std::uint8_t>>* captures) {
+  std::string error;
+  const Exec ex = runs_exec(base, &error);
+  ASSERT_TRUE(ex.pipelines) << error;
+  for (const RunChain& ch : run_chains()) {
+    if (ch.stages.size() < 4) continue;
+    const std::vector<std::pair<std::string, std::uint64_t>> lowerings{{"whole", 0}, {"bands7", 19 * run_row_bytes(ch, 128)}};
+    for (const auto& [name, budget] : lowerings) {
+      const Run r = run_of(ch, "runs." + ch.name + ".128x128." + name, 128, 128, {{"band_bytes", budget}});
+      const Outcome o = execute(ex, r);
+      EXPECT_EQ(o.error, "") << r.name;
+      const std::vector<std::uint8_t>* b = only_picture(o, r);
+      if (!b) continue;
+      const RunConfig cfg{name, {{"band_bytes", budget}}, 19, 7};
+      if (budget) EXPECT_EQ(run_structure(o, ch, cfg, 128, 128), "") << r.name;
+      if (captures) captures->push_back(*b);
+    }
+  }
+}
+
+}  // namespace palladion::graph::check

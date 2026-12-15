@@ -65,6 +65,10 @@ public:
     // happens): cleanly, or failed with the device's verdict `what` (counted as one error against it). Completion
     // events run on this thread, inside the call.
     bool complete(Serial serial = 0, bool failed = false, const std::string& what = {});
+    // The same with the device's verdicts as the test gives them, each counted as an incident of its own against it
+    // (Incident: its source, domain, code, codeName and text; none: cleanly), as Metal's commit feedback reports one
+    // per commit's error. A timeout is domain MetalCommandQueue, code kMetalCommandQueueTimeout.
+    bool complete(Serial serial, std::vector<Incident> errors);
     // Completes every pending submission cleanly, in order.
     void completeAll();
     // A device fault the driver reports outside a wait or a submission: the process ends (gpu.h, kDeviceLostExit).
@@ -72,6 +76,10 @@ public:
     // A validation message raised on this thread: counted against the recording whose list this thread is recording,
     // else every outstanding submission, and the next one if none is.
     void raise(const std::string& what);
+    // An error counted with no scope, whatever this thread is doing (source Injected, LayerRule::Injected): as a
+    // validation message on a driver thread or a late callback is counted, against every submission of work
+    // outstanding, or the next one if none is (Incident, pendingNext). From any thread, a hook's included.
+    void raiseUnscoped(const std::string& what);
     // A validation message the backend raises as it closes, after the core has gone (as a Vulkan layer reports what
     // vkDestroyDevice finds). It must find no core named: `reachedCore` counts those that did (the core's state is
     // gone by then), `routedAway` those the backend reported on its own. `seen` outlives the device.

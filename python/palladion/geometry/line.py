@@ -32,6 +32,8 @@ from palladion.core import Dash
 from palladion.mobject import Mobject, VGroup, VMobject
 from palladion.mobject import manim_math as mm
 from palladion.mobject.handle import is_view
+from palladion.mobject import stepping as _stepping
+from palladion.mobject.stepping import CALL
 from palladion.mobject.values import as_point, fold
 from palladion.theme.colors import WHITE
 from palladion.theme.constants import (DEFAULT_DASH_LENGTH, DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DEGREES, LARGE_BUFF,
@@ -42,6 +44,9 @@ from ._space import angle_of_vector, line_intersection, norm, normalize, pick, t
 from .arc import Arc, ArcBetweenPoints, Dot, TipableVMobject, _choose
 from .dashed import _Dashed
 from .tips import ArrowTriangleFilledTip
+
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
 
 
 def _min(a, b):
@@ -351,6 +356,8 @@ class Arrow(Line):
                 "line out to its base turns on a rounding of its numbers at each instant, which has no answer when "
                 "the scene is written; scale by a factor other than 0, or give the arrow numbers as its ends")
         if has_tip or has_start_tip:
+            if _IN_CALL and (call := CALL.get()) is not None:  # in a baked call: named before the tips come off
+                call.refuse_tip_rebuild(self)
             old_tips = self.pop_tips()
         super().scale(factor, **kwargs)
         self._set_stroke_width_from_length()

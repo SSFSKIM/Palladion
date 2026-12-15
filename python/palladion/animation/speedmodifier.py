@@ -27,10 +27,10 @@ remap composes with an inner one's. What changed:
   a copy and the author's is left as written.
 - `affects_speed_updaters` and `ChangeSpeed.add_updater` rescale the step of updaters
   that take one (`dt`) while a ChangeSpeed plays: Manim sets the class's `dt` to the
-  remapped step at each frame and the wrapped updaters read it. A time-step updater is
-  C3 AD13's step clip or stepped bake, which this base does not have: `add_updater`
-  refuses, naming them, and the flag (Manim's default, True) is kept and steers nothing,
-  since no updater here takes a step. Manim's assertion that only one such ChangeSpeed
+  remapped step at each frame and the wrapped updaters read it. An updater attached with
+  `add_updater` steps by the scene's frame time here, and no step is rescaled:
+  `ChangeSpeed.add_updater` refuses, and the flag (Manim's default, True) is kept and
+  steers nothing. Manim's assertion that only one such ChangeSpeed
   exists unplayed at a time (a class flag set by the constructor and cleared by
   `finish`) is about its frame loop, not the remap, and is not ported: animations are
   values here, built before any plays.
@@ -175,10 +175,9 @@ class ChangeSpeed(ManimAnimation):
     @classmethod
     def add_updater(cls, mobject, update_function, index=None, call_updater: bool = False):
         raise NotImplementedError(
-            "ChangeSpeed.add_updater attaches an updater that takes a time step (`dt`), which a playing ChangeSpeed "
-            "rescales (affects_speed_updaters): an updater that steps is C3 AD13's step clip or stepped bake, which "
-            "this build does not have yet. An updater that does not take `dt` is a value that follows what it reads: "
-            "write it as an expression (`mob.always.<method>(...)`, `other.live`)")
+            "ChangeSpeed.add_updater attaches an updater whose time step (`dt`) a playing ChangeSpeed rescales "
+            "(affects_speed_updaters), and this build rescales no updater's step. Attach it with "
+            "mobject.add_updater(update_function), which steps it by the scene's frame time.")
 
 
 __all__ = ["ChangeSpeed"]
