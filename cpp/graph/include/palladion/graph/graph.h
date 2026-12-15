@@ -35,8 +35,10 @@
 //   T11 a node with non-zero reach declares an entity rule.
 //   T12 a parameter is finite, a bool holds 0 or 1, and an enum parameter holds a listed value.
 // Once those hold, the roots must hang off the picture ("roots", on the built graph): the picture is display-linear per
-// pixel, an output root's encode reads the picture, a cache write is of the picture, and an ids root is on a node with
-// an ids port; so the frame key covers every root's bytes.
+// pixel; an output root is on a node of an output kind (stage 7, an output encode) whose only input is the picture; a
+// cache write is on such a node whose kind declares the frame cache's layout (NodeKind::frame_cache); and an ids root
+// is on a node with an ids port. So the frame key covers every root's bytes, and which outputs are asked for is outside
+// it.
 // A Data-domain port is read as data, by coordinates the kernel chooses: it is outside T2 to T7, except that T6 holds
 // a render-to-texture product to the node's raster unless the port is resampled. A graph that is not
 // well formed (an unknown kind, parameters or ports that do not match the declaration) is refused under "wiring".

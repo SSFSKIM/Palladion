@@ -252,7 +252,7 @@ def _member_changes(v, node, r_of) -> list[Change]:
     A, b, theta, centre, k = _composed(v)
     stretches = centre is None and (_differs(A[0, 0], A[1, 1]) or _differs(A[0, 0], A[2, 2]))
     W, frame_t = member_frame(node, v._vs.captured, "`.animate`", v._real, turns=centre is not None,
-                              stretches=stretches, depth=(A, b))
+                              stretches=stretches, depth=(A, b), call=_baked_call(v))
     v_ = list(b)
     if any(_not_one(A[i, i]) or (i != j and _nonzero(A[i, j])) for i in range(3) for j in range(3)):
         tf = frame_t()
@@ -267,7 +267,7 @@ def _member_changes(v, node, r_of) -> list[Change]:
 
 
 def member_frame(node, captured: bool, what: str, subject, *, turns: bool = False, sizes: bool = False,
-                 stretches: bool = False, depth=None):
+                 stretches: bool = False, depth=None, call=None):
     """The coordinates `node` is drawn in, where a map of the scene is written on the
     node's own transform (`.animate`'s lowering, and any animation that writes such a map
     on a member): None at the scene's root; else `(W, t)`, `W` the linear part of its
@@ -283,7 +283,8 @@ def member_frame(node, captured: bool, what: str, subject, *, turns: bool = Fals
     under a turned one (a shear in its coordinates); an owner collapsed by its base; a
     depth off the card's plane; a turn of a node whose own `rotation` is turned (its
     `angle` is then not about the scene's OUT). The bases are read; what a clip does
-    before or beside the map is the compile's to refuse."""
+    before or beside the map is the compile's to refuse. In a bake's `call`, the card's plane
+    is the frame's (the call's served transform, as `W` is), and its refusal the bake's."""
     from .membership import _is_root
 
     if node.parent is None or _is_root(node.parent):
@@ -318,7 +319,7 @@ def member_frame(node, captured: bool, what: str, subject, *, turns: bool = Fals
                     "node cannot hold; animate the owner, or stretch the member before the timeline")
     _uncollapsed(what, subject, chain)
     if depth is not None:
-        _on_plane(what, subject, node, *depth)
+        _on_plane(what, subject, node, *depth, call=call, captured=captured)
     if turns:
         _unturned_by_itself(node, what, subject)
     W = _world_linear(node.parent, captured)
@@ -335,12 +336,13 @@ def member_frame(node, captured: bool, what: str, subject, *, turns: bool = Fals
     return W, frame_t
 
 
-def _on_plane(what, subject, node, A, b) -> None:
+def _on_plane(what, subject, node, A, b, *, call=None, captured: bool = True) -> None:
     """A member drawn flat on an in-world card (`embed`) is drawn by the x and y of its
     node alone: refused where the map moves it off the card's plane, a depth the plane
     would not draw, as a base edit's depth is (`embed.refuse_off_plane`). The plane is the
-    one the bases place (what a clip reaches is its own to say); a depth that depends on a
-    value read at the start cannot be proved 0, and is refused too."""
+    one the bases place (what a clip reaches is its own to say), or in a bake's `call` the
+    one the frame places (`_served_frame`); a depth that depends on a value read at the start
+    cannot be proved 0, and is refused too."""
     from .embed import _card_above, _draws_flat
 
     card = _card_above(node)
@@ -349,12 +351,18 @@ def _on_plane(what, subject, node, A, b) -> None:
     where = f"{card.type_name} {card.key or ''}".rstrip()
 
     def refuse(why):
+        if call is not None:
+            from palladion.animation.updaters import UpdaterRefused
+
+            raise UpdaterRefused(f"{call.who()} moves {subject!r}, drawn on the in-world plane of {where}, {why}: a "
+                                 "plane draws what it holds flat (each node by its x and y), so that depth would not "
+                                 "be drawn.")
         raise NotImplementedError(f"{what} moves {subject!r}, drawn on the in-world plane of {where}, {why}: a "
                                   "plane draws what it holds flat (each node by its x and y), so that depth would not "
                                   "be drawn; move, scale and turn it along the plane by vectors and about points "
                                   "given as numbers, or animate the card")
 
-    W, t = _base_frame(node.parent)
+    W, t = _served_frame(node.parent, captured) if call is not None else _base_frame(node.parent)
     if W is None:
         refuse("by a map whose depth there cannot be proved to keep it on that plane (the plane is turned or "
                "scaled by values that are not numbers)")
@@ -377,6 +385,15 @@ def _on_plane(what, subject, node, A, b) -> None:
         depth += n[i] * vi
     if abs(depth) > 1e-9:
         refuse(f"off that plane (a depth of {depth:g} in its coordinates)")
+
+
+def _served_frame(node, captured: bool):
+    """`(W, t)` as `_base_frame` gives them, read through the call's served transform (the
+    frame's, an earlier call's edits included), each None where it is not a number."""
+    cols = [[fold(x) for x in col] for col in _world_linear(node, captured)]
+    W = np.array(cols, dtype=float).T if all(isinstance(x, (int, float)) for c in cols for x in c) else None
+    t = [fold(node.read_world(12 + i, captured=captured)) for i in range(3)]
+    return W, (np.array(t, dtype=float) if all(isinstance(x, (int, float)) for x in t) else None)
 
 
 def _base_frame(node):
@@ -413,8 +430,8 @@ def _base_frame(node):
 
 def _plane_turn_only(n) -> bool:
     """Whether a node's base is turned only about OUT and scaled evenly in its plane."""
-    s = [fold(c) for c in n.base("scale")]
-    q = [fold(c) for c in n.base("rotation")]
+    s = [fold(c) for c in n.current("scale")]
+    q = [fold(c) for c in n.current("rotation")]
     if not all(isinstance(c, float) and abs(c) <= _TOL for c in (q[0], q[1])):
         return False
     if s[0] is s[1]:  # one value, whatever it is
@@ -424,8 +441,8 @@ def _plane_turn_only(n) -> bool:
 
 
 def _not_turned(n) -> bool:
-    a = fold(n.base("angle"))
-    q = [fold(c) for c in n.base("rotation")]
+    a = fold(n.current("angle"))
+    q = [fold(c) for c in n.current("rotation")]
     return all(isinstance(c, float) and abs(c) <= _TOL for c in (a, *q[:3]))
 
 
@@ -508,14 +525,14 @@ def _item_move(v, node, r_of) -> list[Change]:
     A, b, theta, centre, _ = _composed(v)
     sizes = any(_not_one(A[i, i]) or (i != j and _nonzero(A[i, j])) for i in range(3) for j in range(3))
     W, _ = member_frame(node, v._vs.captured, "`.animate`", v._real, turns=centre is not None, sizes=sizes,
-                        depth=(A, b))
+                        depth=(A, b), call=_baked_call(v))
     local = _solve(W, b)
     return [Change(node, "translation", _translation_lines(np.ones(3), local, r_of), chain=v._vs.builder)]
 
 
 def _uncollapsed(what, subject, chain) -> None:
     for n in chain:
-        if any(not is_expr(c) and c == 0 for c in (fold(x) for x in n.base("scale"))):
+        if any(not is_expr(c) and c == 0 for c in (fold(x) for x in n.current("scale"))):
             raise NotImplementedError(f"{what} moves {subject!r} inside {getattr(n, _owner_attr())!r}, which is "
                                       "collapsed (a scale of 0): a move has no measure in its coordinates; move it "
                                       "once the container has its size, or move the container")
@@ -563,13 +580,33 @@ def _solve(W, b) -> list:
     return [X.where(singular, 0.0, _dot(r, b) / safe) for r in rows]
 
 
+def _baked_call(v):
+    """The bake's call whose record `v` is (`callform._Record`), or None for `.animate`'s view."""
+    from palladion.animation.callform import Call
+
+    vs = getattr(v, "_vs", None)
+    return vs if isinstance(vs, Call) else None
+
+
+def _shear_in_call(v) -> None:
+    """In a bake's call, the bake's own refusal of an uneven stretch of a turned node: no clip
+    or `.animate` is involved (a call turns a node in the plane only; a tilt it refuses)."""
+    call = _baked_call(v)
+    if call is not None:
+        from palladion.animation.updaters import UpdaterRefused
+
+        raise UpdaterRefused(f"{call.who()} stretches {v._real!r} unevenly while it is turned: in the scene's "
+                             "coordinates that is a shear, which the object's transform cannot hold.")
+
+
 def _unturned(node, v) -> None:
     """A stretch along the axes is a node's scale only where the node is not turned: its
     base must not be (a turn by a clip is the compile's to refuse)."""
-    a = fold(node.base("angle"))
-    q = [fold(c) for c in node.base("rotation")]
+    a = fold(node.current("angle"))
+    q = [fold(c) for c in node.current("rotation")]
     turned = not isinstance(a, float) or abs(a) > _TOL
     if turned or any(not isinstance(c, float) or abs(c) > _TOL for c in q[:3]):
+        _shear_in_call(v)
         raise NotImplementedError(f"`.animate` stretches {v._real!r}, whose node is turned: in the scene's "
                                   "coordinates that is a shear, which a node's transform cannot hold: stretch it "
                                   "before it is turned, or write the shear as a warp (ApplyMatrix, V5)")
@@ -578,7 +615,7 @@ def _unturned(node, v) -> None:
 def _unturned_by_itself(node, what, subject) -> None:
     """A turn about the scene's OUT is a turn of the node's `angle` only where its own
     `rotation` (its base; a clip's is the compile's to refuse) is not turned."""
-    q = [fold(c) for c in node.base("rotation")]
+    q = [fold(c) for c in node.current("rotation")]
     if any(not isinstance(c, float) or abs(c) > _TOL for c in q[:3]):
         raise NotImplementedError(f"{what} turns {subject!r} about the scene's OUT, whose node is turned by its own "
                                   "`rotation`: its `angle` turns it about its own axis, not the scene's, and a turn "
@@ -588,7 +625,7 @@ def _unturned_by_itself(node, what, subject) -> None:
 def _untilted(node, v) -> None:
     """A stretch in depth alone is a node's scale where the node's base moves no axis out
     of the plane: its turn, by `angle` or its quaternion, is about OUT."""
-    q = [fold(c) for c in node.base("rotation")]
+    q = [fold(c) for c in node.current("rotation")]
     if any(not isinstance(c, float) or abs(c) > _TOL for c in q[:2]):
         raise NotImplementedError(f"`.animate` stretches {v._real!r} in depth, whose node is turned out of the "
                                   "plane: in the scene's coordinates that is a shear, which a node's transform "

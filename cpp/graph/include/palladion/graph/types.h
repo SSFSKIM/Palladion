@@ -14,8 +14,10 @@ namespace palladion::graph {
 enum class Domain : std::uint8_t { Data, SceneLinear, DisplayLinear, SrgbEncoded, BackdropTriple };
 
 /// Finest first. `PerSample` allows the resolved-plus-sparse layout (one value where a pixel's samples agree, all of
-/// them where they differ).
-enum class Structure : std::uint8_t { PerSample, PerPixelPerStep, PerPixel };
+/// them where they differ). `Records` is no raster: a table of records, read whole, outside that order (appended, so
+/// no existing value moves). No raster, grid or reach applies to it; a Records port reads only Records, and a Records
+/// product is stored, and read, only in a form whose every component is bytes.
+enum class Structure : std::uint8_t { PerSample, PerPixelPerStep, PerPixel, Records };
 
 /// The coverage that travels with the colour: (o, a) per sample, W in the triple, (ô, a, b_s) for an overlay.
 enum class Coverage : std::uint8_t { None, SampleOA, TripleW, Overlay };

@@ -117,6 +117,19 @@ if(CMAKE_HOST_APPLE)
 else()
   find_program(PALLADION_CLANG clang-20 REQUIRED)
   find_program(PALLADION_CLANGXX clang++-20 REQUIRED)
+  # The linker: lld-20, which the lock installs beside clang-20. clang links with GNU ld unless told,
+  # and CMAKE_LINKER does not reach the driver. A linker type (CMake 3.29; Linux always configures
+  # with the install's cmake, above) reaches every target, CMake's own probes (try_compile) and build
+  # directories configured before it alike, so a probe links as the targets do: an lld-only flag in
+  # CMAKE_EXE_LINKER_FLAGS (--shuffle-sections, --symbol-ordering-file) fails no compiler check.
+  # It compiles nothing differently; the linked code is placed differently. Why lld: the same linker
+  # on every Linux host, links 7 to 11 times faster than GNU ld's (palladion-cpu, 2026-12-14), and the
+  # linker that hot-path layout work in the release build targets.
+  find_program(PALLADION_LLD ld.lld-20 REQUIRED)
+  set(CMAKE_LINKER_TYPE PALLADION_LLD)
+  foreach(lang C CXX)
+    set(CMAKE_${lang}_USING_LINKER_PALLADION_LLD "--ld-path=${PALLADION_LLD}")
+  endforeach()
   set(CMAKE_C_COMPILER "${PALLADION_CLANG}")
   set(CMAKE_CXX_COMPILER "${PALLADION_CLANGXX}")
   set(PALLADION_COMPILER "${PALLADION_CLANGXX}" CACHE INTERNAL "")  # for the check after the build

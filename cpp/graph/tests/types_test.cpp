@@ -44,6 +44,35 @@ class Types : public ::testing::Test {
     };
     NodeKind k;
 
+    // An output encode that reads the picture and, on a second port, another frame's picture: an output kind may read
+    // nothing but the picture (`roots`).
+    k = {};
+    k.id = "t.out.prev";
+    k.stage = Stage::Output;
+    k.conversion = Conversion::OutputEncode;
+    {
+      PortDecl prev = port("prev", display());
+      prev.other_frames = prev.optional = true;
+      k.inputs = {port("picture", display()), prev};
+    }
+    k.output = fixed(encoded());
+    add(k);
+
+    // A stage 6 kind with an enum parameter of two listed values (T12).
+    k = {};
+    k.id = "t.mode";
+    k.stage = Stage::Frame;
+    k.inputs = {port("in", display())};
+    {
+      ParamDecl mode;
+      mode.name = "mode";
+      mode.type = ParamType::Enum;
+      mode.values = {0, 1};
+      k.params = {mode};
+    }
+    k.output = as_port(0);
+    add(k);
+
     // A stage 7 source that converts nothing, and a stage 6 kind that reads it as if it were display-linear.
     k = {};
     k.id = "t.stamp";
@@ -309,7 +338,7 @@ TEST_F(Types, T8AnEncodedRootHasExactlyOneEncodeAndNothingAfterIt) {
   {
     GraphBuilder b(snap());  // something after the encode
     const NodeRef pic = fill(b);
-    const NodeRef enc = b.add("engine.encode", {Value::enumeration(0)}, {{Input::of(pic)}});
+    const NodeRef enc = b.add("engine.out.rgba8", {}, {{Input::of(pic)}});
     b.root(RootKind::Output, b.add("t.after", {}, {{Input::of(enc)}}));
     expect(b, pic, {"T8"});
   }
@@ -406,7 +435,7 @@ TEST_F(Types, T12AParameterIsFiniteAndAnEnumHoldsAListedValue) {
   }
   GraphBuilder b(snap());
   const NodeRef pic = fill(b);
-  b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(9)}, {{Input::of(pic)}}));
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(b.add("t.mode", {Value::enumeration(9)}, {{Input::of(pic)}}))}}));
   expect(b, pic, {"T12"});
   GraphBuilder c(snap());  // a bool is 0 or 1: anything else would hash as one value and mean another
   Value two = Value::boolean(true);
@@ -424,16 +453,73 @@ TEST_F(Types, RootsHangOffThePicture) {
     b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(after)}}));
     expect(b, pic, {"roots"});
     ASSERT_EQ(last.errors.size(), 1u);
-    EXPECT_NE(last.errors[0].to_string().find("roots: node 2 (t.encode): an output encode that reads node 1 (t.blur), "
-                                              "not the picture (node 0)"),
+    EXPECT_NE(last.errors[0].to_string().find("roots: node 2 (t.encode): an output root on a node that reads node 1 "
+                                              "(t.blur), not the picture (node 0)"),
               std::string::npos)
         << last.errors[0].to_string();
   }
   {
-    GraphBuilder b(snap());  // a cache write of another node than the picture
+    GraphBuilder b(snap());  // a cache write on a node that is no output kind
     const NodeRef pic = fill(b);
     b.root(RootKind::CacheWrite, b.add("t.blur", {Value::f32(1)}, {{Input::of(pic)}}));
     expect(b, pic, {"roots"});
+    ASSERT_EQ(last.errors.size(), 1u);
+    EXPECT_NE(last.errors[0].to_string().find("a cache write on a node that is no output kind"), std::string::npos)
+        << last.errors[0].to_string();
+  }
+  {
+    GraphBuilder b(snap());  // a cache write on the picture itself: the cache stores the rgba8 output, not the picture
+    const NodeRef pic = fill(b);
+    b.root(RootKind::CacheWrite, pic);
+    expect(b, pic, {"roots"});
+    ASSERT_EQ(last.errors.size(), 1u);
+    EXPECT_NE(last.errors[0].to_string().find("roots: node 0 (t.fill): a cache write on a node that is no output kind"),
+              std::string::npos)
+        << last.errors[0].to_string();
+  }
+  {
+    GraphBuilder b(snap());  // a cache write on an output kind that does not declare the cache's layout
+    const NodeRef pic = fill(b);
+    b.root(RootKind::CacheWrite, b.add("engine.out.nv12", {}, {{Input::of(pic)}}));
+    expect(b, pic, {"roots"});
+    ASSERT_EQ(last.errors.size(), 1u);
+    EXPECT_NE(last.errors[0].to_string().find(
+                  "(engine.out.nv12): a cache write on an output kind that does not declare the frame cache's layout"),
+              std::string::npos)
+        << last.errors[0].to_string();
+  }
+  {
+    GraphBuilder b(snap());  // a cache write on the rgba8 output of a node after the picture
+    const NodeRef pic = fill(b);
+    const NodeRef after = b.add("t.blur", {Value::f32(1)}, {{Input::of(pic)}});
+    b.root(RootKind::CacheWrite, b.add("engine.out.rgba8", {}, {{Input::of(after)}}));
+    expect(b, pic, {"roots"});
+    ASSERT_EQ(last.errors.size(), 1u);
+    EXPECT_NE(last.errors[0].to_string().find("a cache write on a node that reads node 1 (t.blur), not the picture"),
+              std::string::npos)
+        << last.errors[0].to_string();
+  }
+  for (bool present : {true, false}) {
+    GraphBuilder b(snap());  // an output kind that also reads another frame's product (or the empty slot for one)
+    const NodeRef pic = b.add("t.blur", {Value::f32(1)}, {{Input::of(fill(b))}}, "P");
+    std::optional<NodeRef> prev;
+    if (present) prev = b.add("t.blur", {Value::f32(2)}, {{Input::of(b.add("t.fill", {Value::u32(1)}, {}, {}, -1))}}, "P", -1);
+    b.root(RootKind::Output, b.add("t.out.prev", {}, {{Input::of(pic)}, {Input::frame(-1, "P", prev)}}));
+    expect(b, pic, {"roots"});
+    ASSERT_EQ(last.errors.size(), 1u) << present;
+    EXPECT_NE(last.errors[0].to_string().find("(t.out.prev): an output root on a node that reads another frame's product "
+                                              "(at -1), not the picture alone"),
+              std::string::npos)
+        << last.errors[0].to_string();
+  }
+  {
+    GraphBuilder b(snap());  // the cache write and a frames output on the rgba8 node of the picture: one node, accepted
+    const NodeRef pic = fill(b);
+    b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(pic)}}));
+    b.root(RootKind::CacheWrite, b.add("engine.out.rgba8", {}, {{Input::of(pic)}}));
+    expect(b, pic, {});
+    ASSERT_TRUE(last.graph);
+    EXPECT_EQ(last.graph->nodes().size(), 2u);
   }
   {
     GraphBuilder b(snap());  // a picture that is no picture
@@ -449,8 +535,9 @@ TEST_F(Types, RootsHangOffThePicture) {
     GraphBuilder b(snap());  // the encode reads a second copy of the picture: merged, it is the picture
     const NodeRef pic = b.add("t.blur", {Value::f32(1)}, {{Input::of(fill(b))}});
     const NodeRef copy = b.add("t.blur", {Value::f32(1)}, {{Input::of(fill(b))}});
-    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(copy)}}));
-    b.root(RootKind::CacheWrite, copy);
+    const NodeRef enc = b.add("t.encode", {}, {{Input::of(copy)}});
+    b.root(RootKind::Output, enc);
+    b.root(RootKind::CacheWrite, enc);
     expect(b, pic, {});
     ASSERT_TRUE(last.graph);
     EXPECT_EQ(last.graph->nodes().size(), 3u);
@@ -462,7 +549,7 @@ TEST_F(Types, RootsHangOffThePicture) {
                                {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(std::array<float, 2>{16, 9})},
                                {{Input::absent()}, {Input::of(o)}});
     b.root(RootKind::Ids, o);
-    b.root(RootKind::CacheWrite, comp);
+    b.root(RootKind::CacheWrite, b.add("engine.out.rgba8", {}, {{Input::of(comp)}}));
     expect(b, comp, {});
   }
 }
@@ -481,8 +568,9 @@ TEST_F(Types, ATestKindAtEachOfStages1And6And7IsAccepted) {
   const NodeRef field = b.add("t.field", {Value::u32(5)});                                       // stage 1
   const NodeRef graded = b.add("t.grade", {Value::f32(1.5f)}, {{Input::of(fill(b))}, {Input::of(field)}});  // stage 6
   const NodeRef blurred = b.add("t.blur", {Value::f32(2)}, {{Input::of(graded)}});              // stage 6
-  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(blurred)}}));                       // stage 7
-  b.root(RootKind::CacheWrite, blurred);
+  const NodeRef enc = b.add("t.encode", {}, {{Input::of(blurred)}});                              // stage 7
+  b.root(RootKind::Output, enc);
+  b.root(RootKind::CacheWrite, enc);
   expect(b, blurred, {});
   ASSERT_TRUE(last.graph);
   EXPECT_EQ(last.graph->nodes().size(), 5u);
@@ -497,7 +585,7 @@ TEST_F(Types, TodaysKindsTypeCheckAroundATestKindAtStage6) {
                              {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(std::array<float, 2>{16, 9})},
                              {{Input::of(v), Input::absent()}, {Input::of(o), Input::of(o)}});
   const NodeRef blur = b.add("t.blur", {Value::f32(1)}, {{Input::of(comp)}});
-  b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(1)}, {{Input::of(blur)}}));
+  b.root(RootKind::Output, b.add("engine.out.nv12", {}, {{Input::of(blur)}}));
   b.root(RootKind::Ids, comp);
   expect(b, blur, {});
 }

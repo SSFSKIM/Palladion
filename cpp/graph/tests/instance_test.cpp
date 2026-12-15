@@ -6,8 +6,10 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <atomic>
 #include <exception>
+#include <iostream>
 #include <functional>
 #include <map>
 #include <set>
@@ -76,6 +78,12 @@ TEST(Instances, ValidOverEveryTuningFieldsSweepAndRunThroughTheTraceBackend) {
        [](const RegistrySnapshot& r) { return built(today_3d_window(r, 2, 4, 1, SceneFrames{0, 10})); }, 2},
   };
   std::size_t runs = 0;
+  // apple_tile's list cuts (L4) over these graphs: instances, list starts and judged starts moved to a run's end, and
+  // instances refused because a judged start could not move; printed per case.
+  struct Moves {
+    std::size_t instances = 0, lists = 0, judged = 0, refused = 0;
+  };
+  std::map<std::string, Moves> moves;
   for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
     for (const Case& c : cases) {
       World w(c.standins, cls);
@@ -93,6 +101,13 @@ TEST(Instances, ValidOverEveryTuningFieldsSweepAndRunThroughTheTraceBackend) {
             InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
             if (c.surface) ctx.surfaces = w.td->surfaces(gpu::Format::RGBA8Unorm, w.width, w.height, 1);
             const Instantiated in = instantiate(ctx);
+            if (cls == DeviceClass::AppleTile) {
+              Moves& m = moves[c.name];
+              ++m.instances;
+              if (!in.instance && in.error.find("run of render passes") != std::string::npos) ++m.refused;
+              if (in.instance)
+                for (const Unit& u : in.instance->units) m.lists += u.moved_lists, m.judged += u.moved_judged;
+            }
             ASSERT_TRUE(in.instance) << where << ": " << in.error;
             for (const Unit& u : in.instance->units) EXPECT_EQ(gpu::validate(u.graph, u.labels), "") << where;
             Runner run(*w.td);
@@ -107,6 +122,10 @@ TEST(Instances, ValidOverEveryTuningFieldsSweepAndRunThroughTheTraceBackend) {
         }
     }
   EXPECT_GT(runs, 600u);
+  for (const auto& [name, m] : moves)
+    std::printf("list cuts on apple_tile, %s: %zu instances, %zu list starts and %zu judged starts moved to a run's "
+                "end, %zu refused\n",
+                name.c_str(), m.instances, m.lists, m.judged, m.refused);
 }
 
 // Eight views are separate logical producers, but once a view has resolved, its private
@@ -362,6 +381,287 @@ TEST(L5, AReservationBelowTheSumIsRefused) {
   EXPECT_NE(e.find("stream"), std::string::npos) << e;
 }
 
+// A pass's uses of one slot are coalesced into one graph use, which records exactly the parts they wrote: it is whole
+// only when one of them was whole or its parts cover the slot exactly. Each t.pool of fill -> t.pool -> t.pool ->
+// encode on apple_tile has pass "halves", which writes the parts `first` of its scratch, each {part, parts}, and reads
+// its input; then, when `later` is not empty, pass "rest", which writes those; then pass "use", which reads the scratch
+// and the input and writes the output.
+struct Coalesced {
+  std::string error;
+  std::vector<std::string> scratch;  // the labels of the unit's slots that hold a scratch
+  bool whole = false;                // the first t.pool's "halves" use of its scratch is a whole Write
+};
+
+using Parts = std::vector<std::pair<std::uint16_t, std::uint16_t>>;
+
+Coalesced coalesced(bool reuse, Parts first, Parts later = {}) {
+  ExecOptions opts;
+  opts.replace = [first, later](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.pool") return std::nullopt;
+    return impl(kind, kind, "", {"t.rgba16", "", {}}, [first, later](std::span<const NodeShape>, const PlanContext&) {
+      const auto parts = [](const Parts& of) {
+        std::vector<UseTemplate> uses;
+        for (const auto& [k, n] : of) uses.push_back(use(SlotRef::own(0), gpu::Access::Write, kC, n, false, k));
+        uses.push_back(use(SlotRef::input(0), gpu::Access::Read, kC));
+        return uses;
+      };
+      Fragment f;
+      f.slots = {bytes("scratch")};
+      f.passes = {pass("halves", gpu::PassKind::Compute, parts(first))};
+      if (!later.empty()) f.passes.push_back(pass("rest", gpu::PassKind::Compute, parts(later)));
+      f.passes.push_back(pass("use", gpu::PassKind::Compute,
+                              {use(SlotRef::own(0), gpu::Access::Read, kC), use(SlotRef::input(0), gpu::Access::Read, kC),
+                               use(SlotRef::output(), gpu::Access::Write, kC)}));
+      return f;
+    });
+  };
+  World w(false, DeviceClass::AppleTile, opts);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.pool", seed(1)}, {"t.pool", seed(2)}});
+  const Planned p = plan_of(g, pr, w.r);
+  if (!p.plan) return {"lowering: " + p.error, {}};
+  FixedResolver res(w.td->device(), Answer::Keep);
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  ctx.reuse_scratch = reuse;
+  const Instantiated in = instantiate(ctx);
+  if (!in.instance) return {in.error, {}};
+  Coalesced c;
+  for (const Unit& u : in.instance->units) {
+    for (const std::string& l : u.labels.slots)
+      if (l.find(".scratch") != std::string::npos) c.scratch.push_back(l);
+    for (std::size_t p = 0; p < u.graph.passes.size(); ++p) {
+      if (!u.labels.passes[p].ends_with(".halves") || u.labels.passes[p].find("#1.") == std::string::npos) continue;
+      const gpu::PassDecl& pd = u.graph.passes[p];
+      for (std::uint32_t k = pd.firstUse; k < pd.firstUse + pd.useCount; ++k)
+        if (u.labels.slots[u.graph.uses[k].slot].find(".scratch") != std::string::npos)
+          c.whole = u.graph.uses[k].access == gpu::Access::Write && u.parts[k].parts == 0;
+    }
+  }
+  return c;
+}
+
+TEST(L5, CoalescedPartsThatLeaveOneUnwrittenAreNoWholeWrite) {
+  // Parts 0 and 1 of 3 in one pass, then a read of the whole: part 2 was never written, whether or not scratch is
+  // reused (reused, node 2 would read node 1's part 2).
+  for (bool reuse : {false, true}) {
+    const Coalesced c = coalesced(reuse, {{0, 3}, {1, 3}});
+    std::string scratch;
+    for (const std::string& l : c.scratch) scratch += " [" + l + "]";
+    EXPECT_NE(c.error.find("L5.parts"), std::string::npos) << "reuse " << reuse << ": " << c.error << "; scratch" << scratch;
+    EXPECT_NE(c.error.find(".use' reads slot "), std::string::npos) << c.error;
+    EXPECT_NE(c.error.find(".scratch'"), std::string::npos) << c.error;
+    EXPECT_NE(c.error.find("parts {0, 1} of 3 were written"), std::string::npos) << c.error;
+  }
+}
+
+TEST(L5, CoalescedPartsCompletedByALaterPassStayOutOfReuse) {
+  // The slot's first use writes parts 0 and 1 of 3, and the next pass part 2: a complete set before the read, so it
+  // instantiates, but its first use is no whole Write, so its scratch is never another node's.
+  for (bool reuse : {false, true}) {
+    const Coalesced c = coalesced(reuse, {{0, 3}, {1, 3}}, {{2, 3}});
+    ASSERT_EQ(c.error, "") << "reuse " << reuse;
+    EXPECT_FALSE(c.whole);
+    EXPECT_EQ(c.scratch.size(), 2u) << "reuse " << reuse;
+    for (const std::string& l : c.scratch) EXPECT_EQ(l.find(" | "), std::string::npos) << l;
+  }
+}
+
+TEST(L5, CoalescedPartsThatCoverTheSlotAreAWholeWrite) {
+  // Parts 2, 0 and 1 of 3 in one pass cover the slot exactly: one whole Write, which reuse may give node 1's scratch to
+  // node 2.
+  for (bool reuse : {false, true}) {
+    const Coalesced c = coalesced(reuse, {{2, 3}, {0, 3}, {1, 3}});
+    ASSERT_EQ(c.error, "") << "reuse " << reuse;
+    EXPECT_TRUE(c.whole) << "reuse " << reuse;
+    if (reuse) {
+      ASSERT_EQ(c.scratch.size(), 1u);
+      EXPECT_EQ(c.scratch[0], "t.pool#1.scratch | t.pool#2.scratch");
+    } else {
+      EXPECT_EQ(c.scratch.size(), 2u);
+    }
+  }
+}
+
+TEST(L5, PartsOfDifferentCountsAreCountedApart) {
+  // Thirds 0, 1 and 2 cover the slot whatever part of 4 is written between them; without third 2, the read of the
+  // whole is still refused.
+  for (bool reuse : {false, true}) {
+    const Coalesced c = coalesced(reuse, {{0, 3}, {3, 4}}, {{1, 3}, {2, 3}});
+    EXPECT_EQ(c.error, "") << "reuse " << reuse;
+    EXPECT_EQ(c.scratch.size(), 2u) << "reuse " << reuse;
+    const Coalesced d = coalesced(reuse, {{0, 3}, {3, 4}}, {{1, 3}});
+    EXPECT_NE(d.error.find("L5.parts"), std::string::npos) << "reuse " << reuse << ": " << d.error;
+    EXPECT_NE(d.error.find("parts {0, 1} of 3, parts {3} of 4 were written"), std::string::npos) << d.error;
+  }
+}
+
+TEST(L5, APartPerRepetitionPastWhatAUseCanNameIsRefused) {
+  // 65,538 bands: band 64's part of an unsplit scratch slot is part 64 of 65,538, which a use's 16 bits cannot hold
+  // (narrowed, it would be part 64 of 2 beside the pass's part 0 of 2).
+  const std::string e = with_tint(
+      [](std::span<const NodeShape>, const PlanContext&) {
+        Fragment f;
+        f.slots = {bytes("scratch")};
+        f.passes = {pass("bands", gpu::PassKind::Compute,
+                         {use(SlotRef::own(0), gpu::Access::Write, kC, 2, false, 0),
+                          use(SlotRef::own(0), gpu::Access::Write, kC, UseTemplate::kPerRepetition),
+                          use(SlotRef::input(0), gpu::Access::Read, kC)},
+                         Axis::Band),
+                    pass("resolve", gpu::PassKind::Compute,
+                         {use(SlotRef::input(0), gpu::Access::Read, kC), use(SlotRef::own(0), gpu::Access::Read, kC),
+                          use(SlotRef::output(), gpu::Access::Write, kC)})};
+        return f;
+      },
+      [](const SizeContext&) {
+        Sizes s;
+        s.bands = 65538;
+        return s;
+      });
+  EXPECT_NE(e.find("L5.parts"), std::string::npos) << e;
+  EXPECT_NE(e.find("bands[0]"), std::string::npos) << e;
+  EXPECT_NE(e.find("part 0 of 65538"), std::string::npos) << e;
+}
+
+// ---- List cuts on a tile GPU ------------------------------------------------------------------------------------
+
+/// Three render passes drawing into the node's output as their one colour attachment (a run on a tile GPU), the first
+/// with `judged` also writing a readback its judged point reports.
+Implementation draws(const std::string& kind, bool judged) {
+  Implementation i = impl(kind, kind, "", {"t.rgba16", "", {}}, [judged](std::span<const NodeShape>, const PlanContext&) {
+    Fragment f;
+    const std::uint32_t ct = gpu::kStageColorTarget, fr = gpu::kStageFragment;
+    std::vector<UseTemplate> first{use(SlotRef::input(0), gpu::Access::Read, fr), use(SlotRef::output(), gpu::Access::Write, ct)};
+    if (judged) {
+      f.slots = {bytes("rb", gpu::Memory::Readback)};
+      first.push_back(use(SlotRef::own(0), gpu::Access::Write, fr));
+      f.judged = {{"run", {0}}};
+      f.capacities = {"run"};
+    }
+    f.passes = {pass("draw_a", gpu::PassKind::Render, std::move(first)),
+                pass("draw_b", gpu::PassKind::Render, {use(SlotRef::output(), gpu::Access::ReadWrite, ct)}),
+                pass("draw_c", gpu::PassKind::Render, {use(SlotRef::output(), gpu::Access::ReadWrite, ct)})};
+    return f;
+  });
+  if (judged) {
+    i.exec.sizes = [](const SizeContext&) {
+      Sizes s;
+      s.slots = {sizeof(gpu::BumpCounterWords)};
+      return s;
+    };
+    i.exec.judge = [](std::uint32_t, std::span<const std::span<const std::byte>>) { return Judgement{}; };
+  }
+  return i;
+}
+
+ExecOptions draws_options(const std::string& kind, bool judged) {
+  ExecOptions o;
+  o.fusions = false;
+  o.replace = [kind, judged](const std::string& k) -> std::optional<Implementation> {
+    if (k != kind) return std::nullopt;
+    return draws(kind, judged);
+  };
+  return o;
+}
+
+/// The instance of fill -> `kind` (as `draws`) -> offset -> encode on `cls` at `lists` lists a frame, fusions off;
+/// its world and resolver outlive it.
+struct Draws {
+  World w;
+  std::unique_ptr<FixedResolver> res;
+  Instantiated in;
+  Draws(DeviceClass cls, const std::string& kind, bool judged, Answer answer = Answer::Keep, std::uint64_t lists = 3)
+      : w(false, cls, draws_options(kind, judged)) {
+    const ResolvedPreset pr = w.preset({{"lists_per_frame", lists}});
+    const Graph g = chain(*w.snapshot(), {{kind, kind == "t.tint" ? tint(0.1f) : seed(1)}, {"t.offset", amount(0.5f)}});
+    const Planned p = plan_of(g, pr, w.r);
+    if (!p.plan) {
+      in.error = "lowering: " + p.error;
+      return;
+    }
+    res = std::make_unique<FixedResolver>(w.td->device(), answer);
+    in = instantiate(w.context(g, p.canonical, *p.plan, pr, *res));
+  }
+};
+
+std::int64_t pass_at(const Unit& u, const std::string& part) {
+  for (std::size_t k = 0; k < u.labels.passes.size(); ++k)
+    if (u.labels.passes[k].find(part) != std::string::npos) return std::int64_t(k);
+  return -1;
+}
+
+TEST(ListCuts, ARunOfRenderPassesOnATileGpuHasNoListBoundaryInside) {
+  const Draws d(DeviceClass::AppleTile, "t.tint", false);
+  const Instantiated& in = d.in;
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units.back();
+  const std::int64_t a = pass_at(u, "draw_a"), c = pass_at(u, "draw_c");
+  ASSERT_GE(a, 0) << in.instance->print();
+  ASSERT_EQ(c, a + 2) << in.instance->print();
+  // Six passes at three lists would start lists at 2 and 4; the start at 2 is inside the run, and moves to its end.
+  ASSERT_EQ(u.graph.passes.size(), 6u) << in.instance->print();
+  ASSERT_EQ(u.graph.lists.size(), 2u) << in.instance->print();
+  EXPECT_EQ(u.graph.lists[1].firstPass, std::uint32_t(c + 1)) << in.instance->print();
+  EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+}
+
+TEST(ListCuts, ALoneListStartInsideARunMovesToItsEnd) {
+  // Two lists: the one start, at 3 of six passes, is inside the run and is moved, not dropped.
+  const Draws d(DeviceClass::AppleTile, "t.tint", false, Answer::Keep, 2);
+  ASSERT_TRUE(d.in.instance) << d.in.error;
+  const Unit& u = d.in.instance->units.back();
+  ASSERT_EQ(u.graph.passes.size(), 6u) << d.in.instance->print();
+  ASSERT_EQ(u.graph.lists.size(), 2u) << d.in.instance->print();
+  EXPECT_EQ(u.graph.lists[1].firstPass, std::uint32_t(pass_at(u, "draw_c") + 1));
+}
+
+TEST(ListCuts, VulkanCoreCutsAsBefore) {
+  const Draws d(DeviceClass::VulkanCore, "t.tint", false);
+  const Instantiated& in = d.in;
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units.back();
+  const std::size_t m = u.graph.passes.size();
+  ASSERT_EQ(u.graph.lists.size(), 3u) << in.instance->print();
+  EXPECT_EQ(u.graph.lists[1].firstPass, std::uint32_t(m / 3));  // inside the run: k*m/3, as before
+  EXPECT_EQ(u.graph.lists[2].firstPass, std::uint32_t(2 * m / 3));
+  EXPECT_GT(u.graph.lists[1].firstPass, std::uint32_t(pass_at(u, "draw_a")));
+  EXPECT_LE(u.graph.lists[1].firstPass, std::uint32_t(pass_at(u, "draw_c")));
+}
+
+TEST(ListCuts, AJudgedSegmentStartInsideARunMovesToItsEnd) {
+  for (DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+    const Draws d(cls, "t.pool", true);
+    const Instantiated& in = d.in;
+    ASSERT_TRUE(in.instance) << in.error;
+    const Unit& u = in.instance->units.back();
+    const std::int64_t a = pass_at(u, "draw_a"), c = pass_at(u, "draw_c");
+    ASSERT_GE(a, 0);
+    ASSERT_EQ(u.graph.segments.size(), 2u) << in.instance->print();
+    ASSERT_EQ(u.judged.size(), 1u);
+    EXPECT_EQ(u.judged[0].segment, 0u);
+    // The second segment's first pass: after the run on a tile GPU; after the readback's write elsewhere.
+    const std::uint32_t second = u.graph.lists[u.graph.segments[1].firstList].firstPass;
+    EXPECT_EQ(second, std::uint32_t(cls == DeviceClass::AppleTile ? c + 1 : a + 1)) << in.instance->print();
+    for (std::size_t l = 1; l < u.graph.lists.size() && cls == DeviceClass::AppleTile; ++l) {
+      const std::uint32_t f = u.graph.lists[l].firstPass;
+      EXPECT_FALSE(f > std::uint32_t(a) && f <= std::uint32_t(c)) << in.instance->print();
+    }
+    EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+  }
+}
+
+TEST(ListCuts, AJudgedSegmentStartThatCannotMovePastAProductsLastWriteIsRefusedByName) {
+  // A producer unit: the run's last pass is its product's last write, so the segment cannot follow the run.
+  const Draws t(DeviceClass::AppleTile, "t.pool_shared", true, Answer::Publish);
+  const Instantiated& tile = t.in;
+  ASSERT_FALSE(tile.instance);
+  EXPECT_NE(tile.error.find("run of render passes"), std::string::npos) << tile.error;
+  EXPECT_NE(tile.error.find("'run'"), std::string::npos) << tile.error;
+  EXPECT_NE(tile.error.find("t.pool_shared"), std::string::npos) << tile.error;
+  const Draws c(DeviceClass::VulkanCore, "t.pool_shared", true, Answer::Publish);
+  const Instantiated& core = c.in;
+  EXPECT_TRUE(core.instance) << core.error;
+}
+
 // ---- The verdict and the retry -----------------------------------------------------------------------------------
 
 const char* const kFill = "t.fill#0.t.rgba16.rgba";
@@ -435,6 +735,338 @@ TEST(Verdict, AnOverflowPrivateToTheFrameCarriesOnlyWhatWasWrittenBeforeIt) {
   ASSERT_EQ(again.size(), 1u) << e;
   EXPECT_EQ(all_completed(again), "");
   EXPECT_EQ(run.frames[0], frame);
+}
+
+// ---- A continued unit's CPU work ---------------------------------------------------------------------------------
+
+/// three_segments with t.stack writing a Stream slot from the CPU: its calls counted, its slot's bytes set by `bytes`
+/// (read each time the stack is sized). The tail pool overflows in the first run, so its unit is retried with the
+/// stack made again.
+struct StreamRetry {
+  std::shared_ptr<std::atomic<std::uint32_t>> calls = std::make_shared<std::atomic<std::uint32_t>>(0);
+  std::shared_ptr<std::atomic<std::uint64_t>> size = std::make_shared<std::atomic<std::uint64_t>>(4096);
+  std::shared_ptr<std::atomic<std::uint64_t>> reserve = std::make_shared<std::atomic<std::uint64_t>>(8192);
+  ExecOptions options() const {
+    ExecOptions o;
+    o.replace = [calls = calls, size = size, reserve = reserve](const std::string& kind) -> std::optional<Implementation> {
+      if (kind != "t.stack") return std::nullopt;
+      Implementation i = impl("t.stack", "t.stack", "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+        Fragment f;
+        f.slots = {bytes("uniforms", gpu::Memory::Stream)};
+        f.passes = {pass("add", gpu::PassKind::Compute,
+                         {use(SlotRef::input(0, SlotRef::kStep), gpu::Access::Read, kC),
+                          use(SlotRef::own(0), gpu::Access::Read, kC), use(SlotRef::output(), gpu::Access::Write, kC, 0, true)},
+                         Axis::Step)};
+        f.cpu = true;
+        return f;
+      });
+      i.exec.sizes = [size, reserve](const SizeContext&) {
+        Sizes s;
+        s.slots = {size->load()};
+        s.reserve = {reserve->load()};  // room for the retry's larger size, so the frame need not grow for it
+        return s;
+      };
+      i.exec.cpu = [calls](const CpuContext& c) {
+        ++*calls;
+        if (!c.stream[0].empty()) std::memset(c.stream[0].data(), 0x5A, c.stream[0].size());
+      };
+      return i;
+    };
+    return o;
+  }
+};
+
+TEST(Prepare, AnUnchangedWorkOfAContinuedUnitMakesNoCpuCall) {
+  StreamRetry s;
+  World w(false, DeviceClass::VulkanCore, s.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const std::int64_t uniforms = slot_of(u, "t.stack#3.uniforms");
+  ASSERT_GE(uniforms, 0) << in.instance->print();
+  const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
+  ASSERT_EQ(second.segment, 1u);
+
+  Runner run(*w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 500));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  EXPECT_EQ(*s.calls, 1u);
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  const Unit& r = rt.instance->units[0];
+  ASSERT_EQ(r.continues, std::optional<std::uint32_t>(0));
+  ASSERT_GE(slot_of(r, "t.stack#3.uniforms"), 0) << rt.instance->print();  // the stack is made again
+
+  // The retry's stack reads the region the first run's CPU call wrote, on the same frame: no second call.
+  run.before = nullptr;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+  EXPECT_EQ(*s.calls, 1u);
+  const gpu::SlotDecl& d = u.graph.slots[std::size_t(uniforms)];
+  const std::span<std::byte> region = run.frames[0]->stream(d.key, d.bytes);
+  ASSERT_GE(region.size(), d.bytes);
+  EXPECT_TRUE(std::all_of(region.begin(), region.begin() + std::ptrdiff_t(d.bytes),
+                          [](std::byte b) { return b == std::byte{0x5A}; }));
+}
+
+TEST(Prepare, AContinuedUnitsStreamSlotOfAChangedSizeIsRefusedByName) {
+  StreamRetry s;
+  World w(false, DeviceClass::VulkanCore, s.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
+  Runner run(*w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 500));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(*s.calls, 1u);
+
+  *s.size = 8192;  // the retry sizes the stack's stream slot larger than the region the frame holds under its key
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  run.before = nullptr;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+  EXPECT_TRUE(again.empty());
+  EXPECT_NE(e.find("t.stack#3.uniforms"), std::string::npos) << e;
+  EXPECT_NE(e.find("4096"), std::string::npos) << e;
+  EXPECT_NE(e.find("8192"), std::string::npos) << e;
+  EXPECT_EQ(*s.calls, 1u);  // refused, not written
+}
+
+TEST(Prepare, AContinuedUnitsWorkHandedOtherSizesIsRunAgain) {
+  StreamRetry s;
+  World w(false, DeviceClass::VulkanCore, s.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
+  Runner run(*w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 500));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(*s.calls, 1u);
+
+  // Same key and bytes, but the work's sizes (what its CPU call is handed, a capacity it may upload among them) differ:
+  // the region is written again.
+  *s.reserve = 6144;
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  run.before = nullptr;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+  EXPECT_EQ(*s.calls, 2u);
+}
+
+TEST(Prepare, AContinuedUnitWhoseLastAttemptSubmittedNothingWritesAgain) {
+  StreamRetry s;
+  World w(false, DeviceClass::VulkanCore, s.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
+  Runner run(*w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 500));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(*s.calls, 1u);
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  EXPECT_FALSE(rt.instance->units[0].written.empty());
+
+  // The retry is prepared (its regions may be rewritten, by another work when its pick changed) and submits nothing:
+  // the next retry does not know which work's bytes its regions hold, so it writes them again.
+  run.before = nullptr;
+  const std::vector<UnitOutcome> second_out = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(second_out.size(), 1u) << e;
+  ASSERT_EQ(*s.calls, 1u);
+  std::vector<UnitOutcome> none = second_out;
+  for (SegmentOutcome& o : none[0]) o.submitted = false;
+  const Instantiated unsure = retry(*rt.instance, none, ctx);
+  ASSERT_TRUE(unsure.instance) << unsure.error;
+  EXPECT_TRUE(unsure.instance->units[0].written.empty());
+  const std::vector<UnitOutcome> again = run.run(*unsure.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+  EXPECT_EQ(*s.calls, 2u);
+}
+
+TEST(Prepare, AUnitThatDoesNotContinueWritesItsStreamSlots) {
+  StreamRetry s;
+  World w(false, DeviceClass::VulkanCore, s.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  // Two frames' instances of the same graph, neither a retry: each makes its own call into a region of its own frame.
+  for (std::uint32_t k = 1; k <= 2; ++k) {
+    const Instantiated in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    ASSERT_FALSE(in.instance->units[0].continues);
+    Runner run(*w.td);
+    std::string e;
+    const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+    ASSERT_EQ(out.size(), 1u) << e;
+    EXPECT_EQ(all_completed(out), "");
+    EXPECT_EQ(*s.calls, k);
+    const Unit& u = in.instance->units[0];
+    const std::int64_t uniforms = slot_of(u, "t.stack#3.uniforms");
+    ASSERT_GE(uniforms, 0);
+    const gpu::SlotDecl& d = u.graph.slots[std::size_t(uniforms)];
+    const std::span<std::byte> region = run.frames[0]->stream(d.key, d.bytes);
+    ASSERT_GE(region.size(), d.bytes);
+    EXPECT_EQ(region[0], std::byte{0x5A});
+    run.release();
+  }
+}
+
+// ---- Demands from an earlier instance of the frame --------------------------------------------------------------
+
+/// The frame of three_segments under `pr`, run until its tail pool overflows (a demand of 1524 words) and retried:
+/// the retry, grown, as N4 would have it before it finds the grown retry cannot bind.
+struct Grown {
+  World w;
+  ResolvedPreset pr;
+  Graph g;
+  Planned p;
+  std::unique_ptr<FixedResolver> res;
+  InstanceContext ctx;
+  Instantiated first, retried;
+  explicit Grown(std::vector<std::pair<std::string, std::uint64_t>> tuning) {
+    pr = w.preset(tuning);
+    g = three_segments(*w.snapshot());
+    p = plan_of(g, pr, w.r);
+    if (!p.plan) return;
+    res = std::make_unique<FixedResolver>(w.td->device(), Answer::Keep);
+    ctx = w.context(g, p.canonical, *p.plan, pr, *res);
+    first = instantiate(ctx);
+    if (!first.instance) return;
+    const Unit& u = first.instance->units[0];
+    const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
+    Runner run(*w.td);
+    run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+      if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 500));
+    };
+    std::string e;
+    const std::vector<UnitOutcome> out = run.run(*first.instance, ctx, &e);
+    if (out.size() == 1) retried = retry(*first.instance, out, ctx);
+    run.release();
+  }
+};
+
+/// Each slot's bytes by its label.
+std::map<std::string, std::uint64_t> slot_bytes(const Unit& u) {
+  std::map<std::string, std::uint64_t> out;
+  for (std::size_t s = 0; s < u.graph.slots.size(); ++s) out[u.labels.slots[s]] = u.graph.slots[s].bytes;
+  return out;
+}
+
+TEST(Demands, AFreshInstanceIsSizedByTheDemandsItIsGivenWithCapacitiesOff) {
+  Grown f({{"capacities", 0}});
+  ASSERT_TRUE(f.p.plan) << f.p.error;
+  ASSERT_TRUE(f.first.instance) << f.first.error;
+  ASSERT_TRUE(f.retried.instance) << f.retried.error;
+  ASSERT_EQ(f.retried.instance->demands.size(), 1u);
+  const auto& [id, demand] = *f.retried.instance->demands.begin();
+  EXPECT_EQ(demand, 1524u);
+  // A table that learned less, which `capacities` off does not read anyway.
+  LocalCapacityTable table;
+  table.learn(id, 300);
+  InstanceContext ctx = f.ctx;
+  ctx.capacities = &table;
+  ctx.demands = f.retried.instance->demands;
+  const Instantiated fresh = instantiate(ctx);
+  ASSERT_TRUE(fresh.instance) << fresh.error;
+  const Unit& u = fresh.instance->units[0];
+  EXPECT_FALSE(u.continues);
+  const std::int64_t pool = slot_of(u, "t.pool#4.pool");
+  ASSERT_GE(pool, 0);
+  EXPECT_EQ(u.graph.slots[std::size_t(pool)].bytes, 4u * 1524);
+  // Every slot the grown retry has is the same size here; none is carried.
+  const std::map<std::string, std::uint64_t> grown = slot_bytes(f.retried.instance->units[0]), mine = slot_bytes(u);
+  for (const auto& [label, bytes] : grown) {
+    const auto it = mine.find(label);
+    ASSERT_NE(it, mine.end()) << label;
+    EXPECT_EQ(it->second, bytes) << label;
+  }
+  EXPECT_TRUE(carried(u).empty());
+  EXPECT_EQ(fresh.instance->demands, ctx.demands);
+  EXPECT_EQ(table.size(), 1u);  // not written at instantiation
+  EXPECT_EQ(table.get(id), std::optional<std::uint64_t>(300));
+}
+
+TEST(Demands, AGivenDemandIsUsedBeforeTheLearnedTable) {
+  Grown f({});
+  ASSERT_TRUE(f.retried.instance) << f.retried.error;
+  const auto& [id, demand] = *f.retried.instance->demands.begin();
+  LocalCapacityTable table;
+  table.learn(id, 300);
+  InstanceContext ctx = f.ctx;
+  ctx.capacities = &table;
+  const Instantiated learned = instantiate(ctx);
+  ASSERT_TRUE(learned.instance) << learned.error;
+  const std::int64_t at = slot_of(learned.instance->units[0], "t.pool#4.pool");
+  ASSERT_GE(at, 0);
+  EXPECT_EQ(learned.instance->units[0].graph.slots[std::size_t(at)].bytes, 4u * 300);
+  ctx.demands = {{id, demand}};
+  const Instantiated fresh = instantiate(ctx);
+  ASSERT_TRUE(fresh.instance) << fresh.error;
+  const std::int64_t pool = slot_of(fresh.instance->units[0], "t.pool#4.pool");
+  ASSERT_GE(pool, 0);
+  EXPECT_EQ(fresh.instance->units[0].graph.slots[std::size_t(pool)].bytes, 4u * 1524);
+}
+
+TEST(Demands, AnIdTheInstanceDoesNotHaveIsIgnored) {
+  Grown f({});
+  ASSERT_TRUE(f.first.instance) << f.first.error;
+  InstanceContext ctx = f.ctx;
+  ctx.demands = {{CapacityId{"t.absent", "t.absent", "pool", f.pr.key}, 99999}};
+  const Instantiated fresh = instantiate(ctx);
+  ASSERT_TRUE(fresh.instance) << fresh.error;
+  EXPECT_EQ(slot_bytes(fresh.instance->units[0]), slot_bytes(f.first.instance->units[0]));
+  EXPECT_EQ(fresh.instance->capacities, f.first.instance->capacities);
+  EXPECT_TRUE(fresh.instance->demands.empty());  // nothing for the caller to learn from it
 }
 
 TEST(Verdict, AProducersOverflowIsRejectedAndItsHostIsProducedAgain) {
@@ -1180,6 +1812,293 @@ TEST(Reads, AStoredProductOfAnotherDescriptionIsRefusedByName) {
   EXPECT_NE(no_size.error.find("no output size"), std::string::npos) << no_size.error;
 }
 
+
+// ---- Output kinds ----------------------------------------------------------------------------------------------
+
+// No output asked for is a legal ask: the frame unit starts from the picture, so a graph with no output root and no
+// cache write instantiates and produces the picture; with the ids root alone, too.
+TEST(OutputKinds, NoOutputStillProducesThePicture) {
+  World s(true);
+  for (bool ids : {false, true}) {
+    GraphBuilder b(*s.snapshot());
+    const std::array<float, 2> size{64, 64};
+    const NodeRef ov = b.add("engine.overlay2d", {Value::of(ir::blake3({})), Value::f32s(size)});
+    const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+                               {{Input::absent()}, {Input::of(ov)}});
+    b.picture(comp);
+    if (ids) b.root(RootKind::Ids, comp);
+    const BuildResult r = b.build();
+    ASSERT_TRUE(r.graph) << (r.errors.empty() ? "" : r.errors[0].to_string());
+    const ResolvedPreset pr = s.preset();
+    const Planned p = plan_of(*r.graph, pr, s.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver keep(s.td->device(), Answer::Keep);
+    const Instantiated in = instantiate(s.context(*r.graph, p.canonical, *p.plan, pr, keep));
+    ASSERT_TRUE(in.instance) << in.error;
+    const Unit& u = in.instance->units.back();
+    EXPECT_GE(slot_of(u, "t.picture."), 0) << "ids " << ids;
+    EXPECT_LT(slot_of(u, "t.readback8."), 0) << "ids " << ids;
+  }
+}
+
+// ---- Records: a table of records, read whole ---------------------------------------------------------------------
+
+ProductType records() { return {Domain::Data, Structure::Records, Coverage::None, {}}; }
+
+/// t.rec.make (stage 1: a table of `rows` records of 16 bytes, its size from Executable::outputs unless `unsized`, with a
+/// reach of `reach`), t.rec.use (stage 6: `in` and a Records `table`), the byte form t.records; with `make_form` and
+/// `use_forms` as the implementations' forms.
+struct RecordsWorld {
+  World w;
+  std::string error;  // the first registration refused
+  explicit RecordsWorld(std::string make_form = "t.records", std::vector<std::string> use_table = {},
+                        bool unsized = false, std::uint32_t reach = 0, std::uint32_t row_bytes = 16,
+                        std::uint32_t use_reach = 0) {
+    Component rows;
+    rows.name = "rows";
+    rows.kind = gpu::SlotKind::Bytes;
+    rows.record_bytes = 16;
+    w.r.add_form({"t.records", {rows}, "", false});
+    NodeKind make;
+    make.id = "t.rec.make";
+    make.stage = Stage::Data;
+    make.params = {u32("rows")};
+    make.output = fixed(records());
+    if (reach) {
+      make.reach = [reach](std::span<const Value>) { return reach; };
+      make.entity = EntityRule::Keep;
+    }
+    w.r.add_kind(std::move(make));
+    NodeKind use;
+    use.id = "t.rec.use";
+    use.stage = Stage::Frame;
+    use.inputs = {port("in", display()), port("table", records())};
+    use.output = as_port(0);
+    if (use_reach) {
+      use.reach = [use_reach](std::span<const Value>) { return use_reach; };
+      use.entity = EntityRule::Keep;
+    }
+    w.r.add_kind(std::move(use));
+    Implementation m = impl("t.rec.make", "t.rec.make", "", {make_form, "", {}}, generic);
+    if (!unsized)
+      m.exec.outputs = [row_bytes](const SizeContext& c) {
+        return std::vector<std::vector<std::uint64_t>>{{std::uint64_t(c.nodes[0]->params[0].u) * row_bytes}};
+      };
+    const auto add_one = [&](Implementation i) {
+      std::string e;
+      if (!w.r.add_implementation(std::move(i), &e) && error.empty()) error = e;
+    };
+    add_one(std::move(m));
+    if (error.empty()) line(w.r, "t.rec.make", {"t.rec.make"});
+    add_one(impl("t.rec.use", "t.rec.use", "", {"t.rgba16", "", {{}, use_table}}, generic));
+    if (error.find("t.rec.use") == std::string::npos) line(w.r, "t.rec.use", {"t.rec.use"});
+  }
+  /// fill -> use.in, make(rows) -> use.table; use is the picture, under an encode root.
+  BuildResult graph(std::uint32_t rows = 37) const {
+    GraphBuilder b(*w.snapshot());
+    const NodeRef use = b.add("t.rec.use", {}, {{Input::of(b.add("t.fill", den1()))}, {Input::of(b.add("t.rec.make", {Value::u32(rows)}))}});
+    b.picture(use);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(use)}}));
+    return b.build();
+  }
+};
+
+// A Records product is a byte slot whose size is its implementation's outputs, read whole by its consumer.
+TEST(Records, AProducerAndAConsumerLowerAndInstantiate) {
+  RecordsWorld rw;
+  ASSERT_EQ(rw.error, "");
+  const BuildResult b = rw.graph(37);
+  ASSERT_TRUE(b.graph) << (b.errors.empty() ? "" : b.errors[0].to_string());
+  const ResolvedPreset pr = rw.w.preset();
+  const Planned p = plan_of(*b.graph, pr, rw.w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  bool typed = false;
+  for (const PlanNode& n : p.plan->nodes)
+    if (n.shape.kind == "t.rec.make") typed = n.shape.type.structure == Structure::Records;
+  EXPECT_TRUE(typed);
+  FixedResolver keep(rw.w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(rw.w.context(*b.graph, p.canonical, *p.plan, pr, keep));
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units.back();
+  const std::int64_t s = slot_of(u, "t.records.rows");
+  ASSERT_GE(s, 0);
+  EXPECT_EQ(u.graph.slots[std::size_t(s)].kind, gpu::SlotKind::Bytes);
+  EXPECT_EQ(u.graph.slots[std::size_t(s)].bytes, 37u * 16u);
+}
+
+// T1 both ways, on structure alone (Data and no coverage on each side): a Records table into t.grade's Data/PerPixel
+// field port, and a Data/PerPixel field into a Records port.
+TEST(Records, ARecordsProductFeedsOnlyARecordsPortAndARecordsPortReadsOnlyRecords) {
+  RecordsWorld rw;
+  ASSERT_EQ(rw.error, "");
+  GraphBuilder a(*rw.w.snapshot());
+  const NodeRef t = a.add("t.grade", {Value::f32(1)},
+                          {{Input::of(a.add("t.fill", den1()))}, {Input::of(a.add("t.rec.make", {Value::u32(4)}))}});
+  a.picture(t);
+  a.root(RootKind::Output, a.add("t.encode", {}, {{Input::of(t)}}));
+  const BuildResult ra = a.build();
+  EXPECT_FALSE(ra.graph);
+  EXPECT_EQ(ra.rules(), (std::vector<std::string>{"T1"}));
+  GraphBuilder b(*rw.w.snapshot());
+  const NodeRef f = b.add("t.fill", den1());
+  const NodeRef u = b.add("t.rec.use", {}, {{Input::of(f)}, {Input::of(b.add("t.field", {Value::u32(1)}))}});
+  b.picture(u);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(u)}}));
+  const BuildResult rb = b.build();
+  EXPECT_FALSE(rb.graph);
+  EXPECT_EQ(rb.rules(), (std::vector<std::string>{"T1"}));
+}
+
+// A texture or surface form for Records is refused by name: on a port reading Records when the implementation is
+// registered; for a product of that structure when the plan is lowered (a kind's output type is a function of the
+// graph, so registration cannot know it).
+TEST(Records, ATextureOrSurfaceFormForRecordsIsRefusedByName) {
+  {
+    RecordsWorld rw("t.records", {"t.rgba16"});
+    EXPECT_NE(rw.error.find("t.rec.use"), std::string::npos) << rw.error;
+    EXPECT_NE(rw.error.find("'t.rgba16'"), std::string::npos) << rw.error;
+    EXPECT_NE(rw.error.find("Records"), std::string::npos) << rw.error;
+  }
+  {
+    RecordsWorld rw("t.records", {"t.records"});
+    EXPECT_EQ(rw.error, "") << "a byte form on a Records port is accepted";
+  }
+  for (const char* form : {"t.rgba16", "t.surface8"}) {
+    RecordsWorld rw(form);
+    ASSERT_EQ(rw.error, "") << form;
+    const BuildResult b = rw.graph();
+    ASSERT_TRUE(b.graph) << form;
+    const Planned p = plan_of(*b.graph, rw.w.preset(), rw.w.r);
+    EXPECT_FALSE(p.plan) << form;
+    EXPECT_NE(p.error.find("t.rec.make"), std::string::npos) << p.error;
+    EXPECT_NE(p.error.find(std::string("'") + form + "'"), std::string::npos) << p.error;
+    EXPECT_NE(p.error.find("Records"), std::string::npos) << p.error;
+  }
+}
+
+// No raster sizes a Records product: an implementation that gives no outputs for it is refused by name, where a
+// byte form of a raster product would take the raster's records.
+TEST(Records, ARecordsProductWithNoSizeIsRefusedByName) {
+  RecordsWorld rw("t.records", {}, true);
+  ASSERT_EQ(rw.error, "");
+  const BuildResult b = rw.graph();
+  ASSERT_TRUE(b.graph);
+  const ResolvedPreset pr = rw.w.preset();
+  const Planned p = plan_of(*b.graph, pr, rw.w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver keep(rw.w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(rw.w.context(*b.graph, p.canonical, *p.plan, pr, keep));
+  EXPECT_FALSE(in.instance);
+  EXPECT_NE(in.error.find("t.rec.make"), std::string::npos) << in.error;
+  EXPECT_NE(in.error.find("Records"), std::string::npos) << in.error;
+}
+
+// Reach is pixels of the output's raster: a node that writes Records has none, so a reach on it is refused (T11). On a
+// node that reads Records and writes a raster, reach bounds what it does to its raster inputs; the table is read whole
+// whatever the reach, so nothing refuses it there.
+TEST(Records, AReachOnANodeThatWritesRecordsIsRefused) {
+  RecordsWorld rw("t.records", {}, false, 2);
+  ASSERT_EQ(rw.error, "");
+  const BuildResult b = rw.graph();
+  EXPECT_FALSE(b.graph);
+  EXPECT_EQ(b.rules(), (std::vector<std::string>{"T11"}));
+}
+
+// A size that is no whole number of records is refused by name: a slot ending in part of a record could be published
+// and then not read back.
+TEST(Records, ARecordsSizeOfPartRecordsIsRefusedByName) {
+  RecordsWorld rw("t.records", {}, false, 0, 17);
+  ASSERT_EQ(rw.error, "");
+  const BuildResult b = rw.graph(3);
+  ASSERT_TRUE(b.graph);
+  const ResolvedPreset pr = rw.w.preset();
+  const Planned p = plan_of(*b.graph, pr, rw.w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver keep(rw.w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(rw.w.context(*b.graph, p.canonical, *p.plan, pr, keep));
+  EXPECT_FALSE(in.instance);
+  EXPECT_NE(in.error.find("51 bytes, which is no whole number of 16-byte records"), std::string::npos) << in.error;
+}
+
+// A node that reads Records and writes a raster may have reach (with its entity rule): it bounds what the node does to
+// its raster inputs, and the table is read whole. Such a node builds, lowers and instantiates.
+TEST(Records, ANodeThatReadsRecordsMayHaveReach) {
+  RecordsWorld rw("t.records", {}, false, 0, 16, 3);
+  ASSERT_EQ(rw.error, "");
+  const BuildResult b = rw.graph();
+  ASSERT_TRUE(b.graph) << (b.errors.empty() ? "" : b.errors[0].to_string());
+  const ResolvedPreset pr = rw.w.preset();
+  const Planned p = plan_of(*b.graph, pr, rw.w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver keep(rw.w.td->device(), Answer::Keep);
+  EXPECT_TRUE(instantiate(rw.w.context(*b.graph, p.canonical, *p.plan, pr, keep)).instance);
+}
+
+std::string all_errors(const BuildResult& r) {
+  std::string s;
+  for (const GraphError& e : r.errors) s += e.to_string() + "\n";
+  return s;
+}
+
+// T3 and T6 leave a table out: a kind turning a raster at half the frame's grid into a table (SrgbEncoded at stage 5,
+// so T2 and T5 hold) is neither a reduction of structure nor a read at another raster. A resampled port on a kind that
+// writes a table still wants a render-to-texture kind on its edge.
+TEST(Records, ATableFromARasterIsNoReductionAndReadsAtAnyRaster) {
+  Registry r;
+  register_test_kinds(r);
+  NodeKind src;
+  src.id = "t.rec.layer";
+  src.stage = Stage::Layer;
+  src.output = fixed({Domain::SrgbEncoded, Structure::PerPixel, Coverage::None, frame_raster(false, 2)});
+  ASSERT_TRUE(r.add_kind(std::move(src)));
+  NodeKind tab;
+  tab.id = "t.rec.tabulate";
+  tab.stage = Stage::Layer;
+  tab.inputs = {port("in", {Domain::SrgbEncoded, Structure::PerPixel, Coverage::None, {}})};
+  tab.output = fixed({Domain::SrgbEncoded, Structure::Records, Coverage::None, {}});
+  ASSERT_TRUE(r.add_kind(std::move(tab)));
+  NodeKind res;
+  res.id = "t.rec.resampled";
+  res.stage = Stage::Data;
+  PortDecl in = port("in", data());
+  in.resampled = true;
+  res.inputs = {in};
+  res.output = fixed(records());
+  ASSERT_TRUE(r.add_kind(std::move(res)));
+  const auto snap = r.freeze();
+  GraphBuilder b(*snap);
+  const NodeRef t = b.add("t.rec.tabulate", {}, {{Input::of(b.add("t.rec.layer", {}))}});
+  const NodeRef s = b.add("t.rec.resampled", {}, {{Input::of(b.add("t.field", {Value::u32(1)}))}});
+  const NodeRef f = b.add("t.fill", den1());
+  b.picture(f);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(f)}}));
+  b.root(RootKind::Ids, t);  // two roots on the tables, refused under "roots" (no ids port), so that both are built
+  b.root(RootKind::Ids, s);
+  const BuildResult r6 = b.build();
+  ASSERT_EQ(r6.errors.size(), 1u) << all_errors(r6);
+  EXPECT_EQ(r6.errors[0].rule, "T6") << all_errors(r6);
+  EXPECT_NE(r6.errors[0].to_string().find("t.rec.resampled"), std::string::npos) << all_errors(r6);
+}
+
+// A Records port declares no raster, coverage or resampling: none applies to a table.
+TEST(Records, ARecordsPortWithARasterCoverageOrResamplingIsNotRegistered) {
+  for (int k = 0; k < 3; ++k) {
+    Registry r;
+    NodeKind use;
+    use.id = "t.rec.bad";
+    use.stage = Stage::Frame;
+    PortDecl table = port("table", records());
+    if (k == 0) table.raster = frame_raster();
+    if (k == 1) table.coverage = Coverage::Overlay;
+    if (k == 2) table.resampled = true;
+    use.inputs = {port("in", display()), table};
+    use.output = as_port(0);
+    std::string e;
+    EXPECT_FALSE(r.add_kind(std::move(use), &e)) << k;
+    EXPECT_NE(e.find("'table'"), std::string::npos) << e;
+    EXPECT_NE(e.find("Records"), std::string::npos) << e;
+  }
+}
 
 // ---- The layer's threading model (M3, part 1) -------------------------------------------------------------------
 
@@ -2387,6 +3306,1366 @@ TEST(IdsRead, ACompositeThatReadsAnUndeclaredElementsIdsIsRefusedByName) {
   EXPECT_TRUE(q.plan) << q.error;
   const Planned r = plan_of(built(today_3d(*bad.snapshot(), 8, false, false)), bad.preset({}, 8), bad.r);
   EXPECT_TRUE(r.plan) << r.error;
+}
+
+
+// ---- Sizing after the answer ------------------------------------------------------------------------------------
+// The instance lays a node's products out and asks for them from the form, the raster and the implementation's optional
+// `outputs`; an implementation's `sizes` runs once per work the instance records, after the resolver has answered.
+
+/// Counts the calls of `sizes`, by implementation or fused-form id, of a world built with its options.
+struct SizeCounts {
+  std::shared_ptr<std::map<std::string, int>> calls = std::make_shared<std::map<std::string, int>>();
+  ExecOptions options(ExecOptions o = {}) const {
+    o.wrap = [c = calls](const std::string& id, Executable& x) {
+      x.sizes = [c, id, inner = x.sizes](const SizeContext& sc) {
+        ++(*c)[id];
+        return inner ? inner(sc) : Sizes{};
+      };
+    };
+    return o;
+  }
+  int operator[](const std::string& id) const {
+    auto it = calls->find(id);
+    return it == calls->end() ? 0 : it->second;
+  }
+  void reset() const { calls->clear(); }
+};
+
+/// A capacity table that counts its lookups, by kind.
+class CountingTable final : public CapacityTable {
+ public:
+  std::optional<std::uint64_t> get(const CapacityId& id) const override {
+    ++gets[id.kind];
+    return inner.get(id);
+  }
+  void learn(const CapacityId& id, std::uint64_t demand) override { inner.learn(id, demand); }
+  mutable std::map<std::string, int> gets;
+  LocalCapacityTable inner;
+};
+
+TEST(Sizing, AHitIsNeverSizedAndItsCapacitiesAreNeverLookedUp) {
+  // fill -> pool (shared, judged on its capacity "pool") -> blur (the picture) -> encode.
+  for (Answer a : {Answer::Read, Answer::Keep, Answer::Publish}) {
+    SizeCounts n;
+    World w(false, DeviceClass::VulkanCore, n.options());
+    const ResolvedPreset pr = w.preset();
+    const Graph g = chain(*w.snapshot(), {{"t.pool_shared", seed(1)}, {"t.blur", amount(1)}});
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), a);
+    CountingTable table;
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res, nullptr, &table));
+    ASSERT_TRUE(in.instance) << name(a) << ": " << in.error;
+    const int want = a == Answer::Read ? 0 : 1;
+    EXPECT_EQ(n["t.pool_shared"], want) << name(a);
+    EXPECT_EQ(table.gets["t.pool_shared"], want) << name(a);
+    EXPECT_EQ(n["t.fill"], want) << name(a);  // under the hit, or produced once
+    EXPECT_EQ(n["t.blur"], 1) << name(a);
+    EXPECT_EQ(n["t.encode"], 1) << name(a);
+  }
+}
+
+TEST(Sizing, ANodeWhoseIdsAreDemandedIsSizedOncePerWorkThatWritesIt) {
+  // fill -> ids_shared (A) -> blur (the picture) -> encode, with an ids root on A. Kept: A's work writes its ids, sized
+  // once. Read: only A's shadow production is, once (and the fill's, which it reads). Published: A's producer and the
+  // frame's shadow production, once each.
+  for (Answer a : {Answer::Read, Answer::Keep, Answer::Publish}) {
+    SizeCounts n;
+    World w(false, DeviceClass::VulkanCore, n.options());
+    const ResolvedPreset pr = w.preset();
+    GraphBuilder b(*w.snapshot());
+    const NodeRef f = b.add("t.fill", den1());
+    const NodeRef ids = b.add("t.ids_shared", tint(0.3f), {{Input::of(f)}});
+    const NodeRef bl = b.add("t.blur", amount(1), {{Input::of(ids)}});
+    b.picture(bl);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(bl)}}));
+    b.root(RootKind::Ids, ids);
+    const Graph g = built(b.build());
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), a);
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+    ASSERT_TRUE(in.instance) << name(a) << ": " << in.error;
+    EXPECT_EQ(n["t.ids_shared"], a == Answer::Publish ? 2 : 1) << name(a);
+    EXPECT_EQ(n["t.fill"], a == Answer::Publish ? 2 : 1) << name(a);
+  }
+}
+
+TEST(Sizing, AHashAskedAgainIsSizedByItsProducerAloneAndAgainOnceEvicted) {
+  // fill -> tint (shared) -> blur -> encode, three times against one resolver: the first publishes the tint, the second
+  // reads it, the third, after it was evicted, publishes it again.
+  SizeCounts n;
+  World w(false, DeviceClass::VulkanCore, n.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.2f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  std::uint32_t q = 0;
+  for (const PlanNode& pn : p.plan->nodes)
+    if (pn.shape.kind == "t.tint_shared") q = *pn.main;
+  LocalResolver res(w.td->device(), w.td->device().derivedBudget());
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  std::string e;
+
+  const Instantiated first = instantiate(ctx);
+  ASSERT_TRUE(first.instance) << first.error;
+  EXPECT_EQ(first.instance->answers[q].answer, Answer::Publish);
+  EXPECT_EQ(n["t.tint_shared"], 1);
+  Runner run(*w.td);
+  ASSERT_FALSE(run.run(*first.instance, ctx, &e).empty()) << e;
+  run.release();
+
+  const Instantiated second = instantiate(ctx);
+  ASSERT_TRUE(second.instance) << second.error;
+  EXPECT_EQ(second.instance->answers[q].answer, Answer::Read);
+  EXPECT_EQ(n["t.tint_shared"], 1);  // the second asked and read it: not sized
+  EXPECT_EQ(n["t.fill"], 1);
+
+  res.forget(first.instance->answers[q].key);
+  const Instantiated third = instantiate(ctx);
+  ASSERT_TRUE(third.instance) << third.error;
+  EXPECT_EQ(third.instance->answers[q].answer, Answer::Publish);
+  EXPECT_EQ(n["t.tint_shared"], 2);
+  EXPECT_EQ(n["t.fill"], 2);
+  Runner again(*w.td);
+  const std::vector<UnitOutcome> out = again.run(*third.instance, ctx, &e);
+  ASSERT_FALSE(out.empty()) << e;
+  EXPECT_EQ(all_completed(out), "");
+  again.release();
+}
+
+TEST(Sizing, ARetrySizesWhatItProducesAgainFromTheDemand) {
+  SizeCounts n;
+  World w(false, DeviceClass::VulkanCore, n.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.pool_shared", seed(1)}, {"t.offset", amount(0.5f)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Publish);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  EXPECT_EQ(n["t.pool_shared"], 1);
+  const Unit& producer = in.instance->units[0];
+  ASSERT_EQ(producer.kind, Unit::Kind::Producer);
+  ASSERT_EQ(producer.judged.size(), 1u);
+  Runner run(*w.td);
+  run.pipelined = true;  // the host's segments are in flight when the producer's is judged
+  run.before = [&](std::uint32_t ui, std::uint32_t seg, gpu::Recording& rec) {
+    if (ui == 0 && seg == 0) run.words(rec, producer.judged[0].readbacks[0], over(1024, 1));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 2u) << e;
+  ASSERT_TRUE(out[0][0].verdict.retry);
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  EXPECT_EQ(n["t.pool_shared"], 2);  // produced again: sized again, from the demand
+  std::uint32_t v = 0;
+  for (std::uint32_t i = 0; i < p.plan->nodes.size(); ++i)
+    if (p.plan->nodes[i].shape.kind == "t.pool_shared") v = i;
+  const std::int64_t pool = slot_of(rt.instance->units[0], "t.pool_shared#" + std::to_string(v) + ".pool");
+  ASSERT_GE(pool, 0);
+  EXPECT_EQ(rt.instance->units[0].graph.slots[std::size_t(pool)].bytes, 4u * 1025);
+  run.release();
+}
+
+TEST(Sizing, ATakenChainIsSizedOnceAsItsFusedFormAndItsLinksNever) {
+  SizeCounts n;
+  World w(false, DeviceClass::VulkanCore, n.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.2f)}, {"t.offset", amount(0.5f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+  ASSERT_TRUE(in.instance) << in.error;
+  const Instance& I = *in.instance;
+  ASSERT_FALSE(I.chains.empty());
+  std::set<std::uint32_t> linked;
+  for (std::uint32_t c : I.chains) {
+    const PlanChain& ch = p.plan->chains[c];
+    EXPECT_EQ(n[ch.id], 1) << ch.id;
+    linked.insert(ch.nodes.begin(), ch.nodes.end());
+  }
+  for (std::uint32_t v = 0; v < p.plan->nodes.size(); ++v) {
+    const PlanNode& pn = p.plan->nodes[v];
+    EXPECT_EQ(n[pn.members[I.picks[v]]], linked.count(v) ? 0 : 1) << "node " << v << " (" << pn.shape.kind << ")";
+  }
+}
+
+TEST(Sizing, ANodeThatCannotBeSizedFailsTheFrameOnlyWhereItIsProduced) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint_shared") return std::nullopt;
+    Implementation i = impl("t.tint_shared", "t.tint_shared", "", {"t.rgba16", "", {}}, generic);
+    i.exec.sizes = [](const SizeContext&) {
+      Sizes s;
+      s.error = "its pool is past every slot";
+      return s;
+    };
+    return i;
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.2f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  for (Answer a : {Answer::Read, Answer::Keep, Answer::Publish}) {
+    FixedResolver res(w.td->device(), a);
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+    if (a == Answer::Read) {
+      EXPECT_TRUE(in.instance) << in.error;
+      continue;
+    }
+    EXPECT_FALSE(in.instance) << name(a);
+    EXPECT_NE(in.error.find("(t.tint_shared), implementation 't.tint_shared' cannot be sized: its pool is past every slot"),
+              std::string::npos)
+        << name(a) << ": " << in.error;
+  }
+}
+
+TEST(Sizing, AHitIsNeverSizedWhereItsImplementationLaysItsOutputsOut) {
+  // The tint (shared) declares `outputs`, as the overlay's implementation will: read, its layout is asked for and it is
+  // never sized; kept or published, it is sized once.
+  for (Answer a : {Answer::Read, Answer::Keep, Answer::Publish}) {
+    auto outputs = std::make_shared<int>(0), sizes = std::make_shared<int>(0);
+    ExecOptions o;
+    o.replace = [&](const std::string& kind) -> std::optional<Implementation> {
+      if (kind != "t.tint_shared") return std::nullopt;
+      Implementation i = impl("t.tint_shared", "t.tint_shared", "", {"t.rgba16", "", {}}, generic);
+      i.exec.outputs = [outputs](const SizeContext&) {
+        ++*outputs;
+        return std::vector<std::vector<std::uint64_t>>{{0}};
+      };
+      i.exec.sizes = [sizes](const SizeContext&) {
+        ++*sizes;
+        return Sizes{};
+      };
+      return i;
+    };
+    World w(false, DeviceClass::VulkanCore, o);
+    const ResolvedPreset pr = w.preset();
+    const Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.2f)}, {"t.blur", amount(1)}});
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), a);
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+    ASSERT_TRUE(in.instance) << name(a) << ": " << in.error;
+    EXPECT_EQ(*outputs, 1) << name(a);  // its layout, before the ask
+    EXPECT_EQ(*sizes, a == Answer::Read ? 0 : 1) << name(a);
+  }
+}
+
+TEST(Sizing, AHitsRequestIsLaidOutFromItsOutputsAndLearnedCapacity) {
+  // The 3D view's store is a byte component its implementation lays out from its learned capacity: read, the view is
+  // asked for with this frame's layout of it, 4000 records of 64 bytes in 4 parts, and is not sized.
+  SplitWorld s;
+  ASSERT_TRUE(s.p.plan) << s.p.error;
+  CountingTable table;
+  {
+    FixedResolver probe(s.w.td->device(), Answer::Keep);
+    const Instantiated in = instantiate(s.w.context(s.g, s.p.canonical, *s.p.plan, s.pr, probe));
+    ASSERT_TRUE(in.instance) << in.error;
+    for (const CapacityId& id : in.instance->capacities)
+      if (id.kind == "engine.view3d" && id.role == "store") table.learn(id, 4000);
+  }
+  FixedResolver res(s.w.td->device(), Answer::Read);
+  const Instantiated in = instantiate(s.w.context(s.g, s.p.canonical, *s.p.plan, s.pr, res, nullptr, &table));
+  ASSERT_TRUE(in.instance) << in.error;
+  const ir::Hash key = in.instance->answers[s.q].key;
+  const auto it = std::find_if(res.asked.begin(), res.asked.end(), [&](const ProductRequest& r) { return r.key == key; });
+  ASSERT_NE(it, res.asked.end());
+  ASSERT_EQ(it->split.size(), 5u);
+  EXPECT_EQ(it->split[4], 4u);
+  std::uint64_t store = 0;
+  for (std::size_t k = 4; k < it->components.size(); ++k) store += it->components[k].bytes;
+  EXPECT_EQ(store, 4000u * 64);
+  EXPECT_GT(table.gets["engine.view3d"], 0);  // its layout reads the capacity
+}
+
+
+// ---- What CPU work is handed of its outputs ---------------------------------------------------------------------
+// Sizes::output_bytes: the bytes the instance laid out for a work's products, after learned capacities and demands. A
+// view whose stream data embeds its store's capacity (as Tier 1's report does) is run again when only that grew.
+
+/// The stand-ins with CPU work on the 3D view (its uniforms, a Stream slot, take its store's laid-out size) and on the
+/// composite (its uniforms, unchanged by any capacity): each call recorded with what it was handed.
+struct ViewCpu {
+  struct Call {
+    std::string implementation;
+    std::uint32_t step = 0;  // the view's step selector (the composite: none)
+    std::vector<std::vector<std::uint64_t>> output_bytes;
+  };
+  static constexpr std::uint32_t kNoStep = ~0u;
+  std::shared_ptr<std::vector<Call>> calls = std::make_shared<std::vector<Call>>();
+  ExecOptions options() const {
+    ExecOptions o;
+    o.wrap = [calls = calls](const std::string& id, Executable& x) {
+      if (id != "standin.abuf" && id != "standin.composite") return;
+      x.plan = [inner = x.plan](std::span<const NodeShape> s, const PlanContext& c) {
+        Fragment f = inner(s, c);
+        f.cpu = true;
+        return f;
+      };
+      x.cpu = [calls, id](const CpuContext& c) {
+        const bool view = id == "standin.abuf";
+        calls->push_back({id, view ? c.nodes.front()->params[2].u : kNoStep, c.sizes.output_bytes});
+        if (c.stream.empty() || c.stream[0].size() < sizeof(std::uint64_t)) return;
+        const std::uint64_t store = view && !c.sizes.output_bytes.empty() && c.sizes.output_bytes[0].size() > 4
+                                        ? c.sizes.output_bytes[0][4]
+                                        : 0;
+        std::memcpy(c.stream[0].data(), &store, sizeof store);
+      };
+    };
+    return o;
+  }
+  std::vector<Call> of(const std::string& implementation, std::size_t from = 0) const {
+    std::vector<Call> out;
+    for (std::size_t k = from; k < calls->size(); ++k)
+      if ((*calls)[k].implementation == implementation) out.push_back((*calls)[k]);
+    return out;
+  }
+};
+
+/// The bytes of a unit's slots for a view's store (its parts summed), by the view's canonical node; the shadow's apart.
+std::uint64_t store_bytes(const Unit& u, std::uint32_t view) {
+  const std::string label = "engine.view3d#" + std::to_string(view) + ".y10.v1.store";
+  std::uint64_t total = 0;
+  for (std::size_t s = 0; s < u.labels.slots.size(); ++s)
+    if (u.labels.slots[s].find(label) != std::string::npos) total += u.graph.slots[s].bytes;
+  return total;
+}
+
+/// The views of a unit's works (not shadow productions), by step: their work index.
+std::map<std::uint32_t, std::uint32_t> view_works(const Instance& I, const Unit& u) {
+  std::map<std::uint32_t, std::uint32_t> out;
+  for (std::uint32_t w : u.works)
+    if (I.works[w].implementation == "standin.abuf" && !I.works[w].shadow) out[I.works[w].nodes.front()->params[2].u] = w;
+  return out;
+}
+
+/// A world of `steps` views over the stand-ins with ViewCpu's CPU work, its plan, and the frame's instance under Keep.
+struct ViewWorld {
+  ViewCpu cpu;
+  World w;
+  ResolvedPreset pr;
+  Graph g;
+  Planned p;
+  std::unique_ptr<FixedResolver> res;
+  ViewWorld(std::uint32_t steps, std::uint32_t extent = 64, std::vector<std::pair<std::string, std::uint64_t>> tuning = {})
+      : w(true, DeviceClass::VulkanCore, cpu.options()) {
+    w.width = w.height = extent;
+    pr = w.preset(tuning, steps);
+    g = views(*w.snapshot(), steps, {}, {}, false);
+    p = plan_of(g, pr, w.r);
+    res = std::make_unique<FixedResolver>(w.td->device(), Answer::Keep);
+  }
+  InstanceContext context(CapacityTable* t = nullptr) const { return w.context(g, p.canonical, *p.plan, pr, *res, nullptr, t); }
+  /// The judged segment of the view of step `k` in unit `u`, or null.
+  const JudgedSegment* judged(const Instance& I, const Unit& u, std::uint32_t k) const {
+    for (const JudgedSegment& j : u.judged)
+      if (I.works[j.work].implementation == "standin.abuf" && I.works[j.work].nodes.front()->params[2].u == k) return &j;
+    return nullptr;
+  }
+};
+
+TEST(OutputBytes, CpuWorkIsHandedTheBytesLaidOutAfterALearnedCapacity) {
+  // 160x160 under a 64 KiB slot limit with a learned store of 4000 records: the store is laid out in 4 parts, and the
+  // view's CPU work is handed their sum.
+  ViewWorld v(1, 160, {{"slot_bytes_limit", 65536}});
+  ASSERT_TRUE(v.p.plan) << v.p.error;
+  LocalCapacityTable table;
+  table.learn({"engine.view3d", "standin.abuf", "store", v.pr.key}, 4000);
+  const InstanceContext ctx = v.context(&table);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const std::map<std::uint32_t, std::uint32_t> views = view_works(*in.instance, u);
+  ASSERT_EQ(views.size(), 1u);
+  const Work& view = in.instance->works[views.at(0)];
+  EXPECT_EQ(store_bytes(u, view.node), 4000u * 64);
+  Runner run(*v.w.td);
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  const std::vector<ViewCpu::Call> calls = v.cpu.of("standin.abuf");
+  ASSERT_EQ(calls.size(), 1u);
+  const std::vector<std::vector<std::uint64_t>> want{{0, 0, 0, 0, 4000u * 64}, {}};
+  EXPECT_EQ(calls[0].output_bytes, want);
+  EXPECT_EQ(view.sizes.output_bytes, want);  // what record is handed too
+  const std::vector<ViewCpu::Call> composite = v.cpu.of("standin.composite");
+  ASSERT_EQ(composite.size(), 1u);
+  EXPECT_EQ(composite[0].output_bytes, (std::vector<std::vector<std::uint64_t>>{{0}, {}}));  // a texture
+  run.release();
+}
+
+TEST(OutputBytes, ARetryThatGrowsOnlyAnOutputCapacityMakesTheCpuCallWithTheDemand) {
+  ViewWorld v(1);
+  ASSERT_TRUE(v.p.plan) << v.p.error;
+  const InstanceContext ctx = v.context();
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const JudgedSegment* j = v.judged(*in.instance, u, 0);
+  ASSERT_TRUE(j) << in.instance->print();
+  Runner run(*v.w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == j->segment) run.words(rec, j->readbacks[1], over(1024, 500));  // the store's pool alone
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(v.cpu.of("standin.abuf").size(), 1u);
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  const Unit& r = rt.instance->units[0];
+  ASSERT_EQ(r.continues, std::optional<std::uint32_t>(0));
+  const std::map<std::uint32_t, std::uint32_t> before = view_works(*in.instance, u), after = view_works(*rt.instance, r);
+  ASSERT_EQ(after.size(), 1u);
+  const Work &was = in.instance->works[before.at(0)], &now = rt.instance->works[after.at(0)];
+  EXPECT_EQ(now.sizes.slots, was.sizes.slots);  // only the output grew
+  EXPECT_EQ(store_bytes(r, now.node), 1524u * 64);
+
+  const std::size_t first = v.cpu.calls->size();
+  run.before = nullptr;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+  const std::vector<ViewCpu::Call> calls = v.cpu.of("standin.abuf", first);
+  ASSERT_EQ(calls.size(), 1u);  // written again: its stream embeds the store's size
+  ASSERT_EQ(calls[0].output_bytes.size(), 2u);
+  EXPECT_EQ(calls[0].output_bytes[0][4], 1524u * 64);
+  run.release();
+}
+
+TEST(OutputBytes, ARetryThatChangesNothingStillSkipsTheCpuCall) {
+  // The view's segment fails (no demand): the retry makes the view and the composite again, handed all the same, so
+  // neither CPU call is made again.
+  ViewWorld v(1);
+  ASSERT_TRUE(v.p.plan) << v.p.error;
+  const InstanceContext ctx = v.context();
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const JudgedSegment* j = v.judged(*in.instance, u, 0);
+  ASSERT_TRUE(j);
+  Runner run(*v.w.td);
+  run.fail = [&](std::uint32_t, std::uint32_t seg) { return seg == j->segment; };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  const std::size_t first = v.cpu.calls->size();
+  ASSERT_EQ(first, 2u);
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  ASSERT_EQ(view_works(*rt.instance, rt.instance->units[0]).size(), 1u);  // made again
+  run.fail = nullptr;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+  EXPECT_EQ(v.cpu.calls->size(), first);
+  run.release();
+}
+
+TEST(OutputBytes, OnlyAnOutputCapacityGrownRewritesEachViewMadeAgainAndSkipsTheUnchangedComposite) {
+  // Three steps; the store's pool of step 1's view overflows (its node pool fits). The retry makes again the views from
+  // that step on, each sized as before but for its store, and the composite, unchanged: each view made again is
+  // handed, and uploads, its grown store, which is what its unit lays out; the composite's call is skipped.
+  ViewWorld v(3);
+  ASSERT_TRUE(v.p.plan) << v.p.error;
+  const InstanceContext ctx = v.context();
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const JudgedSegment* j = v.judged(*in.instance, u, 1);
+  ASSERT_TRUE(j) << in.instance->print();
+  Runner run(*v.w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == j->segment) run.words(rec, j->readbacks[1], over(1024, 500));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(v.cpu.of("standin.abuf").size(), 3u);
+  ASSERT_EQ(v.cpu.of("standin.composite").size(), 1u);
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  const Unit& r = rt.instance->units[0];
+  const std::map<std::uint32_t, std::uint32_t> before = view_works(*in.instance, u), after = view_works(*rt.instance, r);
+  ASSERT_TRUE(after.count(1)) << rt.instance->print();
+  ASSERT_GE(after.size(), 2u) << rt.instance->print();  // a view that did not overflow is made again too
+  bool composite_again = false;
+  for (std::uint32_t w : r.works) composite_again |= rt.instance->works[w].implementation == "standin.composite";
+  ASSERT_TRUE(composite_again) << rt.instance->print();
+  for (const auto& [k, w] : after) {
+    EXPECT_EQ(rt.instance->works[w].sizes.slots, in.instance->works[before.at(k)].sizes.slots) << "step " << k;
+    EXPECT_EQ(store_bytes(r, rt.instance->works[w].node), 1524u * 64) << "step " << k;
+  }
+
+  const std::size_t first = v.cpu.calls->size();
+  run.before = nullptr;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+  std::set<std::uint32_t> rewritten;
+  for (const ViewCpu::Call& c : v.cpu.of("standin.abuf", first)) {
+    rewritten.insert(c.step);
+    ASSERT_EQ(c.output_bytes.size(), 2u);
+    EXPECT_EQ(c.output_bytes[0][4], store_bytes(r, rt.instance->works[after.at(c.step)].node)) << "step " << c.step;
+  }
+  std::set<std::uint32_t> made;
+  for (const auto& [k, w] : after) made.insert(k);
+  EXPECT_EQ(rewritten, made);
+  EXPECT_TRUE(v.cpu.of("standin.composite", first).empty());  // unchanged: skipped
+  run.release();
+}
+
+
+TEST(OutputBytes, AFusedFormIsHandedEachLinksIdsAndRunsAgainWhenOnlyAnEarlierLinksGrew) {
+  // fill -> ids_shared (A) -> ids_offset (B) -> blur -> encode, A and B fused by t.fuse.ids_shared_offset, which writes
+  // ids, with an ids root on A alone. A's ids hold a byte component ("hits", laid out from A's capacity), which only
+  // the per-link sizes show: the chain's own (B's) are the same at any size of A's. The chain's CPU work uploads it.
+  using Bytes = std::vector<std::vector<std::uint64_t>>;
+  struct Call {
+    Bytes output_bytes;
+    std::vector<Bytes> links;
+  };
+  auto calls = std::make_shared<std::vector<Call>>();
+  ExecOptions o;
+  o.fused_ids = true;
+  o.ids_bytes = true;
+  o.wrap = [calls](const std::string& id, Executable& x) {
+    if (id != "t.fuse.ids_shared_offset") return;
+    x.plan = [inner = x.plan](std::span<const NodeShape> s, const PlanContext& c) {
+      Fragment f = inner(s, c);
+      f.slots.push_back(bytes("uniforms", gpu::Memory::Stream));
+      f.passes[0].uses.push_back(use(SlotRef::own(std::uint32_t(f.slots.size() - 1)), gpu::Access::Read, kC));
+      f.cpu = true;
+      return f;
+    };
+    x.cpu = [calls](const CpuContext& c) {
+      calls->push_back({c.sizes.output_bytes, c.sizes.link_output_bytes});
+      const std::uint64_t hits = c.sizes.link_output_bytes.empty() ? 0 : c.sizes.link_output_bytes[0][1].back();
+      for (std::span<std::byte> r : c.stream)
+        if (r.size() >= sizeof hits) std::memcpy(r.data(), &hits, sizeof hits);
+    };
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  GraphBuilder b(*w.snapshot());
+  const NodeRef f = b.add("t.fill", den1());
+  const NodeRef a = b.add("t.ids_shared", tint(0.3f), {{Input::of(f)}});
+  const NodeRef off = b.add("t.ids_offset", amount(0.5f), {{Input::of(a)}});
+  const NodeRef bl = b.add("t.blur", amount(1), {{Input::of(off)}});
+  b.picture(bl);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(bl)}}));
+  b.root(RootKind::Ids, a);
+  const Graph g = built(b.build());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  std::uint32_t va = 0;
+  for (std::uint32_t i = 0; i < p.plan->nodes.size(); ++i)
+    if (p.plan->nodes[i].shape.kind == "t.ids_shared") va = i;
+  ASSERT_TRUE(p.plan->nodes[va].shape.ids);
+  LocalCapacityTable table;
+  const CapacityId hits{"t.ids_shared", "t.ids_shared", "hits", pr.key};
+  table.learn(hits, 1000);
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res, nullptr, &table);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Instance& I = *in.instance;
+  ASSERT_EQ(I.chains.size(), 1u) << I.print();
+  ASSERT_EQ(p.plan->chains[I.chains[0]].id, "t.fuse.ids_shared_offset");
+  const std::string a_hits = "t.ids_shared#" + std::to_string(va) + ".t.ids.hits.hits";
+  const auto laid_out = [&](const Unit& u) {
+    std::uint64_t total = 0;
+    for (std::size_t sl = 0; sl < u.labels.slots.size(); ++sl)
+      if (u.labels.slots[sl].find(a_hits) != std::string::npos) total += u.graph.slots[sl].bytes;
+    return total;
+  };
+  EXPECT_EQ(laid_out(I.units[0]), 4000u) << I.print();
+
+  Runner run(*w.td);
+  run.fail = [](std::uint32_t, std::uint32_t seg) { return seg == 0; };  // a retry, from the start
+  std::string e;
+  std::vector<UnitOutcome> out = run.run(I, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(calls->size(), 1u);
+  const Bytes b_link{{0}, {}};  // the chain's own, the last link's: its texture, no ids
+  EXPECT_EQ((*calls)[0].output_bytes, b_link);
+  // A's main product, inside the chain, is not written (empty); its ids are.
+  EXPECT_EQ((*calls)[0].links, (std::vector<Bytes>{{{}, {0, 4000}}, b_link}));
+
+  // A retry that changes nothing skips the chain's CPU call.
+  const Instantiated same = retry(I, out, ctx);
+  ASSERT_TRUE(same.instance) << same.error;
+  ASSERT_EQ(same.instance->chains.size(), 1u);
+  out = run.run(*same.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  EXPECT_EQ(calls->size(), 1u);
+
+  // A's capacity learned larger meanwhile: the next retry lays A's ids out larger, and the chain's call is made again.
+  table.learn(hits, 2000);
+  const Instantiated grown = retry(*same.instance, out, ctx);
+  ASSERT_TRUE(grown.instance) << grown.error;
+  ASSERT_EQ(grown.instance->chains.size(), 1u);
+  EXPECT_EQ(laid_out(grown.instance->units[0]), 8000u);
+  run.fail = nullptr;
+  out = run.run(*grown.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  EXPECT_EQ(all_completed(out), "");
+  ASSERT_EQ(calls->size(), 2u);
+  EXPECT_EQ((*calls)[1].output_bytes, b_link);
+  EXPECT_EQ((*calls)[1].links, (std::vector<Bytes>{{{}, {0, 8000}}, b_link}));
+  run.release();
+}
+
+
+// ---- A CPU model of a unit's passes (after the recycle row's, in recycle_test.cpp) --------------------------------
+//
+// The trace device runs no kernel, so bytes are computed here: every pass of a unit, in the unit's order, over its
+// slots. Each slot starts a run filled with poison that differs per run and per slot; a Stream slot holds what the CPU
+// writes there (a function of its key alone); a carried slot holds what the frame kept from the previous run, and a
+// carried slot the frame does not hold fails. A pass computes, per pixel of what it covers, each word it writes from
+// its node, template, repetition and the words it reads at that pixel, so a word read that no pass of the right run
+// wrote changes the result. An ids product's words reach only ids writes, as a pass's colour does not depend on whether
+// it also writes ids. Byte slots are read one word per pixel whatever their size, so a pool grown by a retry's demand
+// reads as the first fit's. After a run the frame holds what a retry may carry: the kept slots, and of a run its
+// overflow cut off only those last written before the cutoff (retry's rule; a slot carried in and not written here
+// stays). A carried slot the frame does not hold is recorded in `misses`.
+using ModelWords = std::vector<std::uint32_t>;
+
+std::uint32_t model_mix(std::uint32_t h, std::uint32_t v) {
+  h ^= v + 0x9E3779B9u + (h << 6) + (h >> 2);
+  h *= 0x85EBCA6Bu;
+  return h ^ (h >> 13);
+}
+
+struct PassModel {
+  const Plan* plan = nullptr;
+  std::map<std::uint64_t, ModelWords> frame;  // by slot key: what a retry of the last run may carry
+  std::uint32_t runs = 0;
+  std::vector<std::string> misses;  // the labels of carried slots the frame did not hold
+
+  static std::uint32_t per_pixel(const gpu::SlotDecl& d, std::uint64_t px) {
+    if (d.kind == gpu::SlotKind::Texture)
+      return std::uint32_t(gpu::textureBytes(d.texture) / (std::uint64_t(d.texture.width) * d.texture.height) / 4);
+    return d.bytes >= 4 * px ? 1 : 0;
+  }
+
+  /// Runs unit `ui` of `in`: every pass, or with a `cutoff` (the segment its overflow cut it at) the passes through
+  /// that segment, as the device ran them before the verdict.
+  void execute(const Instance& in, std::uint32_t ui, std::optional<std::uint32_t> cutoff = std::nullopt) {
+    const std::uint32_t upto = cutoff ? *cutoff + 1 : ~0u;
+    const Unit& u = in.units[ui];
+    const gpu::PassGraph& g = u.graph;
+    ++runs;
+    std::vector<ModelWords> mem(g.slots.size());
+    for (std::uint32_t s = 0; s < g.slots.size(); ++s) {
+      const gpu::SlotDecl& d = g.slots[s];
+      const std::uint64_t words = d.kind == gpu::SlotKind::Texture ? gpu::textureBytes(d.texture) / 4 : (d.bytes + 3) / 4;
+      if (d.carried) {
+        auto it = frame.find(d.key);
+        if (it == frame.end()) misses.push_back(u.labels.slots[s]);
+        if (it != frame.end()) {
+          mem[s] = it->second;
+          mem[s].resize(words, 0xC0FFEEu);
+          continue;
+        }
+      }
+      mem[s].resize(words);
+      const bool cpu = d.kind == gpu::SlotKind::Bytes && d.memory == gpu::Memory::Stream;
+      const std::uint32_t seed = cpu ? model_mix(0x57EAu, std::uint32_t(d.key)) : model_mix(model_mix(0xBAD0u, runs), s);
+      for (std::uint64_t i = 0; i < words; ++i) mem[s][i] = model_mix(seed, std::uint32_t(i));
+    }
+    std::uint32_t last_pass = std::uint32_t(g.passes.size());
+    if (upto < g.segments.size()) last_pass = g.lists[g.segments[upto].firstList].firstPass;
+    for (std::uint32_t pi = 0; pi < last_pass; ++pi) {
+      const PassSite& site = u.passes[pi];
+      if (site.kind != PassSite::Kind::Work) continue;
+      const gpu::PassDecl& pd = g.passes[pi];
+      const Work& work = in.works[site.work];
+      const PassTemplate& tmpl = work.fragment->passes[site.tmpl];
+      const std::uint64_t width = work.width, px = width * work.height;
+      std::uint64_t p0 = 0, p1 = px;
+      if (site.run >= 0) p0 = std::uint64_t(site.region.y) * width, p1 = std::uint64_t(site.region.y + site.region.height) * width;
+      struct Slot {
+        std::uint32_t slot, per;
+        bool reads, writes;
+        std::uint32_t use;
+        bool ids;
+      };
+      std::vector<Slot> slots;
+      for (std::uint32_t t = 0; t < tmpl.uses.size(); ++t) {
+        const UseTemplate& ut = tmpl.uses[t];
+        const gpu::Access acc = ut.accumulate ? (site.repetition ? gpu::Access::ReadWrite : gpu::Access::Write) : ut.access;
+        for (std::uint32_t k : site.uses[t]) {
+          const std::uint32_t s = g.uses[pd.firstUse + k].slot;
+          const bool ids = u.slots[s].role == SlotSite::Role::Product && plan->products[u.slots[s].index].port == Port::Ids;
+          slots.push_back({s, per_pixel(g.slots[s], px), acc != gpu::Access::Write, acc != gpu::Access::Read, t, ids});
+        }
+      }
+      for (std::uint64_t p = p0; p < p1; ++p) {
+        std::uint32_t h = model_mix(model_mix(model_mix(0x5EEDu, work.node), site.tmpl), site.repetition), hi = h;
+        for (const Slot& x : slots)
+          if (x.reads)
+            for (std::uint32_t w = 0; w < x.per; ++w) {
+              const std::uint32_t v = mem[x.slot][p * x.per + w];
+              if (!x.ids) h = model_mix(h, v);
+              hi = model_mix(hi, v);
+            }
+        for (const Slot& x : slots)
+          if (x.writes)
+            for (std::uint32_t w = 0; w < x.per; ++w)
+              mem[x.slot][p * x.per + w] = model_mix(model_mix(x.ids ? hi : h, x.use), w);
+      }
+    }
+    frame.clear();
+    for (std::uint32_t s = 0; s < g.slots.size(); ++s)
+      if (g.slots[s].kept && (!cutoff || u.slots[s].last_segment < std::int32_t(*cutoff)))
+        frame[g.slots[s].key] = std::move(mem[s]);
+  }
+};
+
+// ---- Carry through successive retries ------------------------------------------------------------------------------
+
+/// Today's 3D frame over the stand-ins at eight steps, its fold (engine.composite) reading four of each view's five
+/// pieces (all but its depth), as the real fold does; with `ids`, an ids root on the composite, written by the fold's
+/// first step from the first step's view's ids and the overlay's (the opening pick). Each attempt runs on the trace
+/// device, the test writing a judged view's readbacks as an overflow where it is asked to.
+struct Successive {
+  static constexpr std::uint32_t kSteps = 8;
+  static constexpr std::uint32_t kDepth = 3;  // the component of y10.v1 the fold does not read
+  /// An overflow at the view of `step`: its node pool (`store` false) or its store.
+  struct Over {
+    std::uint32_t step;
+    bool store = false;
+  };
+  struct Attempt {
+    std::uint32_t views = 0, shadows = 0;  // view works in the unit, and of them the shadow productions
+    std::optional<std::uint32_t> cutoff;   // the segment its overflow cut it at (none: the last attempt)
+    std::string print;
+  };
+
+  static ExecOptions options() {
+    ExecOptions o;
+    o.wrap = [](const std::string& id, Executable& x) {
+      if (id != "standin.composite") return;
+      x.sizes = [](const SizeContext& c) {  // the accumulator: four words per pixel (the CPU model folds through it)
+        Sizes z;
+        z.slots = {16, std::uint64_t(c.width) * c.height * 16};
+        return z;
+      };
+      // As the real fold's (render/regions, composite.cpp): one pass per step into its own accumulator, the picture
+      // written by the last; the first also writes the ids from the first step's elements (the opening pick).
+      x.plan = [](std::span<const NodeShape> s, const PlanContext&) {
+        constexpr gpu::Access R = gpu::Access::Read, W = gpu::Access::Write, RW = gpu::Access::ReadWrite;
+        const NodeShape& n = s[0];
+        const std::uint32_t steps = std::uint32_t(n.inputs[0].size());
+        Fragment f;
+        f.slots = {bytes("uniforms", gpu::Memory::Stream), bytes("runs")};
+        for (std::uint32_t k = 0; k < steps; ++k) {
+          const bool last = k + 1 == steps;
+          std::vector<UseTemplate> uses{use(SlotRef::own(0), R, kC)};
+          for (std::uint32_t c = 0; c < 5; ++c)
+            if (c != kDepth) uses.push_back(use(SlotRef::input(0, std::int32_t(k), c), R, kC));
+          uses.push_back(use(SlotRef::input(1, n.inputs[1].size() == 1 ? 0 : std::int32_t(k)), R, kC));
+          uses.push_back(use(SlotRef::own(1), !k ? W : last ? R : RW, kC));
+          if (last) uses.push_back(use(SlotRef::output(), W, kC));
+          if (!k && n.ids) {
+            uses.push_back(use(SlotRef::input(0, 0, SlotRef::kAll, Port::Ids), R, kC));
+            uses.push_back(use(SlotRef::input(1, 0, SlotRef::kAll, Port::Ids), R, kC));
+            uses.push_back(use(SlotRef::output(Port::Ids), W, kC));
+          }
+          f.passes.push_back(pass("compose." + std::to_string(k), gpu::PassKind::Compute, std::move(uses)));
+        }
+        return f;
+      };
+    };
+    return o;
+  }
+
+  World w{true, DeviceClass::VulkanCore, options()};
+  ResolvedPreset pr;
+  Graph g;
+  Planned p;
+  FixedResolver res{w.td->device(), Answer::Keep};
+  InstanceContext ctx;
+  Runner run{*w.td};
+  std::deque<Instantiated> made;  // every attempt's instance, kept while the runner's recordings name them
+  std::vector<Attempt> attempts;
+  /// Per piece attempt `from` kept of a product asked to be followed (go): its slot's declaration there.
+  std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, gpu::SlotDecl> kept_first;
+  std::string error;
+
+  explicit Successive(bool ids) {
+    pr = w.preset({}, kSteps);
+    g = views(*w.snapshot(), kSteps, {}, {}, ids);
+    p = plan_of(g, pr, w.r);
+    if (p.plan) ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  }
+  ~Successive() { run.release(); }
+
+  std::string kind(const Instance&, const Work& x) const { return p.plan->nodes[x.node].shape.kind; }
+  std::uint32_t step(const Work& x) const { return x.nodes.front()->params[2].u; }
+  /// The view node of a step.
+  std::uint32_t view(std::uint32_t s) const {
+    for (std::uint32_t v = 0; v < p.plan->nodes.size(); ++v)
+      if (p.plan->nodes[v].shape.kind == "engine.view3d" && g.nodes()[p.canonical.graph_node[v]].params[2].u == s) return v;
+    ADD_FAILURE() << "no view at step " << s;
+    return 0;
+  }
+  /// The node of a kind (one such node).
+  std::uint32_t node(const std::string& k) const {
+    for (std::uint32_t v = 0; v < p.plan->nodes.size(); ++v)
+      if (p.plan->nodes[v].shape.kind == k) return v;
+    ADD_FAILURE() << "no " << k;
+    return 0;
+  }
+  /// A unit's slots of a product's pieces (not a shadow's), by (component, part).
+  static std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> pieces(const Unit& u, std::uint32_t q) {
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> out;
+    for (std::uint32_t s = 0; s < u.slots.size(); ++s)
+      if (u.slots[s].role == SlotSite::Role::Product && !u.slots[s].shadow && u.slots[s].index == q)
+        out[{u.slots[s].component, u.slots[s].part}] = s;
+    return out;
+  }
+  /// A unit's print line of the slot labelled `label` exactly, or "".
+  static std::string line_of(const std::string& print, const std::string& label) {
+    std::size_t at = 0;
+    while ((at = print.find(" " + label + " ", at)) != std::string::npos) {
+      const std::size_t b = print.rfind('\n', at) + 1, e = print.find('\n', at);
+      const std::string l = print.substr(b, e - b);
+      if (l.rfind("  slot ", 0) == 0) return l;
+      at = e;
+    }
+    return {};
+  }
+
+  /// Runs the first attempt and a retry after each overflow of `overs` in turn, recording each attempt's views, and of
+  /// attempt `from` (0: the first) the pieces of `mark`'s products it kept.
+  void go(const std::vector<Over>& overs, const std::vector<std::uint32_t>& mark, std::size_t from = 0) {
+    ASSERT_TRUE(p.plan) << p.error;
+    made.push_back(instantiate(ctx));
+    for (std::size_t a = 0;; ++a) {
+      SCOPED_TRACE("attempt " + std::to_string(a + 1));
+      const Instantiated& cur = made.back();
+      ASSERT_TRUE(cur.instance) << cur.error;
+      const Instance& in = *cur.instance;
+      ASSERT_EQ(in.units.size(), 1u) << in.print();
+      const Unit& u = in.units[0];
+      Attempt at;
+      at.print = in.print();
+      for (std::uint32_t x : u.works)
+        if (kind(in, in.works[x]) == "engine.view3d") {
+          ++at.views;
+          at.shadows += in.works[x].shadow;
+        }
+      attempts.push_back(at);
+      const JudgedSegment* hit = nullptr;
+      if (a < overs.size()) {
+        for (const JudgedSegment& j : u.judged)
+          if (kind(in, in.works[j.work]) == "engine.view3d" && step(in.works[j.work]) == overs[a].step) hit = &j;
+        ASSERT_TRUE(hit) << "no judged view at step " << overs[a].step << "\n" << at.print;
+      }
+      run.before = [&, hit, store = a < overs.size() && overs[a].store](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+        if (hit && seg == hit->segment) run.words(rec, hit->readbacks[store ? 1 : 0], over(1024, 4096));
+      };
+      std::vector<UnitOutcome> out = run.run(in, ctx, &error);
+      ASSERT_EQ(out.size(), 1u) << error;
+      if (a == from)
+        for (std::uint32_t q : mark)
+          for (const auto& [piece, sl] : pieces(u, q))
+            if (u.graph.slots[sl].kept) kept_first[{q, piece.first, piece.second}] = u.graph.slots[sl];
+      if (a == overs.size()) {
+        EXPECT_EQ(all_completed(out), "");
+        return;
+      }
+      ASSERT_TRUE(cutoff(out[0])) << "attempt " << a + 1 << " fit";
+      ASSERT_EQ(*cutoff(out[0]), hit->segment);
+      attempts.back().cutoff = hit->segment;
+      made.push_back(retry(in, out, ctx));
+    }
+  }
+
+  /// Whether attempt `a`'s unit has a slot of product `q` (not a shadow's), and whether every such slot is carried.
+  bool slotted(std::size_t a, std::uint32_t q) const { return !pieces(made[a].instance->units[0], q).empty(); }
+  bool carried_whole(std::size_t a, std::uint32_t q) const {
+    const Unit& u = made[a].instance->units[0];
+    const auto in = pieces(u, q);
+    if (in.empty()) return false;
+    for (const auto& [piece, sl] : in)
+      if (!u.graph.slots[sl].carried) return false;
+    return true;
+  }
+  /// Byte equality at zero tolerance on the CPU model: the first fit run whole against the attempts run in turn on
+  /// one frame (each through its overflowed segment, carrying on what it wrote before it), compared on every root
+  /// product's pieces (the output's, and the composite's ids when they are a root). The last attempt must hold the
+  /// first fit's root pieces exactly (no root dropped or added), and no attempt may carry a slot the frame did not
+  /// hold. What differs, or "".
+  std::string root_bytes_finding() const {
+    const Plan& P = *p.plan;
+    PassModel fit, replay;
+    fit.plan = replay.plan = &P;
+    fit.execute(*made[0].instance, 0);
+    for (std::size_t a = 0; a < attempts.size(); ++a) replay.execute(*made[a].instance, 0, attempts[a].cutoff);
+    std::string out;
+    for (const std::string& l : replay.misses) out += "carried slot " + l + ", which the frame does not hold; ";
+    // Root pieces by (product, component, part): their frame keys and labels.
+    using Piece = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>;
+    const auto roots = [&](const Unit& u) {
+      std::map<Piece, std::pair<std::uint64_t, std::string>> r;
+      for (std::uint32_t sl = 0; sl < u.slots.size(); ++sl) {
+        const SlotSite& site = u.slots[sl];
+        if (site.role != SlotSite::Role::Product || site.shadow || !P.products[site.index].root) continue;
+        if (u.graph.slots[sl].own != gpu::Ownership::FrameLocal) continue;
+        r[{site.index, site.component, site.part}] = {u.graph.slots[sl].key, u.labels.slots[sl]};
+      }
+      return r;
+    };
+    const auto first = roots(made[0].instance->units[0]), last = roots(made.back().instance->units[0]);
+    if (first.empty()) out += "the first fit holds no root piece; ";
+    for (const auto& [piece, kl] : first)
+      if (!last.count(piece)) out += "root piece " + kl.second + " is not in the last attempt; ";
+    for (const auto& [piece, kl] : last)
+      if (!first.count(piece)) out += "root piece " + kl.second + " is not in the first fit; ";
+    for (const auto& [piece, kl] : first) {
+      const auto it = last.find(piece);
+      if (it == last.end()) continue;
+      const auto x = fit.frame.find(kl.first), y = replay.frame.find(it->second.first);
+      if (x == fit.frame.end() || y == replay.frame.end()) {
+        out += "root piece " + kl.second + " is not held after the " + (x == fit.frame.end() ? "first fit; " : "last attempt; ");
+        continue;
+      }
+      if (x->second.size() != y->second.size()) {
+        out += "root piece " + kl.second + " holds " + std::to_string(y->second.size()) + " words, not " +
+               std::to_string(x->second.size()) + "; ";
+        continue;
+      }
+      std::size_t differ = 0;
+      for (std::size_t i = 0; i < x->second.size(); ++i) differ += x->second[i] != y->second[i];
+      if (differ)
+        out += "root piece " + kl.second + ": " + std::to_string(differ) + " of " + std::to_string(x->second.size()) +
+               " words differ from the first fit's; ";
+    }
+    return out;
+  }
+  void same_root_bytes() const { EXPECT_EQ(root_bytes_finding(), ""); }
+
+  std::vector<std::uint32_t> views_per_attempt() const {
+    std::vector<std::uint32_t> out;
+    for (const Attempt& a : attempts) out.push_back(a.views);
+    return out;
+  }
+  /// The pieces of `q` attempt `from` kept (the first fit, unless go was told otherwise), as the last attempt holds them. The trace device computes nothing and
+  /// maps no Scratch or texture memory, so what is compared is what makes the bytes the first fit's: each piece is in
+  /// the last attempt carried, at the first attempt's frame key and declaration (kind, size, extent), and no pass of the
+  /// last attempt writes it.
+  void same_bytes(std::uint32_t q) {
+    const Unit& u = made.back().instance->units[0];
+    const auto in = pieces(u, q);
+    std::size_t n = 0;
+    for (const auto& [piece, first] : kept_first) {
+      if (std::get<0>(piece) != q) continue;
+      ++n;
+      auto it = in.find({std::get<1>(piece), std::get<2>(piece)});
+      ASSERT_NE(it, in.end()) << "product " << q << "'s piece " << std::get<1>(piece) << "." << std::get<2>(piece)
+                              << " is not in the last attempt";
+      const gpu::SlotDecl& d = u.graph.slots[it->second];
+      const std::string& label = u.labels.slots[it->second];
+      EXPECT_TRUE(d.carried) << label;
+      EXPECT_EQ(d.key, first.key) << label;
+      EXPECT_EQ(d.kind, first.kind) << label;
+      EXPECT_EQ(d.bytes, first.bytes) << label;
+      EXPECT_TRUE(d.texture == first.texture) << label;
+      for (const gpu::PassDecl& pd : u.graph.passes)
+        for (std::uint32_t k = 0; k < pd.useCount; ++k) {
+          const gpu::UseDecl& use = u.graph.uses[pd.firstUse + k];
+          EXPECT_FALSE(use.slot == it->second && use.access != gpu::Access::Read) << label << " is written again";
+        }
+    }
+    EXPECT_GT(n, 0u) << "product " << q << " was not kept by the attempt followed";
+  }
+};
+
+/// Two overflows of the view at one step, its node pool and then its store: the second retry carries every view before
+/// the step, which the first retry carried, as the first did. The fold reads four of a view's five pieces, so the
+/// first retry's unit holds the depth only by the carry rule (a product carried and referenced is slotted whole).
+TEST(Successive, TwoOverflowsAtOneStepCarryThePrefixBothTimes) {
+  for (std::uint32_t k : {0u, 3u, 7u}) {
+    SCOPED_TRACE("step " + std::to_string(k));
+    Successive s(false);
+    std::vector<std::uint32_t> mark;
+    for (std::uint32_t v = 0; v < k; ++v) mark.push_back(*s.p.plan->nodes[s.view(v)].main);
+    ASSERT_NO_FATAL_FAILURE(s.go({{k, false}, {k, true}}, mark));
+    std::cout << "[ successive ] step " << k << ": views";
+    for (std::uint32_t n : s.views_per_attempt()) std::cout << " " << n;
+    std::cout << "\n";
+    EXPECT_EQ(s.views_per_attempt(), (std::vector<std::uint32_t>{8, 8 - k, 8 - k}));
+    for (std::size_t a = 1; a < s.attempts.size(); ++a) {
+      EXPECT_EQ(s.attempts[a].shadows, 0u);
+      for (std::uint32_t v = 0; v < k; ++v) {
+        const std::string depth = "engine.view3d#" + std::to_string(s.view(v)) + ".y10.v1.depth";
+        const std::string l = Successive::line_of(s.attempts[a].print, depth);
+        EXPECT_NE(l.find(" carried kept "), std::string::npos) << "attempt " << a + 1 << ": '" << l << "'\n" << s.attempts[a].print;
+      }
+    }
+    for (std::uint32_t q : mark) ASSERT_NO_FATAL_FAILURE(s.same_bytes(q));
+    ASSERT_NO_FATAL_FAILURE(s.same_root_bytes());
+  }
+}
+
+/// Two overflows at different steps, i then j > i: the second retry carries the views the first carried and those the
+/// first rendered before j. (An overflow at j < i cannot follow one at i: the first retry renders no view before i.)
+TEST(Successive, TwoOverflowsAtDifferentStepsCarryWhatEachRetryHeld) {
+  for (const auto& [i, j] : std::vector<std::pair<std::uint32_t, std::uint32_t>>{{1, 5}, {3, 4}, {2, 7}}) {
+    SCOPED_TRACE("steps " + std::to_string(i) + " then " + std::to_string(j));
+    Successive s(false);
+    std::vector<std::uint32_t> mark;
+    for (std::uint32_t v = 0; v < i; ++v) mark.push_back(*s.p.plan->nodes[s.view(v)].main);
+    ASSERT_NO_FATAL_FAILURE(s.go({{i, false}, {j, false}}, mark));
+    std::cout << "[ successive ] steps " << i << " then " << j << ": views";
+    for (std::uint32_t n : s.views_per_attempt()) std::cout << " " << n;
+    std::cout << "\n";
+    EXPECT_EQ(s.views_per_attempt(), (std::vector<std::uint32_t>{8, 8 - i, 8 - j}));
+    for (std::uint32_t v = 0; v < j; ++v) {
+      const std::string depth = "engine.view3d#" + std::to_string(s.view(v)) + ".y10.v1.depth";
+      const std::string l = Successive::line_of(s.attempts[2].print, depth);
+      EXPECT_NE(l.find(" carried kept "), std::string::npos) << "view " << v << ": '" << l << "'\n" << s.attempts[2].print;
+      if (v < i) {
+        const std::string l1 = Successive::line_of(s.attempts[1].print, depth);
+        EXPECT_NE(l1.find(" carried kept "), std::string::npos) << "view " << v << ": '" << l1 << "'\n" << s.attempts[1].print;
+      }
+    }
+    for (std::uint32_t q : mark) ASSERT_NO_FATAL_FAILURE(s.same_bytes(q));
+    ASSERT_NO_FATAL_FAILURE(s.same_root_bytes());
+  }
+}
+
+/// The negative control: a product carried into the unit that is neither a root nor read there gets no slot, so the
+/// unit does not keep it. The first retry (overflow at step 3) runs the pick, which reads the first view's ids and the
+/// overlay's, and keeps them; its overflow at step 4 comes after the pick, so the second retry carries the pick, and
+/// nothing in it reads those ids.
+TEST(Successive, ACarriedProductNothingHereReadsIsNotExtended) {
+  Successive s(true);
+  const std::uint32_t composite = s.node("engine.composite"), view0 = s.view(0), overlay = s.node("engine.overlay2d");
+  const std::uint32_t pick = *s.p.plan->nodes[composite].ids;
+  const std::uint32_t ids0 = *s.p.plan->nodes[view0].ids, ids_overlay = *s.p.plan->nodes[overlay].ids;
+  ASSERT_NO_FATAL_FAILURE(s.go({{3, false}, {4, false}}, {}));
+  std::cout << "[ successive ] ids, steps 3, 4: views";
+  for (const auto& a : s.attempts) std::cout << " " << a.views << (a.shadows ? "(" + std::to_string(a.shadows) + " shadow)" : "");
+  std::cout << "\n";
+  const Unit& first = s.made[1].instance->units[0];
+  for (std::uint32_t q : {ids0, ids_overlay}) {
+    ASSERT_TRUE(s.carried_whole(1, q)) << s.attempts[1].print;
+    for (const auto& [piece, sl] : Successive::pieces(first, q)) ASSERT_TRUE(first.graph.slots[sl].kept) << first.labels.slots[sl];
+  }
+  ASSERT_TRUE(s.carried_whole(2, pick)) << s.attempts[2].print;
+  EXPECT_FALSE(s.slotted(2, ids0)) << s.attempts[2].print;
+  EXPECT_FALSE(s.slotted(2, ids_overlay)) << s.attempts[2].print;
+  EXPECT_EQ(s.views_per_attempt(), (std::vector<std::uint32_t>{8, 5, 4}));
+}
+
+/// The advisor's shape on this fixture: the composite's ids are an ids root, written by the fold's first step (its
+/// opening pick) from the first view's ids. A first fit runs the fold after every view; a retry that carries the views
+/// before its step runs the pick first. So once a retry has completed the pick before its own overflow, the pick is
+/// carried, nothing still running reads the first view's ids, and the retry does not keep them: a later retry must not
+/// demand them again, or it makes a shadow production of the first view for ids nobody reads.
+TEST(Successive, IdsNoReaderStillRunsAreNotDemanded) {
+  Successive s(true);
+  const std::uint32_t composite = s.node("engine.composite"), view0 = s.view(0), overlay = s.node("engine.overlay2d");
+  const std::uint32_t pick = *s.p.plan->nodes[composite].ids;
+  const std::uint32_t ids0 = *s.p.plan->nodes[view0].ids, ids_overlay = *s.p.plan->nodes[overlay].ids;
+  ASSERT_NO_FATAL_FAILURE(s.go({{3, false}, {4, false}, {4, true}}, {pick}, 1));
+  std::cout << "[ successive ] ids, steps 3, 4, 4: views";
+  for (const auto& a : s.attempts) std::cout << " " << a.views << (a.shadows ? "(" + std::to_string(a.shadows) + " shadow)" : "");
+  std::cout << "\n";
+  // The first retry runs the pick, reading the first view's ids (carried); its overflow, at step 4, comes after it.
+  ASSERT_FALSE(s.carried_whole(1, pick)) << s.attempts[1].print;
+  ASSERT_TRUE(s.carried_whole(1, ids0)) << s.attempts[1].print;
+  // From the second retry on, the pick is carried; the first view's ids and the overlay's, carried into the second
+  // retry, are read by nothing there: no slot, so not kept (the negative control: not extended).
+  for (std::size_t a : {2u, 3u}) {
+    EXPECT_TRUE(s.carried_whole(a, pick)) << "attempt " << a + 1 << "\n" << s.attempts[a].print;
+    EXPECT_FALSE(s.slotted(a, ids0)) << "attempt " << a + 1 << "\n" << s.attempts[a].print;
+    EXPECT_FALSE(s.slotted(a, ids_overlay)) << "attempt " << a + 1 << "\n" << s.attempts[a].print;
+  }
+  EXPECT_EQ(s.views_per_attempt(), (std::vector<std::uint32_t>{8, 5, 4, 4}));
+  EXPECT_EQ(s.attempts.back().shadows, 0u) << s.attempts.back().print;
+  ASSERT_NO_FATAL_FAILURE(s.same_bytes(pick));
+  ASSERT_NO_FATAL_FAILURE(s.same_root_bytes());
+}
+
+/// The byte check's own misses, shown on instances altered after they ran (the model is all the check reads): a retry
+/// that carries a slot its predecessor last wrote in the overflowed segment, which the frame cannot hold; and a last
+/// attempt that dropped the output root, while the composite's ids root still compares equal.
+TEST(Successive, TheByteCheckFailsOnACarryOfAnOverflowedWriteAndOnADroppedRoot) {
+  {
+    Successive s(false);
+    ASSERT_NO_FATAL_FAILURE(s.go({{3, false}, {3, true}}, {}));
+    ASSERT_EQ(s.root_bytes_finding(), "");
+    // Attempt 1 last wrote view 3's product in its overflowed segment; mark it carried into the first retry.
+    const std::uint32_t q = *s.p.plan->nodes[s.view(3)].main;
+    const Unit& first = s.made[0].instance->units[0];
+    bool overflowed_write = false;
+    for (const auto& [piece, sl] : Successive::pieces(first, q))
+      overflowed_write |= first.slots[sl].last_segment == std::int32_t(*s.attempts[0].cutoff);
+    ASSERT_TRUE(overflowed_write);
+    Unit& retry1 = s.made[1].instance->units[0];
+    const auto in1 = Successive::pieces(retry1, q);
+    ASSERT_FALSE(in1.empty());
+    for (const auto& [piece, sl] : in1) retry1.graph.slots[sl].carried = true;
+    const std::string f = s.root_bytes_finding();
+    EXPECT_NE(f.find("carried slot engine.view3d#" + std::to_string(s.view(3)) + "."), std::string::npos) << f;
+  }
+  {
+    Successive s(true);
+    ASSERT_NO_FATAL_FAILURE(s.go({{3, false}, {4, false}, {4, true}}, {}));
+    ASSERT_EQ(s.root_bytes_finding(), "");
+    // The last attempt without the output root: its slot no longer a product's.
+    Unit& last = s.made.back().instance->units[0];
+    const std::uint32_t out = *s.p.plan->nodes[s.node("engine.out.rgba8")].main;
+    bool dropped = false;
+    for (SlotSite& site : last.slots)
+      if (site.role == SlotSite::Role::Product && site.index == out) {
+        site.role = SlotSite::Role::Own;
+        dropped = true;
+      }
+    ASSERT_TRUE(dropped);
+    const std::string f = s.root_bytes_finding();
+    EXPECT_NE(f.find("root piece engine.out.rgba8#"), std::string::npos) << f;
+    EXPECT_NE(f.find("is not in the last attempt"), std::string::npos) << f;
+  }
+}
+
+/// While a reader of the ids still runs, they stay demanded: two overflows at step 3, each before the pick completes
+/// (the first fit's pick is in its last segment, the first retry's in the overflow's segment), so neither retry carries
+/// the pick; each runs it, reading the first view's ids and the overlay's, carried whole from the first fit.
+TEST(Successive, IdsAReaderStillRunsAreReadEachRetry) {
+  Successive s(true);
+  const std::uint32_t composite = s.node("engine.composite"), view0 = s.view(0), overlay = s.node("engine.overlay2d");
+  const std::uint32_t pick = *s.p.plan->nodes[composite].ids;
+  const std::uint32_t ids0 = *s.p.plan->nodes[view0].ids, ids_overlay = *s.p.plan->nodes[overlay].ids;
+  ASSERT_NO_FATAL_FAILURE(s.go({{3, false}, {3, true}}, {ids0, ids_overlay}));
+  std::cout << "[ successive ] ids, steps 3, 3: views";
+  for (const auto& a : s.attempts) std::cout << " " << a.views << (a.shadows ? "(" + std::to_string(a.shadows) + " shadow)" : "");
+  std::cout << "\n";
+  EXPECT_EQ(s.views_per_attempt(), (std::vector<std::uint32_t>{8, 5, 5}));
+  for (std::size_t a : {1u, 2u}) {
+    EXPECT_EQ(s.attempts[a].shadows, 0u);
+    EXPECT_TRUE(s.slotted(a, pick) && !s.carried_whole(a, pick)) << "attempt " << a + 1 << ": the pick runs\n" << s.attempts[a].print;
+    EXPECT_TRUE(s.carried_whole(a, ids0)) << "attempt " << a + 1 << "\n" << s.attempts[a].print;
+    EXPECT_TRUE(s.carried_whole(a, ids_overlay)) << "attempt " << a + 1 << "\n" << s.attempts[a].print;
+  }
+  ASSERT_NO_FATAL_FAILURE(s.same_bytes(ids0));
+  ASSERT_NO_FATAL_FAILURE(s.same_bytes(ids_overlay));
+}
+
+/// The positive control with a shadow: every view read from the store, so the first view is produced again for its
+/// ids, which the pick reads. The overflow is at that production (step 0), before the pick's segment, so the retry
+/// carries nothing: the pick runs again, and the shadow production is made again, with ids.
+TEST(Successive, IdsAReaderStillRunsMakeTheShadowAgain) {
+  Successive s(true);
+  ASSERT_TRUE(s.p.plan) << s.p.error;
+  const std::uint32_t composite = s.node("engine.composite"), view0 = s.view(0);
+  const std::uint32_t pick = *s.p.plan->nodes[composite].ids, ids0 = *s.p.plan->nodes[view0].ids;
+  bool reading = false;
+  s.res.by = [&](const ProductRequest& r) {
+    if (r.label.rfind(std::string(kY10) + "@", 0) != 0) return Answer::Keep;
+    return reading ? Answer::Read : Answer::Publish;
+  };
+  {
+    const Instantiated pub = instantiate(s.ctx);
+    ASSERT_TRUE(pub.instance) << pub.error;
+    std::string e;
+    const std::vector<UnitOutcome> out = s.run.run(*pub.instance, s.ctx, &e);
+    ASSERT_EQ(out.size(), pub.instance->units.size()) << e;
+    ASSERT_EQ(all_completed(out), "");
+    s.run.release();
+  }
+  reading = true;
+  ASSERT_NO_FATAL_FAILURE(s.go({{0, false}}, {}));
+  std::cout << "[ successive ] ids, views read, step 0: views";
+  for (const auto& a : s.attempts) std::cout << " " << a.views << (a.shadows ? "(" + std::to_string(a.shadows) + " shadow)" : "");
+  std::cout << "\n";
+  for (std::size_t a : {0u, 1u}) {
+    const Instance& in = *s.made[a].instance;
+    EXPECT_EQ(s.attempts[a].views, 1u) << s.attempts[a].print;
+    EXPECT_EQ(s.attempts[a].shadows, 1u) << s.attempts[a].print;
+    for (std::uint32_t x : in.units[0].works)
+      if (in.works[x].shadow) {
+        EXPECT_EQ(in.works[x].node, view0);
+        EXPECT_TRUE(in.works[x].ids) << "attempt " << a + 1 << ": the shadow production writes the ids";
+      }
+    EXPECT_TRUE(s.slotted(a, ids0) && !s.carried_whole(a, ids0)) << s.attempts[a].print;
+    EXPECT_TRUE(s.slotted(a, pick) && !s.carried_whole(a, pick)) << s.attempts[a].print;
+  }
+  // The retry's ids as the first fit's: the same pieces at the same frame keys and declarations, written again.
+  const Unit &u0 = s.made[0].instance->units[0], &u1 = s.made[1].instance->units[0];
+  for (std::uint32_t q : {ids0, pick}) {
+    const auto a = Successive::pieces(u0, q), b = Successive::pieces(u1, q);
+    ASSERT_EQ(a.size(), b.size());
+    for (const auto& [piece, sl] : a) {
+      const gpu::SlotDecl &x = u0.graph.slots[sl], &y = u1.graph.slots[b.at(piece)];
+      EXPECT_EQ(x.key, y.key) << u0.labels.slots[sl];
+      EXPECT_TRUE(x.texture == y.texture) << u0.labels.slots[sl];
+    }
+  }
+}
+
+// ---- A chain taken on a later retry -----------------------------------------------------------------------------
+
+/// X -> A -> B, all with ids (t.ids_offset, t.ids_shared, t.ids_offset), ids roots on A and B; t.ids_* judged, each
+/// reporting after its outputs, so each ends a segment. The resolver answers Read for A's shared product on the first
+/// two attempts and Keep on the third, so A and B do not fuse until then (t.fuse.ids_shared_offset, with ids). Each of
+/// the first two attempts overflows at B: the first carries A's ids (its shadow production wrote them before B), and
+/// the first retry, whose B reads A's ids, no longer reads X's. On the second retry A and B fuse, and the fused form's
+/// ids fragment writes A's ids again from X's: X's ids must be demanded and written, though A's are carried.
+TEST(FusedRetry, AChainTakenOnALaterRetryHasTheIdsItReadsThroughACarriedLinkWritten) {
+  constexpr gpu::Access R = gpu::Access::Read, W = gpu::Access::Write;
+  ExecOptions o;
+  o.fused_ids = true;
+  o.wrap = [](const std::string& id, Executable& x) {
+    if (id != "t.ids_offset" && id != "t.ids_shared") return;
+    x.plan = [](std::span<const NodeShape> s, const PlanContext& c) {
+      Fragment f = generic(s, c);
+      f.slots = {bytes("counter"), bytes("readback", gpu::Memory::Readback)};
+      f.passes[0].uses.push_back(use(SlotRef::own(0), W, kC));
+      f.passes.push_back(pass("report", gpu::PassKind::Copy,
+                              {use(SlotRef::own(0), R, gpu::kStageCopy), use(SlotRef::own(1), W, gpu::kStageCopy)}));
+      f.judged = {{"pool", {1}}};
+      f.capacities = {"pool"};
+      return f;
+    };
+    x.sizes = [](const SizeContext&) {
+      Sizes z;
+      z.slots = {sizeof(gpu::BumpCounterWords), sizeof(gpu::BumpCounterWords)};
+      return z;
+    };
+    x.judge = [](std::uint32_t, std::span<const std::span<const std::byte>> words) {
+      Judgement j;
+      gpu::BumpCounterWords c{};
+      if (words[0].size() >= sizeof c) std::memcpy(&c, words[0].data(), sizeof c);
+      if (c.overflowed(gpu::BumpForm::Unguarded)) j.overflowed(0, c.demand(gpu::BumpForm::Unguarded));
+      return j;
+    };
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  GraphBuilder b(*w.snapshot());
+  const NodeRef fill = b.add("t.fill", den1());
+  const NodeRef x = b.add("t.ids_offset", amount(0.25f), {{Input::of(fill)}});
+  const NodeRef a = b.add("t.ids_shared", tint(0.3f), {{Input::of(x)}});
+  const NodeRef bn = b.add("t.ids_offset", amount(0.5f), {{Input::of(a)}});
+  b.picture(bn);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(bn)}}));
+  b.root(RootKind::Ids, a);
+  b.root(RootKind::Ids, bn);
+  const Graph g = built(b.build());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  std::optional<std::uint32_t> nx, na, nb;
+  for (std::uint32_t v = 0; v < p.plan->nodes.size(); ++v) {
+    const PlanNode& n = p.plan->nodes[v];
+    if (n.shape.kind == "t.ids_shared") na = v;
+  }
+  ASSERT_TRUE(na);
+  for (std::uint32_t v = 0; v < p.plan->nodes.size(); ++v) {
+    const PlanNode& n = p.plan->nodes[v];
+    if (n.shape.kind != "t.ids_offset") continue;
+    (n.wiring[0][0].node == *na ? nb : nx) = v;
+  }
+  ASSERT_TRUE(nx && nb);
+  bool chain = false;
+  for (const PlanChain& c : p.plan->chains) chain |= c.id == "t.fuse.ids_shared_offset" && c.with_ids;
+  ASSERT_TRUE(chain) << "the plan has no match of t.fuse.ids_shared_offset with ids";
+  const std::uint32_t ids_x = *p.plan->nodes[*nx].ids, ids_a = *p.plan->nodes[*na].ids;
+
+  int phase = 0;  // 0: publish A; 1, 2: read it; 3: keep it
+  FixedResolver res(w.td->device(), Answer::Keep);
+  res.by = [&](const ProductRequest&) { return phase == 0 ? Answer::Publish : phase < 3 ? Answer::Read : Answer::Keep; };
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  Runner run(*w.td);
+  std::string e;
+  {
+    const Instantiated pub = instantiate(ctx);
+    ASSERT_TRUE(pub.instance) << pub.error;
+    const std::vector<UnitOutcome> out = run.run(*pub.instance, ctx, &e);
+    ASSERT_EQ(out.size(), pub.instance->units.size()) << e;
+    ASSERT_EQ(all_completed(out), "");
+    run.release();
+  }
+  const auto has = [](const Unit& u, std::uint32_t q) {
+    for (const SlotSite& s : u.slots)
+      if (s.role == SlotSite::Role::Product && !s.shadow && s.index == q) return true;
+    return false;
+  };
+  const auto carried_q = [](const Unit& u, std::uint32_t q) {
+    for (std::uint32_t s = 0; s < u.slots.size(); ++s)
+      if (u.slots[s].role == SlotSite::Role::Product && !u.slots[s].shadow && u.slots[s].index == q && u.graph.slots[s].carried)
+        return true;
+    return false;
+  };
+  std::deque<Instantiated> made;
+  phase = 1;
+  made.push_back(instantiate(ctx));
+  std::cout << "[ fused retry ] works per attempt:";
+  for (std::uint32_t attempt = 0;; ++attempt) {
+    SCOPED_TRACE("attempt " + std::to_string(attempt + 1));
+    ASSERT_TRUE(made.back().instance) << made.back().error;
+    const Instance& in = *made.back().instance;
+    ASSERT_EQ(in.units.size(), 1u) << in.print();
+    const Unit& u = in.units[0];
+    std::cout << " [";
+    for (std::uint32_t wk : u.works)
+      std::cout << " " << in.works[wk].implementation << (in.works[wk].shadow ? "(shadow)" : "") << (in.works[wk].ids ? "+ids" : "");
+    std::cout << " ]";
+    if (attempt < 2) {
+      EXPECT_TRUE(in.chains.empty()) << "A is read: no chain";
+      const JudgedSegment* at = nullptr;
+      for (const JudgedSegment& j : u.judged)
+        if (in.works[j.work].node == *nb && !in.works[j.work].shadow) at = &j;
+      ASSERT_TRUE(at) << in.print();
+      if (attempt == 0) {
+        // A's ids, written by its shadow production, end a segment before B's.
+        const std::int64_t s = slot_of(u, "t.ids_shared#" + std::to_string(*na) + ".");
+        bool kept_before = false;
+        for (std::uint32_t sl = 0; sl < u.slots.size(); ++sl)
+          if (u.slots[sl].role == SlotSite::Role::Product && u.slots[sl].index == ids_a)
+            kept_before = u.graph.slots[sl].kept && u.slots[sl].last_segment < std::int32_t(at->segment);
+        EXPECT_TRUE(kept_before) << s << "\n" << in.print();
+      } else {
+        EXPECT_TRUE(carried_q(u, ids_a)) << in.print();
+        EXPECT_FALSE(has(u, ids_x)) << "the first retry reads no ids of X\n" << in.print();
+      }
+      run.before = [&, at](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+        if (seg == at->segment) run.words(rec, at->readbacks[0], over(1024, 500));
+      };
+      const std::vector<UnitOutcome> out = run.run(in, ctx, &e);
+      ASSERT_EQ(out.size(), 1u) << e;
+      ASSERT_EQ(cutoff(out[0]), std::optional<std::uint32_t>(at->segment));
+      phase = int(attempt) + 2;
+      made.push_back(retry(in, out, ctx));
+      continue;
+    }
+    // The second retry: A kept, so A and B fuse; the fused form writes A's ids again from X's, which X writes.
+    ASSERT_EQ(in.chains.size(), 1u) << in.print();
+    EXPECT_TRUE(carried_q(u, ids_a)) << in.print();
+    bool x_ids = false;
+    for (std::uint32_t wk : u.works)
+      if (in.works[wk].node == *nx) x_ids = in.works[wk].ids;
+    EXPECT_TRUE(x_ids) << "X's work writes its ids\n" << in.print();
+    run.before = nullptr;
+    const std::vector<UnitOutcome> out = run.run(in, ctx, &e);
+    ASSERT_EQ(out.size(), 1u) << e;
+    EXPECT_EQ(all_completed(out), "");
+    break;
+  }
+  std::cout << "\n";
+  run.release();
 }
 
 }  // namespace

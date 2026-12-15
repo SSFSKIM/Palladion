@@ -1,0 +1,135 @@
+"""Guards against false speedups; timings in these tests are invented."""
+import copy
+import hashlib
+
+import pytest
+
+from perf.c11 import evidence as e
+
+
+def sha(s):
+    return hashlib.sha256(str(s).encode()).hexdigest()
+
+
+def case(**kw):
+    return dict(dict(name="orbit", workload="W-3d", project="geometry", split="development",
+                     suite="representative", extent=[3840, 2160], preset="master-4k", steps=8,
+                     endpoint="file", method="wall", sink="hardware", cache="cold", budget_bytes=2**30,
+                     frames=60, input_sha256=sha("timeline")), **kw)
+
+
+def spec(**kw):
+    return dict(dict(cases=[case()], arms=["before", "after"], host="mini",
+                     mode="same-executable", repetitions=2), **kw)
+
+
+def trial(**kw):
+    plan = e.make_plan(spec(**kw))
+    rows = []
+    for job in plan["jobs"]:
+        seed = job["seed"]
+        arm = job["arm"]
+        rows.append(dict(job, format=e.OBS, plan_sha256=e.digest(plan), provenance="implementation",
+                         host="mini", driver="Metal test", boot="one", sitting="morning", hold="a",
+                         dirty=False, alone=True, validation=False, binary=sha((seed, arm) if seed else 1),
+                         commit=sha(arm if seed else 1)[:40], actual_route=arm, parity=True, parity_ref="test",
+                         success=True, committed=60, drained=True, profiled=False,
+                         wall_ns=100 if arm == "before" else 80))
+    return plan, rows
+
+
+def test_schedule_and_complete_report():
+    plan, rows = trial(arms=["old", "stored", "recycled"])
+    blocks = [[r["arm"] for r in rows if r["block"] == n] for n in range(4)]
+    assert blocks == [["old", "stored", "recycled"], ["recycled", "stored", "old"],
+                      ["stored", "recycled", "old"], ["old", "recycled", "stored"]]
+    plan, rows = trial()
+    result = e.judge(plan, rows)
+    assert not result["gaps"]
+    pair, = result["comparisons"]
+    assert pair["speedup"] == 1.25
+    assert pair["pairs"] == 4
+    assert pair["projects"] == 1
+    assert pair["method"] == "wall"
+
+
+def test_paired_direction_and_rate_agree_under_within_block_drift():
+    plan, rows = trial()
+    times = {"before": iter([100, 100, 100, 130]), "after": iter([90, 108, 112, 116])}
+    for row in rows:
+        row["wall_ns"] = next(times[row["arm"]])
+    pair, = e.judge(plan, rows)["comparisons"]
+    assert pair["status"] == "faster" and pair["speedup"] == 107.5 / 106.5
+    assert pair["control_ns"] == 107.5 and pair["candidate_ns"] == 106.5
+
+
+def test_seed_medians_not_lucky_link_or_one_observation():
+    s = spec(host="palladion-cpu")
+    s.pop("mode")
+    plan = e.make_plan(s)
+    assert len({j["seed"] for j in plan["jobs"]}) == 12
+    with pytest.raises(ValueError):
+        e.make_plan(dict(s, seeds=[1]*12))
+    with pytest.raises(ValueError):
+        e.make_plan(dict(s, seeds=list(range(1, 7))))
+    plan, rows = trial(mode="shuffled")
+    for r in rows:
+        r["wall_ns"] += r["seed"] * 10
+    rows[1]["wall_ns"] = 10000
+    pair, = e.judge(plan, rows)["comparisons"]
+    assert pair["status"] == "indistinguishable"
+    assert len(pair["control_seed_medians"]) == 12
+    assert pair["candidate_seed_medians"][0] == 90
+    for r in rows:
+        if r["seed"] == 2:
+            r["binary"] = sha((1, r["arm"]))
+    with pytest.raises(ValueError, match="binary"):
+        e.judge(plan, rows)
+
+
+@pytest.mark.parametrize("changes", [
+    dict(boot="other"), dict(sitting="other"), dict(host="other"), dict(driver="other"),
+    dict(actual_route="fallback"), dict(alone=False), dict(success=False)])
+def test_gap_never_selects_just_the_fast_pairs(changes):
+    plan, rows = trial()
+    rows[1].update(changes)
+    result = e.judge(plan, rows)
+    assert result["gaps"] and not result["comparisons"]
+
+
+@pytest.mark.parametrize("changes", [
+    dict(validation=True), dict(validation=0), dict(dirty=True), dict(parity=False),
+    dict(wall_ns=0), dict(wall_ns=True), dict(wall_ns=float("nan")), dict(profiled=True),
+    dict(committed=59), dict(drained=False), dict(binary=sha("different")),
+    dict(link_mode="lld-shuffled"), dict(plan_sha256="wrong"), dict(arm="before")])
+def test_invalid_timed_record(changes):
+    plan, rows = trial()
+    rows[1].update(changes)
+    with pytest.raises(ValueError):
+        e.judge(plan, rows)
+
+
+def test_loss_corruption_reordering():
+    plan, rows = trial()
+    for broken in (rows[:-1], rows[:1] + rows[2:]):
+        assert e.judge(plan, broken)["gaps"]
+    for broken in (rows + rows[:1], rows[::-1]):
+        with pytest.raises(ValueError):
+            e.judge(plan, broken)
+    plan["jobs"][0]["block"] = 2
+    with pytest.raises(ValueError):
+        e.judge(plan, [])
+
+
+def test_arm_cannot_relabel_case_or_drop_holdouts():
+    plan, rows = trial(cases=[case(), case(name="second", project="other", split="holdout",
+                                          input_sha256=sha("other"))])
+    bad = copy.deepcopy(rows)
+    bad[0]["case"]["extent"] = [320, 180]
+    with pytest.raises(ValueError):
+        e.judge(plan, bad)
+    assert len(e.judge(plan, rows[:-1])["comparisons"]) == 1
+    with pytest.raises(ValueError):
+        e.make_plan(spec(cases=[case(), case(name="leak", split="holdout")]))
+    with pytest.raises(ValueError):
+        e.make_plan(spec(cases=[case(method="bracket")]))

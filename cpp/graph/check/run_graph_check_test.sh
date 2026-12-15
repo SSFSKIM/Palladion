@@ -14,8 +14,8 @@ pass() { n=$((n + 1)); }
 
 # The binary stand-in. Listing (no device): nine GraphCheck tests, or for a cost filter the cost tests it matches
 # (gtest's patterns as globs), by family: Sizes/GraphCost (twelve), GraphCostWarm (one; STUB_LIST=nowarm drops it),
-# GraphCostWarmCache (one), Threads/GraphCostWarmThreads (three, one per thread count) and GraphCostMemory (three;
-# STUB_LIST=nomemory drops them). A cost run: a line of what it
+# GraphCostWarmCache (one), Threads/GraphCostWarmThreads (three, one per thread count), GraphCostMemory (three;
+# STUB_LIST=nomemory drops them) and Sizes/GraphCostRuns (two; STUB_LIST=noruns drops them). A cost run: a line of what it
 # was handed (its filter, the switches, the cache directories by name and the files the layer's held when it started)
 # and whether it holds the cost lock and is the process the battery's pid file names; then it plays the caches (a file
 # in the layer's directory when it names one; one in the driver's when its switch is on, or always under
@@ -34,6 +34,7 @@ for t in A B C D; do for i in 0 1 2; do tests+=("Sizes/GraphCost.$t/$i"); done; 
 tests+=(GraphCostText.M GraphCostWarmCache.P Threads/GraphCostWarmThreads.T/1 Threads/GraphCostWarmThreads.T/4 Threads/GraphCostWarmThreads.T/8)
 tests+=(GraphCostMsl.W GraphCostOffline.L)
 [ "${STUB_LIST-}" = nomemory ] || tests+=(GraphCostMemory.F GraphCostMemory.C GraphCostMemory.B)
+[ "${STUB_LIST-}" = noruns ] || tests+=(Sizes/GraphCostRuns.R/2560x1440 Sizes/GraphCostRuns.R/3840x2160)
 matching() {  # the tests a gtest filter selects
   local IFS=: p t
   for t in "${tests[@]}"; do for p in $1; do [[ "$t" == $p ]] && { echo "$t"; break; }; done; done
@@ -169,10 +170,10 @@ echo "bootstrap: the extra 'cpu-vulkan' is not installed on this machine" >&2; e
 R
 cp "$tmp/bin" "$tmp/graph-cost-coldcache"  # the archive arm's binary, beside the binary as the build puts it
 # xcrun's stand-in (PLD_XCRUN, honoured inside the run's TMPDIR): -sdk macosx and then --find <tool> (a path, or a
-# failure for each tool STUB_XCRUN_LACKS names), metal --version (its version line and a line with a path; a failure
-# under STUB_METAL_RUNS=no), metal -c <flags> <src> -o <air> (refusing STUB_REFUSE_STD's -std, or every module under
-# STUB_REFUSE_ALL=1, with an error naming the source's path), metallib <air> -o <lib> (failing under
-# STUB_METALLIB_FAIL=1). Under STUB_XCRUN_STDOUT=1 both tools print a path and an assignment on stdout. Each call's
+# failure for each tool STUB_XCRUN_LACKS names), metal --version (its version line and a line with a path, written apart
+# with STUB_METAL_SLOW seconds between them when it is set; a failure under STUB_METAL_RUNS=no), metal -c <flags> <src>
+# -o <air> (refusing STUB_REFUSE_STD's -std, or every module under STUB_REFUSE_ALL=1, with an error naming the source's
+# path), metallib <air> -o <lib> (failing under STUB_METALLIB_FAIL=1). Under STUB_XCRUN_STDOUT=1 both tools print a path and an assignment on stdout. Each call's
 # arguments are added to $TMPDIR/xcrun-calls.
 cat > "$tmp/xcrun" <<'R'
 #!/usr/bin/env bash
@@ -187,7 +188,8 @@ case "$1" in
     shift
     if [ "$1" = --version ]; then
       [ "${STUB_METAL_RUNS-}" = no ] && { echo "error: cannot execute tool 'metal' due to missing Metal Toolchain at /SENTINEL-PATH/user-name/x" >&2; exit 1; }
-      echo "Apple metal version 32023.922 (metalfe-32023.922.4)"; echo "InstalledDir: /SENTINEL-PATH/user-name/bin"; exit 0
+      echo "Apple metal version 32023.922 (metalfe-32023.922.4)"; [ -n "${STUB_METAL_SLOW-}" ] && sleep "$STUB_METAL_SLOW"
+      echo "InstalledDir: /SENTINEL-PATH/user-name/bin"; exit 0
     fi
     out="" src="" std=""
     while [ "$#" -gt 0 ]; do
@@ -404,6 +406,8 @@ if o="$(STUB_LIST=nowarm cost)"; then fail "a listing without GraphCostWarm pass
 [[ "$o" == *"lists no GraphCostWarm test"* && "$o" != *"cost executor"* ]] || fail "a missing family: $o"; pass
 if o="$(STUB_LIST=nomemory cost)"; then fail "a listing without GraphCostMemory passed: $o"; fi
 [[ "$o" == *"lists no GraphCostMemory test"* && "$o" != *"cost executor"* ]] || fail "a missing memory family: $o"; pass
+if o="$(STUB_LIST=noruns cost)"; then fail "a listing without Sizes/GraphCostRuns passed: $o"; fi
+[[ "$o" == *"lists no Sizes/GraphCostRuns test"* && "$o" != *"cost executor"* ]] || fail "a missing runs family: $o"; pass
 if o="$(STUB_SKIP_FILTER='GraphCostMemory.*' cost)"; then fail "a memory launch whose tests skipped passed: $o"; fi
 [[ "$o" == *"launch 'the memory arms': the cost family GraphCostMemory completed 0 of its 3 tests"* \
    && "$(grep -c 'completed 0 of its' <<<"$o")" = 1 ]] || fail "the memory launch skipped: $o"; pass
@@ -457,7 +461,7 @@ want_launches+='warming, caches off, unsalted again|'
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, the directory the previous launch filled, salted|'
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, unsalted|warming, driver cache on, unsalted again|'
 [ "$gpu" = metal ] && want_launches+="library from data, salted|"
-want_launches+='the kernels|the memory arms|'
+want_launches+='the kernels|the memory arms|the runs (L8)|'
 [ "$launches" = "$want_launches" ] || fail "the launches: '$launches'"
 [[ "$o" == *"graph-cost $gpu: every launch runs with the Vulkan loader's implicit layers disabled"*"every implicit Vulkan layer off"* ]] || fail "the implicit layers' line: $o"
 nl=$(tr -cd '|' <<<"$want_launches" | wc -c | tr -d ' ')
@@ -469,6 +473,7 @@ want_ran+="GraphCostWarmCache.P GraphCostWarmCache.P GraphCostWarmCache.P GraphC
 [ "$gpu" = metal ] && want_ran+="GraphCostOffline.L "
 for t in A B C D; do for i in 0 1 2; do want_ran+="Sizes/GraphCost.$t/$i "; done; done
 want_ran+="GraphCostMemory.F GraphCostMemory.C GraphCostMemory.B "
+want_ran+="Sizes/GraphCostRuns.R/2560x1440 Sizes/GraphCostRuns.R/3840x2160 "
 [ "$ran" = "$want_ran" ] || fail "the tests each launch ran: '$ran'"
 #    The layer's cache: the same directory, empty at the first launch, holding what the earlier one wrote at the next.
 for want in "launch=first layer=graph-cost-layer-cache layerfiles=0 " "launch=second layer=graph-cost-layer-cache layerfiles=1 " \
@@ -533,7 +538,7 @@ fi
 [ "$(awk '$2 != "unset" {print $2}' <<<"$salts" | sort -u | wc -l | tr -d ' ')" = "$([ "$gpu" = metal ] && echo 12 || echo 6)" ] \
   || fail "salts shared between arms: $salts"
 #     A second run draws new salts.
-[ "$(grep -o ' salt=f[0-9a-f]*' <<<"$o" | head -1)" != "$(grep -o ' salt=f[0-9a-f]*' <<<"$o2" | head -1)" ] \
+[ "$(grep -o ' salt=f[0-9a-f]*' <<<"$o" | sed -n 1p)" != "$(grep -o ' salt=f[0-9a-f]*' <<<"$o2" | sed -n 1p)" ] \
   || fail "a second run drew the same salt"
 if [ "$gpu" = metal ]; then
   a="$(sed -n '11p;12p' <<<"$salts")"
@@ -542,9 +547,10 @@ if [ "$gpu" = metal ]; then
 fi
 pass
 
-# 11. Every warming launch's dispatches wrote the same bytes: one digest across them, said once; one launch's digest
+# 11. Every warming launch's dispatches wrote the same bytes (every launch but the kernels', the memory arms' and the
+#     runs'): one digest across them, said once; one launch's digest
 #     differing, or no digest at all, fails the run by name.
-[[ "$o" == *"graph-cost $gpu warming: every launch's dispatches wrote the same bytes (digest 0123456789abcdef, $((nl - 2 - $([ "$gpu" = metal ] && echo 3 || echo 0))) launches)"* ]] \
+[[ "$o" == *"graph-cost $gpu warming: every launch's dispatches wrote the same bytes (digest 0123456789abcdef, $((nl - 3 - $([ "$gpu" = metal ] && echo 3 || echo 0))) launches)"* ]] \
   || fail "the digest line: $o"
 if o4="$(STUB_DIGEST_FILTER='Threads/GraphCostWarmThreads.*/4' cost)"; then fail "differing digests passed: $o4"; fi
 [[ "$o4" == *"the warming launches' dispatches differ in what they wrote"* && "$o4" == *"1 fedcba9876543210"* ]] \
@@ -718,7 +724,7 @@ if [ "$gpu" = metal ]; then
   : > "$af/mine"; : > "$af/com.apple.gpuarchiver"; ln -s "$tmp/elsewhere2" "$af/com.apple.metalfe"
   : > "$af/"$'a\nb'; : > "$af/"$'\xc3\xa9'; : > "$af/"$'\xc3\xbc'
   if o="$(cost)"; then fail "a folder holding entries outside the list was removed: $o"; fi
-  r="$(grep "holds what is not one of Apple's entries" <<<"$o" | head -1)"
+  r="$(grep "holds what is not one of Apple's entries" <<<"$o" | sed -n 1p)"
   for e in "com.apple.metal.bak (not an entry of Apple's cache)" "com.apple.metalx (not an entry of Apple's cache)" \
            "mine (not an entry of Apple's cache)" "com.apple.gpuarchiver (not a directory)" \
            "com.apple.metalfe (a symbolic link)" "\$'a\\nb' (not an entry of Apple's cache)"; do
@@ -784,6 +790,13 @@ if [ "$(uname -s)" = Darwin ]; then
   [ "$(grep -c "^metal -c $flags .*/m[0-9]*\.metal -o .*/m[0-9]*\.air$" "$tmp/xcrun-calls")" = 12 ] \
     || fail "the compile's flags: $(cat "$tmp/xcrun-calls")"
   [ "$(grep -c '^metallib .*\.air -o .*\.metallib$' "$tmp/xcrun-calls")" = 12 ] || fail "the link: $(cat "$tmp/xcrun-calls")"
+  pass
+  #  A version that arrives in two writes, the second after the reader has its first line, is still a metal that runs:
+  #  the tools check reads its output to the end, so the writer is never ended by a closed pipe (under pipefail).
+  o="$(STUB_METAL_SLOW=0.2 STUB_SECTIONS="metal:9:9 kosmickrisp:9:9" check PALLADION_GATE_HOST=mac)" \
+    || fail "check with a version in two writes: $o"
+  [[ "$o" == *"handed metallibs=metallib salt=f0c0ffee settings=none, libs=none:12,"* && "$o" != *"not built"* ]] \
+    || fail "a version in two writes read as no metal: $o"
   pass
   rm -f "$tmp/xcrun-calls"
   o="$(SETTINGS="none metal4.1 metal4.0" STUB_REFUSE_STD=metal4.1 STUB_SECTIONS="metal:9:9 kosmickrisp:9:9" check \

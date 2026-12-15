@@ -36,7 +36,13 @@ from palladion.theme.colors import BLACK, Color, _computed, linear_to_srgb, srgb
 from palladion.theme.colors import color as _color
 
 from . import manim_math as mm
+from . import stepping as _stepping
+from .stepping import CALL
 from .values import fold, is_expr, pack
+
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
+
 
 STROKE_WIDTH_UNIT = 0.01
 
@@ -121,6 +127,8 @@ class StyleMixin:
         return node is not None and hasattr(type(node), "base_color")
 
     def _get_paint(self, name: str):
+        if _IN_CALL and (call := CALL.get()) is not None:  # a baked call: its own paint first, else the source's
+            return call.paint(self, name)
         if self._material():
             if name == "fill_color":
                 base, authored = tuple(self.node.base("base_color")), self._style.get("material_color")
@@ -147,12 +155,16 @@ class StyleMixin:
     def _set_paint(self, name: str, value) -> None:
         from .handle import _guard_edit
 
-        _guard_edit(self)
+        call = CALL.get() if _IN_CALL else None
+        if call is None:
+            _guard_edit(self)
         if name.endswith("color"):
             value = _paint_color(value)
         else:
             value = _one_value(value, name)
-        if self._paints():
+        if call is not None:  # journalled in node units; a collection's own style kept apart
+            call.set_paint(self, name, value)
+        elif self._paints():
             apply_style(self.node, **{name: value})
         elif self._material():
             self._set_material(name, value)
@@ -196,12 +208,13 @@ class StyleMixin:
             for s in self._submobjects:
                 s.set_stroke(color, width, opacity, background, family)
         if background:
+            record = self._background_record()
             if color is not None:
-                self._background["color"] = _paint_color(color)
+                record["color"] = _paint_color(color)
             if width is not None:
-                self._background["width"] = float(width)
+                record["width"] = float(width)
             if opacity is not None:
-                self._background["opacity"] = _one_value(opacity, "background stroke opacity")
+                record["opacity"] = _one_value(opacity, "background stroke opacity")
             return self
         if color is not None:
             self._set_paint("stroke_color", color)
@@ -334,13 +347,18 @@ class StyleMixin:
 
     @property
     def z_index(self):
-        """The node's (what the package draws at); a collection's own, which has no node."""
+        """The node's (what the package draws at); a collection's own, which has no node. In a
+        baked call, the frame's."""
+        if _IN_CALL and (call := CALL.get()) is not None:
+            return call.z_index(self)
         return self._z_index if self.node is None else self.node.base("z_index")
 
     @z_index.setter
     def z_index(self, value) -> None:
         from .handle import _guard_edit
 
+        if _IN_CALL and (call := CALL.get()) is not None:  # set at once in Manim, not a value a bake records
+            call.refuse_edit(self, "z_index")
         _guard_edit(self)
         if self.node is None:
             self._z_index = value
@@ -355,6 +373,8 @@ class StyleMixin:
         return self
 
     def set_sheen_direction(self, direction, family: bool = True):
+        if _IN_CALL and (call := CALL.get()) is not None:
+            call.refuse_edit(self, "the sheen direction")
         mobs = self.get_family() if family else [self]
         for m in mobs:
             m.sheen_direction = np.array(direction, dtype=float)
@@ -385,19 +405,25 @@ class StyleMixin:
     def get_stroke_color(self, background: bool = False) -> Color:
         return self.get_stroke_colors(background)[0]
 
+    def _background_record(self) -> dict:
+        """The background stroke's record: the handle's, or in a baked call the call's own copy."""
+        if _IN_CALL and (call := CALL.get()) is not None:
+            return call.background_of(self)
+        return self._background
+
     def get_stroke_width(self, background: bool = False):
         if background:
-            return max(0.0, self._background["width"])
+            return max(0.0, self._background_record()["width"])
         w = fold(self._get_paint("stroke_width"))
         if is_expr(w):
             return X.maximum(0.0, w)  # Manim's max(0, w), for a width that varies too
         return max(0.0, w) if isinstance(w, float) else w
 
     def get_stroke_opacity(self, background: bool = False):
-        return self._background["opacity"] if background else self._get_paint("stroke_opacity")
+        return self._background_record()["opacity"] if background else self._get_paint("stroke_opacity")
 
     def get_stroke_colors(self, background: bool = False) -> list:
-        color = self._background["color"] if background else self._get_paint("stroke_color")
+        color = self._background_record()["color"] if background else self._get_paint("stroke_color")
         return [_or_none(color, self.get_stroke_opacity(background))]
 
     def get_stroke_opacities(self, background: bool = False) -> np.ndarray:
@@ -488,7 +514,10 @@ __all__ = ["STROKE_WIDTH_UNIT", "STYLE_KEYWORDS", "apply_style", "StyleMixin"]
 
 def _guard_family(handle, family: bool = True) -> None:
     """Refuses an edit of a handle the timeline has taken before it changes anything: of
-    its whole family when the edit reaches the family, else of the handle alone."""
+    its whole family when the edit reaches the family, else of the handle alone. In a baked
+    call the primitive the edit reaches decides (`stepping.CALL`): it journals or refuses."""
+    if _IN_CALL and CALL.get() is not None:
+        return
     from .handle import _guard_edit, guard_family
 
     if family:
