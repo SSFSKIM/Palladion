@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <cstring>
 #include <deque>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <set>
 
 #include "palladion/graph/key.h"
+#include "palladion/graph/registry.h"
 #include "palladion/scene/encoder.h"
 
 namespace palladion::graph {
@@ -282,6 +284,11 @@ class Build {
     no_reuse_ = pc.tuning_value("no_reuse") != 0;
     limit_ = pc.tuning_value("slot_bytes_limit");
     dispatch_ = pc.tuning_value("dispatch_limit");
+    // An absent dispatch_ns (a registry without the graph tuning) is the class's default, which resolution would give:
+    // apple_tile always holds a bound (design 4.6).
+    const std::uint64_t bound_ns =
+        pc.tuning_value("dispatch_ns", cls_ == gpu::DeviceClass::AppleTile ? kAppleTileDispatchNs : 0);
+    bound_ps_ = std::min<std::uint64_t>(bound_ns, std::numeric_limits<std::uint64_t>::max() / 1000) * 1000;
     caps_on_ = pc.tuning_value("capacities", 1) != 0;
     if (ctx_.preset->table.settings) {
       width_ = ctx_.preset->table.settings->output_width;
@@ -317,7 +324,7 @@ class Build {
       std::erase_if(I_.demands, [&](const auto& d) {
         return std::find(I_.capacities.begin(), I_.capacities.end(), d.first) == I_.capacities.end();
       });
-    return {std::move(I_), {}};
+    return {std::move(I_), {}, std::nullopt};
   }
 
  private:
@@ -329,7 +336,13 @@ class Build {
     std::vector<std::vector<std::uint64_t>> outputs;
   };
 
-  static Instantiated fail(std::string m) { return {std::nullopt, std::move(m)}; }
+  /// A refusal: its text, and its type where the site that refused gave one (refuse). Only the first refusal of a run
+  /// is typed; it is also the one whose text propagates, since every refusal ends the run.
+  Instantiated fail(std::string m) const { return {std::nullopt, std::move(m), refusal_}; }
+  std::string refuse(Refusal::Kind kind, std::uint32_t node, std::string text) {
+    if (!refusal_) refusal_ = Refusal{kind, node};
+    return text;
+  }
   const Node* gnode(std::uint32_t i) const { return &ctx_.graph->nodes()[ctx_.canonical->graph_node[i]]; }
   std::string who(std::uint32_t i) const {
     return "node " + std::to_string(i) + " (" + ctx_.plan->nodes[i].shape.kind + ")";
@@ -382,7 +395,7 @@ class Build {
   SizeContext size_context(const Work& w, std::vector<std::optional<std::uint64_t>>& l, std::span<const CapacityId> caps) {
     l.clear();
     for (const CapacityId& id : caps) l.push_back(learned(id));
-    return SizeContext{w.nodes, *w.fragment, w.width, w.height, limit_, dispatch_, l, w.frame};
+    return SizeContext{w.nodes, *w.fragment, w.width, w.height, limit_, dispatch_, l, w.frame, bound_ps_};
   }
 
   /// Sizes a recorded work, once: called for each work a unit holds, after every answer, so a node under a hit is never
@@ -397,7 +410,8 @@ class Build {
     std::vector<std::optional<std::uint64_t>> l;
     w.sizes = w.exec->sizes ? w.exec->sizes(size_context(w, l, caps)) : Sizes{};
     if (!w.sizes.error.empty())
-      return who(w.node) + ", implementation '" + w.implementation + "' cannot be sized: " + w.sizes.error;
+      return refuse(Refusal::Kind::Unsizable, w.node,
+                    who(w.node) + ", implementation '" + w.implementation + "' cannot be sized: " + w.sizes.error);
     w.sizes.slots.resize(w.fragment->slots.size(), 256);
     w.sizes.reserve.resize(w.fragment->slots.size(), 0);
     w.sizes.extents.resize(w.fragment->slots.size(), {0, 0});
@@ -421,6 +435,179 @@ class Build {
       w.sizes.link_output_bytes.push_back(std::move(ports));
     }
     w.sizes.output_bytes = w.sizes.link_output_bytes.back();
+    return cut(w);
+  }
+
+  // ---- The bound on one dispatch (exec.h, Cost and CutAxis; dispatch_ns) ----------------------------------------
+
+  /// How each pass template of a sized work is cut: its axis and extent, its estimate's terms from the work's counts,
+  /// and the most units one chunk may hold within the bound. A compute dispatch above the bound at its finest chunk is
+  /// refused on apple_tile, by name; anything else the bound cannot hold (a render pass, or any pass on another class,
+  /// with no estimate or above it at its finest chunk) is reported (Instance::reports).
+  std::string cut(Work& w) {
+    const Fragment& f = *w.fragment;
+    const std::string where = who(w.node) + ", implementation '" + w.implementation + "'";
+    for (const Count& c : w.sizes.counts)
+      if (c.name == kTexels)
+        return refuse(Refusal::Kind::Defect, w.node, where + ": its sizes count '" + c.name + "', which is the lowering's own");
+    const auto count = [&](const std::string& name) -> const Count* {
+      for (const Count& c : w.sizes.counts)
+        if (c.name == name) return &c;
+      return nullptr;
+    };
+    w.cuts.assign(f.passes.size(), {});
+    for (std::size_t t = 0; t < f.passes.size(); ++t) {
+      const PassTemplate& pt = f.passes[t];
+      PassCut& c = w.cuts[t];
+      if (pt.kind == gpu::PassKind::Copy || pt.kind == gpu::PassKind::Fill) continue;  // no dispatch
+      const std::string pass = where + ", pass " + std::to_string(t) + " '" + pt.name + "'";
+      if (by_rows(w)) {
+        c.axis = PassCut::Axis::Rows;
+        c.extent = w.height;
+      } else if (pt.cut) {
+        const Count* e = count(pt.cut->extent);
+        if (!e)
+          return refuse(Refusal::Kind::Defect, w.node,
+                        pass + ": its cut axis's extent '" + pt.cut->extent + "' is no count its sizes give");
+        c.axis = PassCut::Axis::Own;
+        c.extent = e->total;
+      }
+      if (pt.cost) {
+        c.estimated = true;
+        c.fixed_ps = pt.cost->fixed_ps;
+        c.unit_ps = c.axis == PassCut::Axis::None ? 0 : pt.cost->unit_ps;
+        for (const auto& [name, ps] : pt.cost->counts) {
+          Count texels{std::string(kTexels), std::uint64_t(w.width) * w.height, std::nullopt};
+          if (c.axis == PassCut::Axis::Rows) texels.worst = w.width;
+          const Count* n = name == kTexels ? &texels : count(name);
+          if (!n)
+            return refuse(Refusal::Kind::Defect, w.node,
+                          pass + ": its estimate names work count '" + name + "', which its sizes do not give");
+          // Per unit of the axis: the worst unit where it is counted, else the average with a margin; with no axis the
+          // one unit is the whole.
+          std::uint64_t per_unit = n->total;
+          if (c.axis != PassCut::Axis::None)
+            per_unit = n->worst ? *n->worst
+                                : std::uint64_t(std::min<unsigned __int128>(
+                                      ((unsigned __int128)(n->total) * kCostMargin + std::max<std::uint64_t>(c.extent, 1) - 1) /
+                                          std::max<std::uint64_t>(c.extent, 1),
+                                      std::numeric_limits<std::uint64_t>::max()));
+          c.terms.push_back({ps, n->total, per_unit});
+        }
+      }
+      // The most units one chunk may hold: the extent with no bound or no estimate; else the largest multiple of the
+      // finest chunk (or the extent) whose estimate stays within the bound, found by halving (the estimate grows with
+      // the units).
+      const std::uint64_t extent = c.axis == PassCut::Axis::None ? 1 : c.extent;
+      c.most = std::max<std::uint64_t>(extent, 1);
+      const bool compute = pt.kind == gpu::PassKind::Compute ||
+                           (pt.kind == gpu::PassKind::Native && !native_render(pt));
+      if (!bound_ps_) continue;
+      if (!c.estimated) {
+        I_.reports.push_back(pass + ": " + (compute ? "a compute dispatch" : "a render pass") +
+                             " with no estimate, against dispatch_ns " + std::to_string(bound_ps_ / 1000));
+        continue;
+      }
+      const std::uint64_t step = c.axis == PassCut::Axis::Own ? pt.cut->finest : 1;
+      const std::uint64_t steps = c.axis == PassCut::Axis::None ? 1 : (extent + step - 1) / step;
+      const auto units = [&](std::uint64_t k) { return std::min<std::uint64_t>(k * step, extent); };
+      if (c.at(units(1)) > bound_ps_) {
+        c.over = true;
+        c.most = std::max<std::uint64_t>(units(1), 1);
+        const std::string what = pass + ": estimated at " + std::to_string(c.at(units(1)) / 1000) + " ns at its finest " +
+                                 (c.axis == PassCut::Axis::None ? std::string("(it has no cut axis)")
+                                                                : "chunk of " + std::to_string(units(1)) +
+                                                                      (c.axis == PassCut::Axis::Rows ? " rows" : " units")) +
+                                 ", above dispatch_ns " + std::to_string(bound_ps_ / 1000);
+        if (compute && cls_ == gpu::DeviceClass::AppleTile) {
+          if (!refusal_) refusal_ = Refusal{Refusal::Kind::DispatchBound, w.node, std::uint32_t(t), c.at(units(1)), bound_ps_};
+          return what + ": on apple_tile one dispatch is kept short (design 4.6), and this one cannot be";
+        }
+        I_.reports.push_back(what);
+        continue;
+      }
+      std::uint64_t lo = 1, hi = steps;  // at(units(lo)) is within the bound
+      while (lo < hi) {
+        const std::uint64_t mid = lo + (hi - lo + 1) / 2;
+        if (c.at(units(mid)) <= bound_ps_) lo = mid;
+        else hi = mid - 1;
+      }
+      c.most = std::max<std::uint64_t>(units(lo), 1);
+    }
+    return {};
+  }
+
+  /// Whether a work is cut by rows: it is regional, and its main output is not Records (a table has no rows, whichever
+  /// member of its group is chosen; the type decides, not the group's declarations).
+  bool by_rows(const Work& w) const {
+    return w.exec->regional && ctx_.plan->nodes[w.node].shape.type.structure != Structure::Records;
+  }
+
+  /// Whether a Native pass template is a render encoder (gpu::nativeIsRender's rule, on its declared stages).
+  static bool native_render(const PassTemplate& pt) {
+    for (const UseTemplate& u : pt.uses)
+      if (u.stages & (gpu::kStageVertex | gpu::kStageFragment | gpu::kStageColorTarget | gpu::kStageDepthTarget |
+                      gpu::kStageTile))
+        return true;
+    return false;
+  }
+
+  /// The most rows one dispatch of a regional work may compute (the time rule): the fewest over its passes.
+  static std::uint32_t cut_rows(const Work& w) {
+    std::uint64_t rows = std::max<std::uint32_t>(w.height, 1);
+    for (const PassCut& c : w.cuts)
+      if (c.axis == PassCut::Axis::Rows) rows = std::min(rows, c.most);
+    return std::uint32_t(rows);
+  }
+
+  /// Runs of one node (RunSite::kAlone): each regional work of the unit outside its runs whose passes the time rule cuts,
+  /// lowered rectangle by rectangle, whatever band_bytes is. One whose products are in parts cannot be cut by rows: on
+  /// apple_tile it is refused, elsewhere reported.
+  std::string take_alone(Unit& u) {
+    const Plan& P = *ctx_.plan;
+    std::set<std::uint32_t> in_run;
+    for (const RunSite& x : u.runs) in_run.insert(x.works.begin(), x.works.end());
+    for (std::uint32_t w : u.works) {
+      const Work& W = I_.works[w];
+      if (in_run.count(w) || !by_rows(W)) continue;
+      const std::uint32_t rows = cut_rows(W);
+      if (rows >= W.height) continue;
+      // A shadow production writes the main product at this frame's own split (pieces_of), which the stored one's may
+      // not be; ids keep their usual layout.
+      bool whole = whole_pieces(*P.nodes[W.node].main, W.shadow);
+      if (W.ids)
+        for (std::uint32_t x : W.links)
+          if (P.nodes[x].ids) whole = whole && whole_pieces(*P.nodes[x].ids);
+      if (!whole) {
+        const std::string what = who(W.node) + ", implementation '" + W.implementation + "': its passes need rows of " +
+                                 std::to_string(rows) + " to stay within dispatch_ns, and a product it writes is in parts";
+        if (cls_ == gpu::DeviceClass::AppleTile) {
+          // Its finest chunk is the whole raster: the pass the time rule cuts finest, estimated whole.
+          std::uint32_t t = 0;
+          for (std::uint32_t k = 0; k < W.cuts.size(); ++k)
+            if (W.cuts[k].axis == PassCut::Axis::Rows && W.cuts[k].most < W.cuts[t].most) t = k;
+          if (!refusal_)
+            refusal_ = Refusal{Refusal::Kind::DispatchBound, W.node, t,
+                               t < W.cuts.size() ? W.cuts[t].at(W.cuts[t].extent) : 0, bound_ps_};
+          return what;
+        }
+        I_.reports.push_back(what);
+        continue;
+      }
+      RunSite x;
+      x.run = RunSite::kAlone;
+      x.works = {w};
+      x.width = W.width;
+      x.height = W.height;
+      std::uint64_t reach = 0;
+      for (const Node* n : W.nodes) reach += n->reach;
+      x.reaches = {std::uint32_t(std::min<std::uint64_t>(reach, x.height))};
+      x.lags = {0};
+      x.cut_rows = {rows};
+      x.band_rows = rows;
+      x.bands = (x.height + rows - 1) / rows;
+      u.runs.push_back(std::move(x));
+    }
     return {};
   }
 
@@ -428,7 +615,7 @@ class Build {
     const PlanNode& pn = ctx_.plan->nodes[i];
     const std::uint32_t m = I_.picks[i];
     const Implementation* impl = ctx_.registry->implementation(pn.shape.kind, pn.members[m]);
-    if (!impl) return who(i) + ": implementation '" + pn.members[m] + "' is not registered";
+    if (!impl) return refuse(Refusal::Kind::Defect, i, who(i) + ": implementation '" + pn.members[m] + "' is not registered");
     d.w = Work{};
     d.w.node = i;
     d.w.member = m;
@@ -450,7 +637,7 @@ class Build {
     const FusedForm* F = nullptr;
     for (const FusedForm* x : ctx_.registry->fused_forms())
       if (x->id == ch.id) F = x;
-    if (!F) return "fused form '" + ch.id + "' is not registered";
+    if (!F) return refuse(Refusal::Kind::Defect, ch.nodes.back(), "fused form '" + ch.id + "' is not registered");
     d.w = Work{};
     d.w.node = ch.nodes.back();
     d.w.chain = std::int32_t(c);
@@ -552,7 +739,7 @@ class Build {
   std::string layout(std::uint32_t q) {
     const PlanProduct& pp = ctx_.plan->products[q];
     const Form* form = ctx_.registry->form(pp.form);
-    if (!form) return "form '" + pp.form + "' is not registered";
+    if (!form) return refuse(Refusal::Kind::Defect, pp.node, "form '" + pp.form + "' is not registered");
     const Draft& d = draft_[pp.node];
     const std::uint32_t rw = d.w.width, rh = d.w.height;
     const std::size_t port = std::size_t(pp.port);
@@ -573,13 +760,15 @@ class Build {
       if (port < d.outputs.size() && c < d.outputs[port].size() && d.outputs[port][c])
         bytes = d.outputs[port][c];
       else if (pp.port == Port::Main && ctx_.plan->nodes[pp.node].shape.type.structure == Structure::Records)
-        return who(pp.node) + ": it writes Records, and its implementation gives no size for component '" + comp.name +
-               "' (Executable::outputs): a table has no raster to size it by";
+        return refuse(Refusal::Kind::Defect, pp.node,
+                      who(pp.node) + ": it writes Records, and its implementation gives no size for component '" +
+                          comp.name + "' (Executable::outputs): a table has no raster to size it by");
       if (pp.port == Port::Main && ctx_.plan->nodes[pp.node].shape.type.structure == Structure::Records &&
           bytes % comp.record_bytes != 0)
-        return who(pp.node) + ": it writes Records, and its implementation sizes component '" + comp.name + "' at " +
-               std::to_string(bytes) + " bytes, which is no whole number of " + std::to_string(comp.record_bytes) +
-               "-byte records";
+        return refuse(Refusal::Kind::Defect, pp.node,
+                      who(pp.node) + ": it writes Records, and its implementation sizes component '" + comp.name +
+                          "' at " + std::to_string(bytes) + " bytes, which is no whole number of " +
+                          std::to_string(comp.record_bytes) + "-byte records");
       bytes = std::max<std::uint64_t>(bytes, comp.record_bytes);
       const std::uint32_t parts = parts_of(bytes, comp.record_bytes, limit_);
       const std::uint64_t per = parts > 1 ? std::max<std::uint64_t>(limit_ / comp.record_bytes, 1) * comp.record_bytes : bytes;
@@ -704,8 +893,11 @@ class Build {
     a.asked = true;
     a.answer = r.answer;
     a.product = r.product;
+    // adopt types a stored form that differs from this frame's (a Defect); a reply out of the resolver's contract (a
+    // split that does not describe its product, a product to publish into other than the request's) is untyped.
     if (r.answer == Answer::Read) return adopt(q, r.split.empty() ? req.split : r.split);
     if (r.answer == Answer::Publish) return check_published(q);
+    return {};
     return {};
   }
 
@@ -720,7 +912,9 @@ class Build {
 
   /// A product read from the store: its pieces become the stored product's, at the split it was stored with (the part
   /// count follows from bytes, so a reader's own count may differ), each checked against this frame's: a texture's
-  /// format and extent (the preset's), and every component's kind. A mismatch is refused by name, before recording.
+  /// format and extent (the preset's), and every component's kind. A mismatch is refused by name, before recording: a
+  /// split that does not describe the product returned is the resolver's reply out of contract (untyped); a stored
+  /// component that differs from this frame's form is a Defect.
   std::string adopt(std::uint32_t q, const std::vector<std::uint32_t>& split) {
     const PlanProduct& pp = ctx_.plan->products[q];
     const Form* form = ctx_.registry->form(pp.form);
@@ -745,16 +939,20 @@ class Build {
       for (std::uint32_t part = 0; part < split[c]; ++part, ++k) {
         const gpu::ComponentDesc& d = prod.component(k);
         if (d.kind != comp.kind)
-          return what + ": " + cname + " is stored as " + (d.kind == gpu::SlotKind::Texture ? "a texture" : "bytes") +
-                 ", and this frame reads " + (comp.kind == gpu::SlotKind::Texture ? "a texture" : "bytes");
+          return refuse(Refusal::Kind::Defect, pp.node,
+                        what + ": " + cname + " is stored as " + (d.kind == gpu::SlotKind::Texture ? "a texture" : "bytes") +
+                            ", and this frame reads " + (comp.kind == gpu::SlotKind::Texture ? "a texture" : "bytes"));
         if (comp.kind == gpu::SlotKind::Texture) {
           if (!(d.texture == own->desc.texture))
-            return what + ": " + cname + " is stored as " + texture_text(d.texture) + ", and this frame reads it as " +
-                   texture_text(own->desc.texture) + " (the extent is the preset's output size, in its key)";
+            return refuse(Refusal::Kind::Defect, pp.node,
+                          what + ": " + cname + " is stored as " + texture_text(d.texture) +
+                              ", and this frame reads it as " + texture_text(own->desc.texture) +
+                              " (the extent is the preset's output size, in its key)");
         } else if (!d.bytes || d.bytes % comp.record_bytes || (split[c] > 1 && (!limit_ || d.bytes > limit_))) {
-          return what + ": part " + std::to_string(part) + " of " + cname + " holds " + std::to_string(d.bytes) +
-                 " bytes, which are not whole records of " + std::to_string(comp.record_bytes) +
-                 (split[c] > 1 ? " within slot_bytes_limit" : "");
+          return refuse(Refusal::Kind::Defect, pp.node,
+                        what + ": part " + std::to_string(part) + " of " + cname + " holds " + std::to_string(d.bytes) +
+                            " bytes, which are not whole records of " + std::to_string(comp.record_bytes) +
+                            (split[c] > 1 ? " within slot_bytes_limit" : ""));
         }
         Piece pc;
         pc.component = c;
@@ -963,7 +1161,7 @@ class Build {
       u.runs = take_runs(u, want.id);
       if (std::string e = assemble(u, want.id); !e.empty()) return where + e;
       if (u.graph.passes.empty() && u.graph.slots.empty()) continue;
-      if (std::string e = check_unit(u, cls_); !e.empty()) return where + e;
+      if (std::string e = check_unit(u, cls_); !e.empty()) return refuse(Refusal::Kind::Defect, Refusal::kUnknown, where + e);
       if (u.product) I_.answers[*u.product].unit = std::uint32_t(I_.units.size());
       I_.units.push_back(std::move(u));
     }
@@ -972,8 +1170,8 @@ class Build {
 
   // ---- The runs a unit takes (L8): each plan run's consecutive stages that are works of the unit, regional, written
   // here and in one slot per component; two or more make a run.
-  bool whole_pieces(std::uint32_t q) const {
-    for (const Piece& pc : layout_[q])
+  bool whole_pieces(std::uint32_t q, bool shadow = false) const {
+    for (const Piece& pc : pieces_of(q, shadow))
       if (pc.parts != 1) return false;
     return true;
   }
@@ -1065,6 +1263,7 @@ class Build {
       x.reaches.push_back(std::uint32_t(reach));
       x.lags.push_back(std::uint32_t(lag));
       bytes += row_bytes(W, x.height);
+      x.cut_rows.push_back(cut_rows(W));
       const std::uint32_t q = *P.nodes[W.node].main;
       const ProductAnswer& a = I_.answers[q];
       const std::vector<std::uint32_t>& order = P.runs[r].order;
@@ -1072,8 +1271,11 @@ class Build {
           (!a.asked || a.answer == Answer::Keep))
         x.order.push_back(q);
     }
-    const std::uint64_t rows = std::clamp<std::uint64_t>(P.context.tuning_value("band_bytes") / std::max<std::uint64_t>(bytes, 1),
-                                                         1, std::max<std::uint32_t>(x.height, 1));
+    // The band height: the smaller of the bytes rule (band_bytes over a row of the run's products) and the time rule
+    // (the most rows one dispatch of each stage may compute within dispatch_ns).
+    std::uint64_t rows = std::clamp<std::uint64_t>(P.context.tuning_value("band_bytes") / std::max<std::uint64_t>(bytes, 1),
+                                                   1, std::max<std::uint32_t>(x.height, 1));
+    for (std::uint32_t c : x.cut_rows) rows = std::min<std::uint64_t>(rows, std::max<std::uint32_t>(c, 1));
     x.band_rows = std::uint32_t(rows);
     x.bands = std::uint32_t((x.height + rows - 1) / rows);
     return x;
@@ -1098,7 +1300,7 @@ class Build {
     std::vector<std::tuple<std::uint32_t, bool, std::uint32_t>> key(n);
     for (std::size_t r = 0; r < R; ++r) {
       const std::uint32_t w = u.runs[r].works.back();
-      key[r] = {I_.works[w].node, false, w};
+      key[r] = {I_.works[w].node, I_.works[w].shadow, w};
     }
     for (std::size_t i = 0; i < loose.size(); ++i) key[R + i] = {I_.works[loose[i]].node, I_.works[loose[i]].shadow, loose[i]};
     std::map<std::uint32_t, std::vector<std::uint32_t>> holding;  // node -> the unit's works that hold it
@@ -1147,7 +1349,13 @@ class Build {
     std::vector<gpu::SlotBinding> bindings;
     std::vector<std::string> labels;
     std::string error;
+    std::optional<Refusal> refusal;  // the type of `error`, set with it (none: untyped)
   };
+  /// An assembly's error, its type taken as the run's.
+  std::string assembly_error(const Asm& a) {
+    if (a.refusal && !refusal_) refusal_ = a.refusal;
+    return a.error;
+  }
 
   std::uint32_t add_slot(Asm& a, const gpu::SlotDecl& d, const SlotSite& s, gpu::SlotBinding b, std::string label) {
     a.slots.push_back(d);
@@ -1181,8 +1389,12 @@ class Build {
       d.own = gpu::Ownership::FrameLocal;
       d.memory = d.kind == gpu::SlotKind::Bytes ? form->components[pc.component].memory : gpu::Memory::Scratch;
       auto key = product_slot_key(pp.node, pp.port, pc.component, pc.part, true);
-      if (!key) a.error = "product " + std::to_string(q) + "'s piece " + std::to_string(k) + kPastKeyRoom;
-      else d.key = *key;
+      if (!key) {
+        a.error = "product " + std::to_string(q) + "'s piece " + std::to_string(k) + kPastKeyRoom;
+        a.refusal.reset();
+      } else {
+        d.key = *key;
+      }
     } else if (ans.asked && ans.answer != Answer::Keep) {
       d.own = gpu::Ownership::SharedDerived;
       d.produced = ans.answer == Answer::Publish && a.id == q;
@@ -1203,6 +1415,7 @@ class Build {
       }
       if (!found || surface_root >= ctx_.surfaces.size() || !ctx_.surfaces[surface_root]) {
         a.error = "product " + std::to_string(q) + " in surface form '" + pp.form + "' has no surface to bind";
+        a.refusal.reset();
       } else {
         b.surface = ctx_.surfaces[surface_root];
         b.plane = pc.component;
@@ -1212,8 +1425,12 @@ class Build {
       d.own = gpu::Ownership::FrameLocal;
       d.memory = d.kind == gpu::SlotKind::Bytes ? form->components[pc.component].memory : gpu::Memory::Scratch;
       auto key = product_slot_key(pp.node, pp.port, pc.component, pc.part, false);
-      if (!key) a.error = "product " + std::to_string(q) + "'s piece " + std::to_string(k) + kPastKeyRoom;
-      else d.key = *key;
+      if (!key) {
+        a.error = "product " + std::to_string(q) + "'s piece " + std::to_string(k) + kPastKeyRoom;
+        a.refusal.reset();
+      } else {
+        d.key = *key;
+      }
       if (carry_)
         if (auto it = carry_->units.find(a.id); it != carry_->units.end())
           if (auto c = it->second.find({q, pc.component, pc.part}); c != it->second.end() && carried_in(a.id, q)) {
@@ -1250,8 +1467,12 @@ class Build {
       d.texture = {st.format, ext[0] ? ext[0] : work.width, ext[1] ? ext[1] : work.height, 1, 1, st.samples, st.usage};
     }
     auto key = own_slot_key(work.node, t, work.shadow);
-    if (!key) a.error = "own slot " + std::to_string(t) + " of node " + std::to_string(work.node) + kPastKeyRoom;
-    else d.key = *key;
+    if (!key) {
+      a.error = "own slot " + std::to_string(t) + " of node " + std::to_string(work.node) + kPastKeyRoom;
+      a.refusal.reset();
+    } else {
+      d.key = *key;
+    }
     SlotSite s;
     s.role = SlotSite::Role::Own;
     s.shadow = work.shadow;
@@ -1297,6 +1518,7 @@ class Build {
         if (e >= port.size()) {
           a.error = who(node) + ": element " + std::to_string(e) + " of port " + std::to_string(r.index) + ", which has " +
                     std::to_string(port.size());
+          a.refusal = Refusal{Refusal::Kind::Defect, node};
           break;
         }
         const std::optional<std::uint32_t> u = producer(port[e]);
@@ -1334,7 +1556,8 @@ class Build {
     std::vector<std::uint32_t> work_of_pass;
     /// One pass of a work's template at a repetition, computing `region`; inside a run, `rows` gives each use's rows.
     const auto emit = [&](std::uint32_t w, std::size_t t, std::uint32_t rep, std::uint32_t count, const Region& region,
-                          std::int32_t run, std::uint32_t band, const std::function<UsePart(const UseTemplate&)>& rows) {
+                          std::int32_t run, std::uint32_t band, const std::function<UsePart(const UseTemplate&)>& rows,
+                          const Chunk& chunk = {}, bool later = false) {
       if (!a.error.empty()) return;  // the first refusal stands; the work's later passes are not made
       const Work& work = I_.works[w];
       const PassTemplate& pt = work.fragment->passes[t];
@@ -1349,12 +1572,23 @@ class Build {
       pd.site.region = region;
       pd.site.run = run;
       pd.site.band = band;
+      pd.site.chunk = chunk;
+      if (t < work.cuts.size() && work.cuts[t].estimated) {
+        const PassCut& c = work.cuts[t];
+        const std::uint64_t units = c.axis == PassCut::Axis::Rows  ? region.height
+                                    : c.axis == PassCut::Axis::Own ? chunk.end - chunk.begin
+                                                                   : 1;
+        pd.site.estimated = true;
+        pd.site.estimate_ps = c.at(units);
+      }
       pd.label = P.nodes[work.node].shape.kind + "#" + std::to_string(work.node) + (work.shadow ? ".shadow." : ".") +
                  pt.name + (count > 1 ? "[" + std::to_string(rep) + "]" : "") +
+                 (pt.cut && chunk.count > 1 ? "<" + std::to_string(chunk.index) + ">" : "") +
                  (run >= 0 ? "{" + std::to_string(region.y) + "+" + std::to_string(region.height) + "}" : "");
       for (const UseTemplate& ut : pt.uses) {
         std::vector<std::uint32_t> at_uses;
-        const gpu::Access acc = ut.accumulate ? (rep == 0 ? gpu::Access::Write : gpu::Access::ReadWrite) : ut.access;
+        gpu::Access acc = ut.accumulate ? (rep == 0 ? gpu::Access::Write : gpu::Access::ReadWrite) : ut.access;
+        if (later && acc == gpu::Access::Write) acc = gpu::Access::ReadWrite;  // a later chunk keeps what earlier ones wrote
         // The part this use writes of a slot it does not cut, before it is narrowed to a use's 16 bits.
         std::uint32_t part_k = 0, part_n = 0;
         if (ut.parts == UseTemplate::kPerRepetition) part_k = rep, part_n = count;
@@ -1409,12 +1643,34 @@ class Build {
         return 1;
       };
       const Region whole{0, 0, work.width, work.height};
+      // A pass on an axis of its own: the fewest chunks within the bound, each `most` units but the last; a combine is
+      // handed the count of the chunks it combines.
+      const auto chunks_of = [&](std::size_t t) -> std::uint64_t {
+        if (t >= work.cuts.size() || work.cuts[t].axis != PassCut::Axis::Own) return 1;
+        const PassCut& c = work.cuts[t];
+        return c.extent ? (c.extent + c.most - 1) / c.most : 1;
+      };
+      std::vector<std::optional<Chunk>> combines(f.passes.size());
+      for (std::size_t t = 0; t < f.passes.size(); ++t)
+        if (f.passes[t].cut && f.passes[t].cut->combine && t < work.cuts.size())
+          combines[*f.passes[t].cut->combine] = Chunk{0, work.cuts[t].extent, 0, std::uint32_t(chunks_of(t))};
       for (std::size_t i = 0; i < f.passes.size();) {
         std::size_t j = i;
         while (j < f.passes.size() && f.passes[j].repeat == f.passes[i].repeat) ++j;
         const std::uint32_t count = count_of(f.passes[i].repeat);
         for (std::uint32_t rep = 0; rep < count; ++rep)
-          for (std::size_t t = i; t < j; ++t) emit(w, t, rep, count, whole, -1, 0, nullptr);
+          for (std::size_t t = i; t < j; ++t) {
+            const std::uint64_t n = chunks_of(t);
+            if (t < work.cuts.size() && work.cuts[t].axis == PassCut::Axis::Own) {
+              const PassCut& c = work.cuts[t];
+              for (std::uint64_t k = 0; k < n; ++k) {
+                const Chunk ch{k * c.most, std::min(c.extent, (k + 1) * c.most), std::uint32_t(k), std::uint32_t(n)};
+                emit(w, t, rep, count, whole, -1, 0, nullptr, ch, k > 0);
+              }
+            } else {
+              emit(w, t, rep, count, whole, -1, 0, nullptr, combines[t].value_or(Chunk{}));
+            }
+          }
         i = j;
       }
     };
@@ -1434,8 +1690,10 @@ class Build {
           const Work& work = I_.works[w];
           const std::int64_t y0 = std::clamp<std::int64_t>(a0 - x.lags[k], 0, H);
           const std::int64_t y1 = last ? H : std::clamp<std::int64_t>(b0 - x.lags[k], 0, H);
-          if (y0 < y1) {
-            const std::uint32_t r0 = std::uint32_t(y0), r1 = std::uint32_t(y1), reach = x.reaches[k];
+          // A rectangle taller than the stage's time rule (the last band's, which carries the lag) is cut again.
+          const std::int64_t most = k < x.cut_rows.size() && x.cut_rows[k] ? x.cut_rows[k] : H;
+          for (std::int64_t c0 = y0; c0 < y1; c0 += most) {
+            const std::uint32_t r0 = std::uint32_t(c0), r1 = std::uint32_t(std::min(y1, c0 + most)), reach = x.reaches[k];
             const auto rows = [&](const UseTemplate& ut) -> UsePart {
               UsePart p;
               switch (ut.slot.space) {
@@ -1469,16 +1727,22 @@ class Build {
     };
     std::optional<std::vector<std::int64_t>> order_of_works;
     while (!u.runs.empty() && !(order_of_works = blocks(u))) u.runs.pop_back();  // a run that cannot be one block lowers whole
+    // Then each regional work left outside a run that the time rule cuts is a run of one node: a block of one work,
+    // which keeps the order a valid one.
+    const std::size_t taken = u.runs.size();
+    if (std::string e = take_alone(u); !e.empty()) return e;
+    if (u.runs.size() != taken && !(order_of_works = blocks(u)))
+      return refuse(Refusal::Kind::Defect, Refusal::kUnknown, "the runs of one node could not be ordered");
     if (order_of_works) {
       for (std::int64_t item : *order_of_works) {
         if (item < 0) emit_run(std::size_t(-item - 1));
         else emit_work(std::uint32_t(item));
-        if (!a.error.empty()) return a.error;
+        if (!a.error.empty()) return assembly_error(a);
       }
     } else {
       for (std::uint32_t w : u.works) {
         emit_work(w);
-        if (!a.error.empty()) return a.error;
+        if (!a.error.empty()) return assembly_error(a);
       }
     }
     // A root kept by the frame and carried, which nothing here reads, passes through so the frame keeps it.
@@ -1486,7 +1750,7 @@ class Build {
       for (std::uint32_t q = 0; q < P.products.size(); ++q)
         if (P.products[q].root && !elided_[q] && carried_in(unit_id, q))
           for (std::uint32_t k = 0; k < layout_[q].size(); ++k) slot_product(a, q, k);
-    if (!a.error.empty()) return a.error;
+    if (!a.error.empty()) return assembly_error(a);
 
     // L4's order.
     const std::size_t n = prog.size();
@@ -1602,8 +1866,10 @@ class Build {
     // The final sequence: timestamps around each node's passes (timed), hand-offs after a surface's last write. On
     // Metal a timestamp ends an encoder (gpu.h, Synchronisation), so a timed sequence opens a new one around each
     // node's passes whatever the order above preferred: timed runs are for attribution, not for the untimed count.
-    // A run's passes are timed together: its stages' bands interleave.
+    // A run's passes are timed together: its stages' bands interleave. With time_each_dispatch (test-only), each
+    // dispatch (every pass but a Copy or a Fill) is bracketed on its own instead, so one interval is one estimate.
     std::vector<Pending> seq;
+    const bool each = ctx_.time_each_dispatch;
     const auto together = [&](std::size_t x, std::size_t y) {
       const std::int32_t rx = prog[x].site.run, ry = prog[y].site.run;
       return rx >= 0 || ry >= 0 ? rx == ry : work_of_pass[x] == work_of_pass[y];
@@ -1620,6 +1886,13 @@ class Build {
         t.label = "timestamp";
         seq.push_back(std::move(t));
       };
+      if (each) {
+        const bool dispatch = prog[i].decl.kind != gpu::PassKind::Copy && prog[i].decl.kind != gpu::PassKind::Fill;
+        if (dispatch) stamp();
+        seq.push_back(std::move(prog[i]));
+        if (dispatch) stamp();
+        continue;
+      }
       if (timed_ && first) stamp();
       seq.push_back(std::move(prog[i]));
       if (timed_ && last) stamp();
@@ -1633,7 +1906,10 @@ class Build {
         for (std::size_t k = 0; k < seq.size(); ++k)
           for (const gpu::UseDecl& use : seq[k].uses)
             if (writes(use.access) && std::find(planes.begin(), planes.end(), use.slot) != planes.end()) at = std::int64_t(k);
-        if (at < 0) return "an encoder surface is bound and nothing writes it";
+        if (at < 0) return refuse(Refusal::Kind::Defect, Refusal::kUnknown, "an encoder surface is bound and nothing writes it");
+        // A dispatch's own bracket closes before the hand-off, so its interval holds that dispatch alone.
+        const gpu::PassKind writer = seq[std::size_t(at)].decl.kind;
+        if (each && writer != gpu::PassKind::Copy && writer != gpu::PassKind::Fill) ++at;  // past its closing stamp
         Pending h;
         h.decl.kind = gpu::PassKind::HandOff;
         h.site.kind = PassSite::Kind::HandOff;
@@ -1666,9 +1942,11 @@ class Build {
       for (const JudgedPoint& j : f.judged)
         for (std::uint32_t r : j.readbacks)
           if (auto it = a.own.find({w, r}); it == a.own.end() || last_write[it->second] < 0)
-            return "L5.readback: " + who(work.node) + ", implementation '" + work.implementation + "': judged point '" +
-                   j.name + "' names readback slot " + std::to_string(r) + " ('" + f.slots[r].role +
-                   "'), which no pass writes, so its judge would not be handed the words it declared";
+            return refuse(Refusal::Kind::Defect, work.node,
+                          "L5.readback: " + who(work.node) + ", implementation '" + work.implementation +
+                              "': judged point '" + j.name + "' names readback slot " + std::to_string(r) + " ('" +
+                              f.slots[r].role + "'), which no pass writes, so its judge would not be handed the words it "
+                              "declared");
     }
     // On a tile GPU no list starts inside a run of render passes on the same attachments (design 4.6): consecutive
     // render passes whose attachment slots (colour and depth targets) are the same set, found on this sequence. Each
@@ -1707,14 +1985,23 @@ class Build {
         std::int64_t at = -1;
         for (std::uint32_t r : j.readbacks) at = std::max(at, last_write[a.own.at({w, r})]);
         if (u.product && at >= product_last) continue;
-        const std::size_t start = std::size_t(at + 1), end = run_end[start];
+        std::size_t start = std::size_t(at + 1);
+        // Under time_each_dispatch the readback's writer, a dispatch, keeps its closing stamp in its own segment, so its
+        // pair never spans two submissions (as the surface's hand-off follows that stamp).
+        if (each && at >= 0 && seq[std::size_t(at)].decl.kind != gpu::PassKind::Copy &&
+            seq[std::size_t(at)].decl.kind != gpu::PassKind::Fill && start < m &&
+            seq[start].site.kind == PassSite::Kind::Timestamp)
+          ++start;
+        const std::size_t end = run_end[start];
         // Moved to the run's end when the segment rules permit: in a producer, no segment after its product's last
         // write.
         if (end != start && u.product && std::int64_t(end) > product_last)
-          return who(work.node) + ", implementation '" + work.implementation + "': judged point '" + j.name +
-                 "' ends its segment inside a run of render passes on the same attachments (" + run_names(start) +
-                 "), where a tile GPU takes no list boundary, and the segment cannot move to the run's end, past the "
-                 "last write of the unit's product";
+          return refuse(Refusal::Kind::Defect, work.node,
+                        who(work.node) + ", implementation '" + work.implementation + "': judged point '" + j.name +
+                            "' ends its segment inside a run of render passes on the same attachments (" +
+                            run_names(start) +
+                            "), where a tile GPU takes no list boundary, and the segment cannot move to the run's end, "
+                            "past the last write of the unit's product");
         if (end != start) ++u.moved_judged;
         seg_starts.insert(end);
       }
@@ -1799,9 +2086,11 @@ class Build {
       for (const JudgedSegment& k : u.judged)
         if (k.segment == j.segment) caps.insert(I_.works[k.work].capacities.begin(), I_.works[k.work].capacities.end());
       if (caps.size() > kMaxCapacitiesPerSegment)
-        return "L5.readback: judged segment " + std::to_string(j.segment) + " can report " + std::to_string(caps.size()) +
-               " capacities, past the " + std::to_string(kMaxCapacitiesPerSegment) +
-               " a verdict holds without allocating (kMaxCapacitiesPerSegment)";
+        return refuse(Refusal::Kind::Defect, Refusal::kUnknown,
+                      "L5.readback: judged segment " + std::to_string(j.segment) + " can report " +
+                          std::to_string(caps.size()) + " capacities, past the " +
+                          std::to_string(kMaxCapacitiesPerSegment) +
+                          " a verdict holds without allocating (kMaxCapacitiesPerSegment)");
     }
     if (ctx_.reuse_scratch) reuse_scratch(u, cls_);
     // As the device places the slots (Device::need: a texture's padding and alignment included); the device-free
@@ -1829,6 +2118,8 @@ class Build {
   Instance I_;
   gpu::DeviceClass cls_ = gpu::DeviceClass::VulkanCore;
   std::uint64_t lists_ = 1, limit_ = 0, dispatch_ = 0;
+  std::uint64_t bound_ps_ = 0;  // dispatch_ns, in picoseconds; 0: no bound
+  std::optional<Refusal> refusal_;  // the first typed refusal (refuse), which ends the run
   bool timed_ = false, no_reuse_ = false, caps_on_ = true;
   std::uint32_t width_ = 0, height_ = 0;  // the preset's output size: every frame's extent
   std::map<std::int32_t, const void*> frames_;
@@ -1855,6 +2146,14 @@ std::string pass_name(const Unit& u, std::uint32_t p) {
 }
 
 }  // namespace
+
+std::uint64_t PassCut::at(std::uint64_t units) const {
+  using U = unsigned __int128;
+  const U cap = U(std::numeric_limits<std::uint64_t>::max());
+  U t = U(fixed_ps) + U(unit_ps) * units;
+  for (const auto& [coefficient, total, per_unit] : terms) t += U(coefficient) * std::min<U>(U(total), U(per_unit) * units);
+  return std::uint64_t(std::min(t, cap));
+}
 
 Instantiated instantiate(const InstanceContext& ctx) { return Build(ctx, nullptr).run(); }
 
@@ -2182,6 +2481,7 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
                        site.tmpl, site.repetition,  site.count,               site.uses,   work.nodes, work.sizes,
                        work.width, work.height,     work.frame,               RecordingReach(rec)};
       rc.region = site.region;
+      rc.chunk = site.chunk;
       work.exec->record(rc);
       if (!rc.refusal().empty()) return fail(pass_name(u, p) + ": " + rc.refusal());
       continue;
@@ -2198,6 +2498,7 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
                          site.tmpl, site.repetition, site.count, site.uses, work.nodes, work.sizes,
                          work.width, work.height,    work.frame, RecordingReach(rec)};
         rc.region = site.region;
+        rc.chunk = site.chunk;
         gpu::PassEncoder* enc = rc.open();
         if (!enc) return fail(pass_name(u, p) + " was refused");
         enc->end();
@@ -2280,7 +2581,8 @@ std::uint64_t growth(const Unit& u, const gpu::Frame& f) {
 Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, const InstanceContext& ctx) {
   if (outcomes.size() != prev.units.size())
     return {std::nullopt, "the retry is given " + std::to_string(outcomes.size()) + " units' outcomes for " +
-                              std::to_string(prev.units.size()) + " units"};
+                              std::to_string(prev.units.size()) + " units",
+            std::nullopt};  // the caller's own wiring: untyped
   Carry carry;
   carry.demands = prev.demands;
   for (std::uint32_t ui = 0; ui < prev.units.size(); ++ui) {
@@ -2380,7 +2682,7 @@ std::string Instance::print() const {
       }
     }
     for (const RunSite& r : u.runs) {
-      o += "  run " + std::to_string(r.run) + " stages";
+      o += "  run " + (r.run == RunSite::kAlone ? std::string("alone") : std::to_string(r.run)) + " stages";
       for (std::size_t k = 0; k < r.works.size(); ++k)
         o += " " + std::to_string(works[r.works[k]].node) + "(reach " + std::to_string(r.reaches[k]) + " lag " +
              std::to_string(r.lags[k]) + ")";
@@ -2400,6 +2702,7 @@ std::string Instance::print() const {
     for (std::uint32_t c : chains) o += " " + std::to_string(c);
     o += "\n";
   }
+  for (const std::string& r : reports) o += "report " + r + "\n";
   return o;
 }
 

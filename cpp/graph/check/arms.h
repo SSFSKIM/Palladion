@@ -66,7 +66,7 @@ Run run_of(const RunChain& ch, std::string name, std::uint32_t width, std::uint3
            std::vector<std::pair<std::string, std::uint64_t>> tuning);
 /// The world extended by register_runs, its pipelines warmed over `base`'s (null pipelines, with `error`, when they
 /// cannot be made): the runs stay out of the warmed class graph-cost salts and times, like the shutter's extension.
-Exec runs_exec(const Exec& base, std::string* error);
+Exec runs_exec(const Exec& base, std::string* error, std::uint64_t texel_ps = 500);
 /// A banding of a chain: its tuning, the band height it forces and the bands that gives (0: the default's).
 struct RunConfig {
   std::string name;
@@ -86,7 +86,20 @@ std::string run_structure(const Outcome& o, const RunChain& ch, const RunConfig&
 /// The oracle arm at each size, over runs_exec(base): every chain whole, then under each of run_configs (one-row bands
 /// at the first size, and for the first chain at every size), the structure on every device and the bytes where it
 /// runs kernels; at a size some band height cuts into exactly 64 bands, a run of 64 bands.
+/// Within it, per chain and size, the bound on one dispatch (runs_cut_arm): over a registry whose regional stages
+/// declare a raised placeholder (20 ns a texel), at the smallest dispatch_ns sweep value that keeps g.source and
+/// g.encode whole, the chain with band_bytes 0 (each regional stage a run of one node, cut by rows) and at the default
+/// band_bytes (runs whose bands follow the time rule), each against the same oracle byte for byte, and every stage's
+/// rectangles within its time rule and covering the raster.
 void runs_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes);
+void runs_cut_arm(const Exec& ex, const Exec& heavy, const RunChain& ch, std::uint32_t w, std::uint32_t h,
+                  const std::vector<std::uint8_t>* oracle, const std::string& oracle_name);
+/// The timestamps against the estimates (the bound's case f): every run chain whole (band_bytes 0) at each size, each
+/// dispatch bracketed on its own (Run::time_each_dispatch) and compared by dispatch_times (dispatch_timing.h): its
+/// interval printed beside its estimate and their ratio (estimate over measured), failing on an underestimate alone, and
+/// on any bracket the device left unanswered, which would leave later dispatches uncompared. On a device that reports
+/// no timestamps it prints so and compares nothing.
+void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes);
 /// The four-stage chains at the picture's size, whole and in 7 bands, over runs_exec(base): their pictures appended
 /// to `captures` (job_captures, so the oracle and poison passes cover banding too).
 void runs_captures(const Exec& base, std::vector<std::vector<std::uint8_t>>* captures);

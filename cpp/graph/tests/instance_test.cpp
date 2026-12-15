@@ -267,8 +267,9 @@ TEST(ShutterStorage, JudgedAccumulatorNeverStraddlesItsProducersVerdict) {
 
 // ---- L5's checks refuse ---------------------------------------------------------------------------------------
 
-/// The error of instantiating fill -> tint -> offset -> encode with t.tint's implementation replaced by `replacement`.
-std::string with_tint(const Implementation& replacement) {
+/// The error of instantiating fill -> tint -> offset -> encode with t.tint's implementation replaced by `replacement`,
+/// and the refusal's type.
+std::pair<std::string, std::optional<Refusal>> refused_with_tint(const Implementation& replacement) {
   ExecOptions o;
   o.replace = [&](const std::string& kind) -> std::optional<Implementation> {
     if (kind != "t.tint") return std::nullopt;
@@ -278,11 +279,12 @@ std::string with_tint(const Implementation& replacement) {
   const ResolvedPreset pr = w.preset();
   const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.offset", amount(0.5f)}});
   const Planned p = plan_of(g, pr, w.r);
-  if (!p.plan) return "lowering: " + p.error;
+  if (!p.plan) return {"lowering: " + p.error, std::nullopt};
   FixedResolver res(w.td->device(), Answer::Keep);
   const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
-  return in.instance ? std::string() : in.error;
+  return {in.instance ? std::string() : in.error, in.refusal};
 }
+std::string with_tint(const Implementation& replacement) { return refused_with_tint(replacement).first; }
 
 /// The same, t.tint's implementation planned by `plan` and sized by `sizes`.
 std::string with_tint(std::function<Fragment(std::span<const NodeShape>, const PlanContext&)> plan,
@@ -1159,6 +1161,33 @@ TEST(Verdict, AFailureInEachSegmentOfAThreeSegmentRecording) {
 
 // ---- Stage 7, in structure --------------------------------------------------------------------------------------
 
+// With time_each_dispatch (test-only), the surface's hand-off follows the closing stamp of its last writer's bracket, so
+// that interval holds the dispatch alone; the hand-off is still after the surface's last write.
+TEST(Stage7, UnderTimeEachDispatchTheHandOffFollowsTheLastWritersBracket) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const Graph g = surface_graph(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  ctx.surfaces = w.td->surfaces(gpu::Format::RGBA8Unorm, w.width, w.height, 1);
+  ctx.time_each_dispatch = true;
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units.back();
+  std::size_t handoffs = 0;
+  for (std::size_t k = 0; k < u.passes.size(); ++k) {
+    if (u.passes[k].kind != PassSite::Kind::HandOff) continue;
+    ++handoffs;
+    ASSERT_GE(k, 2u);
+    EXPECT_EQ(u.passes[k - 1].kind, PassSite::Kind::Timestamp) << in.instance->print();
+    EXPECT_EQ(u.passes[k - 2].kind, PassSite::Kind::Work) << in.instance->print();
+  }
+  EXPECT_EQ(handoffs, 1u);
+  EXPECT_EQ(check_unit(u, w.cls), "");
+}
+
 TEST(Stage7, AnOverflowedFrameIsNotGivenAndItsRetryWritesTheSameSurface) {
   World w;
   const ResolvedPreset pr = w.preset();
@@ -1737,6 +1766,65 @@ TEST(Verdict, AnOverflowThatAddsPartsToAPublishedProductPublishesANewOne) {
   run.release();
 }
 
+// A malformed resolver reply (a product to publish into whose components are not the request's, a Read whose split
+// does not describe the product it returns) is the resolver's, outside its contract: untyped. A stored product whose
+// form differs from this frame's (a texture's format or extent, a component's kind) is a Defect.
+TEST(Refusals, AMalformedResolverReplyIsUntypedAndAStoredFormMismatchIsADefect) {
+  World w;  // 64x64
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.2f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  const std::uint32_t usage = w.r.form("t.rgba16")->components[0].usage;
+  struct Stored final : Resolver {
+    gpu::Device* d = nullptr;
+    Answer a = Answer::Read;
+    gpu::ComponentDesc c;
+    std::vector<std::uint32_t> split;
+    Resolution resolve(const ProductRequest& r) override {
+      return {a, d->product(d->derivedBudget(), {c}, r.label), split};
+    }
+  };
+  const auto tex = [&](gpu::Format f, std::uint32_t wd, std::uint32_t ht) {
+    gpu::ComponentDesc c;
+    c.kind = gpu::SlotKind::Texture;
+    c.texture = {f, wd, ht, 1, 1, 1, usage};
+    c.label = "t.rgba16.rgba";
+    return c;
+  };
+  gpu::ComponentDesc bytes;
+  bytes.kind = gpu::SlotKind::Bytes;
+  bytes.bytes = 64 * 64 * 8;
+  bytes.label = "t.rgba16.rgba";
+  const gpu::ComponentDesc right = tex(gpu::Format::RGBA16Float, 64, 64);
+  struct Case {
+    const char* what;
+    Answer a;
+    gpu::ComponentDesc c;
+    std::vector<std::uint32_t> split;
+    std::optional<Refusal::Kind> kind;
+  };
+  const std::vector<Case> cases = {
+      {"read at another extent", Answer::Read, tex(gpu::Format::RGBA16Float, 32, 32), {}, Refusal::Kind::Defect},
+      {"read in another format", Answer::Read, tex(gpu::Format::R32Float, 64, 64), {}, Refusal::Kind::Defect},
+      {"read as bytes", Answer::Read, bytes, {}, Refusal::Kind::Defect},
+      {"read, a split of two slots for its one", Answer::Read, right, {2}, std::nullopt},
+      {"read, a split of two components for its form's one", Answer::Read, right, {1, 1}, std::nullopt},
+      {"published into at another extent", Answer::Publish, tex(gpu::Format::RGBA16Float, 32, 32), {}, std::nullopt},
+  };
+  for (const Case& c : cases) {
+    Stored res;
+    res.d = &w.td->device();
+    res.a = c.a;
+    res.c = c.c;
+    res.split = c.split;
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+    ASSERT_FALSE(in.instance) << c.what;
+    ASSERT_EQ(in.refusal.has_value(), c.kind.has_value()) << c.what;
+    if (c.kind) EXPECT_EQ(in.refusal->kind, *c.kind) << c.what;
+  }
+}
+
 TEST(Reads, AStoredProductOfAnotherDescriptionIsRefusedByName) {
   // Every frame's extent is the preset's output size, which the preset key holds, so a product of one key is at this
   // frame's extent. One the store gives at another extent, format or kind is refused by name before recording,
@@ -2016,6 +2104,74 @@ TEST(Records, ARecordsSizeOfPartRecordsIsRefusedByName) {
   const Instantiated in = instantiate(rw.w.context(*b.graph, p.canonical, *p.plan, pr, keep));
   EXPECT_FALSE(in.instance);
   EXPECT_NE(in.error.find("51 bytes, which is no whole number of 16-byte records"), std::string::npos) << in.error;
+}
+
+// A defect found at instantiation (here an implementation sizing its Records output at part of a record) is typed
+// Defect and names its node; it carries no figures.
+TEST(Refusals, ADefectFoundAtInstantiationIsTypedDefectAndNamesItsNode) {
+  RecordsWorld rw("t.records", {}, false, 0, 17);
+  ASSERT_EQ(rw.error, "");
+  const BuildResult b = rw.graph(3);
+  ASSERT_TRUE(b.graph);
+  const ResolvedPreset pr = rw.w.preset();
+  const Planned p = plan_of(*b.graph, pr, rw.w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  std::optional<std::uint32_t> node;
+  for (std::uint32_t v = 0; v < p.plan->nodes.size(); ++v)
+    if (p.plan->nodes[v].shape.kind == "t.rec.make") node = v;
+  ASSERT_TRUE(node);
+  FixedResolver keep(rw.w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(rw.w.context(*b.graph, p.canonical, *p.plan, pr, keep));
+  ASSERT_FALSE(in.instance);
+  ASSERT_TRUE(in.refusal);
+  EXPECT_EQ(in.refusal->kind, Refusal::Kind::Defect);
+  EXPECT_EQ(in.refusal->node, *node);
+  EXPECT_EQ(in.refusal->pass, Refusal::kUnknown);
+  EXPECT_EQ(in.refusal->estimate_ps, 0u);
+  EXPECT_EQ(in.refusal->bound_ps, 0u);
+}
+
+// So is an L5 check's refusal, whose node the check does not name; and a refusal of none of the kinds (a context that
+// lacks a resolver, the loop's own wiring) carries none.
+TEST(Refusals, AnL5RefusalIsADefectAndTheCallersOwnWiringIsUntyped) {
+  // L5.parts: the output written in one part of two.
+  const auto [e, l5] = refused_with_tint(impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>,
+                                                                                              const PlanContext&) {
+    Fragment f;
+    f.passes = {pass("half", gpu::PassKind::Compute,
+                     {use(SlotRef::input(0), gpu::Access::Read, kC), use(SlotRef::output(), gpu::Access::Write, kC, 2, false, 0)})};
+    return f;
+  }));
+  ASSERT_NE(e, "");
+  ASSERT_TRUE(l5);
+  EXPECT_EQ(l5->kind, Refusal::Kind::Defect);
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  ctx.resolver = nullptr;
+  const Instantiated wiring = instantiate(ctx);
+  ASSERT_FALSE(wiring.instance);
+  EXPECT_FALSE(wiring.refusal);
+  ctx.resolver = &res;
+  const Instantiated fine = instantiate(ctx);
+  ASSERT_TRUE(fine.instance) << fine.error;
+  EXPECT_FALSE(fine.refusal);
+}
+
+// A lowering refusal is typed Defect and names its node: a Records node stored in a form that is not bytes only.
+TEST(LoweringRefusals, ARecordsFormRefusalIsADefectNamingItsNode) {
+  for (const char* form : {"t.rgba16", "t.surface8"}) {
+    RecordsWorld rw(form);
+    ASSERT_EQ(rw.error, "") << form;
+    const BuildResult b = rw.graph();
+    ASSERT_TRUE(b.graph) << form;
+    const Planned p = plan_of(*b.graph, rw.w.preset(), rw.w.r);
+    defect_at(p, node_of(p, "t.rec.make"), form);
+  }
 }
 
 // A node that reads Records and writes a raster may have reach (with its entity rule): it bounds what the node does to
@@ -2419,6 +2575,74 @@ TEST(Judge, AJudgedReadbackNoPassWritesIsRefusedNamingThePointAndTheSlot) {
   }
   // Every readback written, it instantiates.
   EXPECT_EQ(with_tint(many_capacities(1, 3)), "");
+}
+
+// Under time_each_dispatch a dispatch's two stamps lie in one submission: a judged segment that ends at a dispatch's
+// write of its readback ends after that dispatch's closing stamp, so the interval never spans two submissions (nor
+// loses its closing stamp when the verdict stops the next one).
+TEST(Judge, UnderTimeEachDispatchASegmentEndsAfterTheReadbackWritersClosingStamp) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint") return std::nullopt;
+    Implementation i = impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("counter"), bytes("rb", gpu::Memory::Readback)};
+      f.passes = {pass("clear", gpu::PassKind::Fill, {use(SlotRef::own(0), gpu::Access::Write, gpu::kStageCopy)}),
+                  pass("work", gpu::PassKind::Compute,
+                       {use(SlotRef::input(0), gpu::Access::Read, kC), use(SlotRef::own(0), gpu::Access::ReadWrite, kC),
+                        use(SlotRef::output(), gpu::Access::Write, kC)}),
+                  pass("report", gpu::PassKind::Compute,  // a dispatch writes the readback
+                       {use(SlotRef::own(0), gpu::Access::Read, kC), use(SlotRef::own(1), gpu::Access::Write, kC)})};
+      f.judged = {{"point", {1}}};
+      f.capacities = {"c0"};
+      return f;
+    });
+    i.exec.judge = [](std::uint32_t, std::span<const std::span<const std::byte>>) { return Judgement{}; };
+    return i;
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  ctx.time_each_dispatch = true;
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units.back();
+  ASSERT_EQ(u.judged.size(), 1u);
+  ASSERT_GE(u.graph.segments.size(), 2u) << in.instance->print();
+  std::vector<std::uint32_t> seg(u.passes.size(), 0);
+  for (std::uint32_t sg = 0; sg < u.graph.segments.size(); ++sg)
+    for (std::uint32_t l = u.graph.segments[sg].firstList; l < u.graph.segments[sg].firstList + u.graph.segments[sg].listCount; ++l)
+      for (std::uint32_t q = u.graph.lists[l].firstPass; q < u.graph.lists[l].firstPass + u.graph.lists[l].passCount; ++q)
+        seg[q] = sg;
+  std::size_t bracketed = 0;
+  bool report = false;
+  for (std::size_t q = 1; q + 1 < u.passes.size(); ++q) {
+    if (u.passes[q].kind != PassSite::Kind::Work || u.passes[q - 1].kind != PassSite::Kind::Timestamp ||
+        u.passes[q + 1].kind != PassSite::Kind::Timestamp)
+      continue;
+    ++bracketed;
+    report |= u.labels.passes[q].find(".report") != std::string::npos;
+    EXPECT_EQ(seg[q - 1], seg[q + 1]) << u.labels.passes[q] << ": its stamps in two segments\n" << in.instance->print();
+  }
+  EXPECT_TRUE(report) << "the readback's writer is bracketed";
+  EXPECT_GE(bracketed, 4u);
+  EXPECT_EQ(check_unit(u, w.cls), "");
+}
+
+// So is a fragment check's refusal when lowered: a fragment past the judge's fixed storage.
+TEST(LoweringRefusals, AFragmentCheckRefusalIsADefectNamingItsNode) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint") return std::nullopt;
+    return many_capacities(std::uint32_t(kMaxCapacitiesPerFragment + 1), 1);
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const Planned p = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}}), w.preset(), w.r);
+  defect_at(p, node_of(p, "t.tint"), "past the judge's storage");
 }
 
 TEST(Judge, AFragmentPastTheJudgesFixedStorageIsRefusedWhenLowered) {
@@ -3521,6 +3745,43 @@ TEST(Sizing, ANodeThatCannotBeSizedFailsTheFrameOnlyWhereItIsProduced) {
               std::string::npos)
         << name(a) << ": " << in.error;
   }
+}
+
+// The frame loop routes a refusal by its type, never by its text: a node whose `sizes` gives an error, on a work the
+// instance records, is Unsizable and names the node.
+TEST(Refusals, AnUnsizableWorkIsTypedUnsizableAndNamesItsNode) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint_shared") return std::nullopt;
+    Implementation i = impl("t.tint_shared", "t.tint_shared", "", {"t.rgba16", "", {}}, generic);
+    i.exec.sizes = [](const SizeContext&) {
+      Sizes s;
+      s.error = "its pool is past every slot";
+      return s;
+    };
+    return i;
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.2f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  std::optional<std::uint32_t> node;
+  for (std::uint32_t v = 0; v < p.plan->nodes.size(); ++v)
+    if (p.plan->nodes[v].shape.kind == "t.tint_shared") node = v;
+  ASSERT_TRUE(node);
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+  ASSERT_FALSE(in.instance);
+  ASSERT_TRUE(in.refusal);
+  EXPECT_EQ(in.refusal->kind, Refusal::Kind::Unsizable);
+  EXPECT_EQ(in.refusal->node, *node);
+  EXPECT_EQ(in.refusal->pass, Refusal::kUnknown);
+  // Under a hit the node is never sized: no refusal at all.
+  FixedResolver read(w.td->device(), Answer::Read);
+  const Instantiated hit = instantiate(w.context(g, p.canonical, *p.plan, pr, read));
+  ASSERT_TRUE(hit.instance) << hit.error;
+  EXPECT_FALSE(hit.refusal);
 }
 
 TEST(Sizing, AHitIsNeverSizedWhereItsImplementationLaysItsOutputsOut) {
