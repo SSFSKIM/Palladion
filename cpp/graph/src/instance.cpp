@@ -1726,9 +1726,17 @@ class Build {
           for (std::uint32_t e = 0; e < P.nodes[r].wiring[p].size(); ++e)
             if (const std::optional<std::uint32_t> from = producer(P.nodes[r].wiring[p][e]); from && *from == pp.node)
               readers.emplace_back(r, p, e);
+      // The unit's main work holding a node (its ids variant where ids_side replaced it, which work_of_ does not name).
+      const auto holder = [&](std::uint32_t node) {
+        for (std::uint32_t x : u.works)
+          if (!I_.works[x].shadow &&
+              std::find(I_.works[x].links.begin(), I_.works[x].links.end(), node) != I_.works[x].links.end())
+            return x;
+        return kNone;
+      };
       const std::uint32_t found = std::uint32_t(readers.size());
-      const std::uint32_t wr = found ? work_of_[std::get<0>(readers.front())] : kNone;
-      const bool here = wr != kNone && std::find(u.works.begin(), u.works.end(), wr) != u.works.end();
+      const std::uint32_t wr = found ? holder(std::get<0>(readers.front())) : kNone;
+      const bool here = wr != kNone;
       const RunSite* wrun = run_of(u, w);
       const RunSite* rrun = here ? run_of(u, wr) : nullptr;
       std::string why;
@@ -1751,10 +1759,8 @@ class Build {
         why = "its reader is a stage of a run of " + std::to_string(rrun->works.size()) +
               " stages, whose bands interleave its steps, so it cannot be emitted a step at a time";
       std::vector<std::tuple<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t, std::uint32_t>> keys;  // key, port, element
-      for (const auto& [r, p, e] : readers) {
-        const std::uint32_t x = work_of_[r];
-        if (x != kNone && std::find(u.works.begin(), u.works.end(), x) != u.works.end()) keys.push_back({{x, p}, p, e});
-      }
+      for (const auto& [r, p, e] : readers)
+        if (const std::uint32_t x = holder(r); x != kNone) keys.push_back({{x, p}, p, e});
       if (keys.empty()) keys.push_back({{kNone, q}, 0, 0});
       for (const auto& [key, port, element] : keys) {
         auto it = at.find(key);

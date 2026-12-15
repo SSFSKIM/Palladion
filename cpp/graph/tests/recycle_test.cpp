@@ -695,6 +695,81 @@ std::vector<std::uint32_t> fold_counts(const Model& m, const Instance& in, const
   return {};
 }
 
+// The cold 4K frame (8 judged views, no learned capacity) on both classes, and 320 by 180 with ids: the recycled
+// reservation is the staged one's less seven y10.v1 sets, as the device places them. At 4K on apple_tile under a tight
+// dispatch_ns (1 ms: the fold cut into bands, the view's render into chunks) the last-writer check holds, and the
+// advisor's early-overwrite control fails it.
+TEST(RecycleReservation, Cold4KIsTheStagedLessSevenY10Sets) {
+  struct Case {
+    DeviceClass cls;
+    std::uint32_t width, height;
+    bool ids;
+    std::uint64_t ns;
+  };
+  for (const Case c : {Case{DeviceClass::AppleTile, 3840, 2160, false, 0}, Case{DeviceClass::VulkanCore, 3840, 2160, false, 0},
+                       Case{DeviceClass::AppleTile, 3840, 2160, false, 1'000'000},
+                       Case{DeviceClass::AppleTile, 320, 180, true, 0}, Case{DeviceClass::VulkanCore, 320, 180, true, 0}}) {
+    const std::string where = std::string(gpu::className(c.cls)) + " " + std::to_string(c.width) + "x" +
+                              std::to_string(c.height) + (c.ids ? " ids" : "") + (c.ns ? " dispatch_ns 1 ms" : "");
+    Options o, so;
+    o.judged = so.judged = true;
+    o.cut = so.cut = c.ns != 0;
+    o.fold_ps = so.fold_ps = 1'000;
+    o.view_ps = so.view_ps = c.ns ? 2'000 : 500;  // uncut, within apple_tile's default 8 ms at 4K
+    so.declare = false;
+    RWorld w(c.cls, o), sw(c.cls, so);
+    w.width = sw.width = c.width;
+    w.height = sw.height = c.height;
+    Shape sh;
+    sh.ids = c.ids;
+    std::vector<std::pair<std::string, std::uint64_t>> tuning{{"lists_per_frame", 4}, {"stream_steps", 1}};
+    if (c.ns) tuning.push_back({"dispatch_ns", c.ns});
+    const auto m = make(w, sh, tuning), staged = make(sw, sh, tuning);
+    ASSERT_TRUE(m->in.instance) << where << ": " << m->in.error;
+    ASSERT_TRUE(staged->in.instance) << where << ": " << staged->in.error;
+    const Plan& p = *m->planned.plan;
+    const Unit& u = frame_unit(*m->in.instance);
+    const Unit& su = frame_unit(*staged->in.instance);
+    EXPECT_EQ(u.recycling.views, 8u) << where << ": " << u.recycling.declined;
+    EXPECT_EQ(view_slots(u, p).size(), 5u) << where;
+    const gpu::Reservation y =
+        one_y10(sw, su, *staged->planned.plan, staged->planned.plan->nodes[fold_node(*staged->planned.plan, 8)].wiring[0][0].node);
+    EXPECT_EQ(u.reservation.total(), su.reservation.total() - 7 * y.total()) << where;
+    EXPECT_EQ(u.reservation.textures, su.reservation.textures - 7 * y.textures) << where;
+    EXPECT_EQ(u.reservation.scratch, su.reservation.scratch - 7 * y.scratch) << where;
+    EXPECT_TRUE(ordered_views(*m->in.instance, p, 8, false)) << where;
+    std::uint32_t chunks = render_chunks(*m->in.instance, p.nodes[fold_node(p, 8)].wiring[0][0].node);
+    std::printf("cold %s, 8 judged views: staged %llu bytes, recycled %llu bytes (one y10.v1 set %llu); render in %u "
+                "chunk(s)\n",
+                where.c_str(), (unsigned long long)su.reservation.total(), (unsigned long long)u.reservation.total(),
+                (unsigned long long)y.total(), chunks);
+    if (c.ns) {
+      EXPECT_GT(chunks, 1u);
+      // The advisor's control at 4K: view 1's first render chunk swapped with the fold's last pass of step 0.
+      Instance copy = *m->in.instance;
+      Unit& cu = copy.units.back();
+      const std::uint32_t fold = fold_node(p, 8), second = p.nodes[fold].wiring[0][1].node;
+      std::uint32_t last = ~0u;
+      bool done = false;
+      for (std::uint32_t i = 0; i < cu.passes.size() && !done; ++i) {
+        const PassSite& site = cu.passes[i];
+        if (site.kind != PassSite::Kind::Work) continue;
+        const Work& work = copy.works[site.work];
+        if (work.node == fold && site.tmpl == 0) last = i;
+        if (work.node != second || work.fragment->passes[site.tmpl].name != "render") continue;
+        ASSERT_LT(last, i);
+        std::swap(cu.passes[i], cu.passes[last]);
+        std::swap(cu.graph.passes[i], cu.graph.passes[last]);
+        std::swap(cu.labels.passes[i], cu.labels.passes[last]);
+        const ::testing::AssertionResult r = ordered_views(copy, p, 8, false);
+        EXPECT_FALSE(r) << where;
+        done = true;
+      }
+      EXPECT_TRUE(done) << where;
+    }
+  }
+}
+
 // ---- Byte equality ---------------------------------------------------------------------------------------------
 
 struct Cell {
@@ -706,10 +781,11 @@ struct Cell {
   bool accumulate;
   std::uint64_t dispatch_ns;  // 0: the class's default (none on vulkan_core)
   bool cut;
+  bool ids = false;  // an ids root on the fold: view 0's ids read at step 0
   std::string name() const {
     return std::string(gpu::className(cls)) + " steps " + std::to_string(steps) + (banded ? " banded" : " whole") +
            " lists " + std::to_string(lists) + " stream_steps " + std::to_string(stream) +
-           (accumulate ? " fold.acc" : " fold") + " dispatch_ns " + std::to_string(dispatch_ns) + (cut ? " cut" : "");
+           (accumulate ? " fold.acc" : " fold") + " dispatch_ns " + std::to_string(dispatch_ns) + (cut ? " cut" : "") + (ids ? " ids" : "");
   }
 };
 
@@ -733,6 +809,7 @@ Compared compare(const Cell& c, const std::function<void(InstanceContext&)>& adj
   sh.steps = c.steps;
   sh.sep = true;
   sh.posts = 2;
+  sh.ids = c.ids;
   std::vector<std::pair<std::string, std::uint64_t>> tuning{{"lists_per_frame", c.lists}, {"stream_steps", c.stream}};
   if (c.banded) tuning.push_back({"band_bytes", 1 << 14});
   if (c.dispatch_ns) tuning.push_back({"dispatch_ns", c.dispatch_ns});
@@ -914,6 +991,24 @@ TEST(RecycleRetry, AnOverflowAtEachStepReplaysToTheFirstFitBytes) {
       EXPECT_EQ(std::count(r.counts.begin(), r.counts.end(), 8u), std::ptrdiff_t(r.counts.size()))
           << "a pixel folded a step twice, or missed one";
     }
+}
+
+// With the ids demanded (an ids root on the fold), the fold is its ids variant, which reads view 0's ids at step 0:
+// recycled all the same, and its bytes (the ids' too, in the frame's words) the staged order's.
+TEST(RecycleBytes, WithIdsEveryCellEqualsTheStagedOrder) {
+  std::uint32_t cells = 0;
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (std::uint32_t steps : {1u, 2u, 8u})
+      for (bool banded : {false, true})
+        for (bool stream : {false, true})
+          for (std::uint64_t ns : cls == DeviceClass::AppleTile ? std::vector<std::uint64_t>{100'000, 25'000'000} : std::vector<std::uint64_t>{0}) {
+            const Cell c{cls, steps, banded, 3, stream, false, ns, ns == 100'000, true};
+            SCOPED_TRACE(c.name());
+            const Compared r = compare(c);
+            EXPECT_TRUE(r.applied && r.equal);
+            ++cells;
+          }
+  EXPECT_EQ(cells, 36u);
 }
 
 // ---- Timing and the per-lifetime fill ------------------------------------------------------------------------------
