@@ -509,6 +509,28 @@ TEST(View3dRecord, VulkanReportsButRunsTheSmallestIndivisibleTailPage) {
   });
 }
 
+TEST(View3dRecord, RequestSlopeKeepsTheWholeViewAndTheSameTicketBudget) {
+  for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+    auto trace = gpu::trace::TraceDevice::create(cls);
+    for (U sheets : {34u, 49u, 64u}) {
+      std::optional<std::uint64_t> bytes;
+      for (auto count : {CountLinks::Granted, CountLinks::Requested}) {
+        testing::with_pressure(trace->device(), 3840, 2160, 1, sheets, false, 8'000'000, [&](InstanceContext& ctx) {
+          const auto built = instantiate(ctx);
+          ASSERT_TRUE(built.instance) << built.error;
+          const auto& unit = built.instance->units.at(0);
+          const auto& work = built.instance->works.at(unit.judged.at(0).work);
+          EXPECT_EQ(work.implementation, view_implementation(cls, count));
+          EXPECT_EQ(work.sizes.counts.at(1).total, 112u * 112);
+          EXPECT_EQ(std::ranges::count(unit.passes, PassSite::Kind::Timestamp, &PassSite::kind), 4);
+          if (bytes) EXPECT_EQ(*bytes, unit.reservation.total());
+          bytes = unit.reservation.total();
+        }, false, count);
+      }
+    }
+  }
+}
+
 TEST(View3dRecord, NativePressureFitsTimestampStorageIncludingTheComposite) {
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
     auto trace = gpu::trace::TraceDevice::create(cls);

@@ -25,6 +25,7 @@ case "${3-pixels}" in
   capacity) cases=(CapacityViews) ;;
   policy) cases=(PolicyViews) ;;
   requested) cases=(RequestedViews) ;;
+  slope|slope-time) cases=(RequestSlope) ;;
   cycle) cases=(RecycledViews) ;;
   learn) cases=(LearnedViews) ;;
   pressure|timing) cases=(PressureManyDraws PressureOneMesh) ;;
@@ -32,7 +33,7 @@ case "${3-pixels}" in
   *) echo "n4-view3d: unknown job" >&2; exit 2 ;;
 esac
 
-if [[ ${3-} == timing || ${3-} == interval ]]; then
+if [[ ${3-} == timing || ${3-} == interval || ${3-} == slope-time ]]; then
   : "${PALLADION_MEASURE_LOCK_FILE:?timing job must run under tools/measure}"
   suite=ViewTiming
   export PALLADION_GPU_EXECUTOR="$PALLADION_BATTERY_EXECUTORS" PALLADION_REQUIRE_GPU=1

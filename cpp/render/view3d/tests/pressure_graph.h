@@ -1,6 +1,7 @@
 #pragma once
 #include <gtest/gtest.h>
 #include <bit>
+#include <optional>
 #include <span>
 #include "pressure.h"
 #include "store.h"
@@ -68,8 +69,8 @@ inline ::testing::AssertionResult check_deep_colour(std::uint32_t w, std::uint32
 struct PressureEvidence {
   using U = std::uint32_t;
   U layers = 0, nodes = 0;
-  ::testing::AssertionResult matches(std::span<const U> ids, U w, U h, U front) const {
-    if (layers != 64 || nodes < 112 * 112 * 64)
+  ::testing::AssertionResult matches(std::span<const U> ids, U w, U h, U front, U depth = 64) const {
+    if (layers != depth || nodes < 112 * 112 * depth)
       return ::testing::AssertionFailure() << layers << " layers, " << nodes << " fragments";
     if (w < 112 || h < 112 || ids.size() != std::size_t(w) * h)
       return ::testing::AssertionFailure() << "wrong pick extent";
@@ -88,7 +89,9 @@ struct PressureEvidence {
 
 template<class Inspect>
 void with_pressure(gpu::Device& device, std::uint32_t width, std::uint32_t height, std::uint32_t draws,
-                   std::uint32_t sheets, bool learned, std::uint32_t bound_ns, Inspect inspect, bool sparse = false) {
+                   std::uint32_t sheets, bool learned, std::uint32_t bound_ns, Inspect inspect, bool sparse = false,
+                   std::optional<CountLinks> sweep = {}) {
+  const auto counts = sweep.value_or(CountLinks::Granted);
   using namespace graph;
   TestStore store(device);
   const auto shot = pressure(width, height, draws, sheets, sparse);
@@ -99,7 +102,7 @@ void with_pressure(gpu::Device& device, std::uint32_t width, std::uint32_t heigh
   register_today_kinds(r);
   register_engine_forms(r);
   register_graph_tuning(r);
-  register_view3d(r);
+  register_view3d(r, ViewStorage::Stored, counts);
   regions::register_composite(r);
   auto registry = r.freeze();
   auto preset = builtin_preset("preview", *registry);
@@ -109,6 +112,12 @@ void with_pressure(gpu::Device& device, std::uint32_t width, std::uint32_t heigh
   s.output_height = height;
   s.shutter_steps = 1;
   s.samples_3d = 4;
+  if (sweep) {
+    auto timed = std::make_unique<schema::TuningEntryT>();
+    timed->name = "timed";
+    timed->value = 1;
+    preset->tuning->entries.push_back(std::move(timed));
+  }
   if (bound_ns) {
     auto limit = std::make_unique<schema::TuningEntryT>();
     limit->name = "dispatch_ns";
@@ -126,10 +135,10 @@ void with_pressure(gpu::Device& device, std::uint32_t width, std::uint32_t heigh
   LocalResolver resolver(device, device.derivedBudget());
   resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
   LocalCapacityTable capacities;
-  const auto impl = device.deviceClass() == gpu::DeviceClass::AppleTile ? "abuf_px_cs.metal" : "abuf_px_cs";
+  const auto impl = view_implementation(device.deviceClass(), counts);
   // Each sheet has two triangles. Along their shared edge the raw list
   // may have 128 nodes but the pixel always gets just one ticket.
-  if (draws * sheets == 64)
+  if (sweep || draws * sheets == 64)
     capacities.learn({"engine.view3d", impl, "tail128", resolved->key}, 112 * 112);
   if (learned) {
     capacities.learn({"engine.view3d", impl, "nodes", resolved->key}, 16ull * width * height);
@@ -140,7 +149,7 @@ void with_pressure(gpu::Device& device, std::uint32_t width, std::uint32_t heigh
   InstanceContext ctx;
   // Validation, the timed job and the CPU trace must use the same cuts
   // and encoder boundaries. Instrumentation never enters the preset key.
-  ctx.time_each_dispatch = true;
+  ctx.time_each_dispatch = !sweep;
   ctx.graph = &*built.graph;
   ctx.canonical = &canon;
   ctx.plan = plan.plan.get();

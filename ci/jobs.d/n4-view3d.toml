@@ -106,3 +106,21 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" requested'
 timeout = 30
+
+# One mesh, three depths within the same queue. Validate all six arms.
+[[job]]
+name = "n4-view3d-request-slope"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" slope'
+timeout = 10
+
+# Only after reading both requested and request-slope on this pin and
+# executor. No individual dispatch timestamps inside a measured view.
+[[job]]
+name = "n4-view3d-request-slope-time"
+hosts = ["mac", "l4"]
+needs = ["build"]
+timed = true
+run = 'tools/measure bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" slope-time'
+timeout = 10
