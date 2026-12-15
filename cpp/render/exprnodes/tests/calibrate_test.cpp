@@ -5,7 +5,8 @@
 // evaluate, fix-up, flags). Noise-free, the fit must return the known row exactly (the LP's unique minimum), but for
 // fix-up's and flags' fixed term, which the whole-chunk bound raises; perturbed (a 1% slower pass, B read from the
 // intercepts, whole-ns rounding), each term must come back at or above its truth and within the factor stated for it
-// below (factor()). A term that cannot is not Calibrated by this plan. It also
+// below (factor()); noisy (each run's work off by up to 2% either way per pass, B exact), B must still be read and
+// every term recovered the same way. A term that cannot is not Calibrated by this plan. It also
 // checks every run is cut as the design says (K chunks over its extent, the counts recorded and within the
 // declaration), rank for every term, and the form of the single check that proves each pass.
 #include <gtest/gtest.h>
@@ -35,9 +36,15 @@ struct Truth {
   bool noise_free = true;
   double slow = 1.0;               // the second pass's factor
   std::uint64_t empty_extra_ns = 0;
-  double at(Pass p, const std::string& column) const {
-    const auto it = pass[int(p)].find(column);
-    return it == pass[int(p)].end() ? 0 : it->second;
+  /// Noisy: each run's work, in each pass over the sweep, off by up to this fraction either way (a fixed pseudo-random
+  /// draw per run and pass, the same over its executions), B exact: the intercepts of the large-chunk shapes spread.
+  double noise = 0;
+  /// Kernel's evaluate row where it differs from Tape's (empty: the same).
+  std::map<std::string, double> kernel_evaluate = {};
+  double at(Evaluator ev, Pass p, const std::string& column) const {
+    const auto& m = ev == Evaluator::Kernel && p == Pass::Evaluate && !kernel_evaluate.empty() ? kernel_evaluate : pass[int(p)];
+    const auto it = m.find(column);
+    return it == m.end() ? 0 : it->second;
   }
 };
 
@@ -56,7 +63,22 @@ const Truth kTruths[] = {
       {{"fixed", 9e7}, {"unit", 1.6e4}},
       {{"fixed", 8e6}, {"unit", 8e3}, {kSeamScan, 900}}},
      false, 1.01, 500},
+    // Noisy: the table's units and counts per evaluator, with fixed terms of the order the tiny shapes assume
+    // (kNominalDispatchPs), the premise under which a tiny shape is tiny on the device (the mini's B lines show it).
+    {"noisy",
+     {{{"fixed", 1e7}, {"unit", 2.4e4}, {kEvaluations, 150}, {kDepth, 6e5}},
+      {{"fixed", 1.5e7}, {"unit", 1.6e4}},
+      {{"fixed", 5e6}, {"unit", 8e3}, {kSeamScan, 900}}},
+     false, 1.0, 0, 0.02,
+     {{"fixed", 1e7}, {"unit", 2.4e4}, {kEvaluations, 10}, {kDepth, 8e3}}},
 };
+
+/// A draw in [-1, 1], fixed per run and pass over the sweep (FNV-1a).
+double draw(const std::string& run, std::uint32_t pass) {
+  std::uint64_t h = 1469598103934665603ull;
+  for (char c : run + "#" + std::to_string(pass)) h = (h ^ std::uint8_t(c)) * 1099511628211ull;
+  return double(h % 2'000'001) / 1e6 - 1.0;
+}
 
 /// Fix-up's and flags' fixed term is proved by N3's whole-chunk bound (single >= median - B at a K = 1 run of two
 /// dispatches, grid and seam), which charges it once against a bracket holding two: it comes back about twice its truth
@@ -71,6 +93,15 @@ constexpr double kExact = 1e-6;
 /// once against a bracket holding two dispatches (grid and seam): it comes back about twice its truth, 2.2 with the
 /// headroom (the over-charge the coordinator accepted); 2.3 leaves the rounding.
 double factor(Pass p, const std::string& term) { return whole_chunk_fixed(p, term) ? 2.3 : 1.15; }
+
+/// The stated factor under noise (each run's work off by up to 2% either way per pass): the minimum-sum envelope covers
+/// a noisy run's excess through whichever terms are cheapest over the sweep, so terms rise past the headroom. Seen at
+/// 9a301eb12 plus the tiny-shape B: evaluate's unit up to 2.10 (Tape: a small term beside depth, 24 ns a group,
+/// carrying S200's ms-long runs' excess), whole-chunk fixed up to 2.38, every other term up to 1.22. Stated: 2.5 on
+/// evaluate's unit and the whole-chunk fixed terms, 1.3 on the rest.
+double noisy_factor(Pass p, const std::string& term) {
+  return whole_chunk_fixed(p, term) || (p == Pass::Evaluate && term == "unit") ? 2.5 : 1.3;
+}
 
 std::string shape_of(const CalRun& r) { return r.name.substr(0, r.name.rfind(".K")); }
 
@@ -103,7 +134,7 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
         ASSERT_TRUE(t.recorded) << r.name << " " << pass_name(p);
         for (std::uint32_t n : t.chunk_dispatches) EXPECT_LE(n, kDispatches[t.pass]) << r.name << " " << pass_name(p);
         bool point = false;
-        for (const auto& [q, shape] : r.points) point = point || q == p;
+        for (const CalRun::Point& q : r.points) point = point || q.pass == p;
         if (!point) continue;
         EXPECT_EQ(t.chunks, r.K) << r.name << " " << pass_name(p);
         EXPECT_EQ(t.units, extent(p, r.l)) << r.name << " " << pass_name(p);
@@ -123,7 +154,8 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
     std::map<std::pair<std::string, Pass>, double> per_chunk;
     for (const auto& [key, columns] : k1) {
       double ps = 0;
-      for (const auto& [name, v] : columns) ps += truth.at(key.second, name) * double(v);
+      const Evaluator ev = key.first.rfind("kernel.", 0) == 0 ? Evaluator::Kernel : Evaluator::Tape;
+      for (const auto& [name, v] : columns) ps += truth.at(ev, key.second, name) * double(v);
       per_chunk[key] = ps;
     }
     std::uint32_t sweep_pass = 0;  // which pass over the sweep the execution belongs to
@@ -138,7 +170,8 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
           if (!ours(t)) continue;
           const auto it = per_chunk.find({shape_of(r), Pass(t.pass)});
           if (it == per_chunk.end()) continue;
-          const double ps = double(r.K) * it->second * (sweep_pass == 1 ? truth.slow : 1.0);
+          const double ps = double(r.K) * it->second * (sweep_pass == 1 ? truth.slow : 1.0) *
+                            (1.0 + truth.noise * draw(r.name, sweep_pass));
           if (truth.noise_free) EXPECT_EQ(std::fmod(ps, 1000.0), 0.0) << r.name << ": a target off the whole ns";
           t.measured_ns = kB + std::uint64_t(std::llround(ps / 1000));
         }
@@ -164,7 +197,8 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
       SCOPED_TRACE(std::string(evaluator_name(f.ev)) + " " + pass_name(f.pass));
       ASSERT_FALSE(f.c.refused) << f.c.refusal;
       EXPECT_LE(f.c.bracket_ns, kB);
-      EXPECT_GE(f.c.bracket_ns, kB - 1);
+      // Under noise B is the least of the qualifying intercepts and the empty median: below kB, never refused.
+      EXPECT_GE(f.c.bracket_ns, truth.noise ? kB / 2 : kB - 1) << f.c.bracket_source;
       if (truth.empty_extra_ns) EXPECT_NE(f.c.bracket_source.find("intercept"), std::string::npos) << f.c.bracket_source;
       for (const check::TermFit& t : f.c.fit) EXPECT_TRUE(t.fitted) << t.name << ": " << t.note;
       EXPECT_EQ(f.c.provenance, graph::Cost::Provenance::Calibrated) << f.c.refusal;
@@ -181,12 +215,13 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
       // exactly, but the whole-chunk fixed term, at or above its truth and within twice it. Perturbed: the envelope
       // (with the headroom) at or above its truth and within its stated factor.
       for (const check::TermFit& t : f.c.fit) {
-        const double want = truth.at(f.pass, t.name), fitted = t.fitted_ps / want,
+        const double stated = truth.noise ? noisy_factor(f.pass, t.name) : factor(f.pass, t.name);
+        const double want = truth.at(f.ev, f.pass, t.name), fitted = t.fitted_ps / want,
                      ratio = double(t.envelope_ps) / want;
         std::printf("calibrate-expr recovery case=\"%s\" evaluator=%s pass=%s term=%s truth_ps=%.0f fitted_ps=%.3f "
                     "fitted_ratio=%.7f recovered_ps=%llu ratio=%.4f factor=%.2f%s\n",
                     truth.name, evaluator_name(f.ev), pass_name(f.pass), t.name.c_str(), want, t.fitted_ps, fitted,
-                    (unsigned long long)t.envelope_ps, ratio, factor(f.pass, t.name),
+                    (unsigned long long)t.envelope_ps, ratio, stated,
                     whole_chunk_fixed(f.pass, t.name) ? " whole-chunk-fixed" : "");
         if (truth.noise_free) {
           if (whole_chunk_fixed(f.pass, t.name)) {
@@ -197,7 +232,7 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
           }
         }
         EXPECT_GE(ratio, 1.0) << t.name << ": recovered under its truth";
-        EXPECT_LE(ratio, factor(f.pass, t.name)) << t.name << ": recovered past its stated factor";
+        EXPECT_LE(ratio, stated) << t.name << ": recovered past its stated factor";
       }
     }
   }

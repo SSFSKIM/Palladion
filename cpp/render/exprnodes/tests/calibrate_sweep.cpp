@@ -117,6 +117,16 @@ CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& eva
       }
       return true;
     };
+    // Whether a shape is tiny (kTinyRunPs): its K = 8 run, `units` and `dispatches` a chunk, by the table but the fixed
+    // term, each dispatch at kNominalDispatchPs.
+    Coefficients unfixed = table;
+    for (auto& f : unfixed.dispatch_ps) f = 0;
+    const auto tiny = [&](Pass p, const StreamsLayout& l8, std::uint64_t ops, std::uint64_t units, std::uint32_t dispatches) {
+      const std::uint64_t K = 8;
+      const std::uint64_t run =
+          K * (single_ps(p, unfixed, counts_of(l8, ops), l8, units) + dispatches * kNominalDispatchPs);
+      return run < kTinyRunPs;
+    };
     // The surface's operations a sample under `ev`, from a one-off package of it.
     const auto operations = [&](const SurfaceCase& c, std::uint32_t lc) -> std::optional<std::uint64_t> {
       Resources r;
@@ -171,7 +181,7 @@ CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& eva
           r.dispatch_ns = std::uint64_t(k) * 1000;
           r.l = streams_layout(r.u, r.v, 1);
           const std::string shape = std::string(evaluator_name(ev)) + ".rows." + n + ".64x" + std::to_string(k) + "-rows";
-          r.points = {{Pass::Evaluate, shape + ".evaluate"}};
+          r.points = {{Pass::Evaluate, shape + ".evaluate", tiny(Pass::Evaluate, streams_layout(64, 8 * k, 1), *ops, k, 1)}};
           r.name = shape + ".K" + std::to_string(K);
           made.push_back(std::move(cand));
         }
@@ -214,7 +224,10 @@ CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& eva
           r.dispatch_ns = extent(Pass::Fixup, one) * 1000;
           const std::string shape = std::string(evaluator_name(ev)) + ".steps." + kStepsSurface + "." +
                                     std::to_string(u) + "x" + std::to_string(v);
-          r.points = {{Pass::Fixup, shape + ".fixup"}, {Pass::Flags, shape + ".flags"}};
+          const StreamsLayout l8 = streams_layout(u, v, 8);
+          const std::uint64_t a_step = extent(Pass::Fixup, one);
+          r.points = {{Pass::Fixup, shape + ".fixup", tiny(Pass::Fixup, l8, *ops, a_step, 2)},
+                      {Pass::Flags, shape + ".flags", tiny(Pass::Flags, l8, *ops, a_step, 2)}};
           r.name = shape + ".K" + std::to_string(K);
           made.push_back(std::move(cand));
         }
@@ -238,6 +251,18 @@ CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& eva
     if (!set.warmed) {
       d.error += std::string(evaluator_name(ev)) + ": pipelines: " + error + "; ";
       continue;
+    }
+    for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
+      std::set<std::string> growing;
+      for (const Candidate& cand : made)
+        for (const CalRun::Point& pt : cand.run.points)
+          if (pt.pass == p && pt.growing) growing.insert(pt.shape);
+      std::string listed;
+      for (const std::string& g : growing) listed += (listed.empty() ? "" : ",") + g;
+      d.manifest.push_back(std::string("calibrate-expr growing evaluator=") + evaluator_name(ev) + " pass=" + pass_name(p) +
+                           " shapes=" + listed);
+      if (growing.empty())
+        d.error += std::string(evaluator_name(ev)) + " " + pass_name(p) + ": no tiny growing shape to read B from; ";
     }
     d.sets.push_back(std::move(set));
     for (Candidate& cand : made) {
@@ -267,7 +292,7 @@ std::vector<CalPoint> measure_design(const gpu::Device& dev, const CalDesign& d,
       // One set of executions serves every template the run is a point of.
       std::vector<check::RunExecution> xs;
       for (std::size_t e = 0; e < check::kTimingWarmups + check::kTimingRepeats; ++e) xs.push_back(execute(r));
-      for (const auto& [p, shape] : r.points) {
+      for (const auto& [p, shape, growing] : r.points) {
         std::size_t next = 0;
         const std::uint32_t tmpl = std::uint32_t(p);
         CalPoint cp;
@@ -275,14 +300,14 @@ std::vector<CalPoint> measure_design(const gpu::Device& dev, const CalDesign& d,
         cp.point = check::measure_point(
             dev, [&]() { return next < xs.size() ? xs[next++] : check::RunExecution{{}, "no execution left"}; },
             extent(p, r.l), r.K, pass,
-            check::PointShape{shape, true, check::RunGranularity::Pass,
+            check::PointShape{shape, growing, check::RunGranularity::Pass,
                               [tmpl](const check::RunTime& t) { return t.pass == tmpl && ours(t.implementation); }});
         const check::SweepPoint& sp = cp.point;
         std::string cols;
         for (const auto& [name, v] : sp.columns) cols += (cols.empty() ? "" : ",") + name + "=" + std::to_string(v);
-        std::printf("calibrate-expr point shape=%s K=%u pass=%u template=%s grid=%ux%u steps=%u ops=%llu median_ps=%s "
+        std::printf("calibrate-expr point shape=%s growing=%d K=%u pass=%u template=%s grid=%ux%u steps=%u ops=%llu median_ps=%s "
                     "empty_median_ps=%s samples_ns=%s empty_samples_ns=%s dispatches=%s columns=%s eligible=%d refusal=%s\n",
-                    shape.c_str(), r.K, pass, pass_name(p), r.u, r.v, r.steps, (unsigned long long)r.ops,
+                    shape.c_str(), growing ? 1 : 0, r.K, pass, pass_name(p), r.u, r.v, r.steps, (unsigned long long)r.ops,
                     sp.median_ps ? std::to_string(*sp.median_ps).c_str() : "na",
                     sp.empty_median_ps ? std::to_string(*sp.empty_median_ps).c_str() : "na",
                     joined(sp.samples_ns).c_str(), joined(sp.empty_samples_ns).c_str(),

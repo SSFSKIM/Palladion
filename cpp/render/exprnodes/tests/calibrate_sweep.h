@@ -5,9 +5,10 @@
 // CalibrateStampFree under PLD_EXPRNODES_SWEEP=calibrate) and the trace-device design test (calibrate_test.cpp), which
 // runs the same design through the same column path with synthetic times.
 //
-// The design. Every point is a growing shape: K chunks of fixed content (K in kSweepK), the frame sized K chunks, so its
-// intercept at K -> 0 reads the bracket constant. The chunks are set by a fixture row of one microsecond a unit on
-// every pass and dispatch_ns at the chunk's units in microseconds, so each chunk holds exactly its units.
+// The design. Every point is a run of K chunks of fixed content (K in kSweepK), the frame sized K chunks; the tiny
+// ones (kTinyRunPs) are B's growing shapes, read at K -> 0, and the rest ordinary points. The chunks are set by a
+// fixture row of one microsecond a unit on every pass and dispatch_ns at the chunk's units in microseconds, so each
+// chunk holds exactly its units.
 //  - rows (the evaluate pass): one step of a 64 x (K k) grid, chunks of k rows (k groups, one dispatch each), over the
 //    surfaces of kRowsSurfaces (sqrt edge, S5 E09, S5 E15, epicycles 200: the corpus's range of operations) and
 //    k in {2, 8, the largest power of two to 256 within the cap}. Its columns K [1, k, 64 k ops, ops] vary the fixed,
@@ -40,6 +41,14 @@ namespace palladion::render::exprnodes::test {
 
 inline constexpr std::uint32_t kSweepK[] = {1, 2, 4, 8};
 inline constexpr std::uint64_t kChunkCapPs = 6'000'000'000ull;  // 6 ms a chunk by the table's single figure
+/// B is read only from tiny growing shapes (the coordinator's ruling): a shape's K = 8 run under about 200 us. Under
+/// per-pass noise of 1 to 2% on the work, a large chunk's intercept at K -> 0 spreads by tens of microseconds against
+/// a B of about 6 us. Estimated by the table's terms but the fixed one, which is a doubled upper bound (cost.cpp), in
+/// whose place each dispatch is charged kNominalDispatchPs. A large-chunk shape (Tape S200, say) serves as ordinary
+/// points; every evaluator and pass keeps at least one tiny shape (else the design fails by name).
+inline constexpr std::uint64_t kTinyRunPs = 200'000'000;
+inline constexpr std::uint64_t kNominalDispatchPs = 10'000'000;
+
 /// Why the fix-up and flags rows' single figure is proved by the whole-chunk bound alone, printed beside each row (the
 /// coordinator's words).
 inline constexpr char kNoOneDispatch[] = "no one-dispatch chunk exists for this pass; every grid has seam words";
@@ -71,8 +80,14 @@ struct CalRun {
   std::uint64_t dispatch_ns = 0;  // the chunk's units, in microseconds
   StreamsLayout l;
   std::shared_ptr<const scene::FrameDescription> frame;
-  /// The templates it is a point of, each with its shape name (the same across K).
-  std::vector<std::pair<Pass, std::string>> points;
+  /// The templates it is a point of, each with its shape name (the same across K) and whether the shape is a growing
+  /// one for B (tiny: see kTinyRunPs); a large-chunk shape's runs are ordinary points.
+  struct Point {
+    Pass pass = Pass::Evaluate;
+    std::string shape;
+    bool growing = false;
+  };
+  std::vector<Point> points;
 };
 
 struct CalDesign {
