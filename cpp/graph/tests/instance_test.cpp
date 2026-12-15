@@ -372,6 +372,13 @@ TEST(LifetimeLocal, ADeclaredSlotWhoseFirstUseIsNotAWholeWriteIsRefusedByName) {
              {use(SlotRef::own(0), W, kC, 3, false, 0), use(SlotRef::own(0), W, kC, 3, false, 1), in}),
         pass("use", gpu::PassKind::Compute, {use(SlotRef::own(0), RW, kC), in, out})},
        "halves", "a Write of part 0 of 3 and part 1 of 3"},
+      // One pass naming every part of three: coalesced into a cover of the slot, which is a whole Write (96f457b61).
+      {"every part of three in one pass",
+       {pass("thirds", gpu::PassKind::Compute,
+             {use(SlotRef::own(0), W, kC, 3, false, 0), use(SlotRef::own(0), W, kC, 3, false, 1),
+              use(SlotRef::own(0), W, kC, 3, false, 2), in}),
+        pass("use", gpu::PassKind::Compute, {use(SlotRef::own(0), RW, kC), in, out})},
+       nullptr, ""},
       {"a whole Write first",
        {pass("clear", gpu::PassKind::Fill, {use(SlotRef::own(0), W, gpu::kStageCopy)}),
         pass("update", gpu::PassKind::Compute, {use(SlotRef::own(0), RW, kC), in, out})},
