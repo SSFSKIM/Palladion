@@ -1,10 +1,15 @@
 # cpp/render/expr/ — owner K8 (C1 FD2, FD11, contract Y7): ExprIR on the GPU. The
 # lowering table and analysis, the tape compiler, the SPIR-V and MSL kernel emitters
-# (pld_render_expr, CPU only), and the compute pre-pass that runs either evaluator
-# through the RHI (pld_render_expr_gpu).
-pld_library(pld_render_expr
+# (pld_render_expr_core, CPU only, no RHI), the kernels' bindings as the RHI declares
+# them (pld_render_expr, which adds the RHI), and the compute pre-pass that runs either
+# evaluator through the RHI (pld_render_expr_gpu).
+pld_library(pld_render_expr_core
   SOURCES src/lowering.cpp src/tape.cpp src/tape_cpu.cpp src/codegen.cpp src/emit_msl.cpp src/emit_spirv.cpp
-  PUBLIC_DEPS pld_eval pld_rhi)
+  PUBLIC_DEPS pld_eval)
+# The walker's interface (src/codegen.h), for targets that write a kernel through it.
+target_include_directories(pld_render_expr_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+
+pld_library(pld_render_expr SOURCES src/kernel_bindings.cpp PUBLIC_DEPS pld_render_expr_core pld_rhi)
 
 pld_library(pld_render_expr_gpu SOURCES src/prepass.cpp PUBLIC_DEPS pld_render_expr DEPS pld_shaders_expr)
 

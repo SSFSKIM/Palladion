@@ -270,9 +270,13 @@ Residency residency(Device&);
 // otherwise): where a case looks at memory no submission of its own reads back (the poison a refused pass never
 // replaced).
 std::span<std::byte> slotBytes(Device&, Recording&, uint32_t slot);
-// An error raised with no recording or submission in scope, as a validation message on a driver thread is (gpu.h,
-// Completion::errors): counted against every outstanding submission, or the next one if none is.
+// An error raised on this thread as a backend raises one (gpu.h, Incident): counted against the submission or the
+// recording this thread is making, else with no scope, against every outstanding submission, or the next one if none
+// is.
 void raise(Device&, const std::string& what);
+// An error counted with no scope whatever this thread is doing (source Injected, LayerRule::Injected), as a validation
+// message on a driver thread or a late callback is: from any thread, a hook's included (gpu.h, Incident, pendingNext).
+void raiseUnscoped(Device&, const std::string& what);
 // Surfaces of one plane each, of `format` and extent, in memory the device allocates (no encoder session; M5's
 // testing::surfaces adds the encoder's own memory): the class's state machine, with the case as the consumer.
 std::vector<std::shared_ptr<Surface>> surfaces(Device&, Format, uint32_t width, uint32_t height, uint32_t count);

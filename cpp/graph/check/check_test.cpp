@@ -124,6 +124,108 @@ TEST_P(Trace, CopyReadScratchIsRetiredOnVulkanUntil343) {
 TEST_P(Trace, Roots) { roots_arm(ex_); }
 TEST_P(Trace, EntityRule) { entity_arm(ex_); }
 TEST_P(Trace, Tuning) { tuning_arm(ex_); }
+// L8's structure at sizes whose band heights leave a short last band (the bytes are graph-check's, at 1440p and 4K).
+TEST_P(Trace, Runs) { runs_arm(ex_, {{200, 150}, {96, 64}}); }
+// What graph-cost's runs arm prints, on the trace device: the elided products against their rings, and a dependency
+// per band where the whole lowering has one per stage.
+TEST_P(Trace, RunFiguresForTheCostArm) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
+  const RunChain& ch = run_chains()[2];  // four stages, two filters, binary16 products elided
+  const Outcome whole = execute(rx, run_of(ch, "figures.whole", 200, 150, {{"band_bytes", 0}}));
+  const Outcome banded = execute(rx, run_of(ch, "figures.n7", 200, 150, {{"band_bytes", 22 * run_row_bytes(ch, 200)}}));
+  ASSERT_EQ(whole.error, "");
+  ASSERT_EQ(banded.error, "");
+  ASSERT_EQ(banded.runs.size(), 1u);
+  const RunFigure& f = banded.runs[0];
+  EXPECT_EQ(f.bands, 7u);
+  EXPECT_EQ(f.elided, 3u) << "every product but the last stage's is kept in run order";
+  EXPECT_EQ(f.elided_bytes, 200ull * 150 * (16 + 8 + 16)) << "the filters' binary32, the lerp's binary16";
+  // Rings of 22 rows plus twice the reach of the stage reading them: only the second filter's 2 (stage 2 reads stage 1).
+  EXPECT_EQ(f.ring_bytes, 200ull * (16 * 22 + 8 * (22 + 4) + 16 * 22));
+  EXPECT_GT(banded.dependencies, whole.dependencies) << "a band's stages each wait for the one before";
+  EXPECT_GT(banded.record_ms, 0.0);
+}
+// One-row bands over reaches 4 and 1: the last band flushes every lagged stage to the frame's end, so a ring must hold
+// what the final dispatch writes before the next stage reads it, not a steady band's span. Product by product (all
+// binary32): the over's 9 rows (1 + 2 * 4, steady and last alike), the first filter's 7 (its flush of 5 rows read
+// with the second filter's reach of 1 below), the second filter's 6 (its flush, read by the lerp whole).
+TEST_P(Trace, RingsHoldTheLastBandsFlush) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
+  const RunChain& ch = run_chains()[3];  // over32.filter4.filter1.lerp32
+  const Outcome banded = execute(rx, run_of(ch, "rings.onerow", 200, 150, {{"band_bytes", 1}}));
+  ASSERT_EQ(banded.error, "");
+  ASSERT_EQ(banded.runs.size(), 1u);
+  EXPECT_EQ(banded.runs[0].bands, 150u);
+  EXPECT_EQ(banded.runs[0].ring_bytes, 200ull * 16 * (9 + 7 + 6));
+}
+// The oracle's structure check reads the passes the unit emitted, not only their total: one full-raster pass per stage
+// under an unchanged multi-band site covers every row once, and is refused; so is a band's pass moved to another band.
+TEST_P(Trace, RunStructureRefusesPassesOffTheSchedule) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
+  const RunChain& ch = run_chains()[2];
+  const RunConfig cfg = run_configs(ch, 200, 150, false)[3];  // 7 bands of 22 rows
+  ASSERT_EQ(cfg.bands, 7u);
+  const Outcome o = execute(rx, run_of(ch, "structure." + cfg.name, 200, 150, cfg.tuning));
+  ASSERT_EQ(o.error, "");
+  ASSERT_EQ(run_structure(o, ch, cfg, 200, 150), "");
+  Outcome whole_passes = o;
+  for (auto& stage : whole_passes.runs[0].rects) stage = {{0, 0, 0, 200, 150}};
+  EXPECT_NE(run_structure(whole_passes, ch, cfg, 200, 150), "") << "one pass per stage over the whole raster";
+  Outcome moved = o;
+  moved.runs[0].rects[1].back().band -= 1;
+  EXPECT_NE(run_structure(moved, ch, cfg, 200, 150), "") << "the last band's pass taken as the band before's";
+}
+// The published chain: the Producer unit's run divides band_bytes by its own stages' row bytes (a binary32 filter and
+// the binary16 shared mad: 24 bytes a pixel), the frame's by its own (two binary32 stages: 32), and its passes count
+// in the per-frame total.
+TEST_P(Trace, PublishedRunsTakeEachUnitsOwnRows) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
+  const RunChain& ch = run_chains()[4];
+  ASSERT_TRUE(ch.published);
+  const std::uint64_t budget = 200ull * 96 * 10;  // 40 rows of the head's, 30 of the tail's
+  const RunConfig cfg{"published", {{"band_bytes", budget}}, 0, 0};
+  const Outcome o = execute(rx, run_of(ch, "published.rows", 200, 150, cfg.tuning));
+  ASSERT_EQ(o.error, "");
+  EXPECT_EQ(run_structure(o, ch, cfg, 200, 150), "");
+  ASSERT_EQ(o.runs.size(), 2u);
+  EXPECT_EQ(o.runs[0].band_rows, 40u);
+  EXPECT_EQ(o.runs[1].band_rows, 30u);
+  EXPECT_GE(o.all_passes, o.passes.size() + o.runs[0].passes) << "the Producer unit's run is in the total";
+  EXPECT_EQ(o.segments_timed, 0u) << "the trace device times nothing";
+  EXPECT_GT(o.segments_run, 0u);
+}
+// The GPU time is each submission's interval from the Completion its wait returns, not the segment hook's, which
+// carries none: a waited Completion given an interval (the trace device times nothing) is summed, every segment counted
+// as timed, and the span runs from the first start to the last end.
+TEST_P(Trace, TheGpuIntervalIsTheWaitedCompletions) {
+  std::string e;
+  Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
+  gpu::Device* dev = rx.device;
+  std::vector<gpu::Serial> asked;
+  rx.completion = [dev, &asked](gpu::Serial s) {
+    gpu::Completion c = dev->wait(s);
+    asked.push_back(s);
+    c.gpuStartNs = 1000 * s, c.gpuEndNs = 1000 * s + 250;
+    return c;
+  };
+  const RunChain& ch = run_chains()[4];  // the published chain: two units, so more than one submission
+  const Outcome o = execute(rx, run_of(ch, "published.waited", 200, 150, {{"band_bytes", 200ull * 96 * 10}}));
+  ASSERT_EQ(o.error, "");
+  ASSERT_GT(o.segments_run, 1u);
+  EXPECT_EQ(asked.size(), o.segments_run) << "each submission's Completion is asked for by its serial";
+  EXPECT_EQ(o.segments_timed, o.segments_run);
+  EXPECT_EQ(o.gpu_ns, 250ull * o.segments_run);
+  if (!asked.empty()) EXPECT_EQ(o.gpu_span_ns, 1000 * (asked.back() - asked.front()) + 250);
+}
 // The recorded hardware rounding runs its graphs; the trace device runs no kernel, so nothing is compared or printed.
 TEST_P(Trace, HardwareRoundingRecorded) {
   const std::string report = hardware_rounding_record(ex_);

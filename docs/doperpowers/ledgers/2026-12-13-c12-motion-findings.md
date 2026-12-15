@@ -250,3 +250,66 @@ Local measurement heads, release `pld-motion-check --gtest_filter=BandCost.Matri
 **Scheduling a fold earlier does not bound view storage.** At `1ceef6fc6`, N3's `stream_steps` gives priority to an unjudged step-axis pass with an accumulator. N4's composite uses separate pass templates for the opening, interior and closing steps, not that declaration. More importantly, the graph keeps earlier view products (Y10) across overflow checks so it can replay only the failed 3D suffix. In the local `efcc0f4c4` trace control (W-3d frame 17, fixed camera and cards, four movers, no overlay, 320×180, eight steps), the swept fold cut accumulator storage from 3,686,400 to 1,372,160 bytes. The whole unit's reservation fell only from 82,357,504 to 80,049,408 bytes on AppleTile and 89,730,304 to 87,422,208 on VulkanCore. These are planned bytes with oversized test pools, not live memory or native timings.
 
 **Trial for the full comparison, not a default.** For a private view consumed once, have N3 schedule production and consumption together and reuse its storage after the last read. On overflow, discard the partial fold and replay from the first folded step, regenerating released views with the learned capacities. For a retained or shared view, preserve its readers and reuse the valid prefix: replay only the failed 3D suffix, restarting composition in shutter order. N3 owns the lowering; N4 compares both policies on each native backend, including forced early and late overflows. Check every display-linear word, sRGB8 byte and opening-step ID against the whole path; report peak storage, work repeated and time through the sink, including retries.
+
+## C12: where the first native 3D pixels differed
+
+At `aba038f61` plus `122726a34`, W-3d frame 17 at 320×180, AgX to
+sRGB, 4× MSAA, eight shutter steps, `abuf_px_cs` on each side. The old
+renderer made the comparison image and, for the moving-bar shot only,
+supplied Y5 (including the opening IDs). No 3D result from the old renderer
+entered the new one. The new path recorded and judged its own opaque,
+transparency and resolve passes through the graph. This is a wiring
+control, not the 2D producer or a real sink.
+
+**Metal 4, mini.** With API and shader validation, a strict comparison
+failed on the same two channels without any overlay and with the moving
+bar. IDs matched everywhere. Diagnostic `7df229cbd` copied both sides'
+Y10 per step, comparing the seven consumed half values (O, W, S), the
+edge flag and, at an edge, the four samples by dereferencing each side's
+own index, not by pool allocation order. All 460,800 pixel-steps, 84,683
+of them edges, agreed per shot. The diagnostic's second C12 build changed
+only whether the composite could contract a multiply and add: the two
+generated Metal sources differed by the single leading
+`#pragma METAL fp contract(off)` in the production one. Default contraction
+restored the old picture exactly with the **same separate encode**.
+At (268,96) blue, default to pinned, linear float bits 3e1e20ce →
+3e1e20d5 became codes 109 → 110; at (165,133) red, 3e37d49c →
+3e37d4aa became 117 → 118. This attributes the rounding to the
+composite's contraction policy, not to the 2D node, visibility or a
+blanket tolerance. The production pin stays for fusion.
+
+Standing check `8d9a10fbb`: default-contraction control exact against
+legacy, pinned repeat exact including linear bits, IDs exact throughout,
+and every changed channel identified by the toggle. With four movers,
+camera and cards held, whole and swept composition agreed in every linear
+word, RGBA8 byte and opening ID; freezing the opening pose changed the
+picture, not the IDs. Still rendering every 3D view, 670 active tiles
+reduced run storage from 3,686,400 to 1,372,160 bytes and the unit's
+reservation from 83,466,496 to 81,158,400 bytes. This is accounting,
+not a device-memory measurement.
+
+**Validated diagnostic only, not a speed row.** `622104890` bracketed
+just the composite on the mini at the same extent, including encoder
+boundaries, four ABBA blocks alternating the leader after warmup, eight
+observations per arm per shot. The pin moved the median by less than 1%
+both with and without the overlay under Metal API and shader validation.
+This cannot establish its unvalidated cost at delivery resolutions.
+
+**Vulkan 1.4.351, palladion-l4, driver 615.71.10.** The original
+`122726a34` control passed under validation: already exact with
+contraction pinned off. No changed channels or IDs on either shot, so
+no second build for attribution here. Whole vs swept for the four movers
+also passed including the linear bits and freeze control. Same active
+tiles and run storage as Metal, reservation 95,657,984 → 93,349,888
+bytes. The old RHI counted its declared race-free in-pass notices (16
+Tier 0, 768 Tier 1); neither device counted an error.
+
+Reproduce with `tools/gate run n4-view3d-pixels --host mac` (or
+`--host l4 --machine l4=palladion-l4`) on the stated pins. The original
+assertion and the instrumented diagnostic both report the Metal difference
+as a failure and stop before the four movers. Gate runs on 2026-12-14,
+identified by start UTC and suffix: Metal 17:42:05 / 1402 (build passed
+but its empty artifact fetch failed; native test log available), 17:48:57 /
+19823 (Y10), 17:51:47 / 27047 (standing check), 17:53:30 / 29796
+(validated intervals), Vulkan 18:02:58 / 45676. No claim of a cross-host
+byte comparison, or of the later test fixture having run on Vulkan.

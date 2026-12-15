@@ -1,0 +1,124 @@
+# C11 benchmark record
+
+Use the terminal event to interpret a row. *Frame replay* is a warm renderer
+completion, *synthetic sink* starts with supplied frames, *file* in the first
+revision experiment starts before Python and ends on successful process exit
+after the daemon drained the encoder, closed the file and wrote the manifest.
+They are not interchangeable. A2 and NA4 stay open: a successful report for
+one experiment does not close the performance record.
+
+From the repository root:
+
+```sh
+tools/env python3 -B -m pytest -q perf/c11
+b() { tools/env python3 perf/c11/bench.py "$@"; }
+b baseline
+b pressure "$GATE_RUN" --host mac
+b slice "$N1_ROWS" w_math 8 --arms new merged
+b verify-file "$ENCODE_OUTPUT"
+```
+
+- `baseline` reconstructs historical controls from C1's checksummed files.
+  Arrays follow take order (edit medians keep the original take numbers).
+  See [the C1 record](../baselines/c1-recomposition/README.md#record) for
+  disturbed rows, cache write noise and why those runs cannot rank a new arm.
+- `pressure` accepts the four-arm N4 forecast and capacity gate formats.
+  It checks the requested range, demand agreement, lag and summary counts.
+  The maximum saving in a sliding ten-frame window and the residual
+  indicate dependence on a burst. The windows overlap. They are not
+  independent observations or an estimate of speed. The 4K capacity
+  experiment compares IDs and counts, not full color.
+- `slice` inspects older N1 cost records named by seed, head, workload
+  and steps. Supply the actual producer labels, never guess the control.
+  Use `--seeds 6` only to read the original deep test. This diagnostic
+  cannot establish driver, binary, clean checkout or sitting.
+- `verify-file` accepts successful scene.py build-to-encode output, not
+  a handoff stream or a render-only job. It checks the sidecar and decodes
+  the frame sequence, including presentation times and an image digest.
+  A delivery comparison still needs its applicable parity control.
+
+## One paired revision
+
+The [sampling panel](panel/README.md) names references to port. The first
+**executable pilot** instead uses a known scene, vertex_form at 1080p60
+(522 frames), with one shutter step. A single late change to the rider's
+motion competes with the original file for cache space. Both arms make the
+original and then the revision. One disables cache IO; one pays for cache
+writes on both builds. A fresh daemon and cache per take, not cold OS, driver
+or compiler caches. An ExprIR edit and 4K specifications are also available
+offline. They have no timing job yet.
+
+```sh
+# Offline only. Use a new path for each experiment.
+b revision-spec mini vertex_form master-1080p > "$SPEC"
+b plan "$SPEC" "$NEW_DIR"
+b report "$NEW_DIR"                 # shows every missing take
+```
+
+The two gate jobs are **opt-in, by booking only**, one host and one job at
+a time. Use a clean exact-commit checkout with the daemon device record
+and full Metal layer observation. Build the same pin as the runner.
+The first job is `tools/gate run c11-revision-check --host mac`, or
+`--host l4 --machine l4=palladion-l4` on the booked L4. It validates both
+routes, with no timing. Inspect the summary and checked.json before
+requesting a separate quiet sitting for `c11-revision-time` on the same
+pin and device. Do not use a worktree-sync hold: the runner refuses it.
+
+Both jobs stop on errors. The timed job runs under tools/measure. Inspect
+the booking, load, process markers and gate record; process checks cannot
+prove host exclusivity. The measured arm order is rotated and reversed.
+Both jobs check files after the last take. Only compact records leave the
+host. Raw files and daemon logs live in private temporary directories.
+Report the reason for a rejected sitting; do not silently keep its good rows.
+
+```sh
+# On the driver. CHECK and TIME are gate run directories; ROLE is mac or l4.
+# Pass --quiet-run only after confirming exclusive use for that named run.
+b revision-collect "$TIME/$ROLE/c11-revision-time/artifacts" "$RESULT" \
+  --summary "$TIME/summary.json" --checked "$CHECK/$ROLE/c11-revision-check/artifacts/checked.json" \
+  --quiet-run "$TIMED_RUN_ID"
+b report "$RESULT" --strict
+```
+
+The first-file and total two-file costs are beside the revision time.
+A single local edit does not estimate warm sheet latency under master load
+or how often actual projects hit this cache. Identical decoded hashes are
+a deliberately strict first control; investigate a nondeterministic codec
+before comparing rates, rather than accepting unequal images on trust.
+
+## Adding a producer
+
+`plan SPEC.json DIR` takes a host alias, an ordered list of arms (control
+first), and cases. Use the revision spec above for the fields. Default
+comparison is shuffled lld links, not same-executable. Provide at least 12
+distinct positive link seeds per head for shuffled placement; only use
+`mode: same-executable` for routes in one binary. Freeze the input digest,
+project, split, extent, preset, shutter steps, budget, cache, endpoint,
+frame count and method, not just the scene name. For NA4 use the exact
+section 5 first-column text as `id`. A spike or estimate in that table is
+context, not an implementation measurement. Missing implementation cases
+are visible even for unrelated reports.
+
+Each observations.jsonl line repeats the planned job fields **as actually
+executed**, in launch order. Include format palladion.c11.observation/1,
+plan_sha256, provenance, host, boot, sitting, driver, hold, binary SHA-256,
+commit, dirty, alone, actual device validation, actual_route, success,
+parity and parity_ref, profiled, wall_ns, committed and drained. See
+[evidence.py](evidence.py) and [the record tests](test_evidence.py).
+For non-wall methods add gpu_ns; slope also takes control_ns and extra_work.
+Per-class peaks are maxima, not a sum of peaks from different times.
+Counters are totals over the recorded takes. p95 is nearest rank; inspect
+n before interpreting tails. Each adapter owns the correspondence between
+its raw observations and these fields. A plan digest binds the experiment;
+it is not authentication.
+
+`report DIR` is offline. Exit 2 rejects malformed evidence including timing
+with validation, missing parity or successful short delivery. Exit 1 with
+`--strict` means a gap in this plan. A failed job, fallback, missing arm or
+incompatible sitting withholds the case instead of selecting only fast
+pairs. No universal score. Compare the distribution of seed medians across
+shuffled links; overlapping ranges are indistinguishable here. For a single
+binary the unit is a rotation and its mirror. The reported range is the
+observed spread, **not a confidence interval**. Speedup is descriptive,
+control divided by candidate. Do not promote a small or single-sitting win
+to a recommendation without repeating across independent shots and sittings.

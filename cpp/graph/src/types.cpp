@@ -40,6 +40,7 @@ const char* name(Structure s) {
     case Structure::PerSample: return "PerSample";
     case Structure::PerPixelPerStep: return "PerPixelPerStep";
     case Structure::PerPixel: return "PerPixel";
+    case Structure::Records: return "Records";
   }
   return "?";
 }
@@ -194,6 +195,10 @@ bool well_formed(const NodeKind& k, std::string* error) {
                   "as render-to-texture's Data)");
     for (std::size_t b = 0; b < a; ++b)
       if (k.inputs[a].name == k.inputs[b].name) return fail("two ports named '" + k.inputs[a].name + "'");
+    if (k.inputs[a].structure == Structure::Records &&
+        (k.inputs[a].raster || k.inputs[a].coverage != Coverage::None || k.inputs[a].resampled))
+      return fail("port '" + k.inputs[a].name + "' reads Records and declares a raster, coverage or resampling; a "
+                  "table has none");
   }
   for (std::size_t a = 0; a < k.params.size(); ++a) {
     const ParamDecl& p = k.params[a];
@@ -208,6 +213,9 @@ bool well_formed(const NodeKind& k, std::string* error) {
     if (port.other_frames && port.ids_reads != IdsRead::All)
       return fail("port '" + port.name +
                   "' reads other frames and declares which elements' ids it reads; ids are frame-local");
+  if (k.frame_cache && (k.stage != Stage::Output || k.conversion != Conversion::OutputEncode || k.inputs.size() != 1 ||
+                        k.inputs[0].list || k.inputs[0].other_frames))
+    return fail("declares the frame cache's layout and is no output encode reading one picture");
   if (k.identity) {
     if (!k.identity->holds) return fail("an identity with no predicate");
     if (k.identity->input >= k.inputs.size()) return fail("an identity reading no port");

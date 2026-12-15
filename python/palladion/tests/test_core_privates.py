@@ -45,10 +45,10 @@ ALLOWED: dict[tuple[str, str], str] = {
 PINNED: dict[tuple[str, str, str], str] = {
     # V5's `_unproved` (head 1): the hold clusters `suspension_spans` gives no span, read with
     # the rule it uses. V3's span-correction head adds that read to `Compiler` and drops these.
-    ("animation/updaters.py", "timeline/compile.py", "_clusters"): "V3's public read of unproved suspensions",
-    ("animation/updaters.py", "timeline/compile.py", "Compiler._ordered"): "V3's public read of unproved suspensions",
-    ("animation/updaters.py", "timeline/presence.py", "_Event"): "V3's public read of unproved suspensions",
-    ("animation/updaters.py", "timeline/presence.py", "PresenceMixin.canonical"):
+    ("animation/schedule.py", "timeline/compile.py", "_clusters"): "V3's public read of unproved suspensions",
+    ("animation/schedule.py", "timeline/compile.py", "Compiler._ordered"): "V3's public read of unproved suspensions",
+    ("animation/schedule.py", "timeline/presence.py", "_Event"): "V3's public read of unproved suspensions",
+    ("animation/schedule.py", "timeline/presence.py", "PresenceMixin.canonical"):
         "V3's public read of unproved suspensions",
 }
 

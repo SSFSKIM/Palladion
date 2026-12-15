@@ -12,6 +12,7 @@
 #include <tuple>
 
 #include "palladion/render/expr/emit.h"
+#include "palladion/render/expr/kernel_bindings.h"
 #include "palladion/render/expr/lowering.h"
 #include "palladion/render/expr/tape.h"
 #include "palladion/rhi/shader.h"
