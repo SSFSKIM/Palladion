@@ -390,6 +390,8 @@ struct Coalesced {
   std::string error;
   std::vector<std::string> scratch;  // the labels of the unit's slots that hold a scratch
   bool whole = false;                // the first t.pool's "halves" use of its scratch is a whole Write
+  std::optional<Refusal> refusal;    // Instantiated::refusal
+  std::string refused_kind;          // the kind of the refusal's node, where it names one
 };
 
 using Parts = std::vector<std::pair<std::uint16_t, std::uint16_t>>;
@@ -419,13 +421,21 @@ Coalesced coalesced(bool reuse, Parts first, Parts later = {}) {
   const ResolvedPreset pr = w.preset();
   const Graph g = chain(*w.snapshot(), {{"t.pool", seed(1)}, {"t.pool", seed(2)}});
   const Planned p = plan_of(g, pr, w.r);
-  if (!p.plan) return {"lowering: " + p.error, {}};
+  Coalesced c;
+  if (!p.plan) {
+    c.error = "lowering: " + p.error;
+    return c;
+  }
   FixedResolver res(w.td->device(), Answer::Keep);
   InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
   ctx.reuse_scratch = reuse;
   const Instantiated in = instantiate(ctx);
-  if (!in.instance) return {in.error, {}};
-  Coalesced c;
+  if (!in.instance) {
+    c.error = in.error;
+    c.refusal = in.refusal;
+    if (in.refusal && in.refusal->node < p.plan->nodes.size()) c.refused_kind = p.plan->nodes[in.refusal->node].shape.kind;
+    return c;
+  }
   for (const Unit& u : in.instance->units) {
     for (const std::string& l : u.labels.slots)
       if (l.find(".scratch") != std::string::npos) c.scratch.push_back(l);
@@ -451,6 +461,20 @@ TEST(L5, CoalescedPartsThatLeaveOneUnwrittenAreNoWholeWrite) {
     EXPECT_NE(c.error.find(".use' reads slot "), std::string::npos) << c.error;
     EXPECT_NE(c.error.find(".scratch'"), std::string::npos) << c.error;
     EXPECT_NE(c.error.find("parts {0, 1} of 3 were written"), std::string::npos) << c.error;
+  }
+}
+
+// The refusal of a read of a part never written is a Defect naming the node and the pass template that read it: the
+// first t.pool's "use", template 1 of its fragment (after "halves").
+TEST(L5, AReadOfAnUnwrittenPartIsADefectNamingItsNodeAndPass) {
+  for (bool reuse : {false, true}) {
+    const Coalesced c = coalesced(reuse, {{0, 3}, {1, 3}});
+    ASSERT_NE(c.error.find("parts {0, 1} of 3 were written"), std::string::npos) << c.error;
+    ASSERT_TRUE(c.refusal) << "reuse " << reuse;
+    EXPECT_EQ(c.refusal->kind, Refusal::Kind::Defect);
+    EXPECT_NE(c.refusal->node, Refusal::kUnknown) << "reuse " << reuse << ": the refusal names no node";
+    EXPECT_EQ(c.refused_kind, "t.pool");
+    EXPECT_EQ(c.refusal->pass, 1u) << "reuse " << reuse << ": the pass template that read it, \"use\"";
   }
 }
 
@@ -2131,8 +2155,8 @@ TEST(Refusals, ADefectFoundAtInstantiationIsTypedDefectAndNamesItsNode) {
   EXPECT_EQ(in.refusal->bound_ps, 0u);
 }
 
-// So is an L5 check's refusal, whose node the check does not name; and a refusal of none of the kinds (a context that
-// lacks a resolver, the loop's own wiring) carries none.
+// So is an L5 check's refusal (here a read of a part never written, which names the reader: L5's other checks name no
+// node); and a refusal of none of the kinds (a context that lacks a resolver, the loop's own wiring) carries none.
 TEST(Refusals, AnL5RefusalIsADefectAndTheCallersOwnWiringIsUntyped) {
   // L5.parts: the output written in one part of two.
   const auto [e, l5] = refused_with_tint(impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>,

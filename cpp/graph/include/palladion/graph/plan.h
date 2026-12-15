@@ -206,7 +206,9 @@ struct Refusal {
   static constexpr std::uint32_t kUnknown = ~0u;
   Kind kind = Kind::Defect;
   std::uint32_t node = kUnknown;  // the plan's node, where one is known (a fused form's: its last link)
-  std::uint32_t pass = kUnknown;  // DispatchBound: the pass template, in the fragment of the node's work
+  /// DispatchBound, and L5's refusal of a read of what was not written: the pass template, in the fragment of the
+  /// node's work.
+  std::uint32_t pass = kUnknown;
   std::uint64_t estimate_ps = 0;  // DispatchBound: the estimate at its finest chunk
   std::uint64_t bound_ps = 0;     // DispatchBound: dispatch_ns, in picoseconds
   bool operator==(const Refusal&) const = default;

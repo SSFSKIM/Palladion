@@ -96,6 +96,10 @@ std::optional<std::uint32_t> own_slot_key(std::uint32_t node, std::uint32_t tmpl
   return ((node + 1) << 16) | 0x8000 | (std::uint32_t(shadow) << 14) | tmpl;
 }
 
+/// check_unit, and where L5.parts refuses a read of what was not written (a part, rows or the whole), the unit's pass
+/// that read it in `read_at` (left as it was otherwise), so its refusal names that pass's node and template.
+std::string check_unit_at(const Unit& u, gpu::DeviceClass cls, std::uint32_t* read_at);
+
 namespace {
 
 constexpr std::uint32_t kNone = ~0u;
@@ -1161,7 +1165,14 @@ class Build {
       u.runs = take_runs(u, want.id);
       if (std::string e = assemble(u, want.id); !e.empty()) return where + e;
       if (u.graph.passes.empty() && u.graph.slots.empty()) continue;
-      if (std::string e = check_unit(u, cls_); !e.empty()) return refuse(Refusal::Kind::Defect, Refusal::kUnknown, where + e);
+      std::uint32_t read_at = kNone;
+      if (std::string e = check_unit_at(u, cls_, &read_at); !e.empty()) {
+        // A read of what was not written names the work's node and the pass template that read it; L5's other checks
+        // name neither.
+        if (!refusal_ && read_at < u.passes.size() && u.passes[read_at].kind == PassSite::Kind::Work)
+          refusal_ = Refusal{Refusal::Kind::Defect, I_.works[u.passes[read_at].work].node, u.passes[read_at].tmpl};
+        return refuse(Refusal::Kind::Defect, Refusal::kUnknown, where + e);
+      }
       if (u.product) I_.answers[*u.product].unit = std::uint32_t(I_.units.size());
       I_.units.push_back(std::move(u));
     }
@@ -2159,7 +2170,9 @@ Instantiated instantiate(const InstanceContext& ctx) { return Build(ctx, nullptr
 
 // ---- L5 -------------------------------------------------------------------------------------------------------
 
-std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
+std::string check_unit(const Unit& u, gpu::DeviceClass cls) { return check_unit_at(u, cls, nullptr); }
+
+std::string check_unit_at(const Unit& u, gpu::DeviceClass cls, std::uint32_t* read_at) {
   const gpu::PassGraph& g = u.graph;
   static std::mutex memo_m;
   static std::set<ir::Hash> passed;
@@ -2235,11 +2248,14 @@ std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
         const UsePart part = ui < u.parts.size() ? u.parts[ui] : UsePart{};
         State& x = st[use.slot];
         const bool reads = use.access == gpu::Access::Read || (use.access == gpu::Access::ReadWrite && part.parts == 0);
-        if (reads && !x.complete && part.rows && !x.covers(part.row0, part.row1))
+        if (reads && !x.complete && part.rows && !x.covers(part.row0, part.row1)) {
+          if (read_at) *read_at = p;
           return "L5.parts: " + pass_name(u, p) + " reads rows [" + std::to_string(part.row0) + ", " +
                  std::to_string(part.row1) + ") of " + slot_name(u, use.slot) + ", and before it " + x.written() +
                  " were written: a read by rows follows writes covering those rows";
+        }
         if (reads && !x.complete && !part.rows) {
+          if (read_at) *read_at = p;
           std::string written = "nothing wrote it";
           if (!x.rows.empty()) written = x.written() + " were written";
           if (!x.have.empty()) {
