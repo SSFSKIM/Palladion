@@ -7070,5 +7070,38 @@ TEST(Budget, AGrowthForAGraphsLeastFigureMaySitAtASizeClass) {
     leastFigurePlaces({32 * MiB + 256, 1 * MiB + 256, 2 * MiB + 896 * KiB}, 36 * MiB);
 }
 
+// A frame released while its recordings are live refuses its waiting growth for a graph at the release: no later
+// serve reports a grant for a frame that record() already refuses, even when one of its recordings gives back the
+// memory the graph needed.
+TEST(Budget, AReleasedFramesGrowthForAGraphIsRefusedNeverGranted) {
+    Fixture f;
+    auto frame = f.admit(16 * KiB);
+    std::vector<std::shared_ptr<Recording>> live;
+    for (int i = 0; i < 2; ++i) {
+        Builder g;
+        const uint32_t s = g.scratch(8 * KiB);
+        g.compute({{s, W, kStageCompute}});
+        live.push_back(f.record(frame, g.build()));
+        ASSERT_EQ(live.back()->state(), RecordingState::Recording) << live.back()->refusal();
+        ASSERT_NE(f.submitAll(live.back()), 0u);
+    }
+    auto filler = f.admit(48 * KiB);
+    Builder g;
+    const uint32_t s = g.scratch(8 * KiB);
+    g.compute({{s, W, kStageCompute}});
+    const PassGraph graph = g.build();
+    ASSERT_EQ(frame->shortfall(graph), 8 * KiB);
+    std::vector<bool> calls;
+    ASSERT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { calls.push_back(ok); }), Grow::Waiting);
+    frame->release();
+    EXPECT_EQ(calls, (std::vector<bool>{false})) << "not refused at the release";
+    ASSERT_TRUE(f.t->complete());  // the first recording is done: its 8 KiB return to the frame
+    EXPECT_EQ(calls, (std::vector<bool>{false})) << "a released frame's growth was granted";
+    f.t->completeAll();
+    live.clear();
+    filler->release();
+    EXPECT_EQ(f.d().frameBudget().used(), 0u);
+}
+
 }  // namespace
 }  // namespace palladion::gpu

@@ -2280,6 +2280,13 @@ void FrameImpl::release() {
         if (released_) return;
         released_ = true;
         dev_->m_.changed();  // a released frame no longer closes a circle
+        // Its growth for a graph is refused now, not served while its recordings finish: record() refuses a released
+        // frame, so no grant could be used. Moved, never copied: a copy of what it captured would be destroyed here.
+        if (waiting && waitForGraph) {
+            setWaiting(false);
+            if (waitDone) d.push_back([done = std::move(waitDone)] { done(false, "the frame was released"); });
+            waitDone = nullptr;
+        }
         maybeFinish(d);
     }
     runAll(d);
