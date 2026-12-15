@@ -39,6 +39,8 @@ if pgrep -f 'tart [r]un' >/dev/null; then
   echo "run_calibrate_filter.sh: refused: a CI VM runs here (tart run); nothing was measured" >&2; exit 75
 fi
 echo "run_calibrate_filter.sh: quiet: one-minute load $l (waited ${waited} s), no Runner.Worker, no tart run"
+# A reused output directory: an earlier run's artifact never stands in for this one's.
+rm -f "$out/calibrate-filter-points.txt"
 for v in $(compgen -e); do
   case "$v" in GTEST_*|MTL_*|VK_INSTANCE_LAYERS|VK_LOADER_LAYERS_*|PALLADION_GPU_API_VALIDATION_ONLY|PALLADION_GPU_HANG_TESTS) unset "$v" ;; esac
 done

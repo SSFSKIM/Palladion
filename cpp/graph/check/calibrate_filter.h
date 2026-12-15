@@ -39,8 +39,9 @@ struct CalibrateFilterConfig {
   std::vector<std::uint32_t> split_k{4, 12, 36};
   std::uint32_t passes = 2;
   std::string run_id = "local";
-  /// Where the sweep's artifact goes (calibrate_io.h): its specs first, each point as it is measured, its end line
-  /// before the fits run. Empty: none.
+  /// Where the sweep's artifact goes (calibrate_io.h): its specs first (where they do not write, nothing is measured),
+  /// each point as it is measured, its end line before the fits run and only when every planned point was written.
+  /// Empty: none.
   std::string points_file;
 };
 

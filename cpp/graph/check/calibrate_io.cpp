@@ -229,6 +229,24 @@ std::string head_of(std::span<const NamedSpec> specs) {
 
 std::string end_line(std::size_t points) { return "end points=" + std::to_string(points) + "\n"; }
 
+/// "" where the point's facts allow its eligibility; else why not, by name.
+std::string eligibility_contradiction(const SweepPoint& p) {
+  if (!p.eligible || (p.executor == "hardware" && !p.validated && p.timestamps)) return "";
+  return "says it is eligible, but was measured on '" + p.executor + "', " + (p.validated ? "validated" : "unvalidated") +
+         ", " + (p.timestamps ? "with" : "without") + " timestamps";
+}
+
+CostCalibration refused_refit(const std::string& run_id, std::size_t points, const std::string& why) {
+  CostCalibration c;
+  c.run_id = run_id;
+  c.points = points;
+  c.refused = true;
+  c.provenance = Cost::Provenance::Provisional;
+  c.refusal = "refit refused: " + why;
+  c.lines.push_back("calibrate " + run_id + ": " + c.refusal);
+  return c;
+}
+
 std::string specs_disagree(std::span<const NamedSpec> specs) {
   if (specs.empty()) return "no spec";
   for (const NamedSpec& n : specs)
@@ -285,7 +303,12 @@ bool CalibrationArtifactWriter::open(const std::string& path, std::span<const Na
 }
 
 bool CalibrationArtifactWriter::add(const SweepPoint& p, std::string* error) {
+  if (failed_) {
+    if (error) *error = "point " + std::to_string(points_) + " is not written: an earlier write failed";
+    return false;
+  }
   if (!f_ || std::fputs(point_line(p, points_, run_id_).c_str(), f_) < 0 || std::fflush(f_) != 0) {
+    failed_ = true;
     if (error) *error = "point " + std::to_string(points_) + " does not write";
     return false;
   }
@@ -298,11 +321,21 @@ bool CalibrationArtifactWriter::close(std::string* error) {
     if (error) *error = "the writer is not open";
     return false;
   }
+  if (failed_) {
+    abandon();
+    if (error) *error = "an earlier write failed: the artifact is left without its end line";
+    return false;
+  }
   const bool ok = std::fputs(end_line(points_).c_str(), f_) >= 0;
   const bool closed = std::fclose(f_) == 0;
   f_ = nullptr;
   if (!(ok && closed) && error) *error = "the artifact's end does not write";
   return ok && closed;
+}
+
+void CalibrationArtifactWriter::abandon() {
+  if (f_) std::fclose(f_);
+  f_ = nullptr;
 }
 
 bool write_calibration_artifact(const std::string& path, std::span<const NamedSpec> specs,
@@ -437,9 +470,7 @@ std::optional<CalibrationArtifact> parse_calibration_artifact(std::string_view t
       if (const std::string e = f.finish(); !e.empty()) return fail(e);
       const std::string at = "point " + std::to_string(index) + " (" + p.shape + ")";
       if (run_id != r.run_id) return fail(at + " was measured in run '" + run_id + "', not the artifact's '" + r.run_id + "'");
-      if (p.eligible && (p.executor != "hardware" || p.validated || !p.timestamps))
-        return fail(at + " says it is eligible, but was measured on '" + p.executor + "', " +
-                    (p.validated ? "validated" : "unvalidated") + ", " + (p.timestamps ? "with" : "without") + " timestamps");
+      if (const std::string c = eligibility_contradiction(p); !c.empty()) return fail(at + " " + c);
       r.points.push_back(std::move(p));
       continue;
     } else if (kind == "end") {
@@ -479,32 +510,24 @@ std::optional<CalibrationArtifact> read_calibration_artifact(const std::string& 
 CostCalibration refit_calibration(const CalibrationArtifact& a, const std::string& name, const CalibrationSpec& rebuilt) {
   std::string why;
   const NamedSpec* recorded = nullptr;
+  std::size_t times = 0;
   for (const NamedSpec& n : a.specs)
-    if (n.name == name) recorded = &n;
+    if (n.name == name) recorded = &n, ++times;
   if (!recorded) why = "no spec named " + name + " is recorded";
+  else if (times > 1) why = "the fit " + name + " is recorded " + std::to_string(times) + " times";
   else if (const std::string m = calibration_spec_mismatch(recorded->spec, rebuilt); !m.empty())
     why = "the spec " + name + " rebuilt for run " + a.run_id + " is not the recorded one (" + m + ")";
+  for (std::size_t i = 0; why.empty() && i < a.points.size(); ++i)
+    if (const std::string c = eligibility_contradiction(a.points[i]); !c.empty())
+      why = "point " + std::to_string(i) + " (" + a.points[i].shape + ") " + c;
   if (why.empty()) return calibrate_cost(a.points, rebuilt);
-  CostCalibration c;
-  c.run_id = rebuilt.run_id;
-  c.points = a.points.size();
-  c.refused = true;
-  c.provenance = Cost::Provenance::Provisional;
-  c.refusal = "refit refused: " + why;
-  c.lines.push_back("calibrate " + rebuilt.run_id + ": " + c.refusal);
-  return c;
+  return refused_refit(rebuilt.run_id, a.points.size(), why);
 }
 
 CostCalibration refit_calibration(const CalibrationArtifact& a, const CalibrationSpec& rebuilt) {
-  if (a.specs.size() != 1) {
-    CostCalibration c;
-    c.run_id = rebuilt.run_id;
-    c.points = a.points.size();
-    c.refused = true;
-    c.refusal = "refit refused: the artifact records " + std::to_string(a.specs.size()) + " specs; name the one to refit";
-    c.lines.push_back("calibrate " + rebuilt.run_id + ": " + c.refusal);
-    return c;
-  }
+  if (a.specs.size() != 1)
+    return refused_refit(rebuilt.run_id, a.points.size(),
+                         "the artifact records " + std::to_string(a.specs.size()) + " specs; name the one to refit");
   return refit_calibration(a, a.specs.front().name, rebuilt);
 }
 
