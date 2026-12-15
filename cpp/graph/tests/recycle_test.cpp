@@ -798,6 +798,124 @@ TEST(RecycleBytes, EveryCellEqualsTheStagedOrderExactly) {
   EXPECT_GT(cut, 0u);
 }
 
+// ---- Retry ------------------------------------------------------------------------------------------------------
+
+/// A judged frame of the world on apple_tile: its first fit, then an overflow of view `k`'s store injected on the trace
+/// device and the retry made from the outcomes; the CPU model runs the first instance through the overflowed segment and
+/// the retry after it on the same frame (what was carried, as the frame held it).
+struct Replayed {
+  std::vector<std::uint32_t> fit, replayed;  // the output root's words: first fit, and after the retry
+  std::vector<std::uint32_t> counts;         // after the retry: per pixel, the steps folded into the picture
+  std::uint32_t carried_views = 0, carried_own = 0, kept_views = 0, views = 0, judged = 0;
+  std::string declined;
+  bool ok = false;
+};
+Replayed replay(DeviceClass cls, std::uint32_t steps, std::uint32_t k, bool banded, bool stream, std::uint64_t ns,
+                bool cut) {
+  Replayed out;
+  Options o;
+  o.judged = true;
+  o.cut = cut;
+  if (cut) o.view_ps = 50'000;
+  RWorld w(cls, o);
+  Shape sh;
+  sh.steps = steps;
+  sh.sep = true;
+  sh.posts = 2;
+  std::vector<std::pair<std::string, std::uint64_t>> tuning{{"lists_per_frame", 2}, {"stream_steps", stream}};
+  if (banded) tuning.push_back({"band_bytes", 1 << 14});
+  if (ns) tuning.push_back({"dispatch_ns", ns});
+  const auto m = make(w, sh, tuning);
+  EXPECT_TRUE(m->in.instance) << m->in.error;
+  if (!m->in.instance) return out;
+  const Instance& first = *m->in.instance;
+  const Plan& p = *m->planned.plan;
+  const Unit& u = frame_unit(first);
+  out.views = u.recycling.views;
+  out.declined = u.recycling.declined;
+  out.judged = std::uint32_t(u.judged.size());
+  for (std::uint32_t s = 0; s < u.slots.size(); ++s) out.kept_views += is_view_product(u, p, s) && u.graph.slots[s].kept;
+  {
+    Model fit;
+    fit.execute(first, std::uint32_t(first.units.size() - 1));
+    out.fit = fit.result;
+  }
+  // The overflow: view k's judged point reports a demand past the store's first size.
+  const std::uint32_t view = p.nodes[fold_node(p, steps)].wiring[0][k].node;
+  const JudgedSegment* at = nullptr;
+  for (const JudgedSegment& j : u.judged)
+    if (first.works[j.work].node == view) at = &j;
+  EXPECT_TRUE(at);
+  if (!at) return out;
+  const std::uint64_t px = std::uint64_t(w.width) * w.height;
+  const std::uint32_t demand = std::uint32_t(px / 16 + 100);
+  Runner run(*w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == at->segment) run.words(rec, at->readbacks[0], gpu::BumpCounterWords{demand, 0, 0, 0});
+  };
+  std::string e;
+  const std::vector<UnitOutcome> outcomes = run.run(first, m->ctx, &e);
+  EXPECT_FALSE(outcomes.empty()) << e;
+  if (outcomes.empty()) return out;
+  EXPECT_EQ(cutoff(outcomes.back()), std::optional<std::uint32_t>(at->segment));
+  const Instantiated rt = retry(first, outcomes, m->ctx);
+  EXPECT_TRUE(rt.instance) << rt.error;
+  if (!rt.instance) return out;
+  const Unit& r = frame_unit(*rt.instance);
+  EXPECT_EQ(r.recycling.views, steps) << r.recycling.declined;
+  for (std::uint32_t s = 0; s < r.slots.size(); ++s) {
+    if (!r.graph.slots[s].carried) continue;
+    out.carried_views += is_view_product(r, p, s);
+    out.carried_own += r.slots[s].role == SlotSite::Role::Own;
+  }
+  EXPECT_TRUE(ordered_views(*rt.instance, p, steps, false));
+  // The retry on the trace device, on the frame it continues.
+  std::string e2;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, m->ctx, &e2);
+  EXPECT_FALSE(again.empty()) << e2;
+  run.release();
+  Model model;
+  model.execute(first, std::uint32_t(first.units.size() - 1), at->segment + 1);
+  model.execute(*rt.instance, std::uint32_t(rt.instance->units.size() - 1));
+  out.replayed = model.result;
+  out.counts = fold_counts(model, *rt.instance, p, steps);
+  out.ok = true;
+  return out;
+}
+
+// Nothing of a recycled view, and nothing of the fold's accumulator, is carried into a replay: a view's slots are never
+// kept, so an overflow at any step starts the fold again from step 0, and the replay's bytes are the first fit's. An
+// overflow injected at each step k of 8, on both classes; on apple_tile also banded, with stream_steps, and with the view
+// cut under a tight dispatch_ns. By a count, no step is folded twice into any pixel.
+TEST(RecycleRetry, AnOverflowAtEachStepReplaysToTheFirstFitBytes) {
+  struct Variant {
+    DeviceClass cls;
+    bool banded, stream;
+    std::uint64_t ns;
+    bool cut;
+  };
+  for (const Variant v : {Variant{DeviceClass::VulkanCore, false, false, 0, false},
+                          Variant{DeviceClass::AppleTile, false, true, 0, false},
+                          Variant{DeviceClass::AppleTile, true, false, 100'000, true},
+                          Variant{DeviceClass::AppleTile, true, true, 1'000'000, false}})
+    for (std::uint32_t k = 0; k < 8; ++k) {
+      SCOPED_TRACE(std::string(gpu::className(v.cls)) + (v.banded ? " banded" : "") + (v.stream ? " stream_steps" : "") +
+                   " dispatch_ns " + std::to_string(v.ns) + (v.cut ? " cut" : "") + ": overflow at step " +
+                   std::to_string(k));
+      const Replayed r = replay(v.cls, 8, k, v.banded, v.stream, v.ns, v.cut);
+      ASSERT_TRUE(r.ok);
+      EXPECT_EQ(r.views, 8u) << r.declined;
+      EXPECT_EQ(r.judged, 8u);
+      EXPECT_EQ(r.kept_views, 0u) << "a recycled view's slot is kept";
+      EXPECT_EQ(r.carried_views, 0u) << "a recycled view is carried into the replay";
+      EXPECT_EQ(r.carried_own, 0u) << "an own slot (the accumulator) is carried into the replay";
+      ASSERT_FALSE(r.fit.empty());
+      EXPECT_TRUE(r.replayed == r.fit) << "the replay's bytes differ from the first fit's";
+      EXPECT_EQ(std::count(r.counts.begin(), r.counts.end(), 8u), std::ptrdiff_t(r.counts.size()))
+          << "a pixel folded a step twice, or missed one";
+    }
+}
+
 // ---- Declined, by name -------------------------------------------------------------------------------------------
 
 // A second reader of the fourth view keeps every view of the group to itself: no view's slot holds another's, and the

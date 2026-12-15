@@ -2440,7 +2440,9 @@ class Build {
       if (d.own != gpu::Ownership::FrameLocal || site.role != SlotSite::Role::Product || site.shadow) continue;
       if (d.kind == gpu::SlotKind::Bytes && d.memory == gpu::Memory::Stream) continue;
       const bool root = P.products[site.index].root;
-      d.kept = d.carried || root || (site.last_segment >= 0 && site.last_segment < last_seg);
+      // A recycled product's slot is never kept (no root is recycled): its storage serves the group's next product, so
+      // what a retry would carry is no longer this one's. The retry draws the group again from its first step.
+      d.kept = d.carried || root || (!member.count(s) && site.last_segment >= 0 && site.last_segment < last_seg);
     }
     for (std::uint32_t w : u.works) {
       const Fragment& f = *I_.works[w].fragment;
