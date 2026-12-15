@@ -48,7 +48,9 @@
 #   processes and after them, the layer's cache empty then full on one salt, then the text-to-library step alone in the
 #   emptied folder), then the eviction probe in that folder alone (MTL_SHADER_CACHE_SIZE, one and a half times one
 #   set's footprint, set for its five processes only: a control, salt C then C again, then salt A, B, A again); on
-#   macOS the offline arm (below); then the kernels' cases; and last the memory arms (cpp/graph/check/memory_arms.h).
+#   macOS the offline arm (below); then the kernels' cases; the memory arms (cpp/graph/check/memory_arms.h); the runs
+#   (Sizes/GraphCostRuns.*); and last case (f)'s judge, GraphCost.TimestampsAgainstEstimates (dispatch_timing.h), whose
+#   two median rules fail only unvalidated, so only here; the listing must name it exactly or nothing launches.
 #    - The offline arm (macOS): the twelve salted modules' Metal text on a salt of its own, written by the binary
 #      (GraphCostMsl.*), compiled by Apple's command-line tools as a build would, `xcrun -sdk macosx metal -c
 #      -fmetal-math-mode=safe -fpreserve-invariance -fmetal-math-fp32-functions=fast [-std=<setting>]` then `metallib`,
@@ -387,6 +389,10 @@ for want in Sizes/GraphCost GraphCostWarm GraphCostWarmCache Threads/GraphCostWa
     Sizes/GraphCostRuns; do
   grep -q "^$want [1-9]" "$private/families" || { echo "run_graph_check.sh: the binary lists no $want test" >&2; exit 1; }
 done
+# Case (f)'s judge, by its exact name: this job is where it runs unvalidated, the only place its two median rules fail.
+judge='GraphCost.TimestampsAgainstEstimates'
+{ families "$judge" > "$private/judge-family" && grep -qx 'GraphCost 1' "$private/judge-family"; } ||
+  { echo "run_graph_check.sh: the binary lists no $judge test" >&2; exit 1; }
 # On macOS the archive arm's binary, graph-cost-coldcache, built beside graph-check (cpp/graph/check/CMakeLists.txt).
 coldbin="$(dirname "$bin")/graph-cost-coldcache"
 if [ "$executor" = metal ]; then
@@ -998,5 +1004,6 @@ fi
 launch "the kernels" 'Sizes/GraphCost.*' off
 launch "the memory arms" 'GraphCostMemory.*' off
 launch "the runs (L8)" 'Sizes/GraphCostRuns.*' off
+launch "the judge (case f)" "$judge" off
 if [ "$(cat "$pidfile" 2>/dev/null || true)" = "$$" ]; then rm -f "$pidfile"; fi
 exit "$rc"

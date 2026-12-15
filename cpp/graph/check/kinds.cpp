@@ -155,7 +155,11 @@ UseTemplate use(SlotRef s, Access a, std::uint32_t stages, std::uint16_t parts =
 /// compute dispatch with no estimate, lowers them. Real coefficients per kind and class come from graph-cost's sweep over
 /// extents and counts (a GPU run, not yet made); graph-check's timestamp case compares each pass with this figure. At 4K
 /// a whole pass is estimated at about 4.2 ms, under apple_tile's default bound of 8 ms, so no existing arm is cut.
+}  // namespace
+
 Cost placeholder_cost() { return Cost{10'000'000, 0, {{std::string(kTexels), 500}}}; }
+
+namespace {
 
 PassTemplate pass(std::string name, gpu::PassKind k, std::vector<UseTemplate> uses, Axis repeat = Axis::None,
                   std::uint32_t flags = 0) {
@@ -962,7 +966,13 @@ void register_check(Registry& r, const ModuleOf& module_of) {
   }
 }
 
-void register_runs(Registry& r, std::uint64_t texel_ps) {
+std::uint64_t filter_taps(std::uint32_t radius) {
+  // pkgtypes.slang's MaxFilter: its centre, then every texel of the (2r + 1) x (2r + 1) window around it.
+  const std::uint64_t side = 2 * std::uint64_t(radius) + 1;
+  return side * side + 1;
+}
+
+void register_runs(Registry& r, std::uint64_t texel_ps, RunCosts costs) {
   Reg g{r, {}};
   // Every regional pass registered here carries the placeholder's form with `texel_ps` a texel (PLACEHOLDER, not
   // measured: graph-check's time-cut arms raise it so that the time rule cuts these stages and nothing else).
@@ -1013,8 +1023,34 @@ void register_runs(Registry& r, std::uint64_t texel_ps) {
     i.kind = i.id = "g.run.filter";
     i.forms = {"g.f32", "", {}};
     i.exec.regional = true;
-    i.exec.plan = [costed](std::span<const NodeShape> s, const PlanContext&) {
-      return costed(texture_pass(s[0], "filter", gpu::kPassNoAddress));
+    // Its estimate scales with its reach (PLACEHOLDER, Provisional): the pointwise stages' texel_ps a tap, scaled from
+    // their one tap a pixel to the filter's filter_taps(radius) taps a pixel, over its pixels (the count "taps", worst
+    // row its width's), beside the same fixed term. Fixed from the kernel's loop before any timing; an overestimate
+    // where the texture cache serves the window, which case (f) prints and never fails a Provisional figure on.
+    //
+    // The reference fixture (RunCosts::Reference) declares instead the pointwise stages' one tap a pixel: NOT an
+    // estimate. It is deliberately below the kernel's time (the taps figure is the honest one), so that the time rule
+    // never cuts the whole-extent oracle, graph-check's standing oracle (below-package design, section 4.6), and the
+    // oracle runs the same kernels whole. A long single dispatch is accepted for the oracle alone: the 4K radius-4
+    // filter measured up to 18.7 ms validated on the mini (2026-12-14), under dispatch_ns's 25 ms ceiling, and
+    // reference_run (arms.h; graph-check's Runs, graph-cost's BandedAgainstWhole) asserts the oracle lowered no run and
+    // no time cut, and times each of its dispatches against that ceiling. No production implementation may copy the
+    // pattern; the fixture exists only in check's test world, so Plan::provisional_costs never meets it in a production
+    // plan. Provisional, the only tag short of Calibrated.
+    i.exec.plan = [texel_ps, costs](std::span<const NodeShape> s, const PlanContext&) {
+      Fragment f = texture_pass(s[0], "filter", gpu::kPassNoAddress);
+      for (PassTemplate& p : f.passes)
+        if (p.cost) {
+          p.cost->counts = {{costs == RunCosts::Taps ? std::string("taps") : std::string(kTexels), texel_ps}};
+          p.cost->provenance = Cost::Provenance::Provisional;
+        }
+      return f;
+    };
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      const std::uint64_t taps = filter_taps(c.nodes[0]->params[0].u);
+      z.counts = {{"taps", taps * c.width * c.height, taps * c.width}};
+      return z;
     };
     i.exec.record = [at_region, t = threads(sh::pkg_filter(), "csFrameFilter")](RecordContext& c) {
       gpu::Pipeline* pl = pipe(c, 0);

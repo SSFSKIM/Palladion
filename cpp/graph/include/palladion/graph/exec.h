@@ -221,25 +221,31 @@ struct UseTemplate {
 /// device class (the fragment is handed its class) and are filled from a sweep of the implementation over extents and
 /// counts; like `dispatch_ns` they change the plan and no byte, and reach no product or frame key (D1).
 ///
-/// A chunk of e units of an axis of extent E is estimated at dispatches * fixed + unit * e + sum over counts of
-/// coefficient * min(total, e * per unit), the per-unit figure being the count's worst unit where its sizes count one
-/// (Count::worst) and otherwise its average times kCostMargin. So the whole pass (e = E) is estimated at
-/// dispatches * fixed + unit * E + every count's total, and a pass on no axis at dispatches * fixed + every count's
-/// total. A dispatch whose extent the GPU writes is estimated at the maximum its argument writer clamps to: that maximum
+/// A chunk of e units of an axis of extent E is estimated in total at dispatches * fixed + unit * e + sum over counts of
+/// coefficient * min(total, e * per unit), times dispatches for a Count::per_dispatch count, the per-unit figure being
+/// the count's worst unit where its sizes count one (Count::worst) and otherwise its average times kCostMargin
+/// (saturating). So the whole pass (e = E) totals dispatches * fixed + unit * E + every count's total (a per-dispatch
+/// one times dispatches), and a pass on no axis dispatches * fixed + the same counts; its single dispatch, which the
+/// bound holds, is the same with dispatches taken as 1. A dispatch whose extent the GPU writes is estimated at the maximum its argument writer clamps to: that maximum
 /// is the count its sizes give.
 ///
 /// `dispatches` is the most dispatches one chunk's record call makes (a list recorded end to end on one axis, a few
-/// rectangles across a boundary), at least 1. They are estimated together: the cut holds their sum, not the largest of
-/// them, within dispatch_ns, so the bound holds for the chunk and for each of its dispatches without relying on the GPU
-/// preempting between them. The layer puts no barrier between them; that their writes are disjoint (or ordered by the
+/// rectangles across a boundary), at least 1. The cut holds the worst single one within dispatch_ns: one fixed term with
+/// the chunk's unit and count terms (a Count::per_dispatch count once), the time a GPU that preempts between dispatches
+/// runs without a break, and a DispatchBound refusal names that figure. Totals charge the fixed term and each
+/// per-dispatch count once a dispatch: the site's estimate (PassSite::estimate_ps), and every rule that sums it (a
+/// list's boundaries, a submission's size). The layer puts no barrier between them; that their writes are disjoint (or ordered by the
 /// kernels themselves) is the implementation's claim. A timestamp pair (InstanceContext::time_each_dispatch, case f)
-/// brackets the graph pass, which is the chunk, so what it measures is compared with the same sum. The plan's print
+/// brackets the graph pass, which is the chunk, so what it measures is compared with its total. The plan's print
 /// shows the declaration only where it is not 1; InstanceContext::count_dispatches checks it when testing.
 struct Cost {
   std::uint64_t fixed_ps = 0;
   std::uint64_t unit_ps = 0;
   std::vector<std::pair<std::string, std::uint64_t>> counts;  // (work count, picoseconds per unit of it)
-  std::uint32_t dispatches = 1;  // the most dispatches one chunk's record call makes, estimated together
+  /// The most dispatches one chunk's record call makes (the over-count check holds a recording to it). dispatch_ns
+  /// holds the worst single one (the fixed term once, with the chunk's unit and count terms); totals, the site's
+  /// estimate and every rule built on it, charge the fixed term, and each Count::per_dispatch count, this many times.
+  std::uint32_t dispatches = 1;
   /// Where the figures come from: a claim of the declaration, which the lowering never reads (it cuts and refuses by
   /// the figures alone; provenance is in no print, hash or key). Provisional (the default): a conservative figure,
   /// whose comment says what it was scaled from. A zero coefficient standing for "not measured" is not one: no
@@ -262,7 +268,7 @@ inline constexpr std::string_view kTexels = "texels";
 /// samples. Rows are not declared here: a regional implementation's passes are cut by rows (Executable::regional, L8).
 /// Its extent is the work count `extent` (Sizes::counts). The lowering cuts the pass into the fewest chunks whose
 /// estimates each stay within `dispatch_ns`, every chunk but the last a multiple of `finest` units, and each chunk is
-/// one record call of at most Cost::dispatches dispatches, estimated together, handed its range (RecordContext::chunk). A later chunk's Write of a slot is recorded as a ReadWrite, so
+/// one record call of at most Cost::dispatches dispatches, the worst of them held to the bound, handed its range (RecordContext::chunk). A later chunk's Write of a slot is recorded as a ReadWrite, so
 /// what an earlier chunk wrote is kept. Chunks never change a byte: a pass that writes partials per chunk declares its
 /// combine, a later template of the fragment that reads them (handed the chunk count). An axis whose combine would
 /// depend on the number of chunks (a tree of floating-point partials) writes its partials per `finest` units, taking
@@ -333,6 +339,10 @@ struct Count {
   std::string name;
   std::uint64_t total = 0;
   std::optional<std::uint64_t> worst;
+  /// Work each dispatch of a chunk's record call does again (a kernel's depth, total = worst = that depth): charged once
+  /// where one dispatch is held to dispatch_ns, and Cost::dispatches times in totals, as the fixed term is. Default
+  /// false: charged once everywhere. Like the rest of Sizes, in no key, hash or print.
+  bool per_dispatch = false;
   bool operator==(const Count&) const = default;
 };
 
