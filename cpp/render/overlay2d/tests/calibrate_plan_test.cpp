@@ -110,6 +110,29 @@ TEST(Overlay2dCalibratePlan, TheRunSumColumnsHaveFullRank) {
               column_rank(growing), terms, all.size());
 }
 
+// The fixed term is identified apart from the volume terms where it is most of a run: growing shapes of a few groups a
+// chunk (single charges it once, a run once a dispatch), on both lists, besides the shape of one.
+TEST(Overlay2dCalibratePlan, SmallChunksIdentifyTheFixedTerm) {
+  std::set<std::string> simple, complex;
+  for (const Planned& p : planned()) {
+    if (!p.point.growing || p.point.chunk_groups > 4) continue;
+    (p.cpu.work.complex.groups ? complex : simple).insert(p.point.shape);
+  }
+  EXPECT_GE(simple.size(), 2u);
+  EXPECT_GE(complex.size(), 2u);
+  // Among them the per-dispatch columns (fixed and both depths, what single charges once) separate: a depth term
+  // cannot stand in for the fixed one where every run's fixed share is largest. Over the whole sitting, fixed is in no
+  // span of the other columns (TheRunSumColumnsHaveFullRank).
+  std::vector<std::vector<std::uint64_t>> per_dispatch;
+  const auto& t = calibration_terms();
+  const auto col = [&](const std::string& name) { return std::size_t(std::find(t.begin(), t.end(), name) - t.begin()); };
+  for (const Planned& p : planned())
+    if (p.point.growing && p.point.chunk_groups <= 4)
+      per_dispatch.push_back({p.cpu.run[col("fixed")], p.cpu.run[col(kDepthThreadCommands)],
+                              p.cpu.run[col(kDepthThreadDataWords)]});
+  EXPECT_EQ(column_rank(per_dispatch), 3u);
+}
+
 // The rank check sees collinear columns.
 TEST(Overlay2dCalibratePlan, TheRankCheckSeesCollinearColumns) {
   EXPECT_EQ(column_rank({{1, 2, 3}, {2, 4, 6}, {3, 6, 9}}), 1u);

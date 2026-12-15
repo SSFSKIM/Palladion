@@ -91,6 +91,11 @@ inline std::vector<CalPoint> calibration_plan() {
       {"solid", 1, 64, 1024, 32, k3},
       {"solid", 1, 64, 8192, 64, big},
       {"solid", 1, 64, 32768, 128, {1, 2, 3}},  // a 4K frame's groups (32,400) in one chunk
+      // Chunks of a few groups, where the fixed term is most of a run (single charges it once, a run once a
+      // dispatch: with large chunks alone the envelope prices it at 0), on both lists.
+      {"solid", 8, 64, 4, 4, k3},
+      {"stripes", 8, 64, 2, 2, k3},
+      {"crossing_full", 8, 64, 4, 4, k3},
       // Commands against their depth: at width 8 a group holds 8 tiles, so 8 times the commands at the same depth.
       {"solid", 8, 64, 256, 16, k3},
       {"solid", 8, 8, 256, 16, k3},
