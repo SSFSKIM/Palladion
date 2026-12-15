@@ -3,7 +3,11 @@
 // 'word' is a literal at every call site.
 uint nodeWord(uint node, uint word) {
 #ifdef VIEW_REPLAY
+#ifdef VIEW_FACTORS
+    uint base = (node - 1u) * 9u;
+#else
     uint base = (node - 1u) * 11u;
+#endif
     if (word < 4u) return gRes.hits[base + word];
     if (word == 4u) return gRes.hits[base + 4u] & 0xffff0000u;
     if (word == 7u) return gRes.hits[base + 4u] & 15u;

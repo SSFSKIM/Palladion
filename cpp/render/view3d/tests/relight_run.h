@@ -35,11 +35,12 @@ struct Session {
   std::shared_ptr<const RegistrySnapshot> registry;
   std::shared_ptr<const Pipelines> pipelines;
   std::string output;
+  Basis basis = Basis::Geometry;
 
   Session(gpu::Device& d, gpu::trace::TraceDevice* t)
       : device(d), trace(t), meshes(d), resolver(d, d.derivedBudget()) {
-    resolver.policy = [](const ProductRequest& req) {
-      return req.label.starts_with("trial.mesh_links@") ? Answer::Publish : Answer::Keep;
+    resolver.policy = [this](const ProductRequest& req) {
+      return req.label.starts_with(std::string(layout(basis)) + "@") ? Answer::Publish : Answer::Keep;
     };
   }
 
@@ -49,7 +50,7 @@ struct Session {
     register_engine_forms(r);
     register_graph_tuning(r);
     regions::register_composite(r);
-    install(r);
+    install(r, basis);
     if (sink) sink(r);
     registry = r.freeze();
     std::string why;
@@ -77,7 +78,7 @@ struct Session {
     ASSERT_TRUE(resolved) << why;
     TodayRoots roots{{}, false, true};
     if (!output.empty()) roots.outputs.insert(OutputKind::Rgba8);
-    auto built = reuse ? build(*desc, *registry, roots) : build_today(*desc, *registry, roots);
+    auto built = reuse ? build(*desc, *registry, roots, basis) : build_today(*desc, *registry, roots);
     ASSERT_TRUE(built.graph) << built.errors.front().to_string();
     auto canon = canonical(*built.graph);
     auto plan = lower(canon.shape, *resolved, *registry);
@@ -113,7 +114,7 @@ struct Session {
     std::shared_ptr<gpu::Product> kept;
     for (U p = 0; p < inst.answers.size(); ++p) {
       const auto& a = inst.answers[p];
-      if (plan.plan->products[p].form != form) continue;
+      if (plan.plan->products[p].form != layout(basis)) continue;
       ASSERT_TRUE(reuse && a.asked);
       ASSERT_EQ(a.answer, expect);
       kept = a.product;
@@ -137,8 +138,8 @@ struct Session {
           if (site.role != SlotSite::Role::Own || site.index != u.judged.at(0).work) continue;
           if (view.fragment->slots.at(site.component).role == "nodes") {
             ++colours;
-            image.colour_capacity = U(kept->component(1).bytes / 44);
-            ASSERT_EQ(view.sizes.slots.at(site.component), kept->component(1).bytes / 44 * 8)
+            image.colour_capacity = U(kept->component(1).bytes / (4 * stride(basis)));
+            ASSERT_EQ(view.sizes.slots.at(site.component), kept->component(1).bytes / (4 * stride(basis)) * 8)
                 << "one half4 per retained record, not a second node pool";
           }
         }
@@ -173,7 +174,7 @@ struct Session {
       if (producer) ASSERT_EQ(j.readbacks.size(), 2u) << "require the actual indirect commands beside the GPU count";
       if (trace) {
         const U cap = producer ? U(kept->component(1).bytes / 4) : reuse ? 2 * image.colour_capacity : 8 * hits;
-        const U header[26] = {refuse ? cap : 0, cap, refuse ? 11u : 0u, 0, 0, 16};
+        const U header[26] = {refuse ? cap : 0, cap, refuse ? stride(basis) : 0u, 0, 0, 16};
         auto bytes = trace->bytes(*rec, j.readbacks.front());
         ASSERT_EQ(bytes.size(), producer ? 16u : sizeof header);
         std::memcpy(bytes.data(), header, bytes.size());
@@ -201,7 +202,7 @@ struct Session {
           if (producer) {
             gpu::BumpCounterWords header;
             std::memcpy(&header, b.data(), sizeof header);
-            image.captured = header.used / 11;
+            image.captured = header.used / stride(basis);
           } else {
             std::memcpy(image.report.data(), b.data(), b.size());
             const auto samples = rec->readback(j.readbacks[1]);
@@ -281,8 +282,9 @@ inline void edits(Session& session, const scene::FrameDescription& base, const R
     if (edit == 5) view.steps[0].view_from_world[12] += .5f;
     b.view(view);
     const scene::Vec3 direction = edit < 3 ? scene::Vec3{0, 0, 1} : scene::Vec3{.6f, 0, .8f};
-    b.light({direction, {1, .4f, .25f}, edit ? 7.25f : .25f});
-    if (edit >= 3) b.light({{0, .8f, .6f}, {.3f, .5f, 1}, 3});
+    const bool recolour = session.basis == Basis::FixedLight && edit >= 2;
+    b.light({direction, {1, .4f, recolour ? .75f : .25f}, edit ? 7.25f : .25f});
+    if (edit >= 3 && session.basis == Basis::Geometry) b.light({{0, .8f, .6f}, {.3f, .5f, 1}, 3});
     b.environment({.1f, edit >= 2 ? .85f : .1f, .1f});
     for (auto draw : base.scene3->draws) {
       draw.model.resize(1);
@@ -297,11 +299,13 @@ inline void edits(Session& session, const scene::FrameDescription& base, const R
     b.overlay_step({});
     auto desc = b.finish();
     Image fresh, next;
-    const bool cold = !edit || edit == 5;
+    const bool cold = !edit || edit == 5 || (session.basis == Basis::FixedLight && edit == 3);
     ASSERT_NO_FATAL_FAILURE(session.render(desc, resource, Answer::Keep, fresh));
     ASSERT_NO_FATAL_FAILURE(session.render(desc, resource, cold ? Answer::Publish : Answer::Read, next));
     ASSERT_EQ(next.work.view_triangles, cold ? fresh.work.view_triangles : 0u);
     ASSERT_GT(fresh.work.view_triangles, 0u);
+    if (session.basis == Basis::FixedLight)
+      EXPECT_EQ(next.retained_bytes, 64u + width * height * 8 + next.colour_capacity * 36u);
     if (cold) captured = next.captured;
     if (deep) EXPECT_LT(next.retained_bytes, 3 * 1024 * 1024u) << "small stack should not pay a full-screen hit array";
     if (!session.trace) {
@@ -322,7 +326,7 @@ inline void edits(Session& session, const scene::FrameDescription& base, const R
       }
       if (edit == 5) ASSERT_NE(next.packed, previous.packed);
     }
-    std::cout << "relight " << (deep ? "stack" : "meshes") << " edit=" << edit << " publish=" << cold
+    std::cout << (session.basis == Basis::FixedLight ? "factors " : "relight ") << (deep ? "stack" : "meshes") << " edit=" << edit << " publish=" << cold
               << " fresh_triangles=" << fresh.work.view_triangles << " triangles=" << next.work.view_triangles
               << " draws=" << next.work.view_draws << " capture_records=" << captured
               << " colour_bytes=" << 8 * next.colour_capacity << " retained_payload=" << next.retained_bytes
@@ -372,7 +376,7 @@ inline void tie(Session& session) {
       const ResourceFn lookup = [&](const ir::Hash&) { return mesh; };
       ASSERT_NO_FATAL_FAILURE(session.render(desc, lookup, Answer::Keep, fresh[mask-1]));
       if (mask == 3)
-        ASSERT_NO_FATAL_FAILURE(session.render(desc, lookup, edit ? Answer::Read : Answer::Publish, replayed));
+        ASSERT_NO_FATAL_FAILURE(session.render(desc, lookup, edit && session.basis == Basis::Geometry ? Answer::Read : Answer::Publish, replayed));
     }
     if (session.trace) continue;
     const auto& both = fresh[2];

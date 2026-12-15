@@ -1518,8 +1518,10 @@ void check_picture(gpu::Device& d, gpu::trace::TraceDevice* trace) {
 TEST(ViewControlTrace, PictureReuse) { traced(check_picture); }
 TEST(ViewControl, PictureReuse) { validated(check_picture); }
 
+template<relight::Basis basis>
 void check_relight(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   relight::Session session(d, trace);
+  session.basis = basis;
   session.output = output;
   // Only the encode callback is installed; it reads neither a snapshot nor a reference overlay.
   const scene::FrameDescription unused{};
@@ -1528,8 +1530,10 @@ void check_relight(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   ASSERT_NO_FATAL_FAILURE(relight::exercise(session));
   if (!trace) std::cout << "relight: linear, packed, current picks, hit counts and remaining pool reports exact " << tk::validationTag(d) << "\n";
 }
-TEST(ViewControlTrace, RelightEdits) { traced(check_relight); }
-TEST(ViewControl, RelightEdits) { validated(check_relight); }
+TEST(ViewControlTrace, RelightEdits) { traced(check_relight<relight::Basis::Geometry>); }
+TEST(ViewControl, RelightEdits) { validated(check_relight<relight::Basis::Geometry>); }
+TEST(ViewControlTrace, FixedLight) { traced(check_relight<relight::Basis::FixedLight>); }
+TEST(ViewControl, FixedLight) { validated(check_relight<relight::Basis::FixedLight>); }
 
 TEST(ViewControlTrace, RecycledViews) { traced(check_cycles); }
 TEST(ViewControl, RecycledViews) { validated(check_cycles, true); }

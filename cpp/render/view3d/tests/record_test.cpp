@@ -1315,6 +1315,8 @@ TEST(Relight, OnlyChangesOutsideMeshVisibilityMayHit) {
     b.environment({1, 1, edit == 2 ? 0.f : 1.f});
     b.light({{0, 0, edit == 3 ? -1.f : 1.f}, {1, 1, 1}, edit == 4 ? 2.f : 1.f});
     auto draws = shot.frame->scene3->draws;
+    if (edit == 12) b.light({{0, 1, 0}, {1, 0, 0}, 1});
+    if (edit == 13) draws[0].material.roughness = .8f;
     if (edit == 5) draws[0].model.front()[12] += .25f;
     if (edit == 6) std::reverse(draws.begin(), draws.end());
     if (edit == 7) draws[0].double_sided = false;
@@ -1326,7 +1328,13 @@ TEST(Relight, OnlyChangesOutsideMeshVisibilityMayHit) {
     b.overlay_step({});
     return b.finish();
   };
+  const auto fixed = [&](int edit) { return relight::capture_key(*make(edit), relight::Basis::FixedLight); };
+  const auto original = fixed(0);
+  for (int edit : {2, 4, 9}) EXPECT_EQ(original, fixed(edit)) << edit;
+  for (int edit : {1, 3, 5, 13}) EXPECT_NE(original, fixed(edit)) << edit;
+  EXPECT_THROW(fixed(12), std::invalid_argument);
   const auto key = relight::visibility(*make(0));
+  EXPECT_NE(key, original);
   for (int edit : {2, 3, 4, 9}) EXPECT_EQ(key, relight::visibility(*make(edit))) << edit;
   for (int edit : {1, 5, 6, 7, 11}) EXPECT_NE(key, relight::visibility(*make(edit))) << edit;
   for (int edit : {8, 10}) EXPECT_THROW(relight::visibility(*make(edit)), std::invalid_argument) << edit;
@@ -1399,6 +1407,17 @@ TEST(Relight, LightingChangesRecordNoDrawsOnBothWorkloads) {
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
     auto trace = gpu::trace::TraceDevice::create(cls);
     relight::Session session(trace->device(), trace.get());
+    ASSERT_NO_FATAL_FAILURE(session.open());
+    ASSERT_NO_FATAL_FAILURE(relight::exercise(session));
+    EXPECT_EQ(trace->lifetimeViolations(), 0u);
+  }
+}
+
+TEST(Relight, FixedLightKeepsOnlyFactorsAndInvalidatesWhenLightTurns) {
+  for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+    auto trace = gpu::trace::TraceDevice::create(cls);
+    relight::Session session(trace->device(), trace.get());
+    session.basis = relight::Basis::FixedLight;
     ASSERT_NO_FATAL_FAILURE(session.open());
     ASSERT_NO_FATAL_FAILURE(relight::exercise(session));
     EXPECT_EQ(trace->lifetimeViolations(), 0u);

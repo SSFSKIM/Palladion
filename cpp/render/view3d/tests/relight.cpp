@@ -13,7 +13,7 @@ using U = std::uint32_t;
 using A = std::uint64_t;
 using enum gpu::Access;
 constexpr U cs = gpu::kStageCompute, fr = gpu::kStageFragment, vf = gpu::kStageVertex | fr;
-constexpr U words = 11, pages = 4, page_size = hits / pages;
+constexpr U pages = 4, page_size = hits / pages;
 constexpr A head_bytes = A(320) * 180 * 8;
 static_assert(page_size * pages == hits && page_size % 64 == 0 && page_size / 64 <= 65535);
 struct Launch {
@@ -21,11 +21,11 @@ struct Launch {
   U page_size, pages;
 };
 static_assert(sizeof(Launch) == shaders::push::relight_args::gLaunch::size);
-constexpr A bytes = A(hits) * words * 4;
+constexpr A bytes = A(hits) * stride(Basis::Geometry) * 4;
 static_assert(sizeof(abi::Raster) == shaders::push::view_retain::gScene::size);
 static_assert(sizeof(abi::Raster) == shaders::push::view_retain_metal::gScene::size);
 static_assert(sizeof(abi::Raster) == shaders::push::view_relight::gScene::size);
-static_assert(words * (A(hits) + gpu::kBumpInFlight) < UINT32_MAX);
+static_assert(stride(Basis::Geometry) * (A(hits) + gpu::kBumpInFlight) < UINT32_MAX);
 
 const FrameData& data(const void* f) {
   return *regions::FrameContext::from(f).producers.view;
@@ -51,15 +51,23 @@ A capacity(const SizeContext& c) {
   return std::max<A>(1, n);
 }
 
-Implementation retain(gpu::DeviceClass cls) {
+static_assert(sizeof(abi::Raster) == shaders::push::view_factor_capture::gScene::size);
+static_assert(sizeof(abi::Raster) == shaders::push::view_factor_capture_metal::gScene::size);
+static_assert(sizeof(abi::Raster) == shaders::push::view_factor_relight::gScene::size);
+static_assert(sizeof(Launch) == shaders::push::view_factor_args::gLaunch::size);
+
+Implementation retain(gpu::DeviceClass cls, Basis basis) {
+  const U words = stride(basis);
   Implementation i;
   const bool apple = cls == gpu::DeviceClass::AppleTile;
   i.id = apple ? "capture.metal" : "capture";
-  i.kind = form;
+  i.kind = layout(basis);
   i.classes = {cls};
-  i.forms.main = form;
+  i.forms.main = layout(basis);
   auto& x = i.exec;
   x.modules = {apple ? shaders::view_retain_metal() : shaders::view_retain()};
+  if (basis == Basis::FixedLight)
+    x.modules[0] = apple ? shaders::view_factor_capture_metal() : shaders::view_factor_capture();
   gpu::RenderPipelineDesc p;
   p.module = x.modules[0];
   p.vertex = "vsMesh";
@@ -70,7 +78,7 @@ Implementation retain(gpu::DeviceClass cls) {
   p.depthCompare = gpu::CompareOp::Always;
   p.depthWrite = false;
   x.pipelines.push_back(p);
-  x.modules.push_back(shaders::relight_args());
+  x.modules.push_back(basis == Basis::FixedLight ? shaders::view_factor_args() : shaders::relight_args());
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules.back(), "csRelightArgs", "trial.launch"});
   x.plan = [apple](auto, const auto&) {
     Fragment f;
@@ -102,15 +110,15 @@ Implementation retain(gpu::DeviceClass cls) {
     f.judged = {{"complete hit list", {4, 5}}};
     return f;
   };
-  x.outputs = [](const SizeContext& c) {
+  x.outputs = [words](const SizeContext& c) {
     return std::vector<std::vector<A>>{{16, capacity(c) * words * 4, head_bytes, pages * 12}};
   };
-  x.sizes = [](const SizeContext& c) {
+  x.sizes = [basis](const SizeContext& c) {
     const auto& frame = data(c.frame);
     Sizes sizes;
     if ((c.slot_bytes_limit && c.slot_bytes_limit < bytes) || c.width != 320 || c.height != 180 ||
         frame.width != c.width || frame.height != c.height || frame.steps != 1 ||
-        visibility(*frame.source) != c.nodes.front()->params.at(0).hash) {
+        capture_key(*frame.source, basis) != c.nodes.front()->params.at(0).hash) {
       sizes.error = "visibility probe requires one unsplit 320x180 mesh view";
       return sizes;
     }
@@ -129,7 +137,7 @@ Implementation retain(gpu::DeviceClass cls) {
     if (auto* counts = regions::CounterScope::current())
       counts->view_stream_bytes += sizeof(StepUniforms) + c.sizes.slots[1] + sizeof header;
   };
-  x.record = [](RecordContext& c) {
+  x.record = [words](RecordContext& c) {
     if (c.tmpl.name == "heads") { c.list.fill(c.pass, 0, head_bytes, 0); return; }
     if (c.tmpl.name == "launch") {
       auto* e = c.open();
@@ -167,7 +175,7 @@ Implementation retain(gpu::DeviceClass cls) {
     }
     e->end();
   };
-  x.judge = [](U, std::span<const std::span<const std::byte>> raw) {
+  x.judge = [words](U, std::span<const std::span<const std::byte>> raw) {
     Judgement j;
     gpu::BumpCounterWords h{};
     if (raw.size() == 2 && raw[0].size() == sizeof h) std::memcpy(&h, raw[0].data(), sizeof h);
@@ -215,14 +223,19 @@ struct Report {
 };
 static_assert(sizeof(Report) == 104 && offsetof(Report, queues) == 40);
 
-Implementation replay(Implementation i) {
+Implementation replay(Implementation i, Basis basis) {
   i.kind = kind;
-  i.forms.inputs = {{form}};
+  i.forms.inputs = {{layout(basis)}};
   auto& x = i.exec;
   enum : U { Shade, Shallow, Args, FirstTail };
   x.modules = {shaders::view_relight(), shaders::view_linked_shallow(), shaders::tail_args(),
                shaders::view_linked_tail_32(), shaders::view_linked_tail_128(),
                shaders::view_linked_tail_512(), shaders::view_linked_tail_4096()};
+  if (basis == Basis::FixedLight) {
+    x.modules = {shaders::view_factor_relight(), shaders::view_factor_shallow(), shaders::tail_args(),
+                 shaders::view_factor_tail_32(), shaders::view_factor_tail_128(),
+                 shaders::view_factor_tail_512(), shaders::view_factor_tail_4096()};
+  }
   x.pipelines.clear();
   for (U k = 0; k < x.modules.size(); ++k) {
     const char* entry = k == Shade ? "csRelight" : k == Shallow ? "csResolve" : k == Args ? "csTailArgs" : "csTail";
@@ -366,10 +379,10 @@ Implementation inspect_samples(Implementation i) {
 }
 }  // namespace
 
-void install(Registry& r) {
+void install(Registry& r, Basis basis) {
   std::string why;
   NodeKind capture;
-  capture.id = form;
+  capture.id = layout(basis);
   capture.stage = Stage::Data;
   capture.params = {{"geometry", ParamType::Hash, 1, {}}};
   capture.output = fixed({Domain::Data, Structure::Records, Coverage::None, {}});
@@ -387,20 +400,20 @@ void install(Registry& r) {
   records.name = "fragments";
   header.kind = records.kind = gpu::SlotKind::Bytes;
   header.record_bytes = 16;
-  records.record_bytes = words * 4;
+  records.record_bytes = stride(basis) * 4;
   Component heads, launch;
   heads.name = "links";
   launch.name = "dispatch";
   heads.kind = launch.kind = gpu::SlotKind::Bytes;
   heads.record_bytes = 4;
   launch.record_bytes = 12;
-  if (!r.add_form({form, {header, records, heads, launch}, "exact"}, &why)) throw std::logic_error(why);
+  if (!r.add_form({layout(basis), {header, records, heads, launch}, "exact"}, &why)) throw std::logic_error(why);
   auto source = r;
   register_view3d(source);
   for (const auto& item : source.implementations()) {
     if (item->kind != "engine.view3d") continue;
     auto cls = item->classes.at(0);
-    for (auto i : {retain(cls), inspect_samples(*item), inspect_samples(replay(*item))}) {
+    for (auto i : {retain(cls, basis), inspect_samples(*item), inspect_samples(replay(*item, basis))}) {
       if (!r.add_implementation(i, &why) || !r.prefer(i.kind, cls, {i.id}, &why)) throw std::logic_error(why);
     }
   }
@@ -408,9 +421,9 @@ void install(Registry& r) {
 
 // Match build_today on the one-pose mesh fixture. Both paths use the
 // same production composite, output and current-description pick mapping.
-BuildResult build(const scene::FrameDescription& f, const RegistrySnapshot& r, const TodayRoots& roots) {
+BuildResult build(const scene::FrameDescription& f, const RegistrySnapshot& r, const TodayRoots& roots, Basis basis) {
   GraphBuilder b(r);
-  const auto geometry = b.add(form, {Value::of(visibility(f))});
+  const auto geometry = b.add(layout(basis), {Value::of(capture_key(f, basis))});
   const auto lit = b.add(kind, {Value::of(f.view->hash), Value::of(f.scene3->hash), Value::u32(0)},
                          {{Input::of(geometry)}});
   if (f.overlay.size() != 1 || !f.overlay.front()->draws.empty() || roots.cache_write)

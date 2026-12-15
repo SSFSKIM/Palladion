@@ -149,3 +149,11 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" picture'
 timeout = 10
+
+# Fixed-direction response replay with independent direction and camera misses.
+[[job]]
+name = "n4-view3d-factors"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" factors'
+timeout = 10

@@ -26,6 +26,7 @@ case "${3-pixels}" in
   policy) cases=(PolicyViews) ;;
   requested) cases=(RequestedViews) ;;
   colour) cases=(LargeColour) ;;
+  factors) cases=(FixedLight) ;;
   picture) cases=(PictureReuse) ;;
   relight) cases=(RelightEdits) ;;
   slope|slope-time) cases=(RequestSlope) ;;

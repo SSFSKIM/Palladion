@@ -69,14 +69,32 @@ import palladion.gpu.bump;
 
         emit(f"view_requested_{name}", "#define VIEW_REQUESTED_LINKS\n" + text)
 
+    # Fixed-direction trial: take precisely the production light response,
+    # before multiplying by irradiance or cosine. Preserve the skip test.
+    prefix = geom[geom.index("    float3 n = normalize(nIn);"):geom.index("    float3 L = d.emission.rgb")]
+    light = geom[geom.index("    float3 l = gScene.step.lightDir"):geom.index("        L += brdf *")]
+    factors = """float4 response(DrawRec d, float3 world, float3 nIn, bool front) {
+    if ((d.meta.x & kFlagDisplay) != 0) return float4(0);
+    uint k = 0;
+""" + prefix + light + """        return float4(brdf, nl);
+    }
+    return float4(0, 0, 0, nl);
+}
+"""
+
     def capture(name, text):
         entries = text[text.index("// Per light count"):text.index("T1_BUILD(, kLightsDynamic)")]
         entries = entries.replace("buildNode<NL>", "retain")
-        emit(name, '#include "tier1_geometry.slang"\n' + (here / "retain.slang").read_text() +
-             entries + "T1_BUILD(, kLightsDynamic)\n")
+        header = '#include "tier1_geometry.slang"\n'
+        body = (here / "retain.slang").read_text() + entries + "T1_BUILD(, kLightsDynamic)\n"
+        emit(name, header + body)
+        emit(name.replace("retain", "factor_capture"), "#define VIEW_FACTORS\n" + header + factors + body)
 
     capture("view_retain_metal", build)
-    emit("view_relight", (here / "relight.slang").read_text())
+    relight = (here / "relight.slang").read_text()
+    emit("view_relight", relight)
+    emit("view_factor_relight", "#define VIEW_FACTORS\n" + relight)
+    emit("view_factor_args", replace((here / "relight_args.slang").read_text(), "used / 11u", "used / 9u"))
     variants("build_metal", build)
     variants("card_build_metal", cards)
     mesh_gate = build.index('    [shader("fragment")] void fsBuildGated')
@@ -132,8 +150,10 @@ import palladion.gpu.bump;
         linked = replace(linked, f"gRes.nodes[b + {k}]", f"nodeWord(n, {k})")
     linked = replace(linked, "bool readNode(", '#include "node_word.slang"\n\nbool readNode(')
     emit("view_linked_shallow", "#define VIEW_REPLAY\n#define VIEW_RESOLVE\n" + linked)
+    emit("view_factor_shallow", "#define VIEW_FACTORS\n#define VIEW_REPLAY\n#define VIEW_RESOLVE\n" + linked)
     tail = (here / "tail.slang").read_text()
     for limit in (32, 128, 512, 4096):
+        emit(f"view_factor_tail_{limit}", f"#define VIEW_FACTORS\n#define VIEW_REPLAY\n#define TAIL_LIMIT {limit}u\n" + tail)
         emit(f"view_linked_tail_{limit}", f"#define VIEW_REPLAY\n#define TAIL_LIMIT {limit}u\n" + tail)
         emit(f"view_tail_{limit}", f"#define TAIL_LIMIT {limit}u\n" + tail)
 

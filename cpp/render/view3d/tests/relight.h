@@ -2,6 +2,7 @@
 // extent, pattern and shader identity. No temporal or secondary transport.
 #pragma once
 #include <stdexcept>
+#include "palladion/scene/encoder.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::view3d::relight {
@@ -27,8 +28,21 @@ inline ir::Hash visibility(const scene::FrameDescription& f) {
 
 namespace palladion::render::view3d::relight {
 constexpr char form[] = "trial.mesh_links";
+enum class Basis { Geometry, FixedLight };
+constexpr const char* layout(Basis basis) {
+  return basis == Basis::FixedLight ? "trial.mesh_factors" : form;
+}
+constexpr std::uint32_t stride(Basis basis) { return basis == Basis::FixedLight ? 9 : 11; }
+inline ir::Hash capture_key(const scene::FrameDescription& f, Basis basis) {
+  const auto geometry = visibility(f);
+  if (basis == Basis::Geometry) return geometry;
+  if (f.scene3->lights.size() != 1)
+    throw std::invalid_argument("factor replay requires one directional light");
+  return scene::Encoder("trial.mesh_factors.v1").hash(geometry).f32s(f.scene3->lights.front().direction).done();
+}
 constexpr char kind[] = "trial.replay_links";
 constexpr std::uint32_t hits = 320 * 180 * 8;
-void install(graph::Registry&);
-graph::BuildResult build(const scene::FrameDescription&, const graph::RegistrySnapshot&, const graph::TodayRoots&);
+void install(graph::Registry&, Basis = Basis::Geometry);
+graph::BuildResult build(const scene::FrameDescription&, const graph::RegistrySnapshot&, const graph::TodayRoots&,
+                         Basis = Basis::Geometry);
 }  // namespace palladion::render::view3d::relight
