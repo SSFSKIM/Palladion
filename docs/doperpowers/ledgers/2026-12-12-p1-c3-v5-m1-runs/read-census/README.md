@@ -62,3 +62,39 @@ only the units in flight, which the next start ran again.
   here. The rules are (i) the same scene source after normalising whitespace, and (ii) the same video and class
   name, one of the two files under patch/ or repair/. Their union gives 432 distinct core scenes of 557 files, each
   keeping its latest copy.
+
+## F3's `.animate` overwrite, the time pin's release side, and head 2's bound (V10 for C3, 2026-12-15)
+
+The two toys were run on the pinned release (Manim CE 0.20.1, at no repository head) on palladion-cpu, one process
+each, at nice 10.
+
+- `f3_toy.py` (9c0deba7e3e009b9) and `f3.jsonl` (5f432b00bc8edc7d): F3's narrowing. A scene updater overwrites
+  the square's x on every frame (F3Every) or on alternate frames (F3Alt), while `sq.animate.shift(RIGHT * 3)` plays,
+  at 10 fps. At every play frame, both runs keep the captured starting copy (x 0.0) and target copy (x 3.0) with
+  unchanged point hashes: an external write does not change the animation's interpolation input. The frame shows the
+  writer's value when it wrote in that frame (the scene updater runs after the interpolate), and otherwise the
+  interpolate from the unchanged copies, so the next interpolate erases an earlier overwrite.
+- `timepin.py` (748bee8a39fdd7c6) and `timepin.jsonl` (71a47da148c20021): the time pin, release side. Readers of
+  `self.time` and `self.renderer.time` run at phases B, O (with the object's updaters suspended and unsuspended), C,
+  F and A, called by the object, by an animation's copy, and as a scene updater, at 30 and 10 fps. In all 318 calls,
+  a call made while frame k is being made reads `self.time` = `self.renderer.time` = k/fps, where k counts the
+  frames already written. Scene.time is the renderer's time, and add_frame advances it.
+  - At a suspended O, the object's own updater is not called during its play. Its animation's three copies call it,
+    3 calls per frame.
+  - Each play's first update has dt 0.
+  - Two dt-0 calls after a play's last frame read the next frame's time.
+  - The SDK side, under the default clock and `frame_clock="manim"`, runs after the thirty-first lands.
+- Head 2's bound (desk check; nothing run). Head 2's question is how many core scenes under `frame_clock="manim"`
+  have every updater pass head 1. held4 (a run at the deciders of 1716b4b70) answered 4 scenes, 2 of them distinct,
+  of 557 files. These six commits to `python/palladion/animation/updaters.py` landed after 1716b4b70; none admits a
+  case held4 refused, so 4 [2 distinct] stands as an upper bound:
+  - 6f795363e: adds refusals. Private or mutable containers of handles at clause 3; `type`, `isinstance`, `id` and
+    `hash` as values at clause 4; captured mutables; seeded and partly-together cases at clause 5. Segments no longer
+    merge across attachment windows, which can only refuse more.
+  - e9063e61a: build only. A resume's dt-0 calls come in Manim's order, and admission does not read that order.
+  - 1af34a72e: adds `_refuse_unviewed`. It also narrows the dunder exemption, so an author-set `__x__` callable can be
+    rebound to the view. held4 never mirrored the real-read refusal that used to catch it, and its attribute walk
+    already passed callables, so held4 was looser there.
+  - 997c2871e: adds a refusal of a schedule edit during a resume's calls.
+  - e72e74004: moves that refusal to the author's line.
+  - 573cb693c: a docstring only.
