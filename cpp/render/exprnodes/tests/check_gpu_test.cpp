@@ -686,9 +686,16 @@ std::array<double, 3> least_squares(const std::vector<Timed>& t, std::array<bool
     for (int j = 0; j < 3; ++j)
       if (use[j]) cols.push_back(j);
     const std::size_t n = cols.size();
-    std::vector<std::vector<double>> a(n, std::vector<double>(n + 1, 0));
+    // Each column scaled by its largest value before the elimination (d, k and w differ by many orders), and the
+    // solution scaled back.
+    double scale[3] = {1, 1, 1};
     for (const Timed& x : t) {
       const double v[3] = {x.d, x.k, x.w};
+      for (int j = 0; j < 3; ++j) scale[j] = std::max(scale[j], std::abs(v[j]));
+    }
+    std::vector<std::vector<double>> a(n, std::vector<double>(n + 1, 0));
+    for (const Timed& x : t) {
+      const double v[3] = {x.d / scale[0], x.k / scale[1], x.w / scale[2]};
       for (std::size_t i = 0; i < n; ++i) {
         for (std::size_t j = 0; j < n; ++j) a[i][j] += v[cols[i]] * v[cols[j]];
         a[i][n] += v[cols[i]] * x.ps;
@@ -709,7 +716,7 @@ std::array<double, 3> least_squares(const std::vector<Timed>& t, std::array<bool
     std::array<double, 3> out{0, 0, 0};
     bool negative = false;
     for (std::size_t i = 0; i < n; ++i) {
-      out[cols[i]] = std::abs(a[i][i]) < 1e-30 ? 0 : a[i][n] / a[i][i];
+      out[cols[i]] = std::abs(a[i][i]) < 1e-30 ? 0 : a[i][n] / a[i][i] / scale[cols[i]];
       if (out[cols[i]] < 0) negative = true, use[cols[i]] = false;
     }
     if (!negative) return out;
@@ -732,6 +739,15 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
   ASSERT_TRUE(dev_->facts().timestamps) << "the sweep needs a device that reports timestamps";
   const bool fit = mode == "fit";
   const gpu::DeviceClass cls = dev_->deviceClass();
+  // Only Metal's own timings on apple_tile, unvalidated, can calibrate a row or judge one. A trace device fabricates
+  // its times: it runs the whole path as a diagnostic, marked ineligible; any other ineligible executor fails.
+  const std::string executor = tk::executor();
+  const bool eligible =
+      executor == "metal" && cls == gpu::DeviceClass::AppleTile && !dev_->validationState().on();
+  if (!eligible)
+    ASSERT_EQ(executor.rfind("trace", 0), 0u)
+        << "the timed sweep runs on metal, apple_tile, without validation (executor " << executor << ", validation "
+        << dev_->validationState().on() << ")";
   constexpr unsigned kRuns = 8;    // a warm-up, discarded, then 7 judged by their median
   constexpr unsigned kSweeps = 2;  // two passes over every point
   constexpr double kHeadroom = 1.10;
@@ -765,8 +781,9 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
   const Pick* const e09 = named("S5 E09");
   const Pick* const e15 = named("S5 E15");
   const Pick* const s200 = named("epicycles 200 (a loop)");
-  ASSERT_TRUE(fewest && e09 && e15 && s200) << "the sweep's surfaces are missing from the corpus";
-  for (const Pick* p : {fewest, e09, e15, s200})
+  const Pick* const cylinder = named("seam cylinder, u");  // closed in U: a long seam with 3 or more U samples
+  ASSERT_TRUE(fewest && e09 && e15 && s200 && cylinder) << "the sweep's surfaces are missing from the corpus";
+  for (const Pick* p : {fewest, e09, e15, s200, cylinder})
     std::printf("{\"sweep_surface\": \"%s\", \"tape_operations\": %llu, \"kernel_operations\": %llu}\n",
                 p->c.name.c_str(), (unsigned long long)p->tape_ops, (unsigned long long)p->ops);
 
@@ -775,9 +792,9 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
   unit_fixture.name = "sweep: one microsecond a unit";
   for (int p = 0; p < 3; ++p) unit_fixture.group_ps[p] = 1'000'000;
   if (fit) o.coefficients = unit_fixture;
-  std::printf("{\"sweep\": \"%s\", \"executor\": \"%s\", \"class\": \"%s\", \"coefficients\": \"%s\", \"runs\": %u, "
-              "\"discarded\": 1, \"sweeps\": %u, \"headroom\": %.2f}\n",
-              mode.c_str(), tk::executor().c_str(), gpu::className(cls),
+  std::printf("{\"sweep\": \"%s\", \"eligible\": %s, \"executor\": \"%s\", \"class\": \"%s\", \"coefficients\": "
+              "\"%s\", \"runs\": %u, \"discarded\": 1, \"sweeps\": %u, \"headroom\": %.2f}\n",
+              mode.c_str(), eligible ? "true" : "false", executor.c_str(), gpu::className(cls),
               fit ? unit_fixture.name : "the table's (coefficients())", kRuns, kSweeps, kHeadroom);
 
   struct Point {
@@ -792,17 +809,28 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
     std::uint32_t steps = 1;
     std::uint64_t ops = 0;          // the evaluator's operations a sample
     std::uint64_t dispatch_ns = 0;  // the bound that sets its chunks
+    std::uint32_t u = 0, v = 0;
+    std::string coverage;  // a chunk shape the point must record (Shape::coverage)
   };
   struct Shape {
     const Pick* pick;
     std::uint32_t u, v, steps;
     const char* term;
+    std::vector<std::uint64_t> ks = {};  // fit: the chunk sizes, in units (none: about a quarter and a 32nd)
+    std::string coverage = {};           // a chunk shape the point must record, on fix-up and flags
+    bool one_size = false;               // two sizes are not promised (both clip to the 4 ms cap)
   };
+  // split-steps: 16 x 16 x 8 has 4 main groups and 1 seam group a step; a chunk of 11 units, [11, 22), records a main
+  // tail, a whole main row, a main head and a two-step seam rectangle. long-seam: 5 x 8,192 on a cylinder closed in U
+  // has 640 main groups and 129 seam groups; chunks of 64 and 128 units leave whole seam-only chunks ([640, 704),
+  // [640, 768)) with the decision and the closed-seam copy active.
   const std::vector<Shape> shapes = {
       {e09, 128, 128, 1, "operations"},     {e15, 128, 128, 1, "operations"},   {s200, 128, 128, 1, "operations"},
       {fewest, 16, 16, 1, "units"},         {fewest, 16, 16, 8, "units"},       {fewest, 512, 512, 1, "units"},
       {fewest, 512, 512, 8, "units"},       {fewest, 2, 8192, 1, "seam scan"},  {fewest, 2, 32768, 1, "seam scan"},
-      {fewest, 2, 65536, 1, "seam scan"}};
+      {fewest, 2, 65536, 1, "seam scan", {}, {}, true},
+      {fewest, 16, 16, 8, "split steps", {11, 7}, "split-steps"},
+      {cylinder, 5, 8192, 1, "long seam", {64, 128}, "seam-only"}};
   std::vector<Point> points;
   std::string error;
   for (Evaluator ev : evaluators()) {
@@ -845,12 +873,24 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
       const std::string base = std::string(name(ev)) + " " + sh.term + " " + sh.pick->c.name + " " +
                                std::to_string(sh.u) + "x" + std::to_string(sh.v) + " steps " + std::to_string(sh.steps);
       std::vector<std::uint64_t> bounds;
+      std::string dropped;  // what the manifest names as not run, and why
       if (fit) {
         std::set<std::uint64_t> ks;
-        for (std::uint64_t parts : {4u, 32u})
-          ks.insert(std::min(most_units, std::max<std::uint64_t>(1, (whole + parts - 1) / parts)));
+        if (!sh.ks.empty()) {
+          for (std::uint64_t k : sh.ks) {
+            ASSERT_LE(k, most_units) << base << ": a forced chunk of " << k << " units is over 4 ms by the table";
+            ks.insert(k);
+          }
+        } else {
+          for (std::uint64_t parts : {4u, 32u})
+            ks.insert(std::min(most_units, std::max<std::uint64_t>(1, (whole + parts - 1) / parts)));
+        }
         for (std::uint64_t k : ks)
           if (k && (whole + k - 1) / k <= 256) bounds.push_back(k * 1000);
+          else dropped += "k " + std::to_string(k) + ": more than 256 chunks; ";
+        if (bounds.size() < 2 && !sh.one_size)
+          ADD_FAILURE() << base << ": two chunk sizes are promised, " << bounds.size() << " are feasible (" << dropped
+                        << "both clip to " << most_units << " units)";
       } else {
         for (std::uint64_t b : {8'000'000ull, 1'000'000ull}) {
           std::uint64_t chunks = 0;
@@ -864,11 +904,14 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
             chunks = std::max(chunks, lo ? (extent(p, l) + lo - 1) / lo : UINT64_MAX);
           }
           if (chunks <= 256) bounds.push_back(b);
+          else dropped += "dispatch_ns " + std::to_string(b) + ": more than 256 chunks; ";
         }
       }
-      if (bounds.empty())
-        std::printf("{\"sweep_point\": \"%s\", \"skipped\": \"more than 256 chunks within 4 ms a dispatch\"}\n",
-                    base.c_str());
+      std::string listed;
+      for (std::uint64_t b : bounds) listed += (listed.empty() ? "" : ", ") + std::to_string(b);
+      std::printf("{\"sweep_manifest\": \"%s\", \"dispatch_ns\": [%s], \"one_size_named\": %s, \"dropped\": \"%s\"}\n",
+                  base.c_str(), listed.c_str(), sh.one_size ? "true" : "false", dropped.c_str());
+      if (fit) ASSERT_FALSE(bounds.empty()) << base << ": no feasible point (" << dropped << ")";
       for (std::uint64_t b : bounds) {
         if (fit && std::string(sh.term) == "operations") {
           // No timed dispatch may hold the GPU past apple_tile's 8 ms: the longest evaluate chunk at 320 ps a
@@ -883,8 +926,19 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
                       base.c_str(), (unsigned long long)b, (unsigned long long)k, (unsigned long long)ops, longest_ms);
           ASSERT_LT(longest_ms, 8.0) << base << ": a chunk would hold the GPU past 8 ms";
         }
+        if (fit && !sh.coverage.empty()) {
+          // The table's longest fix-up and flags dispatch at this chunk size, under 8 ms before the point runs.
+          const std::uint64_t k = b / 1000;
+          const double fixup_ms = double(estimate_ps(Pass::Fixup, table, counts, l, k)) / 1e9,
+                       flags_ms = double(estimate_ps(Pass::Flags, table, counts, l, k)) / 1e9;
+          std::printf("{\"sweep_coverage_point\": \"%s\", \"dispatch_ns\": %llu, \"units\": %llu, \"seam_words\": %llu, "
+                      "\"longest_fixup_ms\": %.3f, \"longest_flags_ms\": %.3f}\n",
+                      base.c_str(), (unsigned long long)b, (unsigned long long)k, (unsigned long long)l.seam_words,
+                      fixup_ms, flags_ms);
+          ASSERT_LT(std::max(fixup_ms, flags_ms), 8.0) << base << ": a chunk would hold the GPU past 8 ms";
+        }
         points.push_back({base + " dispatch_ns " + std::to_string(b), ev, frames[i], pkg, res, reg, warmed, l, sh.steps,
-                          ops, b});
+                          ops, b, sh.u, sh.v, sh.coverage});
       }
     }
   }
@@ -900,6 +954,10 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
   };
   std::vector<std::vector<std::map<std::pair<int, std::uint32_t>, Seen>>> samples(
       kSweeps, std::vector<std::map<std::pair<int, std::uint32_t>, Seen>>(points.size()));
+  // The manifest's chunk keys per point: every (pass, chunk index) the lowering cut, read from the first warm-up's
+  // instance; every sweep must time every one of them 7 times.
+  std::vector<std::set<std::pair<int, std::uint32_t>>> expected(points.size());
+  std::vector<bool> covered(points.size(), false);
   std::size_t unanswered = 0;
   for (unsigned sweep = 0; sweep < kSweeps; ++sweep)
     for (unsigned run = 0; run < kRuns; ++run)
@@ -914,7 +972,27 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
           const check::DispatchTimes t = check::dispatch_times(*dev_, u, rec, pt.name);
           EXPECT_EQ(t.error, "") << pt.name;
           unanswered += t.unanswered;
-          if (run == 0) return;  // the warm-up
+          if (run == 0) {  // the warm-up: the manifest's keys and the coverage the point promises
+            if (sweep != 0) return;
+            std::map<int, int> fixup_flags;  // pass -> chunks recording the promised shape
+            for (std::uint32_t pi2 = 0; pi2 < u.passes.size(); ++pi2) {
+              const PassSite& site = u.passes[pi2];
+              if (site.kind != PassSite::Kind::Work || pi2 >= u.labels.passes.size() ||
+                  u.labels.passes[pi2].rfind(std::string(kKind) + "#", 0) != 0)
+                continue;
+              const Pass p = Pass(site.tmpl);
+              expected[pi].insert({int(p), site.chunk.index});
+              if (p == Pass::Evaluate) continue;
+              const std::uint64_t end = site.chunk.end ? site.chunk.end : extent(p, pt.l);
+              const auto rs = rects(p, pt.l, site.chunk.begin, end);
+              std::size_t mains = 0, seams = 0, seam_steps = 0;
+              for (const Rect& rc : rs) (rc.seam ? seams : mains) += 1, seam_steps += rc.seam ? rc.steps : 0;
+              if (pt.coverage == "split-steps" && mains == 3 && seams == 1 && seam_steps == 2) ++fixup_flags[int(p)];
+              if (pt.coverage == "seam-only" && mains == 0 && seams >= 1) ++fixup_flags[int(p)];
+            }
+            covered[pi] = fixup_flags[int(Pass::Fixup)] > 0 && fixup_flags[int(Pass::Flags)] > 0;
+            return;
+          }
           for (const check::DispatchTime& x : t.dispatches) {
             if (!x.measured_ns || x.label.rfind(std::string(kKind) + "#", 0) != 0) continue;
             const PassSite& site = u.passes[x.pass];
@@ -939,6 +1017,29 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
         EXPECT_TRUE(got.error.empty()) << pt.name << ": " << got.error;
       }
   EXPECT_EQ(unanswered, 0u) << "the device did not answer every bracket";
+  // The manifest, fail closed: every point timed on every expected key in every sweep, each 7 times, and each promised
+  // chunk shape recorded (split-steps by the size of 11 units, seam-only by both).
+  std::size_t expected_keys = 0;
+  for (std::size_t pi = 0; pi < points.size(); ++pi) {
+    std::set<int> passes;
+    for (const auto& k : expected[pi]) passes.insert(k.first);
+    EXPECT_EQ(passes.size(), 3u) << points[pi].name << ": the warm-up recorded " << passes.size() << " passes";
+    expected_keys += expected[pi].size();
+    for (unsigned sweep = 0; sweep < kSweeps; ++sweep) {
+      std::set<std::pair<int, std::uint32_t>> seen_keys;
+      for (const auto& [key, seen] : samples[sweep][pi]) seen_keys.insert(key);
+      EXPECT_EQ(seen_keys, expected[pi]) << points[pi].name << ": sweep " << sweep << " timed " << seen_keys.size()
+                                          << " of " << expected[pi].size() << " expected chunks";
+    }
+    const bool must = points[pi].coverage == "seam-only" ||
+                      (points[pi].coverage == "split-steps" && points[pi].dispatch_ns == 11'000);
+    if (must) EXPECT_TRUE(covered[pi]) << points[pi].name << ": the promised " << points[pi].coverage
+                                       << " chunk was not recorded on fix-up and flags";
+    if (!points[pi].coverage.empty())
+      std::printf("{\"sweep_coverage\": \"%s\", \"shape\": \"%s\", \"recorded\": %s}\n", points[pi].name.c_str(),
+                  points[pi].coverage.c_str(), covered[pi] ? "true" : "false");
+  }
+  std::printf("{\"sweep_manifest_keys\": %zu, \"points\": %zu}\n", expected_keys, points.size());
   // The raw record, for a refit offline: one line per (sweep, point, pass, chunk) with every judged sample.
   std::size_t raw = 0;
   for (unsigned sweep = 0; sweep < kSweeps; ++sweep)
@@ -946,10 +1047,13 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
       for (const auto& [key, seen] : samples[sweep][pi]) {
         std::string ps;
         for (double x : seen.ps) ps += (ps.empty() ? "" : ", ") + std::to_string(std::uint64_t(x));
-        std::printf("{\"sweep_raw\": \"%s\", \"evaluator\": \"%s\", \"dispatch_ns\": %llu, \"sweep\": %u, "
+        std::printf("{\"sweep_raw\": \"%s\", \"eligible\": %s, \"evaluator\": \"%s\", \"u\": %u, \"v\": %u, \"steps\": %u, "
+                    "\"seam_words\": %llu, \"operations\": %llu, \"dispatch_ns\": %llu, \"sweep\": %u, "
                     "\"pass\": %d, \"chunk\": %u, \"d\": %.0f, \"k\": %.0f, \"w\": %.0f, \"estimate_ps\": %llu, "
                     "\"samples_ps\": [%s], \"n\": %zu, \"median_ps\": %.0f}\n",
-                    points[pi].name.c_str(), name(points[pi].ev), (unsigned long long)points[pi].dispatch_ns, sweep,
+                    points[pi].name.c_str(), eligible ? "true" : "false", name(points[pi].ev), points[pi].u,
+                    points[pi].v, points[pi].steps, (unsigned long long)points[pi].l.seam_words,
+                    (unsigned long long)points[pi].ops, (unsigned long long)points[pi].dispatch_ns, sweep,
                     key.first, key.second, seen.d, seen.k, seen.w, (unsigned long long)seen.estimate_ps, ps.c_str(),
                     seen.ps.size(), median(seen.ps));
         ++raw;
@@ -1030,10 +1134,17 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
                       points[pi].name.c_str(), sweep, int(p), med / 1000, fit_v / 1000, env_v / 1000, sample_over);
         }
     }
-    std::printf("{\"row\": \"%s %s\", \"dispatch_ps\": [%llu, %llu, %llu], \"group_ps\": [%llu, %llu, %llu], "
+    // Calibratable only from eligible timings; a loop term priced at zero (operations, the seam scan) leaves its pass
+    // Provisional (the evaluate pass for operations, flags for the scan).
+    const char* evaluate_row = !eligible ? "not calibratable" : row.operation_ps == 0 ? "Provisional" : "Calibrated";
+    const char* flags_row = !eligible ? "not calibratable" : row.scan_ps == 0 ? "Provisional" : "Calibrated";
+    const char* fixup_row = !eligible ? "not calibratable" : "Calibrated";
+    std::printf("{\"row\": \"%s %s\", \"eligible\": %s, \"provenance\": [\"%s\", \"%s\", \"%s\"], "
+                "\"dispatch_ps\": [%llu, %llu, %llu], \"group_ps\": [%llu, %llu, %llu], "
                 "\"operation_ps\": %llu, \"scan_ps\": %llu, \"headroom\": %.2f, \"largest_median_over_envelope\": %.3f, "
                 "\"largest_sample_over_envelope\": %.3f}\n",
-                gpu::className(cls), name(ev), (unsigned long long)row.dispatch_ps[0],
+                gpu::className(cls), name(ev), eligible ? "true" : "false", evaluate_row, fixup_row, flags_row,
+                (unsigned long long)row.dispatch_ps[0],
                 (unsigned long long)row.dispatch_ps[1], (unsigned long long)row.dispatch_ps[2],
                 (unsigned long long)row.group_ps[0], (unsigned long long)row.group_ps[1],
                 (unsigned long long)row.group_ps[2], (unsigned long long)row.operation_ps,
