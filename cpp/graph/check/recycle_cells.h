@@ -15,7 +15,7 @@ namespace palladion::graph::recycle {
 struct Cell {
   gpu::DeviceClass cls;
   std::uint32_t steps;
-  bool banded;                // band_bytes 1 << 14: a run of the two regional posts after the fold
+  bool banded;                // band_bytes (below)
   std::uint32_t lists;        // lists_per_frame
   bool stream;                // stream_steps
   bool accumulate;            // the fold accumulates on the Step axis (one pass a step), else regional (a pass a step)
@@ -29,6 +29,10 @@ struct Cell {
            (ids ? " ids" : "");
   }
 };
+
+/// The band_bytes a cell is lowered with: 1 << 14 banded (a run of the two regional posts after the fold); 0 whole, where
+/// lowering builds no run of several stages. Never the preset's default, which joins the posts into one full-height band.
+inline std::uint64_t band_bytes(bool banded) { return banded ? 1 << 14 : 0; }
 
 struct GpuCase {
   Cell cell;

@@ -932,7 +932,7 @@ Compared compare(const Cell& c, const std::function<void(InstanceContext&)>& adj
   sh.posts = 2;
   sh.ids = c.ids;
   std::vector<std::pair<std::string, std::uint64_t>> tuning{{"lists_per_frame", c.lists}, {"stream_steps", c.stream}};
-  if (c.banded) tuning.push_back({"band_bytes", 1 << 14});
+  tuning.push_back({"band_bytes", recycle::band_bytes(c.banded)});
   if (c.dispatch_ns) tuning.push_back({"dispatch_ns", c.dispatch_ns});
   const auto m = make(w, sh, tuning, adjust), staged = make(sw, sh, tuning, adjust);
   EXPECT_TRUE(m->in.instance) << m->in.error;
@@ -1045,7 +1045,7 @@ Replayed replay(DeviceClass cls, std::uint32_t steps, std::uint32_t k, bool band
   sh.posts = 2;
   sh.ids = ids;
   std::vector<std::pair<std::string, std::uint64_t>> tuning{{"lists_per_frame", 2}, {"stream_steps", stream}};
-  if (banded) tuning.push_back({"band_bytes", 1 << 14});
+  tuning.push_back({"band_bytes", recycle::band_bytes(banded)});
   if (ns) tuning.push_back({"dispatch_ns", ns});
   const auto m = make(w, sh, tuning);
   EXPECT_TRUE(m->in.instance) << m->in.error;
@@ -1263,7 +1263,7 @@ TEST(RecycleTiming, TimeEachDispatchAndTheLifetimeFillKeepTheGroupAndItsBytes) {
       sh.sep = true;
       sh.posts = 2;
       std::vector<std::pair<std::string, std::uint64_t>> tuning{{"lists_per_frame", c.lists}, {"stream_steps", c.stream}};
-      if (c.banded) tuning.push_back({"band_bytes", 1 << 14});
+      tuning.push_back({"band_bytes", recycle::band_bytes(c.banded)});
       if (c.dispatch_ns) tuning.push_back({"dispatch_ns", c.dispatch_ns});
       const auto m = make(w, sh, tuning, [mode](InstanceContext& x) {
         x.time_each_dispatch = mode & 1;

@@ -49,7 +49,7 @@ std::optional<ResolvedPreset> recycle_preset(const RegistrySnapshot& r, const gp
   p->settings->output_height = kRecycleH;
   p->settings->shutter_steps = c.steps;
   std::vector<std::pair<std::string, std::uint64_t>> tuning{{"lists_per_frame", c.lists}, {"stream_steps", c.stream}};
-  if (c.banded) tuning.push_back({"band_bytes", 1 << 14});
+  tuning.push_back({"band_bytes", recycle::band_bytes(c.banded)});
   if (c.dispatch_ns) tuning.push_back({"dispatch_ns", c.dispatch_ns});
   for (const auto& [name, value] : tuning) {
     auto e = std::make_unique<schema::TuningEntryT>();
