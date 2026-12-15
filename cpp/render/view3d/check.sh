@@ -20,6 +20,7 @@ esac
 suite=ViewControl
 case "${3-pixels}" in
   pixels) cases=(LegacyOverlayAfterOverlayFree FourMoversWithFixedCameraAndCards DeepColourAndOpeningPick) ;;
+  mixed) cases=(MixedFrames) ;;
   pressure|timing)
     cases=(PressureManyDraws PressureOneMesh)
     if [[ $3 == timing ]]; then

@@ -33,3 +33,12 @@ needs = ["build"]
 timed = true
 run = 'tools/measure bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" timing'
 timeout = 10
+
+# Real Tier 0 + 3D producers, compared with both the captured-overlay
+# graph and the same device's legacy renderer.
+[[job]]
+name = "n4-view3d-mixed"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" mixed'
+timeout = 10
