@@ -65,7 +65,12 @@ PlotBreaks plot_breaks(const Program& program, double t0, double t1, const Box& 
 /// entry: a segment met after it is not probed); or when the break search ran out of
 /// its budget. The visits are depth-first in a fixed order, so where the sampling
 /// stops is a function of the curve and the tolerance alone.
+///
+/// `params`, where given, is filled with each vertex's parameter, parallel to the
+/// verbs (C3 V7's plot reveal, path_ops.h apply_curve_ops): monotone along the
+/// vertices in the range's own direction, across its pieces too.
 EvaluatedPath sample_curve(const Program& program, double t0, double t1, double seconds,
-                           std::span<const double> inputs, std::span<const double> reads, double tolerance);
+                           std::span<const double> inputs, std::span<const double> reads, double tolerance,
+                           std::vector<double>* params = nullptr);
 
 }  // namespace palladion::eval

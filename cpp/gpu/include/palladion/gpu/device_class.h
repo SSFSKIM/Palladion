@@ -74,8 +74,20 @@ struct DeviceFacts {
     uint32_t subgroupSize = 0;
     uint32_t sampleCounts = 1;  // bit n: 2^n samples per pixel supported for a colour target
     uint32_t encoderInterop = 0;  // EncoderInterop bits
+    // A Vulkan device on an Apple GPU (KosmicKrisp) reports none, by the layer's decision: its timestamps do not bracket
+    // the work (cpp/rhi measured it), so none is given out rather than a wrong one.
     bool timestamps = false;
     DeviceLimits limits;
+    // Reported only (none enables or changes anything): whether a conversion through a real 16-bit float type could
+    // round to nearest-even and keep denormals, per executor, before anyone builds on it. Vulkan: the shaderFloat16
+    // feature (VkPhysicalDeviceVulkan12Features; the layer does not enable it) and the float-controls properties
+    // shaderRoundingModeRTEFloat16 and shaderDenormPreserveFloat16 (VkPhysicalDeviceVulkan12Properties): a module may
+    // declare that rounding mode, and that denormal mode, for width 16. Metal and the trace device: all false. These are
+    // Vulkan's feature and properties, which do not exist there; Metal's `half` is in every shader, and its API reports
+    // neither its conversions' rounding nor its denormals, so nothing is claimed. False never means "rounds otherwise".
+    bool shaderFloat16 = false;
+    bool roundingModeRTEFloat16 = false;
+    bool denormPreserveFloat16 = false;
 
     std::string fingerprint() const;  // "<backend>|<adapter>|<driver>"
     bool operator==(const DeviceFacts&) const = default;

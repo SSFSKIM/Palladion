@@ -27,21 +27,77 @@ remaining jobs there. A machine the run does not use syncs as before, and
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import hashlib
+import json
 import os
+import re
 import shlex
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=30"]
+# keepalives as the gate's (tools/lib/gate.py ALIVE_S): a link that dies under a session is seen in a minute
+SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=15",
+       "-o", "ServerAliveCountMax=4"]
 MANIFEST = ".pld-sync-manifest"
 SSH_LOST = 255  # ssh's own exit status: the machine did not answer or the connection broke
 #   (a sync that meets it exits with it too, so the gate can tell a lost machine from a failure)
+
+
+RELAY = ROOT / "tools/lib/ssh_relay.py"  # rsync's remote shell: ssh, its links' fate recorded
+RECORD_ENV = "PALLADION_SSH_RECORD"  # ssh_relay's record, where it appends a line per connection
+
+
+def ssh_status(rc: int) -> int:
+    """A status from ssh (or rsync over it) as tools/on reports it: one killed by a signal is a
+    connection that broke, as ssh's own 255 says."""
+    return SSH_LOST if rc < 0 else rc
+
+
+def rsync_shell(ssh: list[str] = SSH) -> str:
+    """rsync's `-e`: ssh with these options, through ssh_relay."""
+    return shlex.join([sys.executable, str(RELAY), *ssh[1:]])
+
+
+def links(record: Path) -> list[dict]:
+    """The connections ssh_relay recorded in this file (none when it is missing)."""
+    out = []
+    try:
+        lines = record.read_text().splitlines()
+    except OSError:
+        return out
+    for x in lines:
+        try:
+            out.append(json.loads(x))
+        except ValueError:
+            continue
+    return out
+
+
+def rsync(args: list[str], ssh: list[str] = SSH) -> int:
+    """rsync over ssh_relay, its status as tools/on reports it: 255 when a link it used broke (the
+    status rsync itself gives then differs by version), else rsync's own. What the links moved is
+    added to the caller's record ($PALLADION_SSH_RECORD), when there is one."""
+    with tempfile.TemporaryDirectory(prefix="pld-rsync-") as tmp:
+        record = Path(tmp) / "links"
+        rc = subprocess.run(["rsync", "-e", rsync_shell(ssh), *args],
+                            env={**os.environ, RECORD_ENV: str(record)}).returncode
+        seen = links(record)
+    outer = os.environ.get(RECORD_ENV)
+    if outer and seen:
+        with open(outer, "a") as f:
+            f.write("".join(json.dumps(x) + "\n" for x in seen))
+    if rc and any(x.get("broke") for x in seen):
+        return SSH_LOST
+    return ssh_status(rc)
 
 
 def machine_spec(host: str) -> tuple[str, dict]:
@@ -69,6 +125,8 @@ def remote_dir() -> str:
 
 
 LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
+EPOCH_ENV = "PALLADION_GATE_EPOCH"  # and its attempt at the run (tools/lib/gate.py run_state)
+
 
 # A bash function for the machine's side: `procs_under DIR` prints `proc<TAB>pid<TAB>
 # name<TAB>working directory<TAB>gate run id<TAB>gate run tag` for every process of this
@@ -213,15 +271,39 @@ def live_holder() -> list[str]:
         return []
 
 
+def last(text: str) -> str:
+    return (text.strip().splitlines() or [""])[-1]
+
+
 def worktree_files() -> list[str]:
     out = subprocess.run(["git", "ls-files", "-z", "-c", "-o", "--exclude-standard"], cwd=ROOT, check=True,
                          capture_output=True).stdout.decode()
     return sorted({f for f in out.split("\0") if f and ((ROOT / f).is_file() or (ROOT / f).is_symlink())})
 
 
+def full_commit(rev: str) -> str:
+    """`--commit`'s revision as the full SHA of a commit: `.pld-sync-commit` records it, and the
+    gate takes a checkout as that commit's clean files only when the record is 40 hex digits
+    (`head_and_dirty`), so a short SHA or a branch name would read as "unknown" and dirty."""
+    r = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"], cwd=ROOT,
+                       capture_output=True, text=True)
+    if r.returncode != 0 or not r.stdout.strip():
+        raise SystemExit(f"tools/on: --commit {rev}: not a commit in this repository")
+    return r.stdout.strip()
+
+
 def sync(target: str, commit: str | None) -> None:
+    """Stage, then publish: the files go to a directory of this sync's own beside the checkout (rsync's
+    --link-dest makes it whole, an unchanged file a hard link to the checkout's), and only the last
+    step, on the machine, puts them in place (publish), from a file list it has whole. Nothing a sync
+    sends lands in the checkout until then, so a sync cut short, or a late step of one a dead driver
+    left in flight, changes nothing there; a gate run's publish is fenced by the run's attempt."""
+    # resolved here, not at parse: a sync refused by a live lock says so whatever the revision
+    commit = full_commit(commit) if commit else None
     rdir = remote_dir()
     live = os.environ.get(LIVE_ENV) or ""
+    epoch = os.environ.get(EPOCH_ENV) or ""
+    generation = str(time.time_ns())  # this sync's, later than any earlier sync's of the run (publish)
     with tempfile.TemporaryDirectory(prefix="pld-on-") as tmp:
         if commit:
             src = Path(tmp) / "tree"
@@ -239,9 +321,10 @@ def sync(target: str, commit: str | None) -> None:
             raise SystemExit("tools/on: a path contains a newline")
         lst = Path(tmp) / "files"
         lst.write_text("\n".join(files) + "\n")
-        # Refuse a checkout something still works in (an earlier run's node, a test's daemon):
-        # the sync would change its files under it. Then invalidate the record: a gate job
-        # checking it sees any sync that has begun.
+        # Refuse a checkout something still works in (an earlier run's node, a test's daemon): the
+        # sync would change its files under it. Then make this sync's stage (stages a day old, of
+        # syncs that never finished, go).
+        stages = f"c1/.stage.{ROOT.name}."
         r = subprocess.run([*SSH, target, "bash -s"], input=PROCS_SH + (
             f"mkdir -p {shlex.quote(rdir)} && root=$(cd {shlex.quote(rdir)} && pwd -P) || exit 1\n"
             # a gate run's own sync passes over the run's own processes (a resume's leftovers)
@@ -249,7 +332,10 @@ def sync(target: str, commit: str | None) -> None:
             'if printf \'%s\\n\' "$out" | grep -q \'^proc\'; then '
             'printf \'%s\\n\' "$out"; exit 3; fi\n'
             'printf \'%s\\n\' "$out" | grep -qx scan-ok || exit 4\n'
-            f"echo syncing > {shlex.quote(rdir)}/.pld-sync-commit\n"), capture_output=True, text=True)
+            f"find c1 -maxdepth 1 -name {shlex.quote(f'.stage.{ROOT.name}.*')} -mmin +1440 "
+            "-exec rm -rf {} + 2>/dev/null\n"
+            f'stage=$(mktemp -d {shlex.quote(stages)}XXXXXXXX) && echo "stage $stage"\n'),
+            capture_output=True, text=True)
         if r.returncode == 4:
             raise SystemExit(f"tools/on: could not list the processes in ~/{rdir} on {target}, so nothing was synced "
                              "(a sync could replace files under one); run beside them with --no-sync")
@@ -257,24 +343,147 @@ def sync(target: str, commit: str | None) -> None:
             raise SystemExit(f"tools/on: ~/{rdir} on {target} has processes working in it, so nothing was synced: "
                              f"{describe_procs(r.stdout.splitlines())}. Wait for them or end only those that are "
                              "yours, or run beside them with --no-sync")
-        if r.returncode:
+        stage = next((x[len("stage "):] for x in r.stdout.splitlines() if x.startswith(f"stage {stages}")), "")
+        if r.returncode or not re.fullmatch(re.escape(stages) + r"[A-Za-z0-9]+", stage):
             sys.stderr.write(r.stderr)
-            raise SystemExit(SSH_LOST if r.returncode == SSH_LOST else 1)
+            raise SystemExit(SSH_LOST if ssh_status(r.returncode) == SSH_LOST else 1)
         # -r -l -p without -t: content decides what is written (-c), unchanged files keep their mtimes.
-        r = subprocess.run(["rsync", "-rlpc", f"--files-from={lst}", f"{src}/", f"{target}:{rdir}/"])
+        rc = rsync(["-rlpc", f"--files-from={lst}", f"--link-dest=../{ROOT.name}", f"{src}/", f"{target}:{stage}/"])
+        if rc:
+            raise SystemExit(rc)
+        listing = "".join(f"{os.lstat(src / f).st_mode & 0o7777:o} {f}\n" for f in files).encode()
+        home = lambda p: '"$HOME"/' + shlex.quote(p)  # noqa: E731
+        args = [home(rdir), home(stage), str(len(listing)), shlex.quote(commit or "worktree"),
+                *([shlex.quote(live), epoch, generation] if live and epoch.isdigit() else [])]
+        r = subprocess.run([*SSH, target, f"cd && exec {home(stage + '/tools/lib/py')} "
+                            f"{home(stage + '/tools/lib/on.py')} --publish {' '.join(args)}"],
+                           input=listing, stderr=subprocess.PIPE)
+        said = r.stderr.decode(errors="replace")
+        sys.stderr.write(said)
+        if r.returncode == PUBLISH_FENCED:
+            raise SystemExit(f"tools/on: {last(said)}")
+        if r.returncode == PUBLISH_CUT:  # nothing changed there: as a broken connection, tried again
+            raise SystemExit(SSH_LOST)
         if r.returncode:
-            raise SystemExit(SSH_LOST if r.returncode == SSH_LOST else r.returncode)
-        prune = (f"cd {shlex.quote(rdir)} && cat > {MANIFEST}.new && "
-                 f"if [ -f {MANIFEST} ]; then sort {MANIFEST} > {MANIFEST}.old.s; sort {MANIFEST}.new > {MANIFEST}.new.s; "
-                 f"comm -23 {MANIFEST}.old.s {MANIFEST}.new.s | while IFS= read -r f; do rm -f -- \"$f\"; done; "
-                 f"rm -f {MANIFEST}.old.s {MANIFEST}.new.s; fi; mv {MANIFEST}.new {MANIFEST} && "
-                 f"printf '%s\\n' {shlex.quote(commit or 'worktree')} > .pld-sync-commit")
-        r = subprocess.run([*SSH, target, prune], input=lst.read_bytes())
-        if r.returncode:
-            raise SystemExit(SSH_LOST if r.returncode == SSH_LOST else 1)
+            raise SystemExit(SSH_LOST if ssh_status(r.returncode) == SSH_LOST else 1)
+
+
+PUBLISH_FENCED, PUBLISH_CUT = 5, 6
+
+
+def publish(argv: list[str]) -> int:
+    """`on.py --publish <checkout> <stage> <bytes> <commit> [<gate run id> <attempt> <generation>]`,
+    run on the machine by sync from the stage's own tools: read the file list (`<mode> <path>` lines)
+    whole, `<bytes>` long, or change nothing (PUBLISH_CUT). For a gate run's sync, under the run's
+    start record (tools/lib/gate.py run_state), change nothing (PUBLISH_FENCED) if the attempt was
+    stopped there, a later attempt has begun, the attempt has started a node there (its checkout is
+    in use), or a sync of a later generation (a retry's, its time) was published already; else
+    retire the attempts before it (should its first contact have found no checkout to retire them
+    with), and record the generation. Then put the stage in place (place). The stage goes in every
+    case."""
+    stage = Path(argv[1]) if len(argv) > 1 else None
+    try:
+        if len(argv) not in (4, 7):  # a by-hand sync's, or a gate run's: any other is another version's
+            print(f"tools/on: a publish takes 4 arguments (a sync's) or 7 (a gate run's), not {len(argv)}: the "
+                  "sync that sent it is another version of tools/on; nothing was changed", file=sys.stderr)
+            return PUBLISH_FENCED
+        live, size, commit = Path(argv[0]), int(argv[2]), argv[3]
+        run_id, epoch, generation = (argv[4], int(argv[5]), int(argv[6])) if len(argv) == 7 else ("", 0, 0)
+        data = sys.stdin.buffer.read()
+        if len(data) != size:
+            print(f"tools/on: the file list arrived cut short ({len(data)} of {size} bytes); nothing was changed",
+                  file=sys.stderr)
+            return PUBLISH_CUT
+        rows = [x.split(" ", 1) for x in data.decode().split("\n") if x]
+        if any(len(x) != 2 or not x[0].isdigit() or x[1].startswith("/") or ".." in x[1].split("/") for x in rows):
+            print("tools/on: the file list is not one this sync could have sent; nothing was changed", file=sys.stderr)
+            return 1
+        if not run_id:
+            place(live, stage, rows, commit)
+            return 0
+        import gate  # the stage's own, as this file is
+        try:
+            with gate.run_state(run_id) as st:
+                why = ""
+                if epoch <= st["cancelled"]:
+                    why = f"gate run {run_id} stopped attempt {st['cancelled']} here"
+                elif epoch < st["epoch"]:
+                    why = f"gate run {run_id} began attempt {st['epoch']} here"
+                elif epoch == st["epoch"] and st["seq"] > 0:
+                    why = f"attempt {epoch} of gate run {run_id} has started a node here"
+                elif generation <= st["sync"]:
+                    why = f"a later sync of gate run {run_id} was published here already"
+                if why:
+                    print(f"tools/on: {why}, so this sync of its attempt {epoch} changed nothing", file=sys.stderr)
+                    return PUBLISH_FENCED
+                ended, clear, _ = gate.retire(st, run_id, epoch - 1, epoch)
+                if not clear:
+                    print(f"tools/on: the earlier attempts of gate run {run_id} still run here "
+                          f"({'; '.join(ended)}), so this sync changed nothing", file=sys.stderr)
+                    return PUBLISH_FENCED
+                st["sync"] = generation
+                place(live, stage, rows, commit)
+        except gate.RecordUnreadable as e:
+            print(f"tools/on: {e}", file=sys.stderr)
+            return PUBLISH_FENCED
+        return 0
+    finally:
+        if stage is not None:
+            shutil.rmtree(stage, ignore_errors=True)
+
+
+def through_link(live: Path, f: str) -> bool:
+    """Whether path `f` of the checkout `live` passes through a symbolic link below it (a file list
+    left by a publish cut short can name a path whose directory the checkout has as a link): what
+    lies past one is not the checkout's to prune."""
+    parts = f.split("/")[:-1]
+    return any(os.path.islink(live.joinpath(*parts[:i + 1])) for i in range(len(parts)))
+
+
+def place(live: Path, stage: Path, rows: list[list[str]], commit: str) -> None:
+    """publish's last step, the stage's files in the checkout: the record says `syncing`; the file
+    list becomes every path the last sync carried or this one does (so a publish cut short leaves
+    nothing a later one does not prune); the files this one does not carry go; every staged file
+    that is not already the checkout's own (the same inode, linked) replaces it, with the mode sent;
+    then the file list is this sync's, and the record names what it carried."""
+    live.mkdir(parents=True, exist_ok=True)
+    (live / ".pld-sync-commit").write_text("syncing\n")
+    new = {f for _, f in rows}
+    try:
+        old = [f for f in (live / MANIFEST).read_text().splitlines()
+               if f and not f.startswith("/") and ".." not in f.split("/")]
+    except FileNotFoundError:
+        old = []
+    tmp = live / f"{MANIFEST}.new"
+    tmp.write_text("".join(f + "\n" for f in sorted(new | set(old))))
+    os.replace(tmp, live / MANIFEST)
+    for f in old:
+        if f not in new and not through_link(live, f):
+            with contextlib.suppress(FileNotFoundError, IsADirectoryError, NotADirectoryError):
+                (live / f).unlink()
+    for mode, f in rows:
+        s, d = stage / f, live / f
+        ss = os.lstat(s)
+        try:
+            ds = os.lstat(d)
+        except FileNotFoundError:
+            ds = None
+        if ds is None or not os.path.samestat(ss, ds):
+            d.parent.mkdir(parents=True, exist_ok=True)
+            if ds is not None and stat.S_ISDIR(ds.st_mode):
+                os.rmdir(d)  # a directory the last sync's files filled, all gone above: else it stays, and this fails
+            os.replace(s, d)
+        if not stat.S_ISLNK(ss.st_mode) and stat.S_IMODE(os.lstat(d).st_mode) != int(mode, 8):
+            os.chmod(d, int(mode, 8))
+    tmp = live / f"{MANIFEST}.new"
+    tmp.write_text("".join(f + "\n" for _, f in rows))
+    os.replace(tmp, live / MANIFEST)
+    (live / ".pld-sync-commit").write_text(commit + "\n")
 
 
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["--publish"]:  # sync's last step, on the machine (never a host's name)
+        return publish(argv[1:])
     if len(argv) < 2 or argv[0] in ("-h", "--help"):
         print(__doc__)
         return 2
@@ -314,7 +523,7 @@ def main(argv: list[str]) -> int:
     if spec.get("test_workers"):
         load += f"export PYTEST_XDIST_AUTO_NUM_WORKERS={int(spec['test_workers'])}; "
     remote = f"{load}cd {shlex.quote(remote_dir())} && exec tools/env bash -c {shlex.quote(line)}"
-    return subprocess.run([*SSH, target, remote]).returncode
+    return ssh_status(subprocess.run([*SSH, target, remote]).returncode)
 
 
 if __name__ == "__main__":

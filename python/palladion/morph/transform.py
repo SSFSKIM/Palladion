@@ -39,8 +39,9 @@ class ReplacementTransform(Morphing):
     Differences from Manim: the target is read where it stands at the morph's end, where
     Manim copies it at the start; the two differ only if the target moves during the
     morph. Something that follows the source (`always_next_to(source)`) does not follow
-    the morph, since the source stays still, off screen: follow `t.morph`, the handle
-    that draws it (`morphing.py`). Opacity that changes during the morph (a fade of
+    the morph, since the source stays still, off screen, until the `Transform` cut (AD15)
+    makes the pair readable: an updater's read of the source that its write keeps, and
+    any read after the play, are refused (`animation.updaters`). Opacity that changes during the morph (a fade of
     either end beside it) is not supported yet, nor two ends of different node opacity
     whose fill and stroke opacities keep no one ratio (`morphing.py`)."""
 
@@ -56,6 +57,14 @@ class ReplacementTransform(Morphing):
                          rate_func=rate_func, lag_ratio=lag_ratio, reverse_rate_function=reverse_rate_function,
                          name=name, remover=remover, suspend_mobject_updating=suspend_mobject_updating,
                          introducer=introducer, key=key)
+
+    def drawn_elsewhere(self) -> list:
+        """`(handle, partner, span)` for each handle this draws through another node, which an
+        updater's read of the handle does not see (`animation.updaters`): `partner` the
+        handle Manim's becomes (None where none is known), `span` "play" or
+        "play_and_after". Here the source, turned into the target through the play, and
+        wearing the target's place and style after it."""
+        return [(self.mobject, self.target_mobject, "play_and_after")]
 
 
 __all__ = ["ReplacementTransform", "arc_about_out", "child_key"]

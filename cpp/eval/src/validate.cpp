@@ -324,6 +324,17 @@ bool check_stroke_styles(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
+/// Whether property `id` is one valid on some node kinds only, and `n` is of none of them.
+bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
+  const schema::NodeKind kind = n.kind_type();
+  switch (id) {
+    case schema::PropertyId::TrimStart:
+    case schema::PropertyId::TrimEnd: return kind != schema::NodeKind::Path2D && kind != schema::NodeKind::Glyph;
+    case schema::PropertyId::Choice: return kind != schema::NodeKind::Glyph;
+    default: return false;
+  }
+}
+
 /// The properties valid on some node kinds only, set or animated (a track holding a clip) on any
 /// other, where they would do nothing: refused, a typeset node pointed at its glyphs. TrimStart and
 /// TrimEnd are a path's visible range (C3 AD8), a Path2D's or a Glyph's outline; Choice selects the
@@ -334,15 +345,7 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   const auto* nodes = comp ? comp->nodes() : nullptr;
   if (nodes == nullptr) return true;
   using P = schema::PropertyId;
-  auto wrong_kind = [&](std::uint32_t i, P id) {
-    const schema::NodeKind kind = nodes->Get(i)->kind_type();
-    switch (id) {
-      case P::TrimStart:
-      case P::TrimEnd: return kind != schema::NodeKind::Path2D && kind != schema::NodeKind::Glyph;
-      case P::Choice: return kind != schema::NodeKind::Glyph;
-      default: return false;
-    }
-  };
+  auto wrong_kind = [&](std::uint32_t i, P id) { return property_on_wrong_kind(*nodes->Get(i), id); };
   std::map<std::uint32_t, P> wrong;  // node -> the first property it states on the wrong kind
   for (std::uint32_t i = 0; i < nodes->size(); ++i)
     if (const auto* props = nodes->Get(i)->properties())
@@ -376,9 +379,7 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   if (const auto* reads = comp->reads())
     for (std::uint32_t r = 0; r < reads->size(); ++r) {
       const schema::Read& e = *reads->Get(r);
-      if (e.channel() != schema::ReadChannel::Property || e.property() != P::Choice || e.node() >= nodes->size() ||
-          !wrong_kind(e.node(), P::Choice))
-        continue;
+      if (read_rule(*comp, e.node(), e.channel(), e.property(), e.frame()) != ReadRule::ChoiceNotGlyph) continue;
       refuse(e.node(),
              "Composition.reads[" + std::to_string(r) + "] reads choice of node " + std::to_string(e.node()) + " (" +
                  kind_name(e.node()) + "), which selects the item a Glyph draws",
@@ -1018,25 +1019,19 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   // the flow analysis it needs.
   // A box (AnchorBox or PointsBox) of a node that holds the group, an ancestor of it, takes in the
   // camera's content whatever its frame: refused. A World read of it is its own transform alone.
-  std::vector<char> above(count, 0);
-  for (std::int64_t a = parent(g); a >= 0; a = parent(std::uint32_t(a))) above[std::size_t(a)] = 1;
   if (const auto* reads = comp->reads())
     for (std::uint32_t r = 0; r < reads->size(); ++r) {
       const schema::Read& e = *reads->Get(r);
-      // The three channels by name: any other (Property, or a value no channel has, which
-      // read_graph refuses as unknown) is not this rule's.
-      const bool box = e.channel() == schema::ReadChannel::AnchorBox || e.channel() == schema::ReadChannel::PointsBox;
-      if ((!box && e.channel() != schema::ReadChannel::World) || e.node() >= count) continue;
-      if (above[e.node()] && box) {
+      const ReadRule rule = read_rule(*comp, e.node(), e.channel(), e.property(), e.frame());
+      if (rule == ReadRule::BoxHoldsViewGroup) {
         const std::string channel = schema::EnumNameReadChannel(e.channel());
         fail(e.node(), "Composition.reads[" + std::to_string(r) + "]: " + (channel[0] == 'A' ? "an " : "a ") +
                            channel + " read of " + name(e.node()) + ", which holds the view group " + group +
                            ": the box takes in the camera's content, whatever its frame");
         continue;
       }
-      if (e.node() != g && !below[e.node()]) continue;
+      if (rule != ReadRule::UnframedUnderViewGroup && rule != ReadRule::FramedOutsideViewGroup) continue;
       const std::uint32_t f = e.frame();
-      if (f != kWorldFrame && f < count && (f == g || below[f])) continue;
       const std::string what = "Composition.reads[" + std::to_string(r) + "]: a " +
                                schema::EnumNameReadChannel(e.channel()) + " read of " + name(e.node());
       const std::string remedy =
@@ -1052,6 +1047,35 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
 }
 
 }  // namespace
+
+ReadRule read_rule(const schema::Composition& comp, std::uint32_t node, schema::ReadChannel channel,
+                   schema::PropertyId property, std::uint32_t frame) {
+  const auto* nodes = comp.nodes();
+  const std::uint32_t count = nodes ? nodes->size() : 0;
+  if (node >= count) return ReadRule::Fine;  // the shape's (read_entry_invalid)
+  if (channel == schema::ReadChannel::Property)  // a Property read is not the view group's
+    return property == schema::PropertyId::Choice && property_on_wrong_kind(*nodes->Get(node), property)
+               ? ReadRule::ChoiceNotGlyph
+               : ReadRule::Fine;
+  // The three channels by name: any other (a value no channel has, which the shape refuses) is
+  // not this rule's.
+  const bool box = channel == schema::ReadChannel::AnchorBox || channel == schema::ReadChannel::PointsBox;
+  const std::uint32_t g = comp.view_group();
+  if ((!box && channel != schema::ReadChannel::World) || g >= count) return ReadRule::Fine;
+  auto parent = [&](std::uint32_t i) -> std::int64_t {
+    const std::int32_t p = nodes->Get(i)->parent();
+    return p >= 0 && std::uint32_t(p) < i ? p : -1;
+  };
+  auto holds = [&](std::uint32_t a, std::uint32_t b) {  // a is b or an ancestor of it
+    for (std::int64_t m = b; m >= 0; m = parent(std::uint32_t(m)))
+      if (std::uint32_t(m) == a) return true;
+    return false;
+  };
+  if (box && node != g && holds(node, g)) return ReadRule::BoxHoldsViewGroup;
+  if (!holds(g, node)) return ReadRule::Fine;  // neither the group nor under it
+  if (frame != kWorldFrame && frame < count && holds(g, frame)) return ReadRule::Fine;
+  return frame == kWorldFrame ? ReadRule::UnframedUnderViewGroup : ReadRule::FramedOutsideViewGroup;
+}
 
 bool unimplemented(ir::Diagnostics& diagnostics, std::string message) {
   diagnostics.add(ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"), std::move(message));

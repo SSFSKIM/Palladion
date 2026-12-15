@@ -229,14 +229,19 @@ def test_what_is_not_available_says_so(fake) -> None:
 
 
 def test_variable_is_label_equals_value(fake) -> None:
+    """Its value follows its tracker (test_following_number.py checks the digits at every
+    value), its left edge where Manim's constructor and updater keep it."""
+    from .test_following_number import drawn, resolve
+
     v = Variable(3.14159, "x", num_decimal_places=3)
-    assert texts(v.value) == ["3", ".", "1", "4", "2"]
+    assert v.value.value_tracker is v.tracker
+    assert "".join(t for t, _, _ in drawn(v.value)) == "3.142"
     assert v.submobjects == [v.label, v.value]
     eq = v.label.submobjects[-1]
     assert isinstance(eq, MathTex) and eq.tex_string == "="
-    assert v.value.get_left()[0] == pytest.approx(v.label.get_right()[0] + 0.25, abs=1e-12)
+    assert resolve(v.value.get_left()[0]) == pytest.approx(v.label.get_right()[0] + 0.25, abs=1e-12)
     w = Variable(7.6, MathTex("n"), var_type=Integer)
-    assert texts(w.value) == ["8"]
+    assert "".join(t for t, _, _ in drawn(w.value)) == "8"
     with pytest.raises(TypeError, match="var_type"):
         Variable(1, "x", var_type=MathTex)
 
@@ -271,8 +276,11 @@ def test_a_constant_expression_is_folded_to_its_number(fake) -> None:
 
 def test_many_decimal_places_on_a_constant(fake) -> None:
     assert "".join(texts(DecimalNumber(0.5, num_decimal_places=10))) == "0.5000000000"
+    from .test_following_number import drawn
+
     v = Variable(0.25, "x", num_decimal_places=10)
-    assert "".join(texts(v.value)) == "0.2500000000"
+    assert "".join(t for t, _, _ in drawn(v.value)) == "0.2500000000"
+    assert v.value._follow.fmt.int_slots == 5  # the default range gives way to the places
 
 
 def test_a_selection_follows_the_value(fake) -> None:
@@ -361,10 +369,9 @@ def test_a_refused_set_value_leaves_an_issued_list_as_it_was(fake) -> None:
 
 
 def test_variable_touches_no_label_when_its_value_is_refused(fake) -> None:
-    from palladion.expr import time
     label = MathTex("x")
-    with pytest.raises(NotImplementedError):
-        Variable(time(), label)
+    with pytest.raises(NotImplementedError, match="complex"):
+        Variable(1 + 2j, label)
     assert label.submobjects == [label[0]] and len(label.submobjects) == 1
 
 
@@ -558,8 +565,8 @@ def test_a_range_is_kept_as_the_validated_pair(fake) -> None:
     from palladion.expr import time
     d = DecimalNumber(1, value_range=iter((0, 10)))
     assert d.value_range == (0.0, 10.0)
-    with pytest.raises(NotImplementedError, match="AD9"):  # the following path reads the pair
-        DecimalNumber(time(), value_range=iter((0, 10)))
+    f = DecimalNumber(time(), value_range=iter((0, 10)))  # the following path reads the pair
+    assert f.value_range == (0.0, 10.0) and f._follow.fmt.int_slots == 2 and not f._follow.fmt.negatives
 
 
 def test_resolved_follows_the_value(fake) -> None:
@@ -573,9 +580,9 @@ def test_resolved_follows_the_value(fake) -> None:
 
 @pytest.mark.parametrize("which", ["the number", "a part", "a glyph", "a selection"])
 def test_a_value_set_after_the_timeline_took_the_number_is_refused_by_what_is_built(fake, which) -> None:
-    """The new value would show from the first frame, and the remedy the kernel's guard
-    names for a base edit (`.animate`) is not built for a value yet: the number refuses
-    first, saying so, whether the timeline took it or only a part, glyph or selection."""
+    """The new value would show from the first frame: the number refuses first, naming the
+    changes on the timeline, whether the timeline took it or only a part, glyph or
+    selection."""
     from palladion.timeline import Scene, Sequential
 
     d = Integer(12)
@@ -584,26 +591,24 @@ def test_a_value_set_after_the_timeline_took_the_number_is_refused_by_what_is_bu
     s.add(d)
     s.timeline = Sequential(held.animate.set_color(RED))
     for edit in (lambda: d.set_value(34), lambda: d.increment_value(1)):
-        with pytest.raises(NotImplementedError, match="after the timeline took .*not built yet"):
+        with pytest.raises(NotImplementedError, match="after the timeline took .*ChangeDecimalToValue"):
             edit()
     assert d.get_value() == 12 and [p.tex_string for p in d[:2]] == ["1", "2"]
     s.to_wire()
 
 
-def test_a_value_set_through_a_view_is_refused_as_a_following_number(fake) -> None:
-    """`.animate.set_value` changes the value on the timeline, which is a following number
-    (not built yet): refused at the call, saying so, and the number is as it was."""
+def test_a_value_set_through_a_view(fake) -> None:
+    """A change of the value on the timeline is ChangeDecimalToValue: a value set through
+    a view (`.animate`, whose Manim form morphs glyph shapes, `.live`, `at_start`) is
+    refused naming it, and the number is as it was."""
     d = Integer(12)
     for view in (d.animate, d.live):
-        with pytest.raises(NotImplementedError, match=r"Integer showing 12: `set_value` through a view: `\.live` and "
-                                                      r"`at_start` record no edit.*following number .*not built yet"):
+        with pytest.raises(NotImplementedError, match=r"Integer showing 12: `set_value` through a view.*"
+                                                      r"ChangeDecimalToValue"):
             view.set_value(34)
-    with pytest.raises(NotImplementedError, match="following number"):
+    with pytest.raises(NotImplementedError, match="ChangeDecimalToValue"):
         d.animate.increment_value(1)
-    assert d.get_value() == 12
-    boxed = Integer(1, include_background_rectangle=True)  # refuses `set_value` itself: no advice to call it
-    with pytest.raises(NotImplementedError, match=r"not built yet: show a second number"):
-        boxed.live.set_value(2)
+    assert d.get_value() == 12 and d.value_tracker is None
 
 
 def test_a_number_whose_value_was_set_goes_on_the_timeline(fake) -> None:

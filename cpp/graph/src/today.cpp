@@ -70,6 +70,8 @@ void register_today_kinds(Registry& r) {
   composite.stage = Stage::Frame;
   composite.conversion = Conversion::Composite;
   composite.inputs = {port_of("view3d", triple(), true, true), port_of("overlay", overlay(), true, true)};
+  // The entity buffer is composited at the shutter's first step only (cpp/render/frame's step_kind).
+  composite.inputs[0].ids_reads = composite.inputs[1].ids_reads = IdsRead::First;
   composite.params = {param("background", ParamType::F32, 3), param("frame_size", ParamType::F32, 2)};
   composite.output = fixed(picture());
   composite.ids = true;
@@ -87,7 +89,7 @@ void register_today_kinds(Registry& r) {
   r.add_kind(std::move(encode));
 }
 
-BuildResult build_today(const scene::FrameDescription& d, const Registry& registry, const TodayRoots& roots) {
+BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots) {
   GraphBuilder b(registry);
   const scene::View& view = *d.view;
   const scene::Scene3& s3 = *d.scene3;

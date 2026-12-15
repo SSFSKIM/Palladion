@@ -61,7 +61,8 @@ struct ShapeNode {
   std::vector<std::pair<std::string, Value>> shape;  // shape parameters only
   std::vector<std::vector<ShapeInput>> inputs;
   ProductType type;
-  bool ids = false;          // its ids port is demanded (an ids root on it, or on a node it feeds)
+  bool ids = false;          // its ids port is demanded (an ids root on it, or on a node that reads its ids through
+                             // an element whose ids that node's kind declares it reads: PortDecl::ids_reads)
   std::int32_t frame = 0;    // the frame whose values it holds, from the host's (never the absolute frame)
   bool offset_read = false;  // a port with an offset reaches it: another frame wants it, and it is never elided
   bool place_read = false;   // its place is read at an offset, so other frames' graphs likely read it too
@@ -118,7 +119,8 @@ struct PlanNode {
   bool operator==(const PlanNode&) const = default;
 };
 
-/// A fused form's match: its chain, the products it elides (each link's but the last), and of those the ones of
+/// A fused form's match: its chain (for a reduction, the ordered producers then their consumer),
+/// the products it elides (each link's but the last), and of those the ones of
 /// `shared` storage, which the instance must keep for the match to be taken.
 struct PlanChain {
   std::string id;                    // the fused form
@@ -153,7 +155,7 @@ struct PlanKey {
   ir::Hash shape, preset, tuning, registry;
   auto operator<=>(const PlanKey&) const = default;
 };
-PlanKey plan_key(const GraphShape& shape, const ResolvedPreset& preset, const Registry& registry);
+PlanKey plan_key(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry);
 
 struct Lowered {
   std::shared_ptr<const Plan> plan;
@@ -162,7 +164,7 @@ struct Lowered {
 };
 
 /// Lowers a shape afresh (no memo).
-Lowered lower(const GraphShape& shape, const ResolvedPreset& preset, const Registry& registry);
+Lowered lower(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry);
 
 /// A graph's plan with the canonical shape it was lowered from (the instance's mapping to the graph's nodes).
 struct ShapedPlan {
@@ -177,8 +179,8 @@ struct ShapedPlan {
 /// one plan. Thread-safe.
 class PlanMemo {
  public:
-  ShapedPlan get(const Graph& graph, const ResolvedPreset& preset, const Registry& registry);
-  Lowered get(const GraphShape& shape, const ResolvedPreset& preset, const Registry& registry);
+  ShapedPlan get(const Graph& graph, const ResolvedPreset& preset, const RegistrySnapshot& registry);
+  Lowered get(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry);
   std::size_t size() const;
   std::uint64_t hits() const { return hits_; }  // by the shape's hash
   std::uint64_t misses() const { return misses_; }

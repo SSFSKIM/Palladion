@@ -1,0 +1,430 @@
+#include "palladion/render/view3d/prepare.h"
+
+#include <flatbuffers/flatbuffers.h>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <map>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+#include "card.h"
+#include "slug.h"
+
+namespace palladion::render::view3d {
+namespace {
+
+using std::size_t;
+using std::uint8_t;
+using std::uint16_t;
+using std::uint32_t;
+using tier1::detail::SlugCache;
+using tier1::detail::SlugShape;
+
+// ---- matrices (double, column-major: m[c * 4 + r]) ------------------------------------------
+
+struct M4 {
+  std::array<double, 16> m{};
+  double& at(int r, int c) { return m[size_t(c * 4 + r)]; }
+  double at(int r, int c) const { return m[size_t(c * 4 + r)]; }
+};
+
+M4 of(const scene::Mat4& f) {
+  M4 a;
+  for (int i = 0; i < 16; ++i) a.m[size_t(i)] = double(f[size_t(i)]);
+  return a;
+}
+
+M4 mul(const M4& a, const M4& b) {
+  M4 c;
+  for (int r = 0; r < 4; ++r)
+    for (int k = 0; k < 4; ++k) {
+      double s = 0;
+      for (int j = 0; j < 4; ++j) s += a.at(r, j) * b.at(j, k);
+      c.at(r, k) = s;
+    }
+  return c;
+}
+
+// The inverse by cofactors; a singular matrix gives its adjugate (scale lost, direction kept).
+M4 inverse(const M4& a) {
+  const auto& m = a.m;
+  M4 r;
+  auto& inv = r.m;
+  inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15] + m[9] * m[7] * m[14] + m[13] * m[6] * m[11] - m[13] * m[7] * m[10];
+  inv[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] + m[8] * m[6] * m[15] - m[8] * m[7] * m[14] - m[12] * m[6] * m[11] + m[12] * m[7] * m[10];
+  inv[8] = m[4] * m[9] * m[15] - m[4] * m[11] * m[13] - m[8] * m[5] * m[15] + m[8] * m[7] * m[13] + m[12] * m[5] * m[11] - m[12] * m[7] * m[9];
+  inv[12] = -m[4] * m[9] * m[14] + m[4] * m[10] * m[13] + m[8] * m[5] * m[14] - m[8] * m[6] * m[13] - m[12] * m[5] * m[10] + m[12] * m[6] * m[9];
+  inv[1] = -m[1] * m[10] * m[15] + m[1] * m[11] * m[14] + m[9] * m[2] * m[15] - m[9] * m[3] * m[14] - m[13] * m[2] * m[11] + m[13] * m[3] * m[10];
+  inv[5] = m[0] * m[10] * m[15] - m[0] * m[11] * m[14] - m[8] * m[2] * m[15] + m[8] * m[3] * m[14] + m[12] * m[2] * m[11] - m[12] * m[3] * m[10];
+  inv[9] = -m[0] * m[9] * m[15] + m[0] * m[11] * m[13] + m[8] * m[1] * m[15] - m[8] * m[3] * m[13] - m[12] * m[1] * m[11] + m[12] * m[3] * m[9];
+  inv[13] = m[0] * m[9] * m[14] - m[0] * m[10] * m[13] - m[8] * m[1] * m[14] + m[8] * m[2] * m[13] + m[12] * m[1] * m[10] - m[12] * m[2] * m[9];
+  inv[2] = m[1] * m[6] * m[15] - m[1] * m[7] * m[14] - m[5] * m[2] * m[15] + m[5] * m[3] * m[14] + m[13] * m[2] * m[7] - m[13] * m[3] * m[6];
+  inv[6] = -m[0] * m[6] * m[15] + m[0] * m[7] * m[14] + m[4] * m[2] * m[15] - m[4] * m[3] * m[14] - m[12] * m[2] * m[7] + m[12] * m[3] * m[6];
+  inv[10] = m[0] * m[5] * m[15] - m[0] * m[7] * m[13] - m[4] * m[1] * m[15] + m[4] * m[3] * m[13] + m[12] * m[1] * m[7] - m[12] * m[3] * m[5];
+  inv[14] = -m[0] * m[5] * m[14] + m[0] * m[6] * m[13] + m[4] * m[1] * m[14] - m[4] * m[2] * m[13] - m[12] * m[1] * m[6] + m[12] * m[2] * m[5];
+  inv[3] = -m[1] * m[6] * m[11] + m[1] * m[7] * m[10] + m[5] * m[2] * m[11] - m[5] * m[3] * m[10] - m[9] * m[2] * m[7] + m[9] * m[3] * m[6];
+  inv[7] = m[0] * m[6] * m[11] - m[0] * m[7] * m[10] - m[4] * m[2] * m[11] + m[4] * m[3] * m[10] + m[8] * m[2] * m[7] - m[8] * m[3] * m[6];
+  inv[11] = -m[0] * m[5] * m[11] + m[0] * m[7] * m[9] + m[4] * m[1] * m[11] - m[4] * m[3] * m[9] - m[8] * m[1] * m[7] + m[8] * m[3] * m[5];
+  inv[15] = m[0] * m[5] * m[10] - m[0] * m[6] * m[9] - m[4] * m[1] * m[10] + m[4] * m[2] * m[9] + m[8] * m[1] * m[6] - m[8] * m[2] * m[5];
+  const double det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
+  if (det != 0)
+    for (double& v : inv) v /= det;
+  return r;
+}
+
+double det3(const M4& a) {
+  return a.at(0, 0) * (a.at(1, 1) * a.at(2, 2) - a.at(1, 2) * a.at(2, 1)) - a.at(0, 1) * (a.at(1, 0) * a.at(2, 2) - a.at(1, 2) * a.at(2, 0)) +
+         a.at(0, 2) * (a.at(1, 0) * a.at(2, 1) - a.at(1, 1) * a.at(2, 0));
+}
+
+// Clip from camera with reversed Z (clip z in [0, 1]; here 1 at near, 0 at far).
+M4 projection(const scene::CameraStep& c, double aspect) {
+  M4 p;
+  const double n = c.near, f = c.far;
+  if (c.projection == schema::Projection::Perspective) {
+    const double t = 1.0 / std::tan(double(c.vertical_fov) / 2.0);
+    p.at(0, 0) = t / aspect;
+    p.at(1, 1) = t;
+    p.at(2, 2) = n / (f - n);
+    p.at(2, 3) = n * f / (f - n);
+    p.at(3, 2) = -1;
+  } else {
+    const double h = c.ortho_height;
+    p.at(0, 0) = 2.0 / (h * aspect);
+    p.at(1, 1) = 2.0 / h;
+    p.at(2, 2) = 1.0 / (f - n);
+    p.at(2, 3) = f / (f - n);
+    p.at(3, 3) = 1;
+  }
+  return p;
+}
+
+void put(float* dst, const M4& a) {
+  for (int i = 0; i < 16; ++i) dst[i] = float(a.m[size_t(i)]);
+}
+
+// The background must match the untouched binary16 backdrop, including nearest-even ties.
+uint16_t half_bits(float f) {
+  const uint32_t x = std::bit_cast<uint32_t>(std::min(std::fabs(f), 65504.0f)) | (std::bit_cast<uint32_t>(f) & 0x80000000u);
+  const uint32_t sign = (x >> 16) & 0x8000u;
+  const int e = int((x >> 23) & 0xFFu) - 112;
+  uint32_t m = x & 0x7FFFFFu, h;
+  if (e <= 0) {
+    if (e < -10) {
+      h = sign;
+    } else {
+      m |= 0x800000u;
+      const uint32_t shift = uint32_t(14 - e);
+      h = m >> shift;
+      const uint32_t rem = m & ((1u << shift) - 1u), halfway = 1u << (shift - 1u);
+      if (rem > halfway || (rem == halfway && (h & 1u))) h++;
+      h |= sign;
+    }
+  } else {
+    h = (uint32_t(e) << 10) | (m >> 13);
+    const uint32_t rem = m & 0x1FFFu;
+    if (rem > 0x1000u || (rem == 0x1000u && (h & 1u))) h++;
+    h |= sign;
+  }
+  return uint16_t(h);
+}
+
+float round_half(float f) {
+  const uint32_t h = half_bits(f);
+  const uint32_t s = uint32_t(h & 0x8000u) << 16, he = (h >> 10) & 0x1Fu, hm = h & 0x3FFu;
+  if (he == 0) {
+    const float v = float(hm) * 5.9604644775390625e-8f;
+    return s ? -v : v;
+  }
+  return std::bit_cast<float>(s | ((he + 112u) << 23) | (hm << 13));
+}
+
+double srgb_decode(double e) {
+  if (e < 0) return -srgb_decode(-e);
+  return e <= 0.04045 ? e / 12.92 : std::pow((e + 0.055) / 1.055, 2.4);
+}
+
+template <typename T>
+const T& at_step(const std::vector<T>& values, uint32_t step) {
+  return values[values.size() == 1 ? 0 : step];
+}
+
+// The model, its inverse transpose and its projection are shared by meshes and card planes.
+// A reflection in either the model or the camera reverses front faces.
+M4 transform(DrawRecord& r, const M4& view, const M4& pv, const scene::Mat4& matrix) {
+  const M4 model = of(matrix);
+  const M4 mvp = mul(pv, model);
+  put(r.mvp, mvp);
+  put(r.model, model);
+  const M4 inv = inverse(model);
+  for (int c = 0; c < 3; ++c)
+    for (int j = 0; j < 3; ++j) r.normal[c * 4 + j] = float(inv.at(c, j));
+  r.meta[1] = det3(mul(view, model)) < 0 ? 1u : 0u;
+  return mvp;
+}
+
+void normalized(float* dst, double x, double y, double z) {
+  const double len = std::sqrt(x * x + y * y + z * z);
+  if (len > 0) {
+    dst[0] = float(x / len);
+    dst[1] = float(y / len);
+    dst[2] = float(z / len);
+  }
+}
+
+StepUniforms lighting(const scene::Scene3& s, const scene::View& view, double exposure, uint32_t width, uint32_t height) {
+  StepUniforms u{};
+  u.size[0] = width;
+  u.size[1] = height;
+  u.band[1] = uint32_t(s.lights.size());
+  for (size_t c = 0; c < 3; ++c) {
+    u.env[c] = float(double(s.environment[c]) * exposure);
+    u.background[c] = round_half(float(srgb_decode(view.background[c])));
+  }
+  for (size_t l = 0; l < s.lights.size(); ++l) {
+    const auto& light = s.lights[l];
+    normalized(u.lightDir[l], light.direction[0], light.direction[1], light.direction[2]);
+    for (size_t c = 0; c < 3; ++c) u.lightE[l][c] = float(double(light.color[c]) * light.illuminance * exposure);
+  }
+  return u;
+}
+
+SlugShape outline(const scene::GeometryRef& ref, const ResourceFn& resources) {
+  std::span<const uint8_t> verbs;
+  std::span<const double> points;
+  std::vector<double> generated;
+  if (ref.kind == scene::GeometryRef::Kind::Generated) {
+    verbs = ref.path->verbs;
+    generated.reserve(2 * ref.path->points.size());
+    for (const auto& xy : ref.path->points) {
+      generated.push_back(xy[0]);
+      generated.push_back(xy[1]);
+    }
+    points = generated;
+  } else {
+    const auto bytes = resources ? resources(ref.hash) : std::span<const uint8_t>{};
+    if (bytes.empty()) throw std::invalid_argument("missing PathData " + ref.hash.hex());
+    flatbuffers::Verifier verifier(bytes.data(), bytes.size());
+    if (!verifier.VerifyBuffer<schema::PathData>(nullptr)) throw std::invalid_argument("invalid PathData " + ref.hash.hex());
+    const auto* path = flatbuffers::GetRoot<schema::PathData>(bytes.data());
+    if (path->verbs()) verbs = {path->verbs()->data(), path->verbs()->size()};
+    if (path->points()) points = {path->points()->data(), path->points()->size()};
+  }
+  // Match the cubic-to-quadratic tolerance: less than 1/16 pixel at 512 pixels across.
+  double lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY};
+  for (size_t i = 0; i + 1 < points.size(); i += 2)
+    for (size_t a = 0; a < 2; ++a) {
+      lo[a] = std::min(lo[a], points[i + a]);
+      hi[a] = std::max(hi[a], points[i + a]);
+    }
+  const double extent = std::max(hi[0] - lo[0], hi[1] - lo[1]);
+  return tier1::detail::build_slug(verbs, points, std::isfinite(extent) && extent > 0 ? extent / 8192 : 1.0);
+}
+
+// Append only nonempty quads but keep every entity and original ordinal: a fragment's key is
+// (draw, sub-element), not a pair of indices into the compacted card and glyph vectors.
+std::vector<uint32_t> pack_cards(PreparedView& p, const scene::Scene3& s, const ResourceFn& resources, SlugCache& shapes) {
+  std::map<const SlugShape*, std::pair<uint32_t, uint32_t>> placed;
+  std::vector<uint32_t> slots;
+  for (uint32_t c = 0; c < s.cards.size(); ++c) {
+    const auto& card = s.cards[c];
+    const auto& draws = card.content->draws;
+    if (draws.size() > 65535) throw std::invalid_argument("tier1.cards[" + std::to_string(c) + "]: more than 65535 draws");
+    slots.push_back(uint32_t(p.entities.size()));
+    PreparedView::Card pc{uint32_t(s.draws.size()) + c, uint32_t(p.glyphs.size()), 0};
+    for (uint32_t j = 0; j < draws.size(); ++j) {
+      const auto& d = draws[j];
+      p.entities.push_back(d.entity ? d.entity : card.entity);
+      std::shared_ptr<const SlugShape> shape;
+      try {
+        if (d.stroke || d.paint != scene::PaintKind::Solid) throw std::invalid_argument("cards require solid fills");
+        for (float v : {d.color[0], d.color[1], d.color[2], d.color[3], d.opacity})
+          if (!(v >= 0 && v <= 1)) throw std::invalid_argument("colour or opacity outside [0, 1]");
+        shape = shapes.get(d.geometry.hash, [&] { return outline(d.geometry, resources); });
+      } catch (const std::invalid_argument& e) {
+        throw std::invalid_argument("tier1.cards[" + std::to_string(c) + "].draws[" + std::to_string(j) + "]: " + e.what());
+      }
+      if (shape->empty()) continue;
+      const auto [it, fresh] = placed.try_emplace(shape.get(), uint32_t(p.curves.size() / 8), uint32_t(p.words.size()));
+      if (fresh) {
+        p.curves.insert(p.curves.end(), shape->curves.begin(), shape->curves.end());
+        p.words.insert(p.words.end(), shape->words.begin(), shape->words.end());
+      }
+      CardGlyph g{};
+      std::copy_n(d.transform.data(), 4, g.xf);
+      std::copy_n(d.transform.data() + 4, 2, g.xfe);
+      std::copy_n(shape->box, 4, g.box);  // padded after seeing every step's projection
+      std::copy_n(shape->band, 4, g.band);
+      for (size_t a = 0; a < 3; ++a) g.color[a] = float(srgb_decode(d.color[a]));
+      g.color[3] = d.color[3] * d.opacity;
+      g.loc[0] = it->second.first;
+      g.loc[1] = it->second.second;
+      g.loc[2] = shape->bands;
+      g.loc[3] = p.draw_count + uint32_t(s.cards.size()) + uint32_t(p.glyphs.size());
+      g.meta[0] = pc.draw;
+      g.meta[1] = j;
+      g.meta[2] = d.fill_rule == schema::FillRule::EvenOdd ? 1u : 0u;
+      p.glyphs.push_back(g);
+    }
+    pc.glyphs = uint32_t(p.glyphs.size()) - pc.first_glyph;
+    if (pc.glyphs) p.cards.push_back(pc);
+  }
+  return slots;
+}
+
+// The quad must cover the filter and sample offsets at every step. Measure 1.5 pixels
+// in path units using the least pixels per unit along either side of the projected box.
+double margin(const float b[4], const float m[6], const M4& t, uint32_t width, uint32_t height) {
+  double px[4][2];
+  for (int q = 0; q < 4; ++q) {
+    const double lx = (q == 1 || q == 2) ? b[2] : b[0], ly = q >= 2 ? b[3] : b[1];
+    const double x = m[0] * lx + m[2] * ly + m[4], y = m[1] * lx + m[3] * ly + m[5];
+    const double cw = t.at(3, 0) * x + t.at(3, 1) * y + t.at(3, 3);
+    if (!(cw > 0)) return 0;
+    px[q][0] = (t.at(0, 0) * x + t.at(0, 1) * y + t.at(0, 3)) / cw * 0.5 * width;
+    px[q][1] = (t.at(1, 0) * x + t.at(1, 1) * y + t.at(1, 3)) / cw * 0.5 * height;
+  }
+  double ppu = INFINITY;
+  if (b[2] > b[0]) ppu = std::min(ppu, std::hypot(px[1][0] - px[0][0], px[1][1] - px[0][1]) / (double(b[2]) - b[0]));
+  if (b[3] > b[1]) ppu = std::min(ppu, std::hypot(px[3][0] - px[0][0], px[3][1] - px[0][1]) / (double(b[3]) - b[1]));
+  return ppu > 0 && std::isfinite(ppu) ? 1.5 / ppu : 0;
+}
+
+void pad_box(float b[4], double need) {
+  const double limit = 0.5 * std::max(double(b[2]) - b[0], double(b[3]) - b[1]);
+  const double pad = need > 0 ? std::min(need, limit) : limit;
+  if (!std::isfinite(pad)) return;
+  b[0] = float(b[0] - pad);
+  b[1] = float(b[1] - pad);
+  b[2] = float(b[2] + pad);
+  b[3] = float(b[3] + pad);
+}
+
+void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& view, std::span<const uint32_t> slots,
+                   uint32_t width, uint32_t height) {
+  const double exposure = 1.0 / (1.2 * std::exp2(double(view.exposure_ev100)));
+  const double aspect = double(width) / height;
+  p.steps.assign(p.steps3d, lighting(s, view, exposure, width, height));
+  p.record_count = p.draw_count + uint32_t(s.cards.size()) + uint32_t(p.glyphs.size());
+  p.records.resize(size_t(p.steps3d) * p.record_count);
+  std::vector<double> margins(p.glyphs.size());
+  for (uint32_t k = 0; k < p.steps3d; ++k) {
+    const auto& cam = at_step(view.steps, k);
+    const M4 v = of(cam.view_from_world);
+    const M4 inv = inverse(v);
+    auto& u = p.steps[k];
+    for (int a = 0; a < 3; ++a) u.camPos[a] = float(inv.at(a, 3));
+    u.camPos[3] = cam.projection == schema::Projection::Perspective ? 1.0f : 0.0f;
+    normalized(u.camBack, inv.at(0, 2), inv.at(1, 2), inv.at(2, 2));
+    if (!p.draw_count) continue;  // an empty scene's sentinel camera has no projection
+
+    const M4 pv = mul(projection(cam, aspect), v);
+    auto* records = p.records.data() + size_t(k) * p.record_count;
+    for (uint32_t i = 0; i < s.draws.size(); ++i) {
+      const auto& d = s.draws[i];
+      auto& r = records[i];
+      transform(r, v, pv, at_step(d.model, k));
+      const auto& mat = d.material;
+      std::copy_n(mat.base_color.data(), 4, r.base);
+      for (size_t a = 0; a < 3; ++a) r.emission[a] = float(double(mat.emission[a]) * exposure);
+      r.emission[3] = mat.roughness;
+      r.params[0] = mat.metalness;
+      const bool display = d.domain == schema::RadiometricDomain::DisplayReferred;
+      r.meta[0] = (d.translucent ? kFlagTranslucent : 0u) | (display ? kFlagDisplay : 0u);
+      r.meta[2] = i;
+    }
+
+    // All glyphs of a card share its depth at a sample, so its layers tie exactly. Compose
+    // its double matrix once, also for the padding and all its glyphs' inverse maps.
+    size_t next = 0;
+    for (uint32_t c = 0; c < s.cards.size(); ++c) {
+      const auto& card = s.cards[c];
+      const auto draw = uint32_t(s.draws.size()) + c;
+      auto& r = records[draw];
+      const M4 clip = transform(r, v, pv, at_step(card.plane, k));
+      r.base[3] = 1;
+      r.emission[3] = 1;  // lit paper: roughness 1, no metal or emission
+      r.meta[0] = kFlagTranslucent | (card.domain == schema::RadiometricDomain::DisplayReferred ? kFlagDisplay : 0u);
+      r.meta[2] = slots[c];
+      r.meta[3] = p.draw_count + c;
+      const auto depth = detail::card_depth_plane(r.mvp, width, height);
+      std::memcpy(records[r.meta[3]].mvp, depth.data(), sizeof r.mvp);
+      const auto anchor = detail::card_anchor(r.mvp, width, height);
+      while (next < p.glyphs.size() && p.glyphs[next].meta[0] == draw) {
+        const auto& g = p.glyphs[next];
+        const auto& xf = card.content->draws[g.meta[1]].transform;
+        margins[next] = std::max(margins[next], margin(g.box, xf.data(), clip, width, height));
+        const auto rows = detail::card_glyph_map(clip.m.data(), xf.data(), width, height, anchor);
+        auto& map = records[g.loc[3]];
+        std::memcpy(map.mvp, rows[0].data(), sizeof map.mvp);
+        std::memcpy(map.model, rows[1].data(), sizeof map.model);
+        std::memcpy(map.normal, rows[2].data(), sizeof map.normal);
+        ++next;
+      }
+    }
+  }
+  for (size_t i = 0; i < margins.size(); ++i) pad_box(p.glyphs[i].box, margins[i]);
+}
+
+PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings,
+                     const ResourceFn& resources, SlugCache& shapes) {
+  const auto& s = *desc.scene3;
+  if (s.lights.size() > kMaxLights) throw std::invalid_argument("tier1.lights: more than 8 directional lights");
+  // The high 16 bits of a fragment key are the draw; 0xFFFFFFFF means no draw.
+  if (s.draws.size() + s.cards.size() > 65535) throw std::invalid_argument("tier1: more than 65535 mesh and card draws");
+  const auto width = settings.output_width, height = settings.output_height;
+  if (!width || !height) throw std::invalid_argument("view3d: empty output extent");
+  if (!s.cards.empty() && (width > 65536 || height > 65536)) throw std::invalid_argument("view3d: card anchor exceeds 16 bits");
+  PreparedView p;
+  p.steps3d = uint32_t(scene::scene3_steps(desc));
+  if (p.steps3d != 1 && p.steps3d != settings.shutter_steps) throw std::invalid_argument("view3d: shutter step count mismatch");
+  p.lights = uint32_t(s.lights.size());
+  p.draw_count = uint32_t(s.draws.size() + s.cards.size());
+  p.meshes.reserve(s.draws.size());
+  p.entities.reserve(s.draws.size());
+  p.double_sided.resize(p.draw_count, 1);
+  for (uint32_t i = 0; i < s.draws.size(); ++i) {
+    const auto& d = s.draws[i];
+    if (d.kind == scene::Draw3::Kind::Kernel)
+      throw std::invalid_argument("tier1.draws[" + std::to_string(i) + "]: engine.view3d does not support KernelGeometry");
+    p.meshes.push_back(d.mesh);
+    p.entities.push_back(d.entity);
+    p.double_sided[i] = d.double_sided;
+    (d.translucent ? p.translucent : p.opaque).push_back(i);
+  }
+  const auto slots = pack_cards(p, s, resources, shapes);
+  write_records(p, s, *desc.view, slots, width, height);
+  return p;
+}
+
+}  // namespace
+
+struct ShapeCache::Impl {
+  SlugCache shapes;
+  explicit Impl(std::uint64_t keep_frames) : shapes(keep_frames) {}
+};
+
+ShapeCache::ShapeCache(std::uint64_t keep_frames) : impl_(std::make_unique<Impl>(keep_frames)) {}
+ShapeCache::~ShapeCache() = default;
+
+PreparedView prepare_view(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings, const ResourceFn& resources) {
+  SlugCache shapes(0);
+  return prepare(desc, settings, resources, shapes);
+}
+
+PreparedView prepare_view(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings,
+                          const ResourceFn& resources, ShapeCache& cache) {
+  auto& shapes = cache.impl_->shapes;
+  // Retire the previous frame's cold entries here, even if that preparation threw.
+  shapes.evict();
+  shapes.next_frame();
+  return prepare(desc, settings, resources, shapes);
+}
+
+}  // namespace palladion::render::view3d

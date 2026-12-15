@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <thread>
 #include <fcntl.h>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -202,16 +203,14 @@ TEST(Child, LoseCompletionSignal) {
     ADD_FAILURE() << "a submission whose completion was never signalled completed";
 }
 
-// Runs this binary's test `filter` with PALLADION_GPU_CHILD=`child` (and `extra` set), its stderr to `log`; the status
-// waitpid gave, or -1 when it ran past `limit` (and was stopped, by its pid).
-int runChild(const std::string& filter, const std::string& child, const std::string& log,
-             std::chrono::seconds limit, const std::vector<std::string>& extra = {}) {
-    const std::string self = ::testing::internal::GetArgvs()[0];
-    std::vector<std::string> args = {self, "--gtest_filter=" + filter};
+// Runs `args` (its program first) with this process's environment less PALLADION_GPU_CHILD, plus `extra`, its stdout
+// and stderr to `log`; the status waitpid gave, -1 when it ran past `limit` (and was stopped, by its pid), -2 when it
+// did not start.
+int runProgram(std::vector<std::string> args, const std::string& log, std::chrono::seconds limit,
+               const std::vector<std::string>& extra) {
     std::vector<std::string> env;
     for (char** e = environ; *e; ++e)
         if (std::strncmp(*e, "PALLADION_GPU_CHILD=", 20) != 0) env.push_back(*e);
-    env.push_back("PALLADION_GPU_CHILD=" + child);
     for (const auto& x : extra) env.push_back(x);
     std::vector<char*> argv, envp;
     for (auto& a : args) argv.push_back(a.data());
@@ -223,7 +222,7 @@ int runChild(const std::string& filter, const std::string& child, const std::str
     posix_spawn_file_actions_addopen(&fa, 2, log.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
     posix_spawn_file_actions_adddup2(&fa, 2, 1);
     pid_t pid = 0;
-    const int rc = posix_spawn(&pid, self.c_str(), &fa, nullptr, argv.data(), envp.data());
+    const int rc = posix_spawn(&pid, args[0].c_str(), &fa, nullptr, argv.data(), envp.data());
     posix_spawn_file_actions_destroy(&fa);
     if (rc != 0) return -2;
     const auto until = Clock::now() + limit;
@@ -235,6 +234,14 @@ int runChild(const std::string& filter, const std::string& child, const std::str
     kill(pid, SIGKILL);
     waitpid(pid, &status, 0);
     return -1;
+}
+
+// Runs this binary's test `filter` with PALLADION_GPU_CHILD=`child` (and `extra` set), as runProgram.
+int runChild(const std::string& filter, const std::string& child, const std::string& log,
+             std::chrono::seconds limit, const std::vector<std::string>& extra = {}) {
+    std::vector<std::string> env = extra;
+    env.push_back("PALLADION_GPU_CHILD=" + child);
+    return runProgram({::testing::internal::GetArgvs()[0], "--gtest_filter=" + filter}, log, limit, env);
 }
 
 std::string scratchDir() {
@@ -462,23 +469,40 @@ TEST(Timestamps, ACommandBufferNeverCommittedIsNotReused) {
 }
 
 // The pipeline cache across processes: a child makes the battery's pipelines with a cache directory and reports its
-// hits and misses; the second child finds them all. On Metal only under API validation (shader validation
-// instruments pipelines, and an archive of instrumented ones does not load again: the script runs this case so).
+// hits and misses and what making them cost (testkit::CacheStats); the second child finds them all, and the third as
+// many as the second (a hit survives the second's rewrite of the cache). A fourth, run after the first, makes the same
+// pipelines with the cache off (PALLADION_GPU_CACHE_DIR empty): beside the first, what the cache costs a process that
+// misses, in its creations and in its close (where the cache is written). On Metal only under API validation (shader
+// validation instruments pipelines, and an archive of instrumented ones does not load again: the script runs this
+// case so).
 TEST(Child, MakePipelines) {
     const char* v = std::getenv("PALLADION_GPU_CHILD");
     if (!v || std::string(v) != "cache") GTEST_SKIP() << "run by PipelineCache.ReloadsAcrossProcesses";
     DeviceOptions o = testkit::options();
-    o.pipelineCache = std::getenv("PALLADION_GPU_CACHE_DIR");
+    const char* dir = std::getenv("PALLADION_GPU_CACHE_DIR");
+    o.pipelineCache = dir ? dir : "";
+    std::chrono::steady_clock::time_point closing;
     {
         PLD_GPU_OPEN(d, o);
+        const auto t0 = std::chrono::steady_clock::now();
         Kernels k(*d);
         for (const char* e : {"csWrite", "csScaleAdd"}) ASSERT_TRUE(k.compute(shaders::basics(), e));
         for (const char* e : {"csPointers", "csBump"}) ASSERT_TRUE(k.compute(shaders::forms(), e));
         ASSERT_TRUE(k.render(shaders::basics(), "vsFull", "fsValue", Format::R32Uint));
+        const double wallMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         const auto s = testkit::pipelineCacheStats(*d);
-        std::printf("pipeline-cache hits %llu misses %llu\n", (unsigned long long)s.hits, (unsigned long long)s.misses);
+        std::printf("pipeline-cache hits %llu misses %llu; wall %.2f ms; front ends %llu, %.2f ms; builds hit %llu, "
+                    "%.2f ms, missed %llu, %.2f ms; archive lookups %llu, %.2f ms; driver %.2f ms\n",
+                    (unsigned long long)s.hits, (unsigned long long)s.misses, wallMs, (unsigned long long)s.frontEnds,
+                    s.frontEndNs / 1e6, (unsigned long long)s.hitBuilds, s.hitBuildNs / 1e6,
+                    (unsigned long long)s.missBuilds, s.missBuildNs / 1e6, (unsigned long long)s.archiveLookups,
+                    s.archiveLookupNs / 1e6, s.driverNs / 1e6);
+        EXPECT_EQ(s.hitBuilds + s.missBuilds, 5u) << "one pipeline-state creation per pipeline";
         EXPECT_TRUE(testkit::noErrors(*d));
+        closing = std::chrono::steady_clock::now();
     }  // the cache is written as the device closes
+    std::printf("pipeline-cache close %.2f ms\n",
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - closing).count());
 }
 
 TEST(PipelineCache, ReloadsAcrossProcesses) {
@@ -494,11 +518,14 @@ TEST(PipelineCache, ReloadsAcrossProcesses) {
     const std::string dir = scratchDir() + "/pipeline-cache";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
-    uint64_t hits[2] = {}, misses[2] = {};
-    for (int run = 0; run < 2; ++run) {
+    // Runs 0 to 2 with the cache, in order; run 3, the cache off, comes after run 0 (so it finds what run 0 left in
+    // the system's own caches, as runs 1 and 2 do).
+    uint64_t hits[4] = {}, misses[4] = {};
+    std::string lines[4];
+    for (int run : {0, 3, 1, 2}) {
         const std::string log = scratchDir() + "/pipeline-cache-" + std::to_string(run) + ".log";
         const int status = runChild("Child.MakePipelines", "cache", log, std::chrono::seconds(120),
-                                    {"PALLADION_GPU_CACHE_DIR=" + dir});
+                                    {"PALLADION_GPU_CACHE_DIR=" + (run == 3 ? std::string() : dir)});
         const std::string out = slurp(log);
         ASSERT_TRUE(status >= 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0) << out;
         unsigned long long h = 0, m = 0;
@@ -506,16 +533,124 @@ TEST(PipelineCache, ReloadsAcrossProcesses) {
         ASSERT_NE(at, std::string::npos) << out;
         ASSERT_EQ(std::sscanf(out.c_str() + at, "pipeline-cache hits %llu misses %llu", &h, &m), 2) << out;
         hits[run] = h, misses[run] = m;
+        lines[run] = out.substr(at, out.find('\n', at) - at);
+        if (const size_t c = out.find("pipeline-cache close"); c != std::string::npos)
+            lines[run] += "; " + out.substr(c + 15, out.find('\n', c) - c - 15);
     }
-    std::printf("[gpu-battery] %s: pipeline cache, first process %llu hits %llu misses; second %llu hits %llu misses\n",
-                testkit::executor().c_str(), (unsigned long long)hits[0], (unsigned long long)misses[0],
-                (unsigned long long)hits[1], (unsigned long long)misses[1]);
+    for (int run = 0; run < 3; ++run) {
+        std::printf("[gpu-battery] %s: pipeline cache, process %d: %s\n", testkit::executor().c_str(), run + 1,
+                    lines[run].c_str());
+        if (run == 0)
+            std::printf("[gpu-battery] %s: pipeline cache off, beside process 1 (run after it): %s\n",
+                        testkit::executor().c_str(), lines[3].c_str());
+    }
+    EXPECT_EQ(hits[3], 0u) << "a process with the cache off found pipelines in it";
     if (hits[0] + misses[0] + hits[1] + misses[1] == 0)
         GTEST_SKIP() << "the driver reports no pipeline creation feedback (VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT)";
     EXPECT_GT(misses[0], 0u);
     EXPECT_GT(hits[1], 0u) << "the second process found nothing the first one cached";
     EXPECT_EQ(misses[1], 0u);
+    EXPECT_EQ(hits[2], hits[1]) << "the third process found fewer than the second: a hit did not survive the rewrite";
+    EXPECT_EQ(misses[2], 0u);
     std::filesystem::remove_all(dir);
+}
+
+// What archive serialisation leaves in Apple's cache. Each serialisation leaves a gpuarchiver-<hex> staging folder that
+// nothing reclaims (the mini, run 20261213-003422: one per process, the all-hit one included), so the device serialises
+// only after a miss. The archive child (archive_child.cpp, a bundle identifier of its own) closes its device after one
+// pipeline; its folder of Apple's com.apple.gpuarchiver is counted before it runs, after a first process (no archive: a
+// miss, serialised) and after a second (the archive loaded: a hit, nothing serialised, so no new folder). Counts only,
+// printed and recorded: nothing there is removed, and no path is printed. Metal only, and not under shader validation
+// (the cache is off there; the script runs the PipelineCache cases under the debug layer alone).
+TEST(PipelineCache, ASerialiseInAPrivateCacheFolderIsCounted) {
+#if !defined(__APPLE__)
+    GTEST_SKIP() << "Metal's archive";
+#else
+    if (std::getenv("PALLADION_GPU_CHILD")) GTEST_SKIP() << "in a child";
+    if (testkit::executor() != "metal") GTEST_SKIP() << "Metal's archive";
+    if (std::getenv("MTL_SHADER_VALIDATION") && std::string(std::getenv("MTL_SHADER_VALIDATION")) == "1")
+        GTEST_SKIP() << "Metal's cache is off under shader validation; the script runs this case under API validation";
+    const std::filesystem::path child =
+        std::filesystem::path(::testing::internal::GetArgvs()[0]).parent_path() / "pld-gpu-archive-child";
+    ASSERT_TRUE(std::filesystem::exists(child)) << "the archive child is built beside this binary";
+    char root[1024] = {};
+    ASSERT_GT(confstr(_CS_DARWIN_USER_CACHE_DIR, root, sizeof root), 0u) << "no user cache directory";
+    const std::filesystem::path folder =
+        std::filesystem::path(root) / "org.palladion.gpu-archive-child" / "com.apple.gpuarchiver";
+    const auto count = [&] {
+        uint64_t n = 0;
+        std::error_code ec;
+        for (const auto& e : std::filesystem::directory_iterator(folder, ec))
+            n += e.is_directory() && e.path().filename().string().rfind("gpuarchiver-", 0) == 0;
+        return n;
+    };
+    const std::string dir = scratchDir() + "/archive-count";
+    std::filesystem::remove_all(dir);  // the case's own scratch directory, not Apple's
+    std::filesystem::create_directories(dir);
+    uint64_t counts[3] = {count(), 0, 0};
+    std::string lines[2];
+    for (int run = 0; run < 2; ++run) {
+        const std::string log = scratchDir() + "/archive-count-" + std::to_string(run) + ".log";
+        const int status = runProgram({child.string(), dir}, log, std::chrono::seconds(120), {});
+        const std::string out = slurp(log);
+        ASSERT_TRUE(status >= 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0) << out;
+        const size_t at = out.find("archive child: ");
+        ASSERT_NE(at, std::string::npos) << out;
+        lines[run] = out.substr(at, out.find('\n', at) - at);
+        counts[run + 1] = count();
+    }
+    std::printf("[gpu-battery] %s: Apple's gpuarchiver folders in the archive child's own cache folder: %llu before, "
+                "%llu after a first process (%s), %llu after a second (%s)\n",
+                testkit::executor().c_str(), (unsigned long long)counts[0], (unsigned long long)counts[1],
+                lines[0].c_str(), (unsigned long long)counts[2], lines[1].c_str());
+    RecordProperty("gpuarchiver_folders_added_by_two_processes", int(counts[2] - counts[0]));
+    EXPECT_EQ(counts[2], counts[1]) << "the all-hit process serialised its archive";
+    EXPECT_NE(lines[1].find("misses 0"), std::string::npos) << "the second process missed: " << lines[1];
+    std::filesystem::remove_all(dir);
+#endif
+}
+
+// What warming costs on this executor, untimed and indicative (the plan's pipeline-cost item): the same compute
+// pipelines made on a fresh device with no cache from one thread, then on another fresh device from four threads at
+// once (each thread the whole set, so four threads ask for every module together), with the wall time and the timers'
+// figures. On Metal a module's library is compiled once per device whatever the threads asking (MtlBackend::library):
+// the front ends equal the distinct modules. Vulkan makes a shader module for each pipeline: there they equal the
+// creations. Creation only; nothing is submitted.
+TEST(PipelineCost, WarmedFromOneThreadAndFromFour) {
+    struct Want {
+        std::shared_ptr<const ShaderModule> m;
+        const char* entry;
+    };
+    const std::vector<Want> set = {{shaders::basics(), "csWrite"},      {shaders::basics(), "csScaleAdd"},
+                                   {shaders::forms(), "csPointers"},    {shaders::forms(), "csBump"},
+                                   {shaders::differential(), "csMix"}, {shaders::differential(), "csArgs"}};
+    const uint64_t modules = 3;
+    for (uint32_t threads : {1u, 4u}) {
+        PLD_GPU_OPEN(d, testkit::options());  // no pipeline cache
+        std::atomic<uint64_t> made{0};
+        const auto t0 = std::chrono::steady_clock::now();
+        std::vector<std::thread> ts;
+        for (uint32_t t = 0; t < threads; ++t)
+            ts.emplace_back([&] {
+                for (const Want& w : set) made += bool(d->computePipeline({w.m, w.entry, w.entry}));
+            });
+        for (std::thread& t : ts) t.join();
+        const double wallMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        const auto s = testkit::pipelineCacheStats(*d);
+        std::printf("[gpu-battery] %s: pipelines warmed from %u thread(s), %llu made: wall %.2f ms; front ends %llu, "
+                    "%.2f ms; builds %llu, %.2f ms; driver %.2f ms\n",
+                    testkit::executor().c_str(), threads, (unsigned long long)made.load(), wallMs,
+                    (unsigned long long)s.frontEnds, s.frontEndNs / 1e6, (unsigned long long)(s.hitBuilds + s.missBuilds),
+                    (s.hitBuildNs + s.missBuildNs) / 1e6, s.driverNs / 1e6);
+        const uint64_t want = uint64_t(threads) * set.size();
+        EXPECT_EQ(made.load(), want);
+        EXPECT_EQ(s.hitBuilds + s.missBuilds, want);
+        if (testkit::executor() == "metal")
+            EXPECT_EQ(s.frontEnds, modules) << "a module's library compiled more than once on one device";
+        else if (testkit::executor().rfind("trace", 0) != 0)
+            EXPECT_EQ(s.frontEnds, want) << "a shader module made for each pipeline";
+        EXPECT_TRUE(testkit::noErrors(*d));
+    }
 }
 
 }  // namespace

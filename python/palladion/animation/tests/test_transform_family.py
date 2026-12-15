@@ -39,23 +39,28 @@ def _slots(pld_ir, tmp_path):
     def drawn(frame: int) -> list:
         fr = ev.frames[frame]
         top = [n for n in nodes if n["parent"] == 0 and fr[str(n["id"])]["visible"]]
-        top.sort(key=lambda n: float.fromhex(fr[str(n["id"])]["properties"]["z_index"][0]))
+        top.sort(key=lambda n: golden.paint_key(fr[str(n["id"])]))
         return [n.get("key") for n in top]
 
     return drawn
 
 
-def test_the_family_morph_draws_in_the_sources_slot(pld_ir, tmp_path) -> None:
+def test_the_family_morph_draws_above_what_was_on_screen(pld_ir, tmp_path) -> None:
+    """The transform's group (a `VGroup` of the two, not the one on the scene) is new to the
+    scene, so Manim's play adds it at the top, its members with it (C3 AD17's release fact
+    L3): the pinned Manim draws `under, over` then the morphing members at frames 1, 15 and 29
+    (docs/doperpowers/ledgers/2026-12-12-p1-c3-v3-lift/family_slot.out)."""
     drawn = _slots(pld_ir, tmp_path)
     assert drawn(0) == ["under", "a0", "a1", "over"]
     for k in (1, 15, 30):
-        assert drawn(k) == ["under", "m.morph", "over"], k
+        assert drawn(k) == ["under", "over", "m.morph"], k
     assert set(drawn(31)) == {"under", "b0", "b1", "b2", "over"}
 
 
-def test_the_target_family_takes_the_slot_in_its_own_order(pld_ir, tmp_path) -> None:
+def test_the_target_family_comes_on_above_in_its_own_order(pld_ir, tmp_path) -> None:
+    """After the play: `under, over, b0, b1, b2` (the same run)."""
     drawn = _slots(pld_ir, tmp_path)
-    assert drawn(31) == ["under", "b0", "b1", "b2", "over"]
+    assert drawn(31) == ["under", "over", "b0", "b1", "b2"]
 
 
 def test_a_faded_copy_whose_fill_and_stroke_keep_no_one_ratio_is_refused(pld_ir, tmp_path) -> None:
@@ -183,7 +188,8 @@ def test_a_family_of_scene_objects_in_two_bands_is_refused_and_one_band_beside_a
         _straddled(2, 0).to_wire()
     ev = golden.Evaluated(pld_ir, _straddled(0, 0), tmp_path)
     for k in (1, 15, 30):
-        assert ev.prop("m.morph", "z_index", k)[0] < ev.prop("over", "z_index", k)[0], k
+        assert (ev.prop("m.morph", "z_index", k)[0], ev.prop("m.morph", "paint_rank", k)[0]) \
+            < (ev.prop("over", "z_index", k)[0], ev.prop("over", "paint_rank", k)[0]), k
 
 
 def _interleaved(between: bool, faded: bool = False):
