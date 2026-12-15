@@ -129,12 +129,20 @@ Oracle* oracle() {
   static bool tried = false;
   if (!tried) {
     tried = true;
+    // The reference is today's Prepass on the same physical device, always: there is no other (no determinism
+    // fallback), so an oracle that cannot open fails the run. The trace device runs no kernel and compares nothing.
     const std::string ex = tk::executor();
     if (ex.rfind("trace", 0) != 0) {
       std::string why;
       o = Oracle::open(ex, tk::options().validation, why);
       if (!o) ADD_FAILURE() << "the oracle: " << why;
+      std::printf("{\"reference\": \"%s\", \"executor\": \"%s\"}\n",
+                  o ? "today's Prepass (cpp/rhi) on the same device" : "none: the oracle did not open (a failure)",
+                  ex.c_str());
+    } else {
+      std::printf("{\"reference\": \"none: the trace device runs no kernel\", \"executor\": \"%s\"}\n", ex.c_str());
     }
+    std::fflush(stdout);
   }
   return o.get();
 }
