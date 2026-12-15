@@ -279,7 +279,8 @@ struct InstanceContext {
   /// plan, so no production path pays for it.
   bool time_each_dispatch = false;
   /// Test-only: the over-count check. `record` counts the dispatches each record call of a pass with a Cost makes and
-  /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches). Off by
+  /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches). It covers
+  /// direct and indirect gpu::PassEncoder calls, not dispatches issued through the raw native() encoder. Off by
   /// default; it enters no key and no plan, and production counts nothing.
   bool count_dispatches = false;
 };

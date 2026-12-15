@@ -1424,5 +1424,100 @@ TEST(OrderKey, AShapeParameterChangesIt) {
   EXPECT_NE(canonical(a).shape.hash, canonical(b).shape.hash);
 }
 
+
+// ---- Cost provenance (exec.h, Cost::Provenance) and the guard over a plan (Plan::provisional_costs) ---------------
+
+/// fill -> t.tint -> encode, t.tint's implementation replaced by a regional one whose one pass carries `cost` (none:
+/// no Cost), on `cls` under `tuning`: the world, the plan and an instance of it.
+struct Costed {
+  std::unique_ptr<World> w;
+  Graph g;
+  ResolvedPreset pr;
+  Planned p;
+  std::unique_ptr<FixedResolver> res;
+  Instantiated in;
+  Costed(DeviceClass cls, std::optional<Cost> cost, const std::vector<std::pair<std::string, std::uint64_t>>& tuning = {}) {
+    ExecOptions o;
+    o.replace = [cost](const std::string& kind) -> std::optional<Implementation> {
+      if (kind != "t.tint") return std::nullopt;
+      Implementation i = impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, [cost](std::span<const NodeShape>, const PlanContext&) {
+        Fragment f;
+        f.passes = {pass("tint", gpu::PassKind::Compute,
+                         {use(SlotRef::input(0), gpu::Access::Read, gpu::kStageCompute),
+                          use(SlotRef::output(), gpu::Access::Write, gpu::kStageCompute)})};
+        f.passes[0].cost = cost;
+        return f;
+      });
+      i.exec.regional = true;
+      return i;
+    };
+    w = std::make_unique<World>(false, cls, o);
+    g = chain(*w->snapshot(), {{"t.tint", tint(0.1f)}});
+    pr = w->preset(tuning);
+    p = plan_of(g, pr, w->r);
+    if (!p.plan) return;
+    res = std::make_unique<FixedResolver>(w->td->device(), Answer::Keep);
+    in = instantiate(w->context(g, p.canonical, *p.plan, pr, *res));
+  }
+  std::uint32_t tint_node() const { return node_of(p, "t.tint"); }
+  /// The guard's entries for t.tint's node.
+  std::vector<ProvisionalCost> tint_entries() const {
+    std::vector<ProvisionalCost> out;
+    for (const ProvisionalCost& c : p.plan->provisional_costs())
+      if (c.node == tint_node()) out.push_back(c);
+    return out;
+  }
+};
+
+Cost tint_cost(Cost::Provenance prov) {
+  Cost c{1'000'000, 1'000'000, {}};  // 1 us and 1 us a row
+  c.provenance = prov;
+  return c;
+}
+
+// The guard lists each (node, implementation, pass) whose lowered Cost is provisional, on a class that holds the bound:
+// a planted provisional pass is listed, and once its declaration claims Calibrated it is not. The other nodes' passes
+// (the test kinds' placeholder Costs, provisional) are listed either way.
+TEST(CostProvenance, AProvisionalPassIsListedAndACalibratedOneIsNot) {
+  const Costed provisional(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Provisional));
+  const Costed calibrated(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Calibrated));
+  ASSERT_TRUE(provisional.p.plan && calibrated.p.plan) << provisional.p.error << calibrated.p.error;
+  const std::vector<ProvisionalCost> listed = provisional.tint_entries();
+  ASSERT_EQ(listed.size(), 1u);
+  EXPECT_EQ(listed[0], (ProvisionalCost{provisional.tint_node(), "t.tint", false, 0, "tint"}));
+  EXPECT_TRUE(calibrated.tint_entries().empty());
+  EXPECT_EQ(provisional.p.plan->provisional_costs().size(), calibrated.p.plan->provisional_costs().size() + 1);
+  EXPECT_FALSE(calibrated.p.plan->provisional_costs().empty()) << "fill's and encode's placeholders are provisional";
+  // vulkan_core holds the bound only where dispatch_ns is set.
+  const Costed free(DeviceClass::VulkanCore, tint_cost(Cost::Provenance::Provisional));
+  ASSERT_TRUE(free.p.plan) << free.p.error;
+  EXPECT_TRUE(free.p.plan->provisional_costs().empty());
+  const Costed bounded(DeviceClass::VulkanCore, tint_cost(Cost::Provenance::Provisional), {{"dispatch_ns", 1'000'000}});
+  ASSERT_TRUE(bounded.p.plan) << bounded.p.error;
+  EXPECT_EQ(bounded.tint_entries().size(), 1u);
+}
+
+// Lowering treats the two alike: provenance is in no print or hash, and cuts nothing differently (here t.tint, 1 us
+// and 1 us a row over 64 rows, cut by rows under 20 us on apple_tile).
+TEST(CostProvenance, ProvenanceMovesNoPrintHashOrCut) {
+  const Costed provisional(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Provisional), {{"dispatch_ns", 20'000}});
+  const Costed calibrated(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Calibrated), {{"dispatch_ns", 20'000}});
+  ASSERT_TRUE(provisional.p.plan && calibrated.p.plan);
+  EXPECT_EQ(provisional.p.plan->print(), calibrated.p.plan->print());
+  EXPECT_EQ(provisional.p.plan->hash(), calibrated.p.plan->hash());
+  ASSERT_TRUE(provisional.in.instance && calibrated.in.instance) << provisional.in.error << calibrated.in.error;
+  EXPECT_EQ(provisional.in.instance->print(), calibrated.in.instance->print());
+  EXPECT_FALSE(provisional.in.instance->units.back().runs.empty()) << "t.tint is cut by rows";
+}
+
+// A missing Cost is still refused by name on a class that holds the bound; provenance is no way around it.
+TEST(CostProvenance, AMissingCostIsStillRefused) {
+  const Costed none(DeviceClass::AppleTile, std::nullopt);
+  EXPECT_FALSE(none.p.plan);
+  ASSERT_TRUE(none.p.refusal);
+  EXPECT_EQ(none.p.refusal->kind, Refusal::Kind::Defect);
+  EXPECT_NE(none.p.error.find("is a compute dispatch with no estimate (Cost)"), std::string::npos) << none.p.error;
+}
+
 }  // namespace
 }  // namespace palladion::graph
