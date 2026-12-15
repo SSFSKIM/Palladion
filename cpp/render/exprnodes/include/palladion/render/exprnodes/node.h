@@ -49,6 +49,10 @@ struct Options {
   const char* id = nullptr;
   /// Test-only: called by `record` before each dispatch, with what reaches the encoder.
   std::function<void(Pass pass, const Rect& rect, const ExprPush& push)> observe;
+  /// Test-only: `record` makes only the dispatch of this index among each chunk's rectangles (none where it has fewer),
+  /// so each dispatch of a call that makes several is timed as a call of its own (per-dispatch intervals for N3's
+  /// bound check). The products are then partial: for timing alone.
+  std::optional<std::uint32_t> only_rect;
 };
 
 /// The Tape evaluator, registered with the engine. On a registry holding the kind (register_kind); registers

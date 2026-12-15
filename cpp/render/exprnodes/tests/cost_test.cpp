@@ -105,8 +105,8 @@ TEST(ExprCut, TheDeclarationIsTheEstimateN3Reads) {
   // The fixture forcing the finest chunk: one unit within the bound, two over it.
   const Coefficients f = finest_fixture(1000);
   for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
-    EXPECT_LE(estimate_ps(p, f, counts, l, 1), 1000u * 1000u);
-    EXPECT_GT(estimate_ps(p, f, counts, l, 2), 1000u * 1000u);
+    EXPECT_LE(single_ps(p, f, counts, l, 1), 1000u * 1000u);
+    EXPECT_GT(single_ps(p, f, counts, l, 2), 1000u * 1000u);
   }
 }
 

@@ -73,8 +73,10 @@ TEST(ExprLoops, AnInvariantUpdateLoopIsChargedEveryTrip) {
     const std::uint64_t e = extent(Pass::Evaluate, l);
     EXPECT_GT(estimate_ps(Pass::Evaluate, c, hi, l, 1), estimate_ps(Pass::Evaluate, c, lo, l, 1));
     EXPECT_GT(estimate_ps(Pass::Evaluate, c, hi, l, e), estimate_ps(Pass::Evaluate, c, lo, l, e));
-    // The whole pass at 1024^2 is far over apple_tile's bound, so the lowering must cut it (or refuse it).
-    EXPECT_GT(estimate_ps(Pass::Evaluate, c, hi, l, e), graph::kAppleTileDispatchNs * 1000);
+    EXPECT_GT(single_ps(Pass::Evaluate, c, hi, l, 1), single_ps(Pass::Evaluate, c, lo, l, 1));
+    // The whole pass at 1024^2 is far over apple_tile's bound in one dispatch, so the lowering must cut it (or refuse
+    // it).
+    EXPECT_GT(single_ps(Pass::Evaluate, c, hi, l, e), graph::kAppleTileDispatchNs * 1000);
   }
 }
 
@@ -167,7 +169,7 @@ TEST(ExprLoops, TheSeamScanIsChargedByTheGridsLength) {
   // 2 x 2,000,000: 31,251 seam words; the whole flags pass is estimated over the bound, so it is cut.
   const StreamsLayout l = streams_layout(2, 2'000'000, 1);
   EXPECT_EQ(l.seam_words, 31'251u);
-  EXPECT_GT(estimate_ps(Pass::Flags, c, counts_of(l, 1), l, extent(Pass::Flags, l)), graph::kAppleTileDispatchNs * 1000);
+  EXPECT_GT(single_ps(Pass::Flags, c, counts_of(l, 1), l, extent(Pass::Flags, l)), graph::kAppleTileDispatchNs * 1000);
 }
 
 }  // namespace
