@@ -336,6 +336,9 @@ TEST(CalibrateIo, AFailedWriteLeavesTheArtifactIncomplete) {
   EXPECT_NE(e.find("an earlier write failed"), std::string::npos) << e;
   EXPECT_FALSE(w.close(&e));
   EXPECT_FALSE(read_calibration_artifact(f.path));
+  // An open that is refused opens nothing, so the failure stays the writer's answer.
+  EXPECT_FALSE(w.open(f.path + ".missing/artifact.txt", calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile), &e));
+  EXPECT_TRUE(w.failed());
   // The failure was that artifact's: the same writer opened on a new one writes it whole.
   const TempFile g;
   ASSERT_TRUE(w.open(g.path, calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile), &e)) << e;
