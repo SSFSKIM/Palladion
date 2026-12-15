@@ -1284,8 +1284,12 @@ class LayoutPose:
 
 
 class Surface(Node):
-    """A lit surface: `fn(u, v) -> (x, y, z)` traced to ExprIR over a grid, or a
-    mesh (positions n x 3, indices m x 3) as a resource."""
+    """A lit surface: `fn(u, v) -> (x, y, z)` traced to ExprIR over a grid of `samples`
+    (grid vertices along u and along v, at least 2 each way: `samples - 1` faces, which is
+    what Manim's `Surface(resolution=)` and the SDK's `ParametricSurface(resolution=)`
+    count), or a mesh (positions n x 3, indices m x 3) as a resource. `resolution=` is
+    taken as `samples=` with a warning (SURFACE_RESOLUTION_KEYWORD): that name counts faces
+    everywhere else."""
 
     KIND = fb.NodeKind.Surface
     base_color = Prop(P.BaseColor, 3)
@@ -1294,7 +1298,13 @@ class Surface(Node):
     emission = Prop(P.Emission, 3)
 
     def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
-                 resolution=(32, 32), positions=None, indices=None, double_sided: bool = False, **kw):
+                 samples=None, positions=None, indices=None, double_sided: bool = False, resolution=None, **kw):
+        if resolution is not None:
+            if samples is not None:
+                raise TypeError("Surface: give samples= (grid vertices along u and v) alone; resolution= is its "
+                                "old name")
+            samples = resolution
+            _warn_resolution_keyword(resolution)
         super().__init__(*children, **kw)
         self.double_sided = bool(double_sided)
         if fn is not None:
@@ -1303,11 +1313,64 @@ class Surface(Node):
                 raise ValueError("a surface has 3 components")
             self.u_range = (float(u_range[0]), float(u_range[1]))
             self.v_range = (float(v_range[0]), float(v_range[1]))
-            self.resolution = (int(resolution[0]), int(resolution[1]))
+            self.samples = surface_counts((32, 32) if samples is None else samples, 2, "samples")
             self.mesh = None
         else:
             self.mesh = (_array(positions, np.float64, "positions").reshape(-1),
                          _array(indices, np.uint32, "indices").reshape(-1))
+
+
+class SurfaceKeywordWarning(UserWarning):
+    """SURFACE_RESOLUTION_KEYWORD (a registered warning code, cpp/ir/diagnostics/), at the
+    author's line."""
+
+    def __init__(self, message: str):
+        self.code = "SURFACE_RESOLUTION_KEYWORD"
+        super().__init__(f"{self.code}: {message}")
+
+
+def _warn_resolution_keyword(resolution) -> None:
+    import warnings
+
+    from palladion.ir.diagnostics import registry
+
+    file, line = call_site()
+    fix = registry()["SURFACE_RESOLUTION_KEYWORD"].fix
+    warnings.warn_explicit(SurfaceKeywordWarning(
+        f"Surface(resolution={resolution!r}) on the core node counts samples (grid vertices), not Manim's faces. "
+        f"Fix: {fix}"), SurfaceKeywordWarning, file, line)
+
+
+def surface_counts(value, least: int, keyword: str, *, written: str | None = None) -> tuple[int, int]:
+    """`value` (a whole number, or a pair of them: along u, along v) as two counts of at least
+    `least`, else SURFACE_RESOLUTION_INVALID at the author's line, naming `keyword` as
+    `written` (the call as the author wrote it) has it."""
+    from palladion.ir.diagnostics import DiagnosticError
+
+    written = written or f"Surface({keyword}={value!r})"
+    unit = "faces" if least == 1 else "samples"
+    pair = (value, value) if isinstance(value, (int, np.integer)) and not isinstance(value, bool) else value
+    try:
+        nu, nv = pair
+    except (TypeError, ValueError):
+        nu = nv = None
+    out = []
+    for name, n in (("u", nu), ("v", nv)):
+        if isinstance(n, bool) or not isinstance(n, (int, np.integer)):
+            file, line = call_site()
+            raise DiagnosticError("SURFACE_RESOLUTION_INVALID", f"{written}: {keyword} is a whole number of {unit}, "
+                                  f"or a pair of them along u and v, not {value!r}.", file, line)
+        if n < least:
+            file, line = call_site()
+            fixed = (least, nv) if name == "u" else (nu, least)
+            manim = (" Manim's Surface draws nothing with no face along a direction, and here a surface has at "
+                     "least one each way: give it one, or leave the surface out of the scene."
+                     if least == 1 and n == 0 else "")
+            raise DiagnosticError("SURFACE_RESOLUTION_INVALID", f"{written}: {n} {unit} along {name}, and a surface "
+                                  f"has at least {least} each way: write {keyword}=({fixed[0]}, {fixed[1]}).{manim}",
+                                  file, line)
+        out.append(int(n))
+    return out[0], out[1]
 
 
 class Camera(Node):
@@ -1347,5 +1410,6 @@ def _text(source) -> str:
 
 
 __all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "Morph", "Dash", "ParametricCurve", "SampledCurve", "Text",
-           "Equation", "TextStyle", "Glyph", "Tracker", "Flex", "Grid", "GridTrack", "LayoutPose", "Surface", "Camera",
+           "Equation", "TextStyle", "Glyph", "Tracker", "Flex", "Grid", "GridTrack", "LayoutPose", "Surface",
+           "SurfaceKeywordWarning", "Camera",
            "Light", "FROM_CURRENT", "Clip", "Prop", "ReadTarget"]
