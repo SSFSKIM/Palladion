@@ -98,7 +98,7 @@ def generate(old, out, perturb=None):
     if perturb == "S":
         seam = replace(seam, "    gExpr.outw[gExpr.job[kJobOutS] + step * words + grp.x] = word;\n",
                        "    gExpr.outw[gExpr.job[kJobOutS] + step * words + grp.x] = (step == 0u && grp.x == 0u) ? (word | 16u) : word;\n")
-    prefix = "exprnodes_" if perturb is None else f"exprnodes_{perturb}_"
+    prefix = "exprnodes_" if perturb is None else f"exprnodes_{perturb.lower()}_"
     emit(prefix + "interp.slang", interp)
     emit(prefix + "seam.slang", seam)
 

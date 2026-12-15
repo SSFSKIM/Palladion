@@ -15,12 +15,13 @@ pld_gpu_shader_library(pld_exprnodes_shaders NAMESPACE palladion::render::exprno
 # regions A, F, I and S (bind.py's --perturb).
 set(_controls "")
 foreach(p A F I S)
+  string(TOLOWER "${p}" _l)  # a module's file stem is a lower-case C++ identifier
   set(_dir "${CMAKE_CURRENT_BINARY_DIR}/controls/${p}")
   add_custom_command(
-    OUTPUT "${_dir}/exprnodes_${p}_interp.slang" "${_dir}/exprnodes_${p}_seam.slang"
+    OUTPUT "${_dir}/exprnodes_${_l}_interp.slang" "${_dir}/exprnodes_${_l}_seam.slang"
     COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_dir}" --perturb ${p}
     DEPENDS ${_sources} bind.py VERBATIM)
-  list(APPEND _controls "${_dir}/exprnodes_${p}_interp.slang" "${_dir}/exprnodes_${p}_seam.slang")
+  list(APPEND _controls "${_dir}/exprnodes_${_l}_interp.slang" "${_dir}/exprnodes_${_l}_seam.slang")
 endforeach()
 pld_gpu_shader_library(pld_exprnodes_control_shaders NAMESPACE palladion::render::exprnodes::controls
   SOURCES ${_controls})

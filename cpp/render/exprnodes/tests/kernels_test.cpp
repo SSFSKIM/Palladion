@@ -23,8 +23,8 @@ TEST(ExprModules, EveryEntryTakesTheFiftySixByteBlockAndSixtyFourThreads) {
   const std::vector<std::string> seam = {"exprSeamDecide", "exprSeamCopy"};
   const std::vector<std::pair<std::shared_ptr<const gpu::ShaderModule>, std::vector<std::string>>> modules = {
       {shaders::exprnodes_interp(), interp}, {shaders::exprnodes_seam(), seam},
-      {controls::exprnodes_A_interp(), interp}, {controls::exprnodes_F_interp(), interp},
-      {controls::exprnodes_I_interp(), interp}, {controls::exprnodes_S_seam(), seam}};
+      {controls::exprnodes_a_interp(), interp}, {controls::exprnodes_f_interp(), interp},
+      {controls::exprnodes_i_interp(), interp}, {controls::exprnodes_s_seam(), seam}};
   for (const auto& [m, entries] : modules) {
     // Compiled as today's are: without the noContract mark (identity with today's needs today's contraction).
     EXPECT_FALSE(m->noContract) << m->id;

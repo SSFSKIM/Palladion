@@ -493,10 +493,10 @@ TEST_F(Check, EachNegativeControlFailsItsOwnRegionOnly) {
   const struct {
     char region;
     std::shared_ptr<const gpu::ShaderModule> interp, seam;
-  } controls[] = {{'A', controls::exprnodes_A_interp(), controls::exprnodes_A_seam()},
-                  {'F', controls::exprnodes_F_interp(), controls::exprnodes_F_seam()},
-                  {'I', controls::exprnodes_I_interp(), controls::exprnodes_I_seam()},
-                  {'S', controls::exprnodes_S_interp(), controls::exprnodes_S_seam()}};
+  } controls[] = {{'A', controls::exprnodes_a_interp(), controls::exprnodes_a_seam()},
+                  {'F', controls::exprnodes_f_interp(), controls::exprnodes_f_seam()},
+                  {'I', controls::exprnodes_i_interp(), controls::exprnodes_i_seam()},
+                  {'S', controls::exprnodes_s_interp(), controls::exprnodes_s_seam()}};
   for (const auto& c : controls) {
     Options o;
     o.interp = c.interp;
