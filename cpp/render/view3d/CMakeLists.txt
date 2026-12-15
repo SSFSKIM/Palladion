@@ -34,3 +34,6 @@ add_test(NAME pld_view3d_trace_test COMMAND pld-view3d-pixels
 
 pld_test(pld_view3d_tail_test SOURCES tests/tail_test.cpp)
 target_include_directories(pld_view3d_tail_test PRIVATE "${CMAKE_SOURCE_DIR}/shaders/view3d")
+
+# CPU-only probe. Uses real Tier 0 masks, no change to a production format.
+pld_test(pld_view3d_film_test SOURCES tests/film_test.cpp DEPS pld_render_tier0)
