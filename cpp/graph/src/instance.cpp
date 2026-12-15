@@ -1933,11 +1933,18 @@ class Build {
         if (!a.error.empty()) return assembly_error(a);
       }
     }
-    // A root kept by the frame and carried, which nothing here reads, passes through so the frame keeps it.
-    if (carry_)
+    // Carry is all-or-nothing per product. A retry may read only some
+    // components (the shutter fold skips depth). Pass the others through
+    // as for a root, or the next retry must recompute the whole prefix.
+    if (carry_) {
+      std::set<std::uint32_t> carried;
+      for (std::size_t i = 0; i < a.slots.size(); ++i)
+        if (a.slots[i].carried && a.sites[i].role == SlotSite::Role::Product && !a.sites[i].shadow)
+          carried.insert(a.sites[i].index);
       for (std::uint32_t q = 0; q < P.products.size(); ++q)
-        if (P.products[q].root && !elided_[q] && carried_in(unit_id, q))
+        if ((P.products[q].root || carried.contains(q)) && !elided_[q] && carried_in(unit_id, q))
           for (std::uint32_t k = 0; k < layout_[q].size(); ++k) slot_product(a, q, k);
+    }
     if (!a.error.empty()) return assembly_error(a);
 
     // L4's order.
