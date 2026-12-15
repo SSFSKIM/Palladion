@@ -491,6 +491,18 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   if (trace) {
     ASSERT_NO_FATAL_FAILURE(trace_inputs(*trace, *rec, inst, *ctx.plan, overlay));
     ASSERT_NO_FATAL_FAILURE(trace_demand(*trace, *rec, inst, cycle));
+    if (cycle.capacity_only) {
+      // Trace does not execute the composite. Model its ID write just
+      // as we model the queue reports. Never refill a carried pick.
+      for (U i = 0; i < u.slots.size(); ++i) {
+        const auto& slot = u.slots[i];
+        if (slot.role != SlotSite::Role::Product || u.graph.slots[i].carried ||
+            ctx.plan->products[slot.index].form != regions::kPicking) continue;
+        auto b = trace->bytes(*rec, i);
+        ASSERT_EQ(b.size(), count * sizeof(U));
+        std::memset(b.data(), int(cycle.position + 1), b.size());
+      }
+    }
   }
   result.work += work;
   ++result.attempts;
@@ -1145,6 +1157,12 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first, boo
         ASSERT_EQ(actual.width, trace ? width : 3840u);
         ASSERT_EQ(actual.height, trace ? height : 2160u);
         ASSERT_EQ(actual.entity.size(), actual.width * actual.height);
+        if (trace) {
+          const U marker = (i + 1) * 0x01010101u;
+          ASSERT_TRUE(std::ranges::all_of(actual.entity, [marker](U id) { return id == marker; }));
+        } else {
+          ASSERT_NE(std::ranges::find_if(actual.entity, [](U id) { return id != 0; }), actual.entity.end());
+        }
         ASSERT_GT(actual.active_pages, 0u);
         ASSERT_GE(actual.pages, actual.active_pages);
         if (trace && i == 0) {
