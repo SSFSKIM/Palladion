@@ -396,3 +396,18 @@ def test_pytest_shard_runs_a_slice_and_says_which(tmp_path):
     r = subprocess.run([sys.executable, "-m", "pytest", "-q", "--shard", "4/3"], cwd=root, capture_output=True,
                        text=True)
     assert r.returncode != 0
+
+
+def test_a_hosted_role_without_lanes_runs_as_the_one_lane_the_workflow_names(repo, tmp_path):
+    write(repo, "ci/hosts.toml", LANES[:LANES.index("ci_lanes = [")] + LANES[LANES.index("[host.mac]"):])
+    sh("git", "commit", "-qam", "one lane", cwd=repo)
+    r = gate(repo, "ci-workflow")
+    assert r.returncode == 0, r.stderr
+    assert "--lane all\n" in (repo / ".github/workflows/gate.yml").read_text()
+    sh("git", "add", "-A", cwd=repo)
+    sh("git", "commit", "-qm", "workflow", cwd=repo)
+    r, d = lane(repo, tmp_path / "lanes", "all")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sorted(n["job"] for n in summary(d)["nodes"]) == ["build", "lint", "slow", "unit"]
+    r = verify(repo, tmp_path / "lanes")
+    assert r.returncode == 0 and "its 1 lanes (all)" in r.stdout, r.stdout + r.stderr

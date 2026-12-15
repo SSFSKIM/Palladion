@@ -74,7 +74,7 @@ jobs:
           overwrite: true  # a rerun of the job replaces its record, which the judge then reads
       # the build directory, for the lanes that start after this one
       - if: steps.gate.outcome == 'success'
-        run: tar -I 'zstd -T0 -3' -cf "$RUNNER_TEMP/build.tar.zst" build && ls -l "$RUNNER_TEMP/build.tar.zst"
+        run: du -sh build && tar -I 'zstd --long=30 -T0 -3' -cf "$RUNNER_TEMP/build.tar.zst" build && ls -l "$RUNNER_TEMP/build.tar.zst"
       - if: steps.gate.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
@@ -148,7 +148,7 @@ jobs:
           overwrite: true  # a rerun of the job replaces its record, which the judge then reads
       # the build directory, for the lanes that start after this one
       - if: steps.gate.outcome == 'success'
-        run: tar -I 'zstd -T0 -3' -cf "$RUNNER_TEMP/build.tar.zst" build && ls -l "$RUNNER_TEMP/build.tar.zst"
+        run: du -sh build && tar -I 'zstd --long=30 -T0 -3' -cf "$RUNNER_TEMP/build.tar.zst" build && ls -l "$RUNNER_TEMP/build.tar.zst"
       - if: steps.gate.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
@@ -187,7 +187,7 @@ jobs:
         with:
           name: build-linux-build
           path: ${{ runner.temp }}
-      - run: tar -I zstd -xf "$RUNNER_TEMP/build.tar.zst" && rm "$RUNNER_TEMP/build.tar.zst"
+      - run: tar -I 'zstd --long=30' -xf "$RUNNER_TEMP/build.tar.zst" && rm "$RUNNER_TEMP/build.tar.zst" && df -h .
       - id: deps
         uses: actions/cache/restore@v6
         with:
@@ -240,7 +240,7 @@ jobs:
         with:
           name: build-linux-build-sanitize
           path: ${{ runner.temp }}
-      - run: tar -I zstd -xf "$RUNNER_TEMP/build.tar.zst" && rm "$RUNNER_TEMP/build.tar.zst"
+      - run: tar -I 'zstd --long=30' -xf "$RUNNER_TEMP/build.tar.zst" && rm "$RUNNER_TEMP/build.tar.zst" && df -h .
       - id: deps
         uses: actions/cache/restore@v6
         with:
@@ -289,7 +289,7 @@ jobs:
         with:
           name: build-linux-build
           path: ${{ runner.temp }}
-      - run: tar -I zstd -xf "$RUNNER_TEMP/build.tar.zst" && rm "$RUNNER_TEMP/build.tar.zst"
+      - run: tar -I 'zstd --long=30' -xf "$RUNNER_TEMP/build.tar.zst" && rm "$RUNNER_TEMP/build.tar.zst" && df -h .
       - id: deps
         uses: actions/cache/restore@v6
         with:

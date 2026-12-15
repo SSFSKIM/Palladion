@@ -247,7 +247,7 @@ def test_a_lane_after_a_builder_starts_from_its_build_directory():
         order = [s["uses"] or s["run"] for s in st]
         touch = next(i for i, s in enumerate(st) if s["run"].startswith("git ls-files -z | xargs -0 touch"))
         fetch = next(i for i, s in enumerate(st) if s["uses"].startswith("actions/download-artifact"))
-        unpack = next(i for i, s in enumerate(st) if s["run"].startswith("tar -I zstd -xf"))
+        unpack = next(i for i, s in enumerate(st) if s["run"].startswith("tar -I 'zstd --long=30' -xf"))
         assert order[0].startswith("actions/checkout") and 0 < touch < fetch < unpack < order.index("tools/bootstrap")
         assert f"          name: build-linux-{up}" in st[fetch]["lines"]
         # it restores its builder's compiler cache, and saves none

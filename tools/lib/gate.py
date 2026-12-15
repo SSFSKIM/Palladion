@@ -2941,9 +2941,10 @@ def cmd_run(a) -> int:
             raise GateError(f"--post: {head[:12]} is not on GitHub yet; push it first")
     lane_rec = None
     if a.lane:
-        lanes = cfg.hosts[hosts[0]].get("ci_lanes") if len(hosts) == 1 else None
+        lanes = ci_lanes(cfg.hosts[hosts[0]]) if len(hosts) == 1 and cfg.hosts[hosts[0]].get("ci") else None
         if not lanes:
-            raise GateError("--lane runs one lane of a host's ci_lanes (ci/hosts.toml): name that host alone with --host")
+            raise GateError("--lane runs one lane of a hosted check (ci_lanes, ci/hosts.toml): name that host alone "
+                            "with --host")
         if not a.no_remote:
             raise GateError("--lane runs a lane here, as its hosted runner does: give --no-remote")
         lane = next((x for x in lanes if x["name"] == a.lane), None)
@@ -3544,6 +3545,10 @@ SCCACHE_KEY = "sccache-linux-x86_64"
 ON_MAIN = "github.ref == 'refs/heads/main'"
 SAVES = f"{ON_MAIN} && !cancelled()"  # not led by `!`, which YAML reads as a tag
 HANDOFF = "$RUNNER_TEMP/build.tar.zst"
+# A Linux test binary carries the debug information of every library it links, so the sanitizer
+# build repeats the same bytes across a hundred binaries, further apart than zstd's default window:
+# a 1 GiB window (which the reader names too) finds them.
+HANDOFF_ZSTD = "zstd --long=30"
 # A checkout's files are as old as this in a lane that starts from a hand-on, so every output the
 # builder made is newer than its sources and ninja finds the build up to date.
 SOURCES_TIME = "2000-01-01T00:00:00Z"  # in the form GNU and BSD touch -d both read
@@ -3632,7 +3637,7 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
             "        with:",
             f"          name: build-{h}-{after}",
             "          path: ${{ runner.temp }}",
-            f"      - run: tar -I zstd -xf \"{HANDOFF}\" && rm \"{HANDOFF}\"",
+            f"      - run: tar -I '{HANDOFF_ZSTD}' -xf \"{HANDOFF}\" && rm \"{HANDOFF}\" && df -h .",
         ]
     first_shard = "matrix.shard == 1" if n > 1 else ""
     out += cache_steps(after or name, saves=not after, only=first_shard)
@@ -3661,7 +3666,7 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
         out += [
             "      # the build directory, for the lanes that start after this one",
             "      - if: steps.gate.outcome == 'success'",
-            f"        run: tar -I 'zstd -T0 -3' -cf \"{HANDOFF}\" build && ls -l \"{HANDOFF}\"",
+            f"        run: du -sh build && tar -I '{HANDOFF_ZSTD} -T0 -3' -cf \"{HANDOFF}\" build && ls -l \"{HANDOFF}\"",
             "      - if: steps.gate.outcome == 'success'",
             "        uses: actions/upload-artifact@v7",
             "        with:",
