@@ -93,6 +93,9 @@ def main():
     report.add_argument("directory", type=Path)
     report.add_argument("--strict", action="store_true", help="exit 1 for gaps in the frozen plan")
     commands.add_parser("baseline", help="read C1 historical controls")
+    coverage = commands.add_parser("coverage", help="audit preview work actually done before and during encode")
+    coverage.add_argument("directory", type=Path)
+    coverage.add_argument("--host", choices=("mac", "l4"), required=True)
     counts = commands.add_parser("pressure", help="N4 counts from a completed gate run; never throughput")
     counts.add_argument("directory", type=Path)
     counts.add_argument("--host", choices=("mac", "l4"), required=True)
@@ -157,6 +160,8 @@ def main():
         elif args.command == "report":
             result = _report(args.directory)
             status = int(args.strict and bool(result["gaps"]))
+        elif args.command == "coverage":
+            result = delivery.coverage(args.directory, args.host)
         elif args.command == "pressure":
             result = pressure(args.directory, args.host)
         elif args.command == "replication":

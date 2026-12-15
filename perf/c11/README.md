@@ -13,6 +13,7 @@ From the repository root:
 tools/env python3 -B -m pytest -q perf/c11
 b() { tools/env python3 perf/c11/bench.py "$@"; }
 b baseline
+b coverage "$GATE_RUN" --host mac      # or l4; requires the examples job
 b pressure "$GATE_RUN" --host mac
 b transfer "$FORECAST_GATE" "$CAPACITY_GATE"
 b replication                          # offline; optionally --policy "$POLICY_GATE"
@@ -44,6 +45,31 @@ b verify-file "$ENCODE_OUTPUT"
   a handoff stream or a render-only job. It checks the sidecar and decodes
   the frame sequence, including presentation times and an image digest.
   A delivery comparison still needs its applicable parity control.
+
+## What a merge's examples actually exercised
+
+`coverage` reads the five 640×360 preview example reports from a clean
+passing examples job. The [runner](../../tools/lib/run_examples.py)
+uses `--all` and a fresh cache per scene, **not per job within the scene**.
+The sheet warms the render, then the render warms the encode. Check both
+jobs' actual frame sources before using an encode to exercise a renderer.
+
+For landings 26–30 (heads `ff0d0c08a`, `ad038af64`, `091dc3493`,
+`66a1b0fa8`, `a356a2b7b`), all five scene counts repeated on both
+the mini and palladion-l4. Per host per landing:
+
+| Phase | Rendered | Cache hits | Reused | Positions |
+|---|---:|---:|---:|---:|
+| Raw frame output after sheet | 1,560 | 51 | 1,658 | 3,269 |
+| Hardware encode after raw output | 0 | 1,612 | 1,657 | 3,269 |
+
+The encode still does uploads, conversion, encoding and file work. It
+does **not** exercise new scene rendering into that sink. Even the
+continuously moving `expr_surface` got all 540 positions from cache.
+This is useful coverage of a warm route, not an integrated render rate.
+Keep the correctness job; use a separate direct-to-encode run to measure
+delivery. Count repeated positions in both timelines, not as fresh draws.
+Neither the mixed 30/60 Hz scene set nor the job clocks supply a studio fps.
 
 ## One paired revision
 
