@@ -42,15 +42,20 @@
  * outline has no glyph id, and its PLD_TS_ITEM_RULE flag is clear, which tells it apart
  * from a rule.
  *
- * Fonts. Two families are linked: "Palladion Math" (equations) and "Palladion Text"
+ * Fonts. Three families are linked: "Palladion Math" (equations), "Palladion Text"
  * (Latin Modern Roman 10 with the kerns of Computer Modern's cmr10, cmbx10, cmti10 and
  * cmbxti10, renamed: regular, bold, italic, bold italic), which is the default text
  * family and the face of text inside equations (\text, \textrm, \textbf, \textit and
- * kin). A character the chosen face lacks is taken from the other family when that has
- * it (Greek small letters in \text{} come from Palladion Math); a character neither has
- * fails the request with PLD_TS_ERR_GLYPH instead of drawing an empty box. The text face
- * covers Latin scripts and the Greek capitals; no linked face covers Cyrillic or CJK.
- * In text (a PLD_TS_TEXT request, and \text{} and its kin), a character Unicode
+ * kin), and "Noto Serif" (Noto Serif 2.004, unmodified: regular, bold, italic, bold
+ * italic), the face of Manim's Pango text, which a text request names. A character the
+ * chosen face lacks is taken from Palladion Math, then Palladion Text, when one has it
+ * (Greek small letters in \text{} come from Palladion Math, a minus sign in Noto Serif
+ * text too); a character none of them has fails the request with PLD_TS_ERR_GLYPH
+ * instead of drawing an empty box. Equations, \text{} and Palladion Text never draw
+ * from Noto Serif. The LaTeX faces cover Latin scripts and Greek; Noto Serif covers
+ * Latin, Greek and Cyrillic; no linked face covers CJK.
+ * In text in a LaTeX face (a PLD_TS_TEXT request in Palladion Text or Palladion Math,
+ * and \text{} and its kin), a character Unicode
  * decomposes as <super> or <sub> (the digits of x², H₂O) is set as its base raised or
  * lowered, at the math face's script size and shifts (0.7 of the text, 0.413 em up,
  * 0.150 em down, read from Palladion Math's MATH table); a <fraction> character other

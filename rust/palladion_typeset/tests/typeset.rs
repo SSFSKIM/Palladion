@@ -1119,6 +1119,60 @@ fn text_is_set_in_palladion_text() {
     assert!(matches!(&b.results[0], Err(e) if e.kind == ErrorKind::Invalid), "{:?}", b.results[0]);
 }
 
+#[test]
+fn noto_serif_is_a_family_of_its_own_four_faces() {
+    // Noto Serif, the face Manim's Text draws in the owner's render image: Debian's four
+    // faces, chosen by weight and slant as fontconfig chooses among them there (the
+    // nearest weight: 500 is the regular, 600 the bold)
+    let noto = |weight: u16, italic: bool, t: &'static str| {
+        fonts_of(Request::Text(TextRequest { family: Some("Noto Serif"), weight, italic, ..text_req(t) }))
+    };
+    for (weight, italic, face) in [
+        (0, false, "NotoSerif-Regular"),
+        (100, false, "NotoSerif-Regular"),
+        (500, false, "NotoSerif-Regular"),
+        (600, false, "NotoSerif-Bold"),
+        (700, false, "NotoSerif-Bold"),
+        (900, false, "NotoSerif-Bold"),
+        (400, true, "NotoSerif-Italic"),
+        (700, true, "NotoSerif-BoldItalic"),
+    ] {
+        let got = noto(weight, italic, "Area = 1/2, \u{0436}");
+        assert!(got.iter().all(|f| f == face), "{weight} {italic}: {got:?}");
+    }
+    // a character it lacks is borrowed from the LaTeX faces (the minus sign from the math face)
+    assert_eq!(noto(400, false, "a\u{2212}b"), ["NotoSerif-Regular", "PalladionMath-Regular", "NotoSerif-Regular"]);
+    // ... and one no linked face has is still an error
+    let b = typeset_batch(&[Request::Text(TextRequest { family: Some("Noto Serif"), ..text_req("a \u{4e2d}") })]);
+    assert!(matches!(&b.results[0], Err(e) if e.kind == ErrorKind::Glyph), "{:?}", b.results[0]);
+    // the family answers to its name in any case, as Typst matches families
+    assert!(fonts_of(Request::Text(TextRequest { family: Some("noto serif"), ..text_req("x") })).iter().all(|f| f == "NotoSerif-Regular"));
+    // its word space is the face's own (260 thousandths of an em; Palladion Text's is 333)
+    let width = |family: &'static str, t: &'static str| {
+        let b = typeset_batch(&[Request::Text(TextRequest { family: Some(family), ..text_req(t) })]);
+        let Ok(Output::Content(c)) = &b.results[0] else { panic!("{:?}", b.results[0]) };
+        c.width
+    };
+    assert!((width("Noto Serif", "a a") - width("Noto Serif", "aa") - 0.260).abs() < 1e-4);
+    assert!((width("Palladion Text", "a a") - width("Palladion Text", "aa") - 0.333).abs() < 1e-3);
+}
+
+#[test]
+fn the_latex_faces_never_draw_from_noto_serif() {
+    // Palladion Text, \text{} and equations draw only from the two LaTeX faces: a character
+    // only Noto Serif has (Cyrillic) is an error there, as it was before Noto Serif was linked
+    for req in [Request::Text(text_req("\u{0436}")), Request::Math("\\text{\u{0436}}"), Request::Math("\u{0436}")] {
+        let b = typeset_batch(&[req.clone()]);
+        assert!(matches!(&b.results[0], Err(e) if e.kind == ErrorKind::Glyph), "{req:?}: {:?}", b.results[0]);
+    }
+    // a superscript digit is decomposed in the text face (its base raised), as before;
+    // Noto Serif draws its own glyph, as Pango does
+    assert_eq!(glyph_ids(Request::Text(text_req("x\u{00b2}"))), glyph_ids(Request::Text(text_req("x2"))));
+    let noto = |t: &'static str| Request::Text(TextRequest { family: Some("Noto Serif"), ..text_req(t) });
+    assert_ne!(glyph_ids(noto("x\u{00b2}")), glyph_ids(noto("x2")));
+    assert_eq!(glyph_ids(noto("H\u{2082}O")).len(), 3);
+}
+
 /// Computer Modern's text kerns, as fonts/make_palladion_text.py wrote them into the four
 /// Palladion Text faces (from cmr10, cmbx10, cmti10, cmbxti10 through tftopl).
 const KERNS: &str = include_str!("../fonts/PalladionText-kerns.tsv");

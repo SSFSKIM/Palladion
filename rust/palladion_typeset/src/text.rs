@@ -16,17 +16,25 @@ pub(crate) enum Script {
     Fraction,
 }
 
-/// A character Text and `\text{}` set from its decomposition: its form and its base
+/// A character `\text{}` sets from its decomposition (`script_char_in` for its face,
+/// Palladion Text).
+pub(crate) fn script_char(c: char) -> Option<(Script, &'static str)> {
+    script_char_in(c, TEXT_FAMILY)
+}
+
+/// A character text in `family` sets from its decomposition: its form and its base
 /// (for a fraction, numerator, U+2044 and denominator). The vulgar fractions ¼ ½ ¾ keep
 /// the face's own glyphs, and so does a letter or symbol in its own right (category Lo or
-/// So: ª º ™ ℠) that a linked face covers.
-pub(crate) fn script_char(c: char) -> Option<(Script, &'static str)> {
-    if matches!(c, '¼' | '½' | '¾') {
+/// So: ª º ™ ℠) that a face the family draws from covers (`world::covered`). Decomposing
+/// is the LaTeX faces' rule: a family of Pango's text (Noto Serif) draws every character
+/// its own face has, as Pango does, and decomposes only what it lacks.
+pub(crate) fn script_char_in(c: char, family: &str) -> Option<(Script, &'static str)> {
+    if matches!(c, '¼' | '½' | '¾') || (!world::is_latex_family(family) && world::own_glyph(c, family)) {
         return None;
     }
     let t = crate::script_chars_table::SCRIPT_CHARS;
     let (_, kind, base, keep) = t[t.binary_search_by_key(&c, |e| e.0).ok()?];
-    if keep && world::covered(c) {
+    if keep && world::covered(c, family) {
         return None;
     }
     Some((kind, base))
@@ -89,8 +97,8 @@ struct Piece {
 /// The body that sets `text`: one string literal when no character is rewritten (the
 /// body text has always had), else literals between the calls that raise or lower the
 /// script characters' bases, with the pieces that map the document back to the source.
-fn body(text: &str) -> (String, Option<Vec<Piece>>) {
-    if !text.chars().any(|c| script_char(c).is_some()) {
+fn body(text: &str, family: &str) -> (String, Option<Vec<Piece>>) {
+    if !text.chars().any(|c| script_char_in(c, family).is_some()) {
         return (format!("#{}", literal(text)), None);
     }
     let mut out = String::new();
@@ -103,7 +111,7 @@ fn body(text: &str) -> (String, Option<Vec<Piece>>) {
     };
     let mut run = 0;
     for (i, c) in text.char_indices() {
-        let Some((kind, base)) = script_char(c) else { continue };
+        let Some((kind, base)) = script_char_in(c, family) else { continue };
         if run < i {
             lit(&mut out, &mut pieces, &text[run..i], (run as u32, i as u32), true);
         }
@@ -141,7 +149,7 @@ fn document(t: &TextRequest, wrap: Option<f64>) -> Result<(String, Option<Vec<Pi
         return Err(TsError::new(ErrorKind::Invalid, format!("weight {weight} is outside 100-900")));
     }
     let style = if t.italic { "italic" } else { "normal" };
-    let (body, mut pieces) = body(t.text);
+    let (body, mut pieces) = body(t.text, family);
     let wrap = match wrap {
         // zero is a layout's min-content measure: every break taken
         Some(w) if w.is_finite() && w >= 0.0 => Some(w),
@@ -158,7 +166,11 @@ fn document(t: &TextRequest, wrap: Option<f64>) -> Result<(String, Option<Vec<Pi
         Some(w) => format!("#block(width: {}pt)[{body}]", ((w + f64::from(wrap_slack(w as f32))) * EM_PT).max(0.01)),
         None => format!("#box[{body}]"),
     };
-    let head = format!("{}#set smartquote(enabled: false)\n#set text(font: \"{family}\", weight: {weight}, style: \"{style}\")\n", page_setup());
+    let head = format!(
+        "{}#set smartquote(enabled: false)\n#set text(font: {}, weight: {weight}, style: \"{style}\")\n",
+        page_setup(),
+        world::font_list(family)
+    );
     let at = head.len() + placed.find(&body).expect("the body is placed");
     for p in pieces.iter_mut().flatten() {
         p.doc = p.doc.start + at..p.doc.end + at;

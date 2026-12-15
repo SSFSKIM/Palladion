@@ -33,9 +33,11 @@ namespace S = palladion::schema;
 
 namespace {
 
-std::uint32_t typeset_node(et::Package& p, bool math, std::string source, double size, std::uint32_t line = 0) {
+std::uint32_t typeset_node(et::Package& p, bool math, std::string source, double size, std::uint32_t line = 0,
+                           std::string font = "") {
   S::TextStyleT style;
   style.font_size = size;
+  style.font_family = std::move(font);
   style.weight = 400;
   S::NodeKindUnion k;
   if (math) {
@@ -318,6 +320,30 @@ TEST(GlyphStage, AlternatesBindToTheItemsOfTheirKeysAndTheEntityNamesChoiceZero)
     EXPECT_NE(et::messages(d).find("glyph 1 declares"), std::string::npos) << et::messages(d);
     EXPECT_EQ(d.items().front().line, 9u);
   }
+}
+
+// A text's family is part of its value: the same string in two faces draws two frames with two
+// keys (the outlines the stage writes are resources the snapshot names by hash), and the same
+// face built twice keys the same frame.
+TEST(BuildJob, ATextsFamilyIsInItsFramesKey) {
+  auto key = [](const std::string& font) {
+    et::Package p;
+    filled(p, typeset_node(p, false, "Area under a curve", 0.5, 0, font));
+    p.t().root = p.seq({p.frames(1)});
+    ir::Diagnostics d;
+    auto built = jobs::build_package(p.wire(), d);
+    EXPECT_TRUE(built) << et::messages(d);
+    auto c = ir::parse_container(built->file, ir::Verify::Full, d);
+    EXPECT_TRUE(c) << et::messages(d);
+    auto e = palladion::eval::SceneEvaluator::create(*c, d);
+    EXPECT_TRUE(e) << et::messages(d);
+    return et::key_of(*e, 0);
+  };
+  const ir::Hash noto = key("Noto Serif"), latex = key("Palladion Text");
+  EXPECT_NE(noto, latex);
+  EXPECT_NE(key(""), noto) << "the library's own default is Palladion Text; the SDK names Noto Serif";
+  EXPECT_EQ(key(""), latex);
+  EXPECT_EQ(key("Noto Serif"), noto);
 }
 
 TEST(GlyphStage, TextGlyphsBindByTheirShapedBytes) {

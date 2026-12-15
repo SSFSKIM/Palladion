@@ -17,7 +17,6 @@ pub(crate) enum Licence {
     /// The GUST Font License (LPPL 1.3c with a request to rename modified versions).
     Gust,
     /// The SIL Open Font License 1.1.
-    #[allow(dead_code)] // admitted, no OFL face linked yet
     Ofl,
 }
 
@@ -29,17 +28,24 @@ pub(crate) struct Face {
 }
 
 /// The allowlist: every font the library links and resolves families against, and the
-/// one place a face enters. Both families are GUST-licensed faces patched to Computer
-/// Modern's metrics, renamed and committed: Palladion Math is New Computer Modern Math
-/// (fonts/README-PalladionMath.txt), Palladion Text is Latin Modern Roman 10 with
-/// Computer Modern's kerns, generated from the archive deps.d/k3.lock pins
-/// (fonts/README-PalladionText.txt).
+/// one place a face enters. Palladion Math and Palladion Text are GUST-licensed faces
+/// patched to Computer Modern's metrics, renamed and committed: Palladion Math is New
+/// Computer Modern Math (fonts/README-PalladionMath.txt), Palladion Text is Latin Modern
+/// Roman 10 with Computer Modern's kerns, generated from the archive deps.d/k3.lock pins
+/// (fonts/README-PalladionText.txt). Noto Serif is Debian's, unmodified: the four faces
+/// the image the owner's Manim videos were rendered in resolves Pango's text to
+/// (fonts/README-NotoSerif.txt). Palladion Math stays first and Palladion Text's regular
+/// face second (`covered`, `script_shift`).
 pub(crate) const FACES: &[Face] = &[
     Face { bytes: include_bytes!("../fonts/PalladionMath-Regular.otf"), postscript: "PalladionMath-Regular", licence: Licence::Gust },
     Face { bytes: include_bytes!("../fonts/PalladionText-Regular.otf"), postscript: "PalladionText-Regular", licence: Licence::Gust },
     Face { bytes: include_bytes!("../fonts/PalladionText-Bold.otf"), postscript: "PalladionText-Bold", licence: Licence::Gust },
     Face { bytes: include_bytes!("../fonts/PalladionText-Italic.otf"), postscript: "PalladionText-Italic", licence: Licence::Gust },
     Face { bytes: include_bytes!("../fonts/PalladionText-BoldItalic.otf"), postscript: "PalladionText-BoldItalic", licence: Licence::Gust },
+    Face { bytes: include_bytes!("../fonts/NotoSerif-Regular.ttf"), postscript: "NotoSerif-Regular", licence: Licence::Ofl },
+    Face { bytes: include_bytes!("../fonts/NotoSerif-Bold.ttf"), postscript: "NotoSerif-Bold", licence: Licence::Ofl },
+    Face { bytes: include_bytes!("../fonts/NotoSerif-Italic.ttf"), postscript: "NotoSerif-Italic", licence: Licence::Ofl },
+    Face { bytes: include_bytes!("../fonts/NotoSerif-BoldItalic.ttf"), postscript: "NotoSerif-BoldItalic", licence: Licence::Ofl },
 ];
 
 pub(crate) const MATH_FAMILY: &str = "Palladion Math";
@@ -77,12 +83,55 @@ pub(crate) fn script_shift() -> &'static ScriptShift {
     })
 }
 
-/// Whether a linked face (the text face, or the math face text falls back to) has a
-/// glyph for `c`; the text face's four styles cover the same characters.
-pub(crate) fn covered(c: char) -> bool {
-    static FACES_PARSED: OnceLock<Vec<ttf_parser::Face<'static>>> = OnceLock::new();
-    let faces = FACES_PARSED.get_or_init(|| FACES[..2].iter().map(|f| ttf_parser::Face::parse(f.bytes, 0).expect("a linked face parses")).collect());
-    faces.iter().any(|f| f.glyph_index(c).is_some())
+/// The families a request in `family` draws from, in order (`family` first, then the
+/// LaTeX faces it may borrow a character from), and the Typst array that names them.
+/// Fallback is closed (`page_setup` sets `fallback: false`): a character none of them
+/// has is `ErrorKind::Glyph`, so Palladion Text, `\text{}` and equations reach only the
+/// two LaTeX faces, whatever else is linked, and Noto Serif borrows from them where it
+/// lacks a character.
+pub(crate) fn chain(family: &str) -> Vec<&str> {
+    let mut out = vec![family];
+    for f in [MATH_FAMILY, TEXT_FAMILY] {
+        if !out.iter().any(|g| g.eq_ignore_ascii_case(f)) {
+            out.push(f);
+        }
+    }
+    out
+}
+
+/// `chain(family)` as a Typst array of strings (`family` holds no quote or backslash).
+pub(crate) fn font_list(family: &str) -> String {
+    let names: Vec<String> = chain(family).iter().map(|f| format!("\"{f}\"")).collect();
+    format!("({},)", names.join(", "))
+}
+
+/// Whether `family` is one of the two LaTeX faces (Palladion Math, Palladion Text).
+pub(crate) fn is_latex_family(family: &str) -> bool {
+    family.eq_ignore_ascii_case(MATH_FAMILY) || family.eq_ignore_ascii_case(TEXT_FAMILY)
+}
+
+/// Whether a face a request in `family` draws from (`chain`) has a glyph for `c`; a
+/// family's four styles cover the same characters, so its regular face answers.
+pub(crate) fn covered(c: char, family: &str) -> bool {
+    chain(family).iter().any(|fam| own_glyph(c, fam))
+}
+
+/// Whether `family`'s own regular face has a glyph for `c`.
+pub(crate) fn own_glyph(c: char, family: &str) -> bool {
+    static FACES_PARSED: OnceLock<Vec<(String, ttf_parser::Face<'static>)>> = OnceLock::new();
+    let faces = FACES_PARSED.get_or_init(|| {
+        let book = &shared().book;
+        FACES
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| book.info(*i).is_some_and(|f| f.variant == Default::default()))
+            .map(|(i, f)| {
+                let family = book.info(i).expect("a linked face is in the book").family.clone();
+                (family, ttf_parser::Face::parse(f.bytes, 0).expect("a linked face parses"))
+            })
+            .collect()
+    });
+    faces.iter().any(|(name, face)| name.eq_ignore_ascii_case(family) && face.glyph_index(c).is_some())
 }
 
 macro_rules! spec_file {
@@ -183,7 +232,7 @@ impl Shared {
         // spaces, punctuation without math spacing). A box is that in Typst; bare text
         // content in an equation would be split into math atoms.
         for (k, style) in TEXT_COMMANDS {
-            prelude.push_str(&format!("#let {k}(it) = std.box(std.text(font: \"{TEXT_FAMILY}\"{style}, it))\n"));
+            prelude.push_str(&format!("#let {k}(it) = std.box(std.text(font: {}{style}, it))\n", font_list(TEXT_FAMILY)));
         }
         for f in NATIVE {
             prelude.push_str(&format!("#let pldn{f} = math.{f}\n"));
@@ -277,11 +326,17 @@ mod tests {
         let want: Vec<(String, Option<String>)> = FACES
             .iter()
             .map(|f| {
-                let family = if f.postscript.starts_with("PalladionMath") { MATH_FAMILY } else { TEXT_FAMILY };
+                let family = if f.postscript.starts_with("PalladionMath") {
+                    MATH_FAMILY
+                } else if f.postscript.starts_with("NotoSerif") {
+                    "Noto Serif"
+                } else {
+                    TEXT_FAMILY
+                };
                 (family.to_string(), Some(f.postscript.to_string()))
             })
             .collect();
         assert_eq!(faces, want);
-        assert!(sh.has_family(TEXT_FAMILY) && sh.has_family(MATH_FAMILY));
+        assert!(sh.has_family(TEXT_FAMILY) && sh.has_family(MATH_FAMILY) && sh.has_family("Noto Serif"));
     }
 }
