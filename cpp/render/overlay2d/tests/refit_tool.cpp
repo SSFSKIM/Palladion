@@ -7,8 +7,11 @@
 // and prints each fit as the sitting does (calibrate_fit.h), with a Calibrated row's initializer for the coordinator's
 // read. It writes no file: cost.cpp's row is committed only from this output.
 // Exit 0 when the fits ran (a fit the solver refuses is a result, printed), 1 when a rebuilt spec is not the recorded
-// one, 2 when the artifact does not read, 3 when a point is not an unvalidated apple_tile hardware measurement.
+// one, 2 when the artifact does not read, 3 when a point is not an unvalidated apple_tile hardware measurement, 4 when
+// the sitting was refused (check.sh's gpu-quiet read after the timed run found a foreign palladiond or Palladion binary
+// alive and wrote the refusal beside the artifact, as <artifact>.refused): such an artifact is never fitted.
 #include <cstdio>
+#include <fstream>
 #include <string>
 
 #include "calibrate_fit.h"
@@ -22,6 +25,12 @@ int main(int argc, char** argv) {
   if (argc != 2) {
     std::fprintf(stderr, "usage: pld-overlay2d-refit <n4-2d-sweep-points.txt>\n");
     return 2;
+  }
+  if (std::ifstream marked(std::string(argv[1]) + ".refused"); marked) {
+    std::string line, why;
+    while (std::getline(marked, line)) why += (why.empty() ? "" : "; ") + line;
+    std::printf("refit refused: the sitting was refused (%s.refused: %s); no fit is run\n", argv[1], why.c_str());
+    return 4;
   }
   std::string error;
   const std::optional<check::CalibrationArtifact> a = check::read_calibration_artifact(argv[1], &error);

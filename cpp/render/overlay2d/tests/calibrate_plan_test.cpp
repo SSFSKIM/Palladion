@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <sys/wait.h>
@@ -402,6 +403,20 @@ TEST(Overlay2dCalibratePlan, TheRefitRefusesByName) {
   {  // unreadable: exit 2
     const ToolRun t = run_refit(temp_path("missing"));
     EXPECT_EQ(t.exit, 2) << t.out;
+  }
+  {  // a sitting check.sh's gpu-quiet refused after its timed run (its sidecar <artifact>.refused): exit 4, never fitted
+    const std::string path = write("refused", specs, {});
+    std::ofstream(path + ".refused") << "refused: gpu-quiet after: R1: a palladiond that is not this job's is alive "
+                                        "(pid 4242, /x/palladiond)\n";
+    const ToolRun t = run_refit(path);
+    EXPECT_EQ(t.exit, 4) << t.out;
+    EXPECT_NE(t.out.find(".refused: refused: gpu-quiet after: R1: a palladiond that is not this job's is alive (pid "
+                         "4242, /x/palladiond)); no fit is run"),
+              std::string::npos)
+        << t.out;
+    EXPECT_EQ(t.out.find("refit run="), std::string::npos) << t.out;
+    std::remove((path + ".refused").c_str());
+    std::remove(path.c_str());
   }
 }
 

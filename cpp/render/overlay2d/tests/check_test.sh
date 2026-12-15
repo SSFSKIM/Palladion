@@ -64,24 +64,70 @@ esac
 e=$PALLADION_BATTERY_EXECUTORS
 if [[ $e == lavapipe ]]; then [[ ${PLD_OVERLAY2D_REFERENCE-} == determinism ]]; else [[ -z ${PLD_OVERLAY2D_REFERENCE+set} ]]; fi
 echo "$e $PLD_OVERLAY2D_FRAMES skipped=${PLD_OVERLAY2D_SKIPPED-}${PLD_OVERLAY2D_PDL:+ pdl${PLD_OVERLAY2D_PDL_SCALES-}}" >> "$CALLS"
+[[ $PLD_OVERLAY2D_FRAMES != all ]] || : > "$PHASE"  # the quiet stubs answer the read after from here on
 echo "== $e"
+if [[ $PLD_OVERLAY2D_FRAMES == all && -n ${STUB_SITTING-} && -n ${PLD_OVERLAY2D_SWEEP_ARTIFACT-} ]]; then
+  printf 'palladion-calibration-artifact 1\nend points=0\n' > "$PLD_OVERLAY2D_SWEEP_ARTIFACT"
+  echo '{"calibrate": "fit"}'
+  echo '{"calibrate": "timed-summary"}'
+fi
 n=0
 for t in ${GTEST_FILTER//:/ }; do
   [[ $MODE == dropcase && $e == metal && $t == *DrawsNothing* ]] && continue
+  [[ $MODE == failcover && $PLD_OVERLAY2D_FRAMES == cover ]] && continue
   echo "[       OK ] $t (1 ms)"
   n=$((n + 1))
 done
 echo "[==========] $n tests from 1 test suite ran. (5 ms total)"
 STUB
-chmod +x "$tmp"/build/release/bin/* "$tmp/build/release/cpp/ir/pld-ir" "$tmp/cpp/gpu/testkit/run_battery.sh"
+# gpu-quiet's tools (check.sh's gpu_quiet), answering the read BEFORE or, once the timed battery ran, the read AFTER:
+# ps -axo's process list from QPS_BEFORE / QPS_AFTER ("pid ppid executable" lines; any other ps is the real one),
+# IOAccelerator's utilization from QUTIL_BEFORE / QUTIL_AFTER (0 by default) and its clients from QCLI_BEFORE /
+# QCLI_AFTER, and lsof naming a file under the job's runtime directory for the daemon QOWN_PID alone. tools/measure
+# runs its command (and says so); the refit refuses an artifact with a .refused sidecar (exit 4), else exits 0.
+mkdir -p "$tmp/qbin" "$tmp/tools"
+cat > "$tmp/qbin/ps" <<'STUB'
+#!/usr/bin/env bash
+[[ $* == "-axo pid=,ppid=,comm=" ]] || exec /bin/ps "$@"
+if [[ -f $PHASE ]]; then v=${QPS_AFTER-}; else v=${QPS_BEFORE-}; fi
+[[ -z $v ]] || printf '%b\n' "$v"
+STUB
+cat > "$tmp/qbin/ioreg" <<'STUB'
+#!/usr/bin/env bash
+if [[ -f $PHASE ]]; then u=${QUTIL_AFTER-0} c=${QCLI_AFTER-pid 1, WindowServer}; else u=${QUTIL_BEFORE-0} c=${QCLI_BEFORE-pid 1, WindowServer}; fi
+if [[ " $* " == *" -d 1 "* ]]; then
+  printf '+-o AGXAccelerator\n    {\n      "PerformanceStatistics" = {"Device Utilization %%"=%s,"Renderer Utilization %%"=%s}\n' "$u" "$u"
+else
+  printf '%b\n' "$c" | while read -r l; do printf '  | "IOUserClientCreator" = "%s"\n' "$l"; done
+fi
+STUB
+cat > "$tmp/qbin/lsof" <<'STUB'
+#!/usr/bin/env bash
+[[ -n ${QOWN_PID-} && " $* " == *" -p $QOWN_PID "* ]] && printf 'p%s\nn%s/palladiond-0.sock\n' "$QOWN_PID" "$PALLADION_RUNTIME_DIR"
+exit 0
+STUB
+cat > "$tmp/tools/measure" <<'STUB'
+#!/usr/bin/env bash
+echo "measure: $PALLADION_MEASURE_WAIT"
+exec "$@"
+STUB
+printf '#!/bin/sh\nexit 0\n' > "$tmp/tools/gate"  # marks $tmp a Palladion checkout (gpu-quiet's build-tree test)
+cat > "$tmp/build/release/bin/pld-overlay2d-refit" <<'STUB'
+#!/usr/bin/env bash
+if [[ -f $1.refused ]]; then echo "refit refused: the sitting was refused ($1.refused: $(cat "$1.refused")); no fit is run"; exit 4; fi
+echo "refit run=stub"
+STUB
+chmod +x "$tmp"/build/release/bin/* "$tmp/build/release/cpp/ir/pld-ir" "$tmp/cpp/gpu/testkit/run_battery.sh" "$tmp"/qbin/* \
+  "$tmp"/tools/*
 
 # expect <exit> <host> <mode> [VAR=value...]: runs check.sh and checks its exit.
 expect() {
   local want=$1 host=$2 mode=$3
   shift 3
   : > "$tmp/calls"
+  rm -f "$tmp/phase"
   local got=0
-  (cd "$tmp" && env "$@" PALLADION_GATE_HOST="$host" MODE="$mode" CALLS="$tmp/calls" \
+  (cd "$tmp" && env "$@" PALLADION_GATE_HOST="$host" MODE="$mode" CALLS="$tmp/calls" PHASE="$tmp/phase" \
     bash cpp/render/overlay2d/check.sh "$tmp/out-$host-$mode" ${part-} ${scope-} ${harness-} > "$tmp/log" 2>&1) || got=$?
   if [[ $got != "$want" ]]; then
     echo "FAIL: $host $mode $*: exit $got, wanted $want"; cat "$tmp/log"; exit 1
@@ -164,15 +210,77 @@ rm -f "$tmp/palladion-gpu-battery-$(id -u).pid"
 # The sweep: Metal alone on mac (validated, then timed), no CPU part and no packages; its fit is read from the timed
 # log (the stub's holds none, so the job fails by name). The judge: Metal alone over the corpus. Elsewhere refused.
 : > "$tmp/calls"
-part=gpu scope=scenes harness=sweep expect 1 mac ok
+q=(PATH="$tmp/qbin:$PATH")  # the quiet reads' stubs: a quiet machine unless a case says otherwise
+part=gpu scope=scenes harness=sweep expect 1 mac ok "${q[@]}"
 [[ $(calls) == "metal cover skipped=|metal all skipped=" ]] || { echo "FAIL: mac sweep runs: $(calls)"; exit 1; }
 grep -q "the sweep's timed log holds no fit" "$tmp/log" || { echo "FAIL: the sweep's fit was not looked for"; cat "$tmp/log"; exit 1; }
 grep -q "the sitting wrote no complete artifact at .*/sweep/n4-2d-sweep-points.txt" "$tmp/log" ||
   { echo "FAIL: the sweep's artifact was not looked for"; cat "$tmp/log"; exit 1; }
 [[ -f $tmp/out-mac-ok/sweep/n4-2d-sweep-fit.txt ]] || { echo "FAIL: the sweep's fit is not under sweep/"; exit 1; }
 part=gpu scope=scenes harness=sweep expect 2 l4 ok
-part=gpu scope=scenes harness=judge expect 0 mac ok
+part=gpu scope=scenes harness=judge expect 0 mac ok "${q[@]}"
 [[ $(calls) == "metal cover skipped=|metal all skipped=" ]] || { echo "FAIL: mac judge runs: $(calls)"; exit 1; }
+
+# gpu-quiet around a timed run, end to end through check.sh's sweep (and the judge's) path under the measure lock.
+art=$tmp/out-mac-ok/sweep/n4-2d-sweep-points.txt
+sweep_run() {  # sweep_run <exit> [VAR=value...]: the sweep job on mac with a sitting that writes its fit and artifact
+  local want=$1
+  shift
+  rm -f "$art" "$art.refused"
+  part=gpu scope=scenes harness=sweep expect "$want" mac "${smode:-ok}" "${q[@]}" STUB_SITTING=1 "$@"
+}
+# BEFORE: refused with exit 75 by name (R1, then R2 by name and by a build tree's bin/, R3), nothing measured: the
+# validated run alone ran, no artifact, no refit. The gate reads 75 as the job's failure (tools/lib/gate.py: any exit
+# but 0 is "fail"), never as a skip.
+refused_before() {  # refused_before <harness> <line> [VAR=value...]
+  local h=$1 line=$2
+  shift 2
+  rm -f "$art" "$art.refused"
+  part=gpu scope=scenes harness=$h expect 75 mac ok "${q[@]}" STUB_SITTING=1 "$@"
+  [[ $(calls) == "metal cover skipped=" && ! -e $art ]] && grep -qxF "$line" "$tmp/log" &&
+    grep -q "the timed run is refused before it starts (gpu-quiet); nothing was measured" "$tmp/log" &&
+    ! grep -q "refit" "$tmp/log" || { echo "FAIL: $h refused before ($line): $(calls)"; cat "$tmp/log"; exit 1; }
+}
+refused_before sweep "refused: gpu-quiet before: R1: a palladiond that is not this job's is alive (pid 77, /x/build/release/bin/palladiond)" \
+  QPS_BEFORE="77 1 /x/build/release/bin/palladiond"
+refused_before sweep "refused: gpu-quiet before: R2: another Palladion test or render binary is alive (pid 78, /y/pld_overlay2d_test)" \
+  QPS_BEFORE="78 1 /y/pld_overlay2d_test\n79 1 /usr/bin/ssh"
+refused_before judge "refused: gpu-quiet before: R2: another Palladion test or render binary is alive (pid 80, $tmp/build/release/bin/probe)" \
+  QPS_BEFORE="80 1 $tmp/build/release/bin/probe"
+refused_before sweep "refused: gpu-quiet before: R3: the device utilization is 40%, above 5%" QUTIL_BEFORE=40
+refused_before sweep "refused: gpu-quiet before: R3: the device utilization does not read" QUTIL_BEFORE=
+# AFTER (R1, R2): the job fails, the artifact is marked refused by its sidecar, and the refit refuses it (exit 4).
+refused_after() {  # refused_after <line> [VAR=value...]
+  local line=$1
+  shift
+  sweep_run 1 "$@"
+  [[ $(calls) == "metal cover skipped=|metal all skipped=" && $(cat "$art.refused") == "$line" ]] &&
+    grep -qxF "$line" "$tmp/log" && grep -q "the sitting's artifact is marked refused" "$tmp/log" &&
+    grep -q "n4-2d: refit (.*): exit 4; refit refused: the sitting was refused" "$tmp/log" &&
+    grep -q "the timed run is refused after it (gpu-quiet)" "$tmp/log" &&
+    ! grep -q "the refit of .* exited" "$tmp/log" || { echo "FAIL: refused after ($line)"; cat "$tmp/log"; exit 1; }
+}
+refused_after "refused: gpu-quiet after: R1: a palladiond that is not this job's is alive (pid 81, /z/palladiond)" \
+  QPS_AFTER="81 1 /z/palladiond"
+refused_after "refused: gpu-quiet after: R2: another Palladion test or render binary is alive (pid 82, /z/graph-calibrate-refit)" \
+  QPS_AFTER="82 1 /z/graph-calibrate-refit"
+# Quiet: under the measure lock, the validated run, then the timed run, then the fit and the artifact, then the refit
+# (exit 0), and the job passes; the job's own daemon (a file open under its runtime directory) is excluded, a high
+# utilization AFTER and a changed client set are logged and never refuse.
+sweep_run 0 QPS_BEFORE="83 1 /z/palladiond" QPS_AFTER="83 1 /z/palladiond" QOWN_PID=83 QUTIL_BEFORE=3 QUTIL_AFTER=90 \
+  QCLI_AFTER='pid 1, WindowServer\npid 2, Safari'
+[[ $(calls) == "metal cover skipped=|metal all skipped=" && ! -e $art.refused ]] &&
+  grep -qx "measure: 900" "$tmp/log" &&
+  grep -qF "gpu-quiet before: palladiond pid 83 is this job's own" "$tmp/log" &&
+  grep -qx "gpu-quiet after: device utilization 90%" "$tmp/log" &&
+  grep -qx "gpu-quiet after: client added pid 2, Safari" "$tmp/log" &&
+  grep -q "the sitting's artifact: .*n4-2d-sweep-points.txt (0 points)" "$tmp/log" &&
+  grep -q "n4-2d: refit (.*): exit 0; refit run=stub" "$tmp/log" && ! grep -q "refused" "$tmp/log" ||
+  { echo "FAIL: a quiet sitting"; cat "$tmp/log"; exit 1; }
+# A validated run that fails: the timed run never starts (no gpu-quiet read, no artifact) and the job fails.
+smode=failcover sweep_run 1
+[[ $(calls) == "metal cover skipped=" && ! -e $tmp/out-mac-failcover/sweep/n4-2d-sweep-points.txt ]] && ! grep -q "gpu-quiet" "$tmp/log" &&
+  grep -q "the validated covering battery failed" "$tmp/log" || { echo "FAIL: a failed validated sweep"; cat "$tmp/log"; exit 1; }
 
 # The real launcher (cpp/gpu/testkit/run_battery.sh, taking its macOS branch under a uname that says Darwin) with a
 # harness stub that records the switches its process starts with: the covering run under Metal's validation, the
@@ -201,5 +309,8 @@ expect 0 mac ok PATH="$tmp/fakebin:$PATH" TMPDIR="$tmp" PALLADION_KOSMICKRISP_IC
 echo "ok: check.sh runs every case once per executor, clears overrides, requires every scene on mac and l4;" \
   "makes its own runtime directory outside the gate and waits for another battery's lock;" \
   "metal's unvalidated arm starts without Metal's validation switches through the real launcher;" \
-  "the sweep and the judge run Metal alone on mac, validated before timed, and the sweep's fit is read from its timed log"
+  "the sweep and the judge run Metal alone on mac, validated before timed, and the sweep's fit is read from its timed log;" \
+  "gpu-quiet refuses a timed run by name before it (exit 75: a foreign palladiond or Palladion binary, a busy GPU) or" \
+  "after it (a foreign palladiond or binary: its artifact marked refused, the refit refusing it), and a quiet sitting" \
+  "runs validated, timed, artifact and refit under the measure lock"
 

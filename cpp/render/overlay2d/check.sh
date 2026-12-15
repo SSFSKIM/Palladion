@@ -48,6 +48,13 @@ if [[ $scope == wmath ]]; then
   pdl=${PALLADION_GATE_BLOBS-}/W-math.pdl
   [[ -n ${PALLADION_GATE_BLOBS-} && -f $pdl ]] || { echo 'n4-2d: no W-math capture in the gate blobs' >&2; exit 1; }
 fi
+# The timed jobs (sweep, judge) run whole under this machine's measurement lock (tools/measure: it serialises Palladion's
+# own timed runs), so both gpu-quiet reads and the timed run between them are under it; a lock not taken in
+# PALLADION_MEASURE_WAIT seconds (900 here) exits 75 by name, nothing measured.
+if [[ ($harness == sweep || $harness == judge) && -z ${PLD_N4_2D_MEASURED-} ]]; then
+  export PLD_N4_2D_MEASURED=1 PALLADION_MEASURE_WAIT=${PALLADION_MEASURE_WAIT:-900}
+  exec tools/measure "$0" "$@"
+fi
 # The daemon runtime directory, chosen before anything starts (runtime_dir.sh: an inherited one kept, else its own under
 # /tmp, mode 700; one too long for the daemon's socket refused by name). At exit the daemon started under its own is
 # stopped and it is removed.
@@ -233,6 +240,87 @@ sweep_env=()
 # cost.cpp's row is committed only from pld-overlay2d-refit over it.
 artifact=$out/n4-2d-sweep-points.txt
 [[ $harness == sweep ]] && sweep_env=(PLD_OVERLAY2D_RUN_ID="$run_id" PLD_OVERLAY2D_SWEEP_ARTIFACT="$artifact")
+# gpu-quiet (the coordinator's rule for every timed measuring script, after a device sitting was measured while
+# another session rendered on the mini's GPU through a daemon; N3's settled wording). Two reads, both under the measure
+# lock (the timed jobs re-exec under tools/measure above): BEFORE, right before the timed binary starts, and AFTER,
+# right after it exits, each logged in full, one item a line, prefixed "gpu-quiet before:" or "gpu-quiet after:".
+#   R1 (both reads, before R2): a palladiond that is not this job's own (its own: one with a file open under this job's
+#      PALLADION_RUNTIME_DIR; the sweep and the judge start none).
+#   R2 (both reads): another Palladion test or render binary alive: a process (ps -axo pid=,ppid=,comm=, its executable,
+#      never its argv) under a Palladion build tree's bin/, cpp/ or rust/ output, or whose basename begins pld_, pld-,
+#      graph- or palladion; this job's own ancestors and descendants excluded.
+#   R3 (BEFORE only): IOAccelerator's largest "Device Utilization %" above 5 (one that does not read refuses too); AFTER
+#      logs it and never refuses (our own work winding down).
+#   L1 (logged only): IOAccelerator's "IOUserClientCreator" set; AFTER logs what was added and removed since BEFORE.
+# gpu_quiet <before|after> prints the read and one "refused: gpu-quiet <when>: R<n>: <what>" line a finding, and returns
+# 1 when it found any. perf/tools/mark.sh's line is logged with each read for the record (it sees a GPU only through
+# nvidia-smi: "gpu -" here).
+gpu_quiet_clients=""
+gpu_quiet() {
+  local when=$1 pid ppid exe base own x util clients r1=() r2=() listing
+  listing=$(ps -axo pid=,ppid=,comm= 2>/dev/null) || listing=""
+  # This job's own: its ancestors, and its descendants (from its own pid only, never an ancestor's other children).
+  own=" $(awk -v root=$$ '{ pp[$1] = $2 } END { own[root] = 1; do { grew = 0; for (p in pp) if (!(p in own) && (pp[p] in own)) { own[p] = 1; grew = 1 } } while (grew); for (p in own) printf "%s ", p }' <<<"$listing")"
+  x=$(ps -o ppid= -p $$ 2>/dev/null | tr -d ' ')
+  while [[ -n $x && $x != 0 && $x != 1 && $own != *" $x "* ]]; do own+="$x "; x=$(ps -o ppid= -p "$x" 2>/dev/null | tr -d ' '); done
+  while read -r pid ppid exe; do
+    [[ -n $pid && $own != *" $pid "* ]] || continue
+    base=${exe##*/}
+    if [[ $base == palladiond ]]; then
+      echo "gpu-quiet $when: palladiond pid $pid ($exe)"
+      if [[ -n ${PALLADION_RUNTIME_DIR-} ]] &&
+         lsof -a -p "$pid" -Fn 2>/dev/null | grep -qF "n$PALLADION_RUNTIME_DIR/"; then
+        echo "gpu-quiet $when: palladiond pid $pid is this job's own ($PALLADION_RUNTIME_DIR)"
+        continue
+      fi
+      r1+=("a palladiond that is not this job's is alive (pid $pid, $exe)")
+    elif [[ $base == pld_* || $base == pld-* || $base == graph-* || $base == palladion* ]] ||
+         { [[ $exe =~ ^(.*)/build/[^/]+/(bin|cpp|rust)/ ]] && [[ -x ${BASH_REMATCH[1]}/tools/gate ]]; }; then
+      echo "gpu-quiet $when: Palladion binary pid $pid ($exe)"
+      r2+=("another Palladion test or render binary is alive (pid $pid, $exe)")
+    fi
+  done <<<"$listing"
+  util=$(ioreg -r -c IOAccelerator -d 1 -w 0 2>/dev/null | grep -o '"Device Utilization %"=[0-9]*' | cut -d= -f2 |
+    sort -n | tail -1 || true)
+  echo "gpu-quiet $when: device utilization ${util:-unread}%"
+  clients=$(ioreg -r -c IOAccelerator -l -w 0 2>/dev/null | grep -o '"IOUserClientCreator" = "pid [0-9]*, [^"]*"' |
+    sed -E 's/^.* = "(.*)"$/\1/' | sort -u || true)
+  while read -r x; do [[ -z $x ]] || echo "gpu-quiet $when: client $x"; done <<<"$clients"
+  if [[ $when == after ]]; then
+    while read -r x; do [[ -z $x ]] || echo "gpu-quiet after: client added $x"; done \
+      < <(comm -13 <(echo "$gpu_quiet_clients") <(echo "$clients"))
+    while read -r x; do [[ -z $x ]] || echo "gpu-quiet after: client removed $x"; done \
+      < <(comm -23 <(echo "$gpu_quiet_clients") <(echo "$clients"))
+  fi
+  gpu_quiet_clients=$clients
+  echo "gpu-quiet $when: mark $(perf/tools/mark.sh 2>/dev/null || echo unread)"
+  gpu_quiet_found=()
+  for x in "${r1[@]+"${r1[@]}"}"; do gpu_quiet_found+=("refused: gpu-quiet $when: R1: $x"); done
+  for x in "${r2[@]+"${r2[@]}"}"; do gpu_quiet_found+=("refused: gpu-quiet $when: R2: $x"); done
+  if [[ $when == before ]]; then
+    if [[ -z $util ]]; then
+      gpu_quiet_found+=("refused: gpu-quiet before: R3: the device utilization does not read")
+    elif ((util > 5)); then
+      gpu_quiet_found+=("refused: gpu-quiet before: R3: the device utilization is ${util}%, above 5%")
+    fi
+  fi
+  for x in "${gpu_quiet_found[@]+"${gpu_quiet_found[@]}"}"; do echo "$x"; done
+  ((${#gpu_quiet_found[@]} == 0))
+}
+
+# refit_check <exit wanted>: pld-overlay2d-refit over the sitting's artifact on the CPU, its output kept as
+# n4-2d-sweep-refit.txt (the coordinator's read); the job fails by name unless it exits as wanted (0: the fits ran;
+# 4: a refused sitting, never fitted).
+refit_check() {
+  local want=$1 got=0
+  "$bin/pld-overlay2d-refit" "$artifact" > "$out/n4-2d-sweep-refit.txt" 2>&1 || got=$?
+  echo "n4-2d: refit ($out/n4-2d-sweep-refit.txt): exit $got; $(tail -1 "$out/n4-2d-sweep-refit.txt")"
+  if [[ $got != "$want" ]]; then
+    echo "n4-2d: the refit of $artifact exited $got, not $want"
+    rc=1
+  fi
+}
+
 rc=0
 for executor in ${executors//,/ }; do
   # Today's cpp/rhi does not open on lavapipe (llvmpipe lacks 4x samples), so there, and only there, both harnesses
@@ -253,8 +341,26 @@ for executor in ${executors//,/ }; do
     continue
   fi
   [[ $mode == cover ]] && continue
+  # A BEFORE refusal exits 75: nothing is measured, and the gate reads any exit but 0 as the job's failure (never a
+  # skip).
+  if [[ $timed == timed ]] && ! gpu_quiet before; then
+    echo "n4-2d: $executor: the timed run is refused before it starts (gpu-quiet); nothing was measured"
+    exit 75
+  fi
   battery "$(unvalidated_bin "$executor")" "$executor" "$timed" "$identity" PLD_OVERLAY2D_FRAMES=$timed_frames \
     PALLADION_GPU_NO_VALIDATION=1 ${reference[@]+"${reference[@]}"} ${sweep_env[@]+"${sweep_env[@]}"} || { rc=1; continue; }
+  # An AFTER refusal (R1 or R2) fails the job; the sweep's artifact is marked refused by its sidecar
+  # (n4-2d-sweep-points.txt.refused, holding the refusal lines), which pld-overlay2d-refit refuses by name: never fitted.
+  if [[ $timed == timed ]] && ! gpu_quiet after; then
+    if [[ $harness == sweep ]]; then
+      printf '%s\n' "${gpu_quiet_found[@]}" > "$artifact.refused"
+      echo "n4-2d: $executor: the sitting's artifact is marked refused ($artifact.refused) and is never fitted"
+      refit_check 4
+    fi
+    echo "n4-2d: $executor: the timed run is refused after it (gpu-quiet)"
+    rc=1
+    continue
+  fi
   if [[ $harness == sweep ]]; then
     # The fit's lines, apart: calibrate_cost's, printed by the binary (no row is written; the coordinator reads them),
     # and the artifact the refit reads, complete (its end line written).
@@ -269,6 +375,7 @@ for executor in ${executors//,/ }; do
     fi
     if [[ -s $artifact ]] && grep -q '^end points=' "$artifact"; then
       echo "n4-2d: the sitting's artifact: $artifact ($(grep -c '^point ' "$artifact") points); refit: $bin/pld-overlay2d-refit $artifact"
+      refit_check 0
     else
       echo "n4-2d: $executor: the sitting wrote no complete artifact at $artifact"
       rc=1
