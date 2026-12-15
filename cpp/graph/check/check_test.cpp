@@ -8,6 +8,9 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <map>
+#include <random>
+#include <tuple>
 #include <cstdio>
 #include <cstring>
 #include <set>
@@ -346,6 +349,112 @@ TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
     EXPECT_NE(c.refusal.find("ineligible timings"), std::string::npos) << c.refusal;
   }
 }
+// The filter's sitting plan passes the plan check (calibrate.h, plan_recovery) before it meets a device: its 108 points
+// built by the arm itself (shapes, K, radii, declared D, recorded counts, brackets), given times from a known row
+// (fixed 8 us, taps 0.05 ns, texels 0.2 ns; B 6 us). Noise-free, the final row is exactly the truth x 1.10, rounded
+// up. Perturbed as a sitting is (each pass's work within +-2%, the empty bracket 1 ns off B, whole-ns medians, fixed
+// seeds), and scattered within each pass as well, every term's final figure stays at or above its truth and within 1.5
+// times it, the Cost Calibrated. (vulkan_core is not the sitting's class.)
+TEST_P(Trace, CalibrateFilterPlanRecoversAKnownRow) {
+  if (GetParam() != gpu::DeviceClass::AppleTile)
+    GTEST_SKIP() << "the sitting's plan is the mini's (apple_tile); vulkan_core's 65535-group dispatch limit refuses "
+                    "graph-cost's g.encode at 3840 x 2160";
+  ::testing::internal::CaptureStdout();
+  const CalibrateFilterResult r = calibrate_filter_arm(ex_, CalibrateFilterConfig{});
+  ::testing::internal::GetCapturedStdout();
+  ASSERT_EQ(r.points.size(), 108u);
+  std::vector<SweepPoint> plan = r.points;
+  for (SweepPoint& p : plan) {
+    ASSERT_EQ(p.refusal, "") << p.shape;
+    p.eligible = true;  // the trace device's timings are replaced by the synthetic sitting's
+    p.device_class = GetParam();
+  }
+  for (const auto& [name, terms, truth] :
+       {std::tuple<std::string, std::vector<std::string>, std::map<std::string, double>>{
+            "fixed+taps+texels", {"fixed", "taps", "texels"}, {{"fixed", 8e6}, {"taps", 50}, {"texels", 200}}},
+        {"fixed+taps", {"fixed", "taps"}, {{"fixed", 8e6}, {"taps", 50}}}}) {
+    CalibrationSpec spec;
+    spec.terms = terms;
+    spec.run_id = "plan";
+    spec.device_class = GetParam();
+    SyntheticSitting exact;
+    exact.truth_ps = truth;
+    const PlanRecovery e = plan_recovery(plan, spec, exact, 1.10 + 1e-9);
+    ASSERT_TRUE(e.ok) << name << ": " << (e.lines.empty() ? "" : e.lines[0]);
+    EXPECT_EQ(e.fit.provenance, Cost::Provenance::Calibrated) << name << ": " << e.fit.refusal;
+    for (const TermRecovery& t : e.terms) {
+      EXPECT_EQ(t.final_ps, std::uint64_t(std::ceil(t.truth_ps * 1.10 - 1e-9))) << name << " " << t.name;
+      std::printf("calibrate-filter plan %s noise-free %s: ratio %.6f\n", name.c_str(), t.name.c_str(), t.ratio);
+    }
+    std::printf("calibrate-filter plan %s noise-free slack %.4f\n", name.c_str(), e.fit.slack);
+    EXPECT_LE(e.fit.slack, 1.5) << name;
+    std::map<std::string, std::pair<double, double>> worst;  // per term, the least and the largest final ratio
+    std::map<std::string, double> amplification;             // per term, the worst |fitted/truth - 1| / the spread
+    std::size_t provisional = 0;
+    std::mt19937 rng(20261215);
+    std::uniform_real_distribution<double> spread(0.98, 1.02);
+    for (int seed = 0; seed < 16; ++seed) {
+      SyntheticSitting s = exact;
+      s.pass_scale = {spread(rng), spread(rng)};
+      s.empty_offset_ns = seed % 2 ? 1 : -1;
+      const PlanRecovery p = plan_recovery(plan, spec, s, 1.5);
+      std::string lines;
+      for (const std::string& l : p.lines) lines += l + "\n";
+      EXPECT_TRUE(p.ok) << name << " draw " << seed << " (pass scales " << s.pass_scale[0] << ", " << s.pass_scale[1]
+                        << ", empty off " << s.empty_offset_ns << " ns):\n" << lines << p.fit.refusal;
+      for (const TermRecovery& t : p.terms) {
+        auto& [lo, hi] = worst.try_emplace(t.name, t.ratio, t.ratio).first->second;
+        lo = std::min(lo, t.ratio), hi = std::max(hi, t.ratio);
+      }
+      // The targets' relative error: the passes' work off 1, or the bracket's 1 ns against the smallest run.
+      const double spread = std::max({std::fabs(s.pass_scale[0] - 1), std::fabs(s.pass_scale[1] - 1), 1e-6});
+      for (const TermFit& f : p.fit.fit) {
+        const double a = std::fabs(f.fitted_ps / truth.at(f.name) - 1) / spread;
+        amplification[f.name] = std::max(amplification[f.name], a);
+      }
+      if (p.fit.provenance != Cost::Provenance::Calibrated) {
+        ++provisional;
+        std::printf("calibrate-filter plan %s perturbed draw %d provisional: %s\n", name.c_str(), seed, p.fit.refusal.c_str());
+      }
+    }
+    for (const auto& [term, range] : worst)
+      std::printf("calibrate-filter plan %s perturbed %s: final ratio %.6f to %.6f, amplification %.3f\n", name.c_str(),
+                  term.c_str(), range.first, range.second, amplification[term]);
+    EXPECT_EQ(provisional, 0u) << name;
+    // Scattered within each pass too (each point's work within +-1%): long shapes' intercepts spread past B and do
+    // not qualify; the 80 x 2 shape's carry B, and the plan still passes.
+    std::map<std::string, std::pair<double, double>> scattered;
+    std::set<std::string> qualifying;
+    double slack = 0;
+    for (int seed = 0; seed < 8; ++seed) {
+      SyntheticSitting s = exact;
+      s.pass_scale = {spread(rng), spread(rng)};
+      s.empty_offset_ns = seed % 2 ? 1 : -1;
+      s.point_noise = 0.01;
+      s.seed = std::uint32_t(seed + 1);
+      const PlanRecovery p = plan_recovery(plan, spec, s, 1.5);
+      std::string lines;
+      for (const std::string& l : p.lines) lines += l + "\n";
+      EXPECT_TRUE(p.ok) << name << " scattered draw " << seed << ":\n" << lines << p.fit.refusal;
+      EXPECT_EQ(p.fit.provenance, Cost::Provenance::Calibrated) << name << " scattered draw " << seed << ": " << p.fit.refusal;
+      slack = std::max(slack, p.fit.slack);
+      for (const BracketReading& b : p.fit.intercepts)
+        if (b.qualified) qualifying.insert(b.shape.substr(0, b.shape.rfind('.')));
+      for (const TermRecovery& t : p.terms) {
+        auto& [lo, hi] = scattered.try_emplace(t.name, t.ratio, t.ratio).first->second;
+        lo = std::min(lo, t.ratio), hi = std::max(hi, t.ratio);
+      }
+    }
+    std::string shapes;
+    for (const std::string& q : qualifying) shapes += " " + q;
+    for (const auto& [term, range] : scattered)
+      std::printf("calibrate-filter plan %s scattered %s: final ratio %.6f to %.6f (qualifying shapes:%s)\n", name.c_str(),
+                  term.c_str(), range.first, range.second, shapes.c_str());
+    EXPECT_TRUE(qualifying.count("grow.80x2")) << shapes;
+    std::printf("calibrate-filter plan %s scattered slack at most %.4f\n", name.c_str(), slack);
+  }
+}
+
 // GraphCost.StampGaps's arm on the trace device (no commit times there): every chain cut into K chunks of one recording,
 // every bracket answered, the stamp-free chain's K chunks inside one bracket; and its lines' fixed form.
 TEST_P(Trace, StampGapsChainsHoldTheirShape) {
