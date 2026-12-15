@@ -1,8 +1,13 @@
-// D21's overlay half on the CPU: the work counts, the cost and the cut. A cut covers each list exactly, in order, in
-// whole workgroups but its last chunk; the bound's refusal names the finest chunk.
+// D21's overlay half on the CPU, as N3's declaration reads it: the work counts the node's sizes give (each list's
+// groups, commands and data words, with its heaviest group as the worst unit), a chunk of the axis as the dispatches it
+// records (a range of each list it reaches, covering both lists exactly across their boundary), today's grid, and the
+// node's cost table.
 #include <gtest/gtest.h>
 
+#include <numeric>
+
 #include "fixtures.h"
+#include "palladion/graph/registry.h"
 #include "palladion/render/overlay2d/adapter.h"
 #include "palladion/render/overlay2d/cost.h"
 #include "palladion/render/tier0/thread_pool.h"
@@ -10,43 +15,65 @@
 namespace palladion::render::overlay2d::test {
 namespace {
 
-TEST(Overlay2dCost, CutsCoverEachListExactlyInWholeWorkgroups) {
-  ListWork l;
-  l.tiles = 37;
-  l.heaviest = {12, 400};
-  for (std::uint32_t tpg : {1u, 2u, 4u, 8u}) {
-    for (Cut how : {Cut::None, Cut::Finest, Cut::Bound}) {
-      Coefficients c;
-      c.fixed_ns = 1000;
-      c.per_tile_ns[0] = 10;
-      c.per_command_ns[0] = 5;
-      c.per_data_word_ns[0] = 1;
-      const CutPlan p = cut(l, tpg, how, c, false, 1000 + 3.5 * (10 + 60 + 400) * tpg);
-      ASSERT_TRUE(p.error.empty()) << p.error;
-      std::uint32_t next = 0;
-      for (std::size_t k = 0; k < p.ranges.size(); ++k) {
-        EXPECT_EQ(p.ranges[k].first, next);
-        if (k + 1 < p.ranges.size()) EXPECT_EQ(p.ranges[k].count % tpg, 0u);
-        if (how == Cut::Bound) EXPECT_LE(cost_ns(c, l, p.ranges[k].count, false), 1000 + 3.5 * 470 * tpg);
-        next += p.ranges[k].count;
+TEST(Overlay2dCost, AChunkIsARangeOfEachListItReachesCoveringBothListsExactly) {
+  Work w;
+  w.tiles_per_group = 4;
+  w.simple.tiles = 37;  // 10 groups, the last partial
+  w.simple.groups = 10;
+  w.complex.tiles = 9;  // 3 groups
+  w.complex.groups = 3;
+  const std::uint64_t groups = 13;
+  for (std::uint64_t most : {1u, 2u, 3u, 7u, 10u, 13u}) {
+    SCOPED_TRACE("chunks of " + std::to_string(most) + " groups");
+    std::uint32_t next[2] = {0, 0};
+    std::size_t dispatches = 0;
+    for (std::uint64_t b = 0; b < groups; b += most) {
+      const auto rs = chunk_ranges(w, b, std::min(groups, b + most));
+      EXPECT_GE(rs.size(), 1u);
+      EXPECT_LE(rs.size(), 2u) << "a chunk records a dispatch per list it reaches, at most two";
+      for (const ListRange& r : rs) {
+        EXPECT_EQ(r.first, next[r.complex]) << "in order, with no gap or overlap";
+        EXPECT_EQ(r.first % w.tiles_per_group, 0u) << "a range starts at a workgroup";
+        next[r.complex] += r.count;
+        ++dispatches;
       }
-      EXPECT_EQ(next, l.tiles);
-      if (how == Cut::None) EXPECT_EQ(p.ranges.size(), 1u);
-      if (how == Cut::Finest) EXPECT_EQ(p.ranges.size(), (l.tiles + tpg - 1) / tpg);
     }
+    EXPECT_EQ(next[0], w.simple.tiles);
+    EXPECT_EQ(next[1], w.complex.tiles);
+    if (most >= groups) EXPECT_EQ(dispatches, 2u) << "uncut: today's two dispatches";
   }
-  EXPECT_TRUE(cut(ListWork{}, 1, Cut::Finest, {}, false, 0).ranges.empty());
+  EXPECT_TRUE(chunk_ranges(Work{}, 0, 0).empty());
+  const auto across = chunk_ranges(w, 9, 11);  // the simple list's last group and the complex list's first
+  ASSERT_EQ(across.size(), 2u);
+  EXPECT_EQ(across[0], (ListRange{false, 36, 1}));
+  EXPECT_EQ(across[1], (ListRange{true, 0, 4}));
 }
 
-TEST(Overlay2dCost, OverTheBoundAtTheFinestChunkIsRefusedByName) {
-  ListWork l;
-  l.tiles = 10;
-  l.heaviest = {1, 0};
-  Coefficients c;
-  c.fixed_ns = 5000;
-  const CutPlan p = cut(l, 4, Cut::Bound, c, true, 4000);
-  EXPECT_TRUE(p.ranges.empty());
-  EXPECT_NE(p.error.find("complex dispatch is estimated over the bound"), std::string::npos) << p.error;
+TEST(Overlay2dCost, TheCountsAreTheAxisExtentThenEachListsTotalsWithItsHeaviestGroup) {
+  Work w;
+  w.tiles_per_group = 2;
+  w.simple = {5, 3, 40, 900, 20, 500};
+  w.complex = {0, 0, 0, 0, 0, 0};
+  const std::vector<graph::Count> c = counts(w);
+  ASSERT_EQ(c.size(), 7u);
+  EXPECT_EQ(c[0], (graph::Count{kGroups, 3, std::nullopt}));
+  EXPECT_EQ(c[1], (graph::Count{kSimpleGroups, 3, 1}));
+  EXPECT_EQ(c[2], (graph::Count{kComplexGroups, 0, 0}));
+  EXPECT_EQ(c[3], (graph::Count{kSimpleCommands, 40, 20}));
+  EXPECT_EQ(c[4], (graph::Count{kComplexCommands, 0, 0}));
+  EXPECT_EQ(c[5], (graph::Count{kSimpleDataWords, 900, 500}));
+  EXPECT_EQ(c[6], (graph::Count{kComplexDataWords, 0, 0}));
+}
+
+TEST(Overlay2dCost, TheTableGivesAppleTileAProvisionalRowWhoseFinestChunkFitsTheClassDefault) {
+  const auto apple = declared_cost(cost_rows(), gpu::DeviceClass::AppleTile);
+  ASSERT_TRUE(apple) << "production declares apple_tile's estimate through the table";
+  EXPECT_GT(apple->fixed_ps, 0u);
+  EXPECT_GT(apple->unit_ps, 0u);
+  // A chunk of one group records up to two dispatches (one per list); until Cost::dispatches lands the row's one fixed
+  // term covers both, and the lowering's estimate of the finest chunk is fixed + unit.
+  EXPECT_LE(apple->fixed_ps + apple->unit_ps, graph::kAppleTileDispatchNs * 1000);
+  EXPECT_FALSE(declared_cost(cost_rows(), gpu::DeviceClass::VulkanCore)) << "vulkan_core holds no bound by default";
 }
 
 TEST(Overlay2dCost, TodaysGridSplitsAbove65535Groups) {
@@ -57,7 +84,7 @@ TEST(Overlay2dCost, TodaysGridSplitsAbove65535Groups) {
   EXPECT_EQ(grid(9, 8).x, 2u);
 }
 
-TEST(Overlay2dCost, TheHeaviestTileBoundsEveryTile) {
+TEST(Overlay2dCost, TheHeaviestGroupBoundsEveryGroup) {
   PathStore res;
   scene::DescriptionBuilder b;
   b.view(view());
@@ -75,13 +102,26 @@ TEST(Overlay2dCost, TheHeaviestTileBoundsEveryTile) {
     tier0::StripBuffer s;
     builder.build(list.list, cfg, s);
     const Work work = work_of(s);
-    EXPECT_EQ(work.tiles_per_group, std::uint32_t(64 / w));
-    EXPECT_EQ(work.simple.tiles, s.simple.size());
-    EXPECT_EQ(work.complex.tiles, s.complex.size());
-    std::uint64_t most = 0;
-    for (std::size_t t = 0; t < s.tiles.size() / 4; ++t) most = std::max<std::uint64_t>(most, s.tiles[4 * t + 1]);
-    EXPECT_EQ(std::max(work.simple.heaviest.commands, work.complex.heaviest.commands), most);
-    EXPECT_GT(work.complex.heaviest.data_words, 0u) << "masks in the complex tiles";
+    const std::uint32_t tpg = std::uint32_t(64 / w);
+    EXPECT_EQ(work.tiles_per_group, tpg);
+    for (bool complex : {false, true}) {
+      const std::vector<std::uint32_t>& l = complex ? s.complex : s.simple;
+      const ListWork& lw = complex ? work.complex : work.simple;
+      EXPECT_EQ(lw.tiles, l.size());
+      EXPECT_EQ(lw.groups, (l.size() + tpg - 1) / tpg);
+      std::uint64_t total = 0, worst = 0;
+      for (std::size_t g = 0; g * tpg < l.size(); ++g) {
+        std::uint64_t in_group = 0;
+        for (std::size_t k = g * tpg; k < std::min<std::size_t>(l.size(), (g + 1) * tpg); ++k)
+          in_group += s.tiles[std::size_t(l[k]) * tier0::kTileWords + 1];
+        total += in_group;
+        worst = std::max(worst, in_group);
+      }
+      EXPECT_EQ(lw.commands, total);
+      EXPECT_EQ(lw.worst_commands, worst);
+      EXPECT_LE(lw.worst_data_words, lw.data_words);
+    }
+    EXPECT_GT(work.complex.worst_data_words, 0u) << "masks in the complex tiles";
   }
 }
 

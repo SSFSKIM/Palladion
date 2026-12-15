@@ -140,11 +140,31 @@ struct FrameSetup {
   }
 };
 
-/// The graph pass the overlay node recorded in `unit`, or none.
-inline std::optional<std::uint32_t> overlay_pass(const graph::Unit& u) {
+/// The graph passes the overlay node's resolve recorded in `unit`, in order: one uncut, one per chunk when cut.
+inline std::vector<std::uint32_t> overlay_passes(const graph::Unit& u) {
+  std::vector<std::uint32_t> out;
   for (std::uint32_t p = 0; p < u.labels.passes.size(); ++p)
-    if (u.labels.passes[p].find("overlay2d.resolve") != std::string::npos) return p;
-  return std::nullopt;
+    if (u.labels.passes[p].find(kResolvePass) != std::string::npos) out.push_back(p);
+  return out;
 }
+
+/// The first of them, or none.
+inline std::optional<std::uint32_t> overlay_pass(const graph::Unit& u) {
+  const auto all = overlay_passes(u);
+  return all.empty() ? std::nullopt : std::optional<std::uint32_t>(all.front());
+}
+
+// A forced cut to the finest chunk through N3's lowering: STAND-INS, test inputs never taken by production. The
+// fixture's row on both classes has no fixed term and a per-group term equal to the bound, so a chunk of one group is
+// estimated at the bound (N3 holds an estimate at or under dispatch_ns) and two groups are over: every chunk is one
+// workgroup. The case's preset sets dispatch_ns to that bound (vulkan_core holds none by default).
+inline constexpr std::uint64_t kStandInBoundNs = 8'000'000;
+inline Options finest_stand_in(Options o = {}) {
+  graph::Cost c;
+  c.unit_ps = kStandInBoundNs * 1000;
+  o.costs = {{gpu::DeviceClass::AppleTile, c}, {gpu::DeviceClass::VulkanCore, c}};
+  return o;
+}
+inline std::pair<std::string, std::uint64_t> stand_in_bound() { return {"dispatch_ns", kStandInBoundNs}; }
 
 }  // namespace palladion::render::overlay2d::test
