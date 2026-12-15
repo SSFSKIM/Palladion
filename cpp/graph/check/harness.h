@@ -134,6 +134,10 @@ struct TimedNode {
 
 struct Outcome {
   std::string error;              // empty when the run planned, instantiated, recorded and completed
+  /// Where the instance was refused: its type (Instantiated::refusal), and the kind of the plan node it names ("" for
+  /// none).
+  std::optional<Refusal> refusal;
+  std::string refused_kind;
   std::vector<Capture> captures;  // per Output and Ids root, in the plan's root order
   std::vector<std::string> chains;          // the fused forms the instance took
   std::vector<std::string> implementations;  // per work: its implementation (or fused form)

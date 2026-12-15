@@ -129,7 +129,8 @@ TEST_P(Trace, Tuning) { tuning_arm(ex_); }
 // L8's structure at sizes whose band heights leave a short last band (the bytes are graph-check's, at 1440p and 4K).
 TEST_P(Trace, Runs) { runs_arm(ex_, {{200, 150}, {96, 64}}); }
 // The timestamp case's plumbing on the trace device (which times nothing): under `timed` every node's passes are
-// bracketed, and each single-pass node's bracket carries its pass's estimate.
+// bracketed, and each single-pass node's bracket carries its pass's estimate: the placeholder's, and the records chain's
+// two filters (radius 1, then 2) the placeholder's scaled by their taps.
 TEST_P(Trace, TimedBracketsCarryTheEstimates) {
   std::string e;
   const Exec rx = runs_exec(ex_, &e);
@@ -137,14 +138,71 @@ TEST_P(Trace, TimedBracketsCarryTheEstimates) {
   const Outcome o = execute(rx, run_of(run_chains().back(), "timed.records", 200, 150, {{"band_bytes", 0}, {"timed", 1}}));
   ASSERT_EQ(o.error, "");
   std::size_t single = 0;
+  std::vector<std::uint64_t> filters;
   for (const TimedNode& t : o.timed) {
     EXPECT_GT(t.passes, 0u) << t.label;
     if (t.passes == 1 && t.estimated == 1) {
       ++single;
-      EXPECT_EQ(t.estimate_ps, 10'000'000u + 200u * 150u * 500u) << t.label << ": the placeholder at 200 by 150";
+      if (t.label.rfind("g.run.filter", 0) == 0)
+        filters.push_back(t.estimate_ps);
+      else
+        EXPECT_EQ(t.estimate_ps, 10'000'000u + 200u * 150u * 500u) << t.label << ": the placeholder at 200 by 150";
     }
   }
   EXPECT_GE(single, 4u) << "g.source and the chain's three stages";
+  std::sort(filters.begin(), filters.end());
+  EXPECT_EQ(filters, (std::vector<std::uint64_t>{10'000'000u + 200u * 150u * 500u * filter_taps(1),
+                                                 10'000'000u + 200u * 150u * 500u * filter_taps(2)}));
+}
+// run_structure checks a run's bands as production makes them: the bytes rule (band_bytes over the run's row bytes)
+// clamped by the time rule (each stage's most rows within dispatch_ns). filter2.mad16 at 200 by 150 under band_bytes for
+// one band of 150 rows, and dispatch_ns 120 us, where the filter (26 taps a pixel, 2.6 us a row) is held to 42 rows.
+TEST_P(Trace, RunStructureChecksTheBandRuleClampedByTheTimeRule) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
+  const RunChain& ch = run_chains()[0];
+  ASSERT_EQ(ch.name, "filter2.mad16");
+  RunConfig cfg;
+  for (const RunConfig& c : run_configs(ch, 200, 150, false))
+    if (c.name == "bands1.rows150") cfg = c;
+  ASSERT_EQ(cfg.bands, 1u);
+  cfg.tuning.push_back({"dispatch_ns", 120'000});
+  const Outcome o = execute(rx, run_of(ch, "clamped." + cfg.name, 200, 150, cfg.tuning));
+  ASSERT_EQ(o.error, "");
+  ASSERT_EQ(o.runs.size(), 1u);
+  EXPECT_EQ(o.runs[0].band_rows, 42u) << "the time rule binds";
+  EXPECT_EQ(run_structure(o, ch, cfg, 200, 150), "");
+}
+// g.run.filter's estimate scales with its taps (kinds.h, filter_taps): MaxFilter reads its centre and a (2r + 1)^2
+// window, so (2r + 1)^2 + 1 taps a pixel, at the pointwise stages' 500 ps a tap, beside their fixed 10 us. Whole (no
+// bound on vulkan_core; under apple_tile's 8 ms at 200 by 150), each radius against the formula, and a pointwise
+// stage's estimate unchanged.
+TEST_P(Trace, TheFiltersEstimateGrowsWithItsReach) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
+  for (const std::uint32_t radius : {1u, 2u, 3u, 4u}) {
+    const RunChain ch{"filter" + std::to_string(radius), {{"g.run.filter", radius}, {"g.run.mad.h16"}}};
+    check::Run r = run_of(ch, "estimate." + ch.name, 200, 150, {{"band_bytes", 0}});
+    r.time_each_dispatch = true;
+    std::map<std::string, std::vector<std::uint64_t>> estimates;  // per implementation
+    std::map<std::string, Cost::Provenance> provenance;
+    r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
+      for (const DispatchTime& t : dispatch_times(d, I, ui, rec, r.name).dispatches)
+        if (t.estimate_ps) {
+          estimates[I.works[t.work].implementation].push_back(*t.estimate_ps);
+          provenance[I.works[t.work].implementation] = t.provenance;
+        }
+    };
+    const Outcome o = execute(rx, r);
+    ASSERT_EQ(o.error, "") << r.name;
+    const std::uint64_t taps = (2 * radius + 1) * (2 * radius + 1) + 1;
+    EXPECT_EQ(filter_taps(radius), taps);
+    EXPECT_EQ(estimates["g.run.filter"], std::vector<std::uint64_t>{10'000'000 + 500 * taps * 200 * 150}) << r.name;
+    EXPECT_EQ(estimates["g.run.mad.h16"], std::vector<std::uint64_t>{10'000'000 + 500 * 200 * 150}) << r.name;
+    EXPECT_EQ(provenance["g.run.filter"], Cost::Provenance::Provisional) << r.name;
+  }
 }
 // Case (f) per dispatch, on the trace device's timestamps (a dispatch bracketed on its own measures 2 ns there): with
 // Run::time_each_dispatch every dispatch of every unit is compared against its own estimate after the unit's wait, each

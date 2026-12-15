@@ -85,12 +85,16 @@ std::string run_structure(const Outcome& o, const RunChain& ch, const RunConfig&
                           std::uint32_t height);
 /// The oracle arm at each size, over runs_exec(base): every chain whole, then under each of run_configs (one-row bands
 /// at the first size, and for the first chain at every size), the structure on every device and the bytes where it
-/// runs kernels; at a size some band height cuts into exactly 64 bands, a run of 64 bands.
+/// runs kernels; at a size some band height cuts into exactly 64 bands, a run of 64 bands. run_structure's band height is
+/// the bytes rule clamped by the time rule (each stage's RunFigure::cut_rows), as the instance makes it.
 /// Within it, per chain and size, the bound on one dispatch (runs_cut_arm): over a registry whose regional stages
-/// declare a raised placeholder (20 ns a texel), at the smallest dispatch_ns sweep value that keeps g.source and
-/// g.encode whole, the chain with band_bytes 0 (each regional stage a run of one node, cut by rows) and at the default
-/// band_bytes (runs whose bands follow the time rule), each against the same oracle byte for byte, and every stage's
-/// rectangles within its time rule and covering the raster.
+/// declare a raised placeholder (20 ns a tap), at a dispatch_ns derived from the estimates (two rows of the chain's
+/// costliest stage, and at least two whole non-regional passes, so g.source and g.encode stay whole; failing by name
+/// above apple_tile's ceiling), the chain with band_bytes 0 (each regional stage a run of one node, cut by rows) and at
+/// the default band_bytes (runs whose bands follow the time rule), each against the same oracle byte for byte, and every
+/// stage's rectangles within its time rule and covering the raster. On apple_tile, at one nanosecond below one row of the
+/// costliest stage (where that row is above a whole non-regional pass), the instance is refused as DispatchBound naming
+/// a g.run.filter node, pass 0, its one-row estimate and the bound.
 void runs_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes);
 void runs_cut_arm(const Exec& ex, const Exec& heavy, const RunChain& ch, std::uint32_t w, std::uint32_t h,
                   const std::vector<std::uint8_t>* oracle, const std::string& oracle_name);

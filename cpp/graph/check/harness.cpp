@@ -246,7 +246,11 @@ Outcome execute(const Exec& ex, const Run& run) {
   ctx.reuse_scratch = ex.reuse_scratch && run.reuse_scratch;
   ctx.time_each_dispatch = run.time_each_dispatch;
   Instantiated inst = instantiate(ctx);
-  if (!inst.instance) return fail("not instantiated: " + inst.error);
+  if (!inst.instance) {
+    out.refusal = inst.refusal;
+    if (inst.refusal && inst.refusal->node < plan.nodes.size()) out.refused_kind = plan.nodes[inst.refusal->node].shape.kind;
+    return fail("not instantiated: " + inst.error);
+  }
   const Instance& I = *inst.instance;
   for (std::uint32_t c : I.chains) out.chains.push_back(plan.chains[c].id);
   for (const Work& w : I.works) {
