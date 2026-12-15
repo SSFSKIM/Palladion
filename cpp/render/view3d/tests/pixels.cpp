@@ -366,12 +366,15 @@ void register_projection(Registry& r, ViewStorage storage) {
   }
 }
 
+constexpr U feedback_lag = 4;
+
 struct Cycle {
   bool enabled = false;
   U fail = UINT32_MAX;  // force just this view's node overflow
   LocalCapacityTable* history = nullptr;  // instead, start cold and learn across frames
   std::array<A, 6>* previous = nullptr;
   U position = UINT32_MAX;  // finite only in the first-encounter comparison
+  U horizon = 1;
 };
 
 A node_capacity(const Work& w) {
@@ -402,18 +405,19 @@ void trace_demand(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
     if (cycle.position != UINT32_MAX) {
       // Only a complete list can report all tickets; only a complete
       // ticket queue can expose the last of the edges.
-      // The second rise exceeds the floor but not twice the first rise.
-      constexpr U motion[] = {172800, 181440, 196000, 210000};
+      // Frame 4 needs the ticket floor and migration room. From frame
+      // 5 the nodes also rise beyond what a one-frame trend covers.
+      constexpr U motion[] = {172800, 175800, 178800, 181800, 183000, 191000, 193000, 195000};
       ASSERT_LT(cycle.position, std::size(motion));
-      const U n = motion[cycle.position], t = 8400 + cycle.position * 85;
-      const U e = nodes < n ? 6400 : tickets < t ? 8200 : 10600 + cycle.position * 160;
+      const U n = motion[cycle.position], t = 8400 + cycle.position * 300;
+      const U e = nodes < n ? 6400 : tickets < t ? 8200 : 10600 + cycle.position * 100;
       report = {};
       auto bump = [&](U at, U words, U cap, U requests) {
         report[at] = words * std::min(requests, cap);
         report[at + 1] = words * cap;
         report[at + 2] = words * (requests - std::min(requests, cap));
       };
-      const U medium = 7 + 32 * cycle.position;
+      const U medium = 7 + 32 * cycle.position + (cycle.position >= feedback_lag ? 300 : 0);
       bump(0, 8, nodes, prefix ? 34 * medium : n);
       bump(4, 16, U(w.sizes.output_bytes[0][4] / 64), prefix ? 1 : e);
       bump(10, 2, tickets, prefix || nodes < n ? 0 : t);
@@ -1042,20 +1046,22 @@ void check_learning(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   }
 }
 
-// First encounters only. A rendered frame may teach its own arm's next
-// reservation, never another arm. No cross-frame reuse of any image.
+// Serial GPU execution with deliberately delayed feedback. A frame
+// writes its own arm's forecast for i+4, never the following three
+// reservations. This measures replay work, not concurrent throughput.
 void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first) {
-  const perf::w3d::Workload workload({.frames = 217});
+  const perf::w3d::Workload workload({.frames = 317});
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
   TestStore cache(d);
   ShapeCache shapes;
   struct Arm {
-    LocalCapacityTable table;
-    std::array<A, 6> previous{};
+    std::array<LocalCapacityTable, feedback_lag> pending;
+    std::array<A, 6> previous{};  // preceding observation, not preceding ring occupant
+    A cold_retries = 0;
     A attempts = 0, recorded = 0, retried = 0, triangles = 0, peak = 0, first_bytes = 0;
   };
   std::array<Arm, 4> arms;
-  const U frames = trace ? 4 : 100;
+  const U frames = trace ? 8 : 100;
   for (U i = 0; i < frames; ++i) {
     SCOPED_TRACE(i);
     ir::Diagnostics diagnostics;
@@ -1069,10 +1075,13 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first) {
       SCOPED_TRACE(index);
       auto& arm = arms[index];
       auto& actual = results[index];
-      const bool recycle = index & 1u, predict = index & 2u;
+      const bool recycle = index & 1u, aware = index & 2u;
+      auto& slot = arm.pending[i % feedback_lag];
+      const bool cold = i < feedback_lag;
+      ASSERT_EQ(slot.size() == 0, cold);
       ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, actual,
           Fold::Swept, Arithmetic::Pinned, false, false,
-          {recycle, UINT32_MAX, &arm.table, predict ? &arm.previous : nullptr, i}));
+          {recycle, UINT32_MAX, &slot, &arm.previous, i, aware ? feedback_lag : 1u}));
       ASSERT_EQ(d.errorCount(), 0u);
       ASSERT_EQ(actual.fitted, 255u);
       ASSERT_GE(actual.work.view_triangles, 1u);
@@ -1084,8 +1093,10 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first) {
       arm.triangles += actual.work.view_triangles;
       arm.peak = std::max(arm.peak, actual.charge);
       arm.first_bytes += actual.initial_bytes;
-      if (trace && predict) ASSERT_EQ(actual.attempts, i == 0 ? 2u : 1u);
-      std::cout << "forecast frame=" << first + i << " recycle=" << recycle << " predict=" << predict
+      if (cold) arm.cold_retries += actual.attempts - 1;
+      if (trace && (aware || cold)) ASSERT_EQ(actual.attempts, cold ? 2u : 1u);
+      std::cout << "forecast frame=" << first + i << " recycle=" << recycle << " aware=" << aware
+                << " lag=" << (cold ? 0 : feedback_lag)
                 << " retries=" << actual.attempts - 1 << " triangles=" << actual.work.view_triangles
                 << " initial=" << actual.initial_bytes << " charge=" << actual.charge << " demand=";
       for (A n : actual.demand) std::cout << n << ",";
@@ -1096,14 +1107,16 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first) {
       ASSERT_EQ(results[0].demand, results[j].demand);
     }
     if (trace) {
-      EXPECT_EQ(results[0].demand[3], 7 + 32 * i);
+      EXPECT_EQ(results[0].demand[3], 7 + 32 * i + (i >= feedback_lag ? 300 : 0));
       EXPECT_GT(results[0].attempts, 1u);
       EXPECT_GT(results[1].attempts, 1u);
     }
   }
   for (U i = 0; i < arms.size(); ++i) {
     const auto& arm = arms[i];
-    std::cout << "forecast final first=" << first << " frames=" << frames << " recycle=" << (i & 1) << " predict=" << (i >> 1)
+    std::cout << "forecast final first=" << first << " frames=" << frames << " recycle=" << (i & 1) << " aware=" << (i >> 1)
+              << " lag=" << feedback_lag << " cold_retries=" << arm.cold_retries
+              << " warm_retries=" << arm.attempts - frames - arm.cold_retries
               << " retries=" << arm.attempts - frames << " overflow_frames=" << arm.retried
               << " views=" << arm.recorded << " needed=" << steps * frames
               << " triangles=" << arm.triangles << " peak_frame_charge=" << arm.peak
@@ -1112,10 +1125,9 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first) {
 }
 
 void check_forecast(gpu::Device& d, gpu::trace::TraceDevice* trace) {
-  // Judge the untouched phase first. Each phase starts cold, including
-  // the replay of positions used to choose the ticket reserve.
+  // Judge the untouched phase before the one used to evaluate lag.
+  ASSERT_NO_FATAL_FAILURE(forecast_phase(d, trace, 217));
   ASSERT_NO_FATAL_FAILURE(forecast_phase(d, trace, 117));
-  ASSERT_NO_FATAL_FAILURE(forecast_phase(d, trace, 17));
 }
 
 using Control = void (*)(gpu::Device&, gpu::trace::TraceDevice*);
