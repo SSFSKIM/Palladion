@@ -60,7 +60,7 @@ struct Arm {
   std::uint64_t stamps_before = 0;  // every timestamp this arm's submissions asked for, before the current execution
   bool any_times = false, missing_times = false;
 
-  /// The submission lines and the mapping check; returns the commit times per segment (empty where none).
+  /// The submission lines and the stamp-to-commit mapping check.
   void submissions(const std::string& head, const std::vector<std::uint32_t>& stamps, const Submissions& s) {
     EXPECT_EQ(s.serials.size(), stamps.size()) << head << ": a waited Completion per segment";
     for (std::size_t k = 0; k < s.serials.size() && k < stamps.size(); ++k) {
@@ -109,7 +109,7 @@ struct Arm {
         if (x.pass > 0 && x.pass - 1 < sites.size() && sites[x.pass - 1].ordinal >= 0) {
           row.segment = sites[x.pass - 1].segment;
           row.open = std::uint32_t(sites[x.pass - 1].ordinal);
-          EXPECT_EQ(sites[x.pass + 1].segment, row.segment) << head << " " << x.label << ": its two stamps in one submission";
+          EXPECT_TRUE(x.pass + 1 < sites.size() && sites[x.pass + 1].segment == row.segment) << head << " " << x.label << ": its two stamps in one submission";
         } else {
           ADD_FAILURE() << head << " " << x.label << ": no opening stamp of its own";
         }
@@ -182,7 +182,7 @@ void stamp_gaps_arm(const Exec& base, const StampGapsConfig& cfg, const CommitTi
   gpu::Device& dev = *base.device;
   ASSERT_TRUE(dev.facts().timestamps) << "stampgaps: the device reports no timestamps; nothing to bracket";
   const gpu::ValidationState v = dev.validationState();
-  Arm arm{cfg, commit_times};
+  Arm arm{cfg, commit_times, {}};
   arm.validation = v.on() ? std::string("on") : std::string("off");
   arm.measured = !v.on() && base.kernels;
   std::string e;
@@ -216,7 +216,8 @@ void stamp_gaps_arm(const Exec& base, const StampGapsConfig& cfg, const CommitTi
                 (unsigned long long)guess, (unsigned long long)per[1], (unsigned long long)cfg.control_target_ns,
                 control.rows, control.rows == most_rows ? " (at the most rows the raster cap and the bound allow)" : "");
   }
-  for (const auto& [name, c] : {std::pair<std::string, ChunkRun>{"short", shortc}, {"control", control}, {"stampfree", shortc}})
+  const std::vector<std::pair<std::string, ChunkRun>> chains{{"short", shortc}, {"control", control}, {"stampfree", shortc}};
+  for (const auto& [name, c] : chains)
     std::printf("stampgaps config chain=%s kernel=%s radius=%u chunks=%u width=%u rows=%u raster=%ux%u dispatch_ns=%llu "
                 "texel_ps=%llu brackets=%s repeats=%zu warmups=%zu validation=%s\n",
                 name.c_str(), k.stage.kind.c_str(), k.stage.radius, c.chunks, c.width, c.rows, c.width, c.height(),

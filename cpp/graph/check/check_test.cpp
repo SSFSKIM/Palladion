@@ -347,10 +347,10 @@ TEST(StampGaps, CommitMappingAndGaps) {
   CommitGap g = commit_gap(t, 0);
   EXPECT_EQ(g.idle_ns, std::optional<std::int64_t>(2000));
   EXPECT_EQ(g.commit_ns, std::optional<std::int64_t>(5000));
-  EXPECT_EQ(commit_gap(t, 2).idle_ns, std::nullopt) << "past the submission's commits";
+  EXPECT_FALSE(commit_gap(t, 2).idle_ns.has_value()) << "past the submission's commits";
   const std::vector<std::pair<double, double>> unreported{{1.0, 0.0}, {1.000012, 1.000017}};
   g = commit_gap(unreported, 0);
-  EXPECT_EQ(g.idle_ns, std::nullopt) << "Metal reported no end for the commit before";
+  EXPECT_FALSE(g.idle_ns.has_value()) << "Metal reported no end for the commit before";
   EXPECT_EQ(g.commit_ns, std::optional<std::int64_t>(5000));
 }
 // What graph-cost's runs arm prints, on the trace device: the elided products against their rings, and a dependency

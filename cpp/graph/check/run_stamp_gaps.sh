@@ -14,7 +14,9 @@ filter='GraphCost.StampGaps'
 if [ "${PLD_STAMPGAPS_LOCKED-}" != 1 ]; then
   [ -x "$bin" ] || { echo "run_stamp_gaps.sh: no graph-check binary (build it first)" >&2; exit 2; }
   mkdir -p "$out"
-  measure="${PLD_MEASURE:-tools/measure}"
+  measure=tools/measure
+  # The script test's stand-in for tools/measure, honoured only inside the run's TMPDIR (as run_graph_check.sh's are).
+  [ -n "${PLD_MEASURE-}" ] && [ -n "${TMPDIR-}" ] && [[ "$PLD_MEASURE" == "${TMPDIR%/}/"* ]] && measure="$PLD_MEASURE"
   exec env PLD_STAMPGAPS_LOCKED=1 "$measure" bash "${BASH_SOURCE[0]}" "$bin" "$out"
 fi
 load1() { sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}'; }

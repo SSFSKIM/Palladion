@@ -879,4 +879,39 @@ else
   pass
 fi
 
+# run_stamp_gaps.sh (the job graph-cost-stamp-gaps): inside the measurement lock it refuses (75, the binary not
+# started) on a one-minute load of 4 or more, a Runner.Worker or a CI VM, and its patterns do not match a command line
+# that merely carries them; quiet, it runs the binary unvalidated on GraphCost.StampGaps alone, and fails a skip and a
+# "not a measurement". Stand-ins: sysctl and pgrep on PATH (pgrep matches its last argument as an extended regex
+# against STUB_PROCS's lines), tools/measure (PLD_MEASURE, inside TMPDIR) and the binary.
+sgd="$tmp/stampgaps"; mkdir -p "$sgd/path"
+printf '#!/usr/bin/env bash\necho "{ ${STUB_LOAD:-1.50} 1.00 1.00 }"\n' > "$sgd/path/sysctl"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${STUB_PROCS-}" | grep -Eq -- "${@: -1}"\n' > "$sgd/path/pgrep"
+printf '#!/usr/bin/env bash\necho "measure: locked"\nexec "$@"\n' > "$tmp/measure"
+cat > "$sgd/bin" <<'R'
+#!/usr/bin/env bash
+echo "ran $* novalidation=${PALLADION_GPU_NO_VALIDATION-unset} cost=${PALLADION_GRAPH_COST-unset} require=${PALLADION_REQUIRE_GPU-unset} mtl=${MTL_DEBUG_LAYER-unset} gtest=${GTEST_FILTER-unset}"
+[ "${STUB_SG-}" = notmeasured ] && echo "stampgaps: not a measurement (the device validates)"
+echo "stampgaps chain=short repeat=1 warmup=0 index=0 serial=1 commit=1 rec_stamp=0 bracket_ns=9000"
+if [ "${STUB_SG-}" = skip ]; then echo "[  SKIPPED ] GraphCost.StampGaps (0 ms)"; else echo "[       OK ] GraphCost.StampGaps (5 ms)"; fi
+R
+chmod +x "$sgd/path/sysctl" "$sgd/path/pgrep" "$tmp/measure" "$sgd/bin"
+sg() { rm -rf "$sgd/out"; "${clean[@]}" TMPDIR="$tmp" PATH="$sgd/path:$PATH" PLD_MEASURE="$tmp/measure" MTL_DEBUG_LAYER=1 \
+       GTEST_FILTER='*' "$@" bash "$here/run_stamp_gaps.sh" "$sgd/bin" "$sgd/out" 2>&1; }
+o="$(sg)" || fail "a quiet stamp-gaps run: $o"
+[[ "$o" == *"measure: locked"*"quiet: one-minute load 1.50"*"ran --gtest_filter=GraphCost.StampGaps novalidation=1 cost=1 require=1 mtl=unset gtest=unset"*"1 stampgaps lines"* ]] \
+  || fail "a quiet stamp-gaps run: $o"; pass
+rc=0; o="$(sg STUB_LOAD=4.00 PLD_STAMPGAPS_LOAD_WAIT=0)" || rc=$?
+[[ "$rc" = 75 && "$o" == *"refused: one-minute load 4.00"* && "$o" != *"ran "* ]] || fail "a load of 4: $rc $o"; pass
+rc=0; o="$(sg STUB_PROCS='/opt/actions-runner/bin/Runner.Worker spawnclient 1 2')" || rc=$?
+[[ "$rc" = 75 && "$o" == *"refused: another project's CI job"* && "$o" != *"ran "* ]] || fail "a Runner.Worker: $rc $o"; pass
+rc=0; o="$(sg STUB_PROCS='tart run ci-macos-vm --no-graphics')" || rc=$?
+[[ "$rc" = 75 && "$o" == *"refused: a CI VM"* && "$o" != *"ran "* ]] || fail "a CI VM: $rc $o"; pass
+o="$(sg STUB_PROCS="bash -c pgrep -f 'tart [r]un' && pgrep -f 'Runner[.]Worker'")" || fail "a line carrying the patterns: $o"
+[[ "$o" == *"ran --gtest_filter=GraphCost.StampGaps"* ]] || fail "a line carrying the patterns refused: $o"; pass
+if o="$(sg STUB_SG=skip)"; then fail "a skipped StampGaps passed: $o"; fi
+[[ "$o" == *"GraphCost.StampGaps did not pass"* ]] || fail "a skip: $o"; pass
+if o="$(sg STUB_SG=notmeasured)"; then fail "a validated StampGaps passed: $o"; fi
+[[ "$o" == *"not a measurement"* ]] || fail "not a measurement: $o"; pass
+
 echo "run_graph_check.sh: $n cases pass"
