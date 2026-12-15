@@ -40,6 +40,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/render/expr/prepass.h"
+#include "palladion/render/expr/tape.h"
 #include "palladion/rhi/rhi.h"
 #include "palladion/scene/frame_program.h"
 #include "palladion/shaders/pld_exprnodes_control_shaders.h"
@@ -652,9 +653,9 @@ TEST_F(Check, WarmCostPerStructure) {
 // The points vary each term of the cost on its own, at least at two values, with chunk sizes set by N3's lowering
 // (fit: a fixture row of one microsecond a unit and nothing else, with dispatch_ns at k microseconds; judge: the table's
 // rows as declared, under dispatch_ns of 8 ms and 1 ms):
-//   operations (evaluate's kEvaluations): one 128 x 128 grid, one step, the corpus's time-dependent surfaces of fewest,
-//     about 100 and most operations, two chunk sizes;
-//   units and dispatches (every pass's fixed and unit terms): the surface of fewest operations on 16 x 16 and 512 x 512,
+//   operations (evaluate's kEvaluations): one 128 x 128 grid, one step, S5 E09, S5 E15 and epicycles 200 (a loop; the
+//     corpus's most operations), two chunk sizes;
+//   units and dispatches (every pass's fixed and unit terms): the time-dependent surface of fewest operations on 16 x 16 and 512 x 512,
 //     at 1 and 8 steps, two chunk sizes (chunks across steps record up to three rectangles a grid);
 //   the seam scan (flags' kSeamScan): the same surface on 2 x 8,192, 2 x 32,768 and 2 x 65,536 (129 to 1,025 seam
 //     words a step), two chunk sizes.
@@ -735,28 +736,39 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
   constexpr unsigned kSweeps = 2;  // two passes over every point
   constexpr double kHeadroom = 1.10;
 
-  // The surfaces: time-dependent (so steps matter), by their operations.
+  // The surfaces. The units and seam-scan points take the time-dependent surface of fewest operations (so steps
+  // matter); the operations points, at one step, take three fixtures across the corpus's range of operations, its
+  // most included: S5 E09, S5 E15 and epicycles 200 (a loop).
   struct Pick {
     SurfaceCase c;
     std::uint32_t lc = 0;
-    std::uint64_t ops = 0;
+    std::uint64_t ops = 0, tape_ops = 0;
   };
   std::vector<Pick> pool;
   for (SurfaceCase& c : corpus_cases()) {
     std::string e;
     auto l = expr::lower(c.graph, c.outputs, 2, e);
-    if (!l || l->leaf_count == 0) continue;
-    pool.push_back({std::move(c), l->leaf_count, operations_of(*l)});
+    if (!l) continue;
+    auto t = expr::compile_tape(*l, e);
+    pool.push_back({std::move(c), l->leaf_count, operations_of(*l), t ? tape_operations(t->words) : 0});
   }
   ASSERT_FALSE(pool.empty());
   std::sort(pool.begin(), pool.end(), [](const Pick& a, const Pick& b) { return a.ops < b.ops; });
-  const Pick* fewest = &pool.front();
-  const Pick* mid = &pool.front();
+  const Pick* fewest = nullptr;
   for (const Pick& p : pool)
-    if (std::llabs(std::int64_t(p.ops) - 100) < std::llabs(std::int64_t(mid->ops) - 100)) mid = &p;
-  const Pick* most = &pool.back();
-  for (const Pick* p : {fewest, mid, most})
-    std::printf("{\"sweep_surface\": \"%s\", \"kernel_operations\": %llu}\n", p->c.name.c_str(), (unsigned long long)p->ops);
+    if (p.lc && !fewest) fewest = &p;
+  const auto named = [&](const std::string& n) -> const Pick* {
+    for (const Pick& p : pool)
+      if (p.c.name == n) return &p;
+    return nullptr;
+  };
+  const Pick* const e09 = named("S5 E09");
+  const Pick* const e15 = named("S5 E15");
+  const Pick* const s200 = named("epicycles 200 (a loop)");
+  ASSERT_TRUE(fewest && e09 && e15 && s200) << "the sweep's surfaces are missing from the corpus";
+  for (const Pick* p : {fewest, e09, e15, s200})
+    std::printf("{\"sweep_surface\": \"%s\", \"tape_operations\": %llu, \"kernel_operations\": %llu}\n",
+                p->c.name.c_str(), (unsigned long long)p->tape_ops, (unsigned long long)p->ops);
 
   Options o;
   Coefficients unit_fixture;
@@ -787,7 +799,7 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
     const char* term;
   };
   const std::vector<Shape> shapes = {
-      {fewest, 128, 128, 1, "operations"},  {mid, 128, 128, 1, "operations"},   {most, 128, 128, 1, "operations"},
+      {e09, 128, 128, 1, "operations"},     {e15, 128, 128, 1, "operations"},   {s200, 128, 128, 1, "operations"},
       {fewest, 16, 16, 1, "units"},         {fewest, 16, 16, 8, "units"},       {fewest, 512, 512, 1, "units"},
       {fewest, 512, 512, 8, "units"},       {fewest, 2, 8192, 1, "seam scan"},  {fewest, 2, 32768, 1, "seam scan"},
       {fewest, 2, 65536, 1, "seam scan"}};
@@ -913,6 +925,24 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
         EXPECT_TRUE(got.error.empty()) << pt.name << ": " << got.error;
       }
   EXPECT_EQ(unanswered, 0u) << "the device did not answer every bracket";
+  // The raw record, for a refit offline: one line per (sweep, point, pass, chunk) with every judged sample.
+  std::size_t raw = 0;
+  for (unsigned sweep = 0; sweep < kSweeps; ++sweep)
+    for (std::size_t pi = 0; pi < points.size(); ++pi)
+      for (const auto& [key, seen] : samples[sweep][pi]) {
+        std::string ps;
+        for (double x : seen.ps) ps += (ps.empty() ? "" : ", ") + std::to_string(std::uint64_t(x));
+        std::printf("{\"sweep_raw\": \"%s\", \"evaluator\": \"%s\", \"dispatch_ns\": %llu, \"sweep\": %u, "
+                    "\"pass\": %d, \"chunk\": %u, \"d\": %.0f, \"k\": %.0f, \"w\": %.0f, \"estimate_ps\": %llu, "
+                    "\"samples_ps\": [%s], \"n\": %zu, \"median_ps\": %.0f}\n",
+                    points[pi].name.c_str(), name(points[pi].ev), (unsigned long long)points[pi].dispatch_ns, sweep,
+                    key.first, key.second, seen.d, seen.k, seen.w, (unsigned long long)seen.estimate_ps, ps.c_str(),
+                    seen.ps.size(), median(seen.ps));
+        ++raw;
+        EXPECT_EQ(seen.ps.size(), kRuns - 1) << points[pi].name << " pass " << key.first << " chunk " << key.second;
+      }
+  std::printf("{\"sweep_raw_lines\": %zu}\n", raw);
+  std::fflush(stdout);
 
   if (!fit) {
     // N3's ruled judged form: medians judge; (a) a Calibrated row's median over its estimate, (b) on a bounded class
