@@ -592,7 +592,9 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   const auto& u = inst.instance->units.front();
   ASSERT_EQ(u.judged.size(), scene::scene3_steps(desc));
   if (mixed) {
-    result.overlay_builds = data.overlay->counters().strip_builds;
+    const auto counters = data.overlay->counters();
+    result.overlay_builds = counters.strip_builds;
+    EXPECT_EQ(counters.fresh_builders, 0u) << "expected the same worker builder for every shutter step";
     for (U i : u.works) {
       const auto& w = inst.instance->works.at(i);
       if (w.implementation != overlay2d::kImplementation) continue;
@@ -1074,7 +1076,7 @@ void check_legacy(bool mixed) {
 TEST(ViewControlTrace, MixedFrames) {
   const perf::w3d::Workload workload;
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
-  for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+  for (auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
     auto trace = gpu::trace::TraceDevice::create(cls);
     auto& d = trace->device();
     TestStore cache(d);
@@ -1086,13 +1088,17 @@ TEST(ViewControlTrace, MixedFrames) {
       ASSERT_FALSE(scene::validate_description(*desc, steps).has_errors());
       ASSERT_EQ(scene::scene3_steps(*desc), shot == Shot::HeldOverlay ? 1u : steps);
       ASSERT_EQ(desc->overlay.size(), steps);
-      for (auto arithmetic : {Arithmetic::Default, Arithmetic::Pinned}) {
-        Result actual;
-        ASSERT_NO_FATAL_FAILURE(run_graph(d, trace.get(), desc, resources, cache, shapes, {}, actual,
-                                          Fold::Whole, arithmetic, false, false, {}, true));
-        ASSERT_EQ(actual.overlays, steps);
-        ASSERT_EQ(actual.opening_overlays, 1u);
-        ASSERT_EQ(actual.overlay_builds, steps);
+      for (bool recycle : {false, true}) {
+        if (recycle && shot == Shot::HeldOverlay) continue;
+        for (auto arithmetic : {Arithmetic::Default, Arithmetic::Pinned}) {
+          Result actual;
+          ASSERT_NO_FATAL_FAILURE(run_graph(d, trace.get(), desc, resources, cache, shapes, {}, actual,
+                                            Fold::Whole, arithmetic, false, false, {recycle}, true));
+          ASSERT_EQ(actual.overlays, steps);
+          ASSERT_EQ(actual.opening_overlays, 1u);
+          ASSERT_EQ(actual.overlay_builds, steps);
+          ASSERT_EQ(actual.work.view_draws, (workload.summary().draws + 1) * scene::scene3_steps(*desc));
+        }
       }
     }
     EXPECT_EQ(d.errorCount(), 0u);
