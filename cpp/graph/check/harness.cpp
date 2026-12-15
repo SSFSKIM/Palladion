@@ -245,7 +245,23 @@ Outcome execute(const Exec& ex, const Run& run) {
   ctx.frame = &frame_data;
   ctx.reuse_scratch = ex.reuse_scratch && run.reuse_scratch;
   ctx.time_each_dispatch = run.time_each_dispatch;
+  ctx.time_each_pass = run.time_each_pass;
+  ctx.empty_bracket = run.empty_bracket;
+  ctx.bracket_only = run.bracket_only;
+  ctx.count_dispatches = run.count_dispatches;
+  // The counts land per unit and pass; the vectors are sized once the instance is made, before anything is recorded.
+  std::vector<std::vector<std::uint32_t>>* counts = run.recorded.get();
+  if (counts) {
+    counts->clear();
+    ctx.recorded_dispatches = [counts](std::uint32_t u, std::uint32_t p, std::uint64_t n) {
+      if (u < counts->size() && p < (*counts)[u].size()) (*counts)[u][p] = std::uint32_t(n);
+    };
+  }
   Instantiated inst = instantiate(ctx);
+  if (counts && inst.instance) {
+    counts->resize(inst.instance->units.size());
+    for (std::size_t u = 0; u < counts->size(); ++u) (*counts)[u].assign(inst.instance->units[u].passes.size(), 0);
+  }
   if (!inst.instance) {
     out.refusal = inst.refusal;
     if (inst.refusal && inst.refusal->node < plan.nodes.size()) out.refused_kind = plan.nodes[inst.refusal->node].shape.kind;

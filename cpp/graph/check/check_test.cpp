@@ -22,6 +22,8 @@
 #include "palladion/graph/check/dispatch_timing.h"
 #include "exact.h"
 #include "salt.h"
+#include "calibrate_filter.h"
+#include "stamp_gaps.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/shaders/pld_graph_cost_salt_shaders.h"
 #include "palladion/shaders/pld_graph_hw_shaders.h"
@@ -311,6 +313,78 @@ TEST_P(Trace, UnansweredBracketsFailTheTimestampArm) {
   td_->timestampChecks(false, true);
   EXPECT_NONFATAL_FAILURE(timestamps_arm(ex_, {{200, 150}}), "brackets; lower the dispatch count");
   td_->timestampChecks(false, false);
+}
+// GraphCost.CalibrateFilter's arm on the trace device, a small sweep: every point measured (none refused), 1 + 7
+// executions each with its empty bracket, its run of K chunks of one recorded dispatch each; both fits refuse the
+// trace device's timings as ineligible, and the arm says it is not a measurement.
+TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
+  CalibrateFilterConfig cfg;
+  cfg.radii = {1, 2};
+  cfg.growing = {{64, 2}};
+  cfg.growing_k = {1, 3};
+  cfg.split = {{96, 12}};
+  cfg.split_k = {2, 4};
+  ::testing::internal::CaptureStdout();
+  const CalibrateFilterResult r = calibrate_filter_arm(ex_, cfg);
+  const std::string out = ::testing::internal::GetCapturedStdout();
+  EXPECT_FALSE(r.measured);
+  EXPECT_NE(out.find("calibrate-filter: not a measurement (the trace device)"), std::string::npos) << out.substr(0, 400);
+  ASSERT_EQ(r.points.size(), 2u * 2u * (2u + 2u));
+  for (const SweepPoint& p : r.points) {
+    EXPECT_EQ(p.refusal, "") << p.shape;
+    EXPECT_EQ(p.samples_ns.size(), kTimingRepeats) << p.shape;
+    EXPECT_EQ(p.chunk_dispatches, std::vector<std::uint32_t>(p.chunks, 1)) << p.shape;
+    EXPECT_EQ(p.median_ps, std::optional<std::uint64_t>(std::uint64_t(p.chunks + 1) * 1000)) << p.shape << ": K chunks in one bracket";
+    EXPECT_EQ(p.empty_median_ps, std::optional<std::uint64_t>(1000)) << p.shape;
+    ASSERT_EQ(p.columns.size(), 4u) << "fixed, unit, taps and the sweep form's texels";
+    EXPECT_EQ(p.columns[0].second, p.chunks);
+    EXPECT_EQ(p.columns[3].first, "texels");
+  }
+  ASSERT_EQ(r.fits.size(), 2u);
+  for (const auto& [name, c] : r.fits) {
+    EXPECT_TRUE(c.refused) << name;
+    EXPECT_NE(c.refusal.find("ineligible timings"), std::string::npos) << c.refusal;
+  }
+}
+// GraphCost.StampGaps's arm on the trace device (no commit times there): every chain cut into K chunks of one recording,
+// every bracket answered, the stamp-free chain's K chunks inside one bracket; and its lines' fixed form.
+TEST_P(Trace, StampGapsChainsHoldTheirShape) {
+  StampGapsConfig cfg;
+  cfg.short_width = 64, cfg.control_width = 96, cfg.control_rows = 3;
+  ::testing::internal::CaptureStdout();
+  stamp_gaps_arm(ex_, cfg, {});
+  const std::string out = ::testing::internal::GetCapturedStdout();
+  const auto count = [&](const std::string& part) {
+    std::size_t n = 0;
+    for (std::size_t at = out.find(part); at != std::string::npos; at = out.find(part, at + 1)) ++n;
+    return n;
+  };
+  const std::size_t executions = kTimingWarmups + kTimingRepeats;
+  EXPECT_EQ(count("stampgaps chain=short repeat="), executions * (60 + 1)) << out.substr(0, 2000);
+  EXPECT_EQ(count("stampgaps chain=control repeat="), executions * (60 + 1));
+  EXPECT_EQ(count("stampgaps chain=stampfree repeat="), executions * 2);
+  EXPECT_EQ(count(" kind=chunk chunk=57 "), executions * 2);
+  EXPECT_EQ(count(" stamps=120 commits=na "), executions * 2) << "60 dispatches bracketed: 120 stamps, one submission";
+  EXPECT_NE(out.find("stampgaps chain=short repeat=3 warmup=0 index=13 serial="), std::string::npos);
+  EXPECT_NE(out.find(" chunks=58 "), std::string::npos);
+  EXPECT_NE(out.find("not a measurement (the device runs no kernels)"), std::string::npos);
+  std::printf("%s", out.substr(0, out.find('\n', out.find("index=2 ")) + 1).c_str());
+}
+TEST(StampGaps, CommitMappingAndGaps) {
+  EXPECT_EQ(commit_mapping_error(120, 120), "");
+  EXPECT_EQ(commit_mapping_error(120, 121), "");
+  EXPECT_NE(commit_mapping_error(120, 119), "");
+  EXPECT_NE(commit_mapping_error(120, 122), "");
+  // Commit 0 ends with stamp 0; the dispatch opened by stamp 0 is commit 1: idle 2 us after commit 0, span 5 us.
+  const std::vector<std::pair<double, double>> t{{1.0, 1.000010}, {1.000012, 1.000017}, {1.000017, 1.0000171}};
+  CommitGap g = commit_gap(t, 0);
+  EXPECT_EQ(g.idle_ns, std::optional<std::int64_t>(2000));
+  EXPECT_EQ(g.commit_ns, std::optional<std::int64_t>(5000));
+  EXPECT_FALSE(commit_gap(t, 2).idle_ns.has_value()) << "past the submission's commits";
+  const std::vector<std::pair<double, double>> unreported{{1.0, 0.0}, {1.000012, 1.000017}};
+  g = commit_gap(unreported, 0);
+  EXPECT_FALSE(g.idle_ns.has_value()) << "Metal reported no end for the commit before";
+  EXPECT_EQ(g.commit_ns, std::optional<std::int64_t>(5000));
 }
 // What graph-cost's runs arm prints, on the trace device: the elided products against their rings, and a dependency
 // per band where the whole lowering has one per stage.
