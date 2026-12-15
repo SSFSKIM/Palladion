@@ -126,6 +126,20 @@ void register_shutter(Registry& r);
 ///                     into chunks (CutAxis "records"), read back whole: reuse shares it under the cut-Write rule
 void register_lifetime(Registry& r);
 
+/// The recycle arm's kinds (recycle_arm.h), an extension of the world like the lifetime's, over shaders/graph/
+/// recycle.slang, with y10.v1 (register_engine_forms):
+///   g.rview, g.rview.cut  {step, demand}: y10.v1 written whole, its four textures by "render" (the cut kind's render
+///                         heavy and cut on its own axis "pixels") and its store by "resolve", which writes the judged
+///                         report of the capacity "store": `demand` where it exceeds the store's records, else 0.
+///                         Their main product is declared recyclable (Fragment::recyclable) with `declare`.
+///   g.rfold               {views: a list}: regional, a pass per step summing view k into an accumulator, in step order,
+///                         the picture written at the last step
+///   g.rfold.acc           the same in one pass on the Step axis, accumulating into the picture
+///   g.rsep, g.rpost       {gain}: input * gain + 1/8; g.rpost regional, g.rsep not
+void register_recycle(Registry& r, bool declare);
+/// The seed g.rview's kernels take at `step`.
+std::uint32_t recycle_view_seed(std::uint32_t step);
+
 /// L8's regional kinds (g.run.*, above), an extension of the world like the shutter's: outside the warmed class that
 /// graph-cost salts and times (their pipelines repeat module and entry pairs the world already declares). With them a
 /// Records table (g.rec.table) and its regional reader (g.run.rec). Their regional passes declare the placeholder's
