@@ -3,9 +3,14 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <functional>
 #include <map>
 #include <memory>
+#include <optional>
+#include <thread>
 
 #include "calibrate_filter_fit.h"
 #include "chunk_runs.h"
@@ -49,8 +54,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
       return out;
     }
   }
-  const std::size_t planned = std::size_t(cfg.passes) * cfg.radii.size() *
-                              (cfg.growing.size() * cfg.growing_k.size() + cfg.split.size() * cfg.split_k.size());
+  const std::size_t planned = planned_points(cfg);
   // One set of kernels per (radius, K): the bound that cuts the filter at a chunk keeps g.source and g.encode whole.
   std::map<std::pair<std::uint32_t, std::uint32_t>, ChunkKernels> kernels;
   const auto kernels_for = [&](std::uint32_t radius, std::uint32_t k) -> const ChunkKernels* {
@@ -67,11 +71,10 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
     return &it->second;
   };
   const auto filter_only = [](const Work& w) { return w.implementation == "g.run.filter"; };
-  const auto measure = [&](const std::string& shape, bool growing, std::uint32_t radius, const ChunkRun& c, std::uint32_t pass) {
-    const ChunkKernels* k = kernels_for(radius, c.chunks);
-    if (!k) return;
-    const std::string name = "calibrate-filter." + shape + ".K" + std::to_string(c.chunks) + ".pass" + std::to_string(pass);
-    const std::function<RunExecution()> once = [&]() {
+  const std::function<bool(const RunTime&)> select =[](const RunTime& r) { return r.implementation == "g.run.filter"; };
+  // One execution of a run (its K chunks bracketed once, beside the empty pair), as measure_point calls it.
+  const auto once_for = [&](const ChunkKernels* k, const ChunkRun& c, const std::string& name) -> std::function<RunExecution()> {
+    return [&, k, c, name]() {
       RunExecution x;
       std::string e;
       Run r = chunk_run(*k, c, name, ChunkBrackets::Once, &e);
@@ -91,9 +94,72 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
       else if (const std::string s = chunk_structure(o, c); !s.empty()) x.error = s;
       return x;
     };
-    SweepPoint p = measure_point(dev, once, std::uint64_t(c.chunks) * c.rows, c.chunks, pass,
-                                 PointShape{shape, growing, RunGranularity::Node,
-                                            [](const RunTime& r) { return r.implementation == "g.run.filter"; }});
+  };
+  const auto name_of = [](const std::string& shape, std::uint32_t k, const std::string& pass) {
+    return "calibrate-filter." + shape + ".K" + std::to_string(k) + "." + pass;
+  };
+  const auto grow_name = [](std::uint32_t width, std::uint32_t rows, std::uint32_t radius) {
+    return "grow." + std::to_string(width) + "x" + std::to_string(rows) + ".r" + std::to_string(radius);
+  };
+  const auto split_name = [](std::uint32_t width, std::uint32_t height, std::uint32_t radius) {
+    return "split." + std::to_string(width) + "x" + std::to_string(height) + ".r" + std::to_string(radius);
+  };
+  // The warm-up (before pass 0): the sweep's heaviest run (its largest radius over its largest split raster, the
+  // fewest chunks; else its largest growing run) measured again until two successive medians agree within
+  // kWarmupAgreement, bounded at cfg.warmup_ms. Nothing of it is a point; its figures are printed.
+  {
+    std::uint32_t radius = 0;
+    for (std::uint32_t r : cfg.radii) radius = std::max(radius, r);
+    std::optional<ChunkRun> heavy;
+    std::string shape;
+    if (!cfg.split.empty() && !cfg.split_k.empty()) {
+      auto [w, h] = cfg.split.front();
+      for (const auto [sw, sh] : cfg.split)
+        if (std::uint64_t(sw) * sh > std::uint64_t(w) * h) w = sw, h = sh;
+      const std::uint32_t k = *std::min_element(cfg.split_k.begin(), cfg.split_k.end());
+      if (h % k == 0) heavy = ChunkRun{k, w, h / k}, shape = split_name(w, h, radius);
+    } else if (!cfg.growing.empty() && !cfg.growing_k.empty()) {
+      const auto [w, rows] = cfg.growing.back();
+      heavy = ChunkRun{*std::max_element(cfg.growing_k.begin(), cfg.growing_k.end()), w, rows}, shape = grow_name(w, rows, radius);
+    }
+    const ChunkKernels* k = heavy ? kernels_for(radius, heavy->chunks) : nullptr;
+    if (k) {
+      const auto start = std::chrono::steady_clock::now();
+      const auto elapsed_ms = [&] {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+      };
+      std::optional<std::uint64_t> last;
+      bool settled = false;
+      std::uint32_t rounds = 0;
+      while (!settled && elapsed_ms() < double(cfg.warmup_ms)) {
+        const SweepPoint w = measure_point(dev, once_for(k, *heavy, name_of(shape, heavy->chunks, "warmup")),
+                                           std::uint64_t(heavy->chunks) * heavy->rows, heavy->chunks, 0,
+                                           PointShape{shape, false, RunGranularity::Node, select});
+        ++rounds;
+        if (!w.median_ps) {
+          std::printf("calibrate-filter warmup shape=%s K=%u round=%u refusal=%s\n", shape.c_str(), heavy->chunks, rounds,
+                      w.refusal.c_str());
+          break;
+        }
+        std::printf("calibrate-filter warmup shape=%s K=%u round=%u median_ns=%.0f elapsed_ms=%.0f\n", shape.c_str(), heavy->chunks,
+                    rounds, double(*w.median_ps) / 1000.0, elapsed_ms());
+        if (last) {
+          const double lo = double(std::min(*last, *w.median_ps)), hi = double(std::max(*last, *w.median_ps));
+          settled = hi <= lo * (1 + kWarmupAgreement);
+        }
+        last = w.median_ps;
+      }
+      std::printf("calibrate-filter warmup %s after %u rounds, %.0f ms (two successive medians within %.0f%%, bounded at %u ms)\n",
+                  settled ? "settled" : "not settled", rounds, elapsed_ms(), kWarmupAgreement * 100, cfg.warmup_ms);
+      std::fflush(stdout);
+    }
+  }
+  const auto measure = [&](const std::string& shape, bool growing, std::uint32_t radius, const ChunkRun& c, std::uint32_t pass) {
+    const ChunkKernels* k = kernels_for(radius, c.chunks);
+    if (!k) return;
+    SweepPoint p = measure_point(dev, once_for(k, c, name_of(shape, c.chunks, "pass" + std::to_string(pass))),
+                                 std::uint64_t(c.chunks) * c.rows, c.chunks, pass,
+                                 PointShape{shape, growing, RunGranularity::Node, select});
     EXPECT_EQ(p.refusal, "") << "calibrate-filter: a point not measured";
     std::printf("calibrate-filter point shape=%s growing=%d radius=%u width=%u rows=%u chunks=%u pass=%u median_ps=%s "
                 "empty_median_ps=%s samples_ns=%s empty_samples_ns=%s dispatches=%s refusal=%s\n",
@@ -109,20 +175,49 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
   };
   for (std::uint32_t pass = 0; pass < cfg.passes; ++pass)
     for (std::uint32_t radius : cfg.radii) {
+      if (cfg.tiny)
+        for (std::uint32_t k : cfg.tiny_k)
+          measure(grow_name(cfg.tiny->first, cfg.tiny->second, radius), true, radius, ChunkRun{k, cfg.tiny->first, cfg.tiny->second},
+                  pass);
       for (const auto [width, rows] : cfg.growing)
-        for (std::uint32_t k : cfg.growing_k)
-          measure("grow." + std::to_string(width) + "x" + std::to_string(rows) + ".r" + std::to_string(radius), true, radius,
-                  ChunkRun{k, width, rows}, pass);
+        for (std::uint32_t k : cfg.growing_k) measure(grow_name(width, rows, radius), true, radius, ChunkRun{k, width, rows}, pass);
       for (const auto [width, height] : cfg.split)
         for (std::uint32_t k : cfg.split_k) {
           if (height % k) {
             ADD_FAILURE() << "calibrate-filter: " << height << " rows do not split into " << k << " equal chunks";
             continue;
           }
-          measure("split." + std::to_string(width) + "x" + std::to_string(height) + ".r" + std::to_string(radius), false, radius,
-                  ChunkRun{k, width, height / k}, pass);
+          measure(split_name(width, height, radius), false, radius, ChunkRun{k, width, height / k}, pass);
         }
     }
+  // The cold arm (reported, never fitted): after the last pass the device idles cold_idle_ms (only where it measures),
+  // then one mid-size run (the first split raster at the middle radius, the middle split K) is executed once; its
+  // bracket against the same point's median in the last pass.
+  if (!cfg.split.empty() && !cfg.split_k.empty() && !cfg.radii.empty()) {
+    const std::uint32_t radius = cfg.radii[cfg.radii.size() / 2], k = cfg.split_k[cfg.split_k.size() / 2];
+    const auto [w, h] = cfg.split.front();
+    const std::string shape = split_name(w, h, radius);
+    const ChunkKernels* kk = h % k == 0 ? kernels_for(radius, k) : nullptr;
+    std::optional<std::uint64_t> warm;
+    for (const SweepPoint& p : out.points)
+      if (p.shape == shape && p.chunks == k && p.pass + 1 == cfg.passes) warm = p.median_ps;
+    if (kk) {
+      const std::uint32_t idle = out.measured ? cfg.cold_idle_ms : 0;
+      std::this_thread::sleep_for(std::chrono::milliseconds(idle));
+      const RunExecution x = once_for(kk, ChunkRun{k, w, h / k}, name_of(shape, k, "cold"))();
+      std::optional<std::uint64_t> first;
+      for (const RunTimes& u : x.units)
+        for (const RunTime& r : u.runs)
+          if (!r.empty && select(r)) first = r.measured_ns;
+      std::printf("calibrate-filter cold shape=%s K=%u idle_ms=%u first_ns=%s warm_median_ns=%s ratio=%s error=%s (reported, "
+                  "never fitted)\n",
+                  shape.c_str(), k, idle, first ? std::to_string(*first).c_str() : "na",
+                  warm ? std::to_string(*warm / 1000).c_str() : "na",
+                  first && warm && *warm ? std::to_string(double(*first) * 1000.0 / double(*warm)).c_str() : "na",
+                  x.error.empty() ? "none" : x.error.c_str());
+      std::fflush(stdout);
+    }
+  }
   // Ended only whole: every planned point written. A point skipped (its kernels, a split that does not divide) or a
   // failed write leaves the artifact without its end line, which no refit reads as complete.
   if (record.is_open()) {

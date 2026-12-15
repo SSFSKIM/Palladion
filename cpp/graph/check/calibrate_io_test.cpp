@@ -30,7 +30,7 @@ namespace {
 
 constexpr std::uint64_t kB = 6'000;  // ns
 // ps a unit: every chunk's pixels a multiple of 20, so every median is whole nanoseconds.
-constexpr double kFixed = 4'000'000, kTaps = 50, kTexels = 250;
+constexpr double kFixed = 4'000'000, kTaps = 50, kTexels = 250, kDepth = 140'000;
 
 std::uint64_t taps_of(std::uint32_t r) { return (2 * std::uint64_t(r) + 1) * (2 * std::uint64_t(r) + 1) + 1; }
 
@@ -47,16 +47,16 @@ SweepPoint filter_point(const std::string& shape, bool growing, std::uint32_t wi
   p.device = "apple_tile hardware, validation off";
   p.executor = "hardware";
   p.timestamps = true;
-  p.per_dispatch_columns = {"fixed"};
+  p.per_dispatch_columns = {"fixed", "depth"};
   p.declared_dispatches = 1;
   const std::uint64_t px = std::uint64_t(width) * rows;
-  const std::vector<std::uint64_t> c{1, rows, taps_of(radius) * px, px};
+  const std::vector<std::uint64_t> c{1, rows, taps_of(radius) * px, px, taps_of(radius)};
   p.chunk_columns.assign(k, c);
   p.chunk_dispatches.assign(k, 1);
   p.extent = std::uint64_t(k) * rows;
   p.chunk_units = rows;
-  p.columns = {{"fixed", k}, {"unit", k * c[1]}, {"taps", k * c[2]}, {"texels", k * c[3]}};
-  const double ps = k * (kFixed + kTaps * double(c[2]) + kTexels * double(c[3]));
+  p.columns = {{"fixed", k}, {"unit", k * c[1]}, {"taps", k * c[2]}, {"texels", k * c[3]}, {"depth", k * c[4]}};
+  const double ps = k * (kFixed + kTaps * double(c[2]) + kTexels * double(c[3]) + kDepth * double(c[4]));
   p.estimate_ps = std::uint64_t(ps);
   const std::uint64_t ns = std::uint64_t(std::llround(ps / 1000.0)) + kB;
   for (std::uint32_t i = 0; i < kTimingRepeats; ++i) p.samples_ns.push_back(ns + (i % 3));
@@ -66,7 +66,7 @@ SweepPoint filter_point(const std::string& shape, bool growing, std::uint32_t wi
   return p;
 }
 
-/// The sweep calibrate_filter.h measures (CalibrateFilterConfig's defaults), 108 points over two passes.
+/// A sweep in the form calibrate_filter.h measures (its earlier defaults: 80 x 2 at K 1, 4, 12, 36), 108 points over two passes.
 std::vector<SweepPoint> filter_sweep() {
   std::vector<SweepPoint> out;
   for (std::uint32_t pass = 0; pass < 2; ++pass)
@@ -186,7 +186,7 @@ TEST(CalibrateIo, ACalibratedSittingsArtifactRefitsToTheSameCalibration) {
   const std::vector<SweepPoint> points = filter_sweep();
   ASSERT_EQ(points.size(), 108u);
   const auto fits = fit_filter_points(points, kRun, gpu::DeviceClass::AppleTile);
-  ASSERT_EQ(fits.front().first, "fixed+taps+texels");
+  ASSERT_EQ(fits.front().first, "fixed+taps+texels+depth");
   ASSERT_EQ(fits.front().second.provenance, Cost::Provenance::Calibrated) << fits.front().second.refusal;
   round_trip(points);
 }
@@ -234,11 +234,11 @@ TEST(CalibrateIo, ASpecThatIsNotTheRecordedOneIsRefusedByName) {
   CalibrationSpec rebuilt = a.specs.front().spec;
   rebuilt.terms = {"fixed", "texels"};
   rebuilt.headroom = 0.2;
-  const CostCalibration c = refit_calibration(a, "fixed+taps+texels", rebuilt);
+  const CostCalibration c = refit_calibration(a, "fixed+taps+texels+depth", rebuilt);
   EXPECT_TRUE(c.refused);
   EXPECT_EQ(c.provenance, Cost::Provenance::Provisional);
-  EXPECT_NE(c.refusal.find("refit refused: the spec fixed+taps+texels rebuilt for run gate-run 7 is not the recorded one "
-                           "(terms recorded fixed,taps,texels, rebuilt fixed,texels; headroom recorded"),
+  EXPECT_NE(c.refusal.find("refit refused: the spec fixed+taps+texels+depth rebuilt for run gate-run 7 is not the recorded one "
+                           "(terms recorded fixed,taps,texels,depth, rebuilt fixed,texels; headroom recorded"),
             std::string::npos)
       << c.refusal;
   EXPECT_NE(refit_calibration(a, "fixed+taps+texels+bands", rebuilt).refusal.find("no spec named fixed+taps+texels+bands"),
@@ -309,7 +309,7 @@ TEST(CalibrateIo, TheFilterRefitMatchesItsFitsOneToOne) {
   ASSERT_TRUE(a);
   fits = refit_filter_artifact(*a);
   ASSERT_GE(fits.size(), 1u);
-  EXPECT_NE(fits[0].second.refusal.find("refit refused: the fit fixed+taps+texels is recorded 2 times"), std::string::npos)
+  EXPECT_NE(fits[0].second.refusal.find("refit refused: the fit fixed+taps+texels+depth is recorded 2 times"), std::string::npos)
       << fits[0].second.refusal;
 }
 
@@ -392,8 +392,8 @@ TEST(CalibrateIo, TheRefitCommandPrintsTheSittingsFit) {
   ASSERT_TRUE(write_calibration_artifact(f.path, other, points));
   const auto [rc1, text1] = refit(f.path);
   EXPECT_EQ(rc1, 1) << text1;
-  EXPECT_NE(text1.find("calibrate-filter fit=fixed+taps calibrate gate-run 7: refit refused: the spec fixed+taps rebuilt "
-                       "for run gate-run 7 is not the recorded one (terms recorded fixed,texels, rebuilt fixed,taps)"),
+  EXPECT_NE(text1.find("calibrate-filter fit=fixed+taps+depth calibrate gate-run 7: refit refused: the spec fixed+taps+depth rebuilt "
+                       "for run gate-run 7 is not the recorded one (terms recorded fixed,texels, rebuilt fixed,taps,depth)"),
             std::string::npos)
       << text1;
   std::ofstream(f.path) << "palladion-calibration-artifact 1\n";
@@ -419,7 +419,7 @@ TEST(CalibrateIo, AnIncompleteForeignOrAlteredArtifactDoesNotRead) {
   refused(t, "no field brackets");
   t = text;
   t.replace(t.find("dispatches=1 headroom"), 12, "dispatches=2");
-  refused(t, "the spec fixed+taps+texels's hash is not its fields'");
+  refused(t, "the spec fixed+taps+texels+depth's hash is not its fields'");
   t = text;
   t.replace(t.find("point index=4 run_id=gate-run%207"), 33, "point index=4 run_id=gate-run%208");
   refused(t, "point 4 (grow.1920x16.r1) was measured in run 'gate-run 8', not the artifact's 'gate-run 7'");

@@ -325,8 +325,9 @@ TEST_P(Trace, UnansweredBracketsFailTheTimestampArm) {
 TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
   CalibrateFilterConfig cfg;
   cfg.radii = {1, 2};
-  cfg.growing = {{64, 2}};
-  cfg.growing_k = {1, 3};
+  cfg.tiny = {{64, 2}};
+  cfg.tiny_k = {1, 3};
+  cfg.growing = {};
   cfg.split = {{96, 12}};
   cfg.split_k = {2, 4};
   ::testing::internal::CaptureStdout();
@@ -334,6 +335,11 @@ TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
   const std::string out = ::testing::internal::GetCapturedStdout();
   EXPECT_FALSE(r.measured);
   EXPECT_NE(out.find("calibrate-filter: not a measurement (the trace device)"), std::string::npos) << out.substr(0, 400);
+  // The warm-up repeats the heaviest run (radius 2, 96 x 12 split 2 ways) until two medians agree; the cold arm times
+  // the mid-size run (radius 2, split 4 ways) once, with no idle off a measuring device, and is no point.
+  EXPECT_NE(out.find("calibrate-filter warmup shape=split.96x12.r2 K=2 round=2 "), std::string::npos) << out.substr(0, 2000);
+  EXPECT_NE(out.find("calibrate-filter warmup settled after 2 rounds"), std::string::npos) << out.substr(0, 2000);
+  EXPECT_NE(out.find("calibrate-filter cold shape=split.96x12.r2 K=4 idle_ms=0 first_ns="), std::string::npos) << out;
   ASSERT_EQ(r.points.size(), 2u * 2u * (2u + 2u));
   for (const SweepPoint& p : r.points) {
     EXPECT_EQ(p.refusal, "") << p.shape;
@@ -341,9 +347,11 @@ TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
     EXPECT_EQ(p.chunk_dispatches, std::vector<std::uint32_t>(p.chunks, 1)) << p.shape;
     EXPECT_EQ(p.median_ps, std::optional<std::uint64_t>(std::uint64_t(p.chunks + 1) * 1000)) << p.shape << ": K chunks in one bracket";
     EXPECT_EQ(p.empty_median_ps, std::optional<std::uint64_t>(1000)) << p.shape;
-    ASSERT_EQ(p.columns.size(), 4u) << "fixed, unit, taps and the sweep form's texels";
+    ASSERT_EQ(p.columns.size(), 5u) << "fixed, unit, taps and the sweep form's texels and depth";
     EXPECT_EQ(p.columns[0].second, p.chunks);
     EXPECT_EQ(p.columns[3].first, "texels");
+    EXPECT_EQ(p.columns[4].first, "depth");
+    EXPECT_EQ(p.per_dispatch_columns, (std::vector<std::string>{"fixed", "depth"})) << "depth is paid again by each dispatch";
   }
   ASSERT_EQ(r.fits.size(), 2u);
   for (const auto& [name, c] : r.fits) {
@@ -357,6 +365,7 @@ TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
 TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
   CalibrateFilterConfig cfg;
   cfg.radii = {1};
+  cfg.tiny.reset();
   cfg.growing = {{64, 2}};
   cfg.growing_k = {1, 3};
   cfg.split = {{96, 12}};
@@ -407,9 +416,9 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
   EXPECT_TRUE(r.fits.empty());
 }
 
-// The filter's sitting plan passes the plan check (calibrate.h, plan_recovery) before it meets a device: its 108 points
+// The filter's sitting plan passes the plan check (calibrate.h, plan_recovery) before it meets a device: its 114 points
 // built by the arm itself (shapes, K, radii, declared D, recorded counts, brackets), given times from a known row
-// (fixed 8 us, taps 0.05 ns, texels 0.2 ns; B 6 us). Noise-free, the final row is exactly the truth x 1.10, rounded
+// (fixed 8 us, taps 0.05 ns, texels 0.2 ns, depth 0.14 us; B 6 us). Noise-free, the final row is exactly the truth x 1.10, rounded
 // up. Perturbed as a sitting is (each pass's work within +-2%, the empty bracket 1 ns off B, whole-ns medians, fixed
 // seeds), and scattered within each pass as well, every term's final figure stays at or above its truth and within 1.5
 // times it, the Cost Calibrated. (vulkan_core is not the sitting's class.)
@@ -420,7 +429,7 @@ TEST_P(Trace, CalibrateFilterPlanRecoversAKnownRow) {
   ::testing::internal::CaptureStdout();
   const CalibrateFilterResult r = calibrate_filter_arm(ex_, CalibrateFilterConfig{});
   ::testing::internal::GetCapturedStdout();
-  ASSERT_EQ(r.points.size(), 108u);
+  ASSERT_EQ(r.points.size(), 114u);
   std::vector<SweepPoint> plan = r.points;
   for (SweepPoint& p : plan) {
     ASSERT_EQ(p.refusal, "") << p.shape;
@@ -429,8 +438,8 @@ TEST_P(Trace, CalibrateFilterPlanRecoversAKnownRow) {
   }
   for (const auto& [name, terms, truth] :
        {std::tuple<std::string, std::vector<std::string>, std::map<std::string, double>>{
-            "fixed+taps+texels", {"fixed", "taps", "texels"}, {{"fixed", 8e6}, {"taps", 50}, {"texels", 200}}},
-        {"fixed+taps", {"fixed", "taps"}, {{"fixed", 8e6}, {"taps", 50}}}}) {
+            "fixed+taps+texels+depth", {"fixed", "taps", "texels", "depth"}, {{"fixed", 8e6}, {"taps", 50}, {"texels", 200}, {"depth", 140e3}}},
+        {"fixed+taps+depth", {"fixed", "taps", "depth"}, {{"fixed", 8e6}, {"taps", 50}, {"depth", 140e3}}}}) {
     CalibrationSpec spec;
     spec.terms = terms;
     spec.run_id = "plan";
