@@ -94,6 +94,7 @@ def main():
     report.add_argument("directory", type=Path)
     report.add_argument("--strict", action="store_true", help="exit 1 for gaps in the frozen plan")
     commands.add_parser("baseline", help="read C1 historical controls")
+    commands.add_parser("replay-audit", help="test GPU and resolution proxies on C1's second replay")
     clips = commands.add_parser("quality", help="read K9's hardware encode-check and K4 scene comparisons")
     clips.add_argument("directory", type=Path)
     clips.add_argument("--host", choices=("mac", "l4"), required=True)
@@ -170,6 +171,8 @@ def main():
         elif args.command == "report":
             result = _report(args.directory)
             status = int(args.strict and bool(result["gaps"]))
+        elif args.command == "replay-audit":
+            result = history.replay_audit()
         elif args.command == "quality":
             result = quality.quality(args.directory, args.host)
         elif args.command == "quality-clip":
