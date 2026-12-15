@@ -125,6 +125,8 @@ else
 fi
 STUB
 printf '#!/bin/sh\nexit 0\n' > "$tmp/qbin/sleep"  # the before-read's sampling interval, instant here
+# The sweep and the judge run on macOS: their guard's reads take its macOS branch on every host this test runs on.
+printf '#!/bin/sh\necho Darwin\n' > "$tmp/qbin/uname"
 cat > "$tmp/qbin/lsof" <<'STUB'
 #!/usr/bin/env bash
 if [[ $* == "-d txt -Fpn" ]]; then  # executables from QLSOF_BEFORE / QLSOF_AFTER ("pid executable" lines)
