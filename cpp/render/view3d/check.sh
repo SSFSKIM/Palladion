@@ -20,6 +20,7 @@ esac
 suite=ViewControl
 case "${3-pixels}" in
   pixels) cases=(LegacyOverlayAfterOverlayFree FourMoversWithFixedCameraAndCards DeepColourAndOpeningPick) ;;
+  mixed) cases=(MixedFrames) ;;
   cycle) cases=(RecycledViews) ;;
   learn) cases=(LearnedViews) ;;
   pressure|timing) cases=(PressureManyDraws PressureOneMesh) ;;

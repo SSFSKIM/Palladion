@@ -1,4 +1,5 @@
-// Wiring and isolated submission controls. Legacy supplies the screen overlay, never a 3D pixel.
+// Untimed wiring controls. Compare a captured legacy overlay against the real
+// overlay producer; the new graph never receives a legacy 3D pixel.
 // Same abuf_px_cs, overlay records, shutter order, sRGB rounding and opening pick.
 // Match legacy exactly with its contraction policy. Isolate the production pin
 // with the same shader source and an unchanged output pass.
@@ -6,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -25,6 +27,7 @@
 #include "palladion/perf/w3d.h"
 #include "palladion/render/regions/reference.h"
 #include "palladion/render/regions/counters.h"
+#include "palladion/render/overlay2d/node.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
@@ -57,6 +60,8 @@ struct Result : frame::CpuFrame {
   regions::ProducerCounts work;
   U attempts = 0;
   CapacityId node_pool;
+  U overlays = 0, opening_overlays = 0;
+  A overlay_builds = 0;
   std::vector<U> linear;  // compare float bits, including differences hidden by sRGB rounding
 };
 
@@ -96,20 +101,22 @@ struct Capture {
   }
 };
 
-enum class Shot { Workload, NoOverlay, Movers, Frozen };
+enum class Shot { Workload, NoOverlay, Movers, Frozen, HeldOverlay, MovingOverlay };
 
 std::vector<std::uint8_t> snapshot(const perf::w3d::Workload& scene, Shot shot, U frame = 17) {
   auto bytes = scene.snapshot(frame);
   if (shot == Shot::Workload) return bytes;
   std::unique_ptr<schema::FrameSnapshotT> snap(flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data())->UnPack());
-  if (shot == Shot::Movers || shot == Shot::Frozen) {
+  if (shot != Shot::NoOverlay) {
     snap->view->steps.resize(1);
     for (auto& card : snap->tier1->cards) card->plane.resize(1);
-    if (shot == Shot::Frozen)
+    if (shot == Shot::Frozen || shot == Shot::HeldOverlay)
       for (auto& draw : snap->tier1->draws) draw->model.resize(1);
   }
-  snap->overlay->steps.resize(1);
-  snap->overlay->steps.front()->draws.clear();
+  if (shot != Shot::HeldOverlay && shot != Shot::MovingOverlay) {
+    snap->overlay->steps.resize(1);
+    snap->overlay->steps.front()->draws.clear();
+  }
   flatbuffers::FlatBufferBuilder fb;
   fb.ForceDefaults(true);
   fb.Finish(schema::FrameSnapshot::Pack(fb, snap.get()));
@@ -414,6 +421,11 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
     ASSERT_TRUE(o.submitted);
     ASSERT_EQ(o.outcome, gpu::Outcome::Completed);
     ASSERT_FALSE(o.verdict.reject);
+    for (U n = 0; n < o.verdict.count; ++n) {
+      const auto [cap, demand] = o.verdict.demands[n];
+      std::cout << "overflow segment=" << (&o - out.data()) << " pool=" << inst.capacities.at(cap).role
+                << " demand=" << demand << " records\n";
+    }
   }
   ASSERT_EQ(copied, 3u);
   ASSERT_EQ(id_segment == UINT32_MAX, carried);
@@ -482,7 +494,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
                const std::shared_ptr<const scene::FrameDescription>& source,
                const ResourceFn& resources, TestStore& meshes, ShapeCache& shapes, const Overlay& y,
                Result& result, Fold fold = Fold::Whole, Arithmetic arithmetic = Arithmetic::Pinned,
-               bool cut = false, bool control = false, Cycle cycle = {}) {
+               bool cut = false, bool control = false, Cycle cycle = {}, bool mixed = false) {
   const auto& desc = *source;
   Registry r;
   register_today_kinds(r);
@@ -504,7 +516,12 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     regions::register_composite(r);
   }
   ASSERT_NO_FATAL_FAILURE(fixture(r, desc, y, false));
-  ASSERT_NO_FATAL_FAILURE(fixture(r, desc, y, true));
+  if (mixed) {
+    ASSERT_TRUE(y.records.empty() && y.ids.empty());
+    overlay2d::register_overlay2d(r);
+  } else {
+    ASSERT_NO_FATAL_FAILURE(fixture(r, desc, y, true));
+  }
   auto registry = r.freeze();
   auto preset = builtin_preset("preview", *registry);
   ASSERT_TRUE(preset);
@@ -541,10 +558,13 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   capacities.learn({"engine.view3d", impl, "edges", resolved->key}, count);
   // Pre-size the comparison, as for nodes and edges. Growth and replay
   // are separate tests. No more than one ticket per pixel.
-  // Roughly twice the observed 8,427–8,468 tickets on this 320px Metal camera.
+  // Roughly twice the 8,427–8,468 tickets measured on this 320px W-3d
+  // camera on Metal. Classification uses raw links before masks and
+  // deduplication, not the visible layer count.
   capacities.learn({"engine.view3d", impl, "tail32", resolved->key}, 16'384);
   capacities.learn({"engine.view3d", impl, "tail128", resolved->key}, 512);
   regions::Producers data;
+  if (mixed) data.overlay = overlay2d::FrameData::make(desc);
   {
     regions::WorkerScope scope(nullptr, &shapes);
     data.view = std::make_shared<const FrameData>(source, s, resources, meshes);
@@ -571,6 +591,18 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   result.node_pool = {"engine.view3d", impl, "nodes", resolved->key};
   const auto& u = inst.instance->units.front();
   ASSERT_EQ(u.judged.size(), scene::scene3_steps(desc));
+  if (mixed) {
+    result.overlay_builds = data.overlay->counters().strip_builds;
+    for (U i : u.works) {
+      const auto& w = inst.instance->works.at(i);
+      if (w.implementation != overlay2d::kImplementation) continue;
+      ++result.overlays;
+      if (w.ids) {
+        ++result.opening_overlays;
+        ASSERT_EQ(w.nodes.front()->params.at(0).hash, desc.overlay.front()->hash);
+      }
+    }
+  }
   {
     U split = 0;
     for (const auto& site : u.passes) {
@@ -578,6 +610,9 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
       const auto& work = inst.instance->works[site.work];
       const auto& pass = work.fragment->passes.at(site.tmpl);
       if (pass.kind != gpu::PassKind::Compute) continue;
+      // The provisional Apple cost does not apply on an unbounded Vulkan preset.
+      if (mixed && work.implementation == overlay2d::kImplementation &&
+          d.deviceClass() == gpu::DeviceClass::VulkanCore && !cut) continue;
       ASSERT_TRUE(site.estimated);
       if (cut && site.estimate_ps > A(tight_ns) * 1000) {
         EXPECT_EQ(d.deviceClass(), gpu::DeviceClass::VulkanCore);
@@ -928,7 +963,7 @@ TEST(ViewControl, FourMoversWithFixedCameraAndCards) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
-TEST(ViewControl, LegacyOverlayAfterOverlayFree) {
+void check_legacy(bool mixed) {
   // Never compare a trace or a software executor with a native reference.
 #ifdef __APPLE__
   ASSERT_EQ(tk::executor(), "metal");
@@ -956,9 +991,12 @@ TEST(ViewControl, LegacyOverlayAfterOverlayFree) {
   const auto settings = frame::testing::resolve(workload.preset(width, height, "AgX"), dev->caps(), "abuf_px_cs");
   TestStore cache(*d);
   ShapeCache shapes;
-  for (bool with_overlay : {false, true}) {
-    SCOPED_TRACE(with_overlay ? "moving bar" : "no overlay");
-    auto bytes = snapshot(workload, with_overlay ? Shot::Workload : Shot::NoOverlay);
+  const auto cases = mixed ? std::array{Shot::HeldOverlay, Shot::MovingOverlay}
+                           : std::array{Shot::NoOverlay, Shot::Workload};
+  for (auto shot : cases) {
+    SCOPED_TRACE(U(shot));
+    const bool with_overlay = shot != Shot::NoOverlay;
+    auto bytes = snapshot(workload, shot);
     ir::Diagnostics diagnostics;
     auto desc = scene::describe_snapshot(bytes, diagnostics);
     ASSERT_TRUE(desc);
@@ -977,10 +1015,33 @@ TEST(ViewControl, LegacyOverlayAfterOverlayFree) {
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, control,
                                       Fold::Whole, Arithmetic::Default));
     compare_pixels(expected, control);
-    if (HasFailure()) return;  // no attribution is possible without an exact control
+    if (::testing::Test::HasFailure()) return;  // no attribution is possible without an exact control
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, actual));
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, repeat));
     compare_pixels(actual, repeat);
+    if (mixed) {
+      // The only substituted node is the overlay producer. Compare all
+      // display-linear words too, before any output rounding can hide a miss.
+      Result live_control, live, again;
+      ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, {}, live_control,
+                                        Fold::Whole, Arithmetic::Default, false, false, {}, true));
+      ASSERT_EQ(live_control.overlays, steps);
+      ASSERT_EQ(live_control.opening_overlays, 1u);
+      ASSERT_EQ(live_control.overlay_builds, steps);
+      ASSERT_EQ(live_control.linear, control.linear);
+      ASSERT_EQ(live_control.rgba8, expected.rgba8);
+      ASSERT_EQ(live_control.entity, expected.entity);
+      for (auto* trial : {&live, &again}) {
+        ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, {}, *trial,
+                                          Fold::Whole, Arithmetic::Pinned, false, false, {}, true));
+        ASSERT_EQ(trial->overlays, steps);
+        ASSERT_EQ(trial->opening_overlays, 1u);
+        ASSERT_EQ(trial->overlay_builds, steps);
+        ASSERT_EQ(trial->rgba8, actual.rgba8);
+        ASSERT_EQ(trial->linear, actual.linear);
+        ASSERT_EQ(trial->entity, expected.entity);
+      }
+    }
     Result sliced;
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, y, sliced,
                                       Fold::Whole, Arithmetic::Pinned, true));
@@ -1009,6 +1070,38 @@ TEST(ViewControl, LegacyOverlayAfterOverlayFree) {
   EXPECT_EQ(dev->errorCount(), 0u);
   EXPECT_TRUE(tk::noErrors(*d));
 }
+
+TEST(ViewControlTrace, MixedFrames) {
+  const perf::w3d::Workload workload;
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
+  for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+    auto trace = gpu::trace::TraceDevice::create(cls);
+    auto& d = trace->device();
+    TestStore cache(d);
+    ShapeCache shapes;
+    for (auto shot : {Shot::HeldOverlay, Shot::MovingOverlay}) {
+      ir::Diagnostics diagnostics;
+      const auto desc = scene::describe_snapshot(snapshot(workload, shot), diagnostics);
+      ASSERT_TRUE(desc);
+      ASSERT_FALSE(scene::validate_description(*desc, steps).has_errors());
+      ASSERT_EQ(scene::scene3_steps(*desc), shot == Shot::HeldOverlay ? 1u : steps);
+      ASSERT_EQ(desc->overlay.size(), steps);
+      for (auto arithmetic : {Arithmetic::Default, Arithmetic::Pinned}) {
+        Result actual;
+        ASSERT_NO_FATAL_FAILURE(run_graph(d, trace.get(), desc, resources, cache, shapes, {}, actual,
+                                          Fold::Whole, arithmetic, false, false, {}, true));
+        ASSERT_EQ(actual.overlays, steps);
+        ASSERT_EQ(actual.opening_overlays, 1u);
+        ASSERT_EQ(actual.overlay_builds, steps);
+      }
+    }
+    EXPECT_EQ(d.errorCount(), 0u);
+    EXPECT_EQ(trace->lifetimeViolations(), 0u);
+  }
+}
+
+TEST(ViewControl, LegacyOverlayAfterOverlayFree) { check_legacy(false); }
+TEST(ViewControl, MixedFrames) { check_legacy(true); }
 
 TEST(ViewControlTrace, EveryCapturedStepReachesItsOwnUpload) {
   const perf::w3d::Workload workload;

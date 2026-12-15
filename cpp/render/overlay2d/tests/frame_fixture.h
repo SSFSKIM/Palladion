@@ -1,0 +1,150 @@
+// A frame of today's graph with engine.overlay2d for the node's tests: the registry (today's kinds, the engine's forms,
+// N3's tuning, the real composite and this node), the shared frame context (the stand-in for #393) with the node's
+// FrameData, today's graph, its plan and an instance on a device.
+#pragma once
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "fixtures.h"
+#include "palladion/graph/forms.h"
+#include "palladion/graph/instance.h"
+#include "palladion/graph/preset.h"
+#include "palladion/graph/today.h"
+#include "palladion/render/overlay2d/adapter.h"
+#include "palladion/render/overlay2d/node.h"
+#include "palladion/render/regions/composite.h"
+#include "palladion/render/regions/context.h"
+#include "palladion/scene/hashes.h"
+
+namespace palladion::render::overlay2d::test {
+
+inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o = {},
+                                                               const std::function<void(graph::Registry&)>& composite = {}) {
+  graph::Registry r;
+  graph::register_today_kinds(r);
+  graph::register_engine_forms(r);
+  graph::register_graph_tuning(r);
+  if (composite) {
+    ensure_overlay_form(r);
+    composite(r);
+  } else {
+    regions::register_composite(r);
+  }
+  register_overlay2d(r, o);
+  return r.freeze();
+}
+
+/// `d` with its 3D section emptied: the view, the overlay steps (and their entities) and the pins kept, `d` pinned. The
+/// harness's capture graph is built from it, since its registry holds no engine.view3d implementation for a frame's 3D
+/// to lower to; the frame context keeps `d` itself.
+inline std::shared_ptr<const scene::FrameDescription> overlay_only(const std::shared_ptr<const scene::FrameDescription>& d) {
+  const scene::Scene3& s3 = *d->scene3;
+  if (s3.draws.empty() && s3.cards.empty() && s3.lights.empty() && s3.environment == scene::Vec3{0, 0, 0}) return d;
+  auto p = std::make_shared<scene::FrameDescription>(*d);
+  auto empty = std::make_shared<scene::Scene3>();
+  empty->hash = scene::scene3_hash(*empty);
+  p->scene3 = std::move(empty);
+  std::vector<scene::Hash> steps;
+  for (const auto& o : p->overlay) steps.push_back(o->hash);
+  p->digest = scene::sections_digest(p->view->hash, p->scene3->hash, steps);
+  p->pins.push_back(d);
+  return p;
+}
+
+/// The pipeline warms FrameSetup made itself (none when its caller passes them in): the harness's arms read it.
+inline std::uint64_t& setup_warms() {
+  static std::uint64_t n = 0;
+  return n;
+}
+
+struct FrameSetup {
+  gpu::Device& device;
+  std::shared_ptr<const graph::RegistrySnapshot> reg;
+  std::shared_ptr<const graph::Pipelines> pipelines;
+  std::optional<graph::ResolvedPreset> preset;
+  schema::PresetSettingsT settings;
+  std::shared_ptr<const scene::FrameDescription> d;
+  std::shared_ptr<const FrameData> data;
+  std::unique_ptr<regions::FrameContext> ctx;
+  std::optional<graph::Graph> graph;
+  std::optional<graph::Canonical> canon;
+  std::shared_ptr<const graph::Plan> plan;
+  std::unique_ptr<graph::LocalResolver> resolver;
+  graph::InstanceContext ic;
+  std::string error;
+
+  /// Everything up to the instance. `answer` is the resolver's answer for every Shared product (the overlay's).
+  FrameSetup(gpu::Device& dev, std::shared_ptr<const graph::RegistrySnapshot> r,
+             std::shared_ptr<const scene::FrameDescription> desc, overlay2d::Resources paths, bool ids = true,
+             graph::Answer answer = graph::Answer::Keep, std::uint32_t steps = 1, std::uint32_t width = 160,
+             std::uint32_t height = 90, std::vector<std::pair<std::string, std::uint64_t>> tuning = {},
+             std::shared_ptr<const graph::Pipelines> warmed = {}, int wide_w = 64)
+      : device(dev), reg(std::move(r)), d(std::move(desc)) {
+    // `warmed`: the registry's pipelines on this device, warmed once by a caller that runs many frames.
+    if (!warmed) ++setup_warms();
+    pipelines = warmed ? std::move(warmed) : graph::Pipelines::warm(*reg, device, nullptr, &error);
+    if (!pipelines) return;
+    auto p = graph::builtin_preset("preview", *reg);
+    if (!p) {
+      error = "no preview preset";
+      return;
+    }
+    p->settings->shutter_steps = steps;
+    p->settings->output_width = width;
+    p->settings->output_height = height;
+    if (!tuning.empty() && !p->tuning) p->tuning = std::make_unique<schema::TuningT>();
+    for (auto& [name, value] : tuning) {
+      auto t = std::make_unique<schema::TuningEntryT>();
+      t->name = name;
+      t->value = value;
+      p->tuning->entries.push_back(std::move(t));
+    }
+    settings = *p->settings;
+    preset = graph::resolve_preset(*p, *reg, device.deviceClass(), device.facts(), &error);
+    if (!preset) return;
+    data = FrameData::make(*d, wide_w);  // D11's width; the harness's width sweep sets it, production runs at 64
+    ctx = std::make_unique<regions::FrameContext>(d, settings, std::move(paths), regions::Producers{data, nullptr, nullptr});
+    // The capture registry (no view3d) lowers the overlay-only projection; the node's own tests use the real
+    // composite's registry and the description as it is.
+    const bool capture = std::none_of(reg->implementations().begin(), reg->implementations().end(),
+                                      [](const auto& i) { return i->kind == "engine.view3d"; });
+    auto built = graph::build_today(capture ? *overlay_only(d) : *d, *reg, {{}, false, ids});
+    if (!built.graph) {
+      error = built.errors.at(0).to_string();
+      return;
+    }
+    graph.emplace(std::move(*built.graph));
+    canon.emplace(graph::canonical(*graph));
+    auto lowered = graph::lower(canon->shape, *preset, *reg);
+    if (!lowered.plan) {
+      error = lowered.error;
+      return;
+    }
+    plan = lowered.plan;
+    resolver = std::make_unique<graph::LocalResolver>(device, device.derivedBudget());
+    resolver->policy = [answer](const graph::ProductRequest&) { return answer; };
+    ic.graph = &*graph;
+    ic.canonical = &*canon;
+    ic.plan = plan.get();
+    ic.registry = reg;
+    ic.preset = &*preset;
+    ic.resolver = resolver.get();
+    ic.pipelines = pipelines;
+    ic.device = &device;
+    ic.frame = ctx->context();
+  }
+};
+
+/// The graph pass the overlay node recorded in `unit`, or none.
+inline std::optional<std::uint32_t> overlay_pass(const graph::Unit& u) {
+  for (std::uint32_t p = 0; p < u.labels.passes.size(); ++p)
+    if (u.labels.passes[p].find("overlay2d.resolve") != std::string::npos) return p;
+  return std::nullopt;
+}
+
+}  // namespace palladion::render::overlay2d::test
