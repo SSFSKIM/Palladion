@@ -2,7 +2,9 @@
 // artifact (calibrate_io.h; the job's calibrate-filter-points.txt). No device: it reads the points, rebuilds the
 // sitting's specs through calibrate_filter_specs for the artifact's run and class, and prints the fits' lines as the
 // sitting does (calibrate_filter_fit.h). Exit 0 when the fits ran (a fit the solver refuses is a result, printed), 1
-// when a rebuilt spec is not the recorded one (refused by name), 2 when the artifact does not read.
+// when a rebuilt spec is not the recorded one (refused by name), 2 when the artifact does not read, 3 when it is a
+// refused run's (version 2's `refused` line: the GPU-quiet guard found another program on the GPU after it measured),
+// naming the rule and what was found; nothing is fitted.
 #include <cstdio>
 #include <string>
 
@@ -20,6 +22,11 @@ int main(int argc, char** argv) {
   if (!a) {
     std::fprintf(stderr, "graph-calibrate-refit: %s: %s\n", argv[1], error.c_str());
     return 2;
+  }
+  if (a->refused) {
+    std::fprintf(stderr, "graph-calibrate-refit: %s: refused when=%s rule=%s found=%s: the run is no measurement; nothing is fitted\n",
+                 argv[1], a->refused->when.c_str(), a->refused->rule.c_str(), a->refused->found.c_str());
+    return 3;
   }
   std::printf("calibrate-filter refit run=%s class=%s points=%zu specs=%zu\n", a->run_id.c_str(),
               a->device_class ? palladion::gpu::className(*a->device_class) : "na", a->points.size(), a->specs.size());
