@@ -256,9 +256,7 @@ void record(RecordContext& c, const Impl& im) {
   else
     main = c.pipelines[pass == Pass::Fixup ? kFixup : kFlags];
   gpu::Pipeline* seam = pass == Pass::Fixup ? c.pipelines[kDecide] : pass == Pass::Flags ? c.pipelines[kCopy] : nullptr;
-  for (std::uint32_t ri = 0; ri < rs.size(); ++ri) {
-    if (im.options.only_rect && *im.options.only_rect != ri) continue;
-    const Rect& r = rs[ri];
+  for (const Rect& r : rs) {
     ExprPush q = p;
     q.sample_base = r.group * abi::kGroupSize;
     q.step_base = r.step;

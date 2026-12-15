@@ -833,13 +833,6 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
       {cylinder, 5, 8192, 1, "long seam", {64, 128}, "seam-only"}};
   std::vector<Point> points;
   std::string error;
-  // judge: per evaluator, a registry per rectangle index (Options::only_rect), so each dispatch of a call that makes
-  // several is timed as a call of its own: the per-dispatch intervals N3's bound check reads for a call over the bound.
-  struct RectReg {
-    std::shared_ptr<const RegistrySnapshot> reg;
-    std::shared_ptr<const Pipelines> warmed;
-  };
-  std::map<int, std::array<RectReg, 3>> rect_regs;
   for (Evaluator ev : evaluators()) {
     // One package and one registry per evaluator; every shape's frame shares them.
     auto res = std::make_shared<Resources>();
@@ -856,15 +849,6 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
     auto reg = ev == Evaluator::Tape ? tape_registry(o) : kernel_registry(pkg, o);
     auto warmed = Pipelines::warm(*reg, *dev_, nullptr, &error);
     ASSERT_TRUE(warmed) << error;
-    if (!fit)
-      for (std::uint32_t r = 0; r < 3; ++r) {
-        Options orr = o;
-        orr.only_rect = r;
-        auto rr = ev == Evaluator::Tape ? tape_registry(orr) : kernel_registry(pkg, orr);
-        auto rw = Pipelines::warm(*rr, *dev_, nullptr, &error);
-        ASSERT_TRUE(rw) << error;
-        rect_regs[int(ev)][r] = {rr, rw};
-      }
     const Coefficients table = coefficients(cls, ev);
     for (std::size_t i = 0; i < shapes.size(); ++i) {
       const Shape& sh = shapes[i];
@@ -980,11 +964,6 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
   // executions[sweep][point][run]: the node's dispatches as each execution measured them.
   std::vector<std::vector<std::vector<std::vector<check::DispatchTime>>>> executions(
       kSweeps, std::vector<std::vector<std::vector<check::DispatchTime>>>(points.size()));
-  // judge: per sweep and point, per rectangle index, the executions of that rectangle's dispatches alone; and the most
-  // rectangles any of the point's chunks records (read at the first warm-up).
-  std::vector<std::vector<std::array<std::vector<std::vector<check::DispatchTime>>, 3>>> rect_executions(
-      kSweeps, std::vector<std::array<std::vector<std::vector<check::DispatchTime>>, 3>>(points.size()));
-  std::vector<std::uint32_t> most_rects(points.size(), 1);
   std::size_t unanswered = 0;
   for (unsigned sweep = 0; sweep < kSweeps; ++sweep)
     for (unsigned run = 0; run < kRuns; ++run)
@@ -1013,10 +992,9 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
                 continue;
               const Pass p = Pass(site.tmpl);
               expected[pi].insert({int(p), site.chunk.index});
+              if (p == Pass::Evaluate) continue;
               const std::uint64_t end = site.chunk.end ? site.chunk.end : extent(p, pt.l);
               const auto rs = rects(p, pt.l, site.chunk.begin, end);
-              most_rects[pi] = std::max<std::uint32_t>(most_rects[pi], std::uint32_t(rs.size()));
-              if (p == Pass::Evaluate) continue;
               std::size_t mains = 0, seams = 0, seam_steps = 0;
               for (const Rect& rc : rs) (rc.seam ? seams : mains) += 1, seam_steps += rc.seam ? rc.steps : 0;
               if (pt.coverage == "split-steps" && mains == 3 && seams == 1 && seam_steps == 2) ++fixup_flags[int(p)];
@@ -1047,31 +1025,6 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
           }
         });
         EXPECT_TRUE(got.error.empty()) << pt.name << ": " << got.error;
-        // judge: each rectangle index of a point whose calls make several dispatches, timed alone (its run 0 the
-        // warm-up, as the whole call's); kept beside the whole-call intervals for N3's per-dispatch input.
-        for (std::uint32_t r = 0; !fit && most_rects[pi] > 1 && r < most_rects[pi]; ++r) {
-          const RectReg& rr = rect_regs.at(int(pt.ev))[r];
-          FrameSetup g(*dev_, rr.reg, pt.frame, pt.pkg, *pt.res, pt.steps, Answer::Keep, rr.warmed,
-                       {{"dispatch_ns", pt.dispatch_ns}});
-          ASSERT_TRUE(g.error.empty()) << pt.name << " rect " << r << ": " << g.error;
-          g.ic.time_each_dispatch = true;
-          auto& ex = rect_executions[sweep][pi][r];
-          const Products gr = run_frame(g, [&](const Instance& in, std::uint32_t ui, const gpu::Recording& rec) {
-            const check::DispatchTimes t = check::dispatch_times(*dev_, in, ui, rec, pt.name + " rect " + std::to_string(r));
-            EXPECT_EQ(t.error, "") << pt.name << " rect " << r;
-            if (ui == 0) ex.emplace_back();
-            const Unit& u = in.units[ui];
-            for (const check::DispatchTime& x : t.dispatches) {
-              if (x.label.rfind(std::string(kKind) + "#", 0) != 0) continue;
-              // Only the calls that make a dispatch of this index: a chunk of fewer rectangles makes none here.
-              const PassSite& site = u.passes[x.pass];
-              const Pass p = Pass(site.tmpl);
-              const auto n = rects(p, pt.l, site.chunk.begin, site.chunk.end ? site.chunk.end : extent(p, pt.l)).size();
-              if (n > 1 && r < n) ex.back().push_back(x);
-            }
-          });
-          EXPECT_TRUE(gr.error.empty()) << pt.name << " rect " << r << ": " << gr.error;
-        }
       }
   EXPECT_EQ(unanswered, 0u) << "the device did not answer every bracket";
   // The manifest, fail closed (fit: the record a refit reads): every point timed on every expected key in every sweep,
@@ -1122,13 +1075,10 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
   std::fflush(stdout);
 
   if (!fit) {
-    // N3's judgement (graph::check::judge_dispatches), per sweep and point: medians judge, single samples print; (a) a
-    // Calibrated Cost whose median exceeds its estimate, (b) any median above the bound in force. No rule of ours.
-    // N3's judgement over every record call: (a) its interval against its totals estimate, Calibrated only; (b) its
-    // interval against the one-dispatch bound. A call of n > 1 dispatches over the bound is judged on per-dispatch
-    // intervals once N3's judgement takes them (keyed by DispatchKey); until then it is a bound failure, N3's rule.
-    // The per-dispatch intervals are collected now (rect_executions) and printed as sweep_rect lines beside the call's.
-    std::size_t judged = 0, envelope = 0, bound = 0, findings = 0, errors = 0, rect_lines = 0;
+    // N3's judgement (graph::check::judge_dispatches), per sweep and point, over every record call: (a) its interval against its totals estimate, Calibrated only; (b) its
+    // interval against the one-dispatch bound. No per-dispatch intervals are passed: a call of n > 1 dispatches over
+    // the bound fails by name under N3's rule until N3's per-dispatch stamps inside a record call exist.
+    std::size_t judged = 0, envelope = 0, bound = 0, findings = 0, errors = 0;
     for (unsigned sweep = 0; sweep < kSweeps; ++sweep)
       for (std::size_t pi = 0; pi < points.size(); ++pi) {
         const check::DispatchJudgement j = check::judge_dispatches(*dev_, points[pi].name, executions[sweep][pi]);
@@ -1140,37 +1090,12 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
         for (const auto& l : j.envelope_failures) std::printf("%s\n", l.c_str());
         for (const auto& l : j.bound_failures) std::printf("%s\n", l.c_str());
         for (const auto& l : j.calibration_findings) std::printf("%s\n", l.c_str());
-        // Each rectangle index's dispatches alone, matched by key after the warm-up; their medians beside the call's.
-        std::map<check::DispatchKey, std::uint64_t> whole;
-        for (const check::DispatchVerdict& v : j.dispatches)
-          if (v.median_ps) whole[v.key] = *v.median_ps;
-        for (std::uint32_t r = 0; r < 3; ++r) {
-          const auto& ex = rect_executions[sweep][pi][r];
-          if (ex.size() < 2) continue;
-          std::map<check::DispatchKey, std::vector<std::uint64_t>> per;
-          for (std::size_t e = 1; e < ex.size(); ++e)
-            for (const check::DispatchTime& x : ex[e])
-              if (x.measured_ns) per[x.key].push_back(*x.measured_ns);
-          for (const auto& [key, ns] : per) {
-            std::vector<std::uint64_t> sorted = ns;
-            std::sort(sorted.begin(), sorted.end());
-            std::string list;
-            for (std::uint64_t n : ns) list += (list.empty() ? "" : ", ") + std::to_string(n * 1000);
-            const auto w = whole.find(key);
-            std::printf("{\"sweep_rect\": \"%s\", \"sweep\": %u, \"tmpl\": %u, \"chunk\": %u, \"rect\": %u, "
-                        "\"samples_ps\": [%s], \"n\": %zu, \"median_ps\": %llu, \"whole_call_median_ps\": %llu}\n",
-                        points[pi].name.c_str(), sweep, key.tmpl, key.chunk, r, list.c_str(), ns.size(),
-                        (unsigned long long)(sorted[sorted.size() / 2] * 1000),
-                        (unsigned long long)(w == whole.end() ? 0 : w->second));
-            ++rect_lines;
-          }
-        }
         if (!eligible) continue;
         EXPECT_FALSE(j.failed()) << points[pi].name << " sweep " << sweep;
       }
     std::printf("{\"judge\": \"%s\", \"eligible\": %s, \"judged\": %zu, \"envelope_failures\": %zu, "
-                "\"bound_failures\": %zu, \"calibration_findings\": %zu, \"errors\": %zu, \"sweep_rect_lines\": %zu}\n",
-                gpu::className(cls), eligible ? "true" : "false", judged, envelope, bound, findings, errors, rect_lines);
+                "\"bound_failures\": %zu, \"calibration_findings\": %zu, \"errors\": %zu}\n",
+                gpu::className(cls), eligible ? "true" : "false", judged, envelope, bound, findings, errors);
     std::fflush(stdout);
     EXPECT_GT(judged, 0u);
     return;
