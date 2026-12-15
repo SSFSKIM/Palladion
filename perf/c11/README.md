@@ -139,6 +139,19 @@ result. The loop and real sink must supply those events before a native run.
   missed/cancelled/timeout/error with a cause. Preserve late completions;
   an eventual success can still miss its deadline.
 
+[offers.drive](offers.py) launches a trial by wall clock, using a separate
+master thread and a bounded pool for blocking edit clients (`client_workers`
+on the case, default 4). A late launch still counts against the original
+schedule; expiry before send produces a missed request. Callbacks must
+own independent clients with bounded waits. Return on consumer receipt
+or report an earlier absolute useful time for a progressive result. A
+callback exception voids the trial. Record raw receipts and loop events
+separately; [offers.project](test_offers.py) joins by request after timing,
+checks the ordered controls, and converts absolute times to offsets. The
+loop adapter passes the master position list without reordering, and
+matches requests to jobs before projection. No job is registered for this
+driver until the native adapter and parity controls exist.
+
 Each arm reports the median concurrent/solo master duration ratio and
 latencies per kind. First frame and useful latency start at intended
 arrival, including launcher delay. `useful_ns.p95` covers successes;
