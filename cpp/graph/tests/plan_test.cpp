@@ -952,6 +952,133 @@ TEST(IdsRead, TwoKindsThatDifferOnlyInOnePortsDeclarationKeepTheirOwnInOneGraph)
       EXPECT_EQ(n.shape.inputs[0][1].ids_read, n.shape.kind == "t.select.all") << n.shape.kind;
 }
 
+// ---- Which earlier element of a port has the same producer -----------------------------------------------------
+
+constexpr std::uint32_t kNone = ~0u;
+
+/// Today's 3D frame at `view_of.size()` steps over the stand-ins, wired per step: step k reads view `view_of[k]` and
+/// overlay `overlay_of[k]` (kNone: absent), each distinct number one node, so a number repeated is one node held over
+/// those steps; the composite, an encode root.
+Graph wired(const RegistrySnapshot& r, const std::vector<std::uint32_t>& view_of, const std::vector<std::uint32_t>& overlay_of) {
+  const auto section = [](const std::string& s) {
+    return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()});
+  };
+  GraphBuilder b(r);
+  const std::array<float, 2> size{64, 64};
+  std::map<std::uint32_t, NodeRef> views, overlays;
+  std::vector<Input> vs, os;
+  for (std::size_t k = 0; k < view_of.size(); ++k) {
+    const std::uint32_t v = view_of[k], o = overlay_of[k];
+    if (!views.contains(v))
+      views.emplace(v, b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(v)}));
+    if (o != kNone && !overlays.contains(o))
+      overlays.emplace(o, b.add("engine.overlay2d", {Value::of(section("overlay " + std::to_string(o))), Value::f32s(size)}));
+    vs.push_back(Input::of(views.at(v)));
+    os.push_back(o == kNone ? Input::absent() : Input::of(overlays.at(o)));
+  }
+  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+                             {std::move(vs), std::move(os)});
+  b.picture(comp);
+  b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(std::uint32_t(SinkKind::Frames))}, {{Input::of(comp)}}));
+  return built(b.build());
+}
+
+/// The graphs below, under the presets they are planned at.
+struct FirstSameCase {
+  std::string name;
+  std::function<Graph(const RegistrySnapshot&)> graph;
+  std::uint32_t steps;
+  bool standins = true;  // today's kinds' stand-ins; the t.* kinds otherwise
+};
+std::vector<FirstSameCase> first_same_cases() {
+  const std::vector<std::uint32_t> eight{0, 1, 2, 3, 4, 5, 6, 7}, one(8, 0);
+  return {
+      {"moving overlay, one view", [=](const RegistrySnapshot& r) { return wired(r, one, eight); }, 8},
+      {"today 3d at eight steps", [](const RegistrySnapshot& r) { return built(today_3d(r, 8)); }, 8},
+      {"partial repeat", [](const RegistrySnapshot& r) { return wired(r, {0, 1, 2, 2, 2, 5, 6, 7}, {0, 0, kNone, kNone, 0, 1, 1, 0}); }, 8},
+      {"other frames, still", [](const RegistrySnapshot& r) { return built(temporal_frame(r, 0, 2, SceneFrames{0, 10}, true)); }, 1, false},
+  };
+}
+
+/// The shape's hash, the plan's memo key and the plan's hash of each graph here: pinned at the commit before
+/// InputShape::first_same (99f3e6a18), which enters none of them. A compatibility test, which passes there as here.
+TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
+  std::vector<std::string> got;
+  for (const FirstSameCase& c : first_same_cases()) {
+    World s(c.standins);
+    const ResolvedPreset pr = s.preset({}, c.steps);
+    const Planned p = plan_of(c.graph(*s.snapshot()), pr, s.r);
+    ASSERT_TRUE(p.plan) << c.name << ": " << p.error;
+    const PlanKey k = plan_key(p.canonical.shape, pr, *s.snapshot());
+    got.push_back(c.name + " " + p.canonical.shape.hash.hex().substr(0, 16) + " key " + k.shape.hex().substr(0, 8) +
+                  k.preset.hex().substr(0, 8) + k.tuning.hex().substr(0, 8) + k.registry.hex().substr(0, 8) + " " +
+                  hash_before_band_bytes(*p.plan));
+  }
+  // Merged with #387 (runs of regional nodes): `band_bytes` joined the tuning (the memo key's tuning part moved, and
+  // the plan print's tuning line, so the plan hash is taken as before band_bytes) and the runs kinds joined the
+  // registry (its part moved). The shape hashes and preset parts hold.
+  EXPECT_EQ(got, (std::vector<std::string>{
+                     "moving overlay, one view 363b11495983b357 key 363b114957898373abe6388fdb99c687 aac3de403b6a5925",
+                     "today 3d at eight steps 231ea9c82e2bd4f4 key 231ea9c857898373abe6388fdb99c687 8289f246190aed6b",
+                     "partial repeat bc346fc84e1de5e2 key bc346fc857898373abe6388fdb99c687 558bf16a80eb3ac3",
+                     "other frames, still 373907566b37022b key 373907566313b7bdabe6388f1d0e3363 839c7032862f8dd7",
+                 }));
+}
+
+/// Each port's first_same of the plan's node of `kind`, per port, per element.
+std::vector<std::vector<std::uint32_t>> first_same(const Plan& P, std::string_view kind) {
+  std::vector<std::vector<std::uint32_t>> out;
+  for (const PlanNode& n : P.nodes)
+    if (n.shape.kind == kind)
+      for (const auto& port : n.shape.inputs) {
+        out.emplace_back();
+        for (const InputShape& in : port) out.back().push_back(in.first_same);
+      }
+  return out;
+}
+
+/// first_same of each case's node that reads the lists, as a cold plan and the memo give it.
+std::vector<std::vector<std::uint32_t>> first_same_of(const FirstSameCase& c, std::string_view kind) {
+  World s(c.standins);
+  const ResolvedPreset pr = s.preset({}, c.steps);
+  const Graph g = c.graph(*s.snapshot());
+  const Planned p = plan_of(g, pr, s.r);
+  PlanMemo memo;
+  const ShapedPlan m = memo.get(g, pr, *s.snapshot());
+  if (!p.plan || !m.plan) {
+    ADD_FAILURE() << c.name << ": " << p.error << m.error;
+    return {};
+  }
+  EXPECT_TRUE(*p.plan == *m.plan) << c.name;
+  return first_same(*p.plan, kind);
+}
+
+// A view held over all eight steps under a moving overlay: every element of the view port names element 0; the eight
+// overlays are distinct, each its own.
+TEST(FirstSame, OneViewUnderAMovingOverlayNamesElementZeroEightTimes) {
+  const std::vector<std::vector<std::uint32_t>> want{{0, 0, 0, 0, 0, 0, 0, 0}, {0, 1, 2, 3, 4, 5, 6, 7}};
+  EXPECT_EQ(first_same_of(first_same_cases()[0], "engine.composite"), want);
+}
+
+// Today's 3D frame at eight steps: eight distinct views, each its own; the one overlay names element 0 eight times.
+TEST(FirstSame, VaryingViewsAreEachTheirOwn) {
+  const std::vector<std::vector<std::uint32_t>> want{{0, 1, 2, 3, 4, 5, 6, 7}, {0, 0, 0, 0, 0, 0, 0, 0}};
+  EXPECT_EQ(first_same_of(first_same_cases()[1], "engine.composite"), want);
+}
+
+// A view held over steps 2 to 4 while the others vary; an overlay that returns after absent steps and after another
+// overlay names its first element; an absent element is its own.
+TEST(FirstSame, APartialRepeatNamesItsFirstElement) {
+  const std::vector<std::vector<std::uint32_t>> want{{0, 1, 2, 2, 2, 5, 6, 7}, {0, 0, 2, 3, 0, 5, 5, 0}};
+  EXPECT_EQ(first_same_of(first_same_cases()[2], "engine.composite"), want);
+}
+
+// Other frames' elements, still (one node across them), and absent ones outside the scene: each its own.
+TEST(FirstSame, OtherFrameAndAbsentElementsAreTheirOwn) {
+  const std::vector<std::vector<std::uint32_t>> want{{0}, {0, 1, 2, 3}};
+  EXPECT_EQ(first_same_of(first_same_cases()[3], "t.window"), want);
+}
+
 // ---- What the plan is a function of ---------------------------------------------------------------------------
 
 TEST(GraphPlan, ThePlanHoldsEveryMemberOfTheClassWhateverTheDevicesFacts) {
