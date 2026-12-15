@@ -36,6 +36,7 @@ from palladion.theme.colors import BLACK, Color, _computed, linear_to_srgb, srgb
 from palladion.theme.colors import color as _color
 
 from . import manim_math as mm
+from . import plain_reads
 from . import stepping as _stepping
 from .stepping import CALL
 from .values import fold, is_expr, pack
@@ -510,6 +511,10 @@ class StyleMixin:
 
 
 __all__ = ["STROKE_WIDTH_UNIT", "STYLE_KEYWORDS", "apply_style", "StyleMixin"]
+
+
+# The play form's script state answers the paint reads after a play (`plain_reads.SCRIPT_READS`).
+plain_reads.install(StyleMixin)
 
 
 def _guard_family(handle, family: bool = True) -> None:

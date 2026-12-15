@@ -193,3 +193,23 @@ fix = "Warp and reveal a path made of the plot's points instead, whose curves ar
 severity = "warning"
 summary = "A plain geometry read (get_left(), width, next_to(mob), ...) of a handle answered where it is before the timeline, and an animation the script made before the read moves it: Manim reads it where it stands after that play when the read comes after it, so the number may not be the one meant. The read builds; the warning names it."
 fix = "Write mob.live.<read>() for where it is as the timeline plays, or mob.base.<read>() for where it is before the timeline; the message names the read, the animation and where it moves the handle."
+
+[PLAY_AND_TIMELINE]
+severity = "error"
+summary = "A scene both played (s.play(...), s.wait(...)) and set scene.timeline: the plays are the timeline's root, in script order, and an assigned tree would be a second root."
+fix = "Write the scene in one form: every animation through s.play(...) and s.wait(...) in order, or one tree set as scene.timeline."
+
+[CONSTRUCT_NOT_RUN]
+severity = "error"
+summary = "A scene class defines construct() (Manim's body of a scene), which the hand-over runs where it has not run, and the scene handed over has a timeline set: the body would play into it, and it is never dropped."
+fix = "Put the scene's plays in construct and set no timeline, or build the timeline and rename construct."
+
+[PLAY_READ_UNKNOWN]
+severity = "error"
+summary = "A plain read after a play of an object whose state at that line is not known here: a play left it through an animation whose end state is not followed at the script's line yet, or an updater moves it every frame."
+fix = "Write what reads it as an animation at that line, whose reads are the engine's state when it starts (s.play(other.animate(run_time=0).next_to(mob, UP))), or read mob.live for where it is at each instant; the message names the play or the updater."
+
+[SCENE_EDIT_AFTER_PLAY]
+severity = "error"
+summary = "The scene's lists (add, remove, ...) were edited after a play: they are where the plays start from, so the edit would take effect from the first frame, where Manim's takes effect at that line."
+fix = "Write the zero-length play that does it at that line (s.play(Add(x)) for add, s.play(FadeOut(x, run_time=0)) for remove), or make the edit before the first play."

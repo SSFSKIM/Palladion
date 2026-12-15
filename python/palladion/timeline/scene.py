@@ -18,6 +18,7 @@ family, where Manim dissolves a group.
 
 from __future__ import annotations
 
+import functools
 import os
 import tempfile
 import weakref
@@ -29,6 +30,7 @@ from palladion.core import Node
 from palladion.core import Scene as CoreScene
 from palladion.core.invocation import scene_script
 from palladion.expr import call_site
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.theme.colors import color
 from palladion.theme.default import current_theme
 
@@ -52,7 +54,7 @@ def scenes() -> list:
 
 class Scene:
     def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
-                 key: str | None = None, plane_lines: str = "lattice", frame_clock: str = "exact"):
+                 key: str | None = None, plane_lines: str = "lattice", frame_clock: str | None = None):
         """`background`, `frame_height` and `aspect` not given are the current theme's
         (in the default theme BLACK, 8.0 and 16:9). The frame is the theme's, which
         placement reads (`to_edge`, ...): a frame given here must be the theme's, and
@@ -67,15 +69,23 @@ class Scene:
         to draw as Manim CE 0.20.1 does (the frame-clock plan's section 10 lists them). It
         does not yet promise the release's frames everywhere: the frame-clock plan's section
         10 lists the known differences, each the default clock's too. It adds nothing to the
-        package's schema."""
+        package's schema. Not given, it is "exact", except in a scene that plays (`play`),
+        where it is "manim" from the first play on."""
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
                              f"{', '.join(repr(v) for v in _PLANE_LINES)}")
-        if not isinstance(frame_clock, str) or frame_clock not in _FRAME_CLOCKS:
+        if frame_clock is not None and (not isinstance(frame_clock, str) or frame_clock not in _FRAME_CLOCKS):
             raise ValueError(f"Scene(frame_clock={frame_clock!r}): frame_clock is one of "
                              f"{', '.join(repr(v) for v in _FRAME_CLOCKS)}")
         self.plane_lines = plane_lines
-        self.frame_clock = frame_clock
+        self._clock_given = frame_clock is not None  # else the play form's first play sets Manim's
+        self.frame_clock = "exact" if frame_clock is None else frame_clock
+        # The play form (`play`, `wait`): the plays in script order, the root they make at the
+        # hand-over (kept while no play is added), and the state each object is in at the
+        # script's line, which a plain read after a play answers (`script_state`).
+        self._plays: list = []
+        self._play_root = None
+        self._script = None
         theme = current_theme()
         theme_aspect = Fraction(theme.pixel_width, theme.pixel_height)
         if frame_height is not None and float(frame_height) != theme.frame_height:
@@ -192,13 +202,23 @@ class Scene:
     @property
     def timeline(self) -> Item | None:
         """The root of the timeline tree. Its handles' bases are the timeline's once it is
-        set: an edit of one after that raises BASE_EDIT_AFTER_TIMELINE."""
+        set: an edit of one after that raises BASE_EDIT_AFTER_TIMELINE. In the play form, the
+        `Sequential` of the plays, in script order."""
+        if self._plays:
+            if self._play_root is None or len(self._play_root.items) != len(self._plays):
+                from .animation import Sequential
+
+                self._play_root = Sequential(*self._plays)
+                self._play_root.site = self._plays[0]._play_site
+            return self._play_root
         return self._timeline
 
     @timeline.setter
     def timeline(self, item) -> None:
         if item is not None and not isinstance(item, Item):
             raise TypeError(f"scene.timeline is a Sequential, Parallel or animation, not {type(item).__name__}")
+        if self._plays:
+            _refuse_both(self._plays[0]._play_site, call_site(), played_first=True)
         self._timeline = item
         if item is not None:
             from .animation import _take_tree
@@ -213,6 +233,94 @@ class Scene:
     def frame_rate(self) -> Fraction:
         return self.core.frame_rate
 
+    # -- the play form (root I1 as narrowed for build-time `play`; AD15's play-form rule) ----
+    def play(self, *animations, run_time=None, rate_func=None, **kwargs) -> None:
+        """Manim's `play`, at build: appends one play to the timeline, in script order (the
+        plays are the children of the root `Sequential` the hand-over takes). Several
+        animations play together, as a `Parallel`. `run_time` and `rate_func` set each
+        animation's own, as Manim's `play` does. After it, a plain read of an object answers
+        the state the plays leave (`script_state`), and the objects it drew or touched are
+        the timeline's: an edit of one is refused (BASE_EDIT_AFTER_TIMELINE), naming the
+        zero-length play of the same edit. A scene plays or sets `timeline`, never both
+        (PLAY_AND_TIMELINE). From the first play the frame clock is Manim's, unless
+        `Scene(frame_clock=...)` chose one."""
+        from palladion.mobject.handle import Mobject
+
+        from .animation import Animation, Parallel, Sequential, _length
+        from .composition import AnimationGroup
+
+        site = call_site()
+        if self._timeline is not None:
+            _refuse_both(site, None, played_first=False)
+        if kwargs:
+            name = next(iter(kwargs))
+            raise TypeError(f"s.play({name}=...): play takes run_time= and rate_func=, which it sets on each "
+                            f"animation; give {name} to the animation itself (`FadeIn(x, {name}=...)`, "
+                            f"`AnimationGroup(..., {name}=...)`)")
+        if not animations:
+            raise ValueError("Called Scene.play with no animations")
+        for a in animations:
+            if isinstance(a, Mobject):
+                raise TypeError(f"s.play({a!r}): play takes animations; to change {a!r}, write `{a!r}.animate.<method>(...)`")
+            if not isinstance(a, Item):
+                raise TypeError(f"s.play takes animations, Sequential and Parallel, not {type(a).__name__}")
+            if (run_time is not None or rate_func is not None) and not isinstance(a, Animation):
+                given = "run_time=" if run_time is not None else "rate_func="
+                inner = ", ".join(type(x).__name__ + "(...)" for x in getattr(a, "items", ()))
+                form = "Succession" if isinstance(a, Sequential) else "AnimationGroup"
+                raise TypeError(f"s.play({type(a).__name__}(...), {given}...): a {type(a).__name__} is a group of the "
+                                f"timeline and takes no {given}; to scale it as one animation, write "
+                                f"`s.play({form}({inner}), {given}...)`")
+        for a in animations:
+            if run_time is not None:
+                a.length = _length(run_time, "s.play(run_time=)")
+                if isinstance(a, AnimationGroup):
+                    a._run_time_given = True
+            if rate_func is not None:
+                a.rate_func = rate_func
+        item = animations[0] if len(animations) == 1 else Parallel(*animations)
+        self._append(item, site)
+
+    def wait(self, duration=1.0, stop_condition=None, frozen_frame=None) -> None:
+        """Manim's `wait`, at build: a play of `Wait(duration, frozen_frame=frozen_frame)`.
+        A `stop_condition` is Python asked each frame, which a package does not run: refused,
+        naming its form."""
+        from palladion.compat import idioms as _idioms
+
+        from .animation import Wait
+
+        if stop_condition is not None:
+            r = _idioms.row("Scene", "wait_until")
+            file, line = call_site()
+            raise DiagnosticError("MANIM_IDIOM", f"`scene.wait(stop_condition=...)` is Python asked at each frame, "
+                                                 f"which a package does not run: {r.form}.", file, line)
+        if self._timeline is not None:
+            _refuse_both(call_site(), None, played_first=False)
+        self._append(Wait(duration, frozen_frame=frozen_frame), call_site())
+
+    def _append(self, item, site) -> None:
+        from palladion.mobject.handle import take
+        from palladion.mobject import plain_reads
+
+        from .animation import _take_tree
+        from .script_state import ScriptState
+
+        stack = [item]
+        while stack:  # each item of the play names it: an edit of what it took says so
+            it = stack.pop()
+            it._play_site = site
+            stack.extend(getattr(it, "items", ()))
+            stack.extend(getattr(it, "animations", ()))
+        _take_tree(item)
+        take(list(self._handles), item)  # what is on screen plays too: an edit after this is the timeline's
+        if not self._plays and not self._clock_given:
+            self.frame_clock = "manim"
+        if self._script is None:
+            self._script = ScriptState(self)
+        plain_reads.HOOK[0] = self._script  # this scene's script state answers reads from now on
+        self._script.played(item)
+        self._plays.append(item)
+
     def add(self, *mobjects) -> Scene:
         """Puts `mobjects` (each with its family; a collection's members) on screen from
         frame 0, painted in this order after what is there. As Manim's
@@ -226,6 +334,7 @@ class Scene:
         from palladion.plot.camera import CameraFrame
 
         mobjects = tuple(m for m in mobjects if not isinstance(m, CameraFrame))  # Manim's frame draws nothing (V7)
+        self._refuse_after_play("add", mobjects)
         family_nodes(mobjects, "Scene.add")  # handles only, at the author's line
         # Manim's `add`: the foreground mobjects go back on top with them, after the list is
         # restructured without the families of all of them.
@@ -250,6 +359,7 @@ class Scene:
         objects takes none of them off."""
         from palladion.mobject.handle import family_nodes
 
+        self._refuse_after_play("bring_to_back", mobjects)
         family_nodes(mobjects, "Scene.bring_to_back")
         gone = {id(m) for m in mobjects}  # by identity, as Manim's `remove`
         manim = self._manim.copy()
@@ -263,6 +373,7 @@ class Scene:
     def add_foreground_mobjects(self, *mobjects) -> Scene:
         """Adds `mobjects` above everything of their `z_index`, staying there whatever is
         added or introduced later (Manim's foreground mobjects)."""
+        self._refuse_after_play("add_foreground_mobjects", mobjects)
         old, old_manim = list(self._foreground), self._manim
         self._foreground = [f for f in self._foreground if not any(f is m for m in mobjects)] + list(mobjects)
         self._manim = self._manim.copy()
@@ -281,6 +392,7 @@ class Scene:
         """Takes `to_remove` (and their families) out of the foreground, a foreground
         collection holding one dissolving into its other members: they stay on screen
         where they are, as in Manim, which restructures its foreground list only."""
+        self._refuse_after_play("remove_foreground_mobjects", to_remove)
         self._foreground = _restructured(self._foreground, _families(to_remove))
         manim = self._manim.copy()
         manim.foreground = manim.restructured(manim.foreground, manim.families(to_remove))
@@ -309,6 +421,7 @@ class Scene:
         from palladion.plot.camera import CameraFrame
 
         mobjects = tuple(m for m in mobjects if not isinstance(m, CameraFrame))  # Manim's frame draws nothing (V7)
+        self._refuse_after_play("remove", mobjects)
         gone = {id(m) for m in mobjects}  # the lists: by identity, as Manim's
         fam = _families(mobjects)  # an owner's tree: what is removed, with its family
         edits: list = []
@@ -350,6 +463,7 @@ class Scene:
             raise ValueError("Specified mobjects cannot be None")
         if old_mobject is new_mobject:
             return
+        self._refuse_after_play("replace", (old_mobject, new_mobject))
         edits: dict[int, tuple] = {}  # id(handle) -> (handle, its members as edited)
 
         def members(h) -> list:
@@ -386,12 +500,40 @@ class Scene:
 
     def clear(self) -> Scene:
         """Takes everything off the scene, the foreground mobjects too."""
+        self._refuse_after_play("clear", ())
         self._edit([], "Scene.clear", foreground=[])
         manim = self._manim.copy()
         manim.mobjects, manim.foreground = [], []
         manim.settle()
         self._manim = manim
         return self
+
+    # The zero-length play that does at the line what each list edit does from the first frame.
+    _LIST_FORMS = {"add": "s.play(Add({x}))", "remove": "s.play(FadeOut({x}, run_time=0))",
+                   "clear": "s.play(FadeOut({x}, run_time=0))"}
+
+    def _refuse_after_play(self, method: str, mobjects) -> None:
+        """In the play form, an edit of the scene's lists after a play (SCENE_EDIT_AFTER_PLAY):
+        the lists are where the plays start from, so it would take effect from the first
+        frame, where Manim's takes effect at the line. Not the SDK's own (`plain_reads.Off`)."""
+        from palladion.mobject import plain_reads
+
+        if not self._plays or plain_reads._OFF:
+            return
+        first = self._plays[0]._play_site
+        x = ", ".join(repr(m) for m in (mobjects if method != "clear" else self._handles)) or "x"
+        form = self._LIST_FORMS.get(method)
+        if form is not None:
+            how = f"to make it at this line, as Manim does, write `{form.format(x=x)}` here"
+        else:
+            how = (f"{method} has no zero-length play yet: write it before the first play, where it holds from the "
+                   "first frame")
+        file, line = call_site()
+        raise DiagnosticError(
+            "SCENE_EDIT_AFTER_PLAY",
+            f"scene.{method}(...) after the scene played (its first play at {_short(first[0])}:{first[1]}): the "
+            f"scene's lists are where its plays start from, so the edit would take effect from the first frame, "
+            f"where Manim's takes effect at this line. {how[0].upper()}{how[1:]}", file, line)
 
     @property
     def _manim_list(self) -> list:
@@ -576,12 +718,15 @@ class Scene:
     def _to_wire(self, arm=None, *, for_build: bool = False) -> bytes:
         """`to_wire`, with presence drawn by `arm` (`compile.wire`): a test's way to run both
         arms of presence over one scene (C3 AD17); `to_wire` always takes the default."""
+        self._run_construct()
+        from palladion.mobject import plain_reads
+
+        with plain_reads.Off():  # the hand-over and the compile read bases, never the script's state
+            return self._handed_over(arm, for_build=for_build)
+
+    def _handed_over(self, arm, *, for_build: bool) -> bytes:
         from palladion.narration.narration import MalformedLockEntry, UnboundSpeech
 
-        # A Manim scene class handed over with its body in `construct`, empty: nothing added
-        # and no timeline (a scene whose own code ran `construct` and added content is content).
-        idioms.hook_in_use(self, "Scene", unless=lambda cls: (self.timeline is not None or bool(self._handles)
-                                                              or bool(self.core.root.children)))
         malformed = [d for d in self._declared if d.malformed is not None]
         if malformed:
             raise MalformedLockEntry(malformed)
@@ -615,6 +760,46 @@ class Scene:
             item.__dict__.pop("_layout_undo", None)
             item.__dict__.pop("_members_before", None)
         return out
+
+    # -- Manim's scene class: `construct` as the body, run at the hand-over -----------------
+    def __init_subclass__(cls, **kwargs) -> None:
+        """A subclass's `construct` (Manim's body of a scene) notes that it ran, so the
+        hand-over runs it once, and only where it did not run (`_run_construct`)."""
+        super().__init_subclass__(**kwargs)
+        fn = cls.__dict__.get("construct")
+        if callable(fn) and not getattr(fn, "_palladion_construct", False):
+            @functools.wraps(fn)
+            def construct(self, *args, **kw):
+                self.__dict__["_constructed"] = True  # first: a body that raises has still run
+                return fn(self, *args, **kw)
+
+            construct._palladion_construct = True
+            cls.construct = construct
+
+    def _run_construct(self) -> None:
+        """Manim's render of a scene class: `setup()`, `construct()`, `tear_down()`, each the
+        subclass's where it defines one, run once at the first hand-over of a scene whose
+        `construct` has not run. Beside an assigned timeline the body could not run without
+        playing into it, and it is never dropped: refused (CONSTRUCT_NOT_RUN)."""
+        cls = type(self)
+        if not callable(getattr(cls, "construct", None)) or self.__dict__.get("_constructed"):
+            return
+        if self._timeline is not None:
+            file, line = call_site()
+            body = cls.construct.__wrapped__ if hasattr(cls.construct, "__wrapped__") else cls.construct
+            code = getattr(body, "__code__", None)
+            at = f" at {_short(code.co_filename)}:{code.co_firstlineno}" if code is not None else ""
+            raise DiagnosticError(
+                "CONSTRUCT_NOT_RUN",
+                f"{cls.__name__} defines construct(){at}, and the scene handed over has a timeline set "
+                "(scene.timeline = ...): construct is Manim's body of the scene, which the hand-over runs where "
+                "it has not run, and beside a timeline it would play into it. Write the scene in one form: put "
+                "its plays in construct and set no timeline, or build the timeline and rename construct",
+                file, line)
+        for name in ("setup", "construct", "tear_down"):
+            hook = getattr(cls, name, None)
+            if name == "construct" or callable(hook) and name in _defined_below(cls, name):
+                getattr(self, name)()
 
     def _let_go(self, adopted: list) -> list:
         """Undoes every adoption of a failed hand-over, latest first, each whatever an
@@ -696,6 +881,34 @@ class Scene:
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
+
+
+def _short(file: str) -> str:
+    return file.rsplit("/", 1)[-1]
+
+
+def _defined_below(cls, name: str) -> set:
+    """`{name}` when a class below `Scene` in `cls`'s MRO defines `name`, else empty."""
+    for b in cls.__mro__:
+        if b is Scene:
+            return set()
+        if name in b.__dict__:
+            return {name}
+    return set()
+
+
+def _refuse_both(first, second, *, played_first: bool) -> None:
+    """PLAY_AND_TIMELINE: a scene that plays and sets `timeline` (either first)."""
+    file, line = second if second is not None else call_site()
+    if played_first:
+        what = (f"scene.timeline is set after the scene played (its first play at {_short(first[0])}:{first[1]})")
+    else:
+        what = "s.play(...) or s.wait(...) is called on a scene whose timeline is set (scene.timeline = ...)"
+    raise DiagnosticError(
+        "PLAY_AND_TIMELINE",
+        f"{what}: the plays are the timeline's root, in script order, and an assigned tree is another root. Write "
+        "the scene in one form: every animation through s.play(...) and s.wait(...) in order, or one tree set as "
+        "scene.timeline", file, line)
 
 
 # Manim's `play`, `wait`, scene updaters and the rest of its stateful scene: each raises

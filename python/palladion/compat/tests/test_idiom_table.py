@@ -63,8 +63,8 @@ def test_a_bare_mobject_is_a_group_and_a_wrapped_node_is_a_handle():
 def test_the_diagnosed_methods_of_ad3():
     sq = VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 1, 0)])
     s = Scene()
-    _raises(lambda: s.play(palladion.FadeIn(sq)), "scene.timeline = Sequential(")
-    _raises(lambda: s.wait(1), "scene.timeline = Sequential(")
+    _raises(lambda: s.wait_until(lambda: True), "Wait((F - 0.5) / fps")
+    _raises(lambda: s.pause(1), "frozen_frame=True")
     _raises(lambda: sq.get_updaters(), "expression")
     _raises(lambda: palladion.always_redraw(lambda: sq), "tracker.value")
     _raises(lambda: sq.generate_target(), "mob.animate")
@@ -106,14 +106,17 @@ def test_a_diagnosed_name_is_absent_to_a_probe():
 
 
 def test_a_hook_is_diagnosed_where_its_class_is_used():
-    """A Scene subclass with `construct` and no timeline raises when it is handed over,
-    naming `scene.timeline = ...`; an animation subclass whose behaviour is Manim's
-    per-frame hook raises when constructed. Defining either raises nothing, and a helper
-    that shares a set-up hook's name is the author's own."""
-    my_scene = type("MyScene", (Scene,), {"construct": lambda self: None, "setup": lambda self: 3})
+    """An animation subclass whose behaviour is Manim's per-frame hook raises when
+    constructed. Defining one raises nothing, and a helper that shares a set-up hook's name
+    is the author's own. A Scene subclass's `construct` is Manim's body of the scene, which
+    the hand-over runs (the play form's tests, `timeline/tests/test_play_form.py`)."""
+    ran = []
+    my_scene = type("MyScene", (Scene,), {"construct": lambda self: ran.append("construct"),
+                                          "setup": lambda self: ran.append("setup") or 3})
     s = my_scene()
     assert s.setup() == 3
-    _raises(lambda: s.to_wire(), "scene.timeline = Sequential(")
+    s.to_wire()
+    assert ran == ["setup", "setup", "construct"]
     my_anim = type("MyAnim", (Animation,), {"interpolate_mobject": lambda self, a: None})
     _raises(lambda: my_anim(VMobject()), "progress")
     type("MyShape", (VMobject,), {"generate_points": lambda self: None})()  # Z4's hook: kept
@@ -121,8 +124,8 @@ def test_a_hook_is_diagnosed_where_its_class_is_used():
 
 
 def test_a_scene_that_builds_itself_in_construct_is_a_valid_static_scene():
-    """Only a scene defining `construct` that reaches the hand-over empty (no node
-    added, no timeline) is Manim's way in; one whose `__init__` builds it is content."""
+    """A scene whose `__init__` runs its `construct` is content, and the hand-over does not
+    run it again; one whose `construct` never ran has it run there, once."""
 
     class Built(Scene):
         def __init__(self):
@@ -132,9 +135,13 @@ def test_a_scene_that_builds_itself_in_construct_is_a_valid_static_scene():
         def construct(self):
             self.add(VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 1, 0)]))
 
-    Built().to_wire()
+    built = Built()
+    built.to_wire()
+    built.to_wire()
+    assert len(built._handles) == 1
     empty = type("Empty", (Scene,), {"construct": lambda self: None})()
-    _raises(lambda: empty.to_wire(), "scene.timeline = Sequential(")
+    empty.to_wire()
+    assert empty._constructed
 
 
 def test_a_subclass_that_writes_its_own_clips_may_keep_a_hooks_name():
