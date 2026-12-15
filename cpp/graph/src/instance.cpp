@@ -2027,6 +2027,21 @@ class Build {
       for (std::size_t gi = 0; gi < rc.groups.size(); ++gi) {
         Recycle::Group& gr = rc.groups[gi];
         if (!gr.declined.empty()) continue;
+        // Every position of the group holds its product here, each component of its layout in a slot: a position with
+        // none would leave L4's rule nothing to wait on (first) or be counted recycled with no storage (last).
+        for (std::size_t k = 0; k < gr.products.size(); ++k) {
+          const std::uint32_t q = gr.products[k];
+          std::vector<std::uint8_t> has(layout_[q].size(), 0);
+          for (const auto& [key, slot] : a.product)
+            if (std::get<0>(key) == q && !std::get<2>(key) && std::get<1>(key) < has.size()) has[std::get<1>(key)] = 1;
+          std::string missing;
+          for (std::size_t c = 0; c < has.size(); ++c)
+            if (!has[c]) missing += (missing.empty() ? "" : ", ") + std::to_string(layout_[q][c].component);
+          if (has.empty() || !missing.empty())
+            gr.declined.push_back(product_name(q) + "no pass here writes or reads its component(s) " +
+                                  (missing.empty() ? std::string("(none laid out)") : missing));
+        }
+        if (!gr.declined.empty()) continue;
         for (std::size_t k = 0; k < gr.products.size(); ++k)
           for (const auto& [key, slot] : a.product) {
             if (std::get<0>(key) != gr.products[k]) continue;
@@ -2092,6 +2107,14 @@ class Build {
           if (gr.declined.size() != had) named.insert(m->second);
         }
       }
+      // Each slot begins with its own work's first Write (checked above when found): one its work never writes declines.
+      for (const auto& [slot, place] : all)
+        if (!seen.count(slot) && !named.count(place)) {
+          Recycle::Group& gr = rc.groups[place.first];
+          gr.declined.push_back(product_name(gr.products[place.second]) + "its component " +
+                                std::to_string(a.sites[slot].component) + " is never written by its own work");
+          named.insert(place);
+        }
       for (const auto& [slot, place] : all)
         if (rc.groups[place.first].declined.empty()) member[slot] = place;
     }

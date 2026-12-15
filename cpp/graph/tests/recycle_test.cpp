@@ -46,6 +46,7 @@ struct Options {
   bool accumulate = false;   // engine.composite is rv.fold.acc
   std::uint64_t fold_ps = 100'000;   // a fold pass's estimate per texel
   bool reverse = false;      // rv.fold's step k reads element steps-1-k (a reader no recycled order can serve)
+  int skip = -1;             // rv.fold's step `skip` reads no view (with Shape::mute: the element whose product is absent)
   bool copy_read = false;    // rv.view copies its product's first component out (a copy source, kept apart on vulkan_core)
 };
 
@@ -112,6 +113,35 @@ void register_world(Registry& r, const Options& o) {
     add(r, std::move(i));
     line(r, "engine.view3d", {"rv.view"});
   }
+  {
+    // rv.mute: a stand-in view of a kind of its own that declares its product recyclable and never writes it (its one
+    // pass writes its own scratch): a group position with no slot where its reader skips it.
+    NodeKind k;
+    k.id = "rv.mute";
+    k.stage = Stage::Scene;
+    k.scene_form = SceneForm::Spreading;
+    k.params = {u32("step")};
+    k.output = [](const TypeArgs&) {
+      return ProductType{Domain::BackdropTriple, Structure::PerSample, Coverage::TripleW, frame_raster(true)};
+    };
+    r.add_kind(std::move(k));
+    Implementation i = impl("rv.mute", "rv.mute", "", {kY10, "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("scratch")};
+      PassTemplate p = pass("render", gpu::PassKind::Compute, {use(SlotRef::own(0), W, kC)});
+      p.cost = Cost{1'000'000, 0, {}};
+      f.passes = {std::move(p)};
+      f.recyclable = true;
+      return f;
+    });
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes s;
+      s.slots = {pixels_of(c) * 4};
+      return s;
+    };
+    add(r, std::move(i));
+    line(r, "rv.mute", {"rv.mute"});
+  }
   if (!o.accumulate) {
     Implementation i = impl("engine.composite", "rv.fold", "", {"t.picture", kIds, {{kY10}, {}}},
                             [o](std::span<const NodeShape> s, const PlanContext&) {
@@ -121,8 +151,8 @@ void register_world(Registry& r, const Options& o) {
       const bool single = s[0].inputs[0].size() == 1;
       for (std::uint32_t k = 0; k < steps; ++k) {
         const std::uint32_t element = single ? 0 : o.reverse ? steps - 1 - k : k;
-        std::vector<UseTemplate> u{use(SlotRef::input(0, std::int32_t(element)), R, kC),
-                                   use(SlotRef::own(0), k ? RW : W, kC)};
+        std::vector<UseTemplate> u{use(SlotRef::own(0), k ? RW : W, kC)};
+        if (int(k) != o.skip) u.insert(u.begin(), use(SlotRef::input(0, std::int32_t(element)), R, kC));
         if (k + 1 == steps) u.push_back(use(SlotRef::output(), W, kC));
         if (!k && s[0].ids) {
           u.push_back(use(SlotRef::input(0, 0, SlotRef::kAll, Port::Ids), R, kC));
@@ -192,6 +222,7 @@ struct Shape {
   bool ids = false;       // an ids root on the fold
   bool sep = false;
   std::uint32_t posts = 0;
+  int mute = -1;          // view k is an rv.mute node (it writes no product)
   int extra_reader = -1;  // a second composite over view k alone, under an ids root
 };
 
@@ -204,7 +235,8 @@ Graph frame(const RegistrySnapshot& r, const Shape& sh) {
   const Params fold_params{Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)};
   std::vector<Input> views, overlays;
   for (std::uint32_t k = 0; k < sh.steps; ++k) {
-    views.push_back(Input::of(b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(k)})));
+    views.push_back(Input::of(int(k) == sh.mute ? b.add("rv.mute", {Value::u32(k)})
+                                                : b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(k)})));
     overlays.push_back(Input::absent());
   }
   const NodeRef fold = b.add("engine.composite", fold_params, {views, overlays});
@@ -1295,6 +1327,34 @@ TEST(RecycleDeclined, TimedIsRefusedWarmToo) {
     EXPECT_EQ(warm.refusal->kind, Refusal::Kind::Defect);
     EXPECT_NE(warm.error.find("`timed`"), std::string::npos) << warm.error;
   }
+}
+
+// A group position whose product has no slot here (its producer writes no product, and the reader skips its element):
+// first in the group, it would leave the rule no previous product to wait on; last, it would be counted recycled. The
+// group declines by that product's name, before any member is taken, with the staged bytes.
+TEST(RecycleDeclined, AGroupWithAMissingProductDeclinesByItsName) {
+  for (const int at : {7, 0})
+    for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+      SCOPED_TRACE(std::string(gpu::className(cls)) + " missing product at step " + std::to_string(at));
+      Options o, so;
+      o.skip = so.skip = at;
+      so.declare = false;
+      RWorld w(cls, o), sw(cls, so);
+      Shape sh;
+      sh.mute = at;
+      const auto m = make(w, sh, {}), staged = make(sw, sh, {});
+      ASSERT_TRUE(m->in.instance) << m->in.error;
+      ASSERT_TRUE(staged->in.instance) << staged->in.error;
+      const Unit& u = frame_unit(*m->in.instance);
+      EXPECT_EQ(u.recycling.views, 0u);
+      EXPECT_NE(u.recycling.declined.find("(rv.mute): "), std::string::npos) << u.recycling.declined;
+      EXPECT_EQ(u.recycling.declined.find(kStall), std::string::npos);
+      Model a, b;
+      a.execute(*m->in.instance, std::uint32_t(m->in.instance->units.size() - 1));
+      b.execute(*staged->in.instance, std::uint32_t(staged->in.instance->units.size() - 1));
+      ASSERT_FALSE(a.result.empty());
+      EXPECT_TRUE(a.result == b.result);
+    }
 }
 
 // Today's stand-in view writes its y10.v1 a band at a time (a Write of part 0 of 1 per band, never a whole Write): declared
