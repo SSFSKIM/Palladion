@@ -495,7 +495,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
 
 // The producer still renders all eight 3D views. Change only how their
 // pixels are combined, and compare before the output transform as well.
-void check_movers(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+void check_movers(gpu::Device& d, gpu::trace::TraceDevice* trace, bool repeat = false) {
   const perf::w3d::Workload workload;
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
   const auto bytes = snapshot(workload, Shot::Movers);
@@ -514,6 +514,13 @@ void check_movers(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   }
   Result whole, swept;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, whole));
+  if (repeat) {
+    Result again;
+    ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, again));
+    ASSERT_EQ(again.linear, whole.linear);
+    ASSERT_EQ(again.rgba8, whole.rgba8);
+    ASSERT_EQ(again.entity, whole.entity);
+  }
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, swept, Fold::Swept));
   // The two paths could agree by accidentally repeating the opening pose.
   // Actually broadcast that pose through the same eight-step whole fold.
@@ -590,6 +597,34 @@ TEST(ViewControl, FourMoversWithFixedCameraAndCards) {
   ASSERT_NO_FATAL_FAILURE(check_movers(*d, nullptr));
   EXPECT_TRUE(tk::noErrors(*d));
 }
+
+// Vulkan validation on an Apple GPU, not a native rate or a legacy
+// comparison. Keep the native tests' executor checks and jobs separate.
+void preflight(bool deep) {
+  ASSERT_EQ(tk::executor(), "kosmickrisp");
+  ASSERT_TRUE(tk::options().validation);
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_EQ(d->facts().executor, gpu::Executor::Translated);
+  ASSERT_EQ(d->facts().backend, gpu::Backend::Vulkan);
+  ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
+  std::cout << "KosmicKrisp Vulkan 320x180 " << tk::validationTag(*d) << "\n";
+  if (deep) {
+    // Both runs must match the same exact analytical reference.
+    for (U i = 0; i < 2; ++i) {
+      ASSERT_NO_FATAL_FAILURE(check_deep(*d, nullptr));
+      ASSERT_TRUE(tk::noErrors(*d));
+    }
+    std::cout << "64 layers: both full planes exact against reference (linear, RGBA8, ID)\n";
+  } else {
+    ASSERT_NO_FATAL_FAILURE(check_movers(*d, nullptr, true));
+    ASSERT_FALSE(::testing::Test::HasFailure());
+    ASSERT_TRUE(tk::noErrors(*d));
+    std::cout << "four movers: exact repeat and swept (linear, RGBA8, ID), frozen opening IDs exact\n";
+  }
+}
+
+TEST(ViewControl, PreflightFourMovers) { preflight(false); }
+TEST(ViewControl, PreflightDeepColour) { preflight(true); }
 
 TEST(ViewControl, LegacyOverlayAfterOverlayFree) {
   // Never compare a trace or a software executor with a native reference.

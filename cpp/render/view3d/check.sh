@@ -20,6 +20,10 @@ esac
 suite=ViewControl
 case "${3-pixels}" in
   pixels) cases=(LegacyOverlayAfterOverlayFree FourMoversWithFixedCameraAndCards DeepColourAndOpeningPick) ;;
+  preflight)
+    [[ $PALLADION_GATE_HOST == mac ]] || { echo "preflight needs KosmicKrisp" >&2; exit 2; }
+    export PALLADION_BATTERY_EXECUTORS=kosmickrisp
+    cases=(PreflightFourMovers PreflightDeepColour) ;;
   pressure|timing)
     cases=(PressureManyDraws PressureOneMesh)
     if [[ $3 == timing ]]; then

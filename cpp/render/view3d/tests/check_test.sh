@@ -46,7 +46,16 @@ export expected mode PALLADION_GATE_HOST
 for PALLADION_GATE_HOST in l4 mac; do
   expected=vulkan
   if [[ $PALLADION_GATE_HOST == mac ]]; then expected=metal; fi
-  for job in pixels pressure timing; do
+  for job in pixels pressure timing preflight; do
+    if [[ $job == preflight ]]; then
+      if [[ $PALLADION_GATE_HOST == l4 ]]; then
+        : > calls
+        if mode=good bash check.sh ./bin "out dir" preflight >log 2>&1; then exit 1; fi
+        [[ ! -s calls ]]
+        continue
+      fi
+      expected=kosmickrisp
+    fi
     for mode in good fail skip other; do
       : > calls
       rc=0
@@ -57,6 +66,11 @@ for PALLADION_GATE_HOST in l4 mac; do
           diff -u - calls <<'CASES'
 ViewTiming.PressureManyDraws
 ViewTiming.PressureOneMesh
+CASES
+        elif [[ $job == preflight ]]; then
+          diff -u - calls <<'CASES'
+ViewControl.PreflightFourMovers
+ViewControl.PreflightDeepColour
 CASES
         elif [[ $job == pressure ]]; then
           diff -u - calls <<'CASES'
@@ -77,6 +91,7 @@ CASES
     done
   done
 done
+expected=metal
 # An unlocked invocation does not launch anything.
 : > calls
 if mode=good PALLADION_MEASURE_LOCK_FILE= bash check.sh ./bin "out dir" timing >log 2>&1; then exit 1; fi

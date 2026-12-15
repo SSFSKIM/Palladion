@@ -33,3 +33,13 @@ needs = ["build"]
 timed = true
 run = 'tools/measure bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" timing'
 timeout = 10
+
+# KosmicKrisp Khronos validation, 320x180. Exact linear + packed + IDs:
+# movers repeat vs swept (opening IDs vs frozen), deep twice vs reference.
+# No legacy device, 4K pressure, or timestamps on this translated executor.
+[[job]]
+name = "n4-view3d-preflight"
+hosts = ["mac"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" preflight'
+timeout = 10
