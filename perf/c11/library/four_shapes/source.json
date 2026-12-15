@@ -33,7 +33,7 @@
   "edit": {
     "change": "HIGHLIGHT_OPACITY = 0.55 to HIGHLIGHT_OPACITY = 0.8 in scene.py",
     "intent": "Make the four stretch highlights read more strongly against the curve, without retiming or moving anything.",
-    "measured": "Frames 1006-1574 change (569 positions; the edit keeps 456 of the 814 distinct frame keys and adds 358). Frames 0-1005 and the closing hold 1575-1583 keep their keys. Frame 1006 is the first highlight's zero-length first frame: its key changes although no pixel can."
+    "measured": "Frames 1006-1574 change (569 positions; the edit keeps 456 of the 814 distinct frame keys and adds 358). Frames 0-1005 and the closing hold 1575-1583 keep their keys. Frame 1006 is the first highlight's zero-length first frame: its frame key changes. At 1080p pld-exact and pld-tier0 hybrid64 each give identical float images across versions at 1006, different images at 1007."
   },
   "alignment": {
     "reference_method": "CPU decode of the reference movie with FFmpeg, zero-based frame numbers. The port is rendered on the CPU only: pld-overlay-pdl, then pld-exact (exact area coverage), at 1920x1080 for full frames and 480x270 for every frame. The movie's I-frames mark Manim's partial movie files, one per play or wait. Changes: luma area-averaged to 480x270, frames with more than 3 cells changing by more than 12 levels (test_four_shapes.py).",

@@ -77,7 +77,9 @@ refusals and the clock adaptations. Neither is a new holdout.
 - [Five-move recap](recap/source.json) exercises writing text, equations,
   staggered placement and a group pulse. The substitute face is lighter.
   The CPU display-list exporter cannot represent 40 pulse frames with
-  fractional colour codes; these have snapshot checks, not image checks.
+  fractional colour codes. These have direct CPU raster checks at 1080p,
+  not exact-area comparisons. The pixel overlap with the movie is poor
+  even where the content, timing and overall layout agree.
 - [Four Shapes](four_shapes/source.json) draws a plot, sign cards,
   highlights and interval cuts. Glyph outlines differ during writes.
   The late opacity edit changes a key before the first highlight has
