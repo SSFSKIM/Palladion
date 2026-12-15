@@ -13,7 +13,7 @@ else:
     import revision
 
 
-def failure(folder, jobs):
+def failure(folder, jobs, cause=None):
     """Keep the failing position and a public error category, not raw process output."""
     matched = [j for j in jobs if (folder / str(j["index"])).exists()]
     if not matched:
@@ -28,6 +28,8 @@ def failure(folder, jobs):
         root = folder / "ready"
         job = dict(index=len(jobs), arm="redraw")
         phase = "verified-original"
+    if isinstance(cause, revision.HostLoad):
+        return dict(index=job["index"], arm=job["arm"], phase=phase, error="host-load")
     logs = "\n".join(p.read_text(errors="replace") for p in root.glob("*.log"))
     error = "verification" if (root/"verification-failed").exists() else "process"
     if re.search(r"MTL4CommandQueueErrorDomain[^\n]*?(?:Code=|error )1\b", logs):
@@ -57,8 +59,8 @@ def main(argv=()):
         try:
             revision.run(plan, folder, run_id, 8 if validate else 4, validate=validate)
             rows = revision.collect(plan, folder, validate=validate)
-        except (Exception, SystemExit):
-            record = failure(folder, plan["jobs"])
+        except (Exception, SystemExit) as exc:
+            record = failure(folder, plan["jobs"], exc)
             (out / "failure.json").write_text(json.dumps(record) + "\n")
             print("C11 failed:", record, flush=True)
             raise

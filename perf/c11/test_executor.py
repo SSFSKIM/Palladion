@@ -52,8 +52,9 @@ def test_evidence_does_not_infer_quiet_from_low_load():
     assert rows[0]["alone"] is True
 
 
-def test_validation_job_without_numbers_and_foreign_activity(tmp_path, monkeypatch):
-    from perf.c11 import revision, evidence
+@pytest.fixture
+def validation_host(monkeypatch):
+    from perf.c11 import revision
     import os
     env = dict(PALLADION_GATE_MACHINE="mini", PALLADION_GATE_RUN_ID="window",
                PALLADION_GATE_JOB="c11-revision-check")
@@ -72,6 +73,38 @@ def test_validation_job_without_numbers_and_foreign_activity(tmp_path, monkeypat
     actions = []
     monkeypatch.setattr(revision, "_take", lambda folder, job, env, validate:
                         actions.append((job["arm"], validate)) or {})
+    return actions
+
+
+@pytest.mark.parametrize("loads, expected_index", [([14, 8], 0), ([14, 8, 3, 9], 1)])
+def test_only_initial_load_can_settle(tmp_path, monkeypatch, validation_host, loads, expected_index):
+    import json
+    from perf.c11 import pilot, revision
+
+    monkeypatch.setenv("PALLADION_ARTIFACTS", str(tmp_path))
+    # Simulate a build tail, then either persistent load or a new busy host mid-pair.
+    clock = [0]
+    def sleep(seconds):
+        assert seconds > 0 and not validation_host  # no cooling pauses between takes
+        clock[0] += seconds
+        assert clock[0] <= 180
+
+    readings = iter(loads)
+    monkeypatch.setattr(revision.time, "sleep", sleep)
+    monkeypatch.setattr(revision.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(revision.os, "getloadavg", lambda: (next(readings, loads[-1]), 0, 0))
+    with pytest.raises(ValueError, match="busy"):
+        pilot.main()
+    reason = json.loads((tmp_path / "failure.json").read_text())
+    assert reason["error"] == "host-load" and reason["index"] == expected_index
+    assert len(validation_host) == expected_index
+    assert 0 < clock[0] <= 180
+    assert not (tmp_path / "checked.json").exists()
+
+
+def test_validation_job_without_numbers_and_foreign_activity(tmp_path, validation_host):
+    from perf.c11 import revision, evidence
+    actions = validation_host
     plan = evidence.make_plan(revision.spec("mini", "vertex_form", "preview"))
     revision.run(plan, tmp_path/"caps", "window", 4, validate=True)
     assert actions == [("redraw", True), ("write-cache", True)]
