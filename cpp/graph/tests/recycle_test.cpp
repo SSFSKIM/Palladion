@@ -471,6 +471,7 @@ struct Model {
         bool reads, writes;
         std::uint32_t use;  // its template use
         bool ids;           // a node's ids
+        std::uint64_t lo, hi;  // the pixels its writes cover: a part's (part k of n: [k px / n, (k + 1) px / n)), else all
       };
       std::vector<Slot> slots;
       for (std::uint32_t t = 0; t < tmpl.uses.size(); ++t) {
@@ -478,9 +479,12 @@ struct Model {
         const gpu::Access acc = ut.accumulate ? (site.repetition ? RW : W) : ut.access;
         const bool ids = (ut.slot.space == SlotRef::Space::Input && ut.slot.product == Port::Ids) ||
                          (ut.slot.space == SlotRef::Space::Output && ut.slot.index == std::uint32_t(Port::Ids));
+        // A part per repetition is not modelled (no kind of this world declares one): such a write covers the slot.
+        const bool part = ut.parts && ut.parts != UseTemplate::kPerRepetition;
+        const std::uint64_t lo = part ? ut.part * px / ut.parts : 0, hi = part ? (ut.part + 1) * px / ut.parts : px;
         for (std::uint32_t k : site.uses[t]) {
           const std::uint32_t s = g.uses[pd.firstUse + k].slot;
-          slots.push_back({s, per_pixel(g.slots[s], px), acc != W, acc != R, t, ids});
+          slots.push_back({s, per_pixel(g.slots[s], px), acc != W, acc != R, t, ids, lo, hi});
         }
       }
       const bool fold = work.implementation == "rv.fold" || work.implementation == "rv.fold.acc";
@@ -498,7 +502,7 @@ struct Model {
           if (fold && x.per == 2 && x.writes) count = mem[x.slot][p * 2 + 1];  // rv.fold.acc's picture, updated
         }
         for (const Slot& x : slots) {
-          if (!x.writes || (lose && lose(work, site.tmpl, x.use))) continue;
+          if (!x.writes || p < x.lo || p >= x.hi || (lose && lose(work, site.tmpl, x.use))) continue;
           for (std::uint32_t w = 0; w < x.per; ++w) {
             std::uint32_t v = mixw(mixw(x.ids ? hi : h, x.use), w);
             if (fold && x.per == 4 && w == 3) v = count + 1;
