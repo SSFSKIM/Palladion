@@ -15,6 +15,7 @@ import quality
 import reuse
 import revision
 import screen
+import validity
 from pressure import pressure, replication, transfer
 
 DESIGN = Path(__file__).resolve().parents[2] / "docs/doperpowers/specs/2026-12-11-below-package-design.md"
@@ -97,6 +98,13 @@ def main():
     plan = commands.add_parser("plan", help="freeze an ordered experiment in a new directory")
     plan.add_argument("spec", type=Path)
     plan.add_argument("directory", type=Path)
+    forecast = commands.add_parser("forecast", help="freeze predicted costs into a new holdout plan")
+    forecast.add_argument("training", type=Path)
+    forecast.add_argument("spec", type=Path)
+    forecast.add_argument("directory", type=Path)
+    score = commands.add_parser("score", help="price decisions on independent completed holdouts")
+    score.add_argument("training", type=Path)
+    score.add_argument("directory", type=Path)
     report = commands.add_parser("report", help="recompute the record without running producers")
     report.add_argument("directory", type=Path)
     report.add_argument("--strict", action="store_true", help="exit 1 for gaps in the frozen plan")
@@ -148,8 +156,10 @@ def main():
     args = p.parse_args()
     try:
         status = 0
-        if args.command == "plan":
-            plan = evidence.make_plan(parse(args.spec.read_text()))
+        if args.command in ("plan", "forecast"):
+            spec = parse(args.spec.read_text())
+            plan = (validity.freeze(*_records(args.training), spec) if args.command == "forecast"
+                    else evidence.make_plan(spec))
             ids = section5()
             for c in plan["spec"]["cases"]:
                 evidence.require("id" not in c or c["id"] in ids, "unknown section 5 id")
@@ -185,6 +195,8 @@ def main():
         elif args.command == "report":
             result = _report(args.directory)
             status = int(args.strict and bool(result["gaps"]))
+        elif args.command == "score":
+            result = validity.score(*_records(args.training), *_records(args.directory))
         elif args.command == "screen":
             result = screen.compare(_records(args.base), _records(args.head))
         elif args.command == "reuse":

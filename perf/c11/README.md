@@ -302,6 +302,12 @@ concurrent admission. Overlap alone does not prove saturation or admission
 priority. A recorded cancellation is evidence, not a missing row. Missing
 events are invalid evidence.
 
+## Predicting independent productions
+
+Use [forecast and score](prediction.md) to commit a two-arm time
+prediction before running a separately held-out file set. Report wrong
+choices in elapsed time as well as ranking accuracy.
+
 ## Adding a producer
 
 For the [renderer comparison](reuse.md), use `extra_pairs` in the plan
