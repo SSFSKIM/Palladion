@@ -730,17 +730,22 @@ enum class Schedule { Default, Tight, Large };
 struct Cut {
   bool recycle = false;
   U step = 3;
+  U moving_frame = 0;
 };
 void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool control = false,
                   Cut cut = {}) {
-  const auto [restart, failed_step] = cut;
+  const auto [restart, failed_step, moving] = cut;
   const bool edges_only = fault == Fault::Edge;
   const bool large = schedule == Schedule::Large;
   const bool tight = schedule == Schedule::Tight;
   // Drop only the screen overlay (N5); keep the actual 3D cards and glyphs.
-  const perf::w3d::Workload workload;
-  const auto bytes = workload.snapshot(17);
+  const perf::w3d::Workload workload({.frames = 317});
+  const auto bytes = workload.snapshot(moving ? moving : 17);
   std::unique_ptr<schema::FrameSnapshotT> snap(flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data())->UnPack());
+  if (moving) {
+    snap->view->steps.resize(1);
+    for (auto& card : snap->tier1->cards) card->plane.resize(1);
+  }
   snap->overlay->steps.resize(1);
   snap->overlay->steps.front()->draws.clear();
   flatbuffers::FlatBufferBuilder fb;
@@ -775,7 +780,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
   auto stream = std::make_unique<schema::TuningEntryT>();
   stream->name = "stream_steps";
   stream->value = 1;
-  preset->tuning->entries.push_back(std::move(stream));
+  if (!moving) preset->tuning->entries.push_back(std::move(stream));
   if (tight) {
     auto limit = std::make_unique<schema::TuningEntryT>();
     limit->name = "dispatch_ns";
@@ -796,6 +801,8 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       regions::WorkerScope scope(nullptr, &shapes);
       regions::Producers data;
       data.view = std::make_shared<const FrameData>(desc, s, resources, cache);
+      if (moving)
+        return std::make_shared<const regions::FrameContext>(desc, s, resources, data, footprint(data.view), true);
       return std::make_shared<const regions::FrameContext>(desc, s, resources, std::move(data));
     }();
     EXPECT_EQ(counts.view_prepares, 1u);
@@ -847,6 +854,56 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       ASSERT_EQ(inst.instance->units.front().judged.size(), 8u);
       const bool apple = cls == gpu::DeviceClass::AppleTile;
       ASSERT_NO_FATAL_FAILURE(check_rows(*inst.instance, apple ? 8'000'000'000ull : 0, apple, control));
+      if (moving) {
+        if (!apple) continue;
+        const auto& old = inst.instance->units.front();
+        // Metal n4-view3d-capacity at 12fd49f40: all cold views missed
+        // nodes. No successfully carried prefix at any of these cuts.
+        constexpr U observed[] = {10704543, 10740596, 10781252, 10837054};
+        ASSERT_GE(moving, 195u);
+        ASSERT_LE(moving, 198u);
+        const U n = observed[moving - 195];
+        auto base = inst.instance->works.at(old.judged.front().work).capacities.at(0);
+        UnitOutcome outcomes(old.graph.segments.size());
+        for (const auto& j : old.judged) {
+          auto& v = outcomes.at(j.segment).verdict;
+          v.retry = true;
+          v.demands[v.count++] = {base, n};
+        }
+        // Same cold projections for both routes. Only the upstream
+        // node count is a real demand.
+        LocalCapacityTable projected;
+        const U e = (n + 15) / 16;
+        for (auto [role, value] : {std::pair{"edges", e + (e + 15) / 16}, std::pair{"tail32", n / 9}}) {
+          auto id = inst.instance->capacities.at(base);
+          id.role = role;
+          projected.learn(id, value);
+        }
+        ctx.capacities = &projected;
+        auto after = retry(*inst.instance, std::span(&outcomes, 1), ctx);
+        ASSERT_TRUE(after.instance) << after.error;
+        ctx.demands = after.instance->demands;
+        ASSERT_EQ(ctx.demands.size(), 1u);
+        const auto cold = instantiate(ctx);
+        ASSERT_TRUE(cold.instance) << cold.error;
+        const auto& next = after.instance->units.at(0);
+        const auto& fresh = cold.instance->units.at(0);
+        ASSERT_EQ(next.judged.size(), 8u);
+        ASSERT_EQ(fresh.judged.size(), 8u);
+        ASSERT_EQ(next.reservation.total(), fresh.reservation.total());
+        ASSERT_EQ(next.reservation.scratch, fresh.reservation.scratch);
+        ASSERT_EQ(fresh.reservation.textures, old.reservation.textures);
+        ASSERT_EQ(fresh.reservation.readback, old.reservation.readback);
+        ASSERT_EQ(fresh.reservation.stream, old.reservation.stream);
+        ASSERT_FALSE(std::ranges::any_of(next.graph.slots, &gpu::SlotDecl::carried));
+        std::cout << "cold-layout " << moving << " " << restart << " " << old.reservation.scratch
+                  << " " << fresh.reservation.scratch << " " << fresh.reservation.stream << " slots";
+        for (const auto& slot : next.graph.slots)
+          if (slot.kind == gpu::SlotKind::Bytes && slot.memory == gpu::Memory::Scratch)
+            std::cout << " " << slot.bytes;
+        std::cout << "\n";
+        continue;
+      }
       if (restart) {
         ASSERT_NO_FATAL_FAILURE(check_recycled(*inst.instance, *ctx.plan));
         ASSERT_NO_FATAL_FAILURE(check_early_overwrite(*inst.instance, *ctx.plan));
@@ -1025,6 +1082,12 @@ TEST(View3dRecord, StoredRetryKeepsExactlyThePrefixAtEveryCut) {
     SCOPED_TRACE(k);
     ASSERT_NO_FATAL_FAILURE(check_replay(Fault::Queue, Schedule::Tight, false, {false, k}));
   }
+}
+
+TEST(View3dRecord, ColdRetryAndReadmissionAtZeroCutHaveTheSameLayout) {
+  for (U frame : {195u, 196u, 197u, 198u})
+    for (bool recycle : {false, true})
+      ASSERT_NO_FATAL_FAILURE(check_replay(Fault::NodeAndEdge, Schedule::Large, false, {recycle, 0, frame}));
 }
 
 TEST(View3dRecord, DefaultBoundCutsOnlyTheResolveAt4KOnApple) {
