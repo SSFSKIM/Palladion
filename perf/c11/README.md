@@ -54,8 +54,9 @@ motion competes with the original file for cache space. Both arms make the
 original and then the revision. One disables cache IO; one pays for cache
 writes on both builds. Each take records how many positions changed key,
 how many distinct edit keys existed in the original, and how many of those
-were loaded on first use. An edit can see its own writes on a revisit;
-those hits do not prove the original cache helped. The two routes must
+were loaded on first use. The original must render each key on first use
+to establish a cold start. Either file can see its own writes on a revisit;
+those hits do not prove the original cache helped the edit. The two routes must
 agree on the full ordered render-key sequences, not only the decoded film.
 A fresh daemon and cache per take, not cold OS, driver
 or compiler caches. An ExprIR edit and 4K specifications are also available
@@ -143,12 +144,15 @@ latencies per kind. First frame and useful latency start at intended
 arrival, including launcher delay. `useful_ns.p95` covers successes;
 `offered_p95_ns` ranks **all** offers with unserved ones last and is null
 when that rank was not served. Percentiles are descriptive; inspect sample
-counts and repeat independent sittings. The overlap window is first master
-admission through last sink delivery, excluding the closing tail. It is not
-proof of saturation or of admission priority. If either arm drops edits or
-a request was scheduled or received outside that window, the report keeps
-both measured master rates but withholds a speedup. A recorded cancellation
-is evidence, not a missing row. Missing events are invalid evidence.
+counts and repeat independent sittings. The overlap window starts at first
+master admission and ends just before last sink delivery. The report counts
+requests scheduled, received and admitted in that window separately. If
+either arm drops edits or any request misses the window at any of those
+stages, the report keeps latencies and both measured master rates but
+withholds a speedup. Queuing an edit until file close does not count as
+concurrent admission. Overlap alone does not prove saturation or admission
+priority. A recorded cancellation is evidence, not a missing row. Missing
+events are invalid evidence.
 
 ## Adding a producer
 

@@ -139,6 +139,24 @@ def test_master_only_gain_is_not_a_speedup_for_lost_work(tmp_path):
     assert report()["status"] == "partial master overlap"
 
 
+def test_edits_queued_until_file_close_do_not_earn_a_concurrent_speedup():
+    plan, rows = sample()
+    for row in rows:
+        if row["arm"] == "after":
+            together = row["interaction"]["together"]
+            row["wall_ns"] = together["master"]["end_ns"] = 90
+            # Last sink delivery at 69. All edits arrived in time but waited in the queue.
+            for i, event in enumerate(together["edits"]):
+                event.update(admitted_ns=69+i, first_frame_ns=75, useful_ns=80, end_ns=81)
+    pair, = evidence.judge(plan, rows)["comparisons"]
+    assert pair["status"] == "partial master overlap"
+    assert "speedup" not in pair and pair["candidate_fps"] > pair["control_fps"]
+    pick = pair["candidate_counters"]["interaction"]["together"]["pick"]
+    assert pick["arrived_during_master"] == pick["offered"] == 4
+    assert pick["admitted_during_master"] == 0
+    assert pick["queue_ns"]["p50"] == 51 and pick["useful_ns"]["p95"] == 65
+
+
 def test_offered_percentile_is_a_rank_over_all_requests():
     _, rows = sample()
     # One cancellation in 21: the 20th useful time, not p95 of 20 successes.

@@ -14,6 +14,20 @@ def test_pilot_uses_whole_native_timelines():
     assert revision.spec("mini", "expr_surface", "master-1080p")["cases"][0]["frames"] == 540
 
 
+@pytest.mark.parametrize("source", ["cached", "reused"])
+def test_original_requires_a_render_on_first_use_of_each_key(source):
+    first = [("a", "rendered"), ("b", source), ("b", "rendered")]
+    edit = [("a", "cached"), ("b", "cached"), ("c", "rendered")]
+    with pytest.raises(ValueError):
+        revision.revision_work(first, edit)
+
+
+def test_original_can_revisit_its_own_rendered_keys():
+    first = [("a", "rendered"), ("b", "rendered"), ("b", "reused"), ("a", "cached")]
+    edit = [("a", "cached"), ("b", "cached"), ("b", "reused"), ("c", "rendered")]
+    assert revision.revision_work(first, edit) == dict(changed_positions=1, prior_keys=2, prior_cache_hits=2)
+
+
 @pytest.mark.parametrize("scene", ["vertex_form", "expr_surface"])
 def test_collect_stops_on_validation_or_output_drift(tmp_path, monkeypatch, scene):
     plan = evidence.make_plan(revision.spec("mini", scene, "preview"))
