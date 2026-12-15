@@ -17,10 +17,14 @@ namespace palladion::render::overlay2d::test {
 /// cuts a fragment the first three layers left (a merge changes colours only, never a fragment's samples).
 inline std::uint32_t crossing_shift(std::uint32_t i) { return i < 2 ? 0 : 1 + (i / 2 - 1) % 3; }
 
-/// The synthetic frames (the header's patterns), at `height` pixels (stripes follow the pixel rows).
+/// The synthetic frames (the header's patterns), at `width` x `height` pixels (stripes follow the pixel rows), with
+/// square pixels: the view's frame is 8 wide and as tall as the raster's aspect makes it (4.5 at 16:9).
+/// `sparse`: one pixel-sized square every 8 columns and 4 rows, in one path (a command in every tile of every width,
+/// almost no coverage work: groups nearly alone, identical in every tile). `crossing_full`: `crossing` over the whole
+/// frame, every tile alike.
 inline std::shared_ptr<const scene::FrameDescription> pattern(const std::string& kind, std::uint32_t n,
                                                               std::uint32_t width, std::uint32_t height) {
-  const float fw = 8.f, fh = 4.5f, px = fh / float(height), pxw = fw / float(width);  // view()'s frame: 8 x 4.5
+  const float fw = 8.f, fh = fw * float(height) / float(width), px = fh / float(height), pxw = fw / float(width);
   // Half-pixel stripes on pixel rows [r0, r1) (or columns, `vertical`, over the top `rows` pixel rows), each shifted by
   // `shift` of a pixel.
   const auto stripes_of = [&](std::uint32_t r0, std::uint32_t r1, bool vertical, float shift, std::uint32_t rows = 0) {
@@ -62,7 +66,17 @@ inline std::shared_ptr<const scene::FrameDescription> pattern(const std::string&
       draws.push_back(fill(stripes, id, {0.8f, 0.4f, 0.2f, 0.3f}, 1, 10 + 2 * i));
       draws.push_back(fill(rest, id, {0.2f, 0.5f, 0.8f, 0.3f}, 1, 11 + 2 * i));
     }
-  } else if (kind == "crossing") {
+  } else if (kind == "sparse") {
+    std::vector<std::uint8_t> verbs;
+    std::vector<scene::Vec2> points;
+    for (std::uint32_t y = 0; y < height; y += 4)
+      for (std::uint32_t x = 0; x < width; x += 8) {
+        const float l = -fw / 2 + float(x) * pxw, t = fh / 2 - float(y) * px;
+        verbs.insert(verbs.end(), {M, L, L, L, Z});
+        points.insert(points.end(), {{l, t - px}, {l + pxw, t - px}, {l + pxw, t}, {l, t}});
+      }
+    draws.push_back(fill(scene::make_path32(verbs, points), id, {0.2f, 0.5f, 0.8f, 1.f}, 1, 10));
+  } else if (kind == "crossing" || kind == "crossing_full") {
     // Over the top fifth of the frame (the rest empty: the band holds the heaviest groups, at a fifth of the strip
     // building), layers alternate rows (even i) and columns (odd i) of half-pixel stripes, shifted by crossing_shift(i)
     // eighths of a pixel (0 for the first pair, then 1, 2, 3 in turn). Every 4 x 4 tile of the band holds edges of
@@ -77,7 +91,7 @@ inline std::shared_ptr<const scene::FrameDescription> pattern(const std::string&
     // changes only a colour, so from layer 2 on every fragment a layer cuts merges, and every later layer (rows or
     // columns 1-4, 2-5, 3-6) cuts one: 6 of the 8 layers merge at n = 8, 30 of 32 at n = 32, each at stripes' command
     // and data-word counts (Overlay2dSweep.CrossingMergesFromItsThirdLayer checks it on the sample pattern).
-    const std::uint32_t band = std::max<std::uint32_t>(4, height / 5);
+    const std::uint32_t band = kind == "crossing_full" ? height : std::max<std::uint32_t>(4, height / 5);
     std::vector<std::shared_ptr<const scene::Path32>> rows(8), cols(8);
     for (std::uint32_t i = 0; i < n; ++i) {
       const std::uint32_t j = crossing_shift(i);
@@ -87,7 +101,7 @@ inline std::shared_ptr<const scene::FrameDescription> pattern(const std::string&
     }
   }
   scene::DescriptionBuilder b;
-  b.view(view());
+  b.view(view(fw, fh));
   b.overlay_step(std::move(draws));
   return b.finish();
 }
