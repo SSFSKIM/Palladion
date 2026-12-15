@@ -118,6 +118,20 @@ mkdir -p "$tmp/given-rt" && : > "$tmp/rt"
 expect 0 l4 ok RT_LOG="$tmp/rt" PALLADION_RUNTIME_DIR="$tmp/given-rt"
 [[ $(cut -d' ' -f1 "$tmp/rt") == "$tmp/given-rt" && -d $tmp/given-rt ]] || { echo "FAIL: a given runtime directory"; exit 1; }
 
+# Another battery process holding run_battery.sh's lock is waited for, up to the bound, and the wait is said.
+sleep 30 & holder=$!
+echo "$holder" > "$tmp/palladion-gpu-battery-$(id -u).pid"
+expect 1 l4 ok TMPDIR="$tmp" PLD_N4_2D_LOCK_WAIT_S=5
+[[ ! -s $tmp/calls ]] && grep -q "still holds the GPU after 5 s; not starting" "$tmp/log" ||
+  { echo "FAIL: a held lock past its bound: $(calls)"; cat "$tmp/log"; exit 1; }
+kill "$holder"; wait "$holder" 2>/dev/null || true
+sleep 6 & holder=$!
+echo "$holder" > "$tmp/palladion-gpu-battery-$(id -u).pid"
+expect 0 l4 ok TMPDIR="$tmp" PLD_N4_2D_LOCK_WAIT_S=60
+grep -q "waiting for an earlier battery process ($holder" "$tmp/log" && grep -q "the battery lock cleared after" "$tmp/log" &&
+  [[ $(calls) == "vulkan cover skipped=|vulkan all skipped=" ]] || { echo "FAIL: a lock that clears: $(calls)"; cat "$tmp/log"; exit 1; }
+rm -f "$tmp/palladion-gpu-battery-$(id -u).pid"
+
 # The real launcher (cpp/gpu/testkit/run_battery.sh, taking its macOS branch under a uname that says Darwin) with a
 # harness stub that records the switches its process starts with: the covering run under Metal's validation, the
 # identity run on metal with none of Metal's switches and the layer's off.
@@ -143,5 +157,5 @@ expect 0 mac ok PATH="$tmp/fakebin:$PATH" TMPDIR="$tmp" PALLADION_KOSMICKRISP_IC
 [[ $(calls) == "metal cover mtl=11assert novalidation=|metal all mtl= novalidation=1|kosmickrisp cover mtl= novalidation=|kosmickrisp all mtl= novalidation=1" ]] ||
   { echo "FAIL: the real launcher's children: $(calls)"; exit 1; }
 echo "ok: check.sh runs every case once per executor, clears overrides, requires every scene on mac and l4;" \
-  "makes its own runtime directory outside the gate;" \
+  "makes its own runtime directory outside the gate and waits for another battery's lock;" \
   "metal's unvalidated arm starts without Metal's validation switches through the real launcher"

@@ -138,11 +138,31 @@ unvalidated_bin() {
   echo "$scratch/unvalidated/pld-overlay2d-check"
 }
 
+# run_battery.sh refuses at once while an earlier battery process of this user is alive (one lock per user on the
+# host, shared by every checkout's battery: another lane's run holds it as well as ours). Wait for it instead, up to
+# PLD_N4_2D_LOCK_WAIT_S seconds (3600), saying so; past that the run fails without starting the battery.
+wait_for_battery() {
+  local lock="${TMPDIR:-/tmp}/palladion-gpu-battery-$(id -u).pid" bound=${PLD_N4_2D_LOCK_WAIT_S:-3600} waited=0 old
+  while old=$(cat "$lock" 2>/dev/null) && [[ -n $old ]] && kill -0 "$old" 2>/dev/null; do
+    if ((waited == 0)); then
+      echo "n4-2d: waiting for an earlier battery process ($old, $(ps -o comm= -p "$old" 2>/dev/null || echo '?')), up to ${bound} s"
+    fi
+    if ((waited >= bound)); then
+      echo "n4-2d: the earlier battery process ($old) still holds the GPU after ${waited} s; not starting"
+      return 1
+    fi
+    sleep 5
+    waited=$((waited + 5))
+  done
+  ((waited == 0)) || echo "n4-2d: the battery lock cleared after ${waited} s"
+}
+
 # battery <binary> <executor> <run> <cases> [VAR=value...]: one run_battery.sh process over exactly <cases>; fails
 # unless the executor ran once, its process completed once, and every case passed once.
 battery() {
   local binary=$1 executor=$2 run=$3 cases=$4
   shift 4
+  wait_for_battery || return 1
   set +e
   env "$@" PALLADION_BATTERY_EXECUTORS="$executor" GTEST_FILTER="${cases//,/:}" \
     cpp/gpu/testkit/run_battery.sh "$binary" "$out/$executor-$run" 2>&1 \
