@@ -7,8 +7,8 @@
 #   bash cpp/scene/tools/d19/detach.sh .m3c/chainN.log nice -n 10 bash cpp/scene/tools/d19/chain.sh <step>...
 # Steps: base (the retake's baseline pld-scene in ../c12-n1-m3c-base, at BASE_HEAD: main once the
 # twenty-ninth landing carries C3's stroke view and A2, else a8019fb94, b7a578a14 with A2), release,
-# packages (N1's set rebuilt at this head into $PK), c3-packages (C3's four cut plots by C3's generator,
-# read only from $C3_CUT_PLOTS, and create_plot_sampled, into $PK), regimes, open, cost, allmodes,
+# packages (N1's set rebuilt at this head into $PK), c3-packages (C3's four cut plots by the tree's
+# perf/workloads/cut_plots generator, or the one $C3_CUT_PLOTS names, and create_plot_sampled, into $PK), regimes, open, cost, allmodes,
 # sanitize, tsan;
 # mini-build and tilings on the mini.
 # A step whose build fails stops the chain (exit 2), as everything after it may read its binaries; a
@@ -145,7 +145,7 @@ step() {
       gate; log "release ctest"
       ctest_in build/release release-ctest.log env PALLADION_SELF_CHECK=1 ctest -R "pld_eval|pld_scene|graph" -LE gpu -j$JOBS ;;
     packages)  # N1's package set rebuilt at this head into $PK (C3's cut plots apart: they come from C3)
-      gate; build packages-build.log pld_eval_paths_test pld_scene_sparse_test pld_scene_corpus_test pld-ir palladiond || return 2
+      gate; build packages-build.log pld_eval_paths_test pld_scene_sparse_test pld_scene_corpus_test pld-ir palladiond palladion || return 2
       local B=build/release n bad=0 d flags b
       for b in $B/cpp/eval/pld_eval_paths_test $SPARSE $B/cpp/scene/pld_scene_corpus_test $B/cpp/ir/pld-ir $B/bin/palladiond; do stamp "$b"; done
       mkdir -p "$PK" "$ROOT/.m3c/pk-new" || return 1
@@ -177,14 +177,15 @@ step() {
       (cd "$PK" && $SHA *.pldn) > "$OUT/packages-sha256.txt" || bad=1; cat "$OUT/packages-sha256.txt"
       log "packages: $n in $PK"
       return $bad ;;
-    c3-packages)  # C3's four cut plots, by C3's generator used read only ($C3_CUT_PLOTS: never copied into the
-      # tree, nothing written beside it), and create_plot_sampled from the tree's path_reveal workload, into $PK
-      local gen=${C3_CUT_PLOTS:-} want=${C3_CUT_PLOTS_SHA256:-12af28459eef3c43} sum bad=0 m v f
-      [ -n "$gen" ] && [ -f "$gen" ] || { log "c3-packages: C3_CUT_PLOTS names no file"; return 1; }
+    c3-packages)  # C3's four cut plots, by the tree's generator (or the one $C3_CUT_PLOTS names, checked
+      # against $C3_CUT_PLOTS_SHA256 when that is set), and create_plot_sampled from the tree's path_reveal
+      # workload, into $PK
+      local gen=${C3_CUT_PLOTS:-$ROOT/perf/workloads/cut_plots/cost_plots_scene.py} want=${C3_CUT_PLOTS_SHA256:-} sum bad=0 m v f
+      [ -f "$gen" ] || { log "c3-packages: no generator at $gen"; return 1; }
       sum=$($SHA "$gen" | cut -d' ' -f1)
-      log "c3-packages: C3's generator, sha256 $sum"
+      log "c3-packages: the cut-plot generator $gen, sha256 $sum"
       case "$sum" in "$want"*) ;; *) log "c3-packages: its sha256 does not begin $want: stopping the step"; return 1 ;; esac
-      gate; build c3-build.log pld-ir palladiond || return 2
+      gate; build c3-build.log pld-ir palladiond palladion || return 2
       stamp build/release/cpp/ir/pld-ir; stamp build/release/bin/palladiond
       mkdir -p "$PK" || return 1
       for v in still pan; do for m in plotscut plotsxcut; do
@@ -347,12 +348,18 @@ cancel_watch() {
   WATCH=
 }
 # At exit, every job of this shell still running (the watcher; all-modes' verifies after a gate's exit 3)
-# is cancelled and waited for; none is signalled once it has ended.
+# is cancelled and waited for; none is signalled once it has ended. The palladiond a package build
+# started lives in this chain's own runtime directory (no other session's), so it is stopped here too.
 cancel_jobs() {
   local j
   for j in $(jobs -pr); do kill "$j" 2>/dev/null; done
   wait 2>/dev/null
   WATCH=
+  stop_daemon
+}
+stop_daemon() {
+  [ -x build/release/bin/palladion ] && [ -n "$(ls -A "$PALLADION_RUNTIME_DIR" 2>/dev/null)" ] || return 0
+  build/release/bin/palladion daemon stop > /dev/null 2>&1 || log "chain: palladion daemon stop failed in $PALLADION_RUNTIME_DIR"
 }
 trap cancel_jobs EXIT
 ( trap 'for j in $(jobs -pr); do kill "$j" 2>/dev/null; done; exit 0' TERM
