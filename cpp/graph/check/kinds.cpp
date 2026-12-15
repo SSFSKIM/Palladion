@@ -150,6 +150,13 @@ UseTemplate use(SlotRef s, Access a, std::uint32_t stages, std::uint16_t parts =
   return u;
 }
 
+/// PLACEHOLDER estimate, not measured (the plan's Cost row): 10 us a dispatch and 0.5 ns a texel of the work's raster
+/// (the lowering's count `texels`), on every g.* pass that dispatches or draws, so that apple_tile, which refuses a
+/// compute dispatch with no estimate, lowers them. Real coefficients per kind and class come from graph-cost's sweep over
+/// extents and counts (a GPU run, not yet made); graph-check's timestamp case compares each pass with this figure. At 4K
+/// a whole pass is estimated at about 4.2 ms, under apple_tile's default bound of 8 ms, so no existing arm is cut.
+Cost placeholder_cost() { return Cost{10'000'000, 0, {{std::string(kTexels), 500}}}; }
+
 PassTemplate pass(std::string name, gpu::PassKind k, std::vector<UseTemplate> uses, Axis repeat = Axis::None,
                   std::uint32_t flags = 0) {
   PassTemplate p;
@@ -158,6 +165,7 @@ PassTemplate pass(std::string name, gpu::PassKind k, std::vector<UseTemplate> us
   p.uses = std::move(uses);
   p.repeat = repeat;
   p.flags = flags;
+  if (k != gpu::PassKind::Copy && k != gpu::PassKind::Fill) p.cost = placeholder_cost();
   return p;
 }
 
@@ -954,8 +962,15 @@ void register_check(Registry& r, const ModuleOf& module_of) {
   }
 }
 
-void register_runs(Registry& r) {
+void register_runs(Registry& r, std::uint64_t texel_ps) {
   Reg g{r, {}};
+  // Every regional pass registered here carries the placeholder's form with `texel_ps` a texel (PLACEHOLDER, not
+  // measured: graph-check's time-cut arms raise it so that the time rule cuts these stages and nothing else).
+  const auto costed = [texel_ps](Fragment f) {
+    for (PassTemplate& p : f.passes)
+      if (p.cost) p.cost->counts = {{std::string(kTexels), texel_ps}};
+    return f;
+  };
   // The same kernels as regional kinds (Executable::regional), each recording the rectangle it is handed
   // (RecordContext::region; the whole raster outside a run). Never fused: no fused form names them.
   const auto at_region = [](const RecordContext& c, auto& push) {
@@ -975,7 +990,7 @@ void register_runs(Registry& r) {
         i.kind = i.id = id;
         i.forms = {std::string("g.") + fm.form, "", {}};
         i.exec.regional = true;
-        i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) { return texture_pass(s[0], "op"); };
+        i.exec.plan = [costed](std::span<const NodeShape> s, const PlanContext&) { return costed(texture_pass(s[0], "op")); };
         i.exec.record = [at_region, t = threads(sh::ops(), std::string(op.entry) + "_" + fm.form)](RecordContext& c) {
           gpu::Pipeline* pl = pipe(c, 0);
           with_pass(c, pl, [&](Pass& p) {
@@ -998,8 +1013,8 @@ void register_runs(Registry& r) {
     i.kind = i.id = "g.run.filter";
     i.forms = {"g.f32", "", {}};
     i.exec.regional = true;
-    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) {
-      return texture_pass(s[0], "filter", gpu::kPassNoAddress);
+    i.exec.plan = [costed](std::span<const NodeShape> s, const PlanContext&) {
+      return costed(texture_pass(s[0], "filter", gpu::kPassNoAddress));
     };
     i.exec.record = [at_region, t = threads(sh::pkg_filter(), "csFrameFilter")](RecordContext& c) {
       gpu::Pipeline* pl = pipe(c, 0);
@@ -1020,7 +1035,7 @@ void register_runs(Registry& r) {
     i.kind = i.id = "g.run.cpu";
     i.forms = {"g.f32", "", {}};
     i.exec.regional = true;
-    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+    i.exec.plan = [costed](std::span<const NodeShape>, const PlanContext&) {
       Fragment f;
       SlotTemplate values;
       values.role = "operands";
@@ -1030,7 +1045,7 @@ void register_runs(Registry& r) {
       f.passes = {pass("op", gpu::PassKind::Compute,
                        {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
       f.cpu = true;
-      return f;
+      return costed(f);
     };
     i.exec.sizes = [](const SizeContext&) {
       Sizes s;
@@ -1051,6 +1066,73 @@ void register_runs(Registry& r) {
     };
     g.impl(std::move(i), {{sh::run_ops(), "csMadStream_f32"}});
     g.line("g.run.cpu", "g.run.cpu");
+  }
+  // A Records table and its regional reader (the Records case of the runs' oracle arm). g.rec.table (stage 1, {p: 8
+  // floats}): its CPU work puts p in a stream slot, copied into its product, a table of two 16-byte records (form
+  // g.rec16). g.run.rec ({in, table}): g.run.cpu's kernel with its operands read from the table, by address: inside a
+  // run it reads its table whole in every band.
+  {
+    Component rows;
+    rows.name = "rows";
+    rows.kind = gpu::SlotKind::Bytes;
+    rows.record_bytes = 16;
+    g.form({"g.rec16", {rows}, "", false});
+    const ProductType table{Domain::Data, Structure::Records, Coverage::None, {}};
+    NodeKind k;
+    k.id = "g.rec.table";
+    k.stage = Stage::Data;
+    k.params = {f32("p", 8)};
+    k.output = fixed(table);
+    g.kind(std::move(k));
+    Implementation i;
+    i.kind = i.id = "g.rec.table";
+    i.forms = {"g.rec16", "", {}};
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      SlotTemplate values;
+      values.role = "values";
+      values.kind = gpu::SlotKind::Bytes;
+      values.memory = gpu::Memory::Stream;
+      f.slots = {values};
+      f.passes = {pass("upload", gpu::PassKind::Copy, {use(SlotRef::own(0), R, kCopy), use(SlotRef::output(), W, kCopy)})};
+      f.cpu = true;
+      return f;
+    };
+    i.exec.outputs = [](const SizeContext&) { return std::vector<std::vector<std::uint64_t>>{{32}}; };
+    i.exec.sizes = [](const SizeContext&) {
+      Sizes s;
+      s.slots = {32};
+      return s;
+    };
+    i.exec.cpu = [](const CpuContext& c) {
+      if (c.stream.empty() || c.stream[0].size() < 32) return;
+      std::memcpy(c.stream[0].data(), c.nodes[0]->params[0].f.data(), 32);
+    };
+    i.exec.record = [](RecordContext& c) { c.list.copy(c.pass, 0, 0, 32); };
+    g.impl(std::move(i), {});
+    g.line("g.rec.table", "g.rec.table");
+
+    g.kind(stage6("g.run.rec", {port("in", display()), port("table", table)}, {}));
+    Implementation u;
+    u.kind = u.id = "g.run.rec";
+    u.forms = {"g.f32", "", {{}, {"g.rec16"}}};
+    u.exec.regional = true;
+    u.exec.plan = [costed](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.passes = {pass("op", gpu::PassKind::Compute,
+                       {use(SlotRef::input(0), R, kC), use(SlotRef::input(1), R, kC), use(SlotRef::output(), W, kC)})};
+      return costed(f);
+    };
+    u.exec.record = [at_region, t = threads(sh::run_ops(), "csMadStream_f32")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        StreamOpPush push{p.address(1), {}, {}, p.handle(0), p.handle(2)};
+        at_region(c, push);
+        dispatch(p, pl, push, groups(c.region.width, t[0]), groups(c.region.height, t[1]));
+      });
+    };
+    g.impl(std::move(u), {{sh::run_ops(), "csMadStream_f32"}});
+    g.line("g.run.rec", "g.run.rec");
   }
 }
 

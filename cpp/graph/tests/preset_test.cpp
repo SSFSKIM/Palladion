@@ -200,7 +200,7 @@ TEST(Resolution, TuningTakesThePresetsValueElseTheFactsAndRefusesANameWithNoSwee
   EXPECT_FALSE(resolve(twice, r, kApple, &e));
 
   Registry fields;
-  EXPECT_FALSE(fields.add_tuning({"x", [](const gpu::DeviceFacts&) { return std::uint64_t(0); }, {}}, &e))
+  EXPECT_FALSE(fields.add_tuning({"x", [](const gpu::DeviceFacts&, gpu::DeviceClass) { return std::uint64_t(0); }, {}}, &e))
       << "a field with no sweep";
   register_graph_tuning(fields);
   for (const char* name : {"unfused", "no_reuse", "timed", "lists_per_frame", "slot_bytes_limit", "dispatch_limit",
@@ -209,6 +209,47 @@ TEST(Resolution, TuningTakesThePresetsValueElseTheFactsAndRefusesANameWithNoSwee
     ASSERT_TRUE(f) << name;
     EXPECT_GE(f->sweep.size(), 2u) << name;
   }
+}
+
+// dispatch_ns, the bound on one dispatch's estimated GPU time (exec.h, Cost): 8 ms on apple_tile, where a bound is always
+// held and is at most 25 ms (provisional: a quarter of the shortest dispatch the watchdog was seen to end); none on
+// vulkan_core until the L4's probe. Its sweep holds values
+// either class may run.
+TEST(Resolution, DispatchNsDefaultsPerClassAndAppleTileHoldsABoundOfAtMost25Ms) {
+  const Registry r = registry();
+  const TuningField* f = r.tuning("dispatch_ns");
+  ASSERT_TRUE(f);
+  EXPECT_GE(f->sweep.size(), 2u);
+  for (std::uint64_t v : f->sweep) {
+    EXPECT_GT(v, 0u);
+    EXPECT_LE(v, 25'000'000u);
+  }
+  std::string e;
+  const auto apple = resolve(preset(r), r, kApple, &e);
+  ASSERT_TRUE(apple) << e;
+  EXPECT_EQ(apple->tuning("dispatch_ns"), 8'000'000u);
+  const auto vulkan = resolve(preset(r), r, kVulkan, &e);
+  ASSERT_TRUE(vulkan) << e;
+  EXPECT_EQ(vulkan->tuning("dispatch_ns"), 0u);
+  const auto with = [&](std::uint64_t v) {
+    S::PresetT p = preset(r);
+    auto entry = std::make_unique<S::TuningEntryT>();
+    entry->name = "dispatch_ns";
+    entry->value = v;
+    p.tuning->entries.push_back(std::move(entry));
+    return p;
+  };
+  for (std::uint64_t v : {std::uint64_t(0), std::uint64_t(25'000'001)}) {
+    EXPECT_FALSE(resolve(with(v), r, kApple, &e)) << v;
+    EXPECT_NE(e.find("'dispatch_ns'"), std::string::npos) << e;
+    EXPECT_NE(e.find("25 ms"), std::string::npos) << e;
+  }
+  const auto ceiling = resolve(with(25'000'000), r, kApple, &e);
+  ASSERT_TRUE(ceiling) << e;
+  EXPECT_EQ(ceiling->tuning("dispatch_ns"), 25'000'000u);
+  EXPECT_EQ(f->sweep, (std::vector<std::uint64_t>{100'000, 1'000'000, 8'000'000, 25'000'000}));
+  EXPECT_EQ(ceiling->key, apple->key) << "tuning, outside the preset key";
+  EXPECT_TRUE(resolve(with(0), r, kVulkan, &e)) << e;
 }
 
 TEST(PresetKey, ChangesWithEverySettingTheClassAndAGroupAndNotWithTheNameOrTuning) {

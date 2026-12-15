@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstring>
+#include <string>
 
 #include "palladion/gpu/testkit.h"
 #include "palladion/graph/forms.h"
@@ -30,10 +31,10 @@ struct OverlayPush {
 };
 struct CapturePush {
   A pixels;
-  U w, h;
+  U w, h, x, y, pitch, pad;
   A picture;
 };
-static_assert(sizeof(ViewPush) == 64 && sizeof(OverlayPush) == 32 && sizeof(CapturePush) == 24);
+static_assert(sizeof(ViewPush) == 64 && sizeof(OverlayPush) == 32 && sizeof(CapturePush) == 40);
 
 struct Inputs : CompositeFrame {
   const scene::FrameDescription& desc;
@@ -55,10 +56,19 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
   auto mod = check::input_check();
   impl.exec.modules = {mod};
   impl.exec.pipelines = {gpu::ComputePipelineDesc{mod, entry, entry}};
-  impl.exec.plan = [what](std::span<const NodeShape> nodes, const PlanContext&) {
+  impl.exec.regional = what == Capture;
+  impl.exec.plan = [what](std::span<const NodeShape> nodes, const PlanContext& pc) {
     Fragment f;
     PassTemplate p;
     p.name = "fixture";
+    // Tiny synthetic passes. Charge each byte read or written (IDs
+    // included) twice the ~5 ps/B slope of the 64 vs 32 B run sweep.
+    // L4's direct RGBA32F readback reached 156.66 ms / 4K including
+    // composition; use that envelope instead for a readback on Vulkan.
+    const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
+    const U bytes = what == View ? 92 : what == Overlay ? 20 : 32;
+    const U texel_ps = !apple && what == Capture ? 19'000 : 10 * bytes;
+    p.cost = Cost{apple ? 6'500'000u : 8'000'000u, 0, {{std::string(kTexels), texel_ps}}};
     if (what == Capture) p.uses.push_back({SlotRef::input(0), gpu::Access::Read, gpu::kStageCompute});
     p.uses.push_back({SlotRef::output(), gpu::Access::Write, gpu::kStageCompute});
     if (nodes[0].ids) p.uses.push_back({SlotRef::output(Port::Ids), gpu::Access::Write, gpu::kStageCompute});
@@ -73,7 +83,9 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
     const bool ids = c.uses.size() == 2;
     auto& u = c.uses[0];
     if (what == Capture) {
-      emit(CapturePush{e->address(c.uses[1][0]), width, height, e->handle(u[0])});
+      const auto& a = c.region;
+      const CapturePush p{e->address(c.uses[1][0]), a.width, a.height, a.x, a.y, width, 0, e->handle(u[0])};
+      e->dispatch(c.pipelines[0], &p, sizeof p, (a.width + 7) / 8, (a.height + 7) / 8);
     } else if (what == View) {
       const auto& draw = d.scene3->draws[0];
       const U x = U(draw.model[c.nodes[0]->params[2].u][12]);
@@ -105,9 +117,14 @@ struct Runner {
   std::shared_ptr<const RegistrySnapshot> registry;
   std::shared_ptr<const Pipelines> pipelines;
 
-  void run(const scene::FrameDescription& d, U steps, std::string view, bool local, bool shrink, bool ids, Output& result) {
+  void run(const scene::FrameDescription& d, U steps, std::string view, bool local, bool shrink, bool ids, Output& result,
+           U rows = 0) {
     auto p = builtin_preset("preview", *registry);
     ASSERT_TRUE(p);
+    auto band = std::make_unique<schema::TuningEntryT>();
+    band->name = "band_bytes";
+    band->value = rows * width * (ids ? 36u : 32u);  // two float4 outputs, optional picking
+    p->tuning->entries.push_back(std::move(band));
     auto& s = *p->settings;
     s.shutter_steps = steps;
     s.output_width = width;
@@ -139,6 +156,15 @@ struct Runner {
     ASSERT_TRUE(inst.instance) << inst.error;
     ASSERT_EQ(inst.instance->units.size(), 1u);
     const auto& unit = inst.instance->units[0];
+    if (rows) {
+      ASSERT_EQ(unit.runs.size(), 1u) << "composite and capture did not form a run";
+      const auto& run = unit.runs.front();
+      ASSERT_EQ(run.works.size(), 2u);
+      ASSERT_EQ(run.band_rows, rows);
+      ASSERT_EQ(run.bands, (height + rows - 1) / rows);
+    } else {
+      ASSERT_TRUE(unit.runs.empty());
+    }
     auto a = device.admit(device.frameBudget(), unit.reservation);
     ASSERT_TRUE(a.frame) << a.what;
     ASSERT_TRUE(prepare(*inst.instance, 0, *a.frame, ctx, &why)) << why;
@@ -183,7 +209,8 @@ std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool 
   m.domain = schema::RadiometricDomain::SceneReferred;
   for (U k = 0; k < (moving ? n : 1); ++k) {
     auto pose = identity;
-    pose[12] = float(3 + k * 2);
+    // A disjoint column on two tile rows, in the ragged rightmost group.
+    pose[12] = float(k == 6 ? width - 3 : 3 + k * 2);
     m.model.push_back(pose);
   }
   builder.draw3(m);
@@ -220,6 +247,14 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
   std::string why;
   runner.pipelines = Pipelines::warm(*runner.registry, *d, nullptr, &why);
   ASSERT_TRUE(runner.pipelines) << why;
+  auto sliced = [&](const scene::FrameDescription& scene, U steps, const char* view, const Output& oracle,
+                    U rows, bool local, bool ids) {
+    SCOPED_TRACE(::testing::Message() << "rows " << rows << ", local " << local << ", ids " << ids);
+    Output result;
+    ASSERT_NO_FATAL_FAILURE(runner.run(scene, steps, view, local, false, ids, result, rows));
+    if (ids) EXPECT_EQ(oracle.ids, result.ids);
+    EXPECT_EQ(std::memcmp(oracle.picture.data(), result.picture.data(), width * height * 16), 0);
+  };
   // Two steps have no sparse interior passes. The fixed-overlay path must
   // still preserve the final contribution and the opening pose's IDs.
   auto two = scene_for(2, true, false, 19);
@@ -228,6 +263,7 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
   ASSERT_NO_FATAL_FAILURE(runner.run(*two, 2, "AgX", true, false, true, single));
   ASSERT_EQ(general.ids, single.ids);
   ASSERT_EQ(std::memcmp(general.picture.data(), single.picture.data(), width * height * 16), 0);
+  ASSERT_NO_FATAL_FAILURE(sliced(*two, 2, "AgX", general, 7, true, true));
   // The background is an actual input even with both optional lists absent.
   scene::DescriptionBuilder empty;
   scene::View background;
@@ -240,6 +276,7 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
   ASSERT_NO_FATAL_FAILURE(runner.run(*blank, 8, "unregistered", true, false, true, bg));
   EXPECT_EQ(bg.picture[0], (std::array<float, 4>{65504, -65504, 0, 1}));
   EXPECT_EQ(bg.ids[0], 0u);
+  ASSERT_NO_FATAL_FAILURE(sliced(*blank, 8, "unregistered", bg, 7, true, true));
   for (auto view : {"test:reinhard-w4", "AgX", "ACES 2.1"}) {
     float once = 0;
     for (auto [n, moving, split] : {std::tuple{1u, false, false}, {8u, false, false}, {8u, true, false}, {8u, true, true}}) {
@@ -249,6 +286,11 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
       ASSERT_NO_FATAL_FAILURE(runner.run(*scene, n, view, false, false, true, full));
       ASSERT_NO_FATAL_FAILURE(runner.run(*scene, n, view, true, false, true, sparse));
       ASSERT_NO_FATAL_FAILURE(runner.run(*scene, n, view, true, false, false, colour));
+      for (U rows : {1u, 7u}) {
+        ASSERT_NO_FATAL_FAILURE(sliced(*scene, n, view, full, rows, false, true));
+        ASSERT_NO_FATAL_FAILURE(sliced(*scene, n, view, full, rows, true, true));
+      }
+      ASSERT_NO_FATAL_FAILURE(sliced(*scene, n, view, full, 7, true, false));
       ASSERT_EQ(full.ids, sparse.ids);
       ASSERT_EQ(full.ids[10 * width + 3], 42u);
       ASSERT_EQ(full.ids[10 * width + 4], 43u);
@@ -267,6 +309,10 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
         EXPECT_NEAR(full.picture[10 * width + 3][0], split ? red / 2 : red, 1e-6);
         EXPECT_NEAR(full.picture[10 * width + 3][2], split ? .5f : 0.f, 1e-6);
         EXPECT_FLOAT_EQ(full.picture[width + 1][1], 0.f);
+        if (moving && !split) {
+          EXPECT_GT(full.picture[10 * width + width - 1][0], 0.f);
+          EXPECT_GT(full.picture[17 * width + width - 1][0], 0.f);
+        }
       }
       if (moving && !split) {
         Output wrong;

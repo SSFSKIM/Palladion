@@ -39,12 +39,15 @@ UseTemplate use(SlotRef s, Access a, std::uint32_t stages, std::uint16_t parts, 
   return u;
 }
 
+Cost placeholder_cost() { return Cost{10'000'000, 0, {{std::string(kTexels), 500}}}; }
+
 PassTemplate pass(std::string name, gpu::PassKind k, std::vector<UseTemplate> uses, Axis repeat) {
   PassTemplate p;
   p.name = std::move(name);
   p.kind = k;
   p.uses = std::move(uses);
   p.repeat = repeat;
+  if (k != gpu::PassKind::Copy && k != gpu::PassKind::Fill) p.cost = placeholder_cost();
   return p;
 }
 
@@ -318,7 +321,7 @@ void register_exec(Registry& r, const ExecOptions& o) {
   register_test_forms(r);
   register_test_kinds(r);
   register_exec_kinds(r);
-  register_graph_tuning(r);
+  if (o.tuning) register_graph_tuning(r);
   // Every implementation registered here goes through `wrap` first.
   const auto add = [&](Registry& into, Implementation i) {
     if (o.wrap) o.wrap(i.id, i.exec);
@@ -867,6 +870,7 @@ Planned plan_of(const Graph& g, const ResolvedPreset& p, const Registry& r) {
   Lowered l = lower(out.canonical.shape, p, *r.freeze());
   out.plan = l.plan;
   out.error = l.error;
+  out.refusal = l.refusal;
   return out;
 }
 
