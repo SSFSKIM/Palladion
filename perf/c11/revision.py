@@ -54,8 +54,12 @@ def _check_plan(plan):
 
 def revision_work(first, edit):
     """Count prior-file hits only at first use of each key in the edit."""
-    original = [key for key, _ in first]
-    prior = set(original)
+    original = []
+    prior = set()
+    for key, source in first:
+        evidence.require(source == "rendered" or key in prior, "original key not rendered on first use")
+        prior.add(key)
+        original.append(key)
     seen = set()
     hits = 0
     changed = 0

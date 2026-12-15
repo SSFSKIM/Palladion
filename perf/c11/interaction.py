@@ -100,6 +100,7 @@ def _edits(requests, events, measured, active=None):
             begin, finish = active
             samples["scheduled_during_master"].append(begin <= at < finish)
             samples["arrived_during_master"].append(arrival is not None and begin <= arrival < finish)
+            samples["admitted_during_master"].append(admit is not None and begin <= admit < finish)
         for key, start, stop in (("launch_lag_ns", at, sent), ("queue_ns", arrival, admit),
                                  ("first_frame_ns", at, first), ("useful_ns", at, useful),
                                  ("terminal_ns", at, end), ("backlog_bound_ns", 0, bound)):
@@ -113,7 +114,7 @@ def _report(samples):
     deadlines = samples.pop("deadlines", [])
     result = dict(offered=offered, outcomes=dict(outcomes), causes=dict(Counter(samples.pop("causes", []))),
                   met=sum(deadlines), missed=len(deadlines)-sum(deadlines))
-    for key in ("scheduled_during_master", "arrived_during_master"):
+    for key in ("scheduled_during_master", "arrived_during_master", "admitted_during_master"):
         if key in samples:
             result[key] = sum(samples[key])
     for key in ("launch_lag_ns", "queue_ns", "first_frame_ns", "useful_ns", "terminal_ns", "backlog_bound_ns"):
@@ -155,6 +156,7 @@ def mismatch(control, candidate):
                 return "incomplete edit service"
     for arm in (control, candidate):
         for s in arm["together"].values():
-            if not s["scheduled_during_master"] == s["arrived_during_master"] == s["offered"]:
+            if not (s["scheduled_during_master"] == s["arrived_during_master"]
+                    == s["admitted_during_master"] == s["offered"]):
                 return "partial master overlap"
     return None
