@@ -22,6 +22,7 @@ case "${3-pixels}" in
   pixels) cases=(LegacyOverlayAfterOverlayFree FourMoversWithFixedCameraAndCards DeepColourAndOpeningPick) ;;
   mixed) cases=(MixedFrames) ;;
   forecast) cases=(ForecastViews) ;;
+  capacity) cases=(CapacityViews) ;;
   cycle) cases=(RecycledViews) ;;
   learn) cases=(LearnedViews) ;;
   pressure|timing) cases=(PressureManyDraws PressureOneMesh) ;;

@@ -437,6 +437,37 @@ void trace_demand(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
   }
 }
 
+// Count the pages issued even for a condemned suffix. Indirect groups
+// are the complete granted tickets, not the demand or an atomic overshoot.
+// Keep counts by class so another quantum can be priced offline without
+// changing a dispatch bound, and never time anything under validation.
+void account_pages(const Work& w, const std::array<U, 26>& report, bool trace, Result& result) {
+  ASSERT_GT(report[1], 0u);
+  A reserved = 0, active = 0;
+  std::cout << "pages attempt=" << result.attempts << " step=" << w.nodes.front()->params[2].u
+            << " capacity/quantum/granted=";
+  for (U bucket = 0; bucket < 4; ++bucket) {
+    const auto& size = w.sizes.counts.at(bucket);
+    ASSERT_TRUE(size.worst);
+    const A q = *size.worst;
+    const U at = 10 + 4 * bucket;
+    if (!trace) ASSERT_EQ(report[at + 1], 2 * size.total);
+    const U words = std::min(report[at], report[at + 1]);
+    ASSERT_EQ(words % 2, 0u);
+    const A granted = words / 2;
+    ASSERT_LE(granted, size.total);
+    std::cout << size.total << "/" << q << "/" << granted << ",";
+    if (!size.total) continue;
+    ASSERT_GT(q, 0u);
+    reserved += (size.total + q - 1) / q;
+    active += (granted + q - 1) / q;
+  }
+  ASSERT_EQ(reserved, w.sizes.bands);
+  result.pages += reserved;
+  result.active_pages += active;
+  std::cout << " reserved=" << reserved << " active=" << active << "\n";
+}
+
 // Only a successful attempt may supply the picture. An opening pick
 // already copied in an earlier attempt survives only on explicit carry.
 void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const InstanceContext& ctx,
@@ -464,13 +495,16 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   result.work += work;
   ++result.attempts;
   result.views += U(u.judged.size());
-  result.width = width;
-  result.height = height;
-  result.rgba8.resize(count * 4);
-  result.linear.resize(count * 4);
+  result.width = ctx.preset->table.settings->output_width;
+  result.height = ctx.preset->table.settings->output_height;
+  const U pixels = result.width * result.height;
+  if (!cycle.capacity_only) {
+    result.rgba8.resize(pixels * 4);
+    result.linear.resize(pixels * 4);
+  }
   U copied = result.entity.empty() ? 0u : 2u;
   const bool carried = !result.entity.empty();
-  result.entity.resize(count);
+  result.entity.resize(pixels);
   result.charge = std::max(result.charge, frame->reserved());
   std::array<std::array<U, 26>, steps> reports{};
   out.assign(u.graph.segments.size(), {false, gpu::Outcome::Completed, {}});
@@ -494,10 +528,11 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
       const auto& form = ctx.plan->products[slot.index].form;
       if (form != output && form != regions::kPicking) continue;
       const auto b = rec->readback(i);
-      if (b.size() != count * (form == output ? 20 : 4)) continue;
+      if (b.size() != pixels * (form == output ? 20 : 4)) continue;
       if (form == output) {
-        std::memcpy(result.rgba8.data(), b.data(), count * 4);
-        std::memcpy(result.linear.data(), b.data() + count * 4, count * 16);
+        if (cycle.capacity_only) continue;
+        std::memcpy(result.rgba8.data(), b.data(), pixels * 4);
+        std::memcpy(result.linear.data(), b.data() + pixels * 4, pixels * 16);
         copied |= 1;
       } else {
         std::memcpy(result.entity.data(), b.data(), b.size());
@@ -525,15 +560,18 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
                 << " demand=" << demand << " records\n";
     }
   }
-  ASSERT_EQ(copied, 3u);
+  ASSERT_EQ(copied, cycle.capacity_only ? 2u : 3u);
   if (cycle.position != UINT32_MAX) {
     // An accepted stored prefix contributes its demand across attempts;
     // nothing from a failed recycled fold or a condemned suffix does.
     const auto stop = cutoff(out);
     for (const auto& j : u.judged) {
-      if (stop && (cycle.enabled || j.segment >= *stop)) continue;
-      const U step = inst.works.at(j.work).nodes.front()->params[2].u;
+      const auto& w = inst.works.at(j.work);
+      const U step = w.nodes.front()->params[2].u;
       const auto& report = reports.at(step);
+      if (cycle.capacity_only)
+        ASSERT_NO_FATAL_FAILURE(account_pages(w, report, trace != nullptr, result));
+      if (stop && (cycle.enabled || j.segment >= *stop)) continue;
       ASSERT_GT(report[1], 0u);
       ASSERT_FALSE(result.fitted & (1u << step));
       result.fitted |= 1u << step;
@@ -649,8 +687,12 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   auto preset = builtin_preset("preview", *registry);
   ASSERT_TRUE(preset);
   auto& s = *preset->settings;
-  s.output_width = width;
-  s.output_height = height;
+  // Trace exercises the same roots and counters without allocating a
+  // multi-gigabyte host frame. Only native runs supply 4K demand.
+  const bool large = cycle.capacity_only && !trace;
+  s.output_width = large ? 3840 : width;
+  s.output_height = large ? 2160 : height;
+  const U pixels = s.output_width * s.output_height;
   s.shutter_steps = steps;
   s.samples_3d = 4;
   s.view_transform = "AgX";
@@ -667,7 +709,9 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   }
   auto resolved = resolve_preset(*preset, *registry, d.deviceClass(), d.facts(), &why);
   ASSERT_TRUE(resolved) << why;
-  const auto built = build_today(desc, *registry, {{OutputKind::Rgba8}, false, true});
+  TodayRoots roots{{OutputKind::Rgba8}, false, true};
+  if (cycle.capacity_only) roots.outputs.clear();
+  const auto built = build_today(desc, *registry, roots);
   ASSERT_TRUE(built.graph) << built.errors.front().to_string();
   const auto canon = canonical(*built.graph);
   const auto plan = lower(canon.shape, *resolved, *registry);
@@ -750,7 +794,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
       }
       if (pass.name == "resolve" && site.chunk.index == 0 && site.chunk.count > 1) ++split;
     }
-    ASSERT_EQ(split, cut ? u.judged.size() : 0u);
+    const bool expect_split = cut || (large && d.deviceClass() == gpu::DeviceClass::AppleTile);
+    ASSERT_EQ(split, expect_split ? u.judged.size() : 0u);
   }
   if (fold == Fold::Swept) {
     ASSERT_TRUE(view.local());
@@ -767,7 +812,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     ASSERT_NE(slot, slots.end());
     const auto runs = work.sizes.slots.at(slot - slots.begin());
     EXPECT_EQ(runs, view.run_bytes());
-    EXPECT_LT(runs, count * 32);
+    EXPECT_LT(runs, pixels * 32);
   }
   std::cout << "composite: " << view.active() << " active tiles, " << view.run_bytes()
             << " run bytes, unit reservation " << u.reservation.total() << "\n";
@@ -796,7 +841,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     LocalCapacityTable next;
     for (U i = 0; i < result.demand.size(); ++i) {
       const A n = result.demand[i];
-      const A cap = i ? count : UINT32_MAX / 8 - gpu::kBumpInFlight;
+      const A cap = i ? pixels : UINT32_MAX / 8 - gpu::kBumpInFlight;
       A hint = forecast(n, cycle.previous->at(i), cap, cycle.horizon, i >= 2);
       if (i == 3) {
         // Pixels can cross the 32-link threshold abruptly while the
@@ -1066,6 +1111,7 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first, boo
     std::array<LocalCapacityTable, feedback_lag> pending;
     std::array<A, 6> previous{};  // preceding observation, not preceding ring occupant
     A cold_retries = 0, total_charge = 0, peak_initial = 0;
+    A pages = 0, active_pages = 0;
     A attempts = 0, recorded = 0, retried = 0, triangles = 0, peak = 0, first_bytes = 0;
   };
   std::array<Arm, 4> arms;
@@ -1087,10 +1133,14 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first, boo
       auto& slot = arm.pending[i % feedback_lag];
       const bool cold = i < feedback_lag;
       ASSERT_EQ(slot.size() == 0, cold);
+      if (capacity_only)
+        std::cout << "capacity frame=" << first + i << " recycle=" << recycle << " aware=" << aware << "\n";
       ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, actual,
           Fold::Swept, Arithmetic::Pinned, false, false,
           {recycle, UINT32_MAX, &slot, &arm.previous, i, aware ? feedback_lag : 1u, capacity_only}));
       if (capacity_only) {
+        arm.pages += actual.pages;
+        arm.active_pages += actual.active_pages;
         ASSERT_TRUE(actual.linear.empty() && actual.rgba8.empty());
         ASSERT_EQ(actual.width, trace ? width : 3840u);
         ASSERT_EQ(actual.height, trace ? height : 2160u);
@@ -1153,6 +1203,9 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first, boo
   }
   for (U i = 0; i < arms.size(); ++i) {
     const auto& arm = arms[i];
+    if (capacity_only)
+      std::cout << "capacity final recycle=" << (i & 1) << " aware=" << (i >> 1)
+                << " views=" << arm.recorded << " pages=" << arm.pages << " active=" << arm.active_pages << "\n";
     std::cout << "forecast final first=" << first << " frames=" << frames << " recycle=" << (i & 1) << " aware=" << (i >> 1)
               << " lag=" << feedback_lag << " cold_retries=" << arm.cold_retries
               << " warm_retries=" << arm.attempts - frames - arm.cold_retries

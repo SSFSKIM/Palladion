@@ -79,3 +79,12 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" forecast'
 timeout = 20
+
+# Device-resident 4K picture. Only opening picks and guarded reports come
+# back to the host. Untimed: count active/empty indirect pages and replays.
+[[job]]
+name = "n4-view3d-capacity"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" capacity'
+timeout = 30
