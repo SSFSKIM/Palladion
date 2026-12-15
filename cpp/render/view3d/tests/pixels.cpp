@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -334,7 +335,10 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   capacities.learn({"engine.view3d", impl, "edges", resolved->key}, count);
   // Pre-size the comparison, as for nodes and edges. Growth and replay
   // are separate tests. No more than one ticket per pixel.
-  capacities.learn({"engine.view3d", impl, "tail32", resolved->key}, 4096);
+  // Roughly twice the 8,427–8,468 tickets measured on this 320px W-3d
+  // camera on Metal. Classification uses raw links before masks and
+  // deduplication, not the visible layer count.
+  capacities.learn({"engine.view3d", impl, "tail32", resolved->key}, 16'384);
   capacities.learn({"engine.view3d", impl, "tail128", resolved->key}, 512);
   regions::Producers data;
   if (mixed) data.overlay = overlay2d::FrameData::make(desc);
@@ -424,26 +428,43 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   result.rgba8.resize(count * 4);
   result.linear.resize(count * 4);
   result.entity.resize(count);
-  U copied = 0, judged = 0;
-  bool failed = false;
+  // Only the completion hook can read a segment's bytes. Copy the raw
+  // reports there; decode and assert after wait, outside the delivery thread.
+  struct Report {
+    gpu::BumpCounterWords nodes, edges;
+    U layers, truncated;
+    std::array<gpu::BumpCounterWords, 4> queues;
+  };
+  static_assert(sizeof(Report) == 104);
+  std::vector<Report> reports(u.judged.size());
+  std::vector<A> sizes(u.slots.size());
+  UnitOutcome outcomes(u.graph.segments.size(), {false, gpu::Outcome::Completed, {}});
   rec->onSegment([&](gpu::SegmentEvent& ev) {
-    if (ev.completion().outcome != gpu::Outcome::Completed) { failed = true; return; }
-    failed |= judge(*inst.instance, 0, ev.segment(), *rec).retry;
-    ++judged;
+    auto& o = outcomes[ev.segment()];
+    o = {true, ev.completion().outcome, {}};
+    if (o.outcome != gpu::Outcome::Completed) return;
+    o.verdict = judge(*inst.instance, 0, ev.segment(), *rec);
+    for (U i = 0; i < u.judged.size(); ++i) {
+      const auto& j = u.judged[i];
+      if (j.segment != ev.segment()) continue;
+      const U slot = j.readbacks.front();
+      auto b = rec->readback(slot);
+      sizes[slot] = b.size();
+      if (b.size() == sizeof(Report)) std::memcpy(&reports[i], b.data(), b.size());
+    }
     for (U i = 0; i < u.slots.size(); ++i) {
       const auto& slot = u.slots[i];
       if (slot.role != SlotSite::Role::Product || slot.last_segment != std::int32_t(ev.segment())) continue;
       const auto& form = ctx.plan->products[slot.index].form;
       if (form != output && form != regions::kPicking) continue;
       auto b = rec->readback(i);
-      if (b.size() != count * (form == output ? 20 : 4)) { failed = true; continue; }
+      sizes[i] = b.size();
+      if (b.size() != count * (form == output ? 20 : 4)) continue;
       if (form == output) {
         std::memcpy(result.rgba8.data(), b.data(), count * 4);
         std::memcpy(result.linear.data(), b.data() + count * 4, count * 16);
-        copied |= 1;
       } else {
         std::memcpy(result.entity.data(), b.data(), b.size());
-        copied |= 2;
       }
     }
   });
@@ -455,9 +476,47 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   auto done = d.wait(serial);
   a.frame->release();
   ASSERT_EQ(done.outcome, gpu::Outcome::Completed) << done.what;
-  ASSERT_FALSE(failed);
-  ASSERT_EQ(judged, refs.size());
-  ASSERT_EQ(copied, 3u);
+  bool fit = true;
+  for (U k = 0; k < outcomes.size(); ++k) {
+    const auto& o = outcomes[k];
+    ASSERT_TRUE(o.submitted) << "missing completion for segment " << k;
+    ASSERT_EQ(o.outcome, gpu::Outcome::Completed) << "segment " << k;
+    fit &= !o.verdict.retry && !o.verdict.reject;
+    for (U n = 0; n < o.verdict.count; ++n) {
+      auto [cap, demand] = o.verdict.demands[n];
+      std::cout << "overflow segment=" << k << " pool=" << inst.instance->capacities.at(cap).role
+                << " demand=" << demand << " records\n";
+    }
+  }
+  for (U i = 0; i < u.judged.size(); ++i) {
+    const auto& j = u.judged[i];
+    const auto& report = reports[i];
+    const U slot = j.readbacks.front();
+    ASSERT_EQ(sizes[slot], sizeof report) << "view report slot " << slot << " segment " << j.segment;
+    if (trace) continue;
+    const auto& w = inst.instance->works[j.work];
+    std::cout << "view=" << w.nodes.front()->params[2].u << " segment=" << j.segment
+              << " layers=" << report.layers << " truncated=" << report.truncated;
+    auto show = [&](const gpu::BumpCounterWords& pool, U words, U index) {
+      std::cout << " " << w.fragment->capacities.at(index) << "="
+                << pool.demand(gpu::BumpForm::Guarded) / words << "/" << pool.capacity / words;
+    };
+    show(report.nodes, 8, 0);
+    show(report.edges, 16, 1);
+    for (U k = 0; k < 4; ++k) show(report.queues[k], 2, 2 + k);
+    std::cout << "\n";
+  }
+  U copied = 0;
+  for (U i = 0; i < u.slots.size(); ++i) {
+    const auto& slot = u.slots[i];
+    if (slot.role != SlotSite::Role::Product) continue;
+    const auto& form = ctx.plan->products[slot.index].form;
+    if (form != output && form != regions::kPicking) continue;
+    ASSERT_EQ(sizes[i], count * (form == output ? 20u : 4u)) << form << " readback slot " << i;
+    copied |= form == output ? 1 : 2;
+  }
+  ASSERT_EQ(copied, 3u) << "missing picture or pick slot";
+  ASSERT_TRUE(fit) << "pre-sized control failed pool judgement; demand/capacity in records above";
 }
 
 // The producer still renders all eight 3D views. Change only how their
