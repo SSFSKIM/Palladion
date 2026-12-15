@@ -10,13 +10,19 @@ from conftest import REPO
 def run(tmp_path):
     for name, body in {
         "uname": 'echo "${OS:-Darwin}"',
-        "ps": 'echo " 7 /sbin/launchd"; test -z "$APP" || echo " 71 /private folder/$APP"',
+        "sleep": ":",
+        "ps": 'test ! -e "$HOME/busy" || APP=graph-check; echo " 7 /sbin/launchd"; test -z "$APP" || echo " 71 /private folder/$APP"',
         "ioreg": """echo '"IOUserClientCreator" = "pid 123, Private Application"'
 echo '"IOUserClientCreator" = "pid 123, Private Application"'
+if [ -f "$HOME/samples" ]; then
+  UTIL=$(head -1 "$HOME/samples")
+  tail -n +2 "$HOME/samples" > "$HOME/rest"
+  mv "$HOME/rest" "$HOME/samples"
+fi
 echo '"Device Utilization %"='"${UTIL:-3}"
 """,
         "nvidia-smi": """case "$1" in
- --query-gpu=*) echo "0, 1";;
+ --query-gpu=*) echo "${NV:-0, 1}";;
  *) if [ "$APPS" = fail ]; then exit 1; else echo "$APPS"; fi;;
 esac""",
         "flock": 'shift 5; export INSIDE=1; exec "$@"',
@@ -46,7 +52,29 @@ def test_metal_load_refuses_only_before_and_logs_clients_without_names(run):
         r = run(MARK, *mode, UTIL="99")
         assert r.returncode == 0
         assert "gpu 99" in r.stdout and "clients 123" in r.stdout
-        assert r.stdout.count("123") >= 1 and "Private" not in r.stdout
+        assert r.stdout.strip().endswith("clients 123") and "Private" not in r.stdout
+
+
+def test_spike_not_mistaken_for_sustained_work(run, tmp_path):
+    samples = tmp_path/"samples"
+    samples.write_text("71\n0\n0\n0\n0\n")
+    r = run(MARK, "--before")
+    assert r.returncode == 0 and "71,0,0,0,0" in r.stdout
+    samples.write_text("0\n6\n1\n12\n7\n")
+    assert run(MARK, "--before").returncode == 76
+    samples.write_text("0\n0\nunknown\n0\n0\n")
+    assert run(MARK, "--before").returncode == 76
+
+
+def test_busy_or_unreadable_graphics_gpu_not_in_compute_apps(run):
+    for value in ("99, 1200", "[N/A], 1", "0, 1\n90, 5"):
+        assert run(MARK, "--before", OS="Linux", NV=value).returncode == 76
+    assert run(MARK, "--edge", OS="Linux", NV="99, 1").returncode == 0
+
+
+def test_after_competitor_invalidates_successful_command(run):
+    r = run(MEASURE, "--quiet-gpu", "sh", "-c", 'touch "$HOME/busy"')
+    assert r.returncode == 76 and "graph-check" in r.stderr
 
 
 @pytest.mark.parametrize("app", ["palladiond", "pld_media_gpu_test", "pld-w3d", "graph-check"])

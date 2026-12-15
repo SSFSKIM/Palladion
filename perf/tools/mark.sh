@@ -6,7 +6,9 @@
 # Read before a row starts and after it ends, never while it runs: a sampler would be load of its own. A tenant on
 # the same physical GPU is not visible from inside a rented instance; that case shows only in a row's own figures.
 # On Metal record utilization and client pids (not names). Ordinary desktop clients
-# are expected. Only --before and --after judge the stamp; plain reads never refuse.
+# are expected. --before checks initial utilization and competition. --edge
+# (inside a sitting) and --after check competition only: the utilization
+# may be our own. Plain reads record without refusing.
 set -uo pipefail
 edge=${1:-}
 if [ "$edge" = --guard ]; then
@@ -23,7 +25,7 @@ if [ "$edge" = --guard ]; then
   stamp after || { refusal=$?; [ "$status" -ne 0 ] || status=$refusal; }
   exit "$status"
 fi
-case "$edge" in ''|--before|--after) ;; *) echo "unknown stamp mode: $edge" >&2; exit 2;; esac
+case "$edge" in ''|--before|--after|--edge) ;; *) echo "unknown stamp mode: $edge" >&2; exit 2;; esac
 now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 if [ -r /proc/uptime ]; then
   up=$(cut -d. -f1 /proc/uptime)
@@ -38,20 +40,12 @@ if [ -r /proc/stat ]; then
 else
   cpu="steal -"
 fi
-# Read executable names, never arguments. The guarded command must start and
-# finish its private daemons between the two edges.
-pld=$(ps -axo pid=,comm= | awk '
-  $1 ~ /^[0-9]+$/ {
-    seen=1; pid=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); sub(/^.*\//, "")
-    if ($0 ~ /^(palladiond?|pld[-_][[:alnum:]_-]+|graph-check|graph-cost-coldcache)$/) {
-      printf "%s%s:%s", sep, pid, $0; sep="+"
-    }
-  }
-  END { if (!seen) exit 1; if (!sep) print "none" }') || pld='?'
 reason=''
 if [ "$(uname -s)" = Darwin ]; then
-  # One snapshot; retain the highest device load and unique client pids.
-  metal=$(ioreg -r -c IOAccelerator -l -w 0 | awk '
+  # Use shallow reads for the first four samples, and one full read
+  # to record the client set at the boundary.
+  metal_sample() {
+    ioreg -r -c IOAccelerator "$@" -w 0 | awk '
     match($0, /"Device Utilization %"[[:space:]]*=[[:space:]]*[0-9]+/) {
       n=substr($0,RSTART,RLENGTH); sub(/^.*=/,"",n)
       if (!seen || n+0>peak) peak=n+0
@@ -61,11 +55,26 @@ if [ "$(uname -s)" = Darwin ]; then
       sub(/^.*"pid /,""); sub(/,.*/,"")
       if (!client[$0]++) ids=ids (ids ? "+" : "") $0
     }
-    END { print (seen ? peak : "?"), (ids ? ids : "none") }') || metal='? ?'
+    END { print (seen && peak <= 100 ? peak : "?"), (ids ? ids : "none") }'
+  }
+  samples=''
+  if [ "$edge" = --before ]; then
+    for _ in 1 2 3 4; do
+      metal=$(metal_sample -d 1) || metal='? ?'
+      samples="$samples${metal%% *},"
+      sleep 0.5 || exit 76
+    done
+  fi
+  metal=$(metal_sample -l) || metal='? ?'
   util=${metal%% *}
   gpu="gpu $util clients ${metal#* }"
-  if [ "$edge" = --before ] && { [ "$util" = '?' ] || [ "$util" -gt 5 ]; }; then
-    reason="Metal utilization $util (need <=5%)"
+  if [ "$edge" = --before ]; then
+    samples="$samples$util"
+    median=$(echo "$samples" | tr ',' '\n' | sort -n | sed -n 3p)
+    gpu="samples $samples median $median $gpu"
+    if [[ "$samples" = *'?'* ]] || [ "$median" -gt 5 ]; then
+      reason="Metal samples $samples (need five readings and median <=5%)"
+    fi
   fi
 elif command -v nvidia-smi > /dev/null; then
   # A query that fails reads "?", so an empty list ("none") is a list that was read.
@@ -82,11 +91,27 @@ elif command -v nvidia-smi > /dev/null; then
     a='?'
   fi
   gpu="gpu $g apps $a"
-  if [ "$a" != none ] || [ "$g" = '?' ] || [ -z "$g" ]; then reason="GPU in use or unreadable"; fi
+  if [ "$a" != none ] || [ "$g" = '?' ] || [ -z "$g" ]; then
+    reason="GPU in use or unreadable"
+  elif [ "$edge" = --before ]; then
+    # A graphics client need not appear in the compute-process list.
+    echo "$g" | tr '+' '\n' | awk -F, 'NF != 2 || $1 !~ /^[0-9]+$/ || $1+0 > 5 {exit 1}' ||
+      reason="NVIDIA utilization missing or above 5%"
+  fi
 else
   gpu="gpu -"
   reason="no GPU probe"
 fi
+# Read executable names, never arguments. The guarded command must start and
+# finish its private daemons between the two edges.
+pld=$(ps -axo pid=,comm= | awk '
+  $1 ~ /^[0-9]+$/ {
+    seen=1; pid=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); sub(/^.*\//, "")
+    if ($0 ~ /^(palladiond?|pld[-_][[:alnum:]_-]+|graph-check|graph-cost-coldcache)$/) {
+      printf "%s%s:%s", sep, pid, $0; sep="+"
+    }
+  }
+  END { if (!seen) exit 1; if (!sep) print "none" }') || pld='?'
 echo "$now up $up load $load $cpu pld $pld $gpu"
 if [ -n "$edge" ]; then
   if [ "$pld" != none ]; then reason="Palladion processes: $pld"; fi
