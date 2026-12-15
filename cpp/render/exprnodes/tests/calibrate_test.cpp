@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 
 #include "calibrate_sweep.h"
@@ -224,6 +225,12 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
         check::CalibrationSpec other = calibration_spec(f.ev, f.pass, art->run_id, art->device_class).spec;
         other.dispatches += 1;
         EXPECT_EQ(check::refit_calibration(*art, name, other).refusal.rfind("refit refused: ", 0), 0u) << name;
+      }
+      // PLD_EXPRNODES_KEEP_ARTIFACTS: a copy of the six (eligible, synthetic) for pld-exprnodes-refit's own read.
+      if (const char* keep = std::getenv("PLD_EXPRNODES_KEEP_ARTIFACTS"); keep && *keep) {
+        const std::filesystem::path to = std::filesystem::path(keep) / truth.name;
+        std::filesystem::create_directories(to);
+        std::filesystem::copy(dir, to, std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
       }
       // A sitting the GPU-quiet guard refused after its measurement (REFUSED beside the artifacts) is refused by name.
       EXPECT_FALSE(calibration_sitting_refused(dir.string()));
