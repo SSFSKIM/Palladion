@@ -10,6 +10,7 @@
 
 #include "arms.h"
 #include "kinds.h"
+#include "palladion/graph/check/dispatch_timing.h"
 
 namespace palladion::graph::check {
 
@@ -23,6 +24,7 @@ std::uint32_t stage_reach(const RunStage& s) { return s.kind == "g.run.filter" ?
 
 Params stage_params(const RunStage& s, std::uint32_t seed) {
   if (s.kind == "g.run.filter") return {Value::u32(s.radius)};
+  if (s.kind == "g.run.rec") return {};
   // The pointwise ranges of the fusion arm's links (link_params reads the operation from the name's head).
   std::string as = s.kind.substr(std::string("g.run").size());
   as = "g" + as;
@@ -55,6 +57,8 @@ const std::vector<RunChain>& run_chains() {
       // by rows, and the frame's unit reads it whole.
       {"published", {{"g.run.filter", 1}, {"g.run.mad.h16.shared"}, {"g.run.filter", 2}, {"g.run.mad.f32"}}, true},
       {"cpu", {{"g.run.filter", 1}, {"g.run.cpu"}, {"g.run.filter", 1}, {"g.run.over.h16"}}},
+      // A stage reading a Records table made outside the run (g.rec.table): whole, from one slot, in every band.
+      {"records", {{"g.run.filter", 1}, {"g.run.rec"}, {"g.run.filter", 2}}},
   };
   return c;
 }
@@ -81,7 +85,15 @@ Run run_of(const RunChain& ch, std::string name, std::uint32_t width, std::uint3
     GraphBuilder b(reg);
     NodeRef last = b.add("g.source", {Value::u32(7)});
     std::uint32_t seed = 11;
-    for (const RunStage& s : ch.stages) last = b.add(s.kind, stage_params(s, seed++), {{Input::of(last)}});
+    for (const RunStage& s : ch.stages) {
+      if (s.kind == "g.run.rec") {
+        const std::array<float, 8> p = link_params("g.mad.f32", seed++);
+        const NodeRef table = b.add("g.rec.table", {Value::f32s(p)});
+        last = b.add(s.kind, {}, {{Input::of(last)}, {Input::of(table)}});
+        continue;
+      }
+      last = b.add(s.kind, stage_params(s, seed++), {{Input::of(last)}});
+    }
     b.picture(last);
     b.root(RootKind::Output, b.add("g.encode", {}, {{Input::of(last)}}));
     return b.build();
@@ -89,9 +101,9 @@ Run run_of(const RunChain& ch, std::string name, std::uint32_t width, std::uint3
   return r;
 }
 
-Exec runs_exec(const Exec& base, std::string* error) {
+Exec runs_exec(const Exec& base, std::string* error, std::uint64_t texel_ps) {
   Registry reg(*(base.registry ? base.registry : world()));
-  register_runs(reg);
+  register_runs(reg, texel_ps);
   Exec ex = base;
   ex.registry = reg.freeze();
   ex.pipelines = Pipelines::warm(*ex.registry, *base.device, base.pipelines.get(), error);
@@ -193,10 +205,75 @@ std::string run_structure(const Outcome& o, const RunChain& ch, const RunConfig&
   return {};
 }
 
+namespace {
+
+/// The time-cut arms' per-texel figure for the regional stages (PLACEHOLDER form, raised): 20 ns a texel, so the time
+/// rule cuts every regional stage at the arm's bound while g.source and g.encode (0.5 ns) stay whole.
+constexpr std::uint64_t kHeavyTexelPs = 20'000;
+
+/// The bound the time-cut arms run at: the smallest of dispatch_ns's sweep values at least twice the placeholder's
+/// estimate of a whole non-regional pass at this size (10 us + 0.5 ns a texel), so that only the raised stages are cut.
+std::uint64_t cut_bound_ns(std::uint32_t width, std::uint32_t height) {
+  const std::uint64_t whole = 10'000 + std::uint64_t(width) * height / 2;
+  for (const TuningField* f : world()->tuning_fields())
+    if (f->name == "dispatch_ns")
+      for (std::uint64_t v : f->sweep)
+        if (v >= 2 * whole) return v;
+  return 0;
+}
+
+/// The structure of a time-cut lowering: every stage of every run covers the raster once, no rectangle is taller than
+/// its stage's time rule, a band is no taller than any stage's, and some stage is cut (more than one band). With
+/// `alone`, every run is a run of one node.
+std::string cut_structure(const Outcome& o, std::uint32_t width, std::uint32_t height, bool alone) {
+  if (o.runs.empty()) return "nothing was cut";
+  bool cut = false;
+  for (std::size_t fi = 0; fi < o.runs.size(); ++fi) {
+    const RunFigure& f = o.runs[fi];
+    const std::string at = "run " + std::to_string(fi) + ": ";
+    if (alone && (!f.alone || f.stages != 1)) return at + "not a run of one node at band_bytes 0";
+    if (f.width != width || f.height != height) return at + "a run of another raster";
+    cut |= f.bands > 1;
+    for (std::size_t k = 0; k < f.rects.size(); ++k) {
+      if (f.covered[k] != std::uint64_t(width) * height)
+        return at + "stage " + std::to_string(k) + " covers " + std::to_string(f.covered[k]) + " pixels";
+      if (f.band_rows > f.cut_rows[k]) return at + "bands taller than stage " + std::to_string(k) + "'s time rule";
+      for (const RunFigure::Rect& r : f.rects[k])
+        if (r.height > f.cut_rows[k]) return at + "a rectangle of " + std::to_string(r.height) + " rows past the time rule";
+    }
+  }
+  return cut ? std::string() : "no run was cut into more than one band";
+}
+
+}  // namespace
+
+void runs_cut_arm(const Exec& ex, const Exec& heavy, const RunChain& ch, std::uint32_t w, std::uint32_t h,
+                  const std::vector<std::uint8_t>* oracle, const std::string& oracle_name) {
+  const std::uint64_t bound = cut_bound_ns(w, h);
+  ASSERT_NE(bound, 0u) << size_name(w, h) << ": no dispatch_ns sweep value bounds the whole non-regional passes";
+  for (const bool alone : {true, false}) {
+    std::vector<std::pair<std::string, std::uint64_t>> tuning{{"dispatch_ns", bound}};
+    if (alone) tuning.push_back({"band_bytes", 0});
+    const Run r = run_of(ch, "runs." + ch.name + "." + size_name(w, h) + (alone ? ".cut.alone" : ".cut.banded") +
+                                 ".dispatch" + std::to_string(bound),
+                         w, h, tuning);
+    const Outcome o = execute(heavy, r);
+    EXPECT_EQ(o.error, "") << r.name;
+    if (!o.error.empty()) continue;
+    EXPECT_EQ(cut_structure(o, w, h, alone), "") << r.name;
+    const std::vector<std::uint8_t>* cut = only_picture(o, r);
+    if (ex.kernels && oracle && cut) EXPECT_EQ(differing(*cut, *oracle), 0u) << r.name << " against " << oracle_name;
+  }
+}
+
 void runs_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes) {
   std::string error;
   const Exec ex = runs_exec(base, &error);
   ASSERT_TRUE(ex.pipelines) << error;
+  // The bound on one dispatch: the same kernels whose regional stages declare a raised estimate, so the time rule
+  // cuts them (runs_cut_arm), against the same oracle.
+  const Exec heavy = runs_exec(base, &error, kHeavyTexelPs);
+  ASSERT_TRUE(heavy.pipelines) << error;
   for (std::size_t si = 0; si < sizes.size(); ++si) {
     const auto [w, h] = sizes[si];
     bool sixty_four = false;
@@ -218,6 +295,7 @@ void runs_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::
         const std::vector<std::uint8_t>* banded = only_picture(o, r);
         if (ex.kernels && oracle && banded) EXPECT_EQ(differing(*banded, *oracle), 0u) << r.name << " against " << whole_run.name;
       }
+      runs_cut_arm(ex, heavy, ch, w, h, oracle, whole_run.name);
     }
     // The 64-band endpoint, wherever a band height gives exactly 64 bands of this raster.
     const std::uint32_t rows64 = (h + 63) / 64;
@@ -243,6 +321,41 @@ void runs_captures(const Exec& base, std::vector<std::vector<std::uint8_t>>* cap
       if (captures) captures->push_back(*b);
     }
   }
+}
+
+void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes) {
+  std::string error;
+  const Exec ex = runs_exec(base, &error);
+  ASSERT_TRUE(ex.pipelines) << error;
+  if (!ex.device->facts().timestamps) {
+    std::printf("timestamps against estimates: this device reports no timestamps; nothing compared\n");
+    return;
+  }
+  std::size_t compared = 0, unanswered = 0, bracketed = 0;
+  for (const auto [w, h] : sizes)
+    for (const RunChain& ch : run_chains()) {
+      Run r = run_of(ch, "estimates." + ch.name + "." + size_name(w, h), w, h, {{"band_bytes", 0}});
+      // Every dispatch on its own (dispatch_timing.h): a multi-pass node's passes, and a chunked one's chunks, each
+      // against its own estimate.
+      r.time_each_dispatch = true;
+      r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
+        const DispatchTimes t = dispatch_times(d, I.units[ui], rec, r.name);
+        for (const std::string& line : t.lines) std::printf("%s\n", line.c_str());
+        EXPECT_EQ(t.error, "");
+        for (const std::string& f : t.failures) ADD_FAILURE() << f;
+        compared += t.compared;
+        unanswered += t.unanswered;
+        bracketed += t.dispatches.size();
+      };
+      const Outcome o = execute(ex, r);
+      ASSERT_EQ(o.error, "") << r.name;
+    }
+  // Brackets left unanswered would leave the later dispatches uncompared: an error of the arm, not a pass.
+  if (unanswered)
+    ADD_FAILURE() << "the device did not answer " << unanswered << " of " << bracketed
+                  << " brackets; lower the dispatch count";
+  else
+    EXPECT_GT(compared, 0u) << "no dispatch was timed";
 }
 
 }  // namespace palladion::graph::check
