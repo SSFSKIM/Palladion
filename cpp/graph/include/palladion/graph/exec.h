@@ -251,8 +251,9 @@ struct SizeContext {
 struct Sizes {
   std::vector<std::uint64_t> slots;    // per own slot: its bytes (a Bytes slot; for one the GPU fills, its capacity)
   /// Per own Stream slot (else 0 or absent): what the frame's reservation holds for it, at least its bytes (more holds
-  /// room for a later graph of the frame, a retry's, to write more without growing). Absent or 0: its bytes. Below its
-  /// bytes the unit fails L5.reservation: the CPU writes the region before the graph is recorded.
+  /// room the frame's later graphs may take without growing; a retry's Stream slot is never written at other bytes
+  /// than the region of its key the frame holds, L5.stream). Absent or 0: its bytes. Below its bytes the unit fails
+  /// L5.reservation: the CPU writes the region before the graph is recorded.
   std::vector<std::uint64_t> reserve;
   /// Per own texture slot (absent, or {0, 0}): its extent; otherwise the node's raster.
   std::vector<std::array<std::uint32_t, 2>> extents;
@@ -262,6 +263,7 @@ struct Sizes {
   /// Non-empty: the node cannot be sized (a capacity past what one slot may hold with the smallest part); the frame
   /// fails by name.
   std::string error;
+  bool operator==(const Sizes&) const = default;
 };
 
 /// How many parts the lowering cuts a byte component of `bytes` into under `slot_bytes_limit` (0: no limit): parts of

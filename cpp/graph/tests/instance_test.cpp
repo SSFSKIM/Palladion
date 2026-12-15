@@ -437,6 +437,230 @@ TEST(Verdict, AnOverflowPrivateToTheFrameCarriesOnlyWhatWasWrittenBeforeIt) {
   EXPECT_EQ(run.frames[0], frame);
 }
 
+// ---- A continued unit's CPU work ---------------------------------------------------------------------------------
+
+/// three_segments with t.stack writing a Stream slot from the CPU: its calls counted, its slot's bytes set by `bytes`
+/// (read each time the stack is sized). The tail pool overflows in the first run, so its unit is retried with the
+/// stack made again.
+struct StreamRetry {
+  std::shared_ptr<std::atomic<std::uint32_t>> calls = std::make_shared<std::atomic<std::uint32_t>>(0);
+  std::shared_ptr<std::atomic<std::uint64_t>> size = std::make_shared<std::atomic<std::uint64_t>>(4096);
+  std::shared_ptr<std::atomic<std::uint64_t>> reserve = std::make_shared<std::atomic<std::uint64_t>>(8192);
+  ExecOptions options() const {
+    ExecOptions o;
+    o.replace = [calls = calls, size = size, reserve = reserve](const std::string& kind) -> std::optional<Implementation> {
+      if (kind != "t.stack") return std::nullopt;
+      Implementation i = impl("t.stack", "t.stack", "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+        Fragment f;
+        f.slots = {bytes("uniforms", gpu::Memory::Stream)};
+        f.passes = {pass("add", gpu::PassKind::Compute,
+                         {use(SlotRef::input(0, SlotRef::kStep), gpu::Access::Read, kC),
+                          use(SlotRef::own(0), gpu::Access::Read, kC), use(SlotRef::output(), gpu::Access::Write, kC, 0, true)},
+                         Axis::Step)};
+        f.cpu = true;
+        return f;
+      });
+      i.exec.sizes = [size, reserve](const SizeContext&) {
+        Sizes s;
+        s.slots = {size->load()};
+        s.reserve = {reserve->load()};  // room for the retry's larger size, so the frame need not grow for it
+        return s;
+      };
+      i.exec.cpu = [calls](const CpuContext& c) {
+        ++*calls;
+        if (!c.stream[0].empty()) std::memset(c.stream[0].data(), 0x5A, c.stream[0].size());
+      };
+      return i;
+    };
+    return o;
+  }
+};
+
+TEST(Prepare, AnUnchangedWorkOfAContinuedUnitMakesNoCpuCall) {
+  StreamRetry s;
+  World w(false, DeviceClass::VulkanCore, s.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const std::int64_t uniforms = slot_of(u, "t.stack#3.uniforms");
+  ASSERT_GE(uniforms, 0) << in.instance->print();
+  const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
+  ASSERT_EQ(second.segment, 1u);
+
+  Runner run(*w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 500));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  EXPECT_EQ(*s.calls, 1u);
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  const Unit& r = rt.instance->units[0];
+  ASSERT_EQ(r.continues, std::optional<std::uint32_t>(0));
+  ASSERT_GE(slot_of(r, "t.stack#3.uniforms"), 0) << rt.instance->print();  // the stack is made again
+
+  // The retry's stack reads the region the first run's CPU call wrote, on the same frame: no second call.
+  run.before = nullptr;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+  EXPECT_EQ(*s.calls, 1u);
+  const gpu::SlotDecl& d = u.graph.slots[std::size_t(uniforms)];
+  const std::span<std::byte> region = run.frames[0]->stream(d.key, d.bytes);
+  ASSERT_GE(region.size(), d.bytes);
+  EXPECT_TRUE(std::all_of(region.begin(), region.begin() + std::ptrdiff_t(d.bytes),
+                          [](std::byte b) { return b == std::byte{0x5A}; }));
+}
+
+TEST(Prepare, AContinuedUnitsStreamSlotOfAChangedSizeIsRefusedByName) {
+  StreamRetry s;
+  World w(false, DeviceClass::VulkanCore, s.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
+  Runner run(*w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 500));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(*s.calls, 1u);
+
+  *s.size = 8192;  // the retry sizes the stack's stream slot larger than the region the frame holds under its key
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  run.before = nullptr;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+  EXPECT_TRUE(again.empty());
+  EXPECT_NE(e.find("t.stack#3.uniforms"), std::string::npos) << e;
+  EXPECT_NE(e.find("4096"), std::string::npos) << e;
+  EXPECT_NE(e.find("8192"), std::string::npos) << e;
+  EXPECT_EQ(*s.calls, 1u);  // refused, not written
+}
+
+TEST(Prepare, AContinuedUnitsWorkHandedOtherSizesIsRunAgain) {
+  StreamRetry s;
+  World w(false, DeviceClass::VulkanCore, s.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
+  Runner run(*w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 500));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(*s.calls, 1u);
+
+  // Same key and bytes, but the work's sizes (what its CPU call is handed, a capacity it may upload among them) differ:
+  // the region is written again.
+  *s.reserve = 6144;
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  run.before = nullptr;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+  EXPECT_EQ(*s.calls, 2u);
+}
+
+TEST(Prepare, AContinuedUnitWhoseLastAttemptSubmittedNothingWritesAgain) {
+  StreamRetry s;
+  World w(false, DeviceClass::VulkanCore, s.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
+  Runner run(*w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 500));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(*s.calls, 1u);
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  EXPECT_FALSE(rt.instance->units[0].written.empty());
+
+  // The retry is prepared (its regions may be rewritten, by another work when its pick changed) and submits nothing:
+  // the next retry does not know which work's bytes its regions hold, so it writes them again.
+  run.before = nullptr;
+  const std::vector<UnitOutcome> second_out = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(second_out.size(), 1u) << e;
+  ASSERT_EQ(*s.calls, 1u);
+  std::vector<UnitOutcome> none = second_out;
+  for (SegmentOutcome& o : none[0]) o.submitted = false;
+  const Instantiated unsure = retry(*rt.instance, none, ctx);
+  ASSERT_TRUE(unsure.instance) << unsure.error;
+  EXPECT_TRUE(unsure.instance->units[0].written.empty());
+  const std::vector<UnitOutcome> again = run.run(*unsure.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+  EXPECT_EQ(*s.calls, 2u);
+}
+
+TEST(Prepare, AUnitThatDoesNotContinueWritesItsStreamSlots) {
+  StreamRetry s;
+  World w(false, DeviceClass::VulkanCore, s.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  // Two frames' instances of the same graph, neither a retry: each makes its own call into a region of its own frame.
+  for (std::uint32_t k = 1; k <= 2; ++k) {
+    const Instantiated in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    ASSERT_FALSE(in.instance->units[0].continues);
+    Runner run(*w.td);
+    std::string e;
+    const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+    ASSERT_EQ(out.size(), 1u) << e;
+    EXPECT_EQ(all_completed(out), "");
+    EXPECT_EQ(*s.calls, k);
+    const Unit& u = in.instance->units[0];
+    const std::int64_t uniforms = slot_of(u, "t.stack#3.uniforms");
+    ASSERT_GE(uniforms, 0);
+    const gpu::SlotDecl& d = u.graph.slots[std::size_t(uniforms)];
+    const std::span<std::byte> region = run.frames[0]->stream(d.key, d.bytes);
+    ASSERT_GE(region.size(), d.bytes);
+    EXPECT_EQ(region[0], std::byte{0x5A});
+    run.release();
+  }
+}
+
 TEST(Verdict, AProducersOverflowIsRejectedAndItsHostIsProducedAgain) {
   World w;
   const ResolvedPreset pr = w.preset();

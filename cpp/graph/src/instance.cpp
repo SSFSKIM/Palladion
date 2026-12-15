@@ -141,6 +141,7 @@ using PieceKey = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>;  // pr
 struct Carry {
   std::map<std::uint32_t, std::map<PieceKey, gpu::SlotDecl>> units;  // per unit identity
   std::map<std::uint32_t, std::uint32_t> continues;
+  std::map<std::uint32_t, std::map<std::uint32_t, StreamWrite>> written;  // per unit identity: Unit::written
   bool frame_done = false;
   std::map<CapacityId, std::uint64_t> demands;
 };
@@ -866,7 +867,10 @@ class Build {
       u.kind = want.id == kFrameUnit ? Unit::Kind::Frame : Unit::Kind::Producer;
       if (want.id != kFrameUnit) u.product = want.id;
       if (carry_)
-        if (auto it = carry_->continues.find(want.id); it != carry_->continues.end()) u.continues = it->second;
+        if (auto it = carry_->continues.find(want.id); it != carry_->continues.end()) {
+          u.continues = it->second;
+          if (auto w = carry_->written.find(want.id); w != carry_->written.end()) u.written = w->second;
+        }
       u.works = needed(want.id, want.starts);
       const std::string where = u.kind == Unit::Kind::Frame ? std::string("the frame's unit: ")
                                                             : "the unit of product " + std::to_string(want.id) + ": ";
@@ -1951,6 +1955,12 @@ std::string check_reads(const Instance& inst, std::uint32_t ui) {
   return {};
 }
 
+namespace {
+StreamWrite stream_write(const Work& w, std::uint64_t bytes) {
+  return {bytes, w.implementation, w.links, w.ids, w.shadow, w.sizes, w.frame};
+}
+}  // namespace
+
 bool prepare(const Instance& inst, std::uint32_t ui, gpu::Frame& frame, [[maybe_unused]] const InstanceContext& ctx,
              std::string* error) {
   const Unit& u = inst.units[ui];
@@ -1959,9 +1969,20 @@ bool prepare(const Instance& inst, std::uint32_t ui, gpu::Frame& frame, [[maybe_
     return false;
   }
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::span<std::byte>> regions;  // (work, template)
+  std::set<std::uint32_t> fresh;  // works with a Stream slot the units it continues did not leave written as it would
   for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
     const gpu::SlotDecl& d = u.graph.slots[s];
     if (d.own != gpu::Ownership::FrameLocal || d.kind != gpu::SlotKind::Bytes || d.memory != gpu::Memory::Stream) continue;
+    const auto was = u.continues ? u.written.find(d.key) : u.written.end();
+    if (was != u.written.end() && was->second.bytes != d.bytes) {
+      if (error)
+        *error = "L5.stream: " + (s < u.labels.slots.size() ? u.labels.slots[s] : std::to_string(s)) + " of " +
+                 std::to_string(d.bytes) + " bytes: the unit it continues left its region written at " +
+                 std::to_string(was->second.bytes) + " bytes on the frame, and a retry does not write it again";
+      return false;
+    }
+    if (was == u.written.end() || was->second != stream_write(inst.works[u.slots[s].index], d.bytes))
+      fresh.insert(u.slots[s].index);
     std::span<std::byte> r = frame.stream(d.key, d.bytes);
     if (r.size() < d.bytes) {
       if (error) *error = "the frame's reservation holds no stream region of " + std::to_string(d.bytes) + " bytes for " +
@@ -1973,6 +1994,7 @@ bool prepare(const Instance& inst, std::uint32_t ui, gpu::Frame& frame, [[maybe_
   for (std::uint32_t w : u.works) {
     const Work& work = inst.works[w];
     if (!work.fragment->cpu || !work.exec->cpu) continue;
+    if (u.continues && !fresh.contains(w)) continue;  // every region it fills is already written on the frame
     std::vector<std::span<std::byte>> stream(work.fragment->slots.size());
     for (std::uint32_t t = 0; t < stream.size(); ++t)
       if (auto it = regions.find({w, t}); it != regions.end()) stream[t] = it->second;
@@ -2130,6 +2152,19 @@ Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, 
       continue;
     }
     carry.continues[id] = ui;
+    // The stream regions the unit leaves written on its frame: what the units it continued left, and its own Stream
+    // slots once any of its segments was submitted (so prepare ran its CPU work). With none submitted, prepare may or
+    // may not have rewritten them, so neither writer is known: they are written again.
+    std::map<std::uint32_t, StreamWrite>& written = carry.written[id];
+    written = u.written;
+    const bool prepared =
+        std::any_of(outcomes[ui].begin(), outcomes[ui].end(), [](const SegmentOutcome& o) { return o.submitted; });
+    for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
+      const gpu::SlotDecl& d = u.graph.slots[s];
+      if (d.own != gpu::Ownership::FrameLocal || d.kind != gpu::SlotKind::Bytes || d.memory != gpu::Memory::Stream) continue;
+      if (prepared) written[d.key] = stream_write(prev.works[u.slots[s].index], d.bytes);
+      else written.erase(d.key);
+    }
     auto& kept = carry.units[id];
     for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
       const gpu::SlotDecl& d = u.graph.slots[s];
