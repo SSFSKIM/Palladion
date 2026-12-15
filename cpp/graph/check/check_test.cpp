@@ -513,6 +513,80 @@ TEST_P(Trace, TheLifetimeRunsRunUnderEveryFill) {
 // staging slots shared under reuse, a fill per lifetime) and its runs complete; its bytes are a GPU's.
 TEST_P(Trace, TheCutWriteArmRuns) { cut_write_arm(ex_); }
 
+// GraphCheck.Recycle's arm on the trace device: every gpu_subset() cell of the class plans, instantiates, records and
+// completes recycled and staged, recycling every view of the recycled run in one group in each attempt, and an
+// overflow cell is retried once. The trace device runs no kernel, so the hook writes what a view's resolve writes on a
+// GPU, by the same rule as its record callback (kinds.cpp, register_recycle): into the judged report, the view's
+// `demand` where it exceeds the records of the store bound to that resolve pass, else 0. The bytes are a GPU's.
+RecycleHook recycle_hook(gpu::trace::TraceDevice& td) {
+  return [&td](const Instance& I, std::uint32_t unit, std::uint32_t segment, gpu::Recording& rec, std::uint32_t) {
+    const Unit& u = I.units[unit];
+    for (const JudgedSegment& j : u.judged) {
+      if (j.segment != segment) continue;
+      // The store the work's resolve (its template 1) writes: its template use 0, y10.v1's fifth component.
+      std::uint64_t records = 0;
+      for (std::uint32_t p = 0; p < u.passes.size(); ++p) {
+        const PassSite& site = u.passes[p];
+        if (site.kind != PassSite::Kind::Work || site.work != j.work || site.tmpl != 1 || site.uses.empty()) continue;
+        for (std::uint32_t k : site.uses[0])
+          records = u.graph.slots[u.graph.uses[u.graph.passes[p].firstUse + k].slot].bytes / 64;
+      }
+      const std::uint32_t asked = I.works[j.work].nodes.front()->params[1].u;
+      const std::uint32_t demand = asked > records ? asked : 0;
+      for (std::uint32_t r : j.readbacks) {
+        std::span<std::byte> b = td.bytes(rec, r);
+        std::memset(b.data(), 0, b.size());
+        if (b.size() >= 4) std::memcpy(b.data(), &demand, 4);
+      }
+    }
+  };
+}
+TEST_P(Trace, TheRecycleArmRuns) { recycle_arm(ex_, recycle_hook(*td_)); }
+
+// The hook writes what the GPU's resolve writes, so a retry that did not grow the overflowing view's store overflows
+// again, as on a GPU: with the verdicts' demands dropped before each retry (the store stays 256 records for a demand of
+// 356), the cell's run never fits; with them, it fits at its second attempt.
+TEST_P(Trace, AnOverflowWhoseStoreDidNotGrowOverflowsAgain) {
+  std::string error;
+  const Exec ex = recycle_exec(ex_, true, &error);
+  ASSERT_TRUE(ex.pipelines) << error;
+  for (const recycle::GpuCase& g : recycle::gpu_subset()) {
+    if (g.cell.cls != GetParam() || g.overflow < 0) continue;
+    const Recycled grown = recycle_run(ex, g.cell, g.overflow, recycle_hook(*td_));
+    EXPECT_EQ(grown.error, "") << g.cell.name();
+    EXPECT_EQ(grown.recycling.size(), 2u) << g.cell.name();
+    const Recycled held = recycle_run(ex, g.cell, g.overflow, recycle_hook(*td_), [](std::vector<UnitOutcome>& o) {
+      for (UnitOutcome& u : o)
+        for (SegmentOutcome& s : u) s.verdict.count = 0;
+    });
+    EXPECT_NE(held.error.find("still overflowing"), std::string::npos)
+        << g.cell.name() << ": a retry on the store it overflowed fit (" << held.recycling.size() << " attempts) "
+        << held.error;
+  }
+}
+
+// The arm's negative control: with the recycled run's world declaring nothing, the arm fails, in every attempt of every
+// cell of the class (5 cells, 2 of them retried, on apple_tile; 4, 2 retried, on vulkan_core), by recycling's names and
+// nothing else.
+TEST_P(Trace, TheRecycleArmFailsWhenNothingIsRecycled) {
+  ::testing::TestPartResultArray failures;
+  {
+    ::testing::ScopedFakeTestPartResultReporter reporter(
+        ::testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &failures);
+    recycle_arm(ex_, recycle_hook(*td_), true);
+  }
+  std::size_t applied = 0, groups = 0;
+  for (int i = 0; i < failures.size(); ++i) {
+    const std::string m = failures.GetTestPartResult(i).message();
+    if (m.find("recycling did not apply") != std::string::npos) ++applied;
+    else if (m.find("recycling's groups") != std::string::npos) ++groups;
+    else ADD_FAILURE() << "another failure than recycling's: " << m;
+  }
+  const std::size_t attempts = GetParam() == gpu::DeviceClass::AppleTile ? 7 : 6;
+  EXPECT_EQ(applied, attempts);
+  EXPECT_EQ(groups, attempts);
+}
+
 // The pointwise kinds alone: nine runs among the acceptance runs// The pointwise kinds alone: nine runs among the acceptance runs (so the oracle and poison passes cross-check them),
 // each planned, run and captured, g.lerp.u8 and g.over.h16 among them. Their words against the model are a GPU's.
 TEST_P(Trace, ThePointwiseKindsAloneRunAmongTheAcceptanceRuns) {

@@ -35,7 +35,11 @@
 //     of their slots' dependencies: work that no judged point precedes first (so the segments a retry would carry come
 //     before a segment that can be judged to have overflowed), then (with stream_steps) ready unjudged Step accumulations, then
 //     on apple_tile the current encoder kind, then program order (canonical node order, production before shadow,
-//     fragment order). A judged work writes all its judged readbacks before another judged work's pass is taken.
+//     fragment order). A judged work writes all its judged readbacks before another judged work's pass is taken. In a
+//     recycled group (Recycling) no pass of a product's work is taken before every use of the group's previous product
+//     has been, and a reader in a run of one is emitted a step at a time (each template's bands before the next's), so
+//     the rule never meets the band order; a unit that cannot be ordered so declines the group by name and is ordered
+//     without it. `timed` with a declared product is refused by name (Defect): its program order bypasses the rule.
 //     With `timed`, program order, with a timestamp before and after each node's passes; with the test-only
 //     InstanceContext::time_each_dispatch, a timestamp before and after each dispatch instead.
 //     A segment ends after the last write of each judged point's
@@ -450,6 +454,19 @@ struct StreamWrite {
   bool operator==(const StreamWrite&) const = default;
 };
 
+/// What a unit did with the main products its works declare recyclable (Fragment::recyclable). A group is the declared
+/// products one work reads through one list port, in element order (a shutter's views, read by its fold a step at a
+/// time). A group is recycled when every product in it is private with that one reader, written whole first by its own
+/// work, neither it nor its reader fused or a stage of a run of several, and its reader not judged: L4 then takes no
+/// pass of a product's work before every use of the product before it in the group (L4's recycling rule), so that
+/// product is dead before the next is written, and reuse gives it that product's storage. Its slots are then never kept,
+/// so a retry carries nothing of them. Each declared product that is not recycled is named in `declined`, with why.
+struct Recycling {
+  std::uint32_t views = 0;   // declared products recycled
+  std::uint32_t groups = 0;  // the groups they are in
+  std::string declined;      // empty where every declared product was recycled; else each one that was not, and why
+};
+
 struct Unit {
   enum class Kind : std::uint8_t { Frame, Producer };
   Kind kind = Kind::Frame;
@@ -476,8 +493,11 @@ struct Unit {
   /// sharing its storage with such a slot; 2, the slot of a Write the time rule cut into chunks (CutAxis) that reuse
   /// shares with another lifetime (a later chunk's use is a ReadWrite only because of the cut, and the uncut Write
   /// could not have been bumped). Empty where no slot is either: the unit's callbacks record straight into the layer's
-  /// list and pay nothing.
+  /// list and pay nothing. A recycled product's slot (Fragment::recyclable) counts as a declared one: 1.
   std::vector<std::uint8_t> no_header;
+  /// The products its works declare recyclable: how many it recycled, or why not (Recycling). Printed only where a work
+  /// of the unit declares one, so it moves no instance's print that declares nothing.
+  Recycling recycling;
 };
 
 /// The resolver's answer for a product of the plan, as this instance took it. Every product the plan stores Shared that
