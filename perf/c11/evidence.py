@@ -49,7 +49,9 @@ def _cases(cases):
         require(c["method"] in ("wall", "whole-node", "bracket", "slope"), "unknown method")
         if c["endpoint"] in ("file", "sheet", "pick", "master") or c["suite"] in ("revision", "production"):
             require(c["method"] == "wall", "delivery requires wall time")
-        require(all(_positive(c[k]) for k in ("frames", "steps", "budget_bytes")), "invalid workload counts")
+        require(all(_positive(c[k]) for k in ("frames", "steps")), "invalid workload counts")
+        require(_positive(c.get("budget_bytes")) or
+                (c.get("budget") == "engine-default" and "budget_bytes" not in c), "missing budget")
         require(len(c["extent"]) == 2 and all(map(_positive, c["extent"])), "invalid extent")
 
 
@@ -125,6 +127,10 @@ def _metric(row):
 
 def _stats(rows):
     counters = {}
+    if all("first_ns" in r for r in rows):
+        require(all(_positive(r["first_ns"]) for r in rows), "invalid first-file interval")
+        counters["first_ns_median"] = median(r["first_ns"] for r in rows)
+        counters["two_files_ns_median"] = median(r["first_ns"] + r["wall_ns"] for r in rows)
     for field in ("pick_ns", "sheet_ns"):
         if all(field in r for r in rows):
             values = sorted(t for r in rows for t in r[field])

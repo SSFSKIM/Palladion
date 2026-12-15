@@ -7,8 +7,10 @@ import sys
 from pathlib import Path
 from statistics import median
 
+import delivery
 import evidence
 import history
+import revision
 from pressure import pressure
 
 DESIGN = Path(__file__).resolve().parents[2] / "docs/doperpowers/specs/2026-12-11-below-package-design.md"
@@ -99,6 +101,18 @@ def main():
     links.add_argument("steps", type=int)
     links.add_argument("--arms", nargs=2, required=True)
     links.add_argument("--seeds", type=int, default=12)
+    check = commands.add_parser("verify-file", help="decode a scene.py --encode output directory")
+    check.add_argument("directory", type=Path)
+    pilot = commands.add_parser("revision-spec", help="emit a paired first-file and revision experiment")
+    pilot.add_argument("host", choices=("mini", "palladion-l4"))
+    pilot.add_argument("workload", choices=revision.EDITS)
+    pilot.add_argument("preset", choices=revision.PRESETS)
+    run = commands.add_parser("revision-run", help="booked GPU hold only; capture both files per take")
+    run.add_argument("--hold", required=True)
+    run.add_argument("--max-load", required=True, type=float)
+    collect = commands.add_parser("revision-collect", help="verify completed files outside the timed hold")
+    for sub in (run, collect):
+        sub.add_argument("directory", type=Path)
     args = p.parse_args()
     try:
         status = 0
@@ -112,6 +126,24 @@ def main():
             with (args.directory / "plan.json").open("x") as f:
                 json.dump(plan, f, indent=2, allow_nan=False)
                 f.write("\n")
+        elif args.command == "verify-file":
+            result = delivery.verify(args.directory)
+        elif args.command == "revision-spec":
+            result = revision.spec(args.host, args.workload, args.preset)
+        elif args.command in ("revision-run", "revision-collect"):
+            directory = args.directory.resolve()
+            plan = parse((directory / "plan.json").read_text())
+            captures = directory / "captures"
+            pin = evidence.digest(plan)
+            if args.command == "revision-run":
+                revision.run(plan, captures, args.hold, args.max_load)
+            else:
+                evidence.require((captures / "complete").read_text().strip() == pin, "unfinished experiment")
+                rows = revision.collect(plan, captures)
+                with (directory / "observations.jsonl").open("x") as f:
+                    for row in rows:
+                        f.write(json.dumps(row, allow_nan=False) + "\n")
+            result = dict(jobs=len(plan["jobs"]), plan_sha256=pin)
         elif args.command == "report":
             result = _report(args.directory)
             status = int(args.strict and bool(result["gaps"]))
