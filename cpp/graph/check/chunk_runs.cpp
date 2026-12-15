@@ -10,7 +10,8 @@
 
 namespace palladion::graph::check {
 
-ChunkKernels chunk_kernels(const Exec& base, const RunStage& stage, std::uint32_t max_chunks, std::string* error) {
+ChunkKernels chunk_kernels(const Exec& base, const RunStage& stage, std::uint32_t max_chunks, std::string* error,
+                           RunCosts costs) {
   ChunkKernels k;
   k.stage = stage;
   k.max_chunks = std::max<std::uint32_t>(max_chunks, 1);
@@ -19,7 +20,7 @@ ChunkKernels chunk_kernels(const Exec& base, const RunStage& stage, std::uint32_
   // 500 ps) at max_chunks, so the bound that holds one chunk holds g.source and g.encode whole.
   const std::uint64_t whole_ps = placeholder_cost().counts.at(0).second;
   k.texel_ps = (2 * std::uint64_t(k.max_chunks) * whole_ps + k.taps - 1) / k.taps;
-  k.exec = runs_exec(base, error, k.texel_ps);
+  k.exec = runs_exec(base, error, k.texel_ps, costs);
   return k;
 }
 
@@ -54,11 +55,16 @@ Run chunk_run(const ChunkKernels& k, const ChunkRun& c, const std::string& name,
   if (b == ChunkBrackets::Once) tuning.push_back({"timed", 1});
   r = run_of(RunChain{name, {k.stage}}, name, c.width, c.height(), std::move(tuning));
   r.time_each_dispatch = b == ChunkBrackets::Each;
+  r.time_each_pass = b == ChunkBrackets::PerPass;
   return r;
 }
 
+RunGranularity granularity_of(ChunkBrackets b) { return b == ChunkBrackets::PerPass ? RunGranularity::Pass : RunGranularity::Node; }
+
 std::string chunk_structure(const Outcome& o, const ChunkRun& c) {
   if (o.units != 1) return std::to_string(o.units) + " units, not one";
+  // One chunk: the stage whole, which the time rule does not cut, so no run of one node is lowered.
+  if (c.chunks == 1 && o.runs.empty()) return o.time_cuts ? "a cut where the stage is whole" : "";
   if (o.runs.size() != 1) return std::to_string(o.runs.size()) + " runs, not the stage alone";
   const RunFigure& f = o.runs[0];
   if (!f.alone || f.stages != 1) return "the stage is not a run of one node";

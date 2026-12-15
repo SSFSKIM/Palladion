@@ -13,6 +13,7 @@
 
 #include "arms.h"
 #include "harness.h"
+#include "palladion/graph/check/dispatch_timing.h"
 
 namespace palladion::graph::check {
 
@@ -26,7 +27,9 @@ struct ChunkKernels {
   std::uint64_t taps = 1;        // per pixel: filter_taps(radius) for the filter, 1 for a pointwise stage
   std::uint64_t texel_ps = 0;    // the stage's placeholder figure a tap
 };
-ChunkKernels chunk_kernels(const Exec& base, const RunStage& stage, std::uint32_t max_chunks, std::string* error);
+/// `costs`: how the stage is priced (kinds.h, RunCosts); the calibration sweep's form is RunCosts::Sweep.
+ChunkKernels chunk_kernels(const Exec& base, const RunStage& stage, std::uint32_t max_chunks, std::string* error,
+                           RunCosts costs = RunCosts::Taps);
 
 /// One chunk run's shape: `chunks` dispatches of `width` x `rows` each; the raster is width x (chunks * rows).
 struct ChunkRun {
@@ -42,12 +45,17 @@ std::uint64_t chunk_bound_ns(const ChunkKernels& k, std::uint32_t width, std::ui
 std::uint32_t chunk_rows_ceiling(const ChunkKernels& k, std::uint32_t width);
 
 enum class ChunkBrackets : std::uint8_t {
-  Each,  // InstanceContext::time_each_dispatch: a timestamp pair around every dispatch
-  Once,  // tuning `timed`: one pair around each node's passes, so around the K chunks together
+  Each,     // InstanceContext::time_each_dispatch: a timestamp pair around every dispatch
+  Once,     // tuning `timed`: one pair around each node's passes, so around the K chunks together
+  PerPass,  // InstanceContext::time_each_pass: one pair around each pass template's chunks (the stage has one)
 };
+/// The granularity run_times reads a chunk run at: Once is RunGranularity::Node, PerPass ::Pass (Each is read by
+/// dispatch_times, not as runs; Node for it).
+RunGranularity granularity_of(ChunkBrackets b);
 /// The run (null build, with `error`, when the chunk count is above max_chunks or the bound above the ceiling).
 Run chunk_run(const ChunkKernels& k, const ChunkRun& c, const std::string& name, ChunkBrackets b, std::string* error);
-/// "" when the instance cut the stage into exactly c.chunks full-width dispatches of c.rows rows, in one unit.
+/// "" when the instance cut the stage into exactly c.chunks full-width dispatches of c.rows rows, in one unit (for one
+/// chunk, the stage whole: no run and no time cut).
 std::string chunk_structure(const Outcome& o, const ChunkRun& c);
 
 /// Per pass of a unit: its segment (one submission each) and, for a Timestamp pass, its ordinal among that segment's

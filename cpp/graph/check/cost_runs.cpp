@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "arms.h"
+#include "calibrate_filter.h"
 #include "stamp_gaps.h"
 #include "palladion/gpu/testkit.h"
 
@@ -179,6 +180,27 @@ TEST(GraphCost, StampGaps) {
     std::printf("stampgaps device executor=%s %s\n", testkit::executor().c_str(), testkit::validationTag(*d).c_str());
     gpu::Device* dev = d.get();
     stamp_gaps_arm(*base, cfg, [dev](gpu::Serial s) { return testkit::commitTimes(*dev, s); });
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// The test filter's calibration sweep (calibrate_filter.h), stamp-free: selected only by its exact filter
+// (cpp/graph/check/run_calibrate_filter.sh, the on-demand job graph-cost-calibrate-filter on the mini), never by
+// graph-cost's or graph-check's launches. Unvalidated it is the measurement and prints both fits; validated it runs the
+// same integrity checks and says it is not one. It writes no Cost: the coordinator names the run kinds.cpp takes.
+TEST(GraphCost, CalibrateFilter) {
+  if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  PLD_GPU_OPEN(d, testkit::options());
+  {
+    std::string e;
+    const std::optional<Exec> base = make_exec(*d, true, {}, &e);
+    ASSERT_TRUE(base) << e;
+    CalibrateFilterConfig cfg;
+    if (const char* id = std::getenv("PALLADION_GATE_RUN_ID"); id && *id) cfg.run_id = id;
+    std::printf("calibrate-filter device executor=%s %s\n", testkit::executor().c_str(), testkit::validationTag(*d).c_str());
+    const CalibrateFilterResult r = calibrate_filter_arm(*base, cfg);
+    EXPECT_EQ(r.points.size(), std::size_t(cfg.passes) * cfg.radii.size() *
+                                   (cfg.growing.size() * cfg.growing_k.size() + cfg.split.size() * cfg.split_k.size()));
   }
   EXPECT_TRUE(testkit::noErrors(*d));
 }

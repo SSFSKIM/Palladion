@@ -37,7 +37,7 @@ tests+=(GraphCostMsl.W GraphCostOffline.L)
 [ "${STUB_LIST-}" = nomemory ] || tests+=(GraphCostMemory.F GraphCostMemory.C GraphCostMemory.B)
 [ "${STUB_LIST-}" = noruns ] || tests+=(Sizes/GraphCostRuns.R/2560x1440 Sizes/GraphCostRuns.R/3840x2160)
 [ "${STUB_LIST-}" = nojudge ] || tests+=(GraphCost.TimestampsAgainstEstimates)
-tests+=(GraphCost.StampGaps)  # listed by the binary, launched by no cost launch (want_ran below)
+tests+=(GraphCost.StampGaps GraphCost.CalibrateFilter)  # listed by the binary, launched by no cost launch (want_ran below)
 matching() {  # the tests a gtest filter selects
   local IFS=: p t
   for t in "${tests[@]}"; do for p in $1; do [[ "$t" == $p ]] && { echo "$t"; break; }; done; done
@@ -114,7 +114,7 @@ while read -r t; do
     [ "${PALLADION_GRAPH_COST_LAUNCH-}" = first ] && r="  FAILED  "
   [ -n "${MTL_SHADER_CACHE_SIZE-}" ] && [ "${STUB_PROBE_FAIL-}" = 1 ] && r="  FAILED  "
   case "$t" in
-    Sizes/*|GraphCostMemory.*|GraphCost.TimestampsAgainstEstimates|GraphCost.StampGaps) ;;
+    Sizes/*|GraphCostMemory.*|GraphCost.TimestampsAgainstEstimates|GraphCost.StampGaps|GraphCost.CalibrateFilter) ;;
     GraphCostMsl.W)
       if [ -n "${PALLADION_GRAPH_COST_MSL_DIR-}" ]; then
         k=12; [ "${STUB_WRITER-}" = short ] && k=11
@@ -228,15 +228,19 @@ cost() { rm -rf "$tmp/out"; "${clean[@]}" TMPDIR="$tmp" "$@" bash "$script" cost
 
 # 1. N3's jobs are graph-check and graph-cost, and linux is a host of neither (graph-check's until the lock defines
 #    the extra; graph-cost's never, a CPU driver's cost being no GPU's).
-[ "$(grep '^name = ' "$jobs" | tr '\n' ' ')" = 'name = "graph-check" name = "graph-cost" name = "graph-cost-stamp-gaps" ' ] || fail "n3.toml's jobs"
+[ "$(grep '^name = ' "$jobs" | tr '\n' ' ')" = 'name = "graph-check" name = "graph-cost" name = "graph-cost-stamp-gaps" name = "graph-cost-calibrate-filter" ' ] || fail "n3.toml's jobs"
 for j in graph-check graph-cost; do
   hosts="$(awk -v j="name = \"$j\"" '$0==j{f=1} f&&/^hosts/{print; exit}' "$jobs")"
   [ "$hosts" = 'hosts = ["mac", "l4"]' ] || fail "$j's hosts: $hosts"
 done
 #    graph-cost-stamp-gaps: the mini alone, timed, in no group, and its one filter GraphCost.StampGaps (run_stamp_gaps.sh).
-sg="$(awk '/^name = "graph-cost-stamp-gaps"/{f=1} f' "$jobs")"
+sg="$(awk '/^\[\[job\]\]/{f=0} /^name = "graph-cost-stamp-gaps"/{f=1} f' "$jobs")"
 [[ "$(grep '^hosts' <<<"$sg")" == 'hosts = ["mini"]' && "$sg" == *"timed = true"* && "$sg" != *groups* ]] || fail "graph-cost-stamp-gaps: $sg"
 grep -qx "filter='GraphCost.StampGaps'" "$here/run_stamp_gaps.sh" || fail "run_stamp_gaps.sh's filter"
+#    graph-cost-calibrate-filter: the same, with its one filter GraphCost.CalibrateFilter (run_calibrate_filter.sh).
+cf="$(awk '/^\[\[job\]\]/{f=0} /^name = "graph-cost-calibrate-filter"/{f=1} f' "$jobs")"
+[[ "$(grep '^hosts' <<<"$cf")" == 'hosts = ["mini"]' && "$cf" == *"timed = true"* && "$cf" != *groups* ]] || fail "graph-cost-calibrate-filter: $cf"
+grep -qx "filter='GraphCost.CalibrateFilter'" "$here/run_calibrate_filter.sh" || fail "run_calibrate_filter.sh's filter"
 pass
 
 # 2. The test's own environment holds the gate's role (its unit jobs on linux): an unset-role run still takes the
@@ -913,5 +917,29 @@ if o="$(sg STUB_SG=skip)"; then fail "a skipped StampGaps passed: $o"; fi
 [[ "$o" == *"GraphCost.StampGaps did not pass"* ]] || fail "a skip: $o"; pass
 if o="$(sg STUB_SG=notmeasured)"; then fail "a validated StampGaps passed: $o"; fi
 [[ "$o" == *"not a measurement"* ]] || fail "not a measurement: $o"; pass
+
+# run_calibrate_filter.sh (the job graph-cost-calibrate-filter): the same quiet checks inside the lock; quiet, it runs
+# the binary unvalidated on GraphCost.CalibrateFilter alone, and fails a skip and a "not a measurement".
+cat > "$sgd/cbin" <<'R'
+#!/usr/bin/env bash
+echo "ran $* novalidation=${PALLADION_GPU_NO_VALIDATION-unset} cost=${PALLADION_GRAPH_COST-unset} require=${PALLADION_REQUIRE_GPU-unset} mtl=${MTL_DEBUG_LAYER-unset} gtest=${GTEST_FILTER-unset}"
+[ "${STUB_CF-}" = notmeasured ] && echo "calibrate-filter: not a measurement (the device validates)"
+echo "calibrate-filter point shape=grow.1920x16.r1 growing=1 radius=1 width=1920 rows=16 chunks=4 pass=0 median_ps=9000"
+if [ "${STUB_CF-}" = skip ]; then echo "[  SKIPPED ] GraphCost.CalibrateFilter (0 ms)"; else echo "[       OK ] GraphCost.CalibrateFilter (5 ms)"; fi
+R
+chmod +x "$sgd/cbin"
+cfr() { rm -rf "$sgd/out"; "${clean[@]}" TMPDIR="$tmp" PATH="$sgd/path:$PATH" PLD_MEASURE="$tmp/measure" MTL_DEBUG_LAYER=1 \
+        GTEST_FILTER='*' "$@" bash "$here/run_calibrate_filter.sh" "$sgd/cbin" "$sgd/out" 2>&1; }
+o="$(cfr)" || fail "a quiet calibrate-filter run: $o"
+[[ "$o" == *"measure: locked"*"quiet: one-minute load 1.50"*"ran --gtest_filter=GraphCost.CalibrateFilter novalidation=1 cost=1 require=1 mtl=unset gtest=unset"*"1 calibrate-filter points"* ]] \
+  || fail "a quiet calibrate-filter run: $o"; pass
+rc=0; o="$(cfr STUB_LOAD=4.00 PLD_CALIBRATE_LOAD_WAIT=0)" || rc=$?
+[[ "$rc" = 75 && "$o" == *"refused: one-minute load 4.00"* && "$o" != *"ran "* ]] || fail "calibrate-filter at a load of 4: $rc $o"; pass
+rc=0; o="$(cfr STUB_PROCS='tart run ci-macos-vm --no-graphics')" || rc=$?
+[[ "$rc" = 75 && "$o" == *"refused: a CI VM"* && "$o" != *"ran "* ]] || fail "calibrate-filter beside a CI VM: $rc $o"; pass
+if o="$(cfr STUB_CF=skip)"; then fail "a skipped CalibrateFilter passed: $o"; fi
+[[ "$o" == *"GraphCost.CalibrateFilter did not pass"* ]] || fail "a calibrate-filter skip: $o"; pass
+if o="$(cfr STUB_CF=notmeasured)"; then fail "a validated CalibrateFilter passed: $o"; fi
+[[ "$o" == *"not a measurement"* ]] || fail "calibrate-filter not a measurement: $o"; pass
 
 echo "run_graph_check.sh: $n cases pass"

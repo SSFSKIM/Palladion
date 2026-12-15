@@ -22,6 +22,7 @@
 #include "palladion/graph/check/dispatch_timing.h"
 #include "exact.h"
 #include "salt.h"
+#include "calibrate_filter.h"
 #include "stamp_gaps.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/shaders/pld_graph_cost_salt_shaders.h"
@@ -312,6 +313,38 @@ TEST_P(Trace, UnansweredBracketsFailTheTimestampArm) {
   td_->timestampChecks(false, true);
   EXPECT_NONFATAL_FAILURE(timestamps_arm(ex_, {{200, 150}}), "brackets; lower the dispatch count");
   td_->timestampChecks(false, false);
+}
+// GraphCost.CalibrateFilter's arm on the trace device, a small sweep: every point measured (none refused), 1 + 7
+// executions each with its empty bracket, its run of K chunks of one recorded dispatch each; both fits refuse the
+// trace device's timings as ineligible, and the arm says it is not a measurement.
+TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
+  CalibrateFilterConfig cfg;
+  cfg.radii = {1, 2};
+  cfg.growing = {{64, 2}};
+  cfg.growing_k = {1, 3};
+  cfg.split = {{96, 12}};
+  cfg.split_k = {2, 4};
+  ::testing::internal::CaptureStdout();
+  const CalibrateFilterResult r = calibrate_filter_arm(ex_, cfg);
+  const std::string out = ::testing::internal::GetCapturedStdout();
+  EXPECT_FALSE(r.measured);
+  EXPECT_NE(out.find("calibrate-filter: not a measurement (the trace device)"), std::string::npos) << out.substr(0, 400);
+  ASSERT_EQ(r.points.size(), 2u * 2u * (2u + 2u));
+  for (const SweepPoint& p : r.points) {
+    EXPECT_EQ(p.refusal, "") << p.shape;
+    EXPECT_EQ(p.samples_ns.size(), kTimingRepeats) << p.shape;
+    EXPECT_EQ(p.chunk_dispatches, std::vector<std::uint32_t>(p.chunks, 1)) << p.shape;
+    EXPECT_EQ(p.median_ps, std::optional<std::uint64_t>(std::uint64_t(p.chunks + 1) * 1000)) << p.shape << ": K chunks in one bracket";
+    EXPECT_EQ(p.empty_median_ps, std::optional<std::uint64_t>(1000)) << p.shape;
+    ASSERT_EQ(p.columns.size(), 4u) << "fixed, unit, taps and the sweep form's texels";
+    EXPECT_EQ(p.columns[0].second, p.chunks);
+    EXPECT_EQ(p.columns[3].first, "texels");
+  }
+  ASSERT_EQ(r.fits.size(), 2u);
+  for (const auto& [name, c] : r.fits) {
+    EXPECT_TRUE(c.refused) << name;
+    EXPECT_NE(c.refusal.find("ineligible timings"), std::string::npos) << c.refusal;
+  }
 }
 // GraphCost.StampGaps's arm on the trace device (no commit times there): every chain cut into K chunks of one recording,
 // every bracket answered, the stamp-free chain's K chunks inside one bracket; and its lines' fixed form.
