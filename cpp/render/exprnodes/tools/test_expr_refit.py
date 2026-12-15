@@ -8,6 +8,7 @@ import json
 import math
 import pathlib
 
+import numpy as np
 import pytest
 
 spec = importlib.util.spec_from_file_location("expr_refit", pathlib.Path(__file__).with_name("expr_refit.py"))
@@ -37,14 +38,17 @@ def line(ev, p, pt, k, sweep, chunk, median, eligible=True, n=7):
                        "estimate_ps": 0, "samples_ps": samples, "n": n, "median_ps": median})
 
 
-def log(slack=lambda i: 0.0, **kw):
-    out, i = [], 0
-    for ev, p, pt, sweep in itertools.product(TRUE, (0, 1, 2), POINTS, (0, 1)):
+def log(slack=lambda i: 0.0, true=None, points=None, **kw):
+    true, points = true or TRUE, points or POINTS
+    out, i, keys = [], 0, 0
+    for ev, p, pt, sweep in itertools.product(true, (0, 1, 2), points, (0, 1)):
         for chunk, k in enumerate(pt[5]):
             r = {"pass": p, "k": k, "operations": pt[3], "seam_words": pt[4], "steps": pt[2], "u": pt[0], "v": pt[1]}
-            exact = sum(c * x for c, x in zip(TRUE[ev][p], refit_mod.columns(r)))
+            exact = sum(c * x for c, x in zip(true[ev][p], refit_mod.columns(r)))
             out.append(line(ev, p, pt, k, sweep, chunk, exact * (1 - slack(i)), **kw))
+            keys += sweep == 0
             i += 1
+    out.append(json.dumps({"sweep_manifest_keys": keys, "points": len(points)}))
     return out
 
 
@@ -100,3 +104,98 @@ def test_the_depth_is_charged_once_a_chunk():
     r = {"pass": 0, "k": 35, "operations": 5010, "seam_words": 4, "steps": 1, "u": 128, "v": 128}
     assert refit_mod.columns(r)[3] == 5010
     assert refit_mod.columns(dict(r, k=1))[3] == 5010
+
+
+def test_the_scripts_estimate_is_the_runtimes():
+    cases = pathlib.Path(__file__).with_name("estimate_cases.txt").read_text().splitlines()
+    n = 0
+    for c in cases:
+        if not c or c.startswith("#"):
+            continue
+        p, u, v, st, s, ops, d, g, op, lat, sc, k, expected = map(int, c.split())
+        row = {"dispatch_ps": [d] * 3, "group_ps": [g] * 3, "operation_ps": op, "latency_ps": lat, "scan_ps": sc}
+        r = {"pass": p, "u": u, "v": v, "steps": st, "seam_words": s, "operations": ops, "k": k}
+        assert refit_mod.estimate(row, r) == expected, c
+        n += 1
+    assert n > 100
+
+
+def without(lines, pred):
+    return [x for x in lines if not (x.startswith('{"sweep_raw"') and pred(json.loads(x)))]
+
+
+def test_an_incomplete_sweep_is_refused():
+    lines = log()
+    with pytest.raises(refit_mod.Refused, match="at least two"):
+        refit_mod.read(without(lines, lambda r: r["sweep"] == 1))
+    with pytest.raises(refit_mod.Refused, match="differ"):
+        refit_mod.read(without(lines, lambda r: r["sweep"] == 1 and r["pass"] == 2 and r["chunk"] == 1))
+    # a key missing from both sweeps: only the producer's count shows it
+    with pytest.raises(refit_mod.Refused, match="manifest"):
+        refit_mod.read(without(lines, lambda r: r["pass"] == 2 and r["chunk"] == 1 and r["evaluator"] == "tape"))
+    with pytest.raises(refit_mod.Refused, match="twice"):
+        refit_mod.read(lines + [next(x for x in lines if x.startswith('{"sweep_raw"'))])
+    with pytest.raises(refit_mod.Refused, match="sweep_manifest_keys"):
+        refit_mod.read([x for x in lines if not x.startswith('{"sweep_manifest_keys"')])
+
+
+def test_a_median_that_is_not_its_samples_is_refused():
+    lines = log()
+    r = json.loads(lines[0])
+    r["median_ps"] = 0
+    with pytest.raises(refit_mod.Refused, match="logged median"):
+        refit_mod.read([json.dumps(r)] + lines[1:])
+
+
+def test_a_small_price_on_a_large_count_is_kept(monkeypatch):
+    # The solver's 0.000743 ps a sample-operation, over billions of operations, is milliseconds: the rounding keeps it
+    # (as 1 ps) because dropping it would leave medians uncovered; a tiny price that covers nothing is dropped.
+    true = {"kernel": {0: [0, 0, 0.000743, 0], 1: [100_000, 16_000], 2: [10_000, 8_000, 2_000]}}
+    points = [(128, 128, 1, 800_000, 4, [4, 9, 65, 100])]
+    lines = log(true=true, points=points)
+    real = refit_mod.envelope
+    monkeypatch.setattr(refit_mod, "envelope",
+                        lambda X, y: np.array([0.0, 0.0, 0.000743, 0.0004]) if X.shape[1] == 4 else real(X, y))
+    row = refit_mod.refit(refit_mod.read(lines))["kernel"]
+    assert row["operation_ps"] == 1
+    assert row["latency_ps"] == 0
+
+
+def test_a_row_that_misses_a_median_is_refused(monkeypatch):
+    lines = log()
+    real = refit_mod.envelope
+    monkeypatch.setattr(refit_mod, "envelope", lambda X, y: real(X, y) * 0.5)
+    with pytest.raises(refit_mod.Refused, match="under the median"):
+        refit_mod.refit(refit_mod.read(lines))
+
+
+def brute_minimum(X, y):
+    """The least summed estimate over every vertex of {c >= 0, X c >= y}: an independent solve of the envelope's LP."""
+    n = X.shape[1]
+    A = np.vstack([X, np.eye(n)])
+    b = np.concatenate([y, np.zeros(n)])
+    best = None
+    for rows in itertools.combinations(range(len(A)), n):
+        M = A[list(rows)]
+        if abs(np.linalg.det(M)) < 1e-12:
+            continue
+        c = np.linalg.solve(M, b[list(rows)])
+        if np.all(c >= -1e-9) and np.all(X @ c >= y * (1 - 1e-9) - 1e-9):
+            v = float((X @ c).sum())
+            best = v if best is None else min(best, v)
+    return best
+
+
+def test_the_envelope_is_the_tightest():
+    rng = np.random.default_rng(7)
+    k = rng.integers(1, 200, 16).astype(float)
+    w = rng.integers(1, 5000, 16).astype(float) * k
+    X = np.stack([np.full(16, 3.0), k, w], 1)
+    y = X @ np.array([20_000.0, 9_000.0, 40.0]) * (1 + rng.uniform(0, 0.4, 16))  # noisy medians
+    env = refit_mod.envelope(X, y)
+    best = brute_minimum(X, y)
+    assert float((X @ env).sum()) == pytest.approx(best, rel=1e-6)
+    # a merely feasible envelope (least squares raised to cover the largest residual) is not the tightest
+    ls = np.linalg.lstsq(X, y, rcond=None)[0]
+    ls = ls * max(y / (X @ ls))
+    assert float((X @ ls).sum()) > best * 1.01

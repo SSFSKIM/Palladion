@@ -11,8 +11,13 @@ every term. Columns, as N3's lowering charges a chunk of k units (min(total, k x
   every pass:   fixed x the declared dispatches (kDispatches: 3, 6, 6), unit x k;
   evaluate:     kEvaluations, min(samples x steps x ops, k x 64 x ops); kDepth, ops (total = worst: once a chunk);
   flags:        kSeamScan, min(seam words x steps x 64 x seam words, k x 64 x seam words).
-A loop term (operations, depth, scan) that comes out at 0 leaves its pass Provisional. Refuses a log with an ineligible
-line (a trace device's or a validated run's timings) or a key judged on other than 7 samples. Prints one JSON row per
+A loop term (operations, depth, scan) that comes out at 0 leaves its pass Provisional. Every positive term is rounded up
+after the headroom; a term under a thousandth of a picosecond is dropped only where the row still covers every median.
+The integer row is then checked, through estimate() (cost.cpp's estimate_ps, mirrored; estimate_cases.txt pins the two,
+checked by cost_test.cpp and test_expr_refit.py), against every key's median; a row that misses one is refused.
+Refuses: an ineligible line (a trace device's or a validated run's timings); a key on other than 7 samples, or whose
+logged median is not its samples' (the middle of the 7); fewer than two sweeps, sweeps whose (evaluator, point, pass,
+chunk) keys differ or repeat, or a key count other than the producer's sweep_manifest_keys. Prints one JSON row per
 evaluator, in cost.h's Coefficients fields, and per pass the keys that bind the envelope.
 
 Not part of any gate job; its test is test_expr_refit.py beside it (python3 -m pytest cpp/render/exprnodes/tools).
@@ -36,19 +41,49 @@ class Refused(Exception):
     pass
 
 
+def median7(samples):
+    """N3's median of a key's 7 judged samples: the middle one."""
+    return sorted(samples)[len(samples) // 2]
+
+
 def read(lines):
-    rows = []
+    rows, manifest = [], None
     for line in lines:
+        if line.startswith('{"sweep_manifest_keys"'):
+            manifest = json.loads(line)["sweep_manifest_keys"]
         if not line.startswith('{"sweep_raw"'):
             continue
         r = json.loads(line)
+        where = f"{r['sweep_raw']} sweep {r['sweep']} pass {r['pass']} chunk {r['chunk']}"
         if not r.get("eligible"):
-            raise Refused(f"an ineligible line (a trace or validated run's timings): {r['sweep_raw']}")
+            raise Refused(f"an ineligible line (a trace or validated run's timings): {where}")
         if r["n"] != 7 or len(r["samples_ps"]) != 7:
-            raise Refused(f"a key judged on {r['n']} samples, not 7: {r['sweep_raw']} pass {r['pass']} chunk {r['chunk']}")
+            raise Refused(f"a key judged on {len(r['samples_ps'])} samples, not 7: {where}")
+        m = median7(r["samples_ps"])
+        if r["median_ps"] != m:
+            raise Refused(f"a logged median of {r['median_ps']} ps, its samples' is {m}: {where}")
+        r["median_ps"] = m
         rows.append(r)
     if not rows:
         raise Refused("no sweep_raw lines")
+    sweeps = {}
+    for r in rows:
+        key = (r["evaluator"], r["sweep_raw"], r["pass"], r["chunk"])
+        keys = sweeps.setdefault(r["sweep"], set())
+        if key in keys:
+            raise Refused(f"a key twice in sweep {r['sweep']}: {key}")
+        keys.add(key)
+    if len(sweeps) < 2:
+        raise Refused(f"{len(sweeps)} sweep(s); at least two are required")
+    first = sweeps[min(sweeps)]
+    for s_, keys in sweeps.items():
+        if keys != first:
+            raise Refused(f"sweep {s_} has {len(keys)} keys, sweep {min(sweeps)} {len(first)}; they differ by "
+                          f"{len(keys ^ first)}")
+    if manifest is None:
+        raise Refused("no sweep_manifest_keys line: the producer's key count is unknown")
+    if len(first) != manifest:
+        raise Refused(f"{len(first)} keys a sweep, the producer's manifest {manifest}")
     return rows
 
 
@@ -64,6 +99,19 @@ def columns(r):
     return cols
 
 
+def estimate(row, r):
+    """cost.cpp's estimate_ps for one key, under a row of cost.h's Coefficients fields (estimate_cases.txt pins the two)."""
+    p, k, ops, s, st = r["pass"], r["k"], r["operations"], r["seam_words"], r["steps"]
+    count = r["u"] * r["v"]
+    t = DISPATCHES[p] * row["dispatch_ps"][p] + row["group_ps"][p] * k
+    if p == 0:
+        t += row["operation_ps"] * min(count * st * ops, k * GROUP * ops)
+        t += row["latency_ps"] * min(max(1, ops), k * max(1, ops))
+    if p == 2:
+        t += row["scan_ps"] * min(s * st * GROUP * s, k * GROUP * s)
+    return t
+
+
 def envelope(X, y):
     scale = np.maximum(np.abs(X).max(0), 1e-30)
     Xs = X / scale
@@ -71,6 +119,21 @@ def envelope(X, y):
     if res.status != 0:
         raise Refused(f"the envelope's linear program failed: {res.message}")
     return res.x / scale
+
+
+FIELDS = {"dispatch": "dispatch_ps", "group": "group_ps", "operation": "operation_ps", "latency": "latency_ps",
+          "scan": "scan_ps"}
+
+
+def put(row, p, t, v):
+    if FIELDS[t] in ("dispatch_ps", "group_ps"):
+        row[FIELDS[t]][p] = v
+    else:
+        row[FIELDS[t]] = v
+
+
+def covers(row, R):
+    return all(estimate(row, r) >= r["median_ps"] for r in R)
 
 
 def refit(rows):
@@ -85,18 +148,27 @@ def refit(rows):
             X = np.array([columns(r) for r in R], float)
             y = np.array([float(r["median_ps"]) for r in R])
             env = envelope(X, y)
-            pred = X @ env
-            assert np.all(pred >= y * (1 - 1e-9) - 1e-6), "the envelope is under a median"
-            # A coefficient under a thousandth of a picosecond is the solver's rounding of 0.
-            terms = {t: int(math.ceil(v * HEADROOM)) if v > 1e-3 else 0 for t, v in zip(TERMS[p], env)}
-            row["dispatch_ps"][p] = terms["dispatch"]
-            row["group_ps"][p] = terms["group"]
-            for t in ("operation", "latency", "scan"):
-                if t in terms:
-                    row[t + "_ps"] = terms[t]
-            zero = [t for t in TERMS[p] if t in LOOP_TERMS and terms[t] == 0]
+            # Every positive term rounded up after the headroom.
+            for t, v in zip(TERMS[p], env):
+                put(row, p, t, int(math.ceil(v * HEADROOM)) if v > 0 else 0)
+            # A term the solver left under a thousandth of a picosecond is dropped only where coverage survives.
+            for t, v in zip(TERMS[p], env):
+                if 0 < v < 1e-3:
+                    kept = row[FIELDS[t]][p] if FIELDS[t] in ("dispatch_ps", "group_ps") else row[FIELDS[t]]
+                    put(row, p, t, 0)
+                    if not covers(row, R):
+                        put(row, p, t, kept)
+            # The integer row, through the runtime's formula, against every median.
+            short = [r for r in R if estimate(row, r) < r["median_ps"]]
+            if short:
+                r = short[0]
+                raise Refused(f"{ev} {PASSES[p]}: the row estimates {estimate(row, r)} ps under the median "
+                              f"{r['median_ps']} ps of {r['sweep_raw']} chunk {r['chunk']} ({len(short)} keys)")
+            zero = [t for t in TERMS[p] if t in LOOP_TERMS
+                    and (row[FIELDS[t]] if FIELDS[t] not in ("dispatch_ps", "group_ps") else row[FIELDS[t]][p]) == 0]
             row["provenance"][p] = "Provisional (zero-priced: " + ", ".join(zero) + ")" if zero else "eligible for Calibrated"
             row["keys"][p] = len(R)
+            pred = X @ env
             row["binding"][p] = [f"{r['sweep_raw']} s{r['sweep']} c{r['chunk']}" for r, e, m in zip(R, pred, y)
                                  if e <= m * 1.0005][:6]
         out[ev] = row
