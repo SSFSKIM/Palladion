@@ -213,6 +213,9 @@ bool well_formed(const NodeKind& k, std::string* error) {
     if (port.other_frames && port.ids_reads != IdsRead::All)
       return fail("port '" + port.name +
                   "' reads other frames and declares which elements' ids it reads; ids are frame-local");
+  if (k.frame_cache && (k.stage != Stage::Output || k.conversion != Conversion::OutputEncode || k.inputs.size() != 1 ||
+                        k.inputs[0].list || k.inputs[0].other_frames))
+    return fail("declares the frame cache's layout and is no output encode reading one picture");
   if (k.identity) {
     if (!k.identity->holds) return fail("an identity with no predicate");
     if (k.identity->input >= k.inputs.size()) return fail("an identity reading no port");

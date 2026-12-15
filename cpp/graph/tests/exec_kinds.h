@@ -106,7 +106,7 @@ void register_exec(Registry& r, const ExecOptions& o = {});
 /// classes, with t.denoise (stage 3, spreading: the view of its step and, on a list port that reads other frames, the
 /// same place at other frames; y10.v1 in and out): engine.overlay2d (Tier 0: stream draws, bin, coarse, fine), engine.view3d (Tier 1's abuf_px_cs per step: an
 /// opaque render pass, cleared heads and counters, per band a build render pass, a counter copy and a resolve, and the
-/// counters' copy, judged on the node and store pools), engine.composite (per step, accumulating), engine.encode (into
+/// counters' copy, judged on the node and store pools), engine.composite (per step, accumulating), engine.out.rgba8 (into
 /// Readback memory). Also registers the graph tuning fields if `with_tuning`.
 void register_standins(Registry& r, bool with_tuning = true);
 

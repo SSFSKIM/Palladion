@@ -136,25 +136,33 @@ TEST(TodaysGraph, FrameKeyClassesMatchIrFrameKeysInBothDirections) {
   RecordProperty("closed_form_fixtures", int(fixtures));
 }
 
+// Which outputs are asked for, and a cache write, are outside the frame key and so the render key: equal render keys
+// for {surface}, {rgba8}, {surface, rgba8}, {nv12} and none, each with and without a cache write, with and without ids.
 TEST(TodaysGraph, ARootChangesNoKey) {
   std::vector<Bytes> snapshots = {scene::testing::rich_snapshot(), blank(0, 16)};
   for (const closedform::Fixture& f : closedform::fixtures()) snapshots.push_back(f.build().snapshot);
-  const TodayRoots asked[] = {
-      {},
-      {SinkKind::Frames, false, false},
-      {SinkKind::Video, true, false},
-      {SinkKind::Readback, true, true},
-      {std::nullopt, false, true},
-  };
+  using O = OutputKind;
+  const std::vector<std::set<O>> sets = {{O::Surface}, {O::Rgba8}, {O::Surface, O::Rgba8}, {O::Nv12}, {}};
   for (const Bytes& s : snapshots) {
     const auto d = describe(s);
     ASSERT_TRUE(d);
     const Graph bare = today(*d);
-    for (const TodayRoots& roots : asked) {
-      const Graph g = today(*d, roots);
-      EXPECT_EQ(frame_key(g), frame_key(bare));
-      EXPECT_EQ(g.roots().size(), std::size_t(roots.encode.has_value()) + roots.cache_write + roots.ids);
-    }
+    ir::Hash preset, epoch;
+    preset.bytes.fill(7);
+    epoch.bytes.fill(8);
+    const ir::Hash want = render_key(frame_key(bare), preset, epoch);
+    for (const std::set<O>& outputs : sets)
+      for (bool cache : {false, true})
+        for (bool ids : {false, true}) {
+          const Graph g = today(*d, {outputs, cache, ids});
+          EXPECT_EQ(frame_key(g), frame_key(bare));
+          EXPECT_EQ(render_key(frame_key(g), preset, epoch), want);
+          EXPECT_EQ(g.roots().size(), outputs.size() + cache + ids);
+          // One node per output asked for, and the cache write's rgba8 node is the frames output's when both are asked.
+          std::size_t outs = 0;
+          for (const Node& n : g.nodes()) outs += n.kind->stage == Stage::Output;
+          EXPECT_EQ(outs, outputs.size() + (cache && !outputs.contains(O::Rgba8)));
+        }
   }
 }
 
@@ -208,8 +216,9 @@ Graph golden_graph() {
                           {Value::f32s(std::array<float, 3>{0.125f, 0.25f, 0.5f}), Value::f32s(frame_size)},
                           {{Input::of(v)}, {Input::of(o)}});
   b.picture(c);
-  b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(std::uint32_t(SinkKind::Frames))}, {{Input::of(c)}}));
-  b.root(RootKind::CacheWrite, c);
+  const NodeRef out = b.add("engine.out.rgba8", {}, {{Input::of(c)}});
+  b.root(RootKind::Output, out);
+  b.root(RootKind::CacheWrite, out);
   b.root(RootKind::Ids, c);
   BuildResult r = b.build();
   if (!r.graph) ADD_FAILURE() << all(r);
@@ -227,7 +236,7 @@ TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
   }
   EXPECT_EQ(by_kind, (std::map<std::string, std::string>{
                          {"engine.composite", "10e61415e7c9acc0b0a68d1d2b5c88d718fc4f4bf967baf2537a29ecbab2bb77"},
-                         {"engine.encode", "6b35a2ac0cb9715cedef513408e3760e65e5bdf741888e4cff7c5177f6cd381c"},
+                         {"engine.out.rgba8", "e8c847e0a077475c31a1e20720229517e62dcbacfcd34937e89c45c0253c2bbf"},
                          {"engine.overlay2d", "5909ab9ce7c0962edb98bb6db0e0a077c1da98ca2a4a4ba2c24b2421b30f2899"},
                          {"engine.view3d", "f560f817530b5aac32748bffc77042f4cf66e3a690c3b00441ca0f07d496c2da"},
                      }));
@@ -301,8 +310,9 @@ Graph eight_step_graph(const RegistrySnapshot& r) {
                           {Value::f32s(std::array<float, 3>{0.125f, 0.25f, 0.5f}), Value::f32s(frame_size)},
                           {std::move(views), std::move(overlays)});
   b.picture(c);
-  b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(std::uint32_t(SinkKind::Frames))}, {{Input::of(c)}}));
-  b.root(RootKind::CacheWrite, c);
+  const NodeRef out = b.add("engine.out.rgba8", {}, {{Input::of(c)}});
+  b.root(RootKind::Output, out);
+  b.root(RootKind::CacheWrite, out);
   b.root(RootKind::Ids, c);
   b.root(RootKind::Ids, v[3]);
   BuildResult res = b.build();
@@ -345,7 +355,7 @@ TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
                 "engine.view3d 311f261d99da41cacb611b11f5c00021294429b5f96d341336d9e3d4d7a78a51",
                 "engine.view3d 35ec4e843598c35a9813c2d7a6478d8b0503f4ccfee4f6019bb43ec9a0f1c1cc",
                 "engine.composite d505620d7524f403f24a7e2b530ba7e6e79f943b5659bbf522877be91532215a",
-                "engine.encode 28926c185173fe31f01e7dc1c92a4db25e46a9d3a60535acabc5bb500b314859",
+                "engine.out.rgba8 5eaa0563948edd3ecc9a891c03330e8bd8697f35a24d105a7b5caad1c733ce2f",
                 "frame 1e02cb1b88658470792a455e8b03bf1a2631a79dd1769f04cc83aa570e7b06b0",
                 "product 9be90e5cd7c860805f3f045b6a85565cd5e3e85e82e4d94f79b621f9d22c9452",
                 "product c472f0f5060637868ebb41d06f01a8b56d950bb7de03ca13058049324274c33a",
@@ -357,7 +367,7 @@ TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
                 "product 8a20c09e973c71f71feed71c321463217c8ddcfcd0cdf9ca5f9e5a29162dd3d9",
                 "product b63dcfb2ec61abedd480d169c02c01d1c369456287f0f3b6585581937c7d0755",
                 "product d050a634c7c8344e1dca0f4fb570a5791242cb262ff2bb5d4779576ddf5d7e55",
-                "product 7c506a8c818d885833fa794d67534597a9dc12d7db303a5c7693226cbf7c30a5",
+                "product 8e318d32d1e32e67ace5f674be6f16d94a34e31ad2d1fc83e94272d9c8d59d7e",
             }));
   EXPECT_EQ(ids_keys_of(eight_step_graph(registry())),
             (std::vector<std::string>{

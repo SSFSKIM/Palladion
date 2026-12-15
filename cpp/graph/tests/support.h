@@ -95,8 +95,9 @@ inline Graph chain(const RegistrySnapshot& r, const std::vector<std::pair<std::s
   NodeRef last = b.add("t.fill", den1());
   for (const auto& [k, p] : mids) last = b.add(k, p, {{Input::of(last)}});
   b.picture(last);
-  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(last)}}));
-  if (cache) b.root(RootKind::CacheWrite, last);
+  const NodeRef out = b.add("t.encode", {}, {{Input::of(last)}});
+  b.root(RootKind::Output, out);
+  if (cache) b.root(RootKind::CacheWrite, out);
   return built(b.build());
 }
 
@@ -136,7 +137,7 @@ inline Graph views(const RegistrySnapshot& r, std::uint32_t steps, std::vector<b
   const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
                              {std::move(vs), std::move(os)});
   b.picture(comp);
-  b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(std::uint32_t(SinkKind::Frames))}, {{Input::of(comp)}}));
+  b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(comp)}}));
   if (composite_ids) b.root(RootKind::Ids, comp);
   for (std::uint32_t k : ids_on) b.root(RootKind::Ids, view[k]);
   return built(b.build());

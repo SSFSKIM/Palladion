@@ -616,9 +616,11 @@ BuildResult GraphBuilder::build() const {
   for (const Root& r : g.roots_) order.u8(std::uint8_t(r.kind)).u32(r.node);
   g.order_key_ = order.u32(g.picture_).done();
   // The roots hang off the picture, so that the frame key (the picture's hash) covers every byte a root can carry: the
-  // picture is display-linear per pixel, an output root's encode reads the picture itself, a cache write is of the
-  // picture, and an ids root is on a node with an ids port. Checked on the built graph (identities removed, equal nodes
-  // merged), once T1 to T12 hold.
+  // picture is display-linear per pixel; an output root is on a node of an output kind (stage 7, an output encode)
+  // whose only input is the picture; a cache write is on such a node whose kind declares the frame cache's layout
+  // (NodeKind::frame_cache); and an ids root is on a node with an ids port. Which outputs a frame asks for is then
+  // outside the frame key and the render key. Checked on the built graph (identities removed, equal nodes merged), once
+  // T1 to T12 hold.
   {
     const Node& pic = g.nodes_[g.picture_];
     const auto refuse = [&](const Node& n, std::string m) {
@@ -628,15 +630,34 @@ BuildResult GraphBuilder::build() const {
       refuse(pic, "the picture node writes " + to_string(pic.type) + ", not a display-linear picture per pixel");
     for (const Root& r : g.roots_) {
       const Node& n = g.nodes_[r.node];
-      if (r.kind == RootKind::CacheWrite && r.node != g.picture_) refuse(n, "a cache write on a node that is not the picture");
-      if (r.kind == RootKind::Ids && !n.kind->ids) refuse(n, "an ids root on a node with no ids port");
-      if (r.kind != RootKind::Output) continue;
+      if (r.kind == RootKind::Ids) {
+        if (!n.kind->ids) refuse(n, "an ids root on a node with no ids port");
+        continue;
+      }
+      const char* what = r.kind == RootKind::Output ? "an output root" : "a cache write";
+      if (n.kind->stage != Stage::Output || n.kind->conversion != Conversion::OutputEncode) {
+        refuse(n, std::string(what) + " on a node that is no output kind (stage 7, an output encode)");
+        continue;
+      }
+      if (r.kind == RootKind::CacheWrite && !n.kind->frame_cache)
+        refuse(n, "a cache write on an output kind that does not declare the frame cache's layout");
+      std::size_t read = 0;
       for (const auto& port : n.inputs)
-        for (const Input& in : port)
-          if (in.from == Input::From::Node && in.node.index != g.picture_)
-            refuse(n, "an output encode that reads node " + std::to_string(first_added[in.node.index]) + " (" +
-                          g.nodes_[in.node.index].kind->id + "), not the picture (node " +
+        for (const Input& in : port) {
+          // Another frame's product, present or not, is outside the picture's hash and so outside the frame key.
+          if (in.from == Input::From::OtherFrame) {
+            refuse(n, std::string(what) + " on a node that reads another frame's product (at " +
+                          std::to_string(in.offset) + "), not the picture alone");
+            continue;
+          }
+          if (in.from != Input::From::Node) continue;
+          ++read;
+          if (in.node.index != g.picture_)
+            refuse(n, std::string(what) + " on a node that reads node " + std::to_string(first_added[in.node.index]) +
+                          " (" + g.nodes_[in.node.index].kind->id + "), not the picture (node " +
                           std::to_string(first_added[g.picture_]) + ")");
+        }
+      if (read == 0) refuse(n, std::string(what) + " on a node that reads no picture");
     }
   }
   if (!errors.empty()) return result;

@@ -298,16 +298,17 @@ TEST(Fusion, NotAcrossAProductWithTwoConsumers) {
   EXPECT_TRUE(p.plan->chains.empty());
 }
 
-TEST(Fusion, NotAcrossARoot) {
+// offset -> encode elides the picture, with a cache write as without one: the cache write roots the encoded output
+// (`roots`), which is the chain's last link, so no root's main product is ever an elided link's (an output kind is read
+// by nothing, T8). Before output kinds the cache write rooted the picture and kept it.
+TEST(Fusion, ACacheWriteRootsTheOutputAndKeepsNoPicture) {
   World w;
   const ResolvedPreset pr = w.preset();
-  // offset -> encode elides the picture; with the cache root on it, it does not.
-  const Planned open = plan_of(chain(*w.snapshot(), {{"t.blur", amount(1)}, {"t.offset", amount(0.5f)}}), pr, w.r);
-  ASSERT_TRUE(open.plan) << open.error;
-  EXPECT_EQ(chain_ids(*open.plan), std::vector<std::string>{"t.fuse.offset_encode"});
-  const Planned root = plan_of(chain(*w.snapshot(), {{"t.blur", amount(1)}, {"t.offset", amount(0.5f)}}, true), pr, w.r);
-  ASSERT_TRUE(root.plan) << root.error;
-  EXPECT_TRUE(root.plan->chains.empty());
+  for (bool cache : {false, true}) {
+    const Planned p = plan_of(chain(*w.snapshot(), {{"t.blur", amount(1)}, {"t.offset", amount(0.5f)}}, cache), pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    EXPECT_EQ(chain_ids(*p.plan), std::vector<std::string>{"t.fuse.offset_encode"}) << "cache " << cache;
+  }
 }
 
 /// fill -> tint (at "tinted") -> offset -> t.temporal, which reads "tinted" at -1 when `other`: the previous frame's tint,
@@ -430,7 +431,7 @@ TEST(Fusion, SingletonCompositeReachesSinkOnlyWhenKept) {
     std::string e;
     ASSERT_TRUE(fused(w.r, "direct", {{"engine.overlay2d", "standin.tier0", 0},
                                        {"engine.composite", "standin.composite", 1},
-                                       {"engine.encode", "standin.encode", 0}}, true, &e)) << e;
+                                       {"engine.out.rgba8", "standin.encode", 0}}, true, &e)) << e;
     // A single overlay held across the shutter still passes through the running sum eight
     // times. A singleton kernel is not an implementation of that arithmetic.
     const Graph still = built(today_2d(*w.snapshot()));
@@ -445,21 +446,25 @@ TEST(Fusion, SingletonCompositeReachesSinkOnlyWhenKept) {
       if (label.find(".composite[") != std::string::npos) ++added;
     EXPECT_EQ(added, 8u);
     const ResolvedPreset pr = w.preset();
-    for (bool cache : {false, true}) {
-      const Graph g = built(today_2d(*w.snapshot(), false, cache));
-      const Planned p = plan_of(g, pr, w.r);
-      ASSERT_TRUE(p.plan) << p.error;
-      for (auto answer : {Answer::Keep, Answer::Read, Answer::Publish}) {
-        const Instantiated in = instance_of(w, g, p, pr, answer);
-        ASSERT_TRUE(in.instance) << in.error;
-        const bool direct = answer == Answer::Keep && !cache;
-        const Unit& host = in.instance->units.back();
-        EXPECT_EQ(elided(*in.instance), direct ? 2u : 0u);
-        EXPECT_EQ(slot_of(host, "t.overlay.") < 0, direct);
-        EXPECT_EQ(slot_of(host, "t.picture.") < 0, direct);
-        EXPECT_GE(slot_of(host, "t.readback8."), 0);
+    for (bool ids : {false, true})
+      for (bool cache : {false, true}) {
+        const Graph g = built(today_2d(*w.snapshot(), ids, cache));
+        const Planned p = plan_of(g, pr, w.r);
+        ASSERT_TRUE(p.plan) << p.error;
+        for (auto answer : {Answer::Keep, Answer::Read, Answer::Publish}) {
+          const Instantiated in = instance_of(w, g, p, pr, answer);
+          ASSERT_TRUE(in.instance) << in.error;
+          // The cache write roots the encoded output, not the picture, so it keeps no picture: kept, the frame takes
+          // the direct form with a cache write as without one. The ids root stays on the picture node, so where ids
+          // are asked for the picture is still made (by the ids shadow), beside the direct form.
+          const bool direct = answer == Answer::Keep && !ids;
+          const Unit& host = in.instance->units.back();
+          EXPECT_EQ(elided(*in.instance), answer == Answer::Keep ? 2u : 0u) << "ids " << ids << " cache " << cache;
+          EXPECT_EQ(slot_of(host, "t.overlay.") < 0, direct) << "ids " << ids << " cache " << cache;
+          EXPECT_EQ(slot_of(host, "t.picture.") < 0, direct) << "ids " << ids << " cache " << cache;
+          EXPECT_GE(slot_of(host, "t.readback8."), 0);
+        }
       }
-    }
   }
 }
 
@@ -536,7 +541,7 @@ TEST(Fusion, AReductionNeedsAnOrderedListAndItsExactArity) {
   EXPECT_FALSE(w.r.add_fused(view_fold(1), &e));
   auto f = view_fold(8);
   f.id = "scalar";
-  f.chain = {{"engine.composite", "standin.composite", 0}, {"engine.encode", "standin.encode", 0}};
+  f.chain = {{"engine.composite", "standin.composite", 0}, {"engine.out.rgba8", "standin.encode", 0}};
   EXPECT_FALSE(w.r.add_fused(std::move(f), &e));
 }
 
@@ -761,14 +766,16 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
                      "shared chain b4f12bb5d40e48c7 5312d87bf6c7aa74",
                      "three segments 68709ffa32e753d0 44fecbb00034b26e",
                      "ids chain 3efcb2e2dcb0784a be5a17a46cbd6c4f",
-                     "today 2d with ids 83a5f5fc38e36bc0 20ede4cab059cd79",
-                     "today 3d at one step with ids 865fc60f43b65304 8c7153da10a242d1",
+                     "today 2d with ids 210b795542c0b58d 1474e4d3a48673e3",
+                     "today 3d at one step with ids 4a702f3a8e6d3063 a70d4646cce265b9",
                  }));
   // At eight steps with no ids asked for, the plan is as before too. Every value here is main's own, printed by the
-  // same graphs at main without this change (3885a2a97): the plan print's tuning line carries main's stream_steps.
+  // same graphs at main without this change (3885a2a97): the plan print's tuning line carries main's stream_steps. Re-pinned
+// with output kinds (engine.encode became engine.out.rgba8, and the cache write roots it): the kind ids and roots in the
+// plan print changed, and the shape hashes of graphs holding that node with them.
   const Planned eight = plan_of(built(today_3d(*s.snapshot(), 8)), s.preset({}, 8), s.r);
   ASSERT_TRUE(eight.plan) << eight.error;
-  EXPECT_EQ(hash_before_band_bytes(*eight.plan), "8289f246190aed6b");
+  EXPECT_EQ(hash_before_band_bytes(*eight.plan), "9ea84dd0e1a344fb");
 }
 
 /// The ids products of the plan's nodes of `kind`.
@@ -979,7 +986,7 @@ Graph wired(const RegistrySnapshot& r, const std::vector<std::uint32_t>& view_of
   const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
                              {std::move(vs), std::move(os)});
   b.picture(comp);
-  b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(std::uint32_t(SinkKind::Frames))}, {{Input::of(comp)}}));
+  b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(comp)}}));
   return built(b.build());
 }
 
@@ -1002,6 +1009,9 @@ std::vector<FirstSameCase> first_same_cases() {
 
 /// The shape's hash, the plan's memo key and the plan's hash of each graph here: pinned at the commit before
 /// InputShape::first_same (99f3e6a18), which enters none of them. A compatibility test, which passes there as here.
+/// Re-pinned with output kinds: the three graphs over today's kinds hold engine.out.rgba8 where they held engine.encode
+/// (their shape hash, plan hash, and the memo key's preset part, whose test line names the output kind, moved), and
+/// the registry's content changed in both worlds (the memo key's registry part).
 TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   std::vector<std::string> got;
   for (const FirstSameCase& c : first_same_cases()) {
@@ -1018,10 +1028,10 @@ TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   // the plan print's tuning line, so the plan hash is taken as before band_bytes) and the runs kinds joined the
   // registry (its part moved). The shape hashes and preset parts hold.
   EXPECT_EQ(got, (std::vector<std::string>{
-                     "moving overlay, one view 363b11495983b357 key 363b114957898373abe6388fdb99c687 aac3de403b6a5925",
-                     "today 3d at eight steps 231ea9c82e2bd4f4 key 231ea9c857898373abe6388fdb99c687 8289f246190aed6b",
-                     "partial repeat bc346fc84e1de5e2 key bc346fc857898373abe6388fdb99c687 558bf16a80eb3ac3",
-                     "other frames, still 373907566b37022b key 373907566313b7bdabe6388f1d0e3363 839c7032862f8dd7",
+                     "moving overlay, one view f4f088f3d615f1ee key f4f088f3e4aebcc2abe6388f610f0bc9 2592f3e07942f590",
+                     "today 3d at eight steps c67dbe50fc668952 key c67dbe50e4aebcc2abe6388f610f0bc9 9ea84dd0e1a344fb",
+                     "partial repeat 531a2013bb549ff9 key 531a2013e4aebcc2abe6388f610f0bc9 db9f088d8c0f4c7e",
+                     "other frames, still 373907566b37022b key 373907566313b7bdabe6388f557c7d54 839c7032862f8dd7",
                  }));
 }
 
@@ -1296,19 +1306,29 @@ TEST(OrderKey, OtherOrdersMeetAtTheShape) {
 
 TEST(OrderKey, AShapeParameterChangesIt) {
   World s(true);
-  const auto make = [&](SinkKind sink) {
+  NodeKind shaped;  // a stage 6 kind over the picture with a shape parameter
+  shaped.id = "t.shaped";
+  shaped.stage = Stage::Frame;
+  shaped.inputs = {port("in", display())};
+  ParamDecl mode = u32("mode");
+  mode.shape = true;
+  shaped.params = {mode};
+  shaped.output = as_port(0);
+  ASSERT_TRUE(s.r.add_kind(std::move(shaped)));
+  const auto make = [&](std::uint32_t m) {
     GraphBuilder b(*s.snapshot());
     const std::array<float, 2> size{64, 64};
     const NodeRef ov = b.add("engine.overlay2d", {Value::of(ir::blake3({})), Value::f32s(size)});
     const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
                                {{Input::absent()}, {Input::of(ov)}});
-    b.picture(comp);
-    b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(std::uint32_t(sink))}, {{Input::of(comp)}}));
+    const NodeRef pic = b.add("t.shaped", {Value::u32(m)}, {{Input::of(comp)}});
+    b.picture(pic);
+    b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(pic)}}));
     return built(b.build());
   };
-  const Graph frames = make(SinkKind::Frames), readback = make(SinkKind::Readback);
-  EXPECT_NE(frames.order_key(), readback.order_key());
-  EXPECT_NE(canonical(frames).shape.hash, canonical(readback).shape.hash);
+  const Graph a = make(0), b = make(2);
+  EXPECT_NE(a.order_key(), b.order_key());
+  EXPECT_NE(canonical(a).shape.hash, canonical(b).shape.hash);
 }
 
 }  // namespace

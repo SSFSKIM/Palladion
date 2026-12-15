@@ -79,6 +79,7 @@ class Item {
     u8(bool(k.output)).u8(k.ids).u8(k.identity.has_value()).u32(k.identity ? std::uint32_t(k.identity->input) : 0);
     u8(bool(k.reach)).u8(k.entity.has_value()).u8(k.entity ? std::uint8_t(*k.entity) : 0);
     u8(std::uint8_t(k.reuse)).u8(k.stochastic);
+    if (k.frame_cache) u8(1);  // only when declared, so no other kind's item moves
     return *this;
   }
   Item& exec(const Executable& e) {
