@@ -404,32 +404,236 @@ the phase "other" holds 65 matched reads of row 3 under `.animate` and none unma
 - PTSROW: run 6 counts `.points` reads by row and bucket (run6.jsonl, `ptsrow`); row 3's tags at phases other than O
   and C are normalised to row 3 when reported.
 
-### Head 1, narrowed (V5's fallback, 368147199), priced on the release's play trees
+### Head 1's floor, priced by a run of each scene (held2, 2026-12-13)
 
-head1_price.py over shapes5.jsonl (price.record: a run of every bake scene recording each play's tree with two or
-more leaves or a group, every item's interval in its play, each group's kind, and per leaf whether its receiver's
-family carries a dt updater before the play's begin) and run 6's 557 core scenes; head1-price.out (dt updaters) and
-head1-price-ndu.out (non-dt, for comparison). Every figure here rests on a run of each scene: the play's tree is the
-release's own, and the class is a predicate over it, not a match of the scripts' source. A holder is any leaf, of
-any class, live or frozen, whose receiver's family carries the updater; a group's own suspension covers no object
-outside its leaves' families, so a group suspender has such a leaf under it (an explicit `group=` holding an object
-no leaf animates is outside what the record shows). A single-leaf play is
-not recorded and builds (a play of its own). No Manim script writes a pin. The release finishes a leaf at the play's
-end where it is under no `Succession`, or every `Succession` on its path ends at the play's end with the leaf in its
-last slot (V5's reading of `_release_finish`); that predicate is an assumption, but no holder of a dt updater sits
-under a `Succession`, so no figure depends on it.
+Every figure in this section is for updaters that take `dt`, in Manim's view (updaters a library helper made are
+included), over all 557 core scenes, each counted from a run of every scene with the predicate applied to its record.
+The headline is held3's SDK view, in its own subsection below.
 
-| plays with a holder of a dt updater | plays | scenes | core |
+| run | rider | record | sha256 (16) | units | scenes | raised | unit time (wall, summed) |
+|---|---|---|---|---|---|---|---|
+| held2, every bake unit | held.py (c48702fbc544f485) | held2.jsonl | 5c36677d4cf6a866 | 1,021 | 5,043 | 34 | 52,942 s |
+| held2's fill, the 13 units the owner's check cut short | held.py with `os._exit` stubbed (3643cd27cbee149e) | held2-fill.jsonl | bd7e2a94465b844b | 13 | 157 | 32 | 1,515 s |
+| held2 filled: held2 with those 13 units' lines replaced by the fill's | | held2-filled.jsonl | 0d7d6e3253a7ec62 | 1,021 | 5,115 (557 core) | 59 | |
+
+    BUDGET_MULT=1 LOADMAX=60 REFROOT=<reference set> SCRATCHDIR=hdscratch WRITERS=0 TEXBIN=<TinyTeX bin> \
+      <0.20.1 venv>/bin/python -I -B drive-reads.py <repo tree> held2.jsonl      held 16
+      <0.20.1 venv>/bin/python -I -B drive-reads.py <repo tree> held2-fill.jsonl held 4 1000 pick-held2-fill.json
+    python3 held_summary.py held2-filled.jsonl run6.jsonl > held-summary.out
+
+What held.py records:
+- Per `dt` updater, every object its calls changed, and the route by which the object is reachable:
+  - `argument`: the owner's family or an attribute of it, where the function reads its first parameter;
+  - `captured`: a closure cell or a named global, or one attribute away from a captured object that is not a
+    Mobject, such as a scene helper's `self`;
+  - both;
+  - `owner, not read`.
+- Every item of every play at any depth whose `suspend_mobject_updating` is set, through `.animations`, which covers
+  Succession, LaggedStart and nested groups. A group's suspension is taken as its `group`'s family.
+- Per updater, every such item anywhere in the scene that holds its carrier or a member of the carrier's family.
+
+The owner's scene checks end the process on a clipped text (`os._exit(1)`). In held2 that cut 13 units short,
+losing 72 scenes, 3 of them core. The fill reran those units with `os._exit` raising SystemExit instead, which ends
+only that scene and records its error.
+
+The four predicates. A scene is refused where any of its updaters is.
+- **dd3ec7df7's** (`_refuse_held_state`): a suspender in a play the updater was attached by, other than a group of
+  its own members' objects.
+  - A frozen one refuses any stateful write.
+  - A live one refuses a captured write of the animated family, or an argument write outside it.
+- **The floor with the exempt-class list:** any suspender anywhere. The one exemption is a top-level live leaf (a
+  direct member of a root play, with no group or Succession above it) of class Indicate, FadeIn or `.animate`, for an
+  argument write of the animated family or a captured write of another object.
+- **The floor with any live class exempted:** the same exemption with no class list. This is the exemption before
+  V5 found that the FadeOut cases differ.
+- **The literal floor:** any suspender anywhere. This is head 1's floor as built.
+
+A write is undecided where the predicate turns on its route and the write is reachable by both routes. A write that
+is reachable as captured, in a function that never reads its parameter, counts as captured.
+
+| predicate | scenes refused | core | plays | undecided (core) |
+|---|---|---|---|---|
+| dd3ec7df7's | 89 | 49 | 178 | 24 (17) |
+| the floor with the exempt-class list | 374 | 172 | 536 | 11 (7) |
+| the floor with any live class exempted | 107 | 51 | 221 | 22 (17) |
+| the literal floor | 486 | 217 | 853 | 0 (0) |
+
+What the class list costs over exempting any live class: 267 scenes, 121 of them core. By the class of the top-level
+live leaf it refuses:
+
+| class | scenes | core | plays |
 |---|---|---|---|
-| every holder spans its play: builds | 313 | 223 | 127 |
-| non-spanning holders only, all finished at the play's end (`LaggedStart`): refused | 4 | 4 | 0 |
-| a holder under a `Succession` | 0 | 0 | 0 |
-| a non-spanning holder beside a spanning one | 0 | 0 | 0 |
+| FadeOut | 284 | 126 | 301 |
+| GrowFromPoint | 4 | 4 | 4 |
+| Transform | 3 | 1 | 3 |
+| Create | 3 | 0 | 3 |
+| ReplacementTransform | 2 | 0 | 2 |
+| GrowFromCenter | 1 | 0 | 1 |
+| Rotate | 1 | 0 | 4 |
 
-Head 1 as narrowed refuses 0 of the 557 core scenes and 4 of the bake set's: S01_Hook play 1 (`LaggedStart`, lag
-0.45, the holder `FadeIn` from 2.18 to 3.80 s of 3.8), S06_FaradayRate play 0 (lag 0.35, 1.33 to 2.60 of 2.6),
-S02_ProtonHop play 2 in two copies (36 `FadeIn` holders at lag 0.03). The release begins and finishes every
-`LaggedStart` member with the group, so its suspension spans the play where the SDK's holder does not.
+The literal floor's FadeOut refusals, by what held2 records. held2 does not record which object a FadeOut fades (the
+carrier itself, a Group the FadeOut made of several objects, or an ancestor group); held3 records it.
+
+| | scenes | core |
+|---|---|---|
+| a FadeOut among the refusals | 325 | 155 |
+| FadeOut, a direct member of a root play | 325 | 155 |
+| FadeOut, inside a group or Succession | 0 | 0 |
+| FadeOut holding the carrier | 319 | 151 |
+| FadeOut holding a member of the carrier's family only | 9 | 6 |
+| FadeOut in the last play that holds the carrier | 324 | 155 |
+| FadeOut, a later play holds the carrier again | 3 | 1 |
+| only FadeOuts among the refusals, each a direct member of a root play and in the last play that holds the carrier | 163 | 59 |
+
+So the narrowest give-back, the FadeOuts that are direct members of a root play, would return 59 of the 217 core
+scenes the literal floor refuses.
+
+"Stateful" in head 1 also takes four classes held2 does not price by itself:
+- **(b) suspenders that only a walk of every item finds.** The literal floor's figure already includes them: held.py
+  walks every item at any depth, and it takes a group's `group` family. An explicit `group=` holding an object no
+  leaf animates is therefore counted. That closes the blind spot stated below for the play trees.
+- **(a) a write whose step reads a value an updater writes.** held2 does not price it: held.py wraps only updaters
+  that take `dt`. In run 6, 393 of the 557 core scenes have an updater reading a value an updater wrote on another
+  object (rule-6 reads, other key, any phase). That figure counts readers with and without `dt`, ignores suspension,
+  and bounds (a) from above only. held3 prices (a).
+- **(c) a stateless write under live copies that goes neither through the first parameter's family nor through a
+  handle bound directly in a cell or global.** Not priced here. The nearest thing in held2 is the routes of the
+  writes made by `dt` updaters that have a hold. This is wider than the class: `argument` includes the owner's
+  attributes, and `captured` includes one attribute away.
+
+  | route | writes | scenes | core |
+  |---|---|---|---|
+  | argument | 24,841 | 414 | 176 |
+  | argument + captured | 8,212 | 28 | 19 |
+  | captured + owner, not read | 5,717 | 51 | 28 |
+  | captured | 1,364 | 32 | 28 |
+
+- **(d) writes with gaps on a timeline with `.at` or `.until`.** A Manim corpus has no instance of either.
+
+#### held3: head 1's allow-list, clauses 1 to 5, priced by a run of each core scene
+
+| run | rider | record | sha256 (16) | units | scenes | raised | unit time (wall, summed) |
+|---|---|---|---|---|---|---|---|
+| held3, the 557 core scenes | held3.py (4d4ee8c577855291) | held3.jsonl (974 MB, on palladion-cpu) | c198b63548f96f6c | 184 | 557 | 1 | 13,565 s |
+
+    BUDGET_MULT=3 LOADMAX=60 <same environment> SCRATCHDIR=h3scratch \
+      <0.20.1 venv>/bin/python -I -B drive-reads.py <repo tree> held3.jsonl held3 16 1000 pick-reads.json
+    python3 held3_summary.py held3.jsonl run6.jsonl > held3-summary.out
+
+held3 is held.py with three changes:
+- **Every updater is wrapped**, with or without `dt`.
+- **Its reads are observed inside its calls**, through reads5's getters and `.points`.
+  - A getter's read covers the receiver's family.
+  - A read of the carrier's own family is set aside (`incidental`, and counted) when it is made inside a library
+    method the updater called on its own family, such as `set_y`'s centre or `next_to`'s extent. A relative method
+    (`shift`, `rotate`, `scale`, `increment_value` and the like) is the exception: its read is kept.
+- **Per updater it records:**
+  - who called `add_updater` (`added_by`);
+  - the carrier's kind at each call, and whether the carrier was in the scene's family;
+  - kept Python state: a rebound cell or global, an attribute stored that no Mobject has, or a captured non-Mobject
+    value changed by a call;
+  - its writes, by route: argument-family, argument-attribute, captured-direct, captured-attribute, or
+    `owner, not read`;
+  - every item of every play holding its carrier or the carrier's family, whatever the item's flag, with what that
+    item holds (`shape`).
+
+The SDK view carries the headline. It judges only updaters the author's own code handed to `add_updater`; an
+updater made by a helper (`always_redraw`, `always_shift`, a TracedPath's own) is neither judged nor counted as a
+writer. Every one of the 557 core scenes has such an updater; no scene's updaters are all helper-made. All figures
+below are core scenes, counted from a run of each scene, in the SDK view.
+
+| clause (an updater fails it where) | scenes | updaters |
+|---|---|---|
+| 1, a write not through the first parameter to the carrier's family | 155 | 289 |
+| 2, any collection or empty carrier, typeset included (not the SDK's clause) | 512 | 1,823 |
+| 2, a Group, VGroup, Mobject or VMobject carrier, by class name (author subclasses not counted here) | 393 | 916 |
+| 2, a call off the scene | 40 | 110 |
+| 3, kept Python state | 340 | 902 |
+| 4, a read of an object outside its family that an updater writes | 353 | 1,128 |
+| 5, stateful and held by any item anywhere | 359 | 959 |
+| 5, of them taking `dt` | 203 | 330 |
+| 5, of them with no `dt`, reading a value it wrote | 252 | 629 |
+| any of 1 to 5, the SDK's clause 2 (author subclasses of VGroup nodeless) | 534 | |
+| any of 1 to 5, clause 2 by class name only | 526 | |
+| any of 1 to 5, typeset carriers counted as nodeless | 541 | |
+
+**Headline:** of the 557 core scenes, every updater passes all five clauses in **23**, and 534 fall. In this count
+a typeset carrier (DecimalNumber, Integer, MathTex, Tex, Text) has a node, as in the SDK: `GlyphTypeset` is made from
+a node. Group and VGroup set `node = None`, and so does an author class written as a VGroup subclass that calls
+`super().__init__` (`python/palladion/mobject/collection.py:34`, confirmed by V5). Among the passing scenes those
+classes are PacketStream, Bubbler and GasBox, the carriers in 8 scenes. The record keeps only a carrier's class name,
+so these 8 were found by the class's definition in the source.
+
+Two figures are not the SDK's case and are given for comparison:
+- **31**, if author subclasses of VGroup had a node (clause 2 by class name only);
+- **16**, if typeset carriers had no node (author subclasses of VGroup counted as having one).
+
+Clause 2's kind fails mostly on these carrier classes (updaters):
+
+| class | updaters |
+|---|---|
+| VGroup | 729 |
+| DecimalNumber | 305 |
+| MathTex | 154 |
+| Mobject | 130 |
+| Integer | 79 |
+| Group | 51 |
+
+Clause 3 by kind (updaters):
+
+| kind | updaters |
+|---|---|
+| a captured value changed | 643 |
+| an attribute stored | 282 |
+| a cell rebound | 14 |
+
+Clause 4 by the type of the reader and of the writers it read:
+
+| reader | writers | updaters | scenes |
+|---|---|---|---|
+| no `dt` | only without `dt` | 763 | 261 |
+| `dt` | only `dt` | 169 | 126 |
+| no `dt` | both | 94 | 28 |
+| `dt` | only without `dt` | 47 | 39 |
+| no `dt` | only `dt` | 45 | 23 |
+| `dt` | both | 10 | 10 |
+
+The shipping floor in the SDK view: held2's predicate, the literal floor for a `dt` updater, refuses 194 core
+scenes. In Manim's view it refuses 217, which is held2's figure.
+
+The literal floor's FadeOut refusals, by what is faded, in both views:
+
+| | Manim's view | SDK view |
+|---|---|---|
+| a FadeOut among the refusals | 155 | 134 |
+| FadeOut of the carrier itself | 82 | 74 |
+| FadeOut of a Group or VGroup the FadeOut made of several objects | 15 + 42 | 13 + 31 |
+| FadeOut of an ancestor group on the scene | 18 | 18 |
+| FadeOut of a part of the carrier's family | 6 | 6 |
+| only FadeOuts, each a direct member of a root play and in the last play holding the carrier | 59 | 38 |
+| the same, each a FadeOut of the carrier itself | 23 | 15 |
+
+What the record cannot see:
+- a read made other than through those getters or `.points`. 341,633 of the 2,793,507 calls in the SDK view show no
+  read, and 168,668,179 own-family reads were set aside as incidental;
+- a write outside the updater's candidates;
+- kept state deeper than one level, or outside the stores above.
+
+Class (d), `.at` and `.until`, has no instance in a Manim corpus.
+
+#### On the release's play trees (V5's narrowed head 1, 368147199)
+
+head1_price.py ran over shapes5.jsonl and run 6's 557 core scenes; its outputs are head1-price.out (`dt` updaters)
+and head1-price-ndu.out (updaters without `dt`, for comparison).
+- A holder is any leaf whose receiver's family carries the updater.
+- That record shows no explicit `group=` holding an object no leaf animates; held2 above does.
+- Head 1 as narrowed refused 4 plays in 4 scenes, none core: a `LaggedStart` whose non-spanning holders the release
+  finishes at the play's end. In 313 plays in 223 scenes (127 core), every holder spans its play.
+- The 4 plays:
+  - S01_Hook play 1;
+  - S06_FaradayRate play 0;
+  - S02_ProtonHop play 2, in two copies.
+- The release begins and finishes every `LaggedStart` member with the group.
 
 ## The closures runs (2026-12-13): what a redraw closure costs to carry
 

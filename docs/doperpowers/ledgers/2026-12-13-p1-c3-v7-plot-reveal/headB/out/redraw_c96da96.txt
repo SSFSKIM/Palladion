@@ -1,0 +1,67 @@
+B2 and B5 redrawn (C3 V7 head B) at c96da96a5 (head B with the twenty-ninth landing merged) against main 700b824ff,
+on palladion-cpu, 2026-12-14T14:25:04Z to 14:27:44Z, start-load 31.58: scripts/redraw/redraw.sh runs b2_frames.py,
+b5_poles.py (trunk, then head) and trims_check.py as the f7a962182 job ran them (scripts/poles_with_a2.sh), into new
+directories; compare_redraw.py compares every file with that job's, and compare_sides.py keeps the head side apart
+from the trunk side, since both moved (head f7a962182 to c96da96a5; trunk main cbdcfcf9a to 700b824ff, which carries
+A2, M3b and the static draws). Every file is byte-identical to the f7a962182 run's: b2_frames.json and the B2
+pictures (out/b2_frames.txt), b5_head.json, b5_trunk.json and the B5 pictures (out/b5_poles.txt).
+The ledger's out/b2_frames.json, out/b5_head.json, out/b5_trunk.json and the 18 head and trunk pictures under
+out/poles/ (all but b5_head-pre_*, the run without A2) are byte-for-byte this redraw's outputs, so none is added.
+
+== redraw.sh
+2026-12-14T14:25:04Z redraw start-load 31.58 head c96da96a54cdbc712b8f7a3adf12ad44c3a7cf3d trunk 700b824ff537f525c9d3dd54ca5cdf0a97d77de0
+2026-12-14T14:27:40Z exits b2 0 b5 trunk 0 head 0 trims trunk 0 head 0
+out-post-redraw-c96da96: 9 of 9 files byte-identical to out-post
+out-b5-redraw-c96da96: 12 of 12 files byte-identical to out-b5
+ALL BYTE-IDENTICAL
+== 1. Head side
+B2 head readings: identical
+
+B2 head pictures: 8 identical
+
+b5_head.json: identical
+
+B5 head pictures: 8 identical
+
+== 2. Trunk side (main cbdcfcf9a -> 700b824ff)
+B2 trunk readings: identical
+
+b5_trunk.json: identical
+
+B5 trunk pictures: 2 identical
+
+== 3. Head against the new trunk
+B2 head-vs-trunk fields: identical
+
+frames where the old run had head = trunk: 34; still 0 pixels: 34
+HEAD SIDE IDENTICAL
+2026-12-14T14:27:44Z redraw done 0
+
+== trims_check.py on the new packages (no reversed trim at any frame)
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/trunk/create_then_shear.pldn: 241 frames, 723 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/trunk/exp.pldn: 241 frames, 723 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/trunk/inv_break.pldn: 241 frames, 723 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/trunk/sin.pldn: 241 frames, 723 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/trunk/sin_short.pldn: 241 frames, 723 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/trunk/tan_breaks.pldn: 241 frames, 723 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/trunk/tan_traced_only.pldn: 241 frames, 723 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/trunk/x2.pldn: 241 frames, 723 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-b5-redraw-c96da96/trunk_inv_break.pldn: 241 frames, 964 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-b5-redraw-c96da96/trunk_tan_breaks.pldn: 241 frames, 964 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/head/create_then_shear.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 0.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/head/exp.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 0.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/head/exp_whole.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/head/inv_break.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 0.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/head/inv_break_whole.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/head/sin.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 0.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/head/sin_short.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 0.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/head/sin_short_whole.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/head/sin_whole.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/head/tan_breaks.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 0.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/head/tan_breaks_whole.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/head/tan_traced_only.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 0.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/head/tan_traced_only_whole.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/head/x2.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 0.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-post-redraw-c96da96/head/x2_whole.pldn: 241 frames, 482 trimmed node-frames, least TrimEnd - TrimStart 1.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-b5-redraw-c96da96/head_inv_break.pldn: 241 frames, 723 trimmed node-frames, least TrimEnd - TrimStart 0.0, reversed at none
+~/c1/c3-v7-plot-reveal-b2/out-b5-redraw-c96da96/head_tan_breaks.pldn: 241 frames, 723 trimmed node-frames, least TrimEnd - TrimStart 0.0, reversed at none

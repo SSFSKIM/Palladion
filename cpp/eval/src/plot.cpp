@@ -118,8 +118,10 @@ Interval sum(const Interval& a, const Interval& b) { return Interval::of(a.lo + 
 // midpoint off the chord by more than the tolerance splits at once: no certificate
 // can hold there.
 EvaluatedPath sample_curve(const Program& program, double t0, double t1, double seconds,
-                           std::span<const double> inputs, std::span<const double> reads, double tolerance) {
+                           std::span<const double> inputs, std::span<const double> reads, double tolerance,
+                           std::vector<double>* params) {
   EvaluatedPath out;
+  if (params) params->clear();
   auto at = [&](double t, double xy[2]) {
     const double param[1] = {t};
     program.evaluate(Point{seconds, inputs, param, reads}, std::span<double>(xy, 2));
@@ -202,18 +204,25 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
     }
     return false;
   };
-  PolylineWriter w{out};
+  PolylineWriter writer{out};
+  // A vertex and its parameter, where the writer keeps the point (a point that is not finite
+  // is left out, and starts a new run).
+  auto put = [&](const Sample& s) {
+    const std::size_t before = out.verbs.size();
+    writer.point(s.xy[0], s.xy[1]);
+    if (params && out.verbs.size() != before) params->push_back(s.t);
+  };
   std::uint32_t visits = 0;  // segments visited in the current piece
   std::function<void(const Sample&, const Sample&, int)> segment = [&](const Sample& a, const Sample& b, int depth) {
     if (visits == kCurveBudget) {  // the piece's budget is spent: nothing more is probed
       out.complete = false;
-      w.point(b.xy[0], b.xy[1]);
+      put(b);
       return;
     }
     ++visits;
     const Sample m = probe(a.t + (b.t - a.t) * 0.5);
     if (!(off(a, b, m) > tolerance) && certified(a, b)) {
-      w.point(b.xy[0], b.xy[1]);
+      put(b);
       return;
     }
     if (depth < kCurveDepth && a.t != m.t && m.t != b.t) {
@@ -222,7 +231,7 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
       return;
     }
     out.complete = false;
-    w.point(b.xy[0], b.xy[1]);
+    put(b);
   };
   for (std::size_t k = 0; k < breaks.pieces.size(); ++k) {
     const PlotPiece& piece = breaks.pieces[descending ? breaks.pieces.size() - 1 - k : k];
@@ -233,8 +242,8 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
       samples[i].t = i == kCurveSegments ? to : lerp(from, to, i, kCurveSegments);
       at(samples[i].t, samples[i].xy);
     }
-    w.lift();
-    w.point(samples[0].xy[0], samples[0].xy[1]);
+    writer.lift();
+    put(samples[0]);
     visits = 0;
     for (std::uint32_t i = 0; i < kCurveSegments; ++i) segment(samples[i], samples[i + 1], 0);
   }

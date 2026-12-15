@@ -54,17 +54,13 @@ struct SlotState {
     }
 };
 
-// The encoder a pass is recorded in on Metal: a render pass, and a native pass, is an encoder of its own; dispatches,
-// copies and fills share one compute encoder; a timestamp ends the encoder (it splits the command buffer); a hand-off
-// records nothing.
-Encoder encoderOf(const PassGraph& g, uint32_t p, bool& shareable) {
-    shareable = false;
-    switch (g.passes[p].kind) {
-        case PassKind::Render: return Encoder::Render;
-        case PassKind::Native: return nativeIsRender(g, p) ? Encoder::Render : Encoder::Compute;
-        case PassKind::Compute:
-        case PassKind::Copy:
-        case PassKind::Fill: shareable = true; return Encoder::Compute;
+// The encoder a pass is recorded in on Metal, from the public decision (pass_graph.h, encoderUseOf).
+Encoder encoderOf(EncoderUse u, bool& shareable) {
+    shareable = u == EncoderUse::SharesCompute;
+    switch (u) {
+        case EncoderUse::OwnRender: return Encoder::Render;
+        case EncoderUse::OwnCompute:
+        case EncoderUse::SharesCompute: return Encoder::Compute;
         default: return Encoder::None;
     }
 }
@@ -112,9 +108,10 @@ std::shared_ptr<const Derivation> derive(const PassGraph& g, Api api) {
             const PassDecl& pd = g.passes[p];
             if (api == Api::Metal) {
                 bool shareable = false;
-                const Encoder e = encoderOf(g, p, shareable);
+                const EncoderUse use = encoderUseOf(g, p, DeviceClass::AppleTile);
+                const Encoder e = encoderOf(use, shareable);
                 if (e == Encoder::None) {
-                    if (pd.kind == PassKind::Timestamp) open = false;
+                    if (use == EncoderUse::EndsEncoder) open = false;
                 } else if (!(open && shareable && openShareable)) {
                     ps.beginsEncoder = true;
                     ps.encoder = e;
@@ -228,10 +225,52 @@ Memo& Memo::process() {
 
 namespace {
 
-Command barrierCommand(Barrier::Kind kind, const Dep& dep) {
+Command barrierCommand(Barrier::Kind kind, const Dep& dep, bool full = false) {
     Command c;
     c.kind = Command::Barrier;
-    c.barrier = {kind, dep};
+    c.barrier = {kind, dep, full};
+    return c;
+}
+
+// What pass `p` needs of what lies outside its list: earlier lists of the graph, and the seed (what an earlier graph
+// left), resolved; less what the mutation removes.
+Dep outsideDep(const Derivation& d, uint32_t p, Mutation mutation, const std::vector<Seed>& seeds) {
+    const PassSync& ps = d.passes[p];
+    Dep out = mutation == Mutation::EarlierList ? Dep{} : ps.dep[kEarlierList];
+    for (uint32_t i = ps.firstSeed; i < ps.firstSeed + ps.seedCount; ++i) {
+        const SeedRef& r = d.seeds[i];
+        const Seed& s = seeds[r.slot];
+        if (mutation == Mutation::Product && s.product) continue;
+        if (mutation == Mutation::Carried && !s.product) continue;
+        if (mutation == Mutation::CompletionAsVisibility && s.writerSeen) continue;
+        const uint32_t src = (r.writes ? s.obligations.writeStages : 0) | (r.reads ? s.obligations.readStages : 0);
+        out.merge({src, r.writes ? s.obligations.writeAccess : 0, r.dstStages, r.dstAccess});
+    }
+    return out;
+}
+
+// Issue #343's rule, a device rule on its evidence (Vulkan under Derived; the one place it is made): a derived barrier
+// whose source names transfer stages alone (kTransferStages, derive.h) gains the compute stage, with shader-write
+// access.
+// - Valid by the specification on every driver: a wider source scope only orders more.
+// - Why it exists: on two NVIDIA driver branches, 570.211.01 and 615.71.10, a copy read stale bytes behind a barrier
+//   whose source named only transfer stages. COPY alone read wrong (VkCopyOrder's base and ImageWriter rows), and so did
+//   ALL_TRANSFER (BBarrierAllTransfer on 615; ImageWriterAllTransfer and IWOneCopyBetweenAllTransfer on both): widening
+//   within the transfer stages does not help. A source that also named another stage read right (BBarrierSourceWidened,
+//   ImageWriterWideSrc and IWOneCopyBetweenWideSrc with all commands; on 570, graphs whose barriers carried compute and
+//   copy in the source). Under this rule the fresh window, seeds 1..1024 (6,144 graphs), read clean on both, validated:
+//   runs 20261213-110158-c12-n2-l40s-candidates-f144e06-2266 (570.211.01) and
+//   20261213-110158-c12-n2-l4-candidates-3933eb2-2267 (615.71.10).
+// - Untested: BLIT, RESOLVE and CLEAR-alone sources were never run on any driver; the layer records none.
+// - A read-only source (a copy's read before a later write) is widened too, as in those runs.
+// No barrier is added and none moves. Metal, the Oracle, the upload batch's barrier and a segment's host barrier are not
+// derived here and are unchanged.
+Command computeSrc(const Dep& dep) {
+    Command c = barrierCommand(Barrier::Pipeline, dep);
+    if (transferOnlySource(dep.srcStages)) {
+        c.barrier.dep.srcStages |= kStageCompute, c.barrier.dep.srcAccess |= kAccShaderWrite;
+        c.barrier.widened = true;
+    }
     return c;
 }
 
@@ -248,35 +287,25 @@ void lowerPass(std::vector<Command>& out, const Derivation& d, uint32_t p, SyncM
     }
     if (mode == SyncMode::Oracle) {
         if (d.api == Api::Vulkan) {
-            out.push_back(barrierCommand(Barrier::Pipeline, kFullDep));
+            out.push_back(barrierCommand(Barrier::Pipeline, kFullDep, true));
         } else if (ps.encoder != Encoder::None) {
-            out.push_back(barrierCommand(Barrier::Consumer, kFullDep));
-            if (!ps.beginsEncoder) out.push_back(barrierCommand(Barrier::Encoder, kFullDep));
+            out.push_back(barrierCommand(Barrier::Consumer, kFullDep, true));
+            if (!ps.beginsEncoder) out.push_back(barrierCommand(Barrier::Encoder, kFullDep, true));
         }
     } else {
-        Dep same = ps.dep[kSameEncoder], earlierEncoder = ps.dep[kEarlierEncoder], earlierList = ps.dep[kEarlierList];
+        Dep same = ps.dep[kSameEncoder], earlierEncoder = ps.dep[kEarlierEncoder];
         if (mutation == Mutation::InList) same = earlierEncoder = {};
-        if (mutation == Mutation::EarlierList) earlierList = {};
-        Dep seeded;
-        for (uint32_t i = ps.firstSeed; i < ps.firstSeed + ps.seedCount; ++i) {
-            const SeedRef& r = d.seeds[i];
-            const Seed& s = seeds[r.slot];
-            if (mutation == Mutation::Product && s.product) continue;
-            if (mutation == Mutation::Carried && !s.product) continue;
-            if (mutation == Mutation::CompletionAsVisibility && s.writerSeen) continue;
-            const uint32_t src = (r.writes ? s.obligations.writeStages : 0) | (r.reads ? s.obligations.readStages : 0);
-            seeded.merge({src, r.writes ? s.obligations.writeAccess : 0, r.dstStages, r.dstAccess});
-        }
+        const Dep outside = outsideDep(d, p, mutation, seeds);
         if (d.api == Api::Vulkan) {
+            // Vulkan: every dependency of the pass, inside its list and outside it, merged into one barrier before it.
             Dep all = same;
             all.merge(earlierEncoder);
-            all.merge(earlierList);
-            all.merge(seeded);
-            if (all.any()) out.push_back(barrierCommand(Barrier::Pipeline, all));
+            all.merge(outside);
+            if (all.any()) out.push_back(computeSrc(all));
         } else {
+            // Metal: what earlier encoders and lists did, before this encoder; what this encoder did, inside it.
             Dep prior = earlierEncoder;
-            prior.merge(earlierList);
-            prior.merge(seeded);
+            prior.merge(outside);
             if (prior.any()) out.push_back(barrierCommand(Barrier::Consumer, prior));
             if (same.any()) out.push_back(barrierCommand(Barrier::Encoder, same));
         }
@@ -306,7 +335,7 @@ void lowerUploadBatch(std::vector<Command>& out, Api api, SyncMode mode, Mutatio
     if (mutation == Mutation::Upload && mode != SyncMode::Oracle) return;
     const Dep dep{kStageCopy, kAccCopyWrite, kStagesAll, kAccDevice & ~kAccWrites};
     out.push_back(barrierCommand(api == Api::Vulkan ? Barrier::Pipeline : Barrier::Producer,
-                                 mode == SyncMode::Oracle ? kFullDep : dep));
+                                 mode == SyncMode::Oracle ? kFullDep : dep, mode == SyncMode::Oracle));
 }
 
 }  // namespace palladion::gpu::detail

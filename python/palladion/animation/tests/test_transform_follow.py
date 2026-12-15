@@ -63,8 +63,12 @@ def _pilot():
 
 def test_one_path_unread_builds_the_pilots_package_byte_for_byte(pld_ir, tmp_path) -> None:
     """A scene that never reads `t.morph` builds what the pilot's form built at identical
-    authoring and provenance: the wire and the built package, byte for byte."""
+    authoring and provenance: the wire and the built package, byte for byte, on the tree's
+    presence (the scene-list model decides `ReplacementTransform`'s scene and stops on the
+    pilot's class, which no recorded case plays: C3 AD17 stage C)."""
     import subprocess
+
+    from palladion.timeline.listpresence import TREE
 
     from palladion import Circle, ReplacementTransform, Square
     from palladion.timeline import Sequential, Wait
@@ -74,7 +78,7 @@ def test_one_path_unread_builds_the_pilots_package_byte_for_byte(pld_ir, tmp_pat
         a.node.key, b.node.key = "a", "b"
         scene = _scene(a)
         scene.timeline = Sequential(Wait(1 / 30), cls(a, b, key="m", run_time=0.5), Wait(1 / 30))
-        wire = scene.to_wire()
+        wire = scene._to_wire(TREE)
         (tmp_path / f"{name}.wire").write_bytes(wire)
         subprocess.run([pld_ir, "build", str(tmp_path / f"{name}.wire"), "-o", str(tmp_path / f"{name}.pldn")],
                        check=True, capture_output=True)

@@ -17,24 +17,37 @@ std::shared_ptr<const Path32> make_path32(std::vector<std::uint8_t> verbs, std::
   return p;
 }
 
-void seal(Draw2& d) { d.leaf = draw2_leaf(d); }
 void seal(Draw3& d) { d.leaf = draw3_leaf(d); }
 
 std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
-                                                     std::vector<std::shared_ptr<const void>> blocks) {
-  auto s = std::make_shared<OverlayStep>();
-  s->draws = std::move(draws);
-  s->blocks = std::move(blocks);
-  s->hash = overlay_step_hash(s->draws);
-  return s;
+                                                     std::vector<std::shared_ptr<const void>> blocks,
+                                                     std::optional<OverlayHeader> header) {
+  const Hash list = overlay_list_hash(draws);
+  return make_overlay_step(std::move(draws), std::move(blocks), header, list);
 }
 
 std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
-                                                     std::vector<std::shared_ptr<const void>> blocks, const Hash& hash) {
+                                                     std::vector<std::shared_ptr<const void>> blocks,
+                                                     std::optional<OverlayHeader> header, const Hash& list) {
+  auto order = std::make_shared<const std::vector<const Draw2*>>(std::move(draws));
   auto s = std::make_shared<OverlayStep>();
-  s->draws = std::move(draws);
+  s->header = header;
+  s->draws = *order;
   s->blocks = std::move(blocks);
-  s->hash = hash;
+  s->blocks.push_back(std::move(order));
+  s->list = list;
+  s->hash = overlay_step_hash(s->header, s->list);
+  return s;
+}
+
+std::shared_ptr<const OverlayStep> with_header(std::shared_ptr<const OverlayStep> step,
+                                               std::optional<OverlayHeader> header) {
+  auto s = std::make_shared<OverlayStep>();
+  s->header = header;
+  s->draws = step->draws;
+  s->list = step->list;
+  s->hash = overlay_step_hash(s->header, s->list);
+  s->blocks.push_back(std::move(step));
   return s;
 }
 
@@ -82,7 +95,6 @@ void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain
                               std::uint32_t entity) {
   auto c = std::make_shared<CardContent>();
   c->draws = std::move(content);
-  for (Draw2& d : c->draws) seal(d);
   c->hash = card_content_hash(c->draws);
   Card card;
   card.plane = std::move(plane);
@@ -93,15 +105,12 @@ void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain
   scene3_->cards.push_back(std::move(card));
 }
 
-void DescriptionBuilder::overlay_step(std::vector<Draw2> draws) {
+void DescriptionBuilder::overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header) {
   auto block = std::make_shared<std::vector<Draw2>>(std::move(draws));
   std::vector<const Draw2*> order;
   order.reserve(block->size());
-  for (Draw2& d : *block) {
-    seal(d);
-    order.push_back(&d);
-  }
-  overlay_.push_back(make_overlay_step(std::move(order), {std::shared_ptr<const void>(std::move(block))}));
+  for (const Draw2& d : *block) order.push_back(&d);
+  overlay_.push_back(make_overlay_step(std::move(order), {std::shared_ptr<const void>(std::move(block))}, header));
 }
 
 void DescriptionBuilder::pin(std::shared_ptr<const void> p) { pins_.push_back(std::move(p)); }
@@ -152,7 +161,27 @@ class Integrity {
       fail(path + ".geometry", "kind " + std::to_string(unsigned(g.kind)) + " is not a GeometryRef kind");
     }
     if (d.paint != PaintKind::Solid) fail(path + ".paint", "kind " + std::to_string(unsigned(d.paint)) + " is not a paint kind");
-    check(path, d.leaf, draw2_leaf(d), "leaf");
+    // The fields of its place and no other (description.h Draw2): what a place does not use holds
+    // its default, so no two records that hash differently describe the same draw.
+    switch (d.place) {
+      case Place::Direct:
+        if (d.scene_map) fail(path + ".scene_map", "present on a direct draw");
+        break;
+      case Place::Own:
+        if (!d.scene_map) fail(path + ".scene_map", "absent on an own draw");
+        break;
+      case Place::InView:
+        if (d.scene_map) fail(path + ".scene_map", "present on a draw in view");
+        if (d.transform != Affine2{}) fail(path + ".transform", "set on a draw in view, whose transform is composed");
+        if (d.stroke && d.stroke->width != 0) fail(path + ".stroke.width", "set on a draw in view (width_in_view holds it)");
+        break;
+      default:
+        fail(path + ".place", "kind " + std::to_string(unsigned(d.place)) + " is not a place");
+        return;
+    }
+    if (d.place != Place::InView && d.placement != Affine2d{}) fail(path + ".placement", "set on a draw not in view");
+    if ((d.place != Place::InView || !d.stroke) && d.width_in_view != 0)
+      fail(path + ".width_in_view", "set on a draw that is not a stroke in view");
   }
 
  private:
@@ -182,8 +211,13 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
         in.fail(at + ".draws", "a card with no content section");
         continue;
       }
-      for (std::size_t j = 0; j < c.content->draws.size(); ++j)
-        in.draw2(at + ".draws[" + std::to_string(j) + "]", c.content->draws[j]);
+      for (std::size_t j = 0; j < c.content->draws.size(); ++j) {
+        const std::string dj = at + ".draws[" + std::to_string(j) + "]";
+        in.draw2(dj, c.content->draws[j]);
+        if (c.content->draws[j].place != Place::Direct)  // the card's plane places them (D18)
+          in.fail(dj + ".place", "a card's draw is direct; it holds kind " +
+                                     std::to_string(unsigned(c.content->draws[j].place)));
+      }
       in.check(at + ".draws", c.content->hash, card_content_hash(c.content->draws), "content hash");
       in.check(at, c.leaf, card_leaf(c), "leaf");
     }
@@ -208,14 +242,41 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       }
       in.draw2(at + ".draws[" + std::to_string(j) + "]", *s->draws[j]);
     }
-    if (whole) in.check(at, s->hash, overlay_step_hash(s->draws), "hash");
+    if (whole) {
+      in.check(at + ".list", s->list, overlay_list_hash(s->draws), "list hash");
+      in.check(at, s->hash, overlay_step_hash(s->header, s->list), "hash");
+    }
+    for (std::size_t j = 0; j < s->draws.size(); ++j)
+      if (s->draws[j] && s->draws[j]->place == Place::InView && !s->header)
+        in.fail(at + ".draws[" + std::to_string(j) + "]", "a draw in view in a step with no header");
+    // The converse: a header over a step with no draw in view would key a camera nothing shows.
+    if (s->header && std::none_of(s->draws.begin(), s->draws.end(),
+                                  [](const Draw2* d) { return d && d->place == Place::InView; }))
+      in.fail(at + ".header", "a header over a step with no draw in view");
     steps_whole = steps_whole && whole;
     steps.push_back(s->hash);
   }
+  // The step count and the stored-once rule, on the description's own step hashes: composing
+  // (to_snapshot) stores once the steps it makes equal, so the snapshot's check would not see a
+  // description that broke either. Steps with distinct hashes that compose equal stay valid.
+  ir::Diagnostics counted;
+  Integrity count(counted);
+  const std::size_t n = d.overlay.size();
+  if (n != 1 && n != shutter_steps)
+    count.fail("overlay.steps", std::to_string(n) + " entries; a per-step vector holds 1, or " +
+                                 std::to_string(shutter_steps) + " (the preset's shutter steps) when the steps differ");
+  else if (n > 1 && steps_whole && std::all_of(steps.begin() + 1, steps.end(), [&](const Hash& h) { return h == steps[0]; }))
+    count.fail("overlay.steps", std::to_string(n) + " bit-identical entries; store them once (one frame has one encoding)");
   if (d.view && d.scene3 && steps_whole)
     in.check("digest", d.digest, sections_digest(d.view->hash, d.scene3->hash, steps), "sections digest");
-  if (!out.items().empty()) return out;  // the snapshot below would read what is absent or misnamed
-  return ir::validate_snapshot(to_snapshot(d), shutter_steps, ir::SnapshotChecks::Full);
+  if (out.items().empty()) {  // else the snapshot would read what is absent or misnamed
+    ir::Diagnostics snap = ir::validate_snapshot(to_snapshot(d), shutter_steps, ir::SnapshotChecks::Full);
+    std::swap(out, snap);
+  }
+  for (const ir::Diagnostic& c : counted.items())  // once, when the snapshot said it too
+    if (std::none_of(out.items().begin(), out.items().end(), [&](const ir::Diagnostic& o) { return o.message == c.message; }))
+      out.add(*c.code, c.message);
+  return out;
 }
 
 }  // namespace palladion::scene

@@ -1,0 +1,278 @@
+{
+ "adapter": "list",
+ "case": {
+  "fps": 10,
+  "id": "v1-23~shrunk",
+  "objects": {
+   "a": {
+    "at": [
+     -3,
+     1
+    ],
+    "cls": "Square"
+   },
+   "b": {
+    "at": [
+     3,
+     1
+    ],
+    "cls": "Circle"
+   },
+   "c": {
+    "at": [
+     0,
+     2
+    ],
+    "cls": "Triangle"
+   },
+   "g": {
+    "cls": "VGroup",
+    "of": [
+     "g0",
+     "g1"
+    ]
+   },
+   "g0": {
+    "at": [
+     1,
+     1
+    ],
+    "cls": "Dot"
+   },
+   "g1": {
+    "at": [
+     1,
+     -1
+    ],
+    "cls": "Dot"
+   },
+   "w": {
+    "at": [
+     0,
+     -2
+    ],
+    "cls": "Dot"
+   },
+   "x": {
+    "at": [
+     0,
+     0
+    ],
+    "cls": "Dot"
+   },
+   "y": {
+    "at": [
+     -2,
+     -1
+    ],
+    "cls": "Dot"
+   },
+   "z": {
+    "at": [
+     2,
+     2
+    ],
+    "cls": "Dot"
+   }
+  },
+  "seed": 23,
+  "setup": [
+   {
+    "objs": [],
+    "op": "add"
+   }
+  ],
+  "tail": 0.0,
+  "timeline": [
+   {
+    "items": [
+     {
+      "args": [],
+      "cls": "FadeOut",
+      "k": "leaf",
+      "kw": {},
+      "objs": [
+       "a"
+      ],
+      "target": null
+     },
+     {
+      "args": [],
+      "cls": "FadeOut",
+      "k": "leaf",
+      "kw": {},
+      "objs": [
+       "a"
+      ],
+      "target": null
+     }
+    ],
+    "op": "play",
+    "pin": null
+   }
+  ],
+  "updater": "(m, dt)",
+  "version": "oracle-v1.3",
+  "watched": [
+   "x",
+   "g",
+   "g0",
+   "y",
+   "w"
+  ]
+ },
+ "cases_with_pick_key": 2908,
+ "from": "v1-23",
+ "generator": "tests/parity/oracle/run.py",
+ "grammar": "oracle-v1.3",
+ "head": "f6c5ee23c",
+ "id": "v1-23",
+ "key": "failure:engine rejection",
+ "pick_key": "failure:engine rejection | PROPERTY_CONFLICT",
+ "release": {
+  "calls": [
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   []
+  ],
+  "calls_after": [],
+  "drawn": [
+   [
+    0,
+    "a"
+   ]
+  ],
+  "error": null,
+  "events": [],
+  "fg": [
+   [
+    0,
+    ""
+   ]
+  ],
+  "flags": {
+   "g": "..........",
+   "g0": "..........",
+   "g1": "..........",
+   "w": "..........",
+   "x": "..........",
+   "y": ".........."
+  },
+  "fps": 10,
+  "frames": 10,
+  "frozen": [],
+  "id": "v1-23~shrunk",
+  "listed": [
+   [
+    0,
+    "a"
+   ]
+  ],
+  "shown": [
+   [
+    0,
+    "a"
+   ]
+  ],
+  "status": "ok",
+  "steps": [
+   [
+    "add",
+    0,
+    0
+   ],
+   [
+    "play",
+    0,
+    10
+   ]
+  ],
+  "tracked": [
+   "x",
+   "g",
+   "g0",
+   "g1",
+   "y",
+   "w"
+  ],
+  "v3": {
+   "calls": {
+    "g": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "g0": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "w": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "x": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "y": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    }
+   },
+   "flags": {
+    "g": "..........",
+    "g0": "..........",
+    "w": "..........",
+    "x": "..........",
+    "y": ".........."
+   },
+   "frames": 10,
+   "spans": {
+    "g": [],
+    "g0": [],
+    "w": [],
+    "x": [],
+    "y": []
+   }
+  },
+  "version": "oracle-v1.3"
+ },
+ "rounds": 17,
+ "row": {
+  "id": "v1-23~shrunk",
+  "key": "failure:engine rejection",
+  "label": {
+   "fact": null,
+   "stop": null,
+   "writer": "tree (the head has no model arm)"
+  },
+  "msg": "{\"code\":\"PROPERTY_CONFLICT\",\"severity\":\"error\",\"message\":\"Square[a].opacity (the node at <v1-23~shrunk>:30): the clip at <v1-23~shrunk>:41 [0, 10) overlaps the clip at <v1-23~shrunk>:41 [0, 10) in frames [0, 10); both are absolute\",\"fix\":\"Separate the clips in time, make one of them additive, or declare a blend mode.\",\"node_id\":\"2c53a1d33678b23d\",\"file\":\"<v1-23~shrunk>\",\"line\":41,\"time\":[0,705600000]}",
+  "phase": "build",
+  "row": "failure",
+  "type": "engine rejection"
+ },
+ "sdk": {
+  "clock": "exact",
+  "id": "v1-23~shrunk",
+  "label": {
+   "fact": null,
+   "stop": null,
+   "writer": "tree (the head has no model arm)"
+  },
+  "msg": "{\"code\":\"PROPERTY_CONFLICT\",\"severity\":\"error\",\"message\":\"Square[a].opacity (the node at <v1-23~shrunk>:30): the clip at <v1-23~shrunk>:41 [0, 10) overlaps the clip at <v1-23~shrunk>:41 [0, 10) in frames [0, 10); both are absolute\",\"fix\":\"Separate the clips in time, make one of them additive, or declare a blend mode.\",\"node_id\":\"2c53a1d33678b23d\",\"file\":\"<v1-23~shrunk>\",\"line\":41,\"time\":[0,705600000]}",
+  "phase": "build",
+  "sdk": "failure",
+  "type": "engine rejection"
+ }
+}

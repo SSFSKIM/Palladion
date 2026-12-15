@@ -21,7 +21,6 @@ import json
 import os
 import re
 import subprocess
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -107,10 +106,10 @@ def solved_frames(wire: bytes) -> SolvedFrames:
     if exe is None:
         raise SolverMissing("the compile orders the events of a Parallel by the build's solve, and no pld-ir is "
                             "found: build the release preset, or set PALLADION_PLD_IR")
-    with tempfile.TemporaryDirectory(prefix="palladion-solve") as d:
-        path = Path(d) / "scene.wire"
-        path.write_bytes(wire)
-        done = subprocess.run([exe, "solve", str(path)], capture_output=True, text=True)
+    # The wire through a pipe: `pld-ir solve` reads its path as a stream (`ir::read_file`), so /dev/stdin serves, and
+    # no file or directory is made per read.
+    done = subprocess.run([exe, "solve", "/dev/stdin"], input=wire, capture_output=True)
+    done = subprocess.CompletedProcess(done.args, done.returncode, done.stdout.decode(), done.stderr.decode())
     if done.returncode != 0:
         diags = []
         for line in done.stderr.splitlines():

@@ -169,7 +169,7 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
 
 /// What a fragment names that it has not, or "".
 std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes, std::span<const NodeKind* const> kinds,
-                           std::span<const PortForms* const> forms, const Registry& reg, const std::vector<ChainLink>* chain) {
+                           std::span<const PortForms* const> forms, const RegistrySnapshot& reg, const FusedForm* fusion) {
   const auto comps = [&](const std::string& form) -> std::size_t {
     const Form* x = reg.form(form);
     return x ? x->components.size() : 0;
@@ -194,12 +194,18 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
           break;
         case SlotRef::Space::Input: {
           if (r.index >= sh.inputs.size()) return where + " names input port " + std::to_string(r.index);
-          if (chain && r.link > 0 && r.index == (*chain)[r.link].port)
+          // A reduction's producers are siblings, not a chain. Only the last
+          // link reads an elided port; all producer inputs remain available.
+          if (fusion && (fusion->reduction_steps ? r.link + 1 == shapes.size() && r.index == fusion->chain[1].port
+                                                 : r.link > 0 && r.index == fusion->chain[r.link].port))
             return where + " reads the product the fused form elides (link " + std::to_string(r.link) + ", port " +
                    std::to_string(r.index) + ")";
           const auto& port = sh.inputs[r.index];
           if (r.element != SlotRef::kStep && (r.element < 0 || std::size_t(r.element) >= port.size()))
             return where + " names element " + std::to_string(r.element) + " of port " + std::to_string(r.index);
+          if (r.product == Port::Ids && r.element != SlotRef::kStep && !port[std::size_t(r.element)].ids_read)
+            return where + " reads the ids of element " + std::to_string(r.element) + " of port '" +
+                   kinds[r.link]->inputs[r.index].name + "', which kind '" + sh.kind + "' does not declare it reads";
           if (r.component != SlotRef::kAll && r.product == Port::Main)
             for (const InputShape& in : port)
               if (!in.form.empty() && r.component >= comps(in.form))
@@ -210,7 +216,7 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
           if (r.index > std::uint32_t(Port::Ids)) return where + " names output port " + std::to_string(r.index);
           const bool ids = r.index == std::uint32_t(Port::Ids);
           if (ids && !kinds[r.link]->ids) return where + " writes ids, and kind '" + sh.kind + "' has no ids port";
-          if (!ids && chain && r.link + 1 != shapes.size())
+          if (!ids && fusion && r.link + 1 != shapes.size())
             return where + " writes link " + std::to_string(r.link) + "'s main product, which the fused form elides";
           const std::string& form = ids ? forms[r.link]->ids : forms[r.link]->main;
           if (r.component != SlotRef::kAll && r.component >= comps(form))
@@ -226,12 +232,19 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
   }
   for (const JudgedPoint& j : f.judged) {
     if (j.readbacks.empty()) return "judged point '" + j.name + "' reads no readback slot";
+    if (j.readbacks.size() > kMaxReadbacksPerPoint)
+      return "judged point '" + j.name + "' reads " + std::to_string(j.readbacks.size()) + " readback slots, past the " +
+             std::to_string(kMaxReadbacksPerPoint) + " its judge can be handed without allocating";
     for (std::uint32_t r : j.readbacks)
       if (r >= f.slots.size() || f.slots[r].kind != gpu::SlotKind::Bytes || f.slots[r].memory != gpu::Memory::Readback)
         return "judged point '" + j.name + "' names own slot " + std::to_string(r) + ", which is no Readback slot";
   }
   std::set<std::string> caps(f.capacities.begin(), f.capacities.end());
   if (caps.size() != f.capacities.size()) return "a capacity is named twice";
+  if (f.capacities.size() > kMaxCapacitiesPerFragment)
+    return "it names " + std::to_string(f.capacities.size()) + " capacities, past the " +
+           std::to_string(kMaxCapacitiesPerFragment) +
+           " a judgement holds without allocating";
   return {};
 }
 
@@ -282,9 +295,11 @@ Canonical canonical(const Graph& g) {
     reach[i] = e.done();
   }
 
-  // Ids: an ids root's node and every node with an ids port it reaches through ports of its own frame (the entity
-  // buffer is composited by the nodes that composite the picture). What is live (what the picture and the roots reach,
-  // other frames' nodes included) is what the canonical walk below visits.
+  // Ids: an ids root's node and every node with an ids port it reaches through ports of its own frame, at each node
+  // through only the elements whose ids its kind reads (PortDecl::ids_reads): the entity buffer is composited by the
+  // nodes that composite the picture, from the elements they declare. A node an ids root names is demanded wherever it
+  // sits; a node on several elements, once, if any of them is followed. What is live (what the picture and the roots
+  // reach, other frames' nodes included) is what the canonical walk below visits.
   std::vector<std::uint8_t> ids(n, 0);
   for (const Root& r : g.roots())
     if (r.kind == RootKind::Ids) {
@@ -297,9 +312,12 @@ Canonical canonical(const Graph& g) {
         if (seen[v]) continue;
         seen[v] = 1;
         if (nodes[v].kind->ids) ids[v] = 1;
-        for (const auto& port : nodes[v].inputs)
-          for (const Input& in : port)
-            if (in.from == Input::From::Node) stack.push_back(in.node.index);
+        for (std::size_t p = 0; p < nodes[v].inputs.size(); ++p) {
+          const std::vector<Input>& port = nodes[v].inputs[p];
+          for (std::uint32_t e = 0; e < port.size(); ++e)
+            if (port[e].from == Input::From::Node && reads_ids(nodes[v].kind->inputs[p], e))
+              stack.push_back(port[e].node.index);
+        }
       }
     }
 
@@ -440,6 +458,7 @@ std::string Plan::print() const {
             break;
         }
         if (!is.form.empty()) o += ":" + is.form;
+        if (n.shape.ids && !is.ids_read) o += "/ids-unread";  // only where the node's ids are demanded is it read
       }
       o += "]";
     }
@@ -496,11 +515,11 @@ ir::Hash tuning_hash(const ResolvedPreset& preset) {
   return e.done();
 }
 
-PlanKey plan_key(const GraphShape& shape, const ResolvedPreset& preset, const Registry& registry) {
+PlanKey plan_key(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry) {
   return {shape.hash, preset.key, tuning_hash(preset), registry.content_hash()};
 }
 
-Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const Registry& reg) {
+Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistrySnapshot& reg) {
   const auto fail = [](std::string m) { return Lowered{nullptr, std::move(m)}; };
   const std::optional<gpu::DeviceClass> on = gpu_class(preset.table.device_class);
   if (!on)
@@ -557,6 +576,9 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const Registry&
     pn.shape.type = sn.type;
     pn.shape.ids = sn.ids;
     pn.wiring = sn.inputs;
+    // FD6 collapses a held shutter to one input. Broadcast it over the original
+    // exposure: recomputing the sum from one term alone can change the last bits.
+    if (kinds[i]->conversion == Conversion::Composite) pn.shape.steps = P.context.shutter_steps;
     const PortForms& reads = impls[i][0]->forms;
     for (std::size_t p = 0; p < sn.inputs.size(); ++p) {
       std::vector<InputShape> elems;
@@ -566,6 +588,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const Registry&
         InputShape is;
         is.from = in.from;
         is.offset = in.offset;
+        is.ids_read = reads_ids(kinds[i]->inputs[p], std::uint32_t(elems.size()));
         if (in.from == InputShape::From::Node || (in.from == InputShape::From::OtherFrame && in.present)) {
           is.type = s.nodes[in.node].type;
           is.form = main_form(in.node);
@@ -627,8 +650,39 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const Registry&
   // Fusion: every match, by the shape's conditions, each with the products of `shared` storage it elides. Which
   // matches an instance takes follows from the resolver's answers for those (L3), in this order.
   if (P.context.tuning_value("unfused") == 0) {
+    const auto elide = [&](PlanChain& c, std::uint32_t node) {
+      const auto q = *P.nodes[node].main;
+      const auto& product = P.products[q];
+      const Form* form = reg.form(product.form);
+      if (product.reads != 1 || product.root || product.offset_read || !form || form->surface || form->rounding.empty())
+        return false;
+      c.elides.push_back(q);
+      if (product.storage == Storage::Shared) c.shared.push_back(q);
+      return true;
+    };
     for (const FusedForm* F : reg.fused_forms()) {
       if (!F->runs_on(cls)) continue;
+      if (F->reduction_steps) {
+        const auto& source = F->chain[0];
+        const auto& sink = F->chain[1];
+        for (std::uint32_t r = 0; r < N; ++r) {
+          if (s.nodes[r].kind != sink.kind || P.nodes[r].group != sink.group ||
+              P.nodes[r].shape.steps != F->reduction_steps) continue;
+          const auto& list = s.nodes[r].inputs[sink.port];
+          if (list.size() != F->reduction_steps) continue;
+          PlanChain c;
+          c.id = F->id;
+          for (const auto& input : list) {
+            if (input.from != InputShape::From::Node || s.nodes[input.node].kind != source.kind ||
+                P.nodes[input.node].group != source.group || !elide(c, input.node)) break;
+            c.nodes.push_back(input.node);
+          }
+          if (c.nodes.size() != list.size()) continue;
+          c.nodes.push_back(r);
+          P.chains.push_back(std::move(c));
+        }
+        continue;
+      }
       for (std::uint32_t n0 = 0; n0 < N; ++n0) {
         if (s.nodes[n0].kind != F->chain[0].kind || P.nodes[n0].group != F->chain[0].group) continue;
         PlanChain c;
@@ -637,19 +691,17 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const Registry&
         bool ok = true;
         for (std::size_t l = 1; l < F->chain.size() && ok; ++l) {
           const std::uint32_t prev = c.nodes.back();
-          const std::uint32_t q = *P.nodes[prev].main;
-          const PlanProduct& elided = P.products[q];
-          const Form* form = reg.form(elided.form);
-          ok = elided.reads == 1 && !elided.root && !elided.offset_read && form && !form->surface &&
-               !form->rounding.empty();
+          ok = elide(c, prev);
           if (!ok) break;
           const auto& [r, port, element] = readers[prev][0];
           ok = s.nodes[r].inputs[port][element].from == InputShape::From::Node && s.nodes[r].kind == F->chain[l].kind &&
                P.nodes[r].group == F->chain[l].group && port == F->chain[l].port;
+          // A list link elides the whole port. Even one distinct reader per view cannot turn
+          // a reduction into a chain. The reader above witnesses presence; steps counts the
+          // longest list or the composite's full exposure, even for a held input.
+          if (kinds[r]->inputs[port].list && P.nodes[r].shape.steps != 1) ok = false;
           if (!ok) break;
           c.nodes.push_back(r);
-          c.elides.push_back(q);
-          if (elided.storage == Storage::Shared) c.shared.push_back(q);
         }
         if (ok) P.chains.push_back(std::move(c));
       }
@@ -694,13 +746,13 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const Registry&
       forms.push_back(&impls[v][0]->forms);
     }
     c.fragment = F->exec.plan(shapes, P.context);
-    if (std::string e = check_fragment(c.fragment, shapes, ks, forms, reg, &F->chain); !e.empty())
+    if (std::string e = check_fragment(c.fragment, shapes, ks, forms, reg, F); !e.empty())
       return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e);
     if (F->ids && any_ids) {
       for (std::size_t l = 0; l < c.nodes.size(); ++l) shapes[l].ids = P.nodes[c.nodes[l]].shape.ids;
       c.with_ids = true;
       c.ids_fragment = F->exec.plan(shapes, P.context);
-      if (std::string e = check_fragment(c.ids_fragment, shapes, ks, forms, reg, &F->chain); !e.empty())
+      if (std::string e = check_fragment(c.ids_fragment, shapes, ks, forms, reg, F); !e.empty())
         return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + " with ids: " + e);
     }
   }
@@ -709,7 +761,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const Registry&
   return {plan, {}};
 }
 
-Lowered PlanMemo::get(const GraphShape& shape, const ResolvedPreset& preset, const Registry& registry) {
+Lowered PlanMemo::get(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry) {
   const PlanKey key = plan_key(shape, preset, registry);
   {
     std::lock_guard<std::mutex> l(m_);
@@ -725,7 +777,7 @@ Lowered PlanMemo::get(const GraphShape& shape, const ResolvedPreset& preset, con
   return out;
 }
 
-ShapedPlan PlanMemo::get(const Graph& graph, const ResolvedPreset& preset, const Registry& registry) {
+ShapedPlan PlanMemo::get(const Graph& graph, const ResolvedPreset& preset, const RegistrySnapshot& registry) {
   const PlanKey key{graph.order_key(), preset.key, tuning_hash(preset), registry.content_hash()};
   {
     std::lock_guard<std::mutex> l(m_);

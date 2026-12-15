@@ -70,6 +70,11 @@ using Params = std::vector<Value>;
 /// A node's output ports: `Main`, and `Ids` (the entity buffer) on a kind that has one.
 enum class Port : std::uint8_t { Main = 0, Ids = 1 };
 
+/// Which elements of an input port a kind reads the ids of (the entity buffer, NX6): data of the kind, a closed set of
+/// forms, none of which reads a parameter. `All`: every element. `First`: element 0 alone. A single port has one
+/// element, whose ids both forms read, absent or present; of an empty list, both read none.
+enum class IdsRead : std::uint8_t { All, First };
+
 /// An input port: one product or an ordered list of them, of a declared type. Its domain, structure and coverage are
 /// declared; its raster is declared or is the node's (T6).
 struct PortDecl {
@@ -86,6 +91,11 @@ struct PortDecl {
   /// Reads products of other frames, each element at a stated offset in frames (never zero, B19). A frame outside the
   /// scene's own frame range has no product: the element is then absent, whatever range a job asks for.
   bool other_frames = false;
+  /// The elements whose ids the kind reads, where its own ids are demanded. The walk that demands ids follows only
+  /// these from a node (plan.h), and an implementation is bound the ids of these alone: a fragment naming another
+  /// element's ids is refused when it is lowered, and on the Step axis an undeclared element's ids are bound to nothing.
+  /// A port that reads other frames reads no ids (they are frame-local) and declares none but `All`.
+  IdsRead ids_reads = IdsRead::All;
 };
 
 /// The input types a node's kind computes its output type from: per port, per element, the producer's type (none for
@@ -162,6 +172,9 @@ struct NodeKind {
 std::function<ProductType(const TypeArgs&)> as_port(std::size_t p);
 /// An output type helper: a fixed type.
 std::function<ProductType(const TypeArgs&)> fixed(ProductType t);
+
+/// Whether a kind reads the ids of element `e` of input port `port` (PortDecl::ids_reads).
+bool reads_ids(const PortDecl& port, std::uint32_t e);
 
 /// Whether a kind's declaration is well formed (ids, ports, parameters, identity), with the reason when it is not.
 bool well_formed(const NodeKind& k, std::string* error = nullptr);

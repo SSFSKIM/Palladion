@@ -148,6 +148,13 @@ class Made:
         return f"<{self.kind} {self.label}>" if self.label is not None else f"<{self.kind}>"
 
 
+def list_update(l1, l2) -> list:
+    """Manim's `list_update` (by identity): `l1` without what `l2` holds, then `l2`; its
+    renderer draws `list_update(mobjects, foreground_mobjects)`."""
+    held = {id(x) for x in l2}
+    return [e for e in l1 if id(e) not in held] + list(l2)
+
+
 def _remove_list_redundancies(items) -> list:
     """Manim's `remove_list_redundancies`: each object once, at its last place (identity)."""
     seen, out = set(), []
@@ -906,7 +913,9 @@ class TransformMatchingShapes(AnimationGroup):
     Manim's family order, read at the play's start) are sorted by `key(part)` into one
     `VGroup` per key, in order of first appearance; the groups whose key the target's parts
     share go into `ts` and the rest into `fs`, each in the order Python's `set`
-    intersection and difference give, as Manim's do over the same keys. The group a play
+    intersection and difference give, as Manim's do over the same keys; with `ordered`, in
+    the source's order, as the SDK's hand-over gives its own (its keys hash through strings,
+    so a set's order would follow the hash seed). The group a play
     adds is `Group(ts, fs)` (with `fade_transform_mismatches`, `fs` inside a
     `FadeTransformPieces`' group); a `FadeIn` of a copy of the target's unmatched parts
     introduces that copy unless a mismatch keyword is given. With `key_map`, each entry
@@ -921,9 +930,9 @@ class TransformMatchingShapes(AnimationGroup):
 
     def __init__(self, mobject, target_mobject, *, transform_mismatches: bool = False,
                  fade_transform_mismatches: bool = False, key_map=None, key=None, parts=None, run_time: float = 1.0,
-                 item=None, label=None, **_):
+                 item=None, label=None, ordered: bool = False, **_):
         self.source, self.to_add = mobject, target_mobject
-        self._key, self._parts = key, parts
+        self._key, self._parts, self._ordered = key, parts, ordered
         named = lambda suffix: None if label is None else f"{label}{suffix}"  # noqa: E731
         self._named = named
         opaque = key is None
@@ -977,7 +986,13 @@ class TransformMatchingShapes(AnimationGroup):
                 self._shape_groups.append(Made(self._named(f".k{i}"), "VGroup", animation=self))
             shape[k] = self._shape_groups[i]
             shape[k].members = tuple(members)
-        self.ts.members = tuple(shape[k] for k in set(source_map).intersection(target_map))
+        if self._ordered:  # the SDK's keys hash through strings, so a set's order would follow the hash seed
+            matched = [k for k in source_map if k in target_map]
+            unmatched = lambda: [k for k in source_map if k not in target_map]  # noqa: E731
+        else:
+            matched = set(source_map).intersection(target_map)
+            unmatched = lambda: set(source_map).difference(target_map)  # noqa: E731
+        self.ts.members = tuple(shape[k] for k in matched)
         if self.km is not None:
             mapped = []
             for k1, k2 in self.key_map.items():
@@ -988,7 +1003,7 @@ class TransformMatchingShapes(AnimationGroup):
             self.km.members = tuple(mapped)
             if not mapped:  # Manim makes no FadeTransformPieces: the play's group goes without it
                 self.mobject.members = tuple(m for m in self.mobject.members if m is not self._kmp)
-        self.fs.members = tuple(shape[k] for k in set(source_map).difference(target_map))
+        self.fs.members = tuple(shape[k] for k in unmatched())
         scene._members_changed()
 
     def clean_up_from_scene(self, scene, remover: bool = False) -> None:
@@ -1002,6 +1017,17 @@ class TransformMatchingShapes(AnimationGroup):
 
 
 # -- plays and their order -------------------------------------------------------------
+class _CoBegin:
+    """Plays a `Parallel` split from one Manim play by their ends (`from_timeline`): they begin
+    together as that play does, in Manim's two phases over the animations in authored order
+    (`Scene.add_mobjects_from_animations`, then each one's `_setup_scene` and `begin`), at the
+    first of their begins (`_apply`)."""
+
+    def __init__(self, plays: list, animations: list):
+        self.plays, self.animations = plays, animations
+        self.play_of = {id(a): p for p in plays for a in p.animations}
+
+
 class Play:
     """One `Scene.play` of `animations`; `item` is what it stands for, for messages."""
 
@@ -1512,25 +1538,49 @@ def _topological(events: list, preds: dict) -> list:
     return out
 
 
+def _bind_all(play, scene) -> None:
+    """At a play's begin, before its additions: the groups its matching transforms (and
+    `ShowSubmobjectsOneByOne`) build from the members as they stand."""
+    for a in _all_animations(play.animations):
+        if isinstance(a, (TransformMatchingShapes, ShowSubmobjectsOneByOne)):
+            a._bind(scene)
+        if isinstance(a, TransformMatchingShapes) and getattr(scene, "_guarded", False):
+            # its own `Transform` aligns the groups of the source's parts with the target's
+            # (`_guard`'s record of what it groups, with no pairing; a step through a group
+            # the model does not know is refused as it is)
+            for x in scene.get_family(a.mobject):
+                if isinstance(x, Made) and x.opaque:
+                    continue
+                scene._pads.setdefault(id(x), {"item": a.item, "play": play, "source": a.source,
+                                               "target": a.to_add, "fact": "unknown"})
+
+
 def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
     play = ev.play
     scene._play = play  # the play a guard's record names as its own (`_guard`, `SceneList._padded_edit`)
     plan = plans.setdefault(id(play), _Plan())
+    co = getattr(play, "co", None) if ev.kind == "begin" else None
+    if co is not None:
+        if ("co", id(co)) in plans:  # begun with the first of its plays
+            return
+        plans[("co", id(co))] = True
+        for p in co.plays:
+            plans[id(p)] = _Plan()
+            scene._play = p
+            _guard(p, scene)
+            _bind_all(p, scene)
+        scene._play = play
+        scene._doing = (None, "start")
+        scene.add_mobjects_from_animations(co.animations)
+        for a in co.animations:
+            scene._doing = (a, "start")
+            a._setup_scene(scene)
+            a.begin(scene, plans[id(co.play_of[id(a)])])
+        return
     if ev.kind == "begin":
         plans[id(play)] = plan = _Plan()
         _guard(play, scene)
-        for a in _all_animations(play.animations):
-            if isinstance(a, (TransformMatchingShapes, ShowSubmobjectsOneByOne)):
-                a._bind(scene)
-            if isinstance(a, TransformMatchingShapes) and getattr(scene, "_guarded", False):
-                # its own `Transform` aligns the groups of the source's parts with the target's
-                # (`_guard`'s record of what it groups, with no pairing; a step through a group
-                # the model does not know is refused as it is)
-                for x in scene.get_family(a.mobject):
-                    if isinstance(x, Made) and x.opaque:
-                        continue
-                    scene._pads.setdefault(id(x), {"item": a.item, "play": play, "source": a.source,
-                                                   "target": a.to_add, "fact": "unknown"})
+        _bind_all(play, scene)
         scene._doing = (None, "start")  # what a stop names as its cause: the play's adding its subjects
         scene.add_mobjects_from_animations(play.animations)
         for a in play.animations:
@@ -2251,6 +2301,39 @@ def animation_of(item, label=None, classify=None):
     return out
 
 
+def _sdk_matching_keys(item):
+    """The SDK's own shape keys for a `TransformMatchingShapes` (`morph.matching`: Manim's
+    `get_mobject_key`, a member with no key under itself), so the model sorts the parts into
+    Manim's internal groups as the SDK's hand-over does, and `key_map`'s keys as its shape maps
+    hold them; `(None, key_map)` where the SDK's keys cannot be read (the hand-over refuses it
+    then, by name), leaving the model's groups opaque."""
+    key_map = getattr(item, "key_map", None) or None
+    if not hasattr(item, "_shape_map"):
+        return None, key_map
+    try:
+        source, target = item._shape_map(item.mobject), item._shape_map(item.target_mobject)
+        mapped = None if key_map is None else {item._map_key(k1, source): item._map_key(k2, target)
+                                               for k1, k2 in key_map.items()}
+    except Exception:  # noqa: BLE001 (refused by the SDK's hand-over, with its own message)
+        return None, key_map
+    from palladion.morph.matching import _Unkeyed, shape_key
+
+    keys = {id(p): (p, k) for shapes in (source, target) for k, parts in shapes.items() for p in parts}
+
+    def key(part):  # read from the hand-over's maps: each member keyed once per compile (`morph.matching`);
+        # a member the run's earlier edits brought in, which the maps do not hold, is keyed as Manim keys it.
+        # Each entry holds its part: an id is reused once its object is gone
+        got = keys.get(id(part))
+        if got is not None and got[0] is part:
+            return got[1]
+        k = shape_key(part)
+        k = _Unkeyed(part) if k is None else k
+        keys[id(part)] = (part, k)
+        return k
+
+    return key, mapped
+
+
 def _animation_of(item, names, label, classify=None):
     from .animation import manim_flags
 
@@ -2259,10 +2342,13 @@ def _animation_of(item, names, label, classify=None):
     run_time = float(getattr(item, "run_time", 1.0) or 0.0)
     common = {"item": item, "label": label if label is not None else getattr(item, "key", None)}
     if "TransformMatchingShapes" in names or "TransformMatchingTex" in names:
+        # the model's verdicts (`classify` None: Manim's flags, `listpresence`) sort the parts as the
+        # SDK's hand-over does; AD14's replay (`owners`, its own flags) keeps the groups opaque
+        key, key_map = _sdk_matching_keys(item) if classify is None else (None, getattr(item, "key_map", None) or None)
         return TransformMatchingShapes(item.mobject, item.target_mobject, run_time=run_time,
                                        transform_mismatches=bool(getattr(item, "transform_mismatches", False)),
                                        fade_transform_mismatches=bool(getattr(item, "fade_transform_mismatches", False)),
-                                       key_map=getattr(item, "key_map", None) or None, **common)
+                                       key_map=key_map, key=key, ordered=key is not None, **common)
     if "AnimationGroup" in names and not item.animations:  # the SDK plays an empty group, at whose begin Manim raises
         return EmptyGroup(run_time=run_time, **common)
     if "AnimationGroup" in names:
@@ -2515,11 +2601,17 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
                 kid = from_timeline(c, frame, path, _targets, classify, scene_adds, False, solved)
                 if kid is not None:
                     out.append(kid)
-        kids = [Play(*(animation_of(a, classify=classify) for a in k), item=k[0] if len(k) == 1 else None)
-                if isinstance(k, list) else k
+        made = {id(a): animation_of(a, classify=classify) for k in out if isinstance(k, list) for a in k}
+        kids = [Play(*(made[id(a)] for a in k), item=k[0] if len(k) == 1 else None) if isinstance(k, list) else k
                 for k in out]
         if not kids:
             return None
+        groups = [p for p, k in zip(kids, out, strict=True) if isinstance(k, list)]
+        if scene_adds and len(groups) > 1:  # plays of one Manim play, split by their ends: one begin
+            # (the model's verdicts only: the owners' table keeps the base's plays)
+            co = _CoBegin(groups, [made[id(played(c))] for c in item.items if id(played(c)) in made])
+            for p in groups:
+                p.co = co
         timed = _TIMED and frame is not None and path and _allowed(item) and \
             not any(id(x) in _targets for x in _subtree(item))
         return kids[0] if len(kids) == 1 else Par(*kids, item=item, timed=frame if timed else None)

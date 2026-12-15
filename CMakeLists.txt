@@ -17,8 +17,10 @@ set(PALLADION_DIRECTORIES
   cpp/rhi                                           # K2
   cpp/gpu                                           # N2
   cpp/graph                                         # N3 (C12)
+  cpp/render/regions                                # N4 motion (C12)
   cpp/curve cpp/render/tier0                        # K5
   cpp/render/tier1 cpp/render/frame                 # K6
+  cpp/render/view3d                                 # N4 3D producer (C12)
   cpp/render/expr                                   # K8
   cpp/render/delegate                               # K9
   cpp/media                                         # K7
@@ -27,9 +29,12 @@ set(PALLADION_DIRECTORIES
   rust/palladion_typeset                            # K3
   shaders/common                                    # K2
   shaders/gpu                                       # N2
+  shaders/graph                                     # N3 (C12)
   shaders/tier0                                     # K5
   shaders/tier1 shaders/frame                       # K6
+  shaders/regions                                   # N4 motion (C12)
   shaders/media                                     # K7
+  shaders/view3d                                    # N4 3D producer (C12)
   shaders/expr                                      # K8
   tests/reference                                   # K4
   tests/deps tests/gpu tests/sanitize              # K0

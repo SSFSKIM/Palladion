@@ -30,14 +30,16 @@
 //     nor read; it comes before every unit that reads the product (units are listed in admission order, producers
 //     first). The frame's own work is the last unit. Inside a unit the passes take a deterministic topological order
 //     of their slots' dependencies: work that no judged point precedes first (so the segments a retry would carry come
-//     before a segment that can be judged to have overflowed), then by program order (canonical node order, a node's
-//     production before its shadow production, then each fragment's passes), and on apple_tile, among those ready, a
-//     pass of the encoder kind of the one before (a change of encoder is what costs there); a judged work, once begun,
-//     writes all its judged readbacks before another judged work's pass is taken. With `timed`, program order, with a
-//     timestamp before and after each node's passes. A segment ends after the last write of each judged point's
+//     before a segment that can be judged to have overflowed), then (with stream_steps) ready unjudged Step accumulations, then
+//     on apple_tile the current encoder kind, then program order (canonical node order, production before shadow,
+//     fragment order). A judged work writes all its judged readbacks before another judged work's pass is taken.
+//     With `timed`, program order, with a timestamp before and after each node's passes.
+//     A segment ends after the last write of each judged point's
 //     readbacks (in a Producer unit, no later than its product's last write, so the product's last write lies in its
 //     last segment); lists follow `lists_per_frame` inside segments. A product slot whose last write lies before the
 //     unit's last segment, and a root's, is kept, so a retry can carry it; a shadow slot never is.
+//     After ordering, compatible private GPU temporaries with disjoint lifetimes may be one slot. Its SlotSite
+//     names the first user and the segment of the last write; all uses name that slot for dependency derivation.
 // L5. The checks every instance passes before it is handed over (check_unit), each refused by name:
 //       L5.parts        every read of a slot follows one whole write or a complete set of parts
 //       L5.target       the first writer of a render target declares Write (clear or discard); a later pass that draws
@@ -205,7 +207,8 @@ struct InstanceContext {
   const Graph* graph = nullptr;
   const Canonical* canonical = nullptr;
   const Plan* plan = nullptr;
-  const Registry* registry = nullptr;
+  /// The snapshot every read of the registry is made against; the instance holds it (Instance::registry).
+  std::shared_ptr<const RegistrySnapshot> registry;
   const ResolvedPreset* preset = nullptr;  // its output size is every frame's extent
   Resolver* resolver = nullptr;
   Chooser* chooser = nullptr;            // null: the first member whose needs hold
@@ -217,6 +220,19 @@ struct InstanceContext {
   /// description is random-access). Null: this frame's data for every node.
   std::function<const void*(std::int32_t offset)> frame_at;
   std::vector<std::shared_ptr<gpu::Surface>> surfaces;  // per output root into a surface form, in the plan's root order
+  /// The warmed pipelines the instance is recorded with, which it holds (Pipelines: whoever holds the instance keeps it
+  /// until every recording made from it is done, an Owner's `wait` on its last serial returned or its onDone run). A
+  /// work whose implementation has a record callback and is not in the set fails to instantiate, by name. Null: an
+  /// instance to inspect only (a plan's tool), whose recording is refused.
+  std::shared_ptr<const Pipelines> pipelines;
+  /// The device the instance is admitted and recorded on: each unit's reservation is its Device::need (a texture as the
+  /// backend places it, padding and alignment included), and so is what `growth` asks for. Required with `pipelines`,
+  /// and the device they were warmed on. Null: an instance to inspect only, sized by the device-free needOf, a lower
+  /// bound. The device reaches the instance only: the plan, its memo key and everything `lower` reads stay
+  /// device-free (L1).
+  gpu::Device* device = nullptr;
+  /// Reuse one physical slot for disjoint private GPU temporaries. Off: distinct storage as a comparison.
+  bool reuse_scratch = true;
 };
 
 /// A node of the instance's own lowering, or a fused form's chain.
@@ -235,6 +251,8 @@ struct Work {
   Sizes sizes;
   std::uint32_t width = 0, height = 0;   // its raster
   std::vector<std::uint32_t> capacities;  // per fragment capacity: its index in Instance::capacities
+  bool warmed = false;                    // its pipelines were found in the instance's set
+  std::vector<gpu::Pipeline*> pipelines;  // its declared pipelines, from the set, in order
 };
 
 struct PassSite {
@@ -250,8 +268,18 @@ struct PassSite {
 ///   bits 31..16  the canonical node + 1
 ///   bits 15..0   a product piece: port << 14 | shadow << 13 | component << 10 | part;
 ///                an own slot: 0x8000 | shadow work << 14 | its template
-/// So a frame holds at most 65,535 nodes, a form at most 8 components, a component at most 1,024 parts, and a fragment
-/// at most 16,384 slot templates. A frame past any of them fails to instantiate, by name; nothing wraps.
+/// So a frame holds at most 65,534 nodes, a form at most 8 components, a component at most 1,024 parts, and a fragment
+/// at most 16,384 slot templates. A frame past any of them fails to instantiate, by name; nothing wraps. No key is 0
+/// (the node field is at least 1) or all ones, which the layer reserves as its whole-frame growth key (kWholeFrame,
+/// N2's M3): node + 1 = 0xFFFF is left out, the one node field whose own slots could reach it.
+inline constexpr std::uint32_t kMaxSlotKeyNodes = 0xFFFE;
+
+/// A product piece's slot key, as above; none when past a limit.
+std::optional<std::uint32_t> product_slot_key(std::uint32_t node, Port port, std::uint32_t component, std::uint32_t part,
+                                              bool shadow);
+/// An own slot's key, as above; none when past a limit.
+std::optional<std::uint32_t> own_slot_key(std::uint32_t node, std::uint32_t tmpl, bool shadow);
+
 struct SlotSite {
   enum class Role : std::uint8_t { Product, Own };
   Role role = Role::Own;
@@ -311,6 +339,13 @@ struct Instance {
   std::vector<std::uint32_t> picks;    // per canonical node: the plan's member the chooser picked (0 where not asked)
   std::vector<CapacityId> capacities;
   std::map<CapacityId, std::uint64_t> demands;  // what retries asked for, carried into later retries
+  std::shared_ptr<const Pipelines> pipelines;   // the set it was instantiated against (InstanceContext::pipelines)
+  /// The registry snapshot it was made against, which its works' executables (their record callbacks and judges) live
+  /// in, and what its retry is made against. Whoever holds the instance keeps it, and so this and `pipelines`, until
+  /// every recording made from it is done: an Owner's `wait` on the last serial of each has returned, or its onDone has
+  /// run.
+  /// Letting go of a Recording handle ends nothing (the layer keeps no pipeline alive).
+  std::shared_ptr<const RegistrySnapshot> registry;
   std::string print() const;
 };
 
@@ -328,19 +363,33 @@ std::string check_unit(const Unit& unit, gpu::DeviceClass device_class);
 std::string check_reads(const Instance& instance, std::uint32_t unit);
 
 /// Checks L5.read, hands the frame's stream regions out for the unit's Stream slots (frame.stream) and runs its CPU
-/// work. Before recording; the unit's frame is admitted with its reservation.
+/// work. Before recording, on the scheduler's side (the layer's Admitting role: frame.stream may grow a pool and wait
+/// for room); the unit's frame is admitted with its reservation.
 bool prepare(const Instance& instance, std::uint32_t unit, gpu::Frame& frame, const InstanceContext& ctx,
              std::string* error = nullptr);
 
-/// Records every list of the unit's recording: each pass by its implementation's record callback (or opened as
-/// declared), each hand-off and timestamp by the lowering.
-bool record(const Instance& instance, std::uint32_t unit, gpu::Recording& recording, gpu::Device& device,
-            PipelineCache& pipelines, const InstanceContext& ctx, std::string* error = nullptr);
+/// Records list `list` of the unit's recording: each pass by its implementation's record callback (or opened as
+/// declared), each hand-off and timestamp by the lowering. In the layer's threading model it is the Recording role:
+/// the unit's lists may be recorded by as many threads at once, one a list. It reads the instance (immutable from
+/// here), its nodes' values, the frame's description and the instance's warmed pipelines, and its calls into the layer
+/// are Recording::list(list) and refusal(), the List's pass calls (compute, render, native, copy, fill, handOff,
+/// timestamp, end) and what record callbacks call on the PassEncoder they open (dispatch, draw, address, handle, bump,
+/// end); with the const Device only for its facts. It creates and frees nothing, takes no lock of N3's and asks for no
+/// stream memory. A pass whose implementation is not warmed (an instance with no set) is refused by name.
+bool record_list(const Instance& instance, std::uint32_t unit, std::uint32_t list, gpu::Recording& recording,
+                 const gpu::Device& device, const InstanceContext& ctx, std::string* error = nullptr);
+/// Every list of the unit's recording, in order, on this thread; then the recording's state.
+bool record(const Instance& instance, std::uint32_t unit, gpu::Recording& recording, const gpu::Device& device,
+            const InstanceContext& ctx, std::string* error = nullptr);
 
 // ---- The verdict ------------------------------------------------------------------------------------------------
 
+/// The distinct capacities one judged segment's judges can report (a Verdict's entries; the judge's limits, exec.h).
+/// Above a fragment's limit, since a producer unit's last segment may judge several works.
+inline constexpr std::size_t kMaxCapacitiesPerSegment = 16;
+
 struct Verdict {
-  static constexpr std::size_t kMax = 8;
+  static constexpr std::size_t kMax = kMaxCapacitiesPerSegment;
   bool retry = false;   // judged to have overflowed: the frame is instantiated again (retry)
   bool reject = false;  // retry, and the recording publishes a product whose last write lies in this segment or later
   std::uint8_t count = 0;
@@ -348,10 +397,15 @@ struct Verdict {
 };
 
 /// The verdict on a judged segment, composed from the implementations' judges over the segment's readback words
-/// (recording.readback, inside its onSegment hook). Pure, non-blocking, no allocation. A segment that is not judged
-/// is accepted. N4 calls the layer's reject for that segment when `reject` is set; with `retry` and no reject, it does
-/// not give the frame's surface and retries.
-Verdict judge(const Instance& instance, std::uint32_t unit, std::uint32_t segment, const gpu::Recording& recording);
+/// (recording.readback, inside its onSegment hook). It runs in the layer's Delivering role, inside onSegment, where
+/// every later segment of every frame waits behind it: pure, non-blocking, no lock of its own, no throw, no allocation
+/// (the layer's readback is its one call out). A segment that is not judged is accepted. Every capacity a segment's
+/// judges can report has a place in the verdict (the lowering refuses a unit where they could not: L5.readback), so a
+/// demand is never dropped. N4 calls the layer's reject for that segment when `reject` is set; with `retry` and no
+/// reject, it does not give the frame's surface and retries (`retry`, whose Frame::grow is the Admitting role's, once
+/// the hook has returned: when an Owner's `wait(serial)` returns, every onSegment hook and every onDone of that serial and of earlier ones has returned;
+/// onComplete callbacks of that serial run after the waiters wake, and N3 registers none).
+Verdict judge(const Instance& instance, std::uint32_t unit, std::uint32_t segment, const gpu::Recording& recording) noexcept;
 
 struct SegmentOutcome {
   bool submitted = true;
@@ -365,7 +419,7 @@ using UnitOutcome = std::vector<SegmentOutcome>;
 std::optional<std::uint32_t> cutoff(const UnitOutcome& outcome);
 
 /// What a unit that continues a frame (a retry's) needs the frame to grow by before it is recorded: its reservation's
-/// total less what the frame has free. The frame still holds what the previous recording kept (carried or not) when
+/// total (the device's need, InstanceContext::device) less what the frame has free. The frame still holds what the previous recording kept (carried or not) when
 /// the new graph binds, and the retry may size a pool larger, so N4 grows the frame by this (Frame::grow) first.
 std::uint64_t growth(const Unit& unit, const gpu::Frame& frame);
 

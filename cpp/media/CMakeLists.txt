@@ -36,6 +36,7 @@ pld_shader_library(pld_media_test_shaders NAMESPACE palladion::media::test_shade
 add_executable(pld_media_gpu_test tests/gpu_test.cpp tests/sequence.cpp)
 target_compile_options(pld_media_gpu_test PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 target_link_libraries(pld_media_gpu_test PRIVATE pld_media pld_media_test_shaders pld_reference GTest::gtest)
+target_link_libraries(pld_media_gpu_test PRIVATE pld_gpu_test_guard)  # load guard, crash report, end without exit handlers (#342)
 
 # FD16's measurements: throughput and CPU time per frame of each sink (tools/run_bench.sh).
 add_executable(pld-media-bench tools/pld_media_bench.cpp tests/sequence.cpp)

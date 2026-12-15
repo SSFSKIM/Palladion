@@ -2413,7 +2413,23 @@ def _exported_fixtures(a, b, line, arrow):
         "LaggedStartMap": P.LaggedStartMap(P.Rotate, P.VGroup(a)),
         "ChangeSpeed": P.ChangeSpeed(P.Rotate(a), speedinfo={0.5: 2.0}),
         "AnimationBuilder": a.animate.next_to(b, P.LEFT),
+        "AddUpdater": P.AddUpdater(a, lambda m, dt: m.shift(P.RIGHT * dt)),
+        "RemoveUpdater": P.RemoveUpdater(a, lambda m, dt: m.shift(P.RIGHT * dt)),
+        "ClearUpdaters": P.ClearUpdaters(a),
+        "ChangingDecimal": _on_a_number(lambda d: P.ChangingDecimal(d, lambda t: 5 * t)),
+        "ChangeDecimalToValue": _on_a_number(lambda d: P.ChangeDecimalToValue(d, 5)),
     }
+
+
+def _on_a_number(make):
+    """`make(number)` on a DecimalNumber of its own, under a provider that answers its structure
+    (V6's numbers declare their glyphs when made, and a value animation makes the number a
+    following one at its line)."""
+    from palladion.mobject.typeset import using_measure_provider
+    from palladion.tex.tests.conftest import FakeStructures
+
+    with using_measure_provider(FakeStructures()):
+        return make(P.DecimalNumber(0))
 
 
 # The ratchet's table (C3's rulings of 2026-12-12): every exported class and what it writes, declared
@@ -2449,6 +2465,12 @@ _RECEIVERS = {
     "Circumscribe": ("own",),  # a frame it makes around a when made
     "Broadcast": ("own",),  # copies of a made when made
     "ShowPassingFlashWithThinningStrokeWidth": ("own",),  # copies of a made when made
+    # An updater item writes no property and stands only between the root Sequential's children:
+    # its footprint is its handle's.
+    "AddUpdater": ("a",), "RemoveUpdater": ("a",), "ClearUpdaters": ("a",),
+    # V6: the number's value tracker (its one key) and the number it puts on screen, both of its own
+    "ChangingDecimal": ("own",),
+    "ChangeDecimalToValue": ("own",),
 }
 
 
@@ -2458,6 +2480,7 @@ def test_every_exported_animation_writes_exactly_what_its_class_declares() -> No
     footprints (`_footprint`), read as the pass reads them, touch exactly the
     declared objects' families (and nodes of its own only where `own` is declared for writes). A
     new class fails until it is declared, whatever objects it takes, directly or in a group."""
+    from palladion.animation.updaters import UpdaterRefused
     from palladion.timeline.compile import Compiler
 
     def leaves(x):
@@ -2487,8 +2510,8 @@ def test_every_exported_animation_writes_exactly_what_its_class_declares() -> No
             s.timeline = TL.Sequential(x)
             try:
                 s.to_wire()
-            except NotImplementedError:  # a refusal after the pass read them (Blink), or before it
-                pass
+            except (NotImplementedError, UpdaterRefused):  # a refusal after the pass read them (Blink, an
+                pass  # updater item under this clock), or before it
         if not W:  # refused before the pass (ChangeSpeed, an elastic Hold): read on its own
             for leaf in leaves(x):
                 W.update(fp(leaf))
@@ -3004,7 +3027,9 @@ def test_the_shapes_refused_under_the_option_build_on_the_default_clock_as_on_th
     shape and play of refused_default.py (a group in a group, either way and of either kind, a library
     composite in a group, a Succession with a remover before its last member, Blink, a short reader before a
     writer of what it reads) is refused under the option and builds on the default clock a wire equal, schema
-    version aside, to the base's (refused_default.out: the branch's merge base with main, 1a07ae137)."""
+    version aside, to the base's (refused_default.out: the branch's merge base with main, 1a07ae137), drawn by
+    the tree's presence (`listpresence.TREE`: the base's default; since C3 AD17's stage C the default is the
+    scene-list model's arm, under which each builds too)."""
     import runpy
     import subprocess
     import sys
@@ -3017,12 +3042,20 @@ def test_the_shapes_refused_under_the_option_build_on_the_default_clock_as_on_th
             name, digest = line[len("base-1a07ae137 "):].rsplit(": ", 1)
             base[name] = digest
     # run as the .out was made: the script from the repository's root (a wire's sites name files from there)
-    out = subprocess.run([sys.executable, "-B", str(rel), "now"], cwd=root, capture_output=True, text=True, check=True)
+    tree = ("import runpy, sys\n"
+            "import palladion.timeline.compile as C, palladion.timeline.listpresence as LP\n"
+            "init = C.Compiler.__init__\n"
+            "C.Compiler.__init__ = lambda self, scene, arm=None, **kw: init(self, scene, LP.TREE if arm is None "
+            "else arm, **kw)\n"
+            f"sys.argv = [{str(rel)!r}, 'now']\n"
+            f"runpy.run_path({str(rel)!r}, run_name='__main__')\n")
+    out = subprocess.run([sys.executable, "-B", "-c", tree], cwd=root, capture_output=True, text=True, check=True)
     for line in out.stdout.splitlines():
         name, digest = line[len("now "):].rsplit(": ", 1)
         here[name] = digest
     assert here == base
     for name, s in runpy.run_path(str(RUNS / "refused_default.py"))["shapes"]():
+        s.to_wire()  # builds on the default clock, on the default arm
         s.frame_clock = "manim"
         with pytest.raises(NotImplementedError):
             s.to_wire()

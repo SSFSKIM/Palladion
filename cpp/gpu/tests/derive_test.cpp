@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <random>
 
 namespace palladion::gpu {
@@ -141,7 +142,7 @@ TEST(Lowering, OracleHasAFullDependencyBeforeEveryPass) {
             uint32_t passes = 0, full = 0;
             for (const auto& c : cmds) {
                 if (c.kind == detail::Command::Pass) ++passes;
-                if (c.kind == detail::Command::Barrier && c.barrier.dep == detail::kFullDep) ++full;
+                if (c.kind == detail::Command::Barrier && c.barrier.full) ++full;
             }
             EXPECT_GE(full, passes);
         }
@@ -149,8 +150,79 @@ TEST(Lowering, OracleHasAFullDependencyBeforeEveryPass) {
         std::vector<detail::Command> cmds;
         for (uint32_t l = 0; l < g.lists.size(); ++l)
             detail::lowerList(cmds, g, d, l, SyncMode::Derived, Mutation::None, seeds);
-        for (const auto& c : cmds) EXPECT_FALSE(c.kind == detail::Command::Barrier && c.barrier.dep == detail::kFullDep);
+        for (const auto& c : cmds) EXPECT_FALSE(c.kind == detail::Command::Barrier && c.barrier.full);
     }
+}
+
+// Every stage bit the layer defines (pass_graph.h's, to kStagesPhase1, and the host's) is classified here as a transfer
+// stage or not, and kTransferStages is exactly the transfer ones: a stage bit added later fails here until it is
+// classified, so a new transfer stage cannot miss issue #343's rule (derive.cpp, computeSrc), nor its structural test.
+TEST(Lowering, EveryStageBitIsClassifiedAsTransferOrNot) {
+    const struct {
+        uint32_t bit;
+        bool transfer;
+    } classified[] = {
+        {kStageCompute, false},     {kStageVertex, false}, {kStageFragment, false}, {kStageColorTarget, false},
+        {kStageDepthTarget, false}, {kStageCopy, true},    {kStageIndirect, false}, {kStageTile, false},
+        {detail::kStageHost, false},
+    };
+    uint32_t all = 0, transfer = 0;
+    for (const auto& c : classified) {
+        EXPECT_EQ(all & c.bit, 0u) << "stage bit " << c.bit << " classified twice";
+        all |= c.bit;
+        if (c.transfer) transfer |= c.bit;
+    }
+    EXPECT_EQ(all, kStagesPhase1 | detail::kStageHost)
+        << "a stage bit is defined and not classified here: classify it as a transfer stage or not, and add a transfer "
+           "stage to kTransferStages (derive.h)";
+    EXPECT_EQ(transfer, detail::kTransferStages);
+}
+
+// Issue #343's rule (derive.cpp, computeSrc): on Vulkan under Derived, a barrier whose source names only the transfer
+// stage gains the compute stage with shader-write access; one whose source names another stage is as derived; Metal,
+// the Oracle, the upload batch's barrier and a segment's host barrier are unchanged. The masks are written out here.
+TEST(Lowering, OnVulkanATransferOnlySourceGainsTheComputeStage) {
+    Builder b;
+    const uint32_t s0 = b.scratch(), s1 = b.scratch(), s2 = b.scratch(), r = b.readback();
+    b.fill(s0);                                            // 0
+    b.copy(s0, s1);                                        // 1: after a fill (transfer only)
+    b.compute({{s1, R, kStageCompute}, {s2, W, kStageCompute}});  // 2: after a copy (transfer only)
+    b.copy(s2, r);                                         // 3: after a kernel (compute only)
+    const PassGraph g = b.build();
+    const std::vector<detail::Seed> seeds(g.slots.size());
+    std::vector<bool> marks;  // the last lowering's widened marks, per barrier
+    const auto barriersOf = [&](Api api, SyncMode mode) {
+        std::vector<detail::Command> cmds;
+        detail::lowerList(cmds, g, derived(g, api), 0, mode, Mutation::None, seeds);
+        std::vector<Dep> out;
+        marks.clear();
+        for (const auto& c : cmds)
+            if (c.kind == detail::Command::Barrier) out.push_back(c.barrier.dep), marks.push_back(c.barrier.widened);
+        return out;
+    };
+    using namespace detail;
+    const std::vector<Dep> v = barriersOf(Api::Vulkan, SyncMode::Derived);
+    ASSERT_EQ(v.size(), 3u);
+    EXPECT_EQ(v[0], (Dep{kStageCopy | kStageCompute, kAccCopyWrite | kAccShaderWrite, kStageCopy, kAccCopyRead}));
+    EXPECT_EQ(v[1].srcStages, kStageCopy | kStageCompute);
+    EXPECT_EQ(v[1].srcAccess, kAccCopyWrite | kAccShaderWrite);
+    EXPECT_EQ(v[1].dstStages, kStageCompute);
+    EXPECT_EQ(v[2].srcStages, kStageCompute) << "a source naming a stage other than the transfer stage is as derived";
+    EXPECT_EQ(v[2].srcAccess, kAccShaderWrite);
+    EXPECT_EQ(marks, (std::vector<bool>{true, true, false})) << "the widened marks";
+    const std::vector<Dep> m = barriersOf(Api::Metal, SyncMode::Derived);
+    EXPECT_TRUE(std::any_of(m.begin(), m.end(), [](const Dep& x) { return x.srcStages == kStageCopy; }))
+        << "Metal's transfer-only source is as derived";
+    EXPECT_TRUE(std::none_of(marks.begin(), marks.end(), [](bool w) { return w; })) << "Metal marked widened";
+    for (const Dep& o : barriersOf(Api::Vulkan, SyncMode::Oracle)) EXPECT_EQ(o, kFullDep);
+    std::vector<Command> up;
+    lowerUploadBatch(up, Api::Vulkan, SyncMode::Derived, Mutation::None);
+    ASSERT_EQ(up.size(), 1u);
+    EXPECT_EQ(up[0].barrier.dep.srcStages, kStageCopy) << "the upload batch's barrier is unchanged";
+    std::vector<Command> end;
+    lowerSegmentEnd(end, derived(g, Api::Vulkan), 0, SyncMode::Derived);
+    ASSERT_EQ(end.size(), 1u);
+    EXPECT_EQ(end[0].barrier.dep.srcStages, kStageCopy) << "the segment's host barrier is unchanged";
 }
 
 // ---- The memo, and the shape against the derivation's inputs --------------------------------------------------------
@@ -168,6 +240,67 @@ GenOptions sweepOptions(std::mt19937& rng, bool metal) {
         o.required.push_back(s);
     }
     return o;
+}
+
+// The derivation's encoder boundaries, pass by pass, are what the public query (pass_graph.h, encoderUseOf) says: per
+// list, a SharesCompute pass joins an encoder a SharesCompute pass opened, an Own* pass opens its own, a timestamp ends
+// the open one, a hand-off leaves it.
+std::vector<bool> beginsByTheQuery(const PassGraph& g) {
+    std::vector<bool> out(g.passes.size(), false);
+    for (const ListDecl& l : g.lists) {
+        bool open = false, openShares = false;
+        for (uint32_t p = l.firstPass; p < l.firstPass + l.passCount; ++p) {
+            const EncoderUse u = encoderUseOf(g, p, DeviceClass::AppleTile);
+            if (u == EncoderUse::Nothing) continue;
+            if (u == EncoderUse::EndsEncoder) {
+                open = false;
+                continue;
+            }
+            const bool shares = u == EncoderUse::SharesCompute;
+            if (!(open && shares && openShares)) out[p] = true, open = true, openShares = shares;
+        }
+    }
+    return out;
+}
+
+TEST(Derive, EncoderBoundariesAreThePublicQuerysPassByPass) {
+    Builder b;
+    const uint32_t a = b.scratch(), t = b.texture(), u = b.texture();
+    b.compute({{a, W, kStageCompute}});                                      // 0: opens a compute encoder
+    b.copy(a, b.scratch());                                                  // 1: joins it
+    b.pass(PassKind::Native, {{a, R, kStageCompute}});                       // 2: a compute encoder of its own
+    b.fill(a);                                                               // 3: opens a compute encoder
+    b.timestamp();                                                           // 4: ends it
+    b.fill(a);                                                               // 5: opens one
+    b.pass(PassKind::Native, {{t, W, kStageColorTarget}});                   // 6: a render encoder of its own
+    b.render({{u, W, kStageColorTarget}});                                   // 7: another
+    b.compute({{a, R, kStageCompute}});                                      // 8: opens a compute encoder
+    b.lists({8});                                                            // and is a list's first pass
+    const PassGraph g = b.build();
+    ASSERT_EQ(validate(g), "");
+    const EncoderUse want[] = {EncoderUse::SharesCompute, EncoderUse::SharesCompute, EncoderUse::OwnCompute,
+                               EncoderUse::SharesCompute, EncoderUse::EndsEncoder,   EncoderUse::SharesCompute,
+                               EncoderUse::OwnRender,     EncoderUse::OwnRender,     EncoderUse::SharesCompute};
+    for (uint32_t p = 0; p < g.passes.size(); ++p) {
+        EXPECT_EQ(encoderUseOf(g, p, DeviceClass::AppleTile), want[p]) << "pass " << p;
+        EXPECT_EQ(encoderUseOf(g, p, DeviceClass::VulkanCore), EncoderUse::NoEncoders) << "pass " << p;
+    }
+    const Derivation& m = derived(g, Api::Metal);
+    const std::vector<bool> begins = beginsByTheQuery(g);
+    const bool expected[] = {true, false, true, true, false, true, true, true, true};
+    for (uint32_t p = 0; p < g.passes.size(); ++p) {
+        EXPECT_EQ(begins[p], expected[p]) << "pass " << p;
+        EXPECT_EQ(m.passes[p].beginsEncoder, begins[p]) << "pass " << p;
+    }
+    // And over the generator's graphs, hand-offs and timestamps among them.
+    for (uint32_t seed = 1; seed <= 2000; ++seed) {
+        std::mt19937 rng(seed);
+        const GenGraph gg = randomGraph(rng, sweepOptions(rng, true));
+        const auto d = detail::derive(gg.graph, Api::Metal);
+        const std::vector<bool> q = beginsByTheQuery(gg.graph);
+        for (uint32_t p = 0; p < gg.graph.passes.size(); ++p)
+            ASSERT_EQ(d->passes[p].beginsEncoder, q[p]) << "seed " << seed << ", pass " << p;
+    }
 }
 
 TEST(Memo, EqualsAFreshDerivationOverRandomGraphs) {

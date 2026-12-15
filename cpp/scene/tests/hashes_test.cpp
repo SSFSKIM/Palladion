@@ -1,9 +1,10 @@
 // The hashes of the plan's Contracts section (NX2): each one's preimage restated here from the
 // table, independently of hashes.cpp, and its bytes and hash pinned by golden values committed
-// with this test (tests/data/golden_leaves.txt). A change to either is an epoch change that goes
+// with this test (tests/data/golden_leaves.txt); the leaf of four's framing is leaf4_test.cpp's. A change to either is an epoch change that goes
 // through the composite's writer, never a golden regenerated to pass.
 //
 // PLD_SCENE_WRITE_GOLDENS=<file> writes the goldens this build computes, for a new kind only.
+#include <blake3.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -15,6 +16,7 @@
 #include <string>
 
 #include "palladion/scene/hashes.h"
+#include "palladion/scene/leaf4.h"
 
 namespace palladion::scene {
 namespace {
@@ -44,6 +46,11 @@ class Pre {
     std::uint32_t bits;
     std::memcpy(&bits, &v, 4);
     return u32(bits);
+  }
+  Pre& f64(double v) {
+    std::uint64_t bits;
+    std::memcpy(&bits, &v, 8);
+    return u64(bits);
   }
   template <class A>
   Pre& f32s(const A& a) {
@@ -95,6 +102,7 @@ Draw2 resource_draw() {
 Draw2 generated_draw() {
   Draw2 d;
   d.geometry = GeometryRef::generated(make_path32(kVerbs, kPoints));
+  d.place = Place::Own;
   d.transform = {1, 0, 0, 1, 3.25f, -1};
   d.scene_map = Affine2{2, 0, 0, 2, 6.5f, -2};
   d.stroke = Stroke{0.125f, S::LineJoin::Round, S::LineCap::Square, 4};
@@ -102,6 +110,22 @@ Draw2 generated_draw() {
   d.opacity = 1;
   return d;
 }
+
+/// A stroke in view: its placement in the group's coordinates and its width without the group's
+/// factor, both binary64, values no binary32 holds.
+Draw2 in_view_draw() {
+  Draw2 d;
+  d.geometry = GeometryRef::resource(filled(40));
+  d.place = Place::InView;
+  d.placement = {1.0 / 3, -0.1, 0.2, 2.0 / 3, 1e-9 + 5, -7.000000001};
+  d.stroke = Stroke{0, S::LineJoin::Miter, S::LineCap::Butt, 10};
+  d.width_in_view = 0.04 / 3;
+  d.color = {0, 0.5f, 1, 1};
+  d.opacity = 0.875f;
+  return d;
+}
+
+OverlayHeader header() { return {{0.5, 0.125, -0.25, 0.5, 1.0 / 7, -3.5}, 0.3}; }
 
 Mat4 translation(float x, float y, float z) { return {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1}; }
 
@@ -139,14 +163,12 @@ View view() {
 }
 
 struct World {
-  Draw2 a = resource_draw(), b = generated_draw();
+  Draw2 a = resource_draw(), b = generated_draw(), c = in_view_draw();
   Draw3 m = mesh_draw(), k = kernel_draw();
   Card card;
   View v = view();
   Scene3 s;
   World() {
-    seal(a);
-    seal(b);
     seal(m);
     seal(k);
     auto content = std::make_shared<CardContent>();
@@ -178,19 +200,66 @@ Pre path32_pre(const std::vector<std::uint8_t>& verbs, const std::vector<Vec2>& 
 }
 
 Pre draw2_pre(const Draw2& d) {
-  Pre p("palladion.scene.draw2.v1");
-  p.u8(std::uint8_t(d.geometry.kind)).hash(d.geometry.hash).f32s(d.transform);
-  if (d.scene_map)
-    p.u8(1).f32s(*d.scene_map);
+  Pre p("palladion.scene.draw2.v2");
+  p.u8(std::uint8_t(d.geometry.kind)).hash(d.geometry.hash).u8(std::uint8_t(d.place));
+  if (d.place == Place::InView)
+    for (double v : d.placement) p.f64(v);
   else
-    p.u8(0);
+    p.f32s(d.transform);
+  if (d.place == Place::Own) p.f32s(*d.scene_map);
   p.u8(std::uint8_t(d.fill_rule));
-  if (d.stroke)
-    p.u8(1).f32(d.stroke->width).u8(std::uint8_t(d.stroke->join)).u8(std::uint8_t(d.stroke->cap)).f32(d.stroke->miter_limit);
-  else
+  if (d.stroke) {
+    p.u8(1);
+    if (d.place == Place::InView)
+      p.f64(d.width_in_view);
+    else
+      p.f32(d.stroke->width);
+    p.u8(std::uint8_t(d.stroke->join)).u8(std::uint8_t(d.stroke->cap)).f32(d.stroke->miter_limit);
+  } else {
     p.u8(0);
+  }
   p.u8(0).f32s(d.color).f32(d.opacity);  // paint kind 0: solid
   return p;
+}
+
+/// A record's encoding: its draw2.v2 parts without the domain.
+Bytes encoding(const Draw2& d) {
+  const Pre p = draw2_pre(d);
+  const Bytes& b = p.bytes();
+  return Bytes(b.begin() + 8 + std::string_view("palladion.scene.draw2.v2").size(), b.end());
+}
+
+/// Q(records): per four records by position, BLAKE3 keyed by BLAKE3("palladion.scene.draw2-leaf4.v1")
+/// over u32 record count, per record u32 length and its encoding, zeros to whole 64-byte blocks.
+std::vector<Hash> q_leaves(const std::vector<Draw2>& records) {
+  std::uint8_t key[32];
+  {
+    const std::string_view domain = "palladion.scene.draw2-leaf4.v1";
+    blake3_hasher h;
+    blake3_hasher_init(&h);
+    blake3_hasher_update(&h, domain.data(), domain.size());
+    blake3_hasher_finalize(&h, key, 32);
+  }
+  std::vector<Hash> out;
+  for (std::size_t at = 0; at < records.size(); at += 4) {
+    const std::size_t n = std::min<std::size_t>(4, records.size() - at);
+    Pre w("");  // no domain: the key is the leaf's
+    w.u32(std::uint32_t(n));
+    for (std::size_t i = at; i < at + n; ++i) {
+      const Bytes e = encoding(records[i]);
+      w.u32(std::uint32_t(e.size()));
+      for (std::uint8_t x : e) w.u8(x);
+    }
+    Bytes b(w.bytes().begin() + 8, w.bytes().end());
+    b.resize((b.size() + 63) / 64 * 64, 0);
+    blake3_hasher h;
+    blake3_hasher_init_keyed(&h, key);
+    blake3_hasher_update(&h, b.data(), b.size());
+    Hash r;
+    blake3_hasher_finalize(&h, r.bytes.data(), 32);
+    out.push_back(r);
+  }
+  return out;
 }
 
 Pre draw3_pre(const Draw3& d) {
@@ -279,24 +348,43 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
     if (restated) (*restated)[name] = expected.bytes();
   };
   put("path32", path32_pre(kVerbs, kPoints), [&](Bytes* b) { return path32_hash(kVerbs, kPoints, b); });
-  put("draw2-resource", draw2_pre(w.a), [&](Bytes* b) { return draw2_leaf(w.a, b); });
-  put("draw2-generated", draw2_pre(w.b), [&](Bytes* b) { return draw2_leaf(w.b, b); });
+  put("draw2-v2-direct", draw2_pre(w.a), [&](Bytes* b) { return draw2_hash(w.a, b); });
+  put("draw2-v2-own", draw2_pre(w.b), [&](Bytes* b) { return draw2_hash(w.b, b); });
+  put("draw2-v2-in-view", draw2_pre(w.c), [&](Bytes* b) { return draw2_hash(w.c, b); });
   put("draw3-mesh", draw3_pre(w.m), [&](Bytes* b) { return draw3_leaf(w.m, b); });
   put("draw3-kernel", draw3_pre(w.k), [&](Bytes* b) { return draw3_leaf(w.k, b); });
-  put("card-content-v2", leaves_pre("palladion.scene.card-content.v2", {w.a.leaf, w.b.leaf}),
+  put("card-content-v3", leaves_pre("palladion.scene.card-content.v3", q_leaves({w.a, w.b})),
       [&](Bytes* b) { return card_content_hash(w.card.content->draws, b); });
   put("card", card_pre(w.card), [&](Bytes* b) { return card_leaf(w.card, b); });
   put("view", view_pre(w.v), [&](Bytes* b) { return view_hash(w.v, b); });
   put("scene3-v2", scene3_pre(w.s), [&](Bytes* b) { return scene3_hash(w.s, b); });
-  const std::vector<const Draw2*> step = {&w.b, &w.a};
-  put("overlay-step-v2", leaves_pre("palladion.scene.overlay-step.v2", {w.b.leaf, w.a.leaf}),
-      [&](Bytes* b) { return overlay_step_hash(step, b); });
+  // An overlay step's list over five records (a whole leaf and one past it), and the step's hash
+  // with its header and without.
+  const std::vector<Draw2> five = {w.b, w.a, w.c, w.a, w.b};
+  const std::vector<const Draw2*> step = {&five[0], &five[1], &five[2], &five[3], &five[4]};
+  const Hash list = ir::blake3(leaves_pre("palladion.scene.draw2-list.v1", q_leaves(five)).bytes());
+  put("draw2-list", leaves_pre("palladion.scene.draw2-list.v1", q_leaves(five)),
+      [&](Bytes* b) { return overlay_list_hash(step, b); });
+  {
+    Pre p("palladion.scene.overlay-step.v3");
+    p.u8(0).hash(list);
+    put("overlay-step-v3-bare", p, [&](Bytes* b) { return overlay_step_hash(std::nullopt, list, b); });
+  }
+  {
+    const OverlayHeader h = header();
+    Pre p("palladion.scene.overlay-step.v3");
+    p.u8(1);
+    for (double v : h.transform) p.f64(v);
+    p.f64(h.stroke_scale).hash(list);
+    put("overlay-step-v3", p, [&](Bytes* b) { return overlay_step_hash(h, list, b); });
+  }
   // L2 at the edges of its groups: none, one leaf, one whole group, one leaf past it, two groups
   // and one leaf past them.
   for (std::size_t n : {0, 1, 512, 513, 1025}) {
     const auto leaves = numbered(n);
     put("list-" + std::to_string(n), leaves_pre("palladion.scene.overlay-step.v2", leaves), [&](Bytes* b) {
-      return list2_hash(kOverlayStepDomain, n, [&](std::size_t i) -> const Hash& { return leaves[i]; }, b);
+      // The framing's goldens, under the domain they were pinned with (any domain frames alike).
+      return list2_hash("palladion.scene.overlay-step.v2", n, [&](std::size_t i) -> const Hash& { return leaves[i]; }, b);
     });
   }
   {
@@ -322,10 +410,16 @@ TEST(SceneHashes, EachPreimageIsTheContractsAndHashesToItsHash) {
     EXPECT_EQ(hex(c.preimage), hex(restated.at(name))) << name << ": the bytes hashed are not the contract's";
     EXPECT_EQ(c.hash, ir::blake3(c.preimage)) << name;
   }
-  // Records hold their leaf of what is stored, entity aside.
+  // A record's hash is of what is stored, entity aside; the direct-store encoder writes its bytes.
   Draw2 a = w.a;
   a.entity = 12345;
-  EXPECT_EQ(draw2_leaf(a), w.a.leaf);
+  EXPECT_EQ(draw2_hash(a), draw2_hash(w.a));
+  for (const Draw2* d : {&w.a, &w.b, &w.c}) {
+    std::uint8_t buf[kRecordMax];
+    const std::size_t n = encode_draw2(*d, buf);
+    EXPECT_EQ(hex(Bytes(buf, buf + n)), hex(encoding(*d)));
+    EXPECT_EQ(hex(draw2_encoding(*d)), hex(encoding(*d)));
+  }
   EXPECT_EQ(w.b.geometry.hash, path32_hash(kVerbs, kPoints));
 }
 
@@ -359,10 +453,29 @@ TEST(SceneHashes, AFloatIsHashedAsItsBitsWithNothingNormalised) {
   Draw2 a = resource_draw(), b = resource_draw();
   a.opacity = 0.0f;
   b.opacity = -0.0f;
-  EXPECT_NE(draw2_leaf(a), draw2_leaf(b));
-  Draw2 c = resource_draw();
-  c.scene_map = Affine2{};
-  EXPECT_NE(draw2_leaf(c), draw2_leaf(resource_draw()));  // present and zero is not absent
+  EXPECT_NE(draw2_hash(a), draw2_hash(b));
+  Draw2 c = in_view_draw(), d = in_view_draw();
+  c.placement[4] = 0.0;
+  d.placement[4] = -0.0;
+  EXPECT_NE(draw2_hash(c), draw2_hash(d));
+}
+
+TEST(SceneHashes, APlaceHashesItsFieldsAndNoOther) {
+  // What a place does not use enters no hash; the place itself does.
+  Draw2 a = resource_draw(), b = resource_draw();
+  b.placement = {1, 2, 3, 4, 5, 6};
+  b.width_in_view = 3;
+  EXPECT_EQ(draw2_hash(a), draw2_hash(b));
+  Draw2 c = in_view_draw(), d = in_view_draw();
+  d.transform = {9, 9, 9, 9, 9, 9};
+  EXPECT_EQ(draw2_hash(c), draw2_hash(d));
+  Draw2 own = resource_draw();
+  own.place = Place::Own;
+  own.scene_map = Affine2{};
+  EXPECT_NE(draw2_hash(own), draw2_hash(resource_draw()));
+  // A header that holds the identity is not an absent header.
+  const Hash list = filled(3);
+  EXPECT_NE(overlay_step_hash(OverlayHeader{{1, 0, 0, 1, 0, 0}, 1}, list), overlay_step_hash(std::nullopt, list));
 }
 
 }  // namespace

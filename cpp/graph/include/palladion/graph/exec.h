@@ -17,10 +17,14 @@
 //                 own data (a capacity the CPU can count exactly from the frame is counted), the learned capacities and
 //                 the split sizes.
 //   Record        per pass, the calls against the layer that fill it (gpu.h). It decides nothing: which passes exist,
-//                 their order and their uses were fixed by the instance.
+//                 their order and their uses were fixed by the instance. It runs on the frame's path, on as many
+//                 threads as the unit has lists, so it reads the instance, its node's values and its own list and
+//                 writes slot and stream memory, and nothing else: no shared counter, no cache filled on first use, no
+//                 capacity table; and it creates and frees nothing (its pipelines were made when it was warmed:
+//                 Pipelines, below).
 //   Judge         per judged point, from the words its kernels left in its readback slots to "fits" or "overflowed"
-//                 with the capacity and the demand. Pure, non-blocking, no allocation: it runs on the layer's completion
-//                 thread.
+//                 with the capacity and the demand. Pure, non-blocking, no lock, no throw, no allocation: it runs in the
+//                 layer's Delivering role inside onSegment, and every later segment of every frame waits behind it.
 //   CPU work      for an implementation that computes on the CPU: what a worker runs before recording, writing the
 //                 frame's stream regions of its own Stream slots.
 //   Pointwise     optional: the Slang function and the rounding that make the implementation usable in a fused form.
@@ -40,12 +44,14 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "palladion/gpu/gpu.h"
@@ -90,6 +96,10 @@ struct InputShape {
   std::int32_t offset = 0;          // OtherFrame
   std::optional<ProductType> type;  // none when absent
   std::string form;                 // the form the product arrives in ("" when absent)
+  /// The node's kind reads this element's ids (PortDecl::ids_reads; every element unless it declares otherwise). A
+  /// fragment that names the ids of an element without it is refused when lowered; on the Step axis such an element's
+  /// ids are bound to nothing.
+  bool ids_read = true;
   bool operator==(const InputShape&) const = default;
 };
 
@@ -101,7 +111,7 @@ struct NodeShape {
   std::vector<std::vector<InputShape>> inputs;       // per port, per element
   ProductType type;
   bool ids = false;         // its ids port is demanded (its main port always is)
-  std::uint32_t steps = 1;  // the longest list port's length, at least 1: the count of the Step axis
+  std::uint32_t steps = 1;  // Step axis: longest list, at least 1; a composite spans the preset shutter
   /// A shape parameter by name, or null.
   const Value* param(std::string_view name) const;
   bool operator==(const NodeShape&) const = default;
@@ -118,6 +128,22 @@ struct PlanContext {
 };
 
 // ---- The fragment ---------------------------------------------------------------------------------------------
+
+// ---- The judge's limits ------------------------------------------------------------------------------------------
+//
+// A judge runs in the layer's Delivering role, inside onSegment, where every later segment of every frame waits
+// behind it, and it allocates nothing: what it is handed and what it returns live in fixed storage. These bound that
+// storage. The lowering refuses, by name, a fragment or a unit past one, so nothing is ever dropped (a dropped demand
+// would size a retry at the capacity that overflowed, and it would overflow again). Raise one, rather than refuse, when
+// a real graph meets it: each costs a few bytes on the Delivering role's stack. M2's and M3's graphs reach 2 of each.
+// What a judge decided is read outside the hook once it has returned: when an Owner's `wait(serial)` returns, every
+// onSegment hook and every onDone of that serial and of earlier ones has returned (onComplete callbacks of that serial
+// run after the waiters wake; N3 registers none).
+
+/// The readback slots one judged point names (its judge's `words`).
+inline constexpr std::size_t kMaxReadbacksPerPoint = 8;
+/// The capacities one fragment names (a Judgement's entries: each reported once, at its largest demand).
+inline constexpr std::size_t kMaxCapacitiesPerFragment = 8;
 
 /// A repetition axis. A maximal run of consecutive pass templates with the same axis repeats as a whole (for each band:
 /// every template of the run, in order), so a loop body keeps its order.
@@ -233,23 +259,51 @@ struct Overflow {
   std::uint32_t capacity = 0;  // the fragment's capacity
   std::uint64_t demand = 0;
 };
+/// A judge's answer, in fixed storage (a judge allocates nothing). Each capacity is reported once, at its largest
+/// demand; a fragment declares at most kMaxCapacitiesPerFragment (refused when it is lowered otherwise), so none is
+/// ever dropped.
 struct Judgement {
-  static constexpr std::size_t kMax = 4;
+  static constexpr std::size_t kMax = kMaxCapacitiesPerFragment;
   std::uint8_t count = 0;
   std::array<Overflow, kMax> overflows{};
   bool fits() const { return count == 0; }
   void overflowed(std::uint32_t capacity, std::uint64_t demand) {
+    for (std::uint8_t k = 0; k < count; ++k)
+      if (overflows[k].capacity == capacity) {
+        if (demand > overflows[k].demand) overflows[k].demand = demand;
+        return;
+      }
     if (count < kMax) overflows[count++] = {capacity, demand};
   }
 };
 
-class PipelineCache;
+/// The recording a RecordContext is recording into, held so that only RecordContext::pin reaches it: a record callback
+/// cannot drop, submit or register hooks on the recording through its context. N3 makes it; a callback only passes the
+/// context it is handed.
+class RecordingReach {
+ public:
+  RecordingReach() = default;
+  explicit RecordingReach(gpu::Recording& recording) : recording_(&recording) {}
+  // Bound to the context it was made in: a callback cannot keep it, or hand it to a later pass's context, to pin on a
+  // recording that is gone or is not the one being recorded.
+  RecordingReach(const RecordingReach&) = delete;
+  RecordingReach(RecordingReach&&) = delete;
+  RecordingReach& operator=(const RecordingReach&) = delete;
+  RecordingReach& operator=(RecordingReach&&) = delete;
 
-/// What a record callback is handed for one pass.
+ private:
+  friend struct RecordContext;
+  gpu::Recording* recording_ = nullptr;
+  mutable std::string refusal_;  // a pin refused for want of a recording, by name (RecordContext::refusal)
+};
+
+/// What a record callback is handed for one pass. Nothing in it creates or frees: the device is its read-only half (its
+/// class, facts, table address), and the pipelines are the ones made when the implementation was warmed.
 struct RecordContext {
   gpu::List& list;
-  gpu::Device& device;
-  PipelineCache& pipelines;
+  const gpu::Device& device;
+  /// The implementation's pipelines, in the order its Executable::pipelines declares them.
+  std::span<gpu::Pipeline* const> pipelines;
   const gpu::PassGraph& graph;
   std::uint32_t pass = 0;  // its index in the graph
   const PassTemplate& tmpl;
@@ -261,9 +315,27 @@ struct RecordContext {
   const Sizes& sizes;
   std::uint32_t width = 0, height = 0;
   const void* frame = nullptr;
+  /// The recording being recorded, reached only through pin.
+  RecordingReach recording{};
   /// Opens the pass as declared: a Compute or Native pass; a Render pass with an attachment per target use, a Write
   /// clearing and a ReadWrite or Read loading. Copy, Fill: none (call list.copy / list.fill with `pass`).
   gpu::PassEncoder* open() const;
+  /// Pins a resident range this pass reads (a mesh, instance data) on the recording being recorded
+  /// (gpu::Recording::pin), and returns its address and handle. The range is one the node's parameters name, so its
+  /// content is in the node's hash: the pin resolves what is read, it does not decide it. N4 hands a producer ranges
+  /// and never addresses through the frame data.
+  ///
+  /// The address and handle may be written only into this recording's pushed blocks or stream regions. They are kept
+  /// nowhere else: not in a node, the frame data or anything that outlives the call. The pin's lifetime is the
+  /// layer's: it is released when this recording's last submitted segment completes, or at once when the recording
+  /// submitted nothing; neither N3 nor its caller releases it.
+  ///
+  /// A refused pin (a range neither Uploading nor Published) returns a Pin that is not ok() and leaves the recording
+  /// Refused, naming the range; `record` then fails with that refusal. A context that holds no recording (one not made
+  /// by `record`) refuses every pin the same way, naming the range and the cause in refusal().
+  gpu::Pin pin(const std::shared_ptr<gpu::ResidentRange>& range) const;
+  /// The refusal of a pin this context could not take for want of a recording ("" when none was refused).
+  const std::string& refusal() const { return recording.refusal_; }
 };
 
 struct CpuContext {
@@ -292,6 +364,10 @@ struct Executable {
   /// Every shader module its passes use; a fused form, and every member of each group it replaces, must carry the
   /// layer's noContract mark (fusion's fourth condition, checked when the fused form is registered).
   std::vector<std::shared_ptr<const gpu::ShaderModule>> modules;
+  /// Every pipeline its record callbacks use, each from one of `modules` (checked when it is registered). They are made
+  /// by an Owner when the implementation is warmed on a device (Pipelines::warm), never on the frame's path, and handed
+  /// to `record` in this order (RecordContext::pipelines).
+  std::vector<std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc>> pipelines;
 };
 
 /// The forms an implementation writes and reads. The members of one identity group declare equal forms.
@@ -307,7 +383,7 @@ struct PortForms {
 /// chose those groups. Nothing is composed at run time; a fused form is compiled with the engine or a package.
 struct ChainLink {
   std::string kind, group;
-  std::uint32_t port = 0;  // links after the first: the single port that reads the previous link's main
+  std::uint32_t port = 0;  // links after the first: port reading the previous main (list: one step or reduction)
   bool operator==(const ChainLink&) const = default;
 };
 struct FusedForm {
@@ -316,18 +392,59 @@ struct FusedForm {
   std::vector<gpu::DeviceClass> classes;
   bool ids = false;  // writes the ids port of each link that has one, when it is demanded
   Executable exec;
+  /// Nonzero: an ordered reduction, not a chain. Two declarations (producer, consumer);
+  /// the port is the consumer's same-frame list. Only this exact arity (>=2) matches.
+  /// All callbacks see one link per producer in list order, then the consumer. Every
+  /// producer must be elidable; otherwise the ordinary stored lowering runs.
+  std::uint32_t reduction_steps = 0;
   bool runs_on(gpu::DeviceClass c) const;
 };
 
-/// Pipelines made once per device from modules with their entry points, for record callbacks.
-class PipelineCache {
+class RegistrySnapshot;      // registry.h
+struct Implementation;       // registry.h
+
+/// The pipelines of a device's implementations: an immutable value, made by an Owner before the frames that use it
+/// (the layer's threading model: Recording creates and frees nothing, so a kind's pipelines are made when its
+/// implementation is warmed on a device; registration knows no device). An instance holds the set it was instantiated
+/// against (InstanceContext::pipelines), and the threads recording its lists read it at once. Whoever holds an instance
+/// keeps it, and so its set, until every recording made from it is done: an Owner's `wait` on the last serial of each
+/// has returned, or its onDone has run. That is the layer's rule (it keeps nothing a pipeline names alive, holding a raw
+/// pointer): the caller keeps a pipeline until every recording that drew or dispatched with it is done and none of its
+/// lists is still being recorded. Letting go of a Recording handle ends nothing. A package that loads while frames are in flight gets a further set, the old one with its implementations
+/// added, which shares every pipeline the old one made and creates only the new ones; frames recorded against the old
+/// set go on with it.
+class Pipelines {
  public:
-  explicit PipelineCache(gpu::Device& device) : device_(&device) {}
-  gpu::Pipeline* compute(const std::shared_ptr<const gpu::ShaderModule>& module, const std::string& entry = "main");
+  /// Owner, on any thread, also while frames recorded against `base` are in flight. The set holds every declared
+  /// pipeline (Executable::pipelines) of each implementation registered for the device's class whose needs hold on it,
+  /// and of each fused form that runs on the class. What `base` made for the same registered item (the Implementation
+  /// or FusedForm object, which a snapshot made from another shares by pointer) is shared; only the rest is created, so
+  /// an item registered again under the same kind and id, whatever its modules, entries or render state, gets pipelines
+  /// of its own. The set holds the items it was warmed from. It takes no lock of N3's (the layer's computePipeline and
+  /// renderPipeline take the device's lock only to raise a refusal). Null, with `error` naming the implementation and
+  /// its pipeline, when the device refuses one, or when `base` was warmed on another device.
+  static std::shared_ptr<const Pipelines> warm(const RegistrySnapshot& registry, gpu::Device& device,
+                                               const Pipelines* base = nullptr, std::string* error = nullptr);
+  /// An implementation's pipelines in its declared order, or null when the set does not hold it, by name: the set's
+  /// own entry for the kind and id. A fused form is named by kind "" and its id.
+  const std::vector<gpu::Pipeline*>* of(std::string_view kind, std::string_view id) const;
+  /// The same for the registered item itself: null unless the set was warmed from this very item (not merely one of
+  /// the same kind and id, registered elsewhere). Instantiation looks pipelines up this way.
+  const std::vector<gpu::Pipeline*>* of(const Implementation& i) const;
+  const std::vector<gpu::Pipeline*>* of(const FusedForm& f) const;
+  std::size_t size() const { return held_; }        // pipelines held
+  std::size_t created() const { return created_; }  // of them, made by this set (the rest shared from `base`)
+  const gpu::Device* device() const { return device_; }
 
  private:
-  gpu::Device* device_;
-  std::vector<std::pair<std::pair<const gpu::ShaderModule*, std::string>, std::shared_ptr<gpu::Pipeline>>> made_;
+  struct Entry {
+    std::shared_ptr<const void> item;  // the Implementation or FusedForm it was made for, held: its identity
+    std::vector<std::shared_ptr<gpu::Pipeline>> made;
+    std::vector<gpu::Pipeline*> raw;
+  };
+  std::map<std::pair<std::string, std::string>, Entry, std::less<>> entries_;
+  const gpu::Device* device_ = nullptr;
+  std::size_t held_ = 0, created_ = 0;
 };
 
 }  // namespace palladion::graph

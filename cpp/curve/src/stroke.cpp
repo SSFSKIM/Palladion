@@ -662,50 +662,22 @@ bool manim_points_equal_2d(double x0, double y0, double x1, double y1) {
   return std::fabs(y0 - y1) <= atol + rtol * std::fabs(y1);
 }
 
-Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, const StrokeStyle& style,
-                 float tolerance) {
+std::vector<SubpathClosure> stroker_closures(const Path& local, const Affine& to_scene) {
   const std::vector<Verb>& verbs = local.verbs();
   const std::vector<Point>& lp = local.points();
-  if (device.verbs() != verbs || device.points().size() != lp.size())
-    throw std::invalid_argument("stroke_draw: the device path's verbs or points differ from the local path's");
-  const std::vector<Point>& dp = device.points();
   auto scene = [&](size_t i) {  // in double, so the test sees the float32 points exactly
     const double x = lp[i].x, y = lp[i].y;
     return std::array<double, 2>{double(to_scene.a) * x + double(to_scene.c) * y + double(to_scene.e),
                                  double(to_scene.b) * x + double(to_scene.d) * y + double(to_scene.f)};
   };
-  // A subpath to close: its last point (snapped onto its first) and the verb after which a Close
-  // goes in (none when it ends with its own Close).
-  struct Closing {
-    size_t first, last, controls, after_verb;  // controls: the last curve's points before `last`
-    bool add_close, snap;
-  };
-  // Whether a seam is joined is decided above in scene units and never depends on the output
-  // size. How a joined seam closes does, here and only here, as Manim rendered at the same size:
-  // Cairo stores device points in 24.8 fixed point, so two ends on one 1/256-pixel step are one
-  // point to it and its close draws no segment, and here the last point becomes the first; ends
-  // farther apart keep their places and the close draws the line between them, as Cairo's does.
-  // Not a nicety: a closing line a hundredth of a pixel long, in a direction rounding chose, can
-  // bevel a mitred corner visibly. Ends that pass the test within the frame are at most about
-  // 0.01 px apart at 1080p and 0.02 px at 4K (1e-6 + 1e-5 * 7.1 units), a few steps; Manim's own
-  // near-misses (about 1e-15 units) straddle a step boundary almost never.
-  // Rounded to nearest, ties to even, as Cairo's _cairo_fixed_from_double rounds (the default
-  // rounding mode, which nothing in the engine changes).
-  auto one_step = [](Point a, Point b) {
-    return std::nearbyint(double(a.x) * 256) == std::nearbyint(double(b.x) * 256) &&
-           std::nearbyint(double(a.y) * 256) == std::nearbyint(double(b.y) * 256);
-  };
-  std::vector<Closing> closings;
+  std::vector<SubpathClosure> out;
   size_t first = 0, last = 0, controls = 0, pt = 0;
   bool drawn = false;
   auto end_subpath = [&](size_t verb_index, bool has_close) {
     if (!drawn) return;
     drawn = false;
     const auto f = scene(first), l = scene(last);
-    if (!manim_points_equal_2d(f[0], f[1], l[0], l[1])) return;
-    const bool snap = !(dp[last] == dp[first]) && one_step(dp[last], dp[first]);
-    if (has_close && !snap) return;  // already as it would be made
-    closings.push_back({first, last, controls, verb_index, !has_close, snap});
+    out.push_back({first, last, controls, verb_index, has_close, manim_points_equal_2d(f[0], f[1], l[0], l[1])});
   };
   for (size_t i = 0; i < verbs.size(); ++i) {
     switch (verbs[i]) {
@@ -725,6 +697,43 @@ Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, 
     }
   }
   if (!verbs.empty()) end_subpath(verbs.size() - 1, verbs.back() == Verb::Close);
+  return out;
+}
+
+Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, const StrokeStyle& style,
+                 float tolerance) {
+  const std::vector<Verb>& verbs = local.verbs();
+  if (device.verbs() != verbs || device.points().size() != local.points().size())
+    throw std::invalid_argument("stroke_draw: the device path's verbs or points differ from the local path's");
+  const std::vector<Point>& dp = device.points();
+  // A subpath to close: its last point (snapped onto its first) and the verb after which a Close
+  // goes in (none when it ends with its own Close).
+  struct Closing {
+    size_t first, last, controls, after_verb;  // controls: the last curve's points before `last`
+    bool add_close, snap;
+  };
+  // Whether a seam is joined is decided in scene units (stroker_closures) and never depends on the output
+  // size. How a joined seam closes does, here and only here, as Manim rendered at the same size:
+  // Cairo stores device points in 24.8 fixed point, so two ends on one 1/256-pixel step are one
+  // point to it and its close draws no segment, and here the last point becomes the first; ends
+  // farther apart keep their places and the close draws the line between them, as Cairo's does.
+  // Not a nicety: a closing line a hundredth of a pixel long, in a direction rounding chose, can
+  // bevel a mitred corner visibly. Ends that pass the test within the frame are at most about
+  // 0.01 px apart at 1080p and 0.02 px at 4K (1e-6 + 1e-5 * 7.1 units), a few steps; Manim's own
+  // near-misses (about 1e-15 units) straddle a step boundary almost never.
+  // Rounded to nearest, ties to even, as Cairo's _cairo_fixed_from_double rounds (the default
+  // rounding mode, which nothing in the engine changes).
+  auto one_step = [](Point a, Point b) {
+    return std::nearbyint(double(a.x) * 256) == std::nearbyint(double(b.x) * 256) &&
+           std::nearbyint(double(a.y) * 256) == std::nearbyint(double(b.y) * 256);
+  };
+  std::vector<Closing> closings;
+  for (const SubpathClosure& c : stroker_closures(local, to_scene)) {
+    if (!c.closes) continue;
+    const bool snap = !(dp[c.last] == dp[c.first]) && one_step(dp[c.last], dp[c.first]);
+    if (c.has_close && !snap) continue;  // already as it would be made
+    closings.push_back({c.first, c.last, c.controls, c.after_verb, !c.has_close, snap});
+  }
   if (closings.empty()) return stroke(device, style, tolerance);
 
   std::vector<Point> points = dp;

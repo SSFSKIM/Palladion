@@ -1,0 +1,272 @@
+{
+ "grammar": "oracle-v1.3",
+ "updater": {
+  "signature": "(m, dt)",
+  "body": "m.shift(RIGHT * dt * 0.1)",
+  "why": "every watched updater takes dt in v1, so no Wait freezes while a watched object is on the scene"
+ },
+ "features": {
+  "leaves": [
+   "Wait",
+   "FadeIn",
+   "FadeOut",
+   "Create",
+   "Write",
+   "Indicate",
+   "Rotate",
+   "MoveAlongPath",
+   "Transform",
+   "ReplacementTransform",
+   "TransformMatchingShapes",
+   "FadeTransform",
+   "Alias",
+   "Novel",
+   ".animate"
+  ],
+  "groups": [
+   "AnimationGroup",
+   "Succession",
+   "LaggedStart",
+   "Structural",
+   "MyParallel",
+   "MySequential",
+   "LaggedStartMap"
+  ],
+  "wrappers": [
+   "ChangeSpeed"
+  ],
+  "flags": [
+   "introducer",
+   "remover",
+   "suspend_mobject_updating"
+  ],
+  "nesting depth": 4,
+  "plays": [
+   1,
+   3
+  ],
+  "items per play": [
+   1,
+   4
+  ],
+  "pins": [
+   "at",
+   "until",
+   "root",
+   "member (a play at the scene's start, unpinned, one pin on any path)"
+  ],
+  "operands": [
+   "reserved in a play: a morph's subject and target and a map's group, which no other animation of the play names (as subject, target, map group, Novel's other or an animation group's group=)",
+   "unreserved operands may be shared (two FadeOut(a) in one play)",
+   "one .animate per object per play",
+   "a Wait where no subject is free"
+  ],
+  "presence": [
+   "add",
+   "remove"
+  ],
+  "watched": [
+   "x (stateful)",
+   "g (VGroup) and g0",
+   "y (target or operand only)",
+   "w (named by no animation)"
+  ],
+  "fps": [
+   10,
+   30,
+   60
+  ],
+  "observed": [
+   "calls per frame per object and copy, with dt and source",
+   "suspension flag",
+   "scene list, foreground, draw list after list_update",
+   "watched families"
+  ],
+  "stage C (v1)": [
+   "add_foreground_mobjects",
+   "remover shorter than a frame",
+   "remover of what nothing showed",
+   "unequal Parallel leaves that introduce or remove",
+   "FadeTransform with a key beside another introduction",
+   "chains of ReplacementTransform"
+  ],
+  "v2 (absent)": [
+   "two .animate of one object in one play",
+   "Transform's inserted copies after the play",
+   "the frozen-Wait rule (dt-less updaters)"
+  ],
+  "updater": {
+   "signature": "(m, dt)",
+   "body": "m.shift(RIGHT * dt * 0.1)",
+   "why": "every watched updater takes dt in v1, so no Wait freezes while a watched object is on the scene"
+  }
+ },
+ "named": "shapes.py: the seventeen shapes, stage C's five criticals, the 13-replacement chain",
+ "seeds_run": [
+  {
+   "seeds": [
+    1,
+    50000
+   ],
+   "grammar": "oracle-v1.1",
+   "head": "f6c5ee23c",
+   "adapter": "list"
+  },
+  {
+   "seeds": [
+    1,
+    50000
+   ],
+   "grammar": "oracle-v1.2",
+   "head": "f6c5ee23c",
+   "adapter": "list"
+  },
+  {
+   "seeds": [
+    1,
+    50000
+   ],
+   "grammar": "oracle-v1.3",
+   "head": "f6c5ee23c",
+   "adapter": "list"
+  }
+ ],
+ "counts": {
+  "oracle-v1.1 f6c5ee23c list seeds 1-50000": {
+   "refused-undeclared:Manim's implicit add on play (AD17's territory)": 10765,
+   "refused:NotImplementedError": 7623,
+   "differs:presence": 6301,
+   "failure:engine rejection": 4221,
+   "differs:order": 4109,
+   "unknown:frame-count": 3647,
+   "refused:SolveRefused[TIMING_CONFLICT]": 3077,
+   "equal": 2993,
+   "unspellable:TypeError": 2181,
+   "refused:DiagnosticError[MANIM_IDIOM]": 1339,
+   "failure:DiagnosticError[TIME_VARYING_READ]": 1292,
+   "release-refused": 1100,
+   "refused-undeclared:a Succession that maps its members' time": 786,
+   "differs:the release refuses": 268,
+   "refused:ModelStopped": 219,
+   "failure:ValueError": 79
+  },
+  "oracle-v1.2 f6c5ee23c list seeds 1-50000": {
+   "refused-undeclared:Manim's implicit add on play (AD17's territory)": 11096,
+   "refused:NotImplementedError": 7684,
+   "differs:presence": 7100,
+   "differs:order": 4619,
+   "failure:engine rejection": 3139,
+   "refused:SolveRefused[TIMING_CONFLICT]": 3104,
+   "equal": 2937,
+   "unknown:frame-count": 2575,
+   "unspellable:TypeError": 2211,
+   "refused:DiagnosticError[MANIM_IDIOM]": 1339,
+   "failure:DiagnosticError[TIME_VARYING_READ]": 1215,
+   "release-refused": 947,
+   "refused-undeclared:a Succession that maps its members' time": 766,
+   "unknown:morph-pairs": 754,
+   "differs:the release refuses": 296,
+   "refused:ModelStopped": 138,
+   "failure:ValueError": 79,
+   "refused:OrderRefused": 1
+  },
+  "oracle-v1.3 f6c5ee23c list seeds 1-50000": {
+   "refused-undeclared:Manim's implicit add on play (AD17's territory)": 11976,
+   "differs:presence": 8255,
+   "refused:NotImplementedError": 7903,
+   "differs:order": 5534,
+   "failure:engine rejection": 3342,
+   "equal": 3089,
+   "unknown:frame-count": 2775,
+   "unspellable:TypeError": 2217,
+   "refused:DiagnosticError[MANIM_IDIOM]": 1324,
+   "failure:DiagnosticError[TIME_VARYING_READ]": 1280,
+   "release-refused": 976,
+   "refused-undeclared:a Succession that maps its members' time": 756,
+   "differs:the release refuses": 363,
+   "refused:ModelStopped": 132,
+   "failure:ValueError": 77,
+   "refused:OrderRefused": 1
+  }
+ },
+ "goldens": [
+  {
+   "file": "goldens/oracle_v1-1254.json",
+   "from": "v1-1254",
+   "pick_key": "failure:DiagnosticError[TIME_VARYING_READ] | TIME_VARYING_READ: float() of a value that varies with time (Select(And(Le(N, time), Le(time, N)), Add(Mul(Add(Div(Mul(-N, …), N), Mul(N, Di",
+   "cases": 30
+  },
+  {
+   "file": "goldens/oracle_v1-1266.json",
+   "from": "v1-1266",
+   "pick_key": "failure:DiagnosticError[TIME_VARYING_READ] | TIME_VARYING_READ: float() of a value that varies with time (Select(And(Le(N, time), Le(time, N)), Add(Mul(Add(Div(Mul(N, …), N), Mul(N, Div",
+   "cases": 68
+  },
+  {
+   "file": "goldens/oracle_v1-17.json",
+   "from": "v1-17",
+   "pick_key": "failure:engine rejection | EXPR_READ_CYCLE",
+   "cases": 318
+  },
+  {
+   "file": "goldens/oracle_v1-23.json",
+   "from": "v1-23",
+   "pick_key": "failure:engine rejection | PROPERTY_CONFLICT",
+   "cases": 2908
+  },
+  {
+   "file": "goldens/oracle_v1-3.json",
+   "from": "v1-3",
+   "pick_key": "differs:presence",
+   "cases": 8255
+  },
+  {
+   "file": "goldens/oracle_v1-5.json",
+   "from": "v1-5",
+   "pick_key": "failure:DiagnosticError[TIME_VARYING_READ] | TIME_VARYING_READ: float() of a value that varies with time (time): keep it an expression (attach it to a property, or use where() for a cho",
+   "cases": 1182
+  },
+  {
+   "file": "goldens/oracle_v1-52.json",
+   "from": "v1-52",
+   "pick_key": "differs:the release refuses",
+   "cases": 363
+  },
+  {
+   "file": "goldens/oracle_v1-6.json",
+   "from": "v1-6",
+   "pick_key": "differs:order",
+   "cases": 5534
+  },
+  {
+   "file": "goldens/oracle_v1-69.json",
+   "from": "v1-69",
+   "pick_key": "failure:engine rejection | AMBIGUOUS_PREDECESSOR",
+   "cases": 116
+  },
+  {
+   "file": "goldens/oracle_v1-755.json",
+   "from": "v1-755",
+   "pick_key": "failure:ValueError | ReplacementTransform: remover=True takes the source off before the target replaces it, which Manim refuses (Could not find it in scene)",
+   "cases": 77
+  }
+ ],
+ "rates": {
+  "linear": "linear",
+  "smooth": "smooth",
+  "clock": "CLOCK",
+  "identity": "IDENTITY"
+ },
+ "sdk": {
+  "spelling": "grammar.sdk_text (frame_clock exact by default; manim on request)",
+  "adapters": {
+   "list": "stage C presence, listdiff reader over the build solve, pld-ir build",
+   "spans": "release_spans and release_calls asked from Mobject._emit_updaters"
+  }
+ },
+ "layout": {
+  "goldens": "tests/parity/oracle/goldens/oracle_<id>.json",
+  "golden generator": "tests/parity/oracle/run.py",
+  "why": "C3 (2026-12-13): tests/parity/goldens/ wants a same-stem generator per golden (test_parity_harness)"
+ }
+}

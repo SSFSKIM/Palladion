@@ -1,6 +1,7 @@
 #include "palladion/daemon/jobs/jobs.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -11,6 +12,7 @@
 #include <map>
 #include <random>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -117,9 +119,26 @@ void refuse_on_backend_errors(Gpu& g, std::uint32_t before, const char* job) {
                    "nothing was published");
 }
 
+std::string preset_name(const W::RenderSettings* s) {
+  return s && s->preset() && s->preset()->size() ? s->preset()->str() : "preview";
+}
+
+// #360: an output of another aspect than the package's frame is refused from the request alone,
+// before the device is opened, a renderer is made or anything is written (an old manifest stays).
+// The delegate decides (output_matches_frame), and its render_frames holds callers that do not
+// come through here to the same check. An unknown preset is resolve_builtin's to refuse.
+void require_output_aspect(const W::RenderSettings* s, const dl::PackageFrames& pkg) {
+  const std::string name = preset_name(s);
+  const std::optional<std::array<std::uint32_t, 2>> size =
+      dl::builtin_output_size(name, s ? s->width() : 0, s ? s->height() : 0);
+  std::string error;
+  if (size && !dl::output_matches_frame(pkg.frame_size(), (*size)[0], (*size)[1], &error))
+    throw JobError("preset " + name + ": " + error);
+}
+
 // The request's preset resolved against this device, before any renderer is made for it.
 rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s) {
-  const std::string name = s && s->preset() && s->preset()->size() ? s->preset()->str() : "preview";
+  const std::string name = preset_name(s);
   const std::uint32_t w = s ? s->width() : 0, h = s ? s->height() : 0;
   std::string error;
   std::optional<rhi::ResolvedPreset> preset = dl::resolve_builtin(name, g.device->caps(), w, h, &error);
@@ -465,6 +484,7 @@ JobReply render_job(const JobRequest& q) {
   }
   require_frames(*pkg, "render");
   const fs::path out = resolve(q, r.out(), "output directory");
+  require_output_aspect(r.settings(), *pkg);
   Gpu& g = gpu();
   const std::uint32_t errors = backend_errors(g);
   dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
@@ -622,6 +642,7 @@ JobReply sheet_job(const JobRequest& q) {
                    " of " + std::to_string(r.cell_width()));
   const std::vector<std::int64_t> frames = spread(pkg->frame_count(), cells);
 
+  require_output_aspect(r.settings(), *pkg);
   Gpu& g = gpu();
   const std::uint32_t errors = backend_errors(g);
   rhi::ResolvedPreset preset = resolve_preset(g, r.settings());
@@ -740,6 +761,7 @@ JobReply encode_job(const JobRequest& q) {
   const S::Rational* rate = pkg->container().package()->frame_rate();
   if (!rate || rate->num() <= 0 || rate->den() <= 0 || rate->num() > 0xFFFFFFFFll || rate->den() > 0xFFFFFFFFll)
     throw JobError("encode: the package's frame rate is not one a stream can carry");
+  require_output_aspect(r.settings(), *pkg);
   Gpu& g = gpu();
   const std::uint32_t errors = backend_errors(g);
   dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
@@ -967,6 +989,7 @@ JobReply frame_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   const fs::path out = resolve(q, r.out(), "PNG");
+  require_output_aspect(r.settings(), *pkg);
   Gpu& g = gpu();
   const std::uint32_t errors = backend_errors(g);
   dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
@@ -1047,10 +1070,11 @@ JobReply keys_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   const std::vector<std::int64_t>& frames = *resolved;
+  require_output_aspect(r.settings(), *pkg);
   Gpu& g = gpu();
   // The preset is resolved for this device without building a renderer: keys render nothing.
   const W::RenderSettings* s = r.settings();
-  const std::string name = s && s->preset() && s->preset()->size() ? s->preset()->str() : "preview";
+  const std::string name = preset_name(s);
   std::string error;
   std::optional<rhi::ResolvedPreset> preset =
       dl::resolve_builtin(name, g.device->caps(), s ? s->width() : 0, s ? s->height() : 0, &error);
@@ -1161,17 +1185,27 @@ JobReply pick_job(const JobRequest& q) {
     throw JobError("frame " + std::to_string(r.frame()) + " is not a frame of the package (0 to " +
                    std::to_string(pkg->frame_count() - 1) + ")");
   if (!r.points() || r.points()->size() % 2) throw JobError("pick takes points as x, y pairs");
+  require_output_aspect(r.settings(), *pkg);
   Gpu& g = gpu();
   const std::uint32_t errors = backend_errors(g);
   dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
+  const auto& settings = *delegate.preset().table.settings;
+  const std::uint32_t width = settings.output_width, height = settings.output_height;
+  std::vector<std::uint64_t> pixels;
+  pixels.reserve(r.points()->size() / 2);
+  for (std::uint32_t k = 0; k < r.points()->size(); k += 2) {
+    const std::uint32_t x = r.points()->Get(k), y = r.points()->Get(k + 1);
+    if (x >= width || y >= height)
+      throw JobError("point " + std::to_string(x) + "," + std::to_string(y) + " is outside the " +
+                     std::to_string(width) + "x" + std::to_string(height) + " output");
+    pixels.push_back(std::uint64_t(y) * width + x);
+  }
   std::vector<std::uint32_t> entity;
-  std::uint32_t width = 0, height = 0;
   try {
     const std::int64_t frames[] = {r.frame()};
     dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
-      width = f.pixels().width;
-      height = f.pixels().height;
-      entity = f.pixels().entity;
+      // IDs are frame-local: neither a cache hit nor a repeated frame can supply this output.
+      entity = delegate.read_entities(*f.output, pixels);
     }, true, false);
   } catch (const render::frame::Refused& e) {
     drop_renderers_on_backend_errors(g, errors);
@@ -1187,10 +1221,7 @@ JobReply pick_job(const JobRequest& q) {
   std::vector<flatbuffers::Offset<W::Picked>> picked;
   for (std::uint32_t k = 0; k + 1 < r.points()->size(); k += 2) {
     const std::uint32_t x = r.points()->Get(k), y = r.points()->Get(k + 1);
-    if (x >= width || y >= height)
-      throw JobError("point " + std::to_string(x) + "," + std::to_string(y) + " is outside the " +
-                     std::to_string(width) + "x" + std::to_string(height) + " output");
-    const std::uint32_t e = entity[std::size_t(y) * width + x];
+    const std::uint32_t e = entity[k / 2];
     flatbuffers::Offset<flatbuffers::String> id, type, key, file;
     std::int32_t node = -1, sub = -1;
     std::uint32_t line = 0;

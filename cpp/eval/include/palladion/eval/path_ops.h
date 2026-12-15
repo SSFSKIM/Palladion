@@ -58,26 +58,79 @@ bool prepare_path_ops(const PathOpsSpec& spec, const schema::Node& node, bool tr
 bool prepare_path_ops(const schema::Path2D& path, const schema::Node& node, bool tracked, PathOpsPrep& out,
                       const std::string& node_name, std::int32_t node_index, ir::Diagnostics& diagnostics);
 /// Makes, after prepare_path_ops, the spline (and the arc lengths the operations read) of `source`, a
-/// path the evaluator holds for its life (a path resource's points): apply_path_ops given that
-/// object cuts it without making them again at each instant its trim changes.
+/// path the evaluator holds for its life (a path resource's points; a SampledCurve's, or an ExprPath's
+/// realized once at prepare): apply_path_ops given that object cuts it without making them again at
+/// each instant its trim changes.
 void prepare_ops_source(PathOpsPrep& ops, std::shared_ptr<const EvaluatedPath> source);
 /// Whether `node` draws as its source at this instant: no path operation, or no dash and a range
 /// [TrimStart, TrimEnd] with TrimStart <= 0 and TrimEnd >= 1 (a NaN end is never that).
 /// apply_path_ops then returns the source itself, and a path resource is drawn by its hash.
 bool draws_as_source(const PathOpsPrep& ops, const EvaluatedNode& node);
 /// The path to draw, from `source` (local units, verbs kept) and `node`'s TrimStart,
-/// TrimEnd and DashOffset; empty verbs draw nothing, and an empty range (reversed or NaN) or a
-/// Manim dash of count 0 is complete whatever the source. A Manim count above 2^20 is refused
-/// at build. With a dash length the count is the source's (its chord before the trim, so a
-/// reveal does not recount), and one above 2^20 draws no dash: empty verbs, as complete as the
-/// source, so the frame is drawn; that holds for a path with no curve too, whose moves are
-/// otherwise left as they are. A general pattern that would make more than 2^20 dashes on
-/// the frame's path gives a path marked incomplete, which no snapshot draws.
+/// TrimEnd and DashOffset; empty verbs draw nothing, and a NaN end or a Manim dash of count 0
+/// is empty and complete whatever the source. Both ends clamp to [0, 1]; then where TrimEnd <
+/// TrimStart the path is the one at TrimEnd = TrimStart (C3 V1): the equal range at its start.
+/// Undashed, on a source with a curve, that is a degenerate curve there, which a reader of its
+/// points or box reads as that point; under a dash it is what equal ends give (nothing in a gap).
+/// A Manim count above 2^20 is refused at build. With a dash length the count is the source's
+/// (its chord before the trim, so a reveal does not recount), and one above 2^20 draws no dash:
+/// empty verbs, as complete as the source, so the frame is drawn; that holds for a path with no
+/// curve too, whose moves are otherwise left as they are. A general pattern that would make more
+/// than 2^20 dashes on the frame's path gives a path marked incomplete, which no snapshot draws.
 /// `source` is the path the evaluator holds shared: the cache keeps it rather than a copy and
 /// recognizes it by identity on the next step. Where draws_as_source holds, `source` itself.
 std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops,
                                                     const std::shared_ptr<const EvaluatedPath>& source,
                                                     const EvaluatedNode& node);
+/// A ParametricCurve's sampling at one tolerance (plot.h sample_curve) with each vertex's
+/// parameter. One object belongs to one evaluation context and is never changed or shared with
+/// another (scene_impl.h NodePrep::Sampling): apply_curve_ops' cache recognizes it by identity.
+struct CurveSampling {
+  std::shared_ptr<const EvaluatedPath> path;
+  std::shared_ptr<const std::vector<double>> params;  // parallel to the path's vertices
+  double t_min = 0, t_max = 0;                        // the curve's range, as authored
+};
+/// The curve evaluated as its sampling was, at the same shutter step (the same time, runtime
+/// inputs and reads): its point at a parameter, and its sampling of a range at the same tolerance.
+struct CurveContext {
+  std::function<std::array<double, 2>(double t)> at;
+  std::function<EvaluatedPath(double t0, double t1)> sample;
+};
+/// A ParametricCurve's parameter at a trim's position s (package.fbs TrimMode, Proportion on a
+/// ParametricCurve): t_min where s <= 0 and t_max where s >= 1, the authored numbers themselves;
+/// between them t_min + s (t_max - t_min), held between the two; t_min where t_min == t_max.
+double curve_param(double s, double t_min, double t_max);
+/// The path to draw of a ParametricCurve whose trim is in Proportion mode (package.fbs TrimMode):
+/// the curve over the parameters from curve_param(TrimStart) to curve_param(TrimEnd), cut from
+/// `sampling`, with no sampling of the curve where that sampling is complete. Where
+/// draws_as_source holds, the sampling's path itself; a NaN end draws nothing, and where TrimEnd <
+/// TrimStart after the clamp the path is the one at TrimEnd = TrimStart, as apply_path_ops' are.
+///
+/// How this evaluator meets the schema's bound: the vertices whose parameters lie strictly
+/// between the two ends are the sampling's own, chord for chord. An end whose parameter is a
+/// vertex's is that vertex; one strictly inside a chord is the chord's point nearest the curve's
+/// own point there (one evaluation of `context.at`), which the sampler's certificate puts within
+/// the tolerance of it. An end in a break takes the first point of the piece after it (a start)
+/// or the last of the piece before (an end); two ends in one break, or equal ends, are one point,
+/// written twice (a subpath of coincident points): the point that ends the piece before the
+/// break, else the one that starts the piece after it.
+///
+/// With a dash, the dashes are laid along the whole sampling as apply_path_ops lays them, and
+/// what of them lies between the two ends' points is drawn: no dash moves as the trim moves. A
+/// dashed curve needs its whole sampling: where that is incomplete, so is the result.
+///
+/// Where the sampling is incomplete (C3 V7 5.5) and there is no dash, the visible range is
+/// sampled anew (`context.sample`), and its own completeness decides the frame; at equal ends,
+/// the curve's point there, written twice (nothing where it is not finite). So is a range of one
+/// parameter (t_min == t_max), whose sampling holds no point: every trim but the whole one is the
+/// curve's point there.
+///
+/// The result depends only on the curve under the step's context, the trim and the sampling: the
+/// cache returns a result only for the same sampling object and the same bits of TrimStart,
+/// TrimEnd and DashOffset, never for a sampling of equal bytes (two curves can share one
+/// sampling's bytes and differ between its vertices).
+std::shared_ptr<const EvaluatedPath> apply_curve_ops(const PathOpsPrep& ops, const CurveSampling& sampling,
+                                                     const CurveContext& context, const EvaluatedNode& node);
 /// A PathData resource as an EvaluatedPath.
 EvaluatedPath evaluated_path(const schema::PathData& data);
 
