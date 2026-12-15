@@ -13,6 +13,7 @@
 
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <cstdio>
 #include <map>
 
@@ -224,6 +225,13 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
         other.dispatches += 1;
         EXPECT_EQ(check::refit_calibration(*art, name, other).refusal.rfind("refit refused: ", 0), 0u) << name;
       }
+      // A sitting the GPU-quiet guard refused after its measurement (REFUSED beside the artifacts) is refused by name.
+      EXPECT_FALSE(calibration_sitting_refused(dir.string()));
+      { std::ofstream(dir / "REFUSED") << "the sitting is refused: the GPU was not quiet after the measurement\n"
+                                       << "a palladiond is alive (pid 7)\n"; }
+      const auto why = calibration_sitting_refused((dir / calibration_artifact_file("tape.fixup")).string());
+      ASSERT_TRUE(why);
+      EXPECT_NE(why->find("a palladiond is alive (pid 7)"), std::string::npos) << *why;
       std::filesystem::remove_all(dir);
     }
     ASSERT_EQ(fits.size(), 6u);

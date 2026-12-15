@@ -23,6 +23,8 @@
 #       point goes to six artifacts (calibrate-artifacts/, N3's calibrate_io.h), which pld-exprnodes-refit reads back
 #       (n4-expr-refit.log); a Calibrated row comes only from that refit, offline. The run id is the artifact
 #       directory's name.
+#   The timed modes (sweep, judge, calibrate) run under the GPU-quiet guard (gpu_quiet.sh; below): refused by name
+#       before the measurement and after it while the GPU is not quiet.
 # Executors: mac metal, kosmickrisp; l4 vulkan; linux the lock's lavapipe.
 set -euo pipefail
 out=${1:?missing artifact directory}
@@ -126,6 +128,51 @@ battery() {
   [[ ${s[0]} -eq 0 && ${s[1]} -eq 0 ]]
 }
 
+# The GPU-quiet guard of the timed modes (calibrate, sweep, judge; gpu_quiet.sh, the coordinator's rule): refused by
+# name before the measurement (nothing measured) and after it (the run invalid, calibrate's artifacts marked refused)
+# while another palladiond or Palladion binary is alive, and before it while the GPU is over 5% utilized; both reads
+# and mark.sh's line logged in n4-expr-gpu-quiet.log. The job's own palladiond (the package build's, under $rt) is
+# stopped by its pid first, and excluded where it lingers.
+own_daemon() {
+  local p
+  for p in $(lsof -t +D "$rt" 2> /dev/null | sort -u); do
+    [[ $(ps -o comm= -p "$p" 2> /dev/null) == *palladiond ]] && echo "$p"
+  done
+  return 0
+}
+stop_own_daemon() {
+  local p i
+  for p in $(own_daemon); do kill "$p" 2> /dev/null || true; done
+  for i in $(seq 1 30); do [[ -z $(own_daemon) ]] && return 0; sleep 0.5; done
+  echo "n4-expr: the job's own palladiond did not stop; it is excluded from the guard" >&2
+}
+quiet() {  # quiet before|after [--artifacts <dir>]
+  local phase=$1
+  shift
+  set +e
+  cpp/render/exprnodes/gpu_quiet.sh "$phase" "$out/gpu-quiet" "$@" $(own_daemon) 2>&1 | tee -a "$out/n4-expr-gpu-quiet.log"
+  local s=${PIPESTATUS[0]}
+  set -e
+  return "$s"
+}
+# timed <executor> <run> <cases> <artifacts or ""> [VAR=value...]: the guard around one timed battery.
+timed() {
+  local executor=$1 run=$2 cases=$3 artifacts=$4
+  shift 4
+  stop_own_daemon
+  if ! quiet before; then
+    echo "n4-expr: $executor $run: refused before the measurement, the GPU is not quiet (n4-expr-gpu-quiet.log); nothing measured"
+    return 1
+  fi
+  local b=0
+  battery "$(unvalidated_bin "$executor")" "$executor" "$run" "$cases" "$@" || b=1
+  if ! quiet after ${artifacts:+--artifacts "$artifacts"}; then
+    echo "n4-expr: $executor $run: refused after the measurement, the GPU was not quiet (n4-expr-gpu-quiet.log); the run is invalid${artifacts:+, its artifacts marked refused}"
+    return 1
+  fi
+  return $b
+}
+
 rc=0
 for executor in ${executors//,/ }; do
   if [[ $mode != identity ]] &&
@@ -140,17 +187,21 @@ for executor in ${executors//,/ }; do
     # here as a check that they are whole, and is the only source of a Calibrated row (offline, from the artifacts).
     artifacts="$out/calibrate-artifacts"
     mkdir -p "$artifacts"
-    battery "$(unvalidated_bin "$executor")" "$executor" calibrate "$calibrate" PLD_EXPRNODES_SWEEP=calibrate \
-      PLD_EXPRNODES_RUN_ID="$(basename "$out")" PLD_EXPRNODES_ARTIFACT_DIR="$artifacts" PALLADION_GPU_NO_VALIDATION=1 ||
+    if timed "$executor" calibrate "$calibrate" "$artifacts" PLD_EXPRNODES_SWEEP=calibrate \
+      PLD_EXPRNODES_RUN_ID="$(basename "$out")" PLD_EXPRNODES_ARTIFACT_DIR="$artifacts" PALLADION_GPU_NO_VALIDATION=1; then
+      :
+    else
       rc=1
+      # Refused before: nothing was measured, so there is nothing to refit.
+      [[ -n $(ls "$artifacts") ]] || continue
+    fi
     "$bin/pld-exprnodes-refit" "$artifacts" > "$out/n4-expr-refit.log" 2>&1 ||
       { echo "n4-expr: the sitting's artifacts do not refit (exit $?; $out/n4-expr-refit.log)"; rc=1; }
     continue
   fi
   if [[ $mode == sweep || $mode == judge ]]; then
     [[ $mode == sweep ]] && fit=fit || fit=judge
-    battery "$(unvalidated_bin "$executor")" "$executor" "$mode" "$sweep" PLD_EXPRNODES_SWEEP=$fit \
-      PALLADION_GPU_NO_VALIDATION=1 || rc=1
+    timed "$executor" "$mode" "$sweep" "" PLD_EXPRNODES_SWEEP=$fit PALLADION_GPU_NO_VALIDATION=1 || rc=1
     continue
   fi
   battery "$(unvalidated_bin "$executor")" "$executor" identity "$identity" PLD_EXPRNODES_FRAMES=all \

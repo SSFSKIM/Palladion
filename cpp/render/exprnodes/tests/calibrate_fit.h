@@ -32,6 +32,11 @@ std::vector<graph::check::NamedSpec> calibration_specs(const std::string& run_id
 graph::check::NamedSpec calibration_spec(Evaluator ev, Pass p, const std::string& run_id,
                                          std::optional<gpu::DeviceClass> cls);
 
+/// Where the sitting was refused after its measurement (check.sh's GPU-quiet guard, gpu_quiet.sh, writes REFUSED beside
+/// the artifacts): its first line, the reason; none where the directory of `path` (an artifact, or the directory
+/// itself) holds no REFUSED.
+std::optional<std::string> calibration_sitting_refused(const std::string& path);
+
 /// The reason fix-up's and flags' single figure is proved by N3's whole-chunk bound alone (the coordinator's words).
 inline constexpr char kNoOneDispatch[] = "no one-dispatch chunk exists for this pass; every grid has seam words";
 

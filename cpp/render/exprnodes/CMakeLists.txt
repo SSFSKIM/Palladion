@@ -42,6 +42,9 @@ target_include_directories(pld_exprnodes_test PRIVATE "${CMAKE_CURRENT_SOURCE_DI
 target_compile_definitions(pld_exprnodes_test PRIVATE "PLD_SPIRV_VAL=\"${PLD_SPIRV_VAL}\""
                                                       "PLD_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 
+# The GPU-quiet guard of check.sh's timed modes (gpu_quiet.sh), with stubs for ioreg, ps and mark.sh.
+add_test(NAME pld_exprnodes_gpu_quiet_test COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/gpu_quiet_test.sh")
+
 # The identity harness (D19, D21's forced cut, the negative controls): a GPU executable run through
 # cpp/gpu/testkit/run_battery.sh by the n4-2d job, never a host-default ctest. It alone links today's Prepass (cpp/rhi).
 add_executable(pld-exprnodes-check tests/check_gpu_test.cpp tests/calibrate_sweep.cpp)

@@ -2,6 +2,8 @@
 #include "calibrate_fit.h"
 
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 
 namespace palladion::render::exprnodes {
 
@@ -42,6 +44,16 @@ std::vector<check::NamedSpec> calibration_specs(const std::string& run_id, std::
   for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel})
     for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) out.push_back(calibration_spec(ev, p, run_id, cls));
   return out;
+}
+
+std::optional<std::string> calibration_sitting_refused(const std::string& path) {
+  std::filesystem::path dir = path;
+  if (!std::filesystem::is_directory(dir)) dir = dir.parent_path();
+  std::ifstream f(dir / "REFUSED");
+  if (!f) return std::nullopt;
+  std::string all, line;
+  while (std::getline(f, line)) all += (all.empty() ? "" : "; ") + line;
+  return all.empty() ? std::string("REFUSED") : all;
 }
 
 void print_calibration_fit(const std::string& name, std::size_t points, const check::CostCalibration& c) {
