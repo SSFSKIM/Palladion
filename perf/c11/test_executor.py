@@ -81,6 +81,29 @@ def test_validation_job_without_numbers_and_foreign_activity(tmp_path, monkeypat
     assert len(actions) == 2
 
 
+def test_standby_uses_its_own_series_and_the_same_linux_validation():
+    host = "palladion-l4-spot2"
+    env = dict(PALLADION_GATE_MACHINE=host, PALLADION_GATE_RUN_ID="ticket",
+               PALLADION_GATE_JOB="c11-revision-check")
+    clean = executor.launch(env, host, "ticket", validate=True)
+    assert clean["PALLADION_GPU_VALIDATION"] == "1"
+    with pytest.raises(ValueError):
+        executor.launch(env, "palladion-l4", "ticket", validate=True)
+    with pytest.raises(ValueError):
+        executor.launch(dict(env, PALLADION_GATE_MACHINE="other"), "other", "ticket", validate=True)
+    env.update(PALLADION_GATE_JOB="c11-revision-time", PALLADION_MEASURE_LOCK_FILE="lock")
+    assert executor.launch(env, host, "ticket")["VK_LOADER_LAYERS_DISABLE"] == "~implicit~"
+
+
+def test_standby_cannot_reuse_a_check_after_preemption():
+    host = "palladion-l4-spot2"
+    row = dict(host=host, boot="a"*64)
+    executor.check_boot(row, dict(row))
+    for bad in (dict(host=host), dict(row, boot="b"*64)):
+        with pytest.raises(ValueError, match="boot"):
+            executor.check_boot(row, bad)
+
+
 def test_foreign_process_stops_the_run(monkeypatch):
     monkeypatch.setattr(executor.subprocess, "check_output", lambda *a, **kw: "Runner.Worker\n")
     with pytest.raises(ValueError, match="busy"):
@@ -88,3 +111,5 @@ def test_foreign_process_stops_the_run(monkeypatch):
     monkeypatch.setattr(executor.subprocess, "check_output", lambda *a, **kw: "gpu 0,0 apps 122:process:42\n")
     with pytest.raises(ValueError, match="busy"):
         executor.marker("palladion-l4")
+    with pytest.raises(ValueError, match="busy"):
+        executor.marker("palladion-l4-spot2")

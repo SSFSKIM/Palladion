@@ -57,6 +57,12 @@ def test_frozen_directory(tmp_path):
     command("report", d, expect=2)
 
 
+def test_standby_plan_keeps_actual_machine_separate_from_reference_l4():
+    standby = command("revision-spec", "palladion-l4-spot2", "vertex_form", "master-1080p")
+    assert standby["host"] == "palladion-l4-spot2"
+    assert standby["cases"] == command("revision-spec", "palladion-l4", "vertex_form", "master-1080p")["cases"]
+
+
 def test_n1_refusals_are_not_speedups(tmp_path):
     for i in range(1, 13):
         for arm in ("new", "merged"):
