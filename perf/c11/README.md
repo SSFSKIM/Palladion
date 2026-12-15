@@ -123,6 +123,9 @@ record, not an isolated timing. See [quality and delivery](quality.md).
 
 ## One paired revision
 
+The [shot library](library/README.md) builds whole scenes and their
+edits without rendering, distinct from the following timed pilot.
+
 See [the edit controls](edits.md) for the CPU-evaluated key overlap in
 both revision cases and the separate one-frame insertion/deletion experiment.
 
