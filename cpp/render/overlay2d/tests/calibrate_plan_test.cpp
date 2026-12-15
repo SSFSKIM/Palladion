@@ -226,8 +226,16 @@ void expect_calibrated(const graph::check::CostCalibration& c) {
 
 void print_recovery(const char* what, const graph::check::PlanRecovery& r) {
   const graph::check::CostCalibration& c = r.fit;
-  std::printf("{\"recovery\": \"%s\", \"B_ns\": %llu, \"B_source\": \"%s\", \"slack\": %.4f, \"refusal\": \"%s\"}\n", what,
-              (unsigned long long)c.bracket_ns, c.bracket_source.c_str(), c.slack, c.refusal.c_str());
+  std::printf("{\"recovery\": \"%s\", \"B_ns\": %llu, \"B_source\": \"%s\", \"overcharge_ns\": %llu, \"empty_median_ns\": %s, "
+              "\"pooled_empty_median_ns\": %llu, \"slack\": %.4f, \"refusal\": \"%s\"}\n", what,
+              (unsigned long long)c.bracket_ns, c.bracket_source.c_str(), (unsigned long long)c.bracket_overcharge_ns,
+              c.empty_median_ns ? std::to_string(*c.empty_median_ns).c_str() : "null",
+              (unsigned long long)c.pooled_empty_median_ns, c.slack, c.refusal.c_str());
+  for (const graph::check::SweptRange& sr : c.swept)
+    std::printf("{\"recovery\": \"%s\", \"swept\": \"%s\", \"per\": \"%s\", \"min\": %llu, \"max\": %llu}\n", what,
+                sr.name.c_str(), sr.per_dispatch ? "dispatch" : "chunk", (unsigned long long)sr.min,
+                (unsigned long long)sr.max);
+  std::printf("{\"recovery\": \"%s\", \"tight\": %zu}\n", what, c.tight.size());
   for (const graph::check::BracketReading& b : c.intercepts)
     std::printf("{\"recovery\": \"%s\", \"intercept\": \"%s\", \"pass\": %u, \"ns\": %.1f, \"se_ns\": %.2f, "
                 "\"qualified\": %s}\n", what, b.shape.c_str(), b.pass, b.intercept_ns, b.se_ns,
@@ -404,17 +412,28 @@ TEST(Overlay2dCalibratePlan, TheRefitRefusesByName) {
     const ToolRun t = run_refit(temp_path("missing"));
     EXPECT_EQ(t.exit, 2) << t.out;
   }
-  {  // a sitting check.sh's gpu-quiet refused after its timed run (its sidecar <artifact>.refused): exit 4, never fitted
+  {  // a sitting check.sh's gpu-quiet refused after its timed run (calibrate_io.h's refused line): exit 4, never fitted
     const std::string path = write("refused", specs, {});
-    std::ofstream(path + ".refused") << "refused: gpu-quiet after: R1: a palladiond that is not this job's is alive "
-                                        "(pid 4242, /x/palladiond)\n";
+    std::ofstream(path, std::ios::app) << check::calibration_refused_line(
+        {"after", "R1", "a palladiond that is not this job's is alive (pid 4242, /x/palladiond)"});
     const ToolRun t = run_refit(path);
     EXPECT_EQ(t.exit, 4) << t.out;
-    EXPECT_NE(t.out.find(".refused: refused: gpu-quiet after: R1: a palladiond that is not this job's is alive (pid "
-                         "4242, /x/palladiond)); no fit is run"),
+    EXPECT_NE(t.out.find("refit refused: the sitting was refused after it measured (gpu-quiet R1: a palladiond that is "
+                         "not this job's is alive (pid 4242, /x/palladiond)); no fit is run"),
               std::string::npos)
         << t.out;
     EXPECT_EQ(t.out.find("refit run="), std::string::npos) << t.out;
+    std::remove(path.c_str());
+  }
+  {  // the same refusal as a sidecar (<artifact>.refused, from check.sh at format 1): exit 4, never fitted
+    const std::string path = write("refused-sidecar", specs, {});
+    std::ofstream(path + ".refused") << "refused: gpu-quiet after: R2: another Palladion test or render binary is alive\n";
+    const ToolRun t = run_refit(path);
+    EXPECT_EQ(t.exit, 4) << t.out;
+    EXPECT_NE(t.out.find(".refused: refused: gpu-quiet after: R2: another Palladion test or render binary is alive); "
+                         "no fit is run"),
+              std::string::npos)
+        << t.out;
     std::remove((path + ".refused").c_str());
     std::remove(path.c_str());
   }

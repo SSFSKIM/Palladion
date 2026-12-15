@@ -148,7 +148,7 @@ mkdir -p "$tmp/other/build/release/bin"
 printf 'CMAKE_PROJECT_NAME:STATIC=Other\n' > "$tmp/other/build/release/CMakeCache.txt"
 cat > "$tmp/build/release/bin/pld-overlay2d-refit" <<'STUB'
 #!/usr/bin/env bash
-if [[ -f $1.refused ]]; then echo "refit refused: the sitting was refused ($1.refused: $(cat "$1.refused")); no fit is run"; exit 4; fi
+if r=$(grep '^refused when=' "$1"); then echo "refit refused: the sitting was refused ($r); no fit is run"; exit 4; fi
 echo "refit run=stub"
 STUB
 chmod +x "$tmp"/build/release/bin/* "$tmp/build/release/cpp/ir/pld-ir" "$tmp/cpp/gpu/testkit/run_battery.sh" "$tmp"/qbin/* \
@@ -260,7 +260,7 @@ art=$tmp/out-mac-ok/sweep/n4-2d-sweep-points.txt
 sweep_run() {  # sweep_run <exit> [VAR=value...]: the sweep job on mac with a sitting that writes its fit and artifact
   local want=$1
   shift
-  rm -f "$art" "$art.refused"
+  rm -f "$art"
   part=gpu scope=scenes harness=sweep expect "$want" mac "${smode:-ok}" "${q[@]}" STUB_SITTING=1 "$@"
 }
 # BEFORE: refused with exit 75 by name (R1, then R2 by name and by a build tree's bin/, R3), nothing measured: the
@@ -269,7 +269,7 @@ sweep_run() {  # sweep_run <exit> [VAR=value...]: the sweep job on mac with a si
 refused_before() {  # refused_before <harness> <line> [VAR=value...]
   local h=$1 line=$2
   shift 2
-  rm -f "$art" "$art.refused"
+  rm -f "$art"
   part=gpu scope=scenes harness=$h expect 75 mac ok "${q[@]}" STUB_SITTING=1 "$@"
   [[ $(calls) == "metal cover skipped=" && ! -e $art ]] && grep -qxF "$line" "$tmp/log" &&
     grep -q "the timed run is refused before it starts (gpu-quiet); nothing was measured" "$tmp/log" &&
@@ -298,19 +298,21 @@ refused_before sweep "refused: gpu-quiet before: R2: another Palladion test or r
 # A process table without the script's own pid refuses (R1).
 refused_before sweep "refused: gpu-quiet before: R1: the process table did not read" QPS_NOSELF=1
 # AFTER (R1, R2): the job fails, the artifact is marked refused by its sidecar, and the refit refuses it (exit 4).
-refused_after() {  # refused_after <line> [VAR=value...]
-  local line=$1
-  shift
+refused_after() {  # refused_after <line> <artifact's last line> [VAR=value...]
+  local line=$1 marked=$2
+  shift 2
   sweep_run 1 "$@"
-  [[ $(calls) == "metal cover skipped=|metal all skipped=" && $(cat "$art.refused") == "$line" ]] &&
+  [[ $(calls) == "metal cover skipped=|metal all skipped=" && $(tail -1 "$art") == "$marked" ]] &&
     grep -qxF "$line" "$tmp/log" && grep -q "the sitting's artifact is marked refused" "$tmp/log" &&
     grep -q "n4-2d: refit (.*): exit 4; refit refused: the sitting was refused" "$tmp/log" &&
     grep -q "the timed run is refused after it (gpu-quiet)" "$tmp/log" &&
     ! grep -q "the refit of .* exited" "$tmp/log" || { echo "FAIL: refused after ($line)"; cat "$tmp/log"; exit 1; }
 }
 refused_after "refused: gpu-quiet after: R1: a palladiond that is not this job's is alive (pid 81, /z/palladiond)" \
+  "refused when=after rule=R1 found=a%20palladiond%20that%20is%20not%20this%20job's%20is%20alive%20(pid%2081%2C%20/z/palladiond)" \
   QPS_AFTER="81 1 /z/palladiond"
 refused_after "refused: gpu-quiet after: R2: another Palladion test or render binary is alive (pid 82, /z/graph-calibrate-refit)" \
+  "refused when=after rule=R2 found=another%20Palladion%20test%20or%20render%20binary%20is%20alive%20(pid%2082%2C%20/z/graph-calibrate-refit)" \
   QPS_AFTER="82 1 /z/graph-calibrate-refit"
 # Quiet: under the measure lock, the validated run, then the timed run, then the fit and the artifact, then the refit
 # (exit 0), and the job passes; the job's own daemon (a file open under its runtime directory) is excluded, a high
@@ -318,7 +320,7 @@ refused_after "refused: gpu-quiet after: R2: another Palladion test or render bi
 sweep_run 0 QPS_BEFORE="83 1 $tmp/build/release/bin/palladiond\n84 1 $tmp/other/build/release/bin/probe" \
   QPS_AFTER="83 1 $tmp/build/release/bin/palladiond" QOWN_PID=83 QUTIL_BEFORE="71 0 0 0 0" QUTIL_AFTER=90 \
   QCLI_AFTER='pid 1, WindowServer\npid 2, Safari'
-[[ $(calls) == "metal cover skipped=|metal all skipped=" && ! -e $art.refused ]] &&
+[[ $(calls) == "metal cover skipped=|metal all skipped=" && $(tail -1 "$art") == "end points=0" ]] &&
   grep -qx "measure: 900" "$tmp/log" &&
   grep -qF "gpu-quiet before: palladiond pid 83 is this job's own" "$tmp/log" &&
   grep -qx "gpu-quiet before: device utilization sample 1: 71%" "$tmp/log" &&
