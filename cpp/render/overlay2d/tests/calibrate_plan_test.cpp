@@ -2,6 +2,7 @@
 // any device runs, and the judge's run-level bound rule.
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -15,11 +16,17 @@ namespace {
 struct Planned {
   CalPoint point;
   CpuPoint cpu;
+  double build_ms = 0;  // its strips built on this CPU (the sweep's setup builds them once a point)
 };
 const std::vector<Planned>& planned() {
   static const std::vector<Planned> all = [] {
     std::vector<Planned> v;
-    for (const CalPoint& p : calibration_plan()) v.push_back({p, cpu_point(p)});
+    for (const CalPoint& p : calibration_plan()) {
+      const auto t0 = std::chrono::steady_clock::now();
+      CpuPoint c = cpu_point(p);
+      v.push_back({p, std::move(c),
+                   std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()});
+    }
     return v;
   }();
   return all;
@@ -89,11 +96,11 @@ TEST(Overlay2dCalibratePlan, TheRunSumColumnsHaveFullRank) {
     for (std::size_t j = 0; j < terms; ++j)
       cols += (j ? ", " : "") + ("\"" + calibration_terms()[j] + "\": ") + std::to_string(p.cpu.run[j]);
     std::printf("{\"plan\": \"%s\", \"kind\": \"%s\", \"size\": \"%ux%u\", \"chunk_groups\": %llu, \"chunks\": %u, "
-                "\"lists\": \"%s%s\", \"depth\": [%llu, %llu], \"dispatches\": %u, %s}\n",
+                "\"lists\": \"%s%s\", \"depth\": [%llu, %llu], \"dispatches\": %u, \"build_ms\": %.1f, %s}\n",
                 p.point.shape.c_str(), p.point.kind.c_str(), p.point.width, p.point.height,
                 (unsigned long long)p.point.chunk_groups, p.cpu.chunks, p.cpu.work.simple.groups ? "S" : "",
                 p.cpu.work.complex.groups ? "C" : "", (unsigned long long)p.cpu.work.thread_commands,
-                (unsigned long long)p.cpu.work.thread_data_words, unsigned(p.cpu.run[0]), cols.c_str());
+                (unsigned long long)p.cpu.work.thread_data_words, unsigned(p.cpu.run[0]), p.build_ms, cols.c_str());
   }
   EXPECT_EQ(column_rank(all), terms);
   EXPECT_EQ(column_rank(growing), terms);

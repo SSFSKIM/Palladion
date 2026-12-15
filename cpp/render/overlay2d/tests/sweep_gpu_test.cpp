@@ -9,8 +9,8 @@
 // production's counts at 0 ps, so a run's columns carry them), bracketed once around the K chunks (InstanceContext::
 // time_each_pass, nothing stamped inside), beside the unit's empty pair (empty_bracket), the resolve alone bracketed
 // (bracket_only: 4 stamps, 5 commits a submission, within kCalibrationMaxCommits), its dispatches counted per chunk
-// (recorded_dispatches). Each point's frame is set up and instantiated once, then executed 1 + 7 times
-// (measure_point).
+// (recorded_dispatches). Each point's frame is set up and instantiated once and serves every execution of every
+// pass (1 + 7 a pass, measure_point); a timed line says what its setup and its executions took on the host.
 // - Validated: every point executed twice, validated: its run read whole (one run of the plan's K chunks over the
 //   frame's groups, within the commit cap), its recorded counts equal across the two and to the CPU's (each chunk one
 //   dispatch a list it reaches, never above the declared 2), its run-sum columns equal to the CPU's.
@@ -257,6 +257,11 @@ void sweep(bool timed) {
   std::set<std::string> capped;  // shapes (growing) and points (others) dropped for the 6 ms cap in the first pass
   std::vector<check::SweepPoint> points;
   std::uint64_t one_dispatch_k1 = 0, two_dispatch_k1 = 0, max_commits = 0;
+  // Each point's frame (its strips, uploads' sources and lowering, and its instance) is set up once and serves every
+  // execution of every pass: the brackets time GPU work only, so no measured figure moves, and the per-execution
+  // consistency measure_point checks holds by construction.
+  std::vector<std::unique_ptr<Rig>> rigs(plan.size());
+  double setup_s = 0, executions_s = 0;
   for (std::uint32_t pass = 0; pass < passes; ++pass)
     for (std::size_t i = 0; i < plan.size(); ++i) {
       const CalPoint& pt = plan[i];
@@ -265,9 +270,16 @@ void sweep(bool timed) {
                               std::to_string(pt.chunk_groups);
       if (capped.count(pt.growing ? pt.shape : key)) continue;
       const std::string name = key + " pass " + std::to_string(pass);
-      const auto desc = pattern(pt.pattern, pt.n, pt.width, pt.height);
-      const auto r = rig(*d, reg, warmed, desc, kNoResources, 1, pt.width, pt.height, pt.wide_w,
-                         {{"dispatch_ns", pt.chunk_groups * kSweepUnitPs / 1000}});
+      double setup_ms = 0;
+      if (!rigs[i]) {
+        const auto t0 = Clock::now();
+        const auto desc = pattern(pt.pattern, pt.n, pt.width, pt.height);
+        rigs[i] = rig(*d, reg, warmed, desc, kNoResources, 1, pt.width, pt.height, pt.wide_w,
+                      {{"dispatch_ns", pt.chunk_groups * kSweepUnitPs / 1000}});
+        setup_ms = since(t0) * 1000;
+        setup_s += setup_ms / 1000;
+      }
+      const std::unique_ptr<Rig>& r = rigs[i];
       ASSERT_EQ(r->error, "") << name;
       ASSERT_EQ(r->extent, want.extent) << name << ": the instance's groups";
       ASSERT_EQ(r->chunks, want.chunks) << name << ": the instance's chunks";
@@ -297,13 +309,17 @@ void sweep(bool timed) {
           else EXPECT_EQ(run->chunk_dispatches, first) << name << ": recorded counts differ across executions";
         }
         if (want.chunks == 1) (want.chunk_dispatches[0] == 1 ? one_dispatch_k1 : two_dispatch_k1)++;
+        rigs[i].reset();  // validated: one pass, nothing to reuse
         continue;
       }
       Rig& rr = *r;
       const std::function<check::RunExecution()> once = [&]() { return execute(*d, rr, name); };
+      const auto t_exec = Clock::now();
       check::SweepPoint p = check::measure_point(
           *d, once, want.extent, want.chunks, pass,
           check::PointShape{pt.shape, pt.growing, check::RunGranularity::Pass, [](const check::RunTime& x) { return !x.empty; }});
+      const double executions_ms = since(t_exec) * 1000;
+      executions_s += executions_ms / 1000;
       EXPECT_EQ(p.refusal, "") << name << ": a point not measured";
       EXPECT_EQ(column_values(p.columns), want.run) << name << ": run-sum columns against the CPU's";
       EXPECT_EQ(p.chunk_dispatches, want.chunk_dispatches) << name;
@@ -328,10 +344,11 @@ void sweep(bool timed) {
       std::printf("}, \"chunk_columns\": [");
       for (std::size_t c = 0; c < p.chunk_columns.size(); ++c) std::printf("%s[%s]", c ? ", " : "", joined(p.chunk_columns[c]).c_str());
       std::printf("], \"brackets\": %u, \"empty_brackets\": %zu, \"estimate_ps\": %llu, \"median_ps\": %s, \"empty_median_ps\": %s, "
-                  "\"chunk_ps\": %llu, \"samples_ns\": [%s], \"empty_samples_ns\": [%s], \"refusal\": \"%s\"}\n",
+                  "\"chunk_ps\": %llu, \"samples_ns\": [%s], \"empty_samples_ns\": [%s], \"refusal\": \"%s\", "
+                  "\"setup_ms\": %.1f, \"executions_ms\": %.1f}\n",
                   p.brackets, p.empty_samples_ns.size(), (unsigned long long)p.estimate_ps, opt(p.median_ps).c_str(), opt(p.empty_median_ps).c_str(),
                   (unsigned long long)chunk_ps, joined(p.samples_ns).c_str(), joined(p.empty_samples_ns).c_str(),
-                  p.refusal.c_str());
+                  p.refusal.c_str(), setup_ms, executions_ms);
       std::fflush(stdout);
       if (chunk_ps > kChunkCapPs) {
         EXPECT_EQ(pass, 0u) << name << ": over the cap in a later pass than the first, which kept it";
@@ -381,11 +398,12 @@ void sweep(bool timed) {
   }
   std::printf("{\"calibrate\": \"%s\", \"class\": \"%s\", \"executor\": \"%s\", \"validation\": \"%s\", \"diagnostic\": %s, "
               "\"passes\": %u, \"plan_points\": %zu, \"points\": %zu, \"capped\": %zu, \"one_dispatch_k1\": %llu, "
-              "\"two_dispatch_k1\": %llu, \"max_commits\": %llu, \"timestamps\": %s, \"seconds\": %.1f}\n",
+              "\"two_dispatch_k1\": %llu, \"max_commits\": %llu, \"timestamps\": %s, \"setup_seconds\": %.1f, "
+              "\"execution_seconds\": %.1f, \"seconds\": %.1f}\n",
               timed ? "timed-summary" : "validated-summary", cls, tk::executor().c_str(), validation.on() ? "on" : "off",
               diagnostic ? "true" : "false", passes, plan.size(), points.size(), capped.size(),
               (unsigned long long)one_dispatch_k1, (unsigned long long)two_dispatch_k1, (unsigned long long)max_commits,
-              d->facts().timestamps ? "true" : "false", since(start));
+              d->facts().timestamps ? "true" : "false", setup_s, executions_s, since(start));
   std::fflush(stdout);
   EXPECT_TRUE(tk::noErrors(*d));
 }
