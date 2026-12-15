@@ -39,14 +39,16 @@ if [[ $executors == lavapipe ]]; then
   [[ -f ${PALLADION_LAVAPIPE_ICD-} ]] || { echo 'n4-expr: missing lavapipe manifest' >&2; exit 1; }
 fi
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/pld-n4-expr.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT
+# The daemon's runtime directory sits under /tmp, not under $scratch: macOS's TMPDIR is long enough to put the
+# daemon's socket path past the platform's limit (103 bytes there, 107 on Linux). mktemp makes it mode 700.
+rt=$(mktemp -d /tmp/pld-xr.XXXXXX)
+trap 'rm -rf "$scratch" "$rt"' EXIT
 mkdir -p "$out"
 
 # The package: expr_surface at its supported size, through this build's own daemon in a runtime directory of its own.
 size=$(awk '$1 == "expr_surface" { for (i = 2; i <= NF; i++) if ($i == "--size") print $(i + 1) }' examples/SUPPORTED)
 size=${size:-640x360}
-mkdir -m 700 "$scratch/rt"
-PALLADION_RUNTIME_DIR="$scratch/rt" PALLADION_DAEMON_IDLE_EXIT=30 PALLADION_DAEMON="$PWD/$bin/palladiond" \
+PALLADION_RUNTIME_DIR="$rt" PALLADION_DAEMON_IDLE_EXIT=30 PALLADION_DAEMON="$PWD/$bin/palladiond" \
   PALLADION_PLD_IR="$PWD/build/release/cpp/ir/pld-ir" \
   python3 examples/expr_surface/scene.py --build --size "$size" --out "$scratch/expr_surface" \
   > "$out/n4-expr-build.log" 2>&1 || { echo 'n4-expr: expr_surface did not build' >&2; tail -20 "$out/n4-expr-build.log" >&2; exit 1; }
