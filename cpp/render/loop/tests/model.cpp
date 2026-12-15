@@ -32,6 +32,7 @@ const char* name(Action::Kind k) {
     case Action::Kind::AddJob: return "add-job";
     case Action::Kind::CancelJob: return "cancel-job";
     case Action::Kind::LoadHigh: return "load-high";
+    case Action::Kind::ReturnInWindow: return "return-in-window";
     case Action::Kind::LoadCalm: return "load-calm";
   }
   return "?";
@@ -233,6 +234,11 @@ std::vector<Action> World::actions(const Core& core) const {
   // The load: a spike is an injection; while the load is high a calmer sample is an ordinary action (the load falls
   // again in every run, so a paused master is not a final state).
   if (usedLoadSpikes < cfg.loadSpikes && !loadHigh) v.push_back({Action::Kind::LoadHigh, 0});
+  // A range of a frame comes back between its growth's dry run and its record: its earlier round's recording ending
+  // there (the layer returns its ranges before that recording's onDone, which the core sees later). Injected at any
+  // point of an open window of a frame whose carried unit plans such a refusal.
+  for (const auto& [id, f] : frames)
+    if (f.window && !f.returned && f.windowShortfall) v.push_back({Action::Kind::ReturnInWindow, std::uint32_t(id)});
   if (loadHigh) v.push_back({Action::Kind::LoadCalm, 0});
   if (usedJobCancels < cfg.jobCancels) {
     std::uint32_t late = 0;
@@ -262,7 +268,8 @@ bool World::final(const Core& core) const {
       case Action::Kind::Revoke:
       case Action::Kind::CancelAttempt:
       case Action::Kind::CancelJob:
-      case Action::Kind::LoadHigh: continue;
+      case Action::Kind::LoadHigh:
+      case Action::Kind::ReturnInWindow: continue;
       default: return false;  // a late job yet to arrive is not a final state
     }
   return true;
@@ -527,6 +534,14 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
         post(a);
         break;
       }
+      {
+        // The dry run: the window to its record opens.
+        const auto ii = insts.find(e.att);
+        const UnitPlan* up = ii != insts.end() && e.unit < ii->second.plans.size() ? &ii->second.plans[e.unit] : nullptr;
+        f.window = true;
+        f.windowShortfall = up && up->returnShortfall && f.returnsUsed < up->returnRefusals;
+        f.returned = f.windowShortfall && up->returnPersistent;
+      }
       // Blocked on the master class's child (a master frame's chain) rather than on the frame budget: the circle is
       // judged over the frames that hold memory on that child.
       const bool childBlocks = f.master && masterUsed() + e.value > masterLim();
@@ -558,6 +573,13 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
           yo = fr.order;
           youngest = id;
         }
+      }
+      // The contract's allowance the loop's worlds no longer reach by the circle (only the winner waits to grow): a
+      // growth refused synchronously, before grow returns Waiting (cfg.syncGrowRefusals, at most that many a run).
+      if (usedSyncGrow < cfg.syncGrowRefusals) {
+        ++usedSyncGrow;
+        all = true;
+        youngest = e.frame;
       }
       if (all && youngest) {
         Frame& y = frames[youngest];
@@ -982,6 +1004,27 @@ void World::execPool(Core& core, const Effect& e) {
         break;
       }
       const bool carried = e.unit < inst.continues.size() && inst.continues[e.unit] >= 0;
+      {
+        Frame& fr = it->second;
+        const UnitPlan* up = e.unit < inst.plans.size() ? &inst.plans[e.unit] : nullptr;
+        const bool inWindow = fr.window && fr.returned;
+        fr.window = false;
+        fr.windowShortfall = false;
+        if (carried && up && up->returnShortfall && inWindow && fr.returnsUsed < up->returnRefusals) {
+          ++fr.returnsUsed;
+          ++witness_.budgetRefusals;
+          r.refusal = Refusal::BindBudget;
+          r.demand = up->returnShortfall;
+          post(r);
+          Event d;
+          d.kind = Event::Kind::RecordingDone;
+          d.att = e.att;
+          d.unit = e.unit;
+          d.round = e.round;
+          post(d);
+          break;
+        }
+      }
       // A carried retry's readback on a frame holding an earlier chunk: refused at record, uncounted, unless the
       // reservation has room for its need beside the held chunk.
       const bool heldShort = carried && it->second.held && e.unit < inst.plans.size() &&
@@ -1530,6 +1573,7 @@ void World::apply(Core& core, const Action& a) {
     case Action::Kind::CoreStep: {
       Event e = events.front();
       events.pop_front();
+      const bool deadBefore = core.attemptDead(e.att);
       // The engine reads Frame::reserved() when the scheduler takes the event (readCharge), not when it was posted: a
       // growth granted in between is in the read.
       if (e.frame && (e.reserved || e.kind == Event::Kind::GrowAnswer || e.kind == Event::Kind::GrowDone)) {
@@ -1538,6 +1582,20 @@ void World::apply(Core& core, const Action& a) {
       }
       core.step(e, out);
       absorb(out);
+      // N2's named exception: a budget-kind refusal after a grant is grown again at its shortfall (at most 3 times a
+      // unit) before the attempt goes cold.
+      if (e.kind == Event::Kind::Recorded && e.refusal == Refusal::BindBudget && !deadBefore &&
+          core.attemptDead(e.att) && violation.empty()) {
+        std::uint32_t used = 0;
+        for (const auto& [fid, fr] : frames) used = std::max(used, fr.att == e.att ? fr.returnsUsed : 0u);
+        if (used <= 3) violation = "regrow: a refusal at record after a grant went cold before it was grown again";
+      }
+      if (e.kind == Event::Kind::Recorded && e.refusal == Refusal::BindBudget && !core.attemptDead(e.att) &&
+          violation.empty()) {
+        std::uint32_t used = 0;
+        for (const auto& [fid, fr] : frames) used = std::max(used, fr.att == e.att ? fr.returnsUsed : 0u);
+        if (used > 3) violation = "regrow: a unit was grown again past its bound of 3";
+      }
       // The core accounts from the re-read charge: once it has processed a read, it counts the frame at least that much
       // (while the frame is its; one it already released is no longer counted).
       if (e.reserved && e.frame && violation.empty()) {
@@ -1700,6 +1758,9 @@ void World::apply(Core& core, const Action& a) {
       post(r);
       break;
     }
+    case Action::Kind::ReturnInWindow:
+      if (auto it = frames.find(a.index); it != frames.end()) it->second.returned = true;
+      break;
     case Action::Kind::LoadHigh:
     case Action::Kind::LoadCalm: {
       loadHigh = a.kind == Action::Kind::LoadHigh;
@@ -1750,6 +1811,7 @@ void World::apply(Core& core, const Action& a) {
   witness_.poolFallbacks = std::max(witness_.poolFallbacks, c.poolFallbacks);
   witness_.reserveLowers = std::max(witness_.reserveLowers, c.reserveLowers);
   witness_.bindWaits = std::max(witness_.bindWaits, c.bindWaits);
+  witness_.regrows = std::max(witness_.regrows, c.regrows);
   witness_.maxLive = std::max<std::uint64_t>(witness_.maxLive, core.liveAttempts());
   for (const auto& [kg, p] : products)
     if (doneFaulted.count(p.by) && !p.tainted)
@@ -1918,7 +1980,8 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
   }
   w.push_back(0x6666);
   for (const auto& [id, f] : frames)
-    w.insert(w.end(), {id, f.att, f.bytes, std::uint64_t(f.released | f.fragmented << 1 | f.toppedUp << 2 | f.master << 3), f.liveRecs,
+    w.insert(w.end(), {id, f.att, f.bytes, std::uint64_t(f.released | f.fragmented << 1 | f.toppedUp << 2 | f.master << 3 | f.window << 4 | f.returned << 5 | f.windowShortfall << 6 |
+                                    std::uint64_t(f.returnsUsed) << 8), f.liveRecs,
                        f.growReq, f.growBytes, f.held, f.chunk});
   w.push_back(nextFrame);
   w.push_back(frameUsed);
@@ -1974,7 +2037,7 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
   for (AttemptId a : holdsDiscarded) w.push_back(a ^ 0xee00000000ull);
   for (const auto& [r, s] : markTrusts) w.insert(w.end(), {r, s});
   w.insert(w.end(), {usedSubmissionFaults, usedLateFaults, usedRecordingErrors, usedIdle, usedEarly, usedRevokes,
-                     usedCancels, usedUncommittable, usedDone, doneWindow, usedJobCancels, usedLoadSpikes,
+                     usedCancels, usedUncommittable, usedDone, doneWindow, usedJobCancels, usedLoadSpikes, usedSyncGrow,
                      std::uint64_t(loadHigh)});
   for (const IncidentNote& n : unread) {
     w.insert(w.end(), {0x7777, n.recording, std::uint64_t(n.pendingNext)});

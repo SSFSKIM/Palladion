@@ -520,14 +520,19 @@ TEST(NamedCase, EmptyAfterRefusal) {
   EXPECT_GT(r.witness.abandoned, 0u);
 }
 
-// callback-before-return (advisor, 1): a growth refused inside grow, a room waiter called inside whenRoom.
+// callback-before-return (advisor, 1): a growth refused inside grow, a room waiter called inside whenRoom. The first
+// position's frame of two overflows and its carried retry grows two while the second position's frame of one holds the
+// rest of a budget of four: the growth fits the budget (everFits) and would wait. The layer refuses a growth inside grow
+// only by the circle rule, which this loop's worlds do not reach since only the winner waits to grow, so the world
+// injects that synchronous refusal (syncGrowRefusals) as the contract allows it.
 WorldConfig callbackBeforeReturn() {
-  WorldConfig w = world("callback-before-return", 3);
+  WorldConfig w = world("callback-before-return", 4);
   JobPlan j = job(1, 2);
-  j.positions[0].frame = UnitPlan{2, 1, 1, true, 3};
-  j.positions[0].frame.carryGrowth = 2;  // carried, the retry does not fit; cold it does
+  j.positions[0].frame = UnitPlan{2, 1, 1, true, 4};
+  j.positions[0].frame.carryGrowth = 2;
   w.jobs.push_back(j);
   w.earlyRooms = 1;
+  w.syncGrowRefusals = 1;
   return w;
 }
 TEST(NamedCase, CallbackBeforeReturn) {
@@ -1977,6 +1982,36 @@ TEST(Mutant, BindAloneNoReclaim) {
   expectRed(bindRefusedAlone(true), Mutation::BindAloneNoReclaim, "progress");
 }
 
+// grant-then-return-refused (N2's named exception to a grant's guarantee, #439): a frame of two overflows and its
+// retry carries it, growing one; its earlier round's recording ends between the growth's dry run and the record (a
+// range comes back, first fit places differently), and the record is refused with the budget kind and a shortfall of
+// one. The loop grows again at the shortfall (at most 3 times) and the job finishes. `persistent`: refused at every
+// record after a grant, under a budget with room for more: three regrowths, then cold, and the fresh frame records.
+WorldConfig grantThenReturn(bool persistent) {
+  WorldConfig w = world(persistent ? "grant-then-return-refused/persistent" : "grant-then-return-refused", persistent ? 8 : 4);
+  JobPlan j = job(1, 1, 2);
+  j.positions[0].frame = UnitPlan{2, 1, 1, true, 3};
+  j.positions[0].frame.carryGrowth = 1;
+  j.positions[0].frame.returnShortfall = 1;
+  j.positions[0].frame.returnRefusals = persistent ? 100 : 1;
+  j.positions[0].frame.returnPersistent = persistent;
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(Review2, GrantThenReturnRefused) {
+  for (bool persistent : {false, true}) {
+    const Result r = run(grantThenReturn(persistent));
+    ASSERT_TRUE(r.ok) << r.violation;
+    EXPECT_TRUE(r.complete);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+    EXPECT_GT(r.witness.budgetRefusals, 0u);
+    EXPECT_GT(r.witness.regrows, 0u);
+    if (persistent) EXPECT_EQ(r.witness.regrows, 3u);
+  }
+}
+TEST(Mutant, RegrowNever) { expectRed(grantThenReturn(false), Mutation::RegrowNever, "regrow"); }
+TEST(Mutant, RegrowUnbounded) { expectRed(grantThenReturn(true), Mutation::RegrowUnbounded, "regrow"); }
+
 // The reserve's linger runs from the event at which the last edit job ended: an edit job live at 100 and finished at
 // 300 keeps a linger of 100 until 400.
 TEST(Review2, ReserveLingerFromTheLastEditsEnd) {
@@ -2050,10 +2085,11 @@ TEST(Mutant, KeepClaimOnRefusal) { expectRed(emptyAfterRefusal(), Mutation::Keep
 TEST(Mutant, NonWinnerWaitsHolding) { expectRed(twoHalfHeads(), Mutation::NonWinnerWaitsHolding, "progress"); }
 TEST(Mutant, NoColdRoute) { expectRed(fitsOnlyCold(), Mutation::NoColdRoute, "progress"); }
 // The lost answer leaves the winner waiting on a growth the layer already answered. Since the winner's waits are judged
-// again at every pump (coverWinner), the core no longer waits for ever: the wait, which nothing independent covers in its
-// view, unwinds cold, and the lost request is what is left at the end (quiescence never comes).
+// again at every pump (coverWinner), the core does not wait for ever: the wait unwinds cold, and its position, whose
+// retry meets the same injected refusal path again, cycles through attempts (since point 2's growth rule the world's
+// retry growth fits the budget, so the cold route no longer ends it).
 TEST(Mutant, GrowthBeforeReturnLost) {
-  expectRed(callbackBeforeReturn(), Mutation::GrowthBeforeReturnLost, "no leak");
+  expectRed(callbackBeforeReturn(), Mutation::GrowthBeforeReturnLost, "progress");
 }
 TEST(Mutant, NoDrain) { expectRed(fullHandedRing(Consumer::Withhold), Mutation::NoDrain, "progress"); }
 TEST(Mutant, TrustFromHook) { expectRed(lateErrorSeedsReader(), Mutation::TrustFromHook, "trust"); }

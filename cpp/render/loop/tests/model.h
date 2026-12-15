@@ -47,6 +47,13 @@ struct UnitPlan {
   // `holdRemainder`, the rest of a larger lent readback chunk holdReadback charges to the frame and its budget.
   std::uint64_t bindCharge = 0;
   std::uint64_t holdRemainder = 0;
+  // N2's named exception to a grant's guarantee (#439): a carried retry whose frame had a range returned between its
+  // growth's dry run and its record (its earlier round's recording ending in that window) is refused at record with
+  // the budget kind, carrying this shortfall, at most `returnRefusals` times; `returnPersistent`: whether or not a
+  // range came back (the mutant RegrowUnbounded's world).
+  std::uint64_t returnShortfall = 0;
+  std::uint32_t returnRefusals = 0;
+  bool returnPersistent = false;
 };
 
 struct PositionPlan {
@@ -85,6 +92,8 @@ struct WorldConfig {
   std::uint32_t loadSpikes = 0;        // a load sample above core.loadCeiling (a lower one follows while it is high)
   std::uint32_t jobCancels = 0;        // a client's cancel of a whole job (Engine::cancel), at any point after it arrives
   std::uint32_t uncommittableCopies = 0;  // a Staged::commit() that finds nothing to commit
+  // A growth that would wait refused inside grow, before it returns (the circle rule's synchronous refusal: gpu.h, grow).
+  std::uint32_t syncGrowRefusals = 0;
   // The frame pool (gpu.h, Budget "Release"): a finished frame's chunk stays idle at its size, counted against the
   // limit; an admission takes an idle chunk at least its size, else a new one while the limit allows, else waits. Only
   // the reclaim step frees idle chunks: the layer's reclaim thread at once when an admission waits for memory it could
@@ -109,7 +118,7 @@ struct WorldConfig {
 struct Action {
   enum class Kind : std::uint8_t {
     CoreStep, Sched, SchedEarlyRoom, Pool, PoolEnd, Stream, Deliver, Finalize, InjectSubmission, InjectLate,
-    InjectRecording, InjectIdle, InjectDone, ConsumerRelease, Revoke, CancelAttempt, AddJob, CancelJob, LoadHigh, LoadCalm,
+    InjectRecording, InjectIdle, InjectDone, ConsumerRelease, Revoke, CancelAttempt, AddJob, CancelJob, LoadHigh, LoadCalm, ReturnInWindow,
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -134,7 +143,7 @@ struct Witness {
                 editTakeovers = 0, inheritedSubmits = 0, inheritedEstimate = 0, droppedUnits = 0, droppedEstimate = 0,
                 reclaims = 0, idleWaits = 0, lateJobs = 0, editFirstCommits = 0, masterBehindEdit = 0,
                 loadPauses = 0, poolFallbacks = 0, maxLive = 0, silentCharges = 0, limitChanges = 0,
-                reserveLowers = 0, bindWaits = 0,
+                reserveLowers = 0, bindWaits = 0, budgetRefusals = 0, regrows = 0,
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
@@ -170,6 +179,10 @@ class World {
     std::uint64_t chunk = 0;  // the pool chunk it holds, when larger than what the budget was charged
     bool toppedUp = false;    // holdReadback charged the rest of its lent readback chunk
     bool master = false;      // a master job's: charged to the master class's child budget too
+    bool window = false;      // a growth's dry run was taken and its record has not come
+    bool returned = false;    // a recording of it ended inside that window (a range came back)
+    bool windowShortfall = false;  // its carried unit plans a budget-kind refusal if a range comes back in the window
+    std::uint32_t returnsUsed = 0;  // budget-kind refusals it has given
     bool released = false, finished = false, fragmented = false;
     std::uint64_t held = 0;  // a readback chunk held in it
     std::uint32_t liveRecs = 0;
@@ -301,7 +314,7 @@ class World {
   std::set<AttemptId> holdsDiscarded;
   std::vector<std::pair<Req, Serial>> markTrusts;  // onComplete(mark()) waiting: the mark's serial
   std::uint32_t usedSubmissionFaults = 0, usedLateFaults = 0, usedRecordingErrors = 0, usedIdle = 0, usedEarly = 0,
-                usedRevokes = 0, usedCancels = 0, usedUncommittable = 0, usedDone = 0, usedJobCancels = 0, usedLoadSpikes = 0;
+                usedRevokes = 0, usedCancels = 0, usedUncommittable = 0, usedDone = 0, usedJobCancels = 0, usedLoadSpikes = 0, usedSyncGrow = 0;
   bool loadHigh = false;  // the last load sample the world gave was above the ceiling
   bool eagerGuards = true;  // guard writes run with their step when no commit is queued (they commute otherwise)
   std::string violation;  // set by apply for a breach seen at its moment (an effect on a released frame, ...)

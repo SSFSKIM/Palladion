@@ -86,6 +86,8 @@ enum class Mutation : std::uint8_t {
   BindCountsTowardRetry,     // a refused bind counts toward the retry bound and waits for nothing -> progress
   BindAloneLoops,            // a refused bind with no other holder goes cold again, unjudged      -> progress
   BindAloneNoReclaim,        // ... readmitted without the reclaim step first                       -> progress
+  RegrowNever,               // a budget-kind refusal after a grant goes cold at once               -> regrow
+  RegrowUnbounded,           // ... regrown at its shortfall without a bound                        -> progress
   ReserveNotPrechecked,      // a master frame above the lowered limit is asked for (answered never) -> progress
   CoverAtAnswerOnly,         // the winner's waits are covered only when answered (no pool fallback) -> progress
   ReclaimForLiveOnly,        // a reclaim is asked only for a live attempt's wait                   -> no leak
@@ -106,6 +108,7 @@ struct JobCounts {
   std::uint64_t revoked = 0;          // its attempts revoked (S4)
   std::uint64_t poolFallbacks = 0;    // waits of its winner the pool fallback ended by revocation
   std::uint64_t bindRefusals = 0;     // record-time memory refusals of its frames (a room condition, not a fault)
+  std::uint64_t regrows = 0;          // budget-kind refusals after a grant answered by growing at their shortfall
 };
 
 // What an instance needs of the loop, per unit (graph::Unit as the core sees it: N3's L4).
@@ -154,7 +157,10 @@ const char* name(Failure);
 // ---- Events ------------------------------------------------------------------------------------------------------
 
 enum class Answer : std::uint8_t { Granted, Wait, Never };
-enum class Refusal : std::uint8_t { None, BeforeRecord, Bind, Counted, Skipped };
+// Bind: a record-time memory refusal of the physical kind (the pool or the backend: no grant can satisfy it; a room
+// condition). BindBudget: of the reservation or budget kind, carrying the graph's shortfall (Event::demand): N2's typed
+// refusal (#439); until it lands the engine maps today's untyped uncounted refusal to Bind.
+enum class Refusal : std::uint8_t { None, BeforeRecord, Bind, Counted, Skipped, BindBudget };
 enum class Outcome : std::uint8_t { Completed, Failed, Invalidated };
 enum class CommitResult : std::uint8_t { Done, Stale, Stopped, Gate, Delivered };
 
@@ -516,6 +522,7 @@ class Core {
     std::uint64_t poolFallbacks = 0;  // the pool fallback's firings (point 2's liveness rule)
     std::uint64_t reserveLowers = 0, reserveRaises = 0;
     std::uint64_t bindRefusals = 0, bindWaits = 0, bindWakes = 0;
+    std::uint64_t regrows = 0;  // budget-kind refusals after a grant answered by growing again (at most 3 a unit)
     std::uint64_t conservativeYields = 0;  // a conservative master revoked for an edit's head (S5 under the baseline)
     std::uint64_t selfUnwinds = 0;         // the pool fallback's winner, its own partial set the only holder, unwound  // refused binds; those that waited; their wakes  // the edit reserve's limit changes
   };
@@ -546,6 +553,9 @@ class Core {
     enum class Wait : std::uint8_t { None, Admit, Room, Grow, GrowDone } wait = Wait::None;
     bool roomSeen = false;                     // its room waiter ran before the admission's answer
     bool onChild = false;                      // asked for on the master class's child budget (the edit reserve)
+    bool granted = false;                      // a growth of its frame was granted (a grant's guarantee is owed)
+    std::uint8_t regrows = 0;                  // budget-kind refusals after a grant answered by growing again
+    bool refusedDone = false;                  // a refused recording's onDone is still to come (before it records again)
     std::optional<bool> growDone;              // a growth's done callback ran (before or after its answer)
     bool prepared = false, preparing = false, recording = false, recorded = false, recLive = false;
     bool submitting = false, submitted = false, done = false, dropped = false;

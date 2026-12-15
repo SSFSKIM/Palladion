@@ -40,6 +40,8 @@ const char* name(Mutation m) {
     case Mutation::BindCountsTowardRetry: return "bind-counts-toward-retry";
     case Mutation::BindAloneLoops: return "bind-alone-loops";
     case Mutation::BindAloneNoReclaim: return "bind-alone-no-reclaim";
+    case Mutation::RegrowNever: return "regrow-never";
+    case Mutation::RegrowUnbounded: return "regrow-unbounded";
     case Mutation::ReserveNotPrechecked: return "reserve-not-prechecked";
     case Mutation::CoverAtAnswerOnly: return "cover-at-answer-only";
     case Mutation::ReclaimForLiveOnly: return "reclaim-for-live-only";
@@ -1426,6 +1428,7 @@ void Core::onGrowAnswer(const Event& e) {
     pending_.erase(e.req);
     if (granted) {
       u.grownOk = true;
+      u.granted = true;
       if (auto fit = frames_.find(u.frame); fit != frames_.end()) fit->second.bytes += u.spec.bytes;
     } else if (a->death == Death::None) {
       unwindCold(*a);
@@ -1483,7 +1486,7 @@ void Core::onGrowDone(const Event& e) {
   pending_.erase(pit);
   if (e.flag) {
     if (auto fit = frames_.find(u.frame); fit != frames_.end()) fit->second.bytes += u.spec.bytes;
-    if (a->death == Death::None) u.grownOk = true;
+    if (a->death == Death::None) u.grownOk = u.granted = true;
   } else if (a->death == Death::None) {
     unwindCold(*a);
   }
@@ -1552,6 +1555,23 @@ void Core::onRecorded(const Event& e) {
             if (c.gen == gen && c.producer == a->id && c.state <= ClaimState::Admitted) c.state = ClaimState::Bound;
           }
       break;
+    case Refusal::BindBudget:
+      // The reservation's kind, after a grant (N2's named exception: a range of the frame returned between the dry run
+      // and the record, so first fit placed differently): grown again at the shortfall it carries, at most 3 times a
+      // unit, counted in the job's record and not toward the retry bound; past that, or with no grant before it, it
+      // goes cold under the room rule as the physical kind does.
+      if (u.granted && config_.mutation != Mutation::RegrowNever &&
+          (u.regrows < 3 || config_.mutation == Mutation::RegrowUnbounded)) {
+        ++u.regrows;
+        ++counters_.regrows;
+        ++jobs_.at(a->job).counts.regrows;
+        note(*a, StageNote::Stage::Record, pd.unit, false, "refused at record after a grant: grown again");
+        u.refusedDone = true;
+        u.grownOk = false;
+        u.spec.bytes = std::max<std::uint64_t>(e.demand, 1);
+        break;
+      }
+      [[fallthrough]];
     case Refusal::Bind: {
       // A record-time memory refusal (uncounted: a placement past the frame's usable chunks with no room for a new one,
       // or a growth granted in aggregate whose slots could not bind): a room condition, not a fault (the coordinator's
@@ -1725,6 +1745,17 @@ void Core::onRecordingDone(const Event& e) {
   if (e.errors) readCount();
   if (!a || e.round >= a->rounds.size() || e.unit >= a->rounds[e.round].units.size()) return;
   Unit& u = a->rounds[e.round].units[e.unit];
+  if (u.refusedDone) {
+    // The onDone of a recording refused at record that the unit answers by growing again: not the unit's end.
+    u.refusedDone = false;
+    if (u.recLive) {
+      u.recLive = false;
+      liveDown(a->job);
+    }
+    if (auto fit = frames_.find(u.frame); fit != frames_.end() && fit->second.recordings) --fit->second.recordings;
+    if (a->death != Death::None) maybeGone(*a);
+    return;
+  }
   u.done = true;
   if (e.outcome > u.outcome) u.outcome = e.outcome;
   u.errors += e.errors;
@@ -2715,7 +2746,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
     }
     if (!u.grownOk) {
       allRecorded = false;
-      if (u.wait != Unit::Wait::None) return changed;
+      if (u.wait != Unit::Wait::None || u.refusedDone) return changed;
       const bool underEdit = effClass(a) == Class::Master && editAdmissible();
       if (underEdit && config_.mutation != Mutation::MasterAdmitUnderEdit) return changed;
       const bool paused = effClass(a) == Class::Master && loadPaused_;
@@ -3535,6 +3566,8 @@ void Core::digest(std::vector<std::uint64_t>& words) const {
         h(u.demand);
         h(u.countBefore);
         h(u.spec.bytes);
+        h(std::uint64_t(u.regrows) | std::uint64_t(u.refusedDone) << 8 | std::uint64_t(u.granted) << 9 |
+          std::uint64_t(u.onChild) << 10);
       }
     }
     for (const auto& [k, g] : a.claims) h(k << 20 ^ g);
