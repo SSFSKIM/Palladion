@@ -15,7 +15,7 @@ namespace palladion::render::overlay2d::test {
 
 struct Cut {
   graph::PassCut cut;
-  std::uint64_t finest_ps = 0;  // at one group (N3's at(1)): what apple_tile refuses above the bound
+  std::uint64_t finest_ps = 0;  // one dispatch of one group (N3's single(1)): what apple_tile refuses above the bound
   std::uint64_t most = 1;       // groups one chunk holds within the bound
   std::uint64_t chunks = 1;     // the lowering's chunk count (1 for an empty section: one chunk of nothing)
   bool over = false;            // finest_ps above the bound
@@ -44,16 +44,16 @@ inline Cut cut_of(const graph::Cost& cost, const Work& w, std::uint64_t bound_ps
     const std::uint64_t per_unit =
         n->worst ? *n->worst
                  : std::uint64_t(std::min<U>((U(n->total) * graph::kCostMargin + e - 1) / e, U(UINT64_MAX)));
-    c.terms.push_back({ps, n->total, per_unit});
+    c.terms.push_back({ps, n->total, per_unit, n->per_dispatch});
   }
   const std::uint64_t ext = std::max<std::uint64_t>(extent, 1);
-  r.finest_ps = c.at(std::min<std::uint64_t>(1, extent));
+  r.finest_ps = c.single(std::min<std::uint64_t>(1, extent));
   r.over = r.finest_ps > bound_ps;
   if (r.over) return r;
   std::uint64_t lo = 1, hi = ext;  // at(lo) is within the bound
   while (lo < hi) {
     const std::uint64_t mid = lo + (hi - lo + 1) / 2;
-    if (c.at(std::min(mid, extent)) <= bound_ps) lo = mid;
+    if (c.single(std::min(mid, extent)) <= bound_ps) lo = mid;
     else hi = mid - 1;
   }
   r.most = lo;

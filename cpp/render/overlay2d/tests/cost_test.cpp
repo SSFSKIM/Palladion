@@ -67,8 +67,9 @@ TEST(Overlay2dCost, TheCountsAreTheAxisExtentThenEachListsTotalsWithItsHeaviestG
   EXPECT_EQ(c[6], (graph::Count{kComplexDataWords, 0, 0}));
   EXPECT_EQ(c[7], (graph::Count{kCommands, 40, 20})) << "both lists, with the heaviest group of either";
   EXPECT_EQ(c[8], (graph::Count{kDataWords, 900, 500}));
-  EXPECT_EQ(c[9], (graph::Count{kDepthThreadCommands, 12, 12})) << "the frame's depth, total and worst: once a chunk";
-  EXPECT_EQ(c[10], (graph::Count{kDepthThreadDataWords, 600, 600}));
+  EXPECT_EQ(c[9], (graph::Count{kDepthThreadCommands, 12, 12, true}))
+      << "the frame's depth, total and worst, once a dispatch";
+  EXPECT_EQ(c[10], (graph::Count{kDepthThreadDataWords, 600, 600, true}));
 }
 
 TEST(Overlay2dCost, TheTableGivesAppleTileAProvisionalRowWhoseFinestChunkFitsTheClassDefault) {

@@ -43,17 +43,20 @@ namespace {
 using namespace graph;
 namespace tk = gpu::testkit;
 
-// ---- (f)'s call sites. N3's shared judged form (dispatch_timing.h, (f)) replaces this block's two calls by name: one
-// sample, dispatch_times(device, instance, unit_index, recording, name, keep), and the judgement over the runs,
-// judge_dispatches(device, name, executions). Until it lands the sample is today's Unit form, and nothing judges. ----
 check::DispatchTimes sample(const gpu::Device& dev, const Instance& inst, std::uint32_t ui, const gpu::Recording& rec,
                             std::string_view name, const check::DispatchFilter& keep) {
-  return check::dispatch_times(dev, inst.units[ui], rec, name, keep);  // (f): dispatch_times(dev, inst, ui, rec, ...)
+  return check::dispatch_times(dev, inst, ui, rec, name, keep);
 }
-constexpr bool kJudgeLanded = false;  // (f): judge_dispatches(dev, name, executions) and DispatchJudgement::failed()
-// ---- end of (f)'s call sites ----
 
-constexpr std::uint32_t kWarmups = 1, kRepeats = 7;  // (f): kTimingWarmups, kTimingRepeats
+// ---- The run judgement's call site. The bound is judged per dispatch here (judge_dispatches' bound_failures: every
+// chunk's median within the bound in force). A Calibrated row is judged on stamp-free runs, N3's judge_runs(device,
+// name, executions) over run_times(device, instance, unit, recording, name): a run's median less its sitting's empty
+// bracket against the sum of its chunks' estimates. Until those names land the judge holds the bound alone, which is
+// all a Provisional row is judged on. ----
+constexpr bool kRunJudgeLanded = false;  // judge_runs and run_times (c12/n3-calibrate)
+// ---- end of the run judgement's call site ----
+
+constexpr std::uint32_t kWarmups = check::kTimingWarmups, kRepeats = check::kTimingRepeats;
 constexpr std::uint64_t kSweepUnitPs = 1000;         // the sweep's fixture: 1 ns a group, so dispatch_ns = k cuts at k
 
 /// The synthetic frames read no resource (their paths are generated).
@@ -168,7 +171,10 @@ Run run_once(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot> reg,
     const graph::Work& w = inst.works[s.work];
     const Section* sec = f.data->find(w.nodes.front()->params[0].hash);  // the node's step (node.cpp's values)
     if (!sec) return r.error = "a resolve with no built section", r;
-    Chunk c{p, sec->step, s.chunk};
+    Chunk c;
+    c.pass = p;
+    c.step = sec->step;
+    c.chunk = s.chunk;
     for (const ListRange& lr : chunk_ranges(sec->work, s.chunk.begin, s.chunk.end)) {
       (lr.complex ? c.complex : c.simple) = range_work(sec->strips, lr, sec->work.tiles_per_group);
       (lr.complex ? c.complex_tile : c.simple_tile) = range_work(sec->strips, lr, 1);  // one tile a "group"
@@ -481,6 +487,7 @@ void judge(bool timed) {
   PathStore store;
   const auto start = Clock::now();
   std::uint64_t frames = 0, over = 0, judged_chunks = 0;
+  bool judged = false;
   const gpu::ValidationState validation = d->validationState();
   const bool diagnostic = d->deviceClass() != gpu::DeviceClass::AppleTile || tk::executor() != "metal";
   if (timed) ASSERT_FALSE(validation.on()) << "the timed judge runs unvalidated (PALLADION_GPU_NO_VALIDATION): "
@@ -488,7 +495,7 @@ void judge(bool timed) {
   for (const Entry& e : corpus(store, d->deviceClass()))
     for (std::uint32_t i : e.pick) {
       const std::string name = e.name + " frame " + std::to_string(i);
-      std::vector<check::DispatchTimes> executions;
+      std::vector<std::vector<check::DispatchTime>> executions;
       for (std::uint32_t k = 0; k < runs; ++k) {
         Run r = run_once(*d, reg, warmed, e.frames[i], e.resources, e.steps, e.width, e.height, 64, {}, stamp_limit, name);
         ASSERT_TRUE(r.error.empty()) << name << ": " << r.error;
@@ -502,24 +509,33 @@ void judge(bool timed) {
         }
         EXPECT_EQ(r.times.unanswered, 0u) << name << ": the device did not answer " << r.times.unanswered
                                           << " brackets; lower the dispatch count";
-        executions.push_back(std::move(r.times));
+        executions.push_back(std::move(r.times.dispatches));
       }
       ++frames;
       if (!timed || executions.size() != runs) continue;
-      judged_chunks += executions.front().dispatches.size();
-      // (f): const check::DispatchJudgement j = judge_dispatches(*d, name, executions); print j.lines;
-      //      EXPECT_FALSE(j.failed()) with j.envelope_failures and j.bound_failures named.
+      judged_chunks += executions.front().size();
+      const check::DispatchJudgement j = check::judge_dispatches(*d, name, executions);
+      for (const std::string& l : j.lines) std::printf("%s\n", l.c_str());
+      for (const std::string& l : j.samples_over) std::printf("%s\n", l.c_str());
+      for (const std::string& l : j.calibration_findings) std::printf("%s\n", l.c_str());
+      std::fflush(stdout);
+      EXPECT_TRUE(j.error.empty()) << name << ": " << j.error;
+      EXPECT_EQ(j.unanswered, 0u) << name << ": the device did not answer " << j.unanswered << " intervals";
+      judged |= j.judged;
+      for (const std::string& f : j.bound_failures) ADD_FAILURE() << name << ": over the bound: " << f;
+      for (const std::string& f : j.envelope_failures) ADD_FAILURE() << name << ": over its Calibrated estimate: " << f;
     }
   std::printf("{\"judge\": \"%s\", \"class\": \"%s\", \"executor\": \"%s\", \"validation\": \"%s\", "
               "\"diagnostic\": %s, \"frames\": %llu, \"unbracketable_frames\": %llu, "
               "\"chunks_per_run\": %llu, \"judged\": %s, \"seconds\": %.1f}\n",
               timed ? "timed-summary" : "validated-summary", cls, tk::executor().c_str(),
               validation.on() ? "on" : "off", diagnostic ? "true" : "false", (unsigned long long)frames,
-              (unsigned long long)over, (unsigned long long)judged_chunks, kJudgeLanded ? "true" : "false",
+              (unsigned long long)over, (unsigned long long)judged_chunks, judged ? "true" : "false",
               since(start));
   std::fflush(stdout);
   EXPECT_TRUE(tk::noErrors(*d));
-  if (timed && !kJudgeLanded) GTEST_SKIP() << "N3's judge_dispatches ((f)) is not merged: the runs were taken, not judged";
+  if (timed && !kRunJudgeLanded)
+    std::printf("[overlay2d] the bound judged per dispatch; runs against a Calibrated row wait for judge_runs\n");
 }
 
 TEST(Overlay2dJudge, Validated) { judge(false); }

@@ -45,7 +45,8 @@ inline constexpr char kDataWords[] = "overlay2d.data_words";
 /// through every command of its tile): the heaviest tile's commands, and the data words its threads read, counted as
 /// the heaviest tile's data words x 64 / wide_w (a tile is wide_w x 4 pixels, so a narrower tile holds fewer words for
 /// the same reads a thread; scaled to a 64-wide tile, equal tiles count equal at every width). Each is the frame's
-/// value as total and worst, so every chunk is charged one depth whatever its size.
+/// value as total and worst and per dispatch (Count::per_dispatch): a dispatch is charged one depth whatever its size,
+/// and totals once each of the chunk's declared dispatches.
 inline constexpr char kDepthThreadCommands[] = "overlay2d.depth_thread_commands";
 inline constexpr char kDepthThreadDataWords[] = "overlay2d.depth_thread_data_words";
 

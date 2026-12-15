@@ -89,8 +89,8 @@ std::vector<graph::Count> counts(const Work& w) {
        std::max(w.simple.worst_commands, w.complex.worst_commands)},
       {kDataWords, sat_add(w.simple.data_words, w.complex.data_words),
        std::max(w.simple.worst_data_words, w.complex.worst_data_words)},
-      {kDepthThreadCommands, w.thread_commands, w.thread_commands},
-      {kDepthThreadDataWords, w.thread_data_words, w.thread_data_words},
+      {kDepthThreadCommands, w.thread_commands, w.thread_commands, true},
+      {kDepthThreadDataWords, w.thread_data_words, w.thread_data_words, true},
   };
 }
 
@@ -147,8 +147,8 @@ std::span<const CostRow> cost_rows() {
   // (25.0 - 9.1) / 32 = 0.50 us; per data word (74.9 - 9.1 - 32 x 0.5) / 16,384 = 3.0 ns, rounded up to 4 ns. That
   // run's brackets read 100-200 us at fixed stamp positions (1,053 of them, dispatch indices 6 and 13 mod 20; N3's to
   // explain), so no bracket's fixed part is taken as a figure: provisional until N3's stamp-free calibration (equal
-  // chunks in one commit, fitted on the slope). A chunk across the lists records two dispatches and is charged one
-  // depth until the count is per dispatch.
+  // chunks in one commit, fitted on the slope). The depth counts are per dispatch (Count::per_dispatch): the bound
+  // holds one dispatch with one depth, and totals charge it once a declared dispatch, as the fixed term.
   static const graph::Cost apple{100'000'000,
                                  5'000'000,
                                  {{kCommands, 47'000'000},

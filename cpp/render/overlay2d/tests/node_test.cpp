@@ -419,8 +419,12 @@ TEST(Overlay2dNode, ConcentratingCommandsInOneGroupRaisesItsEstimateAndPastTheBo
   PathStore res;
   const auto row = declared_cost(cost_rows(), DeviceClass::AppleTile);
   ASSERT_TRUE(row);
-  std::uint64_t per_command = 0, per_word = 0;
-  for (const auto& [name, ps] : row->counts) (name == kCommands ? per_command : per_word) = ps;
+  std::uint64_t per_command = 0, per_word = 0, per_depth_command = 0, per_depth_word = 0;
+  for (const auto& [name, ps] : row->counts)
+    (name == kCommands               ? per_command
+     : name == kDataWords            ? per_word
+     : name == kDepthThreadCommands  ? per_depth_command
+                                     : per_depth_word) = ps;
   const std::uint64_t bound_ps = graph::kAppleTileDispatchNs * 1000;
   struct Finest {
     std::uint64_t ps = 0, commands = 0, words = 0;
@@ -438,13 +442,17 @@ TEST(Overlay2dNode, ConcentratingCommandsInOneGroupRaisesItsEstimateAndPastTheBo
     if (!sec) return r;
     r.commands = std::max(sec->work.simple.worst_commands, sec->work.complex.worst_commands);
     r.words = std::max(sec->work.simple.worst_data_words, sec->work.complex.worst_data_words);
+    const std::uint64_t depth = per_depth_command * sec->work.thread_commands + per_depth_word * sec->work.thread_data_words;
     for (const graph::Work& w : in.instance->works)
       for (std::size_t t = 0; w.fragment && t < w.fragment->passes.size() && t < w.cuts.size(); ++t)
         if (w.fragment->passes[t].name == kResolvePass) {
-          r.ps = w.cuts[t].at(1);
+          r.ps = w.cuts[t].single(1);
           EXPECT_EQ(r.ps, cut_of(*row, sec->work, bound_ps).finest_ps) << "finest.h computes the lowering's";
-          EXPECT_EQ(r.ps, row->dispatches * row->fixed_ps + row->unit_ps + per_command * r.commands + per_word * r.words)
-              << "one group: the fixed terms, the group, and its commands and data words";
+          EXPECT_EQ(r.ps, row->fixed_ps + row->unit_ps + per_command * r.commands + per_word * r.words + depth)
+              << "one dispatch of one group: the fixed term, the group, its commands and data words, and one depth";
+          EXPECT_EQ(w.cuts[t].at(1), row->dispatches * (row->fixed_ps + depth) + row->unit_ps + per_command * r.commands +
+                                         per_word * r.words)
+              << "its total: the fixed term and the depth once each declared dispatch";
           return r;
         }
     ADD_FAILURE() << "no resolve";
