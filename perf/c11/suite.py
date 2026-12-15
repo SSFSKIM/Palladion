@@ -41,6 +41,9 @@ SHOTS = {
                      "parallax vector-paths articulation holds", "flight", "APPROACH_LIFT = 35", "APPROACH_LIFT = 105"),
     "physics": ("illustration", "ap2-u14c01-waves-sound-doppler", "doppler", 1110, 30,
                 "science wavefronts flashes live-tallies text", "walk", "WALK_SPEED = 0.30", "WALK_SPEED = 0.24"),
+    "cube_shell": ("3d", "cube-shell", "indexed-cube", 180, 30,
+                   "shared-mesh transparency relight local-motion orbit", "light", "lesson(revised=False)",
+                   "lesson(revised=True)"),
 }
 
 

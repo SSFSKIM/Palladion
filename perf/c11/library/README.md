@@ -14,11 +14,11 @@ tools/env python3 -B perf/c11/suite.py --edits
 tools/env python3 -B perf/c11/suite.py --edits illustration physics
 ```
 
-The 7 original timelines here cover **4,739 positions**, and the edits
+The 8 original timelines here cover **4,919 positions**, and the edits
 repeat those durations. An edit, repeated take, resolution or sample
 count is not another workload. Count the five in-tree examples together
 as one origin, and keep shared art families (including Fluent Emoji, also
-used by W-illus) visible. The three origin groups and five asset labels
+used by W-illus) visible. The four origin groups and six asset labels
 are organizational, **not** a count of independent productions. The
 [reference panels](../panel/README.md) are separate: selecting an existing
 movie is not a port. A null visual match means this report does not
@@ -40,6 +40,7 @@ the original *at the same position*. A new key can cover many positions.
 | foundation_seams | 1,696 | key-light intensity | 468 | 268 | 75 |
 | illustration | 360 | butterfly approach | 89 | 197 | 89 |
 | physics | 1,110 | listener speed | 931 | 116 | 925 |
+| cube_shell | 180 | light intensity | 149 | 1 | 120 |
 
 - [The five example scenes](../../../examples/SUPPORTED) are integrated
   workloads. Two require the locked audio blobs of `ci/blobs/k9.json` in
@@ -56,6 +57,14 @@ the original *at the same position*. A new key can cover many positions.
   adapted from an existing AP Physics 2 lesson. All 115 tally increments
   follow the reference. The visual track is silent and uses a substitute
   face; neither source pixels nor audio are reproduced exactly.
+- [Cube Shell](cube_shell/scene.py) is the original C12 development lesson
+  on 6³ − 5³ = 91 (generator blob `d31be965d`, private trial `3ec62bed0`).
+  It places 216 translucent copies of one indexed cube. One second each:
+  hold, change key intensity, rotate the light, move a corner, orbit,
+  hold. A separate ID edit inserts a tracker before the surfaces: the
+  opening snapshot changes with unchanged color keys. Lighting is sampled
+  at shutter opening here. This is not evidence of per-step lighting,
+  native reuse, or coverage of opaque geometry.
 
 The missing families matter. A butterfly with animated wings is not
 character acting, a lit math surface is not a cinematic environment, and
