@@ -43,6 +43,11 @@ namespace palladion::graph::check {
 inline constexpr std::size_t kLpMaxTerms = 8;
 inline constexpr std::size_t kLpMaxRows = std::size_t(1) << 16;
 inline constexpr std::int64_t kLpMaxValue = std::int64_t(1) << 53;
+/// The solve's resource budget, in pivots: a contract of its own, not a correctness bound. Bland's rule terminates but
+/// has no polynomial bound on its pivots; walks of about 2 pivots a constraining row are known on admitted inputs, so
+/// the budget is 8 pivots for each of the admitted 2^16 rows (524,288), four times that walk at the row limit. Spending
+/// it is refused by its own name ("the pivot budget of N was spent before the optimum"), never as "no row found".
+inline constexpr std::size_t kLpPivotBudget = 8 * kLpMaxRows;
 
 using LpInt = exact::Int<16>;    // 1024 bits: the solve (derived above)
 using WideInt = exact::Int<24>;  // 1536 bits: the fit's post-solve arithmetic (calibrate.cpp)
@@ -60,11 +65,14 @@ struct ExactRow {
 std::string exact_lp_admits(const std::vector<std::vector<std::int64_t>>& X, const std::vector<std::int64_t>& t);
 
 /// Solves the program exactly into `row`: "" where it is solved, else why ("no row found: ..." where a positive target
-/// meets an empty row; a range refusal; a named overflow or inexact division, which the range rules out).
+/// meets an empty row; a range refusal; the pivot budget spent; a named overflow or inexact division, which the range
+/// rules out). `pivot_budget` is kLpPivotBudget but for tests of its refusal.
 std::string exact_envelope(const std::vector<std::vector<std::int64_t>>& X, const std::vector<std::int64_t>& t,
-                           std::size_t objective_rows, ExactRow& row);
+                           std::size_t objective_rows, ExactRow& row, std::size_t pivot_budget = kLpPivotBudget);
 
-/// The rank of X's columns `cols` (a fraction-free elimination, exact), or why not (a range refusal) in `why`.
+/// The rank of X's columns `cols` (a fraction-free elimination, exact), or why not in `why`, each named before an
+/// entry is read: a selected column past a row's width, more than kLpMaxTerms columns or kLpMaxRows rows, an entry
+/// outside 0 to 2^53 (the program's admission).
 std::size_t exact_rank(const std::vector<std::vector<std::int64_t>>& X, const std::vector<std::size_t>& cols, std::string& why);
 
 /// num / den as a double (display only), whatever the width; den > 0.
