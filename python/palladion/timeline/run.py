@@ -683,6 +683,10 @@ def run(compiler) -> Run:
         out.everything = Unknown("under Manim's frame clock (Scene(frame_clock=\"manim\")) the run is the frame-clock "
                                  "plan's part 2, not built yet")
         return out
+    hand = _by_hand(compiler)
+    if hand is not None:
+        out.everything = Unknown(hand)
+        return out
     r = _Runner(compiler)
     try:
         plays = _Former(compiler, r).plays()
@@ -723,6 +727,21 @@ def run(compiler) -> Run:
 
 
 # -- helpers ------------------------------------------------------------------------------------------------------
+def _by_hand(compiler) -> str | None:
+    """Why no frame is known where an object's updating is suspended or resumed by hand at the scene's start
+    (`Mobject.suspend_updating`, `resume_updating`): the run starts every flag clear and plays only the animations'
+    suspensions, where the release starts from the hand's state (and a resume calls the updaters there); else None."""
+    from palladion.animation import updaters
+
+    for h in compiler._declaring_handles():
+        for e in updaters._events(h):
+            if e.kind in ("suspend", "resume"):
+                done = "suspended" if e.kind == "suspend" else "resumed"
+                return (f"{h!r}'s updating is {done} by hand ({e.kind}_updating at {updaters._where(e.site)}), "
+                        "which the run does not play, so no frame of any object is known")
+    return None
+
+
 def _introduces(a) -> bool:
     return bool(getattr(a, "introducer", False))
 

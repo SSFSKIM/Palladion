@@ -752,13 +752,35 @@ def test_the_probe_is_restored_when_the_compile_refuses(monkeypatch) -> None:
 def test_c3s_counter_scene_to_the_animate_fence_is_kept_out_by_the_forms(monkeypatch, needs_solver) -> None:
     """C3's counter-scene (`animate-target-hand-suspended` in the record): x suspended by hand, then
     `Succession(Rotate(x), x.animate.shift(RIGHT))`: the release calls the `.animate`'s copies on 11-19 though its
-    target was copied frozen, which the run, modelling the starting copy alone, does not follow. The SDK has no hand
-    suspension, and Rotate is no form; its nearest form, an `.animate` after a holder in a Succession
-    (`animate-after-holder`), is a form no golden exercises, so every object of it is `Unknown`: an `.animate`'s copies
-    are answered only in a form the grid holds equal (the fence, under the forms)."""
+    target was copied frozen, which the run, modelling the starting copy alone, does not follow. The scene itself, now
+    that the SDK suspends by hand, is answered for no object (`test_a_hand_suspension_puts_every_object_outside_the_run`).
+    Its nearest form without the hand, an `.animate` after a holder in a Succession (`animate-after-holder`), is a form
+    no golden exercises, so every object of it is `Unknown`: an `.animate`'s copies are answered only in a form the
+    grid holds equal (the fence, under the forms)."""
     rec = RECORD["animate-target-hand-suspended"]
     assert rec["flags"]["x"] == "s" * 20 + "." * 10 and rec["spans"]["x"][0][2] is None  # the hand opens it
     assert rec["calls"]["x"]["copies"] == list(range(11, 20))
-    assert not hasattr(P.Dot(), "suspend_updating")
+    s, x, y = _xy_scene(lambda x, y: P.Succession(P.Rotate(x), x.animate.shift(P.RIGHT)))
+    x.suspend_updating()
+    _hand_unknown(_answers(monkeypatch, s, [x, y]), "suspended by hand (suspend_updating at test_release_spans.py:")
     sh = SHAPES["animate-after-holder"]()
     _all_unknown(_answers(monkeypatch, sh.scene, [sh.tracked["x"]]), "Succession(group -")
+
+
+def _hand_unknown(got, reason: str) -> None:
+    for spans, calls in got:
+        for v in (spans, calls.original, calls.copies):
+            assert isinstance(v, RUN.Unknown) and reason in v.reason and "no frame of any object is known" in v.reason, v
+
+
+@pytest.mark.parametrize("hand", ["suspend", "resume"])
+def test_a_hand_suspension_puts_every_object_outside_the_run(monkeypatch, needs_solver, hand) -> None:
+    """A play the grid holds equal (`H bare d=1`, as `test_a_wrapper_alone_puts_a_play_the_forms_hold_outside_them`)
+    is answered; the same scene with x's updating suspended or resumed by hand at its start is answered for no object,
+    the reason naming the call: the run starts every flag clear, where the release starts from the hand's state."""
+    s, x, y = _xy_scene(lambda x, y: H(x, 1))
+    _concrete(_answers(monkeypatch, s, [x, y]))
+    s, x, y = _xy_scene(lambda x, y: H(x, 1))
+    getattr(y, f"{hand}_updating")()
+    done = "suspended" if hand == "suspend" else "resumed"
+    _hand_unknown(_answers(monkeypatch, s, [x, y]), f"{done} by hand ({hand}_updating at test_release_spans.py:")
