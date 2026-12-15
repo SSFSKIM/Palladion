@@ -186,8 +186,8 @@ struct Pending {
   std::string label;
   /// Per use: a later chunk's whole Write of its slot, recorded as a ReadWrite only because of the cut (CutAxis).
   std::vector<std::uint8_t> promoted;
-  /// Per use: one of the template uses coalesced into it is a Write of the whole slot (no part, no rows). The coalesced
-  /// use's own part is cleared when its template uses name different parts, so it alone does not show this.
+  /// Per use: a Write of the whole slot (no part, no rows): one of the template uses coalesced into it is one, or the
+  /// parts its Writes coalesced cover the slot exactly (coalesce, UsePart::more).
   std::vector<std::uint8_t> whole;
 };
 
@@ -1920,7 +1920,10 @@ class Build {
             pd.uses[at].access = merge(pd.uses[at].access, acc);
             pd.uses[at].stages |= ut.stages;
             UsePart& had = pd.parts[at];
+            const bool parted = had.parts && this_part.parts && !had.rows && !this_part.rows;
             coalesce(had, this_part);
+            // Writes of parts that now cover the slot exactly are one whole Write, as a whole template use is.
+            if (parted && !had.parts && pd.uses[at].access == gpu::Access::Write) pd.whole[at] = 1;
             if (had.rows != this_part.rows) {
               had.row0 = had.row1 = had.rows = 0;  // by rows and whole: whole
             } else if (had.rows) {
