@@ -140,6 +140,8 @@ void register_runs(Registry& r, std::uint64_t texel_ps = 500, RunCosts costs = R
 Cost placeholder_cost();
 /// The texels g.run.filter's kernel (pkgtypes.slang's MaxFilter) reads a pixel at `radius`.
 std::uint64_t filter_taps(std::uint32_t radius);
+/// g.run.filter's largest radius: its parameter is an enumeration of 0 to this (T12 refuses any other by name).
+inline constexpr std::uint32_t kFilterMaxRadius = 4;
 
 /// A seeded value for a link's 8 floats, in the ranges that keep each operation's result in [0, 1).
 std::array<float, 8> link_params(const std::string& kind, std::uint32_t seed);

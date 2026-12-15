@@ -7,21 +7,41 @@
 // node's bracket is its pass's), its K chunks cut by the instance's own time rule (chunk_runs.h: dispatch_ns set so
 // the cut is exactly K full-width chunks), between g.source and g.encode, the filter alone bracketed beside the empty
 // pair (4 stamps, 5 commits a submission, within kCalibrationMaxCommits), its dispatches counted:
-//   radius 1, 2 and 4 (10, 26 and 82 taps a pixel), each with
-//   growing  K equal chunks of fixed content, 80 x 2, 1920 x 16 and 2560 x 8 (160, 30,720 and 20,480 pixels),
-//            K = 1, 4, 12, 36: the slope across K carries every term and the intercept at K -> 0 reads B; K = 1 is the
-//            one-dispatch run the single check needs (three a radius, nine a pass); the small 80 x 2 chunk keeps the
-//            fixed term priced, which large chunks alone let the volume terms cover (left at 0, so Provisional)
+//   tiny     at radius 0 to 4 (2, 10, 26, 50 and 82 taps a pixel: the kind's whole domain, kFilterMaxRadius), K equal
+//            chunks of 80 x 2 (160 pixels), K = 1, 2, 4, 8, 12: calibrate.h's tiny growing shape, under about
+//            200 us at its largest K. Its intercept reads B and its empty brackets are B's (i); it keeps the fixed
+//            and depth terms priced, which large chunks alone let the volume terms cover. A chunk this small is
+//            latency-bound, not volume-bound: one thread's serial loop of taps (8 x 8 groups, a runtime radius) sets
+//            its time, so fewer pixels do not shorten it (80 x 2 at radius 4 took 14.5 us a chunk on the mini, 1920 x 2
+//            about 16 us, 2560 x 8 31.7 us), and the cap is on K, not the pixels. Expected K = 12 medians, from the
+//            mini's per-chunk slopes (run 20261215-135200-c12-n3-gate-cal-2520277-67680, pass 1, K <= 12): radius 1
+//            about 52 us (3.9 us a chunk), radius 2 about 80 us (6.2), radius 4 about 175 us (14.4). At K = 36 they
+//            were 151 to 214, 240 and 522 us. At radius 3 and 0, from the same slopes (about 2.5 us + 0.145 us a tap
+//            a pixel, a chunk), about 120 us (9.7 us a chunk) and about 38 us (2.8).
+//   and at radius 1, 2 and 4 (10, 26 and 82 taps a pixel)
+//   growing  K equal chunks of 1920 x 16 and 2560 x 8 (30,720 and 20,480 pixels), K = 1, 4, 12, 36: ordinary points
+//            whose slope across K carries every term (their intercepts spread too wide to read B); K = 1 is the
+//            one-dispatch run the single check needs (eleven a pass with the tiny shape's five)
 //   split    the sizes graph-cost renders, 2560 x 1440 and 3840 x 2160, each split K = 4, 12, 36 ways (360/120/40 and
 //            540/180/60 rows a chunk): the fixed term against the volume terms at a fixed total
-// 54 points a pass, 108 in all, each 1 warm-up and 7 judged executions (864 executions). The columns are fixed (the
-// dispatches), taps (pixels x taps a pixel) and texels (pixels, the RunCosts::Sweep form's zero-priced count), so the
-// two volume terms separate through the radius and the fixed term through K at a fixed total. It fits {fixed, taps,
-// texels} and {fixed, taps} and prints both, with (i) the empty bracket against (ii) every growing shape's intercept.
-// Its points go to an artifact (calibrate_io.h) as they are measured, from which graph-calibrate-refit fits them again
+// 67 points a pass, 134 in all, each 1 warm-up and 7 judged executions (1,072 executions; the mini measured the earlier
+// 108 points in about 9 s). Before pass 0 a warm-up repeats the heaviest run (radius 4, 3840 x 2160 split 4 ways)
+// until two successive medians agree within kWarmupAgreement, bounded at warmup_ms (the earlier sitting's pass 0 timed
+// its radius-1 points 30 to 170% above pass 1: calibrate.h now refuses points further apart than 10%); after the last
+// pass a cold arm idles cold_idle_ms and times one mid-size run's first execution against its warm median (printed,
+// never fitted). The columns are fixed (the dispatches), taps (pixels x taps a pixel), texels (pixels) and depth (taps
+// a pixel, charged per dispatch: a thread's serial loop), the last two the RunCosts::Sweep form's zero-priced counts,
+// so the volume terms separate through the radius and the shapes, and the fixed term through K at a fixed total. It
+// fits the one candidate row {fixed, taps, texels, depth} and, beside it as a comparison and not a Cost, {fixed, taps,
+// texels} (calibrate_filter_fit.h), each printed with (i) the tiny shapes' empty bracket against (ii) every growing
+// shape's intercept, the row's swept ranges, its tight points and its slack.
+// Its points go to an artifact (calibrate_io.h) as they are measured, the warm-up's lines as notes before them; the
+// artifact is ended right after the sweep, before the cold arm, whose line is appended after the end line as a note;
+// graph-calibrate-refit prints both kinds of note and fits the points again from it
 // on the CPU through the same specs (calibrate_filter_fit.h). It writes no Cost: the coordinator names the run whose fit kinds.cpp takes (its CALIBRATION HOOK).
 #pragma once
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,13 +51,23 @@
 
 namespace palladion::graph::check {
 
+/// The warm-up stops once two successive medians of the heaviest run are this close (max / min - 1).
+inline constexpr double kWarmupAgreement = 0.02;
+
 struct CalibrateFilterConfig {
   std::vector<std::uint32_t> radii{1, 2, 4};
-  std::vector<std::pair<std::uint32_t, std::uint32_t>> growing{{80, 2}, {1920, 16}, {2560, 8}};  // a chunk's width x rows
+  /// The tiny growing shape (a chunk's width x rows), its K and its radii (the kind's whole domain, 0 to
+  /// kFilterMaxRadius); none: no tiny shape of its own. The other shapes take `radii`.
+  std::optional<std::pair<std::uint32_t, std::uint32_t>> tiny{{80, 2}};
+  std::vector<std::uint32_t> tiny_k{1, 2, 4, 8, 12};
+  std::vector<std::uint32_t> tiny_radii{0, 1, 2, 3, 4};
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> growing{{1920, 16}, {2560, 8}};  // a chunk's width x rows
   std::vector<std::uint32_t> growing_k{1, 4, 12, 36};
   std::vector<std::pair<std::uint32_t, std::uint32_t>> split{{2560, 1440}, {3840, 2160}};  // the raster
   std::vector<std::uint32_t> split_k{4, 12, 36};
   std::uint32_t passes = 2;
+  std::uint32_t warmup_ms = 2000;     // the warm-up's bound
+  std::uint32_t cold_idle_ms = 5000;  // the cold arm's idle (where the device measures; else none)
   std::string run_id = "local";
   /// Where the sweep's artifact goes (calibrate_io.h): its specs first (where they do not write, nothing is measured),
   /// each point as it is measured, its end line before the fits run and only when every planned point was written.
@@ -50,6 +80,13 @@ struct CalibrateFilterResult {
   std::vector<std::pair<std::string, CostCalibration>> fits;  // per spec: its name and its calibration
   bool measured = false;  // unvalidated, with timestamps, on a hardware executor
 };
+
+/// The points a sitting of `cfg` plans: passes x (tiny radii x tiny K + radii x (growing shapes x K + split rasters x K)).
+inline std::size_t planned_points(const CalibrateFilterConfig& cfg) {
+  return std::size_t(cfg.passes) *
+         ((cfg.tiny ? cfg.tiny_radii.size() * cfg.tiny_k.size() : 0) +
+          cfg.radii.size() * (cfg.growing.size() * cfg.growing_k.size() + cfg.split.size() * cfg.split_k.size()));
+}
 
 /// Measures the sweep and fits it, printing every point (its raw samples too) and both fits' lines. Every point must
 /// be measured (none refused): a refusal fails the arm by name. Under validation, or on a device that is not hardware,

@@ -1015,7 +1015,13 @@ void register_runs(Registry& r, std::uint64_t texel_ps, RunCosts costs) {
       }
     }
   {
-    NodeKind k = stage6("g.run.filter", {port("in", display())}, {u32("radius")});
+    // Its radius is an enumeration of 0 to kFilterMaxRadius, refused by name otherwise (T12): its domain, which the
+    // calibration sweeps whole, and at 4K radius 4 already takes 18.6 ms of the 25 ms single-dispatch ceiling.
+    ParamDecl radius;
+    radius.name = "radius";
+    radius.type = ParamType::Enum;
+    for (std::uint32_t r = 0; r <= kFilterMaxRadius; ++r) radius.values.push_back(r);
+    NodeKind k = stage6("g.run.filter", {port("in", display())}, {radius});
     k.reach = [](std::span<const Value> p) { return p[0].u; };
     k.entity = EntityRule::Keep;
     g.kind(std::move(k));
@@ -1042,13 +1048,18 @@ void register_runs(Registry& r, std::uint64_t texel_ps, RunCosts costs) {
     // GraphCost.CalibrateFilter) fits the Calibrated row on the stamp-free form (calibrate.h); once its device run is
     // accepted, its envelope replaces these terms with Provenance::Calibrated, this comment names the run id and its two
     // passes over the sweep, and kinds.h's kFilterBracketNs takes the same run's B. RunCosts::Sweep is the sweep's own
-    // form: the Taps form with the texel count at 0 ps beside it, so a run's columns carry texels too.
+    // form: the Taps form with the texel count at 0 ps beside it, so a run's columns carry texels too. Both carry the
+    // per-dispatch depth count (taps a texel) at 0 ps, Provisional, until a calibration prices it. The row is the
+    // fixed+taps+texels+depth fit (calibrate_filter_fit.h), Calibrated only inside the ranges it swept. The kind's
+    // domain is radius 0 to 4 (kFilterMaxRadius, refused above), and the sweep takes every radius in it: the tiny shape
+    // at radius 0 to 4 (depth 2 to 82 a dispatch), the long growing shapes and the splits at radius 1, 2 and 4.
     i.exec.plan = [texel_ps, costs](std::span<const NodeShape> s, const PlanContext&) {
       Fragment f = texture_pass(s[0], "filter", gpu::kPassNoAddress);
       for (PassTemplate& p : f.passes)
         if (p.cost) {
           p.cost->counts = {{costs == RunCosts::Reference ? std::string(kTexels) : std::string("taps"), texel_ps}};
           if (costs == RunCosts::Sweep) p.cost->counts.push_back({std::string(kTexels), 0});
+          if (costs != RunCosts::Reference) p.cost->counts.push_back({std::string("depth"), 0});
           p.cost->provenance = Cost::Provenance::Provisional;
         }
       return f;
@@ -1056,7 +1067,9 @@ void register_runs(Registry& r, std::uint64_t texel_ps, RunCosts costs) {
     i.exec.sizes = [](const SizeContext& c) {
       Sizes z;
       const std::uint64_t taps = filter_taps(c.nodes[0]->params[0].u);
-      z.counts = {{"taps", taps * c.width * c.height, taps * c.width}};
+      // depth: a thread's serial loop, its taps a texel, which each dispatch pays again (a chunk too small to fill the
+      // GPU is timed by it, not by its pixels).
+      z.counts = {{"taps", taps * c.width * c.height, taps * c.width}, {"depth", taps, taps, true}};
       return z;
     };
     i.exec.record = [at_region, t = threads(sh::pkg_filter(), "csFrameFilter")](RecordContext& c) {
