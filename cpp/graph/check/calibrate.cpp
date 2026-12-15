@@ -222,23 +222,67 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
     provisional.push_back(std::to_string(out.passes.size()) + " pass over the sweep, fewer than " + std::to_string(min_passes) +
                           ": a single-pass input is never Calibrated");
 
+  // ---- Between passes: a point whose passes' medians differ by more than kMaxBetweenPassSpread is refused -------
+  // A cold device (clocks still ramping) times a pass's points far above the same points warm; the envelope would price
+  // the cold pass as if it were the work. Refused by name, every such point listed. Only the same work is compared:
+  // a point whose chunks recorded other dispatch counts in another pass is another run there.
+  {
+    std::map<std::pair<Key, std::vector<std::uint32_t>>, std::vector<const SweepPoint*>> across;
+    for (const SweepPoint& p : points) across[{{p.shape, p.chunks, p.granularity}, p.chunk_dispatches}].push_back(&p);
+    std::vector<std::string> apart;
+    for (const auto& [key, ps] : across) {
+      std::uint64_t lo = UINT64_MAX, hi = 0;
+      for (const SweepPoint* p : ps) lo = std::min(lo, *p->median_ps), hi = std::max(hi, *p->median_ps);
+      if (ps.size() < 2 || double(hi) <= double(lo) * (1 + kMaxBetweenPassSpread)) continue;
+      std::string medians;
+      for (const SweepPoint* p : ps)
+        medians += (medians.empty() ? "" : ", ") + std::string("pass ") + std::to_string(p->pass) + " " +
+                   fmt("%.0f", double(*p->median_ps) / 1000.0) + " ns";
+      apart.push_back(std::get<0>(key.first) + " K=" + std::to_string(std::get<1>(key.first)) + " (" + medians + ", " +
+                      fmt("%.1f%%", (double(hi) / double(lo) - 1) * 100) + ")");
+    }
+    if (!apart.empty()) {
+      std::string list;
+      for (const std::string& a : apart) list += (list.empty() ? "" : "; ") + a;
+      return refuse(std::to_string(apart.size()) + " points whose passes' medians differ by more than " +
+                    fmt("%.0f%%", kMaxBetweenPassSpread * 100) + " (a device not yet warm, or a sitting disturbed): " + list);
+    }
+  }
+
   // ---- B: min((i), the qualifying (ii)), floored at 0 -----------------------------------------------------------
+  // (i) is the tiny shapes' own empty brackets: at each granularity, the growing shapes of the fewest units a chunk.
+  // The empty bracket around nothing reads differently beside long work, so the sitting's pooled median is printed
+  // only.
   std::vector<std::uint64_t> pooled;
   for (const SweepPoint& p : points) pooled.insert(pooled.end(), p.empty_samples_ns.begin(), p.empty_samples_ns.end());
-  const double empty_ns = double(median_of_ns(pooled)) / 1000.0;
+  const double pooled_ns = double(median_of_ns(pooled)) / 1000.0;
+  out.pooled_empty_median_ns = std::uint64_t(std::llround(pooled_ns));
+  std::map<RunGranularity, std::uint64_t> least_units;
+  for (const SweepPoint& p : points)
+    if (p.growing) {
+      auto [it, fresh] = least_units.try_emplace(p.granularity, p.chunk_units);
+      if (!fresh) it->second = std::min(it->second, p.chunk_units);
+    }
+  std::vector<std::uint64_t> tiny_empty;
+  std::set<std::string> tiny_shapes;
+  for (const SweepPoint& p : points)
+    if (p.growing && p.chunk_units == least_units[p.granularity]) {
+      tiny_empty.insert(tiny_empty.end(), p.empty_samples_ns.begin(), p.empty_samples_ns.end());
+      tiny_shapes.insert(p.shape);
+    }
+  if (tiny_empty.empty())
+    return refuse("no growing shape (K equal chunks of fixed content): B has no tiny shape's empty bracket to read");
+  const double empty_ns = double(median_of_ns(tiny_empty)) / 1000.0;
   out.empty_median_ns = std::uint64_t(std::llround(empty_ns));
   std::map<std::tuple<std::string, std::uint32_t, RunGranularity>, std::vector<std::pair<double, double>>> growing;
-  std::set<RunGranularity> used;
-  for (const SweepPoint& p : points) {
-    used.insert(p.granularity);
+  for (const SweepPoint& p : points)
     if (p.growing) growing[{p.shape, p.pass, p.granularity}].push_back({double(p.chunks), double(*p.median_ps) / 1000.0});
-  }
-  // An intercept qualifies for B only where its least-squares standard error is under a quarter of the empty bracket's
-  // median: a long shape's intercept under a percent of noise spreads far wider than B, and is an ordinary point.
-  std::set<RunGranularity> qualified;
-  std::vector<std::string> bracket_stops;  // the stop: no envelope is fitted
+  // An intercept qualifies for B only where its least-squares standard error is under a quarter of (i): a long
+  // shape's intercept under a percent of noise spreads far wider than B, and is an ordinary point. None qualifying, B
+  // is (i), said so.
   double b = empty_ns;
-  out.bracket_source = "(i) the sitting's empty-bracket median";
+  bool any_qualified = false;
+  out.bracket_source = "(i) the tiny shapes' empty-bracket median";
   for (const auto& [key, xy] : growing) {
     BracketReading r;
     r.shape = std::get<0>(key), r.pass = std::get<1>(key), r.granularity = std::get<2>(key);
@@ -262,42 +306,32 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
     for (const auto& [k, y] : xy) ssr += (y - r.intercept_ns - slope * k) * (y - r.intercept_ns - slope * k);
     r.se_ns = std::sqrt(ssr / (N - 2) * (1.0 / N + mx * mx / sxx));
     r.qualified = r.se_ns < empty_ns / 4;
-    if (!r.qualified) r.why = "its standard error " + fmt("%.1f", r.se_ns) + " ns is not under a quarter of the empty median";
+    if (!r.qualified) r.why = "its standard error " + fmt("%.1f", r.se_ns) + " ns is not under a quarter of the tiny empty median";
     out.intercepts.push_back(r);
     if (!r.qualified) continue;
-    qualified.insert(r.granularity);
+    any_qualified = true;
     if (r.intercept_ns < b) {
       b = r.intercept_ns;
       out.bracket_source = "(ii) the intercept of " + r.shape + " (sweep pass " + std::to_string(r.pass) + ")";
     }
-    const double lo = std::min(r.intercept_ns, empty_ns), hi = std::max(r.intercept_ns, empty_ns);
-    if (lo <= 0 || hi > 2 * lo)
-      bracket_stops.push_back("B disagrees: the empty bracket's median (i) " + fmt("%.0f", empty_ns) + " ns against the qualifying "
-                            "intercept (ii) " + fmt("%.0f", r.intercept_ns) + " ns of " + r.shape + " (sweep pass " +
-                            std::to_string(r.pass) + "), more than a factor of 2 apart");
   }
-  for (RunGranularity g : used)
-    if (!qualified.count(g))
-      bracket_stops.push_back("no qualifying intercept at " + granularity_name(g) +
-                            " granularity (a growing shape of K equal chunks at two K or more and three points or more, its "
-                            "standard error under a quarter of the empty bracket's median): B is unconfirmed");
+  if (!any_qualified) out.bracket_source += ", no intercept qualifying";
   if (b < 0) b = 0, out.bracket_source += ", floored at 0";
   out.bracket_ns = std::uint64_t(std::floor(b + 1e-6));  // down to a whole ns (B errs small), past rounding noise
+  out.bracket_overcharge_ns = out.empty_median_ns.value_or(0) > out.bracket_ns ? *out.empty_median_ns - out.bracket_ns : 0;
+  std::string tiny;
+  for (const std::string& t : tiny_shapes) tiny += (tiny.empty() ? "" : ", ") + t;
   out.lines.push_back("calibrate " + spec.run_id + ": B = " + std::to_string(out.bracket_ns) + " ns, " + out.bracket_source +
-                      "; (i) the empty bracket's median " + fmt("%.0f", empty_ns) + " ns over " + std::to_string(pooled.size()) +
-                      " samples");
+                      "; (i) the tiny shapes' empty-bracket median " + fmt("%.0f", empty_ns) + " ns over " +
+                      std::to_string(tiny_empty.size()) + " samples (" + tiny + "); the sitting's pooled empty median " +
+                      fmt("%.0f", pooled_ns) + " ns over " + std::to_string(pooled.size()) + " samples (printed only); " +
+                      "over-charge a bracket (tiny empty median - B) " + std::to_string(out.bracket_overcharge_ns) + " ns");
   for (const BracketReading& r : out.intercepts)
     out.lines.push_back("calibrate " + spec.run_id + ": (ii) " + r.shape + " (" + granularity_name(r.granularity) + ", sweep pass " +
                         std::to_string(r.pass) + ", " + std::to_string(r.ks) + " K): " +
                         (r.ks < 2 || r.se_ns < 0 ? r.why
                                                  : fmt("%.1f ns", r.intercept_ns) + ", standard error " + fmt("%.1f ns", r.se_ns) +
                                                        (r.qualified ? ", qualifies" : ", does not qualify")));
-  // The stop, once every reading is printed: no envelope is fitted without a confirmed B.
-  if (!bracket_stops.empty()) {
-    std::string why;
-    for (const std::string& w : bracket_stops) why += (why.empty() ? "" : "; ") + w;
-    return refuse(why);
-  }
   // Each run's target subtracts what the judge subtracts (judge_runs): min(its own empty-bracket median, B) a bracket,
   // the corrected median clamped at 0 (a run under the subtraction is a zero-work target).
   const auto exact_target = [&](const SweepPoint& p) {

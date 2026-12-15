@@ -18,14 +18,19 @@
 //  - Its target is the run's median less B times its brackets (one). B is the bracket constant, the time one Timestamp
 //    pair adds around any work (about 6 us on Metal). It is never a free column: an uncharged constant would absorb
 //    cost and leave the terms low. It must err small, since a B too large lowers every term. So B = min((i), every
-//    qualifying (ii)), floored at 0: (i) the sitting's empty-bracket median (every point's empty samples together); (ii)
-//    each growing shape's least-squares intercept at K -> 0 of its medians against K, per pass over the sweep (K equal
-//    chunks of fixed content: the slope carries every per-chunk term, and what is left at K -> 0 is the constant as
-//    seen around work). An intercept qualifies only where its standard error is under a quarter of (i): under a percent
-//    of scatter a long shape's intercept spreads far wider than B, so a plan holds, at each granularity, a tiny growing
-//    shape (under about 200 us at its largest K), and long shapes stay ordinary points. The call prints (i) and every
-//    (ii) with its standard error and whether it qualified; it calibrates nothing where a granularity its points use
-//    has no qualifying intercept, or where a qualifying one and (i) differ by more than a factor of 2 (named).
+//    qualifying (ii)), floored at 0: (i) the tiny shapes' empty-bracket median (at each granularity the growing shapes
+//    of the fewest units a chunk, their empty samples together; the sitting's pooled empty median is printed only, as
+//    the empty bracket around nothing reads higher beside long work); (ii) each growing shape's least-squares intercept
+//    at K -> 0 of its medians against K, per pass over the sweep (K equal chunks of fixed content: the slope carries
+//    every per-chunk term, and what is left at K -> 0 is the constant as seen around work). An intercept qualifies only
+//    where its standard error is under a quarter of (i): under a percent of scatter a long shape's intercept spreads
+//    far wider than B, so a plan holds, at each granularity, a tiny growing shape (under about 200 us at its largest
+//    K: a tightening, not a gate), and long shapes stay ordinary points. With none qualifying B is (i), said so. The
+//    row records (i), the pooled median, every (ii) with its standard error and whether it qualified, and the
+//    over-charge a bracket ((i) - B). With no growing shape at all there is no (i): refused by name.
+//  - Between passes: a point (shape, K, granularity) whose passes' medians differ by more than kMaxBetweenPassSpread
+//    (max over min) is refused by name, every such point listed: a device still warming prices a pass as if it were
+//    the work.
 //  - Stage 1, the envelope: a linear program over the run points alone: minimise the summed charged estimate subject
 //    to estimate >= target at each point and every coefficient >= 0, solved exactly in integers (envelope_lp, exact_lp.h:
 //    no tolerance anywhere; its optimum certified), each term an exact ratio: an outlier raises only the terms that bind
@@ -86,6 +91,9 @@
 #include "palladion/graph/exec.h"
 
 namespace palladion::graph::check {
+
+/// A point whose passes over the sweep give medians further apart than this (max / min - 1) refuses the fit.
+inline constexpr double kMaxBetweenPassSpread = 0.10;
 
 /// One measured run of a sweep, and what the fit reads of it.
 struct SweepPoint {
@@ -215,7 +223,9 @@ struct CostCalibration {
   /// calibrated_bracket_ns), and how it was chosen.
   std::uint64_t bracket_ns = 0;
   std::string bracket_source;
-  std::optional<std::uint64_t> empty_median_ns;  // (i)
+  std::optional<std::uint64_t> empty_median_ns;  // (i): the tiny shapes' empty-bracket median
+  std::uint64_t pooled_empty_median_ns = 0;      // every point's empty samples together (printed only)
+  std::uint64_t bracket_overcharge_ns = 0;       // (i) - B, a bracket: what each target keeps of the empty bracket
   std::vector<BracketReading> intercepts;        // (ii)
   /// Per pass over the sweep, the form of the single check that proved `single` there (OneDispatchRun where it holds
   /// both). A pass with None keeps the fixed and per-dispatch terms Provisional, named.

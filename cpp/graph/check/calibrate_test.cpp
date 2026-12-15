@@ -228,13 +228,16 @@ TEST(Calibrate, AnOutlierRaisesOnlyTheTermsThatBindIt) {
   const std::vector<SweepPoint> exact_points = split_sweep();
   const CostCalibration exact = calibrate_cost(exact_points, spec());
   std::vector<SweepPoint> points = exact_points;
-  // The largest radius's 4K frame in 36 chunks in pass 0, 50% slower (not a growing shape, so B stands).
+  // The largest radius's 4K frame in 36 chunks, 50% slower in both passes (not a growing shape, so B stands; in one
+  // pass alone the passes' spread would refuse it).
   SweepPoint* worst = nullptr;
   for (SweepPoint& p : points)
-    if (p.pass == 0 && p.shape == "split.3840x2160.r4" && p.chunks == 36) worst = &p;
+    if (p.shape == "split.3840x2160.r4" && p.chunks == 36) {
+      worst = &p;
+      for (std::uint64_t& s : p.samples_ns) s = kB + (s - kB) * 3 / 2;
+      p.median_ps = median_of_ns(p.samples_ns);
+    }
   ASSERT_TRUE(worst);
-  for (std::uint64_t& s : worst->samples_ns) s = kB + (s - kB) * 3 / 2;
-  worst->median_ps = median_of_ns(worst->samples_ns);
   const CostCalibration c = calibrate_cost(points, spec());
   ASSERT_FALSE(c.refused) << c.refusal;
   EXPECT_GE(envelope_at(c, *worst), target_of(c, *worst));
@@ -324,46 +327,86 @@ TEST(Calibrate, BIsTheSmallerOfTheEmptyBracketAndTheIntercept) {
   EXPECT_EQ(large.empty_median_ns, std::optional<std::uint64_t>(9'000));
   for (const BracketReading& r : large.intercepts) EXPECT_NEAR(r.intercept_ns, double(kB), 1.0) << r.shape;
   EXPECT_NE(all_lines(large).find("(ii) grow.1920x16.r4"), std::string::npos) << all_lines(large);
+  EXPECT_NEAR(double(large.bracket_overcharge_ns), 3'000.0, 1.0) << "(i) 9 us less B 6 us, a bracket";
 }
 
-// No growing shape (K equal chunks of fixed content at two K or more) at a granularity the points use: B is unconfirmed
-// and nothing is Calibrated.
+// (i) is the tiny shapes' own empty brackets (the growing shapes of the fewest units a chunk, here 2560 x 8), never
+// the sitting's pooled median, which is printed only: long shapes' empty brackets read higher beside their work.
+TEST(Calibrate, BReadsTheTinyShapesEmptyBracketNotThePooledOne) {
+  std::vector<SweepPoint> points = growing_sweep();
+  for (std::uint32_t pass = 0; pass < 2; ++pass)
+    for (std::uint32_t r : kRadii)
+      for (std::uint32_t k : kGrowK) points.push_back(growing(80, 2, r, k, pass));
+  for (SweepPoint& p : points) {
+    const std::uint64_t e = p.shape.rfind("grow.80x2", 0) == 0 ? 3'000 : 9'000;
+    p.empty_samples_ns.assign(kTimingRepeats, e);
+    p.empty_median_ps = median_of_ns(p.empty_samples_ns);
+  }
+  const CostCalibration c = calibrate_cost(points, spec());
+  ASSERT_FALSE(c.refused) << c.refusal;
+  EXPECT_EQ(c.empty_median_ns, std::optional<std::uint64_t>(3'000));
+  EXPECT_EQ(c.pooled_empty_median_ns, 9'000u);
+  EXPECT_EQ(c.bracket_ns, 3'000u) << c.bracket_source;
+  EXPECT_EQ(c.bracket_overcharge_ns, 0u);
+  EXPECT_NE(all_lines(c).find("the sitting's pooled empty median 9000 ns"), std::string::npos) << all_lines(c);
+}
+
+// No growing shape (K equal chunks of fixed content) at all: there is no tiny shape's empty bracket, so no B: refused.
 TEST(Calibrate, NoGrowingShapeIsRefusedAsCalibrated) {
   std::vector<SweepPoint> points;
   for (const SweepPoint& p : split_sweep())
     if (!p.growing) points.push_back(p);
   const CostCalibration c = calibrate_cost(points, spec());
   EXPECT_EQ(c.provenance, Cost::Provenance::Provisional);
-  EXPECT_TRUE(c.refused) << "the bracket stop stops the fit";
+  EXPECT_TRUE(c.refused);
   EXPECT_TRUE(c.fit.empty());
-  EXPECT_NE(c.refusal.find("no qualifying intercept at node granularity"), std::string::npos) << c.refusal;
+  EXPECT_NE(c.refusal.find("no growing shape"), std::string::npos) << c.refusal;
 }
 
-// A growing sweep at two K alone reads no standard error, so no intercept qualifies: the fit stops before any envelope,
-// the bracket reason kept, every reading printed.
-TEST(Calibrate, AGrowingSweepAtTwoKIsStoppedBeforeTheFit) {
+// A growing sweep at two K alone reads no standard error, so no intercept qualifies: B is (i), and the row says so,
+// every reading printed.
+TEST(Calibrate, NoQualifyingInterceptTakesTheTinyEmptyMedian) {
   std::vector<SweepPoint> points;
   for (const SweepPoint& p : growing_sweep())
     if (p.chunks == 4 || p.chunks == 12) points.push_back(p);
   const CostCalibration c = calibrate_cost(points, spec());
-  EXPECT_TRUE(c.refused) << c.refusal;
-  EXPECT_TRUE(c.fit.empty());
-  EXPECT_EQ(c.envelope.fixed_ps, 0u);
-  EXPECT_NE(c.refusal.find("no qualifying intercept at node granularity"), std::string::npos) << c.refusal;
+  EXPECT_FALSE(c.refused) << c.refusal;
+  EXPECT_EQ(c.bracket_ns, kB) << c.bracket_source;
+  EXPECT_NE(c.bracket_source.find("(i)"), std::string::npos) << c.bracket_source;
+  EXPECT_NE(c.bracket_source.find("no intercept qualifying"), std::string::npos) << c.bracket_source;
   EXPECT_NE(all_lines(c).find("fewer than 3 points, no standard error"), std::string::npos) << all_lines(c);
 }
 
-// An intercept more than a factor of 2 from the empty bracket's median: the disagreement is named and nothing is
-// Calibrated (a stop for the coordinator); B is still the smaller.
-TEST(Calibrate, AnInterceptThatDisagreesWithTheEmptyBracketIsRefused) {
+// An intercept far below (i) (formerly a stop past a factor of 2) is taken as B and fitted: the over-charge a bracket
+// is recorded, never refused.
+TEST(Calibrate, AnInterceptFarBelowTheEmptyBracketIsTakenWithItsOverCharge) {
   const CostCalibration c = calibrate_cost(growing_sweep(2, kTruth, 20'000), spec());
+  ASSERT_FALSE(c.refused) << c.refusal;
+  EXPECT_EQ(c.provenance, Cost::Provenance::Calibrated) << c.refusal;
   EXPECT_NEAR(double(c.bracket_ns), double(kB), 1.0);
-  EXPECT_EQ(c.provenance, Cost::Provenance::Provisional);
-  EXPECT_TRUE(c.refused) << "the bracket stop stops the fit";
-  EXPECT_TRUE(c.fit.empty());
-  EXPECT_NE(c.refusal.find("B disagrees: the empty bracket's median (i) 20000 ns against the qualifying intercept (ii) 6000 ns"),
-            std::string::npos)
-      << c.refusal;
+  EXPECT_NEAR(double(c.bracket_overcharge_ns), 14'000.0, 1.0);
+  EXPECT_NE(all_lines(c).find("over-charge a bracket (tiny empty median - B) 1400"), std::string::npos) << all_lines(c);
+}
+
+// A point whose passes' medians differ by more than kMaxBetweenPassSpread (a device still warming) refuses the fit,
+// every such point named; within it, nothing is refused.
+TEST(Calibrate, PassesFurtherApartThanTheSpreadAreRefusedByName) {
+  const auto scaled = [](double f) {
+    std::vector<SweepPoint> points = growing_sweep();
+    for (SweepPoint& p : points)
+      if (p.pass == 0 && p.chunks == 4 && p.shape.rfind("grow.2560x8.", 0) == 0) {
+        p.samples_ns.assign(kTimingRepeats, std::uint64_t(std::llround(double(p.samples_ns[0]) * f)));
+        p.median_ps = median_of_ns(p.samples_ns);
+      }
+    return calibrate_cost(points, spec());
+  };
+  const CostCalibration apart = scaled(1.12);
+  EXPECT_TRUE(apart.refused);
+  EXPECT_NE(apart.refusal.find("3 points whose passes' medians differ by more than 10%"), std::string::npos) << apart.refusal;
+  EXPECT_NE(apart.refusal.find("grow.2560x8.r1 K=4 (pass 0 "), std::string::npos) << apart.refusal;
+  EXPECT_NE(apart.refusal.find("grow.2560x8.r4 K=4"), std::string::npos) << apart.refusal;
+  const CostCalibration near = scaled(1.09);
+  EXPECT_FALSE(near.refused) << near.refusal;
 }
 
 // A mixed run (chunks of unequal content, not a growing shape) is an ordinary point: the envelope covers it.
@@ -809,13 +852,15 @@ std::vector<SweepPoint> noisy_growing_sweep(bool tiny, double noise, unsigned se
   return out;
 }
 
-// (a) Long shapes alone under 5% scatter: no intercept reads B, so nothing is Calibrated. (At 3% one radius-1 shape
-// qualifies by chance: a standard error is itself an estimate.)
-TEST(Calibrate, NoisyLongShapesAloneLeaveBUnconfirmed) {
-  const CostCalibration c = calibrate_cost(noisy_growing_sweep(false, 0.05, 5), spec());
-  EXPECT_EQ(c.provenance, Cost::Provenance::Provisional) << c.refusal;
-  EXPECT_TRUE(c.refused && c.fit.empty()) << "the bracket stop stops the fit";
-  EXPECT_NE(c.refusal.find("no qualifying intercept at node granularity"), std::string::npos) << c.refusal << "\n" << all_lines(c);
+// (a) Long shapes alone under 4.5% scatter (within the between-pass bound): no intercept reads B, so B is (i), the
+// tiny shapes' empty median, said so. (At 3% one radius-1 shape qualifies by chance: a standard error is itself an
+// estimate.)
+TEST(Calibrate, NoisyLongShapesAloneTakeTheTinyEmptyMedian) {
+  const CostCalibration c = calibrate_cost(noisy_growing_sweep(false, 0.045, 5), spec());
+  ASSERT_FALSE(c.refused) << c.refusal;
+  for (const BracketReading& r : c.intercepts) EXPECT_FALSE(r.qualified) << r.shape << " pass " << r.pass;
+  EXPECT_EQ(c.bracket_ns, kB) << c.bracket_source;
+  EXPECT_NE(c.bracket_source.find("no intercept qualifying"), std::string::npos) << c.bracket_source << "\n" << all_lines(c);
 }
 
 // (b) A tiny growing shape beside long ones under 1% scatter: its intercepts read B, the long shapes' at radius 4
@@ -840,7 +885,7 @@ TEST(Calibrate, ATinyShapeReadsBBesideNoisyLongShapes) {
   EXPECT_NE(all_lines(c).find(", standard error "), std::string::npos) << all_lines(c);
 }
 
-// (c) A negative intercept never makes B negative: floored at 0, and the disagreement keeps the Cost Provisional.
+// (c) A negative intercept never makes B negative: floored at 0, the whole of (i) recorded as the over-charge.
 TEST(Calibrate, ANegativeInterceptNeverMakesBNegative) {
   std::vector<SweepPoint> points = growing_sweep();
   for (SweepPoint& p : points) {
@@ -849,9 +894,9 @@ TEST(Calibrate, ANegativeInterceptNeverMakesBNegative) {
   }
   const CostCalibration c = calibrate_cost(points, spec());
   EXPECT_EQ(c.bracket_ns, 0u) << c.bracket_source;
-  EXPECT_EQ(c.provenance, Cost::Provenance::Provisional);
-  EXPECT_TRUE(c.refused && c.fit.empty()) << "the bracket stop stops the fit";
-  EXPECT_NE(c.refusal.find("B disagrees"), std::string::npos) << c.refusal;
+  EXPECT_NE(c.bracket_source.find("floored at 0"), std::string::npos) << c.bracket_source;
+  EXPECT_FALSE(c.refused) << c.refusal;
+  EXPECT_EQ(c.bracket_overcharge_ns, kB);
 }
 
 // ---- The 2D overlay lane's plan: its mixed frames whole, beside one-dispatch runs ---------------------------------
