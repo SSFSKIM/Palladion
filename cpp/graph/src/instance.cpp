@@ -169,6 +169,14 @@ bool copy_isolated(gpu::DeviceClass cls, const gpu::UseDecl& use) {
   return cls == gpu::DeviceClass::VulkanCore && (use.stages & gpu::kStageCopy) && use.access != gpu::Access::Write;
 }
 
+/// What reuse shares storage by: two slots' lifetimes share one physical slot only where these agree (with, for a
+/// recycled product's slot, its component). A recycled group's check declines a group whose products' slots differ in
+/// it, by the same predicate, before the order or the retention changes.
+auto reuse_descriptor(const gpu::SlotDecl& d) {
+  const auto& t = d.texture;
+  return std::tuple(d.kind, d.bytes, t.format, t.width, t.height, t.layers, t.levels, t.samples, t.usage);
+}
+
 /// The proof that a Write the time rule cut into chunks (CutAxis) is one whole Write: its chunks (each pass's Chunk, in
 /// the order they were emitted) cover the cut axis's `extent` exactly, each after the one before. Reuse's cut-Write arm
 /// and a recycled product's first Write both rest on it.
@@ -223,10 +231,8 @@ void reuse_scratch(Unit& u, gpu::DeviceClass cls, const std::vector<std::uint8_t
 
   using Id = std::uint32_t;
   const auto descriptor = [&](Id s) {
-    const auto& d = g.slots[s];
-    const auto& t = d.texture;
     const std::uint32_t component = declared[s] == 2 ? u.slots[s].component : kNone;  // a recycled product's
-    return std::tuple(component, d.kind, d.bytes, t.format, t.width, t.height, t.layers, t.levels, t.samples, t.usage);
+    return std::tuple_cat(std::tuple(component), reuse_descriptor(g.slots[s]));
   };
   std::map<decltype(descriptor(0)), std::vector<Id>> free;
   std::vector<Id> first(g.slots.size(), kNone), last(g.slots.size()), physical(g.slots.size());
@@ -2058,6 +2064,25 @@ class Build {
             }
           }
       }
+      // Every product of a group is laid out as its first one, component by component (reuse_descriptor): reuse shares
+      // storage only between slots that agree in it, so a group whose products differ could not be recycled.
+      {
+        std::map<std::pair<std::size_t, std::uint32_t>, std::pair<std::size_t, std::uint32_t>> first;  // (group, component) -> (place, slot)
+        for (const auto& [slot, place] : all) {
+          const auto key = std::pair{place.first, a.sites[slot].component};
+          const auto it = first.find(key);
+          if (it == first.end() || place.second < it->second.first) first[key] = {place.second, slot};
+        }
+        std::set<std::pair<std::size_t, std::size_t>> unlike;  // (group, product): one reason each
+        for (const auto& [slot, place] : all) {
+          const auto& [k0, s0] = first.at({place.first, a.sites[slot].component});
+          if (reuse_descriptor(a.slots[slot]) == reuse_descriptor(a.slots[s0]) || !unlike.insert(place).second) continue;
+          Recycle::Group& gr = rc.groups[place.first];
+          gr.declined.push_back(product_name(gr.products[place.second]) + "its component " +
+                                std::to_string(a.sites[slot].component) + " is laid out unlike product " +
+                                std::to_string(gr.products[k0]) + "'s, so reuse would not share their storage");
+        }
+      }
       std::set<std::uint32_t> seen;
       std::set<std::pair<std::size_t, std::size_t>> named;  // (group, product): one reason each
       for (std::size_t i = 0; i < prog.size(); ++i) {
@@ -2644,18 +2669,24 @@ class Build {
     std::vector<std::uint32_t> slot_of;
     std::vector<std::uint8_t> cut_slot;
     if (ctx_.reuse_scratch) reuse_scratch(u, cls_, declared, cut_group, whole, &slot_of, &cut_slot);
-    // Every product of a recycled group shares its group's storage, component by component: reuse and the recycling
-    // check agree. A disagreement is refused as a defect, never reported recycled over separate storage.
+    // The recycled groups hold, component by component, no more storage than one product per group: reuse and the
+    // recycling check agree. Reuse pools by descriptor and component, not by group, so a group's next product may take
+    // storage another group released; what it may not do is take storage of its own beyond that. A disagreement is
+    // refused as a defect, never reported recycled over separate storage.
     {
-      std::map<std::pair<std::size_t, std::uint32_t>, std::uint32_t> shared;  // (group, component) -> physical slot
+      std::set<std::size_t> groups;
+      std::map<std::uint32_t, std::pair<std::uint32_t, std::set<std::uint32_t>>> held;  // component -> (a node, physical slots)
       for (const auto& [slot, at] : member) {
-        const std::uint32_t physical = slot < slot_of.size() ? slot_of[slot] : slot;
-        const auto [it, fresh] = shared.emplace(std::pair{at.first, a.sites[slot].component}, physical);
-        if (!fresh && it->second != physical)
-          return refuse(Refusal::Kind::Defect, a.sites[slot].node,
-                        "recycle: " + who(a.sites[slot].node) + "'s component " + std::to_string(a.sites[slot].component) +
-                            " was checked recyclable and reuse gave it storage of its own");
+        groups.insert(at.first);
+        auto& h = held.try_emplace(a.sites[slot].component, a.sites[slot].node, std::set<std::uint32_t>{}).first->second;
+        h.second.insert(slot < slot_of.size() ? slot_of[slot] : slot);
       }
+      for (const auto& [component, h] : held)
+        if (h.second.size() > groups.size())
+          return refuse(Refusal::Kind::Defect, h.first,
+                        "recycle: component " + std::to_string(component) + " of " + std::to_string(groups.size()) +
+                            " recycled group(s) was checked recyclable and reuse gave it " +
+                            std::to_string(h.second.size()) + " slots");
     }
     if (ctx_.lifetime_fill && !slot_of.empty()) fill_lifetimes(u, slot_of, first_use, ctx_.lifetime_fill);
     // The slots that hold no header: a declared one; and a cut whole Write's that reuse shares with another lifetime,
