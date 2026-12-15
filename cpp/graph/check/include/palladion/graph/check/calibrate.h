@@ -26,9 +26,10 @@
 //    any (ii) and (i) differ by more than a factor of 2 (the disagreement is named in `refusal`).
 //  - The envelope is a linear program over every point of every pass: minimise the summed charged estimate subject to
 //    estimate >= target at each point and every coefficient >= 0, on columns scaled to their largest value and rows
-//    to their own target; solved exactly by a dense simplex (Bland's rule, pivots judged relative to their column) on
-//    its dual, which is feasible at the origin. A solver failure on a feasible program is refused as numerical, named
-//    apart from infeasibility (envelope_lp). It is the tightest per-term
+//    to their own target; solved by a dense simplex (Bland's rule) on its dual, which is feasible at the origin, its
+//    optimum certified (primal and dual feasible, no gap) or else found by enumerating the vertices where affordable.
+//    A solver failure on a feasible program is refused as numerical, named apart from infeasibility (envelope_lp).
+//    The whole-chunk rows below constrain the envelope but do not enter its objective, the runs' summed estimate. It is the tightest per-term
 //    upper envelope: an outlier raises only the terms that bind it, never every term by one multiplier (a uniform raise
 //    came out 7 to 20 times too high). Then every term gets the headroom (+10%) and is rounded up to a whole picosecond;
 //    a positive term under a thousandth of a picosecond is dropped only where the row still covers every target. The
@@ -134,7 +135,9 @@ struct PointShape {
 /// the first execution's recording exceeds kCalibrationMaxCommits in a submission, where an execution fails, where
 /// not exactly one run matches, where its unit holds no empty bracket, where the run holds other than `chunks`
 /// dispatches over `extent` units, or where a chunk's recorded dispatch count is unknown (the caller instantiates with
-/// InstanceContext::count_dispatches and hands run_times the counts) or differs between executions. `pass` is which pass over the sweep the point belongs to.
+/// InstanceContext::count_dispatches and hands run_times the counts). The point's figures (columns, counts, declared D,
+/// estimate) are the first judged execution's; a later judged one declaring another D or recording other counts is
+/// refused by name, and the warm-ups are discarded whole. `pass` is which pass over the sweep the point belongs to.
 SweepPoint measure_point(const gpu::Device& device, const std::function<RunExecution()>& execute_once,
                          std::uint64_t extent, std::uint32_t chunks, std::uint32_t pass, const PointShape& shape);
 
@@ -216,9 +219,14 @@ struct EnvelopeSolution {
   explicit operator bool() const { return status == Status::Optimal; }
 };
 
-/// The envelope's linear program alone (exposed for its tests): minimise sum over rows of X c subject to X c >= t and
-/// c >= 0, X given row-major (rows x columns, every entry >= 0). Columns are scaled to their largest entry and each
-/// row with a positive target to that target inside, and pivots are judged relative to their column.
-EnvelopeSolution envelope_lp(const std::vector<std::vector<double>>& X, const std::vector<double>& t);
+/// The envelope's linear program alone (exposed for its tests): minimise the summed estimate of the first
+/// `objective_rows` rows of X c (every row by default; the rest constrain only) subject to X c >= t and c >= 0, X given
+/// row-major (rows x columns, every entry >= 0). Columns are scaled to their largest entry. A dense simplex on the
+/// dual (Bland's rule, rows divided by their own targets) puts every positive entry of the entering column into the
+/// ratio test and never steps by a limiting pivot too small to trust; its final basis is returned only once certified
+/// (the vertex feasible, its multipliers >= 0, no gap between the two objectives). Where the simplex fails or its
+/// basis is not certified, every vertex is enumerated where their count is affordable (2e6); otherwise Numerical.
+EnvelopeSolution envelope_lp(const std::vector<std::vector<double>>& X, const std::vector<double>& t,
+                             std::size_t objective_rows = SIZE_MAX);
 
 }  // namespace palladion::graph::check

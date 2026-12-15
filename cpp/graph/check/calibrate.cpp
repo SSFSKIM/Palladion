@@ -56,57 +56,123 @@ std::size_t rank_of(const std::vector<std::vector<double>>& X, const std::vector
 
 }  // namespace
 
-EnvelopeSolution envelope_lp(const std::vector<std::vector<double>>& X0, const std::vector<double>& t0) {
-  EnvelopeSolution out;
-  const std::size_t m = X0.size(), n = m ? X0[0].size() : 0;
-  out.terms.assign(n, 0.0);
-  const auto fail = [&](EnvelopeSolution::Status status, std::string why) {
-    out.status = status;
-    out.why = std::move(why);
-    out.terms.clear();
-    return out;
-  };
-  // Columns scaled each to its largest entry; u_i = c_i scale_i / tmax.
-  std::vector<double> scale(n, 0.0);
-  for (std::size_t j = 0; j < m; ++j)
-    for (std::size_t i = 0; i < n; ++i) scale[i] = std::max(scale[i], X0[j][i]);
-  // Only a positive target constrains (X >= 0 and c >= 0 cover the rest); a positive one no column reaches is the
-  // program's only infeasibility.
-  std::vector<std::size_t> rows;
-  double tmax = 0;
-  for (std::size_t j = 0; j < m; ++j) {
-    if (!(t0[j] > 0)) continue;
-    bool any = false;
-    for (std::size_t i = 0; i < n; ++i) any = any || (scale[i] > 0 && X0[j][i] > 0);
-    if (!any) return fail(EnvelopeSolution::Status::Infeasible, "row " + std::to_string(j) + ": a positive target on no column");
-    rows.push_back(j);
-    tmax = std::max(tmax, t0[j]);
+namespace {
+
+/// The envelope's program on scaled columns: minimise g.u subject to A u >= b (each row with a positive target) and
+/// u >= 0, u_i = c_i scale_i. Its constraints are numbered rows first (0 .. r-1), then the bounds (r .. r+n-1).
+struct ScaledProgram {
+  std::size_t n = 0;
+  std::vector<std::vector<double>> A;  // r x n, entries in [0, 1]
+  std::vector<double> b;               // r, positive
+  std::vector<double> g;               // n, the objective's scaled column sums, >= 0
+  std::size_t r() const { return A.size(); }
+  double coef(std::size_t k, std::size_t i) const { return k < r() ? A[k][i] : (k - r() == i ? 1.0 : 0.0); }
+  double rhs(std::size_t k) const { return k < r() ? b[k] : 0.0; }
+};
+
+/// Solves the n x n system whose row q is `row(q)` . x = rhs[q] (each row equilibrated, partial pivoting); none where
+/// a pivot falls below 1e-13 of its equilibrated row (singular to working precision).
+std::optional<std::vector<double>> solve_square(std::size_t n, const std::function<double(std::size_t, std::size_t)>& row,
+                                                const std::vector<double>& rhs) {
+  std::vector<std::vector<double>> M(n, std::vector<double>(n + 1));
+  for (std::size_t q = 0; q < n; ++q) {
+    double big = 0;
+    for (std::size_t i = 0; i < n; ++i) big = std::max(big, std::fabs(row(q, i)));
+    if (big == 0) return std::nullopt;
+    for (std::size_t i = 0; i < n; ++i) M[q][i] = row(q, i) / big;
+    M[q][n] = rhs[q] / big;
   }
-  if (rows.empty()) return out;  // every target already covered at zero
-  // Each constraining row divided by its own target (tau_j = t_j / tmax), so every right-hand side is 1 and a reduced
-  // cost reads as the row's relative violation, whatever the rows' magnitudes: A u >= 1, A_ji = (X_ji / scale_i) / tau_j.
-  // The dual, max sum y subject to A^T y <= f and y >= 0, f the scaled column sums (the primal's objective, so the
-  // origin is feasible), as a dense tableau: n rows over the dual variables then the n slacks, Bland's rule throughout.
-  const std::size_t r = rows.size(), w = r + n;
+  for (std::size_t c = 0; c < n; ++c) {
+    std::size_t piv = c;
+    for (std::size_t q = c; q < n; ++q)
+      if (std::fabs(M[q][c]) > std::fabs(M[piv][c])) piv = q;
+    if (std::fabs(M[piv][c]) < 1e-13) return std::nullopt;
+    std::swap(M[piv], M[c]);
+    for (std::size_t q = 0; q < n; ++q)
+      if (q != c && M[q][c] != 0) {
+        const double f = M[q][c] / M[c][c];
+        for (std::size_t k = c; k <= n; ++k) M[q][k] -= f * M[c][k];
+      }
+  }
+  std::vector<double> x(n);
+  for (std::size_t i = 0; i < n; ++i) x[i] = M[i][n] / M[i][i];
+  return x;
+}
+
+/// The vertex where the n constraints `active` hold with equality, if it is feasible (to a relative 1e-9): its u,
+/// clipped at 0.
+std::optional<std::vector<double>> feasible_vertex(const ScaledProgram& P, const std::vector<std::size_t>& active) {
+  const std::size_t n = P.n;
+  std::vector<double> rhs(n);
+  for (std::size_t q = 0; q < n; ++q) rhs[q] = P.rhs(active[q]);
+  std::optional<std::vector<double>> u = solve_square(n, [&](std::size_t q, std::size_t i) { return P.coef(active[q], i); }, rhs);
+  if (!u) return std::nullopt;
+  double umax = 0;
+  for (double v : *u) umax = std::max(umax, std::fabs(v));
+  for (double& v : *u) {
+    if (v < -1e-9 * umax) return std::nullopt;
+    v = std::max(0.0, v);
+  }
+  for (std::size_t k = 0; k < P.r(); ++k) {
+    long double e = 0;
+    for (std::size_t i = 0; i < n; ++i) e += (long double)P.A[k][i] * (long double)(*u)[i];
+    if (e < (long double)P.b[k] * (1 - 1e-9L)) return std::nullopt;
+  }
+  return u;
+}
+
+long double objective_of(const ScaledProgram& P, const std::vector<double>& u) {
+  long double e = 0;
+  for (std::size_t i = 0; i < P.n; ++i) e += (long double)P.g[i] * (long double)u[i];
+  return e;
+}
+
+/// The certificate of an optimal basis: its vertex feasible, multipliers lambda with sum lambda_q a_q = g all >= 0
+/// (dual feasibility), and g.u equal to sum lambda_q b_q (no gap), each to a relative tolerance. "" when it holds.
+std::string certify(const ScaledProgram& P, const std::vector<std::size_t>& active, std::vector<double>& u) {
+  const std::size_t n = P.n;
+  const std::optional<std::vector<double>> x = feasible_vertex(P, active);
+  if (!x) return "the final basis's vertex is singular or infeasible";
+  u = *x;
+  // M^T lambda = g: row i of the transposed system is constraint q's coefficient on u_i.
+  const std::optional<std::vector<double>> lambda =
+      solve_square(n, [&](std::size_t i, std::size_t q) { return P.coef(active[q], i); }, P.g);
+  if (!lambda) return "the final basis's multipliers are singular";
+  double gmax = 0;
+  for (double v : P.g) gmax = std::max(gmax, v);
+  long double dual = 0;
+  for (std::size_t q = 0; q < n; ++q) {
+    double size = 0;  // the constraint's largest coefficient: lambda's weight in g
+    for (std::size_t i = 0; i < n; ++i) size = std::max(size, std::fabs(P.coef(active[q], i)));
+    if ((*lambda)[q] * size < -1e-9 * gmax) return "a multiplier of the final basis is negative (not optimal)";
+    dual += (long double)(*lambda)[q] * (long double)P.rhs(active[q]);
+  }
+  const long double primal = objective_of(P, u);
+  if (std::fabs(double(primal - dual)) > 1e-7 * std::max(std::fabs(double(primal)), 1e-300))
+    return "the final basis's objectives differ (primal " + fmt("%.9g", double(primal)) + ", dual " + fmt("%.9g", double(dual)) + ")";
+  return "";
+}
+
+/// The dual simplex of the scaled program: max b'.y subject to A'^T y <= g, y >= 0, each row divided by its own
+/// target so b' is all ones (a reduced cost reads as a relative violation), as a dense tableau, Bland's rule. Every
+/// positive entry of the entering column enters the ratio test; where the limiting one is too small to trust (below
+/// 1e-14 of its column's largest) the step is not taken and the solve fails. The final basis, or why none.
+std::optional<std::vector<std::size_t>> simplex_basis(const ScaledProgram& P, std::string& why) {
+  const std::size_t n = P.n, r = P.r(), w = r + n;
+  double bmax = 0;
+  for (double v : P.b) bmax = std::max(bmax, v);
   std::vector<std::vector<double>> T(n, std::vector<double>(w + 1, 0.0));
   std::vector<double> z(w + 1, 0.0);
   for (std::size_t i = 0; i < n; ++i) {
-    double f = 0;
-    for (std::size_t j = 0; j < m; ++j) f += scale[i] > 0 ? X0[j][i] / scale[i] : 0.0;
-    for (std::size_t k = 0; k < r; ++k) {
-      const std::size_t j = rows[k];
-      T[i][k] = scale[i] > 0 ? (X0[j][i] / scale[i]) * (tmax / t0[j]) : 0.0;
-    }
+    for (std::size_t k = 0; k < r; ++k) T[i][k] = P.A[k][i] * (bmax / P.b[k]);
     T[i][r + i] = 1;
-    T[i][w] = f;
+    T[i][w] = P.g[i];
   }
   for (std::size_t k = 0; k < r; ++k) z[k] = -1;
   std::vector<std::size_t> basis(n);
   for (std::size_t i = 0; i < n; ++i) basis[i] = r + i;
-  constexpr double kEnter = 1e-9;   // a relative violation below this is met
-  constexpr double kPivot = 1e-11;  // a pivot is judged against its column's largest entry, not absolutely
+  constexpr double kEnter = 1e-9, kTrust = 1e-14;
   constexpr std::size_t kIterations = 100000;
-  bool optimal = false;
   for (std::size_t iter = 0; iter < kIterations; ++iter) {
     std::size_t enter = w;
     for (std::size_t k = 0; k < w; ++k)
@@ -115,23 +181,32 @@ EnvelopeSolution envelope_lp(const std::vector<std::vector<double>>& X0, const s
         break;
       }
     if (enter == w) {
-      optimal = true;
-      break;
+      // The dual's basis is the primal's active set: a basic y_k holds row k tight, a basic slack i holds u_i at 0.
+      return basis;
     }
     double colmax = 0;
     for (std::size_t i = 0; i < n; ++i) colmax = std::max(colmax, T[i][enter]);
     std::size_t leave = n;
     double best = 0;
-    for (std::size_t i = 0; i < n; ++i)
-      if (colmax > 0 && T[i][enter] > kPivot * colmax) {
-        const double q = T[i][w] / T[i][enter];
-        if (leave == n || q < best * (1 - 1e-12) || (q <= best * (1 + 1e-12) && basis[i] < basis[leave])) best = q, leave = i;
-      }
-    // The dual is bounded (the primal is feasible: every positive target has a column), so no leaving row is numerical.
-    if (leave == n)
-      return fail(EnvelopeSolution::Status::Numerical,
-                  "no pivot at iteration " + std::to_string(iter) + " although the program is feasible (its largest entry in "
-                  "the entering column " + fmt("%g", colmax) + ")");
+    bool trusted = false;
+    for (std::size_t i = 0; i < n; ++i) {
+      if (!(T[i][enter] > 0)) continue;
+      const double q = T[i][w] / T[i][enter];
+      const bool ok = T[i][enter] > kTrust * colmax;
+      const bool lower = leave == n || q < best * (1 - 1e-12);
+      const bool tie = !lower && q <= best * (1 + 1e-12);
+      // A tie prefers a trusted entry, then Bland's smallest basic index.
+      if (lower || (tie && ((ok && !trusted) || (ok == trusted && basis[i] < basis[leave])))) best = q, leave = i, trusted = ok;
+    }
+    if (leave == n) {
+      why = "no positive entry in the entering column at iteration " + std::to_string(iter) + ", although the program is feasible";
+      return std::nullopt;
+    }
+    if (!trusted) {
+      why = "the limiting pivot at iteration " + std::to_string(iter) + " is " + fmt("%g", T[leave][enter]) +
+            ", too small against its column's " + fmt("%g", colmax) + " to step by";
+      return std::nullopt;
+    }
     const double p = T[leave][enter];
     for (double& v : T[leave]) v /= p;
     for (std::size_t i = 0; i < n; ++i)
@@ -145,18 +220,88 @@ EnvelopeSolution envelope_lp(const std::vector<std::vector<double>>& X0, const s
     }
     basis[leave] = enter;
   }
-  if (!optimal)
-    return fail(EnvelopeSolution::Status::Numerical, "no optimum within " + std::to_string(kIterations) + " iterations");
-  // The primal: the slacks' reduced costs, unscaled.
-  for (std::size_t i = 0; i < n; ++i) out.terms[i] = scale[i] > 0 ? std::max(0.0, z[r + i]) * tmax / scale[i] : 0.0;
-  // Read back against the unscaled rows: an optimum that misses a target beyond the tolerance is numerical.
-  for (std::size_t j : rows) {
-    long double e = 0;
-    for (std::size_t i = 0; i < n; ++i) e += (long double)X0[j][i] * (long double)out.terms[i];
-    if (e < (long double)t0[j] * (1 - 1e-7L))
-      return fail(EnvelopeSolution::Status::Numerical, "row " + std::to_string(j) + ": the optimum read back covers " +
-                                                          fmt("%.9g", double(e)) + " of " + fmt("%.9g", t0[j]));
+  why = "no optimum within " + std::to_string(kIterations) + " iterations";
+  return std::nullopt;
+}
+
+/// The least objective over every feasible vertex (n of the r + n constraints tight), where their count is affordable.
+std::optional<std::vector<double>> enumerate_vertices(const ScaledProgram& P, std::string& why) {
+  constexpr double kVertices = 2e6;
+  const std::size_t n = P.n, k = P.r() + n;
+  double count = 1;
+  for (std::size_t i = 0; i < n; ++i) count = count * double(k - i) / double(i + 1);
+  if (count > kVertices) {
+    why = fmt("%.3g", count) + " vertices to enumerate, above " + fmt("%.0g", kVertices);
+    return std::nullopt;
   }
+  std::optional<std::vector<double>> best;
+  long double best_value = 0;
+  std::vector<std::size_t> pick(n);
+  std::function<void(std::size_t, std::size_t)> choose = [&](std::size_t at, std::size_t from) {
+    if (at < n) {
+      for (std::size_t c = from; c < k; ++c) pick[at] = c, choose(at + 1, c + 1);
+      return;
+    }
+    const std::optional<std::vector<double>> u = feasible_vertex(P, pick);
+    if (!u) return;
+    const long double v = objective_of(P, *u);
+    if (!best || v < best_value) best = u, best_value = v;
+  };
+  choose(0, 0);
+  if (!best) why = "no feasible vertex found by enumeration";
+  return best;
+}
+
+}  // namespace
+
+EnvelopeSolution envelope_lp(const std::vector<std::vector<double>>& X0, const std::vector<double>& t0,
+                             std::size_t objective_rows) {
+  EnvelopeSolution out;
+  const std::size_t m = X0.size(), n = m ? X0[0].size() : 0;
+  objective_rows = std::min(objective_rows, m);
+  out.terms.assign(n, 0.0);
+  const auto fail = [&](EnvelopeSolution::Status status, std::string why) {
+    out.status = status;
+    out.why = std::move(why);
+    out.terms.clear();
+    return out;
+  };
+  // Columns scaled each to its largest entry over every row.
+  std::vector<double> scale(n, 0.0);
+  for (std::size_t j = 0; j < m; ++j)
+    for (std::size_t i = 0; i < n; ++i) scale[i] = std::max(scale[i], X0[j][i]);
+  ScaledProgram P;
+  P.n = n;
+  P.g.assign(n, 0.0);
+  for (std::size_t j = 0; j < objective_rows; ++j)
+    for (std::size_t i = 0; i < n; ++i) P.g[i] += scale[i] > 0 ? X0[j][i] / scale[i] : 0.0;
+  // Only a positive target constrains (X >= 0 and c >= 0 cover the rest); a positive one no column reaches is the
+  // program's only infeasibility.
+  for (std::size_t j = 0; j < m; ++j) {
+    if (!(t0[j] > 0)) continue;
+    std::vector<double> a(n);
+    bool any = false;
+    for (std::size_t i = 0; i < n; ++i) {
+      a[i] = scale[i] > 0 ? X0[j][i] / scale[i] : 0.0;
+      any = any || a[i] > 0;
+    }
+    if (!any) return fail(EnvelopeSolution::Status::Infeasible, "row " + std::to_string(j) + ": a positive target on no column");
+    P.A.push_back(std::move(a));
+    P.b.push_back(t0[j]);
+  }
+  if (P.A.empty()) return out;  // every target already covered at zero
+  // The simplex's basis, certified (feasible, dual feasible, no gap); otherwise every vertex where affordable.
+  std::string why;
+  std::vector<double> u;
+  const std::optional<std::vector<std::size_t>> basis = simplex_basis(P, why);
+  if (basis) why = certify(P, *basis, u);
+  if (!basis || !why.empty()) {
+    std::string also;
+    const std::optional<std::vector<double>> v = enumerate_vertices(P, also);
+    if (!v) return fail(EnvelopeSolution::Status::Numerical, "the simplex failed (" + why + "), and enumeration: " + also);
+    u = *v;
+  }
+  for (std::size_t i = 0; i < n; ++i) out.terms[i] = scale[i] > 0 ? u[i] / scale[i] : 0.0;
   return out;
 }
 
@@ -219,9 +364,16 @@ SweepPoint measure_point(const gpu::Device& device, const std::function<RunExecu
     if (!run->recorded)
       return refuse(at + ": a chunk whose recorded dispatch count is unknown (instantiate with InstanceContext::"
                          "count_dispatches and hand run_times the counts)");
-    if (e > 0 && run->chunk_dispatches != p.chunk_dispatches)
-      return refuse(at + ": its chunks' recorded dispatch counts differ from execution 0's");
-    if (e == 0) {
+    if (e < kTimingWarmups) continue;  // a warm-up is discarded whole: its figures are neither read nor compared
+    // The point's figures are the first judged execution's; a later judged one that declares or records otherwise is
+    // refused by name.
+    const std::string first = "execution " + std::to_string(kTimingWarmups);
+    if (e > kTimingWarmups && run->declared_dispatches != p.declared_dispatches)
+      return refuse("its declared Cost::dispatches changes across the judged executions (" + std::to_string(p.declared_dispatches) +
+                    " in " + first + ", " + std::to_string(run->declared_dispatches) + " in " + at + ")");
+    if (e > kTimingWarmups && run->chunk_dispatches != p.chunk_dispatches)
+      return refuse(at + ": its chunks' recorded dispatch counts differ from " + first + "'s");
+    if (e == kTimingWarmups) {
       p.columns = run->columns;
       p.per_dispatch_columns = run->per_dispatch;
       p.chunk_dispatches = run->chunk_dispatches;
@@ -231,7 +383,6 @@ SweepPoint measure_point(const gpu::Device& device, const std::function<RunExecu
       p.estimate_ps = run->estimate_ps;
       p.calibrated = run->calibrated;
     }
-    if (e < kTimingWarmups) continue;
     if (!run->measured_ns) return refuse(at + ": its run's bracket was not answered");
     if (!empty->measured_ns) return refuse(at + ": its unit's empty bracket was not answered");
     p.samples_ns.push_back(*run->measured_ns);
@@ -453,7 +604,7 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
     for (std::size_t k = 0; k < fitted.size(); ++k) Xf[m + w][k] = Xw[w][fitted[k]];
     tf.push_back(target[whole[w]]);
   }
-  const EnvelopeSolution c = envelope_lp(Xf, tf);
+  const EnvelopeSolution c = envelope_lp(Xf, tf, m);  // the runs' summed estimate; the whole-chunk rows constrain only
   if (c.status == EnvelopeSolution::Status::Numerical)
     return refuse("the envelope's linear program failed numerically (" + c.why + "), not for want of a feasible envelope");
   if (c.status == EnvelopeSolution::Status::Infeasible) {
