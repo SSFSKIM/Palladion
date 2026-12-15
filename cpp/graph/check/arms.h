@@ -134,10 +134,12 @@ struct Recycled {
   std::vector<std::uint8_t> picture;                  // the output root's bytes, from the last attempt
   std::vector<Recycling> recycling;                   // per attempt: the frame unit's
   std::vector<std::optional<std::uint32_t>> cutoffs;  // per attempt: the frame unit's cutoff
+  std::vector<std::uint32_t> joined;                  // per attempt: the frame unit's runs of two or more stages
 };
 Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, const RecycleHook& hook = {});
 /// Every gpu_subset() cell of the device's class (recycle_cells.h), its overflow at the view of its step, run recycled
 /// (declared) and staged (not): each attempt of the recycled run recycles every view in one group, declining nothing;
+/// a banded cell joins the two regional posts into a run and a whole one joins no stages;
 /// the staged run recycles none; an overflow cell is retried once; and, where the device runs kernels (Exec::kernels),
 /// the two pictures are equal, byte for byte. With
 /// `force_off` the recycled run's world declares nothing: the arm's negative control, which must fail.

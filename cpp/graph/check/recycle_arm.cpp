@@ -220,6 +220,9 @@ Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, co
       if (u.kind == Unit::Kind::Frame) {
         out.recycling.push_back(u.recycling);
         out.cutoffs.push_back(cut);
+        std::uint32_t joined = 0;
+        for (const RunSite& x : u.runs) joined += x.works.size() > 1;
+        out.joined.push_back(joined);
         if (!cut) {
           std::lock_guard<std::mutex> l(taken->m);
           out.picture.clear();
@@ -264,6 +267,13 @@ void recycle_arm(const Exec& base, const RecycleHook& hook, bool force_off) {
     }
     for (std::size_t k = 0; k < b.recycling.size(); ++k)
       EXPECT_EQ(b.recycling[k].views, 0u) << where << ", attempt " << k << ": the staged run recycled";
+    // Banded, the two g.rpost nodes are one run; whole (band_bytes 0), no run joins two stages (the time rule may still
+    // cut a regional stage into a run of one, RunSite::kAlone).
+    for (const Recycled* x : {&a, &b})
+      for (std::size_t k = 0; k < x->joined.size(); ++k) {
+        if (g.cell.banded) EXPECT_GT(x->joined[k], 0u) << where << ", attempt " << k << ": the posts are not one run";
+        else EXPECT_EQ(x->joined[k], 0u) << where << ", attempt " << k << ": a whole cell joins stages into a run";
+      }
     ASSERT_EQ(a.picture.size(), std::size_t(kRecycleW) * kRecycleH * 16) << where;
     ASSERT_EQ(b.picture.size(), a.picture.size()) << where;
     if (!base.kernels) continue;  // the trace device runs no kernel: its bytes are whatever its memory held

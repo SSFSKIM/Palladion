@@ -945,7 +945,12 @@ Compared compare(const Cell& c, const std::function<void(InstanceContext&)>& adj
                 view_slots(u, p).size() == 5;
   EXPECT_TRUE(out.applied) << u.recycling.views << " views: " << u.recycling.declined;
   EXPECT_EQ(u.recycling.declined.find(kStall), std::string::npos);
-  if (c.banded) EXPECT_FALSE(u.runs.empty()) << "band_bytes makes a run of the two rv.post nodes";
+  // Banded, the two rv.post nodes are one run; whole (band_bytes 0), no run joins two stages (the time rule may still
+  // cut a regional stage into a run of one, RunSite::kAlone).
+  std::uint32_t joined = 0;
+  for (const RunSite& x : u.runs) joined += x.works.size() > 1;
+  if (c.banded) EXPECT_GT(joined, 0u) << "band_bytes makes a run of the two rv.post nodes";
+  else EXPECT_EQ(joined, 0u) << "a whole cell joins stages into a run";
   EXPECT_TRUE(ordered_views(*m->in.instance, p, c.steps, c.accumulate));
   out.cut_view = render_chunks(*m->in.instance, p.nodes[fold_node(p, c.steps)].wiring[0][0].node) > 1;
   EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
