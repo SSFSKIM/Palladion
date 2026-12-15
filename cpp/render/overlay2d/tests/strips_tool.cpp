@@ -18,11 +18,22 @@
 // with its frame, and the heaviest single group (its list, index, commands and data words, estimated alone), the most
 // chunks a frame's sections take, and the frames' total commands and data words (least and most).
 //
+// With --sweep-depth <log>, pld-overlay2d-sweep's timed lines (Overlay2dSweep.Timed) are read back: each chunk's frame
+// is rebuilt from its pattern, n, size and width (sweep_patterns.h, the sweep's own frames) and its strips built as the
+// node builds them; the chunk's group range [begin, end) is recounted per list, and a line whose recount differs from
+// its logged groups, commands or data words is refused (exit 1). Each line is printed again with what a depth term
+// reads appended: per list the heaviest group's and the heaviest tile's commands and data words (the fields a later
+// sweep logs itself), the chunk's deepest thread (its heaviest tile's commands, and data words x 64 / wide_w) and the
+// frame's (overlay2d.depth_thread_*).
+//
 // With --pdl, the frames are D20's descriptions of a PDL capture (W-math: wmath.h), one shutter step, at each render
 // scale (1: 1080p, 2: 4K for W-math); its line names the capture only as "pdl", never its path, and prints nothing
 // derived from it beyond the counts.
 #include <chrono>
 #include <cstdio>
+#include <fstream>
+#include <map>
+#include <optional>
 #include <cstdlib>
 #include <memory>
 #include <set>
@@ -34,6 +45,7 @@
 #include "finest.h"
 #include "palladion/graph/registry.h"
 #include "strips_compare.h"
+#include "sweep_patterns.h"
 #include "wmath.h"
 
 using namespace palladion;
@@ -163,6 +175,140 @@ struct Estimate {
   }
 };
 
+/// A field of one of the sweep's JSON lines (its own fixed form: `"key": value` with no nesting before it), raw: a
+/// string's contents, or a number's digits.
+std::optional<std::string> field(const std::string& line, const std::string& key) {
+  const std::string at = "\"" + key + "\": ";
+  const std::size_t p = line.find(at);
+  if (p == std::string::npos) return std::nullopt;
+  std::size_t b = p + at.size();
+  if (b < line.size() && line[b] == '"') {
+    const std::size_t e = line.find('"', b + 1);
+    if (e == std::string::npos) return std::nullopt;
+    return line.substr(b + 1, e - b - 1);
+  }
+  std::size_t e = b;
+  while (e < line.size() && line[e] != ',' && line[e] != '}') ++e;
+  return line.substr(b, e - b);
+}
+std::optional<std::uint64_t> number(const std::string& line, const std::string& key) {
+  const auto v = field(line, key);
+  if (!v || v->empty() || v->find_first_not_of("0123456789") != std::string::npos) return std::nullopt;
+  return std::stoull(*v);
+}
+
+/// The chunk's deepest thread over a list range: its heaviest tile's commands, and data words x tiles a group.
+struct Thread {
+  std::uint64_t commands = 0, data_words = 0;
+};
+
+int sweep_depth(const std::string& log, tier0::StripBuilder& builder) {
+  std::ifstream in(log);
+  if (!in) {
+    std::printf("{\"sweep_depth\": \"refused\", \"error\": \"the log does not open\"}\n");
+    return 1;
+  }
+  const overlay2d::Resources none = [](const ir::Hash&) { return std::span<const std::uint8_t>{}; };
+  struct Built {
+    tier0::StripBuffer strips;
+    overlay2d::Work work;
+    std::string error;
+  };
+  std::map<std::string, Built> built;  // per frame: pattern, n, size and width
+  std::uint64_t lines = 0, refused = 0;
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.rfind("{\"sweep\": \"timed\"", 0) != 0) continue;
+    ++lines;
+    const auto kind = field(line, "pattern"), size = field(line, "size");
+    const auto n = number(line, "n"), wide = number(line, "width"), begin = number(line, "begin"),
+               end = number(line, "end");
+    const std::size_t x = size ? size->find('x') : std::string::npos;
+    const auto refuse = [&](const std::string& why) {
+      ++refused;
+      std::printf("{\"sweep_depth\": \"refused\", \"line\": %llu, \"error\": \"%s\"}\n", (unsigned long long)lines,
+                  why.c_str());
+    };
+    if (!kind || !n || !wide || !begin || !end || x == std::string::npos) {
+      refuse("a line without pattern, n, size, width, begin and end");
+      continue;
+    }
+    const int w = std::stoi(size->substr(0, x)), h = std::stoi(size->substr(x + 1));
+    const std::string key = *kind + " " + std::to_string(*n) + " " + *size + " w" + std::to_string(*wide);
+    auto it = built.find(key);
+    if (it == built.end()) {
+      Built b;
+      try {
+        const auto d = overlay2d::test::pattern(*kind, std::uint32_t(*n), std::uint32_t(w), std::uint32_t(h));
+        overlay2d::StepList list;
+        overlay2d::PathCache cache;
+        overlay2d::display_list(*d->overlay[0], 0, d->view->frame_size, w, h, none, cache, tier0::kFlattenTolerance,
+                                list);
+        tier0::Config cfg;
+        cfg.wide_w = int(*wide);
+        builder.build(list.list, cfg, b.strips);
+        b.work = overlay2d::work_of(b.strips);
+      } catch (const std::exception& e) {
+        b.error = e.what();
+      }
+      it = built.emplace(key, std::move(b)).first;
+    }
+    const Built& b = it->second;
+    if (!b.error.empty()) {
+      refuse(key + ": " + b.error);
+      continue;
+    }
+    overlay2d::ListWork group[2], tile[2];
+    Thread thread;
+    for (const overlay2d::ListRange& lr : overlay2d::chunk_ranges(b.work, *begin, *end)) {
+      group[lr.complex] = overlay2d::range_work(b.strips, lr, b.work.tiles_per_group);
+      tile[lr.complex] = overlay2d::range_work(b.strips, lr, 1);
+      thread.commands = std::max(thread.commands, tile[lr.complex].worst_commands);
+      thread.data_words = std::max(thread.data_words, tile[lr.complex].worst_data_words * b.work.tiles_per_group);
+    }
+    const char* lists[2] = {"simple", "complex"};
+    std::string mismatch;
+    for (int c = 0; c < 2; ++c) {
+      const std::string l = lists[c];
+      if (number(line, l + "_groups") != std::optional<std::uint64_t>(group[c].groups) ||
+          number(line, l + "_commands") != std::optional<std::uint64_t>(group[c].commands) ||
+          number(line, l + "_data_words") != std::optional<std::uint64_t>(group[c].data_words))
+        mismatch += (mismatch.empty() ? "" : ", ") + l;
+    }
+    if (!mismatch.empty()) {
+      refuse(key + " [" + std::to_string(*begin) + ", " + std::to_string(*end) + "): the recount differs (" + mismatch +
+             ")");
+      continue;
+    }
+    char extra[1024];
+    std::snprintf(extra, sizeof extra,
+                  ", \"simple_worst_group_commands\": %llu, \"simple_worst_group_data_words\": %llu, "
+                  "\"complex_worst_group_commands\": %llu, \"complex_worst_group_data_words\": %llu, "
+                  "\"simple_worst_tile_commands\": %llu, \"simple_worst_tile_data_words\": %llu, "
+                  "\"complex_worst_tile_commands\": %llu, \"complex_worst_tile_data_words\": %llu, "
+                  "\"thread_commands\": %llu, \"thread_data_words\": %llu, "
+                  "\"frame_thread_commands\": %llu, \"frame_thread_data_words\": %llu}",
+                  (unsigned long long)group[0].worst_commands, (unsigned long long)group[0].worst_data_words,
+                  (unsigned long long)group[1].worst_commands, (unsigned long long)group[1].worst_data_words,
+                  (unsigned long long)tile[0].worst_commands, (unsigned long long)tile[0].worst_data_words,
+                  (unsigned long long)tile[1].worst_commands, (unsigned long long)tile[1].worst_data_words,
+                  (unsigned long long)thread.commands, (unsigned long long)thread.data_words,
+                  (unsigned long long)b.work.thread_commands, (unsigned long long)b.work.thread_data_words);
+    // A later sweep's line already carries the worst_* fields: its own are kept, and only the depths are appended.
+    std::string out = line.substr(0, line.rfind('}'));
+    if (field(line, "simple_worst_group_commands")) {
+      const std::string e = extra;
+      out += e.substr(e.find(", \"thread_commands\""));
+    } else {
+      out += extra;
+    }
+    std::printf("%s\n", out.c_str());
+  }
+  std::printf("{\"sweep_depth\": \"summary\", \"lines\": %llu, \"frames\": %zu, \"refused\": %llu}\n",
+              (unsigned long long)lines, built.size(), (unsigned long long)refused);
+  return lines && !refused ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -174,6 +320,7 @@ int main(int argc, char** argv) {
   std::string pdl;
   std::vector<std::uint32_t> scales{1, 2};
   bool estimate = false;
+  std::string sweep_log;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     const auto value = [&]() -> std::string {
@@ -181,6 +328,7 @@ int main(int argc, char** argv) {
       return argv[++i];
     };
     if (a == "--estimate") estimate = true;
+    else if (a == "--sweep-depth") sweep_log = value();
     else if (a == "--steps") steps = list(value());
     else if (a == "--widths") widths = list(value());
     else if (a == "--pdl") pdl = value();
@@ -202,6 +350,11 @@ int main(int argc, char** argv) {
       last = std::stoll(v.substr(c + 1));
     } else if (!a.empty() && a[0] == '-') usage(("unknown flag " + a).c_str());
     else packages.push_back(a);
+  }
+  if (!sweep_log.empty()) {
+    tier0::ThreadPool pool(0);
+    tier0::StripBuilder builder(pool);
+    return sweep_depth(sweep_log, builder);
   }
   if (packages.empty() && pdl.empty()) usage("no package");
   tier0::ThreadPool pool(0);

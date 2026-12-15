@@ -1,0 +1,95 @@
+// The sweep's synthetic frames (pld-overlay2d-sweep's patterns; its header says what each varies), shared with
+// pld-overlay2d-strips --sweep-depth, which rebuilds a logged chunk's strips from the same frame.
+#pragma once
+#include <algorithm>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "fixtures.h"
+
+namespace palladion::render::overlay2d::test {
+
+/// `crossing`'s shift of layer i, in eighths of a pixel: 0 for the first pair (rows, then columns), then 1, 2, 3 in
+/// turn. Never 4 or more: a stripe shifted by 4 / 8 covers the complement of the first pair's halves (and from 5 / 8
+/// wraps into the next pixel, which the top and left edges lack), and one shifted by 0 again repeats them; neither
+/// cuts a fragment the first three layers left (a merge changes colours only, never a fragment's samples).
+inline std::uint32_t crossing_shift(std::uint32_t i) { return i < 2 ? 0 : 1 + (i / 2 - 1) % 3; }
+
+/// The synthetic frames (the header's patterns), at `height` pixels (stripes follow the pixel rows).
+inline std::shared_ptr<const scene::FrameDescription> pattern(const std::string& kind, std::uint32_t n,
+                                                              std::uint32_t width, std::uint32_t height) {
+  const float fw = 8.f, fh = 4.5f, px = fh / float(height), pxw = fw / float(width);  // view()'s frame: 8 x 4.5
+  // Half-pixel stripes on pixel rows [r0, r1) (or columns, `vertical`, over the top `rows` pixel rows), each shifted by
+  // `shift` of a pixel.
+  const auto stripes_of = [&](std::uint32_t r0, std::uint32_t r1, bool vertical, float shift, std::uint32_t rows = 0) {
+    std::vector<std::uint8_t> verbs;
+    std::vector<scene::Vec2> points;
+    for (std::uint32_t r = r0; r < r1; ++r) {
+      verbs.insert(verbs.end(), {M, L, L, L, Z});
+      if (vertical) {
+        const float left = -fw / 2 + (float(r) + shift) * pxw, right = left + 0.5f * pxw;
+        const float bottom = fh / 2 - float(rows) * px;
+        points.insert(points.end(), {{left, bottom}, {right, bottom}, {right, fh}, {left, fh}});
+      } else {
+        const float top = fh / 2 - (float(r) + shift) * px, bottom = top - 0.5f * px;
+        points.insert(points.end(), {{-fw, bottom}, {fw, bottom}, {fw, top}, {-fw, top}});
+      }
+    }
+    return scene::make_path32(verbs, points);
+  };
+  const scene::Affine2 id{1, 0, 0, 1, 0, 0};  // a default Affine2 is all zeros: every path would collapse to a point
+  std::vector<Draw2> draws;
+  if (kind == "dot") {
+    const float x0 = -fw / 2, y0 = fh / 2;
+    const auto dot = scene::make_path32({M, L, L, L, Z}, {{x0, y0 - px}, {x0 + px, y0 - px}, {x0 + px, y0}, {x0, y0}});
+    draws.push_back(fill(dot, id, {0.2f, 0.5f, 0.8f, 1.f}, 1, 10));
+  } else if (kind == "solid") {
+    const auto full = scene::make_path32({M, L, L, L, Z}, {{-fw, -fh}, {fw, -fh}, {fw, fh}, {-fw, fh}});
+    for (std::uint32_t i = 0; i < n; ++i) draws.push_back(fill(full, id, {0.2f, 0.5f, 0.8f, 0.3f}, 1, 10 + i));
+  } else if (kind == "stripes") {
+    const auto stripes = stripes_of(0, height, false, 0.f);
+    for (std::uint32_t i = 0; i < n; ++i) draws.push_back(fill(stripes, id, {0.8f, 0.4f, 0.2f, 0.3f}, 1, 10 + i));
+  } else if (kind == "mixed") {
+    // Stripes over the top two fifths (the complex list at n >= 8), translucent fills over the rest (the simple list):
+    // a chunk across the lists' boundary records both lists' dispatches in one bracket, as production's node does.
+    const std::uint32_t split = height * 2 / 5;
+    const auto stripes = stripes_of(0, split, false, 0.f);
+    const float y = fh / 2 - float(split) * px;
+    const auto rest = scene::make_path32({M, L, L, L, Z}, {{-fw, -fh}, {fw, -fh}, {fw, y}, {-fw, y}});
+    for (std::uint32_t i = 0; i < n; ++i) {
+      draws.push_back(fill(stripes, id, {0.8f, 0.4f, 0.2f, 0.3f}, 1, 10 + 2 * i));
+      draws.push_back(fill(rest, id, {0.2f, 0.5f, 0.8f, 0.3f}, 1, 11 + 2 * i));
+    }
+  } else if (kind == "crossing") {
+    // Over the top fifth of the frame (the rest empty: the band holds the heaviest groups, at a fifth of the strip
+    // building), layers alternate rows (even i) and columns (odd i) of half-pixel stripes, shifted by crossing_shift(i)
+    // eighths of a pixel (0 for the first pair, then 1, 2, 3 in turn). Every 4 x 4 tile of the band holds edges of
+    // every layer, so it is complex and each layer reaches each pixel as a 64-sample MASK (strips.h); a translucent
+    // MASK goes through Fragments::applyMask's non-opaque path (tier0_resolve_common.slang:162-186). The pattern
+    // (pattern.h) puts one sample in each cell of an 8 x 8 grid, sample k in row k, so a row stripe shifted by j / 8
+    // covers grid rows j..j+3 (j <= 3: no wrap) and a column stripe grid columns j..j+3. Layer 0 (rows 0-3) cuts the
+    // one fragment: split (:169-171 the cut test, :174 the free-slot search), two fragments. Layer 1 (columns 0-3) cuts
+    // both: four, the grid's quadrants. Layer 2 (rows 1-4) cuts all four (rows 1-3 of the top ones, row 4 of the bottom
+    // ones): the first two take the last free slots (KF = 6, :34), the other two find none and merge (:183-184, the
+    // sample-weighted mean). A translucent layer never frees a fragment (a split keeps outM, :180-182) and a merge
+    // changes only a colour, so from layer 2 on every fragment a layer cuts merges, and every later layer (rows or
+    // columns 1-4, 2-5, 3-6) cuts one: 6 of the 8 layers merge at n = 8, 30 of 32 at n = 32, each at stripes' command
+    // and data-word counts (Overlay2dSweep.CrossingMergesFromItsThirdLayer checks it on the sample pattern).
+    const std::uint32_t band = std::max<std::uint32_t>(4, height / 5);
+    std::vector<std::shared_ptr<const scene::Path32>> rows(8), cols(8);
+    for (std::uint32_t i = 0; i < n; ++i) {
+      const std::uint32_t j = crossing_shift(i);
+      auto& p = i % 2 ? cols[j] : rows[j];
+      if (!p) p = i % 2 ? stripes_of(0, width, true, float(j) / 8.f, band) : stripes_of(0, band, false, float(j) / 8.f);
+      draws.push_back(fill(p, id, {0.3f + 0.02f * float(i % 16), 0.4f, 0.6f, 0.3f}, 1, 10 + i));
+    }
+  }
+  scene::DescriptionBuilder b;
+  b.view(view());
+  b.overlay_step(std::move(draws));
+  return b.finish();
+}
+
+}  // namespace palladion::render::overlay2d::test
