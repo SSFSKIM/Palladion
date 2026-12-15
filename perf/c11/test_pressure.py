@@ -100,3 +100,34 @@ def test_repeat_is_a_control_not_an_extra_validation_sample():
     assert report["pools"]["tail128"]["total_4k"] == 72
     assert report["prediction"]["tail128"]["predicted_total"] == pytest.approx(42820 * 148 / 30639)
     assert report["prediction"]["tail128"]["absolute_error_over_demand"] > 1
+
+
+def test_summary_only_forecast_still_supports_burst_analysis(tmp_path):
+    import json
+    from perf.c11.pressure import pressure, transfer
+
+    job = "n4-view3d-forecast"
+    node = dict(job=job, host="mac", status="pass")
+    summary = dict(nodes=[node], dirty=False, changed_during_run=False, gate_errors=[], commit="a"*40)
+    (tmp_path / "summary.json").write_text(json.dumps(summary))
+    folder = tmp_path / "mac" / job
+    folder.mkdir(parents=True)
+    lines = []
+    for first in (217, 117):
+        for r in range(2):
+            for a in range(2):
+                arm = f"recycle={r} aware={a}"
+                for j in range(100):
+                    lines.append(f"forecast frame={first+j} {arm} lag={4 if j >= 4 else 0} "
+                                 "retries=0 triangles=24 initial=40 charge=40 demand=8,1,0,0,0,0,")
+                lines.append(f"forecast final first={first} frames=100 {arm} lag=4 cold_retries=0 "
+                             "warm_retries=0 retries=0 overflow_frames=0 views=800 needed=800 "
+                             "triangles=2400 peak_frame_charge=40 mean_initial=40")
+    log = folder / "log.txt"
+    log.write_text("\n".join(lines))
+    assert pressure(tmp_path, "mac")["phases"][0]["pools"]["nodes"]["active"] == 100
+    with pytest.raises(ValueError, match="missing accepted"):
+        transfer(tmp_path, tmp_path)
+    log.write_text(log.read_text() + "\naccepted frame=217 steps=" + "8,1,0,0,0,0,;" * 8)
+    with pytest.raises(ValueError, match="missing accepted"):
+        pressure(tmp_path, "mac")

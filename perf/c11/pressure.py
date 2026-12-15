@@ -57,7 +57,7 @@ def _phase(first, n, frames, totals):
     return dict(first=first, positions=n, pools=pools, comparisons=comparisons)
 
 
-def _read(root, host):
+def _read(root, host, *, require_steps=True):
     summary = json.loads((root / "summary.json").read_text())
     cases = {"n4-view3d-forecast": (320, 180, [(217, 100), (117, 100)]),
              "n4-view3d-capacity": (3840, 2160, [(195, 16)])}
@@ -85,7 +85,8 @@ def _read(root, host):
     if (set(frames) != {i for f, count in phases for i in range(f, f+count)}
             or set(totals) != {(f, arm) for f, _ in phases for arm in ARMS}):
         raise ValueError("unexpected or incomplete gate range")
-    reports = accepted(log, frames)
+    # Earlier forecast runs recorded only maxima. Never accept a partial set of steps.
+    reports = accepted(log, frames) if require_steps or 'accepted frame=' in log else None
     return reports, log, dict(provenance="mechanism counts only", job=job, commit=summary["commit"], host=host,
                 extent=[w, h], execution="serial, lag four", independent_scenes=1,
                 phases=[_phase(first, count, frames, totals) for first, count in phases])
@@ -122,7 +123,7 @@ def accepted(log, frames):
 
 
 def pressure(root, host):
-    return _read(root, host)[2]
+    return _read(root, host, require_steps=False)[2]
 
 
 def transfer_counts(small, large):
