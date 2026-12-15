@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <functional>
 #include <map>
 #include <set>
@@ -393,7 +394,9 @@ std::unique_ptr<Made> make(const RWorld& w, const Shape& sh,
 // run and per slot, or, carried, with what the frame held; a lifetime fill writes its pattern. A pass computes, per
 // pixel of the rectangle or chunk it covers, each word it writes from its node, template, repetition and the words it
 // reads at that pixel (the words it writes, too, where its template reads them), so a read of a word no pass of the
-// right lifetime wrote changes the result. The fold keeps a count of the steps folded into each pixel: its accumulator's
+// right lifetime wrote changes the result; as the real kinds do, only an ids write reads ids (a picture does not
+// depend on the ids its pass reads beside it). The frame holds, after a run, what a retry may carry of it: the slots
+// it keeps, written before its cutoff. The fold keeps a count of the steps folded into each pixel: its accumulator's
 // fourth word, carried into the picture's second. Nothing depends on the chunk, band or list a pass is in, so a
 // recycled order and the staged one give equal words exactly when they read equal words.
 using Words = std::vector<std::uint32_t>;
@@ -406,6 +409,7 @@ std::uint32_t mixw(std::uint32_t h, std::uint32_t v) {
 
 struct Model {
   std::map<std::uint32_t, Words> frame;  // by slot key: what the frame holds after the last run (a retry's carry)
+  std::map<std::uint32_t, Words> held;   // by slot key: every slot's words after the last run (to inspect)
   std::uint32_t runs = 0;
   std::map<std::uint32_t, std::uint64_t> folded;  // per fold step: the pixels it folded, over every run
   Words result;                                   // the output root's words after the last run
@@ -418,7 +422,7 @@ struct Model {
     return d.bytes >= 4 * px ? 1 : 0;
   }
 
-  /// Runs unit `ui` of `in`, its segments before `upto` (all by default).
+  /// Runs unit `ui` of `in`, its segments before `upto` (all by default; else `upto` is one past its cutoff).
   void execute(const Instance& in, std::uint32_t ui, std::uint32_t upto = ~0u) {
     const Unit& u = in.units[ui];
     const gpu::PassGraph& g = u.graph;
@@ -463,31 +467,37 @@ struct Model {
         std::uint32_t slot, per;
         bool reads, writes;
         std::uint32_t use;  // its template use
+        bool ids;           // a node's ids
       };
       std::vector<Slot> slots;
       for (std::uint32_t t = 0; t < tmpl.uses.size(); ++t) {
         const UseTemplate& ut = tmpl.uses[t];
         const gpu::Access acc = ut.accumulate ? (site.repetition ? RW : W) : ut.access;
+        const bool ids = (ut.slot.space == SlotRef::Space::Input && ut.slot.product == Port::Ids) ||
+                         (ut.slot.space == SlotRef::Space::Output && ut.slot.index == std::uint32_t(Port::Ids));
         for (std::uint32_t k : site.uses[t]) {
           const std::uint32_t s = g.uses[pd.firstUse + k].slot;
-          slots.push_back({s, per_pixel(g.slots[s], px), acc != W, acc != R, t});
+          slots.push_back({s, per_pixel(g.slots[s], px), acc != W, acc != R, t, ids});
         }
       }
       const bool fold = work.implementation == "rv.fold" || work.implementation == "rv.fold.acc";
       if (fold) folded[work.implementation == "rv.fold" ? site.tmpl : site.repetition] += p1 - p0;
       for (std::uint64_t p = p0; p < p1; ++p) {
-        std::uint32_t h = mixw(mixw(mixw(0x5EEDu, work.node), site.tmpl), site.repetition);
+        std::uint32_t h = mixw(mixw(mixw(0x5EEDu, work.node), site.tmpl), site.repetition), hi = h;  // hi: an ids write's
         std::uint32_t count = 0;  // the fold's: the steps folded so far into this pixel
         for (const Slot& x : slots) {
           if (!x.reads) continue;
-          for (std::uint32_t w = 0; w < x.per; ++w) h = mixw(h, mem[x.slot][p * x.per + w]);
+          for (std::uint32_t w = 0; w < x.per; ++w) {
+            if (!x.ids) h = mixw(h, mem[x.slot][p * x.per + w]);
+            hi = mixw(hi, mem[x.slot][p * x.per + w]);
+          }
           if (fold && x.per == 4 && x.writes) count = mem[x.slot][p * 4 + 3];  // the accumulator, updated
           if (fold && x.per == 2 && x.writes) count = mem[x.slot][p * 2 + 1];  // rv.fold.acc's picture, updated
         }
         for (const Slot& x : slots) {
           if (!x.writes) continue;
           for (std::uint32_t w = 0; w < x.per; ++w) {
-            std::uint32_t v = mixw(mixw(h, x.use), w);
+            std::uint32_t v = mixw(mixw(x.ids ? hi : h, x.use), w);
             if (fold && x.per == 4 && w == 3) v = count + 1;
             if (fold && x.per == 2 && w == 1) {
               // The picture's second word: the accumulator's count (rv.fold's last step), or its own (rv.fold.acc).
@@ -500,7 +510,12 @@ struct Model {
         }
       }
     }
-    for (std::uint32_t s = 0; s < g.slots.size(); ++s) frame[g.slots[s].key] = mem[s];
+    frame.clear();
+    held.clear();
+    for (std::uint32_t s = 0; s < g.slots.size(); ++s) held[g.slots[s].key] = mem[s];
+    for (std::uint32_t s = 0; s < g.slots.size(); ++s)
+      if (g.slots[s].kept && (upto >= g.segments.size() || u.slots[s].last_segment < std::int32_t(upto) - 1))
+        frame[g.slots[s].key] = mem[s];
     result.clear();
     for (std::uint32_t s = 0; s < g.slots.size(); ++s)
       if (u.slots[s].role == SlotSite::Role::Product && g.slots[s].memory == gpu::Memory::Readback &&
@@ -798,7 +813,7 @@ std::vector<std::uint32_t> fold_counts(const Model& m, const Instance& in, const
   const std::uint32_t q = *p.nodes[fold_node(p, steps)].main;
   for (std::uint32_t s = 0; s < u.slots.size(); ++s)
     if (u.slots[s].role == SlotSite::Role::Product && u.slots[s].index == q && !u.slots[s].shadow) {
-      const Words& w = m.frame.at(u.graph.slots[s].key);
+      const Words& w = m.held.at(u.graph.slots[s].key);
       std::vector<std::uint32_t> out(w.size() / 2);
       for (std::size_t i = 0; i < out.size(); ++i) out[i] = w[2 * i + 1];
       return out;
@@ -999,9 +1014,26 @@ struct Replayed {
   std::uint32_t carried_views = 0, carried_own = 0, kept_views = 0, views = 0, judged = 0;
   std::string declined;
   bool ok = false;
+  // With `ids` (an ids root on the fold, the opening pick): the pick's words, first fit and after the retry; whether the
+  // first fit wrote it in a segment before the overflow's, and whether the retry carries it; and the retry's works of
+  // step 0's view: whether its main work writes ids, and how many shadow productions it has.
+  std::vector<std::uint32_t> pick_fit, pick_replayed;
+  bool pick_before = false, pick_carried = false, view0_ids = false;
+  std::uint32_t view0_shadows = 0;
 };
+
+/// The segment of unit `u` pass `pi` is in.
+std::uint32_t segment_of(const Unit& u, std::uint32_t pi) {
+  for (std::uint32_t sg = 0; sg < u.graph.segments.size(); ++sg) {
+    const gpu::SegmentDecl& d = u.graph.segments[sg];
+    for (std::uint32_t l = d.firstList; l < d.firstList + d.listCount; ++l)
+      if (pi >= u.graph.lists[l].firstPass && pi < u.graph.lists[l].firstPass + u.graph.lists[l].passCount) return sg;
+  }
+  return ~0u;
+}
+
 Replayed replay(DeviceClass cls, std::uint32_t steps, std::uint32_t k, bool banded, bool stream, std::uint64_t ns,
-                bool cut) {
+                bool cut, bool ids = false, int k2 = -1) {
   Replayed out;
   Options o;
   o.judged = true;
@@ -1012,6 +1044,7 @@ Replayed replay(DeviceClass cls, std::uint32_t steps, std::uint32_t k, bool band
   sh.steps = steps;
   sh.sep = true;
   sh.posts = 2;
+  sh.ids = ids;
   std::vector<std::pair<std::string, std::uint64_t>> tuning{{"lists_per_frame", 2}, {"stream_steps", stream}};
   if (banded) tuning.push_back({"band_bytes", 1 << 14});
   if (ns) tuning.push_back({"dispatch_ns", ns});
@@ -1025,33 +1058,67 @@ Replayed replay(DeviceClass cls, std::uint32_t steps, std::uint32_t k, bool band
   out.declined = u.recycling.declined;
   out.judged = std::uint32_t(u.judged.size());
   for (std::uint32_t s = 0; s < u.slots.size(); ++s) out.kept_views += is_view_product(u, p, s) && u.graph.slots[s].kept;
+  // The pick's slot of a unit (its one piece), or none.
+  const std::uint32_t fold = fold_node(p, steps);
+  const auto pick_slot = [&](const Unit& x) {
+    for (std::uint32_t s = 0; s < x.slots.size(); ++s)
+      if (ids && x.slots[s].role == SlotSite::Role::Product && !x.slots[s].shadow && x.slots[s].index == *p.nodes[fold].ids)
+        return s;
+    return ~0u;
+  };
   {
     Model fit;
     fit.execute(first, std::uint32_t(first.units.size() - 1));
     out.fit = fit.result;
+    if (const std::uint32_t s = pick_slot(u); s != ~0u) out.pick_fit = fit.frame[u.graph.slots[s].key];
   }
-  // The overflow: view k's judged point reports a demand past the store's first size.
-  const std::uint32_t view = p.nodes[fold_node(p, steps)].wiring[0][k].node;
-  const JudgedSegment* at = nullptr;
-  for (const JudgedSegment& j : u.judged)
-    if (first.works[j.work].node == view) at = &j;
-  EXPECT_TRUE(at);
-  if (!at) return out;
+  // The overflows: in attempt a, view over[a]'s judged point reports a demand past its store's size, and a retry
+  // follows (each kept while the runner's recordings name it); the last attempt runs with none injected.
+  std::vector<std::uint32_t> over{k};
+  if (k2 >= 0) over.push_back(std::uint32_t(k2));
   const std::uint64_t px = std::uint64_t(w.width) * w.height;
   const std::uint32_t demand = std::uint32_t(px / 16 + 100);
   Runner run(*w.td);
-  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
-    if (seg == at->segment) run.words(rec, at->readbacks[0], gpu::BumpCounterWords{demand, 0, 0, 0});
-  };
-  std::string e;
-  const std::vector<UnitOutcome> outcomes = run.run(first, m->ctx, &e);
-  EXPECT_FALSE(outcomes.empty()) << e;
-  if (outcomes.empty()) return out;
-  EXPECT_EQ(cutoff(outcomes.back()), std::optional<std::uint32_t>(at->segment));
-  const Instantiated rt = retry(first, outcomes, m->ctx);
-  EXPECT_TRUE(rt.instance) << rt.error;
-  if (!rt.instance) return out;
-  const Unit& r = frame_unit(*rt.instance);
+  std::deque<Instantiated> made;
+  std::vector<std::uint32_t> cutoffs;  // per overflowed attempt: the segment its overflow cut it at
+  const Instance* cur = &first;
+  for (std::uint32_t a = 0; a < over.size(); ++a) {
+    const Unit& cu = frame_unit(*cur);
+    const std::uint32_t view = p.nodes[fold].wiring[0][over[a]].node;
+    const JudgedSegment* at = nullptr;
+    for (const JudgedSegment& j : cu.judged)
+      if (cur->works[j.work].node == view) at = &j;
+    EXPECT_TRUE(at) << "attempt " << a;
+    if (!at) return out;
+    run.before = [&run, at, demand](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+      if (seg == at->segment) run.words(rec, at->readbacks[0], gpu::BumpCounterWords{demand, 0, 0, 0});
+    };
+    std::string e;
+    const std::vector<UnitOutcome> outcomes = run.run(*cur, m->ctx, &e);
+    EXPECT_FALSE(outcomes.empty()) << e;
+    if (outcomes.empty()) return out;
+    EXPECT_EQ(cutoff(outcomes.back()), std::optional<std::uint32_t>(at->segment)) << "attempt " << a;
+    cutoffs.push_back(at->segment);
+    if (a == 0)
+      if (const std::uint32_t s = pick_slot(u); s != ~0u)
+        for (std::uint32_t pi = 0; pi < u.graph.passes.size(); ++pi)
+          for (std::uint32_t i = u.graph.passes[pi].firstUse; i < u.graph.passes[pi].firstUse + u.graph.passes[pi].useCount; ++i)
+            if (u.graph.uses[i].slot == s && u.graph.uses[i].access != gpu::Access::Read)
+              out.pick_before = segment_of(u, pi) < at->segment;
+    made.push_back(retry(*cur, outcomes, m->ctx));
+    EXPECT_TRUE(made.back().instance) << "attempt " << a << ": " << made.back().error;
+    if (!made.back().instance) return out;
+    cur = &*made.back().instance;
+  }
+  const Instance& last = *cur;
+  const Unit& r = frame_unit(last);
+  if (const std::uint32_t s = pick_slot(r); s != ~0u) out.pick_carried = r.graph.slots[s].carried;
+  const std::uint32_t view0 = p.nodes[fold].wiring[0][0].node;
+  for (const Work& x : last.works)
+    if (x.node == view0) {
+      if (x.shadow) ++out.view0_shadows;
+      else out.view0_ids = x.ids;
+    }
   EXPECT_EQ(r.recycling.views, steps) << r.recycling.declined;
   EXPECT_EQ(r.recycling.declined.find(kStall), std::string::npos);
   for (std::uint32_t s = 0; s < r.slots.size(); ++s) {
@@ -1059,12 +1126,12 @@ Replayed replay(DeviceClass cls, std::uint32_t steps, std::uint32_t k, bool band
     out.carried_views += is_view_product(r, p, s);
     out.carried_own += r.slots[s].role == SlotSite::Role::Own;
   }
-  EXPECT_TRUE(ordered_views(*rt.instance, p, steps, false));
-  // The retry on the trace device, on the frame it continues, with no overflow injected: every unit must complete and
-  // fit, so the replay's bytes below are those of a replay that ran.
+  EXPECT_TRUE(ordered_views(last, p, steps, false));
+  // The last retry on the trace device, on the frame it continues, with no overflow injected: every unit must complete
+  // and fit, so the replay's bytes below are those of a replay that ran.
   run.before = nullptr;
   std::string e2;
-  const std::vector<UnitOutcome> again = run.run(*rt.instance, m->ctx, &e2);
+  const std::vector<UnitOutcome> again = run.run(last, m->ctx, &e2);
   EXPECT_FALSE(again.empty()) << e2;
   run.release();
   bool completed = !again.empty();
@@ -1072,10 +1139,14 @@ Replayed replay(DeviceClass cls, std::uint32_t steps, std::uint32_t k, bool band
   EXPECT_TRUE(completed) << "the replay was cut off on the trace device";
   if (!completed) return out;
   Model model;
-  model.execute(first, std::uint32_t(first.units.size() - 1), at->segment + 1);
-  model.execute(*rt.instance, std::uint32_t(rt.instance->units.size() - 1));
+  for (std::uint32_t a = 0; a < cutoffs.size(); ++a) {
+    const Instance& x = a ? *made[a - 1].instance : first;
+    model.execute(x, std::uint32_t(x.units.size() - 1), cutoffs[a] + 1);
+  }
+  model.execute(last, std::uint32_t(last.units.size() - 1));
   out.replayed = model.result;
-  out.counts = fold_counts(model, *rt.instance, p, steps);
+  if (const std::uint32_t s = pick_slot(r); s != ~0u) out.pick_replayed = model.frame[r.graph.slots[s].key];
+  out.counts = fold_counts(model, last, p, steps);
   out.ok = true;
   return out;
 }
@@ -1112,6 +1183,37 @@ TEST(RecycleRetry, AnOverflowAtEachStepReplaysToTheFirstFitBytes) {
       EXPECT_EQ(std::count(r.counts.begin(), r.counts.end(), 8u), std::ptrdiff_t(r.counts.size()))
           << "a pixel folded a step twice, or missed one";
     }
+}
+
+// A restart that carries the opening pick (the fold's ids, written at step 0 in a segment before the overflow's): no work
+// that runs reads view 0's ids, so view 0 is drafted plain (its fragment without ids, and no shadow production), as a
+// retry's ids demand follows only readers that run (#414); after one retry and after a second, which no longer finds
+// view 0's ids carried (the first retry, reading none, kept none). After one retry the pick is carried exactly when the
+// first fit wrote it before the overflow's segment; either way the replay's bytes, the picture's and the pick's, are the
+// first fit's.
+TEST(RecycleRetry, ACarriedPickDraftsStepZerosViewWithoutIds) {
+  std::uint32_t carried[2] = {0, 0};  // per number of retries: the cases whose last retry carries the pick
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (std::uint32_t k = 1; k < 8; ++k)
+      for (const int k2 : {-1, int(k == 7 ? 6 : k + 1)}) {
+        const bool stream = cls == DeviceClass::AppleTile;
+        SCOPED_TRACE(std::string(gpu::className(cls)) + (stream ? " stream_steps" : "") + ": overflow at step " +
+                     std::to_string(k) + (k2 < 0 ? "" : ", then at step " + std::to_string(k2)));
+        const Replayed r = replay(cls, 8, k, false, stream, 0, false, true, k2);
+        ASSERT_TRUE(r.ok);
+        EXPECT_EQ(r.views, 8u) << r.declined;
+        ASSERT_FALSE(r.fit.empty());
+        EXPECT_TRUE(r.replayed == r.fit) << "the replay's picture differs from the first fit's";
+        ASSERT_FALSE(r.pick_fit.empty());
+        EXPECT_TRUE(r.pick_replayed == r.pick_fit) << "the replay's pick differs from the first fit's";
+        if (k2 < 0) EXPECT_EQ(r.pick_carried, r.pick_before);
+        if (!r.pick_carried) continue;
+        ++carried[k2 < 0 ? 0 : 1];
+        EXPECT_FALSE(r.view0_ids) << "step 0's view is drafted with ids that nothing running reads";
+        EXPECT_EQ(r.view0_shadows, 0u) << "step 0's view has a shadow production for ids that nothing running reads";
+      }
+  EXPECT_GT(carried[0], 0u) << "no single overflow came after the pick";
+  EXPECT_GT(carried[1], 0u) << "no second overflow found the pick carried";
 }
 
 // With the ids demanded (an ids root on the fold), the fold is its ids variant, which reads view 0's ids at step 0:
