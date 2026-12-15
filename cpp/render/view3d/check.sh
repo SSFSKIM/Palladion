@@ -22,19 +22,20 @@ case "${3-pixels}" in
   pixels) cases=(LegacyOverlayAfterOverlayFree FourMoversWithFixedCameraAndCards DeepColourAndOpeningPick) ;;
   cycle) cases=(RecycledViews) ;;
   learn) cases=(LearnedViews) ;;
-  pressure|timing)
-    cases=(PressureManyDraws PressureOneMesh)
-    if [[ $3 == timing ]]; then
-      : "${PALLADION_MEASURE_LOCK_FILE:?timing job must run under tools/measure}"
-      suite=ViewTiming
-      export PALLADION_GPU_EXECUTOR="$PALLADION_BATTERY_EXECUTORS" PALLADION_REQUIRE_GPU=1
-      export VK_LOADER_LAYERS_DISABLE='~implicit~' PALLADION_GPU_NO_VALIDATION=1 PALLADION_VIEW_TIMING=1
-      if [[ $(uname -s) == Linux ]]; then
-        echo "uptime token: $(</proc/sys/kernel/random/boot_id)"
-      fi
-    fi ;;
+  pressure|timing) cases=(PressureManyDraws PressureOneMesh) ;;
+  interval) cases=(RecycledViews) ;;
   *) echo "n4-view3d: unknown job" >&2; exit 2 ;;
 esac
+
+if [[ ${3-} == timing || ${3-} == interval ]]; then
+  : "${PALLADION_MEASURE_LOCK_FILE:?timing job must run under tools/measure}"
+  suite=ViewTiming
+  export PALLADION_GPU_EXECUTOR="$PALLADION_BATTERY_EXECUTORS" PALLADION_REQUIRE_GPU=1
+  export VK_LOADER_LAYERS_DISABLE='~implicit~' PALLADION_GPU_NO_VALIDATION=1 PALLADION_VIEW_TIMING=1
+  if [[ $(uname -s) == Linux ]]; then
+    echo "uptime token: $(</proc/sys/kernel/random/boot_id)"
+  fi
+fi
 
 # The battery forces Metal validation. For the independent timing job
 # keep its live-pid exclusion and publish the actual test pid before exec.

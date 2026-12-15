@@ -1,4 +1,4 @@
-// Untimed wiring control only. Legacy supplies the screen overlay, never a 3D pixel.
+// Wiring and isolated submission controls. Legacy supplies the screen overlay, never a 3D pixel.
 // Same abuf_px_cs, overlay records, shutter order, sRGB rounding and opening pick.
 // Match legacy exactly with its contraction policy. Isolate the production pin
 // with the same shader source and an unchanged output pass.
@@ -11,6 +11,7 @@
 #include <iostream>
 #include <optional>
 #include <stdexcept>
+#include <string_view>
 
 #include "closedform_render.h"
 #include "palladion/gpu/testkit.h"
@@ -38,7 +39,21 @@ using A = std::uint64_t;
 constexpr U width = 320, height = 180, count = width * height, steps = 8;
 constexpr char output[] = "control.rgba8-and-linear";
 
+// One submission per attempt, never one per judged segment. GPU intervals
+// exclude CPU gaps (notably growth); this is not an output rate.
+struct Intervals {
+  A first = 0, retry = 0;
+  U samples = 0;
+  void add(const gpu::Completion& c) {
+    if (c.gpuEndNs <= c.gpuStartNs) return;
+    (samples ? retry : first) += c.gpuEndNs - c.gpuStartNs;
+    ++samples;
+  }
+  bool complete(U attempts) const { return attempts && samples == attempts; }
+};
+
 struct Result : frame::CpuFrame {
+  Intervals gpu;
   regions::ProducerCounts work;
   U attempts = 0;
   CapacityId node_pool;
@@ -392,6 +407,7 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   const auto done = d.wait(serial);
   ASSERT_EQ(done.outcome, gpu::Outcome::Completed) << done.what;
   ASSERT_EQ(d.errorCount(), 0u);
+  result.gpu.add(done);
   for (const auto& o : out) {
     ASSERT_TRUE(o.submitted);
     ASSERT_EQ(o.outcome, gpu::Outcome::Completed);
@@ -705,7 +721,34 @@ void exact(const Result& reference, const Result& next) {
   ASSERT_EQ(reference.entity, next.entity);
 }
 
-void check_cycles(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+// Never accept a partial measurement: e.g. the failed submission
+// has no interval but the replay has one.
+TEST(ViewControlTrace, CycleRequiresEverySubmissionInterval) {
+  Intervals intervals;
+  gpu::Completion c{};
+  c.gpuStartNs = 10;
+  c.gpuEndNs = 20;
+  intervals.add(c);
+  EXPECT_TRUE(intervals.complete(1));
+  EXPECT_FALSE(intervals.complete(2));
+  c.gpuStartNs = 28;
+  c.gpuEndNs = 31;
+  intervals.add(c);
+  ASSERT_TRUE(intervals.complete(2));
+  EXPECT_EQ(intervals.first, 10u);
+  EXPECT_EQ(intervals.retry, 3u);
+  c.gpuEndNs = 28;
+  Intervals missing;
+  missing.add(c);
+  c.gpuEndNs = 31;
+  missing.add(c);
+  EXPECT_FALSE(missing.complete(2));
+  c.gpuEndNs = 27;
+  intervals.add(c);
+  EXPECT_FALSE(intervals.complete(3));
+}
+
+void run_cycles(gpu::Device& d, gpu::trace::TraceDevice* trace, bool timing) {
   const perf::w3d::Workload workload;
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
   ir::Diagnostics diagnostics;
@@ -723,17 +766,32 @@ void check_cycles(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   for (auto fold : {Fold::Whole, Fold::Swept}) {
     for (int k = -1; k < int(steps); ++k) {
       SCOPED_TRACE(k);
-      for (bool recycle : {false, true}) {
-        SCOPED_TRACE(recycle);
-        Result actual;
-        ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, actual,
-                                          fold, Arithmetic::Pinned, false, false, {recycle, U(k)}));
-        ASSERT_EQ(d.errorCount(), 0u);
-        const U views = steps + (k < 0 ? 0 : recycle ? steps : steps - U(k));
-        ASSERT_EQ(actual.attempts, k < 0 ? 1u : 2u);
-        ASSERT_EQ(actual.work.view_draws * steps, stored.work.view_draws * views);
-        ASSERT_EQ(actual.work.view_triangles * steps, stored.work.view_triangles * views);
-        if (!trace) ASSERT_NO_FATAL_FAILURE(exact(stored, actual));
+      // Validate every cut; time only fitted, first and last. Warm both
+      // schedules for each case, then reverse order every pair.
+      if (timing && k > 0 && k != int(steps) - 1) continue;
+      for (int pair = -1; pair < (timing ? 6 : 0); ++pair) {
+        const bool reverse = pair > 0 && pair % 2;
+        for (bool recycle : {reverse, !reverse}) {
+          SCOPED_TRACE(recycle);
+          Result actual;
+          ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, actual,
+                                            fold, Arithmetic::Pinned, false, false, {recycle, U(k)}));
+          ASSERT_EQ(d.errorCount(), 0u);
+          const U views = steps + (k < 0 ? 0 : recycle ? steps : steps - U(k));
+          ASSERT_EQ(actual.attempts, k < 0 ? 1u : 2u);
+          ASSERT_EQ(actual.work.view_draws * steps, stored.work.view_draws * views);
+          ASSERT_EQ(actual.work.view_triangles * steps, stored.work.view_triangles * views);
+          if (!trace) ASSERT_NO_FATAL_FAILURE(exact(stored, actual));
+          if (!trace) {
+            ASSERT_TRUE(actual.gpu.complete(actual.attempts)) << "missing submission interval";
+            if (timing && pair >= 0)
+              std::cout << "view-cycle " << tk::validationTag(d) << " 320x180 steps=" << steps
+                        << " swept=" << (fold == Fold::Swept) << " cut=" << k << " pair=" << pair
+                        << " recycled=" << recycle << " draws=" << actual.work.view_draws
+                        << " first_gpu_ns=" << actual.gpu.first << " retry_gpu_ns=" << actual.gpu.retry
+                        << " total_gpu_ns=" << actual.gpu.first + actual.gpu.retry << "\n";
+          }
+        }
       }
     }
   }
@@ -818,13 +876,15 @@ void traced(Control check) {
   }
 }
 
-void validated(Control check) {
+void validated(Control check, bool intervals = false) {
 #ifdef __APPLE__
   ASSERT_EQ(tk::executor(), "metal");
 #else
   ASSERT_EQ(tk::executor(), "vulkan");
 #endif
-  PLD_GPU_OPEN(d, tk::options());
+  auto options = tk::options();
+  options.submissionTiming = intervals;
+  PLD_GPU_OPEN(d, options);
   ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
   ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
   if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
@@ -832,8 +892,28 @@ void validated(Control check) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
+void check_cycles(gpu::Device& d, gpu::trace::TraceDevice* trace) { run_cycles(d, trace, false); }
+
+TEST(ViewTiming, RecycledViews) {
+  const char* selected = std::getenv("PALLADION_VIEW_TIMING");
+  if (!selected || std::string_view(selected) != "1") GTEST_SKIP() << "requires the separate cycle timing job";
+#ifdef __APPLE__
+  ASSERT_EQ(tk::executor(), "metal");
+#else
+  ASSERT_EQ(tk::executor(), "vulkan");
+#endif
+  auto options = tk::options();
+  ASSERT_FALSE(options.validation);
+  options.submissionTiming = true;
+  PLD_GPU_OPEN(d, options);
+  ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
+  ASSERT_TRUE(tk::runsKernels(*d) && tk::unvalidated(*d) && d->facts().timestamps);
+  ASSERT_NO_FATAL_FAILURE(run_cycles(*d, nullptr, true));
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
 TEST(ViewControlTrace, RecycledViews) { traced(check_cycles); }
-TEST(ViewControl, RecycledViews) { validated(check_cycles); }
+TEST(ViewControl, RecycledViews) { validated(check_cycles, true); }
 TEST(ViewControlTrace, LearnedViews) { traced(check_learning); }
 TEST(ViewControl, LearnedViews) { validated(check_learning); }
 

@@ -46,7 +46,7 @@ export expected mode PALLADION_GATE_HOST
 for PALLADION_GATE_HOST in l4 mac; do
   expected=vulkan
   if [[ $PALLADION_GATE_HOST == mac ]]; then expected=metal; fi
-  for job in pixels pressure timing cycle learn; do
+  for job in pixels pressure timing cycle learn interval; do
     for mode in good fail skip other; do
       : > calls
       rc=0
@@ -57,6 +57,10 @@ for PALLADION_GATE_HOST in l4 mac; do
           diff -u - calls <<'CASES'
 ViewTiming.PressureManyDraws
 ViewTiming.PressureOneMesh
+CASES
+        elif [[ $job == interval ]]; then
+          diff -u - calls <<'CASES'
+ViewTiming.RecycledViews
 CASES
         elif [[ $job == learn ]]; then
           diff -u - calls <<'CASES'
@@ -87,7 +91,9 @@ CASES
 done
 # An unlocked invocation does not launch anything.
 : > calls
-if mode=good PALLADION_MEASURE_LOCK_FILE= bash check.sh ./bin "out dir" timing >log 2>&1; then exit 1; fi
+for job in timing interval; do
+  if mode=good PALLADION_MEASURE_LOCK_FILE= bash check.sh ./bin "out dir" "$job" >log 2>&1; then exit 1; fi
+done
 [[ ! -s calls ]]
 # A live battery (or one still exiting) excludes a timing job.
 : > calls
