@@ -378,7 +378,8 @@ landing is admitted on.
   the idle agent work as here (its own `ssh palladion-l4-spot2 python3 /opt/palladion-l4/l4agent.py
   hold add ...`; `tools/l4` drives palladion-l4 only). A preemption stops it at any moment: its
   run's nodes come back lost and the run is run again. Its frames equal palladion-l4's, but its
-  timings are another machine's and never compared with them.
+  timings are another machine's and never compared with them; a timed job runs there only when named
+  (`tools/gate run <job> --host l4 --machine l4=palladion-l4-spot2`), as a series of its own.
 - A resume may land on other hardware, so a timing comparison never spans one:
   - `tools/l4 token` prints the uptime token (the kernel's boot id).
   - A timed run records the token beside its figures.

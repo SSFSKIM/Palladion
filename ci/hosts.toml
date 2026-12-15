@@ -18,7 +18,9 @@
 #                  for a group with no timed node: the pick contacts `machine` first, as
 #                  its nodes' first contact would, then probes each standby as it probes
 #                  `prefer`. A machine that answers but fails its checks keeps the group.
-#                  A standby's runs count for the role's status, like `prefer`'s
+#                  A standby's runs count for the role's status, like `prefer`'s. Named
+#                  with --machine, a standby takes timed nodes too: a series of its own,
+#                  never compared with `machine`'s
 #   others         machines `tools/gate run --machine <host>=<machine>` may also name,
 #                  though the pick does not try them. A run there is evidence: `--post`
 #                  posts no status for a role that ran on one (only its `machine`,
