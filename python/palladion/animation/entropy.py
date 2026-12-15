@@ -32,7 +32,7 @@ Identity values stay the system's: `uuid.uuid4()`, `secrets.token_bytes`/`token_
 of one scene at once (two agents, one temp directory) would otherwise make the same names.
 
 Stability: what moves a scene's draws. Every later change is judged against this text.
-- Stable under adding or removing updaters on existing objects, and under inserting or
+- Stable under adding or removing updaters on other objects, and under inserting or
   removing plays and waits: in full on the default frame clock (`frame_clock="exact"`); on
   Manim's, but for its boundary passes' draws (the limit below). A run's call is
   keyed by its frame less the run's first frame, both whole frames the solve placed on the
@@ -62,6 +62,10 @@ Known limits, none caught before either:
   different places share one;
 - handles without a node key are keyed by their node's index, which moves when an object is
   inserted earlier in the tree: set a node key;
+- adding, removing or reordering updaters on the same handle can move that handle's draws:
+  its runs are keyed by their order among the handle's runs, so an updater attached and removed
+  before a later run moves that run's draws, and an updater appended to a running group changes
+  the group's key;
 - Manim's frame clock, its boundary passes: on a non-static wait's first frame and at a
   play's end, a handle updating alone has its adjacent passes' calls (both at dt 0) made as
   one call; an updater added on another object interleaves them, so the handle's draws on
