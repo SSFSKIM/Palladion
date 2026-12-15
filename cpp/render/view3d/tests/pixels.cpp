@@ -28,6 +28,8 @@
 #include "palladion/render/regions/reference.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/overlay2d/node.h"
+#include "palladion/render/tier0/thread_pool.h"
+#include "palladion/render/tier0/strips.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
@@ -494,7 +496,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
                const std::shared_ptr<const scene::FrameDescription>& source,
                const ResourceFn& resources, TestStore& meshes, ShapeCache& shapes, const Overlay& y,
                Result& result, Fold fold = Fold::Whole, Arithmetic arithmetic = Arithmetic::Pinned,
-               bool cut = false, bool control = false, Cycle cycle = {}, bool mixed = false) {
+               bool cut = false, bool control = false, Cycle cycle = {}, tier0::StripBuilder* strips = nullptr) {
+  const bool mixed = strips != nullptr;
   const auto& desc = *source;
   Registry r;
   register_today_kinds(r);
@@ -582,6 +585,9 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   ctx.frame = view.context();
   ctx.pipelines = Pipelines::warm(*registry, d, nullptr, &why);
   ASSERT_TRUE(ctx.pipelines) << why;
+  // Overlay sections are prepared lazily in sizes, not when the frame
+  // context is made. Keep this worker's builder available through retry.
+  regions::WorkerScope worker(strips, &shapes);
   auto inst = instantiate(ctx);
   ASSERT_TRUE(inst.instance) << inst.error;
   ASSERT_EQ(inst.instance->units.size(), 1u);
@@ -993,6 +999,8 @@ void check_legacy(bool mixed) {
   const auto settings = frame::testing::resolve(workload.preset(width, height, "AgX"), dev->caps(), "abuf_px_cs");
   TestStore cache(*d);
   ShapeCache shapes;
+  tier0::ThreadPool pool(1);
+  tier0::StripBuilder strips(pool);
   const auto cases = mixed ? std::array{Shot::HeldOverlay, Shot::MovingOverlay}
                            : std::array{Shot::NoOverlay, Shot::Workload};
   for (auto shot : cases) {
@@ -1024,18 +1032,19 @@ void check_legacy(bool mixed) {
     if (mixed) {
       // The only substituted node is the overlay producer. Compare all
       // display-linear words too, before any output rounding can hide a miss.
-      Result live_control, live, again;
+      Result live_control, live, again, recycled;
       ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, {}, live_control,
-                                        Fold::Whole, Arithmetic::Default, false, false, {}, true));
+                                        Fold::Whole, Arithmetic::Default, false, false, {}, &strips));
       ASSERT_EQ(live_control.overlays, steps);
       ASSERT_EQ(live_control.opening_overlays, 1u);
       ASSERT_EQ(live_control.overlay_builds, steps);
       ASSERT_EQ(live_control.linear, control.linear);
       ASSERT_EQ(live_control.rgba8, expected.rgba8);
       ASSERT_EQ(live_control.entity, expected.entity);
-      for (auto* trial : {&live, &again}) {
+      for (auto* trial : {&live, &again, &recycled}) {
+        if (trial == &recycled && shot == Shot::HeldOverlay) continue;
         ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, {}, *trial,
-                                          Fold::Whole, Arithmetic::Pinned, false, false, {}, true));
+                                          Fold::Whole, Arithmetic::Pinned, false, false, {trial == &recycled}, &strips));
         ASSERT_EQ(trial->overlays, steps);
         ASSERT_EQ(trial->opening_overlays, 1u);
         ASSERT_EQ(trial->overlay_builds, steps);
@@ -1081,6 +1090,8 @@ TEST(ViewControlTrace, MixedFrames) {
     auto& d = trace->device();
     TestStore cache(d);
     ShapeCache shapes;
+    tier0::ThreadPool pool(1);
+    tier0::StripBuilder strips(pool);
     for (auto shot : {Shot::HeldOverlay, Shot::MovingOverlay}) {
       ir::Diagnostics diagnostics;
       const auto desc = scene::describe_snapshot(snapshot(workload, shot), diagnostics);
@@ -1093,7 +1104,7 @@ TEST(ViewControlTrace, MixedFrames) {
         for (auto arithmetic : {Arithmetic::Default, Arithmetic::Pinned}) {
           Result actual;
           ASSERT_NO_FATAL_FAILURE(run_graph(d, trace.get(), desc, resources, cache, shapes, {}, actual,
-                                            Fold::Whole, arithmetic, false, false, {recycle}, true));
+                                            Fold::Whole, arithmetic, false, false, {recycle}, &strips));
           ASSERT_EQ(actual.overlays, steps);
           ASSERT_EQ(actual.opening_overlays, 1u);
           ASSERT_EQ(actual.overlay_builds, steps);
