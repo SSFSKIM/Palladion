@@ -81,3 +81,36 @@ def test_gate_import_requires_parity_check_on_same_pin(tmp_path):
     checked.write_text(json.dumps(ref))
     command(*args)
     assert command("report", out, "--strict")["comparisons"][0]["speedup"] == 1.25
+
+
+def test_gate_coverage_distinguishes_render_from_warmed_encode(tmp_path):
+    node = dict(job="examples", machine="mini", host="mac", status="pass")
+    gate = dict(dirty=False, changed_during_run=False, gate_errors=[], nodes=[node], commit="a"*40)
+    (tmp_path / "summary.json").write_text(json.dumps(gate))
+    size = [640, 360]
+    render = dict(job="render", ok=True, device="metal test", size=size, backend_errors=0, frames=24,
+                  rendered=10, cached=12, reused=2)
+    encode = dict(render, job="encode", rendered=0, cached=22, sink="hardware", rate=[60, 1])
+    sheet = dict(job="sheet", ok=True, backend_errors=0, frames=list(range(12)), rendered=12, cached=0)
+    jobs = [dict(job="build", ok=True, frames=24, rate=[60, 1]), dict(job="lint", ok=True),
+            dict(job="dump", ok=True), sheet, render, encode]
+    report = dict(format="palladion.run-report/0", status=0, preset="preview", size=size, cache=True, jobs=jobs)
+    args = ["coverage", tmp_path, "--host", "mac"]
+    for name in ("vertex_form", "expr_surface", "foundation_seams", "circle_area", "camera_pixels"):
+        folder = tmp_path / "mac/examples/artifacts" / name
+        folder.mkdir(parents=True)
+        path = folder / "report.json"
+        path.write_text(json.dumps(report))
+    out = command(*args)
+    assert out["render"] == dict(rendered=50, cached=60, reused=10)
+    assert out["encode"] == dict(rendered=0, cached=110, reused=10)
+    assert out["positions"] == 120
+    assert "fps" not in json.dumps(out)
+    encode.update(rendered=1, cached=21)
+    path.write_text(json.dumps(report))
+    assert command(*args)["encode"]["rendered"] == 1
+    encode.update(cached=20)
+    path.write_text(json.dumps(report))
+    command(*args, expect=2)
+    path.unlink()
+    command(*args, expect=2)
