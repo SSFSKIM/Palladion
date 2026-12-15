@@ -4442,5 +4442,157 @@ TEST(Successive, IdsAReaderStillRunsMakeTheShadowAgain) {
   }
 }
 
+// ---- A chain taken on a later retry -----------------------------------------------------------------------------
+
+/// X -> A -> B, all with ids (t.ids_offset, t.ids_shared, t.ids_offset), ids roots on A and B; t.ids_* judged, each
+/// reporting after its outputs, so each ends a segment. The resolver answers Read for A's shared product on the first
+/// two attempts and Keep on the third, so A and B do not fuse until then (t.fuse.ids_shared_offset, with ids). Each of
+/// the first two attempts overflows at B: the first carries A's ids (its shadow production wrote them before B), and
+/// the first retry, whose B reads A's ids, no longer reads X's. On the second retry A and B fuse, and the fused form's
+/// ids fragment writes A's ids again from X's: X's ids must be demanded and written, though A's are carried.
+TEST(FusedRetry, AChainTakenOnALaterRetryHasTheIdsItReadsThroughACarriedLinkWritten) {
+  constexpr gpu::Access R = gpu::Access::Read, W = gpu::Access::Write;
+  ExecOptions o;
+  o.fused_ids = true;
+  o.wrap = [](const std::string& id, Executable& x) {
+    if (id != "t.ids_offset" && id != "t.ids_shared") return;
+    x.plan = [](std::span<const NodeShape> s, const PlanContext& c) {
+      Fragment f = generic(s, c);
+      f.slots = {bytes("counter"), bytes("readback", gpu::Memory::Readback)};
+      f.passes[0].uses.push_back(use(SlotRef::own(0), W, kC));
+      f.passes.push_back(pass("report", gpu::PassKind::Copy,
+                              {use(SlotRef::own(0), R, gpu::kStageCopy), use(SlotRef::own(1), W, gpu::kStageCopy)}));
+      f.judged = {{"pool", {1}}};
+      f.capacities = {"pool"};
+      return f;
+    };
+    x.sizes = [](const SizeContext&) {
+      Sizes z;
+      z.slots = {sizeof(gpu::BumpCounterWords), sizeof(gpu::BumpCounterWords)};
+      return z;
+    };
+    x.judge = [](std::uint32_t, std::span<const std::span<const std::byte>> words) {
+      Judgement j;
+      gpu::BumpCounterWords c{};
+      if (words[0].size() >= sizeof c) std::memcpy(&c, words[0].data(), sizeof c);
+      if (c.overflowed(gpu::BumpForm::Unguarded)) j.overflowed(0, c.demand(gpu::BumpForm::Unguarded));
+      return j;
+    };
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  GraphBuilder b(*w.snapshot());
+  const NodeRef fill = b.add("t.fill", den1());
+  const NodeRef x = b.add("t.ids_offset", amount(0.25f), {{Input::of(fill)}});
+  const NodeRef a = b.add("t.ids_shared", tint(0.3f), {{Input::of(x)}});
+  const NodeRef bn = b.add("t.ids_offset", amount(0.5f), {{Input::of(a)}});
+  b.picture(bn);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(bn)}}));
+  b.root(RootKind::Ids, a);
+  b.root(RootKind::Ids, bn);
+  const Graph g = built(b.build());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  std::optional<std::uint32_t> nx, na, nb;
+  for (std::uint32_t v = 0; v < p.plan->nodes.size(); ++v) {
+    const PlanNode& n = p.plan->nodes[v];
+    if (n.shape.kind == "t.ids_shared") na = v;
+  }
+  ASSERT_TRUE(na);
+  for (std::uint32_t v = 0; v < p.plan->nodes.size(); ++v) {
+    const PlanNode& n = p.plan->nodes[v];
+    if (n.shape.kind != "t.ids_offset") continue;
+    (n.wiring[0][0].node == *na ? nb : nx) = v;
+  }
+  ASSERT_TRUE(nx && nb);
+  bool chain = false;
+  for (const PlanChain& c : p.plan->chains) chain |= c.id == "t.fuse.ids_shared_offset" && c.with_ids;
+  ASSERT_TRUE(chain) << "the plan has no match of t.fuse.ids_shared_offset with ids";
+  const std::uint32_t ids_x = *p.plan->nodes[*nx].ids, ids_a = *p.plan->nodes[*na].ids;
+
+  int phase = 0;  // 0: publish A; 1, 2: read it; 3: keep it
+  FixedResolver res(w.td->device(), Answer::Keep);
+  res.by = [&](const ProductRequest&) { return phase == 0 ? Answer::Publish : phase < 3 ? Answer::Read : Answer::Keep; };
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  Runner run(*w.td);
+  std::string e;
+  {
+    const Instantiated pub = instantiate(ctx);
+    ASSERT_TRUE(pub.instance) << pub.error;
+    const std::vector<UnitOutcome> out = run.run(*pub.instance, ctx, &e);
+    ASSERT_EQ(out.size(), pub.instance->units.size()) << e;
+    ASSERT_EQ(all_completed(out), "");
+    run.release();
+  }
+  const auto has = [](const Unit& u, std::uint32_t q) {
+    for (const SlotSite& s : u.slots)
+      if (s.role == SlotSite::Role::Product && !s.shadow && s.index == q) return true;
+    return false;
+  };
+  const auto carried_q = [](const Unit& u, std::uint32_t q) {
+    for (std::uint32_t s = 0; s < u.slots.size(); ++s)
+      if (u.slots[s].role == SlotSite::Role::Product && !u.slots[s].shadow && u.slots[s].index == q && u.graph.slots[s].carried)
+        return true;
+    return false;
+  };
+  std::deque<Instantiated> made;
+  phase = 1;
+  made.push_back(instantiate(ctx));
+  std::cout << "[ fused retry ] works per attempt:";
+  for (std::uint32_t attempt = 0;; ++attempt) {
+    SCOPED_TRACE("attempt " + std::to_string(attempt + 1));
+    ASSERT_TRUE(made.back().instance) << made.back().error;
+    const Instance& in = *made.back().instance;
+    ASSERT_EQ(in.units.size(), 1u) << in.print();
+    const Unit& u = in.units[0];
+    std::cout << " [";
+    for (std::uint32_t wk : u.works)
+      std::cout << " " << in.works[wk].implementation << (in.works[wk].shadow ? "(shadow)" : "") << (in.works[wk].ids ? "+ids" : "");
+    std::cout << " ]";
+    if (attempt < 2) {
+      EXPECT_TRUE(in.chains.empty()) << "A is read: no chain";
+      const JudgedSegment* at = nullptr;
+      for (const JudgedSegment& j : u.judged)
+        if (in.works[j.work].node == *nb && !in.works[j.work].shadow) at = &j;
+      ASSERT_TRUE(at) << in.print();
+      if (attempt == 0) {
+        // A's ids, written by its shadow production, end a segment before B's.
+        const std::int64_t s = slot_of(u, "t.ids_shared#" + std::to_string(*na) + ".");
+        bool kept_before = false;
+        for (std::uint32_t sl = 0; sl < u.slots.size(); ++sl)
+          if (u.slots[sl].role == SlotSite::Role::Product && u.slots[sl].index == ids_a)
+            kept_before = u.graph.slots[sl].kept && u.slots[sl].last_segment < std::int32_t(at->segment);
+        EXPECT_TRUE(kept_before) << s << "\n" << in.print();
+      } else {
+        EXPECT_TRUE(carried_q(u, ids_a)) << in.print();
+        EXPECT_FALSE(has(u, ids_x)) << "the first retry reads no ids of X\n" << in.print();
+      }
+      run.before = [&, at](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+        if (seg == at->segment) run.words(rec, at->readbacks[0], over(1024, 500));
+      };
+      const std::vector<UnitOutcome> out = run.run(in, ctx, &e);
+      ASSERT_EQ(out.size(), 1u) << e;
+      ASSERT_EQ(cutoff(out[0]), std::optional<std::uint32_t>(at->segment));
+      phase = int(attempt) + 2;
+      made.push_back(retry(in, out, ctx));
+      continue;
+    }
+    // The second retry: A kept, so A and B fuse; the fused form writes A's ids again from X's, which X writes.
+    ASSERT_EQ(in.chains.size(), 1u) << in.print();
+    EXPECT_TRUE(carried_q(u, ids_a)) << in.print();
+    bool x_ids = false;
+    for (std::uint32_t wk : u.works)
+      if (in.works[wk].node == *nx) x_ids = in.works[wk].ids;
+    EXPECT_TRUE(x_ids) << "X's work writes its ids\n" << in.print();
+    run.before = nullptr;
+    const std::vector<UnitOutcome> out = run.run(in, ctx, &e);
+    ASSERT_EQ(out.size(), 1u) << e;
+    EXPECT_EQ(all_completed(out), "");
+    break;
+  }
+  std::cout << "\n";
+  run.release();
+}
+
 }  // namespace
 }  // namespace palladion::graph
