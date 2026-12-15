@@ -14,7 +14,10 @@ for arg in sys.argv[1:]:
         if len(p) == 4 and p[2] in "tTwW": syms.append((int(p[0], 16), int(p[1], 16), p[3]))
     dem = sh("llvm-cxxfilt-20", *[s[2] for s in syms]).splitlines() if syms else []
     for (a, n, m), d in zip(syms, dem):
-        if "palladion::scene" not in d or not any(p in d for p in PATS): continue
+        # A local lambda's name ($_3, the walk with its per-node emit inline) is not demangled: matched on its mangled
+        # form, by the function it is local to.
+        if d == m and "9palladion5scene" in m and "overlay_step" in m: d = m
+        elif "palladion::scene" not in d or not any(p in d for p in PATS): continue
         dis = sh("llvm-objdump-20", "-d", "--no-show-raw-insn", f"--start-address={a}", f"--stop-address={a+n}", b)
         ins = [l for l in dis.splitlines() if re.match(r"^\s+[0-9a-f]+:\s", l)]
         calls = []; st = ld = back = 0
