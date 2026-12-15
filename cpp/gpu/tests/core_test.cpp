@@ -7103,5 +7103,32 @@ TEST(Budget, AReleasedFramesGrowthForAGraphIsRefusedNeverGranted) {
     EXPECT_EQ(f.d().frameBudget().used(), 0u);
 }
 
+// A graph that places as the frame is, asked for while the same frame's growth waits, is Granted with nothing charged,
+// and the waiting growth is left as it was: served later at its own figure.
+TEST(Budget, AGraphWithNoShortfallIsGrantedWhileItsFramesGrowthWaits) {
+    Fixture f;
+    auto frame = f.admit(8 * KiB);
+    auto filler = f.admit(56 * KiB);
+    Builder big;
+    const uint32_t b = big.scratch(16 * KiB);
+    big.compute({{b, W, kStageCompute}});
+    const PassGraph bigGraph = big.build();
+    std::vector<bool> calls;
+    ASSERT_EQ(frame->grow(bigGraph, [&](bool ok, const std::string&) { calls.push_back(ok); }), Grow::Waiting);
+    Builder small;
+    const uint32_t s = small.scratch(4 * KiB);
+    small.compute({{s, W, kStageCompute}});
+    const PassGraph smallGraph = small.build();
+    ASSERT_EQ(frame->shortfall(smallGraph), 0u);
+    bool called = false;
+    EXPECT_EQ(frame->grow(smallGraph, [&](bool, const std::string&) { called = true; }), Grow::Granted);
+    EXPECT_FALSE(called);
+    EXPECT_EQ(frame->reserved(), 8 * KiB);
+    EXPECT_TRUE(calls.empty()) << "the waiting growth was answered";
+    filler->release();
+    EXPECT_EQ(calls, (std::vector<bool>{true})) << "the waiting growth was not left as it was";
+    EXPECT_EQ(frame->reserved(), 24 * KiB);
+}
+
 }  // namespace
 }  // namespace palladion::gpu

@@ -650,11 +650,12 @@ public:
     // takes, not for every record.
     virtual uint64_t shortfall(const PassGraph& graph) const = 0;
     // A growth for the frame as a whole (kWholeFrame) of shortfall(graph), computed under the same hold: Granted at
-    // once with nothing charged when that is 0; else Granted, Waiting or Refused, the circle rule included, exactly as
-    // grow(kWholeFrame, bytes). A wait is served at the figure its dry run gives under the serving hold, which may
-    // differ from the one it began with (the frame's own placements may have moved: a recording done returns its slots
-    // to the frame), and Granted with nothing charged if that is 0. Releasing the frame refuses it at once, while its
-    // recordings are still live too. What a grant guarantees is under Device::frameCharge.
+    // once with nothing charged when that is 0, a growth of the frame's own that waits left as it is; else Granted,
+    // Waiting or Refused, the circle rule included, exactly as grow(kWholeFrame, bytes). A wait is served at the figure
+    // its dry run gives under the serving hold, which may differ from the one it began with (the frame's own placements
+    // may have moved: a recording done returns its slots to the frame), and Granted with nothing charged if that is 0.
+    // Releasing the frame refuses it at once, while its recordings are still live too. What a grant guarantees is under
+    // Device::frameCharge.
     virtual Grow grow(const PassGraph& graph, std::function<void(bool granted, const std::string& why)> done) = 0;
     // The frame's owner is done with it: its memory returns when its last recording is done.
     virtual void release() = 0;

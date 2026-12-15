@@ -2155,12 +2155,14 @@ Grow FrameImpl::grow(const PassGraph& graph, std::function<void(bool, const std:
     Grow result = Grow::Refused;
     {
         DeviceLock l(dev_->m_);
-        if (!released_ && !waiting) {
+        if (!released_) {
             std::vector<Place> places = dev_->placesOf(graph);
             const uint64_t size = shortfallOf(places);
-            // None short: granted at once, nothing charged (a growth waiting on the budget is not overtaken: nothing
-            // is taken from it).
-            result = size ? growLocked(kWholeFrame, size, std::move(places), done, d) : Grow::Granted;
+            // None short: granted at once, nothing charged, a growth waiting on the budget not overtaken (nothing is
+            // taken from it) and the frame's own waiting growth left as it is. Else refused while the frame's growth
+            // waits, as the byte form is.
+            if (!size) result = Grow::Granted;
+            else if (!waiting) result = growLocked(kWholeFrame, size, std::move(places), done, d);
         }
     }
     runAll(d);
