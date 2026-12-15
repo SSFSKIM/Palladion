@@ -15,6 +15,7 @@ PLAN = "palladion.c11.plan/1"
 OBS = "palladion.c11.observation/1"
 REPORT = "palladion.c11.report/1"
 SHA = r"[0-9a-f]{64}"
+DELIVERY_ENDPOINTS = ("file", "sheet", "pick", "master")
 
 
 def require(test, message):
@@ -52,7 +53,7 @@ def _cases(cases):
         require(c["suite"] in ("mechanism", "representative", "adversarial", "revision", "production"),
                 "unknown suite")
         require(c["method"] in ("wall", "whole-node", "bracket", "slope"), "unknown method")
-        if c["endpoint"] in ("file", "sheet", "pick", "master") or c["suite"] in ("revision", "production"):
+        if c["endpoint"] in DELIVERY_ENDPOINTS or c["suite"] in ("revision", "production"):
             require(c["method"] == "wall", "delivery requires wall time")
         require(all(_positive(c[k]) for k in ("frames", "steps")), "invalid workload counts")
         require(_positive(c.get("budget_bytes")) or
@@ -127,6 +128,10 @@ def _check(row, job, pin):
         return "foreign load"
     if row["actual_route"] != job["arm"]:
         return "fallback to " + row["actual_route"]
+    cpu_only = (case["sink"] == "cpu-only" and case["method"] == "wall"
+                and case["endpoint"] not in DELIVERY_ENDPOINTS)
+    if not cpu_only and "device" not in row:
+        return "missing device"
     return None
 
 
@@ -215,6 +220,10 @@ def _estimate(control, candidate, metric):
     return entry
 
 
+def _delivery(committed, elapsed_ns):
+    return dict(committed=committed, elapsed_ns=elapsed_ns, fps=committed*1e9/elapsed_ns)
+
+
 def _pair(case, control, candidate):
     entry = dict(case=case, method=case["method"], control=control[0]["arm"], candidate=candidate[0]["arm"],
                  provenance=control[0]["provenance"], host=control[0]["host"], sitting=control[0]["sitting"],
@@ -231,15 +240,18 @@ def _pair(case, control, candidate):
         entry["first_file"] = _estimate(control, candidate, lambda r: r["first_ns"])
         entry["two_files"] = _estimate(control, candidate, lambda r: r["first_ns"] + r["wall_ns"])
     if case["endpoint"] in ("file", "master"):
-        entry.update(control_fps=case["frames"]*1e9/entry["control_ns"],
-                     candidate_fps=case["frames"]*1e9/entry["candidate_ns"])
         # Throughput includes stalls outside the typical take. Preserve the
         # median-based comparison above for layout and order sensitivity.
         for arm, rows in (("control", control), ("candidate", candidate)):
+            counters = entry[arm + "_counters"]
             committed = sum(r["committed"] for r in rows)
             elapsed = sum(r["wall_ns"] for r in rows)
-            entry[arm + "_counters"]["delivery"] = dict(
-                committed=committed, elapsed_ns=elapsed, fps=committed*1e9/elapsed)
+            counters["delivery"] = _delivery(committed, elapsed)
+            entry[arm + "_fps"] = counters["delivery"]["fps"]
+            if case["cache"] == "cold-then-revise":
+                first = sum(r["first_ns"] for r in rows)
+                counters["first_file_delivery"] = _delivery(committed, first)
+                counters["two_files_delivery"] = _delivery(2*committed, first + elapsed)
     return entry
 
 

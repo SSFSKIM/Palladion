@@ -185,7 +185,11 @@ Read `first_file` for the cost of populating the cache and `two_files` for
 whether the edit actually paid that cost back. Both use the same comparison
 as the edit: add times **within** a take before reducing across mirrored
 blocks or link seeds. The raw medians in the counters do not correct for
-order. No time between invocations (such as a human review) is charged.
+order. For throughput across all takes, each arm's counters give
+`delivery` for the edit (`wall_ns`), `first_file_delivery` for the original
+(`first_ns`), and `two_files_delivery` for both. The last counts both
+timelines' positions and both intervals, including any slow original.
+No time between invocations (such as a human review) is charged.
 A single local edit does not estimate warm sheet latency under master load
 or how often actual projects hit this cache. Identical decoded hashes are
 a deliberately strict first control; investigate a nondeterministic codec
@@ -286,10 +290,11 @@ commit, dirty, alone, actual device validation, actual_route, success,
 parity and parity_ref, profiled, wall_ns, committed and drained. See
 [evidence.py](evidence.py) and [the record tests](test_evidence.py).
 Use one `parity_ref` for the case's shared reference, not an arm-specific
-log path. Record the actual adapter in `device` for device runs. Mixed
-devices (including a partially missing field) or references withhold the
-comparison. If no adapter was supplied the record checks host and driver
-only; that is insufficient evidence of a particular GPU.
+log path. Record the actual adapter in `device` on every take. A missing
+device (even on every take), mixed devices or different references withhold
+the comparison. Only a CPU-only wall measurement declared with
+`sink: cpu-only` may omit `device` consistently, never a file, master,
+sheet, pick or GPU timing method.
 For non-wall methods add gpu_ns; slope also takes control_ns and extra_work.
 Per-class peaks are maxima, not a sum of peaks from different times.
 Counters are totals over the recorded takes. p95 is nearest rank; inspect
@@ -304,12 +309,12 @@ incompatible sitting withholds the case instead of selecting only fast
 pairs. No universal score. Compare the distribution of seed medians across
 shuffled links; overlapping ranges are indistinguishable here. For a single
 binary the unit is a rotation and its mirror. The reported range is the
-observed spread, **not a confidence interval**. Speedup is descriptive,
-control divided by candidate. For files and masters, `control_fps` and
-`candidate_fps` are rates at those median-based times. For actual throughput
-over all takes use each side's `delivery.fps` under its counters: total
+observed spread, **not a confidence interval**. The comparison reports
+median times (`control_ns`, `candidate_ns`), their ratio (`speedup`, control
+divided by candidate) and a `status` based on the spread of differences.
+For files and masters, `control_fps` and `candidate_fps` instead report
+throughput across **all** takes, exactly each arm's `delivery.fps`: total
 committed positions divided by total wall time. A stall outside the median
-still costs time. For revisions this measures the edit alone; keep the
-original cost and combined cost beside it.
+can reverse the throughput ranking, so `speedup` is not the ratio of fps.
 Do not promote a small or single-sitting win
 to a recommendation without repeating across independent shots and sittings.
