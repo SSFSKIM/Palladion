@@ -4,6 +4,19 @@ import os
 import pytest
 
 
+def test_preview_rounds_the_same_float32_codes_as_k4(tmp_path):
+    import subprocess
+    import numpy as np
+    from perf.c11 import render_quality as rq
+    src, png = tmp_path/"sample.f32", tmp_path/"sample.png"
+    np.array([.7, .5, 1.0, 1.0], dtype="<f4").tofile(src)
+    rq._preview(src, png, 1, 1)
+    pixels = subprocess.check_output(["ffmpeg", "-nostdin", "-v", "error", "-i", png,
+                                      "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+    # float32(.7) lies just below the half-code boundary 178.5/255.
+    assert pixels == bytes([178, 128, 255])
+
+
 def test_overlay_cannot_answer_3d_quality_and_does_not_clobber_existing_outputs(tmp_path):
     from perf.c11 import render_quality as rq
     with pytest.raises(ValueError, match="2D"):
