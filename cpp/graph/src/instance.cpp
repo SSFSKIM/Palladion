@@ -1593,6 +1593,7 @@ class Build {
                                                                    : 1;
         pd.site.estimated = true;
         pd.site.estimate_ps = c.at(units);
+        pd.site.units = units;
         pd.site.provenance = pt.cost->provenance;
       }
       pd.label = P.nodes[work.node].shape.kind + "#" + std::to_string(work.node) + (work.shadow ? ".shadow." : ".") +
@@ -1887,15 +1888,60 @@ class Build {
     // Metal a timestamp ends an encoder (gpu.h, Synchronisation), so a timed sequence opens a new one around each
     // node's passes whatever the order above preferred: timed runs are for attribution, not for the untimed count.
     // A run's passes are timed together: its stages' bands interleave. With time_each_dispatch (test-only), each
-    // dispatch (every pass but a Copy or a Fill) is bracketed on its own instead, so one interval is one estimate.
+    // dispatch (every pass but a Copy or a Fill) is bracketed on its own instead, so one interval is one estimate. With
+    // time_each_pass (test-only), each pass template's dispatches within a node are bracketed together, nothing
+    // inside, in the order above: refused where they are not consecutive in it, since bracketing them would reorder
+    // production. With empty_bracket (test-only), two timestamps with nothing between open the unit.
     std::vector<Pending> seq;
     const bool each = ctx_.time_each_dispatch;
+    const bool per_pass = ctx_.time_each_pass && !each;
     const auto together = [&](std::size_t x, std::size_t y) {
       const std::int32_t rx = prog[x].site.run, ry = prog[y].site.run;
       return rx >= 0 || ry >= 0 ? rx == ry : work_of_pass[x] == work_of_pass[y];
     };
+    const auto dispatch_pass = [&](std::size_t i) {
+      return prog[i].decl.kind != gpu::PassKind::Copy && prog[i].decl.kind != gpu::PassKind::Fill;
+    };
+    const auto bracketed_work = [&](std::uint32_t w) { return !ctx_.bracket_only || ctx_.bracket_only(I_.works[w]); };
+    const auto same_template = [&](std::size_t x, std::size_t y) {
+      return dispatch_pass(x) && dispatch_pass(y) && work_of_pass[x] == work_of_pass[y] && prog[x].site.tmpl == prog[y].site.tmpl;
+    };
+    if (per_pass) {
+      std::map<std::pair<std::uint32_t, std::uint32_t>, std::size_t> last_at;  // (work, template) -> its last position
+      for (std::size_t k = 0; k < order.size(); ++k) {
+        const std::size_t i = order[k];
+        if (!dispatch_pass(i) || !bracketed_work(work_of_pass[i])) continue;
+        const std::pair<std::uint32_t, std::uint32_t> key{work_of_pass[i], prog[i].site.tmpl};
+        const auto it = last_at.find(key);
+        if (it != last_at.end() && it->second + 1 != k) {
+          const Work& work = I_.works[key.first];
+          return refuse(Refusal::Kind::Defect, work.node,
+                        who(work.node) + ", implementation '" + work.implementation + "': time_each_pass: pass template " +
+                            std::to_string(key.second) + " '" + work.fragment->passes[key.second].name +
+                            "' has dispatches that are not consecutive in the unit's order ('" + prog[order[it->second + 1]].label +
+                            "' lies between '" + prog[order[it->second]].label + "' and '" + prog[i].label +
+                            "'), so one bracket around them would reorder production; none is placed");
+        }
+        last_at[key] = k;
+      }
+    }
+    const auto stamp_for = [&](std::uint32_t work, const char* label) {
+      Pending t;
+      t.decl.kind = gpu::PassKind::Timestamp;
+      t.site.kind = PassSite::Kind::Timestamp;
+      t.site.work = work;
+      t.label = label;
+      seq.push_back(std::move(t));
+    };
+    if (ctx_.empty_bracket) {
+      const std::uint32_t w0 = order.empty() ? 0 : work_of_pass[order[0]];
+      stamp_for(w0, "timestamp (empty)");
+      stamp_for(w0, "timestamp (empty)");
+    }
+    bool group_bracketed = false;  // `timed`: whether the group (a node, or a run) now open is bracketed
     for (std::size_t k = 0; k < order.size(); ++k) {
       const std::size_t i = order[k];
+      const bool chosen = bracketed_work(work_of_pass[i]);
       const bool first = k == 0 || !together(order[k - 1], i);
       const bool last = k + 1 == order.size() || !together(order[k + 1], i);
       const auto stamp = [&]() {
@@ -1907,15 +1953,25 @@ class Build {
         seq.push_back(std::move(t));
       };
       if (each) {
-        const bool dispatch = prog[i].decl.kind != gpu::PassKind::Copy && prog[i].decl.kind != gpu::PassKind::Fill;
+        const bool dispatch = chosen && prog[i].decl.kind != gpu::PassKind::Copy && prog[i].decl.kind != gpu::PassKind::Fill;
         if (dispatch) stamp();
         seq.push_back(std::move(prog[i]));
         if (dispatch) stamp();
         continue;
       }
-      if (timed_ && first) stamp();
+      if (per_pass) {
+        const bool dispatch = chosen && dispatch_pass(i);
+        const bool opens = dispatch && (k == 0 || !same_template(order[k - 1], i));
+        const bool closes = dispatch && (k + 1 == order.size() || !same_template(order[k + 1], i));
+        if (opens) stamp();
+        seq.push_back(std::move(prog[i]));
+        if (closes) stamp();
+        continue;
+      }
+      if (first) group_bracketed = timed_ && chosen;
+      if (group_bracketed && first) stamp();
       seq.push_back(std::move(prog[i]));
-      if (timed_ && last) stamp();
+      if (group_bracketed && last) stamp();
     }
     {
       std::map<gpu::Surface*, std::vector<std::uint32_t>> surfaces;
@@ -1929,7 +1985,12 @@ class Build {
         if (at < 0) return refuse(Refusal::Kind::Defect, Refusal::kUnknown, "an encoder surface is bound and nothing writes it");
         // A dispatch's own bracket closes before the hand-off, so its interval holds that dispatch alone.
         const gpu::PassKind writer = seq[std::size_t(at)].decl.kind;
-        if (each && writer != gpu::PassKind::Copy && writer != gpu::PassKind::Fill) ++at;  // past its closing stamp
+        // Under time_each_dispatch, past its closing stamp; under time_each_pass, past it where the writer is its
+        // template's last dispatch. A work bracket_only leaves out has none.
+        if ((each || per_pass) && writer != gpu::PassKind::Copy && writer != gpu::PassKind::Fill &&
+            bracketed_work(seq[std::size_t(at)].site.work) && std::size_t(at) + 1 < seq.size() &&
+            seq[std::size_t(at) + 1].site.kind == PassSite::Kind::Timestamp)
+          ++at;
         Pending h;
         h.decl.kind = gpu::PassKind::HandOff;
         h.site.kind = PassSite::Kind::HandOff;
@@ -2008,7 +2069,8 @@ class Build {
         std::size_t start = std::size_t(at + 1);
         // Under time_each_dispatch the readback's writer, a dispatch, keeps its closing stamp in its own segment, so its
         // pair never spans two submissions (as the surface's hand-off follows that stamp).
-        if (each && at >= 0 && seq[std::size_t(at)].decl.kind != gpu::PassKind::Copy &&
+        if ((each || per_pass) && at >= 0 && bracketed_work(seq[std::size_t(at)].site.work) &&
+            seq[std::size_t(at)].decl.kind != gpu::PassKind::Copy &&
             seq[std::size_t(at)].decl.kind != gpu::PassKind::Fill && start < m &&
             seq[start].site.kind == PassSite::Kind::Timestamp)
           ++start;
@@ -2034,6 +2096,7 @@ class Build {
       if (at != proposed) ++u.moved_lists;
       if (at > 0 && at < m) list_starts.insert(at);
     }
+    if (ctx_.empty_bracket) list_starts.erase(1);  // the empty pair's two stamps in one list
 
     // The graph.
     gpu::PassGraph& g = u.graph;
@@ -2059,6 +2122,7 @@ class Build {
       u.labels.passes.push_back(pd.label);
       u.passes.push_back(std::move(pd.site));
     }
+    u.empty_bracket = ctx_.empty_bracket ? 0 : -1;  // its two stamps open the sequence; nothing is inserted before them
     {
       std::size_t start = 0;
       for (std::size_t k = 1; k <= m; ++k)
@@ -2189,6 +2253,20 @@ std::uint64_t estimate(const PassCut& c, std::uint64_t units, std::uint64_t time
 
 std::uint64_t PassCut::at(std::uint64_t units) const { return estimate(*this, units, dispatches); }
 std::uint64_t PassCut::single(std::uint64_t units) const { return estimate(*this, units, 1); }
+
+std::vector<std::uint64_t> PassCut::charged(std::uint64_t units, std::optional<std::uint32_t> times) const {
+  // As estimate() charges them, saturating after every product.
+  using U = unsigned __int128;
+  const U cap = U(std::numeric_limits<std::uint64_t>::max());
+  const auto sat = [&](U v) { return std::uint64_t(std::min(v, cap)); };
+  const std::uint32_t d = times.value_or(dispatches);
+  std::vector<std::uint64_t> out{d, axis == Axis::None ? 0 : units};
+  for (const Term& x : terms) {
+    const U n = std::min<U>(U(x.total), sat(U(x.per_unit) * units));
+    out.push_back(sat(x.per_dispatch ? n * U(d) : n));
+  }
+  return out;
+}
 
 Instantiated instantiate(const InstanceContext& ctx) { return Build(ctx, nullptr).run(); }
 
@@ -2596,6 +2674,7 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
       rc.chunk = site.chunk;
       work.exec->record(rc);
       if (!rc.refusal().empty()) return fail(pass_name(u, p) + ": " + rc.refusal());
+      if (count && ctx.recorded_dispatches) ctx.recorded_dispatches(ui, p, counting.dispatches);
       if (count && counting.dispatches > pt.cost->dispatches)
         return fail(pass_name(u, p) + ": its record call made " + std::to_string(counting.dispatches) +
                     " dispatches, and its Cost declares at most " + std::to_string(pt.cost->dispatches) +
