@@ -20,12 +20,22 @@ ArmCounts earlierList(uint32_t pair, uint32_t seeds, uint32_t constructed, uint3
 
 // The fixed form, character for character: M7's closing greps it.
 TEST(MutationArm, TheL40SLinesInTheFixedForm) {
-    EXPECT_EQ(armLine(inList(2, 3), "vulkan", "NVIDIA L40S", "570.211.01"),
+    EXPECT_EQ(armLine(inList(2, 3), Carrier::Device, "vulkan", "NVIDIA L40S", "570.211.01"),
               "[gpu-battery] mutation-arm in-list: carried by device; pair 2 of 8, seeds 3 of 16, constructed -, "
               "fresh -; vulkan (NVIDIA L40S, driver 570.211.01)");
-    EXPECT_EQ(armLine(earlierList(0, 0, 0, 0), "vulkan", "NVIDIA L40S", "570.211.01"),
+    EXPECT_EQ(armLine(earlierList(0, 0, 0, 0), Carrier::Witness, "vulkan", "NVIDIA L40S", "570.211.01"),
               "[gpu-battery] mutation-arm earlier-list: carried by witness; pair 0 of 8, seeds 0 of 16, constructed 0 "
               "of 4, fresh 0 of 16; vulkan (NVIDIA L40S, driver 570.211.01)");
+}
+
+// The witness carries an arm only where the battery ran it and it passed: undetected with the witness not standing is
+// carried by nothing (the arm fails), and a device that detects needs no witness.
+TEST(MutationArm, TheWitnessCarriesOnlyWhereItRanAndPassed) {
+    EXPECT_EQ(carrier(earlierList(0, 0, 0, 16), true), Carrier::Witness);
+    EXPECT_EQ(carrier(earlierList(0, 0, 0, 16), false), Carrier::None);
+    EXPECT_EQ(carrier(inList(8, 0), false), Carrier::None);
+    EXPECT_EQ(carrier(inList(0, 3), false), Carrier::Device);
+    EXPECT_EQ(carrier(earlierList(0, 0, 1, 0), false), Carrier::Device);
 }
 
 TEST(MutationArm, EachArmIsDetectedByItsOwnMeasure) {
@@ -37,7 +47,6 @@ TEST(MutationArm, EachArmIsDetectedByItsOwnMeasure) {
     EXPECT_TRUE(deviceDetects(earlierList(0, 1, 0, 0)));
     EXPECT_TRUE(deviceDetects(earlierList(0, 0, 1, 0)));
     EXPECT_FALSE(deviceDetects(earlierList(0, 0, 0, 16)));
-    EXPECT_NE(armLine(earlierList(0, 0, 0, 16), "vulkan", "a", "d").find("carried by witness;"), std::string::npos);
     EXPECT_STREQ(armWitness(inList(0, 0)), kInListWitness);
     EXPECT_STREQ(armWitness(earlierList(0, 0, 0, 0)), kEarlierListWitness);
 }

@@ -13,8 +13,9 @@ namespace palladion::gpu::battery {
 // ---- Mutation arms (the plan's L40S row: the looser form, one rule on every device) ---------------------------------
 
 // The symbolic checker's witness each arm rests on where the device does not detect it: a case of
-// pld_gpu_symcheck_test (tests/symcheck_test.cpp), which the unit job runs and the battery does not. The battery names
-// it and never claims to have run it; SymCheckWitness.TheCasesTheBatteryCitesExist holds that each is a case there.
+// pld_gpu_symcheck_test (tests/symcheck_test.cpp), whose body is symwitness::run (tests/symcheck_witness.h). The
+// battery runs that same body in its own process before it names the witness as the carrier;
+// SymCheckWitness.TheCasesTheBatteryCitesExist holds that each name is a case there.
 inline constexpr const char* kInListWitness = "SymCheckWitness.InList";
 inline constexpr const char* kEarlierListWitness = "SymCheckWitness.EarlierList";
 
@@ -28,14 +29,18 @@ struct ArmCounts {
 };
 // Whether the device detected the arm, each arm by its own measure as before the looser form: in-list, a fixed seed of
 // the generator differed (C12's writer, 2026-12-12); earlier-list, any pair, seeded or constructed (the #343 item,
-// ruling 5). Where it did not, the witness carries the arm.
+// ruling 5).
 bool deviceDetects(const ArmCounts&);
 const char* armWitness(const ArmCounts&);
+// Who carries the arm: the device where it detects it; else the witness, only where the battery ran the witness case
+// itself and it passed (`witnessStood`: a registered name is not enough); else nothing, and the arm fails.
+enum class Carrier { Device, Witness, None };
+Carrier carrier(const ArmCounts&, bool witnessStood);
 // The one fixed line M7's closing greps (the plan's L40S row), never reworded:
 // `[gpu-battery] mutation-arm <in-list|earlier-list>: carried by <device|witness>; pair <p> of <runs>, seeds <s> of
 // <n>, constructed <c> of <k>, fresh <f> of <n>; <executor> (<adapter>, driver <driver>)`, the in-list arm's
-// constructed and fresh counts each "-".
-std::string armLine(const ArmCounts&, const std::string& executor, const std::string& adapter,
+// constructed and fresh counts each "-". Printed only for an arm that is carried (`c` not None).
+std::string armLine(const ArmCounts&, Carrier c, const std::string& executor, const std::string& adapter,
                     const std::string& driver);
 
 // ---- The pipeline cache across processes ----------------------------------------------------------------------------

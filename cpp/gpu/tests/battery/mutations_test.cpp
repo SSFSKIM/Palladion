@@ -12,6 +12,8 @@
 #include "differential.h"
 #include "verdicts.h"
 
+#include "../symcheck_witness.h"
+
 #include <gtest/gtest-spi.h>
 
 #include <algorithm>
@@ -303,15 +305,35 @@ uint32_t pairDiffers(Device& d, bool twoLists, uint32_t n, uint32_t iters, uint3
     return differ;
 }
 
+// The witness of `m`, run in this process (symcheck_witness.h, run: the body of the unit job's SymCheckWitness case
+// the battery names): whether it ran and passed, any failure it reported counted against it and kept from this test's
+// own result; `why`, what failed.
+bool witnessStands(Mutation m, std::string& why) {
+    ::testing::TestPartResultArray caught;
+    {
+        ::testing::ScopedFakeTestPartResultReporter intercept(
+            ::testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &caught);
+        try {
+            why = symwitness::run(m);
+        } catch (const std::exception& e) {
+            why = std::string("threw: ") + e.what();
+        }
+    }
+    for (int i = 0; i < caught.size(); ++i)
+        if (caught.GetTestPartResult(i).failed()) why += std::string("\n") + caught.GetTestPartResult(i).message();
+    return why.empty();
+}
+
 // Each mutation: the writer-reader pair, against its unmutated baseline (every run right and full-size first), then
 // the generator's fixed seeds against Oracle, the seeds that differ named. The looser form, one rule on every device
 // (the plan's L40S row, ruled 2026-12-15): each arm passes where the device detects it, by the arm's own measure
-// (verdicts.h, deviceDetects), or where the symbolic checker's witness stands (tests/symcheck_test.cpp, a case the unit
-// job runs and this binary does not: the battery names it and does not claim to have run it). Per arm one fixed line,
+// (verdicts.h, deviceDetects), or where the symbolic checker's witness stands: the battery runs the exact witness case
+// itself (witnessStands) and it passed, before it names it (verdicts.h, carrier). Per arm one fixed line,
 // grepped by M7's closing, says which carried it with the device's counts (armLine), and the properties record it. On
 // the L4 and the mini's Metal an arm carried by the witness, or a device count of zero, is a finding for the
-// composite's writer read from that line, not a failure here. What fails here is a control: the unmutated pair wrong,
-// unmutated Derived unequal to Oracle, or the constructed pair's control wrong.
+// composite's writer read from that line, not a failure here. What fails here is a control (the unmutated pair wrong,
+// unmutated Derived unequal to Oracle, the constructed pair's control wrong), or an arm carried by nothing: undetected,
+// and its witness did not pass here.
 TEST(Mutations, InListAndEarlierListShow) {
     if (!mutationsAllowed()) GTEST_SKIP() << "mutations need PALLADION_GPU_MUTATIONS=1 (run_battery.sh)";
     constexpr uint32_t n = 1u << 16, iters = 4000, runs = 8;
@@ -398,16 +420,23 @@ TEST(Mutations, InListAndEarlierListShow) {
             RecordProperty("EarlierList_seeds_differ_fresh", int(fresh));
             arm.constructed = constructed, arm.k = kConstructedRuns, arm.fresh = fresh;
         }
+        std::string why;
         const bool device = deviceDetects(arm);
-        std::printf("%s\n", armLine(arm, testkit::executor(), adapter, driver).c_str());
-        if (!device)
+        const Carrier c = carrier(arm, !device && witnessStands(m, why));
+        if (c == Carrier::None) {
+            ADD_FAILURE() << "mutation " << mutationName(m) << " was detected on the device by no pair of its measure, "
+                          << "and its witness " << armWitness(arm) << " did not pass when run here:\n" << why;
+            RecordProperty(std::string(mutationName(m)) + "_carried_by", "none");
+            continue;
+        }
+        std::printf("%s\n", armLine(arm, c, testkit::executor(), adapter, driver).c_str());
+        if (c == Carrier::Witness)
             std::printf("[gpu-battery] %s, mutation %s: not detected on the device by the arm's measure; the symbolic "
-                        "checker's witness %s (pld_gpu_symcheck_test, run by the unit job, not by this binary) carries "
-                        "it\n",
+                        "checker's witness %s, run here, passed and carries it\n",
                         testkit::executor().c_str(), mutationName(m), armWitness(arm));
         std::fflush(stdout);
-        RecordProperty(std::string(mutationName(m)) + "_carried_by", device ? "device" : "witness");
-        if (!device) RecordProperty(std::string(mutationName(m)) + "_witness", armWitness(arm));
+        RecordProperty(std::string(mutationName(m)) + "_carried_by", c == Carrier::Device ? "device" : "witness");
+        if (c == Carrier::Witness) RecordProperty(std::string(mutationName(m)) + "_witness", armWitness(arm));
     }
 }
 

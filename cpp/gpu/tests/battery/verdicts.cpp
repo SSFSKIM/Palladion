@@ -8,7 +8,11 @@ bool deviceDetects(const ArmCounts& a) { return a.earlierList ? a.pair + a.seeds
 
 const char* armWitness(const ArmCounts& a) { return a.earlierList ? kEarlierListWitness : kInListWitness; }
 
-std::string armLine(const ArmCounts& a, const std::string& executor, const std::string& adapter,
+Carrier carrier(const ArmCounts& a, bool witnessStood) {
+    return deviceDetects(a) ? Carrier::Device : witnessStood ? Carrier::Witness : Carrier::None;
+}
+
+std::string armLine(const ArmCounts& a, Carrier c, const std::string& executor, const std::string& adapter,
                     const std::string& driver) {
     char counts[160];
     if (a.earlierList)
@@ -18,7 +22,7 @@ std::string armLine(const ArmCounts& a, const std::string& executor, const std::
         std::snprintf(counts, sizeof counts, "pair %u of %u, seeds %u of %u, constructed -, fresh -", a.pair, a.runs,
                       a.seeds, a.n);
     return std::string("[gpu-battery] mutation-arm ") + (a.earlierList ? "earlier-list" : "in-list") +
-           ": carried by " + (deviceDetects(a) ? "device" : "witness") + "; " + counts + "; " + executor + " (" +
+           ": carried by " + (c == Carrier::Device ? "device" : "witness") + "; " + counts + "; " + executor + " (" +
            adapter + ", driver " + driver + ")";
 }
 
