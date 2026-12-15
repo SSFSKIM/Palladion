@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "arms.h"
+#include "stamp_gaps.h"
 #include "palladion/gpu/testkit.h"
 
 namespace palladion::graph::check {
@@ -159,6 +160,27 @@ TEST(GraphCost, TimestampsAgainstEstimates) {
     ASSERT_TRUE(base) << e;
     timestamps_arm(*base, {{2560, 1440}, {3840, 2160}});
   }
+}
+
+// Where a per-dispatch bracket's time goes on Metal (stamp_gaps.h), single samples: selected only by its exact filter
+// (cpp/graph/check/run_stamp_gaps.sh, the on-demand job graph-cost-stamp-gaps on the mini), never by graph-cost's or
+// graph-check's launches. Unvalidated it is the measurement; validated it runs the same integrity checks and says it
+// is not one. No new GPU code path: register_runs' g.run.filter kernel, the instance's Timestamp passes
+// (time_each_dispatch, `timed`), dispatch_times, and Metal's per-commit feedback times through testkit::commitTimes.
+TEST(GraphCost, StampGaps) {
+  if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  PLD_GPU_OPEN(d, testkit::options());
+  {
+    std::string e;
+    const std::optional<Exec> base = make_exec(*d, true, {}, &e);
+    ASSERT_TRUE(base) << e;
+    StampGapsConfig cfg;
+    cfg.require_commit_times = testkit::executor() == "metal";
+    std::printf("stampgaps device executor=%s %s\n", testkit::executor().c_str(), testkit::validationTag(*d).c_str());
+    gpu::Device* dev = d.get();
+    stamp_gaps_arm(*base, cfg, [dev](gpu::Serial s) { return testkit::commitTimes(*dev, s); });
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
 }
 
 INSTANTIATE_TEST_SUITE_P(Sizes, GraphCostRuns, ::testing::Values(std::pair{2560u, 1440u}, std::pair{3840u, 2160u}),

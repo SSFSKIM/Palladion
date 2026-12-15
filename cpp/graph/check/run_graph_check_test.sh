@@ -37,6 +37,7 @@ tests+=(GraphCostMsl.W GraphCostOffline.L)
 [ "${STUB_LIST-}" = nomemory ] || tests+=(GraphCostMemory.F GraphCostMemory.C GraphCostMemory.B)
 [ "${STUB_LIST-}" = noruns ] || tests+=(Sizes/GraphCostRuns.R/2560x1440 Sizes/GraphCostRuns.R/3840x2160)
 [ "${STUB_LIST-}" = nojudge ] || tests+=(GraphCost.TimestampsAgainstEstimates)
+tests+=(GraphCost.StampGaps)  # listed by the binary, launched by no cost launch (want_ran below)
 matching() {  # the tests a gtest filter selects
   local IFS=: p t
   for t in "${tests[@]}"; do for p in $1; do [[ "$t" == $p ]] && { echo "$t"; break; }; done; done
@@ -113,7 +114,7 @@ while read -r t; do
     [ "${PALLADION_GRAPH_COST_LAUNCH-}" = first ] && r="  FAILED  "
   [ -n "${MTL_SHADER_CACHE_SIZE-}" ] && [ "${STUB_PROBE_FAIL-}" = 1 ] && r="  FAILED  "
   case "$t" in
-    Sizes/*|GraphCostMemory.*|GraphCost.TimestampsAgainstEstimates) ;;
+    Sizes/*|GraphCostMemory.*|GraphCost.TimestampsAgainstEstimates|GraphCost.StampGaps) ;;
     GraphCostMsl.W)
       if [ -n "${PALLADION_GRAPH_COST_MSL_DIR-}" ]; then
         k=12; [ "${STUB_WRITER-}" = short ] && k=11
@@ -227,11 +228,16 @@ cost() { rm -rf "$tmp/out"; "${clean[@]}" TMPDIR="$tmp" "$@" bash "$script" cost
 
 # 1. N3's jobs are graph-check and graph-cost, and linux is a host of neither (graph-check's until the lock defines
 #    the extra; graph-cost's never, a CPU driver's cost being no GPU's).
-[ "$(grep '^name = ' "$jobs" | tr '\n' ' ')" = 'name = "graph-check" name = "graph-cost" ' ] || fail "n3.toml's jobs"
+[ "$(grep '^name = ' "$jobs" | tr '\n' ' ')" = 'name = "graph-check" name = "graph-cost" name = "graph-cost-stamp-gaps" ' ] || fail "n3.toml's jobs"
 for j in graph-check graph-cost; do
   hosts="$(awk -v j="name = \"$j\"" '$0==j{f=1} f&&/^hosts/{print; exit}' "$jobs")"
   [ "$hosts" = 'hosts = ["mac", "l4"]' ] || fail "$j's hosts: $hosts"
-done; pass
+done
+#    graph-cost-stamp-gaps: the mini alone, timed, in no group, and its one filter GraphCost.StampGaps (run_stamp_gaps.sh).
+sg="$(awk '/^name = "graph-cost-stamp-gaps"/{f=1} f' "$jobs")"
+[[ "$(grep '^hosts' <<<"$sg")" == 'hosts = ["mini"]' && "$sg" == *"timed = true"* && "$sg" != *groups* ]] || fail "graph-cost-stamp-gaps: $sg"
+grep -qx "filter='GraphCost.StampGaps'" "$here/run_stamp_gaps.sh" || fail "run_stamp_gaps.sh's filter"
+pass
 
 # 2. The test's own environment holds the gate's role (its unit jobs on linux): an unset-role run still takes the
 #    non-linux branch, since every run starts cleared.
