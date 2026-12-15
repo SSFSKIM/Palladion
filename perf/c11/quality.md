@@ -68,8 +68,11 @@ three mirrored means. A mode leaves the observed frontier only if another
 is faster in all three and no worse in RGBA PSNR, peak code error, pixel
 count beyond eight codes, mean and maximum CIEDE2000. There is no claim
 of statistical separation or perceptual interchangeability. Keep the
-individual error maps for visual review; neither CPU cost nor a single
-position predicts a film's GPU or delivery rate.
+individual error maps for visual review: regenerate them with
+`render_quality.py` above at each listed position and height, and match
+the PDL, exact reference and each candidate SHA-256 to the trial before
+linking them to these times. Neither CPU cost nor a single position
+predicts a film's GPU or delivery rate.
 
 ## Existing evidence: the five preview scenes
 
