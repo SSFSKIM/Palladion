@@ -43,7 +43,22 @@ for exe in "$bin/pld-overlay2d-strips" "$bin/palladiond" build/release/cpp/ir/pl
   [[ -x $exe ]] || { echo "n4-2d: no $exe (build first)" >&2; exit 2; }
 done
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/pld-n4-2d.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT
+# A run outside the gate (which sets its own) gets a daemon runtime directory of its own: mode 700, which the daemon
+# requires, and under /tmp, short enough for its socket path (107 bytes on Linux; a directory under a checkout is not).
+# The daemon started under it is stopped, by that directory, at exit.
+own_runtime=""
+if [[ -z ${PALLADION_RUNTIME_DIR-} ]]; then
+  own_runtime=$(mktemp -d /tmp/pld-n4-2d-rt.XXXXXX)
+  export PALLADION_RUNTIME_DIR=$own_runtime
+fi
+finish() {
+  if [[ -n $own_runtime ]]; then
+    [[ -x $bin/palladion ]] && "$bin/palladion" daemon stop > /dev/null 2>&1
+    rm -rf "$own_runtime"
+  fi
+  rm -rf "$scratch"
+}
+trap finish EXIT
 mkdir -p "$out"
 require=()
 [[ $blobs == 1 ]] && require=(--require-all)

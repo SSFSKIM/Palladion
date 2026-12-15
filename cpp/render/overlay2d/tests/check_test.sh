@@ -25,6 +25,10 @@ import os, sys
 out = sys.argv[sys.argv.index("--out") + 1]
 require = "--require-all" in sys.argv
 skip = os.environ["MODE"] == "skip"
+if os.environ.get("RT_LOG"):
+    rt = os.environ.get("PALLADION_RUNTIME_DIR", "")
+    mode = oct(os.stat(rt).st_mode & 0o777) if rt and os.path.isdir(rt) else "-"
+    open(os.environ["RT_LOG"], "a").write("%s %s\n" % (rt, mode))
 for name in ("vertex_form", "circle_area"):
     if skip and name == "circle_area":
         print('{"scene": "circle_area", "skipped": "its speech is not in the local blob store"}')
@@ -104,6 +108,16 @@ grep -q "n4-2d: circle_area skipped: its speech is not in the local blob store" 
   { echo "FAIL: the linux skip is not printed by name"; exit 1; }
 expect 0 l4 ok
 
+# Outside the gate check.sh makes its own daemon runtime directory (short, mode 700) and removes it; a set one is kept.
+: > "$tmp/rt"
+expect 0 l4 ok RT_LOG="$tmp/rt" PALLADION_RUNTIME_DIR=
+read -r rt rtmode < "$tmp/rt"
+[[ $rt == /tmp/pld-n4-2d-rt.* && $rtmode == 0o700 && ! -e $rt ]] ||
+  { echo "FAIL: its own runtime directory: '$rt' mode $rtmode, left: $([[ -e $rt ]] && echo yes || echo no)"; exit 1; }
+mkdir -p "$tmp/given-rt" && : > "$tmp/rt"
+expect 0 l4 ok RT_LOG="$tmp/rt" PALLADION_RUNTIME_DIR="$tmp/given-rt"
+[[ $(cut -d' ' -f1 "$tmp/rt") == "$tmp/given-rt" && -d $tmp/given-rt ]] || { echo "FAIL: a given runtime directory"; exit 1; }
+
 # The real launcher (cpp/gpu/testkit/run_battery.sh, taking its macOS branch under a uname that says Darwin) with a
 # harness stub that records the switches its process starts with: the covering run under Metal's validation, the
 # identity run on metal with none of Metal's switches and the layer's off.
@@ -129,4 +143,5 @@ expect 0 mac ok PATH="$tmp/fakebin:$PATH" TMPDIR="$tmp" PALLADION_KOSMICKRISP_IC
 [[ $(calls) == "metal cover mtl=11assert novalidation=|metal all mtl= novalidation=1|kosmickrisp cover mtl= novalidation=|kosmickrisp all mtl= novalidation=1" ]] ||
   { echo "FAIL: the real launcher's children: $(calls)"; exit 1; }
 echo "ok: check.sh runs every case once per executor, clears overrides, requires every scene on mac and l4;" \
+  "makes its own runtime directory outside the gate;" \
   "metal's unvalidated arm starts without Metal's validation switches through the real launcher"
