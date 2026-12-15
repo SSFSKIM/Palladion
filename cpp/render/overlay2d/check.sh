@@ -10,7 +10,8 @@
 # 2. The GPU part (not with `cpu`): pld-overlay2d-check through the battery over the same packages at 1 and 8 steps,
 #    on each executor of the host (mac: metal, kosmickrisp; l4: vulkan; linux: lavapipe), in two runs:
 #    (a) validated, over each package's covering subset (PLD_OVERLAY2D_FRAMES=cover): D13a, the forced cut, D8's zeros,
-#        the poison test and the negative controls;
+#        the poison test and the negative controls (W-math's, for the node harness: 1080p with every case, then 4K
+#        with node identity alone);
 #    (b) only once (a) passed on that executor: the identity arms (D13a and the forced cut) over every frame, without
 #        validation (validation catches misuse of the API, which (a) covers on every pass shape; identity needs every
 #        frame).
@@ -126,6 +127,14 @@ suite=Overlay2dCheck
 covering="$suite.NodeLevelIdentityWithTodaysResolve,$suite.AForcedCutToTheFinestChunkGivesEqualBytes,$suite.EveryWideTileWidthGivesEqualBytes,$suite.AnOverlayThatDrawsNothingWritesZeros,$suite.TwoPoisonPatternsGiveEqualProducts,$suite.EachNegativeControlFailsItsOwnComparisonOnly"
 identity="$suite.NodeLevelIdentityWithTodaysResolve,$suite.AForcedCutToTheFinestChunkGivesEqualBytes"
 fi
+# W-math's validated covering run for the node harness goes in two: 1080p with every covering case, then 4K with node
+# identity alone. Validation is for API misuse, which 1080p's cut arms show on every pass shape the 4K ones have; at 4K
+# the forced cut (32,400 passes a frame) and the width sweep (up to 16,201) under the debug layer prove nothing more and
+# cost most of the run. 4K's cut arms run in the unvalidated identity run, every frame.
+covering_4k=""
+if [[ $scope == wmath && $harness == node ]]; then
+  covering_4k="$suite.NodeLevelIdentityWithTodaysResolve"
+fi
 listing=$("$bin/$exe" --gtest_list_tests 2>/dev/null) || { echo 'n4-2d: cannot list tests' >&2; exit 1; }
 listed=$(awk -v s="$suite" '$0 == s "." { on=1; next } /^[^ ]/ { on=0 } on && /^  / { print s "." $1 }' <<<"$listing" \
   | paste -sd, -)
@@ -198,9 +207,14 @@ for executor in ${executors//,/ }; do
   # it (cleared above): an oracle that fails to open anywhere else fails the run.
   reference=()
   [[ $executor == lavapipe ]] && reference=(PLD_OVERLAY2D_REFERENCE=determinism)
+  scales=()
+  [[ -n $covering_4k ]] && scales=(PLD_OVERLAY2D_PDL_SCALES=1)
   if [[ $mode != identity ]] &&
-     ! battery "$PWD/$bin/$exe" "$executor" cover "$covering" PLD_OVERLAY2D_FRAMES=cover \
-       ${reference[@]+"${reference[@]}"}; then
+     ! { battery "$PWD/$bin/$exe" "$executor" cover "$covering" PLD_OVERLAY2D_FRAMES=cover \
+           ${scales[@]+"${scales[@]}"} ${reference[@]+"${reference[@]}"} &&
+         { [[ -z $covering_4k ]] ||
+           battery "$PWD/$bin/$exe" "$executor" cover-4k "$covering_4k" PLD_OVERLAY2D_FRAMES=cover \
+             PLD_OVERLAY2D_PDL_SCALES=2 ${reference[@]+"${reference[@]}"}; }; }; then
     echo "n4-2d: $executor: the validated covering battery failed; its identity arms do not run"
     rc=1
     continue

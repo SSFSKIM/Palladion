@@ -58,7 +58,7 @@ case $PLD_OVERLAY2D_FRAMES in
 esac
 e=$PALLADION_BATTERY_EXECUTORS
 if [[ $e == lavapipe ]]; then [[ ${PLD_OVERLAY2D_REFERENCE-} == determinism ]]; else [[ -z ${PLD_OVERLAY2D_REFERENCE+set} ]]; fi
-echo "$e $PLD_OVERLAY2D_FRAMES skipped=${PLD_OVERLAY2D_SKIPPED-}${PLD_OVERLAY2D_PDL:+ pdl}" >> "$CALLS"
+echo "$e $PLD_OVERLAY2D_FRAMES skipped=${PLD_OVERLAY2D_SKIPPED-}${PLD_OVERLAY2D_PDL:+ pdl${PLD_OVERLAY2D_PDL_SCALES-}}" >> "$CALLS"
 echo "== $e"
 n=0
 for t in ${GTEST_FILTER//:/ }; do
@@ -100,7 +100,8 @@ part=identity expect 0 mac ok
 part=covering expect 2 mac ok
 mkdir -p "$tmp/blobs" && : > "$tmp/blobs/W-math.pdl"
 part=gpu scope=wmath expect 0 mac ok PALLADION_GATE_BLOBS="$tmp/blobs"
-[[ $(calls) == "metal cover skipped= pdl|metal all skipped= pdl|kosmickrisp cover skipped= pdl|kosmickrisp all skipped= pdl" ]] ||
+# W-math's validated cover: 1080p with every covering case, then 4K with node identity alone; identity over both.
+[[ $(calls) == "metal cover skipped= pdl1|metal cover skipped= pdl2|metal all skipped= pdl1,2|kosmickrisp cover skipped= pdl1|kosmickrisp cover skipped= pdl2|kosmickrisp all skipped= pdl1,2" ]] ||
   { echo "FAIL: mac W-math runs: $(calls)"; exit 1; }
 [[ -f $tmp/out-mac-ok/wmath/n4-2d-strips.jsonl ]] || { echo "FAIL: W-math's artifacts are not under wmath/"; exit 1; }
 part=gpu scope=wmath expect 1 mac ok
