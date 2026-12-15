@@ -131,7 +131,17 @@ def check(scene) -> None:
             for name in PAINT:
                 if name in before or name in now:
                     if name not in before or name not in now or not _same(before[name], now[name]):
-                        _refuse_node(h, name, item)
+                        _refuse_node(h, node, name, item)
+
+
+def _key(node) -> str:
+    key = getattr(node, "key", None)
+    return f" {key!r}" if key else ""
+
+
+def _value(node, prop: str) -> str:
+    v = _paint(node).get(prop)
+    return "unset" if v is None else repr(v)[:80]
 
 
 def _spoken(item) -> str:
@@ -140,14 +150,15 @@ def _spoken(item) -> str:
     return "`.animate` chain" if isinstance(item, AnimationBuilder) else type(item).__name__
 
 
-def _refuse_node(h, prop: str, item) -> None:
+def _refuse_node(h, node, prop: str, item) -> None:
     from palladion.ir.diagnostics import DiagnosticError
 
     name = _spoken(item)
     site = item.site if item.site and item.site[1] > 0 else call_site()
     raise DiagnosticError(
         "BASE_EDIT_AFTER_TIMELINE",
-        f"{h!r}'s node has its {prop} written (`node.{prop} = ...`) after the {name} at this line was made to "
+        f"{h!r}'s node ({type(node).__name__} node{_key(node)}) has its {prop} written (`node.{prop} = ...`, "
+        f"now {_value(node, prop)}) after the {name} at this line was made to "
         f"animate it, and the timeline plays that animation: every animation plays from the node's base, so the "
         f"write changes the object from the first frame, where Manim changes it at the line that writes it. Write "
         f"it before the {name} is made; for a change at that point of the timeline, give the colour to an "
