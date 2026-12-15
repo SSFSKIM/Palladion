@@ -35,6 +35,16 @@
 #   ci_env         variables (PALLADION_* names, plain values) the workflow's gate step
 #                  sets for the hosted runner only: a gate run on the host's own
 #                  machines never sees them
+#   ci_lanes       the hosted check split over runners that run at once: each lane is one
+#                  workflow job (one per shard), running the premerge nodes it owns and what
+#                  they need. A lane owns the jobs it names (`jobs`); the one lane without
+#                  `jobs` owns every other node. `shards = N` runs the lane on N runners, each
+#                  given its slice of the owned nodes' suites (tools/lib/shard.py; the job
+#                  line passes the slice on). `after = "<lane>"` starts the lane once that
+#                  lane has built, from its build directory, so the build it needs is
+#                  already done. The job `premerge (<host>)` passes only when the lanes
+#                  together ran all of the host's premerge and every node passed
+#                  (tools/gate ci-verify). Without it, the host's check is one lane
 #
 # A machine's keys:
 #   ssh            how it is reached (the worktree, or with --post the exact commit,
@@ -103,9 +113,18 @@ machine = "palladion-cpu"
 gpu = false
 local_platform = "linux-x86_64"
 ci = "ubuntu-22.04"
-# The hosted runner (2 cores) runs the scene corpus reduced under the sanitizer: its value is a
+# The hosted runner (4 cores) runs the scene corpus reduced under the sanitizer: its value is a
 # clean environment, and palladion-cpu runs the whole corpus (cpp/scene/tests/corpus.h).
 ci_env = { PALLADION_REDUCED_CORPUS = "1" }
+# One runner ran all of it in 95 to 105 minutes (2026-12-15), the two builds and the two test
+# suites one after another; the suites' slices balance by ci/shards.toml.
+ci_lanes = [
+  { name = "build", jobs = ["build"] },
+  { name = "build-sanitize", jobs = ["build-sanitize"] },
+  { name = "unit", jobs = ["unit"], shards = 3, after = "build" },
+  { name = "unit-sanitize", jobs = ["unit-sanitize"], shards = 3, after = "build-sanitize" },
+  { name = "rest", after = "build" },
+]
 
 # A Linux GPU. l40s joins `prefer` once every job on these roles has passed there
 # (the C1 session reads that run first); until then only --machine l4=l40s reaches it.
