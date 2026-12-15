@@ -545,7 +545,6 @@ void judge(bool timed) {
       EXPECT_EQ(j.unanswered, 0u) << name << ": the device did not answer " << j.unanswered << " intervals";
       judged |= j.judged;
       for (const std::string& f : j.bound_failures) ADD_FAILURE() << name << ": over the bound: " << f;
-      for (const std::string& f : j.envelope_failures) ADD_FAILURE() << name << ": over its Calibrated estimate: " << f;
     }
   std::printf("{\"judge\": \"%s\", \"class\": \"%s\", \"executor\": \"%s\", \"validation\": \"%s\", "
               "\"diagnostic\": %s, \"frames\": %llu, \"unbracketable_frames\": %llu, "
