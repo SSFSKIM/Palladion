@@ -581,6 +581,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   ctx.preset = &*resolved;
   ctx.resolver = &resolver;
   ctx.capacities = cycle.history ? cycle.history : &capacities;
+  ctx.count_dispatches = true;
   ctx.device = &d;
   ctx.frame = view.context();
   ctx.pipelines = Pipelines::warm(*registry, d, nullptr, &why);

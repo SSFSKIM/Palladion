@@ -141,6 +141,7 @@ void with_pressure(gpu::Device& device, std::uint32_t width, std::uint32_t heigh
   // Validation, the timed job and the CPU trace must use the same cuts
   // and encoder boundaries. Instrumentation never enters the preset key.
   ctx.time_each_dispatch = true;
+  ctx.count_dispatches = true;
   ctx.graph = &*built.graph;
   ctx.canonical = &canon;
   ctx.plan = plan.plan.get();
