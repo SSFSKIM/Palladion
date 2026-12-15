@@ -498,12 +498,12 @@ class Build {
                                       ((unsigned __int128)(n->total) * kCostMargin + std::max<std::uint64_t>(c.extent, 1) - 1) /
                                           std::max<std::uint64_t>(c.extent, 1),
                                       std::numeric_limits<std::uint64_t>::max()));
-          c.terms.push_back({ps, n->total, per_unit});
+          c.terms.push_back({ps, n->total, per_unit, n->per_dispatch});
         }
       }
       // The most units one chunk may hold: the extent with no bound or no estimate; else the largest multiple of the
-      // finest chunk (or the extent) whose estimate stays within the bound, found by halving (the estimate grows with
-      // the units).
+      // finest chunk (or the extent) whose worst single dispatch (PassCut::single) stays within the bound, found by
+      // halving (the estimate grows with the units).
       const std::uint64_t extent = c.axis == PassCut::Axis::None ? 1 : c.extent;
       c.most = std::max<std::uint64_t>(extent, 1);
       const bool compute = pt.kind == gpu::PassKind::Compute ||
@@ -517,16 +517,16 @@ class Build {
       const std::uint64_t step = c.axis == PassCut::Axis::Own ? pt.cut->finest : 1;
       const std::uint64_t steps = c.axis == PassCut::Axis::None ? 1 : (extent + step - 1) / step;
       const auto units = [&](std::uint64_t k) { return std::min<std::uint64_t>(k * step, extent); };
-      if (c.at(units(1)) > bound_ps_) {
+      if (c.single(units(1)) > bound_ps_) {
         c.over = true;
         c.most = std::max<std::uint64_t>(units(1), 1);
-        const std::string what = pass + ": estimated at " + std::to_string(c.at(units(1)) / 1000) + " ns at its finest " +
+        const std::string what = pass + ": estimated at " + std::to_string(c.single(units(1)) / 1000) + " ns at its finest " +
                                  (c.axis == PassCut::Axis::None ? std::string("(it has no cut axis)")
                                                                 : "chunk of " + std::to_string(units(1)) +
                                                                       (c.axis == PassCut::Axis::Rows ? " rows" : " units")) +
                                  ", above dispatch_ns " + std::to_string(bound_ps_ / 1000);
         if (compute && cls_ == gpu::DeviceClass::AppleTile) {
-          if (!refusal_) refusal_ = Refusal{Refusal::Kind::DispatchBound, w.node, std::uint32_t(t), c.at(units(1)), bound_ps_};
+          if (!refusal_) refusal_ = Refusal{Refusal::Kind::DispatchBound, w.node, std::uint32_t(t), c.single(units(1)), bound_ps_};
           return what + ": on apple_tile one dispatch is kept short (design 4.6), and this one cannot be";
         }
         I_.reports.push_back(what);
@@ -535,7 +535,7 @@ class Build {
       std::uint64_t lo = 1, hi = steps;  // at(units(lo)) is within the bound
       while (lo < hi) {
         const std::uint64_t mid = lo + (hi - lo + 1) / 2;
-        if (c.at(units(mid)) <= bound_ps_) lo = mid;
+        if (c.single(units(mid)) <= bound_ps_) lo = mid;
         else hi = mid - 1;
       }
       c.most = std::max<std::uint64_t>(units(lo), 1);
@@ -594,7 +594,7 @@ class Build {
             if (W.cuts[k].axis == PassCut::Axis::Rows && W.cuts[k].most < W.cuts[t].most) t = k;
           if (!refusal_)
             refusal_ = Refusal{Refusal::Kind::DispatchBound, W.node, t,
-                               t < W.cuts.size() ? W.cuts[t].at(W.cuts[t].extent) : 0, bound_ps_};
+                               t < W.cuts.size() ? W.cuts[t].single(W.cuts[t].extent) : 0, bound_ps_};
           return what;
         }
         I_.reports.push_back(what);
@@ -2167,13 +2167,22 @@ std::string pass_name(const Unit& u, std::uint32_t p) {
 
 }  // namespace
 
-std::uint64_t PassCut::at(std::uint64_t units) const {
+namespace {
+
+/// PassCut's estimate of a chunk of `units` units, its fixed term and per-dispatch counts charged `times` times.
+std::uint64_t estimate(const PassCut& c, std::uint64_t units, std::uint64_t times) {
   using U = unsigned __int128;
   const U cap = U(std::numeric_limits<std::uint64_t>::max());
-  U t = U(dispatches) * U(fixed_ps) + U(unit_ps) * units;
-  for (const auto& [coefficient, total, per_unit] : terms) t += U(coefficient) * std::min<U>(U(total), U(per_unit) * units);
+  U t = U(times) * U(c.fixed_ps) + U(c.unit_ps) * units;
+  for (const PassCut::Term& x : c.terms)
+    t += (x.per_dispatch ? U(times) : U(1)) * U(x.coefficient) * std::min<U>(U(x.total), U(x.per_unit) * units);
   return std::uint64_t(std::min(t, cap));
 }
+
+}  // namespace
+
+std::uint64_t PassCut::at(std::uint64_t units) const { return estimate(*this, units, dispatches); }
+std::uint64_t PassCut::single(std::uint64_t units) const { return estimate(*this, units, 1); }
 
 Instantiated instantiate(const InstanceContext& ctx) { return Build(ctx, nullptr).run(); }
 
