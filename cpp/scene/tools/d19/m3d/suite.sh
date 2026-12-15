@@ -17,3 +17,4 @@ echo "self-check off rc $off $(date -u +%T): $(grep -E 'tests passed|tests faile
 (cd build/release && PALLADION_SELF_CHECK=1 ctest -R pld_scene -j 8 --output-on-failure > ../../.m3d/ctest-on.log 2>&1); on=$?
 echo "self-check on rc $on $(date -u +%T): $(grep -E 'tests passed|tests failed' .m3d/ctest-on.log)"
 echo $((off + on)) > .m3d/suite-done
+exit $((off + on))

@@ -432,6 +432,8 @@ int cost(const Args& a) {
   std::uint64_t described = 0, n1_refused = 0, steps_run = 0, records_made = 0, maps_kept = 0;
   double n1_ms = 0;     // over the frames N1 describes
   double first_ms = 0;  // the worker's first frame described: its scene copies and every varying record
+  scene::WorkerCounts first_counts;  // that frame's counters (M3d: what its steps wrote and took from the step before)
+  std::size_t first_state = 0;
   std::int64_t first_described = -1;  // that frame's index
   std::uint64_t overlay_ns = 0, hash_ns = 0, overlay_steps = 0, draws = 0;  // after the first frame
   std::uint64_t groups_hashed = 0, groups_all = 0;
@@ -511,6 +513,8 @@ int cost(const Args& a) {
     if (described++ == 0) {
       first_ms = dt;
       first_described = f;
+      first_counts = after;
+      first_state = w.state_bytes();
       return;
     }
     switch_after.stretches_certified += after.stretches_certified - before.stretches_certified;
@@ -798,6 +802,19 @@ int cost(const Args& a) {
   // worker holds and makes at its start once the shared records exist): the frame the describing
   // worker first described, so the two first frames are the same frame. No timing where there is
   // no such frame, or where the second worker refuses it.
+  {
+    const scene::WorkerCounts all = w.counts();
+    std::printf("{\"n1_first_frame_counts\": {\"steps_run\": %llu, \"records_made\": %llu, \"records_adopted\": %llu, "
+                "\"frames_written_again\": %llu, \"scene_copies\": %llu, \"state_bytes\": %zu}, "
+                "\"n1_after_first_counts\": {\"records_adopted\": %llu, \"frames_written_again\": %llu}}\n",
+                static_cast<unsigned long long>(first_counts.steps_run),
+                static_cast<unsigned long long>(first_counts.records_made),
+                static_cast<unsigned long long>(first_counts.records_adopted),
+                static_cast<unsigned long long>(first_counts.frames_written_again),
+                static_cast<unsigned long long>(first_counts.scene_copies), first_state,
+                static_cast<unsigned long long>(all.records_adopted - first_counts.records_adopted),
+                static_cast<unsigned long long>(all.frames_written_again - first_counts.frames_written_again));
+  }
   if (described == 0) {
     std::printf("{\"n1_second_worker_first_frame\": null}\n");
   } else {

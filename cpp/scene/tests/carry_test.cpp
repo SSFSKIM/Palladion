@@ -318,6 +318,32 @@ TEST(SceneCarry, AStepTakesTheStepBeforesRecordOnlyWhereItHoldsAtItsInstant) {
   EXPECT_GT(mixed, 0);
 }
 
+/// Under a zooming view group with D19 on, the square's records are resident and no draw slot
+/// varies, yet each shutter step keeps its list (its pieces, groups and leaves): the worker's state
+/// counts them, one kept step per shutter step, on its one scene (M3d).
+TEST(SceneCarry, AStepWithNoVaryingDrawSlotStillCountsTheListItKeeps) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.tween(view, P::Scale, span(0, 10), constant({1, 1, 1}), constant({3, 3, 1}));
+  const auto square = s.path(view, unit_square());
+  styled(s, square, 0.01);
+  span.finish(10);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  for (std::int64_t f = 0; f < 4; ++f) ASSERT_TRUE(w.describe(f, 8, d)) << messages(d);
+  const Worker::StateParts p = w.state_parts();
+  EXPECT_EQ(p.draw_slots, 0u);
+  EXPECT_EQ(p.step_scenes, 1u);
+  EXPECT_EQ(p.kept_steps, 8u);
+  EXPECT_GT(p.lists, 0u);
+}
+
 /// A chain of two turns (60 degrees, then -15 below it): the bound multiplies entry-wise absolute
 /// values and overstates the world's turn of 45 degrees by about a fifth. Where production's magnitude
 /// is under 2^10 and the bound over it (every frame here), the exact world decides the plain form.

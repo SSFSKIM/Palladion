@@ -23,7 +23,7 @@ for arg in sys.argv[1:]:
             if op.startswith("call"):
                 t = re.search(r"<([^>]+)>", rest); calls.append(t.group(1) if t else rest.strip())
             if re.match(r"j\w+$", op):
-                t = re.match(r"([0-9a-f]+)", rest)
+                t = re.match(r"(?:0x)?([0-9a-f]+)", rest)
                 if t and a <= int(t.group(1), 16) < addr: back += 1
             if "(%rsp)" in rest or "(%rbp)" in rest:
                 if op.startswith(("mov", "vmov")) and rest.rstrip().endswith(("(%rsp)", "(%rbp)")): st += 1

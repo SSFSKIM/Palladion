@@ -476,8 +476,8 @@ Worker::StateParts Worker::state_parts() const {
   out.slots += c.stamps.capacity() * sizeof(detail::Clock::Stamp) + c.local_at.capacity() * sizeof(std::uint64_t) +
                c.identity.capacity() * sizeof(ir::Hash) + c.movers.capacity() * sizeof(detail::Clock::Placed);
   for (const detail::Kept& k : s_->kept) {
-    if (k.nodes.empty()) continue;
-    ++out.kept_steps;
+    // A step with no varying draw slot can still keep a list (a moving group over resident draws).
+    if (!k.nodes.empty() || k.has_list) ++out.kept_steps;
     kept_bytes(k);
   }
   kept_bytes(s_->none);
