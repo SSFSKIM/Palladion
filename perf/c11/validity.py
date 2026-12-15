@@ -89,7 +89,7 @@ def score(plan, rows, frozen, observations):
         actual = dict(zip(arms, (pair["control_ns"], pair["candidate_ns"]), strict=True))
         for arm in arms:
             errors[arm].append((abs(pred[arm]-actual[arm]), actual[arm]))
-        choice = min(pred, key=pred.get)  # declared control breaks a forecast tie
+        choice = min(arms, key=pred.get)  # committed order, independent of JSON object order
         decisive = pair["status"] in ("faster", "slower") and len(set(pred.values())) == 2
         projects[case["project"]] = dict(predicted_ns=pred, actual_ns=actual, choice=choice,
             status=pair["status"], correct=(choice == min(actual, key=actual.get)) if decisive else None,
