@@ -23,7 +23,7 @@ def _complete(values, reduce):
 
 
 def _trace(row, enabled):
-    evidence._text(row, "host boot device driver parity_ref")
+    evidence._text(row, "host boot sitting device driver parity_ref")
     require(re.fullmatch(evidence.SHA, row["binary"]) and re.fullmatch("[0-9a-f]{40}", row["commit"]),
             "missing pin")
     require(row["incremental"] is enabled and row["success"] is True and row["parity"] is True
@@ -31,10 +31,15 @@ def _trace(row, enabled):
     require(row["storage"] in ("stored", "recycled"), "unknown storage")
     evidence._cases([row["case"]])
     frames = row["positions"]
-    require(len(frames) == row["case"]["frames"], "incomplete trace")
+    revision = row["case"]["cache"] == "cold-then-revise"
+    size = row["case"]["frames"]
+    require(len(frames) == (2*size if revision else size), "incomplete trace")
     if "peak_bytes" in row:
         _counts(row["peak_bytes"])
     for i, f in enumerate(frames):
+        if revision:
+            require(f.get("phase") == ("first" if i < size else "edit"),
+                    "expected a full first file followed by a full edit")
         require(_count(f["position"]) and f["position"] == i and _count(f["source_position"])
                 and f["schedule"] == row["storage"], "reordered frame or changed storage")
         evidence._text(f, "edit_id")
@@ -46,21 +51,12 @@ def _trace(row, enabled):
                 "discarded work not contained in recorded work")
     return dict(peak_bytes=row.get("peak_bytes"),
                 peak_frame_charge=_complete([f.get("reserved_bytes") for f in frames], max),
-                peak_retained_bytes=_complete([f.get("retained_bytes") for f in frames], max),
-                retries=_complete([f.get("retries") for f in frames], sum))
+                peak_retained_bytes=_complete([f.get("retained_bytes") for f in frames], max))
 
 
-def compare(control, candidate):
-    a, b = _trace(control, False), _trace(candidate, True)
-    identity = "host boot device driver binary commit case parity_ref validation storage".split()
-    context = {k: control[k] for k in identity}
-    require(evidence.digest(context) == evidence.digest({k: candidate[k] for k in identity}),
-            "different trace context")
-    left, right = control["positions"], candidate["positions"]
-    require(all((x["source_position"], x["edit_id"]) == (y["source_position"], y["edit_id"])
-                for x, y in zip(left, right, strict=True)), "different position or edit sequence")
+def _summary(left, right, keys):
     work = {}
-    for key in sorted({k for frames in (left, right) for f in frames for k in f["work"]}):
+    for key in keys:
         if any(key not in f["work"] for frames in (left, right) for f in frames):
             work[key] = None
             continue
@@ -70,5 +66,26 @@ def compare(control, candidate):
                          fewer_positions=sum(d > 0 for d in delta), more_positions=sum(d < 0 for d in delta),
                          control_retried=_complete([f.get("retried", {}).get(key) for f in left], sum),
                          candidate_retried=_complete([f.get("retried", {}).get(key) for f in right], sum))
-    return dict(provenance="untimed work only", **context, control=a, candidate=b, work=work,
+    return dict(work=work, control=dict(retries=_complete([f.get("retries") for f in left], sum)),
+                candidate=dict(retries=_complete([f.get("retries") for f in right], sum)))
+
+
+def compare(control, candidate):
+    a, b = _trace(control, False), _trace(candidate, True)
+    identity = "host boot sitting device driver binary commit case parity_ref validation storage".split()
+    context = {k: control[k] for k in identity}
+    require(evidence.digest(context) == evidence.digest({k: candidate[k] for k in identity}),
+            "different trace context")
+    left, right = control["positions"], candidate["positions"]
+    require(all((x["source_position"], x["edit_id"]) == (y["source_position"], y["edit_id"])
+                for x, y in zip(left, right, strict=True)), "different position or edit sequence")
+    keys = sorted({k for frames in (left, right) for f in frames for k in f["work"]})
+    totals = _summary(left, right, keys)
+    totals["control"].update(a)
+    totals["candidate"].update(b)
+    if context["case"]["cache"] == "cold-then-revise":
+        n = context["case"]["frames"]
+        totals["phases"] = dict(first=_summary(left[:n], right[:n], keys),
+                                edit=_summary(left[n:], right[n:], keys))
+    return dict(provenance="untimed work only", **context, **totals,
                 traces_sha256=evidence.digest([control, candidate]))

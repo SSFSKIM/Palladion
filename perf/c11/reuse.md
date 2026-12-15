@@ -47,18 +47,29 @@ a same-quality speedup.
 traces of the optimized streamed form. [The example records](test_reuse.py)
 are synthetic. Map actual producer fields to the following, not the reverse:
 
-- Each trace includes the full C11 `case` and records `host`, `boot`,
+- Each trace includes the full C11 `case` and records `host`, `boot`, `sitting`,
   `device`, `driver`, `commit`, `binary`, `validation`, `parity_ref`,
   `parity`, `success`, `storage` (stored or recycled), `incremental`
-  (false then true), and ordered `positions`. Keep `peak_bytes` as
+  (false then true), and ordered `positions`. Both traces must name the
+  same nonempty sitting, even on the same boot. Keep `peak_bytes` as
   observed live high-water bytes by class over the take. Peaks can
   occur at different times: never sum them.
+- For `cold-then-revise`, `case.frames` counts positions **per file**.
+  Supply that many occurrences with `phase: "first"`, then the same
+  number with `phase: "edit"`. Number `position` continuously from zero
+  across both files; logical `source_position` can restart with the edit.
+  Top-level work and retries cover both files. `phases.first` and
+  `phases.edit` break them down separately; peaks are take-wide only.
+  Other cases supply one sequence of `case.frames` positions.
 - For each output occurrence keep zero-based `position`, logical
-  `source_position`, `edit_id`, executed `schedule`, and a `work`
-  object. A held key is not a position. Attribute work once to the
-  attempt that actually performed it. Include discarded attempts in
-  total work. The optional `retried` object holds its discarded subset
-  in the same units: a useful prefix carried forward isn't discarded.
+  `source_position`, `edit_id`, executed `schedule`, and a `work` object.
+  On a whole-picture hit, record the selected storage policy as
+  `schedule` even when execution bypasses it. Running a different
+  schedule is a fallback, not a hit. A held key is not a position.
+  Attribute work once to the attempt that actually performed it.
+  Include discarded attempts in total work. The optional `retried`
+  object holds its discarded subset in the same units: a useful prefix
+  carried forward isn't discarded.
 - When measured, record `retries`, `reserved_bytes` (peak frame charge)
   and `retained_bytes` (peak actually retained for reuse while serving
   this position, a subset of live bytes). The maximum of position peaks
