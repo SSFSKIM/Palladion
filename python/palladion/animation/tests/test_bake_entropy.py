@@ -200,6 +200,44 @@ def test_a_run_after_a_span_off_the_frame_grid_draws_as_after_one_on_it(pld_ir):
     assert common >= 3 and on[:common] == off[:common]
 
 
+@pytest.mark.parametrize("insert", ["a wait", "a play"])
+def test_an_item_inserted_before_an_attachment_call_leaves_its_draw_under_manims_clock(pld_ir, insert):
+    """`AddUpdater(..., call_updater=True)` under `frame_clock="manim"` (the golden's row8 shape):
+    the call it makes at the instant is keyed by its run, a "body" side and its occurrence, not
+    the item's root child index, so an item inserted before the attachment leaves its draw."""
+    import palladion as P
+    from palladion.timeline import Sequential, Wait
+
+    from .test_schedule_golden import scene as manim_scene
+    from .test_schedule_golden import shift
+
+    def make(extra):
+        def build(draw):
+            d, s = P.Dot(), P.Square().shift(C.DOWN)
+            d.node.key, s.node.key = "d", "s"
+
+            def f(m, dt):
+                draw()
+                m.shift(C.RIGHT * dt)
+
+            sc = manim_scene(d, s)
+            lead = [shift(s, 0.1, C.RIGHT)]
+            if extra:
+                lead.append(Wait(0.1) if insert == "a wait" else shift(s, 0.1, C.LEFT))
+            sc.timeline = Sequential(*lead, P.AddUpdater(d, f, call_updater=True), Wait(0.1),
+                                     shift(s, 0.1, C.UP))
+            return sc
+
+        return build
+
+    def attachment(served):
+        got = [(k[1], k[2], k[3], tuple(v)) for k, v in served if k[2].endswith("'body')") and v]
+        assert len(got) == 1, served
+        return got[0]
+
+    assert attachment(_served(make(False))) == attachment(_served(make(True)))
+
+
 # the keys the loop hands `entropy.serving` for `_keyed_scene`: the scene's lock directory, the
 # frame part (a run's call: its frame less the run's first; a Do: none), the call's place (a run: its handle, its place among the handle's runs, its calls' keys
 # and their side; a Do: its callable's qualified name and its place among the Dos with that name),

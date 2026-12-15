@@ -2014,8 +2014,14 @@ class _Loop:
             # the key's frame part: the call's frame less its run's first frame, both solved on the
             # frame grid (whole frames: no rounding of the bake's own), so a play or a wait before
             # the run moves none of its draws
+            # the place's side: the frame's side of its instants, or, for a call an item makes at
+            # the instant (an attachment's), "body" alone: the item's root child index orders the
+            # calls (`at`), and an item inserted before it would move it; the occurrence keeps
+            # two such calls at one place apart
+            where = at(c)
+            tag = "body" if isinstance(where, tuple) and where[0] == "body" else repr(where)
             writes = self.builder.call(run.handle, steps, k, self.place[id(run)] + (tuple(repr(g.key) for g in group),
-                                                                                    repr(at(c))),
+                                                                                    tag),
                                        k - self.frames[index[id(run)]][0])
             self._refuse_held(run, k)  # also where the call wrote nothing
             for key, (node, value) in writes.items():
