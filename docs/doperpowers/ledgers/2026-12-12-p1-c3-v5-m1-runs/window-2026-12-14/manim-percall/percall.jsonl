@@ -1,0 +1,90 @@
+{"scene": "spin_10s_60", "mode": "pass", "fps": 60, "passes": 602, "wall_ms": 72.686831, "pass_total_ms": 42.296804, "pass_median_us": 57.777}
+{"scene": "spin_10s_60", "mode": "fn", "fps": 60, "passes": 602, "wall_ms": 69.134022, "calls": 602, "calls_in_passes": 602, "calls_per_pass": [1], "fn_mean_us": 57.43351495016611, "fn_median_us": 50.536}
+{"scene": "spin_60s_60", "mode": "pass", "fps": 60, "passes": 3602, "wall_ms": 323.906341, "pass_total_ms": 199.28128, "pass_median_us": 53.2}
+{"scene": "spin_60s_60", "mode": "fn", "fps": 60, "passes": 3602, "wall_ms": 320.619801, "calls": 3602, "calls_in_passes": 3602, "calls_per_pass": [1], "fn_mean_us": 46.025628539700165, "fn_median_us": 45.138}
+{"scene": "spin20_10s_60", "mode": "pass", "fps": 60, "passes": 602, "wall_ms": 557.930899, "pass_total_ms": 525.555685, "pass_median_us": 872.308}
+{"scene": "spin20_10s_60", "mode": "fn", "fps": 60, "passes": 602, "wall_ms": 564.784289, "calls": 12040, "calls_in_passes": 12040, "calls_per_pass": [20], "fn_mean_us": 39.20769468438538, "fn_median_us": 38.378}
+{"scene": "compile_heavy", "mode": "pass", "fps": 30, "passes": 152, "wall_ms": 55.832068, "pass_total_ms": 11.52512, "pass_median_us": 70.135}
+{"scene": "compile_heavy", "mode": "fn", "fps": 30, "passes": 152, "wall_ms": 56.430576, "calls": 152, "calls_in_passes": 152, "calls_per_pass": [1], "fn_mean_us": 46.81822368421053, "fn_median_us": 42.003}
+{"scene": "form_no_dt_shift", "mode": "pass", "fps": 30, "passes": 0, "wall_ms": 3.44049, "pass_total_ms": 0.0, "pass_median_us": null}
+{"scene": "form_no_dt_shift", "mode": "fn", "fps": 30, "passes": 0, "wall_ms": 3.507552, "calls": 0, "calls_in_passes": 0, "calls_per_pass": [], "fn_mean_us": null, "fn_median_us": null}
+{"scene": "form_no_dt_shift_unfrozen", "mode": "pass", "fps": 30, "passes": 92, "wall_ms": 9.51341, "pass_total_ms": 0.980723, "pass_median_us": 8.593}
+{"scene": "form_no_dt_shift_unfrozen", "mode": "fn", "fps": 30, "passes": 92, "wall_ms": 13.301993, "calls": 92, "calls_in_passes": 92, "calls_per_pass": [1], "fn_mean_us": 5.526358695652174, "fn_median_us": 4.777}
+{"scene": "form_rotate_about", "mode": "pass", "fps": 30, "passes": 92, "wall_ms": 18.723255, "pass_total_ms": 5.749746, "pass_median_us": 54.372}
+{"scene": "form_rotate_about", "mode": "fn", "fps": 30, "passes": 92, "wall_ms": 16.966851, "calls": 92, "calls_in_passes": 92, "calls_per_pass": [1], "fn_mean_us": 45.0014347826087, "fn_median_us": 39.85}
+{"scene": "form_scale_breathe", "mode": "pass", "fps": 30, "passes": 92, "wall_ms": 17.734191, "pass_total_ms": 4.763869, "pass_median_us": 46.74}
+{"scene": "form_scale_breathe", "mode": "fn", "fps": 30, "passes": 92, "wall_ms": 15.278237, "calls": 92, "calls_in_passes": 92, "calls_per_pass": [1], "fn_mean_us": 31.996130434782607, "fn_median_us": 28.723}
+{"scene": "form_spin_under_play", "mode": "pass", "fps": 30, "passes": 95, "wall_ms": 17.611767, "pass_total_ms": 5.826205, "pass_median_us": 54.172}
+{"scene": "form_spin_under_play", "mode": "fn", "fps": 30, "passes": 95, "wall_ms": 16.689714, "calls": 95, "calls_in_passes": 95, "calls_per_pass": [1], "fn_mean_us": 48.96123157894736, "fn_median_us": 44.237}
+{"scene": "spin_10s_60", "mode": "pass", "fps": 60, "passes": 602, "wall_ms": 59.255533, "pass_total_ms": 32.332792, "pass_median_us": 51.697}
+{"scene": "spin_10s_60", "mode": "fn", "fps": 60, "passes": 602, "wall_ms": 96.574933, "calls": 602, "calls_in_passes": 602, "calls_per_pass": [1], "fn_mean_us": 86.0975315614618, "fn_median_us": 84.267}
+{"scene": "spin_60s_60", "mode": "pass", "fps": 60, "passes": 3602, "wall_ms": 378.508253, "pass_total_ms": 242.638256, "pass_median_us": 72.619}
+{"scene": "spin_60s_60", "mode": "fn", "fps": 60, "passes": 3602, "wall_ms": 379.454794, "calls": 3602, "calls_in_passes": 3602, "calls_per_pass": [1], "fn_mean_us": 56.94967629094947, "fn_median_us": 46.911}
+{"scene": "spin20_10s_60", "mode": "pass", "fps": 60, "passes": 602, "wall_ms": 618.048305, "pass_total_ms": 581.784807, "pass_median_us": 891.608}
+{"scene": "spin20_10s_60", "mode": "fn", "fps": 60, "passes": 602, "wall_ms": 774.226162, "calls": 12040, "calls_in_passes": 12040, "calls_per_pass": [20], "fn_mean_us": 52.852003405315614, "fn_median_us": 40.34}
+{"scene": "compile_heavy", "mode": "pass", "fps": 30, "passes": 152, "wall_ms": 101.691307, "pass_total_ms": 21.029077, "pass_median_us": 130.356}
+{"scene": "compile_heavy", "mode": "fn", "fps": 30, "passes": 152, "wall_ms": 55.870466, "calls": 152, "calls_in_passes": 152, "calls_per_pass": [1], "fn_mean_us": 46.69967105263158, "fn_median_us": 42.213}
+{"scene": "form_no_dt_shift", "mode": "pass", "fps": 30, "passes": 0, "wall_ms": 5.351918, "pass_total_ms": 0.0, "pass_median_us": null}
+{"scene": "form_no_dt_shift", "mode": "fn", "fps": 30, "passes": 0, "wall_ms": 4.964427, "calls": 0, "calls_in_passes": 0, "calls_per_pass": [], "fn_mean_us": null, "fn_median_us": null}
+{"scene": "form_no_dt_shift_unfrozen", "mode": "pass", "fps": 30, "passes": 92, "wall_ms": 9.43965, "pass_total_ms": 1.043682, "pass_median_us": 9.535}
+{"scene": "form_no_dt_shift_unfrozen", "mode": "fn", "fps": 30, "passes": 92, "wall_ms": 9.589284, "calls": 92, "calls_in_passes": 92, "calls_per_pass": [1], "fn_mean_us": 4.597315217391304, "fn_median_us": 4.036}
+{"scene": "form_rotate_about", "mode": "pass", "fps": 30, "passes": 92, "wall_ms": 16.319409, "pass_total_ms": 6.009121, "pass_median_us": 60.1}
+{"scene": "form_rotate_about", "mode": "fn", "fps": 30, "passes": 92, "wall_ms": 19.335834, "calls": 92, "calls_in_passes": 92, "calls_per_pass": [1], "fn_mean_us": 56.917641304347825, "fn_median_us": 51.267}
+{"scene": "form_scale_breathe", "mode": "pass", "fps": 30, "passes": 92, "wall_ms": 16.524828, "pass_total_ms": 3.994255, "pass_median_us": 38.408}
+{"scene": "form_scale_breathe", "mode": "fn", "fps": 30, "passes": 92, "wall_ms": 17.425479, "calls": 92, "calls_in_passes": 92, "calls_per_pass": [1], "fn_mean_us": 37.462413043478264, "fn_median_us": 32.839}
+{"scene": "form_spin_under_play", "mode": "pass", "fps": 30, "passes": 95, "wall_ms": 16.964487, "pass_total_ms": 5.585321, "pass_median_us": 52.188}
+{"scene": "form_spin_under_play", "mode": "fn", "fps": 30, "passes": 95, "wall_ms": 17.517206, "calls": 95, "calls_in_passes": 95, "calls_per_pass": [1], "fn_mean_us": 51.33921052631579, "fn_median_us": 45.859}
+{"scene": "spin_10s_60", "mode": "pass", "fps": 60, "passes": 602, "wall_ms": 81.024397, "pass_total_ms": 48.126316, "pass_median_us": 78.869}
+{"scene": "spin_10s_60", "mode": "fn", "fps": 60, "passes": 602, "wall_ms": 60.902995, "calls": 602, "calls_in_passes": 602, "calls_per_pass": [1], "fn_mean_us": 47.70728903654485, "fn_median_us": 46.289}
+{"scene": "spin_60s_60", "mode": "pass", "fps": 60, "passes": 3602, "wall_ms": 409.650637, "pass_total_ms": 265.642223, "pass_median_us": 71.607}
+{"scene": "spin_60s_60", "mode": "fn", "fps": 60, "passes": 3602, "wall_ms": 342.494233, "calls": 3602, "calls_in_passes": 3602, "calls_per_pass": [1], "fn_mean_us": 49.674605774569685, "fn_median_us": 46.36}
+{"scene": "spin20_10s_60", "mode": "pass", "fps": 60, "passes": 602, "wall_ms": 567.777678, "pass_total_ms": 533.596619, "pass_median_us": 882.313}
+{"scene": "spin20_10s_60", "mode": "fn", "fps": 60, "passes": 602, "wall_ms": 578.243147, "calls": 12040, "calls_in_passes": 12040, "calls_per_pass": [20], "fn_mean_us": 40.001670681063125, "fn_median_us": 38.999}
+{"scene": "compile_heavy", "mode": "pass", "fps": 30, "passes": 152, "wall_ms": 57.439199, "pass_total_ms": 11.974742, "pass_median_us": 72.068}
+{"scene": "compile_heavy", "mode": "fn", "fps": 30, "passes": 152, "wall_ms": 57.872289, "calls": 152, "calls_in_passes": 152, "calls_per_pass": [1], "fn_mean_us": 48.939394736842104, "fn_median_us": 43.155}
+{"scene": "form_no_dt_shift", "mode": "pass", "fps": 30, "passes": 0, "wall_ms": 3.483936, "pass_total_ms": 0.0, "pass_median_us": null}
+{"scene": "form_no_dt_shift", "mode": "fn", "fps": 30, "passes": 0, "wall_ms": 3.402844, "calls": 0, "calls_in_passes": 0, "calls_per_pass": [], "fn_mean_us": null, "fn_median_us": null}
+{"scene": "form_no_dt_shift_unfrozen", "mode": "pass", "fps": 30, "passes": 92, "wall_ms": 9.936715, "pass_total_ms": 1.006601, "pass_median_us": 8.703}
+{"scene": "form_no_dt_shift_unfrozen", "mode": "fn", "fps": 30, "passes": 92, "wall_ms": 9.712178, "calls": 92, "calls_in_passes": 92, "calls_per_pass": [1], "fn_mean_us": 4.461967391304348, "fn_median_us": 3.946}
+{"scene": "form_rotate_about", "mode": "pass", "fps": 30, "passes": 92, "wall_ms": 12.508963, "pass_total_ms": 3.539685, "pass_median_us": 32.599}
+{"scene": "form_rotate_about", "mode": "fn", "fps": 30, "passes": 92, "wall_ms": 12.149695, "calls": 92, "calls_in_passes": 92, "calls_per_pass": [1], "fn_mean_us": 31.66741304347826, "fn_median_us": 26.73}
+{"scene": "form_scale_breathe", "mode": "pass", "fps": 30, "passes": 92, "wall_ms": 11.670917, "pass_total_ms": 2.731338, "pass_median_us": 25.839}
+{"scene": "form_scale_breathe", "mode": "fn", "fps": 30, "passes": 92, "wall_ms": 11.36678, "calls": 92, "calls_in_passes": 92, "calls_per_pass": [1], "fn_mean_us": 22.62839130434783, "fn_median_us": 20.06}
+{"scene": "form_spin_under_play", "mode": "pass", "fps": 30, "passes": 95, "wall_ms": 16.426089, "pass_total_ms": 5.517583, "pass_median_us": 51.577}
+{"scene": "form_spin_under_play", "mode": "fn", "fps": 30, "passes": 95, "wall_ms": 16.580842, "calls": 95, "calls_in_passes": 95, "calls_per_pass": [1], "fn_mean_us": 49.87046315789474, "fn_median_us": 43.966}
+{"scene": "spin_10s_60", "mode": "pass", "fps": 60, "passes": 602, "wall_ms": 58.394763, "pass_total_ms": 31.537403, "pass_median_us": 50.516}
+{"scene": "spin_10s_60", "mode": "fn", "fps": 60, "passes": 602, "wall_ms": 57.691537, "calls": 602, "calls_in_passes": 602, "calls_per_pass": [1], "fn_mean_us": 46.77214285714285, "fn_median_us": 45.298}
+{"scene": "spin_60s_60", "mode": "pass", "fps": 60, "passes": 3602, "wall_ms": 299.645279, "pass_total_ms": 186.795777, "pass_median_us": 50.916}
+{"scene": "spin_60s_60", "mode": "fn", "fps": 60, "passes": 3602, "wall_ms": 316.229505, "calls": 3602, "calls_in_passes": 3602, "calls_per_pass": [1], "fn_mean_us": 46.004299833425875, "fn_median_us": 45.018}
+{"scene": "spin20_10s_60", "mode": "pass", "fps": 60, "passes": 602, "wall_ms": 556.041284, "pass_total_ms": 525.880751, "pass_median_us": 868.783}
+{"scene": "spin20_10s_60", "mode": "fn", "fps": 60, "passes": 602, "wall_ms": 566.504919, "calls": 12040, "calls_in_passes": 12040, "calls_per_pass": [20], "fn_mean_us": 39.29545996677741, "fn_median_us": 38.418}
+{"scene": "compile_heavy", "mode": "pass", "fps": 30, "passes": 152, "wall_ms": 55.847201, "pass_total_ms": 11.392757, "pass_median_us": 69.494}
+{"scene": "compile_heavy", "mode": "fn", "fps": 30, "passes": 152, "wall_ms": 56.872409, "calls": 152, "calls_in_passes": 152, "calls_per_pass": [1], "fn_mean_us": 46.747677631578945, "fn_median_us": 41.722}
+{"scene": "form_no_dt_shift", "mode": "pass", "fps": 30, "passes": 0, "wall_ms": 3.302824, "pass_total_ms": 0.0, "pass_median_us": null}
+{"scene": "form_no_dt_shift", "mode": "fn", "fps": 30, "passes": 0, "wall_ms": 3.67964, "calls": 0, "calls_in_passes": 0, "calls_per_pass": [], "fn_mean_us": null, "fn_median_us": null}
+{"scene": "form_no_dt_shift_unfrozen", "mode": "pass", "fps": 30, "passes": 92, "wall_ms": 9.486891, "pass_total_ms": 0.96924, "pass_median_us": 8.963}
+{"scene": "form_no_dt_shift_unfrozen", "mode": "fn", "fps": 30, "passes": 92, "wall_ms": 9.914632, "calls": 92, "calls_in_passes": 92, "calls_per_pass": [1], "fn_mean_us": 4.433945652173913, "fn_median_us": 3.766}
+{"scene": "form_rotate_about", "mode": "pass", "fps": 30, "passes": 92, "wall_ms": 12.45295, "pass_total_ms": 3.590974, "pass_median_us": 32.8}
+{"scene": "form_rotate_about", "mode": "fn", "fps": 30, "passes": 92, "wall_ms": 12.912269, "calls": 92, "calls_in_passes": 92, "calls_per_pass": [1], "fn_mean_us": 32.21303260869565, "fn_median_us": 26.7}
+{"scene": "form_scale_breathe", "mode": "pass", "fps": 30, "passes": 92, "wall_ms": 11.649794, "pass_total_ms": 2.797376, "pass_median_us": 26.009}
+{"scene": "form_scale_breathe", "mode": "fn", "fps": 30, "passes": 92, "wall_ms": 14.432038, "calls": 92, "calls_in_passes": 92, "calls_per_pass": [1], "fn_mean_us": 29.421793478260867, "fn_median_us": 26.33}
+{"scene": "form_spin_under_play", "mode": "pass", "fps": 30, "passes": 95, "wall_ms": 17.19312, "pass_total_ms": 5.647866, "pass_median_us": 52.94}
+{"scene": "form_spin_under_play", "mode": "fn", "fps": 30, "passes": 95, "wall_ms": 16.97997, "calls": 95, "calls_in_passes": 95, "calls_per_pass": [1], "fn_mean_us": 51.223905263157896, "fn_median_us": 45.648}
+{"scene": "spin_10s_60", "mode": "pass", "fps": 60, "passes": 602, "wall_ms": 60.822254, "pass_total_ms": 33.126671, "pass_median_us": 53.1}
+{"scene": "spin_10s_60", "mode": "fn", "fps": 60, "passes": 602, "wall_ms": 59.276935, "calls": 602, "calls_in_passes": 602, "calls_per_pass": [1], "fn_mean_us": 46.699312292358805, "fn_median_us": 45.208}
+{"scene": "spin_60s_60", "mode": "pass", "fps": 60, "passes": 3602, "wall_ms": 323.751479, "pass_total_ms": 192.78004, "pass_median_us": 52.389}
+{"scene": "spin_60s_60", "mode": "fn", "fps": 60, "passes": 3602, "wall_ms": 309.97869, "calls": 3602, "calls_in_passes": 3602, "calls_per_pass": [1], "fn_mean_us": 46.51243087173793, "fn_median_us": 45.759}
+{"scene": "spin20_10s_60", "mode": "pass", "fps": 60, "passes": 602, "wall_ms": 561.417829, "pass_total_ms": 528.577685, "pass_median_us": 873.149}
+{"scene": "spin20_10s_60", "mode": "fn", "fps": 60, "passes": 602, "wall_ms": 584.735545, "calls": 12040, "calls_in_passes": 12040, "calls_per_pass": [20], "fn_mean_us": 40.43935946843854, "fn_median_us": 39.63}
+{"scene": "compile_heavy", "mode": "pass", "fps": 30, "passes": 152, "wall_ms": 87.169885, "pass_total_ms": 18.36074, "pass_median_us": 113.851}
+{"scene": "compile_heavy", "mode": "fn", "fps": 30, "passes": 152, "wall_ms": 56.290556, "calls": 152, "calls_in_passes": 152, "calls_per_pass": [1], "fn_mean_us": 47.35368421052631, "fn_median_us": 42.393}
+{"scene": "form_no_dt_shift", "mode": "pass", "fps": 30, "passes": 0, "wall_ms": 3.434061, "pass_total_ms": 0.0, "pass_median_us": null}
+{"scene": "form_no_dt_shift", "mode": "fn", "fps": 30, "passes": 0, "wall_ms": 5.36029, "calls": 0, "calls_in_passes": 0, "calls_per_pass": [], "fn_mean_us": null, "fn_median_us": null}
+{"scene": "form_no_dt_shift_unfrozen", "mode": "pass", "fps": 30, "passes": 92, "wall_ms": 9.861983, "pass_total_ms": 1.019735, "pass_median_us": 9.244}
+{"scene": "form_no_dt_shift_unfrozen", "mode": "fn", "fps": 30, "passes": 92, "wall_ms": 9.482153, "calls": 92, "calls_in_passes": 92, "calls_per_pass": [1], "fn_mean_us": 4.480684782608696, "fn_median_us": 3.956}
+{"scene": "form_rotate_about", "mode": "pass", "fps": 30, "passes": 92, "wall_ms": 12.695053, "pass_total_ms": 3.574026, "pass_median_us": 33.01}
+{"scene": "form_rotate_about", "mode": "fn", "fps": 30, "passes": 92, "wall_ms": 12.382594, "calls": 92, "calls_in_passes": 92, "calls_per_pass": [1], "fn_mean_us": 31.679717391304347, "fn_median_us": 26.89}
+{"scene": "form_scale_breathe", "mode": "pass", "fps": 30, "passes": 92, "wall_ms": 11.55348, "pass_total_ms": 2.729254, "pass_median_us": 25.898}
+{"scene": "form_scale_breathe", "mode": "fn", "fps": 30, "passes": 92, "wall_ms": 11.588523, "calls": 92, "calls_in_passes": 92, "calls_per_pass": [1], "fn_mean_us": 23.98855434782609, "fn_median_us": 21.042}
+{"scene": "form_spin_under_play", "mode": "pass", "fps": 30, "passes": 95, "wall_ms": 17.185378, "pass_total_ms": 5.664312, "pass_median_us": 53.059}
+{"scene": "form_spin_under_play", "mode": "fn", "fps": 30, "passes": 95, "wall_ms": 16.925538, "calls": 95, "calls_in_passes": 95, "calls_per_pass": [1], "fn_mean_us": 50.83642105263158, "fn_median_us": 45.087}

@@ -1,6 +1,7 @@
 #include "harness.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <exception>
 #include <map>
@@ -181,6 +182,31 @@ std::optional<ResolvedPreset> preset(const RegistrySnapshot& r, const gpu::Devic
 
 }  // namespace
 
+std::uint64_t modelled_dependencies(const gpu::PassGraph& g) {
+  std::vector<char> unseen(g.slots.size(), 0), reads(g.slots.size(), 0);
+  for (std::size_t s = 0; s < g.slots.size(); ++s)
+    unseen[s] = g.slots[s].own == gpu::Ownership::SharedDerived && !g.slots[s].produced;
+  std::uint64_t n = 0;
+  for (const gpu::PassDecl& p : g.passes) {
+    bool need = false;
+    for (std::uint32_t i = p.firstUse; i < p.firstUse + p.useCount; ++i) {
+      const gpu::UseDecl& u = g.uses[i];
+      const bool rd = u.access != gpu::Access::Write, wr = u.access != gpu::Access::Read;
+      need |= (rd && unseen[u.slot]) || (wr && (unseen[u.slot] || reads[u.slot]));
+    }
+    if (need) {
+      ++n;
+      for (std::uint32_t i = p.firstUse; i < p.firstUse + p.useCount; ++i) unseen[g.uses[i].slot] = reads[g.uses[i].slot] = 0;
+    }
+    for (std::uint32_t i = p.firstUse; i < p.firstUse + p.useCount; ++i) {
+      const gpu::UseDecl& u = g.uses[i];
+      if (u.access != gpu::Access::Read) unseen[u.slot] = 1;
+      if (u.access != gpu::Access::Write) reads[u.slot] = 1;
+    }
+  }
+  return n;
+}
+
 Outcome execute(const Exec& ex, const Run& run) {
   Outcome out;
   gpu::Device& dev = *ex.device;
@@ -227,6 +253,7 @@ Outcome execute(const Exec& ex, const Run& run) {
     out.kinds.push_back(w.chain >= 0 ? std::string() : plan.nodes[w.node].shape.kind);
   }
   out.units = std::uint32_t(I.units.size());
+  std::uint64_t gpu_start = 0, gpu_end = 0;
 
   // The roots this run reads back: per Output and Ids root, its product's pieces in the frame unit.
   struct Want {
@@ -238,6 +265,57 @@ Outcome execute(const Exec& ex, const Run& run) {
     const Unit& u = I.units[ui];
     const bool frame_unit = u.kind == Unit::Kind::Frame;
     std::vector<Want> wants;
+    out.dependencies += modelled_dependencies(u.graph);
+    out.all_passes += u.graph.passes.size();
+    for (std::uint32_t ri = 0; ri < u.runs.size(); ++ri) {
+      const RunSite& x = u.runs[ri];
+      RunFigure f;
+      f.unit = ui;
+      f.producer = u.kind == Unit::Kind::Producer;
+      f.stages = std::uint32_t(x.works.size());
+      f.width = x.width, f.height = x.height, f.band_rows = x.band_rows, f.bands = x.bands;
+      f.reaches = x.reaches, f.lags = x.lags;
+      for (std::uint32_t w : x.works) f.kinds.push_back(plan.nodes[I.works[w].node].shape.kind);
+      f.covered.assign(x.works.size(), 0);
+      f.rects.resize(x.works.size());
+      for (const PassSite& ps : u.passes) {
+        if (ps.kind != PassSite::Kind::Work || ps.run != std::int32_t(ri)) continue;
+        ++f.passes;
+        const auto k = std::find(x.works.begin(), x.works.end(), ps.work);
+        if (k == x.works.end()) continue;
+        const std::size_t st = std::size_t(k - x.works.begin());
+        f.covered[st] += std::uint64_t(ps.region.width) * ps.region.height;
+        f.rects[st].push_back({ps.band, ps.region.x, ps.region.y, ps.region.width, ps.region.height});
+      }
+      for (std::uint32_t q : x.order) {
+        std::size_t k = 0;
+        while (k < x.works.size() && plan.nodes[I.works[x.works[k]].node].main != q) ++k;
+        if (k + 1 >= x.works.size()) continue;
+        // After band j's passes of stage k, before stage k + 1's: rows [the earliest stage k + 1 still reads, the end
+        // of what stage k has written) are live.
+        const std::uint32_t reach = x.reaches[k + 1];
+        std::uint64_t ring_rows = 0, written = 0;
+        for (std::uint32_t j = 0; j < x.bands; ++j) {
+          for (const RunFigure::Rect& r : f.rects[k])
+            if (r.band == j) written = std::max<std::uint64_t>(written, std::uint64_t(r.y) + r.height);
+          std::uint64_t need = x.height;
+          for (const RunFigure::Rect& r : f.rects[k + 1])
+            if (r.band >= j) need = std::min<std::uint64_t>(need, r.y >= reach ? r.y - reach : 0);
+          if (written > need) ring_rows = std::max(ring_rows, written - need);
+        }
+        ring_rows = std::min<std::uint64_t>(ring_rows, x.height);
+        ++f.elided;
+        for (std::uint32_t s = 0; s < u.slots.size(); ++s) {
+          const SlotSite& site = u.slots[s];
+          if (site.role != SlotSite::Role::Product || site.shadow || site.index != q) continue;
+          const gpu::SlotDecl& d = u.graph.slots[s];
+          const std::uint64_t b = d.kind == gpu::SlotKind::Texture ? gpu::textureBytes(d.texture) : d.bytes;
+          f.elided_bytes += b;
+          f.ring_bytes += x.height ? b / x.height * ring_rows : 0;
+        }
+      }
+      out.runs.push_back(std::move(f));
+    }
     if (frame_unit) {
       out.passes = u.labels.passes;
       for (std::size_t s = 0; s < u.slots.size(); ++s) {
@@ -279,6 +357,7 @@ Outcome execute(const Exec& ex, const Run& run) {
     // then the recording and the frame let go.
     std::shared_ptr<gpu::Recording> rec;
     gpu::Serial last = 0;
+    std::vector<gpu::Serial> serials;  // this unit's submissions, whose waited Completions carry the GPU intervals
     bool finished = false;
     const auto finish = [&](std::string m) {
       finished = true;
@@ -308,14 +387,18 @@ Outcome execute(const Exec& ex, const Run& run) {
     // The hook copies each wanted slot's bytes once readable (the segment holding its last write, or a later one).
     struct Taken {
       std::mutex m;
+      std::uint32_t segments = 0;
       std::vector<std::vector<std::vector<std::uint8_t>>> bytes;  // per want, per slot
     };
     auto taken = std::make_shared<Taken>();
     taken->bytes.resize(wants.size());
     for (std::size_t k = 0; k < wants.size(); ++k) taken->bytes[k].resize(wants[k].slots.size());
     gpu::Recording* raw = rec.get();
-    rec->onSegment([taken, raw, wants](gpu::SegmentEvent&) {
+    rec->onSegment([taken, raw, wants](gpu::SegmentEvent& ev) {
       std::lock_guard<std::mutex> l(taken->m);
+      // No interval here: the hook's completion carries none (the core fills a submission's interval after its hooks
+      // have run), so the GPU time is read from each submission's waited Completion below.
+      ++taken->segments;
       for (std::size_t k = 0; k < wants.size(); ++k)
         for (std::size_t s = 0; s < wants[k].slots.size(); ++s) {
           if (!taken->bytes[k][s].empty()) continue;
@@ -333,6 +416,7 @@ Outcome execute(const Exec& ex, const Run& run) {
         std::string x;
         if (!record_list(I, ui, l, *rec, dev, ctx, &x)) err = x.empty() ? "list " + std::to_string(l) + " was refused" : x;
       };
+      const auto recording_began = std::chrono::steady_clock::now();
       if (run.threads && sd.listCount > 1) {
         // Every started worker is joined on every exit, a failure to start a later one included (a joinable thread
         // destroyed unjoined would end the process before `settled` could drain the recording); a worker's exception
@@ -352,12 +436,14 @@ Outcome execute(const Exec& ex, const Run& run) {
       } else {
         for (std::uint32_t l = 0; l < sd.listCount; ++l) record_one(sd.firstList + l, errs[l]);
       }
+      out.record_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - recording_began).count();
       for (const std::string& x : errs)
         if (!x.empty()) return fail(finish(x));
       const gpu::SegmentRef ref{rec, s};
       const gpu::Serial serial = dev.submit({&ref, 1});
       if (!serial) return fail(finish("segment " + std::to_string(s) + " was not submitted: " + rec->refusal()));
       last = serial;
+      serials.push_back(serial);
     }
     std::string waited;
     if (ex.settle) {
@@ -370,8 +456,25 @@ Outcome execute(const Exec& ex, const Run& run) {
       }
     }
     if (!waited.empty()) return fail(finish(waited));
+    // Each submission's GPU interval (DeviceOptions::submissionTiming) from the Completion its wait returns, by serial:
+    // all have completed, so each wait returns at once.
+    for (const gpu::Serial sv : serials) {
+      gpu::Completion c;
+      try {
+        c = ex.completion ? ex.completion(sv) : dev.wait(sv);
+      } catch (const gpu::SubmissionFailed& f) {
+        return fail(finish(std::string("submission ") + gpu::outcomeName(f.outcome) + ": " + f.what()));
+      }
+      if (c.gpuEndNs > c.gpuStartNs) {
+        ++out.segments_timed;
+        out.gpu_ns += c.gpuEndNs - c.gpuStartNs;
+        if (!gpu_start || c.gpuStartNs < gpu_start) gpu_start = c.gpuStartNs;
+        gpu_end = std::max(gpu_end, c.gpuEndNs);
+      }
+    }
     {
       std::lock_guard<std::mutex> l(taken->m);
+      out.segments_run += taken->segments;
       for (std::size_t k = 0; k < wants.size(); ++k) {
         Capture c{wants[k].kind, wants[k].node, {}};
         for (const auto& part : taken->bytes[k]) {
@@ -383,6 +486,7 @@ Outcome execute(const Exec& ex, const Run& run) {
     }
     finish({});
   }
+  out.gpu_span_ns = gpu_end > gpu_start ? gpu_end - gpu_start : 0;
   out.errors = dev.errorCount() - errors_before;
   if (out.errors) out.error = run.name + ": " + std::to_string(out.errors) + " backend error(s)";
   return out;

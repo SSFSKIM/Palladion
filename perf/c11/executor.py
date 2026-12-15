@@ -1,0 +1,72 @@
+"""Gate-owned measurement provenance. A live reservation is not a clean measurement."""
+import hashlib
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+if __package__:
+    from .evidence import require
+else:
+    from evidence import require
+
+
+def pin(root):
+    # Same marker as gate.head_and_dirty. A gate *hold* synchronizes a worktree,
+    # so only a clean, exact-commit gate run is suitable for this producer.
+    commit = (root / ".pld-sync-commit").read_text().strip()
+    require(re.fullmatch(r"[0-9a-f]{40}", commit), "need an exact commit sync")
+    with (root / "build/release/bin/palladiond").open("rb") as f:
+        binary = hashlib.file_digest(f, "sha256").hexdigest()
+    return dict(commit=commit, binary=binary, dirty=False)
+
+
+def launch(env, host, hold, *, validate=False):
+    require(host in ("mini", "palladion-l4") and host == env.get("PALLADION_GATE_MACHINE") and
+            hold and hold == env.get("PALLADION_GATE_RUN_ID"), "wrong gate machine or run")
+    name = "c11-revision-check" if validate else "c11-revision-time"
+    require(name == env.get("PALLADION_GATE_JOB") and (validate or env.get("PALLADION_MEASURE_LOCK_FILE")),
+            "requires a named gate job; time under tools/measure")
+    clean = {k: v for k, v in env.items() if not k.startswith(("VK_", "MTL_", "PALLADION_GPU_", "GTEST_"))}
+    if validate:
+        if host == "mini":
+            clean.update(MTL_DEBUG_LAYER="1", MTL_SHADER_VALIDATION="1")
+        else:
+            clean.update(PALLADION_GPU_VALIDATION="1")
+            for k in ("VK_LAYER_PATH", "VK_ADD_LAYER_PATH"):
+                if k in env:
+                    clean[k] = env[k]
+    else:
+        clean.update(VK_LOADER_LAYERS_DISABLE="~implicit~")
+    return clean
+
+
+def attest(rows, gate, quiet_run):
+    """Only the operator can attest exclusivity after inspecting the booking and logs."""
+    require(gate["dirty"] is False and gate["changed_during_run"] is False and not gate["gate_errors"],
+            "gate not clean")
+    require(quiet_run and quiet_run == gate["run_id"] and rows, "missing isolation attestation")
+    node, = (x for x in gate["nodes"] if x["job"] == "c11-revision-time" and x["machine"] == rows[0]["host"])
+    require(node["status"] == "pass" and all(r["host"] == node["machine"] and r["hold"] == quiet_run
+            and r["commit"] == gate["commit"] for r in rows), "gate does not match takes")
+    for row in rows:
+        row.update(alone=True, quiet_run=quiet_run)
+
+
+def warm_python(root, env):
+    require(not env.get("PYTHONDONTWRITEBYTECODE") and env.get("PYTHONPYCACHEPREFIX"),
+            "need a gate run's bytecode directory")
+    subprocess.run([sys.executable, "-m", "compileall", "-q", str(root / "python/palladion"),
+                    str(root / "python/palladion_materializer/src")], env=env, check=True)
+    subprocess.run([sys.executable, "-c", "import numpy, palladion, palladion.runner"], env=env, check=True)
+
+
+def marker(host):
+    if host == "mini":
+        processes = subprocess.check_output(["ps", "-axo", "comm="], text=True)
+        require(not re.search(r"Runner\.Worker|Virtualization\.VirtualMachine|(?:^|/)(tart|lume|anka|qemu-system[^/]*)$",
+                              processes, flags=re.MULTILINE), "busy: CI worker or VM")
+    line = subprocess.check_output([str(Path(__file__).resolve().parents[1] / "tools/mark.sh")], text=True).strip()
+    if host == "palladion-l4":
+        require(line.endswith(" apps none") and "gpu ?" not in line, "GPU busy or cannot read users")
+    return line

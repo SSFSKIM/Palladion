@@ -1,0 +1,36 @@
+The frame rule on examples/SUPPORTED at c96da96a54cdbc712b8f7a3adf12ad44c3a7cf3d (schema 32) against main 700b824ff537f525c9d3dd54ca5cdf0a97d77de0 (schema 31), on the MacBook, 2026-12-14T14:12:22Z (date -u).
+Wires: supported_wires.py with each tree's SDK, one pld-measure for both (a macOS build whose typesetting and daemon source equal main's). Scan: supported_trims.py with a schema-31 pld-ir (ir source equal to main's) on main's five wires; it refuses the head's schema-32 wires by version, and those equal main's but for the version bytes.
+
+foundation_seams: schema 32 vs 31; 31296 vs 31296 bytes; raw bytes differing 1 at [972]; versionless equal True; versionless sha256 96f52e992f2a2c54
+expr_surface: schema 32 vs 31; 6376 vs 6376 bytes; raw bytes differing 1 at [200]; versionless equal True; versionless sha256 2d8e6a21775177e4
+vertex_form: schema 32 vs 31; 134976 vs 134976 bytes; raw bytes differing 1 at [1224]; versionless equal True; versionless sha256 79286ebe3bf81997
+circle_area: schema 32 vs 31; 6088 vs 6088 bytes; raw bytes differing 1 at [328]; versionless equal True; versionless sha256 965d840311f32d02
+camera_pixels: schema 32 vs 31; 11200 vs 11200 bytes; raw bytes differing 1 at [456]; versionless equal True; versionless sha256 13c747847e616a41
+all versionless equal
+
+main_camera_pixels.wire: 11 nodes by source {'Group': 2, 'Tracker': 2, 'Path2D/PathResource': 5, 'Path2D/Morph': 1, 'Equation': 1}
+  ParametricCurve nodes: none
+  base trims: none
+  trim tracks: none
+  ParametricCurve nodes with any trim write: none
+main_circle_area.wire: 5 nodes by source {'Group': 1, 'Text': 1, 'Path2D/PathResource': 2, 'Equation': 1}
+  ParametricCurve nodes: none
+  base trims: none
+  trim tracks: none
+  ParametricCurve nodes with any trim write: none
+main_expr_surface.wire: 8 nodes by source {'Group': 1, 'Surface/ParametricSurface': 1, 'Camera': 1, 'Light': 2, 'Text': 2, 'Equation': 1}
+  ParametricCurve nodes: none
+  base trims: none
+  trim tracks: none
+  ParametricCurve nodes with any trim write: none
+main_foundation_seams.wire: 40 nodes by source {'Group': 3, 'Path2D/PathResource': 14, 'Text': 3, 'Camera': 1, 'Light': 2, 'Path2D/ParametricCurve': 1, 'Path2D/SampledCurve': 1, 'GridContainer': 1, 'Equation': 12, 'FlexContainer': 1, 'Surface/ParametricSurface': 1}
+  ParametricCurve nodes: [(20, 'curve', 'ParametricFunction')]
+  base trims: none
+  trim tracks: none
+  ParametricCurve nodes with any trim write: none
+main_vertex_form.wire: 36 nodes by source {'Group': 1, 'Tracker': 5, 'Path2D/PathResource': 19, 'Path2D/ExprPath': 3, 'Text': 1, 'Equation': 7}
+  ParametricCurve nodes: none
+  base trims: none
+  trim tracks: none
+  ParametricCurve nodes with any trim write: none
+scan exit 0

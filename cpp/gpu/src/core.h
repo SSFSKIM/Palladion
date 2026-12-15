@@ -502,17 +502,30 @@ std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl>, const DeviceOpt
 class Core {
 public:
     virtual ~Core() = default;
-    // A submission ended on the GPU: failed with the device's verdict (`what`, counted as one error), or cleanly, when
-    // a non-empty `what` is still an error counted against it (a timestamp the device did not write). Its GPU start
+    // A submission ended on the GPU: cleanly, or with the errors the backend found in it, each counted as an incident
+    // of its own against it (the device's verdicts: on Metal each error a commit's feedback reported; a timestamp the
+    // device did not write; Incident's source, domain, code, codeName and text, the rest the core's). Its GPU start
     // and end in nanoseconds where the device timed it (0: unknown). `hostEndNs`: when the device ended it, on the
     // steady clock, where the backend knows (Metal's commit feedback; a running trace device; 0: unknown), so that the
     // delivering thread's account (Instruments) counts from the end, not from when the completion thread got to it. One
     // call per completion, so a completion takes the device's lock once.
-    virtual void backendFinished(Serial, bool failed, const std::string& what, uint64_t gpuStartNs = 0,
+    virtual void backendFinished(Serial, std::span<const Incident> errors, uint64_t gpuStartNs = 0,
                                  uint64_t gpuEndNs = 0, uint64_t hostEndNs = 0) = 0;
-    // A backend or validation error: counted against the submission this thread is making, else the recording whose
-    // list this thread is recording, else every outstanding submission (and the next one if none is).
-    virtual void raise(const std::string& what) = 0;
+    // A backend or validation error (Incident's source, domain, code, codeName and text; the core gives its id and
+    // scope): counted against the submission this thread is making, else the recording whose list this thread is
+    // recording, else every outstanding submission of work (and the next one if none is).
+    virtual void raise(Incident error) = 0;
+    // A backend's error of its own, as text (source Backend, domain Layer, LayerRule::BackendRefused), scoped as raise.
+    void raise(const std::string& what) {
+        Incident e;
+        e.source = IncidentSource::Backend, e.domain = IncidentDomain::Layer;
+        e.code = int64_t(LayerRule::BackendRefused), e.codeName = layerRuleName(LayerRule::BackendRefused);
+        e.text = what;
+        raise(std::move(e));
+    }
+    // Testing (testkit::raiseUnscoped, TraceDevice::raiseUnscoped): an error counted with no scope whatever the calling
+    // thread is doing, as a validation message on a driver thread or a late callback is.
+    virtual void raiseUnscoped(Incident error) = 0;
     // An encoder surface of these planes in memory the backend allocates (the trace device's; M5's testing::surfaces).
     // `ticket`: set on a refusal, what its caller passes to the surface budget's whenRoom.
     virtual std::shared_ptr<Surface> makeSurface(std::vector<PlaneDesc>, std::string label, uint64_t* ticket = nullptr) = 0;
