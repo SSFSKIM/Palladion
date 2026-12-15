@@ -19,3 +19,8 @@ target_link_libraries(pld-motion-check PRIVATE pld_motion_composite pld_regions_
   pld_gpu_testkit GTest::gtest_main pld_gpu_test_guard)
 set_target_properties(pld-motion-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_test(NAME pld_motion_check_script_test COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_test.sh")
+
+# Only identity harnesses link the default-contraction control.
+pld_library(pld_motion_reference SOURCES tests/reference.cpp PUBLIC_DEPS pld_motion_composite
+  DEPS pld_motion_reference_shaders)
+pld_test(pld_motion_reference_test SOURCES tests/reference_test.cpp DEPS pld_motion_reference)
