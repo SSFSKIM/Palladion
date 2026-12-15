@@ -227,11 +227,11 @@ void record(RecordContext& c, const Impl& im) {
   if (c.uses[main_use].size() != 1) throw std::logic_error("engine.expr_surface: its product is one slot");
   const StreamsLayout l = streams_layout(v.u, v.v, v.leaf_steps);
   // The chunk N3's lowering handed this pass (every pass declares a cut axis; uncut, the whole extent).
-  const std::uint64_t e = extent(pass, l);
-  const std::uint64_t begin = c.chunk.end ? c.chunk.begin : 0, end = c.chunk.end ? c.chunk.end : e;
-  if (end > e || begin >= end)
+  const std::uint64_t whole = extent(pass, l);
+  const std::uint64_t begin = c.chunk.end ? c.chunk.begin : 0, end = c.chunk.end ? c.chunk.end : whole;
+  if (end > whole || begin >= end)
     throw std::logic_error("engine.expr_surface: a chunk [" + std::to_string(begin) + ", " + std::to_string(end) +
-                           ") outside its pass's extent " + std::to_string(e));
+                           ") outside its pass's extent " + std::to_string(whole));
   const std::vector<Rect> rs = rects(pass, l, begin, end);
   gpu::PassEncoder* e = c.open();
   if (!e) return;
