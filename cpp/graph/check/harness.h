@@ -136,6 +136,10 @@ struct TimedNode {
 
 struct Outcome {
   std::string error;              // empty when the run planned, instantiated, recorded and completed
+  /// Where the instance was refused: its type (Instantiated::refusal), and the kind of the plan node it names ("" for
+  /// none).
+  std::optional<Refusal> refusal;
+  std::string refused_kind;
   std::vector<Capture> captures;  // per Output and Ids root, in the plan's root order
   std::vector<std::string> chains;          // the fused forms the instance took
   std::vector<std::string> implementations;  // per work: its implementation (or fused form)
@@ -146,6 +150,7 @@ struct Outcome {
   std::uint32_t own_textures = 0;  // physical frame-unit texture slots private to implementations
   std::uint64_t errors = 0;       // backend errors counted on the device during the run
   std::vector<RunFigure> runs;    // every unit's runs, in unit order
+  std::uint32_t time_cuts = 0;    // every unit's passes the time rule cuts (a PassCut whose most is below its extent)
   std::vector<TimedNode> timed;   // with tuning `timed`: every bracket of every unit, in pass order
   /// Wall time of the record_list calls, per segment from the first list's start to the last list's end, summed over
   /// segments and units (CPU record time; with `threads`, a segment's lists overlap).

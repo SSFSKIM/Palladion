@@ -372,6 +372,13 @@ TEST(LifetimeLocal, ADeclaredSlotWhoseFirstUseIsNotAWholeWriteIsRefusedByName) {
              {use(SlotRef::own(0), W, kC, 3, false, 0), use(SlotRef::own(0), W, kC, 3, false, 1), in}),
         pass("use", gpu::PassKind::Compute, {use(SlotRef::own(0), RW, kC), in, out})},
        "halves", "a Write of part 0 of 3 and part 1 of 3"},
+      // One pass naming every part of three: coalesced into a cover of the slot, which is a whole Write (96f457b61).
+      {"every part of three in one pass",
+       {pass("thirds", gpu::PassKind::Compute,
+             {use(SlotRef::own(0), W, kC, 3, false, 0), use(SlotRef::own(0), W, kC, 3, false, 1),
+              use(SlotRef::own(0), W, kC, 3, false, 2), in}),
+        pass("use", gpu::PassKind::Compute, {use(SlotRef::own(0), RW, kC), in, out})},
+       nullptr, ""},
       {"a whole Write first",
        {pass("clear", gpu::PassKind::Fill, {use(SlotRef::own(0), W, gpu::kStageCopy)}),
         pass("update", gpu::PassKind::Compute, {use(SlotRef::own(0), RW, kC), in, out})},
@@ -471,6 +478,86 @@ TEST(LifetimeLocal, ABumpNamingADeclaredSlotIsRefusedByName) {
     EXPECT_NE(e.find(".bump'"), std::string::npos) << e;
     EXPECT_NE(e.find(".header"), std::string::npos) << e;
     EXPECT_NE(e.find("lifetime-local"), std::string::npos) << e;
+    rec->drop();
+    adm.frame->release();
+  }
+}
+
+/// t.pool with a lifetime-local header (a no-header slot) whose compute pass declares a Cost of one dispatch: its record
+/// callback bumps the header when `bump`, then makes `dispatches` dispatches.
+ExecOptions counted_pool(bool bump, std::uint32_t dispatches) {
+  ExecOptions opts;
+  opts.replace = [bump, dispatches](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.pool") return std::nullopt;
+    auto i = impl(kind, kind, "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("header")};
+      f.slots[0].lifetime_local = true;
+      f.passes = {pass("clear", gpu::PassKind::Fill, {use(SlotRef::own(0), gpu::Access::Write, gpu::kStageCopy)}),
+                  pass("bump", gpu::PassKind::Compute,
+                       {use(SlotRef::own(0), gpu::Access::ReadWrite, kC), use(SlotRef::input(0), gpu::Access::Read, kC),
+                        use(SlotRef::output(), gpu::Access::Write, kC)})};
+      f.passes[1].cost = Cost{1'000'000, 0, {}};
+      return f;
+    });
+    i.exec.record = [bump, dispatches](RecordContext& c) {
+      if (c.tmpl.kind == gpu::PassKind::Fill) {
+        c.list.fill(c.pass, 0, sizeof(gpu::BumpCounterWords), 0);
+      } else if (auto* enc = c.open()) {
+        if (bump) enc->bump({.use = 0, .capacity = 256, .maxRequest = 1});
+        for (std::uint32_t k = 0; k < dispatches; ++k) enc->dispatch(c.pipelines[0], nullptr, 0, 1);
+        enc->end();
+      }
+    };
+    return i;
+  };
+  return opts;
+}
+
+// Both recording checks on one unit at once: a unit with a no-header slot (the checking list) recorded under
+// count_dispatches (the counting list stacked over it). A bump of the declared slot is refused by name, as without
+// counting; a record call making more dispatches than its Cost declares is refused by name, as without a no-header slot;
+// one that does neither records. Each refusal is typed Defect.
+TEST(LifetimeLocal, ANoHeaderUnitUnderTheDispatchCountKeepsBothChecks) {
+  struct Case {
+    const char* name;
+    bool bump;
+    std::uint32_t dispatches;
+    const char* refused;  // a fragment of the refusal; null: records
+  };
+  for (const Case& c : {Case{"a bump of the declared slot", true, 1, "lifetime-local"},
+                        Case{"two dispatches of a Cost of one", false, 2, "made 2 dispatches, and its Cost declares at most 1"},
+                        Case{"neither", false, 1, nullptr}}) {
+    SCOPED_TRACE(c.name);
+    World w(false, DeviceClass::AppleTile, counted_pool(c.bump, c.dispatches));
+    const auto pr = w.preset();
+    const auto g = chain(*w.snapshot(), {{"t.pool", seed(256)}});
+    const auto p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    auto ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    ctx.count_dispatches = true;
+    const auto in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    const std::uint32_t ui = std::uint32_t(in.instance->units.size() - 1);
+    const Unit& u = in.instance->units[ui];
+    ASSERT_FALSE(u.no_header.empty()) << "the declared header holds no bump pool's header";
+    gpu::Admission adm = w.td->device().admit(w.td->device().frameBudget(), u.reservation);
+    ASSERT_TRUE(adm.frame) << adm.what;
+    std::string e;
+    ASSERT_TRUE(prepare(*in.instance, ui, *adm.frame, ctx, &e)) << e;
+    auto rec = w.td->device().record(adm.frame, u.graph, u.bindings, u.labels);
+    std::optional<Refusal> refusal;
+    const bool recorded = record(*in.instance, ui, *rec, w.td->device(), ctx, &e, &refusal);
+    if (!c.refused) {
+      EXPECT_TRUE(recorded) << e;
+    } else {
+      EXPECT_FALSE(recorded);
+      EXPECT_NE(e.find(".bump'"), std::string::npos) << e;
+      EXPECT_NE(e.find(c.refused), std::string::npos) << e;
+      ASSERT_TRUE(refusal) << e;
+      EXPECT_EQ(refusal->kind, Refusal::Kind::Defect);
+    }
     rec->drop();
     adm.frame->release();
   }
@@ -954,6 +1041,7 @@ struct Coalesced {
   bool whole = false;                // the first t.pool's "halves" use of its scratch is a whole Write
   std::optional<Refusal> refusal;    // Instantiated::refusal
   std::string refused_kind;          // the kind of the refusal's node, where it names one
+  std::uint32_t first_pool = Refusal::kUnknown;  // the first t.pool's canonical node (inputs precede their consumers)
 };
 
 using Parts = std::vector<std::pair<std::uint16_t, std::uint16_t>>;
@@ -992,6 +1080,8 @@ Coalesced coalesced(bool reuse, Parts first, Parts later = {}) {
   InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
   ctx.reuse_scratch = reuse;
   const Instantiated in = instantiate(ctx);
+  for (std::uint32_t v = 0; v < p.canonical.shape.nodes.size() && c.first_pool == Refusal::kUnknown; ++v)
+    if (p.canonical.shape.nodes[v].kind == "t.pool") c.first_pool = v;
   if (!in.instance) {
     c.error = in.error;
     c.refusal = in.refusal;
@@ -1034,7 +1124,8 @@ TEST(L5, AReadOfAnUnwrittenPartIsADefectNamingItsNodeAndPass) {
     ASSERT_NE(c.error.find("parts {0, 1} of 3 were written"), std::string::npos) << c.error;
     ASSERT_TRUE(c.refusal) << "reuse " << reuse;
     EXPECT_EQ(c.refusal->kind, Refusal::Kind::Defect);
-    EXPECT_NE(c.refusal->node, Refusal::kUnknown) << "reuse " << reuse << ": the refusal names no node";
+    ASSERT_NE(c.first_pool, Refusal::kUnknown);
+    EXPECT_EQ(c.refusal->node, c.first_pool) << "reuse " << reuse << ": the first t.pool, whose \"use\" reads";
     EXPECT_EQ(c.refused_kind, "t.pool");
     EXPECT_EQ(c.refusal->pass, 1u) << "reuse " << reuse << ": the pass template that read it, \"use\"";
   }

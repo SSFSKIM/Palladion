@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "../check/recycle_cells.h"
 #include "support.h"
 
 namespace palladion::graph {
@@ -19,6 +20,9 @@ namespace {
 
 using namespace test;
 using gpu::DeviceClass;
+using recycle::Cell;
+using recycle::GpuCase;
+using recycle::gpu_subset;
 
 std::string short_hash(const std::string& s) {
   return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}).hex().substr(0, 16);
@@ -410,6 +414,9 @@ std::uint32_t mixw(std::uint32_t h, std::uint32_t v) {
 struct Model {
   std::map<std::uint32_t, Words> frame;  // by slot key: what the frame holds after the last run (a retry's carry)
   std::map<std::uint32_t, Words> held;   // by slot key: every slot's words after the last run (to inspect)
+  /// A negative control's seam: the template uses (of a work, by template and use) whose writes are lost, as though the
+  /// use had lost its binding while the pass kept the rest.
+  std::function<bool(const Work&, std::uint32_t tmpl, std::uint32_t use)> lose;
   std::uint32_t runs = 0;
   std::map<std::uint32_t, std::uint64_t> folded;  // per fold step: the pixels it folded, over every run
   Words result;                                   // the output root's words after the last run
@@ -468,6 +475,7 @@ struct Model {
         bool reads, writes;
         std::uint32_t use;  // its template use
         bool ids;           // a node's ids
+        std::uint64_t lo, hi;  // the pixels its writes cover: a part's (part k of n: [k px / n, (k + 1) px / n)), else all
       };
       std::vector<Slot> slots;
       for (std::uint32_t t = 0; t < tmpl.uses.size(); ++t) {
@@ -475,9 +483,12 @@ struct Model {
         const gpu::Access acc = ut.accumulate ? (site.repetition ? RW : W) : ut.access;
         const bool ids = (ut.slot.space == SlotRef::Space::Input && ut.slot.product == Port::Ids) ||
                          (ut.slot.space == SlotRef::Space::Output && ut.slot.index == std::uint32_t(Port::Ids));
+        // A part per repetition is not modelled (no kind of this world declares one): such a write covers the slot.
+        const bool part = ut.parts && ut.parts != UseTemplate::kPerRepetition;
+        const std::uint64_t lo = part ? ut.part * px / ut.parts : 0, hi = part ? (ut.part + 1) * px / ut.parts : px;
         for (std::uint32_t k : site.uses[t]) {
           const std::uint32_t s = g.uses[pd.firstUse + k].slot;
-          slots.push_back({s, per_pixel(g.slots[s], px), acc != W, acc != R, t, ids});
+          slots.push_back({s, per_pixel(g.slots[s], px), acc != W, acc != R, t, ids, lo, hi});
         }
       }
       const bool fold = work.implementation == "rv.fold" || work.implementation == "rv.fold.acc";
@@ -495,7 +506,7 @@ struct Model {
           if (fold && x.per == 2 && x.writes) count = mem[x.slot][p * 2 + 1];  // rv.fold.acc's picture, updated
         }
         for (const Slot& x : slots) {
-          if (!x.writes) continue;
+          if (!x.writes || p < x.lo || p >= x.hi || (lose && lose(work, site.tmpl, x.use))) continue;
           for (std::uint32_t w = 0; w < x.per; ++w) {
             std::uint32_t v = mixw(mixw(x.ids ? hi : h, x.use), w);
             if (fold && x.per == 4 && w == 3) v = count + 1;
@@ -899,23 +910,6 @@ TEST(RecycleReservation, Cold4KIsTheStagedLessSevenY10Sets) {
 
 // ---- Byte equality ---------------------------------------------------------------------------------------------
 
-struct Cell {
-  DeviceClass cls;
-  std::uint32_t steps;
-  bool banded;
-  std::uint32_t lists;
-  bool stream;
-  bool accumulate;
-  std::uint64_t dispatch_ns;  // 0: the class's default (none on vulkan_core)
-  bool cut;
-  bool ids = false;  // an ids root on the fold: view 0's ids read at step 0
-  std::string name() const {
-    return std::string(gpu::className(cls)) + " steps " + std::to_string(steps) + (banded ? " banded" : " whole") +
-           " lists " + std::to_string(lists) + " stream_steps " + std::to_string(stream) +
-           (accumulate ? " fold.acc" : " fold") + " dispatch_ns " + std::to_string(dispatch_ns) + (cut ? " cut" : "") + (ids ? " ids" : "");
-  }
-};
-
 /// The frame of the cell declared (recycled) and not (staged), each instantiated, recorded on the trace device and run
 /// on the CPU model. What it proves: on the trace device, structure and order (the recycled group, the last-writer
 /// check, a valid graph that records through the checking list); on the CPU model, the bytes: the output root's words
@@ -938,7 +932,7 @@ Compared compare(const Cell& c, const std::function<void(InstanceContext&)>& adj
   sh.posts = 2;
   sh.ids = c.ids;
   std::vector<std::pair<std::string, std::uint64_t>> tuning{{"lists_per_frame", c.lists}, {"stream_steps", c.stream}};
-  if (c.banded) tuning.push_back({"band_bytes", 1 << 14});
+  tuning.push_back({"band_bytes", recycle::band_bytes(c.banded)});
   if (c.dispatch_ns) tuning.push_back({"dispatch_ns", c.dispatch_ns});
   const auto m = make(w, sh, tuning, adjust), staged = make(sw, sh, tuning, adjust);
   EXPECT_TRUE(m->in.instance) << m->in.error;
@@ -951,7 +945,12 @@ Compared compare(const Cell& c, const std::function<void(InstanceContext&)>& adj
                 view_slots(u, p).size() == 5;
   EXPECT_TRUE(out.applied) << u.recycling.views << " views: " << u.recycling.declined;
   EXPECT_EQ(u.recycling.declined.find(kStall), std::string::npos);
-  if (c.banded) EXPECT_FALSE(u.runs.empty()) << "band_bytes makes a run of the two rv.post nodes";
+  // Banded, the two rv.post nodes are one run; whole (band_bytes 0), no run joins two stages (the time rule may still
+  // cut a regional stage into a run of one, RunSite::kAlone).
+  std::uint32_t joined = 0;
+  for (const RunSite& x : u.runs) joined += x.works.size() > 1;
+  if (c.banded) EXPECT_GT(joined, 0u) << "band_bytes makes a run of the two rv.post nodes";
+  else EXPECT_EQ(joined, 0u) << "a whole cell joins stages into a run";
   EXPECT_TRUE(ordered_views(*m->in.instance, p, c.steps, c.accumulate));
   out.cut_view = render_chunks(*m->in.instance, p.nodes[fold_node(p, c.steps)].wiring[0][0].node) > 1;
   EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
@@ -1046,7 +1045,7 @@ Replayed replay(DeviceClass cls, std::uint32_t steps, std::uint32_t k, bool band
   sh.posts = 2;
   sh.ids = ids;
   std::vector<std::pair<std::string, std::uint64_t>> tuning{{"lists_per_frame", 2}, {"stream_steps", stream}};
-  if (banded) tuning.push_back({"band_bytes", 1 << 14});
+  tuning.push_back({"band_bytes", recycle::band_bytes(banded)});
   if (ns) tuning.push_back({"dispatch_ns", ns});
   const auto m = make(w, sh, tuning);
   EXPECT_TRUE(m->in.instance) << m->in.error;
@@ -1264,7 +1263,7 @@ TEST(RecycleTiming, TimeEachDispatchAndTheLifetimeFillKeepTheGroupAndItsBytes) {
       sh.sep = true;
       sh.posts = 2;
       std::vector<std::pair<std::string, std::uint64_t>> tuning{{"lists_per_frame", c.lists}, {"stream_steps", c.stream}};
-      if (c.banded) tuning.push_back({"band_bytes", 1 << 14});
+      tuning.push_back({"band_bytes", recycle::band_bytes(c.banded)});
       if (c.dispatch_ns) tuning.push_back({"dispatch_ns", c.dispatch_ns});
       const auto m = make(w, sh, tuning, [mode](InstanceContext& x) {
         x.time_each_dispatch = mode & 1;
@@ -1289,29 +1288,10 @@ TEST(RecycleTiming, TimeEachDispatchAndTheLifetimeFillKeepTheGroupAndItsBytes) {
 
 // ---- The real-GPU subset ---------------------------------------------------------------------------------------
 //
-// For the span line, not run here (no GPU program on this host): the cells a GPU executor of this world (or N4's real
-// view and fold) runs recycled against staged, byte for byte. Here they run on the trace device and the CPU model, so
-// the list is checked to hold what the span line needs: 8 steps, banded, a cut view on apple_tile, stream_steps 0 and
-// 1, and an overflow at the first step and at the last.
-struct GpuCase {
-  Cell cell;
-  int overflow;  // the step whose store overflows, or -1
-};
-std::vector<GpuCase> gpu_subset() {
-  using D = DeviceClass;
-  return {
-      {{D::AppleTile, 8, true, 4, false, false, 100'000, true}, -1},   // 8 steps, banded, cut view, stream_steps 0
-      {{D::AppleTile, 8, true, 4, true, false, 100'000, true}, -1},    // the same with stream_steps 1
-      {{D::AppleTile, 8, false, 2, true, true, 8'000'000, false}, -1}, // the accumulating fold, default bound
-      {{D::VulkanCore, 8, true, 4, false, false, 0, false}, -1},       // vulkan_core, banded
-      {{D::VulkanCore, 8, false, 1, true, false, 0, false}, -1},       // vulkan_core, one list, stream_steps 1
-      {{D::AppleTile, 8, true, 2, false, false, 100'000, true}, 0},    // an overflow at the first step
-      {{D::AppleTile, 8, true, 2, true, false, 1'000'000, false}, 7},  // an overflow at the last step
-      {{D::VulkanCore, 8, false, 2, false, false, 0, false}, 0},
-      {{D::VulkanCore, 8, false, 2, true, false, 0, false}, 7},
-  };
-}
-
+// The cells graph-check's recycle arm runs on a GPU, recycled against staged, byte for byte, over real kernels
+// (recycle_cells.h, one list for both). Here they run on the trace device and the CPU model, so the list is checked to
+// hold what the span line needs: 8 steps, banded, a cut view on apple_tile, stream_steps 0 and 1, and an overflow at
+// the first step and at the last.
 TEST(RecycleGpuSubset, TheNamedCellsPassOnTheTraceDeviceAndTheCpuModel) {
   bool banded = false, cut = false, stream[2] = {}, first = false, last = false;
   for (const GpuCase& g : gpu_subset()) {
@@ -1612,6 +1592,15 @@ TEST(RecycleApplied, AFirstWriteOfPartsThatCoverTheSlotIsAWholeWrite) {
     b.execute(*staged->in.instance, std::uint32_t(staged->in.instance->units.size() - 1));
     ASSERT_FALSE(a.result.empty());
     EXPECT_TRUE(a.result == b.result);
+    // The negative control: the first half's write lost (render's use 1, part 0 of 2) while the second's stays, the
+    // recycled frame no longer equals the staged one: each half writes its own part, not the slot.
+    Model lost;
+    lost.lose = [](const Work& x, std::uint32_t tmpl, std::uint32_t use) {
+      return x.implementation == "rv.view" && tmpl == 0 && use == 1;
+    };
+    lost.execute(*m->in.instance, std::uint32_t(m->in.instance->units.size() - 1));
+    ASSERT_FALSE(lost.result.empty());
+    EXPECT_FALSE(lost.result == b.result) << "a lost half's write leaves the bytes equal: the model writes whole slots";
   }
 }
 

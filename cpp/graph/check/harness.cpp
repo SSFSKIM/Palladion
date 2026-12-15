@@ -247,9 +247,15 @@ Outcome execute(const Exec& ex, const Run& run) {
   ctx.time_each_dispatch = run.time_each_dispatch;
   ctx.lifetime_fill = ex.lifetime_fill;
   Instantiated inst = instantiate(ctx);
-  if (!inst.instance) return fail("not instantiated: " + inst.error);
+  if (!inst.instance) {
+    out.refusal = inst.refusal;
+    if (inst.refusal && inst.refusal->node < plan.nodes.size()) out.refused_kind = plan.nodes[inst.refusal->node].shape.kind;
+    return fail("not instantiated: " + inst.error);
+  }
   const Instance& I = *inst.instance;
   for (std::uint32_t c : I.chains) out.chains.push_back(plan.chains[c].id);
+  for (const Work& w : I.works)
+    for (const PassCut& c : w.cuts) out.time_cuts += c.axis != PassCut::Axis::None && c.most < c.extent;
   for (const Work& w : I.works) {
     out.implementations.push_back(w.implementation);
     out.kinds.push_back(w.chain >= 0 ? std::string() : plan.nodes[w.node].shape.kind);
