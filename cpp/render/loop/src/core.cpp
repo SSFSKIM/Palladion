@@ -38,6 +38,8 @@ const char* name(Mutation m) {
     case Mutation::NoPoolFallback: return "no-pool-fallback";
     case Mutation::ForecastCharges: return "forecast-charges";
     case Mutation::BindCountsTowardRetry: return "bind-counts-toward-retry";
+    case Mutation::BindAloneLoops: return "bind-alone-loops";
+    case Mutation::BindAloneNoReclaim: return "bind-alone-no-reclaim";
     case Mutation::ReserveNotPrechecked: return "reserve-not-prechecked";
     case Mutation::CoverAtAnswerOnly: return "cover-at-answer-only";
     case Mutation::ReclaimForLiveOnly: return "reclaim-for-live-only";
@@ -140,6 +142,7 @@ const char* name(Cause c) {
     case Cause::Stopped: return "stopped";
     case Cause::RefusedBeforeRecord: return "refused-before-record";
     case Cause::BindRefused: return "bind-refused";
+    case Cause::RecordTooLarge: return "record-too-large";
     case Cause::Superseded: return "superseded";
   }
   return "?";
@@ -714,41 +717,56 @@ void Core::unwindCold(Attempt& a) {
 // the revocable holdings of other attempts, the lowest class and the furthest from its head first, until the need is
 // covered. False when nothing independent could cover it.
 bool Core::winnerCover(Attempt& w, std::uint64_t need) {
+  // Under the edit reserve a master winner's frames are on the master class's child: its wait is covered only if the
+  // child can also return `need` (from master frames), besides the frame budget.
+  const bool child = config_.reserveForm != ReserveForm::None && effClass(w) == Class::Master;
+  const auto onChild = [&](const Attempt& a) {
+    std::uint64_t b = 0;
+    for (const auto& [id, f] : frames_)
+      if (f.att == a.id && f.child) b += f.bytes;
+    return b;
+  };
+  std::uint64_t childHeld = 0;
+  for (const auto& [id, f] : frames_)
+    if (f.child) childHeld += f.bytes;
   const std::uint64_t held = heldBytes();
   const std::uint64_t free = config_.frameLimit > held ? config_.frameLimit - held : 0;
-  if (free >= need) return true;  // already free in the core's view: the layer's own return (its reclaim) covers it
-  std::uint64_t draining = 0;
+  const std::uint64_t freeC = masterLimit() > childHeld ? masterLimit() - childHeld : 0;
+  if (free >= need && (!child || freeC >= need)) return true;  // free in the core's view: the layer's return covers it
+  std::uint64_t draining = 0, drainingC = 0;
   std::vector<std::tuple<Class, std::uint32_t, std::uint64_t, AttemptId>> victims;
   for (const auto& [id, a] : attempts_) {
     if (id == w.id) continue;
     const std::uint64_t b = heldBy(a);
     if (!b) continue;
-    if (a.death != Death::None || (a.phase >= Phase::Submitted && a.phase != Phase::Eligible)) {
-      draining += b;  // submitted work completes; dead attempts release
+    if (a.death != Death::None || (a.phase >= Phase::Submitted && a.phase != Phase::Eligible) || !revocableAttempt(a)) {
+      draining += b;  // submitted work completes; dead attempts release; partly submitted work returns with it
+      drainingC += onChild(a);
       continue;
     }
-    if (revocableAttempt(a)) {
-      const Stream& st = streams_[a.stream];
-      victims.emplace_back(effClass(a), std::uint32_t(~0u - (a.pos - st.head)), ~jobs_.at(a.job).order, id);
-    } else {
-      draining += 0;  // partly submitted: its frames return with its submitted work
-      draining += b;
-    }
+    const Stream& st = streams_[a.stream];
+    victims.emplace_back(effClass(a), std::uint32_t(~0u - (a.pos - st.head)), ~jobs_.at(a.job).order, id);
   }
-  std::uint64_t total = free + draining;
-  for (const auto& v : victims) total += heldBy(*attempt(std::get<3>(v)));
-  if (total < need) return false;
+  std::uint64_t total = free + draining, totalC = freeC + drainingC;
+  for (const auto& v : victims) {
+    total += heldBy(*attempt(std::get<3>(v)));
+    totalC += onChild(*attempt(std::get<3>(v)));
+  }
+  if (total < need || (child && totalC < need)) return false;
   // Lowest class first (Master > Edit), then furthest from its head, then youngest job.
   std::sort(victims.begin(), victims.end(), [](const auto& x, const auto& y) {
     if (std::get<0>(x) != std::get<0>(y)) return std::get<0>(x) > std::get<0>(y);
     return std::make_tuple(std::get<1>(x), std::get<2>(x), std::get<3>(x)) <
            std::make_tuple(std::get<1>(y), std::get<2>(y), std::get<3>(y));
   });
-  std::uint64_t covered = free + draining;
+  std::uint64_t covered = free + draining, coveredC = freeC + drainingC;
   for (const auto& v : victims) {
-    if (covered >= need) break;
+    if (covered >= need && (!child || coveredC >= need)) break;
     Attempt* a = attempt(std::get<3>(v));
+    const std::uint64_t c = onChild(*a);
+    if (covered >= need && c == 0) continue;  // only the child is short: a victim off it returns nothing there
     covered += heldBy(*a);
+    coveredC += c;
     cause(*a, Cause::Revoked);
     kill(*a, Death::Revoked);
   }
@@ -856,8 +874,13 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
   ++processed_;
   nowNs_ = std::max(nowNs_, e.ns);
   // The re-read charge's frame, found before the handler (which may retire the request that names it), applied after
-  // it (a granted growth's handler adds the growth the read already includes).
+  // it against the charge as it was before the handler: a read already includes any growth granted before it was
+  // taken, so a growth handler's addition is replaced by the read, never added to it (an asynchronously granted growth
+  // read at its GrowAnswer and again at its GrowDone is counted once).
   const FrameId charged = e.reserved ? chargedFrame(e) : 0;
+  std::uint64_t chargedBefore = 0;
+  if (charged)
+    if (auto it = frames_.find(charged); it != frames_.end()) chargedBefore = it->second.bytes;
   AttemptId releasedOwner = 0;  // a released frame's attempt, found before the handler forgets the frame
   if (e.kind == Event::Kind::Released)
     if (auto it = frames_.find(e.frame); it != frames_.end()) releasedOwner = it->second.att;
@@ -913,7 +936,7 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
     case Event::Kind::Tick: break;  // the pump's reserve step reads the new time
   }
   if (charged && config_.mutation != Mutation::ForecastCharges)
-    if (auto it = frames_.find(charged); it != frames_.end()) it->second.bytes = std::max(it->second.bytes, e.reserved);
+    if (auto it = frames_.find(charged); it != frames_.end()) it->second.bytes = std::max(chargedBefore, e.reserved);
   if (!bindWaiting_.empty()) {
     // Events after which memory another attempt held may be back (each names the attempt whose memory it is, when it
     // has one: a bind wait does not end on its own attempt's returns).
@@ -1091,6 +1114,8 @@ void Core::onAdmitted(const Event& e) {
   Attempt* a = attempt(pd.att);
   if (e.answer == Answer::Granted) {
     frames_[e.frame] = FrameRec{pd.att, e.value, false, false, 0};
+    if (a && pd.round < a->rounds.size() && pd.unit < a->rounds[pd.round].units.size())
+      frames_[e.frame].child = a->rounds[pd.round].units[pd.unit].onChild;
     if (!a || a->death != Death::None || pd.round + 1 != a->rounds.size()) {
       // Admitted for an attempt that died meanwhile: give it back.
       frames_[e.frame].releasing = true;
@@ -1182,9 +1207,9 @@ bool Core::inFlight() const {
 // wakes the waiter, whose retry then asks again.
 void Core::maybeReclaim() {
   if (reclaimOut_ || !reclaimDue_ || config_.mutation == Mutation::NoReclaim) return;
-  // With a reclaim thread the layer frees idle memory itself; the core asks only for the pool fallback's evidence: its
-  // winner waits for room and nothing is in flight.
-  if (config_.reclaimThread && !winnerRoomWait()) return;
+  // With a reclaim thread the layer frees idle memory itself; the core asks only for the pool fallback's evidence (its
+  // winner waits for room and nothing is in flight) and for a refused bind with no other holder.
+  if (config_.reclaimThread && !winnerRoomWait() && !aloneBindWaiting()) return;
   if (inFlight()) return;
   reclaimOut_ = true;
   reclaimDue_ = false;  // asked again only after something could have made idle memory (or a fresh refusal)
@@ -1201,6 +1226,20 @@ void Core::maybeReclaim() {
 void Core::onReclaimed(const Event& e) {
   if (pending_.erase(e.req) == 0) return;
   reclaimOut_ = false;
+  // A refused bind with no other holder readmits once after this answer, knowing whether it freed anything.
+  for (auto it = bindWaiting_.begin(); it != bindWaiting_.end();) {
+    Position& p = streams_[it->first].positions[it->second];
+    bool back = p.bindAlone;
+    for (const auto& [id, f] : frames_) back &= f.att != p.bindWait;
+    if (!back) {  // its frames are not all back yet: the reclaim it waits for comes after them
+      ++it;
+      continue;
+    }
+    p.aloneFreed = e.flag;
+    p.bindWait = 0;
+    ++counters_.bindWakes;
+    it = bindWaiting_.erase(it);
+  }
   if (!e.flag) poolFallback();
   // What it freed wakes the waiters (their room events). A wait still unanswered after a reclaim that freed nothing,
   // with nothing in flight, is one the layer answers as it can: the waiter's retry asks again.
@@ -1212,7 +1251,10 @@ void Core::reserveStep() {
   if (config_.reserveForm == ReserveForm::None || !config_.reserveBytes) return;
   bool editLive = false;
   for (const auto& [id, j] : jobs_) editLive |= j.spec.cls == Class::Edit && !j.finished;
-  if (editLive) lastEditNs_ = std::max(lastEditNs_, nowNs_ ? nowNs_ : 1);
+  // The linger runs from the step at which the last edit job ended (its own event's time), not from the last step
+  // that saw one live.
+  if (editLive || editLive_) lastEditNs_ = std::max(lastEditNs_, nowNs_ ? nowNs_ : 1);
+  editLive_ = editLive;
   const bool want = config_.reserveForm == ReserveForm::Standing || editLive ||
                     (lastEditNs_ && nowNs_ < lastEditNs_ + config_.reserveLingerNs);
   if (want == reserveHeld_) return;
@@ -1225,10 +1267,23 @@ void Core::reserveStep() {
   emit(x);
 }
 
+// A position whose refused attempt has returned all its frames waits for a reclaim: one asked before they are back
+// could not free them (a lent chunk returns idle only with its frame).
+bool Core::aloneBindWaiting() const {
+  for (const auto& [s, p] : bindWaiting_) {
+    const Position& pos = streams_[s].positions[p];
+    if (!pos.bindAlone) continue;
+    bool back = true;
+    for (const auto& [id, f] : frames_) back &= f.att != pos.bindWait;
+    if (back) return true;
+  }
+  return false;
+}
+
 void Core::bindWake(AttemptId except) {
   for (auto it = bindWaiting_.begin(); it != bindWaiting_.end();) {
     Position& p = streams_[it->first].positions[it->second];
-    if (p.bindWait && p.bindWait == except) {
+    if ((p.bindWait && p.bindWait == except) || p.bindAlone) {  // an alone one ends on its reclaim's answer
       ++it;
       continue;
     }
@@ -1268,7 +1323,13 @@ void Core::poolFallback() {
   std::vector<AttemptId> victims;
   for (const auto& [id, a] : attempts_)
     if (id != w->id && revocableAttempt(a) && heldBy(a) > 0) victims.push_back(id);
-  if (victims.empty()) return;
+  if (victims.empty()) {
+    // Only when every frame held is the winner's own (none of a dead attempt still to return).
+    bool own = heldBy(*w) > 0;
+    for (const auto& [id, f] : frames_) own &= f.att == w->id;
+    if (own) selfUnwind(*w);
+    return;
+  }
   ++counters_.poolFallbacks;
   ++jobs_.at(w->job).counts.poolFallbacks;
   for (AttemptId id : victims)
@@ -1276,6 +1337,24 @@ void Core::poolFallback() {
       cause(*a, Cause::Revoked);
       kill(*a, Death::Revoked);
     }
+}
+
+// The pool fallback with no one else to revoke: the winner's own partial set is what holds the pool (a larger idle
+// chunk lent to one of its units, which the reclaim cannot free while lent). It is unwound and its position readmitted
+// after a reclaim (the refused bind's reclaim-and-readmit, with its bound: refused so again with nothing freed, the
+// next refusal at record ends by name).
+void Core::selfUnwind(Attempt& w) {
+  Position& p = streams_[w.stream].positions[w.pos];
+  if (p.bindWait) return;
+  ++counters_.selfUnwinds;
+  ++jobs_.at(w.job).counts.poolFallbacks;
+  p.bindAlone = true;
+  p.aloneFreed = false;
+  p.bindWait = w.id;
+  bindWaiting_.insert({w.stream, w.pos});
+  reclaimDue_ = true;
+  unwindCold(w);
+  if (w.death == Death::None) kill(w, Death::Cold);
 }
 
 // S5's load guard: master admission and submission pause above the ceiling and resume below 0.9 of it (hysteresis, so
@@ -1464,6 +1543,8 @@ void Core::onRecorded(const Event& e) {
   switch (e.refusal) {
     case Refusal::None:
       note(*a, StageNote::Stage::Record, pd.unit, true);
+      streams_[a->stream].positions[a->pos].bindAlone = false;
+      bindPending_.erase({a->stream, a->pos});
       if (u.spec.publishes)
         for (const auto& [key, gen] : a->claims)
           if (key == *u.spec.publishes) {
@@ -1477,20 +1558,42 @@ void Core::onRecorded(const Event& e) {
       // ruling on point 2). It goes cold (S4) and is counted in its job's record, not toward the retry bound; the cold
       // successor's admission waits until memory another attempt held may be back (bindWake) — not on its own frame's
       // return, which gives it nothing new — with the pool fallback as the backstop. With no other attempt holding a
-      // frame no room can come: then it is a fault of size and counts toward the bound.
+      // frame, only the reclaim step can make room: it is asked, and the position readmitted once after its answer;
+      // refused so again with nothing freed, the request is impossible and ends by name (S4), spending no retries.
       note(*a, StageNote::Stage::Record, pd.unit, false, "bind refused");
       cause(*a, Cause::BindRefused);
       ++counters_.bindRefusals;
       ++jobs_.at(a->job).counts.bindRefusals;
+      bindPending_.insert({a->stream, a->pos});
       bool others = false;
       for (const auto& [id, f] : frames_) others |= f.att != a->id;
-      if (config_.mutation == Mutation::BindCountsTowardRetry || !others) {
+      Position& p = streams_[a->stream].positions[a->pos];
+      if (config_.mutation == Mutation::BindCountsTowardRetry) {
         if (refusedPast(*a)) break;
-      } else {
-        Position& p = streams_[a->stream].positions[a->pos];
+      } else if (others) {
+        p.bindAlone = false;
         p.bindWait = a->id;
         bindWaiting_.insert({a->stream, a->pos});
         ++counters_.bindWaits;
+      } else if (config_.mutation == Mutation::BindAloneLoops) {
+        // the mutant: cold again at once, never judged
+      } else if (p.bindAlone && !p.aloneFreed) {
+        // No other holder, and the reclaim asked after the last such refusal freed nothing: no room can ever come.
+        cause(*a, Cause::RecordTooLarge);
+        failJob(jobs_.at(a->job), Failure::Impossible,
+                "a recording needs more than the frame budget can ever hold (refused at record with no other holder, "
+                "again after a reclaim that freed nothing)");
+        break;
+      } else {
+        // No other holder: the reclaim step first (asked once nothing is in flight), then one readmission.
+        p.bindAlone = true;
+        p.aloneFreed = false;
+        ++counters_.bindWaits;
+        if (config_.mutation != Mutation::BindAloneNoReclaim) {
+          p.bindWait = a->id;
+          bindWaiting_.insert({a->stream, a->pos});
+          reclaimDue_ = true;
+        }
       }
       unwindCold(*a);
       if (a->death == Death::None) kill(*a, Death::Cold);
@@ -2049,6 +2152,7 @@ void Core::onCommitted(const Event& e) {
   if (e.commit == CommitResult::Done) {
     // The commit won: irrevocable. The position is committed; any newer attempt of it is superseded.
     p.committed = true;
+    bindPending_.erase({pd.stream, pos});
     PositionRecord& pr = posRecords_[positionKey(st.job, st.index, pos)];
     pr.end = End::Committed;
     pr.by = pd.att;
@@ -2555,12 +2659,24 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       if (paused && config_.mutation != Mutation::LoadGuardIgnored) return changed;
       if (paused) ++counters_.masterAdmitsPaused;
       if (effClass(a) == Class::Master && config_.reserveForm != ReserveForm::None) {
-        // The edit reserve: a master frame larger than the master class's limit fails by name under a standing reserve
-        // and is not asked for while a passing one holds (the raise is the core's own effect, so a pump follows it).
-        // One that fits the limit is asked for: the class's child budget answers it, waiting as any admission does.
-        if (u.spec.bytes > masterLimit() && config_.mutation != Mutation::ReserveNotPrechecked) {
+        // The edit reserve: the round holds all its units at once before it submits, so it is judged whole against the
+        // master class's limit (its carried frames at their charge, the rest at their forecast). Larger than a standing
+        // reserve's limit, it can never be admitted and fails by name; larger than a passing one's, it holds nothing
+        // while the reserve holds (a carried frame is unwound) and is asked for once the core's own raise comes.
+        std::uint64_t round = 0;
+        for (const Unit& x : r.units) {
+          auto fit = x.admitted ? frames_.find(x.frame) : frames_.end();
+          round += fit != frames_.end() ? std::max(fit->second.bytes, x.spec.bytes) : x.spec.bytes;
+        }
+        if (round > masterLimit() && config_.mutation != Mutation::ReserveNotPrechecked) {
           if (config_.reserveForm == ReserveForm::Standing) {
-            failJob(jobs_.at(a.job), Failure::Impossible, "a master frame larger than its class's limit under the standing edit reserve");
+            failJob(jobs_.at(a.job), Failure::Impossible,
+                    "a master round larger than its class's limit under the standing edit reserve");
+            return true;
+          }
+          if (heldBy(a) > 0) {
+            unwindCold(a);
+            if (a.death == Death::None) kill(a, Death::Cold);
             return true;
           }
           return changed;
@@ -2587,6 +2703,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       x.round = ri;
       x.value = u.spec.bytes;
       x.flag = effClass(a) == Class::Master && config_.reserveForm != ReserveForm::None;  // on the master class's child
+      u.onChild = x.flag;
       Pending pd;
       pd.att = a.id;
       pd.unit = i;
@@ -2918,10 +3035,22 @@ void Core::startAttempts() {
     guard(attempts_[pos.current], false);
   };
   if (config_.conservative) {
-    // The baseline: one attempt at a time on the device, the winner's head, nothing ahead of it described.
-    for (const auto& [id, a] : attempts_)
-      if (a.death == Death::None && a.phase != Phase::Committed) return;
-    if (const auto w = winnerHead()) startAt(streams_[w->first].job, w->first, w->second);
+    // The baseline: one attempt at a time on the device, the winner's head, nothing ahead of it described. An edit's
+    // head does not wait behind a master that has submitted nothing (S5): the master is revoked and runs again after
+    // (a master blocked by the edit reserve or the load guard would otherwise wait for the edit it keeps out).
+    const auto w = winnerHead();
+    const bool editHead = w && jobs_.at(streams_[w->first].job).spec.cls == Class::Edit;
+    for (auto& [id, a] : attempts_) {
+      if (a.death != Death::None || a.phase == Phase::Committed) continue;
+      if (editHead && effClass(a) == Class::Master && revocableAttempt(a)) {
+        ++counters_.conservativeYields;
+        cause(a, Cause::Revoked);
+        kill(a, Death::Revoked);
+        continue;
+      }
+      return;
+    }
+    if (w) startAt(streams_[w->first].job, w->first, w->second);
     return;
   }
   for (auto& [jid, j] : jobs_) {
@@ -3136,6 +3265,11 @@ std::uint32_t Core::editUnsubmitted() const {
 // An edit item is admissible: an edit attempt (or one lent an edit's class) with a unit of its current round not yet
 // admitted or grown. While one is, no master unit asks for admission or growth (S5).
 bool Core::editAdmissible() const {
+  // An edit position refused at bind and not recorded since is an edit item still to be placed: master work is not
+  // admitted into the room its record-time charge needs (else a master admitted between the edit's readmission and its
+  // record takes it again).
+  for (const auto& [s, p] : bindPending_)
+    if (jobs_.at(streams_[s].job).spec.cls == Class::Edit && !jobs_.at(streams_[s].job).stopped) return true;
   const std::set<AttemptId> lent = lentEdit();
   for (const auto& [id, a] : attempts_) {
     if (a.death != Death::None || a.phase != Phase::Admitting || a.rounds.empty()) continue;
@@ -3207,7 +3341,10 @@ void Core::pump() {
   // it only once its retry gets further), so the reclaim step is asked now (gpu.h, "Release").
   // A waiter counts while the layer keeps it, whether or not its attempt lives: the waiter of a cancelled attempt is
   // answered only by the room it waits for, and nothing is quiescent until it is.
-  if (config_.reclaimThread) {
+  if (aloneBindWaiting()) {
+    reclaimDue_ = true;
+    maybeReclaim();
+  } else if (config_.reclaimThread) {
     if (winnerRoomWait()) maybeReclaim();
   } else {
     bool waiting = false;
@@ -3216,6 +3353,7 @@ void Core::pump() {
         for (const Unit& u : r.units) waiting |= u.wait == Unit::Wait::Room || u.wait == Unit::Wait::GrowDone;
     for (const auto& [req, p] : pending_) waiting |= p.roomWait && config_.mutation != Mutation::ReclaimForLiveOnly;
     for (const auto& [rid, r] : ranges_) waiting |= r.waiting;
+    waiting |= winnerRoomWait();  // a refused bind's room condition included
     if (waiting) maybeReclaim();
   }
   // A queued copy whose debt no attempt will carry (its job stopped or cancelled, nothing left to submit) is drained by
@@ -3367,7 +3505,8 @@ void Core::digest(std::vector<std::uint64_t>& words) const {
     h(st.committing | st.draining << 1 | st.finishing << 2 | st.finished << 3);
     for (const Position& p : st.positions)
       h(std::uint64_t(p.current) << 8 | p.described | p.describing << 1 | p.committed << 2 | p.stopped << 3 |
-        std::uint64_t(p.learned) << 40 | std::uint64_t(p.refusals) << 4 | std::uint64_t(p.bindWait != 0) << 39);
+        std::uint64_t(p.learned) << 40 | std::uint64_t(p.refusals) << 4 | std::uint64_t(p.bindWait != 0) << 39 |
+        std::uint64_t(p.bindAlone) << 38 | std::uint64_t(p.aloneFreed) << 37);
     for (auto s : st.surfaces) h(std::uint64_t(s));
     for (auto o : st.surfaceOwner) h(o);
   }
@@ -3432,7 +3571,7 @@ void Core::digest(std::vector<std::uint64_t>& words) const {
     h(id);
     h(f.att);
     h(f.bytes);
-    h(f.releasing | f.released << 1 | std::uint64_t(f.recordings) << 2);
+    h(f.releasing | f.released << 1 | std::uint64_t(f.recordings) << 2 | std::uint64_t(f.child) << 40);
   }
   for (const auto& [r, p] : pending_) {
     h(r);
@@ -3444,6 +3583,8 @@ void Core::digest(std::vector<std::uint64_t>& words) const {
   h(loadPaused_);
   h(reserveHeld_);
   h(lastEditNs_ ? 1 : 0);
+  h(editLive_);
+  for (const auto& [st, ps] : bindPending_) h(std::uint64_t(st) << 32 | ps | std::uint64_t(1) << 63);
   for (const auto& [r, g] : ledger_.grants) {
     h(r);
     h(g.estimate);

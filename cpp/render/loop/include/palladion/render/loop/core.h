@@ -84,6 +84,8 @@ enum class Mutation : std::uint8_t {
   NoPoolFallback,            // a winner's pool wait no return can end is left waiting               -> progress
   ForecastCharges,           // a frame is accounted at its forecast, its re-read charge ignored   -> charge
   BindCountsTowardRetry,     // a refused bind counts toward the retry bound and waits for nothing -> progress
+  BindAloneLoops,            // a refused bind with no other holder goes cold again, unjudged      -> progress
+  BindAloneNoReclaim,        // ... readmitted without the reclaim step first                       -> progress
   ReserveNotPrechecked,      // a master frame above the lowered limit is asked for (answered never) -> progress
   CoverAtAnswerOnly,         // the winner's waits are covered only when answered (no pool fallback) -> progress
   ReclaimForLiveOnly,        // a reclaim is asked only for a live attempt's wait                   -> no leak
@@ -342,6 +344,7 @@ enum class End : std::uint8_t { None, Committed, Delivered, Abandoned };
 enum class Cause : std::uint8_t {
   None, OverflowGrowth, OverflowCapacity, BackendFault, MetalTimeout, PackRejection, LostSource, Revoked, Cancelled,
   Stopped, RefusedBeforeRecord, BindRefused, Superseded,
+  RecordTooLarge,  // a recording refused at record with no other holder, again after a reclaim that freed nothing
 };
 const char* name(Source);
 const char* name(End);
@@ -512,7 +515,9 @@ class Core {
     std::uint64_t loadPauses = 0, masterAdmitsPaused = 0, masterSubmitsPaused = 0;
     std::uint64_t poolFallbacks = 0;  // the pool fallback's firings (point 2's liveness rule)
     std::uint64_t reserveLowers = 0, reserveRaises = 0;
-    std::uint64_t bindRefusals = 0, bindWaits = 0, bindWakes = 0;  // refused binds; those that waited; their wakes  // the edit reserve's limit changes
+    std::uint64_t bindRefusals = 0, bindWaits = 0, bindWakes = 0;
+    std::uint64_t conservativeYields = 0;  // a conservative master revoked for an edit's head (S5 under the baseline)
+    std::uint64_t selfUnwinds = 0;         // the pool fallback's winner, its own partial set the only holder, unwound  // refused binds; those that waited; their wakes  // the edit reserve's limit changes
   };
   const Counters& counters() const { return counters_; }
 
@@ -540,6 +545,7 @@ class Core {
     Req req = 0;                               // the admission or growth request outstanding
     enum class Wait : std::uint8_t { None, Admit, Room, Grow, GrowDone } wait = Wait::None;
     bool roomSeen = false;                     // its room waiter ran before the admission's answer
+    bool onChild = false;                      // asked for on the master class's child budget (the edit reserve)
     std::optional<bool> growDone;              // a growth's done callback ran (before or after its answer)
     bool prepared = false, preparing = false, recording = false, recorded = false, recLive = false;
     bool submitting = false, submitted = false, done = false, dropped = false;
@@ -595,6 +601,10 @@ class Core {
     // A refused bind's room condition: the refused attempt, while its cold successor's admission waits for memory
     // another attempt may return (0: none).
     AttemptId bindWait = 0;
+    // A refused bind with no other attempt holding a frame: a reclaim is asked and the position readmitted once; refused
+    // so again with nothing freed, the request is impossible (S4). `bindAlone`: that reclaim and readmission are under
+    // way; `aloneFreed`: the reclaim freed something (the next such refusal starts over).
+    bool bindAlone = false, aloneFreed = false;
   };
   struct Stream {
     JobId job = 0;
@@ -650,6 +660,7 @@ class Core {
     std::uint64_t bytes = 0;
     bool releasing = false, released = false;
     std::uint32_t recordings = 0;  // live recordings on it
+    bool child = false;            // admitted on the master class's child budget
   };
   struct Pending {  // an effect in flight that names a request, for matching its answer
     AttemptId att = 0;
@@ -727,8 +738,12 @@ class Core {
   void onLoad(const Event&);
   FrameId chargedFrame(const Event&) const;
   void reserveStep();
-  void bindWake(AttemptId except);  // memory another attempt held may be back: the bind waits not of `except` end
+  void bindWake(AttemptId except);
+  bool aloneBindWaiting() const;
+  void selfUnwind(Attempt& w);  // a position waits for the reclaim its refused bind with no other holder asked  // memory another attempt held may be back: the bind waits not of `except` end
   std::set<std::pair<std::uint32_t, std::uint32_t>> bindWaiting_;  // (stream, pos) of positions with a bind wait
+  // (stream, pos) of positions refused at bind and not yet recorded since: an edit's keeps master admission out (S5).
+  std::set<std::pair<std::uint32_t, std::uint32_t>> bindPending_;
   std::uint64_t masterLimit() const;   // the master class's frame limit now
   bool winnerRoomWait() const;
   void poolFallback();
@@ -798,6 +813,7 @@ class Core {
   bool reclaimDue_ = false;  // something since the last reclaim may have made idle memory
   bool loadPaused_ = false;  // the load guard pauses master admission and submission
   bool reserveHeld_ = false;  // the edit reserve lowers the master class's limit
+  bool editLive_ = false;  // an edit job was live at the last reserve step
   std::uint64_t nowNs_ = 0, lastEditNs_ = 0;  // the latest event's time; the last time an edit job was live
   // A position's key names its stream by its index in the job (streams_ is every job's streams).
   std::uint64_t pkey(const Attempt& a) const { return positionKey(a.job, streams_[a.stream].index, a.pos); }

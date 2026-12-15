@@ -274,7 +274,8 @@ class World {
   // The placement token (a named cap): per frame, the unit whose placement span is open, from its growth's dry run (the
   // Grow effect) or its Record's issue to the Record's handling. Two open spans on one frame break "placement".
   std::map<FrameId, std::tuple<AttemptId, std::uint32_t, std::uint32_t>> placing;
-  std::uint64_t masterLimit = 0;  // the master class's child budget's limit (0: the frame budget's)
+  std::uint64_t masterLimit = 0;  // the master class's child budget's limit, once set
+  bool masterLimited = false;     // setLimit was called on it (until then, the frame budget's limit)
   std::vector<Req> residentWaiters;  // allocations and stagings waiting
   std::vector<Rec> recs;
   std::vector<Sub> subs;  // by serial - 1
@@ -324,7 +325,7 @@ class World {
   std::uint64_t idleBytes() const;
   std::uint64_t lentExtra() const;  // what lent chunks hold beyond their frames' charges
   std::uint64_t masterUsed() const;
-  std::uint64_t masterLim() const { return masterLimit ? masterLimit : cfg.core.frameLimit; }
+  std::uint64_t masterLim() const { return masterLimited ? masterLimit : cfg.core.frameLimit; }
   void freeIdle();
   bool final_() const { return cfg.core.settlement == Settlement::Final; }
   void fireMarks();

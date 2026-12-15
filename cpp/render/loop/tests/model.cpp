@@ -301,6 +301,7 @@ void World::memoryReturned() {
     Event e;
     e.kind = Event::Kind::GrowDone;
     e.req = f.growReq;
+    e.frame = id;
     e.flag = true;
     f.growReq = 0;
     post(e);
@@ -443,6 +444,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
       // whose reservation is now larger than the limit (its retry is answered never).
       const bool raised = e.value > masterLim();
       masterLimit = e.value;
+      masterLimited = true;
       if (raised) {
         memoryReturned();
       } else {
@@ -453,7 +455,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
         std::uint64_t yo = 0;
         for (auto& [id, fr] : frames) {
           if (!fr.master || fr.released || fr.bytes == 0) continue;
-          if (fr.growReq && fr.growBytes > masterLim()) {
+          if (fr.growReq && fr.bytes + fr.growBytes > masterLim()) {  // everFits(reserved + growth)
             Event d;
             d.kind = Event::Kind::GrowDone;
             d.req = fr.growReq;
@@ -510,14 +512,17 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
       a.kind = Event::Kind::GrowAnswer;
       a.req = e.req;
       a.att = e.att;
+      a.frame = e.frame;
       auto it = frames.find(e.frame);
-      if (it == frames.end() || it->second.released || e.value > cfg.core.frameLimit) {
+      if (it == frames.end() || it->second.released) {
         a.answer = Answer::Never;
         post(a);
         break;
       }
       Frame& f = it->second;
-      if (f.master && e.value > masterLim()) {
+      // The layer refuses at once a growth whose frame could never hold it (everFits(reserved + growth)), on every
+      // budget of its chain.
+      if (f.bytes + e.value > cfg.core.frameLimit || (f.master && f.bytes + e.value > masterLim())) {
         a.answer = Answer::Never;
         post(a);
         break;
@@ -525,7 +530,8 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
       // Blocked on the master class's child (a master frame's chain) rather than on the frame budget: the circle is
       // judged over the frames that hold memory on that child.
       const bool childBlocks = f.master && masterUsed() + e.value > masterLim();
-      if (!childBlocks && frameUsed + idleBytes() + e.value <= cfg.core.frameLimit) {
+      // Granted against the budgets' room (a growth reserves bytes; the pool's chunks are placement's, at record).
+      if (!childBlocks && frameUsed + e.value <= cfg.core.frameLimit) {
         f.bytes += e.value;
         frameUsed += e.value;
         a.answer = Answer::Granted;
@@ -995,7 +1001,12 @@ void World::execPool(Core& core, const Effect& e) {
       }
       if (e.unit < inst.plans.size() && inst.plans[e.unit].bindCharge && !carried) {
         const std::uint64_t extra = inst.plans[e.unit].bindCharge;
-        if (frameUsed + lentExtra() + idleBytes() + extra > cfg.core.frameLimit) {
+        // allocBlock: refused when the pool has no room for the new chunk, when its frame's child cannot pay for it,
+        // or while a growth waits on its chain (every frame's chain shares the root).
+        bool growthWaits = false;
+        for (const auto& [fid, fr] : frames) growthWaits |= fr.growReq != 0;
+        if (frameUsed + lentExtra() + idleBytes() + extra > cfg.core.frameLimit || growthWaits ||
+            (it->second.master && masterUsed() + extra > masterLim())) {
           ++witness_.bindRefusals;  // no room for the new chunk: the slot is refused and the owner grows the frame
           r.refusal = Refusal::Bind;
           post(r);
@@ -1519,6 +1530,12 @@ void World::apply(Core& core, const Action& a) {
     case Action::Kind::CoreStep: {
       Event e = events.front();
       events.pop_front();
+      // The engine reads Frame::reserved() when the scheduler takes the event (readCharge), not when it was posted: a
+      // growth granted in between is in the read.
+      if (e.frame && (e.reserved || e.kind == Event::Kind::GrowAnswer || e.kind == Event::Kind::GrowDone)) {
+        auto fit = frames.find(e.frame);
+        e.reserved = fit != frames.end() ? fit->second.bytes : 0;
+      }
       core.step(e, out);
       absorb(out);
       // The core accounts from the re-read charge: once it has processed a read, it counts the frame at least that much
@@ -1528,6 +1545,10 @@ void World::apply(Core& core, const Action& a) {
         if (counted && counted < e.reserved)
           violation = "charge: the core counts frame " + std::to_string(e.frame) + " at " + std::to_string(counted) +
                       ", below the " + std::to_string(e.reserved) + " the layer charged";
+        // Nor above it: a growth the read already includes is not added again.
+        if (auto fit = frames.find(e.frame); counted && fit != frames.end() && counted > fit->second.bytes)
+          violation = "charge: the core counts frame " + std::to_string(e.frame) + " at " + std::to_string(counted) +
+                      ", above the " + std::to_string(fit->second.bytes) + " the layer charged";
       }
       break;
     }

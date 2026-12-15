@@ -997,6 +997,7 @@ TEST(TraceLoop, EstimatesLearnedFromCompletions) {
   ASSERT_TRUE(r.engine->wait(60, 60s));
   EXPECT_EQ(r.engine->failure(60), Failure::None) << r.engine->failureText(60);
   EXPECT_EQ(sink->committed().size(), 12u);
+  EXPECT_GT(r.engine->learnedShapes(), 0u) << "no completion taught an estimate";
   r.engine->read([&](const Core& c) {
     // With learned estimates under T_q the backlog lets more than one master submission be queued at once.
     std::printf("[trace] %-34s grants %llu credit waits %llu\n", "EstimatesLearnedFromCompletions",

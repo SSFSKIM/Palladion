@@ -172,6 +172,8 @@ class Engine {
     std::uint64_t units = 0, placeNs = 0, encodeNs = 0, contended = 0;
   };
   RecordTimes recordTimes() const;
+  // How many unit shapes S6's estimates have learned from completions.
+  std::size_t learnedShapes();
 
  private:
   class Resolver;
@@ -190,7 +192,8 @@ class Engine {
   void schedulerLoop();
   void readCharge(Event& e);
   void learnTiming(const Event& e);
-  Estimates::Key estimateKey(const graph::Plan& plan, const graph::Instance& inst, std::uint32_t unit);
+  Estimates::Key estimateKey(const std::shared_ptr<const graph::Plan>& plan, const graph::Instance& inst,
+                             std::uint32_t unit);
   std::uint64_t estimateOf(const Estimates::Key& k);
   void poolLoop();
   void streamLoop(StreamRt* s);
@@ -254,7 +257,7 @@ class Engine {
   };
   std::mutex estM_;
   Estimates estimates_;
-  std::map<const graph::Plan*, std::uint64_t> planHash_;
+  std::map<const graph::Plan*, std::pair<std::weak_ptr<const graph::Plan>, std::uint64_t>> planHash_;
   std::map<gpu::Serial, Timing> timing_;
   mutable std::mutex placeM_;
   std::set<const gpu::Frame*> placing_;  // under placeM_: frames inside their placement call

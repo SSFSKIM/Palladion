@@ -1796,12 +1796,13 @@ TEST(Mutant, ForecastCharges) { expectRed(bindPastPart(false), Mutation::Forecas
 // a job of three positions of two bytes, one at a time, holds the rest of a budget of four: refused at record for as
 // long as the first holds its frame, possibly several times as its frames come and go, then recorded once one returns
 // and the next has not yet taken it, or after the first ends. Under a retry bound of one, the job must
-// finish: the refusals count in its record, not toward the bound, and the cold attempt waits on the master's returns
-// rather than on its own. `readbackHold`: the second job's charge is the second of two readbacks sharing a chunk on its
-// fresh frame, the first held (#436: exact only while its placements fit the frame's usable chunks): the second's new
-// chunk is charged at record. In this engine every placement of a recording is made by the one placement call, before
-// any of its holds, so the held first readback is modelled as the hold it then takes and the second's chunk as the
-// record-time charge.
+// finish: the refusals count in its record, not toward the bound, and the cold attempt waits on the first job's returns
+// rather than on its own. `readbackHold`: the second job's charge comes with a readback held from its first segment.
+// In this engine every placement of a recording is made inside its one placement call, before any hold that recording
+// takes, so the case of two readbacks sharing a chunk with the first held needs a frame recorded twice: a retry round
+// continuing a frame whose earlier round's readback was held (live once the readback sinks call holdReadback, M1's
+// hardware scope; the carried case is `heldShort` in the model's layer). Here the hold rides beside the record-time
+// charge, so the frame's holdings and its refusal meet in one world.
 WorldConfig bindRefusedWaits(bool readbackHold) {
   WorldConfig w = world(readbackHold ? "bind-refused-waits-for-room/readback-hold" : "bind-refused-waits-for-room", 4);
   w.core.retryLimit = 1;
@@ -1828,6 +1829,199 @@ TEST(Credit, BindRefusedWaitsForRoom) {
 }
 TEST(Mutant, BindCountsTowardRetry) {
   expectRed(bindRefusedWaits(false), Mutation::BindCountsTowardRetry, "progress");
+}
+
+// bind-refused-alone (the dispatcher's ruling on point 2): a refused bind with no other attempt holding a frame. Only
+// the reclaim step can make room, so it is asked, and the position readmitted once after its answer. `freed`: the pool
+// keeps an idle chunk of one from the job's first frame, so the second frame's record-time charge of two refuses
+// until the reclaim frees it, and then fits. Otherwise a frame of three meets a charge of two under a budget of four:
+// refused again after a reclaim that freed nothing, the job ends by name as impossible, spending no retries.
+WorldConfig bindRefusedAlone(bool freed) {
+  WorldConfig w = world(freed ? "bind-refused-alone/reclaim-frees" : "bind-refused-alone/impossible", 4);
+  if (freed) {
+    w.poolChunks = true;
+    JobPlan j = job(1, 2, 1, 0, 1);
+    j.positions[1].frame.bytes = 2;
+    j.positions[1].frame.bindCharge = 2;
+    w.jobs.push_back(j);
+  } else {
+    JobPlan j = job(1, 1, 3);
+    j.positions[0].frame.bindCharge = 2;
+    w.jobs.push_back(j);
+    w.impossibleAllowed = true;
+  }
+  return w;
+}
+TEST(Credit, BindRefusedAlone) {
+  for (bool reclaimThread : {false, true}) {
+    WorldConfig f = bindRefusedAlone(true);
+    f.core.reclaimThread = reclaimThread;
+    f.name += reclaimThread ? "/reclaim-thread" : "";
+    const Result rf = run(f);
+    ASSERT_TRUE(rf.ok) << rf.violation;
+    EXPECT_TRUE(rf.complete);
+    EXPECT_EQ(rf.witness.ends, std::set<std::string>{"none;"});
+    EXPECT_GT(rf.witness.bindRefusals, 0u);
+    WorldConfig i = bindRefusedAlone(false);
+    i.core.reclaimThread = reclaimThread;
+    i.name += reclaimThread ? "/reclaim-thread" : "";
+    const Result ri = run(i);
+    ASSERT_TRUE(ri.ok) << ri.violation;
+    EXPECT_TRUE(ri.complete);
+    EXPECT_EQ(ri.witness.ends, std::set<std::string>{"impossible;"});
+  }
+}
+TEST(Mutant, BindAloneLoops) { expectRed(bindRefusedAlone(false), Mutation::BindAloneLoops, "progress"); }
+
+// ---- Point 2's review (high): the waits' exits ---------------------------------------------------------------
+
+// edit-reserve/round: a master round of a two-byte producer and a two-byte frame under a budget of four and a reserve
+// of one. The round is judged whole against the master class's limit of three: under a standing reserve it can never
+// be admitted and fails by name; under a passing one it holds nothing while an edit, arriving at any point, is live,
+// and runs after.
+WorldConfig reserveRound(ReserveForm form) {
+  WorldConfig w = world(std::string("edit-reserve/round/") + name(form), 4);
+  w.core.reserveForm = form;
+  w.core.reserveBytes = 1;
+  JobPlan m = job(1, 1, 2);
+  m.positions[0].reads = {kK};
+  w.jobs.push_back(m);
+  w.products[kK] = UnitPlan{2, 1, 1};
+  if (form == ReserveForm::Standing) w.impossibleAllowed = true;
+  else w.jobs.push_back(editJob(2, 1, 1, true));
+  return w;
+}
+// edit-reserve/carried-growth: under a standing reserve of one (master limit three) a master's frame of two overflows
+// and its retry carries it beside its one-byte producer, asking one more: the carried round of four can never be held
+// on the child, so it unwinds and its cold round fails by name rather than waiting on its own frames.
+WorldConfig reserveCarriedGrowth() {
+  WorldConfig w = world("edit-reserve/carried-growth", 4);
+  w.core.reserveForm = ReserveForm::Standing;
+  w.core.reserveBytes = 1;
+  JobPlan m = job(1, 1, 2);
+  m.positions[0].frame = UnitPlan{2, 1, 1, true, 3};
+  m.positions[0].frame.carryGrowth = 1;
+  m.positions[0].reads = {kK};
+  w.jobs.push_back(m);
+  w.products[kK] = UnitPlan{1, 1, 1};
+  w.impossibleAllowed = true;
+  return w;
+}
+TEST(Review2, ReserveJudgesTheWholeRound) {
+  for (ReserveForm f : {ReserveForm::WhileLive, ReserveForm::Standing}) {
+    const Result r = run(reserveRound(f));
+    ASSERT_TRUE(r.ok) << r.violation;
+    EXPECT_TRUE(r.complete);
+    EXPECT_EQ(r.witness.ends, f == ReserveForm::Standing ? std::set<std::string>{"impossible;"}
+                                                          : std::set<std::string>{"none;none;"});
+  }
+  const Result c = run(reserveCarriedGrowth());
+  ASSERT_TRUE(c.ok) << c.violation;
+  EXPECT_TRUE(c.complete);
+  for (const std::string& e : c.witness.ends) EXPECT_TRUE(e == "impossible;" || e == "none;") << e;
+}
+// conservative/reserve: the conservative scheduler under a passing reserve of three on a budget of four; a master of
+// two arrives first and a late edit at any point. A master blocked by the lowered limit yields to the edit's head.
+TEST(Review2, ConservativeMasterYieldsToEdit) {
+  WorldConfig w = world("conservative/reserve", 4);
+  w.core.conservative = true;
+  w.core.reserveForm = ReserveForm::WhileLive;
+  w.core.reserveBytes = 3;
+  w.jobs.push_back(job(1, 1, 2));
+  w.jobs.push_back(editJob(2, 1, 1, true));
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_EQ(r.witness.maxLive, 1u);
+}
+// bind-refused-behind-gated-master: a master holds two of four, recorded, its submission held by the edit gate; a
+// late edit of one meets a record-time charge of two. The edit's cold successor waits for the master's return, which
+// only revoking the master gives: the winner's room condition reaches the pool fallback, with a reclaim thread and
+// without.
+TEST(Review2, BindRefusedBehindGatedMaster) {
+  for (bool thread : {false, true}) {
+    WorldConfig w = world(thread ? "bind-refused-behind-gated-master/reclaim-thread" : "bind-refused-behind-gated-master", 4);
+    w.core.reclaimThread = thread;
+    w.jobs.push_back(job(1, 1, 2));
+    JobPlan e = editJob(2, 1, 1, true);
+    e.positions[0].frame.bindCharge = 2;
+    w.jobs.push_back(e);
+    const Result r = run(longWorld(w));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectClosed(r, true);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  }
+}
+// lent-chunk-own-partial-set: a pool of four lends a larger chunk; the first position leaves a four-byte chunk idle, the
+// next position's one-byte producer borrows it and its one-byte frame waits at the pool's bound. Nothing else holds
+// anything: the winner's own partial set is unwound and readmitted after a reclaim.
+TEST(Review2, LentChunkOwnPartialSet) {
+  for (bool thread : {false, true}) {
+    WorldConfig w = world(thread ? "lent-chunk-own-partial-set/reclaim-thread" : "lent-chunk-own-partial-set", 4);
+    w.poolChunks = true;
+    w.lendsLargerChunk = true;
+    w.core.reclaimThread = thread;
+    JobPlan j = job(1, 2, 1, 0, 1);
+    j.positions[0].frame.bytes = 4;
+    j.positions[1].reads = {kK};
+    w.jobs.push_back(j);
+    w.products[kK] = UnitPlan{1, 1, 1};
+    const Result r = run(w);
+    ASSERT_TRUE(r.ok) << r.violation;
+    EXPECT_TRUE(r.complete);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  }
+}
+TEST(Mutant, BindAloneNoReclaim) {
+  expectRed(bindRefusedAlone(true), Mutation::BindAloneNoReclaim, "progress");
+}
+
+// The reserve's linger runs from the event at which the last edit job ended: an edit job live at 100 and finished at
+// 300 keeps a linger of 100 until 400.
+TEST(Review2, ReserveLingerFromTheLastEditsEnd) {
+  Config c;
+  c.frameLimit = 4;
+  c.residentLimit = 4;
+  c.reserveForm = ReserveForm::WhileLive;
+  c.reserveBytes = 1;
+  c.reserveLingerNs = 100;
+  Core core(c);
+  std::vector<Effect> out;
+  std::uint32_t finishStream = ~0u;
+  std::vector<std::uint64_t> limits;
+  const auto step = [&](Event e) {
+    core.step(e, out);
+    for (const Effect& x : out) {
+      if (x.kind == Effect::Kind::SetLimit) limits.push_back(x.value);
+      if (x.kind == Effect::Kind::Finish) finishStream = x.stream;
+    }
+    out.clear();
+  };
+  Event add;
+  add.kind = Event::Kind::AddJob;
+  add.ns = 100;
+  add.spec.id = 1;
+  add.spec.cls = Class::Edit;
+  add.spec.window = 1;
+  add.spec.streams.push_back(StreamSpec{0, 0});
+  step(add);
+  ASSERT_EQ(limits, std::vector<std::uint64_t>{3});
+  ASSERT_NE(finishStream, ~0u);
+  Event fin;
+  fin.kind = Event::Kind::Finished;
+  fin.stream = finishStream;
+  fin.ns = 300;
+  step(fin);
+  EXPECT_EQ(limits.size(), 1u) << "raised at the edit's end, before its linger";
+  Event tick;
+  tick.kind = Event::Kind::Tick;
+  tick.ns = 399;
+  step(tick);
+  EXPECT_EQ(limits.size(), 1u) << "raised inside the linger";
+  tick.ns = 400;
+  step(tick);
+  EXPECT_EQ(limits, (std::vector<std::uint64_t>{3, 4}));
 }
 
 // conservative (M2's baseline): one attempt at a time on the device, windows of one, no packs; every head commits in

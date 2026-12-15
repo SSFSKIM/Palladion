@@ -484,6 +484,11 @@ void Engine::read(const std::function<void(const Core&)>& f) const {
 // which the model checks ("placement"), so the engine counts a contention at the placement call rather than waiting.
 std::uint64_t Engine::growthFor(const graph::Unit& unit, gpu::Frame& frame) { return graph::growth(unit, frame); }
 
+std::size_t Engine::learnedShapes() {
+  std::lock_guard l(estM_);
+  return estimates_.size();
+}
+
 Engine::RecordTimes Engine::recordTimes() const {
   std::lock_guard pl(placeM_);
   return recordTimes_;
@@ -512,7 +517,8 @@ void Engine::post(Event e) { inbox_->post(std::move(e)); }
 // width x height among its works; a unit with no raster (units-only work) takes the sum of its pass sites' counts
 // along their axes instead. A shape not yet seen starts from tq (N3 gives no estimate totals yet); content variation
 // within a shape is the learned statistic's (Estimates).
-Estimates::Key Engine::estimateKey(const graph::Plan& plan, const graph::Instance& inst, std::uint32_t unit) {
+Estimates::Key Engine::estimateKey(const std::shared_ptr<const graph::Plan>& plan, const graph::Instance& inst,
+                                   std::uint32_t unit) {
   const graph::Unit& u = inst.units[unit];
   std::uint64_t extent = 0;
   for (std::uint32_t w : u.works)
@@ -520,14 +526,15 @@ Estimates::Key Engine::estimateKey(const graph::Plan& plan, const graph::Instanc
   if (!extent)
     for (const graph::PassSite& p : u.passes) extent += p.count;
   std::lock_guard l(estM_);
-  auto [it, fresh] = planHash_.emplace(&plan, 0);
-  if (fresh) {
-    const ir::Hash h = plan.hash();
-    std::uint64_t v = 0;
-    std::memcpy(&v, &h, std::min(sizeof v, sizeof h));
-    it->second = v;
+  // Memoised by address while the plan the address names is alive (a freed plan's address may name another).
+  auto& [owner, hash] = planHash_[plan.get()];
+  if (owner.lock() != plan) {
+    const ir::Hash h = plan->hash();
+    hash = 0;
+    std::memcpy(&hash, &h, std::min(sizeof hash, sizeof h));
+    owner = plan;
   }
-  return Estimates::Key{it->second, unit, extent};
+  return Estimates::Key{hash, unit, extent};
 }
 
 std::uint64_t Engine::estimateOf(const Estimates::Key& k) {
@@ -1039,10 +1046,14 @@ void Engine::execSched(const Effect& e) {
     case Effect::Kind::Reclaim: {
       // On the scheduler thread, which never records, submits or delivers (the layer refuses a reclaim there). The room
       // it makes calls every waiter, which posts its event.
+      // Its flag is whether it freed anything: reclaim() answers only whether the call was allowed (gpu.h), so a real
+      // return is read as a move of the roots' room epochs (memory the backend released is one).
       Event r;
       r.kind = Event::Kind::Reclaimed;
       r.req = e.req;
-      r.flag = dev_.reclaim();
+      const std::uint64_t frameEpoch = dev_.frameBudget().roomEpoch(), residentEpoch = dev_.residentBudget().roomEpoch();
+      const bool allowed = dev_.reclaim();
+      r.flag = allowed && (dev_.frameBudget().roomEpoch() != frameEpoch || dev_.residentBudget().roomEpoch() != residentEpoch);
       post(r);
       return;
     }
@@ -1260,7 +1271,7 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
     const graph::Unit& unit = inst->units[u];
     UnitSpec s;
     s.segments = std::uint32_t(unit.graph.segments.size());
-    s.estimate = estimate ? estimate : estimateOf(estimateKey(*desc->plan, *inst, u));
+    s.estimate = estimate ? estimate : estimateOf(estimateKey(desc->plan, *inst, u));
     if (unit.continues) {
       s.continues = std::int32_t(*unit.continues);
       const auto& f = *unit.continues < prevFrames.size() ? prevFrames[*unit.continues] : nullptr;
@@ -1314,8 +1325,7 @@ void Engine::doRecord(const Effect& e) {
       keep = a.described;
       t->job = a.job;
       t->pos = a.pos;
-      if (const graph::Plan* plan = a.ctx.plan; plan && inst && e.unit < inst->units.size())
-        t->key = estimateKey(*plan, *inst, e.unit);
+      if (keep && keep->plan && inst && e.unit < inst->units.size()) t->key = estimateKey(keep->plan, *inst, e.unit);
       a.tracks[{e.round, e.unit}] = t;
       a.frames[{e.round, e.unit}] = e.frame;
     }
@@ -1498,6 +1508,8 @@ void Engine::doSubmit(const Effect& e) {
   std::vector<std::unique_lock<std::mutex>> jobLocks;
   for (JobRt* j : carriers) jobLocks.emplace_back(j->lock);
   const std::uint64_t before = dev_.errorCount();
+  // Taken before the submission: its completion may be posted (stamped) before submit returns.
+  const std::uint64_t submitNs = now();
   const gpu::Serial serial = dev_.submit(refs);
   if (serial && carries) {
     for (JobRt* j : carriers) j->stopped = true;
@@ -1527,7 +1539,7 @@ void Engine::doSubmit(const Effect& e) {
   {
     std::lock_guard l(estM_);
     Timing& tm = timing_[serial];
-    tm.submitNs = now();
+    tm.submitNs = submitNs;
     for (const auto& t : tracks) tm.units.push_back(t->key);
   }
   s.serial = serial;

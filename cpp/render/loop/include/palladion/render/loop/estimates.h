@@ -27,6 +27,7 @@ class Estimates {
 
   std::uint64_t get(const Key& k) const;  // ns; T_q for a shape never seen
   bool seen(const Key& k) const { return table_.count(k) > 0; }
+  std::size_t size() const { return table_.size(); }
   // One submission's units and its completion: `submitNs` when it was made, `doneNs` its final completion. Its busy
   // interval is shared among its units in proportion to their estimates then (a pack's units, or one unit).
   void complete(const std::vector<Key>& units, std::uint64_t submitNs, std::uint64_t doneNs);
