@@ -87,6 +87,15 @@ struct Form {
   bool operator==(const Form&) const = default;
 };
 
+/// Whether every component of a form is bytes (no texture, no surface plane): the only forms a Records product is
+/// stored in or read from (types.h).
+inline bool bytes_only(const Form& f) {
+  if (f.surface || f.components.empty()) return false;
+  for (const Component& c : f.components)
+    if (c.kind != gpu::SlotKind::Bytes) return false;
+  return true;
+}
+
 // ---- What a plan fragment sees ------------------------------------------------------------------------------------
 
 /// One element of an input port, as shape.

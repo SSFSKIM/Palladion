@@ -40,6 +40,7 @@ const char* name(Structure s) {
     case Structure::PerSample: return "PerSample";
     case Structure::PerPixelPerStep: return "PerPixelPerStep";
     case Structure::PerPixel: return "PerPixel";
+    case Structure::Records: return "Records";
   }
   return "?";
 }
@@ -194,6 +195,10 @@ bool well_formed(const NodeKind& k, std::string* error) {
                   "as render-to-texture's Data)");
     for (std::size_t b = 0; b < a; ++b)
       if (k.inputs[a].name == k.inputs[b].name) return fail("two ports named '" + k.inputs[a].name + "'");
+    if (k.inputs[a].structure == Structure::Records &&
+        (k.inputs[a].raster || k.inputs[a].coverage != Coverage::None || k.inputs[a].resampled))
+      return fail("port '" + k.inputs[a].name + "' reads Records and declares a raster, coverage or resampling; a "
+                  "table has none");
   }
   for (std::size_t a = 0; a < k.params.size(); ++a) {
     const ParamDecl& p = k.params[a];

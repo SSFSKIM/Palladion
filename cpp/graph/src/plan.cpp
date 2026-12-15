@@ -703,6 +703,10 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
       return fail(who(i) + ": implementation '" + impls[i][0]->id + "' names no form for its main product");
     if (sn.ids && impls[i][0]->forms.ids.empty())
       return fail(who(i) + ": its ids are demanded and implementation '" + impls[i][0]->id + "' names no ids form");
+    if (sn.type.structure == Structure::Records)
+      if (const Form* f = reg.form(impls[i][0]->forms.main); !f || !bytes_only(*f))
+        return fail(who(i) + ": it writes Records, and implementation '" + impls[i][0]->id + "' stores it in form '" +
+                    impls[i][0]->forms.main + "': a table is stored in byte components only");
   }
   const auto main_form = [&](std::uint32_t i) -> const std::string& { return impls[i][0]->forms.main; };
 
