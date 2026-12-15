@@ -30,14 +30,19 @@ ResourceFn resource(const Bytes& bytes) {
   return [&bytes](const ir::Hash&) { return std::span<const std::uint8_t>(bytes); };
 }
 
-template <class T>
-void expect_words(const std::shared_ptr<gpu::ResidentRange>& range, const std::vector<T>& expected) {
+void expect_mesh(const ResidentMesh& mesh, const std::vector<float>& vertices, const std::vector<std::uint32_t>& indices) {
+  const auto& range = mesh.data;
   ASSERT_EQ(range->state(), RangeState::Published);
-  ASSERT_EQ(range->bytes(), expected.size() * sizeof(T));
+  ASSERT_EQ(mesh.index_offset, vertices.size() * sizeof(float));
+  ASSERT_EQ(mesh.index_count, indices.size());
+  ASSERT_EQ(range->bytes(), mesh.index_offset + indices.size() * sizeof(std::uint32_t));
   ASSERT_NE(range->cpu(), nullptr);
-  std::vector<T> actual(expected.size());
-  std::memcpy(actual.data(), range->cpu(), range->bytes());
-  EXPECT_EQ(actual, expected);
+  std::vector<float> v(vertices.size());
+  std::vector<std::uint32_t> i(indices.size());
+  std::memcpy(v.data(), range->cpu(), mesh.index_offset);
+  std::memcpy(i.data(), range->cpu() + mesh.index_offset, i.size() * sizeof(std::uint32_t));
+  EXPECT_EQ(v, vertices);
+  EXPECT_EQ(i, indices);
 }
 
 TEST(View3dMesh, FlatFacesUseDoublePositionsBeforePackingAndSplitSharedCorners) {
@@ -48,11 +53,10 @@ TEST(View3dMesh, FlatFacesUseDoublePositionsBeforePackingAndSplitSharedCorners) 
   const auto bytes = mesh({x, 0, 0, x + 1.0, 0, 0, x, 2, 0, x, 0, 3}, {0, 1, 2, 0, 2, 3, 0, 0, 0});
   const auto m = cache.get(ir::blake3(bytes), resource(bytes));
   EXPECT_EQ(m->index_count, 9u);
-  expect_words<float>(m->vertices, {
+  expect_mesh(*m, {
       x, 0, 0, 0, 0, 1,  x, 0, 0, 0, 0, 1,  x, 2, 0, 0, 0, 1,
       x, 0, 0, 1, 0, 0,  x, 2, 0, 1, 0, 0,  x, 0, 3, 1, 0, 0,
-      x, 0, 0, 0, 0, 0,  x, 0, 0, 0, 0, 0,  x, 0, 0, 0, 0, 0});
-  expect_words<std::uint32_t>(m->indices, {0, 1, 2, 3, 4, 5, 6, 7, 8});
+      x, 0, 0, 0, 0, 0,  x, 0, 0, 0, 0, 0,  x, 0, 0, 0, 0, 0}, {0, 1, 2, 3, 4, 5, 6, 7, 8});
 }
 
 TEST(View3dMesh, AuthoredNormalsKeepTheIndexedStreamAndTheCacheOwnsItBetweenFrames) {
@@ -69,9 +73,8 @@ TEST(View3dMesh, AuthoredNormalsKeepTheIndexedStreamAndTheCacheOwnsItBetweenFram
   EXPECT_TRUE(trace->submitted().empty());
   cache.clear();
   EXPECT_EQ(held->index_count, 6u);
-  expect_words<float>(held->vertices, {0, 0, 0, 1, 0, 0,  1, 0, 0, 0, 1, 0,
-                                       1, 1, 0, 0, 0, 1,  0, 1, 0, -1, 0, 0});
-  expect_words<std::uint32_t>(held->indices, {0, 1, 2, 2, 3, 0});
+  expect_mesh(*held, {0, 0, 0, 1, 0, 0,  1, 0, 0, 0, 1, 0,
+                      1, 1, 0, 0, 0, 1,  0, 1, 0, -1, 0, 0}, {0, 1, 2, 2, 3, 0});
   held.reset();
   EXPECT_TRUE(first.expired());
   EXPECT_EQ(trace->device().residentBudget().used(), 0u);
@@ -90,7 +93,7 @@ void expect_refusal(MeshCache& cache, const ir::Hash& hash, const ResourceFn& re
 
 TEST(View3dMesh, TrimMakesSpaceForAnotherSceneWithoutEvictingHeldGeometry) {
   gpu::DeviceOptions o;
-  o.budgets.resident = 1024;  // two pairs of 256-byte allocations
+  o.budgets.resident = 512;  // two small packed meshes
   auto trace = TraceDevice::create(DeviceClass::VulkanCore, o);
   MeshCache cache(trace->device());
   auto triangle = [](double x) { return mesh({0,0,0, x,0,0, 0,1,0}, {0,1,2}); };
@@ -118,7 +121,7 @@ TEST(View3dMesh, MalformedOrMissingResourceNeverReachesTheDevice) {
   EXPECT_EQ(trace->allocationsMade(), made);
 }
 
-TEST(View3dMesh, RefusalNamesTheBudgetAndPartialAllocationDoesNotPoisonTheKey) {
+TEST(View3dMesh, RefusalDoesNotPoisonTheKeyAndOneAllocationIsEnough) {
   const auto bytes = mesh({0, 0, 0, 1, 0, 0, 0, 1, 0}, {0, 1, 2});
   const auto hash = ir::blake3(bytes);
   gpu::DeviceOptions options;
@@ -129,10 +132,12 @@ TEST(View3dMesh, RefusalNamesTheBudgetAndPartialAllocationDoesNotPoisonTheKey) {
 
   auto trace = TraceDevice::create(DeviceClass::VulkanCore);
   MeshCache cache(trace->device());
-  trace->refuseAllocationsAfter(1);  // Only the vertex allocation fits.
-  expect_refusal(cache, hash, resource(bytes), "indices");
+  trace->refuseAllocationsAfter(0);
+  expect_refusal(cache, hash, resource(bytes), "device");
   EXPECT_EQ(trace->device().residentBudget().used(), 0u);
-  trace->refuseAllocationsAfter(~std::uint64_t{0});
+  // There is no separately refused index allocation whose retry could
+  // be woken by unwinding its own successful vertex allocation.
+  trace->refuseAllocationsAfter(1);
   EXPECT_EQ(cache.get(hash, resource(bytes))->index_count, 3u);
 }
 

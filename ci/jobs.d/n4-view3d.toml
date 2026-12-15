@@ -6,3 +6,12 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert build/release/bin/pld-view3d-compare --gtest_filter=View3dCompare.AllPreparedShaderRecordsAndEntitiesMatchTier1 --gtest_repeat=1 --gtest_fail_if_no_test_selected'
 timeout = 10
+
+# The legacy and new paths must use the same physical device. The first case
+# uses the old RHI for its baseline, so neither software nor cross-API runs fit.
+[[job]]
+name = "n4-view3d-pixels"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS"'
+timeout = 10
