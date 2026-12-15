@@ -32,6 +32,7 @@ def test_measured_quality_is_not_censored_by_the_legacy_threshold(tmp_path):
     from perf.c11.test_bench import command
     report = capture()
     report["pass"] = False
+    report["checks"] = [{"check": "every plane >= 35 dB", "pass": False, "value": "min 19.000 dB"}]
     report["frames"][3]["plane_psnr_db"][0] = report["min_plane_psnr_db"] = 19
     path = tmp_path / "quality.json"
     path.write_text(json.dumps(report))
@@ -41,6 +42,34 @@ def test_measured_quality_is_not_censored_by_the_legacy_threshold(tmp_path):
     assert measured["k4_pass"] is False
     assert measured["reused_transitions"] is None
     assert measured["temporal"] is None
+
+
+def test_no_verdict_is_not_a_passing_quality_profile():
+    record = quality.reduce_clip(dict(capture(), checks=[], **{"pass": True}))
+    assert record["k4_checks"] == [] and record["k4_pass"] is None
+
+
+def test_selectable_path_keeps_actual_settings_and_matching_artifacts(tmp_path):
+    import hashlib
+    import json
+    from perf.c11.test_bench import command
+    d = capture()
+    report = tmp_path / "detail.json"
+    report.write_text(json.dumps(d))
+    option = tmp_path / "option.json"
+    path = dict(preset="master-1080p", preset_key="1"*64, output_kind="rgba8-unorm", dither="off",
+                encoder_settings={"quality": 0.9, "fast": True}, codec="hevc", reference_format="nv12",
+                review_clip_sha256="2"*64, source_sha256="3"*64, positions=4,
+                comparator_sha256=hashlib.sha256(report.read_bytes()).hexdigest())
+    args = ["quality-clip", report, "--option", option]
+    option.write_text(json.dumps(path))
+    assert command(*args)["option"] == path
+    option.write_text("null")
+    command(*args, expect=2)
+    for change in (dict(positions=5), dict(encoder_settings={}), dict(reference_format="p010"),
+                   dict(comparator_sha256="4"*64), dict(preset=None), dict(output_kind=None)):
+        option.write_text(json.dumps(dict(path, **change)))
+        command(*args, expect=2)
 
 
 def test_equal_spatial_error_can_hide_temporal_drift():

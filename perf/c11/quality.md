@@ -62,6 +62,21 @@ no second conversion. `quality-clip` keeps the comparator's verdict even
 for a failing quality threshold, but refuses an incomplete or mistimed
 sequence. It is not a new gate. A single comparator report cannot
 establish the renderer, package or speed; preserve its provenance beside it.
+The result keeps `k4_checks`; with no checks, `k4_pass` is null rather than
+promoting a comparator invocation without a profile to a pass.
+
+For a selectable path, give `quality-clip` an additional `--option FILE`.
+This JSON object records the **active** `preset`, `preset_key`, render
+`output_kind`, `dither` (name or "off"), `codec`, `encoder_settings`
+(object), `positions`, `reference_format` (nv12 or yuv420p), and
+`source_sha256`, `review_clip_sha256`, `comparator_sha256` of the reference
+planes, delivered file, and original K4 JSON bytes respectively. Use that
+same clip identity in the associated timing evidence. The adapter checks
+report identity and length; the producer must supply the actual settings,
+review material and matching inputs. The old K9 archive lacks some of these
+fields: `option` stays null, not a guess at today's defaults. K4 measures
+8-bit samples here. Do not cast a higher-depth reference to 8 bits and
+label the result a native high-depth comparison.
 
 - Pool per-plane **squared errors**, not dB, treating a null per-frame
   PSNR as an identical plane with zero error. Null pooled dB denotes

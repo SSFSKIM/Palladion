@@ -5,6 +5,7 @@ comparison against the reference for the same package, device and preset.
 """
 from collections import Counter
 from fractions import Fraction
+import hashlib
 import json
 import re
 import subprocess
@@ -103,7 +104,10 @@ def verify(directory):
     codec, sha = _decoded(path, size, rate, count)
     if (sink == "hardware" and codec != "hevc") or (sink == "readback" and codec != "ffv1"):
         raise ValueError("unexpected codec")
-    return dict(device=enc["device"], sink=sink, committed=count, drained=True,
+    # File identity for a later quality record; not the decoded-picture parity test.
+    with path.open("rb") as file:
+        clip_digest = hashlib.file_digest(file, "sha256").hexdigest()
+    return dict(device=enc["device"], sink=sink, committed=count, drained=True, review_clip_sha256=clip_digest,
                 preset=report["preset"], extent=size, rate=enc["rate"], cache=report["cache"],
                 package_hash=build["package_hash"], preset_key=manifest["preset_key"],
                 render_epoch=manifest["render_epoch"], codec=codec, decoded_sha256=sha, file_bytes=path.stat().st_size,
