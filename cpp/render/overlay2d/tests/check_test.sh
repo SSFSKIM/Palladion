@@ -64,7 +64,7 @@ esac
 e=$PALLADION_BATTERY_EXECUTORS
 if [[ $e == lavapipe ]]; then [[ ${PLD_OVERLAY2D_REFERENCE-} == determinism ]]; else [[ -z ${PLD_OVERLAY2D_REFERENCE+set} ]]; fi
 echo "$e $PLD_OVERLAY2D_FRAMES skipped=${PLD_OVERLAY2D_SKIPPED-}${PLD_OVERLAY2D_PDL:+ pdl${PLD_OVERLAY2D_PDL_SCALES-}}" >> "$CALLS"
-[[ $PLD_OVERLAY2D_FRAMES != all ]] || : > "$PHASE"  # the quiet stubs answer the read after from here on
+[[ $PLD_OVERLAY2D_FRAMES != all ]] || { : > "$PHASE"; rm -f "$PHASE.n"; }  # the quiet stubs answer the read after from here on
 echo "== $e"
 if [[ $PLD_OVERLAY2D_FRAMES == all && -n ${STUB_SITTING-} && -n ${PLD_OVERLAY2D_SWEEP_ARTIFACT-} ]]; then
   printf 'palladion-calibration-artifact 1\nend points=0\n' > "$PLD_OVERLAY2D_SWEEP_ARTIFACT"
@@ -96,11 +96,16 @@ cat > "$tmp/qbin/ioreg" <<'STUB'
 #!/usr/bin/env bash
 if [[ -f $PHASE ]]; then u=${QUTIL_AFTER-0} c=${QCLI_AFTER-pid 1, WindowServer}; else u=${QUTIL_BEFORE-0} c=${QCLI_BEFORE-pid 1, WindowServer}; fi
 if [[ " $* " == *" -d 1 "* ]]; then
+  # a list of samples is read in turn (the last repeated); an empty one does not read
+  n=$(cat "$PHASE.n" 2>/dev/null || echo 0); echo $((n + 1)) > "$PHASE.n"
+  read -ra us <<<"$u"; ((${#us[@]})) || exit 0
+  u=${us[n < ${#us[@]} ? n : ${#us[@]} - 1]}
   printf '+-o AGXAccelerator\n    {\n      "PerformanceStatistics" = {"Device Utilization %%"=%s,"Renderer Utilization %%"=%s}\n' "$u" "$u"
 else
   printf '%b\n' "$c" | while read -r l; do printf '  | "IOUserClientCreator" = "%s"\n' "$l"; done
 fi
 STUB
+printf '#!/bin/sh\nexit 0\n' > "$tmp/qbin/sleep"  # the before-read's sampling interval, instant here
 cat > "$tmp/qbin/lsof" <<'STUB'
 #!/usr/bin/env bash
 [[ -n ${QOWN_PID-} && " $* " == *" -p $QOWN_PID "* ]] && printf 'p%s\nn%s/palladiond-0.sock\n' "$QOWN_PID" "$PALLADION_RUNTIME_DIR"
@@ -125,7 +130,7 @@ expect() {
   local want=$1 host=$2 mode=$3
   shift 3
   : > "$tmp/calls"
-  rm -f "$tmp/phase"
+  rm -f "$tmp/phase" "$tmp/phase.n"
   local got=0
   (cd "$tmp" && env "$@" PALLADION_GATE_HOST="$host" MODE="$mode" CALLS="$tmp/calls" PHASE="$tmp/phase" \
     bash cpp/render/overlay2d/check.sh "$tmp/out-$host-$mode" ${part-} ${scope-} ${harness-} > "$tmp/log" 2>&1) || got=$?
@@ -247,7 +252,10 @@ refused_before sweep "refused: gpu-quiet before: R2: another Palladion test or r
   QPS_BEFORE="78 1 /y/pld_overlay2d_test\n79 1 /usr/bin/ssh"
 refused_before judge "refused: gpu-quiet before: R2: another Palladion test or render binary is alive (pid 80, $tmp/build/release/bin/probe)" \
   QPS_BEFORE="80 1 $tmp/build/release/bin/probe"
-refused_before sweep "refused: gpu-quiet before: R3: the device utilization is 40%, above 5%" QUTIL_BEFORE=40
+refused_before sweep "refused: gpu-quiet before: R3: the device utilization's median of five samples is 40%, above 5%" \
+  QUTIL_BEFORE=40
+refused_before sweep "refused: gpu-quiet before: R3: the device utilization's median of five samples is 9%, above 5%" \
+  QUTIL_BEFORE="0 71 9 30 2"
 refused_before sweep "refused: gpu-quiet before: R3: the device utilization does not read" QUTIL_BEFORE=
 # AFTER (R1, R2): the job fails, the artifact is marked refused by its sidecar, and the refit refuses it (exit 4).
 refused_after() {  # refused_after <line> [VAR=value...]
@@ -267,11 +275,14 @@ refused_after "refused: gpu-quiet after: R2: another Palladion test or render bi
 # Quiet: under the measure lock, the validated run, then the timed run, then the fit and the artifact, then the refit
 # (exit 0), and the job passes; the job's own daemon (a file open under its runtime directory) is excluded, a high
 # utilization AFTER and a changed client set are logged and never refuse.
-sweep_run 0 QPS_BEFORE="83 1 /z/palladiond" QPS_AFTER="83 1 /z/palladiond" QOWN_PID=83 QUTIL_BEFORE=3 QUTIL_AFTER=90 \
+sweep_run 0 QPS_BEFORE="83 1 /z/palladiond" QPS_AFTER="83 1 /z/palladiond" QOWN_PID=83 QUTIL_BEFORE="71 0 0 0 0" QUTIL_AFTER=90 \
   QCLI_AFTER='pid 1, WindowServer\npid 2, Safari'
 [[ $(calls) == "metal cover skipped=|metal all skipped=" && ! -e $art.refused ]] &&
   grep -qx "measure: 900" "$tmp/log" &&
   grep -qF "gpu-quiet before: palladiond pid 83 is this job's own" "$tmp/log" &&
+  grep -qx "gpu-quiet before: device utilization sample 1: 71%" "$tmp/log" &&
+  grep -qx "gpu-quiet before: device utilization sample 5: 0%" "$tmp/log" &&
+  grep -qx "gpu-quiet before: device utilization median 0%" "$tmp/log" &&
   grep -qx "gpu-quiet after: device utilization 90%" "$tmp/log" &&
   grep -qx "gpu-quiet after: client added pid 2, Safari" "$tmp/log" &&
   grep -q "the sitting's artifact: .*n4-2d-sweep-points.txt (0 points)" "$tmp/log" &&

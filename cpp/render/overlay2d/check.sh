@@ -249,15 +249,33 @@ artifact=$out/n4-2d-sweep-points.txt
 #   R2 (both reads): another Palladion test or render binary alive: a process (ps -axo pid=,ppid=,comm=, its executable,
 #      never its argv) under a Palladion build tree's bin/, cpp/ or rust/ output, or whose basename begins pld_, pld-,
 #      graph- or palladion; this job's own ancestors and descendants excluded.
-#   R3 (BEFORE only): IOAccelerator's largest "Device Utilization %" above 5 (one that does not read refuses too); AFTER
-#      logs it and never refuses (our own work winding down).
+#   R3 (BEFORE only): the median of five samples, 0.5 s apart, of IOAccelerator's largest "Device Utilization %" above 5
+#      (each sample logged; the first is often stale: an idle mini reads 71, then 0, 0, ...; none read refuses too);
+#      AFTER logs one read and never refuses (our own work winding down). R1 and R2 are read at the end of the sampling.
 #   L1 (logged only): IOAccelerator's "IOUserClientCreator" set; AFTER logs what was added and removed since BEFORE.
 # gpu_quiet <before|after> prints the read and one "refused: gpu-quiet <when>: R<n>: <what>" line a finding, and returns
 # 1 when it found any. perf/tools/mark.sh's line is logged with each read for the record (it sees a GPU only through
 # nvidia-smi: "gpu -" here).
 gpu_quiet_clients=""
+gpu_quiet_utilization() {  # the largest "Device Utilization %" now, or nothing
+  ioreg -r -c IOAccelerator -d 1 -w 0 2>/dev/null | grep -o '"Device Utilization %"=[0-9]*' | cut -d= -f2 | sort -n |
+    tail -1 || true
+}
 gpu_quiet() {
-  local when=$1 pid ppid exe base own x util clients r1=() r2=() listing
+  local when=$1 pid ppid exe base own x util clients r1=() r2=() listing samples="" i
+  if [[ $when == before ]]; then
+    for i in 1 2 3 4 5; do
+      ((i == 1)) || sleep 0.5
+      x=$(gpu_quiet_utilization)
+      echo "gpu-quiet before: device utilization sample $i: ${x:-unread}%"
+      [[ -z $x ]] || samples+="$x"$'\n'
+    done
+    util=$(printf '%s' "$samples" | sort -n | awk '{ v[NR] = $1 } END { if (NR) print v[int((NR + 1) / 2)] }')
+    echo "gpu-quiet before: device utilization median ${util:-unread}%"
+  else
+    util=$(gpu_quiet_utilization)
+    echo "gpu-quiet after: device utilization ${util:-unread}%"
+  fi
   listing=$(ps -axo pid=,ppid=,comm= 2>/dev/null) || listing=""
   # This job's own: its ancestors, and its descendants (from its own pid only, never an ancestor's other children).
   own=" $(awk -v root=$$ '{ pp[$1] = $2 } END { own[root] = 1; do { grew = 0; for (p in pp) if (!(p in own) && (pp[p] in own)) { own[p] = 1; grew = 1 } } while (grew); for (p in own) printf "%s ", p }' <<<"$listing")"
@@ -280,9 +298,6 @@ gpu_quiet() {
       r2+=("another Palladion test or render binary is alive (pid $pid, $exe)")
     fi
   done <<<"$listing"
-  util=$(ioreg -r -c IOAccelerator -d 1 -w 0 2>/dev/null | grep -o '"Device Utilization %"=[0-9]*' | cut -d= -f2 |
-    sort -n | tail -1 || true)
-  echo "gpu-quiet $when: device utilization ${util:-unread}%"
   clients=$(ioreg -r -c IOAccelerator -l -w 0 2>/dev/null | grep -o '"IOUserClientCreator" = "pid [0-9]*, [^"]*"' |
     sed -E 's/^.* = "(.*)"$/\1/' | sort -u || true)
   while read -r x; do [[ -z $x ]] || echo "gpu-quiet $when: client $x"; done <<<"$clients"
@@ -301,7 +316,7 @@ gpu_quiet() {
     if [[ -z $util ]]; then
       gpu_quiet_found+=("refused: gpu-quiet before: R3: the device utilization does not read")
     elif ((util > 5)); then
-      gpu_quiet_found+=("refused: gpu-quiet before: R3: the device utilization is ${util}%, above 5%")
+      gpu_quiet_found+=("refused: gpu-quiet before: R3: the device utilization's median of five samples is ${util}%, above 5%")
     fi
   fi
   for x in "${gpu_quiet_found[@]+"${gpu_quiet_found[@]}"}"; do echo "$x"; done
