@@ -60,12 +60,21 @@ env PALLADION_GPU_EXECUTOR="$executor" PALLADION_REQUIRE_GPU=1 PALLADION_GPU_NO_
   PALLADION_GPU_ARTIFACTS="$out" "$bin" --gtest_filter="$filter" 2>&1 | tee "$out/calibrate-filter.log" || rc=$?
 art="$out/calibrate-filter-points.txt"
 if ! gpu_quiet_read after; then
-  # The measurement is void: any artifact the run wrote is marked so (version 2's refused line), so no refit fits it.
-  if [ -f "$art" ]; then
-    printf 'refused when=after rule=%s found=%s\n' "$gpu_quiet_rule" "$(gpu_quiet_pct "$gpu_quiet_found")" >> "$art"
-    echo "run_calibrate_filter.sh: the artifact calibrate-filter-points.txt is marked refused" >&2
-  fi
   echo "run_calibrate_filter.sh: refused: gpu-quiet after: $gpu_quiet_rule: $gpu_quiet_found" >&2
+  # The measurement is void: any artifact the run wrote is marked so (version 2's refused line), so no refit fits it.
+  # An append that fails (a full disk) must not leave it complete and unmarked: renamed, else removed.
+  if [ -f "$art" ]; then
+    # A leading newline: a last line left without its own (a short write of a `# note`) never swallows the record.
+    if printf '\nrefused when=after rule=%s found=%s\n' "$gpu_quiet_rule" "$(gpu_quiet_pct "$gpu_quiet_found")" 2>/dev/null >> "$art"; then
+      echo "run_calibrate_filter.sh: the artifact calibrate-filter-points.txt is marked refused" >&2
+    elif mv -f "$art" "$out/calibrate-filter-points.refused.txt" 2>/dev/null; then
+      echo "run_calibrate_filter.sh: the refused line did not append; the artifact is renamed calibrate-filter-points.refused.txt" >&2
+    elif rm -f "$art" 2>/dev/null; then
+      echo "run_calibrate_filter.sh: the refused line did not append and the artifact did not rename; it is removed" >&2
+    else
+      echo "run_calibrate_filter.sh: the artifact calibrate-filter-points.txt could not be marked, renamed or removed: it is no measurement" >&2
+    fi
+  fi
   exit 1
 fi
 # The artifact (calibrate_io.h), every point as measured, ended before the fits: reported whatever the binary's exit, so
