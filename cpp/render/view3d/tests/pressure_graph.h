@@ -87,10 +87,12 @@ struct PressureEvidence {
   }
 };
 
+enum class PressureBracket { Dispatch, WholeView };
+
 template<class Inspect>
 void with_pressure(gpu::Device& device, std::uint32_t width, std::uint32_t height, std::uint32_t draws,
                    std::uint32_t sheets, bool learned, std::uint32_t bound_ns, Inspect inspect, bool sparse = false,
-                   std::optional<CountLinks> sweep = {}) {
+                   std::optional<CountLinks> sweep = {}, PressureBracket bracket = PressureBracket::Dispatch) {
   const auto counts = sweep.value_or(CountLinks::Granted);
   using namespace graph;
   TestStore store(device);
@@ -112,7 +114,8 @@ void with_pressure(gpu::Device& device, std::uint32_t width, std::uint32_t heigh
   s.output_height = height;
   s.shutter_steps = 1;
   s.samples_3d = 4;
-  if (sweep) {
+  const bool whole = bracket == PressureBracket::WholeView;
+  if (sweep || whole) {
     auto timed = std::make_unique<schema::TuningEntryT>();
     timed->name = "timed";
     timed->value = 1;
@@ -147,9 +150,14 @@ void with_pressure(gpu::Device& device, std::uint32_t width, std::uint32_t heigh
   data.view = std::make_shared<const FrameData>(desc, s, resources, store);
   const regions::FrameContext frame(desc, s, resources, data);
   InstanceContext ctx;
-  // Validation, the timed job and the CPU trace must use the same cuts
-  // and encoder boundaries. Instrumentation never enters the preset key.
-  ctx.time_each_dispatch = !sweep;
+  // Use the same brackets under validation and on the trace. The
+  // slope sweep also brackets the composite but has no empty pair.
+  ctx.time_each_dispatch = !sweep && !whole;
+  if (whole) {
+    ctx.empty_bracket = true;
+    ctx.bracket_only = [](const Work& w) { return w.nodes.front()->kind->id == "engine.view3d"; };
+  }
+  ctx.count_dispatches = true;
   ctx.graph = &*built.graph;
   ctx.canonical = &canon;
   ctx.plan = plan.plan.get();

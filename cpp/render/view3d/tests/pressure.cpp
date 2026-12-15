@@ -31,6 +31,10 @@ void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* t
   // the patch. No timing or rendered result can come from that device.
   const U width = trace ? 320 : 3840, height = trace ? 180 : 2160;
   ASSERT_TRUE(draws == 64 || draws == 1);
+  const auto label = "view3d draws=" + std::to_string(draws);
+  std::vector<std::vector<graph::check::DispatchTime>> dispatch_rows;
+  std::vector<std::vector<graph::check::RunTime>> node_rows;
+  constexpr auto granularity = graph::check::RunGranularity::Node;
   auto run = [&](InstanceContext& ctx, const Instance& instance, U depth, CountLinks count, int round) {
     std::string why;
     ASSERT_EQ(instance.units.size(), 1u);
@@ -77,6 +81,8 @@ void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* t
     if (slope) {
       ASSERT_EQ(stamps, 4u);  // view + composite
       ASSERT_EQ(instance.works.at(verdict.work).implementation, view_implementation(d.deviceClass(), count));
+    } else if (ctx.empty_bracket) {
+      ASSERT_EQ(stamps, 4u);  // empty + whole view, including report
     } else {
       ASSERT_GE(stamps, 2 * dispatches);
     }
@@ -86,7 +92,21 @@ void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* t
     ASSERT_TRUE(a.frame) << a.what;
     ASSERT_TRUE(prepare(instance, 0, *a.frame, ctx, &why)) << why;
     auto rec = d.record(a.frame, u.graph, u.bindings, u.labels);
-    ASSERT_TRUE(record(instance, 0, *rec, d, ctx, &why)) << why;
+    std::vector<U> recorded(u.passes.size());
+    auto recording = ctx;
+    recording.recorded_dispatches = [&](U unit, U pass, std::uint64_t n) {
+      if (unit == 0) recorded.at(pass) = U(n);
+    };
+    ASSERT_TRUE(record(instance, 0, *rec, d, recording, &why)) << why;
+    U checked = 0;
+    for (U k = 0; k < u.passes.size(); ++k) {
+      const auto& site = u.passes[k];
+      if (site.kind != PassSite::Kind::Work || site.work != verdict.work ||
+          u.graph.passes[k].kind != gpu::PassKind::Compute) continue;
+      ASSERT_EQ(recorded[k], 1u);
+      ++checked;
+    }
+    ASSERT_EQ(checked, chunks + pages + writers);
     if (trace) {
       const std::array<U, 26> header{0, 8, 0, 0, 0, 16, 0, 0, 0, 0};
       auto b = trace->bytes(*rec, verdict.readbacks.front());
@@ -163,21 +183,78 @@ void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* t
       }
       return;
     }
-    if (mode == Mode::Validate) return;
-
-    // The trace only tests coverage of the brackets, never device speed.
-    // Keep the judged view, not the picking composite that consumes it.
-    const auto times = graph::check::dispatch_times(d, u, *rec, "view3d draws=" + std::to_string(draws),
-        [&](const PassSite& site) { return site.work == verdict.work; });
-    if (!trace)
-      for (const auto& line : times.lines) std::cout << line << " " << tk::validationTag(d) << "\n";
+    if (round < 0) return;  // preconditioning only, never a sample
+    // Five pass pairs, the empty pair and the report would cost 13
+    // commits. Measure the uninterrupted view, including its report.
+    if (ctx.empty_bracket) {
+      auto times = graph::check::run_times(d, instance, 0, *rec, label, granularity, &recorded);
+      ASSERT_TRUE(times.error.empty()) << times.error;
+      ASSERT_TRUE(times.timestamps);
+      ASSERT_EQ(times.unanswered, 0u);
+      ASSERT_EQ(times.runs.size(), 2u);
+      ASSERT_TRUE(times.runs.front().empty);
+      const auto& view = times.runs.back();
+      ASSERT_EQ(view.node, instance.works[verdict.work].node);
+      ASSERT_EQ(view.chunks, dispatches);
+      node_rows.push_back(std::move(times.runs));
+      return;
+    }
+    auto times = graph::check::dispatch_times(d, instance, 0, *rec, label,
+        [&](const PassSite& site) { return site.work == verdict.work; }, &recorded);
     ASSERT_TRUE(times.error.empty()) << times.error;
     ASSERT_TRUE(times.timestamps);
     ASSERT_EQ(times.unanswered, 0u) << "missing GPU intervals; reduce the number of brackets";
     ASSERT_EQ(times.compared, dispatches);
     ASSERT_EQ(times.dispatches.size(), times.compared);
-    for (const auto& failure : times.failures) ADD_FAILURE() << failure;
+    dispatch_rows.push_back(std::move(times.dispatches));
   };
+
+  if (!slope) {
+    using testing::PressureBracket;
+    for (auto bracket : {PressureBracket::Dispatch, PressureBracket::WholeView}) {
+      ASSERT_NO_FATAL_FAILURE(testing::with_pressure(d, width, height, draws, 64 / draws, trace != nullptr, 0,
+          [&](InstanceContext& ctx) {
+        std::string why;
+        ctx.pipelines = Pipelines::warm(*ctx.registry, d, nullptr, &why);
+        ASSERT_TRUE(ctx.pipelines) << why;
+        const auto built = instantiate(ctx);
+        ASSERT_TRUE(built.instance) << built.error;
+        // The mini's filter sweep showed a cold first dozen points.
+        // Like the six-arm slope run, precondition with twelve full
+        // views before the job's own warmup. No samples are selected by time.
+        if (mode == Mode::Timing && bracket == PressureBracket::Dispatch) {
+          std::cout << "pressure preconditioning: 12 unjudged 4K views\n";
+          for (int j = -12; j < 0; ++j)
+            ASSERT_NO_FATAL_FAILURE(run(ctx, *built.instance, 64, CountLinks::Granted, j));
+        }
+        constexpr auto repeats = graph::check::kTimingWarmups + graph::check::kTimingRepeats;
+        for (size_t j = 0; j < repeats; ++j)
+          ASSERT_NO_FATAL_FAILURE(run(ctx, *built.instance, 64, CountLinks::Granted, 0));
+      }, false, {}, bracket));
+    }
+    const auto bounds = graph::check::judge_dispatches(d, label, dispatch_rows);
+    ASSERT_TRUE(bounds.error.empty()) << bounds.error;
+    ASSERT_EQ(bounds.unanswered, 0u);
+    ASSERT_EQ(bounds.compared, dispatch_rows.front().size());
+    ASSERT_EQ(bounds.bracketed, graph::check::kTimingRepeats * bounds.compared);
+    const auto envelope = graph::check::judge_runs(d, label, node_rows, granularity);
+    ASSERT_TRUE(envelope.error.empty()) << envelope.error;
+    ASSERT_EQ(envelope.unanswered, 0u);
+    ASSERT_EQ(envelope.compared, 1u);
+    ASSERT_EQ(envelope.runs.front().run.chunks, bounds.compared);
+    if (trace) return;  // no hardware verdict on a command trace
+    for (const auto& line : bounds.lines) std::cout << line << "\n";
+    for (const auto& line : envelope.lines) std::cout << line << "\n";
+    ASSERT_EQ(bounds.judged, mode == Mode::Timing);
+    ASSERT_EQ(envelope.judged, mode == Mode::Timing);
+    for (const auto& failure : bounds.bound_failures) ADD_FAILURE() << failure;
+    for (const auto& failure : envelope.envelope_failures) ADD_FAILURE() << failure;
+    // No calibrated row at this pin. A calibrated row must supply
+    // its own measured bracket constant before accepting a verdict.
+    if (mode == Mode::Timing)
+      for (const auto& missing : envelope.no_verdicts) ADD_FAILURE() << missing;
+    return;
+  }
 
   // Keep all six warmed plans alive. In six rounds each arm visits
   // each position once. Within rounds, every ordered pair occurs once.
@@ -188,15 +265,14 @@ void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* t
   auto variant = [](U i) { return i % 2 ? CountLinks::Requested : CountLinks::Granted; };
   auto build = [&](auto& self, U index) -> void {
     const auto count = variant(index);
-    const U depth = slope ? depths[index / 2] : 64;
-    testing::with_pressure(d, width, height, draws, depth / draws, trace != nullptr, slope ? 8'000'000 : 0,
+    const U depth = depths[index / 2];
+    testing::with_pressure(d, width, height, draws, depth / draws, trace != nullptr, 8'000'000,
                            [&](InstanceContext& ctx) {
       std::string why;
       ctx.pipelines = Pipelines::warm(*ctx.registry, d, nullptr, &why);
       ASSERT_TRUE(ctx.pipelines) << why;
       const auto built = instantiate(ctx);
       ASSERT_TRUE(built.instance) << built.error;
-      if (!slope) return run(ctx, *built.instance, depth, count, 0);
       contexts[index] = &ctx;
       instances[index] = &*built.instance;
       if (index + 1 < order.size()) return self(self, index + 1);
@@ -208,7 +284,7 @@ void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* t
           ASSERT_EQ(d.errorCount(), 0u);
         }
       }
-    }, false, slope ? std::optional{count} : std::nullopt);
+    }, false, count);
   };
   build(build, 0);
 }

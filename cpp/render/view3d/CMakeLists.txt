@@ -13,7 +13,7 @@ pld_test(pld_view3d_prepare_test SOURCES tests/prepare_test.cpp DEPS pld_view3d_
 
 pld_library(pld_view3d SOURCES src/view.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh
   DEPS pld_view3d_shaders)
-pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pld_perf_w3d pld_gpu_trace)
+pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pld_graph_dispatch_timing pld_perf_w3d pld_gpu_trace)
 
 # Only test executables link the RHI. Even CPU preparation by
 # Tier1Pass needs a validated native device. Run explicitly, not in CPU ctest.

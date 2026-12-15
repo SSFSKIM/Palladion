@@ -11,6 +11,7 @@
 
 #include "palladion/gpu/trace.h"
 #include "pressure_graph.h"
+#include "palladion/graph/check/dispatch_timing.h"
 #include "forecast.h"
 #include "cold.h"
 #include "../src/pool_bounds.h"
@@ -607,6 +608,25 @@ TEST(View3dRecord, RequestSlopeKeepsTheWholeViewAndTheSameTicketBudget) {
         }, false, count);
       }
     }
+  }
+}
+
+TEST(View3dRecord, UninterruptedPressureFitsTheCommitBudgetIncludingTheReportCopy) {
+  for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+    auto trace = gpu::trace::TraceDevice::create(cls);
+    testing::with_pressure(trace->device(), 3840, 2160, 64, 1, false, 0, [&](InstanceContext& ctx) {
+      const auto built = instantiate(ctx);
+      ASSERT_TRUE(built.instance) << built.error;
+      const auto& u = built.instance->units.at(0);
+      const auto commits = graph::check::segment_commits(u);
+      ASSERT_FALSE(commits.empty());
+      EXPECT_LE(std::ranges::max(commits), graph::check::kCalibrationMaxCommits);
+      EXPECT_EQ(u.empty_bracket, 0);
+      EXPECT_EQ(std::ranges::count(u.passes, PassSite::Kind::Timestamp, &PassSite::kind), 4);
+      const auto& seg = u.graph.segments.at(u.judged.at(0).segment);
+      const auto& last = u.graph.lists.at(seg.firstList + seg.listCount - 1);
+      EXPECT_EQ(u.passes.at(last.firstPass + last.passCount - 1).kind, PassSite::Kind::Timestamp);
+    }, false, {}, testing::PressureBracket::WholeView);
   }
 }
 
