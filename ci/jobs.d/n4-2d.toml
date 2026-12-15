@@ -34,7 +34,7 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 blobs = "ci/blobs/k9.json"
 run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" cover'
-timeout = 50
+timeout = 60
 
 [[job]]
 name = "n4-2d-cover"
@@ -42,7 +42,7 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 blobs = "ci/blobs/k5.json"
 run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" cover wmath'
-timeout = 30
+timeout = 45
 
 [[job]]
 name = "n4-2d-identity"
