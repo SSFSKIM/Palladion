@@ -6,6 +6,7 @@
 #include <deque>
 #include <iostream>
 #include <blake3.h>
+#include <set>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -167,11 +168,11 @@ Image pack(const palladion::render::tier0::Overlay& layer, std::array<float, 4> 
 }
 
 template<int Side>
-void measure(const char* path) {
+void measure(const char* path, int scale, bool compact) {
   using namespace palladion;
   using namespace render::tier0;
   const auto scene = perf::pdl::read(path);
-  const int w = perf::pdl::frame_width(scene, 1), h = perf::pdl::frame_height(scene, 1);
+  const int w = perf::pdl::frame_width(scene, scale), h = perf::pdl::frame_height(scene, scale);
   constexpr A budget = 256ull << 20;
   History<Side == 1 ? 8 : 4, Side == 1 ? 8 : 4, Side> small{w,h,budget};
   History<Side == 1 ? 16 : 8, 8, Side> medium{w,h,budget};
@@ -191,7 +192,7 @@ void measure(const char* path) {
     return result;
   };
   for (U i = 0; i < scene.frame_count; ++i) {
-    builder.build(perf::pdl::frame(scene, i, 1), {.wide_w = 16}, strips);
+    builder.build(perf::pdl::frame(scene, i, scale), {.wide_w = 16}, strips);
     resolve(strips, pool, layer);
     const auto full = pack(layer, background);
     digests.push_back(digest(full));
@@ -200,19 +201,24 @@ void measure(const char* path) {
       if (history.save(full)) require(history.get(i) == full, "inserted picture differs");
     };
     record(small);
-    record(medium);
-    record(large);
+    if (!compact) {
+      record(medium);
+      record(large);
+    }
     if (small.frames.size() <= i && medium.frames.size() <= i && large.frames.size() <= i) break;
   }
   auto report = [&](const auto& history, const char* shape) {
     const U n = U(history.frames.size());
     for (U i = n; i > 0; --i)
       require(digest(history.get(i-1)) == digests[i-1], "earlier version changed");
+    const std::set unique(digests.begin(), digests.begin() + n);
     std::cout << path << " " << w << "x" << h << " page_side=" << Side << " tile=" << shape << " exact=" << n << "/" << scene.frame_count
+              << " distinct=" << unique.size() << " unique_bytes=" << 4ull * w * h * unique.size()
               << " raw=" << 4ull * w * h * n << " retained=" << history.bytes()
               << " maps=" << history.maps() << " payload_tiles=" << history.pool.size() << std::endl;
   };
   report(small, Side == 1 ? "8x8" : "4x4");
+  if (compact) return;
   report(medium, Side == 1 ? "16x8" : "8x8");
   report(large, Side == 1 ? "32x16" : "16x8");
 }
@@ -220,9 +226,10 @@ void measure(const char* path) {
 }  // namespace
 int main(int argc, char** argv) try {
   controls();
-  const bool flat = argc > 1 && std::string_view(argv[1]) == "--flat";
-  for (int j = flat ? 2 : 1; j < argc; ++j) {
-    if (flat) measure<1>(argv[j]);
-    else measure<8>(argv[j]);
+  const std::string_view mode = argc > 1 ? argv[1] : "";
+  const bool flat = mode == "--flat", compact = mode == "--compact" || mode == "--compact-4k";
+  for (int j = (flat || compact) ? 2 : 1; j < argc; ++j) {
+    if (flat) measure<1>(argv[j], 1, false);
+    else measure<8>(argv[j], mode == "--compact-4k" ? 2 : 1, compact);
   }
 } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
