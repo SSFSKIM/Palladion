@@ -90,8 +90,9 @@
 //     regional work the time rule cuts is a run of one node (RunSite::kAlone), whatever `band_bytes` is.
 // The bound on one dispatch (exec.h, Cost and CutAxis; tuning `dispatch_ns`). When a work is sized, each pass's
 //     estimate is made from its counts; a pass on an axis of its own is cut into the fewest chunks whose estimates stay
-//     within the bound, at multiples of its finest chunk, each one dispatch handed its range (PassSite::chunk), a later
-//     chunk's Write kept as a ReadWrite. On apple_tile a compute dispatch above the bound at its finest cut is refused
+//     within the bound, at multiples of its finest chunk, each one record call of at most Cost::dispatches dispatches
+//     (estimated together) handed its range (PassSite::chunk), a later chunk's Write kept as a ReadWrite. On apple_tile
+//     a compute dispatch above the bound at its finest cut is refused
 //     by name (Refusal::Kind::DispatchBound: cured only by a cut axis or another preset, never by a retry; the loop
 //     fails the position by name and stops the job); a render pass, or anything on another class, is reported
 //     (Instance::reports). Every pass carries its estimate (PassSite::estimate_ps), which graph-check compares with its
@@ -290,6 +291,11 @@ struct InstanceContext {
   /// wrote then depends on the fill, where the layer's poison at bind reaches only a slot's first lifetime. Not at the
   /// gpu layer: a regional band's Write stays a Write, and poisoning every Write would wipe earlier bands' rows.
   std::uint32_t lifetime_fill = 0;
+  /// Test-only: the over-count check. `record` counts the dispatches each record call of a pass with a Cost makes and
+  /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches). It covers
+  /// direct and indirect gpu::PassEncoder calls, not dispatches issued through the raw native() encoder. Off by
+  /// default; it enters no key and no plan, and production counts nothing.
+  bool count_dispatches = false;
 };
 
 /// The 32-bit word InstanceContext::lifetime_fill fills lifetime `lifetime` of a reused slot with, under fill `fill`:
@@ -305,8 +311,10 @@ struct PassCut {
   std::uint64_t most = 1;   // the most units one chunk may hold within the bound (the extent where nothing bounds it)
   bool estimated = false;   // the template declares a Cost
   bool over = false;        // above the bound at its finest chunk (refused for a compute pass on apple_tile)
-  /// Its estimate: fixed, unit, and per count (coefficient, total, per unit), in picoseconds (Cost).
+  /// Its estimate: fixed, unit, and per count (coefficient, total, per unit), in picoseconds (Cost), the fixed term
+  /// once for each of the `dispatches` dispatches a chunk's record call makes (Cost::dispatches).
   std::uint64_t fixed_ps = 0, unit_ps = 0;
+  std::uint32_t dispatches = 1;
   std::vector<std::array<std::uint64_t, 3>> terms;
   /// The estimate of a chunk of `units` units of its axis, in picoseconds (saturating).
   std::uint64_t at(std::uint64_t units) const;
@@ -353,6 +361,9 @@ struct PassSite {
   bool estimated = false;
   /// Kind::LifetimeFill: the word its Fill writes over its one use's slot (lifetime_fill_pattern).
   std::uint32_t pattern = 0;
+  /// Its Cost's provenance (Cost::Provenance), where `estimated`: what case (f)'s print says of the figure. In no key,
+  /// print or plan.
+  Cost::Provenance provenance = Cost::Provenance::Provisional;
 };
 
 /// A frame-local slot's key (gpu::SlotDecl::key) names its node and what it is, so it is the same in every instance and
@@ -505,6 +516,9 @@ struct Instance {
   /// What the bound on one dispatch reports and does not refuse, one line each: a render pass, or anything on a class
   /// other than apple_tile, with no estimate or above dispatch_ns at the finest cut its axis allows.
   std::vector<std::string> reports;
+  /// The bound on one dispatch its cut held it to, in picoseconds: dispatch_ns as the preset resolved it (on apple_tile
+  /// the class default where the tuning is absent); 0 where none is held. Not printed.
+  std::uint64_t dispatch_bound_ps = 0;
   std::map<CapacityId, std::uint64_t> demands;  // what retries asked for, carried into later retries
   std::shared_ptr<const Pipelines> pipelines;   // the set it was instantiated against (InstanceContext::pipelines)
   /// The registry snapshot it was made against, which its works' executables (their record callbacks and judges) live

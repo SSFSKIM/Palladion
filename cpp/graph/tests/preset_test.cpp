@@ -478,6 +478,64 @@ TEST(AdmitClassPreset, RefusesWhatResolutionCouldNotHaveMadeByName) {
   EXPECT_FALSE(admit_class_preset(garbage, &e));
 }
 
+// Admission holds apple_tile to the range resolution holds it to (design 4.6): an imported table whose dispatch_ns is 0
+// (no bound) or past the 25 ms ceiling is refused by name; one without the entry is admitted, and the class default
+// applies to it (the instance falls back to kAppleTileDispatchNs). vulkan_core may hold no bound.
+TEST(AdmitClassPreset, HoldsAppleTileToTheDispatchBoundsRange) {
+  const Registry r = registry();
+  const auto with = [](std::optional<std::uint64_t> ns) {
+    return [ns](S::ClassPresetT& t) {
+      std::erase_if(t.tuning->entries, [](const auto& e) { return e->name == "dispatch_ns"; });
+      if (!ns) return;
+      auto e = std::make_unique<S::TuningEntryT>();
+      e->name = "dispatch_ns";
+      e->value = *ns;
+      t.tuning->entries.push_back(std::move(e));
+    };
+  };
+  const auto apple = resolve(preset(r), r, kApple), vulkan = resolve(preset(r), r, kVulkan);
+  ASSERT_TRUE(apple && vulkan);
+  for (const std::uint64_t ns : {std::uint64_t(0), kDispatchNsCeiling + 1}) {
+    std::string e;
+    EXPECT_FALSE(admit_class_preset(packed(*apple, with(ns)), &e)) << ns;
+    EXPECT_NE(e.find("tuning 'dispatch_ns' of " + std::to_string(ns) + " ns on apple_tile"), std::string::npos) << e;
+  }
+  for (const std::optional<std::uint64_t> ns : {std::optional<std::uint64_t>(1), std::optional(kDispatchNsCeiling),
+                                                std::optional<std::uint64_t>()}) {
+    std::string e;
+    const auto in = admit_class_preset(packed(*apple, with(ns)), &e);
+    ASSERT_TRUE(in) << e;
+    EXPECT_EQ(in->tuning("dispatch_ns"), ns);
+  }
+  std::string e;
+  EXPECT_TRUE(admit_class_preset(packed(*vulkan, with(0)), &e)) << e;
+}
+
+// One tuning key, one entry: an imported table holding a key twice is refused by name, on any class. (On apple_tile,
+// dispatch_ns 8 ms then 0 would otherwise be admitted by its first entry and lowered by its smallest.)
+TEST(AdmitClassPreset, RefusesATuningKeyGivenTwice) {
+  const Registry r = registry();
+  const auto twice = [](std::string key, std::uint64_t first, std::uint64_t second) {
+    return [=](S::ClassPresetT& t) {
+      std::erase_if(t.tuning->entries, [&](const auto& e) { return e->name == key; });
+      for (const std::uint64_t v : {first, second}) {
+        auto e = std::make_unique<S::TuningEntryT>();
+        e->name = key;
+        e->value = v;
+        t.tuning->entries.push_back(std::move(e));
+      }
+    };
+  };
+  const auto apple = resolve(preset(r), r, kApple), vulkan = resolve(preset(r), r, kVulkan);
+  ASSERT_TRUE(apple && vulkan);
+  std::string e;
+  EXPECT_FALSE(admit_class_preset(packed(*apple, twice("dispatch_ns", 8'000'000, 0)), &e));
+  EXPECT_NE(e.find("tuning 'dispatch_ns' is given twice"), std::string::npos) << e;
+  e.clear();
+  EXPECT_FALSE(admit_class_preset(packed(*vulkan, twice("band_bytes", 4096, 4096)), &e));
+  EXPECT_NE(e.find("tuning 'band_bytes' is given twice"), std::string::npos) << e;
+}
+
 TEST(AdmitClassPreset, ReturnsAFreshPackingNeverTheCallersBytes) {
   const Registry r = registry();
   const auto p = resolve(preset(r), r, kApple);

@@ -236,15 +236,33 @@ struct UseTemplate {
 /// device class (the fragment is handed its class) and are filled from a sweep of the implementation over extents and
 /// counts; like `dispatch_ns` they change the plan and no byte, and reach no product or frame key (D1).
 ///
-/// A chunk of e units of an axis of extent E is estimated at fixed + unit * e + sum over counts of coefficient *
-/// min(total, e * per unit), the per-unit figure being the count's worst unit where its sizes count one (Count::worst)
-/// and otherwise its average times kCostMargin. So the whole pass (e = E) is estimated at fixed + unit * E + every
-/// count's total, and a pass on no axis at fixed + every count's total. A dispatch whose extent the GPU writes is
-/// estimated at the maximum its argument writer clamps to: that maximum is the count its sizes give.
+/// A chunk of e units of an axis of extent E is estimated at dispatches * fixed + unit * e + sum over counts of
+/// coefficient * min(total, e * per unit), the per-unit figure being the count's worst unit where its sizes count one
+/// (Count::worst) and otherwise its average times kCostMargin. So the whole pass (e = E) is estimated at
+/// dispatches * fixed + unit * E + every count's total, and a pass on no axis at dispatches * fixed + every count's
+/// total. A dispatch whose extent the GPU writes is estimated at the maximum its argument writer clamps to: that maximum
+/// is the count its sizes give.
+///
+/// `dispatches` is the most dispatches one chunk's record call makes (a list recorded end to end on one axis, a few
+/// rectangles across a boundary), at least 1. They are estimated together: the cut holds their sum, not the largest of
+/// them, within dispatch_ns, so the bound holds for the chunk and for each of its dispatches without relying on the GPU
+/// preempting between them. The layer puts no barrier between them; that their writes are disjoint (or ordered by the
+/// kernels themselves) is the implementation's claim. A timestamp pair (InstanceContext::time_each_dispatch, case f)
+/// brackets the graph pass, which is the chunk, so what it measures is compared with the same sum. The plan's print
+/// shows the declaration only where it is not 1; InstanceContext::count_dispatches checks it when testing.
 struct Cost {
   std::uint64_t fixed_ps = 0;
   std::uint64_t unit_ps = 0;
   std::vector<std::pair<std::string, std::uint64_t>> counts;  // (work count, picoseconds per unit of it)
+  std::uint32_t dispatches = 1;  // the most dispatches one chunk's record call makes, estimated together
+  /// Where the figures come from: a claim of the declaration, which the lowering never reads (it cuts and refuses by
+  /// the figures alone; provenance is in no print, hash or key). Provisional (the default): a conservative figure,
+  /// whose comment says what it was scaled from. A zero coefficient standing for "not measured" is not one: no
+  /// production table may hold it. Calibrated: fitted as an upper envelope from a named timed row on that class, and
+  /// judged with no underestimate by case (f)'s unvalidated form or by a lane's sweep job using the same timing.
+  /// Plan::provisional_costs lists the provisional ones a plan holds.
+  enum class Provenance : std::uint8_t { Provisional, Calibrated };
+  Provenance provenance = Provenance::Provisional;
   bool operator==(const Cost&) const = default;
 };
 
@@ -259,7 +277,7 @@ inline constexpr std::string_view kTexels = "texels";
 /// samples. Rows are not declared here: a regional implementation's passes are cut by rows (Executable::regional, L8).
 /// Its extent is the work count `extent` (Sizes::counts). The lowering cuts the pass into the fewest chunks whose
 /// estimates each stay within `dispatch_ns`, every chunk but the last a multiple of `finest` units, and each chunk is
-/// one dispatch handed its range (RecordContext::chunk). A later chunk's Write of a slot is recorded as a ReadWrite, so
+/// one record call of at most Cost::dispatches dispatches, estimated together, handed its range (RecordContext::chunk). A later chunk's Write of a slot is recorded as a ReadWrite, so
 /// what an earlier chunk wrote is kept. Chunks never change a byte: a pass that writes partials per chunk declares its
 /// combine, a later template of the fragment that reads them (handed the chunk count). An axis whose combine would
 /// depend on the number of chunks (a tree of floating-point partials) writes its partials per `finest` units, taking

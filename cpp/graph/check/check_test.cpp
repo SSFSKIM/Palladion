@@ -129,7 +129,8 @@ TEST_P(Trace, Tuning) { tuning_arm(ex_); }
 // L8's structure at sizes whose band heights leave a short last band (the bytes are graph-check's, at 1440p and 4K).
 TEST_P(Trace, Runs) { runs_arm(ex_, {{200, 150}, {96, 64}}); }
 // The timestamp case's plumbing on the trace device (which times nothing): under `timed` every node's passes are
-// bracketed, and each single-pass node's bracket carries its pass's estimate.
+// bracketed, and each single-pass node's bracket carries its pass's estimate: the placeholder's, and the records chain's
+// two filters (radius 1, then 2) the placeholder's scaled by their taps.
 TEST_P(Trace, TimedBracketsCarryTheEstimates) {
   std::string e;
   const Exec rx = runs_exec(ex_, &e);
@@ -137,14 +138,114 @@ TEST_P(Trace, TimedBracketsCarryTheEstimates) {
   const Outcome o = execute(rx, run_of(run_chains().back(), "timed.records", 200, 150, {{"band_bytes", 0}, {"timed", 1}}));
   ASSERT_EQ(o.error, "");
   std::size_t single = 0;
+  std::vector<std::uint64_t> filters;
   for (const TimedNode& t : o.timed) {
     EXPECT_GT(t.passes, 0u) << t.label;
     if (t.passes == 1 && t.estimated == 1) {
       ++single;
-      EXPECT_EQ(t.estimate_ps, 10'000'000u + 200u * 150u * 500u) << t.label << ": the placeholder at 200 by 150";
+      if (t.label.rfind("g.run.filter", 0) == 0)
+        filters.push_back(t.estimate_ps);
+      else
+        EXPECT_EQ(t.estimate_ps, 10'000'000u + 200u * 150u * 500u) << t.label << ": the placeholder at 200 by 150";
     }
   }
   EXPECT_GE(single, 4u) << "g.source and the chain's three stages";
+  std::sort(filters.begin(), filters.end());
+  EXPECT_EQ(filters, (std::vector<std::uint64_t>{10'000'000u + 200u * 150u * 500u * filter_taps(1),
+                                                 10'000'000u + 200u * 150u * 500u * filter_taps(2)}));
+}
+// run_structure checks a run's bands as production makes them: the bytes rule (band_bytes over the run's row bytes)
+// clamped by the time rule (each stage's most rows within dispatch_ns). filter2.mad16 at 200 by 150 under band_bytes for
+// one band of 150 rows, and dispatch_ns 120 us, where the filter (26 taps a pixel, 2.6 us a row) is held to 42 rows.
+TEST_P(Trace, RunStructureChecksTheBandRuleClampedByTheTimeRule) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
+  const RunChain& ch = run_chains()[0];
+  ASSERT_EQ(ch.name, "filter2.mad16");
+  RunConfig cfg;
+  for (const RunConfig& c : run_configs(ch, 200, 150, false))
+    if (c.name == "bands1.rows150") cfg = c;
+  ASSERT_EQ(cfg.bands, 1u);
+  cfg.tuning.push_back({"dispatch_ns", 120'000});
+  const Outcome o = execute(rx, run_of(ch, "clamped." + cfg.name, 200, 150, cfg.tuning));
+  ASSERT_EQ(o.error, "");
+  ASSERT_EQ(o.runs.size(), 1u);
+  EXPECT_EQ(o.runs[0].band_rows, 42u) << "the time rule binds";
+  EXPECT_EQ(run_structure(o, ch, cfg, 200, 150), "");
+}
+// The last band carries each stage's lag, so it can be taller than a stage's time rule, which cuts it again: at 1440p
+// under band_bytes for one band and dispatch_ns 8 ms (apple_tile's default, given on both classes), filter1.lerp16.
+// filter2.mad16's bands are clamped to filter2's 240 rows, and filter2's last band (240 rows and its 2-row lag) is two
+// rectangles, of 240 and 2 rows. run_structure takes them as contiguous full-width slices within the time rule.
+TEST_P(Trace, RunStructureTakesALastBandCutAgainByTheTimeRule) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
+  const RunChain& ch = run_chains()[2];
+  ASSERT_EQ(ch.name, "filter1.lerp16.filter2.mad16");
+  const RunConfig cfg{"bands1.dispatch8ms",
+                      {{"band_bytes", run_row_bytes(ch, 2560) * 1440}, {"dispatch_ns", kAppleTileDispatchNs}}, 1440, 1};
+  const Outcome o = execute(rx, run_of(ch, "split." + cfg.name, 2560, 1440, cfg.tuning));
+  ASSERT_EQ(o.error, "");
+  ASSERT_EQ(o.runs.size(), 1u);
+  const RunFigure& f = o.runs[0];
+  EXPECT_EQ(f.band_rows, 240u) << "filter2's time rule binds";
+  ASSERT_EQ(f.rects.size(), 4u);
+  ASSERT_GE(f.rects[2].size(), 2u);
+  EXPECT_EQ(f.rects[2][f.rects[2].size() - 2].height, 240u);
+  EXPECT_EQ(f.rects[2].back().height, 2u) << "filter2's last band, cut again";
+  EXPECT_EQ(run_structure(o, ch, cfg, 2560, 1440), "");
+}
+// The whole-extent oracle stays whole at graph-check's sizes on both classes (apple_tile under its default 8 ms
+// bound): every chain at 1440p with band_bytes 0 over the reference fixture lowers no run and no time cut, where the
+// tap-priced fixture cuts the filters on apple_tile. Structure only.
+TEST_P(Trace, TheWholeExtentOracleIsWholeAt1440p) {
+  std::string e;
+  const Exec reference = runs_exec(ex_, &e, 500, RunCosts::Reference);
+  ASSERT_TRUE(reference.pipelines) << e;
+  const Exec taps = runs_exec(ex_, &e);
+  ASSERT_TRUE(taps.pipelines) << e;
+  for (const RunChain& ch : run_chains()) {
+    const std::string name = "oracle." + ch.name + ".2560x1440";
+    const Outcome o = reference_run(reference, ch, 2560, 1440, name);
+    ASSERT_EQ(o.error, "") << ch.name;
+    EXPECT_TRUE(o.runs.empty()) << ch.name << ": " << o.runs.size() << " run(s)";
+    EXPECT_EQ(o.time_cuts, 0u) << ch.name;
+    const Outcome priced = execute(taps, run_of(ch, name + ".taps", 2560, 1440, {{"band_bytes", 0}}));
+    ASSERT_EQ(priced.error, "") << ch.name;
+    if (GetParam() == gpu::DeviceClass::AppleTile) EXPECT_GT(priced.time_cuts, 0u) << ch.name << ": the taps fixture";
+  }
+}
+// g.run.filter's estimate scales with its taps (kinds.h, filter_taps): MaxFilter reads its centre and a (2r + 1)^2
+// window, so (2r + 1)^2 + 1 taps a pixel, at the pointwise stages' 500 ps a tap, beside their fixed 10 us. Whole (no
+// bound on vulkan_core; under apple_tile's 8 ms at 200 by 150), each radius against the formula, and a pointwise
+// stage's estimate unchanged.
+TEST_P(Trace, TheFiltersEstimateGrowsWithItsReach) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
+  for (const std::uint32_t radius : {1u, 2u, 3u, 4u}) {
+    const RunChain ch{"filter" + std::to_string(radius), {{"g.run.filter", radius}, {"g.run.mad.h16"}}};
+    check::Run r = run_of(ch, "estimate." + ch.name, 200, 150, {{"band_bytes", 0}});
+    r.time_each_dispatch = true;
+    std::map<std::string, std::vector<std::uint64_t>> estimates;  // per implementation
+    std::map<std::string, Cost::Provenance> provenance;
+    r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
+      for (const DispatchTime& t : dispatch_times(d, I, ui, rec, r.name).dispatches)
+        if (t.estimate_ps) {
+          estimates[I.works[t.work].implementation].push_back(*t.estimate_ps);
+          provenance[I.works[t.work].implementation] = t.provenance;
+        }
+    };
+    const Outcome o = execute(rx, r);
+    ASSERT_EQ(o.error, "") << r.name;
+    const std::uint64_t taps = (2 * radius + 1) * (2 * radius + 1) + 1;
+    EXPECT_EQ(filter_taps(radius), taps);
+    EXPECT_EQ(estimates["g.run.filter"], std::vector<std::uint64_t>{10'000'000 + 500 * taps * 200 * 150}) << r.name;
+    EXPECT_EQ(estimates["g.run.mad.h16"], std::vector<std::uint64_t>{10'000'000 + 500 * 200 * 150}) << r.name;
+    EXPECT_EQ(provenance["g.run.filter"], Cost::Provenance::Provisional) << r.name;
+  }
 }
 // Case (f) per dispatch, on the trace device's timestamps (a dispatch bracketed on its own measures 2 ns there): with
 // Run::time_each_dispatch every dispatch of every unit is compared against its own estimate after the unit's wait, each
@@ -161,9 +262,8 @@ TEST_P(Trace, EachDispatchIsComparedAgainstItsOwnEstimate) {
       std::map<std::uint32_t, std::size_t> per_work;  // the frame unit's
       r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
         ++units;
-        const DispatchTimes t = dispatch_times(d, I.units[ui], rec, r.name);
+        const DispatchTimes t = dispatch_times(d, I, ui, rec, r.name);
         EXPECT_EQ(t.error, "") << r.name;
-        EXPECT_TRUE(t.failures.empty()) << r.name << ": " << t.failures[0];
         compared += t.compared;
         for (const DispatchTime& x : t.dispatches) {
           estimated += x.estimate_ps.has_value();
@@ -183,6 +283,28 @@ TEST_P(Trace, EachDispatchIsComparedAgainstItsOwnEstimate) {
   timestamps_arm(ex_, {{200, 150}});
 }
 
+// Case (f)'s arm under validation (read from the device) judges nothing and prints that; with no timestamps it reports
+// a vacuous compare by name.
+TEST_P(Trace, TheTimestampArmSaysWhenItDidNotJudge) {
+  td_->setValidationState({true, true, "the trace device, told so"});
+  ::testing::internal::CaptureStdout();
+  timestamps_arm(ex_, {{200, 150}});
+  const std::string validated = ::testing::internal::GetCapturedStdout();
+  td_->setValidationState({});
+  EXPECT_NE(validated.find("not judged: the device validates"), std::string::npos) << validated.substr(0, 400);
+  gpu::DeviceFacts facts = gpu::trace::factsFor(GetParam());
+  facts.timestamps = false;
+  std::unique_ptr<gpu::trace::TraceDevice> dark = gpu::trace::TraceDevice::create(GetParam(), facts, gpu::DeviceOptions{});
+  std::string e;
+  gpu::trace::TraceDevice* td = dark.get();
+  auto x = make_exec(td->device(), false, [td] { td->completeAll(); }, &e);
+  ASSERT_TRUE(x) << e;
+  ::testing::internal::CaptureStdout();
+  timestamps_arm(*x, {{200, 150}});
+  const std::string vacuous = ::testing::internal::GetCapturedStdout();
+  EXPECT_NE(vacuous.find("vacuous: the device reports no timestamps"), std::string::npos) << vacuous;
+  x.reset();
+}
 // Case (f) never compares the first dispatches alone: brackets the device leaves unanswered (Vulkan answers 64 stamps
 // a list) fail the arm, naming how many; here the trace device refuses every stamp.
 TEST_P(Trace, UnansweredBracketsFailTheTimestampArm) {
@@ -244,6 +366,16 @@ TEST_P(Trace, RunStructureRefusesPassesOffTheSchedule) {
   Outcome moved = o;
   moved.runs[0].rects[1].back().band -= 1;
   EXPECT_NE(run_structure(moved, ch, cfg, 200, 150), "") << "the last band's pass taken as the band before's";
+  // A band the time rule lets whole, emitted as two full-width halves: every row covered once, one dispatch too many.
+  Outcome split = o;
+  auto& first = split.runs[0].rects[0];
+  ASSERT_FALSE(first.empty());
+  RunFigure::Rect& r = first.front();
+  ASSERT_GE(r.height, 2u);
+  const RunFigure::Rect lower{r.band, r.x, r.y + r.height / 2, r.width, r.height - r.height / 2};
+  r.height /= 2;
+  first.insert(first.begin() + 1, lower);
+  EXPECT_NE(run_structure(split, ch, cfg, 200, 150), "") << "a band split where the time rule takes it whole";
 }
 // The published chain: the Producer unit's run divides band_bytes by its own stages' row bytes (a binary32 filter and
 // the binary16 shared mad: 24 bytes a pixel), the frame's by its own (two binary32 stages: 32), and its passes count

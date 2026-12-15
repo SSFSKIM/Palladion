@@ -1447,5 +1447,158 @@ TEST(OrderKey, AShapeParameterChangesIt) {
   EXPECT_NE(canonical(a).shape.hash, canonical(b).shape.hash);
 }
 
+
+// ---- Cost provenance (exec.h, Cost::Provenance) and the guard over a plan (Plan::provisional_costs) ---------------
+
+/// fill -> t.tint -> encode, t.tint's implementation replaced by a regional one whose one pass carries `cost` (none:
+/// no Cost), on `cls` under `tuning`: the world, the plan and an instance of it.
+struct Costed {
+  /// With `edit`, the replaced fragment is edited after its one pass's Cost is set.
+  using Edit = std::function<void(Fragment&)>;
+  std::unique_ptr<World> w;
+  Graph g;
+  ResolvedPreset pr;
+  Planned p;
+  std::unique_ptr<FixedResolver> res;
+  Instantiated in;
+  Costed(DeviceClass cls, std::optional<Cost> cost, const std::vector<std::pair<std::string, std::uint64_t>>& tuning = {},
+         Edit edit = {}) {
+    ExecOptions o;
+    o.replace = [cost, edit](const std::string& kind) -> std::optional<Implementation> {
+      if (kind != "t.tint") return std::nullopt;
+      Implementation i = impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, [cost, edit](std::span<const NodeShape>, const PlanContext&) {
+        Fragment f;
+        f.passes = {pass("tint", gpu::PassKind::Compute,
+                         {use(SlotRef::input(0), gpu::Access::Read, gpu::kStageCompute),
+                          use(SlotRef::output(), gpu::Access::Write, gpu::kStageCompute)})};
+        f.passes[0].cost = cost;
+        if (edit) edit(f);
+        return f;
+      });
+      i.exec.regional = !edit;
+      return i;
+    };
+    w = std::make_unique<World>(false, cls, o);
+    g = chain(*w->snapshot(), {{"t.tint", tint(0.1f)}});
+    pr = w->preset(tuning);
+    p = plan_of(g, pr, w->r);
+    if (!p.plan) return;
+    res = std::make_unique<FixedResolver>(w->td->device(), Answer::Keep);
+    in = instantiate(w->context(g, p.canonical, *p.plan, pr, *res));
+  }
+  std::uint32_t tint_node() const { return node_of(p, "t.tint"); }
+  /// The guard's entries for t.tint's node.
+  std::vector<ProvisionalCost> tint_entries() const {
+    std::vector<ProvisionalCost> out;
+    for (const ProvisionalCost& c : p.plan->provisional_costs())
+      if (c.node == tint_node()) out.push_back(c);
+    return out;
+  }
+};
+
+Cost tint_cost(Cost::Provenance prov) {
+  Cost c{1'000'000, 1'000'000, {}};  // 1 us and 1 us a row
+  c.provenance = prov;
+  return c;
+}
+
+// The guard lists each (node, implementation, pass) whose lowered Cost is provisional, on a class that holds the bound:
+// a planted provisional pass is listed, and once its declaration claims Calibrated it is not. The other nodes' passes
+// (the test kinds' placeholder Costs, provisional) are listed either way.
+TEST(CostProvenance, AProvisionalPassIsListedAndACalibratedOneIsNot) {
+  const Costed provisional(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Provisional));
+  const Costed calibrated(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Calibrated));
+  ASSERT_TRUE(provisional.p.plan && calibrated.p.plan) << provisional.p.error << calibrated.p.error;
+  const std::vector<ProvisionalCost> listed = provisional.tint_entries();
+  ASSERT_EQ(listed.size(), 1u);
+  EXPECT_EQ(listed[0], (ProvisionalCost{provisional.tint_node(), "t.tint", false, 0, "tint"}));
+  EXPECT_TRUE(calibrated.tint_entries().empty());
+  EXPECT_EQ(provisional.p.plan->provisional_costs().size(), calibrated.p.plan->provisional_costs().size() + 1);
+  EXPECT_FALSE(calibrated.p.plan->provisional_costs().empty()) << "fill's and encode's placeholders are provisional";
+  // vulkan_core holds the bound only where dispatch_ns is set.
+  const Costed free(DeviceClass::VulkanCore, tint_cost(Cost::Provenance::Provisional));
+  ASSERT_TRUE(free.p.plan) << free.p.error;
+  EXPECT_TRUE(free.p.plan->provisional_costs().empty());
+  const Costed bounded(DeviceClass::VulkanCore, tint_cost(Cost::Provenance::Provisional), {{"dispatch_ns", 1'000'000}});
+  ASSERT_TRUE(bounded.p.plan) << bounded.p.error;
+  EXPECT_EQ(bounded.tint_entries().size(), 1u);
+}
+
+// Lowering treats the two alike: provenance is in no print or hash, and cuts nothing differently (here t.tint, 1 us
+// and 1 us a row over 64 rows, cut by rows under 20 us on apple_tile).
+TEST(CostProvenance, ProvenanceMovesNoPrintHashOrCut) {
+  const Costed provisional(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Provisional), {{"dispatch_ns", 20'000}});
+  const Costed calibrated(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Calibrated), {{"dispatch_ns", 20'000}});
+  ASSERT_TRUE(provisional.p.plan && calibrated.p.plan);
+  EXPECT_EQ(provisional.p.plan->print(), calibrated.p.plan->print());
+  EXPECT_EQ(provisional.p.plan->hash(), calibrated.p.plan->hash());
+  ASSERT_TRUE(provisional.in.instance && calibrated.in.instance) << provisional.in.error << calibrated.in.error;
+  EXPECT_EQ(provisional.in.instance->print(), calibrated.in.instance->print());
+  EXPECT_FALSE(provisional.in.instance->units.back().runs.empty()) << "t.tint is cut by rows";
+}
+
+// The guard lists a compute pass with no Cost, as such, where the bound is held and the lowering lets it through:
+// vulkan_core with dispatch_ns set lowers it uncut and reports it (apple_tile refuses it when lowered).
+TEST(CostProvenance, TheGuardListsAComputePassWithNoCost) {
+  const Costed bounded(DeviceClass::VulkanCore, std::nullopt, {{"dispatch_ns", 1'000'000}});
+  ASSERT_TRUE(bounded.p.plan) << bounded.p.error;
+  const std::vector<ProvisionalCost> listed = bounded.tint_entries();
+  ASSERT_EQ(listed.size(), 1u);
+  ProvisionalCost want{bounded.tint_node(), "t.tint", false, 0, "tint"};
+  want.no_cost = true;
+  EXPECT_EQ(listed[0], want);
+  // Where no bound is held, nothing is listed.
+  const Costed free(DeviceClass::VulkanCore, std::nullopt);
+  ASSERT_TRUE(free.p.plan) << free.p.error;
+  EXPECT_TRUE(free.tint_entries().empty());
+}
+
+// The guard skips Copy and Fill templates, whose Cost instantiation never reads, with a Cost or without; a render pass
+// with a provisional Cost stays listed.
+TEST(CostProvenance, TheGuardSkipsCopyAndFillPasses) {
+  const Costed filled(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Calibrated), {}, [](Fragment& f) {
+    f.slots = {bytes("scratch")};
+    PassTemplate clear = pass("clear", gpu::PassKind::Fill, {use(SlotRef::own(0), gpu::Access::Write, gpu::kStageCopy)});
+    clear.cost = tint_cost(Cost::Provenance::Provisional);
+    PassTemplate bare = pass("bare", gpu::PassKind::Fill, {use(SlotRef::own(0), gpu::Access::Write, gpu::kStageCopy)});
+    bare.cost.reset();
+    f.passes.insert(f.passes.begin(), {clear, bare});
+    f.passes.back().uses.push_back(use(SlotRef::own(0), gpu::Access::Read, gpu::kStageCompute));
+  });
+  ASSERT_TRUE(filled.p.plan) << filled.p.error;
+  EXPECT_TRUE(filled.tint_entries().empty()) << filled.tint_entries()[0].name;
+}
+
+// A missing Cost is still refused by name on a class that holds the bound; provenance is no way around it.
+TEST(CostProvenance, AMissingCostIsStillRefused) {
+  const Costed none(DeviceClass::AppleTile, std::nullopt);
+  EXPECT_FALSE(none.p.plan);
+  ASSERT_TRUE(none.p.refusal);
+  EXPECT_EQ(none.p.refusal->kind, Refusal::Kind::Defect);
+  EXPECT_NE(none.p.error.find("is a compute dispatch with no estimate (Cost)"), std::string::npos) << none.p.error;
+}
+
+// The lowering reads each tuning key through the preset's own accessor (ResolvedPreset::tuning), so the two never
+// disagree: a table holding dispatch_ns twice (8 ms, then 0), which admission refuses, still lowers with the entry the
+// accessor gives, never the smallest.
+TEST(Tuning, TheLoweringReadsATuningKeyAsThePresetsAccessorDoes) {
+  World w(false, DeviceClass::AppleTile);
+  ResolvedPreset pr = w.preset();
+  std::erase_if(pr.table.tuning->entries, [](const auto& e) { return e->name == "dispatch_ns"; });
+  for (const std::uint64_t v : {std::uint64_t(8'000'000), std::uint64_t(0)}) {
+    auto e = std::make_unique<schema::TuningEntryT>();
+    e->name = "dispatch_ns";
+    e->value = v;
+    pr.table.tuning->entries.push_back(std::move(e));
+  }
+  ASSERT_EQ(pr.tuning("dispatch_ns"), std::optional<std::uint64_t>(8'000'000));
+  const Planned p = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}}), pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  EXPECT_EQ(p.plan->context.tuning_value("dispatch_ns"), 8'000'000u);
+  std::size_t entries = 0;
+  for (const auto& [name, value] : p.plan->context.tuning) entries += name == "dispatch_ns";
+  EXPECT_EQ(entries, 1u);
+}
+
 }  // namespace
 }  // namespace palladion::graph

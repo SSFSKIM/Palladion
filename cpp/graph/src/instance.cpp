@@ -466,6 +466,7 @@ class Build {
     const std::uint64_t bound_ns =
         pc.tuning_value("dispatch_ns", cls_ == gpu::DeviceClass::AppleTile ? kAppleTileDispatchNs : 0);
     bound_ps_ = std::min<std::uint64_t>(bound_ns, std::numeric_limits<std::uint64_t>::max() / 1000) * 1000;
+    I_.dispatch_bound_ps = bound_ps_;
     caps_on_ = pc.tuning_value("capacities", 1) != 0;
     if (ctx_.preset->table.settings) {
       width_ = ctx_.preset->table.settings->output_width;
@@ -652,6 +653,7 @@ class Build {
       if (pt.cost) {
         c.estimated = true;
         c.fixed_ps = pt.cost->fixed_ps;
+        c.dispatches = pt.cost->dispatches;
         c.unit_ps = c.axis == PassCut::Axis::None ? 0 : pt.cost->unit_ps;
         for (const auto& [name, ps] : pt.cost->counts) {
           Count texels{std::string(kTexels), std::uint64_t(w.width) * w.height, std::nullopt};
@@ -1926,6 +1928,7 @@ class Build {
                                                                    : 1;
         pd.site.estimated = true;
         pd.site.estimate_ps = c.at(units);
+        pd.site.provenance = pt.cost->provenance;
       }
       pd.label = P.nodes[work.node].shape.kind + "#" + std::to_string(work.node) + (work.shadow ? ".shadow." : ".") +
                  pt.name + (count > 1 ? "[" + std::to_string(rep) + "]" : "") +
@@ -1942,7 +1945,9 @@ class Build {
         UsePart part;
         part.part = std::uint16_t(part_k), part.parts = std::uint16_t(part_n);
         const UsePart by_rows = rows ? rows(ut) : UsePart{};
-        for (const auto& [slot, whole] : resolve(a, w, ut, rep, count)) {
+        const std::vector<std::pair<std::uint32_t, bool>> resolved = resolve(a, w, ut, rep, count);
+        if (!a.error.empty()) return;  // resolve refused: its text and type stand, and no later use is made
+        for (const auto& [slot, whole] : resolved) {
           if (!whole && part_n && (part_n > 0xFFFF || part_k >= part_n)) {
             a.error = "L5.parts: pass '" + pd.label + "' writes part " + std::to_string(part_k) + " of " +
                       std::to_string(part_n) + " of " + a.labels[slot] + ", past the 65,535 parts a use can name";
@@ -2022,9 +2027,11 @@ class Build {
               for (std::uint64_t k = 0; k < n; ++k) {
                 const Chunk ch{k * c.most, std::min(c.extent, (k + 1) * c.most), std::uint32_t(k), std::uint32_t(n)};
                 emit(w, t, rep, count, whole, -1, 0, nullptr, ch, k > 0);
+                if (!a.error.empty()) return;  // refused: walk no further repetition or chunk
               }
             } else {
               emit(w, t, rep, count, whole, -1, 0, nullptr, combines[t].value_or(Chunk{}));
+              if (!a.error.empty()) return;
             }
           }
         i = j;
@@ -2075,8 +2082,10 @@ class Build {
               return p;
             };
             const Region region{0, r0, x.width, r1 - r0};
-            for (std::size_t t = 0; t < work.fragment->passes.size(); ++t)
+            for (std::size_t t = 0; t < work.fragment->passes.size(); ++t) {
               emit(w, t, 0, 1, region, std::int32_t(r), band, rows);
+              if (!a.error.empty()) return;  // refused: walk no further band or rectangle
+            }
           }
           by_rows.insert(work.links.begin(), work.links.end());  // a fused stage's links' ids too
         }
@@ -2861,7 +2870,7 @@ std::uint32_t lifetime_fill_pattern(std::uint32_t fill, std::uint32_t lifetime) 
 std::uint64_t PassCut::at(std::uint64_t units) const {
   using U = unsigned __int128;
   const U cap = U(std::numeric_limits<std::uint64_t>::max());
-  U t = U(fixed_ps) + U(unit_ps) * units;
+  U t = U(dispatches) * U(fixed_ps) + U(unit_ps) * units;
   for (const auto& [coefficient, total, per_unit] : terms) t += U(coefficient) * std::min<U>(U(total), U(per_unit) * units);
   return std::uint64_t(std::min(t, cap));
 }
@@ -3165,6 +3174,76 @@ bool prepare(const Instance& inst, std::uint32_t ui, gpu::Frame& frame, [[maybe_
   return true;
 }
 
+namespace {
+
+/// The over-count check (InstanceContext::count_dispatches): a list and a pass encoder that forward every call to the
+/// layer's and count the dispatches a record call makes (direct ones of at least one group, and indirect ones), so a
+/// call making more than its Cost declares (Cost::dispatches) is refused by name. A Native pass's own encoder is the
+/// backend's, which nothing here sees: its dispatches are not counted.
+class CountingEncoder final : public gpu::PassEncoder {
+ public:
+  gpu::PassEncoder* inner = nullptr;
+  std::uint64_t* dispatches = nullptr;
+  std::uint64_t address(std::uint32_t use) const override { return inner->address(use); }
+  std::uint64_t handle(std::uint32_t use) const override { return inner->handle(use); }
+  gpu::Location location(std::uint32_t use) const override { return inner->location(use); }
+  void dispatch(gpu::Pipeline* pl, const void* push, std::uint32_t bytes, std::uint32_t x, std::uint32_t y,
+                std::uint32_t z) override {
+    if (x && y && z) ++*dispatches;  // a dispatch of zero groups records nothing
+    inner->dispatch(pl, push, bytes, x, y, z);
+  }
+  void dispatchIndirect(gpu::Pipeline* pl, const void* push, std::uint32_t bytes, std::uint32_t use,
+                        std::uint64_t offset) override {
+    ++*dispatches;
+    inner->dispatchIndirect(pl, push, bytes, use, offset);
+  }
+  void draw(gpu::Pipeline* pl, const void* push, std::uint32_t bytes, std::uint32_t vertices,
+            std::uint32_t instances) override {
+    inner->draw(pl, push, bytes, vertices, instances);
+  }
+  void drawIndirect(gpu::Pipeline* pl, const void* push, std::uint32_t bytes, std::uint32_t use,
+                    std::uint64_t offset) override {
+    inner->drawIndirect(pl, push, bytes, use, offset);
+  }
+  void bump(const gpu::BumpPool& pool) override { inner->bump(pool); }
+  void* native() override { return inner->native(); }
+  void end() override { inner->end(); }
+};
+
+class CountingList final : public gpu::List {
+ public:
+  explicit CountingList(gpu::List& inner) : inner_(inner) { encoder_.dispatches = &dispatches; }
+  std::uint64_t dispatches = 0;
+  gpu::PassEncoder* compute(std::uint32_t pass) override { return wrap(inner_.compute(pass)); }
+  gpu::PassEncoder* render(std::uint32_t pass, std::span<const gpu::Attachment> a, gpu::RenderArea area) override {
+    return wrap(inner_.render(pass, a, area));
+  }
+  gpu::PassEncoder* native(std::uint32_t pass, gpu::NativeSafety safety) override {
+    return wrap(inner_.native(pass, safety));
+  }
+  bool copy(std::uint32_t pass, std::uint64_t src, std::uint64_t dst, std::uint64_t size, std::uint32_t level,
+            std::uint32_t bytes_per_row) override {
+    return inner_.copy(pass, src, dst, size, level, bytes_per_row);
+  }
+  bool fill(std::uint32_t pass, std::uint64_t offset, std::uint64_t size, std::uint32_t value) override {
+    return inner_.fill(pass, offset, size, value);
+  }
+  bool handOff(std::uint32_t pass) override { return inner_.handOff(pass); }
+  bool timestamp(std::uint32_t pass) override { return inner_.timestamp(pass); }
+  bool end() override { return inner_.end(); }
+
+ private:
+  gpu::PassEncoder* wrap(gpu::PassEncoder* e) {
+    if (!e) return nullptr;
+    encoder_.inner = e;
+    return &encoder_;
+  }
+  gpu::List& inner_;
+  CountingEncoder encoder_;
+};
+
+}  // namespace
+
 // ---- The checking encoder ---------------------------------------------------------------------------------------
 
 namespace detail {
@@ -3267,7 +3346,7 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
 }
 
 bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::Recording& rec, const gpu::Device& device,
-                 [[maybe_unused]] const InstanceContext& ctx, std::string* error, std::optional<Refusal>* refusal) {
+                 const InstanceContext& ctx, std::string* error, std::optional<Refusal>* refusal) {
   const Unit& u = inst.units[ui];
   const gpu::PassGraph& g = u.graph;
   const auto fail = [&](std::string m) {
@@ -3303,9 +3382,15 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
       if (!work.warmed)
         return fail(pass_name(u, p) + ": implementation '" + work.implementation +
                     "' is not in the instance's warmed pipelines (Pipelines::warm), and a record callback creates nothing");
-      RecordContext rc{handed,    device,           work.pipelines,           g,           p,          pt,
-                       site.tmpl, site.repetition,  site.count,               site.uses,   work.nodes, work.sizes,
-                       work.width, work.height,     work.frame,               RecordingReach(rec)};
+      // The over-count check (count_dispatches) stacks over `handed`: it counts the dispatches the callback makes and
+      // forwards every call, a bump included, to `handed`, whose encoder still refuses a no-header bump. Made only when
+      // counting, so a unit that needs neither check records straight into the layer's list.
+      std::optional<CountingList> counting;
+      if (ctx.count_dispatches && pt.cost) counting.emplace(handed);
+      RecordContext rc{counting ? static_cast<gpu::List&>(*counting) : handed,
+                       device,          work.pipelines, g,          p,          pt,         site.tmpl,
+                       site.repetition, site.count,     site.uses,  work.nodes, work.sizes, work.width,
+                       work.height,     work.frame,     RecordingReach(rec)};
       rc.region = site.region;
       rc.chunk = site.chunk;
       if (checked) checked->reach = &rc.recording;
@@ -3313,6 +3398,12 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
       if (!rc.refusal().empty()) {
         if (refusal) *refusal = Refusal{Refusal::Kind::Defect, work.node};
         return fail(pass_name(u, p) + ": " + rc.refusal());
+      }
+      if (counting && counting->dispatches > pt.cost->dispatches) {
+        if (refusal) *refusal = Refusal{Refusal::Kind::Defect, work.node};
+        return fail(pass_name(u, p) + ": its record call made " + std::to_string(counting->dispatches) +
+                    " dispatches, and its Cost declares at most " + std::to_string(pt.cost->dispatches) +
+                    " (Cost::dispatches), which its estimate counts");
       }
       continue;
     }

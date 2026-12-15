@@ -153,6 +153,7 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
     if (p.cost) {
       o += " cost " + std::to_string(p.cost->fixed_ps) + "+" + std::to_string(p.cost->unit_ps) + "/unit";
       for (const auto& [count, ps] : p.cost->counts) o += "+" + std::to_string(ps) + "/" + count;
+      if (p.cost->dispatches != 1) o += " x" + std::to_string(p.cost->dispatches) + " dispatches";  // only where not 1
     }
     if (p.cut) {
       o += " cut " + p.cut->extent + "/" + std::to_string(p.cut->finest);
@@ -283,6 +284,8 @@ std::string check_cost(const Fragment& f, bool regional, gpu::DeviceClass cls) {
       for (const auto& [count, ps] : pt.cost->counts)
         if (count.empty() || !named.insert(count).second)
           return where + " names work count '" + count + "' in its estimate twice or empty";
+      if (pt.cost->dispatches == 0)
+        return where + " declares 0 dispatches in its estimate (Cost::dispatches): a record call makes at least one";
     }
     if (cls == gpu::DeviceClass::AppleTile && dispatches(pt) && !pt.cost)
       return where + " is a compute dispatch with no estimate (Cost): apple_tile holds every dispatch to dispatch_ns";
@@ -722,6 +725,32 @@ void runs(Plan& P, const GraphShape& s, const std::vector<const NodeKind*>& kind
 
 }  // namespace
 
+std::vector<ProvisionalCost> Plan::provisional_costs() const {
+  std::vector<ProvisionalCost> out;
+  // The classes that hold the bound: apple_tile always (dispatch_ns resolves to its default there), any other where
+  // dispatch_ns is set.
+  if (context.device_class != gpu::DeviceClass::AppleTile && context.tuning_value("dispatch_ns") == 0) return out;
+  const auto add = [&out](std::uint32_t node, const std::string& implementation, bool ids, const Fragment& f) {
+    for (std::size_t t = 0; t < f.passes.size(); ++t) {
+      const PassTemplate& pt = f.passes[t];
+      // A Copy or a Fill is no dispatch: instantiation never reads its Cost.
+      if (pt.kind == gpu::PassKind::Copy || pt.kind == gpu::PassKind::Fill) continue;
+      if (pt.cost ? pt.cost->provenance == Cost::Provenance::Provisional : dispatches(pt))
+        out.push_back({node, implementation, ids, std::uint32_t(t), pt.name, !pt.cost});
+    }
+  };
+  for (std::uint32_t v = 0; v < nodes.size(); ++v) {
+    const PlanNode& n = nodes[v];
+    for (std::size_t m = 0; m < n.fragments.size(); ++m) add(v, n.members[m], false, n.fragments[m]);
+    for (std::size_t m = 0; m < n.ids_fragments.size(); ++m) add(v, n.members[m], true, n.ids_fragments[m]);
+  }
+  for (const PlanChain& c : chains) {
+    add(c.nodes.back(), c.id, false, c.fragment);
+    if (c.with_ids) add(c.nodes.back(), c.id, true, c.ids_fragment);
+  }
+  return out;
+}
+
 Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistrySnapshot& reg) {
   // Every refusal of the lowering is a Defect (plan.h, Refusal), with its node where one is known.
   const auto fail = [](std::string m, std::uint32_t node = Refusal::kUnknown) {
@@ -739,8 +768,12 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     P.context.samples = preset.table.settings->samples_3d;
     P.context.shutter_steps = preset.table.settings->shutter_steps;
   }
+  // Each key once, its value read as every other reader reads it (ResolvedPreset::tuning), so a table holding a key
+  // twice (which admission refuses) cannot lower one value and be read as another.
   if (preset.table.tuning)
-    for (const auto& t : preset.table.tuning->entries) P.context.tuning.emplace_back(t->name, t->value);
+    for (const auto& t : preset.table.tuning->entries)
+      if (std::none_of(P.context.tuning.begin(), P.context.tuning.end(), [&](const auto& x) { return x.first == t->name; }))
+        P.context.tuning.emplace_back(t->name, *preset.tuning(t->name));
   std::sort(P.context.tuning.begin(), P.context.tuning.end());
   const std::uint32_t N = std::uint32_t(s.nodes.size());
   const auto who = [&](std::uint32_t i) { return "node " + std::to_string(i) + " (" + s.nodes[i].kind + ")"; };
