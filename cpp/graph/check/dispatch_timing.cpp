@@ -79,6 +79,15 @@ DispatchTimes dispatch_times(const gpu::Device& device, const Instance& instance
     return std::nullopt;
   };
   const auto timestamp = [&](std::size_t p) { return p < unit.passes.size() && unit.passes[p].kind == PassSite::Kind::Timestamp; };
+  // Each stamp's ordinal in the unit: the instance places them in pairs (2i, 2i + 1), the empty pair first, so a
+  // dispatch's own pair is an even stamp right before it and the next stamp right after it. Two stamps of different
+  // pairs around a dispatch (bracket_only leaving it out between two chosen ones) are no pair of its own.
+  std::vector<std::int64_t> ordinal(unit.passes.size(), -1);
+  for (std::size_t p = 0, k = 0; p < unit.passes.size(); ++p)
+    if (timestamp(p)) ordinal[p] = std::int64_t(k++);
+  const auto own_pair = [&](std::size_t p) {
+    return p > 0 && timestamp(p - 1) && timestamp(p + 1) && ordinal[p - 1] % 2 == 0 && ordinal[p + 1] == ordinal[p - 1] + 1;
+  };
   for (std::size_t p = 0; p < unit.passes.size(); ++p) {
     if (!is_dispatch(unit, p)) continue;
     const PassSite& s = unit.passes[p];
@@ -96,7 +105,7 @@ DispatchTimes dispatch_times(const gpu::Device& device, const Instance& instance
     if (recorded && p < recorded->size() && (*recorded)[p]) d.recorded = (*recorded)[p];
     const std::string where = std::string(name) + " " + d.label;
     // Its own bracket: a stamp right before it and right after it.
-    if (p == 0 || !timestamp(p - 1) || !timestamp(p + 1)) {
+    if (!own_pair(p)) {
       if (out.error.empty())
         out.error = where + ": no timestamp pair of its own (instantiate with InstanceContext::time_each_dispatch)";
       out.lines.push_back(where + ": not bracketed on its own");
@@ -159,6 +168,16 @@ DispatchJudgement judge_dispatches(const gpu::Device& device, std::string_view n
       }
       seen[it->second] = true;
       by[it->second].push_back(&d);
+      // A call's recorded count is the first judged execution's in every one, or its intervals cannot be matched.
+      if (d.recorded != first[it->second].recorded) {
+        const auto count = [](const std::optional<std::uint32_t>& c) { return c ? std::to_string(*c) : std::string("unknown"); };
+        out.error = n + " " + d.label + ": recorded dispatches change across the judged executions (" +
+                    count(first[it->second].recorded) + " in execution " + std::to_string(kTimingWarmups) + ", " +
+                    count(d.recorded) + " in execution " + std::to_string(e) +
+                    "): no interval is matched to a dispatch and nothing is judged";
+        out.dispatches.clear();
+        return out;
+      }
     }
     if (std::find(seen.begin(), seen.end(), false) != seen.end()) {
       out.error = n + ": execution " + std::to_string(e) + " lacks a dispatch execution " + std::to_string(kTimingWarmups) +
@@ -432,6 +451,7 @@ RunTimes run_times(const gpu::Device& device, const Instance& instance, std::uin
       if (one_template && f.tmpl < w0.cuts.size() && w0.cuts[f.tmpl].estimated && w0.fragment->passes[f.tmpl].cost) {
         const PassCut& c = w0.cuts[f.tmpl];
         const Cost& cost = *w0.fragment->passes[f.tmpl].cost;
+        r.declared_dispatches = c.dispatches;
         std::vector<std::string> names{"fixed", "unit"};
         r.per_dispatch = {"fixed"};
         for (std::size_t k = 0; k < cost.counts.size(); ++k) {
@@ -461,12 +481,16 @@ RunTimes run_times(const gpu::Device& device, const Instance& instance, std::uin
     out.lines.push_back(l);
     out.runs.push_back(std::move(r));
   }
-  // A dispatch outside every bracket is a work InstanceContext::bracket_only left out: not measured. A unit with no
-  // bracket at all was instantiated without them, and is refused.
-  if (std::find(inside.begin(), inside.end(), true) == inside.end())
+  // A dispatch outside every bracket is a work InstanceContext::bracket_only left out: not measured, and a unit it left
+  // out whole yields its empty pair alone (or nothing). An instance with no timestamp in any unit was instantiated
+  // without brackets, and is refused.
+  bool instrumented = false;
+  for (const Unit& v : instance.units)
+    for (const PassSite& s : v.passes) instrumented = instrumented || s.kind == PassSite::Kind::Timestamp;
+  if (!instrumented)
     for (std::uint32_t p = 0; p < u.passes.size(); ++p)
       if (dispatch(p))
-        return fail("'" + u.labels.passes[p] + "' has no bracket, nor has any dispatch of the unit (instantiate with "
+        return fail("'" + u.labels.passes[p] + "' has no bracket, nor has any unit of the instance (instantiate with "
                     "tuning `timed` for nodes, or InstanceContext::time_each_pass for passes)");
   // The empty bracket first.
   std::stable_partition(out.runs.begin(), out.runs.end(), [](const RunTime& r) { return r.empty; });
@@ -523,6 +547,31 @@ RunJudgement judge_runs(const gpu::Device& device, const std::string& n, const s
       }
       seen[it->second] = true;
       by[it->second].push_back(&r);
+      // A run is the first judged execution's in every one: its figures are judged against every execution's times.
+      const RunTime& f = first[it->second];
+      std::string what, was, is;
+      const auto differs = [&](const char* name, auto a, auto b, auto show) {
+        if (what.empty() && a != b) what = name, was = show(a), is = show(b);
+      };
+      const auto num = [](std::uint64_t v) { return std::to_string(v); };
+      const auto yes = [](bool v) { return std::string(v ? "yes" : "no"); };
+      const auto list = [](const std::vector<std::uint32_t>& v) {
+        std::string s;
+        for (std::uint32_t x : v) s += (s.empty() ? "" : " ") + std::to_string(x);
+        return "{" + s + "}";
+      };
+      differs("chunks", std::uint64_t(f.chunks), std::uint64_t(r.chunks), num);
+      differs("units", f.units, r.units, num);
+      differs("estimated sum (ps)", f.estimate_ps, r.estimate_ps, num);
+      differs("estimated", f.estimated, r.estimated, yes);
+      differs("calibrated", f.calibrated, r.calibrated, yes);
+      differs("recorded dispatches", f.chunk_dispatches, r.chunk_dispatches, list);
+      if (!what.empty()) {
+        out.error = n + " " + r.label + ": its " + what + " changes across the judged executions (" + was + " in execution " +
+                    std::to_string(kTimingWarmups) + ", " + is + " in execution " + std::to_string(e) +
+                    "): not judged on one execution's figures against the others' times";
+        return out;
+      }
     }
     if (std::find(seen.begin(), seen.end(), false) != seen.end()) {
       out.error = n + ": execution " + std::to_string(e) + " lacks a run execution " + std::to_string(kTimingWarmups) + " holds";

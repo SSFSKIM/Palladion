@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <functional>
 #include <string>
 #include <vector>
@@ -99,6 +100,36 @@ TEST(DispatchTiming, EachDispatchIsComparedOnItsOwnAndAHighEstimateIsNoFailure) 
   EXPECT_EQ(blur.lines.size(), 1u);
   EXPECT_EQ(blur.lines[0].rfind("blur ", 0), 0u) << blur.lines[0];
   EXPECT_NE(blur.lines[0].find("(provisional)"), std::string::npos) << blur.lines[0];
+}
+
+// Under time_each_dispatch with bracket_only choosing all but t.blur, t.blur lies between t.fill's closing stamp and
+// t.encode's opening one, which are no pair of its own: kept, it is refused by name and not read; left out, every kept
+// dispatch reads its own pair.
+TEST(DispatchTiming, EachDispatchIsReadBetweenItsOwnPairOnly) {
+  Ran r(true, false, [](InstanceContext& c) {
+    c.bracket_only = [](const Work& k) { return k.nodes.empty() || k.nodes.back()->kind->id != "t.blur"; };
+  });
+  ASSERT_TRUE(r.in.instance);
+  const auto blur = [&](const DispatchTime& d) { return r.kind(r.unit().passes[d.pass]) == "t.blur"; };
+  const DispatchTimes all = dispatch_times(r.device(), *r.in.instance, r.last(), r.recording(), "all");
+  EXPECT_NE(all.error.find("t.blur"), std::string::npos) << all.error;
+  EXPECT_NE(all.error.find("no timestamp pair of its own"), std::string::npos) << all.error;
+  std::size_t blurs = 0;
+  for (const DispatchTime& d : all.dispatches)
+    if (blur(d)) {
+      ++blurs;
+      EXPECT_FALSE(d.bracketed) << d.label << ": between two pairs' stamps";
+      EXPECT_FALSE(d.measured_ns) << d.label;
+    }
+  EXPECT_EQ(blurs, 1u);
+  const DispatchTimes kept =
+      dispatch_times(r.device(), *r.in.instance, r.last(), r.recording(), "kept", [&](const PassSite& s) { return r.kind(s) != "t.blur"; });
+  EXPECT_EQ(kept.error, "");
+  EXPECT_GE(kept.dispatches.size(), 2u);
+  for (const DispatchTime& d : kept.dispatches) {
+    EXPECT_TRUE(d.bracketed) << d.label;
+    EXPECT_EQ(d.measured_ns, std::optional<std::uint64_t>(2)) << d.label;
+  }
 }
 
 /// One dispatch over kTimingWarmups + kTimingRepeats executions, measured `ns` in each (the warm-up first), with an
@@ -380,6 +411,19 @@ TEST(DispatchTiming, IntervalsNumberingOtherThanTheRecordedCountAreNotUsed) {
       << j.bound_failures[0];
 }
 
+// A call whose recorded count differs between judged executions is refused by name before any interval is used:
+// otherwise the first execution's 2 would let two supplied intervals pass an over-bound median of 3-dispatch calls.
+TEST(DispatchTiming, ARecordedCountChangingAcrossExecutionsIsRefused) {
+  Device d;
+  std::vector<std::vector<DispatchTime>> x = call_of_two({9, 5, 5, 5, 5, 5, 5, 5});
+  for (std::size_t e = 2; e < x.size(); ++e) x[e][0].recorded = 3;
+  const DispatchJudgement j = judge_dispatches(d.device(), "shifting", x, DispatchIntervals{{x[0][0].key, {2, 3}}});
+  EXPECT_NE(j.error.find("recorded dispatches change across the judged executions (2 in execution 1, 3 in execution 2)"),
+            std::string::npos)
+      << j.error;
+  EXPECT_TRUE(j.dispatches.empty());
+}
+
 // ---- (a) on runs: judge_runs ----------------------------------------------------------------------------------
 
 /// One run of `chunks` chunks over kTimingWarmups + kTimingRepeats executions, its bracket measured `run_ns` and its
@@ -448,6 +492,23 @@ TEST(RunTiming, AnHonestOneChunkRowFailsWithoutTheSubtractionAndPassesWithIt) {
   EXPECT_TRUE(run_over_estimate(24'000, 0, 20'000));
   EXPECT_FALSE(run_over_estimate(24'000, 5'000, 20'000));
   EXPECT_FALSE(run_over_estimate(4'000, 5'000, 0)) << "a subtraction past the median leaves 0";
+}
+
+// A run whose chunks, summed estimate or calibrated status differ between judged executions is refused by name, not
+// judged on the first execution's figures against the others' times.
+TEST(RunTiming, ARunThatChangesAcrossExecutionsIsRefused) {
+  Device d;
+  for (const std::string what : {"chunks", "estimated sum", "calibrated"}) {
+    std::vector<std::vector<RunTime>> x = run_series({60, 30, 30, 30, 30, 30, 30, 30}, empties(5), 24'000, true, 4);
+    RunTime& r = x[5][1];
+    if (what == "chunks") r.chunks = 5;
+    else if (what == "estimated sum") r.estimate_ps = 40'000;
+    else r.calibrated = false;
+    const RunJudgement j = judge_runs(d.device(), "shifting", x, RunGranularity::Node, RunJudgeOptions{5});
+    EXPECT_NE(j.error.find("changes across the judged executions"), std::string::npos) << what << ": " << j.error;
+    EXPECT_NE(j.error.find(what), std::string::npos) << j.error;
+    EXPECT_TRUE(j.runs.empty()) << what;
+  }
 }
 
 // The empty bracket unanswered in one judged execution: that execution set gives no verdict, by name, and fails nothing.
@@ -537,6 +598,39 @@ TEST(RunTiming, MoreThanTwelveCommitsIsRefused) {
   EXPECT_NE(t.error.find("16 commits"), std::string::npos) << t.error;
   EXPECT_NE(t.error.find("kCalibrationMaxCommits"), std::string::npos) << t.error;
   EXPECT_TRUE(t.runs.empty());
+}
+
+// A unit InstanceContext::bracket_only leaves out whole (a producer, where only the frame's t.offset is chosen) yields
+// its empty pair alone, no error; the frame unit's run is read beside its own empty pair.
+TEST(RunTiming, AUnitBracketOnlyLeavesOutWholeYieldsItsEmptyPairAlone) {
+  World w;
+  const ResolvedPreset pr = w.preset({{"timed", 1}});
+  const Graph g = chain(*w.snapshot(), {{"t.pool_shared", seed(1)}, {"t.offset", amount(0.5f)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Publish);
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  ctx.empty_bracket = true;
+  ctx.bracket_only = [](const Work& k) {  // the frame's work: t.offset, fused with t.encode
+    return std::any_of(k.nodes.begin(), k.nodes.end(), [](const Node* x) { return x->kind->id == "t.offset"; });
+  };
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  ASSERT_EQ(in.instance->units.size(), 2u);
+  Runner run(*w.td);
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 2u) << e;
+  const RunTimes producer = run_times(w.td->device(), *in.instance, 0, *run.recordings[0], "producer");
+  EXPECT_EQ(producer.error, "");
+  ASSERT_EQ(producer.runs.size(), 1u);
+  EXPECT_TRUE(producer.runs[0].empty);
+  const RunTimes frame = run_times(w.td->device(), *in.instance, 1, *run.recordings[1], "frame");
+  EXPECT_EQ(frame.error, "");
+  ASSERT_EQ(frame.runs.size(), 2u);
+  EXPECT_TRUE(frame.runs[0].empty);
+  EXPECT_FALSE(frame.runs[1].empty);
+  run.release();
 }
 
 // A dispatch outside every bracket (an instance with neither `timed` nor time_each_pass) is refused by name.

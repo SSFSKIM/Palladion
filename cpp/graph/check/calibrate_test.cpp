@@ -56,6 +56,7 @@ SweepPoint make_point(const std::string& shape, bool growing, std::uint32_t pass
   p.device_class = gpu::DeviceClass::AppleTile;
   p.device = "apple_tile hardware, validation off";
   p.per_dispatch_columns = {"fixed"};
+  p.declared_dispatches = declared;
   std::vector<std::uint64_t> sum(names.size(), 0);
   double ps = 0;
   for (const std::vector<std::uint64_t>& c : chunks) {
@@ -353,6 +354,62 @@ TEST(Calibrate, AMixedRunConstrainsTheEnvelope) {
     }
 }
 
+// A mixed run's chunks enter the recorded ranges one by one, at their extremes (not the run's average): a chunk of 8
+// texels and one of 4147200, the second recording 2 dispatches, so the fixed term's chunk range reaches 2.
+TEST(Calibrate, AMixedRunsChunksBoundTheRangesAtTheirExtremes) {
+  std::vector<SweepPoint> points = split_sweep();
+  for (SweepPoint& p : points) p.declared_dispatches = 2;
+  for (std::uint32_t pass = 0; pass < 2; ++pass) {
+    SweepPoint m = make_point("mixed", false, pass, {chunk_cols(8, 1, 1), chunk_cols(3840, 1080, 4)}, kTruth, 1.2, kB, 1, 2);
+    m.chunk_dispatches[1] = 2;
+    m.columns[0].second += 1;  // the fixed column: 1 + 2 recorded dispatches
+    points.push_back(m);
+  }
+  CalibrationSpec two = spec();
+  two.dispatches = 2;
+  const CostCalibration c = calibrate_cost(points, two);
+  ASSERT_FALSE(c.refused) << c.refusal;
+  EXPECT_EQ(term(c, "texels").chunk_min, 8.0);
+  EXPECT_EQ(term(c, "texels").chunk_max, 4'147'200.0);
+  EXPECT_EQ(term(c, "fixed").chunk_min, 1.0);
+  EXPECT_EQ(term(c, "fixed").chunk_max, 2.0) << "a per-dispatch column times the chunk's recorded count";
+}
+
+// The two-pass floor holds whatever the spec asks: min_passes below 2 is raised to 2.
+TEST(Calibrate, AMinPassesBelowTwoStillNeedsTwoPasses) {
+  CalibrationSpec one = spec();
+  one.min_passes = 1;
+  const CostCalibration c = calibrate_cost(growing_sweep(1), one);
+  EXPECT_EQ(c.provenance, Cost::Provenance::Provisional);
+  EXPECT_NE(c.refusal.find("a single-pass input is never Calibrated"), std::string::npos) << c.refusal;
+}
+
+// D is the measured template's declaration: the spec's must match it, D = 0 is refused, and so is a chunk recording
+// more than D, each by name (a Cost declaring fewer than its chunks record would total under its own targets).
+TEST(Calibrate, TheDeclaredDispatchesBoundTheRecordedAndMatchTheSpec) {
+  const auto refused = [](std::vector<SweepPoint> points, const CalibrationSpec& s, const std::string& says) {
+    const CostCalibration c = calibrate_cost(points, s);
+    EXPECT_TRUE(c.refused) << says;
+    EXPECT_NE(c.refusal.find(says), std::string::npos) << c.refusal;
+    EXPECT_EQ(c.provenance, Cost::Provenance::Provisional) << says;
+  };
+  std::vector<SweepPoint> p = growing_sweep();
+  p[3].chunk_dispatches.assign(p[3].chunks, 2);  // records 2 against a declared 1
+  refused(p, spec(), "a chunk recorded 2 dispatches, above the declared Cost::dispatches 1");
+  p = growing_sweep();
+  for (SweepPoint& x : p) x.declared_dispatches = 2;
+  refused(p, spec(), "the measured template declares 2 dispatches, the spec 1");
+  p = growing_sweep();
+  p[0].declared_dispatches = 0;
+  refused(p, spec(), "declares 0 dispatches (Cost::dispatches unknown or 0)");
+  p = growing_sweep();
+  p[6].declared_dispatches = 3;
+  refused(p, spec(), "points declare different Cost::dispatches");
+  CalibrationSpec zero = spec();
+  zero.dispatches = 0;
+  refused(growing_sweep(), zero, "the spec declares 0 dispatches");
+}
+
 // ---- The recorded dispatches and the single check ----------------------------------------------------------------
 
 // A kernel declaring 3 dispatches whose chunks record 1: charged at the recorded count, the fixed term comes out true;
@@ -369,10 +426,13 @@ TEST(Calibrate, TheFixedTermIsChargedAtTheRecordedDispatches) {
                                      at_declared));
     return out;
   };
-  const CostCalibration recorded = calibrate_cost(sweep(false), spec());
+  CalibrationSpec three = spec();
+  three.dispatches = 3;
+  const CostCalibration recorded = calibrate_cost(sweep(false), three);
   EXPECT_EQ(recorded.provenance, Cost::Provenance::Calibrated) << recorded.refusal;
   EXPECT_NEAR(term(recorded, "fixed").fitted_ps, kTruth.at("fixed"), 1e3);
-  const CostCalibration declared = calibrate_cost(sweep(true), spec());
+  EXPECT_EQ(recorded.envelope.dispatches, 3u) << "the envelope declares the template's D";
+  const CostCalibration declared = calibrate_cost(sweep(true), three);
   EXPECT_NEAR(term(declared, "fixed").fitted_ps, kTruth.at("fixed") / 3, 1e3) << "a third, charged at the declared 3";
   EXPECT_EQ(declared.provenance, Cost::Provenance::Provisional);
   EXPECT_NE(declared.refusal.find("the single check fails at grow.1920.r1 K=1"), std::string::npos) << declared.refusal;
@@ -508,12 +568,12 @@ TEST(Calibrate, TheEnvelopeIsTheTightest) {
       X.push_back({3.0, k, w});
       t.push_back((20'000.0 * 3 + 9'000.0 * k + 40.0 * w) * (1 + double(rng() % 400) / 1000.0));
     }
-    const std::optional<std::vector<double>> c = envelope_lp(X, t);
-    ASSERT_TRUE(c);
+    const EnvelopeSolution c = envelope_lp(X, t);
+    ASSERT_TRUE(c) << c.why;
     double sum = 0;
     for (std::size_t j = 0; j < X.size(); ++j) {
       double e = 0;
-      for (std::size_t i = 0; i < 3; ++i) e += X[j][i] * (*c)[i];
+      for (std::size_t i = 0; i < 3; ++i) e += X[j][i] * c.terms[i];
       EXPECT_GE(e, t[j] * (1 - 1e-9)) << "trial " << trial << " point " << j;
       sum += e;
     }
@@ -541,7 +601,22 @@ TEST(Calibrate, TheEnvelopeIsTheTightest) {
     EXPECT_GT(uni, best * 1.01) << "trial " << trial;
   }
   // A positive target on a row of zeros is infeasible.
-  EXPECT_FALSE(envelope_lp({{0, 0}, {1, 2}}, {5, 1}));
+  EXPECT_EQ(envelope_lp({{0, 0}, {1, 2}}, {5, 1}).status, EnvelopeSolution::Status::Infeasible);
+}
+
+// Columns of very different magnitude across rows leave a scaled pivot of 1e-12: still feasible, its optimum 1.
+TEST(Calibrate, ASmallScaledPivotIsNotReadAsInfeasible) {
+  const EnvelopeSolution c = envelope_lp({{1}, {1e12}}, {1, 1});
+  ASSERT_EQ(c.status, EnvelopeSolution::Status::Optimal) << "feasible: c = 1 covers both rows; " << c.why;
+  EXPECT_NEAR(c.terms[0], 1.0, 1e-9);
+  // The same shape at other spreads, both orders of the rows.
+  for (const double big : {1e3, 1e6, 1e9, 1e15})
+    for (const bool flip : {false, true}) {
+      const std::vector<std::vector<double>> X = flip ? std::vector<std::vector<double>>{{big}, {1}} : std::vector<std::vector<double>>{{1}, {big}};
+      const EnvelopeSolution e = envelope_lp(X, {1, 1});
+      ASSERT_TRUE(e) << big << ": " << e.why;
+      EXPECT_NEAR(e.terms[0], 1.0, 1e-9) << big;
+    }
 }
 
 // ---- On the trace device: the brackets measured through ----------------------------------------------------------
@@ -798,6 +873,7 @@ TEST(CalibrateTrace, TheFixedColumnCountsTheRecordedDispatches) {
     ASSERT_FALSE(deep->columns.empty());
     EXPECT_EQ(deep->columns[0].second, counted ? 1u : 3u) << "counted " << counted;
     EXPECT_EQ(deep->estimate_ps, 3'000'000u) << "the totals keep the declared 3";
+    EXPECT_EQ(deep->declared_dispatches, 3u) << "D, the template's declaration, carried for the fit";
     EXPECT_EQ(deep->chunk_columns, (std::vector<std::vector<std::uint64_t>>{{1, 0}}));
   }
 }

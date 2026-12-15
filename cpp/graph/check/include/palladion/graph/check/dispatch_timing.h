@@ -91,7 +91,10 @@ struct DispatchTimes {
   /// The strict per-sample comparison (the primitive the judgement's lists come from): one line per kept dispatch, its
   /// measured interval against its estimate and the bound (or one saying the device has no timestamps).
   std::vector<std::string> lines;
-  std::string error;                     // a kept dispatch without a bracket of its own
+  /// A kept dispatch without a pair of its own: the stamp right before it opening a pair (the instance places them in
+  /// pairs, the empty pair first) and the one right after it closing that pair. Two stamps of different pairs around
+  /// it (bracket_only leaving it out between two chosen dispatches) are not its pair, and it is not read.
+  std::string error;
 };
 
 using DispatchFilter = std::function<bool(const PassSite&)>;
@@ -154,7 +157,9 @@ struct DispatchJudgement {
   std::vector<std::string> bound_failures;        // (b), judged only
   std::vector<std::string> samples_over;          // single samples above the estimate or the bound: printed
   std::vector<std::string> calibration_findings;  // medians above their estimate: printed
-  std::string error;  // fewer than kTimingWarmups + kTimingRepeats executions, or a key one judged execution lacks or repeats
+  /// Fewer than kTimingWarmups + kTimingRepeats executions, a key one judged execution lacks or repeats, or a call
+  /// whose recorded count differs between judged executions (refused before any supplied interval is used).
+  std::string error;
   bool failed() const { return !bound_failures.empty(); }
 };
 
@@ -209,6 +214,8 @@ struct RunTime {
   std::vector<std::string> per_dispatch;  // the columns charged per dispatch: "fixed" and the per-dispatch counts
   bool recorded = false;  // every chunk's dispatch count is known (InstanceContext::recorded_dispatches)
   std::vector<std::uint32_t> chunk_dispatches;  // per chunk, its recorded count (empty unless `recorded`)
+  /// The template's declared Cost::dispatches (PassCut::dispatches), where its chunks share one Cost; 0 where not.
+  std::uint32_t declared_dispatches = 0;
   std::vector<std::uint64_t> chunk_units;       // per chunk, its units
   /// Per chunk, its columns at one dispatch (what PassCut::single charges), in `columns`' order.
   std::vector<std::vector<std::uint64_t>> chunk_columns;
@@ -231,10 +238,11 @@ std::vector<std::uint32_t> segment_commits(const Unit& u);
 
 /// One execution of unit `unit`, read after the wait on its last submission: each bracket, at `granularity` (Node: an
 /// instance with tuning `timed`; Pass: with InstanceContext::time_each_pass), and the unit's empty bracket where it
-/// holds one. Refused by name (`error`) where a submission exceeds kCalibrationMaxCommits, where the unit holds no
-/// bracket at all, or where a bracket does not hold exactly the dispatches its granularity names (a node's or a run's
+/// holds one. Refused by name (`error`) where a submission exceeds kCalibrationMaxCommits, where no unit of the instance
+/// holds a timestamp (it was instantiated without brackets), or where a bracket does not hold exactly the dispatches its granularity names (a node's or a run's
 /// every dispatch; a template's every dispatch in the node), so a per-dispatch instance, or a node bracketed in part,
-/// is never read as runs. A work InstanceContext::bracket_only left unbracketed is not read. `recorded`:
+/// is never read as runs. A work InstanceContext::bracket_only left unbracketed is not read, and a unit it left out
+/// whole yields its empty pair alone (or nothing). `recorded`:
 /// the unit's per-pass dispatch counts (InstanceContext::recorded_dispatches; 0 where not counted).
 RunTimes run_times(const gpu::Device& device, const Instance& instance, std::uint32_t unit, const gpu::Recording& recording,
                    const std::string& name, RunGranularity granularity = RunGranularity::Node,
@@ -284,7 +292,9 @@ struct RunJudgement {
   std::vector<std::string> envelope_failures;     // (a), judged only
   std::vector<std::string> calibration_findings;  // Provisional runs above their sum: printed
   std::vector<std::string> no_verdicts;           // Calibrated runs given no verdict, each with why
-  std::string error;  // too few executions, a key one judged execution lacks or repeats, or a bracket of the other granularity
+  /// Too few executions, a key one judged execution lacks or repeats, a bracket of the other granularity, or a run
+  /// whose chunks, units, summed estimate, calibrated status or recorded counts differ between judged executions.
+  std::string error;
   bool failed() const { return !envelope_failures.empty(); }
 };
 
