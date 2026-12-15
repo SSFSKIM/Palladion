@@ -148,8 +148,8 @@ fix = "No form of this builds yet: this build does not yet drop a write that the
 
 [BAKE_ANIMATED_READ]
 severity = "error"
-summary = "A Python stepped bake's step read a value that another clip animates before or within the bake's window (a tracker a play drives, time(), or a property a clip writes), and used it as a number or wrote a property from it. The bake records numbers each frame, and this build does not yet give a step such a value. The message names the updater and its line, the value read and the property."
-fix = "No form of this builds yet: a stepped bake's step is not yet given a value another clip animates in its window."
+summary = "A Python stepped bake's step, or a Do, used as a number (or wrote a property from) a value that an animation or time changes and that the bake cannot give it: the box or position of an object an animation moves, time() itself, a value that follows what an updater's step writes, a runtime input, or a value read in a Do or in an updater's call at the frame where that value is set at once or where one of its animations ends as the next starts. The bake records numbers each frame. The message names the updater and its line, the value read and, where it knows it, why it is not given."
+fix = "Read the animated value with a ValueTracker's get_value() that no updater writes, not the box or position of an animated object (for time, add up the dt the updater is given); and where the updater or a Do is called at the frame where that value is set at once, or where one animation of it ends and the next starts, move that change by a frame or put a wait between the two animations."
 
 [BAKE_SERVED_READ_DIFFERS]
 severity = "error"
