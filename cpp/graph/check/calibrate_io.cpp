@@ -327,9 +327,142 @@ std::string format_calibration_artifact(std::span<const NamedSpec> specs, std::s
   return s + end_line(points.size());
 }
 
-std::optional<CalibrationArtifact> parse_calibration_artifact(std::string_view, std::string* error) {
-  if (error) *error = "not read yet";
-  return std::nullopt;
+std::optional<CalibrationArtifact> parse_calibration_artifact(std::string_view text, std::string* error) {
+  CalibrationArtifact r;
+  bool versioned = false, run = false, ended = false;
+  std::size_t line_no = 0;
+  std::string why;
+  const auto str = [](std::string* out) { return [out](std::string_view v) { return unesc(v, out); }; };
+  for (std::string_view line : split(text, '\n')) {
+    ++line_no;
+    if (line.empty() && line_no > 1) continue;  // the newline after the last line
+    const auto fail = [&](const std::string& w) {
+      if (error) *error = "line " + std::to_string(line_no) + ": " + w;
+      return std::nullopt;
+    };
+    if (!versioned) {
+      if (line != std::string(kMagic) + " " + std::to_string(kCalibrationArtifactVersion))
+        return fail("not a version-" + std::to_string(kCalibrationArtifactVersion) + " calibration artifact (its first line is '" +
+                    std::string(line.substr(0, 60)) + "')");
+      versioned = true;
+      continue;
+    }
+    if (line.front() == '#') continue;
+    if (ended) return fail("a line after the end line");
+    const std::size_t sp = line.find(' ');
+    const std::string_view kind = line.substr(0, sp);
+    Fields f;
+    if (!f.read(sp == std::string_view::npos ? std::string_view() : line.substr(sp + 1), &why)) return fail(why);
+    if (kind == "run") {
+      if (run) return fail("a second run line");
+      f.get("run_id", str(&r.run_id));
+      f.get("device_class", [&](std::string_view v) { return parse_class(v, &r.device_class); });
+      run = true;
+    } else if (kind == "spec") {
+      if (!run) return fail("a spec line before the run line");
+      if (!r.points.empty()) return fail("a spec line after a point line");
+      NamedSpec n;
+      CalibrationSpec& s = n.spec;
+      std::uint64_t hash = 0;
+      f.get("name", str(&n.name));
+      f.get("hash", [&](std::string_view v) {
+        const auto [p, ec] = std::from_chars(v.data(), v.data() + v.size(), hash, 16);
+        return v.size() == 16 && ec == std::errc() && p == v.data() + v.size();
+      });
+      f.get("terms", [&](std::string_view v) { return parse_strings(v, &s.terms); });
+      f.get("dispatches", [&](std::string_view v) { return parse_uint(v, &s.dispatches); });
+      f.get("headroom", [&](std::string_view v) { return parse_double(v, &s.headroom); });
+      f.get("run_id", str(&s.run_id));
+      f.get("device_class", [&](std::string_view v) { return parse_class(v, &s.device_class); });
+      f.get("min_passes", [&](std::string_view v) { return parse_uint(v, &s.min_passes); });
+      if (const std::string e = f.finish(); !e.empty()) return fail(e);
+      if (hash != calibration_spec_hash(s)) return fail("the spec " + n.name + "'s hash is not its fields'");
+      if (s.run_id != r.run_id || s.device_class != r.device_class)
+        return fail("the spec " + n.name + " names another run or class than the run line");
+      r.specs.push_back(std::move(n));
+      continue;
+    } else if (kind == "point") {
+      if (r.specs.empty()) return fail("a point line before any spec line");
+      SweepPoint p;
+      std::size_t index = 0;
+      std::string run_id;
+      f.get("index", [&](std::string_view v) { return parse_uint(v, &index) && index == r.points.size(); });
+      f.get("run_id", str(&run_id));
+      f.get("shape", str(&p.shape));
+      f.get("growing", [&](std::string_view v) { return parse_bool(v, &p.growing); });
+      f.get("granularity", [&](std::string_view v) {
+        p.granularity = v == "pass" ? RunGranularity::Pass : RunGranularity::Node;
+        return v == "pass" || v == "node";
+      });
+      f.get("extent", [&](std::string_view v) { return parse_uint(v, &p.extent); });
+      f.get("chunk_units", [&](std::string_view v) { return parse_uint(v, &p.chunk_units); });
+      f.get("chunks", [&](std::string_view v) { return parse_uint(v, &p.chunks); });
+      f.get("pass", [&](std::string_view v) { return parse_uint(v, &p.pass); });
+      f.get("columns", [&](std::string_view v) {
+        for (const std::string_view c : split(v, ',')) {
+          const std::size_t colon = c.find(':');
+          std::string name;
+          std::uint64_t value = 0;
+          if (colon == std::string_view::npos || !unesc(c.substr(0, colon), &name) || !parse_uint(c.substr(colon + 1), &value))
+            return false;
+          p.columns.emplace_back(std::move(name), value);
+        }
+        return true;
+      });
+      f.get("per_dispatch_columns", [&](std::string_view v) { return parse_strings(v, &p.per_dispatch_columns); });
+      f.get("chunk_dispatches", [&](std::string_view v) { return parse_list(v, &p.chunk_dispatches); });
+      f.get("declared_dispatches", [&](std::string_view v) { return parse_uint(v, &p.declared_dispatches); });
+      f.get("chunk_columns", [&](std::string_view v) {
+        for (const std::string_view c : split(v, ';')) {
+          std::vector<std::uint64_t> cols;
+          if (!parse_list(c, &cols)) return false;
+          p.chunk_columns.push_back(std::move(cols));
+        }
+        return true;
+      });
+      f.get("brackets", [&](std::string_view v) { return parse_uint(v, &p.brackets); });
+      f.get("estimate_ps", [&](std::string_view v) { return parse_uint(v, &p.estimate_ps); });
+      f.get("calibrated", [&](std::string_view v) { return parse_bool(v, &p.calibrated); });
+      f.get("samples_ns", [&](std::string_view v) { return parse_list(v, &p.samples_ns); });
+      f.get("median_ps", [&](std::string_view v) { return parse_opt_u64(v, &p.median_ps); });
+      f.get("empty_samples_ns", [&](std::string_view v) { return parse_list(v, &p.empty_samples_ns); });
+      f.get("empty_median_ps", [&](std::string_view v) { return parse_opt_u64(v, &p.empty_median_ps); });
+      f.get("eligible", [&](std::string_view v) { return parse_bool(v, &p.eligible); });
+      f.get("device_class", [&](std::string_view v) { return parse_class(v, &p.device_class); });
+      f.get("executor", str(&p.executor));
+      f.get("validated", [&](std::string_view v) { return parse_bool(v, &p.validated); });
+      f.get("timestamps", [&](std::string_view v) { return parse_bool(v, &p.timestamps); });
+      f.get("device", str(&p.device));
+      f.get("refusal", str(&p.refusal));
+      if (const std::string e = f.finish(); !e.empty()) return fail(e);
+      const std::string at = "point " + std::to_string(index) + " (" + p.shape + ")";
+      if (run_id != r.run_id) return fail(at + " was measured in run '" + run_id + "', not the artifact's '" + r.run_id + "'");
+      if (p.eligible && (p.executor != "hardware" || p.validated || !p.timestamps))
+        return fail(at + " says it is eligible, but was measured on '" + p.executor + "', " +
+                    (p.validated ? "validated" : "unvalidated") + ", " + (p.timestamps ? "with" : "without") + " timestamps");
+      r.points.push_back(std::move(p));
+      continue;
+    } else if (kind == "end") {
+      std::size_t n = 0;
+      f.get("points", [&](std::string_view v) { return parse_uint(v, &n); });
+      if (const std::string e = f.finish(); !e.empty()) return fail(e);
+      if (n != r.points.size())
+        return fail("the end line counts " + std::to_string(n) + " points, the artifact holds " + std::to_string(r.points.size()));
+      ended = true;
+      continue;
+    } else {
+      return fail("an unknown line kind '" + std::string(kind) + "'");
+    }
+    if (const std::string e = f.finish(); !e.empty()) return fail(e);
+  }
+  const auto fail = [&](const std::string& w) {
+    if (error) *error = w;
+    return std::nullopt;
+  };
+  if (!versioned) return fail("an empty artifact");
+  if (!ended) return fail("no end line after " + std::to_string(r.points.size()) + " points: the artifact is incomplete");
+  if (r.specs.empty()) return fail("no spec line");
+  return r;
 }
 
 std::optional<CalibrationArtifact> read_calibration_artifact(const std::string& path, std::string* error) {
