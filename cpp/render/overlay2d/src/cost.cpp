@@ -137,24 +137,25 @@ std::span<const CostRow> cost_rows() {
   // time). No timed figure and no mixed-frame run reads them; they are a safe ceiling, and they cut a 4K W-math frame
   // into about 10,800 chunks until the sweep (n4-2d-sweep) replaces them.
   // The depth terms (kDepthThreadCommands, kDepthThreadDataWords: the deepest thread's commands and the data words it
-  // reads, once a chunk), because a dispatch costs at least its deepest thread whatever its group count. PROVISIONAL,
-  // from the single-group chunks (k = 1, 160x90) of the mini's unvalidated Metal sweep, run
-  // 20261215-035603-c12-n4-2d-mini-74e708e-64775 at 74e708ec8, each the median of its points' single-group medians
-  // at width 64 / 8: dot 9.1 / 21.3 us (the base: one group, almost no work; width 8's read high), solid n32 20.5 /
-  // 25.0 us (32 commands deep, no data word), stripes n32 74.9 / 71.6 us (32 commands deep, 64 data words a pixel,
-  // which the count, a tile's words scaled to a 64-wide tile, reads as 16,384 at either width). Per command, from the
-  // worse width over the width-64 base,
-  // (25.0 - 9.1) / 32 = 0.50 us; per data word (74.9 - 9.1 - 32 x 0.5) / 16,384 = 3.0 ns, rounded up to 4 ns. That
-  // run's brackets read 100-200 us at fixed stamp positions (1,053 of them, dispatch indices 6 and 13 mod 20; N3's to
-  // explain), so no bracket's fixed part is taken as a figure: provisional until N3's stamp-free calibration (equal
-  // chunks in one commit, fitted on the slope). The depth counts are per dispatch (Count::per_dispatch): the bound
+  // reads), because a dispatch costs at least its deepest thread whatever its group count. PROVISIONAL, from the
+  // single-group chunks (k = 1, 160x90) of the mini's unvalidated Metal sweep, run
+  // 20261215-035603-c12-n4-2d-mini-74e708e-64775 at 74e708ec8, their exact depths recounted by pld-overlay2d-strips
+  // --sweep-depth (none of the 17,798 lines refused), each depth class at the median of its chunks' medians. The base
+  // is width 8's empty group, dot at 21.7 us (width 64's reads 9.1). Solid n32 reads 20.5 / 25.0 us at width 64 / 8
+  // (32 commands deep), stripes n32 74.9 / 71.6 us (32 commands, 16,384 data words as counted at either width); the
+  // classes that bind are crossing n8 at width 8, 101.2 us at 8 commands and 4,096 words (the fragment split and merge
+  // path reads its words dearer than stripes do), and mixed n8 at width 8, 26.8 us at 8 commands and no word. The
+  // least rates on the 21.7 us base that bound every class are 0.642 us a command and 18.2 ns a data word, rounded up
+  // to 0.7 us and 20 ns. That run's brackets each carry about 6 us of stamping and some read 100-200 us at fixed stamp
+  // positions (1,053 of them, dispatch indices 6 and 13 mod 20; N3's to explain), so the figures err high:
+  // provisional until N3's stamp-free calibration. The depth counts are per dispatch (Count::per_dispatch): the bound
   // holds one dispatch with one depth, and totals charge it once a declared dispatch, as the fixed term.
   static const graph::Cost apple{100'000'000,
                                  5'000'000,
                                  {{kCommands, 47'000'000},
                                   {kDataWords, 1'700'000},
-                                  {kDepthThreadCommands, 500'000},
-                                  {kDepthThreadDataWords, 4'000}},
+                                  {kDepthThreadCommands, 700'000},
+                                  {kDepthThreadDataWords, 20'000}},
                                  2,
                                  graph::Cost::Provenance::Provisional};
   // vulkan_core holds no bound by default; a preset that sets dispatch_ns there takes a fixture's row in tests.
