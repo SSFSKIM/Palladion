@@ -310,6 +310,18 @@ bool CalArtifacts::add(const CalPoint& p, std::string* error) {
   return false;
 }
 
+bool CalArtifacts::note(const std::string& text, std::string* error) {
+  bool ok = true;
+  for (auto& [n, w] : writers_) {
+    std::string e;
+    if (!w->note(text, &e)) {
+      ok = false;
+      if (error) *error += n + ": " + e + "; ";
+    }
+  }
+  return ok;
+}
+
 bool CalArtifacts::close(std::string* error) {
   bool ok = true;
   for (auto& [n, w] : writers_) {

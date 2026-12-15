@@ -72,12 +72,16 @@ void print_calibration_fit(const std::string& name, std::size_t points, const ch
     std::printf("calibrate-expr bracket %s shape=\"%s\" sweep=%u ks=%zu intercept_ns=%.1f se_ns=%.1f qualified=%d%s%s\n",
                 name.c_str(), b.shape.c_str(), b.pass, b.ks, b.intercept_ns, b.se_ns, b.qualified ? 1 : 0,
                 b.why.empty() ? "" : " why=", b.why.c_str());
+  for (const check::SweptRange& r : c.swept)
+    std::printf("calibrate-expr swept %s term=%s per=%s min=%llu max=%llu\n", name.c_str(), r.name.c_str(),
+                r.per_dispatch ? "dispatch" : "chunk", (unsigned long long)r.min, (unsigned long long)r.max);
   std::printf("calibrate-expr row %s points=%zu %s single_forms=%s provenance=%s B_ns=%llu B_source=\"%s\" empty_ns=%s "
-              "refusal=%s\n",
+              "pooled_empty_ns=%llu overcharge_ns=%llu tight=%zu refusal=%s\n",
               name.c_str(), points, row.c_str(), forms.c_str(),
               c.provenance == graph::Cost::Provenance::Calibrated ? "calibrated" : "provisional",
               (unsigned long long)c.bracket_ns, c.bracket_source.c_str(),
               c.empty_median_ns ? std::to_string(*c.empty_median_ns).c_str() : "na",
+              (unsigned long long)c.pooled_empty_median_ns, (unsigned long long)c.bracket_overcharge_ns, c.tight.size(),
               c.refusal.empty() ? "none" : c.refusal.c_str());
   if (name.find(".evaluate") == std::string::npos)
     std::printf("calibrate-expr row %s single check by the whole-chunk bound alone: %s\n", name.c_str(), kNoOneDispatch);

@@ -1233,6 +1233,12 @@ TEST_F(Check, CalibrateStampFree) {
   // point; not steady within the bound is said by name in the log, and the sitting goes on.
   const WarmUp warm = warm_device(*dev_, d, [&](const CalRun& r) { return execute_run(*dev_, d, r); });
   ASSERT_EQ(warm.error, "");
+  if (writing) {  // the rounds as notes: in the record, never fit points
+    std::string note = "warm-up " + std::string(warm.steady ? "steady" : "not steady (the bound reached)") + " medians_ps=";
+    for (std::size_t i = 0; i < warm.medians_ps.size(); ++i)
+      note += (i ? "," : "") + std::to_string(warm.medians_ps[i]);
+    ASSERT_TRUE(artifacts.note(note, &artifact_error)) << artifact_error;
+  }
   std::size_t unwritten = 0;
   const std::vector<CalPoint> points = measure_design(
       *dev_, d, 2, [&](const CalRun& r) { return execute_run(*dev_, d, r); },
