@@ -2221,6 +2221,9 @@ class Build {
         order.clear();
         indeg = indeg0;
         std::vector<std::uint32_t> pending = left;
+        // Each attempt counts the judged works' readback writes afresh: a second (ungated) attempt after a stall starts
+        // from the whole count, not from what the first left.
+        std::map<std::uint32_t, std::uint32_t> writes_left = readback_writes;
         std::int64_t open = -1;
         const auto allowed = [&](std::size_t i) { return !gated || gate[i] < 0 || !pending[std::size_t(gate[i])]; };
         const auto eligible = [&](std::size_t i) {
@@ -2263,8 +2266,8 @@ class Build {
           last_enc = apple ? encoder(i) : 0;
           if (judged_work[i] >= 0) {
             const std::uint32_t w = std::uint32_t(judged_work[i]);
-            if (open < 0 && readback_writes[w]) open = w;
-            if (writes_readback[i] && --readback_writes[w] == 0 && open == std::int64_t(w)) open = -1;
+            if (open < 0 && writes_left[w]) open = w;
+            if (writes_readback[i] && --writes_left[w] == 0 && open == std::int64_t(w)) open = -1;
           }
           for (std::uint32_t t : touches[i]) --pending[t];
           for (std::size_t s : succ[i])
