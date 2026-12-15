@@ -711,14 +711,28 @@ struct Offer {
 };
 
 Offer offer(InstanceContext ctx, gpu::Budget& budget, const CapacityId& pool, std::uint64_t hint) {
+  auto attempt = [&](bool shed) {
+    Offer result;
+    result.shed = shed;
+    result.plan = instantiate(ctx);
+    if (result.plan.instance)
+      result.admission = ctx.device->admit(budget, result.plan.instance->units.at(0).reservation);
+    return result;
+  };
+  // The hint is for nodes, 32 bytes each. A real demand bypasses the
+  // table, so dropping the hint never masks an unsizable real request.
+  const auto limit = ctx.preset->tuning("slot_bytes_limit").value_or(0);
+  if (ctx.demands.contains(pool) || (limit && hint > limit / 32)) return attempt(true);
+  auto* observed = ctx.capacities;
   LocalCapacityTable forecast;
   forecast.learn(pool, hint);
   ctx.capacities = &forecast;
-  Offer result;
-  result.plan = instantiate(ctx);
-  if (result.plan.instance)
-    result.admission = ctx.device->admit(budget, result.plan.instance->units.at(0).reservation);
-  return result;
+  {
+    auto first = attempt(false);
+    if (!first.admission.never) return first;
+  }
+  ctx.capacities = observed;
+  return attempt(true);
 }
 
 void check_pressure_relief(InstanceContext ctx, bool recycled) {
@@ -726,8 +740,10 @@ void check_pressure_relief(InstanceContext ctx, bool recycled) {
   const char* impl = d.deviceClass() == gpu::DeviceClass::AppleTile ? "abuf_px_cs.metal" : "abuf_px_cs";
   const CapacityId nodes{"engine.view3d", impl, "nodes", ctx.preset->key};
   const CapacityId edges{"engine.view3d", impl, "edges", ctx.preset->key};
-  // A frame with an edge shortfall. Its own demand is mandatory; the
-  // previous complete list is a useful estimate, not a demand of this frame.
+  // Cold re-admission after an edge-only shortfall. The edge demand
+  // came from the verdict. All eight node lists fit on this frame, so
+  // their largest observed used count is known independently of the
+  // verdict. A high-water mark from another picture would not do.
   ctx.demands[edges] = 10633;
   LocalCapacityTable observed;
   observed.learn(nodes, 174386);
@@ -771,6 +787,8 @@ void check_pressure_relief(InstanceContext ctx, bool recycled) {
     compact.admission.frame->release();
     EXPECT_EQ(tight->used(), 0u);
   }
+  // A required node count, unlike a forecast, survives both limits.
+  ctx.demands[nodes] = 174386;
   auto impossible = offer(ctx, *short_one, nodes, roomy);
   EXPECT_TRUE(impossible.admission.never);
   EXPECT_FALSE(impossible.admission.frame);
@@ -780,7 +798,7 @@ void check_pressure_relief(InstanceContext ctx, bool recycled) {
   ASSERT_TRUE(required.plan.refusal);
   EXPECT_EQ(required.plan.refusal->kind, Refusal::Kind::Unsizable);
   std::cout << "pressure relief " << gpu::className(d.deviceClass()) << " recycle=" << recycled
-            << " hinted=" << predicted << " observed=" << bytes << "\\n";
+            << " hinted=" << predicted << " observed=" << bytes << "\n";
 }
 
 enum class Schedule { Default, Tight, Large, Pressure };
