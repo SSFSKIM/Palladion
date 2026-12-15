@@ -1,9 +1,11 @@
-// The stamp-free calibration's design on the trace device (calibrate_sweep.h): every run of the design executes through
-// N3's real column path (time_each_pass, run_times, measure_point), its brackets replaced by synthetic times from a
-// known row, and N3's calibrate_cost fits them. What it shows before any GPU time is spent: every run is cut as the
-// design says (K chunks over its extent, the counts recorded and within the declaration), every spec term's column
-// varies independently over the points (rank), and every row recovers the known one and is Calibrated: evaluate's by
-// its one-dispatch K = 1 runs, fix-up's and flags' by N3's whole-chunk bound (no chunk of theirs is one dispatch).
+// The stamp-free calibration's synthetic recovery test (the coordinator's rule for every calibration sweep: a plan
+// meets a device only after it recovers a known row). Every run of the design (calibrate_sweep.h, its 408 points)
+// executes once on the trace device through N3's real column path (time_each_pass, run_times, measure_point), its
+// brackets replaced by synthetic times from a known row, and N3's calibrate_cost fits all six rows (Tape and Kernel x
+// evaluate, fix-up, flags). Each term must come back at or above its truth and within the factor stated for it below
+// (kFactor), over two known rows of different balance; a term that cannot is not Calibrated by this plan. It also
+// checks every run is cut as the design says (K chunks over its extent, the counts recorded and within the
+// declaration), rank for every term, and the form of the single check that proves each pass.
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -20,16 +22,35 @@ namespace check = graph::check;
 
 constexpr std::uint64_t kB = 6'000;  // ns: the synthetic bracket constant
 
-/// The known rows, per pass: picoseconds per column.
-double truth(Pass p, const std::string& column) {
-  static const std::map<std::string, double> evaluate = {
-      {"fixed", 4e6}, {"unit", 2e5}, {kEvaluations, 300}, {kDepth, 8e5}};
-  static const std::map<std::string, double> fixup = {{"fixed", 4e6}, {"unit", 1e5}};
-  static const std::map<std::string, double> flags = {{"fixed", 4e6}, {"unit", 1e5}, {kSeamScan, 1500}};
-  const auto& m = p == Pass::Evaluate ? evaluate : p == Pass::Fixup ? fixup : flags;
-  const auto it = m.find(column);
-  return it == m.end() ? 0 : it->second;
-}
+/// A known row: per pass, picoseconds per column.
+struct Truth {
+  const char* name;
+  std::map<std::string, double> pass[3];
+  double at(Pass p, const std::string& column) const {
+    const auto it = pass[int(p)].find(column);
+    return it == pass[int(p)].end() ? 0 : it->second;
+  }
+};
+
+/// Two rows of different balance: one where the fixed terms are small beside the volume terms, and the table's own
+/// balance (cost.cpp: large fixed terms, small units), where depth and the scan must separate from much larger
+/// fixed terms.
+const Truth kTruths[] = {
+    {"volume-heavy",
+     {{{"fixed", 4e6}, {"unit", 2e5}, {kEvaluations, 300}, {kDepth, 8e5}},
+      {{"fixed", 4e6}, {"unit", 1e5}},
+      {{"fixed", 4e6}, {"unit", 1e5}, {kSeamScan, 1500}}}},
+    {"table-like",
+     {{{"fixed", 6e7}, {"unit", 2.4e4}, {kEvaluations, 150}, {kDepth, 6e5}},
+      {{"fixed", 9e7}, {"unit", 1.6e4}},
+      {{"fixed", 8e6}, {"unit", 8e3}, {kSeamScan, 900}}}},
+};
+
+/// The stated factor per pass and term: recovered / truth must lie in [1, factor]. The headroom is 1.10 on every term;
+/// 1.15 leaves the LP's rounding. Fix-up's and flags' fixed term is proved by N3's whole-chunk bound, which charges it
+/// once against a bracket holding two dispatches (grid and seam): it comes back about twice its truth, 2.2 with the
+/// headroom (the over-charge the coordinator accepted); 2.3 leaves the rounding.
+double factor(Pass p, const std::string& term) { return term == "fixed" && p != Pass::Evaluate ? 2.3 : 1.15; }
 
 std::string shape_of(const CalRun& r) { return r.name.substr(0, r.name.rfind(".K")); }
 
@@ -37,7 +58,7 @@ bool ours(const check::RunTime& t) {
   return !t.empty && (t.implementation == kTapeImplementation || t.implementation == kKernelImplementation);
 }
 
-TEST(ExprCalibrate, TheDesignHasRankAndRecoversAKnownEvaluateRow) {
+TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
   auto dev = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
   const CalDesign d = calibration_design(*dev, {Evaluator::Tape, Evaluator::Kernel});
   ASSERT_EQ(d.error, "");
@@ -48,8 +69,8 @@ TEST(ExprCalibrate, TheDesignHasRankAndRecoversAKnownEvaluateRow) {
   // count recorded, within the declared dispatches, and (one-step chunks) the evaluate chunks one dispatch each, the
   // fix-up and flags chunks two (main and seam).
   std::map<std::string, check::RunExecution> once;
-  // Per shape and template, the K = 1 run's synthetic time over the bracket constant, in picoseconds.
-  std::map<std::pair<std::string, Pass>, double> per_chunk;
+  // Per shape and template, the K = 1 run's columns.
+  std::map<std::pair<std::string, Pass>, std::vector<std::pair<std::string, std::uint64_t>>> k1;
   for (const CalRun& r : d.runs) {
     check::RunExecution x = execute_run(*dev, d, r);
     ASSERT_EQ(x.error, "") << r.name;
@@ -69,59 +90,71 @@ TEST(ExprCalibrate, TheDesignHasRankAndRecoversAKnownEvaluateRow) {
         for (std::uint32_t n : t.chunk_dispatches)
           EXPECT_EQ(n, p == Pass::Evaluate ? 1u : 2u) << r.name << " " << pass_name(p);
         if (r.K != 1) continue;
-        double ps = 0;
-        for (const auto& [name, v] : t.columns) ps += truth(p, name) * double(v);
-        per_chunk[{shape_of(r), p}] = ps;
+        k1[{shape_of(r), p}] = t.columns;
       }
     }
     once.emplace(r.name, std::move(x));
   }
-  // Synthetic times: a growing shape's run is K times its K = 1 run (the GPU's work is linear in K; the charged columns
-  // need not be: the seam scan's min(total, worst x units) grows past K times at K > 1), plus the bracket constant.
-  const ExecuteRun synthetic = [&](const CalRun& r) {
-    check::RunExecution x = once.at(r.name);
-    for (check::RunTimes& u : x.units)
-      for (check::RunTime& t : u.runs) {
-        if (t.empty) {
-          t.measured_ns = kB;
-          continue;
-        }
-        if (!ours(t)) continue;
-        const auto it = per_chunk.find({shape_of(r), Pass(t.pass)});
-        if (it != per_chunk.end()) t.measured_ns = kB + std::uint64_t(std::llround(double(r.K) * it->second / 1000));
-      }
-    return x;
-  };
-  std::vector<CalPoint> points = measure_design(*dev, d, 2, synthetic);
-  for (CalPoint& p : points) {
-    EXPECT_EQ(p.point.refusal, "");
-    EXPECT_FALSE(p.point.eligible) << "a trace device's point is never eligible";
-    p.point.eligible = true;  // the synthetic times stand in for a hardware device's
-  }
-  const std::vector<CalFit> fits = fit_design(points, gpu::DeviceClass::AppleTile, "synthetic");
-  ASSERT_EQ(fits.size(), 6u);
-  for (const CalFit& f : fits) {
-    SCOPED_TRACE(std::string(evaluator_name(f.ev)) + " " + pass_name(f.pass));
-    ASSERT_FALSE(f.c.refused) << f.c.refusal;
-    EXPECT_LE(f.c.bracket_ns, kB);
-    EXPECT_GE(f.c.bracket_ns, kB - 1);
-    for (const check::TermFit& t : f.c.fit) EXPECT_TRUE(t.fitted) << t.name << ": " << t.note;
-    EXPECT_EQ(f.c.provenance, graph::Cost::Provenance::Calibrated) << f.c.refusal;
-    // Evaluate's K = 1 runs record one dispatch; fix-up's and flags' record two (grid and seam), proved by N3's
-    // whole-chunk bound, which charges the fixed term once against a bracket holding two: theirs comes back doubled.
-    const check::SingleForm form =
-        f.pass == Pass::Evaluate ? check::SingleForm::OneDispatchRun : check::SingleForm::WholeChunkBound;
-    for (std::uint32_t sweep : {0u, 1u}) {
-      ASSERT_TRUE(f.c.single_forms.count(sweep));
-      EXPECT_EQ(f.c.single_forms.at(sweep), form) << "sweep pass " << sweep;
+  for (const Truth& truth : kTruths) {
+    SCOPED_TRACE(truth.name);
+    // Synthetic times: a growing shape's run is K times its K = 1 run (the GPU's work is linear in K; the charged
+    // columns need not be: the seam scan's min(total, worst x units) grows past K times at K > 1), plus the bracket
+    // constant.
+    std::map<std::pair<std::string, Pass>, double> per_chunk;
+    for (const auto& [key, columns] : k1) {
+      double ps = 0;
+      for (const auto& [name, v] : columns) ps += truth.at(key.second, name) * double(v);
+      per_chunk[key] = ps;
     }
-    // The known row back, with the headroom: the columns are the model's. The large grids (128 x 128, 256 x 256: many
-    // units, little scan) keep flags' envelope off a unit-only cover: its seam-scan column, min(the node's total,
-    // 64 x seam words x the chunk's units), grows faster than K across a growing shape.
-    for (const check::TermFit& t : f.c.fit) {
-      const double want = truth(f.pass, t.name) * (t.name == "fixed" && f.pass != Pass::Evaluate ? 2 : 1);
-      EXPECT_GE(double(t.envelope_ps), 1.0 * want) << t.name;
-      EXPECT_LE(double(t.envelope_ps), 1.2 * want + 1) << t.name;
+    const ExecuteRun synthetic = [&](const CalRun& r) {
+      check::RunExecution x = once.at(r.name);
+      for (check::RunTimes& u : x.units)
+        for (check::RunTime& t : u.runs) {
+          if (t.empty) {
+            t.measured_ns = kB;
+            continue;
+          }
+          if (!ours(t)) continue;
+          const auto it = per_chunk.find({shape_of(r), Pass(t.pass)});
+          if (it != per_chunk.end()) t.measured_ns = kB + std::uint64_t(std::llround(double(r.K) * it->second / 1000));
+        }
+      return x;
+    };
+    std::vector<CalPoint> points = measure_design(*dev, d, 2, synthetic);
+    EXPECT_EQ(points.size(), 408u);
+    for (CalPoint& p : points) {
+      EXPECT_EQ(p.point.refusal, "");
+      EXPECT_FALSE(p.point.eligible) << "a trace device's point is never eligible";
+      p.point.eligible = true;  // the synthetic times stand in for a hardware device's
+    }
+    const std::vector<CalFit> fits = fit_design(points, gpu::DeviceClass::AppleTile, std::string("synthetic ") + truth.name);
+    ASSERT_EQ(fits.size(), 6u);
+    for (const CalFit& f : fits) {
+      SCOPED_TRACE(std::string(evaluator_name(f.ev)) + " " + pass_name(f.pass));
+      ASSERT_FALSE(f.c.refused) << f.c.refusal;
+      EXPECT_LE(f.c.bracket_ns, kB);
+      EXPECT_GE(f.c.bracket_ns, kB - 1);
+      for (const check::TermFit& t : f.c.fit) EXPECT_TRUE(t.fitted) << t.name << ": " << t.note;
+      EXPECT_EQ(f.c.provenance, graph::Cost::Provenance::Calibrated) << f.c.refusal;
+      // Evaluate's K = 1 runs record one dispatch; fix-up's and flags' record two (grid and seam), proved by N3's
+      // whole-chunk bound.
+      const check::SingleForm form =
+          f.pass == Pass::Evaluate ? check::SingleForm::OneDispatchRun : check::SingleForm::WholeChunkBound;
+      for (std::uint32_t sweep : {0u, 1u}) {
+        ASSERT_TRUE(f.c.single_forms.count(sweep));
+        EXPECT_EQ(f.c.single_forms.at(sweep), form) << "sweep pass " << sweep;
+      }
+      // Recovery, per term: at or above its truth, within its stated factor. The large grids (128 x 128, 256 x 256:
+      // many units, little scan) keep flags' envelope off a unit-only cover, which priced the scan at 0.
+      for (const check::TermFit& t : f.c.fit) {
+        const double want = truth.at(f.pass, t.name), ratio = double(t.envelope_ps) / want;
+        std::printf("calibrate-expr recovery truth=%s evaluator=%s pass=%s term=%s truth_ps=%.0f recovered_ps=%llu "
+                    "ratio=%.4f factor=%.2f\n",
+                    truth.name, evaluator_name(f.ev), pass_name(f.pass), t.name.c_str(), want,
+                    (unsigned long long)t.envelope_ps, ratio, factor(f.pass, t.name));
+        EXPECT_GE(ratio, 1.0) << t.name << ": recovered under its truth";
+        EXPECT_LE(ratio, factor(f.pass, t.name)) << t.name << ": recovered past its stated factor";
+      }
     }
   }
 }
