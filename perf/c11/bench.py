@@ -121,6 +121,7 @@ def main():
     collect.add_argument("out", type=Path)
     collect.add_argument("--summary", type=Path, required=True)
     collect.add_argument("--checked", type=Path, required=True)
+    collect.add_argument("--check-summary", type=Path, required=True, help="completed validation gate summary")
     collect.add_argument("--quiet-run", required=True, help="attest exclusive use for this timed gate run ID")
     args = p.parse_args()
     try:
@@ -145,6 +146,8 @@ def main():
             rows = parse((args.directory / "pending.json").read_text())
             gate = parse(args.summary.read_text())
             validated = parse(args.checked.read_text())
+            executor.check_gate(parse(args.check_summary.read_text()), "c11-revision-check",
+                                validated["host"], validated["commit"], validated["run_id"])
             executor.attest(rows, gate, args.quiet_run)
             evidence.require(validated["parity"] is True and validated["validation"] is True and
                              validated["run_id"] and validated["run_id"] != gate["run_id"], "need validated control")
