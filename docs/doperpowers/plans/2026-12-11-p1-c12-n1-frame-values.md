@@ -630,6 +630,10 @@ The MacBook compiles `cpp/scene/`'s own targets at four jobs inside `tools/env` 
 
 - **Residue (cosmetic, shipped with):** `chain.sh` makes its runtime directory before its start-up checks, so a launch rejected there (a missing `M3C_PK`) leaves an empty `.m3c/runtime.*` (the low read of `2f9806d1d`).
 
+- **Residue (for the build item, not `N1`'s):** link placement alone moves production by about 31% on deep 7,143 at 8 steps (646.5 to 844.1 ms over 12 lld-shuffled links of one source; `main`'s release, linked by GNU ld, ranks 8th of 13), so an ordering file from a profile, BOLT or PGO is worth up to about 9% against today's release; any such ordering needs the release to link with lld (the report's `M3c` section).
+- **Residue (speed only, shipped with):** the no-camera walk reads the view group's header through `at()`, one cold inexact read per overlay step (not per node), shared with the camera walk; a resident record in a node item keeps `ab0cbb5dd`'s cold abort.
+- **Residue (kept local, not on the lever line):** the hoist `74b8437b5`, its ODR guard and the test-only tally twin `pld_scene_tallied` live on the local side branch `c12/n1-m3c-hoist` (`d67e9251d`; the run-item count `59cb6ae68` detached on it). `d385638e4` supersedes the hoist and keeps its first-frame gain; the findings are in the report, and the branch is dropped at `M3c`'s cleanup unless a test-only tally is wanted on the lever line.
+
 ## Outcomes & Retrospective
 
 Pending.
