@@ -107,7 +107,7 @@ grep -q 'Overlay2dFrames.TheControlEquals' "$tmp/out-l4-ok/frames/n4-2d-vulkan-i
 expect 1 mac missingcase
 expect 1 mac skip
 expect 1 l4 skip
-expect 1 linux skip
+expect 1 linux skip PALLADION_LAVAPIPE_ICD=
 expect 0 linux skip PALLADION_LAVAPIPE_ICD="$tmp/examples/SUPPORTED"
 [[ $(calls) == "lavapipe cover skipped=circle_area:its speech is not in the local blob store|lavapipe all skipped=circle_area:its speech is not in the local blob store" ]] ||
   { echo "FAIL: linux runs: $(calls)"; exit 1; }
