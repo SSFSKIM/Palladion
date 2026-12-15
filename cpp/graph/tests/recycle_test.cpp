@@ -45,7 +45,12 @@ struct Options {
   std::uint64_t view_ps = 2'000;     // render's estimate per pixel
   bool accumulate = false;   // engine.composite is rv.fold.acc
   std::uint64_t fold_ps = 100'000;   // a fold pass's estimate per texel
+  bool reverse = false;      // rv.fold's step k reads element steps-1-k (a reader no recycled order can serve)
 };
+
+/// The reason a group declines with when L4's sort stalls on the recycling rule (instance.cpp's backstop): never seen
+/// where the legality checks are complete. Every legality reason starts "product q of node v".
+constexpr const char* kStall = "no order of the unit takes every use of a view before the next view's work";
 
 std::uint64_t pixels_of(const SizeContext& c) { return std::uint64_t(c.width) * c.height; }
 
@@ -111,7 +116,8 @@ void register_world(Registry& r, const Options& o) {
       const std::uint32_t steps = std::max<std::uint32_t>(s[0].steps, 1);
       const bool single = s[0].inputs[0].size() == 1;
       for (std::uint32_t k = 0; k < steps; ++k) {
-        std::vector<UseTemplate> u{use(SlotRef::input(0, single ? 0 : std::int32_t(k)), R, kC),
+        const std::uint32_t element = single ? 0 : o.reverse ? steps - 1 - k : k;
+        std::vector<UseTemplate> u{use(SlotRef::input(0, std::int32_t(element)), R, kC),
                                    use(SlotRef::own(0), k ? RW : W, kC)};
         if (k + 1 == steps) u.push_back(use(SlotRef::output(), W, kC));
         if (!k && s[0].ids) {
@@ -823,6 +829,7 @@ Compared compare(const Cell& c, const std::function<void(InstanceContext&)>& adj
   out.applied = u.recycling.views == c.steps && u.recycling.groups == 1 && u.recycling.declined.empty() &&
                 view_slots(u, p).size() == 5;
   EXPECT_TRUE(out.applied) << u.recycling.views << " views: " << u.recycling.declined;
+  EXPECT_EQ(u.recycling.declined.find(kStall), std::string::npos);
   if (c.banded) EXPECT_FALSE(u.runs.empty()) << "band_bytes makes a run of the two rv.post nodes";
   EXPECT_TRUE(ordered_views(*m->in.instance, p, c.steps, c.accumulate));
   out.cut_view = render_chunks(*m->in.instance, p.nodes[fold_node(p, c.steps)].wiring[0][0].node) > 1;
@@ -940,6 +947,7 @@ Replayed replay(DeviceClass cls, std::uint32_t steps, std::uint32_t k, bool band
   if (!rt.instance) return out;
   const Unit& r = frame_unit(*rt.instance);
   EXPECT_EQ(r.recycling.views, steps) << r.recycling.declined;
+  EXPECT_EQ(r.recycling.declined.find(kStall), std::string::npos);
   for (std::uint32_t s = 0; s < r.slots.size(); ++s) {
     if (!r.graph.slots[s].carried) continue;
     out.carried_views += is_view_product(r, p, s);
@@ -982,6 +990,7 @@ TEST(RecycleRetry, AnOverflowAtEachStepReplaysToTheFirstFitBytes) {
       const Replayed r = replay(v.cls, 8, k, v.banded, v.stream, v.ns, v.cut);
       ASSERT_TRUE(r.ok);
       EXPECT_EQ(r.views, 8u) << r.declined;
+      EXPECT_EQ(r.declined.find(kStall), std::string::npos);
       EXPECT_EQ(r.judged, 8u);
       EXPECT_EQ(r.kept_views, 0u) << "a recycled view's slot is kept";
       EXPECT_EQ(r.carried_views, 0u) << "a recycled view is carried into the replay";
@@ -1108,6 +1117,7 @@ TEST(RecycleGpuSubset, TheNamedCellsPassOnTheTraceDeviceAndTheCpuModel) {
       const Replayed r = replay(c.cls, 8, std::uint32_t(g.overflow), c.banded, c.stream, c.dispatch_ns, c.cut);
       ASSERT_TRUE(r.ok);
       EXPECT_EQ(r.views, 8u);
+      EXPECT_EQ(r.declined.find(kStall), std::string::npos);
       EXPECT_TRUE(r.replayed == r.fit);
     }
   }
@@ -1165,6 +1175,38 @@ TEST(RecycleDeclined, AReaderThatCannotBeTransposedDeclinesWithoutACycle) {
     ASSERT_FALSE(a.result.empty());
     EXPECT_TRUE(a.result == b.result);
   }
+}
+
+// A reader that reads its steps in reverse (step k reads view 7-k) cannot be served by any recycled order: its first pass
+// waits on the last view's work. It declines by a legality reason, naming the product and the later work it waits on,
+// never by the sort's stall; the unit is staged, valid, with the staged bytes. (Recycling it in the reader's order of
+// consumption is out of scope.)
+TEST(RecycleDeclined, AReverseReaderDeclinesByALegalityReasonNotAStall) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (std::uint64_t ns : cls == DeviceClass::AppleTile ? std::vector<std::uint64_t>{100'000, 25'000'000} : std::vector<std::uint64_t>{0}) {
+      SCOPED_TRACE(std::string(gpu::className(cls)) + " dispatch_ns " + std::to_string(ns));
+      Options o, so;
+      o.reverse = so.reverse = true;
+      so.declare = false;
+      RWorld w(cls, o), sw(cls, so);
+      std::vector<std::pair<std::string, std::uint64_t>> tuning{{"lists_per_frame", 2}};
+      if (ns) tuning.push_back({"dispatch_ns", ns});
+      const auto m = make(w, Shape{}, tuning), staged = make(sw, Shape{}, tuning);
+      ASSERT_TRUE(m->in.instance) << m->in.error;
+      ASSERT_TRUE(staged->in.instance) << staged->in.error;
+      const Unit& u = frame_unit(*m->in.instance);
+      EXPECT_EQ(u.recycling.views, 0u);
+      EXPECT_EQ(u.recycling.declined.find(kStall), std::string::npos) << u.recycling.declined;
+      EXPECT_NE(u.recycling.declined.find(": product "), std::string::npos) << u.recycling.declined;
+      EXPECT_NE(u.recycling.declined.find("waits on the work of product"), std::string::npos) << u.recycling.declined;
+      EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+      EXPECT_EQ(view_slots(u, *m->planned.plan).size(), 40u);
+      Model a, b;
+      a.execute(*m->in.instance, std::uint32_t(m->in.instance->units.size() - 1));
+      b.execute(*staged->in.instance, std::uint32_t(staged->in.instance->units.size() - 1));
+      ASSERT_FALSE(a.result.empty());
+      EXPECT_TRUE(a.result == b.result);
+    }
 }
 
 // Today's stand-in view writes its y10.v1 a band at a time (a Write of part 0 of 1 per band, never a whole Write): declared

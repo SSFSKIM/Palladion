@@ -2156,6 +2156,48 @@ class Build {
           if (writes_readback[i]) ++readback_writes[w];
         }
       }
+      // Recycling's last condition, on the order's dependencies: no use of a group's product may wait, through any chain
+      // of them, on the work of a later product of its group (a reader that reads a later step first, say), which L4's
+      // rule takes only after every use of this one. A group that breaks it declines here by name, so the rule never
+      // stalls the sort; the fallback below is a backstop.
+      {
+        std::map<std::size_t, std::vector<std::vector<std::size_t>>> uses_of;  // group -> per product: its passes
+        for (std::size_t i = 0; i < n; ++i)
+          for (const gpu::UseDecl& use : prog[i].uses)
+            if (auto m = member.find(use.slot); m != member.end()) {
+              auto& per = uses_of[m->second.first];
+              per.resize(rc.groups[m->second.first].products.size());
+              auto& mine = per[m->second.second];
+              if (mine.empty() || mine.back() != i) mine.push_back(i);
+            }
+        std::set<std::size_t> broken;
+        for (auto& [gi, per] : uses_of) {
+          Recycle::Group& gr = rc.groups[gi];
+          std::vector<std::int64_t> from(n, -1);  // per pass: the later product of the group whose work it waits on
+          std::vector<std::size_t> stack;
+          for (std::size_t k = gr.products.size(); k-- > 1 && !broken.count(gi);) {
+            for (std::size_t i = 0; i < n; ++i)
+              if (work_of_pass[i] == gr.producers[k] && from[i] < 0) from[i] = std::int64_t(k), stack.push_back(i);
+            while (!stack.empty()) {
+              const std::size_t x = stack.back();
+              stack.pop_back();
+              for (std::size_t y : succ[x])
+                if (from[y] < 0) from[y] = from[x], stack.push_back(y);
+            }
+            for (std::size_t i : per[k - 1]) {
+              if (from[i] < 0) continue;
+              const std::uint32_t q = gr.products[k - 1], later = gr.products[std::size_t(from[i])];
+              gr.declined.push_back("product " + std::to_string(q) + " of " + who(P.products[q].node) + ": its use by " +
+                                    prog[i].label + " waits on the work of product " + std::to_string(later) + " of " +
+                                    who(P.products[later].node) +
+                                    ", later in its group, so no order takes every use of it before that work");
+              broken.insert(gi);
+              break;
+            }
+          }
+        }
+        std::erase_if(member, [&](const auto& m) { return broken.count(m.second.first) != 0; });
+      }
       // L4's recycling rule (Recycling): a pass of a recycled product's work is taken only once every use of the group's
       // previous product has been (`gate`, that product; `touches`, per pass the recycled products it uses).
       std::vector<std::int64_t> gate(n, -1);
