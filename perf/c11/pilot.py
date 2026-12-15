@@ -28,7 +28,7 @@ def failure(folder, jobs):
         job = dict(index=len(jobs), arm="redraw")
         phase = "verified-original"
     logs = "\n".join(p.read_text(errors="replace") for p in root.glob("*.log"))
-    error = "process"
+    error = "verification" if (root/"verification-failed").exists() else "process"
     if re.search(r"MTL4CommandQueueErrorDomain[^\n]*?(?:Code=|error )1\b", logs):
         error = "metal-timeout-341"
     elif "backend error" in logs or "MTL4CommandQueueErrorDomain" in logs:

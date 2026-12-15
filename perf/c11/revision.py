@@ -162,7 +162,11 @@ def _take(folder, job, base_env, validate, *, ready=False):
                         times[phase] = time.monotonic_ns() - start
                 evidence.require(proc.returncode == 0, f"scene failed at {phase}")
                 if ready:
-                    video = delivery.verify(folder / phase)
+                    try:
+                        video = delivery.verify(folder / phase)
+                    except Exception:
+                        (folder/"verification-failed").touch()
+                        raise
                     verified_ns = time.monotonic_ns() - start
                     video["keys_sha256"] = evidence.digest([k for k, _ in video.pop("timeline")])
                     break

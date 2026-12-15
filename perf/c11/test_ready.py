@@ -48,6 +48,18 @@ def test_one_file_verified_before_teardown_with_both_clocks(tmp_path, monkeypatc
     assert receipt["stages"]["build_stages_s"] == [["solve", .1]]
 
 
+def test_extra_decode_failure_not_confused_with_launch_failure(tmp_path):
+    from perf.c11 import pilot
+    plan = evidence.make_plan(revision.spec("mini", "vertex_form", "master-1080p", verified=True))
+    (tmp_path/"0").mkdir()
+    folder = tmp_path/"ready"
+    folder.mkdir()
+    assert pilot.failure(tmp_path, plan["jobs"])["error"] == "process"
+    (folder/"verification-failed").touch()
+    report = pilot.failure(tmp_path, plan["jobs"])
+    assert report["phase"] == "verified-original" and report["error"] == "verification"
+
+
 def test_single_verified_original_is_not_a_fifth_file_in_the_paired_rate():
     plan = evidence.make_plan(revision.spec("mini", "vertex_form", "master-1080p", verified=True))
     original = video()
