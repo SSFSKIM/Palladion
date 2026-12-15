@@ -517,7 +517,20 @@ TEST(View3dRecord, NativePressureFitsTimestampStorageIncludingTheComposite) {
         const auto built = instantiate(ctx);
         ASSERT_TRUE(built.instance) << built.error;
         const auto& unit = built.instance->units.at(0);
-        U dispatches = 0, stamps = 0;
+        U dispatches = 0, stamps = 0, renders = 0, writers = 0;
+        for (const auto& site : unit.passes) {
+          if (site.kind != PassSite::Kind::Work) continue;
+          const auto& pass = built.instance->works[site.work].fragment->passes.at(site.tmpl);
+          if (pass.kind == gpu::PassKind::Render) ++renders;
+          if (pass.name != "tail args") continue;
+          ++writers;
+          // A measured lower limit on a provisional estimate, not a
+          // duration target or a substitute for the native envelope sweep.
+          if (cls == gpu::DeviceClass::AppleTile && draws == 64)
+            EXPECT_GE(site.estimate_ps, 9'959'000u) << "M2 Pro 64-sheet argument writer";
+        }
+        EXPECT_EQ(renders, 2u) << "a render split can spill attachments between encoders";
+        EXPECT_EQ(writers, 1u);
         for (const auto& p : unit.graph.passes) {
           if (p.kind == gpu::PassKind::Compute || p.kind == gpu::PassKind::Render) ++dispatches;
           if (p.kind == gpu::PassKind::Timestamp) ++stamps;

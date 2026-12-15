@@ -190,7 +190,9 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   resolve.cut = CutAxis{"rows", 1, std::nullopt};
   resolve.cost = Cost{fixed, 0, {{"pixels", pixel + 8 * visit}}};
   f.passes[Arguments].cut = CutAxis{"pages", 1, std::nullopt};
-  f.passes[Arguments].cost = Cost{fixed, pixel, {}};
+  // Provisional: the M2 Pro 4K × 64 pressure run (984a28be2) took
+  // 9.959 us for 22 pages, above the generic dispatch overhead.
+  f.passes[Arguments].cost = Cost{apple ? 16'000'000u : fixed, pixel, {}};
   f.passes[Tail].cost = Cost{fixed, 0, {{"peak page work ps", 1}}};
   // Raster is reported, never divided. Charge the same pixel envelope
   // plus the rounded whole Step3D per triangle (~1M triangles per step).
