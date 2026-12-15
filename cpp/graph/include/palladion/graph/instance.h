@@ -44,8 +44,8 @@
 //     InstanceContext::time_each_dispatch, a timestamp before and after each dispatch instead, and with the test-only
 //     InstanceContext::time_each_pass, before and after each pass template's consecutive dispatches. With the
 //     test-only InstanceContext::empty_bracket, two timestamps with nothing between open each unit.
-//     A segment ends after the last write of each judged point's
-//     readbacks (in a Producer unit, no later than its product's last write, so the product's last write lies in its
+//     A segment ends after the last write of each judged point's readbacks and its closing timestamp if adjacent
+//     (in a Producer unit, no later than its product's last write, so the product's last write lies in its
 //     last segment); lists follow `lists_per_frame` inside segments. On apple_tile no list starts inside a run of
 //     consecutive render passes on the same colour and depth targets: a list start inside one moves to the run's end,
 //     and so does a segment's end (the run's later passes then run before the verdict), refused by name where that
