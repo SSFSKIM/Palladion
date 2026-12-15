@@ -271,10 +271,12 @@ void sweep(bool timed) {
   const std::string run = run_id();
   const std::vector<check::NamedSpec> specs = overlay_calibration_specs(run, d->deviceClass());
   check::CalibrationArtifactWriter artifact;
+  std::string artifact_path;
   if (timed) {
     const char* a = std::getenv("PLD_OVERLAY2D_SWEEP_ARTIFACT");
     const char* dir = std::getenv("PALLADION_GPU_ARTIFACTS");
     const std::string path = a && *a ? a : dir && *dir ? std::string(dir) + "/n4-2d-sweep-points.txt" : "";
+    artifact_path = path;
     ASSERT_FALSE(path.empty()) << "the timed sitting writes its artifact: set PLD_OVERLAY2D_SWEEP_ARTIFACT";
     std::string e;
     ASSERT_TRUE(artifact.open(path, specs, &e)) << path << ": " << e;
@@ -437,6 +439,16 @@ void sweep(bool timed) {
   if (artifact.is_open()) {
     std::string e;
     EXPECT_TRUE(artifact.close(&e)) << "the artifact: " << e;
+    // It holds the judged points alone, as measured, in order: none of the warm-up's rounds (logged only).
+    const std::optional<check::CalibrationArtifact> back = check::read_calibration_artifact(artifact_path, &e);
+    ASSERT_TRUE(back) << artifact_path << ": " << e;
+    ASSERT_EQ(back->points.size(), points.size()) << "the artifact holds a point that is not a judged one (a warm-up round?)";
+    for (std::size_t j = 0; j < points.size(); ++j)
+      EXPECT_TRUE(back->points[j].shape == points[j].shape && back->points[j].pass == points[j].pass &&
+                  back->points[j].chunks == points[j].chunks && back->points[j].samples_ns == points[j].samples_ns)
+          << "artifact point " << j << " (" << back->points[j].shape << ") is not judged point " << j;
+    std::printf("{\"calibrate\": \"artifact_points\", \"points\": %zu, \"judged\": %zu, \"warm_up_rounds\": %zu}\n",
+                back->points.size(), points.size(), warm_rounds);
   }
   ASSERT_GT(one_dispatch_k1, 0u) << "no K = 1 run recording one dispatch: the single check has nothing to read";
   ASSERT_GT(two_dispatch_k1, 0u) << "no mixed frame whole (K = 1, two dispatches)";
