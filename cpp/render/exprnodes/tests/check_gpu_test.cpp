@@ -125,9 +125,21 @@ class Oracle {
   std::unique_ptr<expr::Prepass> pp_[2];
 };
 
+// The oracle lives from its first use to the end of RUN_ALL_TESTS, released by a global environment: never by static
+// destruction, which runs after a Vulkan validation layer's own statics are gone (a cpp/rhi device destroyed there
+// aborted the process at exit on KosmicKrisp).
+std::unique_ptr<Oracle> g_oracle;
+bool g_oracle_tried = false;
+
+struct ReleaseTheOracle : ::testing::Environment {
+  void TearDown() override { g_oracle.reset(); }
+};
+[[maybe_unused]] ::testing::Environment* const g_release_the_oracle =
+    ::testing::AddGlobalTestEnvironment(new ReleaseTheOracle);
+
 Oracle* oracle() {
-  static std::unique_ptr<Oracle> o;
-  static bool tried = false;
+  std::unique_ptr<Oracle>& o = g_oracle;
+  bool& tried = g_oracle_tried;
   if (!tried) {
     tried = true;
     // The reference is today's Prepass on the same physical device, always: there is no other (no determinism
