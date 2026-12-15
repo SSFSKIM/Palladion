@@ -1252,6 +1252,45 @@ TEST(RecycleDeclined, ACopySourceOnVulkanDeclinesByNameBeforeAnythingChanges) {
   }
 }
 
+// Warm: the views read from the store (an earlier frame published them), so no unit holds a view's work. A plan that
+// marks a product recyclable is refused with `timed` all the same, typed Defect: the refusal reads the plan, not the
+// resolver's answers.
+TEST(RecycleDeclined, TimedIsRefusedWarmToo) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    SCOPED_TRACE(gpu::className(cls));
+    RWorld w(cls, Options{});
+    const Graph g = frame(*w.snap, Shape{});
+    const ResolvedPreset cold = w.preset({}, 8), timed = w.preset({{"timed", 1}}, 8);
+    const Planned pc = plan_of(g, cold, w.r), pt = plan_of(g, timed, w.r);
+    ASSERT_TRUE(pc.plan && pt.plan);
+    FixedResolver res(w.td->device(), Answer::Publish);
+    InstanceContext x;
+    x.graph = &g;
+    x.registry = w.snap;
+    x.pipelines = w.warmed;
+    x.device = &w.td->device();
+    x.resolver = &res;
+    x.canonical = &pc.canonical;
+    x.plan = pc.plan.get();
+    x.preset = &cold;
+    const Instantiated published = instantiate(x);
+    ASSERT_TRUE(published.instance) << published.error;
+    Runner run(*w.td);
+    std::string e;
+    ASSERT_FALSE(run.run(*published.instance, x, &e).empty()) << e;
+    run.release();
+    res.answer = Answer::Read;
+    x.canonical = &pt.canonical;
+    x.plan = pt.plan.get();
+    x.preset = &timed;
+    const Instantiated warm = instantiate(x);
+    EXPECT_FALSE(warm.instance) << "a marked plan accepted with timed, warm";
+    ASSERT_TRUE(warm.refusal);
+    EXPECT_EQ(warm.refusal->kind, Refusal::Kind::Defect);
+    EXPECT_NE(warm.error.find("`timed`"), std::string::npos) << warm.error;
+  }
+}
+
 // Today's stand-in view writes its y10.v1 a band at a time (a Write of part 0 of 1 per band, never a whole Write): declared
 // recyclable, it declines by name and is staged as before.
 TEST(RecycleDeclined, AViewWhoseFirstWriteIsAPartDeclinesByName) {

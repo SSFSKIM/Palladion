@@ -413,6 +413,16 @@ class Build {
     cls_ = pc.device_class;
     lists_ = std::max<std::uint64_t>(1, pc.tuning_value("lists_per_frame", 1));
     timed_ = pc.tuning_value("timed") != 0;
+    // `timed` orders every unit by program order, which bypasses L4's recycling rule: a plan that marks a product
+    // recyclable is refused with it, whatever the resolver answers (a cached product has no producer here).
+    if (timed_)
+      for (std::uint32_t q = 0; q < P.products.size(); ++q)
+        if (P.products[q].recyclable) {
+          refusal_ = Refusal{Refusal::Kind::Defect, P.products[q].node};
+          return fail("recycle: product " + std::to_string(q) + " of " + who(P.products[q].node) +
+                      " is declared recyclable (Fragment::recyclable), and tuning `timed` orders the unit by program "
+                      "order, which no recycled group may take (L4): refused, never staged in its place");
+        }
     no_reuse_ = pc.tuning_value("no_reuse") != 0;
     limit_ = pc.tuning_value("slot_bytes_limit");
     dispatch_ = pc.tuning_value("dispatch_limit");
@@ -1701,7 +1711,7 @@ class Build {
 
   /// The groups of the products the unit's works declare recyclable, and why each one that cannot be recycled is not,
   /// from what is known before the passes are emitted (the runs settled): the conditions on the products, their reader
-  /// and the runs. The passes are checked once emitted (recycle_passes). `timed` with a declared product is refused.
+  /// and the runs. The passes are checked once emitted. (`timed` with a marked product was refused in run().)
   std::string recycle_groups(const Unit& u, Recycle& rc) {
     const Plan& P = *ctx_.plan;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> declared;  // (product, its work)
@@ -1712,13 +1722,6 @@ class Build {
         if (P.products[*P.nodes[v].main].recyclable) declared.push_back({*P.nodes[v].main, w});
     }
     if (declared.empty()) return {};
-    if (timed_) {
-      const std::uint32_t q = declared.front().first;
-      return refuse(Refusal::Kind::Defect, P.products[q].node,
-                    "recycle: product " + std::to_string(q) + " of " + who(P.products[q].node) +
-                        " is declared recyclable (Fragment::recyclable), and tuning `timed` orders the unit by program "
-                        "order, which no recycled group may take (L4): refused, never staged in its place");
-    }
     std::map<std::pair<std::uint32_t, std::uint32_t>, std::size_t> at;  // (reader, port) -> group
     for (const auto& [q, w] : declared) {
       const PlanProduct& pp = P.products[q];
