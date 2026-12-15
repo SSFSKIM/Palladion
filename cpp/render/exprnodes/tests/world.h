@@ -10,6 +10,7 @@
 #include <functional>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -260,7 +261,10 @@ struct FrameSetup {
       const StreamsLayout l = streams_layout(v.u, v.v, v.leaf_steps);
       layouts.push_back(l);
       const graph::NodeRef e = b.add(kKind, n.params);
-      caps.push_back(b.add(kCapture, {graph::Value::u32(std::uint32_t(l.bytes()))}, {{graph::Input::of(e)}}));
+      // At least 4 bytes, as the node's own placeholder for a node it refuses in sizes: the capture must not be the
+      // first refusal.
+      caps.push_back(b.add(kCapture, {graph::Value::u32(std::uint32_t(std::max<std::uint64_t>(4, l.bytes())))},
+                           {{graph::Input::of(e)}}));
     }
     std::vector<graph::Input> list;
     for (graph::NodeRef c : caps) list.push_back(graph::Input::of(c));

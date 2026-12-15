@@ -28,7 +28,8 @@ Coefficients coefficients(gpu::DeviceClass, Evaluator ev) {
   //     derivative stream, which the node does not write), about doubled;
   //   per sample-operation: the evaluate rows less fixed and unit, over samples times the evaluator's operations a
   //     sample (Tape: the instructions the tape runs, tape_operations; Kernel: operations_of, state moves and loop
-  //     control included), the largest over every expression, at least doubled (provisional_test prints the need);
+  //     control included), the largest over every expression, at least doubled (provisional_test prints the need:
+  //     Tape 150.3 ps and Kernel 1.24 ps under these counts at 8f43426cb; Tape 320, Kernel 10);
   //   per seam word scanned (the flags pass's seam copy, kSeamScan): no row isolates it; the 2^20-sample flags rows
   //     (0.063 ms at most) hold 2,048 copy threads each reading 32 seam words, so a read costs at most 0.96 ns even if
   //     the whole pass were the scan; 2 ns.
@@ -41,7 +42,7 @@ Coefficients coefficients(gpu::DeviceClass, Evaluator ev) {
   c.group_ps[int(Pass::Evaluate)] = 24'000;
   c.group_ps[int(Pass::Fixup)] = 16'000;
   c.group_ps[int(Pass::Flags)] = 8'000;
-  c.operation_ps = ev == Evaluator::Tape ? 700 : 10;
+  c.operation_ps = ev == Evaluator::Tape ? 320 : 10;
   c.scan_ps = 2'000;
   c.provenance = Coefficients::Provenance::Provisional;  // N3's Cost::provenance: no sweep has calibrated it
   return c;

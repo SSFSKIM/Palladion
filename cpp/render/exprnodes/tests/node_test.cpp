@@ -303,7 +303,7 @@ TEST(ExprNode, ItsRefusalsAreByName) {
     c.leaves.clear();
     World x({c});
     const std::string e = refusal(x.d, x);
-    EXPECT_NE(e.find("leaf_steps is 0, outside 1 to 65535"), std::string::npos) << e;
+    EXPECT_NE(e.find("leaf_steps is 0, outside 1 to abi.h's 65535"), std::string::npos) << e;
   }
   {
     SurfaceCase c = orders[0];
@@ -311,7 +311,7 @@ TEST(ExprNode, ItsRefusalsAreByName) {
     c.leaves = leaves_at(leaf_count_of(c), std::vector<float>(65536, 0.25f));
     World x({c});
     const std::string e = refusal(x.d, x);
-    EXPECT_NE(e.find("leaf_steps is 65536, outside 1 to 65535"), std::string::npos) << e;
+    EXPECT_NE(e.find("leaf_steps is 65536, outside 1 to abi.h's 65535"), std::string::npos) << e;
   }
   // A product past slot_bytes_limit.
   {
