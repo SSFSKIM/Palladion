@@ -7,6 +7,7 @@
 #include <iostream>
 #include <blake3.h>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 #include "palladion/perf/pdl.h"
@@ -20,47 +21,78 @@ void require(bool ok, const char* why) {
   if (!ok) throw std::runtime_error(why);
 }
 
-template<int W, int H>
+template<int W, int H, int Side = 1>
 struct History {
   using Tile = std::array<U, W * H>;
-  static constexpr U solid = 0xff000000u;  // alpha is always opaque at this sink
+  using Page = std::array<U, Side * Side>;
+  static constexpr U solid = 0xff000000u;
   int width, height;
   A budget;
   std::vector<Image> frames;
   std::deque<Tile> pool;
-  A references() const { return A((width + W - 1) / W) * ((height + H - 1) / H); }
-  A bytes() const { return references() * sizeof(U) * frames.size() + pool.size() * sizeof(Tile); }
+  std::deque<Page> pages;
 
+  History(int w, int h, A limit) : width(w), height(h), budget(limit) {}
+  A roots() const { return A((width + W * Side - 1) / (W * Side)) * ((height + H * Side - 1) / (H * Side)); }
+  A maps() const { return roots() * sizeof(U) * frames.size() + pages.size() * sizeof(Page); }
+  A bytes() const { return maps() + pool.size() * sizeof(Tile); }
+
+  template<class Visit>
+  void visit(size_t index, Visit fn) const {
+    const int cols = (width + W * Side - 1) / (W * Side);
+    const int x0 = int(index % cols) * W * Side, y0 = int(index / cols) * H * Side;
+    for (int y = 0; y < Side && y0 + H * y < height; ++y)
+      for (int x = 0; x < Side && x0 + W * x < width; ++x)
+        fn(y * Side + x, x0 + W * x, y0 + H * y);
+  }
+  const Page& page(U ref, Page& scratch) const {
+    if constexpr (Side == 1) {
+      scratch[0] = ref;
+      return scratch;
+    } else {
+      return pages.at(ref);
+    }
+  }
   bool save(const Image& image) {
     require(image.size() == A(width) * height, "changed extent");
-    const A maps = references() * sizeof(U) * (frames.size() + 1);
-    if (maps + pool.size() * sizeof(Tile) > budget) return false;
-    const auto start = pool.size();
-    Image table;
-    table.reserve(references());
-    for (int y = 0; y < height; y += H) for (int x = 0; x < width; x += W) {
-      const U first = image[A(y) * width + x];
-      Tile tile;
-      tile.fill(first);  // the clipped region cannot make a solid edge tile non-solid
-      for (int dy = 0; dy < std::min(H, height - y); ++dy)
-        std::copy_n(&image[A(y + dy) * width + x], std::min(W, width - x), tile.data() + dy * W);
-      if ((first & solid) == solid && std::ranges::all_of(tile, [first](U a) { return a == first; })) {
-        table.push_back(first);
-        continue;
-      }
-      if (!frames.empty()) {
-        const U old = frames.back()[table.size()];
-        if (old < solid && pool.at(old) == tile) {
-          table.push_back(old);
-          continue;
+    const auto start = pool.size(), page_start = pages.size();
+    const A header = roots() * sizeof(U);
+    if (bytes() + header > budget) return false;
+    Image table(roots());
+    for (size_t p = 0; p < table.size(); ++p) {
+      Page next{}, scratch{};
+      const Page* old = frames.empty() ? nullptr : &page(frames.back()[p], scratch);
+      visit(p, [&](int j, int x, int y) {
+        const U first = image[A(y) * width + x];
+        Tile tile;
+        tile.fill(first);
+        for (int dy = 0; dy < std::min(H, height - y); ++dy)
+          std::copy_n(&image[A(y + dy) * width + x], std::min(W, width - x), tile.data() + dy * W);
+        if (first >= solid && std::ranges::all_of(tile, [first](U a) { return a == first; })) {
+          next[j] = first;
+        } else if (old && (*old)[j] < solid && pool.at((*old)[j]) == tile) {
+          next[j] = (*old)[j];
+        } else {
+          require(pool.size() < solid, "tile index exhausted");
+          next[j] = U(pool.size());
+          pool.push_back(tile);
         }
+      });
+      if constexpr (Side == 1) {
+        table[p] = next[0];
+      } else if (old && *old == next) {
+        table[p] = frames.back()[p];
+      } else {
+        require(pages.size() < UINT32_MAX, "page index exhausted");
+        table[p] = U(pages.size());
+        pages.push_back(next);
       }
-      if (pool.size() >= solid || maps + (pool.size() + 1) * sizeof(Tile) > budget) {
+      // A private page of staging is not a retained allocation.
+      if (bytes() + header > budget) {
         pool.resize(start);
+        pages.resize(page_start);
         return false;
       }
-      table.push_back(U(pool.size()));
-      pool.push_back(tile);
     }
     frames.push_back(std::move(table));
     return true;
@@ -68,15 +100,18 @@ struct History {
   Image get(U frame) const {
     const auto& table = frames.at(frame);
     Image result(A(width) * height);
-    size_t n = 0;
-    for (int y = 0; y < height; y += H) for (int x = 0; x < width; x += W) {
-      const auto ref = table.at(n++);
-      for (int dy = 0; dy < std::min(H, height - y); ++dy) {
-        auto* dst = &result[A(y + dy) * width + x];
-        const int count = std::min(W, width - x);
-        if (ref >= solid) std::fill_n(dst, count, ref);
-        else std::copy_n(pool.at(ref).data() + dy * W, count, dst);
-      }
+    for (size_t p = 0; p < table.size(); ++p) {
+      Page scratch;
+      const auto& entries = page(table[p], scratch);
+      visit(p, [&](int j, int x, int y) {
+        const auto ref = entries[j];
+        for (int dy = 0; dy < std::min(H, height - y); ++dy) {
+          auto* dst = &result[A(y + dy) * width + x];
+          const int count = std::min(W, width - x);
+          if (ref >= solid) std::fill_n(dst, count, ref);
+          else std::copy_n(pool.at(ref).data() + dy * W, count, dst);
+        }
+      });
     }
     return result;
   }
@@ -93,7 +128,7 @@ void controls() {
   // Each frame pays its own six references. Two distinct nonuniform
   // tiles fit; one more does not. A failed insertion must change nothing.
   constexpr A limit = 4 * (4 * 6 + 2 * 16 * 8);
-  History<16, 8> hst{w, h, limit, {}, {}};
+  History<16, 8> hst{w, h, limit};
   require(hst.save(a) && hst.save(b), "two sparse pictures should fit");
   const A before = hst.bytes();
   require(!hst.save(c) && hst.bytes() == before, "a full history keeps no partial edit");
@@ -102,8 +137,18 @@ void controls() {
   require(hst.save(clear) && hst.bytes() == limit, "solid colour needs only a table");
   require(hst.get(3) == clear && hst.get(1) == b && hst.get(0) == a && hst.get(2) == b,
           "random access after edits or eviction refusal");
-  History<16,8> one{w, h, 4 * (6 + 16 * 8), {}, {}};
+  History<16,8> one{w, h, 4 * (6 + 16 * 8)};
   require(!one.save(b) && !one.bytes() && one.save(a) && one.get(0) == a, "partial allocation was not rolled back");
+  // Two 64x64 pages. A second version can afford another root but
+  // not space for a second copy of the unchanged first page.
+  constexpr A cap = 4 * (2 * 2 + 2 * 64 + 64);
+  History<8, 8, 8> paged{65, 64, cap};
+  Image x(65 * 64, 0xff000000u);
+  x[0] ^= 1;
+  require(paged.save(x) && paged.save(x), "unchanged page repeated");
+  Image y = x;
+  y.back() ^= 1;
+  require(!paged.save(y) && paged.get(1) == x, "failed paged edit changed old image");
   std::cout << "ragged, budget, random access exact\n";
 }
 
@@ -121,15 +166,16 @@ Image pack(const palladion::render::tier0::Overlay& layer, std::array<float, 4> 
   return packed;
 }
 
+template<int Side>
 void measure(const char* path) {
   using namespace palladion;
   using namespace render::tier0;
   const auto scene = perf::pdl::read(path);
   const int w = perf::pdl::frame_width(scene, 1), h = perf::pdl::frame_height(scene, 1);
   constexpr A budget = 256ull << 20;
-  History<8,8> small{w,h,budget,{},{}};
-  History<16,8> medium{w,h,budget,{},{}};
-  History<32,16> large{w,h,budget,{},{}};
+  History<Side == 1 ? 8 : 4, Side == 1 ? 8 : 4, Side> small{w,h,budget};
+  History<Side == 1 ? 16 : 8, 8, Side> medium{w,h,budget};
+  History<Side == 1 ? 32 : 16, Side == 1 ? 16 : 8, Side> large{w,h,budget};
   ThreadPool pool(1);
   StripBuilder builder(pool);
   StripBuffer strips;
@@ -162,17 +208,21 @@ void measure(const char* path) {
     const U n = U(history.frames.size());
     for (U i = n; i > 0; --i)
       require(digest(history.get(i-1)) == digests[i-1], "earlier version changed");
-    std::cout << path << " " << w << "x" << h << " tile=" << shape << " exact=" << n << "/" << scene.frame_count
+    std::cout << path << " " << w << "x" << h << " page_side=" << Side << " tile=" << shape << " exact=" << n << "/" << scene.frame_count
               << " raw=" << 4ull * w * h * n << " retained=" << history.bytes()
-              << " maps=" << history.references() * 4 * n << " payload_tiles=" << history.pool.size() << std::endl;
+              << " maps=" << history.maps() << " payload_tiles=" << history.pool.size() << std::endl;
   };
-  report(small, "8x8");
-  report(medium, "16x8");
-  report(large, "32x16");
+  report(small, Side == 1 ? "8x8" : "4x4");
+  report(medium, Side == 1 ? "16x8" : "8x8");
+  report(large, Side == 1 ? "32x16" : "16x8");
 }
 
 }  // namespace
 int main(int argc, char** argv) try {
   controls();
-  for (int j = 1; j < argc; ++j) measure(argv[j]);
+  const bool flat = argc > 1 && std::string_view(argv[1]) == "--flat";
+  for (int j = flat ? 2 : 1; j < argc; ++j) {
+    if (flat) measure<1>(argv[j]);
+    else measure<8>(argv[j]);
+  }
 } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
