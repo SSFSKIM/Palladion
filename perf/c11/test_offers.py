@@ -1,4 +1,5 @@
 """Exercise real client concurrency and the reader without starting a daemon."""
+import copy
 import threading
 import time
 
@@ -80,6 +81,72 @@ def test_cancellation_before_arrival_and_an_unexpected_client_failure():
 
     with pytest.raises(RuntimeError, match="backend fault"):
         offers.drive([request], edit=fault)
+
+
+def timeout_trial():
+    request = dict(request_id="a", kind="pick", scheduled_ns=0, deadline_ns=10)
+    job = dict(case=dict(requests=[request], frames=1), trial_order=interaction.order(0))
+    captures = []
+    for zero, phase in zip((100, 200, 300), job["trial_order"]):
+        receipt = dict(clock="CLOCK_MONOTONIC", origin_ns=zero, workers=4, requests=[], edits=[])
+        events = []
+        if phase != "edits_only":
+            frame = dict(position=0, scheduled_ns=zero, admitted_ns=zero, gpu_done_ns=None, delivered_ns=zero+30)
+            receipt.update(master=dict(drained=True, positions=[frame]), end_ns=40)
+        if phase != "master_only":
+            receipt["requests"] = [request]
+            receipt["edits"] = [dict(request_id="a", sent_ns=1, end_ns=10, useful_ns=None,
+                                     outcome="timeout", cause="deadline")]
+            events.append(dict(request_id="a", job=1, arrival_ns=zero+2, admitted_ns=zero+12,
+                               first_frame_ns=zero+15, backlog_bound_ns=50))
+        captures.append((receipt, events))
+    return job, captures
+
+
+def test_timeout_while_queued_preserves_client_latency_not_later_daemon_work():
+    job, captures = timeout_trial()
+    captures[1][1][0]["arrival_ns"] = 211  # The idle request timed out even before arrival.
+    raw = copy.deepcopy(captures)
+    trace = offers.project(job, captures)
+    out = interaction.summarize([dict(job, interaction=trace, wall_ns=40)])
+    pick = out["together"]["pick"]
+    assert pick["outcomes"] == {"timeout": 1} and pick["terminal_ns"]["p50"] == 10
+    assert pick["arrived_during_master"] == 1 and pick["admitted_during_master"] == 0
+    assert pick["queue_ns"]["n"] == pick["first_frame_ns"]["n"] == 0
+    assert pick["backlog_bound_ns"]["p50"] == 50
+    idle, = trace["edits_only"]
+    assert idle["arrival_ns"] is idle["job"] is idle["backlog_bound_ns"] is None
+    assert captures == raw
+
+
+def test_client_end_includes_equal_stamps_but_never_repairs_a_false_success():
+    job, captures = timeout_trial()
+    captures[2][1][0]["admitted_ns"] = 310
+    trace = offers.project(job, captures)
+    event, = trace["together"]["edits"]
+    assert event["admitted_ns"] == 10 and event["first_frame_ns"] is None
+    captures[2][0]["edits"][0].update(outcome="ok", cause=None, useful_ns=10)
+    trace = offers.project(job, captures)
+    assert trace["together"]["edits"][0]["first_frame_ns"] == 15
+    with pytest.raises(ValueError):
+        interaction.summarize([dict(job, interaction=trace, wall_ns=40)])
+
+
+def test_missing_receipts_cannot_turn_an_offered_trial_into_master_only():
+    job, captures = timeout_trial()
+    captures[0][0]["requests"] = job["case"]["requests"]
+    with pytest.raises(ValueError):
+        offers.project(job, captures)
+
+
+@pytest.mark.parametrize("ids", [[], ["a", "a"], ["other"]])
+def test_projection_requires_one_client_receipt_per_offered_id(ids):
+    job, captures = timeout_trial()
+    receipt, events = captures[1]
+    events.clear()  # A timeout before arrival needs no loop event.
+    receipt["edits"] = [dict(receipt["edits"][0], request_id=key) for key in ids]
+    with pytest.raises(ValueError):
+        offers.project(job, captures)
 
 
 def test_triplet_binds_launch_workers_and_time_origin_before_projection():

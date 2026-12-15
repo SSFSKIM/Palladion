@@ -70,6 +70,10 @@ def drive(requests, *, master=None, edit=None, workers=4):
 def join(receipt, events):
     """Project the loop adapter's absolute stamps into the trial clock. Keep durations unchanged."""
     zero = receipt["origin_ns"]
+    offered = {r["request_id"] for r in receipt["requests"]}
+    if (len(offered) != len(receipt["requests"]) or len(offered) != len(receipt["edits"])
+            or offered != {e["request_id"] for e in receipt["edits"]}):
+        raise ValueError("missing, extra or duplicate client receipt")
     by_id = {e["request_id"]: e for e in events}
     if len(by_id) != len(events):
         raise ValueError("duplicate request in loop record")
@@ -93,6 +97,11 @@ def join(receipt, events):
                        backlog_bound_ns=event["backlog_bound_ns"] if event else None)
             for key in ("arrival_ns", "admitted_ns", "first_frame_ns"):
                 row[key] = event[key]-zero if event and event[key] is not None else None
+                # The daemon can keep working after a timeout or cancellation.
+                if client["outcome"] != "ok" and row[key] is not None and row[key] > client["end_ns"]:
+                    row[key] = None
+                    if key == "arrival_ns":
+                        row["job"] = row["backlog_bound_ns"] = None
             out["edits"].append(row)
     if by_id:
         raise ValueError("unexpected request in loop record")
