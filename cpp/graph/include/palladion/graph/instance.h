@@ -102,6 +102,7 @@
 #include <span>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "palladion/graph/exec.h"
@@ -368,6 +369,10 @@ struct UsePart {
   /// Inside a run (L8): the rows [row0, row1) of the slot's `rows` this use reads or writes; `rows` 0: not by rows. A
   /// read by rows follows writes that cover those rows; writes by rows that together cover every row are a whole write.
   std::uint32_t row0 = 0, row1 = 0, rows = 0;
+  /// A pass's further writes of other parts of the slot, coalesced into this one use, each {part, parts} in the order
+  /// the pass declares them. A coalesced use is whole only when one of its uses was whole or the parts it writes cover
+  /// the slot (every part of one count); else it is these parts, which L5.parts counts and scratch reuse never takes.
+  std::vector<std::pair<std::uint16_t, std::uint16_t>> more;
 };
 
 /// A run of regional nodes as a unit takes it (L8): its stages, the plan's run, the band height and the lags. Band j is
