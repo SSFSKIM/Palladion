@@ -62,6 +62,7 @@ struct Result : frame::CpuFrame {
   regions::ProducerCounts work;
   U attempts = 0, fitted = 0, views = 0;
   A initial_bytes = 0, charge = 0;
+  A pages = 0, active_pages = 0;
   std::array<A, 6> demand{};  // maxima of accepted views only
   std::array<std::array<A, 6>, steps> accepted{};
   CapacityId node_pool;
@@ -380,6 +381,7 @@ struct Cycle {
   std::array<A, 6>* previous = nullptr;
   U position = UINT32_MAX;  // finite only in the first-encounter comparison
   U horizon = 1;
+  bool capacity_only = false;
 };
 
 A node_capacity(const Work& w) {
@@ -1055,7 +1057,7 @@ void check_learning(gpu::Device& d, gpu::trace::TraceDevice* trace) {
 // Serial GPU execution with deliberately delayed feedback. A frame
 // writes its own arm's forecast for i+4, never the following three
 // reservations. This measures replay work, not concurrent throughput.
-void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first) {
+void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first, bool capacity_only = false) {
   const perf::w3d::Workload workload({.frames = 317});
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
   TestStore cache(d);
@@ -1067,7 +1069,7 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first) {
     A attempts = 0, recorded = 0, retried = 0, triangles = 0, peak = 0, first_bytes = 0;
   };
   std::array<Arm, 4> arms;
-  const U frames = trace ? 8 : 100;
+  const U frames = trace ? 8 : capacity_only ? 16 : 100;
   for (U i = 0; i < frames; ++i) {
     SCOPED_TRACE(i);
     ir::Diagnostics diagnostics;
@@ -1087,7 +1089,22 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first) {
       ASSERT_EQ(slot.size() == 0, cold);
       ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, actual,
           Fold::Swept, Arithmetic::Pinned, false, false,
-          {recycle, UINT32_MAX, &slot, &arm.previous, i, aware ? feedback_lag : 1u}));
+          {recycle, UINT32_MAX, &slot, &arm.previous, i, aware ? feedback_lag : 1u, capacity_only}));
+      if (capacity_only) {
+        ASSERT_TRUE(actual.linear.empty() && actual.rgba8.empty());
+        ASSERT_EQ(actual.width, trace ? width : 3840u);
+        ASSERT_EQ(actual.height, trace ? height : 2160u);
+        ASSERT_EQ(actual.entity.size(), actual.width * actual.height);
+        ASSERT_GT(actual.active_pages, 0u);
+        ASSERT_GE(actual.pages, actual.active_pages);
+        if (trace && i == 0) {
+          // Step 0 has a medium tail even on the first attempt. Its
+          // replay is charged only for the schedule that restarts.
+          const U small_pages = d.deviceClass() == gpu::DeviceClass::AppleTile ? 2 : 1;
+          ASSERT_EQ(actual.active_pages, 1u + U(recycle) + small_pages);
+          ASSERT_GT(actual.pages, actual.active_pages);
+        }
+      }
       ASSERT_EQ(d.errorCount(), 0u);
       ASSERT_EQ(actual.fitted, 255u);
       ASSERT_GE(actual.work.view_triangles, 1u);
@@ -1111,7 +1128,11 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first) {
       std::cout << "\n";
     }
     for (U j = 1; j < arms.size(); ++j) {
-      if (!trace) ASSERT_NO_FATAL_FAILURE(exact(results[0], results[j]));
+      if (capacity_only) {
+        ASSERT_EQ(results[0].entity, results[j].entity);
+      } else if (!trace) {
+        ASSERT_NO_FATAL_FAILURE(exact(results[0], results[j]));
+      }
       ASSERT_EQ(results[0].demand, results[j].demand);
       ASSERT_EQ(results[0].accepted, results[j].accepted);
     }
@@ -1147,6 +1168,13 @@ void check_forecast(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   // Judge the untouched phase before the one used to evaluate lag.
   ASSERT_NO_FATAL_FAILURE(forecast_phase(d, trace, 217));
   ASSERT_NO_FATAL_FAILURE(forecast_phase(d, trace, 117));
+}
+
+// A scale and capacity probe, not an output rate. Keep the picture on
+// device. Compare opening IDs and all reports across the four arms.
+// 195–210 includes a burst of pressure at 320px; not an unseen sample.
+void check_capacity(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  ASSERT_NO_FATAL_FAILURE(forecast_phase(d, trace, 195, true));
 }
 
 using Control = void (*)(gpu::Device&, gpu::trace::TraceDevice*);
@@ -1201,6 +1229,8 @@ TEST(ViewControlTrace, LearnedViews) { traced(check_learning); }
 TEST(ViewControl, LearnedViews) { validated(check_learning); }
 TEST(ViewControlTrace, ForecastViews) { traced(check_forecast); }
 TEST(ViewControl, ForecastViews) { validated(check_forecast); }
+TEST(ViewControlTrace, CapacityViews) { traced(check_capacity); }
+TEST(ViewControl, CapacityViews) { validated(check_capacity); }
 
 TEST(ViewControl, FourMoversWithFixedCameraAndCards) {
   ASSERT_TRUE(tk::executor() == "metal" || tk::executor() == "vulkan");
