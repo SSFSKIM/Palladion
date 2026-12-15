@@ -57,19 +57,23 @@ def _inputs(path):
 def catalog(names):
     evidence.require(names and len(names) == len(set(names)) and all(n in SHOTS for n in names),
                      "need distinct library shots")
-    shots = []
+    shots, gaps = [], {}
     for name in names:
         family, project, asset, frames, fps, features, edit_name, old, new = SHOTS[name]
         source = "examples" if project == "examples" else "perf/c11/library"
         script = ROOT/source/name/"scene.py"
-        evidence.require(script.read_text().count(old) == 1, f"stale edit: {name}")
-        hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in _inputs(script)}
+        try:
+            evidence.require(script.read_text().count(old) == 1, f"stale edit: {name}")
+            hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in _inputs(script)}
+        except (OSError, ValueError) as exc:
+            gaps[name] = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+            continue
         shots.append(dict(name=name, family=family, project=project, asset_family=asset,
                           features=features.split(), frames=frames, fps=fps, script=str(script.relative_to(ROOT)),
                           inputs=hashes, input_sha256=evidence.digest(hashes), edit=edit_name,
                           edit_sha256=evidence.digest([hashes, old, new]), visual_match=None))
     counts = Counter(r["family"] for r in shots)
-    return dict(shots=shots, projects=len({r["project"] for r in shots}),
+    return dict(shots=shots, gaps=gaps, projects=len({r["project"] for r in shots}),
                 asset_families=len({r["asset_family"] for r in shots}), by_family=counts,
                 positions=sum(r["frames"] for r in shots), missing_families=[f for f in FAMILIES if not counts[f]])
 
@@ -157,7 +161,7 @@ if __name__ == "__main__":
     parser.add_argument("--edits", action="store_true", help="also build revisions (implies --check)")
     args = parser.parse_args()
     data = catalog(args.names or list(SHOTS))
-    data.update(provenance="CPU inputs only; no rendering, visual match or delivery timing", gaps={})
+    data.update(provenance="CPU inputs only; no rendering, visual match or delivery timing")
     if args.check or args.edits:
         for shot in data["shots"]:
             try:

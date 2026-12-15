@@ -20,6 +20,19 @@ def test_variants_do_not_inflate_project_or_asset_family_coverage():
         suite.catalog(["../../examples"])
 
 
+def test_stale_input_is_a_gap_without_erasing_other_shots(tmp_path, monkeypatch):
+    from perf.c11 import suite
+    monkeypatch.setattr(suite, "ROOT", tmp_path)
+    for name, script in (("expr_surface", "stale"), ("vertex_form", "set_value(-1.9)")):
+        folder = tmp_path / "examples" / name
+        folder.mkdir(parents=True)
+        (folder / "scene.py").write_text(script)
+    result = suite.catalog(["expr_surface", "camera_pixels", "vertex_form"])
+    assert set(result["gaps"]) == {"expr_surface", "camera_pixels"}
+    assert [s["name"] for s in result["shots"]] == ["vertex_form"]
+    assert result["positions"] == 522
+
+
 def test_one_revision_changes_only_the_private_script(tmp_path):
     from perf.c11 import suite
     shot, = suite.catalog(["foundation_seams"])["shots"]
