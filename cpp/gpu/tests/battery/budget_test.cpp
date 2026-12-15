@@ -3,7 +3,7 @@
 // at submission, at the default budget; a frame beyond it waiting and admitted when memory returns; a steady loop making
 // and freeing no memory after its warm-up; the pool's held memory falling to its bound after the loop; two frames that
 // fill a budget and both ask to grow; the layer's figures of what it charges (Device::frameCharge, growCharge,
-// stagingCharge) equal what admission, growth and staging charge.
+// stagingCharge) equal what admission, growth and staging charge; a growth for a graph exact in its placement.
 #include "flow.h"
 
 #include <algorithm>
@@ -672,6 +672,67 @@ TEST(Budget, AStagedCopyChargesTheResidentBudgetItsStagingCharge) {
         st.reset();
         EXPECT_EQ(d->residentBudget().used(), before) << bytes;
     }
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// ---- Growth for placement (gpu.h, Frame::shortfall and Frame::grow(graph)) ------------------------------------------
+
+// The frame loop's case, at the device's own footprints and alignments: a frame whose scratch chunk has room, a graph
+// that also needs a texture and a readback past 1 MiB (two kinds short at once), and a budget held full by another
+// frame. By the byte total the scratch fits; by placement the frame is short two new chunks. Its growth for the graph
+// waits, is granted at its shortfall as the other frame goes, and the graph then places with no record-time charge: the
+// frame is charged its frameCharge plus its grant.
+TEST(Budget, AGrowthForAGraphIsExactInPlacement) {
+    PLD_GPU_OPEN(d, budgetOptions());
+    Builder bl;
+    const uint32_t S = bl.scratch(64 * kKiB);
+    const uint32_t T = bl.texture(kTexSampled | kTexStorage, Format::RGBA16Float, 512, 300);
+    const uint32_t RB = bl.readback(1 * kMiB + 5);
+    bl.compute({{S, Access::Write, kStageCompute}, {T, Access::Write, kStageCompute}});
+    bl.copy(S, RB);
+    const PassGraph g = bl.build();
+    Reservation r;
+    r.scratch = 1 * kMiB;
+    const uint64_t charge = d->frameCharge(r);
+    // A frame to measure the shortfall on, alone on its budget; then the budget the case runs on, filled exactly.
+    uint64_t sf = 0;
+    {
+        Budget& probe = *d->frameBudget().child("placement: probe", 64 * kMiB);
+        Admission a = d->admit(probe, r);
+        ASSERT_TRUE(a.frame) << a.what;
+        sf = a.frame->shortfall(g);
+        a.frame->release();
+    }
+    ASSERT_GT(sf, 0u) << "the texture and the readback need new chunks";
+    Reservation fill;
+    fill.scratch = sf;
+    Budget& b = *d->frameBudget().child("placement", charge + d->frameCharge(fill));
+    Admission a = d->admit(b, r);
+    ASSERT_TRUE(a.frame) << a.what;
+    Admission filler = d->admit(b, fill);
+    ASSERT_TRUE(filler.frame) << filler.what;
+    ASSERT_EQ(b.used(), b.limit());
+    EXPECT_EQ(a.frame->shortfall(g), sf);
+    int calls = 0;
+    bool granted = false;
+    EXPECT_EQ(a.frame->grow(g, [&](bool ok, const std::string&) { ++calls, granted = ok; }), Grow::Waiting);
+    EXPECT_EQ(a.frame->reserved(), charge);
+    filler.frame->release();
+    filler.frame.reset();
+    EXPECT_EQ(calls, 1);
+    EXPECT_TRUE(granted);
+    EXPECT_EQ(a.frame->reserved(), charge + sf);
+    EXPECT_EQ(a.frame->shortfall(g), 0u);
+    auto rec = d->record(a.frame, g);
+    ASSERT_EQ(rec->state(), RecordingState::Recording) << rec->refusal();
+    EXPECT_EQ(a.frame->reserved(), charge + sf) << "a record-time charge after a grant";
+    EXPECT_EQ(b.used(), charge + sf);
+    rec->drop();
+    rec.reset();
+    a.frame->release();
+    EXPECT_EQ(b.used(), 0u);
+    std::printf("[gpu-battery] %s: a graph short %llu bytes in two kinds was granted them and placed with no more\n",
+                testkit::executor().c_str(), static_cast<unsigned long long>(sf));
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 

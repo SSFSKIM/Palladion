@@ -712,6 +712,41 @@ struct Arena {
     bool held() const { return hold && hold->holds > 0; }
 };
 
+// A frame-local slot as record places it (DeviceImpl::placeOf): its kind, and its bytes and alignment as the backend
+// places it (a transient texture on apple_tile takes none).
+struct Place {
+    MemKind kind = MemKind::Scratch;
+    uint64_t bytes = 0, align = kAlign;
+};
+
+// Placement's one definition, shared by FrameImpl::allocBlock and the dry run of a growth for a graph
+// (FrameImpl::placedBeyond). A block takes the first free range, in a usable arena of its kind, that holds it at an
+// offset aligned as the backend places it (what lies before that offset stays free); the range is taken from `arenas`.
+bool takeFit(std::vector<Arena>& arenas, MemKind kind, uint64_t size, uint64_t align, int& arena, uint64_t& offset) {
+    for (size_t a = 0; a < arenas.size(); ++a) {
+        if (arenas[a].alloc.kind != kind || arenas[a].held()) continue;  // a held chunk takes nothing new
+        std::map<uint64_t, uint64_t>& free = arenas[a].free;
+        for (auto it = free.begin(); it != free.end(); ++it) {
+            const uint64_t start = it->first, len = it->second;
+            const uint64_t at0 = (start + align - 1) / align * align;
+            if (at0 + size > start + len) continue;
+            const uint64_t rest = start + len - (at0 + size), at = at0 + size;
+            free.erase(it);
+            if (at0 > start) free[start] = at0 - start;
+            if (rest) free[at] = rest;
+            arena = int(a), offset = at0;
+            return true;
+        }
+    }
+    return false;
+}
+// Else a new chunk: of the block's size class where the reservation still holds that much beyond the frame's arenas,
+// else of the block's size.
+uint64_t newChunk(uint64_t size, uint64_t physical, uint64_t reserved) {
+    const uint64_t chunk = framepool::chunkSize(size);
+    return satAdd(physical, chunk) > reserved ? size : chunk;
+}
+
 // A piece of a frame's memory that a slot or a stream region takes. Held by the recordings that bind it and, while it
 // is kept or the current region of its key, by the frame; it returns to the frame when no one holds it.
 struct Block {
@@ -884,6 +919,8 @@ public:
     uint64_t used() const override;
     std::span<std::byte> stream(uint32_t key, uint64_t bytes) override;
     Grow grow(uint32_t key, uint64_t bytes, std::function<void(bool, const std::string&)> done) override;
+    uint64_t shortfall(const PassGraph& graph) const override;
+    Grow grow(const PassGraph& graph, std::function<void(bool, const std::string&)> done) override;
     void release() override;
 
     std::span<std::byte> streamOnce(uint32_t key, uint64_t bytes, Growth* need);  // takes the lock
@@ -901,6 +938,15 @@ public:
     // growth waits (the device's list of waiting frames, in admission order).
     void reserve(uint64_t bytes);
     void setWaiting(bool on);
+    // Under the lock: a growth of `size`, charged as it is (Frame::grow's rules); `places`, for a growth for a graph,
+    // are the slots whose dry run a served wait reruns.
+    Grow growLocked(uint32_t key, uint64_t size, std::vector<Place> places,
+                    std::function<void(bool, const std::string&)>& done, Deferred& d);
+    // Under the lock, changing nothing: allocBlock's placement of `places`, in order, against the frame as it is, at a
+    // reservation of `reservedAt`; what its arenas' bytes and its used bytes would then reach beyond reserved_.
+    uint64_t placedBeyond(const std::vector<Place>& places, uint64_t reservedAt) const;
+    // Under the lock: Frame::shortfall of `places`.
+    uint64_t shortfallOf(const std::vector<Place>& places) const;
 
     DeviceImpl* dev_;
     BudgetImpl* budget_;
@@ -920,6 +966,8 @@ public:
     bool waiting = false;  // a growth waits
     uint64_t waitBytes = 0;
     uint32_t waitKey = 0;
+    bool waitForGraph = false;      // the waiting growth is for a graph: served at its dry run's figure then
+    std::vector<Place> waitPlaces;  // that graph's slots
     std::function<void(bool, const std::string&)> waitDone;
 };
 
@@ -1264,6 +1312,15 @@ public:
     // Under the lock.
     SubmissionState& newSubmission(std::shared_ptr<SubmissionRec> rec);
     void serveGrowths(Deferred& d);
+    // Whether record places a frame-local slot in new memory of the frame's: not a Stream slot (bound to its stream
+    // region) nor a carried one (the frame keeps it).
+    static bool placed(const SlotDecl& sd) {
+        return sd.own == Ownership::FrameLocal && !(sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream) &&
+               !sd.carried;
+    }
+    // Such a slot as record places it, and a graph's such slots in record's order (Frame::shortfall's dry run).
+    Place placeOf(const SlotDecl& sd);
+    std::vector<Place> placesOf(const PassGraph& g);
     void checkGrowthCircles(Deferred& d);
 
     // ---- Waiting (gpu.h, Budget::whenRoom) ----------------------------------------------------------------------
@@ -1870,6 +1927,7 @@ void FrameImpl::reserve(uint64_t bytes) {
 void FrameImpl::setWaiting(bool on) {
     if (on == waiting) return;
     waiting = on;
+    if (!on) waitForGraph = false, waitPlaces.clear();
     dev_->m_.changed();
     if (on) dev_->waiting_.emplace(seq_, this);
     else dev_->waiting_.erase(seq_);
@@ -1896,31 +1954,17 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
     auto b = std::make_unique<Block>();
     b->kind = kind, b->bytes = bytes, b->charged = size, b->memId = dev_->nextMemId();
     if (size > 0) {
-        // First fit in an arena of the kind; else a new arena of the kind, inside the reservation.
-        for (size_t a = 0; a < arenas.size() && b->arena < 0; ++a) {
-            if (arenas[a].alloc.kind != kind || arenas[a].held()) continue;  // a held chunk takes nothing new
-            for (auto it = arenas[a].free.begin(); it != arenas[a].free.end(); ++it) {
-                // The first free range that holds the block at an offset aligned as the backend places it (a
-                // texture's alignment); what lies before that offset stays free.
-                const uint64_t start = it->first, len = it->second;
-                const uint64_t at0 = (start + align - 1) / align * align;
-                if (at0 + size > start + len) continue;
-                b->arena = int(a), b->offset = at0;
-                const uint64_t rest = start + len - (at0 + size), at = at0 + size;
-                arenas[a].free.erase(it);
-                if (at0 > start) arenas[a].free[start] = at0 - start;
-                if (rest) arenas[a].free[at] = rest;
-                break;
-            }
-        }
+        // First fit in an arena of the kind (takeFit); else a new arena of the kind, inside the reservation (newChunk).
+        int arena = -1;
+        uint64_t offset = 0;
+        if (takeFit(arenas, kind, size, align, arena, offset)) b->arena = arena, b->offset = offset;
         if (b->arena < 0) {
-            // A new chunk: of its size class where the reservation still holds that much not yet made, else of the
-            // block's size. Where the frame's arenas already hold the whole reservation (its room is in an arena of
-            // another kind), the budget is charged what the new chunk adds, so that a frame's arenas are never more
-            // than its reservation (the pool's bound rests on it); with no room for that, or a growth waiting on the
-            // budget, the slot is refused and its owner grows the frame.
-            uint64_t chunk = framepool::chunkSize(size);
-            if (physical_ + chunk > reserved_) chunk = size;
+            // Where the frame's arenas already hold the whole reservation (its room is in an arena of another kind, or
+            // in free ranges none of which holds the block), the budget is charged what the new chunk adds, so that a
+            // frame's arenas are never more than its reservation (the pool's bound rests on it): the record-time
+            // charge, the backstop that a growth for the graph (Frame::grow(graph)) makes unneeded. With no room for
+            // that, or a growth waiting on the budget, the slot is refused and its owner grows the frame.
+            const uint64_t chunk = newChunk(size, physical_, reserved_);
             const uint64_t extra = physical_ + chunk > reserved_ ? physical_ + chunk - reserved_ : 0;
             if (extra) {
                 bool waits = false;
@@ -1976,6 +2020,7 @@ void FrameImpl::unhold(Block* b) {
         }
     }
     used_ -= b->charged;
+    if (waitForGraph) dev_->m_.changed();  // its growth for a graph is served at its figure now (serveGrowths)
     if (b->kind == MemKind::Stream) {
         auto it = streams.find(b->key);
         if (it != streams.end() && it->second == b) streams.erase(it);
@@ -2084,47 +2129,111 @@ std::span<std::byte> FrameImpl::streamOnce(uint32_t key, uint64_t bytes, Growth*
 Grow FrameImpl::grow(uint32_t key, uint64_t bytes, std::function<void(bool, const std::string&)> done) {
     RoleScope role_(Role::Recording);
     Deferred d;
-    Grow result = Grow::Granted;
+    Grow result = Grow::Refused;
     {
         DeviceLock l(dev_->m_);
-        const uint64_t size = charges::growth(bytes);
-        if (released_ || waiting) {
-            result = Grow::Refused;
-        } else if (!budget_->everFits(satAdd(reserved_, size))) {
-            result = Grow::Refused;
-            refuseStreams(key, "a growth of " + std::to_string(size) + " bytes is larger than budget '" +
-                                   budget_->name() + "' could ever hold",
-                          d);
-        } else {
-            bool olderWaits = false;
-            dev_->forWaiting([&](FrameImpl* w) { olderWaits |= w->budget_->sharesChain(budget_); });
-            if (!olderWaits && budget_->fits(size)) {
-                budget_->charge(size);
-                reserve(size);
-            } else {
-                result = Grow::Waiting;
-                setWaiting(true), waitBytes = size, waitKey = key;
-                // A refusal by the circle rule also refuses the stream slots that wait for it. The frame is held
-                // weakly: a frame whose handles all go is released, which refuses the growth (and a frame gone has no
-                // recordings left to refuse streams of).
-                std::weak_ptr<FrameImpl> weak = shared_from_this();
-                waitDone = [weak, key, done](bool granted, const std::string& why) {
-                    if (auto self = granted ? nullptr : weak.lock()) {
-                        Deferred dd;
-                        {
-                            DeviceLock ll(self->dev_->m_);
-                            self->refuseStreams(key, "growth refused: " + why, dd);
-                        }
-                        runAll(dd);
-                    }
-                    if (done) done(granted, why);
-                };
-                // decide() serves it, or refuses it by the circle rule, as this hold ends (I17).
-            }
+        if (!released_ && !waiting) result = growLocked(key, charges::growth(bytes), {}, done, d);
+    }
+    runAll(d);
+    return result;
+}
+
+uint64_t FrameImpl::shortfall(const PassGraph& graph) const {
+    RoleScope role_(Role::Recording);
+    DeviceLock l(dev_->m_);
+    if (released_) return 0;
+    return shortfallOf(dev_->placesOf(graph));
+}
+
+Grow FrameImpl::grow(const PassGraph& graph, std::function<void(bool, const std::string&)> done) {
+    RoleScope role_(Role::Recording);
+    Deferred d;
+    Grow result = Grow::Refused;
+    {
+        DeviceLock l(dev_->m_);
+        if (!released_ && !waiting) {
+            std::vector<Place> places = dev_->placesOf(graph);
+            const uint64_t size = shortfallOf(places);
+            // None short: granted at once, nothing charged (a growth waiting on the budget is not overtaken: nothing
+            // is taken from it).
+            result = size ? growLocked(kWholeFrame, size, std::move(places), done, d) : Grow::Granted;
         }
     }
     runAll(d);
     return result;
+}
+
+Grow FrameImpl::growLocked(uint32_t key, uint64_t size, std::vector<Place> places,
+                           std::function<void(bool, const std::string&)>& done, Deferred& d) {
+    if (!budget_->everFits(satAdd(reserved_, size))) {
+        refuseStreams(key, "a growth of " + std::to_string(size) + " bytes is larger than budget '" + budget_->name() +
+                               "' could ever hold",
+                      d);
+        return Grow::Refused;
+    }
+    bool olderWaits = false;
+    dev_->forWaiting([&](FrameImpl* w) { olderWaits |= w->budget_->sharesChain(budget_); });
+    if (!olderWaits && budget_->fits(size)) {
+        budget_->charge(size);
+        reserve(size);
+        return Grow::Granted;
+    }
+    setWaiting(true), waitBytes = size, waitKey = key;
+    waitForGraph = !places.empty(), waitPlaces = std::move(places);
+    // A refusal by the circle rule also refuses the stream slots that wait for it. The frame is held weakly: a frame
+    // whose handles all go is released, which refuses the growth (and a frame gone has no recordings left to refuse
+    // streams of).
+    std::weak_ptr<FrameImpl> weak = shared_from_this();
+    waitDone = [weak, key, done](bool granted, const std::string& why) {
+        if (auto self = granted ? nullptr : weak.lock()) {
+            Deferred dd;
+            {
+                DeviceLock ll(self->dev_->m_);
+                self->refuseStreams(key, "growth refused: " + why, dd);
+            }
+            runAll(dd);
+        }
+        if (done) done(granted, why);
+    };
+    // decide() serves it, or refuses it by the circle rule, as this hold ends (I17).
+    return Grow::Waiting;
+}
+
+uint64_t FrameImpl::placedBeyond(const std::vector<Place>& places, uint64_t reservedAt) const {
+    std::vector<Arena> sim = arenas;  // a copy: the dry run takes its ranges from the copy's free lists
+    uint64_t physical = physical_, used = used_;
+    for (const Place& p : places) {
+        const uint64_t size = alignUpSat(p.bytes);
+        if (size == 0) continue;
+        used = satAdd(used, size);
+        int arena = -1;
+        uint64_t offset = 0;
+        if (takeFit(sim, p.kind, size, std::max<uint64_t>(p.align, kAlign), arena, offset)) continue;
+        const uint64_t chunk = newChunk(size, physical, reservedAt);
+        Arena ar;
+        ar.alloc.kind = p.kind;
+        if (chunk > size) ar.free[size] = chunk - size;  // the block takes the chunk's head
+        physical = satAdd(physical, chunk);
+        sim.push_back(std::move(ar));
+    }
+    const uint64_t top = std::max(physical, used);
+    return top > reserved_ ? top - reserved_ : 0;
+}
+
+uint64_t FrameImpl::shortfallOf(const std::vector<Place>& places) const {
+    // The figure is a fixed point of placement, not one dry run's: a grant raises the reservation, and with it a new
+    // chunk may take its size class where the dry run at today's reservation gave it its block's size (newChunk), which
+    // a later new chunk must then not find short. So the figure starts at what placing needs now and rises until a
+    // placement at the raised reservation needs no more. Past a few rounds (several chunks past 1 MiB whose choices
+    // flip in turn), the figure at which every new chunk takes its size class, also a fixed point: each choice holds
+    // there.
+    uint64_t x = 0;
+    for (int round = 0; round < 4; ++round) {
+        const uint64_t n = placedBeyond(places, satAdd(reserved_, x));
+        if (n <= x) return x;
+        x = n;
+    }
+    return placedBeyond(places, UINT64_MAX);
 }
 
 std::vector<std::shared_ptr<RecordingImpl>> FrameImpl::liveOfFrame() {
@@ -2170,6 +2279,18 @@ void DeviceImpl::serveGrowths(Deferred& d) {
     forWaiting([&](FrameImpl* w) { waiters.push_back(w); });
     std::vector<BudgetImpl*> blocked;
     for (FrameImpl* f : waiters) {
+        // A growth for a graph is served at the figure its dry run gives under this hold: the frame's own placements
+        // may have moved since it began to wait (a recording done returns its slots). None short: granted, nothing
+        // charged.
+        if (f->waitForGraph) {
+            f->waitBytes = f->shortfallOf(f->waitPlaces);
+            if (!f->waitBytes) {
+                f->setWaiting(false);
+                if (f->waitDone) d.push_back([done = std::move(f->waitDone)] { done(true, ""); });
+                f->waitDone = nullptr;
+                continue;
+            }
+        }
         // Larger than its budget could ever hold (a limit lowered since it began to wait): refused, as grow refuses one
         // at once.
         if (!f->budget_->everFits(satAdd(f->reserved_, f->waitBytes))) {
@@ -4100,6 +4221,28 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
     return out;
 }
 
+Place DeviceImpl::placeOf(const SlotDecl& sd) {
+    // A texture takes the footprint the backend places it at (a transient one on apple_tile none).
+    Place p;
+    if (sd.kind == SlotKind::Texture) {
+        p.kind = MemKind::Textures;
+        const bool memoryless = (sd.texture.usage & kTexTransient) && class_ == DeviceClass::AppleTile;
+        const TextureFootprint fp = memoryless ? TextureFootprint{0, 1} : backend_->footprint(sd.texture);
+        p.bytes = fp.bytes, p.align = fp.align;
+    } else {
+        p.kind = sd.memory == Memory::Readback ? MemKind::Readback : MemKind::Scratch;
+        p.bytes = sd.bytes, p.align = kAlign;
+    }
+    return p;
+}
+
+std::vector<Place> DeviceImpl::placesOf(const PassGraph& g) {
+    std::vector<Place> out;
+    for (const SlotDecl& sd : g.slots)
+        if (placed(sd)) out.push_back(placeOf(sd));
+    return out;
+}
+
 std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& frameIn, const PassGraph& graph,
                                               const Bindings& bindings, const GraphLabels& labels) {
     RoleScope role_(Role::Recording);
@@ -4320,6 +4463,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
             } else {
                 // Frame-local memory: the binding that can still fail for memory.
                 std::vector<Block*> taken;
+                bool placementRefused = false;
                 for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s) {
                     const SlotDecl& sd = g.slots[s];
                     if (sd.own != Ownership::FrameLocal) continue;
@@ -4331,19 +4475,13 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                     } else if (sd.carried) {
                         sb.block = fr.kept[sd.key].block;
                     } else {
-                        // A texture takes the footprint the backend places it at (a transient one on apple_tile none).
-                        const bool memoryless = sd.kind == SlotKind::Texture && (sd.texture.usage & kTexTransient) &&
-                                                class_ == DeviceClass::AppleTile;
-                        TextureFootprint fp{sd.bytes, kAlign};
-                        if (sd.kind == SlotKind::Texture) fp = memoryless ? TextureFootprint{0, 1} : backend_->footprint(sd.texture);
-                        const MemKind kind = sd.kind == SlotKind::Texture  ? MemKind::Textures
-                                             : sd.memory == Memory::Readback ? MemKind::Readback
-                                                                             : MemKind::Scratch;
+                        const Place pl = placeOf(sd);
                         std::string w;
-                        sb.block = fr.allocBlock(kind, fp.bytes, w, fp.align, need);
+                        sb.block = fr.allocBlock(pl.kind, pl.bytes, w, pl.align, need);
                         if (!sb.block && need && *need) break;  // made outside the lock: the recording is retried
                         if (!sb.block) {
                             why = "slot " + r->slotName(s) + ": " + w + " (budget '" + fr.budget_->name() + "')";
+                            placementRefused = true;
                             break;
                         }
                         taken.push_back(sb.block);
@@ -4386,6 +4524,11 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                 if (!why.empty()) {
                     for (SlotBind& sb : r->slots)
                         if (sb.block) fr.unhold(sb.block), sb.block = nullptr;
+                    // The backstop's refusal names the graph's shortfall now, with what it placed given back, so that
+                    // one grow by it (either form) converges. Only on this refusal: no record runs the dry run.
+                    if (placementRefused)
+                        if (const uint64_t sf = fr.shortfallOf(placesOf(g)))
+                            why += "; the graph's shortfall is " + std::to_string(sf) + " bytes (Frame::grow(graph))";
                     r->state_ = RecordingState::Refused;
                     r->refusal_ = why;
                     r->maybeDone(d);
