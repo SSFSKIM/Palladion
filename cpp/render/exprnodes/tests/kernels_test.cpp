@@ -94,6 +94,47 @@ bool spirv_valid(const std::vector<std::uint32_t>& words, std::string& said) {
   return rc == 0;
 }
 
+/// Compiles MSL with the toolchain's offline Metal compiler (macOS); false with what it said.
+bool msl_compiles(const std::string& msl, std::string& said) {
+  const auto dir = std::filesystem::temp_directory_path() / ("pld-exprnodes-msl-" + std::to_string(::getpid()));
+  std::filesystem::create_directories(dir);
+  const auto path = dir / "kernel.metal";
+  {
+    std::ofstream f(path);
+    f << msl;
+  }
+  const std::string cmd = "xcrun -sdk macosx metal -c \"" + path.string() + "\" -o \"" + (dir / "kernel.air").string() +
+                          "\" 2>&1";
+  FILE* p = ::popen(cmd.c_str(), "r");
+  if (!p) return false;
+  char buf[512];
+  while (std::fgets(buf, sizeof buf, p)) said += buf;
+  const int rc = ::pclose(p);
+  std::filesystem::remove_all(dir);
+  return rc == 0;
+}
+
+// Every MSL module compiles offline: the generated interpreter and seam, the controls, and the corpus's kernels.
+TEST(ExprModules, EveryMslModuleCompiles) {
+#ifndef __APPLE__
+  GTEST_SKIP() << "the offline Metal compiler is macOS's";
+#else
+  if (std::system("xcrun -sdk macosx -f metal > /dev/null 2>&1") != 0) GTEST_SKIP() << "no Metal toolchain";
+  std::vector<std::pair<std::string, std::string>> mods;
+  for (const auto& m : {shaders::exprnodes_interp(), shaders::exprnodes_seam(), controls::exprnodes_a_interp(),
+                        controls::exprnodes_f_interp(), controls::exprnodes_i_interp(), controls::exprnodes_s_seam()})
+    mods.emplace_back(m->id, m->msl);
+  for (const SurfaceCase& c : corpus_cases()) {
+    auto l = lowered(c);
+    if (l) mods.emplace_back(c.name, kernel_msl(*l, production_emit_options()));
+  }
+  for (const auto& [name, msl] : mods) {
+    std::string said;
+    EXPECT_TRUE(msl_compiles(msl, said)) << name << ": " << said;
+  }
+#endif
+}
+
 TEST(ExprModules, TheSpirvTargetIsValidAndWritesTodaysArithmetic) {
   for (const SurfaceCase& c : corpus_cases()) {
     auto l = lowered(c);

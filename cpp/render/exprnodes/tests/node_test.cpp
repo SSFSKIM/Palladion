@@ -169,10 +169,13 @@ TEST(ExprNode, RecordsTodaysThreePassesWithTheirDeclaredUsesAndPackedStreams) {
         EXPECT_EQ(q.group_base, 0u);
         if (p == Pass::Evaluate) EXPECT_NE(q.aux, q.job);
       }
+      gpu::Serial last = 0;
       for (std::uint32_t s = 0; s < u.graph.segments.size(); ++s) {
         const gpu::SegmentRef seg{rec, s};
-        EXPECT_NE(dev->submit({&seg, 1}), 0u) << rec->refusal();
+        last = dev->submit({&seg, 1});
+        EXPECT_NE(last, 0u) << rec->refusal();
       }
+      if (last) EXPECT_EQ(dev->wait(last).outcome, gpu::Outcome::Completed);
       a.frame->release();
     }
 }
