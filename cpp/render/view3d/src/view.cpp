@@ -413,6 +413,14 @@ void record(RecordContext& c) {
     push.nodes = addr(9);
     e->bump({8, 0, U(c.sizes.slots[Nodes] / 4), 8, 0, gpu::BumpForm::Guarded});
   }
+  auto* counts = regions::CounterScope::current();
+  auto emit = [&](Pipeline pipeline, U vertices) {
+    e->draw(c.pipelines[pipeline], &push, sizeof push, vertices);
+    if (counts) {
+      ++counts->view_draws;
+      counts->view_triangles += vertices / 3;
+    }
+  };
   for (U draw : build ? v.translucent : v.opaque) {
     const auto& mesh = f.mesh(draw);
     const auto pin = mesh.entry->pin(c);
@@ -421,21 +429,21 @@ void record(RecordContext& c) {
     push.indices = pin.address + mesh.index_offset;
     push.draw = draw;
     push.double_sided = v.double_sided[draw];
-    e->draw(c.pipelines[build ? BuildMesh : OpaqueMesh], &push, sizeof push, mesh.index_count);
+    emit(build ? BuildMesh : OpaqueMesh, mesh.index_count);
   }
   if (build && !v.glyphs.empty()) {
     push.glyphs = addr(2);
     push.curves = addr(3);
     push.words = addr(4);
     push.draw = 0;
-    e->draw(c.pipelines[BuildCards], &push, sizeof push, U(v.glyphs.size() * 6));
+    emit(BuildCards, U(v.glyphs.size() * 6));
   }
   e->end();
 }
 
 }  // namespace
 
-static void register_variant(graph::Registry& r, gpu::DeviceClass cls) {
+static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage) {
   const bool metal = cls == gpu::DeviceClass::AppleTile;
   graph::Implementation i;
   i.kind = "engine.view3d";
@@ -473,7 +481,13 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls) {
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[4], "csTailArgs", "view3d.arguments"});
   for (U k = 0; k < 4; ++k)
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[5 + k], "csTail", "view3d.tail" + std::to_string(k)});
-  x.plan = plan;
+  x.plan = [storage](std::span<const NodeShape> nodes, const PlanContext& pc) {
+    auto f = plan(nodes, pc);
+    // Each view writes the full raster before its tail corrections.
+    // The edge bump header is separate; only this view indexes its records.
+    f.recyclable = storage == ViewStorage::Recyclable;
+    return f;
+  };
   x.outputs = [](const SizeContext& c) {
     return std::vector<std::vector<Bytes>>{{0, 0, 0, 0, edge_records(c) * 64}, {0}};
   };
@@ -486,9 +500,9 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls) {
   if (!r.prefer(i.kind, cls, {i.id}, &error)) throw std::logic_error(error);
 }
 
-void register_view3d(graph::Registry& r) {
-  register_variant(r, gpu::DeviceClass::VulkanCore);
-  register_variant(r, gpu::DeviceClass::AppleTile);
+void register_view3d(graph::Registry& r, ViewStorage storage) {
+  register_variant(r, gpu::DeviceClass::VulkanCore, storage);
+  register_variant(r, gpu::DeviceClass::AppleTile, storage);
 }
 
 }  // namespace palladion::render::view3d

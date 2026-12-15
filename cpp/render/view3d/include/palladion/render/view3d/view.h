@@ -23,6 +23,9 @@ struct FrameData final {
 // Optional bounds for restricted composition. Same draws, every shutter step.
 regions::Footprint footprint(std::shared_ptr<const FrameData>);
 
-void register_view3d(graph::Registry&);
+// A recyclable product still stores every component. N3 decides whether
+// the actual reader set permits reuse and reports declined groups.
+enum class ViewStorage { Stored, Recyclable };
+void register_view3d(graph::Registry&, ViewStorage storage = ViewStorage::Stored);
 
 }  // namespace palladion::render::view3d

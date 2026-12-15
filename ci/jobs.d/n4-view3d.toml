@@ -33,3 +33,31 @@ needs = ["build"]
 timed = true
 run = 'tools/measure bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" timing'
 timeout = 10
+
+# Separate validation: materialized, recycled, and a real guarded overflow
+# at each shutter position. Never run as part of the timing job.
+[[job]]
+name = "n4-view3d-cycle"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" cycle'
+timeout = 10
+
+# Both schedules start with their own cold capacity table. Repeat the same
+# sequence with only successful demands retained, never the reference's sizes.
+[[job]]
+name = "n4-view3d-learn"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" learn'
+timeout = 10
+
+# Only after inspecting validated n4-view3d-cycle at this pin on this
+# executor. Whole submissions including capture, not a delivery rate.
+[[job]]
+name = "n4-view3d-cycle-time"
+hosts = ["mac", "l4"]
+needs = ["build"]
+timed = true
+run = 'tools/measure bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" interval'
+timeout = 10

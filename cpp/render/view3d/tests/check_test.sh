@@ -37,7 +37,7 @@ cat > stub <<'STUB'
 set -eu
 if [[ $mode == fail ]]; then exit 1; fi
 if [[ $mode == skip ]]; then echo "[  SKIPPED ] $GTEST_FILTER"; exit 0; fi
-if [[ $mode == other && ( $GTEST_FILTER == *DeepColour* || $GTEST_FILTER == *PressureOneMesh ) ]]; then echo "[       OK ] ViewControl.Other"; exit 0; fi
+if [[ $mode == other && ( $GTEST_FILTER == *DeepColour* || $GTEST_FILTER == *LearnedViews || $GTEST_FILTER == *RecycledViews || $GTEST_FILTER == *PressureOneMesh ) ]]; then echo "[       OK ] ViewControl.Other"; exit 0; fi
 echo "[       OK ] $GTEST_FILTER (3 ms)"
 STUB
 chmod +x cpp/gpu/testkit/run_battery.sh bin stub
@@ -46,7 +46,7 @@ export expected mode PALLADION_GATE_HOST
 for PALLADION_GATE_HOST in l4 mac; do
   expected=vulkan
   if [[ $PALLADION_GATE_HOST == mac ]]; then expected=metal; fi
-  for job in pixels pressure timing; do
+  for job in pixels pressure timing cycle learn interval; do
     for mode in good fail skip other; do
       : > calls
       rc=0
@@ -57,6 +57,18 @@ for PALLADION_GATE_HOST in l4 mac; do
           diff -u - calls <<'CASES'
 ViewTiming.PressureManyDraws
 ViewTiming.PressureOneMesh
+CASES
+        elif [[ $job == interval ]]; then
+          diff -u - calls <<'CASES'
+ViewTiming.RecycledViews
+CASES
+        elif [[ $job == learn ]]; then
+          diff -u - calls <<'CASES'
+ViewControl.LearnedViews
+CASES
+        elif [[ $job == cycle ]]; then
+          diff -u - calls <<'CASES'
+ViewControl.RecycledViews
 CASES
         elif [[ $job == pressure ]]; then
           diff -u - calls <<'CASES'
@@ -79,7 +91,9 @@ CASES
 done
 # An unlocked invocation does not launch anything.
 : > calls
-if mode=good PALLADION_MEASURE_LOCK_FILE= bash check.sh ./bin "out dir" timing >log 2>&1; then exit 1; fi
+for job in timing interval; do
+  if mode=good PALLADION_MEASURE_LOCK_FILE= bash check.sh ./bin "out dir" "$job" >log 2>&1; then exit 1; fi
+done
 [[ ! -s calls ]]
 # A live battery (or one still exiting) excludes a timing job.
 : > calls
