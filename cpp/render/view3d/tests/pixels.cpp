@@ -19,7 +19,8 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
 #include "pressure_graph.h"
-#include "../src/tail_pages.h"
+#include "forecast.h"
+#include "../src/pool_bounds.h"
 #include "scratch.h"
 #include "store.h"
 #include "palladion/graph/forms.h"
@@ -325,27 +326,13 @@ void register_short_view(Registry& r, U step, ViewStorage storage) {
   }
 }
 
-// This probe has exactly one extent, device and preset. The capacity
-// table is per arm. The policy consumes completed demand, not the amount
-// reserved or a failed step's partial view. All counts here are records.
-// Forecast h positions from adjacent completed observations. Let the
-// trend and its cap cover the horizon. Grow the floor that way only on
-// 8-byte tickets, not on nodes or multi-sample edge records.
-A forecast(A n, A previous, A limit, U h = 1, bool ticket = false) {
-  if (!n || n >= limit) return n;
-  const A rise = previous && previous < n ? n - previous : 0;
-  const A floor = ((ticket ? h : 1u) * n + 15) / 16;
-  const A margin = std::max(floor, std::min((h * n + 3) / 4, 2 * h * rise));
-  return n + std::min(limit - n, margin);
-}
-
 // Retry projection, not a report. No previous complete frame yet: if the
 // node list failed, a downstream queue or edge count may still be hidden.
 // Budget one small-tail ticket per nine links (the minimum list length),
 // and scale the initial edge allowance by the observed list pressure.
 // Keep the real verdict and all bounds; the guess can still be too small.
 template<class F>
-auto project_cold(const SizeContext& c, const F& calculate, bool requested) {
+auto project_cold(const SizeContext& c, const F& calculate, bool requested, bool apple) {
   const A pixels = A(c.width) * c.height;
   if (c.learned.empty()) return calculate(c);
   const A nodes = c.learned[0].value_or(0);
@@ -365,7 +352,11 @@ auto project_cold(const SizeContext& c, const F& calculate, bool requested) {
   } else {
     projected[2] = std::max(projected[2].value_or(0), std::min(pixels, nodes / 9));
   }
-  projected[1] = std::max(projected[1].value_or(0), forecast(edges, 0, pixels));
+  projected[1] = std::max(projected[1].value_or(0), loop::forecast_records(edges, 0, 1, pixels));
+  const PoolLimits limits{pixels, c.slot_bytes_limit, c.dispatch_bound_ps, c.dispatch_limit, apple};
+  PoolLimits::Records effective;
+  for (U i = 0; i < projected.size(); ++i) effective[i] = projected[i].value_or(0);
+  if (!limits.fit(effective)) return calculate(c);
   auto hint = c;
   hint.learned = projected;
   return calculate(hint);
@@ -378,8 +369,14 @@ void register_projection(Registry& r, ViewStorage storage, CountLinks counts) {
   for (const auto& item : source.implementations()) {
     if (item->kind != "engine.view3d") continue;
     auto copy = *item;
-    copy.exec.outputs = [f = item->exec.outputs, requested](const SizeContext& c) { return project_cold(c, f, requested); };
-    copy.exec.sizes = [f = item->exec.sizes, requested](const SizeContext& c) { return project_cold(c, f, requested); };
+    ASSERT_EQ(copy.classes.size(), 1u);
+    const bool apple = copy.classes.front() == gpu::DeviceClass::AppleTile;
+    copy.exec.outputs = [f = item->exec.outputs, requested, apple](const SizeContext& c) {
+      return project_cold(c, f, requested, apple);
+    };
+    copy.exec.sizes = [f = item->exec.sizes, requested, apple](const SizeContext& c) {
+      return project_cold(c, f, requested, apple);
+    };
     std::string error;
     ASSERT_TRUE(r.add_implementation(copy, &error)) << error;
     for (auto cls : copy.classes) ASSERT_TRUE(r.prefer(copy.kind, cls, {copy.id}, &error)) << error;
@@ -937,33 +934,30 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     const auto& w = last.works.at(last.units.front().judged.front().work);
     ASSERT_EQ(w.capacities.size(), result.demand.size());
     LocalCapacityTable next;
-    tail::Counts floor{};
-    if (cycle.candidate) {
-      // A class that was active gets room for one page of its own,
-      // never a fraction of a neighbouring class. With no time bound,
-      // cap the minimum at 8 KiB per class, not the dispatch grid size.
-      const bool apple = d.deviceClass() == gpu::DeviceClass::AppleTile;
-      const A bound = resolved->tuning("dispatch_ns").value_or(0) * 1000;
-      const A limit = resolved->tuning("dispatch_limit").value_or(0);
-      tail::Counts requested;
-      requested.fill(bound ? pixels : std::min(pixels, 1024u));
-      floor = tail::reserve(tail::rates(apple), bound, U(std::min<A>(65535, limit ? limit : 65535)),
-                            requested, apple, U(tail::scratch_words(pixels) / tail::key_words)).quantum;
-    }
+    const PoolLimits limits{pixels, resolved->tuning("slot_bytes_limit").value_or(0),
+                            resolved->tuning("dispatch_ns").value_or(0) * 1000,
+                            resolved->tuning("dispatch_limit").value_or(0),
+                            d.deviceClass() == gpu::DeviceClass::AppleTile};
+    const auto floor = limits.active_pages();
+    const auto ceilings = limits.ceilings();
+    PoolLimits::Records hints{};
     for (U i = 0; i < result.demand.size(); ++i) {
       const A n = result.demand[i];
-      const A cap = i ? pixels : UINT32_MAX / 8 - gpu::kBumpInFlight;
-      A hint = forecast(n, cycle.previous->at(i), cap, cycle.horizon, i >= 2);
-      if (cycle.candidate && i >= 2) {
-        if (n) hint = std::max<A>(hint, floor[i - 2]);
-      } else if (i == 3) {
+      const A cap = ceilings[i];
+      const A page = i < 2 ? 0 : cycle.candidate ? floor[i - 2] : 1;
+      auto& hint = hints[i];
+      hint = loop::forecast_records(n, cycle.previous->at(i), cycle.horizon, cap, page);
+      if (!cycle.candidate && i == 3) {
         // Pixels can cross the 32-link threshold abruptly while the
         // combined population changes little. Give only tail128 room
         // for one move per 32 adjacent-class pixels per position.
         const A spare = (cycle.horizon * (result.demand[2] + result.demand[3]) + 31) / 32;
         hint = std::max(hint, std::min(cap, n + spare));
       }
-      if (hint) next.learn(last.capacities.at(w.capacities.at(i)), hint);
+    }
+    if (limits.fit(hints)) {
+      for (U i = 0; i < hints.size(); ++i)
+        if (hints[i]) next.learn(last.capacities.at(w.capacities.at(i)), hints[i]);
     }
     *cycle.previous = result.demand;
     *cycle.history = std::move(next);

@@ -12,6 +12,7 @@
 #include "palladion/gpu/trace.h"
 #include "pressure_graph.h"
 #include "forecast.h"
+#include "../src/pool_bounds.h"
 #include "scratch.h"
 #include "store.h"
 #include "palladion/graph/forms.h"
@@ -536,6 +537,37 @@ TEST(CapacityForecast, InvalidOrUnrepresentableHintsNeverOverrideRealDemand) {
   EXPECT_EQ(forecast_records(17, 16, 1, 18, 693), 18u);
   EXPECT_EQ(forecast_records(100, 99, UINT64_MAX / 2 + 1, 5000), 5000u);
   EXPECT_EQ(forecast_records(UINT64_MAX - 1, 1, UINT64_MAX, UINT64_MAX, 1), UINT64_MAX);
+}
+
+TEST(CapacityForecast, OnePageComesFromTheActualDispatchAndTheSlotsAreJointlyBounded) {
+  // The ticket classes share the heads/count slot. Independent role
+  // clamps alone would allow BOTH queues even when only one would fit.
+  PoolLimits bounds{320 * 180, 1u << 20, 8'000'000'000, 65535, true};
+  const auto caps = bounds.ceilings();
+  EXPECT_EQ(caps[0], 32768u);
+  EXPECT_EQ(caps[1], 16384u);
+  EXPECT_EQ(bounds.active_pages()[1], 693u);
+  EXPECT_TRUE(bounds.fit({32768, 16384, 40000, 30000, 1, 1}));
+  EXPECT_FALSE(bounds.fit({32769, 16384}));
+  EXPECT_FALSE(bounds.fit({32768, 16385}));
+  EXPECT_FALSE(bounds.fit({32768, 16384, 40000, 35000, 1, 1}));
+  // Unspecified roles still use space: 1800 + 113 + 8 + 1 cold tickets.
+  bounds.slot_bytes = (57600 + 1922) * 8;
+  EXPECT_TRUE(bounds.fit({100}));
+  --bounds.slot_bytes;
+  EXPECT_FALSE(bounds.fit({100}));
+  bounds.slot_bytes = 0;
+  bounds.apple = false;
+  bounds.bound_ps = 0;
+  EXPECT_EQ(bounds.active_pages()[0], 1024u);
+  bounds.dispatch_limit = 64;
+  EXPECT_EQ(bounds.active_pages()[0], 64u);
+  // One ticket per page: the indirect arguments can exceed the
+  // limit even when all tickets and both pixel planes fit.
+  bounds.dispatch_limit = 1;
+  bounds.slot_bytes = (57600 + 4 * 40000) * 8;
+  EXPECT_TRUE(bounds.fit({100, 0, 40000, 40000, 40000, 20000}));
+  EXPECT_FALSE(bounds.fit({100, 0, 40000, 40000, 40000, 40000}));
 }
 
 TEST(View3dRecord, RequestSlopeKeepsTheWholeViewAndTheSameTicketBudget) {

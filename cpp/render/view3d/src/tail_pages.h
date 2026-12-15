@@ -32,6 +32,13 @@ inline Rates rates(bool apple) {
   return result;
 }
 
+// One sparse first page, also charged when a forecast omits a class.
+inline U initial(const Rates& cost, Time bound, U limit, std::uint64_t pixels, U k) {
+  const Time cold = bound > cost.fixed ? (bound - cost.fixed) / cost.group[k] : limit;
+  constexpr U shift[] = {5, 9, 13, 17};
+  return U(std::min<Time>({limit, std::max<Time>(1, cold), 1 + ((pixels - 1) >> shift[k])}));
+}
+
 // All offsets and counts are tickets, NOT bump words. The caller checks
 // the combined ticket store fits 32-bit word addressing before recording.
 struct Page { U bucket, first, count; };

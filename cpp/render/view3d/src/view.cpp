@@ -256,12 +256,7 @@ Sizes sizes(const SizeContext& c, bool apple) {
       // typed finest-unit refusal, not another replay of identical work.
       impossible = std::max(impossible, cost.group[k]);
     }
-    const Bytes cold = c.dispatch_bound_ps > cost.fixed ?
-        (c.dispatch_bound_ps - cost.fixed) / cost.group[k] : limit;
-    // Cold storage is sparse even when no time bound was set. The
-    // hypotheses are only first allocations: a real demand supersedes them.
-    constexpr U shift[] = {5, 9, 13, 17};
-    const Bytes initial = std::min<Bytes>({limit, std::max<Bytes>(1, cold), 1 + ((pixels - 1) >> shift[k])});
+    const U initial = tail::initial(cost, c.dispatch_bound_ps, limit, pixels, k);
     requested[k] = U(std::min(pixels, demand && demand != UINT64_MAX ? demand : initial));
   }
   const Bytes scratch = tail::scratch_words(pixels);
