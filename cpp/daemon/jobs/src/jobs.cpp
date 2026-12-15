@@ -94,14 +94,27 @@ Gpu& gpu() {
                      " error(s) while it was created (see palladiond's log); the next job tries again");
     }
     const auto& caps = g.device->caps();
+    const auto setting = [](const char* key) -> std::string_view {
+      const char* value = std::getenv(key);
+      return value ? value : "";
+    };
     const char* level = caps.validation ? "on" : "off";
     if (caps.backend == rhi::Backend::Metal) {
-      // The Metal flag means BOTH layers. The manifest also names API-only, but
-      // reports off for shader validation alone, which still invalidates a timing.
+      // The Metal flag means BOTH layers. The manifest also names API-only,
+      // but recognises only literal 1 and misses shader-only instrumentation.
       level = "unknown";
+      const auto api = setting("MTL_DEBUG_LAYER"), shader = setting("MTL_SHADER_VALIDATION");
       for (const auto& [name, value] : caps.manifest) {
-        if (name == "validation") level = value == "off" && env_on("MTL_SHADER_VALIDATION") ? "shader" : value.c_str();
+        if (name != "validation") continue;
+        if (value != "api+shader" && !shader.empty() && shader != "0") break;
+        if (value == "off" && !api.empty() && api != "0") break;
+        level = value.c_str();
+        break;
       }
+    } else if (!caps.validation &&
+               (!setting("VK_INSTANCE_LAYERS").empty() || !setting("VK_LOADER_LAYERS_ENABLE").empty())) {
+      // The Vulkan loader can enable a layer the application did not request.
+      level = "unknown";
     }
     std::fprintf(stderr, "palladiond: device: backend=%s adapter=%s driver=%s validation=%s\n",
                  rhi::backendName(caps.backend), caps.adapter.c_str(), caps.driverVersion.c_str(), level);
