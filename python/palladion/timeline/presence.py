@@ -27,13 +27,17 @@ here a target drawn inside an owner keeps its owner's place in the paint order. 
 and an introduction of the handle at the item's start, in authored order, so later
 introductions weigh them as any other; a Succession whose member replaces what an earlier
 member brings on only at the Succession's cleanup is refused, naming the Sequential. An introduction of a node on screen at that instant places nothing: it keeps
-its place, as Manim's `Animation._setup_scene` adds only what is not in the scene and
-`Scene.add_mobjects_from_animations` skips introducers (`scene.add` itself, before the
-timeline, still moves what it adds again to the top). Named differences, until presence
-reads the scene-list model's lists: a play of a group new to the scene whose members are
-on (an `AnimationGroup`'s, `LaggedStart`'s or `Succession`'s group, `VGroup(...).animate`,
-a fade of a new `VGroup`) places nothing here, where Manim adds the group and its members
-move to the end of the list, painted there; a lone `Add` of no length between plays of
+its place, as Manim's `Animation._setup_scene` adds only what is not in the scene's family
+and `Scene.add_mobjects_from_animations` skips introducers (`scene.add` itself, before the
+timeline, still moves what it adds again to the top); but an introducer of a handle new to
+that family (one no `scene.add` and no earlier introduction left on Manim's lists: a new
+`VGroup` holding an object on screen, `Add(a, b)`'s new `Group`) is Manim's `scene.add` of
+it, which moves the members already on screen to the end with it, in its family's order, as
+here. Named differences, until presence reads the scene-list model's lists: a play of a
+group new to the scene whose members are on, by an animation that introduces nothing (an
+`AnimationGroup`'s, `LaggedStart`'s or `Succession`'s group, `VGroup(...).animate`, a
+`FadeOut` of a new `VGroup`) places nothing here, where Manim's play adds the group and its
+members move to the end of the list, painted there; a lone `Add` of no length between plays of
 what is already on places nothing here, where Manim's `self.add` moves it to the end; and a
 replacement whose target is also held in a list Manim's search reaches only after the
 source's slot keeps that entry too in Manim, painted there, where here it takes the
@@ -302,13 +306,15 @@ class PresenceMixin:
                 n = n.parent
             return n, n if n is not src[0] else band_of.get(id(n), (None, None))[1]
 
-        def introduce(h, item: Item, iv, which: str, order: int, source=None) -> None:
+        def introduce(h, item: Item, iv, which: str, order: int, source=None, raised: bool = False) -> None:
+            """`raised`: Manim's `scene.add(h)` of a handle new to its lists, which moves the
+            members already on screen to the end too (`_setup_scene` of an introducer)."""
             slot, band = slot_of(source, item)
             for top in family_nodes([h], type(item).__name__):
                 if top.parent is None or top.parent is self.core.root:
                     if slot is not None:  # a morph's target takes its source's rank, as Manim's `Scene.replace`
                         place(top, slot, item, iv, which, order)
-                    elif not on_screen(top, (id(self.item_of[id(iv)]), which, order)):
+                    elif raised or not on_screen(top, (id(self.item_of[id(iv)]), which, order)):
                         place(top, "top", item, iv, which, order)
                 skip: set[int] = set()
                 for n in _subtree(top):  # introducing a node introduces what it owns
@@ -409,6 +415,12 @@ class PresenceMixin:
             return False
 
         deferred: dict[int, list] = {}  # node id -> (item, group) whose cleanup at the group's end puts it on
+        # The handles in Manim's scene family (its lists' families), as the walk reaches each
+        # item: what `scene.add` left before the timeline, then each introduction and removal.
+        from palladion.mobject.membership import reachable
+
+        in_lists: set[int] = {id(x) for x in reachable(list(getattr(self.s, "_handles", ())) +
+                                                       list(getattr(self.s, "_foreground", ())))}
         for item, start_iv, end_iv, start_order, end_order in self.presence_items:
             for h, source in of(item, "replaces"):  # the source leaves as the handle takes its slot
                 # a source drawn inside an owner leaves alone; the handle takes the owner's slot
@@ -435,16 +447,24 @@ class PresenceMixin:
                         x = x.parent
                 remove(source, item, start_iv, start_order, "start")
                 introduce(h, item, start_iv, "start", start_order, source)
+                in_lists.difference_update(id(x) for x in reachable([source]))  # Manim's `Scene.replace`
+                in_lists.update(id(x) for x in reachable([h]))
             for h in of(item, "introduces"):
-                introduce(h, item, start_iv, "start", start_order)
+                # Manim's introducer adds its mobject where it is not in the scene's family
+                # (`Animation._setup_scene`): a handle new to the lists, whose members are
+                # already on screen, moves them to the end with it, in its family's order.
+                introduce(h, item, start_iv, "start", start_order, raised=id(h) not in in_lists)
+                in_lists.update(id(x) for x in reachable([h]))
             for h, source in of(item, "introduces_at_end"):
                 group = self.item_of.get(id(end_iv))
                 if end_iv is not self.intervals.get(id(item)) and group is not None:  # a cleanup deferred
                     for n in family_nodes([h], type(item).__name__):
                         deferred.setdefault(id(n), []).append((item, group))
                 introduce(h, item, end_iv, "end", end_order, source)
+                in_lists.update(id(x) for x in reachable([h]))
             for h in of(item, "removes"):
                 remove(h, item, end_iv, end_order)
+                in_lists.difference_update(id(x) for x in reachable([h]))
             for h, how in of(item, "places"):
                 for n in family_nodes([h], type(item).__name__):
                     while n.parent is not None and n.parent is not self.core.root:
