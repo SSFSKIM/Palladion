@@ -2171,12 +2171,18 @@ namespace {
 
 /// PassCut's estimate of a chunk of `units` units, its fixed term and per-dispatch counts charged `times` times.
 std::uint64_t estimate(const PassCut& c, std::uint64_t units, std::uint64_t times) {
+  // Every product is of two values at most 2^64 and every sum of two at most `cap`, so saturating after each step
+  // keeps the 128-bit arithmetic exact up to the cap.
   using U = unsigned __int128;
   const U cap = U(std::numeric_limits<std::uint64_t>::max());
-  U t = U(times) * U(c.fixed_ps) + U(c.unit_ps) * units;
-  for (const PassCut::Term& x : c.terms)
-    t += (x.per_dispatch ? U(times) : U(1)) * U(x.coefficient) * std::min<U>(U(x.total), U(x.per_unit) * units);
-  return std::uint64_t(std::min(t, cap));
+  const auto sat = [&](U v) { return std::min(v, cap); };
+  U t = sat(sat(U(times) * U(c.fixed_ps)) + sat(U(c.unit_ps) * units));
+  for (const PassCut::Term& x : c.terms) {
+    U term = sat(U(x.coefficient) * std::min<U>(U(x.total), sat(U(x.per_unit) * units)));
+    if (x.per_dispatch) term = sat(term * U(times));
+    t = sat(t + term);
+  }
+  return std::uint64_t(t);
 }
 
 }  // namespace

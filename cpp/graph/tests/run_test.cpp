@@ -2028,3 +2028,20 @@ TEST(Runs, NoKeyMoves) {
 
 }  // namespace
 }  // namespace palladion::graph
+
+// A flagged count's charge times the declared dispatches saturates at the largest estimate before it can wrap: four
+// dispatches of a 2^63 x 2^63 term is 2^128 ps, which an unsaturated 128-bit product wraps to 0.
+TEST(PassCutEstimate, AFlaggedCountTimesItsDispatchesSaturates) {
+  palladion::graph::PassCut c;
+  c.dispatches = 4;
+  c.terms.push_back({std::uint64_t(1) << 63, std::uint64_t(1) << 63, std::uint64_t(1) << 63, true});
+  EXPECT_EQ(c.at(1), std::numeric_limits<std::uint64_t>::max());
+  EXPECT_EQ(c.single(1), std::numeric_limits<std::uint64_t>::max());
+  c.terms.back().per_dispatch = false;
+  EXPECT_EQ(c.at(1), std::numeric_limits<std::uint64_t>::max());
+  // Several saturated terms summed stay saturated.
+  c.terms.push_back(c.terms.back());
+  c.terms.back().per_dispatch = true;
+  c.fixed_ps = std::numeric_limits<std::uint64_t>::max();
+  EXPECT_EQ(c.at(1), std::numeric_limits<std::uint64_t>::max());
+}

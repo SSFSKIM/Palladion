@@ -221,11 +221,12 @@ struct UseTemplate {
 /// device class (the fragment is handed its class) and are filled from a sweep of the implementation over extents and
 /// counts; like `dispatch_ns` they change the plan and no byte, and reach no product or frame key (D1).
 ///
-/// A chunk of e units of an axis of extent E is estimated at dispatches * fixed + unit * e + sum over counts of
-/// coefficient * min(total, e * per unit), the per-unit figure being the count's worst unit where its sizes count one
-/// (Count::worst) and otherwise its average times kCostMargin. So the whole pass (e = E) is estimated at
-/// dispatches * fixed + unit * E + every count's total, and a pass on no axis at dispatches * fixed + every count's
-/// total. A dispatch whose extent the GPU writes is estimated at the maximum its argument writer clamps to: that maximum
+/// A chunk of e units of an axis of extent E is estimated in total at dispatches * fixed + unit * e + sum over counts of
+/// coefficient * min(total, e * per unit), times dispatches for a Count::per_dispatch count, the per-unit figure being
+/// the count's worst unit where its sizes count one (Count::worst) and otherwise its average times kCostMargin
+/// (saturating). So the whole pass (e = E) totals dispatches * fixed + unit * E + every count's total (a per-dispatch
+/// one times dispatches), and a pass on no axis dispatches * fixed + the same counts; its single dispatch, which the
+/// bound holds, is the same with dispatches taken as 1. A dispatch whose extent the GPU writes is estimated at the maximum its argument writer clamps to: that maximum
 /// is the count its sizes give.
 ///
 /// `dispatches` is the most dispatches one chunk's record call makes (a list recorded end to end on one axis, a few
