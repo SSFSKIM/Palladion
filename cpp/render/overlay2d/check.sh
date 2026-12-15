@@ -15,8 +15,9 @@
 #        validation (validation catches misuse of the API, which (a) covers on every pass shape; identity needs every
 #        frame).
 #    Each run must list, run once and pass every case it names, and the harness checks the scenes it ran against
-#    examples/SUPPORTED less the skips. On lavapipe, where today's resolve may not open, the harness falls back to the
-#    node's determinism and says so.
+#    examples/SUPPORTED less the skips. On lavapipe, where today's cpp/rhi does not open, the harnesses are asked for
+#    the determinism reference (PLD_OVERLAY2D_REFERENCE=determinism, set here and nowhere else) and say so on a line:
+#    determinism and control-against-production only, not compared with today's renderer.
 #   The corpus is examples/SUPPORTED's scenes (`scenes`, the default), or W-math (`wmath`: D20's descriptions of the
 #   capture the gate puts at $PALLADION_GATE_BLOBS/W-math.pdl, 1080p and 4K, one step; its artifacts under wmath/): the
 #   strips at each scale (part 1) and the batteries over it with the fixtures (part 2).
@@ -184,14 +185,20 @@ battery() {
 
 rc=0
 for executor in ${executors//,/ }; do
+  # Today's cpp/rhi does not open on lavapipe (llvmpipe lacks 4x samples), so there, and only there, both harnesses
+  # are asked for the determinism reference; each says which reference it used on a line. Nothing inherited can ask
+  # it (cleared above): an oracle that fails to open anywhere else fails the run.
+  reference=()
+  [[ $executor == lavapipe ]] && reference=(PLD_OVERLAY2D_REFERENCE=determinism)
   if [[ $mode != identity ]] &&
-     ! battery "$PWD/$bin/pld-overlay2d-check" "$executor" cover "$covering" PLD_OVERLAY2D_FRAMES=cover; then
+     ! battery "$PWD/$bin/pld-overlay2d-check" "$executor" cover "$covering" PLD_OVERLAY2D_FRAMES=cover \
+       ${reference[@]+"${reference[@]}"}; then
     echo "n4-2d: $executor: the validated covering battery failed; its identity arms do not run"
     rc=1
     continue
   fi
   [[ $mode == cover ]] && continue
   battery "$(unvalidated_bin "$executor")" "$executor" identity "$identity" PLD_OVERLAY2D_FRAMES=all \
-    PALLADION_GPU_NO_VALIDATION=1 || rc=1
+    PALLADION_GPU_NO_VALIDATION=1 ${reference[@]+"${reference[@]}"} || rc=1
 done
 exit $rc

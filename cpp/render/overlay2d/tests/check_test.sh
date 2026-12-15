@@ -50,6 +50,7 @@ case $PLD_OVERLAY2D_FRAMES in
   *) exit 9 ;;
 esac
 e=$PALLADION_BATTERY_EXECUTORS
+if [[ $e == lavapipe ]]; then [[ ${PLD_OVERLAY2D_REFERENCE-} == determinism ]]; else [[ -z ${PLD_OVERLAY2D_REFERENCE+set} ]]; fi
 echo "$e $PLD_OVERLAY2D_FRAMES skipped=${PLD_OVERLAY2D_SKIPPED-}${PLD_OVERLAY2D_PDL:+ pdl}" >> "$CALLS"
 echo "== $e"
 n=0
@@ -80,7 +81,7 @@ expect 0 mac ok
 [[ $(calls) == "metal cover skipped=|metal all skipped=|kosmickrisp cover skipped=|kosmickrisp all skipped=" ]] ||
   { echo "FAIL: mac runs: $(calls)"; exit 1; }
 expect 0 mac ok GTEST_REPEAT=0 GTEST_SHUFFLE=1 PALLADION_GPU_PIPELINED_RATE=1 PALLADION_GPU_FRAME_CHURN=1 \
-  PALLADION_GPU_NO_VALIDATION=1 VK_DRIVER_FILES=/x PLD_OVERLAY2D_FAIL_REFERENCE=0
+  PALLADION_GPU_NO_VALIDATION=1 VK_DRIVER_FILES=/x PLD_OVERLAY2D_FAIL_REFERENCE=0 PLD_OVERLAY2D_REFERENCE=determinism
 expect 1 mac dropcase
 [[ $(calls) == "metal cover skipped=|kosmickrisp cover skipped=|kosmickrisp all skipped=" ]] ||
   { echo "FAIL: a failed covering battery must keep its executor's identity arms from running: $(calls)"; exit 1; }

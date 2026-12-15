@@ -447,10 +447,12 @@ std::vector<Entry> corpus(PathStore& store, gpu::DeviceClass cls) {
   return out;
 }
 
-/// The reference a GPU arm compares against: today's GpuResolve (the oracle) on the same physical device; or, where
-/// the oracle cannot open on lavapipe, or PLD_OVERLAY2D_REFERENCE=determinism asks, the production node itself (the
-/// plan's determinism fallback: the node against a second run of itself, the forced cut and the controls against the
-/// production node), said on a line. None on a device that runs no kernels, unless determinism is asked.
+/// The reference a GPU arm compares against: today's GpuResolve (the oracle) on the same physical device, an oracle that
+/// cannot open failing the run; or, only when PLD_OVERLAY2D_REFERENCE=determinism asks (check.sh sets it on lavapipe
+/// alone, where today's cpp/rhi cannot open), the production node itself (the plan's determinism fallback: the node
+/// against a second run of itself, the forced cut and the controls against the production node), said on a line.
+/// Never automatic: a device whose oracle failed to open for a new cause would pass with the weaker check unseen. None
+/// on a device that runs no kernels, unless determinism is asked.
 struct Reference {
   std::unique_ptr<Oracle> oracle;
   bool determinism = false;
@@ -460,21 +462,23 @@ struct Reference {
 Reference reference_for(gpu::Device& d) {
   Reference r;
   const char* v = std::getenv("PLD_OVERLAY2D_REFERENCE");
-  const std::string asked = v && *v ? v : "oracle";
-  if (asked != "oracle" && asked != "determinism") ADD_FAILURE() << "PLD_OVERLAY2D_REFERENCE is oracle or determinism";
+  const std::string asked = v ? v : "";
+  if (!asked.empty() && asked != "determinism") {
+    ADD_FAILURE() << "PLD_OVERLAY2D_REFERENCE is unset or determinism, not '" << asked << "'";
+    return r;
+  }
   std::string why;
   if (asked == "determinism") {
     r.determinism = true;
     why = "asked";
   } else if (tk::runsKernels(d)) {
     r.oracle = Oracle::open(tk::executor(), tk::options().validation, why);
-    if (!r.oracle && tk::executor() == "lavapipe") r.determinism = true;
-    else if (!r.oracle) ADD_FAILURE() << why;
+    if (!r.oracle) ADD_FAILURE() << why;
   }
-  if (r.determinism) {
-    std::printf("{\"reference\": \"determinism\", \"why\": \"%s\"}\n", why.c_str());
-    std::fflush(stdout);
-  }
+  std::printf("{\"reference\": \"%s\"}\n", r.determinism ? "determinism (asked): the node against itself only; not "
+                                                          "compared with today's resolve"
+                                                        : r.oracle ? "today's resolve" : "none (no kernels run)");
+  std::fflush(stdout);
   return r;
 }
 
