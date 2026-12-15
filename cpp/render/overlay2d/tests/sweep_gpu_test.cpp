@@ -15,13 +15,13 @@
 //   frame's groups, within the commit cap), its recorded counts equal across the two and to the CPU's (each chunk one
 //   dispatch a list it reaches, never above the declared 2), its run-sum columns equal to the CPU's.
 // - Timed: PLD_OVERLAY2D_SWEEP_PASSES passes (2) over the plan, unvalidated (PALLADION_GPU_NO_VALIDATION; refused under
-//   validation). No chunk is timed above 6 ms: a growing shape's K = 1 run is its chunk, and where it reads above the
-//   cap (less the empty bracket) in the first pass the shape is dropped from every pass; a split point's chunks share
-//   one content, so its mean chunk decides; any other point's whole run does. Every point prints one line with all an
-//   offline check needs (its columns, per-chunk dispatches and columns, samples and empty samples, medians, its brackets
-//   and the empty brackets read beside them, the device), then calibrate_cost fits apple_tile's terms and the same
-//   without the depth terms, and prints each fit's lines, B's two readings and its refusal. It commits no row: the
-//   coordinator reads the fit.
+//   validation). No chunk is timed above 6 ms: a tiled shape's and a split frame's chunks share one content, so the mean
+//   chunk of a run (less the empty bracket) decides, and where it reads above the cap in the first pass the shape is
+//   dropped from every pass; any other point's whole run decides. Only the tiny-chunk shapes are growing (their
+//   intercept reads B). Every point prints one line with all an offline check needs (its columns, per-chunk dispatches
+//   and columns, samples and empty samples, medians, its brackets and the empty brackets read beside them, the device),
+//   then calibrate_cost fits apple_tile's terms and the same without the depth terms, and prints each fit's lines, B's
+//   two readings and its refusal. It commits no row: the coordinator reads the fit.
 //
 // Overlay2dJudge: production's rows over the corpus (check_corpus.h: the fixtures, PLD_OVERLAY2D_PACKAGES, the W-math
 // capture; PLD_OVERLAY2D_FRAMES picks every frame or the covering subset), at the production width (64), each frame set
@@ -268,7 +268,7 @@ void sweep(bool timed) {
       const CpuPoint& want = cpu[i];
       const std::string key = pt.shape + " " + pt.kind + " K" + std::to_string(want.chunks) + " g" +
                               std::to_string(pt.chunk_groups);
-      if (capped.count(pt.growing ? pt.shape : key)) continue;
+      if (capped.count(pt.k ? pt.shape : key)) continue;
       const std::string name = key + " pass " + std::to_string(pass);
       double setup_ms = 0;
       if (!rigs[i]) {
@@ -283,7 +283,7 @@ void sweep(bool timed) {
       ASSERT_EQ(r->error, "") << name;
       ASSERT_EQ(r->extent, want.extent) << name << ": the instance's groups";
       ASSERT_EQ(r->chunks, want.chunks) << name << ": the instance's chunks";
-      if (pt.growing) ASSERT_EQ(r->chunks, pt.k) << name;
+      if (pt.k) ASSERT_EQ(r->chunks, pt.k) << name;
       if (!timed) {
         // Twice, so the recorded counts are seen equal across executions; each against the CPU's.
         std::vector<std::uint32_t> first;
@@ -328,7 +328,9 @@ void sweep(bool timed) {
       // The cap: a chunk measured above 6 ms (less the empty bracket) drops its shape or point from every pass.
       const std::uint64_t net = p.median_ps && p.empty_median_ps && *p.median_ps > *p.empty_median_ps
                                     ? *p.median_ps - *p.empty_median_ps : p.median_ps.value_or(0);
-      const std::uint64_t chunk_ps = pt.growing || pt.kind == "split" ? net / std::max<std::uint32_t>(want.chunks, 1) : net;
+      // Tiled and split frames repeat one content a chunk: their mean chunk is each chunk's.
+      const bool uniform = pt.k || pt.kind == "split";
+      const std::uint64_t chunk_ps = uniform ? net / std::max<std::uint32_t>(want.chunks, 1) : net;
       std::printf("{\"calibrate\": \"point\", \"pass\": %u, \"class\": \"%s\", \"executor\": \"%s\", \"validation\": \"%s\", "
                   "\"diagnostic\": %s, \"eligible\": %s, \"device\": \"%s\", \"shape\": \"%s\", \"kind\": \"%s\", "
                   "\"pattern\": \"%s\", \"n\": %u, \"width\": %d, \"size\": \"%ux%u\", \"chunk_groups\": %llu, "
@@ -352,9 +354,9 @@ void sweep(bool timed) {
       std::fflush(stdout);
       if (chunk_ps > kChunkCapPs) {
         EXPECT_EQ(pass, 0u) << name << ": over the cap in a later pass than the first, which kept it";
-        capped.insert(pt.growing ? pt.shape : key);
+        capped.insert(pt.k ? pt.shape : key);
         std::printf("{\"calibrate\": \"over_cap\", \"pass\": %u, \"shape\": \"%s\", \"chunk_ps\": %llu}\n", pass,
-                    (pt.growing ? pt.shape : key).c_str(), (unsigned long long)chunk_ps);
+                    (pt.k ? pt.shape : key).c_str(), (unsigned long long)chunk_ps);
         continue;
       }
       points.push_back(std::move(p));

@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <map>
 
 #include "calibrate_plan.h"
@@ -37,7 +38,7 @@ const std::vector<Planned>& planned() {
 TEST(Overlay2dCalibratePlan, EveryGrowingShapeTilesFixedContentAtThreeKs) {
   std::map<std::string, std::set<std::uint32_t>> ks;
   for (const Planned& p : planned()) {
-    if (!p.point.growing) continue;
+    if (!p.point.k || (p.point.kind != "grow" && p.point.kind != "tiled")) continue;
     const std::string at = p.point.shape + " K" + std::to_string(p.point.k);
     ASSERT_EQ(p.cpu.error, "") << at;
     ks[p.point.shape].insert(p.point.k);
@@ -53,6 +54,9 @@ TEST(Overlay2dCalibratePlan, EveryGrowingShapeTilesFixedContentAtThreeKs) {
     EXPECT_EQ(l.data_words, std::uint64_t(l.groups) * l.worst_data_words) << at;
   }
   EXPECT_GE(ks.size(), 12u);
+  std::size_t readers = 0;
+  for (const Planned& p : planned()) readers += p.point.growing && p.point.k == 1;
+  EXPECT_GE(readers, 5u) << "shapes whose intercept reads B";
   for (const auto& [shape, k] : ks) EXPECT_GE(k.size(), 3u) << shape;
 }
 
@@ -91,7 +95,7 @@ TEST(Overlay2dCalibratePlan, TheRunSumColumnsHaveFullRank) {
   for (const Planned& p : planned()) {
     ASSERT_EQ(p.cpu.error, "") << p.point.shape;
     all.push_back(p.cpu.run);
-    if (p.point.growing) growing.push_back(p.cpu.run);
+    if (p.point.kind == "grow" || p.point.kind == "tiled") growing.push_back(p.cpu.run);
     std::string cols;
     for (std::size_t j = 0; j < terms; ++j)
       cols += (j ? ", " : "") + ("\"" + calibration_terms()[j] + "\": ") + std::to_string(p.cpu.run[j]);
@@ -142,20 +146,20 @@ TEST(Overlay2dCalibratePlan, SmallChunksIdentifyTheFixedTerm) {
   EXPECT_EQ(column_rank(per_dispatch), 3u);
 }
 
-// The plan is enough for N3's fit: synthetic times over it (a known row on its charged columns, plus a bracket
-// constant), two passes, every point as measure_point would hand it, give a Calibrated Cost, every term calibrated,
-// B read as the constant, the single check on its one-dispatch form in each pass, and no target under the envelope.
-TEST(Overlay2dCalibratePlan, SyntheticTimesOverThePlanCalibrateEveryTerm) {
+// The plan's synthetic recovery (binding on every calibration sweep, before it meets a device): a known row goes in over
+// the plan's own points and counts, and each term of the fitted row comes out at or above its truth and within a factor
+// of it stated here. A term that cannot is not Calibrated by this plan. Targets: the row's figure on each point's
+// charged run-sum columns, its work in pass `pass` scaled and B added by `target_ns`; seven equal samples, as
+// measure_point would hand them; two passes; N3's calibrate_cost.
+graph::check::CostCalibration synthetic_fit(const std::vector<double>& truth,
+                                            const std::function<std::uint64_t(std::uint32_t, std::size_t, double)>& target_ns,
+                                            std::uint64_t empty_ns) {
   namespace check = graph::check;
   const auto& names = calibration_terms();
-  // Picoseconds per unit of each column (fixed, unit, commands, data words, depth commands, depth words): the order of
-  // the mini's figures (about 5 us a dispatch, tens of ns a group), and the bracket constant, 6 us.
-  const std::vector<double> truth{5e6, 3e4, 5e3, 2e2, 6e5, 4e6};
-  constexpr std::uint64_t kB = 6000;
   std::vector<check::SweepPoint> points;
   for (std::uint32_t pass = 0; pass < 2; ++pass)
-    for (const Planned& pl : planned()) {
-      ASSERT_EQ(pl.cpu.error, "") << pl.point.shape;
+    for (std::size_t i = 0; i < planned().size(); ++i) {
+      const Planned& pl = planned()[i];
       check::SweepPoint p;
       p.shape = pl.point.shape;
       p.growing = pl.point.growing;
@@ -172,13 +176,11 @@ TEST(Overlay2dCalibratePlan, SyntheticTimesOverThePlanCalibrateEveryTerm) {
       p.eligible = true;
       p.device_class = gpu::DeviceClass::AppleTile;
       p.device = "apple_tile hardware, validation off (synthetic)";
-      double ps = 0;
-      for (std::size_t j = 0; j < names.size(); ++j) ps += truth[j] * double(pl.cpu.run[j]);
-      // The second pass reads 1% slower: the envelope covers both.
-      const std::uint64_t ns = std::uint64_t(std::llround((ps / 1000.0 + double(kB)) * (pass ? 1.01 : 1.0)));
-      p.samples_ns.assign(check::kTimingRepeats, ns);
+      double work_ps = 0;
+      for (std::size_t j = 0; j < names.size(); ++j) work_ps += truth[j] * double(pl.cpu.run[j]);
+      p.samples_ns.assign(check::kTimingRepeats, target_ns(pass, i, work_ps));
       p.median_ps = check::median_of_ns(p.samples_ns);
-      p.empty_samples_ns.assign(check::kTimingRepeats, kB);
+      p.empty_samples_ns.assign(check::kTimingRepeats, empty_ns);
       p.empty_median_ps = check::median_of_ns(p.empty_samples_ns);
       points.push_back(std::move(p));
     }
@@ -187,16 +189,108 @@ TEST(Overlay2dCalibratePlan, SyntheticTimesOverThePlanCalibrateEveryTerm) {
   spec.dispatches = 2;
   spec.run_id = "synthetic";
   spec.device_class = gpu::DeviceClass::AppleTile;
-  const check::CostCalibration c = check::calibrate_cost(points, spec);
-  for (const std::string& l : c.lines) std::printf("%s\n", l.c_str());
+  return check::calibrate_cost(points, spec);
+}
+
+// The truth, picoseconds per unit of each column in calibration_terms' order (fixed, unit, commands, data words,
+// depth commands, depth words): the order of the mini's figures (about 5 us a dispatch, tens of ns a group, a deep
+// thread's command 0.6 us), each a whole number of ns over every point's columns (data words come in fours), so the
+// noise-free targets are exact; and B, 6 us.
+const std::vector<double> kTruth{5e6, 3e4, 5e3, 250, 6e5, 4e6};
+constexpr std::uint64_t kSyntheticB = 6000;
+// The factor each term's committed figure (fitted, +10%, rounded up) may stand above its truth on perturbed targets:
+// the headroom, and what the perturbation moves a term the plan determines less tightly.
+// Fixed is the least tightly determined (a run pays it once a dispatch beside the volume terms; the plan's K = 1 runs
+// at one volume and every depth pin it): 1.6. Every other term: 1.25.
+const std::map<std::string, double> kRecoveryFactor{{"fixed", 1.6},
+                                                    {"unit", 1.25},
+                                                    {kCommands, 1.25},
+                                                    {kDataWords, 1.25},
+                                                    {kDepthThreadCommands, 1.25},
+                                                    {kDepthThreadDataWords, 1.25}};
+
+void expect_calibrated(const graph::check::CostCalibration& c) {
+  namespace check = graph::check;
   EXPECT_EQ(c.refusal, "");
   EXPECT_EQ(c.provenance, graph::Cost::Provenance::Calibrated);
-  EXPECT_NEAR(double(c.bracket_ns), double(kB), 1.0) << c.bracket_source;  // medians in whole ns
   for (const check::TermFit& t : c.fit) EXPECT_TRUE(t.calibrated) << t.name << ": " << t.note;
   for (std::uint32_t pass : {0u, 1u}) {
     ASSERT_TRUE(c.single_forms.count(pass)) << pass;
     EXPECT_EQ(c.single_forms.at(pass), check::SingleForm::OneDispatchRun) << pass;
   }
+}
+
+void print_terms(const char* what, const graph::check::CostCalibration& c) {
+  std::printf("{\"recovery\": \"%s\", \"B_ns\": %llu, \"B_source\": \"%s\", \"refusal\": \"%s\"}\n", what,
+              (unsigned long long)c.bracket_ns, c.bracket_source.c_str(), c.refusal.c_str());
+  for (std::size_t j = 0; j < c.fit.size(); ++j)
+    std::printf("{\"recovery\": \"%s\", \"term\": \"%s\", \"truth_ps\": %.6g, \"fitted_ps\": %.6g, \"committed_ps\": %llu, "
+                "\"fitted_ratio\": %.5f, \"committed_ratio\": %.5f, \"factor\": %.2f}\n",
+                what, c.fit[j].name.c_str(), kTruth[j], c.fit[j].fitted_ps, (unsigned long long)c.fit[j].envelope_ps,
+                c.fit[j].fitted_ps / kTruth[j], double(c.fit[j].envelope_ps) / kTruth[j],
+                kRecoveryFactor.at(c.fit[j].name));
+}
+
+// Each term's committed figure at or above its truth and within its stated factor.
+void expect_recovered(const graph::check::CostCalibration& c) {
+  ASSERT_EQ(c.fit.size(), kTruth.size());
+  for (std::size_t j = 0; j < c.fit.size(); ++j) {
+    const double r = double(c.fit[j].envelope_ps) / kTruth[j];
+    EXPECT_GE(r, 1.0) << c.fit[j].name << ": committed under its truth";
+    EXPECT_LE(r, kRecoveryFactor.at(c.fit[j].name)) << c.fit[j].name << ": committed past its stated factor";
+  }
+}
+
+// Noise-free: both passes the true row's figure exactly, B exactly. Full rank and every target tight at the truth make
+// it the envelope's unique optimum: each fitted term is its truth (to the LP's tolerance), the committed row above it.
+TEST(Overlay2dCalibratePlan, NoiseFreeSyntheticTimesRecoverTheRowExactly) {
+  const auto exact = [](std::uint32_t, std::size_t i, double work_ps) {
+    const auto ps = std::uint64_t(std::llround(work_ps));
+    EXPECT_EQ(ps % 1000, 0u) << planned()[i].point.shape << ": the truth's figure is not whole ns";
+    return ps / 1000 + kSyntheticB;
+  };
+  const graph::check::CostCalibration c = synthetic_fit(kTruth, exact, kSyntheticB);
+  print_terms("noise-free", c);
+  expect_calibrated(c);
+  EXPECT_EQ(c.bracket_ns, kSyntheticB) << c.bracket_source;
+  for (std::size_t j = 0; j < c.fit.size(); ++j) {
+    EXPECT_NEAR(c.fit[j].fitted_ps / kTruth[j], 1.0, 1e-6) << c.fit[j].name;
+    EXPECT_GE(double(c.fit[j].envelope_ps), kTruth[j]) << c.fit[j].name;
+  }
+}
+
+// Perturbed as a sitting is: the second pass 1% slow on the whole run, B included (1.01 x (truth + B)), every
+// target rounded to whole ns, B read by the fit.
+TEST(Overlay2dCalibratePlan, PerturbedSyntheticTimesRecoverEveryTermWithinItsFactor) {
+  const auto perturbed = [](std::uint32_t pass, std::size_t, double work_ps) {
+    return std::uint64_t(std::llround((work_ps / 1000.0 + double(kSyntheticB)) * (pass ? 1.01 : 1.0)));
+  };
+  const graph::check::CostCalibration c = synthetic_fit(kTruth, perturbed, kSyntheticB);
+  print_terms("perturbed", c);
+  expect_calibrated(c);
+  expect_recovered(c);
+}
+
+// Noisy: each point's work within 2% either way in each pass, from a fixed seed; B read by the fit from the
+// tiny-chunk shapes alone, and not refused.
+TEST(Overlay2dCalibratePlan, NoisySyntheticTimesRecoverEveryTermWithinItsFactor) {
+  std::map<std::pair<std::uint32_t, std::size_t>, double> f;
+  std::uint64_t seed = 0x9e3779b97f4a7c15ull;
+  for (std::uint32_t pass = 0; pass < 2; ++pass)
+    for (std::size_t i = 0; i < planned().size(); ++i) {
+      seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+      f[{pass, i}] = 1.0 + 0.04 * (double(seed >> 11) / double(1ull << 53) - 0.5);
+    }
+  const auto noisy = [&](std::uint32_t pass, std::size_t i, double work_ps) {
+    return std::uint64_t(std::llround(work_ps * f.at({pass, i}) / 1000.0)) + kSyntheticB;
+  };
+  const graph::check::CostCalibration c = synthetic_fit(kTruth, noisy, kSyntheticB);
+  print_terms("noisy", c);
+  for (const graph::check::BracketReading& b : c.intercepts)
+    std::printf("{\"recovery\": \"noisy\", \"intercept\": \"%s\", \"pass\": %u, \"ns\": %.0f}\n", b.shape.c_str(), b.pass,
+                b.intercept_ns);
+  expect_calibrated(c);
+  expect_recovered(c);
 }
 
 // The rank check sees collinear columns.

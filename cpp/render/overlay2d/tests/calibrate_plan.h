@@ -60,7 +60,9 @@ struct CalPoint {
   int wide_w = 64;
   std::uint32_t width = 0, height = 0;  // pixels
   std::uint64_t chunk_groups = 0;       // the cut: dispatch_ns at the fixture's 1 ns a group
-  std::uint32_t k = 0;                  // a growing shape's K (its chunks); 0: as the frame's groups give
+  std::uint32_t k = 0;                  // a tiled shape's K (its chunks); 0: as the frame's groups give
+  /// Its intercept at K -> 0 is a reading of B (calibrate.h's growing shape): only shapes whose K = 12 run is short
+  /// (well under a millisecond), so timing noise of a percent or two moves it by less than B's factor of 2.
   bool growing = false;
 };
 
@@ -71,6 +73,7 @@ struct Grow {
   int wide_w;
   std::uint32_t g, gw;
   std::vector<std::uint32_t> ks;
+  bool reads_b = false;  // CalPoint::growing
 };
 
 inline std::string shape_name(const std::string& kind, const std::string& pattern, std::uint32_t n, int wide_w,
@@ -85,17 +88,18 @@ inline std::string shape_name(const std::string& kind, const std::string& patter
 inline std::vector<CalPoint> calibration_plan() {
   const std::vector<std::uint32_t> k3{1, 4, 12}, big{1, 2, 4};  // big: the frame grows K x 8,192 groups
   const std::vector<Grow> grows{
-      // Groups alone, and the fixed term against them (g from 1 to 8,192).
-      {"solid", 1, 64, 1, 1, k3},
-      {"solid", 1, 64, 64, 8, k3},
+      // Tiny chunks, the shapes that read B (K = 12 runs of tens to a few hundred us), on both lists; where the fixed
+      // term is most of a run (single charges it once, a run once a dispatch: with large chunks alone the envelope
+      // prices it at 0).
+      {"solid", 1, 64, 1, 1, k3, true},
+      {"solid", 1, 64, 64, 8, k3, true},
+      {"solid", 8, 64, 4, 4, k3, true},
+      {"stripes", 8, 64, 2, 2, k3, true},
+      {"crossing_full", 8, 64, 4, 4, k3, true},
+      // Groups alone, and the fixed term against them (g up to 32,768).
       {"solid", 1, 64, 1024, 32, k3},
       {"solid", 1, 64, 8192, 64, big},
       {"solid", 1, 64, 32768, 128, {1, 2, 3}},  // a 4K frame's groups (32,400) in one chunk
-      // Chunks of a few groups, where the fixed term is most of a run (single charges it once, a run once a
-      // dispatch: with large chunks alone the envelope prices it at 0), on both lists.
-      {"solid", 8, 64, 4, 4, k3},
-      {"stripes", 8, 64, 2, 2, k3},
-      {"crossing_full", 8, 64, 4, 4, k3},
       // Commands against their depth: at width 8 a group holds 8 tiles, so 8 times the commands at the same depth.
       {"solid", 8, 64, 256, 16, k3},
       {"solid", 8, 8, 256, 16, k3},
@@ -123,16 +127,16 @@ inline std::vector<CalPoint> calibration_plan() {
   for (const Grow& s : grows)
     for (std::uint32_t k : s.ks) {
       CalPoint p;
-      p.kind = "grow";
+      p.kind = s.reads_b ? "grow" : "tiled";
       p.pattern = s.pattern;
       p.n = s.n;
       p.wide_w = s.wide_w;
-      p.shape = shape_name("grow", s.pattern, s.n, s.wide_w, "g" + std::to_string(s.g));
+      p.shape = shape_name(p.kind, s.pattern, s.n, s.wide_w, "g" + std::to_string(s.g));
       p.width = 64 * s.gw;
       p.height = 4 * (k * s.g / s.gw);
       p.chunk_groups = s.g;
       p.k = k;
-      p.growing = true;
+      p.growing = s.reads_b;
       out.push_back(p);
     }
   const auto fixed_frame = [&](const std::string& kind, const char* pattern, std::uint32_t n, int wide_w, std::uint32_t w,
@@ -148,6 +152,26 @@ inline std::vector<CalPoint> calibration_plan() {
     p.chunk_groups = g;
     out.push_back(p);
   };
+  // One chunk of 64 groups (a frame 512 x 32) at every depth from 1 to 48, on each list (solid: the simple list, no
+  // data word; crossing_full and stripes: the complex list, 2 words a thread a layer), so the depth terms are read
+  // apart from the fixed one at one volume; and shallow single chunks of many sizes, the fixed term against the groups.
+  const auto one_chunk = [&](const std::string& kind, const char* pattern, std::uint32_t n, std::uint32_t g, std::uint32_t gw) {
+    CalPoint p;
+    p.kind = kind;
+    p.pattern = pattern;
+    p.n = n;
+    p.wide_w = 64;
+    p.shape = shape_name(kind, pattern, n, 64, "g" + std::to_string(g));
+    p.width = 64 * gw;
+    p.height = 4 * (g / gw);
+    p.chunk_groups = g;
+    p.k = 1;
+    out.push_back(p);
+  };
+  for (std::uint32_t n : {1u, 2u, 4u, 16u, 48u}) one_chunk("depth", "solid", n, 64, 8);
+  for (std::uint32_t n : {2u, 16u, 48u}) one_chunk("depth", "crossing_full", n, 64, 8);
+  for (std::uint32_t n : {4u, 16u, 48u}) one_chunk("depth", "stripes", n, 64, 8);
+  for (std::uint32_t g : {4u, 16u, 256u, 4096u}) one_chunk("shallow", "solid", 1, g, std::min(g, 64u));
   // A fixed total split K ways: only the fixed and per-dispatch terms grow with K.
   for (std::uint32_t k : {4u, 16u, 64u}) {
     fixed_frame("split", "solid", 1, 64, 1920, 1024, 7680 / k, shape_name("split", "solid", 1, 64, "1920x1024"));
