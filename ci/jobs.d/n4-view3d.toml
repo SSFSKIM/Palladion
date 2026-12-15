@@ -141,3 +141,11 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" relight'
 timeout = 10
+
+# Whole-picture GPU reuse, with current-frame ID and eviction controls.
+[[job]]
+name = "n4-view3d-picture"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" picture'
+timeout = 10

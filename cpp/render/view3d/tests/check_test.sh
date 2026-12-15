@@ -37,7 +37,7 @@ cat > stub <<'STUB'
 set -eu
 if [[ $mode == fail ]]; then exit 1; fi
 if [[ $mode == skip ]]; then echo "[  SKIPPED ] $GTEST_FILTER"; exit 0; fi
-if [[ $mode == other && ( $GTEST_FILTER == *ForecastViews || $GTEST_FILTER == *CapacityViews || $GTEST_FILTER == *PolicyViews || $GTEST_FILTER == *RequestedViews || $GTEST_FILTER == *MixedFrames || $GTEST_FILTER == *DeepColour* || $GTEST_FILTER == *LearnedViews || $GTEST_FILTER == *RecycledViews || $GTEST_FILTER == *LargeColour || $GTEST_FILTER == *RequestSlope || $GTEST_FILTER == *RelightEdits || $GTEST_FILTER == *PressureOneMesh ) ]]; then echo "[       OK ] ViewControl.Other"; exit 0; fi
+if [[ $mode == other && ( $GTEST_FILTER == *ForecastViews || $GTEST_FILTER == *CapacityViews || $GTEST_FILTER == *PolicyViews || $GTEST_FILTER == *RequestedViews || $GTEST_FILTER == *MixedFrames || $GTEST_FILTER == *DeepColour* || $GTEST_FILTER == *LearnedViews || $GTEST_FILTER == *RecycledViews || $GTEST_FILTER == *LargeColour || $GTEST_FILTER == *RequestSlope || $GTEST_FILTER == *RelightEdits || $GTEST_FILTER == *PictureReuse || $GTEST_FILTER == *PressureOneMesh ) ]]; then echo "[       OK ] ViewControl.Other"; exit 0; fi
 echo "[       OK ] $GTEST_FILTER (3 ms)"
 STUB
 chmod +x cpp/gpu/testkit/run_battery.sh bin stub
@@ -46,7 +46,7 @@ export expected mode PALLADION_GATE_HOST
 for PALLADION_GATE_HOST in l4 mac; do
   expected=vulkan
   if [[ $PALLADION_GATE_HOST == mac ]]; then expected=metal; fi
-  for job in pixels pressure timing cycle learn interval mixed forecast capacity policy requested slope slope-time colour relight; do
+  for job in pixels pressure timing cycle learn interval mixed forecast capacity policy requested slope slope-time colour relight picture; do
     for mode in good fail skip other; do
       : > calls
       rc=0
@@ -69,6 +69,10 @@ CASES
         elif [[ $job == cycle ]]; then
           diff -u - calls <<'CASES'
 ViewControl.RecycledViews
+CASES
+        elif [[ $job == picture ]]; then
+          diff -u - calls <<'CASES'
+ViewControl.PictureReuse
 CASES
         elif [[ $job == relight ]]; then
           diff -u - calls <<'CASES'

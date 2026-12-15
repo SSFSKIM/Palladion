@@ -20,6 +20,7 @@
 #include "palladion/gpu/trace.h"
 #include "pressure_graph.h"
 #include "relight_run.h"
+#include "picture_run.h"
 #include "forecast.h"
 #include "cold.h"
 #include "../src/pool_bounds.h"
@@ -1508,6 +1509,14 @@ TEST(ViewTiming, RecycledViews) {
   ASSERT_NO_FATAL_FAILURE(run_cycles(*d, nullptr, true));
   EXPECT_TRUE(tk::noErrors(*d));
 }
+
+void check_picture(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  const scene::FrameDescription unused{};
+  const Overlay empty;
+  ASSERT_NO_FATAL_FAILURE(testing::picture(d, trace, output, [&](Registry& r) { fixture(r, unused, empty, false); }));
+}
+TEST(ViewControlTrace, PictureReuse) { traced(check_picture); }
+TEST(ViewControl, PictureReuse) { validated(check_picture); }
 
 void check_relight(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   relight::Session session(d, trace);
