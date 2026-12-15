@@ -55,7 +55,16 @@ def test_integration_checks_the_built_package_not_declared_length():
             pytest.fail("missing release binaries")
         pytest.skip("requires the CPU scene builder")
     shot, = suite.catalog(["vertex_form"])["shots"]
-    measured = suite.check(shot, edits=True)
+    measured = suite.check(shot, edits=True, retention=True)
+    def one_gib(r):
+        row, = (p for p in r["payloads"] if p["extent"] == [1920, 1080] and p["format"] == "srgb8a")
+        return next(b for b in row["budgets"] if b["bytes"] == 2**30)
+
+    late = one_gib(measured["retention"])
+    assert late["lru"] == 0 and late["keep_first"] == 129 > late["keep_recent"]
+    early = one_gib(measured["early_draw"]["retention"])
+    assert early["keep_first"] < early["keep_recent"] == 129
+    assert measured["early_draw"]["last"] < 132
     assert measured["first"]["positions"] == 522
     assert measured["first"]["nodes"]["Equation"] > 0
     assert measured["first"]["package_hash"] != measured["edit"]["package_hash"]
