@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <map>
 #include <mutex>
@@ -180,6 +181,7 @@ CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& eva
           r.rows = true, r.surface = n, r.u = 64, r.v = K * k, r.steps = 1, r.k = k, r.K = K, r.ops = *ops;
           r.dispatch_ns = std::uint64_t(k) * 1000;
           r.l = streams_layout(r.u, r.v, 1);
+          r.table_ps = K * single_ps(Pass::Evaluate, table, counts_of(r.l, *ops), r.l, k);
           const std::string shape = std::string(evaluator_name(ev)) + ".rows." + n + ".64x" + std::to_string(k) + "-rows";
           r.points = {{Pass::Evaluate, shape + ".evaluate", tiny(Pass::Evaluate, streams_layout(64, 8 * k, 1), *ops, k, 1)}};
           r.name = shape + ".K" + std::to_string(K);
@@ -355,6 +357,76 @@ std::vector<CalPoint> measure_design(const gpu::Device& dev, const CalDesign& d,
     }
   std::fflush(stdout);
   return out;
+}
+
+WarmUp warm_until_steady(const std::function<std::optional<std::uint64_t>(std::uint32_t, std::string*)>& round,
+                         std::uint32_t max_rounds, double agreement) {
+  WarmUp w;
+  for (std::uint32_t i = 1; i <= max_rounds; ++i) {
+    std::string e;
+    const std::optional<std::uint64_t> m = round(i, &e);
+    if (!m) {
+      w.error = "warm-up round " + std::to_string(i) + " measured nothing: " + (e.empty() ? "no median" : e);
+      std::printf("calibrate-expr warm-up round=%u median_ps=na error=\"%s\"\n", i, w.error.c_str());
+      break;
+    }
+    w.medians_ps.push_back(*m);
+    bool agrees = false;
+    if (w.medians_ps.size() >= 2) {
+      const double a = double(w.medians_ps[w.medians_ps.size() - 2]), b = double(*m);
+      agrees = std::abs(a - b) <= agreement * std::min(a, b);
+    }
+    std::printf("calibrate-expr warm-up round=%u median_ps=%llu agrees_with_previous=%d\n", i, (unsigned long long)*m,
+                agrees ? 1 : 0);
+    if (agrees) {
+      w.steady = true;
+      break;
+    }
+  }
+  if (w.steady)
+    std::printf("calibrate-expr warm-up steady after %zu rounds\n", w.medians_ps.size());
+  else if (w.error.empty())
+    std::printf("calibrate-expr warm-up not steady: the bound of %u rounds was reached without two successive medians "
+                "within %.0f%%\n",
+                max_rounds, agreement * 100);
+  std::fflush(stdout);
+  return w;
+}
+
+const CalRun* heaviest_run(const CalDesign& d) {
+  bool tape = false;
+  for (const CalRun& r : d.runs) tape = tape || (r.rows && d.sets[r.set].ev == Evaluator::Tape);
+  const CalRun* best = nullptr;
+  const auto weight = [](const CalRun& r) { return r.table_ps; };
+  for (const CalRun& r : d.runs) {
+    if (!r.rows || (tape && d.sets[r.set].ev != Evaluator::Tape)) continue;
+    if (!best || weight(r) > weight(*best)) best = &r;
+  }
+  return best;
+}
+
+WarmUp warm_device(const gpu::Device& dev, const CalDesign& d, const ExecuteRun& execute) {
+  const CalRun* r = heaviest_run(d);
+  if (!r) {
+    WarmUp w;
+    w.error = "the design holds no rows run to warm the device with";
+    std::printf("calibrate-expr warm-up error=\"%s\"\n", w.error.c_str());
+    return w;
+  }
+  std::printf("calibrate-expr warm-up run=%s agreement=%.2f max_rounds=%u\n", r->name.c_str(), kWarmAgreement,
+              kWarmMaxRounds);
+  constexpr std::uint32_t tmpl = std::uint32_t(Pass::Evaluate);
+  return warm_until_steady([&](std::uint32_t, std::string* e) -> std::optional<std::uint64_t> {
+    const check::SweepPoint sp = check::measure_point(
+        dev, [&]() { return execute(*r); }, extent(Pass::Evaluate, r->l), r->K, 0,
+        check::PointShape{r->name + ".warm-up", false, check::RunGranularity::Pass,
+                          [](const check::RunTime& t) { return t.pass == tmpl && ours(t.implementation); }});
+    if (!sp.refusal.empty() || !sp.median_ps) {
+      *e = sp.refusal.empty() ? "no median" : sp.refusal;
+      return std::nullopt;
+    }
+    return *sp.median_ps;
+  });
 }
 
 std::vector<CalFit> fit_design(const std::vector<CalPoint>& points, gpu::DeviceClass cls, const std::string& run_id) {

@@ -283,5 +283,77 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
   }
 }
 
+// The warm-up's stopping rule (calibrate_sweep.h): rounds until two successive medians agree within 2% of the smaller,
+// at most the bound; a round without a median stops it by name.
+TEST(ExprCalibrate, TheWarmUpStopsOnTwoAgreeingMedians) {
+  const auto seq = [](std::vector<std::optional<std::uint64_t>> v) {
+    return [v](std::uint32_t round, std::string* e) -> std::optional<std::uint64_t> {
+      if (round > v.size()) {
+        *e = "past the sequence";
+        return std::nullopt;
+      }
+      if (!v[round - 1]) *e = "the run failed";
+      return v[round - 1];
+    };
+  };
+  // A cold device settling (the sitting's 1.3 to 2.5x): steady on the first two medians within 2%.
+  WarmUp w = warm_until_steady(seq({250, 180, 130, 101, 100, 100}), 16, 0.02);
+  EXPECT_TRUE(w.steady);
+  EXPECT_EQ(w.error, "");
+  EXPECT_EQ(w.medians_ps, (std::vector<std::uint64_t>{250, 180, 130, 101, 100}));
+  // The edge: 2% of the smaller agrees, past it does not.
+  EXPECT_TRUE(warm_until_steady(seq({100, 102}), 2, 0.02).steady);
+  EXPECT_TRUE(warm_until_steady(seq({102, 100}), 2, 0.02).steady);
+  w = warm_until_steady(seq({100, 103}), 2, 0.02);
+  EXPECT_FALSE(w.steady);
+  EXPECT_EQ(w.medians_ps.size(), 2u);
+  EXPECT_EQ(w.error, "") << "the bound reached is not an error: the sitting goes on";
+  // One round never agrees with itself.
+  EXPECT_FALSE(warm_until_steady(seq({100, 100}), 1, 0.02).steady);
+  // Never settling: the bound, and no more rounds than it.
+  w = warm_until_steady(seq({100, 150, 100, 150, 100, 150, 100, 150}), 6, 0.02);
+  EXPECT_FALSE(w.steady);
+  EXPECT_EQ(w.medians_ps.size(), 6u);
+  // A round without a median stops the warm-up by name.
+  w = warm_until_steady(seq({300, 200, std::nullopt, 100}), 16, 0.02);
+  EXPECT_FALSE(w.steady);
+  EXPECT_EQ(w.medians_ps.size(), 2u);
+  EXPECT_NE(w.error.find("round 3"), std::string::npos) << w.error;
+  EXPECT_NE(w.error.find("the run failed"), std::string::npos) << w.error;
+}
+
+// The warm-up's run is Tape's epicycles 200 at its largest k and K = 8, and runs on a device; and each evaluator's
+// evaluate fit holds one-chunk (K = 1) points of two rows (k = 2) at deep surfaces, beside sqrt edge's at the same k:
+// the same fixed and unit columns, the depth column apart (the sitting saw a tiny chunk's cost follow its depth).
+TEST(ExprCalibrate, TheDesignWarmsOnItsHeaviestRunAndSeparatesDepthFromFixed) {
+  auto dev = gpu::trace::TraceDevice::running(gpu::DeviceClass::AppleTile);
+  const CalDesign d = calibration_design(*dev, {Evaluator::Tape, Evaluator::Kernel});
+  ASSERT_EQ(d.error, "");
+  const CalRun* h = heaviest_run(d);
+  ASSERT_NE(h, nullptr);
+  EXPECT_EQ(d.sets[h->set].ev, Evaluator::Tape);
+  EXPECT_EQ(h->surface, "epicycles 200 (a loop)");
+  EXPECT_EQ(h->K, 8u);
+  for (const CalRun& r : d.runs)
+    if (r.rows && d.sets[r.set].ev == Evaluator::Tape && r.surface == h->surface) EXPECT_LE(r.k, h->k) << r.name;
+  const WarmUp w = warm_device(*dev, d, [&](const CalRun& r) { return execute_run(*dev, d, r); });
+  EXPECT_EQ(w.error, "");
+  EXPECT_GE(w.medians_ps.size(), 1u);
+
+  for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel}) {
+    SCOPED_TRACE(evaluator_name(ev));
+    std::map<std::string, std::uint64_t> depth;  // surface -> its k = 2, K = 1 evaluate point's operations
+    for (const CalRun& r : d.runs)
+      if (r.rows && d.sets[r.set].ev == ev && r.k == 2 && r.K == 1) depth[r.surface] = r.ops;
+    ASSERT_TRUE(depth.count("sqrt edge"));
+    std::string deep;
+    for (const char* n : {"S5 E09", "S5 E15", "epicycles 200 (a loop)"})
+      if (depth.count(n) && depth[n] >= 10 * depth["sqrt edge"]) deep += std::string(deep.empty() ? "" : ", ") + n;
+    std::printf("calibrate-expr depth shapes evaluator=%s k=2 K=1: sqrt edge (%llu operations) beside %s\n",
+                evaluator_name(ev), (unsigned long long)depth["sqrt edge"], deep.c_str());
+    EXPECT_NE(deep, "") << "no deep surface at k = 2, K = 1 separates depth from fixed";
+  }
+}
+
 }  // namespace
 }  // namespace palladion::render::exprnodes::test

@@ -1229,6 +1229,10 @@ TEST_F(Check, CalibrateStampFree) {
   const bool writing = dir && *dir;
   if (writing) ASSERT_TRUE(artifacts.open(dir, run_id, cls, &artifact_error)) << artifact_error;
   std::printf("calibrate-expr artifacts dir=%s\n", writing ? dir : "none (PLD_EXPRNODES_ARTIFACT_DIR unset)");
+  // The warm-up (calibrate_sweep.h): the heaviest run until two successive medians agree, before the first judged
+  // point; not steady within the bound is said by name in the log, and the sitting goes on.
+  const WarmUp warm = warm_device(*dev_, d, [&](const CalRun& r) { return execute_run(*dev_, d, r); });
+  ASSERT_EQ(warm.error, "");
   std::size_t unwritten = 0;
   const std::vector<CalPoint> points = measure_design(
       *dev_, d, 2, [&](const CalRun& r) { return execute_run(*dev_, d, r); },

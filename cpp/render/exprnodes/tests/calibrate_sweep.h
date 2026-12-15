@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -77,6 +78,7 @@ struct CalRun {
   std::uint32_t u = 0, v = 0, steps = 1, k = 0, K = 1;
   std::uint64_t ops = 0;          // the evaluator's operations a sample
   std::uint64_t dispatch_ns = 0;  // the chunk's units, in microseconds
+  std::uint64_t table_ps = 0;     // rows: its K evaluate chunks by the table's single figure (heaviest_run's weight)
   StreamsLayout l;
   std::shared_ptr<const scene::FrameDescription> frame;
   /// The templates it is a point of, each with its shape name (the same across K) and whether the shape is a growing
@@ -116,6 +118,33 @@ struct CalPoint {
 /// `on_point`, where set, is told each point as it is measured (the sitting's artifact writer).
 std::vector<CalPoint> measure_design(const gpu::Device& dev, const CalDesign& d, std::uint32_t passes,
                                      const ExecuteRun& execute, const std::function<void(const CalPoint&)>& on_point = {});
+
+/// The warm-up before the first judged point. The mini's sitting ran the first twelve points of pass 0 1.3 to 2.5x
+/// slower than the same points of pass 1 (later points within about 1%): a cold device. So the sitting first repeats
+/// its heaviest run (heaviest_run) until two successive rounds' medians agree within kWarmAgreement, at most
+/// kWarmMaxRounds rounds, each round logged; reaching the bound without agreement is said by name and the sitting goes
+/// on (a refit refuses a point whose two passes differ by more than 10%, N3's between-pass check).
+inline constexpr double kWarmAgreement = 0.02;
+inline constexpr std::uint32_t kWarmMaxRounds = 16;
+
+struct WarmUp {
+  std::vector<std::uint64_t> medians_ps;  // each round's
+  bool steady = false;                    // two successive medians agreed within the tolerance
+  std::string error;                      // a round that measured nothing, by name; the warm-up stops there
+};
+
+/// The stopping rule: calls `round` (1-based) until two successive medians agree within `agreement` of the smaller,
+/// or `max_rounds` rounds were run, or a round reports no median (its error string set). Prints a line per round.
+WarmUp warm_until_steady(const std::function<std::optional<std::uint64_t>(std::uint32_t round, std::string* error)>& round,
+                         std::uint32_t max_rounds = kWarmMaxRounds, double agreement = kWarmAgreement);
+
+/// The design's heaviest run: of Tape's rows runs (another evaluator's where the design holds no Tape set), the one the
+/// table prices highest (CalRun::table_ps): Tape's epicycles 200 at its largest k, K = 8.
+const CalRun* heaviest_run(const CalDesign& d);
+
+/// warm_until_steady over the heaviest run's evaluate point: each round kTimingWarmups + kTimingRepeats executions
+/// and their median (measure_point's).
+WarmUp warm_device(const gpu::Device& dev, const CalDesign& d, const ExecuteRun& execute);
 
 /// The sitting's six artifacts (calibrate_fit.h), in `dir`: each fit's spec at open, each point as it is measured, the
 /// end at close. Every point is written, a refused or ineligible one included.
