@@ -18,7 +18,10 @@ set -u
 cd "$(dirname "$0")/../../../.."
 ROOT=$PWD
 OUT=${M3C_OUT:-$ROOT/.m3c/out}; case $OUT in /*) ;; *) OUT=$ROOT/$OUT ;; esac; mkdir -p "$OUT"
-export PALLADION_RUNTIME_DIR=$ROOT/.m3c/runtime; mkdir -p "$PALLADION_RUNTIME_DIR"; chmod 700 "$PALLADION_RUNTIME_DIR"
+# Each invocation its own runtime directory, so the daemon its package builds start is its own alone
+# (two chains of one checkout never share one) and is stopped at its exit (cancel_jobs).
+mkdir -p "$ROOT/.m3c" && PALLADION_RUNTIME_DIR=$(mktemp -d "$ROOT/.m3c/runtime.XXXXXX") || { echo "chain: no runtime directory" >&2; exit 2; }
+export PALLADION_RUNTIME_DIR
 PK=${M3C_PK:-$ROOT/.m3c/pk}  # the packages: the packages step writes them, the rest read them
 # Absolute, as OUT: a package built through palladion's Runner (path_reveal) is written relative to
 # the Runner's project directory (the package directory itself), not this checkout.
@@ -358,8 +361,11 @@ cancel_jobs() {
   stop_daemon
 }
 stop_daemon() {
-  [ -x build/release/bin/palladion ] && [ -n "$(ls -A "$PALLADION_RUNTIME_DIR" 2>/dev/null)" ] || return 0
-  build/release/bin/palladion daemon stop > /dev/null 2>&1 || log "chain: palladion daemon stop failed in $PALLADION_RUNTIME_DIR"
+  if [ -n "$(ls -A "$PALLADION_RUNTIME_DIR" 2>/dev/null)" ]; then
+    { [ -x build/release/bin/palladion ] && build/release/bin/palladion daemon stop > /dev/null 2>&1; } ||
+      { log "chain: palladion daemon stop failed in $PALLADION_RUNTIME_DIR (kept)"; return 0; }
+  fi
+  rm -rf "$PALLADION_RUNTIME_DIR"
 }
 trap cancel_jobs EXIT
 ( trap 'for j in $(jobs -pr); do kill "$j" 2>/dev/null; done; exit 0' TERM
