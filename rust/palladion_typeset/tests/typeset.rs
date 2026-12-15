@@ -1157,6 +1157,54 @@ fn noto_serif_is_a_family_of_its_own_four_faces() {
     assert!((width("Palladion Text", "a a") - width("Palladion Text", "aa") - 0.333).abs() < 1e-3);
 }
 
+/// Noto Serif text sets its glyphs where Manim CE 0.20.1 does with ManimPango 0.7.0 (what
+/// the owner's production has rendered with since 2026-10-01; 0.6.1 rounded every advance to a
+/// whole pixel of Pango's raster): each glyph's origin, in em from the first glyph's, read from
+/// the owner's renders' `media/texts` SVGs at Pango's size for the text's font size (font_size
+/// / 4.8 pt, rounded to Pango units, at 96 dpi).
+#[test]
+fn noto_serif_sets_glyphs_where_manim_with_manimpango_0_7_does() {
+    let cases: &[(&str, bool, &[f32])] = &[
+        ("discount at real rate 2.08%", false, &[0.00000, 0.61398, 0.93402, 1.38507, 1.87710, 2.45403, 3.08897, 3.73391, 4.34586, 4.90887, 5.52082, 5.99189, 6.52691, 7.08991, 7.65995, 8.11101, 8.67401, 9.02596, 9.82098, 10.37994, 10.62994, 11.18889, 11.74784]),  // font_size 26
+        ("× 697,917 trades a day", false, &[0.00000, 0.81906, 1.37808, 1.93709, 2.49611, 2.74611, 3.30512, 3.86414, 4.68320, 5.03516, 5.48619, 6.04922, 6.66323, 7.19827, 7.90934, 8.73242, 9.34643, 9.88950]),  // font_size 28
+        ("the central limit theorem", true, &[0.00000, 0.40500, 1.07203, 1.90301, 2.43000, 3.00094, 3.66797, 4.07297, 4.57594, 5.17488, 5.78695, 6.13898, 6.49102, 7.47703, 7.82906, 8.49410, 8.89910, 9.56613, 10.13707, 10.75008, 11.27309, 11.84402]),  // font_size 30
+        ("What tells them apart?", false, &[0.00000, 1.04708, 1.68210, 2.24514, 2.85709, 3.20909, 3.74411, 4.05412, 4.36413, 5.07514, 5.42713, 6.06215, 6.59717, 7.80215, 8.36519, 8.97922, 9.54226, 10.01327, 10.36526]),  // font_size 34
+        ("ETF leg:      +$1.10", false, &[0.00000, 0.62304, 1.23607, 2.08613, 2.39616, 2.93118, 3.46917, 5.31517, 5.87412, 6.43307, 6.99202, 7.24202, 7.80097]),  // font_size 26
+        ("escape speed: 99,304 km/s", false, &[0.00000, 0.53503, 0.98606, 1.47803, 2.04106, 2.65507, 3.45015, 3.90118, 4.51519, 5.05023, 5.58526, 6.19927, 6.74535, 7.30437, 7.86339, 8.11339, 8.67240, 9.23142, 10.05048, 10.63548, 11.58049, 11.86853]),  // font_size 28
+    ];
+    for (text, bold, want) in cases {
+        let req = TextRequest { family: Some("Noto Serif"), weight: if *bold { 700 } else { 400 }, ..text_req(text) };
+        let b = typeset_batch(&[Request::Text(req)]);
+        let Ok(Output::Content(c)) = &b.results[0] else { panic!("{text}: {:?}", b.results[0]) };
+        let got: Vec<f32> = c.items.iter().map(|it| it.transform[4] - c.items[0].transform[4]).collect();
+        assert_eq!(got.len(), want.len(), "{text}: {got:?}");
+        let worst = got.iter().zip(want.iter()).map(|(g, w)| (g - w).abs()).fold(0.0f32, f32::max);
+        assert!(worst < 1.5e-3, "{text}: worst {worst} em\n got {got:?}\nwant {want:?}");
+        assert!(c.items.iter().all(|it| it.transform[5] == c.items[0].transform[5]), "{text}: one baseline");
+    }
+}
+
+/// The lines of a text in Noto Serif are as far apart as Manim's `Text` puts them at its
+/// default line spacing, (1 + 0.3) * 3.6 / 4.8 = 0.975 em baseline to baseline, in every
+/// weight; Palladion Text keeps its own (its cap height and the document's 0.3 em leading).
+#[test]
+fn noto_serif_lines_are_manims_distance_apart() {
+    let baselines = |family: &'static str, weight: u16| {
+        let b = typeset_batch(&[Request::Text(TextRequest { family: Some(family), weight, ..text_req("first\nsecond\nthird") })]);
+        let Ok(Output::Content(c)) = &b.results[0] else { panic!("{:?}", b.results[0]) };
+        let mut ys: Vec<f32> = c.items.iter().map(|it| it.transform[5]).collect();
+        ys.dedup();
+        ys
+    };
+    for weight in [400, 700] {
+        let ys = baselines("Noto Serif", weight);
+        assert_eq!(ys.len(), 3, "{ys:?}");
+        assert!(ys.windows(2).all(|w| (w[0] - w[1] - 0.975).abs() < 1e-4), "{weight}: {ys:?}");
+    }
+    let ys = baselines("Palladion Text", 400);
+    assert!(ys.windows(2).all(|w| (w[0] - w[1] - 0.983).abs() < 1e-4), "{ys:?}");
+}
+
 #[test]
 fn the_latex_faces_never_draw_from_noto_serif() {
     // Palladion Text, \text{} and equations draw only from the two LaTeX faces: a character

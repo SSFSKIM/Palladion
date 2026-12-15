@@ -379,7 +379,7 @@ def test_a_group_items_request_is_the_stages_measure_of_its_subtree() -> None:
     ext = node.group
     assert np.allclose(ext.bounds, (0, -2, 4, 2))
     (request, em, a), = ext.typeset
-    assert request == TypesetRequest("text", "t", font_family="Noto Serif") and em == 1.0 and np.allclose(a, ((2, 0, 0, 0), (0, 2, 0, 6),
+    assert request == TypesetRequest("text", "t") and em == 1.0 and np.allclose(a, ((2, 0, 0, 0), (0, 2, 0, 6),
                                                                                      (0, 0, 1, 0)))
     assert np.allclose(ext.extent(lambda r, em: (1.0, 0.5, 0.25)), (4, 9, 0, 7))
     assert GroupExtent(None).extent() == (0.0, 0.0, 0.0, 0.0)  # empty: a point at the origin

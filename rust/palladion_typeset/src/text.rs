@@ -166,8 +166,15 @@ fn document(t: &TextRequest, wrap: Option<f64>) -> Result<(String, Option<Vec<Pi
         Some(w) => format!("#block(width: {}pt)[{body}]", ((w + f64::from(wrap_slack(w as f32))) * EM_PT).max(0.01)),
         None => format!("#box[{body}]"),
     };
+    // Pango's text (Manim's `Text`) puts its lines' baselines MANIM_LINE_GAP apart in every
+    // face; Typst puts them the face's cap height plus the leading apart. The LaTeX faces keep
+    // the document's leading.
+    let leading = match world::cap_height(family) {
+        Some(cap) if !world::is_latex_family(family) => format!("#set par(leading: {}em)\n", MANIM_LINE_GAP - cap),
+        _ => String::new(),
+    };
     let head = format!(
-        "{}#set smartquote(enabled: false)\n#set text(font: {}, weight: {weight}, style: \"{style}\")\n",
+        "{}#set smartquote(enabled: false)\n#set text(font: {}, weight: {weight}, style: \"{style}\")\n{leading}",
         page_setup(),
         world::font_list(family)
     );
@@ -177,6 +184,12 @@ fn document(t: &TextRequest, wrap: Option<f64>) -> Result<(String, Option<Vec<Pi
     }
     Ok((format!("{head}{placed}\n"), pieces))
 }
+
+/// The distance between the baselines of a text's lines, in em, in Manim CE 0.20.1's `Text`
+/// at its default `line_spacing`: lines placed (1 + 0.3) * font_size / 4.8 apart, where an em is
+/// font_size / 4.8 pt at 96 dpi, font_size / 3.6 (`DEFAULT_LINE_SPACING_SCALE` 0.3,
+/// `TEXT2SVG_ADJUSTMENT_FACTOR` 4.8; ManimPango's `text2svg` moves to each line's start).
+pub(crate) const MANIM_LINE_GAP: f64 = 1.3 * 3.6 / 4.8;
 
 /// How far, in em, a line may exceed a wrap width `w` and still fit it: 1e-4 em, or
 /// 2e-7 of the width where that is more. Above an f32 width's rounding (at most 6e-8 of

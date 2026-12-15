@@ -118,6 +118,18 @@ pub(crate) fn covered(c: char, family: &str) -> bool {
 
 /// Whether `family`'s own regular face has a glyph for `c`.
 pub(crate) fn own_glyph(c: char, family: &str) -> bool {
+    regular_face(family).is_some_and(|f| f.glyph_index(c).is_some())
+}
+
+/// `family`'s cap height in em, as its regular face states it (OS/2), which is where Typst
+/// puts the top edge of a line of text (`text.top-edge` is `cap-height`).
+pub(crate) fn cap_height(family: &str) -> Option<f64> {
+    let f = regular_face(family)?;
+    Some(f64::from(f.capital_height()?) / f64::from(f.units_per_em()))
+}
+
+/// The regular face of a linked family (case-insensitive, as Typst matches families).
+fn regular_face(family: &str) -> Option<&'static ttf_parser::Face<'static>> {
     static FACES_PARSED: OnceLock<Vec<(String, ttf_parser::Face<'static>)>> = OnceLock::new();
     let faces = FACES_PARSED.get_or_init(|| {
         let book = &shared().book;
@@ -131,7 +143,7 @@ pub(crate) fn own_glyph(c: char, family: &str) -> bool {
             })
             .collect()
     });
-    faces.iter().any(|(name, face)| name.eq_ignore_ascii_case(family) && face.glyph_index(c).is_some())
+    faces.iter().find(|(name, _)| name.eq_ignore_ascii_case(family)).map(|(_, face)| face)
 }
 
 macro_rules! spec_file {
