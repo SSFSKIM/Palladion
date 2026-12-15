@@ -11,8 +11,12 @@ import delivery
 import executor
 import evidence
 import history
+import quality
+import reuse
 import revision
-from pressure import pressure
+import screen
+import validity
+from pressure import pressure, replication, transfer
 
 DESIGN = Path(__file__).resolve().parents[2] / "docs/doperpowers/specs/2026-12-11-below-package-design.md"
 
@@ -41,10 +45,15 @@ def section5():
     return rows
 
 
-def _report(directory):
+def _records(directory):
     plan = parse((directory / "plan.json").read_text())
     path = directory / "observations.jsonl"
     rows = [parse(line) for line in path.read_text().splitlines()] if path.exists() else []
+    return plan, rows
+
+
+def _report(directory):
+    plan, rows = _records(directory)
     result = evidence.judge(plan, rows)
     table = section5()
     for case in plan["spec"]["cases"]:
@@ -89,13 +98,41 @@ def main():
     plan = commands.add_parser("plan", help="freeze an ordered experiment in a new directory")
     plan.add_argument("spec", type=Path)
     plan.add_argument("directory", type=Path)
+    forecast = commands.add_parser("forecast", help="freeze predicted costs into a new holdout plan")
+    forecast.add_argument("training", type=Path)
+    forecast.add_argument("spec", type=Path)
+    forecast.add_argument("directory", type=Path)
+    score = commands.add_parser("score", help="price decisions on independent completed holdouts")
+    score.add_argument("training", type=Path)
+    score.add_argument("directory", type=Path)
     report = commands.add_parser("report", help="recompute the record without running producers")
     report.add_argument("directory", type=Path)
     report.add_argument("--strict", action="store_true", help="exit 1 for gaps in the frozen plan")
     commands.add_parser("baseline", help="read C1 historical controls")
+    compare = commands.add_parser("screen", help="flag separated direct-file ranges across two collected pilots")
+    compare.add_argument("base", type=Path)
+    compare.add_argument("head", type=Path)
+    work = commands.add_parser("reuse", help="untimed matched traces: incremental work vs optimized redraw")
+    work.add_argument("control", type=Path)
+    work.add_argument("candidate", type=Path)
+    commands.add_parser("replay-audit", help="test GPU and resolution proxies on C1's second replay")
+    clips = commands.add_parser("quality", help="read K9's hardware encode-check and K4 scene comparisons")
+    clips.add_argument("directory", type=Path)
+    clips.add_argument("--host", choices=("mac", "l4"), required=True)
+    clip = commands.add_parser("quality-clip", help="reduce one time-aligned K4 YUV record without a new verdict")
+    clip.add_argument("report", type=Path)
+    clip.add_argument("--option", type=Path, help="active preset, encoder settings and artifact digests")
+    coverage = commands.add_parser("coverage", help="audit preview work actually done before and during encode")
+    coverage.add_argument("directory", type=Path)
+    coverage.add_argument("--host", choices=("mac", "l4"), required=True)
     counts = commands.add_parser("pressure", help="N4 counts from a completed gate run; never throughput")
     counts.add_argument("directory", type=Path)
     counts.add_argument("--host", choices=("mac", "l4"), required=True)
+    paired = commands.add_parser("transfer", help="match accepted 320 and 4K W-3d demands")
+    paired.add_argument("forecast", type=Path)
+    paired.add_argument("capacity", type=Path)
+    later = commands.add_parser("replication", help="check transfer errors on later W-3d positions")
+    later.add_argument("--policy", type=Path, help="also verify the later counts against the original gate")
     links = commands.add_parser("slice", help="inspect a legacy N1 seed distribution")
     links.add_argument("directory", type=Path)
     links.add_argument("workload")
@@ -108,17 +145,23 @@ def main():
     pilot.add_argument("host", choices=("mini", "palladion-l4"))
     pilot.add_argument("workload", choices=revision.EDITS)
     pilot.add_argument("preset", choices=revision.PRESETS)
+    pilot.add_argument("--height", type=int, choices=revision.suite.HEIGHTS, help="16:9 size override at fixed preset")
+    pilot.add_argument("--isolate-cache", action="store_true", help="compare edits with identical cache seeding")
+    pilot.add_argument("--verified-original", action="store_true", help="include a final direct file through verification")
     collect = commands.add_parser("revision-collect", help="pair verified gate artifacts after a quiet sitting")
     collect.add_argument("directory", type=Path)
     collect.add_argument("out", type=Path)
     collect.add_argument("--summary", type=Path, required=True)
     collect.add_argument("--checked", type=Path, required=True)
+    collect.add_argument("--check-summary", type=Path, required=True, help="completed validation gate summary")
     collect.add_argument("--quiet-run", required=True, help="attest exclusive use for this timed gate run ID")
     args = p.parse_args()
     try:
         status = 0
-        if args.command == "plan":
-            plan = evidence.make_plan(parse(args.spec.read_text()))
+        if args.command in ("plan", "forecast"):
+            spec = parse(args.spec.read_text())
+            plan = (validity.freeze(*_records(args.training), spec) if args.command == "forecast"
+                    else evidence.make_plan(spec))
             ids = section5()
             for c in plan["spec"]["cases"]:
                 evidence.require("id" not in c or c["id"] in ids, "unknown section 5 id")
@@ -129,13 +172,18 @@ def main():
                 f.write("\n")
         elif args.command == "verify-file":
             result = delivery.verify(args.directory)
+            result.pop("timeline")
         elif args.command == "revision-spec":
-            result = revision.spec(args.host, args.workload, args.preset)
+            result = revision.spec(args.host, args.workload, args.preset,
+                                   verified=args.verified_original, height=args.height,
+                                   isolate_cache=args.isolate_cache)
         elif args.command == "revision-collect":
             plan = parse((args.directory / "plan.json").read_text())
             rows = parse((args.directory / "pending.json").read_text())
             gate = parse(args.summary.read_text())
             validated = parse(args.checked.read_text())
+            executor.check_gate(parse(args.check_summary.read_text()), "c11-revision-check",
+                                validated["host"], validated["commit"], validated["run_id"])
             executor.attest(rows, gate, args.quiet_run)
             evidence.require(validated["parity"] is True and validated["validation"] is True and
                              validated["run_id"] and validated["run_id"] != gate["run_id"], "need validated control")
@@ -151,8 +199,29 @@ def main():
         elif args.command == "report":
             result = _report(args.directory)
             status = int(args.strict and bool(result["gaps"]))
+        elif args.command == "score":
+            result = validity.score(*_records(args.training), *_records(args.directory))
+        elif args.command == "screen":
+            result = screen.compare(_records(args.base), _records(args.head))
+        elif args.command == "reuse":
+            result = reuse.compare(parse(args.control.read_text()), parse(args.candidate.read_text()))
+        elif args.command == "replay-audit":
+            result = history.replay_audit()
+        elif args.command == "quality":
+            result = quality.quality(args.directory, args.host)
+        elif args.command == "quality-clip":
+            raw = args.report.read_bytes()
+            option = parse(args.option.read_text()) if args.option else None
+            evidence.require(not args.option or isinstance(option, dict), "expected an option object")
+            result = quality.identify(quality.reduce_clip(parse(raw)), raw, option)
+        elif args.command == "coverage":
+            result = delivery.coverage(args.directory, args.host)
         elif args.command == "pressure":
             result = pressure(args.directory, args.host)
+        elif args.command == "replication":
+            result = replication(args.policy)
+        elif args.command == "transfer":
+            result = transfer(args.forecast, args.capacity)
         elif args.command == "slice":
             result = slice_rows(args.directory, args.workload, args.steps, args.arms, args.seeds)
         else:

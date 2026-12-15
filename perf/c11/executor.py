@@ -41,13 +41,21 @@ def launch(env, host, hold, *, validate=False):
     return clean
 
 
+def check_gate(gate, job, host, commit, run_id):
+    """A producer may write its output before the gate can record the node's final state."""
+    require(gate["dirty"] is False and gate["changed_during_run"] is False and not gate["gate_errors"]
+            and host not in gate.get("lost", {}), "gate not clean or machine lost")
+    node, = (x for x in gate["nodes"] if x["job"] == job and x["machine"] == host)
+    require(node["status"] == "pass" and run_id and run_id == gate["run_id"] and commit == gate["commit"],
+            "gate does not match producer")
+
+
 def attest(rows, gate, quiet_run):
     """Only the operator can attest exclusivity after inspecting the booking and logs."""
-    require(gate["dirty"] is False and gate["changed_during_run"] is False and not gate["gate_errors"],
-            "gate not clean")
-    require(quiet_run and quiet_run == gate["run_id"] and rows, "missing isolation attestation")
-    node, = (x for x in gate["nodes"] if x["job"] == "c11-revision-time" and x["machine"] == rows[0]["host"])
-    require(node["status"] == "pass" and all(r["host"] == node["machine"] and r["hold"] == quiet_run
+    require(quiet_run and rows, "missing isolation attestation")
+    host = rows[0]["host"]
+    check_gate(gate, "c11-revision-time", host, rows[0]["commit"], quiet_run)
+    require(all(r["host"] == host and r["hold"] == quiet_run
             and r["commit"] == gate["commit"] for r in rows), "gate does not match takes")
     for row in rows:
         row.update(alone=True, quiet_run=quiet_run)
