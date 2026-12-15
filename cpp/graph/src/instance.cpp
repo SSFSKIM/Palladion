@@ -479,6 +479,7 @@ class Build {
       if (pt.cost) {
         c.estimated = true;
         c.fixed_ps = pt.cost->fixed_ps;
+        c.dispatches = pt.cost->dispatches;
         c.unit_ps = c.axis == PassCut::Axis::None ? 0 : pt.cost->unit_ps;
         for (const auto& [name, ps] : pt.cost->counts) {
           Count texels{std::string(kTexels), std::uint64_t(w.width) * w.height, std::nullopt};
@@ -2161,7 +2162,7 @@ std::string pass_name(const Unit& u, std::uint32_t p) {
 std::uint64_t PassCut::at(std::uint64_t units) const {
   using U = unsigned __int128;
   const U cap = U(std::numeric_limits<std::uint64_t>::max());
-  U t = U(fixed_ps) + U(unit_ps) * units;
+  U t = U(dispatches) * U(fixed_ps) + U(unit_ps) * units;
   for (const auto& [coefficient, total, per_unit] : terms) t += U(coefficient) * std::min<U>(U(total), U(per_unit) * units);
   return std::uint64_t(std::min(t, cap));
 }
@@ -2465,8 +2466,78 @@ bool prepare(const Instance& inst, std::uint32_t ui, gpu::Frame& frame, [[maybe_
   return true;
 }
 
+namespace {
+
+/// The over-count check (InstanceContext::count_dispatches): a list and a pass encoder that forward every call to the
+/// layer's and count the dispatches a record call makes (direct ones of at least one group, and indirect ones), so a
+/// call making more than its Cost declares (Cost::dispatches) is refused by name. A Native pass's own encoder is the
+/// backend's, which nothing here sees: its dispatches are not counted.
+class CountingEncoder final : public gpu::PassEncoder {
+ public:
+  gpu::PassEncoder* inner = nullptr;
+  std::uint64_t* dispatches = nullptr;
+  std::uint64_t address(std::uint32_t use) const override { return inner->address(use); }
+  std::uint64_t handle(std::uint32_t use) const override { return inner->handle(use); }
+  gpu::Location location(std::uint32_t use) const override { return inner->location(use); }
+  void dispatch(gpu::Pipeline* pl, const void* push, std::uint32_t bytes, std::uint32_t x, std::uint32_t y,
+                std::uint32_t z) override {
+    if (x && y && z) ++*dispatches;  // a dispatch of zero groups records nothing
+    inner->dispatch(pl, push, bytes, x, y, z);
+  }
+  void dispatchIndirect(gpu::Pipeline* pl, const void* push, std::uint32_t bytes, std::uint32_t use,
+                        std::uint64_t offset) override {
+    ++*dispatches;
+    inner->dispatchIndirect(pl, push, bytes, use, offset);
+  }
+  void draw(gpu::Pipeline* pl, const void* push, std::uint32_t bytes, std::uint32_t vertices,
+            std::uint32_t instances) override {
+    inner->draw(pl, push, bytes, vertices, instances);
+  }
+  void drawIndirect(gpu::Pipeline* pl, const void* push, std::uint32_t bytes, std::uint32_t use,
+                    std::uint64_t offset) override {
+    inner->drawIndirect(pl, push, bytes, use, offset);
+  }
+  void bump(const gpu::BumpPool& pool) override { inner->bump(pool); }
+  void* native() override { return inner->native(); }
+  void end() override { inner->end(); }
+};
+
+class CountingList final : public gpu::List {
+ public:
+  explicit CountingList(gpu::List& inner) : inner_(inner) { encoder_.dispatches = &dispatches; }
+  std::uint64_t dispatches = 0;
+  gpu::PassEncoder* compute(std::uint32_t pass) override { return wrap(inner_.compute(pass)); }
+  gpu::PassEncoder* render(std::uint32_t pass, std::span<const gpu::Attachment> a, gpu::RenderArea area) override {
+    return wrap(inner_.render(pass, a, area));
+  }
+  gpu::PassEncoder* native(std::uint32_t pass, gpu::NativeSafety safety) override {
+    return wrap(inner_.native(pass, safety));
+  }
+  bool copy(std::uint32_t pass, std::uint64_t src, std::uint64_t dst, std::uint64_t size, std::uint32_t level,
+            std::uint32_t bytes_per_row) override {
+    return inner_.copy(pass, src, dst, size, level, bytes_per_row);
+  }
+  bool fill(std::uint32_t pass, std::uint64_t offset, std::uint64_t size, std::uint32_t value) override {
+    return inner_.fill(pass, offset, size, value);
+  }
+  bool handOff(std::uint32_t pass) override { return inner_.handOff(pass); }
+  bool timestamp(std::uint32_t pass) override { return inner_.timestamp(pass); }
+  bool end() override { return inner_.end(); }
+
+ private:
+  gpu::PassEncoder* wrap(gpu::PassEncoder* e) {
+    if (!e) return nullptr;
+    encoder_.inner = e;
+    return &encoder_;
+  }
+  gpu::List& inner_;
+  CountingEncoder encoder_;
+};
+
+}  // namespace
+
 bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::Recording& rec, const gpu::Device& device,
-                 [[maybe_unused]] const InstanceContext& ctx, std::string* error) {
+                 const InstanceContext& ctx, std::string* error) {
   const Unit& u = inst.units[ui];
   const gpu::PassGraph& g = u.graph;
   const auto fail = [&](std::string m) {
@@ -2493,13 +2564,19 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
       if (!work.warmed)
         return fail(pass_name(u, p) + ": implementation '" + work.implementation +
                     "' is not in the instance's warmed pipelines (Pipelines::warm), and a record callback creates nothing");
-      RecordContext rc{*list,     device,           work.pipelines,           g,           p,          pt,
-                       site.tmpl, site.repetition,  site.count,               site.uses,   work.nodes, work.sizes,
-                       work.width, work.height,     work.frame,               RecordingReach(rec)};
+      CountingList counting(*list);
+      const bool count = ctx.count_dispatches && pt.cost;
+      RecordContext rc{count ? counting : *list, device,    work.pipelines, g,          p,          pt,
+                       site.tmpl,                site.repetition, site.count, site.uses, work.nodes, work.sizes,
+                       work.width,               work.height,     work.frame, RecordingReach(rec)};
       rc.region = site.region;
       rc.chunk = site.chunk;
       work.exec->record(rc);
       if (!rc.refusal().empty()) return fail(pass_name(u, p) + ": " + rc.refusal());
+      if (count && counting.dispatches > pt.cost->dispatches)
+        return fail(pass_name(u, p) + ": its record call made " + std::to_string(counting.dispatches) +
+                    " dispatches, and its Cost declares at most " + std::to_string(pt.cost->dispatches) +
+                    " (Cost::dispatches), which its estimate counts");
       continue;
     }
     switch (g.passes[p].kind) {

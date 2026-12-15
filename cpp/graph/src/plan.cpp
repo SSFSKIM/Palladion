@@ -153,6 +153,7 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
     if (p.cost) {
       o += " cost " + std::to_string(p.cost->fixed_ps) + "+" + std::to_string(p.cost->unit_ps) + "/unit";
       for (const auto& [count, ps] : p.cost->counts) o += "+" + std::to_string(ps) + "/" + count;
+      if (p.cost->dispatches != 1) o += " x" + std::to_string(p.cost->dispatches) + " dispatches";  // only where not 1
     }
     if (p.cut) {
       o += " cut " + p.cut->extent + "/" + std::to_string(p.cut->finest);
@@ -283,6 +284,8 @@ std::string check_cost(const Fragment& f, bool regional, gpu::DeviceClass cls) {
       for (const auto& [count, ps] : pt.cost->counts)
         if (count.empty() || !named.insert(count).second)
           return where + " names work count '" + count + "' in its estimate twice or empty";
+      if (pt.cost->dispatches == 0)
+        return where + " declares 0 dispatches in its estimate (Cost::dispatches): a record call makes at least one";
     }
     if (cls == gpu::DeviceClass::AppleTile && dispatches(pt) && !pt.cost)
       return where + " is a compute dispatch with no estimate (Cost): apple_tile holds every dispatch to dispatch_ns";

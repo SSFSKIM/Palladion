@@ -184,6 +184,43 @@ void register_run_kinds(Registry& r) {
     add(r, std::move(i));
     line(r, "t.list", {"t.list"});
   }
+  // t.many: `in`, `items`, `declared`, `calls`; as t.list's "items" pass (cut along `items`, finest 8; 1 us and 10 us
+  // an item, the output written whole by a combine), whose record call makes `calls` dispatches of a chunk and whose
+  // Cost declares `declared` (Cost::dispatches). A shape parameter, so the plan holds the declaration.
+  {
+    NodeKind k = reaching("t.many");
+    ParamDecl declared = u32("declared");
+    declared.shape = true;
+    k.params = {u32("items"), declared, u32("calls")};
+    k.reach = nullptr;
+    r.add_kind(k);
+    Implementation i = impl("t.many", "t.many", "", rgba, [](std::span<const NodeShape> s, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("partials")};
+      f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                  pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+      f.passes[0].cost = Cost{1'000'000, 10'000'000, {}};
+      f.passes[0].cost->dispatches = s[0].param("declared")->u;
+      f.passes[0].cut = CutAxis{"items", 8, 1};
+      f.passes[1].cost = Cost{1'000'000, 0, {}};
+      return f;
+    });
+    i.exec.record = [](RecordContext& c) {
+      chunked()[c.tmpl.name + "#" + std::to_string(c.chunk.index)] = c.chunk;
+      gpu::PassEncoder* e = c.open();
+      if (!e) return;
+      const std::uint32_t calls = c.template_index == 0 ? c.nodes[0]->params[2].u : 1;
+      for (std::uint32_t k = 0; k < calls; ++k) e->dispatch(c.pipelines[0], nullptr, 0, 1);
+      e->end();
+    };
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.counts = {{"items", c.nodes[0]->params[0].u, std::nullopt}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, "t.many", {"t.many"});
+  }
   // t.draw: `in`, `items`; a render pass into own scratch, cut along `items` (finest 1) and estimated at 1 us and 100
   // us an item, then a compute resolve into the output. t.draw.bare: the same with no estimate on either pass but the
   // resolve's.
@@ -1164,6 +1201,89 @@ TEST(DispatchBound, APassOnAnAxisOfItsOwnIsCutAtMultiplesOfItsFinestChunkAndItsC
   Unit no_combine = u;
   std::erase_if(no_combine.passes, [&](const PassSite& s) { return s.work == list_work && s.tmpl == 1; });
   EXPECT_NE(neutral(no_combine, frame_unit(*whole)), "") << "the combine removed";
+}
+
+Params many(std::uint32_t items, std::uint32_t declared, std::uint32_t calls) {
+  return {Value::u32(items), Value::u32(declared), Value::u32(calls)};
+}
+
+// A record call of several dispatches (Cost::dispatches) is one chunk estimated at dispatches x fixed + unit x e, held
+// within dispatch_ns as a sum. 100 items at 10 us an item under 322 us: declaring one dispatch, 1 + 10 e <= 322 gives
+// 32 items a chunk (four chunks); declaring three, 3 + 10 e <= 322 gives 24 (a multiple of 8: five chunks).
+TEST(DispatchBound, APassDeclaringSeveralDispatchesIsCutAgainstTheirSum) {
+  Runs w;
+  const auto one = make(w, chain(*w.snapshot(), {{"t.many", many(100, 1, 1)}}), {{"dispatch_ns", 322'000}});
+  const auto three = make(w, chain(*w.snapshot(), {{"t.many", many(100, 3, 3)}}), {{"dispatch_ns", 322'000}});
+  ASSERT_TRUE(one->in.instance && three->in.instance);
+  const auto ones = sites_of(frame_unit(*one), "t.many", 0), threes = sites_of(frame_unit(*three), "t.many", 0);
+  ASSERT_EQ(ones.size(), 4u);
+  EXPECT_EQ(ones[0]->estimate_ps, us(1) + 32 * us(10));
+  ASSERT_EQ(threes.size(), 5u) << three->instance().print();
+  EXPECT_EQ(threes[0]->chunk, (Chunk{0, 24, 0, 5}));
+  EXPECT_EQ(threes[0]->estimate_ps, 3 * us(1) + 24 * us(10));
+  EXPECT_EQ(threes[4]->estimate_ps, 3 * us(1) + 4 * us(10));
+  for (const PassSite* s : threes) EXPECT_LE(s->estimate_ps, us(322));
+  // The combine declares one dispatch: estimated at its fixed term once.
+  EXPECT_EQ(sites_of(frame_unit(*three), "t.many", 1)[0]->estimate_ps, us(1));
+  // On apple_tile, finest chunk above the bound: the refusal's estimate is the sum (3 x 1 us + 8 x 10 us = 83 us).
+  Runs apple(DeviceClass::AppleTile);
+  const Graph g = chain(*apple.snapshot(), {{"t.many", many(100, 3, 3)}});
+  const ResolvedPreset pr = apple.preset({{"dispatch_ns", 100'000}});
+  const Planned p = plan_of(g, pr, apple.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(apple.td->device(), Answer::Keep);
+  const InstanceContext ctx = apple.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated fits = instantiate(ctx);
+  ASSERT_TRUE(fits.instance) << fits.error;
+  for (const PassSite* s : sites_of(fits.instance->units.back(), "t.many", 0)) EXPECT_LE(s->estimate_ps, us(100));
+  const ResolvedPreset tight = apple.preset({{"dispatch_ns", 82'000}});
+  const Planned q = plan_of(g, tight, apple.r);
+  ASSERT_TRUE(q.plan) << q.error;
+  const Instantiated over = instantiate(apple.context(g, q.canonical, *q.plan, tight, res));
+  ASSERT_FALSE(over.instance);
+  ASSERT_TRUE(over.refusal);
+  EXPECT_EQ(over.refusal->kind, Refusal::Kind::DispatchBound);
+  EXPECT_EQ(over.refusal->estimate_ps, 3 * us(1) + 8 * us(10));
+}
+
+// The declaration is in the plan's print only where it is not 1, so a plan of default declarations prints as before.
+TEST(DispatchBound, ThePlanPrintsADispatchCountOnlyWhereItIsNotOne) {
+  Runs w;
+  const Planned one = plan_of(chain(*w.snapshot(), {{"t.many", many(100, 1, 1)}}), w.preset(), w.r);
+  const Planned three = plan_of(chain(*w.snapshot(), {{"t.many", many(100, 3, 3)}}), w.preset(), w.r);
+  ASSERT_TRUE(one.plan && three.plan);
+  EXPECT_EQ(one.plan->print().find("dispatches"), std::string::npos) << one.plan->print();
+  EXPECT_NE(three.plan->print().find("cost 1000000+10000000/unit x3 dispatches"), std::string::npos) << three.plan->print();
+  // A declaration of no dispatch is refused by name.
+  const Planned none = plan_of(chain(*w.snapshot(), {{"t.many", many(100, 0, 0)}}), w.preset(), w.r);
+  EXPECT_FALSE(none.plan);
+  EXPECT_NE(none.error.find("declares 0 dispatches"), std::string::npos) << none.error;
+}
+
+// The over-count check (InstanceContext::count_dispatches, test-only): a record call that makes more dispatches than
+// its Cost declares fails the recording by name; as many as declared, or fewer, records. Without the check (production)
+// nothing is counted.
+TEST(DispatchBound, ARecordCallMakingMoreDispatchesThanDeclaredIsRefusedWhenCounted) {
+  Runs w;
+  for (const auto& [calls, counted, refused] :
+       {std::tuple{3u, true, false}, std::tuple{2u, true, false}, std::tuple{4u, true, true}, std::tuple{4u, false, false}}) {
+    auto m = make(w, chain(*w.snapshot(), {{"t.many", many(100, 3, calls)}}), {{"dispatch_ns", 322'000}});
+    ASSERT_TRUE(m->in.instance);
+    m->ctx.count_dispatches = counted;
+    Runner run(*w.td);
+    std::string e;
+    const std::vector<UnitOutcome> out = run.run(m->instance(), m->ctx, &e);
+    const std::string where = "calls " + std::to_string(calls) + (counted ? ", counted" : ", not counted");
+    if (refused) {
+      EXPECT_TRUE(out.empty()) << where;
+      EXPECT_NE(e.find("t.many#"), std::string::npos) << where << ": " << e;
+      EXPECT_NE(e.find("made 4 dispatches, and its Cost declares at most 3"), std::string::npos) << where << ": " << e;
+    } else {
+      EXPECT_FALSE(out.empty()) << where << ": " << e;
+      if (!out.empty()) EXPECT_EQ(all_completed(out), "") << where;
+    }
+    run.release();
+  }
 }
 
 TEST(DispatchBound, OnAppleTileAComputePassAboveTheBoundAtItsFinestCutIsRefusedByName) {
