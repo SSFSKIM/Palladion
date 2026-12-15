@@ -70,3 +70,12 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" mixed'
 timeout = 10
+
+# First encounters: exact and predictive capacity, stored and recycled.
+# Compare every linear/packed word and opening ID. No timing under validation.
+[[job]]
+name = "n4-view3d-forecast"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" forecast'
+timeout = 20

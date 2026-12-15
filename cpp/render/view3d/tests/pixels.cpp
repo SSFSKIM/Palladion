@@ -60,7 +60,9 @@ struct Intervals {
 struct Result : frame::CpuFrame {
   Intervals gpu;
   regions::ProducerCounts work;
-  U attempts = 0;
+  U attempts = 0, fitted = 0;
+  A initial_bytes = 0, charge = 0;
+  std::array<A, 6> demand{};  // maxima of accepted views only
   CapacityId node_pool;
   U overlays = 0, opening_overlays = 0;
   A overlay_builds = 0;
@@ -322,6 +324,8 @@ struct Cycle {
   bool enabled = false;
   U fail = UINT32_MAX;  // force just this view's node overflow
   LocalCapacityTable* history = nullptr;  // instead, start cold and learn across frames
+  std::array<A, 6>* previous = nullptr;
+  U position = UINT32_MAX;  // finite only in the first-encounter comparison
 };
 
 A node_capacity(const Work& w) {
@@ -346,6 +350,21 @@ void trace_demand(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
     } else if (cycle.history && tickets < 2000) {
       report[10] = report[11];
       report[12] = 2 * (2000 - tickets);
+    }
+    if (cycle.position != UINT32_MAX) {
+      // Only a complete list can report all tickets; only a complete
+      // ticket queue can expose the last of the edges.
+      const U n = 3 * count + cycle.position * 800, t = 8400 + cycle.position * 85;
+      const U e = nodes < n ? 6400 : tickets < t ? 8200 : 10600 + cycle.position * 160;
+      report = {};
+      auto bump = [&](U at, U words, U cap, U requests) {
+        report[at] = words * std::min(requests, cap);
+        report[at + 1] = words * cap;
+        report[at + 2] = words * (requests - std::min(requests, cap));
+      };
+      bump(0, 8, nodes, n);
+      bump(4, 16, U(w.sizes.output_bytes[0][4] / 64), e);
+      bump(10, 2, tickets, nodes < n ? 0 : t);
     }
     auto b = trace.bytes(rec, j.readbacks.at(0));
     ASSERT_EQ(b.size(), sizeof report);
@@ -386,12 +405,23 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   U copied = result.entity.empty() ? 0u : 2u;
   const bool carried = !result.entity.empty();
   result.entity.resize(count);
+  result.charge = std::max(result.charge, frame->reserved());
+  std::array<std::array<U, 26>, steps> reports{};
   out.assign(u.graph.segments.size(), {false, gpu::Outcome::Completed, {}});
   rec->onSegment([&](gpu::SegmentEvent& event) {
     const U k = event.segment();
     out[k] = {true, event.completion().outcome, {}};
     if (out[k].outcome != gpu::Outcome::Completed) return;
     out[k].verdict = judge(inst, 0, k, *rec);
+    if (cycle.position != UINT32_MAX) {
+      for (const auto& j : u.judged) {
+        if (j.segment != k) continue;
+        auto b = rec->readback(j.readbacks.front());
+        const U step = inst.works[j.work].nodes.front()->params[2].u;
+        if (step < steps && b.size() == sizeof reports[step])
+          std::memcpy(reports[step].data(), b.data(), b.size());
+      }
+    }
     for (U i = 0; i < u.slots.size(); ++i) {
       const auto& slot = u.slots[i];
       if (slot.role != SlotSite::Role::Product || slot.last_segment != std::int32_t(k)) continue;
@@ -430,6 +460,26 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
     }
   }
   ASSERT_EQ(copied, 3u);
+  if (cycle.position != UINT32_MAX) {
+    // An accepted stored prefix contributes its demand across attempts;
+    // nothing from a failed recycled fold or a condemned suffix does.
+    const auto stop = cutoff(out);
+    for (const auto& j : u.judged) {
+      if (stop && (cycle.enabled || j.segment >= *stop)) continue;
+      const U step = inst.works.at(j.work).nodes.front()->params[2].u;
+      const auto& report = reports.at(step);
+      ASSERT_GT(report[1], 0u);
+      ASSERT_FALSE(result.fitted & (1u << step));
+      result.fitted |= 1u << step;
+      constexpr U offsets[] = {0, 4, 10, 14, 18, 22}, words[] = {8, 16, 2, 2, 2, 2};
+      for (U i = 0; i < result.demand.size(); ++i) {
+        const U at = offsets[i];
+        ASSERT_LE(report[at], report[at + 1]);
+        ASSERT_EQ(report[at] % words[i], 0u);
+        result.demand[i] = std::max(result.demand[i], A(report[at] / words[i]));
+      }
+    }
+  }
   ASSERT_EQ(id_segment == UINT32_MAX, carried);
   std::cout << "attempt=" << result.attempts << " recycle=" << cycle.enabled << " views=" << u.judged.size()
             << " draws=" << work.view_draws << " triangles=" << work.view_triangles
@@ -594,6 +644,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   auto a = d.admit(d.frameBudget(), inst.instance->units.front().reservation);
   ASSERT_TRUE(a.frame) << a.what;
   result = {};
+  result.initial_bytes = inst.instance->units.front().reservation.total();
   result.node_pool = {"engine.view3d", impl, "nodes", resolved->key};
   const auto& u = inst.instance->units.front();
   ASSERT_EQ(u.judged.size(), scene::scene3_steps(desc));
@@ -911,6 +962,72 @@ void check_learning(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   }
 }
 
+// First encounters only. A rendered frame may teach its own arm's next
+// reservation, never another arm. No cross-frame reuse of any image.
+void check_forecast(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  const perf::w3d::Workload workload;
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
+  TestStore cache(d);
+  ShapeCache shapes;
+  struct Arm {
+    LocalCapacityTable table;
+    std::array<A, 6> previous{};
+    A attempts = 0, retried = 0, triangles = 0, peak = 0, first_bytes = 0;
+  };
+  std::array<Arm, 4> arms;
+  const U frames = trace ? 4 : 100;
+  for (U i = 0; i < frames; ++i) {
+    SCOPED_TRACE(i);
+    ir::Diagnostics diagnostics;
+    auto desc = scene::describe_snapshot(snapshot(workload, Shot::Movers, 17 + i), diagnostics);
+    ASSERT_TRUE(desc);
+    ASSERT_FALSE(scene::validate_description(*desc, steps).has_errors());
+    ASSERT_EQ(scene::scene3_steps(*desc), steps);
+    std::array<Result, 4> results;
+    for (U j = 0; j < arms.size(); ++j) {
+      const U index = (i + ((i / 4) % 2 ? 3 - j : j)) % 4;
+      SCOPED_TRACE(index);
+      auto& arm = arms[index];
+      auto& actual = results[index];
+      const bool recycle = index & 1u, predict = index & 2u;
+      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, actual,
+          Fold::Swept, Arithmetic::Pinned, false, false,
+          {recycle, UINT32_MAX, &arm.table, predict ? &arm.previous : nullptr, i}));
+      ASSERT_EQ(d.errorCount(), 0u);
+      ASSERT_EQ(actual.fitted, 255u);
+      ASSERT_GE(actual.work.view_triangles, 1u);
+      ASSERT_GT(actual.initial_bytes, 0u);
+      ASSERT_GE(actual.charge, actual.initial_bytes);
+      arm.attempts += actual.attempts;
+      arm.retried += actual.attempts > 1;
+      arm.triangles += actual.work.view_triangles;
+      arm.peak = std::max(arm.peak, actual.charge);
+      arm.first_bytes += actual.initial_bytes;
+      if (trace && predict) ASSERT_EQ(actual.attempts, i == 0 ? 2u : 1u);
+      std::cout << "forecast frame=" << 17 + i << " recycle=" << recycle << " predict=" << predict
+                << " retries=" << actual.attempts - 1 << " triangles=" << actual.work.view_triangles
+                << " initial=" << actual.initial_bytes << " charge=" << actual.charge << " demand=";
+      for (A n : actual.demand) std::cout << n << ",";
+      std::cout << "\n";
+    }
+    for (U j = 1; j < arms.size(); ++j) {
+      if (!trace) ASSERT_NO_FATAL_FAILURE(exact(results[0], results[j]));
+      else ASSERT_EQ(results[0].demand, results[j].demand);
+    }
+    if (trace) {
+      EXPECT_GT(results[0].attempts, 1u);
+      EXPECT_GT(results[1].attempts, 1u);
+    }
+  }
+  for (U i = 0; i < arms.size(); ++i) {
+    const auto& arm = arms[i];
+    std::cout << "forecast final frames=" << frames << " recycle=" << (i & 1) << " predict=" << (i >> 1)
+              << " retries=" << arm.attempts - frames << " overflow_frames=" << arm.retried
+              << " triangles=" << arm.triangles << " peak_frame_charge=" << arm.peak
+              << " mean_initial=" << arm.first_bytes / frames << "\n";
+  }
+}
+
 using Control = void (*)(gpu::Device&, gpu::trace::TraceDevice*);
 void traced(Control check) {
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
@@ -961,6 +1078,8 @@ TEST(ViewControlTrace, RecycledViews) { traced(check_cycles); }
 TEST(ViewControl, RecycledViews) { validated(check_cycles, true); }
 TEST(ViewControlTrace, LearnedViews) { traced(check_learning); }
 TEST(ViewControl, LearnedViews) { validated(check_learning); }
+TEST(ViewControlTrace, ForecastViews) { traced(check_forecast); }
+TEST(ViewControl, ForecastViews) { validated(check_forecast); }
 
 TEST(ViewControl, FourMoversWithFixedCameraAndCards) {
   ASSERT_TRUE(tk::executor() == "metal" || tk::executor() == "vulkan");
