@@ -805,6 +805,7 @@ def test_a_producer_driving_the_seam_event_by_event_leaves_what_run_leaves(which
         for ev in SL._Order(tree, 60).events:
             scene.apply_event(ev, 60)
     got = _outcome(scene, names, marks, produce)
+    assert want[0] != "raised", want  # neither case refuses: equal raises would hide a twice-bound begin
     assert got == want
     if which == "replace":  # the replacement wrote, and marked, at events past the first
         assert want[2] and want[4] and min(want[4]) > 0 and ("first", "start") in want[3]
