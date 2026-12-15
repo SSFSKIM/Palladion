@@ -1302,9 +1302,8 @@ bool Writer::adopt(std::uint32_t i, std::size_t slot, std::size_t k, bool cut, K
   const Kept& from = *ctx_.kept[k - 1];
   const Kept::Node& p = from.nodes[slot];
   const Clock& clock = *ctx_.clock;
-  const Clock::Stamp st = clock.stamps[slot];
-  if (!p.written || st.changed > p.made_at || p.inline_ != cut) return false;
-  if (st.moved != 0 && st.moved > from.seen_at[slot]) {
+  if (!p.written || clock.changed_at[slot] > p.made_at || p.inline_ != cut) return false;
+  if (clock.moves && clock.moved_at[slot] > from.walked_at) {
     ++ctx_.counts->still_holds_calls;
     if (!(carry_ ? still_holds(i, clock, p, sc) : still_holds_exact(i, clock, p, sc))) return false;
   }
@@ -1425,9 +1424,8 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     };
     const bool inexact = !o_.inexact.empty() && o_.inexact[i];
     bool fresh = false;  // its block written again at this step
-    const Clock::Stamp st = clock.stamps[slot];
-    if (kn.written && st.changed <= kn.made_at && kn.inline_ == cut &&
-        (st.moved == 0 || st.moved <= kept.seen_at[slot] || holds())) {
+    if (kn.written && clock.changed_at[slot] <= kn.made_at && kn.inline_ == cut &&
+        (!clock.moves || clock.moved_at[slot] <= kept.walked_at || holds())) {
       counts.records_kept += kn.block ? kn.block->size() : 0;
     } else if (k > 0 && adopt(i, slot, k, cut, kept, kn, sc)) {
       fresh = true;  // a block of the step before: its leaves are made again here
@@ -1471,7 +1469,6 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       fresh = true;
       kn.block = block->empty() ? nullptr : std::move(block);
     }
-    if (st.moved != 0 && st.moved > kept.seen_at[slot]) kept.seen_at[slot] = clock.advance;
     if (std::optional<ExactValues> made;
         kn.plain && exceptional(i, k, kept.plains[slot], stretch_certifies(i, kept.plains[slot], fresh), &made)) {
       kn.exact_shown = true;
@@ -1712,6 +1709,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     place(sg.end);
   };
   walk(walk, 0);
+  kept.walked_at = clock.advance;  // a slot not visited is hidden here, and stamped when it shows again
   if (ctx_.check) {
     // The order every renderer reads, unchanged (binding, C12's writer 2026-12-12): the walk's
     // nodes are those of the sort-everything walk (paint()) of this step's scene, in its order.
@@ -1887,9 +1885,8 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
           std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - a).count());
       return held;
     };
-    const Clock::Stamp st = clock.stamps[slot];
-    if (kn.written && st.changed <= kn.made_at && kn.inline_ == cut &&
-        (st.moved == 0 || st.moved <= kept.seen_at[slot] || holds())) {
+    if (kn.written && clock.changed_at[slot] <= kn.made_at && kn.inline_ == cut &&
+        (!clock.moves || clock.moved_at[slot] <= kept.walked_at || holds())) {
       counts.records_kept += kn.block ? kn.block->size() : 0;
     } else {
       // The step before's record where it holds here (adopt), else written again; either way its
@@ -1916,7 +1913,6 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
       }
       if (kn.block) written.emplace_back(list.size(), kn.block->size());
     }
-    if (st.moved != 0 && st.moved > kept.seen_at[slot]) kept.seen_at[slot] = clock.advance;
     if (kn.unresolved) unresolved_.emplace_back(i, times_[k]);
     finite_ = finite_ && kn.finite;
     ++counts.presence_reads;
@@ -2040,6 +2036,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
     place(sg.end);
   };
   walk(walk, 0);
+  kept.walked_at = clock.advance;  // a slot not visited is hidden here, and stamped when it shows again
   if (ctx_.check) {
     // The order every renderer reads, unchanged (binding, C12's writer 2026-12-12): the walk's
     // nodes are those of the sort-everything walk (paint()) of this step's scene, in its order.

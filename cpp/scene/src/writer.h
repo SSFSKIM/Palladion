@@ -114,11 +114,12 @@ struct Kept {
     std::uint64_t tested_at = ~std::uint64_t(0);
   };
   std::vector<NodeStretch> node_stretches;
-  /// By draw_slot: the scene's advance at this step's last visit of the slot after a move. A draw in
-  /// view whose transform or paint step ran after it (Clock::Stamp::moved, Impl::moves_only) has its
-  /// records kept only where what they read did not change since made_at (Writer::still_holds).
-  /// Written only for a slot that moved: a walk over slots that never move stores nothing here.
-  std::vector<std::uint64_t> seen_at;
+  /// The scene's advance at this step's last walk. A draw in view whose transform or paint step ran
+  /// after it (Clock::moved_at, Impl::moves_only) has its records kept only where what they read did
+  /// not change since made_at (Writer::still_holds). One per step, not one per slot: a slot a walk
+  /// does not visit is hidden there, and showing it again runs a step of its node (its paint step
+  /// inherits visibility), which stamps it after this.
+  std::uint64_t walked_at = 0;
   // The overlay step's list at this scene's previous instant, for L2's groups: each piece of the
   // list in order (a node's records, or a stretch of a run of resident nodes), and the group
   // hashes. Where the pieces are the same, a position holds the same record as then; only the
@@ -148,13 +149,11 @@ struct Kept {
 /// no step its records read ran in any advance since, whatever instants the scene went through.
 struct Clock {
   std::uint64_t advance = 0;  // the scene's advances, counted (a step-free move counts none)
-  /// By draw_slot, side by side (the walk reads both of a slot): the last advance in which a step
-  /// rewriting its records ran, and the last in which a step that moves it ran (Impl::moves_only);
-  /// 0 for none.
-  struct Stamp {
-    std::uint64_t changed = 0, moved = 0;
-  };
-  std::vector<Stamp> stamps;
+  /// By draw_slot: the last advance in which a step rewriting its records ran, and the last in which
+  /// a step that moves it ran (Impl::moves_only); 0 for none. `moves`: some node of the package can
+  /// move so, and a walk without it reads moved_at not at all.
+  std::vector<std::uint64_t> changed_at, moved_at;
+  bool moves = false;
   std::uint64_t above_at = 0;  // the advance of the last Opacity or Visible step on the view group or above
   std::vector<std::uint64_t> local_at;  // by owned place (D6): the advance in which a property step of the node last ran
   std::vector<ir::Hash> identity;  // by geometry_slot: the geometry memo's key of the scene's current path, or zero

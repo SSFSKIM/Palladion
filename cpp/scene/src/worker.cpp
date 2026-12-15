@@ -8,6 +8,7 @@
 // mirror); the writer (writer.h) writes each step's records again only where a step they read ran
 // since they were written (the scene's Clock). A frame whose shutter interval holds uses one step
 // whatever the preset's step count; a package in which nothing varies gives a worker no copy at all.
+#include <algorithm>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -273,8 +274,7 @@ struct Worker::State {
       // do not read (D18): moved, and kept where what they read holds (Writer::still_holds).
       const bool moves = o.moves_only[i] && (step.kind == eval::EvalStep::Kind::Transform ||
                                              step.kind == eval::EvalStep::Kind::Paint);
-      detail::Clock::Stamp& st = clock.stamps[std::size_t(d)];
-      (moves ? st.moved : st.changed) = clock.advance;
+      (moves ? clock.moved_at : clock.changed_at)[std::size_t(d)] = clock.advance;
     }
     if (step.kind == eval::EvalStep::Kind::Property) {
       clock.local_at[std::size_t(o.place[i])] = clock.advance;
@@ -282,7 +282,7 @@ struct Worker::State {
         clock.above_at = clock.advance;
     }
     if (std::int32_t(s) == o.view_transform)
-      for (std::uint32_t slot : o.lattice_slots) clock.stamps[slot].changed = clock.advance;
+      for (std::uint32_t slot : o.lattice_slots) clock.changed_at[slot] = clock.advance;
   }
 
   /// A geometry step through the first-level memo (D7): its reads taken as run_step takes them,
@@ -334,7 +334,6 @@ struct Worker::State {
     detail::Kept& kp = kept[k];
     if (kp.nodes.empty() && o.draw_slots) {
       kp.nodes.assign(o.draw_slots, {});
-      kp.seen_at.assign(o.draw_slots, 0);
     }
     return kp;
   }
@@ -348,7 +347,9 @@ struct Worker::State {
     const std::vector<std::uint32_t>* run_list = &rerun;
     if (!own) {
       owned_scene();
-      clock.stamps.assign(o.draw_slots, {});
+      clock.changed_at.assign(o.draw_slots, 0);
+      clock.moves = std::any_of(o.moves_only.begin(), o.moves_only.end(), [](char x) { return x != 0; });
+      if (clock.moves) clock.moved_at.assign(o.draw_slots, 0);
       clock.identity.assign(o.geometry_slots, {});
       clock.local_at.assign(o.owned.size(), 0);
       clock.movers.assign(o.movers.size(), {});
@@ -448,7 +449,7 @@ Worker::StateParts Worker::state_parts() const {
   out.fixed += sizeof(Scene) + shell.reads.capacity() * sizeof(double) + shell.has_read.capacity() +
                shell.in_frame.size() * (sizeof(eval::Mat4) + 32);
   auto kept_bytes = [&](const detail::Kept& k) {
-    out.slots += k.nodes.capacity() * sizeof(detail::Kept::Node) + k.seen_at.capacity() * sizeof(std::uint64_t) +
+    out.slots += k.nodes.capacity() * sizeof(detail::Kept::Node) +
                  k.node_stretches.capacity() * sizeof(detail::Kept::NodeStretch) +
                  k.plains.capacity() * sizeof(detail::PlainForm);
     out.lists += k.pieces.capacity() * sizeof(detail::Kept::Piece) + k.groups.capacity() * sizeof(ir::Hash) +
@@ -473,7 +474,7 @@ Worker::StateParts Worker::state_parts() const {
         out.node_paths += sizeof(eval::EvaluatedPath) + p->verbs.capacity() + p->points.capacity() * sizeof(double);
   }
   const detail::Clock& c = s_->clock;
-  out.slots += c.stamps.capacity() * sizeof(detail::Clock::Stamp) + c.local_at.capacity() * sizeof(std::uint64_t) +
+  out.slots += (c.changed_at.capacity() + c.moved_at.capacity() + c.local_at.capacity()) * sizeof(std::uint64_t) +
                c.identity.capacity() * sizeof(ir::Hash) + c.movers.capacity() * sizeof(detail::Clock::Placed);
   for (const detail::Kept& k : s_->kept) {
     // A step with no varying draw slot can still keep a list (a moving group over resident draws).
