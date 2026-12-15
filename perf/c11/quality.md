@@ -7,6 +7,46 @@ record, and the positions to review in motion. A lower error to one reference
 does not measure visual richness or preference. Don't rank different
 productions, devices, encoders or quality presets by a single score.
 
+## Before encoding: 2D raster quality
+
+```sh
+tools/env cmake --preset release
+tools/env cmake --build --preset release --target palladion palladiond pld-ir pld-overlay-pdl pld-tier0 pld-exact pld-compare
+tools/env python3 -B perf/c11/render_quality.py physics 532 --height 2160 --out "$NEW_DIR"
+```
+
+Use a new directory per run. For a 2D [library shot](library/README.md)
+and selected zero-based positions, this builds its actual package, writes
+the evaluated display list at the requested resolution (one shutter step)
+and compares three CPU raster modes to K4's independent exact-area
+reference on **that same list**. Inspect the full-resolution PNGs and
+error maps beside `report.json`. No video encoding, GPU, time estimate
+or new pass threshold. The exact-area comparison isolates rasterization;
+it cannot judge a wrong scene, text layout, artistic intent, motion or
+features already lost in conversion to the list.
+
+Examples with the CPU tools of `9cab1df93`. Entries are RGBA PSNR (dB)
+and maximum absolute code error. A smaller picture of the same scene is
+not the reference for the larger one.
+
+| Shot : position | Size | Hybrid64 | Mask64 | Analytic |
+|---|---:|---:|---:|---:|
+| physics : 532 | 320×180 | 49.13 / 20 | 48.94 / 20 | 54.11 / 21 |
+| physics : 532 | 640×360 | 53.48 / 17 | 51.73 / 17 | 55.75 / 30 |
+| physics : 532 | 1280×720 | 58.83 / 15 | 54.52 / 16 | 58.83 / 37 |
+| physics : 532 | 1920×1080 | 61.01 / 15 | 56.22 / 19 | 61.10 / 36 |
+| physics : 532 | 3840×2160 | 63.80 / 18 | 59.04 / 18 | 63.81 / 37 |
+| illustration : 138 | 1920×1080 | 59.21 / 20 | 58.51 / 20 | 53.60 / 55 |
+| illustration : 138 | 3840×2160 | 62.44 / 20 | 61.33 / 20 | 56.58 / 55 |
+
+At 4K on the physics frame, the analytic and hybrid modes differ by
+only 0.01 dB, but the largest CIEDE2000 difference from the reference is
+13.53 vs 5.81. On the illustrated frame, the analytic mode has 7,099
+pixels beyond eight codes vs 2,247 for hybrid. These are review leads
+from two frames, not a perceptual ranking. The 21 comparisons include
+neither a timed alternative nor a claim that each mode is an available
+production preset.
+
 ## Existing evidence: the five preview scenes
 
 `bench.py quality GATE_RUN --host mac` (or `l4`) reads the completed
