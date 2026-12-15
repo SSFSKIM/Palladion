@@ -158,8 +158,25 @@ def _direct_encode(rows):
         reused.append(repeats)
         times.append(r["first_ns"])
     total = frames*len(rows)
-    return dict(commit=rows[0]["commit"], takes=len(rows), elapsed_ns=times, rendered=rendered,
-                reused=reused, committed=total, fps=total*1e9/sum(times))
+    result = dict(commit=rows[0]["commit"], takes=len(rows), elapsed_ns=times, rendered=rendered,
+                  reused=reused, committed=total, fps=total*1e9/sum(times))
+    first = rows[0]
+    if first["case"].get("verified_original"):
+        require([i for i, r in enumerate(rows) if "verified_original" in r] == [0],
+                "need one verified original")
+        probe = first["verified_original"]
+        require(probe["validation"] is False and probe["driver"] == first["driver"]
+                and probe["device"] == first["device"] and _positive(probe["file_ns"])
+                and _positive(probe["verified_ns"]) and probe["verified_ns"] >= probe["file_ns"],
+                "invalid verification probe")
+        # The container's hash and size may differ. The decoded pictures may not.
+        video = probe["video"]
+        same = ("device sink preset extent rate cache package_hash render_epoch preset_key readbacks "
+                "sources committed drained decoded_sha256 keys_sha256 codec").split()
+        require(all(video[k] == first["files"][0][k] for k in same)
+                and re.fullmatch(SHA, video["review_clip_sha256"]), "verified original changed")
+        result["verified_original"] = probe
+    return result
 
 
 def _stats(rows):
