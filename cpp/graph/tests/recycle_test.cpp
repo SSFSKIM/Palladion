@@ -916,6 +916,109 @@ TEST(RecycleRetry, AnOverflowAtEachStepReplaysToTheFirstFitBytes) {
     }
 }
 
+// ---- Timing and the per-lifetime fill ------------------------------------------------------------------------------
+
+// time_each_dispatch (the advisor's timed recycled-against-staged pair rests on it) keeps the group: a stamp pair around
+// every dispatch, the order and the bytes as without it. The per-lifetime fill (graph-check's) fills each lifetime of
+// the recycled store with its own pattern before its first use, and the bytes are still the staged order's. On the trace
+// device and the CPU model, alone and together.
+TEST(RecycleTiming, TimeEachDispatchAndTheLifetimeFillKeepTheGroupAndItsBytes) {
+  for (const Cell c : {Cell{DeviceClass::VulkanCore, 8, false, 4, false, false, 0, false},
+                       Cell{DeviceClass::VulkanCore, 8, true, 4, true, false, 0, false},
+                       Cell{DeviceClass::AppleTile, 8, true, 4, true, false, 100'000, true},
+                       Cell{DeviceClass::AppleTile, 8, false, 4, false, true, 1'000'000, false},
+                       Cell{DeviceClass::AppleTile, 2, true, 4, false, false, 8'000'000, true}})
+    for (const int mode : {1, 2, 3}) {
+      SCOPED_TRACE(c.name() + (mode & 1 ? " time_each_dispatch" : "") + (mode & 2 ? " lifetime_fill" : ""));
+      const Compared r = compare(c, [mode](InstanceContext& x) {
+        x.time_each_dispatch = mode & 1;
+        if (mode & 2) x.lifetime_fill = 7;
+      });
+      EXPECT_TRUE(r.applied);
+      EXPECT_TRUE(r.equal);
+      // The stamps bracket each dispatch; the fills reach the recycled store's every lifetime after the first.
+      Options o;
+      o.cut = c.cut;
+      if (c.cut) o.view_ps = 50'000;
+      RWorld w(c.cls, o);
+      Shape sh;
+      sh.steps = c.steps;
+      sh.sep = true;
+      sh.posts = 2;
+      std::vector<std::pair<std::string, std::uint64_t>> tuning{{"lists_per_frame", c.lists}, {"stream_steps", c.stream}};
+      if (c.banded) tuning.push_back({"band_bytes", 1 << 14});
+      if (c.dispatch_ns) tuning.push_back({"dispatch_ns", c.dispatch_ns});
+      const auto m = make(w, sh, tuning, [mode](InstanceContext& x) {
+        x.time_each_dispatch = mode & 1;
+        if (mode & 2) x.lifetime_fill = 7;
+      });
+      ASSERT_TRUE(m->in.instance) << m->in.error;
+      const Unit& u = frame_unit(*m->in.instance);
+      std::uint32_t stamps = 0, dispatches = 0, store_fills = 0;
+      for (std::uint32_t i = 0; i < u.passes.size(); ++i) {
+        const gpu::PassKind k = u.graph.passes[i].kind;
+        stamps += k == gpu::PassKind::Timestamp;
+        dispatches += u.passes[i].kind == PassSite::Kind::Work && k != gpu::PassKind::Copy && k != gpu::PassKind::Fill;
+        if (u.passes[i].kind == PassSite::Kind::LifetimeFill) {
+          const std::uint32_t s = u.graph.uses[u.graph.passes[i].firstUse].slot;
+          store_fills += is_view_product(u, *m->planned.plan, s) && u.slots[s].component == 4;
+        }
+      }
+      EXPECT_EQ(stamps, mode & 1 ? 2 * dispatches : 0u);
+      EXPECT_EQ(store_fills, mode & 2 ? c.steps : 0u);
+    }
+}
+
+// ---- The real-GPU subset ---------------------------------------------------------------------------------------
+//
+// For the span line, not run here (no GPU program on this host): the cells a GPU executor of this world (or N4's real
+// view and fold) runs recycled against staged, byte for byte. Here they run on the trace device and the CPU model, so
+// the list is checked to hold what the span line needs: 8 steps, banded, a cut view on apple_tile, stream_steps 0 and
+// 1, and an overflow at the first step and at the last.
+struct GpuCase {
+  Cell cell;
+  int overflow;  // the step whose store overflows, or -1
+};
+std::vector<GpuCase> gpu_subset() {
+  using D = DeviceClass;
+  return {
+      {{D::AppleTile, 8, true, 4, false, false, 100'000, true}, -1},   // 8 steps, banded, cut view, stream_steps 0
+      {{D::AppleTile, 8, true, 4, true, false, 100'000, true}, -1},    // the same with stream_steps 1
+      {{D::AppleTile, 8, false, 2, true, true, 8'000'000, false}, -1}, // the accumulating fold, default bound
+      {{D::VulkanCore, 8, true, 4, false, false, 0, false}, -1},       // vulkan_core, banded
+      {{D::VulkanCore, 8, false, 1, true, false, 0, false}, -1},       // vulkan_core, one list, stream_steps 1
+      {{D::AppleTile, 8, true, 2, false, false, 100'000, true}, 0},    // an overflow at the first step
+      {{D::AppleTile, 8, true, 2, true, false, 1'000'000, false}, 7},  // an overflow at the last step
+      {{D::VulkanCore, 8, false, 2, false, false, 0, false}, 0},
+      {{D::VulkanCore, 8, false, 2, true, false, 0, false}, 7},
+  };
+}
+
+TEST(RecycleGpuSubset, TheNamedCellsPassOnTheTraceDeviceAndTheCpuModel) {
+  bool banded = false, cut = false, stream[2] = {}, first = false, last = false;
+  for (const GpuCase& g : gpu_subset()) {
+    const Cell& c = g.cell;
+    SCOPED_TRACE(c.name() + " overflow " + std::to_string(g.overflow));
+    EXPECT_EQ(c.steps, 8u);
+    banded |= c.banded;
+    cut |= c.cut && c.cls == DeviceClass::AppleTile && c.dispatch_ns == 100'000;
+    stream[c.stream] = true;
+    first |= g.overflow == 0;
+    last |= g.overflow == 7;
+    if (g.overflow < 0) {
+      const Compared r = compare(c);
+      EXPECT_TRUE(r.applied && r.equal);
+      if (c.cut && c.dispatch_ns == 100'000) EXPECT_TRUE(r.cut_view);
+    } else {
+      const Replayed r = replay(c.cls, 8, std::uint32_t(g.overflow), c.banded, c.stream, c.dispatch_ns, c.cut);
+      ASSERT_TRUE(r.ok);
+      EXPECT_EQ(r.views, 8u);
+      EXPECT_TRUE(r.replayed == r.fit);
+    }
+  }
+  EXPECT_TRUE(banded && cut && stream[0] && stream[1] && first && last);
+}
+
 // ---- Declined, by name -------------------------------------------------------------------------------------------
 
 // A second reader of the fourth view keeps every view of the group to itself: no view's slot holds another's, and the
