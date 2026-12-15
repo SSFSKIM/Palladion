@@ -293,6 +293,7 @@ class Build {
     const std::uint64_t bound_ns =
         pc.tuning_value("dispatch_ns", cls_ == gpu::DeviceClass::AppleTile ? kAppleTileDispatchNs : 0);
     bound_ps_ = std::min<std::uint64_t>(bound_ns, std::numeric_limits<std::uint64_t>::max() / 1000) * 1000;
+    I_.dispatch_bound_ps = bound_ps_;
     caps_on_ = pc.tuning_value("capacities", 1) != 0;
     if (ctx_.preset->table.settings) {
       width_ = ctx_.preset->table.settings->output_width;
@@ -1592,6 +1593,7 @@ class Build {
                                                                    : 1;
         pd.site.estimated = true;
         pd.site.estimate_ps = c.at(units);
+        pd.site.provenance = pt.cost->provenance;
       }
       pd.label = P.nodes[work.node].shape.kind + "#" + std::to_string(work.node) + (work.shadow ? ".shadow." : ".") +
                  pt.name + (count > 1 ? "[" + std::to_string(rep) + "]" : "") +

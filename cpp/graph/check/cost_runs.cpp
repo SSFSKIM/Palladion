@@ -136,6 +136,21 @@ TEST_P(GraphCostRuns, BandedAgainstWhole) {
   EXPECT_TRUE(testkit::noErrors(*d));
 }
 
+// Case (f)'s judged form (dispatch_timing.h, judge_dispatches): the timestamps arm on an unvalidated device, where a
+// dispatch fails on its median, above its estimate where its Cost is calibrated, or above the bound in force.
+// graph-check's TimestampsAgainstEstimates runs the same arm under validation, where it only records.
+TEST(GraphCost, TimestampsAgainstEstimates) {
+  if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  PLD_GPU_OPEN(d, testkit::options());
+  ASSERT_TRUE(testkit::unvalidated(*d));
+  {
+    std::string e;
+    const std::optional<Exec> base = make_exec(*d, true, {}, &e);
+    ASSERT_TRUE(base) << e;
+    timestamps_arm(*base, {{2560, 1440}, {3840, 2160}});
+  }
+}
+
 INSTANTIATE_TEST_SUITE_P(Sizes, GraphCostRuns, ::testing::Values(std::pair{2560u, 1440u}, std::pair{3840u, 2160u}),
                          [](const auto& i) { return std::to_string(i.param.first) + "x" + std::to_string(i.param.second); });
 

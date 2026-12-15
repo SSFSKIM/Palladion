@@ -161,9 +161,8 @@ TEST_P(Trace, EachDispatchIsComparedAgainstItsOwnEstimate) {
       std::map<std::uint32_t, std::size_t> per_work;  // the frame unit's
       r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
         ++units;
-        const DispatchTimes t = dispatch_times(d, I.units[ui], rec, r.name);
+        const DispatchTimes t = dispatch_times(d, I, ui, rec, r.name);
         EXPECT_EQ(t.error, "") << r.name;
-        EXPECT_TRUE(t.failures.empty()) << r.name << ": " << t.failures[0];
         compared += t.compared;
         for (const DispatchTime& x : t.dispatches) {
           estimated += x.estimate_ps.has_value();
@@ -183,6 +182,28 @@ TEST_P(Trace, EachDispatchIsComparedAgainstItsOwnEstimate) {
   timestamps_arm(ex_, {{200, 150}});
 }
 
+// Case (f)'s arm under validation (read from the device) judges nothing and prints that; with no timestamps it reports
+// a vacuous compare by name.
+TEST_P(Trace, TheTimestampArmSaysWhenItDidNotJudge) {
+  td_->setValidationState({true, true, "the trace device, told so"});
+  ::testing::internal::CaptureStdout();
+  timestamps_arm(ex_, {{200, 150}});
+  const std::string validated = ::testing::internal::GetCapturedStdout();
+  td_->setValidationState({});
+  EXPECT_NE(validated.find("not judged: the device validates"), std::string::npos) << validated.substr(0, 400);
+  gpu::DeviceFacts facts = gpu::trace::factsFor(GetParam());
+  facts.timestamps = false;
+  std::unique_ptr<gpu::trace::TraceDevice> dark = gpu::trace::TraceDevice::create(GetParam(), facts, gpu::DeviceOptions{});
+  std::string e;
+  gpu::trace::TraceDevice* td = dark.get();
+  auto x = make_exec(td->device(), false, [td] { td->completeAll(); }, &e);
+  ASSERT_TRUE(x) << e;
+  ::testing::internal::CaptureStdout();
+  timestamps_arm(*x, {{200, 150}});
+  const std::string vacuous = ::testing::internal::GetCapturedStdout();
+  EXPECT_NE(vacuous.find("vacuous: the device reports no timestamps"), std::string::npos) << vacuous;
+  x.reset();
+}
 // Case (f) never compares the first dispatches alone: brackets the device leaves unanswered (Vulkan answers 64 stamps
 // a list) fail the arm, naming how many; here the trace device refuses every stamp.
 TEST_P(Trace, UnansweredBracketsFailTheTimestampArm) {

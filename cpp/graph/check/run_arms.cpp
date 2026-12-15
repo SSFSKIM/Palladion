@@ -328,7 +328,9 @@ void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t,
   const Exec ex = runs_exec(base, &error);
   ASSERT_TRUE(ex.pipelines) << error;
   if (!ex.device->facts().timestamps) {
-    std::printf("timestamps against estimates: this device reports no timestamps; nothing compared\n");
+    // Vacuous, and said so by name: nothing is timed or judged.
+    for (const std::string& line : judge_dispatches(*ex.device, "timestamps against estimates", {}).lines)
+      std::printf("%s\n", line.c_str());
     return;
   }
   std::size_t compared = 0, unanswered = 0, bracketed = 0;
@@ -336,19 +338,27 @@ void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t,
     for (const RunChain& ch : run_chains()) {
       Run r = run_of(ch, "estimates." + ch.name + "." + size_name(w, h), w, h, {{"band_bytes", 0}});
       // Every dispatch on its own (dispatch_timing.h): a multi-pass node's passes, and a chunked one's chunks, each
-      // against its own estimate.
+      // against its own estimate; the run executed once to warm and then kTimingRepeats times to judge on medians.
       r.time_each_dispatch = true;
+      std::vector<std::vector<DispatchTime>> executions(kTimingWarmups + kTimingRepeats);
+      std::size_t e = 0;
       r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
-        const DispatchTimes t = dispatch_times(d, I.units[ui], rec, r.name);
-        for (const std::string& line : t.lines) std::printf("%s\n", line.c_str());
+        const DispatchTimes t = dispatch_times(d, I, ui, rec, r.name);
         EXPECT_EQ(t.error, "");
-        for (const std::string& f : t.failures) ADD_FAILURE() << f;
-        compared += t.compared;
-        unanswered += t.unanswered;
-        bracketed += t.dispatches.size();
+        executions[e].insert(executions[e].end(), t.dispatches.begin(), t.dispatches.end());
       };
-      const Outcome o = execute(ex, r);
-      ASSERT_EQ(o.error, "") << r.name;
+      for (e = 0; e < executions.size(); ++e) {
+        const Outcome o = execute(ex, r);
+        ASSERT_EQ(o.error, "") << r.name;
+      }
+      const DispatchJudgement j = judge_dispatches(*ex.device, r.name, executions);
+      for (const std::string& line : j.lines) std::printf("%s\n", line.c_str());
+      EXPECT_EQ(j.error, "");
+      for (const std::string& f : j.envelope_failures) ADD_FAILURE() << f;
+      for (const std::string& f : j.bound_failures) ADD_FAILURE() << f;
+      compared += j.compared;
+      unanswered += j.unanswered;
+      bracketed += j.bracketed;
     }
   // Brackets left unanswered would leave the later dispatches uncompared: an error of the arm, not a pass.
   if (unanswered)

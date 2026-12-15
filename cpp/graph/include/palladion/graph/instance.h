@@ -342,6 +342,9 @@ struct PassSite {
   /// picoseconds; `estimated` false where the template declares none (a Copy or Fill pass declares none).
   std::uint64_t estimate_ps = 0;
   bool estimated = false;
+  /// Its Cost's provenance (Cost::Provenance), where `estimated`: what case (f)'s print says of the figure. In no key,
+  /// print or plan.
+  Cost::Provenance provenance = Cost::Provenance::Provisional;
 };
 
 /// A frame-local slot's key (gpu::SlotDecl::key) names its node and what it is, so it is the same in every instance and
@@ -471,6 +474,9 @@ struct Instance {
   /// What the bound on one dispatch reports and does not refuse, one line each: a render pass, or anything on a class
   /// other than apple_tile, with no estimate or above dispatch_ns at the finest cut its axis allows.
   std::vector<std::string> reports;
+  /// The bound on one dispatch its cut held it to, in picoseconds: dispatch_ns as the preset resolved it (on apple_tile
+  /// the class default where the tuning is absent); 0 where none is held. Not printed.
+  std::uint64_t dispatch_bound_ps = 0;
   std::map<CapacityId, std::uint64_t> demands;  // what retries asked for, carried into later retries
   std::shared_ptr<const Pipelines> pipelines;   // the set it was instantiated against (InstanceContext::pipelines)
   /// The registry snapshot it was made against, which its works' executables (their record callbacks and judges) live
