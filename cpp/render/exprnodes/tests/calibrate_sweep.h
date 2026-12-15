@@ -152,6 +152,8 @@ class CalArtifacts {
  public:
   bool open(const std::string& dir, const std::string& run_id, std::optional<gpu::DeviceClass> cls, std::string* error);
   bool add(const CalPoint& p, std::string* error);
+  /// A `# note` line in every artifact (N3's writer: read back as notes, never fitted), such as the warm-up's rounds.
+  bool note(const std::string& text, std::string* error);
   bool close(std::string* error);
 
  private:

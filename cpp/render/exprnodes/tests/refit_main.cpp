@@ -8,7 +8,8 @@
 // non-apple_tile sitting never refits Calibrated.
 // Exit 0 when every fit ran (a fit the solver refuses is a result, printed), 1 when a rebuilt spec is not the recorded
 // one, 2 when an artifact does not read (or a directory lacks one of the six), 3 when the sitting was refused after its
-// measurement (a REFUSED beside the artifacts, check.sh's GPU-quiet guard): nothing of it is fitted.
+// measurement (a REFUSED beside the artifacts, check.sh's GPU-quiet guard, or an artifact's version-2 `refused` line):
+// nothing of it is fitted.
 #include <cstdio>
 #include <filesystem>
 #include <string>
@@ -57,6 +58,12 @@ int main(int argc, char** argv) {
       std::fprintf(stderr, "pld-exprnodes-refit: %s: %zu specs, not one\n", path.c_str(), art->specs.size());
       return 2;
     }
+    if (art->refused) {  // version 2's `refused` line: a run the guard voided after it measured
+      std::printf("calibrate-expr refit %s refused: %s\n", path.c_str(), check::calibration_refused_line(*art->refused).c_str());
+      std::fprintf(stderr, "pld-exprnodes-refit: %s: the run is refused, nothing fitted\n", path.c_str());
+      return 3;
+    }
+    for (const std::string& n : art->notes) std::printf("calibrate-expr refit %s note: %s\n", path.c_str(), n.c_str());
     const std::string& name = art->specs.front().name;
     bool known = false;
     check::CalibrationSpec rebuilt;
