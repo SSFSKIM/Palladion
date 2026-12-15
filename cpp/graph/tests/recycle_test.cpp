@@ -38,6 +38,8 @@ constexpr gpu::Access R = gpu::Access::Read, W = gpu::Access::Write, RW = gpu::A
 //                     regional): one pass per step on the Step axis, accumulating into the picture.
 //   engine.out.rgba8  rv.encode: the picture into Readback bytes.
 //   rv.post, rv.sep   stage 6 pointwise over a display picture: rv.post regional, rv.sep not.
+//   rv.fold2          (Options::fold2) a composite kind of two list ports of views: per element k of the first a pass
+//                     "fold.k" reading it, the first pass reading the second port's element 0 after it; not regional.
 struct Options {
   bool declare = true;       // rv.view declares its main product recyclable (Fragment::recyclable)
   bool judged = false;       // rv.view's resolve writes a report its judge reads
@@ -48,6 +50,8 @@ struct Options {
   bool reverse = false;      // rv.fold's step k reads element steps-1-k (a reader no recycled order can serve)
   int skip = -1;             // rv.fold's step `skip` reads no view (with Shape::mute: the element whose product is absent)
   bool copy_read = false;    // rv.view copies its product's first component out (a copy source, kept apart on vulkan_core)
+  std::uint64_t store_step = 0;  // rv.view's store (component 4) grows by this many bytes per unit of its step parameter
+  bool fold2 = false;        // registers rv.fold2: a composite reading two lists of views (frame2)
 };
 
 /// The reason a group declines with when L4's sort stalls on the recycling rule (instance.cpp's backstop): never seen
@@ -93,8 +97,9 @@ void register_world(Registry& r, const Options& o) {
       f.recyclable = o.declare;
       return f;
     });
-    i.exec.outputs = [](const SizeContext& c) {
-      const std::uint64_t store = c.learned[0].value_or(std::max<std::uint64_t>(pixels_of(c) / 16, 1)) * 64;
+    i.exec.outputs = [o](const SizeContext& c) {
+      std::uint64_t store = c.learned[0].value_or(std::max<std::uint64_t>(pixels_of(c) / 16, 1)) * 64;
+      if (o.store_step) store += std::uint64_t(c.nodes[0]->params[2].u) * o.store_step;
       return std::vector<std::vector<std::uint64_t>>{{0, 0, 0, 0, store}, {0}};
     };
     i.exec.sizes = [](const SizeContext& c) {
@@ -188,6 +193,39 @@ void register_world(Registry& r, const Options& o) {
     add(r, std::move(i));
   }
   line(r, "engine.composite", {o.accumulate ? "rv.fold.acc" : "rv.fold"});
+  if (o.fold2) {
+    NodeKind k = *r.kind("engine.composite");
+    k.id = "rv.fold2";
+    k.inputs[1] = k.inputs[0];
+    k.inputs[1].name = "second";
+    k.ids = false;
+    r.add_kind(std::move(k));
+    Implementation i = impl("rv.fold2", "rv.fold2", "", {"t.picture", "", {{kY10}, {kY10}}},
+                            [](std::span<const NodeShape> s, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("acc")};
+      const std::uint32_t n = std::max<std::uint32_t>(std::uint32_t(s[0].inputs[0].size()), 1);
+      for (std::uint32_t k = 0; k < n; ++k) {
+        // The first pass reads the first port's element, then the second port's: released in that order, so reuse's
+        // pool hands the second port's storage to the first port's next view.
+        std::vector<UseTemplate> u{use(SlotRef::input(0, std::int32_t(k)), R, kC)};
+        if (!k) u.push_back(use(SlotRef::input(1, 0), R, kC));
+        u.push_back(use(SlotRef::own(0), k ? RW : W, kC));
+        if (k + 1 == n) u.push_back(use(SlotRef::output(), W, kC));
+        PassTemplate p = pass("fold." + std::to_string(k), gpu::PassKind::Compute, std::move(u));
+        p.cost = Cost{1'000'000, 0, {}};
+        f.passes.push_back(std::move(p));
+      }
+      return f;
+    });
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes s;
+      s.slots = {pixels_of(c) * 16};
+      return s;
+    };
+    add(r, std::move(i));
+    line(r, "rv.fold2", {"rv.fold2"});
+  }
   {
     Implementation i = impl("engine.out.rgba8", "rv.encode", "", {"t.readback8", "", {{}}}, [](std::span<const NodeShape>, const PlanContext&) {
       Fragment f;
@@ -253,6 +291,24 @@ Graph frame(const RegistrySnapshot& r, const Shape& sh) {
   return built(b.build());
 }
 
+/// Two groups of one reader: rv.fold2 over views [A0, A1] on its first port and [B0] on its second, every view of one
+/// descriptor (B0 differs from A0 by its scene section only).
+Graph frame2(const RegistrySnapshot& r) {
+  const auto section = [](const std::string& s) {
+    return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()});
+  };
+  GraphBuilder b(r);
+  const auto view = [&](const std::string& scene, std::uint32_t k) {
+    return Input::of(b.add("engine.view3d", {Value::of(section("view")), Value::of(section(scene)), Value::u32(k)}));
+  };
+  const std::array<float, 2> size{64, 64};
+  const Input a0 = view("scene3", 0), a1 = view("scene3", 1), b0 = view("scene3b", 0);
+  const NodeRef fold = b.add("rv.fold2", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)}, {{a0, a1}, {b0}});
+  b.picture(fold);
+  b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(fold)}}));
+  return built(b.build());
+}
+
 struct RWorld {
   Registry r;
   gpu::DeviceClass cls;
@@ -290,12 +346,13 @@ struct Made {
   Instantiated in;
 };
 
-std::unique_ptr<Made> make(const RWorld& w, const Shape& sh,
-                           const std::vector<std::pair<std::string, std::uint64_t>>& tuning,
-                           const std::function<void(InstanceContext&)>& adjust = {}) {
+/// A graph of the world planned and instantiated under a preset of `steps` shutter steps.
+std::unique_ptr<Made> make_of(const RWorld& w, Graph graph, std::uint32_t steps,
+                              const std::vector<std::pair<std::string, std::uint64_t>>& tuning,
+                              const std::function<void(InstanceContext&)>& adjust = {}) {
   auto m = std::make_unique<Made>();
-  m->graph = frame(*w.snap, sh);
-  m->preset = w.preset(tuning, sh.steps);
+  m->graph = std::move(graph);
+  m->preset = w.preset(tuning, steps);
   m->planned = plan_of(m->graph, m->preset, w.r);
   if (!m->planned.plan) {
     ADD_FAILURE() << m->planned.error;
@@ -314,6 +371,12 @@ std::unique_ptr<Made> make(const RWorld& w, const Shape& sh,
   if (adjust) adjust(x);
   m->in = instantiate(x);
   return m;
+}
+
+std::unique_ptr<Made> make(const RWorld& w, const Shape& sh,
+                           const std::vector<std::pair<std::string, std::uint64_t>>& tuning,
+                           const std::function<void(InstanceContext&)>& adjust = {}) {
+  return make_of(w, frame(*w.snap, sh), sh.steps, tuning, adjust);
 }
 
 // ---- The CPU model ----------------------------------------------------------------------------------------------
@@ -1379,6 +1442,71 @@ TEST(RecycleDeclined, AViewWhoseFirstWriteIsAPartDeclinesByName) {
   EXPECT_EQ(u.recycling.views, 0u);
   EXPECT_NE(u.recycling.declined.find("is not a whole Write"), std::string::npos) << u.recycling.declined;
   EXPECT_NE(u.recycling.declined.find("resolve"), std::string::npos) << u.recycling.declined;
+}
+
+// Two groups of one descriptor read by one reader (frame2): reuse pools a recycled product's storage by descriptor and
+// component, not by group, so once rv.fold2's first pass has read A0 and B0, A1 takes the storage released last, B0's.
+// Each group still holds one view at a time: both are recycled, no component spreads over more physical slots than
+// there are groups, and the bytes are the staged order's.
+TEST(RecycleApplied, TwoGroupsOfOneDescriptorShareReusesPool) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    SCOPED_TRACE(gpu::className(cls));
+    Options o, so;
+    o.fold2 = so.fold2 = true;
+    so.declare = false;
+    RWorld w(cls, o), sw(cls, so);
+    const auto m = make_of(w, frame2(*w.snap), 2, {}), staged = make_of(sw, frame2(*sw.snap), 2, {});
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    ASSERT_TRUE(staged->in.instance) << staged->in.error;
+    const Unit& u = frame_unit(*m->in.instance);
+    EXPECT_EQ(u.recycling.views, 3u) << u.recycling.declined;
+    EXPECT_EQ(u.recycling.groups, 2u);
+    EXPECT_EQ(u.recycling.declined, "");
+    std::map<std::uint32_t, std::set<std::uint32_t>> per_component;  // component -> its physical slots
+    std::uint32_t logical = 0;
+    for (const auto& [s, n] : view_slots(u, *m->planned.plan)) {
+      per_component[u.slots[s].component].insert(s);
+      logical += n;
+    }
+    EXPECT_EQ(logical, 15u);
+    EXPECT_EQ(per_component.size(), 5u);
+    for (const auto& [c, slots] : per_component) EXPECT_LE(slots.size(), 2u) << "component " << c;
+    EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+    Model a, b;
+    a.execute(*m->in.instance, std::uint32_t(m->in.instance->units.size() - 1));
+    b.execute(*staged->in.instance, std::uint32_t(staged->in.instance->units.size() - 1));
+    ASSERT_FALSE(a.result.empty());
+    EXPECT_TRUE(a.result == b.result);
+  }
+}
+
+// Views whose products are laid out differently (rv.view's store grows with its step): reuse shares storage only between
+// slots of one descriptor (reuse_descriptor), so the group declines by that, by name and before the order or retention
+// changes, and the frame is staged as before, its bytes the staged order's.
+TEST(RecycleDeclined, MismatchedByteSizesDeclineByName) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    SCOPED_TRACE(gpu::className(cls));
+    Options o, so;
+    o.store_step = so.store_step = 64;
+    so.declare = false;
+    RWorld w(cls, o), sw(cls, so);
+    const auto m = make(w, Shape{}, {}), staged = make(sw, Shape{}, {});
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    ASSERT_TRUE(staged->in.instance) << staged->in.error;
+    const Unit& u = frame_unit(*m->in.instance);
+    EXPECT_EQ(u.recycling.views, 0u);
+    EXPECT_NE(u.recycling.declined.find("is laid out unlike"), std::string::npos) << u.recycling.declined;
+    EXPECT_NE(u.recycling.declined.find("its component 4"), std::string::npos) << u.recycling.declined;
+    EXPECT_EQ(u.recycling.declined.find(kStall), std::string::npos);
+    const auto held = view_slots(u, *m->planned.plan);
+    EXPECT_EQ(held.size(), 40u);
+    for (const auto& [s, n] : held) EXPECT_EQ(n, 1u) << u.labels.slots[s];
+    Model a, b;
+    a.execute(*m->in.instance, std::uint32_t(m->in.instance->units.size() - 1));
+    b.execute(*staged->in.instance, std::uint32_t(staged->in.instance->units.size() - 1));
+    ASSERT_FALSE(a.result.empty());
+    EXPECT_TRUE(a.result == b.result);
+  }
 }
 
 // `timed` orders a unit by program order, which bypasses L4's recycling rule: with a declared product it is refused by
