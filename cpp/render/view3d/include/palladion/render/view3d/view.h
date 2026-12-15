@@ -27,6 +27,11 @@ regions::Footprint footprint(std::shared_ptr<const FrameData>);
 // the actual reader set permits reuse and reports declined groups.
 enum class ViewStorage { Stored, Recyclable };
 enum class CountLinks { Granted, Requested };
+inline const char* view_implementation(gpu::DeviceClass cls, CountLinks counts) {
+  const bool metal = cls == gpu::DeviceClass::AppleTile;
+  if (counts == CountLinks::Requested) return metal ? "abuf_requested.metal" : "abuf_requested";
+  return metal ? "abuf_px_cs.metal" : "abuf_px_cs";
+}
 void register_view3d(graph::Registry&, ViewStorage storage = ViewStorage::Stored,
                      CountLinks counts = CountLinks::Granted);
 

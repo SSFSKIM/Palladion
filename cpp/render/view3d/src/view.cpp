@@ -332,7 +332,11 @@ Judgement judge_pools(bool requested, U, std::span<const std::span<const std::by
   }
   constexpr auto form = gpu::BumpForm::Guarded;
   if (r.nodes.overflowed(form)) j.overflowed(0, r.nodes.demand(form) / 8);
-  if (r.samples.overflowed(form)) j.overflowed(1, r.samples.demand(form) / 16);
+  // In requested mode deferred stacks never ran on a node miss, and
+  // partial shallow stacks may create *or* erase sample differences.
+  // Neither number is a permanent lower bound on the final edge pool.
+  if ((!requested || !r.nodes.overflowed(form)) && r.samples.overflowed(form))
+    j.overflowed(1, r.samples.demand(form) / 16);
   // Only a request-counting raster knows the final classes on an
   // incomplete fill. A granted-only fill can misclassify any pixel.
   if (!requested && r.nodes.overflowed(form)) return j;
@@ -437,7 +441,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   const bool metal = cls == gpu::DeviceClass::AppleTile;
   graph::Implementation i;
   i.kind = "engine.view3d";
-  i.id = metal ? "abuf_px_cs.metal" : "abuf_px_cs";
+  i.id = view_implementation(cls, counts);
   i.classes = {cls};
   i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }}};
   i.forms = {graph::kY10, graph::kIds, {}};

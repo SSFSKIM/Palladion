@@ -64,7 +64,8 @@ struct Result : frame::CpuFrame {
   U attempts = 0, fitted = 0, views = 0;
   A initial_bytes = 0, charge = 0;
   A pages = 0, active_pages = 0;
-  U readmissions = 0;
+  U readmissions = 0, early_mask = 0;
+  std::array<std::array<A, 4>, steps> early_tickets{};
   std::array<A, 6> demand{};  // maxima of accepted views only
   std::array<std::array<A, 6>, steps> accepted{};
   CapacityId node_pool;
@@ -344,7 +345,7 @@ A forecast(A n, A previous, A limit, U h = 1, bool ticket = false) {
 // and scale the initial edge allowance by the observed list pressure.
 // Keep the real verdict and all bounds; the guess can still be too small.
 template<class F>
-auto project_cold(const SizeContext& c, const F& calculate) {
+auto project_cold(const SizeContext& c, const F& calculate, bool requested) {
   const A pixels = A(c.width) * c.height;
   if (c.learned.empty()) return calculate(c);
   const A nodes = c.learned[0].value_or(0);
@@ -352,22 +353,33 @@ auto project_cold(const SizeContext& c, const F& calculate) {
   std::array<std::optional<A>, 6> projected;
   if (c.learned.size() != projected.size()) throw std::logic_error("unexpected view pool layout");
   std::copy_n(c.learned.begin(), projected.size(), projected.begin());
-  const A edges = std::min(pixels, (nodes + 15) / 16);
+  A edges = std::min(pixels, (nodes + 15) / 16);
+  if (requested) {
+    // Queues on a node miss describe real lists, but sorting was
+    // suppressed. Each deferred pixel may need one more edge record.
+    // No exact edge verdict is inferred from coverage or link counts.
+    A allowance = edges;
+    for (U i = 2; i < projected.size(); ++i)
+      allowance = std::min(pixels, allowance + std::min(pixels, projected[i].value_or(0)));
+    edges = allowance;
+  } else {
+    projected[2] = std::max(projected[2].value_or(0), std::min(pixels, nodes / 9));
+  }
   projected[1] = std::max(projected[1].value_or(0), forecast(edges, 0, pixels));
-  projected[2] = std::max(projected[2].value_or(0), std::min(pixels, nodes / 9));
   auto hint = c;
   hint.learned = projected;
   return calculate(hint);
 }
 
-void register_projection(Registry& r, ViewStorage storage) {
+void register_projection(Registry& r, ViewStorage storage, CountLinks counts) {
   Registry source = r;
-  register_view3d(source, storage);
+  register_view3d(source, storage, counts);
+  const bool requested = counts == CountLinks::Requested;
   for (const auto& item : source.implementations()) {
     if (item->kind != "engine.view3d") continue;
     auto copy = *item;
-    copy.exec.outputs = [f = item->exec.outputs](const SizeContext& c) { return project_cold(c, f); };
-    copy.exec.sizes = [f = item->exec.sizes](const SizeContext& c) { return project_cold(c, f); };
+    copy.exec.outputs = [f = item->exec.outputs, requested](const SizeContext& c) { return project_cold(c, f, requested); };
+    copy.exec.sizes = [f = item->exec.sizes, requested](const SizeContext& c) { return project_cold(c, f, requested); };
     std::string error;
     ASSERT_TRUE(r.add_implementation(copy, &error)) << error;
     for (auto cls : copy.classes) ASSERT_TRUE(r.prefer(copy.kind, cls, {copy.id}, &error)) << error;
@@ -385,6 +397,7 @@ struct Cycle {
   U horizon = 1;
   bool capacity_only = false;
   bool compare_policy = false, candidate = false;
+  bool early_test = false, requested = false;
 };
 
 A node_capacity(const Work& w) {
@@ -427,15 +440,16 @@ void trace_demand(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
         report[at + 1] = words * cap;
         report[at + 2] = words * (requests - std::min(requests, cap));
       };
-      const U medium = 7 + 32 * cycle.position + (cycle.position >= feedback_lag ? 300 : 0);
+      const U medium = cycle.early_test ? 180 + 20 * cycle.position :
+          7 + 32 * cycle.position + (cycle.position >= feedback_lag ? 300 : 0);
       // Position zero loses the whole prefix. Other cold frames
       // must still carry their successful opening when possible.
-      const bool zero_cut = cycle.compare_policy && cycle.position == 0;
+      const bool zero_cut = cycle.early_test || (cycle.compare_policy && cycle.position == 0);
       bump(0, 8, nodes, prefix && !zero_cut ? 34 * medium : n);
       bump(4, 16, U(w.sizes.output_bytes[0][4] / 64), prefix ? 1 : e);
-      bump(10, 2, tickets, prefix || nodes < n ? 0 : t);
+      bump(10, 2, tickets, prefix || (nodes < n && !cycle.requested) ? 0 : t);
       // The only medium-tail pixels belong to the accepted prefix.
-      bump(14, 2, U(w.sizes.counts.at(1).total), prefix ? medium : 0);
+      bump(14, 2, U(w.sizes.counts.at(1).total), prefix && (nodes >= n || !cycle.early_test || cycle.requested) ? medium : 0);
     }
     auto b = trace.bytes(rec, j.readbacks.at(0));
     ASSERT_EQ(b.size(), sizeof report);
@@ -447,7 +461,7 @@ void trace_demand(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
 // are the complete granted tickets, not the demand or an atomic overshoot.
 // Keep counts by class so another quantum can be priced offline without
 // changing a dispatch bound, and never time anything under validation.
-void account_pages(const Work& w, const std::array<U, 26>& report, bool trace, Result& result) {
+void account_pages(const Work& w, const std::array<U, 26>& report, bool trace, bool suppressed, Result& result) {
   ASSERT_GT(report[1], 0u);
   A reserved = 0, active = 0;
   std::cout << "pages attempt=" << result.attempts << " step=" << w.nodes.front()->params[2].u
@@ -460,7 +474,7 @@ void account_pages(const Work& w, const std::array<U, 26>& report, bool trace, R
     if (!trace) ASSERT_EQ(report[at + 1], 2 * size.total);
     const U words = std::min(report[at], report[at + 1]);
     ASSERT_EQ(words % 2, 0u);
-    const A granted = words / 2;
+    const A granted = suppressed ? 0 : words / 2;
     ASSERT_LE(granted, size.total);
     std::cout << size.total << "/" << q << "/" << granted << ",";
     if (!size.total) continue;
@@ -587,8 +601,20 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
       const auto& w = inst.works.at(j.work);
       const U step = w.nodes.front()->params[2].u;
       const auto& report = reports.at(step);
+      const bool suppressed = cycle.requested && (report[2] || report[3]);
+      if (suppressed) {
+        const bool repeated = result.early_mask & (1u << step);
+        result.early_mask |= 1u << step;
+        for (U q = 0; q < 4; ++q) {
+          gpu::BumpCounterWords queue{};
+          std::memcpy(&queue, &report[10 + 4 * q], sizeof queue);
+          const auto demand = queue.demand(gpu::BumpForm::Guarded) / 2;
+          if (repeated) ASSERT_EQ(result.early_tickets[step][q], demand);
+          result.early_tickets[step][q] = demand;
+        }
+      }
       if (cycle.capacity_only)
-        ASSERT_NO_FATAL_FAILURE(account_pages(w, report, trace != nullptr, result));
+        ASSERT_NO_FATAL_FAILURE(account_pages(w, report, trace != nullptr, suppressed, result));
       if (stop && (cycle.enabled || j.segment >= *stop)) continue;
       ASSERT_GT(report[1], 0u);
       ASSERT_FALSE(result.fitted & (1u << step));
@@ -704,16 +730,17 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   register_graph_tuning(r);
   if (cycle.previous) ASSERT_NE(cycle.history, nullptr);
   const auto storage = cycle.enabled ? ViewStorage::Recyclable : ViewStorage::Stored;
+  const auto counts = cycle.requested ? CountLinks::Requested : CountLinks::Granted;
   if (cycle.fail != UINT32_MAX) {
     ASSERT_TRUE(!cycle.history && cycle.fail < steps);
     ASSERT_NO_FATAL_FAILURE(register_short_view(r, cycle.fail, storage));
   } else if (cycle.previous && !cycle.history->size()) {
-    ASSERT_NO_FATAL_FAILURE(register_projection(r, storage));
+    ASSERT_NO_FATAL_FAILURE(register_projection(r, storage, counts));
   } else if (control) {
     ASSERT_NE(trace, nullptr);
     ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
   } else {
-    register_view3d(r, storage);
+    register_view3d(r, storage, counts);
   }
   if (arithmetic == Arithmetic::Default) {
     regions::testing::default_contraction(r);
@@ -764,7 +791,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
   LocalCapacityTable capacities;
   // A wiring test, not the overflow test. A non-fitting report fails this control.
-  const auto impl = d.deviceClass() == gpu::DeviceClass::AppleTile ? "abuf_px_cs.metal" : "abuf_px_cs";
+  const auto impl = view_implementation(d.deviceClass(), counts);
   capacities.learn({"engine.view3d", impl, "nodes", resolved->key}, count * 16);
   capacities.learn({"engine.view3d", impl, "edges", resolved->key}, count);
   // Pre-size the comparison, as for nodes and edges. Growth and replay
@@ -1178,7 +1205,7 @@ void check_learning(gpu::Device& d, gpu::trace::TraceDevice* trace) {
 // writes its own arm's forecast for i+4, never the following three
 // reservations. This measures replay work, not concurrent throughput.
 void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first, bool capacity_only = false,
-                    bool compare_policy = false, U positions = 0) {
+                    bool compare_policy = false, U positions = 0, bool early_test = false) {
   const perf::w3d::Workload workload({.frames = 417});
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
   TestStore cache(d);
@@ -1194,7 +1221,7 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first, boo
   const U frames = trace ? 8 : positions ? positions : capacity_only ? 16 : 100;
   const char* arm_field = compare_policy ? " candidate=" : " aware=";
   if (compare_policy)
-    std::cout << "policy first=" << first << " frames=" << frames << " device_color_only=" << capacity_only << "\n";
+    std::cout << (early_test ? "requests first=" : "policy first=") << first << " frames=" << frames << " device_color_only=" << capacity_only << "\n";
   for (U i = 0; i < frames; ++i) {
     SCOPED_TRACE(i);
     ir::Diagnostics diagnostics;
@@ -1209,7 +1236,7 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first, boo
       auto& arm = arms[index];
       auto& actual = results[index];
       const bool recycle = index & 1u, aware = index & 2u;
-      const bool candidate = compare_policy && aware;
+      const bool candidate = compare_policy && (early_test || aware);
       auto& slot = arm.pending[i % feedback_lag];
       const bool cold = i < feedback_lag;
       ASSERT_EQ(slot.size() == 0, cold);
@@ -1218,8 +1245,17 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first, boo
       ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, actual,
           Fold::Swept, Arithmetic::Pinned, false, false,
           {recycle, UINT32_MAX, &slot, &arm.previous, i, (compare_policy || aware) ? feedback_lag : 1u,
-           capacity_only, compare_policy, candidate}));
-      if (trace && compare_policy) {
+           capacity_only, compare_policy, candidate, early_test, early_test && aware}));
+      if (early_test && aware) {
+        std::cout << "requested mask=" << actual.early_mask << "\n";
+        if (cold) ASSERT_NE(actual.early_mask, 0u);
+        for (U k = 0; k < steps; ++k) {
+          if (!(actual.early_mask & (1u << k))) continue;
+          for (U q = 0; q < 4; ++q)
+            ASSERT_EQ(actual.early_tickets[k][q], actual.accepted[k][2 + q]) << k << ":" << q;
+        }
+      }
+      if (trace && compare_policy && !early_test) {
         EXPECT_EQ(actual.readmissions, U(candidate && i == 0));
         if (candidate && cold) {
           const CapacityId medium{actual.node_pool.kind, actual.node_pool.implementation, "tail128", actual.node_pool.preset};
@@ -1244,7 +1280,7 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first, boo
         }
         ASSERT_GT(actual.active_pages, 0u);
         ASSERT_GE(actual.pages, actual.active_pages);
-        if (trace && i == 0) {
+        if (trace && i == 0 && !early_test) {
           // Step 0 has a medium tail even on the first attempt. Its
           // replay is charged only for the schedule that restarts.
           const U small_pages = d.deviceClass() == gpu::DeviceClass::AppleTile ? 2 : 1;
@@ -1266,9 +1302,13 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first, boo
       arm.peak_initial = std::max(arm.peak_initial, actual.initial_bytes);
       arm.total_charge += actual.charge;
       if (cold) arm.cold_retries += actual.attempts - 1;
-      if (trace && (aware || cold || compare_policy)) ASSERT_EQ(actual.attempts, cold ? 2u : 1u);
+      if (trace && early_test) {
+        ASSERT_EQ(actual.attempts, !cold ? 1u : aware ? 2u : 3u);
+      } else if (trace && (aware || cold || compare_policy)) {
+        ASSERT_EQ(actual.attempts, cold ? 2u : 1u);
+      }
       if (compare_policy)
-        std::cout << "policy frame=" << first + i << " recycle=" << recycle << " candidate=" << candidate
+        std::cout << "policy frame=" << first + i << " recycle=" << recycle << " candidate=" << aware
                   << " readmissions=" << actual.readmissions << " views=" << actual.views << "\n";
       std::cout << (compare_policy ? "comparison frame=" : "forecast frame=") << first + i
                 << " recycle=" << recycle << arm_field << aware
@@ -1297,7 +1337,7 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first, boo
     std::cout << "\n";
     if (trace) {
       EXPECT_EQ(results[0].accepted[0][1], 1u);  // non-peak edge count in the prefix
-      EXPECT_EQ(results[0].demand[3], 7 + 32 * i + (i >= feedback_lag ? 300 : 0));
+      if (!early_test) EXPECT_EQ(results[0].demand[3], 7 + 32 * i + (i >= feedback_lag ? 300 : 0));
       if (!compare_policy) {
         EXPECT_GT(results[0].attempts, 1u);
         EXPECT_GT(results[1].attempts, 1u);
@@ -1343,6 +1383,11 @@ void check_policy(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   ASSERT_NO_FATAL_FAILURE(forecast_phase(d, trace, 195, true, true, 4));
 }
 
+void check_requests(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  for (bool large : {false, true})
+    ASSERT_NO_FATAL_FAILURE(forecast_phase(d, trace, 317, large, true, 8, true));
+}
+
 using Control = void (*)(gpu::Device&, gpu::trace::TraceDevice*);
 void traced(Control check) {
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
@@ -1361,7 +1406,7 @@ void validated(Control check, bool intervals = false) {
 #endif
   auto options = tk::options();
   options.submissionTiming = intervals;
-  if (check == check_capacity || check == check_policy) options.reclaimThread = false;
+  if (check == check_capacity || check == check_policy || check == check_requests) options.reclaimThread = false;
   PLD_GPU_OPEN(d, options);
   ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
   ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
@@ -1400,6 +1445,8 @@ TEST(ViewControlTrace, CapacityViews) { traced(check_capacity); }
 TEST(ViewControl, CapacityViews) { validated(check_capacity); }
 TEST(ViewControlTrace, PolicyViews) { traced(check_policy); }
 TEST(ViewControl, PolicyViews) { validated(check_policy); }
+TEST(ViewControlTrace, RequestedViews) { traced(check_requests); }
+TEST(ViewControl, RequestedViews) { validated(check_requests); }
 
 TEST(ViewControl, FourMoversWithFixedCameraAndCards) {
   ASSERT_TRUE(tk::executor() == "metal" || tk::executor() == "vulkan");

@@ -97,3 +97,12 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" policy'
 timeout = 40
+
+# Compare the old and request-counting raster at identical feedback lag,
+# queue floors and zero-carry policy. Both resolutions, no timing.
+[[job]]
+name = "n4-view3d-requested"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" requested'
+timeout = 30

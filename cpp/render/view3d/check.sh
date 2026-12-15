@@ -24,6 +24,7 @@ case "${3-pixels}" in
   forecast) cases=(ForecastViews) ;;
   capacity) cases=(CapacityViews) ;;
   policy) cases=(PolicyViews) ;;
+  requested) cases=(RequestedViews) ;;
   cycle) cases=(RecycledViews) ;;
   learn) cases=(LearnedViews) ;;
   pressure|timing) cases=(PressureManyDraws PressureOneMesh) ;;
