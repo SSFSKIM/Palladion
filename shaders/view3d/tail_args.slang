@@ -7,6 +7,7 @@ struct TailArgs {
     uint4 quantum;
     uint firstPage;
     uint count;
+    BumpCounter* nodes;
 };
 [[vk::push_constant]] ConstantBuffer<TailArgs> gArgs;
 
@@ -25,7 +26,10 @@ void csTailArgs(uint3 tid : SV_DispatchThreadID) {
         uint pages = tailPages(capacity, q);
         if (page < pages) {
             uint used = gArgs.queues[k].used.load(MemoryOrder.Relaxed);
-            groups = tailGroups(used, capacity, q, page);
+            if (gArgs.nodes != nullptr)
+                groups = requestedGroups(used, capacity, q, page, gArgs.nodes->restLo, gArgs.nodes->restHi);
+            else
+                groups = tailGroups(used, capacity, q, page);
             break;
         }
         page -= pages;

@@ -26,3 +26,10 @@ uint tailGroups(uint used, uint capacity, uint quantum, uint page) {
     if (start >= granted) return 0;
     return granted - start < quantum ? granted - start : quantum;
 }
+
+// Partial node lists cannot be sorted as full ones. Shallow has already
+// written a defined value at every pixel (placeholders for deferred ones).
+uint requestedGroups(uint used, uint capacity, uint quantum, uint page, uint missingLo, uint missingHi) {
+    if ((missingLo | missingHi) != 0u) return 0;
+    return tailGroups(used, capacity, quantum, page);
+}

@@ -42,6 +42,31 @@ uint tailKeys[5 * 4096 * 2];
 #include "tail_route.slang"
 #undef TAIL_ACC
 
+template<class T> struct Atomic {
+  T n = 0;
+  T add(T i) { const auto before = n; n += i; return before; }
+  T exchange(T v) { const auto before = n; n = v; return before; }
+};
+#include "request_count.slang"
+
+TEST(ViewTail, RequestCountSaturatesAtTruncationEvenWhenAllNodesFail) {
+  Atomic<uint> counter[1];
+  for (uint i = 0; i < 4096; ++i) countRequest(counter, 0);
+  EXPECT_EQ(counter[0].n, 4096u);
+  EXPECT_EQ(tailClass(counter[0].n), 4u);
+  for (uint i = 0; i < 10000; ++i) {
+    countRequest(counter, 0);
+    ASSERT_EQ(counter[0].n, 4097u);
+  }
+  EXPECT_EQ(tailClass(counter[0].n), 5u);
+  counter[0].n += (1u << 24) - 1;  // all other in-flight increments before a clamp
+  countRequest(counter, 0);
+  EXPECT_EQ(counter[0].n, 4097u);
+  EXPECT_EQ(requestedGroups(2, 2, 1, 0, 0, 0), 1u);
+  EXPECT_EQ(requestedGroups(2, 2, 1, 0, 8, 0), 0u);
+  EXPECT_EQ(requestedGroups(2, 2, 1, 0, 0, 1), 0u);  // node demand crossed 2^32 words
+}
+
 void check(uint n, uint limit, uint seed, bool coincident) {
   std::mt19937 rng(seed);
   std::vector<uint> order(n);

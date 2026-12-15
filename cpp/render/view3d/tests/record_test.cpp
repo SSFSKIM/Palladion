@@ -1100,6 +1100,35 @@ TEST(View3dRecord, SplitResolveKeepsOneVerdictAndReplaysOnlyFiveViews) {
   check_replay(Fault::Edge, Schedule::Tight);
 }
 
+TEST(View3dRecord, RefusedLinksStillClassifyTheRequestedStack) {
+  Registry r;
+  register_today_kinds(r);
+  register_engine_forms(r);
+  register_view3d(r, ViewStorage::Stored, CountLinks::Requested);
+  const auto* impl = r.implementation("engine.view3d", "abuf_px_cs");
+  ASSERT_TRUE(impl && impl->exec.judge);
+  // Only 8 links fit. The complete 33-link stack needs a tail128
+  // ticket. Its zero available tickets are a real terminal refusal.
+  std::array<U, 26> data{64,64,200,0, 0,16,0,0, 0,0};
+  data[16] = 2;
+  const std::span<const std::byte> words[]{std::as_bytes(std::span(data))};
+  const auto failed = impl->exec.judge(0, words);
+  ASSERT_EQ(failed.count, 2u);
+  EXPECT_EQ(failed.overflows[0].demand, 33u);
+  EXPECT_EQ(failed.overflows[1].capacity, 3u);
+  EXPECT_EQ(failed.overflows[1].demand, UINT64_MAX);
+  data[14] = data[15] = 2;
+  data[2] += 33 * 8;
+  auto retry = impl->exec.judge(0, words);
+  ASSERT_EQ(retry.count, 2u);
+  EXPECT_EQ(retry.overflows[0].demand, 66u);
+  EXPECT_EQ(retry.overflows[1].demand, 2u);
+  data[9] = 1;
+  retry = impl->exec.judge(0, words);
+  ASSERT_EQ(retry.count, 1u);
+  EXPECT_EQ(retry.overflows[0].demand, UINT64_MAX);
+}
+
 TEST(View3dRecord, GuardedDemandsAreReportedInRecordsNotWords) {
   Registry r;
   register_today_kinds(r);

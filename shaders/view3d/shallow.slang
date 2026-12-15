@@ -1,7 +1,9 @@
 #include "tail_route.slang"
 #include "tail_enqueue.slang"
 
-// One more plane of uints after the heads counts successful insertions.
+// After the heads: granted or requested counts, identical on a fit.
+// On a node miss the requested variant classifies all raw requests;
+// indirect argument generation then suppresses all sorts.
 // Tickets follow it; the four headers follow samples, layers, truncated.
 // Never run the opaque end twice: it too may claim an edge record.
 // A queued pixel gets defined placeholders (also on a condemned attempt)

@@ -67,6 +67,8 @@ import palladion.gpu.bump;
         emit(f"view_{name}", text)
         emit(f"view_count_{name}", "#define VIEW_COUNT_LINKS\n" + text)
 
+        emit(f"view_requested_{name}", "#define VIEW_REQUESTED_LINKS\n" + text)
+
     variants("build_metal", build)
     variants("card_build_metal", cards)
     mesh_gate = build.index('    [shader("fragment")] void fsBuildGated')
@@ -79,7 +81,13 @@ import palladion.gpu.bump;
 
     abuf = section(read("abuf"), "// Per-pixel nodes", "ParameterBlock<BuildParams> gBuild;")
     abuf = section(abuf, "// A node index", "// Appends", "// Appends")
-    abuf = replace(abuf, "takeNode(gScene.step.size.z)", "takeNode()")
+    emit("request_count", (here / "request_count.slang").read_text())
+    abuf = '#ifdef VIEW_REQUESTED_LINKS\n#include "request_count.slang"\n#endif\n' + abuf
+    abuf = replace(abuf, "    uint idx = takeNode(gScene.step.size.z);", """#ifdef VIEW_REQUESTED_LINKS
+    uint pixels = gScene.step.size.x * gScene.step.size.y;
+    countRequest(gBuild.heads + pixels, uint(p.y) * gScene.step.size.x + uint(p.x));
+#endif
+    uint idx = takeNode();""")
     abuf = replace(abuf, "uint prev = gBuild.heads[cell].exchange(idx);", """uint prev = gBuild.heads[cell].exchange(idx);
 #ifdef VIEW_COUNT_LINKS
     gBuild.heads[gScene.step.size.x * gScene.step.size.y + cell].add(1u);

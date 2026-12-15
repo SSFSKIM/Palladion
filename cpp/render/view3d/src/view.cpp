@@ -81,10 +81,12 @@ struct alignas(16) TailArgs {
   Bytes queues, args;
   tail::Counts quantum;
   U first_page, count;
-  U pad[2];
+  Bytes nodes;
 };
+static_assert(gpu::kBumpInFlight < UINT32_MAX - 4097u);
 using ArgsBlock = shaders::push::tail_args::gArgs;
 static_assert(sizeof(TailArgs) == ArgsBlock::size && offsetof(TailArgs, queues) == ArgsBlock::offset::queues);
+static_assert(offsetof(TailArgs, nodes) == ArgsBlock::offset::nodes);
 static_assert(offsetof(TailArgs, args) == ArgsBlock::offset::args && offsetof(TailArgs, quantum) == ArgsBlock::offset::quantum);
 static_assert(offsetof(TailArgs, first_page) == ArgsBlock::offset::firstPage && offsetof(TailArgs, count) == ArgsBlock::offset::count);
 static_assert(offsetof(Report, samples) == 16 && offsetof(Report, layers) == 32 && offsetof(Report, truncated) == 36);
@@ -318,7 +320,7 @@ void prepare_step(const CpuContext& c) {
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += written;
 }
 
-Judgement judge_pools(U, std::span<const std::span<const std::byte>> words) {
+Judgement judge_pools(bool requested, U, std::span<const std::span<const std::byte>> words) {
   Judgement j;
   Report r{};
   if (!words.empty() && words[0].size() >= sizeof r) std::memcpy(&r, words[0].data(), sizeof r);
@@ -331,9 +333,9 @@ Judgement judge_pools(U, std::span<const std::span<const std::byte>> words) {
   constexpr auto form = gpu::BumpForm::Guarded;
   if (r.nodes.overflowed(form)) j.overflowed(0, r.nodes.demand(form) / 8);
   if (r.samples.overflowed(form)) j.overflowed(1, r.samples.demand(form) / 16);
-  // Missing links can move a pixel to a different class. Do not teach
-  // queue capacities (or condemn a class) until the fill is complete.
-  if (r.nodes.overflowed(form)) return j;
+  // Only a request-counting raster knows the final classes on an
+  // incomplete fill. A granted-only fill can misclassify any pixel.
+  if (!requested && r.nodes.overflowed(form)) return j;
   for (U i = 0; i < 4; ++i) {
     const auto& q = r.queues[i];
     if (q.overflowed(form)) j.overflowed(2 + i, q.capacity ? q.demand(form) / 2 : UINT64_MAX);
@@ -343,7 +345,7 @@ Judgement judge_pools(U, std::span<const std::span<const std::byte>> words) {
 
 enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail };
 
-void record(RecordContext& c) {
+void record(RecordContext& c, bool requested) {
   switch (c.template_index) {
     case ClearHeads: c.list.fill(c.pass, 0, c.sizes.slots[Heads], 0); return;
     case InitCounters:
@@ -359,7 +361,7 @@ void record(RecordContext& c) {
   auto tex = [&](U i) { return e->handle(c.uses[i][0]); };
   if (c.template_index == Arguments) {
     const TailArgs push{addr(0) + offsetof(Report, queues), addr(1), pages(c.sizes).quantum,
-                        U(c.chunk.begin), U(c.chunk.end - c.chunk.begin), {}};
+                        U(c.chunk.begin), U(c.chunk.end - c.chunk.begin), requested ? addr(0) : 0};
     e->dispatch(c.pipelines[MakeArguments], &push, sizeof push, (push.count + 31) / 32);
     e->end();
     return;
@@ -431,7 +433,7 @@ void record(RecordContext& c) {
 
 }  // namespace
 
-static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage) {
+static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage, CountLinks counts) {
   const bool metal = cls == gpu::DeviceClass::AppleTile;
   graph::Implementation i;
   i.kind = "engine.view3d";
@@ -444,6 +446,11 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
                metal ? shaders::view_count_card_build_metal() : shaders::view_count_card_build(), shaders::view_shallow(),
                shaders::tail_args(), shaders::view_tail_32(), shaders::view_tail_128(),
                shaders::view_tail_512(), shaders::view_tail_4096()};
+  const bool requested = counts == CountLinks::Requested;
+  if (requested) {
+    x.modules[1] = metal ? shaders::view_requested_build_metal() : shaders::view_requested_build();
+    x.modules[2] = metal ? shaders::view_requested_card_build_metal() : shaders::view_requested_card_build();
+  }
   gpu::RenderPipelineDesc p;
   p.module = x.modules[0];
   p.vertex = "vsMesh";
@@ -481,16 +488,18 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   };
   x.sizes = [metal](const SizeContext& c) { return sizes(c, metal); };
   x.cpu = prepare_step;
-  x.record = record;
-  x.judge = judge_pools;
+  x.record = [requested](RecordContext& c) { record(c, requested); };
+  x.judge = [requested](U point, std::span<const std::span<const std::byte>> words) {
+    return judge_pools(requested, point, words);
+  };
   std::string error;
   if (!r.add_implementation(i, &error)) throw std::logic_error(error);
   if (!r.prefer(i.kind, cls, {i.id}, &error)) throw std::logic_error(error);
 }
 
-void register_view3d(graph::Registry& r, ViewStorage storage) {
-  register_variant(r, gpu::DeviceClass::VulkanCore, storage);
-  register_variant(r, gpu::DeviceClass::AppleTile, storage);
+void register_view3d(graph::Registry& r, ViewStorage storage, CountLinks counts) {
+  register_variant(r, gpu::DeviceClass::VulkanCore, storage, counts);
+  register_variant(r, gpu::DeviceClass::AppleTile, storage, counts);
 }
 
 }  // namespace palladion::render::view3d

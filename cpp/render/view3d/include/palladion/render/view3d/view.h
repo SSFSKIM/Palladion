@@ -26,6 +26,8 @@ regions::Footprint footprint(std::shared_ptr<const FrameData>);
 // A recyclable product still stores every component. N3 decides whether
 // the actual reader set permits reuse and reports declined groups.
 enum class ViewStorage { Stored, Recyclable };
-void register_view3d(graph::Registry&, ViewStorage storage = ViewStorage::Stored);
+enum class CountLinks { Granted, Requested };
+void register_view3d(graph::Registry&, ViewStorage storage = ViewStorage::Stored,
+                     CountLinks counts = CountLinks::Granted);
 
 }  // namespace palladion::render::view3d
