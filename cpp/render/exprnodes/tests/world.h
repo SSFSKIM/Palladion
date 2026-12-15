@@ -7,6 +7,7 @@
 // (layout.h: the consumer knows the product only through it, as view3d will); check.expr.picture (stage Frame) lists
 // the captures and fills its own picture with zeros. engine.view3d's list port is the advisor's and does not exist yet.
 #pragma once
+#include <functional>
 #include <gtest/gtest.h>
 
 #include <cstring>
@@ -301,8 +302,11 @@ struct Products {
   std::string error;
 };
 
+/// Called after each unit's last submission completed, before its frame is released (the sweep reads its timestamps).
+using Waited = std::function<void(const graph::Instance&, std::uint32_t unit, const gpu::Recording&)>;
+
 /// Instantiates, prepares, records and submits every unit of `f`, and reads back each capture.
-inline Products run_frame(FrameSetup& f) {
+inline Products run_frame(FrameSetup& f, const Waited& waited = {}) {
   Products out;
   out.words.resize(f.capture_canonical.size());
   if (!f.error.empty()) {
@@ -352,6 +356,7 @@ inline Products run_frame(FrameSetup& f) {
     try {
       const gpu::Completion done = f.device.wait(last);
       if (done.outcome != gpu::Outcome::Completed) out.error = "not completed: " + done.what;
+      else if (waited) waited(*in.instance, ui, *rec);
     } catch (const std::exception& x) {
       out.error = std::string("not completed: ") + x.what();
     }

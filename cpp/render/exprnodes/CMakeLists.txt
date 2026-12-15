@@ -36,5 +36,5 @@ add_executable(pld-exprnodes-check tests/check_gpu_test.cpp)
 target_compile_options(pld-exprnodes-check PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 target_include_directories(pld-exprnodes-check PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 target_link_libraries(pld-exprnodes-check PRIVATE pld_exprnodes pld_exprnodes_control_shaders pld_render_expr_gpu
-  pld_gpu_testkit pld_eval_testing pld_motion_composite GTest::gtest_main pld_gpu_test_guard)
+  pld_gpu_testkit pld_eval_testing pld_motion_composite pld_graph_dispatch_timing GTest::gtest_main pld_gpu_test_guard)
 set_target_properties(pld-exprnodes-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

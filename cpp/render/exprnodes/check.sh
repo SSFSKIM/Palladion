@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The n4-expr jobs (C12 N4 M3, D19): node-level identity of engine.expr_surface with today's Prepass on the same device.
 # Run from the checkout root, inside tools/env.
-#   cpp/render/exprnodes/check.sh <artifacts> [gpu|cover|identity]
+#   cpp/render/exprnodes/check.sh <artifacts> [gpu|cover|identity|sweep|judge]
 # The corpus: the fixtures (cpp/render/exprnodes/tests/fixtures.h: today's expr tests' graphs, the two output orders of
 # one graph in one package, the seam surfaces) and every frame of examples/expr_surface, built into a package (the
 # daemon's build job: no GPU), at 1 and 8 shutter steps, under both evaluators (Tape, Kernel).
@@ -11,11 +11,15 @@
 #   (b) `identity`, only once (a)'s result at the same head has been read as passed: identity and the forced cut over
 #       every frame, without validation (validation catches misuse of the API, which (a) covers on every shape).
 #   No argument (`gpu`) runs (a), then (b) per executor only if its (a) passed.
+#   `sweep` (timed; mac's metal alone, the mini alone): (a), then only if it passed, the timed sweep without validation
+#       (check_gpu_test.cpp, SweepFitsAnUpperEnvelope, PLD_EXPRNODES_SWEEP=fit): the apple_tile rows' upper envelope.
+#   `judge` (timed; the same): (a), then the table's rows against the same sweep's points (PLD_EXPRNODES_SWEEP=judge),
+#       failing on any underestimate: what makes a fitted row calibrated.
 # Executors: mac metal, kosmickrisp; l4 vulkan; linux the lock's lavapipe.
 set -euo pipefail
 out=${1:?missing artifact directory}
 mode=${2:-gpu}
-case $mode in gpu|cover|identity) ;; *) echo "n4-expr: unknown mode $mode" >&2; exit 2 ;; esac
+case $mode in gpu|cover|identity|sweep|judge) ;; *) echo "n4-expr: unknown mode $mode" >&2; exit 2 ;; esac
 bin=build/release/bin
 exe=pld-exprnodes-check
 case "${PALLADION_GATE_HOST-}" in
@@ -24,6 +28,10 @@ case "${PALLADION_GATE_HOST-}" in
   linux) executors=lavapipe ;;
   *) echo 'n4-expr: runs on the mac, l4 or linux host' >&2; exit 2 ;;
 esac
+if [[ $mode == sweep || $mode == judge ]]; then
+  [[ ${PALLADION_GATE_HOST-} == mac ]] || { echo "n4-expr: the $mode runs on the mac host (apple_tile's rows)" >&2; exit 2; }
+  executors=metal
+fi
 for x in "$bin/$exe" "$bin/palladiond" build/release/cpp/ir/pld-ir; do
   [[ -x $x ]] || { echo "n4-expr: no $x (build first)" >&2; exit 2; }
 done
@@ -48,7 +56,7 @@ package=$scratch/expr_surface/scene.pldn
 # Nothing inherited may pick other cases, repeat them, or turn validation off.
 unset PALLADION_GPU_EXECUTOR PALLADION_GPU_NO_VALIDATION PALLADION_GPU_API_VALIDATION_ONLY PALLADION_GPU_HANG_TESTS \
   PALLADION_GPU_COST PALLADION_GPU_PIPELINED_RATE PALLADION_GPU_FRAME_CHURN MTL_SHADER_VALIDATION MTL_DEBUG_LAYER \
-  MTL_DEBUG_LAYER_ERROR_MODE PLD_EXPRNODES_FRAMES PLD_EXPRNODES_EVALUATORS
+  MTL_DEBUG_LAYER_ERROR_MODE PLD_EXPRNODES_FRAMES PLD_EXPRNODES_EVALUATORS PLD_EXPRNODES_SWEEP PLD_EXPRNODES_SWEEP_REPS
 for name in $(compgen -e); do
   case "$name" in
     VK_ADD_LAYER_PATH|VK_LAYER_PATH) ;;
@@ -60,10 +68,11 @@ export PLD_EXPRNODES_PACKAGES="$package" PLD_EXPRNODES_STEPS=1,8
 suite=Check
 covering="$suite.IdentityWithTodaysPrepass,$suite.AForcedCutGivesTheSameBytes,$suite.TwoOrdersAndReuseAcrossFrames,$suite.EachNegativeControlFailsItsOwnRegionOnly,$suite.WarmCostPerStructure"
 identity="$suite.IdentityWithTodaysPrepass,$suite.AForcedCutGivesTheSameBytes"
+sweep="$suite.SweepFitsAnUpperEnvelope"
 listing=$("$bin/$exe" --gtest_list_tests 2>/dev/null) || { echo 'n4-expr: cannot list tests' >&2; exit 1; }
 listed=$(awk -v s="$suite" '$0 == s "." { on=1; next } /^[^ ]/ { on=0 } on && /^  / { print s "." $1 }' <<<"$listing" \
   | paste -sd, -)
-for required in ${covering//,/ }; do
+for required in ${covering//,/ } $sweep; do
   [[ ,$listed, == *",$required,"* ]] || { echo "n4-expr: missing $required in the test listing" >&2; exit 1; }
 done
 
@@ -112,6 +121,12 @@ for executor in ${executors//,/ }; do
     continue
   fi
   [[ $mode == cover ]] && continue
+  if [[ $mode == sweep || $mode == judge ]]; then
+    [[ $mode == sweep ]] && fit=fit || fit=judge
+    battery "$(unvalidated_bin "$executor")" "$executor" "$mode" "$sweep" PLD_EXPRNODES_SWEEP=$fit \
+      PALLADION_GPU_NO_VALIDATION=1 || rc=1
+    continue
+  fi
   battery "$(unvalidated_bin "$executor")" "$executor" identity "$identity" PLD_EXPRNODES_FRAMES=all \
     PALLADION_GPU_NO_VALIDATION=1 || rc=1
 done

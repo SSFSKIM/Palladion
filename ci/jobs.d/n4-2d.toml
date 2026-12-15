@@ -157,3 +157,23 @@ run = '''tools/bootstrap --require-extra cpu-vulkan || exit $?
 export LP_NUM_THREADS=1
 cpp/render/exprnodes/check.sh "$PALLADION_ARTIFACTS"'''
 timeout = 120
+
+# M3's timed sweep on the mini (apple_tile's rows; cost.cpp): the validated cover first, then, only if it passed, every
+# dispatch of the sweep's points timed on its own without validation and an upper envelope fitted over them (`sweep`);
+# `judge` runs the table's rows against the same points and fails on any underestimate (a fitted row is calibrated once
+# it passes). The mini alone.
+[[job]]
+name = "n4-expr-sweep"
+hosts = ["mac"]
+needs = ["build"]
+run = 'cpp/render/exprnodes/check.sh "$PALLADION_ARTIFACTS" sweep'
+timeout = 40
+timed = true
+
+[[job]]
+name = "n4-expr-judge"
+hosts = ["mac"]
+needs = ["build"]
+run = 'cpp/render/exprnodes/check.sh "$PALLADION_ARTIFACTS" judge'
+timeout = 40
+timed = true
