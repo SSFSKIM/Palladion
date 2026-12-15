@@ -190,6 +190,21 @@ TEST(ExactLp, TheRankIsExactAtTheAdmittedMagnitudes) {
   EXPECT_EQ(why, "row 2: an entry outside the admitted 0 to 2^53");
 }
 
+// The pivot budget is a resource contract named on its own: spent before the optimum, it is refused by its name, never
+// as "no row found"; an optimum reached within it is kept.
+TEST(ExactLp, ASpentPivotBudgetIsRefusedByItsName) {
+  const std::vector<std::vector<std::int64_t>> X{{1, 0}, {0, 1}, {1, 1}};
+  const std::vector<std::int64_t> t{1, 1, 3};
+  ExactRow row;
+  ASSERT_EQ(exact_envelope(X, t, SIZE_MAX, row), "");
+  ASSERT_GE(row.pivots, 2u);
+  const std::size_t needed = row.pivots;
+  EXPECT_EQ(exact_envelope(X, t, SIZE_MAX, row, needed - 1), "the pivot budget of " + std::to_string(needed - 1) +
+                                                                  " was spent before the optimum");
+  EXPECT_EQ(exact_envelope(X, t, SIZE_MAX, row, needed), "") << "the optimum reached on the budget's last pivot is kept";
+  EXPECT_EQ(kLpPivotBudget, 8 * kLpMaxRows);
+}
+
 // A selected column past a row's width, or beyond every row, is refused by name before any entry is read.
 TEST(ExactLp, TheRankRefusesAColumnPastARowsWidth) {
   std::string why;

@@ -42,7 +42,8 @@ std::string exact_lp_admits(const Matrix& X, const std::vector<std::int64_t>& t)
   return "";
 }
 
-std::string exact_envelope(const Matrix& X, const std::vector<std::int64_t>& t, std::size_t objective_rows, ExactRow& out) {
+std::string exact_envelope(const Matrix& X, const std::vector<std::int64_t>& t, std::size_t objective_rows, ExactRow& out,
+                           std::size_t pivot_budget) {
   if (std::string why = exact_lp_admits(X, t); !why.empty()) return why;
   const std::size_t m = X.size(), n = m ? X[0].size() : 0;
   objective_rows = std::min(objective_rows, m);
@@ -74,13 +75,14 @@ std::string exact_envelope(const Matrix& X, const std::vector<std::int64_t>& t, 
     std::vector<std::size_t> basis(n);
     for (std::size_t i = 0; i < n; ++i) basis[i] = r + i;
     LpInt d(1);  // the current basis's determinant: every entry is the true tableau's times d, d > 0
-    constexpr std::size_t kPivots = 100000;  // Bland's rule terminates; this names a defect, should one loop
     for (;; ++out.pivots) {
-      if (out.pivots == kPivots) return "no row found within " + std::to_string(kPivots) + " simplex pivots";
       std::size_t enter = w;
       for (std::size_t k = 0; k < w && enter == w; ++k)
         if (T[n][k].sign() < 0) enter = k;
       if (enter == w) break;
+      // The resource budget (exact_lp.h), checked only where another pivot is due: an optimum it reaches is kept.
+      if (out.pivots == pivot_budget)
+        return "the pivot budget of " + std::to_string(pivot_budget) + " was spent before the optimum";
       // The least ratio rhs / entry over the positive entries, compared exactly; ties to the least basic index.
       std::size_t leave = n;
       for (std::size_t i = 0; i < n; ++i) {
@@ -142,6 +144,16 @@ std::size_t exact_rank(const Matrix& X, const std::vector<std::size_t>& cols, st
     why = std::to_string(cols.size()) + " columns, above the admitted " + std::to_string(kLpMaxTerms);
     return 0;
   }
+  if (X.size() > kLpMaxRows) {
+    why = std::to_string(X.size()) + " rows, above the admitted " + std::to_string(kLpMaxRows);
+    return 0;
+  }
+  for (std::size_t r = 0; r < X.size(); ++r)
+    for (std::size_t c : cols)
+      if (c >= X[r].size()) {
+        why = row_name(r) + " has " + std::to_string(X[r].size()) + " columns, column " + std::to_string(c) + " is selected";
+        return 0;
+      }
   std::size_t rank = 0;
   why = guarded("the exact rank", [&]() -> std::string {
     // Fraction-free elimination: after s pivots every entry is an (s + 1)-order minor, at most (sqrt(8) 2^53)^8 =

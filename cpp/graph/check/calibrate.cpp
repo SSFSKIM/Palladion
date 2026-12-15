@@ -425,9 +425,10 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   // stage 1's terms are P_i / D, P_i <= 2^437 and D <= 2^436 (exact_lp.h); a single row's entries and its target are
   // at most 2^53 (checked), so its estimate and per-dispatch part over D are at most 8 x 2^53 x 2^437 = 2^493 and T D
   // 2^489; a raise factor a / b has a <= 2^494, b <= 2^493 (two compared: 2^987); a raised term P_i a / (D b), at most
-  // 2^931 / 2^929; the fixed term's least raise sh / (D col), at most 2^489 / 2^489 (two compared: 2^978); the raised
-  // fixed term plus it, at most 2^1420 / 2^1418; times the headroom's (10^6 + h) / 10^6 (h at most 10^7: < 2^24),
-  // at most 2^1444 / 2^1438. All under WideInt's 2^1536.
+  // 2^931 / 2^929; the fixed term's least raise sh / (D col), at most 2^489 / 2^489 (two compared: 2^978), assigned
+  // whole (the fixed term is 0 where it applies); a change found by cross-multiplying a term before and after, at
+  // most 2^931 x 2^929; times the headroom's (10^6 + h) / 10^6 (h at most 10^7: < 2^24), at most 2^955 / 2^949. All
+  // under WideInt's 2^1536.
   struct Ratio {
     WideInt num{0}, den{1};
   };
@@ -486,7 +487,10 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
         const Ratio r{short_d, D * WideInt(col)};
         if (r.num * add.den > add.num * r.den) add = r;
       }
-      term[fixed] = {term[fixed].num * add.den + add.num * term[fixed].den, term[fixed].den * add.den};
+      // Such a row's per-dispatch part is 0 while it charges the fixed term (col > 0), so the fixed term is 0 here
+      // (every term is non-negative); its least raise is then its whole figure, assigned (no sum widens the ratio).
+      if (!term[fixed].num.is_zero()) return refuse("a solver defect: the fixed term is positive where a short row's per-dispatch part is 0");
+      term[fixed] = add;
     }
     for (std::size_t i = 0; i < n; ++i)
       if (term[i].num * before[i].den != before[i].num * term[i].den) {
