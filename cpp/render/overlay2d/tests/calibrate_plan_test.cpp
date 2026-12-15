@@ -57,6 +57,8 @@ TEST(Overlay2dCalibratePlan, OneDispatchRunsCoverBothListsAtSeveralDepths) {
   for (const Planned& p : planned()) {
     ASSERT_EQ(p.cpu.error, "") << p.point.shape;
     if (p.point.pattern == "crossing_full") crossing.insert(p.point.n);
+    for (std::uint32_t n : p.cpu.chunk_dispatches) EXPECT_LE(n, 2u) << p.point.shape << ": above the declared 2";
+    if (p.point.kind == "mixed-whole") EXPECT_EQ(p.cpu.chunk_dispatches, std::vector<std::uint32_t>{2}) << p.point.shape;
     if (p.cpu.chunks != 1) continue;
     if (p.cpu.chunk_dispatches[0] == 2) whole_mixed |= p.point.kind == "mixed-whole";
     if (p.cpu.chunk_dispatches[0] != 1) continue;

@@ -24,12 +24,13 @@
 #   strips at each scale (part 1) and the batteries over it with the fixtures (part 2).
 #   The harness is the node-level one (`node`, pld-overlay2d-check, the default) or, on the M2 integration branch beside
 #   #402 only, the frame-level one (`frames`, pld-overlay2d-frames: D13b, D13c, N3's reuse; artifacts under frames/).
-#   `sweep` and `judge` (pld-overlay2d-sweep; mac, Metal only): the n4-2d-sweep and n4-2d-judge jobs. The sweep times
-#   synthetic frames (no packages, no CPU part; the corpus argument is not read): its validated covering run
-#   (Overlay2dSweep.Validated), then, only if that passed, its timed run unvalidated (Overlay2dSweep.Timed), whose lines
-#   tests/sweep_fit.py turns into apple_tile's row (artifacts: n4-2d-sweep-fit.txt). The judge runs production's rows
-#   over the corpus: validated over the covering subset (Overlay2dJudge.Validated), then timed over every frame
-#   unvalidated (Overlay2dJudge.Timed), each frame's resolve chunks judged by graph-check's rule.
+#   `sweep` and `judge` (pld-overlay2d-sweep; mac, Metal only): the n4-2d-sweep and n4-2d-judge jobs. The sweep is the
+#   calibration sitting on N3's stamp-free form over synthetic frames (no packages, no CPU part; the corpus argument is
+#   not read): its validated covering run (Overlay2dSweep.Validated), then, only if that passed, its timed run
+#   unvalidated (Overlay2dSweep.Timed), whose points calibrate_cost fits in the binary, naming the gate's run id
+#   (artifacts: n4-2d-sweep-fit.txt, the fit's lines; no row is written). The judge runs production's rows over the
+#   corpus: validated over the covering subset (Overlay2dJudge.Validated), then timed over every frame unvalidated
+#   (Overlay2dJudge.Timed), each frame's resolve run judged by graph-check's judge_runs and the bound at run level.
 set -euo pipefail
 out=${1:?missing artifact directory}
 mode=${2:-gpu}
@@ -122,7 +123,7 @@ exe=pld-overlay2d-check
 unset PALLADION_GPU_EXECUTOR PALLADION_GPU_NO_VALIDATION PALLADION_GPU_API_VALIDATION_ONLY PALLADION_GPU_HANG_TESTS \
   PALLADION_GPU_COST PALLADION_GPU_PIPELINED_RATE PALLADION_GPU_FRAME_CHURN MTL_SHADER_VALIDATION MTL_DEBUG_LAYER \
   MTL_DEBUG_LAYER_ERROR_MODE PLD_OVERLAY2D_FRAMES PLD_OVERLAY2D_REFERENCE PLD_OVERLAY2D_FAIL_REFERENCE \
-  PLD_OVERLAY2D_SWEEP_PASSES
+  PLD_OVERLAY2D_SWEEP_PASSES PLD_OVERLAY2D_RUN_ID
 for name in $(compgen -e); do
   case "$name" in
     VK_ADD_LAYER_PATH|VK_LAYER_PATH) ;;
@@ -137,7 +138,7 @@ unset PLD_OVERLAY2D_PDL PLD_OVERLAY2D_PDL_SCALES
 timed=identity timed_frames=all
 if [[ $harness == sweep ]]; then
   suite=Overlay2dSweep identity="$suite.Timed" timed=timed
-  covering="$suite.CrossingMergesFromItsThirdLayer,$suite.TheCapPredictsEachKFromTheLastLinearlyInGroups,$suite.Validated"
+  covering="$suite.CrossingMergesFromItsThirdLayer,$suite.Validated"
 elif [[ $harness == judge ]]; then
   suite=Overlay2dJudge covering="Overlay2dJudge.Validated" identity="Overlay2dJudge.Timed" timed=timed
 elif [[ $harness == frames ]]; then
@@ -222,6 +223,12 @@ battery() {
   [[ ${s[0]} -eq 0 && ${s[1]} -eq 0 ]]
 }
 
+# The run id the sitting's fit names (a calibrated row's comment and kOverlay2dBracketNs name the same): the gate's,
+# from its artifact path (runs/<id>/...), else "local".
+run_id=local
+[[ $out =~ /runs/([^/]+)/ ]] && run_id=${BASH_REMATCH[1]}
+sweep_env=()
+[[ $harness == sweep ]] && sweep_env=(PLD_OVERLAY2D_RUN_ID="$run_id")
 rc=0
 for executor in ${executors//,/ }; do
   # Today's cpp/rhi does not open on lavapipe (llvmpipe lacks 4x samples), so there, and only there, both harnesses
@@ -243,14 +250,17 @@ for executor in ${executors//,/ }; do
   fi
   [[ $mode == cover ]] && continue
   battery "$(unvalidated_bin "$executor")" "$executor" "$timed" "$identity" PLD_OVERLAY2D_FRAMES=$timed_frames \
-    PALLADION_GPU_NO_VALIDATION=1 ${reference[@]+"${reference[@]}"} || { rc=1; continue; }
+    PALLADION_GPU_NO_VALIDATION=1 ${reference[@]+"${reference[@]}"} ${sweep_env[@]+"${sweep_env[@]}"} || { rc=1; continue; }
   if [[ $harness == sweep ]]; then
-    # The log's check, never a row: per-dispatch brackets carry the stamping, so a row is fitted on N3's stamp-free
-    # runs (calibrate_cost), not here. --diagnostic checks the log whole and prints no row.
-    head=$(cat .pld-sync-commit 2>/dev/null || git rev-parse HEAD 2>/dev/null || echo unknown)
-    [[ $head =~ ^[0-9a-f]{40}$ ]] || head="unknown (a worktree's files, no commit)"
-    python3 cpp/render/overlay2d/tests/sweep_fit.py --diagnostic --job n4-2d-sweep --head "$head" \
-      "$out/n4-2d-$executor-$timed.log" | tee "$out/n4-2d-sweep-fit.txt" || rc=1
+    # The fit's lines, apart: calibrate_cost's, printed by the binary (no row is written; the coordinator reads them).
+    log="$out/n4-2d-$executor-$timed.log"
+    if grep -q '"calibrate": "timed-summary"' "$log" && grep -q '"calibrate": "fit"' "$log"; then
+      grep -E '^calibrate fit=|"calibrate": "(fit|over_cap|timed-summary)"' "$log" > "$out/n4-2d-sweep-fit.txt"
+      echo "n4-2d: the sitting's fit ($run_id): $out/n4-2d-sweep-fit.txt"
+    else
+      echo "n4-2d: $executor: the sweep's timed log holds no fit and no summary" | tee "$out/n4-2d-sweep-fit.txt"
+      rc=1
+    fi
   fi
 done
 exit $rc

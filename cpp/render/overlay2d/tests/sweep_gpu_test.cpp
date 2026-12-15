@@ -1,39 +1,39 @@
-// pld-overlay2d-sweep: the overlay resolve's timed sweep (D21: apple_tile's row from measurement, not a proxy) and its
-// judge. Run through cpp/gpu/testkit/run_battery.sh by the n4-2d-sweep and n4-2d-judge jobs (check.sh's sweep and
-// judge harnesses), Metal only on the mini; on the trace devices it lowers, records and prints its lines, its
-// timestamps answered by the trace device (2 ns a bracket), so nothing there is a measurement.
+// pld-overlay2d-sweep: the overlay resolve's calibration sitting on N3's stamp-free form (graph/check/calibrate.h) and
+// its judge. Run through cpp/gpu/testkit/run_battery.sh by the n4-2d-sweep and n4-2d-judge jobs (check.sh's sweep and
+// judge harnesses), Metal only on the mini; on the trace devices it lowers, records and reads its brackets (answered by
+// the trace device), so nothing there is a measurement and every fit is refused by name.
 //
-// Overlay2dSweep: synthetic frames that vary each count of the row on its own (tests/finest.h's counts): groups (the
-// frame's size and the wide-tile width), commands (`solid`: n translucent full-frame fills, one fill command a tile a
-// layer and no data word) and data words (`stripes`: n layers of a half-pixel stripe on every pixel row, so a tile's
-// command reads coverage data across its width), at n of 1, 8 and 32, `mixed` (stripes over the top two fifths, fills
-// below: chunks across the simple/complex boundary, both lists' dispatches in one bracket; at least one must be
-// measured) and `crossing` (rows and columns of shifted stripes: every layer splits fragments again up to the overflow
-// merge, at stripes' counts), each at n of 8 and 32, plus `dot` (one pixel-sized square in a corner: every other group
-// has no command, so a chunk away from the corner varies groups alone; an empty frame builds no section). The chunk
-// size is forced through a named fixture cost only, never production's row: 1 ns a group (kSweepUnitPs, no fixed term,
-// two dispatches as production's), with dispatch_ns = k in the case's preset, gives chunks of k groups; k runs from the
-// least the device's timestamps answer for the frame (each dispatch is bracketed on its own) by fours to the whole, and
-// stops before a k whose largest chunk would pass 6 ms (kChunkCapPs; decided in the first timed pass, kept in the
-// rest; a k measured past it in any pass is dropped from every pass before the lines print).
-// Each point (pattern, n, size, width, k) is run 1 + 7 times per pass (the warm-up discarded, as the judge takes it),
-// over PLD_OVERLAY2D_SWEEP_PASSES passes (2), and every chunk of every pass prints one line: its own counts per list
-// (from the section's strips for its group range [begin, end)), the dispatches it records, its fixture estimate, its
-// seven samples and their median. sweep_fit.py turns the lines into the row.
-// - Validated: every point once, validated (fails on any validation error, any unanswered bracket, any refusal).
-// - Timed: the points, unvalidated (PALLADION_GPU_NO_VALIDATION; refused under validation), with the lines and, once
-//   every point ran, the summary that closes them. Lines and summary carry the class, executor and validation, and
-//   are marked diagnostic unless the run is Metal on apple_tile: sweep_fit.py fits nothing else.
+// Overlay2dSweep: the plan of tests/calibrate_plan.h (its header and pld_overlay2d_test's Overlay2dCalibratePlan say what
+// each shape varies and check its rank), each point one run: the frame's resolve chunks cut by the instance's own time
+// rule (a fixture Cost, a STAND-IN never taken by production: 1 ns a group, so dispatch_ns = g cuts chunks of g groups;
+// production's counts at 0 ps, so a run's columns carry them), bracketed once around the K chunks (InstanceContext::
+// time_each_pass, nothing stamped inside), beside the unit's empty pair (empty_bracket), the resolve alone bracketed
+// (bracket_only: 4 stamps, 5 commits a submission, within kCalibrationMaxCommits), its dispatches counted per chunk
+// (recorded_dispatches). Each point's frame is set up and instantiated once, then executed 1 + 7 times
+// (measure_point).
+// - Validated: every point executed twice, validated: its run read whole (one run of the plan's K chunks over the
+//   frame's groups, within the commit cap), its recorded counts equal across the two and to the CPU's (each chunk one
+//   dispatch a list it reaches, never above the declared 2), its run-sum columns equal to the CPU's.
+// - Timed: PLD_OVERLAY2D_SWEEP_PASSES passes (2) over the plan, unvalidated (PALLADION_GPU_NO_VALIDATION; refused under
+//   validation). No chunk is timed above 6 ms: a growing shape's K = 1 run is its chunk, and where it reads above the
+//   cap (less the empty bracket) in the first pass the shape is dropped from every pass; a split point's chunks share
+//   one content, so its mean chunk decides; any other point's whole run does. Every point prints one line with all an
+//   offline check needs (its columns, per-chunk dispatches and columns, samples and empty samples, medians, brackets,
+//   the device), then calibrate_cost fits apple_tile's terms and the same without the depth terms, and prints each
+//   fit's lines, B's two readings and its refusal. It commits no row: the coordinator reads the fit.
 //
 // Overlay2dJudge: production's rows over the corpus (check_corpus.h: the fixtures, PLD_OVERLAY2D_PACKAGES, the W-math
-// capture; PLD_OVERLAY2D_FRAMES picks every frame or the covering subset), at the production width (64), each frame
-// 1 + 7 times, the resolve's chunks judged by N3's rule over the runs.
-// - Validated: each frame once, validated.
-// - Timed: unvalidated; every frame's runs handed to the judge.
+// capture; PLD_OVERLAY2D_FRAMES picks every frame or the covering subset), at the production width (64), each frame set
+// up once and executed 1 + 7 times with the resolve's chunks bracketed once as a run (as the sweep's), judged by
+// judge_runs ((a), on a Calibrated row with kOverlay2dBracketNs) and, per run, the bound at run level (run_bound): no
+// per-chunk bracket is taken on a production frame.
+// - Validated: each frame once, validated: the run read whole.
+// - Timed: unvalidated; every frame's runs judged.
 #include <tuple>
 
+#include "calibrate_plan.h"
 #include "check_corpus.h"
-#include "finest.h"
+#include "palladion/graph/check/calibrate.h"
 #include "palladion/graph/check/dispatch_timing.h"
 #include "palladion/graph/registry.h"
 #include "palladion/render/tier0/pattern.h"
@@ -45,21 +45,8 @@ namespace {
 using namespace graph;
 namespace tk = gpu::testkit;
 
-check::DispatchTimes sample(const gpu::Device& dev, const Instance& inst, std::uint32_t ui, const gpu::Recording& rec,
-                            std::string_view name, const check::DispatchFilter& keep) {
-  return check::dispatch_times(dev, inst, ui, rec, name, keep);
-}
-
-// ---- The run judgement's call site. The bound is judged per dispatch here (judge_dispatches' bound_failures: every
-// chunk's median within the bound in force). A Calibrated row is judged on stamp-free runs, N3's judge_runs(device,
-// name, executions) over run_times(device, instance, unit, recording, name): a run's median less its sitting's empty
-// bracket against the sum of its chunks' estimates. Until those names land the judge holds the bound alone, which is
-// all a Provisional row is judged on. ----
-constexpr bool kRunJudgeLanded = false;  // judge_runs and run_times (c12/n3-calibrate)
-// ---- end of the run judgement's call site ----
-
 constexpr std::uint32_t kWarmups = check::kTimingWarmups, kRepeats = check::kTimingRepeats;
-constexpr std::uint64_t kSweepUnitPs = 1000;         // the sweep's fixture: 1 ns a group, so dispatch_ns = k cuts at k
+constexpr std::uint64_t kChunkCapPs = 6'000'000'000;  // no chunk is timed above 6 ms
 
 /// The synthetic frames read no resource (their paths are generated).
 const Resources kNoResources = [](const ir::Hash&) { return std::span<const std::uint8_t>{}; };
@@ -71,16 +58,12 @@ std::uint32_t env_count(const char* name, std::uint32_t fallback) {
   return v && *v ? std::uint32_t(std::stoul(v)) : fallback;
 }
 
-/// The sweep's fixture rows: both classes, a STAND-IN never taken by production.
+/// The sweep's fixture rows: both classes (calibrate_plan.h's sweep_cost).
 Options sweep_costs() {
-  Cost c;
-  c.unit_ps = kSweepUnitPs;
-  c.dispatches = 2;
   Options o;
-  o.costs = {{gpu::DeviceClass::AppleTile, c}, {gpu::DeviceClass::VulkanCore, c}};
+  o.costs = {{gpu::DeviceClass::AppleTile, sweep_cost()}, {gpu::DeviceClass::VulkanCore, sweep_cost()}};
   return o;
 }
-
 
 /// Per layer of `crossing` at n layers, on one interior pixel of the standard sample pattern: the fragments it cuts
 /// that find a free slot (splits) and that find none (merges), following Fragments::applyMask's non-opaque path
@@ -125,158 +108,131 @@ std::vector<Cuts> crossing_cuts(std::uint32_t n) {
   return out;
 }
 
-/// One run's resolve chunks: per bracketed resolve pass, its site and its counts.
-struct Chunk {
-  std::uint32_t pass = 0, step = 0;
-  graph::Chunk chunk;
-  ListWork simple, complex;  // worst_*: the heaviest group's, tile's and thread's, per list
-  std::uint32_t dispatches = 0;
-  std::optional<std::uint64_t> estimate_ps;
-};
-struct Run {
-  std::string error;
-  std::size_t stamps = 0;  // the unit's Timestamp passes
-  bool over = false;       // more stamps than the device answers: not run
-  std::vector<Chunk> chunks;
-  check::DispatchTimes times;
-  std::uint64_t bound_ps = 0;
-};
 
-bool is_resolve(const Instance& inst, const PassSite& s) {
-  if (s.kind != PassSite::Kind::Work) return false;
-  const graph::Work& w = inst.works[s.work];
-  return w.fragment && s.tmpl < w.fragment->passes.size() && w.fragment->passes[s.tmpl].name == kResolvePass;
+bool is_resolve_work(const graph::Work& w) {
+  if (!w.fragment) return false;
+  for (const PassTemplate& p : w.fragment->passes)
+    if (p.name == kResolvePass) return true;
+  return false;
 }
 
-/// Instantiates `d` with each dispatch bracketed on its own, records, submits and waits, and samples the resolve's
-/// brackets. `stamp_limit`: a unit with more Timestamp passes is not run (`over`).
-Run run_once(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot> reg,
-             const std::shared_ptr<const graph::Pipelines>& warmed, const std::shared_ptr<const scene::FrameDescription>& d,
-             const Resources& resources, std::uint32_t steps, std::uint32_t width, std::uint32_t height, int wide_w,
-             std::vector<std::pair<std::string, std::uint64_t>> tuning, std::size_t stamp_limit, const std::string& name) {
-  Run r;
-  FrameSetup f(dev, std::move(reg), d, resources, true, Answer::Keep, steps, width, height, std::move(tuning), warmed,
-               wide_w);
-  if (!f.error.empty()) return r.error = f.error, r;
-  f.ic.time_each_dispatch = true;
-  const Instantiated in = instantiate(f.ic);
-  if (!in.instance) return r.error = in.error, r;
-  if (in.instance->units.size() != 1) return r.error = "expected one unit", r;
-  const Instance& inst = *in.instance;
-  const Unit& u = inst.units[0];
-  for (const PassSite& s : u.passes) r.stamps += s.kind == PassSite::Kind::Timestamp;
-  if (r.stamps > stamp_limit) return r.over = true, r;
-  for (std::uint32_t p = 0; p < u.passes.size(); ++p) {
-    const PassSite& s = u.passes[p];
-    if (!is_resolve(inst, s)) continue;
-    const graph::Work& w = inst.works[s.work];
-    const Section* sec = f.data->find(w.nodes.front()->params[0].hash);  // the node's step (node.cpp's values)
-    if (!sec) return r.error = "a resolve with no built section", r;
-    Chunk c;
-    c.pass = p;
-    c.step = sec->step;
-    c.chunk = s.chunk;
-    for (const ListRange& lr : chunk_ranges(sec->work, s.chunk.begin, s.chunk.end)) {
-      (lr.complex ? c.complex : c.simple) = range_work(sec->strips, lr, sec->work.tiles_per_group);
-      ++c.dispatches;
+/// One frame set up and instantiated once for all its executions: the resolve's chunks bracketed as one run beside the
+/// unit's empty pair, each record call's dispatches counted.
+struct Rig {
+  std::unique_ptr<FrameSetup> f;
+  Instantiated in;
+  std::shared_ptr<std::vector<std::uint32_t>> recorded = std::make_shared<std::vector<std::uint32_t>>();
+  std::string error;
+  std::uint64_t extent = 0;  // the resolve's groups
+  std::uint32_t chunks = 0;  // its chunks
+  std::uint64_t most = 0;    // its chunk's groups
+  std::uint64_t largest_estimate_ps = 0, largest_single_ps = 0;  // the largest chunk's site estimate and single figure
+  const Instance& inst() const { return *in.instance; }
+};
+
+std::unique_ptr<Rig> rig(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg,
+                         const std::shared_ptr<const graph::Pipelines>& warmed,
+                         const std::shared_ptr<const scene::FrameDescription>& d, const Resources& resources,
+                         std::uint32_t steps, std::uint32_t width, std::uint32_t height, int wide_w,
+                         std::vector<std::pair<std::string, std::uint64_t>> tuning) {
+  auto r = std::make_unique<Rig>();
+  r->f = std::make_unique<FrameSetup>(dev, reg, d, resources, true, Answer::Keep, steps, width, height, std::move(tuning),
+                                      warmed, wide_w);
+  if (!r->f->error.empty()) return r->error = r->f->error, std::move(r);
+  InstanceContext& ic = r->f->ic;
+  ic.time_each_pass = true;
+  ic.empty_bracket = true;
+  ic.bracket_only = is_resolve_work;
+  ic.count_dispatches = true;
+  const auto counts = r->recorded;
+  ic.recorded_dispatches = [counts](std::uint32_t u, std::uint32_t p, std::uint64_t n) {
+    if (u == 0 && p < counts->size()) (*counts)[p] = std::uint32_t(n);
+  };
+  r->in = instantiate(ic);
+  if (!r->in.instance) return r->error = "not instantiated: " + r->in.error, std::move(r);
+  const Instance& inst = r->inst();
+  if (inst.units.size() != 1) return r->error = "expected one unit", std::move(r);
+  counts->assign(inst.units[0].passes.size(), 0);
+  for (const graph::Work& w : inst.works) {
+    if (!is_resolve_work(w)) continue;
+    for (std::size_t t = 0; t < w.fragment->passes.size(); ++t) {
+      if (w.fragment->passes[t].name != kResolvePass || t >= w.cuts.size()) continue;
+      const PassCut& c = w.cuts[t];
+      r->extent += c.extent;
+      r->most = c.most;
+      r->chunks += std::uint32_t(c.extent ? (c.extent + c.most - 1) / c.most : 1);
+      if (c.estimated) {
+        r->largest_estimate_ps = std::max(r->largest_estimate_ps, c.at(std::min(c.most, c.extent)));
+        r->largest_single_ps = std::max(r->largest_single_ps, c.single(std::min(c.most, c.extent)));
+      }
     }
-    if (s.estimated) c.estimate_ps = s.estimate_ps;
-    r.chunks.push_back(c);
   }
+  if (!r->chunks) return r->error = "no resolve chunk", std::move(r);
+  return r;
+}
+
+/// One execution of the rig's instance: admitted, prepared, recorded, submitted and waited on, then its runs read.
+check::RunExecution execute(gpu::Device& dev, Rig& r, const std::string& name) {
+  check::RunExecution x;
+  const Instance& inst = r.inst();
+  const Unit& u = inst.units[0];
+  std::fill(r.recorded->begin(), r.recorded->end(), 0u);
   auto a = dev.admit(dev.frameBudget(), u.reservation);
-  if (!a.frame) return r.error = "not admitted: " + a.what, r;
-  if (!prepare(inst, 0, *a.frame, f.ic, &r.error)) return a.frame->release(), r;
+  if (!a.frame) return x.error = "not admitted: " + a.what, x;
+  std::string e;
+  if (!prepare(inst, 0, *a.frame, r.f->ic, &e)) return a.frame->release(), x.error = e, x;
   auto rec = dev.record(a.frame, u.graph, u.bindings, u.labels);
-  if (rec->state() != gpu::RecordingState::Recording) return a.frame->release(), r.error = "refused: " + rec->refusal(), r;
-  if (!record(inst, 0, *rec, dev, f.ic, &r.error)) return a.frame->release(), r;
+  if (rec->state() != gpu::RecordingState::Recording) return a.frame->release(), x.error = "refused: " + rec->refusal(), x;
+  if (!record(inst, 0, *rec, dev, r.f->ic, &e)) return a.frame->release(), x.error = e, x;
   gpu::Serial last = 0;
   for (std::uint32_t s = 0; s < u.graph.segments.size(); ++s) {
     const gpu::SegmentRef seg{rec, s};
     last = dev.submit({&seg, 1});
-    if (!last) r.error = "submit refused: " + rec->refusal();
+    if (!last) x.error = "submit refused: " + rec->refusal();
   }
   try {
     const gpu::Completion done = dev.wait(last);
-    if (done.outcome != gpu::Outcome::Completed) r.error = "not completed: " + done.what;
-  } catch (const std::exception& x) {
-    r.error = std::string("not completed: ") + x.what();
+    if (done.outcome != gpu::Outcome::Completed) x.error = "not completed: " + done.what;
+  } catch (const std::exception& ex) {
+    x.error = std::string("not completed: ") + ex.what();
   }
-  if (r.error.empty())
-    r.times = sample(dev, inst, 0, *rec, name, [&inst](const PassSite& s) { return is_resolve(inst, s); });
+  if (x.error.empty())
+    x.units.push_back(check::run_times(dev, inst, 0, *rec, name, check::RunGranularity::Pass, r.recorded.get()));
   a.frame->release();
-  return r;
+  return x;
 }
 
-/// The groups of `d`'s sections at `wide_w` (one probe, whole: the fixture with the ceiling as its bound).
-std::uint64_t section_groups(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg,
-                             const std::shared_ptr<const graph::Pipelines>& warmed,
-                             const std::shared_ptr<const scene::FrameDescription>& d, std::uint32_t width,
-                             std::uint32_t height, int wide_w, std::uint64_t& most, std::string& error) {
-  FrameSetup f(dev, reg, d, kNoResources, true, Answer::Keep, 1, width, height, {{"dispatch_ns", kDispatchNsCeiling}},
-               warmed, wide_w);
-  if (!f.error.empty()) return error = f.error, 0;
-  const Instantiated in = instantiate(f.ic);
-  if (!in.instance) return error = in.error, 0;
-  std::uint64_t total = 0;
-  most = 0;
-  for (const auto& st : d->overlay)
-    if (const Section* sec = st ? f.data->find(st->hash) : nullptr) {
-      const std::uint64_t g = std::uint64_t(sec->work.simple.groups) + sec->work.complex.groups;
-      total += g;
-      most = std::max(most, g);
-    }
-  return total;
+/// The one run of an execution that is not the empty pair; null where there is not exactly one.
+const check::RunTime* the_run(const check::RunExecution& x) {
+  const check::RunTime* out = nullptr;
+  for (const check::RunTimes& u : x.units)
+    for (const check::RunTime& r : u.runs)
+      if (!r.empty) {
+        if (out) return nullptr;
+        out = &r;
+      }
+  return out;
 }
 
-/// The k a point sweeps: from the least whose chunks the device's timestamps answer (two stamps a bracketed dispatch,
-/// with room for the frame's other dispatches) by fours, then the whole.
-std::vector<std::uint64_t> sweep_ks(std::uint64_t total, std::uint64_t most, std::size_t stamp_limit) {
-  const std::uint64_t brackets = stamp_limit / 2 > 4 ? stamp_limit / 2 - 4 : 1;
-  std::uint64_t k = std::max<std::uint64_t>(1, (total + brackets - 1) / brackets);
+std::string joined(const std::vector<std::uint64_t>& v) {
+  std::string s;
+  for (std::uint64_t x : v) s += (s.empty() ? "" : ", ") + std::to_string(x);
+  return s;
+}
+std::string joined32(const std::vector<std::uint32_t>& v) { return joined(std::vector<std::uint64_t>(v.begin(), v.end())); }
+std::string opt(const std::optional<std::uint64_t>& v) { return v ? std::to_string(*v) : "null"; }
+std::vector<std::uint64_t> column_values(const std::vector<std::pair<std::string, std::uint64_t>>& c) {
   std::vector<std::uint64_t> out;
-  for (; k < most; k *= 4) out.push_back(k);
-  out.push_back(std::max<std::uint64_t>(most, 1));
+  for (const auto& [_, v] : c) out.push_back(v);
   return out;
 }
 
-struct Point {
-  std::string pattern;
-  std::uint32_t n = 0, width = 0, height = 0;
-  int wide_w = 64;
-};
-
-std::vector<Point> sweep_points() {
-  std::vector<Point> out;
-  for (auto [w, h] : {std::pair{160u, 90u}, {640u, 360u}, {1920u, 1080u}})
-    for (int wide_w : {64, 8}) {
-      out.push_back({"dot", 1, w, h, wide_w});
-      for (const char* kind : {"solid", "stripes"})
-        for (std::uint32_t n : {1u, 8u, 32u}) out.push_back({kind, n, w, h, wide_w});
-      for (const char* kind : {"mixed", "crossing"})
-        for (std::uint32_t n : {8u, 32u}) out.push_back({kind, n, w, h, wide_w});
-    }
-  return out;
+std::string run_id() {
+  const char* v = std::getenv("PLD_OVERLAY2D_RUN_ID");
+  return v && *v ? v : "local";
 }
 
-/// The median of the samples, in picoseconds, as N3's judge takes it ((f), DispatchVerdict::median_ps): the middle
-/// sample, or with an even count the mean of the two middle ones.
-std::uint64_t median_ps(std::vector<std::uint64_t> ns) {
-  if (ns.empty()) return 0;
-  std::sort(ns.begin(), ns.end());
-  const std::size_t m = ns.size() / 2;
-  return ns.size() % 2 ? ns[m] * 1000 : (ns[m - 1] + ns[m]) * 1000 / 2;
-}
-
-/// No chunk is timed above 6 ms (production never forms one past the bound, and M3 caps its sweep the same): before
-/// a k is run, its largest chunk is predicted from the previous k's, linearly in groups. Time grows no faster than
-/// its groups at a fixed pattern (a depth term is constant), so the prediction errs high.
-constexpr std::uint64_t kChunkCapPs = 6'000'000'000;
-bool predicted_over_cap(std::uint64_t prev_max_ps, std::uint64_t prev_groups, std::uint64_t next_groups) {
-  if (!prev_groups) return false;
-  return double(prev_max_ps) * double(next_groups) / double(prev_groups) > double(kChunkCapPs);
-}
-
-/// The sweep, `timed` with its lines over its passes, or validated once a point.
+/// The sitting: every point validated twice, or `timed` over its passes with the fit.
 void sweep(bool timed) {
   PLD_GPU_OPEN(d, tk::options());
   say_validation(*d);
@@ -284,186 +240,159 @@ void sweep(bool timed) {
   std::string error;
   const auto warmed = graph::Pipelines::warm(*reg, *d, nullptr, &error);
   ASSERT_TRUE(warmed) << error;
-  const std::size_t stamp_limit = d->facts().limits.timestampsPerSubmission;
-  ASSERT_GT(stamp_limit, 4u) << "the device answers no timestamps";
   const std::uint32_t passes = timed ? env_count("PLD_OVERLAY2D_SWEEP_PASSES", 2) : 1;
-  const std::uint32_t runs = timed ? kWarmups + kRepeats : 1;
   const char* cls = class_name(d->deviceClass());
   const auto start = Clock::now();
-  std::uint64_t points = 0, chunks_printed = 0, unanswered = 0, mixed_brackets = 0;
   const gpu::ValidationState validation = d->validationState();
-  // Only unvalidated Metal on apple_tile measures the row; anything else (trace answers 2 ns a bracket) is diagnostic.
   const bool diagnostic = d->deviceClass() != gpu::DeviceClass::AppleTile || tk::executor() != "metal";
   if (timed) ASSERT_FALSE(validation.on()) << "the timed sweep runs unvalidated (PALLADION_GPU_NO_VALIDATION): "
                                            << validation.detail;
-  // The largest k each point times, decided in the first timed pass (the 6 ms cap) and kept in every later one, so
-  // every pass runs the same points.
-  const std::vector<Point> all = sweep_points();
-  std::vector<std::uint64_t> k_limit(all.size(), ~std::uint64_t(0));
-  // The timed lines are held to the end: a k whose chunk passes the cap in any pass is dropped from every pass, so no
-  // fitted point holds a chunk timed above 6 ms and every pass keeps the same points.
-  struct Held {
-    std::vector<std::string> lines;
-    std::uint64_t mixed = 0;  // its chunks across the lists' boundary
-  };
-  std::map<std::tuple<std::uint32_t, std::size_t, std::uint64_t>, Held> held;  // (pass, point, k)
-  std::set<std::pair<std::size_t, std::uint64_t>> breached;                    // (point, k)
-  for (std::uint32_t pass = 0; pass < passes; ++pass)
-    for (std::size_t pi = 0; pi < all.size(); ++pi) {
-      const Point& pt = all[pi];
-      const auto desc = pattern(pt.pattern, pt.n, pt.width, pt.height);
-      std::uint64_t most = 0;
-      const std::uint64_t total = section_groups(*d, reg, warmed, desc, pt.width, pt.height, pt.wide_w, most, error);
-      ASSERT_TRUE(error.empty()) << pt.pattern << ": " << error;
-      std::uint64_t prev_max_ps = 0, prev_groups = 0;
-      for (std::uint64_t k : sweep_ks(total, most, stamp_limit)) {
-        const std::string name = pt.pattern + " " + std::to_string(pt.n) + " " + std::to_string(pt.width) + "x" +
-                                 std::to_string(pt.height) + " w" + std::to_string(pt.wide_w) + " k" + std::to_string(k);
-        if (k > k_limit[pi]) break;
-        if (timed && pass == 0 && predicted_over_cap(prev_max_ps, prev_groups, std::min(k, total))) {
-          k_limit[pi] = k - 1;
-          std::printf("{\"sweep\": \"capped\", \"pattern\": \"%s\", \"n\": %u, \"size\": \"%ux%u\", "
-                      "\"width\": %d, \"k\": %llu, \"predicted_ps\": %.0f}\n", pt.pattern.c_str(), pt.n, pt.width,
-                      pt.height, pt.wide_w, (unsigned long long)k,
-                      double(prev_max_ps) * double(std::min(k, total)) / double(prev_groups));
-          break;
-        }
-        std::vector<Run> done;
-        std::uint64_t mixed_here = 0;
-        for (std::uint32_t i = 0; i < runs; ++i) {
-          Run r = run_once(*d, reg, warmed, desc, kNoResources, 1, pt.width, pt.height, pt.wide_w,
-                           {{"dispatch_ns", k * kSweepUnitPs / 1000}}, stamp_limit, name);
-          ASSERT_FALSE(r.over) << name << ": " << r.stamps << " stamps, over the device's " << stamp_limit;
-          ASSERT_TRUE(r.error.empty()) << name << ": " << r.error;
-          ASSERT_TRUE(r.times.error.empty()) << name << ": " << r.times.error;
-          unanswered += r.times.unanswered;
-          EXPECT_EQ(r.times.unanswered, 0u) << name << ": the device did not answer " << r.times.unanswered << " of "
-                                            << r.times.dispatches.size() << " brackets; lower the dispatch count";
-          done.push_back(std::move(r));
-        }
-        {
-          // The pattern does vary what it is there to vary (a degenerate frame would fit a row to nothing).
-          std::uint64_t cmds = 0, words = 0;
-          for (const Chunk& ch : done.front().chunks) {
-            cmds += ch.simple.commands + ch.complex.commands;
-            words += ch.simple.data_words + ch.complex.data_words;
-          }
-          ASSERT_FALSE(done.front().chunks.empty()) << name << ": no resolve chunk";
-          ASSERT_GE(cmds, pt.n) << name << ": the pattern built fewer commands than its layers";
-          if (pt.pattern != "solid" && pt.pattern != "dot") ASSERT_GT(words, 0u) << name << ": no coverage data";
-          std::uint64_t simple = 0, complex = 0;
-          for (const Chunk& ch : done.front().chunks) {
-            simple += ch.simple.groups;
-            complex += ch.complex.groups;
-            // A bracket over both lists' dispatches (node.cpp records a chunk across the boundary so), measured.
-            if (ch.simple.groups && ch.complex.groups) ++mixed_here;
-          }
-          if (pt.pattern == "mixed") ASSERT_TRUE(simple && complex) << name << ": not both lists";
-          if (pt.pattern == "crossing") ASSERT_GT(complex, 0u) << name << ": no complex tile";
-        }
-        if (!timed) {
-          ++points;
-          mixed_brackets += mixed_here;
-          continue;
-        }
-        // Per chunk: its samples over the runs after the warm-up, matched by its pass in the unit (one instance's
-        // lowering each run, so the same pass is the same chunk; (f) matches by DispatchKey).
-        const Run& first = done.front();
-        std::vector<std::string> lines;
-        std::uint64_t max_ps = 0, max_groups = 0;
-        for (std::size_t c = 0; c < first.chunks.size(); ++c) {
-          const Chunk& ch = first.chunks[c];
-          std::vector<std::uint64_t> samples;
-          std::optional<std::uint64_t> warm;
-          for (std::uint32_t i = 0; i < runs; ++i)
-            for (const check::DispatchTime& t : done[i].times.dispatches)
-              if (t.pass == ch.pass && t.measured_ns) {
-                if (i < kWarmups) warm = t.measured_ns;
-                else samples.push_back(*t.measured_ns);
-              }
-          std::string list;
-          for (std::uint64_t v : samples) list += (list.empty() ? "" : ", ") + std::to_string(v);
-          if (samples.size() == kRepeats && median_ps(samples) > max_ps) {
-            max_ps = median_ps(samples);
-            max_groups = ch.chunk.end - ch.chunk.begin;
-          }
-          char line[4096];
-          std::snprintf(line, sizeof line, "{\"sweep\": \"timed\", \"pass\": %u, \"class\": \"%s\", \"executor\": \"%s\", "
-                      "\"validation\": \"%s\", \"diagnostic\": %s, \"pattern\": \"%s\", "
-                      "\"n\": %u, \"size\": \"%ux%u\", \"width\": %d, \"k\": %llu, \"chunk\": %llu, \"chunks\": %llu, "
-                      "\"begin\": %llu, \"end\": %llu, "
-                      "\"simple_groups\": %u, \"simple_commands\": %llu, \"simple_data_words\": %llu, "
-                      "\"complex_groups\": %u, \"complex_commands\": %llu, \"complex_data_words\": %llu, "
-                      "\"simple_worst_group_commands\": %llu, \"simple_worst_group_data_words\": %llu, "
-                      "\"complex_worst_group_commands\": %llu, \"complex_worst_group_data_words\": %llu, "
-                      "\"simple_worst_tile_commands\": %llu, \"simple_worst_tile_data_words\": %llu, "
-                      "\"complex_worst_tile_commands\": %llu, \"complex_worst_tile_data_words\": %llu, "
-                      "\"simple_worst_thread_data_words\": %llu, \"complex_worst_thread_data_words\": %llu, "
-                      "\"dispatches\": %u, \"estimate_ps\": %llu, \"warmup_ns\": %s, \"samples_ns\": [%s], "
-                      "\"median_ps\": %s}\n",
-                      pass, cls, tk::executor().c_str(), validation.on() ? "on" : "off",
-                      diagnostic ? "true" : "false", pt.pattern.c_str(), pt.n, pt.width, pt.height, pt.wide_w,
-                      (unsigned long long)k, (unsigned long long)ch.chunk.index, (unsigned long long)ch.chunk.count,
-                      (unsigned long long)ch.chunk.begin, (unsigned long long)ch.chunk.end,
-                      ch.simple.groups, (unsigned long long)ch.simple.commands,
-                      (unsigned long long)ch.simple.data_words, ch.complex.groups,
-                      (unsigned long long)ch.complex.commands, (unsigned long long)ch.complex.data_words,
-                      (unsigned long long)ch.simple.worst_commands, (unsigned long long)ch.simple.worst_data_words,
-                      (unsigned long long)ch.complex.worst_commands, (unsigned long long)ch.complex.worst_data_words,
-                      (unsigned long long)ch.simple.worst_tile_commands,
-                      (unsigned long long)ch.simple.worst_tile_data_words,
-                      (unsigned long long)ch.complex.worst_tile_commands,
-                      (unsigned long long)ch.complex.worst_tile_data_words,
-                      (unsigned long long)ch.simple.worst_thread_data_words,
-                      (unsigned long long)ch.complex.worst_thread_data_words,
-                      ch.dispatches, (unsigned long long)ch.estimate_ps.value_or(0),
-                      warm ? std::to_string(*warm).c_str() : "null", list.c_str(),
-                      samples.size() == kRepeats ? std::to_string(median_ps(samples)).c_str() : "null");
-          lines.push_back(line);
-        }
-        if (max_ps > kChunkCapPs) {
-          // Over the cap although predicted under it (the point's first k, or a later pass's spread): dropped from
-          // every pass; in the first, no larger k of the point runs.
-          breached.insert({pi, k});
-          std::printf("{\"sweep\": \"over_cap\", \"pass\": %u, \"pattern\": \"%s\", \"n\": %u, \"size\": "
-                      "\"%ux%u\", \"width\": %d, \"k\": %llu, \"max_median_ps\": %llu}\n", pass, pt.pattern.c_str(),
-                      pt.n, pt.width, pt.height, pt.wide_w, (unsigned long long)k, (unsigned long long)max_ps);
-          std::fflush(stdout);
-          if (pass == 0) {
-            k_limit[pi] = k - 1;
-            break;
-          }
-          continue;
-        }
-        held[{pass, pi, k}] = Held{std::move(lines), mixed_here};
-        prev_max_ps = max_ps;
-        prev_groups = max_groups;
-      }
-    }
-  for (const auto& [at, h] : held) {
-    if (breached.count({std::get<1>(at), std::get<2>(at)})) continue;
-    for (const std::string& l : h.lines) std::fputs(l.c_str(), stdout);
-    chunks_printed += h.lines.size();
-    mixed_brackets += h.mixed;
-    ++points;
+  const std::vector<CalPoint> plan = calibration_plan();
+  std::vector<CpuPoint> cpu;
+  for (const CalPoint& p : plan) {
+    cpu.push_back(cpu_point(p));
+    ASSERT_EQ(cpu.back().error, "") << p.shape;
   }
-  // The summary closes a whole sweep (sweep_fit.py refuses a log without it): printed only when every point ran.
-  ASSERT_GT(mixed_brackets, 0u) << "no measured chunk across the lists' boundary";
-  std::printf("{\"sweep\": \"%s\", \"class\": \"%s\", \"executor\": \"%s\", \"validation\": \"%s\", "
-              "\"diagnostic\": %s, \"passes\": %u, \"points\": %llu, \"chunk_lines\": %llu, \"mixed_brackets\": %llu, "
-              "\"unanswered\": %llu, \"timestamps\": %s, \"seconds\": %.1f}\n",
-              timed ? "timed-summary" : "validated-summary", cls, tk::executor().c_str(),
-              validation.on() ? "on" : "off", diagnostic ? "true" : "false", passes, (unsigned long long)points,
-              (unsigned long long)chunks_printed, (unsigned long long)mixed_brackets, (unsigned long long)unanswered,
+  std::set<std::string> capped;  // shapes (growing) and points (others) dropped for the 6 ms cap in the first pass
+  std::vector<check::SweepPoint> points;
+  std::uint64_t one_dispatch_k1 = 0, two_dispatch_k1 = 0, max_commits = 0;
+  for (std::uint32_t pass = 0; pass < passes; ++pass)
+    for (std::size_t i = 0; i < plan.size(); ++i) {
+      const CalPoint& pt = plan[i];
+      const CpuPoint& want = cpu[i];
+      const std::string key = pt.shape + " " + pt.kind + " K" + std::to_string(want.chunks) + " g" +
+                              std::to_string(pt.chunk_groups);
+      if (capped.count(pt.growing ? pt.shape : key)) continue;
+      const std::string name = key + " pass " + std::to_string(pass);
+      const auto desc = pattern(pt.pattern, pt.n, pt.width, pt.height);
+      const auto r = rig(*d, reg, warmed, desc, kNoResources, 1, pt.width, pt.height, pt.wide_w,
+                         {{"dispatch_ns", pt.chunk_groups * kSweepUnitPs / 1000}});
+      ASSERT_EQ(r->error, "") << name;
+      ASSERT_EQ(r->extent, want.extent) << name << ": the instance's groups";
+      ASSERT_EQ(r->chunks, want.chunks) << name << ": the instance's chunks";
+      if (pt.growing) ASSERT_EQ(r->chunks, pt.k) << name;
+      if (!timed) {
+        // Twice, so the recorded counts are seen equal across executions; each against the CPU's.
+        std::vector<std::uint32_t> first;
+        for (int e = 0; e < 2; ++e) {
+          const check::RunExecution x = execute(*d, *r, name);
+          ASSERT_EQ(x.error, "") << name;
+          ASSERT_EQ(x.units.size(), 1u) << name;
+          ASSERT_EQ(x.units[0].error, "") << name;
+          for (std::uint32_t c : x.units[0].commits) {
+            EXPECT_LE(c, check::kCalibrationMaxCommits) << name;
+            max_commits = std::max<std::uint64_t>(max_commits, c);
+          }
+          const check::RunTime* run = the_run(x);
+          ASSERT_TRUE(run) << name << ": not one run beside the empty pair";
+          EXPECT_EQ(run->chunks, want.chunks) << name;
+          EXPECT_EQ(run->units, want.extent) << name;
+          ASSERT_TRUE(run->recorded) << name << ": a chunk's dispatches not counted";
+          EXPECT_EQ(run->declared_dispatches, 2u) << name;
+          EXPECT_EQ(run->chunk_dispatches, want.chunk_dispatches) << name << ": recorded against the CPU's list ranges";
+          for (std::uint32_t n : run->chunk_dispatches) EXPECT_LE(n, 2u) << name;
+          EXPECT_EQ(column_values(run->columns), want.run) << name << ": run-sum columns against the CPU's";
+          if (e == 0) first = run->chunk_dispatches;
+          else EXPECT_EQ(run->chunk_dispatches, first) << name << ": recorded counts differ across executions";
+        }
+        if (want.chunks == 1) (want.chunk_dispatches[0] == 1 ? one_dispatch_k1 : two_dispatch_k1)++;
+        continue;
+      }
+      Rig& rr = *r;
+      const std::function<check::RunExecution()> once = [&]() { return execute(*d, rr, name); };
+      check::SweepPoint p = check::measure_point(
+          *d, once, want.extent, want.chunks, pass,
+          check::PointShape{pt.shape, pt.growing, check::RunGranularity::Pass, [](const check::RunTime& x) { return !x.empty; }});
+      EXPECT_EQ(p.refusal, "") << name << ": a point not measured";
+      EXPECT_EQ(column_values(p.columns), want.run) << name << ": run-sum columns against the CPU's";
+      EXPECT_EQ(p.chunk_dispatches, want.chunk_dispatches) << name;
+      if (want.chunks == 1 && !p.chunk_dispatches.empty())
+        (p.chunk_dispatches[0] == 1 ? one_dispatch_k1 : two_dispatch_k1)++;
+      // The cap: a chunk measured above 6 ms (less the empty bracket) drops its shape or point from every pass.
+      const std::uint64_t net = p.median_ps && p.empty_median_ps && *p.median_ps > *p.empty_median_ps
+                                    ? *p.median_ps - *p.empty_median_ps : p.median_ps.value_or(0);
+      const std::uint64_t chunk_ps = pt.growing || pt.kind == "split" ? net / std::max<std::uint32_t>(want.chunks, 1) : net;
+      std::printf("{\"calibrate\": \"point\", \"pass\": %u, \"class\": \"%s\", \"executor\": \"%s\", \"validation\": \"%s\", "
+                  "\"diagnostic\": %s, \"eligible\": %s, \"device\": \"%s\", \"shape\": \"%s\", \"kind\": \"%s\", "
+                  "\"pattern\": \"%s\", \"n\": %u, \"width\": %d, \"size\": \"%ux%u\", \"chunk_groups\": %llu, "
+                  "\"growing\": %s, \"extent\": %llu, \"chunks\": %u, \"declared_dispatches\": %u, "
+                  "\"chunk_dispatches\": [%s], \"depth\": [%llu, %llu], \"columns\": {",
+                  pass, cls, tk::executor().c_str(), validation.on() ? "on" : "off", diagnostic ? "true" : "false",
+                  p.eligible ? "true" : "false", p.device.c_str(), pt.shape.c_str(), pt.kind.c_str(), pt.pattern.c_str(),
+                  pt.n, pt.wide_w, pt.width, pt.height, (unsigned long long)pt.chunk_groups, pt.growing ? "true" : "false",
+                  (unsigned long long)p.extent, p.chunks, p.declared_dispatches, joined32(p.chunk_dispatches).c_str(),
+                  (unsigned long long)want.work.thread_commands, (unsigned long long)want.work.thread_data_words);
+      for (std::size_t c = 0; c < p.columns.size(); ++c)
+        std::printf("%s\"%s\": %llu", c ? ", " : "", p.columns[c].first.c_str(), (unsigned long long)p.columns[c].second);
+      std::printf("}, \"chunk_columns\": [");
+      for (std::size_t c = 0; c < p.chunk_columns.size(); ++c) std::printf("%s[%s]", c ? ", " : "", joined(p.chunk_columns[c]).c_str());
+      std::printf("], \"brackets\": %u, \"estimate_ps\": %llu, \"median_ps\": %s, \"empty_median_ps\": %s, "
+                  "\"chunk_ps\": %llu, \"samples_ns\": [%s], \"empty_samples_ns\": [%s], \"refusal\": \"%s\"}\n",
+                  p.brackets, (unsigned long long)p.estimate_ps, opt(p.median_ps).c_str(), opt(p.empty_median_ps).c_str(),
+                  (unsigned long long)chunk_ps, joined(p.samples_ns).c_str(), joined(p.empty_samples_ns).c_str(),
+                  p.refusal.c_str());
+      std::fflush(stdout);
+      if (chunk_ps > kChunkCapPs) {
+        EXPECT_EQ(pass, 0u) << name << ": over the cap in a later pass than the first, which kept it";
+        capped.insert(pt.growing ? pt.shape : key);
+        std::printf("{\"calibrate\": \"over_cap\", \"pass\": %u, \"shape\": \"%s\", \"chunk_ps\": %llu}\n", pass,
+                    (pt.growing ? pt.shape : key).c_str(), (unsigned long long)chunk_ps);
+        continue;
+      }
+      points.push_back(std::move(p));
+    }
+  // A shape capped in the first pass leaves its points of that pass out too, so every pass holds the same points.
+  std::erase_if(points, [&](const check::SweepPoint& p) {
+    return std::any_of(capped.begin(), capped.end(), [&](const std::string& c) { return c == p.shape; });
+  });
+  ASSERT_GT(one_dispatch_k1, 0u) << "no K = 1 run recording one dispatch: the single check has nothing to read";
+  ASSERT_GT(two_dispatch_k1, 0u) << "no mixed frame whole (K = 1, two dispatches)";
+  if (timed) {
+    for (const auto& [fit, terms] :
+         {std::pair<std::string, std::vector<std::string>>{"row", calibration_terms()},
+          {"no-depth", {"fixed", "unit", kCommands, kDataWords}}}) {
+      check::CalibrationSpec spec;
+      spec.terms = terms;
+      spec.dispatches = 2;
+      spec.run_id = run_id();
+      spec.device_class = d->deviceClass();
+      const check::CostCalibration c = check::calibrate_cost(points, spec);
+      for (const std::string& l : c.lines) std::printf("calibrate fit=%s %s\n", fit.c_str(), l.c_str());
+      std::string intercepts;
+      for (const check::BracketReading& b : c.intercepts)
+        intercepts += (intercepts.empty() ? "" : ", ") + ("{\"shape\": \"" + b.shape + "\", \"pass\": " + std::to_string(b.pass) +
+                      ", \"ks\": " + std::to_string(b.ks) + ", \"intercept_ns\": " + std::to_string(b.intercept_ns) + "}");
+      std::string terms_out;
+      for (const check::TermFit& t : c.fit)
+        terms_out += (terms_out.empty() ? "" : ", ") +
+                     ("{\"term\": \"" + t.name + "\", \"envelope_ps\": " + std::to_string(t.envelope_ps) + ", \"fitted\": " +
+                      (t.fitted ? "true" : "false") + ", \"calibrated\": " + (t.calibrated ? "true" : "false") +
+                      ", \"note\": \"" + t.note + "\", \"run\": [" + std::to_string(t.run_min) + ", " + std::to_string(t.run_max) +
+                      "], \"chunk\": [" + std::to_string(t.chunk_min) + ", " + std::to_string(t.chunk_max) + "]}");
+      std::printf("{\"calibrate\": \"fit\", \"fit\": \"%s\", \"run_id\": \"%s\", \"points\": %zu, \"provenance\": \"%s\", "
+                  "\"B_ns\": %llu, \"B_source\": \"%s\", \"empty_median_ns\": %s, \"intercepts\": [%s], \"terms\": [%s], "
+                  "\"refused\": %s, \"refusal\": \"%s\"}\n",
+                  fit.c_str(), c.run_id.c_str(), c.points,
+                  c.provenance == Cost::Provenance::Calibrated ? "calibrated" : "provisional", (unsigned long long)c.bracket_ns,
+                  c.bracket_source.c_str(), opt(c.empty_median_ns).c_str(), intercepts.c_str(), terms_out.c_str(),
+                  c.refused ? "true" : "false", c.refusal.c_str());
+    }
+  }
+  std::printf("{\"calibrate\": \"%s\", \"class\": \"%s\", \"executor\": \"%s\", \"validation\": \"%s\", \"diagnostic\": %s, "
+              "\"passes\": %u, \"plan_points\": %zu, \"points\": %zu, \"capped\": %zu, \"one_dispatch_k1\": %llu, "
+              "\"two_dispatch_k1\": %llu, \"max_commits\": %llu, \"timestamps\": %s, \"seconds\": %.1f}\n",
+              timed ? "timed-summary" : "validated-summary", cls, tk::executor().c_str(), validation.on() ? "on" : "off",
+              diagnostic ? "true" : "false", passes, plan.size(), points.size(), capped.size(),
+              (unsigned long long)one_dispatch_k1, (unsigned long long)two_dispatch_k1, (unsigned long long)max_commits,
               d->facts().timestamps ? "true" : "false", since(start));
   std::fflush(stdout);
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
 // The crossing pattern's argument on the standard sample pattern (no device): layers 0-2 split to the six fragments,
-// and every layer from the third merges, at both n the sweep runs.
+// and every layer from the third merges, at each n the sitting runs.
 TEST(Overlay2dSweep, CrossingMergesFromItsThirdLayer) {
-  for (std::uint32_t n : {8u, 32u}) {
+  for (std::uint32_t n : {4u, 8u, 32u}) {
     const std::vector<Cuts> cuts = crossing_cuts(n);
     std::uint32_t merging = 0, splits = 0;
     for (std::uint32_t i = 0; i < n; ++i) {
@@ -479,22 +408,11 @@ TEST(Overlay2dSweep, CrossingMergesFromItsThirdLayer) {
   }
 }
 
-// The cap on the mini's run 20261215-035603-...-64775 (stripes n32 at 1080p, width 64): k 66's largest chunk (0.751
-// ms over 66 groups) lets k 264 run (3.0 ms predicted; 2.46 measured), k 264's (2.463 ms over 264) stops k 1,056 (9.9
-// ms predicted; 8.9 measured); crossing n32 at 360p: k 128's (3.753 ms) stops k 512 (15.0 ms predicted at 512
-// groups; its largest chunk, 388 groups where the lists meet, measured 6.1).
-TEST(Overlay2dSweep, TheCapPredictsEachKFromTheLastLinearlyInGroups) {
-  EXPECT_FALSE(predicted_over_cap(0, 0, 66));  // a point's first k: nothing to predict from
-  EXPECT_FALSE(predicted_over_cap(751'000'000, 66, 264));
-  EXPECT_TRUE(predicted_over_cap(2'463'000'000, 264, 1056));
-  EXPECT_TRUE(predicted_over_cap(3'753'000'000, 128, 512));
-  EXPECT_FALSE(predicted_over_cap(kChunkCapPs, 100, 100));  // at the cap, not over it
-}
-
 TEST(Overlay2dSweep, Validated) { sweep(false); }
 TEST(Overlay2dSweep, Timed) { sweep(true); }
 
-/// The judge: production's rows over the corpus at width 64, each frame `timed` 1 + 7 times, or validated once.
+/// The judge: production's rows over the corpus at width 64, each frame's resolve run `timed` 1 + 7 times, or
+/// validated once.
 void judge(bool timed) {
   PLD_GPU_OPEN(d, tk::options());
   say_validation(*d);
@@ -502,61 +420,77 @@ void judge(bool timed) {
   std::string error;
   const auto warmed = graph::Pipelines::warm(*reg, *d, nullptr, &error);
   ASSERT_TRUE(warmed) << error;
-  const std::size_t stamp_limit = d->facts().limits.timestampsPerSubmission;
   const std::uint32_t runs = timed ? kWarmups + kRepeats : 1;
   const char* cls = class_name(d->deviceClass());
   PathStore store;
   const auto start = Clock::now();
-  std::uint64_t frames = 0, over = 0, judged_chunks = 0;
+  std::uint64_t frames = 0, judged_chunks = 0, within = 0, by_single = 0, breaches = 0;
   bool judged = false;
   const gpu::ValidationState validation = d->validationState();
   const bool diagnostic = d->deviceClass() != gpu::DeviceClass::AppleTile || tk::executor() != "metal";
   if (timed) ASSERT_FALSE(validation.on()) << "the timed judge runs unvalidated (PALLADION_GPU_NO_VALIDATION): "
                                            << validation.detail;
+  check::RunJudgeOptions options;
+  options.calibrated_bracket_ns = kOverlay2dBracketNs;
   for (const Entry& e : corpus(store, d->deviceClass()))
     for (std::uint32_t i : e.pick) {
       const std::string name = e.name + " frame " + std::to_string(i);
-      std::vector<std::vector<check::DispatchTime>> executions;
+      const auto r = rig(*d, reg, warmed, e.frames[i], e.resources, e.steps, e.width, e.height, 64, {});
+      ASSERT_EQ(r->error, "") << name;
+      std::vector<std::vector<check::RunTime>> executions;
       for (std::uint32_t k = 0; k < runs; ++k) {
-        Run r = run_once(*d, reg, warmed, e.frames[i], e.resources, e.steps, e.width, e.height, 64, {}, stamp_limit, name);
-        ASSERT_TRUE(r.error.empty()) << name << ": " << r.error;
-        if (r.over) {
-          // Production's chunks of this frame are more than the device's timestamps answer bracketed one by one: the
-          // frame is counted and left unjudged (said on a line), never judged on its first chunks alone.
-          ++over;
-          std::printf("{\"judge\": \"unbracketable\", \"entry\": \"%s\", \"frame\": %u, \"stamps\": %zu, "
-                      "\"answered\": %zu}\n", e.name.c_str(), i, r.stamps, stamp_limit);
-          break;
-        }
-        ASSERT_TRUE(r.times.error.empty()) << name << ": " << r.times.error;
-        EXPECT_EQ(r.times.unanswered, 0u) << name << ": the device did not answer " << r.times.unanswered
-                                          << " brackets; lower the dispatch count";
-        executions.push_back(std::move(r.times.dispatches));
+        check::RunExecution x = execute(*d, *r, name);
+        ASSERT_EQ(x.error, "") << name;
+        ASSERT_EQ(x.units.size(), 1u) << name;
+        ASSERT_EQ(x.units[0].error, "") << name;
+        ASSERT_TRUE(the_run(x)) << name << ": not one resolve run beside the empty pair";
+        EXPECT_EQ(x.units[0].unanswered, 0u) << name << ": the device did not answer a bracket";
+        executions.push_back(std::move(x.units[0].runs));
       }
       ++frames;
-      if (!timed || executions.size() != runs) continue;
-      judged_chunks += executions.front().size();
-      const check::DispatchJudgement j = check::judge_dispatches(*d, name, executions);
+      if (!timed) continue;
+      judged_chunks += r->chunks;
+      const check::RunJudgement j = check::judge_runs(*d, name, executions, check::RunGranularity::Pass, options);
       for (const std::string& l : j.lines) std::printf("%s\n", l.c_str());
-      for (const std::string& l : j.samples_over) std::printf("%s\n", l.c_str());
       for (const std::string& l : j.calibration_findings) std::printf("%s\n", l.c_str());
-      std::fflush(stdout);
-      EXPECT_TRUE(j.error.empty()) << name << ": " << j.error;
+      for (const std::string& l : j.no_verdicts) std::printf("%s\n", l.c_str());
+      EXPECT_EQ(j.error, "") << name;
       EXPECT_EQ(j.unanswered, 0u) << name << ": the device did not answer " << j.unanswered << " intervals";
       judged |= j.judged;
-      for (const std::string& f : j.bound_failures) ADD_FAILURE() << name << ": over the bound: " << f;
+      for (const std::string& f : j.envelope_failures) ADD_FAILURE() << name << ": over its Calibrated estimate: " << f;
+      // (b) at run level: no per-chunk bracket is taken on a production frame.
+      const std::uint64_t bound = r->inst().dispatch_bound_ps;
+      for (const check::RunVerdict& v : j.runs) {
+        if (!v.median_ps || !j.judged) continue;
+        const RunBoundVerdict b = run_bound(*v.median_ps, v.subtracted_ps, v.run.chunks, bound);
+        const char* what = b.verdict == RunBound::Within ? "within" : b.verdict == RunBound::Breach ? "breach" : "by_single_check";
+        std::printf("{\"judge\": \"bound\", \"entry\": \"%s\", \"frame\": %u, \"verdict\": \"%s\", \"run_median_ps\": %llu, "
+                    "\"subtracted_ps\": %llu, \"chunks\": %u, \"mean_chunk_ps\": %llu, \"bound_ps\": %llu, "
+                    "\"largest_chunk_estimate_ps\": %llu, \"largest_chunk_single_ps\": %llu%s}\n",
+                    e.name.c_str(), i, what, (unsigned long long)*v.median_ps, (unsigned long long)v.subtracted_ps,
+                    v.run.chunks, (unsigned long long)b.mean_chunk_ps, (unsigned long long)bound,
+                    (unsigned long long)r->largest_estimate_ps, (unsigned long long)r->largest_single_ps,
+                    b.verdict == RunBound::BySingleCheck ? ", \"note\": \"bound judged by the row's single check, not per chunk\"" : "");
+        within += b.verdict == RunBound::Within;
+        by_single += b.verdict == RunBound::BySingleCheck;
+        if (b.verdict == RunBound::Breach) {
+          ++breaches;
+          ADD_FAILURE() << name << ": the run's mean chunk, " << b.mean_chunk_ps << " ps over " << v.run.chunks
+                        << " chunks, is above the bound " << bound << " ps: some chunk is over it";
+        }
+      }
+      std::fflush(stdout);
     }
   std::printf("{\"judge\": \"%s\", \"class\": \"%s\", \"executor\": \"%s\", \"validation\": \"%s\", "
-              "\"diagnostic\": %s, \"frames\": %llu, \"unbracketable_frames\": %llu, "
-              "\"chunks_per_run\": %llu, \"judged\": %s, \"seconds\": %.1f}\n",
+              "\"diagnostic\": %s, \"frames\": %llu, \"chunks\": %llu, \"bound_within\": %llu, "
+              "\"bound_by_single_check\": %llu, \"bound_breaches\": %llu, \"judged\": %s, \"calibrated_B\": %s, "
+              "\"seconds\": %.1f}\n",
               timed ? "timed-summary" : "validated-summary", cls, tk::executor().c_str(),
               validation.on() ? "on" : "off", diagnostic ? "true" : "false", (unsigned long long)frames,
-              (unsigned long long)over, (unsigned long long)judged_chunks, judged ? "true" : "false",
-              since(start));
+              (unsigned long long)judged_chunks, (unsigned long long)within, (unsigned long long)by_single,
+              (unsigned long long)breaches, judged ? "true" : "false", opt(kOverlay2dBracketNs).c_str(), since(start));
   std::fflush(stdout);
   EXPECT_TRUE(tk::noErrors(*d));
-  if (timed && !kRunJudgeLanded)
-    std::printf("[overlay2d] the bound judged per dispatch; runs against a Calibrated row wait for judge_runs\n");
 }
 
 TEST(Overlay2dJudge, Validated) { judge(false); }

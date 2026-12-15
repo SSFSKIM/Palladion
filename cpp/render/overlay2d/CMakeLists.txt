@@ -64,16 +64,14 @@ target_link_libraries(pld-overlay2d-frames PRIVATE pld_overlay2d pld_overlay2d_c
   GTest::gtest_main pld_gpu_test_guard pld_perf_pdl)
 set_target_properties(pld-overlay2d-frames PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-# The timed sweep and its judge (D21: apple_tile's row from measurement): a GPU executable run through
+# The calibration sitting and its judge (D21: apple_tile's row from measurement): a GPU executable run through
 # cpp/gpu/testkit/run_battery.sh by the n4-2d-sweep and n4-2d-judge jobs (check.sh's sweep and judge harnesses), never a
-# host-default ctest. It links N3's test-only dispatch timing (graph-check's case (f)) and writes no timing of its own.
+# host-default ctest. It links N3's test-only dispatch timing and calibration (graph/check: run_times, measure_point,
+# calibrate_cost, judge_runs) and writes no timing or fit of its own.
 add_executable(pld-overlay2d-sweep tests/sweep_gpu_test.cpp)
 target_compile_options(pld-overlay2d-sweep PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 target_include_directories(pld-overlay2d-sweep PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 target_link_libraries(pld-overlay2d-sweep PRIVATE pld_overlay2d pld_overlay2d_control_shaders pld_render_tier0_gpu
   pld_render_tier0_overlay pld_motion_composite pld_gpu_testkit GTest::gtest_main pld_gpu_test_guard pld_perf_pdl
-  pld_graph_dispatch_timing)
+  pld_graph_dispatch_timing pld_graph_calibrate)
 set_target_properties(pld-overlay2d-sweep PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-# The sweep's fit on synthetic lines (no device): the envelope, its headroom, the varied-term rule.
-add_test(NAME pld_overlay2d_sweep_fit_test
-  COMMAND "${PALLADION_PYTHON3}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/sweep_fit_test.py")

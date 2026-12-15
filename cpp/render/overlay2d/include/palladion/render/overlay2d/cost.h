@@ -101,6 +101,11 @@ struct CostRow {
 /// The node's table, one row per class it registers on (D21; cost.cpp says where each figure comes from).
 std::span<const CostRow> cost_rows();
 
+/// B, the bracket constant of the sitting apple_tile's row is calibrated from (graph/check/calibrate.h, CostCalibration::
+/// bracket_ns), at which judge_runs caps what it subtracts (RunJudgeOptions::calibrated_bracket_ns); it names the same
+/// run id as the row's comment. None while the row is Provisional: the sitting's accepted fit sets both together.
+inline constexpr std::optional<std::uint64_t> kOverlay2dBracketNs = std::nullopt;
+
 /// What the pass declares from `rows` on `device_class`: the row's Cost (none where the row has none).
 std::optional<graph::Cost> declared_cost(std::span<const CostRow> rows, gpu::DeviceClass device_class);
 
