@@ -216,8 +216,9 @@ struct PassTemplate {
   bool operator==(const PassTemplate&) const = default;
 };
 
-/// Where the implementation is judged: after the last write of these Readback slots, the segment ends, and the
-/// segment's hook reads their words and calls the judge with this point's index.
+/// Where the implementation is judged: after the last write of these Readback slots, the segment ends (on apple_tile, at
+/// the end of a run of render passes that write holds, instance.h L4), and the segment's hook reads their words and
+/// calls the judge with this point's index.
 struct JudgedPoint {
   std::string name;
   std::vector<std::uint32_t> readbacks;  // own Readback slots

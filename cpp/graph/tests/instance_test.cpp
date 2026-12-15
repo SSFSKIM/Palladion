@@ -76,6 +76,12 @@ TEST(Instances, ValidOverEveryTuningFieldsSweepAndRunThroughTheTraceBackend) {
        [](const RegistrySnapshot& r) { return built(today_3d_window(r, 2, 4, 1, SceneFrames{0, 10})); }, 2},
   };
   std::size_t runs = 0;
+  // apple_tile's list cuts (L4) over these graphs: instances, list starts and judged starts moved to a run's end, and
+  // instances refused because a judged start could not move; printed per case.
+  struct Moves {
+    std::size_t instances = 0, lists = 0, judged = 0, refused = 0;
+  };
+  std::map<std::string, Moves> moves;
   for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
     for (const Case& c : cases) {
       World w(c.standins, cls);
@@ -93,6 +99,13 @@ TEST(Instances, ValidOverEveryTuningFieldsSweepAndRunThroughTheTraceBackend) {
             InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
             if (c.surface) ctx.surfaces = w.td->surfaces(gpu::Format::RGBA8Unorm, w.width, w.height, 1);
             const Instantiated in = instantiate(ctx);
+            if (cls == DeviceClass::AppleTile) {
+              Moves& m = moves[c.name];
+              ++m.instances;
+              if (!in.instance && in.error.find("run of render passes") != std::string::npos) ++m.refused;
+              if (in.instance)
+                for (const Unit& u : in.instance->units) m.lists += u.moved_lists, m.judged += u.moved_judged;
+            }
             ASSERT_TRUE(in.instance) << where << ": " << in.error;
             for (const Unit& u : in.instance->units) EXPECT_EQ(gpu::validate(u.graph, u.labels), "") << where;
             Runner run(*w.td);
@@ -107,6 +120,10 @@ TEST(Instances, ValidOverEveryTuningFieldsSweepAndRunThroughTheTraceBackend) {
         }
     }
   EXPECT_GT(runs, 600u);
+  for (const auto& [name, m] : moves)
+    std::printf("list cuts on apple_tile, %s: %zu instances, %zu list starts and %zu judged starts moved to a run's "
+                "end, %zu refused\n",
+                name.c_str(), m.instances, m.lists, m.judged, m.refused);
 }
 
 // Eight views are separate logical producers, but once a view has resolved, its private
@@ -360,6 +377,146 @@ TEST(L5, AReservationBelowTheSumIsRefused) {
       });
   EXPECT_NE(e.find("L5.reservation"), std::string::npos) << e;
   EXPECT_NE(e.find("stream"), std::string::npos) << e;
+}
+
+// ---- List cuts on a tile GPU ------------------------------------------------------------------------------------
+
+/// Three render passes drawing into the node's output as their one colour attachment (a run on a tile GPU), the first
+/// with `judged` also writing a readback its judged point reports.
+Implementation draws(const std::string& kind, bool judged) {
+  Implementation i = impl(kind, kind, "", {"t.rgba16", "", {}}, [judged](std::span<const NodeShape>, const PlanContext&) {
+    Fragment f;
+    const std::uint32_t ct = gpu::kStageColorTarget, fr = gpu::kStageFragment;
+    std::vector<UseTemplate> first{use(SlotRef::input(0), gpu::Access::Read, fr), use(SlotRef::output(), gpu::Access::Write, ct)};
+    if (judged) {
+      f.slots = {bytes("rb", gpu::Memory::Readback)};
+      first.push_back(use(SlotRef::own(0), gpu::Access::Write, fr));
+      f.judged = {{"run", {0}}};
+      f.capacities = {"run"};
+    }
+    f.passes = {pass("draw_a", gpu::PassKind::Render, std::move(first)),
+                pass("draw_b", gpu::PassKind::Render, {use(SlotRef::output(), gpu::Access::ReadWrite, ct)}),
+                pass("draw_c", gpu::PassKind::Render, {use(SlotRef::output(), gpu::Access::ReadWrite, ct)})};
+    return f;
+  });
+  if (judged) {
+    i.exec.sizes = [](const SizeContext&) {
+      Sizes s;
+      s.slots = {sizeof(gpu::BumpCounterWords)};
+      return s;
+    };
+    i.exec.judge = [](std::uint32_t, std::span<const std::span<const std::byte>>) { return Judgement{}; };
+  }
+  return i;
+}
+
+ExecOptions draws_options(const std::string& kind, bool judged) {
+  ExecOptions o;
+  o.fusions = false;
+  o.replace = [kind, judged](const std::string& k) -> std::optional<Implementation> {
+    if (k != kind) return std::nullopt;
+    return draws(kind, judged);
+  };
+  return o;
+}
+
+/// The instance of fill -> `kind` (as `draws`) -> offset -> encode on `cls` at `lists` lists a frame, fusions off;
+/// its world and resolver outlive it.
+struct Draws {
+  World w;
+  std::unique_ptr<FixedResolver> res;
+  Instantiated in;
+  Draws(DeviceClass cls, const std::string& kind, bool judged, Answer answer = Answer::Keep, std::uint64_t lists = 3)
+      : w(false, cls, draws_options(kind, judged)) {
+    const ResolvedPreset pr = w.preset({{"lists_per_frame", lists}});
+    const Graph g = chain(*w.snapshot(), {{kind, kind == "t.tint" ? tint(0.1f) : seed(1)}, {"t.offset", amount(0.5f)}});
+    const Planned p = plan_of(g, pr, w.r);
+    if (!p.plan) {
+      in.error = "lowering: " + p.error;
+      return;
+    }
+    res = std::make_unique<FixedResolver>(w.td->device(), answer);
+    in = instantiate(w.context(g, p.canonical, *p.plan, pr, *res));
+  }
+};
+
+std::int64_t pass_at(const Unit& u, const std::string& part) {
+  for (std::size_t k = 0; k < u.labels.passes.size(); ++k)
+    if (u.labels.passes[k].find(part) != std::string::npos) return std::int64_t(k);
+  return -1;
+}
+
+TEST(ListCuts, ARunOfRenderPassesOnATileGpuHasNoListBoundaryInside) {
+  const Draws d(DeviceClass::AppleTile, "t.tint", false);
+  const Instantiated& in = d.in;
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units.back();
+  const std::int64_t a = pass_at(u, "draw_a"), c = pass_at(u, "draw_c");
+  ASSERT_GE(a, 0) << in.instance->print();
+  ASSERT_EQ(c, a + 2) << in.instance->print();
+  // Six passes at three lists would start lists at 2 and 4; the start at 2 is inside the run, and moves to its end.
+  ASSERT_EQ(u.graph.passes.size(), 6u) << in.instance->print();
+  ASSERT_EQ(u.graph.lists.size(), 2u) << in.instance->print();
+  EXPECT_EQ(u.graph.lists[1].firstPass, std::uint32_t(c + 1)) << in.instance->print();
+  EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+}
+
+TEST(ListCuts, ALoneListStartInsideARunMovesToItsEnd) {
+  // Two lists: the one start, at 3 of six passes, is inside the run and is moved, not dropped.
+  const Draws d(DeviceClass::AppleTile, "t.tint", false, Answer::Keep, 2);
+  ASSERT_TRUE(d.in.instance) << d.in.error;
+  const Unit& u = d.in.instance->units.back();
+  ASSERT_EQ(u.graph.passes.size(), 6u) << d.in.instance->print();
+  ASSERT_EQ(u.graph.lists.size(), 2u) << d.in.instance->print();
+  EXPECT_EQ(u.graph.lists[1].firstPass, std::uint32_t(pass_at(u, "draw_c") + 1));
+}
+
+TEST(ListCuts, VulkanCoreCutsAsBefore) {
+  const Draws d(DeviceClass::VulkanCore, "t.tint", false);
+  const Instantiated& in = d.in;
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units.back();
+  const std::size_t m = u.graph.passes.size();
+  ASSERT_EQ(u.graph.lists.size(), 3u) << in.instance->print();
+  EXPECT_EQ(u.graph.lists[1].firstPass, std::uint32_t(m / 3));  // inside the run: k*m/3, as before
+  EXPECT_EQ(u.graph.lists[2].firstPass, std::uint32_t(2 * m / 3));
+  EXPECT_GT(u.graph.lists[1].firstPass, std::uint32_t(pass_at(u, "draw_a")));
+  EXPECT_LE(u.graph.lists[1].firstPass, std::uint32_t(pass_at(u, "draw_c")));
+}
+
+TEST(ListCuts, AJudgedSegmentStartInsideARunMovesToItsEnd) {
+  for (DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+    const Draws d(cls, "t.pool", true);
+    const Instantiated& in = d.in;
+    ASSERT_TRUE(in.instance) << in.error;
+    const Unit& u = in.instance->units.back();
+    const std::int64_t a = pass_at(u, "draw_a"), c = pass_at(u, "draw_c");
+    ASSERT_GE(a, 0);
+    ASSERT_EQ(u.graph.segments.size(), 2u) << in.instance->print();
+    ASSERT_EQ(u.judged.size(), 1u);
+    EXPECT_EQ(u.judged[0].segment, 0u);
+    // The second segment's first pass: after the run on a tile GPU; after the readback's write elsewhere.
+    const std::uint32_t second = u.graph.lists[u.graph.segments[1].firstList].firstPass;
+    EXPECT_EQ(second, std::uint32_t(cls == DeviceClass::AppleTile ? c + 1 : a + 1)) << in.instance->print();
+    for (std::size_t l = 1; l < u.graph.lists.size() && cls == DeviceClass::AppleTile; ++l) {
+      const std::uint32_t f = u.graph.lists[l].firstPass;
+      EXPECT_FALSE(f > std::uint32_t(a) && f <= std::uint32_t(c)) << in.instance->print();
+    }
+    EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+  }
+}
+
+TEST(ListCuts, AJudgedSegmentStartThatCannotMovePastAProductsLastWriteIsRefusedByName) {
+  // A producer unit: the run's last pass is its product's last write, so the segment cannot follow the run.
+  const Draws t(DeviceClass::AppleTile, "t.pool_shared", true, Answer::Publish);
+  const Instantiated& tile = t.in;
+  ASSERT_FALSE(tile.instance);
+  EXPECT_NE(tile.error.find("run of render passes"), std::string::npos) << tile.error;
+  EXPECT_NE(tile.error.find("'run'"), std::string::npos) << tile.error;
+  EXPECT_NE(tile.error.find("t.pool_shared"), std::string::npos) << tile.error;
+  const Draws c(DeviceClass::VulkanCore, "t.pool_shared", true, Answer::Publish);
+  const Instantiated& core = c.in;
+  EXPECT_TRUE(core.instance) << core.error;
 }
 
 // ---- The verdict and the retry -----------------------------------------------------------------------------------

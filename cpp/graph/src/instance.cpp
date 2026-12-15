@@ -1586,20 +1586,61 @@ class Build {
                    j.name + "' names readback slot " + std::to_string(r) + " ('" + f.slots[r].role +
                    "'), which no pass writes, so its judge would not be handed the words it declared";
     }
+    // On a tile GPU no list starts inside a run of render passes on the same attachments (design 4.6): consecutive
+    // render passes whose attachment slots (colour and depth targets) are the same set, found on this sequence. Each
+    // start inside one moves to the run's end: `run_end[k]` is that end for a start at k, else k.
+    std::vector<std::size_t> run_end(m + 1);
+    for (std::size_t k = 0; k <= m; ++k) run_end[k] = k;
+    if (cls_ == gpu::DeviceClass::AppleTile) {
+      const auto attachments = [&](std::size_t k) {
+        std::set<std::uint32_t> out;
+        if (seq[k].decl.kind == gpu::PassKind::Render)
+          for (const gpu::UseDecl& use : seq[k].uses)
+            if (use.stages & (gpu::kStageColorTarget | gpu::kStageDepthTarget)) out.insert(use.slot);
+        return out;
+      };
+      std::size_t begin = 0;
+      std::set<std::uint32_t> run = m ? attachments(0) : std::set<std::uint32_t>{};
+      for (std::size_t k = 1; k <= m; ++k) {
+        std::set<std::uint32_t> next = k < m ? attachments(k) : std::set<std::uint32_t>{};
+        if (k < m && !run.empty() && next == run) continue;
+        for (std::size_t i = begin + 1; i < k; ++i) run_end[i] = k;
+        begin = k;
+        run = std::move(next);
+      }
+    }
+    const auto run_names = [&](std::size_t start) {
+      std::size_t b = start;
+      while (b > 0 && run_end[b] == run_end[start]) --b;
+      std::string out;
+      for (std::size_t i = b; i < run_end[start]; ++i) out += (out.empty() ? "" : ", ") + seq[i].label;
+      return out;
+    };
     for (std::uint32_t w : u.works) {
-      const Fragment& f = *I_.works[w].fragment;
+      const Work& work = I_.works[w];
+      const Fragment& f = *work.fragment;
       for (const JudgedPoint& j : f.judged) {
         std::int64_t at = -1;
         for (std::uint32_t r : j.readbacks) at = std::max(at, last_write[a.own.at({w, r})]);
         if (u.product && at >= product_last) continue;
-        seg_starts.insert(std::size_t(at + 1));
+        const std::size_t start = std::size_t(at + 1), end = run_end[start];
+        // Moved to the run's end when the segment rules permit: in a producer, no segment after its product's last
+        // write.
+        if (end != start && u.product && std::int64_t(end) > product_last)
+          return who(work.node) + ", implementation '" + work.implementation + "': judged point '" + j.name +
+                 "' ends its segment inside a run of render passes on the same attachments (" + run_names(start) +
+                 "), where a tile GPU takes no list boundary, and the segment cannot move to the run's end, past the "
+                 "last write of the unit's product";
+        if (end != start) ++u.moved_judged;
+        seg_starts.insert(end);
       }
     }
     seg_starts.erase(0);
     seg_starts.erase(m);
     std::set<std::size_t> list_starts(seg_starts.begin(), seg_starts.end());
     for (std::uint64_t k = 1; k < lists_; ++k) {
-      const std::size_t at = std::size_t(k * m / lists_);
+      const std::size_t proposed = std::size_t(k * m / lists_), at = run_end[proposed];
+      if (at != proposed) ++u.moved_lists;
       if (at > 0 && at < m) list_starts.insert(at);
     }
 
