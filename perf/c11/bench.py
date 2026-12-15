@@ -142,7 +142,7 @@ def main():
     check = commands.add_parser("verify-file", help="decode a scene.py --encode output directory")
     check.add_argument("directory", type=Path)
     pilot = commands.add_parser("revision-spec", help="emit a paired first-file and revision experiment")
-    pilot.add_argument("host", choices=("mini", "palladion-l4"))
+    pilot.add_argument("host", choices=executor.pilot_hosts())
     pilot.add_argument("workload", choices=revision.EDITS)
     pilot.add_argument("preset", choices=revision.PRESETS)
     pilot.add_argument("--height", type=int, choices=revision.suite.HEIGHTS, help="16:9 size override at fixed preset")
@@ -190,6 +190,7 @@ def main():
             for row in rows:
                 evidence.require(all(row[key] == validated[key] for key in
                                      ("host", "binary", "commit", "driver", "plan_sha256", "parity_ref")), "wrong validation pin")
+                executor.check_boot(row, validated)
                 row["validated_run"] = validated["run_id"]
             result = evidence.judge(plan, rows)
             evidence.require(not result["gaps"], "incomplete pilot")

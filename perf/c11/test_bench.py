@@ -57,6 +57,15 @@ def test_frozen_directory(tmp_path):
     command("report", d, expect=2)
 
 
+def test_standby_plan_keeps_actual_machine_separate_from_reference_l4():
+    from perf.c11 import executor
+    for host in executor.pilot_hosts():
+        plan = command("revision-spec", host, "vertex_form", "master-1080p")
+        assert plan["host"] == host
+        assert plan["cases"] == command("revision-spec", "palladion-l4", "vertex_form", "master-1080p")["cases"]
+    command("revision-spec", "unlisted", "vertex_form", "master-1080p", expect=2)
+
+
 def test_n1_refusals_are_not_speedups(tmp_path):
     for i in range(1, 13):
         for arm in ("new", "merged"):
