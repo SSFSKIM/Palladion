@@ -69,7 +69,7 @@ def test_the_diagnosed_methods_of_ad3():
     _raises(lambda: palladion.always_redraw(lambda: sq), "tracker.value")
     _raises(lambda: sq.generate_target(), "mob.animate")
     _raises(lambda: sq.save_state(), "mob.animate")
-    _raises(lambda: sq.become(VMobject()), "morph")
+    _raises(lambda: sq.become(VMobject()), "build `other` in `mob`'s place", "`ReplacementTransform(mob, other)`")
     _raises(lambda: palladion.Transform(sq, VMobject()), "ReplacementTransform")
 
 
@@ -227,3 +227,31 @@ def test_restore_of_what_names_its_own_text_raises_that_text() -> None:
         P.Restore(P.Square())
     general = row("top", "Restore").form
     assert e.value.code == "MANIM_IDIOM" and general in str(e.value) and SAVE_STATE_FRAME not in str(e.value)
+
+
+def test_become_names_a_remedy_that_is_not_become_and_each_remedy_builds():
+    """`become`'s rows name what to write instead, never `become` itself, and each remedy,
+    applied as worded, builds: `other` in `mob`'s place before the timeline, and on the timeline
+    `ReplacementTransform(mob, other)` (with the chain's `run_time=` and `rate_func=`), after
+    which a later item names `other`."""
+    from palladion import FadeOut, ReplacementTransform, Sequential, Square
+    from palladion import rate as R
+
+    mob, other = Square(), Square().shift((2, 0, 0))
+    _raises(lambda: mob.become(other), "ReplacementTransform(mob, other)")
+    _raises(lambda: mob.animate.become(other), "`ReplacementTransform(mob, other)` where the chain was",
+            "`run_time=` and `rate_func=`")
+    for r in ROWS:
+        if r.name == "become":
+            assert "become" not in r.form, r
+        elif r.name in ("restore", "save_state", "match_points", "generate_target"):
+            assert "become" not in r.form, r  # the shared rows lose only the become clause
+    s = Scene()  # before the timeline: `other` in `mob`'s place
+    s.add(other)
+    s.timeline = Sequential(FadeOut(other))
+    s.to_wire()
+    mob, other = Square(), Square().shift((2, 0, 0))
+    s = Scene()  # on the timeline: the morph, then `other` named
+    s.add(mob)
+    s.timeline = Sequential(ReplacementTransform(mob, other, run_time=2, rate_func=R.linear), FadeOut(other))
+    s.to_wire()
