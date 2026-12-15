@@ -141,7 +141,9 @@ result. The loop and real sink must supply those events before a native run.
 
 [offers.drive](offers.py) launches a trial by wall clock, using a separate
 master thread and a bounded pool for blocking edit clients (`client_workers`
-on the case, default 4). A late launch still counts against the original
+on the case, default 4). For unsuccessful requests only stages reached by
+client termination count toward latency. Keep later daemon activity in the
+raw record so abandoned work stays visible. A late launch counts against the original
 schedule; expiry before send produces a missed request. Callbacks must
 own independent clients with bounded waits. Return on consumer receipt
 or report an earlier absolute useful time for a progressive result. A
