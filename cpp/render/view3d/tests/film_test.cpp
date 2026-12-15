@@ -109,6 +109,8 @@ TEST(FilmBoundary, CoverageAndBackdropStayPairedAtEveryPointAndShutterStep) {
   EXPECT_EQ(expose({c, d}, {0, 4}, {2, 4}), 131);
 
   const auto eight = pattern(true);
+  // A single stroke straddles both packets. Neither may replace the other.
+  EXPECT_EQ(stroke(eight, .0625f).points, (std::vector<float>{0, 0, 1, 0, 1, 0, 0, 0}));
   const auto left = stroke(eight, 0), right = stroke(eight, .25f);
   EXPECT_EQ(left.rgba, std::vector<float>(4, .125f));
   EXPECT_EQ(right.rgba, left.rgba);
