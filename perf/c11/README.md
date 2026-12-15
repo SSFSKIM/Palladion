@@ -116,7 +116,7 @@ Report the reason for a rejected sitting; do not silently keep its good rows.
 # Pass --quiet-run only after confirming exclusive use for that named run.
 b revision-collect "$TIME/$ROLE/c11-revision-time/artifacts" "$RESULT" \
   --summary "$TIME/summary.json" --checked "$CHECK/$ROLE/c11-revision-check/artifacts/checked.json" \
-  --quiet-run "$TIMED_RUN_ID"
+  --check-summary "$CHECK/summary.json" --quiet-run "$TIMED_RUN_ID"
 b report "$RESULT" --strict
 ```
 

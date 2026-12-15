@@ -74,6 +74,24 @@ def test_gate_import_requires_parity_check_on_same_pin(tmp_path):
                parity_ref=rows[0]["parity_ref"])
     out = tmp_path / "result"
     args = ["revision-collect", folder, out, "--summary", summary, "--checked", checked, "--quiet-run", "a"]
+    checked.write_text(json.dumps(ref))
+    # The validator can write its artifact before the enclosing gate is
+    # marked lost. A file alone must not certify the next timed run.
+    command(*args, expect=2)
+    assert not out.exists()
+    receipt = tmp_path / "validation-summary.json"
+    args += ["--check-summary", receipt]
+    node = dict(job="c11-revision-check", machine="mini", status="pass")
+    control = dict(timed, run_id="b", nodes=[node], lost={})
+    for bad in (dict(control, dirty=True), dict(control, changed_during_run=True),
+                dict(control, run_id="other"), dict(control, commit="f"*40),
+                dict(control, nodes=[dict(node, status="lost")]),
+                dict(control, lost={"mini": "lost at cleanup"}), dict(control, nodes=[]),
+                dict(control, nodes=[dict(node, machine="palladion-l4")])):
+        receipt.write_text(json.dumps(bad))
+        command(*args, expect=2)
+        assert not out.exists()
+    receipt.write_text(json.dumps(control))
     for field in ("host", "plan_sha256", "binary", "driver", "commit", "parity", "validation", "parity_ref"):
         checked.write_text(json.dumps(dict(ref, **{field: None})))
         command(*args, expect=2)
