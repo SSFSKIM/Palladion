@@ -16,11 +16,16 @@
 #   R2  any other Palladion test or render binary alive refuses (both reads): an executable under a Palladion build
 #       tree's bin/, cpp/ or rust/ (<root>/build/<preset>/, whose CMakeCache.txt names the project Palladion), or whose
 #       basename begins pld_, pld-, graph- or palladion, other than the job's own processes; palladiond is R1's alone.
-#       Matched on the executable, never on argv: /proc/<pid>/exe on Linux, ps's comm (the full path) on macOS.
+#       Matched on the executable, never on argv: /proc/<pid>/exe on Linux; on macOS the first txt entry lsof gives the
+#       process (ps's comm is argv[0]: it serves only where lsof gives none, a parenthesized short name as its
+#       basename). The same executable decides what is a palladiond for R1.
 #   R3  GPU busy, BEFORE only (AFTER logs it): on macOS the median of five samples, 0.5 s apart, of the largest
 #       "Device Utilization %" ioreg reports, above 5 (a first read can be stale: 71 on an idle mini, then 0s); R1 and
-#       R2 are read at the end of that sampling; AFTER takes one sample. On Linux any compute application on mark.sh's
-#       nvidia-smi list whose pid is not the job's own (nor its daemon).
+#       R2 are read at the end of that sampling; AFTER takes one sample. A sample with no Device Utilization refuses
+#       ("the GPU's utilization did not read": the mini reports it, so a missing value is a fault, never a quiet GPU).
+#       On Linux any compute application on mark.sh's nvidia-smi list whose pid is not the job's own (nor its daemon);
+#       where an NVIDIA device is present (/dev/nvidia0), a list that does not read (nvidia-smi missing or failing)
+#       refuses ("the GPU's app list did not read"); with none, it is logged.
 #   L1  on macOS, the set of IOUserClientCreator clients of the GPU, logged in both reads, AFTER with its additions and
 #       removals against BEFORE. Never refuses.
 # A process table that does not read (the caller's own pid is not in it) refuses as R1: nothing about R1 or R2 is known.
@@ -33,8 +38,9 @@ gpu_quiet_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 gpu_quiet_daemon_pid="${gpu_quiet_daemon_pid-}"
 gpu_quiet_rule="" gpu_quiet_found="" gpu_quiet_clients_before=""
 
-# The host's reads: os; procs <the caller's pid> (one `pid ppid executable` line a process); args <pid> (its argv, a word a line);
-# ioreg-util; ioreg-clients; mark (perf/tools/mark.sh's line).
+# The host's reads: os; procs <the caller's pid> (a `pid ppid name` line a process: ps's comm on macOS, the executable
+# on Linux); exes <the caller's pid> (macOS: lsof's txt entries, -Fpn; Linux: none); args <pid> (its argv, a word a line); ioreg-util;
+# ioreg-clients; mark (perf/tools/mark.sh's line); nvidia-device (succeeds where /dev/nvidia0 exists).
 gpu_quiet_host() {
   case "$1" in
     os) uname -s ;;
@@ -52,6 +58,8 @@ gpu_quiet_host() {
       else
         ps -axo pid=,ppid=,comm=
       fi ;;
+    exes) [ "$(uname -s)" = Linux ] || lsof -n -d txt -Fpn 2>/dev/null ;;
+    nvidia-device) [ -e /dev/nvidia0 ] ;;
     args)
       if [ "$(uname -s)" = Linux ]; then tr '\0' '\n' < "/proc/$2/cmdline" 2>/dev/null
       else ps -o args= -p "$2" 2>/dev/null | tr ' ' '\n'; fi ;;
@@ -114,12 +122,22 @@ gpu_quiet_read() {
       samples="$samples ${v:-none}"
       gpu_quiet_say "device utilization sample $i: ${v:-none reported}"
     done
-    util="$(tr ' ' '\n' <<< "$samples" | grep -E '^[0-9]+$' | LC_ALL=C sort -n | awk '{ a[NR] = $1 } END { if (NR) print a[int((NR + 1) / 2)] }')"
+    # A median only over samples that all read: BEFORE needs five, AFTER its one.
+    if [[ " $samples " != *" none "* ]]; then
+      util="$(tr ' ' '\n' <<< "$samples" | grep -E '^[0-9]+$' | LC_ALL=C sort -n | awk '{ a[NR] = $1 } END { if (NR) print a[int((NR + 1) / 2)] }')"
+    fi
   fi
   table="$(gpu_quiet_ask procs "$$")" || table=""
+  local exes
+  exes="$(gpu_quiet_ask exes "$$")" || true
   # The job's own (ancestors and descendants of $$), then the candidates: `daemon|named|tree pid own executable`.
-  cand="$(awk -v self="$$" '
+  # Each process's executable: lsof's first txt name (X lines), else ps's name, a parenthesized one as its basename.
+  cand="$({ [ -z "$exes" ] || sed 's/^/X /' <<< "$exes"; printf '%s\n' "$table"; } | awk -v self="$$" '
+    /^X p/ { lp = substr($0, 4); next }
+    /^X n/ { if (lp != "" && !(lp in lexe)) lexe[lp] = substr($0, 4); next }
+    /^X / { next }
     { line = $0; p = $1; q = $2; sub(/^[ \t]*[0-9]+[ \t]+[0-9]+[ \t]+/, "", line); if (p !~ /^[0-9]+$/) next
+      if (p in lexe) line = lexe[p]
       pp[p] = q; exe[p] = line; n++ }
     END {
       if (!(self in pp)) { print "unread"; exit }
@@ -131,11 +149,12 @@ gpu_quiet_read() {
       m = 0; for (q in own) m++
       print "count " n " " m
       for (q in own) printf "own %s\n", q
-      for (q in pp) { e = exe[q]; b = e; sub(/.*\//, "", b); o = (q in own) ? 1 : 0
+      for (q in pp) { e = exe[q]; b = e; if (b ~ /^\(.*\)$/) b = substr(b, 2, length(b) - 2); sub(/.*\//, "", b)
+        o = (q in own) ? 1 : 0
         if (b == "palladiond") print "daemon " q " " o " " e
         else if (b ~ /^(pld_|pld-|graph-|palladion)/) print "named " q " " o " " e
         else if (e ~ /\/build\/[^\/]+\/(bin|cpp|rust)\//) print "tree " q " " o " " e }
-    }' <<< "$table")"
+    }')"
   if [ "$cand" = unread ] || [ -z "$cand" ]; then
     gpu_quiet_say "the process table did not read (this script's pid $$ is not in it)"
     gpu_quiet_rule=R1 gpu_quiet_found="the process table did not read"
@@ -177,6 +196,7 @@ gpu_quiet_read() {
   if [ "$os" = Darwin ]; then
     if [ -z "$util" ]; then
       gpu_quiet_say "device utilization: none reported"
+      busy="the GPU's utilization did not read"
     else
       if [ "$when" = before ]; then gpu_quiet_say "device utilization $util % (the median of$samples)"
       else gpu_quiet_say "device utilization $util %"; fi
@@ -200,9 +220,15 @@ gpu_quiet_read() {
     gpu_quiet_say "mark $mark"
     apps="$(sed -nE 's/.* apps ([^ ]+)$/\1/p' <<< "$mark")"
     case "$apps" in
-      "") gpu_quiet_say "compute apps: no nvidia-smi" ;;
+      ""|'?')
+        if [ -z "$apps" ]; then gpu_quiet_say "compute apps: no nvidia-smi"; else gpu_quiet_say "compute apps: the list did not read"; fi
+        if gpu_quiet_ask nvidia-device; then
+          gpu_quiet_say "an NVIDIA device is present (/dev/nvidia0)"
+          busy="the GPU's app list did not read"
+        else
+          gpu_quiet_say "no NVIDIA device (/dev/nvidia0): nothing to read"
+        fi ;;
       none) gpu_quiet_say "compute apps: none" ;;
-      '?') gpu_quiet_say "compute apps: the list did not read" ;;
       *)
         for item in $(tr '+' ' ' <<< "$apps"); do
           apid="${item%%:*}"

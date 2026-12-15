@@ -229,12 +229,8 @@ std::string head_of(std::span<const NamedSpec> specs) {
 
 std::string end_line(std::size_t points) { return "end points=" + std::to_string(points) + "\n"; }
 
-bool parse_rule(std::string_view v) {
-  if (v.size() < 2 || v[0] != 'R') return false;
-  for (const char c : v.substr(1))
-    if (c < '0' || c > '9') return false;
-  return true;
-}
+/// The rules an AFTER read voids a run on (cpp/graph/check/gpu_quiet.sh): R1 and R2; R3 never refuses after.
+bool parse_rule(std::string_view v) { return v == "R1" || v == "R2"; }
 
 /// "" where the point's facts allow its eligibility; else why not, by name.
 std::string eligibility_contradiction(const SweepPoint& p) {

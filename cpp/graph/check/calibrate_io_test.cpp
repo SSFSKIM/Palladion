@@ -573,6 +573,10 @@ TEST(CalibrateIo, ARefusedArtifactReadsButNeverFits) {
   EXPECT_EQ(WIFEXITED(rc) ? WEXITSTATUS(rc) : -1, 3) << said.str();
   EXPECT_NE(said.str().find("refused when=after rule=R2 found=" + why.found), std::string::npos) << said.str();
   EXPECT_EQ(said.str().find("calibrate-filter fit="), std::string::npos) << said.str();
+  // A malformed refused line (a rule no AFTER read refuses on) does not read: 2, not 3.
+  std::ofstream(f.path) << text + "refused when=after rule=R3 found=x\n";
+  const int rc3 = std::system(("'" PLD_GRAPH_CALIBRATE_REFIT "' '" + f.path + "' > '" + out.path + "' 2>&1").c_str());
+  EXPECT_EQ(WIFEXITED(rc3) ? WEXITSTATUS(rc3) : -1, 2);
 
   const auto refused = [&](const std::string& t, const std::string& says) {
     EXPECT_FALSE(parse_calibration_artifact(t, &error)) << says;
@@ -585,6 +589,8 @@ TEST(CalibrateIo, ARefusedArtifactReadsButNeverFits) {
   refused(text + line + line, "a second refused line");
   refused(text + "refused when=before rule=R2 found=x\n", "the field when=before does not read");
   refused(text + "refused when=after rule=2 found=x\n", "the field rule=2 does not read");
+  refused(text + "refused when=after rule=R3 found=x\n", "the field rule=R3 does not read");  // only R1 or R2 void a run after
+  refused(text + "refused when=after rule=R12 found=x\n", "the field rule=R12 does not read");
   refused(text + "refused when=after rule=R1\n", "no field found");
   refused(text + line + "point index=0\n", "a line after the refused line");
 }

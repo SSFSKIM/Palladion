@@ -901,15 +901,22 @@ echo "ran $* novalidation=${PALLADION_GPU_NO_VALIDATION-unset} cost=${PALLADION_
 echo "stampgaps chain=short repeat=1 warmup=0 index=0 serial=1 commit=1 rec_stamp=0 bracket_ns=9000"
 if [ "${STUB_SG-}" = skip ]; then echo "[  SKIPPED ] GraphCost.StampGaps (0 ms)"; else echo "[       OK ] GraphCost.StampGaps (5 ms)"; fi
 R
-# The GPU-quiet guard's host (gpu_quiet.sh, PLD_GPU_QUIET_HOST): a process table built around the script's pid (an
-# ancestor that is a Palladion binary, a child and a grandchild that are: all the job's own), plus the foreign processes
-# STUB_GQ_BEFORE and STUB_GQ_AFTER name by pid (after: once the binary has run, $TMPDIR/gq-ran); ioreg's utilization,
+# The GPU-quiet guard's host (gpu_quiet.sh, PLD_GPU_QUIET_HOST), in the shapes the real reads print: a process table as
+# `ps -axo pid=,ppid=,comm=` (comm is argv[0], or a parenthesized short name where ps cannot read the arguments) and the
+# executables as `lsof -n -d txt -Fpn` (p, f and n lines, the executable a process's first n, a library after it; none
+# for a process lsof cannot read), built around the script's pid (an ancestor that is a Palladion binary, a child and a
+# grandchild that are: all the job's own), plus the foreign processes STUB_GQ_BEFORE and STUB_GQ_AFTER name by pid
+# (after: once the binary has run, $TMPDIR/gq-ran); ioreg's utilization,
 # one sample a call from STUB_GQ_UTIL (default all 0; STUB_GQ_UTIL_AFTER after) beside a second accelerator at 1 (a
 # sample is the larger);
-# its clients (STUB_GQ_CLIENT_AFTER added after); mark.sh's line with STUB_GQ_APPS (SELF is the script's pid).
+# its clients (STUB_GQ_CLIENT_AFTER added after); mark.sh's line with STUB_GQ_APPS (SELF is the script's pid), or
+# without nvidia-smi under STUB_GQ_MARK=nosmi; an NVIDIA device present under STUB_GQ_NVIDIA=1. A utilization sample `-`
+# is an ioreg read with no "Device Utilization %" at all.
 #   900010 palladiond in $tmp/rt     900011 palladiond in /tmp/palladion-0     900012 palladiond, no --socket
-#   900020 graph-check under a Palladion build tree     900021 a pld_ binary by name, under a home directory
+#   900013 ps's `(palladiond)` alone (no lsof entry, no arguments)
+#   900020 graph-check under a Palladion build tree, its argv[0] `node`     900021 a pld_ binary, under a home directory
 #   900022 a binary under another project's build tree (never Palladion's)
+#   900023 python3 whose argv[0] names a Palladion graph-check (argv is never matched)
 mkdir -p "$tmp/ck/build/release/bin" "$tmp/other/build/release/bin"
 echo 'CMAKE_PROJECT_NAME:STATIC=Palladion' > "$tmp/ck/build/release/CMakeCache.txt"
 echo 'CMAKE_PROJECT_NAME:STATIC=Other' > "$tmp/other/build/release/CMakeCache.txt"
@@ -918,23 +925,31 @@ cat > "$tmp/gq-host" <<'R'
 after=0; [ -e "$TMPDIR/gq-ran" ] && after=1
 case "$1" in
   os) echo "${STUB_GQ_OS:-Darwin}" ;;
-  procs)
-    self="$2" t="$TMPDIR"
-    echo "$self" > "$TMPDIR/gq-self"  # for mark's SELF: every read takes the table before mark.sh's line
-    echo "    1     0 /sbin/launchd"
-    echo "800001     1 $t/ck/build/release/bin/palladion"
-    echo "$self 800001 /bin/bash"
-    echo "800002 $self $t/ck/build/release/bin/graph-check"
-    echo "800003 800002 /opt/x/pld_child"
-    echo "800004     1 /usr/sbin/unrelated daemon"
+  procs|exes)
+    self="$2" t="$TMPDIR" b="$TMPDIR/ck/build/release/bin"
+    # pid ppid comm exe (- where lsof has none)
+    rows="    1 0 /sbin/launchd -
+800001 1 palladion $b/palladion
+$self 800001 bash /bin/bash
+800002 $self ./graph-check $b/graph-check
+800003 800002 /opt/x/pld_child -
+800004 1 /usr/sbin/unrelated /usr/sbin/unrelated"
     for p in $([ "$after" = 1 ] && echo "${STUB_GQ_AFTER-}" || echo "${STUB_GQ_BEFORE-}"); do
       case "$p" in
-        900010|900011|900012) echo "$p 1 $t/ck/build/release/bin/palladiond" ;;
-        900020) echo "$p 1 $t/ck/build/release/bin/graph-check" ;;
-        900021) echo "$p 1 /home/builder/x/bin/pld_frame_test" ;;
-        900022) echo "$p 1 $t/other/build/release/bin/tool" ;;
+        900010|900011|900012) rows+=$'\n'"$p 1 palladiond $b/palladiond" ;;
+        900013) rows+=$'\n'"$p 1 (palladiond) -" ;;
+        900020) rows+=$'\n'"$p 1 node $b/graph-check" ;;
+        900021) rows+=$'\n'"$p 1 pld_frame_test /home/builder/x/bin/pld_frame_test" ;;
+        900022) rows+=$'\n'"$p 1 tool $t/other/build/release/bin/tool" ;;
+        900023) rows+=$'\n'"$p 1 $b/graph-check /usr/bin/python3" ;;
       esac
-    done ;;
+    done
+    if [ "$1" = procs ]; then
+      echo "$self" > "$TMPDIR/gq-self"  # for mark's SELF: every read takes the table before mark.sh's line
+      while read -r p q c e; do printf '%5s %5s %s\n' "$p" "$q" "$c"; done <<< "$rows"
+    else
+      while read -r p q c e; do [ "$e" = - ] || printf 'p%s\nftxt\nn%s\nftxt\nn/usr/lib/dyld\n' "$p" "$e"; done <<< "$rows"
+    fi ;;
   args)
     case "$2" in
       900010) printf '%s\n' "$TMPDIR/ck/build/release/bin/palladiond" --socket "$TMPDIR/rt/palladiond-ab.sock" --detach ;;
@@ -945,13 +960,16 @@ case "$1" in
     if [ "$after" = 1 ]; then u="${STUB_GQ_UTIL_AFTER:-0}"; else
       i=$(($(cat "$TMPDIR/gq-util" 2>/dev/null || echo 0) + 1)); echo "$i" > "$TMPDIR/gq-util"
       set -- ${STUB_GQ_UTIL:-0 0 0 0 0}; u="${!i}"; fi
+    if [ "$u" = - ]; then echo '  | "PerformanceStatistics" = {"Tiler Utilization %"=2,"Alloc system memory"=9}'; exit 0; fi
     echo '  | "PerformanceStatistics" = {"Tiler Utilization %"=2,"Device Utilization %"=1,"Alloc system memory"=9}'
     echo "  | \"PerformanceStatistics\" = {\"Renderer Utilization %\"=2,\"Device Utilization %\"=$u,\"SplitSceneCount\"=0}" ;;
   ioreg-clients)
     echo '    | "IOUserClientCreator" = "pid 30528, WindowServer"'
     [ "$after" = 1 ] && [ -n "${STUB_GQ_CLIENT_AFTER-}" ] && echo "    | \"IOUserClientCreator\" = \"$STUB_GQ_CLIENT_AFTER\""
     [ "$after" = 1 ] || echo '    | "IOUserClientCreator" = "pid 4100, Finder"' ;;
-  mark) echo "2026-12-15T00:00:00Z up 9 load 0.10 0.10 0.10 cpus 8 gpu 0+120 apps ${STUB_GQ_APPS:-none}" | sed "s/SELF/$(cat "$TMPDIR/gq-self")/g" ;;
+  mark) if [ "${STUB_GQ_MARK-}" = nosmi ]; then echo "2026-12-15T00:00:00Z up 9 load 0.10 0.10 0.10 cpus 8 gpu -"; else
+          echo "2026-12-15T00:00:00Z up 9 load 0.10 0.10 0.10 cpus 8 gpu 0+120 apps ${STUB_GQ_APPS:-none}" | sed "s/SELF/$(cat "$TMPDIR/gq-self")/g"; fi ;;
+  nvidia-device) [ "${STUB_GQ_NVIDIA-}" = 1 ] ;;
 esac
 R
 chmod +x "$sgd/path/sysctl" "$sgd/path/pgrep" "$tmp/measure" "$sgd/bin" "$tmp/gq-host"
@@ -985,6 +1003,8 @@ echo "ran $* novalidation=${PALLADION_GPU_NO_VALIDATION-unset} cost=${PALLADION_
 echo "calibrate-filter point shape=grow.1920x16.r1 growing=1 radius=1 width=1920 rows=16 chunks=4 pass=0 median_ps=9000"
 [ "${STUB_CF-}" = noartifact ] || printf 'palladion-calibration-artifact 2\npoint index=0\n%s\n' \
   "$([ "${STUB_CF-}" = incomplete ] || echo 'end points=1')" > "$PALLADION_GPU_ARTIFACTS/calibrate-filter-points.txt"
+[ "${STUB_CF-}" = readonly ] && chmod 444 "$PALLADION_GPU_ARTIFACTS/calibrate-filter-points.txt"
+[ "${STUB_CF-}" = note ] && printf '# note a short write' >> "$PALLADION_GPU_ARTIFACTS/calibrate-filter-points.txt"
 if [ "${STUB_CF-}" = skip ]; then echo "[  SKIPPED ] GraphCost.CalibrateFilter (0 ms)"; else echo "[       OK ] GraphCost.CalibrateFilter (5 ms)"; fi
 R
 chmod +x "$sgd/cbin"
@@ -1036,6 +1056,12 @@ rc=0; o="$(cfr STUB_GQ_BEFORE=900010 PALLADION_RUNTIME_DIR="$tmp/rt2")" || rc=$?
 [[ "$rc" = 75 && "$o" == *"refused: gpu-quiet before: R1: palladiond pid 900010"* ]] || fail "another runtime directory: $rc $o"; pass
 o="$(cfr STUB_GQ_BEFORE=900012 STUB_GQ_AFTER=900012 gpu_quiet_daemon_pid=900012)" || fail "the daemon the script started: $o"; pass
 
+# R1 from ps's parenthesized short name where lsof gives no executable; R2 from the executable, never argv[0].
+rc=0; o="$(cfr STUB_GQ_BEFORE=900013)" || rc=$?
+[[ "$rc" = 75 && "$o" == *"refused: gpu-quiet before: R1: palladiond pid 900013 ((palladiond), runtime directory unknown)"* ]] \
+  || fail "R1 from ps's short name: $rc $o"; pass
+o="$(cfr STUB_GQ_BEFORE=900023 STUB_GQ_AFTER=900023)" || fail "an argv[0] naming a Palladion binary: $o"; pass
+
 # R1 after: the measurement is void (1, never 75) and the artifact is marked refused (calibrate_io.h's version 2).
 rc=0; o="$(cfr STUB_GQ_AFTER=900011)" || rc=$?
 [[ "$rc" = 1 && "$o" == *"ran --gtest_filter"*"refused: gpu-quiet after: R1: palladiond pid 900011"* &&
@@ -1051,6 +1077,19 @@ rc=0; o="$(cfr STUB_GQ_AFTER=900021)" || rc=$?
 [[ "$rc" = 1 && "$o" == *"refused: gpu-quiet after: R2: pid 900021 ~/x/bin/pld_frame_test"* && "$o" != *builder* &&
    "$(tail -1 "$sgd/out/calibrate-filter-points.txt")" == "refused when=after rule=R2 found=pid%20900021%20~/x/bin/pld_frame_test" ]] \
   || fail "R2 after: $rc $o"; pass
+# A last line left without its newline (a `# note` cut short) does not swallow the refused record.
+rc=0; o="$(cfr STUB_GQ_AFTER=900021 STUB_CF=note)" || rc=$?
+[[ "$rc" = 1 && "$(tail -2 "$sgd/out/calibrate-filter-points.txt" | head -1)" == "# note a short write" &&
+   "$(tail -1 "$sgd/out/calibrate-filter-points.txt")" == "refused when=after rule=R2 found=pid%20900021%20~/x/bin/pld_frame_test" ]] \
+  || fail "a refusal after an unterminated note: $rc $o $(cat "$sgd/out/calibrate-filter-points.txt")"; pass
+# An append that fails (the artifact unwritable here, a full disk on the mini) leaves no complete unmarked artifact: it
+# is renamed calibrate-filter-points.refused.txt, and the diagnostic is printed all the same.
+if [ "$(id -u)" != 0 ]; then  # root writes a read-only file
+  rc=0; o="$(cfr STUB_GQ_AFTER=900021 STUB_CF=readonly)" || rc=$?
+  [[ "$rc" = 1 && "$o" == *"refused: gpu-quiet after: R2: pid 900021"* && ! -e "$sgd/out/calibrate-filter-points.txt" &&
+     -f "$sgd/out/calibrate-filter-points.refused.txt" && "$o" == *"renamed calibrate-filter-points.refused.txt"* ]] \
+    || fail "a refused line that does not append: $rc $o $(ls "$sgd/out")"; pass
+fi
 # A run whose binary wrote no artifact is void all the same.
 rc=0; o="$(cfr STUB_GQ_AFTER=900021 STUB_CF=noartifact)" || rc=$?
 [[ "$rc" = 1 && "$o" == *"refused: gpu-quiet after: R2"* && ! -e "$sgd/out/calibrate-filter-points.txt" ]] || fail "R2 after, no artifact: $rc $o"; pass
@@ -1070,12 +1109,30 @@ o="$(cfr STUB_GQ_OS=Linux STUB_GQ_APPS='SELF:bash:10')" || fail "the job's own c
 [[ "$o" == *"gpu-quiet before: compute app "*":bash:10 the job's own"* && "$o" != *"utilization"* ]] || fail "the job's own compute app: $o"; pass
 rc=0; o="$(cfr STUB_GQ_OS=Linux STUB_GQ_APPS='SELF:bash:10+4321:render:300')" || rc=$?
 [[ "$rc" = 75 && "$o" == *"refused: gpu-quiet before: R3: compute app pid 4321 (render:300)"* && "$o" != *"ran "* ]] || fail "R3 before, Linux: $rc $o"; pass
+# R3 before, Linux: with an NVIDIA device present, an app list that does not read (nvidia-smi missing or failing)
+# refuses; with none, it is logged and refuses nothing.
+for m in 'STUB_GQ_MARK=nosmi' 'STUB_GQ_APPS=?'; do
+  rc=0; o="$(cfr STUB_GQ_OS=Linux STUB_GQ_NVIDIA=1 "$m")" || rc=$?
+  [[ "$rc" = 75 && "$o" == *"refused: gpu-quiet before: R3: the GPU's app list did not read"* && "$o" != *"ran "* ]] \
+    || fail "an unread app list beside an NVIDIA device ($m): $rc $o"; pass
+done
+o="$(cfr STUB_GQ_OS=Linux STUB_GQ_MARK=nosmi)" || fail "no NVIDIA device and no nvidia-smi: $o"
+[[ "$o" == *"gpu-quiet before: compute apps: no nvidia-smi"*"ran --gtest"* ]] || fail "no NVIDIA device and no nvidia-smi: $o"; pass
+# R3 before, macOS: the median is claimed only over five samples that read; one with no Device Utilization refuses,
+# never reads as a quiet GPU. AFTER's sample missing is logged.
+rc=0; o="$(cfr STUB_GQ_UTIL='0 0 - 0 0')" || rc=$?
+[[ "$rc" = 75 && "$o" == *"sample 3: none reported"*"refused: gpu-quiet before: R3: the GPU's utilization did not read"* &&
+   "$o" != *"ran "* ]] || fail "utilization unread: $rc $o"; pass
+o="$(cfr STUB_GQ_UTIL_AFTER=-)" || fail "AFTER's utilization unread: $o"
+[[ "$o" == *"ran --gtest"*"gpu-quiet after: device utilization: none reported"* ]] || fail "AFTER's utilization unread: $o"; pass
 
 # run_stamp_gaps.sh sources the same guard: a refusal before (75) and after (1).
 rc=0; o="$(sg STUB_GQ_BEFORE=900011)" || rc=$?
 [[ "$rc" = 75 && "$o" == *"run_stamp_gaps.sh: refused: gpu-quiet before: R1: palladiond pid 900011"* && "$o" != *"ran "* ]] || fail "stamp-gaps R1 before: $rc $o"; pass
 rc=0; o="$(sg STUB_GQ_AFTER=900020)" || rc=$?
-[[ "$rc" = 1 && "$o" == *"run_stamp_gaps.sh: refused: gpu-quiet after: R2: pid 900020"* ]] || fail "stamp-gaps R2 after: $rc $o"; pass
+[[ "$rc" = 1 && "$o" == *"run_stamp_gaps.sh: refused: gpu-quiet after: R2: pid 900020"* &&
+   "$(tail -1 "$sgd/out/stamp-gaps.log")" == "refused: gpu-quiet after: R2: pid 900020 $ttmp/ck/build/release/bin/graph-check" ]] \
+  || fail "stamp-gaps R2 after: $rc $o"; pass
 
 # The refused line's escaping is calibrate_io.h's (calibrate_io_test pins the same text through calibration_refused_line).
 [ "$(gpu_quiet_pct 'pid 4242 ~/ck/build/release/bin/graph-check')" = 'pid%204242%20~/ck/build/release/bin/graph-check' ] &&

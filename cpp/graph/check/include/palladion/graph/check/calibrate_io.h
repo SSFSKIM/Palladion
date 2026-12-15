@@ -13,7 +13,7 @@
 //        min_passes=<n>                         one or more; hash is calibration_spec_hash of the spec
 //   point index=<i> run_id=<s> <every SweepPoint field by its own name>   indices 0, 1, ... in calibrate_cost's order
 //   end points=<n>                              the artifact is complete (one without it is refused)
-//   refused when=after rule=R<n> found=<s>     version 2 only, at most once, after the end line: the GPU-quiet guard
+//   refused when=after rule=R1|R2 found=<s>   version 2 only, at most once, after the end line: the GPU-quiet guard
 //                                               (cpp/graph/check/gpu_quiet.sh) found another program on the GPU after
 //                                               the run measured, so its points are no measurement. It reads (the
 //                                               refusal on CalibrationArtifact::refused) and no refit fits it; a
