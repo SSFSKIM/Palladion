@@ -75,7 +75,10 @@ TEST(ExprCut, TheDeclarationIsTheEstimateN3Reads) {
   c.group_ps[0] = 10;
   c.operation_ps = 2;
   const graph::Cost k = cost_of(Pass::Evaluate, c);
-  EXPECT_EQ(k.fixed_ps, 3u * 1000u);  // kDispatches, folded into the fixed term until N3's Cost::dispatches
+  EXPECT_EQ(k.dispatches, 3u);  // kDispatches: a chunk's record call makes at most three
+  EXPECT_EQ(k.fixed_ps, 1000u);
+  EXPECT_EQ(cost_of(Pass::Fixup, c).dispatches, 6u);
+  EXPECT_EQ(cost_of(Pass::Flags, c).dispatches, 6u);
   EXPECT_EQ(k.unit_ps, 10u);
   ASSERT_EQ(k.counts.size(), 1u);
   EXPECT_EQ(k.counts[0].first, kEvaluations);

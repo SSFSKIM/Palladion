@@ -49,8 +49,8 @@ Coefficients finest_fixture(std::uint64_t bound_ns) {
 
 graph::Cost cost_of(Pass p, const Coefficients& c) {
   graph::Cost k;
-  // Until N3's Cost::dispatches lands, a chunk's dispatches are folded into its fixed term.
-  k.fixed_ps = kDispatches[int(p)] * c.dispatch_ps[int(p)];
+  k.dispatches = kDispatches[int(p)];
+  k.fixed_ps = c.dispatch_ps[int(p)];
   k.unit_ps = c.group_ps[int(p)];
   if (p == Pass::Evaluate) k.counts = {{kEvaluations, c.operation_ps}};
   return k;
@@ -69,7 +69,7 @@ std::uint64_t estimate_ps(Pass p, const Coefficients& c, const std::vector<graph
                           const StreamsLayout& l, std::uint64_t e) {
   const graph::Cost k = cost_of(p, c);
   const std::uint64_t ext = extent(p, l);
-  std::uint64_t t = k.fixed_ps + k.unit_ps * e;
+  std::uint64_t t = k.dispatches * k.fixed_ps + k.unit_ps * e;
   for (const auto& [name, ps] : k.counts) {
     auto it = std::find_if(counts.begin(), counts.end(), [&](const graph::Count& n) { return n.name == name; });
     if (it == counts.end()) continue;

@@ -292,6 +292,7 @@ struct FrameSetup {
     ic.resolver = shared ? shared : resolver.get();
     ic.pipelines = pipelines;
     ic.device = &device;
+    ic.count_dispatches = true;  // N3's over-count check: a chunk records at most its Cost::dispatches (cost.h)
     ic.frame = ctx->context();
   }
 };
