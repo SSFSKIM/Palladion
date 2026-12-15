@@ -10,9 +10,10 @@
 // PLD_EXPRNODES_STEPS ("1,8"). PLD_EXPRNODES_EVALUATORS picks the evaluators ("tape,kernel").
 // PLD_EXPRNODES_FRAMES picks the packages' frames:
 // - "all" (the default): every frame (the identity arms, run without validation once the covering battery passed);
-// - "cover": the covering subset (the validated battery). Each frame's shape signature is read on a trace device of the
-//   GPU's class from what `record` records: per node its grid (groups a step and seam groups, as powers of two), its
-//   steps, its output order and its chunk counts under the forced cut (powers of two). The subset is the first frame,
+// - "cover": the covering subset (the validated battery). Each frame's shape signature is what decides the dispatches
+//   `record` makes, computed from its nodes' values and the package's lowering: per node its grid (groups a step and
+//   seam groups, as powers of two), its steps, its output order and its finest-chunk counts (powers of two); the
+//   evaluator is the arm's. The subset is the first frame,
 //   the middle frame and the first frame of each distinct signature; a subset that misses a signature fails.
 // Arms, each its own test: identity (uncut), the forced cut (the finest chunk on every pass), reuse across frames, the
 // two output orders, and one negative control per region (A, F, I, S; Tape), each of which must differ in its own
@@ -215,7 +216,7 @@ std::shared_ptr<const RegistrySnapshot> registry_for(Evaluator ev, const Entry& 
   return ev == Evaluator::Tape ? tape_registry(o) : kernel_registry(e.package, o);
 }
 
-/// A frame's shape signature on a trace device (the file's comment).
+/// A frame's shape signature (the file's comment).
 std::string signature(gpu::Device& trace, const Entry& e, const scene::FrameDescription& d) {
   std::ostringstream out;
   const auto data = FrameData::make(d, e.package);

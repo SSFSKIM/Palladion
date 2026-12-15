@@ -45,7 +45,7 @@ mkdir -p "$out"
 # The package: expr_surface at its supported size, through this build's own daemon in a runtime directory of its own.
 size=$(awk '$1 == "expr_surface" { for (i = 2; i <= NF; i++) if ($i == "--size") print $(i + 1) }' examples/SUPPORTED)
 size=${size:-640x360}
-mkdir -p "$scratch/rt"
+mkdir -m 700 "$scratch/rt"
 PALLADION_RUNTIME_DIR="$scratch/rt" PALLADION_DAEMON_IDLE_EXIT=30 PALLADION_DAEMON="$PWD/$bin/palladiond" \
   PALLADION_PLD_IR="$PWD/build/release/cpp/ir/pld-ir" \
   python3 examples/expr_surface/scene.py --build --size "$size" --out "$scratch/expr_surface" \
