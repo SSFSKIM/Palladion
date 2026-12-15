@@ -17,41 +17,46 @@
 //    and per-dispatch terms grow with K). Runs that cannot be repeated K times (mixed runs) are ordinary points.
 //  - Its target is the run's median less B times its brackets (one). B is the bracket constant, the time one Timestamp
 //    pair adds around any work (about 6 us on Metal). It is never a free column: an uncharged constant would absorb
-//    cost and leave the terms low. It must err small, since a B too large lowers every term and the judge would be
-//    blind to it. So B = min((i), (ii)), floored at 0: (i) the sitting's empty-bracket median (every point's empty
-//    samples together); (ii) each growing shape's least-squares intercept at K -> 0 of its medians against K, per pass
-//    over the sweep. A growing shape is K equal chunks of fixed content, so its slope carries every per-chunk term and
-//    the bracket constant cancels in it: what is left at K -> 0 is the constant as seen around work. The call prints
-//    (i) and every (ii); it calibrates nothing without a growing shape for each granularity its points use, or where
-//    any (ii) and (i) differ by more than a factor of 2 (the disagreement is named in `refusal`).
-//  - The envelope is a linear program over every point of every pass: minimise the summed charged estimate subject to
-//    estimate >= target at each point and every coefficient >= 0, on columns scaled to their largest value and rows
-//    to their own target; solved by a dense simplex (Bland's rule) on its dual, which is feasible at the origin, its
-//    optimum certified (primal and dual feasible, no gap) or else found by enumerating the vertices where affordable.
-//    A solver failure on a feasible program is refused as numerical, named apart from infeasibility (envelope_lp).
-//    The whole-chunk rows below constrain the envelope but do not enter its objective, the runs' summed estimate. It is the tightest per-term
-//    upper envelope: an outlier raises only the terms that bind it, never every term by one multiplier (a uniform raise
-//    came out 7 to 20 times too high). Then every term gets the headroom (+10%) and is rounded up to a whole picosecond;
-//    a positive term under a thousandth of a picosecond is dropped only where the row still covers every target. The
-//    integer row is checked through the columns against every target, and refused by name where it misses one.
+//    cost and leave the terms low. It must err small, since a B too large lowers every term. So B = min((i), every
+//    qualifying (ii)), floored at 0: (i) the sitting's empty-bracket median (every point's empty samples together); (ii)
+//    each growing shape's least-squares intercept at K -> 0 of its medians against K, per pass over the sweep (K equal
+//    chunks of fixed content: the slope carries every per-chunk term, and what is left at K -> 0 is the constant as
+//    seen around work). An intercept qualifies only where its standard error is under a quarter of (i): under a percent
+//    of scatter a long shape's intercept spreads far wider than B, so a plan holds, at each granularity, a tiny growing
+//    shape (under about 200 us at its largest K), and long shapes stay ordinary points. The call prints (i) and every
+//    (ii) with its standard error and whether it qualified; it calibrates nothing where a granularity its points use
+//    has no qualifying intercept, or where a qualifying one and (i) differ by more than a factor of 2 (named).
+//  - Stage 1, the envelope: a linear program over the run points alone: minimise the summed charged estimate subject
+//    to estimate >= target at each point and every coefficient >= 0, solved exactly in integers (envelope_lp, exact_lp.h:
+//    no tolerance anywhere; its optimum certified), each term an exact ratio: an outlier raises only the terms that bind
+//    it, never every term by one multiplier (a uniform raise came out 7 to 20 times too high). The columns and targets
+//    are admitted up to 2^53 and the terms up to 8 (exact_lp.h derives its width from them); beyond, refused by name.
 //  - The fixed term and every per-dispatch count are charged at the dispatches each chunk recorded (InstanceContext::
 //    count_dispatches), never at the declared Cost::dispatches D: a chunk recording fewer than D would otherwise fit
-//    them at about 1/D of their worth, and PassCut::single, which charges one of each, would under-read a one-dispatch
-//    chunk by up to D times. The totals the judge sums keep D, as production's estimate does. D itself is the measured
-//    template's declaration (SweepPoint::declared_dispatches): one over the points, equal to the spec's, never 0, and
-//    at least every chunk's recorded count, each refused by name otherwise. A point whose chunks'
-//    counts are unknown is ineligible. The single check, in either of two forms,
-//    at every K = 1 run: the row's single figure (the envelope, +10%, at the run's chunk at one dispatch) must cover the
-//    run's target. A run recording one dispatch brackets that dispatch alone; a run recording several (a template whose
-//    every record call makes several, as grid and seam, with no split in production) brackets them whole, and a bracket
-//    bounds each dispatch inside it, so single >= its median - B there (the whole-chunk bound), entered as one more
-//    constraint of the envelope per such point. Each pass over the sweep needs one run of either form, else the
-//    per-dispatch terms (fixed and the per-dispatch counts) stay Provisional, named; `single_forms` records which form
-//    proved each pass. The whole-chunk bound prices the fixed term once where a run prices it per dispatch, so a sweep
-//    of large chunks alone lets the envelope cover it through the area terms and zero-price it: such a sweep needs a
-//    small chunk content too.
+//    them at about 1/D of their worth. The totals the judge sums keep D, as production's estimate does. D itself is the
+//    measured template's declaration (SweepPoint::declared_dispatches): one over the points, equal to the spec's, never
+//    0, and at least every chunk's recorded count, each refused by name otherwise. A point whose chunks' counts are
+//    unknown is ineligible.
+//  - Stage 2, the single check: the row's single figure (PassCut::single's columns, a chunk at one dispatch) must cover
+//    the target of each single row. A K = 1 run recording one dispatch brackets that dispatch (its single row is its run
+//    row). Only in a pass with no such run does a K = 1 run recording several give a single row, the whole-chunk bound
+//    (a bracket bounds each dispatch inside it); in a pass with one-dispatch runs those points are ordinary run points
+//    and nothing more. The single check and everything after it are exact, on the stage-1 row's ratios. Where the
+//    stage-1 row leaves a single row short, the per-dispatch terms (fixed and the
+//    per-dispatch counts) are raised together by the least common factor that covers every single row (a chunk's
+//    further dispatches each pay them again, which single counts once); a short row with no per-dispatch part raises
+//    the fixed term alone, by the least amount. Nothing is ever lowered; each raise is recorded ("raised by the single
+//    check from X to Y") and `single_forms` names the form proving each pass. A pass with neither form keeps the
+//    per-dispatch terms Provisional, named. The cost: in a pass with no one-dispatch chunk the raise over-charges every
+//    total by the raise times its dispatches.
+//  - The final row: every term +headroom (10%, read to a millionth), rounded up to a whole picosecond (a positive term
+//    under a thousandth of a picosecond dropped only where every row still covers), then checked exactly, in integers, against every run
+//    point's and every single row's target: the only thing the solver's output is trusted for. A miss is refused by
+//    name. Every fit prints its slack, the final row's summed estimate over the summed targets ("loose" above 1.5: fit
+//    quality, not safety).
+//  - Before a sweep meets a device its plan passes the synthetic recovery check below (plan_recovery).
 //  - Calibrated only where every term's column varies across the points independently of the others (the fitted
-//    columns have full rank over them), and only over the range it covered (`fit`'s ranges, printed in `lines`). A
+//    columns have full rank over them, by an exact elimination), and only over the range it covered (`fit`'s ranges, printed in `lines`). A
 //    column constant over the sweep (indistinguishable from B) or collinear with earlier ones is left unfitted, a term
 //    the envelope prices at 0 is zero-priced, and either keeps the Cost Provisional, named. At least two passes over
 //    the sweep (the same points in each) are required, whatever CalibrationSpec::min_passes asks below that; a single
@@ -63,8 +68,8 @@
 // kTimingRepeats samples or empty-bracket samples, a median that is not its samples' (recomputed, never trusted), a
 // missing median, a point without columns or without a spec term's column, a chunk whose recorded dispatch count is
 // unknown, a declared D that is 0, differs between points or from the spec's, or is below a chunk's recorded count, a
-// key twice in a pass, passes whose keys differ, a target no fitted column can cover, and a numerical failure of the
-// linear program.
+// key twice in a pass, passes whose keys differ, more terms or points, or a larger column or target, than the exact
+// program admits (exact_lp.h), the linear program finding no row, and a final row that misses a point.
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -77,6 +82,7 @@
 
 #include "palladion/gpu/gpu.h"
 #include "palladion/graph/check/dispatch_timing.h"
+#include "palladion/graph/check/exact_lp.h"
 #include "palladion/graph/exec.h"
 
 namespace palladion::graph::check {
@@ -112,6 +118,12 @@ struct SweepPoint {
   std::optional<gpu::DeviceClass> device_class;
   std::string device;   // the device as printed: its class, executor and validation
   std::string refusal;  // why it was not measured; "" when it was
+  /// The device's facts behind `eligible`, as measure_point read them (each recorded per point, calibrate_io.h):
+  /// "hardware", "translated", "cpu" or "trace" ("" where not measured by measure_point); its validation as the device
+  /// reported it; whether it had timestamps.
+  std::string executor;
+  bool validated = false;
+  bool timestamps = false;
 };
 
 /// What one execution of the caller's graph hands measure_point: run_times of every unit it waited on, read in that
@@ -162,6 +174,8 @@ struct TermFit {
   std::uint64_t envelope_ps = 0;  // with the headroom, rounded up
   bool fitted = false;         // its column varied independently of the others over the points
   bool calibrated = false;     // fitted, and priced above 0
+  /// Its stage-1 figure where the single check raised it (fitted_ps is then the raised figure).
+  std::optional<double> raised_from_ps;
   std::string note;            // why not: constant, collinear, zero-priced
   /// The range it covered: its column per point (the run's sum) and per chunk (each chunk's own column, a per-dispatch
   /// one times the chunk's recorded count: a mixed run's extremes, not its average).
@@ -176,6 +190,9 @@ struct BracketReading {
   RunGranularity granularity = RunGranularity::Node;
   std::size_t ks = 0;      // distinct K values (at least 2 to read one)
   double intercept_ns = 0;
+  double se_ns = -1;       // its least-squares standard error (-1: not read)
+  bool qualified = false;  // se_ns under a quarter of the empty bracket's median: a reading of B
+  std::string why;         // why not read or not qualified
 };
 
 /// Which form of the single check proved a pass over the sweep's `single` (PassCut::single): a K = 1 run recording one
@@ -203,30 +220,76 @@ struct CostCalibration {
   /// Per pass over the sweep, the form of the single check that proved `single` there (OneDispatchRun where it holds
   /// both). A pass with None keeps the fixed and per-dispatch terms Provisional, named.
   std::map<std::uint32_t, SingleForm> single_forms;
+  /// The final row's summed charged estimate over the summed targets of the run points (evidence of fit quality, not
+  /// of safety: above 1.5 the lines print "loose").
+  double slack = 0;
 };
 
 /// Pure: fits the points as the header says. CPU-testable.
 CostCalibration calibrate_cost(std::span<const SweepPoint> points, const CalibrationSpec& spec);
 
-/// The envelope's linear program's result: the terms where Optimal; Infeasible only where a positive target lies on a
-/// row no column reaches (X >= 0, so nothing else is); Numerical where the solver failed on a feasible program (no
-/// pivot, the iteration limit, or an optimum that reads back short of a target), named apart from infeasibility.
+// ---- The plan check: synthetic recovery before a sweep meets a device -------------------------------------------
+//
+// A sweep's plan calibrates a term only if, given times made from a known true row through the fit's own run-sum
+// columns, the fit's FINAL row (after the headroom and the rounding) prices that term at or above its truth and within
+// a stated factor of it: once noise-free (exactly truth x (1 + headroom), rounded up; anything else is a defect or a
+// model mismatch), and once perturbed as a sitting is (each pass's work scaled independently by up to the between-pass
+// spread, the empty bracket off B by a nanosecond, every median in whole ns), over fixed seeds. A term under its truth
+// there is a finding whose cure is points that separate it, never a larger margin; such a term is not Calibrated by
+// that plan.
+
+/// How one synthetic sitting is made from a plan.
+struct SyntheticSitting {
+  std::map<std::string, double> truth_ps;  // per spec term, picoseconds a unit of its column (absent: 0)
+  std::uint64_t bracket_ns = 6000;         // B: each point's median carries it once a bracket
+  std::vector<double> pass_scale;          // per pass over the sweep, its work's factor (absent: 1)
+  std::int64_t empty_offset_ns = 0;        // the empty bracket's samples read B plus this
+  /// Each point's work further scaled by 1 + a uniform draw in [-point_noise, point_noise] (seeded by `seed`): the
+  /// scatter within a pass that a long growing shape's intercept magnifies.
+  double point_noise = 0;
+  std::uint32_t seed = 0;
+};
+
+/// One term's recovery: its truth, the final row's figure, and their ratio.
+struct TermRecovery {
+  std::string name;
+  double truth_ps = 0;
+  std::uint64_t final_ps = 0;
+  double ratio = 0;   // final / truth (0 where the truth is 0)
+  bool ok = false;    // final >= truth and final <= factor x truth (a 0 truth: final 0 too)
+};
+
+struct PlanRecovery {
+  CostCalibration fit;
+  std::vector<TermRecovery> terms;  // per spec term
+  bool ok = false;                  // the fit not refused, and every term ok
+  std::vector<std::string> lines;   // one per term, and the fit's refusal where there is one
+};
+
+/// The plan's points (as measure_point hands them; their samples are replaced) given the sitting's synthetic times:
+/// each point's median is llround((sum over spec terms of truth x its run-sum column) x its pass's scale / 1000 + B x
+/// brackets) ns over kTimingRepeats equal samples, its empty bracket B + empty_offset_ns; then calibrate_cost, and
+/// each term of the final row judged against its truth within `factor`.
+PlanRecovery plan_recovery(std::span<const SweepPoint> plan, const CalibrationSpec& spec, const SyntheticSitting& sitting,
+                           double factor);
+
+/// The envelope's linear program's result: an optimum (Fitted), or Failed with the reason named (no row found, a
+/// negative input, an input beyond the admitted range). The final row the caller builds from it is still checked
+/// exactly against every point (calibrate_cost does, in integers): the independent guard.
 struct EnvelopeSolution {
-  enum class Status : std::uint8_t { Optimal, Infeasible, Numerical };
-  Status status = Status::Optimal;
-  std::vector<double> terms;  // per column, unscaled (Optimal)
-  std::string why;            // what failed (otherwise)
-  explicit operator bool() const { return status == Status::Optimal; }
+  enum class Status : std::uint8_t { Fitted, Failed };
+  Status status = Status::Fitted;
+  std::vector<double> terms;  // per column, row.num[i] / row.den to a double's precision (Fitted; display only)
+  ExactRow row;               // the optimum, exactly (Fitted)
+  std::string why;            // what failed (Failed)
+  explicit operator bool() const { return status == Status::Fitted; }
 };
 
 /// The envelope's linear program alone (exposed for its tests): minimise the summed estimate of the first
 /// `objective_rows` rows of X c (every row by default; the rest constrain only) subject to X c >= t and c >= 0, X given
-/// row-major (rows x columns, every entry >= 0). Columns are scaled to their largest entry. A dense simplex on the
-/// dual (Bland's rule, rows divided by their own targets) puts every positive entry of the entering column into the
-/// ratio test and never steps by a limiting pivot too small to trust; its final basis is returned only once certified
-/// (the vertex feasible, its multipliers >= 0, no gap between the two objectives). Where the simplex fails or its
-/// basis is not certified, every vertex is enumerated where their count is affordable (2e6); otherwise Numerical.
-EnvelopeSolution envelope_lp(const std::vector<std::vector<double>>& X, const std::vector<double>& t,
+/// row-major (rows x columns; every entry and target a whole number in the admitted 0 to 2^53, a negative one Failed by
+/// name). Solved exactly on its dual (exact_lp.h), its optimum certified.
+EnvelopeSolution envelope_lp(const std::vector<std::vector<std::int64_t>>& X, const std::vector<std::int64_t>& t,
                              std::size_t objective_rows = SIZE_MAX);
 
 }  // namespace palladion::graph::check

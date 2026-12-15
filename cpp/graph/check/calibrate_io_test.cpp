@@ -1,0 +1,429 @@
+// A sitting's artifact (palladion/graph/check/calibrate_io.h) on the CPU: written to a file, it reads back to the same
+// SweepPoints, bit for bit, and its refit (refit_calibration through the filter's specs, calibrate_filter_fit.h) to the
+// sitting's CostCalibration, for a Calibrated fit and a refused one; a rebuilt spec that is not the recorded one and an
+// ineligible point are refused by name; an artifact that is incomplete, foreign or self-contradicting does not read.
+#include "palladion/graph/check/calibrate_io.h"
+
+#include <gtest/gtest.h>
+
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <bit>
+#include <csignal>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <functional>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <tuple>
+#include <vector>
+
+#include "calibrate_filter_fit.h"
+
+namespace palladion::graph::check {
+namespace {
+
+constexpr std::uint64_t kB = 6'000;  // ns
+// ps a unit: every chunk's pixels a multiple of 20, so every median is whole nanoseconds.
+constexpr double kFixed = 4'000'000, kTaps = 50, kTexels = 250;
+
+std::uint64_t taps_of(std::uint32_t r) { return (2 * std::uint64_t(r) + 1) * (2 * std::uint64_t(r) + 1) + 1; }
+
+/// A point of the filter's sweep: K equal chunks of width x rows at `radius`, exact against the truth plus kB.
+SweepPoint filter_point(const std::string& shape, bool growing, std::uint32_t width, std::uint32_t rows,
+                        std::uint32_t radius, std::uint32_t k, std::uint32_t pass) {
+  SweepPoint p;
+  p.shape = shape;
+  p.growing = growing;
+  p.chunks = k;
+  p.pass = pass;
+  p.eligible = true;
+  p.device_class = gpu::DeviceClass::AppleTile;
+  p.device = "apple_tile hardware, validation off";
+  p.executor = "hardware";
+  p.timestamps = true;
+  p.per_dispatch_columns = {"fixed"};
+  p.declared_dispatches = 1;
+  const std::uint64_t px = std::uint64_t(width) * rows;
+  const std::vector<std::uint64_t> c{1, rows, taps_of(radius) * px, px};
+  p.chunk_columns.assign(k, c);
+  p.chunk_dispatches.assign(k, 1);
+  p.extent = std::uint64_t(k) * rows;
+  p.chunk_units = rows;
+  p.columns = {{"fixed", k}, {"unit", k * c[1]}, {"taps", k * c[2]}, {"texels", k * c[3]}};
+  const double ps = k * (kFixed + kTaps * double(c[2]) + kTexels * double(c[3]));
+  p.estimate_ps = std::uint64_t(ps);
+  const std::uint64_t ns = std::uint64_t(std::llround(ps / 1000.0)) + kB;
+  for (std::uint32_t i = 0; i < kTimingRepeats; ++i) p.samples_ns.push_back(ns + (i % 3));
+  p.median_ps = median_of_ns(p.samples_ns);
+  p.empty_samples_ns.assign(kTimingRepeats, kB);
+  p.empty_median_ps = median_of_ns(p.empty_samples_ns);
+  return p;
+}
+
+/// The sweep calibrate_filter.h measures (CalibrateFilterConfig's defaults), 108 points over two passes.
+std::vector<SweepPoint> filter_sweep() {
+  std::vector<SweepPoint> out;
+  for (std::uint32_t pass = 0; pass < 2; ++pass)
+    for (std::uint32_t r : {1u, 2u, 4u}) {
+      for (const auto [w, rows] : {std::pair{80u, 2u}, {1920u, 16u}, {2560u, 8u}})
+        for (std::uint32_t k : {1u, 4u, 12u, 36u})
+          out.push_back(filter_point("grow." + std::to_string(w) + "x" + std::to_string(rows) + ".r" + std::to_string(r),
+                                     true, w, rows, r, k, pass));
+      for (const auto [w, h] : {std::pair{2560u, 1440u}, {3840u, 2160u}})
+        for (std::uint32_t k : {4u, 12u, 36u})
+          out.push_back(filter_point("split." + std::to_string(w) + "x" + std::to_string(h) + ".r" + std::to_string(r),
+                                     false, w, h / k, r, k, pass));
+    }
+  return out;
+}
+
+auto fields(const SweepPoint& p) {
+  return std::tie(p.shape, p.growing, p.granularity, p.extent, p.chunk_units, p.chunks, p.pass, p.columns,
+                  p.per_dispatch_columns, p.chunk_dispatches, p.declared_dispatches, p.chunk_columns, p.brackets,
+                  p.estimate_ps, p.calibrated, p.samples_ns, p.median_ps, p.empty_samples_ns, p.empty_median_ps, p.eligible,
+                  p.device_class, p.device, p.refusal, p.executor, p.validated, p.timestamps);
+}
+
+void expect_same_points(const std::vector<SweepPoint>& a, const std::vector<SweepPoint>& b) {
+  ASSERT_EQ(a.size(), b.size());
+  for (std::size_t i = 0; i < a.size(); ++i) EXPECT_TRUE(fields(a[i]) == fields(b[i])) << "point " << i << " differs";
+}
+
+bool same_double(double a, double b) { return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b); }
+
+void expect_same_fit(const CostCalibration& a, const CostCalibration& b) {
+  ASSERT_EQ(a.fit.size(), b.fit.size());
+  for (std::size_t i = 0; i < a.fit.size(); ++i) {
+    const TermFit &x = a.fit[i], &y = b.fit[i];
+    EXPECT_TRUE(x.name == y.name && same_double(x.fitted_ps, y.fitted_ps) && x.envelope_ps == y.envelope_ps &&
+                x.fitted == y.fitted && x.calibrated == y.calibrated && x.raised_from_ps.has_value() == y.raised_from_ps.has_value() &&
+                (!x.raised_from_ps || same_double(*x.raised_from_ps, *y.raised_from_ps)) && x.note == y.note &&
+                x.run_min == y.run_min && x.run_max == y.run_max && same_double(x.chunk_min, y.chunk_min) &&
+                same_double(x.chunk_max, y.chunk_max))
+        << "term " << x.name;
+  }
+  EXPECT_EQ(a.envelope, b.envelope);
+  EXPECT_EQ(a.points, b.points);
+  EXPECT_EQ(a.varied, b.varied);
+  EXPECT_EQ(a.passes, b.passes);
+  EXPECT_EQ(a.run_id, b.run_id);
+  EXPECT_EQ(a.provenance, b.provenance);
+  EXPECT_EQ(a.refusal, b.refusal);
+  EXPECT_EQ(a.refused, b.refused);
+  EXPECT_EQ(a.lines, b.lines);
+  EXPECT_EQ(a.bracket_ns, b.bracket_ns);
+  EXPECT_EQ(a.bracket_source, b.bracket_source);
+  EXPECT_EQ(a.empty_median_ns, b.empty_median_ns);
+  ASSERT_EQ(a.intercepts.size(), b.intercepts.size());
+  for (std::size_t i = 0; i < a.intercepts.size(); ++i) {
+    const BracketReading &x = a.intercepts[i], &y = b.intercepts[i];
+    EXPECT_TRUE(x.shape == y.shape && x.pass == y.pass && x.granularity == y.granularity && x.ks == y.ks &&
+                same_double(x.intercept_ns, y.intercept_ns) && same_double(x.se_ns, y.se_ns) && x.qualified == y.qualified &&
+                x.why == y.why)
+        << "reading " << i;
+  }
+  EXPECT_EQ(a.single_forms, b.single_forms);
+  EXPECT_TRUE(same_double(a.slack, b.slack));
+}
+
+constexpr const char* kRun = "gate-run 7";  // a space: escaped
+
+/// A file of this test's own, removed at its end.
+struct TempFile {
+  explicit TempFile(const std::string& tag = "artifact")
+      : path((std::filesystem::temp_directory_path() /
+              ("pld-calibrate-io-" + std::to_string(::getpid()) + "-" +
+               ::testing::UnitTest::GetInstance()->current_test_info()->name() + "-" + tag + ".txt"))
+                 .string()) {}
+  TempFile(const TempFile&) = delete;
+  TempFile& operator=(const TempFile&) = delete;
+  ~TempFile() { std::remove(path.c_str()); }
+  std::string path;
+};
+
+CalibrationArtifact written_and_read(const std::vector<SweepPoint>& points) {
+  const TempFile f;
+  std::string error;
+  const std::vector<NamedSpec> specs = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
+  EXPECT_TRUE(write_calibration_artifact(f.path, specs, points, &error)) << error;
+  const std::optional<CalibrationArtifact> a = read_calibration_artifact(f.path, &error);
+  if (!a) {
+    ADD_FAILURE() << error;
+    return {};
+  }
+  return *a;
+}
+
+/// The artifact written and read back holds the same specs and points, and its refit is the sitting's fit.
+void round_trip(const std::vector<SweepPoint>& points) {
+  const CalibrationArtifact a = written_and_read(points);
+  EXPECT_EQ(a.run_id, kRun);
+  EXPECT_EQ(a.device_class, gpu::DeviceClass::AppleTile);
+  const std::vector<NamedSpec> specs = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
+  ASSERT_EQ(a.specs.size(), specs.size());
+  for (std::size_t i = 0; i < specs.size(); ++i) {
+    EXPECT_EQ(a.specs[i].name, specs[i].name);
+    EXPECT_EQ(calibration_spec_mismatch(a.specs[i].spec, specs[i].spec), "");
+  }
+  expect_same_points(points, a.points);
+  EXPECT_EQ(format_calibration_artifact(a.specs, a.points), format_calibration_artifact(specs, points));
+  const auto sitting = fit_filter_points(points, kRun, gpu::DeviceClass::AppleTile);
+  const auto refit = refit_filter_artifact(a);
+  ASSERT_EQ(sitting.size(), refit.size());
+  for (std::size_t i = 0; i < sitting.size(); ++i) {
+    EXPECT_EQ(sitting[i].first, refit[i].first);
+    expect_same_fit(sitting[i].second, refit[i].second);
+  }
+}
+
+TEST(CalibrateIo, ACalibratedSittingsArtifactRefitsToTheSameCalibration) {
+  const std::vector<SweepPoint> points = filter_sweep();
+  ASSERT_EQ(points.size(), 108u);
+  const auto fits = fit_filter_points(points, kRun, gpu::DeviceClass::AppleTile);
+  ASSERT_EQ(fits.front().first, "fixed+taps+texels");
+  ASSERT_EQ(fits.front().second.provenance, Cost::Provenance::Calibrated) << fits.front().second.refusal;
+  round_trip(points);
+}
+
+TEST(CalibrateIo, ARefusedSittingsArtifactRefitsToTheSameRefusal) {
+  std::vector<SweepPoint> points = filter_sweep();
+  points[5].refusal = "grow K=4: execution 0: submission 0 makes 13 commits";
+  points[5].median_ps.reset();
+  points[5].empty_median_ps.reset();
+  points[5].samples_ns.clear();
+  points[5].empty_samples_ns.clear();
+  const auto fits = fit_filter_points(points, kRun, gpu::DeviceClass::AppleTile);
+  ASSERT_TRUE(fits.front().second.refused);
+  round_trip(points);
+}
+
+// A validated (or trace) point is recorded as measured, ineligible; its refit is refused by calibrate_cost, by name.
+TEST(CalibrateIo, AnIneligiblePointsArtifactIsRefusedByName) {
+  std::vector<SweepPoint> points = filter_sweep();
+  points[3].eligible = false;
+  points[3].validated = true;
+  points[3].device = "apple_tile hardware, validation=on; 100% x:y\nz";  // every escaped byte
+  points[7].eligible = false;
+  points[7].executor = "trace";
+  round_trip(points);
+  const CalibrationArtifact a = written_and_read(points);
+  for (const auto& [name, c] : refit_filter_artifact(a)) {
+    EXPECT_TRUE(c.refused) << name;
+    EXPECT_EQ(c.provenance, Cost::Provenance::Provisional) << name;
+    EXPECT_NE(c.refusal.find("ineligible timings (apple_tile hardware, validation=on"), std::string::npos) << c.refusal;
+  }
+  // An artifact whose point says it is eligible beside facts that say otherwise does not read.
+  points[3].eligible = true;
+  std::string error;
+  EXPECT_FALSE(parse_calibration_artifact(
+      format_calibration_artifact(calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile), points), &error));
+  EXPECT_NE(error.find("says it is eligible, but was measured on 'hardware', validated"), std::string::npos) << error;
+}
+
+// A spec rebuilt otherwise than recorded (here other terms, a lane's spec function changed since the sitting) is
+// refused by name, and nothing is fitted.
+TEST(CalibrateIo, ASpecThatIsNotTheRecordedOneIsRefusedByName) {
+  const CalibrationArtifact a = written_and_read(filter_sweep());
+  ASSERT_EQ(a.specs.size(), 2u);
+  CalibrationSpec rebuilt = a.specs.front().spec;
+  rebuilt.terms = {"fixed", "texels"};
+  rebuilt.headroom = 0.2;
+  const CostCalibration c = refit_calibration(a, "fixed+taps+texels", rebuilt);
+  EXPECT_TRUE(c.refused);
+  EXPECT_EQ(c.provenance, Cost::Provenance::Provisional);
+  EXPECT_NE(c.refusal.find("refit refused: the spec fixed+taps+texels rebuilt for run gate-run 7 is not the recorded one "
+                           "(terms recorded fixed,taps,texels, rebuilt fixed,texels; headroom recorded"),
+            std::string::npos)
+      << c.refusal;
+  EXPECT_NE(refit_calibration(a, "fixed+taps+texels+bands", rebuilt).refusal.find("no spec named fixed+taps+texels+bands"),
+            std::string::npos);
+  EXPECT_NE(refit_calibration(a, rebuilt).refusal.find("records 2 specs"), std::string::npos);
+  // The single-spec form, as a lane with one spec writes and refits it.
+  const TempFile f;
+  ASSERT_TRUE(write_calibration_artifact(f.path, a.specs.back().spec, a.points));
+  const std::optional<CalibrationArtifact> one = read_calibration_artifact(f.path);
+  ASSERT_TRUE(one);
+  EXPECT_EQ(one->specs.front().name, "fit");
+  expect_same_fit(refit_calibration(*one, a.specs.back().spec), calibrate_cost(a.points, a.specs.back().spec));
+}
+
+// An artifact handed to refit_calibration directly, its points changed after it was read (a point marked eligible
+// though validated, trace, or without timestamps), is refused by name as the reader refuses it.
+TEST(CalibrateIo, RefitRefusesAPointWhoseFactsContradictItsEligibility) {
+  CalibrationArtifact a = written_and_read(filter_sweep());
+  ASSERT_EQ(a.specs.size(), 2u);
+  ASSERT_EQ(refit_calibration(a, a.specs[0].name, a.specs[0].spec).provenance, Cost::Provenance::Calibrated);
+  for (const auto& change : std::vector<std::function<void(SweepPoint&)>>{
+           [](SweepPoint& p) { p.validated = true; }, [](SweepPoint& p) { p.executor = "trace"; },
+           [](SweepPoint& p) { p.timestamps = false; }}) {
+    CalibrationArtifact m = a;
+    change(m.points[3]);
+    const CostCalibration c = refit_calibration(m, m.specs[0].name, m.specs[0].spec);
+    EXPECT_TRUE(c.refused);
+    EXPECT_EQ(c.provenance, Cost::Provenance::Provisional);
+    EXPECT_NE(c.refusal.find("refit refused: point 3 (grow.80x2.r1) says it is eligible, but was measured on"), std::string::npos)
+        << c.refusal;
+  }
+}
+
+// The filter's refit refuses an artifact that names no device class (its specs would check no point's class).
+TEST(CalibrateIo, TheFilterRefitRefusesAnArtifactWithNoClass) {
+  const TempFile f;
+  const std::vector<SweepPoint> points = filter_sweep();
+  ASSERT_TRUE(write_calibration_artifact(f.path, calibrate_filter_specs(kRun, std::nullopt), points));
+  const std::optional<CalibrationArtifact> a = read_calibration_artifact(f.path);
+  ASSERT_TRUE(a);
+  const auto fits = refit_filter_artifact(*a);
+  ASSERT_EQ(fits.size(), 2u);
+  for (const auto& [name, c] : fits) {
+    EXPECT_TRUE(c.refused) << name;
+    EXPECT_NE(c.refusal.find("refit refused: the artifact names no device class"), std::string::npos) << c.refusal;
+  }
+}
+
+// The recorded fits and the rebuilt ones match one to one: a recorded fit this build no longer fits, or one recorded
+// twice, is refused by name (so graph-calibrate-refit exits 1).
+TEST(CalibrateIo, TheFilterRefitMatchesItsFitsOneToOne) {
+  const TempFile f;
+  const std::vector<SweepPoint> points = filter_sweep();
+  std::vector<NamedSpec> specs = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
+  specs.push_back({"fixed+taps+unit", specs[0].spec});
+  ASSERT_TRUE(write_calibration_artifact(f.path, specs, points));
+  std::optional<CalibrationArtifact> a = read_calibration_artifact(f.path);
+  ASSERT_TRUE(a);
+  auto fits = refit_filter_artifact(*a);
+  ASSERT_EQ(fits.size(), 3u);
+  EXPECT_EQ(fits[2].first, "fixed+taps+unit");
+  EXPECT_NE(fits[2].second.refusal.find("refit refused: the recorded fit fixed+taps+unit is not one this build fits"),
+            std::string::npos)
+      << fits[2].second.refusal;
+  specs.back() = specs[0];
+  ASSERT_TRUE(write_calibration_artifact(f.path, specs, points));
+  a = read_calibration_artifact(f.path);
+  ASSERT_TRUE(a);
+  fits = refit_filter_artifact(*a);
+  ASSERT_GE(fits.size(), 1u);
+  EXPECT_NE(fits[0].second.refusal.find("refit refused: the fit fixed+taps+texels is recorded 2 times"), std::string::npos)
+      << fits[0].second.refusal;
+}
+
+// A write that fails is sticky: no later point is written and the end line never is, so a short artifact never reads
+// as complete. (The failure: the process's file size limit, lifted again before the next point.)
+TEST(CalibrateIo, AFailedWriteLeavesTheArtifactIncomplete) {
+  const TempFile f;
+  const std::vector<SweepPoint> points = filter_sweep();
+  CalibrationArtifactWriter w;
+  ASSERT_TRUE(w.open(f.path, calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile)));
+  ASSERT_TRUE(w.add(points[0]));
+  rlimit was{};
+  ASSERT_EQ(::getrlimit(RLIMIT_FSIZE, &was), 0);
+  const auto old = std::signal(SIGXFSZ, SIG_IGN);
+  rlimit small = was;
+  small.rlim_cur = 1024;
+  ASSERT_EQ(::setrlimit(RLIMIT_FSIZE, &small), 0);
+  std::string e;
+  const bool written = w.add(points[1], &e);
+  ASSERT_EQ(::setrlimit(RLIMIT_FSIZE, &was), 0);
+  std::signal(SIGXFSZ, old);
+  EXPECT_FALSE(written);
+  EXPECT_FALSE(w.add(points[2], &e));
+  EXPECT_NE(e.find("an earlier write failed"), std::string::npos) << e;
+  EXPECT_FALSE(w.close(&e));
+  EXPECT_FALSE(read_calibration_artifact(f.path));
+  // An open that is refused opens nothing, so the failure stays the writer's answer.
+  EXPECT_FALSE(w.open(f.path + ".missing/artifact.txt", calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile), &e));
+  EXPECT_TRUE(w.failed());
+  // The failure was that artifact's: the same writer opened on a new one writes it whole.
+  const TempFile g;
+  ASSERT_TRUE(w.open(g.path, calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile), &e)) << e;
+  EXPECT_FALSE(w.failed());
+  for (const SweepPoint& p : points) ASSERT_TRUE(w.add(p, &e)) << e;
+  ASSERT_TRUE(w.close(&e)) << e;
+  EXPECT_TRUE(read_calibration_artifact(g.path));
+}
+
+// Every field a point can carry, at values the filter's sweep never shows: a Pass-granularity mixed run, two
+// per-dispatch columns, several brackets, no device class, empty lists.
+TEST(CalibrateIo, EveryFieldOfAPointReadsBack) {
+  SweepPoint p = filter_point("mixed=run, odd:name;", false, 64, 4, 2, 3, 1);
+  p.granularity = RunGranularity::Pass;
+  p.chunk_units = 0;
+  p.per_dispatch_columns = {"fixed", "bands"};
+  p.columns.push_back({"bands", 9});
+  p.chunk_dispatches = {1, 2, 3};
+  p.declared_dispatches = 3;
+  p.brackets = 2;
+  p.calibrated = true;
+  p.device_class.reset();
+  p.device = "";
+  SweepPoint q;
+  q.refusal = "not measured";
+  q.executor = "translated";
+  round_trip({p, q, filter_point("grow.80x2.r1", true, 80, 2, 1, 1, 0)});
+}
+
+// graph-calibrate-refit, the command a refit runs: its output is the sitting's fit lines; a spec that is not this
+// build's exits 1, an artifact that does not read 2.
+TEST(CalibrateIo, TheRefitCommandPrintsTheSittingsFit) {
+  const std::vector<SweepPoint> points = filter_sweep();
+  const TempFile f, out("out");
+  ASSERT_TRUE(write_calibration_artifact(f.path, calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile), points));
+  ::testing::internal::CaptureStdout();
+  fit_filter_points(points, kRun, gpu::DeviceClass::AppleTile);
+  const std::string sitting = ::testing::internal::GetCapturedStdout();
+  const auto refit = [&](const std::string& artifact) {
+    const int rc = std::system(("'" PLD_GRAPH_CALIBRATE_REFIT "' '" + artifact + "' > '" + out.path + "' 2>&1").c_str());
+    std::ifstream in(out.path);
+    std::ostringstream text;
+    text << in.rdbuf();
+    return std::pair{WIFEXITED(rc) ? WEXITSTATUS(rc) : -1, text.str()};
+  };
+  const auto [rc, text] = refit(f.path);
+  EXPECT_EQ(rc, 0) << text;
+  EXPECT_EQ(text, "calibrate-filter refit run=gate-run 7 class=apple_tile points=108 specs=2\n" + sitting);
+  std::vector<NamedSpec> other = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
+  other[1].spec.terms = {"fixed", "texels"};
+  ASSERT_TRUE(write_calibration_artifact(f.path, other, points));
+  const auto [rc1, text1] = refit(f.path);
+  EXPECT_EQ(rc1, 1) << text1;
+  EXPECT_NE(text1.find("calibrate-filter fit=fixed+taps calibrate gate-run 7: refit refused: the spec fixed+taps rebuilt "
+                       "for run gate-run 7 is not the recorded one (terms recorded fixed,texels, rebuilt fixed,taps)"),
+            std::string::npos)
+      << text1;
+  std::ofstream(f.path) << "palladion-calibration-artifact 1\n";
+  const auto [rc2, text2] = refit(f.path);
+  EXPECT_EQ(rc2, 2) << text2;
+  EXPECT_NE(text2.find("no end line after 0 points"), std::string::npos) << text2;
+}
+
+TEST(CalibrateIo, AnIncompleteForeignOrAlteredArtifactDoesNotRead) {
+  const std::string text = format_calibration_artifact(calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile), filter_sweep());
+  std::string error;
+  const auto refused = [&](const std::string& t, const std::string& says) {
+    EXPECT_FALSE(parse_calibration_artifact(t, &error)) << says;
+    EXPECT_NE(error.find(says), std::string::npos) << error;
+  };
+  refused(text.substr(0, text.rfind("end points=")), "no end line after 108 points");
+  refused("palladion-calibration-artifact 2\n", "not a version-1 calibration artifact");
+  std::string t = text;
+  t.replace(t.find(" refusal="), 9, " colour=red refusal=");
+  refused(t, "an unknown field colour");
+  t = text;
+  t.replace(t.find(" brackets=1"), 11, "");
+  refused(t, "no field brackets");
+  t = text;
+  t.replace(t.find("dispatches=1 headroom"), 12, "dispatches=2");
+  refused(t, "the spec fixed+taps+texels's hash is not its fields'");
+  t = text;
+  t.replace(t.find("point index=4 run_id=gate-run%207"), 33, "point index=4 run_id=gate-run%208");
+  refused(t, "point 4 (grow.1920x16.r1) was measured in run 'gate-run 8', not the artifact's 'gate-run 7'");
+}
+
+}  // namespace
+}  // namespace palladion::graph::check

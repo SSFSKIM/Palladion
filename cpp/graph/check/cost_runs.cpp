@@ -197,6 +197,8 @@ TEST(GraphCost, CalibrateFilter) {
     ASSERT_TRUE(base) << e;
     CalibrateFilterConfig cfg;
     if (const char* id = std::getenv("PALLADION_GATE_RUN_ID"); id && *id) cfg.run_id = id;
+    if (const char* dir = std::getenv("PALLADION_GPU_ARTIFACTS"); dir && *dir)
+      cfg.points_file = std::string(dir) + "/calibrate-filter-points.txt";
     std::printf("calibrate-filter device executor=%s %s\n", testkit::executor().c_str(), testkit::validationTag(*d).c_str());
     const CalibrateFilterResult r = calibrate_filter_arm(*base, cfg);
     EXPECT_EQ(r.points.size(), std::size_t(cfg.passes) * cfg.radii.size() *
