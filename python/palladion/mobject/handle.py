@@ -475,6 +475,15 @@ class Mobject(Placement, StyleMixin):
         return live(self)
 
     @property
+    def base(self):
+        """This handle's geometry before the timeline, read as meant (C3 V3): `mob.base.get_left()`
+        answers what the plain read does, and is never named as a read the timeline may have moved
+        (`plain_reads`, `PLAIN_READ_IS_BASE`). Reads only."""
+        from .plain_reads import Base
+
+        return Base(self)
+
+    @property
     def always(self):
         """Manim's continuous anchoring: `a.always.next_to(b, UP)` is `a.next_to(b.live, UP)`."""
         from .animate import Always

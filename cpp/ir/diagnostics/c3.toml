@@ -188,3 +188,8 @@ fix = "Keep the traced point within float32's range, about 3.4e38 units in magni
 severity = "error"
 summary = "A function curve (ParametricCurve) is drawn, or taken by a bake, with a partial trim while a warp clip, active or held, replaces its points: its trim is measured on the curve's parameter, which this evaluator does not keep through a warp. The message names the frame or the bake, the node and the instant."
 fix = "Warp and reveal a path made of the plot's points instead, whose curves are Manim's: VMobject().add_subpath(plot.points).match_style(plot). A partial trim under a warp is measured on the curve's parameter, which this evaluator does not yet keep through a warp."
+
+[PLAIN_READ_IS_BASE]
+severity = "warning"
+summary = "A plain geometry read (get_left(), width, next_to(mob), ...) of a handle answered where it is before the timeline, and an animation the script made before the read moves it: Manim reads it where it stands after that play when the read comes after it, so the number may not be the one meant. The read builds; the warning names it."
+fix = "Write mob.live.<read>() for where it is as the timeline plays, or mob.base.<read>() for where it is before the timeline; the message names the read, the animation and where it moves the handle."

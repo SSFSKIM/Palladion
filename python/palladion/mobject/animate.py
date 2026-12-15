@@ -61,6 +61,7 @@ from palladion.timeline.animation import Animation, Change, _length
 from .frame import add, affine_vector
 from . import constant_points as CP
 from . import manim_math as mm
+from . import plain_reads
 from . import stepping as _stepping
 from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward
 from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color
@@ -106,6 +107,7 @@ class AnimationBuilder(Animation):
     def __init__(self, mobject):
         super().__init__(mobject)
         self._views = _Views(captured=True, builder=self)
+        self._made = next(plain_reads.SEQ)  # when the script made it, against its plain reads (`plain_reads`)
         self._calls: list[tuple] = []  # every method of the chain, (name, args, kwargs)
         self._layout_calls: list[tuple] = []  # those a layout container makes a key pose of
         self._sealed = False  # animation arguments come once, before the first method
