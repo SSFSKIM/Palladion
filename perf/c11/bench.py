@@ -11,8 +11,9 @@ import delivery
 import executor
 import evidence
 import history
+import quality
 import revision
-from pressure import pressure
+from pressure import pressure, replication, transfer
 
 DESIGN = Path(__file__).resolve().parents[2] / "docs/doperpowers/specs/2026-12-11-below-package-design.md"
 
@@ -93,9 +94,24 @@ def main():
     report.add_argument("directory", type=Path)
     report.add_argument("--strict", action="store_true", help="exit 1 for gaps in the frozen plan")
     commands.add_parser("baseline", help="read C1 historical controls")
+    commands.add_parser("replay-audit", help="test GPU and resolution proxies on C1's second replay")
+    clips = commands.add_parser("quality", help="read K9's hardware encode-check and K4 scene comparisons")
+    clips.add_argument("directory", type=Path)
+    clips.add_argument("--host", choices=("mac", "l4"), required=True)
+    clip = commands.add_parser("quality-clip", help="reduce one time-aligned K4 YUV record without a new verdict")
+    clip.add_argument("report", type=Path)
+    clip.add_argument("--option", type=Path, help="active preset, encoder settings and artifact digests")
+    coverage = commands.add_parser("coverage", help="audit preview work actually done before and during encode")
+    coverage.add_argument("directory", type=Path)
+    coverage.add_argument("--host", choices=("mac", "l4"), required=True)
     counts = commands.add_parser("pressure", help="N4 counts from a completed gate run; never throughput")
     counts.add_argument("directory", type=Path)
     counts.add_argument("--host", choices=("mac", "l4"), required=True)
+    paired = commands.add_parser("transfer", help="match accepted 320 and 4K W-3d demands")
+    paired.add_argument("forecast", type=Path)
+    paired.add_argument("capacity", type=Path)
+    later = commands.add_parser("replication", help="check transfer errors on later W-3d positions")
+    later.add_argument("--policy", type=Path, help="also verify the later counts against the original gate")
     links = commands.add_parser("slice", help="inspect a legacy N1 seed distribution")
     links.add_argument("directory", type=Path)
     links.add_argument("workload")
@@ -108,11 +124,13 @@ def main():
     pilot.add_argument("host", choices=("mini", "palladion-l4"))
     pilot.add_argument("workload", choices=revision.EDITS)
     pilot.add_argument("preset", choices=revision.PRESETS)
+    pilot.add_argument("--verified-original", action="store_true", help="include a final direct file through verification")
     collect = commands.add_parser("revision-collect", help="pair verified gate artifacts after a quiet sitting")
     collect.add_argument("directory", type=Path)
     collect.add_argument("out", type=Path)
     collect.add_argument("--summary", type=Path, required=True)
     collect.add_argument("--checked", type=Path, required=True)
+    collect.add_argument("--check-summary", type=Path, required=True, help="completed validation gate summary")
     collect.add_argument("--quiet-run", required=True, help="attest exclusive use for this timed gate run ID")
     args = p.parse_args()
     try:
@@ -129,13 +147,16 @@ def main():
                 f.write("\n")
         elif args.command == "verify-file":
             result = delivery.verify(args.directory)
+            result.pop("timeline")
         elif args.command == "revision-spec":
-            result = revision.spec(args.host, args.workload, args.preset)
+            result = revision.spec(args.host, args.workload, args.preset, verified=args.verified_original)
         elif args.command == "revision-collect":
             plan = parse((args.directory / "plan.json").read_text())
             rows = parse((args.directory / "pending.json").read_text())
             gate = parse(args.summary.read_text())
             validated = parse(args.checked.read_text())
+            executor.check_gate(parse(args.check_summary.read_text()), "c11-revision-check",
+                                validated["host"], validated["commit"], validated["run_id"])
             executor.attest(rows, gate, args.quiet_run)
             evidence.require(validated["parity"] is True and validated["validation"] is True and
                              validated["run_id"] and validated["run_id"] != gate["run_id"], "need validated control")
@@ -151,8 +172,23 @@ def main():
         elif args.command == "report":
             result = _report(args.directory)
             status = int(args.strict and bool(result["gaps"]))
+        elif args.command == "replay-audit":
+            result = history.replay_audit()
+        elif args.command == "quality":
+            result = quality.quality(args.directory, args.host)
+        elif args.command == "quality-clip":
+            raw = args.report.read_bytes()
+            option = parse(args.option.read_text()) if args.option else None
+            evidence.require(not args.option or isinstance(option, dict), "expected an option object")
+            result = quality.identify(quality.reduce_clip(parse(raw)), raw, option)
+        elif args.command == "coverage":
+            result = delivery.coverage(args.directory, args.host)
         elif args.command == "pressure":
             result = pressure(args.directory, args.host)
+        elif args.command == "replication":
+            result = replication(args.policy)
+        elif args.command == "transfer":
+            result = transfer(args.forecast, args.capacity)
         elif args.command == "slice":
             result = slice_rows(args.directory, args.workload, args.steps, args.arms, args.seeds)
         else:

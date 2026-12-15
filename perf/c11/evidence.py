@@ -6,10 +6,16 @@ import re
 from collections import defaultdict
 from statistics import median
 
+if __package__:
+    from . import interaction
+else:
+    import interaction
+
 PLAN = "palladion.c11.plan/1"
 OBS = "palladion.c11.observation/1"
 REPORT = "palladion.c11.report/1"
 SHA = r"[0-9a-f]{64}"
+DELIVERY_ENDPOINTS = ("file", "sheet", "pick", "master")
 
 
 def require(test, message):
@@ -47,12 +53,14 @@ def _cases(cases):
         require(c["suite"] in ("mechanism", "representative", "adversarial", "revision", "production"),
                 "unknown suite")
         require(c["method"] in ("wall", "whole-node", "bracket", "slope"), "unknown method")
-        if c["endpoint"] in ("file", "sheet", "pick", "master") or c["suite"] in ("revision", "production"):
+        if c["endpoint"] in DELIVERY_ENDPOINTS or c["suite"] in ("revision", "production"):
             require(c["method"] == "wall", "delivery requires wall time")
         require(all(_positive(c[k]) for k in ("frames", "steps")), "invalid workload counts")
         require(_positive(c.get("budget_bytes")) or
                 (c.get("budget") == "engine-default" and "budget_bytes" not in c), "missing budget")
         require(len(c["extent"]) == 2 and all(map(_positive, c["extent"])), "invalid extent")
+        if "requests" in c:
+            interaction.schedule(c)
 
 
 def make_plan(spec):
@@ -83,6 +91,8 @@ def make_plan(spec):
                     for arm in (reversed(order) if rev else order):
                         jobs.append(dict(index=len(jobs), case=case, arm=arm, block=2*(i*reps + rep)+rev,
                                          seed=seed, repetition=rep, link_mode="lld-shuffled" if shuffled else "fixed"))
+                        if "requests" in case:
+                            jobs[-1]["trial_order"] = interaction.order(jobs[-1]["block"])
     return dict(format=PLAN, spec=spec, jobs=jobs)
 
 
@@ -93,6 +103,8 @@ def _check(row, job, pin):
     require(row["dirty"] is False, "dirty measurement")
     require(row["provenance"] in ("implementation", "spike harness"), "unknown producer")
     _text(row, "host boot sitting hold driver commit binary actual_route")
+    if "device" in row:
+        _text(row, "device")
     require(re.fullmatch(SHA, row["binary"]) and re.fullmatch(r"[0-9a-f]{40}", row["commit"]), "bad pin")
     if row["success"] is not True:
         return "job failed"
@@ -100,6 +112,8 @@ def _check(row, job, pin):
     _text(row, "parity_ref")
     case = job["case"]
     require(_positive(row["wall_ns"]), "invalid wall interval")
+    if case["cache"] == "cold-then-revise":
+        require(case["endpoint"] == "file" and _positive(row.get("first_ns")), "missing first-file interval")
     require(_positive(row["committed"]) and row["committed"] == case["frames"] and row["drained"] is True,
             "short or undrained output")
     if case["method"] == "wall":
@@ -114,6 +128,10 @@ def _check(row, job, pin):
         return "foreign load"
     if row["actual_route"] != job["arm"]:
         return "fallback to " + row["actual_route"]
+    cpu_only = (case["sink"] == "cpu-only" and case["method"] == "wall"
+                and case["endpoint"] not in DELIVERY_ENDPOINTS)
+    if not cpu_only and "device" not in row:
+        return "missing device"
     return None
 
 
@@ -125,10 +143,50 @@ def _metric(row):
     return row["wall_ns"] if method == "wall" else row["gpu_ns"]
 
 
+def _direct_encode(rows):
+    """The pilot's first, uncached files, not the edits or their cache-writing controls."""
+    frames = rows[0]["case"]["frames"]
+    rendered, reused, times = [], [], []
+    for r in rows:
+        original, _ = r["files"]
+        sources = original["sources"]
+        draws, repeats = sources.get("rendered", 0), sources.get("reused", 0)
+        require(original["cache"] is False and original["drained"] is True and original["readbacks"] == 0
+                and _positive(draws) and type(repeats) is int and repeats >= 0 and not sources.get("cached", 0)
+                and original["committed"] == frames == draws + repeats, "not a fresh direct encode")
+        rendered.append(draws)
+        reused.append(repeats)
+        times.append(r["first_ns"])
+    total = frames*len(rows)
+    result = dict(commit=rows[0]["commit"], takes=len(rows), elapsed_ns=times, rendered=rendered,
+                  reused=reused, committed=total, fps=total*1e9/sum(times))
+    first = rows[0]
+    if first["case"].get("verified_original"):
+        require([i for i, r in enumerate(rows) if "verified_original" in r] == [0],
+                "need one verified original")
+        probe = first["verified_original"]
+        require(probe["validation"] is False and probe["driver"] == first["driver"]
+                and probe["device"] == first["device"] and _positive(probe["file_ns"])
+                and _positive(probe["verified_ns"]) and probe["verified_ns"] >= probe["file_ns"],
+                "invalid verification probe")
+        # The container's hash and size may differ. The decoded pictures may not.
+        video = probe["video"]
+        same = ("device sink preset extent rate cache package_hash render_epoch preset_key readbacks "
+                "sources committed drained decoded_sha256 keys_sha256 codec").split()
+        require(all(video[k] == first["files"][0][k] for k in same)
+                and re.fullmatch(SHA, video["review_clip_sha256"]), "verified original changed")
+        result["verified_original"] = probe
+    return result
+
+
 def _stats(rows):
     counters = {}
+    if "requests" in rows[0]["case"]:
+        counters["interaction"] = interaction.summarize(rows)
     if all("first_ns" in r for r in rows):
         require(all(_positive(r["first_ns"]) for r in rows), "invalid first-file interval")
+        if rows[0]["case"]["cache"] == "cold-then-revise" and rows[0]["arm"] == "redraw":
+            counters["direct_encode"] = _direct_encode(rows)
         counters["first_ns_median"] = median(r["first_ns"] for r in rows)
         counters["two_files_ns_median"] = median(r["first_ns"] + r["wall_ns"] for r in rows)
     for field in ("pick_ns", "sheet_ns"):
@@ -148,39 +206,69 @@ def _stats(rows):
     return counters
 
 
-def _distribution(rows):
+def _distribution(rows, metric):
     per_seed = defaultdict(list)
     for row in rows:
-        per_seed[row["seed"]].append(_metric(row))
+        per_seed[row["seed"]].append(metric(row))
     return [median(v) for v in per_seed.values()]
 
 
-def _pair(case, control, candidate):
-    a, b = _distribution(control), _distribution(candidate)
+def _estimate(control, candidate, metric):
     shuffled = control[0]["link_mode"] == "lld-shuffled"
     if shuffled:
+        a, b = _distribution(control, metric), _distribution(candidate, metric)
         # Deliberately conservative descriptive comparison; no distributional assumptions.
         lower, upper = min(a)-max(b), max(a)-min(b)
     else:
         # A rotation and its mirror form one block pair. Drift linear in order cancels.
         def mirrored(rows):
-            return [(_metric(l) + _metric(r))/2 for l, r in zip(rows[::2], rows[1::2], strict=True)]
+            return [(metric(l) + metric(r))/2 for l, r in zip(rows[::2], rows[1::2], strict=True)]
         a, b = mirrored(control), mirrored(candidate)
         mirror = [x-y for x, y in zip(a, b, strict=True)]
         lower, upper = min(mirror), max(mirror)
     status = "faster" if lower > 0 else "slower" if upper < 0 else "indistinguishable"
-    entry = dict(case=case, method=case["method"], control=control[0]["arm"], candidate=candidate[0]["arm"],
-                 provenance=control[0]["provenance"], host=control[0]["host"], sitting=control[0]["sitting"],
-                 pairs=len(control), projects=1, status=status, difference_range_ns=[lower, upper],
-                 control_ns=median(a), candidate_ns=median(b),
-                 control_counters=_stats(control), candidate_counters=_stats(candidate))
+    entry = dict(status=status, difference_range_ns=[lower, upper],
+                 control_ns=median(a), candidate_ns=median(b))
     if shuffled:
         entry.update(seeds=list(dict.fromkeys(r["seed"] for r in control)),
                      control_seed_medians=a, candidate_seed_medians=b)
-    if case["method"] != "slope":
+    if control[0]["case"]["method"] != "slope":
         entry["speedup"] = median(a)/median(b)
+    return entry
+
+
+def _delivery(committed, elapsed_ns):
+    return dict(committed=committed, elapsed_ns=elapsed_ns, fps=committed*1e9/elapsed_ns)
+
+
+def _pair(case, control, candidate):
+    entry = dict(case=case, method=case["method"], control=control[0]["arm"], candidate=candidate[0]["arm"],
+                 provenance=control[0]["provenance"], host=control[0]["host"], sitting=control[0]["sitting"],
+                 pairs=len(control), projects=1, control_counters=_stats(control), candidate_counters=_stats(candidate),
+                 **_estimate(control, candidate, _metric))
+    if "requests" in case:
+        reason = interaction.mismatch(entry["control_counters"]["interaction"],
+                                      entry["candidate_counters"]["interaction"])
+        if reason:
+            entry.pop("speedup")
+            entry["status"] = reason
+    if case["cache"] == "cold-then-revise":
+        # Sum within each take, before either mirroring or reducing across link placements.
+        entry["first_file"] = _estimate(control, candidate, lambda r: r["first_ns"])
+        entry["two_files"] = _estimate(control, candidate, lambda r: r["first_ns"] + r["wall_ns"])
     if case["endpoint"] in ("file", "master"):
-        entry.update(control_fps=case["frames"]*1e9/median(a), candidate_fps=case["frames"]*1e9/median(b))
+        # Throughput includes stalls outside the typical take. Preserve the
+        # median-based comparison above for layout and order sensitivity.
+        for arm, rows in (("control", control), ("candidate", candidate)):
+            counters = entry[arm + "_counters"]
+            committed = sum(r["committed"] for r in rows)
+            elapsed = sum(r["wall_ns"] for r in rows)
+            counters["delivery"] = _delivery(committed, elapsed)
+            entry[arm + "_fps"] = counters["delivery"]["fps"]
+            if case["cache"] == "cold-then-revise":
+                first = sum(r["first_ns"] for r in rows)
+                counters["first_file_delivery"] = _delivery(committed, first)
+                counters["two_files_delivery"] = _delivery(2*committed, first + elapsed)
     return entry
 
 
@@ -221,10 +309,12 @@ def judge(plan, rows):
     for case in spec["cases"]:
         name = case["name"]
         group = accepted[name]
-        environments = {(r["boot"], r["sitting"], r["driver"], r["provenance"])
+        environments = {(r["boot"], r["sitting"], r.get("device"), r["driver"], r["provenance"])
                         for arm in group.values() for r in arm}
         if len(environments) > 1:
-            problems[name].append(dict(reason="different boot, sitting, driver or provenance"))
+            problems[name].append(dict(reason="different boot, sitting, device, driver or provenance"))
+        if len({r["parity_ref"] for arm in group.values() for r in arm}) > 1:
+            problems[name].append(dict(reason="different parity reference"))
         if name not in problems:
             pairs.extend(_pair(case, group[control], group[arm]) for arm in others)
     return dict(format=REPORT, plan_sha256=pin, observations_sha256=digest(rows),
