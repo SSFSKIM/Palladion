@@ -11,7 +11,7 @@ from palladion.timeline import Scene, Sequential, Wait  # noqa: E402
 
 
 def make(frame_clock: str = "manim") -> Scene:
-    b, f = ValueTracker(K.B0), ValueTracker(K.F_START)
+    b, f = ValueTracker(K.B0, key="b"), ValueTracker(K.F_START, key="f")
     dots = [Dot((K.X0, K.Y0 + K.DY * (i - (K.N - 1) / 2), 0.0)) for i in range(K.N)]
     for i, d in enumerate(dots):
         d.node.key = f"e{i}"

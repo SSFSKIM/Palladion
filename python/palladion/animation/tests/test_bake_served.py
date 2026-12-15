@@ -238,7 +238,7 @@ def test_a_step_reads_a_served_tracker_as_a_number(frames):
         m.set_x(t.get_value())
 
     writes = bake.Builder(w).call(d, [(follow, None)], 5)
-    assert seen == [105.0, 105.0] and isinstance(seen[0], float)
+    assert seen == [105.0] and isinstance(seen[0], float)
     assert writes[(id(d.node), "translation")][1][0] == 105.0
 
 
@@ -520,27 +520,39 @@ def test_the_cloud_builds_on_either_clock(pld_ir, tmp_path, clock):
     got = bake.record(s)  # the updater does not trace: a bake scene of its own
     bake.provide(s, got)
     ev = golden.Evaluated(pld_ir, s, tmp_path, clock)  # every served value verified here
-    assert got.served and {(v.key, v.prop) for v in got.served} == {("Tracker", "value")}
+    assert {(v.key, v.prop) for v in got.served} == {("Tracker['b']", "value"), ("Tracker['f']", "value")}
     lit = [k for k in range(len(ev.frames)) if any(o > 0 for _, _, o in _cloud_dots(ev, k))]
     assert lit, "the cloud emits once brightness and frequency rise"
 
 
 @pytest.mark.skipif(not GOLDEN.is_file(), reason=f"no release golden at {GOLDEN} (tests/parity/generators/m1b_cloud.py)")
 def test_the_cloud_draws_the_releases_dots(pld_ir, tmp_path):
+    """Frame by frame under Manim's clock: the trackers, and each dot's position and opacity, as the release drew
+    them. Both sides run `cloud_common.step` on the trackers' values, so a dot differs only where those differ:
+    the release's values are numpy's `smooth` of its frame's alpha, ours the engine's evaluation of the same
+    rate, which need not agree to the last bit; a position, a sum of such values times dt, is compared within
+    1e-12, and the trackers within a relative 1e-14. An emission (a dot on or parked) must be the same."""
     lines = [json.loads(x) for x in GOLDEN.read_text().splitlines() if x.strip()]
     frames = [x for x in lines if "frame" in x]
+    counts = next(x["counts"] for x in lines if "counts" in x)
+    assert sum(c["frames"] for c in counts) == len(frames) == 65
     s = cloud_sdk.make("manim")
     got = bake.record(s)
     bake.provide(s, got)
     ev = golden.Evaluated(pld_ir, s, tmp_path)
     assert len(ev.frames) >= len(frames)
+    exact = True
     for rec in frames:
         k = rec["frame"]
-        ours = _cloud_dots(ev, k)
-        for i, (a, b) in enumerate(zip(ours, rec["dots"], strict=True)):
+        for name in ("b", "f"):
+            ours = ev.prop(name, "value", k)[0]
+            assert ours == pytest.approx(rec[name], rel=1e-14, abs=1e-15), (k, name, ours, rec[name])
+            exact = exact and ours == rec[name]
+        for i, (a, b) in enumerate(zip(_cloud_dots(ev, k), rec["dots"], strict=True)):
             assert a[2] == b[2], (k, i, a, b)  # on or parked: the emission is the same
-            assert a[0] == pytest.approx(b[0], rel=1e-9, abs=1e-12) and a[1] == pytest.approx(b[1], abs=1e-12), \
-                (k, i, a, b)
+            assert a[0] == pytest.approx(b[0], abs=1e-12) and a[1] == pytest.approx(b[1], abs=1e-12), (k, i, a, b)
+            exact = exact and a == b
+    print(f"the cloud against the release: {'bit for bit' if exact else 'within the tolerances'}")
 
 
 # -- determinism: two fresh builder runs, one package ---------------------------------------------------------------

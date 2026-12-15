@@ -3,7 +3,8 @@
 M1b (`python/palladion/animation/tests/test_bake_served.py`, which skips while it is missing). The scene's state
 and step are `cloud_common.py`'s, shared with the SDK's scene. Runs under the pinned release's venv, never in a
 test: <venv>/bin/python -I tests/parity/generators/m1b_cloud.py [OUT.jsonl], by default
-tests/parity/goldens/m1b_cloud.jsonl."""
+tests/parity/goldens/m1b_cloud.jsonl (whose first line, its provenance, is
+added by hand: the release, this path and the run's sha256)."""
 
 import json
 import sys
