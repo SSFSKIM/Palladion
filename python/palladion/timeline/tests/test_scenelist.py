@@ -758,15 +758,15 @@ def test_start_run_is_the_state_run_sets_before_its_first_event() -> None:
 def _split_world(which):
     """A root `Sequential` whose first child is a `Parallel` of two lengths, which the model's
     tree splits into two plays sharing one begin (`_CoBegin`), then a play of the group."""
-    p, r, t = P.Square(), P.Circle(), P.Triangle()
+    p, r, t, u = P.Square(), P.Circle(), P.Triangle(), P.Star()
     g = P.VGroup(p, r)
-    scene = SL.SceneList().add(g)
+    scene = SL.SceneList().add(g, u)
     first = P.ReplacementTransform(p, t, run_time=1) if which == "replace" else \
         P.TransformMatchingShapes(p, t, run_time=1)
-    longer, after = P.FadeOut(r, run_time=2), P.FadeOut(g)
+    longer, after = P.FadeOut(u, run_time=2), P.FadeOut(g)  # `u` apart from g: the order is the tree's
     tree = SL.from_timeline(P.Sequential(P.Parallel(first, longer), after), scene_adds=True)
-    names = {id(g): "g", id(p): "p", id(r): "r", id(t): "t", id(first): "first", id(longer): "longer",
-             id(after): "after"}
+    names = {id(g): "g", id(p): "p", id(r): "r", id(t): "t", id(u): "u", id(first): "first",
+             id(longer): "longer", id(after): "after"}
     return scene, tree, names
 
 
