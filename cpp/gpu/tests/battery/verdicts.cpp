@@ -1,0 +1,71 @@
+#include "verdicts.h"
+
+#include <cstdio>
+
+namespace palladion::gpu::battery {
+
+bool deviceDetects(const ArmCounts& a) { return a.earlierList ? a.pair + a.seeds + a.constructed > 0 : a.seeds > 0; }
+
+const char* armWitness(const ArmCounts& a) { return a.earlierList ? kEarlierListWitness : kInListWitness; }
+
+std::string armLine(const ArmCounts& a, const std::string& executor, const std::string& adapter,
+                    const std::string& driver) {
+    char counts[160];
+    if (a.earlierList)
+        std::snprintf(counts, sizeof counts, "pair %u of %u, seeds %u of %u, constructed %u of %u, fresh %u of %u",
+                      a.pair, a.runs, a.seeds, a.n, a.constructed, a.k, a.fresh, a.n);
+    else
+        std::snprintf(counts, sizeof counts, "pair %u of %u, seeds %u of %u, constructed -, fresh -", a.pair, a.runs,
+                      a.seeds, a.n);
+    return std::string("[gpu-battery] mutation-arm ") + (a.earlierList ? "earlier-list" : "in-list") +
+           ": carried by " + (deviceDetects(a) ? "device" : "witness") + "; " + counts + "; " + executor + " (" +
+           adapter + ", driver " + driver + ")";
+}
+
+// The plan's L40S row. A backend that reports the cache it opened with (Vulkan) is held to the file: present and
+// non-empty after the first process, loaded and accepted by the second and third. Then hits with no misses, or, where
+// the driver reports no application-cache hit in any process while the file was accepted, a reported skip that names
+// the driver times beside it (a driver serving the file without setting the hit bit is told from one ignoring it by
+// those times). A backend that reports none (Metal, the trace device) keeps the rule it had.
+CacheVerdict cacheVerdict(const std::array<CacheProcess, 4>& p) {
+    CacheVerdict v;
+    if (p[3].hits != 0) v.failures.push_back("a process with the cache off found pipelines in it");
+    const bool reported = p[0].initialReported && p[1].initialReported && p[2].initialReported;
+    if (reported) {
+        if (p[0].dirFiles == 0 || p[0].dirBytes == 0)
+            v.failures.push_back("no cache file, or an empty one, after the first process (" +
+                                 std::to_string(p[0].dirFiles) + " file(s), " + std::to_string(p[0].dirBytes) +
+                                 " bytes)");
+        for (int i : {1, 2}) {
+            const std::string who = i == 1 ? "the second process" : "the third process";
+            if (p[size_t(i)].initialBytes == 0)
+                v.failures.push_back(who + " loaded no cache file");
+            else if (!p[size_t(i)].initialAccepted)
+                v.failures.push_back(who + "'s driver refused the cache file's " +
+                                     std::to_string(p[size_t(i)].initialBytes) + " bytes (it started empty)");
+        }
+        if (!v.failures.empty()) return v;
+    }
+    if (p[0].hits + p[0].misses + p[1].hits + p[1].misses == 0) {
+        v.skip = "the driver reports no pipeline creation feedback (VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT)";
+        return v;
+    }
+    if (reported && p[0].hits + p[1].hits + p[2].hits == 0) {
+        char why[256];
+        std::snprintf(why, sizeof why,
+                      "the driver reports no application-cache hits; loaded %llu bytes; driver time p1 %.2f ms, "
+                      "cache-off %.2f ms, p2 %.2f ms",
+                      (unsigned long long)p[1].initialBytes, p[0].driverMs, p[3].driverMs, p[1].driverMs);
+        v.skip = why;
+        return v;
+    }
+    if (p[0].misses == 0) v.failures.push_back("the first process missed nothing");
+    if (p[1].hits == 0) v.failures.push_back("the second process found nothing the first one cached");
+    if (p[1].misses != 0) v.failures.push_back("the second process missed");
+    if (p[2].hits != p[1].hits)
+        v.failures.push_back("the third process found fewer than the second: a hit did not survive the rewrite");
+    if (p[2].misses != 0) v.failures.push_back("the third process missed");
+    return v;
+}
+
+}  // namespace palladion::gpu::battery

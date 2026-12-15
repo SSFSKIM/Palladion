@@ -1,13 +1,16 @@
 // The negative controls (the plan's M2): a device made with one part of the derivation removed (gpu.h, Mutation;
 // only under PALLADION_GPU_MUTATIONS=1, which only run_battery.sh sets) changes a result where the hole can show on
-// this GPU, each against an unmutated baseline. One of the in-list and earlier-list dependencies must change a
-// fixed-seed graph of the generator (KosmicKrisp: recorded only); the upload dependency is run and its result recorded; the product, carried-slot, transfer-wait and completion-as-visibility holes have no GPU case in
-// M2 (one queue, no graph across graphs on a GPU) and stand on the checker's witnesses (tests/symcheck_test.cpp).
+// this GPU, each against an unmutated baseline. Each of the in-list and earlier-list arms is carried by the device
+// where it detects the arm, else by the checker's witness, and says which in a fixed line (the plan's L40S row); the
+// upload dependency is run and its result recorded; the product, carried-slot, transfer-wait and
+// completion-as-visibility holes have no GPU case in M2 (one queue, no graph across graphs on a GPU) and stand on the
+// checker's witnesses (tests/symcheck_test.cpp).
 //
 // The hang rule: every kernel run here carries the mutation-safe mark, and on no executor is an indirect argument the
 // GPU wrote used (an Apple device refuses one; HangRule.*): with an edge into that memory dropped, a dispatch sizes
 // itself by stale words and runs until the watchdog ends it, which no count of differing captures can show.
 #include "differential.h"
+#include "verdicts.h"
 
 #include <gtest/gtest-spi.h>
 
@@ -301,23 +304,25 @@ uint32_t pairDiffers(Device& d, bool twoLists, uint32_t n, uint32_t iters, uint3
 }
 
 // Each mutation: the writer-reader pair, against its unmutated baseline (every run right and full-size first), then
-// the generator's fixed seeds against Oracle, the seeds that differ named. The plan: each mutation that can show on a
-// GPU changes at least one fixed-seed graph on the mini's Metal and on the L4; so each of InList and EarlierList that
-// runs there must change one, arm by arm (C12's writer, 2026-12-12: a sum let one arm's power fall to zero unseen). On an
-// executor that is not hardware (a CPU driver, or a translated one such as KosmicKrisp: the plan's residue 17) the
-// counts are recorded and not required. A mutation that changes nothing on an executor is reported
-// here, and the checker's witness (tests/symcheck_test.cpp) stands for it.
+// the generator's fixed seeds against Oracle, the seeds that differ named. The looser form, one rule on every device
+// (the plan's L40S row, ruled 2026-12-15): each arm passes where the device detects it, by the arm's own measure
+// (verdicts.h, deviceDetects), or where the symbolic checker's witness stands (tests/symcheck_test.cpp, a case the unit
+// job runs and this binary does not: the battery names it and does not claim to have run it). Per arm one fixed line,
+// grepped by M7's closing, says which carried it with the device's counts (armLine), and the properties record it. On
+// the L4 and the mini's Metal an arm carried by the witness, or a device count of zero, is a finding for the
+// composite's writer read from that line, not a failure here. What fails here is a control: the unmutated pair wrong,
+// unmutated Derived unequal to Oracle, or the constructed pair's control wrong.
 TEST(Mutations, InListAndEarlierListShow) {
     if (!mutationsAllowed()) GTEST_SKIP() << "mutations need PALLADION_GPU_MUTATIONS=1 (run_battery.sh)";
     constexpr uint32_t n = 1u << 16, iters = 4000, runs = 8;
     const uint32_t seeds = envOr("PALLADION_MUTATION_SEEDS", 16);
-    std::vector<std::pair<Mutation, uint32_t>> armDiffer;  // per arm run: seeds that differ (earlier-list: any detection)
     constexpr uint32_t kConstructedRuns = 4;  // the bare case's count on the L4
-    Executor kind = Executor::Hardware;
     std::string oneList;  // the manifest's leadingBarrier: the earlier-list form skipped, the generator one list a graph
+    std::string adapter, driver;
     {
         PLD_GPU_OPEN(d, testkit::options());
         oneList = testkit::exclusion(*d, "leadingBarrier");
+        adapter = d->facts().adapter, driver = d->facts().driver;
     }
     for (const auto& [m, twoLists] : {std::pair{Mutation::InList, false}, std::pair{Mutation::EarlierList, true}}) {
         if (twoLists && !oneList.empty()) {
@@ -337,7 +342,6 @@ TEST(Mutations, InListAndEarlierListShow) {
             }
             ASSERT_EQ(right, runs) << "the unmutated pair (" << mutationName(m) << "'s form) was not right every run";
             EXPECT_TRUE(testkit::noErrors(*d));
-            kind = d->facts().executor;
         }
         uint32_t pair = 0;
         {
@@ -369,7 +373,6 @@ TEST(Mutations, InListAndEarlierListShow) {
         }
         std::vector<uint32_t> which;
         const uint32_t differ = generatorShows(m, seeds, !oneList.empty(), which);
-        armDiffer.push_back({m, differ});
         std::string named;
         for (uint32_t s : which) named += " " + std::to_string(s);
         std::printf("[gpu-battery] %s, mutation %s: the writer-reader pair differs from its baseline in %u of %u runs; "
@@ -378,9 +381,12 @@ TEST(Mutations, InListAndEarlierListShow) {
                     named.empty() ? "" : ": seeds", named.c_str());
         RecordProperty(std::string(mutationName(m)) + "_pair_differs", int(pair));
         RecordProperty(std::string(mutationName(m)) + "_seeds_differ", int(differ));
-        if (m == Mutation::EarlierList) {
-            // The ruled form: a constructed pair beside the seeded ones, each execution on a new device; the arm
-            // detects when any pair, seeded or constructed, does. The seeded rate on new devices is measured beside.
+        ArmCounts arm;
+        arm.earlierList = m == Mutation::EarlierList;
+        arm.pair = pair, arm.runs = runs, arm.seeds = differ, arm.n = seeds;
+        if (arm.earlierList) {
+            // A constructed pair beside the seeded ones, each execution on a new device (the #343 item, ruling 5). The
+            // seeded rate on new devices is measured beside, never detection.
             const uint32_t constructed = constructedPairShows(m, kConstructedRuns);
             const uint32_t fresh = generatorFreshShows(m, seeds, !oneList.empty());
             std::printf("[gpu-battery] %s, mutation %s: the constructed pair (the named case, list 1's dependency on "
@@ -390,30 +396,18 @@ TEST(Mutations, InListAndEarlierListShow) {
                         testkit::executor().c_str(), mutationName(m), constructed, kConstructedRuns, fresh, seeds);
             RecordProperty("EarlierList_constructed_wrong", int(constructed));
             RecordProperty("EarlierList_seeds_differ_fresh", int(fresh));
-            armDiffer.back().second = differ + pair + constructed;
+            arm.constructed = constructed, arm.k = kConstructedRuns, arm.fresh = fresh;
         }
-    }
-    if (kind != Executor::Hardware) return;  // recorded, not required (residue 17)
-    // Each arm that ran on its own: a mutation that changes no fixed-seed graph here has no negative control here.
-    // The earlier-list arm counts every pair, seeded or constructed; its failure text is binding (the plan's #343
-    // item, ruling 5).
-    std::string adapter, driver;
-    {
-        PLD_GPU_OPEN(d, testkit::options());
-        adapter = d->facts().adapter, driver = d->facts().driver;
-    }
-    for (const auto& [m, detected] : armDiffer) {
-        if (m == Mutation::EarlierList)
-            EXPECT_GT(detected, 0u)
-                << "the earlier-list mutation was detected by no pair, seeded or constructed, on " << testkit::executor()
-                << " (" << adapter << ", driver " << driver << "). This is not a defect of the layer: the unmutated "
-                << "runs and the constructed pair's control read right every time. Without a pair this device is "
-                   "sensitive to, Derived equal to Oracle says nothing about cross-list barriers on it. The two ways "
-                   "out: another pair this device is sensitive to, or the looser form for this device (detected, or "
-                   "caught by the checker's witness), brought to the composite's writer.";
-        else
-            EXPECT_GT(detected, 0u) << mutationName(m) << " changed no fixed-seed graph of the generator on "
-                                    << testkit::executor();
+        const bool device = deviceDetects(arm);
+        std::printf("%s\n", armLine(arm, testkit::executor(), adapter, driver).c_str());
+        if (!device)
+            std::printf("[gpu-battery] %s, mutation %s: not detected on the device by the arm's measure; the symbolic "
+                        "checker's witness %s (pld_gpu_symcheck_test, run by the unit job, not by this binary) carries "
+                        "it\n",
+                        testkit::executor().c_str(), mutationName(m), armWitness(arm));
+        std::fflush(stdout);
+        RecordProperty(std::string(mutationName(m)) + "_carried_by", device ? "device" : "witness");
+        if (!device) RecordProperty(std::string(mutationName(m)) + "_witness", armWitness(arm));
     }
 }
 

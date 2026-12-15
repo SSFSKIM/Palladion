@@ -176,6 +176,14 @@ struct CacheStats {
     uint64_t hitBuilds = 0, hitBuildNs = 0, missBuilds = 0, missBuildNs = 0;
     uint64_t archiveLookups = 0, archiveLookupNs = 0;
     uint64_t driverNs = 0;
+    // The cache the device opened with, as the backend reports it (Vulkan; Metal and the trace device report none:
+    // initialReported false). initialBytes: the bytes read from the cache file and offered to the driver (0: no file,
+    // or an empty one). initialAccepted: the driver took them (vkCreatePipelineCache succeeded with them; refused, the
+    // device falls back to an empty cache, which is otherwise silent). initialHeldBytes: the cache's own size
+    // (vkGetPipelineCacheData) once made, which says how much of what was offered the driver kept (a driver may make
+    // an empty cache from data it finds incompatible and still succeed). What the device does is the same either way.
+    bool initialReported = false, initialAccepted = false;
+    uint64_t initialBytes = 0, initialHeldBytes = 0;
 };
 CacheStats pipelineCacheStats(Device&);  // pipelines found in, and missing from, the cache the device opened with
 // The frame pool of the frame budget (gpu.h, "Release"): the chunks it holds, lent to frames and idle; the chunks it

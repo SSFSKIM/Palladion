@@ -1,0 +1,143 @@
+// The battery's verdicts on the CPU (battery/verdicts.h), each branch from the figures a device gave: the L40S's
+// (driver 570.211.01, gate run 20261215-054340) and the L4's (615.71.10).
+#include "verdicts.h"
+
+#include <gtest/gtest.h>
+
+namespace palladion::gpu::battery {
+namespace {
+
+ArmCounts inList(uint32_t pair, uint32_t seeds) {
+    ArmCounts a;
+    a.pair = pair, a.runs = 8, a.seeds = seeds, a.n = 16;
+    return a;
+}
+ArmCounts earlierList(uint32_t pair, uint32_t seeds, uint32_t constructed, uint32_t fresh) {
+    ArmCounts a = inList(pair, seeds);
+    a.earlierList = true, a.constructed = constructed, a.k = 4, a.fresh = fresh;
+    return a;
+}
+
+// The fixed form, character for character: M7's closing greps it.
+TEST(MutationArm, TheL40SLinesInTheFixedForm) {
+    EXPECT_EQ(armLine(inList(2, 3), "vulkan", "NVIDIA L40S", "570.211.01"),
+              "[gpu-battery] mutation-arm in-list: carried by device; pair 2 of 8, seeds 3 of 16, constructed -, "
+              "fresh -; vulkan (NVIDIA L40S, driver 570.211.01)");
+    EXPECT_EQ(armLine(earlierList(0, 0, 0, 0), "vulkan", "NVIDIA L40S", "570.211.01"),
+              "[gpu-battery] mutation-arm earlier-list: carried by witness; pair 0 of 8, seeds 0 of 16, constructed 0 "
+              "of 4, fresh 0 of 16; vulkan (NVIDIA L40S, driver 570.211.01)");
+}
+
+TEST(MutationArm, EachArmIsDetectedByItsOwnMeasure) {
+    // In-list: a fixed seed of the generator, the pair alone not.
+    EXPECT_TRUE(deviceDetects(inList(0, 1)));
+    EXPECT_FALSE(deviceDetects(inList(8, 0)));
+    // Earlier-list: any pair, seeded or constructed; the seeds on new devices are measured, never detection.
+    EXPECT_TRUE(deviceDetects(earlierList(1, 0, 0, 0)));
+    EXPECT_TRUE(deviceDetects(earlierList(0, 1, 0, 0)));
+    EXPECT_TRUE(deviceDetects(earlierList(0, 0, 1, 0)));
+    EXPECT_FALSE(deviceDetects(earlierList(0, 0, 0, 16)));
+    EXPECT_NE(armLine(earlierList(0, 0, 0, 16), "vulkan", "a", "d").find("carried by witness;"), std::string::npos);
+    EXPECT_STREQ(armWitness(inList(0, 0)), kInListWitness);
+    EXPECT_STREQ(armWitness(earlierList(0, 0, 0, 0)), kEarlierListWitness);
+}
+
+// ---- The pipeline cache ---------------------------------------------------------------------------------------------
+
+CacheProcess proc(uint64_t hits, uint64_t misses, double driverMs) {
+    CacheProcess p;
+    p.hits = hits, p.misses = misses, p.driverMs = driverMs;
+    return p;
+}
+// Vulkan's report of the cache it opened with: `bytes` read from the file and offered, accepted or refused.
+CacheProcess loaded(CacheProcess p, uint64_t bytes, bool accepted = true) {
+    p.initialReported = true, p.initialAccepted = accepted && bytes, p.initialBytes = bytes;
+    p.initialHeldBytes = p.initialAccepted ? bytes : 0;
+    p.dirBytes = 70000, p.dirFiles = 1;
+    return p;
+}
+// The figures of one run: process 1 (no file yet), the cache-off process, processes 2 and 3.
+std::array<CacheProcess, 4> vulkanRun(CacheProcess p1, CacheProcess off, CacheProcess p2, CacheProcess p3) {
+    p1.initialReported = true, p1.dirBytes = 70000, p1.dirFiles = 1;
+    off.initialReported = true, off.dirBytes = 70000, off.dirFiles = 1;
+    return {p1, p2, p3, off};
+}
+
+TEST(PipelineCacheVerdict, TheL4sHitsPass) {
+    const auto v = cacheVerdict(
+        vulkanRun(proc(0, 5, 40.1), proc(0, 5, 7.9), loaded(proc(5, 0, 0.9), 70000), loaded(proc(5, 0, 0.9), 70000)));
+    EXPECT_TRUE(v.failures.empty()) << (v.failures.empty() ? "" : v.failures[0]);
+    EXPECT_EQ(v.skip, "");
+}
+
+TEST(PipelineCacheVerdict, TheL40SNoHitsWithTheFileAcceptedIsAReportedSkip) {
+    const auto v = cacheVerdict(vulkanRun(proc(0, 5, 45.70), proc(0, 5, 8.23), loaded(proc(0, 5, 0.96), 71234),
+                                          loaded(proc(0, 5, 0.94), 71234)));
+    EXPECT_TRUE(v.failures.empty()) << (v.failures.empty() ? "" : v.failures[0]);
+    EXPECT_EQ(v.skip, "the driver reports no application-cache hits; loaded 71234 bytes; driver time p1 45.70 ms, "
+                      "cache-off 8.23 ms, p2 0.96 ms");
+}
+
+TEST(PipelineCacheVerdict, ARefusedOrMissingFileFailsWhateverTheHits) {
+    // Refused by the driver in process 2 or 3: a failure, never the skip.
+    for (int which : {1, 2}) {
+        auto run = vulkanRun(proc(0, 5, 45.7), proc(0, 5, 8.2), loaded(proc(0, 5, 9.0), 71234),
+                             loaded(proc(0, 5, 9.0), 71234));
+        run[size_t(which)] = loaded(run[size_t(which)], 71234, false);
+        const auto v = cacheVerdict(run);
+        EXPECT_FALSE(v.failures.empty()) << "process " << which + 1 << " refused";
+        EXPECT_EQ(v.skip, "");
+    }
+    // No file after process 1, so nothing loaded after it: a failure, with or without hits.
+    auto run = vulkanRun(proc(0, 5, 45.7), proc(0, 5, 8.2), loaded(proc(5, 0, 1.0), 0), loaded(proc(5, 0, 1.0), 0));
+    run[0].dirBytes = 0, run[0].dirFiles = 0;
+    auto v = cacheVerdict(run);
+    EXPECT_GE(v.failures.size(), 2u);
+    EXPECT_EQ(v.skip, "");
+    // A file of no bytes is no file.
+    run[0].dirFiles = 1;
+    v = cacheVerdict(run);
+    EXPECT_FALSE(v.failures.empty());
+    // And with no feedback at all, a refused file is still a failure, not the feedback skip.
+    run = vulkanRun(proc(0, 0, 0), proc(0, 0, 0), loaded(proc(0, 0, 0), 71234, false), loaded(proc(0, 0, 0), 71234));
+    v = cacheVerdict(run);
+    EXPECT_FALSE(v.failures.empty());
+}
+
+TEST(PipelineCacheVerdict, HitsWithMissesOrALostHitStillFail) {
+    // Hits in process 2 but not in 3 is not "hits 0 in every process": the rewrite lost them.
+    auto v = cacheVerdict(
+        vulkanRun(proc(0, 5, 40), proc(0, 5, 8), loaded(proc(5, 0, 1), 70000), loaded(proc(0, 5, 1), 70000)));
+    EXPECT_FALSE(v.failures.empty());
+    EXPECT_EQ(v.skip, "");
+    v = cacheVerdict(
+        vulkanRun(proc(0, 5, 40), proc(0, 5, 8), loaded(proc(3, 2, 1), 70000), loaded(proc(3, 2, 1), 70000)));
+    EXPECT_FALSE(v.failures.empty());
+    // The cache-off process finding pipelines fails beside a skip.
+    v = cacheVerdict(
+        vulkanRun(proc(0, 5, 40), proc(1, 4, 8), loaded(proc(0, 5, 1), 70000), loaded(proc(0, 5, 1), 70000)));
+    EXPECT_FALSE(v.failures.empty());
+}
+
+TEST(PipelineCacheVerdict, NoFeedbackWithTheFileAcceptedIsTheFeedbackSkip) {
+    const auto v = cacheVerdict(
+        vulkanRun(proc(0, 0, 0), proc(0, 0, 0), loaded(proc(0, 0, 0), 70000), loaded(proc(0, 0, 0), 70000)));
+    EXPECT_TRUE(v.failures.empty());
+    EXPECT_EQ(v.skip, "the driver reports no pipeline creation feedback (VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT)");
+}
+
+// A backend that reports no initial data (Metal, the trace device) keeps the rule it had: no file is read, and hits 0
+// in every process fails.
+TEST(PipelineCacheVerdict, ABackendWithoutTheInitialReportKeepsTheEarlierRule) {
+    std::array<CacheProcess, 4> metal{proc(0, 5, 0), proc(5, 0, 0), proc(5, 0, 0), proc(0, 5, 0)};
+    auto v = cacheVerdict(metal);
+    EXPECT_TRUE(v.failures.empty());
+    EXPECT_EQ(v.skip, "");
+    metal = {proc(0, 5, 0), proc(0, 5, 0), proc(0, 5, 0), proc(0, 5, 0)};
+    v = cacheVerdict(metal);
+    EXPECT_FALSE(v.failures.empty());
+    EXPECT_EQ(v.skip, "");
+}
+
+}  // namespace
+}  // namespace palladion::gpu::battery

@@ -21,6 +21,7 @@
 
 #include "../src/core.h"
 #include "battery/differential.h"
+#include "battery/verdicts.h"
 #include "builder.h"
 #include "random_graph.h"
 #include "symcheck_harness.h"
@@ -770,6 +771,21 @@ TEST(SymCheckWitness, Upload) {
 TEST(SymCheckWitness, TransferWait) { witness(kVulkanTransfer, Mutation::TransferWait, uploadRead, kRAW); }
 TEST(SymCheckWitness, CompletionAsVisibility) {
     witness(kMetal, Mutation::CompletionAsVisibility, productReadAfterCompletion, kRAW);
+}
+// The battery names these cases as the carriers of its in-list and earlier-list arms where a device does not detect
+// one (battery/verdicts.h; Mutations.InListAndEarlierListShow), without running them: each must be a case of this
+// binary, so a rename here cannot leave the battery citing a witness that is gone.
+TEST(SymCheckWitness, TheCasesTheBatteryCitesExist) {
+    const ::testing::UnitTest* u = ::testing::UnitTest::GetInstance();
+    for (const std::string cited : {battery::kInListWitness, battery::kEarlierListWitness}) {
+        bool found = false;
+        for (int i = 0; i < u->total_test_suite_count(); ++i) {
+            const ::testing::TestSuite* s = u->GetTestSuite(i);
+            for (int j = 0; j < s->total_test_count(); ++j)
+                found |= std::string(s->name()) + "." + s->GetTestInfo(j)->name() == cited;
+        }
+        EXPECT_TRUE(found) << "the battery cites " << cited << " as a witness, and this binary has no such case";
+    }
 }
 
 // ---- Schedules of successive and retried graphs (item E of M3: three findings of the review of the #343 fix) ---------
