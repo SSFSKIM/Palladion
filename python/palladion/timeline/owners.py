@@ -15,7 +15,8 @@ builds or of what a later refusal says. The author writes the code.
 `scenelist.may_replace`). The timeline as authored is played through the port of Manim's
 scene lists (`scenelist.py`) from Manim's list as the scene's `add` and `remove` left it
 (`Scene._manim`: Manim's own lists, and the members its replace edited before the
-timeline; Manim dissolves an owner the SDK keeps whole). `Owners` keeps, per timeline item (the compile's: a wrapper's stand-in), an
+timeline; Manim dissolves an owner the SDK keeps whole), V5's `Remove` between two plays
+as Manim's `Scene.remove` there (`_instant_removes`). `Owners` keeps, per timeline item (the compile's: a wrapper's stand-in), an
 entry per member that Manim's replace has changed by the moment Manim begins the item:
 in owner `g`, the member authored at slot `i`, source → target (`Owners.entries`; `at`
 gathers them per owner, as `Held`). A later `Sequential` leaf, or a `Succession`'s later
@@ -333,7 +334,7 @@ def table(compiler) -> Owners:
         return Owners()
     # the items' own flags, as the base read them: stage A leaves the default path as it was (AD17)
     solved = compiler.model_frames()  # the build's solved frames, where the compile read them (the solve page)
-    plays = SL.from_timeline(root, compiler.core.frame, classify=SL.own_flags, solved=solved)
+    plays = _instant_removes(SL.from_timeline(root, compiler.core.frame, classify=SL.own_flags, solved=solved))
     if plays is None:
         return Owners()
     manim = scene._manim  # Manim's own lists, and the members its replace edited before the timeline
@@ -355,6 +356,20 @@ def table(compiler) -> Owners:
     except (SL.ManimRaises, SL.Unmodelled) as e:
         stopped = e
     return Owners(sl, marks, stopped)
+
+
+def _instant_removes(plays):
+    """`plays` with each V5 `Remove` the scene's root `Sequential` holds unanchored played as
+    Manim's `Scene.remove` between plays (`SL.SceneRemove`), as the model's verdicts play it,
+    where a play of it would first add a subject the lists do not hold (dissolving a listed
+    owner holding it) and take it off at its clean-up; every other play as given."""
+    if not isinstance(plays, SL.Seq):  # a root that is not a Sequential holds no instant between plays
+        return plays
+    plays.children = [SL.Play(SL.SceneRemove(k.item.mobject, item=k.item, label=getattr(k.item, "key", None)),
+                              item=k.item)
+                      if isinstance(k, SL.Play) and k.item is not None and SL.is_scene_remove(k.item, True) else k
+                      for k in plays.children]
+    return plays
 
 
 # -- the refusal ---------------------------------------------------------------------------

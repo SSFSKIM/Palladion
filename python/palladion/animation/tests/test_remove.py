@@ -37,7 +37,7 @@ def _lists(listed, root) -> list:
     """Manim's scene list after each play of `root`, as V3's model on this base plays it
     (the objects Manim makes itself, a `Wait`'s empty mobject, left out)."""
     return [[m for m in r.mobjects if not isinstance(m, SL.Made)]
-            for r in SL.run(SL.SceneList().add(*listed), SL.from_timeline(root))]
+            for r in SL.run(SL.SceneList().add(*listed), SL.from_timeline(root, scene_adds=True))]
 
 
 def _drawn(listed, made, *keys, before=None, after=()) -> dict:
@@ -210,6 +210,25 @@ def test_removing_a_part_of_a_listed_owner_takes_it_and_the_other_subjects_off()
     off = {id(h) for h in r.removes()}
     assert r._as_given is None and {id(ax.x_axis), id(d)} <= off and id(ax.y_axis) not in off
     assert got == {"x_axis": UP_TO_THE_REMOVE, "y_axis": [True] * 10, "d": UP_TO_THE_REMOVE}
+
+
+def test_a_remove_of_a_wrapper_leaves_the_listed_owner_to_the_owner_refusal():
+    """`rows.json`'s `remove_wrapper_of_member`, through a full compile: with `g = VGroup(a,
+    b)` listed, Manim's `self.remove(VGroup(a))` changes nothing, so `ReplacementTransform(a,
+    t)` writes `t` into `g` and `FadeOut(g)` fades `t` and `b`, where the SDK's `g` still
+    holds `a`: the fade is refused as any later use of an owner Manim's clean-up wrote into
+    (`owners.refuse`). Replayed as a play, the `Remove` would first add `VGroup(a)`,
+    dissolving `g`, and the fade would pass, fading `a` and `b`."""
+    from palladion import FadeOut, Indicate, ReplacementTransform, Square, Triangle
+    from palladion.timeline import owners as O
+
+    a, b, t = Square(), Dot(), Triangle()
+    g = VGroup(a, b)
+    fade = FadeOut(g)
+    s = _scene(g, timeline=Sequential(Indicate(g), Remove(VGroup(a)), ReplacementTransform(a, t), fade))
+    with pytest.raises(O.OwnerRefused) as e:
+        s.to_wire()
+    assert e.value.item is fade and e.value.owner is g
 
 
 def test_removing_a_listed_groups_member_takes_it_off_and_leaves_the_rest_drawn():
