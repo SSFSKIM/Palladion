@@ -521,7 +521,7 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
         std::memset(b.data(), int(16 * cycle.position + result.attempts + 1), b.size());
       }
     }
-    if (cycle.capacity_only) {
+    if (cycle.capacity_only || cycle.capture_large) {
       // Trace does not execute the composite. Model its ID write just
       // as we model the queue reports. Never refill a carried pick.
       for (U i = 0; i < u.slots.size(); ++i) {
@@ -529,7 +529,8 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
         if (slot.role != SlotSite::Role::Product || u.graph.slots[i].carried ||
             ctx.plan->products[slot.index].form != regions::kPicking) continue;
         auto b = trace->bytes(*rec, i);
-        ASSERT_EQ(b.size(), count * sizeof(U));
+        const auto& settings = *ctx.preset->table.settings;
+        ASSERT_EQ(b.size(), A(settings.output_width) * settings.output_height * sizeof(U));
         std::memset(b.data(), int(cycle.position + 1), b.size());
       }
     }
@@ -1437,6 +1438,8 @@ void check_large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace) {
       if (trace) {
         // Distinct attempts stamp distinct bytes. A stale output from
         // a discarded prefix must not pass by matching another arm.
+        const U pick = (i + 1) * 0x01010101u;
+        ASSERT_TRUE(std::ranges::all_of(picture.entity, [=](auto v) { return v == pick; }));
         const U marker = 16 * i + picture.attempts;
         ASSERT_TRUE(std::ranges::all_of(picture.rgba8, [=](auto v) { return v == marker; }));
         ASSERT_TRUE(std::ranges::all_of(picture.linear, [=](auto v) { return v == 0x01010101u * marker; }));
