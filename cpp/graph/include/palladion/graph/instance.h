@@ -14,7 +14,10 @@
 //     The resolver is asked only for a product a unit would bind, walking from the picture and the roots (then from each
 //     product answered publish) through the inputs, in the plan's order, and never below a product answered read: what
 //     lies under a hit is not in the instance (no work, slot, reservation or unit). So the questions and their order
-//     are a function of the plan and of the answers given.
+//     are a function of the plan and of the answers given. A product is laid out, and asked for, from its form, the
+//     raster and its implementation's optional `outputs` (exec.h); `sizes` runs after every answer, once per work a unit
+//     records, so a node under a hit is never sized, its capacities are never looked up unless its `outputs` reads
+//     them, and one that cannot be sized fails the frame only where it is produced.
 // L3. A product the resolver says to read is bound read-only; one it says to publish is produced in a unit of its own
 //     and bound read-only where it is read; one it says to keep is a frame-local slot of the host's recording, written
 //     in the same form and read as a published one is, or elided where a match the instance takes covers it (plan.h,
@@ -397,7 +400,9 @@ struct ProductAnswer {
 
 struct Instance {
   std::vector<Unit> units;  // in admission and submission order: producers first, the frame last
-  std::vector<Work> works;              // what its units hold: nothing under a read
+  /// What its units hold: nothing under a read. It also holds inactive works (drafted, then replaced by an ids variant
+  /// or never recorded), whose sizes are empty, so a reader finds a unit's works through that unit's `works`.
+  std::vector<Work> works;
   std::vector<ProductAnswer> answers;  // per plan product
   std::vector<std::uint32_t> chains;   // the plan's matches it took, in the plan's order
   std::vector<std::uint32_t> picks;    // per canonical node: the plan's member the chooser picked (0 where not asked)
