@@ -133,3 +133,48 @@ def test_arm_cannot_relabel_case_or_drop_holdouts():
         e.make_plan(spec(cases=[case(), case(name="leak", split="holdout")]))
     with pytest.raises(ValueError):
         e.make_plan(spec(cases=[case(method="bracket")]))
+
+
+def revision_trial(**kw):
+    plan, rows = trial(cases=[case(suite="revision", cache="cold-then-revise")], **kw)
+    for row in rows:
+        row["first_ns"] = 100 if row["arm"] == "before" else 150
+    return plan, rows
+
+
+def test_revision_speedup_can_cost_more_through_both_files():
+    plan, rows = revision_trial()
+    pair, = e.judge(plan, rows)["comparisons"]
+    assert pair["status"] == "faster" and pair["speedup"] == 100/80
+    assert pair["first_file"]["difference_range_ns"] == [-50, -50]
+    net = pair["two_files"]
+    assert net["status"] == "slower"
+    assert net["speedup"] == 200/230
+    assert net["difference_range_ns"] == [-30, -30]
+
+
+def test_joint_cost_uses_matched_takes_before_summarizing():
+    plan, rows = revision_trial(mode="shuffled", repetitions=1)
+    # The slowest edit in rotation 1 is also the cheapest first file.
+    for r in rows:
+        if r["arm"] == "after":
+            r["wall_ns"], r["first_ns"] = [(20, 160), (160, 20)][r["block"] % 2]
+    pair, = e.judge(plan, rows)["comparisons"]
+    assert pair["two_files"]["candidate_seed_medians"] == [180] * 12
+    assert pair["two_files"]["speedup"] == 200/180
+    plan, rows = revision_trial(repetitions=3)
+    costs = iter([(180, 20), (180, 20), (60, 120), (60, 120), (10, 150), (10, 150)])
+    for r in rows:
+        if r["arm"] == "after":
+            r["first_ns"], r["wall_ns"] = next(costs)
+    pair, = e.judge(plan, rows)["comparisons"]
+    assert pair["two_files"]["candidate_ns"] == 180
+    assert pair["two_files"]["difference_range_ns"] == [0, 40]
+    assert pair["two_files"]["status"] == "indistinguishable"
+
+
+def test_revision_cannot_drop_first_file_cost():
+    plan, rows = revision_trial()
+    del rows[0]["first_ns"]
+    with pytest.raises(ValueError, match="first-file"):
+        e.judge(plan, rows)

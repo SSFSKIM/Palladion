@@ -88,7 +88,12 @@ b revision-collect "$TIME/$ROLE/c11-revision-time/artifacts" "$RESULT" \
 b report "$RESULT" --strict
 ```
 
-The first-file and total two-file costs are beside the revision time.
+For `cold-then-revise` the top-level speedup and fps refer to the **edit**.
+Read `first_file` for the cost of populating the cache and `two_files` for
+whether the edit actually paid that cost back. Both use the same comparison
+as the edit: add times **within** a take before reducing across mirrored
+blocks or link seeds. The raw medians in the counters do not correct for
+order. No time between invocations (such as a human review) is charged.
 A single local edit does not estimate warm sheet latency under master load
 or how often actual projects hit this cache. Identical decoded hashes are
 a deliberately strict first control; investigate a nondeterministic codec

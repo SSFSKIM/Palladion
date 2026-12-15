@@ -100,6 +100,8 @@ def _check(row, job, pin):
     _text(row, "parity_ref")
     case = job["case"]
     require(_positive(row["wall_ns"]), "invalid wall interval")
+    if case["cache"] == "cold-then-revise":
+        require(case["endpoint"] == "file" and _positive(row.get("first_ns")), "missing first-file interval")
     require(_positive(row["committed"]) and row["committed"] == case["frames"] and row["drained"] is True,
             "short or undrained output")
     if case["method"] == "wall":
@@ -148,39 +150,49 @@ def _stats(rows):
     return counters
 
 
-def _distribution(rows):
+def _distribution(rows, metric):
     per_seed = defaultdict(list)
     for row in rows:
-        per_seed[row["seed"]].append(_metric(row))
+        per_seed[row["seed"]].append(metric(row))
     return [median(v) for v in per_seed.values()]
 
 
-def _pair(case, control, candidate):
-    a, b = _distribution(control), _distribution(candidate)
+def _estimate(control, candidate, metric):
     shuffled = control[0]["link_mode"] == "lld-shuffled"
     if shuffled:
+        a, b = _distribution(control, metric), _distribution(candidate, metric)
         # Deliberately conservative descriptive comparison; no distributional assumptions.
         lower, upper = min(a)-max(b), max(a)-min(b)
     else:
         # A rotation and its mirror form one block pair. Drift linear in order cancels.
         def mirrored(rows):
-            return [(_metric(l) + _metric(r))/2 for l, r in zip(rows[::2], rows[1::2], strict=True)]
+            return [(metric(l) + metric(r))/2 for l, r in zip(rows[::2], rows[1::2], strict=True)]
         a, b = mirrored(control), mirrored(candidate)
         mirror = [x-y for x, y in zip(a, b, strict=True)]
         lower, upper = min(mirror), max(mirror)
     status = "faster" if lower > 0 else "slower" if upper < 0 else "indistinguishable"
-    entry = dict(case=case, method=case["method"], control=control[0]["arm"], candidate=candidate[0]["arm"],
-                 provenance=control[0]["provenance"], host=control[0]["host"], sitting=control[0]["sitting"],
-                 pairs=len(control), projects=1, status=status, difference_range_ns=[lower, upper],
-                 control_ns=median(a), candidate_ns=median(b),
-                 control_counters=_stats(control), candidate_counters=_stats(candidate))
+    entry = dict(status=status, difference_range_ns=[lower, upper],
+                 control_ns=median(a), candidate_ns=median(b))
     if shuffled:
         entry.update(seeds=list(dict.fromkeys(r["seed"] for r in control)),
                      control_seed_medians=a, candidate_seed_medians=b)
-    if case["method"] != "slope":
+    if control[0]["case"]["method"] != "slope":
         entry["speedup"] = median(a)/median(b)
+    return entry
+
+
+def _pair(case, control, candidate):
+    entry = dict(case=case, method=case["method"], control=control[0]["arm"], candidate=candidate[0]["arm"],
+                 provenance=control[0]["provenance"], host=control[0]["host"], sitting=control[0]["sitting"],
+                 pairs=len(control), projects=1, control_counters=_stats(control), candidate_counters=_stats(candidate),
+                 **_estimate(control, candidate, _metric))
+    if case["cache"] == "cold-then-revise":
+        # Sum within each take, before either mirroring or reducing across link placements.
+        entry["first_file"] = _estimate(control, candidate, lambda r: r["first_ns"])
+        entry["two_files"] = _estimate(control, candidate, lambda r: r["first_ns"] + r["wall_ns"])
     if case["endpoint"] in ("file", "master"):
-        entry.update(control_fps=case["frames"]*1e9/median(a), candidate_fps=case["frames"]*1e9/median(b))
+        entry.update(control_fps=case["frames"]*1e9/entry["control_ns"],
+                     candidate_fps=case["frames"]*1e9/entry["candidate_ns"])
     return entry
 
 
