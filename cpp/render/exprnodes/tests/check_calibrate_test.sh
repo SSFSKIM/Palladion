@@ -54,12 +54,13 @@ for c in ${GTEST_FILTER//:/ }; do
   echo "[       OK ] $c (1 ms)"
 done
 echo "[==========] 1 tests ran. (1 ms total)"'
-stub "$t/stubs/ps" 'cat "$T/procs"'
+stub "$t/stubs/ps" 'echo "$PPID 1 /bin/bash"; cat "$T/procs"'
+stub "$t/stubs/lsof" ':'
 stub "$t/stubs/ioreg" '
 if [[ " $* " == *" -l "* ]]; then echo "    | \"IOUserClientCreator\" = \"pid 100, WindowServer\""
 else echo "  | \"PerformanceStatistics\" = {\"Device Utilization %\"=$(cat "$T/util")}"; fi'
 stub "$t/stubs/mark" 'echo "mark stub"'
-export T=$t GQ_PS=$t/stubs/ps GQ_IOREG=$t/stubs/ioreg GQ_MARK=$t/stubs/mark GQ_SAMPLE_GAP=0 PALLADION_GATE_HOST=mac
+export T=$t GQ_PS=$t/stubs/ps GQ_IOREG=$t/stubs/ioreg GQ_MARK=$t/stubs/mark GQ_LSOF=$t/stubs/lsof GQ_OS=Darwin GQ_SAMPLE_GAP=0 PALLADION_GATE_HOST=mac
 
 # check <name> <expect rc>: one run of check.sh calibrate in the stand-in checkout.
 check() {
