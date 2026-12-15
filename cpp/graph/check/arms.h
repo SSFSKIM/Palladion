@@ -108,13 +108,16 @@ std::string run_structure(const Outcome& o, const RunChain& ch, const RunConfig&
 void runs_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes);
 void runs_cut_arm(const Exec& ex, const Exec& heavy, const RunChain& ch, std::uint32_t w, std::uint32_t h,
                   const std::vector<std::uint8_t>* oracle, const std::string& oracle_name);
-/// The timestamps against the estimates (the bound's case f): every run chain whole (band_bytes 0) at each size, each
-/// dispatch bracketed on its own (Run::time_each_dispatch), the job executed kTimingWarmups + kTimingRepeats times and
-/// judged by judge_dispatches (dispatch_timing.h), which prints each dispatch's median, min and max beside its estimate,
-/// estimate/median, its provenance and the bound. On a device that validates it records and judges nothing
-/// (graph-check's cases all validate); unvalidated (graph-cost's timed row) it fails on (a) a Calibrated median above
-/// its estimate and (b) any median above the bound in force. It fails on any bracket the device left unanswered, which
-/// would leave later dispatches uncompared. On a device that reports no timestamps it reports a vacuous compare.
+/// The timestamps against the estimates (case f, dispatch_timing.h): every run chain whole (band_bytes 0) at each size,
+/// in two sets of executions, each executed kTimingWarmups + kTimingRepeats times and judged on medians. (b) the bound:
+/// each dispatch bracketed on its own (Run::time_each_dispatch, its recorded dispatches counted), judged by
+/// judge_dispatches against the bound in force, whatever its provenance. (a) the envelope: each stage's chunks as
+/// production records them, bracketed once (`timed`, the stages alone through Run::bracket_only) beside the empty pair,
+/// judged by judge_runs against their summed estimates less the bracket constant (kFilterBracketNs where calibrated),
+/// a provisional run above it printed. On a device that validates it records and judges nothing (graph-check's cases all
+/// validate); unvalidated (graph-cost's timed row) it fails on either rule. It fails on any bracket the device left
+/// unanswered, which would leave later dispatches uncompared. On a device that reports no timestamps it reports a
+/// vacuous compare.
 void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes);
 /// The four-stage chains at the picture's size, whole and in 7 bands, over runs_exec(base): their pictures appended
 /// to `captures` (job_captures, so the oracle and poison passes cover banding too).

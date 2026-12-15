@@ -264,8 +264,9 @@ struct Cost {
   /// Where the figures come from: a claim of the declaration, which the lowering never reads (it cuts and refuses by
   /// the figures alone; provenance is in no print, hash or key). Provisional (the default): a conservative figure,
   /// whose comment says what it was scaled from. A zero coefficient standing for "not measured" is not one: no
-  /// production table may hold it. Calibrated: fitted as an upper envelope from a named timed row on that class, and
-  /// judged with no underestimate by case (f)'s unvalidated form or by a lane's sweep job using the same timing.
+  /// production table may hold it. Calibrated: only once fitted on the stamp-free form, as a per-term upper envelope
+  /// over at least two passes of a named sweep run on that class (graph/check/calibrate.h), and only for the terms and
+  /// ranges that sweep varied; judged with no underestimate by case (f)'s stamp-free envelope (judge_runs, unvalidated).
   /// Plan::provisional_costs lists the provisional ones a plan holds.
   enum class Provenance : std::uint8_t { Provisional, Calibrated };
   Provenance provenance = Provenance::Provisional;

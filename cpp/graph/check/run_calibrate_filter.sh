@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# GraphCost.CalibrateFilter alone, unvalidated, under tools/measure (the on-demand job graph-cost-calibrate-filter,
+# ci/jobs.d/n3.toml): the test filter's calibration sweep, two full passes over it within the one run (calibrate_filter.h).
+# Run from the checkout root inside tools/env:
+#   cpp/graph/check/run_calibrate_filter.sh <graph-check binary> <out>
+# Inside the measurement lock, right before the binary starts, the machine must be quiet, else nothing is measured
+# (exit 75): a one-minute load below 4 (waited for up to PLD_CALIBRATE_LOAD_WAIT s, default 600, since the job's own
+# build just raised it), no other project's CI job (Runner.Worker) and no CI VM (tart run). The patterns are written so
+# they never match this script's own command line. It fails unless the case ran and passed (a skip fails), when the
+# device said its figures are not a measurement, and when it left no complete artifact (<out>/calibrate-filter-points.txt,
+# calibrate_io.h), from which build/<preset>/bin/graph-calibrate-refit <artifact> fits the points again on any CPU.
+set -euo pipefail
+[ "$#" = 2 ] || { echo "usage: run_calibrate_filter.sh <graph-check binary> <out>" >&2; exit 2; }
+bin="$1" out="$2"
+filter='GraphCost.CalibrateFilter'
+if [ "${PLD_CALIBRATE_LOCKED-}" != 1 ]; then
+  [ -x "$bin" ] || { echo "run_calibrate_filter.sh: no graph-check binary (build it first)" >&2; exit 2; }
+  mkdir -p "$out"
+  measure=tools/measure
+  # The script test's stand-in for tools/measure, honoured only inside the run's TMPDIR (as run_graph_check.sh's are).
+  [ -n "${PLD_MEASURE-}" ] && [ -n "${TMPDIR-}" ] && [[ "$PLD_MEASURE" == "${TMPDIR%/}/"* ]] && measure="$PLD_MEASURE"
+  exec env PLD_CALIBRATE_LOCKED=1 "$measure" bash "${BASH_SOURCE[0]}" "$bin" "$out"
+fi
+load1() { sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}'; }
+quiet_load() { awk -v l="$1" 'BEGIN { exit !(l != "" && l + 0 < 4) }'; }
+wait_s="${PLD_CALIBRATE_LOAD_WAIT:-600}" waited=0
+l="$(load1)"
+until quiet_load "$l"; do
+  if [ "$waited" -ge "$wait_s" ]; then
+    echo "run_calibrate_filter.sh: refused: one-minute load ${l:-unknown}, not below 4 after ${waited} s; nothing was measured" >&2
+    exit 75
+  fi
+  sleep 10; waited=$((waited + 10)); l="$(load1)"
+done
+if pgrep -f 'Runner[.]Worker' >/dev/null; then
+  echo "run_calibrate_filter.sh: refused: another project's CI job runs here (Runner.Worker); nothing was measured" >&2; exit 75
+fi
+if pgrep -f 'tart [r]un' >/dev/null; then
+  echo "run_calibrate_filter.sh: refused: a CI VM runs here (tart run); nothing was measured" >&2; exit 75
+fi
+echo "run_calibrate_filter.sh: quiet: one-minute load $l (waited ${waited} s), no Runner.Worker, no tart run"
+# A reused output directory: an earlier run's artifact never stands in for this one's.
+rm -f "$out/calibrate-filter-points.txt"
+for v in $(compgen -e); do
+  case "$v" in GTEST_*|MTL_*|VK_INSTANCE_LAYERS|VK_LOADER_LAYERS_*|PALLADION_GPU_API_VALIDATION_ONLY|PALLADION_GPU_HANG_TESTS) unset "$v" ;; esac
+done
+if [ "$(uname -s)" = Darwin ]; then executor=metal; else executor=vulkan; fi
+rc=0
+env PALLADION_GPU_EXECUTOR="$executor" PALLADION_REQUIRE_GPU=1 PALLADION_GPU_NO_VALIDATION=1 PALLADION_GRAPH_COST=1 \
+  PALLADION_GPU_ARTIFACTS="$out" "$bin" --gtest_filter="$filter" 2>&1 | tee "$out/calibrate-filter.log" || rc=$?
+# The artifact (calibrate_io.h), every point as measured, ended before the fits: reported whatever the binary's exit, so
+# a fit refused or wrong here is refitted on any CPU (graph-calibrate-refit) rather than measured again.
+art="$out/calibrate-filter-points.txt" art_ok=0
+if [ -f "$art" ] && grep -q '^end points=' "$art"; then
+  art_ok=1
+  echo "run_calibrate_filter.sh: artifact calibrate-filter-points.txt, $(grep -c '^point ' "$art" || true) points, complete;" \
+    "refit on a CPU: build/release/bin/graph-calibrate-refit <artifacts>/calibrate-filter-points.txt"
+else
+  echo "run_calibrate_filter.sh: the artifact calibrate-filter-points.txt is $([ -f "$art" ] && echo incomplete || echo missing)" >&2
+fi
+[ "$rc" = 0 ] || { echo "run_calibrate_filter.sh: the binary exited $rc" >&2; exit 1; }
+grep -q "^\[       OK \] $filter " "$out/calibrate-filter.log" ||
+  { echo "run_calibrate_filter.sh: $filter did not pass (a skip fails)" >&2; exit 1; }
+if grep -q '^calibrate-filter: not a measurement' "$out/calibrate-filter.log"; then
+  echo "run_calibrate_filter.sh: the device validated or ran no kernels: not a measurement" >&2; exit 1
+fi
+[ "$art_ok" = 1 ] || { echo "run_calibrate_filter.sh: no complete artifact, so no refit could run" >&2; exit 1; }
+echo "run_calibrate_filter.sh: $(grep -c '^calibrate-filter point ' "$out/calibrate-filter.log") calibrate-filter points in calibrate-filter.log"

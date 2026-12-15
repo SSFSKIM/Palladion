@@ -6,6 +6,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -28,10 +30,12 @@ struct Ran {
   InstanceContext ctx;
   Instantiated in;
   Runner run{*w.td};
-  explicit Ran(bool each, bool refuse_stamps = false) {
+  explicit Ran(bool each, bool refuse_stamps = false, const std::function<void(InstanceContext&)>& more = {},
+               const std::vector<std::pair<std::string, std::uint64_t>>& tuning = {}, std::size_t blurs = 1) {
     w.td->timestampChecks(false, refuse_stamps);
-    g = chain(*w.snapshot(), {{"t.blur", amount(1)}});
-    pr = w.preset();
+    std::vector<std::pair<std::string, Params>> mids(blurs, {"t.blur", amount(1)});
+    g = chain(*w.snapshot(), mids);
+    pr = w.preset(tuning);
     p = plan_of(g, pr, w.r);
     if (!p.plan) {
       ADD_FAILURE() << p.error;
@@ -40,6 +44,7 @@ struct Ran {
     res = std::make_unique<FixedResolver>(w.td->device(), Answer::Keep);
     ctx = w.context(g, p.canonical, *p.plan, pr, *res);
     ctx.time_each_dispatch = each;
+    if (more) more(ctx);
     in = instantiate(ctx);
     if (!in.instance) {
       ADD_FAILURE() << in.error;
@@ -97,6 +102,36 @@ TEST(DispatchTiming, EachDispatchIsComparedOnItsOwnAndAHighEstimateIsNoFailure) 
   EXPECT_NE(blur.lines[0].find("(provisional)"), std::string::npos) << blur.lines[0];
 }
 
+// Under time_each_dispatch with bracket_only choosing all but t.blur, t.blur lies between t.fill's closing stamp and
+// t.encode's opening one, which are no pair of its own: kept, it is refused by name and not read; left out, every kept
+// dispatch reads its own pair.
+TEST(DispatchTiming, EachDispatchIsReadBetweenItsOwnPairOnly) {
+  Ran r(true, false, [](InstanceContext& c) {
+    c.bracket_only = [](const Work& k) { return k.nodes.empty() || k.nodes.back()->kind->id != "t.blur"; };
+  });
+  ASSERT_TRUE(r.in.instance);
+  const auto blur = [&](const DispatchTime& d) { return r.kind(r.unit().passes[d.pass]) == "t.blur"; };
+  const DispatchTimes all = dispatch_times(r.device(), *r.in.instance, r.last(), r.recording(), "all");
+  EXPECT_NE(all.error.find("t.blur"), std::string::npos) << all.error;
+  EXPECT_NE(all.error.find("no timestamp pair of its own"), std::string::npos) << all.error;
+  std::size_t blurs = 0;
+  for (const DispatchTime& d : all.dispatches)
+    if (blur(d)) {
+      ++blurs;
+      EXPECT_FALSE(d.bracketed) << d.label << ": between two pairs' stamps";
+      EXPECT_FALSE(d.measured_ns) << d.label;
+    }
+  EXPECT_EQ(blurs, 1u);
+  const DispatchTimes kept =
+      dispatch_times(r.device(), *r.in.instance, r.last(), r.recording(), "kept", [&](const PassSite& s) { return r.kind(s) != "t.blur"; });
+  EXPECT_EQ(kept.error, "");
+  EXPECT_GE(kept.dispatches.size(), 2u);
+  for (const DispatchTime& d : kept.dispatches) {
+    EXPECT_TRUE(d.bracketed) << d.label;
+    EXPECT_EQ(d.measured_ns, std::optional<std::uint64_t>(2)) << d.label;
+  }
+}
+
 /// One dispatch over kTimingWarmups + kTimingRepeats executions, measured `ns` in each (the warm-up first), with an
 /// estimate of `estimate_ps` (none: 0), its provenance and the bound in force.
 std::vector<std::vector<DispatchTime>> series(std::vector<std::uint64_t> ns, std::uint64_t estimate_ps,
@@ -124,33 +159,36 @@ struct Device {
   const gpu::Device& device() const { return w.td->device(); }
 };
 
-// (a) the envelope: a Calibrated Cost fails when its median exceeds its estimate, with no margin; at its estimate it
-// passes. The warm-up (first) is discarded.
-TEST(DispatchTiming, ACalibratedMedianAboveItsEstimateFails) {
+// Per-dispatch (a) is not judged on either backend (judge_runs judges the envelope on stamp-free runs): a Calibrated
+// median above its estimate is a calibration finding, printed with its provenance, and fails nothing. The warm-up
+// (first) is discarded.
+TEST(DispatchTiming, PerDispatchACalibratedMedianAboveItsEstimateIsPrintedAndPasses) {
   Device d;
   const DispatchJudgement over = judge_dispatches(d.device(), "over", series({1, 4, 4, 4, 3, 4, 5, 4}, 3'000, kCalibrated));
   EXPECT_EQ(over.error, "");
   EXPECT_TRUE(over.judged);
-  ASSERT_EQ(over.envelope_failures.size(), 1u);
-  EXPECT_NE(over.envelope_failures[0].find("t.one#1.main"), std::string::npos) << over.envelope_failures[0];
   EXPECT_TRUE(over.bound_failures.empty());
-  EXPECT_TRUE(over.failed());
+  EXPECT_FALSE(over.failed());
+  ASSERT_EQ(over.calibration_findings.size(), 1u);
+  EXPECT_NE(over.calibration_findings[0].find("t.one#1.main"), std::string::npos) << over.calibration_findings[0];
+  EXPECT_NE(over.calibration_findings[0].find("(calibrated)"), std::string::npos) << over.calibration_findings[0];
   const DispatchJudgement at = judge_dispatches(d.device(), "at", series({100, 3, 3, 3, 2, 3, 3, 3}, 3'000, kCalibrated));
-  EXPECT_FALSE(at.failed()) << (at.envelope_failures.empty() ? "" : at.envelope_failures[0]);
+  EXPECT_FALSE(at.failed());
+  EXPECT_TRUE(at.calibration_findings.empty());
 }
 
 // Over an even number of judged executions the median is the mean of the two middle intervals, compared in picoseconds:
-// four at 2 ns and four at 3 ns have a median of 2.5 ns, which a Calibrated estimate of 2,500 ps holds and 2,499 does not.
+// four at 2 ns and four at 3 ns have a median of 2.5 ns, which a bound of 2,500 ps holds and 2,499 does not.
 TEST(DispatchTiming, AnEvenCountsMedianIsTheMeanOfItsMiddleTwo) {
   Device d;
   const std::vector<std::uint64_t> ns = {100, 3, 2, 3, 2, 3, 2, 3, 2};
   const DispatchJudgement at = judge_dispatches(d.device(), "at", series(ns, 2'500, kCalibrated));
   EXPECT_EQ(at.error, "");
-  EXPECT_FALSE(at.failed()) << (at.envelope_failures.empty() ? "" : at.envelope_failures[0]);
+  EXPECT_FALSE(at.failed());
   ASSERT_EQ(at.dispatches.size(), 1u);
   EXPECT_EQ(at.dispatches[0].median_ps, std::optional<std::uint64_t>(2'500));
-  const DispatchJudgement under = judge_dispatches(d.device(), "under", series(ns, 2'499, kCalibrated));
-  EXPECT_EQ(under.envelope_failures.size(), 1u);
+  EXPECT_EQ(median_of_ns({3, 2, 3, 2, 3, 2, 3, 2}), 2'500u);
+  EXPECT_EQ(judge_dispatches(d.device(), "under", series(ns, 2'499, kCalibrated)).calibration_findings.size(), 1u);
   EXPECT_FALSE(judge_dispatches(d.device(), "bound", series(ns, 0, kCalibrated, 2'500)).failed());
   EXPECT_TRUE(judge_dispatches(d.device(), "bound", series(ns, 0, kCalibrated, 2'499)).failed());
 }
@@ -196,7 +234,6 @@ TEST(DispatchTiming, AMedianAboveTheBoundFailsWhateverItsProvenance) {
         judge_dispatches(d.device(), "bound", series({1, 4, 4, 4, 3, 4, 5, 4}, estimate, provenance, 3'000));
     EXPECT_EQ(j.error, "");
     ASSERT_EQ(j.bound_failures.size(), 1u) << estimate;
-    EXPECT_TRUE(j.envelope_failures.empty());
     EXPECT_TRUE(j.failed());
   }
   // At the bound, nothing fails.
@@ -266,15 +303,15 @@ TEST(DispatchTiming, DispatchesAreMatchedAcrossRepeatsByTheirKey) {
     DispatchTime other = two[e][0];
     other.key.chunk = 1;
     other.label = "t.one#1.main chunk 1";
-    other.measured_ns = 4;  // above its 3 ns estimate: (a) for chunk 1 alone
+    other.measured_ns = 4;  // above its 3 ns estimate: a finding for chunk 1 alone
     if (e % 2) two[e].insert(two[e].begin(), other);
     else two[e].push_back(other);
   }
   const DispatchJudgement j = judge_dispatches(d.device(), "keys", two);
   EXPECT_EQ(j.error, "");
   ASSERT_EQ(j.dispatches.size(), 2u);
-  ASSERT_EQ(j.envelope_failures.size(), 1u);
-  EXPECT_NE(j.envelope_failures[0].find("chunk 1"), std::string::npos) << j.envelope_failures[0];
+  ASSERT_EQ(j.calibration_findings.size(), 1u);
+  EXPECT_NE(j.calibration_findings[0].find("chunk 1"), std::string::npos) << j.calibration_findings[0];
   for (const DispatchVerdict& v : j.dispatches) EXPECT_EQ(v.measured_ns.size(), 8u) << v.label;
   std::vector<std::vector<DispatchTime>> lacking = two;
   lacking[3].pop_back();
@@ -319,6 +356,301 @@ TEST(DispatchTiming, AnInstanceWithoutPerDispatchBracketsIsAnError) {
   const DispatchTimes none = dispatch_times(r.device(), *r.in.instance, r.last(), r.recording(), "none", [](const PassSite&) { return false; });
   EXPECT_EQ(none.error, "");
   EXPECT_TRUE(none.dispatches.empty());
+}
+
+
+// ---- (b) for a call of n > 1 recorded dispatches, bracketed whole ---------------------------------------------------
+
+/// One call of two recorded dispatches over the executions, its whole bracket measured `ns`, against a 3 ns bound.
+std::vector<std::vector<DispatchTime>> call_of_two(std::vector<std::uint64_t> ns) {
+  std::vector<std::vector<DispatchTime>> out = series(std::move(ns), 0, kProvisional, 3'000);
+  for (std::vector<DispatchTime>& e : out) e[0].recorded = 2;
+  return out;
+}
+
+// The whole call at or under the bound passes: each of its dispatches is under it.
+TEST(DispatchTiming, AWholeCallOfTwoUnderTheBoundPasses) {
+  Device d;
+  const DispatchJudgement j = judge_dispatches(d.device(), "under", call_of_two({9, 3, 3, 3, 2, 3, 3, 3}));
+  EXPECT_EQ(j.error, "");
+  EXPECT_FALSE(j.failed());
+}
+
+// Over the bound with no per-dispatch intervals supplied, the call fails, with that reason, its figure and n.
+TEST(DispatchTiming, AWholeCallOfTwoOverTheBoundWithNothingSuppliedFails) {
+  Device d;
+  const DispatchJudgement j = judge_dispatches(d.device(), "over", call_of_two({9, 5, 5, 5, 5, 5, 5, 5}));
+  ASSERT_EQ(j.bound_failures.size(), 1u);
+  EXPECT_NE(j.bound_failures[0].find("whole call of 2 dispatches over the bound, no per-dispatch intervals supplied"),
+            std::string::npos)
+      << j.bound_failures[0];
+  EXPECT_NE(j.bound_failures[0].find("median 5 ns"), std::string::npos) << j.bound_failures[0];
+}
+
+// Over the bound with supplied intervals both under it, the call passes; one of them over it fails on that interval.
+TEST(DispatchTiming, AWholeCallOverTheBoundIsJudgedOnItsSuppliedIntervals) {
+  Device d;
+  const std::vector<std::vector<DispatchTime>> x = call_of_two({9, 5, 5, 5, 5, 5, 5, 5});
+  const DispatchKey key = x[0][0].key;
+  const DispatchJudgement under = judge_dispatches(d.device(), "under", x, DispatchIntervals{{key, {2, 3}}});
+  EXPECT_FALSE(under.failed()) << (under.bound_failures.empty() ? "" : under.bound_failures[0]);
+  const DispatchJudgement over = judge_dispatches(d.device(), "over", x, DispatchIntervals{{key, {2, 4}}});
+  ASSERT_EQ(over.bound_failures.size(), 1u);
+  EXPECT_NE(over.bound_failures[0].find("dispatch 1 of 2: interval 4 ns above the bound"), std::string::npos)
+      << over.bound_failures[0];
+}
+
+// Supplied intervals that number other than the call's recorded n are not used: the call is judged as if none were
+// supplied, and the reason names the mismatch.
+TEST(DispatchTiming, IntervalsNumberingOtherThanTheRecordedCountAreNotUsed) {
+  Device d;
+  const std::vector<std::vector<DispatchTime>> x = call_of_two({9, 5, 5, 5, 5, 5, 5, 5});
+  const DispatchJudgement j = judge_dispatches(d.device(), "one", x, DispatchIntervals{{x[0][0].key, {2}}});
+  ASSERT_EQ(j.bound_failures.size(), 1u);
+  EXPECT_NE(j.bound_failures[0].find("1 intervals supplied for 2 recorded dispatches"), std::string::npos)
+      << j.bound_failures[0];
+}
+
+// A call whose recorded count differs between judged executions is refused by name before any interval is used:
+// otherwise the first execution's 2 would let two supplied intervals pass an over-bound median of 3-dispatch calls.
+TEST(DispatchTiming, ARecordedCountChangingAcrossExecutionsIsRefused) {
+  Device d;
+  std::vector<std::vector<DispatchTime>> x = call_of_two({9, 5, 5, 5, 5, 5, 5, 5});
+  for (std::size_t e = 2; e < x.size(); ++e) x[e][0].recorded = 3;
+  const DispatchJudgement j = judge_dispatches(d.device(), "shifting", x, DispatchIntervals{{x[0][0].key, {2, 3}}});
+  EXPECT_NE(j.error.find("recorded dispatches change across the judged executions (2 in execution 1, 3 in execution 2)"),
+            std::string::npos)
+      << j.error;
+  EXPECT_TRUE(j.dispatches.empty());
+}
+
+// ---- (a) on runs: judge_runs ----------------------------------------------------------------------------------
+
+/// One run of `chunks` chunks over kTimingWarmups + kTimingRepeats executions, its bracket measured `run_ns` and its
+/// unit's empty bracket `empty_ns` (none: unanswered) in each, its chunks' estimates summing to `estimate_ps`.
+std::vector<std::vector<RunTime>> run_series(const std::vector<std::uint64_t>& run_ns,
+                                             const std::vector<std::optional<std::uint64_t>>& empty_ns,
+                                             std::uint64_t estimate_ps, bool calibrated, std::uint32_t chunks = 1) {
+  std::vector<std::vector<RunTime>> out;
+  for (std::size_t e = 0; e < run_ns.size(); ++e) {
+    RunTime empty;
+    empty.empty = true;
+    empty.label = "empty bracket";
+    empty.measured_ns = e < empty_ns.size() ? empty_ns[e] : std::nullopt;
+    RunTime r;
+    r.node = 1;
+    r.label = "g.run.filter#1";
+    r.chunks = chunks;
+    r.estimate_ps = estimate_ps;
+    r.estimated = true;
+    r.calibrated = calibrated;
+    r.measured_ns = run_ns[e];
+    out.push_back({empty, r});
+  }
+  return out;
+}
+std::vector<std::optional<std::uint64_t>> empties(std::uint64_t ns) {
+  return std::vector<std::optional<std::uint64_t>>(kTimingWarmups + kTimingRepeats, ns);
+}
+
+// A Calibrated run whose median, less the bracket constant, is above its chunks' summed estimate fails (no margin); a
+// Provisional run there is a calibration finding, printed, and fails nothing.
+TEST(RunTiming, ACalibratedRunOverItsSumFailsAndAProvisionalOneIsOnlyPrinted) {
+  Device d;
+  const std::vector<std::uint64_t> ns = {90, 30, 31, 30, 30, 29, 30, 30};
+  const RunJudgeOptions b{5};
+  const RunJudgement over = judge_runs(d.device(), "over", run_series(ns, empties(5), 24'000, true, 4), RunGranularity::Node, b);
+  EXPECT_EQ(over.error, "");
+  EXPECT_TRUE(over.judged);
+  ASSERT_EQ(over.runs.size(), 1u);
+  EXPECT_EQ(over.runs[0].median_ps, std::optional<std::uint64_t>(30'000));
+  EXPECT_EQ(over.runs[0].subtracted_ps, 5'000u);
+  ASSERT_EQ(over.envelope_failures.size(), 1u) << "25 ns against 24 ns";
+  EXPECT_NE(over.envelope_failures[0].find("g.run.filter#1"), std::string::npos) << over.envelope_failures[0];
+  EXPECT_TRUE(over.failed());
+  const RunJudgement at = judge_runs(d.device(), "at", run_series(ns, empties(5), 25'000, true, 4), RunGranularity::Node, b);
+  EXPECT_FALSE(at.failed()) << "25 ns against 25 ns: no margin, and at the sum it passes";
+  const RunJudgement prov = judge_runs(d.device(), "prov", run_series(ns, empties(5), 24'000, false, 4), RunGranularity::Node, b);
+  EXPECT_FALSE(prov.failed());
+  ASSERT_EQ(prov.calibration_findings.size(), 1u);
+  EXPECT_NE(prov.calibration_findings[0].find("provisional"), std::string::npos) << prov.calibration_findings[0];
+}
+
+// An honest one-chunk row: 24 ns measured around a kernel the row prices at 20, with a 5 ns empty bracket. Compared
+// whole it fails; with the bracket constant subtracted it passes.
+TEST(RunTiming, AnHonestOneChunkRowFailsWithoutTheSubtractionAndPassesWithIt) {
+  Device d;
+  const std::vector<std::uint64_t> ns = {60, 24, 24, 24, 24, 24, 24, 24};
+  const RunJudgement with = judge_runs(d.device(), "with", run_series(ns, empties(5), 20'000, true), RunGranularity::Node,
+                                       RunJudgeOptions{5});
+  EXPECT_FALSE(with.failed()) << (with.envelope_failures.empty() ? "" : with.envelope_failures[0]);
+  ASSERT_EQ(with.runs.size(), 1u);
+  EXPECT_TRUE(with.runs[0].verdict);
+  const RunJudgement without = judge_runs(d.device(), "without", run_series(ns, empties(5), 20'000, true),
+                                          RunGranularity::Node, RunJudgeOptions{0});
+  EXPECT_TRUE(without.failed());
+  EXPECT_TRUE(run_over_estimate(24'000, 0, 20'000));
+  EXPECT_FALSE(run_over_estimate(24'000, 5'000, 20'000));
+  EXPECT_FALSE(run_over_estimate(4'000, 5'000, 0)) << "a subtraction past the median leaves 0";
+}
+
+// A run whose chunks, summed estimate or calibrated status differ between judged executions is refused by name, not
+// judged on the first execution's figures against the others' times.
+TEST(RunTiming, ARunThatChangesAcrossExecutionsIsRefused) {
+  Device d;
+  for (const std::string what : {"chunks", "estimated sum", "calibrated"}) {
+    std::vector<std::vector<RunTime>> x = run_series({60, 30, 30, 30, 30, 30, 30, 30}, empties(5), 24'000, true, 4);
+    RunTime& r = x[5][1];
+    if (what == "chunks") r.chunks = 5;
+    else if (what == "estimated sum") r.estimate_ps = 40'000;
+    else r.calibrated = false;
+    const RunJudgement j = judge_runs(d.device(), "shifting", x, RunGranularity::Node, RunJudgeOptions{5});
+    EXPECT_NE(j.error.find("changes across the judged executions"), std::string::npos) << what << ": " << j.error;
+    EXPECT_NE(j.error.find(what), std::string::npos) << j.error;
+    EXPECT_TRUE(j.runs.empty()) << what;
+  }
+}
+
+// The empty bracket unanswered in one judged execution: that execution set gives no verdict, by name, and fails nothing.
+TEST(RunTiming, AnUnansweredEmptyBracketGivesNoVerdict) {
+  Device d;
+  std::vector<std::optional<std::uint64_t>> e = empties(5);
+  e[3].reset();
+  const RunJudgement j = judge_runs(d.device(), "dark", run_series({60, 90, 90, 90, 90, 90, 90, 90}, e, 20'000, true),
+                                    RunGranularity::Node, RunJudgeOptions{5});
+  EXPECT_EQ(j.error, "");
+  EXPECT_FALSE(j.failed());
+  ASSERT_EQ(j.runs.size(), 1u);
+  EXPECT_FALSE(j.runs[0].verdict);
+  ASSERT_EQ(j.no_verdicts.size(), 1u);
+  EXPECT_NE(j.no_verdicts[0].find("empty bracket"), std::string::npos) << j.no_verdicts[0];
+  EXPECT_NE(j.no_verdicts[0].find("not answered"), std::string::npos) << j.no_verdicts[0];
+}
+
+// No B, no verdict: a Calibrated run is never compared with an uncapped sitting median subtracted.
+TEST(RunTiming, ACalibratedRunWithoutBGivesNoVerdict) {
+  Device d;
+  const RunJudgement j = judge_runs(d.device(), "nob", run_series({60, 90, 90, 90, 90, 90, 90, 90}, empties(5), 20'000, true));
+  EXPECT_FALSE(j.failed());
+  ASSERT_EQ(j.no_verdicts.size(), 1u);
+  EXPECT_NE(j.no_verdicts[0].find("a Calibrated run with no calibrated bracket: B not supplied"), std::string::npos)
+      << j.no_verdicts[0];
+}
+
+// The judge subtracts its sitting's empty median capped at the calibration's B, never more: 26 ns measured, an 8 ns
+// empty bracket, B 5 ns, a 20 ns sum: 21 against 20 fails (uncapped, 18 would pass). Both figures are printed.
+TEST(RunTiming, TheSubtractionIsCappedAtTheCalibratedB) {
+  Device d;
+  const RunJudgement j = judge_runs(d.device(), "cap", run_series({60, 26, 26, 26, 26, 26, 26, 26}, empties(8), 20'000, true),
+                                    RunGranularity::Node, RunJudgeOptions{5});
+  ASSERT_EQ(j.runs.size(), 1u);
+  EXPECT_EQ(j.runs[0].subtracted_ps, 5'000u);
+  EXPECT_EQ(j.runs[0].empty_median_ps, std::optional<std::uint64_t>(8'000));
+  EXPECT_TRUE(j.failed());
+  std::string all;
+  for (const std::string& l : j.lines) all += l + "\n";
+  EXPECT_NE(all.find("empty bracket 8 ns"), std::string::npos) << all;
+  EXPECT_NE(all.find("B 5 ns"), std::string::npos) << all;
+}
+
+// Under validation nothing is judged, and the first line says so, as for the dispatches.
+TEST(RunTiming, UnderValidationNothingIsJudged) {
+  Device d;
+  d.w.td->setValidationState({true, true, "the trace device, told so"});
+  const RunJudgement j = judge_runs(d.device(), "validated", run_series({60, 90, 90, 90, 90, 90, 90, 90}, empties(5), 1'000, true),
+                                    RunGranularity::Node, RunJudgeOptions{5});
+  d.w.td->setValidationState({});
+  EXPECT_FALSE(j.judged);
+  EXPECT_FALSE(j.failed());
+  ASSERT_FALSE(j.lines.empty());
+  EXPECT_NE(j.lines[0].find("not judged: the device validates"), std::string::npos) << j.lines[0];
+}
+
+// run_times on the trace device (a stamp answers its pass index, so a bracket measures the passes it spans plus one):
+// under `timed` with the empty bracket, each node's dispatches in one bracket, the empty one first, measuring 1 ns.
+// The 12-commit cap counts stamps alone here, since every pass lies inside a bracket.
+TEST(RunTiming, RunTimesReadsEachNodesBracketAndTheEmptyOne) {
+  Ran r(false, false, [](InstanceContext& c) { c.empty_bracket = true; }, {{"timed", 1}});
+  ASSERT_TRUE(r.in.instance);
+  EXPECT_EQ(r.unit().empty_bracket, 0);
+  const RunTimes t = run_times(r.device(), *r.in.instance, r.last(), r.recording(), "chain", RunGranularity::Node);
+  EXPECT_EQ(t.error, "");
+  ASSERT_GE(t.runs.size(), 4u) << "the empty bracket, t.fill, t.blur, t.encode";
+  EXPECT_TRUE(t.runs[0].empty);
+  EXPECT_EQ(t.runs[0].measured_ns, std::optional<std::uint64_t>(1));
+  for (std::size_t k = 1; k < t.runs.size(); ++k) {
+    EXPECT_FALSE(t.runs[k].empty);
+    EXPECT_EQ(t.runs[k].pass, RunTime::kNone);
+    EXPECT_EQ(t.runs[k].chunks, 1u) << t.runs[k].label;
+    ASSERT_TRUE(t.runs[k].measured_ns) << t.runs[k].label;
+    EXPECT_GE(*t.runs[k].measured_ns, 2u) << t.runs[k].label << ": its dispatch, and any copy or hand-off of its node";
+  }
+  ASSERT_EQ(t.commits.size(), 1u);
+  EXPECT_EQ(t.commits[0], std::uint32_t(2 * t.runs.size())) << "every pass is inside a bracket: the stamps alone";
+}
+
+// More than kCalibrationMaxCommits commits in a submission is refused by name, nothing read: 7 nodes under `timed`
+// with the empty bracket make 16 stamps.
+TEST(RunTiming, MoreThanTwelveCommitsIsRefused) {
+  Ran r(false, false, [](InstanceContext& c) { c.empty_bracket = true; }, {{"timed", 1}}, 5);
+  ASSERT_TRUE(r.in.instance);
+  const RunTimes t = run_times(r.device(), *r.in.instance, r.last(), r.recording(), "long", RunGranularity::Node);
+  EXPECT_NE(t.error.find("16 commits"), std::string::npos) << t.error;
+  EXPECT_NE(t.error.find("kCalibrationMaxCommits"), std::string::npos) << t.error;
+  EXPECT_TRUE(t.runs.empty());
+}
+
+// A unit InstanceContext::bracket_only leaves out whole (a producer, where only the frame's t.offset is chosen) yields
+// its empty pair alone, no error; the frame unit's run is read beside its own empty pair.
+TEST(RunTiming, AUnitBracketOnlyLeavesOutWholeYieldsItsEmptyPairAlone) {
+  World w;
+  const ResolvedPreset pr = w.preset({{"timed", 1}});
+  const Graph g = chain(*w.snapshot(), {{"t.pool_shared", seed(1)}, {"t.offset", amount(0.5f)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Publish);
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  ctx.empty_bracket = true;
+  ctx.bracket_only = [](const Work& k) {  // the frame's work: t.offset, fused with t.encode
+    return std::any_of(k.nodes.begin(), k.nodes.end(), [](const Node* x) { return x->kind->id == "t.offset"; });
+  };
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  ASSERT_EQ(in.instance->units.size(), 2u);
+  Runner run(*w.td);
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 2u) << e;
+  const RunTimes producer = run_times(w.td->device(), *in.instance, 0, *run.recordings[0], "producer");
+  EXPECT_EQ(producer.error, "");
+  ASSERT_EQ(producer.runs.size(), 1u);
+  EXPECT_TRUE(producer.runs[0].empty);
+  const RunTimes frame = run_times(w.td->device(), *in.instance, 1, *run.recordings[1], "frame");
+  EXPECT_EQ(frame.error, "");
+  ASSERT_EQ(frame.runs.size(), 2u);
+  EXPECT_TRUE(frame.runs[0].empty);
+  EXPECT_FALSE(frame.runs[1].empty);
+  run.release();
+}
+
+// The empty pair alone (empty_bracket, but neither `timed` nor time_each_pass) is no bracket of work: the instance
+// holds none, so no unit counts as left out by bracket_only, and it is refused as unbracketed.
+TEST(RunTiming, EmptyPairsAloneAreRefusedAsNoBracket) {
+  Ran r(false, false, [](InstanceContext& c) { c.empty_bracket = true; });
+  ASSERT_TRUE(r.in.instance);
+  EXPECT_EQ(r.unit().empty_bracket, 0);
+  const RunTimes t = run_times(r.device(), *r.in.instance, r.last(), r.recording(), "empties");
+  EXPECT_NE(t.error.find("no bracket"), std::string::npos) << t.error;
+  EXPECT_TRUE(t.runs.empty());
+}
+
+// A dispatch outside every bracket (an instance with neither `timed` nor time_each_pass) is refused by name.
+TEST(RunTiming, AnUnbracketedDispatchIsRefused) {
+  Ran plain(false);
+  ASSERT_TRUE(plain.in.instance);
+  const RunTimes t = run_times(plain.device(), *plain.in.instance, plain.last(), plain.recording(), "plain");
+  EXPECT_NE(t.error.find("no bracket"), std::string::npos) << t.error;
+  EXPECT_TRUE(t.runs.empty());
 }
 
 }  // namespace

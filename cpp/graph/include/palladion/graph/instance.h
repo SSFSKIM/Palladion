@@ -41,7 +41,9 @@
 //     the rule never meets the band order; a unit that cannot be ordered so declines the group by name and is ordered
 //     without it. `timed` with a declared product is refused by name (Defect): its program order bypasses the rule.
 //     With `timed`, program order, with a timestamp before and after each node's passes; with the test-only
-//     InstanceContext::time_each_dispatch, a timestamp before and after each dispatch instead.
+//     InstanceContext::time_each_dispatch, a timestamp before and after each dispatch instead, and with the test-only
+//     InstanceContext::time_each_pass, before and after each pass template's consecutive dispatches. With the
+//     test-only InstanceContext::empty_bracket, two timestamps with nothing between open each unit.
 //     A segment ends after the last write of each judged point's
 //     readbacks (in a Producer unit, no later than its product's last write, so the product's last write lies in its
 //     last segment); lists follow `lists_per_frame` inside segments. On apple_tile no list starts inside a run of
@@ -240,6 +242,8 @@ ir::Hash stored_layout(const std::string& form, std::uint64_t slot_bytes_limit);
 
 // ---- The instance ---------------------------------------------------------------------------------------------
 
+struct Work;
+
 struct InstanceContext {
   const Graph* graph = nullptr;
   const Canonical* canonical = nullptr;
@@ -291,11 +295,30 @@ struct InstanceContext {
   /// wrote then depends on the fill, where the layer's poison at bind reaches only a slot's first lifetime. Not at the
   /// gpu layer: a regional band's Write stays a Write, and poisoning every Write would wipe earlier bands' rows.
   std::uint32_t lifetime_fill = 0;
+  /// Test-only (the stamp-free calibration, dispatch_timing.h's run_times at RunGranularity::Pass): one Timestamp pair
+  /// around each pass template's dispatches within a node (its chunks, every pass but a Copy or a Fill), nothing
+  /// inside, in place of `timed`'s brackets around a node; `timed` still sets the order, and nothing is reordered. Each
+  /// template's dispatches must be consecutive in that order: where they interleave (a run's stages band by band, a
+  /// template repeated per step, passes alternating chunk by chunk) the instance is refused by name. Superseded by
+  /// time_each_dispatch. Off by default; not tuning, in no key, hash or plan.
+  bool time_each_pass = false;
+  /// Test-only (judge_runs and the calibration's B, dispatch_timing.h): one Timestamp pair with nothing between, at the
+  /// start of each unit (Unit::empty_bracket), so a run's bracket and the bracket constant are read in one execution.
+  /// Its stamps count toward a submission's commits (kCalibrationMaxCommits). Off by default; in no key, hash or plan.
+  bool empty_bracket = false;
+  /// Test-only: which works `timed`, time_each_dispatch and time_each_pass bracket (a run's stages together where its
+  /// first pass's work is accepted); empty: every work. It keeps a calibration's run, and its empty pair, within a
+  /// submission's commit cap (kCalibrationMaxCommits) beside neighbours it does not measure. In no key, hash or plan.
+  std::function<bool(const Work&)> bracket_only;
   /// Test-only: the over-count check. `record` counts the dispatches each record call of a pass with a Cost makes and
   /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches). It covers
   /// direct and indirect gpu::PassEncoder calls, not dispatches issued through the raw native() encoder. Off by
   /// default; it enters no key and no plan, and production counts nothing.
   bool count_dispatches = false;
+  /// Test-only, with count_dispatches: told, for each record call it counts, its unit, its pass and the dispatches the
+  /// call made (the calibration's recorded count, dispatch_timing.h; the n of a whole-call bracket). Called from the
+  /// recording threads, possibly at once for distinct passes. Empty: nothing is told. In no key, hash or plan.
+  std::function<void(std::uint32_t unit, std::uint32_t pass, std::uint64_t dispatches)> recorded_dispatches;
 };
 
 /// The 32-bit word InstanceContext::lifetime_fill fills lifetime `lifetime` of a reused slot with, under fill `fill`:
@@ -328,6 +351,13 @@ struct PassCut {
   /// The worst single dispatch of that chunk: the fixed term and each per-dispatch count once, with the unit and other
   /// count terms (saturating). What dispatch_ns holds, and a DispatchBound refusal names.
   std::uint64_t single(std::uint64_t units) const;
+  /// The charged columns of that chunk over `times` dispatches (none: the declared `dispatches`), which `at` prices at
+  /// the declared count and `single` at 1: the fixed term's multiplier (`times`), the units (0 with no axis, where the
+  /// unit term is not charged), then per term of `terms` its charged count (min(total, per_unit x units), times `times`
+  /// for a per-dispatch count), saturating. at(units) is the sum of each coefficient times its column at the declared
+  /// count, so a fit over these columns and the site's estimate price a chunk identically; the calibration charges the
+  /// count each chunk recorded instead (dispatch_timing.h, RunTime::columns).
+  std::vector<std::uint64_t> charged(std::uint64_t units, std::optional<std::uint32_t> times = std::nullopt) const;
 };
 
 /// A node of the instance's own lowering, or a fused form's chain.
@@ -371,6 +401,9 @@ struct PassSite {
   bool estimated = false;
   /// Kind::LifetimeFill: the word its Fill writes over its one use's slot (lifetime_fill_pattern).
   std::uint32_t pattern = 0;
+  /// The units of its axis its estimate is taken at (PassCut::at): its rectangle's rows, its chunk's extent, or 1 with
+  /// no axis; 0 where not `estimated`. In no key, print or plan.
+  std::uint64_t units = 0;
   /// Its Cost's provenance (Cost::Provenance), where `estimated`: what case (f)'s print says of the figure. In no key,
   /// print or plan.
   Cost::Provenance provenance = Cost::Provenance::Provisional;
@@ -498,6 +531,9 @@ struct Unit {
   /// The products its works declare recyclable: how many it recycled, or why not (Recycling). Printed only where a work
   /// of the unit declares one, so it moves no instance's print that declares nothing.
   Recycling recycling;
+  /// With InstanceContext::empty_bracket: the opening one of the unit's empty Timestamp pair (the closing one follows
+  /// it); -1 without. Outside every hash and print.
+  std::int32_t empty_bracket = -1;
 };
 
 /// The resolver's answer for a product of the plan, as this instance took it. Every product the plan stores Shared that
