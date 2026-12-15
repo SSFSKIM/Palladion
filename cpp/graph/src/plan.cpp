@@ -138,7 +138,7 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
          (t.kind == gpu::SlotKind::Texture ? "texture fmt " + std::to_string(std::uint32_t(t.format)) + " usage " +
                                                   std::to_string(t.usage) + " samples " + std::to_string(t.samples)
                                             : std::string("bytes mem ") + std::to_string(std::uint32_t(t.memory))) +
-         "\n";
+         (t.lifetime_local ? " lifetime-local" : "") + "\n";
   }
   for (std::size_t i = 0; i < f.passes.size(); ++i) {
     const PassTemplate& p = f.passes[i];

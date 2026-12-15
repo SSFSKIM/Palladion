@@ -477,6 +477,19 @@ void register_exec(Registry& r, const ExecOptions& o) {
   }
 }
 
+std::function<void(const std::string& id, Executable&)> lifetime_local(
+    std::string id, std::uint32_t slot, std::function<void(const std::string& id, Executable&)> then) {
+  return [id = std::move(id), slot, then = std::move(then)](const std::string& at, Executable& x) {
+    if (at == id)
+      x.plan = [inner = x.plan, slot](std::span<const NodeShape> s, const PlanContext& c) {
+        Fragment f = inner(s, c);
+        if (slot < f.slots.size()) f.slots[slot].lifetime_local = true;
+        return f;
+      };
+    if (then) then(at, x);
+  };
+}
+
 // ---- Stand-ins for today's kinds ------------------------------------------------------------------------------
 
 void register_standins(Registry& r, bool with_tuning, const std::function<void(const std::string& id, Executable&)>& wrap) {

@@ -629,6 +629,42 @@ TEST(Runs, TheLastBandCarriesEachStageToTheFramesEnd) {
   EXPECT_EQ(rows_hold(u), "");
 }
 
+// A regional node's own slot inside a run is written by rows, so its first Write is a part: declared lifetime-local
+// (SlotTemplate::lifetime_local), it is refused at instantiation by name, typed Defect.
+TEST(Runs, ALifetimeLocalSlotFirstWrittenByRowsIsRefused) {
+  Runs w;
+  w.r.add_kind(reaching("t.rscratch.local"));
+  Implementation s = impl("t.rscratch.local", "t.rscratch.local", "", {"t.rgba16", "", {}},
+                          [](std::span<const NodeShape>, const PlanContext&) {
+                            Fragment f;
+                            f.slots = {texture("tmp", gpu::Format::RGBA16Float, gpu::kTexStorage)};
+                            f.slots[0].lifetime_local = true;
+                            f.passes = {pass("prepare", gpu::PassKind::Compute,
+                                             {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                                        pass("apply", gpu::PassKind::Compute,
+                                             {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+                            return f;
+                          });
+  s.exec.regional = true;
+  s.exec.record = capture();
+  add(w.r, std::move(s));
+  line(w.r, "t.rscratch.local", {"t.rscratch.local"});
+  const Graph g = chain(*w.snapshot(), {{"t.rscratch.local", reach(0)}, {"t.rscratch", reach(2)}});
+  const ResolvedPreset pr = w.preset({{"band_bytes", 1}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_FALSE(in.instance);
+  ASSERT_TRUE(in.refusal) << in.error;
+  EXPECT_EQ(in.refusal->kind, Refusal::Kind::Defect);
+  EXPECT_NE(in.error.find("lifetime-local"), std::string::npos) << in.error;
+  EXPECT_NE(in.error.find(".tmp'"), std::string::npos) << in.error;
+  EXPECT_NE(in.error.find(".prepare{0+1}'"), std::string::npos) << in.error;
+  EXPECT_NE(in.error.find("is a Write of rows [0, 1), not a whole Write"), std::string::npos) << in.error;
+}
+
 TEST(Runs, OneRowBands) {
   Runs w;
   const auto m = make(w, chain(*w.snapshot(), {{"t.rscratch", reach(0)}, {"t.rscratch", reach(2)}}), {{"band_bytes", 1}});
@@ -1179,6 +1215,256 @@ TEST(DispatchBound, ThePerRowFigureIsTheWorstRowWhereItIsCountedAndAMarginOtherw
   const auto whole = make(w, chain(*w.snapshot(), {{"t.rcost", costed(0, 640, 0)}}), {{"band_bytes", 0}});
   ASSERT_TRUE(whole->in.instance);
   EXPECT_EQ(sites_of(frame_unit(*whole), "t.rcost")[0]->estimate_ps, us(1) + us(64) + 640 * 100'000);
+}
+
+// ---- A cut whole Write is Write-first (C12's writer's ruling) ------------------------------------------------------
+
+/// Beside t.list, for the cut-Write tests: t.list.bump, t.list whose record callback bumps a pool on its partials in
+/// every later chunk of "items"; t.list.fixup, t.list with a "fixup" pass after the cut one that updates the partials
+/// (a ReadWrite no cut made).
+void register_cut_write_kinds(Registry& r) {
+  const PortForms rgba{"t.rgba16", "", {}};
+  const auto list_kind = [&](const std::string& id, bool fixup, std::function<void(RecordContext&)> record) {
+    NodeKind k = reaching(id);
+    k.params = {u32("items")};
+    k.reach = nullptr;
+    r.add_kind(k);
+    Implementation i = impl(id, id, "", rgba, [fixup](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("partials")};
+      f.passes = {pass("items", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                  pass("combine", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+      f.passes[0].cost = Cost{1'000'000, 10'000'000, {}};
+      f.passes[0].cut = CutAxis{"items", 8, 1};
+      f.passes[1].cost = Cost{1'000'000, 0, {}};
+      if (fixup) {
+        f.passes.insert(f.passes.begin() + 1,
+                        pass("fixup", gpu::PassKind::Compute, {use(SlotRef::own(0), gpu::Access::ReadWrite, kC)}));
+        f.passes[1].cost = Cost{1'000'000, 0, {}};
+        f.passes[0].cut = CutAxis{"items", 8, 2};
+      }
+      return f;
+    });
+    if (record) i.exec.record = std::move(record);
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.counts = {{"items", c.nodes[0]->params[0].u, std::nullopt}};
+      z.slots = {4096};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, id, {id});
+  };
+  list_kind("t.list.bump", false, [](RecordContext& c) {
+    if (auto* enc = c.open()) {
+      if (c.tmpl.name == "items" && c.chunk.index > 0) enc->bump({.use = c.uses[1][0], .capacity = 16, .maxRequest = 1});
+      enc->dispatch(c.pipelines[0], nullptr, 0, 1);
+      enc->end();
+    }
+  });
+  list_kind("t.list.fixup", true, nullptr);
+}
+
+/// The frame unit's slots whose label names `role`.
+std::size_t slots_named(const Unit& u, const std::string& role) {
+  std::size_t n = 0;
+  for (const std::string& l : u.labels.slots) n += l.find(role) != std::string::npos;
+  return n;
+}
+
+// A Write the time rule cuts into chunks (CutAxis) is recorded as a Write and then ReadWrites, so its slot looked like
+// a possible bump header and was kept to itself. When every ReadWrite use of a slot is a later chunk of one cut Write
+// whose chunks exactly cover its axis, the slot is Write-first and reuse shares it: two t.list nodes cut into four
+// chunks each share one partials slot, on apple_tile and vulkan_core. A slot with any other ReadWrite (t.list.fixup's
+// update after the cut) stays its own.
+TEST(CutWrite, TheChunksOfOneCutWholeWriteAreWriteFirstAndTheirSlotIsReused) {
+  for (const DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+    SCOPED_TRACE(gpu::className(cls));
+    Runs w(cls);
+    register_cut_write_kinds(w.r);
+    for (const char* kind : {"t.list.bump", "t.list.fixup"}) {
+      const bool fixup = std::string(kind) == "t.list.fixup";
+      std::uint64_t scratch[2] = {};
+      for (const bool reuse : {false, true}) {
+        auto m = make(w, chain(*w.snapshot(), {{kind, items(100)}, {kind, items(100)}}), {{"dispatch_ns", 330'000}});
+        ASSERT_TRUE(m->in.instance);
+        m->ctx.reuse_scratch = reuse;
+        m->in = instantiate(m->ctx);
+        ASSERT_TRUE(m->in.instance) << m->in.error;
+        const Unit& u = frame_unit(*m);
+        ASSERT_EQ(sites_of(u, kind, 0).size(), 8u) << "two nodes cut into four chunks each";
+        scratch[reuse] = u.reservation.scratch;
+        EXPECT_EQ(slots_named(u, ".partials"), reuse && !fixup ? 1u : 2u) << kind << " reuse " << reuse;
+        // The shared slot is one a bump may not name (Unit::no_header); none is where nothing is shared.
+        EXPECT_EQ(!u.no_header.empty(), reuse && !fixup) << kind << " reuse " << reuse;
+      }
+      std::printf("cut whole Write on %s, two %s cut into four chunks each: frame unit scratch %llu bytes with reuse off, "
+                  "%llu with reuse on\n",
+                  gpu::className(cls), kind, (unsigned long long)scratch[0], (unsigned long long)scratch[1]);
+      if (fixup) EXPECT_EQ(scratch[1], scratch[0]);
+      else EXPECT_EQ(scratch[0] - scratch[1], 4096u);
+    }
+  }
+}
+
+// The cut widened what a callback may do: the layer refuses a bump on a Write use, and a later chunk's use is a
+// ReadWrite. So a unit holding a cut-Write slot that reuse shares records through the checking list, and a later
+// chunk's bump on it is refused, typed Defect, naming the slot and the pass. Under the per-lifetime fill, each of the
+// shared slot's two lifetimes begins with a fill before its first chunk's Write, and the instance records and
+// completes with reuse on and off (the trace device runs no kernel; graph-check compares the bytes on a GPU).
+TEST(CutWrite, ABumpOnASharedCutWriteSlotIsRefusedAndEachLifetimeIsFilled) {
+  Runs w(DeviceClass::AppleTile);
+  register_cut_write_kinds(w.r);
+  auto m = make(w, chain(*w.snapshot(), {{"t.list.bump", items(100)}, {"t.list.bump", items(100)}}),
+                {{"dispatch_ns", 330'000}});
+  ASSERT_TRUE(m->in.instance);
+  const std::uint32_t ui = std::uint32_t(m->instance().units.size() - 1);
+  const Unit& u = frame_unit(*m);
+  gpu::Admission adm = w.td->device().admit(w.td->device().frameBudget(), u.reservation);
+  ASSERT_TRUE(adm.frame) << adm.what;
+  std::string e;
+  ASSERT_TRUE(prepare(m->instance(), ui, *adm.frame, m->ctx, &e)) << e;
+  auto rec = w.td->device().record(adm.frame, u.graph, u.bindings, u.labels);
+  std::optional<Refusal> refusal;
+  EXPECT_FALSE(record(m->instance(), ui, *rec, w.td->device(), m->ctx, &e, &refusal));
+  ASSERT_TRUE(refusal) << e;
+  EXPECT_EQ(refusal->kind, Refusal::Kind::Defect);
+  EXPECT_NE(e.find(".items<1>'"), std::string::npos) << e;
+  EXPECT_NE(e.find(".partials"), std::string::npos) << e;
+  EXPECT_NE(e.find("cut whole Write"), std::string::npos) << e;
+  rec->drop();
+  adm.frame->release();
+
+  // t.list, which bumps nothing, under the fill.
+  for (const bool reuse : {false, true}) {
+    auto f = make(w, chain(*w.snapshot(), {{"t.list", items(100)}, {"t.list", items(100)}}), {{"dispatch_ns", 330'000}});
+    ASSERT_TRUE(f->in.instance);
+    f->ctx.reuse_scratch = reuse;
+    f->ctx.lifetime_fill = 1;
+    f->in = instantiate(f->ctx);
+    ASSERT_TRUE(f->in.instance) << f->in.error;
+    const Unit& v = frame_unit(*f);
+    std::vector<std::uint32_t> filled;
+    for (std::uint32_t q = 0; q < v.passes.size(); ++q)
+      if (v.passes[q].kind == PassSite::Kind::LifetimeFill) {
+        filled.push_back(q);
+        ASSERT_LT(q + 1, v.passes.size());
+        EXPECT_NE(v.labels.passes[q + 1].find(".items<0>"), std::string::npos) << v.labels.passes[q + 1];
+        EXPECT_NE(v.labels.passes[q].find(".partials"), std::string::npos) << v.labels.passes[q];
+      }
+    EXPECT_EQ(filled.size(), reuse ? 2u : 0u) << "reuse " << reuse;
+    EXPECT_EQ(check_unit(v, w.cls), "");
+    Runner run(*w.td);
+    const std::vector<UnitOutcome> out = run.run(f->instance(), f->ctx, &e);
+    ASSERT_FALSE(out.empty()) << e;
+    for (const UnitOutcome& o : out)
+      for (const SegmentOutcome& so : o) EXPECT_TRUE(so.submitted && so.outcome == gpu::Outcome::Completed);
+    run.release();
+  }
+}
+
+/// Per list of `u`, its Timestamp passes.
+std::vector<std::uint32_t> stamps_per_list(const Unit& u) {
+  std::vector<std::uint32_t> out;
+  for (const gpu::ListDecl& l : u.graph.lists) {
+    std::uint32_t n = 0;
+    for (std::uint32_t q = l.firstPass; q < l.firstPass + l.passCount; ++q) n += u.passes[q].kind == PassSite::Kind::Timestamp;
+    out.push_back(n);
+  }
+  return out;
+}
+
+// Under time_each_dispatch and the per-lifetime fill together, a dispatch that begins a reused lifetime keeps a
+// timestamp pair of its own: its fill goes right before its opening stamp, in whichever list that stamp sits, so the
+// interval holds the dispatch alone (dispatch_times' rule: a stamp right before and right after each dispatch, in any
+// list), and no stamp changes lists: every list holds the stamps it holds with no fill, so a list at Vulkan's 64
+// queries a list (device_vk.cpp's kQueriesPerList) is never pushed past it.
+//   - two t.list, at 1 and 4 lists a frame;
+//   - t.list of 100 then 132 items at 2 lists: the second list starts at t.list#2's first chunk, whose opening stamp
+//     ends the first list;
+//   - fourteen t.list after five t.tint at 3 lists on vulkan_core: the second list holds 64 stamps and starts at
+//     t.list#10.items<0>, which begins a reused lifetime.
+TEST(CutWrite, UnderTimeEachDispatchALifetimesFillGoesBeforeItsDispatchsOpeningStamp) {
+  struct Case {
+    const char* name;
+    DeviceClass cls;
+    std::uint64_t lists;
+    std::vector<std::pair<std::string, Params>> mids;
+    const char* starts = nullptr;  // the dispatch the second list starts at, whose opening stamp ends the first
+    std::uint32_t second_stamps = 0;
+  };
+  std::vector<Case> cases = {
+      {"two t.list, 1 list", DeviceClass::AppleTile, 1, {{"t.list", items(100)}, {"t.list", items(100)}}},
+      {"two t.list, 4 lists", DeviceClass::AppleTile, 4, {{"t.list", items(100)}, {"t.list", items(100)}}},
+      {"100 then 132 items, 2 lists", DeviceClass::AppleTile, 2, {{"t.list", items(100)}, {"t.list", items(132)}},
+       "t.list#2.items<0>"},
+  };
+  {
+    Case cap{"a list of 64 stamps, 3 lists", DeviceClass::VulkanCore, 3, {}, "t.list#10.items<0>", 64};
+    for (std::uint32_t k = 0; k < 5; ++k) cap.mids.push_back({"t.tint", tint(0.1f * float(k + 1))});
+    for (std::uint32_t k = 0; k < 14; ++k) cap.mids.push_back({"t.list", items(k % 3 == 2 ? 97 : 161)});
+    cases.push_back(std::move(cap));
+  }
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.name);
+    Runs w(c.cls);
+    std::vector<std::uint32_t> without;
+    for (const std::uint32_t fill : {0u, 1u}) {
+      auto m = make(w, chain(*w.snapshot(), c.mids), {{"dispatch_ns", 330'000}, {"lists_per_frame", c.lists}});
+      ASSERT_TRUE(m->in.instance);
+      m->ctx.time_each_dispatch = true;
+      m->ctx.lifetime_fill = fill;
+      m->in = instantiate(m->ctx);
+      ASSERT_TRUE(m->in.instance) << m->in.error;
+      const Unit& u = frame_unit(*m);
+      if (!fill) {
+        without = stamps_per_list(u);
+        if (c.starts) {
+          ASSERT_EQ(u.graph.lists.size(), c.lists);
+          const std::uint32_t f = u.graph.lists[1].firstPass;
+          EXPECT_EQ(u.labels.passes[f].rfind(c.starts), u.labels.passes[f].size() - std::strlen(c.starts)) << u.labels.passes[f];
+          EXPECT_EQ(u.passes[f - 1].kind, PassSite::Kind::Timestamp);
+        }
+        if (c.second_stamps) EXPECT_EQ(without[1], c.second_stamps);
+        continue;
+      }
+      EXPECT_EQ(stamps_per_list(u), without) << "a stamp changed lists";
+      const auto stamp = [&](std::size_t q) { return q < u.passes.size() && u.passes[q].kind == PassSite::Kind::Timestamp; };
+      std::size_t fills = 0, dispatches = 0;
+      for (std::size_t q = 0; q < u.passes.size(); ++q) {
+        if (u.passes[q].kind == PassSite::Kind::LifetimeFill) {
+          ++fills;
+          EXPECT_FALSE(q > 0 && stamp(q - 1) && !stamp(q + 1)) << u.labels.passes[q] << " inside a pair";
+          ASSERT_TRUE(stamp(q + 1)) << u.labels.passes[q] << " is followed by " << u.labels.passes[q + 1];
+          EXPECT_NE(u.labels.passes[q + 2].find(".items<0>"), std::string::npos) << u.labels.passes[q + 2];
+        }
+        if (u.passes[q].kind == PassSite::Kind::Work && u.graph.passes[q].kind != gpu::PassKind::Copy &&
+            u.graph.passes[q].kind != gpu::PassKind::Fill) {
+          ++dispatches;
+          EXPECT_TRUE(q > 0 && stamp(q - 1) && stamp(q + 1)) << u.labels.passes[q] << ": no timestamp pair of its own";
+        }
+      }
+      EXPECT_GE(fills, 2u);
+      EXPECT_GT(dispatches, 8u);
+      if (c.starts) {
+        // The fill before the dispatch the second list starts at sits at the end of the first list, before its stamp.
+        const gpu::ListDecl& first = u.graph.lists[0];
+        const std::uint32_t end = first.firstPass + first.passCount;
+        EXPECT_EQ(u.passes[end - 2].kind, PassSite::Kind::LifetimeFill) << u.labels.passes[end - 2];
+        EXPECT_EQ(u.passes[end - 1].kind, PassSite::Kind::Timestamp);
+        EXPECT_NE(u.labels.passes[end].find(c.starts), std::string::npos) << u.labels.passes[end];
+      }
+      EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+      EXPECT_EQ(check_unit(u, w.cls), "");
+      Runner run(*w.td);
+      std::string e;
+      const std::vector<UnitOutcome> out = run.run(m->instance(), m->ctx, &e);
+      ASSERT_FALSE(out.empty()) << e;
+      for (const UnitOutcome& o : out)
+        for (const SegmentOutcome& so : o) EXPECT_TRUE(so.submitted && so.outcome == gpu::Outcome::Completed);
+      run.release();
+    }
+  }
 }
 
 TEST(DispatchBound, APassOnAnAxisOfItsOwnIsCutAtMultiplesOfItsFinestChunkAndItsCombineIsHandedTheCount) {

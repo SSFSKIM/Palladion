@@ -483,7 +483,37 @@ TEST_P(Trace, TheWholeJobRuns) {
   for (std::size_t i = 0; i < pooled.size(); ++i) EXPECT_EQ(separate[i].size(), pooled[i].size()) << i;
 }
 
-// The pointwise kinds alone: nine runs among the acceptance runs (so the oracle and poison passes cross-check them),
+// The per-lifetime fill's runs (register_lifetime), which graph-check compares on a GPU: g.lifetime and its negative
+// control g.lifetime.false each plan, instantiate, record and complete under reuse off, and under reuse with no fill
+// and with each of two fills, the two staging slots sharing one under reuse (the trace device runs no kernel: where
+// the fills land is instance_test's
+// LifetimeLocal.TheLifetimeFillGoesBeforeEachLifetimesFirstWrite).
+TEST_P(Trace, TheLifetimeRunsRunUnderEveryFill) {
+  std::string error;
+  Exec ex = lifetime_exec(ex_, &error);
+  ASSERT_TRUE(ex.pipelines) << error;
+  for (const bool lie : {false, true}) {
+    std::uint32_t separate = 0;
+    for (const auto& [reuse, fill] : {std::pair{false, 0u}, std::pair{true, 0u}, std::pair{true, 1u}, std::pair{true, 2u}}) {
+      ex.reuse_scratch = reuse;
+      ex.lifetime_fill = fill;
+      const check::Run r = lifetime_run(lie);
+      const Outcome o = execute(ex, r);
+      EXPECT_EQ(o.error, "") << r.name << " reuse " << reuse << " fill " << fill;
+      EXPECT_FALSE(o.captures.empty()) << r.name;
+      // Reuse puts both nodes' staging in one slot, whose two lifetimes each begin with a fill under a fill.
+      if (!reuse) separate = o.own_byte_slots;
+      EXPECT_EQ(o.own_byte_slots + (reuse ? 1 : 0), separate) << r.name << " reuse " << reuse;
+      EXPECT_EQ(o.count("lifetime-fill"), fill ? 2u : 0u) << r.name << " fill " << fill;
+    }
+  }
+}
+
+// GraphCheck.Runs' cut-Write arm on the trace device: its structure (each g.cutstage's stage cut into chunks, the two
+// staging slots shared under reuse, a fill per lifetime) and its runs complete; its bytes are a GPU's.
+TEST_P(Trace, TheCutWriteArmRuns) { cut_write_arm(ex_); }
+
+// The pointwise kinds alone: nine runs among the acceptance runs// The pointwise kinds alone: nine runs among the acceptance runs (so the oracle and poison passes cross-check them),
 // each planned, run and captured, g.lerp.u8 and g.over.h16 among them. Their words against the model are a GPU's.
 TEST_P(Trace, ThePointwiseKindsAloneRunAmongTheAcceptanceRuns) {
   std::set<std::string> names;
