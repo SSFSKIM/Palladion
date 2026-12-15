@@ -16,11 +16,22 @@ pld_library(pld_graph_calibrate SOURCES calibrate.cpp PUBLIC_DEPS pld_graph pld_
 target_compile_options(pld_graph_calibrate PRIVATE ${_pld_graph_prefix_map})
 pld_graph_test(pld_graph_calibrate_test SOURCES calibrate_test.cpp
   DEPS pld_graph_calibrate pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
+# A sitting's record (include/palladion/graph/check/calibrate_io.h) and the filter's fits apart from its kernels
+# (calibrate_filter_fit.h): the sitting and the CPU refit, graph-calibrate-refit <record>, fit through the same specs.
+pld_library(pld_graph_calibrate_io SOURCES calibrate_io.cpp calibrate_filter_fit.cpp PUBLIC_DEPS pld_graph_calibrate)
+target_compile_options(pld_graph_calibrate_io PRIVATE ${_pld_graph_prefix_map})
+add_executable(graph-calibrate-refit calibrate_refit.cpp)
+target_compile_options(graph-calibrate-refit PRIVATE -Wall -Wextra ${_pld_graph_prefix_map})
+target_link_libraries(graph-calibrate-refit PRIVATE pld_graph_calibrate_io)
+set_target_properties(graph-calibrate-refit PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+pld_graph_test(pld_graph_calibrate_io_test SOURCES calibrate_io_test.cpp DEPS pld_graph_calibrate_io)
+target_compile_definitions(pld_graph_calibrate_io_test PRIVATE PLD_GRAPH_CALIBRATE_REFIT="$<TARGET_FILE:graph-calibrate-refit>")
+add_dependencies(pld_graph_calibrate_io_test graph-calibrate-refit)
 
 add_library(pld_graph_check OBJECT kinds.cpp harness.cpp arms.cpp run_arms.cpp exact.cpp evidence.cpp salt.cpp
   memory_arms.cpp chunk_runs.cpp stamp_gaps.cpp calibrate_filter.cpp
   ../tests/test_kinds.cpp)
-target_link_libraries(pld_graph_check PUBLIC pld_graph pld_graph_dispatch_timing pld_graph_calibrate pld_graph_shaders pld_graph_control_shaders pld_graph_hw_shaders
+target_link_libraries(pld_graph_check PUBLIC pld_graph pld_graph_dispatch_timing pld_graph_calibrate pld_graph_calibrate_io pld_graph_shaders pld_graph_control_shaders pld_graph_hw_shaders
   pld_graph_probe_shaders pld_graph_probe_free_shaders pld_graph_cost_salt_shaders GTest::gtest)
 target_compile_options(pld_graph_check PRIVATE -Wall -Wextra -ffp-contract=off ${_pld_graph_prefix_map})
 

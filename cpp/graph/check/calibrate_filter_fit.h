@@ -1,0 +1,31 @@
+// The test filter's fits (calibrate_filter.h's sweep), apart from its kernels: the sitting on the GPU and the CPU refit
+// from its artifact (calibrate_io.h; graph-calibrate-refit) both build their specs through calibrate_filter_specs, so
+// they cannot drift, and print the same lines.
+#pragma once
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "palladion/graph/check/calibrate.h"
+#include "palladion/graph/check/calibrate_io.h"
+
+namespace palladion::graph::check {
+
+/// Every fit of the filter's sweep, by name: "fixed+taps+texels" and "fixed+taps", for the run and the class.
+std::vector<NamedSpec> calibrate_filter_specs(const std::string& run_id, std::optional<gpu::DeviceClass> device_class);
+
+/// One fit's lines and its summary, to stdout (`calibrate-filter fit=<name> ...`).
+void print_filter_fit(const std::string& name, const CostCalibration& c);
+
+/// The sitting's fits: `points` under every calibrate_filter_specs spec, each printed.
+std::vector<std::pair<std::string, CostCalibration>> fit_filter_points(std::span<const SweepPoint> points,
+                                                                       const std::string& run_id,
+                                                                       std::optional<gpu::DeviceClass> device_class);
+
+/// The refit: every calibrate_filter_specs spec for the artifact's run and class, through refit_calibration (refused by
+/// name where it is not the recorded one), each printed as the sitting prints it.
+std::vector<std::pair<std::string, CostCalibration>> refit_filter_artifact(const CalibrationArtifact& a);
+
+}  // namespace palladion::graph::check
