@@ -104,6 +104,52 @@ or how often actual projects hit this cache. Identical decoded hashes are
 a deliberately strict first control; investigate a nondeterministic codec
 before comparing rates, rather than accepting unequal images on trust.
 
+## Edits during a master
+
+Use `suite: revision`, `endpoint: master`, `method: wall` and a nonempty
+`requests` list on the case. See [one complete synthetic take](test_interaction.py)
+and [the reader](interaction.py). This is the C11 projection of the loop's
+record, **not** a replacement for its raw stream/attempt log or a hardware
+result. The loop and real sink must supply those events before a native run.
+
+- Freeze edits (`request_id`, `kind` = pick/sheet/preview, `scheduled_ns`,
+  `deadline_ns` or null) in arrival order. Bind content, edit targets,
+  cache state and master input in the workload hash. Offer by wall clock,
+  not when the previous edit completes. Each job's `trial_order` rotates
+  and mirrors master alone, edits alone and both together. Restore the
+  same starting state before each trial. One ordered master stream here.
+- The observation adds `interaction` with `clock: CLOCK_MONOTONIC`, actual
+  `order`, `master_only`, `edits_only` and `together: {master, edits}`.
+  All times are integer ns offsets from the **same trial zero** across
+  harness and daemon. A deadline is an absolute offset, not a duration.
+  The concurrent master starts at zero. Its `end_ns` equals `wall_ns`,
+  through drain and file close. Both masters require `drained: true`
+  and `positions` in stream order, each with zero-based `position`,
+  `scheduled_ns` (eligible, not PTS), `admitted_ns`, `gpu_done_ns` (null
+  without a submission) and `delivered_ns` (sink commit returned). Join
+  on the winning attempt and stream position, never a repeated render key.
+  Verify both outputs offline; the adapter attests parity as for other runs.
+- Each edits list includes **every** offered request once by ID. Record
+  `sent_ns`, scheduler `arrival_ns`, integer `job`, first `admitted_ns`,
+  `first_frame_ns`, `backlog_bound_ns` (duration estimate if known),
+  `useful_ns` (first correct consumer-visible result) and client terminal
+  `end_ns`. Use null for unreached stages. A sheet's first rendered cell
+  is not a usable contact sheet. `outcome` is ok with null `cause`, else
+  missed/cancelled/timeout/error with a cause. Preserve late completions;
+  an eventual success can still miss its deadline.
+
+Each arm reports the median concurrent/solo master duration ratio and
+latencies per kind. First frame and useful latency start at intended
+arrival, including launcher delay. `useful_ns.p95` covers successes;
+`offered_p95_ns` ranks **all** offers with unserved ones last and is null
+when that rank was not served. Percentiles are descriptive; inspect sample
+counts and repeat independent sittings. The overlap window is first master
+admission through last sink delivery, excluding the closing tail. It is not
+proof of saturation or of admission priority. If either arm drops edits or
+a request was scheduled or received outside that window, the report keeps
+both measured master rates but withholds a speedup. A recorded cancellation
+is evidence, not a missing row. Missing events are invalid evidence.
+
 ## Adding a producer
 
 `plan SPEC.json DIR` takes a host alias, an ordered list of arms (control

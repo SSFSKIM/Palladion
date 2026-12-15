@@ -6,6 +6,11 @@ import re
 from collections import defaultdict
 from statistics import median
 
+if __package__:
+    from . import interaction
+else:
+    import interaction
+
 PLAN = "palladion.c11.plan/1"
 OBS = "palladion.c11.observation/1"
 REPORT = "palladion.c11.report/1"
@@ -53,6 +58,8 @@ def _cases(cases):
         require(_positive(c.get("budget_bytes")) or
                 (c.get("budget") == "engine-default" and "budget_bytes" not in c), "missing budget")
         require(len(c["extent"]) == 2 and all(map(_positive, c["extent"])), "invalid extent")
+        if "requests" in c:
+            interaction.schedule(c)
 
 
 def make_plan(spec):
@@ -83,6 +90,8 @@ def make_plan(spec):
                     for arm in (reversed(order) if rev else order):
                         jobs.append(dict(index=len(jobs), case=case, arm=arm, block=2*(i*reps + rep)+rev,
                                          seed=seed, repetition=rep, link_mode="lld-shuffled" if shuffled else "fixed"))
+                        if "requests" in case:
+                            jobs[-1]["trial_order"] = interaction.order(jobs[-1]["block"])
     return dict(format=PLAN, spec=spec, jobs=jobs)
 
 
@@ -129,6 +138,8 @@ def _metric(row):
 
 def _stats(rows):
     counters = {}
+    if "requests" in rows[0]["case"]:
+        counters["interaction"] = interaction.summarize(rows)
     if all("first_ns" in r for r in rows):
         require(all(_positive(r["first_ns"]) for r in rows), "invalid first-file interval")
         counters["first_ns_median"] = median(r["first_ns"] for r in rows)
@@ -186,6 +197,12 @@ def _pair(case, control, candidate):
                  provenance=control[0]["provenance"], host=control[0]["host"], sitting=control[0]["sitting"],
                  pairs=len(control), projects=1, control_counters=_stats(control), candidate_counters=_stats(candidate),
                  **_estimate(control, candidate, _metric))
+    if "requests" in case:
+        reason = interaction.mismatch(entry["control_counters"]["interaction"],
+                                      entry["candidate_counters"]["interaction"])
+        if reason:
+            entry.pop("speedup")
+            entry["status"] = reason
     if case["cache"] == "cold-then-revise":
         # Sum within each take, before either mirroring or reducing across link placements.
         entry["first_file"] = _estimate(control, candidate, lambda r: r["first_ns"])
