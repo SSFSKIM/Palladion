@@ -11,6 +11,7 @@
 #include <cmath>
 #include <functional>
 #include <map>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -550,7 +551,34 @@ TEST(Calibrate, AMixedRowRecordsEachPassesFormOfTheSingleCheck) {
   EXPECT_NE(lines.find("single proved in sweep pass 1 by the whole-chunk bound"), std::string::npos) << lines;
 }
 
-// ---- The judge's subtraction, the plain simplex, negative targets -----------------------------------------------
+// ---- The judge's subtraction, the exact program, negative targets -----------------------------------------------
+
+using Rows = std::vector<std::vector<std::int64_t>>;
+/// Term i of the program's optimum is exactly num / den.
+::testing::AssertionResult term_is(const EnvelopeSolution& c, std::size_t i, std::int64_t num, std::int64_t den) {
+  if (!c) return ::testing::AssertionFailure() << "not fitted: " << c.why;
+  if (c.row.num[i] * LpInt(den) == LpInt(num) * c.row.den) return ::testing::AssertionSuccess();
+  return ::testing::AssertionFailure() << "term " << i << " is " << c.row.num[i].to_string() << " / " << c.row.den.to_string()
+                                       << ", not " << num << " / " << den;
+}
+/// Every row covered exactly (X num >= t den), and the optimum's summed estimate over the objective rows exactly
+/// num / den.
+::testing::AssertionResult optimum_is(const EnvelopeSolution& c, const Rows& X, const std::vector<std::int64_t>& t,
+                                      std::int64_t num, std::int64_t den, std::size_t objective_rows = SIZE_MAX) {
+  if (!c) return ::testing::AssertionFailure() << "not fitted: " << c.why;
+  LpInt sum(0);
+  for (std::size_t j = 0; j < X.size(); ++j) {
+    LpInt e(0);
+    for (std::size_t i = 0; i < X[j].size(); ++i) e += LpInt(X[j][i]) * c.row.num[i];
+    if (e < LpInt(t[j]) * c.row.den) return ::testing::AssertionFailure() << "row " << j << " uncovered";
+    if (j < objective_rows) sum += e;
+  }
+  if (sum != c.row.objective) return ::testing::AssertionFailure() << "the summed estimate is not the program's objective";
+  if (sum * LpInt(den) != LpInt(num) * c.row.den)
+    return ::testing::AssertionFailure() << "the optimum is " << sum.to_string() << " / " << c.row.den.to_string() << ", not "
+                                         << num << " / " << den;
+  return ::testing::AssertionSuccess();
+}
 
 /// A fixed-only point in one-dispatch chunks: K chunks, its run's median `median_ns`, its unit's empty bracket
 /// `empty_ns`.
@@ -600,20 +628,22 @@ TEST(Calibrate, EachTargetSubtractsWhatTheJudgeSubtracts) {
   EXPECT_EQ(c.envelope.fixed_ps, 5'500'000u) << "5 us, the K = 1 run's corrected median, +10%";
 }
 
-// A near-collinear sweep, M = 1e5 and 2e6, whose ratio test meets a tiny entry at a ratio of about 1 (a relative
-// pivot floor skipped it at M = 1e5 and left a row uncovered): the plain Bland test over every positive entry takes it,
-// and every row is covered.
+// A near-collinear sweep, M = 2e6 and 1e5, targets 1, 2, 1, 1, 1 ns, whose ratio test meets a tiny entry at a ratio of
+// about 1 (a float simplex's relative pivot floor skipped it at M = 1e5 and left a row uncovered): exactly at its
+// optimum, (1000 / M, 1000 / (M - 1), 1000) ps (as an exact enumeration of the vertices finds).
 TEST(Calibrate, TheRatioTestTakesEveryPositiveEntry) {
-  for (const double M : {1e5, 2e6}) {
-    const std::vector<std::vector<double>> X{{M, M - 1, 0}, {M + 1, M, 1}, {0, 0, 1}, {M, 0, 0}, {0, M - 1, 0}};
-    const std::vector<double> t{1, 2, 1, 1, 1};
+  for (const std::int64_t M : {2'000'000, 100'000}) {
+    const Rows X{{M, M - 1, 0}, {M + 1, M, 1}, {0, 0, 1}, {M, 0, 0}, {0, M - 1, 0}};
+    const std::vector<std::int64_t> t{1000, 2000, 1000, 1000, 1000};
     const EnvelopeSolution c = envelope_lp(X, t);
     ASSERT_EQ(c.status, EnvelopeSolution::Status::Fitted) << c.why;
-    for (std::size_t j = 0; j < X.size(); ++j) {
-      double e = 0;
-      for (std::size_t i = 0; i < 3; ++i) e += X[j][i] * c.terms[i];
-      EXPECT_GE(e, t[j] * (1 - 1e-9)) << "M " << M << " row " << j;
-    }
+    EXPECT_TRUE(term_is(c, 0, 1000, M)) << "M " << M;
+    EXPECT_TRUE(term_is(c, 1, 1000, M - 1)) << "M " << M;
+    EXPECT_TRUE(term_is(c, 2, 1000, 1)) << "M " << M;
+    // Its summed estimate, the column sums (3M + 1, 3M - 2, 2) priced: 1000 (3M + 1) / M + 1000 (3M - 2) / (M - 1) + 2000
+    // = (8000 M^2 - 6000 M - 1000) / (M (M - 1)).
+    const std::int64_t num = 8000 * M * M - 6000 * M - 1000, den = M * (M - 1);
+    EXPECT_TRUE(optimum_is(c, X, t, num, den)) << "M " << M;
   }
 }
 
@@ -621,15 +651,18 @@ TEST(Calibrate, TheRatioTestTakesEveryPositiveEntry) {
 // exactly zero must not be taken for a positive one by rounding. Rows (fixed, count) in two passes, corrected targets
 // in ns; every row covered.
 TEST(Calibrate, ProportionalColumnsAreFitted) {
-  const std::vector<std::vector<double>> rows{{1, 1}, {4, 4}, {12, 12}, {10, 30}, {3, 3}, {6, 18}, {10, 70}};
-  const std::vector<double> ns{197, 788, 2364, 2482, 514, 1668, 5785};
-  std::vector<std::vector<double>> X;
-  std::vector<double> t;
+  const Rows rows{{1, 1}, {4, 4}, {12, 12}, {10, 30}, {3, 3}, {6, 18}, {10, 70}};
+  const std::vector<std::int64_t> ns{197, 788, 2364, 2482, 514, 1668, 5785};
+  Rows X;
+  std::vector<std::int64_t> t;
   for (int pass = 0; pass < 2; ++pass)
     for (std::size_t j = 0; j < rows.size(); ++j) X.push_back(rows[j]), t.push_back(ns[j] * 1000);
   const EnvelopeSolution c = envelope_lp(X, t);
   ASSERT_EQ(c.status, EnvelopeSolution::Status::Fitted) << c.why;
-  for (std::size_t j = 0; j < X.size(); ++j) EXPECT_GE(X[j][0] * c.terms[0] + X[j][1] * c.terms[1], t[j] * (1 - 1e-9)) << "row " << j;
+  // The optimum, (400250 / 3, 190750 / 3) ps, its summed estimate 89,470,000 / 3 ps; every row covered.
+  EXPECT_TRUE(term_is(c, 0, 400250, 3));
+  EXPECT_TRUE(term_is(c, 1, 190750, 3));
+  EXPECT_TRUE(optimum_is(c, X, t, 89'470'000, 3));
   // Through calibrate_cost, with B confirmed by the growing shape (its first three rows) and an empty bracket of 6 us.
   std::vector<SweepPoint> points;
   for (std::uint32_t pass = 0; pass < 2; ++pass)
@@ -643,7 +676,13 @@ TEST(Calibrate, ProportionalColumnsAreFitted) {
       points.push_back(p);
     }
   const CostCalibration fit = calibrate_cost(points, spec({"fixed", "count"}));
-  EXPECT_FALSE(fit.refused) << fit.refusal;
+  ASSERT_FALSE(fit.refused) << fit.refusal;
+  EXPECT_EQ(fit.bracket_ns, 6'000u) << fit.bracket_source;
+  // No single row short (the K = 1 row is tight), so the final row is the optimum + 10%, rounded up: 146,758.33 and
+  // 69,941.67 ps.
+  EXPECT_EQ(term(fit, "fixed").envelope_ps, 146'759u);
+  EXPECT_EQ(term(fit, "count").envelope_ps, 69'942u);
+  for (const SweepPoint& p : points) EXPECT_GE(envelope_at(fit, p), target_of(fit, p)) << p.shape << " K=" << p.chunks;
 }
 
 // A negative target is refused at the LP's boundary, named; calibrate_cost clamps a corrected target at 0 (a median
@@ -938,58 +977,48 @@ TEST(Calibrate, IneligibleOrMalformedInputIsRefused) {
 
 // ---- The linear program ------------------------------------------------------------------------------------------
 
-/// The least summed estimate over every vertex of {c >= 0, X c >= t}: an independent solve of the envelope's program.
-double brute_minimum(const std::vector<std::vector<double>>& X, const std::vector<double>& t) {
-  const std::size_t n = X[0].size(), m = X.size();
-  std::vector<std::vector<double>> A = X;
-  std::vector<double> b = t;
-  for (std::size_t i = 0; i < n; ++i) {
-    std::vector<double> e(n, 0.0);
+/// The least summed estimate over every vertex of {c >= 0, X c >= t} (three columns), exactly as num / den: an
+/// independent solve of the envelope's program by Cramer's rule over every triple of tight constraints.
+std::pair<LpInt, LpInt> brute_minimum(const Rows& X, const std::vector<std::int64_t>& t) {
+  Rows A = X;
+  std::vector<std::int64_t> b = t;
+  for (std::size_t i = 0; i < 3; ++i) {
+    std::vector<std::int64_t> e(3, 0);
     e[i] = 1;
-    A.push_back(e);
-    b.push_back(0);
+    A.push_back(e), b.push_back(0);
   }
-  double best = std::numeric_limits<double>::infinity();
-  const std::size_t rows = A.size();
-  std::vector<std::size_t> pick(n);
-  std::function<void(std::size_t, std::size_t)> choose = [&](std::size_t at, std::size_t from) {
-    if (at == n) {
-      // Solve the n x n system by Gaussian elimination.
-      std::vector<std::vector<double>> M(n, std::vector<double>(n + 1));
-      for (std::size_t r = 0; r < n; ++r) {
-        for (std::size_t c = 0; c < n; ++c) M[r][c] = A[pick[r]][c];
-        M[r][n] = b[pick[r]];
-      }
-      for (std::size_t c = 0; c < n; ++c) {
-        std::size_t piv = c;
-        for (std::size_t r = c; r < n; ++r)
-          if (std::fabs(M[r][c]) > std::fabs(M[piv][c])) piv = r;
-        if (std::fabs(M[piv][c]) < 1e-12) return;
-        std::swap(M[piv], M[c]);
-        for (std::size_t r = 0; r < n; ++r)
-          if (r != c) {
-            const double f = M[r][c] / M[c][c];
-            for (std::size_t k = c; k <= n; ++k) M[r][k] -= f * M[c][k];
-          }
-      }
-      std::vector<double> x(n);
-      for (std::size_t c = 0; c < n; ++c) x[c] = M[c][n] / M[c][c];
-      for (double v : x)
-        if (v < -1e-9) return;
-      double sum = 0;
-      for (std::size_t j = 0; j < m; ++j) {
-        double e = 0;
-        for (std::size_t c = 0; c < n; ++c) e += X[j][c] * x[c];
-        if (e < t[j] * (1 - 1e-9) - 1e-9) return;
-        sum += e;
-      }
-      best = std::min(best, sum);
-      return;
-    }
-    for (std::size_t r = from; r < rows; ++r) pick[at] = r, choose(at + 1, r + 1);
+  const auto det3 = [](const LpInt m[3][3]) {
+    return m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
+           m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
   };
-  choose(0, 0);
-  return best;
+  std::optional<std::pair<LpInt, LpInt>> best;
+  for (std::size_t p = 0; p < A.size(); ++p)
+    for (std::size_t q = p + 1; q < A.size(); ++q)
+      for (std::size_t r = q + 1; r < A.size(); ++r) {
+        const std::size_t pick[3] = {p, q, r};
+        LpInt m[3][3];
+        for (int i = 0; i < 3; ++i)
+          for (int k = 0; k < 3; ++k) m[i][k] = LpInt(A[pick[i]][k]);
+        LpInt d = det3(m);
+        if (d.is_zero()) continue;
+        LpInt x[3];
+        for (int k = 0; k < 3; ++k) {
+          LpInt mk[3][3];
+          for (int i = 0; i < 3; ++i)
+            for (int kk = 0; kk < 3; ++kk) mk[i][kk] = kk == k ? LpInt(b[pick[i]]) : m[i][kk];
+          x[k] = det3(mk);
+        }
+        if (d.negative()) d = -d, x[0] = -x[0], x[1] = -x[1], x[2] = -x[2];
+        bool feasible = true;
+        LpInt sum(0);
+        for (std::size_t j = 0; j < A.size() && feasible; ++j) {
+          const LpInt e = LpInt(A[j][0]) * x[0] + LpInt(A[j][1]) * x[1] + LpInt(A[j][2]) * x[2];
+          feasible = e >= LpInt(b[j]) * d;
+          if (j < X.size()) sum += e;
+        }
+        if (feasible && (!best || sum * best->second < best->first * d)) best = {sum, d};
+      }
+  return *best;
 }
 
 // The envelope is the tightest: its summed estimate equals the best feasible vertex, found by enumeration, on small
@@ -997,24 +1026,27 @@ double brute_minimum(const std::vector<std::vector<double>>& X, const std::vecto
 TEST(Calibrate, TheEnvelopeIsTheTightest) {
   std::mt19937 rng(7);
   for (int trial = 0; trial < 5; ++trial) {
+    Rows Xi;
+    std::vector<std::int64_t> ti;
     std::vector<std::vector<double>> X;
     std::vector<double> t;
     for (int j = 0; j < 16; ++j) {
-      const double k = double(1 + rng() % 200), w = double(1 + rng() % 5000) * k;
-      X.push_back({3.0, k, w});
-      t.push_back((20'000.0 * 3 + 9'000.0 * k + 40.0 * w) * (1 + double(rng() % 400) / 1000.0));
+      const std::int64_t k = 1 + std::int64_t(rng() % 200), w = (1 + std::int64_t(rng() % 5000)) * k;
+      Xi.push_back({3, k, w});
+      ti.push_back(std::llround((20'000.0 * 3 + 9'000.0 * double(k) + 40.0 * double(w)) * (1 + double(rng() % 400) / 1000.0)));
+      X.push_back({3.0, double(k), double(w)});
+      t.push_back(double(ti.back()));
     }
-    const EnvelopeSolution c = envelope_lp(X, t);
+    const EnvelopeSolution c = envelope_lp(Xi, ti);
     ASSERT_TRUE(c) << c.why;
-    double sum = 0;
-    for (std::size_t j = 0; j < X.size(); ++j) {
-      double e = 0;
-      for (std::size_t i = 0; i < 3; ++i) e += X[j][i] * c.terms[i];
-      EXPECT_GE(e, t[j] * (1 - 1e-9)) << "trial " << trial << " point " << j;
-      sum += e;
+    const auto [best_num, best_den] = brute_minimum(Xi, ti);
+    for (std::size_t j = 0; j < Xi.size(); ++j) {
+      LpInt e(0);
+      for (std::size_t i = 0; i < 3; ++i) e += LpInt(Xi[j][i]) * c.row.num[i];
+      EXPECT_GE(e, LpInt(ti[j]) * c.row.den) << "trial " << trial << " point " << j;
     }
-    const double best = brute_minimum(X, t);
-    EXPECT_NEAR(sum, best, best * 1e-6) << "trial " << trial;
+    EXPECT_EQ(c.row.objective * best_den, best_num * c.row.den) << "trial " << trial << ": the optimum is the least vertex";
+    const double best = ratio_to_double(best_num, best_den);
     // A merely feasible envelope: least squares (its normal equations, solved), raised to cover the largest residual.
     double N[3][4] = {};
     for (std::size_t j = 0; j < X.size(); ++j)
@@ -1041,66 +1073,61 @@ TEST(Calibrate, TheEnvelopeIsTheTightest) {
   EXPECT_EQ(none.status, EnvelopeSolution::Status::Failed);
   EXPECT_NE(none.why.find("no row found: row 0 has a positive target on no column"), std::string::npos) << none.why;
   const EnvelopeSolution negative = envelope_lp({{1, -1}}, {1});
-  EXPECT_NE(negative.why.find("a non-finite or negative entry"), std::string::npos) << negative.why;
+  EXPECT_NE(negative.why.find("a negative entry"), std::string::npos) << negative.why;
 }
 
-// Columns of very different magnitude across rows (counts of 1 and of 1e12): c = 1 covers both rows.
+// Columns of very different magnitude across rows (counts of 1 and of 1e12): c = 1 exactly covers both rows.
 TEST(Calibrate, ColumnsOfDifferentMagnitudeAreFitted) {
-  const EnvelopeSolution c = envelope_lp({{1}, {1e12}}, {1, 1});
+  const EnvelopeSolution c = envelope_lp({{1}, {1'000'000'000'000}}, {1, 1});
   ASSERT_EQ(c.status, EnvelopeSolution::Status::Fitted) << c.why;
-  EXPECT_NEAR(c.terms[0], 1.0, 1e-9);
+  EXPECT_TRUE(term_is(c, 0, 1, 1));
 }
 
 // A near-collinear sweep (M = 2^25: rows (M, M+1) and (M-1, M) on the first two columns, beside the axes) with 85 unit
 // rows on two more columns: fitted, every row covered, at the optimum (1/M, 3/(M+1), 1, 1)'s summed estimate.
 TEST(Calibrate, ANearCollinearSweepIsFitted) {
-  const double M = 33554432.0;
-  std::vector<std::vector<double>> X{{M, M + 1, 0, 0}, {M - 1, M, 0, 0}, {M, 0, 0, 0}, {0, M + 1, 0, 0}, {1, 1, 0, 0}};
-  std::vector<double> t{1, 2, 1, 3, 0};
-  for (int k = 0; k < 85; ++k) X.push_back(k % 2 ? std::vector<double>{0, 0, 0, 1} : std::vector<double>{0, 0, 1, 0}), t.push_back(1);
+  const std::int64_t M = std::int64_t(1) << 25;
+  Rows X{{M, M + 1, 0, 0}, {M - 1, M, 0, 0}, {M, 0, 0, 0}, {0, M + 1, 0, 0}, {1, 1, 0, 0}};
+  std::vector<std::int64_t> t{1, 2, 1, 3, 0};
+  for (int k = 0; k < 85; ++k) X.push_back(k % 2 ? std::vector<std::int64_t>{0, 0, 0, 1} : std::vector<std::int64_t>{0, 0, 1, 0}), t.push_back(1);
   const EnvelopeSolution c = envelope_lp(X, t);
   ASSERT_EQ(c.status, EnvelopeSolution::Status::Fitted) << c.why;
-  const std::vector<double> best{1 / M, 3 / (M + 1), 1, 1};
-  double sum = 0, optimum = 0;
-  for (std::size_t j = 0; j < X.size(); ++j) {
-    double e = 0, o = 0;
-    for (std::size_t i = 0; i < 4; ++i) e += X[j][i] * c.terms[i], o += X[j][i] * best[i];
-    EXPECT_GE(e, t[j] * (1 - 1e-9)) << "row " << j;
-    sum += e, optimum += o;
-  }
-  EXPECT_NEAR(sum, optimum, optimum * 1e-6);
+  EXPECT_TRUE(term_is(c, 0, 1, M));
+  EXPECT_TRUE(term_is(c, 1, 3, M + 1));
+  EXPECT_TRUE(term_is(c, 2, 1, 1));
+  EXPECT_TRUE(term_is(c, 3, 1, 1));
+  EXPECT_TRUE(optimum_is(c, X, t, 97, 1));  // (3M + 1) / M + (3M + 3) / (M + 1) + 85 + 6 = 97 (and the oracle's)
 }
 
 // ---- The program's reds from three rounds of a float simplex, each at its exact optimum ------------------------
 
-/// The summed estimate of the first `objective_rows` rows at the row `c`.
-double objective_at(const std::vector<std::vector<double>>& X, const std::vector<double>& c, std::size_t objective_rows) {
-  double sum = 0;
-  for (std::size_t j = 0; j < std::min(objective_rows, X.size()); ++j)
-    for (std::size_t i = 0; i < c.size(); ++i) sum += X[j][i] * c[i];
-  return sum;
-}
-
-// One objective row beside a 2^34 count on a column the objective does not charge: the optimum is 1, at (1, 0, 1) (and
-// at (0, 2^-26, 2), also optimal).
+// One objective row beside a 2^34 count (admitted: up to 2^53) on a column the objective does not charge: the optimum
+// is 1, at (1, 0, 1), the vertex Bland's rule reaches ((0, 2^-26, 2) is optimal too; an exact enumeration finds both).
 TEST(Calibrate, OneObjectiveRowBesideA2To34Count) {
-  const std::vector<std::vector<double>> X{{1, 67108864.0, 0}, {0, 1, 17179869184.0}, {1, 0, 1}};
-  const std::vector<double> t{1, 1, 2};
+  const Rows X{{1, std::int64_t(1) << 26, 0}, {0, 1, std::int64_t(1) << 34}, {1, 0, 1}};
+  const std::vector<std::int64_t> t{1, 1, 2};
   const EnvelopeSolution c = envelope_lp(X, t, 1);
   ASSERT_EQ(c.status, EnvelopeSolution::Status::Fitted) << c.why;
-  for (std::size_t j = 0; j < X.size(); ++j)
-    EXPECT_GE(X[j][0] * c.terms[0] + X[j][1] * c.terms[1] + X[j][2] * c.terms[2], t[j] * (1 - 1e-9)) << "row " << j;
-  EXPECT_NEAR(objective_at(X, c.terms, 1), 1.0, 1e-9);
+  EXPECT_TRUE(optimum_is(c, X, t, 1, 1, 1));
+  EXPECT_TRUE(term_is(c, 0, 1, 1));
+  EXPECT_TRUE(term_is(c, 1, 0, 1));
+  EXPECT_TRUE(term_is(c, 2, 1, 1));
 }
 
-// A 2^53 count on a zero-target row, one objective row: the optimum is 9/8, at (1, 1/8).
+// A 2^53 count (the admitted bound itself) on a zero-target row, one objective row: the optimum is 9/8, at (1, 1/8),
+// the only optimal vertex.
 TEST(Calibrate, A2To53CountOnAZeroTargetRow) {
-  const std::vector<std::vector<double>> X{{1, 1}, {1, 0}, {1, 8}, {0, 9007199254740992.0}};
-  const std::vector<double> t{0, 1, 2, 0};
+  const Rows X{{1, 1}, {1, 0}, {1, 8}, {0, std::int64_t(1) << 53}};
+  const std::vector<std::int64_t> t{0, 1, 2, 0};
   const EnvelopeSolution c = envelope_lp(X, t, 1);
   ASSERT_EQ(c.status, EnvelopeSolution::Status::Fitted) << c.why;
-  EXPECT_NEAR(c.terms[0], 1.0, 1e-9);
-  EXPECT_NEAR(c.terms[1], 0.125, 1e-9);
+  EXPECT_TRUE(optimum_is(c, X, t, 9, 8, 1));
+  EXPECT_TRUE(term_is(c, 0, 1, 1));
+  EXPECT_TRUE(term_is(c, 1, 1, 8));
+  // One past the bound is refused by name, before the solve.
+  const EnvelopeSolution past = envelope_lp({{1, 1}, {1, 0}, {1, 8}, {0, (std::int64_t(1) << 53) + 1}}, t, 1);
+  EXPECT_EQ(past.status, EnvelopeSolution::Status::Failed);
+  EXPECT_EQ(past.why, "row 3: an entry of 9007199254740993, above the admitted 2^53");
 }
 
 // The guard: generated growing sweeps in the filter plan's form and at its scales (calibrate_filter.h: chunks of 80 x 2

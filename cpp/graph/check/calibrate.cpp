@@ -32,149 +32,17 @@ const std::uint64_t* column(const SweepPoint& p, const std::string& name) {
   return nullptr;
 }
 
-/// Gaussian elimination's rank of the columns `cols` of `X` (already scaled to at most 1).
-std::size_t rank_of(const std::vector<std::vector<double>>& X, const std::vector<std::size_t>& cols) {
-  if (cols.empty() || X.empty()) return 0;
-  std::vector<std::vector<double>> a(X.size(), std::vector<double>(cols.size()));
-  for (std::size_t r = 0; r < X.size(); ++r)
-    for (std::size_t c = 0; c < cols.size(); ++c) a[r][c] = X[r][cols[c]];
-  std::size_t rank = 0;
-  for (std::size_t c = 0; c < cols.size() && rank < a.size(); ++c) {
-    std::size_t best = rank;
-    for (std::size_t r = rank; r < a.size(); ++r)
-      if (std::fabs(a[r][c]) > std::fabs(a[best][c])) best = r;
-    if (std::fabs(a[best][c]) < 1e-9) continue;
-    std::swap(a[best], a[rank]);
-    for (std::size_t r = 0; r < a.size(); ++r)
-      if (r != rank) {
-        const double f = a[r][c] / a[rank][c];
-        for (std::size_t k = c; k < cols.size(); ++k) a[r][k] -= f * a[rank][k];
-      }
-    ++rank;
-  }
-  return rank;
-}
-
 }  // namespace
 
-EnvelopeSolution envelope_lp(const std::vector<std::vector<double>>& X0, const std::vector<double>& t0,
+EnvelopeSolution envelope_lp(const std::vector<std::vector<std::int64_t>>& X, const std::vector<std::int64_t>& t,
                              std::size_t objective_rows) {
   EnvelopeSolution out;
-  const std::size_t m = X0.size(), n = m ? X0[0].size() : 0;
-  objective_rows = std::min(objective_rows, m);
-  out.terms.assign(n, 0.0);
-  const auto fail = [&](std::string why) {
+  if (std::string why = exact_envelope(X, t, objective_rows, out.row); !why.empty()) {
     out.status = EnvelopeSolution::Status::Failed;
     out.why = std::move(why);
-    out.terms.clear();
     return out;
-  };
-  // Input: finite and non-negative entries, finite targets, every row as wide as the first.
-  for (std::size_t j = 0; j < m; ++j) {
-    if (X0[j].size() != n) return fail("row " + std::to_string(j) + " has " + std::to_string(X0[j].size()) + " columns, not " + std::to_string(n));
-    for (double v : X0[j])
-      if (!std::isfinite(v) || v < 0) return fail("row " + std::to_string(j) + ": a non-finite or negative entry");
-    if (!std::isfinite(t0[j])) return fail("row " + std::to_string(j) + ": a non-finite target");
-    if (t0[j] < 0) return fail("row " + std::to_string(j) + ": a negative target (a caller clamps a corrected timing at 0)");
   }
-  // Columns scaled each to its largest entry; only a positive target constrains (X >= 0 and c >= 0 cover the rest).
-  std::vector<double> scale(n, 0.0);
-  for (std::size_t j = 0; j < m; ++j)
-    for (std::size_t i = 0; i < n; ++i) scale[i] = std::max(scale[i], X0[j][i]);
-  std::vector<std::size_t> rows;
-  double tmax = 0;
-  for (std::size_t j = 0; j < m; ++j) {
-    if (!(t0[j] > 0)) continue;
-    bool any = false;
-    for (std::size_t i = 0; i < n; ++i) any = any || X0[j][i] > 0;
-    if (!any) return fail("no row found: row " + std::to_string(j) + " has a positive target on no column");
-    rows.push_back(j);
-    tmax = std::max(tmax, t0[j]);
-  }
-  if (rows.empty()) return out;  // every target already covered at zero
-  // The dual, max sum y subject to A^T y <= g and y >= 0 (A the constraining rows, each divided by its own target so
-  // every right-hand side is 1; g the objective rows' scaled column sums, so the origin is feasible), as a dense
-  // tableau, Bland's rule over every positive entry.
-  const std::size_t r = rows.size(), w = r + n;
-  std::vector<std::vector<double>> T(n, std::vector<double>(w + 1, 0.0));
-  std::vector<double> z(w + 1, 0.0);
-  for (std::size_t i = 0; i < n; ++i) {
-    double g = 0;
-    for (std::size_t j = 0; j < objective_rows; ++j) g += scale[i] > 0 ? X0[j][i] / scale[i] : 0.0;
-    for (std::size_t k = 0; k < r; ++k) T[i][k] = scale[i] > 0 ? (X0[rows[k]][i] / scale[i]) * (tmax / t0[rows[k]]) : 0.0;
-    T[i][r + i] = 1;
-    T[i][w] = g;
-  }
-  for (std::size_t k = 0; k < r; ++k) z[k] = -1;
-  std::vector<std::size_t> basis(n);
-  for (std::size_t i = 0; i < n; ++i) basis[i] = r + i;
-  constexpr double kEnter = 1e-9;
-  constexpr std::size_t kIterations = 100000;
-  for (std::size_t iter = 0;; ++iter) {
-    if (iter == kIterations) return fail("no row found within " + std::to_string(kIterations) + " simplex iterations");
-    std::size_t enter = w;
-    for (std::size_t k = 0; k < w; ++k)
-      if (z[k] < -kEnter) {
-        enter = k;
-        break;
-      }
-    if (enter == w) break;
-    std::size_t leave = n;
-    double best = 0;
-    for (std::size_t i = 0; i < n; ++i)
-      if (T[i][enter] > 0) {
-        const double q = T[i][w] / T[i][enter];
-        if (leave == n || q < best || (q == best && basis[i] < basis[leave])) best = q, leave = i;
-      }
-    if (leave == n) return fail("no row found: no pivot at simplex iteration " + std::to_string(iter));
-    const double p = T[leave][enter];
-    for (double& v : T[leave]) v /= p;
-    for (std::size_t i = 0; i < n; ++i)
-      if (i != leave && T[i][enter] != 0) {
-        const double f = T[i][enter];
-        for (std::size_t k = 0; k <= w; ++k) T[i][k] -= f * T[leave][k];
-      }
-    if (z[enter] != 0) {
-      const double f = z[enter];
-      for (std::size_t k = 0; k <= w; ++k) z[k] -= f * T[leave][k];
-    }
-    basis[leave] = enter;
-  }
-  // The row, read afresh from the final basis: its n tight constraints (a basic y_k holds row k tight, a basic slack i
-  // holds c_i at 0) solved from the data, each row equilibrated, partial pivoting; the tableau's reduced costs carry
-  // the error its pivots accumulated on near-collinear rows. Negative parts clipped to 0. Nothing about the row is
-  // trusted but what the caller checks exactly.
-  std::vector<std::vector<double>> B(n, std::vector<double>(n + 1, 0.0));
-  for (std::size_t q = 0; q < n; ++q) {
-    const std::size_t k = basis[q];
-    if (k < r) {
-      for (std::size_t i = 0; i < n; ++i) B[q][i] = scale[i] > 0 ? X0[rows[k]][i] / scale[i] : 0.0;
-      B[q][n] = t0[rows[k]];
-    } else {
-      B[q][k - r] = 1;
-    }
-    double big = 0;
-    for (std::size_t i = 0; i < n; ++i) big = std::max(big, std::fabs(B[q][i]));
-    if (big > 0)
-      for (double& v : B[q]) v /= big;
-  }
-  for (std::size_t c = 0; c < n; ++c) {
-    std::size_t piv = c;
-    for (std::size_t q = c; q < n; ++q)
-      if (std::fabs(B[q][c]) > std::fabs(B[piv][c])) piv = q;
-    if (B[piv][c] == 0) return fail("no row found: the final basis is singular");
-    std::swap(B[piv], B[c]);
-    for (std::size_t q = 0; q < n; ++q)
-      if (q != c && B[q][c] != 0) {
-        const double f = B[q][c] / B[c][c];
-        for (std::size_t k = c; k <= n; ++k) B[q][k] -= f * B[c][k];
-      }
-  }
-  for (std::size_t i = 0; i < n; ++i) {
-    const double v = scale[i] > 0 ? std::max(0.0, B[i][n] / B[i][i]) / scale[i] : 0.0;
-    if (!std::isfinite(v)) return fail("no row found: a non-finite term");
-    out.terms[i] = v;
-  }
+  for (const LpInt& v : out.row.num) out.terms.push_back(ratio_to_double(v, out.row.den));
   return out;
 }
 
@@ -282,6 +150,7 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   if (points.empty()) return refuse("no points");
   if (spec.terms.empty()) return refuse("no term to fit");
   if (spec.dispatches == 0) return refuse("the spec declares 0 dispatches (Cost::dispatches is at least 1)");
+  if (!(spec.headroom >= 0 && spec.headroom <= 10)) return refuse("a headroom of " + fmt("%g", spec.headroom) + ", not within 0 to 10");
 
   // ---- The input, checked before anything is fitted ----------------------------------------------------------
   for (const SweepPoint& p : points) {
@@ -431,19 +300,32 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   };
 
   // ---- The columns: fitted only where each varies independently of the others -----------------------------------
+  // Every column and target is an integer the exact program admits (exact_lp.h), refused by name beyond it.
   const std::size_t n = spec.terms.size(), m = points.size();
-  std::vector<std::vector<double>> X(m, std::vector<double>(n)), Xs(m, std::vector<double>(n));
-  std::vector<double> target(m);
+  if (n > kLpMaxTerms) return refuse(std::to_string(n) + " terms, above the " + std::to_string(kLpMaxTerms) + " the exact program admits");
+  if (m > kLpMaxRows) return refuse(std::to_string(m) + " points, above the " + std::to_string(kLpMaxRows) + " the exact program admits");
+  std::vector<std::vector<std::int64_t>> X(m, std::vector<std::int64_t>(n));
+  std::vector<std::int64_t> target(m);
   for (std::size_t j = 0; j < m; ++j) {
-    for (std::size_t i = 0; i < n; ++i) X[j][i] = double(*column(points[j], spec.terms[i]));
-    target[j] = double(std::max<__int128>(exact_target(points[j]), 0));
+    for (std::size_t i = 0; i < n; ++i) {
+      const std::uint64_t v = *column(points[j], spec.terms[i]);
+      if (v > std::uint64_t(kLpMaxValue))
+        return refuse(point_name(points[j]) + ": its column '" + spec.terms[i] + "' is " + std::to_string(v) +
+                      ", above the 2^53 the exact program admits");
+      X[j][i] = std::int64_t(v);
+    }
+    const __int128 t = std::max<__int128>(exact_target(points[j]), 0);
+    if (t > kLpMaxValue)
+      return refuse(point_name(points[j]) + ": its target of " + std::to_string(std::uint64_t(std::min<__int128>(t, UINT64_MAX))) +
+                    " ps is above the 2^53 the exact program admits");
+    target[j] = std::int64_t(t);
   }
   out.fit.resize(n);
   std::vector<std::size_t> fitted;
   for (std::size_t i = 0; i < n; ++i) {
     TermFit& f = out.fit[i];
     f.name = spec.terms[i];
-    double hi = 0, lo = X[0][i];
+    std::int64_t hi = 0, lo = X[0][i];
     bool any_chunk = false;
     for (std::size_t j = 0; j < m; ++j) {
       hi = std::max(hi, X[j][i]), lo = std::min(lo, X[j][i]);
@@ -461,14 +343,16 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
       }
     }
     f.run_min = std::uint64_t(lo), f.run_max = std::uint64_t(hi);
-    for (std::size_t j = 0; j < m; ++j) Xs[j][i] = hi > 0 ? X[j][i] / hi : 0;
     if (hi == lo) {
       f.note = "its column is constant over the sweep, indistinguishable from the bracket constant";
       continue;
     }
     std::vector<std::size_t> with = fitted;
     with.push_back(i);
-    if (rank_of(Xs, with) < with.size()) {
+    std::string why;
+    const std::size_t rank = exact_rank(X, with, why);
+    if (!why.empty()) return refuse("the columns' exact rank: " + why);
+    if (rank < with.size()) {
       std::string others;
       for (std::size_t k : fitted) others += (others.empty() ? "" : ", ") + spec.terms[k];
       f.note = "its column is collinear with " + others + " over the sweep";
@@ -532,65 +416,101 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
     for (std::size_t i = 0; i < n; ++i) run_rows[j][i] = *column(points[j], spec.terms[i]);
 
   // ---- Stage 1: the envelope over the run points alone ----------------------------------------------------------
-  std::vector<std::vector<double>> Xf(m, std::vector<double>(fitted.size()));
+  std::vector<std::vector<std::int64_t>> Xf(m, std::vector<std::int64_t>(fitted.size()));
   for (std::size_t j = 0; j < m; ++j)
     for (std::size_t k = 0; k < fitted.size(); ++k) Xf[j][k] = X[j][fitted[k]];
   const EnvelopeSolution c = envelope_lp(Xf, target);
   if (!c) return refuse("the envelope's linear program failed: " + c.why);
-  for (std::size_t k = 0; k < fitted.size(); ++k) out.fit[fitted[k]].fitted_ps = c.terms[k];
+  // From here to the rounding every term is an exact ratio num / den (den > 0) at WideInt's width. Its derivation:
+  // stage 1's terms are P_i / D, P_i <= 2^437 and D <= 2^436 (exact_lp.h); a single row's entries and its target are
+  // at most 2^53 (checked), so its estimate and per-dispatch part over D are at most 8 x 2^53 x 2^437 = 2^493 and T D
+  // 2^489; a raise factor a / b has a <= 2^494, b <= 2^493 (two compared: 2^987); a raised term P_i a / (D b), at most
+  // 2^931 / 2^929; the fixed term's least raise sh / (D col), at most 2^489 / 2^489 (two compared: 2^978); the raised
+  // fixed term plus it, at most 2^1420 / 2^1418; times the headroom's (10^6 + h) / 10^6 (h at most 10^7: < 2^24),
+  // at most 2^1444 / 2^1438. All under WideInt's 2^1536.
+  struct Ratio {
+    WideInt num{0}, den{1};
+  };
+  const auto value = [](const Ratio& r) { return ratio_to_double(r.num, r.den); };
+  std::vector<Ratio> term(n);
+  std::vector<WideInt> P(n, WideInt(0));  // stage 1's numerators over the common denominator D
+  const WideInt D = WideInt::from(c.row.den);
+  for (std::size_t k = 0; k < fitted.size(); ++k) {
+    P[fitted[k]] = WideInt::from(c.row.num[k]);
+    term[fitted[k]] = {P[fitted[k]], D};
+  }
+  for (std::size_t i = 0; i < n; ++i) out.fit[i].fitted_ps = value(term[i]);
 
   // ---- Stage 2: the single rows raise the per-dispatch terms, never lowering any ------------------------------------
   // The per-dispatch terms (fixed and each per-dispatch count) are raised together by the least common factor that
   // covers every single row the stage-1 row leaves short: a chunk's further dispatches each pay them again, which a
   // single figure counts once. A short row whose per-dispatch part is 0 raises the fixed term alone, by the least
-  // amount. Each raise is recorded.
-  {
-    double factor = 1;
-    std::vector<std::pair<std::size_t, double>> flat;  // (point, its shortfall) where the per-dispatch part is 0
+  // amount. Each raise is recorded. Exact: a row is short only where its estimate is under its target.
+  std::vector<bool> negligible(n, false);  // a positive term under a thousandth of a picosecond after the headroom
+  try {
+    Ratio factor{WideInt(1), WideInt(1)};
+    std::vector<std::pair<std::size_t, WideInt>> flat;  // (point, its shortfall x D) where the per-dispatch part is 0
     for (std::size_t j : singles) {
       const std::vector<std::uint64_t> row = single_row(points[j]);
-      long double all = 0, pd = 0;
+      WideInt all(0), pd(0);
       for (std::size_t i = 0; i < n; ++i) {
-        const long double v = (long double)out.fit[i].fitted_ps * (long double)row[i];
+        if (row[i] > std::uint64_t(kLpMaxValue))
+          return refuse(point_name(points[j]) + ": its single row's column '" + spec.terms[i] + "' is " + std::to_string(row[i]) +
+                        ", above the 2^53 the exact program admits");
+        const WideInt v = WideInt(row[i]) * P[i];
         all += v;
         if (per_dispatch(spec.terms[i])) pd += v;
       }
-      if (all >= (long double)target[j] * (1 - 1e-9L)) continue;  // held, to the solver's precision (the exact check decides)
-      if (pd > 0) factor = std::max(factor, double(((long double)target[j] - (all - pd)) / pd));
-      else flat.push_back({j, double((long double)target[j] - all)});
+      const WideInt td = WideInt(target[j]) * D;
+      if (all >= td) continue;
+      if (pd.sign() > 0) {
+        const WideInt a = td - (all - pd);
+        if (a * factor.den > factor.num * pd) factor = {a, pd};
+      } else {
+        flat.push_back({j, td - all});
+      }
     }
-    std::vector<double> before(n);
-    for (std::size_t i = 0; i < n; ++i) before[i] = out.fit[i].fitted_ps;
-    if (factor > 1)
+    const std::vector<Ratio> before = term;
+    if (factor.num > factor.den)
       for (std::size_t i = 0; i < n; ++i)
-        if (per_dispatch(spec.terms[i])) out.fit[i].fitted_ps *= factor;
+        if (per_dispatch(spec.terms[i])) term[i] = {term[i].num * factor.num, term[i].den * factor.den};
     if (!flat.empty()) {
       std::size_t fixed = n;
       for (std::size_t i = 0; i < n; ++i)
         if (spec.terms[i] == "fixed" && out.fit[i].fitted) fixed = i;
       if (fixed == n) return refuse("a single row is short and holds no per-dispatch figure, with no fitted fixed term to raise");
-      double add = 0;
-      for (const auto& [j, short_ps] : flat) {
+      Ratio add;
+      for (const auto& [j, short_d] : flat) {
         const std::uint64_t col = single_row(points[j])[fixed];
         if (col == 0) return refuse(point_name(points[j]) + ": its single row is short and charges no fixed term");
-        add = std::max(add, short_ps / double(col));
+        const Ratio r{short_d, D * WideInt(col)};
+        if (r.num * add.den > add.num * r.den) add = r;
       }
-      out.fit[fixed].fitted_ps += add;
+      term[fixed] = {term[fixed].num * add.den + add.num * term[fixed].den, term[fixed].den * add.den};
     }
     for (std::size_t i = 0; i < n; ++i)
-      if (out.fit[i].fitted_ps != before[i]) {
-        out.fit[i].raised_from_ps = before[i];
+      if (term[i].num * before[i].den != before[i].num * term[i].den) {
+        out.fit[i].raised_from_ps = value(before[i]);
+        out.fit[i].fitted_ps = value(term[i]);
         out.lines.push_back("calibrate " + spec.run_id + ": term " + spec.terms[i] + " raised by the single check from " +
-                            fmt("%.6g", before[i]) + " to " + fmt("%.6g", out.fit[i].fitted_ps) + " ps");
+                            fmt("%.6g", value(before[i])) + " to " + fmt("%.6g", value(term[i])) + " ps");
       }
-  }
 
-  // ---- The final row: +headroom, rounded up, checked exactly --------------------------------------------------
-  for (std::size_t i : fitted) {
-    TermFit& f = out.fit[i];
-    const double v = f.fitted_ps * (1.0 + spec.headroom);
-    f.envelope_ps = v > 0 ? std::uint64_t(std::ceil(v * (1.0 - 1e-12))) : 0;
-    if (v > 0 && f.envelope_ps == 0) f.envelope_ps = 1;
+    // ---- The final row: +headroom, rounded up, checked exactly ------------------------------------------------
+    // Each term times (10^6 + h) / 10^6, h the headroom in millionths, rounded up to a whole picosecond.
+    const WideInt hnum(std::int64_t(1'000'000) + std::llround(spec.headroom * 1e6)), hden(std::int64_t(1'000'000));
+    for (std::size_t i : fitted) {
+      TermFit& f = out.fit[i];
+      const WideInt e = WideInt::ceil_div(term[i].num * hnum, term[i].den * hden);
+      if (e > WideInt(std::uint64_t(UINT64_MAX)))
+        return refuse("term '" + f.name + "' comes to " + e.to_string() + " ps after the headroom, above 2^64");
+      f.envelope_ps = e.limb(0);
+      negligible[i] = term[i].num.sign() > 0 && term[i].num * hnum * WideInt(1000) < term[i].den * hden;
+    }
+  } catch (const exact::Overflow& e) {
+    return refuse(std::string("the single check or the rounding: an overflow of the exact width (") + e.what() + ")");
+  } catch (const exact::Inexact& e) {
+    return refuse(std::string("the single check or the rounding: an inexact division (") + e.what() + ")");
   }
   // Exact: the final row (integer ps) times the integer columns, in unsigned __int128 with overflow-checked products and
   // sums (saturating: an overflow covers any target), against the integer target (median ps - B x 1000 x brackets).
@@ -618,7 +538,7 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   // A positive term under a thousandth of a picosecond is dropped only where every target stays covered.
   for (std::size_t i : fitted) {
     TermFit& f = out.fit[i];
-    if (f.fitted_ps > 0 && f.fitted_ps * (1.0 + spec.headroom) < 1e-3) {
+    if (negligible[i]) {
       const std::uint64_t kept = f.envelope_ps;
       f.envelope_ps = 0;
       if (!covers_all()) f.envelope_ps = kept;
