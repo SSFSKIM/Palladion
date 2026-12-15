@@ -12,5 +12,5 @@ name = "c11-revision-time"
 hosts = ["mac", "l4"]
 needs = ["build"]
 timed = true
-run = "tools/measure python3 perf/c11/pilot.py"
+run = "tools/measure --quiet-gpu python3 perf/c11/pilot.py"
 timeout = 45
