@@ -107,36 +107,44 @@ TEST(Overlay2dNode, RecordsWithItsDeclaredUsesAndTodaysPackedStreams) {
   const auto d = one_step(res);
   for (DeviceClass c : kClasses)
     for (bool ids : {false, true})
-      for (Cut cut : {Cut::None, Cut::Finest}) {
+      for (bool finest : {false, true}) {
         SCOPED_TRACE(std::string(c == DeviceClass::AppleTile ? "apple_tile" : "vulkan_core") + (ids ? " ids" : "") +
-                     (cut == Cut::Finest ? " finest" : ""));
+                     (finest ? " finest" : ""));
         auto dev = gpu::trace::TraceDevice::running(c);
-        Options o;
-        o.cut = cut;
-        FrameSetup f(*dev, registry(o), d, std::cref(res), ids);
+        std::vector<std::pair<std::string, std::uint64_t>> tuning;
+        if (finest) tuning.push_back(stand_in_bound());
+        FrameSetup f(*dev, registry(finest ? finest_stand_in() : Options{}), d, std::cref(res), ids, Answer::Keep, 1, 160,
+                     90, tuning);
         ASSERT_TRUE(f.error.empty()) << f.error;
         const Instantiated in = instantiate(f.ic);
         ASSERT_TRUE(in.instance) << in.error;
         ASSERT_EQ(in.instance->units.size(), 1u);
         const Unit& u = in.instance->units[0];
-        const auto p = overlay_pass(u);
-        ASSERT_TRUE(p) << in.instance->print();
-        // The declared uses: words and paints read, the product (and the ids) written whole.
-        const gpu::PassDecl& pass = u.graph.passes[*p];
-        EXPECT_EQ(pass.kind, gpu::PassKind::Compute);
-        ASSERT_EQ(pass.useCount, ids ? 4u : 3u);
-        std::vector<gpu::SlotDecl> slots;
-        for (std::uint32_t k = 0; k < pass.useCount; ++k) {
-          const gpu::UseDecl& use = u.graph.uses[pass.firstUse + k];
-          slots.push_back(u.graph.slots[use.slot]);
-          EXPECT_EQ(use.access, k < 2 ? gpu::Access::Read : gpu::Access::Write) << k;
-          EXPECT_EQ(use.stages, gpu::kStageCompute);
-          EXPECT_EQ(u.parts[pass.firstUse + k].parts, 0) << "a whole write or read";
-        }
         const FrameData& data = *f.data;
         const Section* sec = data.find(d->overlay[0]->hash);
         ASSERT_NE(sec, nullptr);
         ASSERT_TRUE(sec->error.empty()) << sec->error;
+        // Uncut (production's row holds the fixture under the bound): one pass; forced to the finest chunk: one pass
+        // per workgroup of both lists.
+        const auto ps = overlay_passes(u);
+        ASSERT_EQ(ps.size(), finest ? std::size_t(sec->work.simple.groups) + sec->work.complex.groups : 1u)
+            << in.instance->print();
+        // The declared uses: words and paints read, the product (and the ids) written whole by the first pass, and
+        // kept by every later chunk (N3 records its Write as a ReadWrite).
+        std::vector<gpu::SlotDecl> slots;
+        for (std::size_t q = 0; q < ps.size(); ++q) {
+          const gpu::PassDecl& pass = u.graph.passes[ps[q]];
+          EXPECT_EQ(pass.kind, gpu::PassKind::Compute);
+          ASSERT_EQ(pass.useCount, ids ? 4u : 3u);
+          for (std::uint32_t k = 0; k < pass.useCount; ++k) {
+            const gpu::UseDecl& use = u.graph.uses[pass.firstUse + k];
+            if (q == 0) slots.push_back(u.graph.slots[use.slot]);
+            EXPECT_EQ(use.access, k < 2 ? gpu::Access::Read : (q == 0 ? gpu::Access::Write : gpu::Access::ReadWrite))
+                << q << " " << k;
+            EXPECT_EQ(use.stages, gpu::kStageCompute);
+            EXPECT_EQ(u.parts[pass.firstUse + k].parts, 0) << "a whole write or read";
+          }
+        }
         EXPECT_EQ(slots[0].memory, gpu::Memory::Stream);
         EXPECT_EQ(slots[1].memory, gpu::Memory::Stream);
         EXPECT_EQ(slots[0].bytes, sec->words * 4);
@@ -194,24 +202,26 @@ TEST(Overlay2dNode, TheStepUniformsAreTodaysBasesForOneStep) {
 }
 
 TEST(Overlay2dNode, TheCutReachesTheDispatchCalls) {
-  // At 1920x1080 the fixture's lists span several workgroups. Uncut: one dispatch per non-empty list over the whole
-  // list. Finest: one workgroup's range per dispatch, the list's base advancing by it, covering the list in order.
+  // At 1920x1080 the fixture's lists span several workgroups. Uncut (vulkan_core holds no bound by default): one
+  // dispatch per non-empty list over the whole list. Forced to the finest chunk through N3's lowering (the stand-in
+  // row and its bound): one workgroup's range per dispatch, the list's base advancing by it, covering the list in order.
   PathStore res;
   const auto d = one_step(res);
-  for (Cut how : {Cut::None, Cut::Finest}) {
+  for (bool finest : {false, true}) {
     struct Call {
       bool complex;
       std::uint32_t base, n, x, y;
     };
     std::vector<Call> calls;
-    Options o;
-    o.cut = how;
+    Options o = finest ? finest_stand_in() : Options{};
     o.observe = [&](bool complex, const ResolvePush& p, std::uint32_t x, std::uint32_t y) {
       calls.push_back({complex, complex ? p.u.complex_base : p.u.simple_base, complex ? p.u.complex_n : p.u.simple_n, x,
                        y});
     };
     auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
-    FrameSetup f(*dev, registry(o), d, std::cref(res), true, Answer::Keep, 1, 1920, 1080);
+    std::vector<std::pair<std::string, std::uint64_t>> tuning;
+    if (finest) tuning.push_back(stand_in_bound());
+    FrameSetup f(*dev, registry(o), d, std::cref(res), true, Answer::Keep, 1, 1920, 1080, tuning);
     ASSERT_TRUE(f.error.empty()) << f.error;
     const Instantiated in = instantiate(f.ic);
     ASSERT_TRUE(in.instance) << in.error;
@@ -227,7 +237,7 @@ TEST(Overlay2dNode, TheCutReachesTheDispatchCalls) {
       std::vector<Call> list;
       for (const Call& c : calls)
         if (c.complex == complex) list.push_back(c);
-      if (how == Cut::None) {
+      if (!finest) {
         ASSERT_EQ(list.size(), tiles ? 1u : 0u) << complex;
         if (tiles) {
           EXPECT_EQ(list[0].base, base);
@@ -453,19 +463,79 @@ TEST(Overlay2dNode, AProductPastTheSlotLimitFailsByName) {
   }
 }
 
-TEST(Overlay2dNode, AForcedCutOverTheBoundAtItsFinestChunkFailsByName) {
+// The lowering reads the node's declaration (N3's Cost and CutAxis, cost.h), with rows a test injects through
+// Options::costs (fixtures, not the node's table): (a) an estimate over the bound uncut and within it at a few groups
+// cuts the pass into the fewest chunks within the bound, covering the axis in order; (b) on apple_tile an estimate over
+// the bound at the finest chunk is refused, typed DispatchBound with the pass, its estimate and the bound; (c) the same
+// on vulkan_core, with a bound set, is reported and not refused. An unmeasured row's case waits for N3's provenance
+// field.
+TEST(Overlay2dNode, TheLoweringReadsTheDeclaration) {
   PathStore res;
   const auto d = one_step(res);
-  auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
-  Options o;
-  o.cut = Cut::Bound;
-  o.coefficients.fixed_ns = 1e6;
-  o.bound_ns = 1e5;
-  FrameSetup f(*dev, registry(o), d, std::cref(res));
-  ASSERT_TRUE(f.error.empty()) << f.error;
-  const Instantiated in = instantiate(f.ic);
-  ASSERT_FALSE(in.instance);
-  EXPECT_NE(in.error.find("over the bound on one dispatch at its finest chunk"), std::string::npos) << in.error;
+  const std::uint64_t bound_ps = kStandInBoundNs * 1000;
+  const auto setup = [&](DeviceClass c, const graph::Cost& cost) {
+    Options o;
+    o.costs = {{DeviceClass::AppleTile, cost}, {DeviceClass::VulkanCore, cost}};
+    return std::make_tuple(gpu::trace::TraceDevice::running(c), registry(o));
+  };
+  {
+    SCOPED_TRACE("(a) cut within the bound");
+    graph::Cost three;  // a fixture: three groups' estimate is the bound, four are over
+    three.unit_ps = bound_ps / 3;
+    auto [dev, reg] = setup(DeviceClass::VulkanCore, three);
+    FrameSetup f(*dev, reg, d, std::cref(res), true, Answer::Keep, 1, 1920, 1080, {stand_in_bound()});
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    const Instantiated in = instantiate(f.ic);
+    ASSERT_TRUE(in.instance) << in.error;
+    const Section& s = *f.data->find(d->overlay[0]->hash);
+    const std::uint64_t groups = std::uint64_t(s.work.simple.groups) + s.work.complex.groups;
+    ASSERT_GT(groups, 3u) << "the fixture spans several chunks";
+    const Unit& u = in.instance->units[0];
+    const auto ps = overlay_passes(u);
+    ASSERT_EQ(ps.size(), (groups + 2) / 3);
+    std::uint64_t next = 0;
+    for (std::size_t k = 0; k < ps.size(); ++k) {
+      const PassSite& site = u.passes[ps[k]];
+      EXPECT_EQ(site.chunk.begin, next) << k;
+      EXPECT_EQ(site.chunk.end, std::min(groups, next + 3)) << k;
+      EXPECT_EQ(site.chunk.index, k);
+      EXPECT_EQ(site.chunk.count, ps.size());
+      ASSERT_TRUE(site.estimated);
+      EXPECT_EQ(site.estimate_ps, three.unit_ps * (site.chunk.end - site.chunk.begin)) << k;
+      EXPECT_LE(site.estimate_ps, bound_ps) << k;
+      next = site.chunk.end;
+    }
+    EXPECT_EQ(next, groups);
+  }
+  graph::Cost over;  // a fixture: over the bound at any chunk
+  over.fixed_ps = 2 * bound_ps;
+  over.unit_ps = 1000;
+  {
+    SCOPED_TRACE("(b) apple_tile refuses, typed");
+    auto [dev, reg] = setup(DeviceClass::AppleTile, over);
+    FrameSetup f(*dev, reg, d, std::cref(res), true, Answer::Keep, 1, 160, 90, {stand_in_bound()});
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    const Instantiated in = instantiate(f.ic);
+    ASSERT_FALSE(in.instance);
+    ASSERT_TRUE(in.refusal) << in.error;
+    EXPECT_EQ(in.refusal->kind, Refusal::Kind::DispatchBound);
+    EXPECT_EQ(in.refusal->pass, 0u) << "overlay2d.resolve, the fragment's only pass";
+    EXPECT_EQ(in.refusal->estimate_ps, over.fixed_ps + over.unit_ps);
+    EXPECT_EQ(in.refusal->bound_ps, bound_ps);
+    EXPECT_NE(in.error.find(kResolvePass), std::string::npos) << in.error;
+  }
+  {
+    SCOPED_TRACE("(c) vulkan_core reports");
+    auto [dev, reg] = setup(DeviceClass::VulkanCore, over);
+    FrameSetup f(*dev, reg, d, std::cref(res), true, Answer::Keep, 1, 160, 90, {stand_in_bound()});
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    const Instantiated in = instantiate(f.ic);
+    ASSERT_TRUE(in.instance) << in.error;
+    EXPECT_FALSE(in.refusal);
+    bool named = false;
+    for (const std::string& r : in.instance->reports) named = named || r.find(kResolvePass) != std::string::npos;
+    EXPECT_TRUE(named) << "the over-bound pass is reported";
+  }
 }
 
 // D12, before recording: a stream region the frame cannot hold fails the node's unit in prepare, so nothing is

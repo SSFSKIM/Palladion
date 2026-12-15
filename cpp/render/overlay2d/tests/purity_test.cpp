@@ -29,7 +29,8 @@ struct Handed {
   std::vector<std::vector<std::uint32_t>> words;
   std::vector<std::vector<tier0::Paint>> paints;
   std::vector<std::string> dispatches;  // per dispatch: the list, the step uniforms' bytes, the grid
-  std::vector<std::tuple<std::uint64_t, bool, Range>> ranges;  // (the section's words address, list, entries)
+  // (the section's words address, list, first entry, entries)
+  std::vector<std::tuple<std::uint64_t, bool, std::uint32_t, std::uint32_t>> ranges;
   std::vector<std::uint32_t> tiles;  // per section: simple and complex list lengths
   std::string error;
   bool operator==(const Handed& o) const {
@@ -41,14 +42,13 @@ struct Sweep {
   int threads = 4;
   std::uint64_t lists = 1;
   int wide_w = 64;
-  Cut cut = Cut::None;
+  bool finest = false;  // forced to the finest chunk through N3's lowering (the stand-in row and its bound)
 };
 
 Handed handed(DeviceClass c, const Fixture& fx, PathStore& res, const Sweep& s) {
   Handed h;
   auto dev = gpu::trace::TraceDevice::running(c);
-  Options o;
-  o.cut = s.cut;
+  Options o = s.finest ? finest_stand_in() : Options{};
   o.observe = [&](bool complex, const ResolvePush& p, std::uint32_t x, std::uint32_t y) {
     std::ostringstream t;
     t << (complex ? "complex " : "simple ") << std::hex;
@@ -57,13 +57,14 @@ Handed handed(DeviceClass c, const Fixture& fx, PathStore& res, const Sweep& s) 
     t << std::dec << " grid " << x << "x" << y;
     h.dispatches.push_back(t.str());
     const std::uint32_t base = complex ? p.u.complex_base : p.u.simple_base, n = complex ? p.u.complex_n : p.u.simple_n;
-    h.ranges.push_back({p.words, complex, Range{base, n}});
+    h.ranges.push_back({p.words, complex, base, n});
   };
   tier0::ThreadPool pool(s.threads);
   tier0::StripBuilder builder(pool);
   regions::WorkerScope scope(&builder, nullptr);
-  FrameSetup f(*dev, registry(o), fx.d, std::cref(res), true, Answer::Keep, fx.steps, 160, 90,
-               {{"lists_per_frame", s.lists}}, {}, s.wide_w);
+  std::vector<std::pair<std::string, std::uint64_t>> tuning{{"lists_per_frame", s.lists}};
+  if (s.finest) tuning.push_back(stand_in_bound());
+  FrameSetup f(*dev, registry(o), fx.d, std::cref(res), true, Answer::Keep, fx.steps, 160, 90, tuning, {}, s.wide_w);
   if (!f.error.empty()) return h.error = f.error, h;
   const Instantiated in = instantiate(f.ic);
   if (!in.instance) return h.error = in.error, h;
@@ -158,25 +159,25 @@ TEST(Overlay2dPurity, EveryWidthAndCutDispatchesEachListEntryOnce) {
   PathStore res;
   for (const Fixture& fx : fixtures(res))
     for (int w : {8, 16, 32, 64})
-      for (Cut cut : {Cut::None, Cut::Finest}) {
-        SCOPED_TRACE(fx.name + " width " + std::to_string(w) + (cut == Cut::Finest ? " finest" : ""));
-        const Handed h = handed(DeviceClass::AppleTile, fx, res, {.wide_w = w, .cut = cut});
+      for (bool finest : {false, true}) {
+        SCOPED_TRACE(fx.name + " width " + std::to_string(w) + (finest ? " finest" : ""));
+        const Handed h = handed(DeviceClass::AppleTile, fx, res, {.wide_w = w, .finest = finest});
         ASSERT_TRUE(h.error.empty()) << h.error;
         // Every list entry dispatched once: per section (its words region) and list, the ranges are disjoint and their
         // lengths sum to the sections' list lengths.
         std::uint64_t dispatched = 0, listed = 0;
         for (std::uint32_t t : h.tiles) listed += t;
-        for (const auto& [words, complex, r] : h.ranges) dispatched += r.count;
+        for (const auto& [words, complex, first, n] : h.ranges) dispatched += n;
         EXPECT_GT(listed, 0u);
         EXPECT_EQ(dispatched, listed);
         auto sorted = h.ranges;
         std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) {
-          return std::tuple(std::get<0>(a), std::get<1>(a), std::get<2>(a).first) <
-                 std::tuple(std::get<0>(b), std::get<1>(b), std::get<2>(b).first);
+          return std::tuple(std::get<0>(a), std::get<1>(a), std::get<2>(a)) <
+                 std::tuple(std::get<0>(b), std::get<1>(b), std::get<2>(b));
         });
         for (std::size_t i = 1; i < sorted.size(); ++i)
           if (std::get<0>(sorted[i]) == std::get<0>(sorted[i - 1]) && std::get<1>(sorted[i]) == std::get<1>(sorted[i - 1]))
-            EXPECT_EQ(std::get<2>(sorted[i]).first, std::get<2>(sorted[i - 1]).first + std::get<2>(sorted[i - 1]).count)
+            EXPECT_EQ(std::get<2>(sorted[i]), std::get<2>(sorted[i - 1]) + std::get<3>(sorted[i - 1]))
                 << "two dispatches overlap or leave a gap";
       }
 }

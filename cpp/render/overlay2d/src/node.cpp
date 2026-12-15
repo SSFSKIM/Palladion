@@ -30,21 +30,26 @@ constexpr std::uint64_t kRecordBytes = 16;
 
 constexpr char kPrefillPass[] = "overlay2d.prefill";
 
-Fragment plan(std::span<const NodeShape> shapes, const PlanContext&, const Options& o) {
+Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Options& o) {
   using enum gpu::Access;
   Fragment f;
   f.cpu = true;
   f.slots = {{"words", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"paints", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+  const std::optional<Cost> cost =
+      declared_cost(o.costs.empty() ? cost_rows() : std::span<const CostRow>(o.costs), pc.device_class);
   if (o.prefill && shapes.front().ids) {  // test-only: the ids texture written with a pattern before the resolve
     PassTemplate q;
     q.name = kPrefillPass;
     q.kind = gpu::PassKind::Compute;
+    q.cost = cost;  // test-only: the resolve's row (on no axis, its fixed term)
     q.uses.push_back({SlotRef::output(Port::Ids), Write, gpu::kStageCompute});
     f.passes.push_back(std::move(q));
   }
   PassTemplate p;
-  p.name = "overlay2d.resolve";
+  p.name = kResolvePass;
   p.kind = gpu::PassKind::Compute;
+  p.cut = CutAxis{kGroups, 1, std::nullopt};  // one workgroup's tiles, of either list
+  p.cost = cost;
   p.uses.push_back({SlotRef::own(0), Read, gpu::kStageCompute});
   p.uses.push_back({SlotRef::own(1), Read, gpu::kStageCompute});
   p.uses.push_back({SlotRef::output(Port::Main), Write, gpu::kStageCompute});
@@ -70,7 +75,7 @@ std::string too_large(const char* what, std::uint64_t needed, std::uint64_t limi
          " bytes as one buffer; the device binds at most " + std::to_string(limit);
 }
 
-Sizes sizes(const SizeContext& c, const Options& o) {
+Sizes sizes(const SizeContext& c) {
   Sizes s;
   try {
     const regions::FrameContext& ctx = regions::FrameContext::from(c.frame);
@@ -102,15 +107,8 @@ Sizes sizes(const SizeContext& c, const Options& o) {
     else if (words > limit) s.error = too_large("strip words", words, limit);
     else if (paints > limit) s.error = too_large("paints", paints, limit);
     if (!s.error.empty()) return s;
-    for (bool complex : {false, true}) {
-      const CutPlan cp = cut(complex ? sec->work.complex : sec->work.simple, sec->work.tiles_per_group, o.cut,
-                             o.coefficients, complex, o.bound_ns);
-      if (!cp.error.empty()) {
-        s.error = cp.error;
-        return s;
-      }
-    }
     s.slots = {words, paints};
+    s.counts = counts(sec->work);
   } catch (const std::exception& e) {
     s.error = e.what();
   }
@@ -148,37 +146,27 @@ void record(RecordContext& c, const Options& o) {
   p.paints = e->address(c.uses[kPaints][0]);
   p.overlay = e->address(c.uses[kMain][0]);
   if (ids) p.ids = e->handle(c.uses[kIds][0]);
-  for (const Dispatch& dp : dispatches(*sec, o)) {
-    gpu::Pipeline* pipe = c.pipelines[ids ? (dp.complex ? kComplexIds : kSimpleIds) : (dp.complex ? kComplex : kSimple)];
+  // The chunk the lowering handed this pass, in groups of both lists (uncut: all of them): a dispatch per list it
+  // reaches, over that list's tiles in it, each on today's grid (a list past 65,535 groups is one dispatch's second
+  // grid row), so a chunk records at most two dispatches.
+  for (const ListRange& r : chunk_ranges(sec->work, c.chunk.begin, c.chunk.end)) {
+    gpu::Pipeline* pipe = c.pipelines[ids ? (r.complex ? kComplexIds : kSimpleIds) : (r.complex ? kComplex : kSimple)];
     ResolvePush q = p;
-    if (dp.complex) {
-      q.u.complex_base = p.u.complex_base + dp.range.first;
-      q.u.complex_n = dp.range.count;
+    if (r.complex) {
+      q.u.complex_base = p.u.complex_base + r.first;
+      q.u.complex_n = r.count;
     } else {
-      q.u.simple_base = p.u.simple_base + dp.range.first;
-      q.u.simple_n = dp.range.count;
+      q.u.simple_base = p.u.simple_base + r.first;
+      q.u.simple_n = r.count;
     }
-    if (o.observe) o.observe(dp.complex, q, dp.grid.x, dp.grid.y);
-    e->dispatch(pipe, &q, sizeof q, dp.grid.x, dp.grid.y);
+    const Grid g = grid(r.count, sec->work.tiles_per_group);
+    if (o.observe) o.observe(r.complex, q, g.x, g.y);
+    e->dispatch(pipe, &q, sizeof q, g.x, g.y);
   }
   e->end();
 }
 
 }  // namespace
-
-std::vector<Dispatch> dispatches(const Section& sec, const Options& o, std::string* error) {
-  std::vector<Dispatch> out;
-  const std::uint32_t tpg = sec.work.tiles_per_group;
-  for (bool complex : {false, true}) {
-    const CutPlan cp = cut(complex ? sec.work.complex : sec.work.simple, tpg, o.cut, o.coefficients, complex, o.bound_ns);
-    if (!cp.error.empty()) {
-      if (error) *error = cp.error;
-      return {};
-    }
-    for (const Range& r : cp.ranges) out.push_back({complex, r, grid(r.count, tpg)});
-  }
-  return out;
-}
 
 void ensure_overlay_form(Registry& r) {
   Component overlay;
@@ -214,7 +202,7 @@ void register_overlay2d(Registry& r, const Options& o) {
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{o.prefill, "prefill_ids", "overlay2d.prefill_ids"});
   }
   i.exec.plan = [o](std::span<const NodeShape> shapes, const PlanContext& pc) { return plan(shapes, pc, o); };
-  i.exec.sizes = [o](const SizeContext& c) { return sizes(c, o); };
+  i.exec.sizes = sizes;
   i.exec.cpu = cpu;
   i.exec.record = [o](RecordContext& c) { record(c, o); };
   std::string error;
