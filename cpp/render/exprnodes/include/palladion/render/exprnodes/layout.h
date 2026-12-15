@@ -1,0 +1,68 @@
+// The form `expr.streams.v1` (C12 N4's 2D nodes, D16): how engine.expr_surface's product holds abi.h's output buffer,
+// region by region over all steps: A (the draw stream, abi::kDrawStride bytes a sample) for every step, then F, I and S,
+// each for every step; region B (the derivative stream) never in production (D15), and at its place, after A, only
+// where a harness fixture asks for it. One byte component of 4-byte records: every word is a uint32, floats as their
+// bits.
+//
+// This header is the layout's one statement for every consumer (engine.view3d's list port, the harnesses): it depends
+// on abi.h's constants alone, neither on prepass.h nor on cpp/rhi, and on no GPU. A consumer binds the product as a read
+// at the vertex stage and keeps the draw ids, the primitive ids and the cell order (abi.h's grid, cells and triangles).
+// Its offsets equal today's Prepass `Outputs` for the same grid and steps (tests/layout_test.cpp).
+#pragma once
+#include <cstdint>
+
+#include "palladion/render/expr/abi.h"
+
+namespace palladion::render::exprnodes {
+
+struct StreamsLayout {
+  std::uint32_t steps = 0;       // the product's steps: engine.expr_surface's `leaf_steps`
+  std::uint32_t count = 0;       // samples per step: u_samples x v_samples
+  std::uint32_t cells = 0;       // grid cells per step, two triangles each: (u - 1)(v - 1)
+  std::uint32_t seam_words = 0;  // seam words per step (abi.h S): ceil((u + v) / 64) where there are cells, else 0
+  bool derivatives = false;      // region B present (a harness fixture only; never in production)
+
+  static constexpr std::uint64_t kWord = 4;
+
+  /// Bytes from the product's start: step s's draw stream (P.xyz, N.xyz per sample, abi::kDrawStride bytes each).
+  std::uint64_t draw_offset(std::uint32_t s) const { return kWord * (std::uint64_t(s) * count * expr::abi::kStreamFloats); }
+  /// Step s's derivative stream (dP/du, dP/dv per sample); only where `derivatives`.
+  std::uint64_t derivative_offset(std::uint32_t s) const {
+    return kWord * (std::uint64_t(steps + s) * count * expr::abi::kStreamFloats);
+  }
+  /// Step s's flag words, one per sample.
+  std::uint64_t flags_offset(std::uint32_t s) const {
+    const std::uint64_t regions = derivatives ? 2 : 1;
+    return kWord * (regions * steps * count * expr::abi::kStreamFloats + std::uint64_t(s) * count);
+  }
+  /// Step s's index stream: abi::kCellIndices uint32 indices per cell, into the step's draw stream.
+  std::uint64_t index_offset(std::uint32_t s) const {
+    return flags_offset(steps) + kWord * std::uint64_t(s) * cells * expr::abi::kCellIndices;
+  }
+  /// Step s's seam words (the pre-pass's own: no reader of the streams reads them).
+  std::uint64_t seam_offset(std::uint32_t s) const { return index_offset(steps) + kWord * std::uint64_t(s) * seam_words; }
+  /// The product's bytes.
+  std::uint64_t bytes() const { return seam_offset(steps); }
+  /// Region ends, for a reader that compares region by region.
+  std::uint64_t draw_bytes() const { return draw_offset(steps); }
+  std::uint64_t flags_bytes() const { return flags_offset(steps) - flags_offset(0); }
+  std::uint64_t index_bytes() const { return index_offset(steps) - index_offset(0); }
+  std::uint64_t seam_bytes() const { return seam_offset(steps) - seam_offset(0); }
+
+  bool operator==(const StreamsLayout&) const = default;
+};
+
+/// The layout of a surface's grid of u x v samples (u, v >= 2) over `steps` steps. An empty grid (u v = 0) has no
+/// product: engine.expr_surface has no node for it.
+constexpr StreamsLayout streams_layout(std::uint32_t u, std::uint32_t v, std::uint32_t steps, bool derivatives = false) {
+  StreamsLayout l;
+  l.steps = steps;
+  l.count = u * v;
+  const bool grid = u >= 2 && v >= 2;
+  l.cells = grid ? (u - 1) * (v - 1) : 0;
+  l.seam_words = l.cells != 0 ? (u + v + expr::abi::kGroupSize - 1) / expr::abi::kGroupSize : 0;
+  l.derivatives = derivatives;
+  return l;
+}
+
+}  // namespace palladion::render::exprnodes

@@ -23,6 +23,7 @@ set(PALLADION_DIRECTORIES
   cpp/render/view3d                                 # N4 3D producer (C12)
   cpp/render/overlay2d                              # N4 2D nodes (C12)
   cpp/render/expr                                   # K8
+  cpp/render/exprnodes                              # N4 expression nodes (C12)
   cpp/render/delegate                               # K9
   cpp/media                                         # K7
   cpp/daemon/core cpp/daemon/ipc                    # K3
@@ -38,6 +39,7 @@ set(PALLADION_DIRECTORIES
   shaders/view3d                                    # N4 3D producer (C12)
   shaders/overlay2d                                 # N4 2D nodes (C12)
   shaders/expr                                      # K8
+  shaders/exprnodes                                 # N4 expression nodes (C12)
   tests/reference                                   # K4
   tests/deps tests/gpu tests/sanitize              # K0
   perf/tools/pdl                                    # K5

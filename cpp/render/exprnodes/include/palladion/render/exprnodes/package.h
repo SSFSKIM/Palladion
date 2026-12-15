@@ -1,0 +1,73 @@
+// A package's expression surfaces, lowered once when it opens (C12 N4's 2D nodes, D18): an Owner's work, off every
+// frame's path. Everything a surface needs is keyed by its kernel resource AND its ordered outputs, never by the resource
+// alone: one graph can serve surfaces that select its outputs in different orders, and the lowering's constants follow
+// that order (lowering.cpp appends them in use order, output order included), as today's Tier 1 keys its surfaces.
+//
+// Per (resource, ordered outputs): the lowering, its tape (the Tape evaluator's auxiliary data), its hoisted constants
+// (the Kernel evaluator's) and its structure key. A kernel is emitted and compiled per (structure, emit options), and
+// production's options are fixed (derivative stream off, Metal's fast math on), so two surfaces of one structure share
+// one kernel (kernels.h).
+//
+// The nodes reach it through the opened scene (FrameData::package, made with the frame's context), never through the
+// frame's description: a frame's data holds only what changes per frame (its leaves).
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "palladion/ir/hash.h"
+#include "palladion/render/expr/lowering.h"
+#include "palladion/scene/description.h"
+
+namespace palladion::render::exprnodes {
+
+/// A surface's key: the kernel resource and the ordered output indices.
+struct SurfaceKey {
+  ir::Hash kernel;
+  std::vector<std::uint32_t> outputs;
+  auto operator<=>(const SurfaceKey&) const = default;
+};
+
+/// One surface, lowered.
+struct Surface {
+  SurfaceKey key;
+  ir::Hash outputs_hash;  // kind.h's outputs_hash(key.outputs), the node's `outputs` parameter
+  std::uint32_t leaf_count = 0;
+  std::shared_ptr<const expr::Lowered> lowered;
+  std::vector<std::uint32_t> tape;       // Tape: the tape's words (tape.h); empty with `tape_error`
+  std::vector<std::uint32_t> constants;  // Kernel: the hoisted constants' f32 bits, in Lowered::constants order
+  ir::Hash structure;                    // Lowered::structure
+  std::uint64_t operations = 0;          // operations a sample, loop trips included (the evaluate pass's cost)
+  std::string error;                     // the lowering refused it (then nothing above but the key is set)
+  std::string tape_error;                // the tape compiler refused it (the Tape evaluator then refuses the node)
+};
+
+class Package {
+ public:
+  /// The surfaces of `keys`, each lowered once (two parameters: a surface's u and v); `resources` gives the ExprGraph
+  /// resource bytes by hash. A key whose resource is missing or is no ExprGraph, or that the lowering refuses, is kept
+  /// with its error, so a node of it fails by name.
+  static std::shared_ptr<const Package> open(const std::function<std::span<const std::uint8_t>(const ir::Hash&)>& resources,
+                                             std::vector<SurfaceKey> keys);
+  /// The surface the node's (kernel, outputs) parameters name, or null.
+  const Surface* find(const ir::Hash& kernel, const ir::Hash& outputs) const;
+  const std::vector<Surface>& surfaces() const { return surfaces_; }
+  /// Distinct structures, in first-use order (the Kernel evaluator's kernels).
+  const std::vector<ir::Hash>& structures() const { return structures_; }
+
+ private:
+  std::vector<Surface> surfaces_;
+  std::map<std::pair<ir::Hash, ir::Hash>, std::size_t> index_;
+  std::vector<ir::Hash> structures_;
+};
+
+/// Every distinct (kernel, ordered outputs) of the kernel draws of `frames` with a non-empty grid, in first-use order:
+/// the package's surfaces, as its frames name them.
+std::vector<SurfaceKey> surfaces_of(std::span<const std::shared_ptr<const scene::FrameDescription>> frames);
+
+}  // namespace palladion::render::exprnodes
