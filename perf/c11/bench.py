@@ -134,6 +134,7 @@ def main():
                 f.write("\n")
         elif args.command == "verify-file":
             result = delivery.verify(args.directory)
+            result.pop("timeline")
         elif args.command == "revision-spec":
             result = revision.spec(args.host, args.workload, args.preset)
         elif args.command == "revision-collect":

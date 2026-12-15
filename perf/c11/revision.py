@@ -52,6 +52,22 @@ def _check_plan(plan):
     return case
 
 
+def revision_work(first, edit):
+    """Count prior-file hits only at first use of each key in the edit."""
+    original = [key for key, _ in first]
+    prior = set(original)
+    seen = set()
+    hits = 0
+    changed = 0
+    for old, (key, source) in zip(original, edit, strict=True):
+        changed += old != key
+        if key not in seen and source == "cached":
+            evidence.require(key in prior, "cache hit from outside this take")
+            hits += 1
+        seen.add(key)
+    return dict(changed_positions=changed, prior_keys=len(seen & prior), prior_cache_hits=hits)
+
+
 def collect(plan, directory, *, validate=False):
     case = _check_plan(plan)
     rows = []
@@ -83,18 +99,23 @@ def collect(plan, directory, *, validate=False):
                              video["committed"] == case["frames"] and
                              all(video[k] == case[k] for k in ("preset", "extent", "rate", "sink")),
                              "unexpected output or route")
+        timelines = [video.pop("timeline") for video in files]
+        work = revision_work(*timelines)
+        for video, timeline in zip(files, timelines, strict=True):
+            video["keys_sha256"] = evidence.digest([k for k, _ in timeline])
         if writing and case["workload"] == "vertex_form":
-            evidence.require(edit["sources"].get("cached", 0) > 0, "late edit reused no cached frames")
+            evidence.require(0 < work["prior_cache_hits"] <= edit["sources"].get("cached", 0),
+                             "late edit reused no original frames")
         evidence.require(first["package_hash"] != edit["package_hash"] and
                          first["decoded_sha256"] != edit["decoded_sha256"], "edit did not change picture")
         signature = evidence.digest([{k: v[k] for k in ("device", "preset_key", "package_hash",
-                                                         "render_epoch", "decoded_sha256")} for v in files])
+                                                         "render_epoch", "decoded_sha256", "keys_sha256")} for v in files])
         if reference is None:
             reference = signature
         evidence.require(signature == reference, "delivered picture or input changed between arms")
         take.update(identity, format=evidence.OBS, provenance="implementation", success=True,
                     actual_route=route, committed=edit["committed"], drained=edit["drained"], parity=True,
-                    parity_ref=signature, files=files)
+                    parity_ref=signature, files=files, revision_work=work)
         rows.append(take)
     if not validate:
         evidence.judge(plan, rows)
