@@ -24,3 +24,8 @@ add_test(NAME pld_motion_check_script_test COMMAND bash "${CMAKE_CURRENT_SOURCE_
 pld_library(pld_motion_reference SOURCES tests/reference.cpp PUBLIC_DEPS pld_motion_composite
   DEPS pld_motion_reference_shaders)
 pld_test(pld_motion_reference_test SOURCES tests/reference_test.cpp DEPS pld_motion_reference)
+
+# Private CPU-only storage experiment, never part of a render.
+add_executable(pld-picture-history EXCLUDE_FROM_ALL tests/picture_history.cpp)
+target_link_libraries(pld-picture-history PRIVATE pld_perf_pdl)
+target_compile_options(pld-picture-history PRIVATE -Wall -Wextra)
