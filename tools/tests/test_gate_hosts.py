@@ -1349,12 +1349,14 @@ def test_a_jobs_own_output_cannot_stand_in_for_the_nodes_last_word(world, tmp_pa
 
 def test_a_machine_that_refuses_a_later_login_fails_the_node_by_name(world, tmp_path):
     checkout, machines, _ = world
-    write(checkout, "ci/jobs.d/k0.toml", JOBS.replace(
-        "run = 'echo ran > \"$PALLADION_ARTIFACTS/out.txt\"'", "run = 'true'").replace(
-        """run = 'echo "$PALLADION_GATE_MACHINE" > "$PALLADION_ARTIFACTS/machine.txt";""",
-        """run = 'touch "$FAKE_MACHINES/$PALLADION_GATE_MACHINE.prompt";"""))
+    # main asks for a second factor from gpu-test's start on, which comes after build@g's last login
+    # however slow the host (a marker made by build@g's own job raced the driver's follow of build@g)
+    (machines / "inject.json").write_text(json.dumps([{"host": "main", "site": "gate exec gpu-test",
+                                                       "fault": "prompt"}]))
     r, s, _ = run(world, tmp_path, "gpu-test", "--host", "g", "--machine", "g=main")
-    n = nodes(s)[("gpu-test", "g")]
+    ns = nodes(s)
+    assert ns[("build", "g")]["status"] == "pass", r.stdout + r.stderr
+    n = ns[("gpu-test", "g")]
     assert n["status"] == "fail" and "main refused the connection" in n["reason"], r.stdout + r.stderr
     assert not s["lost"]
 
