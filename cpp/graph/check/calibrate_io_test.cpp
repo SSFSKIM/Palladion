@@ -410,7 +410,7 @@ TEST(CalibrateIo, AnIncompleteForeignOrAlteredArtifactDoesNotRead) {
     EXPECT_NE(error.find(says), std::string::npos) << error;
   };
   refused(text.substr(0, text.rfind("end points=")), "no end line after 108 points");
-  refused("palladion-calibration-artifact 2\n", "not a version-1 calibration artifact");
+  refused("palladion-calibration-artifact 3\n", "not a version-1 or version-2 calibration artifact");
   std::string t = text;
   t.replace(t.find(" refusal="), 9, " colour=red refusal=");
   refused(t, "an unknown field colour");
@@ -423,6 +423,97 @@ TEST(CalibrateIo, AnIncompleteForeignOrAlteredArtifactDoesNotRead) {
   t = text;
   t.replace(t.find("point index=4 run_id=gate-run%207"), 33, "point index=4 run_id=gate-run%208");
   refused(t, "point 4 (grow.1920x16.r1) was measured in run 'gate-run 8', not the artifact's 'gate-run 7'");
+}
+
+
+// Version 2: writers write it; a version-1 artifact already written (a sitting's before version 2) still reads, and
+// refits to exactly what its version-2 form refits to, on the library and through the command.
+TEST(CalibrateIo, AVersionOneArtifactStillReadsAndRefitsIdentically) {
+  const std::vector<SweepPoint> points = filter_sweep();
+  const std::vector<NamedSpec> specs = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
+  const std::string v2 = format_calibration_artifact(specs, points);
+  ASSERT_EQ(v2.rfind("palladion-calibration-artifact 2\n", 0), 0u) << v2.substr(0, 40);
+  const std::string v1 = "palladion-calibration-artifact 1\n" + v2.substr(v2.find('\n') + 1);
+  std::string error;
+  const std::optional<CalibrationArtifact> a1 = parse_calibration_artifact(v1, &error);
+  ASSERT_TRUE(a1) << error;
+  EXPECT_EQ(a1->version, 1);
+  EXPECT_FALSE(a1->refused);
+  expect_same_points(points, a1->points);
+  const auto sitting = fit_filter_points(points, kRun, gpu::DeviceClass::AppleTile);
+  const auto refit = refit_filter_artifact(*a1);
+  ASSERT_EQ(sitting.size(), refit.size());
+  for (std::size_t i = 0; i < sitting.size(); ++i) {
+    EXPECT_EQ(sitting[i].first, refit[i].first);
+    expect_same_fit(sitting[i].second, refit[i].second);
+  }
+  const TempFile f1("v1"), f2("v2"), out1("out1"), out2("out2");
+  std::ofstream(f1.path) << v1;
+  std::ofstream(f2.path) << v2;
+  const auto command = [](const std::string& artifact, const std::string& out) {
+    const int rc = std::system(("'" PLD_GRAPH_CALIBRATE_REFIT "' '" + artifact + "' > '" + out + "' 2>&1").c_str());
+    std::ifstream in(out);
+    std::ostringstream text;
+    text << in.rdbuf();
+    return std::pair{WIFEXITED(rc) ? WEXITSTATUS(rc) : -1, text.str()};
+  };
+  const auto [rc1, text1] = command(f1.path, out1.path);
+  const auto [rc2, text2] = command(f2.path, out2.path);
+  EXPECT_EQ(rc1, 0) << text1;
+  EXPECT_EQ(rc2, 0) << text2;
+  EXPECT_EQ(text1, text2);
+}
+
+// A run the GPU-quiet guard refused after it measured (cpp/graph/check/gpu_quiet.sh) carries one `refused` line after
+// its end line; it reads, with the refusal, only in version 2; no refit fits it, and the command exits 3 naming the
+// rule and what was found.
+TEST(CalibrateIo, ARefusedArtifactReadsButNeverFits) {
+  const std::vector<SweepPoint> points = filter_sweep();
+  const std::vector<NamedSpec> specs = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
+  const std::string text = format_calibration_artifact(specs, points);
+  const ArtifactRefusal why{"after", "R2", "pid 4242 ~/ck/build/release/bin/graph-check"};
+  const std::string line = calibration_refused_line(why);
+  EXPECT_EQ(line, "refused when=after rule=R2 found=pid%204242%20~/ck/build/release/bin/graph-check\n");
+  std::string error;
+  const std::optional<CalibrationArtifact> a = parse_calibration_artifact(text + line, &error);
+  ASSERT_TRUE(a) << error;
+  EXPECT_EQ(a->version, 2);
+  ASSERT_TRUE(a->refused);
+  EXPECT_EQ(a->refused->when, "after");
+  EXPECT_EQ(a->refused->rule, "R2");
+  EXPECT_EQ(a->refused->found, why.found);
+  expect_same_points(points, a->points);
+  const CostCalibration c = refit_calibration(*a, specs.front().name, specs.front().spec);
+  EXPECT_TRUE(c.refused);
+  EXPECT_EQ(c.provenance, Cost::Provenance::Provisional);
+  EXPECT_NE(c.refusal.find("refit refused: the run was refused by the GPU-quiet guard after it measured: R2: " + why.found),
+            std::string::npos)
+      << c.refusal;
+  for (const auto& [name, fit] : refit_filter_artifact(*a)) EXPECT_TRUE(fit.refused) << name;
+
+  const TempFile f, out("out");
+  std::ofstream(f.path) << text + line;
+  const int rc = std::system(("'" PLD_GRAPH_CALIBRATE_REFIT "' '" + f.path + "' > '" + out.path + "' 2>&1").c_str());
+  std::ifstream in(out.path);
+  std::ostringstream said;
+  said << in.rdbuf();
+  EXPECT_EQ(WIFEXITED(rc) ? WEXITSTATUS(rc) : -1, 3) << said.str();
+  EXPECT_NE(said.str().find("refused when=after rule=R2 found=" + why.found), std::string::npos) << said.str();
+  EXPECT_EQ(said.str().find("calibrate-filter fit="), std::string::npos) << said.str();
+
+  const auto refused = [&](const std::string& t, const std::string& says) {
+    EXPECT_FALSE(parse_calibration_artifact(t, &error)) << says;
+    EXPECT_NE(error.find(says), std::string::npos) << error;
+  };
+  const std::string v1 = "palladion-calibration-artifact 1\n" + text.substr(text.find('\n') + 1);
+  refused(v1 + line, "a refused line in a version-1 artifact");
+  const std::size_t end = text.rfind("end points=");
+  refused(text.substr(0, end) + line + text.substr(end), "a refused line before the end line");
+  refused(text + line + line, "a second refused line");
+  refused(text + "refused when=before rule=R2 found=x\n", "the field when=before does not read");
+  refused(text + "refused when=after rule=2 found=x\n", "the field rule=2 does not read");
+  refused(text + "refused when=after rule=R1\n", "no field found");
+  refused(text + line + "point index=0\n", "a line after the refused line");
 }
 
 }  // namespace
