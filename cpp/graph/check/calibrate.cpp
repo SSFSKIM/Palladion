@@ -75,6 +75,7 @@ EnvelopeSolution envelope_lp(const std::vector<std::vector<double>>& X0, const s
     for (double v : X0[j])
       if (!std::isfinite(v) || v < 0) return fail("row " + std::to_string(j) + ": a non-finite or negative entry");
     if (!std::isfinite(t0[j])) return fail("row " + std::to_string(j) + ": a non-finite target");
+    if (t0[j] < 0) return fail("row " + std::to_string(j) + ": a negative target (a caller clamps a corrected timing at 0)");
   }
   // Columns scaled each to its largest entry; only a positive target constrains (X >= 0 and c >= 0 cover the rest).
   std::vector<double> scale(n, 0.0);
@@ -93,7 +94,7 @@ EnvelopeSolution envelope_lp(const std::vector<std::vector<double>>& X0, const s
   if (rows.empty()) return out;  // every target already covered at zero
   // The dual, max sum y subject to A^T y <= g and y >= 0 (A the constraining rows, each divided by its own target so
   // every right-hand side is 1; g the objective rows' scaled column sums, so the origin is feasible), as a dense
-  // tableau, Bland's rule, a pivot above 1e-12 of its column's largest entry.
+  // tableau, Bland's rule over every positive entry.
   const std::size_t r = rows.size(), w = r + n;
   std::vector<std::vector<double>> T(n, std::vector<double>(w + 1, 0.0));
   std::vector<double> z(w + 1, 0.0);
@@ -107,7 +108,7 @@ EnvelopeSolution envelope_lp(const std::vector<std::vector<double>>& X0, const s
   for (std::size_t k = 0; k < r; ++k) z[k] = -1;
   std::vector<std::size_t> basis(n);
   for (std::size_t i = 0; i < n; ++i) basis[i] = r + i;
-  constexpr double kEnter = 1e-9, kPivot = 1e-12;
+  constexpr double kEnter = 1e-9;
   constexpr std::size_t kIterations = 100000;
   for (std::size_t iter = 0;; ++iter) {
     if (iter == kIterations) return fail("no row found within " + std::to_string(kIterations) + " simplex iterations");
@@ -118,12 +119,10 @@ EnvelopeSolution envelope_lp(const std::vector<std::vector<double>>& X0, const s
         break;
       }
     if (enter == w) break;
-    double colmax = 0;
-    for (std::size_t i = 0; i < n; ++i) colmax = std::max(colmax, T[i][enter]);
     std::size_t leave = n;
     double best = 0;
     for (std::size_t i = 0; i < n; ++i)
-      if (T[i][enter] > kPivot * colmax) {
+      if (T[i][enter] > 0) {
         const double q = T[i][w] / T[i][enter];
         if (leave == n || q < best || (q == best && basis[i] < basis[leave])) best = q, leave = i;
       }
@@ -141,9 +140,38 @@ EnvelopeSolution envelope_lp(const std::vector<std::vector<double>>& X0, const s
     }
     basis[leave] = enter;
   }
-  // The row: the slacks' reduced costs, unscaled. Nothing about it is trusted but what the caller checks exactly.
+  // The row, read afresh from the final basis: its n tight constraints (a basic y_k holds row k tight, a basic slack i
+  // holds c_i at 0) solved from the data, each row equilibrated, partial pivoting; the tableau's reduced costs carry
+  // the error its pivots accumulated on near-collinear rows. Negative parts clipped to 0. Nothing about the row is
+  // trusted but what the caller checks exactly.
+  std::vector<std::vector<double>> B(n, std::vector<double>(n + 1, 0.0));
+  for (std::size_t q = 0; q < n; ++q) {
+    const std::size_t k = basis[q];
+    if (k < r) {
+      for (std::size_t i = 0; i < n; ++i) B[q][i] = scale[i] > 0 ? X0[rows[k]][i] / scale[i] : 0.0;
+      B[q][n] = t0[rows[k]];
+    } else {
+      B[q][k - r] = 1;
+    }
+    double big = 0;
+    for (std::size_t i = 0; i < n; ++i) big = std::max(big, std::fabs(B[q][i]));
+    if (big > 0)
+      for (double& v : B[q]) v /= big;
+  }
+  for (std::size_t c = 0; c < n; ++c) {
+    std::size_t piv = c;
+    for (std::size_t q = c; q < n; ++q)
+      if (std::fabs(B[q][c]) > std::fabs(B[piv][c])) piv = q;
+    if (B[piv][c] == 0) return fail("no row found: the final basis is singular");
+    std::swap(B[piv], B[c]);
+    for (std::size_t q = 0; q < n; ++q)
+      if (q != c && B[q][c] != 0) {
+        const double f = B[q][c] / B[c][c];
+        for (std::size_t k = c; k <= n; ++k) B[q][k] -= f * B[c][k];
+      }
+  }
   for (std::size_t i = 0; i < n; ++i) {
-    const double v = scale[i] > 0 ? std::max(0.0, z[r + i]) * tmax / scale[i] : 0.0;
+    const double v = scale[i] > 0 ? std::max(0.0, B[i][n] / B[i][i]) / scale[i] : 0.0;
     if (!std::isfinite(v)) return fail("no row found: a non-finite term");
     out.terms[i] = v;
   }
@@ -333,6 +361,7 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   // An intercept qualifies for B only where its least-squares standard error is under a quarter of the empty bracket's
   // median: a long shape's intercept under a percent of noise spreads far wider than B, and is an ordinary point.
   std::set<RunGranularity> qualified;
+  std::vector<std::string> bracket_stops;  // the stop: no envelope is fitted
   double b = empty_ns;
   out.bracket_source = "(i) the sitting's empty-bracket median";
   for (const auto& [key, xy] : growing) {
@@ -368,13 +397,13 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
     }
     const double lo = std::min(r.intercept_ns, empty_ns), hi = std::max(r.intercept_ns, empty_ns);
     if (lo <= 0 || hi > 2 * lo)
-      provisional.push_back("B disagrees: the empty bracket's median (i) " + fmt("%.0f", empty_ns) + " ns against the qualifying "
+      bracket_stops.push_back("B disagrees: the empty bracket's median (i) " + fmt("%.0f", empty_ns) + " ns against the qualifying "
                             "intercept (ii) " + fmt("%.0f", r.intercept_ns) + " ns of " + r.shape + " (sweep pass " +
                             std::to_string(r.pass) + "), more than a factor of 2 apart");
   }
   for (RunGranularity g : used)
     if (!qualified.count(g))
-      provisional.push_back("no qualifying intercept at " + granularity_name(g) +
+      bracket_stops.push_back("no qualifying intercept at " + granularity_name(g) +
                             " granularity (a growing shape of K equal chunks at two K or more and three points or more, its "
                             "standard error under a quarter of the empty bracket's median): B is unconfirmed");
   if (b < 0) b = 0, out.bracket_source += ", floored at 0";
@@ -388,6 +417,18 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
                         (r.ks < 2 || r.se_ns < 0 ? r.why
                                                  : fmt("%.1f ns", r.intercept_ns) + ", standard error " + fmt("%.1f ns", r.se_ns) +
                                                        (r.qualified ? ", qualifies" : ", does not qualify")));
+  // The stop, once every reading is printed: no envelope is fitted without a confirmed B.
+  if (!bracket_stops.empty()) {
+    std::string why;
+    for (const std::string& w : bracket_stops) why += (why.empty() ? "" : "; ") + w;
+    return refuse(why);
+  }
+  // Each run's target subtracts what the judge subtracts (judge_runs): min(its own empty-bracket median, B) a bracket,
+  // the corrected median clamped at 0 (a run under the subtraction is a zero-work target).
+  const auto exact_target = [&](const SweepPoint& p) {
+    const __int128 subtracted = std::min<__int128>(__int128(*p.empty_median_ps), __int128(out.bracket_ns) * 1000);
+    return __int128(*p.median_ps) - subtracted * __int128(p.brackets);
+  };
 
   // ---- The columns: fitted only where each varies independently of the others -----------------------------------
   const std::size_t n = spec.terms.size(), m = points.size();
@@ -395,7 +436,7 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   std::vector<double> target(m);
   for (std::size_t j = 0; j < m; ++j) {
     for (std::size_t i = 0; i < n; ++i) X[j][i] = double(*column(points[j], spec.terms[i]));
-    target[j] = double(*points[j].median_ps) - double(out.bracket_ns) * 1000.0 * double(points[j].brackets);
+    target[j] = double(std::max<__int128>(exact_target(points[j]), 0));
   }
   out.fit.resize(n);
   std::vector<std::size_t> fitted;
@@ -514,7 +555,7 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
         all += v;
         if (per_dispatch(spec.terms[i])) pd += v;
       }
-      if (all >= (long double)target[j]) continue;
+      if (all >= (long double)target[j] * (1 - 1e-9L)) continue;  // held, to the solver's precision (the exact check decides)
       if (pd > 0) factor = std::max(factor, double(((long double)target[j] - (all - pd)) / pd));
       else flat.push_back({j, double((long double)target[j] - all)});
     }
@@ -562,9 +603,6 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
         return ~u128(0);
     }
     return sum;
-  };
-  const auto exact_target = [&](const SweepPoint& p) {
-    return __int128(*p.median_ps) - __int128(out.bracket_ns) * 1000 * __int128(p.brackets);
   };
   const auto covers = [&](const std::vector<std::uint64_t>& row, const SweepPoint& p) {
     const __int128 t = exact_target(p);

@@ -277,8 +277,10 @@ struct EnvelopeSolution {
 
 /// The envelope's linear program alone (exposed for its tests): minimise the summed estimate of the first
 /// `objective_rows` rows of X c (every row by default; the rest constrain only) subject to X c >= t and c >= 0, X given
-/// row-major (rows x columns, every entry finite and >= 0). A plain dense simplex on the dual (Bland's rule; columns
-/// scaled to their largest entry, rows to their own target): it claims nothing about optimality.
+/// row-major (rows x columns, every entry finite and >= 0; every target finite and >= 0, a negative one Failed by
+/// name). A plain dense simplex on the dual (Bland's rule over every positive entry; columns scaled to their largest
+/// entry, rows to their own target), its row read afresh from the final basis's tight constraints: it claims nothing
+/// about optimality.
 EnvelopeSolution envelope_lp(const std::vector<std::vector<double>>& X, const std::vector<double>& t,
                              std::size_t objective_rows = SIZE_MAX);
 

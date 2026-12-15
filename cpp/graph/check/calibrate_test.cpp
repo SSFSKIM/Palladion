@@ -211,6 +211,10 @@ TEST(Calibrate, TheEnvelopeCoversEveryTargetWithItsHeadroom) {
     for (std::uint64_t& s : p.samples_ns) s = kB + std::uint64_t(double(s - kB) * (1 - slack));
     p.median_ps = median_of_ns(p.samples_ns);
   }
+  // An unscattered tiny shape reads B (the scattered long shapes' intercepts do not qualify).
+  for (std::uint32_t pass = 0; pass < 2; ++pass)
+    for (std::uint32_t r : kRadii)
+      for (std::uint32_t k : kGrowK) points.push_back(growing(80, 2, r, k, pass));
   const CostCalibration c = calibrate_cost(points, spec());
   ASSERT_FALSE(c.refused) << c.refusal;
   for (const SweepPoint& p : points)
@@ -256,10 +260,15 @@ TEST(Calibrate, CollinearColumnsAreRefused) {
   EXPECT_EQ(c.provenance, Cost::Provenance::Provisional);
   EXPECT_FALSE(term(c, "texels").fitted);
   EXPECT_NE(c.refusal.find("term 'texels' unfitted: its column is collinear with fixed, taps"), std::string::npos) << c.refusal;
-  // A column constant over the sweep is indistinguishable from the bracket constant.
-  std::vector<SweepPoint> one;
-  for (std::uint32_t pass = 0; pass < 2; ++pass) one.push_back(split(2560, 1440, 1, 1, pass)), one.push_back(split(2560, 1440, 1, 4, pass));
-  EXPECT_NE(calibrate_cost(one, spec()).refusal.find("constant over the sweep"), std::string::npos);
+  // A column constant over the sweep (here 0 at every point) is indistinguishable from the bracket constant.
+  std::vector<SweepPoint> idle = growing_sweep();
+  for (SweepPoint& p : idle) {
+    p.columns.push_back({"idle", 0});
+    for (std::vector<std::uint64_t>& c : p.chunk_columns) c.push_back(0);
+  }
+  const CostCalibration constant = calibrate_cost(idle, spec({"fixed", "taps", "texels", "idle"}));
+  EXPECT_NE(constant.refusal.find("term 'idle' unfitted: its column is constant over the sweep"), std::string::npos)
+      << constant.refusal;
 }
 
 // One pass over the sweep is never Calibrated, by name; the fit is still printed.
@@ -323,7 +332,23 @@ TEST(Calibrate, NoGrowingShapeIsRefusedAsCalibrated) {
     if (!p.growing) points.push_back(p);
   const CostCalibration c = calibrate_cost(points, spec());
   EXPECT_EQ(c.provenance, Cost::Provenance::Provisional);
+  EXPECT_TRUE(c.refused) << "the bracket stop stops the fit";
+  EXPECT_TRUE(c.fit.empty());
   EXPECT_NE(c.refusal.find("no qualifying intercept at node granularity"), std::string::npos) << c.refusal;
+}
+
+// A growing sweep at two K alone reads no standard error, so no intercept qualifies: the fit stops before any envelope,
+// the bracket reason kept, every reading printed.
+TEST(Calibrate, AGrowingSweepAtTwoKIsStoppedBeforeTheFit) {
+  std::vector<SweepPoint> points;
+  for (const SweepPoint& p : growing_sweep())
+    if (p.chunks == 4 || p.chunks == 12) points.push_back(p);
+  const CostCalibration c = calibrate_cost(points, spec());
+  EXPECT_TRUE(c.refused) << c.refusal;
+  EXPECT_TRUE(c.fit.empty());
+  EXPECT_EQ(c.envelope.fixed_ps, 0u);
+  EXPECT_NE(c.refusal.find("no qualifying intercept at node granularity"), std::string::npos) << c.refusal;
+  EXPECT_NE(all_lines(c).find("fewer than 3 points, no standard error"), std::string::npos) << all_lines(c);
 }
 
 // An intercept more than a factor of 2 from the empty bracket's median: the disagreement is named and nothing is
@@ -332,6 +357,8 @@ TEST(Calibrate, AnInterceptThatDisagreesWithTheEmptyBracketIsRefused) {
   const CostCalibration c = calibrate_cost(growing_sweep(2, kTruth, 20'000), spec());
   EXPECT_NEAR(double(c.bracket_ns), double(kB), 1.0);
   EXPECT_EQ(c.provenance, Cost::Provenance::Provisional);
+  EXPECT_TRUE(c.refused) << "the bracket stop stops the fit";
+  EXPECT_TRUE(c.fit.empty());
   EXPECT_NE(c.refusal.find("B disagrees: the empty bracket's median (i) 20000 ns against the qualifying intercept (ii) 6000 ns"),
             std::string::npos)
       << c.refusal;
@@ -522,6 +549,89 @@ TEST(Calibrate, AMixedRowRecordsEachPassesFormOfTheSingleCheck) {
   EXPECT_NE(lines.find("single proved in sweep pass 1 by the whole-chunk bound"), std::string::npos) << lines;
 }
 
+// ---- The judge's subtraction, the plain simplex, negative targets -----------------------------------------------
+
+/// A fixed-only point in one-dispatch chunks: K chunks, its run's median `median_ns`, its unit's empty bracket
+/// `empty_ns`.
+SweepPoint fixed_point(const std::string& shape, std::uint32_t pass, std::uint32_t K, std::uint64_t median_ns, std::uint64_t empty_ns) {
+  SweepPoint p;
+  p.shape = shape;
+  p.growing = true;
+  p.pass = pass;
+  p.chunks = K;
+  p.eligible = true;
+  p.device_class = gpu::DeviceClass::AppleTile;
+  p.device = "apple_tile hardware, validation off";
+  p.per_dispatch_columns = {"fixed"};
+  p.declared_dispatches = 1;
+  p.columns = {{"fixed", K}};
+  for (std::uint32_t k = 0; k < K; ++k) p.chunk_dispatches.push_back(1), p.chunk_columns.push_back({1});
+  p.samples_ns.assign(kTimingRepeats, median_ns);
+  p.median_ps = median_of_ns(p.samples_ns);
+  p.empty_samples_ns.assign(kTimingRepeats, empty_ns);
+  p.empty_median_ps = median_of_ns(p.empty_samples_ns);
+  p.extent = K;
+  p.chunk_units = 1;
+  return p;
+}
+
+// Each run's target subtracts what the judge subtracts, min(its own empty median, B) a bracket, not B: shape A (K = 1,
+// 4, 12: 10, 22, 54 us) reads B = 6 us exactly, shape B's intercept (5 us, SE about 2.4 us) does not qualify, and the
+// K = 1 run's empty bracket reads 5 us, so the judge holds that run to 10 - 5 = 5 us, which the final row covers.
+TEST(Calibrate, EachTargetSubtractsWhatTheJudgeSubtracts) {
+  std::vector<SweepPoint> points;
+  for (std::uint32_t pass = 0; pass < 2; ++pass) {
+    points.push_back(fixed_point("A", pass, 1, 10'000, 5'000));
+    points.push_back(fixed_point("A", pass, 4, 22'000, 6'000));
+    points.push_back(fixed_point("A", pass, 12, 54'000, 6'000));
+    points.push_back(fixed_point("B", pass, 4, 19'500, 6'000));
+    points.push_back(fixed_point("B", pass, 12, 55'000, 6'000));
+    points.push_back(fixed_point("B", pass, 36, 148'500, 6'000));
+  }
+  const CostCalibration c = calibrate_cost(points, spec({"fixed"}));
+  ASSERT_FALSE(c.refused) << c.refusal;
+  EXPECT_EQ(c.bracket_ns, 6'000u) << c.bracket_source;
+  for (const SweepPoint& p : points) {
+    const std::uint64_t subtracted = std::min(*p.empty_median_ps, c.bracket_ns * 1000);
+    EXPECT_FALSE(run_over_estimate(*p.median_ps, subtracted, c.envelope.fixed_ps * p.chunks))
+        << p.shape << " K=" << p.chunks << ": the judge would fail it at " << c.envelope.fixed_ps << " ps a dispatch";
+  }
+  EXPECT_EQ(c.envelope.fixed_ps, 5'500'000u) << "5 us, the K = 1 run's corrected median, +10%";
+}
+
+// A near-collinear sweep, M = 1e5 and 2e6, whose ratio test meets a tiny entry at a ratio of about 1 (a relative
+// pivot floor skipped it at M = 1e5 and left a row uncovered): the plain Bland test over every positive entry takes it,
+// and every row is covered.
+TEST(Calibrate, TheRatioTestTakesEveryPositiveEntry) {
+  for (const double M : {1e5, 2e6}) {
+    const std::vector<std::vector<double>> X{{M, M - 1, 0}, {M + 1, M, 1}, {0, 0, 1}, {M, 0, 0}, {0, M - 1, 0}};
+    const std::vector<double> t{1, 2, 1, 1, 1};
+    const EnvelopeSolution c = envelope_lp(X, t);
+    ASSERT_EQ(c.status, EnvelopeSolution::Status::Fitted) << c.why;
+    for (std::size_t j = 0; j < X.size(); ++j) {
+      double e = 0;
+      for (std::size_t i = 0; i < 3; ++i) e += X[j][i] * c.terms[i];
+      EXPECT_GE(e, t[j] * (1 - 1e-9)) << "M " << M << " row " << j;
+    }
+  }
+}
+
+// A negative target is refused at the LP's boundary, named; calibrate_cost clamps a corrected target at 0 (a median
+// under the bracket subtraction is a legitimate zero-work target), so such a point is fitted, not refused.
+TEST(Calibrate, ANegativeTargetIsClampedByTheFitAndRefusedByTheProgram) {
+  const EnvelopeSolution none = envelope_lp({{1}}, {-1});
+  EXPECT_EQ(none.status, EnvelopeSolution::Status::Failed);
+  EXPECT_NE(none.why.find("a negative target"), std::string::npos) << none.why;
+  std::vector<SweepPoint> points = growing_sweep();
+  for (SweepPoint& p : points)
+    if (p.shape == "grow.1920x16.r1" && p.chunks == 36) {
+      p.samples_ns.assign(kTimingRepeats, 3'000);  // under the 6 us bracket: a zero-work target
+      p.median_ps = median_of_ns(p.samples_ns);
+    }
+  const CostCalibration c = calibrate_cost(points, spec());
+  EXPECT_FALSE(c.refused) << c.refusal;
+}
+
 // ---- The two-stage single check, against a known row -------------------------------------------------------------
 
 struct OvChunk {
@@ -635,6 +745,7 @@ std::vector<SweepPoint> noisy_growing_sweep(bool tiny, double noise, unsigned se
 TEST(Calibrate, NoisyLongShapesAloneLeaveBUnconfirmed) {
   const CostCalibration c = calibrate_cost(noisy_growing_sweep(false, 0.05, 5), spec());
   EXPECT_EQ(c.provenance, Cost::Provenance::Provisional) << c.refusal;
+  EXPECT_TRUE(c.refused && c.fit.empty()) << "the bracket stop stops the fit";
   EXPECT_NE(c.refusal.find("no qualifying intercept at node granularity"), std::string::npos) << c.refusal << "\n" << all_lines(c);
 }
 
@@ -670,6 +781,7 @@ TEST(Calibrate, ANegativeInterceptNeverMakesBNegative) {
   const CostCalibration c = calibrate_cost(points, spec());
   EXPECT_EQ(c.bracket_ns, 0u) << c.bracket_source;
   EXPECT_EQ(c.provenance, Cost::Provenance::Provisional);
+  EXPECT_TRUE(c.refused && c.fit.empty()) << "the bracket stop stops the fit";
   EXPECT_NE(c.refusal.find("B disagrees"), std::string::npos) << c.refusal;
 }
 
@@ -697,7 +809,7 @@ const std::vector<std::string> kOvlTerms{"fixed", "unit", "overlay2d.commands", 
 const std::map<std::string, double> kOvlTruth{{"fixed", 5e6},
                                               {"unit", 3e4},
                                               {"overlay2d.commands", 5e3},
-                                              {"overlay2d.data_words", 2e2},
+                                              {"overlay2d.data_words", 1e3},
                                               {"overlay2d.depth_thread_commands", 6e5},
                                               {"overlay2d.depth_thread_data_words", 4e6}};
 /// The overlay's 96 points in two passes as its sweep hands them (Pass granularity, D 2, the depths per dispatch);
@@ -729,22 +841,25 @@ std::vector<SweepPoint> overlay_points(bool mixed_whole) {
 
 // The overlay lane's case (its fixed 2.03 and depth 0.72 with full rank): its four K = 1 mixed frames recording two
 // dispatches sit in passes whose one-dispatch K = 1 runs prove single, so they are ordinary run points and no
-// whole-chunk row; noise-free, every term recovers its truth x 1.10 (whole-ns medians round within 0.1%), with them
-// or without them.
+// whole-chunk row; noise-free (every price a whole ns a unit, so every run's median is exact), every term recovers
+// exactly its truth x 1.10, rounded up, with them or without them.
 TEST(Calibrate, TheOverlayPlansMixedFramesWholeAreOrdinaryRunPoints) {
   CalibrationSpec s = spec(kOvlTerms);
   s.dispatches = 2;
   SyntheticSitting exact;
   exact.truth_ps = kOvlTruth;
   for (const bool mixed : {false, true}) {
-    const PlanRecovery r = plan_recovery(overlay_points(mixed), s, exact, 1.10 * 1.001);
+    const PlanRecovery r = plan_recovery(overlay_points(mixed), s, exact, 1.10 + 1e-9);
     std::string lines;
     for (const std::string& l : r.lines) lines += l + "\n";
     EXPECT_TRUE(r.ok) << "mixed frames whole " << (mixed ? "in" : "out") << ":\n" << lines;
     EXPECT_EQ(r.fit.provenance, Cost::Provenance::Calibrated) << r.fit.refusal;
     EXPECT_EQ(r.fit.single_forms,
               (std::map<std::uint32_t, SingleForm>{{0, SingleForm::OneDispatchRun}, {1, SingleForm::OneDispatchRun}}));
-    for (const TermRecovery& t : r.terms) std::printf("overlay plan, mixed %s: %s ratio %.6f\n", mixed ? "in" : "out", t.name.c_str(), t.ratio);
+    for (const TermRecovery& t : r.terms) {
+      EXPECT_EQ(t.final_ps, std::uint64_t(std::ceil(t.truth_ps * 1.10 - 1e-9))) << t.name << ", mixed " << (mixed ? "in" : "out");
+      std::printf("overlay plan, mixed %s: %s ratio %.6f\n", mixed ? "in" : "out", t.name.c_str(), t.ratio);
+    }
   }
 }
 

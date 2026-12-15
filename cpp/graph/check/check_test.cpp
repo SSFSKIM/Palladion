@@ -384,7 +384,8 @@ TEST_P(Trace, CalibrateFilterPlanRecoversAKnownRow) {
     EXPECT_EQ(e.fit.provenance, Cost::Provenance::Calibrated) << name << ": " << e.fit.refusal;
     for (const TermRecovery& t : e.terms) {
       EXPECT_EQ(t.final_ps, std::uint64_t(std::ceil(t.truth_ps * 1.10 - 1e-9))) << name << " " << t.name;
-      std::printf("calibrate-filter plan %s noise-free %s: ratio %.6f\n", name.c_str(), t.name.c_str(), t.ratio);
+      std::printf("calibrate-filter plan %s noise-free %s: ratio %.6f (asserted: exactly ceil(truth x 1.10))\n", name.c_str(),
+                  t.name.c_str(), t.ratio);
     }
     std::printf("calibrate-filter plan %s noise-free slack %.4f\n", name.c_str(), e.fit.slack);
     EXPECT_LE(e.fit.slack, 1.5) << name;
@@ -418,8 +419,8 @@ TEST_P(Trace, CalibrateFilterPlanRecoversAKnownRow) {
       }
     }
     for (const auto& [term, range] : worst)
-      std::printf("calibrate-filter plan %s perturbed %s: final ratio %.6f to %.6f, amplification %.3f\n", name.c_str(),
-                  term.c_str(), range.first, range.second, amplification[term]);
+      std::printf("calibrate-filter plan %s perturbed %s: final ratio %.6f to %.6f (asserted: 1 to 1.5), amplification %.3f\n",
+                  name.c_str(), term.c_str(), range.first, range.second, amplification[term]);
     EXPECT_EQ(provisional, 0u) << name;
     // Scattered within each pass too (each point's work within +-1%): long shapes' intercepts spread past B and do
     // not qualify; the 80 x 2 shape's carry B, and the plan still passes.
@@ -448,8 +449,8 @@ TEST_P(Trace, CalibrateFilterPlanRecoversAKnownRow) {
     std::string shapes;
     for (const std::string& q : qualifying) shapes += " " + q;
     for (const auto& [term, range] : scattered)
-      std::printf("calibrate-filter plan %s scattered %s: final ratio %.6f to %.6f (qualifying shapes:%s)\n", name.c_str(),
-                  term.c_str(), range.first, range.second, shapes.c_str());
+      std::printf("calibrate-filter plan %s scattered %s: final ratio %.6f to %.6f (asserted: 1 to 1.5; qualifying shapes:%s)\n",
+                  name.c_str(), term.c_str(), range.first, range.second, shapes.c_str());
     EXPECT_TRUE(qualifying.count("grow.80x2")) << shapes;
     std::printf("calibrate-filter plan %s scattered slack at most %.4f\n", name.c_str(), slack);
   }
