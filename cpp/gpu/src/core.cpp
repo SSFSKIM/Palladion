@@ -2871,6 +2871,9 @@ ReadbackHoldImpl::~ReadbackHoldImpl() {
             b->holdingChanged(-1);
             b->credit(hold_->charged);
             hold_->budget = nullptr, hold_->charged = 0;
+        } else if (hold_->holds == 0 && hold_->frame && hold_->frame->waitForGraph) {
+            // The chunk takes placements again: the frame's growth for a graph is served at its figure now.
+            dev_->m_.changed();
         }
     }
     dev_->m_.settle(d);

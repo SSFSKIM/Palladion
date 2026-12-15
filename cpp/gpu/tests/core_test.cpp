@@ -6996,5 +6996,41 @@ TEST(Budget, TheBackstopsRefusalNamesTheShortfallAndOneGrowByItConverges) {
     EXPECT_EQ(b.used(), frame->reserved());
 }
 
+// A readback hold dropped on a live frame makes its chunk usable again: a growth for a graph that fits that chunk, and
+// waits while it is held, is served by the drop alone, with nothing charged.
+TEST(Budget, ADroppedReadbackHoldServesAGrowthForAGraphThatFitsItsChunk) {
+    Fixture f;
+    auto frame = f.admit(0, 0, 8 * KiB);  // one readback chunk of 8 KiB
+    std::unique_ptr<ReadbackHold> hold;
+    {
+        Builder g1;
+        const uint32_t rb = g1.readback(256);
+        g1.fill(rb);
+        auto r = f.record(frame, g1.build());
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        r->onSegment([&](SegmentEvent&) { hold = r->holdReadback(rb); });
+        f.submitAll(r);
+        f.t->completeAll();
+        ASSERT_TRUE(hold);
+    }
+    auto filler = f.admit(56 * KiB);
+    ASSERT_EQ(f.d().frameBudget().used(), 64 * KiB);
+    Builder g2;
+    const uint32_t rb = g2.readback(4 * KiB);
+    g2.fill(rb);
+    const PassGraph graph = g2.build();
+    ASSERT_EQ(frame->shortfall(graph), 4 * KiB) << "a held chunk takes nothing new";
+    std::vector<bool> calls;
+    ASSERT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { calls.push_back(ok); }), Grow::Waiting);
+    hold.reset();  // the frame lives: its chunk is its own again
+    EXPECT_EQ(calls, (std::vector<bool>{true})) << "the drop did not serve the growth";
+    EXPECT_EQ(frame->reserved(), 8 * KiB);
+    EXPECT_EQ(f.d().frameBudget().used(), 64 * KiB);
+    auto r = f.record(frame, graph);
+    EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(frame->reserved(), 8 * KiB);
+    filler->release();
+}
+
 }  // namespace
 }  // namespace palladion::gpu
