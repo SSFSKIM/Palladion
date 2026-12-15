@@ -262,6 +262,11 @@ artifact=$out/n4-2d-sweep-points.txt
 # gpu_quiet_found), and returns 1 when it found any. perf/tools/mark.sh's line is logged with each read for the record.
 # The whole guard is this function: C11's tools/measure --quiet-gpu replaces its body once it lands.
 gpu_quiet_clients=""
+gpu_quiet_pct() {  # <text> percent-escaped as calibrate_io.h escapes a string (its esc)
+  printf '%s' "$1" | LC_ALL=C od -An -v -tu1 | LC_ALL=C awk '{
+    for (i = 1; i <= NF; i++) { c = $i + 0
+      if (c <= 32 || c >= 127 || c == 37 || c == 61 || c == 44 || c == 58 || c == 59) printf "%%%02X", c; else printf "%c", c } }'
+}
 gpu_quiet_utilization() {  # the largest "Device Utilization %" over every accelerator now, or nothing
   ioreg -r -c IOAccelerator -d 1 -w 0 2>/dev/null | grep -o '"Device Utilization %"=[0-9]*' | cut -d= -f2 | sort -n |
     tail -1 || true
@@ -364,7 +369,10 @@ gpu_quiet() {
     echo "gpu-quiet $when: no NVIDIA device (/dev/nvidia0)"
   fi
   echo "gpu-quiet $when: mark $(perf/tools/mark.sh 2>/dev/null || echo unread)"
-  gpu_quiet_found=()
+  gpu_quiet_found=() gpu_quiet_rule="" gpu_quiet_what=""  # all the findings; the first one's rule and what
+  if ((${#r1[@]})); then gpu_quiet_rule=R1 gpu_quiet_what=${r1[0]}
+  elif ((${#r2[@]})); then gpu_quiet_rule=R2 gpu_quiet_what=${r2[0]}
+  elif ((${#r3[@]})); then gpu_quiet_rule=R3 gpu_quiet_what=${r3[0]}; fi
   for x in "${r1[@]+"${r1[@]}"}"; do gpu_quiet_found+=("refused: gpu-quiet $when: R1: $x"); done
   for x in "${r2[@]+"${r2[@]}"}"; do gpu_quiet_found+=("refused: gpu-quiet $when: R2: $x"); done
   for x in "${r3[@]+"${r3[@]}"}"; do gpu_quiet_found+=("refused: gpu-quiet $when: R3: $x"); done
@@ -413,12 +421,13 @@ for executor in ${executors//,/ }; do
   fi
   battery "$(unvalidated_bin "$executor")" "$executor" "$timed" "$identity" PLD_OVERLAY2D_FRAMES=$timed_frames \
     PALLADION_GPU_NO_VALIDATION=1 ${reference[@]+"${reference[@]}"} ${sweep_env[@]+"${sweep_env[@]}"} || { rc=1; continue; }
-  # An AFTER refusal (R1 or R2) fails the job; the sweep's artifact is marked refused by its sidecar
-  # (n4-2d-sweep-points.txt.refused, holding the refusal lines), which pld-overlay2d-refit refuses by name: never fitted.
+  # An AFTER refusal (R1 or R2) fails the job; the sweep's artifact is marked refused by calibrate_io.h's line after its
+  # end (`refused when=after rule=R<n> found=<what>`, the first finding), which every reader and pld-overlay2d-refit
+  # refuse by name: never fitted.
   if [[ $timed == timed ]] && ! gpu_quiet after; then
-    if [[ $harness == sweep ]]; then
-      printf '%s\n' "${gpu_quiet_found[@]}" > "$artifact.refused"
-      echo "n4-2d: $executor: the sitting's artifact is marked refused ($artifact.refused) and is never fitted"
+    if [[ $harness == sweep && -f $artifact ]]; then
+      printf 'refused when=after rule=%s found=%s\n' "$gpu_quiet_rule" "$(gpu_quiet_pct "$gpu_quiet_what")" >> "$artifact"
+      echo "n4-2d: $executor: the sitting's artifact is marked refused and is never fitted"
       refit_check 4
     fi
     echo "n4-2d: $executor: the timed run is refused after it (gpu-quiet)"

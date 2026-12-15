@@ -1,7 +1,8 @@
 // The overlay's fit as the sitting (pld-overlay2d-sweep's Overlay2dSweep.Timed) and its CPU refit (pld-overlay2d-refit)
-// both print it: the fit's own lines, then one summary line with B and each intercept (its standard error and whether
-// it qualified), each term (with what the single check raised it from, and its ranges), the single check's form per
-// pass and the slack. A Calibrated "row" fit also prints the row as cost.cpp's apple_tile initializer and B as
+// both print it: the fit's own lines, then one summary line with B, its source and the over-charge it leaves a bracket,
+// the tiny shapes' and the pooled empty medians, each intercept (its standard error and whether it qualified), each
+// term (with what the single check raised it from, and its ranges), each term's swept range (the row is Calibrated
+// inside them alone), the points the row meets tightly, the single check's form per pass and the slack. A Calibrated "row" fit also prints the row as cost.cpp's apple_tile initializer and B as
 // kOverlay2dBracketNs, for the coordinator's read; nothing here writes a file.
 #pragma once
 #include <cstdio>
@@ -37,16 +38,25 @@ inline void print_overlay_fit(const std::string& prefix, const std::string& fit,
               (t.fitted ? "true" : "false") + ", \"calibrated\": " + (t.calibrated ? "true" : "false") +
               ", \"note\": \"" + t.note + "\", \"run\": [" + std::to_string(t.run_min) + ", " + std::to_string(t.run_max) +
               "], \"chunk\": [" + std::to_string(t.chunk_min) + ", " + std::to_string(t.chunk_max) + "]}");
+  std::string swept;
+  for (const check::SweptRange& r : c.swept)
+    swept += (swept.empty() ? "" : ", ") +
+             ("{\"term\": \"" + r.name + "\", \"per\": \"" + (r.per_dispatch ? "dispatch" : "chunk") + "\", \"min\": " +
+              std::to_string(r.min) + ", \"max\": " + std::to_string(r.max) + "}");
+  std::string tight;
+  for (const std::string& t : c.tight) tight += (tight.empty() ? "\"" : ", \"") + t + "\"";
   std::string forms;
   for (const auto& [pass, f] : c.single_forms)
     forms += (forms.empty() ? "" : ", ") + ("\"" + std::to_string(pass) + "\": \"" + single_form_name(f) + "\"");
   std::printf("{\"%s\": \"fit\", \"fit\": \"%s\", \"run_id\": \"%s\", \"points\": %zu, \"provenance\": \"%s\", "
-              "\"B_ns\": %llu, \"B_source\": \"%s\", \"empty_median_ns\": %s, \"intercepts\": [%s], \"terms\": [%s], "
+              "\"B_ns\": %llu, \"B_source\": \"%s\", \"overcharge_ns\": %llu, \"empty_median_ns\": %s, "
+              "\"pooled_empty_median_ns\": %llu, \"intercepts\": [%s], \"terms\": [%s], \"swept\": [%s], \"tight\": [%s], "
               "\"single_forms\": {%s}, \"slack\": %.4f, \"refused\": %s, \"refusal\": \"%s\"}\n",
               prefix.c_str(), fit.c_str(), c.run_id.c_str(), c.points,
               c.provenance == graph::Cost::Provenance::Calibrated ? "calibrated" : "provisional",
-              (unsigned long long)c.bracket_ns, c.bracket_source.c_str(),
-              c.empty_median_ns ? std::to_string(*c.empty_median_ns).c_str() : "null", intercepts.c_str(), terms.c_str(),
+              (unsigned long long)c.bracket_ns, c.bracket_source.c_str(), (unsigned long long)c.bracket_overcharge_ns,
+              c.empty_median_ns ? std::to_string(*c.empty_median_ns).c_str() : "null",
+              (unsigned long long)c.pooled_empty_median_ns, intercepts.c_str(), terms.c_str(), swept.c_str(), tight.c_str(),
               forms.c_str(), c.slack, c.refused ? "true" : "false", c.refusal.c_str());
   if (fit == "row" && c.provenance == graph::Cost::Provenance::Calibrated) {
     const graph::Cost& e = c.envelope;

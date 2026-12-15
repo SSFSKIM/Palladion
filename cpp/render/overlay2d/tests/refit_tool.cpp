@@ -9,9 +9,8 @@
 // Exit 0 when the fits ran (a fit the solver refuses is a result, printed), 1 when a rebuilt spec is not the recorded
 // one, 2 when the artifact does not read, 3 when a point is not an unvalidated apple_tile hardware measurement, 4 when
 // the sitting was refused (check.sh's gpu-quiet read after the timed run found a foreign palladiond or Palladion binary
-// alive and wrote the refusal beside the artifact, as <artifact>.refused): such an artifact is never fitted.
+// alive and appended calibrate_io.h's `refused when=after rule=R<n> found=...` line): such an artifact is never fitted.
 #include <cstdio>
-#include <fstream>
 #include <string>
 
 #include "calibrate_fit.h"
@@ -26,17 +25,17 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "usage: pld-overlay2d-refit <n4-2d-sweep-points.txt>\n");
     return 2;
   }
-  if (std::ifstream marked(std::string(argv[1]) + ".refused"); marked) {
-    std::string line, why;
-    while (std::getline(marked, line)) why += (why.empty() ? "" : "; ") + line;
-    std::printf("refit refused: the sitting was refused (%s.refused: %s); no fit is run\n", argv[1], why.c_str());
-    return 4;
-  }
   std::string error;
   const std::optional<check::CalibrationArtifact> a = check::read_calibration_artifact(argv[1], &error);
   if (!a) {
     std::fprintf(stderr, "pld-overlay2d-refit: %s: %s\n", argv[1], error.c_str());
     return 2;
+  }
+  for (const std::string& n : a->notes) std::printf("refit note: %s\n", n.c_str());
+  if (a->refused) {
+    std::printf("refit refused: the sitting was refused %s it measured (gpu-quiet %s: %s); no fit is run\n",
+                a->refused->when.c_str(), a->refused->rule.c_str(), a->refused->found.c_str());
+    return 4;
   }
   std::printf("refit run=%s class=%s points=%zu specs=%zu\n", a->run_id.c_str(),
               a->device_class ? gpu::className(*a->device_class) : "na", a->points.size(), a->specs.size());
