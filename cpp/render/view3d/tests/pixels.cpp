@@ -216,11 +216,11 @@ void fixture(Registry& r, const scene::FrameDescription& desc, const Overlay& y,
   };
   i.exec.sizes = [replay](const SizeContext& c) {
     Sizes s;
-    if (c.width != width || c.height != height) {
+    if (replay && (c.width != width || c.height != height)) {
       s.error = "control requires the captured extent";
       return s;
     }
-    s.counts = {{"rows", height, 1}, {"pixels", count, width}};
+    s.counts = {{"rows", c.height, 1}, {"pixels", A(c.width) * c.height, c.width}};
     if (replay) {
       s.slots = {count * 16};
       if (c.fragment.slots.size() == 2) s.slots.push_back(count * 4);
@@ -249,7 +249,7 @@ void fixture(Registry& r, const scene::FrameDescription& desc, const Overlay& y,
   i.exec.record = [replay](RecordContext& c) {
     auto* e = c.open();
     if (!e) return;
-    Args push{0, 0, 0, width, height, U(c.chunk.begin), U(c.chunk.end - c.chunk.begin), 0, 0};
+    Args push{0, 0, 0, c.width, c.height, U(c.chunk.begin), U(c.chunk.end - c.chunk.begin), 0, 0};
     if (replay) {
       const bool ids = c.uses.size() == 4;
       push.overlay = e->address(c.uses[0][0]);
@@ -262,7 +262,7 @@ void fixture(Registry& r, const scene::FrameDescription& desc, const Overlay& y,
       push.picture = e->handle(c.uses[0][0]);
       push.pixels = e->address(c.uses[1][0]);
     }
-    e->dispatch(c.pipelines.front(), &push, sizeof push, (width + 7) / 8, (push.rows + 7) / 8);
+    e->dispatch(c.pipelines.front(), &push, sizeof push, (c.width + 7) / 8, (push.rows + 7) / 8);
     e->end();
   };
   std::string why;
@@ -398,6 +398,7 @@ struct Cycle {
   bool capacity_only = false;
   bool compare_policy = false, candidate = false;
   bool early_test = false, requested = false;
+  bool capture_large = false;
 };
 
 A node_capacity(const Work& w) {
@@ -511,6 +512,15 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   if (trace) {
     ASSERT_NO_FATAL_FAILURE(trace_inputs(*trace, *rec, inst, *ctx.plan, overlay));
     ASSERT_NO_FATAL_FAILURE(trace_demand(*trace, *rec, inst, cycle));
+    if (cycle.capture_large) {
+      for (U i = 0; i < u.slots.size(); ++i) {
+        const auto& slot = u.slots[i];
+        if (slot.role != SlotSite::Role::Product || ctx.plan->products[slot.index].form != output) continue;
+        ASSERT_FALSE(u.graph.slots[i].carried);
+        auto b = trace->bytes(*rec, i);
+        std::memset(b.data(), int(16 * cycle.position + result.attempts + 1), b.size());
+      }
+    }
     if (cycle.capacity_only) {
       // Trace does not execute the composite. Model its ID write just
       // as we model the queue reports. Never refill a carried pick.
@@ -760,9 +770,9 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   auto& s = *preset->settings;
   // Trace exercises the same roots and counters without allocating a
   // multi-gigabyte host frame. Only native runs supply 4K demand.
-  const bool large = cycle.capacity_only && !trace;
-  s.output_width = large ? 3840 : width;
-  s.output_height = large ? 2160 : height;
+  const bool large = (cycle.capacity_only || cycle.capture_large) && !trace;
+  s.output_width = large ? 3840 : cycle.capture_large ? 256 : width;
+  s.output_height = large ? 2160 : cycle.capture_large ? 144 : height;
   const U pixels = s.output_width * s.output_height;
   s.shutter_steps = steps;
   s.samples_3d = 4;
@@ -1388,6 +1398,69 @@ void check_requests(gpu::Device& d, gpu::trace::TraceDevice* trace) {
     ASSERT_NO_FATAL_FAILURE(forecast_phase(d, trace, 317, large, true, 8, true));
 }
 
+// Separate from every memory or cost measurement: a colour readback
+// changes both the roots and the budget. Keep at most two pictures live.
+void check_large_colour(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  const perf::w3d::Workload workload({.frames = 417});
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
+  TestStore cache(d);
+  ShapeCache shapes;
+  std::array<LocalCapacityTable, 4> tables;
+  std::array<std::array<A, 6>, 4> previous{};
+  for (U i : {0u, feedback_lag}) {
+    ir::Diagnostics diagnostics;
+    auto desc = scene::describe_snapshot(snapshot(workload, Shot::Movers, 317 + i), diagnostics);
+    ASSERT_TRUE(desc);
+    ASSERT_FALSE(scene::validate_description(*desc, steps).has_errors());
+    Result reference;
+    for (U arm = 0; arm < tables.size(); ++arm) {
+      SCOPED_TRACE(arm);
+      const bool recycle = arm & 1, requested = arm & 2;
+      Cycle c{.enabled = recycle, .history = &tables[arm], .previous = &previous[arm],
+              .position = i, .horizon = feedback_lag, .compare_policy = true, .candidate = true,
+              .early_test = true, .requested = requested, .capture_large = true};
+      Result picture;
+      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, picture,
+          arm ? Fold::Swept : Fold::Whole, Arithmetic::Pinned, false, false, c));
+      ASSERT_EQ(picture.width, trace ? 256u : 3840u);
+      ASSERT_EQ(picture.height, trace ? 144u : 2160u);
+      const U pixels = picture.width * picture.height;
+      ASSERT_EQ(picture.entity.size(), pixels);
+      ASSERT_EQ(picture.linear.size(), pixels * 4);
+      ASSERT_EQ(picture.rgba8.size(), pixels * 4);
+      ASSERT_EQ(picture.fitted, (1u << steps) - 1);
+      if (i) {
+        ASSERT_EQ(picture.attempts, 1u) << "no first-fit witness";
+      } else {
+        ASSERT_GT(picture.attempts, 1u) << "no recovery witness";
+      }
+      if (trace) {
+        // Distinct attempts stamp distinct bytes. A stale output from
+        // a discarded prefix must not pass by matching another arm.
+        const U marker = 16 * i + picture.attempts;
+        ASSERT_TRUE(std::ranges::all_of(picture.rgba8, [=](auto v) { return v == marker; }));
+        ASSERT_TRUE(std::ranges::all_of(picture.linear, [=](auto v) { return v == 0x01010101u * marker; }));
+      } else {
+        ASSERT_TRUE(std::ranges::any_of(picture.entity, [](U v) { return v != 0; }));
+        bool varied = false;
+        for (U k = 0; k < pixels; ++k) {
+          varied |= picture.linear[4 * k] != picture.linear[0];
+          if (picture.rgba8[4 * k + 3] != 255) FAIL() << "missing packed output at pixel " << k;
+        }
+        ASSERT_TRUE(varied) << "flat picture";
+      }
+      if (arm) {
+        ASSERT_EQ(reference.accepted, picture.accepted);
+        if (!trace) ASSERT_NO_FATAL_FAILURE(exact(reference, picture));
+      } else {
+        reference = std::move(picture);
+      }
+    }
+    std::cout << "colour frame=" << 317 + i << " pixels=" << reference.entity.size()
+              << " arms=4 lag=" << i << " trace=" << bool(trace) << "\n";
+  }
+}
+
 using Control = void (*)(gpu::Device&, gpu::trace::TraceDevice*);
 void traced(Control check) {
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
@@ -1406,7 +1479,8 @@ void validated(Control check, bool intervals = false) {
 #endif
   auto options = tk::options();
   options.submissionTiming = intervals;
-  if (check == check_capacity || check == check_policy || check == check_requests) options.reclaimThread = false;
+  if (check == check_capacity || check == check_policy || check == check_requests || check == check_large_colour)
+    options.reclaimThread = false;
   PLD_GPU_OPEN(d, options);
   ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
   ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
@@ -1445,6 +1519,8 @@ TEST(ViewControlTrace, CapacityViews) { traced(check_capacity); }
 TEST(ViewControl, CapacityViews) { validated(check_capacity); }
 TEST(ViewControlTrace, PolicyViews) { traced(check_policy); }
 TEST(ViewControl, PolicyViews) { validated(check_policy); }
+TEST(ViewControlTrace, LargeColour) { traced(check_large_colour); }
+TEST(ViewControl, LargeColour) { validated(check_large_colour); }
 TEST(ViewControlTrace, RequestedViews) { traced(check_requests); }
 TEST(ViewControl, RequestedViews) { validated(check_requests); }
 

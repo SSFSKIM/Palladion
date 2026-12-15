@@ -124,3 +124,12 @@ needs = ["build"]
 timed = true
 run = 'tools/measure bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" slope-time'
 timeout = 10
+
+# Independent of capacity and timing: read back full 4K linear + packed
+# colour and picks, both on cold recovery and on a later first fit.
+[[job]]
+name = "n4-view3d-colour"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" colour'
+timeout = 15
