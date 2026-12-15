@@ -71,6 +71,7 @@ jobs:
           path: ${{ runner.temp }}/gate
           if-no-files-found: ignore
           retention-days: 7
+          overwrite: true  # a rerun of the job replaces its record, which the judge then reads
       # the build directory, for the lanes that start after this one
       - if: steps.gate.outcome == 'success'
         run: tar -I 'zstd -T0 -3' -cf "$RUNNER_TEMP/build.tar.zst" build && ls -l "$RUNNER_TEMP/build.tar.zst"
@@ -81,6 +82,7 @@ jobs:
           path: ${{ runner.temp }}/build.tar.zst
           retention-days: 1
           compression-level: 0
+          overwrite: true
       - if: github.ref == 'refs/heads/main' && !cancelled() && steps.bootstrap.outcome == 'success' && steps.deps.outputs.cache-hit != 'true'
         run: tools/bootstrap --gc
       - if: github.ref == 'refs/heads/main' && !cancelled() && steps.bootstrap.outcome == 'success' && steps.deps.outputs.cache-hit != 'true'
@@ -143,6 +145,7 @@ jobs:
           path: ${{ runner.temp }}/gate
           if-no-files-found: ignore
           retention-days: 7
+          overwrite: true  # a rerun of the job replaces its record, which the judge then reads
       # the build directory, for the lanes that start after this one
       - if: steps.gate.outcome == 'success'
         run: tar -I 'zstd -T0 -3' -cf "$RUNNER_TEMP/build.tar.zst" build && ls -l "$RUNNER_TEMP/build.tar.zst"
@@ -153,6 +156,7 @@ jobs:
           path: ${{ runner.temp }}/build.tar.zst
           retention-days: 1
           compression-level: 0
+          overwrite: true
       - if: github.ref == 'refs/heads/main' && !cancelled() && steps.gate.outcome == 'success'
         id: trim
         run: |
@@ -216,6 +220,7 @@ jobs:
           path: ${{ runner.temp }}/gate
           if-no-files-found: ignore
           retention-days: 7
+          overwrite: true  # a rerun of the job replaces its record, which the judge then reads
   linux-unit-sanitize:
     name: linux unit-sanitize ${{ matrix.shard }}/3
     needs: [linux-build-sanitize]
@@ -268,6 +273,7 @@ jobs:
           path: ${{ runner.temp }}/gate
           if-no-files-found: ignore
           retention-days: 7
+          overwrite: true  # a rerun of the job replaces its record, which the judge then reads
   linux-rest:
     name: linux rest
     needs: [linux-build]
@@ -316,6 +322,7 @@ jobs:
           path: ${{ runner.temp }}/gate
           if-no-files-found: ignore
           retention-days: 7
+          overwrite: true  # a rerun of the job replaces its record, which the judge then reads
   premerge-linux:
     name: premerge (linux)
     needs: [linux-build, linux-build-sanitize, linux-unit, linux-unit-sanitize, linux-rest]

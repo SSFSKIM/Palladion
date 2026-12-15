@@ -232,6 +232,7 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
                 re.fullmatch(r"PALLADION_[A-Z0-9_]+", k) and isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_.-]*", v)
                 for k, v in ci_env.items()):
             raise GateError(f"ci/hosts.toml: {h}: ci_env maps PALLADION_* names to plain values, not {ci_env!r}")
+    for h, spec in hosts.items():
         if "ci_lanes" in spec:
             if not spec.get("ci"):
                 raise GateError(f"ci/hosts.toml: {h}: ci_lanes split the hosted check, and {h} has no `ci`")
@@ -2911,32 +2912,6 @@ def cmd_run(a) -> int:
                     consumers.add(k)
                     changed = True
         nodes = {k: n for k, n in nodes.items() if k not in consumers}
-    lane_rec = None
-    if a.lane:
-        lanes = cfg.hosts[hosts[0]].get("ci_lanes") if len(hosts) == 1 else None
-        if not lanes:
-            raise GateError("--lane runs one lane of a host's ci_lanes (ci/hosts.toml): name that host alone with --host")
-        if not a.no_remote:
-            raise GateError("--lane runs a lane here, as its hosted runner does: give --no-remote")
-        lane = next((x for x in lanes if x["name"] == a.lane), None)
-        if lane is None:
-            raise GateError(f"{hosts[0]} has no lane {a.lane!r}; its lanes: {', '.join(x['name'] for x in lanes)}")
-        n_shards = lane.get("shards", 1)
-        k_n = shards_lib.parse(a.shard) if a.shard else (1, n_shards)
-        if k_n[1] != n_shards:
-            raise GateError(f"lane {a.lane} runs in {n_shards} shard{'s' if n_shards > 1 else ''}: "
-                            + (f"give --shard K/{n_shards}" if n_shards > 1 else "give no --shard"))
-        nodes, own = lane_nodes(nodes, lanes, a.lane)
-        for k in own:
-            nodes[k].shard = k_n if n_shards > 1 else None
-        needed = sorted(set(nodes) - own)
-        print(f"gate: lane {a.lane}{f' shard {k_n[0]}/{k_n[1]}' if n_shards > 1 else ''} runs "
-              f"{', '.join(f'{j}@{h}' for j, h in sorted(own)) or 'nothing'}"
-              f"{'; and what those need, ' + ', '.join(f'{j}@{h}' for j, h in needed) if needed else ''}", flush=True)
-        lane_rec = {"lane": a.lane, "shard": list(k_n), "own": sorted([j, h] for j, h in own)}
-    elif a.shard:
-        raise GateError("--shard goes with --lane")
-
     # The groups of roles with a choice of machine, and what the caller named for them.
     overrides = parse_overrides(cfg, a.machine)
     groups: dict[str, list[str]] = {}
@@ -2964,6 +2939,31 @@ def cmd_run(a) -> int:
         if subprocess.run(["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{head}", "--silent"], cwd=ROOT,
                           capture_output=True).returncode:
             raise GateError(f"--post: {head[:12]} is not on GitHub yet; push it first")
+    lane_rec = None
+    if a.lane:
+        lanes = cfg.hosts[hosts[0]].get("ci_lanes") if len(hosts) == 1 else None
+        if not lanes:
+            raise GateError("--lane runs one lane of a host's ci_lanes (ci/hosts.toml): name that host alone with --host")
+        if not a.no_remote:
+            raise GateError("--lane runs a lane here, as its hosted runner does: give --no-remote")
+        lane = next((x for x in lanes if x["name"] == a.lane), None)
+        if lane is None:
+            raise GateError(f"{hosts[0]} has no lane {a.lane!r}; its lanes: {', '.join(x['name'] for x in lanes)}")
+        n_shards = lane.get("shards", 1)
+        k_n = shards_lib.parse(a.shard) if a.shard else (1, 1)
+        if k_n[1] != n_shards:
+            raise GateError(f"lane {a.lane} runs in {n_shards} shard{'s' if n_shards > 1 else ''}: "
+                            + (f"give --shard K/{n_shards}" if n_shards > 1 else "give no --shard"))
+        nodes, own = lane_nodes(nodes, lanes, a.lane)
+        for k in own:
+            nodes[k].shard = k_n if n_shards > 1 else None
+        needed = sorted(set(nodes) - own)
+        print(f"gate: lane {a.lane}{f' shard {k_n[0]}/{k_n[1]}' if n_shards > 1 else ''} runs "
+              f"{', '.join(f'{j}@{h}' for j, h in sorted(own)) or 'nothing'}"
+              f"{'; and what those need, ' + ', '.join(f'{j}@{h}' for j, h in needed) if needed else ''}", flush=True)
+        lane_rec = {"lane": a.lane, "shard": list(k_n), "own": sorted([j, h] for j, h in own)}
+    elif a.shard:
+        raise GateError("--shard goes with --lane")
     run_dir = Path(a.run_dir).resolve() if a.run_dir else None
     id_file = run_dir / "run-id" if run_dir else None
     if a.resume and id_file and id_file.is_file():
@@ -3655,6 +3655,7 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
         "          path: ${{ runner.temp }}/gate",
         "          if-no-files-found: ignore",
         "          retention-days: 7",
+        "          overwrite: true  # a rerun of the job replaces its record, which the judge then reads",
     ]
     if builder:
         out += [
@@ -3668,6 +3669,7 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
             f"          path: {HANDOFF.replace('$RUNNER_TEMP', '${{ runner.temp }}')}",
             "          retention-days: 1",
             "          compression-level: 0",
+            "          overwrite: true",
         ]
     out += cache_save_steps(name, deps=first, sccache=not after, only=first_shard)
     return out
