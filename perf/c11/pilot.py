@@ -52,7 +52,7 @@ def main():
             raise
     if validate:
         ref = {k: rows[0][k] for k in ("plan_sha256", "binary", "host", "commit", "driver",
-                                       "validation", "parity", "parity_ref")}
+                                       "validation", "parity", "parity_ref", "boot")}
         (out / "checked.json").write_text(json.dumps(dict(ref, run_id=run_id)) + "\n")
         print("C11: validated original and revised files on both routes; no rate")
     else:
