@@ -245,80 +245,129 @@ artifact=$out/n4-2d-sweep-points.txt
 # lock (the timed jobs re-exec under tools/measure above): BEFORE, right before the timed binary starts, and AFTER,
 # right after it exits, each logged in full, one item a line, prefixed "gpu-quiet before:" or "gpu-quiet after:".
 #   R1 (both reads, before R2): a palladiond that is not this job's own (its own: one with a file open under this job's
-#      PALLADION_RUNTIME_DIR; the sweep and the judge start none).
-#   R2 (both reads): another Palladion test or render binary alive: a process (ps -axo pid=,ppid=,comm=, its executable,
-#      never its argv) under a Palladion build tree's bin/, cpp/ or rust/ output, or whose basename begins pld_, pld-,
-#      graph- or palladion; this job's own ancestors and descendants excluded.
-#   R3 (BEFORE only): the median of five samples, 0.5 s apart, of IOAccelerator's largest "Device Utilization %" above 5
-#      (each sample logged; the first is often stale: an idle mini reads 71, then 0, 0, ...; none read refuses too);
-#      AFTER logs one read and never refuses (our own work winding down). R1 and R2 are read at the end of the sampling.
+#      PALLADION_RUNTIME_DIR; the sweep and the judge start none). A process table without this script's own pid
+#      refuses ("the process table did not read").
+#   R2 (both reads): another Palladion test or render binary alive, judged by its executable, never its argv (macOS:
+#      lsof's first txt entry, else ps's comm, a parenthesized name read as a basename; Linux: /proc/<pid>/exe): one under <root>/build/<preset>/(bin|cpp|rust)/ whose
+#      CMakeCache.txt holds CMAKE_PROJECT_NAME:STATIC=Palladion, or whose basename begins pld_, pld-, graph- or
+#      palladion. A palladiond is R1's alone; this job's own ancestors and descendants are excluded.
+#   R3 (BEFORE only). macOS: the median of five samples, 0.5 s apart, each the largest "Device Utilization %" over every
+#      IOAccelerator, above 5 (each sample logged; the first is often stale: an idle mini reads 71, then 0, 0, ...;
+#      none read refuses: "the GPU's utilization did not read"). Linux: an app in nvidia-smi's list that is not this
+#      job's (its own processes and daemon); with /dev/nvidia0 and no list read, refused ("the GPU's app list did not
+#      read"); with no NVIDIA device, logged. AFTER logs one read and never refuses (our own work winding down). R1
+#      and R2 are read at the end of the sampling.
 #   L1 (logged only): IOAccelerator's "IOUserClientCreator" set; AFTER logs what was added and removed since BEFORE.
-# gpu_quiet <before|after> prints the read and one "refused: gpu-quiet <when>: R<n>: <what>" line a finding, and returns
-# 1 when it found any. perf/tools/mark.sh's line is logged with each read for the record (it sees a GPU only through
-# nvidia-smi: "gpu -" here).
+# gpu_quiet <before|after> prints the read and one "refused: gpu-quiet <when>: R<n>: <what>" line a finding (left in
+# gpu_quiet_found), and returns 1 when it found any. perf/tools/mark.sh's line is logged with each read for the record.
+# The whole guard is this function: C11's tools/measure --quiet-gpu replaces its body once it lands.
 gpu_quiet_clients=""
-gpu_quiet_utilization() {  # the largest "Device Utilization %" now, or nothing
+gpu_quiet_utilization() {  # the largest "Device Utilization %" over every accelerator now, or nothing
   ioreg -r -c IOAccelerator -d 1 -w 0 2>/dev/null | grep -o '"Device Utilization %"=[0-9]*' | cut -d= -f2 | sort -n |
     tail -1 || true
 }
-gpu_quiet() {
-  local when=$1 pid ppid exe base own x util clients r1=() r2=() listing samples="" i
-  if [[ $when == before ]]; then
-    for i in 1 2 3 4 5; do
-      ((i == 1)) || sleep 0.5
-      x=$(gpu_quiet_utilization)
-      echo "gpu-quiet before: device utilization sample $i: ${x:-unread}%"
-      [[ -z $x ]] || samples+="$x"$'\n'
-    done
-    util=$(printf '%s' "$samples" | sort -n | awk '{ v[NR] = $1 } END { if (NR) print v[int((NR + 1) / 2)] }')
-    echo "gpu-quiet before: device utilization median ${util:-unread}%"
+gpu_quiet_processes() {  # "pid ppid executable" a line
+  if [[ $(uname -s) == Darwin ]]; then
+    # The tree from ps; each executable from lsof's first txt entry for its pid (ps's comm is argv[0], which a launch
+    # can make relative or change, and which falls back to "(name)" where the arguments do not read), else comm.
+    local tree
+    tree=$(ps -axo pid=,ppid= 2>/dev/null) || return 1
+    awk 'FILENAME == ARGV[1] { if ($0 ~ /^p/) { p = substr($0, 2); seen = 0 } else if ($0 ~ /^n/ && !seen) { exe[p] = substr($0, 2); seen = 1 }; next }
+         FILENAME == ARGV[2] { line = $0; sub(/^ *[0-9]+ /, "", line); comm[$1] = line; next }
+         { print $1, $2, ($1 in exe) ? exe[$1] : comm[$1] }' \
+      <(lsof -d txt -Fpn 2>/dev/null || true) <(ps -axo pid=,comm= 2>/dev/null || true) <(echo "$tree")
   else
-    util=$(gpu_quiet_utilization)
-    echo "gpu-quiet after: device utilization ${util:-unread}%"
+    local pid ppid comm
+    ps -eo pid=,ppid=,comm= 2>/dev/null | while read -r pid ppid comm; do
+      echo "$pid $ppid $(readlink "/proc/$pid/exe" 2>/dev/null || echo "$comm")"
+    done
   fi
-  listing=$(ps -axo pid=,ppid=,comm= 2>/dev/null) || listing=""
+}
+gpu_quiet() {
+  local when=$1 os pid ppid exe base own ours="" x util="" clients apps r1=() r2=() r3=() listing samples="" i
+  os=$(uname -s)
+  if [[ $os == Darwin ]]; then
+    if [[ $when == before ]]; then
+      for i in 1 2 3 4 5; do
+        ((i == 1)) || sleep 0.5
+        x=$(gpu_quiet_utilization)
+        echo "gpu-quiet before: device utilization sample $i: ${x:-unread}%"
+        [[ -z $x ]] || samples+="$x"$'\n'
+      done
+      util=$(printf '%s' "$samples" | sort -n | awk '{ v[NR] = $1 } END { if (NR) print v[int((NR + 1) / 2)] }')
+      echo "gpu-quiet before: device utilization median ${util:-unread}%"
+      if [[ -z $util ]]; then
+        r3+=("the GPU's utilization did not read")
+      elif ((util > 5)); then
+        r3+=("the device utilization's median of five samples is ${util}%, above 5%")
+      fi
+    else
+      util=$(gpu_quiet_utilization)
+      echo "gpu-quiet after: device utilization ${util:-unread}%"
+    fi
+  fi
+  listing=$(gpu_quiet_processes) || listing=""
   # This job's own: its ancestors, and its descendants (from its own pid only, never an ancestor's other children).
   own=" $(awk -v root=$$ '{ pp[$1] = $2 } END { own[root] = 1; do { grew = 0; for (p in pp) if (!(p in own) && (pp[p] in own)) { own[p] = 1; grew = 1 } } while (grew); for (p in own) printf "%s ", p }' <<<"$listing")"
   x=$(ps -o ppid= -p $$ 2>/dev/null | tr -d ' ')
   while [[ -n $x && $x != 0 && $x != 1 && $own != *" $x "* ]]; do own+="$x "; x=$(ps -o ppid= -p "$x" 2>/dev/null | tr -d ' '); done
+  if ! awk -v me=$$ '$1 == me { found = 1 } END { exit !found }' <<<"$listing"; then
+    r1+=("the process table did not read")
+  fi
   while read -r pid ppid exe; do
     [[ -n $pid && $own != *" $pid "* ]] || continue
     base=${exe##*/}
+    [[ ! $exe =~ ^\((.*)\)$ ]] || base=${BASH_REMATCH[1]}  # a name ps could only give in parentheses
     if [[ $base == palladiond ]]; then
       echo "gpu-quiet $when: palladiond pid $pid ($exe)"
       if [[ -n ${PALLADION_RUNTIME_DIR-} ]] &&
          lsof -a -p "$pid" -Fn 2>/dev/null | grep -qF "n$PALLADION_RUNTIME_DIR/"; then
         echo "gpu-quiet $when: palladiond pid $pid is this job's own ($PALLADION_RUNTIME_DIR)"
+        ours+="$pid "
         continue
       fi
       r1+=("a palladiond that is not this job's is alive (pid $pid, $exe)")
     elif [[ $base == pld_* || $base == pld-* || $base == graph-* || $base == palladion* ]] ||
-         { [[ $exe =~ ^(.*)/build/[^/]+/(bin|cpp|rust)/ ]] && [[ -x ${BASH_REMATCH[1]}/tools/gate ]]; }; then
+         { [[ $exe =~ ^(.*/build/[^/]+)/(bin|cpp|rust)/ ]] &&
+           grep -qx 'CMAKE_PROJECT_NAME:STATIC=Palladion' "${BASH_REMATCH[1]}/CMakeCache.txt" 2>/dev/null; }; then
       echo "gpu-quiet $when: Palladion binary pid $pid ($exe)"
       r2+=("another Palladion test or render binary is alive (pid $pid, $exe)")
     fi
   done <<<"$listing"
-  clients=$(ioreg -r -c IOAccelerator -l -w 0 2>/dev/null | grep -o '"IOUserClientCreator" = "pid [0-9]*, [^"]*"' |
-    sed -E 's/^.* = "(.*)"$/\1/' | sort -u || true)
-  while read -r x; do [[ -z $x ]] || echo "gpu-quiet $when: client $x"; done <<<"$clients"
-  if [[ $when == after ]]; then
-    while read -r x; do [[ -z $x ]] || echo "gpu-quiet after: client added $x"; done \
-      < <(comm -13 <(echo "$gpu_quiet_clients") <(echo "$clients"))
-    while read -r x; do [[ -z $x ]] || echo "gpu-quiet after: client removed $x"; done \
-      < <(comm -23 <(echo "$gpu_quiet_clients") <(echo "$clients"))
+  if [[ $os == Darwin ]]; then
+    clients=$(ioreg -r -c IOAccelerator -l -w 0 2>/dev/null | grep -o '"IOUserClientCreator" = "pid [0-9]*, [^"]*"' |
+      sed -E 's/^.* = "(.*)"$/\1/' | sort -u || true)
+    while read -r x; do [[ -z $x ]] || echo "gpu-quiet $when: client $x"; done <<<"$clients"
+    if [[ $when == after ]]; then
+      while read -r x; do [[ -z $x ]] || echo "gpu-quiet after: client added $x"; done \
+        < <(comm -13 <(echo "$gpu_quiet_clients") <(echo "$clients"))
+      while read -r x; do [[ -z $x ]] || echo "gpu-quiet after: client removed $x"; done \
+        < <(comm -23 <(echo "$gpu_quiet_clients") <(echo "$clients"))
+    fi
+    gpu_quiet_clients=$clients
+  elif [[ -e /dev/nvidia0 ]]; then
+    if apps=$(nvidia-smi --query-compute-apps=pid,process_name --format=csv,noheader 2>/dev/null); then
+      while IFS=', ' read -r pid x; do
+        [[ -n $pid ]] || continue
+        if [[ $own == *" $pid "* || " $ours" == *" $pid "* ]]; then
+          echo "gpu-quiet $when: GPU app pid $pid ($x), this job's own"
+        else
+          echo "gpu-quiet $when: GPU app pid $pid ($x)"
+          [[ $when != before ]] || r3+=("a GPU app that is not this job's is running (pid $pid, $x)")
+        fi
+      done <<<"$apps"
+    else
+      echo "gpu-quiet $when: the GPU's app list did not read"
+      [[ $when != before ]] || r3+=("the GPU's app list did not read")
+    fi
+  else
+    echo "gpu-quiet $when: no NVIDIA device (/dev/nvidia0)"
   fi
-  gpu_quiet_clients=$clients
   echo "gpu-quiet $when: mark $(perf/tools/mark.sh 2>/dev/null || echo unread)"
   gpu_quiet_found=()
   for x in "${r1[@]+"${r1[@]}"}"; do gpu_quiet_found+=("refused: gpu-quiet $when: R1: $x"); done
   for x in "${r2[@]+"${r2[@]}"}"; do gpu_quiet_found+=("refused: gpu-quiet $when: R2: $x"); done
-  if [[ $when == before ]]; then
-    if [[ -z $util ]]; then
-      gpu_quiet_found+=("refused: gpu-quiet before: R3: the device utilization does not read")
-    elif ((util > 5)); then
-      gpu_quiet_found+=("refused: gpu-quiet before: R3: the device utilization's median of five samples is ${util}%, above 5%")
-    fi
-  fi
+  for x in "${r3[@]+"${r3[@]}"}"; do gpu_quiet_found+=("refused: gpu-quiet $when: R3: $x"); done
   for x in "${gpu_quiet_found[@]+"${gpu_quiet_found[@]}"}"; do echo "$x"; done
   ((${#gpu_quiet_found[@]} == 0))
 }
