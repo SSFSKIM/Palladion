@@ -14,9 +14,9 @@ if __package__:
 else:
     import suite
 
-BIN = suite.revision.BIN
+BIN = suite.BIN
 TOOLS = suite.TOOLS + [BIN/n for n in ("pld-overlay-pdl", "pld-tier0", "pld-exact", "pld-compare")]
-HEIGHTS = (180, 360, 720, 1080, 2160)
+HEIGHTS = suite.HEIGHTS
 MODES = ("hybrid64", "mask64", "analytic")
 
 

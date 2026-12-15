@@ -142,8 +142,21 @@ to establish a cold start. Either file can see its own writes on a revisit;
 those hits do not prove the original cache helped the edit. The two routes must
 agree on the full ordered render-key sequences, not only the decoded film.
 A fresh daemon and cache per take, not cold OS, driver
-or compiler caches. An ExprIR edit and 4K specifications are also available
-offline. They have no timing job yet.
+or compiler caches.
+
+For a different [library shot](library/README.md), pin the same selectors
+on both gate commands in a clean experiment commit, e.g. append
+`--workload physics --preset master-1080p --height 720` to both invocations
+of `pilot.py`. The two locked examples also need the K9 blobs on the host.
+Only the default 1080p vertex_form job is registered. Select one shot per
+booking, not an automatic sweep. An available plan is not a tested render.
+
+`--height` requests a native 16:9 encode at 180, 360, 720, 1080 or 2160
+without changing preset. Omit it for the preset's own size. Preserve the
+source frame rate. Use the same size override on `revision-spec` offline.
+Library plans fingerprint the edit and staged inputs including config and
+locks, and group the examples as one project. This starts a new series:
+old plans remain reportable but do not mix with these in a merge screen.
 
 ```sh
 # Offline only. Use a new path for each experiment.

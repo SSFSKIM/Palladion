@@ -1,4 +1,5 @@
-"""Gate-only pilot: a real 1080p late edit. No file or unchecked raw log leaves the host."""
+"""Gate-only shot and edit pilot. No file or unchecked raw log leaves the host."""
+import argparse
 import json
 import os
 import re
@@ -36,13 +37,18 @@ def failure(folder, jobs):
     return dict(index=job["index"], arm=job["arm"], phase=phase, error=error)
 
 
-def main():
+def main(argv=()):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--workload", choices=revision.EDITS, default="vertex_form")
+    parser.add_argument("--preset", choices=revision.PRESETS, default="master-1080p")
+    parser.add_argument("--height", type=int, choices=revision.suite.HEIGHTS)
+    args = parser.parse_args(argv)
     job = os.environ["PALLADION_GATE_JOB"]
     validate = job == "c11-revision-check"
     run_id = os.environ["PALLADION_GATE_RUN_ID"]
     host = os.environ["PALLADION_GATE_MACHINE"]
     out = Path(os.environ["PALLADION_ARTIFACTS"])
-    plan = evidence.make_plan(revision.spec(host, "vertex_form", "master-1080p", verified=True))
+    plan = evidence.make_plan(revision.spec(host, args.workload, args.preset, height=args.height, verified=True))
     (out / "plan.json").write_text(json.dumps(plan, indent=2) + "\n")
     with tempfile.TemporaryDirectory(prefix="c11-revision-", dir="/tmp") as tmp:
         folder = Path(tmp) / "captures"
@@ -65,4 +71,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main(None)
