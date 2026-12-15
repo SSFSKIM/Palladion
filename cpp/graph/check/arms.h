@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "harness.h"
+#include "recycle_cells.h"
 
 namespace palladion::graph::check {
 
@@ -116,6 +117,31 @@ void lifetime_captures(const Exec& base, std::vector<std::vector<std::uint8_t>>*
 /// picture's size, dispatch_ns 25 us cutting each stage into chunks. Under reuse its two staging slots are one, each
 /// lifetime begins with a fill, and its bytes equal reuse off's under two per-lifetime fills.
 void cut_write_arm(const Exec& base);
+
+/// The recycle arm (recycle_arm.cpp): the world extended by register_recycle, its views' main products declared
+/// recyclable with `declare`, warmed on `base`'s device.
+Exec recycle_exec(const Exec& base, bool declare, std::string* error);
+/// Called in each judged segment's onSegment hook before the judge, with the attempt (0 the first instance, each retry
+/// the next): where the trace device's test writes the report a view's kernel writes on a GPU (the trace device runs no
+/// kernel). Unset on a GPU.
+using RecycleHook = std::function<void(const Instance&, std::uint32_t unit, std::uint32_t segment, gpu::Recording&,
+                                       std::uint32_t attempt)>;
+/// One cell's frame at 64x64 run to completion through every retry its overflows ask for (at most four attempts): each
+/// unit's segments submitted one at a time, each judged in its hook, an overflow rejecting it and ending the unit's
+/// submissions; then retry, on the frames the cut units continue.
+struct Recycled {
+  std::string error;
+  std::vector<std::uint8_t> picture;                  // the output root's bytes, from the last attempt
+  std::vector<Recycling> recycling;                   // per attempt: the frame unit's
+  std::vector<std::optional<std::uint32_t>> cutoffs;  // per attempt: the frame unit's cutoff
+};
+Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, const RecycleHook& hook = {});
+/// Every gpu_subset() cell of the device's class (recycle_cells.h), its overflow at the view of its step, run recycled
+/// (declared) and staged (not): each attempt of the recycled run recycles every view in one group, declining nothing;
+/// the staged run recycles none; an overflow cell is retried once; and, where the device runs kernels (Exec::kernels),
+/// the two pictures are equal, byte for byte. With
+/// `force_off` the recycled run's world declares nothing: the arm's negative control, which must fail.
+void recycle_arm(const Exec& base, const RecycleHook& hook = {}, bool force_off = false);
 
 /// Every run over the base snapshot, in arm order. The shutter runs use a separate extension (shutter_arm).
 /// The hardware-rounding record's runs are not among them (recorded, failing nothing).
