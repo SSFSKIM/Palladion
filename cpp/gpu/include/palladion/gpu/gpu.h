@@ -1219,13 +1219,16 @@ public:
     // textures) as one chunk of the frame pool's size class; surfaces add nothing (they are charged to the surface
     // budget when made), and Frame::reserved() of the admitted frame equals it. A frame whose placements of each kind
     // add up, over its life, to no more than that kind's part of r (each slot and stream region as the frame places
-    // it: 256-byte aligned, at its placement alignment, a moved stream region's old place and new both) is charged
-    // exactly frameCharge(r) until it calls Frame::grow (growCharge), but for the readback hold's top-up below; a
-    // graph recorded alone in a frame admitted for need() of it is such a frame. Two ways charge more without a grow,
-    // each raising both the budget's used() and reserved(): a slot or stream region that finds no room in its kind's
-    // chunks while the frame's total still fits is placed in a new chunk, which is charged; and, however the
-    // placements stay within their parts, an admission at the pool's bound may be lent an idle readback chunk larger
-    // than its part's charge, and the first holdReadback on it charges the rest.
+    // it: 256-byte aligned, at its placement alignment, a moved stream region's old place and new both), and fit in
+    // its usable chunks, is charged exactly frameCharge(r) until it calls Frame::grow (growCharge), but for the
+    // readback hold's top-up below. A chunk a readback hold has taken is not usable: the hold takes the whole chunk out
+    // of placement, top-up or not, so two 4 KiB readbacks in a frame of an 8 KiB readback part, the first held while
+    // the second is recorded, need a new chunk for the second although both fit the part. A graph recorded alone in a
+    // frame admitted for need() of it is such a frame. Two ways charge more without a grow, each raising both the
+    // budget's used() and reserved(): a slot or stream region that finds no room in its kind's usable chunks while the
+    // frame's total still fits is placed in a new chunk, which is charged; and, however the placements stay within
+    // their parts, an admission at the pool's bound may be lent an idle readback chunk larger than its part's charge,
+    // and the first holdReadback on it charges the rest.
     virtual uint64_t frameCharge(const Reservation& r) const = 0;
     // What Frame::grow(key, bytes) charges the frame's budget when granted (at once, or when its wait is served).
     virtual uint64_t growCharge(uint64_t bytes) const = 0;
