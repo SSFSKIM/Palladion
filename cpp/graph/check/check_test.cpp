@@ -13,6 +13,7 @@
 #include <tuple>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <set>
 #include <map>
 #include <string>
@@ -26,6 +27,7 @@
 #include "exact.h"
 #include "salt.h"
 #include "calibrate_filter.h"
+#include "palladion/graph/check/calibrate_io.h"
 #include "stamp_gaps.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/shaders/pld_graph_cost_salt_shaders.h"
@@ -349,6 +351,62 @@ TEST_P(Trace, CalibrateFilterSweepsEveryPointAndFitsNothingFromTraceTimings) {
     EXPECT_NE(c.refusal.find("ineligible timings"), std::string::npos) << c.refusal;
   }
 }
+// The arm's artifact (calibrate_io.h). A head that cannot be written stops the arm before its first measurement. A
+// complete sweep ends the artifact, which reads back to the arm's points; a sweep that skips a point (here a split
+// that does not divide) leaves it without its end line, so it never reaches a refit as complete.
+TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
+  CalibrateFilterConfig cfg;
+  cfg.radii = {1};
+  cfg.growing = {{64, 2}};
+  cfg.growing_k = {1, 3};
+  cfg.split = {{96, 12}};
+  cfg.split_k = {2};
+  const std::string path = (std::filesystem::temp_directory_path() /
+                            ("pld-calibrate-filter-artifact-" + std::to_string(::getpid()) + "-" +
+                             gpu::className(GetParam()) + ".txt"))
+                               .string();
+  const auto failures = [&](const CalibrateFilterConfig& c, CalibrateFilterResult* r) {
+    ::testing::TestPartResultArray results;
+    {
+      ::testing::ScopedFakeTestPartResultReporter reporter(
+          ::testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &results);
+      ::testing::internal::CaptureStdout();
+      *r = calibrate_filter_arm(ex_, c);
+      ::testing::internal::GetCapturedStdout();
+    }
+    std::string all;
+    for (int i = 0; i < results.size(); ++i) all += std::string(results.GetTestPartResult(i).message()) + "\n";
+    return all;
+  };
+  CalibrateFilterResult r;
+  cfg.points_file = path;
+  EXPECT_EQ(failures(cfg, &r), "");
+  std::string e;
+  const std::optional<CalibrationArtifact> a = read_calibration_artifact(path, &e);
+  ASSERT_TRUE(a) << e;
+  ASSERT_EQ(a->points.size(), r.points.size());
+  for (std::size_t i = 0; i < r.points.size(); ++i) {
+    EXPECT_EQ(a->points[i].samples_ns, r.points[i].samples_ns);
+    EXPECT_EQ(a->points[i].executor, "trace");
+    EXPECT_FALSE(a->points[i].eligible);
+  }
+  // A split that does not divide skips its point: the artifact is left incomplete, by name.
+  cfg.split_k = {2, 5};
+  std::string said = failures(cfg, &r);
+  EXPECT_NE(said.find("12 rows do not split into 5 equal chunks"), std::string::npos) << said;
+  EXPECT_NE(said.find("left incomplete: 6 of the 8 planned points written"), std::string::npos) << said;
+  EXPECT_FALSE(read_calibration_artifact(path, &e));
+  EXPECT_NE(e.find("no end line"), std::string::npos) << e;
+  std::remove(path.c_str());
+  // A head that does not write: nothing is measured.
+  cfg.split_k = {2};
+  cfg.points_file = path + ".no-such-directory/artifact.txt";
+  said = failures(cfg, &r);
+  EXPECT_NE(said.find("does not open for writing"), std::string::npos) << said;
+  EXPECT_TRUE(r.points.empty()) << r.points.size() << " points measured with no artifact to hold them";
+  EXPECT_TRUE(r.fits.empty());
+}
+
 // The filter's sitting plan passes the plan check (calibrate.h, plan_recovery) before it meets a device: its 108 points
 // built by the arm itself (shapes, K, radii, declared D, recorded counts, brackets), given times from a known row
 // (fixed 8 us, taps 0.05 ns, texels 0.2 ns; B 6 us). Noise-free, the final row is exactly the truth x 1.10, rounded
