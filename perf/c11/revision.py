@@ -212,6 +212,34 @@ def _load_below(limit, *, settle=False):
     return load
 
 
+def _cpu_ticks():
+    lines = Path("/proc/stat").read_text().splitlines()
+    # user nice system idle iowait irq softirq steal. Guest is already
+    # included in user/nice; count only idle as available.
+    fields = lines[0].split()
+    cpus = [line.split()[0] for line in lines[1:] if line.startswith("cpu")]
+    evidence.require(fields[0] == "cpu" and len(fields) >= 9 and cpus, "missing CPU counters")
+    return cpus, list(map(int, fields[1:9]))
+
+
+def _quiet_sample(host, limit, *, first):
+    if host == "mini":
+        return dict(load=_load_below(limit, settle=first))
+    # The minute average between takes includes our own renders. Measure
+    # current capacity with the same fixed gap on both arms, never a retry.
+    load = _load_below(limit, settle=True) if first else os.getloadavg()[0]
+    cpus, start = _cpu_ticks()
+    time.sleep(1)
+    after, end = _cpu_ticks()
+    delta = [b-a for a, b in zip(start, end, strict=True)]
+    total = sum(delta)
+    evidence.require(cpus == after and min(delta) >= 0 and total > 0, "invalid CPU counter delta")
+    busy = len(cpus)*(total-delta[3])/total
+    if busy >= limit:
+        raise HostLoad(f"pilot host busy: {busy:.2f} CPUs, need < {limit}")
+    return dict(load=load, busy_cpus=busy, cpu_count=len(cpus), cpu_ticks=delta)
+
+
 def run(plan, directory, hold, max_load, *, validate=False):
     case = _check_plan(plan)
     host = plan["spec"]["host"]
@@ -238,18 +266,18 @@ def run(plan, directory, hold, max_load, *, validate=False):
         for job in (plan["jobs"][:2] if validate else plan["jobs"]):
             folder = directory / str(job["index"])
             folder.mkdir()
-            load = _load_below(max_load, settle=job["index"] == 0)
+            sample = _quiet_sample(host, max_load, first=job["index"] == 0)
             before = executor.marker(host)
             times = _take(folder, job, base_env, validate)
-            record = dict(job, **header, load=load, before=before, after=executor.marker(host), **times)
+            record = dict(job, **header, **sample, before=before, after=executor.marker(host), **times)
             (folder / "take.json").write_text(json.dumps(record) + "\n")
         if not validate and case.get("verified_original"):
             folder = directory / "ready"
             folder.mkdir()
-            load = _load_below(max_load)
+            sample = _quiet_sample(host, max_load, first=False)
             before = executor.marker(host)
             receipt = _take(folder, plan["jobs"][0], base_env, False, ready=True)
-            receipt.update(load=load, before=before, after=executor.marker(host))
+            receipt.update(**sample, before=before, after=executor.marker(host))
             (folder/"receipt.json").write_text(json.dumps(receipt) + "\n")
         evidence.require(pin == executor.pin(ROOT), "binary or checkout changed")
         (directory / "complete").write_text(header["plan_sha256"] + "\n")

@@ -102,6 +102,28 @@ def test_only_initial_load_can_settle(tmp_path, monkeypatch, validation_host, lo
     assert not (tmp_path / "checked.json").exists()
 
 
+def test_linux_distinguishes_prior_takes_from_current_contention(monkeypatch):
+    from perf.c11 import revision
+
+    # 16 CPUs, 100 ticks each. Guest ticks are already counted in user.
+    cpus = "".join(f"cpu{i} 0 0 0 0 0 0 0 0\n" for i in range(16))
+    start = "cpu 0 0 0 0 0 0 0 0 0 0\n" + cpus
+    readings = iter([start, "cpu 300 0 0 1300 0 0 0 0 200 0\n" + cpus,
+                     start, "cpu 300 0 0 1200 40 0 0 60 0 0\n" + cpus,
+                     start, start])
+    waits = []
+    monkeypatch.setattr(revision.Path, "read_text", lambda self: next(readings))
+    monkeypatch.setattr(revision.time, "sleep", waits.append)
+    monkeypatch.setattr(revision.os, "getloadavg", lambda: (4.47, 0, 0))
+    sample = revision._quiet_sample("palladion-l4", 4, first=False)
+    assert sample["load"] == 4.47 and sample["busy_cpus"] == 3
+    with pytest.raises(revision.HostLoad):
+        revision._quiet_sample("palladion-l4", 4, first=False)
+    with pytest.raises(ValueError):
+        revision._quiet_sample("palladion-l4", 4, first=False)
+    assert waits == [1, 1, 1]
+
+
 def test_validation_job_without_numbers_and_foreign_activity(tmp_path, validation_host):
     from perf.c11 import revision, evidence
     actions = validation_host
