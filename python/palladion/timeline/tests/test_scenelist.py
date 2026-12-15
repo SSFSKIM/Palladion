@@ -725,15 +725,6 @@ def test_the_public_seam_is_the_model_s_own_functions() -> None:
 
     assert SLm.Event is SLm._Event
     assert {"Event", "is_scene_add", "is_scene_remove"} <= set(SLm.__all__) and LP.initial_lists.__doc__
-    seen = []
-    real = SLm._apply
-    try:
-        SLm._apply = lambda ev, scene, plans, fps: seen.append((ev, scene, plans, fps))
-        scene, plans = SLm.SceneList(), {}
-        scene.apply_event("ev", plans, 10)
-    finally:
-        SLm._apply = real
-    assert seen == [("ev", scene, plans, 10)]
     assert SLm.is_scene_add(object()) is False and SLm.is_scene_remove(object(), True) is False
 
 
@@ -762,3 +753,58 @@ def test_start_run_is_the_state_run_sets_before_its_first_event() -> None:
     fresh.start_run(None, guard=True, marks={})
     assert (fresh._guarded, fresh._open, fresh._pads, fresh._reversed, fresh._fg_start, fresh._marks) == \
         (True, set(), {}, {}, [], {})
+
+
+def _split_world(which):
+    """A root `Sequential` whose first child is a `Parallel` of two lengths, which the model's
+    tree splits into two plays sharing one begin (`_CoBegin`), then a play of the group."""
+    p, r, t = P.Square(), P.Circle(), P.Triangle()
+    g = P.VGroup(p, r)
+    scene = SL.SceneList().add(g)
+    first = P.ReplacementTransform(p, t, run_time=1) if which == "replace" else \
+        P.TransformMatchingShapes(p, t, run_time=1)
+    longer, after = P.FadeOut(r, run_time=2), P.FadeOut(g)
+    tree = SL.from_timeline(P.Sequential(P.Parallel(first, longer), after), scene_adds=True)
+    names = {id(g): "g", id(p): "p", id(r): "r", id(t): "t", id(first): "first", id(longer): "longer",
+             id(after): "after"}
+    return scene, tree, names
+
+
+def _outcome(scene, names, marks, drive):
+    """What a run of the lists leaves, by name: each list, each write, the marks and each
+    write's event; or the raise."""
+    def n(x):
+        return names.get(id(x), type(x).__name__)
+    try:
+        drive()
+    except (SL.ManimRaises, SL.Unmodelled) as e:
+        return ("raised", type(e).__name__, str(e))
+    return ([n(m) for m in scene.mobjects], [n(m) for m in scene.foreground_mobjects],
+            [(n(w.owner), w.list_name, w.index, n(w.source), n(w.target)) for w in scene.writes],
+            {(names.get(k[0], "?"), k[1]): v for k, v in marks.items()}, list(scene.write_events))
+
+
+@pytest.mark.parametrize("which", ["replace", "matching"])
+def test_a_producer_driving_the_seam_event_by_event_leaves_what_run_leaves(which) -> None:
+    """V5's producer stands in for `run`: `start_run`, then `apply_event` for each event of the
+    run's order. On a `Parallel` split by its ends into two plays with one begin, the begin is
+    made once across the run (the run's plans are the lists' own, not one play's), and each
+    event's index is the one `run` gives it, which a replacement's marks and its write record.
+    Guarded, so a `TransformMatchingShapes` bound twice would refuse its own source as padded."""
+    scene, tree, names = _split_world(which)
+    order = SL._Order(tree, 60)
+    assert any(getattr(ev.play, "co", None) is not None for ev in order.events if ev.kind == "begin")
+    marks: dict = {}
+    want = _outcome(scene, names, marks, lambda: SL.run(scene, tree, guard=True, marks=marks))
+
+    scene, tree, names = _split_world(which)
+    marks = {}
+
+    def produce():
+        scene.start_run(tree, guard=True, marks=marks)
+        for ev in SL._Order(tree, 60).events:
+            scene.apply_event(ev, 60)
+    got = _outcome(scene, names, marks, produce)
+    assert got == want
+    if which == "replace":  # the replacement wrote, and marked, at events past the first
+        assert want[2] and want[4] and min(want[4]) > 0 and ("first", "start") in want[3]
