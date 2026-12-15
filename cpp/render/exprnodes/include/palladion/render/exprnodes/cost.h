@@ -37,7 +37,10 @@ enum class Pass : std::uint8_t { Evaluate, Fixup, Flags };
 
 inline constexpr char kGroups[] = "expr.groups";            // the evaluate pass's axis: main groups x steps
 inline constexpr char kGroupsSeam[] = "expr.groups_seam";   // the fix-up and flags passes': (main + seam groups) x steps
-inline constexpr char kEvaluations[] = "expr.evaluations";  // samples x lowered operations (loop trips included)
+inline constexpr char kEvaluations[] = "expr.evaluations";  // samples x the evaluator's operations a sample
+// The seam copy's scan (exprSeamCopy): each of a step's u + v copy threads ORs every seam word of its step, so a seam
+// group of the flags pass reads 64 x seam words; a long, narrow grid has many.
+inline constexpr char kSeamScan[] = "expr.seam_scan";
 
 /// The most dispatches one chunk of each pass records (rects): the evaluate pass's main grid, as a partial first step,
 /// a run of whole steps and a partial last step; the fix-up and flags passes' main and seam grids, three each.
@@ -45,10 +48,11 @@ inline constexpr std::uint32_t kDispatches[3] = {3, 6, 6};
 
 /// A row of coefficients, picoseconds.
 struct Coefficients {
-  enum class Provenance : std::uint8_t { Provisional, Calibrated };
+  using Provenance = graph::Cost::Provenance;
   std::uint64_t dispatch_ps[3] = {0, 0, 0};  // fixed, per dispatch, by Pass
   std::uint64_t group_ps[3] = {0, 0, 0};     // per unit (one workgroup of one step), by Pass
-  std::uint64_t operation_ps = 0;            // per sample-operation of the evaluate pass
+  std::uint64_t operation_ps = 0;            // per sample-operation of the evaluate pass (kEvaluations)
+  std::uint64_t scan_ps = 0;                 // per seam word a copy thread reads, in the flags pass (kSeamScan)
   Provenance provenance = Provenance::Provisional;
   const char* name = "";                     // a fixture row's name, printed where it is used ("" for the table's)
   bool operator==(const Coefficients&) const = default;
@@ -64,7 +68,8 @@ Coefficients finest_fixture(std::uint64_t bound_ns);
 /// The pass's declared cost and axis (the fragment's: a function of the shape and the class).
 graph::Cost cost_of(Pass p, const Coefficients& c);
 graph::CutAxis axis_of(Pass p);
-/// The work counts of a node of `layout` whose lowering runs `operations` operations a sample (Sizes::counts).
+/// The work counts of a node of `layout` whose evaluator runs `operations` operations a sample (Sizes::counts:
+/// Surface::operations under Kernel, Surface::tape_operations under Tape). Every product saturates.
 std::vector<graph::Count> counts_of(const StreamsLayout& layout, std::uint64_t operations);
 /// N3's estimate of a chunk of `e` units of pass `p` (exec.h, Cost; instance.cpp's PassCut::at), for tests and prints.
 std::uint64_t estimate_ps(Pass p, const Coefficients& c, const std::vector<graph::Count>& counts,

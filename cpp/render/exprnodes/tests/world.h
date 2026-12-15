@@ -134,13 +134,18 @@ inline std::shared_ptr<const graph::RegistrySnapshot> tape_registry(const Option
 }
 
 /// The package hook as a composer runs it: Registry(base) + the Kernel evaluator + the line on `kernel` + freeze.
-inline std::shared_ptr<const graph::RegistrySnapshot> kernel_registry(std::shared_ptr<const Package> pkg,
-                                                                      const Options& o = {}) {
-  const auto base = base_registry(o, false).freeze();
-  graph::Registry r(*base);
+/// From `base`, the engine's snapshot: what the hook adds is the only thing a set warmed with `base`'s does not share.
+inline std::shared_ptr<const graph::RegistrySnapshot> kernel_registry_from(const graph::RegistrySnapshot& base,
+                                                                           std::shared_ptr<const Package> pkg,
+                                                                           const Options& o = {}) {
+  graph::Registry r(base);
   add_kernel_evaluator(r, std::move(pkg), o);
   prefer(r, Evaluator::Kernel);
   return r.freeze();
+}
+inline std::shared_ptr<const graph::RegistrySnapshot> kernel_registry(std::shared_ptr<const Package> pkg,
+                                                                      const Options& o = {}) {
+  return kernel_registry_from(*base_registry(o, false).freeze(), std::move(pkg), o);
 }
 
 /// A surface of the corpus: an ExprGraph and the draw's fields.

@@ -10,16 +10,56 @@
 
 namespace palladion::render::exprnodes {
 
+std::uint64_t sat_add(std::uint64_t a, std::uint64_t b) { return a > UINT64_MAX - b ? UINT64_MAX : a + b; }
+std::uint64_t sat_mul(std::uint64_t a, std::uint64_t b) { return b && a > UINT64_MAX / b ? UINT64_MAX : a * b; }
+
 std::uint64_t operations_of(const expr::Lowered& l) {
+  // Per scope, how many times it runs a sample: its loop's trips times its parent's (a loop of 0 trips charged as 1).
+  // A body runs its nodes, then replaces its states (one move each) and tests its counter, every trip, whatever its
+  // nodes are: a loop whose update is loop-invariant has no nodes in its body and still runs its trips.
   std::vector<std::uint64_t> times(l.scopes.size(), 1);
   std::uint64_t n = 0;
   for (std::size_t s = 0; s < l.scopes.size(); ++s) {
     const expr::Scope& sc = l.scopes[s];
-    if (sc.loop != eval::kNone && sc.parent != eval::kNone)
-      times[s] = times[sc.parent] * std::max<std::uint64_t>(1, l.graph.nodes[sc.loop].index);
-    n += sc.nodes.size() * times[s];
+    std::uint64_t per = sc.nodes.size();
+    if (sc.loop != eval::kNone && sc.parent != eval::kNone) {
+      times[s] = sat_mul(times[sc.parent], std::max<std::uint64_t>(1, l.graph.nodes[sc.loop].index));
+      per = sat_add(per, l.graph.nodes[sc.loop].args.size() / 2 + 1);  // the state moves and the loop's control
+      n = sat_add(n, times[sc.parent]);                                // its entry, in the parent
+    }
+    n = sat_add(n, sat_mul(per, times[s]));
   }
   return std::max<std::uint64_t>(1, n);
+}
+
+namespace {
+
+/// The instructions [a, b) of a tape run a sample, loops included: a LoopBegin of A trips runs its body and LoopEnd A
+/// times (tape.h: LoopBegin {trips, slot, the instruction after LoopEnd}).
+std::uint64_t tape_run(const std::vector<std::uint32_t>& w, std::uint32_t a, std::uint32_t b, unsigned depth) {
+  std::uint64_t n = 0;
+  for (std::uint32_t pc = a; pc < b;) {
+    if (4ull * pc + 3 >= w.size() || depth > 64) return UINT64_MAX;  // malformed: charged as unbounded
+    const std::uint32_t op = w[4 * pc] & 255u;
+    if (op == std::uint32_t(expr::TapeOp::LoopBegin)) {
+      const std::uint32_t trips = w[4 * pc + 1], after = w[4 * pc + 3];
+      if (after <= pc + 1 || after > b) return UINT64_MAX;
+      n = sat_add(n, 1);
+      if (trips) n = sat_add(n, sat_mul(trips, sat_add(tape_run(w, pc + 1, after - 1, depth + 1), 1)));
+      pc = after;
+    } else {
+      n = sat_add(n, 1);
+      ++pc;
+    }
+  }
+  return n;
+}
+
+}  // namespace
+
+std::uint64_t tape_operations(const std::vector<std::uint32_t>& words) {
+  if (words.empty()) return 1;
+  return std::max<std::uint64_t>(1, tape_run(words, 1, words[0] + 1, 0));
 }
 
 std::shared_ptr<const Package> Package::open(
@@ -58,8 +98,10 @@ std::shared_ptr<const Package> Package::open(
         s.operations = operations_of(*l);
         for (float c : l->constants) s.constants.push_back(std::bit_cast<std::uint32_t>(c));
         std::string terr;
-        if (auto t = expr::compile_tape(*l, terr)) s.tape = std::move(t->words);
-        else s.tape_error = "engine.expr_surface: " + terr;
+        if (auto t = expr::compile_tape(*l, terr)) {
+          s.tape = std::move(t->words);
+          s.tape_operations = tape_operations(s.tape);
+        } else s.tape_error = "engine.expr_surface: " + terr;
         if (structures.insert(s.structure).second) p->structures_.push_back(s.structure);
         s.lowered = std::make_shared<const expr::Lowered>(std::move(*l));
       }

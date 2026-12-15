@@ -14,7 +14,8 @@
 #   `sweep` (timed; mac's metal alone, the mini alone): (a), then only if it passed, the timed sweep without validation
 #       (check_gpu_test.cpp, SweepFitsAnUpperEnvelope, PLD_EXPRNODES_SWEEP=fit): the apple_tile rows' upper envelope.
 #   `judge` (timed; the same): (a), then the table's rows against the same sweep's points (PLD_EXPRNODES_SWEEP=judge),
-#       failing on any underestimate: what makes a fitted row calibrated.
+#       judged by N3's ruled form: medians of 7 after a discarded warm-up judge, single samples print; it fails when a
+#       Calibrated row's median is over its estimate, or any median is over the bound in force.
 # Executors: mac metal, kosmickrisp; l4 vulkan; linux the lock's lavapipe.
 set -euo pipefail
 out=${1:?missing artifact directory}

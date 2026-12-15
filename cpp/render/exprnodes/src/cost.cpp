@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "palladion/render/exprnodes/package.h"
+
 namespace palladion::render::exprnodes {
 
 namespace {
@@ -24,8 +26,12 @@ Coefficients coefficients(gpu::DeviceClass, Evaluator ev) {
   //   per unit: the 2^20-sample rows less the fixed term, over their 16,384 groups and 32 seam groups (fix-up 0.214 ms
   //     at most, flags 0.063 ms; evaluate's base from the lightest Kernel rows, 0.133 ms, and 0.258 ms with the
   //     derivative stream, which the node does not write), about doubled;
-  //   per sample-operation: the evaluate rows less fixed and unit, over samples times the lowered operations (loop
-  //     trips included), the largest over every expression (Tape 342 ps, Kernel 2.4 ps), at least doubled.
+  //   per sample-operation: the evaluate rows less fixed and unit, over samples times the evaluator's operations a
+  //     sample (Tape: the instructions the tape runs, tape_operations; Kernel: operations_of, state moves and loop
+  //     control included), the largest over every expression, at least doubled (provisional_test prints the need);
+  //   per seam word scanned (the flags pass's seam copy, kSeamScan): no row isolates it; the 2^20-sample flags rows
+  //     (0.063 ms at most) hold 2,048 copy threads each reading 32 seam words, so a read costs at most 0.96 ns even if
+  //     the whole pass were the scan; 2 ns.
   // The record holds one step and no chunk; the mini's sweep (grid, steps, operations, two chunk sizes) replaces these.
   // vulkan_core holds no bound unless a test sets dispatch_ns; its rows are the same figures.
   Coefficients c;
@@ -36,7 +42,8 @@ Coefficients coefficients(gpu::DeviceClass, Evaluator ev) {
   c.group_ps[int(Pass::Fixup)] = 16'000;
   c.group_ps[int(Pass::Flags)] = 8'000;
   c.operation_ps = ev == Evaluator::Tape ? 700 : 10;
-  c.provenance = Coefficients::Provenance::Provisional;
+  c.scan_ps = 2'000;
+  c.provenance = Coefficients::Provenance::Provisional;  // N3's Cost::provenance: no sweep has calibrated it
   return c;
 }
 
@@ -53,29 +60,32 @@ graph::Cost cost_of(Pass p, const Coefficients& c) {
   k.fixed_ps = c.dispatch_ps[int(p)];
   k.unit_ps = c.group_ps[int(p)];
   if (p == Pass::Evaluate) k.counts = {{kEvaluations, c.operation_ps}};
+  if (p == Pass::Flags) k.counts = {{kSeamScan, c.scan_ps}};
+  k.provenance = c.provenance;
   return k;
 }
 
 graph::CutAxis axis_of(Pass p) { return {p == Pass::Evaluate ? kGroups : kGroupsSeam, 1, std::nullopt}; }
 
 std::vector<graph::Count> counts_of(const StreamsLayout& l, std::uint64_t operations) {
-  const std::uint64_t g = main_groups(l), s = seam_groups(l);
-  return {{kGroups, g * l.steps, std::nullopt},
-          {kGroupsSeam, (g + s) * l.steps, std::nullopt},
-          {kEvaluations, std::uint64_t(l.count) * l.steps * operations, expr::abi::kGroupSize * operations}};
+  const std::uint64_t g = main_groups(l), s = seam_groups(l), group = expr::abi::kGroupSize;
+  return {{kGroups, sat_mul(g, l.steps), std::nullopt},
+          {kGroupsSeam, sat_mul(sat_add(g, s), l.steps), std::nullopt},
+          {kEvaluations, sat_mul(sat_mul(l.count, l.steps), operations), sat_mul(group, operations)},
+          {kSeamScan, sat_mul(sat_mul(sat_mul(s, l.steps), group), s), sat_mul(group, s)}};
 }
 
 std::uint64_t estimate_ps(Pass p, const Coefficients& c, const std::vector<graph::Count>& counts,
                           const StreamsLayout& l, std::uint64_t e) {
   const graph::Cost k = cost_of(p, c);
   const std::uint64_t ext = extent(p, l);
-  std::uint64_t t = k.dispatches * k.fixed_ps + k.unit_ps * e;
+  std::uint64_t t = sat_add(sat_mul(k.dispatches, k.fixed_ps), sat_mul(k.unit_ps, e));
   for (const auto& [name, ps] : k.counts) {
     auto it = std::find_if(counts.begin(), counts.end(), [&](const graph::Count& n) { return n.name == name; });
     if (it == counts.end()) continue;
     const std::uint64_t per =
-        it->worst ? *it->worst : (ext ? (it->total * graph::kCostMargin + ext - 1) / ext : it->total);
-    t += ps * std::min(it->total, e * per);
+        it->worst ? *it->worst : (ext ? sat_mul(it->total, graph::kCostMargin) / ext + 1 : it->total);
+    t = sat_add(t, sat_mul(ps, std::min(it->total, sat_mul(e, per))));
   }
   return t;
 }

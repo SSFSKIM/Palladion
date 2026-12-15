@@ -27,10 +27,27 @@ std::array<std::uint32_t, expr::abi::kJobWords> job_record(const Values& v) {
   return job;
 }
 
+namespace {
+
+/// Parameters equal bit for bit, as the graph hashes them: Value's own equality compares floats as numbers, so +0 and
+/// -0 (two distinct nodes) would compare equal and NaNs unequal.
+bool same_bits(const graph::Params& a, const graph::Params& b) {
+  if (a.size() != b.size()) return false;
+  for (std::size_t k = 0; k < a.size(); ++k) {
+    const graph::Value &x = a[k], &y = b[k];
+    if (x.type != y.type || x.count != y.count || x.u != y.u || x.i != y.i || x.hash != y.hash) return false;
+    for (std::size_t j = 0; j < x.f.size(); ++j)
+      if (std::bit_cast<std::uint32_t>(x.f[j]) != std::bit_cast<std::uint32_t>(y.f[j])) return false;
+  }
+  return true;
+}
+
+}  // namespace
+
 std::shared_ptr<const FrameData> FrameData::make(const scene::FrameDescription& d, std::shared_ptr<const Package> package) {
   auto f = std::make_shared<FrameData>();
   f->package_ = std::move(package);
-  // Nodes of equal parameters are one node.
+  // Nodes of equal parameters, bit for bit, are one node.
   if (d.scene3)
     for (const scene::Draw3& draw : d.scene3->draws) {
       if (draw.kind != scene::Draw3::Kind::Kernel) continue;
@@ -38,7 +55,7 @@ std::shared_ptr<const FrameData> FrameData::make(const scene::FrameDescription& 
       Described n = describe(draw.kernel);
       const Values v = values_of(n.params);
       f->leaves_.try_emplace(v.leaves, n.leaves.begin(), n.leaves.end());
-      if (std::any_of(f->nodes_.begin(), f->nodes_.end(), [&](const Node& m) { return m.params == n.params; })) continue;
+      if (std::any_of(f->nodes_.begin(), f->nodes_.end(), [&](const Node& m) { return same_bits(m.params, n.params); })) continue;
       f->nodes_.push_back({std::move(n.params), job_record(v)});
     }
   return f;

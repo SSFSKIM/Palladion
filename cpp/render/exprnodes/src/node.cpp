@@ -139,6 +139,11 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
       return s;
     }
     const std::uint32_t shutter = std::max<std::uint32_t>(1, ctx.settings.shutter_steps);
+    if (v.leaf_steps == 0 || v.leaf_steps > abi::kMaxSteps) {
+      s.error = "engine.expr_surface: leaf_steps is " + std::to_string(v.leaf_steps) + ", outside 1 to abi.h's " +
+                std::to_string(abi::kMaxSteps) + " steps a dispatch";
+      return s;
+    }
     if (v.leaf_steps != 1 && v.leaf_steps != shutter) {
       s.error = "engine.expr_surface: leaf_steps is " + std::to_string(v.leaf_steps) +
                 ", neither 1 (collapsed leaves) nor the frame's shutter steps (" + std::to_string(shutter) + ")";
@@ -176,7 +181,7 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
     else if (input > limit) s.error = too_large("job record and leaves", input, limit);
     else if (aux > limit) s.error = too_large(im.evaluator == Evaluator::Tape ? "tape" : "constants", aux, limit);
     if (!s.error.empty()) return s;
-    s.counts = counts_of(l, surface->operations);
+    s.counts = counts_of(l, im.evaluator == Evaluator::Tape ? surface->tape_operations : surface->operations);
     s.slots = {input, aux};
   } catch (const std::exception& e) {
     s.error = e.what();
@@ -186,7 +191,11 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
 
 std::vector<std::vector<std::uint64_t>> outputs(const SizeContext& c) {
   const Values v = values_of(c.nodes.front()->params);
-  return {{streams_layout(v.u, v.v, v.leaf_steps).bytes()}};
+  // A node `sizes` refuses (a grid below 2 x 2, too many samples or steps) is laid out at one record, so that its
+  // refusal is the one `sizes` names and not a zero-sized product's.
+  const bool valid = v.u >= 2 && v.v >= 2 && std::uint64_t(v.u) * v.v <= abi::kMaxSamplesPerStep && v.leaf_steps >= 1 &&
+                     v.leaf_steps <= abi::kMaxSteps;
+  return {{valid ? streams_layout(v.u, v.v, v.leaf_steps).bytes() : 4}};
 }
 
 void cpu(const CpuContext& c, const Impl& im) {
@@ -201,7 +210,7 @@ void cpu(const CpuContext& c, const Impl& im) {
   std::span<std::byte> in = c.stream[0], aux = c.stream[1];
   const auto job = job_record(v);
   std::memcpy(in.data(), job.data(), kJobBytes);
-  std::memcpy(in.data() + kJobBytes, leaves->data(), leaves->size() * 4);
+  if (!leaves->empty()) std::memcpy(in.data() + kJobBytes, leaves->data(), leaves->size() * 4);
   // Every byte the evaluation reads is named by a parameter: the packed leaves must hash to the node's `leaves`.
   const ir::Hash packed = leaves_hash({reinterpret_cast<const float*>(in.data() + kJobBytes), leaves->size()});
   if (packed != v.leaves)

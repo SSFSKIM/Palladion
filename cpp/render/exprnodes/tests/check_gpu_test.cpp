@@ -27,6 +27,7 @@
 #include <cmath>
 #include <map>
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -219,33 +220,84 @@ std::shared_ptr<const eval::Graph> graph_of(Entry& e, const ir::Hash& h) {
   return e.graphs[h] = g;
 }
 
+/// One kernel draw of a frame description as the description holds it, read without the node's decoding (describe,
+/// values_of, FrameData): the oracle runs on these fields, and the node's products are matched to them bit for bit.
+struct Drawn {
+  const scene::Kernel* k = nullptr;
+  std::uint32_t steps = 1;  // the leaf block's steps: params / leaf_count, 1 without leaves
+};
+
+bool same_draw(const scene::Kernel& a, const scene::Kernel& b) {
+  const auto bits = [](std::span<const float> f) {
+    std::vector<std::uint32_t> w;
+    for (float x : f) w.push_back(std::bit_cast<std::uint32_t>(x));
+    return w;
+  };
+  return a.kernel == b.kernel && a.outputs == b.outputs && a.u_samples == b.u_samples && a.v_samples == b.v_samples &&
+         a.leaf_count == b.leaf_count && bits(a.domain) == bits(b.domain) && bits(a.params) == bits(b.params);
+}
+
+/// The frame's distinct kernel draws with a non-empty grid (equal bit for bit: one node).
+std::vector<Drawn> inventory(const scene::FrameDescription& d) {
+  std::vector<Drawn> out;
+  if (!d.scene3) return out;
+  for (const scene::Draw3& draw : d.scene3->draws) {
+    if (draw.kind != scene::Draw3::Kind::Kernel) continue;
+    const scene::Kernel& k = draw.kernel;
+    if (std::uint64_t(k.u_samples) * k.v_samples == 0) continue;
+    if (std::any_of(out.begin(), out.end(), [&](const Drawn& x) { return same_draw(*x.k, k); })) continue;
+    out.push_back({&k, k.leaf_count ? std::uint32_t(k.params.size() / k.leaf_count) : 1u});
+  }
+  return out;
+}
+
+/// Whether node `v`'s parameters are draw `k`'s, bit for bit.
+bool node_is(const Values& v, const scene::Kernel& k) {
+  const auto bits = [](float x) { return std::bit_cast<std::uint32_t>(x); };
+  return v.kernel == k.kernel && v.outputs == outputs_hash(k.outputs) && v.u == k.u_samples && v.v == k.v_samples &&
+         v.leaf_count == k.leaf_count && bits(v.domain[0]) == bits(k.domain[0]) && bits(v.domain[1]) == bits(k.domain[1]) &&
+         bits(v.domain[2]) == bits(k.domain[2]) && bits(v.domain[3]) == bits(k.domain[3]) &&
+         v.leaves == leaves_hash(k.params);
+}
+
 /// The registry of an arm: the Tape evaluator, or the entry's package's Kernel evaluator through the hook.
 std::shared_ptr<const RegistrySnapshot> registry_for(Evaluator ev, const Entry& e, const Options& o) {
   return ev == Evaluator::Tape ? tape_registry(o) : kernel_registry(e.package, o);
 }
 
-/// A frame's shape signature (the file's comment).
-std::string signature(gpu::Device& trace, const Entry& e, const scene::FrameDescription& d) {
+/// A frame's shape signature (the file's comment), read from what `record` records on the trace device: every dispatch
+/// uncut, in order (pass, main or seam grid, groups x steps), each node's output order, and the dispatch count per pass
+/// under the forced cut.
+std::string signature(gpu::Device& trace, const Entry& e, std::uint32_t frame) {
   std::ostringstream out;
-  const auto data = FrameData::make(d, e.package);
-  const auto pow2 = [](std::uint64_t n) {
-    std::uint64_t b = 1;
-    while (b < n) b <<= 1;
-    return n ? b : 0;
-  };
-  for (const FrameData::Node& n : data->nodes()) {
-    const Values v = values_of(n.params);
-    const StreamsLayout l = streams_layout(v.u, v.v, v.leaf_steps);
-    const Surface* s = e.package->find(v.kernel, v.outputs);
-    out << "g" << pow2((l.count + 63) / 64) << ".w" << l.seam_words << ".s" << l.steps << ".o";
-    if (s)
-      for (std::uint32_t k : s->key.outputs) out << k << "-";
-    // The forced cut's chunking: one finest chunk per unit of each pass's axis.
-    for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) out << ".c" << pow2(extent(p, l));
-    out << ";";
+  for (bool finest : {false, true}) {
+    std::map<int, std::uint64_t> per_pass;
+    Options o;
+    o.observe = [&](Pass p, const Rect& r, const ExprPush&) {
+      if (finest) ++per_pass[int(p)];
+      else out << int(p) << (r.seam ? 's' : 'm') << r.groups << 'x' << r.steps << ',';
+    };
+    if (finest) o.coefficients = finest_fixture(1000);
+    std::vector<std::pair<std::string, std::uint64_t>> tuning;
+    if (finest) tuning = {{"dispatch_ns", 1000}};
+    FrameSetup f(trace, tape_registry(o), e.frames[frame], e.package, Resources{}, e.steps, Answer::Keep, {}, tuning);
+    if (f.error.empty()) {
+      f.ctx = std::make_unique<regions::FrameContext>(e.frames[frame], f.settings, e.fn,
+                                                      regions::Producers{nullptr, f.data, nullptr});
+      f.ic.frame = f.ctx->context();
+    }
+    const Products got = run_frame(f);
+    if (!got.error.empty()) return "error: " + got.error;
+    if (!finest)
+      for (const FrameData::Node& n : f.data->nodes())
+        if (const Surface* s = e.package->find(values_of(n.params).kernel, values_of(n.params).outputs)) {
+          out << "o";
+          for (std::uint32_t k : s->key.outputs) out << k << "-";
+          out << ";";
+        }
+    for (const auto& [p, n] : per_pass) out << ".c" << p << "=" << n;
   }
-  (void)trace;
-  return std::to_string(data->nodes().size()) + "|" + out.str();
+  return out.str();
 }
 
 bool covering() {
@@ -311,7 +363,7 @@ std::vector<Entry> corpus(gpu::DeviceClass cls) {
         std::map<std::string, std::pair<std::uint32_t, std::uint32_t>> shapes;
         std::vector<std::string> of(frames);
         for (std::uint32_t i = 0; i < frames; ++i) {
-          of[i] = signature(*trace, e, *e.frames[i]);
+          of[i] = signature(*trace, e, i);
           auto [it, fresh] = shapes.try_emplace(of[i], i, 0);
           ++it->second.second;
         }
@@ -349,16 +401,13 @@ Diff run_entry(gpu::Device& dev, Entry& e, Evaluator ev, const Options& o, const
     ADD_FAILURE() << e.name << ": pipelines: " << error;
     return total;
   }
-  std::uint64_t surfaces = 0, steps = 0, expected_surfaces = 0, expected_steps = 0, frames = 0;
+  std::uint64_t surfaces = 0, steps = 0, expected_surfaces = 0, expected_steps = 0, frames = 0, bytes = 0;
   double node_s = 0, oracle_s = 0;
   for (std::uint32_t i : e.pick) {
     const auto& d = e.frames[i];
-    // What the description says: every kernel draw with a non-empty grid is a node, with its own steps.
-    const auto data = FrameData::make(*d, e.package);
-    for (const FrameData::Node& n : data->nodes()) {
-      ++expected_surfaces;
-      expected_steps += values_of(n.params).leaf_steps;
-    }
+    // What the description says, read on its own: every distinct kernel draw with a non-empty grid, with its steps.
+    const std::vector<Drawn> drawn = inventory(*d);
+    for (const Drawn& x : drawn) ++expected_surfaces, expected_steps += x.steps;
     auto t = Clock::now();
     FrameSetup f(dev, reg, d, e.package, Resources{}, e.steps, Answer::Keep, warmed, tuning);
     // The nodes read the entry's resources: FrameSetup's context takes them from a Resources; replace the lookup.
@@ -371,42 +420,62 @@ Diff run_entry(gpu::Device& dev, Entry& e, Evaluator ev, const Options& o, const
     EXPECT_TRUE(got.error.empty()) << e.name << " frame " << i << " " << name(ev) << " " << arm << ": " << got.error;
     if (!got.error.empty()) continue;
     ++frames;
-    for (std::size_t k = 0; k < f.data->nodes().size(); ++k) {
-      const Values v = values_of(f.data->nodes()[k].params);
-      ++surfaces;
-      steps += v.leaf_steps;
-      if (!orc) continue;
-      const Surface* s = e.package->find(v.kernel, v.outputs);
-      const auto g = graph_of(e, v.kernel);
-      if (!s || !g) {
-        ADD_FAILURE() << e.name << ": no surface or graph for node " << k;
+    // Each drawn surface is matched to the one captured node whose parameters are its fields bit for bit; a node no
+    // draw names, or a draw no node is, fails.
+    std::vector<int> matched(f.data ? f.data->nodes().size() : 0, 0);
+    for (const Drawn& x : drawn) {
+      std::size_t k = matched.size();
+      for (std::size_t j = 0; j < matched.size(); ++j)
+        if (node_is(values_of(f.data->nodes()[j].params), *x.k)) {
+          EXPECT_EQ(k, matched.size()) << e.name << " frame " << i << ": two nodes are one draw";
+          k = j;
+        }
+      if (k == matched.size()) {
+        ADD_FAILURE() << e.name << " frame " << i << ": a kernel draw has no node";
+        continue;
+      }
+      ++matched[k];
+      if (!orc) {
+        ++surfaces, steps += x.steps;
+        continue;
+      }
+      // Today's Prepass on the draw's own fields: its graph from the package's resources, its outputs, grid and leaves.
+      const auto g = graph_of(e, x.k->kernel);
+      if (!g) {
+        ADD_FAILURE() << e.name << ": no graph for a draw";
         continue;
       }
       expr::Grid grid;
-      grid.u = v.u, grid.v = v.v, grid.u0 = v.domain[0], grid.u1 = v.domain[1], grid.v0 = v.domain[2], grid.v1 = v.domain[3];
+      grid.u = x.k->u_samples, grid.v = x.k->v_samples;
+      grid.u0 = x.k->domain[0], grid.u1 = x.k->domain[1], grid.v0 = x.k->domain[2], grid.v1 = x.k->domain[3];
       t = Clock::now();
-      const std::vector<float>* leaves = f.data->leaves(v.leaves);
       std::string why;
-      const auto want = orc->run(ev, *g, s->key.outputs, grid, *leaves, why);
+      const auto want = orc->run(ev, *g, x.k->outputs, grid, x.k->params, why);
       oracle_s += since(t);
       EXPECT_TRUE(why.empty()) << e.name << " oracle: " << why;
       if (!why.empty()) continue;
-      total.add(compare(f.layouts[k], got.words[k], want,
-                        e.name + " frame " + std::to_string(i) + " node " + std::to_string(k)));
+      const Diff dd = compare(f.layouts[k], got.words[k], want,
+                              e.name + " frame " + std::to_string(i) + " node " + std::to_string(k));
+      total.add(dd);
+      if (!dd.length) ++surfaces, steps += x.steps, bytes += 4 * std::uint64_t(want.size());
     }
+    for (std::size_t j = 0; j < matched.size(); ++j)
+      EXPECT_EQ(matched[j], 1) << e.name << " frame " << i << ": node " << j << " is no draw of the frame";
   }
   std::printf("{\"arm\": \"%s\", \"entry\": \"%s\", \"evaluator\": \"%s\", \"executor\": \"%s\", \"frames\": %llu, "
               "\"surfaces\": %llu, \"expected_surfaces\": %llu, \"steps\": %llu, \"expected_steps\": %llu, "
               "\"compared\": %d, \"differ_a\": %llu, \"differ_f\": %llu, \"differ_i\": %llu, \"differ_s\": %llu, "
-              "\"differ_length\": %llu, \"warm_s\": %.3f, \"node_s\": %.2f, \"oracle_s\": %.2f}\n",
+              "\"differ_length\": %llu, \"bytes_compared\": %llu, \"warm_s\": %.3f, \"node_s\": %.2f, \"oracle_s\": %.2f}\n",
               arm, e.name.c_str(), name(ev), tk::executor().c_str(), (unsigned long long)frames,
               (unsigned long long)surfaces, (unsigned long long)expected_surfaces, (unsigned long long)steps,
               (unsigned long long)expected_steps, orc ? 1 : 0, (unsigned long long)total.a, (unsigned long long)total.f,
-              (unsigned long long)total.i, (unsigned long long)total.s, (unsigned long long)total.length, warm_s, node_s,
+              (unsigned long long)total.i, (unsigned long long)total.s, (unsigned long long)total.length,
+              (unsigned long long)bytes, warm_s, node_s,
               oracle_s);
   for (const auto& m : total.first) std::printf("{\"mismatch\": \"%s\"}\n", m.c_str());
   std::fflush(stdout);
-  // Coverage is checked, not only differences.
+  // Coverage is checked against the description's own inventory, not only differences: every drawn surface and step
+  // compared (with no oracle, the trace device's, matched).
   EXPECT_EQ(surfaces, expected_surfaces) << e.name;
   EXPECT_EQ(steps, expected_steps) << e.name;
   return total;
@@ -533,8 +602,10 @@ TEST_F(Check, EachNegativeControlFailsItsOwnRegionOnly) {
   }
 }
 
-// The warm cost per structure under Kernel (D18's report): the package snapshot's pipelines warmed with the engine's
-// set as base, so only its kernels are created.
+// The warm cost per structure under Kernel (D18's report), as the package hook pays it: the package's snapshot is made
+// from the engine's (Registry(base)) and warmed with the engine's set as base, so the engine's pipelines are shared and
+// only the Kernel implementation's are created: its four fixed pipelines (fix-up, flags, the seam's two) and one
+// kernel per structure. The fixed four are timed on their own, from a package of no structure, and reported apart.
 TEST_F(Check, WarmCostPerStructure) {
   for (Entry& e : entries()) {
     if (e.package->structures().empty() || e.name.rfind("fixture", 0) == 0) continue;
@@ -542,41 +613,60 @@ TEST_F(Check, WarmCostPerStructure) {
     const auto base = base_registry({}, false).freeze();
     const auto base_set = Pipelines::warm(*base, *dev_, nullptr, &error);
     ASSERT_TRUE(base_set) << error;
-    const auto reg = kernel_registry(e.package);
-    const auto t0 = Clock::now();
+    const auto empty = kernel_registry_from(*base, Package::open({}, {}));
+    auto t0 = Clock::now();
+    const auto fixed_set = Pipelines::warm(*empty, *dev_, base_set.get(), &error);
+    const double fixed_s = since(t0);
+    ASSERT_TRUE(fixed_set) << error;
+    EXPECT_EQ(fixed_set->created(), 4u) << "the Kernel implementation's fixed pipelines alone";
+    const auto reg = kernel_registry_from(*base, e.package);
+    t0 = Clock::now();
     const auto set = Pipelines::warm(*reg, *dev_, base_set.get(), &error);
     const double s = since(t0);
     ASSERT_TRUE(set) << error;
+    const std::size_t n = e.package->structures().size();
+    EXPECT_EQ(set->created(), 4u + n) << "only the hook's pipelines are created";
     std::printf("{\"warm\": \"%s\", \"executor\": \"%s\", \"structures\": %zu, \"created\": %zu, \"seconds\": %.3f, "
-                "\"seconds_per_structure\": %.3f}\n",
-                e.name.c_str(), tk::executor().c_str(), e.package->structures().size(), set->created(), s,
-                s / double(e.package->structures().size()));
+                "\"fixed_four_seconds\": %.3f, \"seconds_per_structure\": %.3f}\n",
+                e.name.c_str(), tk::executor().c_str(), n, set->created(), s, fixed_s,
+                std::max(0.0, s - fixed_s) / double(n));
     std::fflush(stdout);
   }
 }
 
-// ---- The timed sweep (PLD_EXPRNODES_SWEEP=fit|judge; check.sh's `sweep` mode, unvalidated, after the validated cover).
+// ---- The timed sweep (PLD_EXPRNODES_SWEEP=fit|judge; check.sh's `sweep` and `judge` modes, unvalidated, each after
+// the validated cover).
 //
-// Each point is one node: a surface (the corpus's time-dependent surfaces of fewest, about 100, and most lowered
-// operations), a square grid (16, 128, 512, 1024 a side) and a step count (1, 8), under each evaluator, cut by N3's
-// lowering into chunks of two sizes (about an eighth and a sixty-fourth of the pass, never above 4 ms by the table's
-// estimate and never more than 256 chunks) through a fixture row (one microsecond a unit, nothing else) and
-// dispatch_ns. Every dispatch is timed on its own (InstanceContext::time_each_dispatch, graph::check::dispatch_times),
-// repetitions interleaved across points. Per evaluator and pass, a dispatch of d rectangles over k units (and, for the
-// evaluate pass, s sample-operations) is modelled as d * fixed + k * unit + s * operation:
-//   fit:   a least-squares fit raised to an upper envelope (scaled until every point sits at or under it, then by 10%
-//          more); prints the row (cost.h, Coefficients) and the largest measured-to-estimated ratio, at most 1;
-//   judge: no fixture: the table's rows as the passes declare them, cut by N3's lowering under dispatch_ns of 8 ms and
-//          1 ms; each dispatch is judged by N3's own rule (graph::check::dispatch_times, against PassSite::estimate_ps)
-//          and any underestimate it reports fails the run.
+// The points vary each term of the cost on its own, at least at two values, with chunk sizes set by N3's lowering
+// (fit: a fixture row of one microsecond a unit and nothing else, with dispatch_ns at k microseconds; judge: the table's
+// rows as declared, under dispatch_ns of 8 ms and 1 ms):
+//   operations (evaluate's kEvaluations): one 128 x 128 grid, one step, the corpus's time-dependent surfaces of fewest,
+//     about 100 and most operations, two chunk sizes;
+//   units and dispatches (every pass's fixed and unit terms): the surface of fewest operations on 16 x 16 and 512 x 512,
+//     at 1 and 8 steps, two chunk sizes (chunks across steps record up to three rectangles a grid);
+//   the seam scan (flags' kSeamScan): the same surface on 2 x 8,192, 2 x 32,768 and 2 x 65,536 (129 to 1,025 seam
+//     words a step), two chunk sizes.
+// That is 20 points an evaluator, 40 in all. Each point runs 8 times a sweep: the first is a warm-up and is discarded,
+// and each dispatch, matched across repeats by (pass, chunk index), is judged by the median of the other 7; the sweep
+// runs twice over every point, interleaved, so the second sees another thermal and scheduler state. Every dispatch is
+// timed on its own (InstanceContext::time_each_dispatch, graph::check::dispatch_times).
+// Per evaluator and pass, a dispatch of d rectangles over k units (and w: the evaluate pass's sample-operations, the
+// flags pass's seam words read) is modelled as d * fixed + k * unit + w * coefficient.
+//   fit:   least squares over the medians of both sweeps, raised until it is at or above every median of every point in
+//          either sweep, then by 10% (the headroom): the row printed, with per point, sweep and pass the largest median
+//          over its fitted and envelope values and the largest single sample over the envelope. The envelope is the
+//          figure a Calibrated row takes; the row's comment in cost.cpp names this job, its sitting and the headroom.
+//   judge: N3's ruled judged form, until N3's shared judgement lands (it then replaces this): medians judge, single
+//          samples print; it fails when a Calibrated row's median is over its estimate (PassSite::estimate_ps), or, on a
+//          class that holds the bound, any median is over the bound in force.
 
 struct Timed {
   Pass pass;
-  double d, k, s;  // rectangles, units, sample-operations
-  double ps;       // measured
+  double d, k, w;  // rectangles, units, the pass's count term (sample-operations, seam words read, or 0)
+  double ps;       // the median
 };
 
-/// Least squares over the columns `use` of (d, k, s), negatives clamped to 0 and refitted without them.
+/// Least squares over the columns `use` of (d, k, w), negatives clamped to 0 and refitted without them.
 std::array<double, 3> least_squares(const std::vector<Timed>& t, std::array<bool, 3> use) {
   for (int round = 0; round < 3; ++round) {
     std::vector<int> cols;
@@ -585,7 +675,7 @@ std::array<double, 3> least_squares(const std::vector<Timed>& t, std::array<bool
     const std::size_t n = cols.size();
     std::vector<std::vector<double>> a(n, std::vector<double>(n + 1, 0));
     for (const Timed& x : t) {
-      const double v[3] = {x.d, x.k, x.s};
+      const double v[3] = {x.d, x.k, x.w};
       for (std::size_t i = 0; i < n; ++i) {
         for (std::size_t j = 0; j < n; ++j) a[i][j] += v[cols[i]] * v[cols[j]];
         a[i][n] += v[cols[i]] * x.ps;
@@ -614,7 +704,12 @@ std::array<double, 3> least_squares(const std::vector<Timed>& t, std::array<bool
   return {0, 0, 0};
 }
 
-double estimate(const Timed& t, const std::array<double, 3>& c) { return t.d * c[0] + t.k * c[1] + t.s * c[2]; }
+double estimate(const Timed& t, const std::array<double, 3>& c) { return t.d * c[0] + t.k * c[1] + t.w * c[2]; }
+
+double median(std::vector<double> v) {
+  std::sort(v.begin(), v.end());
+  return v.empty() ? 0 : v.size() % 2 ? v[v.size() / 2] : 0.5 * (v[v.size() / 2 - 1] + v[v.size() / 2]);
+}
 
 TEST_F(Check, SweepFitsAnUpperEnvelope) {
   const char* m = std::getenv("PLD_EXPRNODES_SWEEP");
@@ -622,10 +717,13 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
   const std::string mode = m;
   ASSERT_TRUE(mode == "fit" || mode == "judge") << mode;
   ASSERT_TRUE(dev_->facts().timestamps) << "the sweep needs a device that reports timestamps";
+  const bool fit = mode == "fit";
   const gpu::DeviceClass cls = dev_->deviceClass();
-  const unsigned reps = std::max(1, std::atoi(std::getenv("PLD_EXPRNODES_SWEEP_REPS") ? std::getenv("PLD_EXPRNODES_SWEEP_REPS") : "5"));
+  constexpr unsigned kRuns = 8;    // a warm-up, discarded, then 7 judged by their median
+  constexpr unsigned kSweeps = 2;  // two passes over every point
+  constexpr double kHeadroom = 1.10;
 
-  // The surfaces: time-dependent (so steps matter), by lowered operations.
+  // The surfaces: time-dependent (so steps matter), by their operations.
   struct Pick {
     SurfaceCase c;
     std::uint32_t lc = 0;
@@ -640,23 +738,23 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
   }
   ASSERT_FALSE(pool.empty());
   std::sort(pool.begin(), pool.end(), [](const Pick& a, const Pick& b) { return a.ops < b.ops; });
-  std::vector<const Pick*> chosen = {&pool.front()};
+  const Pick* fewest = &pool.front();
   const Pick* mid = &pool.front();
   for (const Pick& p : pool)
     if (std::llabs(std::int64_t(p.ops) - 100) < std::llabs(std::int64_t(mid->ops) - 100)) mid = &p;
-  if (mid != chosen.back()) chosen.push_back(mid);
-  if (&pool.back() != chosen.back()) chosen.push_back(&pool.back());
-  for (const Pick* p : chosen)
-    std::printf("{\"sweep_surface\": \"%s\", \"operations\": %llu}\n", p->c.name.c_str(), (unsigned long long)p->ops);
+  const Pick* most = &pool.back();
+  for (const Pick* p : {fewest, mid, most})
+    std::printf("{\"sweep_surface\": \"%s\", \"kernel_operations\": %llu}\n", p->c.name.c_str(), (unsigned long long)p->ops);
 
-  const bool fit = mode == "fit";
   Options o;
   Coefficients unit_fixture;
   unit_fixture.name = "sweep: one microsecond a unit";
   for (int p = 0; p < 3; ++p) unit_fixture.group_ps[p] = 1'000'000;
   if (fit) o.coefficients = unit_fixture;
-  std::printf("{\"sweep\": \"%s\", \"executor\": \"%s\", \"coefficients\": \"%s\", \"repetitions\": %u}\n", mode.c_str(),
-              tk::executor().c_str(), fit ? unit_fixture.name : "the table's (coefficients())", reps);
+  std::printf("{\"sweep\": \"%s\", \"executor\": \"%s\", \"class\": \"%s\", \"coefficients\": \"%s\", \"runs\": %u, "
+              "\"discarded\": 1, \"sweeps\": %u, \"headroom\": %.2f}\n",
+              mode.c_str(), tk::executor().c_str(), gpu::className(cls),
+              fit ? unit_fixture.name : "the table's (coefficients())", kRuns, kSweeps, kHeadroom);
 
   struct Point {
     std::string name;
@@ -668,180 +766,224 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
     std::shared_ptr<const Pipelines> warmed;
     StreamsLayout l;
     std::uint32_t steps = 1;
-    std::uint64_t ops = 0, k = 1;
-    std::uint64_t dispatch_ns = 0;
+    std::uint64_t ops = 0;          // the evaluator's operations a sample
+    std::uint64_t dispatch_ns = 0;  // the bound that sets its chunks
   };
+  struct Shape {
+    const Pick* pick;
+    std::uint32_t u, v, steps;
+    const char* term;
+  };
+  const std::vector<Shape> shapes = {
+      {fewest, 128, 128, 1, "operations"},  {mid, 128, 128, 1, "operations"},   {most, 128, 128, 1, "operations"},
+      {fewest, 16, 16, 1, "units"},         {fewest, 16, 16, 8, "units"},       {fewest, 512, 512, 1, "units"},
+      {fewest, 512, 512, 8, "units"},       {fewest, 2, 8192, 1, "seam scan"},  {fewest, 2, 32768, 1, "seam scan"},
+      {fewest, 2, 65536, 1, "seam scan"}};
   std::vector<Point> points;
   std::string error;
-  for (Evaluator ev : evaluators())
-    for (const Pick* pick : chosen) {
-      // One package and one registry per (evaluator, surface); its grids and steps share them.
-      auto res = std::make_shared<Resources>();
-      std::vector<std::shared_ptr<const scene::FrameDescription>> frames;
-      std::vector<std::pair<std::uint32_t, std::uint32_t>> shapes;
-      for (std::uint32_t side : {16u, 128u, 512u, 1024u})
-        for (std::uint32_t steps : {1u, 8u}) {
-          SurfaceCase c = pick->c;
-          c.u = c.v = side;
-          std::vector<float> times;
-          for (std::uint32_t s = 0; s < steps; ++s) times.push_back(0.1f * float(s));
-          c.leaves = leaves_at(pick->lc, times);
-          frames.push_back(frame_of({kernel_draw(c, *res, pick->lc)}, steps));
-          shapes.emplace_back(side, steps);
+  for (Evaluator ev : evaluators()) {
+    // One package and one registry per evaluator; every shape's frame shares them.
+    auto res = std::make_shared<Resources>();
+    std::vector<std::shared_ptr<const scene::FrameDescription>> frames;
+    for (const Shape& sh : shapes) {
+      SurfaceCase c = sh.pick->c;
+      c.u = sh.u, c.v = sh.v;
+      std::vector<float> times;
+      for (std::uint32_t k = 0; k < sh.steps; ++k) times.push_back(0.1f * float(k));
+      c.leaves = leaves_at(sh.pick->lc, times);
+      frames.push_back(frame_of({kernel_draw(c, *res, sh.pick->lc)}, sh.steps));
+    }
+    auto pkg = Package::open(res->fn(), surfaces_of(frames));
+    auto reg = ev == Evaluator::Tape ? tape_registry(o) : kernel_registry(pkg, o);
+    auto warmed = Pipelines::warm(*reg, *dev_, nullptr, &error);
+    ASSERT_TRUE(warmed) << error;
+    const Coefficients table = coefficients(cls, ev);
+    for (std::size_t i = 0; i < shapes.size(); ++i) {
+      const Shape& sh = shapes[i];
+      const StreamsLayout l = streams_layout(sh.u, sh.v, sh.steps);
+      const Surface* surface = pkg->find(frames[i]->scene3->draws[0].kernel.kernel,
+                                         outputs_hash(frames[i]->scene3->draws[0].kernel.outputs));
+      ASSERT_TRUE(surface && surface->error.empty());
+      const std::uint64_t ops = ev == Evaluator::Tape ? surface->tape_operations : surface->operations;
+      const auto counts = counts_of(l, ops);
+      // The most units one chunk may hold on every pass within 4 ms by the table's estimate.
+      std::uint64_t most_units = UINT64_MAX;
+      for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
+        std::uint64_t lo = 0, hi = extent(p, l);
+        while (lo < hi) {
+          const std::uint64_t k = lo + (hi - lo + 1) / 2;
+          if (estimate_ps(p, table, counts, l, k) <= 4'000'000'000ull) lo = k;
+          else hi = k - 1;
         }
-      auto pkg = Package::open(res->fn(), surfaces_of(frames));
-      auto reg = ev == Evaluator::Tape ? tape_registry(o) : kernel_registry(pkg, o);
-      auto warmed = Pipelines::warm(*reg, *dev_, nullptr, &error);
-      ASSERT_TRUE(warmed) << error;
-      const Coefficients table = coefficients(cls, ev);
-      for (std::size_t i = 0; i < frames.size(); ++i) {
-        const auto [side, steps] = shapes[i];
-        const StreamsLayout l = streams_layout(side, side, steps);
-        const auto counts = counts_of(l, pick->ops);
-        // The most units a chunk may hold within 4 ms by the table's estimate, on every pass.
-        std::uint64_t most = UINT64_MAX;
-        for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
-          std::uint64_t lo = 0, hi = extent(p, l);
-          while (lo < hi) {
-            const std::uint64_t mid_k = lo + (hi - lo + 1) / 2;
-            if (estimate_ps(p, table, counts, l, mid_k) <= 4'000'000'000ull) lo = mid_k;
-            else hi = mid_k - 1;
-          }
-          most = std::min(most, lo);
-        }
-        const std::uint64_t whole = extent(Pass::Fixup, l);
-        const std::string base = std::string(name(ev)) + " " + pick->c.name + " " + std::to_string(side) + "^2 steps " +
-                                 std::to_string(steps);
-        if (!fit) {
-          // The table's rows as declared, cut by the lowering under two bounds; at most 256 chunks a pass.
-          for (std::uint64_t bound_ns : {8'000'000ull, 1'000'000ull}) {
-            std::uint64_t chunks = 0;
-            for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
-              std::uint64_t lo = 0, hi = extent(p, l);
-              while (lo < hi) {
-                const std::uint64_t mid_k = lo + (hi - lo + 1) / 2;
-                if (estimate_ps(p, table, counts, l, mid_k) <= bound_ns * 1000) lo = mid_k;
-                else hi = mid_k - 1;
-              }
-              chunks = std::max(chunks, lo ? (extent(p, l) + lo - 1) / lo : UINT64_MAX);
-            }
-            if (chunks > 256) {
-              std::printf("{\"sweep_point\": \"%s\", \"dispatch_ns\": %llu, \"skipped\": \"more than 256 chunks\"}\n",
-                          base.c_str(), (unsigned long long)bound_ns);
-              continue;
-            }
-            points.push_back({base + " dispatch_ns " + std::to_string(bound_ns), ev, frames[i], pkg, res, reg, warmed, l,
-                              steps, pick->ops, 0, bound_ns});
-          }
-          continue;
-        }
+        most_units = std::min(most_units, lo);
+      }
+      const std::uint64_t whole = extent(Pass::Fixup, l);
+      const std::string base = std::string(name(ev)) + " " + sh.term + " " + sh.pick->c.name + " " +
+                               std::to_string(sh.u) + "x" + std::to_string(sh.v) + " steps " + std::to_string(sh.steps);
+      std::vector<std::uint64_t> bounds;
+      if (fit) {
         std::set<std::uint64_t> ks;
-        for (std::uint64_t parts : {8u, 64u}) ks.insert(std::min(most, std::max<std::uint64_t>(1, (whole + parts - 1) / parts)));
-        for (std::uint64_t k : ks) {
-          if (k == 0 || (whole + k - 1) / k > 256) {
-            std::printf("{\"sweep_point\": \"%s\", \"skipped\": \"more than 256 chunks within 4 ms a dispatch\"}\n",
-                        base.c_str());
-            continue;
+        for (std::uint64_t parts : {4u, 32u})
+          ks.insert(std::min(most_units, std::max<std::uint64_t>(1, (whole + parts - 1) / parts)));
+        for (std::uint64_t k : ks)
+          if (k && (whole + k - 1) / k <= 256) bounds.push_back(k * 1000);
+      } else {
+        for (std::uint64_t b : {8'000'000ull, 1'000'000ull}) {
+          std::uint64_t chunks = 0;
+          for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
+            std::uint64_t lo = 0, hi = extent(p, l);
+            while (lo < hi) {
+              const std::uint64_t k = lo + (hi - lo + 1) / 2;
+              if (estimate_ps(p, table, counts, l, k) <= b * 1000) lo = k;
+              else hi = k - 1;
+            }
+            chunks = std::max(chunks, lo ? (extent(p, l) + lo - 1) / lo : UINT64_MAX);
           }
-          points.push_back(
-              {base + " k " + std::to_string(k), ev, frames[i], pkg, res, reg, warmed, l, steps, pick->ops, k, k * 1000});
+          if (chunks <= 256) bounds.push_back(b);
         }
       }
+      if (bounds.empty())
+        std::printf("{\"sweep_point\": \"%s\", \"skipped\": \"more than 256 chunks within 4 ms a dispatch\"}\n",
+                    base.c_str());
+      for (std::uint64_t b : bounds)
+        points.push_back({base + " dispatch_ns " + std::to_string(b), ev, frames[i], pkg, res, reg, warmed, l, sh.steps,
+                          ops, b});
     }
+  }
   std::printf("{\"sweep_points\": %zu}\n", points.size());
   std::fflush(stdout);
 
-  std::map<int, std::vector<Timed>> timed;  // by evaluator
-  std::size_t unanswered = 0, compared = 0;
-  std::vector<std::string> underestimates;  // judge: N3's rule's failures
-  double smallest = 0;                       // judge: the smallest estimate over measured
-  for (unsigned r = 0; r < reps; ++r)
-    for (const Point& pt : points) {
-      FrameSetup f(*dev_, pt.reg, pt.frame, pt.pkg, *pt.res, pt.steps, Answer::Keep, pt.warmed,
-                   {{"dispatch_ns", pt.dispatch_ns}});
-      ASSERT_TRUE(f.error.empty()) << pt.name << ": " << f.error;
-      f.ic.time_each_dispatch = true;
-      const Products got = run_frame(f, [&](const Instance& in, std::uint32_t ui, const gpu::Recording& rec) {
-        const Unit& u = in.units[ui];
-        const check::DispatchTimes t = check::dispatch_times(*dev_, u, rec, pt.name);
-        EXPECT_EQ(t.error, "") << pt.name;
-        unanswered += t.unanswered;
-        if (!fit) {
+  // samples[sweep][point][(pass, chunk index)] -> the judged runs' times, and the dispatch's shape and estimate.
+  struct Seen {
+    Pass pass;
+    double d = 0, k = 0, w = 0;
+    std::uint64_t estimate_ps = 0;
+    std::vector<double> ps;
+  };
+  std::vector<std::vector<std::map<std::pair<int, std::uint32_t>, Seen>>> samples(
+      kSweeps, std::vector<std::map<std::pair<int, std::uint32_t>, Seen>>(points.size()));
+  std::size_t unanswered = 0;
+  for (unsigned sweep = 0; sweep < kSweeps; ++sweep)
+    for (unsigned run = 0; run < kRuns; ++run)
+      for (std::size_t pi = 0; pi < points.size(); ++pi) {
+        const Point& pt = points[pi];
+        FrameSetup f(*dev_, pt.reg, pt.frame, pt.pkg, *pt.res, pt.steps, Answer::Keep, pt.warmed,
+                     {{"dispatch_ns", pt.dispatch_ns}});
+        ASSERT_TRUE(f.error.empty()) << pt.name << ": " << f.error;
+        f.ic.time_each_dispatch = true;
+        const Products got = run_frame(f, [&](const Instance& in, std::uint32_t ui, const gpu::Recording& rec) {
+          const Unit& u = in.units[ui];
+          const check::DispatchTimes t = check::dispatch_times(*dev_, u, rec, pt.name);
+          EXPECT_EQ(t.error, "") << pt.name;
+          unanswered += t.unanswered;
+          if (run == 0) return;  // the warm-up
           for (const check::DispatchTime& x : t.dispatches) {
-            if (!x.measured_ns || !x.estimate_ps || x.label.rfind(std::string(kKind) + "#", 0) != 0) continue;
-            ++compared;
-            const double ratio = double(*x.estimate_ps) / 1000.0 / std::max<double>(1.0, double(*x.measured_ns));
-            smallest = compared == 1 ? ratio : std::min(smallest, ratio);
+            if (!x.measured_ns || x.label.rfind(std::string(kKind) + "#", 0) != 0) continue;
+            const PassSite& site = u.passes[x.pass];
+            const Pass p = Pass(site.tmpl);
+            const std::uint64_t end = site.chunk.end ? site.chunk.end : extent(p, pt.l);
+            const auto rs = rects(p, pt.l, site.chunk.begin, end);
+            double w = 0;
+            for (const Rect& rc : rs) {
+              if (p == Pass::Evaluate && !rc.seam)
+                w += double(rc.steps) *
+                     double(std::min<std::uint64_t>(pt.l.count, std::uint64_t(rc.group + rc.groups) * 64) -
+                            std::uint64_t(rc.group) * 64) *
+                     double(pt.ops);
+              if (p == Pass::Flags && rc.seam) w += double(rc.steps) * double(rc.groups) * 64.0 * double(pt.l.seam_words);
+            }
+            Seen& seen = samples[sweep][pi][{int(p), site.chunk.index}];
+            seen.pass = p, seen.d = double(rs.size()), seen.k = double(end - site.chunk.begin), seen.w = w;
+            seen.estimate_ps = x.estimate_ps ? *x.estimate_ps : 0;
+            seen.ps.push_back(double(*x.measured_ns) * 1000);
           }
-          for (const std::string& f : t.failures) underestimates.push_back(f);
-          return;
-        }
-        for (const check::DispatchTime& x : t.dispatches) {
-          if (!x.measured_ns || x.label.rfind(std::string(kKind) + "#", 0) != 0) continue;
-          const PassSite& site = u.passes[x.pass];
-          const Pass p = Pass(site.tmpl);
-          const auto rs = rects(p, pt.l, site.chunk.begin, site.chunk.end ? site.chunk.end : extent(p, pt.l));
-          double samples = 0;
-          for (const Rect& rc : rs)
-            if (!rc.seam)
-              samples += double(rc.steps) *
-                         double(std::min<std::uint64_t>(pt.l.count, std::uint64_t(rc.group + rc.groups) * 64) -
-                                std::uint64_t(rc.group) * 64);
-          Timed tm{p, double(rs.size()), double(site.chunk.end - site.chunk.begin),
-                   p == Pass::Evaluate ? samples * double(pt.ops) : 0, double(*x.measured_ns) * 1000};
-          timed[int(pt.ev)].push_back(tm);
-        }
-      });
-      EXPECT_TRUE(got.error.empty()) << pt.name << ": " << got.error;
-    }
+        });
+        EXPECT_TRUE(got.error.empty()) << pt.name << ": " << got.error;
+      }
   EXPECT_EQ(unanswered, 0u) << "the device did not answer every bracket";
+
   if (!fit) {
-    for (const std::string& f : underestimates) std::printf("%s\n", f.c_str());
-    std::printf("{\"judge\": \"%s\", \"compared\": %zu, \"underestimates\": %zu, "
-                "\"smallest_estimate_over_measured\": %.3f}\n",
-                gpu::className(cls), compared, underestimates.size(), smallest);
+    // N3's ruled judged form: medians judge; (a) a Calibrated row's median over its estimate, (b) on a bounded class
+    // any median over the bound in force. Single samples print only.
+    std::size_t compared = 0, failures = 0;
+    double smallest = 0;
+    for (unsigned sweep = 0; sweep < kSweeps; ++sweep)
+      for (std::size_t pi = 0; pi < points.size(); ++pi)
+        for (const auto& [key, seen] : samples[sweep][pi]) {
+          const double med = median(seen.ps), est = double(seen.estimate_ps);
+          const double ratio = est / std::max(1.0, med);
+          smallest = compared++ ? std::min(smallest, ratio) : ratio;
+          const bool calibrated =
+              coefficients(cls, points[pi].ev).provenance == Coefficients::Provenance::Calibrated;
+          const bool over_estimate = calibrated && med > est;
+          const bool over_bound = med > double(points[pi].dispatch_ns) * 1000;
+          if (over_estimate || over_bound) {
+            ++failures;
+            std::printf("{\"judge_failure\": \"%s\", \"sweep\": %u, \"pass\": %d, \"chunk\": %u, \"median_ns\": %.0f, "
+                        "\"estimate_ns\": %.0f, \"bound_ns\": %llu, \"max_sample_ns\": %.0f}\n",
+                        points[pi].name.c_str(), sweep, key.first, key.second, med / 1000, est / 1000,
+                        (unsigned long long)points[pi].dispatch_ns,
+                        *std::max_element(seen.ps.begin(), seen.ps.end()) / 1000);
+          }
+        }
+    std::printf("{\"judge\": \"%s\", \"compared\": %zu, \"failures\": %zu, \"smallest_estimate_over_median\": %.3f}\n",
+                gpu::className(cls), compared, failures, smallest);
     std::fflush(stdout);
     EXPECT_GT(compared, 0u);
-    EXPECT_TRUE(underestimates.empty()) << underestimates.size() << " dispatches measured above their estimate (N3's rule)";
+    EXPECT_EQ(failures, 0u);
     return;
   }
 
-  for (const auto& [evi, all] : timed) {
-    const Evaluator ev = Evaluator(evi);
+  for (Evaluator ev : evaluators()) {
     Coefficients row;
-    double worst = 0;
-    std::size_t under = 0;
-    std::array<double, 3> c3[3];
+    double worst = 0, worst_sample = 0;
     for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
       std::vector<Timed> t;
-      for (const Timed& x : all)
-        if (x.pass == p) t.push_back(x);
+      for (unsigned sweep = 0; sweep < kSweeps; ++sweep)
+        for (std::size_t pi = 0; pi < points.size(); ++pi)
+          if (points[pi].ev == ev)
+            for (const auto& [key, seen] : samples[sweep][pi])
+              if (seen.pass == p) t.push_back({p, seen.d, seen.k, seen.w, median(seen.ps)});
       ASSERT_FALSE(t.empty()) << name(ev) << " pass " << int(p);
-      std::array<double, 3> c = least_squares(t, {true, true, p == Pass::Evaluate});
+      const std::array<double, 3> fitted = least_squares(t, {true, true, p != Pass::Fixup});
       double scale = 0;
-      for (const Timed& x : t) scale = std::max(scale, x.ps / std::max(1.0, estimate(x, c)));
-      for (double& v : c) v *= scale * 1.1;
-      row.dispatch_ps[int(p)] = std::uint64_t(std::ceil(c[0]));
-      row.group_ps[int(p)] = std::uint64_t(std::ceil(c[1]));
-      c3[int(p)] = c;
-      for (const Timed& x : t) {
-        const double ratio = x.ps / std::max(1.0, estimate(x, c));
-        worst = std::max(worst, ratio);
-        if (ratio > 1) ++under;
-      }
+      for (const Timed& x : t) scale = std::max(scale, x.ps / std::max(1.0, estimate(x, fitted)));
+      std::array<double, 3> env = fitted;
+      for (double& v : env) v *= scale * kHeadroom;
+      row.dispatch_ps[int(p)] = std::uint64_t(std::ceil(env[0]));
+      row.group_ps[int(p)] = std::uint64_t(std::ceil(env[1]));
+      if (p == Pass::Evaluate) row.operation_ps = std::uint64_t(std::ceil(env[2]));
+      if (p == Pass::Flags) row.scan_ps = std::uint64_t(std::ceil(env[2]));
+      // Per point and sweep: the median furthest over its fitted value, and the largest single sample over the envelope.
+      for (unsigned sweep = 0; sweep < kSweeps; ++sweep)
+        for (std::size_t pi = 0; pi < points.size(); ++pi) {
+          if (points[pi].ev != ev) continue;
+          double med = 0, fit_v = 1, env_v = 1, over = -1, sample_over = 0;
+          for (const auto& [key, seen] : samples[sweep][pi]) {
+            if (seen.pass != p) continue;
+            const Timed x{p, seen.d, seen.k, seen.w, median(seen.ps)};
+            const double fv = std::max(1.0, estimate(x, fitted)), ev_ = std::max(1.0, estimate(x, env));
+            if (x.ps / fv > over) over = x.ps / fv, med = x.ps, fit_v = fv, env_v = ev_;
+            sample_over = std::max(sample_over, *std::max_element(seen.ps.begin(), seen.ps.end()) / ev_);
+            worst = std::max(worst, x.ps / ev_);
+            worst_sample = std::max(worst_sample, *std::max_element(seen.ps.begin(), seen.ps.end()) / ev_);
+          }
+          if (over < 0) continue;
+          std::printf("{\"sweep_line\": \"%s\", \"sweep\": %u, \"pass\": %d, \"median_ns\": %.1f, \"fitted_ns\": %.1f, "
+                      "\"envelope_ns\": %.1f, \"largest_sample_over_envelope\": %.3f}\n",
+                      points[pi].name.c_str(), sweep, int(p), med / 1000, fit_v / 1000, env_v / 1000, sample_over);
+        }
     }
-    row.operation_ps = std::uint64_t(std::ceil(c3[0][2]));
-    std::printf("{\"row\": \"%s %s\", \"mode\": \"%s\", \"dispatch_ps\": [%llu, %llu, %llu], \"group_ps\": [%llu, %llu, "
-                "%llu], \"operation_ps\": %llu, \"points\": %zu, \"largest_measured_over_estimated\": %.3f, "
-                "\"underestimates\": %zu}\n",
-                gpu::className(cls), name(ev), mode.c_str(), (unsigned long long)row.dispatch_ps[0],
+    std::printf("{\"row\": \"%s %s\", \"dispatch_ps\": [%llu, %llu, %llu], \"group_ps\": [%llu, %llu, %llu], "
+                "\"operation_ps\": %llu, \"scan_ps\": %llu, \"headroom\": %.2f, \"largest_median_over_envelope\": %.3f, "
+                "\"largest_sample_over_envelope\": %.3f}\n",
+                gpu::className(cls), name(ev), (unsigned long long)row.dispatch_ps[0],
                 (unsigned long long)row.dispatch_ps[1], (unsigned long long)row.dispatch_ps[2],
                 (unsigned long long)row.group_ps[0], (unsigned long long)row.group_ps[1],
                 (unsigned long long)row.group_ps[2], (unsigned long long)row.operation_ps,
-                all.size(), worst, under);
+                (unsigned long long)row.scan_ps, kHeadroom, worst, worst_sample);
     std::fflush(stdout);
-    EXPECT_EQ(under, 0u) << name(ev) << ": " << under << " dispatches measured above their estimate";
-    EXPECT_LE(worst, 1.0);
+    EXPECT_LE(worst, 1.0 / kHeadroom + 1e-9) << name(ev) << ": a median over the envelope";
   }
 }
 

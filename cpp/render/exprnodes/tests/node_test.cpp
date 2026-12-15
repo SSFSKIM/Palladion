@@ -4,6 +4,9 @@
 #include <gtest/gtest.h>
 
 #include <bit>
+#include <set>
+
+#include <bit>
 #include <cstring>
 
 #include "fixtures.h"
@@ -292,6 +295,24 @@ TEST(ExprNode, ItsRefusalsAreByName) {
     const std::string e = refusal(x.d, x);
     EXPECT_NE(e.find("was not lowered when the package opened"), std::string::npos) << e;
   }
+  // leaf_steps 0 (a leaf block shorter than one step) and past abi.h's steps a dispatch: refused by name in sizes, not
+  // as a zero-sized product.
+  {
+    SurfaceCase c = orders[0];
+    ASSERT_GT(leaf_count_of(c), 0u);
+    c.leaves.clear();
+    World x({c});
+    const std::string e = refusal(x.d, x);
+    EXPECT_NE(e.find("leaf_steps is 0, outside 1 to 65535"), std::string::npos) << e;
+  }
+  {
+    SurfaceCase c = orders[0];
+    c.u = c.v = 2;
+    c.leaves = leaves_at(leaf_count_of(c), std::vector<float>(65536, 0.25f));
+    World x({c});
+    const std::string e = refusal(x.d, x);
+    EXPECT_NE(e.find("leaf_steps is 65536, outside 1 to 65535"), std::string::npos) << e;
+  }
   // A product past slot_bytes_limit.
   {
     const std::string e = refusal(w.d, w, 1, {{"slot_bytes_limit", 4096}});
@@ -356,6 +377,41 @@ TEST(ExprNode, TheLoweringReadsTheDeclaration) {
         EXPECT_TRUE(reported);
       }
     }
+  }
+}
+
+// Two draws equal but for the sign of a zero in the domain are two nodes (the graph hashes raw bits), each evaluated.
+TEST(ExprNode, DrawsDifferingOnlyInASignedZeroAreTwoNodes) {
+  SurfaceCase a = two_orders()[0];
+  a.domain = {0.0f, -1.0f, 0.0f, 1.0f};
+  SurfaceCase b = a;
+  b.domain[0] = -0.0f;
+  World w({a, b});
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+  FrameSetup f(*dev, tape_registry(), w.d, w.pkg, w.res);
+  ASSERT_TRUE(f.error.empty()) << f.error;
+  ASSERT_EQ(f.data->nodes().size(), 2u);
+  EXPECT_NE(std::bit_cast<std::uint32_t>(values_of(f.data->nodes()[0].params).domain[0]),
+            std::bit_cast<std::uint32_t>(values_of(f.data->nodes()[1].params).domain[0]));
+  const Products got = run_frame(f);
+  ASSERT_TRUE(got.error.empty()) << got.error;
+  EXPECT_EQ(f.data->counters().tape_evaluations, 2u);
+}
+
+// N3's guard over provisional figures: on apple_tile the plan lists the three expression passes as provisional, and
+// no compute pass of the frame without a Cost.
+TEST(ExprNode, ThePlanListsItsThreePassesAsProvisionalOnAppleTile) {
+  World w({two_orders()[0]});
+  for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel}) {
+    auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
+    FrameSetup f(*dev, ev == Evaluator::Tape ? tape_registry() : kernel_registry(w.pkg), w.d, w.pkg, w.res);
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    std::set<std::string> provisional;
+    for (const ProvisionalCost& c : f.plan->provisional_costs()) {
+      EXPECT_FALSE(c.no_cost) << c.implementation << " " << c.name;
+      if (!c.no_cost) provisional.insert(c.name);
+    }
+    EXPECT_EQ(provisional, (std::set<std::string>{"expr.evaluate", "expr.fixup", "expr.flags"}));
   }
 }
 

@@ -12,6 +12,7 @@
 #include "palladion/eval/testing/reference_exprs.h"
 #include "palladion/graph/registry.h"
 #include "palladion/render/exprnodes/cost.h"
+#include "palladion/render/expr/tape.h"
 #include "palladion/render/exprnodes/package.h"
 
 namespace palladion::render::exprnodes {
@@ -62,22 +63,30 @@ std::vector<Row> record() {
 TEST(ExprProvisional, TheTableBoundsTodaysRecordAndEveryFinestChunkFits) {
   const std::vector<Row> rows = record();
   ASSERT_GT(rows.size(), 100u) << "the record is missing";
-  std::map<std::string, std::pair<std::uint64_t, std::uint32_t>> ops;  // expr -> (operations, params)
+  struct Ops {
+    std::uint64_t n[2];  // by Evaluator: tape_operations, operations_of
+    std::uint32_t params;
+  };
+  std::map<std::string, Ops> ops;
   auto exprs = pt::reference_expressions();
   exprs.push_back(pt::epicycles(200));
   for (const auto& e : exprs) {
     std::string error;
     auto l = expr::lower(e.graph, e.outputs, e.params, error);
     ASSERT_TRUE(l) << e.id << ": " << error;
-    ops[e.id] = {operations_of(*l), e.params};
-    std::printf("{\"expr\": \"%s\", \"operations\": %llu}\n", e.id.c_str(), (unsigned long long)operations_of(*l));
+    auto t = expr::compile_tape(*l, error);
+    ASSERT_TRUE(t) << e.id << ": " << error;
+    ops[e.id] = {{tape_operations(t->words), operations_of(*l)}, e.params};
+    std::printf("{\"expr\": \"%s\", \"tape_operations\": %llu, \"kernel_operations\": %llu}\n", e.id.c_str(),
+                (unsigned long long)ops[e.id].n[0], (unsigned long long)ops[e.id].n[1]);
   }
   double worst[2] = {0, 0}, needed_op[2] = {0, 0};
   std::size_t checked = 0;
   for (const Row& r : rows) {
     const auto it = ops.find(r.expr);
     if (it == ops.end()) continue;  // expr_surface's own rows: its formula is the scene's (the E17-E20 rows cover it)
-    const auto [n, params] = it->second;
+    const std::uint64_t n = it->second.n[int(r.ev)];
+    const std::uint32_t params = it->second.params;
     std::uint32_t u = 64, v = 96;
     if (r.samples == 1048576) u = params == 2 ? 1024 : 1048576, v = params == 2 ? 1024 : 1;
     const StreamsLayout l = streams_layout(u, v, 1);
@@ -88,7 +97,8 @@ TEST(ExprProvisional, TheTableBoundsTodaysRecordAndEveryFinestChunkFits) {
       const std::uint64_t e = extent(p, l), dispatches = rects(p, l, 0, e).size();
       const std::uint64_t fixed = dispatches * c.dispatch_ps[int(p)], unit = c.group_ps[int(p)] * e;
       const std::uint64_t evals = p == Pass::Evaluate ? std::uint64_t(l.count) * n : 0;
-      const double est = double(fixed + unit) + double(c.operation_ps) * double(evals);
+      const std::uint64_t scans = p == Pass::Flags ? 64ull * l.seam_words * l.seam_words : 0;
+      const double est = double(fixed + unit) + double(c.operation_ps) * double(evals) + double(c.scan_ps) * double(scans);
       const double measured = r.ms[int(p)] * 1e9;
       const double ratio = measured / est;
       worst[int(r.ev)] = std::max(worst[int(r.ev)], ratio);

@@ -42,7 +42,8 @@ struct Surface {
   std::vector<std::uint32_t> tape;       // Tape: the tape's words (tape.h); empty with `tape_error`
   std::vector<std::uint32_t> constants;  // Kernel: the hoisted constants' f32 bits, in Lowered::constants order
   ir::Hash structure;                    // Lowered::structure
-  std::uint64_t operations = 0;          // operations a sample, loop trips included (the evaluate pass's cost)
+  std::uint64_t operations = 0;          // Kernel: operations a sample (operations_of), the evaluate pass's cost count
+  std::uint64_t tape_operations = 0;     // Tape: tape instructions a sample runs (tape_operations)
   std::string error;                     // the lowering refused it (then nothing above but the key is set)
   std::string tape_error;                // the tape compiler refused it (the Tape evaluator then refuses the node)
 };
@@ -66,9 +67,15 @@ class Package {
   std::vector<ir::Hash> structures_;
 };
 
-/// Operations a sample of a lowering: each scope's nodes times the trips of the loops around it (the evaluate pass's
-/// cost count).
+/// The Kernel evaluator's operations a sample of a lowering: each scope's nodes, plus a loop body's state moves and
+/// control, times the trips of the loops around it, plus one per loop entry; saturating (the evaluate pass's count).
 std::uint64_t operations_of(const expr::Lowered& l);
+/// The Tape evaluator's instructions a sample runs: every instruction of the tape (tape.h), a loop's body and LoopEnd
+/// once per trip; saturating, and UINT64_MAX for a malformed tape.
+std::uint64_t tape_operations(const std::vector<std::uint32_t>& words);
+/// Saturating arithmetic for work counts.
+std::uint64_t sat_add(std::uint64_t a, std::uint64_t b);
+std::uint64_t sat_mul(std::uint64_t a, std::uint64_t b);
 
 /// Every distinct (kernel, ordered outputs) of the kernel draws of `frames` with a non-empty grid, in first-use order:
 /// the package's surfaces, as its frames name them.

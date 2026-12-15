@@ -159,9 +159,10 @@ cpp/render/exprnodes/check.sh "$PALLADION_ARTIFACTS"'''
 timeout = 120
 
 # M3's timed sweep on the mini (apple_tile's rows; cost.cpp): the validated cover first, then, only if it passed, every
-# dispatch of the sweep's points timed on its own without validation and an upper envelope fitted over them (`sweep`);
-# `judge` runs the table's rows against the same points and fails on any underestimate (a fitted row is calibrated once
-# it passes). The mini alone.
+# dispatch of the sweep's points timed on its own without validation, two sweeps of a discarded warm-up and 7 repeats a
+# point, and an envelope fitted at or above every median plus 10% headroom (`sweep`); `judge` runs the table's rows
+# against the same points by N3's ruled form: medians judge and single samples print; it fails when a Calibrated row's
+# median is over its estimate, or any median is over the bound in force. The mini alone.
 [[job]]
 name = "n4-expr-sweep"
 hosts = ["mac"]
