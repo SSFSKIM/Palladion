@@ -133,8 +133,8 @@ DispatchJudgement judge_dispatches(const gpu::Device& device, std::string_view n
                 " warm-up and at least " + std::to_string(kTimingRepeats) + " judged)";
     return out;
   }
-  // Each dispatch matched across the executions by its key: every execution holds each key of the first judged one
-  // once, and no other.
+  // Each dispatch matched across the judged executions by its key: every one holds each key of the first judged one
+  // once, and no other. The warm-ups are discarded before matching (one may make what later executions reuse).
   const std::vector<DispatchTime>& first = executions[kTimingWarmups];
   std::map<DispatchKey, std::size_t> at;
   for (std::size_t i = 0; i < first.size(); ++i)
@@ -143,7 +143,7 @@ DispatchJudgement judge_dispatches(const gpu::Device& device, std::string_view n
       return out;
     }
   std::vector<std::vector<const DispatchTime*>> by(first.size());
-  for (std::size_t e = 0; e < executions.size(); ++e) {
+  for (std::size_t e = kTimingWarmups; e < executions.size(); ++e) {
     std::vector<bool> seen(first.size(), false);
     for (const DispatchTime& d : executions[e]) {
       const auto it = at.find(d.key);
@@ -154,7 +154,7 @@ DispatchJudgement judge_dispatches(const gpu::Device& device, std::string_view n
         return out;
       }
       seen[it->second] = true;
-      if (e >= kTimingWarmups) by[it->second].push_back(&d);
+      by[it->second].push_back(&d);
     }
     if (std::find(seen.begin(), seen.end(), false) != seen.end()) {
       out.error = n + ": execution " + std::to_string(e) + " lacks a dispatch execution " + std::to_string(kTimingWarmups) +
@@ -202,19 +202,21 @@ DispatchJudgement judge_dispatches(const gpu::Device& device, std::string_view n
     ++out.compared;
     std::vector<std::uint64_t> sorted = d.measured_ns;
     std::sort(sorted.begin(), sorted.end());
-    d.median_ns = sorted[sorted.size() / 2];
+    // The median in picoseconds: over an even count, the mean of the middle two (exact: their sum times 500).
+    const std::size_t mid = sorted.size() / 2;
+    d.median_ps = sorted.size() % 2 ? sorted[mid] * 1000 : (sorted[mid - 1] + sorted[mid]) * 500;
     d.min_ns = sorted.front();
     d.max_ns = sorted.back();
-    std::string line = where + ": median " + ns(double(*d.median_ns)) + " (min " + ns(double(*d.min_ns)) + ", max " +
+    std::string line = where + ": median " + ns(double(*d.median_ps) / 1000.0) + " (min " + ns(double(*d.min_ns)) + ", max " +
                        ns(double(*d.max_ns)) + ", " + std::to_string(judged_runs) + " executions)";
     if (d.estimate_ps)
       line += ", estimated " + ns(double(*d.estimate_ps) / 1000.0) + " (" + provenance_name(d.provenance) +
-              "), estimate/median " + ratio(double(*d.estimate_ps) / 1000.0, double(*d.median_ns));
+              "), estimate/median " + ratio(double(*d.estimate_ps), double(*d.median_ps));
     else
       line += ", no estimate";
     if (d.bound_ps) line += ", bound " + ns(double(d.bound_ps) / 1000.0);
-    const bool over_estimate = d.estimate_ps && above(*d.median_ns, *d.estimate_ps);
-    const bool over_bound = d.bound_ps && above(*d.median_ns, d.bound_ps);
+    const bool over_estimate = d.estimate_ps && *d.median_ps > *d.estimate_ps;
+    const bool over_bound = d.bound_ps && *d.median_ps > d.bound_ps;
     // A provisional figure's median above it is a calibration finding, printed; it fails nothing.
     if (over_estimate && d.provenance == Cost::Provenance::Provisional)
       out.calibration_findings.push_back(line + ": median above its provisional estimate");

@@ -106,7 +106,9 @@ struct DispatchVerdict {
   std::uint64_t bound_ps = 0;              // the bound in force for its plan; 0: none held
   std::vector<std::uint64_t> measured_ns;  // its answered intervals over the judged executions, in execution order
   std::size_t unanswered = 0;              // of the judged executions, those whose interval the device did not answer
-  std::optional<std::uint64_t> median_ns, min_ns, max_ns;  // over measured_ns, when every interval was answered
+  // Over measured_ns, when every interval was answered. The median in picoseconds: over an even count, the mean of
+  // the middle two.
+  std::optional<std::uint64_t> median_ps, min_ns, max_ns;
   bool over_envelope = false;  // a Calibrated Cost whose median exceeds its estimate: fails (a), judged
   bool over_bound = false;     // a median above the bound in force: fails (b), judged, whatever the provenance
 };
@@ -132,13 +134,13 @@ struct DispatchJudgement {
   std::vector<std::string> bound_failures;        // (b), judged only
   std::vector<std::string> samples_over;          // single samples above the estimate or the bound: printed
   std::vector<std::string> calibration_findings;  // Provisional medians above the estimate: printed
-  std::string error;  // fewer than kTimingWarmups + kTimingRepeats executions, or a key one execution lacks or repeats
+  std::string error;  // fewer than kTimingWarmups + kTimingRepeats executions, or a key one judged execution lacks or repeats
   bool failed() const { return !envelope_failures.empty() || !bound_failures.empty(); }
 };
 
 /// Judges each dispatch of a job executed at least kTimingWarmups + kTimingRepeats times: `executions[i]` is execution
-/// i's kept dispatches (every unit's dispatch_times(...).dispatches), each dispatch matched across them by its
-/// DispatchKey. The warm-ups are discarded. Whether to judge is read from the device itself (Device::validationState,
+/// i's kept dispatches (every unit's dispatch_times(...).dispatches), each dispatch matched across the judged ones by its
+/// DispatchKey. The warm-ups are discarded before matching. Whether to judge is read from the device itself (Device::validationState,
 /// never a flag of the caller's).
 DispatchJudgement judge_dispatches(const gpu::Device& device, std::string_view name,
                                    std::span<const std::vector<DispatchTime>> executions);

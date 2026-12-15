@@ -139,6 +139,41 @@ TEST(DispatchTiming, ACalibratedMedianAboveItsEstimateFails) {
   EXPECT_FALSE(at.failed()) << (at.envelope_failures.empty() ? "" : at.envelope_failures[0]);
 }
 
+// Over an even number of judged executions the median is the mean of the two middle intervals, compared in picoseconds:
+// four at 2 ns and four at 3 ns have a median of 2.5 ns, which a Calibrated estimate of 2,500 ps holds and 2,499 does not.
+TEST(DispatchTiming, AnEvenCountsMedianIsTheMeanOfItsMiddleTwo) {
+  Device d;
+  const std::vector<std::uint64_t> ns = {100, 3, 2, 3, 2, 3, 2, 3, 2};
+  const DispatchJudgement at = judge_dispatches(d.device(), "at", series(ns, 2'500, kCalibrated));
+  EXPECT_EQ(at.error, "");
+  EXPECT_FALSE(at.failed()) << (at.envelope_failures.empty() ? "" : at.envelope_failures[0]);
+  ASSERT_EQ(at.dispatches.size(), 1u);
+  EXPECT_EQ(at.dispatches[0].median_ps, std::optional<std::uint64_t>(2'500));
+  const DispatchJudgement under = judge_dispatches(d.device(), "under", series(ns, 2'499, kCalibrated));
+  EXPECT_EQ(under.envelope_failures.size(), 1u);
+  EXPECT_FALSE(judge_dispatches(d.device(), "bound", series(ns, 0, kCalibrated, 2'500)).failed());
+  EXPECT_TRUE(judge_dispatches(d.device(), "bound", series(ns, 0, kCalibrated, 2'499)).failed());
+}
+
+// The warm-up is discarded before matching: a dispatch only the warm-up made (a shared product made once), or one it
+// lacks, is no error when the judged executions agree.
+TEST(DispatchTiming, TheWarmUpsKeysAreNotMatched) {
+  Device d;
+  std::vector<std::vector<DispatchTime>> extra = series({9, 2, 2, 2, 2, 2, 2, 2}, 3'000, kCalibrated);
+  DispatchTime once = extra[0][0];
+  once.key.node = 7;
+  once.label = "t.shared#7.main";
+  extra[0].push_back(once);
+  const DispatchJudgement j = judge_dispatches(d.device(), "extra", extra);
+  EXPECT_EQ(j.error, "");
+  ASSERT_EQ(j.dispatches.size(), 1u);
+  EXPECT_EQ(j.dispatches[0].label, "t.one#1.main");
+  EXPECT_FALSE(j.failed());
+  std::vector<std::vector<DispatchTime>> lacking = series({9, 2, 2, 2, 2, 2, 2, 2}, 3'000, kCalibrated);
+  lacking[0].clear();
+  EXPECT_EQ(judge_dispatches(d.device(), "lacking", lacking).error, "");
+}
+
 // A Provisional Cost whose median exceeds its estimate is a calibration finding, printed with its provenance; it fails
 // nothing.
 TEST(DispatchTiming, AProvisionalMedianAboveItsEstimateIsPrintedAndPasses) {
@@ -177,7 +212,7 @@ TEST(DispatchTiming, ASingleHighSampleIsPrintedAndPasses) {
   EXPECT_EQ(j.error, "");
   EXPECT_FALSE(j.failed());
   ASSERT_EQ(j.dispatches.size(), 1u);
-  EXPECT_EQ(j.dispatches[0].median_ns, std::optional<std::uint64_t>(2));
+  EXPECT_EQ(j.dispatches[0].median_ps, std::optional<std::uint64_t>(2'000));
   EXPECT_EQ(j.dispatches[0].min_ns, std::optional<std::uint64_t>(2));
   EXPECT_EQ(j.dispatches[0].max_ns, std::optional<std::uint64_t>(9));
   ASSERT_EQ(j.samples_over.size(), 1u);
