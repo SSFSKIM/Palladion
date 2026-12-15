@@ -767,7 +767,14 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   auto inst = instantiate(ctx);
   ASSERT_TRUE(inst.instance) << inst.error;
   ASSERT_EQ(inst.instance->units.size(), 1u);
-  auto a = d.admit(d.frameBudget(), inst.instance->units.front().reservation);
+  const auto& need = inst.instance->units.front().reservation;
+  if (cycle.capacity_only) {
+    const auto pool = tk::framePool(d);
+    std::cout << "admission scratch=" << need.scratch << " pool=" << pool.bytes << " idle=" << pool.idleBytes
+              << " live=" << d.frameBudget().used() << " limit=" << pool.limit << std::endl;
+    ASSERT_EQ(d.frameBudget().used(), 0u);
+  }
+  auto a = cycle.capacity_only ? testing::serial_admit(d, need) : d.admit(d.frameBudget(), need);
   ASSERT_TRUE(a.frame) << a.what;
   result = {};
   result.initial_bytes = inst.instance->units.front().reservation.total();
@@ -844,6 +851,15 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     ASSERT_NO_FATAL_FAILURE(replay(ctx, inst, a.frame, out, cycle, result, id_segment));
   }
   a.frame->release();
+  if (cycle.capacity_only) {
+    // Isolate this arm's scratch and retry-growth chunks from the next
+    // arm. The 4K job owns reclaim and never reports a delivery rate.
+    ASSERT_EQ(d.frameBudget().used(), 0u);
+    const auto pool = tk::framePool(d);
+    ASSERT_TRUE(d.reclaim());
+    std::cout << "released pool=" << pool.bytes << " idle=" << pool.idleBytes
+              << " idle_after_trim=" << tk::framePool(d).idleBytes << "\n";
+  }
   if (cycle.fail != UINT32_MAX) ASSERT_EQ(result.attempts, 2u) << "one-node pool did not overflow";
   if (cycle.previous) {
     ASSERT_EQ(result.fitted, (1u << steps) - 1);
@@ -1266,6 +1282,7 @@ void validated(Control check, bool intervals = false) {
 #endif
   auto options = tk::options();
   options.submissionTiming = intervals;
+  if (check == check_capacity) options.reclaimThread = false;
   PLD_GPU_OPEN(d, options);
   ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
   ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);

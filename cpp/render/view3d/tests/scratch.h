@@ -11,6 +11,16 @@
 
 namespace palladion::render::view3d::testing {
 
+inline gpu::Admission serial_admit(gpu::Device& d, const gpu::Reservation& r) {
+  // This untimed serial probe has no concurrent admissions or outstanding
+  // frames. A different size class can leave incompatible idle chunks in
+  // the pool. One pressure reclaim is enough here; never spin on Never.
+  auto& budget = d.frameBudget();
+  auto a = d.admit(budget, r);
+  if (a.frame || a.never || budget.used() || !d.reclaim()) return a;
+  return d.admit(budget, r);
+}
+
 // Same binary, same allocator, same passes. Remove only the view's
 // lifetime declarations in a fresh registry for the trace control.
 inline void register_undeclared(graph::Registry& r) {

@@ -702,6 +702,30 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split, bo
       << "Vulkan should not allocate a separate discarded extent for each view";
 }
 
+TEST(View3dRecord, SerialCapacityAdmitsAfterIdleScratchChangesClass) {
+  // An idle chunk that is too small to reuse but small enough to
+  // survive an ordinary idle trim. No other frame will make room.
+  constexpr std::uint64_t mib = 1u << 20;
+  gpu::DeviceOptions options;
+  options.budgets.frame = 18 * mib;
+  options.reclaimThread = false;
+  auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::AppleTile, options);
+  ASSERT_TRUE(trace);
+  auto& d = trace->device();
+  auto& budget = d.frameBudget();
+  auto old = d.admit(budget, {.scratch = 10 * mib});
+  ASSERT_TRUE(old.frame);
+  old.frame->release();
+  ASSERT_EQ(budget.used(), 0u);
+  auto next = testing::serial_admit(d, {.scratch = 12 * mib});
+  ASSERT_TRUE(next.frame) << next.what;
+  EXPECT_EQ(next.frame->reserved(), 12 * mib);
+  next.frame->release();
+  EXPECT_TRUE(testing::serial_admit(d, {.scratch = 19 * mib}).never);
+  EXPECT_EQ(budget.used(), 0u);
+  EXPECT_EQ(d.errorCount(), 0u);
+}
+
 enum class Schedule { Default, Tight, Large };
 struct Cut {
   bool recycle = false;
