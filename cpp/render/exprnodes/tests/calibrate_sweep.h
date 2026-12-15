@@ -1,0 +1,111 @@
+// engine.expr_surface's stamp-free calibration sweep (C12 N4 M3, D21; N3's calibrate.h): the points are runs of one pass
+// template's consecutive chunks, bracketed once per template (InstanceContext::time_each_pass) beside the unit's empty
+// bracket, with every record call's dispatches counted, each measured over kTimingWarmups + kTimingRepeats executions;
+// the rows are N3's calibrate_cost per evaluator and pass. Shared by the GPU harness (check_gpu_test.cpp, Check.
+// CalibrateStampFree under PLD_EXPRNODES_SWEEP=calibrate) and the trace-device design test (calibrate_test.cpp), which
+// runs the same design through the same column path with synthetic times.
+//
+// The design. Every point is a growing shape: K chunks of fixed content (K in kSweepK), the frame sized K chunks, so its
+// intercept at K -> 0 reads the bracket constant. The chunks are set by a fixture row of one microsecond a unit on
+// every pass and dispatch_ns at the chunk's units in microseconds, so each chunk holds exactly its units.
+//  - rows (the evaluate pass): one step of a 64 x (K k) grid, chunks of k rows (k groups, one dispatch each), over the
+//    surfaces of kRowsSurfaces (sqrt edge, S5 E09, S5 E15, epicycles 200: the corpus's range of operations) and
+//    k in {2, 8, the largest power of two to 256 within the cap}. Its columns K [1, k, 64 k ops, ops] vary the fixed,
+//    unit, sample-operation and depth terms independently across surfaces and k. Its K = 1 runs record one dispatch:
+//    the single check's points.
+//  - steps (the fix-up and flags passes): K steps of one grid of the time-dependent sqrt edge, chunks of one step (its
+//    main and seam groups: two dispatches, main and seam, each chunk), over grids 64 x 2, 64 x 8, 64 x 32 and 2 x 1,024
+//    to 2 x 8,192 (seam words 2 to 129). Its columns vary the unit term against the fixed term, and the seam scan
+//    against both. No chunk of these passes records one dispatch (every grid has seam words), so their rows stay
+//    Provisional as whole rows by N3's single check; the K = 1 runs are whole one-chunk runs, the points N3's
+//    whole-chunk form of the single check reads once it lands.
+// The cap: no chunk of any pass of a run is over 6 ms by the table's single figure (single_ps), else the run is dropped
+// by name in the manifest.
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "palladion/graph/check/calibrate.h"
+#include "palladion/render/exprnodes/cost.h"
+#include "world.h"
+
+namespace palladion::render::exprnodes::test {
+
+inline constexpr std::uint32_t kSweepK[] = {1, 2, 4, 8};
+inline constexpr std::uint64_t kChunkCapPs = 6'000'000'000ull;  // 6 ms a chunk by the table's single figure
+/// The reason the fix-up and flags rows stay Provisional, printed beside each (the coordinator's words).
+inline constexpr char kNoOneDispatch[] = "no one-dispatch chunk exists for this pass; every grid has seam words";
+
+const char* evaluator_name(Evaluator ev);
+const char* pass_name(Pass p);
+
+/// One execution of `f`'s frame with N3's per-pass brackets, the empty bracket and every record call's dispatches
+/// counted: each unit's run_times at RunGranularity::Pass, bracketing engine.expr_surface's works alone.
+graph::check::RunExecution execute_runs(FrameSetup& f, const std::string& name);
+
+/// One evaluator's package and registry (the fixture row of one microsecond a unit).
+struct CalSet {
+  Evaluator ev = Evaluator::Tape;
+  std::shared_ptr<Resources> res;
+  std::shared_ptr<const Package> pkg;
+  std::shared_ptr<const graph::RegistrySnapshot> reg;
+  std::shared_ptr<const graph::Pipelines> warmed;
+};
+
+/// One run of the design: a frame, its chunking, and the templates it is a point of.
+struct CalRun {
+  std::string name;   // printed: evaluator, design, surface, grid, K
+  std::size_t set = 0;
+  bool rows = false;  // the rows design (evaluate); else steps (fix-up and flags)
+  std::string surface;
+  std::uint32_t u = 0, v = 0, steps = 1, k = 0, K = 1;
+  std::uint64_t ops = 0;          // the evaluator's operations a sample
+  std::uint64_t dispatch_ns = 0;  // the chunk's units, in microseconds
+  StreamsLayout l;
+  std::shared_ptr<const scene::FrameDescription> frame;
+  /// The templates it is a point of, each with its shape name (the same across K).
+  std::vector<std::pair<Pass, std::string>> points;
+};
+
+struct CalDesign {
+  std::vector<CalSet> sets;
+  std::vector<CalRun> runs;
+  std::vector<std::string> manifest;  // a line per shape: its K values, and what was dropped and why
+  std::string error;
+};
+
+/// The design on `dev` for `evaluators`; the cap is read from the table's rows for the device's class.
+CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& evaluators);
+
+/// One execution of a run (the caller's: the GPU's own, or the trace device's with synthetic times).
+using ExecuteRun = std::function<graph::check::RunExecution(const CalRun&)>;
+/// FrameSetup of a run and execute_runs over it.
+graph::check::RunExecution execute_run(gpu::Device& dev, const CalDesign& d, const CalRun& r);
+
+struct CalPoint {
+  Evaluator ev = Evaluator::Tape;
+  Pass pass = Pass::Evaluate;
+  std::string run;  // CalRun::name
+  graph::check::SweepPoint point;
+};
+
+/// Every run's points over `passes` passes of the sweep (interleaved: each pass runs every run), each run's executions
+/// shared by its templates' points. Prints a line per point.
+std::vector<CalPoint> measure_design(const gpu::Device& dev, const CalDesign& d, std::uint32_t passes,
+                                     const ExecuteRun& execute);
+
+struct CalFit {
+  Evaluator ev = Evaluator::Tape;
+  Pass pass = Pass::Evaluate;
+  std::vector<std::string> terms;
+  graph::check::CostCalibration c;
+};
+
+/// N3's calibrate_cost per evaluator and pass over `points`; prints each fit's lines, its row and its provenance, and
+/// beside the fix-up and flags rows kNoOneDispatch.
+std::vector<CalFit> fit_design(const std::vector<CalPoint>& points, gpu::DeviceClass cls, const std::string& run_id);
+
+}  // namespace palladion::render::exprnodes::test

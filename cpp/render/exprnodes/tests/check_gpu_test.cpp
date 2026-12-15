@@ -35,6 +35,7 @@
 #include <set>
 #include <sstream>
 
+#include "calibrate_sweep.h"
 #include "fixtures.h"
 #include "palladion/graph/check/dispatch_timing.h"
 #include "palladion/gpu/testkit.h"
@@ -735,6 +736,7 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
   const char* m = std::getenv("PLD_EXPRNODES_SWEEP");
   if (!m || !*m) GTEST_SKIP() << "the timed sweep runs only under PLD_EXPRNODES_SWEEP=fit or judge";
   const std::string mode = m;
+  if (mode == "calibrate") GTEST_SKIP() << "the stamp-free calibration is CalibrateStampFree's";
   ASSERT_TRUE(mode == "fit" || mode == "judge") << mode;
   ASSERT_TRUE(dev_->facts().timestamps) << "the sweep needs a device that reports timestamps";
   const bool fit = mode == "fit";
@@ -964,11 +966,27 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
   // executions[sweep][point][run]: the node's dispatches as each execution measured them.
   std::vector<std::vector<std::vector<std::vector<check::DispatchTime>>>> executions(
       kSweeps, std::vector<std::vector<std::vector<check::DispatchTime>>>(points.size()));
+  // runs[sweep][point][run]: judge's (a), each execution's per-pass brackets (every unit's runs, the empty ones with
+  // them), from an execution of its own beside the per-dispatch one.
+  std::vector<std::vector<std::vector<std::vector<check::RunTime>>>> runs(
+      kSweeps, std::vector<std::vector<std::vector<check::RunTime>>>(points.size()));
   std::size_t unanswered = 0;
   for (unsigned sweep = 0; sweep < kSweeps; ++sweep)
     for (unsigned run = 0; run < kRuns; ++run)
       for (std::size_t pi = 0; pi < points.size(); ++pi) {
         const Point& pt = points[pi];
+        if (!fit) {
+          FrameSetup g(*dev_, pt.reg, pt.frame, pt.pkg, *pt.res, pt.steps, Answer::Keep, pt.warmed,
+                       {{"dispatch_ns", pt.dispatch_ns}});
+          ASSERT_TRUE(g.error.empty()) << pt.name << ": " << g.error;
+          const check::RunExecution x = execute_runs(g, pt.name);
+          EXPECT_EQ(x.error, "") << pt.name;
+          runs[sweep][pi].emplace_back();
+          for (const check::RunTimes& u : x.units) {
+            EXPECT_EQ(u.error, "") << pt.name;
+            runs[sweep][pi].back().insert(runs[sweep][pi].back().end(), u.runs.begin(), u.runs.end());
+          }
+        }
         FrameSetup f(*dev_, pt.reg, pt.frame, pt.pkg, *pt.res, pt.steps, Answer::Keep, pt.warmed,
                      {{"dispatch_ns", pt.dispatch_ns}});
         ASSERT_TRUE(f.error.empty()) << pt.name << ": " << f.error;
@@ -1075,29 +1093,46 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
   std::fflush(stdout);
 
   if (!fit) {
-    // N3's judgement (graph::check::judge_dispatches), per sweep and point, over every record call: (a) its interval against its totals estimate, Calibrated only; (b) its
-    // interval against the one-dispatch bound. No per-dispatch intervals are passed: a call of n > 1 dispatches over
-    // the bound fails by name under N3's rule until N3's per-dispatch stamps inside a record call exist.
-    std::size_t judged = 0, envelope = 0, bound = 0, findings = 0, errors = 0;
+    // N3's judgement, per sweep and point. (b), graph::check::judge_dispatches, over every record call bracketed on its
+    // own: its median against the one-dispatch bound. No per-dispatch intervals are passed: a call of n > 1 dispatches
+    // over the bound fails by name under N3's rule. (a), graph::check::judge_runs, stamp-free: each pass template's
+    // run, bracketed once, its median less the empty bracket against the sum of its chunks' estimates; a Calibrated run
+    // with no calibrated bracket constant gets no verdict, by name, and a Provisional one over its sum is a finding.
+    std::size_t judged = 0, bound = 0, findings = 0, errors = 0, runs_judged = 0, envelope = 0, run_findings = 0,
+                no_verdicts = 0;
     for (unsigned sweep = 0; sweep < kSweeps; ++sweep)
       for (std::size_t pi = 0; pi < points.size(); ++pi) {
         const check::DispatchJudgement j = check::judge_dispatches(*dev_, points[pi].name, executions[sweep][pi]);
         EXPECT_EQ(j.error, "") << points[pi].name << " sweep " << sweep;
         EXPECT_TRUE(j.judged || !eligible) << points[pi].name << ": " << (j.lines.empty() ? "" : j.lines[0]);
         EXPECT_EQ(j.unanswered, 0u) << points[pi].name << " sweep " << sweep;
-        judged += j.compared, envelope += j.envelope_failures.size(), bound += j.bound_failures.size();
+        judged += j.compared, bound += j.bound_failures.size();
         findings += j.calibration_findings.size(), errors += !j.error.empty();
-        for (const auto& l : j.envelope_failures) std::printf("%s\n", l.c_str());
         for (const auto& l : j.bound_failures) std::printf("%s\n", l.c_str());
         for (const auto& l : j.calibration_findings) std::printf("%s\n", l.c_str());
+        const check::RunJudgement r =
+            check::judge_runs(*dev_, points[pi].name, runs[sweep][pi], check::RunGranularity::Pass, {});
+        EXPECT_EQ(r.error, "") << points[pi].name << " sweep " << sweep;
+        EXPECT_EQ(r.unanswered, 0u) << points[pi].name << " sweep " << sweep;
+        EXPECT_EQ(r.runs.size(), 3u) << points[pi].name << ": one run a pass template";
+        runs_judged += r.compared, envelope += r.envelope_failures.size();
+        run_findings += r.calibration_findings.size(), no_verdicts += r.no_verdicts.size(), errors += !r.error.empty();
+        for (const auto& l : r.lines) std::printf("%s\n", l.c_str());
+        for (const auto& l : r.envelope_failures) std::printf("%s\n", l.c_str());
+        for (const auto& l : r.calibration_findings) std::printf("%s\n", l.c_str());
+        for (const auto& l : r.no_verdicts) std::printf("%s\n", l.c_str());
         if (!eligible) continue;
         EXPECT_FALSE(j.failed()) << points[pi].name << " sweep " << sweep;
+        EXPECT_FALSE(r.failed()) << points[pi].name << " sweep " << sweep;
       }
-    std::printf("{\"judge\": \"%s\", \"eligible\": %s, \"judged\": %zu, \"envelope_failures\": %zu, "
-                "\"bound_failures\": %zu, \"calibration_findings\": %zu, \"errors\": %zu}\n",
-                gpu::className(cls), eligible ? "true" : "false", judged, envelope, bound, findings, errors);
+    std::printf("{\"judge\": \"%s\", \"eligible\": %s, \"judged\": %zu, \"bound_failures\": %zu, "
+                "\"calibration_findings\": %zu, \"runs_judged\": %zu, \"envelope_failures\": %zu, "
+                "\"run_findings\": %zu, \"no_verdicts\": %zu, \"errors\": %zu}\n",
+                gpu::className(cls), eligible ? "true" : "false", judged, bound, findings, runs_judged, envelope,
+                run_findings, no_verdicts, errors);
     std::fflush(stdout);
     EXPECT_GT(judged, 0u);
+    EXPECT_GT(runs_judged, 0u);
     return;
   }
 
@@ -1157,6 +1192,47 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
     std::fflush(stdout);
     EXPECT_LE(worst, 1.0 / kHeadroom + 1e-9) << name(ev) << ": a median over the envelope";
   }
+}
+
+// ---- The stamp-free calibration (PLD_EXPRNODES_SWEEP=calibrate; check.sh's `calibrate` mode, unvalidated, after the
+// validated cover). calibrate_sweep.h holds the design: growing shapes only, rows for the evaluate pass and steps for
+// fix-up and flags, two passes over the sweep, each run's 8 executions (a warm-up discarded, 7 judged) shared by its
+// templates' points. N3's calibrate_cost fits each evaluator's and pass's row; the lines carry every point, fit and
+// row, for the coordinator's read, and nothing is written to cost.cpp from here. PLD_EXPRNODES_RUN_ID names the run.
+TEST_F(Check, CalibrateStampFree) {
+  const char* m = std::getenv("PLD_EXPRNODES_SWEEP");
+  if (!m || std::string(m) != "calibrate") GTEST_SKIP() << "the calibration runs only under PLD_EXPRNODES_SWEEP=calibrate";
+  ASSERT_TRUE(dev_->facts().timestamps) << "the calibration needs a device that reports timestamps";
+  const gpu::DeviceClass cls = dev_->deviceClass();
+  const std::string executor = tk::executor();
+  const bool eligible = executor == "metal" && cls == gpu::DeviceClass::AppleTile && !dev_->validationState().on();
+  if (!eligible)
+    ASSERT_EQ(executor.rfind("trace", 0), 0u)
+        << "the calibration runs on metal, apple_tile, without validation (executor " << executor << ", validation "
+        << dev_->validationState().on() << "); a trace device runs it as a diagnostic";
+  const char* id = std::getenv("PLD_EXPRNODES_RUN_ID");
+  const std::string run_id = id && *id ? id : "unnamed";
+  std::printf("calibrate-expr device class=%s executor=%s eligible=%d run=%s\n", gpu::className(cls), executor.c_str(),
+              eligible ? 1 : 0, run_id.c_str());
+  const CalDesign d = calibration_design(*dev_, evaluators());
+  ASSERT_EQ(d.error, "");
+  for (const std::string& l : d.manifest) std::printf("%s\n", l.c_str());
+  std::printf("calibrate-expr runs=%zu\n", d.runs.size());
+  std::fflush(stdout);
+  const std::vector<CalPoint> points =
+      measure_design(*dev_, d, 2, [&](const CalRun& r) { return execute_run(*dev_, d, r); });
+  std::size_t refused = 0;
+  for (const CalPoint& p : points) refused += !p.point.refusal.empty();
+  EXPECT_EQ(refused, 0u) << "points not measured (their lines name why)";
+  const std::vector<CalFit> fits = fit_design(points, cls, run_id);
+  EXPECT_EQ(fits.size(), 3 * evaluators().size());
+  for (const CalFit& f : fits) {
+    if (!eligible) continue;  // a trace device's points are ineligible: calibrate_cost refuses them by name
+    EXPECT_FALSE(f.c.refused) << evaluator_name(f.ev) << " " << pass_name(f.pass) << ": " << f.c.refusal;
+    for (const auto& t : f.c.fit)
+      EXPECT_TRUE(t.fitted) << evaluator_name(f.ev) << " " << pass_name(f.pass) << ": term " << t.name << " " << t.note;
+  }
+  std::printf("calibrate-expr done points=%zu refused=%zu eligible=%d\n", points.size(), refused, eligible ? 1 : 0);
 }
 
 }  // namespace

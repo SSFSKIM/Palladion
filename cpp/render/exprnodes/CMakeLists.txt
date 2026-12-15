@@ -22,9 +22,9 @@ set(PLD_OVERLAY2D_PRODUCTION "${PLD_OVERLAY2D_PRODUCTION};pld_exprnodes;pld_expr
 # fragment, sizes, CPU work, pushed blocks and declared uses, the cut, the generated modules and kernels.
 pld_test(pld_exprnodes_test
   SOURCES tests/layout_test.cpp tests/kind_test.cpp tests/cost_test.cpp tests/kernels_test.cpp tests/node_test.cpp
-          tests/provisional_test.cpp tests/loops_test.cpp
+          tests/provisional_test.cpp tests/loops_test.cpp tests/calibrate_test.cpp tests/calibrate_sweep.cpp
   DEPS pld_exprnodes pld_exprnodes_shaders pld_exprnodes_control_shaders pld_render_expr_gpu pld_gpu_trace
-       pld_gpu_testkit pld_eval_testing pld_motion_composite)
+       pld_gpu_testkit pld_eval_testing pld_motion_composite pld_graph_dispatch_timing pld_graph_calibrate)
 target_include_directories(pld_exprnodes_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests"
                                                       "${CMAKE_SOURCE_DIR}/cpp/render/expr/src")
 target_compile_definitions(pld_exprnodes_test PRIVATE "PLD_SPIRV_VAL=\"${PLD_SPIRV_VAL}\""
@@ -32,9 +32,10 @@ target_compile_definitions(pld_exprnodes_test PRIVATE "PLD_SPIRV_VAL=\"${PLD_SPI
 
 # The identity harness (D19, D21's forced cut, the negative controls): a GPU executable run through
 # cpp/gpu/testkit/run_battery.sh by the n4-2d job, never a host-default ctest. It alone links today's Prepass (cpp/rhi).
-add_executable(pld-exprnodes-check tests/check_gpu_test.cpp)
+add_executable(pld-exprnodes-check tests/check_gpu_test.cpp tests/calibrate_sweep.cpp)
 target_compile_options(pld-exprnodes-check PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 target_include_directories(pld-exprnodes-check PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 target_link_libraries(pld-exprnodes-check PRIVATE pld_exprnodes pld_exprnodes_control_shaders pld_render_expr_gpu
-  pld_gpu_testkit pld_eval_testing pld_motion_composite pld_graph_dispatch_timing GTest::gtest_main pld_gpu_test_guard)
+  pld_gpu_testkit pld_eval_testing pld_motion_composite pld_graph_dispatch_timing pld_graph_calibrate GTest::gtest_main
+  pld_gpu_test_guard)
 set_target_properties(pld-exprnodes-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

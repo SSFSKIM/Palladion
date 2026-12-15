@@ -1,0 +1,339 @@
+// The stamp-free calibration sweep's design, execution and fit (calibrate_sweep.h).
+#include "calibrate_sweep.h"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <set>
+
+#include "fixtures.h"
+#include "palladion/render/exprnodes/package.h"
+
+namespace palladion::render::exprnodes::test {
+
+namespace check = graph::check;
+
+const char* evaluator_name(Evaluator ev) { return ev == Evaluator::Tape ? "tape" : "kernel"; }
+
+const char* pass_name(Pass p) { return p == Pass::Evaluate ? "evaluate" : p == Pass::Fixup ? "fixup" : "flags"; }
+
+namespace {
+
+std::string joined(const std::vector<std::uint64_t>& v) {
+  std::string s;
+  for (std::uint64_t x : v) s += (s.empty() ? "" : ",") + std::to_string(x);
+  return s;
+}
+
+bool ours(const std::string& implementation) {
+  return implementation == kTapeImplementation || implementation == kKernelImplementation;
+}
+
+constexpr const char* kRowsSurfaces[] = {"sqrt edge", "S5 E09", "S5 E15", "epicycles 200 (a loop)"};
+constexpr std::pair<std::uint32_t, std::uint32_t> kStepsGrids[] = {{64, 2},    {64, 8},    {64, 32},
+                                                                   {2, 1024}, {2, 4096}, {2, 8192}};
+constexpr char kStepsSurface[] = "sqrt edge";
+
+}  // namespace
+
+check::RunExecution execute_runs(FrameSetup& f, const std::string& name) {
+  check::RunExecution x;
+  f.ic.time_each_pass = true;
+  f.ic.empty_bracket = true;
+  f.ic.bracket_only = [](const graph::Work& w) { return ours(w.implementation); };
+  f.ic.count_dispatches = true;
+  // Told from the recording threads, possibly at once for distinct passes.
+  auto counts = std::make_shared<std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t>>();
+  auto lock = std::make_shared<std::mutex>();
+  f.ic.recorded_dispatches = [counts, lock](std::uint32_t unit, std::uint32_t pass, std::uint64_t n) {
+    std::lock_guard<std::mutex> g(*lock);
+    (*counts)[{unit, pass}] = std::uint32_t(n);
+  };
+  const Products got = run_frame(f, [&](const graph::Instance& in, std::uint32_t ui, const gpu::Recording& rec) {
+    std::vector<std::uint32_t> recorded(in.units[ui].passes.size(), 0);
+    {
+      std::lock_guard<std::mutex> g(*lock);
+      for (const auto& [key, n] : *counts)
+        if (key.first == ui && key.second < recorded.size()) recorded[key.second] = n;
+    }
+    x.units.push_back(check::run_times(f.device, in, ui, rec, name, check::RunGranularity::Pass, &recorded));
+  });
+  if (!got.error.empty()) x.error = got.error;
+  return x;
+}
+
+CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& evaluators) {
+  CalDesign d;
+  struct Pick {
+    SurfaceCase c;
+    std::uint32_t lc = 0;
+  };
+  std::map<std::string, Pick> picks;
+  for (SurfaceCase& c : corpus_cases()) {
+    bool wanted = c.name == kStepsSurface;
+    for (const char* n : kRowsSurfaces) wanted = wanted || c.name == n;
+    if (!wanted) continue;
+    const std::uint32_t lc = leaf_count_of(c);
+    const std::string n = c.name;
+    picks[n] = {std::move(c), lc};
+  }
+  for (const char* n : kRowsSurfaces)
+    if (!picks.count(n)) d.error += std::string("the design's surface ") + n + " is not in the corpus; ";
+  if (picks.count(kStepsSurface) && picks[kStepsSurface].lc == 0)
+    d.error += std::string("the steps design's surface ") + kStepsSurface + " holds no leaf: its steps are one; ";
+  if (!d.error.empty()) return d;
+
+  Coefficients unit_fixture;
+  unit_fixture.name = "calibrate: one microsecond a unit";
+  for (int p = 0; p < 3; ++p) unit_fixture.group_ps[p] = 1'000'000;
+  Options o;
+  o.coefficients = unit_fixture;
+
+  for (Evaluator ev : evaluators) {
+    CalSet set;
+    set.ev = ev;
+    set.res = std::make_shared<Resources>();
+    const Coefficients table = coefficients(dev.deviceClass(), ev);
+    // A candidate run: its frame's case, steps, layout and chunk units; the cap checked on every pass's chunk.
+    struct Candidate {
+      CalRun run;
+      SurfaceCase c;
+    };
+    std::vector<Candidate> made;
+    const auto chunks_fit = [&](const StreamsLayout& l, std::uint64_t ops, std::uint64_t units, std::string* why) {
+      const auto counts = counts_of(l, ops);
+      for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
+        const std::uint64_t e = std::min(units, extent(p, l));
+        const std::uint64_t s = single_ps(p, table, counts, l, e);
+        if (s > kChunkCapPs) {
+          *why = std::string(pass_name(p)) + "'s chunk of " + std::to_string(e) + " units is " +
+                 std::to_string(double(s) / 1e9) + " ms by the table";
+          return false;
+        }
+      }
+      return true;
+    };
+    // The surface's operations a sample under `ev`, from a one-off package of it.
+    const auto operations = [&](const SurfaceCase& c, std::uint32_t lc) -> std::optional<std::uint64_t> {
+      Resources r;
+      auto f = frame_of({kernel_draw(c, r, lc)}, steps_of(c));
+      auto pkg = Package::open(r.fn(), surfaces_of(std::vector{f}));
+      if (!pkg) return std::nullopt;
+      const Surface* s = pkg->find(f->scene3->draws[0].kernel.kernel, outputs_hash(f->scene3->draws[0].kernel.outputs));
+      if (!s || !s->error.empty()) return std::nullopt;
+      return ev == Evaluator::Tape ? s->tape_operations : s->operations;
+    };
+    // rows: one step of 64 x (K k), chunks of k rows.
+    for (const char* n : kRowsSurfaces) {
+      const Pick& pk = picks[n];
+      const auto ops = operations(pk.c, pk.lc);
+      if (!ops) {
+        d.error += std::string(n) + ": no package; ";
+        continue;
+      }
+      std::vector<std::uint32_t> feasible;
+      std::string dropped;
+      for (std::uint32_t k = 1; k <= 256; k *= 2) {
+        bool all = true;
+        for (std::uint32_t K : kSweepK) {
+          std::string why;
+          if (!chunks_fit(streams_layout(64, K * k, 1), *ops, k, &why)) {
+            dropped += "k " + std::to_string(k) + " K " + std::to_string(K) + ": " + why + "; ";
+            all = false;
+            break;
+          }
+        }
+        if (all) feasible.push_back(k);
+      }
+      std::set<std::uint32_t> ks;
+      for (std::uint32_t want : {2u, 8u})
+        if (std::find(feasible.begin(), feasible.end(), want) != feasible.end()) ks.insert(want);
+      if (!feasible.empty()) ks.insert(feasible.back());
+      if (ks.empty() && !feasible.empty()) ks.insert(feasible.front());
+      std::string listed;
+      for (std::uint32_t k : ks) listed += (listed.empty() ? "" : ",") + std::to_string(k);
+      d.manifest.push_back(std::string("calibrate-expr manifest evaluator=") + evaluator_name(ev) + " design=rows surface=\"" +
+                           n + "\" ops=" + std::to_string(*ops) + " k=" + listed + " K=1,2,4,8 dropped=\"" +
+                           (feasible.empty() ? "every k: " : "") + dropped + "\"");
+      if (ks.empty()) d.error += std::string(evaluator_name(ev)) + " rows " + n + ": no k within the cap; ";
+      for (std::uint32_t k : ks)
+        for (std::uint32_t K : kSweepK) {
+          Candidate cand;
+          cand.c = pk.c;
+          cand.c.u = 64, cand.c.v = K * k;
+          cand.c.leaves = leaves_at(pk.lc, {0.0f});
+          CalRun& r = cand.run;
+          r.rows = true, r.surface = n, r.u = 64, r.v = K * k, r.steps = 1, r.k = k, r.K = K, r.ops = *ops;
+          r.dispatch_ns = std::uint64_t(k) * 1000;
+          r.l = streams_layout(r.u, r.v, 1);
+          const std::string shape = std::string(evaluator_name(ev)) + ".rows." + n + ".64x" + std::to_string(k) + "-rows";
+          r.points = {{Pass::Evaluate, shape + ".evaluate"}};
+          r.name = shape + ".K" + std::to_string(K);
+          made.push_back(std::move(cand));
+        }
+    }
+    // steps: K steps of one grid, chunks of one step.
+    {
+      const Pick& pk = picks[kStepsSurface];
+      const auto ops = operations(pk.c, pk.lc);
+      if (!ops) d.error += std::string(kStepsSurface) + ": no package; ";
+      for (const auto [u, v] : kStepsGrids) {
+        if (!ops) break;
+        std::string dropped;
+        bool all = true;
+        for (std::uint32_t K : kSweepK) {
+          const StreamsLayout l = streams_layout(u, v, K);
+          std::string why;
+          if (!chunks_fit(l, *ops, extent(Pass::Fixup, l) / K, &why)) {
+            dropped = "K " + std::to_string(K) + ": " + why;
+            all = false;
+            break;
+          }
+        }
+        const StreamsLayout one = streams_layout(u, v, 1);
+        d.manifest.push_back(std::string("calibrate-expr manifest evaluator=") + evaluator_name(ev) +
+                             " design=steps surface=\"" + kStepsSurface + "\" grid=" + std::to_string(u) + "x" +
+                             std::to_string(v) + " seam_words=" + std::to_string(one.seam_words) + " units_a_step=" +
+                             std::to_string(extent(Pass::Fixup, one)) + " K=" + (all ? "1,2,4,8" : "") + " dropped=\"" +
+                             dropped + "\"");
+        if (!all) continue;
+        for (std::uint32_t K : kSweepK) {
+          Candidate cand;
+          cand.c = pk.c;
+          cand.c.u = u, cand.c.v = v;
+          std::vector<float> times;
+          for (std::uint32_t s = 0; s < K; ++s) times.push_back(0.1f * float(s));
+          cand.c.leaves = leaves_at(pk.lc, times);
+          CalRun& r = cand.run;
+          r.rows = false, r.surface = kStepsSurface, r.u = u, r.v = v, r.steps = K, r.k = 0, r.K = K, r.ops = *ops;
+          r.l = streams_layout(u, v, K);
+          r.dispatch_ns = extent(Pass::Fixup, one) * 1000;
+          const std::string shape = std::string(evaluator_name(ev)) + ".steps." + kStepsSurface + "." +
+                                    std::to_string(u) + "x" + std::to_string(v);
+          r.points = {{Pass::Fixup, shape + ".fixup"}, {Pass::Flags, shape + ".flags"}};
+          r.name = shape + ".K" + std::to_string(K);
+          made.push_back(std::move(cand));
+        }
+      }
+    }
+    // One package and one registry for every run of the evaluator.
+    std::vector<std::shared_ptr<const scene::FrameDescription>> frames;
+    for (Candidate& cand : made) {
+      const std::uint32_t lc = picks[cand.run.surface].lc;
+      cand.run.frame = frame_of({kernel_draw(cand.c, *set.res, lc)}, cand.run.steps);
+      frames.push_back(cand.run.frame);
+    }
+    set.pkg = Package::open(set.res->fn(), surfaces_of(frames));
+    if (!set.pkg) {
+      d.error += std::string(evaluator_name(ev)) + ": the package did not open; ";
+      continue;
+    }
+    set.reg = ev == Evaluator::Tape ? tape_registry(o) : kernel_registry(set.pkg, o);
+    std::string error;
+    set.warmed = graph::Pipelines::warm(*set.reg, dev, nullptr, &error);
+    if (!set.warmed) {
+      d.error += std::string(evaluator_name(ev)) + ": pipelines: " + error + "; ";
+      continue;
+    }
+    d.sets.push_back(std::move(set));
+    for (Candidate& cand : made) {
+      cand.run.set = d.sets.size() - 1;
+      d.runs.push_back(std::move(cand.run));
+    }
+  }
+  return d;
+}
+
+check::RunExecution execute_run(gpu::Device& dev, const CalDesign& d, const CalRun& r) {
+  const CalSet& s = d.sets[r.set];
+  FrameSetup f(dev, s.reg, r.frame, s.pkg, *s.res, r.steps, Answer::Keep, s.warmed, {{"dispatch_ns", r.dispatch_ns}});
+  if (!f.error.empty()) {
+    check::RunExecution x;
+    x.error = f.error;
+    return x;
+  }
+  return execute_runs(f, "calibrate-expr." + r.name);
+}
+
+std::vector<CalPoint> measure_design(const gpu::Device& dev, const CalDesign& d, std::uint32_t passes,
+                                     const ExecuteRun& execute) {
+  std::vector<CalPoint> out;
+  for (std::uint32_t pass = 0; pass < passes; ++pass)
+    for (const CalRun& r : d.runs) {
+      // One set of executions serves every template the run is a point of.
+      std::vector<check::RunExecution> xs;
+      for (std::size_t e = 0; e < check::kTimingWarmups + check::kTimingRepeats; ++e) xs.push_back(execute(r));
+      for (const auto& [p, shape] : r.points) {
+        std::size_t next = 0;
+        const std::uint32_t tmpl = std::uint32_t(p);
+        CalPoint cp;
+        cp.ev = d.sets[r.set].ev, cp.pass = p, cp.run = r.name;
+        cp.point = check::measure_point(
+            dev, [&]() { return next < xs.size() ? xs[next++] : check::RunExecution{{}, "no execution left"}; },
+            extent(p, r.l), r.K, pass,
+            check::PointShape{shape, true, check::RunGranularity::Pass,
+                              [tmpl](const check::RunTime& t) { return t.pass == tmpl && ours(t.implementation); }});
+        const check::SweepPoint& sp = cp.point;
+        std::string cols;
+        for (const auto& [name, v] : sp.columns) cols += (cols.empty() ? "" : ",") + name + "=" + std::to_string(v);
+        std::printf("calibrate-expr point shape=%s K=%u pass=%u template=%s grid=%ux%u steps=%u ops=%llu median_ps=%s "
+                    "empty_median_ps=%s samples_ns=%s empty_samples_ns=%s dispatches=%s columns=%s eligible=%d refusal=%s\n",
+                    shape.c_str(), r.K, pass, pass_name(p), r.u, r.v, r.steps, (unsigned long long)r.ops,
+                    sp.median_ps ? std::to_string(*sp.median_ps).c_str() : "na",
+                    sp.empty_median_ps ? std::to_string(*sp.empty_median_ps).c_str() : "na",
+                    joined(sp.samples_ns).c_str(), joined(sp.empty_samples_ns).c_str(),
+                    joined(std::vector<std::uint64_t>(sp.chunk_dispatches.begin(), sp.chunk_dispatches.end())).c_str(),
+                    cols.c_str(), sp.eligible ? 1 : 0, sp.refusal.empty() ? "none" : sp.refusal.c_str());
+        out.push_back(std::move(cp));
+      }
+    }
+  std::fflush(stdout);
+  return out;
+}
+
+std::vector<CalFit> fit_design(const std::vector<CalPoint>& points, gpu::DeviceClass cls, const std::string& run_id) {
+  std::vector<CalFit> out;
+  std::set<Evaluator> evs;
+  for (const CalPoint& p : points) evs.insert(p.ev);
+  for (Evaluator ev : evs)
+    for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
+      std::vector<check::SweepPoint> mine;
+      for (const CalPoint& cp : points)
+        if (cp.ev == ev && cp.pass == p) mine.push_back(cp.point);
+      if (mine.empty()) continue;
+      CalFit f;
+      f.ev = ev, f.pass = p;
+      f.terms = p == Pass::Evaluate ? std::vector<std::string>{"fixed", "unit", kEvaluations, kDepth}
+                : p == Pass::Fixup  ? std::vector<std::string>{"fixed", "unit"}
+                                    : std::vector<std::string>{"fixed", "unit", kSeamScan};
+      check::CalibrationSpec spec;
+      spec.terms = f.terms;
+      spec.dispatches = kDispatches[int(p)];
+      spec.run_id = run_id;
+      spec.device_class = cls;
+      f.c = check::calibrate_cost(mine, spec);
+      const char* e = evaluator_name(ev);
+      for (const std::string& l : f.c.lines) std::printf("calibrate-expr fit evaluator=%s pass=%s %s\n", e, pass_name(p), l.c_str());
+      std::string row;
+      for (const check::TermFit& t : f.c.fit)
+        row += (row.empty() ? "" : " ") + t.name + "=" + std::to_string(t.envelope_ps) + (t.fitted ? "" : "(unfitted)") +
+               (t.calibrated ? "" : "(provisional" + (t.note.empty() ? std::string() : ": " + t.note) + ")");
+      std::printf("calibrate-expr row evaluator=%s pass=%s points=%zu %s provenance=%s B_ns=%llu empty_ns=%s refusal=%s\n", e,
+                  pass_name(p), mine.size(), row.c_str(),
+                  f.c.provenance == graph::Cost::Provenance::Calibrated ? "calibrated" : "provisional",
+                  (unsigned long long)f.c.bracket_ns,
+                  f.c.empty_median_ns ? std::to_string(*f.c.empty_median_ns).c_str() : "na",
+                  f.c.refusal.empty() ? "none" : f.c.refusal.c_str());
+      if (p != Pass::Evaluate)
+        std::printf("calibrate-expr row evaluator=%s pass=%s provisional: %s\n", e, pass_name(p), kNoOneDispatch);
+      out.push_back(std::move(f));
+    }
+  std::fflush(stdout);
+  return out;
+}
+
+}  // namespace palladion::render::exprnodes::test
