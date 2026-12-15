@@ -135,7 +135,9 @@ bool writes(gpu::Access a) { return a != gpu::Access::Read; }
 /// whole, and parts are recorded until they cover the slot, every part of one count (UsePart::more).
 void coalesce(UsePart& had, const UsePart& use) {
   if (had.parts == 0) return;
-  if (use.parts == 0) {
+  // A use of part 0 of 1 covers the slot alone, whichever of the coalesced uses names it (an arriving one is counted
+  // below, as every arriving part is).
+  if (use.parts == 0 || had.parts == 1) {
     had.part = had.parts = 0;
     had.more.clear();
     return;
