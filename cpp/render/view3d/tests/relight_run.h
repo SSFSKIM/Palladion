@@ -326,7 +326,8 @@ inline void edits(Session& session, const scene::FrameDescription& base, const R
       }
       if (edit == 5) ASSERT_NE(next.packed, previous.packed);
     }
-    std::cout << (session.basis == Basis::FixedLight ? "factors " : "relight ") << (deep ? "stack" : "meshes") << " edit=" << edit << " publish=" << cold
+    std::cout << (session.basis == Basis::FixedLight ? "factors " : "relight ") << (deep ? "stack" : "meshes")
+              << " edit=" << edit << " publish=" << cold
               << " fresh_triangles=" << fresh.work.view_triangles << " triangles=" << next.work.view_triangles
               << " draws=" << next.work.view_draws << " capture_records=" << captured
               << " colour_bytes=" << 8 * next.colour_capacity << " retained_payload=" << next.retained_bytes
@@ -343,6 +344,7 @@ inline void edits(Session& session, const scene::FrameDescription& base, const R
 // independent of the device's winding convention or append order.
 inline void tie(Session& session) {
   const auto base = testing::pressure(width, height, 1, 1);
+  const bool factors = session.basis == Basis::FixedLight;
   int old_winner = -1;
   std::vector<std::uint8_t> old_colour;
   for (U edit : {0u, 1u}) {
@@ -353,30 +355,45 @@ inline void tie(Session& session) {
       std::vector<U> indices;
       for (U side : {1u, 2u}) {
         if (!(mask & side)) continue;
-        xyz.insert(xyz.end(), {-32,-32,0, 32,-32,0, 0,32,0});
-        for (U j = 0; j < 3; ++j) {
-          normals.insert(normals.end(), {side == 1 ? .6 : -.6, 0, .8});
-          indices.push_back(U(indices.size()));
-        }
+        // At fixed +X light, +Z view, a red diffuse material favours
+        // the near-light normal under red and the half-vector under blue
+        // (specular only). Pair opposite normals so this remains true
+        // for either winding: one of each pair sees the light.
+        auto triangle = [&](double x, double z) {
+          xyz.insert(xyz.end(), {-32,-32,0, 32,-32,0, 0,32,0});
+          for (U j = 0; j < 3; ++j) {
+            normals.insert(normals.end(), {x, 0, z});
+            indices.push_back(U(indices.size()));
+          }
+        };
+        if (factors) {
+          for (double sign : {-1., 1.}) {
+            if (side == 1) triangle(sign * .7071067811865476, sign * .7071067811865476);
+            else triangle(sign * .96, sign * .28);
+          }
+        } else triangle(side == 1 ? .6 : -.6, .8);
       }
       flatbuffers::FlatBufferBuilder fb;
       fb.Finish(schema::CreateMeshDataDirect(fb, &xyz, &normals, nullptr, &indices));
       const std::span<const std::uint8_t> mesh(fb.GetBufferPointer(), fb.GetSize());
       scene::DescriptionBuilder b;
       b.view(*base.frame->view);
-      b.light({{edit ? -1.f : 1.f, 0, 0}, {1, .5f, .75f}, edit ? 6.f : 2.f});
+      if (factors)
+        b.light({{1, 0, 0}, edit ? scene::Vec3{0, 0, 1} : scene::Vec3{1, 0, 0}, 4.f});
+      else
+        b.light({{edit ? -1.f : 1.f, 0, 0}, {1, .5f, .75f}, edit ? 6.f : 2.f});
       auto draw = base.frame->scene3->draws.front();
       draw.mesh = ir::blake3(mesh);
       draw.domain = schema::RadiometricDomain::SceneReferred;
-      draw.material.base_color = {.5f, .5f, .5f, .5f};
-      draw.material.roughness = .7f;
+      draw.material.base_color = factors ? scene::Vec4{1, 0, 0, .5f} : scene::Vec4{.5f, .5f, .5f, .5f};
+      draw.material.roughness = factors ? .6f : .7f;
       b.draw3(draw);
       b.overlay_step({});
       auto desc = b.finish();
       const ResourceFn lookup = [&](const ir::Hash&) { return mesh; };
       ASSERT_NO_FATAL_FAILURE(session.render(desc, lookup, Answer::Keep, fresh[mask-1]));
       if (mask == 3)
-        ASSERT_NO_FATAL_FAILURE(session.render(desc, lookup, edit && session.basis == Basis::Geometry ? Answer::Read : Answer::Publish, replayed));
+        ASSERT_NO_FATAL_FAILURE(session.render(desc, lookup, edit ? Answer::Read : Answer::Publish, replayed));
     }
     if (session.trace) continue;
     const auto& both = fresh[2];
@@ -384,6 +401,7 @@ inline void tie(Session& session) {
     const int winner = both.samples == fresh[0].samples ? 0 : 1;
     ASSERT_EQ(both.samples, fresh[winner].samples);
     ASSERT_NE(winner, old_winner);
+    if (factors) ASSERT_EQ(winner, edit ? 0 : 1);
     ASSERT_EQ(both.report[8], 1u);
     ASSERT_EQ(both.report[0], fresh[0].report[0] + fresh[1].report[0]);
     ASSERT_NO_FATAL_FAILURE(check_reports(both, replayed));
@@ -394,7 +412,8 @@ inline void tie(Session& session) {
     ASSERT_NE(old_colour, replayed.packed);
     old_colour = replayed.packed;
     old_winner = winner;
-    std::cout << "relight same-draw tie edit=" << edit << " winner=" << winner << "\n";
+    std::cout << (factors ? "factors" : "relight") << " same-draw tie edit=" << edit
+              << " winner=" << winner << " draws=" << replayed.work.view_draws << "\n";
   }
   session.resolver.forget();
 }
