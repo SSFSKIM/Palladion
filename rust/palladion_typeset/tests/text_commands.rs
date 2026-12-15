@@ -217,3 +217,51 @@ fn no_command_sets_its_math_name_as_text() {
     }
     assert!(checked > 500, "{checked} commands");
 }
+
+#[test]
+fn an_accented_letter_is_its_commands_glyph() {
+    let tex = r"\text{fa\c{c}ade \^a}";
+    let c = math(tex);
+    let src: Vec<&str> = xs(tex, &c).iter().map(|p| p.0).collect();
+    assert_eq!(src, ["f", "a", r"\c{c}", "a", "d", "e", r"\^a"]);
+    // an accent alone is its spacing form, and leaves the letter before it alone
+    let tex = r"\text{a\~{}b\^{}}";
+    let (c, p) = (math(tex), plain("a\u{02DC}b\u{02C6}"));
+    assert_eq!(xs(tex, &c).iter().map(|p| p.0).collect::<Vec<_>>(), ["a", r"\~{}", "b", r"\^{}"]);
+    assert!(close(c.width, p.width), "{} against {}", c.width, p.width);
+}
+
+#[test]
+fn spacing_is_kept_through_a_line_end_and_absolute_lengths_stay_absolute() {
+    // a control word's line end and the next line's indentation are skipped, as TeX skips them
+    assert!(close(gap("\\text{a\\quad\n   b}"), 1.0));
+    // 10pt is 10pt in small type; 1em is the small font's
+    assert!(close(gap(r"\text{\small a\hspace{10pt}b}"), 1.0));
+    assert!(close(gap(r"\text{\small a\hspace{1em}b}"), 0.9));
+}
+
+#[test]
+fn series_and_shape_commands_select_rather_than_toggle() {
+    for (tex, want) in [
+        (r"\text{\itshape a\textit{b}}", ["PalladionText-Italic", "PalladionText-Italic"]),
+        (r"\text{\textbf{a\mdseries b}}", ["PalladionText-Bold", "PalladionText-Regular"]),
+        (r"\text{\bfseries a\rmfamily b}", ["PalladionText-Bold", "PalladionText-Bold"]),
+        (r"\text{\textit{a\textup{b}}}", ["PalladionText-Italic", "PalladionText-Regular"]),
+    ] {
+        let (b, c) = batch(tex);
+        let fonts: Vec<&str> = c.items.iter().map(|i| b.outlines[i.outline as usize].font.as_deref().unwrap()).collect();
+        assert_eq!(fonts, want, "{tex}");
+    }
+    // \emph toggles, as LaTeX's does
+    let (b, c) = batch(r"\text{\itshape a\emph{b}}");
+    assert_eq!(b.outlines[c.items[1].outline as usize].font.as_deref(), Some("PalladionText-Regular"));
+}
+
+#[test]
+fn math_only_syntax_in_text_is_refused_or_set_as_text() {
+    let b = typeset_batch(&[Request::Math(r"\text{\left(x\right)}")]);
+    assert!(matches!(&b.results[0], Err(e) if e.kind == ErrorKind::Convert), "{:?}", b.results[0]);
+    // a line break in a run of text inside a matrix cell is the run's, not the matrix's
+    let tex = r"\begin{matrix}\text{a\\b}\end{matrix}";
+    assert_eq!(xs(tex, &math(tex)).iter().map(|p| p.0).collect::<Vec<_>>(), ["a", "b"]);
+}

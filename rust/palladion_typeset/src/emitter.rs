@@ -227,6 +227,9 @@ impl Converter {
 
         match elem.kind() {
             TokenWhiteSpace => {}
+            // TeX skips the end of a line after a control word, and the next line's
+            // indentation with it
+            TokenLineBreak if matches!(self.mode, LaTeXMode::Text) && self.skip_next_space => return Ok(()),
             _ => {
                 self.skip_next_space = false;
             }
@@ -265,6 +268,9 @@ impl Converter {
             }
             ItemCurly => {
                 self.convert_curly_group(f, elem, spec)?;
+            }
+            ClauseLR if matches!(self.mode, LaTeXMode::Text) => {
+                Err("\\left and \\right are not supported in text mode")?;
             }
             ClauseLR => {
                 self.convert_clause_lr(f, elem, spec)?;
@@ -475,7 +481,10 @@ impl Converter {
                 // a final `\\` starts no row in TeX: no strut for it
                 let more = std::iter::successors(elem.next_sibling_or_token(), |e| e.next_sibling_or_token())
                     .any(|e| !e.kind().is_trivia() && !matches!(e.kind(), ItemEnd | ItemNewLine));
-                match self.env {
+                // in a run of text (`\text{a\\b}` in a matrix cell) a line break, whatever
+                // environment the run is in
+                let env = if matches!(self.mode, LaTeXMode::Text) { LaTeXEnv::None } else { self.env };
+                match env {
                     LaTeXEnv::Matrix => {
                         f.write_str("zws ;")?;
                         if more && self.matrix_strut {
@@ -1365,9 +1374,21 @@ impl Converter {
         if let Some(mark) = crate::textmode::accent(name) {
             let [arg] = arguments[..] else { return Err(format!("\\{name} needs the letter it accents").into()) };
             // the base and its combining mark; shaping composes them where the face has
-            // the precomposed letter
+            // the precomposed letter, attributed to the command.
+            let before = f.buf.len();
+            let records = f.map.len();
             self.convert(f, arg.clone(), spec)?;
-            f.write_char(mark)?;
+            if f.buf.len() == before {
+                // `\~{}`: the accent alone, as its spacing form
+                let lone = crate::textmode::spacing_accent(name)
+                    .ok_or_else(|| format!("\\{name} needs a letter to accent"))?;
+                write_text_chars(f, lone)?;
+            } else {
+                f.write_char(mark)?;
+            }
+            // the letter's own records go: the command's record, which the caller adds over
+            // all of this, is then the innermost over the glyph the letter and mark make
+            f.map.truncate(records);
             return Ok(true);
         }
         if name.is_empty() {
@@ -1379,7 +1400,9 @@ impl Converter {
         if let Some(decl) = crate::textmode::declaration(name) {
             // to the end of the enclosing group (a scoped content block, or the text
             // command's argument); a greedy form (`\bf`) holds that rest as its argument
-            write!(f, "#set text({decl});")?;
+            if !decl.is_empty() {
+                write!(f, "#set text({decl});")?;
+            }
             // TeX skips the spaces after a control word
             self.skip_next_space = true;
             for arg in arguments {
@@ -1403,9 +1426,13 @@ impl Converter {
             "hspace" => {
                 let [arg] = arguments[..] else { return Err("\\hspace needs a length".into()) };
                 let text = arg.as_node().unwrap().text().to_string();
-                let len = crate::textmode::dimen_pt(unbrace(text.trim()))
+                let len = crate::textmode::dimen(unbrace(text.trim()))
                     .ok_or_else(|| format!("\\hspace: {text} is not a length the library reads"))?;
-                write!(f, "#h({:.6}em);", len / crate::world::EM_PT)?;
+                // em and ex are the current font's; every other unit is absolute
+                match len {
+                    crate::textmode::Dimen::Em(v) => write!(f, "#h({v:.6}em);")?,
+                    crate::textmode::Dimen::Pt(v) => write!(f, "#h({v:.6}pt);")?,
+                }
                 return Ok(true);
             }
             "textsuperscript" | "textsubscript" => {
@@ -1527,11 +1554,16 @@ impl Converter {
 
         // hack for textbf and textit
         if matches!(self.mode, LaTeXMode::Text) {
-            if name == "textbf" {
-                typst_name = "#strong";
-            } else if name == "textit" {
-                typst_name = "#emph";
-            }
+            // \textbf and \textit select a series and a shape whatever the text around
+            // them (\emph alone toggles); \textup, \textmd and \textnormal reset them
+            typst_name = match name {
+                "textbf" => "#text(weight: \"bold\")",
+                "textit" | "textsl" => "#text(style: \"italic\")",
+                "textup" => "#text(style: \"normal\")",
+                "textmd" => "#text(weight: \"regular\")",
+                "textnormal" => "#text(style: \"normal\", weight: \"regular\")",
+                _ => typst_name,
+            };
         }
 
         if matches!(self.mode, LaTeXMode::Math) && typst_name.starts_with('#') {

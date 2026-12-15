@@ -123,6 +123,26 @@ pub(crate) fn accent(name: &str) -> Option<char> {
     })
 }
 
+/// A text accent set alone (`\~{}`): its spacing form.
+pub(crate) fn spacing_accent(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "'" => "\u{00B4}",
+        "`" => "`",
+        "^" => "\u{02C6}",
+        "\"" => "\u{00A8}",
+        "~" => "\u{02DC}",
+        "=" => "\u{00AF}",
+        "." => "\u{02D9}",
+        "u" => "\u{02D8}",
+        "v" => "\u{02C7}",
+        "H" => "\u{02DD}",
+        "r" => "\u{02DA}",
+        "c" => "\u{00B8}",
+        "k" => "\u{02DB}",
+        _ => return None,
+    })
+}
+
 /// The accent commands, as argument shapes for the parser (`spec.rs`).
 pub(crate) const ACCENTS: &[&str] = &["'", "`", "^", "\"", "~", "=", ".", "u", "v", "H", "r", "c", "k", "d", "b"];
 
@@ -148,13 +168,31 @@ pub(crate) fn declaration(name: &str) -> Option<&'static str> {
         "it" | "sl" => "style: \"italic\", weight: \"regular\"",
         "itshape" | "slshape" | "em" => "style: \"italic\"",
         "upshape" => "style: \"normal\"",
-        "rm" | "normalfont" | "rmfamily" => "style: \"normal\", weight: \"regular\"",
+        "rm" | "normalfont" => "style: \"normal\", weight: \"regular\"",
+        // the one family there is: no change of series or shape
+        "rmfamily" => "",
         _ => return None,
     })
 }
 
-/// A TeX dimension (`12cm`, `-0.5em`, `3 pt`) in points; `None` for anything else (a
-/// register such as `\linewidth`, glue with `plus` or `minus`).
+/// A TeX dimension: absolute, in points, or relative to the current font, in em.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Dimen {
+    Pt(f64),
+    Em(f64),
+}
+
+/// A TeX dimension (`12cm`, `-0.5em`, `3 pt`); `None` for anything else (a register such as
+/// `\linewidth`, glue with `plus` or `minus`). em and ex are the font's (cmr10's ex is
+/// 0.430554 em).
+pub(crate) fn dimen(s: &str) -> Option<Dimen> {
+    let pt = dimen_pt(s)?;
+    let unit = s.trim().trim_end_matches(char::is_whitespace);
+    Some(if unit.ends_with("em") || unit.ends_with("ex") { Dimen::Em(pt / 10.0) } else { Dimen::Pt(pt) })
+}
+
+/// A TeX dimension (`12cm`, `-0.5em`, `3 pt`) in points, em and ex at 10pt; `None` for
+/// anything else (a register such as `\linewidth`, glue with `plus` or `minus`).
 pub(crate) fn dimen_pt(s: &str) -> Option<f64> {
     let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
     let digits = s.find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | ',' | '+' | '-'))).unwrap_or(s.len());
