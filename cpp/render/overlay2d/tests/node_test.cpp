@@ -834,7 +834,7 @@ TEST(Overlay2dNode, AFailureAfterBindingInvalidatesBoundReadersWithNoDependentEr
     dev->wait(dev->mark());
     ASSERT_EQ(readers.size(), 1u);
     EXPECT_EQ(readers[0].outcome, gpu::Outcome::Invalidated);
-    EXPECT_EQ(readers[0].errors, 0u);
+    EXPECT_TRUE(readers[0].incidents.empty());
     EXPECT_EQ(product->state(), gpu::ProductState::Failed);
     EXPECT_EQ(dev->errorCount(), 1u) << "the injected failure only, against the node's submission";
     (void)failed;
