@@ -818,7 +818,7 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
     const char* term;
     std::vector<std::uint64_t> ks = {};  // fit: the chunk sizes, in units (none: about a quarter and a 32nd)
     std::string coverage = {};           // a chunk shape the point must record, on fix-up and flags
-    bool one_size = false;               // two sizes are not promised (both clip to the 4 ms cap)
+    bool one_size = false;               // two sizes are not promised (both clip to the 6 ms cap)
   };
   // split-steps: 16 x 16 x 8 has 4 main groups and 1 seam group a step; a chunk of 11 units, [11, 22), records a main
   // tail, a whole main row, a main head and a two-step seam rectangle. long-seam: 5 x 8,192 on a cylinder closed in U
@@ -858,13 +858,14 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
       ASSERT_TRUE(surface && surface->error.empty());
       const std::uint64_t ops = ev == Evaluator::Tape ? surface->tape_operations : surface->operations;
       const auto counts = counts_of(l, ops);
-      // The most units one chunk may hold on every pass within 4 ms by the table's estimate.
+      // The most units one chunk may hold on every pass within 6 ms by the table's estimate (a deep tape's one
+      // dispatch is about 4.3 ms of depth alone).
       std::uint64_t most_units = UINT64_MAX;
       for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
         std::uint64_t lo = 0, hi = extent(p, l);
         while (lo < hi) {
           const std::uint64_t k = lo + (hi - lo + 1) / 2;
-          if (estimate_ps(p, table, counts, l, k) <= 4'000'000'000ull) lo = k;
+          if (estimate_ps(p, table, counts, l, k) <= 6'000'000'000ull) lo = k;
           else hi = k - 1;
         }
         most_units = std::min(most_units, lo);
@@ -878,7 +879,7 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
         std::set<std::uint64_t> ks;
         if (!sh.ks.empty()) {
           for (std::uint64_t k : sh.ks) {
-            ASSERT_LE(k, most_units) << base << ": a forced chunk of " << k << " units is over 4 ms by the table";
+            ASSERT_LE(k, most_units) << base << ": a forced chunk of " << k << " units is over 6 ms by the table";
             ks.insert(k);
           }
         } else {
@@ -887,7 +888,7 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
         }
         for (std::uint64_t k : ks)
           if (k && (whole + k - 1) / k <= 256) bounds.push_back(k * 1000);
-          else dropped += "k " + std::to_string(k) + ": more than 256 chunks; ";
+          else dropped += "k " + std::to_string(k) + ": none, or more than 256 chunks; ";
         if (bounds.size() < 2 && !sh.one_size)
           ADD_FAILURE() << base << ": two chunk sizes are promised, " << bounds.size() << " are feasible (" << dropped
                         << "both clip to " << most_units << " units)";

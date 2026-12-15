@@ -80,8 +80,9 @@ TEST(ExprCut, TheDeclarationIsTheEstimateN3Reads) {
   EXPECT_EQ(cost_of(Pass::Fixup, c).dispatches, 6u);
   EXPECT_EQ(cost_of(Pass::Flags, c).dispatches, 6u);
   EXPECT_EQ(k.unit_ps, 10u);
-  ASSERT_EQ(k.counts.size(), 1u);
+  ASSERT_EQ(k.counts.size(), 2u);
   EXPECT_EQ(k.counts[0].first, kEvaluations);
+  EXPECT_EQ(k.counts[1].first, kDepth);
   EXPECT_EQ(axis_of(Pass::Evaluate).extent, kGroups);
   EXPECT_EQ(axis_of(Pass::Fixup).extent, kGroupsSeam);
   // One workgroup: fixed + 10 + 2 x 64 x 100 ps (the count's worst unit is 64 samples' operations).
@@ -89,6 +90,11 @@ TEST(ExprCut, TheDeclarationIsTheEstimateN3Reads) {
   // The whole pass: every sample's operations.
   const std::uint64_t e = extent(Pass::Evaluate, l);
   EXPECT_EQ(estimate_ps(Pass::Evaluate, c, counts, l, e), 3000u + 10u * e + 2u * 512u * 512u * 100u);
+  // The deepest thread's term: one depth (the operations a sample) at every chunk size, the finest and the whole.
+  Coefficients d = c;
+  d.latency_ps = 5;
+  EXPECT_EQ(estimate_ps(Pass::Evaluate, d, counts, l, 1), estimate_ps(Pass::Evaluate, c, counts, l, 1) + 500u);
+  EXPECT_EQ(estimate_ps(Pass::Evaluate, d, counts, l, e), estimate_ps(Pass::Evaluate, c, counts, l, e) + 500u);
   // The fixture forcing the finest chunk: one unit within the bound, two over it.
   const Coefficients f = finest_fixture(1000);
   for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {

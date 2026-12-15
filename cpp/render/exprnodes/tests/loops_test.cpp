@@ -95,6 +95,40 @@ TEST(ExprLoops, ALoopRunsItsBodyOnlyAsOftenAsItsParentRuns) {
   EXPECT_LE(twice.kernel, 2 * once.kernel + 64);
 }
 
+// Every corpus surface's finest chunk, on every pass, under each evaluator's provisional row, is within apple_tile's
+// default bound: the deepest thread's term (kDepth) refuses none. Prints the count refused and the largest finest
+// evaluate dispatch per evaluator.
+TEST(ExprLoops, NoCorpusSurfaceIsRefusedAtItsFinestChunk) {
+  for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel}) {
+    const Coefficients c = coefficients(gpu::DeviceClass::AppleTile, ev);
+    std::size_t surfaces = 0, refused = 0;
+    double largest_ms = 0;
+    std::string largest;
+    for (const SurfaceCase& sc : corpus_cases()) {
+      std::string e;
+      auto l = expr::lower(sc.graph, sc.outputs, 2, e);
+      ASSERT_TRUE(l) << sc.name << ": " << e;
+      auto t = expr::compile_tape(*l, e);
+      ASSERT_TRUE(t) << sc.name << ": " << e;
+      const std::uint64_t ops = ev == Evaluator::Tape ? tape_operations(t->words) : operations_of(*l);
+      const StreamsLayout lay = streams_layout(sc.u, sc.v, steps_of(sc));
+      const auto counts = counts_of(lay, ops);
+      ++surfaces;
+      bool over = false;
+      for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
+        const std::uint64_t est = estimate_ps(p, c, counts, lay, 1);
+        over = over || est > graph::kAppleTileDispatchNs * 1000;
+        if (p == Pass::Evaluate && double(est) / 1e9 > largest_ms) largest_ms = double(est) / 1e9, largest = sc.name;
+      }
+      refused += over;
+      EXPECT_FALSE(over) << (ev == Evaluator::Tape ? "tape " : "kernel ") << sc.name << ": its finest chunk is over apple_tile's bound";
+    }
+    std::printf("{\"evaluator\": \"%s\", \"corpus_surfaces\": %zu, \"refused_at_finest\": %zu, "
+                "\"largest_finest_evaluate_ms\": %.3f, \"surface\": \"%s\"}\n",
+                ev == Evaluator::Tape ? "tape" : "kernel", surfaces, refused, largest_ms, largest.c_str());
+  }
+}
+
 TEST(ExprLoops, NestedTripCountsSaturateRatherThanWrap) {
   // Three nested loops of 2^23 trips: 2^69 a sample.
   const Counted k = count(invariant_loop(1u << 23, 3));

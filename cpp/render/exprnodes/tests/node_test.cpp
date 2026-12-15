@@ -323,6 +323,36 @@ TEST(ExprNode, ItsRefusalsAreByName) {
 // D21: N3's lowering reads the declaration. A fixture row whose whole pass is over dispatch_ns is cut into the fewest
 // chunks within it, each recorded as the rectangles it covers; one whose finest chunk is over it is refused on apple_tile
 // with a typed DispatchBound naming the evaluate pass, and only reported on vulkan_core.
+// A dispatch lasts at least as long as its deepest thread (kDepth): a tape deep enough that one dispatch alone is over
+// apple_tile's default bound is refused at its finest chunk by name, under the table's own row; the same surface under
+// Kernel, whose depth is cheap, is admitted.
+TEST(ExprNode, ADeepTapeIsRefusedAtItsFinestChunk) {
+  using E = pe::Builder::E;
+  pe::Builder b;
+  const E u = b.param(0), v = b.param(1);
+  // 20,000 trips of an invariant update: about 40,000 tape instructions a sample, about 34 ms of depth at 850 ns.
+  const E z = b.loop(20'000, {u}, [&](E, std::span<const E>) -> std::vector<E> { return {v}; })[0];
+  World w({make_case("deep tape", std::move(b), {u.id, v.id, z.id}, 8, 8, {0, 1, 0, 1}, {0.0f})});
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
+  {
+    FrameSetup f(*dev, tape_registry(), w.d, w.pkg, w.res, 1, Answer::Keep, {}, {});
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    const Instantiated in = instantiate(f.ic);
+    ASSERT_FALSE(in.instance);
+    ASSERT_TRUE(in.refusal) << in.error;
+    EXPECT_EQ(in.refusal->kind, Refusal::Kind::DispatchBound) << in.error;
+    EXPECT_EQ(in.refusal->pass, 0u);  // the evaluate pass
+    EXPECT_GT(in.refusal->estimate_ps, in.refusal->bound_ps);
+    EXPECT_NE(in.error.find(kKind), std::string::npos) << in.error;
+  }
+  {
+    FrameSetup f(*dev, kernel_registry(w.pkg), w.d, w.pkg, w.res, 1, Answer::Keep, {}, {});
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    const Instantiated in = instantiate(f.ic);
+    EXPECT_TRUE(in.instance) << in.error;
+  }
+}
+
 TEST(ExprNode, TheLoweringReadsTheDeclaration) {
   const auto orders = two_orders();
   World w({orders[0]});  // 24 x 16, one step: 6 groups, and one seam group

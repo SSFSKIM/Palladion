@@ -41,6 +41,10 @@ inline constexpr char kEvaluations[] = "expr.evaluations";  // samples x the eva
 // The seam copy's scan (exprSeamCopy): each of a step's u + v copy threads ORs every seam word of its step, so a seam
 // group of the flags pass reads 64 x seam words; a long, narrow grid has many.
 inline constexpr char kSeamScan[] = "expr.seam_scan";
+// The deepest thread's work (the evaluate pass): a dispatch lasts at least as long as its deepest thread, whatever its
+// unit count, so one dispatch is charged the surface's operations once at every chunk size (total = worst = the
+// evaluator's operations a sample). Priced at Coefficients::latency_ps.
+inline constexpr char kDepth[] = "expr.depth_operations";
 
 /// The most dispatches one chunk of each pass records (rects): the evaluate pass's main grid, as a partial first step,
 /// a run of whole steps and a partial last step; the fix-up and flags passes' main and seam grids, three each.
@@ -53,6 +57,7 @@ struct Coefficients {
   std::uint64_t group_ps[3] = {0, 0, 0};     // per unit (one workgroup of one step), by Pass
   std::uint64_t operation_ps = 0;            // per sample-operation of the evaluate pass (kEvaluations)
   std::uint64_t scan_ps = 0;                 // per seam word a copy thread reads, in the flags pass (kSeamScan)
+  std::uint64_t latency_ps = 0;              // per operation of the deepest thread, once a dispatch (kDepth)
   Provenance provenance = Provenance::Provisional;
   const char* name = "";                     // a fixture row's name, printed where it is used ("" for the table's)
   bool operator==(const Coefficients&) const = default;

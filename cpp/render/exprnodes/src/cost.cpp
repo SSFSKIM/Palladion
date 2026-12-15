@@ -33,6 +33,16 @@ Coefficients coefficients(gpu::DeviceClass, Evaluator ev) {
   //   per seam word scanned (the flags pass's seam copy, kSeamScan): no row isolates it; the 2^20-sample flags rows
   //     (0.063 ms at most) hold 2,048 copy threads each reading 32 seam words, so a read costs at most 0.96 ns even if
   //     the whole pass were the scan; 2 ns.
+  //   per operation of the deepest thread, once a dispatch (kDepth, total = worst = the operations a sample): the
+  //     mini's sweep, gate run 20261215-033611-c12-n4-2d-mini-8c300af-38610 (8c300aff9), its operations points (S5
+  //     E09, S5 E15 and epicycles 200 at 128 x 128, one step, 4 to 65 units a chunk) show an evaluate dispatch lasting
+  //     about as long as its deepest thread whatever its units: Tape 0.58 to 0.77 us an operation (epicycles 200,
+  //     5,010 operations: 2.88 ms at 4 units, 3.11 ms at 35); Kernel 13 us (E09, 109) against 26 us (epicycles 200,
+  //     4,212) at 4 to 9 units, 3.2 ns an operation over the difference. Erring high: Tape 850 ns, Kernel 8 ns.
+  //     Provisional: the run's stamps carry periodic spikes N3 has yet to explain. The declared dispatch count (3)
+  //     multiplies fixed, not this count, so totals (plan cost, the time rule at list boundaries) undercount a chunk
+  //     of 2 or 3 rectangles by one or two depths; N3's per-dispatch flag on count terms goes on this count once it
+  //     exists.
   // The record holds one step and no chunk; the mini's sweep (grid, steps, operations, two chunk sizes) replaces these.
   // vulkan_core holds no bound unless a test sets dispatch_ns; its rows are the same figures.
   Coefficients c;
@@ -44,6 +54,7 @@ Coefficients coefficients(gpu::DeviceClass, Evaluator ev) {
   c.group_ps[int(Pass::Flags)] = 8'000;
   c.operation_ps = ev == Evaluator::Tape ? 320 : 10;
   c.scan_ps = 2'000;
+  c.latency_ps = ev == Evaluator::Tape ? 850'000 : 8'000;
   c.provenance = Coefficients::Provenance::Provisional;  // N3's Cost::provenance: no sweep has calibrated it
   return c;
 }
@@ -60,7 +71,7 @@ graph::Cost cost_of(Pass p, const Coefficients& c) {
   k.dispatches = kDispatches[int(p)];
   k.fixed_ps = c.dispatch_ps[int(p)];
   k.unit_ps = c.group_ps[int(p)];
-  if (p == Pass::Evaluate) k.counts = {{kEvaluations, c.operation_ps}};
+  if (p == Pass::Evaluate) k.counts = {{kEvaluations, c.operation_ps}, {kDepth, c.latency_ps}};
   if (p == Pass::Flags) k.counts = {{kSeamScan, c.scan_ps}};
   k.provenance = c.provenance;
   return k;
@@ -73,7 +84,8 @@ std::vector<graph::Count> counts_of(const StreamsLayout& l, std::uint64_t operat
   return {{kGroups, sat_mul(g, l.steps), std::nullopt},
           {kGroupsSeam, sat_mul(sat_add(g, s), l.steps), std::nullopt},
           {kEvaluations, sat_mul(sat_mul(l.count, l.steps), operations), sat_mul(group, operations)},
-          {kSeamScan, sat_mul(sat_mul(sat_mul(s, l.steps), group), s), sat_mul(group, s)}};
+          {kSeamScan, sat_mul(sat_mul(sat_mul(s, l.steps), group), s), sat_mul(group, s)},
+          {kDepth, std::max<std::uint64_t>(1, operations), std::max<std::uint64_t>(1, operations)}};
 }
 
 std::uint64_t estimate_ps(Pass p, const Coefficients& c, const std::vector<graph::Count>& counts,

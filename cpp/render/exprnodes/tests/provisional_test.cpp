@@ -98,11 +98,14 @@ TEST(ExprProvisional, TheTableBoundsTodaysRecordAndEveryFinestChunkFits) {
       const std::uint64_t fixed = dispatches * c.dispatch_ps[int(p)], unit = c.group_ps[int(p)] * e;
       const std::uint64_t evals = p == Pass::Evaluate ? std::uint64_t(l.count) * n : 0;
       const std::uint64_t scans = p == Pass::Flags ? 64ull * l.seam_words * l.seam_words : 0;
-      const double est = double(fixed + unit) + double(c.operation_ps) * double(evals) + double(c.scan_ps) * double(scans);
+      const double depth = p == Pass::Evaluate ? double(dispatches) * double(c.latency_ps) * double(n) : 0;
+      const double est =
+          double(fixed + unit) + depth + double(c.operation_ps) * double(evals) + double(c.scan_ps) * double(scans);
       const double measured = r.ms[int(p)] * 1e9;
       const double ratio = measured / est;
       worst[int(r.ev)] = std::max(worst[int(r.ev)], ratio);
-      if (evals) needed_op[int(r.ev)] = std::max(needed_op[int(r.ev)], (measured - double(fixed + unit)) / double(evals));
+      if (evals)
+        needed_op[int(r.ev)] = std::max(needed_op[int(r.ev)], (measured - double(fixed + unit) - depth) / double(evals));
       EXPECT_LE(measured, est) << r.expr << " " << r.samples << " pass " << int(p);
       ++checked;
     }
