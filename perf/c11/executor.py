@@ -3,12 +3,33 @@ import hashlib
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 if __package__:
     from .evidence import require
 else:
     from evidence import require
+
+
+HOSTS_FILE = Path(__file__).resolve().parents[2] / "ci/hosts.toml"
+PRIMARY = ("mini", "palladion-l4")
+
+
+def pilot_hosts():
+    # Only an explicitly named standby may take a timed node. The gate's
+    # other untimed alternatives are not eligible.
+    with HOSTS_FILE.open("rb") as stream:
+        role = tomllib.load(stream)["host"]["l4"]
+    return (*PRIMARY, *role.get("standby", []))
+
+
+def check_boot(row, validated):
+    # A preemptible machine can return on a different physical GPU with the
+    # same public name, disk and driver. A fresh boot needs a fresh check.
+    if row["host"] not in PRIMARY:
+        require(re.fullmatch(r"[0-9a-f]{64}", row["boot"]) and row["boot"] == validated.get("boot"),
+                "standby boot changed or not validated")
 
 
 def pin(root):
@@ -22,7 +43,7 @@ def pin(root):
 
 
 def launch(env, host, hold, *, validate=False):
-    require(host in ("mini", "palladion-l4") and host == env.get("PALLADION_GATE_MACHINE") and
+    require(host in pilot_hosts() and host == env.get("PALLADION_GATE_MACHINE") and
             hold and hold == env.get("PALLADION_GATE_RUN_ID"), "wrong gate machine or run")
     name = "c11-revision-check" if validate else "c11-revision-time"
     require(name == env.get("PALLADION_GATE_JOB") and (validate or env.get("PALLADION_MEASURE_LOCK_FILE")),
@@ -69,6 +90,6 @@ def marker(host):
         require(not re.search(r"Runner\.Worker|Virtualization\.VirtualMachine|(?:^|/)(tart|lume|anka|qemu-system[^/]*)$",
                               processes, flags=re.MULTILINE), "busy: CI worker or VM")
     line = subprocess.check_output([str(Path(__file__).resolve().parents[1] / "tools/mark.sh"), "--edge"], text=True).strip()
-    if host == "palladion-l4":
+    if host != "mini":
         require(line.endswith(" apps none") and "gpu ?" not in line, "GPU busy or cannot read users")
     return line
