@@ -112,8 +112,10 @@ Gpu& gpu() {
         break;
       }
     } else if (!caps.validation &&
-               (!setting("VK_INSTANCE_LAYERS").empty() || !setting("VK_LOADER_LAYERS_ENABLE").empty())) {
-      // The Vulkan loader can enable a layer the application did not request.
+               (!setting("VK_INSTANCE_LAYERS").empty() || !setting("VK_LOADER_LAYERS_ENABLE").empty() ||
+                !setting("VK_LOADER_LAYERS_ALLOW").empty() || setting("VK_LOADER_LAYERS_DISABLE") != "~implicit~")) {
+      // Vulkan cannot enumerate implicitly enabled layers. Only the controlled
+      // launcher (as in graph-cost) excludes them, including path overrides.
       level = "unknown";
     }
     std::fprintf(stderr, "palladiond: device: backend=%s adapter=%s driver=%s validation=%s\n",
