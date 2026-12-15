@@ -6,10 +6,15 @@
 # Inside the measurement lock, right before the binary starts, the machine must be quiet, else nothing is measured
 # (exit 75): a one-minute load below 4 (waited for up to PLD_CALIBRATE_LOAD_WAIT s, default 600, since the job's own
 # build just raised it), no other project's CI job (Runner.Worker) and no CI VM (tart run). The patterns are written so
-# they never match this script's own command line. It fails unless the case ran and passed (a skip fails), when the
+# they never match this script's own command line. Then the GPU-quiet guard (gpu_quiet.sh: R1 a foreign palladiond,
+# R2 another Palladion binary, R3 the GPU busy; L1 its clients, logged) reads the host right before the binary starts,
+# refusing with 75, and right after it exits, still under the lock: R1 or R2 found then voids the measurement (exit 1,
+# never 75, so the gate's busy-retry covers only runs that measured nothing), and marks the artifact refused
+# (its `refused` line, calibrate_io.h). It fails unless the case ran and passed (a skip fails), when the
 # device said its figures are not a measurement, and when it left no complete artifact (<out>/calibrate-filter-points.txt,
 # calibrate_io.h), from which build/<preset>/bin/graph-calibrate-refit <artifact> fits the points again on any CPU.
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/gpu_quiet.sh"
 [ "$#" = 2 ] || { echo "usage: run_calibrate_filter.sh <graph-check binary> <out>" >&2; exit 2; }
 bin="$1" out="$2"
 filter='GraphCost.CalibrateFilter'
@@ -45,12 +50,36 @@ for v in $(compgen -e); do
   case "$v" in GTEST_*|MTL_*|VK_INSTANCE_LAYERS|VK_LOADER_LAYERS_*|PALLADION_GPU_API_VALIDATION_ONLY|PALLADION_GPU_HANG_TESTS) unset "$v" ;; esac
 done
 if [ "$(uname -s)" = Darwin ]; then executor=metal; else executor=vulkan; fi
+if ! gpu_quiet_read before; then
+  echo "run_calibrate_filter.sh: refused: gpu-quiet before: $gpu_quiet_rule: $gpu_quiet_found" >&2
+  echo "run_calibrate_filter.sh: nothing was measured" >&2
+  exit 75
+fi
 rc=0
 env PALLADION_GPU_EXECUTOR="$executor" PALLADION_REQUIRE_GPU=1 PALLADION_GPU_NO_VALIDATION=1 PALLADION_GRAPH_COST=1 \
   PALLADION_GPU_ARTIFACTS="$out" "$bin" --gtest_filter="$filter" 2>&1 | tee "$out/calibrate-filter.log" || rc=$?
+art="$out/calibrate-filter-points.txt"
+if ! gpu_quiet_read after; then
+  echo "run_calibrate_filter.sh: refused: gpu-quiet after: $gpu_quiet_rule: $gpu_quiet_found" >&2
+  # The measurement is void: any artifact the run wrote is marked so (version 2's refused line), so no refit fits it.
+  # An append that fails (a full disk) must not leave it complete and unmarked: renamed, else removed.
+  if [ -f "$art" ]; then
+    # A leading newline: a last line left without its own (a short write of a `# note`) never swallows the record.
+    if printf '\nrefused when=after rule=%s found=%s\n' "$gpu_quiet_rule" "$(gpu_quiet_pct "$gpu_quiet_found")" 2>/dev/null >> "$art"; then
+      echo "run_calibrate_filter.sh: the artifact calibrate-filter-points.txt is marked refused" >&2
+    elif mv -f "$art" "$out/calibrate-filter-points.refused.txt" 2>/dev/null; then
+      echo "run_calibrate_filter.sh: the refused line did not append; the artifact is renamed calibrate-filter-points.refused.txt" >&2
+    elif rm -f "$art" 2>/dev/null; then
+      echo "run_calibrate_filter.sh: the refused line did not append and the artifact did not rename; it is removed" >&2
+    else
+      echo "run_calibrate_filter.sh: the artifact calibrate-filter-points.txt could not be marked, renamed or removed: it is no measurement" >&2
+    fi
+  fi
+  exit 1
+fi
 # The artifact (calibrate_io.h), every point as measured, ended before the fits: reported whatever the binary's exit, so
 # a fit refused or wrong here is refitted on any CPU (graph-calibrate-refit) rather than measured again.
-art="$out/calibrate-filter-points.txt" art_ok=0
+art_ok=0
 if [ -f "$art" ] && grep -q '^end points=' "$art"; then
   art_ok=1
   echo "run_calibrate_filter.sh: artifact calibrate-filter-points.txt, $(grep -c '^point ' "$art" || true) points, complete;" \

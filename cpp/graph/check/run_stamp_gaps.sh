@@ -5,9 +5,13 @@
 # Inside the measurement lock, right before the binary starts, the machine must be quiet, else nothing is measured
 # (exit 75): a one-minute load below 4 (waited for up to PLD_STAMPGAPS_LOAD_WAIT s, default 600, since the job's own
 # build just raised it), no other project's CI job (Runner.Worker) and no CI VM (tart run). The patterns are written so
-# they never match this script's own command line. It fails unless the case ran and passed (a skip fails), and when
+# they never match this script's own command line. Then the GPU-quiet guard (gpu_quiet.sh: R1 a foreign palladiond,
+# R2 another Palladion binary, R3 the GPU busy; L1 its clients, logged) reads the host right before the binary starts,
+# refusing with 75, and right after it exits, still under the lock: R1 or R2 found then voids the measurement (exit 1,
+# never 75, so the gate's busy-retry covers only runs that measured nothing) and ends stamp-gaps.log with its refused line. It fails unless the case ran and passed (a skip fails), and when
 # the device said its figures are not a measurement.
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/gpu_quiet.sh"
 [ "$#" = 2 ] || { echo "usage: run_stamp_gaps.sh <graph-check binary> <out>" >&2; exit 2; }
 bin="$1" out="$2"
 filter='GraphCost.StampGaps'
@@ -41,9 +45,21 @@ for v in $(compgen -e); do
   case "$v" in GTEST_*|MTL_*|VK_INSTANCE_LAYERS|VK_LOADER_LAYERS_*|PALLADION_GPU_API_VALIDATION_ONLY|PALLADION_GPU_HANG_TESTS) unset "$v" ;; esac
 done
 if [ "$(uname -s)" = Darwin ]; then executor=metal; else executor=vulkan; fi
+if ! gpu_quiet_read before; then
+  echo "run_stamp_gaps.sh: refused: gpu-quiet before: $gpu_quiet_rule: $gpu_quiet_found" >&2
+  echo "run_stamp_gaps.sh: nothing was measured" >&2
+  exit 75
+fi
 rc=0
 env PALLADION_GPU_EXECUTOR="$executor" PALLADION_REQUIRE_GPU=1 PALLADION_GPU_NO_VALIDATION=1 PALLADION_GRAPH_COST=1 \
   PALLADION_GPU_ARTIFACTS="$out" "$bin" --gtest_filter="$filter" 2>&1 | tee "$out/stamp-gaps.log" || rc=$?
+if ! gpu_quiet_read after; then
+  echo "run_stamp_gaps.sh: refused: gpu-quiet after: $gpu_quiet_rule: $gpu_quiet_found" >&2
+  # The log is the measurement: its last line says it is void.
+  echo "refused: gpu-quiet after: $gpu_quiet_rule: $gpu_quiet_found" 2>/dev/null >> "$out/stamp-gaps.log" ||
+    echo "run_stamp_gaps.sh: stamp-gaps.log could not be marked refused: it is no measurement" >&2
+  exit 1
+fi
 [ "$rc" = 0 ] || { echo "run_stamp_gaps.sh: the binary exited $rc" >&2; exit 1; }
 grep -q "^\[       OK \] $filter " "$out/stamp-gaps.log" ||
   { echo "run_stamp_gaps.sh: $filter did not pass (a skip fails)" >&2; exit 1; }

@@ -229,6 +229,9 @@ std::string head_of(std::span<const NamedSpec> specs) {
 
 std::string end_line(std::size_t points) { return "end points=" + std::to_string(points) + "\n"; }
 
+/// The rules an AFTER read voids a run on (cpp/graph/check/gpu_quiet.sh): R1 and R2; R3 never refuses after.
+bool parse_rule(std::string_view v) { return v == "R1" || v == "R2"; }
+
 /// "" where the point's facts allow its eligibility; else why not, by name.
 std::string eligibility_contradiction(const SweepPoint& p) {
   if (!p.eligible || (p.executor == "hardware" && !p.validated && p.timestamps)) return "";
@@ -260,6 +263,10 @@ std::string specs_disagree(std::span<const NamedSpec> specs) {
 std::string calibration_spec_text(const CalibrationSpec& s) {
   return "terms=" + strings(s.terms) + " dispatches=" + std::to_string(s.dispatches) + " headroom=" + double_text(s.headroom) +
          " run_id=" + esc(s.run_id) + " device_class=" + class_of(s.device_class) + " min_passes=" + std::to_string(s.min_passes);
+}
+
+std::string calibration_refused_line(const ArtifactRefusal& r) {
+  return "refused when=" + r.when + " rule=" + r.rule + " found=" + esc(r.found) + "\n";
 }
 
 std::uint64_t calibration_spec_hash(const CalibrationSpec& s) {
@@ -320,6 +327,28 @@ bool CalibrationArtifactWriter::add(const SweepPoint& p, std::string* error) {
   return true;
 }
 
+bool CalibrationArtifactWriter::note(const std::string& text, std::string* error) {
+  if (failed_ || !f_ || text.find('\n') != std::string::npos ||
+      std::fputs(("# note " + text + "\n").c_str(), f_) < 0 || std::fflush(f_) != 0) {
+    if (error) *error = failed_ || !f_ ? "the writer is not writing" : "a note does not write";
+    if (f_ && text.find('\n') == std::string::npos) failed_ = true;
+    return false;
+  }
+  return true;
+}
+
+bool append_calibration_note(const std::string& path, const std::string& text, std::string* error) {
+  if (text.find('\n') != std::string::npos) {
+    if (error) *error = "a note is one line";
+    return false;
+  }
+  std::FILE* f = std::fopen(path.c_str(), "a");
+  const bool ok = f && std::fputs(("# note " + text + "\n").c_str(), f) >= 0;
+  const bool closed = f && std::fclose(f) == 0;
+  if (!(ok && closed) && error) *error = "a note does not append";
+  return ok && closed;
+}
+
 bool CalibrationArtifactWriter::close(std::string* error) {
   if (!f_) {
     if (error) *error = "the writer is not open";
@@ -366,7 +395,7 @@ std::string format_calibration_artifact(std::span<const NamedSpec> specs, std::s
 
 std::optional<CalibrationArtifact> parse_calibration_artifact(std::string_view text, std::string* error) {
   CalibrationArtifact r;
-  bool versioned = false, run = false, ended = false;
+  bool versioned = false, run = false, ended = false, refused = false;
   std::size_t line_no = 0;
   std::string why;
   const auto str = [](std::string* out) { return [out](std::string_view v) { return unesc(v, out); }; };
@@ -378,19 +407,42 @@ std::optional<CalibrationArtifact> parse_calibration_artifact(std::string_view t
       return std::nullopt;
     };
     if (!versioned) {
-      if (line != std::string(kMagic) + " " + std::to_string(kCalibrationArtifactVersion))
-        return fail("not a version-" + std::to_string(kCalibrationArtifactVersion) + " calibration artifact (its first line is '" +
-                    std::string(line.substr(0, 60)) + "')");
+      if (line == std::string(kMagic) + " 1") r.version = 1;
+      else if (line == std::string(kMagic) + " 2") r.version = 2;
+      else
+        return fail("not a version-1 or version-2 calibration artifact (its first line is '" + std::string(line.substr(0, 60)) +
+                    "')");
       versioned = true;
       continue;
     }
-    if (line.front() == '#') continue;
-    if (ended) return fail("a line after the end line");
+    if (line.front() == '#') {
+      if (line.rfind("# note ", 0) == 0) r.notes.emplace_back(line.substr(7));
+      continue;
+    }
     const std::size_t sp = line.find(' ');
     const std::string_view kind = line.substr(0, sp);
+    if (kind == "refused") {
+      // Version 2's one line after the end: the guard voided the run after it measured.
+      if (r.version < 2) return fail("a refused line in a version-1 artifact (refused is version 2's)");
+      if (!ended) return fail("a refused line before the end line");
+      if (refused) return fail("a second refused line");
+    } else if (refused) {
+      return fail("a line after the refused line");
+    } else if (ended) {
+      return fail("a line after the end line");
+    }
     Fields f;
     if (!f.read(sp == std::string_view::npos ? std::string_view() : line.substr(sp + 1), &why)) return fail(why);
-    if (kind == "run") {
+    if (kind == "refused") {
+      ArtifactRefusal x;
+      f.get("when", [&](std::string_view v) { return (x.when = std::string(v)) == "after"; });
+      f.get("rule", [&](std::string_view v) { return parse_rule(v) && (x.rule = std::string(v), true); });
+      f.get("found", str(&x.found));
+      if (const std::string e = f.finish(); !e.empty()) return fail(e);
+      r.refused = std::move(x);
+      refused = true;
+      continue;
+    } else if (kind == "run") {
       if (run) return fail("a second run line");
       f.get("run_id", str(&r.run_id));
       f.get("device_class", [&](std::string_view v) { return parse_class(v, &r.device_class); });
@@ -517,7 +569,10 @@ CostCalibration refit_calibration(const CalibrationArtifact& a, const std::strin
   std::size_t times = 0;
   for (const NamedSpec& n : a.specs)
     if (n.name == name) recorded = &n, ++times;
-  if (!recorded) why = "no spec named " + name + " is recorded";
+  if (a.refused)
+    why = "the run was refused by the GPU-quiet guard " + a.refused->when + " it measured: " + a.refused->rule + ": " +
+          a.refused->found;
+  else if (!recorded) why = "no spec named " + name + " is recorded";
   else if (times > 1) why = "the fit " + name + " is recorded " + std::to_string(times) + " times";
   else if (const std::string m = calibration_spec_mismatch(recorded->spec, rebuilt); !m.empty())
     why = "the spec " + name + " rebuilt for run " + a.run_id + " is not the recorded one (" + m + ")";

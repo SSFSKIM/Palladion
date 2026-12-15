@@ -23,7 +23,7 @@ std::uint32_t stage_bytes(const std::string& kind) { return kind.find(".h16") !=
 std::uint32_t stage_reach(const RunStage& s) { return s.kind == "g.run.filter" ? s.radius : 0; }
 
 Params stage_params(const RunStage& s, std::uint32_t seed) {
-  if (s.kind == "g.run.filter") return {Value::u32(s.radius)};
+  if (s.kind == "g.run.filter") return {Value::enumeration(s.radius)};
   if (s.kind == "g.run.rec") return {};
   // The pointwise ranges of the fusion arm's links (link_params reads the operation from the name's head).
   std::string as = s.kind.substr(std::string("g.run").size());
