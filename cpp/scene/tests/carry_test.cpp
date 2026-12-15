@@ -258,6 +258,66 @@ TEST(SceneCarry, ADrawCrossesTheSwitchBetweenFramesAndBetweenShutterSteps) {
   }
 }
 
+/// With D19 off, the square is evaluated at every step and its transform step marks it moved, so a
+/// step takes the step before's record only where still_holds says it still holds at its own instant
+/// (M3d, Writer::adopt): on a first frame at 8 steps crossing the switch, the steps below it take the
+/// step before's plain record and the step past it writes its own re-based one. Every frame is
+/// described first by a fresh worker under the self-check (production's bytes and the oracle's).
+TEST(SceneCarry, AStepTakesTheStepBeforesRecordOnlyWhereItHoldsAtItsInstant) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.base(view, P::StrokeScale, expr({s.b.op(eval::ExprOp::Abs, read(s, view, C::Property, 0, P::Scale)).id}));
+  s.tween(view, P::Scale, span(0, 10), constant({1, 1, 1}), constant({3000, 3000, 1}));
+  s.tween(view, P::Scale, span(10, 10), constant({3000, 3000, 1}), constant({1, 1, 1}));
+  const auto square = s.path(view, unit_square());
+  styled(s, square, 0.01);
+  s.base(square, P::Scale, constant({0.5, 0.5, 1}));
+  s.base(square, P::Translation, constant({0.05, 0.02, 0}));
+  span.finish(20);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  Checked checked;
+  OpenOptions off;
+  off.carry_off = true;
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d, off);
+  ASSERT_TRUE(o) << messages(d);
+  int below = 0, mixed = 0;
+  for (std::int64_t f = 0; f < 20; ++f) {
+    Worker w(o);
+    const auto desc = w.describe(f, 8, d);
+    ASSERT_TRUE(desc) << messages(d);
+    if (desc->overlay.size() < 8) continue;  // a held frame: one step
+    std::vector<bool> own;
+    std::vector<std::size_t> draws;
+    for (const auto& step : desc->overlay) {
+      std::vector<Place> places;
+      for (const Draw2* x : step->draws) places.push_back(x->place);
+      own.push_back(has(places, Place::Own));
+      draws.push_back(step->draws.size());
+    }
+    std::string form;
+    for (bool x : own) form += x ? 'O' : 'v';
+    // A step can take the record of the step before only where both are below the switch: a re-based
+    // record is never kept (still_holds), and a plain one past the switch fails keeps_plain there.
+    std::uint64_t can = 0;
+    for (std::size_t k = 1; k < own.size(); ++k)
+      if (!own[k] && !own[k - 1]) can += draws[k];
+    const std::uint64_t adopted = w.counts().records_adopted;
+    EXPECT_LE(adopted, can) << "frame " << f << " " << form;
+    if (std::find(own.begin(), own.end(), true) == own.end()) {
+      ++below;
+      EXPECT_EQ(adopted, can) << "frame " << f << " " << form << ": below the switch every step takes the one before";
+    } else if (std::find(own.begin(), own.end(), false) != own.end()) {
+      ++mixed;
+    }
+  }
+  EXPECT_GT(below, 0);
+  EXPECT_GT(mixed, 0);
+}
+
 /// A chain of two turns (60 degrees, then -15 below it): the bound multiplies entry-wise absolute
 /// values and overstates the world's turn of 45 degrees by about a fifth. Where production's magnitude
 /// is under 2^10 and the bound over it (every frame here), the exact world decides the plain form.

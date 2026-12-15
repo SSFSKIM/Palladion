@@ -763,19 +763,21 @@ int cost(const Args& a) {
   }
   {
     // The worker's state by what holds it, after the last frame (Worker::state_parts), with each
-    // part per owned node (per shutter-step scene), per kept record, or per draw a step's list holds.
+    // part per owned node (of the one scene), per draw slot per kept step, per kept record, or per
+    // draw a step's list holds.
     const scene::Worker::StateParts p = w.state_parts();
     const double per_node = p.owned_nodes && p.step_scenes ? 1.0 / double(p.owned_nodes * p.step_scenes) : 0.0;
+    const double per_slot = p.draw_slots && p.kept_steps ? 1.0 / double(p.draw_slots * p.kept_steps) : 0.0;
     const double per_record = p.kept_records ? 1.0 / double(p.kept_records) : 0.0;
-    const double listed = overlay_steps ? double(draws) / double(overlay_steps) * double(p.step_scenes) : 0.0;
+    const double listed = overlay_steps ? double(draws) / double(overlay_steps) * double(p.kept_steps) : 0.0;
     std::printf("{\"n1_worker_state_parts\": {\"bytes\": {\"fixed\": %zu, \"nodes\": %zu, \"node_paths\": %zu, "
                 "\"slots\": %zu, \"records\": %zu, \"record_paths\": %zu, \"lists\": %zu}, \"step_scenes\": %zu, "
-                "\"owned_nodes\": %zu, \"draw_slots\": %zu, \"kept_records\": %zu, "
-                "\"per_owned_node_per_step\": {\"nodes\": %.1f, \"node_paths\": %.1f, \"slots\": %.1f}, "
+                "\"kept_steps\": %zu, \"owned_nodes\": %zu, \"draw_slots\": %zu, \"kept_records\": %zu, "
+                "\"per_owned_node\": {\"nodes\": %.1f, \"node_paths\": %.1f}, \"slots_per_draw_slot_per_step\": %.1f, "
                 "\"per_kept_record\": {\"records\": %.1f, \"record_paths\": %.1f}, \"lists_per_listed_draw\": %.1f}}\n",
-                p.fixed, p.nodes, p.node_paths, p.slots, p.records, p.record_paths, p.lists, p.step_scenes, p.owned_nodes,
-                p.draw_slots, p.kept_records, double(p.nodes) * per_node, double(p.node_paths) * per_node,
-                double(p.slots) * per_node, double(p.records) * per_record, double(p.record_paths) * per_record,
+                p.fixed, p.nodes, p.node_paths, p.slots, p.records, p.record_paths, p.lists, p.step_scenes, p.kept_steps,
+                p.owned_nodes, p.draw_slots, p.kept_records, double(p.nodes) * per_node, double(p.node_paths) * per_node,
+                double(p.slots) * per_slot, double(p.records) * per_record, double(p.record_paths) * per_record,
                 listed ? double(p.lists) / listed : 0.0);
   }
   {

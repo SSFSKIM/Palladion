@@ -13,6 +13,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -60,13 +61,14 @@ struct Memos {
   Memo<std::vector<LatticeLine>> lattice;     // key: the node, its world's bits, the zoom's bits
 };
 
-/// What a worker keeps of one shutter-step scene between frames (D17). A varying node's records
-/// are those written at the scene's previous instant until a step of the node runs (`dirty`, set
-/// by the worker's advance) or something else they read changes: the view group's transform for a
-/// lattice (the worker sets its slots dirty when that step runs), and whether the frame draws a
-/// resource cut at some shutter step (`inline_`, compared at each frame). K5.d's inputs join the
-/// list when it is on trunk. A kind of record without a list (a card's content, Tier 1) is written
-/// in every frame (D3).
+/// What a worker keeps of one shutter step between frames (D17): the records it wrote at that step's
+/// previous instant, and the list over them. The worker holds one scene across a frame's shutter
+/// steps (M3d), moved from instant to instant (a frame's steps in order, then the next frame's), and
+/// its advances stamp what they change on the scene's Clock; a record is kept while nothing it reads
+/// was stamped since it was written (`made_at`): a step of its node (`changed_at`), the view group's
+/// transform for a lattice (the worker stamps its slots when that step runs), and whether the frame
+/// draws a resource cut at some shutter step (`inline_`, compared at each frame). A kind of record
+/// without a list (a card's content, Tier 1) is written in every frame (D3).
 ///
 /// A record written again keeps its scene map when that holds: the map is the product of the
 /// locals strictly below the view group (Impl::relative), so it holds while no property step of a
@@ -89,7 +91,7 @@ struct Kept {
     /// leaves differ).
     bool plain = false;
     bool exact_shown = false;
-    std::uint64_t made_at = 0;  // the advance in which its records were written
+    std::uint64_t made_at = 0;  // the scene's advance (Clock) in which its records were written
     std::uint64_t map_at = 0;
     eval::Mat4 map{};
   };
@@ -112,14 +114,11 @@ struct Kept {
     std::uint64_t tested_at = ~std::uint64_t(0);
   };
   std::vector<NodeStretch> node_stretches;
-  std::vector<char> dirty;          // by draw_slot
-  /// By draw_slot: a draw in view whose transform or paint step ran (Impl::moves_only), its
-  /// records kept unless what they read changed since made_at (Writer::still_holds).
-  std::vector<char> moved;
-  std::uint64_t above_at = 0;  // the advance of the last Opacity or Visible step on the view group or above
-  std::vector<std::uint64_t> local_at;  // by owned place (D6): the advance in which a property step of the node last ran
-  std::uint64_t advance = 0;            // this scene's advances, counted
-  std::vector<ir::Hash> identity;   // by geometry_slot: the geometry memo's key of its current path, or zero
+  /// By draw_slot: the scene's advance at this step's last visit of the slot after a move. A draw in
+  /// view whose transform or paint step ran after it (Clock::Stamp::moved, Impl::moves_only) has its
+  /// records kept only where what they read did not change since made_at (Writer::still_holds).
+  /// Written only for a slot that moved: a walk over slots that never move stores nothing here.
+  std::vector<std::uint64_t> seen_at;
   // The overlay step's list at this scene's previous instant, for L2's groups: each piece of the
   // list in order (a node's records, or a stretch of a run of resident nodes), and the group
   // hashes. Where the pieces are the same, a position holds the same record as then; only the
@@ -141,8 +140,26 @@ struct Kept {
   // other groups keep none (keeping every leaf would follow the list's length, D6).
   std::vector<std::vector<ir::Hash>> leaves;
   bool has_list = false;
+};
+
+/// What the worker's one scene's advances changed, by the advance they ran in (M3d: one scene
+/// across a frame's shutter steps, so one of these whatever the step count). Every Kept compares
+/// its records' made_at with it, so a record written at any earlier instant is kept exactly while
+/// no step its records read ran in any advance since, whatever instants the scene went through.
+struct Clock {
+  std::uint64_t advance = 0;  // the scene's advances, counted (a step-free move counts none)
+  /// By draw_slot, side by side (the walk reads both of a slot): the last advance in which a step
+  /// rewriting its records ran, and the last in which a step that moves it ran (Impl::moves_only);
+  /// 0 for none.
+  struct Stamp {
+    std::uint64_t changed = 0, moved = 0;
+  };
+  std::vector<Stamp> stamps;
+  std::uint64_t above_at = 0;  // the advance of the last Opacity or Visible step on the view group or above
+  std::vector<std::uint64_t> local_at;  // by owned place (D6): the advance in which a property step of the node last ran
+  std::vector<ir::Hash> identity;  // by geometry_slot: the geometry memo's key of the scene's current path, or zero
   // Each mover's place among its parent's constant children (OpenedScene::Impl::movers), from
-  // its rank at this scene's instant: placed again only when its rank's step ran in an advance.
+  // its rank at the scene's instant: placed again only when its rank's step ran in an advance.
   struct Placed {
     std::uint32_t c = 0;
     double z = 0, rank = 0;
@@ -158,7 +175,11 @@ struct FrameContext {
   Resident* resident = nullptr;    // the generation the frame reads (the description pins it)
   std::shared_ptr<const void> resident_pin;
   const Scene* resident_view = nullptr;  // the worker's ResidentView: how the writer reads the resident scene
-  std::span<Kept* const> kept;     // per scene of the frame
+  std::span<Kept* const> kept;     // per shutter step of the frame (one when the frame holds)
+  Clock* clock = nullptr;          // the worker's scene's (null: nothing kept, as the oracle)
+  /// The resources under path operations the worker's previous frame drew inline (sorted): the
+  /// writer's guess for this frame, and on return this frame's set (Writer::run).
+  std::vector<std::uint32_t>* inline_guess = nullptr;
   Memos* memos = nullptr;          // null: no memo
   WorkerCounts* counts = nullptr;
   Leaf4Hasher* leaves = nullptr;   // the worker's; null: the writer makes one per step
@@ -173,12 +194,17 @@ struct FrameContext {
   std::span<const EvaluatedScene> full;
 };
 
+/// Moves the frame's scene to shutter step k's instant and returns it (M3d): the writer calls it for
+/// k = 0, 1, ... in order, and reads a step's scene only until it asks for the next one, so the worker
+/// can hold one scene across the frame's steps. Written into only by Impl::relative's framed
+/// products, never the shared resident scene (D6).
+using Stepper = std::function<const Scene*(std::size_t k)>;
+
 class Writer {
  public:
-  /// `scenes`: the frame's evaluated shutter steps (one when the frame holds), each written
-  /// into only by Impl::relative's framed products, never the shared resident scene (D6);
-  /// `times`: every shutter step's instant.
-  Writer(const OpenedScene::Impl& o, std::span<const Scene* const> scenes, std::span<const std::int64_t> times,
+  /// `steps`: the frame's evaluated shutter steps (one when the frame holds), each reached through
+  /// `step`; `times`: every shutter step's instant.
+  Writer(const OpenedScene::Impl& o, std::size_t steps, Stepper step, std::span<const std::int64_t> times,
          FrameContext& ctx);
 
   /// The frame's sections, or null with `unresolved()` set when a draw reads a curve that is not
@@ -187,14 +213,10 @@ class Writer {
   /// The curves a draw of run() read while they were incomplete: (node, Flicks), in the order the
   /// snapshot names them.
   const std::vector<std::pair<std::uint32_t, std::int64_t>>& unresolved() const { return unresolved_; }
-  /// Why node i's curve, named in unresolved() at `time`, is not complete there (scene.h
-  /// EvaluatedPath::Refusal): read from the scene of that shutter step (a held frame's one scene).
-  eval::EvaluatedPath::Refusal refusal(std::uint32_t i, std::int64_t time) const {
-    std::size_t k = 0;
-    while (k + 1 < scenes_.size() && times_[k] != time) ++k;
-    const auto& path = node(*scenes_[k], i).geometry.path;
-    return path && !path->complete ? path->refusal : eval::EvaluatedPath::Refusal::Unresolved;
-  }
+  /// Why each curve named in unresolved() is not complete there (scene.h EvaluatedPath::Refusal),
+  /// parallel to it: read from the scene of that shutter step while it was the frame's (a held
+  /// frame's one scene).
+  const std::vector<eval::EvaluatedPath::Refusal>& refusals() const { return refusals_; }
   /// Whether every overlay draw's transform and scene map is finite (validate_snapshot's rule).
   bool overlay_finite() const { return finite_; }
 
@@ -223,7 +245,9 @@ class Writer {
   /// Whether `sc` is the shared resident scene (whole), which the writer never writes.
   bool is_resident(const Scene& sc) const { return &sc == ctx_.resident_view; }
   eval::Mat4 relative(const eval::Mat4& m) const;
-  std::vector<Mat4> per_step(std::uint32_t node) const;
+  /// What the frame's sections read at the step whose scene `sc` is: each Tier-1 draw's and card's
+  /// transform, a kernel's parameters, the camera (run(); tier1() and view() make the sections).
+  void sections_at(const Scene& sc);
   template <class Emit>
   void paint(const Scene& sc, std::span<const std::uint32_t> siblings, Emit&& emit) const;
   /// A clipped curve's cut to the view, with its bounds and seams: within the frame from the last
@@ -320,6 +344,9 @@ class Writer {
   template <class T>
   const T& realize(Slot<T>& slot, std::unique_ptr<T> made, std::uint64_t draws, std::uint64_t paths);
 
+  /// Tier 1 at the frame's instant (the first step's scene): its draws, cards and lights, their
+  /// transforms per step to come (sections_at); tier1() seals them once every step is taken.
+  void tier1_first();
   std::shared_ptr<const Scene3> tier1();
   std::optional<Draw3> draw3d(std::uint32_t i);
   std::optional<Card> card(std::uint32_t root);
@@ -335,14 +362,22 @@ class Writer {
   std::shared_ptr<const OverlayStep> overlay_step_exact(std::size_t k);
   /// The oracle's overlay of scene k (FrameContext::oracle).
   std::shared_ptr<const OverlayStep> oracle_step(std::size_t k);
+  /// Overlay step k (a held resident overlay's one step at k = 0), into steps_.
+  void overlay_at(std::size_t k);
+  /// The frame's overlay steps from steps_, collapsed to one where they are all equal.
   std::vector<std::shared_ptr<const OverlayStep>> overlay();
   /// Whether node i's kept records, under Kept::moved, still hold at scene k (D18): no property
   /// step on it or an ancestor below the view group, and no Opacity or Visible step on the group
   /// or above, since they were written; and K5.d's decision still the plain form (keeps_plain).
-  bool still_holds(std::uint32_t i, const Kept& kept, const Kept::Node& kn, const Scene& sc);
+  bool still_holds(std::uint32_t i, const Clock& clock, const Kept::Node& kn, const Scene& sc);
   /// still_holds in a frame with no inexact node (overlay_step_exact): no plain form, and K5.d's
   /// test on the node's world as it is.
-  bool still_holds_exact(std::uint32_t i, const Kept& kept, const Kept::Node& kn, const Scene& sc);
+  bool still_holds_exact(std::uint32_t i, const Clock& clock, const Kept::Node& kn, const Scene& sc);
+  /// Node i's record at step k (k > 0) when its own kept one does not hold: the step before's, in this
+  /// frame (or the last that wrote it), where that one holds at this step's scene (M3d). Out of line:
+  /// the walks call it only where they would write.
+  [[gnu::noinline]] bool adopt(std::uint32_t i, std::size_t slot, std::size_t k, bool cut, Kept& kept,
+                               Kept::Node& kn, const Scene& sc);
   /// Which way node i's draws place their points (D18), by structure: in view under the view
   /// group, own for a lattice in view, direct otherwise (a card's content included); a draw past
   /// K5.d's switch is written own by rebased_draws, not here.
@@ -365,7 +400,9 @@ class Writer {
 
   const OpenedScene::Impl& o_;
   const EvalImpl& e_;
-  std::span<const Scene* const> scenes_;
+  Stepper step_;
+  /// Per shutter step: its scene while the step is the frame's (in a worker, one scene at every step).
+  std::vector<const Scene*> scenes_;
   std::span<const std::int64_t> times_;
   FrameContext& ctx_;
   /// D19's choice for the frame, made once: whether a node's world may not be exact (a bit of
@@ -375,6 +412,27 @@ class Writer {
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
   std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;
+  std::vector<eval::EvaluatedPath::Refusal> refusals_;  // parallel to unresolved_
+  // The frame's sections, taken step by step (run()).
+  std::vector<std::shared_ptr<const OverlayStep>> steps_;
+  std::size_t overlay_first_ = 0;  // unresolved_ before the overlay's first step
+  bool overlay_held_ = false;      // a resident overlay with no header: one step
+  std::shared_ptr<Scene3> scene3_;
+  struct Placed3 {  // a Tier-1 draw's or card's transform per step
+    std::uint32_t node = 0;
+    bool card = false;
+    std::size_t index = 0;  // in scene3_'s draws or cards
+    std::vector<Mat4> per_step;
+  };
+  std::vector<Placed3> placed3_;
+  struct Kernel3 {  // a kernel draw's parameters per step
+    std::uint32_t node = 0;
+    std::size_t draw = 0;
+    std::vector<std::vector<float>> slices;
+  };
+  std::vector<Kernel3> kernels3_;
+  std::vector<CameraStep> camera_steps_;
+  float exposure_ = 0;
   std::vector<std::optional<EvaluatedScene>> own_full_;  // full_node's, by scene, when the frame lends none
   std::vector<std::uint32_t> chain_;  // exact_values' scratch: a node and its ancestors below the group
   mutable std::vector<std::uint32_t> below_chain_;  // width_below_group's scratch, the same
@@ -394,7 +452,9 @@ class Writer {
                      std::optional<float> fill, std::optional<float> stroke, float width, float opacity,
                      const curve::Affine& map, const eval::Mat4& relative);
   struct Cut {  // drawn_once: a clipped curve's last cut in this frame, and what it was cut from
-    const eval::EvaluatedPath* source = nullptr;
+    // Held, not only compared: the frame's one scene drops a step's path when it moves to the next
+    // instant, and a freed path's address may be a later one's.
+    std::shared_ptr<const eval::EvaluatedPath> source;
     eval::Mat4 world{};
     eval::Bounds local_bounds;
     std::array<double, 2> half{};
@@ -404,7 +464,7 @@ class Writer {
     std::vector<eval::CutSeam> seams;  // the cut's (clip_curve's), which K5.d's decision reads past the switch
   };
   std::unordered_map<std::uint32_t, Cut> cuts_;
-  std::vector<std::pair<const Scene*, detail::HeaderRange>> header_range_;  // header_in_range's answers, by scene
+  std::vector<std::pair<const Scene*, detail::HeaderRange>> header_range_;  // header_in_range's answers, by scene, this step
   bool form_only_ = false;       // draws() stops at the plain form (make_form)
   bool drew_by_range_ = false;   // the last draws() wrote a draw in view own at exceptional values
   bool step_header_ok_ = true;   // the step overlay_step writes: its header within its budget
