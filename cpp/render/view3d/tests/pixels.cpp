@@ -269,7 +269,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
                const std::shared_ptr<const scene::FrameDescription>& source,
                const ResourceFn& resources, TestStore& meshes, ShapeCache& shapes, const Overlay& y,
                Result& result, Fold fold = Fold::Whole, Arithmetic arithmetic = Arithmetic::Pinned,
-               bool cut = false, bool control = false) {
+               bool cut = false, bool control = false, bool deep_patch = false) {
   const auto& desc = *source;
   Registry r;
   register_today_kinds(r);
@@ -329,6 +329,13 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   // deduplication, not the visible layer count.
   capacities.learn({"engine.view3d", impl, "tail32", resolved->key}, 16'384);
   capacities.learn({"engine.view3d", impl, "tail128", resolved->key}, 512);
+  // Apple GPU atomics can replicate writes per covered sample under
+  // KosmicKrisp (msaa.slang). The 64-sheet input is unchanged: at most
+  // one ticket per pixel, but 256 raw nodes put it in a different queue.
+  const bool translated = d.facts().executor == gpu::Executor::Translated;
+  constexpr U patch = 14 * 14;
+  if (deep_patch && translated)
+    capacities.learn({"engine.view3d", impl, "tail512", resolved->key}, patch);
   regions::Producers data;
   {
     regions::WorkerScope scope(nullptr, &shapes);
@@ -479,6 +486,16 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     show(report.edges, 16, 1);
     for (U k = 0; k < 4; ++k) show(report.queues[k], 2, 2 + k);
     std::cout << "\n";
+    if (deep_patch) {
+      // Native: the two triangles both touch the 14 diagonal pixels.
+      // Translated: four writes per pixel instead, not four layers.
+      ASSERT_EQ(report.nodes.used, 8 * 64 * (translated ? 4 * patch : patch + 14))
+          << "unexpected MSAA fragment multiplicity";
+      ASSERT_EQ(report.layers, 64u);
+      for (U k = 0; k < 4; ++k)
+        ASSERT_EQ(report.queues[k].used, k == (translated ? 2u : 1u) ? 2 * patch : 0u);
+      if (translated) std::cout << "KosmicKrisp: per-covered-sample atomic writes, 256 links for 64 layers\n";
+    }
   }
   U copied = 0;
   for (U i = 0; i < u.slots.size(); ++i) {
@@ -553,7 +570,8 @@ void check_deep(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   TestStore cache(d);
   ShapeCache shapes;
   Result result;
-  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, shot.frame, resources, cache, shapes, {}, result));
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, shot.frame, resources, cache, shapes, {}, result,
+                                    Fold::Whole, Arithmetic::Pinned, false, false, true));
   if (!trace) ASSERT_TRUE(testing::check_deep_colour(width, height, result.linear, result.rgba8, result.entity));
 }
 
