@@ -182,18 +182,29 @@ def test_a_model_stop_after_the_remove_leaves_its_answer():
     assert got == {"f": [True] * 10}
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="the scene-list model stops before the timeline for a class off its table anywhere in "
-                          "the scene (Create), so Remove takes its subjects as given: waits for V3 to make per-item "
-                          "stops positional")
-def test_a_class_off_the_models_table_after_the_remove_leaves_its_answer():
-    """`f` alone, `Remove(VGroup(f))`, then a `Create`: Manim's `self.remove` does nothing,
-    so `f` stays drawn."""
+def test_a_class_on_the_models_table_after_the_remove_leaves_its_answer():
+    """`f` alone, `Remove(VGroup(f))`, then a `Create` (on the model's table): Manim's
+    `self.remove` does nothing, so `f` stays drawn."""
     from palladion import Circle, Create
 
     f = _keyed("f")
-    got = _drawn([f], Remove(VGroup(f), key="r"), "f", after=(Create(Circle()),))
-    assert got == {"f": [True] * 10}
+    r = Remove(VGroup(f), key="r")
+    got = _drawn([f], r, "f", after=(Create(Circle()),))
+    assert r._as_given is None and got == {"f": [True] * 10}
+
+
+def test_a_class_off_the_models_table_anywhere_takes_the_subjects_as_given():
+    """A class off the model's table anywhere in the scene (`SpinInFromNothing`, after the
+    `Remove`) stops the model before the timeline: what the lists hold at the `Remove` is
+    not known, so the subjects go off as given, `f` with a `VGroup(f)` not on the lists
+    (the named difference)."""
+    from palladion import Circle, SpinInFromNothing
+    from palladion.animation.remove import NOT_REACHED
+
+    f = _keyed("f")
+    r = Remove(VGroup(f), key="r")
+    got = _drawn([f], r, "f", after=(SpinInFromNothing(Circle()),))
+    assert r._as_given == NOT_REACHED and got == {"f": UP_TO_THE_REMOVE}
 
 
 def test_removing_a_part_of_a_listed_owner_takes_it_and_the_other_subjects_off():
