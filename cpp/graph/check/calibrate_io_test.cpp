@@ -30,7 +30,7 @@ namespace {
 
 constexpr std::uint64_t kB = 6'000;  // ns
 // ps a unit: every chunk's pixels a multiple of 20, so every median is whole nanoseconds.
-constexpr double kFixed = 4'000'000, kTaps = 50, kTexels = 250;
+constexpr double kFixed = 4'000'000, kTaps = 50, kTexels = 250, kDepth = 140'000;
 
 std::uint64_t taps_of(std::uint32_t r) { return (2 * std::uint64_t(r) + 1) * (2 * std::uint64_t(r) + 1) + 1; }
 
@@ -47,16 +47,16 @@ SweepPoint filter_point(const std::string& shape, bool growing, std::uint32_t wi
   p.device = "apple_tile hardware, validation off";
   p.executor = "hardware";
   p.timestamps = true;
-  p.per_dispatch_columns = {"fixed"};
+  p.per_dispatch_columns = {"fixed", "depth"};
   p.declared_dispatches = 1;
   const std::uint64_t px = std::uint64_t(width) * rows;
-  const std::vector<std::uint64_t> c{1, rows, taps_of(radius) * px, px};
+  const std::vector<std::uint64_t> c{1, rows, taps_of(radius) * px, px, taps_of(radius)};
   p.chunk_columns.assign(k, c);
   p.chunk_dispatches.assign(k, 1);
   p.extent = std::uint64_t(k) * rows;
   p.chunk_units = rows;
-  p.columns = {{"fixed", k}, {"unit", k * c[1]}, {"taps", k * c[2]}, {"texels", k * c[3]}};
-  const double ps = k * (kFixed + kTaps * double(c[2]) + kTexels * double(c[3]));
+  p.columns = {{"fixed", k}, {"unit", k * c[1]}, {"taps", k * c[2]}, {"texels", k * c[3]}, {"depth", k * c[4]}};
+  const double ps = k * (kFixed + kTaps * double(c[2]) + kTexels * double(c[3]) + kDepth * double(c[4]));
   p.estimate_ps = std::uint64_t(ps);
   const std::uint64_t ns = std::uint64_t(std::llround(ps / 1000.0)) + kB;
   for (std::uint32_t i = 0; i < kTimingRepeats; ++i) p.samples_ns.push_back(ns + (i % 3));
@@ -66,7 +66,7 @@ SweepPoint filter_point(const std::string& shape, bool growing, std::uint32_t wi
   return p;
 }
 
-/// The sweep calibrate_filter.h measures (CalibrateFilterConfig's defaults), 108 points over two passes.
+/// A sweep in the form calibrate_filter.h measures (its earlier defaults: 80 x 2 at K 1, 4, 12, 36), 108 points over two passes.
 std::vector<SweepPoint> filter_sweep() {
   std::vector<SweepPoint> out;
   for (std::uint32_t pass = 0; pass < 2; ++pass)
@@ -186,9 +186,38 @@ TEST(CalibrateIo, ACalibratedSittingsArtifactRefitsToTheSameCalibration) {
   const std::vector<SweepPoint> points = filter_sweep();
   ASSERT_EQ(points.size(), 108u);
   const auto fits = fit_filter_points(points, kRun, gpu::DeviceClass::AppleTile);
-  ASSERT_EQ(fits.front().first, "fixed+taps+texels");
+  ASSERT_EQ(fits.front().first, "fixed+taps+texels+depth");
   ASSERT_EQ(fits.front().second.provenance, Cost::Provenance::Calibrated) << fits.front().second.refusal;
   round_trip(points);
+}
+
+// The comparison (fixed+taps+texels) shares the row's numerical fit but never yields a Cost: on a full-rank sweep the
+// row is Calibrated, and the comparison, fitted on every term, is neither Calibrated nor names a Cost in its lines.
+TEST(CalibrateIo, AFullRankComparisonIsNeverACost) {
+  const auto fits = fit_filter_points(filter_sweep(), kRun, gpu::DeviceClass::AppleTile);
+  ASSERT_EQ(fits.size(), 2u);
+  EXPECT_EQ(fits[0].second.provenance, Cost::Provenance::Calibrated) << fits[0].second.refusal;
+  const CostCalibration& c = fits[1].second;
+  ASSERT_EQ(fits[1].first, std::string(kFilterComparisonFit));
+  ASSERT_FALSE(c.refused) << c.refusal;
+  ASSERT_EQ(c.fit.size(), 3u);
+  for (const TermFit& f : c.fit) {
+    EXPECT_TRUE(f.fitted) << f.name << ": full rank";
+    EXPECT_FALSE(f.calibrated) << f.name;
+  }
+  EXPECT_NE(c.provenance, Cost::Provenance::Calibrated);
+  EXPECT_NE(c.envelope.provenance, Cost::Provenance::Calibrated);
+  EXPECT_EQ(c.envelope.fixed_ps, 0u);
+  EXPECT_TRUE(c.envelope.counts.empty());
+  EXPECT_EQ(c.refusal, "a comparison, not a Cost");
+  for (const std::string& l : c.lines) {
+    EXPECT_EQ(l.find("Calibrated"), std::string::npos) << l;
+    EXPECT_EQ(l.find("the Cost's comment"), std::string::npos) << l;
+  }
+  std::string lines;
+  for (const std::string& l : c.lines) lines += l + "\n";
+  EXPECT_NE(lines.find(": a comparison inside the swept ranges ("), std::string::npos) << lines;
+  EXPECT_NE(lines.find(": not a Cost: fitted on the stamp-free form"), std::string::npos) << lines;
 }
 
 TEST(CalibrateIo, ARefusedSittingsArtifactRefitsToTheSameRefusal) {
@@ -234,11 +263,11 @@ TEST(CalibrateIo, ASpecThatIsNotTheRecordedOneIsRefusedByName) {
   CalibrationSpec rebuilt = a.specs.front().spec;
   rebuilt.terms = {"fixed", "texels"};
   rebuilt.headroom = 0.2;
-  const CostCalibration c = refit_calibration(a, "fixed+taps+texels", rebuilt);
+  const CostCalibration c = refit_calibration(a, "fixed+taps+texels+depth", rebuilt);
   EXPECT_TRUE(c.refused);
   EXPECT_EQ(c.provenance, Cost::Provenance::Provisional);
-  EXPECT_NE(c.refusal.find("refit refused: the spec fixed+taps+texels rebuilt for run gate-run 7 is not the recorded one "
-                           "(terms recorded fixed,taps,texels, rebuilt fixed,texels; headroom recorded"),
+  EXPECT_NE(c.refusal.find("refit refused: the spec fixed+taps+texels+depth rebuilt for run gate-run 7 is not the recorded one "
+                           "(terms recorded fixed,taps,texels,depth, rebuilt fixed,texels; headroom recorded"),
             std::string::npos)
       << c.refusal;
   EXPECT_NE(refit_calibration(a, "fixed+taps+texels+bands", rebuilt).refusal.find("no spec named fixed+taps+texels+bands"),
@@ -309,7 +338,7 @@ TEST(CalibrateIo, TheFilterRefitMatchesItsFitsOneToOne) {
   ASSERT_TRUE(a);
   fits = refit_filter_artifact(*a);
   ASSERT_GE(fits.size(), 1u);
-  EXPECT_NE(fits[0].second.refusal.find("refit refused: the fit fixed+taps+texels is recorded 2 times"), std::string::npos)
+  EXPECT_NE(fits[0].second.refusal.find("refit refused: the fit fixed+taps+texels+depth is recorded 2 times"), std::string::npos)
       << fits[0].second.refusal;
 }
 
@@ -392,10 +421,54 @@ TEST(CalibrateIo, TheRefitCommandPrintsTheSittingsFit) {
   ASSERT_TRUE(write_calibration_artifact(f.path, other, points));
   const auto [rc1, text1] = refit(f.path);
   EXPECT_EQ(rc1, 1) << text1;
-  EXPECT_NE(text1.find("calibrate-filter fit=fixed+taps calibrate gate-run 7: refit refused: the spec fixed+taps rebuilt "
-                       "for run gate-run 7 is not the recorded one (terms recorded fixed,texels, rebuilt fixed,taps)"),
+  EXPECT_NE(text1.find("calibrate-filter fit=fixed+taps+texels (comparison, not a Cost) calibrate gate-run 7: refit refused: the "
+                       "spec fixed+taps+texels rebuilt for run gate-run 7 is not the recorded one (terms recorded fixed,texels, "
+                       "rebuilt fixed,taps,texels)"),
             std::string::npos)
       << text1;
+  // An artifact of the earlier specs (fixed+taps+texels and fixed+taps, as the sitting 20261215-135200 recorded): its
+  // fixed+taps+texels refits as the comparison, its fixed+taps is refused one to one, and the row, not recorded, is
+  // refused by name; the refit exits 1.
+  std::vector<NamedSpec> earlier = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
+  earlier[0] = earlier[1];
+  earlier[1].name = "fixed+taps";
+  earlier[1].spec.terms = {"fixed", "taps"};
+  ASSERT_TRUE(write_calibration_artifact(f.path, earlier, points));
+  const auto [rc3, text3] = refit(f.path);
+  EXPECT_EQ(rc3, 1) << text3;
+  EXPECT_NE(text3.find("calibrate-filter fit=fixed+taps+texels+depth role=row provenance=provisional"), std::string::npos) << text3;
+  EXPECT_NE(text3.find("refit refused: no spec named fixed+taps+texels+depth"), std::string::npos) << text3;
+  EXPECT_NE(text3.find("calibrate-filter fit=fixed+taps+texels role=comparison, not a Cost provenance=not a Cost"), std::string::npos)
+      << text3;
+  EXPECT_NE(text3.find("refit refused: the recorded fit fixed+taps is not one this build fits"), std::string::npos) << text3;
+  // A note (the sitting's warm-up and cold arm) reads back, after the end line too, and the refit prints it.
+  {
+    CalibrationArtifactWriter w;
+    ASSERT_TRUE(w.open(f.path, calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile)));
+    ASSERT_TRUE(w.note("calibrate-filter warmup settled after 2 rounds"));
+    for (const SweepPoint& p : points) ASSERT_TRUE(w.add(p));
+    ASSERT_TRUE(w.close());
+  }
+  ASSERT_TRUE(append_calibration_note(f.path, "calibrate-filter cold first_ns=5"));
+  const std::optional<CalibrationArtifact> noted = read_calibration_artifact(f.path);
+  ASSERT_TRUE(noted);
+  EXPECT_EQ(noted->notes, (std::vector<std::string>{"calibrate-filter warmup settled after 2 rounds", "calibrate-filter cold first_ns=5"}));
+  const auto [rc4, text4] = refit(f.path);
+  EXPECT_EQ(rc4, 0) << text4;
+  EXPECT_NE(text4.find("calibrate-filter refit note calibrate-filter warmup settled after 2 rounds\n"
+                       "calibrate-filter refit note calibrate-filter cold first_ns=5\n"),
+            std::string::npos)
+      << text4;
+  // The refit's checklist for the row: B's readings, the row, each term's swept range, the tight points, the slack.
+  for (const std::string& said :
+       {"fixed+taps+texels+depth (row) calibrate gate-run 7: B = ", "fixed+taps+texels+depth (row) calibrate gate-run 7: (ii) ",
+        "fixed+taps+texels+depth (row) calibrate gate-run 7: term depth: ",
+        "fixed+taps+texels+depth (row) calibrate gate-run 7: swept range depth: 10 to 82 a dispatch",
+        "fixed+taps+texels+depth (row) calibrate gate-run 7: swept range taps: ", "fixed+taps+texels+depth (row) calibrate gate-run 7: tight ",
+        "fixed+taps+texels+depth (row) calibrate gate-run 7: slack ",
+        "fixed+taps+texels+depth (row) calibrate gate-run 7: Calibrated inside the swept ranges",
+        "fixed+taps+texels+depth role=row provenance=calibrated", "fixed+taps+texels role=comparison, not a Cost"})
+    EXPECT_NE(text4.find(said), std::string::npos) << said << "\n" << text4;
   std::ofstream(f.path) << "palladion-calibration-artifact 1\n";
   const auto [rc2, text2] = refit(f.path);
   EXPECT_EQ(rc2, 2) << text2;
@@ -410,7 +483,7 @@ TEST(CalibrateIo, AnIncompleteForeignOrAlteredArtifactDoesNotRead) {
     EXPECT_NE(error.find(says), std::string::npos) << error;
   };
   refused(text.substr(0, text.rfind("end points=")), "no end line after 108 points");
-  refused("palladion-calibration-artifact 2\n", "not a version-1 calibration artifact");
+  refused("palladion-calibration-artifact 3\n", "not a version-1 or version-2 calibration artifact");
   std::string t = text;
   t.replace(t.find(" refusal="), 9, " colour=red refusal=");
   refused(t, "an unknown field colour");
@@ -419,10 +492,101 @@ TEST(CalibrateIo, AnIncompleteForeignOrAlteredArtifactDoesNotRead) {
   refused(t, "no field brackets");
   t = text;
   t.replace(t.find("dispatches=1 headroom"), 12, "dispatches=2");
-  refused(t, "the spec fixed+taps+texels's hash is not its fields'");
+  refused(t, "the spec fixed+taps+texels+depth's hash is not its fields'");
   t = text;
   t.replace(t.find("point index=4 run_id=gate-run%207"), 33, "point index=4 run_id=gate-run%208");
   refused(t, "point 4 (grow.1920x16.r1) was measured in run 'gate-run 8', not the artifact's 'gate-run 7'");
+}
+
+
+// Version 2: writers write it; a version-1 artifact already written (a sitting's before version 2) still reads, and
+// refits to exactly what its version-2 form refits to, on the library and through the command.
+TEST(CalibrateIo, AVersionOneArtifactStillReadsAndRefitsIdentically) {
+  const std::vector<SweepPoint> points = filter_sweep();
+  const std::vector<NamedSpec> specs = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
+  const std::string v2 = format_calibration_artifact(specs, points);
+  ASSERT_EQ(v2.rfind("palladion-calibration-artifact 2\n", 0), 0u) << v2.substr(0, 40);
+  const std::string v1 = "palladion-calibration-artifact 1\n" + v2.substr(v2.find('\n') + 1);
+  std::string error;
+  const std::optional<CalibrationArtifact> a1 = parse_calibration_artifact(v1, &error);
+  ASSERT_TRUE(a1) << error;
+  EXPECT_EQ(a1->version, 1);
+  EXPECT_FALSE(a1->refused);
+  expect_same_points(points, a1->points);
+  const auto sitting = fit_filter_points(points, kRun, gpu::DeviceClass::AppleTile);
+  const auto refit = refit_filter_artifact(*a1);
+  ASSERT_EQ(sitting.size(), refit.size());
+  for (std::size_t i = 0; i < sitting.size(); ++i) {
+    EXPECT_EQ(sitting[i].first, refit[i].first);
+    expect_same_fit(sitting[i].second, refit[i].second);
+  }
+  const TempFile f1("v1"), f2("v2"), out1("out1"), out2("out2");
+  std::ofstream(f1.path) << v1;
+  std::ofstream(f2.path) << v2;
+  const auto command = [](const std::string& artifact, const std::string& out) {
+    const int rc = std::system(("'" PLD_GRAPH_CALIBRATE_REFIT "' '" + artifact + "' > '" + out + "' 2>&1").c_str());
+    std::ifstream in(out);
+    std::ostringstream text;
+    text << in.rdbuf();
+    return std::pair{WIFEXITED(rc) ? WEXITSTATUS(rc) : -1, text.str()};
+  };
+  const auto [rc1, text1] = command(f1.path, out1.path);
+  const auto [rc2, text2] = command(f2.path, out2.path);
+  EXPECT_EQ(rc1, 0) << text1;
+  EXPECT_EQ(rc2, 0) << text2;
+  EXPECT_EQ(text1, text2);
+}
+
+// A run the GPU-quiet guard refused after it measured (cpp/graph/check/gpu_quiet.sh) carries one `refused` line after
+// its end line; it reads, with the refusal, only in version 2; no refit fits it, and the command exits 3 naming the
+// rule and what was found.
+TEST(CalibrateIo, ARefusedArtifactReadsButNeverFits) {
+  const std::vector<SweepPoint> points = filter_sweep();
+  const std::vector<NamedSpec> specs = calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile);
+  const std::string text = format_calibration_artifact(specs, points);
+  const ArtifactRefusal why{"after", "R2", "pid 4242 ~/ck/build/release/bin/graph-check"};
+  const std::string line = calibration_refused_line(why);
+  EXPECT_EQ(line, "refused when=after rule=R2 found=pid%204242%20~/ck/build/release/bin/graph-check\n");
+  std::string error;
+  const std::optional<CalibrationArtifact> a = parse_calibration_artifact(text + line, &error);
+  ASSERT_TRUE(a) << error;
+  EXPECT_EQ(a->version, 2);
+  ASSERT_TRUE(a->refused);
+  EXPECT_EQ(a->refused->when, "after");
+  EXPECT_EQ(a->refused->rule, "R2");
+  EXPECT_EQ(a->refused->found, why.found);
+  expect_same_points(points, a->points);
+  const CostCalibration c = refit_calibration(*a, specs.front().name, specs.front().spec);
+  EXPECT_TRUE(c.refused);
+  EXPECT_EQ(c.provenance, Cost::Provenance::Provisional);
+  EXPECT_NE(c.refusal.find("refit refused: the run was refused by the GPU-quiet guard after it measured: R2: " + why.found),
+            std::string::npos)
+      << c.refusal;
+  for (const auto& [name, fit] : refit_filter_artifact(*a)) EXPECT_TRUE(fit.refused) << name;
+
+  const TempFile f, out("out");
+  std::ofstream(f.path) << text + line;
+  const int rc = std::system(("'" PLD_GRAPH_CALIBRATE_REFIT "' '" + f.path + "' > '" + out.path + "' 2>&1").c_str());
+  std::ifstream in(out.path);
+  std::ostringstream said;
+  said << in.rdbuf();
+  EXPECT_EQ(WIFEXITED(rc) ? WEXITSTATUS(rc) : -1, 3) << said.str();
+  EXPECT_NE(said.str().find("refused when=after rule=R2 found=" + why.found), std::string::npos) << said.str();
+  EXPECT_EQ(said.str().find("calibrate-filter fit="), std::string::npos) << said.str();
+
+  const auto refused = [&](const std::string& t, const std::string& says) {
+    EXPECT_FALSE(parse_calibration_artifact(t, &error)) << says;
+    EXPECT_NE(error.find(says), std::string::npos) << error;
+  };
+  const std::string v1 = "palladion-calibration-artifact 1\n" + text.substr(text.find('\n') + 1);
+  refused(v1 + line, "a refused line in a version-1 artifact");
+  const std::size_t end = text.rfind("end points=");
+  refused(text.substr(0, end) + line + text.substr(end), "a refused line before the end line");
+  refused(text + line + line, "a second refused line");
+  refused(text + "refused when=before rule=R2 found=x\n", "the field when=before does not read");
+  refused(text + "refused when=after rule=2 found=x\n", "the field rule=2 does not read");
+  refused(text + "refused when=after rule=R1\n", "no field found");
+  refused(text + line + "point index=0\n", "a line after the refused line");
 }
 
 }  // namespace

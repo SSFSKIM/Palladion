@@ -5,6 +5,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -13,10 +14,24 @@
 
 namespace palladion::graph::check {
 
-/// Every fit of the filter's sweep, by name: "fixed+taps+texels" and "fixed+taps", for the run and the class.
+/// The one candidate row: only {fixed, taps, texels, depth} can become the filter's Cost (the coordinator's ruling,
+/// 2026-12-15: a form without texels loses depth, and depth is what prices a small chunk's serial loop).
+inline constexpr std::string_view kFilterRowFit = "fixed+taps+texels+depth";
+/// Printed beside the row as "comparison, not a Cost", so a sitting shows what depth bought. An older artifact
+/// recording fixed+taps+texels refits it as this comparison (the same name and spec); its fixed+taps is refused by
+/// name as a fit this build does not fit, and the row, not recorded there, is refused by name.
+inline constexpr std::string_view kFilterComparisonFit = "fixed+taps+texels";
+
+/// A fit as the filter reports it: the row as calibrate_cost made it; any other (the comparison) with the same numbers
+/// but no Cost (an empty envelope, never Calibrated, no term calibrated), its refusal "a comparison, not a Cost" where
+/// it had none, and its lines naming no Cost.
+CostCalibration as_filter_fit(const std::string& name, CostCalibration c);
+
+/// Every fit of the filter's sweep, by name: the row, then the comparison, for the run and the class.
 std::vector<NamedSpec> calibrate_filter_specs(const std::string& run_id, std::optional<gpu::DeviceClass> device_class);
 
-/// One fit's lines and its summary, to stdout (`calibrate-filter fit=<name> ...`).
+/// One fit's lines and its summary, to stdout (`calibrate-filter fit=<name> (<role>) ...`, the role "row",
+/// "comparison, not a Cost", or "not one this build fits").
 void print_filter_fit(const std::string& name, const CostCalibration& c);
 
 /// The sitting's fits: `points` under every calibrate_filter_specs spec, each printed.

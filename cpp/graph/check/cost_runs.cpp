@@ -201,8 +201,7 @@ TEST(GraphCost, CalibrateFilter) {
       cfg.points_file = std::string(dir) + "/calibrate-filter-points.txt";
     std::printf("calibrate-filter device executor=%s %s\n", testkit::executor().c_str(), testkit::validationTag(*d).c_str());
     const CalibrateFilterResult r = calibrate_filter_arm(*base, cfg);
-    EXPECT_EQ(r.points.size(), std::size_t(cfg.passes) * cfg.radii.size() *
-                                   (cfg.growing.size() * cfg.growing_k.size() + cfg.split.size() * cfg.split_k.size()));
+    EXPECT_EQ(r.points.size(), planned_points(cfg));
   }
   EXPECT_TRUE(testkit::noErrors(*d));
 }
