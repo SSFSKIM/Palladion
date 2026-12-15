@@ -190,6 +190,28 @@ def _take(folder, job, base_env, validate, *, ready=False):
         return {} if validate else dict(first_ns=times["first"], wall_ns=times["edit"])
 
 
+class HostLoad(ValueError):
+    """The host did not meet the load limit before launching a take."""
+
+
+def _load_below(limit, *, settle=False):
+    # Only the initial sample can carry the gate's build. Do not pause between
+    # takes to select favorable conditions or give one arm more cooling time.
+    load = os.getloadavg()[0]
+    if settle and load >= limit:
+        print(f"C11: waiting up to 180 s for load {load:.2f} to fall below {limit}", flush=True)
+        deadline = time.monotonic() + 180
+        while load >= limit:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(5, remaining))
+            load = os.getloadavg()[0]
+    if not load < limit:
+        raise HostLoad(f"pilot host busy: load {load:.2f}, need < {limit}")
+    return load
+
+
 def run(plan, directory, hold, max_load, *, validate=False):
     case = _check_plan(plan)
     host = plan["spec"]["host"]
@@ -216,8 +238,7 @@ def run(plan, directory, hold, max_load, *, validate=False):
         for job in (plan["jobs"][:2] if validate else plan["jobs"]):
             folder = directory / str(job["index"])
             folder.mkdir()
-            load = os.getloadavg()[0]
-            evidence.require(load < max_load, "pilot host busy")
+            load = _load_below(max_load, settle=job["index"] == 0)
             before = executor.marker(host)
             times = _take(folder, job, base_env, validate)
             record = dict(job, **header, load=load, before=before, after=executor.marker(host), **times)
@@ -225,8 +246,7 @@ def run(plan, directory, hold, max_load, *, validate=False):
         if not validate and case.get("verified_original"):
             folder = directory / "ready"
             folder.mkdir()
-            load = os.getloadavg()[0]
-            evidence.require(load < max_load, "pilot host busy")
+            load = _load_below(max_load)
             before = executor.marker(host)
             receipt = _take(folder, plan["jobs"][0], base_env, False, ready=True)
             receipt.update(load=load, before=before, after=executor.marker(host))
