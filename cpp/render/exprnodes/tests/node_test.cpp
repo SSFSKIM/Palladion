@@ -353,6 +353,35 @@ TEST(ExprNode, ADeepTapeIsRefusedAtItsFinestChunk) {
   }
 }
 
+// The bound holds one dispatch (N3's PassCut::single: one fixed term, one depth): a tape whose one dispatch is under
+// apple_tile's default bound is admitted at its finest chunk, though the totals' three fixed terms and three depths
+// (and the former charge of three fixed terms and one depth) are over it.
+TEST(ExprNode, ATapeUnderTheBoundInOneDispatchIsAdmitted) {
+  using E = pe::Builder::E;
+  pe::Builder b;
+  const E u = b.param(0), v = b.param(1);
+  const E z = b.loop(4'450, {u}, [&](E, std::span<const E>) -> std::vector<E> { return {v}; })[0];
+  World w({make_case("boundary tape", std::move(b), {u.id, v.id, z.id}, 8, 8, {0, 1, 0, 1}, {0.0f})});
+  const Surface* s = w.pkg->find(w.d->scene3->draws[0].kernel.kernel, outputs_hash(w.d->scene3->draws[0].kernel.outputs));
+  ASSERT_TRUE(s && s->error.empty());
+  const StreamsLayout l = streams_layout(8, 8, 1);
+  const Coefficients c = coefficients(DeviceClass::AppleTile, Evaluator::Tape);
+  const auto counts = counts_of(l, s->tape_operations);
+  const std::uint64_t bound = graph::kAppleTileDispatchNs * 1000;
+  const std::uint64_t one = single_ps(Pass::Evaluate, c, counts, l, 1);
+  const std::uint64_t former = one + 2 * c.dispatch_ps[int(Pass::Evaluate)];  // three fixed terms, one depth
+  std::printf("{\"boundary_tape_operations\": %llu, \"single_ms\": %.3f, \"former_ms\": %.3f, \"totals_ms\": %.3f}\n",
+              (unsigned long long)s->tape_operations, double(one) / 1e9, double(former) / 1e9,
+              double(estimate_ps(Pass::Evaluate, c, counts, l, 1)) / 1e9);
+  ASSERT_LE(one, bound);
+  ASSERT_GT(former, bound);
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
+  FrameSetup f(*dev, tape_registry(), w.d, w.pkg, w.res, 1, Answer::Keep, {}, {});
+  ASSERT_TRUE(f.error.empty()) << f.error;
+  const Instantiated in = instantiate(f.ic);
+  EXPECT_TRUE(in.instance) << in.error;
+}
+
 TEST(ExprNode, TheLoweringReadsTheDeclaration) {
   const auto orders = two_orders();
   World w({orders[0]});  // 24 x 16, one step: 6 groups, and one seam group
@@ -364,8 +393,8 @@ TEST(ExprNode, TheLoweringReadsTheDeclaration) {
     SCOPED_TRACE(name(cls));
     auto dev = gpu::trace::TraceDevice::running(cls);
     {
-      // 100 ns a dispatch (300 ns evaluate, 600 ns fix-up and flags, kDispatches), 150 ns a unit: evaluate holds 4
-      // units a chunk (2 chunks), fix-up and flags 2 (4 chunks each).
+      // 100 ns a dispatch, 150 ns a unit, and the bound holds one dispatch (N3's PassCut::single: one fixed term):
+      // every pass holds 6 units a chunk, so evaluate's 6 units are 1 chunk and fix-up's and flags' 7 are 2 each.
       Options o;
       Coefficients c;
       c.name = "over the bound whole";
@@ -377,7 +406,7 @@ TEST(ExprNode, TheLoweringReadsTheDeclaration) {
       ASSERT_TRUE(f.error.empty()) << f.error;
       const Instantiated in = instantiate(f.ic);
       ASSERT_TRUE(in.instance) << in.error;
-      EXPECT_EQ(expr_passes(in.instance->units[0]).size(), 2u + 4u + 4u) << in.instance->print();
+      EXPECT_EQ(expr_passes(in.instance->units[0]).size(), 1u + 2u + 2u) << in.instance->print();
       (void)run_frame(f);
       EXPECT_EQ(units[0], 6u);
       EXPECT_EQ(units[1], 7u);

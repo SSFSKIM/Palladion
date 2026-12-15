@@ -100,10 +100,10 @@ def test_a_key_on_fewer_than_seven_samples_is_refused():
         refit_mod.read(log(n=6))
 
 
-def test_the_depth_is_charged_once_a_chunk():
+def test_the_depth_is_charged_once_a_dispatch():
     r = {"pass": 0, "k": 35, "operations": 5010, "seam_words": 4, "steps": 1, "u": 128, "v": 128}
-    assert refit_mod.columns(r)[3] == 5010
-    assert refit_mod.columns(dict(r, k=1))[3] == 5010
+    assert refit_mod.columns(r)[3] == 3 * 5010  # per dispatch: kDispatches times in the totals
+    assert refit_mod.columns(dict(r, k=1))[3] == 3 * 5010
 
 
 def test_the_scripts_estimate_is_the_runtimes():
@@ -112,10 +112,11 @@ def test_the_scripts_estimate_is_the_runtimes():
     for c in cases:
         if not c or c.startswith("#"):
             continue
-        p, u, v, st, s, ops, d, g, op, lat, sc, k, expected = map(int, c.split())
+        p, u, v, st, s, ops, d, g, op, lat, sc, k, expected, one = map(int, c.split())
         row = {"dispatch_ps": [d] * 3, "group_ps": [g] * 3, "operation_ps": op, "latency_ps": lat, "scan_ps": sc}
         r = {"pass": p, "u": u, "v": v, "steps": st, "seam_words": s, "operations": ops, "k": k}
         assert refit_mod.estimate(row, r) == expected, c
+        assert refit_mod.single(row, r) == one, c
         n += 1
     assert n > 100
 

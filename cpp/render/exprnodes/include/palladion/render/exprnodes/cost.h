@@ -42,8 +42,9 @@ inline constexpr char kEvaluations[] = "expr.evaluations";  // samples x the eva
 // group of the flags pass reads 64 x seam words; a long, narrow grid has many.
 inline constexpr char kSeamScan[] = "expr.seam_scan";
 // The deepest thread's work (the evaluate pass): a dispatch lasts at least as long as its deepest thread, whatever its
-// unit count, so one dispatch is charged the surface's operations once at every chunk size (total = worst = the
-// evaluator's operations a sample). Priced at Coefficients::latency_ps.
+// unit count, so each dispatch is charged the surface's operations once at every chunk size (total = worst = the
+// evaluator's operations a sample, Count::per_dispatch: once where one dispatch is held to the bound, Cost::dispatches
+// times in totals). Priced at Coefficients::latency_ps.
 inline constexpr char kDepth[] = "expr.depth_operations";
 
 /// The most dispatches one chunk of each pass records (rects): the evaluate pass's main grid, as a partial first step,
@@ -76,9 +77,14 @@ graph::CutAxis axis_of(Pass p);
 /// The work counts of a node of `layout` whose evaluator runs `operations` operations a sample (Sizes::counts:
 /// Surface::operations under Kernel, Surface::tape_operations under Tape). Every product saturates.
 std::vector<graph::Count> counts_of(const StreamsLayout& layout, std::uint64_t operations);
-/// N3's estimate of a chunk of `e` units of pass `p` (exec.h, Cost; instance.cpp's PassCut::at), for tests and prints.
+/// N3's estimate of a chunk of `e` units of pass `p`, every dispatch of its record call (instance.cpp's PassCut::at:
+/// the fixed term and each per-dispatch count Cost::dispatches times): the totals' figure, PassSite::estimate_ps.
 std::uint64_t estimate_ps(Pass p, const Coefficients& c, const std::vector<graph::Count>& counts,
                           const StreamsLayout& layout, std::uint64_t e);
+/// N3's estimate of one dispatch of such a chunk (PassCut::single: the fixed term and each count once): the figure the
+/// dispatch bound holds to dispatch_ns.
+std::uint64_t single_ps(Pass p, const Coefficients& c, const std::vector<graph::Count>& counts,
+                        const StreamsLayout& layout, std::uint64_t e);
 
 /// One dispatch: a rectangle of a logical grid. `seam`: of the pass's seam dispatch, else of its main one.
 struct Rect {

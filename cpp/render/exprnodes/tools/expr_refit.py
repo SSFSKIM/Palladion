@@ -9,11 +9,12 @@ tightest upper envelope on N3's charged columns by linear programming (minimise 
 every sweep, subject to the estimate at or above each key's median, every coefficient at or above 0), then adds 10% to
 every term. Columns, as N3's lowering charges a chunk of k units (min(total, k x worst) for a count):
   every pass:   fixed x the declared dispatches (kDispatches: 3, 6, 6), unit x k;
-  evaluate:     kEvaluations, min(samples x steps x ops, k x 64 x ops); kDepth, ops (total = worst: once a chunk);
+  evaluate:     kEvaluations, min(samples x steps x ops, k x 64 x ops); kDepth, 3 x ops (total = worst, per dispatch);
   flags:        kSeamScan, min(seam words x steps x 64 x seam words, k x 64 x seam words).
 A loop term (operations, depth, scan) that comes out at 0 leaves its pass Provisional. Every positive term is rounded up
 after the headroom; a term under a thousandth of a picosecond is dropped only where the row still covers every median.
-The integer row is then checked, through estimate() (cost.cpp's estimate_ps, mirrored; estimate_cases.txt pins the two,
+The integer row is then checked, through estimate() (cost.cpp's estimate_ps, the totals, mirrored with single_ps;
+estimate_cases.txt pins both,
 checked by cost_test.cpp and test_expr_refit.py), against every key's median; a row that misses one is refused.
 Refuses: an ineligible line (a trace device's or a validated run's timings); a key on other than 7 samples, or whose
 logged median is not its samples' (the middle of the 7); fewer than two sweeps, sweeps whose (evaluator, point, pass,
@@ -93,23 +94,33 @@ def columns(r):
     samples = r["u"] * r["v"]
     cols = [DISPATCHES[p], k]
     if p == 0:
-        cols += [min(samples * st * ops, k * GROUP * ops), max(1, ops)]
+        cols += [min(samples * st * ops, k * GROUP * ops), DISPATCHES[p] * max(1, ops)]  # depth: per dispatch
     elif p == 2:
         cols += [min(s * st * GROUP * s, k * GROUP * s)]
     return cols
 
 
-def estimate(row, r):
-    """cost.cpp's estimate_ps for one key, under a row of cost.h's Coefficients fields (estimate_cases.txt pins the two)."""
+def charged(row, r, times):
+    """cost.cpp's charged(): the fixed term and the per-dispatch depth `times` times, the rest once."""
     p, k, ops, s, st = r["pass"], r["k"], r["operations"], r["seam_words"], r["steps"]
     count = r["u"] * r["v"]
-    t = DISPATCHES[p] * row["dispatch_ps"][p] + row["group_ps"][p] * k
+    t = times * row["dispatch_ps"][p] + row["group_ps"][p] * k
     if p == 0:
         t += row["operation_ps"] * min(count * st * ops, k * GROUP * ops)
-        t += row["latency_ps"] * min(max(1, ops), k * max(1, ops))
+        t += times * row["latency_ps"] * min(max(1, ops), k * max(1, ops))
     if p == 2:
         t += row["scan_ps"] * min(s * st * GROUP * s, k * GROUP * s)
     return t
+
+
+def estimate(row, r):
+    """cost.cpp's estimate_ps (PassCut::at, PassSite::estimate_ps): every dispatch of the chunk's record call."""
+    return charged(row, r, DISPATCHES[r["pass"]])
+
+
+def single(row, r):
+    """cost.cpp's single_ps (PassCut::single): one dispatch, what the bound holds to dispatch_ns."""
+    return charged(row, r, 1)
 
 
 def envelope(X, y):

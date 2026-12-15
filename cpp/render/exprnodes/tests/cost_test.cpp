@@ -94,11 +94,14 @@ TEST(ExprCut, TheDeclarationIsTheEstimateN3Reads) {
   // The whole pass: every sample's operations.
   const std::uint64_t e = extent(Pass::Evaluate, l);
   EXPECT_EQ(estimate_ps(Pass::Evaluate, c, counts, l, e), 3000u + 10u * e + 2u * 512u * 512u * 100u);
-  // The deepest thread's term: one depth (the operations a sample) at every chunk size, the finest and the whole.
+  // The deepest thread's term (per_dispatch): one depth (the operations a sample) a dispatch at every chunk size, the
+  // finest and the whole: once in what the bound holds, three times (kDispatches) in the totals.
   Coefficients d = c;
   d.latency_ps = 5;
-  EXPECT_EQ(estimate_ps(Pass::Evaluate, d, counts, l, 1), estimate_ps(Pass::Evaluate, c, counts, l, 1) + 500u);
-  EXPECT_EQ(estimate_ps(Pass::Evaluate, d, counts, l, e), estimate_ps(Pass::Evaluate, c, counts, l, e) + 500u);
+  EXPECT_EQ(estimate_ps(Pass::Evaluate, d, counts, l, 1), estimate_ps(Pass::Evaluate, c, counts, l, 1) + 1500u);
+  EXPECT_EQ(estimate_ps(Pass::Evaluate, d, counts, l, e), estimate_ps(Pass::Evaluate, c, counts, l, e) + 1500u);
+  EXPECT_EQ(single_ps(Pass::Evaluate, d, counts, l, 1), single_ps(Pass::Evaluate, c, counts, l, 1) + 500u);
+  EXPECT_EQ(single_ps(Pass::Evaluate, c, counts, l, 1), 1000u + 10u + 12800u);
   // The fixture forcing the finest chunk: one unit within the bound, two over it.
   const Coefficients f = finest_fixture(1000);
   for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
@@ -107,8 +110,9 @@ TEST(ExprCut, TheDeclarationIsTheEstimateN3Reads) {
   }
 }
 
-// The offline refit (tools/expr_refit.py) checks a row against every median through its own copy of this formula; the
-// cases file pins the two: each line's expected estimate is what both compute.
+// The offline refit (tools/expr_refit.py) checks a row against every median through its own copy of these formulas; the
+// cases file pins the two: each line's totals estimate (PassCut::at) and one-dispatch estimate (PassCut::single) are
+// what both compute.
 TEST(ExprCut, TheRefitsEstimateIsTheRuntimes) {
   std::ifstream in(std::string(PLD_SOURCE_DIR) + "/cpp/render/exprnodes/tools/estimate_cases.txt");
   ASSERT_TRUE(in) << "tools/estimate_cases.txt is missing";
@@ -119,13 +123,15 @@ TEST(ExprCut, TheRefitsEstimateIsTheRuntimes) {
     std::istringstream f(line);
     int p = 0;
     std::uint32_t u = 0, v = 0, steps = 0;
-    std::uint64_t seam = 0, ops = 0, d = 0, g = 0, op = 0, lat = 0, scan = 0, k = 0, expected = 0;
-    ASSERT_TRUE(f >> p >> u >> v >> steps >> seam >> ops >> d >> g >> op >> lat >> scan >> k >> expected) << line;
+    std::uint64_t seam = 0, ops = 0, d = 0, g = 0, op = 0, lat = 0, scan = 0, k = 0, expected = 0, single = 0;
+    ASSERT_TRUE(f >> p >> u >> v >> steps >> seam >> ops >> d >> g >> op >> lat >> scan >> k >> expected >> single)
+        << line;
     const StreamsLayout l = streams_layout(u, v, steps);
     ASSERT_EQ(l.seam_words, seam) << line;
     Coefficients c;
     c.dispatch_ps[p] = d, c.group_ps[p] = g, c.operation_ps = op, c.latency_ps = lat, c.scan_ps = scan;
     EXPECT_EQ(estimate_ps(Pass(p), c, counts_of(l, ops), l, k), expected) << line;
+    EXPECT_EQ(single_ps(Pass(p), c, counts_of(l, ops), l, k), single) << line;
     ++cases;
   }
   EXPECT_GT(cases, 100u);

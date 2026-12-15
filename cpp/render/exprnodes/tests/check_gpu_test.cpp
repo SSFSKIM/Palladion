@@ -669,9 +669,9 @@ TEST_F(Check, WarmCostPerStructure) {
 //          either sweep, then by 10% (the headroom): the row printed, with per point, sweep and pass the largest median
 //          over its fitted and envelope values and the largest single sample over the envelope. Diagnostic only: the
 //          rows come from tools/expr_refit.py over the raw record (sweep_raw lines), which charges N3's form.
-//   judge: N3's ruled judged form, until N3's shared judgement lands (it then replaces this): medians judge, single
-//          samples print; it fails when a Calibrated row's median is over its estimate (PassSite::estimate_ps), or, on a
-//          class that holds the bound, any median is over the bound in force.
+//   judge: N3's judgement, graph::check::judge_dispatches, per sweep and point (medians judge, single samples print;
+//          (a) a Calibrated Cost's median over its estimate, (b) any median over the bound in force). Its (a) moves to
+//          N3's stamp-free judge_runs once that lands; the per-dispatch brackets then serve (b) alone.
 
 struct Timed {
   Pass pass;
@@ -865,7 +865,7 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
         std::uint64_t lo = 0, hi = extent(p, l);
         while (lo < hi) {
           const std::uint64_t k = lo + (hi - lo + 1) / 2;
-          if (estimate_ps(p, table, counts, l, k) <= 6'000'000'000ull) lo = k;
+          if (single_ps(p, table, counts, l, k) <= 6'000'000'000ull) lo = k;
           else hi = k - 1;
         }
         most_units = std::min(most_units, lo);
@@ -899,7 +899,7 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
             std::uint64_t lo = 0, hi = extent(p, l);
             while (lo < hi) {
               const std::uint64_t k = lo + (hi - lo + 1) / 2;
-              if (estimate_ps(p, table, counts, l, k) <= b * 1000) lo = k;
+              if (single_ps(p, table, counts, l, k) <= b * 1000) lo = k;
               else hi = k - 1;
             }
             chunks = std::max(chunks, lo ? (extent(p, l) + lo - 1) / lo : UINT64_MAX);
@@ -912,7 +912,9 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
       for (std::uint64_t b : bounds) listed += (listed.empty() ? "" : ", ") + std::to_string(b);
       std::printf("{\"sweep_manifest\": \"%s\", \"dispatch_ns\": [%s], \"one_size_named\": %s, \"dropped\": \"%s\"}\n",
                   base.c_str(), listed.c_str(), sh.one_size ? "true" : "false", dropped.c_str());
-      if (fit) ASSERT_FALSE(bounds.empty()) << base << ": no feasible point (" << dropped << ")";
+      // Every shape has a feasible point, in fit and in judge alike (no exception is declared): a shape the table makes
+      // infeasible at both bounds, or past 256 chunks, fails by name rather than leaving the judge on other points.
+      ASSERT_FALSE(bounds.empty()) << base << ": no feasible point (" << dropped << ")";
       for (std::uint64_t b : bounds) {
         if (fit && std::string(sh.term) == "operations") {
           // No timed dispatch may hold the GPU past apple_tile's 8 ms: the longest evaluate chunk at 320 ps a
@@ -921,7 +923,7 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
           Coefficients at = table;
           at.operation_ps = 320;
           const std::uint64_t k = b / 1000;
-          const double longest_ms = double(estimate_ps(Pass::Evaluate, at, counts, l, k)) / 1e9;
+          const double longest_ms = double(single_ps(Pass::Evaluate, at, counts, l, k)) / 1e9;
           std::printf("{\"sweep_operations_point\": \"%s\", \"dispatch_ns\": %llu, \"units\": %llu, "
                       "\"operations\": %llu, \"longest_dispatch_ms_at_320ps\": %.2f}\n",
                       base.c_str(), (unsigned long long)b, (unsigned long long)k, (unsigned long long)ops, longest_ms);
@@ -930,8 +932,8 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
         if (fit && !sh.coverage.empty()) {
           // The table's longest fix-up and flags dispatch at this chunk size, under 8 ms before the point runs.
           const std::uint64_t k = b / 1000;
-          const double fixup_ms = double(estimate_ps(Pass::Fixup, table, counts, l, k)) / 1e9,
-                       flags_ms = double(estimate_ps(Pass::Flags, table, counts, l, k)) / 1e9;
+          const double fixup_ms = double(single_ps(Pass::Fixup, table, counts, l, k)) / 1e9,
+                       flags_ms = double(single_ps(Pass::Flags, table, counts, l, k)) / 1e9;
           std::printf("{\"sweep_coverage_point\": \"%s\", \"dispatch_ns\": %llu, \"units\": %llu, \"seam_words\": %llu, "
                       "\"longest_fixup_ms\": %.3f, \"longest_flags_ms\": %.3f}\n",
                       base.c_str(), (unsigned long long)b, (unsigned long long)k, (unsigned long long)l.seam_words,
@@ -959,6 +961,9 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
   // instance; every sweep must time every one of them 7 times.
   std::vector<std::set<std::pair<int, std::uint32_t>>> expected(points.size());
   std::vector<bool> covered(points.size(), false);
+  // executions[sweep][point][run]: the node's dispatches as each execution measured them.
+  std::vector<std::vector<std::vector<std::vector<check::DispatchTime>>>> executions(
+      kSweeps, std::vector<std::vector<std::vector<check::DispatchTime>>>(points.size()));
   std::size_t unanswered = 0;
   for (unsigned sweep = 0; sweep < kSweeps; ++sweep)
     for (unsigned run = 0; run < kRuns; ++run)
@@ -970,9 +975,13 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
         f.ic.time_each_dispatch = true;
         const Products got = run_frame(f, [&](const Instance& in, std::uint32_t ui, const gpu::Recording& rec) {
           const Unit& u = in.units[ui];
-          const check::DispatchTimes t = check::dispatch_times(*dev_, u, rec, pt.name);
+          const check::DispatchTimes t = check::dispatch_times(*dev_, in, ui, rec, pt.name);
           EXPECT_EQ(t.error, "") << pt.name;
           unanswered += t.unanswered;
+          // The node's dispatches of this execution, for N3's judgement (judge_dispatches discards the warm-up).
+          if (ui == 0) executions[sweep][pi].emplace_back();
+          for (const check::DispatchTime& x : t.dispatches)
+            if (x.label.rfind(std::string(kKind) + "#", 0) == 0) executions[sweep][pi].back().push_back(x);
           if (run == 0) {  // the warm-up: the manifest's keys and the coverage the point promises
             if (sweep != 0) return;
             std::map<int, int> fixup_flags;  // pass -> chunks recording the promised shape
@@ -1032,8 +1041,9 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
       EXPECT_EQ(seen_keys, expected[pi]) << points[pi].name << ": sweep " << sweep << " timed " << seen_keys.size()
                                           << " of " << expected[pi].size() << " expected chunks";
     }
-    const bool must = points[pi].coverage == "seam-only" ||
-                      (points[pi].coverage == "split-steps" && points[pi].dispatch_ns == 11'000);
+    // The forced cuts are fit's; judge checks the cuts the table produces (printed, not required).
+    const bool must = fit && (points[pi].coverage == "seam-only" ||
+                              (points[pi].coverage == "split-steps" && points[pi].dispatch_ns == 11'000));
     if (must) EXPECT_TRUE(covered[pi]) << points[pi].name << ": the promised " << points[pi].coverage
                                        << " chunk was not recorded on fix-up and flags";
     if (!points[pi].coverage.empty())
@@ -1064,34 +1074,28 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
   std::fflush(stdout);
 
   if (!fit) {
-    // N3's ruled judged form: medians judge; (a) a Calibrated row's median over its estimate, (b) on a bounded class
-    // any median over the bound in force. Single samples print only.
-    std::size_t compared = 0, failures = 0;
-    double smallest = 0;
+    // N3's judgement (graph::check::judge_dispatches), per sweep and point: medians judge, single samples print; (a) a
+    // Calibrated Cost whose median exceeds its estimate, (b) any median above the bound in force. No rule of ours.
+    std::size_t judged = 0, envelope = 0, bound = 0, findings = 0, errors = 0;
     for (unsigned sweep = 0; sweep < kSweeps; ++sweep)
-      for (std::size_t pi = 0; pi < points.size(); ++pi)
-        for (const auto& [key, seen] : samples[sweep][pi]) {
-          const double med = median(seen.ps), est = double(seen.estimate_ps);
-          const double ratio = est / std::max(1.0, med);
-          smallest = compared++ ? std::min(smallest, ratio) : ratio;
-          const bool calibrated =
-              coefficients(cls, points[pi].ev).provenance == Coefficients::Provenance::Calibrated;
-          const bool over_estimate = calibrated && med > est;
-          const bool over_bound = med > double(points[pi].dispatch_ns) * 1000;
-          if (over_estimate || over_bound) {
-            ++failures;
-            std::printf("{\"judge_failure\": \"%s\", \"sweep\": %u, \"pass\": %d, \"chunk\": %u, \"median_ns\": %.0f, "
-                        "\"estimate_ns\": %.0f, \"bound_ns\": %llu, \"max_sample_ns\": %.0f}\n",
-                        points[pi].name.c_str(), sweep, key.first, key.second, med / 1000, est / 1000,
-                        (unsigned long long)points[pi].dispatch_ns,
-                        *std::max_element(seen.ps.begin(), seen.ps.end()) / 1000);
-          }
-        }
-    std::printf("{\"judge\": \"%s\", \"compared\": %zu, \"failures\": %zu, \"smallest_estimate_over_median\": %.3f}\n",
-                gpu::className(cls), compared, failures, smallest);
+      for (std::size_t pi = 0; pi < points.size(); ++pi) {
+        const check::DispatchJudgement j = check::judge_dispatches(*dev_, points[pi].name, executions[sweep][pi]);
+        EXPECT_EQ(j.error, "") << points[pi].name << " sweep " << sweep;
+        EXPECT_TRUE(j.judged || !eligible) << points[pi].name << ": " << (j.lines.empty() ? "" : j.lines[0]);
+        EXPECT_EQ(j.unanswered, 0u) << points[pi].name << " sweep " << sweep;
+        judged += j.compared, envelope += j.envelope_failures.size(), bound += j.bound_failures.size();
+        findings += j.calibration_findings.size(), errors += !j.error.empty();
+        for (const auto& l : j.envelope_failures) std::printf("%s\n", l.c_str());
+        for (const auto& l : j.bound_failures) std::printf("%s\n", l.c_str());
+        for (const auto& l : j.calibration_findings) std::printf("%s\n", l.c_str());
+        if (!eligible) continue;
+        EXPECT_FALSE(j.failed()) << points[pi].name << " sweep " << sweep;
+      }
+    std::printf("{\"judge\": \"%s\", \"eligible\": %s, \"judged\": %zu, \"envelope_failures\": %zu, "
+                "\"bound_failures\": %zu, \"calibration_findings\": %zu, \"errors\": %zu}\n",
+                gpu::className(cls), eligible ? "true" : "false", judged, envelope, bound, findings, errors);
     std::fflush(stdout);
-    EXPECT_GT(compared, 0u);
-    EXPECT_EQ(failures, 0u);
+    EXPECT_GT(judged, 0u);
     return;
   }
 

@@ -116,7 +116,7 @@ TEST(ExprLoops, NoCorpusSurfaceIsRefusedAtItsFinestChunk) {
       ++surfaces;
       bool over = false;
       for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
-        const std::uint64_t est = estimate_ps(p, c, counts, lay, 1);
+        const std::uint64_t est = single_ps(p, c, counts, lay, 1);  // what the bound holds
         over = over || est > graph::kAppleTileDispatchNs * 1000;
         if (p == Pass::Evaluate && double(est) / 1e9 > largest_ms) largest_ms = double(est) / 1e9, largest = sc.name;
       }
@@ -143,7 +143,7 @@ TEST(ExprLoops, NestedTripCountsSaturateRatherThanWrap) {
       EXPECT_EQ(n.worst, std::optional<std::uint64_t>(64ull << 44));
     }
   const Coefficients c = coefficients(gpu::DeviceClass::AppleTile, Evaluator::Kernel);
-  EXPECT_GT(estimate_ps(Pass::Evaluate, c, counts, l, 1), graph::kAppleTileDispatchNs * 1000);
+  EXPECT_GT(single_ps(Pass::Evaluate, c, counts, l, 1), graph::kAppleTileDispatchNs * 1000);
   EXPECT_EQ(estimate_ps(Pass::Evaluate, c, counts_of(l, UINT64_MAX), l, extent(Pass::Evaluate, l)), UINT64_MAX);
 }
 

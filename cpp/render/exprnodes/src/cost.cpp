@@ -39,10 +39,9 @@ Coefficients coefficients(gpu::DeviceClass, Evaluator ev) {
   //     about as long as its deepest thread whatever its units: Tape 0.58 to 0.77 us an operation (epicycles 200,
   //     5,010 operations: 2.88 ms at 4 units, 3.11 ms at 35); Kernel 13 us (E09, 109) against 26 us (epicycles 200,
   //     4,212) at 4 to 9 units, 3.2 ns an operation over the difference. Erring high: Tape 850 ns, Kernel 8 ns.
-  //     Provisional: the run's stamps carry periodic spikes N3 has yet to explain. The declared dispatch count (3)
-  //     multiplies fixed, not this count, so totals (plan cost, the time rule at list boundaries) undercount a chunk
-  //     of 2 or 3 rectangles by one or two depths; N3's per-dispatch flag on count terms goes on this count once it
-  //     exists.
+  //     Provisional, and high: each per-dispatch bracket adds about 6 us, and on Metal a commit per stamp let idle
+  //     time into some brackets (N3's stamp check). The count is per_dispatch: one depth where one dispatch is held to
+  //     dispatch_ns, Cost::dispatches (3) depths in totals (plan cost, the time rule, PassSite::estimate_ps).
   // The record holds one step and no chunk; the mini's sweep (grid, steps, operations, two chunk sizes) replaces these.
   // vulkan_core holds no bound unless a test sets dispatch_ns; its rows are the same figures.
   Coefficients c;
@@ -85,22 +84,37 @@ std::vector<graph::Count> counts_of(const StreamsLayout& l, std::uint64_t operat
           {kGroupsSeam, sat_mul(sat_add(g, s), l.steps), std::nullopt},
           {kEvaluations, sat_mul(sat_mul(l.count, l.steps), operations), sat_mul(group, operations)},
           {kSeamScan, sat_mul(sat_mul(sat_mul(s, l.steps), group), s), sat_mul(group, s)},
-          {kDepth, std::max<std::uint64_t>(1, operations), std::max<std::uint64_t>(1, operations)}};
+          {kDepth, std::max<std::uint64_t>(1, operations), std::max<std::uint64_t>(1, operations), true}};
 }
 
-std::uint64_t estimate_ps(Pass p, const Coefficients& c, const std::vector<graph::Count>& counts,
-                          const StreamsLayout& l, std::uint64_t e) {
+namespace {
+/// PassCut's estimate (instance.cpp): the fixed term and each per-dispatch count `times` times, the rest once.
+std::uint64_t charged(Pass p, const Coefficients& c, const std::vector<graph::Count>& counts, const StreamsLayout& l,
+                      std::uint64_t e, std::uint64_t times) {
   const graph::Cost k = cost_of(p, c);
   const std::uint64_t ext = extent(p, l);
-  std::uint64_t t = sat_add(sat_mul(k.dispatches, k.fixed_ps), sat_mul(k.unit_ps, e));
+  std::uint64_t t = sat_add(sat_mul(times, k.fixed_ps), sat_mul(k.unit_ps, e));
   for (const auto& [name, ps] : k.counts) {
     auto it = std::find_if(counts.begin(), counts.end(), [&](const graph::Count& n) { return n.name == name; });
     if (it == counts.end()) continue;
     const std::uint64_t per =
         it->worst ? *it->worst : (ext ? sat_mul(it->total, graph::kCostMargin) / ext + 1 : it->total);
-    t = sat_add(t, sat_mul(ps, std::min(it->total, sat_mul(e, per))));
+    std::uint64_t term = sat_mul(ps, std::min(it->total, sat_mul(e, per)));
+    if (it->per_dispatch) term = sat_mul(term, times);
+    t = sat_add(t, term);
   }
   return t;
+}
+}  // namespace
+
+std::uint64_t estimate_ps(Pass p, const Coefficients& c, const std::vector<graph::Count>& counts,
+                          const StreamsLayout& l, std::uint64_t e) {
+  return charged(p, c, counts, l, e, kDispatches[int(p)]);
+}
+
+std::uint64_t single_ps(Pass p, const Coefficients& c, const std::vector<graph::Count>& counts,
+                        const StreamsLayout& l, std::uint64_t e) {
+  return charged(p, c, counts, l, e, 1);
 }
 
 std::uint64_t extent(Pass p, const StreamsLayout& l) { return per_step(p, l) * l.steps; }
