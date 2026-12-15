@@ -286,6 +286,58 @@ void sweep(bool timed) {
   // consistency measure_point checks holds by construction.
   std::vector<std::unique_ptr<Rig>> rigs(plan.size());
   double setup_s = 0, executions_s = 0;
+  const auto set_up = [&](std::size_t i) {  // point i's rig, once; its setup's milliseconds (0 when already set up)
+    if (rigs[i]) return 0.0;
+    const CalPoint& pt = plan[i];
+    const auto t0 = Clock::now();
+    const auto desc = pattern(pt.pattern, pt.n, pt.width, pt.height);
+    rigs[i] = rig(*d, reg, warmed, desc, kNoResources, 1, pt.width, pt.height, pt.wide_w,
+                  {{"dispatch_ns", pt.chunk_groups * kSweepUnitPs / 1000}});
+    const double ms = since(t0) * 1000;
+    setup_s += ms / 1000;
+    return ms;
+  };
+  // The warm-up (calibrate_plan.h's warm_up): the heaviest point (most groups, then most chunks), measured a round at a
+  // time until two successive medians agree, before any measured point; each round said, an unsettled end by name.
+  double warm_up_s = 0;
+  std::size_t warm_rounds = 0;
+  bool warm_settled = false;
+  if (timed) {
+    std::size_t h = 0;
+    for (std::size_t i = 1; i < plan.size(); ++i)
+      if (std::tie(cpu[i].extent, cpu[i].chunks) > std::tie(cpu[h].extent, cpu[h].chunks)) h = i;
+    const auto t_warm = Clock::now();
+    set_up(h);
+    ASSERT_EQ(rigs[h]->error, "") << plan[h].shape << ": the warm-up's rig";
+    Rig& wr = *rigs[h];
+    const std::string wname = plan[h].shape + " warm-up";
+    const std::function<check::RunExecution()> once = [&]() { return execute(*d, wr, wname); };
+    const WarmUp w = warm_up(
+        [&]() -> std::optional<double> {
+          const check::SweepPoint p = check::measure_point(
+              *d, once, cpu[h].extent, cpu[h].chunks, 0,
+              check::PointShape{plan[h].shape, false, check::RunGranularity::Pass,
+                                [](const check::RunTime& x) { return !x.empty; }});
+          if (!p.median_ps) return std::nullopt;
+          return double(*p.median_ps);
+        },
+        [&](std::uint32_t r, const WarmUp& s) {
+          const std::optional<double>& m = s.medians_ps.back();
+          std::printf("{\"calibrate\": \"warm_up\", \"round\": %u, \"shape\": \"%s\", \"k\": %u, \"groups\": %llu, "
+                      "\"median_ps\": %s, \"settled\": %s, \"seconds\": %.2f}\n",
+                      r, plan[h].shape.c_str(), cpu[h].chunks, (unsigned long long)cpu[h].extent,
+                      m ? std::to_string((unsigned long long)*m).c_str() : "null", s.settled ? "true" : "false",
+                      since(t_warm));
+          std::fflush(stdout);
+        });
+    warm_up_s = since(t_warm);
+    warm_rounds = w.medians_ps.size();
+    warm_settled = w.settled;
+    if (!w.settled)
+      std::printf("{\"calibrate\": \"warm_up_unsettled\", \"rounds\": %zu, \"why\": \"the warm-up's last two medians "
+                  "did not agree within %.0f%% in %u rounds; the sitting goes on, its first points possibly cold\"}\n",
+                  warm_rounds, kWarmUpAgreement * 100, kWarmUpMaxRounds);
+  }
   for (std::uint32_t pass = 0; pass < passes; ++pass)
     for (std::size_t i = 0; i < plan.size(); ++i) {
       const CalPoint& pt = plan[i];
@@ -294,15 +346,7 @@ void sweep(bool timed) {
                               std::to_string(pt.chunk_groups);
       if (pt.k ? capped_from.count(pt.shape) && pt.k >= capped_from.at(pt.shape) : capped.count(key) > 0) continue;
       const std::string name = key + " pass " + std::to_string(pass);
-      double setup_ms = 0;
-      if (!rigs[i]) {
-        const auto t0 = Clock::now();
-        const auto desc = pattern(pt.pattern, pt.n, pt.width, pt.height);
-        rigs[i] = rig(*d, reg, warmed, desc, kNoResources, 1, pt.width, pt.height, pt.wide_w,
-                      {{"dispatch_ns", pt.chunk_groups * kSweepUnitPs / 1000}});
-        setup_ms = since(t0) * 1000;
-        setup_s += setup_ms / 1000;
-      }
+      const double setup_ms = set_up(i);
       const std::unique_ptr<Rig>& r = rigs[i];
       ASSERT_EQ(r->error, "") << name;
       ASSERT_EQ(r->extent, want.extent) << name << ": the instance's groups";
@@ -403,11 +447,13 @@ void sweep(bool timed) {
   std::printf("{\"calibrate\": \"%s\", \"class\": \"%s\", \"executor\": \"%s\", \"validation\": \"%s\", \"diagnostic\": %s, "
               "\"passes\": %u, \"plan_points\": %zu, \"points\": %zu, \"capped\": %zu, \"one_dispatch_k1\": %llu, "
               "\"two_dispatch_k1\": %llu, \"max_commits\": %llu, \"timestamps\": %s, \"setup_seconds\": %.1f, "
-              "\"execution_seconds\": %.1f, \"seconds\": %.1f}\n",
+              "\"execution_seconds\": %.1f, \"warm_up_rounds\": %zu, \"warm_up_settled\": %s, \"warm_up_seconds\": %.1f, "
+              "\"seconds\": %.1f}\n",
               timed ? "timed-summary" : "validated-summary", cls, tk::executor().c_str(), validation.on() ? "on" : "off",
               diagnostic ? "true" : "false", passes, plan.size(), points.size(), capped.size() + capped_from.size(),
               (unsigned long long)one_dispatch_k1, (unsigned long long)two_dispatch_k1, (unsigned long long)max_commits,
-              d->facts().timestamps ? "true" : "false", setup_s, executions_s, since(start));
+              d->facts().timestamps ? "true" : "false", setup_s, executions_s, warm_rounds, warm_settled ? "true" : "false",
+              warm_up_s, since(start));
   std::fflush(stdout);
   EXPECT_TRUE(tk::noErrors(*d));
 }

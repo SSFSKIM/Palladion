@@ -14,6 +14,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -325,6 +327,35 @@ inline RunBoundVerdict run_bound(std::uint64_t median_ps, std::uint64_t subtract
   v.mean_chunk_ps = net / std::max<std::uint32_t>(chunks, 1);
   v.verdict = v.mean_chunk_ps > bound_ps ? RunBound::Breach : RunBound::BySingleCheck;
   return v;
+}
+
+/// The sitting's warm-up (coordinator's ruling after N3's mini sitting, whose first twelve points of pass 0 ran 1.3 to
+/// 2.5x slower than the same points in pass 1): before the first measured point the device runs the sweep's heaviest
+/// point, a round at a time, until two successive rounds' medians agree within kWarmUpAgreement of the earlier one, or
+/// kWarmUpMaxRounds rounds have run (then it is said, by name: unsettled). A round that gives no median (its point
+/// refused) agrees with nothing.
+inline constexpr std::uint32_t kWarmUpMaxRounds = 16;
+inline constexpr double kWarmUpAgreement = 0.02;
+struct WarmUp {
+  std::vector<std::optional<double>> medians_ps;  // each round's, in order
+  bool settled = false;
+};
+inline bool warm_rounds_agree(const std::optional<double>& earlier, const std::optional<double>& later,
+                              double agreement = kWarmUpAgreement) {
+  return earlier && later && *earlier > 0 && std::abs(*later - *earlier) <= agreement * *earlier;
+}
+/// `round` runs one round and gives its median; `said` hears each round as it ends (its index from 0, and the state).
+inline WarmUp warm_up(const std::function<std::optional<double>()>& round,
+                      const std::function<void(std::uint32_t, const WarmUp&)>& said = {},
+                      std::uint32_t max_rounds = kWarmUpMaxRounds, double agreement = kWarmUpAgreement) {
+  WarmUp w;
+  for (std::uint32_t r = 0; r < max_rounds && !w.settled; ++r) {
+    w.medians_ps.push_back(round());
+    const std::size_t n = w.medians_ps.size();
+    w.settled = n >= 2 && warm_rounds_agree(w.medians_ps[n - 2], w.medians_ps[n - 1], agreement);
+    if (said) said(r, w);
+  }
+  return w;
 }
 
 }  // namespace palladion::render::overlay2d::test

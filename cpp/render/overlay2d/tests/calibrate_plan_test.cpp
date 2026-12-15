@@ -440,5 +440,37 @@ TEST(Overlay2dCalibratePlan, TheBoundAtRunLevel) {
   EXPECT_EQ(run_bound(1, 0, 0, 0).verdict, RunBound::Within);  // no bound held
 }
 
+TEST(Overlay2dCalibratePlan, TheWarmUpStopsWhenTwoRoundsAgree) {
+  const auto replay = [](std::vector<std::optional<double>> m, std::uint32_t max_rounds = kWarmUpMaxRounds) {
+    std::size_t i = 0;
+    std::uint32_t heard = 0;
+    const WarmUp w = warm_up([&]() { return m[std::min(i++, m.size() - 1)]; },
+                             [&](std::uint32_t r, const WarmUp& s) { EXPECT_EQ(r, heard++); EXPECT_EQ(s.medians_ps.size(), r + 1); },
+                             max_rounds);
+    EXPECT_EQ(heard, w.medians_ps.size());
+    return w;
+  };
+  // A cold device: 2.5x, 1.3x, then two rounds within 2%: settled at the fourth round.
+  WarmUp w = replay({25e9, 13e9, 10.1e9, 10.0e9});
+  EXPECT_TRUE(w.settled);
+  EXPECT_EQ(w.medians_ps.size(), 4u);
+  // Exactly 2% of the earlier round agrees; just over does not.
+  EXPECT_TRUE(warm_rounds_agree(100.0, 102.0));
+  EXPECT_TRUE(warm_rounds_agree(100.0, 98.0));
+  EXPECT_FALSE(warm_rounds_agree(100.0, 102.01));
+  EXPECT_FALSE(warm_rounds_agree(std::nullopt, 100.0));  // a refused round agrees with nothing
+  EXPECT_FALSE(warm_rounds_agree(0.0, 0.0));
+  // Warm at once: two rounds.
+  EXPECT_EQ(replay({5e9, 5e9}).medians_ps.size(), 2u);
+  // Never settling: stops at the maximum, unsettled (the sweep says so by name).
+  w = replay({10e9, 12e9, 10e9, 12e9, 10e9, 12e9}, 6);
+  EXPECT_FALSE(w.settled);
+  EXPECT_EQ(w.medians_ps.size(), 6u);
+  // A refused round between two equal ones does not settle on them.
+  w = replay({7e9, std::nullopt, 7e9, 7e9});
+  EXPECT_TRUE(w.settled);
+  EXPECT_EQ(w.medians_ps.size(), 4u);
+}
+
 }  // namespace
 }  // namespace palladion::render::overlay2d::test
