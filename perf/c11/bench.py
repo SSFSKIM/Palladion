@@ -128,6 +128,7 @@ def main():
     pilot.add_argument("host", choices=("mini", "palladion-l4"))
     pilot.add_argument("workload", choices=revision.EDITS)
     pilot.add_argument("preset", choices=revision.PRESETS)
+    pilot.add_argument("--verified-original", action="store_true", help="include a final direct file through verification")
     collect = commands.add_parser("revision-collect", help="pair verified gate artifacts after a quiet sitting")
     collect.add_argument("directory", type=Path)
     collect.add_argument("out", type=Path)
@@ -152,7 +153,7 @@ def main():
             result = delivery.verify(args.directory)
             result.pop("timeline")
         elif args.command == "revision-spec":
-            result = revision.spec(args.host, args.workload, args.preset)
+            result = revision.spec(args.host, args.workload, args.preset, verified=args.verified_original)
         elif args.command == "revision-collect":
             plan = parse((args.directory / "plan.json").read_text())
             rows = parse((args.directory / "pending.json").read_text())

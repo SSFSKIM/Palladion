@@ -23,6 +23,10 @@ def failure(folder, jobs):
     if (folder / "complete").exists():
         stage = folder / "checking.json"
         return dict(error="verification", **(json.loads(stage.read_text()) if stage.exists() else {}))
+    if (folder / "ready").exists():
+        root = folder / "ready"
+        job = dict(index=len(jobs), arm="redraw")
+        phase = "verified-original"
     logs = "\n".join(p.read_text(errors="replace") for p in root.glob("*.log"))
     error = "process"
     if re.search(r"MTL4CommandQueueErrorDomain[^\n]*?(?:Code=|error )1\b", logs):
@@ -38,7 +42,7 @@ def main():
     run_id = os.environ["PALLADION_GATE_RUN_ID"]
     host = os.environ["PALLADION_GATE_MACHINE"]
     out = Path(os.environ["PALLADION_ARTIFACTS"])
-    plan = evidence.make_plan(revision.spec(host, "vertex_form", "master-1080p"))
+    plan = evidence.make_plan(revision.spec(host, "vertex_form", "master-1080p", verified=True))
     (out / "plan.json").write_text(json.dumps(plan, indent=2) + "\n")
     with tempfile.TemporaryDirectory(prefix="c11-revision-", dir="/tmp") as tmp:
         folder = Path(tmp) / "captures"
