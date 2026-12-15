@@ -180,7 +180,9 @@ def scene_seed(scene) -> str:
     `.pld-sync-commit`), else as its own directory's name and its name. Never absolute, so a
     scene draws the same in every checkout and on every host. Scenes that share a lock
     directory share the key; outside a checkout, so do two scripts of one directory name and
-    file name in different places."""
+    file name in different places. A gap: a set `lock_dir` written with `..` through a
+    symbolic link is collapsed as written here, while the lock reader follows the link, so it
+    can share a key with another lock directory's scene."""
     lock = getattr(scene, "lock_dir", None) or "scene.lock"
     # as the scene's lock reader anchors it (`Scene._lock_sources`, which also opens the blob
     # store): read already, as it was fixed; else against the working directory, now
