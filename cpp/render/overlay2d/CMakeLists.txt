@@ -18,7 +18,7 @@ cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL pld_overlay2d_link_clo
 pld_test(pld_overlay2d_test
   SOURCES tests/adapter_test.cpp tests/calibrate_plan_test.cpp tests/cost_test.cpp tests/node_test.cpp tests/purity_test.cpp tests/wmath_test.cpp
   DEPS pld_overlay2d pld_overlay2d_shaders pld_overlay2d_control_shaders pld_render_tier0_overlay pld_motion_composite
-       pld_gpu_trace pld_gpu_testkit pld_perf_pdl)
+       pld_gpu_trace pld_gpu_testkit pld_perf_pdl pld_graph_calibrate)
 target_include_directories(pld_overlay2d_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 # The check's own negative control: a toy configure whose root reaches pld_rhi fails, naming the path.
 add_test(NAME pld_overlay2d_link_closure_test

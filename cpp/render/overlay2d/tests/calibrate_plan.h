@@ -176,6 +176,7 @@ struct CpuPoint {
   std::uint32_t chunks = 0;
   std::vector<std::uint32_t> chunk_dispatches;            // per chunk, the list ranges its record call dispatches
   std::vector<std::vector<std::uint64_t>> chunk_columns;  // per chunk, its charged columns at its dispatches
+  std::vector<std::vector<std::uint64_t>> chunk_single;   // per chunk, at one dispatch (what PassCut::single charges)
   std::vector<std::uint64_t> run;                         // the run's sums, in calibration_terms' order
 };
 
@@ -220,6 +221,7 @@ inline CpuPoint cpu_point(const CalPoint& p) {
     const std::uint32_t n = std::uint32_t(ranges.size());
     out.chunk_dispatches.push_back(n);
     out.chunk_columns.push_back(c.charged(e - b, n));
+    out.chunk_single.push_back(c.charged(e - b, 1));
     for (std::size_t i = 0; i < out.run.size(); ++i) out.run[i] += out.chunk_columns.back()[i];
     ++out.chunks;
   }

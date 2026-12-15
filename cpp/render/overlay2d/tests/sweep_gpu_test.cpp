@@ -18,8 +18,8 @@
 //   validation). No chunk is timed above 6 ms: a growing shape's K = 1 run is its chunk, and where it reads above the
 //   cap (less the empty bracket) in the first pass the shape is dropped from every pass; a split point's chunks share
 //   one content, so its mean chunk decides; any other point's whole run does. Every point prints one line with all an
-//   offline check needs (its columns, per-chunk dispatches and columns, samples and empty samples, medians, brackets,
-//   the device), then calibrate_cost fits apple_tile's terms and the same without the depth terms, and prints each
+//   offline check needs (its columns, per-chunk dispatches and columns, samples and empty samples, medians, its brackets and the empty
+//   brackets read beside them, the device), then calibrate_cost fits apple_tile's terms and the same without the depth terms, and prints each
 //   fit's lines, B's two readings and its refusal. It commits no row: the coordinator reads the fit.
 //
 // Overlay2dJudge: production's rows over the corpus (check_corpus.h: the fixtures, PLD_OVERLAY2D_PACKAGES, the W-math
@@ -326,9 +326,9 @@ void sweep(bool timed) {
         std::printf("%s\"%s\": %llu", c ? ", " : "", p.columns[c].first.c_str(), (unsigned long long)p.columns[c].second);
       std::printf("}, \"chunk_columns\": [");
       for (std::size_t c = 0; c < p.chunk_columns.size(); ++c) std::printf("%s[%s]", c ? ", " : "", joined(p.chunk_columns[c]).c_str());
-      std::printf("], \"brackets\": %u, \"estimate_ps\": %llu, \"median_ps\": %s, \"empty_median_ps\": %s, "
+      std::printf("], \"brackets\": %u, \"empty_brackets\": %zu, \"estimate_ps\": %llu, \"median_ps\": %s, \"empty_median_ps\": %s, "
                   "\"chunk_ps\": %llu, \"samples_ns\": [%s], \"empty_samples_ns\": [%s], \"refusal\": \"%s\"}\n",
-                  p.brackets, (unsigned long long)p.estimate_ps, opt(p.median_ps).c_str(), opt(p.empty_median_ps).c_str(),
+                  p.brackets, p.empty_samples_ns.size(), (unsigned long long)p.estimate_ps, opt(p.median_ps).c_str(), opt(p.empty_median_ps).c_str(),
                   (unsigned long long)chunk_ps, joined(p.samples_ns).c_str(), joined(p.empty_samples_ns).c_str(),
                   p.refusal.c_str());
       std::fflush(stdout);

@@ -2,10 +2,12 @@
 // any device runs, and the judge's run-level bound rule.
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstdio>
 #include <map>
 
 #include "calibrate_plan.h"
+#include "palladion/graph/check/calibrate.h"
 
 namespace palladion::render::overlay2d::test {
 namespace {
@@ -131,6 +133,63 @@ TEST(Overlay2dCalibratePlan, SmallChunksIdentifyTheFixedTerm) {
       per_dispatch.push_back({p.cpu.run[col("fixed")], p.cpu.run[col(kDepthThreadCommands)],
                               p.cpu.run[col(kDepthThreadDataWords)]});
   EXPECT_EQ(column_rank(per_dispatch), 3u);
+}
+
+// The plan is enough for N3's fit: synthetic times over it (a known row on its charged columns, plus a bracket
+// constant), two passes, every point as measure_point would hand it, give a Calibrated Cost, every term calibrated,
+// B read as the constant, the single check on its one-dispatch form in each pass, and no target under the envelope.
+TEST(Overlay2dCalibratePlan, SyntheticTimesOverThePlanCalibrateEveryTerm) {
+  namespace check = graph::check;
+  const auto& names = calibration_terms();
+  // Picoseconds per unit of each column (fixed, unit, commands, data words, depth commands, depth words): the order of
+  // the mini's figures (about 5 us a dispatch, tens of ns a group), and the bracket constant, 6 us.
+  const std::vector<double> truth{5e6, 3e4, 5e3, 2e2, 6e5, 4e6};
+  constexpr std::uint64_t kB = 6000;
+  std::vector<check::SweepPoint> points;
+  for (std::uint32_t pass = 0; pass < 2; ++pass)
+    for (const Planned& pl : planned()) {
+      ASSERT_EQ(pl.cpu.error, "") << pl.point.shape;
+      check::SweepPoint p;
+      p.shape = pl.point.shape;
+      p.growing = pl.point.growing;
+      p.granularity = check::RunGranularity::Pass;
+      p.extent = pl.cpu.extent;
+      p.chunks = pl.cpu.chunks;
+      p.chunk_units = p.growing ? pl.point.chunk_groups : 0;
+      p.pass = pass;
+      for (std::size_t j = 0; j < names.size(); ++j) p.columns.push_back({names[j], pl.cpu.run[j]});
+      p.per_dispatch_columns = {"fixed", kDepthThreadCommands, kDepthThreadDataWords};
+      p.chunk_dispatches = pl.cpu.chunk_dispatches;
+      p.declared_dispatches = 2;
+      p.chunk_columns = pl.cpu.chunk_single;
+      p.eligible = true;
+      p.device_class = gpu::DeviceClass::AppleTile;
+      p.device = "apple_tile hardware, validation off (synthetic)";
+      double ps = 0;
+      for (std::size_t j = 0; j < names.size(); ++j) ps += truth[j] * double(pl.cpu.run[j]);
+      // The second pass reads 1% slower: the envelope covers both.
+      const std::uint64_t ns = std::uint64_t(std::llround((ps / 1000.0 + double(kB)) * (pass ? 1.01 : 1.0)));
+      p.samples_ns.assign(check::kTimingRepeats, ns);
+      p.median_ps = check::median_of_ns(p.samples_ns);
+      p.empty_samples_ns.assign(check::kTimingRepeats, kB);
+      p.empty_median_ps = check::median_of_ns(p.empty_samples_ns);
+      points.push_back(std::move(p));
+    }
+  check::CalibrationSpec spec;
+  spec.terms = names;
+  spec.dispatches = 2;
+  spec.run_id = "synthetic";
+  spec.device_class = gpu::DeviceClass::AppleTile;
+  const check::CostCalibration c = check::calibrate_cost(points, spec);
+  for (const std::string& l : c.lines) std::printf("%s\n", l.c_str());
+  EXPECT_EQ(c.refusal, "");
+  EXPECT_EQ(c.provenance, graph::Cost::Provenance::Calibrated);
+  EXPECT_NEAR(double(c.bracket_ns), double(kB), 1.0) << c.bracket_source;  // medians in whole ns
+  for (const check::TermFit& t : c.fit) EXPECT_TRUE(t.calibrated) << t.name << ": " << t.note;
+  for (std::uint32_t pass : {0u, 1u}) {
+    ASSERT_TRUE(c.single_forms.count(pass)) << pass;
+    EXPECT_EQ(c.single_forms.at(pass), check::SingleForm::OneDispatchRun) << pass;
+  }
 }
 
 // The rank check sees collinear columns.
