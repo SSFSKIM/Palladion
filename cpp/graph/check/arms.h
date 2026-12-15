@@ -18,6 +18,11 @@
 //              binary16's hardware path is the device's own cast, which roundHalf (integer-built) no longer is
 //   tuning     every registered tuning field's sweep, with the splits (a product, a band, a dispatch) and the cuts (1 to
 //              4 lists on as many threads): equal bytes
+//   runs       L8: chains of 2 to 4 regional stages (one or two filters, binary16 and binary32 products, a product
+//              published in mid-run, a stage with CPU work) lowered by bands, against band_bytes 0 byte for byte: the
+//              registered default, band heights giving at most 1, 2, 7 and 64 bands, one-row bands, bands shorter than
+//              the chain's summed reach; on every device, each stage's passes on exactly the rows L8 gives each band
+//              (the last band to the frame's end). Over register_runs' extension (runs_exec), like the shutter's
 // Every arm requires one picture of the picture's size from each of its runs before it compares anything.
 // Not here (they need N2's M3, part 2): reuse, the four-way comparison across a shared product, other frames.
 #pragma once
@@ -41,6 +46,50 @@ void entity_arm(const Exec& ex);
 void tuning_arm(const Exec& ex);
 /// The recorded hardware-rounding comparison: per form, a line (also printed). Fails only on a run that does not run.
 std::string hardware_rounding_record(const Exec& ex);
+
+/// L8's runs (run_arms.cpp): a chain of regional g.run.* stages over g.source, encoded.
+struct RunStage {
+  std::string kind;
+  std::uint32_t radius = 0;  // g.run.filter's
+};
+struct RunChain {
+  std::string name;
+  std::vector<RunStage> stages;
+  bool published = false;  // a stage's product is published (its unit runs the run's head)
+};
+const std::vector<RunChain>& run_chains();
+/// The bytes one row of every stage's product takes (what instance.h's band height divides band_bytes by).
+std::uint64_t run_row_bytes(const RunChain& ch, std::uint32_t width);
+/// The summed vertical reach of every stage after the first.
+std::uint32_t run_reach(const RunChain& ch);
+Run run_of(const RunChain& ch, std::string name, std::uint32_t width, std::uint32_t height,
+           std::vector<std::pair<std::string, std::uint64_t>> tuning);
+/// The world extended by register_runs, its pipelines warmed over `base`'s (null pipelines, with `error`, when they
+/// cannot be made): the runs stay out of the warmed class graph-cost salts and times, like the shutter's extension.
+Exec runs_exec(const Exec& base, std::string* error);
+/// A banding of a chain: its tuning, the band height it forces and the bands that gives (0: the default's).
+struct RunConfig {
+  std::string name;
+  std::vector<std::pair<std::string, std::uint64_t>> tuning;
+  std::uint32_t rows = 0, bands = 0;
+};
+/// The registered default; the band heights giving at most 1, 2, 7 and 64 bands, each named by the count it gives;
+/// one-row bands (with `one_row`); bands one row shorter than the chain's summed reach (where it is 2 or more).
+std::vector<RunConfig> run_configs(const RunChain& ch, std::uint32_t width, std::uint32_t height, bool one_row);
+/// The lagged schedule's structure in `o` (empty when it holds): the runs' stages are the chain's, in order (the
+/// published chain's first two in its Producer unit's run, the rest in the frame's); each run's band height is
+/// band_bytes over its own stages' row bytes; each stage has one full-width pass per band whose rows are not empty, on
+/// exactly the rows L8 gives it (the last band to the frame's end), and none on an empty one; the forced band count;
+/// the reaches past a band.
+std::string run_structure(const Outcome& o, const RunChain& ch, const RunConfig& cfg, std::uint32_t width,
+                          std::uint32_t height);
+/// The oracle arm at each size, over runs_exec(base): every chain whole, then under each of run_configs (one-row bands
+/// at the first size, and for the first chain at every size), the structure on every device and the bytes where it
+/// runs kernels; at a size some band height cuts into exactly 64 bands, a run of 64 bands.
+void runs_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes);
+/// The four-stage chains at the picture's size, whole and in 7 bands, over runs_exec(base): their pictures appended
+/// to `captures` (job_captures, so the oracle and poison passes cover banding too).
+void runs_captures(const Exec& base, std::vector<std::vector<std::uint8_t>>* captures);
 
 /// Every run over the base snapshot, in arm order. The shutter runs use a separate extension (shutter_arm).
 /// The hardware-rounding record's runs are not among them (recorded, failing nothing).
