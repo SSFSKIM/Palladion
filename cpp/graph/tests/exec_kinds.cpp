@@ -217,17 +217,20 @@ Fragment fused_generic(std::span<const NodeShape> s, const PlanContext&, const s
 
 }  // namespace
 
-bool fused(Registry& r, std::string id, std::vector<ChainLink> chain, bool no_contract, std::string* error, bool ids) {
+bool fused(Registry& r, std::string id, std::vector<ChainLink> chain, bool no_contract, std::string* error, bool ids,
+           bool regional, const std::function<void(const std::string& id, Executable&)>& wrap) {
   FusedForm f;
   f.id = std::move(id);
   f.chain = std::move(chain);
   f.ids = ids;
+  f.exec.regional = regional;
   f.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   std::vector<std::uint32_t> ports;
   for (const ChainLink& l : f.chain) ports.push_back(l.port);
   f.exec.plan = [ports](std::span<const NodeShape> s, const PlanContext& c) { return fused_generic(s, c, ports); };
   auto m = module("t.module." + f.id, no_contract);
   runs(f.exec, m);
+  if (wrap) wrap(f.id, f.exec);
   std::string e;
   if (r.add_fused(std::move(f), &e)) return true;
   if (!error) throw std::runtime_error("test fused form: " + e);
@@ -316,6 +319,11 @@ void register_exec(Registry& r, const ExecOptions& o) {
   register_test_kinds(r);
   register_exec_kinds(r);
   register_graph_tuning(r);
+  // Every implementation registered here goes through `wrap` first.
+  const auto add = [&](Registry& into, Implementation i) {
+    if (o.wrap) o.wrap(i.id, i.exec);
+    test::add(into, std::move(i));
+  };
   // A kind the options replace gets the replacement, under its own line; `usual` registers the rest.
   const auto usual = [&](const std::string& kind) {
     if (!o.replace) return true;
@@ -327,9 +335,12 @@ void register_exec(Registry& r, const ExecOptions& o) {
     return false;
   };
   const PortForms rgba{"t.rgba16", "", {}};
+  const std::set<std::string> regional{"t.blur", "t.tint", "t.offset", "t.mix", "t.tint_shared", "t.ids_offset"};
   for (const char* k : {"t.fill", "t.blur", "t.temporal", "t.window", "t.tint", "t.offset", "t.tint_shared", "t.mix"}) {
     if (!usual(k)) continue;
-    add(r, impl(k, k, "", rgba, generic));
+    Implementation i = impl(k, k, "", rgba, generic);
+    i.exec.regional = o.regional && regional.count(k);
+    add(r, std::move(i));
     line(r, k, {k});
   }
   if (usual("t.field")) {
@@ -415,10 +426,33 @@ void register_exec(Registry& r, const ExecOptions& o) {
     line(r, "t.encode_surface", {"t.encode_surface"});
   }
 
-  const PortForms with_ids{"t.rgba16", "t.ids", {}};
+  if (o.ids_bytes) {
+    Component entity;
+    entity.name = "entity";
+    entity.format = gpu::Format::R32Uint;
+    entity.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexColorTarget | gpu::kTexCopySrc;
+    Component hits;
+    hits.name = "hits";
+    hits.kind = gpu::SlotKind::Bytes;
+    hits.record_bytes = 4;
+    r.add_form({"t.ids.hits", {entity, hits}, "exact", false});
+  }
+  const PortForms with_ids{"t.rgba16", o.ids_bytes ? "t.ids.hits" : "t.ids", {}};
   for (const char* k : {"t.ids_shared", "t.ids_offset"}) {
     if (!usual(k)) continue;
-    add(r, impl(k, k, "", with_ids, generic));
+    Implementation i = impl(k, k, "", with_ids, generic);
+    i.exec.regional = o.regional && regional.count(k);
+    if (o.ids_bytes) {
+      i.exec.plan = [](std::span<const NodeShape> s, const PlanContext& c) {
+        Fragment f = generic(s, c);
+        f.capacities = {"hits"};
+        return f;
+      };
+      i.exec.outputs = [](const SizeContext& c) {
+        return std::vector<std::vector<std::uint64_t>>{{0}, {0, c.learned[0].value_or(64) * 4}};
+      };
+    }
+    add(r, std::move(i));
     line(r, k, {k});
   }
   if (o.grade_two_need && !r.members("t.grade", "grade").empty()) {
@@ -428,19 +462,25 @@ void register_exec(Registry& r, const ExecOptions& o) {
   }
 
   if (o.fusions && !o.replace) {
-    fused(r, "t.fuse.tint_offset", {{"t.tint", "t.tint", 0}, {"t.offset", "t.offset", 0}});
-    fused(r, "t.fuse.fill_tint_offset", {{"t.fill", "t.fill", 0}, {"t.tint", "t.tint", 0}, {"t.offset", "t.offset", 0}});
-    fused(r, "t.fuse.rawtint_offset", {{"t.rawtint", "t.rawtint", 0}, {"t.offset", "t.offset", 0}});
-    fused(r, "t.fuse.tintshared_offset", {{"t.tint_shared", "t.tint_shared", 0}, {"t.offset", "t.offset", 0}});
-    fused(r, "t.fuse.offset_encode", {{"t.offset", "t.offset", 0}, {"t.encode", "t.encode", 0}});
-    fused(r, "t.fuse.ids_shared_offset", {{"t.ids_shared", "t.ids_shared", 0}, {"t.ids_offset", "t.ids_offset", 0}}, true,
-          nullptr, o.fused_ids);
+    const auto fuse = [&](std::string id, std::vector<ChainLink> chain, bool ids = false, bool regional = false) {
+      fused(r, std::move(id), std::move(chain), true, nullptr, ids, regional, o.wrap);
+    };
+    fuse("t.fuse.tint_offset", {{"t.tint", "t.tint", 0}, {"t.offset", "t.offset", 0}}, false, o.regional && o.regional_fused);
+    fuse("t.fuse.fill_tint_offset", {{"t.fill", "t.fill", 0}, {"t.tint", "t.tint", 0}, {"t.offset", "t.offset", 0}});
+    fuse("t.fuse.rawtint_offset", {{"t.rawtint", "t.rawtint", 0}, {"t.offset", "t.offset", 0}});
+    fuse("t.fuse.tintshared_offset", {{"t.tint_shared", "t.tint_shared", 0}, {"t.offset", "t.offset", 0}});
+    fuse("t.fuse.offset_encode", {{"t.offset", "t.offset", 0}, {"t.encode", "t.encode", 0}});
+    fuse("t.fuse.ids_shared_offset", {{"t.ids_shared", "t.ids_shared", 0}, {"t.ids_offset", "t.ids_offset", 0}}, o.fused_ids);
   }
 }
 
 // ---- Stand-ins for today's kinds ------------------------------------------------------------------------------
 
-void register_standins(Registry& r, bool with_tuning) {
+void register_standins(Registry& r, bool with_tuning, const std::function<void(const std::string& id, Executable&)>& wrap) {
+  const auto add = [&](Registry& into, Implementation i) {
+    if (wrap) wrap(i.id, i.exec);
+    test::add(into, std::move(i));
+  };
   register_today_kinds(r);
   register_engine_forms(r);
   register_test_forms(r);
@@ -528,11 +568,16 @@ void register_standins(Registry& r, bool with_tuning) {
       f.capacities = {"nodes", "store"};
       return f;
     };
+    // The store (the product's fifth component) holds its capacity "store" in records of 64 bytes.
+    i.exec.outputs = [](const SizeContext& c) {
+      const std::uint64_t pixels = std::uint64_t(c.width) * c.height;
+      const std::uint64_t store = c.learned[1].value_or(std::max<std::uint64_t>(pixels / 16, 1)) * 64;
+      return std::vector<std::vector<std::uint64_t>>{{0, 0, 0, 0, store}, {0}};
+    };
     i.exec.sizes = [](const SizeContext& c) {
       Sizes s;
       const std::uint64_t pixels = std::uint64_t(c.width) * c.height;
       const std::uint64_t nodes = c.learned[0].value_or(pixels) * 16;
-      const std::uint64_t store = c.learned[1].value_or(std::max<std::uint64_t>(pixels / 16, 1)) * 64;
       std::uint32_t bands = 1;
       if (c.slot_bytes_limit && nodes > c.slot_bytes_limit) bands = std::uint32_t((nodes + c.slot_bytes_limit - 1) / c.slot_bytes_limit);
       if (bands > c.height) {
@@ -541,7 +586,6 @@ void register_standins(Registry& r, bool with_tuning) {
       }
       s.bands = bands;
       s.slots = {256ull * bands, 4096, 0, 0, 0, pixels * 4, (nodes + bands - 1) / bands, 16, 16, 16ull * bands, 16};
-      s.outputs = {{0, 0, 0, 0, store}, {0}};
       return s;
     };
     i.exec.judge = [](std::uint32_t, std::span<const std::span<const std::byte>> words) {
@@ -590,10 +634,9 @@ void register_standins(Registry& r, bool with_tuning) {
     i.forms = {kY10, "", {{kY10}, {kY10}}};
     auto m = module("t.module.standin.denoise");
     i.exec.plan = generic;
-    i.exec.sizes = [](const SizeContext& c) {
-      Sizes s;
-      s.outputs = {{0, 0, 0, 0, std::max<std::uint64_t>(std::uint64_t(c.width) * c.height / 16, 1) * 64}};
-      return s;
+    i.exec.outputs = [](const SizeContext& c) {
+      return std::vector<std::vector<std::uint64_t>>{
+          {0, 0, 0, 0, std::max<std::uint64_t>(std::uint64_t(c.width) * c.height / 16, 1) * 64}};
     };
     runs(i.exec, m);
     add(r, std::move(i));
@@ -626,10 +669,10 @@ void register_standins(Registry& r, bool with_tuning) {
     line(r, "engine.composite", {"standin.composite"});
   }
 
-  // engine.encode: into Readback memory.
+  // engine.out.rgba8: into Readback memory.
   {
     Implementation i;
-    i.kind = "engine.encode";
+    i.kind = "engine.out.rgba8";
     i.id = "standin.encode";
     i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
     i.forms = {"t.readback8", "", {{"t.picture"}}};
@@ -637,7 +680,7 @@ void register_standins(Registry& r, bool with_tuning) {
     i.exec.plan = generic;
     runs(i.exec, m);
     add(r, std::move(i));
-    line(r, "engine.encode", {"standin.encode"});
+    line(r, "engine.out.rgba8", {"standin.encode"});
   }
 }
 
@@ -674,9 +717,10 @@ BuildResult today_2d(const RegistrySnapshot& r, bool ids, bool cache) {
   const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0.1f, 0.1f, 0.1f}), Value::f32s(size)},
                              {{Input::absent()}, {Input::of(ov)}});
   b.picture(comp);
-  b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(std::uint32_t(SinkKind::Frames))}, {{Input::of(comp)}}));
+  const NodeRef out = b.add("engine.out.rgba8", {}, {{Input::of(comp)}});
+  b.root(RootKind::Output, out);
   if (ids) b.root(RootKind::Ids, comp);
-  if (cache) b.root(RootKind::CacheWrite, comp);
+  if (cache) b.root(RootKind::CacheWrite, out);
   return b.build();
 }
 
@@ -693,9 +737,10 @@ BuildResult today_3d(const RegistrySnapshot& r, std::uint32_t steps, bool ids, b
   const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
                              {std::move(views), std::move(overlays)});
   b.picture(comp);
-  b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(std::uint32_t(SinkKind::Frames))}, {{Input::of(comp)}}));
+  const NodeRef out = b.add("engine.out.rgba8", {}, {{Input::of(comp)}});
+  b.root(RootKind::Output, out);
   if (ids) b.root(RootKind::Ids, comp);
-  if (cache) b.root(RootKind::CacheWrite, comp);
+  if (cache) b.root(RootKind::CacheWrite, out);
   return b.build();
 }
 
@@ -745,7 +790,7 @@ BuildResult today_3d_window(const RegistrySnapshot& r, std::uint32_t steps, std:
   const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
                              {std::move(views), std::move(overlays)});
   b.picture(comp);
-  b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(std::uint32_t(SinkKind::Frames))}, {{Input::of(comp)}}));
+  b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(comp)}}));
   return b.build();
 }
 

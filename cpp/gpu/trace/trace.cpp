@@ -216,13 +216,18 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         landed(next);
         return next;
     }
+    // The test's verdict as one incident (source Injected, domain Layer): `what`, or the armed failure's text.
+    static Incident verdictOf(const std::string& what) {
+        Incident e;
+        e.source = IncidentSource::Injected, e.domain = IncidentDomain::Layer;
+        e.code = int64_t(LayerRule::Injected), e.codeName = layerRuleName(LayerRule::Injected);
+        e.text = what.empty() ? "the trace device failed it (armed)" : what;
+        return e;
+    }
     void finish(Serial serial, bool failed, const std::string& what, uint64_t hostEndNs = 0) {
-        std::string verdict = what;
-        if (failed && verdict.empty()) {
-            std::lock_guard<std::mutex> l(m);
-            verdict = "the trace device failed it (armed)";
-        }
-        core->backendFinished(serial, failed, verdict, 0, 0, hostEndNs);
+        std::vector<Incident> errs;
+        if (failed || !what.empty()) errs.push_back(verdictOf(what));
+        core->backendFinished(serial, errs, 0, 0, hostEndNs);
     }
 
     void run() {
@@ -586,6 +591,20 @@ bool TraceDevice::complete(Serial serial, bool failed, const std::string& what) 
     return true;
 }
 
+bool TraceDevice::complete(Serial serial, std::vector<Incident> errors) {
+    Serial next = 0;
+    bool armed = false;
+    {
+        std::lock_guard<std::mutex> l(backend_->m);
+        if (backend_->pending.empty()) return false;
+        if (serial && serial != backend_->pending.front()->serial) return false;
+        next = backend_->takeFront(armed);
+    }
+    if (armed) errors.push_back(Backend::verdictOf({}));
+    backend_->core->backendFinished(next, errors, 0, 0, 0);
+    return true;
+}
+
 void TraceDevice::completeAll() {
     while (complete()) {
     }
@@ -595,7 +614,20 @@ void TraceDevice::lose(const std::string& what) {
     detail::deviceLost("trace", "DeviceFault", "trace", 0, 0, what.c_str());
 }
 
-void TraceDevice::raise(const std::string& what) { backend_->core->raise(what); }
+void TraceDevice::raise(const std::string& what) {
+    Incident e;
+    e.source = IncidentSource::Validation, e.domain = IncidentDomain::Validation;
+    e.text = what;
+    backend_->core->raise(std::move(e));
+}
+
+void TraceDevice::raiseUnscoped(const std::string& what) {
+    Incident e;
+    e.source = IncidentSource::Injected, e.domain = IncidentDomain::Layer;
+    e.code = int64_t(LayerRule::Injected), e.codeName = layerRuleName(LayerRule::Injected);
+    e.text = what;
+    backend_->core->raiseUnscoped(std::move(e));
+}
 
 void TraceDevice::raiseAtClose(std::shared_ptr<AtClose> seen) { backend_->atClose = std::move(seen); }
 

@@ -49,7 +49,8 @@ void line(Registry& r, const std::string& kind, std::initializer_list<std::strin
 /// output written; with `ids`, each link's ids written where they are demanded, from its other inputs' ids), throwing
 /// on a refusal; or the registry's error when `error` is given.
 bool fused(Registry& r, std::string id, std::vector<ChainLink> chain, bool no_contract = true, std::string* error = nullptr,
-           bool ids = false);
+           bool ids = false, bool regional = false,
+           const std::function<void(const std::string& id, Executable&)>& wrap = {});
 
 /// Test forms:
 ///   t.rgba16      RGBA16Float, rounding roundHalf          t.rgba16.raw  the same, with no rounding function
@@ -82,8 +83,19 @@ struct ExecOptions {
   /// A third member of group "grade", "grade.need", with this need (registered for both classes).
   std::optional<Need> grade_two_need;
   bool fused_ids = false;         // t.fuse.ids_shared_offset writes ids
+  /// t.ids_shared and t.ids_offset write their ids in t.ids.hits (an entity texture and "hits", 4-byte records, a byte
+  /// component), its size laid out by `outputs` from their capacity "hits" (first size 64 records).
+  bool ids_bytes = false;
+  /// L8: t.blur, t.tint, t.offset, t.mix, t.tint_shared and t.ids_offset declare themselves regional (their generic
+  /// fragments compute any rectangle), and so does t.fuse.tint_offset unless `regional_fused` is false.
+  bool regional = false;
+  bool regional_fused = true;
   /// For a kind it answers, the implementation registered in place of the usual one (a seeded bad implementation).
   std::function<std::optional<Implementation>(const std::string& kind)> replace;
+  /// Called with the id and the executable of each implementation and fused form register_exec (or, for a world of
+  /// stand-ins, register_standins) registers, before it is registered: a test wraps its functions (counting the calls
+  /// of `sizes`, say) and keeps the fused forms.
+  std::function<void(const std::string& id, Executable&)> wrap;
 };
 
 /// The test forms, the kinds of test_kinds.h and register_exec_kinds, their implementations (registered for both
@@ -102,9 +114,11 @@ void register_exec(Registry& r, const ExecOptions& o = {});
 /// classes, with t.denoise (stage 3, spreading: the view of its step and, on a list port that reads other frames, the
 /// same place at other frames; y10.v1 in and out): engine.overlay2d (Tier 0: stream draws, bin, coarse, fine), engine.view3d (Tier 1's abuf_px_cs per step: an
 /// opaque render pass, cleared heads and counters, per band a build render pass, a counter copy and a resolve, and the
-/// counters' copy, judged on the node and store pools), engine.composite (per step, accumulating), engine.encode (into
+/// counters' copy, judged on the node and store pools), engine.composite (per step, accumulating), engine.out.rgba8 (into
 /// Readback memory). Also registers the graph tuning fields if `with_tuning`.
-void register_standins(Registry& r, bool with_tuning = true);
+/// `wrap`, as ExecOptions::wrap, is called with each implementation's id and executable before it is registered.
+void register_standins(Registry& r, bool with_tuning = true,
+                       const std::function<void(const std::string& id, Executable&)>& wrap = {});
 
 /// The preset "preview" resolved for a class over the trace device's facts (or `facts`), with tuning overrides, settings
 /// `shutter_steps` and the extent.

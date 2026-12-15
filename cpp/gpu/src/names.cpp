@@ -66,6 +66,55 @@ const char* outcomeName(Outcome o) {
     return "unknown";
 }
 
+const char* incidentScopeName(IncidentScope s) {
+    switch (s) {
+        case IncidentScope::Recording: return "recording";
+        case IncidentScope::Submission: return "submission";
+        case IncidentScope::Unscoped: return "unscoped";
+    }
+    return "unknown";
+}
+
+const char* incidentSourceName(IncidentSource s) {
+    switch (s) {
+        case IncidentSource::Interface: return "interface";
+        case IncidentSource::Validation: return "validation";
+        case IncidentSource::Backend: return "backend";
+        case IncidentSource::Device: return "device";
+        case IncidentSource::Injected: return "injected";
+    }
+    return "unknown";
+}
+
+const char* incidentDomainName(IncidentDomain d) {
+    switch (d) {
+        case IncidentDomain::Layer: return "layer";
+        case IncidentDomain::Validation: return "validation";
+        case IncidentDomain::Vulkan: return "VkResult";
+        case IncidentDomain::MetalCommandQueue: return "MTL4CommandQueueErrorDomain";
+        case IncidentDomain::MetalCommandBuffer: return "MTLCommandBufferErrorDomain";
+        case IncidentDomain::MetalOther: return "metal (another domain)";
+    }
+    return "unknown";
+}
+
+const char* layerRuleName(LayerRule r) {
+    switch (r) {
+        case LayerRule::Record: return "Record";
+        case LayerRule::Pass: return "Pass";
+        case LayerRule::Bump: return "Bump";
+        case LayerRule::ListEnd: return "ListEnd";
+        case LayerRule::Submit: return "Submit";
+        case LayerRule::Pipeline: return "Pipeline";
+        case LayerRule::Reclaim: return "Reclaim";
+        case LayerRule::BackendRefused: return "BackendRefused";
+        case LayerRule::FeedbackLate: return "FeedbackLate";
+        case LayerRule::TimestampsUnwritten: return "TimestampsUnwritten";
+        case LayerRule::Injected: return "Injected";
+    }
+    return "unknown";
+}
+
 uint64_t textureBytes(const TextureDesc& t) {
     uint64_t texel = 4;
     switch (t.format) {
