@@ -900,6 +900,9 @@ echo "ran $* novalidation=${PALLADION_GPU_NO_VALIDATION-unset} cost=${PALLADION_
 [ "${STUB_SG-}" = notmeasured ] && echo "stampgaps: not a measurement (the device validates)"
 echo "stampgaps chain=short repeat=1 warmup=0 index=0 serial=1 commit=1 rec_stamp=0 bracket_ns=9000"
 if [ "${STUB_SG-}" = skip ]; then echo "[  SKIPPED ] GraphCost.StampGaps (0 ms)"; else echo "[       OK ] GraphCost.StampGaps (5 ms)"; fi
+[ "${STUB_SG-}" = nonl ] && printf 'stampgaps a line cut short'
+[ "${STUB_SG-}" = readonly ] && chmod 444 "$PALLADION_GPU_ARTIFACTS/stamp-gaps.log"  # tee's open descriptor still writes
+exit 0
 R
 # The GPU-quiet guard's host (gpu_quiet.sh, PLD_GPU_QUIET_HOST), in the shapes the real reads print: a process table as
 # `ps -axo pid=,ppid=,comm=` (comm is argv[0], or a parenthesized short name where ps cannot read the arguments) and the
@@ -947,9 +950,16 @@ $self 800001 bash /bin/bash
     if [ "$1" = procs ]; then
       echo "$self" > "$TMPDIR/gq-self"  # for mark's SELF: every read takes the table before mark.sh's line
       while read -r p q c e; do printf '%5s %5s %s\n' "$p" "$q" "$c"; done <<< "$rows"
-    else
-      while read -r p q c e; do [ "$e" = - ] || printf 'p%s\nftxt\nn%s\nftxt\nn/usr/lib/dyld\n' "$p" "$e"; done <<< "$rows"
-    fi ;;
+    else  # STUB_GQ_LSOF (before) and STUB_GQ_LSOF_AFTER: fail (exit 1, no records), missing (127)
+      case "$([ "$after" = 1 ] && echo "${STUB_GQ_LSOF_AFTER-}" || echo "${STUB_GQ_LSOF-}")" in
+        fail) echo "lsof: WARNING: can't stat() something" >&2; exit 1 ;;
+        missing) exit 127 ;;
+      esac
+      while read -r p q c e; do
+        if [ "$e" != - ]; then printf 'p%s\nftxt\nn%s\nftxt\nn/usr/lib/dyld\n' "$p" "$e"; fi
+      done <<< "$rows"
+    fi
+    exit 0 ;;
   args)
     case "$2" in
       900010) printf '%s\n' "$TMPDIR/ck/build/release/bin/palladiond" --socket "$TMPDIR/rt/palladiond-ab.sock" --detach ;;
@@ -1003,7 +1013,11 @@ echo "ran $* novalidation=${PALLADION_GPU_NO_VALIDATION-unset} cost=${PALLADION_
 echo "calibrate-filter point shape=grow.1920x16.r1 growing=1 radius=1 width=1920 rows=16 chunks=4 pass=0 median_ps=9000"
 [ "${STUB_CF-}" = noartifact ] || printf 'palladion-calibration-artifact 2\npoint index=0\n%s\n' \
   "$([ "${STUB_CF-}" = incomplete ] || echo 'end points=1')" > "$PALLADION_GPU_ARTIFACTS/calibrate-filter-points.txt"
-[ "${STUB_CF-}" = readonly ] && chmod 444 "$PALLADION_GPU_ARTIFACTS/calibrate-filter-points.txt"
+if [ "${STUB_CF-}" = readonly ]; then  # a complete artifact that reads (its one spec's hash is its fields'), made unwritable
+  printf 'palladion-calibration-artifact 2\nrun run_id=r device_class=na\nspec name=fit hash=00e719a2db6babb1 terms=fixed dispatches=1 headroom=1 run_id=r device_class=na min_passes=1\nend points=0\n' \
+    > "$PALLADION_GPU_ARTIFACTS/calibrate-filter-points.txt"
+  chmod 444 "$PALLADION_GPU_ARTIFACTS/calibrate-filter-points.txt"
+fi
 [ "${STUB_CF-}" = note ] && printf '# note a short write' >> "$PALLADION_GPU_ARTIFACTS/calibrate-filter-points.txt"
 if [ "${STUB_CF-}" = skip ]; then echo "[  SKIPPED ] GraphCost.CalibrateFilter (0 ms)"; else echo "[       OK ] GraphCost.CalibrateFilter (5 ms)"; fi
 R
@@ -1062,6 +1076,18 @@ rc=0; o="$(cfr STUB_GQ_BEFORE=900013)" || rc=$?
   || fail "R1 from ps's short name: $rc $o"; pass
 o="$(cfr STUB_GQ_BEFORE=900023 STUB_GQ_AFTER=900023)" || fail "an argv[0] naming a Palladion binary: $o"; pass
 
+# A scan that worked but omits processes (800003 and the like: lsof cannot read them) keeps ps's name for those; a scan
+# that failed, or no lsof, refuses as R1 before (75) and after (1).
+rc=0; o="$(cfr STUB_GQ_LSOF=fail)" || rc=$?
+[[ "$rc" = 75 && "$o" == *"refused: gpu-quiet before: R1: the process table did not read (lsof: exit 1, no p/n records)"* && "$o" != *"ran "* ]] \
+  || fail "a failed lsof before: $rc $o"; pass
+rc=0; o="$(cfr STUB_GQ_LSOF=missing)" || rc=$?
+[[ "$rc" = 75 && "$o" == *"refused: gpu-quiet before: R1: the process table did not read (lsof: not found)"* ]] || fail "no lsof: $rc $o"; pass
+rc=0; o="$(cfr STUB_GQ_LSOF_AFTER=fail)" || rc=$?
+[[ "$rc" = 1 && "$o" == *"refused: gpu-quiet after: R1: the process table did not read (lsof: exit 1, no p/n records)"* &&
+   "$(tail -1 "$sgd/out/calibrate-filter-points.txt")" == "refused when=after rule=R1 found=the%20process%20table%20did%20not%20read%20(lsof%3A%20exit%201%2C%20no%20p/n%20records)" ]] \
+  || fail "a failed lsof after: $rc $o"; pass
+
 # R1 after: the measurement is void (1, never 75) and the artifact is marked refused (calibrate_io.h's version 2).
 rc=0; o="$(cfr STUB_GQ_AFTER=900011)" || rc=$?
 [[ "$rc" = 1 && "$o" == *"ran --gtest_filter"*"refused: gpu-quiet after: R1: palladiond pid 900011"* &&
@@ -1082,12 +1108,12 @@ rc=0; o="$(cfr STUB_GQ_AFTER=900021 STUB_CF=note)" || rc=$?
 [[ "$rc" = 1 && "$(tail -2 "$sgd/out/calibrate-filter-points.txt" | head -1)" == "# note a short write" &&
    "$(tail -1 "$sgd/out/calibrate-filter-points.txt")" == "refused when=after rule=R2 found=pid%20900021%20~/x/bin/pld_frame_test" ]] \
   || fail "a refusal after an unterminated note: $rc $o $(cat "$sgd/out/calibrate-filter-points.txt")"; pass
-# An append that fails (the artifact unwritable here, a full disk on the mini) leaves no complete unmarked artifact: it
-# is renamed calibrate-filter-points.refused.txt, and the diagnostic is printed all the same.
+# An append that fails (the artifact unwritable here, a full disk on the mini) leaves no artifact that can be fitted:
+# the complete one is removed, under any name, and the diagnostic is printed all the same.
 if [ "$(id -u)" != 0 ]; then  # root writes a read-only file
   rc=0; o="$(cfr STUB_GQ_AFTER=900021 STUB_CF=readonly)" || rc=$?
-  [[ "$rc" = 1 && "$o" == *"refused: gpu-quiet after: R2: pid 900021"* && ! -e "$sgd/out/calibrate-filter-points.txt" &&
-     -f "$sgd/out/calibrate-filter-points.refused.txt" && "$o" == *"renamed calibrate-filter-points.refused.txt"* ]] \
+  [[ "$rc" = 1 && "$o" == *"refused: gpu-quiet after: R2: pid 900021"* && -z "$(ls "$sgd/out" | grep calibrate-filter-points)" &&
+     "$o" == *"the artifact was removed: it could not be marked refused"* ]] \
     || fail "a refused line that does not append: $rc $o $(ls "$sgd/out")"; pass
 fi
 # A run whose binary wrote no artifact is void all the same.
@@ -1133,6 +1159,18 @@ rc=0; o="$(sg STUB_GQ_AFTER=900020)" || rc=$?
 [[ "$rc" = 1 && "$o" == *"run_stamp_gaps.sh: refused: gpu-quiet after: R2: pid 900020"* &&
    "$(tail -1 "$sgd/out/stamp-gaps.log")" == "refused: gpu-quiet after: R2: pid 900020 $ttmp/ck/build/release/bin/graph-check" ]] \
   || fail "stamp-gaps R2 after: $rc $o"; pass
+# Its refusal is a line of its own after a last line cut short; a log it cannot append to is renamed
+# stamp-gaps.refused.log (evidence, never fitted).
+rc=0; o="$(sg STUB_GQ_AFTER=900020 STUB_SG=nonl)" || rc=$?
+[[ "$rc" = 1 && "$(tail -2 "$sgd/out/stamp-gaps.log" | head -1)" == "stampgaps a line cut short" &&
+   "$(tail -1 "$sgd/out/stamp-gaps.log")" == "refused: gpu-quiet after: R2: pid 900020 $ttmp/ck/build/release/bin/graph-check" ]] \
+  || fail "a stamp-gaps refusal after a line cut short: $rc $o"; pass
+if [ "$(id -u)" != 0 ]; then
+  rc=0; o="$(sg STUB_GQ_AFTER=900020 STUB_SG=readonly)" || rc=$?
+  [[ "$rc" = 1 && ! -e "$sgd/out/stamp-gaps.log" && -f "$sgd/out/stamp-gaps.refused.log" &&
+     "$o" == *"stamp-gaps.log could not be marked refused; renamed stamp-gaps.refused.log"* ]] \
+    || fail "a stamp-gaps log that does not append: $rc $o $(ls "$sgd/out")"; pass
+fi
 
 # The refused line's escaping is calibrate_io.h's (calibrate_io_test pins the same text through calibration_refused_line).
 [ "$(gpu_quiet_pct 'pid 4242 ~/ck/build/release/bin/graph-check')" = 'pid%204242%20~/ck/build/release/bin/graph-check' ] &&

@@ -28,7 +28,9 @@
 #       refuses ("the GPU's app list did not read"); with none, it is logged.
 #   L1  on macOS, the set of IOUserClientCreator clients of the GPU, logged in both reads, AFTER with its additions and
 #       removals against BEFORE. Never refuses.
-# A process table that does not read (the caller's own pid is not in it) refuses as R1: nothing about R1 or R2 is known.
+# A process table that does not read (the caller's own pid is not in it), or on macOS an executable scan that failed
+# (no lsof, or one with no p/n records at all), refuses as R1: nothing about R1 or R2 is known. A scan that worked but
+# omits a process (one lsof cannot read) leaves that process its ps name.
 # Paths in what is printed have a home directory's /Users/<name> or /home/<name> replaced by ~.
 #
 # PLD_GPU_QUIET_HOST, the script test's stand-in for the host's reads (gpu_quiet_host's subcommands below), is honoured
@@ -58,7 +60,7 @@ gpu_quiet_host() {
       else
         ps -axo pid=,ppid=,comm=
       fi ;;
-    exes) [ "$(uname -s)" = Linux ] || lsof -n -d txt -Fpn 2>/dev/null ;;
+    exes) [ "$(uname -s)" = Linux ] || { command -v lsof > /dev/null || return 127; lsof -n -d txt -Fpn 2>/dev/null; } ;;
     nvidia-device) [ -e /dev/nvidia0 ] ;;
     args)
       if [ "$(uname -s)" = Linux ]; then tr '\0' '\n' < "/proc/$2/cmdline" 2>/dev/null
@@ -128,8 +130,16 @@ gpu_quiet_read() {
     fi
   fi
   table="$(gpu_quiet_ask procs "$$")" || table=""
-  local exes
-  exes="$(gpu_quiet_ask exes "$$")" || true
+  local exes lsof_rc=0
+  exes="$(gpu_quiet_ask exes "$$")" || lsof_rc=$?
+  if [ "$os" = Darwin ] && ! { grep -q '^p[0-9]' <<< "$exes" && grep -q '^n' <<< "$exes"; }; then
+    # lsof exits 1 on a scan with omissions; only one that gave no records at all failed.
+    local why="exit $lsof_rc, no p/n records"
+    [ "$lsof_rc" = 127 ] && why="not found"
+    gpu_quiet_say "the executable scan failed (lsof: $why)"
+    gpu_quiet_rule=R1 gpu_quiet_found="the process table did not read (lsof: $why)"
+    return 1
+  fi
   # The job's own (ancestors and descendants of $$), then the candidates: `daemon|named|tree pid own executable`.
   # Each process's executable: lsof's first txt name (X lines), else ps's name, a parenthesized one as its basename.
   cand="$({ [ -z "$exes" ] || sed 's/^/X /' <<< "$exes"; printf '%s\n' "$table"; } | awk -v self="$$" '
