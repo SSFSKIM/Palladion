@@ -52,7 +52,12 @@ The [sampling panel](panel/README.md) names references to port. The first
 (522 frames), with one shutter step. A single late change to the rider's
 motion competes with the original file for cache space. Both arms make the
 original and then the revision. One disables cache IO; one pays for cache
-writes on both builds. A fresh daemon and cache per take, not cold OS, driver
+writes on both builds. Each take records how many positions changed key,
+how many distinct edit keys existed in the original, and how many of those
+were loaded on first use. An edit can see its own writes on a revisit;
+those hits do not prove the original cache helped. The two routes must
+agree on the full ordered render-key sequences, not only the decoded film.
+A fresh daemon and cache per take, not cold OS, driver
 or compiler caches. An ExprIR edit and 4K specifications are also available
 offline. They have no timing job yet.
 

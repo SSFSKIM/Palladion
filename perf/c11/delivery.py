@@ -97,6 +97,8 @@ def verify(directory):
             type(nbytes) is not int or nbytes != reads*size[0]*size[1]*4):
         raise ValueError("inconsistent cache readback counters")
     keys = [item["render_key"] for item in entries]
+    if not all(re.fullmatch(r"[0-9a-f]{64}", k) for k in keys):
+        raise ValueError("invalid render key")
     transitions = 1 + sum(a != b for a, b in zip(keys, keys[1:]))
     codec, sha = _decoded(path, size, rate, count)
     if (sink == "hardware" and codec != "hevc") or (sink == "readback" and codec != "ffv1"):
@@ -106,4 +108,5 @@ def verify(directory):
                 package_hash=build["package_hash"], preset_key=manifest["preset_key"],
                 render_epoch=manifest["render_epoch"], codec=codec, decoded_sha256=sha, file_bytes=path.stat().st_size,
                 readbacks=reads, cache_readback_bytes=nbytes,
+                timeline=[[item["render_key"], item["source"]] for item in entries],
                 sources=counts, distinct_keys=len(set(keys)), key_runs=transitions)

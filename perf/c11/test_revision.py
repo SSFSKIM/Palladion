@@ -33,10 +33,13 @@ def test_collect_stops_on_validation_or_output_drift(tmp_path, monkeypatch, scen
             dirty=False, profiled=False, first_ns=200, wall_ns=100)))
         for part in ("first", "edit"):
             writing = job["arm"] == "write-cache"
-            hits = 380 if writing and part == "edit" and scene == "vertex_form" else 0
+            shared = 380 if part == "edit" and scene == "vertex_form" else 0
+            hits = shared if writing else 0
             rendered = c["frames"] - hits
             reads = rendered if writing else 0
-            artifacts[path / part] = dict(device="metal test", preset="preview", extent=c["extent"],
+            timeline = [[f"{i if part == 'first' or i < shared else i+c['frames']:064x}",
+                         "cached" if i < hits else "rendered"] for i in range(c["frames"])]
+            artifacts[path / part] = dict(timeline=timeline, device="metal test", preset="preview", extent=c["extent"],
                 committed=c["frames"], drained=True, sink="hardware", rate=[60, 1], cache=writing,
                 readbacks=reads, cache_readback_bytes=reads*1920*1080*4,
                 codec="hevc", preset_key="3"*64, render_epoch="4"*64,
@@ -48,6 +51,8 @@ def test_collect_stops_on_validation_or_output_drift(tmp_path, monkeypatch, scen
     pair, = result["comparisons"]
     assert pair["control_ns"] == 100
     assert pair["control_counters"]["first_ns_median"] == 200
+    assert rows[1]["revision_work"]["prior_cache_hits"] == (380 if scene == "vertex_form" else 0)
+    assert "timeline" not in rows[1]["files"][1]
     def rejected(part, **change):
         key = tmp_path / part
         saved = artifacts[key]
@@ -63,6 +68,11 @@ def test_collect_stops_on_validation_or_output_drift(tmp_path, monkeypatch, scen
     rejected("1/first", committed=c["frames"]-1)
     if scene == "vertex_form":
         rejected("1/edit", sources=dict(rendered=522), readbacks=522, cache_readback_bytes=522*1920*1080*4)
+        # An edit can populate its own cache, then revisit a non-adjacent key.
+        # This provides no evidence of reuse across the two invocations.
+        self_hits = [[f"{1000+i:064x}", "rendered"] for i in range(521)] + [[f"{1000:064x}", "cached"]]
+        rejected("1/edit", timeline=self_hits, sources=dict(rendered=521, cached=1),
+                 readbacks=521, cache_readback_bytes=521*1920*1080*4)
     key = tmp_path / "3/edit"
     artifacts[key]["decoded_sha256"] = "stale"
     with pytest.raises(ValueError, match="picture"):
