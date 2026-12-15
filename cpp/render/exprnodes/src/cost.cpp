@@ -46,7 +46,7 @@ Coefficients coefficients(gpu::DeviceClass, Evaluator ev) {
   // vulkan_core holds no bound unless a test sets dispatch_ns; its rows are the same figures.
   Coefficients c;
   c.dispatch_ps[int(Pass::Evaluate)] = ev == Evaluator::Tape ? 130'000'000 : 25'000'000;
-  // Fix-up's and flags' rows stay Provisional as whole rows under N3's single check (calibrate_sweep.h):
+  // Fix-up's and flags' single figures are proved by N3's whole-chunk bound alone (calibrate_sweep.h):
   // no one-dispatch chunk exists for this pass; every grid has seam words.
   c.dispatch_ps[int(Pass::Fixup)] = 100'000'000;
   c.dispatch_ps[int(Pass::Flags)] = 10'000'000;

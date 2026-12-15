@@ -2,9 +2,8 @@
 // N3's real column path (time_each_pass, run_times, measure_point), its brackets replaced by synthetic times from a
 // known row, and N3's calibrate_cost fits them. What it shows before any GPU time is spent: every run is cut as the
 // design says (K chunks over its extent, the counts recorded and within the declaration), every spec term's column
-// varies independently over the points (rank), the evaluate row recovers the known row and is Calibrated, the fix-up
-// row stays Provisional by N3's single check alone (no one-dispatch chunk) with its unit term recovered, and the flags
-// row stays Provisional (see its case below).
+// varies independently over the points (rank), and every row recovers the known one and is Calibrated: evaluate's by
+// its one-dispatch K = 1 runs, fix-up's and flags' by N3's whole-chunk bound (no chunk of theirs is one dispatch).
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -106,29 +105,23 @@ TEST(ExprCalibrate, TheDesignHasRankAndRecoversAKnownEvaluateRow) {
     ASSERT_FALSE(f.c.refused) << f.c.refusal;
     EXPECT_LE(f.c.bracket_ns, kB);
     EXPECT_GE(f.c.bracket_ns, kB - 1);
-    for (const check::TermFit& t : f.c.fit) {
-      EXPECT_TRUE(t.fitted) << t.name << ": " << t.note;
-      if (t.name != "fixed" && f.pass != Pass::Flags) EXPECT_TRUE(t.calibrated) << t.name << ": " << t.note;
+    for (const check::TermFit& t : f.c.fit) EXPECT_TRUE(t.fitted) << t.name << ": " << t.note;
+    EXPECT_EQ(f.c.provenance, graph::Cost::Provenance::Calibrated) << f.c.refusal;
+    // Evaluate's K = 1 runs record one dispatch; fix-up's and flags' record two (grid and seam), proved by N3's
+    // whole-chunk bound, which charges the fixed term once against a bracket holding two: theirs comes back doubled.
+    const check::SingleForm form =
+        f.pass == Pass::Evaluate ? check::SingleForm::OneDispatchRun : check::SingleForm::WholeChunkBound;
+    for (std::uint32_t sweep : {0u, 1u}) {
+      ASSERT_TRUE(f.c.single_forms.count(sweep));
+      EXPECT_EQ(f.c.single_forms.at(sweep), form) << "sweep pass " << sweep;
     }
-    if (f.pass == Pass::Evaluate) {
-      EXPECT_EQ(f.c.provenance, graph::Cost::Provenance::Calibrated) << f.c.refusal;
-      // The known row back, with the headroom: the columns are the model's.
-      for (const check::TermFit& t : f.c.fit) {
-        const double want = truth(f.pass, t.name);
-        EXPECT_GE(double(t.envelope_ps), 1.0 * want) << t.name;
-        EXPECT_LE(double(t.envelope_ps), 1.2 * want + 1) << t.name;
-      }
-    } else if (f.pass == Pass::Fixup) {
-      EXPECT_EQ(f.c.provenance, graph::Cost::Provenance::Provisional);
-      EXPECT_NE(f.c.refusal.find("no K=1 one-dispatch run"), std::string::npos) << f.c.refusal;
-      for (const check::TermFit& t : f.c.fit)
-        if (t.name == "unit") EXPECT_LE(double(t.envelope_ps), 1.2 * truth(f.pass, t.name) + 1);
-    } else {
-      // Flags: Provisional. Its seam-scan count charges a chunk min(the node's total, 64 x seam words x the chunk's
-      // units), main units included, so a one-step chunk of a K-step node is charged up to min(K, units a step / seam
-      // groups) times its scan while its time is K times one step's: the envelope may price the scan at 0 and carry it
-      // on the unit term (printed; the row is the coordinator's read).
-      EXPECT_EQ(f.c.provenance, graph::Cost::Provenance::Provisional);
+    // The known row back, with the headroom: the columns are the model's. The large grids (128 x 128, 256 x 256: many
+    // units, little scan) keep flags' envelope off a unit-only cover: its seam-scan column, min(the node's total,
+    // 64 x seam words x the chunk's units), grows faster than K across a growing shape.
+    for (const check::TermFit& t : f.c.fit) {
+      const double want = truth(f.pass, t.name) * (t.name == "fixed" && f.pass != Pass::Evaluate ? 2 : 1);
+      EXPECT_GE(double(t.envelope_ps), 1.0 * want) << t.name;
+      EXPECT_LE(double(t.envelope_ps), 1.2 * want + 1) << t.name;
     }
   }
 }

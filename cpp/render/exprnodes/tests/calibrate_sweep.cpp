@@ -34,8 +34,8 @@ bool ours(const std::string& implementation) {
 }
 
 constexpr const char* kRowsSurfaces[] = {"sqrt edge", "S5 E09", "S5 E15", "epicycles 200 (a loop)"};
-constexpr std::pair<std::uint32_t, std::uint32_t> kStepsGrids[] = {{64, 2},    {64, 8},    {64, 32},
-                                                                   {2, 1024}, {2, 4096}, {2, 8192}};
+constexpr std::pair<std::uint32_t, std::uint32_t> kStepsGrids[] = {{64, 2},   {64, 8},    {64, 32},   {128, 128},
+                                                                   {256, 256}, {2, 1024}, {2, 4096}, {2, 8192}};
 constexpr char kStepsSurface[] = "sqrt edge";
 
 }  // namespace
@@ -322,14 +322,22 @@ std::vector<CalFit> fit_design(const std::vector<CalPoint>& points, gpu::DeviceC
       for (const check::TermFit& t : f.c.fit)
         row += (row.empty() ? "" : " ") + t.name + "=" + std::to_string(t.envelope_ps) + (t.fitted ? "" : "(unfitted)") +
                (t.calibrated ? "" : "(provisional" + (t.note.empty() ? std::string() : ": " + t.note) + ")");
-      std::printf("calibrate-expr row evaluator=%s pass=%s points=%zu %s provenance=%s B_ns=%llu empty_ns=%s refusal=%s\n", e,
-                  pass_name(p), mine.size(), row.c_str(),
+      std::string forms;
+      for (const auto& [sweep, form] : f.c.single_forms)
+        forms += (forms.empty() ? "" : ",") + std::to_string(sweep) + ":" +
+                 (form == check::SingleForm::OneDispatchRun    ? "one-dispatch-run"
+                  : form == check::SingleForm::WholeChunkBound ? "whole-chunk-bound"
+                                                               : "none");
+      std::printf("calibrate-expr row evaluator=%s pass=%s points=%zu %s single_forms=%s provenance=%s B_ns=%llu empty_ns=%s "
+                  "refusal=%s\n",
+                  e, pass_name(p), mine.size(), row.c_str(), forms.c_str(),
                   f.c.provenance == graph::Cost::Provenance::Calibrated ? "calibrated" : "provisional",
                   (unsigned long long)f.c.bracket_ns,
                   f.c.empty_median_ns ? std::to_string(*f.c.empty_median_ns).c_str() : "na",
                   f.c.refusal.empty() ? "none" : f.c.refusal.c_str());
       if (p != Pass::Evaluate)
-        std::printf("calibrate-expr row evaluator=%s pass=%s provisional: %s\n", e, pass_name(p), kNoOneDispatch);
+        std::printf("calibrate-expr row evaluator=%s pass=%s single check by the whole-chunk bound alone: %s\n", e,
+                    pass_name(p), kNoOneDispatch);
       out.push_back(std::move(f));
     }
   std::fflush(stdout);

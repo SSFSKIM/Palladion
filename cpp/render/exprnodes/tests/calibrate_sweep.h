@@ -14,11 +14,15 @@
 //    unit, sample-operation and depth terms independently across surfaces and k. Its K = 1 runs record one dispatch:
 //    the single check's points.
 //  - steps (the fix-up and flags passes): K steps of one grid of the time-dependent sqrt edge, chunks of one step (its
-//    main and seam groups: two dispatches, main and seam, each chunk), over grids 64 x 2, 64 x 8, 64 x 32 and 2 x 1,024
-//    to 2 x 8,192 (seam words 2 to 129). Its columns vary the unit term against the fixed term, and the seam scan
-//    against both. No chunk of these passes records one dispatch (every grid has seam words), so their rows stay
-//    Provisional as whole rows by N3's single check; the K = 1 runs are whole one-chunk runs, the points N3's
-//    whole-chunk form of the single check reads once it lands.
+//    main and seam groups: two dispatches, main and seam, each chunk), over grids 64 x 2, 64 x 8, 64 x 32, 128 x 128,
+//    256 x 256 and 2 x 1,024 to 2 x 8,192 (seam words 2 to 129). Its columns vary the unit term against the fixed term,
+//    and the seam scan against both. The seam-scan column, min(the node's total, 64 x seam words x the chunk's units),
+//    grows faster than K across a growing shape (main units are charged the scan once the total stops binding) while
+//    the work grows as K: without the large grids (many units, little scan) the envelope covers the long seams through
+//    the unit term at many times its worth and prices the scan at 0 (calibrate_test.cpp shows both). No chunk of these passes records one dispatch (every grid has seam words): their K = 1 runs are
+//    whole one-chunk runs of two dispatches, which prove the row's single figure by N3's whole-chunk bound (single >=
+//    median - B). The small grids (64 x 2: 4 units a step) keep the fixed term priced, which that bound charges once
+//    where a run charges it per dispatch.
 // The cap: no chunk of any pass of a run is over 6 ms by the table's single figure (single_ps), else the run is dropped
 // by name in the manifest.
 #pragma once
@@ -36,7 +40,8 @@ namespace palladion::render::exprnodes::test {
 
 inline constexpr std::uint32_t kSweepK[] = {1, 2, 4, 8};
 inline constexpr std::uint64_t kChunkCapPs = 6'000'000'000ull;  // 6 ms a chunk by the table's single figure
-/// The reason the fix-up and flags rows stay Provisional, printed beside each (the coordinator's words).
+/// Why the fix-up and flags rows' single figure is proved by the whole-chunk bound alone, printed beside each row (the
+/// coordinator's words).
 inline constexpr char kNoOneDispatch[] = "no one-dispatch chunk exists for this pass; every grid has seam words";
 
 const char* evaluator_name(Evaluator ev);
