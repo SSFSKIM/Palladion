@@ -200,6 +200,18 @@ This costs no extra renders beside the pilot. It is not yet scheduled on
 every merge. A shift across merges is a signal to remeasure interleaved,
 not evidence attributing a slowdown to a particular change.
 
+Run `b screen "$BASE" "$HEAD"` on two collected pilot directories.
+The command rechecks both full reports separately. It needs the same
+plan, device, boot and driver, matching original package, preset and
+decoded image sequence, and different checked commits and sittings.
+It reports the range of all head-minus-base direct file durations.
+Strictly separated ranges flag a shift in either direction; overlap is
+not evidence of no change. This is a conservative retest trigger, not
+a confidence interval, attribution, or a gate on speed. Retain the run
+IDs and observation digests when sending a signal to the producer.
+An extra verified file is shown if available but is outside the ranges.
+On a host restart or output change establish a new baseline.
+
 For `cold-then-revise` the top-level speedup and fps refer to the **edit**.
 Read `first_file` for the cost of populating the cache and `two_files` for
 whether the edit actually paid that cost back. Both use the same comparison

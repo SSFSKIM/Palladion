@@ -14,6 +14,7 @@ import history
 import quality
 import reuse
 import revision
+import screen
 from pressure import pressure, replication, transfer
 
 DESIGN = Path(__file__).resolve().parents[2] / "docs/doperpowers/specs/2026-12-11-below-package-design.md"
@@ -43,10 +44,15 @@ def section5():
     return rows
 
 
-def _report(directory):
+def _records(directory):
     plan = parse((directory / "plan.json").read_text())
     path = directory / "observations.jsonl"
     rows = [parse(line) for line in path.read_text().splitlines()] if path.exists() else []
+    return plan, rows
+
+
+def _report(directory):
+    plan, rows = _records(directory)
     result = evidence.judge(plan, rows)
     table = section5()
     for case in plan["spec"]["cases"]:
@@ -95,6 +101,9 @@ def main():
     report.add_argument("directory", type=Path)
     report.add_argument("--strict", action="store_true", help="exit 1 for gaps in the frozen plan")
     commands.add_parser("baseline", help="read C1 historical controls")
+    compare = commands.add_parser("screen", help="flag separated direct-file ranges across two collected pilots")
+    compare.add_argument("base", type=Path)
+    compare.add_argument("head", type=Path)
     work = commands.add_parser("reuse", help="untimed matched traces: incremental work vs optimized redraw")
     work.add_argument("control", type=Path)
     work.add_argument("candidate", type=Path)
@@ -176,6 +185,8 @@ def main():
         elif args.command == "report":
             result = _report(args.directory)
             status = int(args.strict and bool(result["gaps"]))
+        elif args.command == "screen":
+            result = screen.compare(_records(args.base), _records(args.head))
         elif args.command == "reuse":
             result = reuse.compare(parse(args.control.read_text()), parse(args.candidate.read_text()))
         elif args.command == "replay-audit":
