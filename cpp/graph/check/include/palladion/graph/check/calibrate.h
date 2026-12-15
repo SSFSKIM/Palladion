@@ -118,6 +118,12 @@ struct SweepPoint {
   std::optional<gpu::DeviceClass> device_class;
   std::string device;   // the device as printed: its class, executor and validation
   std::string refusal;  // why it was not measured; "" when it was
+  /// The device's facts behind `eligible`, as measure_point read them (each recorded per point, calibrate_io.h):
+  /// "hardware", "translated", "cpu" or "trace" ("" where not measured by measure_point); its validation as the device
+  /// reported it; whether it had timestamps.
+  std::string executor;
+  bool validated = false;
+  bool timestamps = false;
 };
 
 /// What one execution of the caller's graph hands measure_point: run_times of every unit it waited on, read in that
