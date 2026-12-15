@@ -200,7 +200,8 @@ std::shared_ptr<const scene::FrameDescription> pattern(const std::string& kind, 
 struct Chunk {
   std::uint32_t pass = 0, step = 0;
   graph::Chunk chunk;
-  ListWork simple, complex;
+  ListWork simple, complex;  // worst_*: the heaviest group's, per list
+  ListWork simple_tile, complex_tile;  // worst_*: the heaviest tile's (a thread's depth below width 64), per list
   std::uint32_t dispatches = 0;
   std::optional<std::uint64_t> estimate_ps;
 };
@@ -246,6 +247,7 @@ Run run_once(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot> reg,
     Chunk c{p, sec->step, s.chunk};
     for (const ListRange& lr : chunk_ranges(sec->work, s.chunk.begin, s.chunk.end)) {
       (lr.complex ? c.complex : c.simple) = range_work(sec->strips, lr, sec->work.tiles_per_group);
+      (lr.complex ? c.complex_tile : c.simple_tile) = range_work(sec->strips, lr, 1);  // one tile a "group"
       ++c.dispatches;
     }
     if (s.estimated) c.estimate_ps = s.estimate_ps;
@@ -419,6 +421,10 @@ void sweep(bool timed) {
                       "\"begin\": %llu, \"end\": %llu, "
                       "\"simple_groups\": %u, \"simple_commands\": %llu, \"simple_data_words\": %llu, "
                       "\"complex_groups\": %u, \"complex_commands\": %llu, \"complex_data_words\": %llu, "
+                      "\"simple_worst_group_commands\": %llu, \"simple_worst_group_data_words\": %llu, "
+                      "\"complex_worst_group_commands\": %llu, \"complex_worst_group_data_words\": %llu, "
+                      "\"simple_worst_tile_commands\": %llu, \"simple_worst_tile_data_words\": %llu, "
+                      "\"complex_worst_tile_commands\": %llu, \"complex_worst_tile_data_words\": %llu, "
                       "\"dispatches\": %u, \"estimate_ps\": %llu, \"warmup_ns\": %s, \"samples_ns\": [%s], "
                       "\"median_ps\": %s}\n",
                       pass, cls, tk::executor().c_str(), validation.on() ? "on" : "off",
@@ -428,6 +434,12 @@ void sweep(bool timed) {
                       ch.simple.groups, (unsigned long long)ch.simple.commands,
                       (unsigned long long)ch.simple.data_words, ch.complex.groups,
                       (unsigned long long)ch.complex.commands, (unsigned long long)ch.complex.data_words,
+                      (unsigned long long)ch.simple.worst_commands, (unsigned long long)ch.simple.worst_data_words,
+                      (unsigned long long)ch.complex.worst_commands, (unsigned long long)ch.complex.worst_data_words,
+                      (unsigned long long)ch.simple_tile.worst_commands,
+                      (unsigned long long)ch.simple_tile.worst_data_words,
+                      (unsigned long long)ch.complex_tile.worst_commands,
+                      (unsigned long long)ch.complex_tile.worst_data_words,
                       ch.dispatches, (unsigned long long)ch.estimate_ps.value_or(0),
                       warm ? std::to_string(*warm).c_str() : "null", list.c_str(),
                       samples.size() == kRepeats ? std::to_string(median_ps(samples)).c_str() : "null");
