@@ -141,7 +141,7 @@ def main():
                              validated["run_id"] and validated["run_id"] != gate["run_id"], "need validated control")
             for row in rows:
                 evidence.require(all(row[key] == validated[key] for key in
-                                     ("host", "binary", "commit", "driver", "plan_sha256")), "wrong validation pin")
+                                     ("host", "binary", "commit", "driver", "plan_sha256", "parity_ref")), "wrong validation pin")
                 row["validated_run"] = validated["run_id"]
             result = evidence.judge(plan, rows)
             evidence.require(not result["gaps"], "incomplete pilot")

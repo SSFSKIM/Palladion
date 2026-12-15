@@ -70,10 +70,11 @@ def test_gate_import_requires_parity_check_on_same_pin(tmp_path):
     summary.write_text(json.dumps(timed))
     checked = tmp_path / "checked.json"
     ref = dict(run_id="b", plan_sha256=rows[0]["plan_sha256"], host="mini", driver="Metal test",
-               commit=rows[0]["commit"], binary=rows[0]["binary"], validation=True, parity=True)
+               commit=rows[0]["commit"], binary=rows[0]["binary"], validation=True, parity=True,
+               parity_ref=rows[0]["parity_ref"])
     out = tmp_path / "result"
     args = ["revision-collect", folder, out, "--summary", summary, "--checked", checked, "--quiet-run", "a"]
-    for field in ("host", "plan_sha256", "binary", "driver", "commit", "parity", "validation"):
+    for field in ("host", "plan_sha256", "binary", "driver", "commit", "parity", "validation", "parity_ref"):
         checked.write_text(json.dumps(dict(ref, **{field: None})))
         command(*args, expect=2)
         assert not out.exists()

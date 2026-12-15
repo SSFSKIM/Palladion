@@ -93,3 +93,27 @@ def test_pilot_logs_validation_and_no_times(tmp_path, monkeypatch):
     result = json.loads((tmp_path / "checked.json").read_text())
     assert result["run_id"] == "ticket"
     assert "wall_ns" not in result and not (tmp_path / "pending.json").exists()
+
+
+def test_gate_records_timeout_without_copying_raw_logs(tmp_path, monkeypatch):
+    from perf.c11 import pilot
+    for key, value in dict(PALLADION_GATE_JOB="c11-revision-time", PALLADION_GATE_MACHINE="mini",
+                           PALLADION_GATE_RUN_ID="ticket", PALLADION_ARTIFACTS=str(tmp_path)).items():
+        monkeypatch.setenv(key, value)
+
+    def fault(plan, captures, *args, **kwargs):
+        folder = captures / "1"
+        folder.mkdir(parents=True)
+        (folder / "first.log").touch()
+        (folder / "edit.log").write_text("do not publish my private path")
+        (folder / "daemon.log").write_text("MTL4CommandQueueErrorDomain Code=1")
+        raise ValueError("scene failed at edit")
+
+    monkeypatch.setattr(revision, "run", fault)
+    with pytest.raises(ValueError):
+        pilot.main()
+    report = json.loads((tmp_path / "failure.json").read_text())
+    assert report["arm"] == "write-cache" and report["phase"] == "edit"
+    assert report["error"] == "metal-timeout-341" and report["index"] == 1
+    assert "private" not in str(report)
+    assert not (tmp_path / "pending.json").exists()

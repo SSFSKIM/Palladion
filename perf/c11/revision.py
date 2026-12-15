@@ -64,7 +64,11 @@ def collect(plan, directory, *, validate=False):
         evidence.require(identity["validation_level"] == expected, "wrong validation state")
         if rows:
             evidence.require(all(identity[k] == rows[0][k] for k in ("driver", "device")), "device changed")
-        files = [delivery.verify(folder / phase) for phase in ("first", "edit")]
+        files = []
+        for phase in ("first", "edit"):
+            (directory / "checking.json").write_text(json.dumps(
+                dict(index=job["index"], arm=job["arm"], phase=phase)))
+            files.append(delivery.verify(folder / phase))
         first, edit = files
         # report.cache only says reads were enabled. Each written frame must also
         # have been read back from the GPU, including new frames after the edit.
