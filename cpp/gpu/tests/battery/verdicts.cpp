@@ -27,7 +27,8 @@ std::string armLine(const ArmCounts& a, const std::string& executor, const std::
 // its header). Then hits with no misses, or, where
 // the driver reports no application-cache hit in any process while the file was accepted, a reported skip that names
 // the driver times beside it (a driver serving the file without setting the hit bit is told from one ignoring it by
-// those times). A backend that reports none (Metal, the trace device) keeps the rule it had.
+// those times); that is the only skip there, taken after the acceptance check. A backend that reports none (Metal, the
+// trace device) keeps the rule it had, its no-feedback skip included.
 CacheVerdict cacheVerdict(const std::array<CacheProcess, 4>& p) {
     CacheVerdict v;
     if (p[3].hits != 0) v.failures.push_back("a process with the cache off found pipelines in it");
@@ -51,7 +52,9 @@ CacheVerdict cacheVerdict(const std::array<CacheProcess, 4>& p) {
         }
         if (!v.failures.empty()) return v;
     }
-    if (p[0].hits + p[0].misses + p[1].hits + p[1].misses == 0) {
+    // Metal's alone: the earlier no-feedback skip. On Vulkan the one skip is the one below, which no feedback at all
+    // also takes.
+    if (!reported && p[0].hits + p[0].misses + p[1].hits + p[1].misses == 0) {
         v.skip = "the driver reports no pipeline creation feedback (VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT)";
         return v;
     }

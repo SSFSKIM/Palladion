@@ -140,9 +140,29 @@ TEST(PipelineCacheVerdict, HitsWithMissesOrALostHitStillFail) {
     EXPECT_FALSE(v.failures.empty());
 }
 
-TEST(PipelineCacheVerdict, NoFeedbackWithTheFileAcceptedIsTheFeedbackSkip) {
+// On Vulkan the one skip is hits 0 in every process, after the acceptance check: no feedback at all takes it with the
+// ruled line, not the earlier no-feedback reason.
+TEST(PipelineCacheVerdict, NoFeedbackOnVulkanIsTheRuledSkip) {
     const auto v = cacheVerdict(
         vulkanRun(proc(0, 0, 0), proc(0, 0, 0), loaded(proc(0, 0, 0), 70000), loaded(proc(0, 0, 0), 70000)));
+    EXPECT_TRUE(v.failures.empty()) << (v.failures.empty() ? "" : v.failures[0]);
+    EXPECT_EQ(v.skip, "the driver reports no application-cache hits; loaded 70000 bytes; driver time p1 0.00 ms, "
+                      "cache-off 0.00 ms, p2 0.00 ms");
+}
+
+// A hit in the third process alone, the first two reporting nothing: not hits 0 in every process, so no skip; the
+// second process found nothing, which fails.
+TEST(PipelineCacheVerdict, AHitInTheThirdProcessAloneIsNoSkipOnVulkan) {
+    const auto v = cacheVerdict(
+        vulkanRun(proc(0, 0, 0), proc(0, 0, 0), loaded(proc(0, 0, 0), 70000), loaded(proc(1, 0, 0.5), 70000)));
+    EXPECT_FALSE(v.failures.empty());
+    EXPECT_EQ(v.skip, "");
+}
+
+// Metal keeps the earlier no-feedback skip (it reports no initial data).
+TEST(PipelineCacheVerdict, NoFeedbackWithoutTheInitialReportIsTheEarlierSkip) {
+    const std::array<CacheProcess, 4> metal{proc(0, 0, 0), proc(0, 0, 0), proc(0, 0, 0), proc(0, 0, 0)};
+    const auto v = cacheVerdict(metal);
     EXPECT_TRUE(v.failures.empty());
     EXPECT_EQ(v.skip, "the driver reports no pipeline creation feedback (VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT)");
 }
