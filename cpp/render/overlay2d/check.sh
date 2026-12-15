@@ -28,7 +28,8 @@
 #   calibration sitting on N3's stamp-free form over synthetic frames (no packages, no CPU part; the corpus argument is
 #   not read): its validated covering run (Overlay2dSweep.Validated), then, only if that passed, its timed run
 #   unvalidated (Overlay2dSweep.Timed), whose points calibrate_cost fits in the binary, naming the gate's run id
-#   (artifacts: n4-2d-sweep-fit.txt, the fit's lines; no row is written). The judge runs production's rows over the
+#   (artifacts: n4-2d-sweep-fit.txt, the fit's lines; n4-2d-sweep-points.txt, the artifact every point is written to,
+#   from which pld-overlay2d-refit refits on the CPU; no row is written). The judge runs production's rows over the
 #   corpus: validated over the covering subset (Overlay2dJudge.Validated), then timed over every frame unvalidated
 #   (Overlay2dJudge.Timed), each frame's resolve run judged by graph-check's judge_runs and the bound at run level.
 set -euo pipefail
@@ -123,7 +124,7 @@ exe=pld-overlay2d-check
 unset PALLADION_GPU_EXECUTOR PALLADION_GPU_NO_VALIDATION PALLADION_GPU_API_VALIDATION_ONLY PALLADION_GPU_HANG_TESTS \
   PALLADION_GPU_COST PALLADION_GPU_PIPELINED_RATE PALLADION_GPU_FRAME_CHURN MTL_SHADER_VALIDATION MTL_DEBUG_LAYER \
   MTL_DEBUG_LAYER_ERROR_MODE PLD_OVERLAY2D_FRAMES PLD_OVERLAY2D_REFERENCE PLD_OVERLAY2D_FAIL_REFERENCE \
-  PLD_OVERLAY2D_SWEEP_PASSES PLD_OVERLAY2D_RUN_ID
+  PLD_OVERLAY2D_SWEEP_PASSES PLD_OVERLAY2D_RUN_ID PLD_OVERLAY2D_SWEEP_ARTIFACT
 for name in $(compgen -e); do
   case "$name" in
     VK_ADD_LAYER_PATH|VK_LAYER_PATH) ;;
@@ -228,7 +229,10 @@ battery() {
 run_id=local
 [[ $out =~ /runs/([^/]+)/ ]] && run_id=${BASH_REMATCH[1]}
 sweep_env=()
-[[ $harness == sweep ]] && sweep_env=(PLD_OVERLAY2D_RUN_ID="$run_id")
+# The sitting's artifact (graph/check/calibrate_io.h), every point as the fit received it, under the gate's artifacts:
+# cost.cpp's row is committed only from pld-overlay2d-refit over it.
+artifact=$out/n4-2d-sweep-points.txt
+[[ $harness == sweep ]] && sweep_env=(PLD_OVERLAY2D_RUN_ID="$run_id" PLD_OVERLAY2D_SWEEP_ARTIFACT="$artifact")
 rc=0
 for executor in ${executors//,/ }; do
   # Today's cpp/rhi does not open on lavapipe (llvmpipe lacks 4x samples), so there, and only there, both harnesses
@@ -252,13 +256,21 @@ for executor in ${executors//,/ }; do
   battery "$(unvalidated_bin "$executor")" "$executor" "$timed" "$identity" PLD_OVERLAY2D_FRAMES=$timed_frames \
     PALLADION_GPU_NO_VALIDATION=1 ${reference[@]+"${reference[@]}"} ${sweep_env[@]+"${sweep_env[@]}"} || { rc=1; continue; }
   if [[ $harness == sweep ]]; then
-    # The fit's lines, apart: calibrate_cost's, printed by the binary (no row is written; the coordinator reads them).
+    # The fit's lines, apart: calibrate_cost's, printed by the binary (no row is written; the coordinator reads them),
+    # and the artifact the refit reads, complete (its end line written).
     log="$out/n4-2d-$executor-$timed.log"
     if grep -q '"calibrate": "timed-summary"' "$log" && grep -q '"calibrate": "fit"' "$log"; then
-      grep -E '^calibrate fit=|"calibrate": "(fit|over_cap|timed-summary)"' "$log" > "$out/n4-2d-sweep-fit.txt"
+      grep -E '^calibrate fit=|^calibrate row|^  (static const|inline constexpr)|"calibrate": "(fit|over_cap|timed-summary)"' \
+        "$log" > "$out/n4-2d-sweep-fit.txt"
       echo "n4-2d: the sitting's fit ($run_id): $out/n4-2d-sweep-fit.txt"
     else
       echo "n4-2d: $executor: the sweep's timed log holds no fit and no summary" | tee "$out/n4-2d-sweep-fit.txt"
+      rc=1
+    fi
+    if [[ -s $artifact ]] && grep -q '^end points=' "$artifact"; then
+      echo "n4-2d: the sitting's artifact: $artifact ($(grep -c '^point ' "$artifact") points); refit: $bin/pld-overlay2d-refit $artifact"
+    else
+      echo "n4-2d: $executor: the sitting wrote no complete artifact at $artifact"
       rc=1
     fi
   fi

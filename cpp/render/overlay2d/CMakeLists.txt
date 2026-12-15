@@ -18,8 +18,11 @@ cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL pld_overlay2d_link_clo
 pld_test(pld_overlay2d_test
   SOURCES tests/adapter_test.cpp tests/calibrate_plan_test.cpp tests/cost_test.cpp tests/node_test.cpp tests/purity_test.cpp tests/wmath_test.cpp
   DEPS pld_overlay2d pld_overlay2d_shaders pld_overlay2d_control_shaders pld_render_tier0_overlay pld_motion_composite
-       pld_gpu_trace pld_gpu_testkit pld_perf_pdl pld_graph_calibrate)
+       pld_gpu_trace pld_gpu_testkit pld_perf_pdl pld_graph_calibrate_io)
 target_include_directories(pld_overlay2d_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+# The refit's round trip and refusals run the tool itself (calibrate_plan_test.cpp).
+target_compile_definitions(pld_overlay2d_test PRIVATE PLD_OVERLAY2D_REFIT="$<TARGET_FILE:pld-overlay2d-refit>")
+add_dependencies(pld_overlay2d_test pld-overlay2d-refit)
 # The check's own negative control: a toy configure whose root reaches pld_rhi fails, naming the path.
 add_test(NAME pld_overlay2d_link_closure_test
   COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/link_closure_test.sh" "${CMAKE_COMMAND}"
@@ -27,6 +30,13 @@ add_test(NAME pld_overlay2d_link_closure_test
 
 # The adapter's standing proof over packages (D4): every frame of every package given, per logical step, against
 # overlay_lists(to_snapshot(d)) at each wide-tile width. Run by tests/strips_corpus.py (the gate job's CPU part).
+# The CPU refit of the calibration sitting from its artifact (tests/refit_tool.cpp): cost.cpp's apple_tile row is
+# committed only from its output, never from the sitting's own print.
+add_executable(pld-overlay2d-refit tests/refit_tool.cpp)
+target_compile_options(pld-overlay2d-refit PRIVATE -Wall -Wextra)
+target_include_directories(pld-overlay2d-refit PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+target_link_libraries(pld-overlay2d-refit PRIVATE pld_overlay2d pld_render_tier0_overlay pld_graph_calibrate_io)
+set_target_properties(pld-overlay2d-refit PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_executable(pld-overlay2d-strips tests/strips_tool.cpp)
 target_compile_options(pld-overlay2d-strips PRIVATE -Wall -Wextra)
 target_include_directories(pld-overlay2d-strips PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
@@ -73,5 +83,5 @@ target_compile_options(pld-overlay2d-sweep PRIVATE -Wall -Wextra "-fmacro-prefix
 target_include_directories(pld-overlay2d-sweep PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 target_link_libraries(pld-overlay2d-sweep PRIVATE pld_overlay2d pld_overlay2d_control_shaders pld_render_tier0_gpu
   pld_render_tier0_overlay pld_motion_composite pld_gpu_testkit GTest::gtest_main pld_gpu_test_guard pld_perf_pdl
-  pld_graph_dispatch_timing pld_graph_calibrate)
+  pld_graph_dispatch_timing pld_graph_calibrate_io)
 set_target_properties(pld-overlay2d-sweep PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

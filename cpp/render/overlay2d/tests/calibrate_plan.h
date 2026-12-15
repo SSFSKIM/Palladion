@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "palladion/graph/check/calibrate.h"
+#include "palladion/graph/check/calibrate_io.h"
 #include "palladion/graph/exec.h"
 #include "palladion/graph/instance.h"
 #include "palladion/render/overlay2d/cost.h"
@@ -45,6 +46,15 @@ inline graph::check::CalibrationSpec overlay_calibration_spec(const std::string&
   spec.run_id = run_id;
   spec.device_class = device_class;
   return spec;
+}
+
+/// Every fit of the overlay's sitting, by name, for the run and the class: "row" (apple_tile's terms) and "no-depth"
+/// (the same without the depth terms, printed beside it). The sitting writes them into its artifact and the refit
+/// (pld-overlay2d-refit) rebuilds them through this one function, so a refit refuses a spec the sitting did not use.
+inline std::vector<graph::check::NamedSpec> overlay_calibration_specs(const std::string& run_id,
+                                                                      gpu::DeviceClass device_class) {
+  return {{"row", overlay_calibration_spec(run_id, device_class)},
+          {"no-depth", overlay_calibration_spec(run_id, device_class, {"fixed", "unit", kCommands, kDataWords})}};
 }
 
 /// The counts the fixture Cost names at 0 ps (the terms past "fixed" and "unit"), so a run's columns carry them.
