@@ -196,6 +196,22 @@ def test_a_class_off_the_models_table_after_the_remove_leaves_its_answer():
     assert got == {"f": [True] * 10}
 
 
+def test_removing_a_part_of_a_listed_owner_takes_it_and_the_other_subjects_off():
+    """Manim 0.20.1: with `ax = Axes()` added, `self.remove(ax.x_axis)` splits `ax` into its
+    other parts, so the x-axis is drawn no more and the y-axis still is. The model stops
+    right after that removal (Manim's list then holds a part without its owner, which
+    presence draws whole), having applied it: the x-axis's stretch on the lists, and an
+    unrelated subject's of the same `Remove`, end at the `Remove`, which takes both off."""
+    from palladion import Axes
+
+    ax, d = Axes(key="ax"), _keyed("d")
+    r = Remove(ax.x_axis, d, key="r")
+    got = _drawn([ax, d], r, "x_axis", "y_axis", "d")
+    off = {id(h) for h in r.removes()}
+    assert r._as_given is None and {id(ax.x_axis), id(d)} <= off and id(ax.y_axis) not in off
+    assert got == {"x_axis": UP_TO_THE_REMOVE, "y_axis": [True] * 10, "d": UP_TO_THE_REMOVE}
+
+
 def test_removing_a_listed_groups_member_takes_it_off_and_leaves_the_rest_drawn():
     a, b = _keyed("a"), _keyed("b")
     r = Remove(a, key="r")
