@@ -4896,6 +4896,35 @@ TEST(FramePool, AGrowthWhoseChargeWouldWrapIsRefusedAsNeverFitting) {
     fr->release();
 }
 
+// At a limit of UINT64_MAX (Budget::setLimit accepts it), a saturated figure is still one the budget could never hold:
+// refused as never fitting, not charged, its fit check, charge and reservation not wrapped, and never asked of the
+// device.
+TEST(FramePool, ASaturatedReservationIsRefusedAsNeverFittingAtTheLargestLimit) {
+    Fixture f;
+    f.d().frameBudget().setLimit(UINT64_MAX);
+    Reservation huge;
+    huge.scratch = UINT64_MAX - 100;
+    ASSERT_EQ(f.d().frameCharge(huge), UINT64_MAX);
+    const Admission a = f.d().admit(f.d().frameBudget(), huge);
+    EXPECT_FALSE(a.frame);
+    EXPECT_TRUE(a.never);
+    EXPECT_NE(a.what.find("could ever hold"), std::string::npos) << a.what;
+    EXPECT_EQ(f.d().frameBudget().used(), 0u);
+}
+
+TEST(FramePool, ASaturatedGrowthIsRefusedAsNeverFittingAtTheLargestLimit) {
+    Fixture f;
+    auto fr = f.admit(8 * KiB);
+    ASSERT_TRUE(fr);
+    f.d().frameBudget().setLimit(UINT64_MAX);
+    const uint64_t used = f.d().frameBudget().used();
+    ASSERT_EQ(f.d().growCharge(UINT64_MAX - 10), UINT64_MAX);
+    EXPECT_EQ(fr->grow(kWholeFrame, UINT64_MAX - 10, {}), Grow::Refused);
+    EXPECT_EQ(f.d().frameBudget().used(), used);
+    EXPECT_EQ(fr->reserved(), used);
+    fr->release();
+}
+
 TEST(FramePool, ASteadyLoopMakesAndFreesNothingAfterWarmUp) {
     DeviceOptions o;
     o.budgets.frame = 64 * MiB;

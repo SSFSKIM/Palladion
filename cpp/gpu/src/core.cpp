@@ -609,9 +609,10 @@ public:
             if (b->used_ + bytes > b->lim()) return false;
         return true;
     }
+    // UINT64_MAX is a saturated charge (core.h, charges): never fits, a limit of UINT64_MAX included.
     bool everFits(uint64_t bytes) const {
         for (const BudgetImpl* b = this; b; b = b->parent_)
-            if (bytes > b->lim()) return false;
+            if (bytes == UINT64_MAX || bytes > b->lim()) return false;
         return true;
     }
     uint64_t room() const {
