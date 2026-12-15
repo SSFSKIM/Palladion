@@ -6,7 +6,10 @@
 // Overlay2dSweep: synthetic frames that vary each count of the row on its own (tests/finest.h's counts): groups (the
 // frame's size and the wide-tile width), commands (`solid`: n translucent full-frame fills, one fill command a tile a
 // layer and no data word) and data words (`stripes`: n layers of a half-pixel stripe on every pixel row, so a tile's
-// command reads coverage data across its width), at n of 1, 8 and 32, plus `dot` (one pixel-sized square in a corner: every other group has no command, so a chunk
+// command reads coverage data across its width), at n of 1, 8 and 32, `mixed` (stripes over the top two fifths, fills below: chunks across the simple/complex boundary, both lists'
+// dispatches in one bracket; at least one must be measured) and `crossing` (rows and columns of shifted stripes: every
+// layer splits fragments again up to the overflow merge, at stripes' counts), each at n of 8 and 32, plus `dot` (one
+// pixel-sized square in a corner: every other group has no command, so a chunk
 // away from the corner varies groups alone; an empty frame builds no section). The chunk
 // size is forced through a named fixture cost only, never production's row: 1 ns a group (kSweepUnitPs, no fixed term,
 // two dispatches as production's), with dispatch_ns = k in the case's preset, gives chunks of k groups; k runs from the
@@ -16,7 +19,9 @@
 // (from the section's strips for its group range), the dispatches it records, its fixture estimate, its seven samples
 // and their median. sweep_fit.py turns the lines into the row.
 // - Validated: every point once, validated (fails on any validation error, any unanswered bracket, any refusal).
-// - Timed: the points, unvalidated (PALLADION_GPU_NO_VALIDATION), with the lines.
+// - Timed: the points, unvalidated (PALLADION_GPU_NO_VALIDATION; refused under validation), with the lines and, once
+//   every point ran, the summary that closes them. Lines and summary carry the class, executor and validation, and
+//   are marked diagnostic unless the run is Metal on apple_tile: sweep_fit.py fits nothing else.
 //
 // Overlay2dJudge: production's rows over the corpus (check_corpus.h: the fixtures, PLD_OVERLAY2D_PACKAGES, the W-math
 // capture; PLD_OVERLAY2D_FRAMES picks every frame or the covering subset), at the production width (64), each frame
@@ -68,8 +73,27 @@ Options sweep_costs() {
 }
 
 /// The synthetic frames (the header's patterns), at `height` pixels (stripes follow the pixel rows).
-std::shared_ptr<const scene::FrameDescription> pattern(const std::string& kind, std::uint32_t n, std::uint32_t height) {
-  const float fw = 8.f, fh = 4.5f, px = fh / float(height);  // view()'s frame: 8 x 4.5, centred
+std::shared_ptr<const scene::FrameDescription> pattern(const std::string& kind, std::uint32_t n, std::uint32_t width,
+                                                       std::uint32_t height) {
+  const float fw = 8.f, fh = 4.5f, px = fh / float(height), pxw = fw / float(width);  // view()'s frame: 8 x 4.5
+  // Half-pixel stripes on pixel rows [r0, r1) (or columns, `vertical`, over the top `rows` pixel rows), each shifted by
+  // `shift` of a pixel.
+  const auto stripes_of = [&](std::uint32_t r0, std::uint32_t r1, bool vertical, float shift, std::uint32_t rows = 0) {
+    std::vector<std::uint8_t> verbs;
+    std::vector<scene::Vec2> points;
+    for (std::uint32_t r = r0; r < r1; ++r) {
+      verbs.insert(verbs.end(), {M, L, L, L, Z});
+      if (vertical) {
+        const float left = -fw / 2 + (float(r) + shift) * pxw, right = left + 0.5f * pxw;
+        const float bottom = fh / 2 - float(rows) * px;
+        points.insert(points.end(), {{left, bottom}, {right, bottom}, {right, fh}, {left, fh}});
+      } else {
+        const float top = fh / 2 - (float(r) + shift) * px, bottom = top - 0.5f * px;
+        points.insert(points.end(), {{-fw, bottom}, {fw, bottom}, {fw, top}, {-fw, top}});
+      }
+    }
+    return scene::make_path32(verbs, points);
+  };
   const scene::Affine2 id{1, 0, 0, 1, 0, 0};  // a default Affine2 is all zeros: every path would collapse to a point
   std::vector<Draw2> draws;
   if (kind == "dot") {
@@ -79,15 +103,40 @@ std::shared_ptr<const scene::FrameDescription> pattern(const std::string& kind, 
     const auto full = scene::make_path32({M, L, L, L, Z}, {{-fw, -fh}, {fw, -fh}, {fw, fh}, {-fw, fh}});
     for (std::uint32_t i = 0; i < n; ++i) draws.push_back(fill(full, id, {0.2f, 0.5f, 0.8f, 0.3f}, 1, 10 + i));
   } else if (kind == "stripes") {
-    std::vector<std::uint8_t> verbs;
-    std::vector<scene::Vec2> points;
-    for (std::uint32_t r = 0; r < height; ++r) {
-      const float top = fh / 2 - float(r) * px, bottom = top - 0.5f * px;
-      verbs.insert(verbs.end(), {M, L, L, L, Z});
-      points.insert(points.end(), {{-fw, bottom}, {fw, bottom}, {fw, top}, {-fw, top}});
-    }
-    const auto stripes = scene::make_path32(verbs, points);
+    const auto stripes = stripes_of(0, height, false, 0.f);
     for (std::uint32_t i = 0; i < n; ++i) draws.push_back(fill(stripes, id, {0.8f, 0.4f, 0.2f, 0.3f}, 1, 10 + i));
+  } else if (kind == "mixed") {
+    // Stripes over the top two fifths (the complex list at n >= 8), translucent fills over the rest (the simple list):
+    // a chunk across the lists' boundary records both lists' dispatches in one bracket, as production's node does.
+    const std::uint32_t split = height * 2 / 5;
+    const auto stripes = stripes_of(0, split, false, 0.f);
+    const float y = fh / 2 - float(split) * px;
+    const auto rest = scene::make_path32({M, L, L, L, Z}, {{-fw, -fh}, {fw, -fh}, {fw, y}, {-fw, y}});
+    for (std::uint32_t i = 0; i < n; ++i) {
+      draws.push_back(fill(stripes, id, {0.8f, 0.4f, 0.2f, 0.3f}, 1, 10 + 2 * i));
+      draws.push_back(fill(rest, id, {0.2f, 0.5f, 0.8f, 0.3f}, 1, 11 + 2 * i));
+    }
+  } else if (kind == "crossing") {
+    // Over the top fifth of the frame (the rest empty: the band holds the heaviest groups, at a fifth of the strip
+    // building), layers alternate rows (even i) and columns (odd i) of half-pixel stripes, the pair i / 2 shifted by
+    // (i / 2 % 8) / 8 of a pixel. Every 4 x 4 tile of the band holds edges of every layer, so it is complex and each
+    // layer reaches each pixel as a 64-sample MASK (strips.h); a translucent MASK goes through Fragments::applyMask's
+    // non-opaque path (tier0_resolve_common.slang:162-186). The pattern (pattern.h) puts one sample in each cell of an
+    // 8 x 8 grid, sample k in row k, so a row stripe shifted by j / 8 covers grid rows j..j+3 (mod 8, counted the way the shift moves) and a column
+    // stripe grid columns j..j+3. Layer 0 (rows 0-3) cuts the one fragment: split (:169-171 the cut test, :174 the
+    // free-slot search), two fragments. Layer 1 (columns 0-3) cuts both: four, the grid's quadrants. Layer 2 (rows
+    // 1-4) cuts all four (rows 1-3 of the top ones, row 4 of the bottom ones): the first two take the last free slots
+    // (KF = 6, :34), the other two find none and merge (:183-184, the sample-weighted mean). A translucent layer never
+    // frees a fragment (a split keeps outM, :180-182), so from layer 2 on every fragment a layer cuts merges: 6 of the
+    // 8 layers at n = 8, 30 of 32 at n = 32, each at stripes' command and data-word counts.
+    const std::uint32_t band = std::max<std::uint32_t>(4, height / 5);
+    std::vector<std::shared_ptr<const scene::Path32>> rows(8), cols(8);
+    for (std::uint32_t i = 0; i < n; ++i) {
+      const std::uint32_t j = (i / 2) % 8;
+      auto& p = i % 2 ? cols[j] : rows[j];
+      if (!p) p = i % 2 ? stripes_of(0, width, true, float(j) / 8.f, band) : stripes_of(0, band, false, float(j) / 8.f);
+      draws.push_back(fill(p, id, {0.3f + 0.02f * float(i % 16), 0.4f, 0.6f, 0.3f}, 1, 10 + i));
+    }
   }
   scene::DescriptionBuilder b;
   b.view(view());
@@ -219,6 +268,8 @@ std::vector<Point> sweep_points() {
       out.push_back({"dot", 1, w, h, wide_w});
       for (const char* kind : {"solid", "stripes"})
         for (std::uint32_t n : {1u, 8u, 32u}) out.push_back({kind, n, w, h, wide_w});
+      for (const char* kind : {"mixed", "crossing"})
+        for (std::uint32_t n : {8u, 32u}) out.push_back({kind, n, w, h, wide_w});
     }
   return out;
 }
@@ -246,10 +297,15 @@ void sweep(bool timed) {
   const std::uint32_t runs = timed ? kWarmups + kRepeats : 1;
   const char* cls = class_name(d->deviceClass());
   const auto start = Clock::now();
-  std::uint64_t points = 0, chunks_printed = 0, unanswered = 0;
+  std::uint64_t points = 0, chunks_printed = 0, unanswered = 0, mixed_brackets = 0;
+  const gpu::ValidationState validation = d->validationState();
+  // Only unvalidated Metal on apple_tile measures the row; anything else (trace answers 2 ns a bracket) is diagnostic.
+  const bool diagnostic = d->deviceClass() != gpu::DeviceClass::AppleTile || tk::executor() != "metal";
+  if (timed) ASSERT_FALSE(validation.on()) << "the timed sweep runs unvalidated (PALLADION_GPU_NO_VALIDATION): "
+                                           << validation.detail;
   for (std::uint32_t pass = 0; pass < passes; ++pass)
     for (const Point& pt : sweep_points()) {
-      const auto desc = pattern(pt.pattern, pt.n, pt.height);
+      const auto desc = pattern(pt.pattern, pt.n, pt.width, pt.height);
       std::uint64_t most = 0;
       const std::uint64_t total = section_groups(*d, reg, warmed, desc, pt.width, pt.height, pt.wide_w, most, error);
       ASSERT_TRUE(error.empty()) << pt.pattern << ": " << error;
@@ -278,7 +334,16 @@ void sweep(bool timed) {
           }
           ASSERT_FALSE(done.front().chunks.empty()) << name << ": no resolve chunk";
           ASSERT_GE(cmds, pt.n) << name << ": the pattern built fewer commands than its layers";
-          if (pt.pattern == "stripes") ASSERT_GT(words, 0u) << name << ": stripes built no coverage data";
+          if (pt.pattern != "solid" && pt.pattern != "dot") ASSERT_GT(words, 0u) << name << ": no coverage data";
+          std::uint64_t simple = 0, complex = 0;
+          for (const Chunk& ch : done.front().chunks) {
+            simple += ch.simple.groups;
+            complex += ch.complex.groups;
+            // A bracket over both lists' dispatches (node.cpp records a chunk across the boundary so), measured.
+            if (ch.simple.groups && ch.complex.groups) ++mixed_brackets;
+          }
+          if (pt.pattern == "mixed") ASSERT_TRUE(simple && complex) << name << ": not both lists";
+          if (pt.pattern == "crossing") ASSERT_GT(complex, 0u) << name << ": no complex tile";
         }
         if (!timed) continue;
         // Per chunk: its samples over the runs after the warm-up, matched by its pass in the unit (one instance's
@@ -296,13 +361,15 @@ void sweep(bool timed) {
               }
           std::string list;
           for (std::uint64_t v : samples) list += (list.empty() ? "" : ", ") + std::to_string(v);
-          std::printf("{\"sweep\": \"timed\", \"pass\": %u, \"class\": \"%s\", \"executor\": \"%s\", \"pattern\": \"%s\", "
+          std::printf("{\"sweep\": \"timed\", \"pass\": %u, \"class\": \"%s\", \"executor\": \"%s\", "
+                      "\"validation\": \"%s\", \"diagnostic\": %s, \"pattern\": \"%s\", "
                       "\"n\": %u, \"size\": \"%ux%u\", \"width\": %d, \"k\": %llu, \"chunk\": %llu, \"chunks\": %llu, "
                       "\"simple_groups\": %u, \"simple_commands\": %llu, \"simple_data_words\": %llu, "
                       "\"complex_groups\": %u, \"complex_commands\": %llu, \"complex_data_words\": %llu, "
                       "\"dispatches\": %u, \"estimate_ps\": %llu, \"warmup_ns\": %s, \"samples_ns\": [%s], "
                       "\"median_ps\": %s}\n",
-                      pass, cls, tk::executor().c_str(), pt.pattern.c_str(), pt.n, pt.width, pt.height, pt.wide_w,
+                      pass, cls, tk::executor().c_str(), validation.on() ? "on" : "off",
+                      diagnostic ? "true" : "false", pt.pattern.c_str(), pt.n, pt.width, pt.height, pt.wide_w,
                       (unsigned long long)k, (unsigned long long)ch.chunk.index, (unsigned long long)ch.chunk.count,
                       ch.simple.groups, (unsigned long long)ch.simple.commands,
                       (unsigned long long)ch.simple.data_words, ch.complex.groups,
@@ -315,10 +382,14 @@ void sweep(bool timed) {
         std::fflush(stdout);
       }
     }
-  std::printf("{\"sweep\": \"%s\", \"class\": \"%s\", \"passes\": %u, \"points\": %llu, \"chunk_lines\": %llu, "
+  // The summary closes a whole sweep (sweep_fit.py refuses a log without it): printed only when every point ran.
+  ASSERT_GT(mixed_brackets, 0u) << "no measured chunk across the lists' boundary";
+  std::printf("{\"sweep\": \"%s\", \"class\": \"%s\", \"executor\": \"%s\", \"validation\": \"%s\", "
+              "\"diagnostic\": %s, \"passes\": %u, \"points\": %llu, \"chunk_lines\": %llu, \"mixed_brackets\": %llu, "
               "\"unanswered\": %llu, \"timestamps\": %s, \"seconds\": %.1f}\n",
-              timed ? "timed-summary" : "validated-summary", cls, passes, (unsigned long long)points,
-              (unsigned long long)chunks_printed, (unsigned long long)unanswered,
+              timed ? "timed-summary" : "validated-summary", cls, tk::executor().c_str(),
+              validation.on() ? "on" : "off", diagnostic ? "true" : "false", passes, (unsigned long long)points,
+              (unsigned long long)chunks_printed, (unsigned long long)mixed_brackets, (unsigned long long)unanswered,
               d->facts().timestamps ? "true" : "false", since(start));
   std::fflush(stdout);
   EXPECT_TRUE(tk::noErrors(*d));
@@ -341,6 +412,10 @@ void judge(bool timed) {
   PathStore store;
   const auto start = Clock::now();
   std::uint64_t frames = 0, over = 0, judged_chunks = 0;
+  const gpu::ValidationState validation = d->validationState();
+  const bool diagnostic = d->deviceClass() != gpu::DeviceClass::AppleTile || tk::executor() != "metal";
+  if (timed) ASSERT_FALSE(validation.on()) << "the timed judge runs unvalidated (PALLADION_GPU_NO_VALIDATION): "
+                                           << validation.detail;
   for (const Entry& e : corpus(store, d->deviceClass()))
     for (std::uint32_t i : e.pick) {
       const std::string name = e.name + " frame " + std::to_string(i);
@@ -366,9 +441,11 @@ void judge(bool timed) {
       // (f): const check::DispatchJudgement j = judge_dispatches(*d, name, executions); print j.lines;
       //      EXPECT_FALSE(j.failed()) with j.envelope_failures and j.bound_failures named.
     }
-  std::printf("{\"judge\": \"%s\", \"class\": \"%s\", \"frames\": %llu, \"unbracketable_frames\": %llu, "
+  std::printf("{\"judge\": \"%s\", \"class\": \"%s\", \"executor\": \"%s\", \"validation\": \"%s\", "
+              "\"diagnostic\": %s, \"frames\": %llu, \"unbracketable_frames\": %llu, "
               "\"chunks_per_run\": %llu, \"judged\": %s, \"seconds\": %.1f}\n",
-              timed ? "timed-summary" : "validated-summary", cls, (unsigned long long)frames,
+              timed ? "timed-summary" : "validated-summary", cls, tk::executor().c_str(),
+              validation.on() ? "on" : "off", diagnostic ? "true" : "false", (unsigned long long)frames,
               (unsigned long long)over, (unsigned long long)judged_chunks, kJudgeLanded ? "true" : "false",
               since(start));
   std::fflush(stdout);

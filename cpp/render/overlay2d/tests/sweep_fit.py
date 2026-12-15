@@ -19,7 +19,12 @@ sample over the envelope; whether each count term was varied on its own (two poi
 different in it); then the row in cost.cpp's form and the comment that goes above it (the job, the sitting: date,
 executor and head, and the headroom). The row's per-group term is unit_ps, a group of either list (the envelope holds
 both lists' groups); its command and data-word terms are on both lists' counts (kCommands, kDataWords), which the lowering charges at min(total, e x the heaviest group's), at least a chunk's own counts. A term
-the sweep did not vary on its own leaves the row Provisional, and the line says which. Exit 1 with no timed median.
+the sweep did not vary on its own leaves the row Provisional, and the line says which.
+
+It refuses (exit 1, a "refused" line naming why) anything but one whole timed sweep of unvalidated Metal on apple_tile:
+a malformed line, no summary or more than one, fewer than two passes, a pass missing a point or a point missing a chunk,
+a line without seven samples and their median, a trace or validated run (--diagnostic fits those to check the harness,
+and prints no row).
 """
 import argparse
 import datetime
@@ -60,15 +65,19 @@ def solve(a, b):
 
 
 def least_squares(xs, ys, active):
-    cols = sorted(active)
+    """Least squares over the `active` columns, each column scaled to unit norm first (a 1080p frame's data words are
+    10^8 where its dispatches are 1, so the unscaled normal equations' tolerance would drop a full-rank column), the
+    coefficients scaled back."""
+    cols = [c for c in sorted(active) if any(x[c] != 0.0 for x in xs)]
     out = [0.0] * len(xs[0])
+    norm = {c: math.sqrt(sum(x[c] * x[c] for x in xs)) for c in cols}
     while cols:
-        ata = [[sum(x[i] * x[j] for x in xs) for j in cols] for i in cols]
-        aty = [sum(x[i] * y for x, y in zip(xs, ys)) for i in cols]
+        ata = [[sum(x[i] * x[j] for x in xs) / (norm[i] * norm[j]) for j in cols] for i in cols]
+        aty = [sum(x[i] * y for x, y in zip(xs, ys)) / norm[i] for i in cols]
         z = solve(ata, aty)
         if z is not None:
             for c, v in zip(cols, z):
-                out[c] = v
+                out[c] = v / norm[c]
             return out
         cols.pop()  # a column no point varies, or collinear with others: dropped (its term stays zero)
     return out
@@ -148,21 +157,83 @@ def comment(args, executor, how, calibrated, missing, worst_sample):
     return "\n".join("  // " + l for l in lines)
 
 
+def median_ps(ns):
+    """N3's median_ps: picoseconds, the middle sample or the mean of the two middle ones (integer, as the C++)."""
+    v = sorted(ns)
+    m = len(v) // 2
+    return v[m] * 1000 if len(v) % 2 else (v[m - 1] + v[m]) * 1000 // 2
+
+
 def read(paths):
-    points = []
+    """(timed lines, summaries, errors): every line that opens a JSON object must parse."""
+    points, summaries, errors = [], [], []
     for path in paths:
         with open(path) as f:
-            for line in f:
+            for no, line in enumerate(f, 1):
                 line = line.strip()
                 if not line.startswith("{"):
                     continue
                 try:
                     p = json.loads(line)
                 except json.JSONDecodeError:
+                    errors.append(f"{path}:{no}: a malformed line")
                     continue
-                if p.get("sweep") == "timed" and p.get("median_ps") is not None:
+                if p.get("sweep") == "timed":
                     points.append(p)
-    return points
+                elif p.get("sweep") == "timed-summary":
+                    summaries.append(p)
+    return points, summaries, errors
+
+
+def source_errors(p, what):
+    """Only an unvalidated Metal run on apple_tile is a measurement (trace answers 2 ns a bracket; validation slows)."""
+    out = []
+    if p.get("class") != "apple_tile":
+        out.append(f"{what}: class {p.get('class')!r}, not apple_tile")
+    if p.get("executor") != "metal":
+        out.append(f"{what}: executor {p.get('executor')!r}, not metal")
+    if p.get("validation") != "off":
+        out.append(f"{what}: validation {p.get('validation')!r}, not off")
+    if p.get("diagnostic") is not False:
+        out.append(f"{what}: marked diagnostic")
+    return out
+
+
+def completeness(points, summaries, repeats=7, min_passes=2):
+    """Errors unless the log is one whole timed sweep: its summary, every pass, every point in every pass, every chunk
+    of every point, seven samples and their median on every line."""
+    errors = []
+    if len(summaries) != 1:
+        return [f"{len(summaries)} timed summaries (a whole sweep prints one, at its end)"]
+    sm = summaries[0]
+    passes = sm.get("passes")
+    if not isinstance(passes, int) or passes < min_passes:
+        errors.append(f"{passes} passes, fewer than {min_passes}")
+    if sm.get("chunk_lines") != len(points):
+        errors.append(f"{len(points)} chunk lines, the summary says {sm.get('chunk_lines')}")
+    runs = {}
+    for i, p in enumerate(points):
+        s = p.get("samples_ns")
+        if not isinstance(s, list) or len(s) != repeats or p.get("median_ps") is None:
+            errors.append(f"line {i}: not {repeats} samples and a median")
+        elif median_ps(s) != p["median_ps"]:
+            errors.append(f"line {i}: median {p['median_ps']} is not its samples' {median_ps(s)}")
+        key = tuple(p.get(k) for k in KEY[:-1])
+        runs.setdefault(p.get("pass"), {}).setdefault(key, []).append(p)
+    if sm.get("points") != sum(len(v) for v in runs.values()):
+        errors.append(f"{sum(len(v) for v in runs.values())} point-runs, the summary says {sm.get('points')}")
+    if isinstance(passes, int) and sorted(runs) != list(range(passes)):
+        errors.append(f"passes {sorted(runs)}, not 0..{passes - 1}")
+    keys = [set(v) for v in runs.values()]
+    if keys and any(k != keys[0] for k in keys):
+        errors.append("the passes did not run the same points")
+    for pass_, by in runs.items():
+        for key, lines in by.items():
+            want = {l.get("chunks") for l in lines}
+            got = sorted(l.get("chunk") for l in lines)
+            if len(want) != 1 or got != list(range(next(iter(want)) or 0)):
+                errors.append(f"pass {pass_} {key}: chunks {got} of {sorted(want, key=str)}")
+    return errors
 
 
 def main(argv):
@@ -171,11 +242,21 @@ def main(argv):
     ap.add_argument("--head", default="<head>")
     ap.add_argument("--date", default=datetime.date.today().isoformat())
     ap.add_argument("--headroom", type=float, default=0.10)
+    ap.add_argument("--diagnostic", action="store_true",
+                    help="fit a trace or validated log to check the harness: no row is printed")
     ap.add_argument("logs", nargs="+")
     args = ap.parse_args(argv[1:])
-    points = read(args.logs)
+    points, summaries, errors = read(args.logs)
+    errors += completeness(points, summaries)
+    if not args.diagnostic:
+        for sm in summaries:
+            errors += source_errors(sm, "the summary")
+        bad = sorted({e.split(": ", 1)[1] for i, p in enumerate(points) for e in source_errors(p, f"line {i}")})
+        errors += [f"timed lines: {b}" for b in bad]
     if not points:
-        print(json.dumps({"fit": "none", "error": "no timed median"}))
+        errors.append("no timed line")
+    if errors:
+        print(json.dumps({"fit": "refused", "errors": errors[:20], "error_count": len(errors)}))
         return 1
     xs = [features(p) for p in points]
     ys = [float(p["median_ps"]) for p in points]
@@ -197,6 +278,9 @@ def main(argv):
     print(json.dumps({"fit": "envelope", "points": len(points), "least_squares_ps": dict(zip(TERMS, base)),
                       "envelope_ps": dict(zip(TERMS, env)), "margin": how, "varied_on_its_own": terms,
                       "provenance": "Calibrated" if calibrated else "Provisional"}))
+    if args.diagnostic:
+        print(json.dumps({"row": "none", "why": "--diagnostic: a check of the harness, not a measurement"}))
+        return 0
     print(comment(args, "/".join(executor), how, calibrated, missing, worst))
     print(row(env, calibrated))
     return 0

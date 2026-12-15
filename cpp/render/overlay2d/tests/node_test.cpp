@@ -395,6 +395,14 @@ TEST(Overlay2dNode, ThePlansGuardListsTheResolvesProvisionalRowWhereTheBoundIsHe
 //   vulkan_core (no Cost) still instantiates it.
 // - The data words a command reads (cover's mask and alpha reads): stars' edges read mask data and pixel-aligned squares
 //   none; the estimate's data-word part is the heaviest group's words times the term, and the stars' is the larger.
+// - A partial command's fragment update (applyMask, not opaque): per covered pixel, a pass over the six fragments and,
+//   for each one the mask cuts, a search for a free slot (the split) or, with none, the sample-weighted merge. Its
+//   work per command differs with the input (whether fragments split or merge), but both loops are unrolled over the
+//   six fragments, so it is bounded by a constant per covered sample row, and a partial command reads mask or alpha
+//   data across exactly the columns it covers: the data-word term bounds it, at the worst branch only once the sweep
+//   loads that branch. The sweep's `crossing` pattern (sweep_gpu_test.cpp) does: shifted rows and columns of
+//   half-pixel stripes split fragments up to six and merge past them, at stripes' command and data-word counts, and
+//   its medians are in the same envelope as the rest.
 TEST(Overlay2dNode, ConcentratingCommandsInOneGroupRaisesItsEstimateAndPastTheBoundIsRefused) {
   const auto frame = [](std::uint32_t n, bool stacked, bool squares = false) {
     std::vector<Draw2> draws;
