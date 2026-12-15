@@ -205,6 +205,7 @@ class Engine {
   void doInstantiate(const Effect& e, bool retry);
   void doRecord(const Effect& e);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
+  bool reclaimFreed();  // the reclaim step; whether it freed anything (the seam N2's reporting reclaim replaces)
   void doSubmit(const Effect& e);
   void doCommit(StreamRt& s, const Effect& e);
   bool dead(AttemptId att) const;

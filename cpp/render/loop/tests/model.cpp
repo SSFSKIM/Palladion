@@ -244,6 +244,7 @@ std::vector<Action> World::actions(const Core& core) const {
     std::uint32_t late = 0;
     for (const JobPlan& jp : cfg.jobs) {
       if (jp.late && late++ >= lateAdded) continue;  // not arrived
+      if (cfg.cancelOnly && jp.spec.id != cfg.cancelOnly) continue;
       if (!core.jobDone(jp.spec.id)) v.push_back({Action::Kind::CancelJob, jp.spec.id});
     }
   }
@@ -1812,6 +1813,7 @@ void World::apply(Core& core, const Action& a) {
   witness_.reserveLowers = std::max(witness_.reserveLowers, c.reserveLowers);
   witness_.bindWaits = std::max(witness_.bindWaits, c.bindWaits);
   witness_.regrows = std::max(witness_.regrows, c.regrows);
+  for (const JobPlan& jp : cfg.jobs) witness_.bindBlocks = std::max(witness_.bindBlocks, core.jobCounts(jp.spec.id).bindBlocks);
   witness_.maxLive = std::max<std::uint64_t>(witness_.maxLive, core.liveAttempts());
   for (const auto& [kg, p] : products)
     if (doneFaulted.count(p.by) && !p.tainted)

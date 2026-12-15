@@ -91,6 +91,7 @@ struct WorldConfig {
   std::uint32_t cancels = 0;           // attempts discarded and their positions produced again
   std::uint32_t loadSpikes = 0;        // a load sample above core.loadCeiling (a lower one follows while it is high)
   std::uint32_t jobCancels = 0;        // a client's cancel of a whole job (Engine::cancel), at any point after it arrives
+  JobId cancelOnly = 0;                // the job such a cancel names (0: any)
   std::uint32_t uncommittableCopies = 0;  // a Staged::commit() that finds nothing to commit
   // A growth that would wait refused inside grow, before it returns (the circle rule's synchronous refusal: gpu.h, grow).
   std::uint32_t syncGrowRefusals = 0;
@@ -143,7 +144,7 @@ struct Witness {
                 editTakeovers = 0, inheritedSubmits = 0, inheritedEstimate = 0, droppedUnits = 0, droppedEstimate = 0,
                 reclaims = 0, idleWaits = 0, lateJobs = 0, editFirstCommits = 0, masterBehindEdit = 0,
                 loadPauses = 0, poolFallbacks = 0, maxLive = 0, silentCharges = 0, limitChanges = 0,
-                reserveLowers = 0, bindWaits = 0, budgetRefusals = 0, regrows = 0,
+                reserveLowers = 0, bindWaits = 0, budgetRefusals = 0, regrows = 0, bindBlocks = 0,
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);

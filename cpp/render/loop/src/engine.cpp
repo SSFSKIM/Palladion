@@ -482,6 +482,15 @@ void Engine::read(const std::function<void(const Core&)>& f) const {
 // Frame::shortfall when its row lands, with Frame::grow(graph)). The placement token's span opens here, at the dry run;
 // today the core's order alone keeps it (one unit per frame, a retry round's placement after the previous round's),
 // which the model checks ("placement"), so the engine counts a contention at the placement call rather than waiting.
+// The reclaim seam: runs the reclaim step and answers whether it freed anything. reclaim() answers only whether the call
+// was allowed (gpu.h), so a real return is read as a move of the roots' room epochs (memory the backend released is
+// one); N2's reclaim() that reports what it freed replaces this inference here.
+bool Engine::reclaimFreed() {
+  const std::uint64_t frameEpoch = dev_.frameBudget().roomEpoch(), residentEpoch = dev_.residentBudget().roomEpoch();
+  const bool allowed = dev_.reclaim();
+  return allowed && (dev_.frameBudget().roomEpoch() != frameEpoch || dev_.residentBudget().roomEpoch() != residentEpoch);
+}
+
 std::uint64_t Engine::growthFor(const graph::Unit& unit, gpu::Frame& frame) { return graph::growth(unit, frame); }
 
 std::size_t Engine::learnedShapes() {
@@ -1046,14 +1055,10 @@ void Engine::execSched(const Effect& e) {
     case Effect::Kind::Reclaim: {
       // On the scheduler thread, which never records, submits or delivers (the layer refuses a reclaim there). The room
       // it makes calls every waiter, which posts its event.
-      // Its flag is whether it freed anything: reclaim() answers only whether the call was allowed (gpu.h), so a real
-      // return is read as a move of the roots' room epochs (memory the backend released is one).
       Event r;
       r.kind = Event::Kind::Reclaimed;
       r.req = e.req;
-      const std::uint64_t frameEpoch = dev_.frameBudget().roomEpoch(), residentEpoch = dev_.residentBudget().roomEpoch();
-      const bool allowed = dev_.reclaim();
-      r.flag = allowed && (dev_.frameBudget().roomEpoch() != frameEpoch || dev_.residentBudget().roomEpoch() != residentEpoch);
+      r.flag = reclaimFreed();
       post(r);
       return;
     }

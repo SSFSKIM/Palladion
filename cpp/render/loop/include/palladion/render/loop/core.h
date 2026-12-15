@@ -88,6 +88,7 @@ enum class Mutation : std::uint8_t {
   BindAloneNoReclaim,        // ... readmitted without the reclaim step first                       -> progress
   RegrowNever,               // a budget-kind refusal after a grant goes cold at once               -> regrow
   RegrowUnbounded,           // ... regrown at its shortfall without a bound                        -> progress
+  BindBlockOutlivesJob,      // an edit position's bind block is kept after its job ends            -> progress
   ReserveNotPrechecked,      // a master frame above the lowered limit is asked for (answered never) -> progress
   CoverAtAnswerOnly,         // the winner's waits are covered only when answered (no pool fallback) -> progress
   ReclaimForLiveOnly,        // a reclaim is asked only for a live attempt's wait                   -> no leak
@@ -101,14 +102,22 @@ const char* name(Mutation);
 // What a job's record counts of the rework other jobs' priority cost it (the coordinator's ruling on point 1: Takeover's
 // price, which reopens the form when a master's rework is measured above a few percent of its CPU time), and the pool
 // fallback's firings (point 2's liveness rule).
+// A job's record of what its work cost and met (S5, S6, point 2's figures). Every field is per job, accumulates over
+// the job's life and never resets.
 struct JobCounts {
   std::uint64_t takenOver = 0;        // its producers an edit took over (Takeover: their recordings are the rework)
   std::uint64_t droppedUnits = 0;     // recordings it made and never submitted
   std::uint64_t droppedEstimate = 0;  // their estimated GPU time, ns
   std::uint64_t revoked = 0;          // its attempts revoked (S4)
-  std::uint64_t poolFallbacks = 0;    // waits of its winner the pool fallback ended by revocation
-  std::uint64_t bindRefusals = 0;     // record-time memory refusals of its frames (a room condition, not a fault)
+  std::uint64_t poolFallbacks = 0;    // its winner's waits the pool-bound fallback ended by revoking other holders
+  std::uint64_t selfUnwinds = 0;      // its winner's partial set the pool-bound fallback unwound (the only holder)
+  std::uint64_t bindRefusals = 0;     // record-time refusals of the physical kind (Refusal::Bind: a room condition)
+  std::uint64_t budgetRefusals = 0;   // record-time refusals of the budget kind (Refusal::BindBudget, with a shortfall)
+  std::uint64_t recordTooLarge = 0;   // positions failed by name as record-too-large (0 or 1: the job then ends)
   std::uint64_t regrows = 0;          // budget-kind refusals after a grant answered by growing at their shortfall
+  // An edit's: positions refused at bind that kept master admission out until they recorded (S5 across the cold gap),
+  // and the core events processed while each did (summed over its blocks: the duration, in events).
+  std::uint64_t bindBlocks = 0, bindBlockEvents = 0;
 };
 
 // What an instance needs of the loop, per unit (graph::Unit as the core sees it: N3's L4).

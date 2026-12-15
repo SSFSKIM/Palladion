@@ -1982,6 +1982,31 @@ TEST(Mutant, BindAloneNoReclaim) {
   expectRed(bindRefusedAlone(true), Mutation::BindAloneNoReclaim, "progress");
 }
 
+// bind-block-ends-with-the-edit: bind-refused-behind-gated-master with the edit cancelled at any point. While the edit's
+// position, refused at bind, keeps master admission out (S5 across the cold gap), the cancel ends the block with the
+// job, and the master resumes and finishes.
+WorldConfig bindBlockCancelled() {
+  WorldConfig w = world("bind-block-ends-with-the-edit", 4);
+  w.jobs.push_back(job(1, 1, 2));
+  JobPlan e = editJob(2, 1, 1, true);
+  e.positions[0].frame.bindCharge = 2;
+  w.jobs.push_back(e);
+  w.jobCancels = 1;
+  w.cancelOnly = 2;
+  return w;
+}
+TEST(Review2, BindBlockEndsWithTheEdit) {
+  const Result r = run(bindBlockCancelled());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_TRUE(r.witness.ends.count("none;cancelled;")) << "no run cancelled the edit";
+  for (const std::string& e : r.witness.ends) EXPECT_EQ(e.rfind("none;", 0), 0u) << e;
+  EXPECT_GT(r.witness.bindBlocks, 0u);
+}
+TEST(Mutant, BindBlockOutlivesJob) {
+  expectRed(bindBlockCancelled(), Mutation::BindBlockOutlivesJob, "progress");
+}
+
 // grant-then-return-refused (N2's named exception to a grant's guarantee, #439): a frame of two overflows and its
 // retry carries it, growing one; its earlier round's recording ends between the growth's dry run and the record (a
 // range comes back, first fit places differently), and the record is refused with the budget kind and a shortfall of

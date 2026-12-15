@@ -42,6 +42,7 @@ const char* name(Mutation m) {
     case Mutation::BindAloneNoReclaim: return "bind-alone-no-reclaim";
     case Mutation::RegrowNever: return "regrow-never";
     case Mutation::RegrowUnbounded: return "regrow-unbounded";
+    case Mutation::BindBlockOutlivesJob: return "bind-block-outlives-job";
     case Mutation::ReserveNotPrechecked: return "reserve-not-prechecked";
     case Mutation::CoverAtAnswerOnly: return "cover-at-answer-only";
     case Mutation::ReclaimForLiveOnly: return "reclaim-for-live-only";
@@ -670,6 +671,10 @@ void Core::collect() {
 void Core::stopJob(Job& j, Failure f, const std::string& text) {
   if (j.stopped) return;
   j.stopped = true;
+  // Its positions' bind blocks end with it (cancelled, failed by name, record-too-large included).
+  if (config_.mutation != Mutation::BindBlockOutlivesJob)
+    for (auto it = bindPending_.begin(); it != bindPending_.end();)
+      it = streams_[it->first].job == j.spec.id ? bindPending_.erase(it) : std::next(it);
   j.failed = true;
   j.failure = f;
   j.text = text;
@@ -939,6 +944,8 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
   }
   if (charged && config_.mutation != Mutation::ForecastCharges)
     if (auto it = frames_.find(charged); it != frames_.end()) it->second.bytes = std::max(chargedBefore, e.reserved);
+  for (const auto& [st, ps] : bindPending_)
+    if (jobs_.at(streams_[st].job).spec.cls == Class::Edit) ++jobs_.at(streams_[st].job).counts.bindBlockEvents;
   if (!bindWaiting_.empty()) {
     // Events after which memory another attempt held may be back (each names the attempt whose memory it is, when it
     // has one: a bind wait does not end on its own attempt's returns).
@@ -1349,7 +1356,7 @@ void Core::selfUnwind(Attempt& w) {
   Position& p = streams_[w.stream].positions[w.pos];
   if (p.bindWait) return;
   ++counters_.selfUnwinds;
-  ++jobs_.at(w.job).counts.poolFallbacks;
+  ++jobs_.at(w.job).counts.selfUnwinds;
   p.bindAlone = true;
   p.aloneFreed = false;
   p.bindWait = w.id;
@@ -1560,6 +1567,7 @@ void Core::onRecorded(const Event& e) {
       // and the record, so first fit placed differently): grown again at the shortfall it carries, at most 3 times a
       // unit, counted in the job's record and not toward the retry bound; past that, or with no grant before it, it
       // goes cold under the room rule as the physical kind does.
+      ++jobs_.at(a->job).counts.budgetRefusals;
       if (u.granted && config_.mutation != Mutation::RegrowNever &&
           (u.regrows < 3 || config_.mutation == Mutation::RegrowUnbounded)) {
         ++u.regrows;
@@ -1583,8 +1591,8 @@ void Core::onRecorded(const Event& e) {
       note(*a, StageNote::Stage::Record, pd.unit, false, "bind refused");
       cause(*a, Cause::BindRefused);
       ++counters_.bindRefusals;
-      ++jobs_.at(a->job).counts.bindRefusals;
-      bindPending_.insert({a->stream, a->pos});
+      if (e.refusal == Refusal::Bind) ++jobs_.at(a->job).counts.bindRefusals;  // a budget kind is counted above
+      if (bindPending_.insert({a->stream, a->pos}).second && a->cls == Class::Edit) ++jobs_.at(a->job).counts.bindBlocks;
       bool others = false;
       for (const auto& [id, f] : frames_) others |= f.att != a->id;
       Position& p = streams_[a->stream].positions[a->pos];
@@ -1600,6 +1608,7 @@ void Core::onRecorded(const Event& e) {
       } else if (p.bindAlone && !p.aloneFreed) {
         // No other holder, and the reclaim asked after the last such refusal freed nothing: no room can ever come.
         cause(*a, Cause::RecordTooLarge);
+        ++jobs_.at(a->job).counts.recordTooLarge;
         failJob(jobs_.at(a->job), Failure::Impossible,
                 "a recording needs more than the frame budget can ever hold (refused at record with no other holder, "
                 "again after a reclaim that freed nothing)");
@@ -3296,11 +3305,12 @@ std::uint32_t Core::editUnsubmitted() const {
 // An edit item is admissible: an edit attempt (or one lent an edit's class) with a unit of its current round not yet
 // admitted or grown. While one is, no master unit asks for admission or growth (S5).
 bool Core::editAdmissible() const {
-  // An edit position refused at bind and not recorded since is an edit item still to be placed: master work is not
-  // admitted into the room its record-time charge needs (else a master admitted between the edit's readmission and its
-  // record takes it again).
+  // S5 applied to the position across the cold gap, not a new class rule: between a refused edit attempt's death and
+  // its successor's admission no edit attempt is live, yet the edit's work is, so a master admitted in that gap would
+  // take the room its record-time charge needs again. Once the successor is admitted, S5's attempt rule covers it until
+  // it submits; the block ends when the position records, commits, or its job ends by any route.
   for (const auto& [s, p] : bindPending_)
-    if (jobs_.at(streams_[s].job).spec.cls == Class::Edit && !jobs_.at(streams_[s].job).stopped) return true;
+    if (jobs_.at(streams_[s].job).spec.cls == Class::Edit) return true;
   const std::set<AttemptId> lent = lentEdit();
   for (const auto& [id, a] : attempts_) {
     if (a.death != Death::None || a.phase != Phase::Admitting || a.rounds.empty()) continue;
