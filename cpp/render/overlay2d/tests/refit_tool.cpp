@@ -11,6 +11,7 @@
 // the sitting was refused (check.sh's gpu-quiet read after the timed run found a foreign palladiond or Palladion binary
 // alive and appended calibrate_io.h's `refused when=after rule=R<n> found=...` line): such an artifact is never fitted.
 #include <cstdio>
+#include <fstream>
 #include <string>
 
 #include "calibrate_fit.h"
@@ -24,6 +25,14 @@ int main(int argc, char** argv) {
   if (argc != 2) {
     std::fprintf(stderr, "usage: pld-overlay2d-refit <n4-2d-sweep-points.txt>\n");
     return 2;
+  }
+  // An artifact a 48fd61a32-era check.sh refused after its timed run carries its refusal beside it, as <artifact>.refused
+  // (format 1 has no refused line): refused alike.
+  if (std::ifstream marked(std::string(argv[1]) + ".refused"); marked) {
+    std::string line, why;
+    while (std::getline(marked, line)) why += (why.empty() ? "" : "; ") + line;
+    std::printf("refit refused: the sitting was refused (%s.refused: %s); no fit is run\n", argv[1], why.c_str());
+    return 4;
   }
   std::string error;
   const std::optional<check::CalibrationArtifact> a = check::read_calibration_artifact(argv[1], &error);
