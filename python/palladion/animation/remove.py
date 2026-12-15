@@ -117,10 +117,16 @@ class Remove(ManimAnimation):
         return f"Remove({', '.join(map(repr, self._written))})"
 
     def _plan(self, compiler) -> None:
-        from .schedule import _Clock, _placed
-
-        _placed(_Clock(compiler), self, ValueError)
+        self._refuse_misplaced(compiler)
         self._removes_in(compiler)
+
+    def _refuse_misplaced(self, compiler) -> None:
+        """Refused (`ValueError`) anywhere but between two children of the scene's root
+        `Sequential`, unanchored: the instant between two plays."""
+        from .schedule import _placed_under
+
+        place = compiler.places.get(id(self))  # the compiler's index of the tree: no walk of the timeline
+        _placed_under(compiler.items[0], place.parent if place is not None else None, self, ValueError)
 
 
 __all__ = ["Remove"]

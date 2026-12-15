@@ -768,11 +768,17 @@ def _placed(clock: _Clock, it, error=None) -> None:
     """An item of an instant between two plays (an updater item, `Remove`) stands only as a
     child of the scene's root `Sequential`; refused otherwise, with `error` (else
     `UpdaterRefused`)."""
+    _placed_under(clock.root, clock.parent.get(id(it)), it, error)
+
+
+def _placed_under(root, p, it, error=None) -> None:
+    """`_placed` of `it`, whose parent in the tree is `p` (None for the root), `root` the
+    timeline's root as played: read off a `_Clock`, or off the compiler's own index of the
+    tree (`Compiler.places`) where none is at hand (`Remove`'s: one lookup, no walk)."""
     from palladion.timeline.animation import Sequential
 
     from .updaters import UpdaterRefused, _where
 
-    root, p = clock.root, clock.parent.get(id(it))
     if it._at is not None or it._until is not None:
         fact = f"is placed with .{'at' if it._at is not None else 'until'}"
     elif it is root:
