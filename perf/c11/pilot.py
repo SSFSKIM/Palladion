@@ -1,0 +1,64 @@
+"""Gate-only pilot: a real 1080p late edit. No file or unchecked raw log leaves the host."""
+import json
+import os
+import re
+from pathlib import Path
+import tempfile
+
+if __package__:
+    from . import evidence, revision
+else:
+    import evidence
+    import revision
+
+
+def failure(folder, jobs):
+    """Keep the failing position and a public error category, not raw process output."""
+    matched = [j for j in jobs if (folder / str(j["index"])).exists()]
+    if not matched:
+        return dict(phase="setup", error="refused")
+    job = matched[-1]
+    root = folder / str(job["index"])
+    phase = "edit" if (root / "edit.log").exists() else "first"
+    if (folder / "complete").exists():
+        stage = folder / "checking.json"
+        return dict(error="verification", **(json.loads(stage.read_text()) if stage.exists() else {}))
+    logs = "\n".join(p.read_text(errors="replace") for p in root.glob("*.log"))
+    error = "process"
+    if re.search(r"MTL4CommandQueueErrorDomain[^\n]*?(?:Code=|error )1\b", logs):
+        error = "metal-timeout-341"
+    elif "backend error" in logs or "MTL4CommandQueueErrorDomain" in logs:
+        error = "backend"
+    return dict(index=job["index"], arm=job["arm"], phase=phase, error=error)
+
+
+def main():
+    job = os.environ["PALLADION_GATE_JOB"]
+    validate = job == "c11-revision-check"
+    run_id = os.environ["PALLADION_GATE_RUN_ID"]
+    host = os.environ["PALLADION_GATE_MACHINE"]
+    out = Path(os.environ["PALLADION_ARTIFACTS"])
+    plan = evidence.make_plan(revision.spec(host, "vertex_form", "master-1080p"))
+    (out / "plan.json").write_text(json.dumps(plan, indent=2) + "\n")
+    with tempfile.TemporaryDirectory(prefix="c11-revision-", dir="/tmp") as tmp:
+        folder = Path(tmp) / "captures"
+        try:
+            revision.run(plan, folder, run_id, 8 if validate else 4, validate=validate)
+            rows = revision.collect(plan, folder, validate=validate)
+        except (Exception, SystemExit):
+            record = failure(folder, plan["jobs"])
+            (out / "failure.json").write_text(json.dumps(record) + "\n")
+            print("C11 failed:", record, flush=True)
+            raise
+    if validate:
+        ref = {k: rows[0][k] for k in ("plan_sha256", "binary", "host", "commit", "driver",
+                                       "validation", "parity", "parity_ref")}
+        (out / "checked.json").write_text(json.dumps(dict(ref, run_id=run_id)) + "\n")
+        print("C11: validated original and revised files on both routes; no rate")
+    else:
+        (out / "pending.json").write_text(json.dumps(rows, indent=2) + "\n")
+        print("C11: checked decoded timelines; pending same-pin validation and isolation check")
+
+
+if __name__ == "__main__":
+    main()

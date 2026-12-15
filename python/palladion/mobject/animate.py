@@ -61,9 +61,14 @@ from palladion.timeline.animation import Animation, Change, _length
 from .frame import add, affine_vector
 from . import constant_points as CP
 from . import manim_math as mm
+from . import stepping as _stepping
 from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward
 from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
+
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
+
 
 # The order of a chain's edits across its views: each recorded operation ends with the next
 # number, so a member's edit is placed after the owner's edits written before it
@@ -1660,6 +1665,32 @@ class _LiveView(_View):
 
     _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _refuse_points = _refuse
     put_start_and_end_on = set_angle = _kernel_put_start_and_end_on = _kernel_set_angle = _refuse
+
+    # `.live`'s reads of the engine, refused in a stepped bake's call when they run: a view made
+    # before the call (a saved `m.live.get_center`) reads the source alone, around the call's edits
+    def _in_call(self) -> None:
+        if _IN_CALL and not self._vs.captured and (call := _stepping.CALL.get()) is not None:
+            call.refuse_live(self._real)
+
+    def _box(self, *args, **kwargs):
+        self._in_call()
+        return _View._box(self, *args, **kwargs)
+
+    def _turned_box(self, *args, **kwargs):
+        self._in_call()
+        return _View._turned_box(self, *args, **kwargs)
+
+    def _scene_groups(self, *args, **kwargs):
+        self._in_call()
+        return _View._scene_groups(self, *args, **kwargs)
+
+    def _get_paint(self, *args, **kwargs):
+        self._in_call()
+        return _View._get_paint(self, *args, **kwargs)
+
+    def _get_tracked(self, *args, **kwargs):
+        self._in_call()
+        return _View._get_tracked(self, *args, **kwargs)
 
     def _set_paint(self, name: str, value) -> None:
         self._refuse()

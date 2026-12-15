@@ -254,9 +254,9 @@ Builder roots_graph(bool ids_warp, bool cache, bool ids_shapes) {
     const NodeRef warp = b.add("g.warp", {Value::f32s(kWarp)}, {{Input::of(blur)}});
     const NodeRef mad = b.add("g.mad.h16", floats8(link_params("g.mad.h16", 41)), {{Input::of(warp)}});
     const NodeRef over = b.add("g.over.f32", floats8(link_params("g.over.f32", 42)), {{Input::of(mad)}});
-    encode(b, over);
+    const NodeRef out = encode(b, over);
     if (ids_warp) b.root(RootKind::Ids, warp);
-    if (cache) b.root(RootKind::CacheWrite, over);
+    if (cache) b.root(RootKind::CacheWrite, out);  // the cache stores the encoded output (`roots`)
     if (ids_shapes) b.root(RootKind::Ids, shapes);
     return b.build();
   };
@@ -901,6 +901,7 @@ std::vector<std::vector<std::uint8_t>> job_captures(const Exec& ex) {
     for (const Capture& c : o.captures) out.push_back(c.bytes);
   }
   shutter_arm(ex, &out);
+  runs_captures(ex, &out);
   return out;
 }
 

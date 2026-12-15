@@ -20,7 +20,7 @@ ParamDecl u32(std::string name);
 ///   t.blur      stage 6: `in`, `radius`; absent at radius 0 (its identity), reach 3·radius, ids kept.
 ///   t.grade     stage 6: `in` and a data `field`, `gain`.
 ///   t.temporal  stage 6: `in`, and `prev` and `next` read at other frames; `strength`.
-///   t.encode    stage 7: an output encode.
+///   t.encode    stage 7: an output encode, declaring the frame cache's layout (a cache write roots it).
 void register_test_kinds(Registry& r);
 
 }  // namespace palladion::graph::test

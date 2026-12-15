@@ -177,7 +177,9 @@ offline_tools() {
       offline_missing+="${offline_missing:+ and }$tool"
   done
   [ -z "$offline_missing" ] || return 0
-  if ! offline_version="$( ( "$xcrun" -sdk macosx metal --version || exit "$?" ) 2>"$private/xcrun-err" | head -n 1)" ||
+  # Its first line, read to the end (sed, not head): a reader that leaves early ends a writer still writing, and
+  # pipefail would read that as a metal that does not run.
+  if ! offline_version="$( ( "$xcrun" -sdk macosx metal --version || exit "$?" ) 2>"$private/xcrun-err" | sed -n 1p)" ||
      [ -z "$offline_version" ]; then
     offline_missing="a metal that runs (its --version said: $(head -n 1 "$private/xcrun-err" | filter))"
     offline_version=""
@@ -381,8 +383,10 @@ families() {
        END{for(i=1;i<=k;i++) print order[i], n[order[i]]+0}' <<<"$listing"
 }
 every='Sizes/GraphCost.*:GraphCostWarm.*:GraphCostWarmCache.*:Threads/GraphCostWarmThreads.*:GraphCostMemory.*'
+every+=':Sizes/GraphCostRuns.*'
 families "$every" > "$private/families" || { echo "run_graph_check.sh: the binary's test listing failed" >&2; exit 1; }
-for want in Sizes/GraphCost GraphCostWarm GraphCostWarmCache Threads/GraphCostWarmThreads GraphCostMemory; do
+for want in Sizes/GraphCost GraphCostWarm GraphCostWarmCache Threads/GraphCostWarmThreads GraphCostMemory \
+    Sizes/GraphCostRuns; do
   grep -q "^$want [1-9]" "$private/families" || { echo "run_graph_check.sh: the binary lists no $want test" >&2; exit 1; }
 done
 # On macOS the archive arm's binary, graph-cost-coldcache, built beside graph-check (cpp/graph/check/CMakeLists.txt).
@@ -995,5 +999,6 @@ if [ "$executor" = metal ]; then
 fi
 launch "the kernels" 'Sizes/GraphCost.*' off
 launch "the memory arms" 'GraphCostMemory.*' off
+launch "the runs (L8)" 'Sizes/GraphCostRuns.*' off
 if [ "$(cat "$pidfile" 2>/dev/null || true)" = "$$" ]; then rm -f "$pidfile"; fi
 exit "$rc"

@@ -495,7 +495,12 @@ public:
     // A validation message. One raised while the device opens, before the core exists, is counted against the first
     // submission; one raised as it closes, after the core has gone (what vkDestroyDevice finds), has nothing to count
     // it and goes to stderr.
-    void message(const char* text);
+    // A validation error as the core counts it (Incident: domain Validation, its message id's number and name).
+    struct Message {
+        std::string text, idName;
+        int32_t id = 0;
+    };
+    void message(Message msg);
     // A validation error's message id, kept beside its text (validationErrorIds), before the text is raised.
     void keepErrorId(const char* id) {
         std::lock_guard<std::mutex> l(idsM);
@@ -507,16 +512,22 @@ public:
     }
     mutable std::mutex idsM;
     std::vector<std::string> errorIds;  // under idsM
-    void raiseNow(const char* text) {
-        if (core) return core->raise(text);
+    static Incident incidentOf(const Message& msg) {
+        Incident e;
+        e.source = IncidentSource::Validation, e.domain = IncidentDomain::Validation;
+        e.code = msg.id, e.codeName = msg.idName, e.text = msg.text;
+        return e;
+    }
+    void raiseNow(Message msg) {
+        if (core) return core->raise(incidentOf(msg));
         std::lock_guard<std::mutex> l(m);
         if (stopping) {
-            std::fprintf(stderr, "palladion gpu: after the device closed: %s\n", text);
+            std::fprintf(stderr, "palladion gpu: after the device closed: %s\n", msg.text.c_str());
             return;
         }
-        early.push_back(text);
+        early.push_back(std::move(msg));
     }
-    std::vector<std::string> early;
+    std::vector<Message> early;
 
     VkInstance instance = VK_NULL_HANDLE;
     VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
@@ -677,20 +688,20 @@ struct HeldMessages {
     explicit HeldMessages(VkBackend& b) : b_(b), prev_(tlHeld) { tlHeld = this; }
     ~HeldMessages() {
         tlHeld = prev_;
-        for (const std::string& t : held) b_.message(t.c_str());  // to an outer hold, or to the core
+        for (auto& t : held) b_.message(std::move(t));  // to an outer hold, or to the core
     }
     HeldMessages(const HeldMessages&) = delete;
     HeldMessages& operator=(const HeldMessages&) = delete;
-    std::vector<std::string> held;
+    std::vector<VkBackend::Message> held;
 
 private:
     VkBackend& b_;
     HeldMessages* prev_;
 };
 
-void VkBackend::message(const char* text) {
-    if (tlHeld) return tlHeld->held.emplace_back(text), void();
-    raiseNow(text);
+void VkBackend::message(Message msg) {
+    if (tlHeld) return tlHeld->held.push_back(std::move(msg)), void();
+    raiseNow(std::move(msg));
 }
 
 VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT sev, VkDebugUtilsMessageTypeFlagsEXT,
@@ -700,7 +711,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT 
     text += data->pMessage;
     auto* b = static_cast<VkBackend*>(user);
     b->keepErrorId(data->pMessageIdName ? data->pMessageIdName : "");
-    b->message(text.c_str());
+    b->message({std::move(text), data->pMessageIdName ? data->pMessageIdName : "", data->messageIdNumber});
     return VK_FALSE;
 }
 
@@ -2058,12 +2069,12 @@ void VkList::end() {
 // ---------------------------------------------------------------------------------------------------------------------
 
 void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
-    std::vector<std::string> before;
+    std::vector<Message> before;
     {
         std::lock_guard<std::mutex> l(m);
         before.swap(early);
     }
-    for (const std::string& e : before) core->raise(e);
+    for (const Message& e : before) core->raise(incidentOf(e));
     Flight f;
     f.serial = rec->serial;
     f.rec = rec;
@@ -2292,7 +2303,15 @@ void VkBackend::complete() {
                         if (n) static_cast<VkList&>(*n).giveBack();
             }
         }
-        core->backendFinished(serial, failed, failed ? f->what : std::string(), start, end, hostEnd);
+        std::vector<Incident> errs;
+        if (failed) {  // the test hook's verdict (testing::failSubmission): no native code
+            Incident e;
+            e.source = IncidentSource::Injected, e.domain = IncidentDomain::Layer;
+            e.code = int64_t(LayerRule::Injected), e.codeName = layerRuleName(LayerRule::Injected);
+            e.text = f->what;
+            errs.push_back(std::move(e));
+        }
+        core->backendFinished(serial, errs, start, end, hostEnd);
         popFront(serial);
     }
 }

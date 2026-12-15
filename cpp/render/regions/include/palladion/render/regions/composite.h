@@ -15,6 +15,7 @@ inline constexpr char kPicking[] = "motion.picking.v1";         // uint32 Readba
 
 class CompositeFrame {
  public:
+  virtual ~CompositeFrame() = default;
   // The same validated description and settings as build_today and the resolved preset.
   // Default: the general full-extent oracle. With restrict, specialize held
   // overlays even if the view changes everywhere. Bounds are optional and

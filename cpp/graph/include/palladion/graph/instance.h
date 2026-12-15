@@ -14,7 +14,10 @@
 //     The resolver is asked only for a product a unit would bind, walking from the picture and the roots (then from each
 //     product answered publish) through the inputs, in the plan's order, and never below a product answered read: what
 //     lies under a hit is not in the instance (no work, slot, reservation or unit). So the questions and their order
-//     are a function of the plan and of the answers given.
+//     are a function of the plan and of the answers given. A product is laid out, and asked for, from its form, the
+//     raster and its implementation's optional `outputs` (exec.h); `sizes` runs after every answer, once per work a unit
+//     records, so a node under a hit is never sized, its capacities are never looked up unless its `outputs` reads
+//     them, and one that cannot be sized fails the frame only where it is produced.
 // L3. A product the resolver says to read is bound read-only; one it says to publish is produced in a unit of its own
 //     and bound read-only where it is read; one it says to keep is a frame-local slot of the host's recording, written
 //     in the same form and read as a published one is, or elided where a match the instance takes covers it (plan.h,
@@ -36,17 +39,24 @@
 //     With `timed`, program order, with a timestamp before and after each node's passes.
 //     A segment ends after the last write of each judged point's
 //     readbacks (in a Producer unit, no later than its product's last write, so the product's last write lies in its
-//     last segment); lists follow `lists_per_frame` inside segments. A product slot whose last write lies before the
+//     last segment); lists follow `lists_per_frame` inside segments. On apple_tile no list starts inside a run of
+//     consecutive render passes on the same colour and depth targets: a list start inside one moves to the run's end,
+//     and so does a segment's end (the run's later passes then run before the verdict), refused by name where that
+//     would pass a Producer unit's product's last write. A product slot whose last write lies before the
 //     unit's last segment, and a root's, is kept, so a retry can carry it; a shadow slot never is.
 //     After ordering, compatible private GPU temporaries with disjoint lifetimes may be one slot. Its SlotSite
 //     names the first user and the segment of the last write; all uses name that slot for dependency derivation.
 // L5. The checks every instance passes before it is handed over (check_unit), each refused by name:
-//       L5.parts        every read of a slot follows one whole write or a complete set of parts
+//       L5.parts        every read of a slot follows one whole write or a complete set of parts; a read by rows
+//                       (L8) follows writes covering those rows, and writes by rows covering every row are whole
 //       L5.target       the first writer of a render target declares Write (clear or discard); a later pass that draws
 //                       into part of it declares ReadWrite (load)
 //       L5.readback     each judged segment has Readback slots of its own, written by that segment only
 //       L5.stream       a Stream slot's key is the plan's (from its node, its role and whether its work is a shadow
-//                       production), so the CPU can write the frame's region before the graph exists
+//                       production), so the CPU can write the frame's region before the graph exists; a retry's unit
+//                       (Unit::continues) runs no CPU work whose every Stream slot is a region the unit it continues
+//                       left written on the frame at the same bytes, by a work handed the same (StreamWrite), and a
+//                       Stream slot of a key the frame holds at other bytes is refused by name in prepare, never written
 //       L5.reservation  each unit's reservation is at least the sum of its slots
 //       L5.validate     the layer's validate
 //     memoised by the graph's shape and its part and judged annotations (the reservation is checked every time). And
@@ -61,6 +71,15 @@
 //     was judged to have overflowed; a kept slot whose last write lies before it comes back carried, and everything
 //     at or after it is produced again, kept or not. Products are asked of the resolver again. A retry that cannot be
 //     sized fails the frame by name.
+// L8. Runs of regional nodes (plan.h, Runs). A unit takes a plan's run where two or more of its consecutive stages are
+//     works of the unit, none a shadow production, each of whose implementation (the chooser's pick, or a fused form
+//     lying inside the run) declares itself regional, each product a stage writes or reads by rows in one slot per
+//     component, and each stage reading the previous one's main product from this unit's own slot (not the store, not
+//     carried). Its stages are then lowered band by band in lagged row bands (RunSite), each pass handed its rectangle,
+//     with no pixel of a product computed twice; the passes of the unit's other works keep their order around the run.
+//     The band height is `band_bytes` (per class, tuning) over the bytes a row of the run's products holds, at least
+//     one row; a band's uses carry their rows (UsePart), and L5.parts checks reads by rows against the writes before
+//     them. Where the answers or the picks leave fewer than two stages, the stages lower whole-extent.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -71,6 +90,7 @@
 #include <span>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "palladion/graph/exec.h"
@@ -213,6 +233,13 @@ struct InstanceContext {
   Resolver* resolver = nullptr;
   Chooser* chooser = nullptr;            // null: the first member whose needs hold
   CapacityTable* capacities = nullptr;   // null: none learned
+  /// Demands of an earlier instance of this frame (Instance::demands), which seed this one's own: each sizes its
+  /// capacity before the learned table does, whatever `capacities` says, and an id this instance does not have is
+  /// ignored and not kept in its demands (a chain taken or not on asking again, another member). N4 passes them when a frame whose grown retry
+  /// cannot bind is instantiated afresh: no carry, every product asked again. Precondition: the loop retires the failed
+  /// instance's open claims before the fresh one asks, or single flight makes it wait on its predecessor. The table is
+  /// not written here: it learns from the frame that fits. A retry's own demands come from its carry instead.
+  std::map<CapacityId, std::uint64_t> demands;
   ir::Hash render_epoch;
   const void* frame = nullptr;           // the frame's own data, for sizes, record and CPU work
   /// A neighbour's frame, by its offset from this frame: the data its nodes' sizes, CPU work and record read (its
@@ -261,6 +288,11 @@ struct PassSite {
   std::uint32_t work = 0;
   std::uint32_t tmpl = 0, repetition = 0, count = 1;
   std::vector<std::vector<std::uint32_t>> uses;  // per template use: indices into the pass's run of uses
+  /// The rectangle of its work's output it computes (RecordContext::region): the whole raster, or inside a run a band
+  /// of rows.
+  Region region;
+  std::int32_t run = -1;   // inside a run: its index in Unit::runs
+  std::uint32_t band = 0;  // inside a run: its band
 };
 
 /// A frame-local slot's key (gpu::SlotDecl::key) names its node and what it is, so it is the same in every instance and
@@ -293,6 +325,27 @@ struct SlotSite {
 
 struct UsePart {
   std::uint16_t part = 0, parts = 0;  // parts 0: the whole slot
+  /// Inside a run (L8): the rows [row0, row1) of the slot's `rows` this use reads or writes; `rows` 0: not by rows. A
+  /// read by rows follows writes that cover those rows; writes by rows that together cover every row are a whole write.
+  std::uint32_t row0 = 0, row1 = 0, rows = 0;
+  /// A pass's further writes of other parts of the slot, coalesced into this one use, each {part, parts} in the order
+  /// the pass declares them. A coalesced use is whole only when one of its uses was whole or the parts it writes cover
+  /// the slot (every part of one count); else it is these parts, which L5.parts counts and scratch reuse never takes.
+  std::vector<std::pair<std::uint16_t, std::uint16_t>> more;
+};
+
+/// A run of regional nodes as a unit takes it (L8): its stages, the plan's run, the band height and the lags. Band j is
+/// rows [j * band_rows, (j + 1) * band_rows) of the raster's `height`, and stage k runs on that band less `lags[k]`
+/// (the sum of the vertical reaches of the stages after the first up to k), clipped at the raster; the last band carries
+/// each stage to the raster's end. A pass of an empty rectangle is not made.
+struct RunSite {
+  std::uint32_t run = 0;                // the plan's run
+  std::vector<std::uint32_t> works;     // its stages, in chain order (a fused form taken inside it is one)
+  std::vector<std::uint32_t> reaches;   // per stage: its vertical reach in rows (a fused stage: its links' summed)
+  std::vector<std::uint32_t> lags;      // per stage: rows behind the band (0 for the first)
+  std::uint32_t width = 0, height = 0;  // the stages' raster
+  std::uint32_t band_rows = 0, bands = 0;
+  std::vector<std::uint32_t> order;     // of the plan's `order` products this unit writes, those kept in run order
 };
 
 struct JudgedSegment {
@@ -300,11 +353,26 @@ struct JudgedSegment {
   std::vector<std::uint32_t> readbacks;  // graph slots
 };
 
+/// A stream region a unit's CPU work left written on its frame: its bytes, and all that the work's CPU call was handed
+/// besides its regions (its implementation, links, ids and shadow, sizes and frame data). A retry's work handed all
+/// the same for every region it fills is not run again (L5.stream).
+struct StreamWrite {
+  std::uint64_t bytes = 0;
+  std::string implementation;
+  std::vector<std::uint32_t> links;
+  bool ids = false, shadow = false;
+  Sizes sizes;
+  const void* frame = nullptr;
+  bool operator==(const StreamWrite&) const = default;
+};
+
 struct Unit {
   enum class Kind : std::uint8_t { Frame, Producer };
   Kind kind = Kind::Frame;
   std::optional<std::uint32_t> product;    // Producer: the plan's product it publishes
   std::optional<std::uint32_t> continues;  // a retry: the previous instance's unit whose frame it records on
+  /// A retry's: the stream regions, by key, the units it continues left written on the frame (L5.stream).
+  std::map<std::uint32_t, StreamWrite> written;
   gpu::PassGraph graph;
   gpu::GraphLabels labels;
   gpu::Bindings bindings;
@@ -315,6 +383,10 @@ struct Unit {
   std::vector<std::uint32_t> works;  // in program order
   std::vector<JudgedSegment> judged;
   std::vector<std::uint32_t> after;  // units of this instance admitted and submitted before it (it reads their products)
+  std::vector<RunSite> runs;         // the runs it takes, in program order (L8)
+  /// apple_tile (L4): the list starts and the judged segment starts this unit moved to the end of a run of render
+  /// passes on the same attachments. Counts only: outside every hash and print.
+  std::uint32_t moved_lists = 0, moved_judged = 0;
 };
 
 /// The resolver's answer for a product of the plan, as this instance took it. Every product the plan stores Shared that
@@ -333,7 +405,9 @@ struct ProductAnswer {
 
 struct Instance {
   std::vector<Unit> units;  // in admission and submission order: producers first, the frame last
-  std::vector<Work> works;              // what its units hold: nothing under a read
+  /// What its units hold: nothing under a read. It also holds inactive works (drafted, then replaced by an ids variant
+  /// or never recorded), whose sizes are empty, so a reader finds a unit's works through that unit's `works`.
+  std::vector<Work> works;
   std::vector<ProductAnswer> answers;  // per plan product
   std::vector<std::uint32_t> chains;   // the plan's matches it took, in the plan's order
   std::vector<std::uint32_t> picks;    // per canonical node: the plan's member the chooser picked (0 where not asked)
@@ -363,7 +437,7 @@ std::string check_unit(const Unit& unit, gpu::DeviceClass device_class);
 std::string check_reads(const Instance& instance, std::uint32_t unit);
 
 /// Checks L5.read, hands the frame's stream regions out for the unit's Stream slots (frame.stream) and runs its CPU
-/// work. Before recording, on the scheduler's side (the layer's Admitting role: frame.stream may grow a pool and wait
+/// work, except, in a retry's unit, a work whose every Stream slot is a region already written (Unit::written). Before recording, on the scheduler's side (the layer's Admitting role: frame.stream may grow a pool and wait
 /// for room); the unit's frame is admitted with its reservation.
 bool prepare(const Instance& instance, std::uint32_t unit, gpu::Frame& frame, const InstanceContext& ctx,
              std::string* error = nullptr);
