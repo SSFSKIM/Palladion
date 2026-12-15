@@ -142,7 +142,7 @@ def _take(folder, job, base_env, validate):
 def run(plan, directory, hold, max_load, *, validate=False):
     case = _check_plan(plan)
     host = plan["spec"]["host"]
-    evidence.require(host in ("mini", "palladion-l4") and (host == "mini") == (sys.platform == "darwin"),
+    evidence.require(host in executor.PILOT_HOSTS and (host == "mini") == (sys.platform == "darwin"),
                      "pilot runs only on its booked host")
     base_env = executor.launch(os.environ, host, hold, validate=validate)
     evidence.require(0 < max_load <= 8, "bad load threshold")

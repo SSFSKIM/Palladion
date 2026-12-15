@@ -88,10 +88,11 @@ def test_pilot_logs_validation_and_no_times(tmp_path, monkeypatch):
     monkeypatch.setattr(revision, "run", lambda *args, **kwargs: None)
     monkeypatch.setattr(revision, "collect", lambda *args, **kwargs: [
         dict(plan_sha256="f"*64, binary="2"*64, host="mini", commit="a"*40,
-             driver="demo", validation=True, parity=True, parity_ref="hash")])
+             driver="demo", validation=True, parity=True, parity_ref="hash", boot="a"*64)])
     pilot.main()
     result = json.loads((tmp_path / "checked.json").read_text())
     assert result["run_id"] == "ticket"
+    assert result["boot"] == "a"*64
     assert "wall_ns" not in result and not (tmp_path / "pending.json").exists()
 
 

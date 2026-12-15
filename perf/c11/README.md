@@ -64,6 +64,11 @@ routes, with no timing. Inspect the summary and checked.json before
 requesting a separate quiet sitting for `c11-revision-time` on the same
 pin and device. Do not use a worktree-sync hold: the runner refuses it.
 
+On an explicitly booked standby use `--host l4 --machine l4=palladion-l4-spot2`
+for **both** jobs. This is a separate time series, never pooled with
+`palladion-l4`. Keep the same boot through validation and timing. A move
+or restart requires another validated run; collection checks the boot hash.
+
 Both jobs stop on errors. The timed job runs under tools/measure. Inspect
 the booking, load, process markers and gate record; process checks cannot
 prove host exclusivity. The measured arm order is rotated and reversed.
