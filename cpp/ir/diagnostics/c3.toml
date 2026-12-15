@@ -131,15 +131,10 @@ severity = "error"
 summary = "A Python stepped bake's step called add_updater, remove_updater, clear_updaters, suspend_updating or resume_updating while it stepped. The message names the updater, its line, the method and the object."
 fix = "No form of this builds: a bake's calls are fixed when the scene is built, and Manim honours such a call from the next call, which no schedule made before the steps run can foresee."
 
-[BAKE_UNSEEDED_GENERATOR]
-severity = "error"
-summary = "A Python stepped bake's step made a random generator with no seed (random.Random(), numpy.random.default_rng(), numpy.random.RandomState() or numpy.random.Generator(...), with no seed or None). Its draws come from the operating system's entropy, so a second run of the script draws differently and the build cannot repeat them."
-fix = "Give the generator a number as its seed where the step makes it (random.Random(7), numpy.random.default_rng(7))."
-
 [BAKE_MAKES_MOBJECT]
 severity = "error"
-summary = "A Python stepped bake's step, or a Do, made or removed a mobject. A package has a fixed set of nodes, so an object made or removed while the scene runs has no node to draw it."
-fix = "Make the objects before the timeline, as many as the step ever shows at once, and show or hide them in the step."
+summary = "A Python stepped bake's step, or a Do, made or removed a mobject, or changed a group's members or their order. A package has a fixed set of nodes in a fixed draw order, so an object made or removed while the scene runs has no node to draw it, and a reorder cannot change that order."
+fix = "Make the objects before the timeline, as many as the step ever shows at once, and show or hide them in the step. To bring a member in front of others, make a copy of it after them before the timeline (drawn over them), hidden, and in the step show the copy and hide the member."
 
 [BAKE_FIRST_SAMPLE_CONFLICT]
 severity = "error"
