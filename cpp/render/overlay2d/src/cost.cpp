@@ -124,6 +124,10 @@ std::span<const CostRow> cost_rows() {
   // charged min(total, e x that group's): a one-group chunk once, not the heaviest group of each list. Every term
   // double-counts the same 75 ms. Provisional until the timed sweep's upper envelope, judged in an unvalidated timed
   // run, calibrates it.
+  // These terms are about 100 times the real figures: the 75 ms a frame they start from is the wall time of a whole
+  // render, readback and comparison included, not GPU time (the perf record's whole 1080p frame is 0.66 ms of GPU
+  // time). No timed figure and no mixed-frame run reads them; they are a safe ceiling, and they cut a 4K W-math frame
+  // into about 10,800 chunks until the sweep (n4-2d-sweep) replaces them.
   static const graph::Cost apple{100'000'000, 5'000'000, {{kCommands, 47'000'000}, {kDataWords, 1'700'000}}, 2,
                                  graph::Cost::Provenance::Provisional};
   // vulkan_core holds no bound by default; a preset that sets dispatch_ns there takes a fixture's row in tests.
