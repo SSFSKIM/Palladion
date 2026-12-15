@@ -4,9 +4,9 @@
 // the graph's structure (Lowered::structure) and its options; loops stay loops.
 //
 // Every kernel has one compute entry point, kKernelEntry, with the bindings of
-// abi.h and kernel_bindings(). The derivative rules are the operation table's, in f32,
-// with structurally zero tangents dropped; the tape interpreter and the CPU model
-// (tape.h) implement the same rules.
+// abi.h and kernel_bindings() (kernel_bindings.h). The derivative rules are the
+// operation table's, in f32, with structurally zero tangents dropped; the tape
+// interpreter and the CPU model (tape.h) implement the same rules.
 #pragma once
 #include <cstdint>
 #include <optional>
@@ -15,7 +15,6 @@
 #include <vector>
 
 #include "palladion/render/expr/lowering.h"
-#include "palladion/rhi/rhi.h"
 
 namespace palladion::render::expr {
 
@@ -34,9 +33,5 @@ struct EmitOptions {
 
 std::vector<std::uint32_t> emit_spirv(const Lowered& lowered, const EmitOptions& options = {});
 std::string emit_msl(const Lowered& lowered, const EmitOptions& options = {});
-
-/// The bindings every kernel's entry point uses (ShaderEntryPoint::bindings), from the
-/// same table the emitters declare them from.
-std::span<const rhi::ShaderBindingUse> kernel_bindings();
 
 }  // namespace palladion::render::expr

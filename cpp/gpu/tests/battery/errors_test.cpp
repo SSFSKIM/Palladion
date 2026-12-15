@@ -74,7 +74,7 @@ TEST(Errors, ARuleBrokenWhileRecordingIsDeliveredByOnDoneWhenNoSegmentCarriesIt)
     EXPECT_EQ(outcomeOf(*d, s0), Outcome::Completed) << "the error is the recording's, not the earlier segment's";
     d->wait(d->mark());
     EXPECT_EQ(done.load(), 1);
-    EXPECT_EQ(at.errors, 1u);
+    EXPECT_EQ(at.incidents.size(), 1u);
     EXPECT_NE(at.what.find("at most 128"), std::string::npos) << at.what;
     EXPECT_EQ(at.outcome, Outcome::Failed);
     EXPECT_EQ(d->errorCount(), 1u);
@@ -131,8 +131,8 @@ TEST(Errors, TheDevicesVerdictFailsItsSubmissionAndItsReadbackIsRefused) {
     const Written w;
     auto f = testkit::admit(*d, w.g);
     auto r = d->record(f, w.g);
-    std::string segmentWhat;  // the segment's event's text (read after wait(mark()), which follows its hook)
-    auto cap = Captured::on(r, {w.RB}, [&](SegmentEvent& e) { segmentWhat = e.completion().what; });
+    size_t segmentIncidents = 0;  // the segment's event's incidents (read after wait(mark()), which follows its hook)
+    auto cap = Captured::on(r, {w.RB}, [&](SegmentEvent& e) { segmentIncidents = e.completion().incidents.size(); });
     Completion done;
     r->onDone([&](const Completion& c) { done = c; });
     ASSERT_TRUE(testkit::armNext(*d, testkit::Hook::FailSubmission));
@@ -151,8 +151,8 @@ TEST(Errors, TheDevicesVerdictFailsItsSubmissionAndItsReadbackIsRefused) {
     // The verdict's text is the submission's (gpu.h, onDone): its completion carries it, and onDone's carries the
     // recording's outcome with no error of the device's, which the submission delivered.
     EXPECT_FALSE(verdict.what.empty()) << "the submission's completion carries no text for the device's verdict";
-    EXPECT_FALSE(segmentWhat.empty()) << "the segment's event carries no text for the device's verdict";
-    EXPECT_EQ(done.errors, 0u) << done.what;
+    EXPECT_EQ(segmentIncidents, 1u) << "the segment's event carries no incident for the device's verdict";
+    EXPECT_EQ(done.incidents.size(), 0u) << done.what;
     EXPECT_TRUE(done.what.empty()) << done.what;
     // Metal (not its trace device) injects it at the feedback's classification, as an error that is not a loss: its
     // text names the code.

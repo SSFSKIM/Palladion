@@ -23,9 +23,17 @@ constexpr U groups(U pixels) { return 1 + (pixels - 1) / kGroup; }
 // All per-step data is bound through the declared uses. A single view or overlay
 // can be broadcast for an n-step shutter; the arithmetic still has n contributions.
 enum InputUse : U { Tables, Tiles, Ow, S, Edge, Store, Overlay };
+// Low byte shared with compose.slang. Keep the view index above it so the
+// rectangle and all six descriptor handles still fit the 128-byte push.
+enum Flag : U {
+  HasView = 1, HasOverlay = 2, Ids = 4, Local = 8, First = 16, Last = 32, Empty = 64, Compact = 128
+};
+constexpr U kViewShift = 8;
+constexpr U run_stride(bool single) { return single ? 32 : 64; }
 struct Push {
   Address runs, tables, tiles, samples, overlay, ids;
-  U width, height, step, count, flags, view, first_tile, active;
+  U width, height, count, flags;
+  Rect rect;
   Address ow, s, edge, view_ids, overlay_ids, picture;
 };
 static_assert(sizeof(Push) == gpu::kPushBytes);
@@ -106,14 +114,22 @@ void upload(const CpuContext& c) {
 }
 
 void record(RecordContext& c) {
+  const auto& a = c.region;
+  const Rect rect{a.x, a.y, a.x + a.width, a.y + a.height};
   const auto& f = *static_cast<const CompositeFrame*>(c.frame);
   for (const auto& binding : c.uses)
     if (binding.size() > 1) throw std::runtime_error("motion composite received a split product");
   const U k = c.template_index;
   const bool last = k + 1 == f.steps();
-  const bool compact = f.local() && k && !last;
+  // A full-width band takes a contiguous subrange of active tiles. A narrow
+  // rectangle uses the inverse map, so it never visits tiles outside its box.
+  const bool compact = f.local() && k && !last && rect.x0 == 0 && rect.x1 == c.width;
   auto* e = c.open();
   if (!e) return;
+  if (rect.empty()) {
+    e->end();
+    return;
+  }
   auto addr = [&](U use) { return c.uses[use].empty() ? 0 : e->address(c.uses[use][0]); };
   auto handle = [&](U use) { return c.uses[use].empty() ? 0 : e->handle(c.uses[use][0]); };
   Push p{};
@@ -121,42 +137,54 @@ void record(RecordContext& c) {
   p.tiles = addr(Tiles);
   p.width = c.width;
   p.height = c.height;
-  p.step = k;
+  p.rect = rect;
   p.count = f.steps();
-  p.view = f.view();
-  p.active = f.active();
+  p.flags = f.view() << kViewShift;
+  if (!k) p.flags |= First;
+  if (last) p.flags |= Last;
+  if (!f.active()) p.flags |= Empty;
+  if (compact) p.flags |= Compact;
   if (!c.uses[Ow].empty()) {
-    p.flags |= 1;
+    p.flags |= HasView;
     p.ow = handle(Ow);
     p.s = handle(S);
     p.edge = handle(Edge);
     p.samples = addr(Store);
   }
   if (!c.uses[Overlay].empty()) {
-    p.flags |= 2;
+    p.flags |= HasOverlay;
     p.overlay = addr(Overlay);
   }
   U next = Overlay + 1;
   if (f.steps() > 1) p.runs = addr(next++);
   if (last) p.picture = handle(next++);
   if (next < c.uses.size()) {
-    p.flags |= 4;
+    p.flags |= Ids;
     p.view_ids = handle(next++);
     p.overlay_ids = handle(next++);
     p.ids = addr(next);
   }
-  if (f.local()) p.flags |= 8;
+  if (f.local()) p.flags |= Local;
   auto* pipeline = c.pipelines[f.single_run() ? 1 : 0];
   if (compact) {
     const U limit = c.device.facts().limits.maxDispatch[0];
-    for (U i = 0; i < f.active();) {
-      const U batch = std::min(limit, f.active() - i);
-      p.first_tile = i;
+    const U cols = groups(c.width);
+    const U count = cols * groups(c.height);
+    const auto indices = f.tiles().subspan(count);
+    auto start = [&](U row) {
+      return U(std::lower_bound(indices.begin(), indices.end(), row * cols) - indices.begin());
+    };
+    const U end = start(groups(rect.y1));
+    const Address runs = p.runs, tiles = p.tiles;
+    for (U i = start(rect.y0 / kGroup); i < end;) {
+      const U batch = std::min(limit, end - i);
+      p.tiles = tiles + (Address(count) + i) * sizeof(U);
+      p.runs = runs + Address(i) * kGroup * kGroup * run_stride(f.single_run());
       e->dispatch(pipeline, &p, sizeof p, batch);
       i += batch;
     }
   } else {
-    e->dispatch(pipeline, &p, sizeof p, groups(c.width), groups(c.height));
+    e->dispatch(pipeline, &p, sizeof p, groups(rect.x1) - rect.x0 / kGroup, groups(rect.y1) - rect.y0 / kGroup);
   }
   e->end();
 }
@@ -171,6 +199,7 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   if (s.view_transform == "test:reinhard-w4") view_ = 1;
   for (std::size_t i = 0; i < kOcio.count; ++i)
     if (s.view_transform == kOcio.views[i].name) view_ = kOcio.views[i].shader_id;
+  if (view_ > (UINT32_MAX >> kViewShift)) throw std::invalid_argument("view index exceeds the composite push field");
   if (!view_ && d.scene3) {
     const auto scene_draw = [](const scene::Draw3& draw) {
       return draw.domain == schema::RadiometricDomain::SceneReferred;
@@ -194,10 +223,14 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   tiles_.resize(count);
   for (const Rect r : lower(regions.composite, width_, height_, 0, height_, kGroup, kGroup)) {
     for (U y = r.y0 / kGroup; y < groups(r.y1); ++y)
-      for (U x = r.x0 / kGroup; x < groups(r.x1); ++x) {
-        tiles_[y * cols + x] = U(tiles_.size()) - count + 1;
-        tiles_.push_back(y * cols + x);
-      }
+      for (U x = r.x0 / kGroup; x < groups(r.x1); ++x) tiles_[y * cols + x] = 1;
+  }
+  // Disjoint columns spanning multiple rows need global row order, not
+  // rectangle order. The inverse still names exactly one slot per active tile.
+  for (U i = 0; i < count; ++i) {
+    if (!tiles_[i]) continue;
+    tiles_[i] = U(tiles_.size()) - count + 1;
+    tiles_.push_back(i);
   }
   active_ = U(tiles_.size()) - count;
   if (active_ == count) tiles_.clear();
@@ -206,7 +239,8 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
 std::uint64_t CompositeFrame::run_bytes() const {
   if (steps_ == 1) return 0;
   // Even a fully held exposure has one initialized dummy record in the common fragment.
-  return (single_run_ ? 32 : 64) * (local() ? std::max<Address>(1, Address(active_) * kGroup * kGroup) : Address(width_) * height_);
+  const Address pixels = local() ? std::max<Address>(1, Address(active_) * kGroup * kGroup) : Address(width_) * height_;
+  return run_stride(single_run_) * pixels;
 }
 
 void register_composite(graph::Registry& r) {
@@ -242,6 +276,7 @@ void register_composite(graph::Registry& r) {
   i.exec.sizes = sizes;
   i.exec.cpu = upload;
   i.exec.record = record;
+  i.exec.regional = true;
   require(r.add_implementation(i, &error));
   for (auto cls : i.classes) require(r.prefer(i.kind, cls, {i.id}, &error));
 }

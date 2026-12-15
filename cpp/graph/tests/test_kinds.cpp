@@ -94,6 +94,7 @@ void register_test_kinds(Registry& r) {
   encode.conversion = Conversion::OutputEncode;
   encode.inputs = {port("picture", display())};
   encode.output = fixed({Domain::SrgbEncoded, Structure::PerPixel, Coverage::None, frame_raster()});
+  encode.frame_cache = true;  // its form (t.readback8) is 4-byte records: the frame cache's layout, so a cache write roots it
   r.add_kind(std::move(encode));
 }
 

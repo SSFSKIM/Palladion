@@ -1,0 +1,472 @@
+{"scene": "T1_Succession", "ev": "write", "frame": 0, "n": 1, "v": -2.01}
+{"scene": "T1_Succession", "ev": "frame", "frame": 0, "t": 0.0, "x": -2.01, "starting": null, "target_copy": null}
+{"scene": "T1_Succession", "ev": "write", "frame": 1, "n": 2, "v": -2.02}
+{"scene": "T1_Succession", "ev": "frame", "frame": 1, "t": 0.1, "x": -2.02, "starting": null, "target_copy": null}
+{"scene": "T1_Succession", "ev": "write", "frame": 2, "n": 3, "v": -2.03}
+{"scene": "T1_Succession", "ev": "frame", "frame": 2, "t": 0.2, "x": -2.03, "starting": null, "target_copy": null}
+{"scene": "T1_Succession", "ev": "write", "frame": 3, "n": 4, "v": -2.04}
+{"scene": "T1_Succession", "ev": "frame", "frame": 3, "t": 0.3, "x": -2.04, "starting": null, "target_copy": null}
+{"scene": "T1_Succession", "ev": "write", "frame": 4, "n": 5, "v": -2.05}
+{"scene": "T1_Succession", "ev": "frame", "frame": 4, "t": 0.4, "x": -2.05, "starting": null, "target_copy": null}
+{"scene": "T1_Succession", "ev": "write", "frame": 5, "n": 6, "v": -2.06}
+{"scene": "T1_Succession", "ev": "frame", "frame": 5, "t": 0.5, "x": -2.06, "starting": null, "target_copy": null}
+{"scene": "T1_Succession", "ev": "write", "frame": 6, "n": 7, "v": -2.07}
+{"scene": "T1_Succession", "ev": "frame", "frame": 6, "t": 0.6, "x": -2.07, "starting": null, "target_copy": null}
+{"scene": "T1_Succession", "ev": "write", "frame": 7, "n": 8, "v": -2.08}
+{"scene": "T1_Succession", "ev": "frame", "frame": 7, "t": 0.7, "x": -2.08, "starting": null, "target_copy": null}
+{"scene": "T1_Succession", "ev": "write", "frame": 8, "n": 9, "v": -2.09}
+{"scene": "T1_Succession", "ev": "frame", "frame": 8, "t": 0.8, "x": -2.09, "starting": null, "target_copy": null}
+{"scene": "T1_Succession", "ev": "write", "frame": 9, "n": 10, "v": -2.1}
+{"scene": "T1_Succession", "ev": "frame", "frame": 9, "t": 0.9, "x": -2.1, "starting": null, "target_copy": null}
+{"scene": "T1_Succession", "ev": "begin", "frame": 10, "sq_x": -2.1, "sq_hash": "bbe17d483fa80ef3"}
+{"scene": "T1_Succession", "ev": "begun", "frame": 10, "starting": [-2.1, "bbe17d483fa80ef3"], "target_copy": [3.0, "a31fbf5a7a4cdb93"]}
+{"scene": "T1_Succession", "ev": "write", "frame": 10, "n": 11, "v": -2.11}
+{"scene": "T1_Succession", "ev": "frame", "frame": 10, "t": 1.0, "x": -2.11, "starting": [-2.1, "bbe17d483fa80ef3"], "target_copy": [3.0, "a31fbf5a7a4cdb93"]}
+{"scene": "T1_Succession", "ev": "write", "frame": 11, "n": 12, "v": -2.12}
+{"scene": "T1_Succession", "ev": "frame", "frame": 11, "t": 1.1, "x": -2.12, "starting": [-2.1, "bbe17d483fa80ef3"], "target_copy": [3.0, "a31fbf5a7a4cdb93"]}
+{"scene": "T1_Succession", "ev": "write", "frame": 12, "n": 13, "v": -2.13}
+{"scene": "T1_Succession", "ev": "frame", "frame": 12, "t": 1.2, "x": -2.13, "starting": [-2.1, "bbe17d483fa80ef3"], "target_copy": [3.0, "a31fbf5a7a4cdb93"]}
+{"scene": "T1_Succession", "ev": "write", "frame": 13, "n": 14, "v": -2.14}
+{"scene": "T1_Succession", "ev": "frame", "frame": 13, "t": 1.3, "x": -2.14, "starting": [-2.1, "bbe17d483fa80ef3"], "target_copy": [3.0, "a31fbf5a7a4cdb93"]}
+{"scene": "T1_Succession", "ev": "write", "frame": 14, "n": 15, "v": -2.15}
+{"scene": "T1_Succession", "ev": "frame", "frame": 14, "t": 1.4, "x": -2.15, "starting": [-2.1, "bbe17d483fa80ef3"], "target_copy": [3.0, "a31fbf5a7a4cdb93"]}
+{"scene": "T1_Succession", "ev": "write", "frame": 15, "n": 16, "v": -2.16}
+{"scene": "T1_Succession", "ev": "frame", "frame": 15, "t": 1.5, "x": -2.16, "starting": [-2.1, "bbe17d483fa80ef3"], "target_copy": [3.0, "a31fbf5a7a4cdb93"]}
+{"scene": "T1_Succession", "ev": "write", "frame": 16, "n": 17, "v": -2.17}
+{"scene": "T1_Succession", "ev": "frame", "frame": 16, "t": 1.6, "x": -2.17, "starting": [-2.1, "bbe17d483fa80ef3"], "target_copy": [3.0, "a31fbf5a7a4cdb93"]}
+{"scene": "T1_Succession", "ev": "write", "frame": 17, "n": 18, "v": -2.18}
+{"scene": "T1_Succession", "ev": "frame", "frame": 17, "t": 1.7, "x": -2.18, "starting": [-2.1, "bbe17d483fa80ef3"], "target_copy": [3.0, "a31fbf5a7a4cdb93"]}
+{"scene": "T1_Succession", "ev": "write", "frame": 18, "n": 19, "v": -2.19}
+{"scene": "T1_Succession", "ev": "frame", "frame": 18, "t": 1.8, "x": -2.19, "starting": [-2.1, "bbe17d483fa80ef3"], "target_copy": [3.0, "a31fbf5a7a4cdb93"]}
+{"scene": "T1_Succession", "ev": "write", "frame": 19, "n": 20, "v": -2.2}
+{"scene": "T1_Succession", "ev": "frame", "frame": 19, "t": 1.9, "x": -2.2, "starting": [-2.1, "bbe17d483fa80ef3"], "target_copy": [3.0, "a31fbf5a7a4cdb93"]}
+{"scene": "T2_Transform", "ev": "write", "frame": 0, "n": 1, "v": 2.01}
+{"scene": "T2_Transform", "ev": "frame", "frame": 0, "t": 0.0, "a": [-2.0, "70c11f0e6c878df8"], "b": [2.01, "7c860332ac7a7345"], "target_copy": [2.0, "0a7e1002d17de585"], "starting": [-2.0, "70c11f0e6c878df8"]}
+{"scene": "T2_Transform", "ev": "write", "frame": 1, "n": 2, "v": 2.02}
+{"scene": "T2_Transform", "ev": "frame", "frame": 1, "t": 0.1, "a": [-1.954214, "63e77970edc457f9"], "b": [2.02, "f62a45b203cfb233"], "target_copy": [2.0, "0a7e1002d17de585"], "starting": [-2.0, "70c11f0e6c878df8"]}
+{"scene": "T2_Transform", "ev": "write", "frame": 2, "n": 3, "v": 2.03}
+{"scene": "T2_Transform", "ev": "frame", "frame": 2, "t": 0.2, "a": [-1.834857, "7f68aead978c9f31"], "b": [2.03, "59eabf02cd579c9a"], "target_copy": [2.0, "0a7e1002d17de585"], "starting": [-2.0, "70c11f0e6c878df8"]}
+{"scene": "T2_Transform", "ev": "write", "frame": 3, "n": 4, "v": 2.04}
+{"scene": "T2_Transform", "ev": "frame", "frame": 3, "t": 0.3, "a": [-1.543854, "4a67f38fab4df1c1"], "b": [2.04, "8b58645c761cc67e"], "target_copy": [2.0, "0a7e1002d17de585"], "starting": [-2.0, "70c11f0e6c878df8"]}
+{"scene": "T2_Transform", "ev": "write", "frame": 4, "n": 5, "v": 2.05}
+{"scene": "T2_Transform", "ev": "frame", "frame": 4, "t": 0.4, "a": [-0.936774, "a341e9253530794a"], "b": [2.05, "cbf840a42e2edc9b"], "target_copy": [2.0, "0a7e1002d17de585"], "starting": [-2.0, "70c11f0e6c878df8"]}
+{"scene": "T2_Transform", "ev": "write", "frame": 5, "n": 6, "v": 2.06}
+{"scene": "T2_Transform", "ev": "frame", "frame": 5, "t": 0.5, "a": [0.0, "b53b8fcfda0816c1"], "b": [2.06, "fb3ead48a2d34785"], "target_copy": [2.0, "0a7e1002d17de585"], "starting": [-2.0, "70c11f0e6c878df8"]}
+{"scene": "T2_Transform", "ev": "write", "frame": 6, "n": 7, "v": 2.07}
+{"scene": "T2_Transform", "ev": "frame", "frame": 6, "t": 0.6, "a": [0.936774, "c6cedb844545b40e"], "b": [2.07, "6f94aaf3bd1b0ed9"], "target_copy": [2.0, "0a7e1002d17de585"], "starting": [-2.0, "70c11f0e6c878df8"]}
+{"scene": "T2_Transform", "ev": "write", "frame": 7, "n": 8, "v": 2.08}
+{"scene": "T2_Transform", "ev": "frame", "frame": 7, "t": 0.7, "a": [1.543854, "aa2e6c38286f13be"], "b": [2.08, "6ff5dbf828908df4"], "target_copy": [2.0, "0a7e1002d17de585"], "starting": [-2.0, "70c11f0e6c878df8"]}
+{"scene": "T2_Transform", "ev": "write", "frame": 8, "n": 9, "v": 2.09}
+{"scene": "T2_Transform", "ev": "frame", "frame": 8, "t": 0.8, "a": [1.834857, "b4dcc36e52843e88"], "b": [2.09, "b38e7dc61f3cdaaf"], "target_copy": [2.0, "0a7e1002d17de585"], "starting": [-2.0, "70c11f0e6c878df8"]}
+{"scene": "T2_Transform", "ev": "write", "frame": 9, "n": 10, "v": 2.1}
+{"scene": "T2_Transform", "ev": "frame", "frame": 9, "t": 0.9, "a": [1.954214, "4d5ec79b03e36f70"], "b": [2.1, "afee3538417e0d7d"], "target_copy": [2.0, "0a7e1002d17de585"], "starting": [-2.0, "70c11f0e6c878df8"]}
+{"scene": "T2_Transform", "ev": "post", "frame": 10, "target_copy": [2.0, "0a7e1002d17de585"], "mobjects": [["a", [2.0, "0a7e1002d17de585"]]]}
+{"scene": "T2_Replacement", "ev": "write", "frame": 0, "n": 1, "v": 2.01}
+{"scene": "T2_Replacement", "ev": "frame", "frame": 0, "t": 0.0, "a": [-2.0, "70c11f0e6c878df8"], "b": [2.01, "7c860332ac7a7345"], "target_copy": [2.0, "0a7e1002d17de585"], "starting": [-2.0, "70c11f0e6c878df8"]}
+{"scene": "T2_Replacement", "ev": "write", "frame": 1, "n": 2, "v": 2.02}
+{"scene": "T2_Replacement", "ev": "frame", "frame": 1, "t": 0.1, "a": [-1.954214, "63e77970edc457f9"], "b": [2.02, "f62a45b203cfb233"], "target_copy": [2.0, "0a7e1002d17de585"], "starting": [-2.0, "70c11f0e6c878df8"]}
+{"scene": "T2_Replacement", "ev": "write", "frame": 2, "n": 3, "v": 2.03}
+{"scene": "T2_Replacement", "ev": "frame", "frame": 2, "t": 0.2, "a": [-1.834857, "7f68aead978c9f31"], "b": [2.03, "59eabf02cd579c9a"], "target_copy": [2.0, "0a7e1002d17de585"], "starting": [-2.0, "70c11f0e6c878df8"]}
+{"scene": "T2_Replacement", "ev": "write", "frame": 3, "n": 4, "v": 2.04}
+{"scene": "T2_Replacement", "ev": "frame", "frame": 3, "t": 0.3, "a": [-1.543854, "4a67f38fab4df1c1"], "b": [2.04, "8b58645c761cc67e"], "target_copy": [2.0, "0a7e1002d17de585"], "starting": [-2.0, "70c11f0e6c878df8"]}
+{"scene": "T2_Replacement", "ev": "write", "frame": 4, "n": 5, "v": 2.05}
+{"scene": "T2_Replacement", "ev": "frame", "frame": 4, "t": 0.4, "a": [-0.936774, "a341e9253530794a"], "b": [2.05, "cbf840a42e2edc9b"], "target_copy": [2.0, "0a7e1002d17de585"], "starting": [-2.0, "70c11f0e6c878df8"]}
+{"scene": "T2_Replacement", "ev": "write", "frame": 5, "n": 6, "v": 2.06}
+{"scene": "T2_Replacement", "ev": "frame", "frame": 5, "t": 0.5, "a": [0.0, "b53b8fcfda0816c1"], "b": [2.06, "fb3ead48a2d34785"], "target_copy": [2.0, "0a7e1002d17de585"], "starting": [-2.0, "70c11f0e6c878df8"]}
+{"scene": "T2_Replacement", "ev": "write", "frame": 6, "n": 7, "v": 2.07}
+{"scene": "T2_Replacement", "ev": "frame", "frame": 6, "t": 0.6, "a": [0.936774, "c6cedb844545b40e"], "b": [2.07, "6f94aaf3bd1b0ed9"], "target_copy": [2.0, "0a7e1002d17de585"], "starting": [-2.0, "70c11f0e6c878df8"]}
+{"scene": "T2_Replacement", "ev": "write", "frame": 7, "n": 8, "v": 2.08}
+{"scene": "T2_Replacement", "ev": "frame", "frame": 7, "t": 0.7, "a": [1.543854, "aa2e6c38286f13be"], "b": [2.08, "6ff5dbf828908df4"], "target_copy": [2.0, "0a7e1002d17de585"], "starting": [-2.0, "70c11f0e6c878df8"]}
+{"scene": "T2_Replacement", "ev": "write", "frame": 8, "n": 9, "v": 2.09}
+{"scene": "T2_Replacement", "ev": "frame", "frame": 8, "t": 0.8, "a": [1.834857, "b4dcc36e52843e88"], "b": [2.09, "b38e7dc61f3cdaaf"], "target_copy": [2.0, "0a7e1002d17de585"], "starting": [-2.0, "70c11f0e6c878df8"]}
+{"scene": "T2_Replacement", "ev": "write", "frame": 9, "n": 10, "v": 2.1}
+{"scene": "T2_Replacement", "ev": "frame", "frame": 9, "t": 0.9, "a": [1.954214, "4d5ec79b03e36f70"], "b": [2.1, "afee3538417e0d7d"], "target_copy": [2.0, "0a7e1002d17de585"], "starting": [-2.0, "70c11f0e6c878df8"]}
+{"scene": "T2_Replacement", "ev": "post", "frame": 10, "target_copy": [2.0, "0a7e1002d17de585"], "mobjects": [["b", [2.1, "afee3538417e0d7d"]]]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 0, "kind": "scale", "sub": "s1", "point": [0.183013, 0.25], "s1": [-1.5, 0.0], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 0, "kind": "rotate", "sub": "s1", "point": [0.183013, 0.25], "s1": [-1.5, 0.0], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 0, "kind": "scale", "sub": "s2", "point": [0.183013, 0.25], "s1": [-1.5, 0.0], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 0, "kind": "rotate", "sub": "s2", "point": [0.183013, 0.25], "s1": [-1.5, 0.0], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 0, "kind": "scale", "sub": "s1", "point": [0.183013, 0.25], "s1": [-1.5, 0.0], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 0, "kind": "rotate", "sub": "s1", "point": [0.183013, 0.25], "s1": [-1.5, 0.0], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 0, "kind": "scale", "sub": "s2", "point": [0.183013, 0.25], "s1": [-1.5, 0.0], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 0, "kind": "rotate", "sub": "s2", "point": [0.183013, 0.25], "s1": [-1.5, 0.0], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "write", "frame": 0, "n": 1, "v": [-1.5, 0.05]}
+{"scene": "T3_WiggleGroup", "ev": "frame", "frame": 0, "t": 0.0, "s1": [-1.5, 0.05], "s1_hash": "d4c1b48dbfa2e229", "s2": [1.5, 0.25], "s2_hash": "b60cbea2e88cae72"}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 1, "kind": "scale", "sub": "s1", "point": [0.183013, 0.25], "s1": [-1.5, 0.0], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 1, "kind": "rotate", "sub": "s1", "point": [0.182946, 0.249977], "s1": [-1.500103, -1.5e-05], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 1, "kind": "scale", "sub": "s2", "point": [0.182945, 0.249974], "s1": [-1.500102, -2.1e-05], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 1, "kind": "rotate", "sub": "s2", "point": [0.183012, 0.249997], "s1": [-1.500102, -2.1e-05], "s2": [1.500081, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "write", "frame": 1, "n": 2, "v": [-1.500102, 0.099979]}
+{"scene": "T3_WiggleGroup", "ev": "frame", "frame": 1, "t": 0.1, "s1": [-1.500102, 0.099979], "s1_hash": "f5662133f72e7bfd", "s2": [1.500083, 0.250003], "s2_hash": "3770a982b61f0670"}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 2, "kind": "scale", "sub": "s1", "point": [0.183081, 0.250003], "s1": [-1.5, 0.0], "s2": [1.500083, 0.250003]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 2, "kind": "rotate", "sub": "s1", "point": [0.182892, 0.24996], "s1": [-1.500291, -4.3e-05], "s2": [1.500083, 0.250003]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 2, "kind": "scale", "sub": "s2", "point": [0.182821, 0.24991], "s1": [-1.500285, -8.2e-05], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 2, "kind": "rotate", "sub": "s2", "point": [0.18301, 0.249975], "s1": [-1.500285, -8.2e-05], "s2": [1.500228, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "write", "frame": 2, "n": 3, "v": [-1.500285, 0.149918]}
+{"scene": "T3_WiggleGroup", "ev": "frame", "frame": 2, "t": 0.2, "s1": [-1.500285, 0.149918], "s1_hash": "ace6bf6d307d9561", "s2": [1.500245, 0.250021], "s2_hash": "f54d042d6e4d31f0"}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 3, "kind": "scale", "sub": "s1", "point": [0.18321, 0.250021], "s1": [-1.5, 0.0], "s2": [1.500245, 0.250021]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 3, "kind": "rotate", "sub": "s1", "point": [0.182784, 0.249934], "s1": [-1.500657, -9.8e-05], "s2": [1.500245, 0.250021]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 3, "kind": "scale", "sub": "s2", "point": [0.182574, 0.249741], "s1": [-1.500632, -0.000271], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 3, "kind": "rotate", "sub": "s2", "point": [0.183, 0.249888], "s1": [-1.500632, -0.000271], "s2": [1.500514, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "write", "frame": 3, "n": 4, "v": [-1.500632, 0.199729]}
+{"scene": "T3_WiggleGroup", "ev": "frame", "frame": 3, "t": 0.3, "s1": [-1.500632, 0.199729], "s1_hash": "4367a78f71e86bd2", "s2": [1.500591, 0.250091], "s2_hash": "448bd38501ae5f7c"}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 4, "kind": "scale", "sub": "s1", "point": [0.183478, 0.250091], "s1": [-1.5, 0.0], "s2": [1.500591, 0.250091]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 4, "kind": "rotate", "sub": "s1", "point": [0.182541, 0.249893], "s1": [-1.501444, -0.000214], "s2": [1.500591, 0.250091]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 4, "kind": "scale", "sub": "s2", "point": [0.182029, 0.249265], "s1": [-1.501349, -0.000851], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 4, "kind": "rotate", "sub": "s2", "point": [0.182966, 0.249587], "s1": [-1.501349, -0.000851], "s2": [1.50113, 0.250001]}
+{"scene": "T3_WiggleGroup", "ev": "write", "frame": 4, "n": 5, "v": [-1.501349, 0.249149]}
+{"scene": "T3_WiggleGroup", "ev": "frame", "frame": 4, "t": 0.4, "s1": [-1.501349, 0.249149], "s1_hash": "63fcea584d9c531b", "s2": [1.501414, 0.250335], "s2_hash": "5b6dccdc50297f4b"}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 5, "kind": "scale", "sub": "s1", "point": [0.184091, 0.250335], "s1": [-1.5, 0.0], "s2": [1.501414, 0.250335]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 5, "kind": "rotate", "sub": "s1", "point": [0.181882, 0.249812], "s1": [-1.503407, -0.000506], "s2": [1.501414, 0.250335]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 5, "kind": "scale", "sub": "s2", "point": [0.18065, 0.247895], "s1": [-1.503097, -0.002582], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 5, "kind": "rotate", "sub": "s2", "point": [0.18286, 0.248656], "s1": [-1.503097, -0.002582], "s2": [1.502669, 0.250004]}
+{"scene": "T3_WiggleGroup", "ev": "write", "frame": 5, "n": 6, "v": [-1.503097, 0.297418]}
+{"scene": "T3_WiggleGroup", "ev": "frame", "frame": 5, "t": 0.5, "s1": [-1.503097, 0.297418], "s1_hash": "5cf78cda2abe1104", "s2": [1.503592, 0.251095], "s2_hash": "4b0ad677ac05d41e"}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 6, "kind": "scale", "sub": "s1", "point": [0.185684, 0.251095], "s1": [-1.5, 0.0], "s2": [1.503592, 0.251095]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 6, "kind": "rotate", "sub": "s1", "point": [0.179575, 0.249474], "s1": [-1.509423, -0.001404], "s2": [1.503592, 0.251095]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 6, "kind": "scale", "sub": "s2", "point": [0.176538, 0.24468], "s1": [-1.508678, -0.006369], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 6, "kind": "rotate", "sub": "s2", "point": [0.182658, 0.246791], "s1": [-1.508678, -0.006369], "s2": [1.507398, 0.25003]}
+{"scene": "T3_WiggleGroup", "ev": "write", "frame": 6, "n": 7, "v": [-1.508678, 0.343631]}
+{"scene": "T3_WiggleGroup", "ev": "frame", "frame": 6, "t": 0.6, "s1": [-1.508678, 0.343631], "s1_hash": "155a4cce467fc4b8", "s2": [1.509601, 0.252645], "s2_hash": "f7c82c3517ddf4c2"}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 7, "kind": "scale", "sub": "s1", "point": [0.190232, 0.252645], "s1": [-1.5, 0.0], "s2": [1.509601, 0.252645]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 7, "kind": "rotate", "sub": "s1", "point": [0.169673, 0.246993], "s1": [-1.53173, -0.004743], "s2": [1.509601, 0.252645]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 7, "kind": "scale", "sub": "s2", "point": [0.161497, 0.244442], "s1": [-1.532361, -0.000444], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 7, "kind": "rotate", "sub": "s2", "point": [0.182189, 0.250104], "s1": [-1.532361, -0.000444], "s2": [1.525127, 0.250104]}
+{"scene": "T3_WiggleGroup", "ev": "write", "frame": 7, "n": 8, "v": [-1.532361, 0.399556]}
+{"scene": "T3_WiggleGroup", "ev": "frame", "frame": 7, "t": 0.7, "s1": [-1.532361, 0.399556], "s1_hash": "4cd2a03ffd5418ec", "s2": [1.523193, 0.245598], "s2_hash": "006c02d36f282624"}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 8, "kind": "scale", "sub": "s1", "point": [0.202737, 0.245598], "s1": [-1.5, 0.0], "s2": [1.523193, 0.245598]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 8, "kind": "rotate", "sub": "s1", "point": [0.138918, 0.233793], "s1": [-1.598664, -0.014231], "s2": [1.523193, 0.245598]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 8, "kind": "scale", "sub": "s2", "point": [0.106362, 0.249661], "s1": [-1.606242, 0.046381], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 8, "kind": "rotate", "sub": "s2", "point": [0.17183, 0.25002], "s1": [-1.606242, 0.046381], "s2": [1.580754, 0.25002]}
+{"scene": "T3_WiggleGroup", "ev": "write", "frame": 8, "n": 9, "v": [-1.606242, 0.496381]}
+{"scene": "T3_WiggleGroup", "ev": "frame", "frame": 8, "t": 0.8, "s1": [-1.606242, 0.496381], "s1_hash": "bfad4d1dba4cd05c", "s2": [1.552291, 0.185054], "s2_hash": "bf712f3a0da8dc26"}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 9, "kind": "scale", "sub": "s1", "point": [0.233971, 0.185054], "s1": [-1.5, 0.0], "s2": [1.552291, 0.185054]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 9, "kind": "rotate", "sub": "s1", "point": [0.129965, 0.185054], "s1": [-1.661456, -0.017231], "s2": [1.552291, 0.185054]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 9, "kind": "scale", "sub": "s2", "point": [0.072803, 0.169296], "s1": [-1.651369, -0.092358], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 9, "kind": "rotate", "sub": "s2", "point": [0.179568, 0.207971], "s1": [-1.651369, -0.092358], "s2": [1.632891, 0.257515]}
+{"scene": "T3_WiggleGroup", "ev": "write", "frame": 9, "n": 10, "v": [-1.651369, 0.407642]}
+{"scene": "T3_WiggleGroup", "ev": "frame", "frame": 9, "t": 0.9, "s1": [-1.651369, 0.407642], "s1_hash": "8cdae34af46ad0e4", "s2": [1.663987, 0.298667], "s2_hash": "804781bcc62fc8df"}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 10, "kind": "scale", "sub": "s1", "point": [0.304907, 0.298667], "s1": [-1.5, 0.0], "s2": [1.663987, 0.298667]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 10, "kind": "rotate", "sub": "s1", "point": [0.189662, 0.278904], "s1": [-1.680491, -0.029867], "s2": [1.663987, 0.298667]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 10, "kind": "scale", "sub": "s2", "point": [0.067767, 0.210067], "s1": [-1.680491, -0.029867], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 10, "kind": "rotate", "sub": "s2", "point": [0.18268, 0.249563], "s1": [-1.680491, -0.029867], "s2": [1.643223, 0.253993]}
+{"scene": "T3_WiggleGroup", "ev": "write", "frame": 10, "n": 11, "v": [-1.680491, 0.520133]}
+{"scene": "T3_WiggleGroup", "ev": "frame", "frame": 10, "t": 1.0, "s1": [-1.680491, 0.520133], "s1_hash": "b0ad4c8604c84c54", "s2": [1.643223, 0.253993], "s2_hash": "efee51866b3f8315"}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 11, "kind": "scale", "sub": "s1", "point": [0.297926, 0.253993], "s1": [-1.5, 0.0], "s2": [1.643223, 0.253993]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 11, "kind": "rotate", "sub": "s1", "point": [0.190941, 0.253993], "s1": [-1.667411, -0.02365], "s2": [1.643223, 0.253993]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 11, "kind": "scale", "sub": "s2", "point": [0.059768, 0.242833], "s1": [-1.67744, 0.054714], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 11, "kind": "rotate", "sub": "s2", "point": [0.16714, 0.250667], "s1": [-1.67744, 0.054714], "s2": [1.634105, 0.250667]}
+{"scene": "T3_WiggleGroup", "ev": "write", "frame": 11, "n": 12, "v": [-1.67744, 0.654714]}
+{"scene": "T3_WiggleGroup", "ev": "frame", "frame": 11, "t": 1.1, "s1": [-1.67744, 0.654714], "s1_hash": "cb0f206e3cb2f715", "s2": [1.598345, 0.169103], "s2_hash": "cdcc0f7409164bc0"}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 12, "kind": "scale", "sub": "s1", "point": [0.272086, 0.169103], "s1": [-1.5, 0.0], "s2": [1.598345, 0.169103]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 12, "kind": "rotate", "sub": "s1", "point": [0.206259, 0.169103], "s1": [-1.602683, -0.009799], "s2": [1.598345, 0.169103]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 12, "kind": "scale", "sub": "s2", "point": [0.111803, 0.190153], "s1": [-1.595362, -0.072635], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 12, "kind": "rotate", "sub": "s2", "point": [0.177112, 0.213616], "s1": [-1.595362, -0.072635], "s2": [1.580438, 0.253468]}
+{"scene": "T3_WiggleGroup", "ev": "write", "frame": 12, "n": 13, "v": [-1.595362, 0.577365]}
+{"scene": "T3_WiggleGroup", "ev": "frame", "frame": 12, "t": 1.2, "s1": [-1.595362, 0.577365], "s1_hash": "e86ae7c86fcf5589", "s2": [1.605811, 0.286334], "s2_hash": "a298473a047360a9"}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 13, "kind": "scale", "sub": "s1", "point": [0.260732, 0.286334], "s1": [-1.5, 0.0], "s2": [1.605811, 0.286334]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 13, "kind": "rotate", "sub": "s1", "point": [0.239512, 0.286334], "s1": [-1.533054, -0.005375], "s2": [1.605811, 0.286334]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 13, "kind": "scale", "sub": "s2", "point": [0.161521, 0.239738], "s1": [-1.532311, -0.009852], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 13, "kind": "rotate", "sub": "s2", "point": [0.182214, 0.246874], "s1": [-1.532311, -0.009852], "s2": [1.525127, 0.250193]}
+{"scene": "T3_WiggleGroup", "ev": "write", "frame": 13, "n": 14, "v": [-1.532311, 0.690148]}
+{"scene": "T3_WiggleGroup", "ev": "frame", "frame": 13, "t": 1.3, "s1": [-1.532311, 0.690148], "s1_hash": "3fe5679a4b4d64cb", "s2": [1.527044, 0.252471], "s2_hash": "036780f975cce556"}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 14, "kind": "scale", "sub": "s1", "point": [0.204662, 0.252471], "s1": [-1.5, 0.0], "s2": [1.527044, 0.252471]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 14, "kind": "rotate", "sub": "s1", "point": [0.1985, 0.252471], "s1": [-1.509529, -0.001411], "s2": [1.527044, 0.252471]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 14, "kind": "scale", "sub": "s2", "point": [0.175743, 0.24967], "s1": [-1.510268, 0.003612], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 14, "kind": "rotate", "sub": "s2", "point": [0.181865, 0.250002], "s1": [-1.510268, 0.003612], "s2": [1.507403, 0.250002]}
+{"scene": "T3_WiggleGroup", "ev": "write", "frame": 14, "n": 15, "v": [-1.510268, 0.753612]}
+{"scene": "T3_WiggleGroup", "ev": "frame", "frame": 14, "t": 1.4, "s1": [-1.510268, 0.753612], "s1_hash": "ba953178ac6a86d5", "s2": [1.505179, 0.244824], "s2_hash": "d8f43c57abe22cca"}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 15, "kind": "scale", "sub": "s1", "point": [0.188021, 0.244824], "s1": [-1.5, 0.0], "s2": [1.505179, 0.244824]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 15, "kind": "rotate", "sub": "s1", "point": [0.185808, 0.244824], "s1": [-1.503415, -0.000495], "s2": [1.505179, 0.244824]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 15, "kind": "scale", "sub": "s2", "point": [0.180341, 0.249979], "s1": [-1.503716, 0.001586], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 15, "kind": "rotate", "sub": "s2", "point": [0.182552, 0.25], "s1": [-1.503716, 0.001586], "s2": [1.502669, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "write", "frame": 15, "n": 16, "v": [-1.503716, 0.801586]}
+{"scene": "T3_WiggleGroup", "ev": "frame", "frame": 15, "t": 1.5, "s1": [-1.503716, 0.801586], "s1_hash": "181e1b6037dc3c91", "s2": [1.501743, 0.24784], "s2_hash": "2dfe33a2f7c8471b"}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 16, "kind": "scale", "sub": "s1", "point": [0.18476, 0.24784], "s1": [-1.5, 0.0], "s2": [1.501743, 0.24784]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 16, "kind": "rotate", "sub": "s1", "point": [0.183823, 0.24784], "s1": [-1.501445, -0.000213], "s2": [1.501743, 0.24784]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 16, "kind": "scale", "sub": "s2", "point": [0.181935, 0.249903], "s1": [-1.501538, 0.000425], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 16, "kind": "rotate", "sub": "s2", "point": [0.182871, 0.25], "s1": [-1.501538, 0.000425], "s2": [1.50113, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "write", "frame": 16, "n": 17, "v": [-1.501538, 0.850425]}
+{"scene": "T3_WiggleGroup", "ev": "frame", "frame": 16, "t": 1.6, "s1": [-1.501538, 0.850425], "s1_hash": "2811b9573f929689", "s2": [1.500846, 0.249338], "s2_hash": "c87e47691fd7dc65"}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 17, "kind": "scale", "sub": "s1", "point": [0.183807, 0.249338], "s1": [-1.5, 0.0], "s2": [1.500846, 0.249338]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 17, "kind": "rotate", "sub": "s1", "point": [0.183381, 0.249338], "s1": [-1.500657, -9.7e-05], "s2": [1.500846, 0.249338]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 17, "kind": "scale", "sub": "s2", "point": [0.182548, 0.249915], "s1": [-1.500683, 7.6e-05], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 17, "kind": "rotate", "sub": "s2", "point": [0.182974, 0.25], "s1": [-1.500683, 7.6e-05], "s2": [1.500514, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "write", "frame": 17, "n": 18, "v": [-1.500683, 0.900076]}
+{"scene": "T3_WiggleGroup", "ev": "frame", "frame": 17, "t": 1.7, "s1": [-1.500683, 0.900076], "s1_hash": "67446e4657689284", "s2": [1.500437, 0.24982], "s2_hash": "89738fe5cf9d7501"}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 18, "kind": "scale", "sub": "s1", "point": [0.1834, 0.24982], "s1": [-1.5, 0.0], "s2": [1.500437, 0.24982]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 18, "kind": "rotate", "sub": "s1", "point": [0.183212, 0.24982], "s1": [-1.500291, -4.3e-05], "s2": [1.500437, 0.24982]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 18, "kind": "scale", "sub": "s2", "point": [0.182815, 0.249949], "s1": [-1.500297, -4e-06], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 18, "kind": "rotate", "sub": "s2", "point": [0.183004, 0.25], "s1": [-1.500297, -4e-06], "s2": [1.500228, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "write", "frame": 18, "n": 19, "v": [-1.500297, 0.949996]}
+{"scene": "T3_WiggleGroup", "ev": "frame", "frame": 18, "t": 1.8, "s1": [-1.500297, 0.949996], "s1_hash": "3a4e74726e5437b7", "s2": [1.50021, 0.249959], "s2_hash": "d5abd2df1df1d7a8"}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 19, "kind": "scale", "sub": "s1", "point": [0.183193, 0.249959], "s1": [-1.5, 0.0], "s2": [1.50021, 0.249959]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 19, "kind": "rotate", "sub": "s1", "point": [0.183126, 0.249959], "s1": [-1.500103, -1.5e-05], "s2": [1.50021, 0.249959]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 19, "kind": "scale", "sub": "s2", "point": [0.182945, 0.249979], "s1": [-1.500104, -1e-05], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 19, "kind": "rotate", "sub": "s2", "point": [0.183012, 0.25], "s1": [-1.500104, -1e-05], "s2": [1.500081, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "write", "frame": 19, "n": 20, "v": [-1.500104, 0.99999]}
+{"scene": "T3_WiggleGroup", "ev": "frame", "frame": 19, "t": 1.9, "s1": [-1.500104, 0.99999], "s1_hash": "39a9f2b0fce45850", "s2": [1.500078, 0.249994], "s2_hash": "7685a60e08d50501"}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 20, "kind": "scale", "sub": "s1", "point": [0.183078, 0.249994], "s1": [-1.5, 0.0], "s2": [1.500078, 0.249994]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 20, "kind": "rotate", "sub": "s1", "point": [0.183078, 0.249994], "s1": [-1.5, 0.0], "s2": [1.500078, 0.249994]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 20, "kind": "scale", "sub": "s2", "point": [0.183013, 0.25], "s1": [-1.5, 0.0], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroup", "ev": "about", "frame": 20, "kind": "rotate", "sub": "s2", "point": [0.183013, 0.25], "s1": [-1.5, 0.0], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 0, "kind": "scale", "sub": "s1", "point": [0.183013, 0.25], "s1": [-1.5, 0.0], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 0, "kind": "rotate", "sub": "s1", "point": [0.183013, 0.25], "s1": [-1.5, 0.0], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 0, "kind": "scale", "sub": "s2", "point": [0.183013, 0.25], "s1": [-1.5, 0.0], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 0, "kind": "rotate", "sub": "s2", "point": [0.183013, 0.25], "s1": [-1.5, 0.0], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 0, "kind": "scale", "sub": "s1", "point": [0.183013, 0.25], "s1": [-1.5, 0.0], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 0, "kind": "rotate", "sub": "s1", "point": [0.183013, 0.25], "s1": [-1.5, 0.0], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 0, "kind": "scale", "sub": "s2", "point": [0.183013, 0.25], "s1": [-1.5, 0.0], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 0, "kind": "rotate", "sub": "s2", "point": [0.183013, 0.25], "s1": [-1.5, 0.0], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "write", "frame": 0, "n": 1, "v": [1.5, 0.3]}
+{"scene": "T3_WiggleGroupS2", "ev": "frame", "frame": 0, "t": 0.0, "s1": [-1.5, 0.0], "s1_hash": "e56c57abc443213d", "s2": [1.5, 0.3], "s2_hash": "1d258e69dda5bec0"}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 1, "kind": "scale", "sub": "s1", "point": [0.183013, 0.275], "s1": [-1.5, 0.0], "s2": [1.5, 0.3]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 1, "kind": "rotate", "sub": "s1", "point": [0.182946, 0.274976], "s1": [-1.500103, -1.7e-05], "s2": [1.5, 0.3]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 1, "kind": "scale", "sub": "s2", "point": [0.182945, 0.249973], "s1": [-1.500102, -2.2e-05], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 1, "kind": "rotate", "sub": "s2", "point": [0.183012, 0.249996], "s1": [-1.500102, -2.2e-05], "s2": [1.500081, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "write", "frame": 1, "n": 2, "v": [1.500083, 0.350003]}
+{"scene": "T3_WiggleGroupS2", "ev": "frame", "frame": 1, "t": 0.1, "s1": [-1.500102, -2.2e-05], "s1_hash": "53d26f925b5a241d", "s2": [1.500083, 0.350003], "s2_hash": "08c04d596a47e9f1"}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 2, "kind": "scale", "sub": "s1", "point": [0.183081, 0.300025], "s1": [-1.5, 0.0], "s2": [1.500083, 0.350003]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 2, "kind": "rotate", "sub": "s1", "point": [0.182892, 0.299956], "s1": [-1.500291, -5.2e-05], "s2": [1.500083, 0.350003]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 2, "kind": "scale", "sub": "s2", "point": [0.182821, 0.249905], "s1": [-1.500284, -9.1e-05], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 2, "kind": "rotate", "sub": "s2", "point": [0.18301, 0.24997], "s1": [-1.500284, -9.1e-05], "s2": [1.500228, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "write", "frame": 2, "n": 3, "v": [1.500245, 0.400021]}
+{"scene": "T3_WiggleGroupS2", "ev": "frame", "frame": 2, "t": 0.2, "s1": [-1.500284, -9.1e-05], "s1_hash": "92c81aea13c026de", "s2": [1.500245, 0.400021], "s2_hash": "a50ce55aca31bd30"}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 3, "kind": "scale", "sub": "s1", "point": [0.18321, 0.32508], "s1": [-1.5, 0.0], "s2": [1.500245, 0.400021]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 3, "kind": "rotate", "sub": "s1", "point": [0.182784, 0.324919], "s1": [-1.500657, -0.000127], "s2": [1.500245, 0.400021]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 3, "kind": "scale", "sub": "s2", "point": [0.182577, 0.249727], "s1": [-1.500624, -0.0003], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 3, "kind": "rotate", "sub": "s2", "point": [0.183004, 0.249873], "s1": [-1.500624, -0.0003], "s2": [1.500514, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "write", "frame": 3, "n": 4, "v": [1.500591, 0.450091]}
+{"scene": "T3_WiggleGroupS2", "ev": "frame", "frame": 3, "t": 0.3, "s1": [-1.500624, -0.0003], "s1_hash": "7b21392edecddb2a", "s2": [1.500591, 0.450091], "s2_hash": "d9526f11e1df8d65"}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 4, "kind": "scale", "sub": "s1", "point": [0.183478, 0.350214], "s1": [-1.5, 0.0], "s2": [1.500591, 0.450091]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 4, "kind": "rotate", "sub": "s1", "point": [0.182541, 0.34985], "s1": [-1.501444, -0.0003], "s2": [1.500591, 0.450091]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 4, "kind": "scale", "sub": "s2", "point": [0.182048, 0.249222], "s1": [-1.501311, -0.000937], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 4, "kind": "rotate", "sub": "s2", "point": [0.182985, 0.249544], "s1": [-1.501311, -0.000937], "s2": [1.50113, 0.250001]}
+{"scene": "T3_WiggleGroupS2", "ev": "write", "frame": 4, "n": 5, "v": [1.501414, 0.500335]}
+{"scene": "T3_WiggleGroupS2", "ev": "frame", "frame": 4, "t": 0.4, "s1": [-1.501311, -0.000937], "s1_hash": "7bd85e4c0d92a80d", "s2": [1.501414, 0.500335], "s2_hash": "585793397ff4a35b"}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 5, "kind": "scale", "sub": "s1", "point": [0.184091, 0.375571], "s1": [-1.5, 0.0], "s2": [1.501414, 0.500335]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 5, "kind": "rotate", "sub": "s1", "point": [0.181882, 0.374686], "s1": [-1.503407, -0.00076], "s2": [1.501414, 0.500335]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 5, "kind": "scale", "sub": "s2", "point": [0.180727, 0.247768], "s1": [-1.502943, -0.002835], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 5, "kind": "rotate", "sub": "s2", "point": [0.182937, 0.248529], "s1": [-1.502943, -0.002835], "s2": [1.502669, 0.250005]}
+{"scene": "T3_WiggleGroupS2", "ev": "write", "frame": 5, "n": 6, "v": [1.503592, 0.551096]}
+{"scene": "T3_WiggleGroupS2", "ev": "frame", "frame": 5, "t": 0.5, "s1": [-1.502943, -0.002835], "s1_hash": "6740da66a5289d49", "s2": [1.503592, 0.551096], "s2_hash": "b7892a4bbc35eabb"}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 6, "kind": "scale", "sub": "s1", "point": [0.185684, 0.401573], "s1": [-1.5, 0.0], "s2": [1.503592, 0.551096]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 6, "kind": "rotate", "sub": "s1", "point": [0.179575, 0.399053], "s1": [-1.509423, -0.002245], "s2": [1.503592, 0.551096]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 6, "kind": "scale", "sub": "s2", "point": [0.176759, 0.24426], "s1": [-1.508236, -0.007209], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 6, "kind": "rotate", "sub": "s2", "point": [0.182878, 0.246372], "s1": [-1.508236, -0.007209], "s2": [1.507397, 0.250032]}
+{"scene": "T3_WiggleGroupS2", "ev": "write", "frame": 6, "n": 7, "v": [1.509598, 0.602646]}
+{"scene": "T3_WiggleGroupS2", "ev": "frame", "frame": 6, "t": 0.6, "s1": [-1.508236, -0.007209], "s1_hash": "f24dcedddec1adea", "s2": [1.509598, 0.602646], "s2_hash": "b7460d44fdca8090"}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 7, "kind": "scale", "sub": "s1", "point": [0.190231, 0.429058], "s1": [-1.5, 0.0], "s2": [1.509598, 0.602646]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 7, "kind": "rotate", "sub": "s1", "point": [0.169672, 0.420338], "s1": [-1.53173, -0.008055], "s2": [1.509598, 0.602646]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 7, "kind": "scale", "sub": "s2", "point": [0.161273, 0.242787], "s1": [-1.532807, -0.003755], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 7, "kind": "rotate", "sub": "s2", "point": [0.181968, 0.249894], "s1": [-1.532807, -0.003755], "s2": [1.525132, 0.250135]}
+{"scene": "T3_WiggleGroupS2", "ev": "write", "frame": 7, "n": 8, "v": [1.523198, 0.645628]}
+{"scene": "T3_WiggleGroupS2", "ev": "frame", "frame": 7, "t": 0.7, "s1": [-1.532807, -0.003755], "s1_hash": "bee224799b18b819", "s2": [1.523198, 0.645628], "s2_hash": "b136540f8c430e4e"}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 8, "kind": "scale", "sub": "s1", "point": [0.202739, 0.45541], "s1": [-1.5, 0.0], "s2": [1.523198, 0.645628]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 8, "kind": "rotate", "sub": "s1", "point": [0.138921, 0.427729], "s1": [-1.598664, -0.026388], "s2": [1.523198, 0.645628]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 8, "kind": "scale", "sub": "s2", "point": [0.102777, 0.243645], "s1": [-1.613414, 0.034348], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 8, "kind": "rotate", "sub": "s2", "point": [0.168348, 0.250368], "s1": [-1.613414, 0.034348], "s2": [1.580961, 0.250368]}
+{"scene": "T3_WiggleGroupS2", "ev": "write", "frame": 8, "n": 9, "v": [1.552496, 0.635274]}
+{"scene": "T3_WiggleGroupS2", "ev": "frame", "frame": 8, "t": 0.8, "s1": [-1.613414, 0.034348], "s1_hash": "1a2974fbe89c5b6e", "s2": [1.552496, 0.635274], "s2_hash": "00bd740dcfc15a43"}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 9, "kind": "scale", "sub": "s1", "point": [0.234074, 0.472096], "s1": [-1.5, 0.0], "s2": [1.552496, 0.635274]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 9, "kind": "rotate", "sub": "s1", "point": [0.130063, 0.426838], "s1": [-1.661466, -0.043959], "s2": [1.552496, 0.635274]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 9, "kind": "scale", "sub": "s2", "point": [0.078442, 0.156049], "s1": [-1.640092, -0.118853], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 9, "kind": "rotate", "sub": "s2", "point": [0.184945, 0.195341], "s1": [-1.640092, -0.118853], "s2": [1.632366, 0.258748]}
+{"scene": "T3_WiggleGroupS2", "ev": "write", "frame": 9, "n": 10, "v": [1.662885, 0.79964]}
+{"scene": "T3_WiggleGroupS2", "ev": "frame", "frame": 9, "t": 0.9, "s1": [-1.640092, -0.118853], "s1_hash": "5c00c8fad0f05f61", "s2": [1.662885, 0.79964], "s2_hash": "712722d577b9ed1d"}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 10, "kind": "scale", "sub": "s1", "point": [0.304356, 0.569324], "s1": [-1.5, 0.0], "s2": [1.662885, 0.79964]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 10, "kind": "rotate", "sub": "s1", "point": [0.189138, 0.515858], "s1": [-1.680436, -0.056932], "s2": [1.662885, 0.79964]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 10, "kind": "scale", "sub": "s2", "point": [0.067795, 0.196534], "s1": [-1.680436, -0.056932], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 10, "kind": "rotate", "sub": "s2", "point": [0.182706, 0.236707], "s1": [-1.680436, -0.056932], "s2": [1.643221, 0.255347]}
+{"scene": "T3_WiggleGroupS2", "ev": "write", "frame": 10, "n": 11, "v": [1.643221, 0.805347]}
+{"scene": "T3_WiggleGroupS2", "ev": "frame", "frame": 10, "t": 1.0, "s1": [-1.680436, -0.056932], "s1_hash": "b4c5452148da019e", "s2": [1.643221, 0.805347], "s2_hash": "ecc9e81fbf1c4f24"}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 11, "kind": "scale", "sub": "s1", "point": [0.297924, 0.565173], "s1": [-1.5, 0.0], "s2": [1.643221, 0.805347]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 11, "kind": "rotate", "sub": "s1", "point": [0.19094, 0.515582], "s1": [-1.667411, -0.052625], "s2": [1.643221, 0.805347]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 11, "kind": "scale", "sub": "s2", "point": [0.053661, 0.228473], "s1": [-1.689654, 0.025996], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 11, "kind": "rotate", "sub": "s2", "point": [0.161317, 0.252004], "s1": [-1.689654, 0.025996], "s2": [1.634674, 0.252004]}
+{"scene": "T3_WiggleGroupS2", "ev": "write", "frame": 11, "n": 12, "v": [1.598908, 0.770172]}
+{"scene": "T3_WiggleGroupS2", "ev": "frame", "frame": 11, "t": 1.1, "s1": [-1.689654, 0.025996], "s1_hash": "f809a2b15fb6c34b", "s2": [1.598908, 0.770172], "s2_hash": "0e3dfc7578d3d3a7"}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 12, "kind": "scale", "sub": "s1", "point": [0.272368, 0.55459], "s1": [-1.5, 0.0], "s2": [1.598908, 0.770172]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 12, "kind": "rotate", "sub": "s1", "point": [0.206532, 0.524036], "s1": [-1.602699, -0.032135], "s2": [1.598908, 0.770172]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 12, "kind": "scale", "sub": "s2", "point": [0.118358, 0.179094], "s1": [-1.58225, -0.094753], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 12, "kind": "rotate", "sub": "s2", "point": [0.183478, 0.202878], "s1": [-1.58225, -0.094753], "s2": [1.580058, 0.254109]}
+{"scene": "T3_WiggleGroupS2", "ev": "write", "frame": 12, "n": 13, "v": [1.60504, 0.936733]}
+{"scene": "T3_WiggleGroupS2", "ev": "frame", "frame": 12, "t": 1.2, "s1": [-1.58225, -0.094753], "s1_hash": "5663a0d83de71f42", "s2": [1.60504, 0.936733], "s2_hash": "1fbae44e0aaf3ca1"}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 13, "kind": "scale", "sub": "s1", "point": [0.260346, 0.622826], "s1": [-1.5, 0.0], "s2": [1.60504, 0.936733]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 13, "kind": "rotate", "sub": "s1", "point": [0.239129, 0.612286], "s1": [-1.533047, -0.011692], "s2": [1.60504, 0.936733]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 13, "kind": "scale", "sub": "s2", "point": [0.161945, 0.236581], "s1": [-1.531465, -0.016167], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 13, "kind": "rotate", "sub": "s2", "point": [0.182633, 0.243747], "s1": [-1.531465, -0.016167], "s2": [1.525119, 0.250252]}
+{"scene": "T3_WiggleGroupS2", "ev": "write", "frame": 13, "n": 14, "v": [1.527028, 0.952529]}
+{"scene": "T3_WiggleGroupS2", "ev": "frame", "frame": 13, "t": 1.3, "s1": [-1.531465, -0.016167], "s1_hash": "f7316d6a5bf8cd74", "s2": [1.527028, 0.952529], "s2_hash": "53c7ed733b2c16e1"}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 14, "kind": "scale", "sub": "s1", "point": [0.204654, 0.60886], "s1": [-1.5, 0.0], "s2": [1.527028, 0.952529]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 14, "kind": "rotate", "sub": "s1", "point": [0.198492, 0.605761], "s1": [-1.509529, -0.003404], "s2": [1.527028, 0.952529]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 14, "kind": "scale", "sub": "s2", "point": [0.175221, 0.248675], "s1": [-1.511313, 0.001621], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 14, "kind": "rotate", "sub": "s2", "point": [0.181344, 0.250007], "s1": [-1.511313, 0.001621], "s2": [1.507406, 0.250007]}
+{"scene": "T3_WiggleGroupS2", "ev": "write", "frame": 14, "n": 15, "v": [1.505182, 0.994828]}
+{"scene": "T3_WiggleGroupS2", "ev": "frame", "frame": 14, "t": 1.4, "s1": [-1.511313, 0.001621], "s1_hash": "4b66ab197b7d5ccc", "s2": [1.505182, 0.994828], "s2_hash": "565d63988b23799b"}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 15, "kind": "scale", "sub": "s1", "point": [0.188023, 0.625149], "s1": [-1.5, 0.0], "s2": [1.505182, 0.994828]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 15, "kind": "rotate", "sub": "s1", "point": [0.18581, 0.624011], "s1": [-1.503415, -0.001265], "s2": [1.505182, 0.994828]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 15, "kind": "scale", "sub": "s2", "point": [0.180107, 0.249594], "s1": [-1.504184, 0.000816], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 15, "kind": "rotate", "sub": "s2", "point": [0.182318, 0.250001], "s1": [-1.504184, 0.000816], "s2": [1.50267, 0.250001]}
+{"scene": "T3_WiggleGroupS2", "ev": "write", "frame": 15, "n": 16, "v": [1.501743, 1.04784]}
+{"scene": "T3_WiggleGroupS2", "ev": "frame", "frame": 15, "t": 1.5, "s1": [-1.504184, 0.000816], "s1_hash": "37e004896dc4e2af", "s2": [1.501743, 1.04784], "s2_hash": "b4f9ae29d5871dda"}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 16, "kind": "scale", "sub": "s1", "point": [0.18476, 0.649946], "s1": [-1.5, 0.0], "s2": [1.501743, 1.04784]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 16, "kind": "rotate", "sub": "s1", "point": [0.183823, 0.649453], "s1": [-1.501445, -0.000557], "s2": [1.501743, 1.04784]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 16, "kind": "scale", "sub": "s2", "point": [0.181859, 0.249731], "s1": [-1.50169, 8e-05], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 16, "kind": "rotate", "sub": "s2", "point": [0.182795, 0.25], "s1": [-1.50169, 8e-05], "s2": [1.50113, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "write", "frame": 16, "n": 17, "v": [1.500846, 1.099338]}
+{"scene": "T3_WiggleGroupS2", "ev": "frame", "frame": 16, "t": 1.6, "s1": [-1.50169, 8e-05], "s1_hash": "130e5feba03f5df5", "s2": [1.500846, 1.099338], "s2_hash": "8d6779d98a128075"}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 17, "kind": "scale", "sub": "s1", "point": [0.183807, 0.675072], "s1": [-1.5, 0.0], "s2": [1.500846, 1.099338]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 17, "kind": "rotate", "sub": "s1", "point": [0.183381, 0.674843], "s1": [-1.500657, -0.000264], "s2": [1.500846, 1.099338]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 17, "kind": "scale", "sub": "s2", "point": [0.182526, 0.249831], "s1": [-1.500727, -9.1e-05], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 17, "kind": "rotate", "sub": "s2", "point": [0.182952, 0.249978], "s1": [-1.500727, -9.1e-05], "s2": [1.500514, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "write", "frame": 17, "n": 18, "v": [1.500437, 1.14982]}
+{"scene": "T3_WiggleGroupS2", "ev": "frame", "frame": 17, "t": 1.7, "s1": [-1.500727, -9.1e-05], "s1_hash": "1707ac6e6fb32b2c", "s2": [1.500437, 1.14982], "s2_hash": "429b223b59dde0d9"}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 18, "kind": "scale", "sub": "s1", "point": [0.1834, 0.700079], "s1": [-1.5, 0.0], "s2": [1.500437, 1.14982]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 18, "kind": "rotate", "sub": "s1", "point": [0.183212, 0.699975], "s1": [-1.500291, -0.000121], "s2": [1.500437, 1.14982]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 18, "kind": "scale", "sub": "s2", "point": [0.18281, 0.24991], "s1": [-1.500308, -8.2e-05], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 18, "kind": "rotate", "sub": "s2", "point": [0.182999, 0.249975], "s1": [-1.500308, -8.2e-05], "s2": [1.500228, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "write", "frame": 18, "n": 19, "v": [1.50021, 1.199959]}
+{"scene": "T3_WiggleGroupS2", "ev": "frame", "frame": 18, "t": 1.8, "s1": [-1.500308, -8.2e-05], "s1_hash": "6509dfdcc6481f5e", "s2": [1.50021, 1.199959], "s2_hash": "23f14ffb98ed87c4"}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 19, "kind": "scale", "sub": "s1", "point": [0.183193, 0.72505], "s1": [-1.5, 0.0], "s2": [1.50021, 1.199959]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 19, "kind": "rotate", "sub": "s1", "point": [0.183126, 0.725012], "s1": [-1.500103, -4.4e-05], "s2": [1.50021, 1.199959]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 19, "kind": "scale", "sub": "s2", "point": [0.182944, 0.249964], "s1": [-1.500105, -3.9e-05], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 19, "kind": "rotate", "sub": "s2", "point": [0.183011, 0.249987], "s1": [-1.500105, -3.9e-05], "s2": [1.500081, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "write", "frame": 19, "n": 20, "v": [1.500078, 1.249994]}
+{"scene": "T3_WiggleGroupS2", "ev": "frame", "frame": 19, "t": 1.9, "s1": [-1.500105, -3.9e-05], "s1_hash": "5c64d60fa2d505d6", "s2": [1.500078, 1.249994], "s2_hash": "497358b68e978d3f"}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 20, "kind": "scale", "sub": "s1", "point": [0.183078, 0.750021], "s1": [-1.5, 0.0], "s2": [1.500078, 1.249994]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 20, "kind": "rotate", "sub": "s1", "point": [0.183078, 0.750021], "s1": [-1.5, 0.0], "s2": [1.500078, 1.249994]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 20, "kind": "scale", "sub": "s2", "point": [0.183013, 0.25], "s1": [-1.5, 0.0], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleGroupS2", "ev": "about", "frame": 20, "kind": "rotate", "sub": "s2", "point": [0.183013, 0.25], "s1": [-1.5, 0.0], "s2": [1.5, 0.25]}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 0, "kind": "scale", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 0, "kind": "rotate", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 0, "kind": "scale", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 0, "kind": "rotate", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "write", "frame": 0, "n": 1, "v": [-1.5, 0.05]}
+{"scene": "T3_WiggleOne", "ev": "frame", "frame": 0, "t": 0.0, "s1": [-1.5, 0.05], "s1_hash": "d8ae778c26d8cd33"}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 1, "kind": "scale", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 1, "kind": "rotate", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "write", "frame": 1, "n": 2, "v": [-1.5, 0.1]}
+{"scene": "T3_WiggleOne", "ev": "frame", "frame": 1, "t": 0.1, "s1": [-1.5, 0.1], "s1_hash": "cbdd769a3b83e5bc"}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 2, "kind": "scale", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 2, "kind": "rotate", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "write", "frame": 2, "n": 3, "v": [-1.5, 0.15]}
+{"scene": "T3_WiggleOne", "ev": "frame", "frame": 2, "t": 0.2, "s1": [-1.5, 0.15], "s1_hash": "b7deda123f4c2594"}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 3, "kind": "scale", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 3, "kind": "rotate", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "write", "frame": 3, "n": 4, "v": [-1.5, 0.2]}
+{"scene": "T3_WiggleOne", "ev": "frame", "frame": 3, "t": 0.3, "s1": [-1.5, 0.2], "s1_hash": "d3ca95635c03898a"}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 4, "kind": "scale", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 4, "kind": "rotate", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "write", "frame": 4, "n": 5, "v": [-1.5, 0.25]}
+{"scene": "T3_WiggleOne", "ev": "frame", "frame": 4, "t": 0.4, "s1": [-1.5, 0.25], "s1_hash": "8afe9091fa718343"}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 5, "kind": "scale", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 5, "kind": "rotate", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "write", "frame": 5, "n": 6, "v": [-1.5, 0.3]}
+{"scene": "T3_WiggleOne", "ev": "frame", "frame": 5, "t": 0.5, "s1": [-1.5, 0.3], "s1_hash": "fdbda25a756e575a"}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 6, "kind": "scale", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 6, "kind": "rotate", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "write", "frame": 6, "n": 7, "v": [-1.5, 0.35]}
+{"scene": "T3_WiggleOne", "ev": "frame", "frame": 6, "t": 0.6, "s1": [-1.5, 0.35], "s1_hash": "a94598e5f64f4fec"}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 7, "kind": "scale", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 7, "kind": "rotate", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "write", "frame": 7, "n": 8, "v": [-1.5, 0.4]}
+{"scene": "T3_WiggleOne", "ev": "frame", "frame": 7, "t": 0.7, "s1": [-1.5, 0.4], "s1_hash": "c2ac9fc07203803e"}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 8, "kind": "scale", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 8, "kind": "rotate", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "write", "frame": 8, "n": 9, "v": [-1.5, 0.45]}
+{"scene": "T3_WiggleOne", "ev": "frame", "frame": 8, "t": 0.8, "s1": [-1.5, 0.45], "s1_hash": "afa5434a94abb76f"}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 9, "kind": "scale", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 9, "kind": "rotate", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "write", "frame": 9, "n": 10, "v": [-1.5, 0.5]}
+{"scene": "T3_WiggleOne", "ev": "frame", "frame": 9, "t": 0.9, "s1": [-1.5, 0.5], "s1_hash": "183f467fa5ed2a44"}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 10, "kind": "scale", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 10, "kind": "rotate", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "write", "frame": 10, "n": 11, "v": [-1.5, 0.55]}
+{"scene": "T3_WiggleOne", "ev": "frame", "frame": 10, "t": 1.0, "s1": [-1.5, 0.55], "s1_hash": "68e17d61075a80d4"}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 11, "kind": "scale", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 11, "kind": "rotate", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "write", "frame": 11, "n": 12, "v": [-1.5, 0.6]}
+{"scene": "T3_WiggleOne", "ev": "frame", "frame": 11, "t": 1.1, "s1": [-1.5, 0.6], "s1_hash": "29f49cfa2ecd4832"}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 12, "kind": "scale", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 12, "kind": "rotate", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "write", "frame": 12, "n": 13, "v": [-1.5, 0.65]}
+{"scene": "T3_WiggleOne", "ev": "frame", "frame": 12, "t": 1.2, "s1": [-1.5, 0.65], "s1_hash": "96a33ba8d696e3c1"}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 13, "kind": "scale", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 13, "kind": "rotate", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "write", "frame": 13, "n": 14, "v": [-1.5, 0.7]}
+{"scene": "T3_WiggleOne", "ev": "frame", "frame": 13, "t": 1.3, "s1": [-1.5, 0.7], "s1_hash": "64742b7e9ce28670"}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 14, "kind": "scale", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 14, "kind": "rotate", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "write", "frame": 14, "n": 15, "v": [-1.5, 0.75]}
+{"scene": "T3_WiggleOne", "ev": "frame", "frame": 14, "t": 1.4, "s1": [-1.5, 0.75], "s1_hash": "c140b6ee71d640b1"}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 15, "kind": "scale", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 15, "kind": "rotate", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "write", "frame": 15, "n": 16, "v": [-1.5, 0.8]}
+{"scene": "T3_WiggleOne", "ev": "frame", "frame": 15, "t": 1.5, "s1": [-1.5, 0.8], "s1_hash": "ef159fd5ea0cb324"}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 16, "kind": "scale", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 16, "kind": "rotate", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "write", "frame": 16, "n": 17, "v": [-1.5, 0.85]}
+{"scene": "T3_WiggleOne", "ev": "frame", "frame": 16, "t": 1.6, "s1": [-1.5, 0.85], "s1_hash": "ef554a456c2cbbd5"}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 17, "kind": "scale", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 17, "kind": "rotate", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "write", "frame": 17, "n": 18, "v": [-1.5, 0.9]}
+{"scene": "T3_WiggleOne", "ev": "frame", "frame": 17, "t": 1.7, "s1": [-1.5, 0.9], "s1_hash": "8856a276dfb4e93e"}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 18, "kind": "scale", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 18, "kind": "rotate", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "write", "frame": 18, "n": 19, "v": [-1.5, 0.95]}
+{"scene": "T3_WiggleOne", "ev": "frame", "frame": 18, "t": 1.8, "s1": [-1.5, 0.95], "s1_hash": "2bf169b6fc8a161f"}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 19, "kind": "scale", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 19, "kind": "rotate", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "write", "frame": 19, "n": 20, "v": [-1.5, 1.0]}
+{"scene": "T3_WiggleOne", "ev": "frame", "frame": 19, "t": 1.9, "s1": [-1.5, 1.0], "s1_hash": "14639133f9cb8868"}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 20, "kind": "scale", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T3_WiggleOne", "ev": "about", "frame": 20, "kind": "rotate", "sub": "s1", "point": [-1.5, 0.0], "s1": [-1.5, 0.0], "s2": null}
+{"scene": "T4_AnimateZ", "ev": "write", "frame": 0, "n": 1, "v": 5}
+{"scene": "T4_AnimateZ", "ev": "frame", "frame": 0, "t": 0.0, "z": 5, "tag": null, "x": 0.0, "hash": "e54f4e3c79216780"}
+{"scene": "T4_AnimateZ", "ev": "write", "frame": 1, "n": 2, "v": 5}
+{"scene": "T4_AnimateZ", "ev": "frame", "frame": 1, "t": 0.1, "z": 5, "tag": null, "x": 0.03434, "hash": "057e1e7f76a49f6e"}
+{"scene": "T4_AnimateZ", "ev": "write", "frame": 2, "n": 3, "v": 5}
+{"scene": "T4_AnimateZ", "ev": "frame", "frame": 2, "t": 0.2, "z": 5, "tag": null, "x": 0.123857, "hash": "48d7d1822624671b"}
+{"scene": "T4_AnimateZ", "ev": "write", "frame": 3, "n": 4, "v": 5}
+{"scene": "T4_AnimateZ", "ev": "frame", "frame": 3, "t": 0.3, "z": 5, "tag": null, "x": 0.34211, "hash": "a255a3d78145e512"}
+{"scene": "T4_AnimateZ", "ev": "write", "frame": 4, "n": 5, "v": 5}
+{"scene": "T4_AnimateZ", "ev": "frame", "frame": 4, "t": 0.4, "z": 5, "tag": null, "x": 0.79742, "hash": "2f78067e827c9442"}
+{"scene": "T4_AnimateZ", "ev": "write", "frame": 5, "n": 6, "v": 5}
+{"scene": "T4_AnimateZ", "ev": "frame", "frame": 5, "t": 0.5, "z": 5, "tag": null, "x": 1.5, "hash": "6f312da54fd7c990"}
+{"scene": "T4_AnimateZ", "ev": "write", "frame": 6, "n": 7, "v": 5}
+{"scene": "T4_AnimateZ", "ev": "frame", "frame": 6, "t": 0.6, "z": 5, "tag": null, "x": 2.20258, "hash": "7f663a1878f31222"}
+{"scene": "T4_AnimateZ", "ev": "write", "frame": 7, "n": 8, "v": 5}
+{"scene": "T4_AnimateZ", "ev": "frame", "frame": 7, "t": 0.7, "z": 5, "tag": null, "x": 2.65789, "hash": "2aca841664581445"}
+{"scene": "T4_AnimateZ", "ev": "write", "frame": 8, "n": 9, "v": 5}
+{"scene": "T4_AnimateZ", "ev": "frame", "frame": 8, "t": 0.8, "z": 5, "tag": null, "x": 2.876143, "hash": "e8470b1fb80e93d5"}
+{"scene": "T4_AnimateZ", "ev": "write", "frame": 9, "n": 10, "v": 5}
+{"scene": "T4_AnimateZ", "ev": "frame", "frame": 9, "t": 0.9, "z": 5, "tag": null, "x": 2.96566, "hash": "38d9ea21fe5fc39a"}
+{"scene": "T4_AnimateZ", "ev": "finish", "frame": 10, "at": "before replay", "z": 5, "tag": null, "x": 2.96566, "hash": "38d9ea21fe5fc39a"}
+{"scene": "T4_AnimateZ", "ev": "finish", "frame": 10, "at": "interpolate(1) call, after replay", "z": 2, "tag": null, "x": 5.96566, "hash": "7fae60839a8bf841"}
+{"scene": "T4_AnimateZ", "ev": "finish", "frame": 10, "at": "after", "z": 2, "tag": null, "x": 3.0, "hash": "a31fbf5a7a4cdb93"}
+{"scene": "T4_AnimateZ", "ev": "post", "frame": 10, "z": 2, "tag": null, "x": 3.0, "hash": "a31fbf5a7a4cdb93"}
+{"scene": "T4_AnimateAttr", "ev": "write", "frame": 0, "n": 1, "v": "W1"}
+{"scene": "T4_AnimateAttr", "ev": "frame", "frame": 0, "t": 0.0, "z": 0, "tag": "W1", "x": 0.0, "hash": "e54f4e3c79216780"}
+{"scene": "T4_AnimateAttr", "ev": "write", "frame": 1, "n": 2, "v": "W2"}
+{"scene": "T4_AnimateAttr", "ev": "frame", "frame": 1, "t": 0.1, "z": 0, "tag": "W2", "x": 0.03434, "hash": "057e1e7f76a49f6e"}
+{"scene": "T4_AnimateAttr", "ev": "write", "frame": 2, "n": 3, "v": "W3"}
+{"scene": "T4_AnimateAttr", "ev": "frame", "frame": 2, "t": 0.2, "z": 0, "tag": "W3", "x": 0.123857, "hash": "48d7d1822624671b"}
+{"scene": "T4_AnimateAttr", "ev": "write", "frame": 3, "n": 4, "v": "W4"}
+{"scene": "T4_AnimateAttr", "ev": "frame", "frame": 3, "t": 0.3, "z": 0, "tag": "W4", "x": 0.34211, "hash": "a255a3d78145e512"}
+{"scene": "T4_AnimateAttr", "ev": "write", "frame": 4, "n": 5, "v": "W5"}
+{"scene": "T4_AnimateAttr", "ev": "frame", "frame": 4, "t": 0.4, "z": 0, "tag": "W5", "x": 0.79742, "hash": "2f78067e827c9442"}
+{"scene": "T4_AnimateAttr", "ev": "write", "frame": 5, "n": 6, "v": "W6"}
+{"scene": "T4_AnimateAttr", "ev": "frame", "frame": 5, "t": 0.5, "z": 0, "tag": "W6", "x": 1.5, "hash": "6f312da54fd7c990"}
+{"scene": "T4_AnimateAttr", "ev": "write", "frame": 6, "n": 7, "v": "W7"}
+{"scene": "T4_AnimateAttr", "ev": "frame", "frame": 6, "t": 0.6, "z": 0, "tag": "W7", "x": 2.20258, "hash": "7f663a1878f31222"}
+{"scene": "T4_AnimateAttr", "ev": "write", "frame": 7, "n": 8, "v": "W8"}
+{"scene": "T4_AnimateAttr", "ev": "frame", "frame": 7, "t": 0.7, "z": 0, "tag": "W8", "x": 2.65789, "hash": "2aca841664581445"}
+{"scene": "T4_AnimateAttr", "ev": "write", "frame": 8, "n": 9, "v": "W9"}
+{"scene": "T4_AnimateAttr", "ev": "frame", "frame": 8, "t": 0.8, "z": 0, "tag": "W9", "x": 2.876143, "hash": "e8470b1fb80e93d5"}
+{"scene": "T4_AnimateAttr", "ev": "write", "frame": 9, "n": 10, "v": "W10"}
+{"scene": "T4_AnimateAttr", "ev": "frame", "frame": 9, "t": 0.9, "z": 0, "tag": "W10", "x": 2.96566, "hash": "38d9ea21fe5fc39a"}
+{"scene": "T4_AnimateAttr", "ev": "finish", "frame": 10, "at": "before replay", "z": 0, "tag": "W10", "x": 2.96566, "hash": "38d9ea21fe5fc39a"}
+{"scene": "T4_AnimateAttr", "ev": "finish", "frame": 10, "at": "interpolate(1) call, after replay", "z": 0, "tag": "M", "x": 5.96566, "hash": "7fae60839a8bf841"}
+{"scene": "T4_AnimateAttr", "ev": "finish", "frame": 10, "at": "after", "z": 0, "tag": "M", "x": 3.0, "hash": "a31fbf5a7a4cdb93"}
+{"scene": "T4_AnimateAttr", "ev": "post", "frame": 10, "z": 0, "tag": "M", "x": 3.0, "hash": "a31fbf5a7a4cdb93"}

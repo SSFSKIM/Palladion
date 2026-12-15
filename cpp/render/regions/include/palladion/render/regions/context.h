@@ -1,0 +1,55 @@
+// N4's per-frame inputs. Only the factory constructing a frame needs to link
+// the composite implementation; readers depend on pld_render_context alone.
+#pragma once
+#include <functional>
+#include <memory>
+#include <span>
+#include <stdexcept>
+#include <utility>
+
+#include "palladion/render/regions/composite.h"
+
+namespace palladion::render {
+namespace overlay2d { struct FrameData; }
+namespace exprnodes { struct FrameData; }
+namespace view3d { struct FrameData; }
+
+namespace regions {
+
+// The opened package must stay pinned while the function or its result is
+// used. A description built by the scene worker already pins its package.
+using ResourceFn = std::function<std::span<const std::uint8_t>(const ir::Hash&)>;
+
+// Each producer defines its own prepared state. An absent node needs none.
+// No recording addresses or borrowed worker scratch live in a frame.
+struct Producers {
+  std::shared_ptr<const overlay2d::FrameData> overlay;
+  std::shared_ptr<const exprnodes::FrameData> expressions;
+  std::shared_ptr<const view3d::FrameData> view;
+};
+
+class FrameContext final : public CompositeFrame {
+ public:
+  FrameContext(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s,
+               ResourceFn lookup = {}, Producers data = {}, const Footprint& bounds = {}, bool restrict = false)
+      : CompositeFrame(d ? *d : throw std::invalid_argument("missing frame description"), s, bounds, restrict),
+        description(std::move(d)), settings(s), resources(std::move(lookup)), producers(std::move(data)) {}
+
+  // Pass this base pointer for both InstanceContext::frame and frame_at.
+  // The loop retains each owner through final completion, including retries.
+  const CompositeFrame* context() const { return this; }
+
+  static const FrameContext& from(const void* frame) {
+    const auto* f = dynamic_cast<const FrameContext*>(static_cast<const CompositeFrame*>(frame));
+    if (!f) throw std::invalid_argument("producer requires the shared frame context");
+    return *f;
+  }
+
+  const std::shared_ptr<const scene::FrameDescription> description;
+  const schema::PresetSettingsT settings;
+  const ResourceFn resources;
+  const Producers producers;
+};
+
+}  // namespace regions
+}  // namespace palladion::render

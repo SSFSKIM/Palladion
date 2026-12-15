@@ -161,6 +161,10 @@ struct NodeKind {
   Reuse reuse = Reuse::Frame;
   /// Its kernels draw random numbers, seeded from the node's hash and a sample index; no node is given a frame index.
   bool stochastic = false;
+  /// An output kind (stage 7, an output encode, reading the picture alone) whose product is the frame cache's stored
+  /// layout, RGBA8 sRGB-encoded: a cache write roots a node of such a kind (`roots`, graph.h). Types alone cannot tell
+  /// it from another output kind of the same type.
+  bool frame_cache = false;
 
   /// The index of the port or parameter named `name`, or none.
   std::optional<std::size_t> port(std::string_view name) const;
