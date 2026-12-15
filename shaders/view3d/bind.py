@@ -69,6 +69,14 @@ import palladion.gpu.bump;
 
         emit(f"view_requested_{name}", "#define VIEW_REQUESTED_LINKS\n" + text)
 
+    def capture(name, text):
+        entries = text[text.index("// Per light count"):text.index("T1_BUILD(, kLightsDynamic)")]
+        entries = entries.replace("buildNode<NL>", "retain")
+        emit(name, '#include "tier1_geometry.slang"\n' + (here / "retain.slang").read_text() +
+             entries + "T1_BUILD(, kLightsDynamic)\n")
+
+    capture("view_retain_metal", build)
+    emit("view_relight", (here / "relight.slang").read_text())
     variants("build_metal", build)
     variants("card_build_metal", cards)
     mesh_gate = build.index('    [shader("fragment")] void fsBuildGated')
@@ -76,6 +84,7 @@ import palladion.gpu.bump;
     cards = cards[:cards.index("// Metal: the node")]
     if "SV_SampleIndex" in build or "SV_SampleIndex" in cards:
         raise ValueError("sample-rate entry in a VulkanCore module")
+    capture("view_retain", build)
     variants("build", build)
     variants("card_build", cards)
 

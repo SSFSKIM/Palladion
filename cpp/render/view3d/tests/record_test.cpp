@@ -11,7 +11,7 @@
 
 #include "palladion/gpu/trace.h"
 #include "pressure_graph.h"
-#include "relight.h"
+#include "relight_run.h"
 #include "forecast.h"
 #include "cold.h"
 #include "../src/pool_bounds.h"
@@ -1349,5 +1349,42 @@ TEST(Relight, FrameAndVisibilityHaveIndependentProductKeys) {
   ASSERT_NE(right, b.graph->nodes().end());
   EXPECT_EQ(left->hash, right->hash);
   EXPECT_EQ(left->type.structure, Structure::Records);
+}
+}  // namespace palladion::render::view3d
+
+namespace palladion::render::view3d {
+TEST(Relight, LightingChangesRecordNoDrawsOnBothWorkloads) {
+  for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+    auto trace = gpu::trace::TraceDevice::create(cls);
+    relight::Session session(trace->device(), trace.get());
+    ASSERT_NO_FATAL_FAILURE(session.open());
+    ASSERT_NO_FATAL_FAILURE(relight::exercise(session));
+    EXPECT_EQ(trace->lifetimeViolations(), 0u);
+  }
+}
+
+TEST(Relight, OnlyACompletedCaptureCanServeAnEdit) {
+  using graph::Answer;
+  const auto shot = testing::pressure(320, 180, 2, 1);
+  const ResourceFn resource = [&](const ir::Hash&) -> std::span<const std::uint8_t> { return shot.mesh; };
+  for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+    auto trace = gpu::trace::TraceDevice::create(cls);
+    relight::Session session(trace->device(), trace.get());
+    ASSERT_NO_FATAL_FAILURE(session.open());
+    for (int edit : {0, 1, 2, 3}) {
+      scene::DescriptionBuilder b;
+      b.view(*shot.frame->view);
+      b.environment({float(edit), 1, 1});
+      for (auto d : shot.frame->scene3->draws) {
+        if (edit >= 2) d.model[0][12] += .25f;
+        d.domain = schema::RadiometricDomain::SceneReferred;
+        b.draw3(d);
+      }
+      b.overlay_step({});
+      relight::Image image;
+      ASSERT_NO_FATAL_FAILURE(session.render(b.finish(), resource, edit % 2 ? Answer::Read : Answer::Publish, image));
+    }
+    EXPECT_EQ(trace->lifetimeViolations(), 0u);
+  }
 }
 }  // namespace palladion::render::view3d

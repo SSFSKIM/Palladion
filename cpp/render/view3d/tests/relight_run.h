@@ -1,0 +1,272 @@
+#pragma once
+#include <gtest/gtest.h>
+#include <cstring>
+#include <iostream>
+#include "pressure_graph.h"
+#include "palladion/perf/w3d.h"
+#include "relight.h"
+#include "store.h"
+#include "palladion/gpu/trace.h"
+#include "palladion/graph/forms.h"
+#include "palladion/render/regions/composite.h"
+#include "palladion/render/regions/counters.h"
+
+namespace palladion::render::view3d::relight {
+using namespace graph;
+using U = std::uint32_t;
+constexpr U width = 320, height = 180;
+struct Image {
+  regions::ProducerCounts work;
+  std::vector<U> linear, ids;
+  std::vector<std::uint8_t> packed;
+  std::array<U, 26> report{};
+  std::uint64_t peak_frame_charge = 0, retained_bytes = 0;
+  U captured = 0;
+};
+
+// One open device session. The store can answer Read only for a completed
+// capture. Never publish the picture itself or use a previous ID plane.
+struct Session {
+  gpu::Device& device;
+  gpu::trace::TraceDevice* trace;
+  TestStore meshes;
+  LocalResolver resolver;
+  std::shared_ptr<const RegistrySnapshot> registry;
+  std::shared_ptr<const Pipelines> pipelines;
+  std::string output;
+
+  Session(gpu::Device& d, gpu::trace::TraceDevice* t)
+      : device(d), trace(t), meshes(d), resolver(d, d.derivedBudget()) {
+    resolver.policy = [](const ProductRequest& req) {
+      return req.label.starts_with("trial.mesh_visibility@") ? Answer::Publish : Answer::Keep;
+    };
+  }
+
+  void open(const std::function<void(Registry&)>& sink = {}) {
+    Registry r;
+    register_today_kinds(r);
+    register_engine_forms(r);
+    register_graph_tuning(r);
+    register_view3d(r);
+    regions::register_composite(r);
+    install(r);
+    if (sink) sink(r);
+    registry = r.freeze();
+    std::string why;
+    pipelines = Pipelines::warm(*registry, device, nullptr, &why);
+    ASSERT_TRUE(pipelines) << why;
+  }
+
+  void render(std::shared_ptr<const scene::FrameDescription> desc, ResourceFn resources,
+              Answer expect, Image& image) {
+    const bool reuse = expect != Answer::Keep;
+    ASSERT_FALSE(scene::validate_description(*desc, 1).has_errors());
+    auto preset = builtin_preset("preview", *registry);
+    ASSERT_TRUE(preset);
+    auto& s = *preset->settings;
+    s.output_width = width;
+    s.output_height = height;
+    s.shutter_steps = 1;
+    s.samples_3d = 4;
+    s.view_transform = "AgX";
+    s.output_transform = "sRGB";
+    std::string why;
+    const auto cls = device.deviceClass();
+    auto resolved = resolve_preset(*preset, *registry, cls, device.facts(), &why);
+    ASSERT_TRUE(resolved) << why;
+    TodayRoots roots{{}, false, true};
+    if (!output.empty()) roots.outputs.insert(OutputKind::Rgba8);
+    auto built = reuse ? build(*desc, *registry, roots) : build_today(*desc, *registry, roots);
+    ASSERT_TRUE(built.graph) << built.errors.front().to_string();
+    auto canon = canonical(*built.graph);
+    auto plan = lower(canon.shape, *resolved, *registry);
+    ASSERT_TRUE(plan.plan) << plan.error;
+    LocalCapacityTable capacities;
+    const char* impl = view_implementation(cls, CountLinks::Granted);
+    const char* node = reuse ? kind : "engine.view3d";
+    capacities.learn({node, impl, "nodes", resolved->key}, hits);
+    capacities.learn({node, impl, "edges", resolved->key}, width * height);
+    capacities.learn({node, impl, "tail32", resolved->key}, 16384);
+    capacities.learn({node, impl, "tail128", resolved->key}, 2048);
+    capacities.learn({node, impl, "tail512", resolved->key}, 64);
+    capacities.learn({node, impl, "tail4096", resolved->key}, 8);
+    regions::Producers data;
+    regions::CounterScope charging(&image.work);
+    data.view = std::make_shared<const FrameData>(desc, s, resources, meshes);
+    regions::FrameContext frame(desc, s, resources, data);
+    InstanceContext ctx;
+    ctx.graph = &*built.graph;
+    ctx.canonical = &canon;
+    ctx.plan = plan.plan.get();
+    ctx.registry = registry;
+    ctx.preset = &*resolved;
+    ctx.resolver = &resolver;
+    ctx.device = &device;
+    ctx.capacities = &capacities;
+    ctx.frame = frame.context();
+    ctx.pipelines = pipelines;
+    auto made = instantiate(ctx);
+    ASSERT_TRUE(made.instance) << made.error;
+    auto& inst = *made.instance;
+    ASSERT_EQ(inst.units.size(), expect == Answer::Publish ? 2u : 1u);
+    std::shared_ptr<gpu::Product> kept;
+    for (U p = 0; p < inst.answers.size(); ++p) {
+      const auto& a = inst.answers[p];
+      if (plan.plan->products[p].form != form) continue;
+      ASSERT_TRUE(reuse && a.asked);
+      ASSERT_EQ(a.answer, expect);
+      kept = a.product;
+      ASSERT_TRUE(kept);
+      ASSERT_EQ(kept->components(), 2u);
+      image.retained_bytes = kept->component(0).bytes + kept->component(1).bytes;
+    }
+    ASSERT_EQ(bool(kept), reuse);
+    for (U ui = 0; ui < inst.units.size(); ++ui) {
+      const Unit& u = inst.units[ui];
+      const bool producer = u.kind == Unit::Kind::Producer;
+      if (reuse && !producer) ASSERT_EQ(kept->state(), gpu::ProductState::Complete);
+      ASSERT_EQ(u.judged.size(), 1u);
+      const auto& j = u.judged.front();
+      auto a = device.admit(device.frameBudget(), u.reservation);
+      ASSERT_TRUE(a.frame) << a.what;
+      image.peak_frame_charge = std::max(image.peak_frame_charge, a.frame->reserved());
+      ASSERT_TRUE(prepare(inst, ui, *a.frame, ctx, &why)) << why;
+      auto rec = device.record(a.frame, u.graph, u.bindings, u.labels);
+      ASSERT_TRUE(record(inst, ui, *rec, device, ctx, &why)) << why;
+      if (trace) {
+        const U header[26] = {0, producer ? 11 * hits : 8 * hits, 0, 0, 0, 16};
+        auto bytes = trace->bytes(*rec, j.readbacks.front());
+        ASSERT_EQ(bytes.size(), producer ? 16u : sizeof header);
+        std::memcpy(bytes.data(), header, bytes.size());
+      }
+      bool judged = false;
+      rec->onSegment([&](gpu::SegmentEvent& event) {
+        if (event.completion().outcome != gpu::Outcome::Completed) return;
+        const U k = event.segment();
+        if (k == j.segment) {
+          auto v = judge(inst, ui, k, *rec);
+          if (v.retry || v.reject) {
+            event.reject("probe overflow");
+            return;
+          }
+          const auto b = rec->readback(j.readbacks.front());
+          if (b.size() != (producer ? 16 : sizeof image.report)) return;
+          if (producer) {
+            gpu::BumpCounterWords header;
+            std::memcpy(&header, b.data(), sizeof header);
+            image.captured = header.used / 11;
+          } else {
+            std::memcpy(image.report.data(), b.data(), b.size());
+          }
+          judged = true;
+        }
+        if (producer) return;
+        constexpr U pixels = width * height;
+        for (U i = 0; i < u.slots.size(); ++i) {
+          const auto& slot = u.slots[i];
+          if (slot.role != SlotSite::Role::Product || slot.last_segment != std::int32_t(k)) continue;
+          auto& layout = plan.plan->products[slot.index].form;
+          if (layout != regions::kPicking && layout != output) continue;
+          auto bytes = rec->readback(i);
+          if (layout == regions::kPicking && bytes.size() == pixels * 4) {
+            image.ids.resize(pixels);
+            std::memcpy(image.ids.data(), bytes.data(), bytes.size());
+          } else if (layout == output && bytes.size() == pixels * 20) {
+            image.packed.resize(pixels * 4);
+            image.linear.resize(pixels * 4);
+            std::memcpy(image.packed.data(), bytes.data(), pixels * 4);
+            std::memcpy(image.linear.data(), bytes.data() + pixels * 4, pixels * 16);
+          }
+        }
+      });
+      std::vector<gpu::SegmentRef> refs;
+      for (U k = 0; k < u.graph.segments.size(); ++k) refs.push_back({rec, k});
+      auto serial = device.submit(refs);
+      ASSERT_NE(serial, 0u) << rec->refusal();
+      if (trace) trace->completeAll();
+      const auto done = device.wait(serial);
+      a.frame->release();
+      ASSERT_EQ(done.outcome, gpu::Outcome::Completed) << done.what;
+      ASSERT_TRUE(judged);
+    }
+    ASSERT_EQ(image.ids.size(), width * height);
+    if (!output.empty()) ASSERT_EQ(image.linear.size(), width * height * 4);
+    ASSERT_EQ(image.work.view_draws, expect == Answer::Read ? 0u : desc->scene3->draws.size());
+    ASSERT_EQ(device.errorCount(), 0u);
+  }
+};
+// Two independent workloads: the meshes from W-3D (turn the opaque
+// meshes translucent too), and a small but deep stack with shuffled depth.
+inline void edits(Session& session, const scene::FrameDescription& base, const ResourceFn& resource, bool deep) {
+  U captured = 0;
+  Image previous;
+  for (U edit = 0; edit < 6; ++edit) {
+    SCOPED_TRACE(edit);
+    auto view = *base.view;
+    view.steps.resize(1);
+    scene::DescriptionBuilder b;
+    if (edit == 5) view.steps[0].view_from_world[12] += .5f;
+    b.view(view);
+    const scene::Vec3 direction = edit < 3 ? scene::Vec3{0, 0, 1} : scene::Vec3{.6f, 0, .8f};
+    b.light({direction, {1, .4f, .25f}, edit ? 7.25f : .25f});
+    if (edit >= 3) b.light({{0, .8f, .6f}, {.3f, .5f, 1}, 3});
+    b.environment({.1f, edit >= 2 ? .85f : .1f, .1f});
+    for (auto draw : base.scene3->draws) {
+      draw.model.resize(1);
+      draw.domain = schema::RadiometricDomain::SceneReferred;
+      if (!draw.translucent) draw.material.base_color[3] = .625f;
+      draw.translucent = true;
+      if (deep) draw.material.roughness = .65f;
+      // Edit four changes ONLY the current entity mapping.
+      if (edit >= 4) draw.entity += 500;
+      b.draw3(draw);
+    }
+    b.overlay_step({});
+    auto desc = b.finish();
+    Image fresh, next;
+    const bool cold = !edit || edit == 5;
+    ASSERT_NO_FATAL_FAILURE(session.render(desc, resource, Answer::Keep, fresh));
+    ASSERT_NO_FATAL_FAILURE(session.render(desc, resource, cold ? Answer::Publish : Answer::Read, next));
+    ASSERT_EQ(next.work.view_triangles, cold ? fresh.work.view_triangles : 0u);
+    ASSERT_GT(fresh.work.view_triangles, 0u);
+    if (cold) captured = next.captured;
+    if (!session.trace) {
+      ASSERT_GT(captured, 0u);
+      ASSERT_EQ(fresh.report[0], 8 * captured);
+      ASSERT_EQ(next.report, fresh.report);
+      ASSERT_EQ(next.linear, fresh.linear);
+      ASSERT_EQ(next.packed, fresh.packed);
+      ASSERT_EQ(next.ids, fresh.ids);
+      ASSERT_TRUE(std::ranges::any_of(next.ids, [](U x) { return x != 0; }));
+      if (deep) ASSERT_EQ(next.report[8], 64u);
+      if (edit >= 1 && edit <= 3) ASSERT_NE(next.packed, previous.packed);
+      if (edit == 4) {
+        ASSERT_EQ(next.linear, previous.linear);
+        for (size_t k = 0; k < next.ids.size(); ++k)
+          ASSERT_EQ(next.ids[k], previous.ids[k] ? previous.ids[k] + 500 : 0);
+      }
+      if (edit == 5) ASSERT_NE(next.packed, previous.packed);
+    }
+    std::cout << "relight " << (deep ? "stack" : "meshes") << " edit=" << edit << " publish=" << cold
+              << " fresh_triangles=" << fresh.work.view_triangles << " triangles=" << next.work.view_triangles
+              << " draws=" << next.work.view_draws << " capture_records=" << captured
+              << " retained_payload=" << next.retained_bytes << " fresh_charge=" << fresh.peak_frame_charge
+              << " frame_charge=" << next.peak_frame_charge << " trace=" << bool(session.trace) << "\n";
+    previous = std::move(next);
+  }
+  // The camera edit must miss even while the old result is still present.
+  session.resolver.forget();
+}
+
+inline void exercise(Session& session) {
+  const perf::w3d::Workload w;
+  ir::Diagnostics diag;
+  auto frame = scene::describe_snapshot(w.snapshot(0), diag);
+  ASSERT_TRUE(frame);
+  const ResourceFn lookup = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return w.resources().at(h); };
+  ASSERT_NO_FATAL_FAILURE(edits(session, *frame, lookup, false));
+  auto shot = testing::deep_colour(width, height);
+  const ResourceFn sheet = [&](const ir::Hash&) -> std::span<const std::uint8_t> { return shot.mesh; };
+  ASSERT_NO_FATAL_FAILURE(edits(session, *shot.frame, sheet, true));
+}
+}  // namespace palladion::render::view3d::relight

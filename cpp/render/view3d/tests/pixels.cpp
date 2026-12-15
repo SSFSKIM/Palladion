@@ -19,6 +19,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
 #include "pressure_graph.h"
+#include "relight_run.h"
 #include "forecast.h"
 #include "cold.h"
 #include "../src/pool_bounds.h"
@@ -1507,6 +1508,19 @@ TEST(ViewTiming, RecycledViews) {
   ASSERT_NO_FATAL_FAILURE(run_cycles(*d, nullptr, true));
   EXPECT_TRUE(tk::noErrors(*d));
 }
+
+void check_relight(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  relight::Session session(d, trace);
+  session.output = output;
+  // Only the encode callback is installed; it reads neither a snapshot nor a reference overlay.
+  const scene::FrameDescription unused{};
+  const Overlay empty;
+  ASSERT_NO_FATAL_FAILURE(session.open([&](Registry& r) { fixture(r, unused, empty, false); }));
+  ASSERT_NO_FATAL_FAILURE(relight::exercise(session));
+  if (!trace) std::cout << "relight: linear, packed, current picks and pool reports exact " << tk::validationTag(d) << "\n";
+}
+TEST(ViewControlTrace, RelightEdits) { traced(check_relight); }
+TEST(ViewControl, RelightEdits) { validated(check_relight); }
 
 TEST(ViewControlTrace, RecycledViews) { traced(check_cycles); }
 TEST(ViewControl, RecycledViews) { validated(check_cycles, true); }
