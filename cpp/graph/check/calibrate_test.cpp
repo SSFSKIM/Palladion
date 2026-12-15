@@ -260,11 +260,12 @@ TEST(Calibrate, CollinearColumnsAreRefused) {
   EXPECT_EQ(c.provenance, Cost::Provenance::Provisional);
   EXPECT_FALSE(term(c, "texels").fitted);
   EXPECT_NE(c.refusal.find("term 'texels' unfitted: its column is collinear with fixed, taps"), std::string::npos) << c.refusal;
-  // A column constant over the sweep (here 0 at every point) is indistinguishable from the bracket constant.
+  // A column constant over the sweep is indistinguishable from the bracket constant: here a positive run total of 36 at
+  // every point, spread as 36 / K over its K chunks (the growing shapes confirm B).
   std::vector<SweepPoint> idle = growing_sweep();
   for (SweepPoint& p : idle) {
-    p.columns.push_back({"idle", 0});
-    for (std::vector<std::uint64_t>& c : p.chunk_columns) c.push_back(0);
+    p.columns.push_back({"idle", 36});
+    for (std::vector<std::uint64_t>& c : p.chunk_columns) c.push_back(36 / p.chunks);
   }
   const CostCalibration constant = calibrate_cost(idle, spec({"fixed", "taps", "texels", "idle"}));
   EXPECT_NE(constant.refusal.find("term 'idle' unfitted: its column is constant over the sweep"), std::string::npos)
@@ -614,6 +615,35 @@ TEST(Calibrate, TheRatioTestTakesEveryPositiveEntry) {
       EXPECT_GE(e, t[j] * (1 - 1e-9)) << "M " << M << " row " << j;
     }
   }
+}
+
+// A growing sweep's per-dispatch count proportional to fixed: when (6, 18) enters with (10, 30) basic, an entry that is
+// exactly zero must not be taken for a positive one by rounding. Rows (fixed, count) in two passes, corrected targets
+// in ns; every row covered.
+TEST(Calibrate, ProportionalColumnsAreFitted) {
+  const std::vector<std::vector<double>> rows{{1, 1}, {4, 4}, {12, 12}, {10, 30}, {3, 3}, {6, 18}, {10, 70}};
+  const std::vector<double> ns{197, 788, 2364, 2482, 514, 1668, 5785};
+  std::vector<std::vector<double>> X;
+  std::vector<double> t;
+  for (int pass = 0; pass < 2; ++pass)
+    for (std::size_t j = 0; j < rows.size(); ++j) X.push_back(rows[j]), t.push_back(ns[j] * 1000);
+  const EnvelopeSolution c = envelope_lp(X, t);
+  ASSERT_EQ(c.status, EnvelopeSolution::Status::Fitted) << c.why;
+  for (std::size_t j = 0; j < X.size(); ++j) EXPECT_GE(X[j][0] * c.terms[0] + X[j][1] * c.terms[1], t[j] * (1 - 1e-9)) << "row " << j;
+  // Through calibrate_cost, with B confirmed by the growing shape (its first three rows) and an empty bracket of 6 us.
+  std::vector<SweepPoint> points;
+  for (std::uint32_t pass = 0; pass < 2; ++pass)
+    for (std::size_t j = 0; j < rows.size(); ++j) {
+      SweepPoint p = fixed_point(j < 3 ? "grow" : "other." + std::to_string(j), pass, std::uint32_t(rows[j][0]),
+                                 std::uint64_t(ns[j]) + 6'000, 6'000);
+      p.growing = j < 3;
+      p.columns.push_back({"count", std::uint64_t(rows[j][1])});
+      const std::uint64_t per = std::uint64_t(rows[j][1] / rows[j][0]);
+      for (std::vector<std::uint64_t>& cc : p.chunk_columns) cc.push_back(per);
+      points.push_back(p);
+    }
+  const CostCalibration fit = calibrate_cost(points, spec({"fixed", "count"}));
+  EXPECT_FALSE(fit.refused) << fit.refusal;
 }
 
 // A negative target is refused at the LP's boundary, named; calibrate_cost clamps a corrected target at 0 (a median
@@ -1039,6 +1069,119 @@ TEST(Calibrate, ANearCollinearSweepIsFitted) {
     sum += e, optimum += o;
   }
   EXPECT_NEAR(sum, optimum, optimum * 1e-6);
+}
+
+// ---- The program's reds from three rounds of a float simplex, each at its exact optimum ------------------------
+
+/// The summed estimate of the first `objective_rows` rows at the row `c`.
+double objective_at(const std::vector<std::vector<double>>& X, const std::vector<double>& c, std::size_t objective_rows) {
+  double sum = 0;
+  for (std::size_t j = 0; j < std::min(objective_rows, X.size()); ++j)
+    for (std::size_t i = 0; i < c.size(); ++i) sum += X[j][i] * c[i];
+  return sum;
+}
+
+// One objective row beside a 2^34 count on a column the objective does not charge: the optimum is 1, at (1, 0, 1) (and
+// at (0, 2^-26, 2), also optimal).
+TEST(Calibrate, OneObjectiveRowBesideA2To34Count) {
+  const std::vector<std::vector<double>> X{{1, 67108864.0, 0}, {0, 1, 17179869184.0}, {1, 0, 1}};
+  const std::vector<double> t{1, 1, 2};
+  const EnvelopeSolution c = envelope_lp(X, t, 1);
+  ASSERT_EQ(c.status, EnvelopeSolution::Status::Fitted) << c.why;
+  for (std::size_t j = 0; j < X.size(); ++j)
+    EXPECT_GE(X[j][0] * c.terms[0] + X[j][1] * c.terms[1] + X[j][2] * c.terms[2], t[j] * (1 - 1e-9)) << "row " << j;
+  EXPECT_NEAR(objective_at(X, c.terms, 1), 1.0, 1e-9);
+}
+
+// A 2^53 count on a zero-target row, one objective row: the optimum is 9/8, at (1, 1/8).
+TEST(Calibrate, A2To53CountOnAZeroTargetRow) {
+  const std::vector<std::vector<double>> X{{1, 1}, {1, 0}, {1, 8}, {0, 9007199254740992.0}};
+  const std::vector<double> t{0, 1, 2, 0};
+  const EnvelopeSolution c = envelope_lp(X, t, 1);
+  ASSERT_EQ(c.status, EnvelopeSolution::Status::Fitted) << c.why;
+  EXPECT_NEAR(c.terms[0], 1.0, 1e-9);
+  EXPECT_NEAR(c.terms[1], 0.125, 1e-9);
+}
+
+// The guard: generated growing sweeps in the filter plan's form and at its scales (calibrate_filter.h: chunks of 80 x 2
+// to 2560 x 16 at radius 1 to 4, K = 1, 4, 12, 36, 4K and 1440p rasters split K ways), every column proportional to
+// the fixed term along each growing shape, some shapes near-proportional (their last chunk a row short), and an
+// overlay-form family whose per-dispatch count is proportional to fixed; random true rows, each pass's work within
+// +-2%, each long point's within +-1%, the empty bracket 1 ns off B. Every sweep is Fitted: the program never refuses
+// one, and the final row covers every point (calibrate_cost checks it exactly).
+TEST(Calibrate, GeneratedProportionalSweepsAreAllFitted) {
+  std::mt19937 rng(20261215);
+  const auto uni = [&](double lo, double hi) { return std::uniform_real_distribution<double>(lo, hi)(rng); };
+  std::size_t sweeps = 0;
+  for (int trial = 0; trial < 48; ++trial) {
+    // The filter's form: fixed, unit, taps, texels; a tiny 80 x 2 growing shape for B, two or three longer ones.
+    Truth truth{{"fixed", std::round(uni(2e6, 1.2e7))}, {"taps", std::round(uni(10, 80))}, {"texels", std::round(uni(0, 400))}};
+    const double scales[2] = {uni(0.98, 1.02), uni(0.98, 1.02)};
+    const std::int64_t empty_off = trial % 2 ? 1 : -1;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> shapes{{80, 2}};
+    const std::pair<std::uint32_t, std::uint32_t> pool[] = {{1920, 16}, {2560, 8}, {640, 4}, {1280, 12}, {320, 6}};
+    for (int s = 0; s < 2 + trial % 2; ++s) shapes.push_back(pool[(trial + s) % 5]);
+    std::vector<SweepPoint> points;
+    for (std::uint32_t pass = 0; pass < 2; ++pass) {
+      std::mt19937 noise_rng(std::uint32_t(trial * 2 + pass));
+      for (std::uint32_t r : kRadii)
+        for (std::size_t s = 0; s < shapes.size(); ++s)
+          for (std::uint32_t k : kGrowK) {
+            const auto [w, h] = shapes[s];
+            std::vector<std::vector<std::uint64_t>> chunks(k, chunk_cols(w, h, r));
+            const bool near = s == 2 && k > 1;  // near-proportional: the last chunk a row short
+            if (near) chunks.back() = chunk_cols(w, h - 1, r);
+            SweepPoint p = make_point((near ? "near." : "grow.") + std::to_string(w) + "x" + std::to_string(h) + ".r" +
+                                          std::to_string(r),
+                                      !near, pass, chunks, truth, 1.0, std::uint64_t(std::int64_t(kB) + empty_off));
+            const double point = s == 0 ? 1.0 : 1.0 + std::uniform_real_distribution<double>(-0.01, 0.01)(noise_rng);
+            const std::uint64_t work = p.samples_ns[0] - kB;
+            p.samples_ns.assign(kTimingRepeats, std::uint64_t(std::llround(double(work) * scales[pass] * point)) + kB);
+            p.median_ps = median_of_ns(p.samples_ns);
+            if (near) p.chunk_units = 0;
+            points.push_back(p);
+          }
+      for (std::uint32_t r : kRadii)
+        for (std::uint32_t k : kSplitK)
+          for (const auto [w, h] : {std::pair<std::uint32_t, std::uint32_t>{2560, 1440}, {3840, 2160}}) {
+            SweepPoint p = split(w, h, r, k, pass, truth, std::uint64_t(std::int64_t(kB) + empty_off));
+            const std::uint64_t work = p.samples_ns[0] - kB;
+            p.samples_ns.assign(kTimingRepeats,
+                                std::uint64_t(std::llround(double(work) * scales[pass] *
+                                                           (1.0 + std::uniform_real_distribution<double>(-0.01, 0.01)(noise_rng)))) +
+                                    kB);
+            p.median_ps = median_of_ns(p.samples_ns);
+            points.push_back(p);
+          }
+    }
+    for (const auto& terms : {std::vector<std::string>{"fixed", "taps", "texels"}, std::vector<std::string>{"fixed", "taps"}}) {
+      const CostCalibration c = calibrate_cost(points, spec(terms));
+      ++sweeps;
+      EXPECT_FALSE(c.refused) << "trial " << trial << " (" << terms.size() << " terms): " << c.refusal;
+      if (c.refused) continue;
+      for (const SweepPoint& p : points)
+        EXPECT_GE(envelope_at(c, p), target_of(c, p)) << "trial " << trial << " " << p.shape << " K=" << p.chunks;
+    }
+    // The overlay's form: fixed and a per-dispatch depth, both charged per recorded dispatch, beside an area term; its
+    // growing shapes' depth proportional to fixed. Random contents and true rows, each pass's work within +-2%.
+    std::vector<SweepPoint> ov;
+    const OvChunk contents[3] = {{std::uint64_t(uni(8, 17)), std::uint64_t(uni(2, 10)), std::uint64_t(uni(1e4, 4e4))},
+                                 {std::uint64_t(uni(4, 9)), std::uint64_t(uni(1, 5)), std::uint64_t(uni(4e3, 2.5e4))},
+                                 {2, 1, 160}};
+    for (std::uint32_t pass = 0; pass < 2; ++pass)
+      for (int ci = 0; ci < 3; ++ci)
+        for (std::uint32_t K : kGrowK) {
+          SweepPoint p = ov_point("ov." + std::to_string(ci), pass, K, contents[ci], 1);
+          const std::uint64_t work = p.samples_ns[0] - kB;
+          p.samples_ns.assign(kTimingRepeats, std::uint64_t(std::llround(double(work) * scales[pass])) + kB);
+          p.median_ps = median_of_ns(p.samples_ns);
+          ov.push_back(p);
+        }
+    const CostCalibration o = calibrate_cost(ov, ov_spec());
+    ++sweeps;
+    EXPECT_FALSE(o.refused) << "trial " << trial << " (overlay form): " << o.refusal;
+  }
+  std::printf("generated proportional sweeps: %zu fitted\n", sweeps);
 }
 
 // ---- measure_point's metadata: the first judged execution's ----------------------------------------------------
