@@ -38,7 +38,10 @@ constexpr const char* kPassNames[] = {"expr.evaluate", "expr.fixup", "expr.flags
 // package's kernels by structure).
 enum Pipe : std::uint32_t { kFixup, kFlags, kDecide, kCopy, kEvaluate };
 
-Fragment plan(std::span<const NodeShape>, const PlanContext&) {
+struct Impl;
+const Coefficients& row_of(const Impl& im, const PlanContext& pc, Coefficients& table);
+
+Fragment plan(const PlanContext& pc, const Impl& im) {
   using enum gpu::Access;
   Fragment f;
   f.cpu = true;
@@ -57,6 +60,12 @@ Fragment plan(std::span<const NodeShape>, const PlanContext&) {
     p.uses = {{SlotRef::own(0), Read, gpu::kStageCompute}, {SlotRef::output(Port::Main), ReadWrite, gpu::kStageCompute}};
     f.passes.push_back(std::move(p));
   }
+  Coefficients table;
+  const Coefficients& row = row_of(im, pc, table);
+  for (int k = 0; k < 3; ++k) {
+    f.passes[k].cost = cost_of(Pass(k), row);
+    f.passes[k].cut = axis_of(Pass(k));
+  }
   return f;
 }
 
@@ -67,6 +76,13 @@ struct Impl {
   std::shared_ptr<const Package> package;  // Kernel: the package it was registered for
   std::map<ir::Hash, std::uint32_t> kernel_of;  // Kernel: structure -> its index among the evaluate pipelines
 };
+
+/// The pass costs' row: a test's fixture, else the table's for the class and evaluator.
+const Coefficients& row_of(const Impl& im, const PlanContext& pc, Coefficients& table) {
+  if (im.options.coefficients) return *im.options.coefficients;
+  table = coefficients(pc.device_class, im.evaluator);
+  return table;
+}
 
 const FrameData& frame_data(const regions::FrameContext& ctx) {
   if (!ctx.producers.expressions)
@@ -160,14 +176,7 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
     else if (input > limit) s.error = too_large("job record and leaves", input, limit);
     else if (aux > limit) s.error = too_large(im.evaluator == Evaluator::Tape ? "tape" : "constants", aux, limit);
     if (!s.error.empty()) return s;
-    const auto counts = counts_of(l, surface->operations);
-    for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
-      const CutPlan cp = cut(p, l, counts, im.options.cut, im.options.coefficients, im.options.bound_ps);
-      if (!cp.error.empty()) {
-        s.error = cp.error;
-        return s;
-      }
-    }
+    s.counts = counts_of(l, surface->operations);
     s.slots = {input, aux};
   } catch (const std::exception& e) {
     s.error = e.what();
@@ -217,9 +226,13 @@ void record(RecordContext& c, const Impl& im) {
   const std::uint32_t main_use = pass == Pass::Evaluate ? 2 : 1;
   if (c.uses[main_use].size() != 1) throw std::logic_error("engine.expr_surface: its product is one slot");
   const StreamsLayout l = streams_layout(v.u, v.v, v.leaf_steps);
-  std::string why;
-  const std::vector<Rect> rects = dispatches(pass, l, surface->operations, im.options, &why);
-  if (!why.empty()) throw std::logic_error("engine.expr_surface: a record of a pass its sizes refused: " + why);
+  // The chunk N3's lowering handed this pass (every pass declares a cut axis; uncut, the whole extent).
+  const std::uint64_t e = extent(pass, l);
+  const std::uint64_t begin = c.chunk.end ? c.chunk.begin : 0, end = c.chunk.end ? c.chunk.end : e;
+  if (end > e || begin >= end)
+    throw std::logic_error("engine.expr_surface: a chunk [" + std::to_string(begin) + ", " + std::to_string(end) +
+                           ") outside its pass's extent " + std::to_string(e));
+  const std::vector<Rect> rs = rects(pass, l, begin, end);
   gpu::PassEncoder* e = c.open();
   if (!e) return;
   ExprPush p;
@@ -234,7 +247,7 @@ void record(RecordContext& c, const Impl& im) {
   else
     main = c.pipelines[pass == Pass::Fixup ? kFixup : kFlags];
   gpu::Pipeline* seam = pass == Pass::Fixup ? c.pipelines[kDecide] : pass == Pass::Flags ? c.pipelines[kCopy] : nullptr;
-  for (const Rect& r : rects) {
+  for (const Rect& r : rs) {
     ExprPush q = p;
     q.sample_base = r.group * abi::kGroupSize;
     q.step_base = r.step;
@@ -267,7 +280,7 @@ Implementation make(const Impl& im, const char* id, const char* group,
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{m, expr::kKernelEntry, m->id});
   }
   auto shared = std::make_shared<const Impl>(im);
-  i.exec.plan = plan;
+  i.exec.plan = [shared](std::span<const NodeShape>, const PlanContext& pc) { return plan(pc, *shared); };
   i.exec.sizes = [shared](const SizeContext& c) { return sizes(c, *shared); };
   i.exec.outputs = outputs;
   i.exec.cpu = [shared](const CpuContext& c) { cpu(c, *shared); };
@@ -276,19 +289,6 @@ Implementation make(const Impl& im, const char* id, const char* group,
 }
 
 }  // namespace
-
-std::vector<Rect> dispatches(Pass pass, const StreamsLayout& l, std::uint64_t operations, const Options& o,
-                             std::string* error) {
-  std::vector<Rect> out;
-  const CutPlan cp = cut(pass, l, counts_of(l, operations), o.cut, o.coefficients, o.bound_ps);
-  if (!cp.error.empty()) {
-    if (error) *error = cp.error;
-    return {};
-  }
-  for (const bound::Chunk& ch : cp.chunks)
-    for (const Rect& r : rects(pass, l, ch.begin, ch.end)) out.push_back(r);
-  return out;
-}
 
 void register_tape(Registry& r, const Options& o) {
   ensure_streams_form(r);

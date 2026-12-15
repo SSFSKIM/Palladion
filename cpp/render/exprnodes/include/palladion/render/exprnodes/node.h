@@ -15,11 +15,13 @@
 // fix-up with the seam's decision and flags with the seam's copy (each reads `input` and reads and writes the product).
 // Sizes reads the node's values, the opened package's lowering and the frame's leaf block (FrameData) and sizes the
 // streams exactly; the CPU work packs the job record, the leaves and the auxiliary data, checking the leaves' hash; each
-// pass pushes the 56-byte block (kernels.h, ExprPush) per dispatch, a pass cut per cost.h.
+// pass pushes the 56-byte block (kernels.h, ExprPush) per dispatch. Each pass declares its cost and its cut axis (cost.h),
+// and N3's lowering cuts it under dispatch_ns; a chunk is recorded as the rectangles it covers (rects).
 #pragma once
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 
 #include "palladion/graph/registry.h"
 #include "palladion/render/exprnodes/cost.h"
@@ -37,11 +39,9 @@ inline constexpr char kKernelGroup[] = "kernel";
 
 /// How an implementation is registered. Production takes the defaults.
 struct Options {
-  /// D21's cut. The harness forces Cut::Finest until N3's lowering cuts (cost.h); Cut::Bound uses `coefficients` and
-  /// `bound_ps`.
-  Cut cut = Cut::None;
-  Coefficients coefficients;
-  std::uint64_t bound_ps = 0;
+  /// Test-only: a fixture row of coefficients in place of the table's (cost.h), for every class. With the tuning
+  /// `dispatch_ns`, it sets how N3's lowering cuts the passes (finest_fixture forces the finest chunk).
+  std::optional<Coefficients> coefficients;
   /// Test-only: the interpreter's and the seam's modules in place of the generated ones (the negative controls), with
   /// the same entries. Null: the production modules.
   std::shared_ptr<const gpu::ShaderModule> interp, seam;
@@ -65,10 +65,5 @@ std::size_t add_kernel_evaluator(graph::Registry& r, std::shared_ptr<const Packa
 /// The line on both classes for engine.expr_surface: the group of `e`. The composer's (the preset's `expr_evaluator`
 /// mapping is N3's); a test's harness sets it per test.
 void prefer(graph::Registry& r, Evaluator e);
-
-/// The dispatches `record` makes for one pass of a node of `layout` whose lowering runs `operations` operations a
-/// sample, in order, under `options`' cut; empty with `error` set when the cut refuses.
-std::vector<Rect> dispatches(Pass pass, const StreamsLayout& layout, std::uint64_t operations, const Options& options,
-                             std::string* error = nullptr);
 
 }  // namespace palladion::render::exprnodes

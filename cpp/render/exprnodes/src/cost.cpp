@@ -4,20 +4,6 @@
 
 namespace palladion::render::exprnodes {
 
-namespace bound {
-std::uint64_t estimate_ps(const Cost& cost, const std::vector<Count>& counts, std::uint64_t extent, std::uint64_t e) {
-  std::uint64_t t = cost.fixed_ps + cost.unit_ps * e;
-  for (const auto& [name, ps] : cost.counts) {
-    auto it = std::find_if(counts.begin(), counts.end(), [&](const Count& c) { return c.name == name; });
-    if (it == counts.end()) continue;
-    const std::uint64_t per = it->worst ? *it->worst
-                                        : (extent ? (it->total + extent - 1) / extent * kCostMargin : it->total);
-    t += ps * std::min(it->total, e * per);
-  }
-  return t;
-}
-}  // namespace bound
-
 namespace {
 std::uint64_t main_groups(const StreamsLayout& l) { return (std::uint64_t(l.count) + expr::abi::kGroupSize - 1) / expr::abi::kGroupSize; }
 std::uint64_t seam_groups(const StreamsLayout& l) {
@@ -27,26 +13,69 @@ std::uint64_t seam_groups(const StreamsLayout& l) {
 std::uint64_t per_step(Pass p, const StreamsLayout& l) { return main_groups(l) + (p == Pass::Evaluate ? 0 : seam_groups(l)); }
 }  // namespace
 
-Coefficients coefficients(gpu::DeviceClass, Evaluator) {
-  // Unmeasured on every class (the table's rows, until the mini's timed sweep fills apple_tile's).
-  return Coefficients{};
+Coefficients coefficients(gpu::DeviceClass, Evaluator ev) {
+  // Provisional on every class: no sweep has fitted an envelope yet. The figures are apple_tile's, scaled from today's
+  // Prepass record on the mini (perf/baselines/c1-recomposition/takes/mini/expr-take{1,2}/expr.jsonl: GPU timestamps
+  // per pass, medians of 30 dispatches, E01-E20 and S200 at 2^20 samples and the surfaces at 6,144, Tape and Kernel,
+  // with and without the derivative stream), each about twice what the record needs (provisional_test.cpp checks that
+  // every recorded pass is estimated at or above its time, and prints the largest ratio):
+  //   fixed per dispatch: the 6,144-sample rows, whose time is almost all fixed (fix-up 0.091 ms over its two
+  //     dispatches, flags 0.008 ms, evaluate 0.012 ms Kernel and 0.064 ms Tape over one), doubled;
+  //   per unit: the 2^20-sample rows less the fixed term, over their 16,384 groups and 32 seam groups (fix-up 0.214 ms
+  //     at most, flags 0.063 ms; evaluate's base from the lightest Kernel row, 0.133 ms), doubled;
+  //   per sample-operation: the evaluate rows less fixed and unit, over samples times the lowered operations (loop
+  //     trips included), the largest over every expression, doubled.
+  // vulkan_core holds no bound unless a test sets dispatch_ns; its rows are the same figures.
+  Coefficients c;
+  c.dispatch_ps[int(Pass::Evaluate)] = ev == Evaluator::Tape ? 130'000'000 : 25'000'000;
+  c.dispatch_ps[int(Pass::Fixup)] = 100'000'000;
+  c.dispatch_ps[int(Pass::Flags)] = 10'000'000;
+  c.group_ps[int(Pass::Evaluate)] = 16'000;
+  c.group_ps[int(Pass::Fixup)] = 16'000;
+  c.group_ps[int(Pass::Flags)] = 8'000;
+  c.operation_ps = ev == Evaluator::Tape ? 400 : 10;
+  c.provenance = Coefficients::Provenance::Provisional;
+  return c;
 }
 
-bound::Cost cost_of(Pass p, const Coefficients& c) {
-  bound::Cost k;
-  k.fixed_ps = c.fixed_ps;
+Coefficients finest_fixture(std::uint64_t bound_ns) {
+  Coefficients c;
+  for (int p = 0; p < 3; ++p) c.group_ps[p] = bound_ns * 1000 / 2 + 1;
+  c.name = "finest-chunk fixture";
+  return c;
+}
+
+graph::Cost cost_of(Pass p, const Coefficients& c) {
+  graph::Cost k;
+  // Until N3's Cost::dispatches lands, a chunk's dispatches are folded into its fixed term.
+  k.fixed_ps = kDispatches[int(p)] * c.dispatch_ps[int(p)];
   k.unit_ps = c.group_ps[int(p)];
   if (p == Pass::Evaluate) k.counts = {{kEvaluations, c.operation_ps}};
   return k;
 }
 
-bound::CutAxis axis_of(Pass p) { return {p == Pass::Evaluate ? kGroups : kGroupsSeam, 1, std::nullopt}; }
+graph::CutAxis axis_of(Pass p) { return {p == Pass::Evaluate ? kGroups : kGroupsSeam, 1, std::nullopt}; }
 
-std::vector<bound::Count> counts_of(const StreamsLayout& l, std::uint64_t operations) {
+std::vector<graph::Count> counts_of(const StreamsLayout& l, std::uint64_t operations) {
   const std::uint64_t g = main_groups(l), s = seam_groups(l);
   return {{kGroups, g * l.steps, std::nullopt},
           {kGroupsSeam, (g + s) * l.steps, std::nullopt},
           {kEvaluations, std::uint64_t(l.count) * l.steps * operations, expr::abi::kGroupSize * operations}};
+}
+
+std::uint64_t estimate_ps(Pass p, const Coefficients& c, const std::vector<graph::Count>& counts,
+                          const StreamsLayout& l, std::uint64_t e) {
+  const graph::Cost k = cost_of(p, c);
+  const std::uint64_t ext = extent(p, l);
+  std::uint64_t t = k.fixed_ps + k.unit_ps * e;
+  for (const auto& [name, ps] : k.counts) {
+    auto it = std::find_if(counts.begin(), counts.end(), [&](const graph::Count& n) { return n.name == name; });
+    if (it == counts.end()) continue;
+    const std::uint64_t per =
+        it->worst ? *it->worst : (ext ? (it->total * graph::kCostMargin + ext - 1) / ext : it->total);
+    t += ps * std::min(it->total, e * per);
+  }
+  return t;
 }
 
 std::uint64_t extent(Pass p, const StreamsLayout& l) { return per_step(p, l) * l.steps; }
@@ -85,37 +114,6 @@ std::vector<Rect> rects(Pass p, const StreamsLayout& l, std::uint64_t begin, std
   cover(false, 0, g);
   if (p != Pass::Evaluate) cover(true, g, seam_groups(l));
   return out;
-}
-
-CutPlan cut(Pass p, const StreamsLayout& l, const std::vector<bound::Count>& counts, Cut how, const Coefficients& c,
-            std::uint64_t bound_ps) {
-  CutPlan plan;
-  const std::uint64_t e = extent(p, l);
-  if (e == 0) return plan;
-  std::uint64_t step = e;
-  if (how == Cut::Finest) {
-    step = 1;
-  } else if (how == Cut::Bound) {
-    const bound::Cost k = cost_of(p, c);
-    if (bound::estimate_ps(k, counts, e, 1) > bound_ps) {
-      static const char* names[] = {"evaluate", "fix-up", "flags"};
-      plan.error = std::string("the expression ") + names[int(p)] +
-                   " pass is estimated over the bound on one dispatch at its finest chunk (one workgroup of one step)";
-      return plan;
-    }
-    // The largest chunk within the bound, by bisection on the monotone estimate.
-    std::uint64_t lo = 1, hi = e;
-    while (lo < hi) {
-      const std::uint64_t mid = lo + (hi - lo + 1) / 2;
-      if (bound::estimate_ps(k, counts, e, mid) <= bound_ps) lo = mid;
-      else hi = mid - 1;
-    }
-    step = lo;
-  }
-  const std::uint64_t n = (e + step - 1) / step;
-  for (std::uint64_t b = 0, i = 0; b < e; b += step, ++i)
-    plan.chunks.push_back({b, std::min(e, b + step), std::uint32_t(i), std::uint32_t(n)});
-  return plan;
 }
 
 }  // namespace palladion::render::exprnodes

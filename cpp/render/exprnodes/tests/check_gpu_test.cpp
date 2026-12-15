@@ -226,10 +226,8 @@ std::string signature(gpu::Device& trace, const Entry& e, const scene::FrameDesc
     out << "g" << pow2((l.count + 63) / 64) << ".w" << l.seam_words << ".s" << l.steps << ".o";
     if (s)
       for (std::uint32_t k : s->key.outputs) out << k << "-";
-    Options o;
-    o.cut = Cut::Finest;
-    for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags})
-      out << ".c" << pow2(dispatches(p, l, s ? s->operations : 1, o).size());
+    // The forced cut's chunking: one finest chunk per unit of each pass's axis.
+    for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) out << ".c" << pow2(extent(p, l));
     out << ";";
   }
   (void)trace;
@@ -324,7 +322,8 @@ std::vector<Entry> corpus(gpu::DeviceClass cls) {
 }
 
 /// Runs one entry's picked frames under `ev` with `o` and compares each node with today's. Prints the entry's line.
-Diff run_entry(gpu::Device& dev, Entry& e, Evaluator ev, const Options& o, const char* arm) {
+Diff run_entry(gpu::Device& dev, Entry& e, Evaluator ev, const Options& o, const char* arm,
+               const std::vector<std::pair<std::string, std::uint64_t>>& tuning = {}) {
   Diff total;
   Oracle* orc = oracle();
   std::string error;
@@ -347,7 +346,7 @@ Diff run_entry(gpu::Device& dev, Entry& e, Evaluator ev, const Options& o, const
       expected_steps += values_of(n.params).leaf_steps;
     }
     auto t = Clock::now();
-    FrameSetup f(dev, reg, d, e.package, Resources{}, e.steps, Answer::Keep, warmed);
+    FrameSetup f(dev, reg, d, e.package, Resources{}, e.steps, Answer::Keep, warmed, tuning);
     // The nodes read the entry's resources: FrameSetup's context takes them from a Resources; replace the lookup.
     if (f.error.empty()) {
       f.ctx = std::make_unique<regions::FrameContext>(d, f.settings, e.fn, regions::Producers{nullptr, f.data, nullptr});
@@ -433,15 +432,26 @@ TEST_F(Check, IdentityWithTodaysPrepass) {
     }
 }
 
-// D21: the finest chunk on every pass gives the uncut oracle's bytes.
+// D21: the finest chunk on every pass, cut by N3's lowering under a fixture row (finest_fixture) and dispatch_ns,
+// gives the uncut oracle's bytes; every dispatch recorded is one workgroup of one step.
 TEST_F(Check, AForcedCutGivesTheSameBytes) {
+  constexpr std::uint64_t kBoundNs = 1000;
+  std::uint64_t dispatched = 0, wide = 0;
   Options o;
-  o.cut = Cut::Finest;
+  o.coefficients = finest_fixture(kBoundNs);
+  o.observe = [&](Pass, const Rect& r, const ExprPush&) {
+    ++dispatched;
+    if (r.groups * r.steps != 1) ++wide;
+  };
+  std::printf("{\"arm\": \"forced-cut\", \"coefficients\": \"%s\", \"dispatch_ns\": %llu}\n", o.coefficients->name,
+              (unsigned long long)kBoundNs);
   for (Evaluator ev : evaluators())
     for (Entry& e : entries()) {
-      const Diff d = run_entry(*dev_, e, ev, o, "forced-cut");
+      const Diff d = run_entry(*dev_, e, ev, o, "forced-cut", {{"dispatch_ns", kBoundNs}});
       EXPECT_EQ(d.total(), 0u) << e.name << " " << name(ev);
     }
+  EXPECT_GT(dispatched, 0u);
+  EXPECT_EQ(wide, 0u) << "a dispatch of more than one workgroup of one step under the finest cut";
 }
 
 // D19: two orders of one graph in one package differ wherever today's do, each equal to today's (the identity arm), and

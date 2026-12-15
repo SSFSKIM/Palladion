@@ -22,6 +22,7 @@ set(PLD_OVERLAY2D_PRODUCTION "${PLD_OVERLAY2D_PRODUCTION};pld_exprnodes;pld_expr
 # fragment, sizes, CPU work, pushed blocks and declared uses, the cut, the generated modules and kernels.
 pld_test(pld_exprnodes_test
   SOURCES tests/layout_test.cpp tests/kind_test.cpp tests/cost_test.cpp tests/kernels_test.cpp tests/node_test.cpp
+          tests/provisional_test.cpp
   DEPS pld_exprnodes pld_exprnodes_shaders pld_exprnodes_control_shaders pld_render_expr_gpu pld_gpu_trace
        pld_gpu_testkit pld_eval_testing pld_motion_composite)
 target_include_directories(pld_exprnodes_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests"

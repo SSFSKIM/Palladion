@@ -66,6 +66,10 @@ class Package {
   std::vector<ir::Hash> structures_;
 };
 
+/// Operations a sample of a lowering: each scope's nodes times the trips of the loops around it (the evaluate pass's
+/// cost count).
+std::uint64_t operations_of(const expr::Lowered& l);
+
 /// Every distinct (kernel, ordered outputs) of the kernel draws of `frames` with a non-empty grid, in first-use order:
 /// the package's surfaces, as its frames name them.
 std::vector<SurfaceKey> surfaces_of(std::span<const std::shared_ptr<const scene::FrameDescription>> frames);

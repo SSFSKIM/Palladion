@@ -11,14 +11,11 @@
 // per-group combine is unchanged, and the layer leaves the dispatches of one pass unordered as it leaves the threads of
 // one dispatch: no cut changes a byte.
 //
-// The cost is a fixed term plus a term per unit, the evaluate pass's scaled by its lowered operation count (loop trips
-// included), as a work count whose worst unit is 64 samples' operations. The coefficients are per device class and come
-// from the mini's sweep; until it has run they are placeholders and nothing relies on them.
-//
-// `bound` mirrors N3's dispatch-bound row (cc67abf01: exec.h's Cost, CutAxis, Count, Chunk and SizeContext's
-// dispatch_bound_ps) with its field names, so that the move to N3's types when that row merges is a deletion of this
-// namespace with no translation. Until then the harness forces the finest chunk with its own chunked recording
-// (Options::cut).
+// The cost (N3's Cost, exec.h) is a fixed term per dispatch, a term per unit, and the evaluate pass's term per
+// sample-operation (its lowered operation count, loop trips included, as a work count whose worst unit is 64 samples'
+// operations). A chunk records up to kDispatches[pass] dispatches. The coefficients are one table, a row per device
+// class and evaluator (coefficients()); apple_tile's rows are provisional figures scaled from today's Prepass record
+// until the mini's sweep fits an upper envelope over them (cost.cpp says how each was derived).
 #pragma once
 #include <cstdint>
 #include <optional>
@@ -27,39 +24,10 @@
 #include <vector>
 
 #include "palladion/gpu/device_class.h"
+#include "palladion/graph/exec.h"
 #include "palladion/render/exprnodes/layout.h"
 
 namespace palladion::render::exprnodes {
-
-namespace bound {
-struct Cost {
-  std::uint64_t fixed_ps = 0;
-  std::uint64_t unit_ps = 0;
-  std::vector<std::pair<std::string, std::uint64_t>> counts;
-  bool operator==(const Cost&) const = default;
-};
-inline constexpr std::uint64_t kCostMargin = 4;
-struct CutAxis {
-  std::string extent;
-  std::uint32_t finest = 1;
-  std::optional<std::uint32_t> combine;
-  bool operator==(const CutAxis&) const = default;
-};
-struct Count {
-  std::string name;
-  std::uint64_t total = 0;
-  std::optional<std::uint64_t> worst;
-  bool operator==(const Count&) const = default;
-};
-struct Chunk {
-  std::uint64_t begin = 0, end = 0;
-  std::uint32_t index = 0, count = 1;
-  bool operator==(const Chunk&) const = default;
-};
-/// N3's estimate of a chunk of e units (exec.h, Cost): fixed + unit * e + per count, coefficient * min(total, e * per
-/// unit), the per-unit figure the count's worst unit, else its average times kCostMargin.
-std::uint64_t estimate_ps(const Cost& cost, const std::vector<Count>& counts, std::uint64_t extent, std::uint64_t e);
-}  // namespace bound
 
 /// engine.expr_surface's two evaluators, two identity groups (node.h).
 enum class Evaluator : std::uint8_t { Tape, Kernel };
@@ -71,24 +39,36 @@ inline constexpr char kGroups[] = "expr.groups";            // the evaluate pass
 inline constexpr char kGroupsSeam[] = "expr.groups_seam";   // the fix-up and flags passes': (main + seam groups) x steps
 inline constexpr char kEvaluations[] = "expr.evaluations";  // samples x lowered operations (loop trips included)
 
-/// The per-unit and per-operation coefficients, picoseconds.
+/// The most dispatches one chunk of each pass records (rects): the evaluate pass's main grid, as a partial first step,
+/// a run of whole steps and a partial last step; the fix-up and flags passes' main and seam grids, three each.
+inline constexpr std::uint32_t kDispatches[3] = {3, 6, 6};
+
+/// A row of coefficients, picoseconds.
 struct Coefficients {
-  std::uint64_t fixed_ps = 0;
-  std::uint64_t group_ps[3] = {0, 0, 0};  // per unit, by Pass
-  std::uint64_t operation_ps = 0;         // per sample-operation of the evaluate pass
-  bool measured = false;                  // false: no timed row has filled this row yet; nothing may rely on it
+  enum class Provenance : std::uint8_t { Provisional, Calibrated };
+  std::uint64_t dispatch_ps[3] = {0, 0, 0};  // fixed, per dispatch, by Pass
+  std::uint64_t group_ps[3] = {0, 0, 0};     // per unit (one workgroup of one step), by Pass
+  std::uint64_t operation_ps = 0;            // per sample-operation of the evaluate pass
+  Provenance provenance = Provenance::Provisional;
+  const char* name = "";                     // a fixture row's name, printed where it is used ("" for the table's)
+  bool operator==(const Coefficients&) const = default;
 };
 
-/// The one table of coefficients, a row per device class and evaluator. Every row is unmeasured today (zeros): no
-/// timed row has run. The mini's sweep over grid size, steps and operation count, Tape and Kernel each on its own,
-/// fills apple_tile's rows before anything relies on the bound; a ruling changes only these values.
+/// The one table of coefficients, a row per device class and evaluator (cost.cpp holds each figure's derivation).
 Coefficients coefficients(gpu::DeviceClass cls, Evaluator ev);
 
+/// A fixture row (test-only) under which every pass's chunks hold exactly its finest unit when dispatch_ns is
+/// `bound_ns`: one unit is estimated at just over half the bound.
+Coefficients finest_fixture(std::uint64_t bound_ns);
+
 /// The pass's declared cost and axis (the fragment's: a function of the shape and the class).
-bound::Cost cost_of(Pass p, const Coefficients& c);
-bound::CutAxis axis_of(Pass p);
+graph::Cost cost_of(Pass p, const Coefficients& c);
+graph::CutAxis axis_of(Pass p);
 /// The work counts of a node of `layout` whose lowering runs `operations` operations a sample (Sizes::counts).
-std::vector<bound::Count> counts_of(const StreamsLayout& layout, std::uint64_t operations);
+std::vector<graph::Count> counts_of(const StreamsLayout& layout, std::uint64_t operations);
+/// N3's estimate of a chunk of `e` units of pass `p` (exec.h, Cost; instance.cpp's PassCut::at), for tests and prints.
+std::uint64_t estimate_ps(Pass p, const Coefficients& c, const std::vector<graph::Count>& counts,
+                          const StreamsLayout& layout, std::uint64_t e);
 
 /// One dispatch: a rectangle of a logical grid. `seam`: of the pass's seam dispatch, else of its main one.
 struct Rect {
@@ -102,18 +82,5 @@ struct Rect {
 std::vector<Rect> rects(Pass p, const StreamsLayout& layout, std::uint64_t begin, std::uint64_t end);
 /// The axis's extent for pass `p`.
 std::uint64_t extent(Pass p, const StreamsLayout& layout);
-
-/// How the harness cuts until N3's lowering does (Options::cut).
-enum class Cut : std::uint8_t {
-  None,    // one chunk per pass: today's dispatches
-  Finest,  // one unit per chunk
-  Bound,   // the fewest chunks whose estimates stay within `bound_ps`
-};
-struct CutPlan {
-  std::vector<bound::Chunk> chunks;
-  std::string error;  // non-empty: the finest chunk is over the bound, by name
-};
-CutPlan cut(Pass p, const StreamsLayout& layout, const std::vector<bound::Count>& counts, Cut how,
-            const Coefficients& c, std::uint64_t bound_ps);
 
 }  // namespace palladion::render::exprnodes

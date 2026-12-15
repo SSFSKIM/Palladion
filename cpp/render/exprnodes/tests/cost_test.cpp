@@ -39,6 +39,7 @@ TEST(ExprCut, EveryChunkingCoversEachWorkgroupOnce) {
               const auto n = std::count_if(rs.begin(), rs.end(), [&](const Rect& r) { return r.seam == seam; });
               EXPECT_LE(n, 3);
             }
+            EXPECT_LE(rs.size(), kDispatches[int(p)]);  // the declared most a chunk records
             all.insert(all.end(), rs.begin(), rs.end());
           }
           const auto m = covered(all);
@@ -56,40 +57,41 @@ TEST(ExprCut, EveryChunkingCoversEachWorkgroupOnce) {
 
 TEST(ExprCut, UncutIsTodaysTwoDispatchesAndFinestIsOneWorkgroupEach) {
   const StreamsLayout l = streams_layout(96, 96, 4);
-  const auto counts = counts_of(l, 30);
-  const CutPlan none = cut(Pass::Fixup, l, counts, Cut::None, {}, 0);
-  ASSERT_EQ(none.chunks.size(), 1u);
-  const auto rs = rects(Pass::Fixup, l, none.chunks[0].begin, none.chunks[0].end);
+  const std::uint64_t e = extent(Pass::Fixup, l);
+  const auto rs = rects(Pass::Fixup, l, 0, e);
   ASSERT_EQ(rs.size(), 2u);
   EXPECT_EQ(rs[0], (Rect{false, 0, 144, 0, 4}));  // abi.h: (ceil(count / 64), steps)
   EXPECT_EQ(rs[1], (Rect{true, 0, 3, 0, 4}));     // the seam: (ceil((u + v) / 64), steps)
-  const CutPlan finest = cut(Pass::Fixup, l, counts, Cut::Finest, {}, 0);
-  EXPECT_EQ(finest.chunks.size(), (144u + 3u) * 4u);
-  for (const auto& c : finest.chunks)
-    for (const Rect& r : rects(Pass::Fixup, l, c.begin, c.end)) EXPECT_EQ(r.groups * r.steps, 1u);
+  EXPECT_EQ(e, (144u + 3u) * 4u);
+  for (std::uint64_t b = 0; b < e; ++b)
+    for (const Rect& r : rects(Pass::Fixup, l, b, b + 1)) EXPECT_EQ(r.groups * r.steps, 1u);
 }
 
-TEST(ExprCut, TheBoundCutsToTheFewestChunksWithinItAndRefusesAnOverlongFinestChunk) {
+TEST(ExprCut, TheDeclarationIsTheEstimateN3Reads) {
   const StreamsLayout l = streams_layout(512, 512, 1);
   const auto counts = counts_of(l, 100);
   Coefficients c;
-  c.fixed_ps = 1000;
+  c.dispatch_ps[0] = 1000;
   c.group_ps[0] = 10;
   c.operation_ps = 2;
-  const bound::Cost k = cost_of(Pass::Evaluate, c);
+  const graph::Cost k = cost_of(Pass::Evaluate, c);
+  EXPECT_EQ(k.fixed_ps, 3u * 1000u);  // kDispatches, folded into the fixed term until N3's Cost::dispatches
+  EXPECT_EQ(k.unit_ps, 10u);
+  ASSERT_EQ(k.counts.size(), 1u);
+  EXPECT_EQ(k.counts[0].first, kEvaluations);
+  EXPECT_EQ(axis_of(Pass::Evaluate).extent, kGroups);
+  EXPECT_EQ(axis_of(Pass::Fixup).extent, kGroupsSeam);
+  // One workgroup: fixed + 10 + 2 x 64 x 100 ps (the count's worst unit is 64 samples' operations).
+  EXPECT_EQ(estimate_ps(Pass::Evaluate, c, counts, l, 1), 3000u + 10u + 12800u);
+  // The whole pass: every sample's operations.
   const std::uint64_t e = extent(Pass::Evaluate, l);
-  // One workgroup: fixed + 10 + 2 x 64 x 100 ps.
-  EXPECT_EQ(bound::estimate_ps(k, counts, e, 1), 1000u + 10u + 12800u);
-  const std::uint64_t bound = bound::estimate_ps(k, counts, e, 37);
-  const CutPlan p = cut(Pass::Evaluate, l, counts, Cut::Bound, c, bound);
-  ASSERT_TRUE(p.error.empty()) << p.error;
-  EXPECT_EQ(p.chunks.front().end - p.chunks.front().begin, 37u);
-  EXPECT_EQ(p.chunks.size(), (e + 36) / 37);
-  for (const auto& ch : p.chunks) EXPECT_LE(bound::estimate_ps(k, counts, e, ch.end - ch.begin), bound);
-  const CutPlan refused = cut(Pass::Evaluate, l, counts, Cut::Bound, c, 1000u + 10u + 12800u - 1);
-  EXPECT_TRUE(refused.chunks.empty());
-  EXPECT_NE(refused.error.find("evaluate"), std::string::npos) << refused.error;
-  EXPECT_NE(refused.error.find("finest chunk"), std::string::npos) << refused.error;
+  EXPECT_EQ(estimate_ps(Pass::Evaluate, c, counts, l, e), 3000u + 10u * e + 2u * 512u * 512u * 100u);
+  // The fixture forcing the finest chunk: one unit within the bound, two over it.
+  const Coefficients f = finest_fixture(1000);
+  for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) {
+    EXPECT_LE(estimate_ps(p, f, counts, l, 1), 1000u * 1000u);
+    EXPECT_GT(estimate_ps(p, f, counts, l, 2), 1000u * 1000u);
+  }
 }
 
 }  // namespace

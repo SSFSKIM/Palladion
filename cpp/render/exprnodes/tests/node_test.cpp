@@ -38,7 +38,7 @@ struct World {
 std::vector<std::uint32_t> expr_passes(const Unit& u) {
   std::vector<std::uint32_t> out;
   for (std::uint32_t p = 0; p < u.labels.passes.size(); ++p)
-    if (u.labels.passes[p].find("expr.") != std::string::npos) out.push_back(p);
+    if (u.labels.passes[p].starts_with("engine.expr_surface#")) out.push_back(p);
   return out;
 }
 
@@ -188,7 +188,10 @@ TEST(ExprNode, EachOrderOfOneGraphHasItsOwnLoweringAndAuxiliaryData) {
   EXPECT_EQ(a.key.kernel, b.key.kernel) << "one graph, one resource";
   EXPECT_NE(a.outputs_hash, b.outputs_hash);
   EXPECT_NE(a.tape, b.tape);
-  EXPECT_NE(a.constants, b.constants);
+  // The hoisted constants are the graph's, the same set in either order; the structure key holds the order, so each
+  // order has its own kernel.
+  EXPECT_EQ(a.constants, b.constants);
+  EXPECT_NE(a.structure, b.structure);
   for (const Surface* s : {&a, &b}) {
     std::string e;
     auto l = expr::lower(orders[0].graph, s->key.outputs, 2, e);
@@ -209,7 +212,7 @@ TEST(ExprNode, AForcedCutRecordsEveryWorkgroupOnceAsItsOwnDispatch) {
   auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
   std::map<std::tuple<int, bool, std::uint32_t, std::uint32_t>, int> seen;
   Options o;
-  o.cut = Cut::Finest;
+  o.coefficients = finest_fixture(1000);
   o.observe = [&](Pass p, const Rect& r, const ExprPush& q) {
     EXPECT_EQ(r.groups * r.steps, 1u);
     EXPECT_EQ(q.group_base, r.group);
@@ -217,7 +220,7 @@ TEST(ExprNode, AForcedCutRecordsEveryWorkgroupOnceAsItsOwnDispatch) {
     EXPECT_EQ(q.step_base, r.step);
     ++seen[{int(p), r.seam, r.group, r.step}];
   };
-  FrameSetup f(*dev, tape_registry(o), w.d, w.pkg, w.res, 4);
+  FrameSetup f(*dev, tape_registry(o), w.d, w.pkg, w.res, 4, Answer::Keep, {}, {{"dispatch_ns", 1000}});
   ASSERT_TRUE(f.error.empty()) << f.error;
   const Products got = run_frame(f);
   ASSERT_TRUE(got.error.empty()) << got.error;
@@ -290,6 +293,66 @@ TEST(ExprNode, ItsRefusalsAreByName) {
   {
     const std::string e = refusal(w.d, w, 1, {{"slot_bytes_limit", 4096}});
     EXPECT_NE(e.find("the streams need"), std::string::npos) << e;
+  }
+}
+
+// D21: N3's lowering reads the declaration. A fixture row whose whole pass is over dispatch_ns is cut into the fewest
+// chunks within it, each recorded as the rectangles it covers; one whose finest chunk is over it is refused on apple_tile
+// with a typed DispatchBound naming the evaluate pass, and only reported on vulkan_core.
+TEST(ExprNode, TheLoweringReadsTheDeclaration) {
+  const auto orders = two_orders();
+  World w({orders[0]});  // 24 x 16, one step: 6 groups, and one seam group
+  const StreamsLayout l = streams_layout(24, 16, 1);
+  ASSERT_EQ(extent(Pass::Evaluate, l), 6u);
+  ASSERT_EQ(extent(Pass::Fixup, l), 7u);
+  const std::vector<std::pair<std::string, std::uint64_t>> tuning = {{"dispatch_ns", 1000}};
+  for (DeviceClass cls : kClasses) {
+    SCOPED_TRACE(name(cls));
+    auto dev = gpu::trace::TraceDevice::running(cls);
+    {
+      // 100 ns a dispatch (300 ns evaluate, 600 ns fix-up and flags, kDispatches), 150 ns a unit: evaluate holds 4
+      // units a chunk (2 chunks), fix-up and flags 2 (4 chunks each).
+      Options o;
+      Coefficients c;
+      c.name = "over the bound whole";
+      for (int p = 0; p < 3; ++p) c.dispatch_ps[p] = 100'000, c.group_ps[p] = 150'000;
+      o.coefficients = c;
+      std::map<int, std::uint64_t> units;
+      o.observe = [&](Pass p, const Rect& r, const ExprPush&) { units[int(p)] += std::uint64_t(r.groups) * r.steps; };
+      FrameSetup f(*dev, tape_registry(o), w.d, w.pkg, w.res, 1, Answer::Keep, {}, tuning);
+      ASSERT_TRUE(f.error.empty()) << f.error;
+      const Instantiated in = instantiate(f.ic);
+      ASSERT_TRUE(in.instance) << in.error;
+      EXPECT_EQ(expr_passes(in.instance->units[0]).size(), 2u + 4u + 4u) << in.instance->print();
+      (void)run_frame(f);
+      EXPECT_EQ(units[0], 6u);
+      EXPECT_EQ(units[1], 7u);
+      EXPECT_EQ(units[2], 7u);
+    }
+    {
+      Options o;
+      Coefficients c;
+      c.name = "over the bound at its finest chunk";
+      c.group_ps[0] = 2'000'000;
+      o.coefficients = c;
+      FrameSetup f(*dev, tape_registry(o), w.d, w.pkg, w.res, 1, Answer::Keep, {}, tuning);
+      ASSERT_TRUE(f.error.empty()) << f.error;
+      const Instantiated in = instantiate(f.ic);
+      if (cls == DeviceClass::AppleTile) {
+        ASSERT_FALSE(in.instance);
+        ASSERT_TRUE(in.refusal);
+        EXPECT_EQ(in.refusal->kind, Refusal::Kind::DispatchBound) << in.error;
+        EXPECT_EQ(in.refusal->pass, 0u);  // the evaluate pass
+        EXPECT_EQ(in.refusal->estimate_ps, 2'000'000u);
+        EXPECT_EQ(in.refusal->bound_ps, 1'000'000u);
+        EXPECT_NE(in.error.find("expr.evaluate"), std::string::npos) << in.error;
+      } else {
+        ASSERT_TRUE(in.instance) << in.error;
+        bool reported = false;
+        for (const std::string& r : in.instance->reports) reported |= r.find("expr.evaluate") != std::string::npos;
+        EXPECT_TRUE(reported);
+      }
+    }
   }
 }
 

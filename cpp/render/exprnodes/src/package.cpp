@@ -10,10 +10,7 @@
 
 namespace palladion::render::exprnodes {
 
-namespace {
-
-/// Operations a sample: each scope's nodes times the trips of the loops around it.
-std::uint64_t operations(const expr::Lowered& l) {
+std::uint64_t operations_of(const expr::Lowered& l) {
   std::vector<std::uint64_t> times(l.scopes.size(), 1);
   std::uint64_t n = 0;
   for (std::size_t s = 0; s < l.scopes.size(); ++s) {
@@ -24,8 +21,6 @@ std::uint64_t operations(const expr::Lowered& l) {
   }
   return std::max<std::uint64_t>(1, n);
 }
-
-}  // namespace
 
 std::shared_ptr<const Package> Package::open(
     const std::function<std::span<const std::uint8_t>(const ir::Hash&)>& resources, std::vector<SurfaceKey> keys) {
@@ -60,7 +55,7 @@ std::shared_ptr<const Package> Package::open(
       } else {
         s.leaf_count = l->leaf_count;
         s.structure = l->structure;
-        s.operations = operations(*l);
+        s.operations = operations_of(*l);
         for (float c : l->constants) s.constants.push_back(std::bit_cast<std::uint32_t>(c));
         std::string terr;
         if (auto t = expr::compile_tape(*l, terr)) s.tape = std::move(t->words);
