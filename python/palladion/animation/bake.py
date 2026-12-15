@@ -96,14 +96,17 @@ class Track:
 @dataclass(frozen=True)
 class Served:
     """One value the loop gave a step as a number (`_Working.serve`): `prop` of node `node`
-    (its index, as `Track.node`; `key`, its key or type, for a refusal), read at frame `frame`
-    on `side` ("right": the package's value at the start of the frame; "left": just before
-    the frame's instant), which is the value the package evaluates at frame `at`."""
+    (its position among the package's nodes, the build's preorder of the tree it emits; `key`,
+    its key or type, for a refusal), read at frame `frame`
+    by a call at `phase` (`schedule.PHASES`, or "do") on `side` ("right": the package's value
+    at the start of the frame; "left": just before the frame's instant), which is the value
+    the package evaluates at frame `at`."""
 
     node: int
     key: str
     prop: str
     frame: int
+    phase: str
     side: str
     at: int
     value: tuple
@@ -146,8 +149,8 @@ def record(scene) -> Samples:
     evaluated (`_Evaluation`), once, and the loop serves the value from it (`_Working.serve`).
     This is the interim form of the root `I1` exception for the bake ("as the finished package
     evaluates it, verified at build": `verify`); the stage's read table, under Y, replaces it."""
-    wire = _without_bakes(scene)
-    evaluation = _Evaluation(wire, _stem(scene))
+    wire, nodes = _without_bakes(scene)
+    evaluation = _Evaluation(wire, _stem(scene), nodes)
     _RECORDING.scene, _RECORDING.evaluation = scene, evaluation
     try:
         scene.to_wire()
@@ -159,15 +162,38 @@ def record(scene) -> Samples:
     raise UpdaterRefused(f"the scene {_stem(scene)} has no Python stepped bake: every updater traces, or it has none")
 
 
-def _without_bakes(scene) -> bytes:
+def _without_bakes(scene) -> tuple[bytes, list]:
     """The scene's wire with every bake emitting nothing (its properties get no clips from
     it), compiled before any step or `Do` runs: the package `record` serves animated values
-    from. A scene that does not bake compiles as it always does."""
+    from; and the nodes it emits, in the package's order (the tree as the compile emits it,
+    after what the compile adds at its end: the trackers its reads need, the camera's view
+    group, which takes the root's children under it). A scene that does not bake compiles as
+    it always does."""
+    from palladion.core import scene as core_scene
+
+    order: list = []
+
+    def emitted(core, wire, node_index) -> None:
+        if getattr(_PLAIN, "scene", None) is scene and core is getattr(scene, "core", None):
+            order[:] = _preorder(core.root)
+
     _PLAIN.scene = scene
+    core_scene.WRITTEN_CHECKS.append(emitted)
     try:
-        return scene.to_wire()
+        return scene.to_wire(), order
     finally:
         _PLAIN.scene = None
+        core_scene.WRITTEN_CHECKS.remove(emitted)
+
+
+def _preorder(root) -> list:
+    """The tree under `root` as the wire numbers it (`core.scene._Emitter._emit`)."""
+    out, stack = [], [root]
+    while stack:
+        n = stack.pop()
+        out.append(n)
+        stack.extend(reversed(n.children))
+    return out
 
 
 def played(scene):
@@ -229,11 +255,13 @@ class _Evaluation:
     """The scene built without its bakes (`_without_bakes`'s wire) and evaluated frame by frame
     with `pld-ir evaluate`, read ascending as the loop runs: built at the first value asked,
     and only frames k - 1 and k of the furthest asked kept, each only the nodes `wanted`
-    names (the nodes with clips). A node is its position among the package's nodes, which
-    is the compile's preorder of the scene's tree (`_node_index`)."""
+    names (the nodes with clips). A node is its position among the package's nodes (`order`,
+    the nodes that compile emitted, which are the author's own node objects: the loop's
+    compile finds the same ones)."""
 
-    def __init__(self, wire: bytes, stem: str):
+    def __init__(self, wire: bytes, stem: str, nodes: list):
         self.wire, self.stem = wire, stem
+        self.order = nodes  # the package's nodes, as the compile emitted them (`_without_bakes`)
         self.dir = None
         self.lines = None  # the stream, once opened
         self.frame = -1  # the last frame read off the stream
@@ -260,7 +288,7 @@ class _Evaluation:
 
     def value(self, pos: int, prop: str, frame: int):
         """`prop` of the package's node at `pos` at the start of `frame`, as numbers; None
-        where the scene has no such frame. Frames are asked ascending, none before the last
+        where the scene has no such frame, or the evaluation no property of that name. Frames are asked ascending, none before the last
         asked less one."""
         if frame < 0:
             return None
@@ -287,7 +315,8 @@ class _Evaluation:
         if not 0 <= pos < len(got) or got[pos] is None:
             raise RuntimeError(f"internal: the bake asked node {pos} of the evaluation, which keeps "
                                f"{sorted(self.wanted or ())} of {len(got)}")
-        return tuple(float.fromhex(v) for v in got[pos][prop])
+        comps = got[pos].get(prop)  # a property the evaluation names otherwise (a camera's, a light's): None
+        return None if comps is None else tuple(float.fromhex(v) for v in comps)
 
     def nodes(self) -> int:
         """How many nodes the package has, read from its first frame."""
@@ -2072,12 +2101,11 @@ class _Working:
         self._instants: dict = {}  # (id(node), prop) -> those frames, each clip's root child and the clip
         self.phase = FRAME  # the release's call site of the call running (`schedule.PHASES`, or `DO`)
         self.evaluation = None  # what serves (`_Evaluation`); None: nothing is served
-        self.positions: dict = {}  # id(node) -> its position in the evaluated package
+        self.positions: dict = {}  # id(node) -> (node, its position in the evaluated package)
         self.written: dict = {}  # the keys a bake has written so far (`_Loop.writers`)
         self.why: dict = {}  # (id(node), prop) -> why the running call was not served it, for its refusal
-        self.log: dict = {}  # (node index, prop, frame, side) -> `Served`
+        self.log: dict = {}  # (node position, prop, frame, phase, side) -> `Served`
         self.reads: dict = {}  # (id(node), prop) -> (node, prop, first frame served, reader, reach keys)
-        self.indices: dict = {}  # id(node) -> its index (`_node_index`)
         self._reaches: dict = {}
         self._asked = None
         self._sized = False
@@ -2120,6 +2148,11 @@ class _Working:
         key = (id(node), prop)
         if key in self.values or key in self.written:
             return None  # a bake writes it: its working value or nothing
+        held = self.positions.get(id(node))
+        pos = held[1] if held is not None and held[0] is node else None
+        if pos is None:
+            self.why[key] = f"the bake does not find {_node_text(node)} among the nodes the scene draws"
+            return None
         reach = self._reach(node, prop)
         if reach.blocker is not None:
             self.why[key] = f"its value follows {reach.blocker}, which a step is not given as a number"
@@ -2133,24 +2166,19 @@ class _Working:
         at = self._at(reach.clips)
         if at is None:
             return None
-        pos = self.positions.get(id(node))
-        if pos is not None and not self._sized:
+        if not self._sized:  # the build, at the first value it gives
             n = self.evaluation.nodes()
             if n != len(self.positions):
-                raise RuntimeError(f"internal: the scene built without its bakes has {n} nodes, and the tree this "
-                                   f"compile writes {len(self.positions)}")
+                raise RuntimeError(f"internal: the scene built without its bakes has {n} nodes, and its compile "
+                                   f"emitted {len(self.positions)}")
             self._sized = True
-        if pos is None:
-            self.why[key] = f"{_node_text(node)} is on no tree the scene draws"
-            return None
         got = self.evaluation.value(pos, prop, at)
         if got is None:
-            self.why[key] = f"frame {at} is past the scene's last frame"
+            self.why[key] = f"the scene's evaluation gives no {prop} of {_node_text(node)} at frame {at}"
             return None
         side = "right" if at == self.frame and self.phase in (FRAME, FIRST_FRAME, WAIT_ENTRY) else "left"
-        index = self.indices[id(node)]
-        self.log.setdefault((index, prop, self.frame, side), Served(index, _node_text(node), prop, self.frame, side,
-                                                                    at, got))
+        self.log.setdefault((pos, prop, self.frame, self.phase, side),
+                            Served(pos, _node_text(node), prop, self.frame, self.phase, side, at, got))
         self.reads.setdefault(key, (node, prop, self.frame, self.reader, reach.keys))
         return got
 
@@ -2383,12 +2411,12 @@ class _Loop:
         self.overlaps: dict = {}  # (id(node), prop) -> (frame, refusal): another clip writes it there
         self.window_of: dict = {}  # (id(node), prop) -> the window of the run that last wrote it
         w = self.working
-        w.written, w.indices = self.writers, p.nodes
+        w.written = self.writers
         w.evaluation = getattr(_RECORDING, "evaluation", None)
-        if w.evaluation is not None:  # the package holds the scene's tree alone: the first nodes of `_node_index`
-            tree = _tree_size(compiler.core.root)
-            w.positions = {id(n): i for i, n in enumerate(p.by_index[:tree])}
-            w.evaluation.wanted = {i for i, n in enumerate(p.by_index[:tree])
+        if w.evaluation is not None:
+            order = w.evaluation.order
+            w.positions = {id(n): (n, i) for i, n in enumerate(order)}
+            w.evaluation.wanted = {i for i, n in enumerate(order)
                                    if n.clips() or any(_varies(v) for v in n._props.values())}
 
     def run(self) -> Samples:
@@ -2440,11 +2468,13 @@ class _Loop:
                 continue
             n, p = keys[hit]
             site = self.sites.get(hit)
+            by = f"an updater's step writes{' at ' + _where(site) if site else ''}"
+            follows = (f"which {by} too" if hit == (id(node), prop) else
+                       f"and that value follows {p} of {_node_text(n)}, which {by}")
             raise _diagnostic("BAKE_ANIMATED_READ",
-                              f"{reader or 'a baked call'} reads {prop} of {_node_text(node)} as a number at frame "
-                              f"{k}, and that value follows {p} of {_node_text(n)}, which an updater's step writes"
-                              f"{' at ' + _where(site) if site else ''}: a value given to a step cannot follow "
-                              "what a step writes.", site)
+                              f"{reader or 'a baked call'} reads {prop} of {_node_text(node)} at frame {k}, a value "
+                              f"an animation changes, {follows}: the scene does not show the value read once the "
+                              "step writes.", site)
 
     def _due(self, c) -> bool:
         """Whether the loop makes call `c`: every call but one of the script's at the line
@@ -2715,21 +2745,8 @@ class _Loop:
                 values = tuple(_canon(hist[k]) for k in range(f0, f1 + 1))
                 tracks.append(Track(p.nodes[key[0]], key[1], a, b, place, (f0, f1), values, self.sites.get(key)))
         tracks.sort(key=lambda t: (t.place, t.node, t.prop, t.frames))
-        served = sorted(self.working.log.values(), key=lambda v: (v.frame, v.node, v.prop, v.side))
+        served = sorted(self.working.log.values(), key=lambda v: (v.frame, v.node, v.prop, v.phase, v.side))
         return Samples(tuple(tracks), tuple(served))
-
-
-def _tree_size(root) -> int:
-    """How many nodes the tree under `root` holds, `root` included."""
-    n, stack, seen = 0, [root], set()
-    while stack:
-        x = stack.pop()
-        if id(x) in seen:
-            continue
-        seen.add(id(x))
-        n += 1
-        stack.extend(x.children)
-    return n
 
 
 def _varies(v) -> bool:

@@ -24,6 +24,11 @@ COPY = r"is called on a live copy of <(Dot|Square)>, which a bake does not draw 
 HOLD = r"suspends it within its window: a bake does not step around a hold yet\.$"
 READ = (r"BAKE_ANIMATED_READ: the updater \w+ at \S+\.py:\d+ writes translation of Dot from .*, which reads .*, a "
         r"value another clip animates before or within the bake's window")
+# a step relative to its object's own position after a play moved it: served there, and then written by the step
+# itself (M1b's refusal of a served reach that a bake writes into)
+CYCLE = (r"BAKE_ANIMATED_READ: the updater step reads translation of Dot at frame \d+, a value an animation changes, "
+         r"which an updater's step writes at \S+\.py:\d+ too: the scene does not show the value read once the step "
+         r"writes")
 GROUP = r"this build does not draw an object two members of one group write"
 BUILDERS = r"are two \.animate builders of Square in the play"
 
@@ -33,7 +38,7 @@ REFUSED = {
     "boundary counts: static after a play that leaves no time-based updater": COPY,
     **{f"body op: d.{op}, {k} the keeper, then a {n}": COPY
        for op in ("remove_updater", "clear_updaters") for k in ("without", "with") for n in ("wait", "FadeIn")},
-    **{f"body op: d.add_updater, {k} the keeper, then a {n}": READ
+    **{f"body op: d.add_updater, {k} the keeper, then a {n}": CYCLE
        for k in ("without", "with") for n in ("wait", "FadeIn")},
     "attach set_x where the ending play shifts x: dt": READ.replace(r"\w+", "set_x"),
     "attach set_x where the ending play shifts x: no dt": READ.replace(r"\w+", "set_x"),

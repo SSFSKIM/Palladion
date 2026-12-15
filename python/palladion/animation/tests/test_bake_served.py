@@ -1,0 +1,571 @@
+"""M1b (C3 V5): a baked step is served a value the timeline animates (a tracker a play drives), as the
+scene built without its bakes evaluates it at the frame being stepped (`bake._Working.serve`), and every
+served value is checked against the finished package (`bake.verify`, which `golden.Evaluated` runs).
+
+The phase rule and the reach are tested on the loop's source directly, with a stand-in for the
+evaluation and the clips' frames (no `pld-ir`); the scenes need `pld-ir` (the build, the solve)."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from palladion import Dot, ValueTracker
+from palladion.animation import bake, running
+from palladion.animation.do import Do
+from palladion.animation.schedule import AFTER_LOOP, BODY_RESUME, CALL_UPDATER, FINISH_RESUME, FIRST_FRAME, FRAME, \
+    WAIT_ENTRY
+from palladion.animation.updaters import UpdaterRefused
+from palladion.core import Tracker
+from palladion.expr import runtime_input
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.timeline import Scene, Sequential, Wait
+
+from . import golden
+from .m1b import cloud_common as K
+from .m1b import cloud_sdk
+
+FPS = 10
+ROOT = Path(__file__).resolve().parents[4]
+GOLDEN = ROOT / "tests" / "parity" / "goldens" / "m1b_cloud.jsonl"  # tests/parity/generators/m1b_cloud.py's
+
+
+# -- the source alone: a stand-in evaluation and clip frames ---------------------------------------------------
+
+class _Package:
+    """The evaluation's stand-in: a tracker's value at frame f is (100 + f, 0); a translation (f, 0, 0)."""
+
+    def __init__(self, n: int):
+        self.n = n
+
+    def value(self, pos, prop, frame):
+        if not 0 <= frame <= 100:
+            return None
+        return (100.0 + frame, 0.0) if prop == "value" else (float(frame), 0.0, 0.0)
+
+    def nodes(self) -> int:
+        return self.n
+
+
+@pytest.fixture
+def frames(monkeypatch):
+    """A clip's frames are its interval's own (`_span`), not the solve's."""
+    monkeypatch.setattr(bake, "_frames", lambda compiler, x, what: x.frames)
+
+
+def _span(a, b):
+    return SimpleNamespace(frames=(a, b))
+
+
+def tracker(key, *spans, base=None):
+    t = Tracker(key=key)
+    if base is not None:
+        t.value = (base, 0.0)
+    for a, b in spans:
+        t.tween("value", to=(1.0, 0.0), during=_span(a, b))
+    return t
+
+
+def working(*nodes, frame=5, phase=FRAME):
+    w = bake._Working(None)
+    w.evaluation = _Package(len(nodes))
+    w.positions = {id(n): (n, i) for i, n in enumerate(nodes)}
+    w.frame, w.phase = frame, phase
+    return w
+
+
+def served(w, node, prop="value"):
+    got = w.serve(node, prop)
+    return None if got is None else got[0] - 100.0  # the frame whose value it is
+
+
+def test_a_call_at_a_frames_own_calls_reads_the_frames_value(frames):
+    t = tracker("t", (0, 10))
+    w = working(t, frame=5)
+    assert served(w, t) == 5
+    (v,) = w.log.values()
+    assert (v.node, v.prop, v.frame, v.phase, v.side, v.at, v.value) == (0, "value", 5, FRAME, "right", 5, (105.0, 0.0))
+
+
+def test_the_first_frames_call_where_a_clip_starts_reads_after_its_begin(frames):
+    t = tracker("t", (5, 10))
+    assert served(working(t, frame=5, phase=FIRST_FRAME), t) == 5
+
+
+@pytest.mark.parametrize("phase", [AFTER_LOOP, FINISH_RESUME])
+def test_a_call_before_the_body_where_the_next_clip_starts_reads_the_held_value(frames, phase):
+    t = tracker("t", (0, 10), (20, 30))
+    w = working(t, frame=20, phase=phase)
+    assert served(w, t) == 19  # left(20): nothing moves it over (19, 20)
+    assert [(v.side, v.at) for v in w.log.values()] == [("left", 19)]
+
+
+@pytest.mark.parametrize("phase", [AFTER_LOOP, FINISH_RESUME])
+def test_a_call_before_the_body_where_a_clip_ends_reads_its_end(frames, phase):
+    t = tracker("t", (0, 10))
+    w = working(t, frame=10, phase=phase)
+    assert served(w, t) == 10
+    assert [(v.side, v.at) for v in w.log.values()] == [("left", 10)]
+
+
+@pytest.mark.parametrize("phase", [AFTER_LOOP, FINISH_RESUME, CALL_UPDATER, BODY_RESUME, bake.DO])
+def test_back_to_back_clips_are_not_served_between_them(frames, phase):
+    t = tracker("t", (0, 10), (10, 20))
+    w = working(t, frame=10, phase=phase)
+    assert w.serve(t, "value") is None
+    assert "at frame 10 the animation of value of Tracker['t'] at " in w.why[(id(t), "value")]
+    assert " ends and the animation of value of Tracker['t'] at " in w.why[(id(t), "value")]
+    assert w.log == {}
+
+
+@pytest.mark.parametrize("phase", [CALL_UPDATER, BODY_RESUME, bake.DO])
+def test_a_body_call_at_a_change_at_once_is_not_served(frames, phase):
+    t = tracker("t", (15, 15))
+    w = working(t, frame=15, phase=phase)
+    assert w.serve(t, "value") is None
+    assert "the change at once of value of Tracker['t'] at " in w.why[(id(t), "value")]
+    assert "does not know whether this call comes before that change or after it" in w.why[(id(t), "value")]
+
+
+@pytest.mark.parametrize("phase", [AFTER_LOOP, FINISH_RESUME])
+def test_a_call_before_the_body_reads_the_value_before_a_change_at_once(frames, phase):
+    t = tracker("t", (15, 15))
+    assert served(working(t, frame=15, phase=phase), t) == 14
+
+
+def test_the_waits_entry_reads_the_frames_value_after_a_change_at_once(frames):
+    t = tracker("t", (0, 10), (10, 10))
+    w = working(t, frame=10, phase=WAIT_ENTRY)
+    assert served(w, t) == 10
+    assert [(v.side, v.at) for v in w.log.values()] == [("right", 10)]
+
+
+def test_the_waits_entry_is_not_served_where_a_clip_starts_there(frames):
+    t = tracker("t", (10, 20))
+    w = working(t, frame=10, phase=WAIT_ENTRY)
+    assert w.serve(t, "value") is None
+    assert "starts at frame 10, after the wait's entry call there" in w.why[(id(t), "value")]
+
+
+def test_a_change_at_frame_0_has_no_frame_before_it(frames):
+    t = tracker("t", (0, 10))
+    w = working(t, frame=0, phase=AFTER_LOOP)
+    assert w.serve(t, "value") is None
+    assert "changes it at frame 0, and the scene has no frame before that" in w.why[(id(t), "value")]
+
+
+def test_the_reach_follows_an_expression_into_another_trackers_clips(frames):
+    """A tracker with no clip whose base reads another tracker is served by that tracker's clips' phase."""
+    t1 = tracker("t1", (0, 10), (20, 30))
+    t2 = tracker("t2", base=t1.read("value") * 2.0)
+    w = working(t1, t2, frame=20, phase=AFTER_LOOP)
+    assert served(w, t2) == 19
+    (v,) = w.log.values()
+    assert v.node == 1 and v.key == "Tracker['t2']"
+
+
+def test_a_reach_into_what_a_bake_writes_is_not_served(frames):
+    t1 = tracker("t1", (0, 10))
+    t2 = tracker("t2", base=t1.read("value") * 2.0)
+    w = working(t1, t2, frame=5)
+    w.written[(id(t1), "value")] = {0}
+    assert w.serve(t2, "value") is None
+    assert w.why[(id(t2), "value")] == "its value follows value of Tracker['t1'], which an updater's step writes"
+
+
+def test_a_served_reach_a_bake_writes_into_later_is_refused_after_the_loop(frames):
+    t1 = tracker("t1", (0, 10))
+    t2 = tracker("t2", base=t1.read("value") * 2.0)
+    w = working(t1, t2, frame=5)
+    w.reader = "the updater follow"
+    assert served(w, t2) == 5
+    loop = bake._Loop.__new__(bake._Loop)
+    loop.working, loop.writers, loop.sites = w, {(id(t1), "value"): {0}}, {}
+    with pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: the updater follow reads value of "
+                                              r"Tracker\['t2'\] at frame 5, a value an animation changes, and that "
+                                              r"value follows value of Tracker\['t1'\], which an updater's step "
+                                              r"writes: the scene does not show the value read once the step writes"):
+        loop._refuse_served_cycle()
+
+
+def test_a_box_in_the_reach_is_not_served(frames):
+    d = Dot()
+    t = tracker("t", base=d.node.read_box("anchor", 0))
+    w = working(d.node, t, frame=5)
+    assert w.serve(t, "value") is None
+    assert w.why[(id(t), "value")] == ("its value follows the anchor box of Dot, which a step is not given as a "
+                                        "number")
+
+
+def test_a_runtime_input_in_the_reach_is_not_served(frames):
+    t = tracker("t", base=runtime_input(0) + 1.0)
+    w = working(t, frame=5)
+    assert w.serve(t, "value") is None
+    assert w.why[(id(t), "value")] == "its value follows a runtime input, which a step is not given as a number"
+
+
+def test_a_step_clip_in_a_reach_is_an_internal_error(frames):
+    t = tracker("t")
+    t.step("value", lambda s: (s.value[0] + s.dt, 0.0), during=_span(0, 10))
+    with pytest.raises(RuntimeError, match="internal: .* is a step clip in the reach of a read the bake serves"):
+        working(t, frame=5).serve(t, "value")
+
+
+def test_nothing_is_served_without_the_loops_evaluation(frames):
+    t = tracker("t", (0, 10))
+    w = bake._Working(None)
+    w.frame = 5
+    assert w.serve(t, "value") is None
+
+
+# -- through a call: what the author's code sees ----------------------------------------------------------------
+
+def test_a_step_reads_a_served_tracker_as_a_number(frames):
+    t, d = ValueTracker(0.0, key="t"), Dot()
+    t.node.tween("value", to=(1.0, 0.0), during=_span(0, 10))
+    w = working(t.node, d.node, frame=5)
+    seen = []
+
+    def follow(m):
+        seen.append(t.get_value())
+        m.set_x(t.get_value())
+
+    writes = bake.Builder(w).call(d, [(follow, None)], 5)
+    assert seen == [105.0, 105.0] and isinstance(seen[0], float)
+    assert writes[(id(d.node), "translation")][1][0] == 105.0
+
+
+def test_a_call_not_served_names_why(frames):
+    t, d = ValueTracker(0.0, key="t"), Dot()
+    t.node.tween("value", to=(1.0, 0.0), during=_span(0, 10))
+    t.node.tween("value", to=(2.0, 0.0), during=_span(10, 20))
+    w = working(t.node, d.node, frame=10, phase=AFTER_LOOP)
+    with pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: .* reads value of Tracker\['t'\], a value another "
+                                              r"clip animates before or within the bake's window, and at frame 10 the "
+                                              r"animation of value of Tracker\['t'\] at .* ends and the animation of "
+                                              r"value of Tracker\['t'\] at .* changes it, and this call stands between "
+                                              r"the two; the bake records numbers each frame\."):
+        bake.Builder(w).call(d, [(lambda m: m.set_x(t.get_value()), None)], 10)
+
+
+def test_a_box_of_an_animated_object_is_not_served_in_a_step(frames):
+    """A served value answers a property read only: the box of an object another clip moves stays a
+    traced read, refused by name, though its translation could be served."""
+    e, d = Dot(), Dot()
+    e.node.tween("translation", to=(1.0, 0.0, 0.0), during=_span(0, 10))
+    w = working(e.node, d.node, frame=5)
+    assert w.serve(e.node, "translation") == (5.0, 0.0, 0.0)
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ"):
+        bake.Builder(working(e.node, d.node, frame=5)).call(d, [(lambda m: m.set_x(float(e.get_x())), None)], 5)
+
+
+def test_concrete_reads_serve_a_property_but_never_a_transform():
+    class Source:
+        def read(self, node, prop):
+            return None
+
+        def serve(self, node, prop):
+            return {"translation": (2.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0, 1.0), "angle": (0.0,),
+                    "scale": (1.0, 1.0, 1.0)}.get(prop)
+
+    d = Dot()
+    reads = running.ConcreteReads(Source())
+    assert reads.prop(d.node, "translation") == (2.0, 0.0, 0.0)
+    assert reads.local(d.node) is None and reads.world(d.node) is None
+
+
+# -- scenes (pld-ir) ----------------------------------------------------------------------------------------------
+
+def _scene(*handles, timeline, clock="manim"):
+    s = Scene(fps=FPS, frame_clock=clock)
+    s.add(*handles)
+    s.timeline = timeline
+    return s
+
+
+def _follower(t, seen=None):
+    """A dt-updater that moves its dot to the tracker's value (forced through the bake)."""
+
+    def follow(m, dt):
+        v = t.get_value()
+        if seen is not None:
+            seen.append(v)
+        m.set_x(v)
+
+    return follow
+
+
+def _two_compiles(s):
+    with bake.forced(s):
+        got = bake.record(s)
+        bake.provide(s, got)
+    return got
+
+
+def _built(pld_ir, s, tmp_path, name="scene"):
+    """Both compiles and the build, whose package `golden.Evaluated` verifies against what was served."""
+    got = _two_compiles(s)
+    with bake.forced(s):
+        return got, golden.Evaluated(pld_ir, s, tmp_path, name)
+
+
+def _ramps(gap: bool, clock: str = "manim", first: float = 1.0):
+    t = ValueTracker(0.0, key="t")
+    d = Dot()
+    d.node.key = "d"
+    d.add_updater(_follower(t))
+    tl = [t.animate(run_time=1.0).set_value(first)] + ([Wait(1.0)] if gap else []) + \
+        [t.animate(run_time=1.0).set_value(2.0), Wait(0.5)]
+    return _scene(d, timeline=Sequential(*tl), clock=clock)
+
+
+@pytest.mark.parametrize("clock", ["manim", "exact"])
+def test_a_scene_reading_an_animated_tracker_builds_and_draws_the_served_value(pld_ir, tmp_path, clock):
+    got, ev = _built(pld_ir, _ramps(gap=True, clock=clock), tmp_path)
+    assert got.served and {v.key for v in got.served} == {"Tracker['t']"}
+    for k in range(len(ev.frames)):  # the frame's last call reads the frame's value, and draws it
+        assert ev.prop("d", "translation", k)[0] == pytest.approx(ev.prop("t", "value", k)[0], abs=1e-12), k
+
+
+def test_the_after_loop_calls_read_the_value_just_before_the_frame(pld_ir, tmp_path):
+    got, ev = _built(pld_ir, _ramps(gap=True), tmp_path)
+    after = {(v.frame, v.side, v.at) for v in got.served if v.phase == AFTER_LOOP}
+    assert (10, "left", 10) in after  # the first ramp ends at frame 10: its end value
+    assert (20, "left", 19) in after  # the second starts at frame 20: the value held before it
+    entry = {(v.frame, v.side, v.at) for v in got.served if v.phase == WAIT_ENTRY}
+    assert (10, "right", 10) in entry
+    held = next(v for v in got.served if v.phase == AFTER_LOOP and v.frame == 20)
+    assert held.value[0] == ev.prop("t", "value", 19)[0] == 1.0
+
+
+def test_back_to_back_animations_of_a_read_tracker_are_refused_where_they_meet(pld_ir):
+    with bake.forced(s := _ramps(gap=False)), \
+            pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: .* reads value of Tracker\['t'\], .* and at "
+                                                 r"frame 10 the animation of value of Tracker\['t'\] at "
+                                                 r"test_bake_served\.py:\d+ ends and the animation of value of "
+                                                 r"Tracker\['t'\] at test_bake_served\.py:\d+ changes it, and this "
+                                                 r"call stands between the two"):
+        bake.record(s)
+
+
+def test_the_remedy_for_back_to_back_animations_builds(pld_ir, tmp_path):
+    """The fix line's remedy: a wait between the two animations."""
+    _built(pld_ir, _ramps(gap=True), tmp_path)
+
+
+def _do_at_a_set(apart: bool):
+    t = ValueTracker(0.0, key="t")
+    d = Dot()
+    d.node.key = "d"
+    d.add_updater(_follower(t))
+    seen = []
+    tl = [Wait(1.0), t.animate(run_time=0).set_value(5.0)] + ([Wait(0.1)] if apart else []) + \
+        [Do(lambda: seen.append(float(t.get_value()))), Wait(0.5)]
+    return _scene(d, timeline=Sequential(*tl), clock="exact"), seen
+
+
+def test_a_do_at_the_instant_a_read_tracker_is_set_is_refused(pld_ir):
+    s, _ = _do_at_a_set(apart=False)
+    with bake.forced(s), pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: Do\(.*\) .*reads value of "
+                                                              r"Tracker\['t'\], .*the change at once of value of "
+                                                              r"Tracker\['t'\] at .* at frame 10, and the bake does not "
+                                                              r"know whether this call comes before that change or "
+                                                              r"after it"):
+        bake.record(s)
+
+
+def test_the_remedy_for_a_do_at_a_set_builds_and_reads_the_set_value(pld_ir, tmp_path):
+    """The fix line's remedy: the change moved by a frame from the Do."""
+    s, seen = _do_at_a_set(apart=True)
+    got, _ = _built(pld_ir, s, tmp_path)
+    assert seen == [5.0]
+    assert any(v.phase == bake.DO and v.value[0] == 5.0 for v in got.served)
+
+
+def test_a_box_of_an_animated_object_stays_refused_and_its_remedy_builds(pld_ir, tmp_path):
+    """Its remedy: read a tracker that moves with it instead of the object's position."""
+    t = ValueTracker(0.0, key="t")
+    e, d = Dot(), Dot()
+    e.node.key, d.node.key = "e", "d"
+
+    def follow(m, dt):
+        m.set_y(e.get_x())
+
+    d.add_updater(follow)
+    s = _scene(d, e, timeline=Sequential(e.animate(run_time=1.0).set_x(1.0), Wait(0.5)), clock="exact")
+    with bake.forced(s), pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: .*reads the anchor box of Dot"):
+        bake.record(s)
+    d2 = Dot()
+    d2.node.key = "d"
+    d2.add_updater(lambda m, dt: m.set_y(t.get_value()))
+    _built(pld_ir, _scene(d2, timeline=Sequential(t.animate(run_time=1.0).set_value(1.0), Wait(0.5)),
+                          clock="exact"), tmp_path)
+
+
+def test_a_read_that_follows_what_a_step_writes_is_refused_and_its_remedy_builds(pld_ir, tmp_path):
+    """u animates to a target that reads w, which an updater writes: u's value follows a bake's write."""
+
+    def make(follows: bool):
+        w, u = ValueTracker(0.0, key="w"), ValueTracker(0.0, key="u")
+        a, b = Dot(), Dot()
+        a.node.key, b.node.key = "a", "b"
+        a.add_updater(lambda m, dt: w.set_value(1.0))
+        b.add_updater(lambda m, dt: m.set_x(u.get_value()))
+        target = w.get_value() if follows else 2.0
+        return _scene(a, b, w, u, timeline=Sequential(Wait(0.3), u.animate(run_time=1.0).set_value(target),
+                                                       Wait(0.3)), clock="exact")
+
+    with bake.forced(s := make(True)), pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: .*value of "
+                                                                            r"Tracker\['w'\], which an updater's step "
+                                                                            r"writes"):
+        bake.record(s)
+    _built(pld_ir, make(False), tmp_path)
+
+
+def test_time_read_in_a_step_stays_refused_and_its_remedy_builds(pld_ir, tmp_path):
+    """time() is not served; the fix line's remedy, the dt added up, builds."""
+    from palladion.expr import time
+
+    d = Dot()
+    d.node.key = "d"
+    d.add_updater(lambda m, dt: m.set_x(1.0 if float(time()) > 0.5 else 0.0))
+    s = _scene(d, timeline=Sequential(Wait(1.0)), clock="exact")
+    with bake.forced(s), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ"):
+        bake.record(s)
+    clock = [0.0]
+
+    def tick(m, dt):
+        clock[0] += dt
+        m.set_x(1.0 if clock[0] > 0.5 else 0.0)
+
+    e = Dot()
+    e.node.key = "d"
+    e.add_updater(tick)
+    _built(pld_ir, _scene(e, timeline=Sequential(Wait(1.0)), clock="exact"), tmp_path)
+
+
+def test_a_read_on_a_live_copy_is_never_served(pld_ir):
+    """Under Manim's clock, a play of the updater's own object calls it on the play's copies: refused before the
+    call runs, so nothing is read there."""
+    t = ValueTracker(0.0, key="t")
+    d = Dot()
+    reads = []
+    d.add_updater(_follower(t, reads))
+    s = _scene(d, timeline=Sequential(Wait(0.3), d.animate(run_time=0.5).shift((0.0, 1.0, 0.0)), Wait(0.3)))
+    with bake.forced(s), pytest.raises(UpdaterRefused, match="is called on a live copy of"):
+        bake.record(s)
+
+
+# -- verify: the finished package against what was served ---------------------------------------------------------
+
+def test_a_package_that_evaluates_a_served_value_otherwise_fails_by_name(pld_ir, tmp_path):
+    got, ev = _built(pld_ir, _ramps(gap=True), tmp_path, "true")
+    bake.verify(got, ev.package)  # the package built from it holds every served value
+    v = got.served[len(got.served) // 2]
+    tampered = dataclasses.replace(got, served=(dataclasses.replace(v, value=(v.value[0] + 1.0, *v.value[1:])),))
+    with pytest.raises(DiagnosticError, match=rf"BAKE_SERVED_READ_DIFFERS: the bake gave a step value of "
+                                              rf"Tracker\['t'\] at frame {v.frame} as .*, and the package built "
+                                              rf"evaluates it as .* at frame {v.at}\."):
+        bake.verify(tampered, ev.package)
+    _, other = _built(pld_ir, _ramps(gap=True, first=1.5), tmp_path, "other")  # its first ramp ends elsewhere
+    with pytest.raises(DiagnosticError, match="BAKE_SERVED_READ_DIFFERS"):
+        bake.verify(got, other.package)
+
+
+# -- the third compile: what it runs, and its nodes ---------------------------------------------------------------
+
+def test_the_compile_without_the_bakes_runs_no_step_and_no_do(pld_ir, monkeypatch):
+    s, seen = _do_at_a_set(apart=True)
+    calls = []
+    monkeypatch.setattr(bake.Builder, "call", lambda *a, **k: calls.append(a))
+    monkeypatch.setattr(bake.Builder, "run_do", lambda *a, **k: calls.append(a))
+    with bake.forced(s):
+        wire, nodes = bake._without_bakes(s)
+    assert isinstance(wire, bytes) and nodes and calls == [] and seen == []
+
+
+def test_the_evaluations_nodes_are_the_nodes_the_compile_emitted_by_key(pld_ir, tmp_path):
+    """The package's nodes, in order, are the nodes the compile without the bakes emitted (the loop's
+    `_Working.positions`): checked by key, and the evaluation's lines name them in that order."""
+    s = cloud_sdk.make("manim")
+    wire, order = bake._without_bakes(s)
+    (tmp_path / "plain.wire").write_bytes(wire)
+    pkg = tmp_path / "plain.pldn"
+    subprocess.run([pld_ir, "build", str(tmp_path / "plain.wire"), "-o", str(pkg)], check=True, capture_output=True)
+    dump = json.loads(subprocess.run([pld_ir, "dump", str(pkg)], capture_output=True, text=True, check=True).stdout)
+    nodes = dump["composition"]["nodes"]
+    assert [n.get("key") for n in nodes] == [getattr(n, "key", None) for n in order]
+    assert {"cloud", "e0", "e11"} <= {n.get("key") for n in nodes}
+    first = next(bake._evaluated_lines(pld_ir, str(pkg), (0, 1)))
+    assert list(json.loads(first)["nodes"]) == [str(n["id"]) for n in nodes]
+
+
+# -- the cloud (S09-like): two trackers the timeline ramps, read by a dt-updater ---------------------------------
+
+def _cloud_dots(ev, frame):
+    return [[ev.prop(f"e{i}", "translation", frame)[0], ev.prop(f"e{i}", "translation", frame)[1],
+             ev.prop(f"e{i}", "fill_opacity", frame)[0]] for i in range(K.N)]
+
+
+@pytest.mark.parametrize("clock", ["manim", "exact"])
+def test_the_cloud_builds_on_either_clock(pld_ir, tmp_path, clock):
+    s = cloud_sdk.make(clock)
+    got = bake.record(s)  # the updater does not trace: a bake scene of its own
+    bake.provide(s, got)
+    ev = golden.Evaluated(pld_ir, s, tmp_path, clock)  # every served value verified here
+    assert got.served and {(v.key, v.prop) for v in got.served} == {("Tracker", "value")}
+    lit = [k for k in range(len(ev.frames)) if any(o > 0 for _, _, o in _cloud_dots(ev, k))]
+    assert lit, "the cloud emits once brightness and frequency rise"
+
+
+@pytest.mark.skipif(not GOLDEN.is_file(), reason=f"no release golden at {GOLDEN} (tests/parity/generators/m1b_cloud.py)")
+def test_the_cloud_draws_the_releases_dots(pld_ir, tmp_path):
+    lines = [json.loads(x) for x in GOLDEN.read_text().splitlines() if x.strip()]
+    frames = [x for x in lines if "frame" in x]
+    s = cloud_sdk.make("manim")
+    got = bake.record(s)
+    bake.provide(s, got)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert len(ev.frames) >= len(frames)
+    for rec in frames:
+        k = rec["frame"]
+        ours = _cloud_dots(ev, k)
+        for i, (a, b) in enumerate(zip(ours, rec["dots"], strict=True)):
+            assert a[2] == b[2], (k, i, a, b)  # on or parked: the emission is the same
+            assert a[0] == pytest.approx(b[0], rel=1e-9, abs=1e-12) and a[1] == pytest.approx(b[1], abs=1e-12), \
+                (k, i, a, b)
+
+
+# -- determinism: two fresh builder runs, one package ---------------------------------------------------------------
+
+_CLOUD_TWICE = textwrap.dedent('''
+    import hashlib, sys
+    sys.path.insert(0, sys.argv[1])
+    from palladion.animation import bake
+    from palladion.animation.tests.m1b import cloud_sdk
+
+    for clock in ("manim", "exact"):
+        s = cloud_sdk.make(clock)
+        got = bake.record(s)
+        bake.provide(s, got)
+        print(clock, len(got.served), hashlib.sha256(s.to_wire()).hexdigest())
+''')
+
+
+def test_a_cloud_with_served_reads_builds_to_the_same_bytes_in_two_fresh_processes(pld_ir, tmp_path):
+    import os
+
+    script = tmp_path / "twice.py"
+    script.write_text(_CLOUD_TWICE)
+    env = {**os.environ, "PYTHONHASHSEED": "0", "PALLADION_PLD_IR": pld_ir}
+    runs = [subprocess.run([sys.executable, str(script), str(ROOT / "python")], capture_output=True, text=True,
+                           env=env, check=True, cwd=tmp_path).stdout.splitlines() for _ in range(2)]
+    assert runs[0] == runs[1]
+    assert all(int(line.split()[1]) > 0 for line in runs[0])  # each run was served reads
