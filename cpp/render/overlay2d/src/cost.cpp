@@ -60,6 +60,12 @@ Work work_of(const tier0::StripBuffer& s) {
   w.tiles_per_group = std::uint32_t(std::max(1, 64 / std::max(1, s.wide_w)));
   w.simple = list_work(s, s.simple, w.tiles_per_group);
   w.complex = list_work(s, s.complex, w.tiles_per_group);
+  for (const std::vector<std::uint32_t>* list : {&s.simple, &s.complex})
+    for (std::uint32_t tile : *list) {
+      const TileWork t = tile_work(s, tile);
+      w.thread_commands = std::max(w.thread_commands, t.commands);
+      w.thread_data_words = std::max(w.thread_data_words, sat_mul(t.data_words, w.tiles_per_group));
+    }
   return w;
 }
 
@@ -83,6 +89,8 @@ std::vector<graph::Count> counts(const Work& w) {
        std::max(w.simple.worst_commands, w.complex.worst_commands)},
       {kDataWords, sat_add(w.simple.data_words, w.complex.data_words),
        std::max(w.simple.worst_data_words, w.complex.worst_data_words)},
+      {kDepthThreadCommands, w.thread_commands, w.thread_commands},
+      {kDepthThreadDataWords, w.thread_data_words, w.thread_data_words},
   };
 }
 
@@ -128,7 +136,26 @@ std::span<const CostRow> cost_rows() {
   // render, readback and comparison included, not GPU time (the perf record's whole 1080p frame is 0.66 ms of GPU
   // time). No timed figure and no mixed-frame run reads them; they are a safe ceiling, and they cut a 4K W-math frame
   // into about 10,800 chunks until the sweep (n4-2d-sweep) replaces them.
-  static const graph::Cost apple{100'000'000, 5'000'000, {{kCommands, 47'000'000}, {kDataWords, 1'700'000}}, 2,
+  // The depth terms (kDepthThreadCommands, kDepthThreadDataWords: the deepest thread's commands and the data words it
+  // reads, once a chunk), because a dispatch costs at least its deepest thread whatever its group count. PROVISIONAL,
+  // from the single-group chunks (k = 1, 160x90) of the mini's unvalidated Metal sweep, run
+  // 20261215-035603-c12-n4-2d-mini-74e708e-64775 at 74e708ec8, each the median of its points' single-group medians
+  // at width 64 / 8: dot 9.1 / 21.3 us (the base: one group, almost no work; width 8's read high), solid n32 20.5 /
+  // 25.0 us (32 commands deep, no data word), stripes n32 74.9 / 71.6 us (32 commands deep, 64 data words a pixel,
+  // which the count, a tile's words scaled to a 64-wide tile, reads as 16,384 at either width). Per command, from the
+  // worse width over the width-64 base,
+  // (25.0 - 9.1) / 32 = 0.50 us; per data word (74.9 - 9.1 - 32 x 0.5) / 16,384 = 3.0 ns, rounded up to 4 ns. That
+  // run's brackets read 100-200 us at fixed stamp positions (1,053 of them, dispatch indices 6 and 13 mod 20; N3's to
+  // explain), so no bracket's fixed part is taken as a figure: provisional until N3's stamp-free calibration (equal
+  // chunks in one commit, fitted on the slope). A chunk across the lists records two dispatches and is charged one
+  // depth until the count is per dispatch.
+  static const graph::Cost apple{100'000'000,
+                                 5'000'000,
+                                 {{kCommands, 47'000'000},
+                                  {kDataWords, 1'700'000},
+                                  {kDepthThreadCommands, 500'000},
+                                  {kDepthThreadDataWords, 4'000}},
+                                 2,
                                  graph::Cost::Provenance::Provisional};
   // vulkan_core holds no bound by default; a preset that sets dispatch_ns there takes a fixture's row in tests.
   static const CostRow rows[] = {{gpu::DeviceClass::AppleTile, apple}, {gpu::DeviceClass::VulkanCore, std::nullopt}};

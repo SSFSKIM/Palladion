@@ -54,8 +54,10 @@ TEST(Overlay2dCost, TheCountsAreTheAxisExtentThenEachListsTotalsWithItsHeaviestG
   w.tiles_per_group = 2;
   w.simple = {5, 3, 40, 900, 20, 500};
   w.complex = {0, 0, 0, 0, 0, 0};
+  w.thread_commands = 12;
+  w.thread_data_words = 600;
   const std::vector<graph::Count> c = counts(w);
-  ASSERT_EQ(c.size(), 9u);
+  ASSERT_EQ(c.size(), 11u);
   EXPECT_EQ(c[0], (graph::Count{kGroups, 3, std::nullopt}));
   EXPECT_EQ(c[1], (graph::Count{kSimpleGroups, 3, 1}));
   EXPECT_EQ(c[2], (graph::Count{kComplexGroups, 0, 0}));
@@ -65,6 +67,8 @@ TEST(Overlay2dCost, TheCountsAreTheAxisExtentThenEachListsTotalsWithItsHeaviestG
   EXPECT_EQ(c[6], (graph::Count{kComplexDataWords, 0, 0}));
   EXPECT_EQ(c[7], (graph::Count{kCommands, 40, 20})) << "both lists, with the heaviest group of either";
   EXPECT_EQ(c[8], (graph::Count{kDataWords, 900, 500}));
+  EXPECT_EQ(c[9], (graph::Count{kDepthThreadCommands, 12, 12})) << "the frame's depth, total and worst: once a chunk";
+  EXPECT_EQ(c[10], (graph::Count{kDepthThreadDataWords, 600, 600}));
 }
 
 TEST(Overlay2dCost, TheTableGivesAppleTileAProvisionalRowWhoseFinestChunkFitsTheClassDefault) {
@@ -82,7 +86,8 @@ TEST(Overlay2dCost, TheTableGivesAppleTileAProvisionalRowWhoseFinestChunkFitsThe
     EXPECT_GT(ps, 0u) << name;
     named.push_back(name);
   }
-  EXPECT_EQ(named, (std::vector<std::string>{kCommands, kDataWords})) << "a group's commands and data words";
+  EXPECT_EQ(named, (std::vector<std::string>{kCommands, kDataWords, kDepthThreadCommands, kDepthThreadDataWords}))
+      << "a group's commands and data words, and the deepest thread's";
   EXPECT_FALSE(declared_cost(cost_rows(), gpu::DeviceClass::VulkanCore)) << "vulkan_core holds no bound by default";
 }
 
@@ -132,6 +137,56 @@ TEST(Overlay2dCost, TheHeaviestGroupBoundsEveryGroup) {
       EXPECT_LE(lw.worst_data_words, lw.data_words);
     }
     EXPECT_GT(work.complex.worst_data_words, 0u) << "masks in the complex tiles";
+    // The deepest thread: the heaviest tile's commands, and its data words scaled to a 64-wide tile.
+    std::uint64_t cmds = 0;
+    for (const std::vector<std::uint32_t>* l : {&s.simple, &s.complex})
+      for (std::uint32_t t : *l) cmds = std::max<std::uint64_t>(cmds, s.tiles[std::size_t(t) * tier0::kTileWords + 1]);
+    EXPECT_EQ(work.thread_commands, cmds);
+    EXPECT_GE(work.thread_data_words, std::max(work.simple.worst_data_words, work.complex.worst_data_words))
+        << "a group's words are at most its tiles times the heaviest tile's";
+  }
+}
+
+// The per-thread depth reads the same at every width on a uniform section: n layers of half-pixel stripes on every
+// pixel row (each pixel reads 2 mask words a layer) count the heaviest tile's 32 x 4 x 2 x n words at width 8 and
+// 256 x 2 x n at width 64, equal once scaled to a 64-wide tile; the commands, n a tile, likewise.
+TEST(Overlay2dCost, TheDeepestThreadsCountsAreEqualAtEveryWidthOnAUniformSection) {
+  constexpr std::uint32_t kW = 320, kH = 180, kLayers = 8;
+  const float fw = 8.f, fh = 4.5f, px = fh / float(kH);
+  std::vector<std::uint8_t> verbs;
+  std::vector<scene::Vec2> points;
+  for (std::uint32_t r = 0; r < kH; ++r) {
+    const float top = fh / 2 - float(r) * px, bottom = top - 0.5f * px;
+    verbs.insert(verbs.end(), {M, L, L, L, Z});
+    points.insert(points.end(), {{-fw, bottom}, {fw, bottom}, {fw, top}, {-fw, top}});
+  }
+  const auto stripes = scene::make_path32(verbs, points);
+  std::vector<Draw2> draws;
+  for (std::uint32_t i = 0; i < kLayers; ++i)
+    draws.push_back(fill(stripes, {1, 0, 0, 1, 0, 0}, {0.8f, 0.4f, 0.2f, 0.3f}, 1, 10 + i));
+  PathStore res;
+  scene::DescriptionBuilder b;
+  b.view(view());
+  b.overlay_step(std::move(draws));
+  const auto d = b.finish();
+  StepList list;
+  PathCache cache;
+  display_list(*d->overlay[0], 0, d->view->frame_size, kW, kH, [&](const ir::Hash& h) { return res(h); }, cache,
+               tier0::kFlattenTolerance, list);
+  tier0::ThreadPool pool(1);
+  tier0::StripBuilder builder(pool);
+  std::vector<Work> works;
+  for (int w : {8, 16, 32, 64}) {
+    tier0::Config cfg;
+    cfg.wide_w = w;
+    tier0::StripBuffer s;
+    builder.build(list.list, cfg, s);
+    works.push_back(work_of(s));
+  }
+  for (const Work& w : works) {
+    EXPECT_EQ(w.thread_commands, kLayers) << "a layer's command in every tile";
+    EXPECT_EQ(w.thread_data_words, 64u * 4 * 2 * kLayers) << "2 mask words a pixel a layer, over a 64 x 4 tile";
+    EXPECT_EQ(w.thread_data_words, works.back().thread_data_words);
   }
 }
 

@@ -41,6 +41,13 @@ inline constexpr char kComplexDataWords[] = "overlay2d.complex_data_words";
 /// list, so a term on both would charge a one-group chunk the worst group of each).
 inline constexpr char kCommands[] = "overlay2d.commands";
 inline constexpr char kDataWords[] = "overlay2d.data_words";
+/// The deepest thread's work, which a dispatch costs at least whatever its group count (each thread resolves one pixel
+/// through every command of its tile): the heaviest tile's commands, and the data words its threads read, counted as
+/// the heaviest tile's data words x 64 / wide_w (a tile is wide_w x 4 pixels, so a narrower tile holds fewer words for
+/// the same reads a thread; scaled to a 64-wide tile, equal tiles count equal at every width). Each is the frame's
+/// value as total and worst, so every chunk is charged one depth whatever its size.
+inline constexpr char kDepthThreadCommands[] = "overlay2d.depth_thread_commands";
+inline constexpr char kDepthThreadDataWords[] = "overlay2d.depth_thread_data_words";
 
 /// One list's work, in the strip buffer's own counts: its tiles and groups, and its commands and data words in all and
 /// in its heaviest group.
@@ -54,6 +61,7 @@ struct ListWork {
 struct Work {
   std::uint32_t tiles_per_group = 1;  // 64 / wide_w: one workgroup's tiles, the axis's unit
   ListWork simple, complex;
+  std::uint64_t thread_commands = 0, thread_data_words = 0;  // the deepest thread's, over both lists (kDepthThread*)
   bool operator==(const Work&) const = default;
 };
 Work work_of(const tier0::StripBuffer& strips);
