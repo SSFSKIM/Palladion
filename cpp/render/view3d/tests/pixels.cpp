@@ -63,6 +63,7 @@ struct Result : frame::CpuFrame {
   U attempts = 0, fitted = 0, views = 0;
   A initial_bytes = 0, charge = 0;
   std::array<A, 6> demand{};  // maxima of accepted views only
+  std::array<std::array<A, 6>, steps> accepted{};
   CapacityId node_pool;
   U overlays = 0, opening_overlays = 0;
   A overlay_builds = 0;
@@ -539,7 +540,8 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
         const U at = offsets[i];
         ASSERT_LE(report[at], report[at + 1]);
         ASSERT_EQ(report[at] % words[i], 0u);
-        result.demand[i] = std::max(result.demand[i], A(report[at] / words[i]));
+        result.accepted[step][i] = report[at] / words[i];
+        result.demand[i] = std::max(result.demand[i], result.accepted[step][i]);
       }
     }
   }
@@ -1111,8 +1113,18 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first) {
     for (U j = 1; j < arms.size(); ++j) {
       if (!trace) ASSERT_NO_FATAL_FAILURE(exact(results[0], results[j]));
       ASSERT_EQ(results[0].demand, results[j].demand);
+      ASSERT_EQ(results[0].accepted, results[j].accepted);
     }
+    // Keep step order for later replay analysis. Equal maxima alone
+    // cannot establish where a stored schedule would have to restart.
+    std::cout << "accepted frame=" << first + i << " steps=";
+    for (const auto& view : results[0].accepted) {
+      for (A n : view) std::cout << n << ",";
+      std::cout << ";";
+    }
+    std::cout << "\n";
     if (trace) {
+      EXPECT_EQ(results[0].accepted[0][1], 1u);  // non-peak edge count in the prefix
       EXPECT_EQ(results[0].demand[3], 7 + 32 * i + (i >= feedback_lag ? 300 : 0));
       EXPECT_GT(results[0].attempts, 1u);
       EXPECT_GT(results[1].attempts, 1u);
