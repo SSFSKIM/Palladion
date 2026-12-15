@@ -212,7 +212,6 @@ std::shared_ptr<const RegistrySnapshot> registry_for(Evaluator ev, const Entry& 
 
 /// A frame's shape signature on a trace device (the file's comment).
 std::string signature(gpu::Device& trace, const Entry& e, const scene::FrameDescription& d) {
-  std::map<std::pair<int, bool>, std::uint64_t> dispatches;
   std::ostringstream out;
   const auto data = FrameData::make(d, e.package);
   const auto pow2 = [](std::uint64_t n) {

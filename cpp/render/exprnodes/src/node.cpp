@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "palladion/graph/graph.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/shaders/pld_exprnodes_shaders.h"
 
