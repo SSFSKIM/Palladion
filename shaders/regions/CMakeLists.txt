@@ -24,3 +24,8 @@ target_sources(pld_motion_shaders PRIVATE "${_gen}/tables.cpp")
 target_include_directories(pld_motion_shaders PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/frame/src")
 pld_gpu_shader_library(pld_regions_check_shaders NAMESPACE palladion::render::regions::check NO_CONTRACT
   SOURCES cluster_check.slang input_check.slang)
+
+# Test only: isolate the production contraction pin from all other changes to
+# the composite. Same generated source, default contraction as in the RHI path.
+pld_gpu_shader_library(pld_motion_reference_shaders NAMESPACE palladion::render::regions::reference
+  SOURCES "${_gen}/motion.slang")

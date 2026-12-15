@@ -58,12 +58,15 @@ add_custom_target(pld_ir_generated DEPENDS
 
 pld_library(pld_ir
   SOURCES src/hash.cpp src/encode_plan.cpp src/reflect.cpp src/container.cpp src/node_id.cpp src/diagnostics.cpp
-          src/snapshot.cpp src/keys.cpp "${_gen}/binary_schema.cpp"
+          src/snapshot.cpp src/keys.cpp src/schema_version.cpp "${_gen}/binary_schema.cpp"
   DEPS BLAKE3::blake3
   PUBLIC_DEPS flatbuffers::flatbuffers)
 add_dependencies(pld_ir pld_ir_generated)
 target_include_directories(pld_ir PUBLIC "${_gen}")
-target_compile_definitions(pld_ir PUBLIC PALLADION_SCHEMA_VERSION=${PALLADION_SCHEMA_VERSION})
+# The version reaches one source file only: a PUBLIC definition would change every
+# dependent's compile command, and so miss the compile cache for the whole tree on a bump.
+set_source_files_properties(src/schema_version.cpp PROPERTIES
+  COMPILE_DEFINITIONS PALLADION_SCHEMA_VERSION=${PALLADION_SCHEMA_VERSION})
 
 # The build stages (build.h) sit above cpp/eval, which holds what they run
 # (validation, the timing solve, track resolution, bakes) and itself needs only the

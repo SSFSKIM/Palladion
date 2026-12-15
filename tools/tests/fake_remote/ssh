@@ -48,6 +48,8 @@ if fault == "stall":
     inject.stall_forever()
 if machines:
     mark = os.path.join(machines, host)
+    if fault == "prompt":
+        open(mark + ".prompt", "w").close()
     if os.path.exists(mark + ".prompt"):
         print(f"{host}: Permission denied (keyboard-interactive).", file=sys.stderr)
         sys.exit(255)

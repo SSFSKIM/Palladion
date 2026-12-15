@@ -1,0 +1,20 @@
+# host palladion-cpu start 2026-12-15T05:02:01Z scene spin20_10s_60 calls 12020 rounds 5
+# tree ~/c1/c3-v5-entropy 83f29fe28 pld-ir ~/c1/c3-v5-entropy/build/release/cpp/ir/pld-ir
+# tree ~/c1/c3-v5-gate 472b10bdc pld-ir ~/c1/c3-v5-gate/build/release/cpp/ir/pld-ir
+# tree ~/c1/c3-v5-mainref bebba4d43 pld-ir ~/c1/c3-v5-mainref/build/release/cpp/ir/pld-ir
+round 1 83f29fe28 load 0.03 time cold 457 us/call warm 451 us/call samples fd5c5aa3297f1616
+round 1 472b10bdc load 0.25 time cold 1496 us/call warm 1504 us/call samples fd5c5aa3297f1616
+round 1 bebba4d43 load 0.58 time cold 1916 us/call warm 1930 us/call samples fd5c5aa3297f1616
+round 2 83f29fe28 load 0.80 time cold 457 us/call warm 447 us/call samples fd5c5aa3297f1616
+round 2 472b10bdc load 0.83 time cold 1506 us/call warm 1510 us/call samples fd5c5aa3297f1616
+round 2 bebba4d43 load 0.92 time cold 1948 us/call warm 1948 us/call samples fd5c5aa3297f1616
+round 3 83f29fe28 load 0.96 time cold 456 us/call warm 458 us/call samples fd5c5aa3297f1616
+round 3 472b10bdc load 0.97 time cold 1495 us/call warm 1496 us/call samples fd5c5aa3297f1616
+round 3 bebba4d43 load 0.98 time cold 1944 us/call warm 1947 us/call samples fd5c5aa3297f1616
+round 4 83f29fe28 load 0.99 time cold 450 us/call warm 448 us/call samples fd5c5aa3297f1616
+round 4 472b10bdc load 1.00 time cold 1508 us/call warm 1495 us/call samples fd5c5aa3297f1616
+round 4 bebba4d43 load 1.00 time cold 1935 us/call warm 1936 us/call samples fd5c5aa3297f1616
+round 5 83f29fe28 load 1.00 time cold 452 us/call warm 452 us/call samples fd5c5aa3297f1616
+round 5 472b10bdc load 1.00 time cold 1505 us/call warm 1499 us/call samples fd5c5aa3297f1616
+round 5 bebba4d43 load 1.00 time cold 1934 us/call warm 1940 us/call samples fd5c5aa3297f1616
+# end 2026-12-15T05:09:52Z

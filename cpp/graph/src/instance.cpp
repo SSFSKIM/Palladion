@@ -1206,12 +1206,60 @@ class Build {
     return {need.begin(), need.end()};
   }
 
+  /// The nodes whose ids this frame's unit must write, given its main works: from each ids root, through the elements
+  /// whose ids each kind reads (InputShape::ids_read, of its own frame), each node whose ids are demanded by the plan
+  /// (NodeShape::ids). The walk stops at a carried ids product, as needed() stops at a carried product, unless a work
+  /// that runs here writes it again: a fused form taken with ids writes the ids of each of its links and reads through
+  /// them what its first links read, so a carried link of a chain some of whose links are demanded is walked through.
+  /// So in a retry a node's ids are demanded only while a reader of them still runs; with no carry this is the plan's
+  /// demand exactly. A function of the plan, the carry and this instance's works, with no history.
+  std::vector<std::uint8_t> ids_demand(const std::vector<std::uint32_t>& works) const {
+    const Plan& P = *ctx_.plan;
+    std::vector<std::uint8_t> again(P.nodes.size(), 0), demanded, seen;
+    std::vector<std::uint32_t> stack;
+    for (;;) {
+      demanded.assign(P.nodes.size(), 0);
+      seen.assign(P.nodes.size(), 0);
+      for (const Root& r : P.roots)
+        if (r.kind == RootKind::Ids) stack.push_back(r.node);
+      while (!stack.empty()) {
+        const std::uint32_t v = stack.back();
+        stack.pop_back();
+        if (seen[v] || (ids_carried(v) && !again[v])) continue;
+        seen[v] = 1;
+        demanded[v] = P.nodes[v].shape.ids;
+        const NodeShape& shape = P.nodes[v].shape;
+        for (std::size_t port = 0; port < P.nodes[v].wiring.size(); ++port)
+          for (std::size_t e = 0; e < P.nodes[v].wiring[port].size(); ++e) {
+            const ShapeInput& in = P.nodes[v].wiring[port][e];
+            if (in.from == InputShape::From::Node && shape.inputs[port][e].ids_read) stack.push_back(in.node);
+          }
+      }
+      // A chain with a demanded link runs with ids, writing every link's ids the plan demands: those are produced here.
+      bool grew = false;
+      for (std::uint32_t w : works) {
+        const Work& W = I_.works[w];
+        if (W.chain < 0 || !P.chains[std::size_t(W.chain)].with_ids) continue;
+        bool runs_with_ids = false;
+        for (std::uint32_t v : W.links) runs_with_ids |= demanded[v] != 0;
+        if (!runs_with_ids) continue;
+        for (std::uint32_t v : W.links)
+          if (P.nodes[v].shape.ids && !again[v]) {
+            again[v] = 1;
+            grew = true;
+          }
+      }
+      if (!grew) return demanded;
+    }
+  }
+
   /// The frame unit's ids (L3): a main work that writes a node's main product here writes its ids too where they are
-  /// demanded (its fragment with ids); every other node whose ids are demanded gets a shadow production, as does every
-  /// input a shadow production reads that this unit does not hold.
+  /// demanded (ids_demand; its fragment with ids); every other node whose ids are demanded gets a shadow production, as
+  /// does every input a shadow production reads that this unit does not hold.
   std::string ids_side(std::vector<std::uint32_t>& works) {
     const Plan& P = *ctx_.plan;
     const std::uint32_t N = std::uint32_t(P.nodes.size());
+    const std::vector<std::uint8_t> demanded = ids_demand(works);
     main_here_.assign(N, 0);
     std::vector<std::uint8_t> ids_written(N, 0);
     for (std::uint32_t& w : works) {
@@ -1219,9 +1267,9 @@ class Build {
       main_here_[W.node] = 1;
       bool wants = false;
       if (W.chain < 0) {
-        wants = P.nodes[W.node].shape.ids && !ids_carried(W.node);
+        wants = demanded[W.node];
       } else if (P.chains[std::size_t(W.chain)].with_ids) {
-        for (std::uint32_t v : W.links) wants |= P.nodes[v].shape.ids && !ids_carried(v);
+        for (std::uint32_t v : W.links) wants |= demanded[v];
       }
       if (!wants) continue;
       Draft d;
@@ -1238,12 +1286,12 @@ class Build {
     shadow_of_.assign(N, kNone);
     std::vector<std::uint32_t> todo;
     for (std::uint32_t v = N; v-- > 0;)
-      if (P.nodes[v].shape.ids && !ids_written[v] && !ids_carried(v)) todo.push_back(v);
+      if (demanded[v] && !ids_written[v]) todo.push_back(v);
     while (!todo.empty()) {
       const std::uint32_t v = todo.back();
       todo.pop_back();
       if (shadow_of_[v] != kNone) continue;
-      const bool with_ids = P.nodes[v].shape.ids && !ids_written[v] && !ids_carried(v);
+      const bool with_ids = demanded[v] && !ids_written[v];
       if (std::string e = ensure(v); !e.empty()) return e;
       Draft d;
       if (std::string e = draft_node(v, with_ids, d); !e.empty()) return e;
@@ -1908,11 +1956,18 @@ class Build {
         if (!a.error.empty()) return assembly_error(a);
       }
     }
-    // A root kept by the frame and carried, which nothing here reads, passes through so the frame keeps it.
+    // A product carried into the unit passes through whole when it is a root or a piece of it is slotted here: the unit
+    // keeps every piece, so a later retry finds it carried (carry is per product, carried_in). A reader of some of its
+    // pieces alone (a fold that reads no depth) would otherwise leave the rest unkept, and the product made again on
+    // the next retry. One that nothing here references is not extended.
     if (carry_)
-      for (std::uint32_t q = 0; q < P.products.size(); ++q)
-        if (P.products[q].root && !elided_[q] && carried_in(unit_id, q))
+      for (std::uint32_t q = 0; q < P.products.size(); ++q) {
+        if (elided_[q] || !carried_in(unit_id, q)) continue;
+        bool here = P.products[q].root;
+        for (std::uint32_t k = 0; k < layout_[q].size() && !here; ++k) here = a.product.count({q, k, false}) != 0;
+        if (here)
           for (std::uint32_t k = 0; k < layout_[q].size(); ++k) slot_product(a, q, k);
+      }
     if (!a.error.empty()) return assembly_error(a);
 
     // L4's order.

@@ -12,8 +12,10 @@
 
 namespace palladion::ir {
 
-/// The schema version (cpp/ir/schema/version.toml), stored in every package.
-inline constexpr std::uint32_t kSchemaVersion = PALLADION_SCHEMA_VERSION;
+/// The schema version (cpp/ir/schema/version.toml), stored in every package. Defined in
+/// src/schema_version.cpp, the only file that receives the number, so a bump recompiles
+/// nothing else; it is not a constant expression.
+extern const std::uint32_t kSchemaVersion;
 
 /// The binary schema flatc built from the schema files.
 std::span<const std::uint8_t> binary_schema();
