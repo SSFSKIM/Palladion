@@ -93,6 +93,10 @@ Gpu& gpu() {
       throw JobError(std::string("the ") + rhi::backendName(backend) + " device reported " + std::to_string(e) +
                      " error(s) while it was created (see palladiond's log); the next job tries again");
     }
+    const auto& caps = g.device->caps();
+    std::fprintf(stderr, "palladiond: device: backend=%s adapter=%s driver=%s validation=%s\n",
+                 rhi::backendName(caps.backend), caps.adapter.c_str(), caps.driverVersion.c_str(),
+                 caps.validation ? "on" : "off");
   }
   return g;
 }
