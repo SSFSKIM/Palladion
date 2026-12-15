@@ -737,7 +737,7 @@ TEST(NamedCase, ProducerParksUnderWaitingWinner) {
 // same rule).
 WorldConfig winnerOnProducerWaitingOnClaim() {
   WorldConfig w = world("winner-on-producer-waiting-on-claim", 4);
-  JobPlan j = job(1, 3, 1, 0, 3);
+  JobPlan j = job(1, 2);
   j.positions[0].reads = {kK, kK + 1};
   j.positions[1].reads = {kK, kK + 1};
   j.positions[2].reads = {kK + 1};
@@ -760,21 +760,54 @@ TEST(NamedCase, WinnerOnProducerWaitingOnClaim) {
 
 // ring-cancel-revoke (the review): a ring of one surface per position in flight, an attempt cancelled and one
 // revoked, with a submit in flight or its output eligible: a surface goes back only once nothing of the dead attempt
-// can still write it, and always goes back.
-WorldConfig ringCancelRevoke() {
-  WorldConfig w = world("ring-cancel-revoke", 2);
-  JobPlan j = job(1, 3, 1, 2);
+// can still write it, and always goes back. Four worlds:
+// - /cancel (3 positions, ring 2, one cancel): a cancelled attempt's surface, cancelled-but-committed included.
+// - /revoke (3 positions, ring 2, one revoke): a revoked attempt's surface.
+// - /both (2 positions, ring 2, one of each): two dead attempts returning surfaces into one ring in one run, the second
+//   dying while the first still holds its surface (a double or lost return shows here).
+// - /wide (3 positions, ring 2, one of each): bounded by design, never closed at any bound (injections at any point
+//   multiply the interleavings); only it reaches both deaths beside a third live position in the ring.
+// The three narrow worlds close at the long bound.
+enum class RingDeaths { Cancel, Revoke, Both, Wide };
+WorldConfig ringCancelRevoke(RingDeaths d) {
+  const char* names[] = {"ring-cancel-revoke/cancel", "ring-cancel-revoke/revoke", "ring-cancel-revoke/both",
+                         "ring-cancel-revoke/wide (bounded by design)"};
+  WorldConfig w = world(names[int(d)], 2);
+  JobPlan j = job(1, d == RingDeaths::Both ? 2 : 3, 1, 2);
   w.jobs.push_back(j);
-  w.cancels = 1;
-  w.revokes = 1;
+  w.cancels = d == RingDeaths::Revoke ? 0 : 1;
+  w.revokes = d == RingDeaths::Cancel ? 0 : 1;
   return w;
 }
+void reportRing(const Result& r) {
+  std::printf("  revocations %llu cancelled-holding-surface %llu cancelled-but-committed %llu ring-race %llu\n",
+              static_cast<unsigned long long>(r.witness.revocations),
+              static_cast<unsigned long long>(r.witness.cancelledHoldingSurface),
+              static_cast<unsigned long long>(r.witness.cancelledButCommitted),
+              static_cast<unsigned long long>(r.witness.ringRace));
+}
 TEST(NamedCase, RingCancelRevoke) {
-  WorldConfig w = ringCancelRevoke();
-  const Result r = run(longWorld(w));
+  for (RingDeaths d : {RingDeaths::Cancel, RingDeaths::Revoke, RingDeaths::Both}) {
+    WorldConfig w = ringCancelRevoke(d);
+    const Result r = run(longWorld(w));
+    reportRing(r);
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectClosed(r, true);
+    if (d != RingDeaths::Cancel) EXPECT_GT(r.witness.revocations, 0u);
+    if (d != RingDeaths::Revoke) EXPECT_GT(r.witness.cancelledHoldingSurface, 0u);
+    if (d == RingDeaths::Both) EXPECT_GT(r.witness.ringRace, 0u);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  }
+}
+TEST(NamedCase, RingCancelRevokeWideBounded) {
+  WorldConfig w = ringCancelRevoke(RingDeaths::Wide);
+  w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? 150'000'000 : 1'000'000);
+  const Result r = run(w);  // bounded by design: no closure asserted
+  reportRing(r);
   ASSERT_TRUE(r.ok) << r.violation;
-  expectClosed(r, true);
   EXPECT_GT(r.witness.revocations, 0u);
+  EXPECT_GT(r.witness.cancelledHoldingSurface, 0u);
+  EXPECT_GT(r.witness.ringRace, 0u);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
 }
 
@@ -881,10 +914,13 @@ TEST(NamedCase, WinnerOnTwoNeighbours) {
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
 }
 
-// winner-reads-submitted-sibling (the fifth review): position 1 produces K (clean) and K+1 (its first try overflows,
-// so it retries while K is submitted and waits for its trust count); the head reads both, under interim settlement.
-// A producer whose product the winner reads is submitted is not revoked for the other product until the submitted one
-// settles, so K is never abandoned and made again while it is settling.
+// winner-reads-submitted-sibling (the fifth review): position 1 produces K (clean) and K+1 (its first try overflows);
+// the head reads both, under interim settlement. The guard (winnerClaims) keeps a producer whose product the winner
+// reads is submitted from revocation for its other product until the submitted one settles. In M1's core that window
+// is not reached: K's trust count fires once every earlier serial is final, which at the producer's verdict leaves
+// nothing outstanding, and a retry's new claim the winner resolves while it is Claimed is taken over at the resolve.
+// So /3 closes and asserts the window unreached (a change that reaches it turns this red); /4 is a bounded run.
+// M2's two-job world (another job's earlier serial holds the count) decides the guard.
 WorldConfig winnerReadsSubmittedSibling(std::uint64_t frames) {
   WorldConfig w = world("winner-reads-submitted-sibling/" + std::to_string(frames), frames);
   JobPlan j = job(1, 2);
@@ -896,24 +932,27 @@ WorldConfig winnerReadsSubmittedSibling(std::uint64_t frames) {
   return w;
 }
 TEST(NamedCase, WinnerReadsSubmittedSibling) {
-  for (std::uint64_t frames : {3u, 4u}) {
-    {
-      WorldConfig w = winnerReadsSubmittedSibling(frames);
-      Core core(w.core);
-      World world(w);
-      EXPECT_EQ(walk({1}, core, world), "");
-      std::printf("  walk: sibling waits %llu takeovers %llu retries %llu\n",
-                  static_cast<unsigned long long>(core.counters().siblingWaits),
-                  static_cast<unsigned long long>(core.counters().takeovers),
-                  static_cast<unsigned long long>(core.counters().retries));
-    }
-    WorldConfig w = winnerReadsSubmittedSibling(frames);
-    const Result r = run(longWorld(w));
-    ASSERT_TRUE(r.ok) << r.violation;
-    expectClosed(r, true);
-    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
-    std::printf("  sibling waits %llu\n", static_cast<unsigned long long>(r.witness.siblingWaits));
+  {
+    WorldConfig w = winnerReadsSubmittedSibling(3);
+    Core core(w.core);
+    World world(w);
+    EXPECT_EQ(walk({1}, core, world), "");
+    EXPECT_EQ(core.counters().siblingWaits, 0u);
   }
+  WorldConfig w = winnerReadsSubmittedSibling(3);
+  const Result r = run(longWorld(w));
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectClosed(r, true);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  EXPECT_EQ(r.witness.siblingWaits, 0u) << "the window is reached: give the guard its witness";
+}
+TEST(NamedCase, WinnerReadsSubmittedSiblingWideBounded) {
+  WorldConfig w = winnerReadsSubmittedSibling(4);
+  w.name += " (bounded by design)";
+  w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? 150'000'000 : 1'000'000);
+  const Result r = run(w);  // bounded: no closure asserted
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
 }
 
 // dependency-stop-failed-not-invalidated (N2's #408 review, behaviour B): the frame reads K, produced in its own

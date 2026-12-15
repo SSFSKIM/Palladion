@@ -106,7 +106,10 @@ struct Witness {
                 transferCopies = 0, uncommittedCopies = 0, refusedCarriers = 0, revokedWhilePreparing = 0,
                 revokedAfterGrant = 0, cancelledButCommitted = 0, lateVerdicts = 0, doneOutstanding = 0,
                 donePendingNext = 0, trustedPastDone = 0, heldRefusals = 0, heldRecorded = 0, sharedRejections = 0, runnableWaits = 0, parkTakeovers = 0, chainTakeovers = 0,
-                siblingWaits = 0, dependencyStopFailed = 0, mappedFallbacks = 0;
+                siblingWaits = 0, dependencyStopFailed = 0,
+                cancelledHoldingSurface = 0,  // an attempt cancelled while it held a ring surface
+                ringRace = 0,  // a death while another kind's dead attempt still held a surface, this one holding one
+                mappedFallbacks = 0;
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
 };

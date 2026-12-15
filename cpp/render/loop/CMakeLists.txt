@@ -15,6 +15,11 @@ target_compile_options(pld_loop_model PRIVATE -Wall -Wextra ${_pld_loop_prefix_m
 
 # The model's worlds, its named cases and its mutants (M1).
 pld_test(pld_loop_model_test SOURCES tests/model_test.cpp DEPS pld_loop_model)
+# The model explores every world to its unit bound (a million transitions each): under ASan that took 1674 s on
+# palladion-cpu at b8916f4ca, close to the sanitize build's 1800 s default, and the ring worlds since add three more.
+if(PALLADION_SANITIZE)
+  set_tests_properties(pld_loop_model_test PROPERTIES TIMEOUT 3600)
+endif()
 target_compile_options(pld_loop_model_test PRIVATE ${_pld_loop_prefix_map})
 
 # The production driver (engine.h): the core on threads against the layer and N3's instances.

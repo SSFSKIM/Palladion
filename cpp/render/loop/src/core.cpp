@@ -2607,6 +2607,8 @@ void Core::winnerClaims() {
     }
     // A revocation abandons all its claims; one the winner reads that it has submitted is waited on until it settles
     // (trusted or failed, neither needing the winner), and the takeover is taken at that event.
+    // Not reached in M1's worlds (winner-reads-submitted-sibling closes with it unreached); M2's two-job world, where
+    // another job's earlier serial holds the trust count, decides it.
     bool readsSubmitted = false;
     for (const auto& [k2, g2] : w->reads) {
       const auto i2 = claims_.find(k2);

@@ -1399,6 +1399,24 @@ void World::apply(Core& core, const Action& a) {
     }
     case Action::Kind::Revoke:
     case Action::Kind::CancelAttempt: {
+      {
+        // Witnesses only (no state of the world changes here): the dying attempt's surface, and another death's.
+        auto holds = [&](AttemptId id) {
+          for (const auto& ring : surfaces)
+            for (const Surface& s : ring)
+              if (s.att == id && (s.state == Surface::State::Bound || s.state == Surface::State::Finished)) return true;
+          return false;
+        };
+        const bool held = holds(a.index);
+        if (held && a.kind == Action::Kind::CancelAttempt) ++witness_.cancelledHoldingSurface;
+        const bool otherKindUsed = a.kind == Action::Kind::Revoke ? usedCancels > 0 : usedRevokes > 0;
+        bool otherHolds = false;
+        for (const auto& ring : surfaces)
+          for (const Surface& s : ring)
+            otherHolds |= s.att && s.att != a.index && core.attemptDead(s.att) &&
+                          (s.state == Surface::State::Bound || s.state == Surface::State::Finished);
+        if (held && otherKindUsed && otherHolds) ++witness_.ringRace;
+      }
       if (a.kind == Action::Kind::Revoke) {
         ++usedRevokes;
       } else {
