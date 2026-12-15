@@ -6,18 +6,20 @@
 // Overlay2dSweep: synthetic frames that vary each count of the row on its own (tests/finest.h's counts): groups (the
 // frame's size and the wide-tile width), commands (`solid`: n translucent full-frame fills, one fill command a tile a
 // layer and no data word) and data words (`stripes`: n layers of a half-pixel stripe on every pixel row, so a tile's
-// command reads coverage data across its width), at n of 1, 8 and 32, `mixed` (stripes over the top two fifths, fills below: chunks across the simple/complex boundary, both lists'
-// dispatches in one bracket; at least one must be measured) and `crossing` (rows and columns of shifted stripes: every
-// layer splits fragments again up to the overflow merge, at stripes' counts), each at n of 8 and 32, plus `dot` (one
-// pixel-sized square in a corner: every other group has no command, so a chunk
-// away from the corner varies groups alone; an empty frame builds no section). The chunk
+// command reads coverage data across its width), at n of 1, 8 and 32, `mixed` (stripes over the top two fifths, fills
+// below: chunks across the simple/complex boundary, both lists' dispatches in one bracket; at least one must be
+// measured) and `crossing` (rows and columns of shifted stripes: every layer splits fragments again up to the overflow
+// merge, at stripes' counts), each at n of 8 and 32, plus `dot` (one pixel-sized square in a corner: every other group
+// has no command, so a chunk away from the corner varies groups alone; an empty frame builds no section). The chunk
 // size is forced through a named fixture cost only, never production's row: 1 ns a group (kSweepUnitPs, no fixed term,
 // two dispatches as production's), with dispatch_ns = k in the case's preset, gives chunks of k groups; k runs from the
-// least the device's timestamps answer for the frame (each dispatch is bracketed on its own) by fours to the whole.
+// least the device's timestamps answer for the frame (each dispatch is bracketed on its own) by fours to the whole, and
+// stops before a k whose largest chunk would pass 6 ms (kChunkCapPs; decided in the first timed pass, kept in the
+// rest).
 // Each point (pattern, n, size, width, k) is run 1 + 7 times per pass (the warm-up discarded, as the judge takes it),
 // over PLD_OVERLAY2D_SWEEP_PASSES passes (2), and every chunk of every pass prints one line: its own counts per list
-// (from the section's strips for its group range [begin, end)), the dispatches it records, its fixture estimate, its seven samples
-// and their median. sweep_fit.py turns the lines into the row.
+// (from the section's strips for its group range [begin, end)), the dispatches it records, its fixture estimate, its
+// seven samples and their median. sweep_fit.py turns the lines into the row.
 // - Validated: every point once, validated (fails on any validation error, any unanswered bracket, any refusal).
 // - Timed: the points, unvalidated (PALLADION_GPU_NO_VALIDATION; refused under validation), with the lines and, once
 //   every point ran, the summary that closes them. Lines and summary carry the class, executor and validation, and
@@ -147,7 +149,8 @@ std::shared_ptr<const scene::FrameDescription> pattern(const std::string& kind, 
   const scene::Affine2 id{1, 0, 0, 1, 0, 0};  // a default Affine2 is all zeros: every path would collapse to a point
   std::vector<Draw2> draws;
   if (kind == "dot") {
-    const auto dot = scene::make_path32({M, L, L, L, Z}, {{-fw / 2, fh / 2 - px}, {-fw / 2 + px, fh / 2 - px}, {-fw / 2 + px, fh / 2}, {-fw / 2, fh / 2}});
+    const float x0 = -fw / 2, y0 = fh / 2;
+    const auto dot = scene::make_path32({M, L, L, L, Z}, {{x0, y0 - px}, {x0 + px, y0 - px}, {x0 + px, y0}, {x0, y0}});
     draws.push_back(fill(dot, id, {0.2f, 0.5f, 0.8f, 1.f}, 1, 10));
   } else if (kind == "solid") {
     const auto full = scene::make_path32({M, L, L, L, Z}, {{-fw, -fh}, {fw, -fh}, {fw, fh}, {-fw, fh}});
@@ -169,18 +172,18 @@ std::shared_ptr<const scene::FrameDescription> pattern(const std::string& kind, 
   } else if (kind == "crossing") {
     // Over the top fifth of the frame (the rest empty: the band holds the heaviest groups, at a fifth of the strip
     // building), layers alternate rows (even i) and columns (odd i) of half-pixel stripes, shifted by crossing_shift(i)
-    // eighths of a pixel (0 for the first pair, then 1, 2, 3 in turn). Every 4 x 4 tile of the band holds edges of every layer, so it is complex and each
-    // layer reaches each pixel as a 64-sample MASK (strips.h); a translucent MASK goes through Fragments::applyMask's
-    // non-opaque path (tier0_resolve_common.slang:162-186). The pattern (pattern.h) puts one sample in each cell of an
-    // 8 x 8 grid, sample k in row k, so a row stripe shifted by j / 8 covers grid rows j..j+3 (j <= 3: no wrap) and a column
-    // stripe grid columns j..j+3. Layer 0 (rows 0-3) cuts the one fragment: split (:169-171 the cut test, :174 the
-    // free-slot search), two fragments. Layer 1 (columns 0-3) cuts both: four, the grid's quadrants. Layer 2 (rows
-    // 1-4) cuts all four (rows 1-3 of the top ones, row 4 of the bottom ones): the first two take the last free slots
-    // (KF = 6, :34), the other two find none and merge (:183-184, the sample-weighted mean). A translucent layer never
-    // frees a fragment (a split keeps outM, :180-182) and a merge changes only a colour, so from layer 2 on every
-    // fragment a layer cuts merges, and every later layer (rows or columns 1-4, 2-5, 3-6) cuts one: 6 of the 8 layers
-    // merge at n = 8, 30 of 32 at n = 32, each at stripes' command and data-word counts
-    // (Overlay2dSweep.CrossingMergesFromItsThirdLayer checks it on the sample pattern).
+    // eighths of a pixel (0 for the first pair, then 1, 2, 3 in turn). Every 4 x 4 tile of the band holds edges of
+    // every layer, so it is complex and each layer reaches each pixel as a 64-sample MASK (strips.h); a translucent
+    // MASK goes through Fragments::applyMask's non-opaque path (tier0_resolve_common.slang:162-186). The pattern
+    // (pattern.h) puts one sample in each cell of an 8 x 8 grid, sample k in row k, so a row stripe shifted by j / 8
+    // covers grid rows j..j+3 (j <= 3: no wrap) and a column stripe grid columns j..j+3. Layer 0 (rows 0-3) cuts the
+    // one fragment: split (:169-171 the cut test, :174 the free-slot search), two fragments. Layer 1 (columns 0-3) cuts
+    // both: four, the grid's quadrants. Layer 2 (rows 1-4) cuts all four (rows 1-3 of the top ones, row 4 of the bottom
+    // ones): the first two take the last free slots (KF = 6, :34), the other two find none and merge (:183-184, the
+    // sample-weighted mean). A translucent layer never frees a fragment (a split keeps outM, :180-182) and a merge
+    // changes only a colour, so from layer 2 on every fragment a layer cuts merges, and every later layer (rows or
+    // columns 1-4, 2-5, 3-6) cuts one: 6 of the 8 layers merge at n = 8, 30 of 32 at n = 32, each at stripes' command
+    // and data-word counts (Overlay2dSweep.CrossingMergesFromItsThirdLayer checks it on the sample pattern).
     const std::uint32_t band = std::max<std::uint32_t>(4, height / 5);
     std::vector<std::shared_ptr<const scene::Path32>> rows(8), cols(8);
     for (std::uint32_t i = 0; i < n; ++i) {
@@ -337,6 +340,15 @@ std::uint64_t median_ps(std::vector<std::uint64_t> ns) {
   return ns.size() % 2 ? ns[m] * 1000 : (ns[m - 1] + ns[m]) * 1000 / 2;
 }
 
+/// No chunk is timed above 6 ms (production never forms one past the bound, and M3 caps its sweep the same): before
+/// a k is run, its largest chunk is predicted from the previous k's, linearly in groups. Time grows no faster than
+/// its groups at a fixed pattern (a depth term is constant), so the prediction errs high.
+constexpr std::uint64_t kChunkCapPs = 6'000'000'000;
+bool predicted_over_cap(std::uint64_t prev_max_ps, std::uint64_t prev_groups, std::uint64_t next_groups) {
+  if (!prev_groups) return false;
+  return double(prev_max_ps) * double(next_groups) / double(prev_groups) > double(kChunkCapPs);
+}
+
 /// The sweep, `timed` with its lines over its passes, or validated once a point.
 void sweep(bool timed) {
   PLD_GPU_OPEN(d, tk::options());
@@ -357,16 +369,30 @@ void sweep(bool timed) {
   const bool diagnostic = d->deviceClass() != gpu::DeviceClass::AppleTile || tk::executor() != "metal";
   if (timed) ASSERT_FALSE(validation.on()) << "the timed sweep runs unvalidated (PALLADION_GPU_NO_VALIDATION): "
                                            << validation.detail;
+  // The largest k each point times, decided in the first timed pass (the 6 ms cap) and kept in every later one, so
+  // every pass runs the same points.
+  const std::vector<Point> all = sweep_points();
+  std::vector<std::uint64_t> k_limit(all.size(), ~std::uint64_t(0));
   for (std::uint32_t pass = 0; pass < passes; ++pass)
-    for (const Point& pt : sweep_points()) {
+    for (std::size_t pi = 0; pi < all.size(); ++pi) {
+      const Point& pt = all[pi];
       const auto desc = pattern(pt.pattern, pt.n, pt.width, pt.height);
       std::uint64_t most = 0;
       const std::uint64_t total = section_groups(*d, reg, warmed, desc, pt.width, pt.height, pt.wide_w, most, error);
       ASSERT_TRUE(error.empty()) << pt.pattern << ": " << error;
+      std::uint64_t prev_max_ps = 0, prev_groups = 0;
       for (std::uint64_t k : sweep_ks(total, most, stamp_limit)) {
         const std::string name = pt.pattern + " " + std::to_string(pt.n) + " " + std::to_string(pt.width) + "x" +
                                  std::to_string(pt.height) + " w" + std::to_string(pt.wide_w) + " k" + std::to_string(k);
-        ++points;
+        if (k > k_limit[pi]) break;
+        if (timed && pass == 0 && predicted_over_cap(prev_max_ps, prev_groups, std::min(k, total))) {
+          k_limit[pi] = k - 1;
+          std::printf("{\"sweep\": \"capped\", \"pattern\": \"%s\", \"n\": %u, \"size\": \"%ux%u\", "
+                      "\"width\": %d, \"k\": %llu, \"predicted_ps\": %.0f}\n", pt.pattern.c_str(), pt.n, pt.width,
+                      pt.height, pt.wide_w, (unsigned long long)k,
+                      double(prev_max_ps) * double(std::min(k, total)) / double(prev_groups));
+          break;
+        }
         std::vector<Run> done;
         for (std::uint32_t i = 0; i < runs; ++i) {
           Run r = run_once(*d, reg, warmed, desc, kNoResources, 1, pt.width, pt.height, pt.wide_w,
@@ -399,10 +425,15 @@ void sweep(bool timed) {
           if (pt.pattern == "mixed") ASSERT_TRUE(simple && complex) << name << ": not both lists";
           if (pt.pattern == "crossing") ASSERT_GT(complex, 0u) << name << ": no complex tile";
         }
-        if (!timed) continue;
+        if (!timed) {
+          ++points;
+          continue;
+        }
         // Per chunk: its samples over the runs after the warm-up, matched by its pass in the unit (one instance's
         // lowering each run, so the same pass is the same chunk; (f) matches by DispatchKey).
         const Run& first = done.front();
+        std::vector<std::string> lines;
+        std::uint64_t max_ps = 0, max_groups = 0;
         for (std::size_t c = 0; c < first.chunks.size(); ++c) {
           const Chunk& ch = first.chunks[c];
           std::vector<std::uint64_t> samples;
@@ -415,7 +446,12 @@ void sweep(bool timed) {
               }
           std::string list;
           for (std::uint64_t v : samples) list += (list.empty() ? "" : ", ") + std::to_string(v);
-          std::printf("{\"sweep\": \"timed\", \"pass\": %u, \"class\": \"%s\", \"executor\": \"%s\", "
+          if (samples.size() == kRepeats && median_ps(samples) > max_ps) {
+            max_ps = median_ps(samples);
+            max_groups = ch.chunk.end - ch.chunk.begin;
+          }
+          char line[4096];
+          std::snprintf(line, sizeof line, "{\"sweep\": \"timed\", \"pass\": %u, \"class\": \"%s\", \"executor\": \"%s\", "
                       "\"validation\": \"%s\", \"diagnostic\": %s, \"pattern\": \"%s\", "
                       "\"n\": %u, \"size\": \"%ux%u\", \"width\": %d, \"k\": %llu, \"chunk\": %llu, \"chunks\": %llu, "
                       "\"begin\": %llu, \"end\": %llu, "
@@ -443,8 +479,23 @@ void sweep(bool timed) {
                       ch.dispatches, (unsigned long long)ch.estimate_ps.value_or(0),
                       warm ? std::to_string(*warm).c_str() : "null", list.c_str(),
                       samples.size() == kRepeats ? std::to_string(median_ps(samples)).c_str() : "null");
-          ++chunks_printed;
+          lines.push_back(line);
         }
+        if (pass == 0 && max_ps > kChunkCapPs) {
+          // Over the cap although predicted under it (or the point's first k): its lines are dropped, and no later
+          // pass runs it.
+          k_limit[pi] = k - 1;
+          std::printf("{\"sweep\": \"over_cap\", \"pattern\": \"%s\", \"n\": %u, \"size\": \"%ux%u\", "
+                      "\"width\": %d, \"k\": %llu, \"max_median_ps\": %llu}\n", pt.pattern.c_str(), pt.n, pt.width,
+                      pt.height, pt.wide_w, (unsigned long long)k, (unsigned long long)max_ps);
+          std::fflush(stdout);
+          break;
+        }
+        for (const std::string& l : lines) std::fputs(l.c_str(), stdout);
+        chunks_printed += lines.size();
+        ++points;
+        prev_max_ps = max_ps;
+        prev_groups = max_groups;
         std::fflush(stdout);
       }
     }
@@ -478,6 +529,18 @@ TEST(Overlay2dSweep, CrossingMergesFromItsThirdLayer) {
     EXPECT_EQ(merging, n - 2) << "n " << n;
     std::printf("{\"crossing\": %u, \"layers_merging\": %u, \"splits\": %u}\n", n, merging, splits);
   }
+}
+
+// The cap on the mini's run 20261215-035603-...-64775 (stripes n32 at 1080p, width 64): k 66's largest chunk (0.751
+// ms over 66 groups) lets k 264 run (3.0 ms predicted; 2.46 measured), k 264's (2.463 ms over 264) stops k 1,056 (9.9
+// ms predicted; 8.9 measured); crossing n32 at 360p: k 128's (3.753 ms) stops k 512 (15.0 ms predicted at 512
+// groups; its largest chunk, 388 groups where the lists meet, measured 6.1).
+TEST(Overlay2dSweep, TheCapPredictsEachKFromTheLastLinearlyInGroups) {
+  EXPECT_FALSE(predicted_over_cap(0, 0, 66));  // a point's first k: nothing to predict from
+  EXPECT_FALSE(predicted_over_cap(751'000'000, 66, 264));
+  EXPECT_TRUE(predicted_over_cap(2'463'000'000, 264, 1056));
+  EXPECT_TRUE(predicted_over_cap(3'753'000'000, 128, 512));
+  EXPECT_FALSE(predicted_over_cap(kChunkCapPs, 100, 100));  // at the cap, not over it
 }
 
 TEST(Overlay2dSweep, Validated) { sweep(false); }

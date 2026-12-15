@@ -30,7 +30,7 @@ STUB
 cat > "$tmp/build/release/bin/pld-overlay2d-sweep" <<'STUB'
 #!/usr/bin/env bash
 [[ $1 == --gtest_list_tests ]] || exit 2
-printf 'Overlay2dSweep.\n  CrossingMergesFromItsThirdLayer\n  Validated\n  Timed\nOverlay2dJudge.\n  Validated\n  Timed\n'
+printf 'Overlay2dSweep.\n  CrossingMergesFromItsThirdLayer\n  TheCapPredictsEachKFromTheLastLinearlyInGroups\n  Validated\n  Timed\nOverlay2dJudge.\n  Validated\n  Timed\n'
 STUB
 cp "$here/tests/sweep_fit.py" "$tmp/cpp/render/overlay2d/tests/sweep_fit.py"
 cat > "$tmp/cpp/render/overlay2d/tests/strips_corpus.py" <<'STUB'
