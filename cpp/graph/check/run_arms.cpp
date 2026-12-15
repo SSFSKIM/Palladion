@@ -171,9 +171,12 @@ std::string run_structure(const Outcome& o, const RunChain& ch, const RunConfig&
                std::to_string(budget) + " over " + std::to_string(row) + " bytes a row" +
                (rows < by_bytes ? ", clamped by the time rule" : "") + ")";
     }
-    // Each stage's passes against the schedule: one full-width rectangle per band whose rows are not empty, in band
-    // order, on exactly those rows; none for an empty one.
+    // Each stage's passes against the schedule: per band whose rows are not empty, in band order, contiguous full-width
+    // slices covering exactly those rows, each within the stage's time rule (the last band, which carries the lag, may
+    // be cut again); none for an empty one.
     for (std::size_t k = 0; k < f.rects.size(); ++k) {
+      if (k >= f.cut_rows.size()) return at + "stage " + std::to_string(k) + ": no time rule";
+      const std::uint32_t most = f.cut_rows[k] ? f.cut_rows[k] : height;
       std::size_t next = 0;
       for (std::uint32_t j = 0; j < f.bands; ++j) {
         const auto [lo, hi] = expected_rows(f, k, j);
@@ -184,10 +187,17 @@ std::string run_structure(const Outcome& o, const RunChain& ch, const RunConfig&
         }
         if (next == f.rects[k].size() || f.rects[k][next].band != j) return where + "no pass where rows [" +
                                                                                std::to_string(lo) + ", " + std::to_string(hi) + ") are due";
-        const RunFigure::Rect& r = f.rects[k][next++];
-        if (r.x != 0 || r.width != width || r.y != lo || r.y + r.height != hi)
-          return where + "rectangle (" + std::to_string(r.x) + ", " + std::to_string(r.y) + ") " + std::to_string(r.width) +
-                 "x" + std::to_string(r.height) + ", not rows [" + std::to_string(lo) + ", " + std::to_string(hi) + ") at full width";
+        for (std::uint32_t y = lo; y < hi;) {
+          if (next == f.rects[k].size() || f.rects[k][next].band != j)
+            return where + "rows [" + std::to_string(y) + ", " + std::to_string(hi) + ") not covered";
+          const RunFigure::Rect& r = f.rects[k][next++];
+          if (r.x != 0 || r.width != width || r.y != y || !r.height || r.y + r.height > hi || r.height > most)
+            return where + "rectangle (" + std::to_string(r.x) + ", " + std::to_string(r.y) + ") " +
+                   std::to_string(r.width) + "x" + std::to_string(r.height) + ", not a full-width slice of rows [" +
+                   std::to_string(y) + ", " + std::to_string(hi) + ") within the time rule's " + std::to_string(most) + " rows";
+          y += r.height;
+        }
+        if (next < f.rects[k].size() && f.rects[k][next].band == j) return where + "passes beyond its rows";
       }
       if (next != f.rects[k].size()) return at + "stage " + std::to_string(k) + ": passes beyond the schedule";
       if (f.covered[k] != std::uint64_t(width) * height)

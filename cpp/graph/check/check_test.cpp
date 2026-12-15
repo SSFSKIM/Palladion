@@ -174,6 +174,29 @@ TEST_P(Trace, RunStructureChecksTheBandRuleClampedByTheTimeRule) {
   EXPECT_EQ(o.runs[0].band_rows, 42u) << "the time rule binds";
   EXPECT_EQ(run_structure(o, ch, cfg, 200, 150), "");
 }
+// The last band carries each stage's lag, so it can be taller than a stage's time rule, which cuts it again: at 1440p
+// under band_bytes for one band and dispatch_ns 8 ms (apple_tile's default, given on both classes), filter1.lerp16.
+// filter2.mad16's bands are clamped to filter2's 240 rows, and filter2's last band (240 rows and its 2-row lag) is two
+// rectangles, of 240 and 2 rows. run_structure takes them as contiguous full-width slices within the time rule.
+TEST_P(Trace, RunStructureTakesALastBandCutAgainByTheTimeRule) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
+  const RunChain& ch = run_chains()[2];
+  ASSERT_EQ(ch.name, "filter1.lerp16.filter2.mad16");
+  const RunConfig cfg{"bands1.dispatch8ms",
+                      {{"band_bytes", run_row_bytes(ch, 2560) * 1440}, {"dispatch_ns", kAppleTileDispatchNs}}, 1440, 1};
+  const Outcome o = execute(rx, run_of(ch, "split." + cfg.name, 2560, 1440, cfg.tuning));
+  ASSERT_EQ(o.error, "");
+  ASSERT_EQ(o.runs.size(), 1u);
+  const RunFigure& f = o.runs[0];
+  EXPECT_EQ(f.band_rows, 240u) << "filter2's time rule binds";
+  ASSERT_EQ(f.rects.size(), 4u);
+  ASSERT_GE(f.rects[2].size(), 2u);
+  EXPECT_EQ(f.rects[2][f.rects[2].size() - 2].height, 240u);
+  EXPECT_EQ(f.rects[2].back().height, 2u) << "filter2's last band, cut again";
+  EXPECT_EQ(run_structure(o, ch, cfg, 2560, 1440), "");
+}
 // g.run.filter's estimate scales with its taps (kinds.h, filter_taps): MaxFilter reads its centre and a (2r + 1)^2
 // window, so (2r + 1)^2 + 1 taps a pixel, at the pointwise stages' 500 ps a tap, beside their fixed 10 us. Whole (no
 // bound on vulkan_core; under apple_tile's 8 ms at 200 by 150), each radius against the formula, and a pointwise
