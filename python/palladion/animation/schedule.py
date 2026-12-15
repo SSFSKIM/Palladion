@@ -764,8 +764,10 @@ def schedule(compiler) -> Schedule | None:
 
 # -- attachment windows, segments and the cut to the scene's lists ----------------------------
 
-def _placed(clock: _Clock, it) -> None:
-    """An updater item stands only as a child of the scene's root `Sequential`."""
+def _placed(clock: _Clock, it, error=None) -> None:
+    """An item of an instant between two plays (an updater item, `Remove`) stands only as a
+    child of the scene's root `Sequential`; refused otherwise, with `error` (else
+    `UpdaterRefused`)."""
     from palladion.timeline.animation import Sequential
 
     from .updaters import UpdaterRefused, _where
@@ -781,8 +783,8 @@ def _placed(clock: _Clock, it) -> None:
         fact = f"stands inside {type(root).__name__} at {_where(root.site)}, the scene's root"
     else:
         return
-    raise UpdaterRefused(f"{it._text()} at {_where(it.site)} {fact}. Put {it._text()} between two children of the "
-                         "scene's root Sequential.")
+    raise (error or UpdaterRefused)(f"{it._text()} at {_where(it.site)} {fact}. Put {it._text()} between two "
+                                    "children of the scene's root Sequential.")
 
 
 def _timed(clock: _Clock, handles, manim: bool = False) -> dict:
