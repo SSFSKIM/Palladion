@@ -478,6 +478,17 @@ void Engine::read(const std::function<void(const Core&)>& f) const {
   f(core_);
 }
 
+// The growth seam: what a continuing unit asks its frame to grow by, judged on the graph (graph::growth; N2's
+// Frame::shortfall when its row lands, with Frame::grow(graph)). The placement token's span opens here, at the dry run;
+// today the core's order alone keeps it (one unit per frame, a retry round's placement after the previous round's),
+// which the model checks ("placement"), so the engine counts a contention at the placement call rather than waiting.
+std::uint64_t Engine::growthFor(const graph::Unit& unit, gpu::Frame& frame) { return graph::growth(unit, frame); }
+
+Engine::RecordTimes Engine::recordTimes() const {
+  std::lock_guard pl(placeM_);
+  return recordTimes_;
+}
+
 Engine::Holding Engine::holding() {
   std::lock_guard l(eM_);
   Holding h;
@@ -497,7 +508,17 @@ void Engine::post(Event e) { inbox_->post(std::move(e)); }
 // The frame's charge read again on the scheduler thread, after what can charge it without a growth (a record whose
 // placement lands past its kind's part, a hold topping up a lent readback chunk) or with one: the core accounts from
 // what the layer charged (Frame::reserved()), never from the admission's forecast.
-Estimates::Key Engine::estimateKey(const graph::Plan& plan, std::uint32_t unit, const graph::Unit& u) {
+// S6's estimate key (the dispatcher's ruling on point 2): the plan, the unit and the unit's raster extent, the largest
+// width x height among its works; a unit with no raster (units-only work) takes the sum of its pass sites' counts
+// along their axes instead. A shape not yet seen starts from tq (N3 gives no estimate totals yet); content variation
+// within a shape is the learned statistic's (Estimates).
+Estimates::Key Engine::estimateKey(const graph::Plan& plan, const graph::Instance& inst, std::uint32_t unit) {
+  const graph::Unit& u = inst.units[unit];
+  std::uint64_t extent = 0;
+  for (std::uint32_t w : u.works)
+    if (w < inst.works.size()) extent = std::max<std::uint64_t>(extent, std::uint64_t(inst.works[w].width) * inst.works[w].height);
+  if (!extent)
+    for (const graph::PassSite& p : u.passes) extent += p.count;
   std::lock_guard l(estM_);
   auto [it, fresh] = planHash_.emplace(&plan, 0);
   if (fresh) {
@@ -506,7 +527,7 @@ Estimates::Key Engine::estimateKey(const graph::Plan& plan, std::uint32_t unit, 
     std::memcpy(&v, &h, std::min(sizeof v, sizeof h));
     it->second = v;
   }
-  return Estimates::Key{it->second, unit, frameCharge(u.reservation)};
+  return Estimates::Key{it->second, unit, extent};
 }
 
 std::uint64_t Engine::estimateOf(const Estimates::Key& k) {
@@ -1239,11 +1260,11 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
     const graph::Unit& unit = inst->units[u];
     UnitSpec s;
     s.segments = std::uint32_t(unit.graph.segments.size());
-    s.estimate = estimate ? estimate : estimateOf(estimateKey(*desc->plan, u, unit));
+    s.estimate = estimate ? estimate : estimateOf(estimateKey(*desc->plan, *inst, u));
     if (unit.continues) {
       s.continues = std::int32_t(*unit.continues);
       const auto& f = *unit.continues < prevFrames.size() ? prevFrames[*unit.continues] : nullptr;
-      s.bytes = f ? graph::growth(unit, *f) : frameCharge(unit.reservation);  // a growth is charged exactly
+      s.bytes = f ? growthFor(unit, *f) : frameCharge(unit.reservation);  // a growth is charged exactly
     } else {
       s.bytes = frameCharge(unit.reservation);
     }
@@ -1294,7 +1315,7 @@ void Engine::doRecord(const Effect& e) {
       t->job = a.job;
       t->pos = a.pos;
       if (const graph::Plan* plan = a.ctx.plan; plan && inst && e.unit < inst->units.size())
-        t->key = estimateKey(*plan, e.unit, inst->units[e.unit]);
+        t->key = estimateKey(*plan, *inst, e.unit);
       a.tracks[{e.round, e.unit}] = t;
       a.frames[{e.round, e.unit}] = e.frame;
     }
@@ -1312,7 +1333,19 @@ void Engine::doRecord(const Effect& e) {
   t->inst = inst;
   t->out.assign(u.graph.segments.size(), graph::SegmentOutcome{false, gpu::Outcome::Completed, {}});
   const std::uint64_t before = dev_.errorCount();
+  // The placement call (every placement of the recording is made inside it, under the device's lock) under the frame's
+  // placement token; the encoding below runs outside it.
+  const auto t0 = std::chrono::steady_clock::now();
+  {
+    std::lock_guard pl(placeM_);
+    if (!placing_.insert(frame.get()).second) ++placeContended_;
+  }
   std::shared_ptr<gpu::Recording> rec = dev_.record(frame, u.graph, u.bindings, u.labels);
+  {
+    std::lock_guard pl(placeM_);
+    placing_.erase(frame.get());
+  }
+  const auto t1 = std::chrono::steady_clock::now();
   {
     std::lock_guard l(t->m);
     t->rec = rec;
@@ -1365,6 +1398,14 @@ void Engine::doRecord(const Effect& e) {
     ok = graph::record(*inst, e.unit, *rec, dev_, ctx, &err);
   } else {
     err = rec->refusal();
+  }
+  {
+    const auto t2 = std::chrono::steady_clock::now();
+    std::lock_guard pl(placeM_);
+    ++recordTimes_.units;
+    recordTimes_.placeNs += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
+    recordTimes_.encodeNs += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t1).count());
+    recordTimes_.contended = placeContended_;
   }
   if (!ok) {
     // Refused: a counted error (its onDone delivers it), or uncounted (a bind the growth's aggregate could not place).

@@ -1790,6 +1790,46 @@ TEST(Credit, BindPastPartChargesChunk) {
 }
 TEST(Mutant, ForecastCharges) { expectRed(bindPastPart(false), Mutation::ForecastCharges, "charge"); }
 
+// bind-refused-waits-for-room (the coordinator's ruling on point 2): a record-time memory refusal is a room condition,
+// not a fault. A one-byte frame of a second job meets a record-time charge of two (N2's case: after admission a texture
+// needs a new arena while a scratch arena still has room, so graph::growth reads 0 and nothing grows) while
+// a job of three positions of two bytes, one at a time, holds the rest of a budget of four: refused at record for as
+// long as the first holds its frame, possibly several times as its frames come and go, then recorded once one returns
+// and the next has not yet taken it, or after the first ends. Under a retry bound of one, the job must
+// finish: the refusals count in its record, not toward the bound, and the cold attempt waits on the master's returns
+// rather than on its own. `readbackHold`: the second job's charge is the second of two readbacks sharing a chunk on its
+// fresh frame, the first held (#436: exact only while its placements fit the frame's usable chunks): the second's new
+// chunk is charged at record. In this engine every placement of a recording is made by the one placement call, before
+// any of its holds, so the held first readback is modelled as the hold it then takes and the second's chunk as the
+// record-time charge.
+WorldConfig bindRefusedWaits(bool readbackHold) {
+  WorldConfig w = world(readbackHold ? "bind-refused-waits-for-room/readback-hold" : "bind-refused-waits-for-room", 4);
+  w.core.retryLimit = 1;
+  w.jobs.push_back(job(1, 3, 2, 0, 1));
+  JobPlan e = job(2, 1, 1);
+  e.positions[0].frame.bindCharge = 2;
+  if (readbackHold) {
+    e.positions[0].frame.segments = 2;
+    e.positions[0].frame.holdChunk = 1;
+  }
+  w.jobs.push_back(e);
+  return w;
+}
+TEST(Credit, BindRefusedWaitsForRoom) {
+  for (bool hold : {false, true}) {
+    WorldConfig w = bindRefusedWaits(hold);
+    const Result r = run(longWorld(w));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectClosed(r, true);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+    EXPECT_GT(r.witness.bindRefusals, 1u) << "no run refused the bind more than once";
+    EXPECT_GT(r.witness.bindWaits, 0u);
+  }
+}
+TEST(Mutant, BindCountsTowardRetry) {
+  expectRed(bindRefusedWaits(false), Mutation::BindCountsTowardRetry, "progress");
+}
+
 // conservative (M2's baseline): one attempt at a time on the device, windows of one, no packs; every head commits in
 // its turn, an edit arriving at any point included.
 TEST(Credit, ConservativeSchedulerOneAttemptAtATime) {

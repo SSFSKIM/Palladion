@@ -83,6 +83,7 @@ enum class Mutation : std::uint8_t {
   LoadGuardIgnored,          // master work admitted and submitted while the load guard pauses it  -> load
   NoPoolFallback,            // a winner's pool wait no return can end is left waiting               -> progress
   ForecastCharges,           // a frame is accounted at its forecast, its re-read charge ignored   -> charge
+  BindCountsTowardRetry,     // a refused bind counts toward the retry bound and waits for nothing -> progress
   ReserveNotPrechecked,      // a master frame above the lowered limit is asked for (answered never) -> progress
   CoverAtAnswerOnly,         // the winner's waits are covered only when answered (no pool fallback) -> progress
   ReclaimForLiveOnly,        // a reclaim is asked only for a live attempt's wait                   -> no leak
@@ -102,6 +103,7 @@ struct JobCounts {
   std::uint64_t droppedEstimate = 0;  // their estimated GPU time, ns
   std::uint64_t revoked = 0;          // its attempts revoked (S4)
   std::uint64_t poolFallbacks = 0;    // waits of its winner the pool fallback ended by revocation
+  std::uint64_t bindRefusals = 0;     // record-time memory refusals of its frames (a room condition, not a fault)
 };
 
 // What an instance needs of the loop, per unit (graph::Unit as the core sees it: N3's L4).
@@ -509,7 +511,8 @@ class Core {
     // The load guard: its pauses, and its breaches (a master admission or submission asked while paused: stay zero).
     std::uint64_t loadPauses = 0, masterAdmitsPaused = 0, masterSubmitsPaused = 0;
     std::uint64_t poolFallbacks = 0;  // the pool fallback's firings (point 2's liveness rule)
-    std::uint64_t reserveLowers = 0, reserveRaises = 0;  // the edit reserve's limit changes
+    std::uint64_t reserveLowers = 0, reserveRaises = 0;
+    std::uint64_t bindRefusals = 0, bindWaits = 0, bindWakes = 0;  // refused binds; those that waited; their wakes  // the edit reserve's limit changes
   };
   const Counters& counters() const { return counters_; }
 
@@ -588,7 +591,10 @@ class Core {
     bool described = false, describing = false, committed = false, stopped = false;
     std::vector<RangeNeed> ranges;
     std::uint64_t learned = 0;  // what its frames needed (the capacity table's entry for this position)
-    std::uint32_t refusals = 0;  // attempts refused before recording or at bind (no progress)
+    std::uint32_t refusals = 0;  // attempts refused before recording, or at bind with no other holder (no progress)
+    // A refused bind's room condition: the refused attempt, while its cold successor's admission waits for memory
+    // another attempt may return (0: none).
+    AttemptId bindWait = 0;
   };
   struct Stream {
     JobId job = 0;
@@ -721,6 +727,8 @@ class Core {
   void onLoad(const Event&);
   FrameId chargedFrame(const Event&) const;
   void reserveStep();
+  void bindWake(AttemptId except);  // memory another attempt held may be back: the bind waits not of `except` end
+  std::set<std::pair<std::uint32_t, std::uint32_t>> bindWaiting_;  // (stream, pos) of positions with a bind wait
   std::uint64_t masterLimit() const;   // the master class's frame limit now
   bool winnerRoomWait() const;
   void poolFallback();

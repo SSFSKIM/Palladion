@@ -166,6 +166,12 @@ class Engine {
     std::size_t attempts = 0, products = 0, described = 0, frames = 0;
   };
   Holding holding();
+  // Where a unit's record step goes: the placement call (gpu::Device::record) against the encoding (graph::record), and
+  // the placement token's contentions (two placement calls on one frame at once; none by the core's order).
+  struct RecordTimes {
+    std::uint64_t units = 0, placeNs = 0, encodeNs = 0, contended = 0;
+  };
+  RecordTimes recordTimes() const;
 
  private:
   class Resolver;
@@ -184,7 +190,7 @@ class Engine {
   void schedulerLoop();
   void readCharge(Event& e);
   void learnTiming(const Event& e);
-  Estimates::Key estimateKey(const graph::Plan& plan, std::uint32_t unit, const graph::Unit& u);
+  Estimates::Key estimateKey(const graph::Plan& plan, const graph::Instance& inst, std::uint32_t unit);
   std::uint64_t estimateOf(const Estimates::Key& k);
   void poolLoop();
   void streamLoop(StreamRt* s);
@@ -195,6 +201,7 @@ class Engine {
 
   void doInstantiate(const Effect& e, bool retry);
   void doRecord(const Effect& e);
+  std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
   void doSubmit(const Effect& e);
   void doCommit(StreamRt& s, const Effect& e);
   bool dead(AttemptId att) const;
@@ -249,6 +256,10 @@ class Engine {
   Estimates estimates_;
   std::map<const graph::Plan*, std::uint64_t> planHash_;
   std::map<gpu::Serial, Timing> timing_;
+  mutable std::mutex placeM_;
+  std::set<const gpu::Frame*> placing_;  // under placeM_: frames inside their placement call
+  std::uint64_t placeContended_ = 0;
+  RecordTimes recordTimes_;
   gpu::Budget* masterBudget_ = nullptr;  // the master class's child of the frame budget, under an edit reserve
   std::thread sampler_;  // the load sampler while a ceiling is set; the reserve's linger tick
   std::mutex sM_;

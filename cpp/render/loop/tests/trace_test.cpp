@@ -917,6 +917,29 @@ TEST(TraceLoop, EditReserveLowersMasterLimit) {
   }
 }
 
+// The placement token (a named cap): no two placement calls on one frame at once (the core's order keeps it), and
+// where a unit's record step goes on the trace device, the placement call against the encoding (printed, not judged:
+// whether costly work runs inside the placement call, which N2's span forms would take out of the token).
+TEST(TraceLoop, PlacementTokenUncontended) {
+  Rig r(/*jitterUs=*/300, /*shuffle=*/11, /*threads=*/4);
+  auto master = std::make_shared<TestSink>(0, Consumer::Eager);
+  auto edit = std::make_shared<TestSink>(0, Consumer::Eager);
+  r.gpu->start();
+  r.engine->add(jobAt(r, 70, Class::Master, 64, 16, 4, master));
+  r.engine->add(jobAt(r, 71, Class::Edit, 64, 4, 4, edit));
+  for (JobId j : {JobId(70), JobId(71)}) {
+    ASSERT_TRUE(r.engine->wait(j, 60s));
+    EXPECT_EQ(r.engine->failure(j), Failure::None) << r.engine->failureText(j);
+  }
+  const Engine::RecordTimes t = r.engine->recordTimes();
+  std::printf("[trace] %-34s units %llu, placement %.1f us, encoding %.1f us per unit (placement %.1f%%)\n",
+              "PlacementTokenUncontended", (unsigned long long)t.units, t.units ? t.placeNs / 1e3 / t.units : 0.0,
+              t.units ? t.encodeNs / 1e3 / t.units : 0.0,
+              t.placeNs + t.encodeNs ? 100.0 * t.placeNs / double(t.placeNs + t.encodeNs) : 0.0);
+  EXPECT_GE(t.units, 20u);
+  EXPECT_EQ(t.contended, 0u);
+}
+
 // The conservative scheduler on the trace device (M2's baseline): two jobs, one attempt at a time, every position
 // committed in order.
 TEST(TraceLoop, ConservativeScheduler) {
@@ -938,12 +961,12 @@ TEST(TraceLoop, ConservativeScheduler) {
   }
 }
 
-// S6's estimates (the table alone): a shape never seen is T_q; a completion within the factor moves the estimate a
-// quarter of the way, one beyond it either way replaces it; a pack's busy interval is shared by its units' estimates,
-// and the queue is busy from the later of the previous completion and the submission.
-TEST(Estimates, LearnedPerShapeReplacedOnAbruptChange) {
+// S6's estimates (the table alone): a shape never seen is T_q; a completion past twice the estimate replaces it, any
+// other moves it a quarter of the way (a fall decays it); a pack's busy interval is shared by its units' estimates, and
+// the queue is busy from the later of the previous completion and the submission.
+TEST(Estimates, LearnedPerShapeReplacedOnOvershoot) {
   Estimates est(4'000'000);
-  const Estimates::Key a{1, 0, 1024}, b{1, 1, 1024}, c{2, 0, 1024};
+  const Estimates::Key a{1, 0, 1024}, b{1, 1, 1024}, c{2, 0, 1024}, d{1, 0, 4096};
   EXPECT_EQ(est.get(a), 4'000'000u);
   est.complete({a}, 1'000, 101'000);  // idle queue: from the submission
   EXPECT_EQ(est.get(a), 100'000u);
@@ -951,14 +974,15 @@ TEST(Estimates, LearnedPerShapeReplacedOnAbruptChange) {
   EXPECT_EQ(est.get(a), 105'000u);
   est.complete({a}, 300'000, 800'000);  // 500 us: beyond twice the estimate, replaced
   EXPECT_EQ(est.get(a), 500'000u);
-  est.complete({a}, 900'000, 1'000'000);  // 100 us: below half, replaced
-  EXPECT_EQ(est.get(a), 100'000u);
-  est.learn(b, 300'000);
-  est.complete({a, b}, 2'000'000, 2'400'000);  // 400 us shared 1:3
-  EXPECT_EQ(est.get(a), 100'000u);
-  EXPECT_EQ(est.get(b), 300'000u);
-  EXPECT_EQ(est.get(c), 4'000'000u);
-  EXPECT_FALSE(est.seen(c));
+  est.complete({a}, 900'000, 1'000'000);  // 100 us: a fall, decayed a quarter of the way
+  EXPECT_EQ(est.get(a), 400'000u);
+  est.learn(b, 100'000);
+  est.learn(c, 300'000);
+  est.complete({b, c}, 2'000'000, 2'400'000);  // 400 us shared 1:3
+  EXPECT_EQ(est.get(b), 100'000u);
+  EXPECT_EQ(est.get(c), 300'000u);
+  EXPECT_EQ(est.get(d), 4'000'000u);  // another extent of the same plan and unit is another shape
+  EXPECT_FALSE(est.seen(d));
 }
 
 // The engine learns them: a job with no fixed estimate submits its first unit on the T_q a shape never seen takes, and

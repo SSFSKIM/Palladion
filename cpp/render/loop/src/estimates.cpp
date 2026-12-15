@@ -14,7 +14,9 @@ void Estimates::learn(const Key& k, std::uint64_t ns) {
   auto [it, fresh] = table_.emplace(k, ns);
   if (fresh) return;
   std::uint64_t& e = it->second;
-  if (ns > e * factor_ || ns * factor_ < e) e = ns;  // an abrupt change: replaced, not averaged
+  // An overshoot past the factor replaces it (S6: an abrupt rise costs one submission's error); anything else moves it
+  // a quarter of the way, so a fall, or one fast completion, decays it rather than resetting it below the work's cost.
+  if (ns > e * factor_) e = ns;
   else e = (3 * e + ns) / 4;
 }
 

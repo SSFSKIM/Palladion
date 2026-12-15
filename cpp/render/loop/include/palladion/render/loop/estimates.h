@@ -1,8 +1,8 @@
 // S6's estimates, learned per (plan, extent) from completions with submission timing off (the plan's S6): the interval
 // from the later of the previous completion and a submission to its completion, while the queue was busy. An estimate
-// of a shape never seen is T_q, so it goes only on an empty backlog; a completion that differs from the estimate by more
-// than the stated factor, either way, replaces it (an abrupt cost change costs one submission's error), and one within
-// it moves the estimate a quarter of the way.
+// of a shape never seen is T_q, so it goes only on an empty backlog (N3's estimate totals, when they land, replace it);
+// a completion that exceeds the estimate by more than the stated factor replaces it (an abrupt rise costs one
+// submission's error), and any other moves the estimate a quarter of the way (a fall decays it).
 #pragma once
 
 #include <compare>
@@ -14,8 +14,8 @@ namespace palladion::render::loop {
 
 class Estimates {
  public:
-  // A unit's shape: its plan (Plan::hash), its unit in the plan's instance, and its extent (what its reservation asks
-  // for: it scales with the frame's extent and is what the instance sized from it).
+  // A unit's shape: its plan (Plan::hash), its unit in the plan's instance, and its raster extent (width x height; the
+  // engine's estimateKey says what a unit with no raster takes).
   struct Key {
     std::uint64_t plan = 0;
     std::uint32_t unit = 0;

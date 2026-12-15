@@ -37,6 +37,7 @@ const char* name(Mutation m) {
     case Mutation::LoadGuardIgnored: return "load-guard-ignored";
     case Mutation::NoPoolFallback: return "no-pool-fallback";
     case Mutation::ForecastCharges: return "forecast-charges";
+    case Mutation::BindCountsTowardRetry: return "bind-counts-toward-retry";
     case Mutation::ReserveNotPrechecked: return "reserve-not-prechecked";
     case Mutation::CoverAtAnswerOnly: return "cover-at-answer-only";
     case Mutation::ReclaimForLiveOnly: return "reclaim-for-live-only";
@@ -857,6 +858,9 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
   // The re-read charge's frame, found before the handler (which may retire the request that names it), applied after
   // it (a granted growth's handler adds the growth the read already includes).
   const FrameId charged = e.reserved ? chargedFrame(e) : 0;
+  AttemptId releasedOwner = 0;  // a released frame's attempt, found before the handler forgets the frame
+  if (e.kind == Event::Kind::Released)
+    if (auto it = frames_.find(e.frame); it != frames_.end()) releasedOwner = it->second.att;
   // Events after which the frame pool may hold idle memory a reclaim could free, or a refusal is fresh.
   switch (e.kind) {
     case Event::Kind::Admitted:
@@ -910,6 +914,23 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
   }
   if (charged && config_.mutation != Mutation::ForecastCharges)
     if (auto it = frames_.find(charged); it != frames_.end()) it->second.bytes = std::max(it->second.bytes, e.reserved);
+  if (!bindWaiting_.empty()) {
+    // Events after which memory another attempt held may be back (each names the attempt whose memory it is, when it
+    // has one: a bind wait does not end on its own attempt's returns).
+    switch (e.kind) {
+      case Event::Kind::Released: bindWake(releasedOwner); break;
+      case Event::Kind::RecordingDone:
+      case Event::Kind::SegmentDone: bindWake(e.att); break;
+      case Event::Kind::SerialFinal:
+      case Event::Kind::Committed:
+      case Event::Kind::Delivered:
+      case Event::Kind::Room: bindWake(0); break;
+      case Event::Kind::GrowDone: if (!e.flag) bindWake(0); break;
+      case Event::Kind::Reclaimed:
+      case Event::Kind::DrainAnswer: if (e.flag) bindWake(0); break;
+      default: break;
+    }
+  }
   pump();
   collect();
   out_ = nullptr;
@@ -1197,10 +1218,24 @@ void Core::reserveStep() {
   if (want == reserveHeld_) return;
   reserveHeld_ = want;
   ++(want ? counters_.reserveLowers : counters_.reserveRaises);
+  if (!want) bindWake(0);  // a raised limit is a real return
   Effect x;
   x.kind = Effect::Kind::SetLimit;
   x.value = masterLimit();
   emit(x);
+}
+
+void Core::bindWake(AttemptId except) {
+  for (auto it = bindWaiting_.begin(); it != bindWaiting_.end();) {
+    Position& p = streams_[it->first].positions[it->second];
+    if (p.bindWait && p.bindWait == except) {
+      ++it;
+      continue;
+    }
+    if (p.bindWait) ++counters_.bindWakes;
+    p.bindWait = 0;
+    it = bindWaiting_.erase(it);
+  }
 }
 
 std::uint64_t Core::masterLimit() const {
@@ -1210,7 +1245,9 @@ std::uint64_t Core::masterLimit() const {
 
 bool Core::winnerRoomWait() const {
   const Attempt* w = attempt(winnerAttempt());
-  if (!w || w->death != Death::None || w->rounds.empty()) return false;
+  if (!w || w->death != Death::None) return false;
+  if (streams_[w->stream].positions[w->pos].bindWait) return true;  // a refused bind's room condition
+  if (w->rounds.empty()) return false;
   for (const Unit& u : w->rounds.back().units)
     if (u.wait == Unit::Wait::Room) return true;
   return false;
@@ -1434,14 +1471,31 @@ void Core::onRecorded(const Event& e) {
             if (c.gen == gen && c.producer == a->id && c.state <= ClaimState::Admitted) c.state = ClaimState::Bound;
           }
       break;
-    case Refusal::Bind:
-      // A growth granted in aggregate whose slots could not bind (uncounted): cold (S4).
+    case Refusal::Bind: {
+      // A record-time memory refusal (uncounted: a placement past the frame's usable chunks with no room for a new one,
+      // or a growth granted in aggregate whose slots could not bind): a room condition, not a fault (the coordinator's
+      // ruling on point 2). It goes cold (S4) and is counted in its job's record, not toward the retry bound; the cold
+      // successor's admission waits until memory another attempt held may be back (bindWake) — not on its own frame's
+      // return, which gives it nothing new — with the pool fallback as the backstop. With no other attempt holding a
+      // frame no room can come: then it is a fault of size and counts toward the bound.
       note(*a, StageNote::Stage::Record, pd.unit, false, "bind refused");
       cause(*a, Cause::BindRefused);
-      if (refusedPast(*a)) break;
+      ++counters_.bindRefusals;
+      ++jobs_.at(a->job).counts.bindRefusals;
+      bool others = false;
+      for (const auto& [id, f] : frames_) others |= f.att != a->id;
+      if (config_.mutation == Mutation::BindCountsTowardRetry || !others) {
+        if (refusedPast(*a)) break;
+      } else {
+        Position& p = streams_[a->stream].positions[a->pos];
+        p.bindWait = a->id;
+        bindWaiting_.insert({a->stream, a->pos});
+        ++counters_.bindWaits;
+      }
       unwindCold(*a);
       if (a->death == Death::None) kill(*a, Death::Cold);
       break;
+    }
     case Refusal::Counted:
       note(*a, StageNote::Stage::Record, pd.unit, false, "refused, counted");
       cause(*a, Cause::BackendFault);
@@ -2493,6 +2547,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
     if (!u.admitted) {
       allRecorded = false;
       if (u.wait != Unit::Wait::None) return changed;
+      if (streams_[a.stream].positions[a.pos].bindWait) return changed;  // a refused bind's room condition
       // S5: while any edit item is admissible, no master item is admitted; nor while the load guard pauses master work.
       const bool underEdit = effClass(a) == Class::Master && editAdmissible();
       if (underEdit && config_.mutation != Mutation::MasterAdmitUnderEdit) return changed;
@@ -3312,7 +3367,7 @@ void Core::digest(std::vector<std::uint64_t>& words) const {
     h(st.committing | st.draining << 1 | st.finishing << 2 | st.finished << 3);
     for (const Position& p : st.positions)
       h(std::uint64_t(p.current) << 8 | p.described | p.describing << 1 | p.committed << 2 | p.stopped << 3 |
-        std::uint64_t(p.learned) << 40 | std::uint64_t(p.refusals) << 4);
+        std::uint64_t(p.learned) << 40 | std::uint64_t(p.refusals) << 4 | std::uint64_t(p.bindWait != 0) << 39);
     for (auto s : st.surfaces) h(std::uint64_t(s));
     for (auto o : st.surfaceOwner) h(o);
   }

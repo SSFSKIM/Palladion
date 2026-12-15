@@ -96,6 +96,12 @@ void World::absorb(std::vector<Effect>& out) {
   for (Effect& e : out) {
     switch (e.lane) {
       case Lane::Scheduler: {
+        if (e.kind == Effect::Kind::Grow && e.frame) {
+          const auto mine = std::make_tuple(e.att, e.round, e.unit);
+          auto [it, fresh] = placing.emplace(e.frame, mine);
+          if (!fresh && it->second != mine && violation.empty())
+            violation = "placement: frame " + std::to_string(e.frame) + " has two placements open at once";
+        }
         // The guard is read only by commit checks: with none queued, a guard write commutes with every other action.
         bool commitQueued = false;
         for (const auto& q : streamQ)
@@ -110,6 +116,12 @@ void World::absorb(std::vector<Effect>& out) {
         break;
       }
       case Lane::Pool:
+        if (e.kind == Effect::Kind::Record && e.frame) {
+          const auto mine = std::make_tuple(e.att, e.round, e.unit);
+          auto [it, fresh] = placing.emplace(e.frame, mine);
+          if (!fresh && it->second != mine && violation.empty())
+            violation = "placement: frame " + std::to_string(e.frame) + " has two placements open at once";
+        }
         if (e.kind == Effect::Kind::Describe) {
           // The demand pass runs ahead of the window: a description is there when the core asks (a modelling choice).
           Event d;
@@ -562,6 +574,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
       break;
     }
     case Effect::Kind::Release: {
+      placing.erase(e.frame);
       auto it = frames.find(e.frame);
       if (it != frames.end()) {
         Frame& f = it->second;
@@ -932,6 +945,7 @@ void World::execPool(Core& core, const Effect& e) {
       break;
     }
     case Effect::Kind::Record: {
+      placing.erase(e.frame);
       Event r;
       r.kind = Event::Kind::Recorded;
       r.req = e.req;
@@ -1714,6 +1728,7 @@ void World::apply(Core& core, const Action& a) {
   witness_.loadPauses = std::max(witness_.loadPauses, c.loadPauses);
   witness_.poolFallbacks = std::max(witness_.poolFallbacks, c.poolFallbacks);
   witness_.reserveLowers = std::max(witness_.reserveLowers, c.reserveLowers);
+  witness_.bindWaits = std::max(witness_.bindWaits, c.bindWaits);
   witness_.maxLive = std::max<std::uint64_t>(witness_.maxLive, core.liveAttempts());
   for (const auto& [kg, p] : products)
     if (doneFaulted.count(p.by) && !p.tainted)
@@ -1888,6 +1903,8 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
   w.push_back(frameUsed);
   for (std::uint64_t c : idleChunks) w.push_back(c ^ 0x1d1e000000ull);
   w.push_back(masterLimit);
+  for (const auto& [f, o] : placing)
+    w.insert(w.end(), {f ^ 0x91ac0000000ull, std::get<0>(o), std::uint64_t(std::get<1>(o)) << 32 | std::get<2>(o)});
   for (Req r : masterWaiters) w.push_back(r ^ 0x3a5000000000ull);
   w.push_back(lateAdded);
   for (const auto& [r, b] : roomWaiters) w.insert(w.end(), {r, b});
