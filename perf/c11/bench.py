@@ -99,6 +99,7 @@ def main():
     clips.add_argument("--host", choices=("mac", "l4"), required=True)
     clip = commands.add_parser("quality-clip", help="reduce one time-aligned K4 YUV record without a new verdict")
     clip.add_argument("report", type=Path)
+    clip.add_argument("--option", type=Path, help="active preset, encoder settings and artifact digests")
     coverage = commands.add_parser("coverage", help="audit preview work actually done before and during encode")
     coverage.add_argument("directory", type=Path)
     coverage.add_argument("--host", choices=("mac", "l4"), required=True)
@@ -172,7 +173,10 @@ def main():
         elif args.command == "quality":
             result = quality.quality(args.directory, args.host)
         elif args.command == "quality-clip":
-            result = quality.reduce_clip(parse(args.report.read_text()))
+            raw = args.report.read_bytes()
+            option = parse(args.option.read_text()) if args.option else None
+            evidence.require(not args.option or isinstance(option, dict), "expected an option object")
+            result = quality.identify(quality.reduce_clip(parse(raw)), raw, option)
         elif args.command == "coverage":
             result = delivery.coverage(args.directory, args.host)
         elif args.command == "pressure":

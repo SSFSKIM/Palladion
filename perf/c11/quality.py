@@ -4,6 +4,7 @@ from fractions import Fraction
 import hashlib
 import json
 import math
+import re
 
 if __package__:
     from .evidence import require
@@ -37,7 +38,9 @@ def reduce_clip(report, reused=None):
         power = math.fsum(10**(-v/10) for v, _ in finite)/n
         planes[name] = dict(pooled_db=-10*math.log10(power) if finite else None,
                             identical=n-len(finite), worst_db=worst, worst_position=position)
-    result = dict(positions=n, planes=planes, k4_pass=report.get("pass"), temporal=None,
+    checks = report.get("checks", [])
+    result = dict(positions=n, planes=planes, k4_checks=checks, k4_pass=report["pass"] if checks else None,
+                  temporal=None,
                   reused_transitions=len(reused) if reused is not None else None,
                   reused_psnr_changes=None if reused is None else [i for i in reused if db[i] != db[i-1]])
     detail = [f["quality"] for f in frames if "quality" in f]
@@ -64,6 +67,21 @@ def reduce_clip(report, reused=None):
     result["temporal"] = dict(planes=temporal, source_holds=len(holds),
                               held_drift_positions=[i for i in holds if any(detail[i]["residual_delta_rms"])])
     return result
+
+
+def identify(report, raw, option):
+    """Bind one option to its comparison bytes. The producer still owns matching the actual clips."""
+    digest = hashlib.sha256(raw).hexdigest()
+    if option is not None:
+        for name in ("preset", "output_kind", "dither", "codec"):
+            require(isinstance(option[name], str) and option[name].strip(), "missing delivery setting")
+        for name in ("source_sha256", "review_clip_sha256", "preset_key"):
+            require(re.fullmatch(r"[0-9a-f]{64}", option[name]), "invalid clip identity")
+        require(option["positions"] == report["positions"] and option["comparator_sha256"] == digest,
+                "different comparison or timeline")
+        require(option["reference_format"] in ("nv12", "yuv420p"), "need an 8-bit plane reference")
+        require(isinstance(option["encoder_settings"], dict) and option["encoder_settings"], "missing active settings")
+    return dict(report, comparator_sha256=digest, option=option)
 
 
 def _scene(root, row):
@@ -93,6 +111,7 @@ def _scene(root, row):
     require(d["pass"] is True and len(d["frames"]) == len(entries), "unmatched scene report")
     return dict(scene=row["scene"], rate=m["rate"], extent=[m["width"], m["height"]],
                 preset_key=m["preset_key"], render_epoch=m["render_epoch"], rendered=sources["rendered"],
+                codec="hevc", reference_format="nv12", option=None,
                 comparator_sha256=hashlib.sha256(raw).hexdigest(), **reduce_clip(d, reused))
 
 
