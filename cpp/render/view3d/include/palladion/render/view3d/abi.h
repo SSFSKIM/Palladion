@@ -14,11 +14,12 @@ struct Raster {
 };
 static_assert(sizeof(Raster) == 104);
 
-// resolve.slang: entities is zero without an ID output. Diagnostics: max layers,
-// truncated walk. Each pass has a separate 16-byte guarded pool header with the
-// capacity in words; neither the nodes nor the Y10 edge store include a sentinel.
+// resolve.slang: entities is zero without an ID output. report points to the edge
+// pool header (16 bytes, capacity in words), then max layers and truncated walk.
+// All row ranges of one view share that header and address the full-width image.
 struct Resolve {
-  std::uint64_t step, draws, heads, nodes, entities, diagnostics, counter, store;
+  std::uint64_t step, draws, heads, nodes, entities, report, store;
+  std::uint32_t first_row, width;
   std::uint64_t opaque_color, opaque_draw, opaque_depth;
   std::uint64_t ow, s, edge, entity, depth;
 };

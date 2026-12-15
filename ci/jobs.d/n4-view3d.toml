@@ -6,3 +6,130 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert build/release/bin/pld-view3d-compare --gtest_filter=View3dCompare.AllPreparedShaderRecordsAndEntitiesMatchTier1 --gtest_repeat=1 --gtest_fail_if_no_test_selected'
 timeout = 10
+
+# The legacy and new paths must use the same physical device. The first case
+# uses the old RHI for its baseline, so neither software nor cross-API runs fit.
+[[job]]
+name = "n4-view3d-pixels"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS"'
+timeout = 10
+
+# Run and inspect separately on each executor before any timing.
+[[job]]
+name = "n4-view3d-pressure"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" pressure'
+timeout = 10
+
+# Separate go after inspecting a clean n4-view3d-pressure on the SAME pin
+# and executor. Run in a GPU-only window, not as a build or premerge test.
+[[job]]
+name = "n4-view3d-pressure-time"
+hosts = ["mac", "l4"]
+needs = ["build"]
+timed = true
+run = 'tools/measure bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" timing'
+timeout = 10
+
+# Separate validation: materialized, recycled, and a real guarded overflow
+# at each shutter position. Never run as part of the timing job.
+[[job]]
+name = "n4-view3d-cycle"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" cycle'
+timeout = 10
+
+# Both schedules start with their own cold capacity table. Repeat the same
+# sequence with only successful demands retained, never the reference's sizes.
+[[job]]
+name = "n4-view3d-learn"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" learn'
+timeout = 10
+
+# Only after inspecting validated n4-view3d-cycle at this pin on this
+# executor. Whole submissions including capture, not a delivery rate.
+[[job]]
+name = "n4-view3d-cycle-time"
+hosts = ["mac", "l4"]
+needs = ["build"]
+timed = true
+run = 'tools/measure bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" interval'
+timeout = 10
+
+# Real Tier 0 + 3D producers, compared with both the captured-overlay
+# graph and the same device's legacy renderer.
+[[job]]
+name = "n4-view3d-mixed"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" mixed'
+timeout = 10
+
+# First encounters: exact and predictive capacity, stored and recycled.
+# Compare every linear/packed word and opening ID. No timing under validation.
+[[job]]
+name = "n4-view3d-forecast"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" forecast'
+timeout = 20
+
+# Device-resident 4K picture. Only opening picks and guarded reports come
+# back to the host. Untimed: count active/empty indirect pages and replays.
+[[job]]
+name = "n4-view3d-capacity"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" capacity'
+timeout = 30
+
+# Lag-aware in both arms. Compare fresh admission at zero carry and
+# class-local floors against in-place growth and transition headroom.
+[[job]]
+name = "n4-view3d-policy"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" policy'
+timeout = 40
+
+# Compare the old and request-counting raster at identical feedback lag,
+# queue floors and zero-carry policy. Both resolutions, no timing.
+[[job]]
+name = "n4-view3d-requested"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" requested'
+timeout = 30
+
+# One mesh, three depths within the same queue. Validate all six arms.
+[[job]]
+name = "n4-view3d-request-slope"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" slope'
+timeout = 10
+
+# Only after reading both requested and request-slope on this pin and
+# executor. No individual dispatch timestamps inside a measured view.
+[[job]]
+name = "n4-view3d-request-slope-time"
+hosts = ["mac", "l4"]
+needs = ["build"]
+timed = true
+run = 'tools/measure bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" slope-time'
+timeout = 10
+
+# Independent of capacity and timing: read back full 4K linear + packed
+# colour and picks, both on cold recovery and on a later first fit.
+[[job]]
+name = "n4-view3d-colour"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" colour'
+timeout = 15

@@ -1,0 +1,429 @@
+// The calibration sitting's plan on the CPU (calibrate_plan.h): what N3's calibrate_cost needs of it, checked before
+// any device runs, and the judge's run-level bound rule.
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <map>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "calibrate_plan.h"
+#include "palladion/graph/check/calibrate.h"
+
+namespace palladion::render::overlay2d::test {
+namespace {
+
+struct Planned {
+  CalPoint point;
+  CpuPoint cpu;
+  double build_ms = 0;  // its strips built on this CPU (the sweep's setup builds them once a point)
+};
+const std::vector<Planned>& planned() {
+  static const std::vector<Planned> all = [] {
+    std::vector<Planned> v;
+    for (const CalPoint& p : calibration_plan()) {
+      const auto t0 = std::chrono::steady_clock::now();
+      CpuPoint c = cpu_point(p);
+      v.push_back({p, std::move(c),
+                   std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()});
+    }
+    return v;
+  }();
+  return all;
+}
+
+// Each growing shape is a chunk of fixed content repeated K times: the frame holds K x g groups, cut into K chunks of
+// g, every chunk's charged columns the same and recorded as one dispatch (one list), at three K or more.
+TEST(Overlay2dCalibratePlan, EveryGrowingShapeTilesFixedContentAtThreeKs) {
+  std::map<std::string, std::set<std::uint32_t>> ks;
+  for (const Planned& p : planned()) {
+    if (!p.point.k || (p.point.kind != "grow" && p.point.kind != "tiled")) continue;
+    const std::string at = p.point.shape + " K" + std::to_string(p.point.k);
+    ASSERT_EQ(p.cpu.error, "") << at;
+    ks[p.point.shape].insert(p.point.k);
+    EXPECT_EQ(p.cpu.extent, std::uint64_t(p.point.k) * p.point.chunk_groups) << at << ": groups";
+    EXPECT_EQ(p.cpu.chunks, p.point.k) << at;
+    for (std::size_t c = 0; c < p.cpu.chunks; ++c) {
+      EXPECT_EQ(p.cpu.chunk_dispatches[c], 1u) << at << " chunk " << c << ": not one list";
+      EXPECT_EQ(p.cpu.chunk_columns[c], p.cpu.chunk_columns[0]) << at << " chunk " << c << ": not the same content";
+    }
+    // Every group alike: the totals are the groups times the heaviest group's.
+    const ListWork& l = p.cpu.work.simple.groups ? p.cpu.work.simple : p.cpu.work.complex;
+    EXPECT_EQ(l.commands, std::uint64_t(l.groups) * l.worst_commands) << at;
+    EXPECT_EQ(l.data_words, std::uint64_t(l.groups) * l.worst_data_words) << at;
+  }
+  EXPECT_GE(ks.size(), 12u);
+  std::size_t readers = 0;
+  for (const Planned& p : planned()) readers += p.point.growing && p.point.k == 1;
+  EXPECT_GE(readers, 5u) << "shapes whose intercept reads B";
+  for (const auto& [shape, k] : ks) EXPECT_GE(k.size(), 3u) << shape;
+}
+
+// calibrate_cost's single check: the per-dispatch terms (fixed, both depths) stay Provisional, and the Cost with
+// them, without K = 1 runs recording one dispatch. They exist on each list at several depths, and on crossing at
+// several n.
+TEST(Overlay2dCalibratePlan, OneDispatchRunsCoverBothListsAtSeveralDepths) {
+  std::set<std::pair<std::uint64_t, std::uint64_t>> simple, complex;
+  std::set<std::uint32_t> crossing;
+  bool whole_mixed = false;
+  for (const Planned& p : planned()) {
+    ASSERT_EQ(p.cpu.error, "") << p.point.shape;
+    if (p.point.pattern == "crossing_full") crossing.insert(p.point.n);
+    for (std::uint32_t n : p.cpu.chunk_dispatches) EXPECT_LE(n, 2u) << p.point.shape << ": above the declared 2";
+    if (p.point.kind == "mixed-whole") EXPECT_EQ(p.cpu.chunk_dispatches, std::vector<std::uint32_t>{2}) << p.point.shape;
+    if (p.cpu.chunks != 1) continue;
+    if (p.cpu.chunk_dispatches[0] == 2) whole_mixed |= p.point.kind == "mixed-whole";
+    if (p.cpu.chunk_dispatches[0] != 1) continue;
+    const std::pair depth{p.cpu.work.thread_commands, p.cpu.work.thread_data_words};
+    (p.cpu.work.complex.groups ? complex : simple).insert(depth);
+  }
+  std::printf("{\"one_dispatch_depths\": {\"simple\": %zu, \"complex\": %zu}, \"crossing_n\": %zu}\n", simple.size(),
+              complex.size(), crossing.size());
+  EXPECT_GE(simple.size(), 3u) << "one-dispatch K = 1 runs on the simple list";
+  EXPECT_GE(complex.size(), 3u) << "one-dispatch K = 1 runs on the complex list";
+  EXPECT_GE(crossing.size(), 3u) << "crossing at several n";
+  EXPECT_TRUE(whole_mixed) << "a mixed frame whole (K = 1, two dispatches)";
+}
+
+// Each fitted term's column varies independently over the sitting: the run-sum columns have full rank, over every
+// point and over the growing shapes alone, and dropping any one point kind leaves it whole except where that kind is
+// what separates a term.
+TEST(Overlay2dCalibratePlan, TheRunSumColumnsHaveFullRank) {
+  const std::size_t terms = calibration_terms().size();
+  std::vector<std::vector<std::uint64_t>> all, growing;
+  for (const Planned& p : planned()) {
+    ASSERT_EQ(p.cpu.error, "") << p.point.shape;
+    all.push_back(p.cpu.run);
+    if (p.point.kind == "grow" || p.point.kind == "tiled") growing.push_back(p.cpu.run);
+    std::string cols;
+    for (std::size_t j = 0; j < terms; ++j)
+      cols += (j ? ", " : "") + ("\"" + calibration_terms()[j] + "\": ") + std::to_string(p.cpu.run[j]);
+    std::printf("{\"plan\": \"%s\", \"kind\": \"%s\", \"size\": \"%ux%u\", \"chunk_groups\": %llu, \"chunks\": %u, "
+                "\"lists\": \"%s%s\", \"depth\": [%llu, %llu], \"dispatches\": %u, \"build_ms\": %.1f, %s}\n",
+                p.point.shape.c_str(), p.point.kind.c_str(), p.point.width, p.point.height,
+                (unsigned long long)p.point.chunk_groups, p.cpu.chunks, p.cpu.work.simple.groups ? "S" : "",
+                p.cpu.work.complex.groups ? "C" : "", (unsigned long long)p.cpu.work.thread_commands,
+                (unsigned long long)p.cpu.work.thread_data_words, unsigned(p.cpu.run[0]), p.build_ms, cols.c_str());
+  }
+  EXPECT_EQ(column_rank(all), terms);
+  EXPECT_EQ(column_rank(growing), terms);
+  // Each term on its own leaves the rest short: no column is in the span of the others.
+  for (std::size_t drop = 0; drop < terms; ++drop) {
+    std::vector<std::vector<std::uint64_t>> rest;
+    for (const auto& r : all) {
+      std::vector<std::uint64_t> x;
+      for (std::size_t j = 0; j < terms; ++j)
+        if (j != drop) x.push_back(r[j]);
+      rest.push_back(x);
+    }
+    EXPECT_EQ(column_rank(rest), terms - 1) << calibration_terms()[drop];
+  }
+  std::printf("{\"rank\": %zu, \"rank_growing\": %zu, \"terms\": %zu, \"points\": %zu}\n", column_rank(all),
+              column_rank(growing), terms, all.size());
+}
+
+// The fixed term is identified apart from the volume terms where it is most of a run: growing shapes of a few groups a
+// chunk (single charges it once, a run once a dispatch), on both lists, besides the shape of one.
+TEST(Overlay2dCalibratePlan, SmallChunksIdentifyTheFixedTerm) {
+  std::set<std::string> simple, complex;
+  for (const Planned& p : planned()) {
+    if (!p.point.growing || p.point.chunk_groups > 4) continue;
+    (p.cpu.work.complex.groups ? complex : simple).insert(p.point.shape);
+  }
+  EXPECT_GE(simple.size(), 2u);
+  EXPECT_GE(complex.size(), 2u);
+  // Among them the per-dispatch columns (fixed and both depths, what single charges once) separate: a depth term
+  // cannot stand in for the fixed one where every run's fixed share is largest. Over the whole sitting, fixed is in no
+  // span of the other columns (TheRunSumColumnsHaveFullRank).
+  std::vector<std::vector<std::uint64_t>> per_dispatch;
+  const auto& t = calibration_terms();
+  const auto col = [&](const std::string& name) { return std::size_t(std::find(t.begin(), t.end(), name) - t.begin()); };
+  for (const Planned& p : planned())
+    if (p.point.growing && p.point.chunk_groups <= 4)
+      per_dispatch.push_back({p.cpu.run[col("fixed")], p.cpu.run[col(kDepthThreadCommands)],
+                              p.cpu.run[col(kDepthThreadDataWords)]});
+  EXPECT_EQ(column_rank(per_dispatch), 3u);
+}
+
+// The plan's points as measure_point hands them to calibrate_cost, two passes, eligible (an unvalidated apple_tile
+// hardware measurement), their samples left for the sitting to fill (plan_recovery, or the refit's round trip).
+std::vector<graph::check::SweepPoint> plan_points(const std::string& run_id = "synthetic") {
+  namespace check = graph::check;
+  const auto& names = calibration_terms();
+  std::vector<check::SweepPoint> points;
+  for (std::uint32_t pass = 0; pass < 2; ++pass)
+    for (const Planned& pl : planned()) {
+      check::SweepPoint p;
+      p.shape = pl.point.shape;
+      p.growing = pl.point.growing;
+      p.granularity = check::RunGranularity::Pass;
+      p.extent = pl.cpu.extent;
+      p.chunks = pl.cpu.chunks;
+      p.chunk_units = p.growing ? pl.point.chunk_groups : 0;
+      p.pass = pass;
+      for (std::size_t j = 0; j < names.size(); ++j) p.columns.push_back({names[j], pl.cpu.run[j]});
+      p.per_dispatch_columns = {"fixed", kDepthThreadCommands, kDepthThreadDataWords};
+      p.chunk_dispatches = pl.cpu.chunk_dispatches;
+      p.declared_dispatches = 2;
+      p.chunk_columns = pl.cpu.chunk_single;
+      p.eligible = true;
+      p.device_class = gpu::DeviceClass::AppleTile;
+      p.device = "apple_tile hardware, validation off (synthetic, run " + run_id + ")";
+      p.executor = "hardware";
+      p.validated = false;
+      p.timestamps = true;
+      points.push_back(std::move(p));
+    }
+  return points;
+}
+
+// The plan's synthetic recovery (binding on every calibration sweep, before it meets a device): a known row goes in over
+// the plan's own points and counts (N3's plan_recovery), and each term of the fitted row as production would take it
+// (after the headroom, rounded up) comes out at or above its truth and within a factor of it stated here. A term that
+// cannot is not Calibrated by this plan.
+//
+// The truth, picoseconds per unit of each column (fixed, unit, commands, data words, depth commands, depth words): the
+// order of the mini's figures (about 5 us a dispatch, tens of ns a group, a deep thread's command 0.6 us), each a whole
+// number of ns over every point's columns (data words come in fours), so the noise-free targets are exact; B, 6 us.
+const std::vector<double> kTruth{5e6, 3e4, 5e3, 250, 6e5, 4e6};
+constexpr std::uint64_t kSyntheticB = 6000;
+// The factor each term's committed figure may stand above its truth on perturbed targets: the headroom, and what the
+// perturbation moves a term the plan determines less tightly. Fixed is the least tightly determined (a run pays it once a
+// dispatch beside the volume terms; the K = 1 runs at one volume and every depth pin it): 1.6. Every other term: 1.25.
+const std::map<std::string, double> kRecoveryFactor{{"fixed", 1.6},
+                                                    {"unit", 1.25},
+                                                    {kCommands, 1.25},
+                                                    {kDataWords, 1.25},
+                                                    {kDepthThreadCommands, 1.25},
+                                                    {kDepthThreadDataWords, 1.25}};
+
+graph::check::SyntheticSitting sitting() {
+  graph::check::SyntheticSitting s;
+  for (std::size_t j = 0; j < kTruth.size(); ++j) s.truth_ps[calibration_terms()[j]] = kTruth[j];
+  s.bracket_ns = kSyntheticB;
+  return s;
+}
+
+graph::check::PlanRecovery recover(const graph::check::SyntheticSitting& s) {
+  const std::vector<graph::check::SweepPoint> points = plan_points();
+  return graph::check::plan_recovery(points, overlay_calibration_spec("synthetic", gpu::DeviceClass::AppleTile), s, 1.6);
+}
+
+void expect_calibrated(const graph::check::CostCalibration& c) {
+  namespace check = graph::check;
+  EXPECT_EQ(c.refusal, "");
+  EXPECT_EQ(c.provenance, graph::Cost::Provenance::Calibrated);
+  for (const check::TermFit& t : c.fit) EXPECT_TRUE(t.calibrated) << t.name << ": " << t.note;
+  for (std::uint32_t pass : {0u, 1u}) {
+    ASSERT_TRUE(c.single_forms.count(pass)) << pass;
+    EXPECT_EQ(c.single_forms.at(pass), check::SingleForm::OneDispatchRun) << pass;
+  }
+}
+
+void print_recovery(const char* what, const graph::check::PlanRecovery& r) {
+  const graph::check::CostCalibration& c = r.fit;
+  std::printf("{\"recovery\": \"%s\", \"B_ns\": %llu, \"B_source\": \"%s\", \"slack\": %.4f, \"refusal\": \"%s\"}\n", what,
+              (unsigned long long)c.bracket_ns, c.bracket_source.c_str(), c.slack, c.refusal.c_str());
+  for (const graph::check::BracketReading& b : c.intercepts)
+    std::printf("{\"recovery\": \"%s\", \"intercept\": \"%s\", \"pass\": %u, \"ns\": %.1f, \"se_ns\": %.2f, "
+                "\"qualified\": %s}\n", what, b.shape.c_str(), b.pass, b.intercept_ns, b.se_ns,
+                b.qualified ? "true" : "false");
+  for (std::size_t j = 0; j < r.terms.size(); ++j)
+    std::printf("{\"recovery\": \"%s\", \"term\": \"%s\", \"truth_ps\": %.6g, \"fitted_ps\": %.6g, \"committed_ps\": %llu, "
+                "\"raised_from_ps\": %s, \"ratio\": %.5f, \"factor\": %.2f}\n",
+                what, r.terms[j].name.c_str(), r.terms[j].truth_ps, c.fit[j].fitted_ps,
+                (unsigned long long)r.terms[j].final_ps,
+                c.fit[j].raised_from_ps ? std::to_string(*c.fit[j].raised_from_ps).c_str() : "null", r.terms[j].ratio,
+                kRecoveryFactor.at(r.terms[j].name));
+}
+
+// Each term's committed figure at or above its truth and within its stated factor.
+void expect_recovered(const graph::check::PlanRecovery& r) {
+  ASSERT_EQ(r.terms.size(), kTruth.size());
+  for (const graph::check::TermRecovery& t : r.terms) {
+    EXPECT_GE(t.ratio, 1.0) << t.name << ": committed under its truth";
+    EXPECT_LE(t.ratio, kRecoveryFactor.at(t.name)) << t.name << ": committed past its stated factor";
+  }
+}
+
+// Noise-free: both passes the true row's figure exactly, B exactly. Full rank and every target tight at the truth make
+// it the envelope's unique optimum: each fitted term is its truth, the committed row exactly truth x 1.1 rounded up.
+TEST(Overlay2dCalibratePlan, NoiseFreeSyntheticTimesRecoverTheRowExactly) {
+  for (const graph::check::SweepPoint& p : plan_points()) {
+    std::uint64_t ps = 0;
+    for (std::size_t j = 0; j < kTruth.size(); ++j) ps += std::uint64_t(kTruth[j]) * p.columns[j].second;
+    EXPECT_EQ(ps % 1000, 0u) << p.shape << ": the truth's figure is not whole ns";
+  }
+  const graph::check::PlanRecovery r = recover(sitting());
+  print_recovery("noise-free", r);
+  expect_calibrated(r.fit);
+  EXPECT_EQ(r.fit.bracket_ns, kSyntheticB) << r.fit.bracket_source;
+  for (std::size_t j = 0; j < r.fit.fit.size(); ++j) {
+    // The fitted figure is the exact optimum read as a double (a ratio to a double's precision): its truth to 1e-12.
+    EXPECT_NEAR(r.fit.fit[j].fitted_ps / kTruth[j], 1.0, 1e-12) << r.fit.fit[j].name;
+    EXPECT_EQ(r.terms[j].final_ps, std::uint64_t(std::ceil(kTruth[j] * 1.1 - 1e-9))) << r.terms[j].name;
+  }
+}
+
+// Perturbed as a sitting is: the second pass's work 1% slow, the empty bracket a nanosecond off B, every median in whole
+// ns, B read by the fit.
+TEST(Overlay2dCalibratePlan, PerturbedSyntheticTimesRecoverEveryTermWithinItsFactor) {
+  graph::check::SyntheticSitting s = sitting();
+  s.pass_scale = {1.0, 1.01};
+  s.empty_offset_ns = 1;
+  const graph::check::PlanRecovery r = recover(s);
+  print_recovery("perturbed", r);
+  expect_calibrated(r.fit);
+  expect_recovered(r);
+}
+
+// Noisy: besides the perturbation, each point's work within 2% either way, over three fixed seeds; B read by the fit
+// from the tiny-chunk shapes, not refused.
+TEST(Overlay2dCalibratePlan, NoisySyntheticTimesRecoverEveryTermWithinItsFactor) {
+  for (std::uint32_t seed : {1u, 2u, 3u}) {
+    graph::check::SyntheticSitting s = sitting();
+    s.pass_scale = {1.0, 1.01};
+    s.empty_offset_ns = 1;
+    s.point_noise = 0.02;
+    s.seed = seed;
+    const graph::check::PlanRecovery r = recover(s);
+    print_recovery(("noisy seed " + std::to_string(seed)).c_str(), r);
+    expect_calibrated(r.fit);
+    expect_recovered(r);
+  }
+}
+
+// The refit's round trip, through the tool itself (pld-overlay2d-refit): a sitting's artifact written under the shared
+// specs refits to the sitting's own fit, term for term; a spec rebuilt otherwise, an unreadable artifact and every kind
+// of point that is not an unvalidated apple_tile hardware measurement are refused by name with the tool's exit codes.
+std::vector<graph::check::SweepPoint> synthetic_sitting_points(const std::string& run_id) {
+  std::vector<graph::check::SweepPoint> points = plan_points(run_id);
+  const graph::check::SyntheticSitting s = sitting();
+  for (graph::check::SweepPoint& p : points) {
+    long double ps = 0;
+    for (std::size_t j = 0; j < kTruth.size(); ++j) ps += (long double)kTruth[j] * (long double)p.columns[j].second;
+    p.samples_ns.assign(graph::check::kTimingRepeats, std::uint64_t(std::llround(double(ps) / 1000.0)) + s.bracket_ns);
+    p.median_ps = graph::check::median_of_ns(p.samples_ns);
+    p.empty_samples_ns.assign(graph::check::kTimingRepeats, s.bracket_ns);
+    p.empty_median_ps = graph::check::median_of_ns(p.empty_samples_ns);
+  }
+  return points;
+}
+
+struct ToolRun {
+  int exit = -1;
+  std::string out;
+};
+ToolRun run_refit(const std::string& path) {
+  ToolRun r;
+  const std::string cmd = std::string(PLD_OVERLAY2D_REFIT) + " '" + path + "' 2>&1";
+  FILE* f = popen(cmd.c_str(), "r");
+  if (!f) return r;
+  char buf[4096];
+  while (std::fgets(buf, sizeof buf, f)) r.out += buf;
+  const int st = pclose(f);
+  r.exit = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+  return r;
+}
+
+std::string temp_path(const std::string& name) {
+  const char* t = std::getenv("TMPDIR");
+  return std::string(t && *t ? t : "/tmp") + "/pld-overlay2d-refit-" + std::to_string(::getpid()) + "-" + name + ".txt";
+}
+
+TEST(Overlay2dCalibratePlan, TheRefitOfTheArtifactIsTheSittingsFit) {
+  namespace check = graph::check;
+  const std::string run = "roundtrip";
+  const auto specs = overlay_calibration_specs(run, gpu::DeviceClass::AppleTile);
+  const std::vector<check::SweepPoint> points = synthetic_sitting_points(run);
+  const std::string path = temp_path("ok");
+  std::string e;
+  ASSERT_TRUE(check::write_calibration_artifact(path, specs, points, &e)) << e;
+  const auto a = check::read_calibration_artifact(path, &e);
+  ASSERT_TRUE(a) << e;
+  for (const check::NamedSpec& n : specs) {
+    const check::CostCalibration sat = check::calibrate_cost(points, n.spec);
+    const check::CostCalibration ref = check::refit_calibration(*a, n.name, n.spec);
+    EXPECT_EQ(ref.provenance, sat.provenance) << n.name;
+    EXPECT_EQ(ref.bracket_ns, sat.bracket_ns) << n.name;
+    ASSERT_EQ(ref.fit.size(), sat.fit.size()) << n.name;
+    for (std::size_t j = 0; j < sat.fit.size(); ++j) EXPECT_EQ(ref.fit[j].envelope_ps, sat.fit[j].envelope_ps) << n.name;
+  }
+  const ToolRun t = run_refit(path);
+  EXPECT_EQ(t.exit, 0) << t.out;
+  EXPECT_NE(t.out.find("\"refit\": \"fit\", \"fit\": \"row\", \"run_id\": \"roundtrip\""), std::string::npos) << t.out;
+  EXPECT_NE(t.out.find("\"provenance\": \"calibrated\""), std::string::npos) << t.out;
+  EXPECT_NE(t.out.find("static const graph::Cost apple{"), std::string::npos) << t.out;
+  std::remove(path.c_str());
+}
+
+TEST(Overlay2dCalibratePlan, TheRefitRefusesByName) {
+  namespace check = graph::check;
+  const std::string run = "refusals";
+  const auto specs = overlay_calibration_specs(run, gpu::DeviceClass::AppleTile);
+  const auto write = [&](const std::string& name, std::vector<check::NamedSpec> sp,
+                         const std::function<void(check::SweepPoint&)>& edit) {
+    std::vector<check::SweepPoint> points = synthetic_sitting_points(run);
+    if (edit) edit(points[3]);
+    const std::string path = temp_path(name);
+    std::string e;
+    EXPECT_TRUE(check::write_calibration_artifact(path, sp, points, &e)) << name << ": " << e;
+    return path;
+  };
+  // Honest ineligible points (each says it is not eligible): the tool's own refusal, exit 3, before any fit.
+  const struct {
+    const char* name;
+    std::function<void(check::SweepPoint&)> edit;
+    const char* says;
+  } ineligible[] = {
+      {"validated", [](check::SweepPoint& p) { p.validated = true; p.eligible = false; }, "measured under validation"},
+      {"trace", [](check::SweepPoint& p) { p.executor = "trace"; p.eligible = false; }, "not a hardware executor (trace)"},
+      {"vulkan", [](check::SweepPoint& p) { p.device_class = gpu::DeviceClass::VulkanCore; }, "not apple_tile (vulkan_core)"},
+  };
+  for (const auto& c : ineligible) {
+    const std::string path = write(c.name, specs, c.edit);
+    const ToolRun t = run_refit(path);
+    EXPECT_EQ(t.exit, 3) << c.name << ": " << t.out;
+    EXPECT_NE(t.out.find(c.says), std::string::npos) << c.name << ": " << t.out;
+    std::remove(path.c_str());
+  }
+  {  // a spec the sitting did not use: refused by refit_calibration, exit 1
+    std::vector<check::NamedSpec> other = specs;
+    other[0].spec.headroom = 0.2;
+    const std::string path = write("spec", other, {});
+    const ToolRun t = run_refit(path);
+    EXPECT_EQ(t.exit, 1) << t.out;
+    EXPECT_NE(t.out.find("refit refused: the spec row"), std::string::npos) << t.out;
+    std::remove(path.c_str());
+  }
+  {  // unreadable: exit 2
+    const ToolRun t = run_refit(temp_path("missing"));
+    EXPECT_EQ(t.exit, 2) << t.out;
+  }
+}
+
+// The rank check sees collinear columns.
+TEST(Overlay2dCalibratePlan, TheRankCheckSeesCollinearColumns) {
+  EXPECT_EQ(column_rank({{1, 2, 3}, {2, 4, 6}, {3, 6, 9}}), 1u);
+  EXPECT_EQ(column_rank({{1, 0, 1}, {0, 1, 1}, {1, 1, 2}}), 2u);
+  EXPECT_EQ(column_rank({{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}), 3u);
+  EXPECT_EQ(column_rank({{5, 5}, {7, 7}}), 1u);  // a constant ratio: collinear whatever the scale
+}
+
+TEST(Overlay2dCalibratePlan, TheBoundAtRunLevel) {
+  const std::uint64_t bound = 8'000'000'000;
+  EXPECT_EQ(run_bound(bound, 0, 10, bound).verdict, RunBound::Within);  // at the bound: within
+  EXPECT_EQ(run_bound(bound + 1, 0, 1, bound).verdict, RunBound::Breach);
+  const RunBoundVerdict v = run_bound(80'000'000'000, 6'000'000, 20, bound);  // 4 ms a chunk on average
+  EXPECT_EQ(v.verdict, RunBound::BySingleCheck);
+  EXPECT_EQ(v.mean_chunk_ps, (80'000'000'000 - 6'000'000) / 20);
+  EXPECT_EQ(run_bound(80'000'000'000, 0, 9, bound).verdict, RunBound::Breach);  // 8.9 ms a chunk: some chunk over
+  EXPECT_EQ(run_bound(bound + 5, bound, 1, bound).verdict, RunBound::BySingleCheck);  // the subtraction brings it under
+  EXPECT_EQ(run_bound(1, 0, 0, 0).verdict, RunBound::Within);  // no bound held
+}
+
+}  // namespace
+}  // namespace palladion::render::overlay2d::test

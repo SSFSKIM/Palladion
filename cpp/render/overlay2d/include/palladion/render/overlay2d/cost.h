@@ -1,0 +1,112 @@
+// The bound on one dispatch for the overlay resolve (C12 N4's 2D nodes, D21's overlay half; the design's 4.6),
+// declared through N3's types (graph/exec.h: Cost, CutAxis, Sizes::counts). Nothing here estimates or cuts: the
+// lowering does both from the declaration.
+//
+// The resolve is one pass over one axis of its own, `overlay2d.groups`: the simple list's workgroups, then the complex
+// list's, laid end to end. A unit is one workgroup's tiles (64 / wide_w of a list, the kernel's tpw), so the finest
+// chunk is one workgroup whatever D11's width is, and a chunk is a range of each list's groups. A chunk that crosses
+// from the simple list into the complex one records a dispatch on each, so uncut the pass records today's two
+// dispatches with no ordering between them. Each tile is resolved alone into its own pixels, so no cut changes a byte.
+//
+// The work counts the estimate reads (per list, each with its worst unit, the heaviest group): its groups, its strip
+// commands, and the mask and alpha data words its commands read. A chunk of e units is estimated (exec.h, Cost) as if
+// it could hold e groups of either list, which bounds what it holds.
+//
+// The coefficients are one table per device class (cost_rows). apple_tile's row is a provisional figure until the
+// timed sweep on the mini calibrates it; vulkan_core's declares none (it holds no bound by default).
+#pragma once
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "palladion/gpu/gpu.h"
+#include "palladion/graph/exec.h"
+#include "palladion/render/tier0/strips.h"
+
+namespace palladion::render::overlay2d {
+
+/// The pass's cut axis: its extent is this count (Sizes::counts), in workgroups of both lists.
+inline constexpr char kGroups[] = "overlay2d.groups";
+/// The per-list work counts the estimate may name (Cost::counts), each counted with its heaviest group as its worst unit.
+inline constexpr char kSimpleGroups[] = "overlay2d.simple_groups";
+inline constexpr char kComplexGroups[] = "overlay2d.complex_groups";
+inline constexpr char kSimpleCommands[] = "overlay2d.simple_commands";
+inline constexpr char kComplexCommands[] = "overlay2d.complex_commands";
+inline constexpr char kSimpleDataWords[] = "overlay2d.simple_data_words";
+inline constexpr char kComplexDataWords[] = "overlay2d.complex_data_words";
+/// Both lists' commands and data words, each counted with the heaviest group of either list as its worst unit: a chunk
+/// of e groups holds at most e times it, whichever lists they are in (the per-list counts each bound only their own
+/// list, so a term on both would charge a one-group chunk the worst group of each).
+inline constexpr char kCommands[] = "overlay2d.commands";
+inline constexpr char kDataWords[] = "overlay2d.data_words";
+/// The deepest thread's work, which a dispatch costs at least whatever its group count (each thread resolves one pixel
+/// through every command of its tile): the heaviest tile's commands, and the most data words one thread reads, over
+/// every pixel of every tile: a covered pixel reads 2 words for each MASK or ALPHA command over its column
+/// (tier0_resolve_common.slang, cover: its 64-sample mask, or its column's coverage and point bits) and none for a FILL.
+/// Each is the frame's value as total and worst and per dispatch (Count::per_dispatch): a dispatch is charged one depth
+/// whatever its size, and totals once each of the chunk's declared dispatches.
+inline constexpr char kDepthThreadCommands[] = "overlay2d.depth_thread_commands";
+inline constexpr char kDepthThreadDataWords[] = "overlay2d.depth_thread_data_words";
+
+/// One list's work, in the strip buffer's own counts: its tiles and groups, and its commands and data words in all and
+/// in its heaviest group; and its deepest thread's (kDepthThread*), with its heaviest tile's words.
+struct ListWork {
+  std::uint32_t tiles = 0, groups = 0;
+  std::uint64_t commands = 0, data_words = 0;              // over the list
+  std::uint64_t worst_commands = 0, worst_data_words = 0;  // in its heaviest group
+  std::uint64_t worst_tile_commands = 0;                   // its heaviest tile's commands (a thread's loop)
+  std::uint64_t worst_tile_data_words = 0;                 // its heaviest tile's data words
+  std::uint64_t worst_thread_data_words = 0;               // the most words one thread reads
+  bool operator==(const ListWork&) const = default;
+};
+
+struct Work {
+  std::uint32_t tiles_per_group = 1;  // 64 / wide_w: one workgroup's tiles, the axis's unit
+  ListWork simple, complex;
+  std::uint64_t thread_commands = 0, thread_data_words = 0;  // the deepest thread's over both lists (kDepthThread*)
+  bool operator==(const Work&) const = default;
+};
+Work work_of(const tier0::StripBuffer& strips);
+
+/// The work counts the node's sizes give (the axis's extent first).
+std::vector<graph::Count> counts(const Work& w);
+
+/// A chunk of the axis (RecordContext::chunk, in groups) as the dispatches it records: per list, its first tile and
+/// tile count (none for a list the chunk does not reach, or an empty one).
+struct ListRange {
+  bool complex = false;
+  std::uint32_t first = 0, count = 0;  // in tiles of the list
+  bool operator==(const ListRange&) const = default;
+};
+std::vector<ListRange> chunk_ranges(const Work& w, std::uint64_t begin, std::uint64_t end);
+
+/// The work of one list range (a chunk's dispatch on that list), counted as work_of counts a list: the timed sweep's
+/// per-chunk counts (tests/sweep_gpu_test.cpp). Nothing where the range is outside the list.
+ListWork range_work(const tier0::StripBuffer& strips, const ListRange& r, std::uint32_t tiles_per_group);
+
+/// Today's grid for a dispatch over `tiles` tiles: (min(groups, 65535), ceil(groups / 65535)).
+struct Grid {
+  std::uint32_t x = 0, y = 0;
+};
+Grid grid(std::uint32_t tiles, std::uint32_t tiles_per_group);
+
+/// The resolve's estimate on one device class: a Cost, or none where the class declares no estimate.
+struct CostRow {
+  gpu::DeviceClass device_class = gpu::DeviceClass::VulkanCore;
+  std::optional<graph::Cost> cost;
+};
+
+/// The node's table, one row per class it registers on (D21; cost.cpp says where each figure comes from).
+std::span<const CostRow> cost_rows();
+
+/// B, the bracket constant of the sitting apple_tile's row is calibrated from (graph/check/calibrate.h, CostCalibration::
+/// bracket_ns), at which judge_runs caps what it subtracts (RunJudgeOptions::calibrated_bracket_ns); it names the same
+/// run id as the row's comment. None while the row is Provisional: the sitting's accepted fit sets both together.
+inline constexpr std::optional<std::uint64_t> kOverlay2dBracketNs = std::nullopt;
+
+/// What the pass declares from `rows` on `device_class`: the row's Cost (none where the row has none).
+std::optional<graph::Cost> declared_cost(std::span<const CostRow> rows, gpu::DeviceClass device_class);
+
+}  // namespace palladion::render::overlay2d
