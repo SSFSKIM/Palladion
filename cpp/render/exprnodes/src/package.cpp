@@ -14,7 +14,8 @@ std::uint64_t sat_add(std::uint64_t a, std::uint64_t b) { return a > UINT64_MAX 
 std::uint64_t sat_mul(std::uint64_t a, std::uint64_t b) { return b && a > UINT64_MAX / b ? UINT64_MAX : a * b; }
 
 std::uint64_t operations_of(const expr::Lowered& l) {
-  // Per scope, how many times it runs a sample: its loop's trips times its parent's (a loop of 0 trips charged as 1).
+  // Per scope, how many times it runs a sample: its loop's trips times its parent's (a loop of 0 trips runs its body
+  // never, so neither its nodes nor any loop inside it are charged; its entry is, in the parent).
   // A body runs its nodes, then replaces its states (one move each) and tests its counter, every trip, whatever its
   // nodes are: a loop whose update is loop-invariant has no nodes in its body and still runs its trips.
   std::vector<std::uint64_t> times(l.scopes.size(), 1);
@@ -23,7 +24,7 @@ std::uint64_t operations_of(const expr::Lowered& l) {
     const expr::Scope& sc = l.scopes[s];
     std::uint64_t per = sc.nodes.size();
     if (sc.loop != eval::kNone && sc.parent != eval::kNone) {
-      times[s] = sat_mul(times[sc.parent], std::max<std::uint64_t>(1, l.graph.nodes[sc.loop].index));
+      times[s] = sat_mul(times[sc.parent], l.graph.nodes[sc.loop].index);
       per = sat_add(per, l.graph.nodes[sc.loop].args.size() / 2 + 1);  // the state moves and the loop's control
       n = sat_add(n, times[sc.parent]);                                // its entry, in the parent
     }
