@@ -62,3 +62,44 @@ have 344 quiet, 244 local and 9 broad intervals. Small movements, color-only
 changes and between-sample activity can disappear; compression can introduce
 changes. These are visible-change proxies, not exact holds, dirty regions,
 cache hits, render costs or evidence that the SDK supports the shot.
+
+## How often does the thumbnail miss change?
+
+Use the small proxy for drawing a varied panel, **not for finding reusable
+frames**. [The native audit](cadence.jsonl) checks only the seven development
+movies. Never use it to prune the timeline. The 7 chapters differ in length;
+the following pooled interval counts are descriptive, not production weights.
+
+Of 1,636 complete six-frame intervals, 711 looked quiet in the thumbnail.
+At 1920×1080:
+
+- **210** of those 711 changed at the same two endpoints. An additional
+  **83** showed change only when looking between the endpoints.
+- All 293 changes were local (<1% of pixels). The definition includes even
+  one changed pixel, so it is sensitive to compression. At a floor of
+  208 pixels (0.01% of the image, rounded up), **70** intervals still
+  showed change, with at least one in each shot. At 1,000 pixels, 25 did.
+- Example: `S16_Recap`, decoded positions 990–996 (zero-based). At 320
+  the largest endpoint difference was 11 luma codes. At 1080p the largest
+  was 59; 9,073 pixels changed by at least 16 at the endpoints, and 11,095
+  ranged that far somewhere in the interval.
+
+For each interval the span is the per-pixel maximum minus minimum over
+seven pictures including both endpoints. It can detect a transient **or**
+small steps accumulating in either direction. It is not a concurrent area
+of damage, a perceptual score, proof of animation or a GPU cost. Across
+9,843 adjacent native pairs, 3,996 had no change at the 16-code threshold
+but only 299 had identical decoded luma. Neither measure tests chroma,
+raw source pixels, picking IDs or render-key equality.
+
+Each matrix uses quiet/local/broad order for both axes, rows → columns:
+`thumbnail_to_native` keeps endpoints fixed; `native_to_span` keeps
+resolution fixed. `thumbnail_quiet_span` is the span histogram restricted
+to quiet thumbnails. `quiet_changes` lists only nonzero spans within that
+subset as [end frame, changed endpoint pixels, changed span pixels].
+`native_pairs` includes the trailing partial intervals (27 adjacent pairs
+across the seven movies); matrices include only complete intervals.
+
+```sh
+tools/env python3 -I -B perf/c11/panel/cadence.py "$REF" | diff -u perf/c11/panel/cadence.jsonl -
+```
