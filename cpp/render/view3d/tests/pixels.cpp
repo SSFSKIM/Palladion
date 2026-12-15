@@ -19,6 +19,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
 #include "pressure_graph.h"
+#include "../src/tail_pages.h"
 #include "scratch.h"
 #include "store.h"
 #include "palladion/graph/forms.h"
@@ -63,6 +64,7 @@ struct Result : frame::CpuFrame {
   U attempts = 0, fitted = 0, views = 0;
   A initial_bytes = 0, charge = 0;
   A pages = 0, active_pages = 0;
+  U readmissions = 0;
   std::array<A, 6> demand{};  // maxima of accepted views only
   std::array<std::array<A, 6>, steps> accepted{};
   CapacityId node_pool;
@@ -382,6 +384,7 @@ struct Cycle {
   U position = UINT32_MAX;  // finite only in the first-encounter comparison
   U horizon = 1;
   bool capacity_only = false;
+  bool compare_policy = false, candidate = false;
 };
 
 A node_capacity(const Work& w) {
@@ -425,7 +428,10 @@ void trace_demand(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
         report[at + 2] = words * (requests - std::min(requests, cap));
       };
       const U medium = 7 + 32 * cycle.position + (cycle.position >= feedback_lag ? 300 : 0);
-      bump(0, 8, nodes, prefix ? 34 * medium : n);
+      // Position zero loses the whole prefix. Other cold frames
+      // must still carry their successful opening when possible.
+      const bool zero_cut = cycle.compare_policy && cycle.position == 0;
+      bump(0, 8, nodes, prefix && !zero_cut ? 34 * medium : n);
       bump(4, 16, U(w.sizes.output_bytes[0][4] / 64), prefix ? 1 : e);
       bump(10, 2, tickets, prefix || nodes < n ? 0 : t);
       // The only medium-tail pixels belong to the accepted prefix.
@@ -604,7 +610,7 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
             << " overflow=" << bool(cutoff(out)) << "\n";
 }
 
-void replay(const InstanceContext& ctx, Instantiated& inst, const std::shared_ptr<gpu::Frame>& frame,
+void replay(const InstanceContext& ctx, Instantiated& inst, std::shared_ptr<gpu::Frame>& frame,
             const UnitOutcome& out, Cycle cycle, Result& result, U id_segment) {
   const auto failed = *cutoff(out);
   const auto& u = inst.instance->units.front();
@@ -653,6 +659,32 @@ void replay(const InstanceContext& ctx, Instantiated& inst, const std::shared_pt
     if (id_segment != UINT32_MAX) ASSERT_LT(id_segment, failed);
   } else {
     result.entity.clear();
+  }
+  if (cycle.candidate && !failed && !std::ranges::any_of(next.graph.slots, &gpu::SlotDecl::carried)) {
+    // The single Keep-only frame is drained. Nothing has been published,
+    // no surface or product claim needs retiring, and all reports are in.
+    auto& device = *ctx.device;
+    auto fresh = ctx;
+    fresh.demands = retrying.instance->demands;
+    ASSERT_EQ(result.fitted, 0u);
+    ASSERT_FALSE(carry_pick);
+    frame->release();
+    frame.reset();
+    ASSERT_EQ(device.frameBudget().used(), 0u);
+    ASSERT_TRUE(device.reclaim());
+    auto made = instantiate(fresh);
+    ASSERT_TRUE(made.instance) << made.error;
+    ASSERT_EQ(made.instance->demands, fresh.demands);
+    ASSERT_EQ(made.instance->units.size(), 1u);
+    const auto& unit = made.instance->units.front();
+    ASSERT_EQ(unit.judged.size(), steps);
+    ASSERT_FALSE(unit.continues);
+    auto a = testing::serial_admit(device, unit.reservation);
+    ASSERT_TRUE(a.frame) << a.what;
+    frame = std::move(a.frame);
+    inst = std::move(made);
+    ++result.readmissions;
+    return;
   }
   if (const auto more = growth(next, *frame))
     ASSERT_EQ(frame->grow(gpu::kWholeFrame, more, nullptr), gpu::Grow::Granted);
@@ -768,13 +800,13 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   ASSERT_TRUE(inst.instance) << inst.error;
   ASSERT_EQ(inst.instance->units.size(), 1u);
   const auto& need = inst.instance->units.front().reservation;
-  if (cycle.capacity_only) {
+  if (cycle.capacity_only || cycle.compare_policy) {
     const auto pool = tk::framePool(d);
     std::cout << "admission scratch=" << need.scratch << " pool=" << pool.bytes << " idle=" << pool.idleBytes
               << " live=" << d.frameBudget().used() << " limit=" << pool.limit << std::endl;
     ASSERT_EQ(d.frameBudget().used(), 0u);
   }
-  auto a = cycle.capacity_only ? testing::serial_admit(d, need) : d.admit(d.frameBudget(), need);
+  auto a = (cycle.capacity_only || cycle.compare_policy) ? testing::serial_admit(d, need) : d.admit(d.frameBudget(), need);
   ASSERT_TRUE(a.frame) << a.what;
   result = {};
   result.initial_bytes = inst.instance->units.front().reservation.total();
@@ -851,7 +883,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     ASSERT_NO_FATAL_FAILURE(replay(ctx, inst, a.frame, out, cycle, result, id_segment));
   }
   a.frame->release();
-  if (cycle.capacity_only) {
+  if (cycle.capacity_only || cycle.compare_policy) {
     // Isolate this arm's scratch and retry-growth chunks from the next
     // arm. The 4K job owns reclaim and never reports a delivery rate.
     ASSERT_EQ(d.frameBudget().used(), 0u);
@@ -867,11 +899,26 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     const auto& w = last.works.at(last.units.front().judged.front().work);
     ASSERT_EQ(w.capacities.size(), result.demand.size());
     LocalCapacityTable next;
+    tail::Counts floor{};
+    if (cycle.candidate) {
+      // A class that was active gets room for one page of its own,
+      // never a fraction of a neighbouring class. With no time bound,
+      // cap the minimum at 8 KiB per class, not the dispatch grid size.
+      const bool apple = d.deviceClass() == gpu::DeviceClass::AppleTile;
+      const A bound = resolved->tuning("dispatch_ns").value_or(0) * 1000;
+      const A limit = resolved->tuning("dispatch_limit").value_or(0);
+      tail::Counts requested;
+      requested.fill(bound ? pixels : std::min(pixels, 1024u));
+      floor = tail::reserve(tail::rates(apple), bound, U(std::min<A>(65535, limit ? limit : 65535)),
+                            requested, apple, U(tail::scratch_words(pixels) / tail::key_words)).quantum;
+    }
     for (U i = 0; i < result.demand.size(); ++i) {
       const A n = result.demand[i];
       const A cap = i ? pixels : UINT32_MAX / 8 - gpu::kBumpInFlight;
       A hint = forecast(n, cycle.previous->at(i), cap, cycle.horizon, i >= 2);
-      if (i == 3) {
+      if (cycle.candidate && i >= 2) {
+        if (n) hint = std::max<A>(hint, floor[i - 2]);
+      } else if (i == 3) {
         // Pixels can cross the 32-link threshold abruptly while the
         // combined population changes little. Give only tail128 room
         // for one move per 32 adjacent-class pixels per position.
@@ -1130,8 +1177,9 @@ void check_learning(gpu::Device& d, gpu::trace::TraceDevice* trace) {
 // Serial GPU execution with deliberately delayed feedback. A frame
 // writes its own arm's forecast for i+4, never the following three
 // reservations. This measures replay work, not concurrent throughput.
-void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first, bool capacity_only = false) {
-  const perf::w3d::Workload workload({.frames = 317});
+void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first, bool capacity_only = false,
+                    bool compare_policy = false, U positions = 0) {
+  const perf::w3d::Workload workload({.frames = 417});
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
   TestStore cache(d);
   ShapeCache shapes;
@@ -1143,7 +1191,10 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first, boo
     A attempts = 0, recorded = 0, retried = 0, triangles = 0, peak = 0, first_bytes = 0;
   };
   std::array<Arm, 4> arms;
-  const U frames = trace ? 8 : capacity_only ? 16 : 100;
+  const U frames = trace ? 8 : positions ? positions : capacity_only ? 16 : 100;
+  const char* arm_field = compare_policy ? " candidate=" : " aware=";
+  if (compare_policy)
+    std::cout << "policy first=" << first << " frames=" << frames << " device_color_only=" << capacity_only << "\n";
   for (U i = 0; i < frames; ++i) {
     SCOPED_TRACE(i);
     ir::Diagnostics diagnostics;
@@ -1158,14 +1209,26 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first, boo
       auto& arm = arms[index];
       auto& actual = results[index];
       const bool recycle = index & 1u, aware = index & 2u;
+      const bool candidate = compare_policy && aware;
       auto& slot = arm.pending[i % feedback_lag];
       const bool cold = i < feedback_lag;
       ASSERT_EQ(slot.size() == 0, cold);
       if (capacity_only)
-        std::cout << "capacity frame=" << first + i << " recycle=" << recycle << " aware=" << aware << "\n";
+        std::cout << "capacity frame=" << first + i << " recycle=" << recycle << arm_field << aware << "\n";
       ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, actual,
           Fold::Swept, Arithmetic::Pinned, false, false,
-          {recycle, UINT32_MAX, &slot, &arm.previous, i, aware ? feedback_lag : 1u, capacity_only}));
+          {recycle, UINT32_MAX, &slot, &arm.previous, i, (compare_policy || aware) ? feedback_lag : 1u,
+           capacity_only, compare_policy, candidate}));
+      if (trace && compare_policy) {
+        EXPECT_EQ(actual.readmissions, U(candidate && i == 0));
+        if (candidate && cold) {
+          const CapacityId medium{actual.node_pool.kind, actual.node_pool.implementation, "tail128", actual.node_pool.preset};
+          const auto hint = slot.get(medium);
+          ASSERT_TRUE(hint);
+          EXPECT_GE(*hint, 600u);  // absorb a burst
+          EXPECT_LE(*hint, d.deviceClass() == gpu::DeviceClass::AppleTile ? 693u : 1024u);
+        }
+      }
       if (capacity_only) {
         arm.pages += actual.pages;
         arm.active_pages += actual.active_pages;
@@ -1185,7 +1248,7 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first, boo
           // Step 0 has a medium tail even on the first attempt. Its
           // replay is charged only for the schedule that restarts.
           const U small_pages = d.deviceClass() == gpu::DeviceClass::AppleTile ? 2 : 1;
-          ASSERT_EQ(actual.active_pages, 1u + U(recycle) + small_pages);
+          ASSERT_EQ(actual.active_pages, 1u + U(recycle || compare_policy) + small_pages);
           ASSERT_GT(actual.pages, actual.active_pages);
         }
       }
@@ -1203,8 +1266,12 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first, boo
       arm.peak_initial = std::max(arm.peak_initial, actual.initial_bytes);
       arm.total_charge += actual.charge;
       if (cold) arm.cold_retries += actual.attempts - 1;
-      if (trace && (aware || cold)) ASSERT_EQ(actual.attempts, cold ? 2u : 1u);
-      std::cout << "forecast frame=" << first + i << " recycle=" << recycle << " aware=" << aware
+      if (trace && (aware || cold || compare_policy)) ASSERT_EQ(actual.attempts, cold ? 2u : 1u);
+      if (compare_policy)
+        std::cout << "policy frame=" << first + i << " recycle=" << recycle << " candidate=" << candidate
+                  << " readmissions=" << actual.readmissions << " views=" << actual.views << "\n";
+      std::cout << (compare_policy ? "comparison frame=" : "forecast frame=") << first + i
+                << " recycle=" << recycle << arm_field << aware
                 << " lag=" << (cold ? 0 : feedback_lag)
                 << " retries=" << actual.attempts - 1 << " triangles=" << actual.work.view_triangles
                 << " initial=" << actual.initial_bytes << " charge=" << actual.charge << " demand=";
@@ -1231,16 +1298,19 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first, boo
     if (trace) {
       EXPECT_EQ(results[0].accepted[0][1], 1u);  // non-peak edge count in the prefix
       EXPECT_EQ(results[0].demand[3], 7 + 32 * i + (i >= feedback_lag ? 300 : 0));
-      EXPECT_GT(results[0].attempts, 1u);
-      EXPECT_GT(results[1].attempts, 1u);
+      if (!compare_policy) {
+        EXPECT_GT(results[0].attempts, 1u);
+        EXPECT_GT(results[1].attempts, 1u);
+      }
     }
   }
   for (U i = 0; i < arms.size(); ++i) {
     const auto& arm = arms[i];
     if (capacity_only)
-      std::cout << "capacity final recycle=" << (i & 1) << " aware=" << (i >> 1)
+      std::cout << "capacity final recycle=" << (i & 1) << arm_field << (i >> 1)
                 << " views=" << arm.recorded << " pages=" << arm.pages << " active=" << arm.active_pages << "\n";
-    std::cout << "forecast final first=" << first << " frames=" << frames << " recycle=" << (i & 1) << " aware=" << (i >> 1)
+    std::cout << (compare_policy ? "comparison final first=" : "forecast final first=") << first
+              << " frames=" << frames << " recycle=" << (i & 1) << arm_field << (i >> 1)
               << " lag=" << feedback_lag << " cold_retries=" << arm.cold_retries
               << " warm_retries=" << arm.attempts - frames - arm.cold_retries
               << " retries=" << arm.attempts - frames << " overflow_frames=" << arm.retried
@@ -1264,6 +1334,15 @@ void check_capacity(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   ASSERT_NO_FATAL_FAILURE(forecast_phase(d, trace, 195, true));
 }
 
+// Both arms get the same four-position lag and trend. On cold starts
+// only the recovery policy can differ. Once reports become available,
+// compare queue sizes and count any fresh admissions separately.
+void check_policy(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  ASSERT_NO_FATAL_FAILURE(forecast_phase(d, trace, 317, false, true, 100));
+  ASSERT_NO_FATAL_FAILURE(forecast_phase(d, trace, 317, true, true, 12));
+  ASSERT_NO_FATAL_FAILURE(forecast_phase(d, trace, 195, true, true, 4));
+}
+
 using Control = void (*)(gpu::Device&, gpu::trace::TraceDevice*);
 void traced(Control check) {
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
@@ -1282,7 +1361,7 @@ void validated(Control check, bool intervals = false) {
 #endif
   auto options = tk::options();
   options.submissionTiming = intervals;
-  if (check == check_capacity) options.reclaimThread = false;
+  if (check == check_capacity || check == check_policy) options.reclaimThread = false;
   PLD_GPU_OPEN(d, options);
   ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
   ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
@@ -1319,6 +1398,8 @@ TEST(ViewControlTrace, ForecastViews) { traced(check_forecast); }
 TEST(ViewControl, ForecastViews) { validated(check_forecast); }
 TEST(ViewControlTrace, CapacityViews) { traced(check_capacity); }
 TEST(ViewControl, CapacityViews) { validated(check_capacity); }
+TEST(ViewControlTrace, PolicyViews) { traced(check_policy); }
+TEST(ViewControl, PolicyViews) { validated(check_policy); }
 
 TEST(ViewControl, FourMoversWithFixedCameraAndCards) {
   ASSERT_TRUE(tk::executor() == "metal" || tk::executor() == "vulkan");

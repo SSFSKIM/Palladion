@@ -88,3 +88,12 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" capacity'
 timeout = 30
+
+# Lag-aware in both arms. Compare fresh admission at zero carry and
+# class-local floors against in-place growth and transition headroom.
+[[job]]
+name = "n4-view3d-policy"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" policy'
+timeout = 40

@@ -23,6 +23,7 @@ case "${3-pixels}" in
   mixed) cases=(MixedFrames) ;;
   forecast) cases=(ForecastViews) ;;
   capacity) cases=(CapacityViews) ;;
+  policy) cases=(PolicyViews) ;;
   cycle) cases=(RecycledViews) ;;
   learn) cases=(LearnedViews) ;;
   pressure|timing) cases=(PressureManyDraws PressureOneMesh) ;;

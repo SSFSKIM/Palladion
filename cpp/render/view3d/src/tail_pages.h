@@ -18,6 +18,20 @@ struct Rates {
   std::array<Time, 4> group;
 };
 
+// Provisional envelopes: one visit per link for gather and fold, plus
+// two reads per pair in each sorting stage. A visit bundles four samples.
+// Throughput is NOT a bound on a lone dependent chain; calibrate both.
+inline Rates rates(bool apple) {
+  const Time visit = apple ? 3000 : 600;
+  Rates result{apple ? 6'500'000u : 8'000'000u, {}};
+  constexpr U levels[] = {5, 7, 9, 12};
+  for (U k = 0; k < 4; ++k) {
+    const U n = levels[k];
+    result.group[k] = visit * (1u << n) * (2 + n * (n + 1) / 2);
+  }
+  return result;
+}
+
 // All offsets and counts are tickets, NOT bump words. The caller checks
 // the combined ticket store fits 32-bit word addressing before recording.
 struct Page { U bucket, first, count; };

@@ -105,20 +105,6 @@ enum Slot : U {
 };
 enum Pass : U { Opaque, ClearHeads, InitCounters, Build, Resolve, Arguments, Tail, ReportPools };
 
-// Provisional envelopes: one visit per link for gather and fold, plus
-// two reads per pair in each sorting stage. A visit bundles four samples.
-// Throughput is NOT a bound on a lone dependent chain; calibrate both.
-tail::Rates rates(bool apple) {
-  const Bytes visit = apple ? 3000 : 600;
-  tail::Rates result{apple ? 6'500'000u : 8'000'000u, {}};
-  constexpr U levels[] = {5, 7, 9, 12};
-  for (U k = 0; k < 4; ++k) {
-    const U n = levels[k];
-    result.group[k] = visit * (1u << n) * (2 + n * (n + 1) / 2);
-  }
-  return result;
-}
-
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   constexpr U color = gpu::kTexColorTarget | gpu::kTexSampled;
   const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
@@ -183,7 +169,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   // Round up for the fixed pixel work and charge a list walk separately.
   // The mini reference uses tiles, not this compute implementation: check
   // both slopes with native timestamps before tuning the dispatch bound.
-  const auto fixed = rates(apple).fixed;
+  const auto fixed = tail::rates(apple).fixed;
   const U pixel = apple ? 2'400 : 600;
   const U visit = apple ? 3'000 : 600;
   auto& resolve = f.passes[Resolve];
@@ -255,7 +241,7 @@ Sizes sizes(const SizeContext& c, bool apple) {
     s.error = "view exceeds guarded pool addressing";
     return s;
   }
-  const auto cost = rates(apple);
+  const auto cost = tail::rates(apple);
   const U limit = U(std::min<Bytes>(65535, c.dispatch_limit ? c.dispatch_limit : 65535));
   // Start with at most one page per class. Learn actual ticket demands,
   // never a multiple of a different frame's node pool high-water mark.
