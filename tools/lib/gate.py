@@ -97,7 +97,8 @@ CONTACT_DEFAULT_S = 120  # a first contact's bound on a machine without `wake_s`
 # The kernel's boot id, read at a machine's first contact: a node that left no verdict on a machine
 # booted since (a Spot preemption, started again by the next ssh) is lost, not failed. A test points
 # it at a file of its own fake machine's home ($HOME is the machine's there).
-BOOT_ID = os.environ.get("PALLADION_GATE_BOOT_ID", "/proc/sys/kernel/random/boot_id")
+BOOT_ID = os.environ.get("PALLADION_GATE_BOOT_ID", "")
+BOOT_ID = BOOT_ID if re.fullmatch(r"\$HOME/[A-Za-z0-9_.-]+", BOOT_ID) else "/proc/sys/kernel/random/boot_id"
 LABEL_EXCLUDE_RE = re.compile(r"(?:-LE|--label-exclude)(?:\s+|=)(\S+)")
 
 
@@ -220,6 +221,10 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
                 raise GateError(f"ci/hosts.toml: {h}: {k} needs a machine to fall back on")
             if spec.get("machine") in names:
                 raise GateError(f"ci/hosts.toml: {h}: {spec['machine']} is its machine and in its {k}")
+        if spec.get("standby") and any(o.get("machine") == spec.get("machine") and o.get("standby", []) !=
+                                       spec["standby"] for o in hosts.values()):
+            raise GateError(f"ci/hosts.toml: {h}: roles on {spec['machine']} name one standby list, not two: "
+                            "the pick hands the machine's groups over together")
         listed = [x for k in ("prefer", "standby", "others") for x in spec.get(k, [])]
         if twice := sorted({x for x in listed if listed.count(x) > 1}):
             raise GateError(f"ci/hosts.toml: {h}: {', '.join(twice)} is listed twice in its prefer, standby and "
@@ -2095,6 +2100,8 @@ class Machine:
         st = self.follow(on_, node, run_id, token, timeout, log, launched)
         if st["stopping"]:
             return "fail", "the run is stopping"
+        if st["missing"] and not st["failed"] and (why := self.restarted(on_)):  # preempted before it wrote
+            raise Lost(why)
         if st["missing"] or st["failed"]:
             return "fail", st["failed"] or f"the node's output is missing on {self.name}"
         rc, result, size = st["rc"], st["result"], st["size"]
@@ -3141,6 +3148,7 @@ def cmd_run(a) -> int:
             m.contacted = False  # not picked: its nodes, if it gets any later, check it again
             for h in m.holds:  # and its hold, written by the probe, keeps no paid machine up for this run
                 h.remove()
+            m.holds = []  # removed (or left to lapse): the run's end has nothing there to remove, nor to wake
         notes.append(f"{name}: not reachable without a prompt: {why}" if kind in ("lost", "refused") else
                      why if why.startswith(f"{name}:") else f"{name}: {why}")
         return None
@@ -3169,7 +3177,7 @@ def cmd_run(a) -> int:
             return
         notes.append(f"{main}: could not be brought up: {why}")
         for name in standby:
-            if name in prior_lost or machine(name).lost:
+            if machine(name).lost:  # lost in this attempt; a loss in the run resumed is history
                 continue
             if (s := probe(name, roles, notes)) is not None:
                 rec.update(machine=name, how="standby", probe_s=s)

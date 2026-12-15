@@ -317,6 +317,28 @@ def test_a_resume_after_both_were_lost_contacts_the_machine_again(world, tmp_pat
         r.stdout + r.stderr
 
 
+def test_a_resume_with_the_machine_still_down_tries_a_standby_lost_before(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/hosts.toml", STANDBY_HOSTS)
+    (machines / "main.down").touch()
+    (machines / "pref.down").touch()
+    r, s, rd = run(world, tmp_path, "gpu-test", "--host", "g")
+    assert r.returncode == 75, r.stdout + r.stderr
+    (machines / "pref.down").unlink()
+    shutil.copytree(rd, tmp_path / "resumed")
+    r, s, _ = run(world, tmp_path, "gpu-test", "--host", "g", run_dir="resumed")
+    assert r.returncode == 0 and {(n["status"], n["machine"]) for n in s["nodes"]} == {("pass", "pref")}, \
+        r.stdout + r.stderr
+
+
+def test_roles_on_one_machine_name_one_standby(world):
+    checkout, _, _ = world
+    write(checkout, "ci/hosts.toml", STANDBY_HOSTS.replace('standby = ["pref"]\nstatus = "premerge (x)"',
+                                                           'status = "premerge (x)"', 1))
+    r = gate(world, "list")
+    assert r.returncode != 0 and "roles on main name one standby list" in r.stderr, r.stderr
+
+
 def test_a_machine_that_answers_but_fails_its_checks_keeps_the_group_and_is_contacted_once(world, tmp_path):
     checkout, machines, _ = world
     write(checkout, "ci/hosts.toml", STANDBY_HOSTS)

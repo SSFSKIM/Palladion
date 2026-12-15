@@ -121,7 +121,7 @@ ci_env = { PALLADION_REDUCED_CORPUS = "1" }
 # ruling of 2026-12-15. It is the same GPU, driver and disk image, and replayed the thirtieth's
 # head bit-identical to palladion-l4's own premerge (every frame and key, run, replay and warm).
 [host.l4]
-description = "a Linux GPU: the L4 (Vulkan, NVENC), which timed nodes always use"
+description = "a Linux GPU: the L4 (Vulkan, NVENC), which timed nodes use unless --machine names its standby"
 machine = "palladion-l4"
 standby = ["palladion-l4-spot2"]
 others = ["l40s"]

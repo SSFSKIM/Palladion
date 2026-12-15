@@ -336,7 +336,8 @@ landing is admitted on.
    to their standby, palladion-l4-spot2 (`ci/hosts.toml`), and that run posts both contexts: nothing
    is owed. Only when neither can be brought up does `--owe l4` land without those contexts; the
    debt is written on the pull request and must be cleared before the child closes. A timed node
-   never runs on the standby: timings are kept on palladion-l4 alone.
+   never falls back to the standby on its own: timings are kept on palladion-l4, and a series on the
+   standby is one named with `--machine`.
 5. Documents go to `main` directly under the same lock, always with `-k` (without it the
    lock file is unlinked on exit and the next two writers lock different files):
    `lockf -k -t 300 "$(git rev-parse --path-format=absolute --git-common-dir)/palladion-land.lock" <command>`.
