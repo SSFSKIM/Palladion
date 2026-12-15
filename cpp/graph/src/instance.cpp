@@ -96,6 +96,10 @@ std::optional<std::uint32_t> own_slot_key(std::uint32_t node, std::uint32_t tmpl
   return ((node + 1) << 16) | 0x8000 | (std::uint32_t(shadow) << 14) | tmpl;
 }
 
+/// check_unit, and where L5.parts refuses a read of what was not written (a part, rows or the whole), the unit's pass
+/// that read it in `read_at` (left as it was otherwise), so its refusal names that pass's node and template.
+std::string check_unit_at(const Unit& u, gpu::DeviceClass cls, std::uint32_t* read_at);
+
 namespace {
 
 constexpr std::uint32_t kNone = ~0u;
@@ -133,6 +137,31 @@ gpu::Access merge(gpu::Access a, gpu::Access b) {
 
 bool writes(gpu::Access a) { return a != gpu::Access::Read; }
 
+/// Coalesces a pass's use of a part (or of the whole) into its earlier use of the same slot: one whole use makes it
+/// whole, and parts are recorded until they cover the slot, every part of one count (UsePart::more).
+void coalesce(UsePart& had, const UsePart& use) {
+  if (had.parts == 0) return;
+  if (use.parts == 0) {
+    had.part = had.parts = 0;
+    had.more.clear();
+    return;
+  }
+  const std::pair<std::uint16_t, std::uint16_t> p{use.part, use.parts};
+  if (p == std::pair{had.part, had.parts} || std::ranges::find(had.more, p) != had.more.end()) return;
+  had.more.push_back(p);
+  std::vector<bool> have(p.second, false);
+  std::uint32_t n = 0;
+  const auto count = [&](std::pair<std::uint16_t, std::uint16_t> q) {
+    if (q.second == p.second && !have[q.first]) have[q.first] = true, ++n;
+  };
+  count({had.part, had.parts});
+  for (const auto& q : had.more) count(q);
+  if (n == p.second) {
+    had.part = had.parts = 0;
+    had.more.clear();
+  }
+}
+
 struct Piece {
   std::uint32_t component = 0, part = 0, parts = 1;
   gpu::ComponentDesc desc;
@@ -157,8 +186,8 @@ struct Pending {
   std::string label;
   /// Per use: a later chunk's whole Write of its slot, recorded as a ReadWrite only because of the cut (CutAxis).
   std::vector<std::uint8_t> promoted;
-  /// Per use: one of the template uses coalesced into it is a Write of the whole slot (no part, no rows). The coalesced
-  /// use's own part is cleared when its template uses name different parts, so it alone does not show this.
+  /// Per use: a Write of the whole slot (no part, no rows): one of the template uses coalesced into it is one, or the
+  /// parts its Writes coalesced cover the slot exactly (coalesce, UsePart::more).
   std::vector<std::uint8_t> whole;
 };
 
@@ -1212,12 +1241,60 @@ class Build {
     return {need.begin(), need.end()};
   }
 
+  /// The nodes whose ids this frame's unit must write, given its main works: from each ids root, through the elements
+  /// whose ids each kind reads (InputShape::ids_read, of its own frame), each node whose ids are demanded by the plan
+  /// (NodeShape::ids). The walk stops at a carried ids product, as needed() stops at a carried product, unless a work
+  /// that runs here writes it again: a fused form taken with ids writes the ids of each of its links and reads through
+  /// them what its first links read, so a carried link of a chain some of whose links are demanded is walked through.
+  /// So in a retry a node's ids are demanded only while a reader of them still runs; with no carry this is the plan's
+  /// demand exactly. A function of the plan, the carry and this instance's works, with no history.
+  std::vector<std::uint8_t> ids_demand(const std::vector<std::uint32_t>& works) const {
+    const Plan& P = *ctx_.plan;
+    std::vector<std::uint8_t> again(P.nodes.size(), 0), demanded, seen;
+    std::vector<std::uint32_t> stack;
+    for (;;) {
+      demanded.assign(P.nodes.size(), 0);
+      seen.assign(P.nodes.size(), 0);
+      for (const Root& r : P.roots)
+        if (r.kind == RootKind::Ids) stack.push_back(r.node);
+      while (!stack.empty()) {
+        const std::uint32_t v = stack.back();
+        stack.pop_back();
+        if (seen[v] || (ids_carried(v) && !again[v])) continue;
+        seen[v] = 1;
+        demanded[v] = P.nodes[v].shape.ids;
+        const NodeShape& shape = P.nodes[v].shape;
+        for (std::size_t port = 0; port < P.nodes[v].wiring.size(); ++port)
+          for (std::size_t e = 0; e < P.nodes[v].wiring[port].size(); ++e) {
+            const ShapeInput& in = P.nodes[v].wiring[port][e];
+            if (in.from == InputShape::From::Node && shape.inputs[port][e].ids_read) stack.push_back(in.node);
+          }
+      }
+      // A chain with a demanded link runs with ids, writing every link's ids the plan demands: those are produced here.
+      bool grew = false;
+      for (std::uint32_t w : works) {
+        const Work& W = I_.works[w];
+        if (W.chain < 0 || !P.chains[std::size_t(W.chain)].with_ids) continue;
+        bool runs_with_ids = false;
+        for (std::uint32_t v : W.links) runs_with_ids |= demanded[v] != 0;
+        if (!runs_with_ids) continue;
+        for (std::uint32_t v : W.links)
+          if (P.nodes[v].shape.ids && !again[v]) {
+            again[v] = 1;
+            grew = true;
+          }
+      }
+      if (!grew) return demanded;
+    }
+  }
+
   /// The frame unit's ids (L3): a main work that writes a node's main product here writes its ids too where they are
-  /// demanded (its fragment with ids); every other node whose ids are demanded gets a shadow production, as does every
-  /// input a shadow production reads that this unit does not hold.
+  /// demanded (ids_demand; its fragment with ids); every other node whose ids are demanded gets a shadow production, as
+  /// does every input a shadow production reads that this unit does not hold.
   std::string ids_side(std::vector<std::uint32_t>& works) {
     const Plan& P = *ctx_.plan;
     const std::uint32_t N = std::uint32_t(P.nodes.size());
+    const std::vector<std::uint8_t> demanded = ids_demand(works);
     main_here_.assign(N, 0);
     std::vector<std::uint8_t> ids_written(N, 0);
     for (std::uint32_t& w : works) {
@@ -1225,9 +1302,9 @@ class Build {
       main_here_[W.node] = 1;
       bool wants = false;
       if (W.chain < 0) {
-        wants = P.nodes[W.node].shape.ids && !ids_carried(W.node);
+        wants = demanded[W.node];
       } else if (P.chains[std::size_t(W.chain)].with_ids) {
-        for (std::uint32_t v : W.links) wants |= P.nodes[v].shape.ids && !ids_carried(v);
+        for (std::uint32_t v : W.links) wants |= demanded[v];
       }
       if (!wants) continue;
       Draft d;
@@ -1244,12 +1321,12 @@ class Build {
     shadow_of_.assign(N, kNone);
     std::vector<std::uint32_t> todo;
     for (std::uint32_t v = N; v-- > 0;)
-      if (P.nodes[v].shape.ids && !ids_written[v] && !ids_carried(v)) todo.push_back(v);
+      if (demanded[v] && !ids_written[v]) todo.push_back(v);
     while (!todo.empty()) {
       const std::uint32_t v = todo.back();
       todo.pop_back();
       if (shadow_of_[v] != kNone) continue;
-      const bool with_ids = P.nodes[v].shape.ids && !ids_written[v] && !ids_carried(v);
+      const bool with_ids = demanded[v] && !ids_written[v];
       if (std::string e = ensure(v); !e.empty()) return e;
       Draft d;
       if (std::string e = draft_node(v, with_ids, d); !e.empty()) return e;
@@ -1309,7 +1386,14 @@ class Build {
       u.runs = take_runs(u, want.id);
       if (std::string e = assemble(u, want.id); !e.empty()) return where + e;
       if (u.graph.passes.empty() && u.graph.slots.empty()) continue;
-      if (std::string e = check_unit(u, cls_); !e.empty()) return refuse(Refusal::Kind::Defect, Refusal::kUnknown, where + e);
+      std::uint32_t read_at = kNone;
+      if (std::string e = check_unit_at(u, cls_, &read_at); !e.empty()) {
+        // A read of what was not written names the work's node and the pass template that read it; L5's other checks
+        // name neither.
+        if (!refusal_ && read_at < u.passes.size() && u.passes[read_at].kind == PassSite::Kind::Work)
+          refusal_ = Refusal{Refusal::Kind::Defect, I_.works[u.passes[read_at].work].node, u.passes[read_at].tmpl};
+        return refuse(Refusal::Kind::Defect, Refusal::kUnknown, where + e);
+      }
       if (u.product) I_.answers[*u.product].unit = std::uint32_t(I_.units.size());
       I_.units.push_back(std::move(u));
     }
@@ -1820,6 +1904,7 @@ class Build {
     const auto emit = [&](std::uint32_t w, std::size_t t, std::uint32_t rep, std::uint32_t count, const Region& region,
                           std::int32_t run, std::uint32_t band, const std::function<UsePart(const UseTemplate&)>& rows,
                           const Chunk& chunk = {}, bool later = false) {
+      if (!a.error.empty()) return;  // the first refusal stands; the work's later passes are not made
       const Work& work = I_.works[w];
       const PassTemplate& pt = work.fragment->passes[t];
       Pending pd;
@@ -1850,11 +1935,19 @@ class Build {
         std::vector<std::uint32_t> at_uses;
         gpu::Access acc = ut.accumulate ? (rep == 0 ? gpu::Access::Write : gpu::Access::ReadWrite) : ut.access;
         if (later && acc == gpu::Access::Write) acc = gpu::Access::ReadWrite;  // a later chunk keeps what earlier ones wrote
+        // The part this use writes of a slot it does not cut, before it is narrowed to a use's 16 bits.
+        std::uint32_t part_k = 0, part_n = 0;
+        if (ut.parts == UseTemplate::kPerRepetition) part_k = rep, part_n = count;
+        else if (ut.parts) part_k = ut.part, part_n = ut.parts;
         UsePart part;
-        if (ut.parts == UseTemplate::kPerRepetition) part = {std::uint16_t(rep), std::uint16_t(count)};
-        else if (ut.parts) part = {ut.part, ut.parts};
+        part.part = std::uint16_t(part_k), part.parts = std::uint16_t(part_n);
         const UsePart by_rows = rows ? rows(ut) : UsePart{};
         for (const auto& [slot, whole] : resolve(a, w, ut, rep, count)) {
+          if (!whole && part_n && (part_n > 0xFFFF || part_k >= part_n)) {
+            a.error = "L5.parts: pass '" + pd.label + "' writes part " + std::to_string(part_k) + " of " +
+                      std::to_string(part_n) + " of " + a.labels[slot] + ", past the 65,535 parts a use can name";
+            return;
+          }
           UsePart this_part = whole ? UsePart{} : part;
           this_part.row0 = by_rows.row0, this_part.row1 = by_rows.row1, this_part.rows = by_rows.rows;
           const bool promoted = later && !ut.accumulate && ut.access == gpu::Access::Write && !this_part.parts &&
@@ -1875,7 +1968,10 @@ class Build {
             pd.uses[at].access = merge(pd.uses[at].access, acc);
             pd.uses[at].stages |= ut.stages;
             UsePart& had = pd.parts[at];
-            if (had.parts != this_part.parts || had.part != this_part.part) had.part = had.parts = 0;
+            const bool parted = had.parts && this_part.parts && !had.rows && !this_part.rows;
+            coalesce(had, this_part);
+            // Writes of parts that now cover the slot exactly are one whole Write, as a whole template use is.
+            if (parted && !had.parts && pd.uses[at].access == gpu::Access::Write) pd.whole[at] = 1;
             if (had.rows != this_part.rows) {
               had.row0 = had.row1 = had.rows = 0;  // by rows and whole: whole
             } else if (had.rows) {
@@ -2014,11 +2110,18 @@ class Build {
         if (!a.error.empty()) return assembly_error(a);
       }
     }
-    // A root kept by the frame and carried, which nothing here reads, passes through so the frame keeps it.
+    // A product carried into the unit passes through whole when it is a root or a piece of it is slotted here: the unit
+    // keeps every piece, so a later retry finds it carried (carry is per product, carried_in). A reader of some of its
+    // pieces alone (a fold that reads no depth) would otherwise leave the rest unkept, and the product made again on
+    // the next retry. One that nothing here references is not extended.
     if (carry_)
-      for (std::uint32_t q = 0; q < P.products.size(); ++q)
-        if (P.products[q].root && !elided_[q] && carried_in(unit_id, q))
+      for (std::uint32_t q = 0; q < P.products.size(); ++q) {
+        if (elided_[q] || !carried_in(unit_id, q)) continue;
+        bool here = P.products[q].root;
+        for (std::uint32_t k = 0; k < layout_[q].size() && !here; ++k) here = a.product.count({q, k, false}) != 0;
+        if (here)
           for (std::uint32_t k = 0; k < layout_[q].size(); ++k) slot_product(a, q, k);
+      }
     if (!a.error.empty()) return assembly_error(a);
 
     // Recycling, on the emitted passes (recycle_groups decided the rest): each product of a group begins with a whole
@@ -2627,13 +2730,16 @@ class Build {
           const UsePart& part = u.parts[i];
           const gpu::Access acc = g.uses[i].access;
           if (acc == gpu::Access::Write && !part.parts && !part.rows && whole[i]) continue;
-          const std::string what = acc == gpu::Access::Read        ? "a Read"
-                                   : acc == gpu::Access::ReadWrite ? "a ReadWrite"
-                                   : part.rows ? "a Write of rows [" + std::to_string(part.row0) + ", " +
-                                                     std::to_string(part.row1) + ")"
-                                   : part.parts ? "a Write of part " + std::to_string(part.part) + " of " +
-                                                      std::to_string(part.parts)
-                                                : std::string("a Write of only some parts");  // coalesced uses
+          std::string what = acc == gpu::Access::Read        ? "a Read"
+                             : acc == gpu::Access::ReadWrite ? "a ReadWrite"
+                             : part.rows ? "a Write of rows [" + std::to_string(part.row0) + ", " +
+                                               std::to_string(part.row1) + ")"
+                             : part.parts ? "a Write of part " + std::to_string(part.part) + " of " +
+                                                std::to_string(part.parts)
+                                          : std::string("a Write of only some parts");
+          // A coalesced use's further parts (UsePart::more), which together do not cover the slot.
+          if (acc == gpu::Access::Write && !part.rows && part.parts)
+            for (const auto& [k, n] : part.more) what += " and part " + std::to_string(k) + " of " + std::to_string(n);
           return refuse(Refusal::Kind::Defect, u.slots[s].node,
                         "lifetime-local: " + slot_name(u, s) + " is declared lifetime-local (SlotTemplate::lifetime_local), "
                         "and its first use, by " + pass_name(u, p) + ", is " + what +
@@ -2764,14 +2870,24 @@ Instantiated instantiate(const InstanceContext& ctx) { return Build(ctx, nullptr
 
 // ---- L5 -------------------------------------------------------------------------------------------------------
 
-std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
+std::string check_unit(const Unit& u, gpu::DeviceClass cls) { return check_unit_at(u, cls, nullptr); }
+
+std::string check_unit_at(const Unit& u, gpu::DeviceClass cls, std::uint32_t* read_at) {
   const gpu::PassGraph& g = u.graph;
   static std::mutex memo_m;
   static std::set<ir::Hash> passed;
   scene::Encoder e("palladion.graph.l5.v1");
   const gpu::Hash128 sh = gpu::shapeOf(g);
   e.u64(sh.lo).u64(sh.hi).u64(u.parts.size());
-  for (const UsePart& p : u.parts) e.u32(p.part).u32(p.parts).u32(p.row0).u32(p.row1).u32(p.rows);
+  for (const UsePart& p : u.parts) {
+    // The top bit marks a coalesced use's further parts, which follow it (UsePart::more); a use without them encodes
+    // as it always has.
+    e.u32(p.part).u32(p.parts | (p.more.empty() ? 0u : 0x80000000u)).u32(p.row0).u32(p.row1).u32(p.rows);
+    if (!p.more.empty()) {
+      e.u64(p.more.size());
+      for (const auto& [part, parts] : p.more) e.u32(part).u32(parts);
+    }
+  }
   e.u64(u.judged.size());
   for (const JudgedSegment& j : u.judged) {
     e.u32(j.segment).u64(j.readbacks.size());
@@ -2792,8 +2908,7 @@ std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
     // L5.parts
     struct State {
       bool complete = false;
-      std::uint16_t parts = 0;
-      std::vector<bool> have;
+      std::map<std::uint16_t, std::vector<bool>> have;  // per count of parts, the parts of that count written
       std::vector<std::pair<std::uint32_t, std::uint32_t>> rows;  // rows written (L8): disjoint, sorted, not touching
       bool covers(std::uint32_t a, std::uint32_t b) const {
         for (const auto& [lo, hi] : rows)
@@ -2833,22 +2948,29 @@ std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
         const UsePart part = ui < u.parts.size() ? u.parts[ui] : UsePart{};
         State& x = st[use.slot];
         const bool reads = use.access == gpu::Access::Read || (use.access == gpu::Access::ReadWrite && part.parts == 0);
-        if (reads && !x.complete && part.rows && !x.covers(part.row0, part.row1))
+        if (reads && !x.complete && part.rows && !x.covers(part.row0, part.row1)) {
+          if (read_at) *read_at = p;
           return "L5.parts: " + pass_name(u, p) + " reads rows [" + std::to_string(part.row0) + ", " +
                  std::to_string(part.row1) + ") of " + slot_name(u, use.slot) + ", and before it " + x.written() +
                  " were written: a read by rows follows writes covering those rows";
+        }
         if (reads && !x.complete && !part.rows) {
+          if (read_at) *read_at = p;
           std::string written = "nothing wrote it";
           if (!x.rows.empty()) written = x.written() + " were written";
-          if (x.parts) {
-            written = "parts {";
-            bool first = true;
-            for (std::size_t i = 0; i < x.have.size(); ++i)
-              if (x.have[i]) {
-                written += (first ? "" : ", ") + std::to_string(i);
-                first = false;
-              }
-            written += "} of " + std::to_string(x.parts) + " were written";
+          if (!x.have.empty()) {
+            written.clear();
+            for (const auto& [n, have] : x.have) {
+              written += (written.empty() ? "" : ", ") + std::string("parts {");
+              bool first = true;
+              for (std::size_t i = 0; i < have.size(); ++i)
+                if (have[i]) {
+                  written += (first ? "" : ", ") + std::to_string(i);
+                  first = false;
+                }
+              written += "} of " + std::to_string(n);
+            }
+            written += " were written";
           }
           return "L5.parts: " + pass_name(u, p) + " reads " + slot_name(u, use.slot) + ", and before it " + written +
                  ": a read follows one whole write or a complete set of parts";
@@ -2872,12 +2994,15 @@ std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
           x.complete = true;
           continue;
         }
-        if (x.parts != part.parts) {
-          x.parts = part.parts;
-          x.have.assign(part.parts, false);
-        }
-        x.have[part.part] = true;
-        x.complete |= std::all_of(x.have.begin(), x.have.end(), [](bool b) { return b; });
+        // Parts of different counts are tallied apart: the slot is complete once every part of one count is written.
+        const auto wrote = [&x](std::uint16_t k, std::uint16_t n) {
+          std::vector<bool>& have = x.have[n];
+          if (have.empty()) have.assign(n, false);
+          have[k] = true;
+          x.complete |= std::all_of(have.begin(), have.end(), [](bool b) { return b; });
+        };
+        wrote(part.part, part.parts);
+        for (const auto& [k, n] : part.more) wrote(k, n);
       }
     }
     // L5.target
@@ -3387,6 +3512,7 @@ std::string Instance::print() const {
             const gpu::UseDecl& use = g.uses[ui2];
             o += " s" + std::to_string(use.slot) + ":" + acc_name(use.access);
             if (u.parts[ui2].parts) o += "(" + std::to_string(u.parts[ui2].part) + "/" + std::to_string(u.parts[ui2].parts) + ")";
+            for (const auto& [k, n] : u.parts[ui2].more) o += "(" + std::to_string(k) + "/" + std::to_string(n) + ")";
             if (u.parts[ui2].rows)
               o += "[" + std::to_string(u.parts[ui2].row0) + "," + std::to_string(u.parts[ui2].row1) + ")";
           }
