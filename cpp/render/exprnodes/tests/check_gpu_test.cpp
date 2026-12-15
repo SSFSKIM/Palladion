@@ -869,9 +869,23 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
       if (bounds.empty())
         std::printf("{\"sweep_point\": \"%s\", \"skipped\": \"more than 256 chunks within 4 ms a dispatch\"}\n",
                     base.c_str());
-      for (std::uint64_t b : bounds)
+      for (std::uint64_t b : bounds) {
+        if (fit && std::string(sh.term) == "operations") {
+          // No timed dispatch may hold the GPU past apple_tile's 8 ms: the longest evaluate chunk at 320 ps a
+          // sample-operation (Tape's provisional figure, for either evaluator) plus the table's fixed and unit terms
+          // must be under it before the point runs.
+          Coefficients at = table;
+          at.operation_ps = 320;
+          const std::uint64_t k = b / 1000;
+          const double longest_ms = double(estimate_ps(Pass::Evaluate, at, counts, l, k)) / 1e9;
+          std::printf("{\"sweep_operations_point\": \"%s\", \"dispatch_ns\": %llu, \"units\": %llu, "
+                      "\"operations\": %llu, \"longest_dispatch_ms_at_320ps\": %.2f}\n",
+                      base.c_str(), (unsigned long long)b, (unsigned long long)k, (unsigned long long)ops, longest_ms);
+          ASSERT_LT(longest_ms, 8.0) << base << ": a chunk would hold the GPU past 8 ms";
+        }
         points.push_back({base + " dispatch_ns " + std::to_string(b), ev, frames[i], pkg, res, reg, warmed, l, sh.steps,
                           ops, b});
+      }
     }
   }
   std::printf("{\"sweep_points\": %zu}\n", points.size());
