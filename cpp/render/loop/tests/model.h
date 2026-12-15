@@ -133,7 +133,8 @@ struct Witness {
                 // M2
                 editTakeovers = 0, inheritedSubmits = 0, inheritedEstimate = 0, droppedUnits = 0, droppedEstimate = 0,
                 reclaims = 0, idleWaits = 0, lateJobs = 0, editFirstCommits = 0, masterBehindEdit = 0,
-                loadPauses = 0, poolFallbacks = 0, maxLive = 0, silentCharges = 0,
+                loadPauses = 0, poolFallbacks = 0, maxLive = 0, silentCharges = 0, limitChanges = 0,
+                reserveLowers = 0, bindWaits = 0,
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
@@ -168,6 +169,7 @@ class World {
     std::uint64_t bytes = 0;
     std::uint64_t chunk = 0;  // the pool chunk it holds, when larger than what the budget was charged
     bool toppedUp = false;    // holdReadback charged the rest of its lent readback chunk
+    bool master = false;      // a master job's: charged to the master class's child budget too
     bool released = false, finished = false, fragmented = false;
     std::uint64_t held = 0;  // a readback chunk held in it
     std::uint32_t liveRecs = 0;
@@ -268,6 +270,8 @@ class World {
   // Frame-budget admissions waiting, with what each asks. The layer calls a waiter only once its retry gets further
   // (gpu.h, Budget::whenRoom), never on every return.
   std::vector<std::pair<Req, std::uint64_t>> roomWaiters;
+  std::set<Req> masterWaiters;  // of roomWaiters, a master job's (its class's child budget limits it too)
+  std::uint64_t masterLimit = 0;  // the master class's child budget's limit (0: the frame budget's)
   std::vector<Req> residentWaiters;  // allocations and stagings waiting
   std::vector<Rec> recs;
   std::vector<Sub> subs;  // by serial - 1
@@ -316,6 +320,8 @@ class World {
   bool liveAnything() const;
   std::uint64_t idleBytes() const;
   std::uint64_t lentExtra() const;  // what lent chunks hold beyond their frames' charges
+  std::uint64_t masterUsed() const;
+  std::uint64_t masterLim() const { return masterLimit ? masterLimit : cfg.core.frameLimit; }
   void freeIdle();
   bool final_() const { return cfg.core.settlement == Settlement::Final; }
   void fireMarks();

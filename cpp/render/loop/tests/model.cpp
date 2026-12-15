@@ -283,6 +283,7 @@ void World::memoryReturned() {
   for (const auto& [o, id] : growers) {
     Frame& f = frames[id];
     if (frameUsed + f.growBytes > cfg.core.frameLimit) break;
+    if (f.master && masterUsed() + f.growBytes > masterLim()) break;  // the layer's chain order: it blocks the rest
     f.bytes += f.growBytes;
     frameUsed += f.growBytes;
     Event e;
@@ -298,8 +299,10 @@ void World::memoryReturned() {
   for (const auto& [id, f] : frames) growWaiting |= f.growReq != 0;
   for (auto it = roomWaiters.begin(); it != roomWaiters.end();) {
     // Its retry gets further: no growth waits ahead of it, and an idle chunk holds it or the limit has room for a new one.
-    const bool further = !growWaiting && (idleChunks.lower_bound(it->second) != idleChunks.end() ||
-                                          frameUsed + lentExtra() + idleBytes() + it->second <= cfg.core.frameLimit);
+    const bool further = !growWaiting &&
+                         (idleChunks.lower_bound(it->second) != idleChunks.end() ||
+                          frameUsed + lentExtra() + idleBytes() + it->second <= cfg.core.frameLimit) &&
+                         (!masterWaiters.count(it->first) || masterUsed() + it->second <= masterLim());
     if (!further) {
       ++it;
       continue;
@@ -308,8 +311,16 @@ void World::memoryReturned() {
     e.kind = Event::Kind::Room;
     e.req = it->first;
     post(e);
+    masterWaiters.erase(it->first);
     it = roomWaiters.erase(it);
   }
+}
+
+std::uint64_t World::masterUsed() const {
+  std::uint64_t b = 0;
+  for (const auto& [id, f] : frames)
+    if (f.master) b += f.bytes;
+  return b;
 }
 
 void World::residentReturned() {
@@ -375,10 +386,11 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
       auto idle = cfg.poolChunks ? idleChunks.lower_bound(e.value) : idleChunks.end();
       const bool reuse = idle != idleChunks.end();
       const std::uint64_t charge = reuse ? *idle : e.value;
-      if (e.value > cfg.core.frameLimit) {
+      const bool master = e.flag;  // admitted on the master class's child budget
+      if (e.value > cfg.core.frameLimit || (master && e.value > masterLim())) {
         a.answer = Answer::Never;
         a.text = "larger than the frame budget could ever hold";
-      } else if (!growWaiting &&
+      } else if (!growWaiting && (!master || masterUsed() + e.value <= masterLim()) &&
                  (reuse || frameUsed + lentExtra() + idleBytes() + e.value <= cfg.core.frameLimit)) {
         if (reuse) idleChunks.erase(idle);
         a.answer = Answer::Granted;
@@ -389,6 +401,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
         f.att = e.att;
         f.bytes = charged;
         f.chunk = charge > charged ? charge : 0;
+        f.master = master;
         f.order = nextFrame;
         frames[a.frame] = f;
         frameUsed += charged;
@@ -405,11 +418,68 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
           post(r);
         } else {
           roomWaiters.emplace_back(e.req, e.value);
+          if (master) masterWaiters.insert(e.req);
         }
       }
       post(a);
       // The layer's reclaim thread frees idle chunks at once when an admission waits for memory it could free.
       if (a.answer == Answer::Wait && cfg.core.reclaimThread && !idleChunks.empty()) memoryReturned();
+      break;
+    }
+    case Effect::Kind::SetLimit: {
+      // Budget::setLimit on the master class's child: raising it is a real return; lowering it answers a master waiter
+      // whose reservation is now larger than the limit (its retry is answered never).
+      const bool raised = e.value > masterLim();
+      masterLimit = e.value;
+      if (raised) {
+        memoryReturned();
+      } else {
+        // A waiting master growth larger than the new limit is refused; one the lowering leaves every master frame
+        // holding memory waiting on closes the circle, and the youngest is refused.
+        bool all = true;
+        FrameId youngest = 0;
+        std::uint64_t yo = 0;
+        for (auto& [id, fr] : frames) {
+          if (!fr.master || fr.released || fr.bytes == 0) continue;
+          if (fr.growReq && fr.growBytes > masterLim()) {
+            Event d;
+            d.kind = Event::Kind::GrowDone;
+            d.req = fr.growReq;
+            d.flag = false;
+            fr.growReq = 0;
+            post(d);
+          }
+          if (!fr.growReq) all = false;
+          if (fr.growReq && fr.order >= yo) {
+            yo = fr.order;
+            youngest = id;
+          }
+        }
+        if (all && youngest) {
+          Frame& y = frames[youngest];
+          if (masterUsed() + y.growBytes > masterLim()) {
+            Event d;
+            d.kind = Event::Kind::GrowDone;
+            d.req = y.growReq;
+            d.flag = false;
+            y.growReq = 0;
+            post(d);
+          }
+        }
+        for (auto it = roomWaiters.begin(); it != roomWaiters.end();) {
+          if (!masterWaiters.count(it->first) || it->second <= masterLim()) {
+            ++it;
+            continue;
+          }
+          Event r;
+          r.kind = Event::Kind::Room;
+          r.req = it->first;
+          post(r);
+          masterWaiters.erase(it->first);
+          it = roomWaiters.erase(it);
+        }
+      }
+      ++witness_.limitChanges;
       break;
     }
     case Effect::Kind::Reclaim: {
@@ -435,7 +505,15 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
         break;
       }
       Frame& f = it->second;
-      if (frameUsed + idleBytes() + e.value <= cfg.core.frameLimit) {
+      if (f.master && e.value > masterLim()) {
+        a.answer = Answer::Never;
+        post(a);
+        break;
+      }
+      // Blocked on the master class's child (a master frame's chain) rather than on the frame budget: the circle is
+      // judged over the frames that hold memory on that child.
+      const bool childBlocks = f.master && masterUsed() + e.value > masterLim();
+      if (!childBlocks && frameUsed + idleBytes() + e.value <= cfg.core.frameLimit) {
         f.bytes += e.value;
         frameUsed += e.value;
         a.answer = Answer::Granted;
@@ -456,7 +534,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
       FrameId youngest = 0;
       std::uint64_t yo = 0;
       for (const auto& [id, fr] : frames) {
-        if (fr.released || fr.bytes == 0) continue;
+        if (fr.released || fr.bytes == 0 || (childBlocks && !fr.master)) continue;
         if (!fr.growReq) all = false;
         if (fr.growReq && fr.order >= yo) {
           yo = fr.order;
@@ -1635,6 +1713,7 @@ void World::apply(Core& core, const Action& a) {
   witness_.droppedEstimate = std::max(witness_.droppedEstimate, c.droppedEstimate);
   witness_.loadPauses = std::max(witness_.loadPauses, c.loadPauses);
   witness_.poolFallbacks = std::max(witness_.poolFallbacks, c.poolFallbacks);
+  witness_.reserveLowers = std::max(witness_.reserveLowers, c.reserveLowers);
   witness_.maxLive = std::max<std::uint64_t>(witness_.maxLive, core.liveAttempts());
   for (const auto& [kg, p] : products)
     if (doneFaulted.count(p.by) && !p.tainted)
@@ -1803,11 +1882,13 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
   }
   w.push_back(0x6666);
   for (const auto& [id, f] : frames)
-    w.insert(w.end(), {id, f.att, f.bytes, std::uint64_t(f.released | f.fragmented << 1 | f.toppedUp << 2), f.liveRecs,
+    w.insert(w.end(), {id, f.att, f.bytes, std::uint64_t(f.released | f.fragmented << 1 | f.toppedUp << 2 | f.master << 3), f.liveRecs,
                        f.growReq, f.growBytes, f.held, f.chunk});
   w.push_back(nextFrame);
   w.push_back(frameUsed);
   for (std::uint64_t c : idleChunks) w.push_back(c ^ 0x1d1e000000ull);
+  w.push_back(masterLimit);
+  for (Req r : masterWaiters) w.push_back(r ^ 0x3a5000000000ull);
   w.push_back(lateAdded);
   for (const auto& [r, b] : roomWaiters) w.insert(w.end(), {r, b});
   w.push_back(0x7777);

@@ -83,6 +83,7 @@ enum class Mutation : std::uint8_t {
   LoadGuardIgnored,          // master work admitted and submitted while the load guard pauses it  -> load
   NoPoolFallback,            // a winner's pool wait no return can end is left waiting               -> progress
   ForecastCharges,           // a frame is accounted at its forecast, its re-read charge ignored   -> charge
+  ReserveNotPrechecked,      // a master frame above the lowered limit is asked for (answered never) -> progress
   CoverAtAnswerOnly,         // the winner's waits are covered only when answered (no pool fallback) -> progress
   ReclaimForLiveOnly,        // a reclaim is asked only for a live attempt's wait                   -> no leak
   LentSkipsCredit,           // master work lent an edit's class skips the backlog's bound          -> credit
@@ -196,6 +197,7 @@ struct Event {
     CancelAttempt,   // att: discard the attempt and produce its position again (S8's retry, S10's invalidation)
     Reclaimed,       // req; flag = the reclaim step freed something
     LoadSampled,     // value = the one-minute load average, in hundredths (S5's load guard)
+    Tick,            // the clock moved (ns): what waits on time alone, the edit reserve's linger, is judged again
   };
   Kind kind = Kind::AddJob;
   JobId job = 0;
@@ -238,7 +240,8 @@ struct Effect {
     Guard,        // job; att, pos: the position's current attempt is `att` (0: none); flag: att cancelled
     Stop,         // job: the job is stopped (S7), set under its lock
     Attribute,    // value = the count now attributed (raised after the stops it decided)
-    Admit,        // att, req, unit; value = bytes (an admission; a wait registers the room waiter at once)
+    Admit,        // att, req, unit; value = bytes (an admission; a wait registers the room waiter at once); flag =
+                  // on the master class's child budget (master work under an edit reserve)
     Grow,         // att, req, unit, frame; value = bytes
     Release,      // frame (answered by Released)
     Drop,         // att, unit, round: drop its recording (nothing more of it is submitted)
@@ -252,6 +255,7 @@ struct Effect {
     RetireRange,  // range
     ReturnSurface,// stream, value = surface: back to the ring unused
     Reclaim,      // req: Device::reclaim() on a device with no reclaim thread (answered by Reclaimed)
+    SetLimit,     // value: the master class's frame budget limit (S5's edit reserve: Budget::setLimit on its child)
     // Pool (each holds its attempt's effect lease until answered)
     Describe,     // job, stream, pos
     Instantiate,  // att, req; flag = cold (demands first)
@@ -388,6 +392,9 @@ enum class Settlement : std::uint8_t { Interim, Final };
 // Takeover: the edit takes the claim over (the master producer's attempt is revoked with its unsubmitted round, the
 // generation moves to the edit's instance; S3's takeover widened from the winner's to any edit's). Inherit: the producer
 // takes the edit's class for its whole round (the prerequisite prefix), admitted and submitted as edit work.
+enum class ReserveForm : std::uint8_t { None, WhileLive, Standing };
+const char* name(ReserveForm);
+
 enum class EditDependency : std::uint8_t { Takeover, Inherit };
 const char* name(EditDependency);
 
@@ -415,6 +422,12 @@ struct Config {
   std::uint64_t loadCeiling = 0;
   // The conservative scheduler (M2's baseline): one attempt at a time on the device, windows of one, no packs.
   bool conservative = false;
+  // S5's edit reserve: memory master frames may not take, by lowering the master class's frame budget (its child of
+  // the frame budget) by `reserveBytes`: never (None); while an edit job is live and `reserveLingerNs` after the last
+  // one ends (WhileLive; the core reads time only from its events); or always (Standing).
+  ReserveForm reserveForm = ReserveForm::None;
+  std::uint64_t reserveBytes = 0;
+  std::uint64_t reserveLingerNs = 0;
   Mutation mutation = Mutation::None;
   bool log = false;                 // keep the per-event log (the model keeps it off: it is no state)
 };
@@ -496,6 +509,7 @@ class Core {
     // The load guard: its pauses, and its breaches (a master admission or submission asked while paused: stay zero).
     std::uint64_t loadPauses = 0, masterAdmitsPaused = 0, masterSubmitsPaused = 0;
     std::uint64_t poolFallbacks = 0;  // the pool fallback's firings (point 2's liveness rule)
+    std::uint64_t reserveLowers = 0, reserveRaises = 0;  // the edit reserve's limit changes
   };
   const Counters& counters() const { return counters_; }
 
@@ -706,6 +720,8 @@ class Core {
   void coverWinner();  // the winner's outstanding waits, judged again
   void onLoad(const Event&);
   FrameId chargedFrame(const Event&) const;
+  void reserveStep();
+  std::uint64_t masterLimit() const;   // the master class's frame limit now
   bool winnerRoomWait() const;
   void poolFallback();
   void unwindDisplacedGrowers();  // a growth wait whose attempt is no longer the winner goes cold
@@ -773,6 +789,8 @@ class Core {
   bool reclaimOut_ = false;  // a reclaim is out
   bool reclaimDue_ = false;  // something since the last reclaim may have made idle memory
   bool loadPaused_ = false;  // the load guard pauses master admission and submission
+  bool reserveHeld_ = false;  // the edit reserve lowers the master class's limit
+  std::uint64_t nowNs_ = 0, lastEditNs_ = 0;  // the latest event's time; the last time an edit job was live
   // A position's key names its stream by its index in the job (streams_ is every job's streams).
   std::uint64_t pkey(const Attempt& a) const { return positionKey(a.job, streams_[a.stream].index, a.pos); }
   PositionRecord& prec(const Attempt& a) { return posRecords_[pkey(a)]; }

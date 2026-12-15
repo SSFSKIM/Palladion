@@ -1688,6 +1688,51 @@ TEST(Mutant, LoadGuardIgnored) {
   expectRed(w, Mutation::LoadGuardIgnored, "load");
 }
 
+// edit-reserve (S5): a master of two positions of two bytes under a budget of four, the master class's child budget
+// lowered by one while an edit job is live (WhileLive, no linger) or always (Standing); an edit of one byte arrives at
+// any point. Under every form both finish and the reserving forms move the limit; with no reserve the master can hold
+// the whole budget when the edit comes (it is revoked), under a standing one never.
+WorldConfig editReserve(ReserveForm form, std::uint64_t masterBytes = 2) {
+  WorldConfig w = world(std::string("edit-reserve/") + name(form) + "/" + std::to_string(masterBytes), 4);
+  w.core.reserveForm = form;
+  w.core.reserveBytes = 1;
+  w.jobs.push_back(job(1, 2, masterBytes));
+  w.jobs.push_back(editJob(2, 1, 1, true));
+  return w;
+}
+TEST(Credit, EditReserveForms) {
+  for (ReserveForm f : {ReserveForm::None, ReserveForm::WhileLive, ReserveForm::Standing}) {
+    WorldConfig w = editReserve(f);
+    const Result r = run(longWorld(w));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectClosed(r, true);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+    if (f == ReserveForm::None) EXPECT_EQ(r.witness.limitChanges, 0u);
+    else EXPECT_GT(r.witness.limitChanges, 0u);
+    if (f == ReserveForm::WhileLive) EXPECT_GT(r.witness.reserveLowers, 0u);
+    if (f == ReserveForm::None) EXPECT_GT(r.witness.revocations, 0u);
+    if (f == ReserveForm::Standing) EXPECT_EQ(r.witness.revocations, 0u);
+  }
+}
+// A master frame of the whole budget: under a passing reserve it waits for the raise (asked for only once the limit
+// holds it); under a standing one it can never be admitted and fails by name.
+TEST(Credit, EditReserveMasterAboveLimit) {
+  WorldConfig w = editReserve(ReserveForm::WhileLive, 4);
+  const Result r = run(longWorld(w));
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectClosed(r, true);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  WorldConfig s = editReserve(ReserveForm::Standing, 4);
+  s.impossibleAllowed = true;
+  const Result rs = run(s);
+  ASSERT_TRUE(rs.ok) << rs.violation;
+  EXPECT_TRUE(rs.complete);
+  EXPECT_EQ(rs.witness.ends, std::set<std::string>{"impossible;none;"});
+}
+TEST(Mutant, ReserveNotPrechecked) {
+  expectRed(editReserve(ReserveForm::WhileLive, 4), Mutation::ReserveNotPrechecked, "progress");
+}
+
 // pool-lends-larger-chunk (point 2's pool fallback): at its pool's bound the layer lends a master's one-byte frame an
 // idle chunk of four and charges the budget one; an edit of two, arriving at any point, waits on the pool although
 // the core's view has three free. With nothing in flight and a reclaim that freed nothing, the gated master is revoked

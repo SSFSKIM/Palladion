@@ -37,12 +37,22 @@ const char* name(Mutation m) {
     case Mutation::LoadGuardIgnored: return "load-guard-ignored";
     case Mutation::NoPoolFallback: return "no-pool-fallback";
     case Mutation::ForecastCharges: return "forecast-charges";
+    case Mutation::ReserveNotPrechecked: return "reserve-not-prechecked";
     case Mutation::CoverAtAnswerOnly: return "cover-at-answer-only";
     case Mutation::ReclaimForLiveOnly: return "reclaim-for-live-only";
     case Mutation::LentSkipsCredit: return "lent-skips-credit";
     case Mutation::StagingKeptAfterCarrier: return "staging-kept-after-carrier";
     case Mutation::CoverOwnRangesOnly: return "cover-own-ranges-only";
     case Mutation::DisplacedGrowerWaits: return "displaced-grower-waits";
+  }
+  return "?";
+}
+
+const char* name(ReserveForm f) {
+  switch (f) {
+    case ReserveForm::None: return "none";
+    case ReserveForm::WhileLive: return "while-live";
+    case ReserveForm::Standing: return "standing";
   }
   return "?";
 }
@@ -153,6 +163,7 @@ const char* name(Effect::Kind k) {
     case Effect::Kind::RetireRange: return "retire-range";
     case Effect::Kind::ReturnSurface: return "return-surface";
     case Effect::Kind::Reclaim: return "reclaim";
+    case Effect::Kind::SetLimit: return "set-limit";
     case Effect::Kind::Describe: return "describe";
     case Effect::Kind::Instantiate: return "instantiate";
     case Effect::Kind::Retry: return "retry";
@@ -199,6 +210,7 @@ const char* name(Event::Kind k) {
     case Event::Kind::CancelAttempt: return "cancel-attempt";
     case Event::Kind::Reclaimed: return "reclaimed";
     case Event::Kind::LoadSampled: return "load-sampled";
+    case Event::Kind::Tick: return "tick";
   }
   return "?";
 }
@@ -841,6 +853,7 @@ void Core::unwindDisplacedGrowers() {
 void Core::step(const Event& e, std::vector<Effect>& out) {
   out_ = &out;
   ++processed_;
+  nowNs_ = std::max(nowNs_, e.ns);
   // The re-read charge's frame, found before the handler (which may retire the request that names it), applied after
   // it (a granted growth's handler adds the growth the read already includes).
   const FrameId charged = e.reserved ? chargedFrame(e) : 0;
@@ -893,6 +906,7 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
     case Event::Kind::CancelAttempt: onCancelAttempt(e); break;
     case Event::Kind::Reclaimed: onReclaimed(e); break;
     case Event::Kind::LoadSampled: onLoad(e); break;
+    case Event::Kind::Tick: break;  // the pump's reserve step reads the new time
   }
   if (charged && config_.mutation != Mutation::ForecastCharges)
     if (auto it = frames_.find(charged); it != frames_.end()) it->second.bytes = std::max(it->second.bytes, e.reserved);
@@ -1169,6 +1183,29 @@ void Core::onReclaimed(const Event& e) {
   if (!e.flag) poolFallback();
   // What it freed wakes the waiters (their room events). A wait still unanswered after a reclaim that freed nothing,
   // with nothing in flight, is one the layer answers as it can: the waiter's retry asks again.
+}
+
+// S5's edit reserve: held always (Standing), or while an edit job is live and for the linger after the last one ends
+// (WhileLive, on the events' time); lowering and raising the master class's limit are effects (Budget::setLimit).
+void Core::reserveStep() {
+  if (config_.reserveForm == ReserveForm::None || !config_.reserveBytes) return;
+  bool editLive = false;
+  for (const auto& [id, j] : jobs_) editLive |= j.spec.cls == Class::Edit && !j.finished;
+  if (editLive) lastEditNs_ = std::max(lastEditNs_, nowNs_ ? nowNs_ : 1);
+  const bool want = config_.reserveForm == ReserveForm::Standing || editLive ||
+                    (lastEditNs_ && nowNs_ < lastEditNs_ + config_.reserveLingerNs);
+  if (want == reserveHeld_) return;
+  reserveHeld_ = want;
+  ++(want ? counters_.reserveLowers : counters_.reserveRaises);
+  Effect x;
+  x.kind = Effect::Kind::SetLimit;
+  x.value = masterLimit();
+  emit(x);
+}
+
+std::uint64_t Core::masterLimit() const {
+  if (!reserveHeld_) return config_.frameLimit;
+  return config_.frameLimit > config_.reserveBytes ? config_.frameLimit - config_.reserveBytes : 0;
 }
 
 bool Core::winnerRoomWait() const {
@@ -2462,6 +2499,18 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       const bool paused = effClass(a) == Class::Master && loadPaused_;
       if (paused && config_.mutation != Mutation::LoadGuardIgnored) return changed;
       if (paused) ++counters_.masterAdmitsPaused;
+      if (effClass(a) == Class::Master && config_.reserveForm != ReserveForm::None) {
+        // The edit reserve: a master frame larger than the master class's limit fails by name under a standing reserve
+        // and is not asked for while a passing one holds (the raise is the core's own effect, so a pump follows it).
+        // One that fits the limit is asked for: the class's child budget answers it, waiting as any admission does.
+        if (u.spec.bytes > masterLimit() && config_.mutation != Mutation::ReserveNotPrechecked) {
+          if (config_.reserveForm == ReserveForm::Standing) {
+            failJob(jobs_.at(a.job), Failure::Impossible, "a master frame larger than its class's limit under the standing edit reserve");
+            return true;
+          }
+          return changed;
+        }
+      }
       if (!winner) {
         // Head of the line: while an attempt ahead of this one waits for room, it asks for none.
         for (AttemptId id : priority()) {
@@ -2482,6 +2531,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       x.unit = i;
       x.round = ri;
       x.value = u.spec.bytes;
+      x.flag = effClass(a) == Class::Master && config_.reserveForm != ReserveForm::None;  // on the master class's child
       Pending pd;
       pd.att = a.id;
       pd.unit = i;
@@ -3080,6 +3130,7 @@ void Core::editClaims() {
 void Core::pump() {
   for (int pass = 0; pass < 256; ++pass) {
     const std::size_t before = out_->size();
+    reserveStep();
     if (config_.mutation != Mutation::CoverAtAnswerOnly && config_.mutation != Mutation::DisplacedGrowerWaits)
       unwindDisplacedGrowers();
     coverWinner();
@@ -3336,6 +3387,8 @@ void Core::digest(std::vector<std::uint64_t>& words) const {
   h(ledger_.backlog);
   h(ledger_.editWaiting);
   h(loadPaused_);
+  h(reserveHeld_);
+  h(lastEditNs_ ? 1 : 0);
   for (const auto& [r, g] : ledger_.grants) {
     h(r);
     h(g.estimate);

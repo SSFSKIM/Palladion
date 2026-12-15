@@ -289,20 +289,34 @@ Engine::Engine(gpu::Device& device, EngineOptions options)
       estimates_(core_.config().tq) {
   inbox_->start = start_;
   scheduler_ = std::thread([this] { schedulerLoop(); });
+  // S5's edit reserve: master work is admitted on a child of the frame budget whose limit the core lowers and raises.
+  if (core_.config().reserveForm != ReserveForm::None)
+    masterBudget_ = dev_.frameBudget().child("loop.master", core_.config().frameLimit);
   for (std::uint32_t i = 0; i < std::max(1u, options_.poolThreads); ++i) pool_.emplace_back([this] { poolLoop(); });
-  if (core_.config().loadCeiling && options_.loadSampleMs)
-    sampler_ = std::thread([this] {
+  // The sampler: the load while a ceiling is set; a tick while a reserve lingers past its last edit job (its end is
+  // judged on the events' time).
+  const bool sampling = core_.config().loadCeiling && options_.loadSampleMs;
+  const bool ticking = core_.config().reserveForm == ReserveForm::WhileLive && core_.config().reserveLingerNs;
+  if (sampling || ticking) {
+    const auto period = std::chrono::milliseconds(
+        sampling ? options_.loadSampleMs
+                 : std::max<std::uint64_t>(1, std::min<std::uint64_t>(1000, core_.config().reserveLingerNs / 4'000'000)));
+    sampler_ = std::thread([this, sampling, ticking, period] {
       std::unique_lock l(sM_);
       while (!sStop_) {
+        l.unlock();
         double avg[1] = {0};
-        if (getloadavg(avg, 1) == 1) {
-          l.unlock();
-          sampleLoad(avg[0]);
-          l.lock();
+        if (sampling && getloadavg(avg, 1) == 1) sampleLoad(avg[0]);
+        if (ticking) {
+          Event t;
+          t.kind = Event::Kind::Tick;
+          post(t);
         }
-        sCv_.wait_for(l, std::chrono::milliseconds(options_.loadSampleMs), [&] { return sStop_; });
+        l.lock();
+        sCv_.wait_for(l, period, [&] { return sStop_; });
       }
     });
+  }
 }
 
 void Engine::sampleLoad(double oneMinute) {
@@ -726,6 +740,9 @@ void Engine::execSched(const Effect& e) {
       }
       return;
     }
+    case Effect::Kind::SetLimit:
+      if (masterBudget_) masterBudget_->setLimit(e.value);
+      return;
     case Effect::Kind::Attribute: {
       std::uint64_t cur = attributed_.load();
       while (e.value > cur && !attributed_.compare_exchange_weak(cur, e.value)) {
@@ -740,7 +757,8 @@ void Engine::execSched(const Effect& e) {
         if (it == atts_.end() || e.round >= it->second->rounds.size()) return;
         res = it->second->rounds[e.round]->units[e.unit].reservation;
       }
-      gpu::Admission adm = dev_.admit(dev_.frameBudget(), res);
+      gpu::Budget& budget = e.flag && masterBudget_ ? *masterBudget_ : dev_.frameBudget();
+      gpu::Admission adm = dev_.admit(budget, res);
       Event a;
       a.kind = Event::Kind::Admitted;
       a.req = e.req;
@@ -760,7 +778,7 @@ void Engine::execSched(const Effect& e) {
       } else {
         a.answer = Answer::Wait;
         post(a);
-        dev_.frameBudget().whenRoom(adm.roomEpoch, [in = inbox_, req = e.req] {
+        budget.whenRoom(adm.roomEpoch, [in = inbox_, req = e.req] {
           Event r;
           r.kind = Event::Kind::Room;
           r.req = req;

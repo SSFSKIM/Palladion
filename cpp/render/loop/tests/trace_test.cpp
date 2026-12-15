@@ -877,6 +877,46 @@ TEST(TraceLoop, LoadGuardPausesMaster) {
   });
 }
 
+// S5's edit reserve on the trace device: master work admitted on the master class's child of the frame budget, its
+// limit lowered by half the budget while an edit job is live and raised after (WhileLive); both jobs finish. Under a
+// standing reserve of the whole budget a master frame can never be admitted and fails by name; the edit still runs.
+TEST(TraceLoop, EditReserveLowersMasterLimit) {
+  for (ReserveForm form : {ReserveForm::WhileLive, ReserveForm::Standing}) {
+    Rig r(/*jitterUs=*/300, /*shuffle=*/5, /*threads=*/4);
+    std::uint64_t frameLimit = 0;
+    r.engine->read([&](const Core& c) { frameLimit = c.config().frameLimit; });
+    r.reopen([&](EngineOptions& o) {
+      o.core.reserveForm = form;
+      o.core.reserveBytes = form == ReserveForm::Standing ? frameLimit : frameLimit / 2;
+    });
+    auto master = std::make_shared<TestSink>(0, Consumer::Eager);
+    auto edit = std::make_shared<TestSink>(0, Consumer::Eager);
+    r.gpu->start();
+    r.engine->add(jobAt(r, 60, Class::Master, 64, 12, 3, master));
+    for (int i = 0; i < 5000 && master->committed().empty() && form == ReserveForm::WhileLive; ++i)
+      std::this_thread::sleep_for(100us);
+    r.engine->add(jobAt(r, 61, Class::Edit, 64, 3, 3, edit));
+    for (JobId j : {JobId(60), JobId(61)}) ASSERT_TRUE(r.engine->wait(j, 60s));
+    EXPECT_EQ(r.engine->failure(61), Failure::None) << r.engine->failureText(61);
+    EXPECT_EQ(edit->committed().size(), 3u);
+    ASSERT_TRUE(r.engine->settle(60s));
+    r.engine->read([&](const Core& c) {
+      const Core::Counters& k = c.counters();
+      std::printf("[trace] EditReserveLowersMasterLimit/%-10s lowers %llu raises %llu\n", name(form),
+                  (unsigned long long)k.reserveLowers, (unsigned long long)k.reserveRaises);
+      EXPECT_EQ(k.reserveLowers, 1u);
+      EXPECT_EQ(k.reserveRaises, form == ReserveForm::WhileLive ? 1u : 0u);
+    });
+    if (form == ReserveForm::WhileLive) {
+      EXPECT_EQ(r.engine->failure(60), Failure::None) << r.engine->failureText(60);
+      EXPECT_EQ(master->committed().size(), 12u);
+    } else {
+      EXPECT_EQ(r.engine->failure(60), Failure::Impossible);
+      EXPECT_NE(r.engine->failureText(60).find("standing edit reserve"), std::string::npos) << r.engine->failureText(60);
+    }
+  }
+}
+
 // The conservative scheduler on the trace device (M2's baseline): two jobs, one attempt at a time, every position
 // committed in order.
 TEST(TraceLoop, ConservativeScheduler) {

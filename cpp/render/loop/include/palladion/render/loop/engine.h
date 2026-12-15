@@ -249,7 +249,8 @@ class Engine {
   Estimates estimates_;
   std::map<const graph::Plan*, std::uint64_t> planHash_;
   std::map<gpu::Serial, Timing> timing_;
-  std::thread sampler_;  // the load sampler, while a ceiling is set
+  gpu::Budget* masterBudget_ = nullptr;  // the master class's child of the frame budget, under an edit reserve
+  std::thread sampler_;  // the load sampler while a ceiling is set; the reserve's linger tick
   std::mutex sM_;
   std::condition_variable sCv_;
   bool sStop_ = false;
