@@ -63,6 +63,28 @@ def test_paired_direction_and_rate_agree_under_within_block_drift():
     assert pair["control_ns"] == 107.5 and pair["candidate_ns"] == 106.5
 
 
+def test_file_rate_accounts_for_every_take_even_if_the_median_hides_a_stall():
+    plan, rows = trial(repetitions=3)
+    # One slow candidate file is outside the median but part of the delivered work.
+    rows[1]["wall_ns"] = 2000
+    pair, = e.judge(plan, rows)["comparisons"]
+    assert pair["candidate_ns"] == 80
+    assert pair["status"] == "indistinguishable"
+    assert pair["candidate_counters"]["delivery"] == dict(
+        committed=360, elapsed_ns=2400, fps=360*1e9/2400)
+    assert pair["control_counters"]["delivery"]["fps"] == 360*1e9/600
+
+
+@pytest.mark.parametrize("field", ["device", "parity_ref"])
+def test_same_driver_and_successful_checks_do_not_prove_a_common_device_or_reference(field):
+    plan, rows = trial()
+    for r in rows:
+        r["device"] = "adapter A"
+    rows[1][field] = "other"
+    result = e.judge(plan, rows)
+    assert result["gaps"] and not result["comparisons"]
+
+
 def test_seed_medians_not_lucky_link_or_one_observation():
     s = spec(host="palladion-cpu")
     s.pop("mode")

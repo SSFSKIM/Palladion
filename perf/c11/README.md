@@ -285,6 +285,11 @@ plan_sha256, provenance, host, boot, sitting, driver, hold, binary SHA-256,
 commit, dirty, alone, actual device validation, actual_route, success,
 parity and parity_ref, profiled, wall_ns, committed and drained. See
 [evidence.py](evidence.py) and [the record tests](test_evidence.py).
+Use one `parity_ref` for the case's shared reference, not an arm-specific
+log path. Record the actual adapter in `device` for device runs. Mixed
+devices (including a partially missing field) or references withhold the
+comparison. If no adapter was supplied the record checks host and driver
+only; that is insufficient evidence of a particular GPU.
 For non-wall methods add gpu_ns; slope also takes control_ns and extra_work.
 Per-class peaks are maxima, not a sum of peaks from different times.
 Counters are totals over the recorded takes. p95 is nearest rank; inspect
@@ -300,5 +305,11 @@ pairs. No universal score. Compare the distribution of seed medians across
 shuffled links; overlapping ranges are indistinguishable here. For a single
 binary the unit is a rotation and its mirror. The reported range is the
 observed spread, **not a confidence interval**. Speedup is descriptive,
-control divided by candidate. Do not promote a small or single-sitting win
+control divided by candidate. For files and masters, `control_fps` and
+`candidate_fps` are rates at those median-based times. For actual throughput
+over all takes use each side's `delivery.fps` under its counters: total
+committed positions divided by total wall time. A stall outside the median
+still costs time. For revisions this measures the edit alone; keep the
+original cost and combined cost beside it.
+Do not promote a small or single-sitting win
 to a recommendation without repeating across independent shots and sittings.

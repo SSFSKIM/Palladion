@@ -102,6 +102,8 @@ def _check(row, job, pin):
     require(row["dirty"] is False, "dirty measurement")
     require(row["provenance"] in ("implementation", "spike harness"), "unknown producer")
     _text(row, "host boot sitting hold driver commit binary actual_route")
+    if "device" in row:
+        _text(row, "device")
     require(re.fullmatch(SHA, row["binary"]) and re.fullmatch(r"[0-9a-f]{40}", row["commit"]), "bad pin")
     if row["success"] is not True:
         return "job failed"
@@ -231,6 +233,13 @@ def _pair(case, control, candidate):
     if case["endpoint"] in ("file", "master"):
         entry.update(control_fps=case["frames"]*1e9/entry["control_ns"],
                      candidate_fps=case["frames"]*1e9/entry["candidate_ns"])
+        # Throughput includes stalls outside the typical take. Preserve the
+        # median-based comparison above for layout and order sensitivity.
+        for arm, rows in (("control", control), ("candidate", candidate)):
+            committed = sum(r["committed"] for r in rows)
+            elapsed = sum(r["wall_ns"] for r in rows)
+            entry[arm + "_counters"]["delivery"] = dict(
+                committed=committed, elapsed_ns=elapsed, fps=committed*1e9/elapsed)
     return entry
 
 
@@ -271,10 +280,12 @@ def judge(plan, rows):
     for case in spec["cases"]:
         name = case["name"]
         group = accepted[name]
-        environments = {(r["boot"], r["sitting"], r["driver"], r["provenance"])
+        environments = {(r["boot"], r["sitting"], r.get("device"), r["driver"], r["provenance"])
                         for arm in group.values() for r in arm}
         if len(environments) > 1:
-            problems[name].append(dict(reason="different boot, sitting, driver or provenance"))
+            problems[name].append(dict(reason="different boot, sitting, device, driver or provenance"))
+        if len({r["parity_ref"] for arm in group.values() for r in arm}) > 1:
+            problems[name].append(dict(reason="different parity reference"))
         if name not in problems:
             pairs.extend(_pair(case, group[control], group[arm]) for arm in others)
     return dict(format=REPORT, plan_sha256=pin, observations_sha256=digest(rows),
