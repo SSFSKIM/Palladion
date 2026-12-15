@@ -9,6 +9,7 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/cpp/render/overlay2d/tests" "$tmp/cpp/gpu/testkit" "$tmp/examples" "$tmp/build/release/bin" \
   "$tmp/build/release/cpp/ir"
 cp "$here/check.sh" "$tmp/cpp/render/overlay2d/check.sh"
+cp "$here/runtime_dir.sh" "$tmp/cpp/render/overlay2d/runtime_dir.sh"
 printf 'vertex_form\ncircle_area  # narrated\n' > "$tmp/examples/SUPPORTED"
 for exe in pld-overlay2d-strips palladiond; do printf '#!/bin/sh\nexit 0\n' > "$tmp/build/release/bin/$exe"; done
 printf '#!/bin/sh\nexit 0\n' > "$tmp/build/release/cpp/ir/pld-ir"
@@ -126,9 +127,19 @@ expect 0 l4 ok RT_LOG="$tmp/rt" PALLADION_RUNTIME_DIR=
 read -r rt rtmode < "$tmp/rt"
 [[ $rt == /tmp/pld-n4-2d-rt.* && $rtmode == 0o700 && ! -e $rt ]] ||
   { echo "FAIL: its own runtime directory: '$rt' mode $rtmode, left: $([[ -e $rt ]] && echo yes || echo no)"; exit 1; }
-mkdir -p "$tmp/given-rt" && : > "$tmp/rt"
-expect 0 l4 ok RT_LOG="$tmp/rt" PALLADION_RUNTIME_DIR="$tmp/given-rt"
-[[ $(cut -d' ' -f1 "$tmp/rt") == "$tmp/given-rt" && -d $tmp/given-rt ]] || { echo "FAIL: a given runtime directory"; exit 1; }
+given=$(mktemp -d /tmp/pld-ct-rt.XXXXXX)  # short: under /tmp, as a gate's is
+: > "$tmp/rt"
+expect 0 l4 ok RT_LOG="$tmp/rt" PALLADION_RUNTIME_DIR="$given"
+[[ $(cut -d' ' -f1 "$tmp/rt") == "$given" && -d $given ]] || { echo "FAIL: a given runtime directory"; exit 1; }
+rmdir "$given"
+# An inherited directory too long for the daemon's socket (this platform's limit: 103 bytes on macOS, 107 on Linux) is
+# refused by name before anything runs; a short one is not.
+long=/tmp/$(printf 'r%.0s' $(seq 1 60))
+: > "$tmp/rt"
+expect 1 l4 ok RT_LOG="$tmp/rt" PALLADION_RUNTIME_DIR="$long"
+grep -q "the daemon runtime directory is too long for its socket: '$long'" "$tmp/log" ||
+  { echo "FAIL: an over-long runtime directory not refused by name"; cat "$tmp/log"; exit 1; }
+[[ ! -s $tmp/rt && ! -s $tmp/calls ]] || { echo "FAIL: something ran under an over-long runtime directory"; exit 1; }
 
 # Another battery process holding run_battery.sh's lock is waited for, up to the bound, and the wait is said.
 sleep 30 & holder=$!

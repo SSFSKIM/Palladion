@@ -36,6 +36,11 @@ inline constexpr char kSimpleCommands[] = "overlay2d.simple_commands";
 inline constexpr char kComplexCommands[] = "overlay2d.complex_commands";
 inline constexpr char kSimpleDataWords[] = "overlay2d.simple_data_words";
 inline constexpr char kComplexDataWords[] = "overlay2d.complex_data_words";
+/// Both lists' commands and data words, each counted with the heaviest group of either list as its worst unit: a chunk
+/// of e groups holds at most e times it, whichever lists they are in (the per-list counts each bound only their own
+/// list, so a term on both would charge a one-group chunk the worst group of each).
+inline constexpr char kCommands[] = "overlay2d.commands";
+inline constexpr char kDataWords[] = "overlay2d.data_words";
 
 /// One list's work, in the strip buffer's own counts: its tiles and groups, and its commands and data words in all and
 /// in its heaviest group.
@@ -64,6 +69,10 @@ struct ListRange {
   bool operator==(const ListRange&) const = default;
 };
 std::vector<ListRange> chunk_ranges(const Work& w, std::uint64_t begin, std::uint64_t end);
+
+/// The work of one list range (a chunk's dispatch on that list), counted as work_of counts a list: the timed sweep's
+/// per-chunk counts (tests/sweep_gpu_test.cpp). Nothing where the range is outside the list.
+ListWork range_work(const tier0::StripBuffer& strips, const ListRange& r, std::uint32_t tiles_per_group);
 
 /// Today's grid for a dispatch over `tiles` tiles: (min(groups, 65535), ceil(groups / 65535)).
 struct Grid {

@@ -180,6 +180,7 @@ struct FrameRun {
     ic.pipelines = pipes;
     ic.device = &dev;
     ic.frame = ctx.context();
+    ic.count_dispatches = true;  // test-only: a record call over its Cost::dispatches fails by name
     const Instantiated in = instantiate(ic);
     if (!in.instance) return fail(in.error), out;
     const std::uint64_t plane = std::uint64_t(width) * height;

@@ -137,6 +137,7 @@ struct FrameSetup {
     ic.pipelines = pipelines;
     ic.device = &device;
     ic.frame = ctx->context();
+    ic.count_dispatches = true;  // test-only: a record call over its Cost::dispatches fails by name
   }
 };
 
@@ -162,6 +163,7 @@ inline constexpr std::uint64_t kStandInBoundNs = 8'000'000;
 inline Options finest_stand_in(Options o = {}) {
   graph::Cost c;
   c.unit_ps = kStandInBoundNs * 1000;
+  c.dispatches = 2;  // as production's row: a chunk records a dispatch per list it reaches (no fixed term to count)
   o.costs = {{gpu::DeviceClass::AppleTile, c}, {gpu::DeviceClass::VulkanCore, c}};
   return o;
 }

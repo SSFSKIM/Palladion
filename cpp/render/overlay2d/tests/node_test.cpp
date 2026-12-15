@@ -6,9 +6,11 @@
 
 #include <cstring>
 #include <latch>
+#include <set>
 #include <thread>
 
 #include "capture.h"
+#include "finest.h"
 #include "frame_fixture.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
@@ -124,10 +126,15 @@ TEST(Overlay2dNode, RecordsWithItsDeclaredUsesAndTodaysPackedStreams) {
         const Section* sec = data.find(d->overlay[0]->hash);
         ASSERT_NE(sec, nullptr);
         ASSERT_TRUE(sec->error.empty()) << sec->error;
-        // Uncut (production's row holds the fixture under the bound): one pass; forced to the finest chunk: one pass
-        // per workgroup of both lists.
+        // Production: on apple_tile the chunks its row's estimate gives under the class default (finest.h, the
+        // lowering's arithmetic), one pass uncut on vulkan_core; forced to the finest chunk: one pass per workgroup of
+        // both lists.
         const auto ps = overlay_passes(u);
-        ASSERT_EQ(ps.size(), finest ? std::size_t(sec->work.simple.groups) + sec->work.complex.groups : 1u)
+        const std::size_t production =
+            c == DeviceClass::AppleTile ? std::size_t(cut_of(*declared_cost(cost_rows(), c), sec->work,
+                                                             graph::kAppleTileDispatchNs * 1000).chunks)
+                                        : 1u;
+        ASSERT_EQ(ps.size(), finest ? std::size_t(sec->work.simple.groups) + sec->work.complex.groups : production)
             << in.instance->print();
         // The declared uses: words and paints read, the product (and the ids) written whole by the first pass, and
         // kept by every later chunk (N3 records its Write as a ReadWrite).
@@ -256,6 +263,213 @@ TEST(Overlay2dNode, TheCutReachesTheDispatchCalls) {
         next += list[k].n;
       }
       EXPECT_EQ(next, base + tiles);
+    }
+  }
+}
+
+// The at-most-two claim under N3's over-count check (InstanceContext::count_dispatches, on in every FrameSetup): the
+// resolve records through c.open()'s PassEncoder, which the check counts. At 1920x1080 a fixture row of k groups a
+// chunk, with k not dividing the simple list's groups, puts one chunk across the list boundary: declared 2, it records
+// exactly two dispatches (the simple list's tail, the complex list's head) and the rest one each; declared 1, the
+// check fails that record call by name.
+TEST(Overlay2dNode, AChunkAcrossTheListBoundaryRecordsExactlyTwoDispatchesUnderTheCheck) {
+  PathStore res;
+  const auto d = one_step(res);
+  const std::uint64_t bound_ps = kStandInBoundNs * 1000;
+  std::uint32_t simple = 0, complex = 0, tpg = 0;
+  {
+    auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+    FrameSetup f(*dev, registry(), d, std::cref(res), true, Answer::Keep, 1, 1920, 1080);
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    const Instantiated in = instantiate(f.ic);  // sizes builds the section
+    ASSERT_TRUE(in.instance) << in.error;
+    const Section* sec = f.data->find(d->overlay[0]->hash);
+    ASSERT_NE(sec, nullptr);
+    const Section& s = *sec;
+    simple = s.work.simple.groups;
+    complex = s.work.complex.groups;
+    tpg = s.work.tiles_per_group;
+  }
+  ASSERT_GT(simple, 1u);
+  ASSERT_GT(complex, 1u);
+  std::uint32_t k = 2;
+  while (simple % k == 0) ++k;
+  ASSERT_LT(k, simple + complex) << "a chunk of k groups crosses the boundary and is not the whole";
+  for (std::uint32_t declared : {2u, 1u}) {
+    SCOPED_TRACE("declared " + std::to_string(declared));
+    graph::Cost row;  // a fixture: k groups' estimate is the bound, k + 1 are over
+    row.unit_ps = bound_ps / k;
+    row.dispatches = declared;
+    Options o;
+    o.costs = {{DeviceClass::AppleTile, row}, {DeviceClass::VulkanCore, row}};
+    struct Call {
+      bool complex;
+      std::uint32_t n;
+    };
+    std::vector<Call> calls;
+    o.observe = [&](bool c, const ResolvePush& p, std::uint32_t, std::uint32_t) {
+      calls.push_back({c, c ? p.u.complex_n : p.u.simple_n});
+    };
+    auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+    FrameSetup f(*dev, registry(o), d, std::cref(res), true, Answer::Keep, 1, 1920, 1080, {stand_in_bound()});
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    ASSERT_TRUE(f.ic.count_dispatches);
+    const Instantiated in = instantiate(f.ic);
+    ASSERT_TRUE(in.instance) << in.error;
+    const std::size_t chunks = overlay_passes(in.instance->units[0]).size();
+    ASSERT_EQ(chunks, (simple + complex + k - 1) / k);
+    Recorded r = record_unit(f, *in.instance, 0, declared == 2);
+    if (declared == 1) {
+      EXPECT_NE(r.error.find(kResolvePass), std::string::npos) << r.error;
+      EXPECT_NE(r.error.find("made 2 dispatches"), std::string::npos) << r.error;
+      if (r.frame) r.frame->release();
+      continue;
+    }
+    ASSERT_TRUE(r.error.empty()) << r.error;
+    dev->wait(dev->mark());
+    r.frame->release();
+    ASSERT_EQ(calls.size(), chunks + 1) << "one chunk records two dispatches, every other chunk one";
+    std::size_t cross = 0;
+    while (cross < calls.size() && !calls[cross].complex) ++cross;
+    ASSERT_GT(cross, 0u);
+    ASSERT_LT(cross, calls.size());
+    const auto groups = [&](const Call& c) { return (c.n + tpg - 1) / tpg; };
+    EXPECT_EQ(groups(calls[cross - 1]), simple % k) << "the crossing chunk's simple tail";
+    EXPECT_EQ(groups(calls[cross - 1]) + groups(calls[cross]), std::min(k, simple + complex - simple / k * k))
+        << "the simple tail and the complex head are one chunk";
+  }
+}
+
+// apple_tile's row is the table's provisional figure (Cost::Provenance), and the plan's guard lists the resolve there;
+// on vulkan_core, which holds no bound by default, it lists nothing. Test-only Costs default to Provisional too: the
+// stand-in row (with its bound in the preset) and the prefill (a Cost of its own) are listed by name.
+TEST(Overlay2dNode, ThePlansGuardListsTheResolvesProvisionalRowWhereTheBoundIsHeld) {
+  PathStore res;
+  const auto d = one_step(res);
+  using Names = std::set<std::string>;
+  // The node's listed passes (of its fragments with and without ids): those whose Cost is Provisional, and apart,
+  // compute passes with no Cost at all (none of the node's, the test-only prefill included).
+  const auto names = [](const graph::Plan& p, bool no_cost = false) {
+    Names out;
+    for (const graph::ProvisionalCost& c : p.provisional_costs())
+      if (c.implementation == kImplementation && c.no_cost == no_cost) out.insert(c.name);
+    return out;
+  };
+  const auto row = declared_cost(cost_rows(), DeviceClass::AppleTile);
+  ASSERT_TRUE(row);
+  EXPECT_EQ(row->provenance, graph::Cost::Provenance::Provisional);
+  {
+    auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
+    FrameSetup f(*dev, registry(), d, std::cref(res));
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    EXPECT_EQ(names(*f.plan), (Names{kResolvePass})) << "production's row on apple_tile";
+    EXPECT_TRUE(names(*f.plan, true).empty()) << "no pass of the node's without a Cost";
+  }
+  {
+    auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+    FrameSetup f(*dev, registry(), d, std::cref(res));
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    EXPECT_TRUE(names(*f.plan).empty()) << "vulkan_core declares none and holds no bound";
+    FrameSetup g(*dev, registry(finest_stand_in()), d, std::cref(res), true, Answer::Keep, 1, 160, 90,
+                 {stand_in_bound()});
+    ASSERT_TRUE(g.error.empty()) << g.error;
+    EXPECT_EQ(names(*g.plan), (Names{kResolvePass})) << "the stand-in row, with its bound";
+    EXPECT_TRUE(names(*g.plan, true).empty());
+  }
+  {
+    Options o;
+    o.prefill = controls::overlay2d_prefill_ids();
+    auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
+    FrameSetup f(*dev, registry(o), d, std::cref(res));
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    EXPECT_EQ(names(*f.plan), (Names{"overlay2d.prefill", kResolvePass})) << "the prefill too";
+    EXPECT_TRUE(names(*f.plan, true).empty()) << "the prefill has a Cost of its own";
+  }
+}
+
+// The count terms, loop by loop (the resolve kernel's loops whose trip counts the input sets, tier0_resolve_common.slang):
+// `n` small translucent fills, spread over the frame or stacked in one place (so in one tile, one workgroup).
+// - The command loop at wide-tile width 64 (resolveTile's staged chunks) and at width 8 (its per-thread loop): stacked,
+//   the heaviest group holds every command, and the finest chunk's estimate rises with it (the lowering's own PassCut,
+//   equal to finest.h's); past the bound on its own, apple_tile refuses the frame by name with DispatchBound, and
+//   vulkan_core (no Cost) still instantiates it.
+// - The data words a command reads (cover's mask and alpha reads): stars' edges read mask data and pixel-aligned squares
+//   none; the estimate's data-word part is the heaviest group's words times the term, and the stars' is the larger.
+TEST(Overlay2dNode, ConcentratingCommandsInOneGroupRaisesItsEstimateAndPastTheBoundIsRefused) {
+  const auto frame = [](std::uint32_t n, bool stacked, bool squares = false) {
+    std::vector<Draw2> draws;
+    const auto square = scene::make_path32({M, L, L, L, Z}, {{0, 0}, {0.2f, 0}, {0.2f, 0.2f}, {0, 0.2f}});
+    for (std::uint32_t i = 0; i < n; ++i) {
+      const float x = stacked ? 0.f : -3.6f + 0.6f * float(i % 13), y = stacked ? 0.05f : -2.f + 0.8f * float(i / 13);
+      draws.push_back(fill(squares ? square : star(0.1f), {1, 0, 0, 1, x, y}, {0.2f, 0.4f, 0.9f, 0.5f}, 1, 10 + i));
+    }
+    scene::DescriptionBuilder b;
+    b.view(view());
+    b.overlay_step(std::move(draws));
+    return b.finish();
+  };
+  PathStore res;
+  const auto row = declared_cost(cost_rows(), DeviceClass::AppleTile);
+  ASSERT_TRUE(row);
+  std::uint64_t per_command = 0, per_word = 0;
+  for (const auto& [name, ps] : row->counts) (name == kCommands ? per_command : per_word) = ps;
+  const std::uint64_t bound_ps = graph::kAppleTileDispatchNs * 1000;
+  struct Finest {
+    std::uint64_t ps = 0, commands = 0, words = 0;
+  };
+  const auto finest = [&](const std::shared_ptr<const scene::FrameDescription>& d, int wide_w) {
+    Finest r;
+    auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
+    FrameSetup f(*dev, registry(), d, std::cref(res), true, Answer::Keep, 1, 160, 90, {}, {}, wide_w);
+    EXPECT_TRUE(f.error.empty()) << f.error;
+    const Instantiated in = instantiate(f.ic);
+    EXPECT_TRUE(in.instance) << in.error;
+    if (!in.instance) return r;
+    const Section* sec = f.data->find(d->overlay[0]->hash);
+    EXPECT_NE(sec, nullptr);
+    if (!sec) return r;
+    r.commands = std::max(sec->work.simple.worst_commands, sec->work.complex.worst_commands);
+    r.words = std::max(sec->work.simple.worst_data_words, sec->work.complex.worst_data_words);
+    for (const graph::Work& w : in.instance->works)
+      for (std::size_t t = 0; w.fragment && t < w.fragment->passes.size() && t < w.cuts.size(); ++t)
+        if (w.fragment->passes[t].name == kResolvePass) {
+          r.ps = w.cuts[t].at(1);
+          EXPECT_EQ(r.ps, cut_of(*row, sec->work, bound_ps).finest_ps) << "finest.h computes the lowering's";
+          EXPECT_EQ(r.ps, row->dispatches * row->fixed_ps + row->unit_ps + per_command * r.commands + per_word * r.words)
+              << "one group: the fixed terms, the group, and its commands and data words";
+          return r;
+        }
+    ADD_FAILURE() << "no resolve";
+    return r;
+  };
+  for (int wide_w : {64, 8}) {
+    SCOPED_TRACE("wide-tile width " + std::to_string(wide_w));
+    const Finest spread = finest(frame(12, false), wide_w), stacked = finest(frame(12, true), wide_w);
+    EXPECT_GE(stacked.commands, 12u) << "every fill in the stacked frame's heaviest group";
+    EXPECT_LT(spread.commands, stacked.commands);
+    EXPECT_GT(stacked.ps, spread.ps) << "the same fills in one group estimate higher";
+    EXPECT_LE(stacked.ps, bound_ps);
+    const Finest squares = finest(frame(12, true, true), wide_w);
+    EXPECT_GT(stacked.words, squares.words) << "the stars' edges read mask data; aligned squares read less";
+    EXPECT_GT(per_word * stacked.words, 0u);
+    const auto heavy = frame(400, true);  // 400 commands in one group: 400 x 47 us is over 8 ms on its own
+    {
+      auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
+      FrameSetup f(*dev, registry(), heavy, std::cref(res), true, Answer::Keep, 1, 160, 90, {}, {}, wide_w);
+      ASSERT_TRUE(f.error.empty()) << f.error;
+      const Instantiated in = instantiate(f.ic);
+      ASSERT_FALSE(in.instance);
+      ASSERT_TRUE(in.refusal) << in.error;
+      EXPECT_EQ(in.refusal->kind, Refusal::Kind::DispatchBound);
+      EXPECT_GT(in.refusal->estimate_ps, bound_ps);
+      EXPECT_NE(in.error.find(kResolvePass), std::string::npos) << in.error;
+    }
+    {
+      auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+      FrameSetup f(*dev, registry(), heavy, std::cref(res), true, Answer::Keep, 1, 160, 90, {}, {}, wide_w);
+      ASSERT_TRUE(f.error.empty()) << f.error;
+      const Instantiated in = instantiate(f.ic);
+      EXPECT_TRUE(in.instance) << in.error;
     }
   }
 }

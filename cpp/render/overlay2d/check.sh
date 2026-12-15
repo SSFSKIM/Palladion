@@ -37,7 +37,18 @@ if [[ $scope == wmath ]]; then
   pdl=${PALLADION_GATE_BLOBS-}/W-math.pdl
   [[ -n ${PALLADION_GATE_BLOBS-} && -f $pdl ]] || { echo 'n4-2d: no W-math capture in the gate blobs' >&2; exit 1; }
 fi
+# The daemon runtime directory, chosen before anything starts (runtime_dir.sh: an inherited one kept, else its own under
+# /tmp, mode 700; one too long for the daemon's socket refused by name). At exit the daemon started under its own is
+# stopped and it is removed.
+source "$(dirname "${BASH_SOURCE[0]}")/runtime_dir.sh"
+pld_runtime_dir pld-n4-2d || exit 1
 bin=build/release/bin
+scratch=""
+finish() {
+  pld_runtime_dir_finish "$bin/palladion"
+  [[ -z $scratch ]] || rm -rf "$scratch"
+}
+trap finish EXIT
 blobs=0
 case "${PALLADION_GATE_HOST-}" in
   mac) executors=metal,kosmickrisp blobs=1 ;;
@@ -49,22 +60,6 @@ for exe in "$bin/pld-overlay2d-strips" "$bin/palladiond" build/release/cpp/ir/pl
   [[ -x $exe ]] || { echo "n4-2d: no $exe (build first)" >&2; exit 2; }
 done
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/pld-n4-2d.XXXXXX")
-# A run outside the gate (which sets its own) gets a daemon runtime directory of its own: mode 700, which the daemon
-# requires, and under /tmp, short enough for its socket path (107 bytes on Linux; a directory under a checkout is not).
-# The daemon started under it is stopped, by that directory, at exit.
-own_runtime=""
-if [[ -z ${PALLADION_RUNTIME_DIR-} ]]; then
-  own_runtime=$(mktemp -d /tmp/pld-n4-2d-rt.XXXXXX)
-  export PALLADION_RUNTIME_DIR=$own_runtime
-fi
-finish() {
-  if [[ -n $own_runtime ]]; then
-    [[ -x $bin/palladion ]] && "$bin/palladion" daemon stop > /dev/null 2>&1
-    rm -rf "$own_runtime"
-  fi
-  rm -rf "$scratch"
-}
-trap finish EXIT
 mkdir -p "$out"
 require=()
 [[ $blobs == 1 ]] && require=(--require-all)
