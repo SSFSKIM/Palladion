@@ -25,8 +25,10 @@
 //    (i) and every (ii); it calibrates nothing without a growing shape for each granularity its points use, or where
 //    any (ii) and (i) differ by more than a factor of 2 (the disagreement is named in `refusal`).
 //  - The envelope is a linear program over every point of every pass: minimise the summed charged estimate subject to
-//    estimate >= target at each point and every coefficient >= 0, on columns scaled to their largest value; solved
-//    exactly by a dense simplex (Bland's rule) on its dual, which is feasible at the origin. It is the tightest per-term
+//    estimate >= target at each point and every coefficient >= 0, on columns scaled to their largest value and rows
+//    to their own target; solved exactly by a dense simplex (Bland's rule, pivots judged relative to their column) on
+//    its dual, which is feasible at the origin. A solver failure on a feasible program is refused as numerical, named
+//    apart from infeasibility (envelope_lp). It is the tightest per-term
 //    upper envelope: an outlier raises only the terms that bind it, never every term by one multiplier (a uniform raise
 //    came out 7 to 20 times too high). Then every term gets the headroom (+10%) and is rounded up to a whole picosecond;
 //    a positive term under a thousandth of a picosecond is dropped only where the row still covers every target. The
@@ -34,7 +36,9 @@
 //  - The fixed term and every per-dispatch count are charged at the dispatches each chunk recorded (InstanceContext::
 //    count_dispatches), never at the declared Cost::dispatches D: a chunk recording fewer than D would otherwise fit
 //    them at about 1/D of their worth, and PassCut::single, which charges one of each, would under-read a one-dispatch
-//    chunk by up to D times. The totals the judge sums keep D, as production's estimate does. A point whose chunks'
+//    chunk by up to D times. The totals the judge sums keep D, as production's estimate does. D itself is the measured
+//    template's declaration (SweepPoint::declared_dispatches): one over the points, equal to the spec's, never 0, and
+//    at least every chunk's recorded count, each refused by name otherwise. A point whose chunks'
 //    counts are unknown is ineligible. The single check: the row's single figure (the envelope, +10%) at the chunk of
 //    every K = 1 run recording one dispatch must cover that run's target; each pass over the sweep needs at least one
 //    such run, else the per-dispatch terms (fixed and the per-dispatch counts) stay Provisional, named.
@@ -42,15 +46,17 @@
 //    columns have full rank over them), and only over the range it covered (`fit`'s ranges, printed in `lines`). A
 //    column constant over the sweep (indistinguishable from B) or collinear with earlier ones is left unfitted, a term
 //    the envelope prices at 0 is zero-priced, and either keeps the Cost Provisional, named. At least two passes over
-//    the sweep (the same points in each) are required; a single pass is never Calibrated, by name. The Cost's comment
+//    the sweep (the same points in each) are required, whatever CalibrationSpec::min_passes asks below that; a single
+//    pass is never Calibrated, by name. The Cost's comment
 //    names the run id and the passes (`lines` print it).
 //
 // Refused outright (no envelope, `refusal` names the first): a point not measured (its own refusal), an ineligible one
 // (a trace device, a validated device, a CPU executor, no timestamps, another class than the spec's), fewer than
 // kTimingRepeats samples or empty-bracket samples, a median that is not its samples' (recomputed, never trusted), a
 // missing median, a point without columns or without a spec term's column, a chunk whose recorded dispatch count is
-// unknown, a key twice in a pass, passes whose keys
-// differ, and a target no fitted column can cover.
+// unknown, a declared D that is 0, differs between points or from the spec's, or is below a chunk's recorded count, a
+// key twice in a pass, passes whose keys differ, a target no fitted column can cover, and a numerical failure of the
+// linear program.
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -81,6 +87,8 @@ struct SweepPoint {
   std::vector<std::pair<std::string, std::uint64_t>> columns;
   std::vector<std::string> per_dispatch_columns;  // the columns charged per dispatch: "fixed" and per-dispatch counts
   std::vector<std::uint32_t> chunk_dispatches;    // per chunk, the dispatches its record call made (recorded)
+  /// D: the measured template's declared Cost::dispatches (RunTime::declared_dispatches); 0 where unknown.
+  std::uint32_t declared_dispatches = 0;
   /// Per chunk, its columns at one dispatch (PassCut::single's), in `columns`' order: what the single check prices.
   std::vector<std::vector<std::uint64_t>> chunk_columns;
   std::uint32_t brackets = 1;    // Timestamp pairs its interval is measured through
@@ -127,11 +135,13 @@ struct CalibrationSpec {
   /// The terms fitted, by column name ("fixed", "unit", a count's name), in the order the envelope declares them. A
   /// column of the points that is not named here is not fitted and is absent from the envelope.
   std::vector<std::string> terms;
-  std::uint32_t dispatches = 1;  // the Cost's Cost::dispatches (the "fixed" column already counts them)
+  /// The Cost's Cost::dispatches: must equal the measured template's declaration (SweepPoint::declared_dispatches),
+  /// which bounds every chunk's recorded count; neither may be 0.
+  std::uint32_t dispatches = 1;
   double headroom = 0.10;
   std::string run_id;  // the sweep job's run, which the Cost's comment and the constant beside it name
   std::optional<gpu::DeviceClass> device_class;  // where set, a point of another class is refused
-  std::size_t min_passes = 2;                    // passes over the sweep a Calibrated Cost needs
+  std::size_t min_passes = 2;  // passes over the sweep a Calibrated Cost needs; below 2 it is taken as 2
 };
 
 /// One term of the fit.
@@ -142,7 +152,8 @@ struct TermFit {
   bool fitted = false;         // its column varied independently of the others over the points
   bool calibrated = false;     // fitted, and priced above 0
   std::string note;            // why not: constant, collinear, zero-priced
-  /// The range it covered: its column per point (the run's sum) and per chunk.
+  /// The range it covered: its column per point (the run's sum) and per chunk (each chunk's own column, a per-dispatch
+  /// one times the chunk's recorded count: a mixed run's extremes, not its average).
   std::uint64_t run_min = 0, run_max = 0;
   double chunk_min = 0, chunk_max = 0;
 };
@@ -178,9 +189,20 @@ struct CostCalibration {
 /// Pure: fits the points as the header says. CPU-testable.
 CostCalibration calibrate_cost(std::span<const SweepPoint> points, const CalibrationSpec& spec);
 
+/// The envelope's linear program's result: the terms where Optimal; Infeasible only where a positive target lies on a
+/// row no column reaches (X >= 0, so nothing else is); Numerical where the solver failed on a feasible program (no
+/// pivot, the iteration limit, or an optimum that reads back short of a target), named apart from infeasibility.
+struct EnvelopeSolution {
+  enum class Status : std::uint8_t { Optimal, Infeasible, Numerical };
+  Status status = Status::Optimal;
+  std::vector<double> terms;  // per column, unscaled (Optimal)
+  std::string why;            // what failed (otherwise)
+  explicit operator bool() const { return status == Status::Optimal; }
+};
+
 /// The envelope's linear program alone (exposed for its tests): minimise sum over rows of X c subject to X c >= t and
-/// c >= 0, X given row-major (rows x columns, every entry >= 0). None where infeasible (a positive target on a row of
-/// zeros). Columns and targets are scaled inside.
-std::optional<std::vector<double>> envelope_lp(const std::vector<std::vector<double>>& X, const std::vector<double>& t);
+/// c >= 0, X given row-major (rows x columns, every entry >= 0). Columns are scaled to their largest entry and each
+/// row with a positive target to that target inside, and pivots are judged relative to their column.
+EnvelopeSolution envelope_lp(const std::vector<std::vector<double>>& X, const std::vector<double>& t);
 
 }  // namespace palladion::graph::check

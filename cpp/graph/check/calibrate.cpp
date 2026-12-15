@@ -56,57 +56,82 @@ std::size_t rank_of(const std::vector<std::vector<double>>& X, const std::vector
 
 }  // namespace
 
-std::optional<std::vector<double>> envelope_lp(const std::vector<std::vector<double>>& X0, const std::vector<double>& t0) {
+EnvelopeSolution envelope_lp(const std::vector<std::vector<double>>& X0, const std::vector<double>& t0) {
+  EnvelopeSolution out;
   const std::size_t m = X0.size(), n = m ? X0[0].size() : 0;
-  std::vector<double> c(n, 0.0);
-  double tmax = 0;
-  for (double v : t0) tmax = std::max(tmax, v);
-  if (tmax <= 0) return c;  // every target already covered at zero
-  // Scaled columns (each to its largest entry) and targets (to the largest).
+  out.terms.assign(n, 0.0);
+  const auto fail = [&](EnvelopeSolution::Status status, std::string why) {
+    out.status = status;
+    out.why = std::move(why);
+    out.terms.clear();
+    return out;
+  };
+  // Columns scaled each to its largest entry; u_i = c_i scale_i / tmax.
   std::vector<double> scale(n, 0.0);
   for (std::size_t j = 0; j < m; ++j)
     for (std::size_t i = 0; i < n; ++i) scale[i] = std::max(scale[i], X0[j][i]);
+  // Only a positive target constrains (X >= 0 and c >= 0 cover the rest); a positive one no column reaches is the
+  // program's only infeasibility.
+  std::vector<std::size_t> rows;
+  double tmax = 0;
   for (std::size_t j = 0; j < m; ++j) {
-    if (t0[j] <= 0) continue;
+    if (!(t0[j] > 0)) continue;
     bool any = false;
-    for (std::size_t i = 0; i < n; ++i) any |= scale[i] > 0 && X0[j][i] > 0;
-    if (!any) return std::nullopt;  // a positive target no column reaches
+    for (std::size_t i = 0; i < n; ++i) any = any || (scale[i] > 0 && X0[j][i] > 0);
+    if (!any) return fail(EnvelopeSolution::Status::Infeasible, "row " + std::to_string(j) + ": a positive target on no column");
+    rows.push_back(j);
+    tmax = std::max(tmax, t0[j]);
   }
-  // The dual, max t.y subject to X^T y <= f and y >= 0 (f the scaled column sums, so the origin is feasible), as a
-  // dense tableau: n rows over the m dual variables then the n slacks, Bland's rule throughout (no cycling).
-  const std::size_t w = m + n;
+  if (rows.empty()) return out;  // every target already covered at zero
+  // Each constraining row divided by its own target (tau_j = t_j / tmax), so every right-hand side is 1 and a reduced
+  // cost reads as the row's relative violation, whatever the rows' magnitudes: A u >= 1, A_ji = (X_ji / scale_i) / tau_j.
+  // The dual, max sum y subject to A^T y <= f and y >= 0, f the scaled column sums (the primal's objective, so the
+  // origin is feasible), as a dense tableau: n rows over the dual variables then the n slacks, Bland's rule throughout.
+  const std::size_t r = rows.size(), w = r + n;
   std::vector<std::vector<double>> T(n, std::vector<double>(w + 1, 0.0));
   std::vector<double> z(w + 1, 0.0);
   for (std::size_t i = 0; i < n; ++i) {
     double f = 0;
-    for (std::size_t j = 0; j < m; ++j) {
-      const double x = scale[i] > 0 ? X0[j][i] / scale[i] : 0.0;
-      T[i][j] = x;
-      f += x;
+    for (std::size_t j = 0; j < m; ++j) f += scale[i] > 0 ? X0[j][i] / scale[i] : 0.0;
+    for (std::size_t k = 0; k < r; ++k) {
+      const std::size_t j = rows[k];
+      T[i][k] = scale[i] > 0 ? (X0[j][i] / scale[i]) * (tmax / t0[j]) : 0.0;
     }
-    T[i][m + i] = 1;
+    T[i][r + i] = 1;
     T[i][w] = f;
   }
-  for (std::size_t j = 0; j < m; ++j) z[j] = -(t0[j] > 0 ? t0[j] / tmax : t0[j] / tmax);
+  for (std::size_t k = 0; k < r; ++k) z[k] = -1;
   std::vector<std::size_t> basis(n);
-  for (std::size_t i = 0; i < n; ++i) basis[i] = m + i;
-  constexpr double eps = 1e-12;
-  for (std::size_t iter = 0; iter < 100000; ++iter) {
+  for (std::size_t i = 0; i < n; ++i) basis[i] = r + i;
+  constexpr double kEnter = 1e-9;   // a relative violation below this is met
+  constexpr double kPivot = 1e-11;  // a pivot is judged against its column's largest entry, not absolutely
+  constexpr std::size_t kIterations = 100000;
+  bool optimal = false;
+  for (std::size_t iter = 0; iter < kIterations; ++iter) {
     std::size_t enter = w;
     for (std::size_t k = 0; k < w; ++k)
-      if (z[k] < -eps) {
+      if (z[k] < -kEnter) {
         enter = k;
         break;
       }
-    if (enter == w) break;  // optimal
+    if (enter == w) {
+      optimal = true;
+      break;
+    }
+    double colmax = 0;
+    for (std::size_t i = 0; i < n; ++i) colmax = std::max(colmax, T[i][enter]);
     std::size_t leave = n;
     double best = 0;
     for (std::size_t i = 0; i < n; ++i)
-      if (T[i][enter] > eps) {
-        const double r = T[i][w] / T[i][enter];
-        if (leave == n || r < best - eps || (r <= best + eps && basis[i] < basis[leave])) best = r, leave = i;
+      if (colmax > 0 && T[i][enter] > kPivot * colmax) {
+        const double q = T[i][w] / T[i][enter];
+        if (leave == n || q < best * (1 - 1e-12) || (q <= best * (1 + 1e-12) && basis[i] < basis[leave])) best = q, leave = i;
       }
-    if (leave == n) return std::nullopt;  // the dual unbounded: the primal infeasible
+    // The dual is bounded (the primal is feasible: every positive target has a column), so no leaving row is numerical.
+    if (leave == n)
+      return fail(EnvelopeSolution::Status::Numerical,
+                  "no pivot at iteration " + std::to_string(iter) + " although the program is feasible (its largest entry in "
+                  "the entering column " + fmt("%g", colmax) + ")");
     const double p = T[leave][enter];
     for (double& v : T[leave]) v /= p;
     for (std::size_t i = 0; i < n; ++i)
@@ -120,9 +145,19 @@ std::optional<std::vector<double>> envelope_lp(const std::vector<std::vector<dou
     }
     basis[leave] = enter;
   }
+  if (!optimal)
+    return fail(EnvelopeSolution::Status::Numerical, "no optimum within " + std::to_string(kIterations) + " iterations");
   // The primal: the slacks' reduced costs, unscaled.
-  for (std::size_t i = 0; i < n; ++i) c[i] = scale[i] > 0 ? std::max(0.0, z[m + i]) * tmax / scale[i] : 0.0;
-  return c;
+  for (std::size_t i = 0; i < n; ++i) out.terms[i] = scale[i] > 0 ? std::max(0.0, z[r + i]) * tmax / scale[i] : 0.0;
+  // Read back against the unscaled rows: an optimum that misses a target beyond the tolerance is numerical.
+  for (std::size_t j : rows) {
+    long double e = 0;
+    for (std::size_t i = 0; i < n; ++i) e += (long double)X0[j][i] * (long double)out.terms[i];
+    if (e < (long double)t0[j] * (1 - 1e-7L))
+      return fail(EnvelopeSolution::Status::Numerical, "row " + std::to_string(j) + ": the optimum read back covers " +
+                                                          fmt("%.9g", double(e)) + " of " + fmt("%.9g", t0[j]));
+  }
+  return out;
 }
 
 SweepPoint measure_point(const gpu::Device& device, const std::function<RunExecution()>& execute_once,
@@ -190,6 +225,7 @@ SweepPoint measure_point(const gpu::Device& device, const std::function<RunExecu
       p.columns = run->columns;
       p.per_dispatch_columns = run->per_dispatch;
       p.chunk_dispatches = run->chunk_dispatches;
+      p.declared_dispatches = run->declared_dispatches;
       p.chunk_columns = run->chunk_columns;
       p.brackets = run->brackets;
       p.estimate_ps = run->estimate_ps;
@@ -210,7 +246,7 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   CostCalibration out;
   out.run_id = spec.run_id;
   out.points = points.size();
-  out.envelope.dispatches = spec.dispatches;
+  out.envelope.dispatches = spec.dispatches;  // checked below against the measured template's D
   const auto refuse = [&](const std::string& why) {
     out.refused = true;
     out.refusal = why;
@@ -221,6 +257,7 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   };
   if (points.empty()) return refuse("no points");
   if (spec.terms.empty()) return refuse("no term to fit");
+  if (spec.dispatches == 0) return refuse("the spec declares 0 dispatches (Cost::dispatches is at least 1)");
 
   // ---- The input, checked before anything is fitted ----------------------------------------------------------
   for (const SweepPoint& p : points) {
@@ -251,7 +288,21 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
       return refuse(w + ": " + std::to_string(p.chunk_columns.size()) + " chunks' columns for " + std::to_string(p.chunks) + " chunks");
     for (const std::vector<std::uint64_t>& c : p.chunk_columns)
       if (c.size() != p.columns.size()) return refuse(w + ": a chunk's columns are not the run's");
+    // D, the measured template's declared Cost::dispatches: one over the points, never 0, and at least every chunk's
+    // recorded count (a Cost declaring fewer than its chunks record would total under the targets its fit covers).
+    if (p.declared_dispatches == 0)
+      return refuse(w + ": declares 0 dispatches (Cost::dispatches unknown or 0): D is the measured template's declaration");
+    if (p.declared_dispatches != points[0].declared_dispatches)
+      return refuse(w + ": points declare different Cost::dispatches (" + std::to_string(points[0].declared_dispatches) + " at " +
+                    point_name(points[0]) + ", " + std::to_string(p.declared_dispatches) + " here)");
+    for (std::uint32_t d : p.chunk_dispatches)
+      if (d > p.declared_dispatches)
+        return refuse(w + ": a chunk recorded " + std::to_string(d) + " dispatches, above the declared Cost::dispatches " +
+                      std::to_string(p.declared_dispatches));
   }
+  if (points[0].declared_dispatches != spec.dispatches)
+    return refuse("the measured template declares " + std::to_string(points[0].declared_dispatches) + " dispatches, the spec " +
+                  std::to_string(spec.dispatches));
   // Completeness: the same points (shape, K, granularity) in every pass over the sweep, each once.
   using Key = std::tuple<std::string, std::uint32_t, RunGranularity>;
   std::map<std::uint32_t, std::set<Key>> by_pass;
@@ -267,8 +318,9 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   }
 
   std::vector<std::string> provisional;  // why it is not Calibrated, each named
-  if (out.passes.size() < spec.min_passes)
-    provisional.push_back(std::to_string(out.passes.size()) + " pass over the sweep, fewer than " + std::to_string(spec.min_passes) +
+  const std::size_t min_passes = std::max<std::size_t>(2, spec.min_passes);  // the floor holds whatever the spec asks
+  if (out.passes.size() < min_passes)
+    provisional.push_back(std::to_string(out.passes.size()) + " pass over the sweep, fewer than " + std::to_string(min_passes) +
                           ": a single-pass input is never Calibrated");
 
   // ---- B: min((i), (ii)), floored at 0 -------------------------------------------------------------------------
@@ -340,11 +392,21 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
     TermFit& f = out.fit[i];
     f.name = spec.terms[i];
     double hi = 0, lo = X[0][i];
+    bool any_chunk = false;
     for (std::size_t j = 0; j < m; ++j) {
       hi = std::max(hi, X[j][i]), lo = std::min(lo, X[j][i]);
-      const double per = X[j][i] / double(points[j].chunks);
-      f.chunk_min = j ? std::min(f.chunk_min, per) : per;
-      f.chunk_max = j ? std::max(f.chunk_max, per) : per;
+      // Per chunk, its own column (a per-dispatch one times the chunk's recorded count): a mixed run's extremes.
+      const SweepPoint& p = points[j];
+      std::size_t k = 0;
+      while (k < p.columns.size() && p.columns[k].first != f.name) ++k;
+      const bool per_dispatch =
+          std::find(p.per_dispatch_columns.begin(), p.per_dispatch_columns.end(), f.name) != p.per_dispatch_columns.end();
+      for (std::size_t c = 0; c < p.chunk_columns.size(); ++c) {
+        const double v = double(p.chunk_columns[c][k]) * (per_dispatch ? double(p.chunk_dispatches[c]) : 1.0);
+        f.chunk_min = any_chunk ? std::min(f.chunk_min, v) : v;
+        f.chunk_max = any_chunk ? std::max(f.chunk_max, v) : v;
+        any_chunk = true;
+      }
     }
     f.run_min = std::uint64_t(lo), f.run_max = std::uint64_t(hi);
     for (std::size_t j = 0; j < m; ++j) Xs[j][i] = hi > 0 ? X[j][i] / hi : 0;
@@ -371,18 +433,20 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   std::vector<std::vector<double>> Xf(m, std::vector<double>(fitted.size()));
   for (std::size_t j = 0; j < m; ++j)
     for (std::size_t k = 0; k < fitted.size(); ++k) Xf[j][k] = X[j][fitted[k]];
-  const std::optional<std::vector<double>> c = envelope_lp(Xf, target);
-  if (!c) {
+  const EnvelopeSolution c = envelope_lp(Xf, target);
+  if (c.status == EnvelopeSolution::Status::Numerical)
+    return refuse("the envelope's linear program failed numerically (" + c.why + "), not for want of a feasible envelope");
+  if (c.status == EnvelopeSolution::Status::Infeasible) {
     for (std::size_t j = 0; j < m; ++j) {
       bool any = false;
       for (double x : Xf[j]) any |= x > 0;
       if (target[j] > 0 && !any) return refuse(point_name(points[j]) + ": a target no fitted column can cover");
     }
-    return refuse("the envelope's linear program is infeasible");
+    return refuse("the envelope's linear program is infeasible (" + c.why + ")");
   }
   for (std::size_t k = 0; k < fitted.size(); ++k) {
     TermFit& f = out.fit[fitted[k]];
-    f.fitted_ps = (*c)[k];
+    f.fitted_ps = c.terms[k];
     const double v = f.fitted_ps * (1.0 + spec.headroom);
     f.envelope_ps = v > 0 ? std::uint64_t(std::ceil(v * (1.0 - 1e-12))) : 0;
     if (v > 0 && f.envelope_ps == 0) f.envelope_ps = 1;
