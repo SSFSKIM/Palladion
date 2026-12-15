@@ -15,10 +15,11 @@ import tempfile
 import time
 
 if __package__:
-    from . import delivery, evidence
+    from . import delivery, evidence, executor
 else:
     import delivery
     import evidence
+    import executor
 
 ROOT = Path(__file__).resolve().parents[2]
 BIN = ROOT / "build/release/bin"
@@ -51,15 +52,16 @@ def _check_plan(plan):
     return case
 
 
-def collect(plan, directory):
+def collect(plan, directory, *, validate=False):
     case = _check_plan(plan)
     rows = []
     reference = None
-    for job in plan["jobs"]:
+    for job in (plan["jobs"][:2] if validate else plan["jobs"]):
         folder = directory / str(job["index"])
         take = json.loads((folder / "take.json").read_text())
         identity = delivery.device((folder / "daemon.log").read_text(), first_log=(folder / "first.log").read_text())
-        evidence.require(not identity["validation"], "validation active during timing")
+        expected = ("api+shader" if plan["spec"]["host"] == "mini" else "on") if validate else "off"
+        evidence.require(identity["validation_level"] == expected, "wrong validation state")
         if rows:
             evidence.require(all(identity[k] == rows[0][k] for k in ("driver", "device")), "device changed")
         files = [delivery.verify(folder / phase) for phase in ("first", "edit")]
@@ -90,29 +92,22 @@ def collect(plan, directory):
                     actual_route=route, committed=edit["committed"], drained=edit["drained"], parity=True,
                     parity_ref=signature, files=files)
         rows.append(take)
-    evidence.judge(plan, rows)
+    if not validate:
+        evidence.judge(plan, rows)
     return rows
 
 
-def _pin():
-    def git(*args):
-        return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
-    evidence.require(not git("status", "--porcelain"), "run only on a clean checkout")
-    with (BIN / "palladiond").open("rb") as f:
-        binary = hashlib.file_digest(f, "sha256").hexdigest()
-    return dict(commit=git("rev-parse", "HEAD"), binary=binary, dirty=False)
-
-
-def _take(folder, job):
+def _take(folder, job, base_env, validate):
     # A new daemon and initially empty cache per arm, kept across the two builds.
     with tempfile.TemporaryDirectory(prefix="c11-", dir="/tmp") as tmp:
         rt = Path(tmp) / "rt"
         rt.mkdir(mode=0o700)
-        env = dict(os.environ, PALLADION_RUNTIME_DIR=str(rt), PALLADION_CACHE_DIR=str(Path(tmp) / "cache"),
+        env = dict(base_env, PALLADION_RUNTIME_DIR=str(rt), PALLADION_CACHE_DIR=str(Path(tmp) / "cache"),
                    PALLADION_DAEMON=str(BIN / "palladiond"), PALLADION_DAEMON_IDLE_EXIT="0")
         case = job["case"]
         scripts = _scripts(case["workload"])
-        dest = Path(tmp) / "scene.py"
+        dest = Path(tmp) / "examples" / case["workload"] / "scene.py"
+        dest.parent.mkdir(parents=True)
         shutil.copyfile(ROOT / "examples/palladion.json", Path(tmp) / "palladion.json")
         flag = {"redraw": "--no-cache", "write-cache": "--cache-write"}[job["arm"]]
         times = {}
@@ -122,9 +117,11 @@ def _take(folder, job):
                 cmd = [sys.executable, str(dest), "--encode", "--preset", case["preset"], "--sink", "hardware",
                        flag, "--out", str(folder / phase)]
                 with (folder / f"{phase}.log").open("x") as log:
-                    start = time.monotonic_ns()
+                    if not validate:
+                        start = time.monotonic_ns()
                     proc = subprocess.run(cmd, cwd=ROOT, env=env, stdout=log, stderr=log)
-                    times[phase] = time.monotonic_ns() - start
+                    if not validate:
+                        times[phase] = time.monotonic_ns() - start
                 evidence.require(proc.returncode == 0, f"scene failed at {phase}")
         finally:
             if any(rt.glob("palladiond-*.sock")):
@@ -134,42 +131,43 @@ def _take(folder, job):
             if len(logs) == 1:
                 shutil.copyfile(logs[0], folder / "daemon.log")
         identity = delivery.device((folder / "daemon.log").read_text())
-        evidence.require(not identity["validation"], "validation on; no timed result")
-        return dict(first_ns=times["first"], wall_ns=times["edit"], actual_route=job["arm"])
+        evidence.require(identity["validation"] is validate, "wrong validation state")
+        return {} if validate else dict(first_ns=times["first"], wall_ns=times["edit"])
 
 
-def run(plan, directory, hold, max_load):
+def run(plan, directory, hold, max_load, *, validate=False):
     case = _check_plan(plan)
     host = plan["spec"]["host"]
     evidence.require(host in ("mini", "palladion-l4") and (host == "mini") == (sys.platform == "darwin"),
                      "pilot runs only on its booked host")
-    evidence.require(os.getenv("PALLADION_MEASURE_LOCK_FILE") and hold.strip() and 0 < max_load <= 8,
-                     "requires tools/measure inside a booked, host-alone hold")
-    evidence.require(not os.getenv("PYTHONDONTWRITEBYTECODE"), "warm SDK bytecode before the hold")
-    evidence.require((BIN / "palladion").is_file() and (BIN / "palladiond").is_file(), "build both binaries")
+    base_env = executor.launch(os.environ, host, hold, validate=validate)
+    evidence.require(0 < max_load <= 8, "bad load threshold")
+    pin = executor.pin(ROOT)
+    executor.warm_python(ROOT, base_env)
     evidence.require(not directory.is_relative_to(ROOT), "keep artifacts outside the checkout")
-    # Allow one uncompressed frame-cache population and the HEVC outputs.
+    # Both populations can coexist until this take finishes.
     w, h = case["extent"]
-    evidence.require(shutil.disk_usage("/tmp").free > w*h*4*case["frames"] + 5*2**30 and
+    evidence.require(shutil.disk_usage("/tmp").free > 2*w*h*4*case["frames"] + 5*2**30 and
                      shutil.disk_usage(directory.parent).free > 5*2**30, "insufficient space for pilot")
     if host == "mini":
         boot = subprocess.check_output(["sysctl", "-n", "kern.boottime"])
     else:
         boot = Path("/proc/sys/kernel/random/boot_id").read_bytes()
-    pin = _pin()
     header = dict(pin, host=host, boot=hashlib.sha256(boot).hexdigest(), sitting=str(time.time_ns()),
-                  hold=hold, alone=True, profiled=False, plan_sha256=evidence.digest(plan))
+                  hold=hold, alone=False, profiled=False, plan_sha256=evidence.digest(plan))
     directory.mkdir()
     old = signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
     try:
-        for job in plan["jobs"]:
+        for job in (plan["jobs"][:2] if validate else plan["jobs"]):
             folder = directory / str(job["index"])
             folder.mkdir()
             load = os.getloadavg()[0]
             evidence.require(load < max_load, "pilot host busy")
-            record = dict(job, **header, load=load, **_take(folder, job))
+            before = executor.marker(host)
+            times = _take(folder, job, base_env, validate)
+            record = dict(job, **header, load=load, before=before, after=executor.marker(host), **times)
             (folder / "take.json").write_text(json.dumps(record) + "\n")
-        evidence.require(pin == _pin(), "binary or checkout changed")
+        evidence.require(pin == executor.pin(ROOT), "binary or checkout changed")
         (directory / "complete").write_text(header["plan_sha256"] + "\n")
     finally:
         signal.signal(signal.SIGTERM, old)

@@ -8,6 +8,7 @@ from pathlib import Path
 from statistics import median
 
 import delivery
+import executor
 import evidence
 import history
 import revision
@@ -107,12 +108,12 @@ def main():
     pilot.add_argument("host", choices=("mini", "palladion-l4"))
     pilot.add_argument("workload", choices=revision.EDITS)
     pilot.add_argument("preset", choices=revision.PRESETS)
-    run = commands.add_parser("revision-run", help="booked GPU hold only; capture both files per take")
-    run.add_argument("--hold", required=True)
-    run.add_argument("--max-load", required=True, type=float)
-    collect = commands.add_parser("revision-collect", help="verify completed files outside the timed hold")
-    for sub in (run, collect):
-        sub.add_argument("directory", type=Path)
+    collect = commands.add_parser("revision-collect", help="pair verified gate artifacts after a quiet sitting")
+    collect.add_argument("directory", type=Path)
+    collect.add_argument("out", type=Path)
+    collect.add_argument("--summary", type=Path, required=True)
+    collect.add_argument("--checked", type=Path, required=True)
+    collect.add_argument("--quiet-run", required=True, help="attest exclusive use for this timed gate run ID")
     args = p.parse_args()
     try:
         status = 0
@@ -130,20 +131,23 @@ def main():
             result = delivery.verify(args.directory)
         elif args.command == "revision-spec":
             result = revision.spec(args.host, args.workload, args.preset)
-        elif args.command in ("revision-run", "revision-collect"):
-            directory = args.directory.resolve()
-            plan = parse((directory / "plan.json").read_text())
-            captures = directory / "captures"
-            pin = evidence.digest(plan)
-            if args.command == "revision-run":
-                revision.run(plan, captures, args.hold, args.max_load)
-            else:
-                evidence.require((captures / "complete").read_text().strip() == pin, "unfinished experiment")
-                rows = revision.collect(plan, captures)
-                with (directory / "observations.jsonl").open("x") as f:
-                    for row in rows:
-                        f.write(json.dumps(row, allow_nan=False) + "\n")
-            result = dict(jobs=len(plan["jobs"]), plan_sha256=pin)
+        elif args.command == "revision-collect":
+            plan = parse((args.directory / "plan.json").read_text())
+            rows = parse((args.directory / "pending.json").read_text())
+            gate = parse(args.summary.read_text())
+            validated = parse(args.checked.read_text())
+            executor.attest(rows, gate, args.quiet_run)
+            evidence.require(validated["parity"] is True and validated["validation"] is True and
+                             validated["run_id"] and validated["run_id"] != gate["run_id"], "need validated control")
+            for row in rows:
+                evidence.require(all(row[key] == validated[key] for key in
+                                     ("host", "binary", "commit", "driver", "plan_sha256")), "wrong validation pin")
+                row["validated_run"] = validated["run_id"]
+            result = evidence.judge(plan, rows)
+            evidence.require(not result["gaps"], "incomplete pilot")
+            args.out.mkdir()
+            (args.out / "plan.json").write_text(json.dumps(plan, indent=2) + "\n")
+            (args.out / "observations.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
         elif args.command == "report":
             result = _report(args.directory)
             status = int(args.strict and bool(result["gaps"]))

@@ -54,3 +54,29 @@ def test_n1_refusals_are_not_speedups(tmp_path):
     command("slice", tmp_path, "w_math", "8", "--arms", "new", "merged", expect=2)
     f.unlink()
     command("slice", tmp_path, "w_math", "8", "--arms", "new", "merged", expect=2)
+
+
+def test_gate_import_requires_parity_check_on_same_pin(tmp_path):
+    plan, rows = trial()
+    folder = tmp_path / "gate"
+    folder.mkdir()
+    (folder / "plan.json").write_text(json.dumps(plan))
+    for row in rows:
+        row["alone"] = False
+    (folder / "pending.json").write_text(json.dumps(rows))
+    timed = dict(run_id="a", dirty=False, changed_during_run=False, gate_errors=[],
+                 nodes=[dict(job="c11-revision-time", machine="mini", status="pass")], commit=rows[0]["commit"])
+    summary = tmp_path / "summary.json"
+    summary.write_text(json.dumps(timed))
+    checked = tmp_path / "checked.json"
+    ref = dict(run_id="b", plan_sha256=rows[0]["plan_sha256"], host="mini", driver="Metal test",
+               commit=rows[0]["commit"], binary=rows[0]["binary"], validation=True, parity=True)
+    out = tmp_path / "result"
+    args = ["revision-collect", folder, out, "--summary", summary, "--checked", checked, "--quiet-run", "a"]
+    for field in ("host", "plan_sha256", "binary", "driver", "commit", "parity", "validation"):
+        checked.write_text(json.dumps(dict(ref, **{field: None})))
+        command(*args, expect=2)
+        assert not out.exists()
+    checked.write_text(json.dumps(ref))
+    command(*args)
+    assert command("report", out, "--strict")["comparisons"][0]["speedup"] == 1.25

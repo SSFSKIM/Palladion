@@ -77,3 +77,19 @@ def test_collect_stops_on_validation_or_output_drift(tmp_path, monkeypatch, scen
     daemon.write_text(original.replace("=off", "=api"))
     with pytest.raises(ValueError, match="validation"):
         revision.collect(plan, tmp_path)
+
+
+def test_pilot_logs_validation_and_no_times(tmp_path, monkeypatch):
+    from perf.c11 import pilot
+    monkeypatch.setenv("PALLADION_GATE_JOB", "c11-revision-check")
+    monkeypatch.setenv("PALLADION_GATE_RUN_ID", "ticket")
+    monkeypatch.setenv("PALLADION_GATE_MACHINE", "mini")
+    monkeypatch.setenv("PALLADION_ARTIFACTS", str(tmp_path))
+    monkeypatch.setattr(revision, "run", lambda *args, **kwargs: None)
+    monkeypatch.setattr(revision, "collect", lambda *args, **kwargs: [
+        dict(plan_sha256="f"*64, binary="2"*64, host="mini", commit="a"*40,
+             driver="demo", validation=True, parity=True, parity_ref="hash")])
+    pilot.main()
+    result = json.loads((tmp_path / "checked.json").read_text())
+    assert result["run_id"] == "ticket"
+    assert "wall_ns" not in result and not (tmp_path / "pending.json").exists()
