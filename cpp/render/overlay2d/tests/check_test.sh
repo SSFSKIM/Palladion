@@ -167,6 +167,8 @@ rm -f "$tmp/palladion-gpu-battery-$(id -u).pid"
 part=gpu scope=scenes harness=sweep expect 1 mac ok
 [[ $(calls) == "metal cover skipped=|metal all skipped=" ]] || { echo "FAIL: mac sweep runs: $(calls)"; exit 1; }
 grep -q "the sweep's timed log holds no fit" "$tmp/log" || { echo "FAIL: the sweep's fit was not looked for"; cat "$tmp/log"; exit 1; }
+grep -q "the sitting wrote no complete artifact at .*/sweep/n4-2d-sweep-points.txt" "$tmp/log" ||
+  { echo "FAIL: the sweep's artifact was not looked for"; cat "$tmp/log"; exit 1; }
 [[ -f $tmp/out-mac-ok/sweep/n4-2d-sweep-fit.txt ]] || { echo "FAIL: the sweep's fit is not under sweep/"; exit 1; }
 part=gpu scope=scenes harness=sweep expect 2 l4 ok
 part=gpu scope=scenes harness=judge expect 0 mac ok

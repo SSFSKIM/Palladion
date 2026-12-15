@@ -17,11 +17,15 @@
 // - Timed: PLD_OVERLAY2D_SWEEP_PASSES passes (2) over the plan, unvalidated (PALLADION_GPU_NO_VALIDATION; refused under
 //   validation). No chunk is timed above 6 ms: a tiled shape's and a split frame's chunks share one content, so the mean
 //   chunk of a run (less the empty bracket) decides, and where it reads above the cap in the first pass the shape is
-//   dropped from every pass; any other point's whole run decides. Only the tiny-chunk shapes are growing (their
+//   dropped from that K up in every pass; any other point's whole run decides. Only the tiny-chunk shapes are growing (their
 //   intercept reads B). Every point prints one line with all an offline check needs (its columns, per-chunk dispatches
 //   and columns, samples and empty samples, medians, its brackets and the empty brackets read beside them, the device),
-//   then calibrate_cost fits apple_tile's terms and the same without the depth terms, and prints each fit's lines, B's
-//   two readings and its refusal. It commits no row: the coordinator reads the fit.
+//   then calibrate_cost fits the specs of overlay_calibration_specs (apple_tile's terms, and the same without the depth
+//   terms) and prints each fit (calibrate_fit.h: B with each intercept's standard error, the single check's form, the
+//   slack). Every point handed to the fit is also written, as it is measured, to the sitting's artifact
+//   (graph/check/calibrate_io.h; PLD_OVERLAY2D_SWEEP_ARTIFACT, else $PALLADION_GPU_ARTIFACTS/n4-2d-sweep-points.txt). It
+//   commits no row: cost.cpp's is committed only from pld-overlay2d-refit over the artifact, after the coordinator's
+//   read.
 //
 // Overlay2dJudge: production's rows over the corpus (check_corpus.h: the fixtures, PLD_OVERLAY2D_PACKAGES, the W-math
 // capture; PLD_OVERLAY2D_FRAMES picks every frame or the covering subset), at the production width (64), each frame set
@@ -32,9 +36,11 @@
 // - Timed: unvalidated; every frame's runs judged.
 #include <tuple>
 
+#include "calibrate_fit.h"
 #include "calibrate_plan.h"
 #include "check_corpus.h"
 #include "palladion/graph/check/calibrate.h"
+#include "palladion/graph/check/calibrate_io.h"
 #include "palladion/graph/check/dispatch_timing.h"
 #include "palladion/graph/registry.h"
 #include "palladion/render/tier0/pattern.h"
@@ -254,8 +260,26 @@ void sweep(bool timed) {
     cpu.push_back(cpu_point(p));
     ASSERT_EQ(cpu.back().error, "") << p.shape;
   }
-  std::set<std::string> capped;  // shapes (growing) and points (others) dropped for the 6 ms cap in the first pass
+  // The 6 ms cap, decided in the first pass and kept in every later one, so every pass holds the same points: a tiled
+  // shape from the K whose mean chunk passed it (its larger K too; its smaller ones stay), any other point alone.
+  std::map<std::string, std::uint32_t> capped_from;  // tiled shape -> its least capped K
+  std::set<std::string> capped;                      // other points, by key
   std::vector<check::SweepPoint> points;
+  // The sitting's artifact (graph/check/calibrate_io.h): every point handed to the fit, written as it is measured
+  // (flushed), under the specs the fit and pld-overlay2d-refit share (overlay_calibration_specs), so a fit refused or
+  // wrong here costs a CPU refit, never a second sitting.
+  const std::string run = run_id();
+  const std::vector<check::NamedSpec> specs = overlay_calibration_specs(run, d->deviceClass());
+  check::CalibrationArtifactWriter artifact;
+  if (timed) {
+    const char* a = std::getenv("PLD_OVERLAY2D_SWEEP_ARTIFACT");
+    const char* dir = std::getenv("PALLADION_GPU_ARTIFACTS");
+    const std::string path = a && *a ? a : dir && *dir ? std::string(dir) + "/n4-2d-sweep-points.txt" : "";
+    ASSERT_FALSE(path.empty()) << "the timed sitting writes its artifact: set PLD_OVERLAY2D_SWEEP_ARTIFACT";
+    std::string e;
+    ASSERT_TRUE(artifact.open(path, specs, &e)) << path << ": " << e;
+    std::printf("{\"calibrate\": \"artifact\", \"path\": \"%s\", \"run_id\": \"%s\"}\n", path.c_str(), run.c_str());
+  }
   std::uint64_t one_dispatch_k1 = 0, two_dispatch_k1 = 0, max_commits = 0;
   // Each point's frame (its strips, uploads' sources and lowering, and its instance) is set up once and serves every
   // execution of every pass: the brackets time GPU work only, so no measured figure moves, and the per-execution
@@ -268,7 +292,7 @@ void sweep(bool timed) {
       const CpuPoint& want = cpu[i];
       const std::string key = pt.shape + " " + pt.kind + " K" + std::to_string(want.chunks) + " g" +
                               std::to_string(pt.chunk_groups);
-      if (capped.count(pt.k ? pt.shape : key)) continue;
+      if (pt.k ? capped_from.count(pt.shape) && pt.k >= capped_from.at(pt.shape) : capped.count(key) > 0) continue;
       const std::string name = key + " pass " + std::to_string(pass);
       double setup_ms = 0;
       if (!rigs[i]) {
@@ -354,52 +378,34 @@ void sweep(bool timed) {
       std::fflush(stdout);
       if (chunk_ps > kChunkCapPs) {
         EXPECT_EQ(pass, 0u) << name << ": over the cap in a later pass than the first, which kept it";
-        capped.insert(pt.k ? pt.shape : key);
-        std::printf("{\"calibrate\": \"over_cap\", \"pass\": %u, \"shape\": \"%s\", \"chunk_ps\": %llu}\n", pass,
-                    (pt.k ? pt.shape : key).c_str(), (unsigned long long)chunk_ps);
+        if (pt.k) capped_from[pt.shape] = pt.k;
+        else capped.insert(key);
+        std::printf("{\"calibrate\": \"over_cap\", \"pass\": %u, \"shape\": \"%s\", \"k\": %u, \"chunk_ps\": %llu}\n",
+                    pass, (pt.k ? pt.shape : key).c_str(), pt.k, (unsigned long long)chunk_ps);
         continue;
+      }
+      if (artifact.is_open()) {
+        std::string e;
+        EXPECT_TRUE(artifact.add(p, &e)) << name << ": the artifact: " << e;
       }
       points.push_back(std::move(p));
     }
-  // A shape capped in the first pass leaves its points of that pass out too, so every pass holds the same points.
-  std::erase_if(points, [&](const check::SweepPoint& p) {
-    return std::any_of(capped.begin(), capped.end(), [&](const std::string& c) { return c == p.shape; });
-  });
+  if (artifact.is_open()) {
+    std::string e;
+    EXPECT_TRUE(artifact.close(&e)) << "the artifact: " << e;
+  }
   ASSERT_GT(one_dispatch_k1, 0u) << "no K = 1 run recording one dispatch: the single check has nothing to read";
   ASSERT_GT(two_dispatch_k1, 0u) << "no mixed frame whole (K = 1, two dispatches)";
   if (timed) {
-    for (const auto& [fit, terms] :
-         {std::pair<std::string, std::vector<std::string>>{"row", calibration_terms()},
-          {"no-depth", {"fixed", "unit", kCommands, kDataWords}}}) {
-      const check::CostCalibration c =
-          check::calibrate_cost(points, overlay_calibration_spec(run_id(), d->deviceClass(), terms));
-      for (const std::string& l : c.lines) std::printf("calibrate fit=%s %s\n", fit.c_str(), l.c_str());
-      std::string intercepts;
-      for (const check::BracketReading& b : c.intercepts)
-        intercepts += (intercepts.empty() ? "" : ", ") + ("{\"shape\": \"" + b.shape + "\", \"pass\": " + std::to_string(b.pass) +
-                      ", \"ks\": " + std::to_string(b.ks) + ", \"intercept_ns\": " + std::to_string(b.intercept_ns) + "}");
-      std::string terms_out;
-      for (const check::TermFit& t : c.fit)
-        terms_out += (terms_out.empty() ? "" : ", ") +
-                     ("{\"term\": \"" + t.name + "\", \"envelope_ps\": " + std::to_string(t.envelope_ps) + ", \"fitted\": " +
-                      (t.fitted ? "true" : "false") + ", \"calibrated\": " + (t.calibrated ? "true" : "false") +
-                      ", \"note\": \"" + t.note + "\", \"run\": [" + std::to_string(t.run_min) + ", " + std::to_string(t.run_max) +
-                      "], \"chunk\": [" + std::to_string(t.chunk_min) + ", " + std::to_string(t.chunk_max) + "]}");
-      std::printf("{\"calibrate\": \"fit\", \"fit\": \"%s\", \"run_id\": \"%s\", \"points\": %zu, \"provenance\": \"%s\", "
-                  "\"B_ns\": %llu, \"B_source\": \"%s\", \"empty_median_ns\": %s, \"intercepts\": [%s], \"terms\": [%s], "
-                  "\"refused\": %s, \"refusal\": \"%s\"}\n",
-                  fit.c_str(), c.run_id.c_str(), c.points,
-                  c.provenance == Cost::Provenance::Calibrated ? "calibrated" : "provisional", (unsigned long long)c.bracket_ns,
-                  c.bracket_source.c_str(), opt(c.empty_median_ns).c_str(), intercepts.c_str(), terms_out.c_str(),
-                  c.refused ? "true" : "false", c.refusal.c_str());
-    }
+    // The sitting's own fit is printed for the read; a row is committed only from pld-overlay2d-refit over the artifact.
+    for (const check::NamedSpec& n : specs) print_overlay_fit("calibrate", n.name, check::calibrate_cost(points, n.spec));
   }
   std::printf("{\"calibrate\": \"%s\", \"class\": \"%s\", \"executor\": \"%s\", \"validation\": \"%s\", \"diagnostic\": %s, "
               "\"passes\": %u, \"plan_points\": %zu, \"points\": %zu, \"capped\": %zu, \"one_dispatch_k1\": %llu, "
               "\"two_dispatch_k1\": %llu, \"max_commits\": %llu, \"timestamps\": %s, \"setup_seconds\": %.1f, "
               "\"execution_seconds\": %.1f, \"seconds\": %.1f}\n",
               timed ? "timed-summary" : "validated-summary", cls, tk::executor().c_str(), validation.on() ? "on" : "off",
-              diagnostic ? "true" : "false", passes, plan.size(), points.size(), capped.size(),
+              diagnostic ? "true" : "false", passes, plan.size(), points.size(), capped.size() + capped_from.size(),
               (unsigned long long)one_dispatch_k1, (unsigned long long)two_dispatch_k1, (unsigned long long)max_commits,
               d->facts().timestamps ? "true" : "false", setup_s, executions_s, since(start));
   std::fflush(stdout);
