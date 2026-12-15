@@ -80,7 +80,10 @@ enum class Mutation : std::uint8_t {
   NoEditDependency,          // an edit waiting on a master producer neither takes it over nor lends it its class -> progress
   NoReclaim,                 // a device with no reclaim thread is never asked to reclaim           -> progress
   RetryRoundsHeld,           // a retry round's holdings are not revocable (M1's rule)             -> progress
-  CoverAtAnswerOnly,         // the winner's waits are covered only when a wait is answered         -> progress
+  LoadGuardIgnored,          // master work admitted and submitted while the load guard pauses it  -> load
+  NoPoolFallback,            // a winner's pool wait no return can end is left waiting               -> progress
+  ForecastCharges,           // a frame is accounted at its forecast, its re-read charge ignored   -> charge
+  CoverAtAnswerOnly,         // the winner's waits are covered only when answered (no pool fallback) -> progress
   ReclaimForLiveOnly,        // a reclaim is asked only for a live attempt's wait                   -> no leak
   LentSkipsCredit,           // master work lent an edit's class skips the backlog's bound          -> credit
   StagingKeptAfterCarrier,   // a carried copy's staging is still counted after its carrier ends    -> progress
@@ -88,6 +91,17 @@ enum class Mutation : std::uint8_t {
   DisplacedGrowerWaits,      // a growth wait outlives its attempt's place as the winner             -> progress
 };
 const char* name(Mutation);
+
+// What a job's record counts of the rework other jobs' priority cost it (the coordinator's ruling on point 1: Takeover's
+// price, which reopens the form when a master's rework is measured above a few percent of its CPU time), and the pool
+// fallback's firings (point 2's liveness rule).
+struct JobCounts {
+  std::uint64_t takenOver = 0;        // its producers an edit took over (Takeover: their recordings are the rework)
+  std::uint64_t droppedUnits = 0;     // recordings it made and never submitted
+  std::uint64_t droppedEstimate = 0;  // their estimated GPU time, ns
+  std::uint64_t revoked = 0;          // its attempts revoked (S4)
+  std::uint64_t poolFallbacks = 0;    // waits of its winner the pool fallback ended by revocation
+};
 
 // What an instance needs of the loop, per unit (graph::Unit as the core sees it: N3's L4).
 struct UnitSpec {
@@ -181,6 +195,7 @@ struct Event {
     Revoke,          // att: revoke its revocable holdings (a test's or another stream's winner's)
     CancelAttempt,   // att: discard the attempt and produce its position again (S8's retry, S10's invalidation)
     Reclaimed,       // req; flag = the reclaim step freed something
+    LoadSampled,     // value = the one-minute load average, in hundredths (S5's load guard)
   };
   Kind kind = Kind::AddJob;
   JobId job = 0;
@@ -203,6 +218,11 @@ struct Event {
   std::string text;
   std::vector<IncidentNote> incidents;  // CountRead under final settlement: the incidents counted since the last read
   std::uint64_t ns = 0;  // when the world saw it (the record's timestamps; the core reads no clock)
+  // The frame's Frame::reserved() as read when the event was posted, after a record, a granted growth or a completion
+  // (0: not read). The coordinator's ruling on point 2: the core accounts from what was charged, never from a forecast;
+  // a frame is charged beyond its admission's forecast without a growth when a placement lands past its kind's part
+  // (or fragmentation needs a new chunk) and when holdReadback tops up a larger lent readback chunk.
+  std::uint64_t reserved = 0;
 };
 
 // ---- Effects -----------------------------------------------------------------------------------------------------
@@ -390,6 +410,11 @@ struct Config {
   // The layer's reclaim thread (DeviceOptions::reclaimThread). Without one, the core asks Device::reclaim() when an
   // admission waits and no frame of the device is in flight (gpu.h, Budget "Release").
   bool reclaimThread = true;
+  // S5's load guard: master admission and master submission pause while the sampled one-minute load is above this
+  // (PALLADION_LOAD_CEILING, in hundredths), and resume once it is below 0.9 of it. 0: nothing pauses.
+  std::uint64_t loadCeiling = 0;
+  // The conservative scheduler (M2's baseline): one attempt at a time on the device, windows of one, no packs.
+  bool conservative = false;
   Mutation mutation = Mutation::None;
   bool log = false;                 // keep the per-event log (the model keeps it off: it is no state)
 };
@@ -451,6 +476,9 @@ class Core {
   std::uint32_t attemptLeases(AttemptId) const;
   JobId jobOf(AttemptId) const;
   AttemptId current(JobId, std::uint32_t stream, std::uint32_t pos) const;
+  std::uint32_t liveAttempts() const;  // attempts neither dead nor committed
+  std::uint64_t frameCharged(FrameId) const;  // what the core counts a frame as charged (0: no such frame)
+  JobCounts jobCounts(JobId) const;
   // The progress winner's position, if any open stream has a head.
   std::optional<std::pair<JobId, std::uint32_t>> winnerHead() const;
   AttemptId winnerAttempt() const;
@@ -465,6 +493,9 @@ class Core {
     std::uint64_t masterAdmitsUnderEdit = 0, masterSubmitsUnderEdit = 0, editTakeovers = 0, inheritedSubmits = 0,
                   inheritedEstimate = 0, droppedUnits = 0, droppedEstimate = 0, reclaims = 0, masterAdmits = 0,
                   masterSubmits = 0, editAdmits = 0, editSubmits = 0;
+    // The load guard: its pauses, and its breaches (a master admission or submission asked while paused: stay zero).
+    std::uint64_t loadPauses = 0, masterAdmitsPaused = 0, masterSubmitsPaused = 0;
+    std::uint64_t poolFallbacks = 0;  // the pool fallback's firings (point 2's liveness rule)
   };
   const Counters& counters() const { return counters_; }
 
@@ -569,6 +600,7 @@ class Core {
     std::uint64_t liveSince = 0;   // live (a recording or an outstanding submission) since this processed count
     std::uint32_t live = 0;        // recordings live and submissions outstanding now
     std::uint64_t lastLive = 0;    // the processed count when it was last live
+    JobCounts counts;
   };
   struct Range {
     RangeNeed need;
@@ -672,6 +704,10 @@ class Core {
   bool winnerCover(Attempt& w, std::uint64_t need);  // revoke others for `need` bytes; false: nothing independent
   bool residentCover(Attempt& w, std::uint64_t need);  // the same for resident memory
   void coverWinner();  // the winner's outstanding waits, judged again
+  void onLoad(const Event&);
+  FrameId chargedFrame(const Event&) const;
+  bool winnerRoomWait() const;
+  void poolFallback();
   void unwindDisplacedGrowers();  // a growth wait whose attempt is no longer the winner goes cold
   void unwindCold(Attempt& a);
   void kill(Attempt& a, Death d);
@@ -736,6 +772,7 @@ class Core {
   bool flushOut_ = false;  // a drain-only flush is out
   bool reclaimOut_ = false;  // a reclaim is out
   bool reclaimDue_ = false;  // something since the last reclaim may have made idle memory
+  bool loadPaused_ = false;  // the load guard pauses master admission and submission
   // A position's key names its stream by its index in the job (streams_ is every job's streams).
   std::uint64_t pkey(const Attempt& a) const { return positionKey(a.job, streams_[a.stream].index, a.pos); }
   PositionRecord& prec(const Attempt& a) { return posRecords_[pkey(a)]; }

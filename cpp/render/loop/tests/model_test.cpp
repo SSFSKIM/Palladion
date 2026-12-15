@@ -1415,7 +1415,8 @@ TEST(NamedCase, PoolWaitIdleOtherSize) {
     EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
     EXPECT_GT(r.witness.idleWaits, 0u);
     if (!thread) EXPECT_GT(r.witness.reclaims, 0u);
-    if (thread) EXPECT_EQ(r.witness.reclaims, 0u);
+    // With a reclaim thread the core asks for a reclaim only as the pool fallback's evidence, which never fires here.
+    if (thread) EXPECT_EQ(r.witness.poolFallbacks, 0u);
   }
 }
 TEST(Mutant, NoReclaim) { expectRed(poolWaitIdleOtherSize(false), Mutation::NoReclaim, "progress"); }
@@ -1657,6 +1658,107 @@ TEST(Mutant, DisplacedGrowerWaits) {
   WorldConfig w = displacedGrower();
   w.maxStates = 40'000'000;
   expectRed(w, Mutation::DisplacedGrowerWaits, "progress");
+}
+
+// ---- M2, point 2: credit and classes measured ------------------------------------------------------------------
+
+// load-guard (S5): master admission and submission pause while a sampled load is above the ceiling and resume below 0.9
+// of it; an edit goes on under the pause. Load spikes come at any point; the load falls again in every run.
+WorldConfig loadGuard() {
+  WorldConfig w = world("load-guard", 2);
+  w.core.loadCeiling = 3000;
+  w.loadSpikes = 2;
+  w.jobs.push_back(job(1, 2));
+  w.jobs.push_back(editJob(2, 1, 1, true));
+  return w;
+}
+TEST(Credit, LoadGuardPausesMasterWork) {
+  WorldConfig w = loadGuard();
+  const Result r = run(longWorld(w));
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectClosed(r, true);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_GT(r.witness.loadPauses, 0u);
+}
+TEST(Mutant, LoadGuardIgnored) {
+  WorldConfig w = world("load-guard/one-master", 2);
+  w.core.loadCeiling = 3000;
+  w.loadSpikes = 1;
+  w.jobs.push_back(job(1, 1));
+  expectRed(w, Mutation::LoadGuardIgnored, "load");
+}
+
+// pool-lends-larger-chunk (point 2's pool fallback): at its pool's bound the layer lends a master's one-byte frame an
+// idle chunk of four and charges the budget one; an edit of two, arriving at any point, waits on the pool although
+// the core's view has three free. With nothing in flight and a reclaim that freed nothing, the gated master is revoked
+// whatever that view says. Without a reclaim thread and with one.
+WorldConfig poolLendsLargerChunk(bool reclaimThread) {
+  WorldConfig w = world(reclaimThread ? "pool-lends-larger-chunk/reclaim-thread" : "pool-lends-larger-chunk", 4);
+  w.poolChunks = true;
+  w.lendsLargerChunk = true;
+  w.core.reclaimThread = reclaimThread;
+  JobPlan m = job(1, 2, 1, 0, 1);
+  m.positions[0].frame.bytes = 4;
+  w.jobs.push_back(m);
+  w.jobs.push_back(editJob(2, 1, 2, true));
+  return w;
+}
+TEST(Credit, PoolLendsLargerChunk) {
+  for (bool thread : {false, true}) {
+    const Result r = run(poolLendsLargerChunk(thread));
+    ASSERT_TRUE(r.ok) << r.violation;
+    EXPECT_TRUE(r.complete);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+    EXPECT_GT(r.witness.poolFallbacks, 0u);
+  }
+}
+TEST(Mutant, NoPoolFallback) { expectRed(poolLendsLargerChunk(false), Mutation::NoPoolFallback, "progress"); }
+
+// bind-past-part-charges-chunk (the coordinator's ruling on point 2; N2's exactness condition): a frame is charged past
+// its admission's forecast without a growth: a placement past its kind's part (or one fragmentation pushes into a new
+// chunk while the live total still fits the part) takes a new chunk the budget is charged for when it has room, else
+// the bind is refused; and holdReadback tops up a larger lent readback chunk. The core accounts from the re-read charge
+// (Frame::reserved() after the record and at the completion), checked after every read it processes. The budget has
+// room for every such chunk here: a bind past its part with no room is refused and goes cold with nothing learned (the
+// open item that waits on N3's answer on growth per kind; repeated, it ends the job at the retry bound).
+WorldConfig bindPastPart(bool fragmented) {
+  WorldConfig w = world(fragmented ? "bind-past-part-charges-chunk/fragmented" : "bind-past-part-charges-chunk", 6);
+  JobPlan m = job(1, 2);
+  m.positions[0].frame.bindCharge = 1;          // a stream region past its part: one more chunk
+  m.positions[1].frame.holdChunk = 1;           // a readback held from its first segment on
+  m.positions[1].frame.segments = 2;
+  m.positions[1].frame.holdRemainder = 1;       // ... served from a larger lent chunk: the rest topped up
+  if (fragmented) m.positions[1].frame.bindCharge = 1;  // freed ranges fragment: a new chunk though the total fits
+  w.jobs.push_back(m);
+  w.jobs.push_back(editJob(2, 1, 1, true));
+  return w;
+}
+TEST(Credit, BindPastPartChargesChunk) {
+  for (bool fragmented : {false, true}) {
+    WorldConfig w = bindPastPart(fragmented);
+    const Result r = run(longWorld(w));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectClosed(r, true);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+    EXPECT_GT(r.witness.silentCharges, 0u);
+  }
+}
+TEST(Mutant, ForecastCharges) { expectRed(bindPastPart(false), Mutation::ForecastCharges, "charge"); }
+
+// conservative (M2's baseline): one attempt at a time on the device, windows of one, no packs; every head commits in
+// its turn, an edit arriving at any point included.
+TEST(Credit, ConservativeSchedulerOneAttemptAtATime) {
+  WorldConfig w = world("conservative", 2);
+  w.core.conservative = true;
+  w.core.packMax = 2;
+  w.jobs.push_back(job(1, 3));
+  w.jobs.push_back(editJob(2, 1, 1, true));
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_EQ(r.witness.maxLive, 1u);
+  EXPECT_EQ(r.witness.packs, 0u);
 }
 
 // ---- The mutants (S1's list) -------------------------------------------------------------------------------------

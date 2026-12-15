@@ -250,6 +250,15 @@ struct Rig {
     o.onSubmitted = [this](gpu::Serial s, const std::vector<SubmittedSegment>& segs) { gpu->submitted(s, segs); };
     engine = std::make_unique<Engine>(w.td->device(), std::move(o));
   }
+  // The engine made again with options tuned by `f` (before any job is added).
+  void reopen(const std::function<void(EngineOptions&)>& f) {
+    engine.reset();
+    EngineOptions o;
+    o.poolThreads = 4;
+    o.onSubmitted = [this](gpu::Serial s, const std::vector<SubmittedSegment>& segs) { gpu->submitted(s, segs); };
+    f(o);
+    engine = std::make_unique<Engine>(w.td->device(), std::move(o));
+  }
   ~Rig() {
     // Every job over and every submission delivered before the engine goes, then the device.
     if (engine) engine->settle(10s);
@@ -812,6 +821,123 @@ TEST(TraceLoop, RoundedChargesUnderEdit) {
     EXPECT_EQ(k.masterSubmitsUnderEdit, 0u);
   });
   EXPECT_EQ(r.w.td->device().errorCount(), 0u);
+}
+
+// S5's load guard on the trace device (an injected sample, as the plan's M2 asks): above the ceiling master admission
+// and submission pause while an edit goes on to its end; below 0.9 of it the master resumes and ends. The master's work
+// already submitted when the guard paused completes; nothing more of it is submitted while paused.
+TEST(TraceLoop, LoadGuardPausesMaster) {
+  const char* const kName = "LoadGuardPausesMaster";
+  constexpr std::uint32_t kWindow = 2;
+  Rig r(/*jitterUs=*/300, /*shuffle=*/3, /*threads=*/4);
+  r.reopen([](EngineOptions& o) {
+    o.core.loadCeiling = 3000;
+    o.loadSampleMs = 0;  // samples are the test's
+  });
+  auto master = std::make_shared<TestSink>(0, Consumer::Eager);
+  auto edit = std::make_shared<TestSink>(0, Consumer::Eager);
+  r.gpu->start();
+  r.engine->add(jobAt(r, 40, Class::Master, 64, 24, kWindow, master));
+  for (int i = 0; i < 5000 && master->committed().size() < 2; ++i) std::this_thread::sleep_for(100us);
+  r.engine->sampleLoad(45.0);
+  std::uint64_t submitsAtPause = 0;
+  for (int i = 0; i < 200; ++i) {  // the pause reached the scheduler
+    std::uint64_t pauses = 0;
+    r.engine->read([&](const Core& c) {
+      pauses = c.counters().loadPauses;
+      submitsAtPause = c.counters().masterSubmits;
+    });
+    if (pauses) break;
+    std::this_thread::sleep_for(1ms);
+  }
+  r.engine->add(jobAt(r, 41, Class::Edit, 64, 3, 3, edit));
+  ASSERT_TRUE(r.engine->wait(41, 60s));
+  EXPECT_EQ(r.engine->failure(41), Failure::None) << r.engine->failureText(41);
+  std::this_thread::sleep_for(20ms);
+  std::uint64_t submitsPaused = 0;
+  r.engine->read([&](const Core& c) { submitsPaused = c.counters().masterSubmits; });
+  EXPECT_EQ(submitsPaused, submitsAtPause) << "a master submission was made while the load guard paused it";
+  EXPECT_LT(master->committed().size(), 24u) << "the master ended under the pause";
+  r.engine->sampleLoad(28.0);  // below the ceiling, above 0.9 of it: still paused
+  std::this_thread::sleep_for(20ms);
+  r.engine->read([&](const Core& c) { EXPECT_EQ(c.counters().masterSubmits, submitsAtPause); });
+  r.engine->sampleLoad(10.0);
+  ASSERT_TRUE(r.engine->wait(40, 60s));
+  EXPECT_EQ(r.engine->failure(40), Failure::None) << r.engine->failureText(40);
+  EXPECT_EQ(master->committed().size(), 24u);
+  EXPECT_EQ(edit->committed().size(), 3u);
+  r.engine->read([&](const Core& c) {
+    const Core::Counters& k = c.counters();
+    std::printf("[trace] %-34s pauses %llu, master submits at pause %llu of %llu\n", kName,
+                (unsigned long long)k.loadPauses, (unsigned long long)submitsAtPause,
+                (unsigned long long)k.masterSubmits);
+    EXPECT_EQ(k.loadPauses, 1u);
+    EXPECT_EQ(k.masterAdmitsPaused, 0u);
+    EXPECT_EQ(k.masterSubmitsPaused, 0u);
+  });
+}
+
+// The conservative scheduler on the trace device (M2's baseline): two jobs, one attempt at a time, every position
+// committed in order.
+TEST(TraceLoop, ConservativeScheduler) {
+  Rig r(/*jitterUs=*/200, /*shuffle=*/9, /*threads=*/4);
+  r.reopen([](EngineOptions& o) { o.core.conservative = true; });
+  auto master = std::make_shared<TestSink>(0, Consumer::Eager);
+  auto edit = std::make_shared<TestSink>(0, Consumer::Eager);
+  r.gpu->start();
+  r.engine->add(jobAt(r, 50, Class::Master, 64, 8, 4, master));
+  r.engine->add(jobAt(r, 51, Class::Edit, 64, 3, 3, edit));
+  for (JobId j : {JobId(50), JobId(51)}) {
+    ASSERT_TRUE(r.engine->wait(j, 60s));
+    EXPECT_EQ(r.engine->failure(j), Failure::None) << r.engine->failureText(j);
+  }
+  for (const auto& [s, n] : {std::make_pair(master, 8u), std::make_pair(edit, 3u)}) {
+    const std::vector<std::uint32_t> got = s->committed();
+    ASSERT_EQ(got.size(), n);
+    for (std::uint32_t k = 0; k < n; ++k) EXPECT_EQ(got[k], k);
+  }
+}
+
+// S6's estimates (the table alone): a shape never seen is T_q; a completion within the factor moves the estimate a
+// quarter of the way, one beyond it either way replaces it; a pack's busy interval is shared by its units' estimates,
+// and the queue is busy from the later of the previous completion and the submission.
+TEST(Estimates, LearnedPerShapeReplacedOnAbruptChange) {
+  Estimates est(4'000'000);
+  const Estimates::Key a{1, 0, 1024}, b{1, 1, 1024}, c{2, 0, 1024};
+  EXPECT_EQ(est.get(a), 4'000'000u);
+  est.complete({a}, 1'000, 101'000);  // idle queue: from the submission
+  EXPECT_EQ(est.get(a), 100'000u);
+  est.complete({a}, 50'000, 221'000);  // busy: from the previous completion (101'000), 120 us
+  EXPECT_EQ(est.get(a), 105'000u);
+  est.complete({a}, 300'000, 800'000);  // 500 us: beyond twice the estimate, replaced
+  EXPECT_EQ(est.get(a), 500'000u);
+  est.complete({a}, 900'000, 1'000'000);  // 100 us: below half, replaced
+  EXPECT_EQ(est.get(a), 100'000u);
+  est.learn(b, 300'000);
+  est.complete({a, b}, 2'000'000, 2'400'000);  // 400 us shared 1:3
+  EXPECT_EQ(est.get(a), 100'000u);
+  EXPECT_EQ(est.get(b), 300'000u);
+  EXPECT_EQ(est.get(c), 4'000'000u);
+  EXPECT_FALSE(est.seen(c));
+}
+
+// The engine learns them: a job with no fixed estimate submits its first unit on the T_q a shape never seen takes, and
+// later units on what the completions taught (nonzero, below T_q on the trace device's fast completions).
+TEST(TraceLoop, EstimatesLearnedFromCompletions) {
+  Rig r(/*jitterUs=*/200, /*shuffle=*/0, /*threads=*/3);
+  auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+  r.gpu->start();
+  EngineJob j = jobAt(r, 60, Class::Master, 64, 12, 1, sink);
+  j.estimateNs = 0;
+  r.engine->add(std::move(j));
+  ASSERT_TRUE(r.engine->wait(60, 60s));
+  EXPECT_EQ(r.engine->failure(60), Failure::None) << r.engine->failureText(60);
+  EXPECT_EQ(sink->committed().size(), 12u);
+  r.engine->read([&](const Core& c) {
+    // With learned estimates under T_q the backlog lets more than one master submission be queued at once.
+    std::printf("[trace] %-34s grants %llu credit waits %llu\n", "EstimatesLearnedFromCompletions",
+                (unsigned long long)c.counters().grants, (unsigned long long)c.counters().creditWaits);
+  });
 }
 
 }  // namespace

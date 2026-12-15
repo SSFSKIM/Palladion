@@ -34,6 +34,9 @@ const char* name(Mutation m) {
     case Mutation::NoEditDependency: return "no-edit-dependency";
     case Mutation::NoReclaim: return "no-reclaim";
     case Mutation::RetryRoundsHeld: return "retry-rounds-held";
+    case Mutation::LoadGuardIgnored: return "load-guard-ignored";
+    case Mutation::NoPoolFallback: return "no-pool-fallback";
+    case Mutation::ForecastCharges: return "forecast-charges";
     case Mutation::CoverAtAnswerOnly: return "cover-at-answer-only";
     case Mutation::ReclaimForLiveOnly: return "reclaim-for-live-only";
     case Mutation::LentSkipsCredit: return "lent-skips-credit";
@@ -195,6 +198,7 @@ const char* name(Event::Kind k) {
     case Event::Kind::Revoke: return "revoke";
     case Event::Kind::CancelAttempt: return "cancel-attempt";
     case Event::Kind::Reclaimed: return "reclaimed";
+    case Event::Kind::LoadSampled: return "load-sampled";
   }
   return "?";
 }
@@ -317,6 +321,27 @@ std::uint64_t Core::heldBytes() const {
   std::uint64_t b = 0;
   for (const auto& [id, f] : frames_) b += f.bytes;
   return b;
+}
+
+// The frame an event's re-read charge (Event::reserved) is of. The charge only grows while the frame lives, so the
+// core's figure follows it up and never down (a read made before a growth the core already counted lowers nothing).
+FrameId Core::chargedFrame(const Event& e) const {
+  FrameId f = e.frame;
+  const auto frameOf = [&](AttemptId att, std::uint32_t round, std::uint32_t unit) -> FrameId {
+    const Attempt* a = attempt(att);
+    if (!a || round >= a->rounds.size() || unit >= a->rounds[round].units.size()) return 0;
+    return a->rounds[round].units[unit].frame;
+  };
+  if (!f)
+    if (auto pit = pending_.find(e.req); e.req && pit != pending_.end())
+      f = frameOf(pit->second.att, pit->second.round, pit->second.unit);
+  if (!f) f = frameOf(e.att, e.round, e.unit);
+  return f;
+}
+
+std::uint64_t Core::frameCharged(FrameId f) const {
+  auto it = frames_.find(f);
+  return it == frames_.end() ? 0 : it->second.bytes;
 }
 
 std::uint64_t Core::heldBy(const Attempt& a) const {
@@ -554,7 +579,10 @@ void Core::kill(Attempt& a, Death d) {
     }
   }
   a.pinned.clear();
-  if (d == Death::Revoked) ++counters_.revocations;
+  if (d == Death::Revoked) {
+    ++counters_.revocations;
+    ++jobs_.at(a.job).counts.revoked;
+  }
   maybeGone(a);
 }
 
@@ -565,6 +593,9 @@ void Core::dropUnit(Attempt& a, std::uint32_t round, std::uint32_t unit) {
   u.dropped = true;
   ++counters_.droppedUnits;
   counters_.droppedEstimate += u.spec.estimate;
+  JobCounts& jc = jobs_.at(a.job).counts;
+  ++jc.droppedUnits;
+  jc.droppedEstimate += u.spec.estimate;
   Effect e;
   e.kind = Effect::Kind::Drop;
   e.att = a.id;
@@ -810,6 +841,9 @@ void Core::unwindDisplacedGrowers() {
 void Core::step(const Event& e, std::vector<Effect>& out) {
   out_ = &out;
   ++processed_;
+  // The re-read charge's frame, found before the handler (which may retire the request that names it), applied after
+  // it (a granted growth's handler adds the growth the read already includes).
+  const FrameId charged = e.reserved ? chargedFrame(e) : 0;
   // Events after which the frame pool may hold idle memory a reclaim could free, or a refusal is fresh.
   switch (e.kind) {
     case Event::Kind::Admitted:
@@ -858,7 +892,10 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
     case Event::Kind::Revoke: onRevoke(e); break;
     case Event::Kind::CancelAttempt: onCancelAttempt(e); break;
     case Event::Kind::Reclaimed: onReclaimed(e); break;
+    case Event::Kind::LoadSampled: onLoad(e); break;
   }
+  if (charged && config_.mutation != Mutation::ForecastCharges)
+    if (auto it = frames_.find(charged); it != frames_.end()) it->second.bytes = std::max(it->second.bytes, e.reserved);
   pump();
   collect();
   out_ = nullptr;
@@ -1109,7 +1146,10 @@ bool Core::inFlight() const {
 // its frames is in flight (gpu.h, Budget "Release"). While a frame is in flight its completion returns memory and
 // wakes the waiter, whose retry then asks again.
 void Core::maybeReclaim() {
-  if (config_.reclaimThread || reclaimOut_ || !reclaimDue_ || config_.mutation == Mutation::NoReclaim) return;
+  if (reclaimOut_ || !reclaimDue_ || config_.mutation == Mutation::NoReclaim) return;
+  // With a reclaim thread the layer frees idle memory itself; the core asks only for the pool fallback's evidence: its
+  // winner waits for room and nothing is in flight.
+  if (config_.reclaimThread && !winnerRoomWait()) return;
   if (inFlight()) return;
   reclaimOut_ = true;
   reclaimDue_ = false;  // asked again only after something could have made idle memory (or a fresh refusal)
@@ -1126,8 +1166,54 @@ void Core::maybeReclaim() {
 void Core::onReclaimed(const Event& e) {
   if (pending_.erase(e.req) == 0) return;
   reclaimOut_ = false;
+  if (!e.flag) poolFallback();
   // What it freed wakes the waiters (their room events). A wait still unanswered after a reclaim that freed nothing,
   // with nothing in flight, is one the layer answers as it can: the waiter's retry asks again.
+}
+
+bool Core::winnerRoomWait() const {
+  const Attempt* w = attempt(winnerAttempt());
+  if (!w || w->death != Death::None || w->rounds.empty()) return false;
+  for (const Unit& u : w->rounds.back().units)
+    if (u.wait == Unit::Wait::Room) return true;
+  return false;
+}
+
+// The pool fallback (the coordinator's ruling on point 2: a liveness rule, not arithmetic). The layer said "wait" to the
+// winner's admission, nothing is in flight that could wake it (no submission, no release under way) and a reclaim freed
+// nothing: whatever the core's byte view says (it is a forecast; the pool may hold more than the budget was charged,
+// a larger idle chunk lent to a smaller frame), the revocable holders are revoked, the lowest class and the furthest
+// from its head first being all of them. Each firing is counted in the winner's job.
+void Core::poolFallback() {
+  if (config_.mutation == Mutation::NoPoolFallback || config_.mutation == Mutation::CoverAtAnswerOnly ||
+      !winnerRoomWait() || inFlight())
+    return;
+  for (const auto& [id, f] : frames_)
+    if (f.releasing) return;  // a return is under way
+  Attempt* w = attempt(winnerAttempt());
+  std::vector<AttemptId> victims;
+  for (const auto& [id, a] : attempts_)
+    if (id != w->id && revocableAttempt(a) && heldBy(a) > 0) victims.push_back(id);
+  if (victims.empty()) return;
+  ++counters_.poolFallbacks;
+  ++jobs_.at(w->job).counts.poolFallbacks;
+  for (AttemptId id : victims)
+    if (Attempt* a = attempt(id); a && a->death == Death::None) {
+      cause(*a, Cause::Revoked);
+      kill(*a, Death::Revoked);
+    }
+}
+
+// S5's load guard: master admission and submission pause above the ceiling and resume below 0.9 of it (hysteresis, so
+// a load hovering at the line does not toggle the guard at every sample).
+void Core::onLoad(const Event& e) {
+  if (!config_.loadCeiling) return;
+  if (!loadPaused_ && e.value > config_.loadCeiling) {
+    loadPaused_ = true;
+    ++counters_.loadPauses;
+  } else if (loadPaused_ && e.value * 10 < config_.loadCeiling * 9) {
+    loadPaused_ = false;
+  }
 }
 
 void Core::onRoom(const Event& e) {
@@ -2269,6 +2355,7 @@ bool Core::takeRanges(Attempt& a, bool winner) {
               for (const RangeNeed& n : pp.ranges) masterCharge |= n.id == need.id;
         ledger_.editWaiting = editUnsubmitted();
         if (copyCls == Class::Master && config_.mutation == Mutation::MasterSubmitUnderEdit) ledger_.editWaiting = 0;
+        if (copyCls == Class::Master && loadPaused_ && config_.mutation != Mutation::LoadGuardIgnored) break;
         if (!ledger_.fits(copyCls, masterCharge ? need.estimate : 0)) {
           ++counters_.creditWaits;
           if (ledger_.uncarriedDebt() && !flushOut_ && config_.mutation != Mutation::DebtBlocksCarrier) {
@@ -2369,9 +2456,12 @@ bool Core::admitUnits(Attempt& a, bool winner) {
     if (!u.admitted) {
       allRecorded = false;
       if (u.wait != Unit::Wait::None) return changed;
-      // S5: while any edit item is admissible, no master item is admitted.
+      // S5: while any edit item is admissible, no master item is admitted; nor while the load guard pauses master work.
       const bool underEdit = effClass(a) == Class::Master && editAdmissible();
       if (underEdit && config_.mutation != Mutation::MasterAdmitUnderEdit) return changed;
+      const bool paused = effClass(a) == Class::Master && loadPaused_;
+      if (paused && config_.mutation != Mutation::LoadGuardIgnored) return changed;
+      if (paused) ++counters_.masterAdmitsPaused;
       if (!winner) {
         // Head of the line: while an attempt ahead of this one waits for room, it asks for none.
         for (AttemptId id : priority()) {
@@ -2406,6 +2496,9 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       if (u.wait != Unit::Wait::None) return changed;
       const bool underEdit = effClass(a) == Class::Master && editAdmissible();
       if (underEdit && config_.mutation != Mutation::MasterAdmitUnderEdit) return changed;
+      const bool paused = effClass(a) == Class::Master && loadPaused_;
+      if (paused && config_.mutation != Mutation::LoadGuardIgnored) return changed;
+      if (paused) ++counters_.masterAdmitsPaused;
       const std::uint64_t held = heldBytes();
       const std::uint64_t free = config_.frameLimit > held ? config_.frameLimit - held : 0;
       if (!winner && free < u.spec.bytes) {
@@ -2503,14 +2596,15 @@ bool Core::admitUnits(Attempt& a, bool winner) {
 // recorded rounds of other attempts join it.
 bool Core::submitUnits(Attempt& a) {
   Round& r = round(a);
-  if (config_.packMax > 1) {
+  const std::uint32_t packMax = config_.conservative ? 1 : config_.packMax;
+  if (packMax > 1) {
     // A pack forms from attempts recorded together: wait for one that has everything admitted and is only preparing
     // or recording (finite work that waits on nothing), while the pack has room for it.
     for (const auto& [id, o] : attempts_) {
       if (id == a.id || o.death != Death::None || o.phase != Phase::Admitting || o.rounds.empty()) continue;
       bool ready = true;
       for (const Unit& u : o.rounds.back().units) ready &= u.admitted && u.grownOk;
-      if (ready && r.units.size() + o.rounds.back().units.size() <= config_.packMax) return false;
+      if (ready && r.units.size() + o.rounds.back().units.size() <= packMax) return false;
     }
   }
   // What the backlog carries of a round: a master job's estimates, whatever class it is decided at.
@@ -2525,6 +2619,10 @@ bool Core::submitUnits(Attempt& a) {
   // joining its pack does not), no master unit is granted; a master an edit depends on is decided at the edit's class
   // (Inherit), and its work still waits for the backlog's bound (priority is what it inherits, not credit).
   const Class cls = effClass(a);
+  if (cls == Class::Master && loadPaused_) {
+    if (config_.mutation != Mutation::LoadGuardIgnored) return false;  // the load guard: resumed by a lower sample
+    ++counters_.masterSubmitsPaused;
+  }
   if (config_.mutation == Mutation::LentSkipsCredit && cls == Class::Edit) charged = 0;
   ledger_.editWaiting = editUnsubmitted();
   const bool underEdit = cls == Class::Master && ledger_.editWaiting > 0;
@@ -2547,14 +2645,15 @@ bool Core::submitUnits(Attempt& a) {
   }
   std::vector<Attempt*> group{&a};
   std::uint32_t units = std::uint32_t(r.units.size());
-  if (config_.packMax > 1) {
+  if (packMax > 1) {
     for (AttemptId id : priority()) {
-      if (units >= config_.packMax) break;
+      if (units >= packMax) break;
       Attempt* o = attempt(id);
       if (o == &a || o->phase != Phase::Recorded || o->death != Death::None) continue;
       const std::uint64_t oc = chargeOf(*o);
-      if (units + round(*o).units.size() > config_.packMax) continue;
+      if (units + round(*o).units.size() > packMax) continue;
       if (!ledger_.fits(effClass(*o), charged + oc)) continue;
+      if (effClass(*o) == Class::Master && loadPaused_ && config_.mutation != Mutation::LoadGuardIgnored) continue;
       if (effClass(*o) == Class::Master && ledger_.editWaiting > 0) ++counters_.masterSubmitsUnderEdit;
       charged += oc;
       units += std::uint32_t(round(*o).units.size());
@@ -2680,43 +2779,53 @@ bool Core::advance(Attempt& a, bool winner) {
 }
 
 void Core::startAttempts() {
+  // One position: described first, then given an attempt.
+  const auto startAt = [&](JobId jid, std::uint32_t si, std::uint32_t p) {
+    Stream& st = streams_[si];
+    Position& pos = st.positions[p];
+    if (pos.committed || pos.stopped || pos.current) return;
+    if (!pos.described) {
+      if (!pos.describing) {
+        pos.describing = true;
+        Effect d;
+        d.kind = Effect::Kind::Describe;
+        d.job = jid;
+        d.stream = si;
+        d.pos = p;
+        emit(d);
+      }
+      return;
+    }
+    Attempt a;
+    a.id = ++nextAttempt_;
+    a.job = jid;
+    a.stream = si;
+    a.pos = p;
+    a.cls = jobs_.at(jid).spec.cls;
+    bool cold = false;
+    for (const auto& [k, r] : attRecords_)
+      if (r.job == jid && r.stream == st.index && r.pos == p) cold = true;  // a re-admission is cold
+    a.cold = cold || pos.learned > 0;
+    attRecords_[a.id] = AttemptRecord{jid, st.index, p, a.cold, Cause::None};
+    pos.current = a.id;
+    ++counters_.attempts;
+    attempts_[a.id] = std::move(a);
+    guard(attempts_[pos.current], false);
+  };
+  if (config_.conservative) {
+    // The baseline: one attempt at a time on the device, the winner's head, nothing ahead of it described.
+    for (const auto& [id, a] : attempts_)
+      if (a.death == Death::None && a.phase != Phase::Committed) return;
+    if (const auto w = winnerHead()) startAt(streams_[w->first].job, w->first, w->second);
+    return;
+  }
   for (auto& [jid, j] : jobs_) {
     if (j.stopped) continue;
     for (std::uint32_t si : j.streams) {
       Stream& st = streams_[si];
       if (st.finishing || st.finished) continue;
       const std::uint32_t end = std::min<std::uint32_t>(std::uint32_t(st.positions.size()), st.head + j.spec.window);
-      for (std::uint32_t p = st.head; p < end; ++p) {
-        Position& pos = st.positions[p];
-        if (pos.committed || pos.stopped || pos.current) continue;
-        if (!pos.described) {
-          if (!pos.describing) {
-            pos.describing = true;
-            Effect d;
-            d.kind = Effect::Kind::Describe;
-            d.job = jid;
-            d.stream = si;
-            d.pos = p;
-            emit(d);
-          }
-          continue;
-        }
-        Attempt a;
-        a.id = ++nextAttempt_;
-        a.job = jid;
-        a.stream = si;
-        a.pos = p;
-        a.cls = j.spec.cls;
-        bool cold = false;
-        for (const auto& [k, r] : attRecords_)
-          if (r.job == jid && r.stream == st.index && r.pos == p) cold = true;  // a re-admission is cold
-        a.cold = cold || pos.learned > 0;
-        attRecords_[a.id] = AttemptRecord{jid, st.index, p, a.cold, Cause::None};
-        pos.current = a.id;
-        ++counters_.attempts;
-        attempts_[a.id] = std::move(a);
-        guard(attempts_[pos.current], false);
-      }
+      for (std::uint32_t p = st.head; p < end; ++p) startAt(jid, si, p);
     }
   }
 }
@@ -2962,6 +3071,7 @@ void Core::editClaims() {
     }
     for (AttemptId v : victims) {
       ++counters_.editTakeovers;
+      ++jobs_.at(attempt(v)->job).counts.takenOver;
       takeOver(*e, v);
     }
   }
@@ -2991,7 +3101,9 @@ void Core::pump() {
   // it only once its retry gets further), so the reclaim step is asked now (gpu.h, "Release").
   // A waiter counts while the layer keeps it, whether or not its attempt lives: the waiter of a cancelled attempt is
   // answered only by the room it waits for, and nothing is quiescent until it is.
-  if (!config_.reclaimThread) {
+  if (config_.reclaimThread) {
+    if (winnerRoomWait()) maybeReclaim();
+  } else {
     bool waiting = false;
     for (const auto& [id, a] : attempts_)
       for (const Round& r : a.rounds)
@@ -3071,6 +3183,17 @@ AttemptId Core::current(JobId job, std::uint32_t stream, std::uint32_t pos) cons
   auto it = jobs_.find(job);
   if (it == jobs_.end() || stream >= it->second.streams.size()) return 0;
   return streams_[it->second.streams[stream]].positions[pos].current;
+}
+
+JobCounts Core::jobCounts(JobId id) const {
+  auto it = jobs_.find(id);
+  return it == jobs_.end() ? JobCounts{} : it->second.counts;
+}
+
+std::uint32_t Core::liveAttempts() const {
+  std::uint32_t n = 0;
+  for (const auto& [id, a] : attempts_) n += a.death == Death::None && a.phase != Phase::Committed;
+  return n;
 }
 
 bool Core::quiescent() const {
@@ -3212,6 +3335,7 @@ void Core::digest(std::vector<std::uint64_t>& words) const {
   for (const auto& [r, b] : earlyRoom_) h(r);
   h(ledger_.backlog);
   h(ledger_.editWaiting);
+  h(loadPaused_);
   for (const auto& [r, g] : ledger_.grants) {
     h(r);
     h(g.estimate);

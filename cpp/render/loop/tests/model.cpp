@@ -31,6 +31,8 @@ const char* name(Action::Kind k) {
     case Action::Kind::CancelAttempt: return "cancel-attempt";
     case Action::Kind::AddJob: return "add-job";
     case Action::Kind::CancelJob: return "cancel-job";
+    case Action::Kind::LoadHigh: return "load-high";
+    case Action::Kind::LoadCalm: return "load-calm";
   }
   return "?";
 }
@@ -216,6 +218,10 @@ std::vector<Action> World::actions(const Core& core) const {
         break;
       }
   }
+  // The load: a spike is an injection; while the load is high a calmer sample is an ordinary action (the load falls
+  // again in every run, so a paused master is not a final state).
+  if (usedLoadSpikes < cfg.loadSpikes && !loadHigh) v.push_back({Action::Kind::LoadHigh, 0});
+  if (loadHigh) v.push_back({Action::Kind::LoadCalm, 0});
   if (usedJobCancels < cfg.jobCancels) {
     std::uint32_t late = 0;
     for (const JobPlan& jp : cfg.jobs) {
@@ -243,7 +249,8 @@ bool World::final(const Core& core) const {
       case Action::Kind::InjectDone:
       case Action::Kind::Revoke:
       case Action::Kind::CancelAttempt:
-      case Action::Kind::CancelJob: continue;
+      case Action::Kind::CancelJob:
+      case Action::Kind::LoadHigh: continue;
       default: return false;  // a late job yet to arrive is not a final state
     }
   return true;
@@ -251,11 +258,18 @@ bool World::final(const Core& core) const {
 
 // ---- Memory ----------------------------------------------------------------------------------------------------
 
+std::uint64_t World::lentExtra() const {
+  std::uint64_t b = 0;
+  for (const auto& [id, f] : frames)
+    if (f.chunk > f.bytes) b += f.chunk - f.bytes;
+  return b;
+}
+
 void World::finishFrame(FrameId f) {
   auto it = frames.find(f);
   if (it == frames.end() || it->second.finished) return;
   frameUsed -= it->second.bytes;
-  if (cfg.poolChunks) idleChunks.insert(it->second.bytes);  // the pool keeps it for a frame of its size
+  if (cfg.poolChunks) idleChunks.insert(std::max(it->second.bytes, it->second.chunk));  // kept for a frame of its size
   frames.erase(it);
   memoryReturned();
 }
@@ -285,7 +299,7 @@ void World::memoryReturned() {
   for (auto it = roomWaiters.begin(); it != roomWaiters.end();) {
     // Its retry gets further: no growth waits ahead of it, and an idle chunk holds it or the limit has room for a new one.
     const bool further = !growWaiting && (idleChunks.lower_bound(it->second) != idleChunks.end() ||
-                                          frameUsed + idleBytes() + it->second <= cfg.core.frameLimit);
+                                          frameUsed + lentExtra() + idleBytes() + it->second <= cfg.core.frameLimit);
     if (!further) {
       ++it;
       continue;
@@ -364,17 +378,20 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
       if (e.value > cfg.core.frameLimit) {
         a.answer = Answer::Never;
         a.text = "larger than the frame budget could ever hold";
-      } else if (!growWaiting && (reuse || frameUsed + idleBytes() + e.value <= cfg.core.frameLimit)) {
+      } else if (!growWaiting &&
+                 (reuse || frameUsed + lentExtra() + idleBytes() + e.value <= cfg.core.frameLimit)) {
         if (reuse) idleChunks.erase(idle);
         a.answer = Answer::Granted;
         a.frame = ++nextFrame;
-        a.value = charge;
+        const std::uint64_t charged = cfg.lendsLargerChunk ? e.value : charge;
+        a.value = charged;
         Frame f;
         f.att = e.att;
-        f.bytes = charge;
+        f.bytes = charged;
+        f.chunk = charge > charged ? charge : 0;
         f.order = nextFrame;
         frames[a.frame] = f;
-        frameUsed += charge;
+        frameUsed += charged;
       } else {
         if (cfg.poolChunks && !idleChunks.empty() && frameUsed + e.value <= cfg.core.frameLimit) ++witness_.idleWaits;
         a.answer = Answer::Wait;
@@ -884,6 +901,26 @@ void World::execPool(Core& core, const Effect& e) {
         post(d);
         break;
       }
+      if (e.unit < inst.plans.size() && inst.plans[e.unit].bindCharge && !carried) {
+        const std::uint64_t extra = inst.plans[e.unit].bindCharge;
+        if (frameUsed + lentExtra() + idleBytes() + extra > cfg.core.frameLimit) {
+          ++witness_.bindRefusals;  // no room for the new chunk: the slot is refused and the owner grows the frame
+          r.refusal = Refusal::Bind;
+          post(r);
+          Event d;
+          d.kind = Event::Kind::RecordingDone;
+          d.att = e.att;
+          d.unit = e.unit;
+          d.round = e.round;
+          post(d);
+          break;
+        }
+        it->second.bytes += extra;
+        frameUsed += extra;
+        ++witness_.silentCharges;
+      }
+      r.frame = e.frame;
+      r.reserved = it->second.bytes;  // the engine's re-read of Frame::reserved() after the record
       Rec rec;
       rec.att = e.att;
       rec.unit = e.unit;
@@ -893,6 +930,7 @@ void World::execPool(Core& core, const Effect& e) {
       rec.overflow = e.unit < inst.plans.size() && inst.plans[e.unit].overflow;
       rec.demand = e.unit < inst.plans.size() ? inst.plans[e.unit].demand : 0;
       rec.holdChunk = e.unit < inst.plans.size() && !carried ? inst.plans[e.unit].holdChunk : 0;
+      rec.holdRemainder = e.unit < inst.plans.size() && !carried ? inst.plans[e.unit].holdRemainder : 0;
       if (carried && it->second.held) ++witness_.heldRecorded;
       rec.publishes = e.unit < inst.publishes.size() ? inst.publishes[e.unit] : std::nullopt;
       rec.stream = e.stream;
@@ -1268,7 +1306,20 @@ void World::deliver(Core& core) {
       }
       const bool last = sg.segment + 1 == r.segments;
       if (sg.segment == 0 && !last && r.holdChunk && !s.errors)
-        if (auto fit = frames.find(r.frame); fit != frames.end()) fit->second.held = std::max(fit->second.held, r.holdChunk);
+        if (auto fit = frames.find(r.frame); fit != frames.end()) {
+          fit->second.held = std::max(fit->second.held, r.holdChunk);
+          if (r.holdRemainder && !fit->second.toppedUp) {
+            // holdReadback tops up a larger lent readback chunk: the frame's reserved() and its budget both rise.
+            fit->second.toppedUp = true;
+            fit->second.bytes += r.holdRemainder;
+            frameUsed += r.holdRemainder;
+            ++witness_.silentCharges;
+          }
+        }
+      if (auto fit = frames.find(r.frame); fit != frames.end()) {
+        d.frame = r.frame;
+        d.reserved = fit->second.bytes;  // the engine's re-read at the completion
+      }
       if (o == Outcome::Completed && last && r.overflow) {
         d.retry = true;
         d.demand = r.demand;
@@ -1378,6 +1429,14 @@ void World::apply(Core& core, const Action& a) {
       events.pop_front();
       core.step(e, out);
       absorb(out);
+      // The core accounts from the re-read charge: once it has processed a read, it counts the frame at least that much
+      // (while the frame is its; one it already released is no longer counted).
+      if (e.reserved && e.frame && violation.empty()) {
+        const std::uint64_t counted = core.frameCharged(e.frame);
+        if (counted && counted < e.reserved)
+          violation = "charge: the core counts frame " + std::to_string(e.frame) + " at " + std::to_string(counted) +
+                      ", below the " + std::to_string(e.reserved) + " the layer charged";
+      }
       break;
     }
     case Action::Kind::Sched:
@@ -1528,6 +1587,16 @@ void World::apply(Core& core, const Action& a) {
       post(r);
       break;
     }
+    case Action::Kind::LoadHigh:
+    case Action::Kind::LoadCalm: {
+      loadHigh = a.kind == Action::Kind::LoadHigh;
+      if (loadHigh) ++usedLoadSpikes;
+      Event l;
+      l.kind = Event::Kind::LoadSampled;
+      l.value = loadHigh ? cfg.core.loadCeiling + 100 : 0;
+      post(l);
+      break;
+    }
     case Action::Kind::CancelJob: {
       ++usedJobCancels;
       Event c;
@@ -1564,6 +1633,9 @@ void World::apply(Core& core, const Action& a) {
   witness_.inheritedEstimate = std::max(witness_.inheritedEstimate, c.inheritedEstimate);
   witness_.droppedUnits = std::max(witness_.droppedUnits, c.droppedUnits);
   witness_.droppedEstimate = std::max(witness_.droppedEstimate, c.droppedEstimate);
+  witness_.loadPauses = std::max(witness_.loadPauses, c.loadPauses);
+  witness_.poolFallbacks = std::max(witness_.poolFallbacks, c.poolFallbacks);
+  witness_.maxLive = std::max<std::uint64_t>(witness_.maxLive, core.liveAttempts());
   for (const auto& [kg, p] : products)
     if (doneFaulted.count(p.by) && !p.tainted)
       if (auto it = core.claims().find(kg.first); it != core.claims().end() && it->second.gen == kg.second &&
@@ -1581,6 +1653,9 @@ std::string World::check(const Core& core) const {
     return "class: a master asked for admission while an edit item was admissible";
   if (core.counters().masterSubmitsUnderEdit)
     return "class: a master unit was granted while an edit attempt was not yet submitted";
+  // S5's load guard: no master admission or submission asked while it pauses master work.
+  if (core.counters().masterAdmitsPaused || core.counters().masterSubmitsPaused)
+    return "load: master work was admitted or submitted while the load guard paused it";
   // Progress inside a run: every attempt id is new, so a cycle of attempts that makes no progress never revisits a
   // state; it shows here as a position that keeps taking attempts.
   {
@@ -1684,6 +1759,7 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
     w.push_back(e.frame);
     w.push_back(std::uint64_t(e.stream) << 32 | e.pos);
     w.push_back(e.job);  // a cancel names only its job
+    w.push_back(e.reserved);
     w.push_back(e.units.size());
     for (const UnitSpec& u : e.units) w.push_back(u.bytes << 8 ^ u.continues);
     for (Req c : e.copies) w.push_back(c);
@@ -1727,7 +1803,8 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
   }
   w.push_back(0x6666);
   for (const auto& [id, f] : frames)
-    w.insert(w.end(), {id, f.att, f.bytes, std::uint64_t(f.released | f.fragmented << 1), f.liveRecs, f.growReq, f.growBytes, f.held});
+    w.insert(w.end(), {id, f.att, f.bytes, std::uint64_t(f.released | f.fragmented << 1 | f.toppedUp << 2), f.liveRecs,
+                       f.growReq, f.growBytes, f.held, f.chunk});
   w.push_back(nextFrame);
   w.push_back(frameUsed);
   for (std::uint64_t c : idleChunks) w.push_back(c ^ 0x1d1e000000ull);
@@ -1778,7 +1855,8 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
   for (AttemptId a : holdsDiscarded) w.push_back(a ^ 0xee00000000ull);
   for (const auto& [r, s] : markTrusts) w.insert(w.end(), {r, s});
   w.insert(w.end(), {usedSubmissionFaults, usedLateFaults, usedRecordingErrors, usedIdle, usedEarly, usedRevokes,
-                     usedCancels, usedUncommittable, usedDone, doneWindow, usedJobCancels});
+                     usedCancels, usedUncommittable, usedDone, doneWindow, usedJobCancels, usedLoadSpikes,
+                     std::uint64_t(loadHigh)});
   for (const IncidentNote& n : unread) {
     w.insert(w.end(), {0x7777, n.recording, std::uint64_t(n.pendingNext)});
     for (Serial s : n.serials) w.push_back(s);

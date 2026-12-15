@@ -54,6 +54,7 @@
 #include "palladion/graph/preset.h"
 #include "palladion/graph/registry.h"
 #include "palladion/render/loop/core.h"
+#include "palladion/render/loop/estimates.h"
 #include "palladion/render/loop/sink.h"
 
 namespace palladion::render::loop {
@@ -110,7 +111,7 @@ struct EngineJob {
   std::shared_ptr<const graph::Pipelines> pipelines;
   ir::Hash renderEpoch;
   std::vector<std::shared_ptr<Sink>> sinks;  // per stream
-  std::uint64_t estimateNs = 100'000;        // each unit's estimated GPU time until estimates are learned (S6, M2)
+  std::uint64_t estimateNs = 0;  // each unit's estimated GPU time, fixed (a test's); 0: learned per (plan, extent) (S6)
 };
 
 // One submitted segment, as a test playing the GPU needs it (EngineOptions::onSubmitted).
@@ -128,6 +129,10 @@ struct EngineOptions {
   std::uint32_t poolThreads = 3;
   // Nonzero: the pool takes its tasks in an order drawn from this seed (a schedule test's shuffle), not FIFO.
   std::uint64_t shuffleSeed = 0;
+  // S5's load guard: core.loadCeiling (hundredths of the one-minute load) when set, else PALLADION_LOAD_CEILING from the
+  // process's environment (which only tools/env gives the daemon); while one is set, the load is sampled this often on
+  // a thread of the engine's (0: never; a test injects samples with sampleLoad).
+  std::uint32_t loadSampleMs = 1000;
   // Called on the submitting thread after each submission is made (tests only).
   std::function<void(gpu::Serial, const std::vector<SubmittedSegment>&)> onSubmitted;
 };
@@ -143,6 +148,8 @@ class Engine {
 
   void add(EngineJob job);
   void cancel(JobId job);
+  // A load sample, as the sampler takes one (getloadavg's one-minute figure): tests inject them.
+  void sampleLoad(double oneMinute);
   // Blocks until the job finished or failed, at most `bound`; false when the bound passed.
   bool wait(JobId job, std::chrono::milliseconds bound);
   // Blocks until every job added has ended, the core is quiescent (every attempt drained), every counted layer callback
@@ -175,6 +182,10 @@ class Engine {
   void reclaim();  // on the scheduler thread: drops what gone attempts, passed generations and committed positions held
 
   void schedulerLoop();
+  void readCharge(Event& e);
+  void learnTiming(const Event& e);
+  Estimates::Key estimateKey(const graph::Plan& plan, std::uint32_t unit, const graph::Unit& u);
+  std::uint64_t estimateOf(const Estimates::Key& k);
   void poolLoop();
   void streamLoop(StreamRt* s);
   void dispatch(Effect e);
@@ -229,6 +240,19 @@ class Engine {
 
   std::thread scheduler_;
   std::vector<std::thread> pool_;
+  // S6's estimates and the submissions they learn from (any thread that instantiates or submits; the scheduler learns).
+  struct Timing {
+    std::uint64_t submitNs = 0;
+    std::vector<Estimates::Key> units;
+  };
+  std::mutex estM_;
+  Estimates estimates_;
+  std::map<const graph::Plan*, std::uint64_t> planHash_;
+  std::map<gpu::Serial, Timing> timing_;
+  std::thread sampler_;  // the load sampler, while a ceiling is set
+  std::mutex sM_;
+  std::condition_variable sCv_;
+  bool sStop_ = false;
 };
 
 }  // namespace palladion::render::loop

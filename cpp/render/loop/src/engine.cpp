@@ -2,6 +2,7 @@
 #include "palladion/render/loop/engine.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 namespace palladion::render::loop {
@@ -112,6 +113,7 @@ struct Engine::UnitTrack {
   std::shared_ptr<gpu::Recording> rec;
   graph::UnitOutcome out;            // per segment, for the retry
   std::set<gpu::Serial> errorsSent;  // a submission's errors go with its first segment event only
+  Estimates::Key key;                // its shape, for the estimate its completion teaches (S6)
   bool recordedPosted = false;
   std::vector<std::pair<gpu::Serial, Event>> held;  // events made before its Recorded was posted
 };
@@ -253,6 +255,11 @@ Config configFor(gpu::Device& d, Config c) {
   if (!c.frameLimit) c.frameLimit = d.frameBudget().limit();
   if (!c.residentLimit) c.residentLimit = d.residentBudget().limit();
   c.reclaimThread = d.options().reclaimThread;  // without one, the core asks for the reclaim step (gpu.h, "Release")
+  if (!c.loadCeiling)
+    if (const char* v = std::getenv("PALLADION_LOAD_CEILING"); v && *v) {
+      const double x = std::strtod(v, nullptr);
+      if (x > 0) c.loadCeiling = std::uint64_t(x * 100 + 0.5);
+    }
   c.log = true;
   return c;
 }
@@ -278,13 +285,40 @@ Engine::Engine(gpu::Device& device, EngineOptions options)
       core_(configFor(device, options_.core)),
       inbox_(std::make_shared<Inbox>()),
       rng_(options_.shuffleSeed),
-      capacities_(std::make_unique<Capacities>()) {
+      capacities_(std::make_unique<Capacities>()),
+      estimates_(core_.config().tq) {
   inbox_->start = start_;
   scheduler_ = std::thread([this] { schedulerLoop(); });
   for (std::uint32_t i = 0; i < std::max(1u, options_.poolThreads); ++i) pool_.emplace_back([this] { poolLoop(); });
+  if (core_.config().loadCeiling && options_.loadSampleMs)
+    sampler_ = std::thread([this] {
+      std::unique_lock l(sM_);
+      while (!sStop_) {
+        double avg[1] = {0};
+        if (getloadavg(avg, 1) == 1) {
+          l.unlock();
+          sampleLoad(avg[0]);
+          l.lock();
+        }
+        sCv_.wait_for(l, std::chrono::milliseconds(options_.loadSampleMs), [&] { return sStop_; });
+      }
+    });
+}
+
+void Engine::sampleLoad(double oneMinute) {
+  Event e;
+  e.kind = Event::Kind::LoadSampled;
+  e.value = oneMinute <= 0 ? 0 : std::uint64_t(oneMinute * 100 + 0.5);
+  post(e);
 }
 
 Engine::~Engine() {
+  {
+    std::lock_guard l(sM_);
+    sStop_ = true;
+  }
+  sCv_.notify_all();
+  if (sampler_.joinable()) sampler_.join();
   {
     std::lock_guard l(inbox_->m);
     inbox_->closed = true;  // a callback that comes later is dropped
@@ -446,6 +480,60 @@ void Engine::post(Event e) { inbox_->post(std::move(e)); }
 
 // ---- Threads --------------------------------------------------------------------------------------------------------
 
+// The frame's charge read again on the scheduler thread, after what can charge it without a growth (a record whose
+// placement lands past its kind's part, a hold topping up a lent readback chunk) or with one: the core accounts from
+// what the layer charged (Frame::reserved()), never from the admission's forecast.
+Estimates::Key Engine::estimateKey(const graph::Plan& plan, std::uint32_t unit, const graph::Unit& u) {
+  std::lock_guard l(estM_);
+  auto [it, fresh] = planHash_.emplace(&plan, 0);
+  if (fresh) {
+    const ir::Hash h = plan.hash();
+    std::uint64_t v = 0;
+    std::memcpy(&v, &h, std::min(sizeof v, sizeof h));
+    it->second = v;
+  }
+  return Estimates::Key{it->second, unit, frameCharge(u.reservation)};
+}
+
+std::uint64_t Engine::estimateOf(const Estimates::Key& k) {
+  std::lock_guard l(estM_);
+  return estimates_.get(k);
+}
+
+// S6's estimates learn from each submission's final completion (the scheduler thread, in order of completion).
+void Engine::learnTiming(const Event& e) {
+  if (e.kind != Event::Kind::SerialFinal) return;
+  std::lock_guard l(estM_);
+  auto it = timing_.find(e.serial);
+  if (it == timing_.end()) return;
+  if (e.outcome == Outcome::Completed) estimates_.complete(it->second.units, it->second.submitNs, e.ns);
+  timing_.erase(it);
+}
+
+void Engine::readCharge(Event& e) {
+  switch (e.kind) {
+    case Event::Kind::Recorded:
+    case Event::Kind::GrowAnswer:
+    case Event::Kind::GrowDone:
+    case Event::Kind::SegmentDone:
+    case Event::Kind::RecordingDone: break;
+    default: return;
+  }
+  std::shared_ptr<gpu::Frame> f;
+  {
+    std::lock_guard l(eM_);
+    auto at = atts_.find(e.att);
+    if (at == atts_.end()) return;
+    auto fi = at->second->frames.find({e.round, e.unit});
+    if (fi == at->second->frames.end()) return;
+    auto it = frames_.find(fi->second);
+    if (it == frames_.end()) return;
+    f = it->second;
+    e.frame = fi->second;
+  }
+  e.reserved = f->reserved();
+}
+
 void Engine::schedulerLoop() {
   Inbox& in = *inbox_;
   for (;;) {
@@ -460,6 +548,8 @@ void Engine::schedulerLoop() {
       drained = in.q.empty();
       ++in.stepping;
     }
+    readCharge(e);
+    learnTiming(e);
     std::vector<Effect> out;
     {
       std::lock_guard l(coreM_);
@@ -690,6 +780,8 @@ void Engine::execSched(const Effect& e) {
       a.kind = Event::Kind::GrowAnswer;
       a.req = e.req;
       a.att = e.att;
+      a.unit = e.unit;
+      a.round = e.round;
       if (!f) {
         a.answer = Answer::Never;
         post(a);
@@ -700,11 +792,14 @@ void Engine::execSched(const Effect& e) {
       auto ran = std::make_shared<std::atomic<bool>>(false);
       ++inbox_->callbacks;
       const gpu::Grow g =
-          f->grow(gpu::kWholeFrame, e.value, [in = inbox_, ran, req = e.req, att = e.att](bool granted, const std::string&) {
+          f->grow(gpu::kWholeFrame, e.value, [in = inbox_, ran, req = e.req, att = e.att, unit = e.unit,
+                                              round = e.round](bool granted, const std::string&) {
             Event d;
             d.kind = Event::Kind::GrowDone;
             d.req = req;
             d.att = att;
+            d.unit = unit;
+            d.round = round;
             d.flag = granted;
             in->post(d);
             if (!ran->exchange(true)) --in->callbacks;
@@ -1126,7 +1221,7 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
     const graph::Unit& unit = inst->units[u];
     UnitSpec s;
     s.segments = std::uint32_t(unit.graph.segments.size());
-    s.estimate = estimate;
+    s.estimate = estimate ? estimate : estimateOf(estimateKey(*desc->plan, u, unit));
     if (unit.continues) {
       s.continues = std::int32_t(*unit.continues);
       const auto& f = *unit.continues < prevFrames.size() ? prevFrames[*unit.continues] : nullptr;
@@ -1158,6 +1253,8 @@ void Engine::doRecord(const Effect& e) {
   r.kind = Event::Kind::Recorded;
   r.req = e.req;
   r.att = e.att;
+  r.unit = e.unit;
+  r.round = e.round;
   if (dead(e.att)) {
     r.refusal = Refusal::Skipped;
     post(r);
@@ -1178,6 +1275,8 @@ void Engine::doRecord(const Effect& e) {
       keep = a.described;
       t->job = a.job;
       t->pos = a.pos;
+      if (const graph::Plan* plan = a.ctx.plan; plan && inst && e.unit < inst->units.size())
+        t->key = estimateKey(*plan, e.unit, inst->units[e.unit]);
       a.tracks[{e.round, e.unit}] = t;
       a.frames[{e.round, e.unit}] = e.frame;
     }
@@ -1366,6 +1465,12 @@ void Engine::doSubmit(const Effect& e) {
     in->postSerial(serial, f);
     --in->callbacks;
   });
+  {
+    std::lock_guard l(estM_);
+    Timing& tm = timing_[serial];
+    tm.submitNs = now();
+    for (const auto& t : tracks) tm.units.push_back(t->key);
+  }
   s.serial = serial;
   s.value = before;
   s.copies.swap(queuedCopies_);

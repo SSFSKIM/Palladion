@@ -41,6 +41,12 @@ struct UnitPlan {
   // reuse and charged to the frame's reservation until the frame goes, so a carried retry's readback on the same
   // frame is refused at record (uncounted) unless the frame has room beyond it (N2's M3d holdReadback).
   std::uint64_t holdChunk = 0;
+  // The layer's charges past the admission's forecast without a growth (N2's exactness condition): `bindCharge`, a
+  // placement past its kind's part (or one fragmentation pushes into a new chunk while the live total still fits) that
+  // the layer places in a new chunk and charges when the budget has room (else the bind is refused, uncounted);
+  // `holdRemainder`, the rest of a larger lent readback chunk holdReadback charges to the frame and its budget.
+  std::uint64_t bindCharge = 0;
+  std::uint64_t holdRemainder = 0;
 };
 
 struct PositionPlan {
@@ -76,6 +82,7 @@ struct WorldConfig {
   std::uint32_t earlyRooms = 0;        // a room waiter called inside whenRoom (a ticket the layer no longer keeps)
   std::uint32_t revokes = 0;           // external revocations (another stream's winner)
   std::uint32_t cancels = 0;           // attempts discarded and their positions produced again
+  std::uint32_t loadSpikes = 0;        // a load sample above core.loadCeiling (a lower one follows while it is high)
   std::uint32_t jobCancels = 0;        // a client's cancel of a whole job (Engine::cancel), at any point after it arrives
   std::uint32_t uncommittableCopies = 0;  // a Staged::commit() that finds nothing to commit
   // The frame pool (gpu.h, Budget "Release"): a finished frame's chunk stays idle at its size, counted against the
@@ -83,6 +90,10 @@ struct WorldConfig {
   // the reclaim step frees idle chunks: the layer's reclaim thread at once when an admission waits for memory it could
   // free (core.reclaimThread), else Device::reclaim() when the core calls it.
   bool poolChunks = false;
+  // The layer at its pool's bound lends a frame an idle chunk larger than it asked for and charges the budget only what
+  // it asked (reserved() is the request): the pool holds more than the budget, and the core's view of free bytes is
+  // above what the pool can give (the second review's pre-existing finding; point 2's fallback).
+  bool lendsLargerChunk = false;
   bool effectsReadMark = true;         // effects skip a revoked attempt's work (an economy: safety must not need it)
   bool impossibleAllowed = false;      // a job may fail by name as impossible
   bool drainFailAllowed = false;       // a job may fail by name when its consumer never releases
@@ -98,7 +109,7 @@ struct WorldConfig {
 struct Action {
   enum class Kind : std::uint8_t {
     CoreStep, Sched, SchedEarlyRoom, Pool, PoolEnd, Stream, Deliver, Finalize, InjectSubmission, InjectLate,
-    InjectRecording, InjectIdle, InjectDone, ConsumerRelease, Revoke, CancelAttempt, AddJob, CancelJob,
+    InjectRecording, InjectIdle, InjectDone, ConsumerRelease, Revoke, CancelAttempt, AddJob, CancelJob, LoadHigh, LoadCalm,
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -122,7 +133,8 @@ struct Witness {
                 // M2
                 editTakeovers = 0, inheritedSubmits = 0, inheritedEstimate = 0, droppedUnits = 0, droppedEstimate = 0,
                 reclaims = 0, idleWaits = 0, lateJobs = 0, editFirstCommits = 0, masterBehindEdit = 0,
-                editSubmitsWhileMasterRecorded = 0;
+                loadPauses = 0, poolFallbacks = 0, maxLive = 0, silentCharges = 0,
+                editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
 };
@@ -154,6 +166,8 @@ class World {
   struct Frame {
     AttemptId att = 0;
     std::uint64_t bytes = 0;
+    std::uint64_t chunk = 0;  // the pool chunk it holds, when larger than what the budget was charged
+    bool toppedUp = false;    // holdReadback charged the rest of its lent readback chunk
     bool released = false, finished = false, fragmented = false;
     std::uint64_t held = 0;  // a readback chunk held in it
     std::uint32_t liveRecs = 0;
@@ -175,6 +189,7 @@ class World {
     bool overflow = false;
     std::uint64_t demand = 0;
     std::uint64_t holdChunk = 0;
+    std::uint64_t holdRemainder = 0;
     std::int32_t surface = -1;
     std::uint32_t stream = 0;
     bool doneSent = false;
@@ -278,7 +293,8 @@ class World {
   std::set<AttemptId> holdsDiscarded;
   std::vector<std::pair<Req, Serial>> markTrusts;  // onComplete(mark()) waiting: the mark's serial
   std::uint32_t usedSubmissionFaults = 0, usedLateFaults = 0, usedRecordingErrors = 0, usedIdle = 0, usedEarly = 0,
-                usedRevokes = 0, usedCancels = 0, usedUncommittable = 0, usedDone = 0, usedJobCancels = 0;
+                usedRevokes = 0, usedCancels = 0, usedUncommittable = 0, usedDone = 0, usedJobCancels = 0, usedLoadSpikes = 0;
+  bool loadHigh = false;  // the last load sample the world gave was above the ceiling
   bool eagerGuards = true;  // guard writes run with their step when no commit is queued (they commute otherwise)
   std::string violation;  // set by apply for a breach seen at its moment (an effect on a released frame, ...)
   Witness witness_;
@@ -299,6 +315,7 @@ class World {
   void residentReturned();
   bool liveAnything() const;
   std::uint64_t idleBytes() const;
+  std::uint64_t lentExtra() const;  // what lent chunks hold beyond their frames' charges
   void freeIdle();
   bool final_() const { return cfg.core.settlement == Settlement::Final; }
   void fireMarks();
