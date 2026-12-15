@@ -136,7 +136,7 @@ unset PLD_OVERLAY2D_PDL PLD_OVERLAY2D_PDL_SCALES
 
 timed=identity timed_frames=all
 if [[ $harness == sweep ]]; then
-  suite=Overlay2dSweep covering="Overlay2dSweep.Validated" identity="Overlay2dSweep.Timed" timed=timed
+  suite=Overlay2dSweep covering="Overlay2dSweep.CrossingMergesFromItsThirdLayer,Overlay2dSweep.Validated" identity="Overlay2dSweep.Timed" timed=timed
 elif [[ $harness == judge ]]; then
   suite=Overlay2dJudge covering="Overlay2dJudge.Validated" identity="Overlay2dJudge.Timed" timed=timed
 elif [[ $harness == frames ]]; then

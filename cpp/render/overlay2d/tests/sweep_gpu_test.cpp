@@ -179,8 +179,8 @@ std::shared_ptr<const scene::FrameDescription> pattern(const std::string& kind, 
     // (KF = 6, :34), the other two find none and merge (:183-184, the sample-weighted mean). A translucent layer never
     // frees a fragment (a split keeps outM, :180-182) and a merge changes only a colour, so from layer 2 on every
     // fragment a layer cuts merges, and every later layer (rows or columns 1-4, 2-5, 3-6) cuts one: 6 of the 8 layers
-    // merge at n = 8, 30 of 32 at n = 32, each at stripes' command and data-word counts (CrossingMergesFromItsThirdLayer
-    // checks it on the sample pattern).
+    // merge at n = 8, 30 of 32 at n = 32, each at stripes' command and data-word counts
+    // (Overlay2dSweep.CrossingMergesFromItsThirdLayer checks it on the sample pattern).
     const std::uint32_t band = std::max<std::uint32_t>(4, height / 5);
     std::vector<std::shared_ptr<const scene::Path32>> rows(8), cols(8);
     for (std::uint32_t i = 0; i < n; ++i) {
@@ -449,7 +449,7 @@ void sweep(bool timed) {
 
 // The crossing pattern's argument on the standard sample pattern (no device): layers 0-2 split to the six fragments,
 // and every layer from the third merges, at both n the sweep runs.
-TEST(Overlay2dSweepPattern, CrossingMergesFromItsThirdLayer) {
+TEST(Overlay2dSweep, CrossingMergesFromItsThirdLayer) {
   for (std::uint32_t n : {8u, 32u}) {
     const std::vector<Cuts> cuts = crossing_cuts(n);
     std::uint32_t merging = 0, splits = 0;
