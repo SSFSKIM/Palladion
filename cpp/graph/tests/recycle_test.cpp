@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "../check/recycle_cells.h"
 #include "support.h"
 
 namespace palladion::graph {
@@ -19,6 +20,9 @@ namespace {
 
 using namespace test;
 using gpu::DeviceClass;
+using recycle::Cell;
+using recycle::GpuCase;
+using recycle::gpu_subset;
 
 std::string short_hash(const std::string& s) {
   return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}).hex().substr(0, 16);
@@ -906,23 +910,6 @@ TEST(RecycleReservation, Cold4KIsTheStagedLessSevenY10Sets) {
 
 // ---- Byte equality ---------------------------------------------------------------------------------------------
 
-struct Cell {
-  DeviceClass cls;
-  std::uint32_t steps;
-  bool banded;
-  std::uint32_t lists;
-  bool stream;
-  bool accumulate;
-  std::uint64_t dispatch_ns;  // 0: the class's default (none on vulkan_core)
-  bool cut;
-  bool ids = false;  // an ids root on the fold: view 0's ids read at step 0
-  std::string name() const {
-    return std::string(gpu::className(cls)) + " steps " + std::to_string(steps) + (banded ? " banded" : " whole") +
-           " lists " + std::to_string(lists) + " stream_steps " + std::to_string(stream) +
-           (accumulate ? " fold.acc" : " fold") + " dispatch_ns " + std::to_string(dispatch_ns) + (cut ? " cut" : "") + (ids ? " ids" : "");
-  }
-};
-
 /// The frame of the cell declared (recycled) and not (staged), each instantiated, recorded on the trace device and run
 /// on the CPU model. What it proves: on the trace device, structure and order (the recycled group, the last-writer
 /// check, a valid graph that records through the checking list); on the CPU model, the bytes: the output root's words
@@ -1296,29 +1283,10 @@ TEST(RecycleTiming, TimeEachDispatchAndTheLifetimeFillKeepTheGroupAndItsBytes) {
 
 // ---- The real-GPU subset ---------------------------------------------------------------------------------------
 //
-// For the span line, not run here (no GPU program on this host): the cells a GPU executor of this world (or N4's real
-// view and fold) runs recycled against staged, byte for byte. Here they run on the trace device and the CPU model, so
-// the list is checked to hold what the span line needs: 8 steps, banded, a cut view on apple_tile, stream_steps 0 and
-// 1, and an overflow at the first step and at the last.
-struct GpuCase {
-  Cell cell;
-  int overflow;  // the step whose store overflows, or -1
-};
-std::vector<GpuCase> gpu_subset() {
-  using D = DeviceClass;
-  return {
-      {{D::AppleTile, 8, true, 4, false, false, 100'000, true}, -1},   // 8 steps, banded, cut view, stream_steps 0
-      {{D::AppleTile, 8, true, 4, true, false, 100'000, true}, -1},    // the same with stream_steps 1
-      {{D::AppleTile, 8, false, 2, true, true, 8'000'000, false}, -1}, // the accumulating fold, default bound
-      {{D::VulkanCore, 8, true, 4, false, false, 0, false}, -1},       // vulkan_core, banded
-      {{D::VulkanCore, 8, false, 1, true, false, 0, false}, -1},       // vulkan_core, one list, stream_steps 1
-      {{D::AppleTile, 8, true, 2, false, false, 100'000, true}, 0},    // an overflow at the first step
-      {{D::AppleTile, 8, true, 2, true, false, 1'000'000, false}, 7},  // an overflow at the last step
-      {{D::VulkanCore, 8, false, 2, false, false, 0, false}, 0},
-      {{D::VulkanCore, 8, false, 2, true, false, 0, false}, 7},
-  };
-}
-
+// The cells graph-check's recycle arm runs on a GPU, recycled against staged, byte for byte, over real kernels
+// (recycle_cells.h, one list for both). Here they run on the trace device and the CPU model, so the list is checked to
+// hold what the span line needs: 8 steps, banded, a cut view on apple_tile, stream_steps 0 and 1, and an overflow at
+// the first step and at the last.
 TEST(RecycleGpuSubset, TheNamedCellsPassOnTheTraceDeviceAndTheCpuModel) {
   bool banded = false, cut = false, stream[2] = {}, first = false, last = false;
   for (const GpuCase& g : gpu_subset()) {
