@@ -1,7 +1,7 @@
 """Single-binary experiment: does writing a frame cache pay for the next edit?
 
-The timed process never decodes. Collect (including full decoded parity) after
-the last measured job. Only trusted in-tree example scripts can be run here.
+Paired takes defer decoding. A separate single-file probe after all pairs
+includes verification. Only trusted in-tree example scripts can be run here.
 """
 import hashlib
 import json
@@ -36,17 +36,20 @@ def _scripts(name):
     return source, source.replace(old, new)
 
 
-def spec(host, scene, preset):
+def spec(host, scene, preset, *, verified=False):
     case = dict(name=f"{scene}-{preset}", workload=scene, project=scene, split="development",
                 suite="revision", extent=PRESETS[preset], preset=preset, steps=1, endpoint="file",
                 method="wall", sink="hardware", cache="cold-then-revise", budget="engine-default",
                 frames=EDITS[scene][0], rate=[60, 1], input_sha256=evidence.digest(_scripts(scene)))
+    if verified:
+        case["verified_original"] = True
     return dict(host=host, mode="same-executable", arms=["redraw", "write-cache"], cases=[case])
 
 
 def _check_plan(plan):
     case, = plan["spec"]["cases"]
-    original = spec(plan["spec"]["host"], case["workload"], case["preset"])
+    original = spec(plan["spec"]["host"], case["workload"], case["preset"],
+                    verified=case.get("verified_original", False))
     evidence.require(evidence.digest(plan) == evidence.digest(evidence.make_plan(original)),
                      "pilot plan or source changed")
     return case
@@ -122,11 +125,17 @@ def collect(plan, directory, *, validate=False):
                     parity_ref=signature, files=files, revision_work=work)
         rows.append(take)
     if not validate:
+        if case.get("verified_original"):
+            (directory / "checking.json").write_text(json.dumps(dict(arm="redraw", phase="verified-original")))
+            rows[0]["verified_original"] = json.loads((directory/"ready/receipt.json").read_text())
+            # Isolation remains unconfirmed until the operator checks the gate.
+            evidence._direct_encode([r for r in rows if r["arm"] == "redraw"])
         evidence.judge(plan, rows)
     return rows
 
 
-def _take(folder, job, base_env, validate):
+def _take(folder, job, base_env, validate, *, ready=False):
+    evidence.require(not ready or (not validate and job["arm"] == "redraw"), "wrong verification probe")
     # A new daemon and initially empty cache per arm, kept across the two builds.
     with tempfile.TemporaryDirectory(prefix="c11-", dir="/tmp") as tmp:
         rt = Path(tmp) / "rt"
@@ -152,6 +161,11 @@ def _take(folder, job, base_env, validate):
                     if not validate:
                         times[phase] = time.monotonic_ns() - start
                 evidence.require(proc.returncode == 0, f"scene failed at {phase}")
+                if ready:
+                    video = delivery.verify(folder / phase)
+                    verified_ns = time.monotonic_ns() - start
+                    video["keys_sha256"] = evidence.digest([k for k, _ in video.pop("timeline")])
+                    break
         finally:
             if any(rt.glob("palladiond-*.sock")):
                 subprocess.run([str(BIN / "palladion"), "daemon", "stop", "--wait", "30"], check=True,
@@ -159,8 +173,16 @@ def _take(folder, job, base_env, validate):
             logs = list(rt.glob("palladiond-*.sock.log"))
             if len(logs) == 1:
                 shutil.copyfile(logs[0], folder / "daemon.log")
-        identity = delivery.device((folder / "daemon.log").read_text())
+        identity = delivery.device((folder / "daemon.log").read_text(), first_log=(folder/"first.log").read_text())
         evidence.require(identity["validation"] is validate, "wrong validation state")
+        if ready:
+            report = json.loads((folder/"first/report.json").read_text())
+            build, enc = report["jobs"][0], report["jobs"][-1]
+            stages = dict(builder_s=report["builder_seconds"], build_job_s=build["job_seconds"],
+                          build_stages_s=build["stages"], package_write_s=build["write_seconds"],
+                          encode_job_s=enc["job_seconds"], frame_bytes_read_on_cpu=enc["frame_bytes_read_on_cpu"],
+                          host_barriers=enc["host_barriers"])
+            return dict(identity, file_ns=times["first"], verified_ns=verified_ns, video=video, stages=stages)
         return {} if validate else dict(first_ns=times["first"], wall_ns=times["edit"])
 
 
@@ -196,6 +218,15 @@ def run(plan, directory, hold, max_load, *, validate=False):
             times = _take(folder, job, base_env, validate)
             record = dict(job, **header, load=load, before=before, after=executor.marker(host), **times)
             (folder / "take.json").write_text(json.dumps(record) + "\n")
+        if not validate and case.get("verified_original"):
+            folder = directory / "ready"
+            folder.mkdir()
+            load = os.getloadavg()[0]
+            evidence.require(load < max_load, "pilot host busy")
+            before = executor.marker(host)
+            receipt = _take(folder, plan["jobs"][0], base_env, False, ready=True)
+            receipt.update(load=load, before=before, after=executor.marker(host))
+            (folder/"receipt.json").write_text(json.dumps(receipt) + "\n")
         evidence.require(pin == executor.pin(ROOT), "binary or checkout changed")
         (directory / "complete").write_text(header["plan_sha256"] + "\n")
     finally:

@@ -147,7 +147,7 @@ offline. They have no timing job yet.
 
 ```sh
 # Offline only. Use a new path for each experiment.
-b revision-spec mini vertex_form master-1080p > "$SPEC"
+b revision-spec mini vertex_form master-1080p --verified-original > "$SPEC"
 b plan "$SPEC" "$NEW_DIR"
 b report "$NEW_DIR"                 # shows every missing take
 ```
@@ -164,7 +164,7 @@ pin and device. Do not use a worktree-sync hold: the runner refuses it.
 Both jobs stop on errors. The timed job runs under tools/measure. Inspect
 the booking, load, process markers and gate record; process checks cannot
 prove host exclusivity. The measured arm order is rotated and reversed.
-Both jobs check files after the last take. Only compact records leave the
+Both jobs check the paired files after the last take. Only compact records leave the
 host. Raw files and daemon logs live in private temporary directories.
 Report the reason for a rejected sitting; do not silently keep its good rows.
 
@@ -176,6 +176,20 @@ b revision-collect "$TIME/$ROLE/c11-revision-time/artifacts" "$RESULT" \
   --check-summary "$CHECK/summary.json" --quiet-run "$TIMED_RUN_ID"
 b report "$RESULT" --strict
 ```
+
+The timed pilot also makes **one separate original through verification**.
+After all eight two-file takes, launch a ninth fresh private daemon via
+the original script with no frame cache. No later timing can be perturbed
+by the extra decode. `control_counters.direct_encode.verified_original`
+has two monotonic readings from just before Python launch:
+`file_ns` through successful process exit and `verified_ns` through local
+file inspection (sidecar, decode, timestamps, decoded-picture and file
+hashes). Subtract the two for the check's cost. The separate comparison
+of these hashes and keys to the paired original, daemon evidence checks
+and cleanup happen later. This one observation is not a paired speedup
+and enters neither the original nor edit rates. The runner's stage
+seconds are nested diagnostics, not additive components. This is local
+verification of a silent clip, not narration mux, upload or user review.
 
 The proposed first per-merge screen uses `control_counters.direct_encode`:
 the four original files from the redraw arm, with no preceding sheet or
