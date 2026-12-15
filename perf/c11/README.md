@@ -275,6 +275,10 @@ events are invalid evidence.
 
 ## Adding a producer
 
+For the [renderer comparison](reuse.md), use `extra_pairs` in the plan
+for contrasts that do not start with production. Use `bench.py reuse`
+on separate traces, never to time an instrumented path.
+
 `plan SPEC.json DIR` takes a host alias, an ordered list of arms (control
 first), and cases. Use the revision spec above for the fields. Default
 comparison is shuffled lld links, not same-executable. Provide at least 12
