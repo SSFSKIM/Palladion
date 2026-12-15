@@ -94,9 +94,17 @@ Gpu& gpu() {
                      " error(s) while it was created (see palladiond's log); the next job tries again");
     }
     const auto& caps = g.device->caps();
+    const char* level = caps.validation ? "on" : "off";
+    if (caps.backend == rhi::Backend::Metal) {
+      // The Metal flag means BOTH layers. The manifest also names API-only, but
+      // reports off for shader validation alone, which still invalidates a timing.
+      level = "unknown";
+      for (const auto& [name, value] : caps.manifest) {
+        if (name == "validation") level = value == "off" && env_on("MTL_SHADER_VALIDATION") ? "shader" : value.c_str();
+      }
+    }
     std::fprintf(stderr, "palladiond: device: backend=%s adapter=%s driver=%s validation=%s\n",
-                 rhi::backendName(caps.backend), caps.adapter.c_str(), caps.driverVersion.c_str(),
-                 caps.validation ? "on" : "off");
+                 rhi::backendName(caps.backend), caps.adapter.c_str(), caps.driverVersion.c_str(), level);
   }
   return g;
 }
