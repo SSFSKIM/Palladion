@@ -184,12 +184,7 @@ graph::check::CostCalibration synthetic_fit(const std::vector<double>& truth,
       p.empty_median_ps = check::median_of_ns(p.empty_samples_ns);
       points.push_back(std::move(p));
     }
-  check::CalibrationSpec spec;
-  spec.terms = names;
-  spec.dispatches = 2;
-  spec.run_id = "synthetic";
-  spec.device_class = gpu::DeviceClass::AppleTile;
-  return check::calibrate_cost(points, spec);
+  return check::calibrate_cost(points, overlay_calibration_spec("synthetic", gpu::DeviceClass::AppleTile));
 }
 
 // The truth, picoseconds per unit of each column in calibration_terms' order (fixed, unit, commands, data words,

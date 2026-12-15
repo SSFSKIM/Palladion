@@ -371,12 +371,8 @@ void sweep(bool timed) {
     for (const auto& [fit, terms] :
          {std::pair<std::string, std::vector<std::string>>{"row", calibration_terms()},
           {"no-depth", {"fixed", "unit", kCommands, kDataWords}}}) {
-      check::CalibrationSpec spec;
-      spec.terms = terms;
-      spec.dispatches = 2;
-      spec.run_id = run_id();
-      spec.device_class = d->deviceClass();
-      const check::CostCalibration c = check::calibrate_cost(points, spec);
+      const check::CostCalibration c =
+          check::calibrate_cost(points, overlay_calibration_spec(run_id(), d->deviceClass(), terms));
       for (const std::string& l : c.lines) std::printf("calibrate fit=%s %s\n", fit.c_str(), l.c_str());
       std::string intercepts;
       for (const check::BracketReading& b : c.intercepts)

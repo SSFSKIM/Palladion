@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "palladion/graph/check/calibrate.h"
 #include "palladion/graph/exec.h"
 #include "palladion/graph/instance.h"
 #include "palladion/render/overlay2d/cost.h"
@@ -34,6 +35,18 @@ inline const std::vector<std::string>& calibration_terms() {
                                           kDepthThreadDataWords};
   return t;
 }
+/// The overlay's one calibration spec, shared by the sitting (pld-overlay2d-sweep), the plan's synthetic recovery and
+/// any refit of a sitting's points: apple_tile's terms (or `terms`), the resolve's declared two dispatches, the run id.
+inline graph::check::CalibrationSpec overlay_calibration_spec(const std::string& run_id, gpu::DeviceClass device_class,
+                                                              std::vector<std::string> terms = calibration_terms()) {
+  graph::check::CalibrationSpec spec;
+  spec.terms = std::move(terms);
+  spec.dispatches = 2;  // the resolve's Cost::dispatches (cost.cpp, sweep_cost): a chunk across the lists records two
+  spec.run_id = run_id;
+  spec.device_class = device_class;
+  return spec;
+}
+
 /// The counts the fixture Cost names at 0 ps (the terms past "fixed" and "unit"), so a run's columns carry them.
 inline std::vector<std::string> calibration_counts() {
   const auto& t = calibration_terms();
