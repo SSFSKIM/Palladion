@@ -1481,11 +1481,18 @@ class Build {
         if (!a.error.empty()) return a.error;
       }
     }
-    // A root kept by the frame and carried, which nothing here reads, passes through so the frame keeps it.
+    // A product carried into the unit passes through whole when it is a root or a piece of it is slotted here: the unit
+    // keeps every piece, so a later retry finds it carried (carry is per product, carried_in). A reader of some of its
+    // pieces alone (a fold that reads no depth) would otherwise leave the rest unkept, and the product made again on
+    // the next retry. One that nothing here references is not extended.
     if (carry_)
-      for (std::uint32_t q = 0; q < P.products.size(); ++q)
-        if (P.products[q].root && !elided_[q] && carried_in(unit_id, q))
+      for (std::uint32_t q = 0; q < P.products.size(); ++q) {
+        if (elided_[q] || !carried_in(unit_id, q)) continue;
+        bool here = P.products[q].root;
+        for (std::uint32_t k = 0; k < layout_[q].size() && !here; ++k) here = a.product.count({q, k, false}) != 0;
+        if (here)
           for (std::uint32_t k = 0; k < layout_[q].size(); ++k) slot_product(a, q, k);
+      }
     if (!a.error.empty()) return a.error;
 
     // L4's order.

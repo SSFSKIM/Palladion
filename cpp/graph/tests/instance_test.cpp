@@ -6,8 +6,10 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <atomic>
 #include <exception>
+#include <iostream>
 #include <functional>
 #include <map>
 #include <set>
@@ -3918,6 +3920,283 @@ TEST(OutputBytes, AFusedFormIsHandedEachLinksIdsAndRunsAgainWhenOnlyAnEarlierLin
   EXPECT_EQ((*calls)[1].output_bytes, b_link);
   EXPECT_EQ((*calls)[1].links, (std::vector<Bytes>{{{}, {0, 8000}}, b_link}));
   run.release();
+}
+
+
+// ---- Carry through successive retries ------------------------------------------------------------------------------
+
+/// Today's 3D frame over the stand-ins at eight steps, its fold (engine.composite) reading four of each view's five
+/// pieces (all but its depth), as the real fold does; with `ids`, an ids root on the composite, written by the fold's
+/// first step from the first step's view's ids and the overlay's (the opening pick). Each attempt runs on the trace
+/// device, the test writing a judged view's readbacks as an overflow where it is asked to.
+struct Successive {
+  static constexpr std::uint32_t kSteps = 8;
+  static constexpr std::uint32_t kDepth = 3;  // the component of y10.v1 the fold does not read
+  /// An overflow at the view of `step`: its node pool (`store` false) or its store.
+  struct Over {
+    std::uint32_t step;
+    bool store = false;
+  };
+  struct Attempt {
+    std::uint32_t views = 0, shadows = 0;  // view works in the unit, and of them the shadow productions
+    std::string print;
+  };
+
+  static ExecOptions options() {
+    ExecOptions o;
+    o.wrap = [](const std::string& id, Executable& x) {
+      if (id != "standin.composite") return;
+      // As the real fold's (render/regions, composite.cpp): one pass per step into its own accumulator, the picture
+      // written by the last; the first also writes the ids from the first step's elements (the opening pick).
+      x.plan = [](std::span<const NodeShape> s, const PlanContext&) {
+        constexpr gpu::Access R = gpu::Access::Read, W = gpu::Access::Write, RW = gpu::Access::ReadWrite;
+        const NodeShape& n = s[0];
+        const std::uint32_t steps = std::uint32_t(n.inputs[0].size());
+        Fragment f;
+        f.slots = {bytes("uniforms", gpu::Memory::Stream), bytes("runs")};
+        for (std::uint32_t k = 0; k < steps; ++k) {
+          const bool last = k + 1 == steps;
+          std::vector<UseTemplate> uses{use(SlotRef::own(0), R, kC)};
+          for (std::uint32_t c = 0; c < 5; ++c)
+            if (c != kDepth) uses.push_back(use(SlotRef::input(0, std::int32_t(k), c), R, kC));
+          uses.push_back(use(SlotRef::input(1, n.inputs[1].size() == 1 ? 0 : std::int32_t(k)), R, kC));
+          uses.push_back(use(SlotRef::own(1), !k ? W : last ? R : RW, kC));
+          if (last) uses.push_back(use(SlotRef::output(), W, kC));
+          if (!k && n.ids) {
+            uses.push_back(use(SlotRef::input(0, 0, SlotRef::kAll, Port::Ids), R, kC));
+            uses.push_back(use(SlotRef::input(1, 0, SlotRef::kAll, Port::Ids), R, kC));
+            uses.push_back(use(SlotRef::output(Port::Ids), W, kC));
+          }
+          f.passes.push_back(pass("compose." + std::to_string(k), gpu::PassKind::Compute, std::move(uses)));
+        }
+        return f;
+      };
+    };
+    return o;
+  }
+
+  World w{true, DeviceClass::VulkanCore, options()};
+  ResolvedPreset pr;
+  Graph g;
+  Planned p;
+  FixedResolver res{w.td->device(), Answer::Keep};
+  InstanceContext ctx;
+  Runner run{*w.td};
+  std::deque<Instantiated> made;  // every attempt's instance, kept while the runner's recordings name them
+  std::vector<Attempt> attempts;
+  /// Per piece attempt `from` kept of a product asked to be followed (go): its slot's declaration there.
+  std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, gpu::SlotDecl> kept_first;
+  std::string error;
+
+  explicit Successive(bool ids) {
+    pr = w.preset({}, kSteps);
+    g = views(*w.snapshot(), kSteps, {}, {}, ids);
+    p = plan_of(g, pr, w.r);
+    if (p.plan) ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  }
+  ~Successive() { run.release(); }
+
+  std::string kind(const Instance&, const Work& x) const { return p.plan->nodes[x.node].shape.kind; }
+  std::uint32_t step(const Work& x) const { return x.nodes.front()->params[2].u; }
+  /// The view node of a step.
+  std::uint32_t view(std::uint32_t s) const {
+    for (std::uint32_t v = 0; v < p.plan->nodes.size(); ++v)
+      if (p.plan->nodes[v].shape.kind == "engine.view3d" && g.nodes()[p.canonical.graph_node[v]].params[2].u == s) return v;
+    ADD_FAILURE() << "no view at step " << s;
+    return 0;
+  }
+  /// The node of a kind (one such node).
+  std::uint32_t node(const std::string& k) const {
+    for (std::uint32_t v = 0; v < p.plan->nodes.size(); ++v)
+      if (p.plan->nodes[v].shape.kind == k) return v;
+    ADD_FAILURE() << "no " << k;
+    return 0;
+  }
+  /// A unit's slots of a product's pieces (not a shadow's), by (component, part).
+  static std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> pieces(const Unit& u, std::uint32_t q) {
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> out;
+    for (std::uint32_t s = 0; s < u.slots.size(); ++s)
+      if (u.slots[s].role == SlotSite::Role::Product && !u.slots[s].shadow && u.slots[s].index == q)
+        out[{u.slots[s].component, u.slots[s].part}] = s;
+    return out;
+  }
+  /// A unit's print line of the slot labelled `label` exactly, or "".
+  static std::string line_of(const std::string& print, const std::string& label) {
+    std::size_t at = 0;
+    while ((at = print.find(" " + label + " ", at)) != std::string::npos) {
+      const std::size_t b = print.rfind('\n', at) + 1, e = print.find('\n', at);
+      const std::string l = print.substr(b, e - b);
+      if (l.rfind("  slot ", 0) == 0) return l;
+      at = e;
+    }
+    return {};
+  }
+
+  /// Runs the first attempt and a retry after each overflow of `overs` in turn, recording each attempt's views, and of
+  /// attempt `from` (0: the first) the pieces of `mark`'s products it kept.
+  void go(const std::vector<Over>& overs, const std::vector<std::uint32_t>& mark, std::size_t from = 0) {
+    ASSERT_TRUE(p.plan) << p.error;
+    made.push_back(instantiate(ctx));
+    for (std::size_t a = 0;; ++a) {
+      SCOPED_TRACE("attempt " + std::to_string(a + 1));
+      const Instantiated& cur = made.back();
+      ASSERT_TRUE(cur.instance) << cur.error;
+      const Instance& in = *cur.instance;
+      ASSERT_EQ(in.units.size(), 1u) << in.print();
+      const Unit& u = in.units[0];
+      Attempt at;
+      at.print = in.print();
+      for (std::uint32_t x : u.works)
+        if (kind(in, in.works[x]) == "engine.view3d") {
+          ++at.views;
+          at.shadows += in.works[x].shadow;
+        }
+      attempts.push_back(at);
+      const JudgedSegment* hit = nullptr;
+      if (a < overs.size()) {
+        for (const JudgedSegment& j : u.judged)
+          if (kind(in, in.works[j.work]) == "engine.view3d" && step(in.works[j.work]) == overs[a].step) hit = &j;
+        ASSERT_TRUE(hit) << "no judged view at step " << overs[a].step << "\n" << at.print;
+      }
+      run.before = [&, hit, store = a < overs.size() && overs[a].store](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+        if (hit && seg == hit->segment) run.words(rec, hit->readbacks[store ? 1 : 0], over(1024, 4096));
+      };
+      std::vector<UnitOutcome> out = run.run(in, ctx, &error);
+      ASSERT_EQ(out.size(), 1u) << error;
+      if (a == from)
+        for (std::uint32_t q : mark)
+          for (const auto& [piece, sl] : pieces(u, q))
+            if (u.graph.slots[sl].kept) kept_first[{q, piece.first, piece.second}] = u.graph.slots[sl];
+      if (a == overs.size()) {
+        EXPECT_EQ(all_completed(out), "");
+        return;
+      }
+      ASSERT_TRUE(cutoff(out[0])) << "attempt " << a + 1 << " fit";
+      ASSERT_EQ(*cutoff(out[0]), hit->segment);
+      made.push_back(retry(in, out, ctx));
+    }
+  }
+
+  /// Whether attempt `a`'s unit has a slot of product `q` (not a shadow's), and whether every such slot is carried.
+  bool slotted(std::size_t a, std::uint32_t q) const { return !pieces(made[a].instance->units[0], q).empty(); }
+  bool carried_whole(std::size_t a, std::uint32_t q) const {
+    const Unit& u = made[a].instance->units[0];
+    const auto in = pieces(u, q);
+    if (in.empty()) return false;
+    for (const auto& [piece, sl] : in)
+      if (!u.graph.slots[sl].carried) return false;
+    return true;
+  }
+  std::vector<std::uint32_t> views_per_attempt() const {
+    std::vector<std::uint32_t> out;
+    for (const Attempt& a : attempts) out.push_back(a.views);
+    return out;
+  }
+  /// The pieces of `q` attempt `from` kept (the first fit, unless go was told otherwise), as the last attempt holds them. The trace device computes nothing and
+  /// maps no Scratch or texture memory, so what is compared is what makes the bytes the first fit's: each piece is in
+  /// the last attempt carried, at the first attempt's frame key and declaration (kind, size, extent), and no pass of the
+  /// last attempt writes it.
+  void same_bytes(std::uint32_t q) {
+    const Unit& u = made.back().instance->units[0];
+    const auto in = pieces(u, q);
+    std::size_t n = 0;
+    for (const auto& [piece, first] : kept_first) {
+      if (std::get<0>(piece) != q) continue;
+      ++n;
+      auto it = in.find({std::get<1>(piece), std::get<2>(piece)});
+      ASSERT_NE(it, in.end()) << "product " << q << "'s piece " << std::get<1>(piece) << "." << std::get<2>(piece)
+                              << " is not in the last attempt";
+      const gpu::SlotDecl& d = u.graph.slots[it->second];
+      const std::string& label = u.labels.slots[it->second];
+      EXPECT_TRUE(d.carried) << label;
+      EXPECT_EQ(d.key, first.key) << label;
+      EXPECT_EQ(d.kind, first.kind) << label;
+      EXPECT_EQ(d.bytes, first.bytes) << label;
+      EXPECT_TRUE(d.texture == first.texture) << label;
+      for (const gpu::PassDecl& pd : u.graph.passes)
+        for (std::uint32_t k = 0; k < pd.useCount; ++k) {
+          const gpu::UseDecl& use = u.graph.uses[pd.firstUse + k];
+          EXPECT_FALSE(use.slot == it->second && use.access != gpu::Access::Read) << label << " is written again";
+        }
+    }
+    EXPECT_GT(n, 0u) << "product " << q << " was not kept by the attempt followed";
+  }
+};
+
+/// Two overflows of the view at one step, its node pool and then its store: the second retry carries every view before
+/// the step, which the first retry carried, as the first did. The fold reads four of a view's five pieces, so the
+/// first retry's unit holds the depth only by the carry rule (a product carried and referenced is slotted whole).
+TEST(Successive, TwoOverflowsAtOneStepCarryThePrefixBothTimes) {
+  for (std::uint32_t k : {0u, 3u, 7u}) {
+    SCOPED_TRACE("step " + std::to_string(k));
+    Successive s(false);
+    std::vector<std::uint32_t> mark;
+    for (std::uint32_t v = 0; v < k; ++v) mark.push_back(*s.p.plan->nodes[s.view(v)].main);
+    ASSERT_NO_FATAL_FAILURE(s.go({{k, false}, {k, true}}, mark));
+    std::cout << "[ successive ] step " << k << ": views";
+    for (std::uint32_t n : s.views_per_attempt()) std::cout << " " << n;
+    std::cout << "\n";
+    EXPECT_EQ(s.views_per_attempt(), (std::vector<std::uint32_t>{8, 8 - k, 8 - k}));
+    for (std::size_t a = 1; a < s.attempts.size(); ++a) {
+      EXPECT_EQ(s.attempts[a].shadows, 0u);
+      for (std::uint32_t v = 0; v < k; ++v) {
+        const std::string depth = "engine.view3d#" + std::to_string(s.view(v)) + ".y10.v1.depth";
+        const std::string l = Successive::line_of(s.attempts[a].print, depth);
+        EXPECT_NE(l.find(" carried kept "), std::string::npos) << "attempt " << a + 1 << ": '" << l << "'\n" << s.attempts[a].print;
+      }
+    }
+    for (std::uint32_t q : mark) ASSERT_NO_FATAL_FAILURE(s.same_bytes(q));
+  }
+}
+
+/// Two overflows at different steps, i then j > i: the second retry carries the views the first carried and those the
+/// first rendered before j. (An overflow at j < i cannot follow one at i: the first retry renders no view before i.)
+TEST(Successive, TwoOverflowsAtDifferentStepsCarryWhatEachRetryHeld) {
+  for (const auto& [i, j] : std::vector<std::pair<std::uint32_t, std::uint32_t>>{{1, 5}, {3, 4}, {2, 7}}) {
+    SCOPED_TRACE("steps " + std::to_string(i) + " then " + std::to_string(j));
+    Successive s(false);
+    std::vector<std::uint32_t> mark;
+    for (std::uint32_t v = 0; v < i; ++v) mark.push_back(*s.p.plan->nodes[s.view(v)].main);
+    ASSERT_NO_FATAL_FAILURE(s.go({{i, false}, {j, false}}, mark));
+    std::cout << "[ successive ] steps " << i << " then " << j << ": views";
+    for (std::uint32_t n : s.views_per_attempt()) std::cout << " " << n;
+    std::cout << "\n";
+    EXPECT_EQ(s.views_per_attempt(), (std::vector<std::uint32_t>{8, 8 - i, 8 - j}));
+    for (std::uint32_t v = 0; v < j; ++v) {
+      const std::string depth = "engine.view3d#" + std::to_string(s.view(v)) + ".y10.v1.depth";
+      const std::string l = Successive::line_of(s.attempts[2].print, depth);
+      EXPECT_NE(l.find(" carried kept "), std::string::npos) << "view " << v << ": '" << l << "'\n" << s.attempts[2].print;
+      if (v < i) {
+        const std::string l1 = Successive::line_of(s.attempts[1].print, depth);
+        EXPECT_NE(l1.find(" carried kept "), std::string::npos) << "view " << v << ": '" << l1 << "'\n" << s.attempts[1].print;
+      }
+    }
+    for (std::uint32_t q : mark) ASSERT_NO_FATAL_FAILURE(s.same_bytes(q));
+  }
+}
+
+/// The negative control: a product carried into the unit that is neither a root nor read there gets no slot, so the
+/// unit does not keep it. The first retry (overflow at step 3) runs the pick, which reads the first view's ids and the
+/// overlay's, and keeps them; its overflow at step 4 comes after the pick, so the second retry carries the pick, and
+/// nothing in it reads those ids.
+TEST(Successive, ACarriedProductNothingHereReadsIsNotExtended) {
+  Successive s(true);
+  const std::uint32_t composite = s.node("engine.composite"), view0 = s.view(0), overlay = s.node("engine.overlay2d");
+  const std::uint32_t pick = *s.p.plan->nodes[composite].ids;
+  const std::uint32_t ids0 = *s.p.plan->nodes[view0].ids, ids_overlay = *s.p.plan->nodes[overlay].ids;
+  ASSERT_NO_FATAL_FAILURE(s.go({{3, false}, {4, false}}, {}));
+  std::cout << "[ successive ] ids, steps 3, 4: views";
+  for (const auto& a : s.attempts) std::cout << " " << a.views << (a.shadows ? "(" + std::to_string(a.shadows) + " shadow)" : "");
+  std::cout << "\n";
+  const Unit& first = s.made[1].instance->units[0];
+  for (std::uint32_t q : {ids0, ids_overlay}) {
+    ASSERT_TRUE(s.carried_whole(1, q)) << s.attempts[1].print;
+    for (const auto& [piece, sl] : Successive::pieces(first, q)) ASSERT_TRUE(first.graph.slots[sl].kept) << first.labels.slots[sl];
+  }
+  ASSERT_TRUE(s.carried_whole(2, pick)) << s.attempts[2].print;
+  EXPECT_FALSE(s.slotted(2, ids0)) << s.attempts[2].print;
+  EXPECT_FALSE(s.slotted(2, ids_overlay)) << s.attempts[2].print;
+  EXPECT_EQ(s.views_per_attempt(), (std::vector<std::uint32_t>{8, 5, 4}));
 }
 
 }  // namespace
