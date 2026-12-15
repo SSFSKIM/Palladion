@@ -61,3 +61,50 @@ def test_stage_and_edit_a_locked_project_at_native_size(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         revision._take(tmp_path, plan["jobs"][0], {}, True)
     assert len(scripts) == 2
+
+
+def test_seeded_attribution_validates_all_routes_and_distinguishes_actual_io(tmp_path, monkeypatch):
+    plan = evidence.make_plan(revision.spec("mini", "vertex_form", "master-1080p", isolate_cache=True))
+    assert len(plan["jobs"]) == 18
+    assert plan["spec"]["extra_pairs"] == [["seed-read", "write-cache"]]
+    launches = []
+    def launch(cmd, **kwargs):
+        launches.append([arg for arg in cmd if arg in ("--no-cache", "--cache-write")])
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(revision.subprocess, "run", launch)
+    monkeypatch.setattr(revision.delivery, "device", lambda *a, **kw: dict(
+        device="metal test", driver="27", validation=True, validation_level="api+shader"))
+    for job in plan["jobs"][:3]:
+        root = tmp_path/str(job["index"])
+        root.mkdir()
+        (root/"daemon.log").touch()
+        (root/"take.json").write_text(json.dumps(job))
+        revision._take(root, job, {}, True)
+    write = ["--cache-write"]
+    assert launches == [write, ["--no-cache"], write, [], write, write]
+
+    wrong = {}
+    def verify(path, **kwargs):
+        index = int(path.parent.name)
+        first = path.name == "first"
+        reading = first or index != 0
+        hits = 391 if not first and reading else 0
+        timeline = [[str(i if first or i < 391 else i + 522), "cached" if i < hits else "rendered"]
+                    for i in range(522)]
+        video = dict(timeline=timeline, sources={"rendered": 522-hits, "cached": hits},
+                     cache=reading, readbacks=522-hits if first or index == 2 else 0,
+                     package_hash=path.name, decoded_sha256=path.name, preset_key="p", render_epoch="r",
+                     device="metal test", committed=522, drained=True, preset="master-1080p",
+                     rate=[60, 1], sink="hardware", extent=[1920, 1080])
+        return dict(video, **wrong) if not first and index == 1 else video
+
+    monkeypatch.setattr(revision.delivery, "verify", verify)
+    rows = revision.collect(plan, tmp_path, validate=True)
+    assert [r["actual_route"] for r in rows] == ["seed-redraw", "seed-read", "write-cache"]
+    assert [r["revision_work"]["prior_cache_hits"] for r in rows] == [0, 391, 391]
+    for wrong in [dict(readbacks=131), dict(cache=False), dict(cache="off"), dict(timeline=[
+            [str(i if i < 391 else i+522), "rendered" if i == 0 or i >= 391 else "cached"] for i in range(522)],
+            sources={"rendered": 132, "cached": 390})]:
+        with pytest.raises(ValueError):
+            revision.collect(plan, tmp_path, validate=True)

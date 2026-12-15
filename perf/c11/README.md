@@ -158,6 +158,21 @@ Library plans fingerprint the edit and staged inputs including config and
 locks, and group the examples as one project. This starts a new series:
 old plans remain reportable but do not mix with these in a merge screen.
 
+**Separating cache reads from writes.** The default trial changes both.
+For a shot with shared keys and new work (start with vertex_form), use
+`--isolate-cache` on both gate commands and on `revision-spec` instead
+of `--verified-original`. Each take writes its own original to an empty
+cache. On the edit, `seed-redraw` ignores that cache, `seed-read` reads
+without writing, and `write-cache` reads and writes. Validation runs
+all three. Timing rotates and mirrors all three orders (18 two-file
+takes, no uncached original probe). Require both reading arms to hit
+every shared key on first use. An eviction or a zero-overlap case cannot
+answer this question. Compare **edit** times, not the original times:
+the first contrast measures choosing reads over redraw after the same
+seeding work; the extra read-only vs read/write contrast includes any
+within-edit reuse enabled by writes. These are policy effects through
+delivery, not component timings or device bandwidth.
+
 ```sh
 # Offline only. Use a new path for each experiment.
 b revision-spec mini vertex_form master-1080p --verified-original > "$SPEC"
