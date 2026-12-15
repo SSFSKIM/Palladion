@@ -47,6 +47,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -124,7 +125,15 @@ void register_shutter(Registry& r);
 /// How register_runs prices g.run.filter (kinds.cpp states both): Taps, its filter_taps(radius) taps a pixel (the Runs
 /// arm's banded and cut lowerings, the timing arm); Reference, the whole-extent oracle's figure, deliberately below the
 /// kernel's time so the oracle is never cut (test-world only; no production implementation may copy it).
-enum class RunCosts : std::uint8_t { Taps, Reference };
+/// Sweep (the calibration job, graph-cost-calibrate-filter): the Taps form with the lowering's texel count beside it at
+/// 0 ps, so a run's columns hold texels too and the fit can price them; the cut is the Taps form's (test-only: no
+/// production table may hold a zero coefficient).
+enum class RunCosts : std::uint8_t { Taps, Reference, Sweep };
+/// B, the bracket constant recorded by the calibration that made g.run.filter's Cost Calibrated (CostCalibration::
+/// bracket_ns), which judge_runs caps its subtraction at (RunJudgeOptions::calibrated_bracket_ns); it names the same
+/// run id as the Cost's comment in kinds.cpp. None while the Cost is Provisional: the device run of
+/// graph-cost-calibrate-filter (cost_runs.cpp, GraphCost.CalibrateFilter) fills both together.
+inline constexpr std::optional<std::uint64_t> kFilterBracketNs = std::nullopt;
 void register_runs(Registry& r, std::uint64_t texel_ps = 500, RunCosts costs = RunCosts::Taps);
 /// The placeholder estimate every g.* pass that dispatches or draws declares (kinds.cpp): 10 us a dispatch and 0.5 ns a
 /// texel of the work's raster.
