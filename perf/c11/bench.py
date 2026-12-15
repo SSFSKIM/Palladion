@@ -12,7 +12,7 @@ import executor
 import evidence
 import history
 import revision
-from pressure import pressure, transfer
+from pressure import pressure, replication, transfer
 
 DESIGN = Path(__file__).resolve().parents[2] / "docs/doperpowers/specs/2026-12-11-below-package-design.md"
 
@@ -99,6 +99,8 @@ def main():
     paired = commands.add_parser("transfer", help="match accepted 320 and 4K W-3d demands")
     paired.add_argument("forecast", type=Path)
     paired.add_argument("capacity", type=Path)
+    later = commands.add_parser("replication", help="check transfer errors on later W-3d positions")
+    later.add_argument("--policy", type=Path, help="also verify the later counts against the original gate")
     links = commands.add_parser("slice", help="inspect a legacy N1 seed distribution")
     links.add_argument("directory", type=Path)
     links.add_argument("workload")
@@ -156,6 +158,8 @@ def main():
             status = int(args.strict and bool(result["gaps"]))
         elif args.command == "pressure":
             result = pressure(args.directory, args.host)
+        elif args.command == "replication":
+            result = replication(args.policy)
         elif args.command == "transfer":
             result = transfer(args.forecast, args.capacity)
         elif args.command == "slice":

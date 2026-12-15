@@ -69,3 +69,34 @@ def test_measured_movers_are_not_an_area_scaled_pressure_load():
     assert out["pools"]["tail128"]["only_320"] == 69
     assert out["pools"]["tail128"]["total_4k"] == 148
     assert out["pools"]["nodes"]["ratio_of_totals"] == pytest.approx(62.585, abs=.001)
+
+
+def test_transfer_error_does_not_cancel_opposite_misses_or_leak_frames():
+    from perf.c11.pressure import predict
+
+    def pair(frame, low, high):
+        def demand(n):
+            return [[n, 2, 0, 0, 0, 0] for _ in range(8)]
+        return dict(frame=frame, low=demand(low), high=demand(high))
+
+    old = [pair(1, 1, 1), pair(2, 3, 7)]
+    new = [pair(3, 2, 1), pair(4, 2, 7)]
+    out = predict(old, new)
+    p = out["nodes"]
+    assert p["predicted_total"] == p["observed_total"] == 64
+    assert p["absolute_error_over_demand"] == .75
+    assert p["underpredicted_views"] == 8
+    assert out["tail512"]["predicted_total"] is None
+    assert out["tail512"]["absolute_error_over_demand"] is None
+    for malformed in (old, new * 2, [dict(new[0], low=new[0]["low"][:7])]):
+        with pytest.raises(ValueError):
+            predict(old, malformed)
+
+
+def test_repeat_is_a_control_not_an_extra_validation_sample():
+    from perf.c11.pressure import replication
+    report = replication()
+    assert report["paired_views"] == 96
+    assert report["pools"]["tail128"]["total_4k"] == 72
+    assert report["prediction"]["tail128"]["predicted_total"] == pytest.approx(42820 * 148 / 30639)
+    assert report["prediction"]["tail128"]["absolute_error_over_demand"] > 1
