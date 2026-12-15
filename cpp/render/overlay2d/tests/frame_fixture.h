@@ -113,7 +113,7 @@ struct FrameSetup {
     // composite's registry and the description as it is.
     const bool capture = std::none_of(reg->implementations().begin(), reg->implementations().end(),
                                       [](const auto& i) { return i->kind == "engine.view3d"; });
-    auto built = graph::build_today(capture ? *overlay_only(d) : *d, *reg, {std::nullopt, false, ids});
+    auto built = graph::build_today(capture ? *overlay_only(d) : *d, *reg, {{}, false, ids});
     if (!built.graph) {
       error = built.errors.at(0).to_string();
       return;

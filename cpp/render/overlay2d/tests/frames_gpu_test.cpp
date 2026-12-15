@@ -8,7 +8,7 @@
 // - today's FrameRenderer on cpp/rhi (the legacy picture: RGBA8 and the entity buffer), with a preset of the same
 //   settings;
 // - the graph with #402's control (regions::testing::default_contraction: motion.composite compiled with default
-//   contraction) and this node, read through a test-only engine.encode that stores today's code per channel and the
+//   contraction) and this node, read through a test-only engine.out.rgba8 that stores today's code per channel and the
 //   display-linear words (overlay2d_frame_encode.slang);
 // - the graph with the production composite (contraction pinned off), twice.
 // D13b (binding): the control's RGBA8 equals the legacy picture in every channel, and its ids equal the legacy entity
@@ -48,7 +48,7 @@ static_assert(sizeof(EncodePush) == enc::gE::size && offsetof(EncodePush, pixels
               offsetof(EncodePush, height) == enc::gE::offset::height &&
               offsetof(EncodePush, picture) == enc::gE::offset::picture);
 
-/// engine.encode as the harness's fixture: the picture's codes and display-linear words into one Readback product.
+/// engine.out.rgba8 as the harness's fixture: the picture's codes and display-linear words into one Readback product.
 void register_encode(Registry& r) {
   using enum gpu::Access;
   std::string error;
@@ -62,7 +62,7 @@ void register_encode(Registry& r) {
   c.record_bytes = 20;  // a code word per pixel, then four display-linear words per pixel
   require(r.add_form({kEncoded, {c}, "exact"}, &error));
   Implementation i;
-  i.kind = "engine.encode";
+  i.kind = "engine.out.rgba8";
   i.id = "check.overlay2d.encode";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   i.forms = {kEncoded, "", {{regions::kPicture}}};
@@ -162,7 +162,7 @@ struct FrameRun {
     if (!preset) return out;
     data = FrameData::make(*d);
     regions::FrameContext ctx(d, settings, resources, regions::Producers{data, nullptr, nullptr});
-    auto built = build_today(*d, *reg, {SinkKind::Readback, false, true});
+    auto built = build_today(*d, *reg, {{OutputKind::Rgba8}, false, true});
     if (!built.graph) return fail(built.errors.at(0).to_string()), out;
     const Canonical canon = canonical(*built.graph);
     auto lowered = lower(canon.shape, *preset, *reg);
