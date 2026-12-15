@@ -13,6 +13,8 @@ From the repository root:
 tools/env python3 -B -m pytest -q perf/c11
 b() { tools/env python3 perf/c11/bench.py "$@"; }
 b baseline
+b quality "$GATE_RUN" --host mac       # or l4; requires the K9 encode-check job
+b quality-clip "$K4_COMPARISON"         # standalone, aligned pld-compare yuv JSON
 b coverage "$GATE_RUN" --host mac      # or l4; requires the examples job
 b pressure "$GATE_RUN" --host mac
 b transfer "$FORECAST_GATE" "$CAPACITY_GATE"
@@ -70,6 +72,10 @@ This is useful coverage of a warm route, not an integrated render rate.
 Keep the correctness job; use a separate direct-to-encode run to measure
 delivery. Count repeated positions in both timelines, not as fresh draws.
 Neither the mixed 30/60 Hz scene set nor the job clocks supply a studio fps.
+
+A **different** job, [K9 encode-check](../../examples/tools/encode_check.py),
+does render fresh work while encoding. It provides a decoded quality
+record, not an isolated timing. See [quality and delivery](quality.md).
 
 ## One paired revision
 
