@@ -2153,7 +2153,11 @@ class _Working:
         if pos is None:
             self.why[key] = f"the bake does not find {_node_text(node)} among the nodes the scene draws"
             return None
-        reach = self._reach(node, prop)
+        try:
+            reach = self._reach(node, prop)
+        except UpdaterRefused as e:  # a clip of the reach the bake cannot place on the frames: not served
+            self.why[key] = str(e).rstrip(".")
+            return None
         if reach.blocker is not None:
             self.why[key] = f"its value follows {reach.blocker}, which a step is not given as a number"
             return None
