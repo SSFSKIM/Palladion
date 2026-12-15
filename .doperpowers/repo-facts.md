@@ -147,6 +147,14 @@ requirements and never relaxes a plan.
     checkouts of landed or dropped heads, by name. The rule
     against stopping processes or deleting files by a pattern holds here as on every machine
     (`CLAUDE.md`, Traps).
+  - Hosts are booked in slots by the coordinating session: ask it for one before timed or heavy
+    work. A timed block takes a host hold: `tools/on <host> --hold --for 90m --holder <session>
+    --reason '<block>'` (at most 6 h) prints a token, `tools/on <host> --hold-release <token>` ends
+    it and `--hold-status` shows it. While one is live, `tools/on` refuses to sync or run there
+    (exit 77) and `tools/gate` waits for it as for a busy slot, unless `PALLADION_HOST_HOLD=<token>`
+    is in the environment. A hold stops only work that starts after it. A hold file that cannot be
+    read refuses too: `--ignore-unreadable-hold` goes on, `--hold-release --force` clears it, both
+    logged there.
 - `tools/gate sweep <machine|host|all>... [--remove [--fresh]]` lists, per machine, the checkouts
   in `~/c1` that `tools/on` made (they hold `.pld-sync-manifest`) whose worktree is gone, with
   sizes. It is a dry run by default. With `--remove` it deletes them, except:
