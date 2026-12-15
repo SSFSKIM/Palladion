@@ -1055,10 +1055,10 @@ TEST(Mutant, MasterSubmitUnderEdit) {
   expectRed(w, Mutation::MasterSubmitUnderEdit, "class");
 }
 
-// two-streams: one job of two streams (shards), each in order, sharing the device.
+// two-streams: one job of two streams (shards), each in order, sharing the device (a window of one per stream).
 TEST(Classes, TwoStreamsOfOneJob) {
   WorldConfig w = world("two-streams", 2);
-  JobPlan j = job(1, 2);
+  JobPlan j = job(1, 2, 1, 0, 1);
   j.spec.streams.push_back(StreamSpec{2, 0});
   w.jobs.push_back(j);
   const Result r = run(longWorld(w));
@@ -1068,7 +1068,8 @@ TEST(Classes, TwoStreamsOfOneJob) {
 }
 
 // shared-claim-two-classes (the plan's M2 model: two classes, two streams and two jobs sharing a claim): a master job
-// of two streams reading K, and an edit job arriving at any point that reads K too.
+// of two streams reading K, and an edit job reading K too, every instantiation order among the three (the edit's
+// arrival at every point is two-classes/edit-arrives').
 WorldConfig sharedClaimTwoClasses(EditDependency d) {
   WorldConfig w = world(std::string("shared-claim-two-classes/") + name(d), 3);
   w.core.editDependency = d;
@@ -1076,7 +1077,7 @@ WorldConfig sharedClaimTwoClasses(EditDependency d) {
   m.spec.streams.push_back(StreamSpec{1, 0});
   m.positions[0].reads = {kK};
   w.jobs.push_back(m);
-  JobPlan e = editJob(2, 1, 1, true);
+  JobPlan e = editJob(2, 1, 1);
   e.positions[0].reads = {kK};
   w.jobs.push_back(e);
   w.products[kK] = UnitPlan{1, 1, 1};
@@ -1246,11 +1247,130 @@ WorldConfig siblingTwoJobs(std::uint64_t frames) {
   return w;
 }
 
+// The window the guard is for, reached. It needs keep_clean_pack_segments on (off, the producer's overflow rejects its
+// serial and quarantines the sibling, whose generation fails at the verdict, so no sibling stays submitted into the
+// retry round) and three jobs: an older one (its head the first winner, so the head reading both products resolves the
+// retry's new claim while it is not the winner, and reads it), the producer's, and a younger one whose serial, covered
+// by the sibling's trust mark, is still outstanding when the older job's commit makes the reader the winner. The walk:
+// the producer (position 1) claims both and submits first, the older job second, the younger third; serials 1 and 2
+// complete; the older job's commit runs, then the producer's retry (claiming K+1 again), then the reader's instantiation
+// (reading K submitted and K+1 claimed); then the core processes the commit: the reader is the winner, K+1's producer is
+// instantiating (not runnable) and K is submitted.
+WorldConfig siblingThreeJobsKeepClean() {
+  WorldConfig w = world("winner-reads-submitted-sibling/three-jobs/keep-clean", 7);
+  w.core.keepCleanPackSegments = true;
+  w.core.tq = 100;  // credit orders nothing here: the walk orders the submissions
+  w.jobs.push_back(job(3, 1));  // older
+  JobPlan j = job(1, 2);
+  j.positions[0].reads = {kK, kK + 1};
+  j.positions[1].reads = {kK, kK + 1};
+  w.jobs.push_back(j);
+  w.jobs.push_back(job(2, 1));  // younger
+  w.products[kK] = UnitPlan{1, 1, 1};
+  w.products[kK + 1] = UnitPlan{1, 1, 1, true, 2};
+  return w;
+}
+std::optional<std::vector<Action>> toSiblingWindow(const WorldConfig& w) {
+  const Pick pick = [](const World& world, const Core& core, const std::vector<Action>& acts) -> std::size_t {
+    const AttemptId old = core.current(3, 0, 0), wr = core.current(1, 0, 0), p = core.current(1, 0, 1),
+                    young = core.current(2, 0, 0);
+    const auto submittedBy = [&](AttemptId a) {
+      for (const World::Sub& s : world.subs)
+        if (a && s.atts.count(a)) return true;
+      return false;
+    };
+    bool retryOut = false;
+    for (const Effect& e : world.pool) retryOut |= e.kind == Effect::Kind::Retry && e.att == p;
+    const bool oldCommitted = !world.guards.at(3).committed.empty();
+    const bool readerInstantiated = wr && world.insts.count(wr);
+    const auto k1 = core.claims().find(kK + 1);
+    const bool reclaimed = k1 != core.claims().end() && k1->second.gen >= 2;
+    for (std::size_t i = 0; i < acts.size(); ++i) {
+      const Action& a = acts[i];
+      switch (a.kind) {
+        case Action::Kind::CoreStep:
+          if (oldCommitted && !readerInstantiated) continue;  // the commit is processed after the reader resolved
+          return i;
+        case Action::Kind::Sched:
+        case Action::Kind::PoolEnd: return i;
+        case Action::Kind::Pool: {
+          const Effect& e = world.pool[a.index];
+          if (e.kind == Effect::Kind::Instantiate && e.att == wr && !reclaimed) continue;
+          if (e.kind == Effect::Kind::Retry && e.att == p && !oldCommitted) continue;
+          if (e.kind == Effect::Kind::Submit) {
+            const AttemptId by = e.entries.empty() ? 0 : e.entries.front().att;
+            if (by == old && !submittedBy(p)) continue;
+            if (by == young && !submittedBy(old)) continue;
+          }
+          return i;
+        }
+        case Action::Kind::Stream: {
+          const Effect& e = world.streamQ[a.index].front();
+          if (e.kind == Effect::Kind::Commit && e.job == 3 && !retryOut) continue;
+          return i;
+        }
+        case Action::Kind::Deliver:
+        case Action::Kind::Finalize: {
+          const World::Sub* next = nullptr;
+          for (const World::Sub& s : world.subs)
+            if (!s.final) {
+              next = &s;
+              break;
+            }
+          if (next && young && next->atts.count(young)) continue;  // the younger serial stays outstanding
+          return i;
+        }
+        default: continue;
+      }
+    }
+    return acts.size();
+  };
+  const Goal goal = [](const World&, const Core& core) { return core.counters().siblingWaits > 0; };
+  return steer(w, pick, goal);
+}
+TEST(NamedCase, WinnerReadsSubmittedSiblingKeepClean) {
+  WorldConfig w = siblingThreeJobsKeepClean();
+  const std::optional<std::vector<Action>> prefix = toSiblingWindow(w);
+  ASSERT_TRUE(prefix) << "the walk did not reach the sibling window";
+  {
+    // The narrow form: from the window, the first enabled action at each step, to the end.
+    Core core(w.core);
+    World world(w);
+    for (const Action& a : *prefix) world.apply(core, a);
+    EXPECT_GT(core.counters().siblingWaits, 0u);
+    for (int step = 0; step < 600 && !world.final(core); ++step) {
+      const std::vector<Action> acts = world.actions(core);
+      if (acts.empty()) break;
+      world.apply(core, acts.front());
+      ASSERT_EQ(world.check(core), "");
+    }
+    ASSERT_TRUE(world.final(core));
+    EXPECT_EQ(world.checkFinal(core), "");
+  }
+  // From the window, every interleaving to a bound (bounded by design: three jobs do not close in minutes).
+  w.name += "/from-window (bounded by design)";
+  w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 1'000'000);
+  const Result r = explore(w, *prefix);
+  std::printf("[model] %-34s states %8llu transitions %9llu finals %6llu depth %4llu %s (after a walk of %zu)\n",
+              w.name.c_str(), static_cast<unsigned long long>(r.unique), static_cast<unsigned long long>(r.states),
+              static_cast<unsigned long long>(r.finals), static_cast<unsigned long long>(r.maxDepth),
+              r.complete ? "closed" : "BOUNDED", prefix->size());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_GT(r.witness.siblingWaits, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;none;"});
+}
+
+// With keep_clean_pack_segments off (the setting until N2's M3d) the window is unreachable: the producer's overflow
+// rejects its serial and quarantines the sibling, whose generation fails at the verdict. The entry item's two-job world
+// (a younger job holding the trust count) asserts its absence; it does not close in minutes (18.8M states explored to
+// 30M transitions on the MacBook without closing), so it is a bounded run that turns red if the window is reached.
 TEST(NamedCase, WinnerReadsSubmittedSiblingTwoJobs) {
   WorldConfig w = siblingTwoJobs(5);
-  const Result r = run(longWorld(w));
+  w.name += " (bounded by design)";
+  w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 1'000'000);
+  const Result r = run(w);
   ASSERT_TRUE(r.ok) << r.violation;
-  std::printf("  sibling waits %llu\n", static_cast<unsigned long long>(r.witness.siblingWaits));
+  EXPECT_EQ(r.witness.siblingWaits, 0u) << "the window is reached with keep_clean_pack_segments off";
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
 }
 

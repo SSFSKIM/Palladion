@@ -2,6 +2,8 @@
 #include "model.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <sstream>
@@ -1306,10 +1308,14 @@ void World::finalize(Core& core) {
     s.hooks = true;
     if (s.errors) s.outcome = Outcome::Failed;
     s.final = true;
-    // Truth: what it produced is clean only if it ended clean (the layer rolls nothing back).
-    if (s.outcome != Outcome::Completed || s.errors)
-      for (auto& [k, p] : products)
-        if (p.by == s.serial) p.tainted = true;
+    // Truth: what it produced is clean only if it ended clean (the layer rolls nothing back). With
+    // keep_clean_pack_segments, N2's written guarantee: in a packed submission with no counted incident, a recording whose
+    // segment is Completed is final and its products Complete; only the rejected recording's products are not.
+    for (auto& [k, p] : products)
+      if (p.by == s.serial &&
+          (s.errors || p.state != Product::State::Complete ||
+           (s.outcome != Outcome::Completed && !cfg.core.keepCleanPackSegments)))
+        p.tainted = true;
     for (auto& [id, r] : ranges) {
       if (r.carrier != s.serial) continue;
       residentUsed -= r.staging;
@@ -1888,17 +1894,22 @@ std::optional<std::vector<Action>> steer(const WorldConfig& config, const Pick& 
   Core core(config.core);
   World world(config);
   std::vector<Action> trace;
+  const auto lost = [&](const char* why) -> std::optional<std::vector<Action>> {
+    if (std::getenv("PLD_LOOP_STEER_DEBUG"))
+      std::printf("steer: %s\n%s%s", why, world.describe(core).c_str(), replay(config, trace).c_str());
+    return std::nullopt;
+  };
   for (std::uint32_t step = 0; step < maxSteps; ++step) {
     if (goal(world, core)) return trace;
     const std::vector<Action> acts = world.actions(core);
-    if (acts.empty()) return std::nullopt;
+    if (acts.empty()) return lost("no action left");
     const std::size_t i = pick(world, core, acts);
-    if (i >= acts.size()) return std::nullopt;
+    if (i >= acts.size()) return lost("no action the walk takes");
     trace.push_back(acts[i]);
     world.apply(core, acts[i]);
-    if (!world.check(core).empty()) return std::nullopt;
+    if (!world.check(core).empty()) return lost("a check broke");
   }
-  return std::nullopt;
+  return lost("out of steps");
 }
 
 std::string replay(const WorldConfig& config, const std::vector<Action>& trace) {

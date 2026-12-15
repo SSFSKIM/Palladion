@@ -707,25 +707,31 @@ TEST(TraceLoop, PoolWaitIdleOtherSizeKeepsAdmitting) {
   EXPECT_EQ(r.w.td->device().errorCount(), 0u);
 }
 
-// Two classes on the trace device (S5, B17): a master of 16 positions runs; an edit job of 3 positions arrives while
-// it runs. Every position of both commits in order; no master unit was granted while an edit attempt was not yet
-// submitted, and no master admission was asked while an edit item was admissible (both counted by the core).
+// Two classes on the trace device (S5, B17): a master of 32 positions runs on a GPU that takes its time; an edit job of
+// 3 positions arrives once the master has committed two. Every position of both commits in order, the edit's last
+// before the master's last; no master unit was granted while an edit attempt was not yet submitted, and no master
+// admission was asked while an edit item was admissible (both counted by the core).
 TEST(TraceLoop, EditUnderMaster) {
   const char* const kName = "EditUnderMaster";
-  Rig r(/*jitterUs=*/200, /*shuffle=*/5, /*threads=*/4);
+  Rig r(/*jitterUs=*/400, /*shuffle=*/5, /*threads=*/4);
   auto master = std::make_shared<TestSink>(0, Consumer::Eager);
   auto edit = std::make_shared<TestSink>(0, Consumer::Eager);
   r.gpu->start();
-  r.engine->add(jobAt(r, 20, Class::Master, 64, 16, 4, master));
-  for (int i = 0; i < 2000 && master->committed().size() < 3; ++i) std::this_thread::sleep_for(1ms);
+  r.engine->add(jobAt(r, 20, Class::Master, 64, 32, 4, master));
+  for (int i = 0; i < 5000 && master->committed().size() < 2; ++i) std::this_thread::sleep_for(100us);
+  const std::size_t before = master->committed().size();
   r.engine->add(jobAt(r, 21, Class::Edit, 64, 3, 3, edit));
   for (JobId j : {JobId(20), JobId(21)}) {
     ASSERT_TRUE(r.engine->wait(j, 60s));
     EXPECT_EQ(r.engine->failure(j), Failure::None) << r.engine->failureText(j);
   }
-  EXPECT_EQ(master->committed().size(), 16u);
+  EXPECT_LT(before, 32u) << "the master ended before the edit arrived";
+  EXPECT_EQ(master->committed().size(), 32u);
   EXPECT_EQ(edit->committed().size(), 3u);
   r.engine->read([&](const Core& c) {
+    const std::uint64_t editLast = c.positionRecords().at(Core::positionKey(21, 0, 2)).commitNs;
+    const std::uint64_t masterLast = c.positionRecords().at(Core::positionKey(20, 0, 31)).commitNs;
+    EXPECT_LT(editLast, masterLast) << "the edit did not overtake the master";
     const Core::Counters& k = c.counters();
     std::printf("[trace] %-34s master admits %llu submits %llu, edit admits %llu submits %llu, edit takeovers %llu\n",
                 kName, (unsigned long long)k.masterAdmits, (unsigned long long)k.masterSubmits,
