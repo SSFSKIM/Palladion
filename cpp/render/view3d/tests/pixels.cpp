@@ -323,10 +323,14 @@ void register_short_view(Registry& r, U step, ViewStorage storage) {
 // This probe has exactly one extent, device and preset. The capacity
 // table is per arm. The policy consumes completed demand, not the amount
 // reserved or a failed step's partial view. All counts here are records.
-A forecast(A n, A previous, A limit) {
+// Forecast h positions from adjacent completed observations. Let the
+// trend and its cap cover the horizon. Grow the floor that way only on
+// 8-byte tickets, not on nodes or multi-sample edge records.
+A forecast(A n, A previous, A limit, U h = 1, bool ticket = false) {
   if (!n || n >= limit) return n;
   const A rise = previous && previous < n ? n - previous : 0;
-  const A margin = std::max((n + 15) / 16, std::min((n + 3) / 4, 2 * rise));
+  const A floor = ((ticket ? h : 1u) * n + 15) / 16;
+  const A margin = std::max(floor, std::min((h * n + 3) / 4, 2 * h * rise));
   return n + std::min(limit - n, margin);
 }
 
@@ -789,12 +793,12 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     for (U i = 0; i < result.demand.size(); ++i) {
       const A n = result.demand[i];
       const A cap = i ? count : UINT32_MAX / 8 - gpu::kBumpInFlight;
-      A hint = forecast(n, cycle.previous->at(i), cap);
+      A hint = forecast(n, cycle.previous->at(i), cap, cycle.horizon, i >= 2);
       if (i == 3) {
         // Pixels can cross the 32-link threshold abruptly while the
         // combined population changes little. Give only tail128 room
-        // for one such move per 32 pixels from the two adjacent classes.
-        const A spare = (result.demand[2] + result.demand[3] + 31) / 32;
+        // for one move per 32 adjacent-class pixels per position.
+        const A spare = (cycle.horizon * (result.demand[2] + result.demand[3]) + 31) / 32;
         hint = std::max(hint, std::min(cap, n + spare));
       }
       if (hint) next.learn(last.capacities.at(w.capacities.at(i)), hint);
@@ -1057,7 +1061,7 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first) {
   struct Arm {
     std::array<LocalCapacityTable, feedback_lag> pending;
     std::array<A, 6> previous{};  // preceding observation, not preceding ring occupant
-    A cold_retries = 0;
+    A cold_retries = 0, total_charge = 0, peak_initial = 0;
     A attempts = 0, recorded = 0, retried = 0, triangles = 0, peak = 0, first_bytes = 0;
   };
   std::array<Arm, 4> arms;
@@ -1093,6 +1097,8 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first) {
       arm.triangles += actual.work.view_triangles;
       arm.peak = std::max(arm.peak, actual.charge);
       arm.first_bytes += actual.initial_bytes;
+      arm.peak_initial = std::max(arm.peak_initial, actual.initial_bytes);
+      arm.total_charge += actual.charge;
       if (cold) arm.cold_retries += actual.attempts - 1;
       if (trace && (aware || cold)) ASSERT_EQ(actual.attempts, cold ? 2u : 1u);
       std::cout << "forecast frame=" << first + i << " recycle=" << recycle << " aware=" << aware
@@ -1120,6 +1126,7 @@ void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first) {
               << " retries=" << arm.attempts - frames << " overflow_frames=" << arm.retried
               << " views=" << arm.recorded << " needed=" << steps * frames
               << " triangles=" << arm.triangles << " peak_frame_charge=" << arm.peak
+              << " mean_charge=" << arm.total_charge / frames << " peak_initial=" << arm.peak_initial
               << " mean_initial=" << arm.first_bytes / frames << "\n";
   }
 }
