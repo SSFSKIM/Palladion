@@ -14,6 +14,26 @@ def command(*args, expect=0):
     return json.loads(p.stdout) if p.stdout else {}
 
 
+def test_replay_audit_prices_gpu_choice_on_other_take_and_matches_resolution():
+    result = command("replay-audit")
+    choices = result["in_flight"]
+    assert len(choices) == 9
+    assert sum(r["extra_ms"] > 0 for r in choices) == 6
+    assert all(r["wall_choice"] == [3, 3] for r in choices)
+    l4, = (r for r in choices if r["host"] == "palladion-l4" and r["workload"] == "W-3d"
+           and r["width"] == 1920)
+    assert l4["gpu_choice"] == [1, 1]
+    assert l4["extra_ms"] == (34.357 - 29.083) * 60
+    assert l4["wall_ms_1"] == [33.717, 34.357]
+    assert l4["gpu_median_ms_3"] == [28.7867, 28.8911]
+    scaled = result["area_projection"]
+    assert len(scaled) == 9
+    tile, = (r for r in scaled if r["transparency"] == "tile" and r["slots"] == 1 and r["sync"] == "oracle")
+    assert tile["predicted_ms"] == 4 * 74.908
+    assert tile["actual_ms"] == 202.765
+    assert tile["repeat_ms"] == 202.72
+
+
 def test_frozen_directory(tmp_path):
     f = tmp_path / "spec.json"
     f.write_text(json.dumps(spec()))

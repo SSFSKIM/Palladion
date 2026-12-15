@@ -13,6 +13,7 @@ From the repository root:
 tools/env python3 -B -m pytest -q perf/c11
 b() { tools/env python3 perf/c11/bench.py "$@"; }
 b baseline
+b replay-audit                        # predict take 2 from take 1, within host
 b quality "$GATE_RUN" --host mac       # or l4; requires the K9 encode-check job
 b quality-clip "$K4_COMPARISON"         # standalone, aligned pld-compare yuv JSON
 b coverage "$GATE_RUN" --host mac      # or l4; requires the examples job
@@ -27,6 +28,7 @@ b verify-file "$ENCODE_OUTPUT"
   Arrays follow take order (edit medians keep the original take numbers).
   See [the C1 record](../baselines/c1-recomposition/README.md#record) for
   disturbed rows, cache write noise and why those runs cannot rank a new arm.
+- `replay-audit` tests two proxies on those historical runs. See below.
 - `pressure` accepts the four-arm N4 forecast and capacity gate formats.
   It checks the requested range, demand agreement, lag and summary counts.
   The maximum saving in a sliding ten-frame window and the residual
@@ -47,6 +49,48 @@ b verify-file "$ENCODE_OUTPUT"
   a handoff stream or a render-only job. It checks the sidecar and decodes
   the frame sequence, including presentation times and an image digest.
   A delivery comparison still needs its applicable parity control.
+
+## How much can a repeatable measurement mislead?
+
+In the [C1 replay matrix](../tools/w3d/replay.sh), choosing how many frames
+to run in flight by the smaller median GPU time would have picked the slower
+wall time in **six of nine configurations**. Both takes agree on every GPU
+choice, and separately on every wall choice. Repetition alone would not
+have exposed the problem.
+
+Use the first take's GPU choice (one or three frames in flight) and price
+it using the second take's measured wall times on the **same host**. The
+table shows extra elapsed ms for the complete 60-frame pass relative to
+the faster wall choice. Three had lower elapsed time everywhere here.
+
+| Host and transparency | W-3d 1080p | W-3d 4K | f12 1080p |
+|---|---:|---:|---:|
+| mini, A-buffer | 120.06 | 0 | 24.84 |
+| mini, tile | 0 | 270.48 | 0 |
+| palladion-l4, A-buffer | 316.44 | 321.00 | 14.16 |
+
+For example, W-3d at 1080p on the L4: 27.9562 vs 28.7867 ms on the
+GPU favored one, but 34.357 vs 29.083 ms per frame elapsed made that
+choice **18.1% more expensive**. A queue can overlap work even when
+individual frames take longer. Some decisions here are close: three
+of the six misses differ by less than 2% on the first GPU reading.
+This tests a literal minimum, not significance or a policy for deployment.
+
+Resolution is another source of error. For all nine W-3d configurations
+with matched eight-step 1080p and 4K runs (including oracle sync), the
+first 1080p wall time times four **overpredicted** the second 4K wall
+time: by 42–48% on the mini, 14–26% on the L4. Predicting instead with
+the first actual 4K run missed by at most 0.15% and 3.67%, respectively
+(absolute error relative to take 2). This is not a new universal scale
+factor. See also [how pressure changes at 320](resolution.md).
+
+These are retrospective checks on two fixtures, not nine independent
+productions. Both clocks come from [profiled warm replay](../tools/w3d/tools/pld_w3d.cpp):
+the GPU median of 60 complete timestamp pairs versus the elapsed pass
+through the last finish divided by 60. They differ in both boundary and
+aggregation. The fixed run order, profiling overhead, memory cost of
+concurrency and lack of file delivery rule out selecting a production
+default here. Use the intended consumer's clock for that decision.
 
 ## What a merge's examples actually exercised
 
