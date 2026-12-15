@@ -212,6 +212,9 @@ TEST(ExactLp, TheRankRefusesAColumnPastARowsWidth) {
   EXPECT_EQ(why, "row 1 has 0 columns, column 0 is selected");
   EXPECT_EQ(exact_rank({{1}}, {1}, why), 0u);
   EXPECT_EQ(why, "row 0 has 1 columns, column 1 is selected");
+  // The row limit is refused by name even with nothing selected.
+  EXPECT_EQ(exact_rank(std::vector<std::vector<std::int64_t>>(kLpMaxRows + 1), {}, why), 0u);
+  EXPECT_NE(why.find("rows, above the admitted"), std::string::npos) << why;
 }
 
 // The width holds at the admitted extremes: eight columns and every entry and target drawn up to 2^53, sixty-four

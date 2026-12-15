@@ -336,6 +336,13 @@ TEST(CalibrateIo, AFailedWriteLeavesTheArtifactIncomplete) {
   EXPECT_NE(e.find("an earlier write failed"), std::string::npos) << e;
   EXPECT_FALSE(w.close(&e));
   EXPECT_FALSE(read_calibration_artifact(f.path));
+  // The failure was that artifact's: the same writer opened on a new one writes it whole.
+  const TempFile g;
+  ASSERT_TRUE(w.open(g.path, calibrate_filter_specs(kRun, gpu::DeviceClass::AppleTile), &e)) << e;
+  EXPECT_FALSE(w.failed());
+  for (const SweepPoint& p : points) ASSERT_TRUE(w.add(p, &e)) << e;
+  ASSERT_TRUE(w.close(&e)) << e;
+  EXPECT_TRUE(read_calibration_artifact(g.path));
 }
 
 // Every field a point can carry, at values the filter's sweep never shows: a Pass-granularity mixed run, two
