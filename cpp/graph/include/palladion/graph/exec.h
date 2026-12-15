@@ -240,6 +240,14 @@ struct Cost {
   std::uint64_t unit_ps = 0;
   std::vector<std::pair<std::string, std::uint64_t>> counts;  // (work count, picoseconds per unit of it)
   std::uint32_t dispatches = 1;  // the most dispatches one chunk's record call makes, estimated together
+  /// Where the figures come from: a claim of the declaration, which the lowering never reads (it cuts and refuses by
+  /// the figures alone; provenance is in no print, hash or key). Provisional (the default): a conservative figure,
+  /// whose comment says what it was scaled from. A zero coefficient standing for "not measured" is not one: no
+  /// production table may hold it. Calibrated: fitted as an upper envelope from a named timed row on that class, and
+  /// judged with no underestimate by case (f)'s unvalidated form or by a lane's sweep job using the same timing.
+  /// Plan::provisional_costs lists the provisional ones a plan holds.
+  enum class Provenance : std::uint8_t { Provisional, Calibrated };
+  Provenance provenance = Provenance::Provisional;
   bool operator==(const Cost&) const = default;
 };
 

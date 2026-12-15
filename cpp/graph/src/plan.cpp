@@ -724,6 +724,28 @@ void runs(Plan& P, const GraphShape& s, const std::vector<const NodeKind*>& kind
 
 }  // namespace
 
+std::vector<ProvisionalCost> Plan::provisional_costs() const {
+  std::vector<ProvisionalCost> out;
+  // The classes that hold the bound: apple_tile always (dispatch_ns resolves to its default there), any other where
+  // dispatch_ns is set.
+  if (context.device_class != gpu::DeviceClass::AppleTile && context.tuning_value("dispatch_ns") == 0) return out;
+  const auto add = [&out](std::uint32_t node, const std::string& implementation, bool ids, const Fragment& f) {
+    for (std::size_t t = 0; t < f.passes.size(); ++t)
+      if (f.passes[t].cost && f.passes[t].cost->provenance == Cost::Provenance::Provisional)
+        out.push_back({node, implementation, ids, std::uint32_t(t), f.passes[t].name});
+  };
+  for (std::uint32_t v = 0; v < nodes.size(); ++v) {
+    const PlanNode& n = nodes[v];
+    for (std::size_t m = 0; m < n.fragments.size(); ++m) add(v, n.members[m], false, n.fragments[m]);
+    for (std::size_t m = 0; m < n.ids_fragments.size(); ++m) add(v, n.members[m], true, n.ids_fragments[m]);
+  }
+  for (const PlanChain& c : chains) {
+    add(c.nodes.back(), c.id, false, c.fragment);
+    if (c.with_ids) add(c.nodes.back(), c.id, true, c.ids_fragment);
+  }
+  return out;
+}
+
 Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistrySnapshot& reg) {
   // Every refusal of the lowering is a Defect (plan.h, Refusal), with its node where one is known.
   const auto fail = [](std::string m, std::uint32_t node = Refusal::kUnknown) {
