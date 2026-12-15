@@ -27,8 +27,9 @@ typesets.
   generated from GUST's archive pinned in `deps.d/k3.lock`. The third is Noto Serif,
   Debian's faces unmodified (OFL), the face of Manim's Pango text in the owner's render
   image (`fonts/README-NotoSerif.txt`). Every linked face is in one allowlist, `FACES` in
-  `src/world.rs` (GUST or OFL only; no GPL face is linked, ledger rule 028f9cb), and a
-  request draws only from its family and the LaTeX faces (`world::chain`).
+  `src/world.rs` (GUST or OFL only; no GPL face is linked, ledger rule 028f9cb).
+  Equations and text in a LaTeX family are set against a font book of the LaTeX faces
+  alone (`Shared::world`), so linking another face changes none of them.
 - `layout/score_manim.py` — equation layout against Manim's own output (`S2`'s
   second-registration measure), over a drawn sample of the owner's Tex cache read in
   place; `layout/draw_manim.py` rebuilds `S2`'s population and draws `FD15`'s holdout;

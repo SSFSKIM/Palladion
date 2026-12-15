@@ -1140,8 +1140,10 @@ fn noto_serif_is_a_family_of_its_own_four_faces() {
         let got = noto(weight, italic, "Area = 1/2, \u{0436}");
         assert!(got.iter().all(|f| f == face), "{weight} {italic}: {got:?}");
     }
-    // a character it lacks is borrowed from the LaTeX faces (the minus sign from the math face)
-    assert_eq!(noto(400, false, "a\u{2212}b"), ["NotoSerif-Regular", "PalladionMath-Regular", "NotoSerif-Regular"]);
+    // a character it lacks is borrowed from a LaTeX face (the minus sign)
+    let minus = noto(400, false, "a\u{2212}b");
+    assert_eq!((minus[0].as_str(), minus[2].as_str()), ("NotoSerif-Regular", "NotoSerif-Regular"), "{minus:?}");
+    assert!(minus[1].starts_with("Palladion"), "{minus:?}");
     // ... and one no linked face has is still an error
     let b = typeset_batch(&[Request::Text(TextRequest { family: Some("Noto Serif"), ..text_req("a \u{4e2d}") })]);
     assert!(matches!(&b.results[0], Err(e) if e.kind == ErrorKind::Glyph), "{:?}", b.results[0]);
@@ -1203,13 +1205,27 @@ fn noto_serif_lines_are_manims_distance_apart() {
     }
     let ys = baselines("Palladion Text", 400);
     assert!(ys.windows(2).all(|w| (w[0] - w[1] - 0.983).abs() < 1e-4), "{ys:?}");
+    // a line drawn wholly from a face Noto Serif borrows from (a minus sign) is as far below
+    let b = typeset_batch(&[Request::Text(TextRequest { family: Some("Noto Serif"), ..text_req("A\n\u{2212}") })]);
+    let Ok(Output::Content(c)) = &b.results[0] else { panic!("{:?}", b.results[0]) };
+    assert_eq!(c.items.len(), 2);
+    assert!((c.items[0].transform[5] - c.items[1].transform[5] - 0.975).abs() < 1e-4, "{:?}", c.items);
 }
 
 #[test]
 fn the_latex_faces_never_draw_from_noto_serif() {
-    // Palladion Text, \text{} and equations draw only from the two LaTeX faces: a character
-    // only Noto Serif has (Cyrillic) is an error there, as it was before Noto Serif was linked
-    for req in [Request::Text(text_req("\u{0436}")), Request::Math("\\text{\u{0436}}"), Request::Math("\u{0436}")] {
+    // Palladion Text, \text{} and equations are set against a book of the two LaTeX faces
+    // alone, as before Noto Serif was linked: an error stays an error, for a character
+    // only Noto Serif has (Cyrillic), and a cluster whose base the text face has and whose
+    // mark only the math face has (x with a combining overline: Typst's fallback takes a
+    // cluster from one face, picked by its first character)
+    for req in [
+        Request::Text(text_req("\u{0436}")),
+        Request::Math("\\text{\u{0436}}"),
+        Request::Math("\u{0436}"),
+        Request::Text(text_req("x\u{0305}")),
+        Request::Math("\\text{x\u{0305}}"),
+    ] {
         let b = typeset_batch(&[req.clone()]);
         assert!(matches!(&b.results[0], Err(e) if e.kind == ErrorKind::Glyph), "{req:?}: {:?}", b.results[0]);
     }

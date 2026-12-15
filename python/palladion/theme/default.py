@@ -18,9 +18,9 @@ sizes and colours from their constructors (AD12).
 `font` is the family a `Text` (Manim's text set through Pango: `Text`, and the
 `MarkupText` and `Paragraph` that set text the same way) is set in when its own `font`
 is empty. Manim's is whatever the machine's Pango resolves an unnamed family to; the
-owner's videos were rendered where that is Noto Serif (Debian's fonts-noto-core, its
-only serif), so that is the default, and translated scenes set their text as the
-videos do. A project that wants another face states it once,
+owner's videos were rendered where that is Noto Serif (Debian's fonts-noto-core), so
+that is the default, and translated scenes set their text as the videos do. A project
+that wants another face states it once,
 `set_theme(replace(current_theme(), font=...))`, before its texts are built; a text
 given `font=` keeps its own. Equations (`MathTex`, `Tex`) are not Pango's text: they
 keep the LaTeX faces whatever this is, `\text{}` included.

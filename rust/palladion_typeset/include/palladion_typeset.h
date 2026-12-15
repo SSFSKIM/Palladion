@@ -47,12 +47,13 @@
  * cmbxti10, renamed: regular, bold, italic, bold italic), which is the default text
  * family and the face of text inside equations (\text, \textrm, \textbf, \textit and
  * kin), and "Noto Serif" (Noto Serif 2.004, unmodified: regular, bold, italic, bold
- * italic), the face of Manim's Pango text, which a text request names. A character the
- * chosen face lacks is taken from Palladion Math, then Palladion Text, when one has it
- * (Greek small letters in \text{} come from Palladion Math, a minus sign in Noto Serif
- * text too); a character none of them has fails the request with PLD_TS_ERR_GLYPH
- * instead of drawing an empty box. Equations, \text{} and Palladion Text never draw
- * from Noto Serif. The LaTeX faces cover Latin scripts and Greek; Noto Serif covers
+ * italic), the face of Manim's Pango text, which a text request names. Equations,
+ * \text{} and text in a LaTeX family are set against the two LaTeX faces alone, so they
+ * never draw from Noto Serif: a character the chosen face lacks is taken from the other
+ * when that has it (Greek small letters in \text{} come from Palladion Math). Noto Serif
+ * text takes a character it lacks from a LaTeX face (a minus sign). A character no face
+ * the request can draw from has fails the request with PLD_TS_ERR_GLYPH instead of
+ * drawing an empty box. The LaTeX faces cover Latin scripts and Greek; Noto Serif covers
  * Latin, Greek and Cyrillic; no linked face covers CJK.
  * In text in a LaTeX face (a PLD_TS_TEXT request in Palladion Text or Palladion Math,
  * and \text{} and its kin), a character Unicode

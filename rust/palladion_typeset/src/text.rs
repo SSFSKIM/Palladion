@@ -167,16 +167,19 @@ fn document(t: &TextRequest, wrap: Option<f64>) -> Result<(String, Option<Vec<Pi
         None => format!("#box[{body}]"),
     };
     // Pango's text (Manim's `Text`) puts its lines' baselines MANIM_LINE_GAP apart in every
-    // face; Typst puts them the face's cap height plus the leading apart. The LaTeX faces keep
-    // the document's leading.
-    let leading = match world::cap_height(family) {
-        Some(cap) if !world::is_latex_family(family) => format!("#set par(leading: {}em)\n", MANIM_LINE_GAP - cap),
+    // face; Typst puts them a line's top edge plus the leading apart. A face other than the
+    // LaTeX ones states its top edge as its own cap height, so a line drawn wholly from a
+    // face it borrows from is as tall, and the leading that makes the gap. The LaTeX faces
+    // keep the document's.
+    let lines = match world::cap_height(family) {
+        Some(cap) if !world::is_latex_family(family) => {
+            format!("#set text(top-edge: {cap}em)\n#set par(leading: {}em)\n", MANIM_LINE_GAP - cap)
+        }
         _ => String::new(),
     };
     let head = format!(
-        "{}#set smartquote(enabled: false)\n#set text(font: {}, weight: {weight}, style: \"{style}\")\n{leading}",
-        page_setup(),
-        world::font_list(family)
+        "{}#set smartquote(enabled: false)\n#set text(font: \"{family}\", weight: {weight}, style: \"{style}\")\n{lines}",
+        page_setup()
     );
     let at = head.len() + placed.find(&body).expect("the body is placed");
     for p in pieces.iter_mut().flatten() {
@@ -221,7 +224,8 @@ pub(crate) fn typeset(t: &TextRequest) -> Result<Typeset, TsError> {
 /// Typeset text at a wrap width in em (`None`: unwrapped).
 pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, TsError> {
     let (doc, pieces) = document(t, wrap)?;
-    let w = world::shared().world(doc);
+    let family = t.family.filter(|f| !f.is_empty()).unwrap_or(TEXT_FAMILY);
+    let w = world::shared().text_world(family, doc);
     let doc = compile(&w)?;
     let page = &doc.pages()[0].frame;
     let mut first = None;

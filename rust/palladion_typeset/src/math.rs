@@ -21,9 +21,7 @@ pub const MAX_SOURCE_BYTES: usize = 64 * 1024;
 
 pub(crate) fn page_setup() -> String {
     format!(
-        "#set page(width: auto, height: auto, margin: 0pt)\n#set par(leading: 0.3em)\n#set text(font: {}, fallback: false, size: {EM_PT}pt)\n#show math.equation: set text(font: {})\n",
-        world::font_list(TEXT_FAMILY),
-        world::font_list(MATH_FAMILY)
+        "#set page(width: auto, height: auto, margin: 0pt)\n#set par(leading: 0.3em)\n#set text(font: \"{TEXT_FAMILY}\", size: {EM_PT}pt)\n#show math.equation: set text(font: \"{MATH_FAMILY}\")\n"
     )
 }
 
