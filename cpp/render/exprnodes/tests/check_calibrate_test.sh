@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# check.sh's calibrate mode, its own wiring (timed(), the GPU-quiet guard's reads, the artifacts and the refit), run in a
+# stand-in checkout: the real check.sh and gpu_quiet.sh beside stubs of the harness binary, the refit, the package
+# build, run_battery.sh, tools/measure, ioreg, ps and mark.sh. Shows:
+#   - a BEFORE refusal skips CalibrateStampFree and the refit, and fails the run by name;
+#   - an AFTER refusal writes REFUSED, the refit exits 3, and the run fails by name;
+#   - a quiet run runs CalibrateStampFree, then the refit, and exits 0;
+#   - a failed validated cover skips everything after it;
+#   - a measure lock not taken (tools/measure's 75) fails the run by name, never a 75 the gate could read as a skip.
+set -euo pipefail
+src=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+t=$(mktemp -d "${TMPDIR:-/tmp}/pld-n4-check-test.XXXXXX")
+trap 'rm -rf "$t"' EXIT
+fail() { echo "check_calibrate_test: FAIL: $*" >&2; exit 1; }
+root=$t/root
+mkdir -p "$root/cpp/render/exprnodes" "$root/build/release/bin" "$root/build/release/cpp/ir" "$root/cpp/gpu/testkit" \
+  "$root/examples/expr_surface" "$root/tools" "$t/stubs"
+cp "$src/check.sh" "$src/gpu_quiet.sh" "$root/cpp/render/exprnodes/"
+echo "expr_surface examples/expr_surface/scene.py --size 64x36" > "$root/examples/SUPPORTED"
+# Every stub notes its call in $T/calls.
+stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$1"; chmod +x "$1"; }
+stub "$root/build/release/bin/pld-exprnodes-check" '
+if [[ ${1-} == --gtest_list_tests ]]; then
+  printf "Check.\n"; for c in IdentityWithTodaysPrepass AForcedCutGivesTheSameBytes TwoOrdersAndReuseAcrossFrames \
+    EachNegativeControlFailsItsOwnRegionOnly WarmCostPerStructure SweepFitsAnUpperEnvelope CalibrateStampFree; do echo "  $c"; done
+fi'
+stub "$root/build/release/bin/palladiond" ':'
+stub "$root/build/release/cpp/ir/pld-ir" ':'
+stub "$root/build/release/bin/pld-exprnodes-refit" '
+echo "refit $*" >> "$T/calls"
+[[ -e $1/REFUSED ]] && { echo "pld-exprnodes-refit: $1: the sitting is refused" >&2; exit 3; }
+exit 0'
+cat > "$root/examples/expr_surface/scene.py" <<'PY'
+import os, sys
+out = sys.argv[sys.argv.index("--out") + 1]
+os.makedirs(out, exist_ok=True)
+open(os.path.join(out, "scene.pldn"), "w").close()
+PY
+stub "$root/tools/measure" '
+echo "measure" >> "$T/calls"
+[[ -e $T/lock_busy ]] && { echo "lockf: busy" >&2; exit 75; }
+exec "$@"'
+# run_battery.sh: each case of GTEST_FILTER passes, but the cover where $T/cover_fails; CalibrateStampFree writes an
+# artifact, and starts a foreign palladiond (a render begun mid-run) where $T/render_mid_run.
+stub "$root/cpp/gpu/testkit/run_battery.sh" '
+echo "battery ${GTEST_FILTER}" >> "$T/calls"
+echo "== $PALLADION_BATTERY_EXECUTORS"
+for c in ${GTEST_FILTER//:/ }; do
+  if [[ $c == Check.IdentityWithTodaysPrepass && -e $T/cover_fails ]]; then echo "[  FAILED  ] $c (1 ms)"; continue; fi
+  if [[ $c == Check.CalibrateStampFree ]]; then
+    : > "$PLD_EXPRNODES_ARTIFACT_DIR/calibrate-expr-tape.evaluate.txt"
+    [[ -e $T/render_mid_run ]] && echo "900 1 /elsewhere/build/release/bin/palladiond" >> "$T/procs"
+  fi
+  echo "[       OK ] $c (1 ms)"
+done
+echo "[==========] 1 tests ran. (1 ms total)"'
+stub "$t/stubs/ps" 'cat "$T/procs"'
+stub "$t/stubs/ioreg" '
+if [[ " $* " == *" -l "* ]]; then echo "    | \"IOUserClientCreator\" = \"pid 100, WindowServer\""
+else echo "  | \"PerformanceStatistics\" = {\"Device Utilization %\"=$(cat "$T/util")}"; fi'
+stub "$t/stubs/mark" 'echo "mark stub"'
+export T=$t GQ_PS=$t/stubs/ps GQ_IOREG=$t/stubs/ioreg GQ_MARK=$t/stubs/mark GQ_SAMPLE_GAP=0 PALLADION_GATE_HOST=mac
+
+# check <name> <expect rc>: one run of check.sh calibrate in the stand-in checkout.
+check() {
+  local name=$1 want=$2 rc=0
+  rm -f "$t/calls"
+  printf '1 0 /sbin/launchd\n100 1 /System/WindowServer\n' > "$t/procs"
+  out=$(cd "$root" && bash cpp/render/exprnodes/check.sh "$t/out-$name" calibrate 2>&1) || rc=$?
+  [[ $rc == "$want" ]] || fail "$name: exit $rc, wanted $want: $out"
+  calls=$(cat "$t/calls" 2> /dev/null || true)
+  [[ -n ${CHECK_TEST_SHOW-} ]] && printf "== %s\n%s\n-- calls\n%s\n" "$name" "$out" "$calls"; true
+}
+reset() { rm -f "$t/cover_fails" "$t/render_mid_run" "$t/lock_busy"; echo 1 > "$t/util"; }
+
+# Quiet: the cover, then CalibrateStampFree, then the refit; exit 0.
+reset
+check quiet 0
+[[ $calls == *"battery Check.IdentityWithTodaysPrepass"*"battery Check.CalibrateStampFree"*"refit "* ]] || fail "quiet: order: $calls"
+[[ $calls == measure* ]] || fail "quiet: not under the measure lock: $calls"
+grep -q "^gpu-quiet before: quiet" "$t/out-quiet/n4-expr-gpu-quiet.log" || fail "quiet: no before read logged"
+grep -q "^gpu-quiet after: quiet" "$t/out-quiet/n4-expr-gpu-quiet.log" || fail "quiet: no after read logged"
+[[ ! -e $t/out-quiet/calibrate-artifacts/REFUSED ]] || fail "quiet: REFUSED written"
+
+# BEFORE refused (the GPU busy): CalibrateStampFree and the refit skipped, the run failed by name.
+reset
+echo 40 > "$t/util"
+check before 1
+[[ $calls == *"battery Check.IdentityWithTodaysPrepass"* ]] || fail "before: the cover did not run: $calls"
+[[ $calls != *"CalibrateStampFree"* && $calls != *"refit"* ]] || fail "before: measured or refitted anyway: $calls"
+[[ $out == *"refused: gpu-quiet before: R3: the GPU is 40% utilized (the median of 5 samples), above 5"* ]] || fail "before: the guard's line: $out"
+[[ $out == *"n4-expr: metal calibrate: refused: gpu-quiet before (exit 75"* ]] || fail "before: the run's line: $out"
+
+# AFTER refused (a render started mid-run): REFUSED written, the refit exits 3, the run failed by name.
+reset
+: > "$t/render_mid_run"
+check after 1
+[[ $calls == *"CalibrateStampFree"*"refit "* ]] || fail "after: $calls"
+grep -q "^refused: gpu-quiet after: R1: a palladiond that is not the job's own, pid 900" \
+  "$t/out-after/calibrate-artifacts/REFUSED" || fail "after: REFUSED: $(cat "$t/out-after/calibrate-artifacts/REFUSED" 2>&1)"
+[[ $out == *"refused: gpu-quiet after (exit 1"*"its artifacts marked REFUSED"* ]] || fail "after: the run's line: $out"
+[[ $out == *"the sitting's artifacts do not refit (exit 3"* ]] || fail "after: the refit's exit: $out"
+
+# A failed validated cover: nothing after it.
+reset
+: > "$t/cover_fails"
+check cover 1
+[[ $calls != *"CalibrateStampFree"* && $calls != *"refit"* ]] || fail "cover: ran on after it: $calls"
+[[ ! -e $t/out-cover/n4-expr-gpu-quiet.log ]] || fail "cover: the guard read after a failed cover"
+[[ $out == *"the validated covering battery failed"* ]] || fail "cover: the run's line: $out"
+
+# The measure lock not taken: refused by name, exit 1 (not 75), nothing run.
+reset
+: > "$t/lock_busy"
+check lock 1
+[[ $out == *"n4-expr: refused: the measure lock was not taken"* ]] || fail "lock: $out"
+[[ $calls != *battery* ]] || fail "lock: ran unlocked: $calls"
+[[ -n ${CHECK_TEST_SHOW-} ]] && echo "$out"
+echo "check_calibrate_test: all cases passed"

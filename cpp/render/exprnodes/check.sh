@@ -23,8 +23,8 @@
 #       point goes to six artifacts (calibrate-artifacts/, N3's calibrate_io.h), which pld-exprnodes-refit reads back
 #       (n4-expr-refit.log); a Calibrated row comes only from that refit, offline. The run id is the artifact
 #       directory's name.
-#   The timed modes (sweep, judge, calibrate) run under the GPU-quiet guard (gpu_quiet.sh; below): refused by name
-#       before the measurement and after it while the GPU is not quiet.
+#   The timed modes (sweep, judge, calibrate) run whole under the measure lock (tools/measure) and the GPU-quiet guard
+#       (gpu_quiet.sh; below): refused by name before the measurement and after it while the GPU is not quiet.
 # Executors: mac metal, kosmickrisp; l4 vulkan; linux the lock's lavapipe.
 set -euo pipefail
 out=${1:?missing artifact directory}
@@ -41,6 +41,19 @@ esac
 if [[ $mode == sweep || $mode == judge || $mode == calibrate ]]; then
   [[ ${PALLADION_GATE_HOST-} == mac ]] || { echo "n4-expr: the $mode runs on the mac host (apple_tile's rows)" >&2; exit 2; }
   executors=metal
+fi
+# A timed mode runs whole under this machine's measure lock (tools/measure), so both reads of the GPU-quiet guard are
+# taken under it. A lock not taken (tools/measure's 75) fails the run by name: the gate never reads it as a skip.
+if [[ ( $mode == sweep || $mode == judge || $mode == calibrate ) && ${PLD_N4_EXPR_LOCKED-} != 1 ]]; then
+  set +e
+  env PLD_N4_EXPR_LOCKED=1 tools/measure bash "${BASH_SOURCE[0]}" "$@"
+  s=$?
+  set -e
+  if [[ $s == 75 ]]; then
+    echo "n4-expr: refused: the measure lock was not taken (tools/measure exited 75); nothing was measured"
+    exit 1
+  fi
+  exit $s
 fi
 needed=("$bin/$exe" "$bin/palladiond" build/release/cpp/ir/pld-ir)
 [[ $mode == calibrate ]] && needed+=("$bin/pld-exprnodes-refit")
@@ -128,11 +141,13 @@ battery() {
   [[ ${s[0]} -eq 0 && ${s[1]} -eq 0 ]]
 }
 
-# The GPU-quiet guard of the timed modes (calibrate, sweep, judge; gpu_quiet.sh, the coordinator's rule): refused by
-# name before the measurement (nothing measured) and after it (the run invalid, calibrate's artifacts marked refused)
-# while another palladiond or Palladion binary is alive, and before it while the GPU is over 5% utilized; both reads
-# and mark.sh's line logged in n4-expr-gpu-quiet.log. The job's own palladiond (the package build's, under $rt) is
-# stopped by its pid first, and excluded where it lingers.
+# The GPU-quiet guard of the timed modes (calibrate, sweep, judge; gpu_quiet.sh, N3's settled rule text): R1 a foreign
+# palladiond and R2 a foreign Palladion binary, both reads; R3 the GPU over 5% utilized, the BEFORE read only; L1 the
+# GPU's clients, logged. A BEFORE refusal (the guard's 75) skips the battery and fails the run by name, nothing
+# measured; an AFTER refusal (its 1) fails the run by name, calibrate's artifacts marked REFUSED (pld-exprnodes-refit
+# then exits 3). Both reads, with mark.sh's line, in n4-expr-gpu-quiet.log. The job's own palladiond (the package
+# build's, its runtime directory $rt) is stopped by its pid first, and named to the guard as own where it lingers.
+# quiet() is the guard's one call site: tools/measure --quiet-gpu (C11's form of the same reads) takes its place here.
 own_daemon() {
   local p
   for p in $(lsof -t +D "$rt" 2> /dev/null | sort -u); do
@@ -150,7 +165,10 @@ quiet() {  # quiet before|after [--artifacts <dir>]
   local phase=$1
   shift
   set +e
-  cpp/render/exprnodes/gpu_quiet.sh "$phase" "$out/gpu-quiet" "$@" $(own_daemon) 2>&1 | tee -a "$out/n4-expr-gpu-quiet.log"
+  local own=() p
+  for p in $(own_daemon); do own+=(--own-daemon "$p"); done
+  GQ_JOB=$$ cpp/render/exprnodes/gpu_quiet.sh "$phase" "$out/gpu-quiet" ${own[@]+"${own[@]}"} "$@" 2>&1 |
+    tee -a "$out/n4-expr-gpu-quiet.log"
   local s=${PIPESTATUS[0]}
   set -e
   return "$s"
@@ -160,14 +178,17 @@ timed() {
   local executor=$1 run=$2 cases=$3 artifacts=$4
   shift 4
   stop_own_daemon
-  if ! quiet before; then
-    echo "n4-expr: $executor $run: refused before the measurement, the GPU is not quiet (n4-expr-gpu-quiet.log); nothing measured"
+  local g=0
+  quiet before || g=$?
+  if [[ $g != 0 ]]; then
+    echo "n4-expr: $executor $run: refused: gpu-quiet before (exit $g; n4-expr-gpu-quiet.log): nothing was measured"
     return 1
   fi
   local b=0
   battery "$(unvalidated_bin "$executor")" "$executor" "$run" "$cases" "$@" || b=1
-  if ! quiet after ${artifacts:+--artifacts "$artifacts"}; then
-    echo "n4-expr: $executor $run: refused after the measurement, the GPU was not quiet (n4-expr-gpu-quiet.log); the run is invalid${artifacts:+, its artifacts marked refused}"
+  quiet after ${artifacts:+--artifacts "$artifacts"} || g=$?
+  if [[ $g != 0 ]]; then
+    echo "n4-expr: $executor $run: refused: gpu-quiet after (exit $g; n4-expr-gpu-quiet.log): the run is invalid${artifacts:+, its artifacts marked REFUSED}"
     return 1
   fi
   return $b
