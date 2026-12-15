@@ -292,13 +292,17 @@ bool CalibrationArtifactWriter::open(const std::string& path, std::span<const Na
     return false;
   };
   if (f_) return fail("the writer is already open");
+  failed_ = false;  // a new artifact: an earlier artifact's failed write is not this one's
   if (const std::string d = specs_disagree(specs); !d.empty()) return fail(d);
   f_ = std::fopen(path.c_str(), "w");
   if (!f_) return fail("the artifact does not open for writing");
   run_id_ = specs.front().spec.run_id;
   points_ = 0;
   const std::string h = head_of(specs);
-  if (std::fputs(h.c_str(), f_) < 0 || std::fflush(f_) != 0) return fail("the artifact's head does not write");
+  if (std::fputs(h.c_str(), f_) < 0 || std::fflush(f_) != 0) {
+    failed_ = true;
+    return fail("the artifact's head does not write");
+  }
   return true;
 }
 

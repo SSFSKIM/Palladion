@@ -139,7 +139,6 @@ std::string exact_envelope(const Matrix& X, const std::vector<std::int64_t>& t, 
 
 std::size_t exact_rank(const Matrix& X, const std::vector<std::size_t>& cols, std::string& why) {
   why.clear();
-  if (cols.empty() || X.empty()) return 0;
   if (cols.size() > kLpMaxTerms) {
     why = std::to_string(cols.size()) + " columns, above the admitted " + std::to_string(kLpMaxTerms);
     return 0;
@@ -154,6 +153,7 @@ std::size_t exact_rank(const Matrix& X, const std::vector<std::size_t>& cols, st
         why = row_name(r) + " has " + std::to_string(X[r].size()) + " columns, column " + std::to_string(c) + " is selected";
         return 0;
       }
+  if (cols.empty() || X.empty()) return 0;
   std::size_t rank = 0;
   why = guarded("the exact rank", [&]() -> std::string {
     // Fraction-free elimination: after s pivots every entry is an (s + 1)-order minor, at most (sqrt(8) 2^53)^8 =

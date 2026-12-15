@@ -130,7 +130,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
     if (out.points.size() != planned || record.failed()) {
       record.abandon();
       ADD_FAILURE() << "calibrate-filter: the artifact " << record_name << " is left incomplete: " << out.points.size()
-                    << " of the " << planned << " planned points written" << (record.failed() ? " (a write failed)" : "");
+                    << " of the " << planned << " planned points measured" << (record.failed() ? " (a write failed: the artifact holds fewer)" : "");
     } else if (!record.close(&e)) {
       ADD_FAILURE() << "calibrate-filter: the artifact " << record_name << ": " << e;
     } else {

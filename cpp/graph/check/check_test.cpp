@@ -394,7 +394,7 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
   cfg.split_k = {2, 5};
   std::string said = failures(cfg, &r);
   EXPECT_NE(said.find("12 rows do not split into 5 equal chunks"), std::string::npos) << said;
-  EXPECT_NE(said.find("left incomplete: 6 of the 8 planned points written"), std::string::npos) << said;
+  EXPECT_NE(said.find("left incomplete: 6 of the 8 planned points measured"), std::string::npos) << said;
   EXPECT_FALSE(read_calibration_artifact(path, &e));
   EXPECT_NE(e.find("no end line"), std::string::npos) << e;
   std::remove(path.c_str());

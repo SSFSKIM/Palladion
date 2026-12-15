@@ -432,8 +432,9 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   // at most 2^53 (checked), so its estimate and per-dispatch part over D are at most 8 x 2^53 x 2^437 = 2^493 and T D
   // 2^489; a raise factor a / b has a <= 2^494, b <= 2^493 (two compared: 2^987); a raised term P_i a / (D b), at most
   // 2^931 / 2^929; the fixed term's least raise sh / (D col), at most 2^489 / 2^489 (two compared: 2^978), assigned
-  // whole (the fixed term is 0 where it applies); a change found by cross-multiplying a term before and after, at
-  // most 2^931 x 2^929; times the headroom's (10^6 + h) / 10^6 (h at most 10^7: < 2^24), at most 2^955 / 2^949. All
+  // whole (the fixed term is 0 where it applies); a change found by cross-multiplying a term before (stage 1's,
+  // 2^437 / 2^436) and after (2^931 / 2^929), either product at most 2^1367; times the headroom's (10^6 + h) / 10^6 (h
+  // at most 10^7: < 2^24), at most 2^955 / 2^949, and the negligible-term check's further x 1000, at most 2^965. All
   // under WideInt's 2^1536.
   struct Ratio {
     WideInt num{0}, den{1};
