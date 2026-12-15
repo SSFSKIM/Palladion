@@ -1788,7 +1788,7 @@ D19's choice was made once per frame (`Writer::carry_`), once per advance and on
 
 - At `dfe4dc994`, `eef7b81eb` and `50d683cc5`: release, `ctest -R pld_scene`, 6 of 6 with the self-check off and 6 of 6 with it on (the readers' census in `pld_scene_test`).
 - At `50d683cc5`: the sanitize preset's `pld_scene` tests, 6 of 6 (550 s).
-- At `ab530b5a2`, which moves adoption to the exact walk's one write site: built, and the five M3d tests pass on the MacBook. Its palladion-cpu suite, links and disassembly are owed after the owner's pause (06:02Z).
+- At `dcae33086` (the code of `ab530b5a2`, which moves adoption to the exact walk's one write site, plus this report): on palladion-cpu, release `ctest -R pld_scene` passed 6 of 6 with the self-check off (11:54Z) and on (11:57Z), and the sanitize preset's tests passed 6 of 6 (12:11Z). The same suite passed 6 of 6 both ways on the MacBook. Its twelve shuffled links are stamped 11:57:33Z (s1 sha256 `39cd4c1829a3`), and the counts below are unchanged from `50d683cc5`.
 
 ### The state, by the counters (`pld-scene cost`, seed 1's link of each head, untimed: counts only)
 
@@ -1809,7 +1809,7 @@ D19's choice was made once per frame (`Writer::carry_`), once per advance and on
 ### Disassembly against #421's head (seed 1's links, x86-64, `disasm.py`; shape, not time)
 
 - The exact walk's top body `overlay_step_exact` is 12,567 B against 12,538 B, with 165 calls each and the same call list. The list hash (`Encoder::raw`, blake3) and the per-run lambda are inline, as in main.
-- The walk's recursive lambda (`$_3`, which inlines the per-node emit and `still_holds_exact`) is 5,452 B against 4,966 B at `50d683cc5`. The call list is the same apart from one call to `Writer::adopt` and one operator new/delete pair: a second leaf-marking site with its vector growth inline. `ab530b5a2` folds that into the one write site; its disassembly is owed after the pause.
+- The walk's recursive lambda (`$_3`, which inlines the per-node emit and `still_holds_exact`) is 5,285 B and 1,194 instructions at `dcae33086`, against 4,966 B and 1,141. Stack stores are 61 against 62 and stack loads 165 against 139. Its call list is main's apart from one call to `Writer::adopt` (and one fewer length-error throw site). The growth is the clock's u64 stamps, read where a byte array was, `seen_at`'s guarded store, and the adoption branch. At `50d683cc5` it was 5,452 B with a second leaf-marking site, which `ab530b5a2` folded into the one. The camera walk's lambda (`$_5`) is 9,075 B against 9,035 B, with main's calls apart from `adopt`.
 - `leaf_group_hash`, `Leaf4Hasher::hash`, `keeps_plain` and `still_holds(_exact)` are byte-identical in size and calls.
 - `Worker::State::advance` is 820 B against 1,532 B: it no longer makes a step scene. `State::run` is 553 B against 540 B.
 
