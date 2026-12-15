@@ -702,7 +702,88 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split, bo
       << "Vulkan should not allocate a separate discarded extent for each view";
 }
 
-enum class Schedule { Default, Tight, Large };
+// Keep-only, one frame unit and no surfaces: no product claims to
+// retire. The production loop has those and must retire them first.
+struct Offer {
+  Instantiated plan;
+  gpu::Admission admission;
+  bool shed = false;
+};
+
+Offer offer(InstanceContext ctx, gpu::Budget& budget, const CapacityId& pool, std::uint64_t hint) {
+  LocalCapacityTable forecast;
+  forecast.learn(pool, hint);
+  ctx.capacities = &forecast;
+  Offer result;
+  result.plan = instantiate(ctx);
+  if (result.plan.instance)
+    result.admission = ctx.device->admit(budget, result.plan.instance->units.at(0).reservation);
+  return result;
+}
+
+void check_pressure_relief(InstanceContext ctx, bool recycled) {
+  auto& d = *ctx.device;
+  const char* impl = d.deviceClass() == gpu::DeviceClass::AppleTile ? "abuf_px_cs.metal" : "abuf_px_cs";
+  const CapacityId nodes{"engine.view3d", impl, "nodes", ctx.preset->key};
+  const CapacityId edges{"engine.view3d", impl, "edges", ctx.preset->key};
+  // A frame with an edge shortfall. Its own demand is mandatory; the
+  // previous complete list is a useful estimate, not a demand of this frame.
+  ctx.demands[edges] = 10633;
+  LocalCapacityTable observed;
+  observed.learn(nodes, 174386);
+  ctx.capacities = &observed;
+  constexpr std::uint64_t roomy = 218000, past_slot = 262145;
+  auto reference = instantiate(ctx);
+  ASSERT_TRUE(reference.instance) << reference.error;
+  const auto& u = reference.instance->units.at(0);
+  ASSERT_EQ(u.judged.size(), 8u);
+  ASSERT_EQ(u.recycling.views, recycled ? 8u : 0u);
+  auto exact = d.admit(d.frameBudget(), u.reservation);
+  ASSERT_TRUE(exact.frame) << exact.what;
+  const auto bytes = exact.frame->reserved();
+  exact.frame->release();
+  auto* tight = d.frameBudget().child("observed", bytes);
+  auto* short_one = d.frameBudget().child("one byte short", bytes - 1);
+  ASSERT_TRUE(tight && short_one);
+  auto fit = offer(ctx, d.frameBudget(), nodes, roomy);
+  ASSERT_TRUE(fit.admission.frame) << fit.admission.what;
+  EXPECT_FALSE(fit.shed);
+  const auto predicted = fit.admission.frame->reserved();
+  ASSERT_GT(predicted, bytes);
+  fit.admission.frame->release();
+  for (auto hint : {roomy, past_slot}) {
+    auto compact = offer(ctx, *tight, nodes, hint);
+    ASSERT_TRUE(compact.plan.instance) << compact.plan.error;
+    ASSERT_TRUE(compact.admission.frame) << compact.admission.what;
+    ASSERT_TRUE(compact.shed);
+    EXPECT_EQ(compact.admission.frame->reserved(), bytes);
+    EXPECT_EQ(compact.plan.instance->demands, ctx.demands);
+    const auto& unit = compact.plan.instance->units.at(0);
+    EXPECT_EQ(unit.judged.size(), 8u);
+    EXPECT_FALSE(unit.continues);
+    for (const auto& j : unit.judged) {
+      const auto& w = compact.plan.instance->works.at(j.work);
+      EXPECT_EQ(w.sizes.output_bytes.at(0).at(4), 10633u * 64);
+      const auto it = std::ranges::find(w.fragment->slots, "nodes", &SlotTemplate::role);
+      ASSERT_NE(it, w.fragment->slots.end());
+      EXPECT_EQ(w.sizes.slots.at(it - w.fragment->slots.begin()), 174386u * 32);
+    }
+    compact.admission.frame->release();
+    EXPECT_EQ(tight->used(), 0u);
+  }
+  auto impossible = offer(ctx, *short_one, nodes, roomy);
+  EXPECT_TRUE(impossible.admission.never);
+  EXPECT_FALSE(impossible.admission.frame);
+  ctx.demands[nodes] = past_slot;
+  auto required = offer(ctx, d.frameBudget(), nodes, roomy);
+  ASSERT_FALSE(required.plan.instance);
+  ASSERT_TRUE(required.plan.refusal);
+  EXPECT_EQ(required.plan.refusal->kind, Refusal::Kind::Unsizable);
+  std::cout << "pressure relief " << gpu::className(d.deviceClass()) << " recycle=" << recycled
+            << " hinted=" << predicted << " observed=" << bytes << "\\n";
+}
+
+enum class Schedule { Default, Tight, Large, Pressure };
 struct Cut {
   bool recycle = false;
   U step = 3;
@@ -752,6 +833,12 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
   stream->name = "stream_steps";
   stream->value = 1;
   preset->tuning->entries.push_back(std::move(stream));
+  if (schedule == Schedule::Pressure) {
+    auto slot = std::make_unique<schema::TuningEntryT>();
+    slot->name = "slot_bytes_limit";
+    slot->value = 8u << 20;
+    preset->tuning->entries.push_back(std::move(slot));
+  }
   if (tight) {
     auto limit = std::make_unique<schema::TuningEntryT>();
     limit->name = "dispatch_ns";
@@ -839,6 +926,10 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       std::cout << (restart ? "recycled " : "stored ") << "4K cold W3d 8 views " << gpu::className(cls) << " trace reservation "
                 << inst.instance->units.front().reservation.total() << " bytes, 8GiB budget fits "
                 << (8ull << 30) / inst.instance->units.front().reservation.total() << " frames\n";
+      continue;
+    }
+    if (schedule == Schedule::Pressure) {
+      ASSERT_NO_FATAL_FAILURE(check_pressure_relief(ctx, restart));
       continue;
     }
     if (!failed_step || (!restart && failed_step == 3)) ASSERT_NO_FATAL_FAILURE(check_pick(*trace, ctx, *desc));
@@ -971,6 +1062,11 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
     EXPECT_EQ(trace->lifetimeViolations(), 0u) << trace->lastLifetimeViolation();
     EXPECT_EQ(d.errorCount(), 0u);
   }
+}
+
+TEST(View3dRecord, ForecastCannotMakeAnAdmissibleFrameImpossible) {
+  for (bool recycle : {false, true})
+    ASSERT_NO_FATAL_FAILURE(check_replay(Fault::Edge, Schedule::Pressure, false, {recycle, 0}));
 }
 
 TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
