@@ -4,7 +4,7 @@
 name = "c11-revision-check"
 hosts = ["mac", "l4"]
 needs = ["build"]
-run = "python3 perf/c11/pilot.py --workload illustration --preset master-1080p --height 720"
+run = "python3 perf/c11/pilot.py --workload illustration --preset master-1080p --height 1080"
 timeout = 30
 
 [[job]]
@@ -12,5 +12,5 @@ name = "c11-revision-time"
 hosts = ["mac", "l4"]
 needs = ["build"]
 timed = true
-run = "tools/measure python3 perf/c11/pilot.py --workload illustration --preset master-1080p --height 720"
+run = "tools/measure python3 perf/c11/pilot.py --workload illustration --preset master-1080p --height 1080"
 timeout = 45
