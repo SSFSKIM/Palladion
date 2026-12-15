@@ -868,7 +868,7 @@ void Engine::execSched(const Effect& e) {
         x.kind = Event::Kind::SerialFinal;
         x.serial = s;
         x.outcome = outcomeOf(c.outcome);
-        x.errors = c.errors;
+        x.errors = c.incidents.size();
         in->postSerial(s, x);
         --in->callbacks;
       });
@@ -1202,7 +1202,7 @@ void Engine::doRecord(const Effect& e) {
     {
       std::lock_guard l(tr->m);
       if (ev.segment() < tr->out.size()) tr->out[ev.segment()] = so;
-      if (c.errors && tr->errorsSent.insert(c.serial).second) d.errors = c.errors;
+      if (!c.incidents.empty() && tr->errorsSent.insert(c.serial).second) d.errors = c.incidents.size();
     }
     postAfterRecorded(*tr, *in, c.serial, d);
   });
@@ -1215,7 +1215,7 @@ void Engine::doRecord(const Effect& e) {
     d.unit = tr->unit;
     d.round = tr->round;
     d.outcome = outcomeOf(c.outcome);
-    d.errors = c.errors;
+    d.errors = c.incidents.size();
     postAfterRecorded(*tr, *in, c.serial, d);
   });
   std::string err;
@@ -1338,7 +1338,7 @@ void Engine::doSubmit(const Effect& e) {
     f.kind = Event::Kind::SerialFinal;
     f.serial = serial;
     f.outcome = outcomeOf(c.outcome);
-    f.errors = c.errors;
+    f.errors = c.incidents.size();
     in->postSerial(serial, f);
     --in->callbacks;
   });
