@@ -24,6 +24,11 @@ fixed, (c) wrong at both.
   likely reading is the release recorder's naming of an aligned family, not a drawing difference, but this run does
   not prove it. The 3 frames at a5' (a FadeTransform target copy) are a separate small difference.
 
+  **Open note (C3, 2026-12-15).** Not chased now: trunk refuses the scene, so no picture is wrong today. It reopens
+  when the alignment port reaches a ReplacementTransform into a group, since that port is what would admit
+  own0855. At that point, check the recorder's naming against the drawn picture before calling any of these frames
+  wrong.
+
 The hand cases' release, head and trunk records are committed. `fade21m.py`, `abc48.py` and `cmp21_lib.py` are the
 comparison scripts. The hand cases also need the oracle harness's `release.py`, `adapter.py`, `run.py` and
 `grammar.py`, which are not copied here.
