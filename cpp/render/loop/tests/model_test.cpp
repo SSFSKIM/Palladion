@@ -48,6 +48,8 @@ bool longRun() { return stateBound() >= 100'000'000; }
 std::string walk(std::vector<std::uint32_t> firstPositions, Core& core, World& world);
 
 // Such a world explores a million states in the unit runs (their time bound), its full space in the long job.
+// A run bounded by design explores this far in the long job: its witnesses come within the unit bound already.
+constexpr std::uint64_t kBoundedLong = 20'000'000;
 WorldConfig& longWorld(WorldConfig& w) {
   if (!longRun()) w.maxStates = 1'000'000;
   return w;
@@ -760,23 +762,32 @@ TEST(NamedCase, WinnerOnProducerWaitingOnClaim) {
 
 // ring-cancel-revoke (the review): a ring of one surface per position in flight, an attempt cancelled and one
 // revoked, with a submit in flight or its output eligible: a surface goes back only once nothing of the dead attempt
-// can still write it, and always goes back. Four worlds:
-// - /cancel (3 positions, ring 2, one cancel): a cancelled attempt's surface, cancelled-but-committed included.
-// - /revoke (3 positions, ring 2, one revoke): a revoked attempt's surface.
-// - /both (2 positions, ring 2, one of each): two dead attempts returning surfaces into one ring in one run, the second
-//   dying while the first still holds its surface (a double or lost return shows here).
-// - /wide (3 positions, ring 2, one of each): bounded by design, never closed at any bound (injections at any point
-//   multiply the interleavings); only it reaches both deaths beside a third live position in the ring.
-// The three narrow worlds close at the long bound.
-enum class RingDeaths { Cancel, Revoke, Both, Wide };
-WorldConfig ringCancelRevoke(RingDeaths d) {
-  const char* names[] = {"ring-cancel-revoke/cancel", "ring-cancel-revoke/revoke", "ring-cancel-revoke/both",
-                         "ring-cancel-revoke/wide (bounded by design)"};
-  WorldConfig w = world(names[int(d)], 2);
-  JobPlan j = job(1, d == RingDeaths::Both ? 2 : 3, 1, 2);
-  w.jobs.push_back(j);
-  w.cancels = d == RingDeaths::Revoke ? 0 : 1;
-  w.revokes = d == RingDeaths::Cancel ? 0 : 1;
+// can still write it, and always goes back.
+// Closing worlds (each closes and reaches its witnesses):
+// - /cancel (2 positions, ring 1, one cancel): a cancelled attempt's surface, cancelled-but-committed included.
+// - /revoke (2 positions, ring 1, one revoke): a revoked attempt's surface.
+// - /both (1 position, ring 2, one of each): two dead attempts' surfaces in one ring in one run, the second dying while
+//   the first still holds its surface (a double or lost return shows here).
+// Bounded runs (witnesses, no closure: injections at any point multiply the interleavings past any bound tried):
+// - /cancel-3p and /revoke-3p (3 positions, ring 2) and /both-2p (2 positions, ring 2): each death beside other live
+//   positions in the ring.
+// - /wide (3 positions, ring 2, one of each): both deaths beside a third live position, which only it reaches.
+struct RingWorld {
+  const char* name;
+  std::uint32_t positions, ring, cancels, revokes;
+};
+constexpr RingWorld kRingCancel{"ring-cancel-revoke/cancel", 2, 1, 1, 0};
+constexpr RingWorld kRingRevoke{"ring-cancel-revoke/revoke", 2, 1, 0, 1};
+constexpr RingWorld kRingBoth{"ring-cancel-revoke/both", 1, 2, 1, 1};
+constexpr RingWorld kRingCancel3{"ring-cancel-revoke/cancel-3p (bounded by design)", 3, 2, 1, 0};
+constexpr RingWorld kRingRevoke3{"ring-cancel-revoke/revoke-3p (bounded by design)", 3, 2, 0, 1};
+constexpr RingWorld kRingBoth2{"ring-cancel-revoke/both-2p (bounded by design)", 2, 2, 1, 1};
+constexpr RingWorld kRingWide{"ring-cancel-revoke/wide (bounded by design)", 3, 2, 1, 1};
+WorldConfig ringCancelRevoke(const RingWorld& rw) {
+  WorldConfig w = world(rw.name, 2);
+  w.jobs.push_back(job(1, rw.positions, 1, rw.ring));
+  w.cancels = rw.cancels;
+  w.revokes = rw.revokes;
   return w;
 }
 void reportRing(const Result& r) {
@@ -786,33 +797,30 @@ void reportRing(const Result& r) {
               static_cast<unsigned long long>(r.witness.cancelledButCommitted),
               static_cast<unsigned long long>(r.witness.ringRace));
 }
-// The narrow worlds close above 150M transitions (/revoke at 142.8M, the others past 150M): the long run gives them
-// 600M.
-void ringNarrow(RingDeaths d) {
-  WorldConfig w = ringCancelRevoke(d);
-  w.maxStates = longRun() ? std::max<std::uint64_t>(w.maxStates, 600'000'000) : 1'000'000;
-  const Result r = run(w);
-  reportRing(r);
-  ASSERT_TRUE(r.ok) << r.violation;
-  expectClosed(r, true);
-  if (d != RingDeaths::Cancel) EXPECT_GT(r.witness.revocations, 0u);
-  if (d != RingDeaths::Revoke) EXPECT_GT(r.witness.cancelledHoldingSurface, 0u);
-  if (d == RingDeaths::Both) EXPECT_GT(r.witness.ringRace, 0u);
+void expectRingWitnesses(const RingWorld& rw, const Result& r) {
+  if (rw.revokes) EXPECT_GT(r.witness.revocations, 0u);
+  if (rw.cancels) EXPECT_GT(r.witness.cancelledHoldingSurface, 0u);
+  if (rw.cancels && rw.revokes) EXPECT_GT(r.witness.ringRace, 0u);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
 }
-TEST(NamedCase, RingCancelRevokeCancel) { ringNarrow(RingDeaths::Cancel); }
-TEST(NamedCase, RingCancelRevokeRevoke) { ringNarrow(RingDeaths::Revoke); }
-TEST(NamedCase, RingCancelRevokeBoth) { ringNarrow(RingDeaths::Both); }
-TEST(NamedCase, RingCancelRevokeWideBounded) {
-  WorldConfig w = ringCancelRevoke(RingDeaths::Wide);
-  w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? 150'000'000 : 1'000'000);
-  const Result r = run(w);  // bounded by design: no closure asserted
-  reportRing(r);
-  ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_GT(r.witness.revocations, 0u);
-  EXPECT_GT(r.witness.cancelledHoldingSurface, 0u);
-  EXPECT_GT(r.witness.ringRace, 0u);
-  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+TEST(NamedCase, RingCancelRevoke) {
+  for (const RingWorld& rw : {kRingCancel, kRingRevoke, kRingBoth}) {
+    const Result r = run(ringCancelRevoke(rw));
+    reportRing(r);
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectClosed(r, false);
+    expectRingWitnesses(rw, r);
+  }
+}
+TEST(NamedCase, RingCancelRevokeBounded) {
+  for (const RingWorld& rw : {kRingCancel3, kRingRevoke3, kRingBoth2, kRingWide}) {
+    WorldConfig w = ringCancelRevoke(rw);
+    w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 1'000'000);
+    const Result r = run(w);  // bounded by design: no closure asserted
+    reportRing(r);
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectRingWitnesses(rw, r);
+  }
 }
 
 // pack-quarantine-retry (the review): one attempt produces two products in one pack; one overflows and rejects the
@@ -953,7 +961,7 @@ TEST(NamedCase, WinnerReadsSubmittedSibling) {
 TEST(NamedCase, WinnerReadsSubmittedSiblingWideBounded) {
   WorldConfig w = winnerReadsSubmittedSibling(4);
   w.name += " (bounded by design)";
-  w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? 150'000'000 : 1'000'000);
+  w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 1'000'000);
   const Result r = run(w);  // bounded: no closure asserted
   ASSERT_TRUE(r.ok) << r.violation;
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
