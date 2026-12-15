@@ -76,6 +76,8 @@ void register_encode(Registry& r) {
     p.kind = gpu::PassKind::Compute;
     p.uses.push_back({SlotRef::input(0), Read, gpu::kStageCompute});
     p.uses.push_back({SlotRef::output(), Write, gpu::kStageCompute});
+    // A test pass's estimate, generous for one encode a texel, so apple_tile's lowering admits it (a 4K frame, 1.7 ms).
+    p.cost = Cost{6'500'000, 0, {{std::string(kTexels), 200}}};
     f.passes.push_back(std::move(p));
     return f;
   };

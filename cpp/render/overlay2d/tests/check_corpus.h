@@ -35,14 +35,15 @@ namespace tk = gpu::testkit;
 Planes run_node(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot> reg,
                 std::shared_ptr<const scene::FrameDescription> d, const Resources& resources, std::uint32_t steps,
                 std::uint32_t width, std::uint32_t height, std::string& error,
-                std::shared_ptr<const graph::Pipelines> warmed = {}, int wide_w = 64) {
+                std::shared_ptr<const graph::Pipelines> warmed = {}, int wide_w = 64,
+                std::vector<std::pair<std::string, std::uint64_t>> tuning = {}) {
   Planes p;
   p.steps = steps;
   p.width = width;
   p.height = height;
   const std::uint64_t plane = std::uint64_t(width) * height;
-  FrameSetup f(dev, std::move(reg), std::move(d), resources, true, Answer::Keep, steps, width, height, {},
-               std::move(warmed), wide_w);
+  FrameSetup f(dev, std::move(reg), std::move(d), resources, true, Answer::Keep, steps, width, height,
+               std::move(tuning), std::move(warmed), wide_w);
   if (!f.error.empty()) {
     error = f.error;
     return p;
@@ -57,6 +58,10 @@ Planes run_node(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot> reg,
     return p;
   }
   const Unit& u = in.instance->units[0];
+  // PLD_OVERLAY2D_SAY_CHUNKS=1 prints how many chunks the lowering cut the resolve into, per frame run.
+  if (const char* say = std::getenv("PLD_OVERLAY2D_SAY_CHUNKS"); say && *say == '1')
+    std::fprintf(stderr, "{\"resolve_chunks\": %zu, \"width\": %u, \"height\": %u}\n", overlay_passes(u).size(), width,
+                 height);
   auto a = dev.admit(dev.frameBudget(), u.reservation);
   if (!a.frame) {
     error = "not admitted: " + a.what;
@@ -201,12 +206,11 @@ std::string chunk_class(std::size_t n) {
   return std::to_string(b);
 }
 
-/// Per list of a section's dispatches: "-" with none, else a character per dispatch, 1 or 2 by its grid's dimensions.
-std::string grid_shape(const std::vector<Dispatch>& ds, bool complex) {
-  std::string out;
-  for (const Dispatch& d : ds)
-    if (d.complex == complex) out += d.grid.y > 1 ? '2' : '1';
-  return out.empty() ? "-" : out;
+/// A list's uncut dispatch: "-" with no tile, else 1 or 2 by its grid's dimensions (today's grid).
+std::string grid_shape(const Work& w, bool complex) {
+  const ListWork& l = complex ? w.complex : w.simple;
+  if (l.tiles == 0) return "-";
+  return grid(l.tiles, w.tiles_per_group).y > 1 ? "2" : "1";
 }
 
 /// The composite variants today's FrameRenderer records for `d` at `steps` shutter steps (frame.cpp's step_kind: one
@@ -256,8 +260,6 @@ std::string signature(gpu::Device& trace, const std::shared_ptr<const RegistrySn
   std::uint32_t absent = 0;
   std::vector<ir::Hash> seen;
   std::vector<std::string> sections;
-  Options finest;
-  finest.cut = Cut::Finest;
   for (std::size_t k = 0; k < d->overlay.size(); ++k) {
     if (!d->overlay[k] || d->overlay[k]->draws.empty()) {
       ++absent;
@@ -271,12 +273,10 @@ std::string signature(gpu::Device& trace, const std::shared_ptr<const RegistrySn
       error = "a section the instance did not build";
       return {};
     }
-    const std::vector<Dispatch> plain = dispatches(*sec, Options{}), fine = dispatches(*sec, finest);
-    const auto chunks = [&](bool complex) {
-      return std::size_t(std::count_if(fine.begin(), fine.end(), [&](const Dispatch& x) { return x.complex == complex; }));
-    };
+    // Forced to the finest chunk, a list records one dispatch per workgroup.
+    const auto chunks = [&](bool complex) { return std::size_t(complex ? sec->work.complex.groups : sec->work.simple.groups); };
     sections.push_back(std::string(sec->strips.commands.empty() ? "empty" : "draws") + (k == 0 ? "+ids" : "") +
-                       " grid " + grid_shape(plain, false) + "/" + grid_shape(plain, true) + " chunks " +
+                       " grid " + grid_shape(sec->work, false) + "/" + grid_shape(sec->work, true) + " chunks " +
                        chunk_class(chunks(false)) + "/" + chunk_class(chunks(true)));
   }
   std::sort(sections.begin(), sections.end());
