@@ -7032,5 +7032,43 @@ TEST(Budget, ADroppedReadbackHoldServesAGrowthForAGraphThatFitsItsChunk) {
     filler->release();
 }
 
+// The least figure that places the graph, not the first one a rising walk meets: a larger early chunk may absorb later
+// slots, so a figure past the least one can also place. Each case is granted on a budget with exactly that much room,
+// and records with no more charged. The frame holds no scratch chunk and no slack.
+void leastFigurePlaces(const std::vector<uint64_t>& scratch, uint64_t least) {
+    DeviceOptions o;
+    o.budgets.frame = 256 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Reservation r;
+    r.textures = 4 * KiB;
+    Budget& b = *f.d().frameBudget().child("least", f.d().frameCharge(r) + least);
+    auto frame = f.d().admit(b, r).frame;
+    ASSERT_TRUE(frame);
+    Builder g;
+    for (const uint64_t bytes : scratch) g.compute({{g.scratch(bytes), W, kStageCompute}});
+    const PassGraph graph = g.build();
+    EXPECT_EQ(frame->shortfall(graph), least);
+    const uint64_t reserved = frame->reserved();
+    EXPECT_EQ(frame->grow(graph, {}), Grow::Granted) << "a budget with exactly the least figure's room";
+    EXPECT_EQ(frame->reserved(), reserved + least);
+    auto rec = f.record(frame, graph);
+    ASSERT_EQ(rec->state(), RecordingState::Recording) << rec->refusal();
+    EXPECT_EQ(frame->reserved(), reserved + least) << "a record-time charge after a grant";
+    EXPECT_EQ(b.used(), b.limit());
+}
+
+// Placed at their sizes the four need 36,860 KiB; at that reservation the second takes its size class and the fourth
+// a chunk of its own (36,920 KiB); at 36,864 KiB the first takes its size class and holds the other three.
+TEST(Budget, AGrowthForAGraphIsTheLeastFigureThatPlacesIt) {
+    leastFigurePlaces({34816 * KiB, 1856 * KiB, 4 * KiB, 184 * KiB}, 36864 * KiB);
+}
+
+// The least figure sits at a size-class threshold rather than at a trial's requirement: placed at their sizes the
+// three need 35.875 MiB + 512; there the second takes its size class (36 MiB + 256); at 36 MiB, the first's size class,
+// the first's chunk holds the other two.
+TEST(Budget, AGrowthForAGraphsLeastFigureMaySitAtASizeClass) {
+    leastFigurePlaces({32 * MiB + 256, 1 * MiB + 256, 2 * MiB + 896 * KiB}, 36 * MiB);
+}
+
 }  // namespace
 }  // namespace palladion::gpu

@@ -720,7 +720,7 @@ struct Place {
 };
 
 // Placement's one definition, shared by FrameImpl::allocBlock and the dry run of a growth for a graph
-// (FrameImpl::placedBeyond). A block takes the first free range, in a usable arena of its kind, that holds it at an
+// (FrameImpl::placeAt). A block takes the first free range, in a usable arena of its kind, that holds it at an
 // offset aligned as the backend places it (what lies before that offset stays free); the range is taken from `arenas`.
 bool takeFit(std::vector<Arena>& arenas, MemKind kind, uint64_t size, uint64_t align, int& arena, uint64_t& offset) {
     for (size_t a = 0; a < arenas.size(); ++a) {
@@ -943,8 +943,12 @@ public:
     Grow growLocked(uint32_t key, uint64_t size, std::vector<Place> places,
                     std::function<void(bool, const std::string&)>& done, Deferred& d);
     // Under the lock, changing nothing: allocBlock's placement of `places`, in order, against the frame as it is, at a
-    // reservation of `reservedAt`; what its arenas' bytes and its used bytes would then reach beyond reserved_.
-    uint64_t placedBeyond(const std::vector<Place>& places, uint64_t reservedAt) const;
+    // reservation of `reservedAt`: what its arenas' bytes and its used bytes would then reach (`top`), and the least
+    // reservation above `reservedAt` at which a choice of newChunk's would change (`next`; UINT64_MAX: none).
+    struct PlaceTrial {
+        uint64_t top = 0, next = UINT64_MAX;
+    };
+    PlaceTrial placeAt(const std::vector<Place>& places, uint64_t reservedAt) const;
     // Under the lock: Frame::shortfall of `places`.
     uint64_t shortfallOf(const std::vector<Place>& places) const;
 
@@ -2199,9 +2203,10 @@ Grow FrameImpl::growLocked(uint32_t key, uint64_t size, std::vector<Place> place
     return Grow::Waiting;
 }
 
-uint64_t FrameImpl::placedBeyond(const std::vector<Place>& places, uint64_t reservedAt) const {
+FrameImpl::PlaceTrial FrameImpl::placeAt(const std::vector<Place>& places, uint64_t reservedAt) const {
     std::vector<Arena> sim = arenas;  // a copy: the dry run takes its ranges from the copy's free lists
     uint64_t physical = physical_, used = used_;
+    PlaceTrial t;
     for (const Place& p : places) {
         const uint64_t size = alignUpSat(p.bytes);
         if (size == 0) continue;
@@ -2210,30 +2215,39 @@ uint64_t FrameImpl::placedBeyond(const std::vector<Place>& places, uint64_t rese
         uint64_t offset = 0;
         if (takeFit(sim, p.kind, size, std::max<uint64_t>(p.align, kAlign), arena, offset)) continue;
         const uint64_t chunk = newChunk(size, physical, reservedAt);
+        // A block given its size where its size class is larger would take the class at a reservation of this much.
+        if (chunk == size && framepool::chunkSize(size) > size)
+            t.next = std::min(t.next, satAdd(physical, framepool::chunkSize(size)));
         Arena ar;
         ar.alloc.kind = p.kind;
         if (chunk > size) ar.free[size] = chunk - size;  // the block takes the chunk's head
         physical = satAdd(physical, chunk);
         sim.push_back(std::move(ar));
     }
-    const uint64_t top = std::max(physical, used);
-    return top > reserved_ ? top - reserved_ : 0;
+    t.top = std::max(physical, used);
+    return t;
 }
 
 uint64_t FrameImpl::shortfallOf(const std::vector<Place>& places) const {
-    // The figure is a fixed point of placement, not one dry run's: a grant raises the reservation, and with it a new
-    // chunk may take its size class where the dry run at today's reservation gave it its block's size (newChunk), which
-    // a later new chunk must then not find short. So the figure starts at what placing needs now and rises until a
-    // placement at the raised reservation needs no more. Past a few rounds (several chunks past 1 MiB whose choices
-    // flip in turn), the figure at which every new chunk takes its size class, also a fixed point: each choice holds
-    // there.
-    uint64_t x = 0;
-    for (int round = 0; round < 4; ++round) {
-        const uint64_t n = placedBeyond(places, satAdd(reserved_, x));
-        if (n <= x) return x;
-        x = n;
+    // The least reservation R at which placement needs no more than R, less reserved_. Placement depends on R only
+    // through newChunk's choices, and a trial at R names the next threshold T above R (the least reservation at which a
+    // block it gave its size would take its size class): every reservation in [R, T) makes the same choices, so places
+    // identically and needs the same N. If N <= R, R is the least (every smaller one was ruled out below). Else no
+    // reservation in [R, min(T, N)) places, and the walk steps to min(T, N): it skips no reservation that places, so it
+    // returns the least one. A larger figure may be needed by a lower one and not by itself, since a larger early chunk
+    // can hold later slots; a walk that rose by what each trial needed would stop past the least. The walk is bounded
+    // by the slots that have a threshold (twice, plus one); past that, the cap: the reservation at which every new
+    // chunk takes its size class, which places (each of its choices holds there).
+    size_t thresholds = 0;
+    for (const Place& p : places) thresholds += framepool::chunkSize(alignUpSat(p.bytes)) > alignUpSat(p.bytes);
+    uint64_t r = reserved_;
+    for (size_t round = 0; round < 2 * thresholds + 2; ++round) {
+        const PlaceTrial t = placeAt(places, r);
+        if (t.top <= r) return r - reserved_;
+        r = std::min(t.next, t.top);
     }
-    return placedBeyond(places, UINT64_MAX);
+    const uint64_t cap = placeAt(places, UINT64_MAX).top;
+    return cap > reserved_ ? cap - reserved_ : 0;
 }
 
 std::vector<std::shared_ptr<RecordingImpl>> FrameImpl::liveOfFrame() {
