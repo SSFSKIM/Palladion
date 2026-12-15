@@ -386,7 +386,9 @@ A node_capacity(const Work& w) {
 void trace_demand(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& inst, Cycle cycle) {
   for (const auto& j : inst.units.front().judged) {
     const auto& w = inst.works[j.work];
-    if (w.nodes.front()->params[2].u != (cycle.history ? 3 : cycle.fail)) continue;
+    const U step = w.nodes.front()->params[2].u;
+    const bool prefix = cycle.position != UINT32_MAX && step == 0;
+    if (!prefix && step != (cycle.history ? 3 : cycle.fail)) continue;
     const U nodes = U(node_capacity(w)), need = cycle.history ? count + 100 : 101;
     const U tickets = U(w.sizes.counts.at(0).total);
     std::array<U, 26> report{0, 8 * nodes, 0, 0, 0, 16, 0, 0, 0, 0, 0, 2 * tickets};
@@ -400,7 +402,10 @@ void trace_demand(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
     if (cycle.position != UINT32_MAX) {
       // Only a complete list can report all tickets; only a complete
       // ticket queue can expose the last of the edges.
-      const U n = 3 * count + cycle.position * 800, t = 8400 + cycle.position * 85;
+      // The second rise exceeds the floor but not twice the first rise.
+      constexpr U motion[] = {172800, 181440, 196000, 210000};
+      ASSERT_LT(cycle.position, std::size(motion));
+      const U n = motion[cycle.position], t = 8400 + cycle.position * 85;
       const U e = nodes < n ? 6400 : tickets < t ? 8200 : 10600 + cycle.position * 160;
       report = {};
       auto bump = [&](U at, U words, U cap, U requests) {
@@ -408,9 +413,11 @@ void trace_demand(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
         report[at + 1] = words * cap;
         report[at + 2] = words * (requests - std::min(requests, cap));
       };
-      bump(0, 8, nodes, n);
-      bump(4, 16, U(w.sizes.output_bytes[0][4] / 64), e);
-      bump(10, 2, tickets, nodes < n ? 0 : t);
+      bump(0, 8, nodes, prefix ? 240 : n);
+      bump(4, 16, U(w.sizes.output_bytes[0][4] / 64), prefix ? 1 : e);
+      bump(10, 2, tickets, prefix || nodes < n ? 0 : t);
+      // The only medium-tail pixels belong to the accepted prefix.
+      bump(14, 2, U(w.sizes.counts.at(1).total), prefix ? 7 : 0);
     }
     auto b = trace.bytes(rec, j.readbacks.at(0));
     ASSERT_EQ(b.size(), sizeof report);
@@ -1075,9 +1082,10 @@ void check_forecast(gpu::Device& d, gpu::trace::TraceDevice* trace) {
     }
     for (U j = 1; j < arms.size(); ++j) {
       if (!trace) ASSERT_NO_FATAL_FAILURE(exact(results[0], results[j]));
-      else ASSERT_EQ(results[0].demand, results[j].demand);
+      ASSERT_EQ(results[0].demand, results[j].demand);
     }
     if (trace) {
+      EXPECT_EQ(results[0].demand[3], 7u);
       EXPECT_GT(results[0].attempts, 1u);
       EXPECT_GT(results[1].attempts, 1u);
     }
