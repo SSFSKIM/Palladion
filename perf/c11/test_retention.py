@@ -16,6 +16,42 @@ def test_new_keys_before_a_shared_suffix_can_evict_even_a_complete_original():
     assert retention.hits("aabbac", "aaabac", 1)["keep_recent"] == 1
 
 
+def test_lookahead_cannot_consult_an_unannounced_next_job():
+    from perf.c11.retention import lookahead
+    # At b the next use is two requests away, and it cannot be
+    # recovered by the time c is seen if it wasn't retained then.
+    assert lookahead("abc", "bbb", 1, window=None, announced=False, bypass=True) == 0
+    assert lookahead("abc", "bbb", 1, window=1, announced=True, bypass=True) == 0
+    assert lookahead("abc", "bbb", 1, window=2, announced=True, bypass=True) == 1
+    assert lookahead("abc", "bbb", 1, window=None, announced=True, bypass=True) == 1
+    # With no visible reuse during the first job the tie policy alone
+    # determines whether a or c survives.
+    for bypass in (False, True):
+        assert lookahead("abc", "ccc", 1, window=None, announced=False, bypass=bypass) == int(not bypass)
+        assert lookahead("abc", "aaa", 1, window=None, announced=False, bypass=bypass) == int(bypass)
+
+
+def test_lookahead_does_not_evade_capacity_or_count_repeats():
+    from perf.c11.retention import lookahead
+    assert lookahead("aab", "caa", 0, window=64, announced=True, bypass=True) == 0
+    # Repeating an edit key can displace a future *first* hit: the
+    # policy minimizes misses in general, not just first-use misses.
+    assert lookahead("abc", "xxyabc", 2, window=None, announced=True, bypass=True) == 1
+    assert lookahead("abc", "xxyabc", 2, window=None, announced=True, bypass=True, free_holds=True) == 2
+    # A hold still occupies *time*, and a new job cannot borrow its predecessor's last frame for free.
+    assert lookahead("abc", "ccc", 1, window=None, announced=False, bypass=False, free_holds=True) == 1
+    assert lookahead("abbbc", "bbb", 1, window=2, announced=True, bypass=True, free_holds=True) == 0
+
+
+def test_bottom_k_freezes_distinct_prior_hashes_across_order_and_edit_scans():
+    from perf.c11.retention import hits
+    for original in ("abccde", "edcbba"):
+        r = hits(original, "xyyabz", 2)
+        assert r["bottom_k"] == 2 and r["expected_random"] == .8
+        assert hits(original, "xyyabz", 17)["expected_random"] == 2
+        assert hits(original, "xyeee", 2)["bottom_k"] == 0
+
+
 def test_video_floor_never_rounds_up_to_an_extra_frame():
     from perf.c11 import retention
     r = retention.study("abc", "abd")

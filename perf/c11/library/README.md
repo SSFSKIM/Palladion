@@ -122,6 +122,37 @@ distinct keys. It is another edit of one shot, not another project.
 Do not tune a retention policy to this panel without early changes and
 different replay orders.
 
+### Can looking ahead fix eviction?
+
+The simulation also evicts the picture whose next use is farthest,
+including the newcomer as a candidate. Beyond the window (64, 512 or
+all subsequent **positions**), the next use is unknown. On an absent
+tie, either evict the least recently used entry, or bypass a tied new
+arrival. Without advance notice, looking ahead during the original
+stops at its end. Only the explicitly pre-announced queue can look
+through that boundary. This is not a forecast of a future human edit.
+
+At 1 GiB for packed 1080p, the cells below are **late / early** prior
+hits out of 129 possible. The immediate repeat is supplied separately
+within each job (`free_holds_hits`); those positions still consume
+lookahead distance. `hits` also charges repeats to this store.
+
+| Visible future | Evict oldest tie | Bypass tied arrival |
+|---|---:|---:|
+| Unannounced edit, 64 | 0 / 0 | 129 / 50 |
+| Unannounced edit, 512 or whole job | 34 / 129 | 129 / 50 |
+| Announced together, 512 | 121 / 129 | 129 / 51 |
+| Announced together, whole queue | 129 / 129 | 129 / 129 |
+
+The last row becomes 128 / 129 if the same store must serve immediate
+repeats. Farthest-next targets misses in general, not only edit hits.
+For an unknown edit, another control freezes the smallest distinct
+frame-key hashes of the original. It gets 110 / 107, near the expected
+104 / 107 of a uniform sample without replacement. At the same byte
+budget, bottom-k gets 27 / 28 in linear RGBA32F (32 slots) and 279 /
+285 in video-only NV12 (345 slots). The hash choice is deterministic;
+the expectation describes a sampling model, not independent trials.
+
 The missing families matter. A butterfly with animated wings is not
 character acting, a lit math surface is not a cinematic environment, and
 a narrated example is not a continuous production. Keep a separate
