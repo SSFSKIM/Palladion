@@ -1,5 +1,7 @@
 """N4 forecast/capacity gate adapter. These validated logs can only establish work counts."""
+import hashlib
 import json
+from pathlib import Path
 import re
 import statistics
 from collections import defaultdict
@@ -95,6 +97,10 @@ def _unsplice(log):
                   r"through serial \d+; \d+ outstanding\n", "", log)
 
 
+def _steps(raw):
+    return [list(map(int, step.removesuffix(",").split(","))) for step in raw.removesuffix(";").split(";")]
+
+
 def accepted(log, frames):
     result = {}
     for line in _unsplice(log).splitlines():
@@ -104,7 +110,7 @@ def accepted(log, frames):
         key = int(frame)
         if key not in frames or key in result:
             raise ValueError("unexpected or duplicate accepted position")
-        steps = [tuple(map(int, step.removesuffix(",").split(","))) for step in raw.removesuffix(";").split(";")]
+        steps = list(map(tuple, _steps(raw)))
         if len(steps) != 8 or any(len(step) != len(POOLS) or min(step) < 0 for step in steps):
             raise ValueError("invalid per-step demand")
         if tuple(map(max, zip(*steps))) != frames[key][0, 0]["pools"]:
@@ -148,3 +154,77 @@ def transfer(forecast, capacity):
     return dict(provenance="selected W-3d pressure range, accepted demand only",
                 commits=[a["commit"], b["commit"]], device=device, first=min(large), last=max(large),
                 pixel_ratio=144, **transfer_counts(small, large))
+
+
+def _paired(rows):
+    if not rows or len({r["frame"] for r in rows}) != len(rows):
+        raise ValueError("missing or duplicate position")
+    result = []
+    for key in ("low", "high"):
+        frames = {r["frame"]: r[key] for r in rows}
+        for steps in frames.values():
+            if len(steps) != 8 or any(len(s) != len(POOLS) or
+                                      any(type(n) is not int or n < 0 for n in s) for s in steps):
+                raise ValueError("invalid paired view")
+        result.append(frames)
+    return result
+
+
+def predict(calibration, later):
+    """Test each earlier ratio of totals on later views. Not a capacity recommendation."""
+    rates = transfer_counts(*_paired(calibration))["pools"]
+    low, high = _paired(later)
+    if low.keys() & {r["frame"] for r in calibration}:
+        raise ValueError("calibration and later positions overlap")
+    result = {}
+    for i, name in enumerate(POOLS):
+        num, den = rates[name]["total_4k"], rates[name]["total_320"]
+        pairs = [(a[i], b[i]) for f in low for a, b in zip(low[f], high[f], strict=True)]
+        total = sum(y for x, y in pairs)
+        # Keep the sign test exact even for ratios with no finite binary representation.
+        errors = [num*x - den*y for x, y in pairs]
+        result[name] = dict(observed_total=total,
+                            predicted_total=sum(num*x for x, y in pairs)/den if den else None,
+                            absolute_error_over_demand=sum(map(abs, errors))/(den*total) if den and total else None,
+                            underpredicted_views=sum(e < 0 for e in errors) if den else None)
+    return result
+
+
+def _policy_rows(root, original):
+    # Extent is not in individual rows and positions recur. Accept only this reviewed run.
+    summary = json.loads((root / "summary.json").read_text())
+    job = "n4-view3d-policy"
+    raw = (root / "mac" / job / "log.txt").read_bytes()
+    node, = (n for n in summary["nodes"] if n["job"] == job and n["host"] == "mac")
+    if (summary["commit"] != "5dcb597e2dc26ec3e6d7bce4c2dc20b1c7a10f18"
+            or node["status"] != "pass" or summary["dirty"] is not False
+            or summary["changed_during_run"] is not False or summary["gate_errors"]
+            or hashlib.sha256(raw).hexdigest() != "5987d17286305e943a7f828ad7815745b4f3c43366af3ce3537895d20174a46f"):
+        raise ValueError("need the completed, audited Metal policy run")
+    _, small, large, repeat = re.split(r"^policy first=", _unsplice(raw.decode()), flags=re.MULTILINE)
+
+    def phase(log, first, n, high):
+        if not log.startswith(f"{first} frames={n} device_color_only={int(high)}\n"):
+            raise ValueError("wrong policy phase")
+        rows = re.findall(r"^accepted frame=(\d+) steps=(.+)$", log, flags=re.MULTILINE)
+        if [int(f) for f, _ in rows] != list(range(first, first+n)):
+            raise ValueError("incomplete policy demands")
+        return {int(f): _steps(raw) for f, raw in rows}
+
+    lo, hi = phase(small, 317, 100, False), phase(large, 317, 12, True)
+    if phase(repeat, 195, 4, True) != {r["frame"]: r["high"] for r in original[:4]}:
+        raise ValueError("4K repeat disagrees with original")
+    return [dict(frame=f, low=lo[f], high=hi[f]) for f in sorted(hi)]
+
+
+def replication(root=None):
+    def read(name):
+        return [json.loads(line) for line in Path(__file__).with_name(name).read_text().splitlines()]
+    old, new = read("movers.jsonl"), read("movers-later.jsonl")
+    if ([r["frame"] for r in old] != list(range(195, 211))
+            or [r["frame"] for r in new] != list(range(317, 329))
+            or (root is not None and _policy_rows(root, old) != new)):
+        raise ValueError("incorrect matched positions or demand")
+    return dict(provenance="later W-3d positions, same scene, counts only",
+                first=317, last=328, checked_policy_log=root is not None,
+                prediction=predict(old, new), **transfer_counts(*_paired(new)))
