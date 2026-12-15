@@ -12,6 +12,7 @@
 #include "palladion/gpu/trace.h"
 #include "pressure_graph.h"
 #include "forecast.h"
+#include "cold.h"
 #include "../src/pool_bounds.h"
 #include "scratch.h"
 #include "store.h"
@@ -537,6 +538,23 @@ TEST(CapacityForecast, InvalidOrUnrepresentableHintsNeverOverrideRealDemand) {
   EXPECT_EQ(forecast_records(17, 16, 1, 18, 693), 18u);
   EXPECT_EQ(forecast_records(100, 99, UINT64_MAX / 2 + 1, 5000), 5000u);
   EXPECT_EQ(forecast_records(UINT64_MAX - 1, 1, UINT64_MAX, UINT64_MAX, 1), UINT64_MAX);
+}
+
+TEST(CapacityForecast, ColdEdgesDoNotPayTwiceForTheSameDeepStack) {
+  // 317 measured on Metal and L4 at 156804e53. Keep the small
+  // recovery witness and spend no more at 4K than granted-only.
+  for (auto n : {195664u, 195663u})
+    EXPECT_GE(testing::cold_edges(57600, n, 7798 + 148), 13251u);
+  for (auto n : {12047488u, 12047457u}) {
+    const auto edges = testing::cold_edges(8294400, n, 536800);
+    EXPECT_GE(edges, 536800u);
+    EXPECT_LE(edges, 800029u);
+  }
+  // A tiny miss cannot shrink below the cold edge pool; a huge
+  // list confined to one pixel need not grow to a full edge plane.
+  EXPECT_GE(testing::cold_edges(57600, 57601, 0), 3600u);
+  EXPECT_LE(testing::cold_edges(57600, 576000, 1), 38252u);
+  EXPECT_EQ(testing::cold_edges(57600, 576000, 57600), 57600u);
 }
 
 TEST(CapacityForecast, OnePageComesFromTheActualDispatchAndTheSlotsAreJointlyBounded) {

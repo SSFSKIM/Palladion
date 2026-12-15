@@ -20,6 +20,7 @@
 #include "palladion/gpu/trace.h"
 #include "pressure_graph.h"
 #include "forecast.h"
+#include "cold.h"
 #include "../src/pool_bounds.h"
 #include "scratch.h"
 #include "store.h"
@@ -340,19 +341,17 @@ auto project_cold(const SizeContext& c, const F& calculate, bool requested, bool
   std::array<std::optional<A>, 6> projected;
   if (c.learned.size() != projected.size()) throw std::logic_error("unexpected view pool layout");
   std::copy_n(c.learned.begin(), projected.size(), projected.begin());
-  A edges = std::min(pixels, (nodes + 15) / 16);
+  A edges;
   if (requested) {
-    // Queues on a node miss describe real lists, but sorting was
-    // suppressed. Each deferred pixel may need one more edge record.
-    // No exact edge verdict is inferred from coverage or link counts.
-    A allowance = edges;
+    A deferred = 0;
     for (U i = 2; i < projected.size(); ++i)
-      allowance = std::min(pixels, allowance + std::min(pixels, projected[i].value_or(0)));
-    edges = allowance;
+      deferred = std::min(pixels, deferred + std::min(pixels, projected[i].value_or(0)));
+    edges = testing::cold_edges(pixels, nodes, deferred);
   } else {
+    edges = loop::forecast_records(std::min(pixels, (nodes + 15) / 16), 0, 1, pixels);
     projected[2] = std::max(projected[2].value_or(0), std::min(pixels, nodes / 9));
   }
-  projected[1] = std::max(projected[1].value_or(0), loop::forecast_records(edges, 0, 1, pixels));
+  projected[1] = std::max(projected[1].value_or(0), edges);
   const PoolLimits limits{pixels, c.slot_bytes_limit, c.dispatch_bound_ps, c.dispatch_limit, apple};
   PoolLimits::Records effective;
   for (U i = 0; i < projected.size(); ++i) effective[i] = projected[i].value_or(0);
@@ -1389,8 +1388,11 @@ void check_policy(gpu::Device& d, gpu::trace::TraceDevice* trace) {
 }
 
 void check_requests(gpu::Device& d, gpu::trace::TraceDevice* trace) {
-  for (bool large : {false, true})
+  for (bool large : {false, true}) {
     ASSERT_NO_FATAL_FAILURE(forecast_phase(d, trace, 317, large, true, 8, true));
+    // A separate cold start outside the capacity traces used for sizing.
+    if (!trace) ASSERT_NO_FATAL_FAILURE(forecast_phase(d, trace, large ? 245 : 0, large, true, 4, true));
+  }
 }
 
 // Separate from every memory or cost measurement: a colour readback
