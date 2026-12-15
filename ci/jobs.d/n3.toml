@@ -171,3 +171,17 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'cpp/graph/check/run_graph_check.sh cost build/release/bin/graph-check "$PALLADION_ARTIFACTS"'
 timeout = 30
+
+[[job]]
+# On demand, timed (no group: `tools/gate run graph-cost-stamp-gaps`): GraphCost.StampGaps alone (cpp/graph/check/
+# stamp_gaps.h), where a per-dispatch bracket's time goes on Metal, single samples: three chains of 60 dispatches (58
+# equal chunks of g.run.filter between g.source and g.encode), short and control bracketed per dispatch, the short
+# chain again bracketed once, interleaved, one warm-up and seven repeats each; per dispatch its bracket, the GPU idle
+# before its commit and that commit's own span. Unvalidated, under tools/measure, through run_stamp_gaps.sh, which
+# refuses (75, nothing measured) unless, inside the lock right before the binary starts, the one-minute load is below 4
+# (waited for up to 10 minutes after the build), no Runner.Worker runs and no CI VM (tart run) does.
+name = "graph-cost-stamp-gaps"
+hosts = ["mini"]
+timed = true
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target graph-check > /dev/null && cpp/graph/check/run_stamp_gaps.sh build/release/bin/graph-check "$PALLADION_ARTIFACTS"'
+timeout = 30
