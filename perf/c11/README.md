@@ -199,8 +199,14 @@ Both jobs stop on errors. The timed job runs under tools/measure. Inspect
 the booking, load, process markers and gate record; process checks cannot
 prove host exclusivity. Before the first take only, allow up to 180 s for
 load from the build to settle (one-minute average below 8 for validation,
-4 for timing). A load refusal (`host-load`) stops the job; never pause or
-retry between takes. The measured arm order is rotated and reversed.
+4 for timing). Record the average throughout. On Linux it includes our own
+previous renders: after admission, gate on current capacity instead.
+Before **every** Linux take (including the first and verified probe),
+require fewer than 8 busy logical CPUs for validation or 4 for timing
+over a fixed one-second interval outside the clock. Count all non-idle
+`/proc/stat` ticks, including I/O wait and steal. The mini retains its
+average check throughout. A load refusal (`host-load`) stops the job;
+no adaptive pauses or retries between takes. The measured arm order is rotated and reversed.
 Both jobs check the paired files after the last take. Only compact records leave the
 host. Raw files and daemon logs live in private temporary directories.
 Report the reason for a rejected sitting; do not silently keep its good rows.
