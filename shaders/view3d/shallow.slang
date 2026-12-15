@@ -1,6 +1,15 @@
 #include "tail_route.slang"
 #include "tail_enqueue.slang"
 
+// On replay only the tickets and sort keys live in private scratch.
+uint* pixelLinks() {
+#ifdef VIEW_REPLAY
+    return gRes.links;
+#else
+    return gRes.heads;
+#endif
+}
+
 // After the heads: granted or requested counts, identical on a fit.
 // On a node miss the requested variant classifies all raw requests;
 // indirect argument generation then suppresses all sorts.
@@ -11,8 +20,8 @@
 bool deferred(int2 p, uint s) {
     uint pixel = uint(p.y) * gRes.width + uint(p.x);
     uint pixels = gRes.width * gScene.step[0].size.y;
-    uint head = gRes.heads[pixel];
-    uint work = tailClass(gRes.heads[pixels + pixel]);
+    uint head = pixelLinks()[pixel];
+    uint work = tailClass(pixelLinks()[pixels + pixel]);
     if (work == 0) return false;
     if (s == 0) {
         if (work == 5) gRes.report->truncated.max(1u);
@@ -45,7 +54,7 @@ void csResolve(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     if (shallow) {
         Acc acc = emptyAcc();
         bool cut;
-        uint layers = compositeList(gRes.heads[uint(p.y) * gRes.width + uint(p.x)], s, acc, cut);
+        uint layers = compositeList(pixelLinks()[uint(p.y) * gRes.width + uint(p.x)], s, acc, cut);
         if (cut) gRes.report->truncated.max(1u);
         front = finishSample(localPixel * 20, p, s, acc, layers);
     }

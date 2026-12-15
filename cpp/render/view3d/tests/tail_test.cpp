@@ -42,6 +42,50 @@ uint tailKeys[5 * 4096 * 2];
 #include "tail_route.slang"
 #undef TAIL_ACC
 
+// The relight variant sees only a fresh half4 per hit. Depth, link,
+// orientation and coverage stay in the immutable capture. Two contenders
+// for the same draw and depth exchange their colour order between edits.
+namespace linked {
+struct { std::vector<uint> nodes, hits; } gRes;
+#define VIEW_REPLAY
+#define TAIL_ACC Acc&
+#include "tail_order.slang"
+#undef TAIL_ACC
+#undef VIEW_REPLAY
+
+TEST(ViewTail, RelightingChangesTheWinnerButNotTheRetainedLinks) {
+  constexpr uint n = 64;
+  gRes.hits.assign(n * 11, 0xdeadbeefu);
+  gRes.nodes.assign(n * 2, 0);
+  for (uint j = 0; j < n; ++j) {
+    uint* hit = gRes.hits.data() + 11 * j;
+    hit[0] = j + 1 == n ? 0 : j + 2;
+    hit[1] = asuint(j < 2 ? .75f : .25f);
+    hit[2] = hit[3] = 0;
+    hit[4] = (j < 2 ? 5u : 6u) << 16 | (j == 0 ? 17u : 15u);
+    gRes.nodes[2 * j + 1] = j == 0 ? 3u : 1u;
+  }
+  const auto immutable = gRes.hits;
+  for (uint edit : {0u, 1u}) {
+    gRes.nodes[3] = edit ? 5u : 1u;
+    const uint count = tailGather(1, n);
+    ASSERT_EQ(count, n);
+    ASSERT_EQ(tailExtent(count), n);
+    for (uint i = 0; i < n; ++i) tailDepths(i, 0);
+    for (uint s = 0; s < 4; ++s) {
+      for (uint span = 2; span <= n; span *= 2)
+        for (uint step = span / 2; step; step /= 2)
+          for (uint pair = 0; pair < n / 2; ++pair) tailCompare(pair, span, step, s);
+      Acc acc;
+      ASSERT_EQ(linked::tailFold(s, n, acc), 2u);
+      EXPECT_EQ(acc.seen[0], (Frag{.75f, 5u << 16, 0, edit ? 5u : s == 0 ? 3u : 1u}));
+      EXPECT_EQ(acc.seen[1], (Frag{.25f, 6u << 16, 0, 1}));
+    }
+    EXPECT_EQ(gRes.hits, immutable);
+  }
+}
+}  // namespace linked
+
 template<class T> struct Atomic {
   T n = 0;
   T add(T i) { const auto before = n; n += i; return before; }

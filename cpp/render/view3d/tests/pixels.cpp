@@ -1517,7 +1517,7 @@ void check_relight(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   const Overlay empty;
   ASSERT_NO_FATAL_FAILURE(session.open([&](Registry& r) { fixture(r, unused, empty, false); }));
   ASSERT_NO_FATAL_FAILURE(relight::exercise(session));
-  if (!trace) std::cout << "relight: linear, packed, current picks and pool reports exact " << tk::validationTag(d) << "\n";
+  if (!trace) std::cout << "relight: linear, packed, current picks, hit counts and remaining pool reports exact " << tk::validationTag(d) << "\n";
 }
 TEST(ViewControlTrace, RelightEdits) { traced(check_relight); }
 TEST(ViewControl, RelightEdits) { validated(check_relight); }

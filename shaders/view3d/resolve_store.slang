@@ -3,8 +3,14 @@
 // and sample order whether this group owns one pixel or eight.
 uint finishSample(uint start, int2 p, uint s, Acc a, uint layers) {
     Acc acc = a;
+#ifdef VIEW_REPLAY
+    // Transparent meshes only. The cleared opaque depth is reversed Z.
+    uint od = 0u;
+    float4 oc = float4(0);
+#else
     uint od = loadMS(gRes.opaqueDraw, p, int(s));
     float4 oc = od != 0u ? loadMS(gRes.opaqueColor, p, int(s)) : float4(0);
+#endif
     uint4 w = endStack(acc, od, oc.rgb, oc.a > 0.5, gScene.step[0].background.rgb);
     for (uint k = 0; k < 4; ++k) groupWords[start + 4 * s + k] = w[k];
     groupWords[start + 16 + s] = layers;
@@ -37,5 +43,9 @@ void finishPixel(uint start, int2 p, uint front) {
     gRes.outEdge.Store(p, edge);
     if (gRes.entities != nullptr)
         gRes.outEntity.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
+#ifdef VIEW_REPLAY
+    gRes.outDepth.Store(p, 0.0);
+#else
     gRes.outDepth.Store(p, loadMS(gRes.opaqueDepth, p, 0));
+#endif
 }

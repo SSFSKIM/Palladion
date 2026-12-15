@@ -15,9 +15,14 @@ struct Resolve {
     uint* store;
     uint firstRow;
     uint width;
+#ifdef VIEW_REPLAY
+    uint* hits;
+    uint* links;
+#else
     DescriptorHandle<Texture2DMS<float4>> opaqueColor;
     DescriptorHandle<Texture2DMS<uint>> opaqueDraw;
     DescriptorHandle<Texture2DMS<float>> opaqueDepth;
+#endif
     DescriptorHandle<WTexture2D<float4>> outOW;
     DescriptorHandle<WTexture2D<float4>> outS;
     DescriptorHandle<WTexture2D<uint>> outEdge;

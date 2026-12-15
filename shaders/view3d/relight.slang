@@ -7,11 +7,12 @@
 void csRelight(uint3 tid : SV_DispatchThreadID) {
     uint hit = gScene.draw + tid.x;
     if (hit >= gScene.doubleSided || hit >= gScene.indices[0] / 11u) return;
+    if (hit >= gScene.counter->capacity / 2u) return;
     uint b = hit * 11u;
     // Only a complete product reaches a reader. Capture index is also
     // the node index: replay needs neither allocation nor list insertion.
     // Publish the accepted count to the ordinary view's diagnostic header.
-    if (hit == 0u) gScene.counter->used.store(8u * (gScene.indices[0] / 11u), MemoryOrder.Relaxed);
+    if (hit == 0u) gScene.counter->used.store(2u * (gScene.indices[0] / 11u), MemoryOrder.Relaxed);
     uint tag = gScene.words[b + 4];
     VSOut i = {};
     i.draw = tag >> 16;
@@ -20,10 +21,6 @@ void csRelight(uint3 tid : SV_DispatchThreadID) {
         i.nrm[k] = asfloat(gScene.words[b + 8 + k]);
     }
     float4 c = shade<kLightsDynamic>(i, (tag & 16u) != 0);
-    uint dst = hit * 8u;
-    for (uint j = 0; j <= 3; ++j) gBuild.nodes[dst + j] = gScene.words[b + j];
-    gBuild.nodes[dst + 4] = i.draw << 16;
-    gBuild.nodes[dst + 5] = packHalf2(c.r, c.g);
-    gBuild.nodes[dst + 6] = packHalf2(c.b, c.a);
-    gBuild.nodes[dst + 7] = tag & 15u;
+    gBuild.nodes[2u * hit] = packHalf2(c.r, c.g);
+    gBuild.nodes[2u * hit + 1u] = packHalf2(c.b, c.a);
 }

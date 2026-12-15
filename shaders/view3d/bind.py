@@ -119,14 +119,22 @@ import palladion.gpu.bump;
     ]:
         resolve = replace(resolve, before, after)
     emit("view_resolve", "#define VIEW_RESOLVE\n" + resolve)
-    for name in ("tail_order", "tail_route", "tail_enqueue", "resolve_store", "shallow"):
+    for name in ("node_word", "tail_order", "tail_route", "tail_enqueue", "resolve_store", "shallow"):
         emit(name, (here / f"{name}.slang").read_text())
     shallow = resolve[:resolve.index("// A 32-lane group")] + '#include "shallow.slang"\n'
     shallow = replace(shallow, "guard < kMaxWalk", "guard < kReg")
     shallow = replace(shallow, "page < (kMaxWalk + kReg - 1) / kReg", "page < 1")
     emit("view_shallow", "#define VIEW_RESOLVE\n" + shallow)
+    # Keep the same list walk and comparisons as the raster path.
+    linked = replace(shallow, "    uint b = (n - 1u) * 8u;", "")
+    linked = replace(linked, "gRes.nodes[b]", "nodeWord(n, 0)")
+    for k in range(1, 8):
+        linked = replace(linked, f"gRes.nodes[b + {k}]", f"nodeWord(n, {k})")
+    linked = replace(linked, "bool readNode(", '#include "node_word.slang"\n\nbool readNode(')
+    emit("view_linked_shallow", "#define VIEW_REPLAY\n#define VIEW_RESOLVE\n" + linked)
     tail = (here / "tail.slang").read_text()
     for limit in (32, 128, 512, 4096):
+        emit(f"view_linked_tail_{limit}", f"#define VIEW_REPLAY\n#define TAIL_LIMIT {limit}u\n" + tail)
         emit(f"view_tail_{limit}", f"#define TAIL_LIMIT {limit}u\n" + tail)
 
 

@@ -1,4 +1,5 @@
 #include "relight.h"
+#include "../src/tail_pages.h"
 #include <algorithm>
 #include <cstring>
 #include "palladion/render/regions/counters.h"
@@ -186,32 +187,71 @@ Implementation retain(gpu::DeviceClass cls) {
   return i;
 }
 
-// Keep the view's native sort, tie-breaking, deep queues, resolve and picks.
-// The empty opaque pass clears the original attachments; no raster draws.
+// Visibility is immutable. Resolve reads the retained hits and a new
+// half4 per hit. There is no opaque layer in this trial, so it needs no
+// raster attachments. Only ticket/depth-sort scratch is private.
+struct LinkedResolve {
+  A step, draws, scratch, colours, entities, report, store;
+  U first_row, width;
+  A records, links;
+  A ow, s, edge, entity, depth;
+};
+using Block = shaders::push::view_linked_shallow::gScene;
+static_assert(sizeof(LinkedResolve) == Block::size && offsetof(LinkedResolve, records) == Block::offset::hits);
+static_assert(offsetof(LinkedResolve, links) == Block::offset::links && offsetof(LinkedResolve, depth) == Block::offset::outDepth);
+static_assert(sizeof(LinkedResolve) == shaders::push::view_linked_tail_4096::gScene::size);
+
+struct alignas(16) TailArgs {
+  A queues, args;
+  tail::Counts quantum;
+  U first_page, count;
+  A nodes;
+};
+static_assert(sizeof(TailArgs) == shaders::push::tail_args::gArgs::size);
+struct Report {
+  gpu::BumpCounterWords nodes, samples;
+  U layers, truncated;
+  std::array<gpu::BumpCounterWords, 4> queues;
+};
+static_assert(sizeof(Report) == 104 && offsetof(Report, queues) == 40);
+
 Implementation replay(Implementation i) {
   i.kind = kind;
   i.forms.inputs = {{form}};
   auto& x = i.exec;
-  x.modules.push_back(shaders::view_relight());
-  x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules.back(), "csRelight", "trial.reshade"});
+  enum : U { Shade, Shallow, Args, FirstTail };
+  x.modules = {shaders::view_relight(), shaders::view_linked_shallow(), shaders::tail_args(),
+               shaders::view_linked_tail_32(), shaders::view_linked_tail_128(),
+               shaders::view_linked_tail_512(), shaders::view_linked_tail_4096()};
+  x.pipelines.clear();
+  for (U k = 0; k < x.modules.size(); ++k) {
+    const char* entry = k == Shade ? "csRelight" : k == Shallow ? "csResolve" : k == Args ? "csTailArgs" : "csTail";
+    x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[k], entry, "trial.linked." + std::to_string(k)});
+  }
   x.plan = [base = x.plan](auto nodes, const PlanContext& pc) {
     auto f = base(nodes, pc);
-    auto it = std::ranges::find(f.passes, "build", &PassTemplate::name);
-    if (it == f.passes.end()) throw std::logic_error("build not found");
-    auto use = [&](U k) { return UseTemplate{it->uses.at(k).slot, it->uses.at(k).access, cs}; };
-    auto clear = std::ranges::find(f.passes, "clear heads", &PassTemplate::name);
-    if (clear == f.passes.end()) throw std::logic_error("missing private heads");
-    // The tail sorter uses these two planes as scratch after the shallow
-    // pass. Copy the live prefix only, never lend it the frozen original.
-    *clear = {"restore links", gpu::PassKind::Copy, 0, Axis::None,
-              {{SlotRef::input(0, 0, 2), Read, gpu::kStageCopy},
-               {it->uses.at(7).slot, Write, gpu::kStageCopy}}, {}, {}};
-    auto nodes_out = use(9);
-    nodes_out.accumulate = true;
-    *it = {"reshade", gpu::PassKind::Compute, 0, Axis::Tile,
-           {use(0), use(1), {SlotRef::input(0, 0, 0), Read, cs}, {SlotRef::input(0, 0, 1), Read, cs},
-            use(8), nodes_out, {SlotRef::input(0, 0, 3), Read, gpu::kStageIndirect}},
-           Cost{8'000'000, 0, {{"hit page", 30'000}}}, {}};
+    if (f.passes.at(0).name != "opaque" || f.passes.at(1).name != "clear heads")
+      throw std::logic_error("expected opaque and clear before view work");
+    f.passes.erase(f.passes.begin(), f.passes.begin() + 2);
+    auto& build = f.passes.at(1);
+    if (build.name != "build") throw std::logic_error("build not found");
+    auto use = [&](U k) { return UseTemplate{build.uses.at(k).slot, build.uses.at(k).access, cs}; };
+    auto colours = use(9);
+    colours.accumulate = true;
+    build = {"reshade", gpu::PassKind::Compute, 0, Axis::Tile,
+             {use(0), use(1), {SlotRef::input(0, 0, 0), Read, cs}, {SlotRef::input(0, 0, 1), Read, cs},
+              use(8), colours, {SlotRef::input(0, 0, 3), Read, gpu::kStageIndirect}},
+             Cost{8'000'000, 0, {{"hit page", 30'000}}}, {}};
+    for (auto& pass : f.passes) {
+      if (pass.name != "resolve" && pass.name != "tail") continue;
+      // Replace opaque colour, draw and depth by hit data + frozen heads.
+      auto& uses = pass.uses;
+      uses.at(5) = {SlotRef::input(0, 0, 1), Read, cs};
+      uses.at(6) = {SlotRef::input(0, 0, 2), Read, cs};
+      uses.erase(uses.begin() + 7);
+      // Every ticket a later pass can address is initialized here.
+      if (pass.name == "resolve") uses.at(2).access = Write;
+    }
     return f;
   };
   x.sizes = [base = x.sizes](const SizeContext& c) {
@@ -219,29 +259,66 @@ Implementation replay(Implementation i) {
     if (!s.error.empty()) return s;
     const auto& slots = c.fragment.slots;
     auto index = [&](const char* role) { return std::ranges::find(slots, role, &SlotTemplate::role) - slots.begin(); };
-    if (s.slots.at(index("nodes")) < A(hits) * 32 || s.slots.at(index("heads")) < head_bytes ||
-        (c.dispatch_limit && c.dispatch_limit < page_size / 64) || (c.slot_bytes_limit && c.slot_bytes_limit < bytes))
-      s.error = "replay requires unsplit, full-sized node and head planes and a bounded indirect page";
+    if (s.slots.at(index("heads")) < head_bytes || (c.dispatch_limit && c.dispatch_limit < page_size / 64) ||
+        (c.slot_bytes_limit && c.slot_bytes_limit < bytes))
+      s.error = "replay requires unsplit hits and scratch and a bounded indirect page";
+    s.slots.at(index("nodes")) = capacity(c) * 8;
     s.tiles = pages;
     s.counts.push_back({"hit page", page_size, {}});
     return s;
   };
-  x.record = [base = x.record, shade = x.pipelines.size() - 1](RecordContext& c) {
-    if (c.tmpl.name == "restore links") { c.list.copy(c.pass, 0, 0, head_bytes); return; }
-    if (c.tmpl.name != "reshade") { base(c); return; }
+  x.record = [](RecordContext& c) {
+    if (c.tmpl.kind == gpu::PassKind::Copy) {
+      c.list.copy(c.pass, 0, 0, sizeof(Report));
+      return;
+    }
+    const bool deep = c.tmpl.name == "tail";
     auto* e = c.open();
     if (!e) return;
-    abi::Raster push{};
     auto addr = [&](U u) { return e->address(c.uses[u].front()); };
-    push.step = addr(0);
-    push.draws = addr(1);
-    push.indices = addr(2);
-    push.words = addr(3);
-    push.draw = c.repetition * page_size;
-    push.double_sided = push.draw + page_size;
-    push.counter = addr(4);
-    push.nodes = addr(5);
-    e->dispatchIndirect(c.pipelines[shade], &push, sizeof push, c.uses[6].at(0), A(c.repetition) * 12);
+    if (c.tmpl.name == "reshade") {
+      abi::Raster push{};
+      push.step = addr(0);
+      push.draws = addr(1);
+      push.indices = addr(2);
+      push.words = addr(3);
+      push.draw = c.repetition * page_size;
+      push.double_sided = push.draw + page_size;
+      push.counter = addr(4);
+      push.nodes = addr(5);
+      e->dispatchIndirect(c.pipelines[Shade], &push, sizeof push, c.uses[6].at(0), A(c.repetition) * 12);
+      e->end();
+      return;
+    }
+    tail::Reservation q;
+    for (U k = 0; k < 4; ++k) {
+      q.tickets[k] = U(c.sizes.counts.at(k).total);
+      q.quantum[k] = U(*c.sizes.counts.at(k).worst);
+    }
+    if (c.tmpl.name == "tail args") {
+      const TailArgs args{addr(0) + offsetof(Report, queues), addr(1), q.quantum, U(c.chunk.begin),
+                          U(c.chunk.end - c.chunk.begin), 0};
+      e->dispatch(c.pipelines[Args], &args, sizeof args, (args.count + 31) / 32);
+      e->end();
+      return;
+    }
+    const auto& y = c.uses[7];
+    const bool ids = c.uses.size() == (deep ? 11 : 10);
+    if (!deep)
+      for (U k = 0; k < 4; ++k)
+        e->bump({4, offsetof(Report, queues) + k * sizeof(gpu::BumpCounterWords), 2 * q.tickets[k], 2, 0,
+                 gpu::BumpForm::Guarded});
+    e->bump({4, offsetof(Report, samples), U(c.sizes.output_bytes[0][4] / 4), 16, 0, gpu::BumpForm::Guarded});
+    const auto page = q.page(c.repetition);
+    const U ticket = deep && page.count ? U(tail::scratch_words(A(c.width) * c.height) + 2 * page.first) : 0;
+    const LinkedResolve push{addr(0), addr(1), addr(2), addr(3), ids ? addr(8) : 0, addr(4) + offsetof(Report, samples), e->address(y[4]),
+                             deep ? page.count : U(c.chunk.begin), deep ? ticket : c.width, addr(5), addr(6),
+                             e->handle(y[0]), e->handle(y[1]), e->handle(y[2]),
+                             ids ? e->handle(c.uses[9].front()) : 0, e->handle(y[3])};
+    if (deep)
+      e->dispatchIndirect(c.pipelines[FirstTail + page.bucket], &push, sizeof push, c.uses.back().front(), A(c.repetition) * 12);
+    else
+      e->dispatch(c.pipelines[Shallow], &push, sizeof push, (c.width + 7) / 8, U(c.chunk.end - c.chunk.begin));
     e->end();
   };
   return i;

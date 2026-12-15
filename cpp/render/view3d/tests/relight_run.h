@@ -21,7 +21,7 @@ struct Image {
   std::vector<std::uint8_t> packed;
   std::array<U, 26> report{};
   std::uint64_t peak_frame_charge = 0, retained_bytes = 0;
-  U captured = 0;
+  U captured = 0, colour_capacity = 0;
   bool failed_capture = false;
 };
 
@@ -129,17 +129,37 @@ struct Session {
       const bool producer = u.kind == Unit::Kind::Producer;
       if (reuse && !producer) {
         ASSERT_EQ(kept->state(), gpu::ProductState::Complete);
-        U commands = 0;
+        // Replaying transparent meshes needs neither an empty opaque
+        // render pass nor another private copy of the linked lists.
+        U commands = 0, colours = 0, frozen = 0;
+        const auto& view = inst.works.at(u.judged.at(0).work);
+        for (const auto& site : u.slots) {
+          if (site.role != SlotSite::Role::Own || site.index != u.judged.at(0).work) continue;
+          if (view.fragment->slots.at(site.component).role == "nodes") {
+            ++colours;
+            image.colour_capacity = U(kept->component(1).bytes / 44);
+            ASSERT_EQ(view.sizes.slots.at(site.component), kept->component(1).bytes / 44 * 8)
+                << "one half4 per retained record, not a second node pool";
+          }
+        }
+        ASSERT_EQ(colours, 1u);
         for (const auto& pass : u.graph.passes) {
+          EXPECT_NE(pass.kind, gpu::PassKind::Render);
           for (U n = 0; n < pass.useCount; ++n) {
             const auto& use = u.graph.uses.at(pass.firstUse + n);
             const auto& bind = u.bindings.slots.at(use.slot);
-            if (bind.product != kept || bind.component != 3) continue;
+            if (bind.product != kept) continue;
+            EXPECT_EQ(use.access, gpu::Access::Read);
+            if (bind.component == 2) {
+              ++frozen;
+              EXPECT_EQ(use.stages, gpu::kStageCompute);
+            }
+            if (bind.component != 3) continue;
             ASSERT_EQ(use.stages, gpu::kStageIndirect);
-            ASSERT_EQ(use.access, gpu::Access::Read);
             ++commands;
           }
         }
+        ASSERT_GT(frozen, 0u);
         ASSERT_EQ(commands, 4u);
       }
       ASSERT_EQ(u.judged.size(), 1u);
@@ -152,7 +172,7 @@ struct Session {
       ASSERT_TRUE(record(inst, ui, *rec, device, ctx, &why)) << why;
       if (producer) ASSERT_EQ(j.readbacks.size(), 2u) << "require the actual indirect commands beside the GPU count";
       if (trace) {
-        const U cap = producer ? U(kept->component(1).bytes / 4) : 8 * hits;
+        const U cap = producer ? U(kept->component(1).bytes / 4) : reuse ? 2 * image.colour_capacity : 8 * hits;
         const U header[26] = {refuse ? cap : 0, cap, refuse ? 11u : 0u, 0, 0, 16};
         auto bytes = trace->bytes(*rec, j.readbacks.front());
         ASSERT_EQ(bytes.size(), producer ? 16u : sizeof header);
@@ -235,6 +255,19 @@ struct Session {
     ASSERT_EQ(device.errorCount(), 0u);
   }
 };
+
+// The first pool now counts half4s, not eight-word raster nodes.
+// Check both physical capacities and the exact number of complete
+// records, then compare every overflow, edge, depth and ticket word.
+inline void check_reports(const Image& fresh, const Image& replay) {
+  ASSERT_EQ(fresh.report[1], 8 * hits);
+  ASSERT_EQ(replay.report[1], 2 * replay.colour_capacity);
+  ASSERT_LE(replay.report[0], replay.report[1]);
+  ASSERT_EQ(replay.report[0] % 2, 0u);
+  ASSERT_EQ(fresh.report[0], 4 * replay.report[0]);
+  for (U i = 2; i < fresh.report.size(); ++i) ASSERT_EQ(fresh.report[i], replay.report[i]) << i;
+}
+
 // Two independent workloads: the meshes from W-3D (turn the opaque
 // meshes translucent too), and a small but deep stack with shuffled depth.
 inline void edits(Session& session, const scene::FrameDescription& base, const ResourceFn& resource, bool deep) {
@@ -274,7 +307,7 @@ inline void edits(Session& session, const scene::FrameDescription& base, const R
     if (!session.trace) {
       ASSERT_GT(captured, 0u);
       ASSERT_EQ(fresh.report[0], 8 * captured);
-      ASSERT_EQ(next.report, fresh.report);
+      ASSERT_NO_FATAL_FAILURE(check_reports(fresh, next));
       ASSERT_EQ(next.samples, fresh.samples);
       ASSERT_EQ(next.linear, fresh.linear);
       ASSERT_EQ(next.packed, fresh.packed);
@@ -292,7 +325,8 @@ inline void edits(Session& session, const scene::FrameDescription& base, const R
     std::cout << "relight " << (deep ? "stack" : "meshes") << " edit=" << edit << " publish=" << cold
               << " fresh_triangles=" << fresh.work.view_triangles << " triangles=" << next.work.view_triangles
               << " draws=" << next.work.view_draws << " capture_records=" << captured
-              << " retained_payload=" << next.retained_bytes << " fresh_charge=" << fresh.peak_frame_charge
+              << " colour_bytes=" << 8 * next.colour_capacity << " retained_payload=" << next.retained_bytes
+              << " fresh_charge=" << fresh.peak_frame_charge
               << " frame_charge=" << next.peak_frame_charge << " trace=" << bool(session.trace) << "\n";
     previous = std::move(next);
   }
@@ -348,7 +382,7 @@ inline void tie(Session& session) {
     ASSERT_NE(winner, old_winner);
     ASSERT_EQ(both.report[8], 1u);
     ASSERT_EQ(both.report[0], fresh[0].report[0] + fresh[1].report[0]);
-    ASSERT_EQ(both.report, replayed.report);
+    ASSERT_NO_FATAL_FAILURE(check_reports(both, replayed));
     ASSERT_EQ(both.samples, replayed.samples);
     ASSERT_EQ(both.ids, replayed.ids);
     ASSERT_EQ(both.linear, replayed.linear);

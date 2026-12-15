@@ -1,3 +1,5 @@
+#include "node_word.slang"
+
 // Gather once into the group's permutation. After gathering the
 // permutation holds depth-key offsets plus one (zero pads and sorts last).
 uint tailGather(uint head, uint limit) {
@@ -5,7 +7,7 @@ uint tailGather(uint head, uint limit) {
     for (uint i = 0; i < limit; ++i) {
         if (cur == 0) return i;
         groupWords[i] = cur;
-        cur = gRes.nodes[(cur - 1) * 8];
+        cur = nodeWord(cur, 0);
     }
     return cur == 0 ? limit : 0;
 }
@@ -21,10 +23,9 @@ uint tailExtent(uint n) {
 // Materialize depth once per sample, before comparing pairs (issue #2).
 void tailDepths(uint i, uint start) {
     uint node = groupWords[i];
-    uint b = (node - 1) * 8;
     uint key = start + 5 * i;
-    float z = asfloat(gRes.nodes[b + 1]);
-    float2 slope = float2(asfloat(gRes.nodes[b + 2]), asfloat(gRes.nodes[b + 3]));
+    float z = asfloat(nodeWord(node, 1));
+    float2 slope = float2(asfloat(nodeWord(node, 2)), asfloat(nodeWord(node, 3)));
     tailKeys[key] = node;
     for (uint s = 0; s < 4; ++s)
         tailKeys[key + 1 + s] = asuint(sampleDepthAt(z, slope, s));
@@ -32,12 +33,12 @@ void tailDepths(uint i, uint start) {
 }
 
 Frag tailFrag(uint n, uint s) {
-    uint b = (tailKeys[n - 1] - 1) * 8;
+    uint node = tailKeys[n - 1];
     Frag f;
     f.z = asfloat(tailKeys[n + s]);
-    f.id = gRes.nodes[b + 4];
-    f.rg = gRes.nodes[b + 5];
-    f.ba = gRes.nodes[b + 6];
+    f.id = nodeWord(node, 4);
+    f.rg = nodeWord(node, 5);
+    f.ba = nodeWord(node, 6);
     return f;
 }
 
@@ -69,7 +70,7 @@ uint tailFold(uint s, uint limit, TAIL_ACC acc) {
     for (uint i = 0; i < limit; ++i) {
         uint n = groupWords[i];
         if (n == 0) break;
-        if ((gRes.nodes[(tailKeys[n - 1] - 1) * 8 + 7] & (1u << s)) == 0) continue;
+        if ((nodeWord(tailKeys[n - 1], 7) & (1u << s)) == 0) continue;
         Frag f = tailFrag(n, s);
         if (!sameKey(prev, f)) {
             under(acc, f);
