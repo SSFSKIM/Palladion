@@ -63,12 +63,26 @@ def _cases(cases):
             interaction.schedule(c)
 
 
+def _contrasts(spec):
+    control, *others = spec["arms"]
+    pairs = [(control, name) for name in others]
+    extra = spec.get("extra_pairs", [])
+    require(isinstance(extra, list), "expected a list of additional comparisons")
+    for pair in extra:
+        require(isinstance(pair, list) and len(pair) == 2 and pair[0] != pair[1]
+                and all(name in others for name in pair) and tuple(pair) not in pairs
+                and tuple(reversed(pair)) not in pairs, "invalid or duplicate comparison")
+        pairs.append(tuple(pair))
+    return pairs
+
+
 def make_plan(spec):
     _text(spec, "host")
     _cases(spec["cases"])
     arms = spec["arms"]
     require(isinstance(arms, list) and len(arms) >= 2 and len(set(arms)) == len(arms)
             and all(isinstance(a, str) and a.strip() for a in arms), "need distinct arms, control first")
+    _contrasts(spec)
     mode = spec.get("mode", "shuffled")
     require(mode in ("same-executable", "shuffled"), "unknown comparison mode")
     shuffled = mode == "shuffled"
@@ -288,7 +302,7 @@ def judge(plan, rows):
         if j["index"] not in seen:
             problems[j["case"]["name"]].append(dict(index=j["index"], reason="missing"))
     pairs = []
-    control, *others = spec["arms"]
+    contrasts = _contrasts(spec)
     for case in spec["cases"]:
         name = case["name"]
         group = accepted[name]
@@ -299,6 +313,6 @@ def judge(plan, rows):
         if len({r["parity_ref"] for arm in group.values() for r in arm}) > 1:
             problems[name].append(dict(reason="different parity reference"))
         if name not in problems:
-            pairs.extend(_pair(case, group[control], group[arm]) for arm in others)
+            pairs.extend(_pair(case, group[a], group[b]) for a, b in contrasts)
     return dict(format=REPORT, plan_sha256=pin, observations_sha256=digest(rows),
                 expected=len(jobs), observed=len(seen), gaps=dict(problems), comparisons=pairs)

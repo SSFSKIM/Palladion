@@ -12,6 +12,7 @@ import executor
 import evidence
 import history
 import quality
+import reuse
 import revision
 from pressure import pressure, replication, transfer
 
@@ -94,6 +95,9 @@ def main():
     report.add_argument("directory", type=Path)
     report.add_argument("--strict", action="store_true", help="exit 1 for gaps in the frozen plan")
     commands.add_parser("baseline", help="read C1 historical controls")
+    work = commands.add_parser("reuse", help="untimed matched traces: incremental work vs optimized redraw")
+    work.add_argument("control", type=Path)
+    work.add_argument("candidate", type=Path)
     commands.add_parser("replay-audit", help="test GPU and resolution proxies on C1's second replay")
     clips = commands.add_parser("quality", help="read K9's hardware encode-check and K4 scene comparisons")
     clips.add_argument("directory", type=Path)
@@ -171,6 +175,8 @@ def main():
         elif args.command == "report":
             result = _report(args.directory)
             status = int(args.strict and bool(result["gaps"]))
+        elif args.command == "reuse":
+            result = reuse.compare(parse(args.control.read_text()), parse(args.candidate.read_text()))
         elif args.command == "replay-audit":
             result = history.replay_audit()
         elif args.command == "quality":
