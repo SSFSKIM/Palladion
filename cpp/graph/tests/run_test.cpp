@@ -1294,6 +1294,110 @@ TEST(CutWrite, ABumpOnASharedCutWriteSlotIsRefusedAndEachLifetimeIsFilled) {
   }
 }
 
+/// Per list of `u`, its Timestamp passes.
+std::vector<std::uint32_t> stamps_per_list(const Unit& u) {
+  std::vector<std::uint32_t> out;
+  for (const gpu::ListDecl& l : u.graph.lists) {
+    std::uint32_t n = 0;
+    for (std::uint32_t q = l.firstPass; q < l.firstPass + l.passCount; ++q) n += u.passes[q].kind == PassSite::Kind::Timestamp;
+    out.push_back(n);
+  }
+  return out;
+}
+
+// Under time_each_dispatch and the per-lifetime fill together, a dispatch that begins a reused lifetime keeps a
+// timestamp pair of its own: its fill goes right before its opening stamp, in whichever list that stamp sits, so the
+// interval holds the dispatch alone (dispatch_times' rule: a stamp right before and right after each dispatch, in any
+// list), and no stamp changes lists: every list holds the stamps it holds with no fill, so a list at Vulkan's 64
+// queries a list (device_vk.cpp's kQueriesPerList) is never pushed past it.
+//   - two t.list, at 1 and 4 lists a frame;
+//   - t.list of 100 then 132 items at 2 lists: the second list starts at t.list#2's first chunk, whose opening stamp
+//     ends the first list;
+//   - fourteen t.list after five t.tint at 3 lists on vulkan_core: the second list holds 64 stamps and starts at
+//     t.list#10.items<0>, which begins a reused lifetime.
+TEST(CutWrite, UnderTimeEachDispatchALifetimesFillGoesBeforeItsDispatchsOpeningStamp) {
+  struct Case {
+    const char* name;
+    DeviceClass cls;
+    std::uint64_t lists;
+    std::vector<std::pair<std::string, Params>> mids;
+    const char* starts = nullptr;  // the dispatch the second list starts at, whose opening stamp ends the first
+    std::uint32_t second_stamps = 0;
+  };
+  std::vector<Case> cases = {
+      {"two t.list, 1 list", DeviceClass::AppleTile, 1, {{"t.list", items(100)}, {"t.list", items(100)}}},
+      {"two t.list, 4 lists", DeviceClass::AppleTile, 4, {{"t.list", items(100)}, {"t.list", items(100)}}},
+      {"100 then 132 items, 2 lists", DeviceClass::AppleTile, 2, {{"t.list", items(100)}, {"t.list", items(132)}},
+       "t.list#2.items<0>"},
+  };
+  {
+    Case cap{"a list of 64 stamps, 3 lists", DeviceClass::VulkanCore, 3, {}, "t.list#10.items<0>", 64};
+    for (std::uint32_t k = 0; k < 5; ++k) cap.mids.push_back({"t.tint", tint(0.1f * float(k + 1))});
+    for (std::uint32_t k = 0; k < 14; ++k) cap.mids.push_back({"t.list", items(k % 3 == 2 ? 97 : 161)});
+    cases.push_back(std::move(cap));
+  }
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.name);
+    Runs w(c.cls);
+    std::vector<std::uint32_t> without;
+    for (const std::uint32_t fill : {0u, 1u}) {
+      auto m = make(w, chain(*w.snapshot(), c.mids), {{"dispatch_ns", 330'000}, {"lists_per_frame", c.lists}});
+      ASSERT_TRUE(m->in.instance);
+      m->ctx.time_each_dispatch = true;
+      m->ctx.lifetime_fill = fill;
+      m->in = instantiate(m->ctx);
+      ASSERT_TRUE(m->in.instance) << m->in.error;
+      const Unit& u = frame_unit(*m);
+      if (!fill) {
+        without = stamps_per_list(u);
+        if (c.starts) {
+          ASSERT_EQ(u.graph.lists.size(), c.lists);
+          const std::uint32_t f = u.graph.lists[1].firstPass;
+          EXPECT_EQ(u.labels.passes[f].rfind(c.starts), u.labels.passes[f].size() - std::strlen(c.starts)) << u.labels.passes[f];
+          EXPECT_EQ(u.passes[f - 1].kind, PassSite::Kind::Timestamp);
+        }
+        if (c.second_stamps) EXPECT_EQ(without[1], c.second_stamps);
+        continue;
+      }
+      EXPECT_EQ(stamps_per_list(u), without) << "a stamp changed lists";
+      const auto stamp = [&](std::size_t q) { return q < u.passes.size() && u.passes[q].kind == PassSite::Kind::Timestamp; };
+      std::size_t fills = 0, dispatches = 0;
+      for (std::size_t q = 0; q < u.passes.size(); ++q) {
+        if (u.passes[q].kind == PassSite::Kind::LifetimeFill) {
+          ++fills;
+          EXPECT_FALSE(q > 0 && stamp(q - 1) && !stamp(q + 1)) << u.labels.passes[q] << " inside a pair";
+          ASSERT_TRUE(stamp(q + 1)) << u.labels.passes[q] << " is followed by " << u.labels.passes[q + 1];
+          EXPECT_NE(u.labels.passes[q + 2].find(".items<0>"), std::string::npos) << u.labels.passes[q + 2];
+        }
+        if (u.passes[q].kind == PassSite::Kind::Work && u.graph.passes[q].kind != gpu::PassKind::Copy &&
+            u.graph.passes[q].kind != gpu::PassKind::Fill) {
+          ++dispatches;
+          EXPECT_TRUE(q > 0 && stamp(q - 1) && stamp(q + 1)) << u.labels.passes[q] << ": no timestamp pair of its own";
+        }
+      }
+      EXPECT_GE(fills, 2u);
+      EXPECT_GT(dispatches, 8u);
+      if (c.starts) {
+        // The fill before the dispatch the second list starts at sits at the end of the first list, before its stamp.
+        const gpu::ListDecl& first = u.graph.lists[0];
+        const std::uint32_t end = first.firstPass + first.passCount;
+        EXPECT_EQ(u.passes[end - 2].kind, PassSite::Kind::LifetimeFill) << u.labels.passes[end - 2];
+        EXPECT_EQ(u.passes[end - 1].kind, PassSite::Kind::Timestamp);
+        EXPECT_NE(u.labels.passes[end].find(c.starts), std::string::npos) << u.labels.passes[end];
+      }
+      EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+      EXPECT_EQ(check_unit(u, w.cls), "");
+      Runner run(*w.td);
+      std::string e;
+      const std::vector<UnitOutcome> out = run.run(m->instance(), m->ctx, &e);
+      ASSERT_FALSE(out.empty()) << e;
+      for (const UnitOutcome& o : out)
+        for (const SegmentOutcome& so : o) EXPECT_TRUE(so.submitted && so.outcome == gpu::Outcome::Completed);
+      run.release();
+    }
+  }
+}
+
 TEST(DispatchBound, APassOnAnAxisOfItsOwnIsCutAtMultiplesOfItsFinestChunkAndItsCombineIsHandedTheCount) {
   Runs w;
   // 100 items at 1 us + 10 us an item <= 330 us: 32 items a chunk (a multiple of 8), so four chunks.

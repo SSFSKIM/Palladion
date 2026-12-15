@@ -377,6 +377,10 @@ TEST_P(Trace, TheLifetimeRunsRunUnderEveryFill) {
   }
 }
 
+// GraphCheck.Runs' cut-Write arm on the trace device: its structure (each g.cutstage's stage cut into chunks, the two
+// staging slots shared under reuse, a fill per lifetime) and its runs complete; its bytes are a GPU's.
+TEST_P(Trace, TheCutWriteArmRuns) { cut_write_arm(ex_); }
+
 // The pointwise kinds alone: nine runs among the acceptance runs// The pointwise kinds alone: nine runs among the acceptance runs (so the oracle and poison passes cross-check them),
 // each planned, run and captured, g.lerp.u8 and g.over.h16 among them. Their words against the model are a GPU's.
 TEST_P(Trace, ThePointwiseKindsAloneRunAmongTheAcceptanceRuns) {

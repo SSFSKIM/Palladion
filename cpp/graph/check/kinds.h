@@ -122,6 +122,8 @@ void register_shutter(Registry& r);
 ///                     ("unstage", csFromBytes); two in one unit share the scratch under reuse
 ///   g.lifetime.false  the same with a false declaration: "stage" and "touch" skip the last record, which "unstage"
 ///                     reads, so its output depends on what the slot held before its lifetime (the negative control)
+///   g.cutstage        {in}: a picture through undeclared own scratch written by one whole Write the time rule cuts
+///                     into chunks (CutAxis "records"), read back whole: reuse shares it under the cut-Write rule
 void register_lifetime(Registry& r);
 
 /// L8's regional kinds (g.run.*, above), an extension of the world like the shutter's: outside the warmed class that

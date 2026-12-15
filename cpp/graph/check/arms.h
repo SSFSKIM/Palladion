@@ -112,6 +112,10 @@ Run lifetime_run(bool false_declaration);
 /// lifetime_run(false)'s picture appended to `captures` (job_captures: the poison pass compares it across two
 /// per-lifetime fills, and against reuse off).
 void lifetime_captures(const Exec& base, std::vector<std::vector<std::uint8_t>>* captures);
+/// The cut-Write rule on real kernels (GraphCheck.Runs): g.source -> g.cutstage -> g.cutstage -> g.encode at the
+/// picture's size, dispatch_ns 25 us cutting each stage into chunks. Under reuse its two staging slots are one, each
+/// lifetime begins with a fill, and its bytes equal reuse off's under two per-lifetime fills.
+void cut_write_arm(const Exec& base);
 
 /// Every run over the base snapshot, in arm order. The shutter runs use a separate extension (shutter_arm).
 /// The hardware-rounding record's runs are not among them (recorded, failing nothing).

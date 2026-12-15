@@ -157,6 +157,9 @@ struct Pending {
   std::string label;
   /// Per use: a later chunk's whole Write of its slot, recorded as a ReadWrite only because of the cut (CutAxis).
   std::vector<std::uint8_t> promoted;
+  /// Per use: one of the template uses coalesced into it is a Write of the whole slot (no part, no rows). The coalesced
+  /// use's own part is cleared when its template uses name different parts, so it alone does not show this.
+  std::vector<std::uint8_t> whole;
 };
 
 std::string slot_name(const Unit& u, std::uint32_t s) {
@@ -171,10 +174,15 @@ std::string pass_name(const Unit& u, std::uint32_t p) {
 // A temporary starting with a read or part write stays separate so a previous
 // lifetime can never mask an L5 initialization error. `declared`: per slot, its
 // fragment declares it lifetime-local (SlotTemplate::lifetime_local), which
-// lifts the isolation of a byte slot with ReadWrite uses. `slot_of`, when given,
+// lifts the isolation of a byte slot with ReadWrite uses (its first use was
+// checked to be a whole Write, `whole` included, before); `cut_group` lifts it
+// for a cut whole Write's chunks, whose first chunk's use must show a whole Write
+// in `whole` (per use: a coalesced template use wrote the whole slot, which a
+// use's cleared part does not prove). `slot_of`, when given,
 // receives per slot of the unit as it was the physical slot it became.
 void reuse_scratch(Unit& u, gpu::DeviceClass cls, const std::vector<std::uint8_t>& declared,
-                   const std::vector<std::uint32_t>& cut_group, std::vector<std::uint32_t>* slot_of = nullptr,
+                   const std::vector<std::uint32_t>& cut_group, const std::vector<std::uint8_t>& whole,
+                   std::vector<std::uint32_t>* slot_of = nullptr,
                    std::vector<std::uint8_t>* cut_slot = nullptr) {
   if (slot_of) {
     slot_of->resize(u.graph.slots.size());
@@ -228,7 +236,7 @@ void reuse_scratch(Unit& u, gpu::DeviceClass cls, const std::vector<std::uint8_t
     const auto& p0 = g.passes[group[s]];
     const Id i = first[s];
     if (i < p0.firstUse || i >= p0.firstUse + p0.useCount || g.uses[i].access != gpu::Access::Write || u.parts[i].parts ||
-        u.parts[i].rows)
+        u.parts[i].rows || !whole[i])
       isolated[s] = true;
     else if (cut_slot)
       (*cut_slot)[s] = 1;
@@ -304,6 +312,18 @@ void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const st
   std::vector<std::uint32_t> pass_of(g.uses.size());
   for (std::uint32_t p = 0; p < g.passes.size(); ++p)
     for (std::uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i) pass_of[i] = p;
+  // A pass whose timestamp pair opens right before it (time_each_dispatch's per dispatch, `timed`'s per node) gets its
+  // fills right before that opening stamp, in whichever list the stamp sits (the list before the pass's, where a list
+  // starts at the pass), so the pair's interval never holds a fill and no stamp changes lists: a list keeps the stamps
+  // it has (Vulkan records at most 64 a list). Stamps open and close alternately in pass order.
+  std::vector<std::uint32_t> target(g.passes.size());
+  {
+    std::vector<std::uint8_t> opens(g.passes.size());
+    bool open = false;
+    for (std::uint32_t p = 0; p < g.passes.size(); ++p)
+      if (u.passes[p].kind == PassSite::Kind::Timestamp) opens[p] = open = !open;
+    for (std::uint32_t p = 0; p < g.passes.size(); ++p) target[p] = p > 0 && opens[p - 1] ? p - 1 : p;
+  }
   std::vector<std::vector<std::pair<std::uint32_t, std::uint32_t>>> before(g.passes.size());  // (slot, lifetime)
   bool any = false;
   for (std::uint32_t s = 0; s < g.slots.size(); ++s) {
@@ -311,7 +331,7 @@ void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const st
     if (lifetimes[s].size() < 2 || d.kind != gpu::SlotKind::Bytes || d.memory != gpu::Memory::Scratch || d.bytes < 4)
       continue;
     std::sort(lifetimes[s].begin(), lifetimes[s].end());
-    for (std::uint32_t k = 0; k < lifetimes[s].size(); ++k) before[pass_of[lifetimes[s][k]]].push_back({s, k});
+    for (std::uint32_t k = 0; k < lifetimes[s].size(); ++k) before[target[pass_of[lifetimes[s][k]]]].push_back({s, k});
     any = true;
   }
   if (!any) return;
@@ -1688,6 +1708,7 @@ class Build {
           this_part.row0 = by_rows.row0, this_part.row1 = by_rows.row1, this_part.rows = by_rows.rows;
           const bool promoted = later && !ut.accumulate && ut.access == gpu::Access::Write && !this_part.parts &&
                                 !this_part.rows;
+          const bool whole_write = acc == gpu::Access::Write && !this_part.parts && !this_part.rows;
           std::uint32_t at = kNone;
           for (std::uint32_t x = 0; x < pd.uses.size(); ++x)
             if (pd.uses[x].slot == slot) at = x;
@@ -1695,9 +1716,11 @@ class Build {
             pd.uses.push_back({slot, acc, ut.stages});
             pd.parts.push_back(this_part);
             pd.promoted.push_back(promoted);
+            pd.whole.push_back(whole_write);
             at = std::uint32_t(pd.uses.size() - 1);
           } else {
             pd.promoted[at] = pd.promoted[at] && promoted;
+            pd.whole[at] = pd.whole[at] || whole_write;
             pd.uses[at].access = merge(pd.uses[at].access, acc);
             pd.uses[at].stages |= ut.stages;
             UsePart& had = pd.parts[at];
@@ -2116,10 +2139,13 @@ class Build {
       }
     }
     std::vector<std::uint8_t> promoted;  // per use: Pending::promoted (a hand-off or timestamp's: none)
+    std::vector<std::uint8_t> whole;     // per use: Pending::whole
     for (std::size_t k = 0; k < m; ++k) {
       Pending& pd = seq[k];
       pd.promoted.resize(pd.uses.size());
       promoted.insert(promoted.end(), pd.promoted.begin(), pd.promoted.end());
+      pd.whole.resize(pd.uses.size());
+      whole.insert(whole.end(), pd.whole.begin(), pd.whole.end());
       pd.decl.firstUse = std::uint32_t(g.uses.size());
       pd.decl.useCount = std::uint32_t(pd.uses.size());
       g.uses.insert(g.uses.end(), pd.uses.begin(), pd.uses.end());
@@ -2199,13 +2225,14 @@ class Build {
           seen[s] = 1;
           const UsePart& part = u.parts[i];
           const gpu::Access acc = g.uses[i].access;
-          if (acc == gpu::Access::Write && !part.parts && !part.rows) continue;
+          if (acc == gpu::Access::Write && !part.parts && !part.rows && whole[i]) continue;
           const std::string what = acc == gpu::Access::Read        ? "a Read"
                                    : acc == gpu::Access::ReadWrite ? "a ReadWrite"
                                    : part.rows ? "a Write of rows [" + std::to_string(part.row0) + ", " +
                                                      std::to_string(part.row1) + ")"
-                                               : "a Write of part " + std::to_string(part.part) + " of " +
-                                                     std::to_string(part.parts);
+                                   : part.parts ? "a Write of part " + std::to_string(part.part) + " of " +
+                                                      std::to_string(part.parts)
+                                                : std::string("a Write of only some parts");  // coalesced uses
           return refuse(Refusal::Kind::Defect, u.slots[s].node,
                         "lifetime-local: " + slot_name(u, s) + " is declared lifetime-local (SlotTemplate::lifetime_local), "
                         "and its first use, by " + pass_name(u, p) + ", is " + what +
@@ -2245,7 +2272,7 @@ class Build {
     }
     std::vector<std::uint32_t> slot_of;
     std::vector<std::uint8_t> cut_slot;
-    if (ctx_.reuse_scratch) reuse_scratch(u, cls_, declared, cut_group, &slot_of, &cut_slot);
+    if (ctx_.reuse_scratch) reuse_scratch(u, cls_, declared, cut_group, whole, &slot_of, &cut_slot);
     if (ctx_.lifetime_fill && !slot_of.empty()) fill_lifetimes(u, slot_of, first_use, ctx_.lifetime_fill);
     // The slots that hold no header: a declared one; and a cut whole Write's that reuse shares with another lifetime,
     // whose later chunks' ReadWrite uses would otherwise let a callback bump what the uncut Write never could.
