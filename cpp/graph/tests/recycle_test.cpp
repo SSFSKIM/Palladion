@@ -274,6 +274,137 @@ std::unique_ptr<Made> make(const RWorld& w, const Shape& sh,
   return m;
 }
 
+// ---- The CPU model ----------------------------------------------------------------------------------------------
+//
+// The trace device runs no kernel, so the bytes are computed here: a model of every pass of a unit on the CPU, over the
+// unit's physical slots (after reuse), in the unit's order. Each slot starts a run filled with poison that differs per
+// run and per slot, or, carried, with what the frame held; a lifetime fill writes its pattern. A pass computes, per
+// pixel of the rectangle or chunk it covers, each word it writes from its node, template, repetition and the words it
+// reads at that pixel (the words it writes, too, where its template reads them), so a read of a word no pass of the
+// right lifetime wrote changes the result. The fold keeps a count of the steps folded into each pixel: its accumulator's
+// fourth word, carried into the picture's second. Nothing depends on the chunk, band or list a pass is in, so a
+// recycled order and the staged one give equal words exactly when they read equal words.
+using Words = std::vector<std::uint32_t>;
+
+std::uint32_t mixw(std::uint32_t h, std::uint32_t v) {
+  h ^= v + 0x9E3779B9u + (h << 6) + (h >> 2);
+  h *= 0x85EBCA6Bu;
+  return h ^ (h >> 13);
+}
+
+struct Model {
+  std::map<std::uint32_t, Words> frame;  // by slot key: what the frame holds after the last run (a retry's carry)
+  std::uint32_t runs = 0;
+  std::map<std::uint32_t, std::uint64_t> folded;  // per fold step: the pixels it folded, over every run
+  Words result;                                   // the output root's words after the last run
+
+  /// The words per pixel the model reads and writes of a slot (0: none, such as a report): a texture's texel, an
+  /// accumulator's four words, a byte slot's first word per pixel.
+  static std::uint32_t per_pixel(const gpu::SlotDecl& d, std::uint64_t px) {
+    if (d.kind == gpu::SlotKind::Texture) return std::uint32_t(gpu::textureBytes(d.texture) / (std::uint64_t(d.texture.width) * d.texture.height) / 4);
+    if (d.bytes >= 16 * px) return 4;
+    return d.bytes >= 4 * px ? 1 : 0;
+  }
+
+  /// Runs unit `ui` of `in`, its segments before `upto` (all by default).
+  void execute(const Instance& in, std::uint32_t ui, std::uint32_t upto = ~0u) {
+    const Unit& u = in.units[ui];
+    const gpu::PassGraph& g = u.graph;
+    ++runs;
+    std::vector<Words> mem(g.slots.size());
+    for (std::uint32_t s = 0; s < g.slots.size(); ++s) {
+      const gpu::SlotDecl& d = g.slots[s];
+      const std::uint64_t words = d.kind == gpu::SlotKind::Texture ? gpu::textureBytes(d.texture) / 4 : (d.bytes + 3) / 4;
+      if (d.carried) {
+        auto it = frame.find(d.key);
+        EXPECT_NE(it, frame.end()) << "carried slot " << u.labels.slots[s] << " the frame does not hold";
+        if (it != frame.end()) {
+          mem[s] = it->second;
+          mem[s].resize(words, 0xC0FFEEu);
+          continue;
+        }
+      }
+      mem[s].resize(words);
+      for (std::uint64_t i = 0; i < words; ++i) mem[s][i] = mixw(mixw(0xBAD0u + runs, s), std::uint32_t(i));
+    }
+    std::uint32_t last_pass = std::uint32_t(g.passes.size());
+    if (upto < g.segments.size()) {
+      const gpu::SegmentDecl& sg = g.segments[upto];
+      last_pass = g.lists[sg.firstList].firstPass;
+    }
+    for (std::uint32_t pi = 0; pi < last_pass; ++pi) {
+      const PassSite& site = u.passes[pi];
+      const gpu::PassDecl& pd = g.passes[pi];
+      if (site.kind == PassSite::Kind::LifetimeFill) {
+        Words& m = mem[g.uses[pd.firstUse].slot];
+        std::fill(m.begin(), m.end(), site.pattern);
+        continue;
+      }
+      if (site.kind != PassSite::Kind::Work) continue;
+      const Work& work = in.works[site.work];
+      const PassTemplate& tmpl = work.fragment->passes[site.tmpl];
+      const std::uint64_t width = work.width, height = work.height, px = width * height;
+      std::uint64_t p0 = 0, p1 = px;
+      if (tmpl.cut && site.chunk.count > 1) p0 = site.chunk.begin, p1 = site.chunk.end;
+      else if (site.run >= 0) p0 = std::uint64_t(site.region.y) * width, p1 = std::uint64_t(site.region.y + site.region.height) * width;
+      struct Slot {
+        std::uint32_t slot, per;
+        bool reads, writes;
+        std::uint32_t use;  // its template use
+      };
+      std::vector<Slot> slots;
+      for (std::uint32_t t = 0; t < tmpl.uses.size(); ++t) {
+        const UseTemplate& ut = tmpl.uses[t];
+        const gpu::Access acc = ut.accumulate ? (site.repetition ? RW : W) : ut.access;
+        for (std::uint32_t k : site.uses[t]) {
+          const std::uint32_t s = g.uses[pd.firstUse + k].slot;
+          slots.push_back({s, per_pixel(g.slots[s], px), acc != W, acc != R, t});
+        }
+      }
+      const bool fold = work.implementation == "rv.fold" || work.implementation == "rv.fold.acc";
+      if (fold) folded[work.implementation == "rv.fold" ? site.tmpl : site.repetition] += p1 - p0;
+      for (std::uint64_t p = p0; p < p1; ++p) {
+        std::uint32_t h = mixw(mixw(mixw(0x5EEDu, work.node), site.tmpl), site.repetition);
+        std::uint32_t count = 0;  // the fold's: the steps folded so far into this pixel
+        for (const Slot& x : slots) {
+          if (!x.reads) continue;
+          for (std::uint32_t w = 0; w < x.per; ++w) h = mixw(h, mem[x.slot][p * x.per + w]);
+          if (fold && x.per == 4 && x.writes) count = mem[x.slot][p * 4 + 3];  // the accumulator, updated
+          if (fold && x.per == 2 && x.writes) count = mem[x.slot][p * 2 + 1];  // rv.fold.acc's picture, updated
+        }
+        for (const Slot& x : slots) {
+          if (!x.writes) continue;
+          for (std::uint32_t w = 0; w < x.per; ++w) {
+            std::uint32_t v = mixw(mixw(h, x.use), w);
+            if (fold && x.per == 4 && w == 3) v = count + 1;
+            if (fold && x.per == 2 && w == 1) {
+              // The picture's second word: the accumulator's count (rv.fold's last step), or its own (rv.fold.acc).
+              v = count + 1;
+              for (const Slot& y : slots)
+                if (y.per == 4) v = mem[y.slot][p * 4 + 3];
+            }
+            mem[x.slot][p * x.per + w] = v;
+          }
+        }
+      }
+    }
+    for (std::uint32_t s = 0; s < g.slots.size(); ++s) frame[g.slots[s].key] = mem[s];
+    result.clear();
+    for (std::uint32_t s = 0; s < g.slots.size(); ++s)
+      if (u.slots[s].role == SlotSite::Role::Product && g.slots[s].memory == gpu::Memory::Readback &&
+          u.slots[s].node == out_node(in))
+        result = mem[s];
+  }
+
+  /// The encode's node: the one engine.out.rgba8 of the instance's works.
+  static std::uint32_t out_node(const Instance& in) {
+    for (const Work& w : in.works)
+      if (w.implementation == "rv.encode") return w.node;
+    return ~0u;
+  }
+};
+
+
 // ---- The declaration --------------------------------------------------------------------------------------------
 
 // A main product a member declares recyclable is marked in the plan's print, so the plan's hash moves for the plans that
@@ -548,6 +679,125 @@ TEST(RecycleCut, ACutViewIsRecycledWhereItsChunksCoverTheAxisExactly) {
   }
 }
 
+/// Every pixel's count of the steps folded into the fold's picture (its second word) after a model run, read from the
+/// frame by the picture's slot key.
+std::vector<std::uint32_t> fold_counts(const Model& m, const Instance& in, const Plan& p, std::uint32_t steps) {
+  const Unit& u = frame_unit(in);
+  const std::uint32_t q = *p.nodes[fold_node(p, steps)].main;
+  for (std::uint32_t s = 0; s < u.slots.size(); ++s)
+    if (u.slots[s].role == SlotSite::Role::Product && u.slots[s].index == q && !u.slots[s].shadow) {
+      const Words& w = m.frame.at(u.graph.slots[s].key);
+      std::vector<std::uint32_t> out(w.size() / 2);
+      for (std::size_t i = 0; i < out.size(); ++i) out[i] = w[2 * i + 1];
+      return out;
+    }
+  ADD_FAILURE() << "no picture slot";
+  return {};
+}
+
+// ---- Byte equality ---------------------------------------------------------------------------------------------
+
+struct Cell {
+  DeviceClass cls;
+  std::uint32_t steps;
+  bool banded;
+  std::uint32_t lists;
+  bool stream;
+  bool accumulate;
+  std::uint64_t dispatch_ns;  // 0: the class's default (none on vulkan_core)
+  bool cut;
+  std::string name() const {
+    return std::string(gpu::className(cls)) + " steps " + std::to_string(steps) + (banded ? " banded" : " whole") +
+           " lists " + std::to_string(lists) + " stream_steps " + std::to_string(stream) +
+           (accumulate ? " fold.acc" : " fold") + " dispatch_ns " + std::to_string(dispatch_ns) + (cut ? " cut" : "");
+  }
+};
+
+/// The frame of the cell declared (recycled) and not (staged), each instantiated, recorded on the trace device and run
+/// on the CPU model. What it proves: on the trace device, structure and order (the recycled group, the last-writer
+/// check, a valid graph that records through the checking list); on the CPU model, the bytes: the output root's words
+/// equal the staged order's, word for word, and every pixel of the picture folded each step exactly once.
+struct Compared {
+  bool applied = false, equal = false, cut_view = false;
+};
+Compared compare(const Cell& c, const std::function<void(InstanceContext&)>& adjust = {}) {
+  Compared out;
+  Options o;
+  o.accumulate = c.accumulate;
+  o.cut = c.cut;
+  if (c.cut) o.view_ps = 50'000;
+  Options so = o;
+  so.declare = false;
+  RWorld w(c.cls, o), sw(c.cls, so);
+  Shape sh;
+  sh.steps = c.steps;
+  sh.sep = true;
+  sh.posts = 2;
+  std::vector<std::pair<std::string, std::uint64_t>> tuning{{"lists_per_frame", c.lists}, {"stream_steps", c.stream}};
+  if (c.banded) tuning.push_back({"band_bytes", 1 << 14});
+  if (c.dispatch_ns) tuning.push_back({"dispatch_ns", c.dispatch_ns});
+  const auto m = make(w, sh, tuning, adjust), staged = make(sw, sh, tuning, adjust);
+  EXPECT_TRUE(m->in.instance) << m->in.error;
+  EXPECT_TRUE(staged->in.instance) << staged->in.error;
+  if (!m->in.instance || !staged->in.instance) return out;
+  const Plan& p = *m->planned.plan;
+  const Unit& u = frame_unit(*m->in.instance);
+  // Recycled: the group applied, and its products share one y10.v1 (five physical slots, each holding every step's).
+  out.applied = u.recycling.views == c.steps && u.recycling.groups == 1 && u.recycling.declined.empty() &&
+                view_slots(u, p).size() == 5;
+  EXPECT_TRUE(out.applied) << u.recycling.views << " views: " << u.recycling.declined;
+  if (c.banded) EXPECT_FALSE(u.runs.empty()) << "band_bytes makes a run of the two rv.post nodes";
+  EXPECT_TRUE(ordered_views(*m->in.instance, p, c.steps, c.accumulate));
+  out.cut_view = render_chunks(*m->in.instance, p.nodes[fold_node(p, c.steps)].wiring[0][0].node) > 1;
+  EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+  Runner run(*w.td);
+  std::string e;
+  const std::vector<UnitOutcome> traced = run.run(*m->in.instance, m->ctx, &e);
+  EXPECT_FALSE(traced.empty()) << e;
+  run.release();
+  Model a, b;
+  a.execute(*m->in.instance, std::uint32_t(m->in.instance->units.size() - 1));
+  b.execute(*staged->in.instance, std::uint32_t(staged->in.instance->units.size() - 1));
+  EXPECT_FALSE(a.result.empty());
+  out.equal = !a.result.empty() && a.result == b.result;
+  EXPECT_TRUE(out.equal) << "the recycled output differs from the staged one";
+  const std::vector<std::uint32_t> counts = fold_counts(a, *m->in.instance, p, c.steps);
+  EXPECT_EQ(std::count(counts.begin(), counts.end(), c.steps), std::ptrdiff_t(w.width * w.height))
+      << "a pixel folded some step other than once";
+  for (const auto& [step, n] : a.folded) EXPECT_EQ(n, std::uint64_t(w.width) * w.height) << "step " << step;
+  return out;
+}
+
+// Byte equality, zero tolerance, against the same preset without the mark: 1, 2 and 8 steps; band_bytes whole and
+// banded (a run of the two rv.post nodes after the fold); lists_per_frame 1 to 4; stream_steps 0 and 1; the fold
+// regional (a pass per step) and accumulating (one per step on the Step axis); and on apple_tile dispatch_ns at 100 us,
+// 1 ms, 8 ms and 25 ms, with the view's render light or heavy (cut on its own axis where the bound is tight).
+TEST(RecycleBytes, EveryCellEqualsTheStagedOrderExactly) {
+  std::uint32_t cells = 0, applied = 0, equal = 0, cut = 0;
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (std::uint32_t steps : {1u, 2u, 8u})
+      for (bool banded : {false, true})
+        for (std::uint32_t lists : {1u, 2u, 3u, 4u})
+          for (bool stream : {false, true})
+            for (bool accumulate : {false, true})
+              for (std::uint64_t ns : cls == DeviceClass::AppleTile ? std::vector<std::uint64_t>{100'000, 1'000'000, 8'000'000, 25'000'000}
+                                                                    : std::vector<std::uint64_t>{0})
+                for (bool heavy : cls == DeviceClass::AppleTile ? std::vector<bool>{false, true} : std::vector<bool>{false}) {
+                  const Cell c{cls, steps, banded, lists, stream, accumulate, ns, heavy};
+                  SCOPED_TRACE(c.name());
+                  const Compared r = compare(c);
+                  ++cells;
+                  applied += r.applied;
+                  equal += r.equal;
+                  cut += r.cut_view;
+                }
+  std::printf("byte equality: %u cells, %u recycled, %u equal to the staged order, %u with the view cut\n", cells, applied,
+              equal, cut);
+  EXPECT_EQ(applied, cells);
+  EXPECT_EQ(equal, cells);
+  EXPECT_GT(cut, 0u);
+}
+
 // ---- Declined, by name -------------------------------------------------------------------------------------------
 
 // A second reader of the fourth view keeps every view of the group to itself: no view's slot holds another's, and the
@@ -587,6 +837,17 @@ TEST(RecycleDeclined, AReaderThatCannotBeTransposedDeclinesWithoutACycle) {
         << u.recycling.declined;
     EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
     EXPECT_EQ(view_slots(u, *m->planned.plan).size(), 40u);
+    // Its bytes are the staged result's, on the CPU model.
+    Options so;
+    so.declare = false;
+    RWorld sw(cls, so);
+    const auto staged = make(sw, sh, {{"band_bytes", 1 << 14}});
+    ASSERT_TRUE(staged->in.instance) << staged->in.error;
+    Model a, b;
+    a.execute(*m->in.instance, std::uint32_t(m->in.instance->units.size() - 1));
+    b.execute(*staged->in.instance, std::uint32_t(staged->in.instance->units.size() - 1));
+    ASSERT_FALSE(a.result.empty());
+    EXPECT_TRUE(a.result == b.result);
   }
 }
 
