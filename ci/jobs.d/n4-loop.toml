@@ -16,9 +16,10 @@ timeout = 90
 [[job]]
 # `tools/gate run n4-loop-model-long`: the model's worlds whose state space does not close under the default bound,
 # explored to closure under a bound of 150 million states (PLD_LOOP_MODEL_STATES; each world prints its states, depth,
-# and closed or BOUNDED). A world still BOUNDED there fails. Untimed; CPU only.
+# and closed or BOUNDED; the narrow ring-cancel-revoke worlds take 600 million). A world still BOUNDED there fails, except
+# those named bounded by design. Untimed; CPU only.
 name = "n4-loop-model-long"
 hosts = ["linux"]
 needs = ["build"]
 run = "PLD_LOOP_MODEL_STATES=150000000 build/release/cpp/render/loop/pld_loop_model_test"
-timeout = 240
+timeout = 600

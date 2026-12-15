@@ -737,7 +737,7 @@ TEST(NamedCase, ProducerParksUnderWaitingWinner) {
 // same rule).
 WorldConfig winnerOnProducerWaitingOnClaim() {
   WorldConfig w = world("winner-on-producer-waiting-on-claim", 4);
-  JobPlan j = job(1, 2);
+  JobPlan j = job(1, 3, 1, 0, 3);
   j.positions[0].reads = {kK, kK + 1};
   j.positions[1].reads = {kK, kK + 1};
   j.positions[2].reads = {kK + 1};
@@ -786,19 +786,23 @@ void reportRing(const Result& r) {
               static_cast<unsigned long long>(r.witness.cancelledButCommitted),
               static_cast<unsigned long long>(r.witness.ringRace));
 }
-TEST(NamedCase, RingCancelRevoke) {
-  for (RingDeaths d : {RingDeaths::Cancel, RingDeaths::Revoke, RingDeaths::Both}) {
-    WorldConfig w = ringCancelRevoke(d);
-    const Result r = run(longWorld(w));
-    reportRing(r);
-    ASSERT_TRUE(r.ok) << r.violation;
-    expectClosed(r, true);
-    if (d != RingDeaths::Cancel) EXPECT_GT(r.witness.revocations, 0u);
-    if (d != RingDeaths::Revoke) EXPECT_GT(r.witness.cancelledHoldingSurface, 0u);
-    if (d == RingDeaths::Both) EXPECT_GT(r.witness.ringRace, 0u);
-    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
-  }
+// The narrow worlds close above 150M transitions (/revoke at 142.8M, the others past 150M): the long run gives them
+// 600M.
+void ringNarrow(RingDeaths d) {
+  WorldConfig w = ringCancelRevoke(d);
+  w.maxStates = longRun() ? std::max<std::uint64_t>(w.maxStates, 600'000'000) : 1'000'000;
+  const Result r = run(w);
+  reportRing(r);
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectClosed(r, true);
+  if (d != RingDeaths::Cancel) EXPECT_GT(r.witness.revocations, 0u);
+  if (d != RingDeaths::Revoke) EXPECT_GT(r.witness.cancelledHoldingSurface, 0u);
+  if (d == RingDeaths::Both) EXPECT_GT(r.witness.ringRace, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
 }
+TEST(NamedCase, RingCancelRevokeCancel) { ringNarrow(RingDeaths::Cancel); }
+TEST(NamedCase, RingCancelRevokeRevoke) { ringNarrow(RingDeaths::Revoke); }
+TEST(NamedCase, RingCancelRevokeBoth) { ringNarrow(RingDeaths::Both); }
 TEST(NamedCase, RingCancelRevokeWideBounded) {
   WorldConfig w = ringCancelRevoke(RingDeaths::Wide);
   w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? 150'000'000 : 1'000'000);
