@@ -1,6 +1,6 @@
 # Palladion
 
-Automated AI-studio 2D/3D/math/generative-media animation engine: agents write declarative Python, and the engine renders narrated video mixing 3Blue1Brown-class mathematics, Kurzgesagt-class 2D illustration, animation-studio-class 3D directed and revised through code, and conditioned AI video/image cuts. Priorities, in order: rendering speed (measured and pushed, with no pass/fail number), visual richness, visual correctness. Standing root specification: `docs/doperpowers/specs/2026-12-05-palladion-design.md`.
+Automated AI-studio 2D/3D/math/generative-media animation engine: agents write declarative Python, and the engine renders narrated video mixing 3Blue1Brown-class mathematics, Kurzgesagt-class 2D illustration, animation-studio-class 3D directed and revised through code, and conditioned AI video/image cuts. Co-primary priorities: rendering speed and visual quality, both pushed continuously along the speed–quality frontier with no pass/fail cutoff. Don't silently sacrifice one for the other, and when a real trade-off exists between them, try to keep both sides available as selectable options rather than locking in one. Next priority is visual correctness. Standing root specification: `docs/doperpowers/specs/2026-12-05-palladion-design.md`.
 
 ## Layout
 
