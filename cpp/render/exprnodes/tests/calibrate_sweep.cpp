@@ -250,7 +250,7 @@ CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& eva
 
 check::RunExecution execute_run(gpu::Device& dev, const CalDesign& d, const CalRun& r) {
   const CalSet& s = d.sets[r.set];
-  FrameSetup f(dev, s.reg, r.frame, s.pkg, *s.res, r.steps, Answer::Keep, s.warmed, {{"dispatch_ns", r.dispatch_ns}});
+  FrameSetup f(dev, s.reg, r.frame, s.pkg, *s.res, r.steps, graph::Answer::Keep, s.warmed, {{"dispatch_ns", r.dispatch_ns}});
   if (!f.error.empty()) {
     check::RunExecution x;
     x.error = f.error;

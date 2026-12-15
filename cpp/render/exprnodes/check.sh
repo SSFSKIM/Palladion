@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The n4-expr jobs (C12 N4 M3, D19): node-level identity of engine.expr_surface with today's Prepass on the same device.
 # Run from the checkout root, inside tools/env.
-#   cpp/render/exprnodes/check.sh <artifacts> [gpu|cover|identity|sweep|judge]
+#   cpp/render/exprnodes/check.sh <artifacts> [gpu|cover|identity|sweep|judge|calibrate]
 # The corpus: the fixtures (cpp/render/exprnodes/tests/fixtures.h: today's expr tests' graphs, the two output orders of
 # one graph in one package, the seam surfaces) and every frame of examples/expr_surface, built into a package (the
 # daemon's build job: no GPU), at 1 and 8 shutter steps, under both evaluators (Tape, Kernel).
@@ -15,12 +15,17 @@
 #       (check_gpu_test.cpp, SweepFitsAnUpperEnvelope, PLD_EXPRNODES_SWEEP=fit): the apple_tile rows' upper envelope.
 #   `judge` (timed; the same): (a), then the table's rows against the same sweep's points (PLD_EXPRNODES_SWEEP=judge),
 #       judged by N3's ruled form: medians of 7 after a discarded warm-up judge, single samples print; it fails when a
-#       Calibrated row's median is over its estimate, or any median is over the bound in force.
+#       Calibrated row's median is over its estimate, or any median is over the bound in force; (a) is judged stamp-free
+#       (graph::check::judge_runs, one bracket a pass template beside the empty one).
+#   `calibrate` (timed; the same): (a), then N3's stamp-free calibration (check_gpu_test.cpp, CalibrateStampFree,
+#       PLD_EXPRNODES_SWEEP=calibrate; calibrate_sweep.h): growing shapes of every pass bracketed once a template, two
+#       passes over the sweep, every point, fit and row printed for the coordinator's read (it writes no row). The run
+#       id the rows name is the artifact directory's name.
 # Executors: mac metal, kosmickrisp; l4 vulkan; linux the lock's lavapipe.
 set -euo pipefail
 out=${1:?missing artifact directory}
 mode=${2:-gpu}
-case $mode in gpu|cover|identity|sweep|judge) ;; *) echo "n4-expr: unknown mode $mode" >&2; exit 2 ;; esac
+case $mode in gpu|cover|identity|sweep|judge|calibrate) ;; *) echo "n4-expr: unknown mode $mode" >&2; exit 2 ;; esac
 bin=build/release/bin
 exe=pld-exprnodes-check
 case "${PALLADION_GATE_HOST-}" in
@@ -29,7 +34,7 @@ case "${PALLADION_GATE_HOST-}" in
   linux) executors=lavapipe ;;
   *) echo 'n4-expr: runs on the mac, l4 or linux host' >&2; exit 2 ;;
 esac
-if [[ $mode == sweep || $mode == judge ]]; then
+if [[ $mode == sweep || $mode == judge || $mode == calibrate ]]; then
   [[ ${PALLADION_GATE_HOST-} == mac ]] || { echo "n4-expr: the $mode runs on the mac host (apple_tile's rows)" >&2; exit 2; }
   executors=metal
 fi
@@ -59,7 +64,8 @@ package=$scratch/expr_surface/scene.pldn
 # Nothing inherited may pick other cases, repeat them, or turn validation off.
 unset PALLADION_GPU_EXECUTOR PALLADION_GPU_NO_VALIDATION PALLADION_GPU_API_VALIDATION_ONLY PALLADION_GPU_HANG_TESTS \
   PALLADION_GPU_COST PALLADION_GPU_PIPELINED_RATE PALLADION_GPU_FRAME_CHURN MTL_SHADER_VALIDATION MTL_DEBUG_LAYER \
-  MTL_DEBUG_LAYER_ERROR_MODE PLD_EXPRNODES_FRAMES PLD_EXPRNODES_EVALUATORS PLD_EXPRNODES_SWEEP PLD_EXPRNODES_SWEEP_REPS
+  MTL_DEBUG_LAYER_ERROR_MODE PLD_EXPRNODES_FRAMES PLD_EXPRNODES_EVALUATORS PLD_EXPRNODES_SWEEP PLD_EXPRNODES_SWEEP_REPS \
+  PLD_EXPRNODES_RUN_ID
 for name in $(compgen -e); do
   case "$name" in
     VK_ADD_LAYER_PATH|VK_LAYER_PATH) ;;
@@ -72,10 +78,11 @@ suite=Check
 covering="$suite.IdentityWithTodaysPrepass,$suite.AForcedCutGivesTheSameBytes,$suite.TwoOrdersAndReuseAcrossFrames,$suite.EachNegativeControlFailsItsOwnRegionOnly,$suite.WarmCostPerStructure"
 identity="$suite.IdentityWithTodaysPrepass,$suite.AForcedCutGivesTheSameBytes"
 sweep="$suite.SweepFitsAnUpperEnvelope"
+calibrate="$suite.CalibrateStampFree"
 listing=$("$bin/$exe" --gtest_list_tests 2>/dev/null) || { echo 'n4-expr: cannot list tests' >&2; exit 1; }
 listed=$(awk -v s="$suite" '$0 == s "." { on=1; next } /^[^ ]/ { on=0 } on && /^  / { print s "." $1 }' <<<"$listing" \
   | paste -sd, -)
-for required in ${covering//,/ } $sweep; do
+for required in ${covering//,/ } $sweep $calibrate; do
   [[ ,$listed, == *",$required,"* ]] || { echo "n4-expr: missing $required in the test listing" >&2; exit 1; }
 done
 
@@ -124,6 +131,11 @@ for executor in ${executors//,/ }; do
     continue
   fi
   [[ $mode == cover ]] && continue
+  if [[ $mode == calibrate ]]; then
+    battery "$(unvalidated_bin "$executor")" "$executor" calibrate "$calibrate" PLD_EXPRNODES_SWEEP=calibrate \
+      PLD_EXPRNODES_RUN_ID="$(basename "$out")" PALLADION_GPU_NO_VALIDATION=1 || rc=1
+    continue
+  fi
   if [[ $mode == sweep || $mode == judge ]]; then
     [[ $mode == sweep ]] && fit=fit || fit=judge
     battery "$(unvalidated_bin "$executor")" "$executor" "$mode" "$sweep" PLD_EXPRNODES_SWEEP=$fit \

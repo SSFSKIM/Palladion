@@ -178,3 +178,15 @@ needs = ["build"]
 run = 'cpp/render/exprnodes/check.sh "$PALLADION_ARTIFACTS" judge'
 timeout = 40
 timed = true
+
+# N3's stamp-free calibration of the apple_tile rows (calibrate_sweep.h): the validated cover first, then growing
+# shapes of every pass bracketed once a template beside the empty bracket, two passes over the sweep, a warm-up and 7
+# judged executions a run, fitted by N3's calibrate_cost per evaluator and pass and printed for the coordinator's read
+# (nothing is written to cost.cpp). The mini alone.
+[[job]]
+name = "n4-expr-calibrate"
+hosts = ["mac"]
+needs = ["build"]
+run = 'cpp/render/exprnodes/check.sh "$PALLADION_ARTIFACTS" calibrate'
+timeout = 40
+timed = true

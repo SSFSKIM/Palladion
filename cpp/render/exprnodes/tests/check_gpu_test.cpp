@@ -670,9 +670,10 @@ TEST_F(Check, WarmCostPerStructure) {
 //          either sweep, then by 10% (the headroom): the row printed, with per point, sweep and pass the largest median
 //          over its fitted and envelope values and the largest single sample over the envelope. Diagnostic only: the
 //          rows come from tools/expr_refit.py over the raw record (sweep_raw lines), which charges N3's form.
-//   judge: N3's judgement, graph::check::judge_dispatches, per sweep and point (medians judge, single samples print;
-//          (a) a Calibrated Cost's median over its estimate, (b) any median over the bound in force). Its (a) moves to
-//          N3's stamp-free judge_runs once that lands; the per-dispatch brackets then serve (b) alone.
+//   judge: N3's judgement per sweep and point (medians judge, single samples print): (b), graph::check::
+//          judge_dispatches over the per-dispatch brackets, any median over the bound in force; (a), graph::check::
+//          judge_runs over an execution of its own with one bracket a pass template (stamp-free), a Calibrated run's
+//          median less the bracket constant over its chunks' summed estimates.
 
 struct Timed {
   Pass pass;

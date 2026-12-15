@@ -2,8 +2,9 @@
 // N3's real column path (time_each_pass, run_times, measure_point), its brackets replaced by synthetic times from a
 // known row, and N3's calibrate_cost fits them. What it shows before any GPU time is spent: every run is cut as the
 // design says (K chunks over its extent, the counts recorded and within the declaration), every spec term's column
-// varies independently over the points (rank), the evaluate row recovers the known row and is Calibrated, and the
-// fix-up and flags rows stay Provisional by N3's single check alone (no one-dispatch chunk).
+// varies independently over the points (rank), the evaluate row recovers the known row and is Calibrated, the fix-up
+// row stays Provisional by N3's single check alone (no one-dispatch chunk) with its unit term recovered, and the flags
+// row stays Provisional (see its case below).
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -107,7 +108,7 @@ TEST(ExprCalibrate, TheDesignHasRankAndRecoversAKnownEvaluateRow) {
     EXPECT_GE(f.c.bracket_ns, kB - 1);
     for (const check::TermFit& t : f.c.fit) {
       EXPECT_TRUE(t.fitted) << t.name << ": " << t.note;
-      if (t.name != "fixed") EXPECT_TRUE(t.calibrated) << t.name << ": " << t.note;
+      if (t.name != "fixed" && f.pass != Pass::Flags) EXPECT_TRUE(t.calibrated) << t.name << ": " << t.note;
     }
     if (f.pass == Pass::Evaluate) {
       EXPECT_EQ(f.c.provenance, graph::Cost::Provenance::Calibrated) << f.c.refusal;
@@ -117,9 +118,17 @@ TEST(ExprCalibrate, TheDesignHasRankAndRecoversAKnownEvaluateRow) {
         EXPECT_GE(double(t.envelope_ps), 1.0 * want) << t.name;
         EXPECT_LE(double(t.envelope_ps), 1.2 * want + 1) << t.name;
       }
-    } else {
+    } else if (f.pass == Pass::Fixup) {
       EXPECT_EQ(f.c.provenance, graph::Cost::Provenance::Provisional);
       EXPECT_NE(f.c.refusal.find("no K=1 one-dispatch run"), std::string::npos) << f.c.refusal;
+      for (const check::TermFit& t : f.c.fit)
+        if (t.name == "unit") EXPECT_LE(double(t.envelope_ps), 1.2 * truth(f.pass, t.name) + 1);
+    } else {
+      // Flags: Provisional. Its seam-scan count charges a chunk min(the node's total, 64 x seam words x the chunk's
+      // units), main units included, so a one-step chunk of a K-step node is charged up to min(K, units a step / seam
+      // groups) times its scan while its time is K times one step's: the envelope may price the scan at 0 and carry it
+      // on the unit term (printed; the row is the coordinator's read).
+      EXPECT_EQ(f.c.provenance, graph::Cost::Provenance::Provisional);
     }
   }
 }
