@@ -719,6 +719,10 @@ struct Place {
     uint64_t bytes = 0, align = kAlign;
 };
 
+// Why FrameImpl::allocBlock placed nothing: the frame's reservation, or its budget for the record-time charge, had no
+// room (a growth answers it); or the device or the frame pool refused the chunk (physical: no growth answers it).
+enum class AllocFail : uint8_t { None, Reservation, Physical };
+
 // Placement's one definition, shared by FrameImpl::allocBlock and the dry run of a growth for a graph
 // (FrameImpl::placeAt). A block takes the first free range, in a usable arena of its kind, that holds it at an
 // offset aligned as the backend places it (what lies before that offset stays free); the range is taken from `arenas`.
@@ -930,7 +934,9 @@ public:
     // Every live recording of the frame whose Stream slot of `key` waits for a region is Refused at once.
     void refuseStreams(uint32_t key, const std::string& why, Deferred& d);
     // need: where a new chunk is needed, it is named there instead of made (made outside the lock; the caller retries).
-    Block* allocBlock(MemKind kind, uint64_t bytes, std::string& why, uint64_t align = kAlign, Growth* need = nullptr);
+    // fail: why nothing was placed, when it was not (a chunk named in `need` is neither).
+    Block* allocBlock(MemKind kind, uint64_t bytes, std::string& why, uint64_t align = kAlign, Growth* need = nullptr,
+                      AllocFail* fail = nullptr);
     void hold(Block* b) { ++b->holders; }
     void unhold(Block* b);
     void maybeFinish(Deferred& d);  // released and no recording live: everything returns to the budget
@@ -1100,6 +1106,8 @@ public:
     uint64_t id() const override { return id_; }
     bool settled(uint32_t segment) const override;
     std::string refusal() const override;
+    RefusalKind refusalKind() const override;
+    uint64_t refusalShortfall() const override;
     uint32_t lists() const override { return uint32_t(lists_.size()); }
     uint32_t segments() const override { return uint32_t(segs.size()); }
     List* list(uint32_t i) override { return i < lists_.size() ? lists_[i].get() : nullptr; }
@@ -1166,6 +1174,8 @@ public:
     std::shared_ptr<const Derivation> derived;
     std::atomic<RecordingState> state_{RecordingState::Recording};
     std::string refusal_;
+    RefusalKind refusalKind_ = RefusalKind::None;  // set where record refuses for memory: Placement or Physical
+    uint64_t refusalShortfall_ = 0;
     std::vector<SlotBind> slots;
     std::unique_ptr<std::atomic<bool>[]> pending_;       // per slot (pendingAt)
     std::unique_ptr<std::atomic<uint32_t>[]> listsEnded_;  // per segment: lists ended, counted as a list's thread ends it
@@ -1947,12 +1957,14 @@ uint64_t FrameImpl::used() const {
     return used_;
 }
 
-Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uint64_t align, Growth* need) {
+Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uint64_t align, Growth* need,
+                             AllocFail* fail) {
     const uint64_t size = alignUp(bytes);
     align = std::max<uint64_t>(align, kAlign);
     if (used_ + size > reserved_) {
         why = "the frame has " + std::to_string(reserved_ - used_) + " bytes free and needs " + std::to_string(size) +
               " (grow it: Frame::grow)";
+        if (fail) *fail = AllocFail::Reservation;
         return nullptr;
     }
     auto b = std::make_unique<Block>();
@@ -1977,13 +1989,16 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
                     why = "the frame's arenas hold its whole reservation and a new " + std::string(memKindName(kind)) +
                           " arena of " + std::to_string(size) + " bytes does not fit budget '" + budget_->name() +
                           "' (grow it: Frame::grow)";
+                    if (fail) *fail = AllocFail::Reservation;
                     return nullptr;
                 }
             }
             Arena ar;
             if (!dev_->takeChunk(budget_->root(), kind, chunk, ar.alloc, need)) {
                 if (need && *need) return nullptr;  // made outside the lock, then the caller retries
-                why = "the device refused " + std::to_string(chunk) + " bytes of " + memKindName(kind);
+                why = "the device refused " + std::to_string(chunk) + " bytes of " + memKindName(kind) +
+                      ": physical memory, which no growth answers";
+                if (fail) *fail = AllocFail::Physical;
                 return nullptr;
             }
             if (extra) budget_->charge(extra), reserve(extra);
@@ -2649,6 +2664,17 @@ void RecordingImpl::refuseOnRecorder(std::string why, bool counted, LayerRule ru
 std::string RecordingImpl::refusal() const {
     DeviceLock l(dev->m_);
     return refusal_;
+}
+
+RefusalKind RecordingImpl::refusalKind() const {
+    DeviceLock l(dev->m_);
+    if (state() != RecordingState::Refused) return RefusalKind::None;
+    return refusalKind_ != RefusalKind::None ? refusalKind_ : RefusalKind::Other;
+}
+
+uint64_t RecordingImpl::refusalShortfall() const {
+    DeviceLock l(dev->m_);
+    return state() == RecordingState::Refused && refusalKind_ == RefusalKind::Placement ? refusalShortfall_ : 0;
 }
 
 void RecordingImpl::countIncident(Incident e) {
@@ -4489,7 +4515,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
             } else {
                 // Frame-local memory: the binding that can still fail for memory.
                 std::vector<Block*> taken;
-                bool placementRefused = false;
+                RefusalKind memoryRefused = RefusalKind::None;  // Placement or Physical, when a slot's memory is
                 for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s) {
                     const SlotDecl& sd = g.slots[s];
                     if (sd.own != Ownership::FrameLocal) continue;
@@ -4503,11 +4529,13 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                     } else {
                         const Place pl = placeOf(sd);
                         std::string w;
-                        sb.block = fr.allocBlock(pl.kind, pl.bytes, w, pl.align, need);
+                        AllocFail fail = AllocFail::None;
+                        sb.block = fr.allocBlock(pl.kind, pl.bytes, w, pl.align, need, &fail);
                         if (!sb.block && need && *need) break;  // made outside the lock: the recording is retried
                         if (!sb.block) {
                             why = "slot " + r->slotName(s) + ": " + w + " (budget '" + fr.budget_->name() + "')";
-                            placementRefused = true;
+                            memoryRefused =
+                                fail == AllocFail::Reservation ? RefusalKind::Placement : RefusalKind::Physical;
                             break;
                         }
                         taken.push_back(sb.block);
@@ -4522,7 +4550,8 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                             else sb.block->texture = backend_->placeTexture(arena, sb.block->offset, sd.texture);
                             if (!sb.block->texture) {
                                 why = "slot " + r->slotName(s) + ": the device refused its texture (budget '" +
-                                      fr.budget_->name() + "')";
+                                      fr.budget_->name() + "'): physical memory, which no growth answers";
+                                memoryRefused = RefusalKind::Physical;
                                 break;
                             }
                         }
@@ -4551,10 +4580,14 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                     for (SlotBind& sb : r->slots)
                         if (sb.block) fr.unhold(sb.block), sb.block = nullptr;
                     // The backstop's refusal names the graph's shortfall now, with what it placed given back, so that
-                    // one grow by it (either form) converges. Only on this refusal: no record runs the dry run.
-                    if (placementRefused)
-                        if (const uint64_t sf = fr.shortfallOf(placesOf(g)))
-                            why += "; the graph's shortfall is " + std::to_string(sf) + " bytes (Frame::grow(graph))";
+                    // one grow by it (either form) converges; a physical one carries none. Only on a placement
+                    // refusal: no record runs the dry run.
+                    if (memoryRefused == RefusalKind::Placement) {
+                        r->refusalShortfall_ = fr.shortfallOf(placesOf(g));
+                        why += "; the graph's shortfall is " + std::to_string(r->refusalShortfall_) +
+                               " bytes (Frame::grow(graph))";
+                    }
+                    r->refusalKind_ = memoryRefused;
                     r->state_ = RecordingState::Refused;
                     r->refusal_ = why;
                     r->maybeDone(d);

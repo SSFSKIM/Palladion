@@ -7130,5 +7130,57 @@ TEST(Budget, AGraphWithNoShortfallIsGrantedWhileItsFramesGrowthWaits) {
     EXPECT_EQ(frame->reserved(), 24 * KiB);
 }
 
+// A record refused for placement and one refused for physical memory are told apart without reading the text: the
+// first is RefusalKind::Placement with the graph's shortfall, the second RefusalKind::Physical with none (a growth
+// does not answer it), and its text names no shortfall.
+TEST(Budget, APlacementRefusalAndAPhysicalOneAreToldApartByKind) {
+    Builder g;
+    const uint32_t t = g.texture(kTexSampled | kTexStorage, Format::RGBA8Unorm, 16, 16);  // 1 KiB
+    g.compute({{t, W, kStageCompute}});
+    const PassGraph graph = g.build();
+    {
+        // The budget is full: the new texture chunk is refused by the budget.
+        Fixture f;
+        auto frame = f.admit(16 * KiB);
+        auto filler = f.admit(48 * KiB);
+        auto r = f.record(frame, graph);
+        ASSERT_EQ(r->state(), RecordingState::Refused);
+        EXPECT_EQ(r->refusalKind(), RefusalKind::Placement) << r->refusal();
+        EXPECT_EQ(r->refusalShortfall(), 1 * KiB);
+        EXPECT_NE(r->refusal().find("shortfall is 1024 bytes"), std::string::npos) << r->refusal();
+        filler->release();
+    }
+    {
+        // The budget has room, but the pool is at its bound (the root's limit, an idle scratch chunk counted) and
+        // holds no idle texture chunk: the device refuses the new chunk.
+        Fixture f;
+        auto frame = f.admit(16 * KiB);
+        auto filler = f.admit(40 * KiB);
+        f.admit(8 * KiB)->release();  // an idle 8 KiB scratch chunk: the pool holds 64 KiB
+        ASSERT_EQ(f.d().frameBudget().used(), 56 * KiB);
+        auto r = f.record(frame, graph);
+        ASSERT_EQ(r->state(), RecordingState::Refused);
+        EXPECT_EQ(r->refusalKind(), RefusalKind::Physical) << r->refusal();
+        EXPECT_EQ(r->refusalShortfall(), 0u);
+        EXPECT_EQ(r->refusal().find("shortfall"), std::string::npos) << r->refusal();
+        EXPECT_EQ(frame->reserved(), 16 * KiB) << "a physical refusal charged the budget";
+        filler->release();
+    }
+    {
+        // Not refused, and refused for a rule: None, and Other.
+        Fixture f;
+        auto frame = f.admit(16 * KiB);
+        auto ok = f.record(frame, graph);
+        EXPECT_EQ(ok->refusalKind(), RefusalKind::None);
+        Builder bad;
+        bad.slot(bad.scratch(256)).key = kWholeFrame;  // reserved for a growth of the whole frame: a rule broken
+        bad.compute({{0, W, kStageCompute}});
+        auto r = f.record(frame, bad.build());
+        ASSERT_EQ(r->state(), RecordingState::Refused);
+        EXPECT_EQ(r->refusalKind(), RefusalKind::Other) << r->refusal();
+        EXPECT_EQ(r->refusalShortfall(), 0u);
+    }
+}
+
 }  // namespace
 }  // namespace palladion::gpu

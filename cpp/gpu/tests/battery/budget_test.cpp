@@ -724,6 +724,7 @@ TEST(Budget, AGrowthForAGraphIsExactInPlacement) {
     EXPECT_EQ(a.frame->reserved(), charge + sf);
     EXPECT_EQ(a.frame->shortfall(g), 0u);
     auto rec = d->record(a.frame, g);
+    EXPECT_EQ(rec->refusalKind(), RefusalKind::None) << rec->refusal();
     ASSERT_EQ(rec->state(), RecordingState::Recording) << rec->refusal();
     EXPECT_EQ(a.frame->reserved(), charge + sf) << "a record-time charge after a grant";
     EXPECT_EQ(b.used(), charge + sf);

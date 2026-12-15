@@ -1109,6 +1109,15 @@ public:
 // and its end() and the list's end() touch nothing freed. The list's end() then returns false: the list will not run.
 // A list of a stopped recording that is never ended keeps all of it until the recording's last handle goes.
 class ReadbackHold;
+// Why a Refused recording was refused, in a form its owner routes on (refusal()'s text is for people):
+// - Placement: a frame-local slot found no room in the frame's reservation, or its budget had none for the new chunk
+//   (the record-time charge); refusalShortfall() is the graph's shortfall then (Frame::shortfall), which one grow
+//   answers (Frame::grow(graph)).
+// - Physical: the device or the frame pool refused memory the reservation and the budget had room for. No growth
+//   answers it and it carries no shortfall: memory comes back as frames finish and the reclaim step frees idle chunks.
+// - Other: anything else (a rule broken, a stream slot whose growth was refused, a product refused, a stop).
+// None while it is not Refused.
+enum class RefusalKind : uint8_t { None, Placement, Physical, Other };
 class Recording {
 public:
     virtual ~Recording() = default;
@@ -1120,6 +1129,10 @@ public:
     virtual bool settled(uint32_t segment) const = 0;
     // Refused: the rule broken, or the slot's or range's label and the budget that refused it.
     virtual std::string refusal() const = 0;
+    // Refused: why, by kind (RefusalKind); None otherwise.
+    virtual RefusalKind refusalKind() const = 0;
+    // RefusalKind::Placement: the graph's shortfall at the refusal, what one grow for it asks; 0 for any other kind.
+    virtual uint64_t refusalShortfall() const = 0;
     // A recording refused at record has none: lists() is 0, and list() is null.
     virtual uint32_t lists() const = 0;
     virtual uint32_t segments() const = 0;
@@ -1253,9 +1266,10 @@ public:
     // between, places with no record-time budget charge; physical memory can still wait or be refused at the pool's
     // bound. So a frame that records only graphs it was admitted or grown for is charged exactly frameCharge(r) plus
     // its grants, the record-time charge of a new chunk being the named exception: charged where the budget has room,
-    // else the record is refused, its refusal naming the graph's shortfall then, so that one grow by it converges.
-    // Other placements on the frame between a grant and its record are its owner's own calls: another recording of the
-    // frame, Frame::stream placing or moving a region, and holdReadback taking a chunk.
+    // else the record is refused as RefusalKind::Placement, with the graph's shortfall then
+    // (Recording::refusalShortfall), so that one grow by it converges. Other placements on the frame between a grant
+    // and its record are its owner's own calls: another recording of the frame, Frame::stream placing or moving a
+    // region, and holdReadback taking a chunk.
     virtual uint64_t frameCharge(const Reservation& r) const = 0;
     // What Frame::grow(key, bytes) charges the frame's budget when granted (at once, or when its wait is served).
     virtual uint64_t growCharge(uint64_t bytes) const = 0;
