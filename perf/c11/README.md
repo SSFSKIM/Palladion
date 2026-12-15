@@ -123,7 +123,8 @@ record, not an isolated timing. See [quality and delivery](quality.md).
 
 ## One paired revision
 
-The [sampling panel](panel/README.md) names references to port. The first
+The [sampling panels](panel/README.md) distinguish targeted feature
+coverage from a chapter sample with no feature filters. The first
 **executable pilot** instead uses a known scene, vertex_form at 1080p60
 (522 frames), with one shutter step. A single late change to the rider's
 motion competes with the original file for cache space. Both arms make the

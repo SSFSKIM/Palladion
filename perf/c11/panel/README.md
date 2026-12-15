@@ -63,6 +63,55 @@ changes and between-sample activity can disappear; compression can introduce
 changes. These are visible-change proxies, not exact holds, dirty regions,
 cache hits, render costs or evidence that the SDK supports the shot.
 
+## How representative is the draw?
+
+**Keep the seven development shots as feature tests, not as an average.**
+In a census of the same 53 development chapters, 248 of 632 scenes
+(39.2%) matched **none** of the slots. No seed could have selected them.
+They occur in 51 chapters and account for 420,473 of 1,122,487 video
+positions (37.5%). Conversely the two “ordinary” slots came from only
+12 scenes (1.9%). That label describes a scripting pattern, not prevalence.
+The seven shots averaged 1,407 positions, 20.8% below the population's
+1,776 per scene. That is a difference in length, not estimated render cost.
+
+[An unfiltered development panel](population.jsonl) adds two shots per
+chapter, 106 whole scenes including 42 without tags. The chapter is the
+sampling stratum, not each frame or each take. Rank **all** eligible
+scenes in each chapter by SHA-256 of
+`c11-math-chapters-v1/<project>/<scene>` and take the first two without
+replacement. Never discard a scene because a feature is unsupported;
+record a missing port. Leave AMC 10 untouched. This sample adds shots,
+not 106 independent productions. The chapters share series and assets.
+It contains 44 calculus AB chapters, seven linear algebra, one calculus
+BC and one real analysis; it cannot represent the studio's future mix.
+
+As a check on the method, estimate something known: the total number of
+video positions in these development movies. For each chapter of N scenes
+multiply the two-shot mean by N, then sum. This gives 1,134,221.5,
+**1.05% high**. Taking the hash ordering as random, the estimated standard
+error is 20,222 positions: sum N(N−2) times the within-pair sample
+variance divided by two, then take the square root. Two shots allow this
+estimate where one would not. That uncertainty covers the shot draw only,
+not generalization, timings, port fidelity or future projects. A close
+frame total does not establish a close time estimate.
+
+The same calculation can estimate total cost to render these scenes
+separately, once both shots per chapter have faithful ports and comparable
+timings. Use paired elapsed-time differences to estimate a change; don't
+expand per-scene fps. Keep continuous full productions separate: they
+pay different startup costs and can reuse assets across shots.
+
+The frozen file records one row per project with source and selected
+movie hashes, FFprobe video frame counts at nominal 1080p30, and a digest
+of the sorted (name, frames, movie hash) inventory. No scripts are run.
+The first command needs no reference media; the second probes all 632
+development movies. Neither command decodes frames or measures Palladion.
+
+```sh
+tools/env python3 -I -B perf/c11/panel/population.py
+tools/env python3 -I -B perf/c11/panel/population.py "$REF" | diff -u perf/c11/panel/population.jsonl -
+```
+
 ## How often does the thumbnail miss change?
 
 Use the small proxy for drawing a varied panel, **not for finding reusable
