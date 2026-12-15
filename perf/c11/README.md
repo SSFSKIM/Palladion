@@ -123,6 +123,9 @@ record, not an isolated timing. See [quality and delivery](quality.md).
 
 ## One paired revision
 
+See [the edit controls](edits.md) for the CPU-evaluated key overlap in
+both revision cases and the separate one-frame insertion/deletion experiment.
+
 The [sampling panels](panel/README.md) distinguish targeted feature
 coverage from a chapter sample with no feature filters. The first
 **executable pilot** instead uses a known scene, vertex_form at 1080p60
