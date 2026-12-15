@@ -866,12 +866,40 @@ class Build {
     return {need.begin(), need.end()};
   }
 
+  /// The nodes whose ids this frame's unit must write: from each ids root, through the elements whose ids each kind
+  /// reads (InputShape::ids_read, of its own frame), each node whose ids are demanded by the plan (NodeShape::ids),
+  /// stopping at a carried ids product as needed() stops at a carried product. So in a retry a node's ids are
+  /// demanded only while a reader of them still runs; with no carry this is the plan's demand exactly. A function of
+  /// the plan and the carry, with no history.
+  std::vector<std::uint8_t> ids_demand() const {
+    const Plan& P = *ctx_.plan;
+    std::vector<std::uint8_t> demanded(P.nodes.size(), 0), seen(P.nodes.size(), 0);
+    std::vector<std::uint32_t> stack;
+    for (const Root& r : P.roots)
+      if (r.kind == RootKind::Ids) stack.push_back(r.node);
+    while (!stack.empty()) {
+      const std::uint32_t v = stack.back();
+      stack.pop_back();
+      if (seen[v] || ids_carried(v)) continue;
+      seen[v] = 1;
+      demanded[v] = P.nodes[v].shape.ids;
+      const NodeShape& shape = P.nodes[v].shape;
+      for (std::size_t port = 0; port < P.nodes[v].wiring.size(); ++port)
+        for (std::size_t e = 0; e < P.nodes[v].wiring[port].size(); ++e) {
+          const ShapeInput& in = P.nodes[v].wiring[port][e];
+          if (in.from == InputShape::From::Node && shape.inputs[port][e].ids_read) stack.push_back(in.node);
+        }
+    }
+    return demanded;
+  }
+
   /// The frame unit's ids (L3): a main work that writes a node's main product here writes its ids too where they are
-  /// demanded (its fragment with ids); every other node whose ids are demanded gets a shadow production, as does every
-  /// input a shadow production reads that this unit does not hold.
+  /// demanded (ids_demand; its fragment with ids); every other node whose ids are demanded gets a shadow production, as
+  /// does every input a shadow production reads that this unit does not hold.
   std::string ids_side(std::vector<std::uint32_t>& works) {
     const Plan& P = *ctx_.plan;
     const std::uint32_t N = std::uint32_t(P.nodes.size());
+    const std::vector<std::uint8_t> demanded = ids_demand();
     main_here_.assign(N, 0);
     std::vector<std::uint8_t> ids_written(N, 0);
     for (std::uint32_t& w : works) {
@@ -879,9 +907,9 @@ class Build {
       main_here_[W.node] = 1;
       bool wants = false;
       if (W.chain < 0) {
-        wants = P.nodes[W.node].shape.ids && !ids_carried(W.node);
+        wants = demanded[W.node];
       } else if (P.chains[std::size_t(W.chain)].with_ids) {
-        for (std::uint32_t v : W.links) wants |= P.nodes[v].shape.ids && !ids_carried(v);
+        for (std::uint32_t v : W.links) wants |= demanded[v];
       }
       if (!wants) continue;
       Draft d;
@@ -898,12 +926,12 @@ class Build {
     shadow_of_.assign(N, kNone);
     std::vector<std::uint32_t> todo;
     for (std::uint32_t v = N; v-- > 0;)
-      if (P.nodes[v].shape.ids && !ids_written[v] && !ids_carried(v)) todo.push_back(v);
+      if (demanded[v] && !ids_written[v]) todo.push_back(v);
     while (!todo.empty()) {
       const std::uint32_t v = todo.back();
       todo.pop_back();
       if (shadow_of_[v] != kNone) continue;
-      const bool with_ids = P.nodes[v].shape.ids && !ids_written[v] && !ids_carried(v);
+      const bool with_ids = demanded[v] && !ids_written[v];
       if (std::string e = ensure(v); !e.empty()) return e;
       Draft d;
       if (std::string e = draft_node(v, with_ids, d); !e.empty()) return e;

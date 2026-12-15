@@ -4199,5 +4199,109 @@ TEST(Successive, ACarriedProductNothingHereReadsIsNotExtended) {
   EXPECT_EQ(s.views_per_attempt(), (std::vector<std::uint32_t>{8, 5, 4}));
 }
 
+/// The advisor's shape on this fixture: the composite's ids are an ids root, written by the fold's first step (its
+/// opening pick) from the first view's ids. A first fit runs the fold after every view; a retry that carries the views
+/// before its step runs the pick first. So once a retry has completed the pick before its own overflow, the pick is
+/// carried, nothing still running reads the first view's ids, and the retry does not keep them: a later retry must not
+/// demand them again, or it makes a shadow production of the first view for ids nobody reads.
+TEST(Successive, IdsNoReaderStillRunsAreNotDemanded) {
+  Successive s(true);
+  const std::uint32_t composite = s.node("engine.composite"), view0 = s.view(0), overlay = s.node("engine.overlay2d");
+  const std::uint32_t pick = *s.p.plan->nodes[composite].ids;
+  const std::uint32_t ids0 = *s.p.plan->nodes[view0].ids, ids_overlay = *s.p.plan->nodes[overlay].ids;
+  ASSERT_NO_FATAL_FAILURE(s.go({{3, false}, {4, false}, {4, true}}, {pick}, 1));
+  std::cout << "[ successive ] ids, steps 3, 4, 4: views";
+  for (const auto& a : s.attempts) std::cout << " " << a.views << (a.shadows ? "(" + std::to_string(a.shadows) + " shadow)" : "");
+  std::cout << "\n";
+  // The first retry runs the pick, reading the first view's ids (carried); its overflow, at step 4, comes after it.
+  ASSERT_FALSE(s.carried_whole(1, pick)) << s.attempts[1].print;
+  ASSERT_TRUE(s.carried_whole(1, ids0)) << s.attempts[1].print;
+  // From the second retry on, the pick is carried; the first view's ids and the overlay's, carried into the second
+  // retry, are read by nothing there: no slot, so not kept (the negative control: not extended).
+  for (std::size_t a : {2u, 3u}) {
+    EXPECT_TRUE(s.carried_whole(a, pick)) << "attempt " << a + 1 << "\n" << s.attempts[a].print;
+    EXPECT_FALSE(s.slotted(a, ids0)) << "attempt " << a + 1 << "\n" << s.attempts[a].print;
+    EXPECT_FALSE(s.slotted(a, ids_overlay)) << "attempt " << a + 1 << "\n" << s.attempts[a].print;
+  }
+  EXPECT_EQ(s.views_per_attempt(), (std::vector<std::uint32_t>{8, 5, 4, 4}));
+  EXPECT_EQ(s.attempts.back().shadows, 0u) << s.attempts.back().print;
+  ASSERT_NO_FATAL_FAILURE(s.same_bytes(pick));
+}
+
+/// While a reader of the ids still runs, they stay demanded: two overflows at step 3, each before the pick completes
+/// (the first fit's pick is in its last segment, the first retry's in the overflow's segment), so neither retry carries
+/// the pick; each runs it, reading the first view's ids and the overlay's, carried whole from the first fit.
+TEST(Successive, IdsAReaderStillRunsAreReadEachRetry) {
+  Successive s(true);
+  const std::uint32_t composite = s.node("engine.composite"), view0 = s.view(0), overlay = s.node("engine.overlay2d");
+  const std::uint32_t pick = *s.p.plan->nodes[composite].ids;
+  const std::uint32_t ids0 = *s.p.plan->nodes[view0].ids, ids_overlay = *s.p.plan->nodes[overlay].ids;
+  ASSERT_NO_FATAL_FAILURE(s.go({{3, false}, {3, true}}, {ids0, ids_overlay}));
+  std::cout << "[ successive ] ids, steps 3, 3: views";
+  for (const auto& a : s.attempts) std::cout << " " << a.views << (a.shadows ? "(" + std::to_string(a.shadows) + " shadow)" : "");
+  std::cout << "\n";
+  EXPECT_EQ(s.views_per_attempt(), (std::vector<std::uint32_t>{8, 5, 5}));
+  for (std::size_t a : {1u, 2u}) {
+    EXPECT_EQ(s.attempts[a].shadows, 0u);
+    EXPECT_TRUE(s.slotted(a, pick) && !s.carried_whole(a, pick)) << "attempt " << a + 1 << ": the pick runs\n" << s.attempts[a].print;
+    EXPECT_TRUE(s.carried_whole(a, ids0)) << "attempt " << a + 1 << "\n" << s.attempts[a].print;
+    EXPECT_TRUE(s.carried_whole(a, ids_overlay)) << "attempt " << a + 1 << "\n" << s.attempts[a].print;
+  }
+  ASSERT_NO_FATAL_FAILURE(s.same_bytes(ids0));
+  ASSERT_NO_FATAL_FAILURE(s.same_bytes(ids_overlay));
+}
+
+/// The positive control with a shadow: every view read from the store, so the first view is produced again for its
+/// ids, which the pick reads. The overflow is at that production (step 0), before the pick's segment, so the retry
+/// carries nothing: the pick runs again, and the shadow production is made again, with ids.
+TEST(Successive, IdsAReaderStillRunsMakeTheShadowAgain) {
+  Successive s(true);
+  ASSERT_TRUE(s.p.plan) << s.p.error;
+  const std::uint32_t composite = s.node("engine.composite"), view0 = s.view(0);
+  const std::uint32_t pick = *s.p.plan->nodes[composite].ids, ids0 = *s.p.plan->nodes[view0].ids;
+  bool reading = false;
+  s.res.by = [&](const ProductRequest& r) {
+    if (r.label.rfind(std::string(kY10) + "@", 0) != 0) return Answer::Keep;
+    return reading ? Answer::Read : Answer::Publish;
+  };
+  {
+    const Instantiated pub = instantiate(s.ctx);
+    ASSERT_TRUE(pub.instance) << pub.error;
+    std::string e;
+    const std::vector<UnitOutcome> out = s.run.run(*pub.instance, s.ctx, &e);
+    ASSERT_EQ(out.size(), pub.instance->units.size()) << e;
+    ASSERT_EQ(all_completed(out), "");
+    s.run.release();
+  }
+  reading = true;
+  ASSERT_NO_FATAL_FAILURE(s.go({{0, false}}, {}));
+  std::cout << "[ successive ] ids, views read, step 0: views";
+  for (const auto& a : s.attempts) std::cout << " " << a.views << (a.shadows ? "(" + std::to_string(a.shadows) + " shadow)" : "");
+  std::cout << "\n";
+  for (std::size_t a : {0u, 1u}) {
+    const Instance& in = *s.made[a].instance;
+    EXPECT_EQ(s.attempts[a].views, 1u) << s.attempts[a].print;
+    EXPECT_EQ(s.attempts[a].shadows, 1u) << s.attempts[a].print;
+    for (std::uint32_t x : in.units[0].works)
+      if (in.works[x].shadow) {
+        EXPECT_EQ(in.works[x].node, view0);
+        EXPECT_TRUE(in.works[x].ids) << "attempt " << a + 1 << ": the shadow production writes the ids";
+      }
+    EXPECT_TRUE(s.slotted(a, ids0) && !s.carried_whole(a, ids0)) << s.attempts[a].print;
+    EXPECT_TRUE(s.slotted(a, pick) && !s.carried_whole(a, pick)) << s.attempts[a].print;
+  }
+  // The retry's ids as the first fit's: the same pieces at the same frame keys and declarations, written again.
+  const Unit &u0 = s.made[0].instance->units[0], &u1 = s.made[1].instance->units[0];
+  for (std::uint32_t q : {ids0, pick}) {
+    const auto a = Successive::pieces(u0, q), b = Successive::pieces(u1, q);
+    ASSERT_EQ(a.size(), b.size());
+    for (const auto& [piece, sl] : a) {
+      const gpu::SlotDecl &x = u0.graph.slots[sl], &y = u1.graph.slots[b.at(piece)];
+      EXPECT_EQ(x.key, y.key) << u0.labels.slots[sl];
+      EXPECT_TRUE(x.texture == y.texture) << u0.labels.slots[sl];
+    }
+  }
+}
+
 }  // namespace
 }  // namespace palladion::graph
