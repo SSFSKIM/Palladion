@@ -12,7 +12,14 @@ using U = std::uint32_t;
 using A = std::uint64_t;
 using enum gpu::Access;
 constexpr U cs = gpu::kStageCompute, fr = gpu::kStageFragment, vf = gpu::kStageVertex | fr;
-constexpr U words = 11;
+constexpr U words = 11, pages = 4, page_size = hits / pages;
+constexpr A head_bytes = A(320) * 180 * 8;
+static_assert(page_size * pages == hits && page_size % 64 == 0 && page_size / 64 <= 65535);
+struct Launch {
+  A header, args;
+  U page_size, pages;
+};
+static_assert(sizeof(Launch) == shaders::push::relight_args::gLaunch::size);
 constexpr A bytes = A(hits) * words * 4;
 static_assert(sizeof(abi::Raster) == shaders::push::view_retain::gScene::size);
 static_assert(sizeof(abi::Raster) == shaders::push::view_retain_metal::gScene::size);
@@ -42,6 +49,8 @@ Implementation retain(gpu::DeviceClass cls) {
   p.depthCompare = gpu::CompareOp::Always;
   p.depthWrite = false;
   x.pipelines.push_back(p);
+  x.modules.push_back(shaders::relight_args());
+  x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules.back(), "csRelightArgs", "trial.launch"});
   x.plan = [apple](auto, const auto&) {
     Fragment f;
     f.cpu = true;
@@ -53,19 +62,23 @@ Implementation retain(gpu::DeviceClass cls) {
     f.slots = {{"step", Bytes, Stream}, {"draws", Bytes, Stream}, {"initial", Bytes, Stream},
                {"extent", Texture, Scratch, gpu::Format::Depth32Float, extent, 4}, {"report", Bytes, Readback}};
     const auto header = SlotRef::output(Port::Main, 0);
+    const auto heads = SlotRef::output(Port::Main, 2);
     f.passes = {
+      {"heads", gpu::PassKind::Fill, 0, Axis::None, {{heads, Write, copy}}, {}, {}},
       {"initialize", gpu::PassKind::Copy, 0, Axis::None,
         {{SlotRef::own(2), Read, copy}, {header, Write, copy}}, {}, {}},
       {"capture", gpu::PassKind::Render, 0, Axis::None,
         {{SlotRef::own(0), Read, vf}, {SlotRef::own(1), Read, vf}, {header, ReadWrite, fr},
-         {SlotRef::output(Port::Main, 1), Write, fr}, {SlotRef::own(3), Write, gpu::kStageDepthTarget}},
+         {SlotRef::output(Port::Main, 1), Write, fr}, {SlotRef::own(3), Write, gpu::kStageDepthTarget}, {heads, ReadWrite, fr}},
         Cost{8'000'000, 0, {{"triangles", 20'000}}}, {}},
+      {"launch", gpu::PassKind::Compute, 0, Axis::None,
+        {{header, Read, cs}, {SlotRef::output(Port::Main, 3), Write, cs}}, Cost{32'000'000, 0, {}}, {}},
       {"check", gpu::PassKind::Copy, 0, Axis::None,
         {{header, Read, copy}, {SlotRef::own(4), Write, copy}}, {}, {}}};
     f.judged = {{"complete hit list", {4}}};
     return f;
   };
-  x.outputs = [](const SizeContext&) { return std::vector<std::vector<A>>{{16, bytes}}; };
+  x.outputs = [](const SizeContext&) { return std::vector<std::vector<A>>{{16, bytes, head_bytes, pages * 12}}; };
   x.sizes = [](const SizeContext& c) {
     const auto& frame = data(c.frame);
     Sizes sizes;
@@ -91,7 +104,16 @@ Implementation retain(gpu::DeviceClass cls) {
       counts->view_stream_bytes += sizeof(StepUniforms) + c.sizes.slots[1] + sizeof header;
   };
   x.record = [](RecordContext& c) {
-    if (c.template_index != 1) { c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return; }
+    if (c.tmpl.name == "heads") { c.list.fill(c.pass, 0, head_bytes, 0); return; }
+    if (c.tmpl.name == "launch") {
+      auto* e = c.open();
+      if (!e) return;
+      const Launch cmd{e->address(0), e->address(1), page_size, pages};
+      e->dispatch(c.pipelines[1], &cmd, sizeof cmd, 1);
+      e->end();
+      return;
+    }
+    if (c.tmpl.kind == gpu::PassKind::Copy) { c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return; }
     const gpu::Attachment extent{.use = 4, .discard = true, .store = false};
     auto* e = c.list.render(c.pass, {&extent, 1});
     if (!e) return;
@@ -100,6 +122,7 @@ Implementation retain(gpu::DeviceClass cls) {
     push.draws = e->address(1);
     push.counter = e->address(2);
     push.nodes = e->address(3);
+    push.heads = e->address(5);
     e->bump({2, 0, hits * words, words, 0, gpu::BumpForm::Guarded});
     const auto& frame = data(c.frame);
     for (U draw : frame.view3d.translucent) {
@@ -142,19 +165,35 @@ Implementation replay(Implementation i) {
     auto it = std::ranges::find(f.passes, "build", &PassTemplate::name);
     if (it == f.passes.end()) throw std::logic_error("build not found");
     auto use = [&](U k) { return UseTemplate{it->uses.at(k).slot, it->uses.at(k).access, cs}; };
-    // Axes cut the guarded launch, not the captured data. Provisional
-    // conservative bound; validation only, not a calibration.
-    *it = {"reshade", gpu::PassKind::Compute, 0, Axis::None,
-           {use(0), use(1), {SlotRef::input(0), Read, cs}, use(7), use(8), use(9)},
-           Cost{8'000'000, 30'000, {}}, CutAxis{"hit capacity", 64, {}}};
+    auto clear = std::ranges::find(f.passes, "clear heads", &PassTemplate::name);
+    if (clear == f.passes.end()) throw std::logic_error("missing private heads");
+    // The tail sorter uses these two planes as scratch after the shallow
+    // pass. Copy the live prefix only, never lend it the frozen original.
+    *clear = {"restore links", gpu::PassKind::Copy, 0, Axis::None,
+              {{SlotRef::input(0, 0, 2), Read, gpu::kStageCopy},
+               {it->uses.at(7).slot, Write, gpu::kStageCopy}}, {}, {}};
+    auto nodes_out = use(9);
+    nodes_out.accumulate = true;
+    *it = {"reshade", gpu::PassKind::Compute, 0, Axis::Tile,
+           {use(0), use(1), {SlotRef::input(0, 0, 0), Read, cs}, {SlotRef::input(0, 0, 1), Read, cs},
+            use(8), nodes_out, {SlotRef::input(0, 0, 3), Read, gpu::kStageIndirect}},
+           Cost{8'000'000, 0, {{"hit page", 30'000}}}, {}};
     return f;
   };
   x.sizes = [base = x.sizes](const SizeContext& c) {
     auto s = base(c);
-    s.counts.push_back({"hit capacity", hits, 1});
+    if (!s.error.empty()) return s;
+    const auto& slots = c.fragment.slots;
+    auto index = [&](const char* role) { return std::ranges::find(slots, role, &SlotTemplate::role) - slots.begin(); };
+    if (s.slots.at(index("nodes")) < A(hits) * 32 || s.slots.at(index("heads")) < head_bytes ||
+        (c.dispatch_limit && c.dispatch_limit < page_size / 64) || (c.slot_bytes_limit && c.slot_bytes_limit < bytes))
+      s.error = "replay requires unsplit, full-sized node and head planes and a bounded indirect page";
+    s.tiles = pages;
+    s.counts.push_back({"hit page", page_size, {}});
     return s;
   };
   x.record = [base = x.record, shade = x.pipelines.size() - 1](RecordContext& c) {
+    if (c.tmpl.name == "restore links") { c.list.copy(c.pass, 0, 0, head_bytes); return; }
     if (c.tmpl.name != "reshade") { base(c); return; }
     auto* e = c.open();
     if (!e) return;
@@ -162,16 +201,13 @@ Implementation replay(Implementation i) {
     auto addr = [&](U u) { return e->address(c.uses[u].front()); };
     push.step = addr(0);
     push.draws = addr(1);
-    push.indices = e->address(c.uses[2].at(0));
-    push.words = e->address(c.uses[2].at(1));
-    push.draw = U(c.chunk.begin);
-    push.double_sided = U(c.chunk.end);
-    push.heads = addr(3);
+    push.indices = addr(2);
+    push.words = addr(3);
+    push.draw = c.repetition * page_size;
+    push.double_sided = push.draw + page_size;
     push.counter = addr(4);
     push.nodes = addr(5);
-    const auto slot = c.graph.uses.at(c.graph.passes[c.pass].firstUse + c.uses[5].front()).slot;
-    e->bump({c.uses[4].front(), 0, U(c.graph.slots.at(slot).bytes / 4), 8, 0, gpu::BumpForm::Guarded});
-    e->dispatch(c.pipelines[shade], &push, sizeof push, (push.double_sided - push.draw + 63) / 64);
+    e->dispatchIndirect(c.pipelines[shade], &push, sizeof push, c.uses[6].at(0), A(c.repetition) * 12);
     e->end();
   };
   return i;
@@ -241,7 +277,13 @@ void install(Registry& r) {
   header.kind = records.kind = gpu::SlotKind::Bytes;
   header.record_bytes = 16;
   records.record_bytes = words * 4;
-  if (!r.add_form({form, {header, records}, "exact"}, &why)) throw std::logic_error(why);
+  Component heads, launch;
+  heads.name = "links";
+  launch.name = "dispatch";
+  heads.kind = launch.kind = gpu::SlotKind::Bytes;
+  heads.record_bytes = 4;
+  launch.record_bytes = 12;
+  if (!r.add_form({form, {header, records, heads, launch}, "exact"}, &why)) throw std::logic_error(why);
   auto source = r;
   register_view3d(source);
   for (const auto& item : source.implementations()) {

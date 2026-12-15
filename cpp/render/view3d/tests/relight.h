@@ -26,8 +26,8 @@ inline ir::Hash visibility(const scene::FrameDescription& f) {
 #include "palladion/graph/instance.h"
 
 namespace palladion::render::view3d::relight {
-constexpr char form[] = "trial.mesh_visibility";
-constexpr char kind[] = "trial.reshade";
+constexpr char form[] = "trial.mesh_links";
+constexpr char kind[] = "trial.replay_links";
 constexpr std::uint32_t hits = 320 * 180 * 8;
 void install(graph::Registry&);
 graph::BuildResult build(const scene::FrameDescription&, const graph::RegistrySnapshot&, const graph::TodayRoots&);

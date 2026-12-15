@@ -39,7 +39,7 @@ struct Session {
   Session(gpu::Device& d, gpu::trace::TraceDevice* t)
       : device(d), trace(t), meshes(d), resolver(d, d.derivedBudget()) {
     resolver.policy = [](const ProductRequest& req) {
-      return req.label.starts_with("trial.mesh_visibility@") ? Answer::Publish : Answer::Keep;
+      return req.label.starts_with("trial.mesh_links@") ? Answer::Publish : Answer::Keep;
     };
   }
 
@@ -118,14 +118,30 @@ struct Session {
       ASSERT_EQ(a.answer, expect);
       kept = a.product;
       ASSERT_TRUE(kept);
-      ASSERT_EQ(kept->components(), 2u);
-      image.retained_bytes = kept->component(0).bytes + kept->component(1).bytes;
+      ASSERT_EQ(kept->components(), 4u) << "headers, hits, frozen head/count planes, indirect commands";
+      ASSERT_EQ(kept->component(2).bytes, 8 * width * height);
+      ASSERT_EQ(kept->component(3).bytes, 4 * 12);
+      for (U k = 0; k < kept->components(); ++k) image.retained_bytes += kept->component(k).bytes;
     }
     ASSERT_EQ(bool(kept), reuse);
     for (U ui = 0; ui < inst.units.size(); ++ui) {
       const Unit& u = inst.units[ui];
       const bool producer = u.kind == Unit::Kind::Producer;
-      if (reuse && !producer) ASSERT_EQ(kept->state(), gpu::ProductState::Complete);
+      if (reuse && !producer) {
+        ASSERT_EQ(kept->state(), gpu::ProductState::Complete);
+        U commands = 0;
+        for (const auto& pass : u.graph.passes) {
+          for (U n = 0; n < pass.useCount; ++n) {
+            const auto& use = u.graph.uses.at(pass.firstUse + n);
+            const auto& bind = u.bindings.slots.at(use.slot);
+            if (bind.product != kept || bind.component != 3) continue;
+            ASSERT_EQ(use.stages, gpu::kStageIndirect);
+            ASSERT_EQ(use.access, gpu::Access::Read);
+            ++commands;
+          }
+        }
+        ASSERT_EQ(commands, 4u);
+      }
       ASSERT_EQ(u.judged.size(), 1u);
       const auto& j = u.judged.front();
       auto a = device.admit(device.frameBudget(), u.reservation);

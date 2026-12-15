@@ -6,7 +6,10 @@ void retain(VSOut i, bool front, uint coverage, DepthPlane dp) {
     uint b = bumpTakeGuarded(gScene.counter, 11u);
     if (bumpRefused(b)) return;
     uint2 p = uint2(i.pos.xy);
-    gScene.nodes[b] = p.y * gScene.step.size.x + p.x;
+    uint pixel = p.y * gScene.step.size.x + p.x;
+    uint id = b / 11u + 1u;
+    gScene.nodes[b] = gScene.heads[pixel].exchange(id);
+    gScene.heads[gScene.step.size.x * gScene.step.size.y + pixel].add(1u);
     gScene.nodes[b + 1] = asuint(depthAt(dp, float2(p) + 0.5));
     gScene.nodes[b + 2] = asuint(dp.slope.x);
     gScene.nodes[b + 3] = asuint(dp.slope.y);
