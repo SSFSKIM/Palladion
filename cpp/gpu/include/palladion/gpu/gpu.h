@@ -1209,6 +1209,28 @@ public:
 
     // Admission (above). Never blocks.
     virtual Admission admit(Budget&, const Reservation&) = 0;
+    // What the layer charges, as figures computed before asking, so that an owner judges fit, victims and waits by the
+    // layer's own rule. Each is pure: it takes no lock, reads no budget, and may be called from any thread. Each
+    // saturates at UINT64_MAX rather than wrapping, and admission and growth refuse such a figure as larger than the
+    // budget could ever hold. A reservation the device would refuse still has its figure: refusal is admission's
+    // answer alone.
+    //
+    // What admit(budget, r) charges `budget` if it admits r: each non-empty part of r (scratch, stream, readback,
+    // textures) as one chunk of the frame pool's size class; surfaces add nothing (they are charged to the surface
+    // budget when made), and Frame::reserved() of the admitted frame equals it. A frame whose placements of each kind
+    // add up, over its life, to no more than that kind's part of r (each slot and stream region as the frame places
+    // it: 256-byte aligned, at its placement alignment, a moved stream region's old place and new both) is charged
+    // exactly frameCharge(r) until it calls Frame::grow (growCharge); a graph recorded alone in a frame admitted for
+    // need() of it is such a frame. Past that, two ways charge more without a grow: a slot or stream region that
+    // finds no room in its kind's chunks while the frame's total still fits is placed in a new chunk, which the budget
+    // is charged for and reserved() counts; and holdReadback charges the budget (not reserved()) the rest of a larger
+    // idle chunk served at the pool's bound.
+    virtual uint64_t frameCharge(const Reservation& r) const = 0;
+    // What Frame::grow(key, bytes) charges the frame's budget when granted (at once, or when its wait is served).
+    virtual uint64_t growCharge(uint64_t bytes) const = 0;
+    // What stage(range) charges the resident budget for a copy of `bytes`, until the copy completes. The staging
+    // memory's own size class is the pool's and no budget's.
+    virtual uint64_t stagingCharge(uint64_t bytes) const = 0;
     // needOf for this device: a texture as the backend places it (its size and alignment there, which needOf, knowing
     // no device, counts as the texture's bytes), never less than its bytes: need(g) >= needOf(g, class) part by part.
     virtual Reservation need(const PassGraph&) = 0;
