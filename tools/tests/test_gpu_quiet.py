@@ -34,7 +34,7 @@ esac""",
 
     def call(*args, **kw):
         env = dict(os.environ, HOME=str(tmp_path), PATH=f"{tmp_path}:{os.environ['PATH']}",
-                   APP="", UTIL="3", OS="Darwin", APPS="")
+                   APP="", UTIL="3", OS="Darwin", APPS="", PALLADION_ARTIFACTS="")
         env.update(kw)
         return subprocess.run(args, text=True, capture_output=True, env=env)
     return call
@@ -72,9 +72,10 @@ def test_busy_or_unreadable_graphics_gpu_not_in_compute_apps(run):
     assert run(MARK, "--edge", OS="Linux", NV="99, 1").returncode == 0
 
 
-def test_after_competitor_invalidates_successful_command(run):
-    r = run(MEASURE, "--quiet-gpu", "sh", "-c", 'touch "$HOME/busy"')
-    assert r.returncode == 76 and "graph-check" in r.stderr
+def test_after_competitor_invalidates_successful_command(run, tmp_path):
+    r = run(MEASURE, "--quiet-gpu", "sh", "-c", 'touch "$HOME/busy"', PALLADION_ARTIFACTS=str(tmp_path))
+    assert r.returncode == 1 and "graph-check" in r.stderr
+    assert (tmp_path/"gpu-quiet.refused").exists()
 
 
 @pytest.mark.parametrize("app", ["palladiond", "pld_media_gpu_test", "pld-w3d", "graph-check"])
@@ -94,7 +95,7 @@ def test_linux_needs_a_successful_empty_query(run):
 def test_guard_refuses_before_execution_and_preserves_output_and_errors(run):
     args = MEASURE, "--quiet-gpu", "sh", "-c", 'echo "$INSIDE"; exit 9'
     r = run(*args, APP="palladiond")
-    assert r.returncode == 76 and not r.stdout
+    assert r.returncode == 75 and not r.stdout
     r = run(*args)
     assert r.stdout == "1\n" and r.returncode == 9
     assert "before" in r.stderr and "after" in r.stderr

@@ -1,4 +1,7 @@
 """Exercise launch checks without invoking a scene, a GPU or a remote host."""
+import os
+import subprocess
+
 import pytest
 
 from perf.c11 import executor
@@ -36,6 +39,30 @@ def test_gate_binding_and_actual_layer_policy():
     actual = executor.launch(env, "palladion-l4", "window")
     assert not any(k in actual for k in env if k.startswith(("VK_", "MTL_")))
     assert actual["VK_LOADER_LAYERS_DISABLE"] == "~implicit~"
+
+
+@pytest.mark.parametrize("host, system", [("mini", "Darwin"), ("palladion-l4", "Linux")])
+def test_take_edge_refuses_palladion_or_unread_processes_but_not_own_load(tmp_path, monkeypatch, host, system):
+    # The real mark.sh over stand-ins for the host's probes; a pause would fail.
+    for name, body in dict(uname=f"echo {system}", sleep="exit 1",
+                           ps='[ "$2" != pid=,comm= ] || [ -z "$PS_FAIL" ] || exit 1\n'
+                              'echo " 7 /sbin/launchd"\n[ -z "$APP" ] || echo " 71 /opt/$APP"',
+                           ioreg="""echo '"Device Utilization %"=99'""",
+                           **{"nvidia-smi": 'case "$1" in --query-gpu=*) echo "99, 1";; esac'}).items():
+        (tmp_path/name).write_text(f"#!/bin/sh\n{body}\n")
+        (tmp_path/name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.delenv("APP", raising=False)
+    monkeypatch.delenv("PS_FAIL", raising=False)
+    monkeypatch.delenv("PALLADION_ARTIFACTS", raising=False)
+    line = executor.marker(host)
+    assert " pld none gpu 99" in line  # the sitting's residual load is recorded, never judged
+    for name, value in (("APP", "palladiond"), ("APP", "pld-w3d"), ("PS_FAIL", "1")):
+        with monkeypatch.context() as m:
+            m.setenv(name, value)
+            with pytest.raises(subprocess.CalledProcessError) as refused:
+                executor.marker(host)
+            assert refused.value.returncode == 76
 
 
 def test_evidence_does_not_infer_quiet_from_low_load():

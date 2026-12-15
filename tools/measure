@@ -5,9 +5,9 @@
 #
 #   tools/measure [--quiet-gpu] <command> [args...]
 #
-# --quiet-gpu stamps both boundaries under the lock, on stderr. Exit 76
-# refuses a busy/unknown GPU before launch or invalidates a successful run
-# with a competing process at the end. Stop private daemons inside the job.
+# --quiet-gpu stamps both boundaries under the lock, on stderr. Refuse
+# busy/unknown GPU before launch (75), invalidate on competition at the end
+# (1, gpu-quiet.refused in gate artifacts). Stop private daemons inside the job.
 # For CPU-only work and jobs managing their own boundaries, omit the flag.
 #
 # Waits up to 7200 s (PALLADION_MEASURE_WAIT overrides). Linux: flock on ~/locks/measure. macOS:
@@ -43,5 +43,5 @@ fi
 rc=0
 flock -w "$wait_s" -E 75 "$file" "$@" || rc=$?
 # 75 is flock's own refusal (-E), unless the command itself exited 75.
-[ "$rc" -ne 75 ] || echo "tools/measure: $file: not locked within ${wait_s} s, or the command exited 75" >&2
+[ "$rc" -ne 75 ] || echo "tools/measure: $file: not locked within ${wait_s} s, GPU preflight refused, or the command exited 75" >&2
 exit "$rc"

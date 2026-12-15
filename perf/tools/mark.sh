@@ -19,10 +19,10 @@ if [ "$edge" = --guard ]; then
     echo "tools/measure $1: $sample" >&2
     return "$rc"
   }
-  stamp before || exit $?
+  stamp before || exit 75
   status=0
   "$@" || status=$?
-  stamp after || { refusal=$?; [ "$status" -ne 0 ] || status=$refusal; }
+  stamp after || exit 1
   exit "$status"
 fi
 case "$edge" in ''|--before|--after|--edge) ;; *) echo "unknown stamp mode: $edge" >&2; exit 2;; esac
@@ -115,5 +115,11 @@ pld=$(ps -axo pid=,comm= | awk '
 echo "$now up $up load $load $cpu pld $pld $gpu"
 if [ -n "$edge" ]; then
   if [ "$pld" != none ]; then reason="Palladion processes: $pld"; fi
-  if [ -n "$reason" ]; then echo "refused $edge: $reason" >&2; exit 76; fi
+  if [ -n "$reason" ]; then
+    echo "refused $edge: $reason" >&2
+    if [ "$edge" != --before ] && [ -n "${PALLADION_ARTIFACTS:-}" ]; then
+      echo "refused $edge: $reason" >> "$PALLADION_ARTIFACTS/gpu-quiet.refused"
+    fi
+    exit 76
+  fi
 fi
