@@ -172,8 +172,8 @@ std::string run_structure(const Outcome& o, const RunChain& ch, const RunConfig&
                (rows < by_bytes ? ", clamped by the time rule" : "") + ")";
     }
     // Each stage's passes against the schedule: per band whose rows are not empty, in band order, contiguous full-width
-    // slices covering exactly those rows, each within the stage's time rule (the last band, which carries the lag, may
-    // be cut again); none for an empty one.
+    // slices covering exactly those rows, each as tall as the stage's time rule allows (the last band, which carries the
+    // lag, may be cut again; a band the rule takes whole is one slice); none for an empty one.
     for (std::size_t k = 0; k < f.rects.size(); ++k) {
       if (k >= f.cut_rows.size()) return at + "stage " + std::to_string(k) + ": no time rule";
       const std::uint32_t most = f.cut_rows[k] ? f.cut_rows[k] : height;
@@ -191,10 +191,11 @@ std::string run_structure(const Outcome& o, const RunChain& ch, const RunConfig&
           if (next == f.rects[k].size() || f.rects[k][next].band != j)
             return where + "rows [" + std::to_string(y) + ", " + std::to_string(hi) + ") not covered";
           const RunFigure::Rect& r = f.rects[k][next++];
-          if (r.x != 0 || r.width != width || r.y != y || !r.height || r.y + r.height > hi || r.height > most)
+          if (r.x != 0 || r.width != width || r.y != y || r.height != std::min(most, hi - y))
             return where + "rectangle (" + std::to_string(r.x) + ", " + std::to_string(r.y) + ") " +
-                   std::to_string(r.width) + "x" + std::to_string(r.height) + ", not a full-width slice of rows [" +
-                   std::to_string(y) + ", " + std::to_string(hi) + ") within the time rule's " + std::to_string(most) + " rows";
+                   std::to_string(r.width) + "x" + std::to_string(r.height) + ", not the full-width slice of rows [" +
+                   std::to_string(y) + ", " + std::to_string(hi) + ") the time rule's " + std::to_string(most) +
+                   " rows make (the fewest that fit)";
           y += r.height;
         }
         if (next < f.rects[k].size() && f.rects[k][next].band == j) return where + "passes beyond its rows";
@@ -336,7 +337,16 @@ Outcome reference_run(const Exec& reference, const RunChain& ch, std::uint32_t w
   const bool judged = !d.validationState().on();
   const DispatchTime* longest = nullptr;
   for (const DispatchTime& t : times) {
-    if (!t.measured_ns) continue;
+    if (!t.measured_ns) {
+      // Unvalidated, every oracle dispatch is judged against the ceiling, so one without an interval fails by name;
+      // validated, it is reported and nothing is judged.
+      if (judged)
+        ADD_FAILURE() << r.name << " " << t.label << ": an oracle dispatch has no interval (a stamp not answered), so "
+                      << "the ceiling cannot be judged";
+      else
+        std::printf("%s: oracle dispatch %s not timed: a stamp not answered\n", r.name.c_str(), t.label.c_str());
+      continue;
+    }
     if (!longest || *t.measured_ns > *longest->measured_ns) longest = &t;
     if (judged && *t.measured_ns > kDispatchNsCeiling)
       ADD_FAILURE() << r.name << " " << t.label << ": an oracle dispatch measured " << *t.measured_ns
