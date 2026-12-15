@@ -3923,6 +3923,106 @@ TEST(OutputBytes, AFusedFormIsHandedEachLinksIdsAndRunsAgainWhenOnlyAnEarlierLin
 }
 
 
+// ---- A CPU model of a unit's passes (after the recycle row's, in recycle_test.cpp) --------------------------------
+//
+// The trace device runs no kernel, so bytes are computed here: every pass of a unit, in the unit's order, over its
+// slots. Each slot starts a run filled with poison that differs per run and per slot; a Stream slot holds what the CPU
+// writes there (a function of its key alone); a carried slot holds what the frame kept from the previous run, and a
+// carried slot the frame does not hold fails. A pass computes, per pixel of what it covers, each word it writes from
+// its node, template, repetition and the words it reads at that pixel, so a word read that no pass of the right run
+// wrote changes the result. An ids product's words reach only ids writes, as a pass's colour does not depend on whether
+// it also writes ids. Byte slots are read one word per pixel whatever their size, so a pool grown by a retry's demand
+// reads as the first fit's. After a run the frame holds the kept slots only (a retry carries no other).
+using ModelWords = std::vector<std::uint32_t>;
+
+std::uint32_t model_mix(std::uint32_t h, std::uint32_t v) {
+  h ^= v + 0x9E3779B9u + (h << 6) + (h >> 2);
+  h *= 0x85EBCA6Bu;
+  return h ^ (h >> 13);
+}
+
+struct PassModel {
+  const Plan* plan = nullptr;
+  std::map<std::uint64_t, ModelWords> frame;  // by slot key: the kept slots after the last run
+  std::uint32_t runs = 0;
+
+  static std::uint32_t per_pixel(const gpu::SlotDecl& d, std::uint64_t px) {
+    if (d.kind == gpu::SlotKind::Texture)
+      return std::uint32_t(gpu::textureBytes(d.texture) / (std::uint64_t(d.texture.width) * d.texture.height) / 4);
+    return d.bytes >= 4 * px ? 1 : 0;
+  }
+
+  /// Runs unit `ui` of `in`: the passes of its segments before `upto` (all by default).
+  void execute(const Instance& in, std::uint32_t ui, std::uint32_t upto = ~0u) {
+    const Unit& u = in.units[ui];
+    const gpu::PassGraph& g = u.graph;
+    ++runs;
+    std::vector<ModelWords> mem(g.slots.size());
+    for (std::uint32_t s = 0; s < g.slots.size(); ++s) {
+      const gpu::SlotDecl& d = g.slots[s];
+      const std::uint64_t words = d.kind == gpu::SlotKind::Texture ? gpu::textureBytes(d.texture) / 4 : (d.bytes + 3) / 4;
+      if (d.carried) {
+        auto it = frame.find(d.key);
+        EXPECT_NE(it, frame.end()) << "carried slot " << u.labels.slots[s] << ", which the frame does not hold";
+        if (it != frame.end()) {
+          mem[s] = it->second;
+          mem[s].resize(words, 0xC0FFEEu);
+          continue;
+        }
+      }
+      mem[s].resize(words);
+      const bool cpu = d.kind == gpu::SlotKind::Bytes && d.memory == gpu::Memory::Stream;
+      const std::uint32_t seed = cpu ? model_mix(0x57EAu, std::uint32_t(d.key)) : model_mix(model_mix(0xBAD0u, runs), s);
+      for (std::uint64_t i = 0; i < words; ++i) mem[s][i] = model_mix(seed, std::uint32_t(i));
+    }
+    std::uint32_t last_pass = std::uint32_t(g.passes.size());
+    if (upto < g.segments.size()) last_pass = g.lists[g.segments[upto].firstList].firstPass;
+    for (std::uint32_t pi = 0; pi < last_pass; ++pi) {
+      const PassSite& site = u.passes[pi];
+      if (site.kind != PassSite::Kind::Work) continue;
+      const gpu::PassDecl& pd = g.passes[pi];
+      const Work& work = in.works[site.work];
+      const PassTemplate& tmpl = work.fragment->passes[site.tmpl];
+      const std::uint64_t width = work.width, px = width * work.height;
+      std::uint64_t p0 = 0, p1 = px;
+      if (site.run >= 0) p0 = std::uint64_t(site.region.y) * width, p1 = std::uint64_t(site.region.y + site.region.height) * width;
+      struct Slot {
+        std::uint32_t slot, per;
+        bool reads, writes;
+        std::uint32_t use;
+        bool ids;
+      };
+      std::vector<Slot> slots;
+      for (std::uint32_t t = 0; t < tmpl.uses.size(); ++t) {
+        const UseTemplate& ut = tmpl.uses[t];
+        const gpu::Access acc = ut.accumulate ? (site.repetition ? gpu::Access::ReadWrite : gpu::Access::Write) : ut.access;
+        for (std::uint32_t k : site.uses[t]) {
+          const std::uint32_t s = g.uses[pd.firstUse + k].slot;
+          const bool ids = u.slots[s].role == SlotSite::Role::Product && plan->products[u.slots[s].index].port == Port::Ids;
+          slots.push_back({s, per_pixel(g.slots[s], px), acc != gpu::Access::Write, acc != gpu::Access::Read, t, ids});
+        }
+      }
+      for (std::uint64_t p = p0; p < p1; ++p) {
+        std::uint32_t h = model_mix(model_mix(model_mix(0x5EEDu, work.node), site.tmpl), site.repetition), hi = h;
+        for (const Slot& x : slots)
+          if (x.reads)
+            for (std::uint32_t w = 0; w < x.per; ++w) {
+              const std::uint32_t v = mem[x.slot][p * x.per + w];
+              if (!x.ids) h = model_mix(h, v);
+              hi = model_mix(hi, v);
+            }
+        for (const Slot& x : slots)
+          if (x.writes)
+            for (std::uint32_t w = 0; w < x.per; ++w)
+              mem[x.slot][p * x.per + w] = model_mix(model_mix(x.ids ? hi : h, x.use), w);
+      }
+    }
+    frame.clear();
+    for (std::uint32_t s = 0; s < g.slots.size(); ++s)
+      if (g.slots[s].kept) frame[g.slots[s].key] = std::move(mem[s]);
+  }
+};
+
 // ---- Carry through successive retries ------------------------------------------------------------------------------
 
 /// Today's 3D frame over the stand-ins at eight steps, its fold (engine.composite) reading four of each view's five
@@ -3939,6 +4039,7 @@ struct Successive {
   };
   struct Attempt {
     std::uint32_t views = 0, shadows = 0;  // view works in the unit, and of them the shadow productions
+    std::optional<std::uint32_t> cutoff;   // the segment its overflow cut it at (none: the last attempt)
     std::string print;
   };
 
@@ -3946,6 +4047,11 @@ struct Successive {
     ExecOptions o;
     o.wrap = [](const std::string& id, Executable& x) {
       if (id != "standin.composite") return;
+      x.sizes = [](const SizeContext& c) {  // the accumulator: four words per pixel (the CPU model folds through it)
+        Sizes z;
+        z.slots = {16, std::uint64_t(c.width) * c.height * 16};
+        return z;
+      };
       // As the real fold's (render/regions, composite.cpp): one pass per step into its own accumulator, the picture
       // written by the last; the first also writes the ids from the first step's elements (the opening pick).
       x.plan = [](std::span<const NodeShape> s, const PlanContext&) {
@@ -4073,6 +4179,7 @@ struct Successive {
       }
       ASSERT_TRUE(cutoff(out[0])) << "attempt " << a + 1 << " fit";
       ASSERT_EQ(*cutoff(out[0]), hit->segment);
+      attempts.back().cutoff = hit->segment;
       made.push_back(retry(in, out, ctx));
     }
   }
@@ -4087,6 +4194,35 @@ struct Successive {
       if (!u.graph.slots[sl].carried) return false;
     return true;
   }
+  /// Byte equality at zero tolerance on the CPU model: the first fit run whole against the attempts run in turn on
+  /// one frame (each through its overflowed segment, the last whole), compared on every root product's words (the
+  /// output's, and the composite's ids when they are a root) as the frame holds them after the last run.
+  void same_root_bytes() {
+    const Plan& P = *p.plan;
+    PassModel fit, replay;
+    fit.plan = replay.plan = &P;
+    fit.execute(*made[0].instance, 0);
+    for (std::size_t a = 0; a < attempts.size(); ++a)
+      replay.execute(*made[a].instance, 0, attempts[a].cutoff ? *attempts[a].cutoff + 1 : ~0u);
+    const Unit& u = made.back().instance->units[0];
+    std::size_t roots = 0;
+    for (std::uint32_t sl = 0; sl < u.slots.size(); ++sl) {
+      const SlotSite& site = u.slots[sl];
+      if (site.role != SlotSite::Role::Product || site.shadow || !P.products[site.index].root) continue;
+      if (u.graph.slots[sl].own != gpu::Ownership::FrameLocal) continue;
+      ++roots;
+      const std::uint64_t key = u.graph.slots[sl].key;
+      ASSERT_TRUE(fit.frame.count(key)) << u.labels.slots[sl];
+      ASSERT_TRUE(replay.frame.count(key)) << u.labels.slots[sl];
+      const ModelWords &x = fit.frame.at(key), &y = replay.frame.at(key);
+      ASSERT_EQ(x.size(), y.size()) << u.labels.slots[sl];
+      std::size_t differ = 0;
+      for (std::size_t i = 0; i < x.size(); ++i) differ += x[i] != y[i];
+      EXPECT_EQ(differ, 0u) << u.labels.slots[sl] << ": words differing from the first fit's, of " << x.size();
+    }
+    EXPECT_GT(roots, 0u);
+  }
+
   std::vector<std::uint32_t> views_per_attempt() const {
     std::vector<std::uint32_t> out;
     for (const Attempt& a : attempts) out.push_back(a.views);
@@ -4146,6 +4282,7 @@ TEST(Successive, TwoOverflowsAtOneStepCarryThePrefixBothTimes) {
       }
     }
     for (std::uint32_t q : mark) ASSERT_NO_FATAL_FAILURE(s.same_bytes(q));
+    ASSERT_NO_FATAL_FAILURE(s.same_root_bytes());
   }
 }
 
@@ -4172,6 +4309,7 @@ TEST(Successive, TwoOverflowsAtDifferentStepsCarryWhatEachRetryHeld) {
       }
     }
     for (std::uint32_t q : mark) ASSERT_NO_FATAL_FAILURE(s.same_bytes(q));
+    ASSERT_NO_FATAL_FAILURE(s.same_root_bytes());
   }
 }
 
@@ -4226,6 +4364,7 @@ TEST(Successive, IdsNoReaderStillRunsAreNotDemanded) {
   EXPECT_EQ(s.views_per_attempt(), (std::vector<std::uint32_t>{8, 5, 4, 4}));
   EXPECT_EQ(s.attempts.back().shadows, 0u) << s.attempts.back().print;
   ASSERT_NO_FATAL_FAILURE(s.same_bytes(pick));
+  ASSERT_NO_FATAL_FAILURE(s.same_root_bytes());
 }
 
 /// While a reader of the ids still runs, they stay demanded: two overflows at step 3, each before the pick completes
