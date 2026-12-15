@@ -1942,7 +1942,10 @@ class Build {
         if (a.slots[i].carried && a.sites[i].role == SlotSite::Role::Product && !a.sites[i].shadow)
           carried.insert(a.sites[i].index);
       for (std::uint32_t q = 0; q < P.products.size(); ++q)
-        if ((P.products[q].root || carried.contains(q)) && !elided_[q] && carried_in(unit_id, q))
+        // The plan still demands each upstream ID on a later retry, even
+        // if this attempt carried its only reader's already finished pick.
+        if ((P.products[q].root || P.products[q].port == Port::Ids || carried.contains(q)) &&
+            !elided_[q] && carried_in(unit_id, q))
           for (std::uint32_t k = 0; k < layout_[q].size(); ++k) slot_product(a, q, k);
     }
     if (!a.error.empty()) return assembly_error(a);
