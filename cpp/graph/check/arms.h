@@ -136,7 +136,10 @@ struct Recycled {
   std::vector<std::optional<std::uint32_t>> cutoffs;  // per attempt: the frame unit's cutoff
   std::vector<std::uint32_t> joined;                  // per attempt: the frame unit's runs of two or more stages
 };
-Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, const RecycleHook& hook = {});
+/// `before_retry`, when given, may change an attempt's outcomes before retry() reads them: a test's seam (one that drops
+/// the verdicts' demands retries on a store that did not grow).
+Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, const RecycleHook& hook = {},
+                     const std::function<void(std::vector<UnitOutcome>&)>& before_retry = {});
 /// Every gpu_subset() cell of the device's class (recycle_cells.h), its overflow at the view of its step, run recycled
 /// (declared) and staged (not): each attempt of the recycled run recycles every view in one group, declining nothing;
 /// a banded cell joins the two regional posts into a run and a whole one joins no stages;

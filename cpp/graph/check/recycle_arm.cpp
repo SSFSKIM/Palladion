@@ -71,7 +71,8 @@ Exec recycle_exec(const Exec& base, bool declare, std::string* error) {
   return ex;
 }
 
-Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, const RecycleHook& hook) {
+Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, const RecycleHook& hook,
+                     const std::function<void(std::vector<UnitOutcome>&)>& before_retry) {
   Recycled out;
   gpu::Device& dev = *ex.device;
   const std::shared_ptr<const RegistrySnapshot> snapshot = ex.registry ? ex.registry : world();
@@ -237,6 +238,7 @@ Recycled recycle_run(const Exec& ex, const recycle::Cell& cell, int overflow, co
     frames = std::move(next);
     if (!again) break;
     if (attempt + 1 >= kMaxAttempts) return fail("still overflowing after " + std::to_string(kMaxAttempts) + " attempts");
+    if (before_retry) before_retry(outcomes);
     made.push_back(retry(I, outcomes, ctx));
   }
   return out;

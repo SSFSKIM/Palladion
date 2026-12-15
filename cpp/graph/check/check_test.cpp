@@ -401,6 +401,28 @@ RecycleHook recycle_hook(gpu::trace::TraceDevice& td) {
 }
 TEST_P(Trace, TheRecycleArmRuns) { recycle_arm(ex_, recycle_hook(*td_)); }
 
+// The hook writes what the GPU's resolve writes, so a retry that did not grow the overflowing view's store overflows
+// again, as on a GPU: with the verdicts' demands dropped before each retry (the store stays 256 records for a demand of
+// 356), the cell's run never fits; with them, it fits at its second attempt.
+TEST_P(Trace, AnOverflowWhoseStoreDidNotGrowOverflowsAgain) {
+  std::string error;
+  const Exec ex = recycle_exec(ex_, true, &error);
+  ASSERT_TRUE(ex.pipelines) << error;
+  for (const recycle::GpuCase& g : recycle::gpu_subset()) {
+    if (g.cell.cls != GetParam() || g.overflow < 0) continue;
+    const Recycled grown = recycle_run(ex, g.cell, g.overflow, recycle_hook(*td_));
+    EXPECT_EQ(grown.error, "") << g.cell.name();
+    EXPECT_EQ(grown.recycling.size(), 2u) << g.cell.name();
+    const Recycled held = recycle_run(ex, g.cell, g.overflow, recycle_hook(*td_), [](std::vector<UnitOutcome>& o) {
+      for (UnitOutcome& u : o)
+        for (SegmentOutcome& s : u) s.verdict.count = 0;
+    });
+    EXPECT_NE(held.error.find("still overflowing"), std::string::npos)
+        << g.cell.name() << ": a retry on the store it overflowed fit (" << held.recycling.size() << " attempts) "
+        << held.error;
+  }
+}
+
 // The arm's negative control: with the recycled run's world declaring nothing, the arm fails, in every attempt of every
 // cell of the class (5 cells, 2 of them retried, on apple_tile; 4, 2 retried, on vulkan_core), by recycling's names and
 // nothing else.
