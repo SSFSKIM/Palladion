@@ -45,7 +45,7 @@ def test_gate_binding_and_actual_layer_policy():
 def test_take_edge_refuses_palladion_or_unread_processes_but_not_own_load(tmp_path, monkeypatch, host, system):
     # The real mark.sh over stand-ins for the host's probes; a pause would fail.
     for name, body in dict(uname=f"echo {system}", sleep="exit 1",
-                           ps='[ "$2" != pid=,comm= ] || [ -z "$PS_FAIL" ] || exit 1\n'
+                           ps='case "$2" in pid=,*) [ -z "$PS_FAIL" ] || exit 1;; esac\n'
                               'echo " 7 /sbin/launchd"\n[ -z "$APP" ] || echo " 71 /opt/$APP"',
                            ioreg="""echo '"Device Utilization %"=99'""",
                            **{"nvidia-smi": 'case "$1" in --query-gpu=*) echo "99, 1";; esac'}).items():

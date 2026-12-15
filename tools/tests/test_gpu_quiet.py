@@ -11,7 +11,7 @@ def run(tmp_path):
     for name, body in {
         "uname": 'echo "${OS:-Darwin}"',
         "sleep": ":",
-        "ps": 'test ! -e "$HOME/busy" || APP=graph-check; echo " 7 /sbin/launchd"; test -z "$APP" || echo " 71 /private folder/$APP"',
+        "ps": 'test "$2" != pid=,ucomm= || APP="${REAL_APP:-$APP}"; test ! -e "$HOME/busy" || APP=graph-check; echo " 7 /sbin/launchd"; test -z "$APP" || echo " 71 /private folder/$APP"',
         "ioreg": """echo '"IOUserClientCreator" = "pid 123, Private Application"'
 echo '"IOUserClientCreator" = "pid 123, Private Application"'
 if [ -f "$HOME/samples" ]; then
@@ -90,6 +90,28 @@ def test_linux_needs_a_successful_empty_query(run):
     assert run(MARK, "--before", OS="Linux").returncode == 0
     for state in ("fail", "42, 35"):
         assert run(MARK, "--after", OS="Linux", APPS=state).returncode == 76
+
+
+def test_uses_kernel_accounting_name_and_handles_its_truncation(run):
+    for name in ("palladiond", "graph-cost-coldc"):
+        r = run(MARK, "--edge", APP="launcher", REAL_APP=name)
+        assert r.returncode == 76 and name in r.stdout
+
+
+def test_missing_telemetry_do_not_call_quiet(run):
+    assert run(MARK, "--after", UTIL="unknown").returncode == 76
+    assert run(MARK, "--edge", OS="Linux", NV="[N/A], 4").returncode == 76
+
+
+def test_guard_can_invalidate_before_starting_artifact_writer(run, tmp_path):
+    artifact = tmp_path/"gpu-quiet.refused"
+    artifact.mkdir()  # cannot create a provisional marker
+    r = run(MEASURE, "--quiet-gpu", "echo", "not run", PALLADION_ARTIFACTS=str(tmp_path))
+    assert r.returncode == 75 and not r.stdout
+    artifact.rmdir()
+    r = run(MEASURE, "--quiet-gpu", "sh", "-c", 'test -f "$PALLADION_ARTIFACTS/gpu-quiet.refused"',
+            PALLADION_ARTIFACTS=str(tmp_path))
+    assert r.returncode == 0 and not artifact.exists()
 
 
 def test_guard_refuses_before_execution_and_preserves_output_and_errors(run):

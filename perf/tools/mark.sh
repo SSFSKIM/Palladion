@@ -20,9 +20,17 @@ if [ "$edge" = --guard ]; then
     return "$rc"
   }
   stamp before || exit 75
+  # Never rely on being able to write a refusal *after* the experiment:
+  # a full disk or interrupted process must not leave usable-looking rows.
+  marker=''
+  if [ -n "${PALLADION_ARTIFACTS:-}" ]; then
+    marker="$PALLADION_ARTIFACTS/gpu-quiet.refused"
+    (set -C; echo 'incomplete or refused GPU measurement; see gate log' > "$marker") || exit 75
+  fi
   status=0
   "$@" || status=$?
   stamp after || exit 1
+  if [ "$status" -eq 0 ] && [ -n "$marker" ]; then rm -- "$marker" || exit 1; fi
   exit "$status"
 fi
 case "$edge" in ''|--before|--after|--edge) ;; *) echo "unknown stamp mode: $edge" >&2; exit 2;; esac
@@ -41,7 +49,11 @@ else
   cpu="steal -"
 fi
 reason=''
+comm='comm'
 if [ "$(uname -s)" = Darwin ]; then
+  # Darwin ps(1): comm may come from the argument vector. ucomm is
+  # the kernel accounting name, truncated to 16 bytes on this platform.
+  comm=ucomm
   # Use shallow reads for the first four samples, and one full read
   # to record the client set at the boundary.
   metal_sample() {
@@ -68,6 +80,7 @@ if [ "$(uname -s)" = Darwin ]; then
   metal=$(metal_sample -l) || metal='? ?'
   util=${metal%% *}
   gpu="gpu $util clients ${metal#* }"
+  if [ "$util" = '?' ]; then reason="Metal utilization unreadable"; fi
   if [ "$edge" = --before ]; then
     samples="$samples$util"
     median=$(echo "$samples" | tr ',' '\n' | sort -n | sed -n 3p)
@@ -93,10 +106,11 @@ elif command -v nvidia-smi > /dev/null; then
   gpu="gpu $g apps $a"
   if [ "$a" != none ] || [ "$g" = '?' ] || [ -z "$g" ]; then
     reason="GPU in use or unreadable"
-  elif [ "$edge" = --before ]; then
+  else
     # A graphics client need not appear in the compute-process list.
-    echo "$g" | tr '+' '\n' | awk -F, 'NF != 2 || $1 !~ /^[0-9]+$/ || $1+0 > 5 {exit 1}' ||
-      reason="NVIDIA utilization missing or above 5%"
+    echo "$g" | tr '+' '\n' | awk -F, -v edge="$edge" '
+      NF != 2 || $1 !~ /^[0-9]+$/ || $1+0 > 100 || (edge == "--before" && $1+0 > 5) {exit 1}' ||
+      reason="NVIDIA utilization unreadable or busy at startup"
   fi
 else
   gpu="gpu -"
@@ -104,10 +118,10 @@ else
 fi
 # Read executable names, never arguments. The guarded command must start and
 # finish its private daemons between the two edges.
-pld=$(ps -axo pid=,comm= | awk '
+pld=$(ps -axo "pid=,$comm=" | awk '
   $1 ~ /^[0-9]+$/ {
     seen=1; pid=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); sub(/^.*\//, "")
-    if ($0 ~ /^(palladiond?|pld[-_][[:alnum:]_-]+|graph-check|graph-cost-coldcache)$/) {
+    if ($0 ~ /^(palladiond?|pld[-_][[:alnum:]_-]+|graph-check|graph-cost-[[:alnum:]_-]+)$/) {
       printf "%s%s:%s", sep, pid, $0; sep="+"
     }
   }
@@ -117,9 +131,6 @@ if [ -n "$edge" ]; then
   if [ "$pld" != none ]; then reason="Palladion processes: $pld"; fi
   if [ -n "$reason" ]; then
     echo "refused $edge: $reason" >&2
-    if [ "$edge" != --before ] && [ -n "${PALLADION_ARTIFACTS:-}" ]; then
-      echo "refused $edge: $reason" >> "$PALLADION_ARTIFACTS/gpu-quiet.refused"
-    fi
     exit 76
   fi
 fi
