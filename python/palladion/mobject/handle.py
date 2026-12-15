@@ -51,7 +51,12 @@ from palladion.core import Node
 
 from . import manim_math as mm
 from .placement import Placement
+from . import stepping as _stepping
+from .stepping import CALL
 from .style import StyleMixin
+
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
 
 
 class Mobject(Placement, StyleMixin):
@@ -103,7 +108,10 @@ class Mobject(Placement, StyleMixin):
     # -- visibility (AD3, "A branch on a value") ---------------------------------------
     @property
     def visible(self):
-        """What was authored: `True` unless set; a bool or a boolean expression."""
+        """What was authored: `True` unless set; a bool or a boolean expression. In a baked
+        call, the frame's (`stepping.CALL`)."""
+        if _IN_CALL and (call := CALL.get()) is not None:
+            return call.visible(self)
         return self.__dict__.get("_visible", True)
 
     @visible.setter
@@ -120,6 +128,8 @@ class Mobject(Placement, StyleMixin):
             base = 1.0 if value else 0.0
         else:
             raise TypeError(f"visible is a bool or a boolean expression, not {type(value).__name__}")
+        if _IN_CALL and (call := CALL.get()) is not None:  # a change of presence is not a value a bake records
+            call.refuse_edit(self, "visible")
         guard_family(self)  # a base edit: refused once the timeline has taken the family, before it changes
         if self.node is not None:
             self.node.visible = base
@@ -142,9 +152,13 @@ class Mobject(Placement, StyleMixin):
         return self.node is not None
 
     def _shift_own(self, v) -> None:
+        if _IN_CALL and (call := CALL.get()) is not None:  # reached around the placement verbs, which journal
+            call.refuse_edit(self, "the frame")
         self._frame_edit(np.identity(3), None, v)
 
     def _affine_own(self, func, L, about) -> None:
+        if _IN_CALL and (call := CALL.get()) is not None:
+            call.refuse_edit(self, "the frame")
         self._frame_edit(L, about, None)
 
     def _geometry_children(self) -> list:
@@ -154,6 +168,8 @@ class Mobject(Placement, StyleMixin):
     def _frame_edit(self, L, about, v) -> None:
         from .frame import frame_of
 
+        if _IN_CALL and (call := CALL.get()) is not None:
+            call.refuse_edit(self, "the frame")
         _guard_edit(self)
         frame_of(self).edit(L, about, v)
 
@@ -171,6 +187,11 @@ class Mobject(Placement, StyleMixin):
         members = self._submobjects  # read each time: a view's members catch up with its handle's
         view = self.__dict__.get("_members_view")
         if view is None or view._handle is not self:  # none yet, or a copy's original's
+            if _IN_CALL and (call := CALL.get()) is not None:  # a baked call's own, which nothing keeps after it
+                view = call.members.get(id(self))
+                if view is None:
+                    view = call.members[id(self)] = _Members(self, members)
+                return view
             view = self._members_view = _Members(self, members)
         return view
 
@@ -184,7 +205,9 @@ class Mobject(Placement, StyleMixin):
         """Every change of membership or order comes here: an owner's node follows it,
         and a change the owner refuses leaves the members as they were. Once the timeline
         has taken the handle, its members are the timeline's too (the hand-over settles
-        them, as the SDK's own)."""
+        them, as the SDK's own). A baked call changes no members (`stepping.CALL`)."""
+        if _IN_CALL and (call := CALL.get()) is not None:
+            call.refuse_members(self, self._submobjects, members)
         _guard_edit(self, membership=True)
         MEMBERSHIP[0] += 1  # before and after: a read in between keys on neither count
         if _EMITTING[0]:
@@ -443,9 +466,12 @@ class Mobject(Placement, StyleMixin):
     def live(self):
         """This handle read through the engine (C3 AD6): `mob.live.get_center()` is an
         expression of its evaluated state at each instant, tracks included, never a
-        number in Python. Its edits are refused."""
+        number in Python. Its edits are refused. In a stepped bake's call, refused: there the
+        object itself reads the frame's value, the call's own edits included."""
         from .animate import live
 
+        if _IN_CALL and (call := CALL.get()) is not None:
+            call.refuse_live(self)
         return live(self)
 
     @property
@@ -822,6 +848,8 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     children are its members' nodes), so a change of them alone (`membership`, as the
     caller says: a method that changes members may write a node too, as an equation's
     `add` converts the incoming node's transform) passes."""
+    if _IN_CALL and (call := CALL.get()) is not None:  # a base edit no primitive journals, in a baked call
+        call.refuse_edit(handle, "the members" if membership else f"the base ({_authored_method()})")
     if _QUIET[0]:
         return
     ro, taken = _marked(handle, "_read_only", read_only_node), _marked(handle, "_taken_by", _taken_node)
