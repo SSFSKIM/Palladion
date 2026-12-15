@@ -482,11 +482,23 @@ RunTimes run_times(const gpu::Device& device, const Instance& instance, std::uin
     out.runs.push_back(std::move(r));
   }
   // A dispatch outside every bracket is a work InstanceContext::bracket_only left out: not measured, and a unit it left
-  // out whole yields its empty pair alone (or nothing). An instance with no timestamp in any unit was instantiated
-  // without brackets, and is refused.
+  // out whole yields its empty pair alone (or nothing). That holds only where some unit of the instance holds a bracket
+  // of work (a pair, not the empty one, with a dispatch inside): an instance without one was instantiated without
+  // brackets (the empty pairs alone are controls, not instrumentation), and is refused.
   bool instrumented = false;
-  for (const Unit& v : instance.units)
-    for (const PassSite& s : v.passes) instrumented = instrumented || s.kind == PassSite::Kind::Timestamp;
+  for (const Unit& v : instance.units) {
+    std::int64_t open = -1;
+    std::size_t ordinal = 0;
+    for (std::uint32_t p = 0; p < v.passes.size() && !instrumented; ++p) {
+      if (v.passes[p].kind == PassSite::Kind::Timestamp) {
+        const bool empty_pair = v.empty_bracket >= 0 && (p == std::uint32_t(v.empty_bracket) || p == std::uint32_t(v.empty_bracket) + 1);
+        if (ordinal++ % 2 == 0) open = empty_pair ? -1 : std::int64_t(p);
+        else open = -1;
+      } else if (open >= 0 && is_dispatch(v, p)) {
+        instrumented = true;
+      }
+    }
+  }
   if (!instrumented)
     for (std::uint32_t p = 0; p < u.passes.size(); ++p)
       if (dispatch(p))

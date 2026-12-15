@@ -667,6 +667,130 @@ TEST(Calibrate, TheEnvelopeIsTheTightest) {
   EXPECT_EQ(envelope_lp({{0, 0}, {1, 2}}, {5, 1}).status, EnvelopeSolution::Status::Infeasible);
 }
 
+// The limiting row is never skipped for its small scaled pivot: c1 >= 1e9 (row 0) leaves 1e8 c0 >= 1e12 - 1e9 (row 2),
+// so c0 = 9990; skipping row 2's small entry for row 1's would step to (1e-10, 1e12), feasible but 9.9 times the
+// optimum's summed estimate.
+TEST(Calibrate, TheLimitingRowIsNeverSkippedForASmallPivot) {
+  const EnvelopeSolution c = envelope_lp({{0, 1}, {1e14, 0}, {1e8, 1}, {0, 1e7}}, {1e9, 1e4, 1e12, 1e3});
+  ASSERT_EQ(c.status, EnvelopeSolution::Status::Optimal) << c.why;
+  EXPECT_NEAR(c.terms[0], 9990.0, 1e-6);
+  EXPECT_NEAR(c.terms[1], 1e9, 1e9 * 1e-12);
+}
+
+/// An independent oracle: the least objective (the first `objective_rows` rows' summed estimate) over every vertex of
+/// {c >= 0, X c >= t}, each vertex solved on columns scaled to their largest entry with partial pivoting.
+double oracle_minimum(const std::vector<std::vector<double>>& X, const std::vector<double>& t, std::size_t objective_rows) {
+  const std::size_t n = X[0].size(), m = X.size();
+  std::vector<double> scale(n, 0.0);
+  for (const std::vector<double>& row : X)
+    for (std::size_t i = 0; i < n; ++i) scale[i] = std::max(scale[i], row[i]);
+  // Constraints a.u >= b on u = c * scale: each row with a positive target, then each bound u_i >= 0.
+  std::vector<std::vector<double>> A;
+  std::vector<double> b;
+  for (std::size_t j = 0; j < m; ++j)
+    if (t[j] > 0) {
+      std::vector<double> a(n);
+      for (std::size_t i = 0; i < n; ++i) a[i] = scale[i] > 0 ? X[j][i] / scale[i] : 0.0;
+      A.push_back(a);
+      b.push_back(t[j]);
+    }
+  for (std::size_t i = 0; i < n; ++i) {
+    std::vector<double> e(n, 0.0);
+    e[i] = 1;
+    A.push_back(e);
+    b.push_back(0);
+  }
+  double best = std::numeric_limits<double>::infinity();
+  std::vector<std::size_t> pick(n);
+  std::function<void(std::size_t, std::size_t)> choose = [&](std::size_t at, std::size_t from) {
+    if (at < n) {
+      for (std::size_t r = from; r < A.size(); ++r) pick[at] = r, choose(at + 1, r + 1);
+      return;
+    }
+    std::vector<std::vector<double>> M(n, std::vector<double>(n + 1));
+    for (std::size_t r = 0; r < n; ++r) {
+      double big = 0;
+      for (std::size_t c = 0; c < n; ++c) big = std::max(big, std::fabs(A[pick[r]][c]));
+      for (std::size_t c = 0; c < n; ++c) M[r][c] = A[pick[r]][c] / big;
+      M[r][n] = b[pick[r]] / big;
+    }
+    for (std::size_t c = 0; c < n; ++c) {
+      std::size_t piv = c;
+      for (std::size_t r = c; r < n; ++r)
+        if (std::fabs(M[r][c]) > std::fabs(M[piv][c])) piv = r;
+      if (std::fabs(M[piv][c]) < 1e-13) return;
+      std::swap(M[piv], M[c]);
+      for (std::size_t r = 0; r < n; ++r)
+        if (r != c) {
+          const double f = M[r][c] / M[c][c];
+          for (std::size_t k = c; k <= n; ++k) M[r][k] -= f * M[c][k];
+        }
+    }
+    std::vector<double> c(n);
+    for (std::size_t i = 0; i < n; ++i) {
+      const double u = M[i][n] / M[i][i];
+      if (u < 0) {
+        double umax = 0;
+        for (std::size_t k = 0; k < n; ++k) umax = std::max(umax, std::fabs(M[k][n] / M[k][k]));
+        if (u < -1e-9 * umax) return;
+      }
+      c[i] = scale[i] > 0 ? std::max(0.0, u) / scale[i] : 0.0;
+    }
+    double sum = 0;
+    for (std::size_t j = 0; j < m; ++j) {
+      double e = 0;
+      for (std::size_t i = 0; i < n; ++i) e += X[j][i] * c[i];
+      if (t[j] > 0 && e < t[j] * (1 - 1e-9)) return;
+      if (j < objective_rows) sum += e;
+    }
+    best = std::min(best, sum);
+  };
+  choose(0, 0);
+  return best;
+}
+
+// Many small programs whose entries and targets spread over 15 decades, some entries 0, in both row orders and with
+// the objective summing only the first rows: the envelope's optimum equals the oracle's.
+TEST(Calibrate, TheEnvelopeMatchesVertexEnumerationOnSpreadPrograms) {
+  std::mt19937 rng(11);
+  std::uniform_real_distribution<double> decade(0.0, 15.0), unit(1.0, 10.0), coin(0.0, 1.0);
+  std::size_t solved = 0;
+  for (int trial = 0; trial < 300; ++trial) {
+    const std::size_t n = 1 + rng() % 3, m = 2 + rng() % 7;
+    std::vector<std::vector<double>> X(m, std::vector<double>(n));
+    std::vector<double> t(m);
+    for (std::size_t j = 0; j < m; ++j) {
+      for (std::size_t i = 0; i < n; ++i) X[j][i] = coin(rng) < 0.3 ? 0.0 : std::pow(10.0, decade(rng)) * unit(rng);
+      X[j][rng() % n] = std::pow(10.0, decade(rng)) * unit(rng);  // every row reaches a column
+      t[j] = coin(rng) < 0.1 ? 0.0 : std::pow(10.0, decade(rng)) * unit(rng);
+    }
+    const std::size_t objective_rows = trial % 3 == 0 ? 1 + rng() % m : m;
+    for (const bool flip : {false, true}) {
+      std::vector<std::vector<double>> Y = X;
+      std::vector<double> u = t;
+      if (flip) {
+        std::reverse(Y.begin(), Y.begin() + std::ptrdiff_t(objective_rows));
+        std::reverse(u.begin(), u.begin() + std::ptrdiff_t(objective_rows));
+        std::reverse(Y.begin() + std::ptrdiff_t(objective_rows), Y.end());
+        std::reverse(u.begin() + std::ptrdiff_t(objective_rows), u.end());
+      }
+      const EnvelopeSolution c = envelope_lp(Y, u, objective_rows);
+      ASSERT_EQ(c.status, EnvelopeSolution::Status::Optimal) << "trial " << trial << " flip " << flip << ": " << c.why;
+      double sum = 0;
+      for (std::size_t j = 0; j < m; ++j) {
+        double e = 0;
+        for (std::size_t i = 0; i < n; ++i) e += Y[j][i] * c.terms[i];
+        EXPECT_GE(e, u[j] * (1 - 1e-9)) << "trial " << trial << " flip " << flip << " row " << j;
+        if (j < objective_rows) sum += e;
+      }
+      const double best = oracle_minimum(Y, u, objective_rows);
+      EXPECT_NEAR(sum, best, std::max(best, 1e-300) * 1e-6) << "trial " << trial << " flip " << flip << " n " << n << " m " << m;
+      ++solved;
+    }
+  }
+  EXPECT_EQ(solved, 600u);
+}
+
 // Columns of very different magnitude across rows leave a scaled pivot of 1e-12: still feasible, its optimum 1.
 TEST(Calibrate, ASmallScaledPivotIsNotReadAsInfeasible) {
   const EnvelopeSolution c = envelope_lp({{1}, {1e12}}, {1, 1});
@@ -680,6 +804,49 @@ TEST(Calibrate, ASmallScaledPivotIsNotReadAsInfeasible) {
       ASSERT_TRUE(e) << big << ": " << e.why;
       EXPECT_NEAR(e.terms[0], 1.0, 1e-9) << big;
     }
+}
+
+// ---- measure_point's metadata: the first judged execution's ----------------------------------------------------
+
+/// One synthetic execution: its unit's empty bracket (1 ns) and run "x" (1 chunk of 10 units recording one dispatch,
+/// 5 ns), declaring `declared` dispatches.
+RunExecution synthetic_execution(std::uint32_t declared) {
+  RunTimes t;
+  t.timestamps = true;
+  RunTime empty;
+  empty.empty = true;
+  empty.label = "empty bracket";
+  empty.measured_ns = 1;
+  RunTime r;
+  r.label = "x";
+  r.chunks = 1;
+  r.units = 10;
+  r.recorded = true;
+  r.chunk_dispatches = {1};
+  r.declared_dispatches = declared;
+  r.columns = {{"fixed", 1}, {"unit", 10}};
+  r.per_dispatch = {"fixed"};
+  r.chunk_columns = {{1, 10}};
+  r.measured_ns = 5;
+  t.runs = {empty, r};
+  return RunExecution{{t}, ""};
+}
+
+// A declaration that changes between judged executions while the recorded counts stay the same is refused by name; a
+// warm-up's differing declaration is discarded with the warm-up, the point taking the first judged execution's.
+TEST(Calibrate, MeasurePointTakesTheJudgedExecutionsDeclarationAndRefusesOneThatChanges) {
+  World w;
+  const PointShape shape{"x", true, RunGranularity::Node, [](const RunTime& r) { return r.label == "x"; }};
+  std::uint32_t call = 0;
+  const SweepPoint changed = measure_point(w.td->device(), [&] { return synthetic_execution(call++ == 3 ? 2 : 1); }, 10, 1, 0, shape);
+  EXPECT_NE(changed.refusal.find("its declared Cost::dispatches changes across the judged executions (1 in execution 1, 2 in "
+                                 "execution 3)"),
+            std::string::npos)
+      << changed.refusal;
+  call = 0;
+  const SweepPoint warm = measure_point(w.td->device(), [&] { return synthetic_execution(call++ == 0 ? 2 : 1); }, 10, 1, 0, shape);
+  EXPECT_EQ(warm.refusal, "");
+  EXPECT_EQ(warm.declared_dispatches, 1u) << "the first judged execution's, not the warm-up's";
 }
 
 // ---- On the trace device: the brackets measured through ----------------------------------------------------------

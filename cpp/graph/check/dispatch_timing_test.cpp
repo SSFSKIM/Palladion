@@ -633,6 +633,17 @@ TEST(RunTiming, AUnitBracketOnlyLeavesOutWholeYieldsItsEmptyPairAlone) {
   run.release();
 }
 
+// The empty pair alone (empty_bracket, but neither `timed` nor time_each_pass) is no bracket of work: the instance
+// holds none, so no unit counts as left out by bracket_only, and it is refused as unbracketed.
+TEST(RunTiming, EmptyPairsAloneAreRefusedAsNoBracket) {
+  Ran r(false, false, [](InstanceContext& c) { c.empty_bracket = true; });
+  ASSERT_TRUE(r.in.instance);
+  EXPECT_EQ(r.unit().empty_bracket, 0);
+  const RunTimes t = run_times(r.device(), *r.in.instance, r.last(), r.recording(), "empties");
+  EXPECT_NE(t.error.find("no bracket"), std::string::npos) << t.error;
+  EXPECT_TRUE(t.runs.empty());
+}
+
 // A dispatch outside every bracket (an instance with neither `timed` nor time_each_pass) is refused by name.
 TEST(RunTiming, AnUnbracketedDispatchIsRefused) {
   Ran plain(false);

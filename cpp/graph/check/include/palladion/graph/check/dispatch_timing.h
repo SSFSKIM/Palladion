@@ -239,7 +239,8 @@ std::vector<std::uint32_t> segment_commits(const Unit& u);
 /// One execution of unit `unit`, read after the wait on its last submission: each bracket, at `granularity` (Node: an
 /// instance with tuning `timed`; Pass: with InstanceContext::time_each_pass), and the unit's empty bracket where it
 /// holds one. Refused by name (`error`) where a submission exceeds kCalibrationMaxCommits, where no unit of the instance
-/// holds a timestamp (it was instantiated without brackets), or where a bracket does not hold exactly the dispatches its granularity names (a node's or a run's
+/// holds a bracket of work (a pair other than the empty one with a dispatch inside: empty pairs alone are controls, and
+/// such an instance was instantiated without brackets), or where a bracket does not hold exactly the dispatches its granularity names (a node's or a run's
 /// every dispatch; a template's every dispatch in the node), so a per-dispatch instance, or a node bracketed in part,
 /// is never read as runs. A work InstanceContext::bracket_only left unbracketed is not read, and a unit it left out
 /// whole yields its empty pair alone (or nothing). `recorded`:
