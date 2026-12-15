@@ -958,11 +958,17 @@ Replayed replay(DeviceClass cls, std::uint32_t steps, std::uint32_t k, bool band
     out.carried_own += r.slots[s].role == SlotSite::Role::Own;
   }
   EXPECT_TRUE(ordered_views(*rt.instance, p, steps, false));
-  // The retry on the trace device, on the frame it continues.
+  // The retry on the trace device, on the frame it continues, with no overflow injected: every unit must complete and
+  // fit, so the replay's bytes below are those of a replay that ran.
+  run.before = nullptr;
   std::string e2;
   const std::vector<UnitOutcome> again = run.run(*rt.instance, m->ctx, &e2);
   EXPECT_FALSE(again.empty()) << e2;
   run.release();
+  bool completed = !again.empty();
+  for (const UnitOutcome& o : again) completed = completed && !cutoff(o);
+  EXPECT_TRUE(completed) << "the replay was cut off on the trace device";
+  if (!completed) return out;
   Model model;
   model.execute(first, std::uint32_t(first.units.size() - 1), at->segment + 1);
   model.execute(*rt.instance, std::uint32_t(rt.instance->units.size() - 1));
