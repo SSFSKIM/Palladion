@@ -940,6 +940,11 @@ for a in noartifact incomplete; do
   if o="$(cfr STUB_CF=$a)"; then fail "a CalibrateFilter run with an artifact $a passed: $o"; fi
   [[ "$o" == *"the artifact calibrate-filter-points.txt is "*"no complete artifact"* ]] || fail "an artifact $a: $o"; pass
 done
+# A reused output directory: an earlier run's complete artifact is removed inside the lock before the binary starts.
+rm -rf "$sgd/out"; mkdir -p "$sgd/out"; printf 'palladion-calibration-artifact 1\nend points=0\n' > "$sgd/out/calibrate-filter-points.txt"
+if o="$("${clean[@]}" TMPDIR="$tmp" PATH="$sgd/path:$PATH" PLD_MEASURE="$tmp/measure" STUB_CF=noartifact \
+         bash "$here/run_calibrate_filter.sh" "$sgd/cbin" "$sgd/out" 2>&1)"; then fail "a stale artifact passed: $o"; fi
+[[ "$o" == *"the artifact calibrate-filter-points.txt is missing"* ]] || fail "a stale artifact: $o"; pass
 rc=0; o="$(cfr STUB_LOAD=4.00 PLD_CALIBRATE_LOAD_WAIT=0)" || rc=$?
 [[ "$rc" = 75 && "$o" == *"refused: one-minute load 4.00"* && "$o" != *"ran "* ]] || fail "calibrate-filter at a load of 4: $rc $o"; pass
 rc=0; o="$(cfr STUB_PROCS='tart run ci-macos-vm --no-graphics')" || rc=$?

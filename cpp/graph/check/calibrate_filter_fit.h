@@ -25,7 +25,8 @@ std::vector<std::pair<std::string, CostCalibration>> fit_filter_points(std::span
                                                                        std::optional<gpu::DeviceClass> device_class);
 
 /// The refit: every calibrate_filter_specs spec for the artifact's run and class, through refit_calibration (refused by
-/// name where it is not the recorded one), each printed as the sitting prints it.
+/// name where it is not the recorded one, or is recorded twice), each printed as the sitting prints it; then each
+/// recorded fit this build does not fit, refused by name. An artifact naming no class is refused whole.
 std::vector<std::pair<std::string, CostCalibration>> refit_filter_artifact(const CalibrationArtifact& a);
 
 }  // namespace palladion::graph::check

@@ -59,7 +59,8 @@ std::uint64_t calibration_spec_hash(const CalibrationSpec& spec);
 std::string calibration_spec_mismatch(const CalibrationSpec& recorded, const CalibrationSpec& rebuilt);
 
 /// Writes an artifact as its points are measured: the head at open, each point at add (flushed), the end at close. The
-/// specs must share one run id and class, which every point line carries.
+/// specs must share one run id and class, which every point line carries. A failed write is sticky: no later point is
+/// written and close leaves the artifact without its end line (incomplete, so it never reads).
 class CalibrationArtifactWriter {
  public:
   CalibrationArtifactWriter() = default;
@@ -69,12 +70,16 @@ class CalibrationArtifactWriter {
   bool open(const std::string& path, std::span<const NamedSpec> specs, std::string* error = nullptr);
   bool add(const SweepPoint& p, std::string* error = nullptr);
   bool close(std::string* error = nullptr);
+  /// Closes without the end line: the artifact is left incomplete (a sweep that missed a point).
+  void abandon();
   bool is_open() const { return f_ != nullptr; }
+  bool failed() const { return failed_; }
 
  private:
   std::FILE* f_ = nullptr;
   std::string run_id_;
   std::size_t points_ = 0;
+  bool failed_ = false;
 };
 
 /// The whole artifact, written at once (CalibrationArtifactWriter); the single-spec form names its spec "fit".
@@ -91,8 +96,9 @@ std::optional<CalibrationArtifact> parse_calibration_artifact(std::string_view t
 
 /// The refit: calibrate_cost over the artifact's points with `rebuilt`, the spec the lane's own function builds for the
 /// artifact's run id and class. Refused by name (CostCalibration::refused, Provisional, its refusal and lines saying
-/// so) where no spec is recorded under `name` or the recorded one differs from `rebuilt`. The unnamed form takes the
-/// artifact's only spec.
+/// so) where no spec is recorded under `name`, where it is recorded more than once, where the recorded one differs from
+/// `rebuilt`, or where a point marked eligible contradicts its facts (as the reader refuses it: the artifact may have
+/// been changed after it was read). The unnamed form takes the artifact's only spec.
 CostCalibration refit_calibration(const CalibrationArtifact& a, const std::string& name, const CalibrationSpec& rebuilt);
 CostCalibration refit_calibration(const CalibrationArtifact& a, const CalibrationSpec& rebuilt);
 
