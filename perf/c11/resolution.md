@@ -44,6 +44,34 @@ delivery diagnostics:
 - `20261215-042600-c12-advisor-stream-12fd49f-32200`, n4-view3d-capacity:
   `e67c872fcf9348ba0324b3d47d37e2a3d3af209ada183f728b98868dfec46b41`.
 
+## Prospective test: does pixel count predict delivery time?
+
+Before opening the 4K result for a shot, freeze the two predictions
+below. Use three independent bookings in ascending size order, each
+with its own validated revision pilot. Keep the preset name fixed with
+`--height`: the resolved key includes the size, so it need not match
+between bookings. Require the same device, driver, boot, daemon binary,
+render epoch, shot inputs, settings and two built packages. When using
+separate gate commits, check that only the size selectors differ.
+
+```sh
+# LOW, MID, HIGH are collected 720p, 1080p and 2160p directories.
+# Retain the prediction and its digest before examining HIGH.
+b size-forecast "$LOW" "$MID" > "$NEW_PREDICTION"
+b size-score "$LOW" "$MID" "$NEW_PREDICTION" "$HIGH"
+```
+
+Use the arithmetic mean of all wall intervals for a given file and
+policy, including stalls. Fit each original and edit separately. The
+area rule predicts four times 1080p. The affine rule fits fixed time
+plus time per pixel to 720p and 1080p, then predicts 2160p. Keep even
+negative estimates and flag negative slopes or intercepts. Error is
+(predicted − actual) / actual, so a positive error is an overestimate.
+The separate through-verification probe is not a fifth file timing.
+This tests transfer across sizes on one development shot. It cannot
+separate time drift from size, certify equivalent visual quality, or
+predict unseen films. Missing 4K leaves both forecasts unscored.
+
 ## Does a per-pool multiplier work on later frames?
 
 Even after calibrating the resolution change on the first window, the
