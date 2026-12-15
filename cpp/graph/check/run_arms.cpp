@@ -101,9 +101,9 @@ Run run_of(const RunChain& ch, std::string name, std::uint32_t width, std::uint3
   return r;
 }
 
-Exec runs_exec(const Exec& base, std::string* error, std::uint64_t texel_ps) {
+Exec runs_exec(const Exec& base, std::string* error, std::uint64_t texel_ps, RunCosts costs) {
   Registry reg(*(base.registry ? base.registry : world()));
-  register_runs(reg, texel_ps);
+  register_runs(reg, texel_ps, costs);
   Exec ex = base;
   ex.registry = reg.freeze();
   ex.pipelines = Pipelines::warm(*ex.registry, *base.device, base.pipelines.get(), error);
@@ -314,10 +314,50 @@ void runs_cut_arm(const Exec& ex, const Exec& heavy, const RunChain& ch, std::ui
   EXPECT_EQ(o.refusal->bound_ps, (row - 1) * 1000) << r.name;
 }
 
+Outcome reference_run(const Exec& reference, const RunChain& ch, std::uint32_t width, std::uint32_t height,
+                      const std::string& name) {
+  Run r = run_of(ch, name, width, height, {{"band_bytes", 0}});
+  r.time_each_dispatch = true;
+  std::vector<DispatchTime> times;
+  r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
+    const DispatchTimes t = dispatch_times(d, I, ui, rec, r.name);
+    EXPECT_EQ(t.error, "") << r.name;
+    times.insert(times.end(), t.dispatches.begin(), t.dispatches.end());
+  };
+  Outcome o = execute(reference, r);
+  if (!o.error.empty()) return o;
+  EXPECT_TRUE(o.runs.empty()) << r.name << ": the whole-extent oracle lowered " << o.runs.size() << " run(s)";
+  EXPECT_EQ(o.time_cuts, 0u) << r.name << ": the whole-extent oracle was cut by the time rule";
+  const gpu::Device& d = *reference.device;
+  if (!d.facts().timestamps) {
+    std::printf("%s: oracle dispatches not timed: the device reports no timestamps\n", r.name.c_str());
+    return o;
+  }
+  const bool judged = !d.validationState().on();
+  const DispatchTime* longest = nullptr;
+  for (const DispatchTime& t : times) {
+    if (!t.measured_ns) continue;
+    if (!longest || *t.measured_ns > *longest->measured_ns) longest = &t;
+    if (judged && *t.measured_ns > kDispatchNsCeiling)
+      ADD_FAILURE() << r.name << " " << t.label << ": an oracle dispatch measured " << *t.measured_ns
+                    << " ns, above dispatch_ns's ceiling of " << kDispatchNsCeiling << " ns";
+  }
+  if (longest)
+    std::printf("%s: longest oracle dispatch %s, %.3f ms of the %.0f ms ceiling (%s)\n", r.name.c_str(),
+                longest->label.c_str(), double(*longest->measured_ns) / 1e6, double(kDispatchNsCeiling) / 1e6,
+                judged ? "unvalidated: judged" : "validated: recorded, not judged");
+  else
+    ADD_FAILURE() << r.name << ": no oracle dispatch was timed";
+  return o;
+}
+
 void runs_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes) {
   std::string error;
   const Exec ex = runs_exec(base, &error);
   ASSERT_TRUE(ex.pipelines) << error;
+  // The whole-extent oracle, over the reference fixture: the same kernels, never cut (kinds.cpp, RunCosts).
+  const Exec reference = runs_exec(base, &error, 500, RunCosts::Reference);
+  ASSERT_TRUE(reference.pipelines) << error;
   // The bound on one dispatch: the same kernels whose regional stages declare a raised estimate, so the time rule
   // cuts them (runs_cut_arm), against the same oracle.
   const Exec heavy = runs_exec(base, &error, kHeavyTexelPs);
@@ -329,9 +369,8 @@ void runs_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::
       const RunChain& ch = run_chains()[ci];
       const std::string base_name = "runs." + ch.name + "." + size_name(w, h);
       const Run whole_run = run_of(ch, base_name + ".whole", w, h, {{"band_bytes", 0}});
-      const Outcome whole = execute(ex, whole_run);
+      const Outcome whole = reference_run(reference, ch, w, h, whole_run.name);
       ASSERT_EQ(whole.error, "") << whole_run.name;
-      EXPECT_TRUE(whole.runs.empty()) << whole_run.name << ": band_bytes 0 lowers no run";
       const std::vector<std::uint8_t>* oracle = only_picture(whole, whole_run);
       for (const RunConfig& cfg : run_configs(ch, w, h, si == 0 || ci == 0)) {
         const Run r = run_of(ch, base_name + "." + cfg.name, w, h, cfg.tuning);

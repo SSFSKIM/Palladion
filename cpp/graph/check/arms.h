@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "harness.h"
+#include "kinds.h"
 
 namespace palladion::graph::check {
 
@@ -66,7 +67,15 @@ Run run_of(const RunChain& ch, std::string name, std::uint32_t width, std::uint3
            std::vector<std::pair<std::string, std::uint64_t>> tuning);
 /// The world extended by register_runs, its pipelines warmed over `base`'s (null pipelines, with `error`, when they
 /// cannot be made): the runs stay out of the warmed class graph-cost salts and times, like the shutter's extension.
-Exec runs_exec(const Exec& base, std::string* error, std::uint64_t texel_ps = 500);
+/// `costs` Reference is the whole-extent oracle's fixture (kinds.h, RunCosts), for reference_run alone.
+Exec runs_exec(const Exec& base, std::string* error, std::uint64_t texel_ps = 500, RunCosts costs = RunCosts::Taps);
+/// The whole-extent oracle, graph-check's standing oracle: `ch` at `width` x `height` with band_bytes 0 over
+/// `reference` (runs_exec(..., RunCosts::Reference)), each dispatch bracketed on its own. On every class it fails unless
+/// the instance lowered no run and no time cut (no cut arm is compared with a baseline itself cut), and it prints its
+/// longest dispatch; unvalidated, it fails any dispatch above dispatch_ns's ceiling (kDispatchNsCeiling, 25 ms), and
+/// validated it records the figure only. Its picture is the oracle the banded and cut lowerings are compared with.
+Outcome reference_run(const Exec& reference, const RunChain& ch, std::uint32_t width, std::uint32_t height,
+                      const std::string& name);
 /// A banding of a chain: its tuning, the band height it forces and the bands that gives (0: the default's).
 struct RunConfig {
   std::string name;
@@ -83,7 +92,7 @@ std::vector<RunConfig> run_configs(const RunChain& ch, std::uint32_t width, std:
 /// the reaches past a band.
 std::string run_structure(const Outcome& o, const RunChain& ch, const RunConfig& cfg, std::uint32_t width,
                           std::uint32_t height);
-/// The oracle arm at each size, over runs_exec(base): every chain whole, then under each of run_configs (one-row bands
+/// The oracle arm at each size, over runs_exec(base): every chain whole (reference_run), then under each of run_configs (one-row bands
 /// at the first size, and for the first chain at every size), the structure on every device and the bytes where it
 /// runs kernels; at a size some band height cuts into exactly 64 bands, a run of 64 bands. run_structure's band height is
 /// the bytes rule clamped by the time rule (each stage's RunFigure::cut_rows), as the instance makes it.

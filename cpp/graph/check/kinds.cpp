@@ -972,7 +972,7 @@ std::uint64_t filter_taps(std::uint32_t radius) {
   return side * side + 1;
 }
 
-void register_runs(Registry& r, std::uint64_t texel_ps) {
+void register_runs(Registry& r, std::uint64_t texel_ps, RunCosts costs) {
   Reg g{r, {}};
   // Every regional pass registered here carries the placeholder's form with `texel_ps` a texel (PLACEHOLDER, not
   // measured: graph-check's time-cut arms raise it so that the time rule cuts these stages and nothing else).
@@ -1027,11 +1027,21 @@ void register_runs(Registry& r, std::uint64_t texel_ps) {
     // their one tap a pixel to the filter's filter_taps(radius) taps a pixel, over its pixels (the count "taps", worst
     // row its width's), beside the same fixed term. Fixed from the kernel's loop before any timing; an overestimate
     // where the texture cache serves the window, which case (f) prints and never fails a Provisional figure on.
-    i.exec.plan = [texel_ps](std::span<const NodeShape> s, const PlanContext&) {
+    //
+    // The reference fixture (RunCosts::Reference) declares instead the pointwise stages' one tap a pixel: NOT an
+    // estimate. It is deliberately below the kernel's time (the taps figure is the honest one), so that the time rule
+    // never cuts the whole-extent oracle, graph-check's standing oracle (below-package design, section 4.6), and the
+    // oracle runs the same kernels whole. A long single dispatch is accepted for the oracle alone: the 4K radius-4
+    // filter measured up to 18.7 ms validated on the mini (2026-12-14), under dispatch_ns's 25 ms ceiling, and
+    // reference_run (arms.h; graph-check's Runs, graph-cost's BandedAgainstWhole) asserts the oracle lowered no run and
+    // no time cut, and times each of its dispatches against that ceiling. No production implementation may copy the
+    // pattern; the fixture exists only in check's test world, so Plan::provisional_costs never meets it in a production
+    // plan. Provisional, the only tag short of Calibrated.
+    i.exec.plan = [texel_ps, costs](std::span<const NodeShape> s, const PlanContext&) {
       Fragment f = texture_pass(s[0], "filter", gpu::kPassNoAddress);
       for (PassTemplate& p : f.passes)
         if (p.cost) {
-          p.cost->counts = {{"taps", texel_ps}};
+          p.cost->counts = {{costs == RunCosts::Taps ? std::string("taps") : std::string(kTexels), texel_ps}};
           p.cost->provenance = Cost::Provenance::Provisional;
         }
       return f;

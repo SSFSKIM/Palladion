@@ -197,6 +197,26 @@ TEST_P(Trace, RunStructureTakesALastBandCutAgainByTheTimeRule) {
   EXPECT_EQ(f.rects[2].back().height, 2u) << "filter2's last band, cut again";
   EXPECT_EQ(run_structure(o, ch, cfg, 2560, 1440), "");
 }
+// The whole-extent oracle stays whole at graph-check's sizes on both classes (apple_tile under its default 8 ms
+// bound): every chain at 1440p with band_bytes 0 over the reference fixture lowers no run and no time cut, where the
+// tap-priced fixture cuts the filters on apple_tile. Structure only.
+TEST_P(Trace, TheWholeExtentOracleIsWholeAt1440p) {
+  std::string e;
+  const Exec reference = runs_exec(ex_, &e, 500, RunCosts::Reference);
+  ASSERT_TRUE(reference.pipelines) << e;
+  const Exec taps = runs_exec(ex_, &e);
+  ASSERT_TRUE(taps.pipelines) << e;
+  for (const RunChain& ch : run_chains()) {
+    const std::string name = "oracle." + ch.name + ".2560x1440";
+    const Outcome o = reference_run(reference, ch, 2560, 1440, name);
+    ASSERT_EQ(o.error, "") << ch.name;
+    EXPECT_TRUE(o.runs.empty()) << ch.name << ": " << o.runs.size() << " run(s)";
+    EXPECT_EQ(o.time_cuts, 0u) << ch.name;
+    const Outcome priced = execute(taps, run_of(ch, name + ".taps", 2560, 1440, {{"band_bytes", 0}}));
+    ASSERT_EQ(priced.error, "") << ch.name;
+    if (GetParam() == gpu::DeviceClass::AppleTile) EXPECT_GT(priced.time_cuts, 0u) << ch.name << ": the taps fixture";
+  }
+}
 // g.run.filter's estimate scales with its taps (kinds.h, filter_taps): MaxFilter reads its centre and a (2r + 1)^2
 // window, so (2r + 1)^2 + 1 taps a pixel, at the pointwise stages' 500 ps a tap, beside their fixed 10 us. Whole (no
 // bound on vulkan_core; under apple_tile's 8 ms at 200 by 150), each radius against the formula, and a pointwise

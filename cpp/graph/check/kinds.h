@@ -121,7 +121,11 @@ void register_shutter(Registry& r);
 /// Records table (g.rec.table) and its regional reader (g.run.rec). Their regional passes declare the placeholder's
 /// form at `texel_ps` a tap (500, the placeholder's, unless a time-cut arm raises it): one tap a pixel, and
 /// filter_taps(radius) for g.run.filter (Provisional).
-void register_runs(Registry& r, std::uint64_t texel_ps = 500);
+/// How register_runs prices g.run.filter (kinds.cpp states both): Taps, its filter_taps(radius) taps a pixel (the Runs
+/// arm's banded and cut lowerings, the timing arm); Reference, the whole-extent oracle's figure, deliberately below the
+/// kernel's time so the oracle is never cut (test-world only; no production implementation may copy it).
+enum class RunCosts : std::uint8_t { Taps, Reference };
+void register_runs(Registry& r, std::uint64_t texel_ps = 500, RunCosts costs = RunCosts::Taps);
 /// The placeholder estimate every g.* pass that dispatches or draws declares (kinds.cpp): 10 us a dispatch and 0.5 ns a
 /// texel of the work's raster.
 Cost placeholder_cost();

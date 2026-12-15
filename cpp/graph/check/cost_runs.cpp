@@ -1,7 +1,7 @@
 // L8's timed arms (GraphCostRuns.*, PALLADION_GRAPH_COST=1, without validation, like GraphCost.*): each of the oracle
-// arm's chains (arms.h, runs) lowered whole (band_bytes 0) and under each of band_bytes' registered sweep values and
-// its default, through the harness as N4 will run a frame, the lowerings alternating kRounds times; per lowering, the
-// medians and the schedule's figures, one line each:
+// arm's chains (arms.h, runs) lowered whole (band_bytes 0, over the reference fixture: reference_run) and under each
+// of band_bytes' registered sweep values and its default, through the harness as N4 will run a frame, the lowerings
+// alternating kRounds times; per lowering, the medians and the schedule's figures, one line each:
 //   GPU          GPU time: each submitted segment's measured interval, summed over every unit (DeviceOptions::
 //                submissionTiming; a segment without one fails the case by name); for the published chain also the
 //                elapsed span, first segment's start to last one's end, which takes in the runner's work between units
@@ -75,19 +75,29 @@ TEST_P(GraphCostRuns, BandedAgainstWhole) {
     ASSERT_TRUE(base) << e;
     const Exec ex = runs_exec(*base, &e);
     ASSERT_TRUE(ex.pipelines) << e;
+    // The whole lowering over the reference fixture: the same kernels, never cut (kinds.cpp, RunCosts), so no lowering
+    // is compared with a baseline that was itself cut.
+    const Exec reference = runs_exec(*base, &e, 500, RunCosts::Reference);
+    ASSERT_TRUE(reference.pipelines) << e;
     std::vector<std::uint64_t> sweep;
     for (const TuningField* f : world()->tuning_fields())
       if (f->name == "band_bytes") sweep = f->sweep;
     ASSERT_FALSE(sweep.empty()) << "band_bytes has no sweep";
     for (const RunChain& ch : run_chains()) {
+      // The oracle once with each dispatch bracketed: whole, and (unvalidated) no dispatch above the 25 ms ceiling.
+      const Outcome checked = reference_run(reference, ch, w, h, "cost.runs." + ch.name + ".whole.checked");
+      ASSERT_EQ(checked.error, "") << ch.name;
       std::vector<Lowering> ls{{"whole", {{"band_bytes", 0}}, {}, {}, {}}, {"default", {}, {}, {}, {}}};
       for (std::uint64_t v : sweep)
         if (v) ls.push_back({"band_bytes=" + std::to_string(v), {{"band_bytes", v}}, {}, {}, {}});
       for (std::uint32_t round = 0; round < kRounds; ++round)
         for (Lowering& l : ls) {
           const check::Run r = run_of(ch, "cost.runs." + ch.name + "." + l.name, w, h, l.tuning);
-          Outcome out = execute(ex, r);
+          Outcome out = execute(&l == &ls[0] ? reference : ex, r);
           ASSERT_EQ(out.error, "") << r.name;
+          if (&l == &ls[0]) {
+            EXPECT_TRUE(out.runs.empty() && !out.time_cuts) << r.name << ": the whole lowering was cut";
+          }
           ASSERT_GT(out.segments_run, 0u) << r.name;
           ASSERT_EQ(out.segments_timed, out.segments_run)
               << r.name << ": " << out.segments_run - out.segments_timed << " submitted segment(s) without a GPU interval";
