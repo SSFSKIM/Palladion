@@ -86,8 +86,9 @@
 //     regional work the time rule cuts is a run of one node (RunSite::kAlone), whatever `band_bytes` is.
 // The bound on one dispatch (exec.h, Cost and CutAxis; tuning `dispatch_ns`). When a work is sized, each pass's
 //     estimate is made from its counts; a pass on an axis of its own is cut into the fewest chunks whose estimates stay
-//     within the bound, at multiples of its finest chunk, each one dispatch handed its range (PassSite::chunk), a later
-//     chunk's Write kept as a ReadWrite. On apple_tile a compute dispatch above the bound at its finest cut is refused
+//     within the bound, at multiples of its finest chunk, each one record call of at most Cost::dispatches dispatches
+//     (estimated together) handed its range (PassSite::chunk), a later chunk's Write kept as a ReadWrite. On apple_tile
+//     a compute dispatch above the bound at its finest cut is refused
 //     by name (Refusal::Kind::DispatchBound: cured only by a cut axis or another preset, never by a retry; the loop
 //     fails the position by name and stops the job); a render pass, or anything on another class, is reported
 //     (Instance::reports). Every pass carries its estimate (PassSite::estimate_ps), which graph-check compares with its
@@ -277,6 +278,10 @@ struct InstanceContext {
   /// node, which it supersedes; `timed` still sets the order. Off by default; it is not tuning and enters no key and no
   /// plan, so no production path pays for it.
   bool time_each_dispatch = false;
+  /// Test-only: the over-count check. `record` counts the dispatches each record call of a pass with a Cost makes and
+  /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches). Off by
+  /// default; it enters no key and no plan, and production counts nothing.
+  bool count_dispatches = false;
 };
 
 /// How one pass template of a work is cut under dispatch_ns (Cost, CutAxis): the extent of its axis (rows of the
@@ -288,8 +293,10 @@ struct PassCut {
   std::uint64_t most = 1;   // the most units one chunk may hold within the bound (the extent where nothing bounds it)
   bool estimated = false;   // the template declares a Cost
   bool over = false;        // above the bound at its finest chunk (refused for a compute pass on apple_tile)
-  /// Its estimate: fixed, unit, and per count (coefficient, total, per unit), in picoseconds (Cost).
+  /// Its estimate: fixed, unit, and per count (coefficient, total, per unit), in picoseconds (Cost), the fixed term
+  /// once for each of the `dispatches` dispatches a chunk's record call makes (Cost::dispatches).
   std::uint64_t fixed_ps = 0, unit_ps = 0;
+  std::uint32_t dispatches = 1;
   std::vector<std::array<std::uint64_t, 3>> terms;
   /// The estimate of a chunk of `units` units of its axis, in picoseconds (saturating).
   std::uint64_t at(std::uint64_t units) const;

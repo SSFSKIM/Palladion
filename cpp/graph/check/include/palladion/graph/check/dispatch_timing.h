@@ -9,6 +9,8 @@
 //    submission, with the device it ran on, its recording and a name the lines start with.
 //  - `keep` chooses the dispatches by their PassSite (its work, an index into Instance::works, and its template); none
 //    keeps every dispatch.
+//  - A "dispatch" here is a graph pass: one record call, which may make up to its Cost::dispatches dispatches. Its
+//    bracket spans them all and its estimate is their sum (exec.h, Cost), so the two are compared as they are.
 //  - Each kept dispatch gets one line: its estimate over its measured interval. The rule fails only on an underestimate
 //    (measured above the estimate); a high estimate and a dispatch with no estimate are lines and never failures.
 //  - A bracketed dispatch whose stamps the device did not answer (Vulkan answers 64 stamps a list) counts in
