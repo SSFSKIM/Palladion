@@ -11,6 +11,7 @@
 
 #include "palladion/gpu/trace.h"
 #include "pressure_graph.h"
+#include "forecast.h"
 #include "scratch.h"
 #include "store.h"
 #include "palladion/graph/forms.h"
@@ -507,6 +508,34 @@ TEST(View3dRecord, VulkanReportsButRunsTheSmallestIndivisibleTailPage) {
       return r.find("tail") != std::string::npos;
     }));
   });
+}
+
+TEST(CapacityForecast, AcceptedFrameCoversTheLagWithoutLendingBetweenQueues) {
+  using loop::forecast_records;
+  // Metal W-3d 317 -> 321 at lag four (5dcb597e2). At 320 the
+  // 128-class rises from 148 to 510. At 4K it was absent at 317.
+  EXPECT_EQ(forecast_records(195664, 0, 4, UINT32_MAX), 207893u);
+  EXPECT_EQ(forecast_records(13244, 0, 4, 57600), 14072u);
+  EXPECT_EQ(forecast_records(7798, 0, 4, 57600, 4897), 9748u);
+  EXPECT_EQ(forecast_records(148, 0, 4, 57600, 693), 693u);
+  EXPECT_EQ(forecast_records(536800, 0, 4, 8294400, 4897), 671000u);
+  EXPECT_EQ(forecast_records(0, 9, 4, 8294400, 693), 0u);
+  // Small rise, slope-dominated rise and a discontinuity; no
+  // extrapolation from a falling or missing observation.
+  EXPECT_EQ(forecast_records(1600, 1599, 4, 5000), 1700u);
+  EXPECT_EQ(forecast_records(1600, 1550, 4, 5000), 2000u);
+  EXPECT_EQ(forecast_records(1600, 1, 4, 5000), 3200u);
+  EXPECT_EQ(forecast_records(1600, 1601, 4, 5000), 1700u);
+}
+
+TEST(CapacityForecast, InvalidOrUnrepresentableHintsNeverOverrideRealDemand) {
+  using loop::forecast_records;
+  EXPECT_EQ(forecast_records(17, 16, 0, 100), 0u);
+  EXPECT_EQ(forecast_records(17, 16, 1, 16), 0u);
+  EXPECT_EQ(forecast_records(17, 16, 1, 17), 17u);
+  EXPECT_EQ(forecast_records(17, 16, 1, 18, 693), 18u);
+  EXPECT_EQ(forecast_records(100, 99, UINT64_MAX / 2 + 1, 5000), 5000u);
+  EXPECT_EQ(forecast_records(UINT64_MAX - 1, 1, UINT64_MAX, UINT64_MAX, 1), UINT64_MAX);
 }
 
 TEST(View3dRecord, RequestSlopeKeepsTheWholeViewAndTheSameTicketBudget) {
