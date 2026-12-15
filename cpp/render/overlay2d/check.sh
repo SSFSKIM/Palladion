@@ -245,11 +245,11 @@ for executor in ${executors//,/ }; do
   battery "$(unvalidated_bin "$executor")" "$executor" "$timed" "$identity" PLD_OVERLAY2D_FRAMES=$timed_frames \
     PALLADION_GPU_NO_VALIDATION=1 ${reference[@]+"${reference[@]}"} || { rc=1; continue; }
   if [[ $harness == sweep ]]; then
-    # The row: the timed run's lines, fitted as an upper envelope with its headroom, named by job, date, executor and
-    # head (the synced commit where the gate records one).
+    # The log's check, never a row: per-dispatch brackets carry the stamping, so a row is fitted on N3's stamp-free
+    # runs (calibrate_cost), not here. --diagnostic checks the log whole and prints no row.
     head=$(cat .pld-sync-commit 2>/dev/null || git rev-parse HEAD 2>/dev/null || echo unknown)
     [[ $head =~ ^[0-9a-f]{40}$ ]] || head="unknown (a worktree's files, no commit)"
-    python3 cpp/render/overlay2d/tests/sweep_fit.py --job n4-2d-sweep --head "$head" \
+    python3 cpp/render/overlay2d/tests/sweep_fit.py --diagnostic --job n4-2d-sweep --head "$head" \
       "$out/n4-2d-$executor-$timed.log" | tee "$out/n4-2d-sweep-fit.txt" || rc=1
   fi
 done

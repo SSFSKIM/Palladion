@@ -15,7 +15,7 @@
 // two dispatches as production's), with dispatch_ns = k in the case's preset, gives chunks of k groups; k runs from the
 // least the device's timestamps answer for the frame (each dispatch is bracketed on its own) by fours to the whole, and
 // stops before a k whose largest chunk would pass 6 ms (kChunkCapPs; decided in the first timed pass, kept in the
-// rest).
+// rest; a k measured past it in any pass is dropped from every pass before the lines print).
 // Each point (pattern, n, size, width, k) is run 1 + 7 times per pass (the warm-up discarded, as the judge takes it),
 // over PLD_OVERLAY2D_SWEEP_PASSES passes (2), and every chunk of every pass prints one line: its own counts per list
 // (from the section's strips for its group range [begin, end)), the dispatches it records, its fixture estimate, its
@@ -30,6 +30,8 @@
 // 1 + 7 times, the resolve's chunks judged by N3's rule over the runs.
 // - Validated: each frame once, validated.
 // - Timed: unvalidated; every frame's runs handed to the judge.
+#include <tuple>
+
 #include "check_corpus.h"
 #include "finest.h"
 #include "palladion/graph/check/dispatch_timing.h"
@@ -127,8 +129,7 @@ std::vector<Cuts> crossing_cuts(std::uint32_t n) {
 struct Chunk {
   std::uint32_t pass = 0, step = 0;
   graph::Chunk chunk;
-  ListWork simple, complex;  // worst_*: the heaviest group's, per list
-  ListWork simple_tile, complex_tile;  // worst_*: the heaviest tile's (a thread's depth below width 64), per list
+  ListWork simple, complex;  // worst_*: the heaviest group's, tile's and thread's, per list
   std::uint32_t dispatches = 0;
   std::optional<std::uint64_t> estimate_ps;
 };
@@ -177,7 +178,6 @@ Run run_once(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot> reg,
     c.chunk = s.chunk;
     for (const ListRange& lr : chunk_ranges(sec->work, s.chunk.begin, s.chunk.end)) {
       (lr.complex ? c.complex : c.simple) = range_work(sec->strips, lr, sec->work.tiles_per_group);
-      (lr.complex ? c.complex_tile : c.simple_tile) = range_work(sec->strips, lr, 1);  // one tile a "group"
       ++c.dispatches;
     }
     if (s.estimated) c.estimate_ps = s.estimate_ps;
@@ -300,6 +300,14 @@ void sweep(bool timed) {
   // every pass runs the same points.
   const std::vector<Point> all = sweep_points();
   std::vector<std::uint64_t> k_limit(all.size(), ~std::uint64_t(0));
+  // The timed lines are held to the end: a k whose chunk passes the cap in any pass is dropped from every pass, so no
+  // fitted point holds a chunk timed above 6 ms and every pass keeps the same points.
+  struct Held {
+    std::vector<std::string> lines;
+    std::uint64_t mixed = 0;  // its chunks across the lists' boundary
+  };
+  std::map<std::tuple<std::uint32_t, std::size_t, std::uint64_t>, Held> held;  // (pass, point, k)
+  std::set<std::pair<std::size_t, std::uint64_t>> breached;                    // (point, k)
   for (std::uint32_t pass = 0; pass < passes; ++pass)
     for (std::size_t pi = 0; pi < all.size(); ++pi) {
       const Point& pt = all[pi];
@@ -321,6 +329,7 @@ void sweep(bool timed) {
           break;
         }
         std::vector<Run> done;
+        std::uint64_t mixed_here = 0;
         for (std::uint32_t i = 0; i < runs; ++i) {
           Run r = run_once(*d, reg, warmed, desc, kNoResources, 1, pt.width, pt.height, pt.wide_w,
                            {{"dispatch_ns", k * kSweepUnitPs / 1000}}, stamp_limit, name);
@@ -347,13 +356,14 @@ void sweep(bool timed) {
             simple += ch.simple.groups;
             complex += ch.complex.groups;
             // A bracket over both lists' dispatches (node.cpp records a chunk across the boundary so), measured.
-            if (ch.simple.groups && ch.complex.groups) ++mixed_brackets;
+            if (ch.simple.groups && ch.complex.groups) ++mixed_here;
           }
           if (pt.pattern == "mixed") ASSERT_TRUE(simple && complex) << name << ": not both lists";
           if (pt.pattern == "crossing") ASSERT_GT(complex, 0u) << name << ": no complex tile";
         }
         if (!timed) {
           ++points;
+          mixed_brackets += mixed_here;
           continue;
         }
         // Per chunk: its samples over the runs after the warm-up, matched by its pass in the unit (one instance's
@@ -388,6 +398,7 @@ void sweep(bool timed) {
                       "\"complex_worst_group_commands\": %llu, \"complex_worst_group_data_words\": %llu, "
                       "\"simple_worst_tile_commands\": %llu, \"simple_worst_tile_data_words\": %llu, "
                       "\"complex_worst_tile_commands\": %llu, \"complex_worst_tile_data_words\": %llu, "
+                      "\"simple_worst_thread_data_words\": %llu, \"complex_worst_thread_data_words\": %llu, "
                       "\"dispatches\": %u, \"estimate_ps\": %llu, \"warmup_ns\": %s, \"samples_ns\": [%s], "
                       "\"median_ps\": %s}\n",
                       pass, cls, tk::executor().c_str(), validation.on() ? "on" : "off",
@@ -399,33 +410,43 @@ void sweep(bool timed) {
                       (unsigned long long)ch.complex.commands, (unsigned long long)ch.complex.data_words,
                       (unsigned long long)ch.simple.worst_commands, (unsigned long long)ch.simple.worst_data_words,
                       (unsigned long long)ch.complex.worst_commands, (unsigned long long)ch.complex.worst_data_words,
-                      (unsigned long long)ch.simple_tile.worst_commands,
-                      (unsigned long long)ch.simple_tile.worst_data_words,
-                      (unsigned long long)ch.complex_tile.worst_commands,
-                      (unsigned long long)ch.complex_tile.worst_data_words,
+                      (unsigned long long)ch.simple.worst_tile_commands,
+                      (unsigned long long)ch.simple.worst_tile_data_words,
+                      (unsigned long long)ch.complex.worst_tile_commands,
+                      (unsigned long long)ch.complex.worst_tile_data_words,
+                      (unsigned long long)ch.simple.worst_thread_data_words,
+                      (unsigned long long)ch.complex.worst_thread_data_words,
                       ch.dispatches, (unsigned long long)ch.estimate_ps.value_or(0),
                       warm ? std::to_string(*warm).c_str() : "null", list.c_str(),
                       samples.size() == kRepeats ? std::to_string(median_ps(samples)).c_str() : "null");
           lines.push_back(line);
         }
-        if (pass == 0 && max_ps > kChunkCapPs) {
-          // Over the cap although predicted under it (or the point's first k): its lines are dropped, and no later
-          // pass runs it.
-          k_limit[pi] = k - 1;
-          std::printf("{\"sweep\": \"over_cap\", \"pattern\": \"%s\", \"n\": %u, \"size\": \"%ux%u\", "
-                      "\"width\": %d, \"k\": %llu, \"max_median_ps\": %llu}\n", pt.pattern.c_str(), pt.n, pt.width,
-                      pt.height, pt.wide_w, (unsigned long long)k, (unsigned long long)max_ps);
+        if (max_ps > kChunkCapPs) {
+          // Over the cap although predicted under it (the point's first k, or a later pass's spread): dropped from
+          // every pass; in the first, no larger k of the point runs.
+          breached.insert({pi, k});
+          std::printf("{\"sweep\": \"over_cap\", \"pass\": %u, \"pattern\": \"%s\", \"n\": %u, \"size\": "
+                      "\"%ux%u\", \"width\": %d, \"k\": %llu, \"max_median_ps\": %llu}\n", pass, pt.pattern.c_str(),
+                      pt.n, pt.width, pt.height, pt.wide_w, (unsigned long long)k, (unsigned long long)max_ps);
           std::fflush(stdout);
-          break;
+          if (pass == 0) {
+            k_limit[pi] = k - 1;
+            break;
+          }
+          continue;
         }
-        for (const std::string& l : lines) std::fputs(l.c_str(), stdout);
-        chunks_printed += lines.size();
-        ++points;
+        held[{pass, pi, k}] = Held{std::move(lines), mixed_here};
         prev_max_ps = max_ps;
         prev_groups = max_groups;
-        std::fflush(stdout);
       }
     }
+  for (const auto& [at, h] : held) {
+    if (breached.count({std::get<1>(at), std::get<2>(at)})) continue;
+    for (const std::string& l : h.lines) std::fputs(l.c_str(), stdout);
+    chunks_printed += h.lines.size();
+    mixed_brackets += h.mixed;
+    ++points;
+  }
   // The summary closes a whole sweep (sweep_fit.py refuses a log without it): printed only when every point ran.
   ASSERT_GT(mixed_brackets, 0u) << "no measured chunk across the lists' boundary";
   std::printf("{\"sweep\": \"%s\", \"class\": \"%s\", \"executor\": \"%s\", \"validation\": \"%s\", "
@@ -507,6 +528,7 @@ void judge(bool timed) {
                       "\"answered\": %zu}\n", e.name.c_str(), i, r.stamps, stamp_limit);
           break;
         }
+        ASSERT_TRUE(r.times.error.empty()) << name << ": " << r.times.error;
         EXPECT_EQ(r.times.unanswered, 0u) << name << ": the device did not answer " << r.times.unanswered
                                           << " brackets; lower the dispatch count";
         executions.push_back(std::move(r.times.dispatches));

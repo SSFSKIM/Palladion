@@ -15,19 +15,33 @@ std::uint64_t sat_mul(std::uint64_t a, std::uint64_t b) { return b && a > kMost 
 
 struct TileWork {
   std::uint64_t commands = 0, data_words = 0;
+  std::uint64_t thread_words = 0;  // the most words one of its threads reads (its busiest column's)
 };
 
+/// A tile's work, in one pass over its commands: a covered thread reads 2 words for each MASK or ALPHA command over
+/// its column (cover(): the pixel's mask, or the column's coverage and point bits), so its busiest column's reads are
+/// twice the most non-FILL commands over any one column, from a difference array over the tile's 64 columns.
 TileWork tile_work(const tier0::StripBuffer& s, std::uint32_t tile) {
   TileWork w;
   const std::uint32_t start = s.tiles[std::size_t(tile) * tier0::kTileWords];
   const std::uint32_t count = s.tiles[std::size_t(tile) * tier0::kTileWords + 1];
   w.commands = count;
+  std::int32_t edge[65] = {};
+  bool read = false;
   for (std::uint32_t k = 0; k < count; ++k) {
     const std::uint32_t w0 = s.commands[2 * (std::size_t(start) + k)];
     const std::uint32_t op = w0 & 15u, x0 = (w0 >> 4) & 63u, x1 = (w0 >> 10) & 63u;
-    const std::uint64_t cols = x1 >= x0 ? x1 - x0 + 1 : 0;
-    if (op == tier0::kOpMask) w.data_words = sat_add(w.data_words, sat_mul(cols, tier0::kTileRows * 2));
-    else if (op == tier0::kOpAlpha) w.data_words = sat_add(w.data_words, sat_mul(cols, 2));
+    if (x1 < x0 || (op != tier0::kOpMask && op != tier0::kOpAlpha)) continue;
+    const std::uint64_t cols = x1 - x0 + 1;
+    w.data_words = sat_add(w.data_words, sat_mul(cols, op == tier0::kOpMask ? tier0::kTileRows * 2 : 2));
+    ++edge[x0];
+    --edge[x1 + 1];
+    read = true;
+  }
+  if (read) {
+    std::int64_t over = 0, most = 0;
+    for (int c = 0; c < 64; ++c) most = std::max(most, over += edge[c]);
+    w.thread_words = std::uint64_t(most) * 2;
   }
   return w;
 }
@@ -44,6 +58,9 @@ ListWork list_work(const tier0::StripBuffer& s, std::span<const std::uint32_t> l
       const TileWork w = tile_work(s, list[k]);
       group.commands = sat_add(group.commands, w.commands);
       group.data_words = sat_add(group.data_words, w.data_words);
+      l.worst_tile_commands = std::max(l.worst_tile_commands, w.commands);
+      l.worst_tile_data_words = std::max(l.worst_tile_data_words, w.data_words);
+      l.worst_thread_data_words = std::max(l.worst_thread_data_words, w.thread_words);
     }
     l.commands = sat_add(l.commands, group.commands);
     l.data_words = sat_add(l.data_words, group.data_words);
@@ -60,12 +77,8 @@ Work work_of(const tier0::StripBuffer& s) {
   w.tiles_per_group = std::uint32_t(std::max(1, 64 / std::max(1, s.wide_w)));
   w.simple = list_work(s, s.simple, w.tiles_per_group);
   w.complex = list_work(s, s.complex, w.tiles_per_group);
-  for (const std::vector<std::uint32_t>* list : {&s.simple, &s.complex})
-    for (std::uint32_t tile : *list) {
-      const TileWork t = tile_work(s, tile);
-      w.thread_commands = std::max(w.thread_commands, t.commands);
-      w.thread_data_words = std::max(w.thread_data_words, sat_mul(t.data_words, w.tiles_per_group));
-    }
+  w.thread_commands = std::max(w.simple.worst_tile_commands, w.complex.worst_tile_commands);
+  w.thread_data_words = std::max(w.simple.worst_thread_data_words, w.complex.worst_thread_data_words);
   return w;
 }
 
@@ -136,26 +149,29 @@ std::span<const CostRow> cost_rows() {
   // render, readback and comparison included, not GPU time (the perf record's whole 1080p frame is 0.66 ms of GPU
   // time). No timed figure and no mixed-frame run reads them; they are a safe ceiling, and they cut a 4K W-math frame
   // into about 10,800 chunks until the sweep (n4-2d-sweep) replaces them.
-  // The depth terms (kDepthThreadCommands, kDepthThreadDataWords: the deepest thread's commands and the data words it
-  // reads), because a dispatch costs at least its deepest thread whatever its group count. PROVISIONAL, from the
-  // single-group chunks (k = 1, 160x90) of the mini's unvalidated Metal sweep, run
-  // 20261215-035603-c12-n4-2d-mini-74e708e-64775 at 74e708ec8, their exact depths recounted by pld-overlay2d-strips
-  // --sweep-depth (none of the 17,798 lines refused), each depth class at the median of its chunks' medians. The base
-  // is width 8's empty group, dot at 21.7 us (width 64's reads 9.1). Solid n32 reads 20.5 / 25.0 us at width 64 / 8
-  // (32 commands deep), stripes n32 74.9 / 71.6 us (32 commands, 16,384 data words as counted at either width); the
-  // classes that bind are crossing n8 at width 8, 101.2 us at 8 commands and 4,096 words (the fragment split and merge
-  // path reads its words dearer than stripes do), and mixed n8 at width 8, 26.8 us at 8 commands and no word. The
-  // least rates on the 21.7 us base that bound every class are 0.642 us a command and 18.2 ns a data word, rounded up
-  // to 0.7 us and 20 ns. That run's brackets each carry about 6 us of stamping and some read 100-200 us at fixed stamp
-  // positions (1,053 of them, dispatch indices 6 and 13 mod 20; N3's to explain), so the figures err high:
-  // provisional until N3's stamp-free calibration. The depth counts are per dispatch (Count::per_dispatch): the bound
-  // holds one dispatch with one depth, and totals charge it once a declared dispatch, as the fixed term.
+  // The depth terms (kDepthThreadCommands, kDepthThreadDataWords: the heaviest tile's commands, which a thread's loop
+  // runs, and the most words one thread reads, 2 a MASK or ALPHA command over its column), because a dispatch costs at
+  // least its deepest thread whatever its group count. PROVISIONAL, from the single-group chunks (k = 1, 160x90) of
+  // the mini's unvalidated Metal sweep, run 20261215-035603-c12-n4-2d-mini-74e708e-64775 at 74e708ec8, their exact
+  // depths recounted by pld-overlay2d-strips --sweep-depth (none of the 17,798 lines refused; the log holds totals,
+  // so they agree in totals, not checked tile by tile), each depth class at the median of its chunks' medians. The
+  // base is width 8's empty group, dot at 21.7 us (width 64's reads 9.1). Solid n32 reads 20.5 / 25.0 us at width
+  // 64 / 8 (32 commands deep, no word), stripes n32 74.9 / 71.6 us (32 commands, 64 words a thread); the classes that
+  // bind are crossing n8 at width 8, 101.2 us at 8 commands and 16 words a thread (the fragment split and merge path
+  // reads its words dearer than stripes do), and mixed n8 at width 8, 26.8 us at 8 commands and none. The least rates
+  // on the 21.7 us base that bound every class are 0.642 us a command and 4.65 us a thread's word, rounded up to
+  // 0.7 us and 5 us. That run's brackets each carry about 6 us of stamping, and single chunks read above these
+  // figures where the stamps fall: 520 of its 2,794 single-group chunk medians, 202 of them in the 100-200 us band at
+  // fixed stamp positions (dispatch indices 6 and 13 mod 20; N3's to explain) and the rest 1.0-2.9 times over, at
+  // chunk positions 5 and 9 mod 20 most. They are bracket artefacts for N3's stamp-free sitting to settle; the row
+  // is provisional until it. The depth counts are per dispatch (Count::per_dispatch): the bound holds one dispatch
+  // with one depth, and totals charge it once a declared dispatch, as the fixed term.
   static const graph::Cost apple{100'000'000,
                                  5'000'000,
                                  {{kCommands, 47'000'000},
                                   {kDataWords, 1'700'000},
                                   {kDepthThreadCommands, 700'000},
-                                  {kDepthThreadDataWords, 20'000}},
+                                  {kDepthThreadDataWords, 5'000'000}},
                                  2,
                                  graph::Cost::Provenance::Provisional};
   // vulkan_core holds no bound by default; a preset that sets dispatch_ns there takes a fixture's row in tests.

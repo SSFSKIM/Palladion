@@ -138,32 +138,33 @@ TEST(Overlay2dCost, TheHeaviestGroupBoundsEveryGroup) {
       EXPECT_LE(lw.worst_data_words, lw.data_words);
     }
     EXPECT_GT(work.complex.worst_data_words, 0u) << "masks in the complex tiles";
-    // The deepest thread: the heaviest tile's commands, and its data words scaled to a 64-wide tile.
+    // The deepest thread: the heaviest tile's commands, and the most words one thread reads, 2 a MASK or ALPHA
+    // command over its column, so at most twice its tile's commands and at most its tile's words.
     std::uint64_t cmds = 0;
     for (const std::vector<std::uint32_t>* l : {&s.simple, &s.complex})
       for (std::uint32_t t : *l) cmds = std::max<std::uint64_t>(cmds, s.tiles[std::size_t(t) * tier0::kTileWords + 1]);
     EXPECT_EQ(work.thread_commands, cmds);
-    EXPECT_GE(work.thread_data_words, std::max(work.simple.worst_data_words, work.complex.worst_data_words))
-        << "a group's words are at most its tiles times the heaviest tile's";
+    EXPECT_GT(work.thread_data_words, 0u);
+    EXPECT_LE(work.thread_data_words, 2 * work.thread_commands);
+    EXPECT_LE(work.thread_data_words,
+              std::max(work.simple.worst_tile_data_words, work.complex.worst_tile_data_words));
   }
 }
 
-// The per-thread depth reads the same at every width on a uniform section: n layers of half-pixel stripes on every
-// pixel row (each pixel reads 2 mask words a layer) count the heaviest tile's 32 x 4 x 2 x n words at width 8 and
-// 256 x 2 x n at width 64, equal once scaled to a 64-wide tile; the commands, n a tile, likewise.
-TEST(Overlay2dCost, TheDeepestThreadsCountsAreEqualAtEveryWidthOnAUniformSection) {
-  constexpr std::uint32_t kW = 320, kH = 180, kLayers = 8;
-  const float fw = 8.f, fh = 4.5f, px = fh / float(kH);
+/// n layers of half-pixel stripes on every pixel row of a 320 x 180 frame, over columns [x0, x1) only.
+Work striped(std::uint32_t layers, int wide_w, float x0 = -4.f, float x1 = 4.f) {
+  constexpr std::uint32_t kW = 320, kH = 180;
+  const float fh = 4.5f, px = fh / float(kH);
   std::vector<std::uint8_t> verbs;
   std::vector<scene::Vec2> points;
   for (std::uint32_t r = 0; r < kH; ++r) {
     const float top = fh / 2 - float(r) * px, bottom = top - 0.5f * px;
     verbs.insert(verbs.end(), {M, L, L, L, Z});
-    points.insert(points.end(), {{-fw, bottom}, {fw, bottom}, {fw, top}, {-fw, top}});
+    points.insert(points.end(), {{x0, bottom}, {x1, bottom}, {x1, top}, {x0, top}});
   }
   const auto stripes = scene::make_path32(verbs, points);
   std::vector<Draw2> draws;
-  for (std::uint32_t i = 0; i < kLayers; ++i)
+  for (std::uint32_t i = 0; i < layers; ++i)
     draws.push_back(fill(stripes, {1, 0, 0, 1, 0, 0}, {0.8f, 0.4f, 0.2f, 0.3f}, 1, 10 + i));
   PathStore res;
   scene::DescriptionBuilder b;
@@ -176,19 +177,37 @@ TEST(Overlay2dCost, TheDeepestThreadsCountsAreEqualAtEveryWidthOnAUniformSection
                tier0::kFlattenTolerance, list);
   tier0::ThreadPool pool(1);
   tier0::StripBuilder builder(pool);
-  std::vector<Work> works;
+  tier0::Config cfg;
+  cfg.wide_w = wide_w;
+  tier0::StripBuffer s;
+  builder.build(list.list, cfg, s);
+  return work_of(s);
+}
+
+// The per-thread depth reads the same at every width on a uniform section: each pixel under n layers of half-pixel
+// stripes reads 2 mask words a layer, whatever its tile's width; the commands, n a tile, likewise.
+TEST(Overlay2dCost, TheDeepestThreadsCountsAreEqualAtEveryWidthOnAUniformSection) {
+  constexpr std::uint32_t kLayers = 8;
   for (int w : {8, 16, 32, 64}) {
-    tier0::Config cfg;
-    cfg.wide_w = w;
-    tier0::StripBuffer s;
-    builder.build(list.list, cfg, s);
-    works.push_back(work_of(s));
+    SCOPED_TRACE("width " + std::to_string(w));
+    const Work work = striped(kLayers, w);
+    EXPECT_EQ(work.thread_commands, kLayers) << "a layer's command in every tile";
+    EXPECT_EQ(work.thread_data_words, 2u * kLayers) << "2 mask words a pixel a layer";
   }
-  for (const Work& w : works) {
-    EXPECT_EQ(w.thread_commands, kLayers) << "a layer's command in every tile";
-    EXPECT_EQ(w.thread_data_words, 64u * 4 * 2 * kLayers) << "2 mask words a pixel a layer, over a 64 x 4 tile";
-    EXPECT_EQ(w.thread_data_words, works.back().thread_data_words);
-  }
+}
+
+// A mask over 4 columns of a tile costs its covered threads what a mask over all of them does: the depth is the words
+// one covered thread reads, not the tile's words spread over its threads (which would charge the narrow mask a
+// sixteenth of the full one at width 64).
+TEST(Overlay2dCost, ANarrowMaskIsAsDeepForItsCoveredThreadsAsAFullOne) {
+  constexpr std::uint32_t kLayers = 8;
+  const float px = 8.f / 320.f;  // view()'s 8 units over 320 columns
+  const Work full = striped(kLayers, 64), narrow = striped(kLayers, 64, -4.f + 64 * px, -4.f + 68 * px);
+  EXPECT_LT(std::max(narrow.simple.worst_tile_data_words, narrow.complex.worst_tile_data_words) * 8,
+            std::max(full.simple.worst_tile_data_words, full.complex.worst_tile_data_words))
+      << "the narrow mask's tile holds a small part of the full one's words";
+  EXPECT_EQ(narrow.thread_data_words, full.thread_data_words);
+  EXPECT_EQ(narrow.thread_data_words, 2u * kLayers);
 }
 
 }  // namespace

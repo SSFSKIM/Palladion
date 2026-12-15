@@ -15,16 +15,18 @@
 // line of the resolve's estimate under apple_tile's production row (cost.cpp) against the class default, from each
 // built section's Work as N3's lowering computes it (finest.h): the frames with a section whose finest chunk (one
 // group, at its heaviest counts) is over the bound (refused there, DispatchBound), the largest finest-chunk estimate
-// with its frame, and the heaviest single group (its list, index, commands and data words, estimated alone), the most
+// with its frame, and the heaviest single group (its list, index, commands and data words, estimated alone with the
+// frame's depth: its one-dispatch figure against the bound, and its total), the most
 // chunks a frame's sections take, and the frames' total commands and data words (least and most).
 //
 // With --sweep-depth <log>, pld-overlay2d-sweep's timed lines (Overlay2dSweep.Timed) are read back: each chunk's frame
 // is rebuilt from its pattern, n, size and width (sweep_patterns.h, the sweep's own frames) and its strips built as the
-// node builds them; the chunk's group range [begin, end) is recounted per list, and a line whose recount differs from
-// its logged groups, commands or data words is refused (exit 1). Each line is printed again with what a depth term
-// reads appended: per list the heaviest group's and the heaviest tile's commands and data words (the fields a later
-// sweep logs itself), the chunk's deepest thread (its heaviest tile's commands, and data words x 64 / wide_w) and the
-// frame's (overlay2d.depth_thread_*).
+// node builds them; a line whose range is not its chunk (index x k, of ceil(extent / k)) in the rebuilt section, or
+// whose recount differs from any count it logs (groups, commands and data words per list, and the heaviest group's,
+// tile's and thread's where the line carries them), is refused (exit 1). Each line is printed again with the recount
+// appended: per list the heaviest group's, tile's and thread's counts, the chunk's deepest thread and the frame's
+// (overlay2d.depth_thread_*), and "identity": "tiles" where the per-tile fields were matched, "aggregates" where the
+// log has totals only (agreement there shows the same totals, not the same tiles).
 //
 // With --pdl, the frames are D20's descriptions of a PDL capture (W-math: wmath.h), one shutter step, at each render
 // scale (1: 1080p, 2: 4K for W-math); its line names the capture only as "pdl", never its path, and prints nothing
@@ -87,7 +89,7 @@ struct Estimate {
   std::uint64_t frames = 0, sections = 0, refused_frames = 0, chunks_most = 0;
   std::uint64_t finest_max = 0;
   std::string finest_at;
-  std::uint64_t group_max = 0, group_commands = 0, group_words = 0;
+  std::uint64_t group_max = 0, group_total = 0, group_commands = 0, group_words = 0;
   std::string group_at;
   std::uint64_t cmd_min = UINT64_MAX, cmd_max = 0, words_min = UINT64_MAX, words_max = 0;
   std::string error;
@@ -133,15 +135,18 @@ struct Estimate {
           const std::uint32_t first = g * w.tiles_per_group;
           const overlay2d::ListRange r{complex, first, std::min(w.tiles_per_group, l.tiles - first)};
           const overlay2d::ListWork one = overlay2d::range_work(strips, r, w.tiles_per_group);
-          std::uint64_t ps = row.dispatches * row.fixed_ps + row.unit_ps;
-          for (const auto& [name, coef] : row.counts) {
-            if (name == overlay2d::kCommands || name == (complex ? overlay2d::kComplexCommands : overlay2d::kSimpleCommands))
-              ps += coef * one.commands;
-            if (name == overlay2d::kDataWords || name == (complex ? overlay2d::kComplexDataWords : overlay2d::kSimpleDataWords))
-              ps += coef * one.data_words;
-          }
+          // The group as a section of its own, charged the frame's depth as every chunk is (finest.h's arithmetic):
+          // single(1) against the bound, at(1) its total.
+          overlay2d::Work alone;
+          alone.tiles_per_group = w.tiles_per_group;
+          (complex ? alone.complex : alone.simple) = one;
+          alone.thread_commands = w.thread_commands;
+          alone.thread_data_words = w.thread_data_words;
+          const overlay2d::test::Cut gc = overlay2d::test::cut_of(row, alone, bound_ps);
+          const std::uint64_t ps = gc.finest_ps;
           if (ps > group_max) {
             group_max = ps;
+            group_total = gc.cut.at(1);
             group_commands = one.commands;
             group_words = one.data_words;
             group_at = label + " step " + std::to_string(k) + (complex ? " complex group " : " simple group ") +
@@ -161,13 +166,15 @@ struct Estimate {
   void print(const std::string& what, int width, int height, int wide_w) const {
     std::printf("{\"estimate\": \"%s\", \"size\": [%d, %d], \"width\": %d, \"frames\": %llu, \"sections\": %llu, "
                 "\"refused_frames\": %llu, \"bound_ns\": %llu, \"finest_max_ns\": %.1f, \"finest_at\": \"%s\", "
-                "\"group_max_ns\": %.1f, \"group_at\": \"%s\", \"group_commands\": %llu, \"group_data_words\": %llu, "
+                "\"group_max_ns\": %.1f, \"group_total_ns\": %.1f, \"group_at\": \"%s\", \"group_commands\": %llu, "
+                "\"group_data_words\": %llu, "
                 "\"chunks_most\": %llu, \"frame_commands\": [%llu, %llu], \"frame_data_words\": [%llu, %llu], "
                 "\"error\": \"%s\"}\n",
                 escape(what).c_str(), width, height, wide_w, (unsigned long long)frames,
                 (unsigned long long)sections, (unsigned long long)refused_frames,
                 (unsigned long long)(bound_ps / 1000), double(finest_max) / 1000.0, escape(finest_at).c_str(),
-                double(group_max) / 1000.0, escape(group_at).c_str(), (unsigned long long)group_commands,
+                double(group_max) / 1000.0, double(group_total) / 1000.0, escape(group_at).c_str(),
+                (unsigned long long)group_commands,
                 (unsigned long long)group_words, (unsigned long long)chunks_most,
                 (unsigned long long)(frames ? cmd_min : 0), (unsigned long long)cmd_max,
                 (unsigned long long)(frames ? words_min : 0), (unsigned long long)words_max, escape(error).c_str());
@@ -197,11 +204,6 @@ std::optional<std::uint64_t> number(const std::string& line, const std::string& 
   return std::stoull(*v);
 }
 
-/// The chunk's deepest thread over a list range: its heaviest tile's commands, and data words x tiles a group.
-struct Thread {
-  std::uint64_t commands = 0, data_words = 0;
-};
-
 int sweep_depth(const std::string& log, tier0::StripBuilder& builder) {
   std::ifstream in(log);
   if (!in) {
@@ -215,7 +217,7 @@ int sweep_depth(const std::string& log, tier0::StripBuilder& builder) {
     std::string error;
   };
   std::map<std::string, Built> built;  // per frame: pattern, n, size and width
-  std::uint64_t lines = 0, refused = 0;
+  std::uint64_t lines = 0, refused = 0, tile_checked = 0, aggregate_only = 0;
   std::string line;
   while (std::getline(in, line)) {
     if (line.rfind("{\"sweep\": \"timed\"", 0) != 0) continue;
@@ -258,54 +260,81 @@ int sweep_depth(const std::string& log, tier0::StripBuilder& builder) {
       refuse(key + ": " + b.error);
       continue;
     }
-    overlay2d::ListWork group[2], tile[2];
-    Thread thread;
-    for (const overlay2d::ListRange& lr : overlay2d::chunk_ranges(b.work, *begin, *end)) {
-      group[lr.complex] = overlay2d::range_work(b.strips, lr, b.work.tiles_per_group);
-      tile[lr.complex] = overlay2d::range_work(b.strips, lr, 1);
-      thread.commands = std::max(thread.commands, tile[lr.complex].worst_commands);
-      thread.data_words = std::max(thread.data_words, tile[lr.complex].worst_data_words * b.work.tiles_per_group);
+    // The range must be the chunk the line says, in the rebuilt section: chunk index x k, k groups (the last one
+    // short), of ceil(extent / k) chunks; never clipped to fit.
+    const std::uint64_t extent = std::uint64_t(b.work.simple.groups) + b.work.complex.groups;
+    const auto k = number(line, "k"), index = number(line, "chunk"), chunks = number(line, "chunks");
+    if (!k || !*k || !index || !chunks) {
+      refuse(key + ": a line without k, chunk and chunks");
+      continue;
     }
-    const char* lists[2] = {"simple", "complex"};
+    const std::uint64_t want_begin = *index * *k, want_end = std::min(extent, want_begin + *k);
+    if (*chunks != (extent + *k - 1) / *k || *begin != want_begin || *end != want_end || *end <= *begin) {
+      refuse(key + " k " + std::to_string(*k) + " chunk " + std::to_string(*index) + " of " + std::to_string(*chunks) +
+             ": [" + std::to_string(*begin) + ", " + std::to_string(*end) + ") is not that chunk of the rebuilt " +
+             std::to_string(extent) + " groups");
+      continue;
+    }
+    overlay2d::ListWork list[2];
+    for (const overlay2d::ListRange& lr : overlay2d::chunk_ranges(b.work, *begin, *end))
+      list[lr.complex] = overlay2d::range_work(b.strips, lr, b.work.tiles_per_group);
+    const char* names[2] = {"simple", "complex"};
     std::string mismatch;
+    bool tiles = false;  // the line carries the per-tile fields (a sweep from f0e36aa4f on), so tile identity is checked
     for (int c = 0; c < 2; ++c) {
-      const std::string l = lists[c];
-      if (number(line, l + "_groups") != std::optional<std::uint64_t>(group[c].groups) ||
-          number(line, l + "_commands") != std::optional<std::uint64_t>(group[c].commands) ||
-          number(line, l + "_data_words") != std::optional<std::uint64_t>(group[c].data_words))
-        mismatch += (mismatch.empty() ? "" : ", ") + l;
+      const std::string l = names[c];
+      const overlay2d::ListWork& w = list[c];
+      const std::pair<std::string, std::uint64_t> want[] = {
+          {l + "_groups", w.groups}, {l + "_commands", w.commands}, {l + "_data_words", w.data_words}};
+      for (const auto& [f, v] : want)
+        if (number(line, f) != std::optional<std::uint64_t>(v)) mismatch += (mismatch.empty() ? "" : ", ") + f;
+      const std::pair<std::string, std::uint64_t> worst[] = {
+          {l + "_worst_group_commands", w.worst_commands},     {l + "_worst_group_data_words", w.worst_data_words},
+          {l + "_worst_tile_commands", w.worst_tile_commands}, {l + "_worst_tile_data_words", w.worst_tile_data_words},
+          {l + "_worst_thread_data_words", w.worst_thread_data_words}};
+      for (const auto& [f, v] : worst) {
+        const auto got = number(line, f);
+        if (!got) continue;
+        tiles = true;
+        if (*got != v) mismatch += (mismatch.empty() ? "" : ", ") + f;
+      }
     }
     if (!mismatch.empty()) {
       refuse(key + " [" + std::to_string(*begin) + ", " + std::to_string(*end) + "): the recount differs (" + mismatch +
              ")");
       continue;
     }
+    const std::uint64_t thread_commands = std::max(list[0].worst_tile_commands, list[1].worst_tile_commands);
+    const std::uint64_t thread_words = std::max(list[0].worst_thread_data_words, list[1].worst_thread_data_words);
     char extra[1024];
     std::snprintf(extra, sizeof extra,
                   ", \"simple_worst_group_commands\": %llu, \"simple_worst_group_data_words\": %llu, "
                   "\"complex_worst_group_commands\": %llu, \"complex_worst_group_data_words\": %llu, "
                   "\"simple_worst_tile_commands\": %llu, \"simple_worst_tile_data_words\": %llu, "
                   "\"complex_worst_tile_commands\": %llu, \"complex_worst_tile_data_words\": %llu, "
+                  "\"simple_worst_thread_data_words\": %llu, \"complex_worst_thread_data_words\": %llu, "
                   "\"thread_commands\": %llu, \"thread_data_words\": %llu, "
-                  "\"frame_thread_commands\": %llu, \"frame_thread_data_words\": %llu}",
-                  (unsigned long long)group[0].worst_commands, (unsigned long long)group[0].worst_data_words,
-                  (unsigned long long)group[1].worst_commands, (unsigned long long)group[1].worst_data_words,
-                  (unsigned long long)tile[0].worst_commands, (unsigned long long)tile[0].worst_data_words,
-                  (unsigned long long)tile[1].worst_commands, (unsigned long long)tile[1].worst_data_words,
-                  (unsigned long long)thread.commands, (unsigned long long)thread.data_words,
-                  (unsigned long long)b.work.thread_commands, (unsigned long long)b.work.thread_data_words);
-    // A later sweep's line already carries the worst_* fields: its own are kept, and only the depths are appended.
-    std::string out = line.substr(0, line.rfind('}'));
-    if (field(line, "simple_worst_group_commands")) {
-      const std::string e = extra;
-      out += e.substr(e.find(", \"thread_commands\""));
-    } else {
-      out += extra;
-    }
-    std::printf("%s\n", out.c_str());
+                  "\"frame_thread_commands\": %llu, \"frame_thread_data_words\": %llu, \"identity\": \"%s\"}",
+                  (unsigned long long)list[0].worst_commands, (unsigned long long)list[0].worst_data_words,
+                  (unsigned long long)list[1].worst_commands, (unsigned long long)list[1].worst_data_words,
+                  (unsigned long long)list[0].worst_tile_commands, (unsigned long long)list[0].worst_tile_data_words,
+                  (unsigned long long)list[1].worst_tile_commands, (unsigned long long)list[1].worst_tile_data_words,
+                  (unsigned long long)list[0].worst_thread_data_words,
+                  (unsigned long long)list[1].worst_thread_data_words, (unsigned long long)thread_commands,
+                  (unsigned long long)thread_words, (unsigned long long)b.work.thread_commands,
+                  (unsigned long long)b.work.thread_data_words, tiles ? "tiles" : "aggregates");
+    // A line that carries the per-list worst fields keeps its own (just matched); the depths follow.
+    const std::string e = extra;
+    std::printf("%s%s\n", line.substr(0, line.rfind('}')).c_str(),
+                (tiles ? e.substr(e.find(", \"thread_commands\"")) : e).c_str());
+    ++(tiles ? tile_checked : aggregate_only);
   }
-  std::printf("{\"sweep_depth\": \"summary\", \"lines\": %llu, \"frames\": %zu, \"refused\": %llu}\n",
-              (unsigned long long)lines, built.size(), (unsigned long long)refused);
+  // "aggregates": the log carries each chunk's totals only (a sweep before f0e36aa4f), so its agreement shows the
+  // same totals, not the same tiles; "tiles": its per-tile fields matched too.
+  std::printf("{\"sweep_depth\": \"summary\", \"lines\": %llu, \"frames\": %zu, \"refused\": %llu, "
+              "\"identity_tiles\": %llu, \"identity_aggregates_only\": %llu}\n",
+              (unsigned long long)lines, built.size(), (unsigned long long)refused, (unsigned long long)tile_checked,
+              (unsigned long long)aggregate_only);
   return lines && !refused ? 0 : 1;
 }
 
