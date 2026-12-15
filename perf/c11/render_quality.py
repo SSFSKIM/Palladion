@@ -27,7 +27,11 @@ def _sha(path):
 
 def _preview(path, dest, w, h):
     rgba = np.memmap(path, dtype="<f4", mode="r", shape=(h, w, 4))
-    rgb = np.floor(np.clip(rgba[:, :, :3], 0, 1)*255+.5).astype(np.uint8)
+    # K4 promotes float samples before rounding. Bound temporary storage at 4K.
+    rgb = np.empty((h, w, 3), dtype=np.uint8)
+    for y in range(0, h, 128):
+        block = rgba[y:y+128, :, :3].astype(np.float64)
+        rgb[y:y+128] = np.floor(np.clip(block, 0, 1)*255+.5)
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
                     "-s", f"{w}x{h}", "-i", "-", "-frames:v", "1", "-threads", "1", dest],
                    input=rgb.tobytes(), check=True)
