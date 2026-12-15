@@ -83,6 +83,9 @@ enum class Mutation : std::uint8_t {
   CoverAtAnswerOnly,         // the winner's waits are covered only when a wait is answered         -> progress
   ReclaimForLiveOnly,        // a reclaim is asked only for a live attempt's wait                   -> no leak
   LentSkipsCredit,           // master work lent an edit's class skips the backlog's bound          -> credit
+  StagingKeptAfterCarrier,   // a carried copy's staging is still counted after its carrier ends    -> progress
+  CoverOwnRangesOnly,        // the winner's resident wait is covered only for ranges it makes       -> progress
+  DisplacedGrowerWaits,      // a growth wait outlives its attempt's place as the winner             -> progress
 };
 const char* name(Mutation);
 
@@ -669,6 +672,7 @@ class Core {
   bool winnerCover(Attempt& w, std::uint64_t need);  // revoke others for `need` bytes; false: nothing independent
   bool residentCover(Attempt& w, std::uint64_t need);  // the same for resident memory
   void coverWinner();  // the winner's outstanding waits, judged again
+  void unwindDisplacedGrowers();  // a growth wait whose attempt is no longer the winner goes cold
   void unwindCold(Attempt& a);
   void kill(Attempt& a, Death d);
   void maybeGone(Attempt& a);

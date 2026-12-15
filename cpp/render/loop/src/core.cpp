@@ -37,6 +37,9 @@ const char* name(Mutation m) {
     case Mutation::CoverAtAnswerOnly: return "cover-at-answer-only";
     case Mutation::ReclaimForLiveOnly: return "reclaim-for-live-only";
     case Mutation::LentSkipsCredit: return "lent-skips-credit";
+    case Mutation::StagingKeptAfterCarrier: return "staging-kept-after-carrier";
+    case Mutation::CoverOwnRangesOnly: return "cover-own-ranges-only";
+    case Mutation::DisplacedGrowerWaits: return "displaced-grower-waits";
   }
   return "?";
 }
@@ -773,8 +776,33 @@ void Core::coverWinner() {
     }
     if (w->death != Death::None) return;
   }
-  for (auto& [rid, r] : ranges_)
-    if (r.maker == w->id && r.waiting) residentCover(*w, r.need.bytes);
+  // The first range the winner's position still needs, whoever makes it: a range another attempt started is waited on
+  // as the winner's own (its maker is a victim like any other holder).
+  for (const RangeNeed& n : streams_[w->stream].positions[w->pos].ranges) {
+    if (w->pinned.count(n.id)) continue;
+    auto it = ranges_.find(n.id);
+    if (it != ranges_.end() && it->second.waiting &&
+        (config_.mutation != Mutation::CoverOwnRangesOnly || it->second.maker == w->id))
+      residentCover(*w, it->second.need.bytes);
+    break;
+  }
+}
+
+// Only the winner waits to grow (S4): a growth that waits is served before every admission on its budget, so a waiter
+// the winner's place has passed from (a later arrival, an edit) would hold the new winner's admissions behind it.
+void Core::unwindDisplacedGrowers() {
+  const AttemptId w = winnerAttempt();
+  std::vector<AttemptId> displaced;
+  for (const auto& [id, a] : attempts_) {
+    if (id == w || a.death != Death::None || a.rounds.empty()) continue;
+    for (const Unit& u : a.rounds.back().units)
+      if (u.wait == Unit::Wait::GrowDone) {
+        displaced.push_back(id);
+        break;
+      }
+  }
+  for (AttemptId id : displaced)
+    if (Attempt* a = attempt(id); a && a->death == Death::None) unwindCold(*a);
 }
 
 // ---- Events ------------------------------------------------------------------------------------------------------
@@ -1444,6 +1472,7 @@ void Core::onSerialFinal(const Event& e) {
   // Copies it carried: published once it completed clean, trusted by the count interval (S10).
   for (auto& [rid, r] : ranges_) {
     if (r.state != Range::State::Carried || r.carrier != e.serial) continue;
+    if (config_.mutation != Mutation::StagingKeptAfterCarrier) r.stagingHeld = 0;  // returned at its carrier's end
     if (e.outcome == Outcome::Completed && !e.errors && config_.settlement == Settlement::Final) {
       r.state = Range::State::Published;
       r.trusted = true;
@@ -2049,7 +2078,10 @@ void Core::onStageAnswer(const Event& e) {
   }
   Range& r = rit->second;
   if (r.req != e.req || r.state != Range::State::Staging) {
-    pending_.erase(pit);  // an answer for a request the range no longer carries (retired and asked again)
+    // An answer for a request the range no longer carries (retired and asked again). A "wait" left a room waiter with
+    // the layer: kept until it runs (onRoom drops it then), as an admission's is.
+    if (e.answer == Answer::Wait) pit->second.roomWait = true;
+    else pending_.erase(pit);
     return;
   }
   Attempt* maker = attempt(r.maker);
@@ -2935,6 +2967,8 @@ void Core::editClaims() {
 void Core::pump() {
   for (int pass = 0; pass < 256; ++pass) {
     const std::size_t before = out_->size();
+    if (config_.mutation != Mutation::CoverAtAnswerOnly && config_.mutation != Mutation::DisplacedGrowerWaits)
+      unwindDisplacedGrowers();
     coverWinner();
     editClaims();
     winnerClaims();

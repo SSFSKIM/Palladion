@@ -1001,6 +1001,7 @@ void World::execPool(Core& core, const Effect& e) {
         atts.insert(r.att);
       }
       if (atts.size() > 1) ++witness_.packs;
+      creditBound(masterWork, "a submission's master work");  // against the backlog before it, queued debt included
       sub.copies = queuedCopies;
       for (Req c : queuedCopies) sub.estimate += copyEstimates.count(c) ? copyEstimates[c] : 0;
       for (Req c : queuedCopies)
@@ -1030,7 +1031,6 @@ void World::execPool(Core& core, const Effect& e) {
       // that carries both classes granted master work while that edit was not yet submitted.
       if (classes.size() > 1 && cfg.core.editDependency == EditDependency::Takeover && violation.empty())
         violation = "class: one submission carries an edit's work and a master's";
-      creditBound(masterWork, "a submission's master work");
       s.serial = sub.serial;
       s.value = errorCount;
       s.copies = sub.copies;
@@ -1645,7 +1645,7 @@ std::string World::checkFinal(const Core& core) const {
       if (s.state == Surface::State::Bound || s.state == Surface::State::Finished)
         return "no leak: a surface was never returned";
   if (!queuedCopies.empty()) return "no leak: a queued copy was never carried";
-  if (!roomWaiters.empty()) return "no leak: a room waiter the layer keeps was never called";
+  if (!roomWaiters.empty() || !residentWaiters.empty()) return "no leak: a room waiter the layer keeps was never called";
   if (core.ledger().backlog || !core.ledger().grants.empty()) return "no leak: credit was never returned";
   if (!core.quiescent()) return "no leak: an attempt still holds something";
   for (const Rec& r : recs)
@@ -1676,6 +1676,7 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
     w.push_back(e.errors);
     w.push_back(e.frame);
     w.push_back(std::uint64_t(e.stream) << 32 | e.pos);
+    w.push_back(e.job);  // a cancel names only its job
     w.push_back(e.units.size());
     for (const UnitSpec& u : e.units) w.push_back(u.bytes << 8 ^ u.continues);
     for (Req c : e.copies) w.push_back(c);

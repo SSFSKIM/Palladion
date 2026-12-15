@@ -1465,6 +1465,107 @@ TEST(Classes, EditBehindStagedMaster) {
   EXPECT_GT(r.witness.revocations, 0u);
 }
 
+// staging-returned-at-completion (the second review): a master's first position publishes a staged range of two (its
+// staging returned at its carrier's completion), its second holds a range of one and its staging, gated; an edit's
+// range of four waits to stage four under a limit of eleven. Revoking the gated master covers it only in a view where
+// the published copy's staging has returned. (A window of one: with two, the world does not close in 40M transitions.)
+WorldConfig stagingReturnedAtCompletion() {
+  WorldConfig w = world("staging-returned-at-completion", 2);
+  w.core.residentLimit = 11;
+  JobPlan m = job(1, 2, 1, 0, 1);  // a window of one: the first position's copy completes before the second starts
+  m.positions[0].ranges = {RangeNeed{10, 2, true, false, 1}};
+  m.positions[1].ranges = {RangeNeed{1, 1, true, false, 1}};
+  w.jobs.push_back(m);
+  JobPlan e = editJob(2, 1, 1, true);
+  e.positions[0].ranges = {RangeNeed{2, 4, true, false, 1}};
+  w.jobs.push_back(e);
+  return w;
+}
+// Bounded by design: its mutant turns red within the unit bound, which is what shows the case is reached.
+TEST(Classes, StagingReturnedAtCompletion) {
+  WorldConfig w = stagingReturnedAtCompletion();
+  w.name += " (bounded by design)";
+  w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 1'000'000);
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+}
+
+// edit-on-shared-range (the second review): a master's two positions make ranges X and Y (two each, staged) under a
+// resident limit of seven; an edit needing Y is there from the start, its instantiation in any order with the master's
+// (a late arrival does not close in 40M transitions). X's copy is held by the gate; Y's staging waits.
+// The edit's wait is on a range another attempt makes: it is covered as its own (X's maker revoked).
+WorldConfig editOnSharedRange() {
+  WorldConfig w = world("edit-on-shared-range", 3);
+  w.core.residentLimit = 7;
+  JobPlan m = job(1, 2);
+  m.positions[0].ranges = {RangeNeed{1, 2, true, false, 1}};
+  m.positions[1].ranges = {RangeNeed{2, 2, true, false, 1}};
+  w.jobs.push_back(m);
+  JobPlan e = editJob(2, 1, 1, false);
+  e.positions[0].ranges = {RangeNeed{2, 2, true, false, 1}};
+  w.jobs.push_back(e);
+  return w;
+}
+// Bounded by design: its mutant turns red within the unit bound, which is what shows the case is reached.
+TEST(Classes, EditOnSharedRange) {
+  WorldConfig w = editOnSharedRange();
+  w.name += " (bounded by design)";
+  w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 1'000'000);
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+}
+
+// displaced-grower (the second review): master A's retry grows by two from one while master B's frame of two drains
+// and overflows into a retry that keeps it; a one-byte edit arrives at any point under a limit of four. Once the gate
+// holds B's retry, A's growth, served before every admission, would hold the edit behind it: only the winner waits to
+// grow (S4), so A goes cold. Bounded by design: 22.8M states at 40M transitions without closing; its mutant turns red
+// within that bound (the long job runs it), not within the unit bound.
+WorldConfig displacedGrower() {
+  WorldConfig w = world("displaced-grower", 4);
+  JobPlan a = job(1, 1);
+  a.positions[0].frame = UnitPlan{1, 1, 1, true, 3};
+  w.jobs.push_back(a);
+  JobPlan b = job(2, 1);
+  b.positions[0].frame = UnitPlan{2, 1, 1, true, 3};
+  b.positions[0].frame.carryGrowth = 1;
+  w.jobs.push_back(b);
+  w.jobs.push_back(editJob(3, 1, 1, true));
+  return w;
+}
+TEST(Classes, DisplacedGrower) {
+  WorldConfig w = displacedGrower();
+  w.name += " (bounded by design)";
+  w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 1'000'000);
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;none;"});
+}
+
+// resident-wait-behind-published (the review's allocation-wait shape; the store's stopping point, SP3, owns it): a
+// master allocates a range of three and stages three; an edit arriving at any point needs another range of three
+// (mapped) under a resident limit of eight. Revoking the gated master lets the edit through, but its range, once
+// published, stays resident: with no eviction the master's next attempt can never fit its range and staging beside it.
+// Disabled until the store evicts a published range no live attempt reads (then it closes, every job committed); a
+// request no eviction could ever satisfy fails by name instead of waiting.
+WorldConfig residentWaitBehindPublished() {
+  WorldConfig w = world("resident-wait-behind-published", 2);
+  JobPlan m = job(1, 1);
+  m.positions[0].ranges = {RangeNeed{1, 3, true, false, 1}};
+  w.jobs.push_back(m);
+  JobPlan e = editJob(2, 1, 1, true);
+  e.positions[0].ranges = {RangeNeed{2, 3, false, true, 0}};
+  w.jobs.push_back(e);
+  return w;
+}
+TEST(Classes, DISABLED_ResidentWaitBehindPublished) {
+  const Result r = run(residentWaitBehindPublished());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+}
+
 // cancelled-room-waiter: under the pool's bound with no reclaim thread, a master's two-byte frame is in flight, an
 // edit's three-byte admission waits and its job is cancelled by its client; the waiter the layer keeps is answered only
 // by a reclaim (the idle two-byte chunk cannot serve it), which the core must still ask for although no live attempt
@@ -1531,6 +1632,17 @@ TEST(Mutant, CoverAtAnswerOnly) {
 }
 TEST(Mutant, ReclaimForLiveOnly) { expectRed(cancelledRoomWaiter(), Mutation::ReclaimForLiveOnly, "no leak"); }
 TEST(Mutant, LentSkipsCredit) { expectRed(lentMasterOverBacklog(), Mutation::LentSkipsCredit, "credit"); }
+TEST(Mutant, StagingKeptAfterCarrier) {
+  expectRed(stagingReturnedAtCompletion(), Mutation::StagingKeptAfterCarrier, "progress");
+}
+TEST(Mutant, CoverOwnRangesOnly) { expectRed(editOnSharedRange(), Mutation::CoverOwnRangesOnly, "progress"); }
+// Red within 40M transitions, not within the unit bound: the long job runs it.
+TEST(Mutant, DisplacedGrowerWaits) {
+  if (!longRun()) GTEST_SKIP() << "the long job runs it (red within 40M transitions)";
+  WorldConfig w = displacedGrower();
+  w.maxStates = 40'000'000;
+  expectRed(w, Mutation::DisplacedGrowerWaits, "progress");
+}
 
 // ---- The mutants (S1's list) -------------------------------------------------------------------------------------
 
@@ -1541,9 +1653,9 @@ TEST(Mutant, ReadBeforeTrust) { expectRed(crossInstanceReader(2), Mutation::Read
 TEST(Mutant, KeepClaimOnRefusal) { expectRed(emptyAfterRefusal(), Mutation::KeepClaimOnRefusal, "progress"); }
 TEST(Mutant, NonWinnerWaitsHolding) { expectRed(twoHalfHeads(), Mutation::NonWinnerWaitsHolding, "progress"); }
 TEST(Mutant, NoColdRoute) { expectRed(fitsOnlyCold(), Mutation::NoColdRoute, "progress"); }
-// The lost answer leaves the winner waiting on a growth the layer already granted. Since the winner's waits are judged
+// The lost answer leaves the winner waiting on a growth the layer already answered. Since the winner's waits are judged
 // again at every pump (coverWinner), the core no longer waits for ever: the wait, which nothing independent covers in its
-// view, unwinds cold, and the lost request is what is left at the end.
+// view, unwinds cold, and the lost request is what is left at the end (quiescence never comes).
 TEST(Mutant, GrowthBeforeReturnLost) {
   expectRed(callbackBeforeReturn(), Mutation::GrowthBeforeReturnLost, "no leak");
 }
