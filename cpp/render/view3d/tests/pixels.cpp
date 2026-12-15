@@ -60,7 +60,7 @@ struct Intervals {
 struct Result : frame::CpuFrame {
   Intervals gpu;
   regions::ProducerCounts work;
-  U attempts = 0, fitted = 0;
+  U attempts = 0, fitted = 0, views = 0;
   A initial_bytes = 0, charge = 0;
   std::array<A, 6> demand{};  // maxima of accepted views only
   CapacityId node_pool;
@@ -413,11 +413,12 @@ void trace_demand(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
         report[at + 1] = words * cap;
         report[at + 2] = words * (requests - std::min(requests, cap));
       };
-      bump(0, 8, nodes, prefix ? 240 : n);
+      const U medium = 7 + 32 * cycle.position;
+      bump(0, 8, nodes, prefix ? 34 * medium : n);
       bump(4, 16, U(w.sizes.output_bytes[0][4] / 64), prefix ? 1 : e);
       bump(10, 2, tickets, prefix || nodes < n ? 0 : t);
       // The only medium-tail pixels belong to the accepted prefix.
-      bump(14, 2, U(w.sizes.counts.at(1).total), prefix ? 7 : 0);
+      bump(14, 2, U(w.sizes.counts.at(1).total), prefix ? medium : 0);
     }
     auto b = trace.bytes(rec, j.readbacks.at(0));
     ASSERT_EQ(b.size(), sizeof report);
@@ -451,6 +452,7 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
   }
   result.work += work;
   ++result.attempts;
+  result.views += U(u.judged.size());
   result.width = width;
   result.height = height;
   result.rgba8.resize(count * 4);
@@ -783,7 +785,15 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     for (U i = 0; i < result.demand.size(); ++i) {
       const A n = result.demand[i];
       const A cap = i ? count : UINT32_MAX / 8 - gpu::kBumpInFlight;
-      if (n) next.learn(last.capacities.at(w.capacities.at(i)), forecast(n, cycle.previous->at(i), cap));
+      A hint = forecast(n, cycle.previous->at(i), cap);
+      if (i == 3) {
+        // Pixels can cross the 32-link threshold abruptly while the
+        // combined population changes little. Give only tail128 room
+        // for one such move per 32 pixels from the two adjacent classes.
+        const A spare = (result.demand[2] + result.demand[3] + 31) / 32;
+        hint = std::max(hint, std::min(cap, n + spare));
+      }
+      if (hint) next.learn(last.capacities.at(w.capacities.at(i)), hint);
     }
     *cycle.previous = result.demand;
     *cycle.history = std::move(next);
@@ -1034,22 +1044,22 @@ void check_learning(gpu::Device& d, gpu::trace::TraceDevice* trace) {
 
 // First encounters only. A rendered frame may teach its own arm's next
 // reservation, never another arm. No cross-frame reuse of any image.
-void check_forecast(gpu::Device& d, gpu::trace::TraceDevice* trace) {
-  const perf::w3d::Workload workload;
+void forecast_phase(gpu::Device& d, gpu::trace::TraceDevice* trace, U first) {
+  const perf::w3d::Workload workload({.frames = 217});
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
   TestStore cache(d);
   ShapeCache shapes;
   struct Arm {
     LocalCapacityTable table;
     std::array<A, 6> previous{};
-    A attempts = 0, retried = 0, triangles = 0, peak = 0, first_bytes = 0;
+    A attempts = 0, recorded = 0, retried = 0, triangles = 0, peak = 0, first_bytes = 0;
   };
   std::array<Arm, 4> arms;
   const U frames = trace ? 4 : 100;
   for (U i = 0; i < frames; ++i) {
     SCOPED_TRACE(i);
     ir::Diagnostics diagnostics;
-    auto desc = scene::describe_snapshot(snapshot(workload, Shot::Movers, 17 + i), diagnostics);
+    auto desc = scene::describe_snapshot(snapshot(workload, Shot::Movers, first + i), diagnostics);
     ASSERT_TRUE(desc);
     ASSERT_FALSE(scene::validate_description(*desc, steps).has_errors());
     ASSERT_EQ(scene::scene3_steps(*desc), steps);
@@ -1069,12 +1079,13 @@ void check_forecast(gpu::Device& d, gpu::trace::TraceDevice* trace) {
       ASSERT_GT(actual.initial_bytes, 0u);
       ASSERT_GE(actual.charge, actual.initial_bytes);
       arm.attempts += actual.attempts;
+      arm.recorded += actual.views;
       arm.retried += actual.attempts > 1;
       arm.triangles += actual.work.view_triangles;
       arm.peak = std::max(arm.peak, actual.charge);
       arm.first_bytes += actual.initial_bytes;
       if (trace && predict) ASSERT_EQ(actual.attempts, i == 0 ? 2u : 1u);
-      std::cout << "forecast frame=" << 17 + i << " recycle=" << recycle << " predict=" << predict
+      std::cout << "forecast frame=" << first + i << " recycle=" << recycle << " predict=" << predict
                 << " retries=" << actual.attempts - 1 << " triangles=" << actual.work.view_triangles
                 << " initial=" << actual.initial_bytes << " charge=" << actual.charge << " demand=";
       for (A n : actual.demand) std::cout << n << ",";
@@ -1085,18 +1096,26 @@ void check_forecast(gpu::Device& d, gpu::trace::TraceDevice* trace) {
       ASSERT_EQ(results[0].demand, results[j].demand);
     }
     if (trace) {
-      EXPECT_EQ(results[0].demand[3], 7u);
+      EXPECT_EQ(results[0].demand[3], 7 + 32 * i);
       EXPECT_GT(results[0].attempts, 1u);
       EXPECT_GT(results[1].attempts, 1u);
     }
   }
   for (U i = 0; i < arms.size(); ++i) {
     const auto& arm = arms[i];
-    std::cout << "forecast final frames=" << frames << " recycle=" << (i & 1) << " predict=" << (i >> 1)
+    std::cout << "forecast final first=" << first << " frames=" << frames << " recycle=" << (i & 1) << " predict=" << (i >> 1)
               << " retries=" << arm.attempts - frames << " overflow_frames=" << arm.retried
+              << " views=" << arm.recorded << " needed=" << steps * frames
               << " triangles=" << arm.triangles << " peak_frame_charge=" << arm.peak
               << " mean_initial=" << arm.first_bytes / frames << "\n";
   }
+}
+
+void check_forecast(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  // Judge the untouched phase first. Each phase starts cold, including
+  // the replay of positions used to choose the ticket reserve.
+  ASSERT_NO_FATAL_FAILURE(forecast_phase(d, trace, 117));
+  ASSERT_NO_FATAL_FAILURE(forecast_phase(d, trace, 17));
 }
 
 using Control = void (*)(gpu::Device&, gpu::trace::TraceDevice*);
