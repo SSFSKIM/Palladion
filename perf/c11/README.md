@@ -186,8 +186,19 @@ callback exception voids the trial. Record raw receipts and loop events
 separately; [offers.project](test_offers.py) joins by request after timing,
 checks the ordered controls, and converts absolute times to offsets. The
 loop adapter passes the master position list without reordering, and
-matches requests to jobs before projection. No job is registered for this
-driver until the native adapter and parity controls exist.
+matches requests to jobs before projection.
+
+For the [M2 record](../../docs/doperpowers/plans/2026-12-14-p1-c12-n4-frame-loop.md)
+use `offers.project_loop`. Its adapter takes a named clock and `origin_ns`
+(zero for absolute readings), `requests`, and, when present, one `master`
+with ordered winning positions, delivered `count`, `end_ns` and `drained`.
+The last means all obligations were discharged, even if `drain_needed`
+was false. Preserve loop finish as `loop_end_ns` separately from the
+client's file-close receipt. Keep the loop's `state` and `cause` even
+when the client timed out first. Supply the producer's actual success
+state for the cross-check. This is a projection of the agreed fields;
+the sidecar reader awaits M3. No job is registered for this driver
+until the native adapter and parity controls exist.
 
 Each arm reports the median concurrent/solo master duration ratio and
 latencies per kind. First frame and useful latency start at intended
