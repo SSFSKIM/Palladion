@@ -98,12 +98,20 @@ def _point(point, item, what: str):
 
 
 class Item:
-    """A node of the timeline tree: an animation, a narration, or a group."""
+    """A node of the timeline tree: an animation, a narration, or a group. Each takes its
+    place in the making order the script's base edits share (`_made`, `mobject.edits`) when
+    its construction ends, so an edit its own constructor makes is before it."""
 
     def __init__(self):
         self._at = None
         self._until = None
         self.site = call_site()
+
+    def __init_subclass__(cls, **kwargs) -> None:
+        super().__init_subclass__(**kwargs)
+        init = cls.__dict__.get("__init__")
+        if init is not None and not getattr(init, "_stamps", False):
+            cls.__init__ = _stamping(init)
 
     def _prepare(self) -> None:
         """Asked of every item at the hand-over, after the scene's tree is settled and
@@ -556,7 +564,9 @@ def _stand_in(item, held):
 
 
 def _handles_only(mobjects, what: str) -> None:
+    """Refuses what is not a handle; an item names the handles it is given (`edits.name`)."""
     from palladion.core import Node
+    from palladion.mobject.edits import name
     from palladion.mobject.handle import Mobject
 
     for m in mobjects:
@@ -564,6 +574,33 @@ def _handles_only(mobjects, what: str) -> None:
             if isinstance(m, Node):
                 raise TypeError(f"{what} takes handles, not core nodes: wrap it as Mobject(node)")
             raise TypeError(f"{what}: {type(m).__name__} is not a mobject")
+    name(mobjects)
+
+
+def _stamping(init):
+    """`init` that gives the item its place in the making order when the outermost
+    constructor of that item returns (`Item`)."""
+
+    @functools.wraps(init)
+    def __init__(self, *args, **kwargs):
+        d = self.__dict__
+        outer = not d.get("_making")
+        if outer:
+            d["_making"] = True
+        try:
+            init(self, *args, **kwargs)
+        finally:
+            if outer:
+                d.pop("_making", None)
+        if outer:
+            from palladion.mobject import edits
+            from palladion.mobject.plain_reads import SEQ
+
+            d["_made"] = next(SEQ)
+            edits.snapshot(self)
+
+    __init__._stamps = True
+    return __init__
 
 
 # Manim's per-frame and lifecycle methods of an animation raise MANIM_IDIOM (compat/).

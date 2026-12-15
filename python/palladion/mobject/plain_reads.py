@@ -15,9 +15,10 @@ tests count as outside), of a number (an expression already follows the engine),
 handle and not a view (`.animate`'s, `.live`'s), outside a compile and a stepped bake's
 call. What names it (`check`, once the compile has written every clip): a writer of
 the geometry of the handle's node or of a node above it (translation, rotation, angle,
-scale), or of any node of its family (those and its points), made before the read (an
-`.animate` chain by its making order, any other animation by its line in the read's
-file; one written in another file is taken as made before), whose clip ends other
+scale), or of any node of its family (those and its points), made before the read (by
+the making order items and reads share, an item's taken when its construction ends;
+an item with none by its line in the read's file, and one written in another file is
+taken as made before), whose clip ends other
 than where it starts or not on a number. An `.animate` chain that has a view of the
 handle answers the read itself, as its chain leaves it: named where that differs from
 the base by more than `TOLERANCE`. Any other writer may move it, and is named as such.

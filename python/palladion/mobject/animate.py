@@ -61,7 +61,7 @@ from palladion.timeline.animation import Animation, Change, _length
 from .frame import add, affine_vector
 from . import constant_points as CP
 from . import manim_math as mm
-from . import plain_reads
+from .edits import name as _named
 from . import stepping as _stepping
 from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward
 from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color
@@ -107,7 +107,6 @@ class AnimationBuilder(Animation):
     def __init__(self, mobject):
         super().__init__(mobject)
         self._views = _Views(captured=True, builder=self)
-        self._made = next(plain_reads.SEQ)  # when the script made it, against its plain reads (`plain_reads`)
         self._calls: list[tuple] = []  # every method of the chain, (name, args, kwargs)
         self._layout_calls: list[tuple] = []  # those a layout container makes a key pose of
         self._sealed = False  # animation arguments come once, before the first method
@@ -313,6 +312,7 @@ class AnimationBuilder(Animation):
                 self._pose_members(name, args, kwargs)  # asks presence first: a refusal records nothing
                 self._layout_calls.append((name, args, kwargs))
                 self._calls.append((name, args, kwargs))
+                _named((*args, *kwargs.values()))
                 return self
 
             self._sealed = True
@@ -337,6 +337,7 @@ class AnimationBuilder(Animation):
                 self._edits_family = True
             method(*[self._views.viewed(a) for a in args], **{k: self._views.viewed(v) for k, v in kwargs.items()})
             self._calls.append((name, args, kwargs))
+            _named((*args, *kwargs.values()))  # what the chain reads is named, as its subject is (`edits`)
             return self
 
         self._sealed = True

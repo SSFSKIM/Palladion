@@ -861,6 +861,10 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
         call.refuse_edit(handle, "the members" if membership else f"the base ({_authored_method()})")
     if _QUIET[0]:
         return
+    if handle.__dict__.get("_named") and "_real" not in handle.__dict__:  # an item names it: kept for the
+        from .edits import record  # hand-over, which refuses it where an item made before it plays (`edits`)
+
+        record(handle, membership)
     ro, taken = _marked(handle, "_read_only", read_only_node), _marked(handle, "_taken_by", _taken_node)
     if ro is None and taken is None:
         return

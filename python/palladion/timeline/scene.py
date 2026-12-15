@@ -593,9 +593,12 @@ class Scene:
             from palladion.generation.generation import RejectedAssetBlob
 
             raise RejectedAssetBlob(rejected)
+        from palladion.mobject import edits
         from palladion.mobject.handle import emitting
 
         from .compile import wire
+
+        edits.check(self)  # a base edit made after an animation of its family that the timeline plays
 
         from palladion.morph.matching import COMPILE
 
