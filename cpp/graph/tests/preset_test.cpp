@@ -511,6 +511,31 @@ TEST(AdmitClassPreset, HoldsAppleTileToTheDispatchBoundsRange) {
   EXPECT_TRUE(admit_class_preset(packed(*vulkan, with(0)), &e)) << e;
 }
 
+// One tuning key, one entry: an imported table holding a key twice is refused by name, on any class. (On apple_tile,
+// dispatch_ns 8 ms then 0 would otherwise be admitted by its first entry and lowered by its smallest.)
+TEST(AdmitClassPreset, RefusesATuningKeyGivenTwice) {
+  const Registry r = registry();
+  const auto twice = [](std::string key, std::uint64_t first, std::uint64_t second) {
+    return [=](S::ClassPresetT& t) {
+      std::erase_if(t.tuning->entries, [&](const auto& e) { return e->name == key; });
+      for (const std::uint64_t v : {first, second}) {
+        auto e = std::make_unique<S::TuningEntryT>();
+        e->name = key;
+        e->value = v;
+        t.tuning->entries.push_back(std::move(e));
+      }
+    };
+  };
+  const auto apple = resolve(preset(r), r, kApple), vulkan = resolve(preset(r), r, kVulkan);
+  ASSERT_TRUE(apple && vulkan);
+  std::string e;
+  EXPECT_FALSE(admit_class_preset(packed(*apple, twice("dispatch_ns", 8'000'000, 0)), &e));
+  EXPECT_NE(e.find("tuning 'dispatch_ns' is given twice"), std::string::npos) << e;
+  e.clear();
+  EXPECT_FALSE(admit_class_preset(packed(*vulkan, twice("band_bytes", 4096, 4096)), &e));
+  EXPECT_NE(e.find("tuning 'band_bytes' is given twice"), std::string::npos) << e;
+}
+
 TEST(AdmitClassPreset, ReturnsAFreshPackingNeverTheCallersBytes) {
   const Registry r = registry();
   const auto p = resolve(preset(r), r, kApple);

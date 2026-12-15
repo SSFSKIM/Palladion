@@ -1555,5 +1555,27 @@ TEST(CostProvenance, AMissingCostIsStillRefused) {
   EXPECT_NE(none.p.error.find("is a compute dispatch with no estimate (Cost)"), std::string::npos) << none.p.error;
 }
 
+// The lowering reads each tuning key through the preset's own accessor (ResolvedPreset::tuning), so the two never
+// disagree: a table holding dispatch_ns twice (8 ms, then 0), which admission refuses, still lowers with the entry the
+// accessor gives, never the smallest.
+TEST(Tuning, TheLoweringReadsATuningKeyAsThePresetsAccessorDoes) {
+  World w(false, DeviceClass::AppleTile);
+  ResolvedPreset pr = w.preset();
+  std::erase_if(pr.table.tuning->entries, [](const auto& e) { return e->name == "dispatch_ns"; });
+  for (const std::uint64_t v : {std::uint64_t(8'000'000), std::uint64_t(0)}) {
+    auto e = std::make_unique<schema::TuningEntryT>();
+    e->name = "dispatch_ns";
+    e->value = v;
+    pr.table.tuning->entries.push_back(std::move(e));
+  }
+  ASSERT_EQ(pr.tuning("dispatch_ns"), std::optional<std::uint64_t>(8'000'000));
+  const Planned p = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}}), pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  EXPECT_EQ(p.plan->context.tuning_value("dispatch_ns"), 8'000'000u);
+  std::size_t entries = 0;
+  for (const auto& [name, value] : p.plan->context.tuning) entries += name == "dispatch_ns";
+  EXPECT_EQ(entries, 1u);
+}
+
 }  // namespace
 }  // namespace palladion::graph
