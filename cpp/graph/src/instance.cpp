@@ -2284,9 +2284,9 @@ class Build {
                                    : acc == gpu::Access::ReadWrite ? "a ReadWrite"
                                    : part.rows ? "a Write of rows [" + std::to_string(part.row0) + ", " +
                                                      std::to_string(part.row1) + ")"
-                                   : part.parts ? "a Write of part " + std::to_string(part.part) + " of " +
-                                                      std::to_string(part.parts)
-                                                : std::string("a Write of only some parts");  // coalesced uses
+                                   : part.parts && part.more.empty()
+                                       ? "a Write of part " + std::to_string(part.part) + " of " + std::to_string(part.parts)
+                                       : std::string("a Write of only some parts");  // coalesced uses (UsePart::more)
           return refuse(Refusal::Kind::Defect, u.slots[s].node,
                         "lifetime-local: " + slot_name(u, s) + " is declared lifetime-local (SlotTemplate::lifetime_local), "
                         "and its first use, by " + pass_name(u, p) + ", is " + what +
