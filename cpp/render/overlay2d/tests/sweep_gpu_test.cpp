@@ -32,6 +32,7 @@
 #include "finest.h"
 #include "palladion/graph/check/dispatch_timing.h"
 #include "palladion/graph/registry.h"
+#include "palladion/render/tier0/pattern.h"
 
 namespace palladion::render::overlay2d::test {
 namespace {
@@ -70,6 +71,55 @@ Options sweep_costs() {
   Options o;
   o.costs = {{gpu::DeviceClass::AppleTile, c}, {gpu::DeviceClass::VulkanCore, c}};
   return o;
+}
+
+/// `crossing`'s shift of layer i, in eighths of a pixel: 0 for the first pair (rows, then columns), then 1, 2, 3 in
+/// turn. Never 4 or more: a stripe shifted by 4 / 8 covers the complement of the first pair's halves (and from 5 / 8
+/// wraps into the next pixel, which the top and left edges lack), and one shifted by 0 again repeats them; neither
+/// cuts a fragment the first three layers left (a merge changes colours only, never a fragment's samples).
+std::uint32_t crossing_shift(std::uint32_t i) { return i < 2 ? 0 : 1 + (i / 2 - 1) % 3; }
+
+/// Per layer of `crossing` at n layers, on one interior pixel of the standard sample pattern: the fragments it cuts
+/// that find a free slot (splits) and that find none (merges), following Fragments::applyMask's non-opaque path
+/// (tier0_resolve_common.slang:162-186) on the samples alone.
+struct Cuts {
+  std::uint32_t splits = 0, merges = 0;
+};
+std::vector<Cuts> crossing_cuts(std::uint32_t n) {
+  constexpr std::uint32_t kFragments = 6;  // KF
+  const tier0::SamplePattern& sp = tier0::standard_pattern();
+  std::vector<std::uint64_t> fm(kFragments, 0);
+  fm[0] = ~std::uint64_t(0);
+  std::vector<Cuts> out;
+  for (std::uint32_t i = 0; i < n; ++i) {
+    const float lo = float(crossing_shift(i)) / 8.f, hi = lo + 0.5f;
+    std::uint64_t m = 0;
+    for (int k = 0; k < tier0::kSamples; ++k) {
+      const float v = i % 2 ? sp.x[std::size_t(k)] : sp.y[std::size_t(k)];
+      if (v >= lo && v < hi) m |= std::uint64_t(1) << k;
+    }
+    Cuts c;
+    std::uint32_t taken = 0;
+    for (std::uint32_t f = 0; f < kFragments; ++f) taken |= (fm[f] ? 1u : 0u) << f;
+    const std::uint32_t occupied = taken;
+    for (std::uint32_t f = 0; f < kFragments; ++f) {
+      if (!((occupied >> f) & 1u)) continue;
+      const std::uint64_t in = fm[f] & m, rest = fm[f] & ~m;
+      if (!in || !rest) continue;  // missed, or covered whole: no cut
+      std::uint32_t g = 0;
+      while (g < kFragments && ((taken >> g) & 1u)) ++g;
+      if (g < kFragments) {
+        taken |= 1u << g;
+        fm[g] = in;
+        fm[f] = rest;
+        ++c.splits;
+      } else {
+        ++c.merges;
+      }
+    }
+    out.push_back(c);
+  }
+  return out;
 }
 
 /// The synthetic frames (the header's patterns), at `height` pixels (stripes follow the pixel rows).
@@ -118,21 +168,23 @@ std::shared_ptr<const scene::FrameDescription> pattern(const std::string& kind, 
     }
   } else if (kind == "crossing") {
     // Over the top fifth of the frame (the rest empty: the band holds the heaviest groups, at a fifth of the strip
-    // building), layers alternate rows (even i) and columns (odd i) of half-pixel stripes, the pair i / 2 shifted by
-    // (i / 2 % 8) / 8 of a pixel. Every 4 x 4 tile of the band holds edges of every layer, so it is complex and each
+    // building), layers alternate rows (even i) and columns (odd i) of half-pixel stripes, shifted by crossing_shift(i)
+    // eighths of a pixel (0 for the first pair, then 1, 2, 3 in turn). Every 4 x 4 tile of the band holds edges of every layer, so it is complex and each
     // layer reaches each pixel as a 64-sample MASK (strips.h); a translucent MASK goes through Fragments::applyMask's
     // non-opaque path (tier0_resolve_common.slang:162-186). The pattern (pattern.h) puts one sample in each cell of an
-    // 8 x 8 grid, sample k in row k, so a row stripe shifted by j / 8 covers grid rows j..j+3 (mod 8, counted the way the shift moves) and a column
+    // 8 x 8 grid, sample k in row k, so a row stripe shifted by j / 8 covers grid rows j..j+3 (j <= 3: no wrap) and a column
     // stripe grid columns j..j+3. Layer 0 (rows 0-3) cuts the one fragment: split (:169-171 the cut test, :174 the
     // free-slot search), two fragments. Layer 1 (columns 0-3) cuts both: four, the grid's quadrants. Layer 2 (rows
     // 1-4) cuts all four (rows 1-3 of the top ones, row 4 of the bottom ones): the first two take the last free slots
     // (KF = 6, :34), the other two find none and merge (:183-184, the sample-weighted mean). A translucent layer never
-    // frees a fragment (a split keeps outM, :180-182), so from layer 2 on every fragment a layer cuts merges: 6 of the
-    // 8 layers at n = 8, 30 of 32 at n = 32, each at stripes' command and data-word counts.
+    // frees a fragment (a split keeps outM, :180-182) and a merge changes only a colour, so from layer 2 on every
+    // fragment a layer cuts merges, and every later layer (rows or columns 1-4, 2-5, 3-6) cuts one: 6 of the 8 layers
+    // merge at n = 8, 30 of 32 at n = 32, each at stripes' command and data-word counts (CrossingMergesFromItsThirdLayer
+    // checks it on the sample pattern).
     const std::uint32_t band = std::max<std::uint32_t>(4, height / 5);
     std::vector<std::shared_ptr<const scene::Path32>> rows(8), cols(8);
     for (std::uint32_t i = 0; i < n; ++i) {
-      const std::uint32_t j = (i / 2) % 8;
+      const std::uint32_t j = crossing_shift(i);
       auto& p = i % 2 ? cols[j] : rows[j];
       if (!p) p = i % 2 ? stripes_of(0, width, true, float(j) / 8.f, band) : stripes_of(0, band, false, float(j) / 8.f);
       draws.push_back(fill(p, id, {0.3f + 0.02f * float(i % 16), 0.4f, 0.6f, 0.3f}, 1, 10 + i));
@@ -393,6 +445,25 @@ void sweep(bool timed) {
               d->facts().timestamps ? "true" : "false", since(start));
   std::fflush(stdout);
   EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// The crossing pattern's argument on the standard sample pattern (no device): layers 0-2 split to the six fragments,
+// and every layer from the third merges, at both n the sweep runs.
+TEST(Overlay2dSweepPattern, CrossingMergesFromItsThirdLayer) {
+  for (std::uint32_t n : {8u, 32u}) {
+    const std::vector<Cuts> cuts = crossing_cuts(n);
+    std::uint32_t merging = 0, splits = 0;
+    for (std::uint32_t i = 0; i < n; ++i) {
+      splits += cuts[i].splits;
+      if (i >= 2) {
+        EXPECT_GT(cuts[i].merges, 0u) << "n " << n << ", layer " << i << " (shift " << crossing_shift(i) << ")";
+        merging += cuts[i].merges > 0;
+      }
+    }
+    EXPECT_EQ(splits, 5u) << "n " << n << ": one fragment split to six";
+    EXPECT_EQ(merging, n - 2) << "n " << n;
+    std::printf("{\"crossing\": %u, \"layers_merging\": %u, \"splits\": %u}\n", n, merging, splits);
+  }
 }
 
 TEST(Overlay2dSweep, Validated) { sweep(false); }
