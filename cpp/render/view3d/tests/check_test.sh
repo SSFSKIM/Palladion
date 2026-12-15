@@ -37,7 +37,7 @@ cat > stub <<'STUB'
 set -eu
 if [[ $mode == fail ]]; then exit 1; fi
 if [[ $mode == skip ]]; then echo "[  SKIPPED ] $GTEST_FILTER"; exit 0; fi
-if [[ $mode == other && ( $GTEST_FILTER == *DeepColour* || $GTEST_FILTER == *PressureChunkSweep || $GTEST_FILTER == *PressureOneMesh ) ]]; then echo "[       OK ] ViewControl.Other"; exit 0; fi
+if [[ $mode == other && ( $GTEST_FILTER == *DeepColour* || $GTEST_FILTER == *PressureChunkSweep || $GTEST_FILTER == *PressureEmptyPages || $GTEST_FILTER == *PressureOneMesh ) ]]; then echo "[       OK ] ViewControl.Other"; exit 0; fi
 echo "[       OK ] $GTEST_FILTER (3 ms)"
 STUB
 chmod +x cpp/gpu/testkit/run_battery.sh bin stub
@@ -46,7 +46,7 @@ export expected mode PALLADION_GATE_HOST
 for PALLADION_GATE_HOST in l4 mac; do
   expected=vulkan
   if [[ $PALLADION_GATE_HOST == mac ]]; then expected=metal; fi
-  for job in pixels pressure timing slope; do
+  for job in pixels pressure timing slope pages pages-time; do
     for mode in good fail skip other; do
       : > calls
       rc=0
@@ -57,6 +57,14 @@ for PALLADION_GATE_HOST in l4 mac; do
           diff -u - calls <<'CASES'
 ViewTiming.PressureManyDraws
 ViewTiming.PressureOneMesh
+CASES
+        elif [[ $job == pages ]]; then
+          diff -u - calls <<'CASES'
+ViewControl.PressureEmptyPages
+CASES
+        elif [[ $job == pages-time ]]; then
+          diff -u - calls <<'CASES'
+ViewTiming.PressureEmptyPages
 CASES
         elif [[ $job == slope ]]; then
           diff -u - calls <<'CASES'

@@ -458,6 +458,67 @@ TEST(View3dRecord, WholeNodeSweepChangesOnlyResolveCuts) {
   }
 }
 
+TEST(View3dRecord, EmptyPagesChangeOnlyTheIdleClassAndItsArguments) {
+  for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+    auto trace = gpu::trace::TraceDevice::create(cls);
+    std::vector<std::string> fixed;
+    std::vector<std::uint64_t> slots;
+    for (U empty : {8u, 128u, 512u}) {
+      testing::with_pressure(trace->device(), 3840, 2160, 1, 64, false, 8'000'000, [&](InstanceContext& ctx) {
+        const auto built = instantiate(ctx);
+        ASSERT_TRUE(built.instance) << built.error;
+        const auto& u = built.instance->units.at(0);
+        const auto w = u.judged.at(0).work;
+        const auto& work = built.instance->works.at(w);
+        const auto& s = work.sizes;
+        const auto& idle = s.counts.at(0);
+        ASSERT_EQ(idle.total, 32768u);
+        ASSERT_TRUE(idle.worst);
+        ASSERT_EQ(*idle.worst * empty, idle.total);
+        ASSERT_EQ(s.counts.at(1).total, 112u * 112);
+        ASSERT_EQ(s.counts.at(1).worst, cls == gpu::DeviceClass::AppleTile ? 693u : 3468u);
+        std::vector<std::string> other;
+        U stamps = 0, tails = 0;
+        for (U i = 0; i < u.passes.size(); ++i) {
+          const auto& p = u.passes[i];
+          if (p.kind == PassSite::Kind::Timestamp) ++stamps;
+          if (p.kind == PassSite::Kind::Work && p.work == w) {
+            ASSERT_EQ(stamps, 1u);
+            const auto& pass = work.fragment->passes.at(p.tmpl);
+            if (pass.name == "tail") {
+              ASSERT_EQ(p.repetition, tails++);
+              ASSERT_LE(p.estimate_ps, 8'000'000'000ull);
+              continue;
+            }
+            if (pass.name == "tail args") {
+              ASSERT_EQ(p.chunk.begin, 0u);
+              ASSERT_EQ(p.chunk.end, s.bands);
+            }
+          }
+          other.push_back(u.labels.passes.at(i));
+        }
+        EXPECT_EQ(stamps, 4u);
+        EXPECT_EQ(tails, empty + (cls == gpu::DeviceClass::AppleTile ? 19u : 4u) + 2u);
+        EXPECT_EQ(s.bands, tails);
+        const auto args = std::ranges::find(work.fragment->slots, "tail arguments", &SlotTemplate::role);
+        ASSERT_NE(args, work.fragment->slots.end());
+        auto unchanged = s.slots;
+        auto& bytes = unchanged.at(args - work.fragment->slots.begin());
+        EXPECT_EQ(bytes, 12ull * tails);
+        bytes = 0;
+        if (empty == 8) {
+          fixed = other;
+          slots = unchanged;
+        }
+        EXPECT_EQ(other, fixed);
+        EXPECT_EQ(unchanged, slots);
+        std::cout << "empty pages " << gpu::className(cls) << " empty=" << empty << " tails=" << tails
+                  << " stamps=" << stamps << " reservation=" << u.reservation.total() << "\n";
+      }, false, 1, empty);
+    }
+  }
+}
+
 TEST(View3dRecord, DeepColourChecksTheBackOfTheStackAndEveryOpeningId) {
   constexpr U w = 320, h = 180;
   const auto shot = testing::deep_colour(w, h);

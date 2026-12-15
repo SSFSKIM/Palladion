@@ -88,7 +88,8 @@ struct PressureEvidence {
 
 template<class Inspect>
 void with_pressure(gpu::Device& device, std::uint32_t width, std::uint32_t height, std::uint32_t draws,
-                   std::uint32_t sheets, bool learned, std::uint32_t bound_ns, Inspect inspect, bool sparse = false, std::uint32_t scale = 0) {
+                   std::uint32_t sheets, bool learned, std::uint32_t bound_ns, Inspect inspect, bool sparse = false,
+                   std::uint32_t scale = 0, std::uint32_t empty_pages = 0) {
   using namespace graph;
   TestStore store(device);
   const auto shot = pressure(width, height, draws, sheets, sparse);
@@ -155,6 +156,7 @@ void with_pressure(gpu::Device& device, std::uint32_t width, std::uint32_t heigh
   resolver.policy = [](const ProductRequest&) { return Answer::Keep; };
   LocalCapacityTable capacities;
   const auto impl = device.deviceClass() == gpu::DeviceClass::AppleTile ? "abuf_px_cs.metal" : "abuf_px_cs";
+  if (empty_pages) capacities.learn({"engine.view3d", impl, "tail32", resolved->key}, 32768);
   // Each sheet has two triangles. Along their shared edge the raw list
   // may have 128 nodes but the pixel always gets just one ticket.
   if (draws * sheets == 64)
