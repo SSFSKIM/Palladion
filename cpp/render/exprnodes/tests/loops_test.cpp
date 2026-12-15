@@ -34,6 +34,17 @@ SurfaceCase invariant_loop(std::uint32_t trips, int depth) {
   return make_case("invariant loop", std::move(b), {u.id, v.id, nest(u, depth).id}, 64, 64, {0, 1, 0, 1}, {0.0f});
 }
 
+/// An outer loop of `outer` trips whose body is an inner loop of `inner` trips, initialised from the outer state and
+/// updated to the parameter v.
+SurfaceCase nested_loops(std::uint32_t outer, std::uint32_t inner) {
+  pe::Builder b;
+  const E u = b.param(0), v = b.param(1);
+  const E r = b.loop(outer, {u}, [&](E, std::span<const E> st) -> std::vector<E> {
+    return {b.loop(inner, {st[0]}, [&](E, std::span<const E>) -> std::vector<E> { return {v}; })[0]};
+  })[0];
+  return make_case("nested loops", std::move(b), {u.id, v.id, r.id}, 64, 64, {0, 1, 0, 1}, {0.0f});
+}
+
 struct Counted {
   std::uint64_t tape = 0, kernel = 0;
 };
@@ -65,6 +76,23 @@ TEST(ExprLoops, AnInvariantUpdateLoopIsChargedEveryTrip) {
     // The whole pass at 1024^2 is far over apple_tile's bound, so the lowering must cut it (or refuse it).
     EXPECT_GT(estimate_ps(Pass::Evaluate, c, hi, l, e), graph::kAppleTileDispatchNs * 1000);
   }
+}
+
+TEST(ExprLoops, ALoopRunsItsBodyOnlyAsOftenAsItsParentRuns) {
+  // An outer loop of 0 trips never enters its body: its inner loop's trips are charged nothing.
+  constexpr std::uint32_t kInner = 10'000'000;
+  const Counted none = count(nested_loops(0, kInner)), once = count(nested_loops(1, kInner)),
+                twice = count(nested_loops(2, kInner));
+  EXPECT_LT(none.tape, 64u);
+  EXPECT_LT(none.kernel, 64u);
+  // An outer loop of 2 trips runs the inner loop's trips twice: twice one trip's charge, to within the outer loop's
+  // own few operations.
+  EXPECT_GE(once.tape, 2ull * kInner);
+  EXPECT_GE(once.kernel, 2ull * kInner);
+  EXPECT_GE(twice.tape, 2 * once.tape - 64);
+  EXPECT_LE(twice.tape, 2 * once.tape + 64);
+  EXPECT_GE(twice.kernel, 2 * once.kernel - 64);
+  EXPECT_LE(twice.kernel, 2 * once.kernel + 64);
 }
 
 TEST(ExprLoops, NestedTripCountsSaturateRatherThanWrap) {
