@@ -1,3 +1,12 @@
+# The repository's pytest testpaths exclude perf/. Check evidence handling with
+# CPU fixtures and software decoding; neither GPU nor external corpus is needed.
+[[job]]
+name = "unit"
+hosts = ["linux"]
+needs = ["build"]
+groups = ["premerge"]
+run = "time python3 -B -m pytest -q perf/c11"
+
 # Opt-in. Book one host and one job at a time. The same clean pin must have
 # passed the validated job on that device before the timed job may start.
 [[job]]
