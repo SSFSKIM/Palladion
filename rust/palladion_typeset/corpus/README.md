@@ -13,5 +13,8 @@
   `ci/blobs/k3.json`, and the `typeset-corpus` job reads it from
   `$PALLADION_GATE_BLOBS/public.jsonl`. `S2`'s spike branch records its sources, commit
   SHAs and licences (`spikes/s2/corpus/public-summary.json`).
+- `owner_coverage.py` — no corpus: it harvests the owner's `Tex` and `MathTex` strings from
+  the reference set's Tex caches in place, as the SDK would send them, into a directory
+  outside the repository, typesets them and reports the failures by cause (local only).
 
 Every string in this directory and in `tests/` was written for Palladion.

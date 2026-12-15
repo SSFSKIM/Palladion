@@ -15,6 +15,11 @@ pub(crate) const X_ARROWS: &[&str] = &[
     "xrightleftharpoons", "xtofrom", "xmapsto", "xlongequal",
 ];
 
+/// One argument, as the specification's JSON writes a command's shape.
+fn one_arg() -> serde_json::Value {
+    serde_json::json!({"kind": "right", "pattern": {"kind": "fixed-len", "len": 1}})
+}
+
 pub(crate) fn spec() -> &'static CommandSpec {
     static S: OnceLock<CommandSpec> = OnceLock::new();
     S.get_or_init(|| {
@@ -22,6 +27,15 @@ pub(crate) fn spec() -> &'static CommandSpec {
             .expect("the committed command specification parses");
         for name in X_ARROWS {
             doc["commands"][*name] = serde_json::json!({"kind": "glob-cmd", "pattern": "{,b}t", "alias": name});
+        }
+        // Text-mode commands upstream lacks or shapes for math only (`textmode`): the text
+        // accents take the letter they accent (`\^` is upstream's argumentless hat).
+        for name in crate::textmode::ACCENTS {
+            let alias = doc["commands"][*name]["alias"].clone();
+            doc["commands"][*name] = serde_json::json!({"kind": "cmd", "args": one_arg(), "alias": alias});
+        }
+        for name in ["textsuperscript", "textsubscript"] {
+            doc["commands"][name] = serde_json::json!({"kind": "cmd", "args": one_arg(), "alias": null});
         }
         let json: JsonCommandSpec = serde_json::from_value(doc).expect("the command specification is well formed");
         json.into()
