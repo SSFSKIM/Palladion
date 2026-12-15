@@ -1,0 +1,30 @@
+// graph-calibrate-refit <artifact>: the CPU refit of a filter calibration sitting (calibrate_filter.h) from its
+// artifact (calibrate_io.h; the job's calibrate-filter-points.txt). No device: it reads the points, rebuilds the
+// sitting's specs through calibrate_filter_specs for the artifact's run and class, and prints the fits' lines as the
+// sitting does (calibrate_filter_fit.h). Exit 0 when the fits ran (a fit the solver refuses is a result, printed), 1
+// when a rebuilt spec is not the recorded one (refused by name), 2 when the artifact does not read.
+#include <cstdio>
+#include <string>
+
+#include "calibrate_filter_fit.h"
+#include "palladion/gpu/device_class.h"
+
+int main(int argc, char** argv) {
+  using namespace palladion::graph::check;
+  if (argc != 2) {
+    std::fprintf(stderr, "usage: graph-calibrate-refit <calibrate-filter-points.txt>\n");
+    return 2;
+  }
+  std::string error;
+  const std::optional<CalibrationArtifact> a = read_calibration_artifact(argv[1], &error);
+  if (!a) {
+    std::fprintf(stderr, "graph-calibrate-refit: %s: %s\n", argv[1], error.c_str());
+    return 2;
+  }
+  std::printf("calibrate-filter refit run=%s class=%s points=%zu specs=%zu\n", a->run_id.c_str(),
+              a->device_class ? palladion::gpu::className(*a->device_class) : "na", a->points.size(), a->specs.size());
+  int rc = 0;
+  for (const auto& [name, c] : refit_filter_artifact(*a))
+    if (c.refusal.rfind("refit refused: ", 0) == 0) rc = 1;
+  return rc;
+}

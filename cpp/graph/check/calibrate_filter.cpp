@@ -7,7 +7,9 @@
 #include <map>
 #include <memory>
 
+#include "calibrate_filter_fit.h"
 #include "chunk_runs.h"
+#include "palladion/graph/check/calibrate_io.h"
 #include "palladion/gpu/device_class.h"
 
 namespace palladion::graph::check {
@@ -34,6 +36,21 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
     std::printf("calibrate-filter: not a measurement (%s): the sweep runs for its integrity checks; nothing it fits is a "
                 "calibration\n",
                 v.on() ? "the device validates" : trace ? "the trace device" : "not a hardware executor with timestamps");
+  // The artifact (calibrate_io.h), written as each point is measured and ended before the fits run, so a fit that is
+  // refused, wrong or never finishes costs a CPU refit from it (graph-calibrate-refit), never another sitting.
+  // Its file name alone is printed: the directory names the machine's user.
+  const std::string record_name = cfg.points_file.substr(cfg.points_file.rfind('/') + 1);
+  CalibrationArtifactWriter record;
+  if (!cfg.points_file.empty()) {
+    std::string e;
+    if (!record.open(cfg.points_file, calibrate_filter_specs(cfg.run_id, dev.deviceClass()), &e)) {
+      // No measurement without the artifact that holds it: the sweep would spend the device for a fit no refit can redo.
+      ADD_FAILURE() << "calibrate-filter: the artifact " << record_name << ": " << e << "; nothing is measured";
+      return out;
+    }
+  }
+  const std::size_t planned = std::size_t(cfg.passes) * cfg.radii.size() *
+                              (cfg.growing.size() * cfg.growing_k.size() + cfg.split.size() * cfg.split_k.size());
   // One set of kernels per (radius, K): the bound that cuts the filter at a chunk keeps g.source and g.encode whole.
   std::map<std::pair<std::uint32_t, std::uint32_t>, ChunkKernels> kernels;
   const auto kernels_for = [&](std::uint32_t radius, std::uint32_t k) -> const ChunkKernels* {
@@ -86,6 +103,8 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
                 joined(p.empty_samples_ns).c_str(),
                 joined(std::vector<std::uint64_t>(p.chunk_dispatches.begin(), p.chunk_dispatches.end())).c_str(),
                 p.refusal.empty() ? "none" : p.refusal.c_str());
+    if (std::string e; record.is_open() && !record.failed() && !record.add(p, &e))
+      ADD_FAILURE() << "calibrate-filter: the artifact " << record_name << ": " << e;
     out.points.push_back(std::move(p));
   };
   for (std::uint32_t pass = 0; pass < cfg.passes; ++pass)
@@ -104,20 +123,22 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
                   ChunkRun{k, width, height / k}, pass);
         }
     }
-  for (const auto& [name, terms] : {std::pair<std::string, std::vector<std::string>>{"fixed+taps+texels", {"fixed", "taps", "texels"}},
-                                    {"fixed+taps", {"fixed", "taps"}}}) {
-    CalibrationSpec spec;
-    spec.terms = terms;
-    spec.run_id = cfg.run_id;
-    spec.device_class = dev.deviceClass();
-    const CostCalibration c = calibrate_cost(out.points, spec);
-    for (const std::string& l : c.lines) std::printf("calibrate-filter fit=%s %s\n", name.c_str(), l.c_str());
-    std::printf("calibrate-filter fit=%s provenance=%s B_ns=%llu empty_ns=%s refusal=%s\n", name.c_str(),
-                c.provenance == Cost::Provenance::Calibrated ? "calibrated" : "provisional", (unsigned long long)c.bracket_ns,
-                c.empty_median_ns ? std::to_string(*c.empty_median_ns).c_str() : "na",
-                c.refusal.empty() ? "none" : c.refusal.c_str());
-    out.fits.push_back({name, c});
+  // Ended only whole: every planned point written. A point skipped (its kernels, a split that does not divide) or a
+  // failed write leaves the artifact without its end line, which no refit reads as complete.
+  if (record.is_open()) {
+    std::string e;
+    if (out.points.size() != planned || record.failed()) {
+      record.abandon();
+      ADD_FAILURE() << "calibrate-filter: the artifact " << record_name << " is left incomplete: " << out.points.size()
+                    << " of the " << planned << " planned points attempted" << (record.failed() ? " (a write failed: the artifact holds fewer)" : "");
+    } else if (!record.close(&e)) {
+      ADD_FAILURE() << "calibrate-filter: the artifact " << record_name << ": " << e;
+    } else {
+      std::printf("calibrate-filter artifact=%s points=%zu\n", record_name.c_str(), out.points.size());
+      std::fflush(stdout);
+    }
   }
+  out.fits = fit_filter_points(out.points, cfg.run_id, dev.deviceClass());
   std::printf("calibrate-filter done points=%zu measurement=%s\n", out.points.size(), out.measured ? "yes" : "no");
   return out;
 }

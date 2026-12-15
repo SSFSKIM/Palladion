@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <random>
 #include <set>
 #include <tuple>
 
@@ -31,277 +32,17 @@ const std::uint64_t* column(const SweepPoint& p, const std::string& name) {
   return nullptr;
 }
 
-/// Gaussian elimination's rank of the columns `cols` of `X` (already scaled to at most 1).
-std::size_t rank_of(const std::vector<std::vector<double>>& X, const std::vector<std::size_t>& cols) {
-  if (cols.empty() || X.empty()) return 0;
-  std::vector<std::vector<double>> a(X.size(), std::vector<double>(cols.size()));
-  for (std::size_t r = 0; r < X.size(); ++r)
-    for (std::size_t c = 0; c < cols.size(); ++c) a[r][c] = X[r][cols[c]];
-  std::size_t rank = 0;
-  for (std::size_t c = 0; c < cols.size() && rank < a.size(); ++c) {
-    std::size_t best = rank;
-    for (std::size_t r = rank; r < a.size(); ++r)
-      if (std::fabs(a[r][c]) > std::fabs(a[best][c])) best = r;
-    if (std::fabs(a[best][c]) < 1e-9) continue;
-    std::swap(a[best], a[rank]);
-    for (std::size_t r = 0; r < a.size(); ++r)
-      if (r != rank) {
-        const double f = a[r][c] / a[rank][c];
-        for (std::size_t k = c; k < cols.size(); ++k) a[r][k] -= f * a[rank][k];
-      }
-    ++rank;
-  }
-  return rank;
-}
-
 }  // namespace
 
-namespace {
-
-/// The envelope's program on scaled columns: minimise g.u subject to A u >= b (each row with a positive target) and
-/// u >= 0, u_i = c_i scale_i. Its constraints are numbered rows first (0 .. r-1), then the bounds (r .. r+n-1).
-struct ScaledProgram {
-  std::size_t n = 0;
-  std::vector<std::vector<double>> A;  // r x n, entries in [0, 1]
-  std::vector<double> b;               // r, positive
-  std::vector<double> g;               // n, the objective's scaled column sums, >= 0
-  std::size_t r() const { return A.size(); }
-  double coef(std::size_t k, std::size_t i) const { return k < r() ? A[k][i] : (k - r() == i ? 1.0 : 0.0); }
-  double rhs(std::size_t k) const { return k < r() ? b[k] : 0.0; }
-};
-
-/// Solves the n x n system whose row q is `row(q)` . x = rhs[q] (each row equilibrated, partial pivoting); none where
-/// a pivot falls below 1e-13 of its equilibrated row (singular to working precision).
-std::optional<std::vector<double>> solve_square(std::size_t n, const std::function<double(std::size_t, std::size_t)>& row,
-                                                const std::vector<double>& rhs) {
-  std::vector<std::vector<double>> M(n, std::vector<double>(n + 1));
-  for (std::size_t q = 0; q < n; ++q) {
-    double big = 0;
-    for (std::size_t i = 0; i < n; ++i) big = std::max(big, std::fabs(row(q, i)));
-    if (big == 0) return std::nullopt;
-    for (std::size_t i = 0; i < n; ++i) M[q][i] = row(q, i) / big;
-    M[q][n] = rhs[q] / big;
-  }
-  for (std::size_t c = 0; c < n; ++c) {
-    std::size_t piv = c;
-    for (std::size_t q = c; q < n; ++q)
-      if (std::fabs(M[q][c]) > std::fabs(M[piv][c])) piv = q;
-    if (std::fabs(M[piv][c]) < 1e-13) return std::nullopt;
-    std::swap(M[piv], M[c]);
-    for (std::size_t q = 0; q < n; ++q)
-      if (q != c && M[q][c] != 0) {
-        const double f = M[q][c] / M[c][c];
-        for (std::size_t k = c; k <= n; ++k) M[q][k] -= f * M[c][k];
-      }
-  }
-  std::vector<double> x(n);
-  for (std::size_t i = 0; i < n; ++i) x[i] = M[i][n] / M[i][i];
-  return x;
-}
-
-/// The vertex where the n constraints `active` hold with equality, if it is feasible (to a relative 1e-9): its u,
-/// clipped at 0.
-std::optional<std::vector<double>> feasible_vertex(const ScaledProgram& P, const std::vector<std::size_t>& active) {
-  const std::size_t n = P.n;
-  std::vector<double> rhs(n);
-  for (std::size_t q = 0; q < n; ++q) rhs[q] = P.rhs(active[q]);
-  std::optional<std::vector<double>> u = solve_square(n, [&](std::size_t q, std::size_t i) { return P.coef(active[q], i); }, rhs);
-  if (!u) return std::nullopt;
-  double umax = 0;
-  for (double v : *u) umax = std::max(umax, std::fabs(v));
-  for (double& v : *u) {
-    if (v < -1e-9 * umax) return std::nullopt;
-    v = std::max(0.0, v);
-  }
-  for (std::size_t k = 0; k < P.r(); ++k) {
-    long double e = 0;
-    for (std::size_t i = 0; i < n; ++i) e += (long double)P.A[k][i] * (long double)(*u)[i];
-    if (e < (long double)P.b[k] * (1 - 1e-9L)) return std::nullopt;
-  }
-  return u;
-}
-
-long double objective_of(const ScaledProgram& P, const std::vector<double>& u) {
-  long double e = 0;
-  for (std::size_t i = 0; i < P.n; ++i) e += (long double)P.g[i] * (long double)u[i];
-  return e;
-}
-
-/// The certificate of an optimal basis: its vertex feasible, multipliers lambda with sum lambda_q a_q = g all >= 0
-/// (dual feasibility), and g.u equal to sum lambda_q b_q (no gap), each to a relative tolerance. "" when it holds.
-std::string certify(const ScaledProgram& P, const std::vector<std::size_t>& active, std::vector<double>& u) {
-  const std::size_t n = P.n;
-  const std::optional<std::vector<double>> x = feasible_vertex(P, active);
-  if (!x) return "the final basis's vertex is singular or infeasible";
-  u = *x;
-  // M^T lambda = g: row i of the transposed system is constraint q's coefficient on u_i.
-  const std::optional<std::vector<double>> lambda =
-      solve_square(n, [&](std::size_t i, std::size_t q) { return P.coef(active[q], i); }, P.g);
-  if (!lambda) return "the final basis's multipliers are singular";
-  double gmax = 0;
-  for (double v : P.g) gmax = std::max(gmax, v);
-  long double dual = 0;
-  for (std::size_t q = 0; q < n; ++q) {
-    double size = 0;  // the constraint's largest coefficient: lambda's weight in g
-    for (std::size_t i = 0; i < n; ++i) size = std::max(size, std::fabs(P.coef(active[q], i)));
-    if ((*lambda)[q] * size < -1e-9 * gmax) return "a multiplier of the final basis is negative (not optimal)";
-    dual += (long double)(*lambda)[q] * (long double)P.rhs(active[q]);
-  }
-  const long double primal = objective_of(P, u);
-  if (std::fabs(double(primal - dual)) > 1e-7 * std::max(std::fabs(double(primal)), 1e-300))
-    return "the final basis's objectives differ (primal " + fmt("%.9g", double(primal)) + ", dual " + fmt("%.9g", double(dual)) + ")";
-  return "";
-}
-
-/// The dual simplex of the scaled program: max b'.y subject to A'^T y <= g, y >= 0, each row divided by its own
-/// target so b' is all ones (a reduced cost reads as a relative violation), as a dense tableau, Bland's rule. Every
-/// positive entry of the entering column enters the ratio test; where the limiting one is too small to trust (below
-/// 1e-14 of its column's largest) the step is not taken and the solve fails. The final basis, or why none.
-std::optional<std::vector<std::size_t>> simplex_basis(const ScaledProgram& P, std::string& why) {
-  const std::size_t n = P.n, r = P.r(), w = r + n;
-  double bmax = 0;
-  for (double v : P.b) bmax = std::max(bmax, v);
-  std::vector<std::vector<double>> T(n, std::vector<double>(w + 1, 0.0));
-  std::vector<double> z(w + 1, 0.0);
-  for (std::size_t i = 0; i < n; ++i) {
-    for (std::size_t k = 0; k < r; ++k) T[i][k] = P.A[k][i] * (bmax / P.b[k]);
-    T[i][r + i] = 1;
-    T[i][w] = P.g[i];
-  }
-  for (std::size_t k = 0; k < r; ++k) z[k] = -1;
-  std::vector<std::size_t> basis(n);
-  for (std::size_t i = 0; i < n; ++i) basis[i] = r + i;
-  constexpr double kEnter = 1e-9, kTrust = 1e-14;
-  constexpr std::size_t kIterations = 100000;
-  for (std::size_t iter = 0; iter < kIterations; ++iter) {
-    std::size_t enter = w;
-    for (std::size_t k = 0; k < w; ++k)
-      if (z[k] < -kEnter) {
-        enter = k;
-        break;
-      }
-    if (enter == w) {
-      // The dual's basis is the primal's active set: a basic y_k holds row k tight, a basic slack i holds u_i at 0.
-      return basis;
-    }
-    double colmax = 0;
-    for (std::size_t i = 0; i < n; ++i) colmax = std::max(colmax, T[i][enter]);
-    std::size_t leave = n;
-    double best = 0;
-    bool trusted = false;
-    for (std::size_t i = 0; i < n; ++i) {
-      if (!(T[i][enter] > 0)) continue;
-      const double q = T[i][w] / T[i][enter];
-      const bool ok = T[i][enter] > kTrust * colmax;
-      const bool lower = leave == n || q < best * (1 - 1e-12);
-      const bool tie = !lower && q <= best * (1 + 1e-12);
-      // A tie prefers a trusted entry, then Bland's smallest basic index.
-      if (lower || (tie && ((ok && !trusted) || (ok == trusted && basis[i] < basis[leave])))) best = q, leave = i, trusted = ok;
-    }
-    if (leave == n) {
-      why = "no positive entry in the entering column at iteration " + std::to_string(iter) + ", although the program is feasible";
-      return std::nullopt;
-    }
-    if (!trusted) {
-      why = "the limiting pivot at iteration " + std::to_string(iter) + " is " + fmt("%g", T[leave][enter]) +
-            ", too small against its column's " + fmt("%g", colmax) + " to step by";
-      return std::nullopt;
-    }
-    const double p = T[leave][enter];
-    for (double& v : T[leave]) v /= p;
-    for (std::size_t i = 0; i < n; ++i)
-      if (i != leave && T[i][enter] != 0) {
-        const double f = T[i][enter];
-        for (std::size_t k = 0; k <= w; ++k) T[i][k] -= f * T[leave][k];
-      }
-    if (z[enter] != 0) {
-      const double f = z[enter];
-      for (std::size_t k = 0; k <= w; ++k) z[k] -= f * T[leave][k];
-    }
-    basis[leave] = enter;
-  }
-  why = "no optimum within " + std::to_string(kIterations) + " iterations";
-  return std::nullopt;
-}
-
-/// The least objective over every feasible vertex (n of the r + n constraints tight), where their count is affordable.
-std::optional<std::vector<double>> enumerate_vertices(const ScaledProgram& P, std::string& why) {
-  constexpr double kVertices = 2e6;
-  const std::size_t n = P.n, k = P.r() + n;
-  double count = 1;
-  for (std::size_t i = 0; i < n; ++i) count = count * double(k - i) / double(i + 1);
-  if (count > kVertices) {
-    why = fmt("%.3g", count) + " vertices to enumerate, above " + fmt("%.0g", kVertices);
-    return std::nullopt;
-  }
-  std::optional<std::vector<double>> best;
-  long double best_value = 0;
-  std::vector<std::size_t> pick(n);
-  std::function<void(std::size_t, std::size_t)> choose = [&](std::size_t at, std::size_t from) {
-    if (at < n) {
-      for (std::size_t c = from; c < k; ++c) pick[at] = c, choose(at + 1, c + 1);
-      return;
-    }
-    const std::optional<std::vector<double>> u = feasible_vertex(P, pick);
-    if (!u) return;
-    const long double v = objective_of(P, *u);
-    if (!best || v < best_value) best = u, best_value = v;
-  };
-  choose(0, 0);
-  if (!best) why = "no feasible vertex found by enumeration";
-  return best;
-}
-
-}  // namespace
-
-EnvelopeSolution envelope_lp(const std::vector<std::vector<double>>& X0, const std::vector<double>& t0,
+EnvelopeSolution envelope_lp(const std::vector<std::vector<std::int64_t>>& X, const std::vector<std::int64_t>& t,
                              std::size_t objective_rows) {
   EnvelopeSolution out;
-  const std::size_t m = X0.size(), n = m ? X0[0].size() : 0;
-  objective_rows = std::min(objective_rows, m);
-  out.terms.assign(n, 0.0);
-  const auto fail = [&](EnvelopeSolution::Status status, std::string why) {
-    out.status = status;
+  if (std::string why = exact_envelope(X, t, objective_rows, out.row); !why.empty()) {
+    out.status = EnvelopeSolution::Status::Failed;
     out.why = std::move(why);
-    out.terms.clear();
     return out;
-  };
-  // Columns scaled each to its largest entry over every row.
-  std::vector<double> scale(n, 0.0);
-  for (std::size_t j = 0; j < m; ++j)
-    for (std::size_t i = 0; i < n; ++i) scale[i] = std::max(scale[i], X0[j][i]);
-  ScaledProgram P;
-  P.n = n;
-  P.g.assign(n, 0.0);
-  for (std::size_t j = 0; j < objective_rows; ++j)
-    for (std::size_t i = 0; i < n; ++i) P.g[i] += scale[i] > 0 ? X0[j][i] / scale[i] : 0.0;
-  // Only a positive target constrains (X >= 0 and c >= 0 cover the rest); a positive one no column reaches is the
-  // program's only infeasibility.
-  for (std::size_t j = 0; j < m; ++j) {
-    if (!(t0[j] > 0)) continue;
-    std::vector<double> a(n);
-    bool any = false;
-    for (std::size_t i = 0; i < n; ++i) {
-      a[i] = scale[i] > 0 ? X0[j][i] / scale[i] : 0.0;
-      any = any || a[i] > 0;
-    }
-    if (!any) return fail(EnvelopeSolution::Status::Infeasible, "row " + std::to_string(j) + ": a positive target on no column");
-    P.A.push_back(std::move(a));
-    P.b.push_back(t0[j]);
   }
-  if (P.A.empty()) return out;  // every target already covered at zero
-  // The simplex's basis, certified (feasible, dual feasible, no gap); otherwise every vertex where affordable.
-  std::string why;
-  std::vector<double> u;
-  const std::optional<std::vector<std::size_t>> basis = simplex_basis(P, why);
-  if (basis) why = certify(P, *basis, u);
-  if (!basis || !why.empty()) {
-    std::string also;
-    const std::optional<std::vector<double>> v = enumerate_vertices(P, also);
-    if (!v) return fail(EnvelopeSolution::Status::Numerical, "the simplex failed (" + why + "), and enumeration: " + also);
-    u = *v;
-  }
-  for (std::size_t i = 0; i < n; ++i) out.terms[i] = scale[i] > 0 ? u[i] / scale[i] : 0.0;
+  for (const LpInt& v : out.row.num) out.terms.push_back(ratio_to_double(v, out.row.den));
   return out;
 }
 
@@ -322,6 +63,12 @@ SweepPoint measure_point(const gpu::Device& device, const std::function<RunExecu
   p.eligible = facts.timestamps && !v.on() && facts.executor == gpu::Executor::Hardware && !trace;
   p.device = std::string(gpu::className(device.deviceClass())) + " " + (trace ? "trace" : facts.executor == gpu::Executor::Hardware ? "hardware" : "not hardware") +
              ", validation " + (v.on() ? "on" : "off") + (facts.timestamps ? "" : ", no timestamps");
+  p.executor = trace ? "trace"
+               : facts.executor == gpu::Executor::Hardware   ? "hardware"
+               : facts.executor == gpu::Executor::Translated ? "translated"
+                                                             : "cpu";
+  p.validated = v.on();
+  p.timestamps = facts.timestamps;
   const std::string where = point_name(p);
   const auto refuse = [&](const std::string& why) {
     p.refusal = where + ": " + why;
@@ -409,6 +156,7 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   if (points.empty()) return refuse("no points");
   if (spec.terms.empty()) return refuse("no term to fit");
   if (spec.dispatches == 0) return refuse("the spec declares 0 dispatches (Cost::dispatches is at least 1)");
+  if (!(spec.headroom >= 0 && spec.headroom <= 10)) return refuse("a headroom of " + fmt("%g", spec.headroom) + ", not within 0 to 10");
 
   // ---- The input, checked before anything is fitted ----------------------------------------------------------
   for (const SweepPoint& p : points) {
@@ -474,7 +222,7 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
     provisional.push_back(std::to_string(out.passes.size()) + " pass over the sweep, fewer than " + std::to_string(min_passes) +
                           ": a single-pass input is never Calibrated");
 
-  // ---- B: min((i), (ii)), floored at 0 -------------------------------------------------------------------------
+  // ---- B: min((i), the qualifying (ii)), floored at 0 -----------------------------------------------------------
   std::vector<std::uint64_t> pooled;
   for (const SweepPoint& p : points) pooled.insert(pooled.end(), p.empty_samples_ns.begin(), p.empty_samples_ns.end());
   const double empty_ns = double(median_of_ns(pooled)) / 1000.0;
@@ -485,40 +233,54 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
     used.insert(p.granularity);
     if (p.growing) growing[{p.shape, p.pass, p.granularity}].push_back({double(p.chunks), double(*p.median_ps) / 1000.0});
   }
-  std::set<RunGranularity> read;
+  // An intercept qualifies for B only where its least-squares standard error is under a quarter of the empty bracket's
+  // median: a long shape's intercept under a percent of noise spreads far wider than B, and is an ordinary point.
+  std::set<RunGranularity> qualified;
+  std::vector<std::string> bracket_stops;  // the stop: no envelope is fitted
   double b = empty_ns;
   out.bracket_source = "(i) the sitting's empty-bracket median";
   for (const auto& [key, xy] : growing) {
-    BracketReading r{std::get<0>(key), std::get<1>(key), std::get<2>(key), 0, 0};
+    BracketReading r;
+    r.shape = std::get<0>(key), r.pass = std::get<1>(key), r.granularity = std::get<2>(key);
     std::set<double> ks;
     for (const auto& [k, y] : xy) ks.insert(k);
     r.ks = ks.size();
-    if (r.ks < 2) {
+    if (r.ks < 2 || xy.size() < 3) {
+      r.why = xy.size() < 3 ? "fewer than 3 points, no standard error" : "one K, no intercept";
       out.intercepts.push_back(r);
       continue;
     }
+    const double N = double(xy.size());
     double mx = 0, my = 0;
     for (const auto& [k, y] : xy) mx += k, my += y;
-    mx /= double(xy.size()), my /= double(xy.size());
+    mx /= N, my /= N;
     double sxx = 0, sxy = 0;
     for (const auto& [k, y] : xy) sxx += (k - mx) * (k - mx), sxy += (k - mx) * (y - my);
-    r.intercept_ns = my - (sxy / sxx) * mx;
+    const double slope = sxy / sxx;
+    r.intercept_ns = my - slope * mx;
+    double ssr = 0;
+    for (const auto& [k, y] : xy) ssr += (y - r.intercept_ns - slope * k) * (y - r.intercept_ns - slope * k);
+    r.se_ns = std::sqrt(ssr / (N - 2) * (1.0 / N + mx * mx / sxx));
+    r.qualified = r.se_ns < empty_ns / 4;
+    if (!r.qualified) r.why = "its standard error " + fmt("%.1f", r.se_ns) + " ns is not under a quarter of the empty median";
     out.intercepts.push_back(r);
-    read.insert(r.granularity);
+    if (!r.qualified) continue;
+    qualified.insert(r.granularity);
     if (r.intercept_ns < b) {
       b = r.intercept_ns;
       out.bracket_source = "(ii) the intercept of " + r.shape + " (sweep pass " + std::to_string(r.pass) + ")";
     }
     const double lo = std::min(r.intercept_ns, empty_ns), hi = std::max(r.intercept_ns, empty_ns);
     if (lo <= 0 || hi > 2 * lo)
-      provisional.push_back("B disagrees: the empty bracket's median (i) " + fmt("%.0f", empty_ns) + " ns against the intercept (ii) " +
-                            fmt("%.0f", r.intercept_ns) + " ns of " + r.shape + " (sweep pass " + std::to_string(r.pass) +
-                            "), more than a factor of 2 apart");
+      bracket_stops.push_back("B disagrees: the empty bracket's median (i) " + fmt("%.0f", empty_ns) + " ns against the qualifying "
+                            "intercept (ii) " + fmt("%.0f", r.intercept_ns) + " ns of " + r.shape + " (sweep pass " +
+                            std::to_string(r.pass) + "), more than a factor of 2 apart");
   }
   for (RunGranularity g : used)
-    if (!read.count(g))
-      provisional.push_back("no growing shape read at " + granularity_name(g) +
-                            " granularity (K equal chunks of fixed content at two K or more): B is unconfirmed");
+    if (!qualified.count(g))
+      bracket_stops.push_back("no qualifying intercept at " + granularity_name(g) +
+                            " granularity (a growing shape of K equal chunks at two K or more and three points or more, its "
+                            "standard error under a quarter of the empty bracket's median): B is unconfirmed");
   if (b < 0) b = 0, out.bracket_source += ", floored at 0";
   out.bracket_ns = std::uint64_t(std::floor(b + 1e-6));  // down to a whole ns (B errs small), past rounding noise
   out.lines.push_back("calibrate " + spec.run_id + ": B = " + std::to_string(out.bracket_ns) + " ns, " + out.bracket_source +
@@ -527,22 +289,49 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   for (const BracketReading& r : out.intercepts)
     out.lines.push_back("calibrate " + spec.run_id + ": (ii) " + r.shape + " (" + granularity_name(r.granularity) + ", sweep pass " +
                         std::to_string(r.pass) + ", " + std::to_string(r.ks) + " K): " +
-                        (r.ks < 2 ? std::string("one K, no intercept read") : fmt("%.0f ns", r.intercept_ns)));
+                        (r.ks < 2 || r.se_ns < 0 ? r.why
+                                                 : fmt("%.1f ns", r.intercept_ns) + ", standard error " + fmt("%.1f ns", r.se_ns) +
+                                                       (r.qualified ? ", qualifies" : ", does not qualify")));
+  // The stop, once every reading is printed: no envelope is fitted without a confirmed B.
+  if (!bracket_stops.empty()) {
+    std::string why;
+    for (const std::string& w : bracket_stops) why += (why.empty() ? "" : "; ") + w;
+    return refuse(why);
+  }
+  // Each run's target subtracts what the judge subtracts (judge_runs): min(its own empty-bracket median, B) a bracket,
+  // the corrected median clamped at 0 (a run under the subtraction is a zero-work target).
+  const auto exact_target = [&](const SweepPoint& p) {
+    const __int128 subtracted = std::min<__int128>(__int128(*p.empty_median_ps), __int128(out.bracket_ns) * 1000);
+    return __int128(*p.median_ps) - subtracted * __int128(p.brackets);
+  };
 
   // ---- The columns: fitted only where each varies independently of the others -----------------------------------
+  // Every column and target is an integer the exact program admits (exact_lp.h), refused by name beyond it.
   const std::size_t n = spec.terms.size(), m = points.size();
-  std::vector<std::vector<double>> X(m, std::vector<double>(n)), Xs(m, std::vector<double>(n));
-  std::vector<double> target(m);
+  if (n > kLpMaxTerms) return refuse(std::to_string(n) + " terms, above the " + std::to_string(kLpMaxTerms) + " the exact program admits");
+  if (m > kLpMaxRows) return refuse(std::to_string(m) + " points, above the " + std::to_string(kLpMaxRows) + " the exact program admits");
+  std::vector<std::vector<std::int64_t>> X(m, std::vector<std::int64_t>(n));
+  std::vector<std::int64_t> target(m);
   for (std::size_t j = 0; j < m; ++j) {
-    for (std::size_t i = 0; i < n; ++i) X[j][i] = double(*column(points[j], spec.terms[i]));
-    target[j] = double(*points[j].median_ps) - double(out.bracket_ns) * 1000.0 * double(points[j].brackets);
+    for (std::size_t i = 0; i < n; ++i) {
+      const std::uint64_t v = *column(points[j], spec.terms[i]);
+      if (v > std::uint64_t(kLpMaxValue))
+        return refuse(point_name(points[j]) + ": its column '" + spec.terms[i] + "' is " + std::to_string(v) +
+                      ", above the 2^53 the exact program admits");
+      X[j][i] = std::int64_t(v);
+    }
+    const __int128 t = std::max<__int128>(exact_target(points[j]), 0);
+    if (t > kLpMaxValue)
+      return refuse(point_name(points[j]) + ": its target of " + std::to_string(std::uint64_t(std::min<__int128>(t, UINT64_MAX))) +
+                    " ps is above the 2^53 the exact program admits");
+    target[j] = std::int64_t(t);
   }
   out.fit.resize(n);
   std::vector<std::size_t> fitted;
   for (std::size_t i = 0; i < n; ++i) {
     TermFit& f = out.fit[i];
     f.name = spec.terms[i];
-    double hi = 0, lo = X[0][i];
+    std::int64_t hi = 0, lo = X[0][i];
     bool any_chunk = false;
     for (std::size_t j = 0; j < m; ++j) {
       hi = std::max(hi, X[j][i]), lo = std::min(lo, X[j][i]);
@@ -560,14 +349,16 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
       }
     }
     f.run_min = std::uint64_t(lo), f.run_max = std::uint64_t(hi);
-    for (std::size_t j = 0; j < m; ++j) Xs[j][i] = hi > 0 ? X[j][i] / hi : 0;
     if (hi == lo) {
       f.note = "its column is constant over the sweep, indistinguishable from the bracket constant";
       continue;
     }
     std::vector<std::size_t> with = fitted;
     with.push_back(i);
-    if (rank_of(Xs, with) < with.size()) {
+    std::string why;
+    const std::size_t rank = exact_rank(X, with, why);
+    if (!why.empty()) return refuse("the columns' exact rank: " + why);
+    if (rank < with.size()) {
       std::string others;
       for (std::size_t k : fitted) others += (others.empty() ? "" : ", ") + spec.terms[k];
       f.note = "its column is collinear with " + others + " over the sweep";
@@ -580,87 +371,208 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
     if (!f.fitted) provisional.push_back("term '" + f.name + "' unfitted: " + f.note);
   if (fitted.empty()) return refuse("no term's column varies over the sweep");
 
-  // ---- The envelope -------------------------------------------------------------------------------------------
+  // ---- The single rows: which form proves `single` in each pass ----------------------------------------------
+  // A K = 1 run recording one dispatch brackets that dispatch: its single row is its run row. Where a pass holds no
+  // such run, each K = 1 run recording several brackets them whole, and a bracket bounds each dispatch inside it, so
+  // the row's single figure must cover that run's target (the whole-chunk bound). In a pass that has one-dispatch
+  // runs, its multi-dispatch K = 1 points are ordinary run points and nothing more.
+  std::vector<std::size_t> singles;  // points whose single row the final row must cover
+  {
+    std::map<std::uint32_t, std::string> proved_at;
+    for (std::uint32_t pass : out.passes) out.single_forms[pass] = SingleForm::None;
+    for (std::size_t j = 0; j < m; ++j) {
+      const SweepPoint& p = points[j];
+      if (p.chunks == 1 && p.chunk_dispatches == std::vector<std::uint32_t>{1} && out.single_forms[p.pass] != SingleForm::OneDispatchRun)
+        out.single_forms[p.pass] = SingleForm::OneDispatchRun, proved_at[p.pass] = point_name(p);
+    }
+    for (std::size_t j = 0; j < m; ++j) {
+      const SweepPoint& p = points[j];
+      if (p.chunks != 1 || p.chunk_dispatches.size() != 1) continue;
+      const SingleForm form = out.single_forms[p.pass];
+      if (p.chunk_dispatches[0] == 1) {
+        singles.push_back(j);
+      } else if (form != SingleForm::OneDispatchRun) {
+        if (form == SingleForm::None) out.single_forms[p.pass] = SingleForm::WholeChunkBound, proved_at[p.pass] = point_name(p);
+        singles.push_back(j);
+      }
+    }
+    for (const auto& [pass, form] : out.single_forms)
+      out.lines.push_back("calibrate " + spec.run_id + ": single " +
+                          (form == SingleForm::None
+                               ? "not proved in sweep pass " + std::to_string(pass) + ": no K=1 run"
+                               : "proved in sweep pass " + std::to_string(pass) + " by " +
+                                     (form == SingleForm::OneDispatchRun ? "a one-dispatch run" : "the whole-chunk bound") +
+                                     " at " + proved_at[pass]));
+  }
+  const auto per_dispatch = [&](const std::string& t) {
+    for (const SweepPoint& p : points)
+      if (std::find(p.per_dispatch_columns.begin(), p.per_dispatch_columns.end(), t) != p.per_dispatch_columns.end()) return true;
+    return t == "fixed";
+  };
   // Per point, the row's single-figure columns: its first chunk's at one dispatch, per spec term (PassCut::single's).
   const auto single_row = [&](const SweepPoint& p) {
-    std::vector<double> row(n, 0.0);
+    std::vector<std::uint64_t> row(n, 0);
     for (std::size_t i = 0; i < n; ++i)
       for (std::size_t k = 0; k < p.columns.size(); ++k)
-        if (p.columns[k].first == spec.terms[i]) row[i] = double(p.chunk_columns[0][k]);
+        if (p.columns[k].first == spec.terms[i]) row[i] = p.chunk_columns[0][k];
     return row;
   };
-  // The whole-chunk bound: a K = 1 run recording several dispatches brackets them whole, and a bracket bounds each
-  // dispatch inside it, so the row's single figure must cover the run's target there: one more constraint per point.
-  std::vector<std::size_t> whole;
-  std::vector<std::vector<double>> Xw;
+  std::vector<std::vector<std::uint64_t>> run_rows(m, std::vector<std::uint64_t>(n));
   for (std::size_t j = 0; j < m; ++j)
-    if (points[j].chunks == 1 && points[j].chunk_dispatches.size() == 1 && points[j].chunk_dispatches[0] > 1)
-      whole.push_back(j), Xw.push_back(single_row(points[j]));
-  std::vector<std::vector<double>> Xf(m + whole.size(), std::vector<double>(fitted.size()));
-  std::vector<double> tf = target;
+    for (std::size_t i = 0; i < n; ++i) run_rows[j][i] = *column(points[j], spec.terms[i]);
+
+  // ---- Stage 1: the envelope over the run points alone ----------------------------------------------------------
+  std::vector<std::vector<std::int64_t>> Xf(m, std::vector<std::int64_t>(fitted.size()));
   for (std::size_t j = 0; j < m; ++j)
     for (std::size_t k = 0; k < fitted.size(); ++k) Xf[j][k] = X[j][fitted[k]];
-  for (std::size_t w = 0; w < whole.size(); ++w) {
-    for (std::size_t k = 0; k < fitted.size(); ++k) Xf[m + w][k] = Xw[w][fitted[k]];
-    tf.push_back(target[whole[w]]);
-  }
-  const EnvelopeSolution c = envelope_lp(Xf, tf, m);  // the runs' summed estimate; the whole-chunk rows constrain only
-  if (c.status == EnvelopeSolution::Status::Numerical)
-    return refuse("the envelope's linear program failed numerically (" + c.why + "), not for want of a feasible envelope");
-  if (c.status == EnvelopeSolution::Status::Infeasible) {
-    for (std::size_t j = 0; j < Xf.size(); ++j) {
-      bool any = false;
-      for (double x : Xf[j]) any |= x > 0;
-      if (tf[j] > 0 && !any)
-        return refuse(point_name(points[j < m ? j : whole[j - m]]) + (j < m ? "" : " (its whole-chunk bound)") +
-                      ": a target no fitted column can cover");
-    }
-    return refuse("the envelope's linear program is infeasible (" + c.why + ")");
-  }
-  for (std::size_t k = 0; k < fitted.size(); ++k) {
-    TermFit& f = out.fit[fitted[k]];
-    f.fitted_ps = c.terms[k];
-    const double v = f.fitted_ps * (1.0 + spec.headroom);
-    f.envelope_ps = v > 0 ? std::uint64_t(std::ceil(v * (1.0 - 1e-12))) : 0;
-    if (v > 0 && f.envelope_ps == 0) f.envelope_ps = 1;
-  }
-  const auto covers = [&](std::size_t j) {
-    long double e = 0;
-    for (std::size_t i = 0; i < n; ++i) e += (long double)out.fit[i].envelope_ps * (long double)X[j][i];
-    return e >= (long double)target[j];
+  const EnvelopeSolution c = envelope_lp(Xf, target);
+  if (!c) return refuse("the envelope's linear program failed: " + c.why);
+  // From here to the rounding every term is an exact ratio num / den (den > 0) at WideInt's width. Its derivation:
+  // stage 1's terms are P_i / D, P_i <= 2^437 and D <= 2^436 (exact_lp.h); a single row's entries and its target are
+  // at most 2^53 (checked), so its estimate and per-dispatch part over D are at most 8 x 2^53 x 2^437 = 2^493 and T D
+  // 2^489; a raise factor a / b has a <= 2^494, b <= 2^493 (two compared: 2^987); a raised term P_i a / (D b), at most
+  // 2^931 / 2^929; the fixed term's least raise sh / (D col), at most 2^489 / 2^489 (two compared: 2^978), assigned
+  // whole (the fixed term is 0 where it applies); a change found by cross-multiplying a term before (stage 1's,
+  // 2^437 / 2^436) and after (2^931 / 2^929), either product at most 2^1367; times the headroom's (10^6 + h) / 10^6 (h
+  // at most 10^7: < 2^24), at most 2^955 / 2^949, and the negligible-term check's further x 1000, at most 2^965. All
+  // under WideInt's 2^1536.
+  struct Ratio {
+    WideInt num{0}, den{1};
   };
-  const auto single_of = [&](const std::vector<double>& row) {
-    long double e = 0;
-    for (std::size_t i = 0; i < n; ++i) e += (long double)out.fit[i].envelope_ps * (long double)row[i];
-    return e;
+  const auto value = [](const Ratio& r) { return ratio_to_double(r.num, r.den); };
+  std::vector<Ratio> term(n);
+  std::vector<WideInt> P(n, WideInt(0));  // stage 1's numerators over the common denominator D
+  const WideInt D = WideInt::from(c.row.den);
+  for (std::size_t k = 0; k < fitted.size(); ++k) {
+    P[fitted[k]] = WideInt::from(c.row.num[k]);
+    term[fitted[k]] = {P[fitted[k]], D};
+  }
+  for (std::size_t i = 0; i < n; ++i) out.fit[i].fitted_ps = value(term[i]);
+
+  // ---- Stage 2: the single rows raise the per-dispatch terms, never lowering any ------------------------------------
+  // The per-dispatch terms (fixed and each per-dispatch count) are raised together by the least common factor that
+  // covers every single row the stage-1 row leaves short: a chunk's further dispatches each pay them again, which a
+  // single figure counts once. A short row whose per-dispatch part is 0 raises the fixed term alone, by the least
+  // amount. Each raise is recorded. Exact: a row is short only where its estimate is under its target.
+  std::vector<bool> negligible(n, false);  // a positive term under a thousandth of a picosecond after the headroom
+  try {
+    Ratio factor{WideInt(1), WideInt(1)};
+    std::vector<std::pair<std::size_t, WideInt>> flat;  // (point, its shortfall x D) where the per-dispatch part is 0
+    for (std::size_t j : singles) {
+      const std::vector<std::uint64_t> row = single_row(points[j]);
+      WideInt all(0), pd(0);
+      for (std::size_t i = 0; i < n; ++i) {
+        if (row[i] > std::uint64_t(kLpMaxValue))
+          return refuse(point_name(points[j]) + ": its single row's column '" + spec.terms[i] + "' is " + std::to_string(row[i]) +
+                        ", above the 2^53 the exact program admits");
+        const WideInt v = WideInt(row[i]) * P[i];
+        all += v;
+        if (per_dispatch(spec.terms[i])) pd += v;
+      }
+      const WideInt td = WideInt(target[j]) * D;
+      if (all >= td) continue;
+      if (pd.sign() > 0) {
+        const WideInt a = td - (all - pd);
+        if (a * factor.den > factor.num * pd) factor = {a, pd};
+      } else {
+        flat.push_back({j, td - all});
+      }
+    }
+    const std::vector<Ratio> before = term;
+    if (factor.num > factor.den)
+      for (std::size_t i = 0; i < n; ++i)
+        if (per_dispatch(spec.terms[i])) term[i] = {term[i].num * factor.num, term[i].den * factor.den};
+    if (!flat.empty()) {
+      std::size_t fixed = n;
+      for (std::size_t i = 0; i < n; ++i)
+        if (spec.terms[i] == "fixed" && out.fit[i].fitted) fixed = i;
+      if (fixed == n) return refuse("a single row is short and holds no per-dispatch figure, with no fitted fixed term to raise");
+      Ratio add;
+      for (const auto& [j, short_d] : flat) {
+        const std::uint64_t col = single_row(points[j])[fixed];
+        if (col == 0) return refuse(point_name(points[j]) + ": its single row is short and charges no fixed term");
+        const Ratio r{short_d, D * WideInt(col)};
+        if (r.num * add.den > add.num * r.den) add = r;
+      }
+      // Such a row's per-dispatch part is 0 while it charges the fixed term (col > 0), so the fixed term is 0 here
+      // (every term is non-negative); its least raise is then its whole figure, assigned (no sum widens the ratio).
+      if (!term[fixed].num.is_zero()) return refuse("a solver defect: the fixed term is positive where a short row's per-dispatch part is 0");
+      term[fixed] = add;
+    }
+    for (std::size_t i = 0; i < n; ++i)
+      if (term[i].num * before[i].den != before[i].num * term[i].den) {
+        out.fit[i].raised_from_ps = value(before[i]);
+        out.fit[i].fitted_ps = value(term[i]);
+        out.lines.push_back("calibrate " + spec.run_id + ": term " + spec.terms[i] + " raised by the single check from " +
+                            fmt("%.6g", value(before[i])) + " to " + fmt("%.6g", value(term[i])) + " ps");
+      }
+
+    // ---- The final row: +headroom, rounded up, checked exactly ------------------------------------------------
+    // Each term times (10^6 + h) / 10^6, h the headroom in millionths, rounded up to a whole picosecond.
+    const WideInt hnum(std::int64_t(1'000'000) + std::llround(spec.headroom * 1e6)), hden(std::int64_t(1'000'000));
+    for (std::size_t i : fitted) {
+      TermFit& f = out.fit[i];
+      const WideInt e = WideInt::ceil_div(term[i].num * hnum, term[i].den * hden);
+      if (e > WideInt(std::uint64_t(UINT64_MAX)))
+        return refuse("term '" + f.name + "' comes to " + e.to_string() + " ps after the headroom, above 2^64");
+      f.envelope_ps = e.limb(0);
+      negligible[i] = term[i].num.sign() > 0 && term[i].num * hnum * WideInt(1000) < term[i].den * hden;
+    }
+  } catch (const exact::Overflow& e) {
+    return refuse(std::string("the single check or the rounding: an overflow of the exact width (") + e.what() + ")");
+  } catch (const exact::Inexact& e) {
+    return refuse(std::string("the single check or the rounding: an inexact division (") + e.what() + ")");
+  }
+  // Exact: the final row (integer ps) times the integer columns, in unsigned __int128 with overflow-checked products and
+  // sums (saturating: an overflow covers any target), against the integer target (median ps - B x 1000 x brackets).
+  using u128 = unsigned __int128;
+  const auto estimate = [&](const std::vector<std::uint64_t>& row) {
+    u128 sum = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+      u128 v;
+      if (__builtin_mul_overflow(u128(out.fit[i].envelope_ps), u128(row[i]), &v) || __builtin_add_overflow(sum, v, &sum))
+        return ~u128(0);
+    }
+    return sum;
+  };
+  const auto covers = [&](const std::vector<std::uint64_t>& row, const SweepPoint& p) {
+    const __int128 t = exact_target(p);
+    return t <= 0 || estimate(row) >= u128(t);
   };
   const auto covers_all = [&] {
     for (std::size_t j = 0; j < m; ++j)
-      if (!covers(j)) return false;
-    for (std::size_t w = 0; w < whole.size(); ++w)
-      if (single_of(Xw[w]) < (long double)target[whole[w]]) return false;
+      if (!covers(run_rows[j], points[j])) return false;
+    for (std::size_t j : singles)
+      if (!covers(single_row(points[j]), points[j])) return false;
     return true;
   };
   // A positive term under a thousandth of a picosecond is dropped only where every target stays covered.
   for (std::size_t i : fitted) {
     TermFit& f = out.fit[i];
-    if (f.fitted_ps > 0 && f.fitted_ps * (1.0 + spec.headroom) < 1e-3) {
+    if (negligible[i]) {
       const std::uint64_t kept = f.envelope_ps;
       f.envelope_ps = 0;
       if (!covers_all()) f.envelope_ps = kept;
     }
   }
   for (std::size_t j = 0; j < m; ++j)
-    if (!covers(j)) {
-      long double e = 0;
-      for (std::size_t i = 0; i < n; ++i) e += (long double)out.fit[i].envelope_ps * (long double)X[j][i];
-      return refuse(point_name(points[j]) + ": the row estimates " + fmt("%.0f", double(e)) + " ps under the target " +
-                    fmt("%.0f", target[j]) + " ps");
+    if (!covers(run_rows[j], points[j]))
+      return refuse(point_name(points[j]) + ": the final row estimates " + fmt("%.0f", double(estimate(run_rows[j]))) +
+                    " ps under the target " + fmt("%.0f", double(exact_target(points[j]))) + " ps (exact)");
+  for (std::size_t j : singles)
+    if (!covers(single_row(points[j]), points[j]))
+      return refuse(point_name(points[j]) + ": the final row's single figure " + fmt("%.0f", double(estimate(single_row(points[j])))) +
+                    " ps is under the target " + fmt("%.0f", double(exact_target(points[j]))) + " ps (exact)");
+  {
+    long double charged = 0, targets = 0;
+    for (std::size_t j = 0; j < m; ++j) {
+      charged += (long double)estimate(run_rows[j]);
+      targets += (long double)std::max<__int128>(exact_target(points[j]), 0);
     }
-  for (std::size_t w = 0; w < whole.size(); ++w)
-    if (single_of(Xw[w]) < (long double)target[whole[w]])
-      return refuse(point_name(points[whole[w]]) + ": the row's single figure " + fmt("%.0f", double(single_of(Xw[w]))) +
-                    " ps is under the target " + fmt("%.0f", target[whole[w]]) + " ps of its whole-chunk bound");
+    out.slack = targets > 0 ? double(charged / targets) : 0.0;
+    out.lines.push_back("calibrate " + spec.run_id + ": slack " + fmt("%.4f", out.slack) +
+                        " (the final row's summed charged estimate over the summed targets)" + (out.slack > 1.5 ? ": loose" : ""));
+  }
   for (std::size_t i : fitted) {
     TermFit& f = out.fit[i];
     f.calibrated = f.envelope_ps > 0;
@@ -669,43 +581,10 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
       provisional.push_back("term '" + f.name + "' " + f.note);
     }
   }
-  // The single check, in either form: at every K = 1 run, the row's single figure covers the run's target. Recording
-  // one dispatch, the run's bracket is that dispatch; recording several, the bracket bounds each of them (the
-  // whole-chunk bound, also a constraint of the envelope above). Each pass over the sweep needs one such run, or the
-  // per-dispatch terms stay Provisional; which form proved each pass is recorded (single_forms).
   {
-    const auto per_dispatch = [&](const std::string& t) {
-      for (const SweepPoint& p : points)
-        if (std::find(p.per_dispatch_columns.begin(), p.per_dispatch_columns.end(), t) != p.per_dispatch_columns.end()) return true;
-      return t == "fixed";
-    };
-    std::map<std::uint32_t, std::string> proved_at;
-    for (std::uint32_t pass : out.passes) out.single_forms[pass] = SingleForm::None;
-    for (std::size_t j = 0; j < m; ++j) {
-      const SweepPoint& p = points[j];
-      if (p.chunks != 1 || p.chunk_dispatches.size() != 1) continue;
-      const bool one = p.chunk_dispatches[0] == 1;
-      SingleForm& form = out.single_forms[p.pass];
-      if (one && form != SingleForm::OneDispatchRun) form = SingleForm::OneDispatchRun, proved_at[p.pass] = point_name(p);
-      if (!one && form == SingleForm::None) form = SingleForm::WholeChunkBound, proved_at[p.pass] = point_name(p);
-      const long double single = single_of(single_row(p));
-      if (single < (long double)target[j])
-        provisional.push_back("the single check fails at " + point_name(p) + " (" +
-                              (one ? "a one-dispatch run" : "the whole-chunk bound over " + std::to_string(p.chunk_dispatches[0]) +
-                                                                " dispatches") +
-                              "): the row's single figure " + fmt("%.0f", double(single)) + " ps is under its target " +
-                              fmt("%.0f", target[j]) + " ps");
-    }
     std::string missing;
-    for (const auto& [pass, form] : out.single_forms) {
+    for (const auto& [pass, form] : out.single_forms)
       if (form == SingleForm::None) missing += (missing.empty() ? "" : ", ") + std::to_string(pass);
-      out.lines.push_back("calibrate " + spec.run_id + ": single " +
-                          (form == SingleForm::None
-                               ? "not proved in sweep pass " + std::to_string(pass) + ": no K=1 run"
-                               : "proved in sweep pass " + std::to_string(pass) + " by " +
-                                     (form == SingleForm::OneDispatchRun ? "a one-dispatch run" : "the whole-chunk bound") +
-                                     " at " + proved_at[pass]));
-    }
     if (!missing.empty())
       for (TermFit& f : out.fit)
         if (per_dispatch(f.name) && f.calibrated) {
@@ -754,6 +633,49 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
                       ": the Cost's comment: fitted on the stamp-free form from run " + spec.run_id + ", passes " + passes +
                       " over the sweep, " + std::to_string(m) + " points; terms " + varied + " over the ranges above; B " +
                       std::to_string(out.bracket_ns) + " ns; " + fmt("%.0f%%", spec.headroom * 100) + " headroom");
+  return out;
+}
+
+PlanRecovery plan_recovery(std::span<const SweepPoint> plan, const CalibrationSpec& spec, const SyntheticSitting& sitting,
+                           double factor) {
+  PlanRecovery out;
+  std::vector<SweepPoint> points(plan.begin(), plan.end());
+  std::mt19937 rng(sitting.seed);
+  std::uniform_real_distribution<double> noise(-sitting.point_noise, sitting.point_noise);
+  for (SweepPoint& p : points) {
+    long double ps = 0;
+    for (const std::string& t : spec.terms) {
+      const auto truth = sitting.truth_ps.find(t);
+      const std::uint64_t* col = column(p, t);
+      if (truth != sitting.truth_ps.end() && col) ps += (long double)truth->second * (long double)*col;
+    }
+    const double scale = (p.pass < sitting.pass_scale.size() ? sitting.pass_scale[p.pass] : 1.0) *
+                         (sitting.point_noise > 0 ? 1.0 + noise(rng) : 1.0);
+    const std::int64_t ns = std::llround(double(ps) * scale / 1000.0 + double(sitting.bracket_ns) * double(p.brackets));
+    p.samples_ns.assign(kTimingRepeats, std::uint64_t(std::max<std::int64_t>(ns, 0)));
+    p.median_ps = median_of_ns(p.samples_ns);
+    p.empty_samples_ns.assign(kTimingRepeats,
+                              std::uint64_t(std::max<std::int64_t>(std::int64_t(sitting.bracket_ns) + sitting.empty_offset_ns, 0)));
+    p.empty_median_ps = median_of_ns(p.empty_samples_ns);
+  }
+  out.fit = calibrate_cost(points, spec);
+  out.ok = !out.fit.refused;
+  if (out.fit.refused) out.lines.push_back("plan recovery: the fit refused: " + out.fit.refusal);
+  for (const TermFit& f : out.fit.fit) {
+    TermRecovery r;
+    r.name = f.name;
+    const auto truth = sitting.truth_ps.find(f.name);
+    r.truth_ps = truth == sitting.truth_ps.end() ? 0.0 : truth->second;
+    r.final_ps = f.envelope_ps;
+    r.ratio = r.truth_ps > 0 ? double(r.final_ps) / r.truth_ps : 0.0;
+    r.ok = r.truth_ps > 0 ? double(r.final_ps) >= r.truth_ps && double(r.final_ps) <= factor * r.truth_ps : r.final_ps == 0;
+    out.ok = out.ok && r.ok;
+    out.lines.push_back("plan recovery: term " + r.name + ": truth " + fmt("%.6g", r.truth_ps) + " ps, final " +
+                        std::to_string(r.final_ps) + " ps, ratio " + fmt("%.6f", r.ratio) +
+                        (r.ok ? "" : r.truth_ps > 0 && double(r.final_ps) < r.truth_ps ? ": UNDER its truth, not Calibrated by this plan"
+                                                                                         : ": outside the factor " + fmt("%.3g", factor)));
+    out.terms.push_back(std::move(r));
+  }
   return out;
 }
 

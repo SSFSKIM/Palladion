@@ -18,7 +18,8 @@
 // dispatches), taps (pixels x taps a pixel) and texels (pixels, the RunCosts::Sweep form's zero-priced count), so the
 // two volume terms separate through the radius and the fixed term through K at a fixed total. It fits {fixed, taps,
 // texels} and {fixed, taps} and prints both, with (i) the empty bracket against (ii) every growing shape's intercept.
-// It writes no Cost: the coordinator names the run whose fit kinds.cpp takes (its CALIBRATION HOOK).
+// Its points go to an artifact (calibrate_io.h) as they are measured, from which graph-calibrate-refit fits them again
+// on the CPU through the same specs (calibrate_filter_fit.h). It writes no Cost: the coordinator names the run whose fit kinds.cpp takes (its CALIBRATION HOOK).
 #pragma once
 #include <cstdint>
 #include <string>
@@ -38,6 +39,10 @@ struct CalibrateFilterConfig {
   std::vector<std::uint32_t> split_k{4, 12, 36};
   std::uint32_t passes = 2;
   std::string run_id = "local";
+  /// Where the sweep's artifact goes (calibrate_io.h): its specs first (where they do not write, nothing is measured),
+  /// each point as it is measured, its end line before the fits run and only when every planned point was written.
+  /// Empty: none.
+  std::string points_file;
 };
 
 struct CalibrateFilterResult {
