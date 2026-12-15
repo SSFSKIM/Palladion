@@ -11,6 +11,7 @@
 
 #include "palladion/gpu/trace.h"
 #include "pressure_graph.h"
+#include "relight.h"
 #include "forecast.h"
 #include "cold.h"
 #include "../src/pool_bounds.h"
@@ -1280,4 +1281,73 @@ TEST(View3dRecord, GuardedDemandsAreReportedInRecordsNotWords) {
 }
 
 }  // namespace
+}  // namespace palladion::render::view3d
+
+
+namespace palladion::render::view3d {
+TEST(Relight, OnlyChangesOutsideMeshVisibilityMayHit) {
+  const auto shot = testing::pressure(320, 180, 2, 1);
+  auto make = [&](int edit) {
+    scene::DescriptionBuilder b;
+    auto view = *shot.frame->view;
+    if (edit == 1) view.steps[0].view_from_world[12] += .125f;
+    b.view(view);
+    b.environment({1, 1, edit == 2 ? 0.f : 1.f});
+    b.light({{0, 0, edit == 3 ? -1.f : 1.f}, {1, 1, 1}, edit == 4 ? 2.f : 1.f});
+    auto draws = shot.frame->scene3->draws;
+    if (edit == 5) draws[0].model.front()[12] += .25f;
+    if (edit == 6) std::reverse(draws.begin(), draws.end());
+    if (edit == 7) draws[0].double_sided = false;
+    if (edit == 8) draws[0].translucent = false;
+    if (edit == 9) draws[0].entity = 42;
+    if (edit == 10) draws[0].model.push_back(draws[0].model.front());
+    if (edit == 11) draws[0].mesh = {};
+    for (auto& d : draws) b.draw3(d);
+    b.overlay_step({});
+    return b.finish();
+  };
+  const auto key = relight::visibility(*make(0));
+  for (int edit : {2, 3, 4, 9}) EXPECT_EQ(key, relight::visibility(*make(edit))) << edit;
+  for (int edit : {1, 5, 6, 7, 11}) EXPECT_NE(key, relight::visibility(*make(edit))) << edit;
+  for (int edit : {8, 10}) EXPECT_THROW(relight::visibility(*make(edit)), std::invalid_argument) << edit;
+}
+}  // namespace palladion::render::view3d
+
+namespace palladion::render::view3d {
+TEST(Relight, FrameAndVisibilityHaveIndependentProductKeys) {
+  using namespace graph;
+  Registry r;
+  register_today_kinds(r);
+  register_engine_forms(r);
+  register_graph_tuning(r);
+  register_view3d(r);
+  regions::register_composite(r);
+  relight::install(r);
+  auto registry = r.freeze();
+  auto shot = testing::pressure(320, 180, 2, 1);
+  auto make = [&](float e) {
+    scene::DescriptionBuilder b;
+    b.view(*shot.frame->view);
+    b.environment({e, e, e});
+    for (auto draw : shot.frame->scene3->draws) {
+      draw.domain = schema::RadiometricDomain::SceneReferred;
+      b.draw3(draw);
+    }
+    b.overlay_step({});
+    auto f = b.finish();
+    return relight::build(*f, *registry, {{}, false, true});
+  };
+  auto a = make(.5f), b = make(2);
+  ASSERT_TRUE(a.graph) << a.errors.front().to_string();
+  ASSERT_TRUE(b.graph) << b.errors.front().to_string();
+  ASSERT_NE(a.graph->picture().hash, b.graph->picture().hash);
+  auto find = [](const Graph& g) {
+    return std::ranges::find_if(g.nodes(), [](const Node& n) { return n.kind->id == relight::form; });
+  };
+  auto left = find(*a.graph), right = find(*b.graph);
+  ASSERT_NE(left, a.graph->nodes().end()) << "no independent visibility producer";
+  ASSERT_NE(right, b.graph->nodes().end());
+  EXPECT_EQ(left->hash, right->hash);
+  EXPECT_EQ(left->type.structure, Structure::Records);
+}
 }  // namespace palladion::render::view3d
