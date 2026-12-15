@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Runs graph-check on this host's executors (ci/jobs.d/n3.toml). Run from the checkout root inside tools/env.
-#   cpp/graph/check/run_graph_check.sh check|cost <graph-check binary> <out> [<metal setting>...]
+#   cpp/graph/check/run_graph_check.sh check|cost|judge <graph-check binary> <out> [<metal setting>...]
 # The mode is an argument, given by the job's own line; nothing inherited chooses or changes what it runs. So are the
 # Metal compiler settings of the offline libraries (macOS, below): each `none` (no -std) or a value for metal's -std
-# (metal4.0, say); none given is `none`; cost mode takes one, check mode one or more.
+# (metal4.0, say); none given is `none`; cost mode takes one, check mode one or more, judge mode none.
 #
 # check: GraphCheck.* through N2's cpp/gpu/testkit/run_battery.sh and nothing else (one process per executor, each
 #   under its backend's validation, the battery's watchdog and pid lock, artifacts under <out>/<executor>/).
@@ -82,11 +82,19 @@
 #      own line, not an assumption.
 #    - Its output and <out>/graph-cost.log are filtered as check's are, the launching shell's report of a signal
 #      death included.
+#
+# judge: case (f)'s judge alone, GraphCost.TimestampsAgainstEstimates (dispatch_timing.h), the mini's timed row
+#   (graph-cost-judge, under tools/measure): cost mode's environment, lock, pid file, filter and log (<out>/graph-cost.log)
+#   with one launch and nothing else (no warming, archive, offline, kernel, memory or runs arm). It requires the binary
+#   to list that test by its exact name before anything launches, and takes no Metal setting. Its log says whether the
+#   run held the machine's measurement lock (PALLADION_MEASURE_LOCK_FILE, which tools/measure exports; its path is not
+#   printed) and the load average before and after the launch.
 set -euo pipefail
-usage() { echo "usage: run_graph_check.sh check|cost <graph-check binary> <out> [<metal setting>...]" >&2; exit 2; }
+usage() { echo "usage: run_graph_check.sh check|cost|judge <graph-check binary> <out> [<metal setting>...]" >&2; exit 2; }
 [ "$#" -ge 3 ] || usage
 mode="$1" bin="$2" out="$3"
-case "$mode" in check|cost) ;; *) usage ;; esac
+case "$mode" in check|cost|judge) ;; *) usage ;; esac
+[ "$mode" != judge ] || [ "$#" = 3 ] || usage
 shift 3
 metal_settings=("$@")
 [ "${#metal_settings[@]}" -gt 0 ] || metal_settings=(none)
@@ -382,20 +390,22 @@ families() {
   awk '/^[^ ]/{f=$1; sub(/\.$/, "", f); order[++k]=f; next} /^  /{n[f]++}
        END{for(i=1;i<=k;i++) print order[i], n[order[i]]+0}' <<<"$listing"
 }
-every='Sizes/GraphCost.*:GraphCostWarm.*:GraphCostWarmCache.*:Threads/GraphCostWarmThreads.*:GraphCostMemory.*'
-every+=':Sizes/GraphCostRuns.*'
-families "$every" > "$private/families" || { echo "run_graph_check.sh: the binary's test listing failed" >&2; exit 1; }
-for want in Sizes/GraphCost GraphCostWarm GraphCostWarmCache Threads/GraphCostWarmThreads GraphCostMemory \
-    Sizes/GraphCostRuns; do
-  grep -q "^$want [1-9]" "$private/families" || { echo "run_graph_check.sh: the binary lists no $want test" >&2; exit 1; }
-done
+if [ "$mode" = cost ]; then
+  every='Sizes/GraphCost.*:GraphCostWarm.*:GraphCostWarmCache.*:Threads/GraphCostWarmThreads.*:GraphCostMemory.*'
+  every+=':Sizes/GraphCostRuns.*'
+  families "$every" > "$private/families" || { echo "run_graph_check.sh: the binary's test listing failed" >&2; exit 1; }
+  for want in Sizes/GraphCost GraphCostWarm GraphCostWarmCache Threads/GraphCostWarmThreads GraphCostMemory \
+      Sizes/GraphCostRuns; do
+    grep -q "^$want [1-9]" "$private/families" || { echo "run_graph_check.sh: the binary lists no $want test" >&2; exit 1; }
+  done
+fi
 # Case (f)'s judge, by its exact name: this job is where it runs unvalidated, the only place its two median rules fail.
 judge='GraphCost.TimestampsAgainstEstimates'
 { families "$judge" > "$private/judge-family" && grep -qx 'GraphCost 1' "$private/judge-family"; } ||
   { echo "run_graph_check.sh: the binary lists no $judge test" >&2; exit 1; }
 # On macOS the archive arm's binary, graph-cost-coldcache, built beside graph-check (cpp/graph/check/CMakeLists.txt).
 coldbin="$(dirname "$bin")/graph-cost-coldcache"
-if [ "$executor" = metal ]; then
+if [ "$executor" = metal ] && [ "$mode" = cost ]; then
   [ -x "$coldbin" ] || { echo "run_graph_check.sh: no graph-cost-coldcache beside the graph-check binary (build it)" >&2; exit 2; }
   launch_bin="$coldbin" families 'GraphCostColdCache.*' > "$private/cold-families" && grep -q '^GraphCostColdCache 1$' "$private/cold-families" ||
     { echo "run_graph_check.sh: graph-cost-coldcache lists no GraphCostColdCache test" >&2; exit 1; }
@@ -515,6 +525,19 @@ launch() {
     fi
   fi
 }
+
+# Judge mode: the judge's one launch, then out. Its record: whether the run held the machine's measurement lock (the
+# variable tools/measure exports, its path not printed) and the load average either side of the launch.
+if [ "$mode" = judge ]; then
+  loadavg() { if [ -r /proc/loadavg ]; then cut -d' ' -f1-3 /proc/loadavg; else sysctl -n vm.loadavg | tr -d '{}' | xargs; fi; }
+  if [ -n "${PALLADION_MEASURE_LOCK_FILE-}" ]; then measured="under the measurement lock (tools/measure)"
+  else measured="not under the measurement lock (tools/measure): no timed row"; fi
+  echo "graph-cost judge: $measured; load average before $(loadavg)" | tee -a "$out/graph-cost.log"
+  launch "the judge (case f)" "$judge" off
+  echo "graph-cost judge: load average after $(loadavg)" | tee -a "$out/graph-cost.log"
+  if [ "$(cat "$pidfile" 2>/dev/null || true)" = "$$" ]; then rm -f "$pidfile"; fi
+  exit "$rc"
+fi
 
 # The archive arm's folder of Apple's shader cache: the user's cache directory as /usr/bin/getconf gives it, joined
 # with the bundle identifier graph-cost-coldcache carries, and nothing else. The shared com.apple.metal folder at the

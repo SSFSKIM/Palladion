@@ -224,14 +224,22 @@ for v in $(compgen -e); do case "$v" in GTEST_*|VK_*) clean+=(-u "$v") ;; esac; 
 clean+=(PLD_RUN_BATTERY="$tmp/runner" PLD_GETCONF="$tmp/getconf" STUB_CACHE="$tmp/cache" PLD_XCRUN="$tmp/xcrun")  # after every -u: env reads the first assignment's end as its options' end
 check() { rm -rf "$tmp/out"; "${clean[@]}" TMPDIR="$tmp" "$@" bash "$script" check "$tmp/bin" "$tmp/out" ${SETTINGS-} 2>&1; }
 cost() { rm -rf "$tmp/out"; "${clean[@]}" TMPDIR="$tmp" "$@" bash "$script" cost "$tmp/bin" "$tmp/out" ${SETTINGS-} 2>&1; }
+judge() { rm -rf "$tmp/out"; "${clean[@]}" TMPDIR="$tmp" "$@" bash "$script" judge "$tmp/bin" "$tmp/out" ${SETTINGS-} 2>&1; }
 
-# 1. N3's jobs are graph-check and graph-cost, and linux is a host of neither (graph-check's until the lock defines
-#    the extra; graph-cost's never, a CPU driver's cost being no GPU's).
-[ "$(grep '^name = ' "$jobs" | tr '\n' ' ')" = 'name = "graph-check" name = "graph-cost" ' ] || fail "n3.toml's jobs"
+# 1. N3's jobs are graph-check, graph-cost and graph-cost-judge, and linux is a host of none (graph-check's until the
+#    lock defines the extra; graph-cost's never, a CPU driver's cost being no GPU's). graph-cost-judge is the mini's
+#    timed row: timed, its run the judge mode under tools/measure.
+[ "$(grep '^name = ' "$jobs" | tr '\n' ' ')" = 'name = "graph-check" name = "graph-cost" name = "graph-cost-judge" ' ] \
+  || fail "n3.toml's jobs"
+field() { awk -v j="name = \"$1\"" -v k="^$2 = " '$0==j{f=1} f&&$0~k{print; exit} f&&/^\[\[job\]\]/{exit}' "$jobs"; }
 for j in graph-check graph-cost; do
-  hosts="$(awk -v j="name = \"$j\"" '$0==j{f=1} f&&/^hosts/{print; exit}' "$jobs")"
-  [ "$hosts" = 'hosts = ["mac", "l4"]' ] || fail "$j's hosts: $hosts"
-done; pass
+  [ "$(field "$j" hosts)" = 'hosts = ["mac", "l4"]' ] || fail "$j's hosts: $(field "$j" hosts)"
+done
+[ "$(field graph-cost-judge hosts)" = 'hosts = ["mini"]' ] || fail "graph-cost-judge's hosts: $(field graph-cost-judge hosts)"
+[ "$(field graph-cost-judge timed)" = 'timed = true' ] || fail "graph-cost-judge is not timed"
+[[ "$(field graph-cost-judge run)" == *"tools/measure cpp/graph/check/run_graph_check.sh judge build/release/bin/graph-check"* ]] \
+  || fail "graph-cost-judge's run: $(field graph-cost-judge run)"
+pass
 
 # 2. The test's own environment holds the gate's role (its unit jobs on linux): an unset-role run still takes the
 #    non-linux branch, since every run starts cleared.
@@ -306,7 +314,7 @@ if o="$(STUB_LIST_RC=1 STUB_SECTIONS="vulkan:9:9" check PALLADION_GATE_HOST=l4)"
 # 5. The mode is an argument.
 if o="$("${clean[@]}" bash "$script" "$tmp/bin" "$tmp/out" 2>&1)"; then fail "no mode passed: $o"; fi; pass
 if o="$("${clean[@]}" bash "$script" timed "$tmp/bin" "$tmp/out" 2>&1)"; then fail "an unknown mode passed: $o"; fi
-[[ "$o" == "usage: run_graph_check.sh check|cost <graph-check binary> <out> [<metal setting>...]" ]] || fail "the usage line: $o"; pass
+[[ "$o" == "usage: run_graph_check.sh check|cost|judge <graph-check binary> <out> [<metal setting>...]" ]] || fail "the usage line: $o"; pass
 #    The Metal settings are arguments too: each `none` or a -std value, no repeat, and cost mode takes one.
 for bad in "check -std=metal4.0" "check Metal4.0" "check none none" "cost none metal4.0" "check settings" "check salt"; do
   read -r m a <<<"$bad"
@@ -872,5 +880,39 @@ else
   [[ "$o" != *offline* && ! -e "$tmp/xcrun-calls" ]] || fail "the offline arm on Linux: $o"
   pass
 fi
+
+# 12. Judge mode: case (f)'s judge alone, unvalidated under cost mode's environment, for the mini's timed row.
+#    A listing without the judge fails before any launch; a listing without the cost families does not matter.
+if o="$(STUB_LIST=nojudge judge)"; then fail "judge mode without the judge passed: $o"; fi
+[[ "$o" == *"lists no GraphCost.TimestampsAgainstEstimates test"* && "$o" != *"cost executor"* ]] \
+  || fail "judge mode without the judge: $o"; pass
+o="$(STUB_LIST=nowarm judge)" || fail "judge mode needed the cost families: $o"; pass
+#    It launches exactly the judge, once, with nothing else (no warming, no archive or offline arm).
+rm -f "$tmp/xcrun-calls"
+o="$(judge VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LOADER_LAYERS_ALLOW=x MTL_DEBUG_LAYER=1 \
+       PALLADION_GPU_NO_VALIDATION=0 PALLADION_GRAPH_COST_SALT=7)" || fail "judge mode: $o"
+[ "$(sed -n 's/^graph-cost launch: //p' <<<"$o" | tr '\n' '|')" = 'the judge (case f)|' ] || fail "judge mode's launches: $o"
+[ "$(grep -o '^\[       OK \] [^ ]*' <<<"$o" | sed 's/.* //' | tr '\n' ' ')" = 'GraphCost.TimestampsAgainstEstimates ' ] \
+  || fail "judge mode's tests: $o"
+[ "$(grep -c '^cost executor=' <<<"$o")" = 1 ] || fail "judge mode started another process: $o"
+[[ "$o" != *offline* && "$o" != *"apple "* && ! -e "$tmp/xcrun-calls" ]] || fail "judge mode ran another arm: $o"
+pass
+#    The unvalidated environment, whatever was inherited: cost mode's switches set, every validation switch cleared.
+[[ "$o" == *"cost executor=$gpu novalidation=1 cost=1 require=1 args=--gtest_filter=GraphCost.TimestampsAgainstEstimates mtl=unset vklayers=unset vkenable=unset vkdisable=~implicit~ vkallow=unset "* \
+   && "$o" == *" salt=unset "* ]] || fail "judge mode's environment: $o"
+[[ "$o" == *"graph-cost $gpu: every launch runs with the Vulkan loader's implicit layers disabled"* ]] \
+  || fail "judge mode's implicit layers line: $o"
+pass
+#    The record says whether the run held the machine's measurement lock (tools/measure), with the load average before
+#    and after, and names no path.
+[[ "$o" == *"graph-cost judge: not under the measurement lock (tools/measure)"* ]] || fail "judge mode unmeasured: $o"
+o="$(judge PALLADION_MEASURE_LOCK_FILE="$tmp/measure.lock")" || fail "judge mode measured: $o"
+[[ "$o" == *"graph-cost judge: under the measurement lock (tools/measure); load average before "* && \
+   "$o" == *"graph-cost judge: load average after "* && "$o" != *"$tmp"* ]] || fail "judge mode measured: $o"
+grep -q "graph-cost judge: under the measurement lock" "$tmp/out/graph-cost.log" || fail "judge mode's log: $(cat "$tmp/out/graph-cost.log")"
+pass
+#    It takes no Metal setting: the offline arm, the only reader of one, is not in it.
+if o="$(SETTINGS=metal4.0 judge)"; then fail "judge mode took a setting: $o"; fi
+[[ "$o" == *usage* ]] || fail "judge mode with a setting: $o"; pass
 
 echo "run_graph_check.sh: $n cases pass"
