@@ -410,6 +410,9 @@ std::uint32_t mixw(std::uint32_t h, std::uint32_t v) {
 struct Model {
   std::map<std::uint32_t, Words> frame;  // by slot key: what the frame holds after the last run (a retry's carry)
   std::map<std::uint32_t, Words> held;   // by slot key: every slot's words after the last run (to inspect)
+  /// A negative control's seam: the template uses (of a work, by template and use) whose writes are lost, as though the
+  /// use had lost its binding while the pass kept the rest.
+  std::function<bool(const Work&, std::uint32_t tmpl, std::uint32_t use)> lose;
   std::uint32_t runs = 0;
   std::map<std::uint32_t, std::uint64_t> folded;  // per fold step: the pixels it folded, over every run
   Words result;                                   // the output root's words after the last run
@@ -495,7 +498,7 @@ struct Model {
           if (fold && x.per == 2 && x.writes) count = mem[x.slot][p * 2 + 1];  // rv.fold.acc's picture, updated
         }
         for (const Slot& x : slots) {
-          if (!x.writes) continue;
+          if (!x.writes || (lose && lose(work, site.tmpl, x.use))) continue;
           for (std::uint32_t w = 0; w < x.per; ++w) {
             std::uint32_t v = mixw(mixw(x.ids ? hi : h, x.use), w);
             if (fold && x.per == 4 && w == 3) v = count + 1;
@@ -1612,6 +1615,15 @@ TEST(RecycleApplied, AFirstWriteOfPartsThatCoverTheSlotIsAWholeWrite) {
     b.execute(*staged->in.instance, std::uint32_t(staged->in.instance->units.size() - 1));
     ASSERT_FALSE(a.result.empty());
     EXPECT_TRUE(a.result == b.result);
+    // The negative control: the first half's write lost (render's use 1, part 0 of 2) while the second's stays, the
+    // recycled frame no longer equals the staged one: each half writes its own part, not the slot.
+    Model lost;
+    lost.lose = [](const Work& x, std::uint32_t tmpl, std::uint32_t use) {
+      return x.implementation == "rv.view" && tmpl == 0 && use == 1;
+    };
+    lost.execute(*m->in.instance, std::uint32_t(m->in.instance->units.size() - 1));
+    ASSERT_FALSE(lost.result.empty());
+    EXPECT_FALSE(lost.result == b.result) << "a lost half's write leaves the bytes equal: the model writes whole slots";
   }
 }
 
