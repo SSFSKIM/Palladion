@@ -1430,25 +1430,29 @@ TEST(OrderKey, AShapeParameterChangesIt) {
 /// fill -> t.tint -> encode, t.tint's implementation replaced by a regional one whose one pass carries `cost` (none:
 /// no Cost), on `cls` under `tuning`: the world, the plan and an instance of it.
 struct Costed {
+  /// With `edit`, the replaced fragment is edited after its one pass's Cost is set.
+  using Edit = std::function<void(Fragment&)>;
   std::unique_ptr<World> w;
   Graph g;
   ResolvedPreset pr;
   Planned p;
   std::unique_ptr<FixedResolver> res;
   Instantiated in;
-  Costed(DeviceClass cls, std::optional<Cost> cost, const std::vector<std::pair<std::string, std::uint64_t>>& tuning = {}) {
+  Costed(DeviceClass cls, std::optional<Cost> cost, const std::vector<std::pair<std::string, std::uint64_t>>& tuning = {},
+         Edit edit = {}) {
     ExecOptions o;
-    o.replace = [cost](const std::string& kind) -> std::optional<Implementation> {
+    o.replace = [cost, edit](const std::string& kind) -> std::optional<Implementation> {
       if (kind != "t.tint") return std::nullopt;
-      Implementation i = impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, [cost](std::span<const NodeShape>, const PlanContext&) {
+      Implementation i = impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, [cost, edit](std::span<const NodeShape>, const PlanContext&) {
         Fragment f;
         f.passes = {pass("tint", gpu::PassKind::Compute,
                          {use(SlotRef::input(0), gpu::Access::Read, gpu::kStageCompute),
                           use(SlotRef::output(), gpu::Access::Write, gpu::kStageCompute)})};
         f.passes[0].cost = cost;
+        if (edit) edit(f);
         return f;
       });
-      i.exec.regional = true;
+      i.exec.regional = !edit;
       return i;
     };
     w = std::make_unique<World>(false, cls, o);
@@ -1508,6 +1512,38 @@ TEST(CostProvenance, ProvenanceMovesNoPrintHashOrCut) {
   ASSERT_TRUE(provisional.in.instance && calibrated.in.instance) << provisional.in.error << calibrated.in.error;
   EXPECT_EQ(provisional.in.instance->print(), calibrated.in.instance->print());
   EXPECT_FALSE(provisional.in.instance->units.back().runs.empty()) << "t.tint is cut by rows";
+}
+
+// The guard lists a compute pass with no Cost, as such, where the bound is held and the lowering lets it through:
+// vulkan_core with dispatch_ns set lowers it uncut and reports it (apple_tile refuses it when lowered).
+TEST(CostProvenance, TheGuardListsAComputePassWithNoCost) {
+  const Costed bounded(DeviceClass::VulkanCore, std::nullopt, {{"dispatch_ns", 1'000'000}});
+  ASSERT_TRUE(bounded.p.plan) << bounded.p.error;
+  const std::vector<ProvisionalCost> listed = bounded.tint_entries();
+  ASSERT_EQ(listed.size(), 1u);
+  ProvisionalCost want{bounded.tint_node(), "t.tint", false, 0, "tint"};
+  want.no_cost = true;
+  EXPECT_EQ(listed[0], want);
+  // Where no bound is held, nothing is listed.
+  const Costed free(DeviceClass::VulkanCore, std::nullopt);
+  ASSERT_TRUE(free.p.plan) << free.p.error;
+  EXPECT_TRUE(free.tint_entries().empty());
+}
+
+// The guard skips Copy and Fill templates, whose Cost instantiation never reads, with a Cost or without; a render pass
+// with a provisional Cost stays listed.
+TEST(CostProvenance, TheGuardSkipsCopyAndFillPasses) {
+  const Costed filled(DeviceClass::AppleTile, tint_cost(Cost::Provenance::Calibrated), {}, [](Fragment& f) {
+    f.slots = {bytes("scratch")};
+    PassTemplate clear = pass("clear", gpu::PassKind::Fill, {use(SlotRef::own(0), gpu::Access::Write, gpu::kStageCopy)});
+    clear.cost = tint_cost(Cost::Provenance::Provisional);
+    PassTemplate bare = pass("bare", gpu::PassKind::Fill, {use(SlotRef::own(0), gpu::Access::Write, gpu::kStageCopy)});
+    bare.cost.reset();
+    f.passes.insert(f.passes.begin(), {clear, bare});
+    f.passes.back().uses.push_back(use(SlotRef::own(0), gpu::Access::Read, gpu::kStageCompute));
+  });
+  ASSERT_TRUE(filled.p.plan) << filled.p.error;
+  EXPECT_TRUE(filled.tint_entries().empty()) << filled.tint_entries()[0].name;
 }
 
 // A missing Cost is still refused by name on a class that holds the bound; provenance is no way around it.

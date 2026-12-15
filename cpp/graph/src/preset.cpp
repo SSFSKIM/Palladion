@@ -148,6 +148,12 @@ std::optional<ResolvedPreset> admit_class_preset(std::span<const std::uint8_t> b
                                                                         : "is out of order after '" +
                                                                               t.implementations[k - 1]->node + "'"));
   }
+  // On apple_tile one dispatch is kept short (design 4.6), as resolution holds it: a dispatch_ns that is given is more
+  // than 0 and at most kDispatchNsCeiling; one that is absent is the class default (the instance falls back to it).
+  if (*gpu_class(t.device_class) == gpu::DeviceClass::AppleTile)
+    if (const std::optional<std::uint64_t> ns = out.tuning("dispatch_ns"); ns && (*ns == 0 || *ns > kDispatchNsCeiling))
+      return fail(error, name + ": tuning 'dispatch_ns' of " + std::to_string(*ns) +
+                             " ns on apple_tile: a bound of more than 0 and at most 25 ms (25000000 ns) is held there");
   // The table packed afresh, as resolution packs it, so that one key has one stored form (no trailing bytes or
   // another vtable layout carried from the input).
   flatbuffers::FlatBufferBuilder fbb;

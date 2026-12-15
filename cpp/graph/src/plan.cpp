@@ -730,9 +730,13 @@ std::vector<ProvisionalCost> Plan::provisional_costs() const {
   // dispatch_ns is set.
   if (context.device_class != gpu::DeviceClass::AppleTile && context.tuning_value("dispatch_ns") == 0) return out;
   const auto add = [&out](std::uint32_t node, const std::string& implementation, bool ids, const Fragment& f) {
-    for (std::size_t t = 0; t < f.passes.size(); ++t)
-      if (f.passes[t].cost && f.passes[t].cost->provenance == Cost::Provenance::Provisional)
-        out.push_back({node, implementation, ids, std::uint32_t(t), f.passes[t].name});
+    for (std::size_t t = 0; t < f.passes.size(); ++t) {
+      const PassTemplate& pt = f.passes[t];
+      // A Copy or a Fill is no dispatch: instantiation never reads its Cost.
+      if (pt.kind == gpu::PassKind::Copy || pt.kind == gpu::PassKind::Fill) continue;
+      if (pt.cost ? pt.cost->provenance == Cost::Provenance::Provisional : dispatches(pt))
+        out.push_back({node, implementation, ids, std::uint32_t(t), pt.name, !pt.cost});
+    }
   };
   for (std::uint32_t v = 0; v < nodes.size(); ++v) {
     const PlanNode& n = nodes[v];

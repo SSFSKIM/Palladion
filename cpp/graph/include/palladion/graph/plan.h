@@ -160,13 +160,15 @@ struct PlanRun {
   bool operator==(const PlanRun&) const = default;
 };
 
-/// A pass whose lowered Cost is provisional (Cost::Provenance), as Plan::provisional_costs lists it.
+/// A pass whose lowered Cost is provisional (Cost::Provenance), or a compute pass with none, as Plan::provisional_costs
+/// lists it.
 struct ProvisionalCost {
   std::uint32_t node = 0;      // the plan's node (a fused form's: its last link)
   std::string implementation;  // the member's id, or the fused form's
   bool ids = false;            // in the fragment that writes ids too (PlanNode::ids_fragments, PlanChain::ids_fragment)
   std::uint32_t pass = 0;      // the pass template, in that fragment
   std::string name;            // its name
+  bool no_cost = false;        // a compute pass with no Cost at all (lowered where the class does not refuse it)
   bool operator==(const ProvisionalCost&) const = default;
 };
 
@@ -185,11 +187,12 @@ struct Plan {
   /// BLAKE3 of print().
   ir::Hash hash() const;
   /// The guard on provisional figures: each (node, implementation, pass) of this plan, every member's fragment and every
-  /// fused form's, whose Cost is provisional (Cost::Provenance), on a device class that holds the bound (apple_tile, or
-  /// any class with dispatch_ns set); empty on one that holds none. It covers the graphs that are planned, and only
+  /// fused form's, whose Cost is provisional (Cost::Provenance), or that is a compute pass with no Cost (`no_cost`;
+  /// apple_tile refuses one when lowered, a bounded vulkan_core lowers it uncut and reports it), on a device class that
+  /// holds the bound (apple_tile, or any class with dispatch_ns set); empty on one that holds none. Copy and Fill
+  /// templates are skipped: instantiation never reads their Cost. A render pass is listed by its Cost alone. It covers the graphs that are planned, and only
   /// those: the frame loop runs it over the plans of its composed registry's supported scenes, against an explicit
   /// list that may only shrink, and a node is accepted into production only when it is off that list in those plans.
-  /// A pass with no Cost is not here: the lowering refuses it by name where the bound is held.
   std::vector<ProvisionalCost> provisional_costs() const;
   std::optional<std::uint32_t> product(std::uint32_t node, Port port) const;
 };
