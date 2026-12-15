@@ -10,13 +10,15 @@
 # 2. The GPU part (not with `cpu`): pld-overlay2d-check through the battery over the same packages at 1 and 8 steps,
 #    on each executor of the host (mac: metal, kosmickrisp; l4: vulkan; linux: lavapipe), in two runs:
 #    (a) validated, over each package's covering subset (PLD_OVERLAY2D_FRAMES=cover): D13a, the forced cut, D8's zeros,
-#        the poison test and the negative controls;
+#        the poison test and the negative controls (W-math's, for the node harness: 1080p with every case, then 4K
+#        with node identity alone);
 #    (b) only once (a) passed on that executor: the identity arms (D13a and the forced cut) over every frame, without
 #        validation (validation catches misuse of the API, which (a) covers on every pass shape; identity needs every
 #        frame).
 #    Each run must list, run once and pass every case it names, and the harness checks the scenes it ran against
-#    examples/SUPPORTED less the skips. On lavapipe, where today's resolve may not open, the harness falls back to the
-#    node's determinism and says so.
+#    examples/SUPPORTED less the skips. On lavapipe, where today's cpp/rhi does not open, the harnesses are asked for
+#    the determinism reference (PLD_OVERLAY2D_REFERENCE=determinism, set here and nowhere else) and say so on a line:
+#    determinism and control-against-production only, not compared with today's renderer.
 #   The corpus is examples/SUPPORTED's scenes (`scenes`, the default), or W-math (`wmath`: D20's descriptions of the
 #   capture the gate puts at $PALLADION_GATE_BLOBS/W-math.pdl, 1080p and 4K, one step; its artifacts under wmath/): the
 #   strips at each scale (part 1) and the batteries over it with the fixtures (part 2).
@@ -36,7 +38,18 @@ if [[ $scope == wmath ]]; then
   pdl=${PALLADION_GATE_BLOBS-}/W-math.pdl
   [[ -n ${PALLADION_GATE_BLOBS-} && -f $pdl ]] || { echo 'n4-2d: no W-math capture in the gate blobs' >&2; exit 1; }
 fi
+# The daemon runtime directory, chosen before anything starts (runtime_dir.sh: an inherited one kept, else its own under
+# /tmp, mode 700; one too long for the daemon's socket refused by name). At exit the daemon started under its own is
+# stopped and it is removed.
+source "$(dirname "${BASH_SOURCE[0]}")/runtime_dir.sh"
+pld_runtime_dir pld-n4-2d || exit 1
 bin=build/release/bin
+scratch=""
+finish() {
+  pld_runtime_dir_finish "$bin/palladion"
+  [[ -z $scratch ]] || rm -rf "$scratch"
+}
+trap finish EXIT
 blobs=0
 case "${PALLADION_GATE_HOST-}" in
   mac) executors=metal,kosmickrisp blobs=1 ;;
@@ -48,7 +61,6 @@ for exe in "$bin/pld-overlay2d-strips" "$bin/palladiond" build/release/cpp/ir/pl
   [[ -x $exe ]] || { echo "n4-2d: no $exe (build first)" >&2; exit 2; }
 done
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/pld-n4-2d.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$out"
 require=()
 [[ $blobs == 1 ]] && require=(--require-all)
@@ -115,6 +127,14 @@ suite=Overlay2dCheck
 covering="$suite.NodeLevelIdentityWithTodaysResolve,$suite.AForcedCutToTheFinestChunkGivesEqualBytes,$suite.EveryWideTileWidthGivesEqualBytes,$suite.AnOverlayThatDrawsNothingWritesZeros,$suite.TwoPoisonPatternsGiveEqualProducts,$suite.EachNegativeControlFailsItsOwnComparisonOnly"
 identity="$suite.NodeLevelIdentityWithTodaysResolve,$suite.AForcedCutToTheFinestChunkGivesEqualBytes"
 fi
+# W-math's validated covering run for the node harness goes in two: 1080p with every covering case, then 4K with node
+# identity alone. Validation is for API misuse, which 1080p's cut arms show on every pass shape the 4K ones have; at 4K
+# the forced cut (32,400 passes a frame) and the width sweep (up to 16,201) under the debug layer prove nothing more and
+# cost most of the run. 4K's cut arms run in the unvalidated identity run, every frame.
+covering_4k=""
+if [[ $scope == wmath && $harness == node ]]; then
+  covering_4k="$suite.NodeLevelIdentityWithTodaysResolve"
+fi
 listing=$("$bin/$exe" --gtest_list_tests 2>/dev/null) || { echo 'n4-2d: cannot list tests' >&2; exit 1; }
 listed=$(awk -v s="$suite" '$0 == s "." { on=1; next } /^[^ ]/ { on=0 } on && /^  / { print s "." $1 }' <<<"$listing" \
   | paste -sd, -)
@@ -136,11 +156,31 @@ unvalidated_bin() {
   echo "$scratch/unvalidated/$exe"
 }
 
+# run_battery.sh refuses at once while an earlier battery process of this user is alive (one lock per user on the
+# host, shared by every checkout's battery: another lane's run holds it as well as ours). Wait for it instead, up to
+# PLD_N4_2D_LOCK_WAIT_S seconds (3600), saying so; past that the run fails without starting the battery.
+wait_for_battery() {
+  local lock="${TMPDIR:-/tmp}/palladion-gpu-battery-$(id -u).pid" bound=${PLD_N4_2D_LOCK_WAIT_S:-3600} waited=0 old
+  while old=$(cat "$lock" 2>/dev/null) && [[ -n $old ]] && kill -0 "$old" 2>/dev/null; do
+    if ((waited == 0)); then
+      echo "n4-2d: waiting for an earlier battery process ($old, $(ps -o comm= -p "$old" 2>/dev/null || echo '?')), up to ${bound} s"
+    fi
+    if ((waited >= bound)); then
+      echo "n4-2d: the earlier battery process ($old) still holds the GPU after ${waited} s; not starting"
+      return 1
+    fi
+    sleep 5
+    waited=$((waited + 5))
+  done
+  ((waited == 0)) || echo "n4-2d: the battery lock cleared after ${waited} s"
+}
+
 # battery <binary> <executor> <run> <cases> [VAR=value...]: one run_battery.sh process over exactly <cases>; fails
 # unless the executor ran once, its process completed once, and every case passed once.
 battery() {
   local binary=$1 executor=$2 run=$3 cases=$4
   shift 4
+  wait_for_battery || return 1
   set +e
   env "$@" PALLADION_BATTERY_EXECUTORS="$executor" GTEST_FILTER="${cases//,/:}" \
     cpp/gpu/testkit/run_battery.sh "$binary" "$out/$executor-$run" 2>&1 \
@@ -162,14 +202,25 @@ battery() {
 
 rc=0
 for executor in ${executors//,/ }; do
+  # Today's cpp/rhi does not open on lavapipe (llvmpipe lacks 4x samples), so there, and only there, both harnesses
+  # are asked for the determinism reference; each says which reference it used on a line. Nothing inherited can ask
+  # it (cleared above): an oracle that fails to open anywhere else fails the run.
+  reference=()
+  [[ $executor == lavapipe ]] && reference=(PLD_OVERLAY2D_REFERENCE=determinism)
+  scales=()
+  [[ -n $covering_4k ]] && scales=(PLD_OVERLAY2D_PDL_SCALES=1)
   if [[ $mode != identity ]] &&
-     ! battery "$PWD/$bin/$exe" "$executor" cover "$covering" PLD_OVERLAY2D_FRAMES=cover; then
+     ! { battery "$PWD/$bin/$exe" "$executor" cover "$covering" PLD_OVERLAY2D_FRAMES=cover \
+           ${scales[@]+"${scales[@]}"} ${reference[@]+"${reference[@]}"} &&
+         { [[ -z $covering_4k ]] ||
+           battery "$PWD/$bin/$exe" "$executor" cover-4k "$covering_4k" PLD_OVERLAY2D_FRAMES=cover \
+             PLD_OVERLAY2D_PDL_SCALES=2 ${reference[@]+"${reference[@]}"}; }; }; then
     echo "n4-2d: $executor: the validated covering battery failed; its identity arms do not run"
     rc=1
     continue
   fi
   [[ $mode == cover ]] && continue
   battery "$(unvalidated_bin "$executor")" "$executor" identity "$identity" PLD_OVERLAY2D_FRAMES=all \
-    PALLADION_GPU_NO_VALIDATION=1 || rc=1
+    PALLADION_GPU_NO_VALIDATION=1 ${reference[@]+"${reference[@]}"} || rc=1
 done
 exit $rc

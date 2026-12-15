@@ -55,7 +55,7 @@ TEST(Overlay2dCost, TheCountsAreTheAxisExtentThenEachListsTotalsWithItsHeaviestG
   w.simple = {5, 3, 40, 900, 20, 500};
   w.complex = {0, 0, 0, 0, 0, 0};
   const std::vector<graph::Count> c = counts(w);
-  ASSERT_EQ(c.size(), 7u);
+  ASSERT_EQ(c.size(), 9u);
   EXPECT_EQ(c[0], (graph::Count{kGroups, 3, std::nullopt}));
   EXPECT_EQ(c[1], (graph::Count{kSimpleGroups, 3, 1}));
   EXPECT_EQ(c[2], (graph::Count{kComplexGroups, 0, 0}));
@@ -63,6 +63,8 @@ TEST(Overlay2dCost, TheCountsAreTheAxisExtentThenEachListsTotalsWithItsHeaviestG
   EXPECT_EQ(c[4], (graph::Count{kComplexCommands, 0, 0}));
   EXPECT_EQ(c[5], (graph::Count{kSimpleDataWords, 900, 500}));
   EXPECT_EQ(c[6], (graph::Count{kComplexDataWords, 0, 0}));
+  EXPECT_EQ(c[7], (graph::Count{kCommands, 40, 20})) << "both lists, with the heaviest group of either";
+  EXPECT_EQ(c[8], (graph::Count{kDataWords, 900, 500}));
 }
 
 TEST(Overlay2dCost, TheTableGivesAppleTileAProvisionalRowWhoseFinestChunkFitsTheClassDefault) {
@@ -70,9 +72,17 @@ TEST(Overlay2dCost, TheTableGivesAppleTileAProvisionalRowWhoseFinestChunkFitsThe
   ASSERT_TRUE(apple) << "production declares apple_tile's estimate through the table";
   EXPECT_GT(apple->fixed_ps, 0u);
   EXPECT_GT(apple->unit_ps, 0u);
-  // A chunk of one group records up to two dispatches (one per list); until Cost::dispatches lands the row's one fixed
-  // term covers both, and the lowering's estimate of the finest chunk is fixed + unit.
-  EXPECT_LE(apple->fixed_ps + apple->unit_ps, graph::kAppleTileDispatchNs * 1000);
+  // A chunk of one group records up to two dispatches (one per list), each with its fixed term; with no command, it
+  // fits the class default (a dense group's commands may not: the lowering refuses that frame by name, node_test).
+  EXPECT_EQ(apple->dispatches, 2u);
+  EXPECT_LE(apple->dispatches * apple->fixed_ps + apple->unit_ps, graph::kAppleTileDispatchNs * 1000);
+  EXPECT_EQ(apple->provenance, graph::Cost::Provenance::Provisional);
+  std::vector<std::string> named;
+  for (const auto& [name, ps] : apple->counts) {
+    EXPECT_GT(ps, 0u) << name;
+    named.push_back(name);
+  }
+  EXPECT_EQ(named, (std::vector<std::string>{kCommands, kDataWords})) << "a group's commands and data words";
   EXPECT_FALSE(declared_cost(cost_rows(), gpu::DeviceClass::VulkanCore)) << "vulkan_core holds no bound by default";
 }
 

@@ -1,10 +1,17 @@
 #include "palladion/render/overlay2d/cost.h"
 
 #include <algorithm>
+#include <limits>
 
 namespace palladion::render::overlay2d {
 
 namespace {
+
+// Work counts saturate rather than wrap: a sum or product past 2^64 reads as the largest count, which only raises an
+// estimate (and refuses where it is over the bound), never lowers one.
+constexpr std::uint64_t kMost = std::numeric_limits<std::uint64_t>::max();
+std::uint64_t sat_add(std::uint64_t a, std::uint64_t b) { return a > kMost - b ? kMost : a + b; }
+std::uint64_t sat_mul(std::uint64_t a, std::uint64_t b) { return b && a > kMost / b ? kMost : a * b; }
 
 struct TileWork {
   std::uint64_t commands = 0, data_words = 0;
@@ -16,29 +23,30 @@ TileWork tile_work(const tier0::StripBuffer& s, std::uint32_t tile) {
   const std::uint32_t count = s.tiles[std::size_t(tile) * tier0::kTileWords + 1];
   w.commands = count;
   for (std::uint32_t k = 0; k < count; ++k) {
-    const std::uint32_t w0 = s.commands[2 * std::size_t(start + k)];
+    const std::uint32_t w0 = s.commands[2 * (std::size_t(start) + k)];
     const std::uint32_t op = w0 & 15u, x0 = (w0 >> 4) & 63u, x1 = (w0 >> 10) & 63u;
     const std::uint64_t cols = x1 >= x0 ? x1 - x0 + 1 : 0;
-    if (op == tier0::kOpMask) w.data_words += cols * tier0::kTileRows * 2;
-    else if (op == tier0::kOpAlpha) w.data_words += cols * 2;
+    if (op == tier0::kOpMask) w.data_words = sat_add(w.data_words, sat_mul(cols, tier0::kTileRows * 2));
+    else if (op == tier0::kOpAlpha) w.data_words = sat_add(w.data_words, sat_mul(cols, 2));
   }
   return w;
 }
 
 /// The list's counts; a group is `tpg` consecutive entries of the list, as the kernel's workgroup takes them.
-ListWork list_work(const tier0::StripBuffer& s, const std::vector<std::uint32_t>& list, std::uint32_t tpg) {
+ListWork list_work(const tier0::StripBuffer& s, std::span<const std::uint32_t> list, std::uint32_t tpg) {
   ListWork l;
   l.tiles = std::uint32_t(list.size());
-  l.groups = (l.tiles + tpg - 1) / tpg;
+  l.groups = std::uint32_t((std::uint64_t(l.tiles) + tpg - 1) / tpg);
   for (std::uint32_t g = 0; g < l.groups; ++g) {
     TileWork group;
-    for (std::uint32_t k = g * tpg; k < std::min<std::uint32_t>(l.tiles, (g + 1) * tpg); ++k) {
+    const std::uint64_t first = std::uint64_t(g) * tpg, end = std::min<std::uint64_t>(l.tiles, first + tpg);
+    for (std::uint64_t k = first; k < end; ++k) {
       const TileWork w = tile_work(s, list[k]);
-      group.commands += w.commands;
-      group.data_words += w.data_words;
+      group.commands = sat_add(group.commands, w.commands);
+      group.data_words = sat_add(group.data_words, w.data_words);
     }
-    l.commands += group.commands;
-    l.data_words += group.data_words;
+    l.commands = sat_add(l.commands, group.commands);
+    l.data_words = sat_add(l.data_words, group.data_words);
     l.worst_commands = std::max(l.worst_commands, group.commands);
     l.worst_data_words = std::max(l.worst_data_words, group.data_words);
   }
@@ -55,16 +63,26 @@ Work work_of(const tier0::StripBuffer& s) {
   return w;
 }
 
+ListWork range_work(const tier0::StripBuffer& s, const ListRange& r, std::uint32_t tpg) {
+  const std::vector<std::uint32_t>& list = r.complex ? s.complex : s.simple;
+  if (std::size_t(r.first) + r.count > list.size()) return {};
+  return list_work(s, std::span<const std::uint32_t>(list).subspan(r.first, r.count), tpg);
+}
+
 std::vector<graph::Count> counts(const Work& w) {
   const auto worst_one = [](std::uint32_t groups) { return std::optional<std::uint64_t>(groups ? 1 : 0); };
   return {
-      {kGroups, std::uint64_t(w.simple.groups) + w.complex.groups, std::nullopt},
+      {kGroups, sat_add(w.simple.groups, w.complex.groups), std::nullopt},
       {kSimpleGroups, w.simple.groups, worst_one(w.simple.groups)},
       {kComplexGroups, w.complex.groups, worst_one(w.complex.groups)},
       {kSimpleCommands, w.simple.commands, w.simple.worst_commands},
       {kComplexCommands, w.complex.commands, w.complex.worst_commands},
       {kSimpleDataWords, w.simple.data_words, w.simple.worst_data_words},
       {kComplexDataWords, w.complex.data_words, w.complex.worst_data_words},
+      {kCommands, sat_add(w.simple.commands, w.complex.commands),
+       std::max(w.simple.worst_commands, w.complex.worst_commands)},
+      {kDataWords, sat_add(w.simple.data_words, w.complex.data_words),
+       std::max(w.simple.worst_data_words, w.complex.worst_data_words)},
   };
 }
 
@@ -73,7 +91,7 @@ std::vector<ListRange> chunk_ranges(const Work& w, std::uint64_t begin, std::uin
   const std::uint64_t tpg = w.tiles_per_group, simple = w.simple.groups;
   const auto add = [&](bool complex, std::uint64_t g0, std::uint64_t g1, std::uint32_t tiles) {
     if (g0 >= g1) return;
-    const std::uint64_t first = g0 * tpg, last = std::min<std::uint64_t>(g1 * tpg, tiles);
+    const std::uint64_t first = sat_mul(g0, tpg), last = std::min<std::uint64_t>(sat_mul(g1, tpg), tiles);
     if (first < last) out.push_back({complex, std::uint32_t(first), std::uint32_t(last - first)});
   };
   add(false, begin, std::min(end, simple), w.simple.tiles);
@@ -82,7 +100,7 @@ std::vector<ListRange> chunk_ranges(const Work& w, std::uint64_t begin, std::uin
 }
 
 Grid grid(std::uint32_t tiles, std::uint32_t tpg) {
-  const std::uint32_t groups = (tiles + tpg - 1) / tpg;
+  const std::uint32_t groups = std::uint32_t((std::uint64_t(tiles) + tpg - 1) / std::max(tpg, 1u));
   return {std::min(groups, 65535u), (groups + 65534u) / 65535u};
 }
 
@@ -93,16 +111,21 @@ std::span<const CostRow> cost_rows() {
   // 75 ms; over a 4K frame's 32,400 groups (60 x 540 wide tiles at width 64) that is 2.3 us a group. The performance
   // record's mini takes (perf/baselines/c1-recomposition/takes/mini) give today's whole-frame GPU time at 1080p as
   // 0.525 to 0.663 ms, under 0.08 us a group; it has no 4K figure for the 2D resolve. The larger, doubled and rounded
-  // up: 5 us a group. The fixed term is 100 us a dispatch, generous (the 1080p figure would bound it lower), doubled to
-  // 200 us here: until N3's Cost::dispatches lands the lowering counts one fixed term a chunk, and a chunk that
-  // crosses from the simple list into the complex one records two dispatches (each on today's grid, a list past
-  // 65,535 groups being one dispatch's second grid row). No count terms: the commands and data words are inside the
-  // per-frame time and the margin (counts() still gives them, for the calibrated row). Provisional until the timed
-  // sweep's upper envelope, judged in an unvalidated timed run, calibrates it. A chunk holds up to (8 ms - 200 us) /
-  // 5 us = 1,560 groups under the class default, 8 ms.
-  // Cost::provenance (Provisional) goes here once N3's field lands.
-  // Cost::dispatches = 2 goes here once N3's field lands, and the fixed term goes back to 100 us a dispatch.
-  static const graph::Cost apple{200'000'000, 5'000'000, {}};
+  // up: 5 us a group. The fixed term, 100 us a dispatch, is generous (the 1080p figure would bound it lower); a chunk
+  // that crosses from the simple list into the complex one records two dispatches (each on today's grid, a list past
+  // 65,535 groups being one dispatch's second grid row), so the row declares two (Cost::dispatches) and the lowering
+  // counts the fixed term twice.
+  // The count terms, because the resolve runs every command of a tile for every pixel of it (tier0_resolve_common's
+  // loop), so a group's time grows with its commands and the data words they read, whatever its size: derived the same
+  // way, erring high, by putting the whole 75 ms on each term in turn over the lightest 4K W-math frame at width 64
+  // (pld-overlay2d-strips --estimate: 3,207 commands and 88,840 data words), doubled and rounded up: 2 x 75 ms / 3,207
+  // = 46.8 us, so 47 us a command, and 2 x 75 ms / 88,840 = 1.69 us, so 1.7 us a data word. They are on both lists'
+  // counts (kCommands, kDataWords), whose worst unit is the heaviest group of either list, so a chunk of e groups is
+  // charged min(total, e x that group's): a one-group chunk once, not the heaviest group of each list. Every term
+  // double-counts the same 75 ms. Provisional until the timed sweep's upper envelope, judged in an unvalidated timed
+  // run, calibrates it.
+  static const graph::Cost apple{100'000'000, 5'000'000, {{kCommands, 47'000'000}, {kDataWords, 1'700'000}}, 2,
+                                 graph::Cost::Provenance::Provisional};
   // vulkan_core holds no bound by default; a preset that sets dispatch_ns there takes a fixture's row in tests.
   static const CostRow rows[] = {{gpu::DeviceClass::AppleTile, apple}, {gpu::DeviceClass::VulkanCore, std::nullopt}};
   return rows;
