@@ -31,6 +31,10 @@ import os, sys
 out = sys.argv[sys.argv.index("--out") + 1]
 require = "--require-all" in sys.argv
 skip = os.environ["MODE"] == "skip"
+if os.environ.get("RT_LOG"):
+    rt = os.environ.get("PALLADION_RUNTIME_DIR", "")
+    mode = oct(os.stat(rt).st_mode & 0o777) if rt and os.path.isdir(rt) else "-"
+    open(os.environ["RT_LOG"], "a").write("%s %s\n" % (rt, mode))
 for name in ("vertex_form", "circle_area"):
     if skip and name == "circle_area":
         print('{"scene": "circle_area", "skipped": "its speech is not in the local blob store"}')
@@ -52,6 +56,7 @@ case $PLD_OVERLAY2D_FRAMES in
   *) exit 9 ;;
 esac
 e=$PALLADION_BATTERY_EXECUTORS
+if [[ $e == lavapipe ]]; then [[ ${PLD_OVERLAY2D_REFERENCE-} == determinism ]]; else [[ -z ${PLD_OVERLAY2D_REFERENCE+set} ]]; fi
 echo "$e $PLD_OVERLAY2D_FRAMES skipped=${PLD_OVERLAY2D_SKIPPED-}${PLD_OVERLAY2D_PDL:+ pdl}" >> "$CALLS"
 echo "== $e"
 n=0
@@ -82,7 +87,7 @@ expect 0 mac ok
 [[ $(calls) == "metal cover skipped=|metal all skipped=|kosmickrisp cover skipped=|kosmickrisp all skipped=" ]] ||
   { echo "FAIL: mac runs: $(calls)"; exit 1; }
 expect 0 mac ok GTEST_REPEAT=0 GTEST_SHUFFLE=1 PALLADION_GPU_PIPELINED_RATE=1 PALLADION_GPU_FRAME_CHURN=1 \
-  PALLADION_GPU_NO_VALIDATION=1 VK_DRIVER_FILES=/x PLD_OVERLAY2D_FAIL_REFERENCE=0
+  PALLADION_GPU_NO_VALIDATION=1 VK_DRIVER_FILES=/x PLD_OVERLAY2D_FAIL_REFERENCE=0 PLD_OVERLAY2D_REFERENCE=determinism
 expect 1 mac dropcase
 [[ $(calls) == "metal cover skipped=|kosmickrisp cover skipped=|kosmickrisp all skipped=" ]] ||
   { echo "FAIL: a failed covering battery must keep its executor's identity arms from running: $(calls)"; exit 1; }
@@ -107,13 +112,37 @@ grep -q 'Overlay2dFrames.TheControlEquals' "$tmp/out-l4-ok/frames/n4-2d-vulkan-i
 expect 1 mac missingcase
 expect 1 mac skip
 expect 1 l4 skip
-expect 1 linux skip
+expect 1 linux skip PALLADION_LAVAPIPE_ICD=
 expect 0 linux skip PALLADION_LAVAPIPE_ICD="$tmp/examples/SUPPORTED"
 [[ $(calls) == "lavapipe cover skipped=circle_area:its speech is not in the local blob store|lavapipe all skipped=circle_area:its speech is not in the local blob store" ]] ||
   { echo "FAIL: linux runs: $(calls)"; exit 1; }
 grep -q "n4-2d: circle_area skipped: its speech is not in the local blob store" "$tmp/log" ||
   { echo "FAIL: the linux skip is not printed by name"; exit 1; }
 expect 0 l4 ok
+
+# Outside the gate check.sh makes its own daemon runtime directory (short, mode 700) and removes it; a set one is kept.
+: > "$tmp/rt"
+expect 0 l4 ok RT_LOG="$tmp/rt" PALLADION_RUNTIME_DIR=
+read -r rt rtmode < "$tmp/rt"
+[[ $rt == /tmp/pld-n4-2d-rt.* && $rtmode == 0o700 && ! -e $rt ]] ||
+  { echo "FAIL: its own runtime directory: '$rt' mode $rtmode, left: $([[ -e $rt ]] && echo yes || echo no)"; exit 1; }
+mkdir -p "$tmp/given-rt" && : > "$tmp/rt"
+expect 0 l4 ok RT_LOG="$tmp/rt" PALLADION_RUNTIME_DIR="$tmp/given-rt"
+[[ $(cut -d' ' -f1 "$tmp/rt") == "$tmp/given-rt" && -d $tmp/given-rt ]] || { echo "FAIL: a given runtime directory"; exit 1; }
+
+# Another battery process holding run_battery.sh's lock is waited for, up to the bound, and the wait is said.
+sleep 30 & holder=$!
+echo "$holder" > "$tmp/palladion-gpu-battery-$(id -u).pid"
+expect 1 l4 ok TMPDIR="$tmp" PLD_N4_2D_LOCK_WAIT_S=5
+[[ ! -s $tmp/calls ]] && grep -q "still holds the GPU after 5 s; not starting" "$tmp/log" ||
+  { echo "FAIL: a held lock past its bound: $(calls)"; cat "$tmp/log"; exit 1; }
+kill "$holder"; wait "$holder" 2>/dev/null || true
+sleep 6 & holder=$!
+echo "$holder" > "$tmp/palladion-gpu-battery-$(id -u).pid"
+expect 0 l4 ok TMPDIR="$tmp" PLD_N4_2D_LOCK_WAIT_S=60
+grep -q "waiting for an earlier battery process ($holder" "$tmp/log" && grep -q "the battery lock cleared after" "$tmp/log" &&
+  [[ $(calls) == "vulkan cover skipped=|vulkan all skipped=" ]] || { echo "FAIL: a lock that clears: $(calls)"; cat "$tmp/log"; exit 1; }
+rm -f "$tmp/palladion-gpu-battery-$(id -u).pid"
 
 # The real launcher (cpp/gpu/testkit/run_battery.sh, taking its macOS branch under a uname that says Darwin) with a
 # harness stub that records the switches its process starts with: the covering run under Metal's validation, the
@@ -140,4 +169,5 @@ expect 0 mac ok PATH="$tmp/fakebin:$PATH" TMPDIR="$tmp" PALLADION_KOSMICKRISP_IC
 [[ $(calls) == "metal cover mtl=11assert novalidation=|metal all mtl= novalidation=1|kosmickrisp cover mtl= novalidation=|kosmickrisp all mtl= novalidation=1" ]] ||
   { echo "FAIL: the real launcher's children: $(calls)"; exit 1; }
 echo "ok: check.sh runs every case once per executor, clears overrides, requires every scene on mac and l4;" \
+  "makes its own runtime directory outside the gate and waits for another battery's lock;" \
   "metal's unvalidated arm starts without Metal's validation switches through the real launcher"
