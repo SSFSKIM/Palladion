@@ -1309,6 +1309,7 @@ bool Writer::adopt(std::uint32_t i, std::size_t slot, std::size_t k, bool cut, K
     if (!(carry_ ? still_holds(i, clock, p, sc) : still_holds_exact(i, clock, p, sc))) return false;
   }
   kn = p;
+  ctx_.counts->records_adopted += p.block ? p.block->size() : 0;
   if (p.plain) {  // D19: its plain form with it; its stretch's maximum is made again with this q
     if (kept.plains.empty()) kept.plains.resize(kept.nodes.size());
     kept.plains[slot] = from.plains[slot];
@@ -1429,7 +1430,6 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
         (st.moved == 0 || st.moved <= kept.seen_at[slot] || holds())) {
       counts.records_kept += kn.block ? kn.block->size() : 0;
     } else if (k > 0 && adopt(i, slot, k, cut, kept, kn, sc)) {
-      counts.records_adopted += kn.block ? kn.block->size() : 0;
       fresh = true;  // a block of the step before: its leaves are made again here
     } else if (inexact) {
       // D19: the plain form, which reads no world; each step decides whether it is drawn so.
@@ -1891,29 +1891,30 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step_exact(std::size_t k) {
     if (kn.written && st.changed <= kn.made_at && kn.inline_ == cut &&
         (st.moved == 0 || st.moved <= kept.seen_at[slot] || holds())) {
       counts.records_kept += kn.block ? kn.block->size() : 0;
-    } else if (k > 0 && adopt(i, slot, k, cut, kept, kn, sc)) {
-      counts.records_adopted += kn.block ? kn.block->size() : 0;
-      if (kn.block) written.emplace_back(list.size(), kn.block->size());
     } else {
-      auto block = std::make_shared<std::vector<Draw2>>();
-      const std::size_t u = unresolved_.size();
-      const ExactRef r{node(sc, i), i};
-      draws(r, times_[k], *block, &sc, k);
-      kn.unresolved = unresolved_.size() > u;
-      unresolved_.resize(u);
-      // Written past the plain test (re-based, culled or empty, or plain by decide_rebase): the
-      // record read the world, so it is written again at the next step (still_holds).
-      kn.rebased = !keeps_plain(r, world(r, Reader::W1));
-      kn.by_width = prep(i).in_view && node(sc, i).geometry.path && !node(sc, i).geometry.path->complete;
-      kn.by_range = drew_by_range_;
-      kn.finite = finite_draws(*block);
-      kn.in_view = std::any_of(block->begin(), block->end(), [](const Draw2& d) { return d.place == Place::InView; });
-      kn.inline_ = cut;
-      kn.written = true;
-      kn.made_at = clock.advance;
-      counts.records_made += block->size();
-      if (!block->empty()) written.emplace_back(list.size(), block->size());
-      kn.block = block->empty() ? nullptr : std::move(block);
+      // The step before's record where it holds here (adopt), else written again; either way its
+      // leaves are made again (one site for both, so the walk's body grows by the call alone).
+      if (k == 0 || !adopt(i, slot, k, cut, kept, kn, sc)) {
+        auto block = std::make_shared<std::vector<Draw2>>();
+        const std::size_t u = unresolved_.size();
+        const ExactRef r{node(sc, i), i};
+        draws(r, times_[k], *block, &sc, k);
+        kn.unresolved = unresolved_.size() > u;
+        unresolved_.resize(u);
+        // Written past the plain test (re-based, culled or empty, or plain by decide_rebase): the
+        // record read the world, so it is written again at the next step (still_holds).
+        kn.rebased = !keeps_plain(r, world(r, Reader::W1));
+        kn.by_width = prep(i).in_view && node(sc, i).geometry.path && !node(sc, i).geometry.path->complete;
+        kn.by_range = drew_by_range_;
+        kn.finite = finite_draws(*block);
+        kn.in_view = std::any_of(block->begin(), block->end(), [](const Draw2& d) { return d.place == Place::InView; });
+        kn.inline_ = cut;
+        kn.written = true;
+        kn.made_at = clock.advance;
+        counts.records_made += block->size();
+        kn.block = block->empty() ? nullptr : std::move(block);
+      }
+      if (kn.block) written.emplace_back(list.size(), kn.block->size());
     }
     if (st.moved != 0 && st.moved > kept.seen_at[slot]) kept.seen_at[slot] = clock.advance;
     if (kn.unresolved) unresolved_.emplace_back(i, times_[k]);
