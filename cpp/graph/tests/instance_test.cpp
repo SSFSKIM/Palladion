@@ -1132,6 +1132,25 @@ TEST(L5, AReadOfAnUnwrittenPartIsADefectNamingItsNodeAndPass) {
   }
 }
 
+TEST(L5, ASinglePartCoverIsWholeInEitherDeclarationOrder) {
+  // Part 0 of 1 covers the slot whichever use names it: written beside part 0 of 2, before or after it, the coalesced
+  // use is one whole Write, so the later read is accepted and reuse gives node 1's scratch to node 2 in both orders.
+  for (const Parts& order : {Parts{{0, 1}, {0, 2}}, Parts{{0, 2}, {0, 1}}})
+    for (bool reuse : {false, true}) {
+      const std::string where = "part " + std::to_string(order[0].first) + " of " + std::to_string(order[0].second) +
+                                " first, reuse " + std::to_string(reuse);
+      const Coalesced c = coalesced(reuse, order);
+      ASSERT_EQ(c.error, "") << where;
+      EXPECT_TRUE(c.whole) << where;
+      if (reuse) {
+        ASSERT_EQ(c.scratch.size(), 1u) << where;
+        EXPECT_EQ(c.scratch[0], "t.pool#1.scratch | t.pool#2.scratch") << where;
+      } else {
+        EXPECT_EQ(c.scratch.size(), 2u) << where;
+      }
+    }
+}
+
 TEST(L5, CoalescedPartsCompletedByALaterPassStayOutOfReuse) {
   // The slot's first use writes parts 0 and 1 of 3, and the next pass part 2: a complete set before the read, so it
   // instantiates, but its first use is no whole Write, so its scratch is never another node's.
