@@ -2,9 +2,11 @@
 (x, y, opacity) and the trackers, plus each wait's and play's frame count (#11's smoke): the golden of C3 V5's
 M1b (`python/palladion/animation/tests/test_bake_served.py`, which skips while it is missing). The scene's state
 and step are `cloud_common.py`'s, shared with the SDK's scene. Runs under the pinned release's venv, never in a
-test: <venv>/bin/python -I tests/parity/generators/m1b_cloud.py [OUT.jsonl], by default
-tests/parity/goldens/m1b_cloud.jsonl (whose first line, its provenance, is
-added by hand: the release, this path and the run's sha256)."""
+test: <venv>/bin/python -I tests/parity/generators/m1b_cloud.py [OUT.jsonl [EXTRA_WAIT]], by default
+tests/parity/goldens/m1b_cloud.jsonl (whose first line, its provenance, is added by hand: the release, this path
+and the run's sha256). With EXTRA_WAIT (seconds; m1b_cloud_wait065.jsonl is 0.65), one more wait of that length
+closes the timeline: a length that is not a whole number of frames, whose count tells a played wait
+(len(arange(0, d, 1/fps))) from a frozen one (int(d*fps))."""
 
 import json
 import sys
@@ -17,6 +19,7 @@ import cloud_common as K  # noqa: E402
 from manim import Dot, Scene, ValueTracker, VGroup, config  # noqa: E402
 
 OUT = open(sys.argv[1] if len(sys.argv) > 1 else ROOT / "tests" / "parity" / "goldens" / "m1b_cloud.jsonl", "w")
+EXTRA = float(sys.argv[2]) if len(sys.argv) > 2 else None
 
 
 class Cloud(Scene):
@@ -50,7 +53,8 @@ class Cloud(Scene):
         for what, fn in (("wait1", lambda: self.wait(K.WAIT1)),
                          ("ramp_b", lambda: self.play(b.animate.set_value(K.B1), run_time=K.RAMP_B)),
                          ("ramp_f", lambda: self.play(f.animate.set_value(K.F_END), run_time=K.RAMP_F)),
-                         ("wait2", lambda: self.wait(K.WAIT2))):
+                         ("wait2", lambda: self.wait(K.WAIT2)),
+                         *((("extra", lambda: self.wait(EXTRA)),) if EXTRA is not None else ())):
             k0 = k[0]
             fn()
             marks.append({"item": what, "frames": k[0] - k0})

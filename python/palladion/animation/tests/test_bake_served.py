@@ -35,6 +35,7 @@ from .m1b import cloud_sdk
 FPS = 10
 ROOT = Path(__file__).resolve().parents[4]
 GOLDEN = ROOT / "tests" / "parity" / "goldens" / "m1b_cloud.jsonl"  # tests/parity/generators/m1b_cloud.py's
+GOLDEN_WAIT065 = ROOT / "tests" / "parity" / "goldens" / "m1b_cloud_wait065.jsonl"  # its run with a 0.65 s wait
 
 
 # -- the source alone: a stand-in evaluation and clip frames ---------------------------------------------------
@@ -375,9 +376,9 @@ def test_a_do_at_the_instant_a_read_tracker_is_set_is_refused(pld_ir):
     s, _ = _do_at_a_set(apart=False)
     with bake.forced(s), pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: Do\(.*\) .*reads value of "
                                                               r"Tracker\['t'\], .*the change at once of value of "
-                                                              r"Tracker\['t'\] at .* at frame 10, and the bake does not "
-                                                              r"know whether this call comes before that change or "
-                                                              r"after it"):
+                                                              r"Tracker\['t'\] at .* at frame 10, and the bake does "
+                                                              r"not know whether this call comes before that change "
+                                                              r"or after it"):
         bake.record(s)
 
 
@@ -525,22 +526,26 @@ def test_the_cloud_builds_on_either_clock(pld_ir, tmp_path, clock):
     assert lit, "the cloud emits once brightness and frequency rise"
 
 
-@pytest.mark.skipif(not GOLDEN.is_file(), reason=f"no release golden at {GOLDEN} (tests/parity/generators/m1b_cloud.py)")
-def test_the_cloud_draws_the_releases_dots(pld_ir, tmp_path):
+@pytest.mark.parametrize("golden_path,extra,count", [(GOLDEN, None, 65), (GOLDEN_WAIT065, 0.65, 72)],
+                         ids=["cloud", "cloud and a 0.65 s wait"])
+def test_the_cloud_draws_the_releases_dots(pld_ir, tmp_path, golden_path, extra, count):
     """Frame by frame under Manim's clock: the trackers, and each dot's position and opacity, as the release drew
-    them. Both sides run `cloud_common.step` on the trackers' values, so a dot differs only where those differ:
+    them (with a closing 0.65 s wait, which Manim plays as len(arange(0, 0.65, 0.1)) = 7 frames, not frozen as
+    6). Both sides run `cloud_common.step` on the trackers' values, so a dot differs only where those differ:
     the release's values are numpy's `smooth` of its frame's alpha, ours the engine's evaluation of the same
     rate, which need not agree to the last bit; a position, a sum of such values times dt, is compared within
     1e-12, and the trackers within a relative 1e-14. An emission (a dot on or parked) must be the same."""
-    lines = [json.loads(x) for x in GOLDEN.read_text().splitlines() if x.strip()]
+    if not golden_path.is_file():
+        pytest.skip(f"no release golden at {golden_path} (tests/parity/generators/m1b_cloud.py)")
+    lines = [json.loads(x) for x in golden_path.read_text().splitlines() if x.strip()]
     frames = [x for x in lines if "frame" in x]
     counts = next(x["counts"] for x in lines if "counts" in x)
-    assert sum(c["frames"] for c in counts) == len(frames) == 65
-    s = cloud_sdk.make("manim")
+    assert sum(c["frames"] for c in counts) == len(frames) == count
+    s = cloud_sdk.make("manim", extra_wait=extra)
     got = bake.record(s)
     bake.provide(s, got)
     ev = golden.Evaluated(pld_ir, s, tmp_path)
-    assert len(ev.frames) >= len(frames)
+    assert len(ev.frames) == count + 1  # the scene's frames, which the release draws, and the frame at its end
     exact = True
     for rec in frames:
         k = rec["frame"]

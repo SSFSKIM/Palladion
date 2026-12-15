@@ -1,4 +1,5 @@
-"""The S09-like cloud as the SDK writes it (`cloud_common.py`). `make(frame_clock)` returns a fresh Scene."""
+"""The S09-like cloud as the SDK writes it (`cloud_common.py`). `make(frame_clock, extra_wait)` returns a fresh
+Scene; `extra_wait` (seconds) closes the timeline with one more wait."""
 
 import sys
 from pathlib import Path
@@ -10,7 +11,7 @@ from palladion import Dot, ValueTracker, VGroup  # noqa: E402
 from palladion.timeline import Scene, Sequential, Wait  # noqa: E402
 
 
-def make(frame_clock: str = "manim") -> Scene:
+def make(frame_clock: str = "manim", extra_wait: float | None = None) -> Scene:
     b, f = ValueTracker(K.B0, key="b"), ValueTracker(K.F_START, key="f")
     dots = [Dot((K.X0, K.Y0 + K.DY * (i - (K.N - 1) / 2), 0.0)) for i in range(K.N)]
     for i, d in enumerate(dots):
@@ -29,5 +30,6 @@ def make(frame_clock: str = "manim") -> Scene:
     s = Scene(fps=K.FPS, frame_clock=frame_clock)
     s.add(cloud)
     s.timeline = Sequential(Wait(K.WAIT1), b.animate(run_time=K.RAMP_B).set_value(K.B1),
-                            f.animate(run_time=K.RAMP_F).set_value(K.F_END), Wait(K.WAIT2))
+                            f.animate(run_time=K.RAMP_F).set_value(K.F_END), Wait(K.WAIT2),
+                            *((Wait(extra_wait),) if extra_wait is not None else ()))
     return s
