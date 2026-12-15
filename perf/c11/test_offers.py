@@ -103,6 +103,58 @@ def timeout_trial():
     return job, captures
 
 
+def loop_capture(receipt, events, origin):
+    def stamp(value):
+        return value-origin if value is not None else None
+    record = dict(clock="CLOCK_MONOTONIC", origin_ns=origin, requests=[])
+    if "master" in receipt:
+        pos, = receipt["master"]["positions"]
+        frame = {k: stamp(v) if k.endswith("_ns") else v for k, v in pos.items()}
+        record["master"] = dict(positions=[frame], count=1, drained=True, drain_needed=False,
+                                end_ns=stamp(receipt["origin_ns"]+35))
+    for event in events:
+        times = {k: stamp(event[k]) for k in ("arrival_ns", "admitted_ns", "first_frame_ns")}
+        record["requests"].append(dict(event, **times, state="stopped", cause="Revoked"))
+    return record
+
+
+def test_loop_offsets_preserve_both_terminal_causes_and_two_master_endpoints():
+    job, captures = timeout_trial()
+    raw = [(r, loop_capture(r, e, 50)) for r, e in captures]
+    saved = copy.deepcopy(raw)
+    trace = offers.project_loop(job, raw, success_state="done")
+    assert raw == saved
+    assert trace == offers.project_loop(job, [(r, loop_capture(r, e, 0)) for r, e in captures],
+                                        success_state="done")
+    master = trace["together"]["master"]
+    assert master["loop_end_ns"] == 35 and master["end_ns"] == 40
+    assert master["count"] == 1 and master["drained"] is True and master["drain_needed"] is False
+    event, = trace["together"]["edits"]
+    assert event["loop_state"] == "stopped" and event["loop_cause"] == "Revoked"
+    assert event["arrival_ns"] == 2 and event["backlog_bound_ns"] == 50
+    assert event["outcome"] == "timeout" and event["cause"] == "deadline"
+    out = interaction.summarize([dict(job, interaction=trace, wall_ns=40)])
+    pick = out["together"]["pick"]
+    assert pick["loop_causes"] == {"Revoked": 1} and pick["causes"] == {"deadline": 1}
+
+
+def test_loop_cannot_hide_failed_drain_or_relabel_a_different_clock():
+    job, captures = timeout_trial()
+    for change in (dict(count=0), dict(drained=False), dict(end_ns=329), dict(end_ns=341)):
+        raw = [(r, loop_capture(r, e, 0)) for r, e in captures]
+        raw[2][1]["master"].update(change)
+        with pytest.raises(ValueError):
+            offers.project_loop(job, raw, success_state="done")
+    raw = [(r, loop_capture(r, e, 0)) for r, e in captures]
+    raw[1][1]["clock"] = "unrelated"
+    with pytest.raises(ValueError):
+        offers.project_loop(job, raw, success_state="done")
+    raw[1][1]["clock"] = "CLOCK_MONOTONIC"
+    raw[1][0]["edits"][0].update(outcome="ok", cause=None, useful_ns=9)
+    with pytest.raises(ValueError, match="state"):
+        offers.project_loop(job, raw, success_state="done")
+
+
 def test_timeout_while_queued_preserves_client_latency_not_later_daemon_work():
     job, captures = timeout_trial()
     captures[1][1][0]["arrival_ns"] = 211  # The idle request timed out even before arrival.

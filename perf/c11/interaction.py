@@ -48,6 +48,10 @@ def _master(stream, count):
                 and (gpu is None or _ns(gpu) and admit <= gpu <= done)):
             raise ValueError("out-of-order master delivery")
         previous = done
+    if "loop_end_ns" in stream:
+        if (stream["count"] != count or not _ns(stream["loop_end_ns"])
+                or not previous <= stream["loop_end_ns"] <= end):
+            raise ValueError("inconsistent stream count or loop finish")
     return min(f["admitted_ns"] for f in frames), previous
 
 
@@ -92,6 +96,10 @@ def _edits(requests, events, measured, active=None):
             raise ValueError("invalid unsuccessful edit")
         samples = measured[r["kind"]]
         samples["outcomes"].append(outcome)
+        if "loop_state" in e:
+            samples["loop_states"].append(e["loop_state"])
+            if e["loop_cause"] is not None:
+                samples["loop_causes"].append(e["loop_cause"])
         if outcome != "ok":
             samples["causes"].append(e["cause"])
         if deadline is not None:
@@ -114,6 +122,9 @@ def _report(samples):
     deadlines = samples.pop("deadlines", [])
     result = dict(offered=offered, outcomes=dict(outcomes), causes=dict(Counter(samples.pop("causes", []))),
                   met=sum(deadlines), missed=len(deadlines)-sum(deadlines))
+    if "loop_states" in samples:
+        result.update(loop_states=dict(Counter(samples["loop_states"])),
+                      loop_causes=dict(Counter(samples["loop_causes"])))
     for key in ("scheduled_during_master", "arrived_during_master", "admitted_during_master"):
         if key in samples:
             result[key] = sum(samples[key])

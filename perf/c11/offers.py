@@ -87,6 +87,10 @@ def join(receipt, events):
                 position[key] = None if f[key] is None else f[key]-zero
             positions.append(position)
         out["master"] = dict(end_ns=receipt["end_ns"], drained=stream["drained"], positions=positions)
+        if "loop_end_ns" in stream:
+            out["master"].update(loop_end_ns=stream["loop_end_ns"]-zero, count=stream["count"])
+            if "drain_needed" in stream:
+                out["master"]["drain_needed"] = stream["drain_needed"]
     if receipt["edits"]:
         out["edits"] = []
         for client in receipt["edits"]:
@@ -102,10 +106,55 @@ def join(receipt, events):
                     row[key] = None
                     if key == "arrival_ns":
                         row["job"] = row["backlog_bound_ns"] = None
+            if event and "state" in event:
+                row.update(loop_state=event["state"], loop_cause=event["cause"])
             out["edits"].append(row)
     if by_id:
         raise ValueError("unexpected request in loop record")
     return out
+
+
+def _from_loop(receipt, record, success_state, frames):
+    """Convert one opt-in loop record to host readings. An absolute producer uses origin 0."""
+    origin = record["origin_ns"]
+    if record["clock"] != receipt["clock"] or type(origin) is not int or origin < 0:
+        raise ValueError("loop clock does not match the client")
+
+    def absolute(raw, keys):
+        result = raw.copy()
+        for key in keys:
+            offset = raw[key]
+            if offset is not None:
+                if type(offset) is not int or offset < 0:
+                    raise ValueError("bad loop timestamp")
+                result[key] = origin + offset
+        return result
+
+    if ("master" in receipt) != ("master" in record):
+        raise ValueError("wrong trial for master")
+    if "master" in record:
+        stream = record["master"]
+        positions = [absolute(p, ("scheduled_ns", "admitted_ns", "gpu_done_ns", "delivered_ns"))
+                     for p in stream["positions"]]
+        end = absolute(stream, ("end_ns",))["end_ns"]
+        if (type(stream["count"]) is not int or stream["count"] != frames or frames != len(positions)
+                or stream["drained"] is not True or end is None
+                or not positions[-1]["delivered_ns"] <= end <= receipt["origin_ns"] + receipt["end_ns"]):
+            raise ValueError("incomplete master or inconsistent loop finish")
+        receipt = dict(receipt, master=dict(stream, positions=positions, loop_end_ns=end))
+    ok = {e["request_id"] for e in receipt["edits"] if e["outcome"] == "ok"}
+    events = []
+    for req in record["requests"]:
+        if req["state"] is None or (req["request_id"] in ok and req["state"] != success_state):
+            raise ValueError("loop terminal state contradicts client success")
+        events.append(absolute(req, ("arrival_ns", "admitted_ns", "first_frame_ns")))
+    return receipt, events
+
+
+def project_loop(job, captures, *, success_state):
+    """Adapt the M2 fields after the caller selects one stream's winning attempts."""
+    return project(job, (_from_loop(receipt, record, success_state, job["case"]["frames"])
+                         for receipt, record in captures))
 
 
 def project(job, captures):
