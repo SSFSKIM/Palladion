@@ -1148,6 +1148,7 @@ void Core::onRoom(const Event& e) {
         if (rit->second.state == Range::State::Staging) rit->second.state = Range::State::Allocated;
       } else {
         rit->second.roomSeen = true;
+        earlyRoom_[e.req] = true;  // by request too: a retirement before the answer clears the range's flag
       }
     } else {
       pending_.erase(pit);  // a waiter of a request the range no longer carries (retired and asked again)
@@ -2038,6 +2039,7 @@ void Core::onRangeAnswer(const Event& e) {
   // Wait.
   if (r.roomSeen) {
     r.roomSeen = false;
+    earlyRoom_.erase(e.req);
     pending_.erase(pit);
     r.req = 0;
     r.state = Range::State::Absent;
@@ -2080,7 +2082,7 @@ void Core::onStageAnswer(const Event& e) {
   if (r.req != e.req || r.state != Range::State::Staging) {
     // An answer for a request the range no longer carries (retired and asked again). A "wait" left a room waiter with
     // the layer: kept until it runs (onRoom drops it then), as an admission's is.
-    if (e.answer == Answer::Wait) pit->second.roomWait = true;
+    if (e.answer == Answer::Wait && !earlyRoom_.erase(e.req)) pit->second.roomWait = true;
     else pending_.erase(pit);
     return;
   }
@@ -2100,6 +2102,7 @@ void Core::onStageAnswer(const Event& e) {
   }
   if (r.roomSeen) {
     r.roomSeen = false;
+    earlyRoom_.erase(e.req);
     pending_.erase(pit);
     r.req = 0;
     r.state = Range::State::Allocated;

@@ -165,6 +165,13 @@ std::vector<Action> World::actions(const Core& core) const {
       if (f.value <= cfg.core.frameLimit && (frameUsed + f.value > cfg.core.frameLimit || growWaiting))
         v.push_back({Action::Kind::SchedEarlyRoom, 0});
     }
+    if (usedEarly < cfg.earlyRooms && (f.kind == Effect::Kind::Allocate || f.kind == Effect::Kind::Stage)) {
+      // A resident wait whose waiter the layer calls at once, before its answer is processed.
+      const auto rit = ranges.find(f.range);
+      const std::uint64_t bytes = f.kind == Effect::Kind::Allocate ? f.value : (rit == ranges.end() ? 0 : rit->second.bytes);
+      if (bytes <= cfg.core.residentLimit && residentUsed + bytes > cfg.core.residentLimit)
+        v.push_back({Action::Kind::SchedEarlyRoom, 0});
+    }
   }
   for (std::uint32_t i = 0; i < pool.size(); ++i) v.push_back({Action::Kind::Pool, i});
   for (std::uint32_t i = 0; i < preparing.size(); ++i) v.push_back({Action::Kind::PoolEnd, i});

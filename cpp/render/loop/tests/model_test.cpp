@@ -367,6 +367,21 @@ WorldConfig queuedXStageY() {
   w.jobs.push_back(j);
   return w;
 }
+// queued-x-stage-y/early-room-retired (the third review): resident waits whose waiter runs before the answer is
+// processed, with a cancel in any order. The ordering the review named (the range retired between the room and its
+// answer: nothing must stay pending) is not reached within the unit bound, since events are processed in order and a
+// cancel queued before the room retires the range before either; the core keeps the early room by request for it.
+TEST(NamedCase, QueuedXStageYEarlyRoomRetired) {
+  WorldConfig w = queuedXStageY();
+  w.name += "/early-room-retired";
+  w.earlyRooms = 1;
+  w.cancels = 1;
+  w.name += " (bounded by design)";
+  w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 1'000'000);
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_GT(r.witness.earlyRooms, 0u);
+}
 TEST(NamedCase, QueuedXStageY) {
   const Result r = run(queuedXStageY());
   ASSERT_TRUE(r.ok) << r.violation;
