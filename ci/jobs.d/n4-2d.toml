@@ -119,3 +119,32 @@ needs = ["build"]
 blobs = "ci/blobs/k5.json"
 run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" identity wmath frames'
 timeout = 45
+
+# The timed sweep (D21; on the coordinator's word, Metal on the mini alone): synthetic frames that vary groups,
+# commands and data words each on its own, validated once, then timed unvalidated (a warm-up and 7 repeats a point,
+# two passes); tests/sweep_fit.py turns the lines into apple_tile's row, an upper envelope with 10% headroom
+# (artifacts: sweep/n4-2d-sweep-fit.txt). No packages and no blobs.
+[[job]]
+name = "n4-2d-sweep"
+hosts = ["mac"]
+needs = ["build"]
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu scenes sweep'
+timeout = 30
+
+# The judge of a row (Metal on the mini alone): production's rows over the corpus, validated over the covering subset,
+# then every frame timed unvalidated, each frame's resolve chunks judged by graph-check's rule (N3's, (f)).
+[[job]]
+name = "n4-2d-judge"
+hosts = ["mac"]
+needs = ["build"]
+blobs = "ci/blobs/k9.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu scenes judge'
+timeout = 60
+
+[[job]]
+name = "n4-2d-judge"
+hosts = ["mac"]
+needs = ["build"]
+blobs = "ci/blobs/k5.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu wmath judge'
+timeout = 45

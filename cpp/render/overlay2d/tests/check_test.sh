@@ -27,6 +27,12 @@ cat > "$tmp/build/release/bin/pld-overlay2d-frames" <<'STUB'
 printf 'Overlay2dFrames.\n  TheControlEqualsTodaysFrameAndTheProductionChainIsClassified\n'
 printf '  TheControlComparisonSeesOneCodeMovedInItsReadback\n  AHeldOverlayGivesTheSameFrameReadFromTheStorePublishedOrKept\n'
 STUB
+cat > "$tmp/build/release/bin/pld-overlay2d-sweep" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 == --gtest_list_tests ]] || exit 2
+printf 'Overlay2dSweep.\n  Validated\n  Timed\nOverlay2dJudge.\n  Validated\n  Timed\n'
+STUB
+cp "$here/tests/sweep_fit.py" "$tmp/cpp/render/overlay2d/tests/sweep_fit.py"
 cat > "$tmp/cpp/render/overlay2d/tests/strips_corpus.py" <<'STUB'
 import os, sys
 out = sys.argv[sys.argv.index("--out") + 1]
@@ -50,7 +56,7 @@ cat > "$tmp/cpp/gpu/testkit/run_battery.sh" <<'STUB'
 set -eu
 [[ -z ${GTEST_REPEAT-}${GTEST_SHUFFLE-}${PALLADION_GPU_PIPELINED_RATE-}${PALLADION_GPU_FRAME_CHURN-}${VK_DRIVER_FILES-} ]]
 [[ -z ${PLD_OVERLAY2D_FAIL_REFERENCE+set} ]]
-[[ $PLD_OVERLAY2D_STEPS == 1,8 && ( -n $PLD_OVERLAY2D_SCENES || -n ${PLD_OVERLAY2D_PDL-} ) ]]
+[[ $PLD_OVERLAY2D_STEPS == 1,8 && ( -n $PLD_OVERLAY2D_SCENES || -n ${PLD_OVERLAY2D_PDL-} || $1 == *sweep* ) ]]
 case $PLD_OVERLAY2D_FRAMES in
   cover) [[ -z ${PALLADION_GPU_NO_VALIDATION-} ]] ;;
   all) [[ ${PALLADION_GPU_NO_VALIDATION-} == 1 ]] ;;
@@ -156,6 +162,17 @@ grep -q "waiting for an earlier battery process ($holder" "$tmp/log" && grep -q 
   [[ $(calls) == "vulkan cover skipped=|vulkan all skipped=" ]] || { echo "FAIL: a lock that clears: $(calls)"; cat "$tmp/log"; exit 1; }
 rm -f "$tmp/palladion-gpu-battery-$(id -u).pid"
 
+# The sweep: Metal alone on mac (validated, then timed), no CPU part and no packages; its fit reads the timed log (the
+# stub's has no timed line, so the fit fails the job by name). The judge: Metal alone over the corpus. Elsewhere refused.
+: > "$tmp/calls"
+part=gpu scope=scenes harness=sweep expect 1 mac ok
+[[ $(calls) == "metal cover skipped=|metal all skipped=" ]] || { echo "FAIL: mac sweep runs: $(calls)"; exit 1; }
+grep -q '"fit": "none", "error": "no timed median"' "$tmp/log" || { echo "FAIL: the sweep's fit did not run"; cat "$tmp/log"; exit 1; }
+[[ -f $tmp/out-mac-ok/sweep/n4-2d-sweep-fit.txt ]] || { echo "FAIL: the sweep's fit is not under sweep/"; exit 1; }
+part=gpu scope=scenes harness=sweep expect 2 l4 ok
+part=gpu scope=scenes harness=judge expect 0 mac ok
+[[ $(calls) == "metal cover skipped=|metal all skipped=" ]] || { echo "FAIL: mac judge runs: $(calls)"; exit 1; }
+
 # The real launcher (cpp/gpu/testkit/run_battery.sh, taking its macOS branch under a uname that says Darwin) with a
 # harness stub that records the switches its process starts with: the covering run under Metal's validation, the
 # identity run on metal with none of Metal's switches and the layer's off.
@@ -182,4 +199,6 @@ expect 0 mac ok PATH="$tmp/fakebin:$PATH" TMPDIR="$tmp" PALLADION_KOSMICKRISP_IC
   { echo "FAIL: the real launcher's children: $(calls)"; exit 1; }
 echo "ok: check.sh runs every case once per executor, clears overrides, requires every scene on mac and l4;" \
   "makes its own runtime directory outside the gate and waits for another battery's lock;" \
-  "metal's unvalidated arm starts without Metal's validation switches through the real launcher"
+  "metal's unvalidated arm starts without Metal's validation switches through the real launcher;" \
+  "the sweep and the judge run Metal alone on mac, validated before timed, and the sweep's fit reads its timed log"
+

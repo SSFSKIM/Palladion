@@ -1,0 +1,383 @@
+// pld-overlay2d-sweep: the overlay resolve's timed sweep (D21: apple_tile's row from measurement, not a proxy) and its
+// judge. Run through cpp/gpu/testkit/run_battery.sh by the n4-2d-sweep and n4-2d-judge jobs (check.sh's sweep and
+// judge harnesses), Metal only on the mini; on the trace devices it lowers, records and prints its lines, its
+// timestamps answered by the trace device (2 ns a bracket), so nothing there is a measurement.
+//
+// Overlay2dSweep: synthetic frames that vary each count of the row on its own (tests/finest.h's counts): groups (the
+// frame's size and the wide-tile width), commands (`solid`: n translucent full-frame fills, one fill command a tile a
+// layer and no data word) and data words (`stripes`: n layers of a half-pixel stripe on every pixel row, so a tile's
+// command reads coverage data across its width), at n of 1, 8 and 32, plus `dot` (one pixel-sized square in a corner: every other group has no command, so a chunk
+// away from the corner varies groups alone; an empty frame builds no section). The chunk
+// size is forced through a named fixture cost only, never production's row: 1 ns a group (kSweepUnitPs, no fixed term,
+// two dispatches as production's), with dispatch_ns = k in the case's preset, gives chunks of k groups; k runs from the
+// least the device's timestamps answer for the frame (each dispatch is bracketed on its own) by fours to the whole.
+// Each point (pattern, n, size, width, k) is run 1 + 7 times per pass (the warm-up discarded, as the judge takes it),
+// over PLD_OVERLAY2D_SWEEP_PASSES passes (2), and every chunk of every pass prints one line: its own counts per list
+// (from the section's strips for its group range), the dispatches it records, its fixture estimate, its seven samples
+// and their median. sweep_fit.py turns the lines into the row.
+// - Validated: every point once, validated (fails on any validation error, any unanswered bracket, any refusal).
+// - Timed: the points, unvalidated (PALLADION_GPU_NO_VALIDATION), with the lines.
+//
+// Overlay2dJudge: production's rows over the corpus (check_corpus.h: the fixtures, PLD_OVERLAY2D_PACKAGES, the W-math
+// capture; PLD_OVERLAY2D_FRAMES picks every frame or the covering subset), at the production width (64), each frame
+// 1 + 7 times, the resolve's chunks judged by N3's rule over the runs.
+// - Validated: each frame once, validated.
+// - Timed: unvalidated; every frame's runs handed to the judge.
+#include "check_corpus.h"
+#include "finest.h"
+#include "palladion/graph/check/dispatch_timing.h"
+#include "palladion/graph/registry.h"
+
+namespace palladion::render::overlay2d::test {
+namespace {
+
+using namespace graph;
+namespace tk = gpu::testkit;
+
+// ---- (f)'s call sites. N3's shared judged form (dispatch_timing.h, (f)) replaces this block's two calls by name: one
+// sample, dispatch_times(device, instance, unit_index, recording, name, keep), and the judgement over the runs,
+// judge_dispatches(device, name, executions). Until it lands the sample is today's Unit form, and nothing judges. ----
+check::DispatchTimes sample(const gpu::Device& dev, const Instance& inst, std::uint32_t ui, const gpu::Recording& rec,
+                            std::string_view name, const check::DispatchFilter& keep) {
+  return check::dispatch_times(dev, inst.units[ui], rec, name, keep);  // (f): dispatch_times(dev, inst, ui, rec, ...)
+}
+constexpr bool kJudgeLanded = false;  // (f): judge_dispatches(dev, name, executions) and DispatchJudgement::failed()
+// ---- end of (f)'s call sites ----
+
+constexpr std::uint32_t kWarmups = 1, kRepeats = 7;  // (f): kTimingWarmups, kTimingRepeats
+constexpr std::uint64_t kSweepUnitPs = 1000;         // the sweep's fixture: 1 ns a group, so dispatch_ns = k cuts at k
+
+/// The synthetic frames read no resource (their paths are generated).
+const Resources kNoResources = [](const ir::Hash&) { return std::span<const std::uint8_t>{}; };
+
+const char* class_name(gpu::DeviceClass c) { return c == gpu::DeviceClass::AppleTile ? "apple_tile" : "vulkan_core"; }
+
+std::uint32_t env_count(const char* name, std::uint32_t fallback) {
+  const char* v = std::getenv(name);
+  return v && *v ? std::uint32_t(std::stoul(v)) : fallback;
+}
+
+/// The sweep's fixture rows: both classes, a STAND-IN never taken by production.
+Options sweep_costs() {
+  Cost c;
+  c.unit_ps = kSweepUnitPs;
+  c.dispatches = 2;
+  Options o;
+  o.costs = {{gpu::DeviceClass::AppleTile, c}, {gpu::DeviceClass::VulkanCore, c}};
+  return o;
+}
+
+/// The synthetic frames (the header's patterns), at `height` pixels (stripes follow the pixel rows).
+std::shared_ptr<const scene::FrameDescription> pattern(const std::string& kind, std::uint32_t n, std::uint32_t height) {
+  const float fw = 8.f, fh = 4.5f, px = fh / float(height);  // view()'s frame: 8 x 4.5, centred
+  const scene::Affine2 id{1, 0, 0, 1, 0, 0};  // a default Affine2 is all zeros: every path would collapse to a point
+  std::vector<Draw2> draws;
+  if (kind == "dot") {
+    const auto dot = scene::make_path32({M, L, L, L, Z}, {{-fw / 2, fh / 2 - px}, {-fw / 2 + px, fh / 2 - px}, {-fw / 2 + px, fh / 2}, {-fw / 2, fh / 2}});
+    draws.push_back(fill(dot, id, {0.2f, 0.5f, 0.8f, 1.f}, 1, 10));
+  } else if (kind == "solid") {
+    const auto full = scene::make_path32({M, L, L, L, Z}, {{-fw, -fh}, {fw, -fh}, {fw, fh}, {-fw, fh}});
+    for (std::uint32_t i = 0; i < n; ++i) draws.push_back(fill(full, id, {0.2f, 0.5f, 0.8f, 0.3f}, 1, 10 + i));
+  } else if (kind == "stripes") {
+    std::vector<std::uint8_t> verbs;
+    std::vector<scene::Vec2> points;
+    for (std::uint32_t r = 0; r < height; ++r) {
+      const float top = fh / 2 - float(r) * px, bottom = top - 0.5f * px;
+      verbs.insert(verbs.end(), {M, L, L, L, Z});
+      points.insert(points.end(), {{-fw, bottom}, {fw, bottom}, {fw, top}, {-fw, top}});
+    }
+    const auto stripes = scene::make_path32(verbs, points);
+    for (std::uint32_t i = 0; i < n; ++i) draws.push_back(fill(stripes, id, {0.8f, 0.4f, 0.2f, 0.3f}, 1, 10 + i));
+  }
+  scene::DescriptionBuilder b;
+  b.view(view());
+  b.overlay_step(std::move(draws));
+  return b.finish();
+}
+
+/// One run's resolve chunks: per bracketed resolve pass, its site and its counts.
+struct Chunk {
+  std::uint32_t pass = 0, step = 0;
+  graph::Chunk chunk;
+  ListWork simple, complex;
+  std::uint32_t dispatches = 0;
+  std::optional<std::uint64_t> estimate_ps;
+};
+struct Run {
+  std::string error;
+  std::size_t stamps = 0;  // the unit's Timestamp passes
+  bool over = false;       // more stamps than the device answers: not run
+  std::vector<Chunk> chunks;
+  check::DispatchTimes times;
+  std::uint64_t bound_ps = 0;
+};
+
+bool is_resolve(const Instance& inst, const PassSite& s) {
+  if (s.kind != PassSite::Kind::Work) return false;
+  const graph::Work& w = inst.works[s.work];
+  return w.fragment && s.tmpl < w.fragment->passes.size() && w.fragment->passes[s.tmpl].name == kResolvePass;
+}
+
+/// Instantiates `d` with each dispatch bracketed on its own, records, submits and waits, and samples the resolve's
+/// brackets. `stamp_limit`: a unit with more Timestamp passes is not run (`over`).
+Run run_once(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot> reg,
+             const std::shared_ptr<const graph::Pipelines>& warmed, const std::shared_ptr<const scene::FrameDescription>& d,
+             const Resources& resources, std::uint32_t steps, std::uint32_t width, std::uint32_t height, int wide_w,
+             std::vector<std::pair<std::string, std::uint64_t>> tuning, std::size_t stamp_limit, const std::string& name) {
+  Run r;
+  FrameSetup f(dev, std::move(reg), d, resources, true, Answer::Keep, steps, width, height, std::move(tuning), warmed,
+               wide_w);
+  if (!f.error.empty()) return r.error = f.error, r;
+  f.ic.time_each_dispatch = true;
+  const Instantiated in = instantiate(f.ic);
+  if (!in.instance) return r.error = in.error, r;
+  if (in.instance->units.size() != 1) return r.error = "expected one unit", r;
+  const Instance& inst = *in.instance;
+  const Unit& u = inst.units[0];
+  for (const PassSite& s : u.passes) r.stamps += s.kind == PassSite::Kind::Timestamp;
+  if (r.stamps > stamp_limit) return r.over = true, r;
+  for (std::uint32_t p = 0; p < u.passes.size(); ++p) {
+    const PassSite& s = u.passes[p];
+    if (!is_resolve(inst, s)) continue;
+    const graph::Work& w = inst.works[s.work];
+    const Section* sec = f.data->find(w.nodes.front()->params[0].hash);  // the node's step (node.cpp's values)
+    if (!sec) return r.error = "a resolve with no built section", r;
+    Chunk c{p, sec->step, s.chunk};
+    for (const ListRange& lr : chunk_ranges(sec->work, s.chunk.begin, s.chunk.end)) {
+      (lr.complex ? c.complex : c.simple) = range_work(sec->strips, lr, sec->work.tiles_per_group);
+      ++c.dispatches;
+    }
+    if (s.estimated) c.estimate_ps = s.estimate_ps;
+    r.chunks.push_back(c);
+  }
+  auto a = dev.admit(dev.frameBudget(), u.reservation);
+  if (!a.frame) return r.error = "not admitted: " + a.what, r;
+  if (!prepare(inst, 0, *a.frame, f.ic, &r.error)) return a.frame->release(), r;
+  auto rec = dev.record(a.frame, u.graph, u.bindings, u.labels);
+  if (rec->state() != gpu::RecordingState::Recording) return a.frame->release(), r.error = "refused: " + rec->refusal(), r;
+  if (!record(inst, 0, *rec, dev, f.ic, &r.error)) return a.frame->release(), r;
+  gpu::Serial last = 0;
+  for (std::uint32_t s = 0; s < u.graph.segments.size(); ++s) {
+    const gpu::SegmentRef seg{rec, s};
+    last = dev.submit({&seg, 1});
+    if (!last) r.error = "submit refused: " + rec->refusal();
+  }
+  try {
+    const gpu::Completion done = dev.wait(last);
+    if (done.outcome != gpu::Outcome::Completed) r.error = "not completed: " + done.what;
+  } catch (const std::exception& x) {
+    r.error = std::string("not completed: ") + x.what();
+  }
+  if (r.error.empty())
+    r.times = sample(dev, inst, 0, *rec, name, [&inst](const PassSite& s) { return is_resolve(inst, s); });
+  a.frame->release();
+  return r;
+}
+
+/// The groups of `d`'s sections at `wide_w` (one probe, whole: the fixture with the ceiling as its bound).
+std::uint64_t section_groups(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg,
+                             const std::shared_ptr<const graph::Pipelines>& warmed,
+                             const std::shared_ptr<const scene::FrameDescription>& d, std::uint32_t width,
+                             std::uint32_t height, int wide_w, std::uint64_t& most, std::string& error) {
+  FrameSetup f(dev, reg, d, kNoResources, true, Answer::Keep, 1, width, height, {{"dispatch_ns", kDispatchNsCeiling}},
+               warmed, wide_w);
+  if (!f.error.empty()) return error = f.error, 0;
+  const Instantiated in = instantiate(f.ic);
+  if (!in.instance) return error = in.error, 0;
+  std::uint64_t total = 0;
+  most = 0;
+  for (const auto& st : d->overlay)
+    if (const Section* sec = st ? f.data->find(st->hash) : nullptr) {
+      const std::uint64_t g = std::uint64_t(sec->work.simple.groups) + sec->work.complex.groups;
+      total += g;
+      most = std::max(most, g);
+    }
+  return total;
+}
+
+/// The k a point sweeps: from the least whose chunks the device's timestamps answer (two stamps a bracketed dispatch,
+/// with room for the frame's other dispatches) by fours, then the whole.
+std::vector<std::uint64_t> sweep_ks(std::uint64_t total, std::uint64_t most, std::size_t stamp_limit) {
+  const std::uint64_t brackets = stamp_limit / 2 > 4 ? stamp_limit / 2 - 4 : 1;
+  std::uint64_t k = std::max<std::uint64_t>(1, (total + brackets - 1) / brackets);
+  std::vector<std::uint64_t> out;
+  for (; k < most; k *= 4) out.push_back(k);
+  out.push_back(std::max<std::uint64_t>(most, 1));
+  return out;
+}
+
+struct Point {
+  std::string pattern;
+  std::uint32_t n = 0, width = 0, height = 0;
+  int wide_w = 64;
+};
+
+std::vector<Point> sweep_points() {
+  std::vector<Point> out;
+  for (auto [w, h] : {std::pair{160u, 90u}, {640u, 360u}, {1920u, 1080u}})
+    for (int wide_w : {64, 8}) {
+      out.push_back({"dot", 1, w, h, wide_w});
+      for (const char* kind : {"solid", "stripes"})
+        for (std::uint32_t n : {1u, 8u, 32u}) out.push_back({kind, n, w, h, wide_w});
+    }
+  return out;
+}
+
+/// The median of the samples, in picoseconds, as N3's judge takes it ((f), DispatchVerdict::median_ps): the middle
+/// sample, or with an even count the mean of the two middle ones.
+std::uint64_t median_ps(std::vector<std::uint64_t> ns) {
+  if (ns.empty()) return 0;
+  std::sort(ns.begin(), ns.end());
+  const std::size_t m = ns.size() / 2;
+  return ns.size() % 2 ? ns[m] * 1000 : (ns[m - 1] + ns[m]) * 1000 / 2;
+}
+
+/// The sweep, `timed` with its lines over its passes, or validated once a point.
+void sweep(bool timed) {
+  PLD_GPU_OPEN(d, tk::options());
+  say_validation(*d);
+  const auto reg = harness_registry(sweep_costs());
+  std::string error;
+  const auto warmed = graph::Pipelines::warm(*reg, *d, nullptr, &error);
+  ASSERT_TRUE(warmed) << error;
+  const std::size_t stamp_limit = d->facts().limits.timestampsPerSubmission;
+  ASSERT_GT(stamp_limit, 4u) << "the device answers no timestamps";
+  const std::uint32_t passes = timed ? env_count("PLD_OVERLAY2D_SWEEP_PASSES", 2) : 1;
+  const std::uint32_t runs = timed ? kWarmups + kRepeats : 1;
+  const char* cls = class_name(d->deviceClass());
+  const auto start = Clock::now();
+  std::uint64_t points = 0, chunks_printed = 0, unanswered = 0;
+  for (std::uint32_t pass = 0; pass < passes; ++pass)
+    for (const Point& pt : sweep_points()) {
+      const auto desc = pattern(pt.pattern, pt.n, pt.height);
+      std::uint64_t most = 0;
+      const std::uint64_t total = section_groups(*d, reg, warmed, desc, pt.width, pt.height, pt.wide_w, most, error);
+      ASSERT_TRUE(error.empty()) << pt.pattern << ": " << error;
+      for (std::uint64_t k : sweep_ks(total, most, stamp_limit)) {
+        const std::string name = pt.pattern + " " + std::to_string(pt.n) + " " + std::to_string(pt.width) + "x" +
+                                 std::to_string(pt.height) + " w" + std::to_string(pt.wide_w) + " k" + std::to_string(k);
+        ++points;
+        std::vector<Run> done;
+        for (std::uint32_t i = 0; i < runs; ++i) {
+          Run r = run_once(*d, reg, warmed, desc, kNoResources, 1, pt.width, pt.height, pt.wide_w,
+                           {{"dispatch_ns", k * kSweepUnitPs / 1000}}, stamp_limit, name);
+          ASSERT_FALSE(r.over) << name << ": " << r.stamps << " stamps, over the device's " << stamp_limit;
+          ASSERT_TRUE(r.error.empty()) << name << ": " << r.error;
+          ASSERT_TRUE(r.times.error.empty()) << name << ": " << r.times.error;
+          unanswered += r.times.unanswered;
+          EXPECT_EQ(r.times.unanswered, 0u) << name << ": the device did not answer " << r.times.unanswered << " of "
+                                            << r.times.dispatches.size() << " brackets; lower the dispatch count";
+          done.push_back(std::move(r));
+        }
+        {
+          // The pattern does vary what it is there to vary (a degenerate frame would fit a row to nothing).
+          std::uint64_t cmds = 0, words = 0;
+          for (const Chunk& ch : done.front().chunks) {
+            cmds += ch.simple.commands + ch.complex.commands;
+            words += ch.simple.data_words + ch.complex.data_words;
+          }
+          ASSERT_FALSE(done.front().chunks.empty()) << name << ": no resolve chunk";
+          ASSERT_GE(cmds, pt.n) << name << ": the pattern built fewer commands than its layers";
+          if (pt.pattern == "stripes") ASSERT_GT(words, 0u) << name << ": stripes built no coverage data";
+        }
+        if (!timed) continue;
+        // Per chunk: its samples over the runs after the warm-up, matched by its pass in the unit (one instance's
+        // lowering each run, so the same pass is the same chunk; (f) matches by DispatchKey).
+        const Run& first = done.front();
+        for (std::size_t c = 0; c < first.chunks.size(); ++c) {
+          const Chunk& ch = first.chunks[c];
+          std::vector<std::uint64_t> samples;
+          std::optional<std::uint64_t> warm;
+          for (std::uint32_t i = 0; i < runs; ++i)
+            for (const check::DispatchTime& t : done[i].times.dispatches)
+              if (t.pass == ch.pass && t.measured_ns) {
+                if (i < kWarmups) warm = t.measured_ns;
+                else samples.push_back(*t.measured_ns);
+              }
+          std::string list;
+          for (std::uint64_t v : samples) list += (list.empty() ? "" : ", ") + std::to_string(v);
+          std::printf("{\"sweep\": \"timed\", \"pass\": %u, \"class\": \"%s\", \"executor\": \"%s\", \"pattern\": \"%s\", "
+                      "\"n\": %u, \"size\": \"%ux%u\", \"width\": %d, \"k\": %llu, \"chunk\": %llu, \"chunks\": %llu, "
+                      "\"simple_groups\": %u, \"simple_commands\": %llu, \"simple_data_words\": %llu, "
+                      "\"complex_groups\": %u, \"complex_commands\": %llu, \"complex_data_words\": %llu, "
+                      "\"dispatches\": %u, \"estimate_ps\": %llu, \"warmup_ns\": %s, \"samples_ns\": [%s], "
+                      "\"median_ps\": %s}\n",
+                      pass, cls, tk::executor().c_str(), pt.pattern.c_str(), pt.n, pt.width, pt.height, pt.wide_w,
+                      (unsigned long long)k, (unsigned long long)ch.chunk.index, (unsigned long long)ch.chunk.count,
+                      ch.simple.groups, (unsigned long long)ch.simple.commands,
+                      (unsigned long long)ch.simple.data_words, ch.complex.groups,
+                      (unsigned long long)ch.complex.commands, (unsigned long long)ch.complex.data_words,
+                      ch.dispatches, (unsigned long long)ch.estimate_ps.value_or(0),
+                      warm ? std::to_string(*warm).c_str() : "null", list.c_str(),
+                      samples.size() == kRepeats ? std::to_string(median_ps(samples)).c_str() : "null");
+          ++chunks_printed;
+        }
+        std::fflush(stdout);
+      }
+    }
+  std::printf("{\"sweep\": \"%s\", \"class\": \"%s\", \"passes\": %u, \"points\": %llu, \"chunk_lines\": %llu, "
+              "\"unanswered\": %llu, \"timestamps\": %s, \"seconds\": %.1f}\n",
+              timed ? "timed-summary" : "validated-summary", cls, passes, (unsigned long long)points,
+              (unsigned long long)chunks_printed, (unsigned long long)unanswered,
+              d->facts().timestamps ? "true" : "false", since(start));
+  std::fflush(stdout);
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+TEST(Overlay2dSweep, Validated) { sweep(false); }
+TEST(Overlay2dSweep, Timed) { sweep(true); }
+
+/// The judge: production's rows over the corpus at width 64, each frame `timed` 1 + 7 times, or validated once.
+void judge(bool timed) {
+  PLD_GPU_OPEN(d, tk::options());
+  say_validation(*d);
+  const auto reg = harness_registry();
+  std::string error;
+  const auto warmed = graph::Pipelines::warm(*reg, *d, nullptr, &error);
+  ASSERT_TRUE(warmed) << error;
+  const std::size_t stamp_limit = d->facts().limits.timestampsPerSubmission;
+  const std::uint32_t runs = timed ? kWarmups + kRepeats : 1;
+  const char* cls = class_name(d->deviceClass());
+  PathStore store;
+  const auto start = Clock::now();
+  std::uint64_t frames = 0, over = 0, judged_chunks = 0;
+  for (const Entry& e : corpus(store, d->deviceClass()))
+    for (std::uint32_t i : e.pick) {
+      const std::string name = e.name + " frame " + std::to_string(i);
+      std::vector<check::DispatchTimes> executions;
+      for (std::uint32_t k = 0; k < runs; ++k) {
+        Run r = run_once(*d, reg, warmed, e.frames[i], e.resources, e.steps, e.width, e.height, 64, {}, stamp_limit, name);
+        ASSERT_TRUE(r.error.empty()) << name << ": " << r.error;
+        if (r.over) {
+          // Production's chunks of this frame are more than the device's timestamps answer bracketed one by one: the
+          // frame is counted and left unjudged (said on a line), never judged on its first chunks alone.
+          ++over;
+          std::printf("{\"judge\": \"unbracketable\", \"entry\": \"%s\", \"frame\": %u, \"stamps\": %zu, "
+                      "\"answered\": %zu}\n", e.name.c_str(), i, r.stamps, stamp_limit);
+          break;
+        }
+        EXPECT_EQ(r.times.unanswered, 0u) << name << ": the device did not answer " << r.times.unanswered
+                                          << " brackets; lower the dispatch count";
+        executions.push_back(std::move(r.times));
+      }
+      ++frames;
+      if (!timed || executions.size() != runs) continue;
+      judged_chunks += executions.front().dispatches.size();
+      // (f): const check::DispatchJudgement j = judge_dispatches(*d, name, executions); print j.lines;
+      //      EXPECT_FALSE(j.failed()) with j.envelope_failures and j.bound_failures named.
+    }
+  std::printf("{\"judge\": \"%s\", \"class\": \"%s\", \"frames\": %llu, \"unbracketable_frames\": %llu, "
+              "\"chunks_per_run\": %llu, \"judged\": %s, \"seconds\": %.1f}\n",
+              timed ? "timed-summary" : "validated-summary", cls, (unsigned long long)frames,
+              (unsigned long long)over, (unsigned long long)judged_chunks, kJudgeLanded ? "true" : "false",
+              since(start));
+  std::fflush(stdout);
+  EXPECT_TRUE(tk::noErrors(*d));
+  if (timed && !kJudgeLanded) GTEST_SKIP() << "N3's judge_dispatches ((f)) is not merged: the runs were taken, not judged";
+}
+
+TEST(Overlay2dJudge, Validated) { judge(false); }
+TEST(Overlay2dJudge, Timed) { judge(true); }
+
+}  // namespace
+}  // namespace palladion::render::overlay2d::test

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The n4-2d job (C12 N4's 2D nodes): run from the checkout root, inside tools/env.
-#   cpp/render/overlay2d/check.sh <artifacts> [cpu|cover|identity|gpu] [scenes|wmath] [node|frames]
+#   cpp/render/overlay2d/check.sh <artifacts> [cpu|cover|identity|gpu] [scenes|wmath] [node|frames|sweep|judge]
 #   (cover runs part 2's (a) alone; identity its (b) alone, which is launched only once (a)'s result at the same head
 #   has been read as passed on every executor; no argument runs both, (b) gated on (a) per executor.)
 # 1. The CPU part, on every host: every supported scene built into a package (the daemon's build job: no GPU) and the
@@ -24,15 +24,23 @@
 #   strips at each scale (part 1) and the batteries over it with the fixtures (part 2).
 #   The harness is the node-level one (`node`, pld-overlay2d-check, the default) or, on the M2 integration branch beside
 #   #402 only, the frame-level one (`frames`, pld-overlay2d-frames: D13b, D13c, N3's reuse; artifacts under frames/).
+#   `sweep` and `judge` (pld-overlay2d-sweep; mac, Metal only): the n4-2d-sweep and n4-2d-judge jobs. The sweep times
+#   synthetic frames (no packages, no CPU part; the corpus argument is not read): its validated covering run
+#   (Overlay2dSweep.Validated), then, only if that passed, its timed run unvalidated (Overlay2dSweep.Timed), whose lines
+#   tests/sweep_fit.py turns into apple_tile's row (artifacts: n4-2d-sweep-fit.txt). The judge runs production's rows
+#   over the corpus: validated over the covering subset (Overlay2dJudge.Validated), then timed over every frame
+#   unvalidated (Overlay2dJudge.Timed), each frame's resolve chunks judged by graph-check's rule.
 set -euo pipefail
 out=${1:?missing artifact directory}
 mode=${2:-gpu}
 scope=${3:-scenes}
 harness=${4:-node}
-case $harness in node|frames) ;; *) echo "n4-2d: unknown harness $harness" >&2; exit 2 ;; esac
+case $harness in node|frames|sweep|judge) ;; *) echo "n4-2d: unknown harness $harness" >&2; exit 2 ;; esac
+[[ $harness != sweep && $harness != judge || $mode != cpu ]] || { echo "n4-2d: $harness has no CPU part" >&2; exit 2; }
+[[ $harness != sweep ]] || scope=scenes  # synthetic frames: no corpus, no blobs
 case $mode in gpu|cpu|cover|identity) ;; *) echo "n4-2d: unknown mode $mode" >&2; exit 2 ;; esac
 case $scope in scenes|wmath) ;; *) echo "n4-2d: unknown corpus $scope" >&2; exit 2 ;; esac
-[[ $harness == frames ]] && out=$out/frames
+[[ $harness == frames || $harness == sweep || $harness == judge ]] && out=$out/$harness
 if [[ $scope == wmath ]]; then
   out=$out/wmath
   pdl=${PALLADION_GATE_BLOBS-}/W-math.pdl
@@ -57,11 +65,17 @@ case "${PALLADION_GATE_HOST-}" in
   linux) executors=lavapipe ;;
   *) [[ $mode == cpu ]] || { echo 'n4-2d: the GPU part runs on the mac, l4 or linux host' >&2; exit 2; } ;;
 esac
+if [[ $harness == sweep || $harness == judge ]]; then  # timed on the mini's Metal alone
+  [[ ${PALLADION_GATE_HOST-} == mac ]] || { echo "n4-2d: $harness runs on the mac host (Metal) alone" >&2; exit 2; }
+  executors=metal
+fi
 for exe in "$bin/pld-overlay2d-strips" "$bin/palladiond" build/release/cpp/ir/pld-ir; do
   [[ -x $exe ]] || { echo "n4-2d: no $exe (build first)" >&2; exit 2; }
 done
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/pld-n4-2d.XXXXXX")
 mkdir -p "$out"
+packages="" scenes="" skipped=""
+if [[ $harness != sweep ]]; then
 require=()
 [[ $blobs == 1 ]] && require=(--require-all)
 set +e
@@ -78,7 +92,6 @@ set -e
 
 # The scenes: every one examples/SUPPORTED lists; each has its package, or (only where no blobs are) a skip the corpus
 # driver printed, by name and reason.
-scenes="" packages="" skipped=""
 [[ $scope == wmath ]] || while read -r line; do
   name=${line%%#*}; set -- $name
   [[ $# -gt 0 ]] || continue
@@ -95,11 +108,13 @@ scenes="" packages="" skipped=""
   skipped+="${skipped:+;}$1:$reason"
 done < examples/SUPPORTED
 [[ $scope == wmath || -n $packages ]] || { echo 'n4-2d: no package to run' >&2; exit 1; }
+fi
 if [[ $executors == lavapipe ]]; then
   [[ -f ${PALLADION_LAVAPIPE_ICD-} ]] || { echo 'n4-2d: missing lavapipe manifest' >&2; exit 1; }
 fi
 exe=pld-overlay2d-check
 [[ $harness == frames ]] && exe=pld-overlay2d-frames
+[[ $harness == sweep || $harness == judge ]] && exe=pld-overlay2d-sweep
 [[ -x $bin/$exe ]] || { echo "n4-2d: no $bin/$exe (build first)" >&2; exit 2; }
 
 # Nothing inherited may pick other cases, repeat them, or turn validation off: the battery's own modes and every GTest
@@ -118,7 +133,12 @@ export PLD_OVERLAY2D_PACKAGES="$packages" PLD_OVERLAY2D_STEPS=1,8 PLD_OVERLAY2D_
 unset PLD_OVERLAY2D_PDL PLD_OVERLAY2D_PDL_SCALES
 [[ $scope == wmath ]] && export PLD_OVERLAY2D_PDL="$pdl" PLD_OVERLAY2D_PDL_SCALES=1,2
 
-if [[ $harness == frames ]]; then
+timed=identity timed_frames=all
+if [[ $harness == sweep ]]; then
+  suite=Overlay2dSweep covering="Overlay2dSweep.Validated" identity="Overlay2dSweep.Timed" timed=timed
+elif [[ $harness == judge ]]; then
+  suite=Overlay2dJudge covering="Overlay2dJudge.Validated" identity="Overlay2dJudge.Timed" timed=timed
+elif [[ $harness == frames ]]; then
   suite=Overlay2dFrames
   covering="$suite.TheControlEqualsTodaysFrameAndTheProductionChainIsClassified,$suite.TheControlComparisonSeesOneCodeMovedInItsReadback,$suite.AHeldOverlayGivesTheSameFrameReadFromTheStorePublishedOrKept"
   identity="$suite.TheControlEqualsTodaysFrameAndTheProductionChainIsClassified"
@@ -220,7 +240,15 @@ for executor in ${executors//,/ }; do
     continue
   fi
   [[ $mode == cover ]] && continue
-  battery "$(unvalidated_bin "$executor")" "$executor" identity "$identity" PLD_OVERLAY2D_FRAMES=all \
-    PALLADION_GPU_NO_VALIDATION=1 ${reference[@]+"${reference[@]}"} || rc=1
+  battery "$(unvalidated_bin "$executor")" "$executor" "$timed" "$identity" PLD_OVERLAY2D_FRAMES=$timed_frames \
+    PALLADION_GPU_NO_VALIDATION=1 ${reference[@]+"${reference[@]}"} || { rc=1; continue; }
+  if [[ $harness == sweep ]]; then
+    # The row: the timed run's lines, fitted as an upper envelope with its headroom, named by job, date, executor and
+    # head (the synced commit where the gate records one).
+    head=$(cat .pld-sync-commit 2>/dev/null || git rev-parse HEAD 2>/dev/null || echo unknown)
+    [[ $head =~ ^[0-9a-f]{40}$ ]] || head="unknown (a worktree's files, no commit)"
+    python3 cpp/render/overlay2d/tests/sweep_fit.py --job n4-2d-sweep --head "$head" \
+      "$out/n4-2d-$executor-$timed.log" | tee "$out/n4-2d-sweep-fit.txt" || rc=1
+  fi
 done
 exit $rc
