@@ -1,11 +1,15 @@
 #include "palladion/ir/container.h"
 
+#include <atomic>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <random>
 #include <system_error>
 
 #include <blake3.h>
+#include <fcntl.h>
 #include <unistd.h>
 
 #include "palladion/ir/hash.h"
@@ -183,24 +187,67 @@ std::optional<std::vector<std::uint8_t>> read_file(const std::filesystem::path& 
   return bytes;
 }
 
-bool write_file_atomic(const std::filesystem::path& path, std::span<const std::uint8_t> bytes, std::string& error) {
-  const std::filesystem::path tmp = path.string() + ".tmp." + std::to_string(::getpid());
-  {
-    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
-    out.flush();
-    if (!out) {
-      error = "cannot write " + tmp.string();
-      std::error_code ec;
-      std::filesystem::remove(tmp, ec);
-      return false;
+namespace {
+
+// Creates a temporary no other writer can open: in `path`'s directory (so the rename stays
+// on one file system and is atomic), under a short fixed-prefix name of its own (so a
+// destination whose name is near the file system's limit still has a temporary), named by
+// this process, a per-process counter and a random word, and created with O_EXCL, so a
+// name that exists already is never reused. Mode 0666 less the umask, as the file the
+// rename replaces it with would have been created.
+int open_private_temporary(const std::filesystem::path& path, std::filesystem::path& tmp, std::string& error) {
+  static std::atomic<std::uint64_t> counter{0};
+  static const std::uint64_t salt = [] {
+    std::random_device rd;
+    return (std::uint64_t{rd()} << 32) ^ rd();
+  }();
+  const std::filesystem::path dir = path.parent_path();
+  for (int attempt = 0; attempt < 64; ++attempt) {
+    char name[96];
+    std::snprintf(name, sizeof name, ".pld-tmp.%d.%llu.%016llx", static_cast<int>(::getpid()),
+                  static_cast<unsigned long long>(counter.fetch_add(1)),
+                  static_cast<unsigned long long>(salt ^ (std::uint64_t(attempt) * 0x9E3779B97F4A7C15ull)));
+    tmp = dir.empty() ? std::filesystem::path(name) : dir / name;
+    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+    if (fd >= 0) return fd;
+    if (errno != EEXIST) {
+      error = "cannot create " + tmp.string() + ": " + std::strerror(errno);
+      return -1;
     }
   }
-  std::error_code ec;
-  std::filesystem::rename(tmp, path, ec);
-  if (ec) {
-    error = "cannot rename " + tmp.string() + " to " + path.string() + ": " + ec.message();
-    std::filesystem::remove(tmp, ec);
+  error = "cannot create a temporary beside " + path.string() + ": every name tried exists";
+  return -1;
+}
+
+}  // namespace
+
+// Every publication writes a temporary of its own (open_private_temporary), so two writers
+// finishing to one destination never share an inode: each renames only bytes it wrote
+// whole, and a reader of the destination sees one complete file or the other.
+bool write_file_atomic(const std::filesystem::path& path, std::span<const std::uint8_t> bytes, std::string& error) {
+  std::filesystem::path tmp;
+  const int fd = open_private_temporary(path, tmp, error);
+  if (fd < 0) return false;
+  std::size_t done = 0;
+  while (done < bytes.size()) {
+    const ssize_t n = ::write(fd, bytes.data() + done, bytes.size() - done);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) {
+      error = "cannot write " + tmp.string() + ": " + std::strerror(n < 0 ? errno : EIO);
+      ::close(fd);
+      ::unlink(tmp.c_str());
+      return false;
+    }
+    done += static_cast<std::size_t>(n);
+  }
+  if (::close(fd) != 0) {
+    error = "cannot write " + tmp.string() + ": " + std::strerror(errno);
+    ::unlink(tmp.c_str());
+    return false;
+  }
+  if (::rename(tmp.c_str(), path.c_str()) != 0) {
+    error = "cannot rename " + tmp.string() + " to " + path.string() + ": " + std::strerror(errno);
+    ::unlink(tmp.c_str());
     return false;
   }
   return true;

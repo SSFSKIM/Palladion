@@ -1,0 +1,213 @@
+#include "compare.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <optional>
+#include <vector>
+
+#include <flatbuffers/flatbuffers.h>
+
+#include "palladion/ir/schema.h"
+#include "palladion/scene/bridge.h"
+#include "palladion/scene/compose.h"
+
+namespace palladion::scene::detail {
+
+ExponentCost exponent_cost(double x) {
+  ExponentCost c;
+  if (!std::isfinite(x)) {
+    c.finite = false;
+    return c;
+  }
+  if (x == 0) return c;
+  int f = 0;
+  const double m = std::frexp(x, &f);  // |m| in [1/2, 1): 2^(f-1) <= |x| < 2^f (exact)
+  const int e = f - 1;
+  const int up = std::fabs(m) == 0.5 ? e : f;
+  c.up = std::max(0, up);
+  c.down = std::max(0, -e);
+  return c;
+}
+
+void RangeCost::add(double x) {
+  const ExponentCost c = exponent_cost(x);
+  finite = finite && c.finite;
+  up += c.up;
+  down += c.down;
+}
+
+void RangeCost::add_largest(std::span<const double> xs) {
+  int u = 0, d = 0;
+  for (double x : xs) {
+    const ExponentCost c = exponent_cost(x);
+    finite = finite && c.finite;
+    u = std::max(u, c.up);
+    d = std::max(d, c.down);
+  }
+  up += u;
+  down += d;
+}
+
+HeaderRange header_in_range(std::span<const double, 16> w, double stroke_scale) {
+  // Column-major: the linear part's entries 0-2, 4-6, 8-10; the translation 12-14.
+  const double linear[9] = {w[0], w[1], w[2], w[4], w[5], w[6], w[8], w[9], w[10]};
+  const double translation[3] = {w[12], w[13], w[14]};
+  RangeCost m;
+  m.add_largest(linear);
+  m.add_largest(translation);
+  RangeCost s;
+  s.add(stroke_scale);
+  return {m.within(kHeaderUp, kHeaderDown), stroke_scale != 0 && s.within(kScaleUp, kScaleDown)};
+}
+
+
+namespace {
+
+namespace S = palladion::schema;
+
+/// The bound on one composed value (compare.h): 2^-23 of the larger magnitude, `gamma` of the
+/// absolute product's component, and float32's subnormal step; the ratio met, into `out`.
+bool within(float a, float b, double terms, double gamma, std::uint32_t entity, Comparison& out) {
+  if (std::memcmp(&a, &b, sizeof a) == 0) return true;
+  if (!std::isfinite(a) || !std::isfinite(b)) return false;
+  const double bound = std::ldexp(std::max(std::fabs(double(a)), std::fabs(double(b))), -23) + gamma * terms +
+                       std::ldexp(1.0, -149);
+  const double d = std::fabs(double(a) - double(b));
+  if (d / bound > out.largest_ratio) {
+    out.largest_ratio = d / bound;
+    out.largest_entity = entity;
+  }
+  return d <= bound;
+}
+
+/// gamma_k = k u / (1 - k u), u = 2^-53 (Higham's bound on k rounded operations); unbounded past
+/// k u >= 1 (no chain reaches it: k would be 2^53).
+double gamma(double k) {
+  const double ku = std::ldexp(k, -53);
+  return ku < 1 ? ku / (1 - ku) : std::numeric_limits<double>::infinity();
+}
+
+/// Each component of |h| |p|, the composed affine of the absolute values.
+std::array<double, 6> terms_of(const Affine2d& h, const Affine2d& p) {
+  Affine2d a, b;
+  for (std::size_t k = 0; k < 6; ++k) a[k] = std::fabs(h[k]), b[k] = std::fabs(p[k]);
+  return composed_affine(a, b);
+}
+
+std::vector<std::uint8_t> pack_step(const S::OverlayStepT& step) {
+  flatbuffers::FlatBufferBuilder b;
+  b.ForceDefaults(true);  // a field at its default stays, so a signed zero is kept (review #6)
+  b.Finish(S::OverlayStep::Pack(b, &step));
+  return {b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize()};
+}
+
+}  // namespace
+
+Comparison compare_with_production(const FrameDescription& got, std::span<const std::uint8_t> want,
+                                   std::uint32_t steps, std::span<const std::uint32_t> view_depth) {
+  Comparison out;
+  const std::vector<std::uint8_t> mine = to_snapshot(got);
+  const bool in_view = std::any_of(got.overlay.begin(), got.overlay.end(), [](const auto& s) {
+    return s && std::any_of(s->draws.begin(), s->draws.end(), [](const Draw2* d) { return d->place == Place::InView; });
+  });
+  if (!in_view) {  // nothing composed: byte for byte
+    if (!std::equal(mine.begin(), mine.end(), want.begin(), want.end()))
+      out.difference = "the description's bytes differ from the snapshot's";
+    return out;
+  }
+  std::unique_ptr<S::FrameSnapshotT> a(flatbuffers::GetRoot<S::FrameSnapshot>(mine.data())->UnPack());
+  std::unique_ptr<S::FrameSnapshotT> b(flatbuffers::GetRoot<S::FrameSnapshot>(want.data())->UnPack());
+  const std::size_t na = a->overlay ? a->overlay->steps.size() : 0, nb = b->overlay ? b->overlay->steps.size() : 0;
+  const std::size_t ng = got.overlay.size();  // to_snapshot may store steps once that composing made equal
+  if (na == 0 || nb == 0 || ng == 0 || (na != 1 && na != steps) || (nb != 1 && nb != steps) || (ng != 1 && ng != steps)) {
+    out.difference = "the overlay's steps differ in count from the snapshot's";
+    return out;
+  }
+  for (std::uint32_t s = 0; s < steps && out.difference.empty(); ++s) {
+    const OverlayStep& g = *got.overlay[std::min<std::size_t>(s, ng - 1)];
+    S::OverlayStepT& x = *a->overlay->steps[std::min<std::size_t>(s, na - 1)];
+    const S::OverlayStepT& y = *b->overlay->steps[std::min<std::size_t>(s, nb - 1)];
+    // The description's draws as to_snapshot wrote them: those that show after composing.
+    std::vector<const Draw2*> shown;
+    for (const Draw2* d : g.draws)
+      if (d->place != Place::InView || composed_shows(*d, g.header)) shown.push_back(d);
+    if (shown.size() != x.draws.size() || x.draws.size() != y.draws.size()) {
+      out.difference = "shutter step " + std::to_string(s) + ": " + std::to_string(x.draws.size()) +
+                       " draws after composing against the snapshot's " + std::to_string(y.draws.size());
+      break;
+    }
+    // A copy of the step with each composed value that is within the bound taken from the snapshot,
+    // then compared byte for byte (the step expanded where one side collapsed).
+    S::OverlayStepT patched;
+    for (std::size_t j = 0; j < x.draws.size(); ++j)
+      patched.draws.push_back(std::unique_ptr<S::Draw2DT>(new S::Draw2DT(*x.draws[j])));
+    for (std::size_t j = 0; j < shown.size(); ++j) {
+      const Draw2& d = *shown[j];
+      if (d.place != Place::InView || !g.header) continue;
+      S::Draw2DT& p = *patched.draws[j];
+      const S::Draw2DT& q = *y.draws[j];
+      if (!p.transform || !q.transform) continue;
+      const std::array<double, 6> t = terms_of(g.header->transform, d.placement);
+      const std::uint32_t n = std::max<std::uint32_t>(1, d.entity < view_depth.size() ? view_depth[d.entity] : 0);
+      std::array<float, 6> m;
+      for (std::size_t k = 0; k < 6; ++k) {
+        ++out.composed;
+        const float pa = p.transform->m()->Get(flatbuffers::uoffset_t(k));
+        const float qb = q.transform->m()->Get(flatbuffers::uoffset_t(k));
+        m[k] = within(pa, qb, t[k], 2 * gamma(4 * double(n)), d.entity, out) ? qb : pa;
+      }
+      p.transform = std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(m));
+      if (p.stroke && q.stroke) {
+        ++out.composed;
+        if (within(p.stroke->width, q.stroke->width, std::fabs(g.header->stroke_scale * d.width_in_view),
+                   2 * gamma(double(n) + 1), d.entity, out))
+          p.stroke->width = q.stroke->width;
+      }
+    }
+    if (pack_step(patched) != pack_step(y))
+      out.difference = "shutter step " + std::to_string(s) + ": the composed draws differ from the snapshot's";
+  }
+  if (!out.difference.empty()) return out;
+  a->overlay->steps.clear();
+  b->overlay->steps.clear();
+  flatbuffers::FlatBufferBuilder fa, fb;
+  fa.ForceDefaults(true);
+  fb.ForceDefaults(true);
+  fa.Finish(S::FrameSnapshot::Pack(fa, a.get()));
+  fb.Finish(S::FrameSnapshot::Pack(fb, b.get()));
+  if (fa.GetSize() != fb.GetSize() || std::memcmp(fa.GetBufferPointer(), fb.GetBufferPointer(), fa.GetSize()) != 0)
+    out.difference = "the view or 3D section differs from the snapshot's";
+  return out;
+}
+
+std::string compare_with_oracle(const FrameDescription& got, const FrameDescription& oracle) {
+  if (got.digest != oracle.digest) return "the description's digest differs from its oracle's";
+  if (got.overlay.size() != oracle.overlay.size()) return "the overlay's steps differ in count from its oracle's";
+  for (std::size_t s = 0; s < got.overlay.size(); ++s) {
+    const auto& a = got.overlay[s]->draws;
+    const auto& b = oracle.overlay[s]->draws;
+    if (a.size() != b.size()) return "overlay step " + std::to_string(s) + ": the draws differ in count";
+    for (std::size_t j = 0; j < a.size(); ++j)
+      if (a[j]->entity != b[j]->entity)
+        return "overlay step " + std::to_string(s) + ", draw " + std::to_string(j) + ": entity " +
+               std::to_string(a[j]->entity) + " against the oracle's " + std::to_string(b[j]->entity);
+  }
+  const auto& c = got.scene3->cards;
+  const auto& d = oracle.scene3->cards;
+  for (std::size_t j = 0; j < std::min(c.size(), d.size()); ++j) {
+    if (c[j].entity != d[j].entity) return "card " + std::to_string(j) + ": its entity differs from the oracle's";
+    if (c[j].content && d[j].content)
+      for (std::size_t x = 0; x < std::min(c[j].content->draws.size(), d[j].content->draws.size()); ++x)
+        if (c[j].content->draws[x].entity != d[j].content->draws[x].entity)
+          return "card " + std::to_string(j) + ", draw " + std::to_string(x) + ": its entity differs from the oracle's";
+  }
+  for (std::size_t j = 0; j < std::min(got.scene3->draws.size(), oracle.scene3->draws.size()); ++j)
+    if (got.scene3->draws[j].entity != oracle.scene3->draws[j].entity)
+      return "3D draw " + std::to_string(j) + ": its entity differs from the oracle's";
+  return {};
+}
+
+}  // namespace palladion::scene::detail

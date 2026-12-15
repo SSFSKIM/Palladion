@@ -1,0 +1,67 @@
+load 32.49
+                             Played 1 animations                                
+butt: 60 frames captured
+  frame  0: lit      0  box -
+  frame  1: lit    281  box x 718..737, y 591..619
+  frame  2: lit    535  box x 718..745, y 588..619
+  frame  3: lit    790  box x 718..753, y 585..619
+  frame  4: lit   1046  box x 718..762, y 581..619
+  frame  5: lit   1300  box x 718..770, y 578..619
+  frame  6: lit   1556  box x 718..779, y 574..619
+  frame  7: lit   1811  box x 718..787, y 571..619
+  frame  8: lit   2065  box x 718..796, y 568..619
+  frame  9: lit   2321  box x 718..804, y 564..619
+  frame 10: lit   2576  box x 718..812, y 561..619
+  frame 11: lit   2832  box x 718..821, y 557..619
+  frame 12: lit   3086  box x 718..829, y 554..619
+  frame 13: lit   3342  box x 718..838, y 551..619
+  frame 14: lit   3597  box x 718..846, y 547..619
+  frame 15: lit   3852  box x 718..855, y 544..619
+  frame 16: lit   4102  box x 718..863, y 541..619
+  frame 30: lit   7674  box x 718..981, y 493..619
+  frame 45: lit  11496  box x 718..1108, y 443..619
+  frame 59: lit  15063  box x 718..1226, y 395..619
+                             Played 1 animations                                
+round: 60 frames captured
+  frame  0: lit    608  box x 710..737, y 594..620
+  frame  1: lit    864  box x 710..745, y 590..620
+  frame  2: lit   1117  box x 710..754, y 587..620
+  frame  3: lit   1372  box x 710..762, y 583..620
+  frame  4: lit   1625  box x 710..770, y 580..620
+  frame  5: lit   1879  box x 710..779, y 577..620
+  frame  6: lit   2131  box x 710..787, y 573..620
+  frame  7: lit   2387  box x 710..796, y 570..620
+  frame  8: lit   2634  box x 710..804, y 567..620
+  frame  9: lit   2894  box x 710..813, y 563..620
+  frame 10: lit   3148  box x 710..821, y 560..620
+  frame 11: lit   3401  box x 710..830, y 556..620
+  frame 12: lit   3658  box x 710..838, y 553..620
+  frame 13: lit   3908  box x 710..846, y 550..620
+  frame 14: lit   4168  box x 710..855, y 546..620
+  frame 15: lit   4420  box x 710..863, y 543..620
+  frame 16: lit   4674  box x 710..872, y 540..620
+  frame 30: lit   8245  box x 710..990, y 492..620
+  frame 45: lit  12062  box x 710..1116, y 442..620
+  frame 59: lit  15632  box x 710..1235, y 394..620
+                             Played 1 animations                                
+square: 60 frames captured
+  frame  0: lit      0  box -
+  frame  1: lit   1040  box x 706..749, y 586..624
+  frame  2: lit   1295  box x 706..758, y 583..624
+  frame  3: lit   1550  box x 706..766, y 579..624
+  frame  4: lit   1805  box x 706..774, y 576..624
+  frame  5: lit   2060  box x 706..783, y 573..624
+  frame  6: lit   2315  box x 706..791, y 569..624
+  frame  7: lit   2571  box x 706..800, y 566..624
+  frame  8: lit   2825  box x 706..808, y 563..624
+  frame  9: lit   3081  box x 706..817, y 559..624
+  frame 10: lit   3336  box x 706..825, y 556..624
+  frame 11: lit   3586  box x 706..833, y 553..624
+  frame 12: lit   3841  box x 706..842, y 549..624
+  frame 13: lit   4096  box x 706..850, y 546..624
+  frame 14: lit   4352  box x 706..859, y 542..624
+  frame 15: lit   4606  box x 706..867, y 539..624
+  frame 16: lit   4862  box x 706..876, y 536..624
+  frame 30: lit   8429  box x 706..994, y 488..624
+  frame 45: lit  12250  box x 706..1120, y 438..624
+  frame 59: lit  15817  box x 706..1238, y 391..624

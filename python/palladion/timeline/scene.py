@@ -597,7 +597,10 @@ class Scene:
 
         from .compile import wire
 
+        from palladion.morph.matching import COMPILE
+
         adopted: list = []
+        compiling = COMPILE.set(object())  # a matching transform's shape maps: once per compile
         try:
             self._hand_over(adopted)
             with emitting():
@@ -606,6 +609,8 @@ class Scene:
             for err in self._let_go(adopted):
                 e.add_note(f"and undoing an adoption after it failed raised {err!r}")
             raise
+        finally:
+            COMPILE.reset(compiling)
         for item in adopted:  # kept: an adoption's undo is for a compile that fails
             item.__dict__.pop("_layout_undo", None)
             item.__dict__.pop("_members_before", None)

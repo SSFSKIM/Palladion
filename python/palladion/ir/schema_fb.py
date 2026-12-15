@@ -185,8 +185,42 @@ class PathSource(object):
     StepTrail = 7
 
 
-# How TrimStart and TrimEnd measure a path (C3 AD8).
+# How TrimStart and TrimEnd measure a path (C3 AD8). Both clamp to [0, 1]. The path is drawn whole where
+# TrimStart <= 0 and TrimEnd >= 1, and not at all where either is NaN.
+# (schema 30) After the clamp, where TrimEnd < TrimStart, the path is drawn and read as at
+# TrimEnd = TrimStart; NaN stays empty.
 class TrimMode(object):
+    # A proportion of the source's own curves: Manim's proportion of curves (pointwise_become_partial), for
+    # a source whose curves are its verbs (a PathResource, an ExprPath, a Morph, a SampledCurve's segments).
+    #
+    # (schema 32) A ParametricCurve has no curves of its own: its chords are the evaluator's (FD11) and
+    # change with the view. On one, TrimStart and TrimEnd are positions s on its parameter range, in the
+    # direction the range is given (t_min may exceed t_max):
+    #   t(s) = t_min where s <= 0 and t_max where s >= 1, the authored numbers themselves; between them
+    #   t_min + s (t_max - t_min) in binary64 in that order, then held between t_min and t_max.
+    # Where t_min == t_max every s is that one parameter. The interval is ordered in s, TrimStart <= s <=
+    # TrimEnd, whichever way the range runs in t, and the visible part is the curve over the parameters from
+    # t(TrimStart) to t(TrimEnd):
+    # - evaluated as the untrimmed curve is at that shutter step: the same time, runtime inputs and reads,
+    #   and the same tolerance (FD11). Nothing of another step or another frame enters it;
+    # - in the untrimmed curve's pieces: a break of the untrimmed curve inside the interval (a declared one,
+    #   or where the curve is not finite) is a break of the visible part, and the trim adds none;
+    # - within the tolerance of the curve: each end of the visible part lies within that tolerance of the
+    #   curve's own point at t(TrimStart) or t(TrimEnd), and between its ends it meets FD11's bound for the
+    #   curve over that interval;
+    # - an end whose parameter falls in a break: TrimEnd takes the last point of the piece before the break
+    #   and TrimStart the first point of the piece after it; where both fall in one break the visible part
+    #   is the single point that ends the piece before it (that starts the piece after it, where no piece
+    #   is before);
+    # - where TrimEnd = TrimStart, the curve's single point at t(TrimStart): a subpath of coincident points,
+    #   read as that point and stroked as any such subpath is (a dot under round caps, nothing under butt or
+    #   square caps).
+    # Which alpha of an animation is which s (Manim's proportion of curves, for a plot) is the SDK's to state.
+    # With a Dash, the dashes are laid along the whole curve as with no trim, and the visible part is what
+    # of them lies between the curve's points at t(TrimStart) and t(TrimEnd): no dash moves as the trim moves.
+    # Under a Warp clip, active or held, the measure is the same: the visible part is the warp's image of
+    # the curve over those parameters, through any number of warps and whichever of the trim and the warp
+    # came first.
     Proportion = 0
     ArcLength = 1
 
@@ -310,6 +344,27 @@ class ClipMode(object):
 # overlap PROPERTY_CONFLICT.
 class ClipBlend(object):
     None_ = 0
+
+
+# Who computes a StepClip's samples (C3 AD13): the step stage from its `step` (Traced), or
+# the builder at the stage's callouts (the external form below). Shipped values never
+# change meaning.
+class StepSource(object):
+    Traced = 0
+    External = 1
+    Marked = 2
+    MarkedWithEntryCalls = 3
+
+
+# The state a read the builder declares or queries is taken in, at frame k (the stage
+# plan's head rule 3): Left, the left limit at k; Capture, k with its zero-length writes
+# and without the positive-length starts; Shown, what frame k shows; ShownBefore, what
+# frame k - 1 shows. A new state is a new value.
+class ReadState(object):
+    Left = 0
+    Capture = 1
+    Shown = 2
+    ShownBefore = 3
 
 
 class ClipContent(object):
@@ -3381,7 +3436,8 @@ def SurfaceEnd(builder):
 
 
 # A value tracker (C3 AD6): a node with no geometry whose one property, Value, other
-# expressions read.
+# expressions read. `heartbeat`: the compile's heartbeat of a scene with an external
+# StepClip (its Value a chain of Marked pieces, each sample (j, 0)); nothing reads it.
 class Tracker(object):
     __slots__ = ['_tab']
 
@@ -3404,8 +3460,18 @@ class Tracker(object):
     def Init(self, buf, pos):
         self._tab = flatbuffers.table.Table(buf, pos)
 
+    # Tracker
+    def Heartbeat(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def TrackerStart(builder):
-    builder.StartObject(0)
+    builder.StartObject(1)
+
+def TrackerAddHeartbeat(builder, heartbeat):
+    builder.PrependBoolSlot(0, heartbeat, 0)
 
 def TrackerEnd(builder):
     return builder.EndObject()
@@ -4982,6 +5048,32 @@ def WarpClipEnd(builder):
 
 
 
+# A read an external StepClip declares: Composition.reads[`read`] (not captured) in
+# `state`.
+class ExternalRead(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 8
+
+    # ExternalRead
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ExternalRead
+    def Read(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # ExternalRead
+    def State(self): return self._tab.Get(flatbuffers.number_types.Uint8Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(4))
+
+def CreateExternalRead(builder, read, state):
+    builder.Prep(4, 8)
+    builder.Pad(3)
+    builder.PrependUint8(state)
+    builder.PrependUint32(read)
+    return builder.Offset()
+
+
 # The property follows a recurrence that the build iterates once per frame (C3 AD13)
 # and bakes: sample 0, at the clip's solved start, is the property's current value on
 # the absolute layer, as a ProgressClip's Params 1..n; sample j, at frame start + j, is
@@ -5007,6 +5099,15 @@ def WarpClipEnd(builder):
 # as a Tween mixes the property (Rotation along the shorter arc). At the clip's length the value is v[N], copied, and the
 # property holds it after. Absolute only; a zero-length StepClip is refused. `step` is
 # baked: no runtime input may reach it.
+#
+# The external form (C3 AD13 under Y; the stage plan's section 4): in a scene with an
+# external updater every updater is external, and every external StepClip (a piece) is
+# one group, its `order` E. Its samples are the builder's, answered at the step stage's
+# callouts; it has no `step`. A Marked piece is called at its first frame (j = 0) and its
+# answer there is v[0]; an External one starts from v[0] = its start, as a traced clip.
+# MarkedWithEntryCalls marks a piece whose key is written at its first frame by calls
+# before its j = 0 call and has no ending piece there. `reads` are the reads the builder
+# declares for the piece's callouts, each in a state (ReadState), sorted and unique.
 class StepClip(object):
     __slots__ = ['_tab']
 
@@ -5046,14 +5147,53 @@ class StepClip(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
+    # StepClip
+    def Source(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # StepClip
+    def Reads(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 8
+            obj = ExternalRead()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # StepClip
+    def ReadsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # StepClip
+    def ReadsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
 def StepClipStart(builder):
-    builder.StartObject(2)
+    builder.StartObject(4)
 
 def StepClipAddStep(builder, step):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(step), 0)
 
 def StepClipAddOrder(builder, order):
     builder.PrependUint32Slot(1, order, 0)
+
+def StepClipAddSource(builder, source):
+    builder.PrependUint8Slot(2, source, 0)
+
+def StepClipAddReads(builder, reads):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(reads), 0)
+
+def StepClipStartReadsVector(builder, numElems):
+    return builder.StartVector(8, numElems, 4)
 
 def StepClipEnd(builder):
     return builder.EndObject()

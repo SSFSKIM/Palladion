@@ -1,0 +1,2 @@
+first order equal every frame True 30 max |alpha diff| 0.0
+earlier order equal every frame True 60 max |alpha diff| 0.0

@@ -81,8 +81,9 @@ def gpu_compile(tmp_path: Path, text: str, name: str = "mod", ns: str = "palladi
 
 
 def entries_of(cpp: str) -> list[tuple]:
-    return [(m.group(1), m.group(2), tuple(int(x) for x in m.group(3).split(", ")), int(m.group(4)), int(m.group(5), 16))
-            for m in re.finditer(r'\{"(\w+)", EntryStage::(\w+), \{([\d, ]+)\}, (\d+), 0x([0-9a-f]+)u\}', cpp)]
+    return [(m.group(1), m.group(2), tuple(int(x) for x in m.group(3).split(", ")), int(m.group(4)), int(m.group(5), 16),
+             int(m.group(6)))
+            for m in re.finditer(r'\{"(\w+)", EntryStage::(\w+), \{([\d, ]+)\}, (\d+), 0x([0-9a-f]+)u, (\d+)u\}', cpp)]
 
 
 def dis(path: Path) -> str:
@@ -93,7 +94,9 @@ def test_entries_threads_and_the_metal_buffer_of_each_pushed_block(tmp_path):
     out, cpp = gpu_compile(tmp_path, KERNELS)
     # Metal gives each entry function every pushed block of the module, at its place in declaration order: csMix reads
     # buffer 0, csOther buffer 1, and both take 0 and 1.
-    assert entries_of(cpp) == [("csMix", "Compute", (64, 1, 1), 0, 0b11), ("csOther", "Compute", (32, 2, 1), 1, 0b11)]
+    # The bytes a caller pushes: gMix's 24 bytes of values and three 8-byte handles; gOther's 12 padded to 16.
+    assert entries_of(cpp) == [("csMix", "Compute", (64, 1, 1), 0, 0b11, 48),
+                               ("csOther", "Compute", (32, 2, 1), 1, 0b11, 16)]
     assert 'm->id = "palladion::gpu::test::mod";' in cpp
     assert "m->noContract = false;" in cpp and "m->mutationSafe = false;" in cpp
     assert "bind" not in cpp.lower().replace("binding", "")  # no layout of any kind
@@ -105,7 +108,7 @@ def test_entries_threads_and_the_metal_buffer_of_each_pushed_block(tmp_path):
 
 def test_render_entries_have_stages_and_one_pushed_block(tmp_path):
     _, cpp = gpu_compile(tmp_path, DRAW, name="draw")
-    assert entries_of(cpp) == [("vsMain", "Vertex", (1, 1, 1), 0, 1), ("fsMain", "Fragment", (1, 1, 1), 0, 1)]
+    assert entries_of(cpp) == [("vsMain", "Vertex", (1, 1, 1), 0, 1, 32), ("fsMain", "Fragment", (1, 1, 1), 0, 1, 32)]
 
 
 def test_the_mutation_safe_directive_sets_the_mark(tmp_path):
@@ -263,6 +266,58 @@ struct VOut { float4 pos : SV_Position; };
     assert "PostDepthCoverage" in dis(out / "mod.spv")
     with pytest.raises(shaderc.ShaderError, match="a binding"):
         gpu_compile(tmp_path, "//! patch gBlock.field coherent\n" + KERNELS, name="bad")
+
+
+def test_each_pushed_block_is_recorded_as_a_caller_pushes_it(tmp_path):
+    # N3's case: a block of 4-float vectors behind a pointer is 80 bytes aligned to 16, the vectors at 16; its last 8
+    # bytes of an 8-aligned C++ struct (72) would be short. An entry that reads no block records 0.
+    src = """
+struct P { uint* a; float4 v[4]; };
+[[vk::push_constant]] ConstantBuffer<P> g;
+[shader("compute")] [numthreads(1, 1, 1)] void cs(uint3 t : SV_DispatchThreadID) { g.a[0] = uint(g.v[t.x].x); }
+[shader("compute")] [numthreads(1, 1, 1)] void csNone(uint3 t : SV_DispatchThreadID) {}
+"""
+    out, cpp = gpu_compile(tmp_path, src)
+    layout = json.loads((out / "mod.push.json").read_text())
+    assert layout["blocks"] == [{"name": "g", "size": 80, "alignment": 16, "fields": [["a", 0], ["v", 16]],
+                                 "entries": ["cs"]}]
+    assert layout["entries"] == {"cs": 80, "csNone": 0}
+    assert [e[5] for e in entries_of(cpp)] == [80, 0]
+    # The record is the SPIR-V's: its member offsets, as the disassembly gives them.
+    struct = re.search(r"OpMemberName %(\w+) 0 \"a\"", dis(out / "mod.spv")).group(1)
+    offsets = [int(o) for o in re.findall(rf"OpMemberDecorate %{struct} \d+ Offset (\d+)", dis(out / "mod.spv"))]
+    assert offsets == [0, 16]
+    header = shaderc.emit_gpu_header("palladion::gpu::test", ["mod"], {"mod": layout})
+    assert "namespace push::mod {" in header and "struct g {  // read by cs" in header
+    assert "static constexpr uint32_t size = 80, alignment = 16;" in header
+    assert "struct offset { static constexpr uint32_t a = 0, v = 16; };" in header
+
+
+def test_handles_count_in_a_blocks_size_on_both_targets(tmp_path):
+    # Metal's reflection leaves gMix's three handles out of its size (24); as pushed it is 48 on both targets.
+    out, _ = gpu_compile(tmp_path, KERNELS)
+    msl = json.loads((out / "mod.metal.json").read_text())
+    assert shaderc.uniform_size(msl["parameters"][0]["type"]["elementType"])[0] == 24
+    layout = json.loads((out / "mod.push.json").read_text())
+    assert layout["blocks"][0]["size"] == 48 and layout["blocks"][0]["alignment"] == 8
+    assert layout["blocks"][0]["fields"][-3:] == [["tex", 24], ["img", 32], ["smp", 40]]
+
+
+def block_reflection(fields: list[tuple], size: int, align: int) -> dict:
+    return {"parameters": [{"name": "g", "binding": {"kind": "pushConstantBuffer"}, "type": {
+        "kind": "constantBuffer", "elementType": {"kind": "struct", "name": "P", "sizes": [
+            {"kind": "uniform", "value": size, "alignment": align}],
+            "fields": [{"name": n, "type": {"kind": "scalar"}, "binding": {"kind": "uniform", "offset": o, "size": z}}
+                       for n, o, z in fields]}}}]}
+
+
+def test_a_block_whose_targets_differ_is_refused_naming_the_block_and_the_field():
+    spv = block_reflection([("a", 0, 8), ("b", 8, 4)], 16, 8)
+    with pytest.raises(shaderc.ShaderError, match=r"pushed block g, field b: offset 8 in SPIR-V but 12 in Metal"):
+        shaderc.gpu_block_layouts("mod", spv, block_reflection([("a", 0, 8), ("b", 12, 4)], 16, 8))
+    with pytest.raises(shaderc.ShaderError, match=r"pushed block g: 16 bytes aligned to 8 in SPIR-V but 24 aligned to 8"):
+        shaderc.gpu_block_layouts("mod", spv, block_reflection([("a", 0, 8), ("b", 8, 4)], 24, 8))
+    assert shaderc.gpu_block_layouts("mod", spv, spv)[0]["size"] == 16
 
 
 def test_header_declares_every_module(tmp_path):

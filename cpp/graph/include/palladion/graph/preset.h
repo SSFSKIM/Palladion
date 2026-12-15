@@ -30,7 +30,7 @@ bool named_class(gpu::DeviceClass c);
 /// "shared"'s, which pins each kind to one group with a member on every class (the first whose members need nothing,
 /// else the first), on every class's line.
 std::vector<std::string> builtin_preset_names();
-std::optional<schema::PresetT> builtin_preset(std::string_view name, const Registry& registry);
+std::optional<schema::PresetT> builtin_preset(std::string_view name, const RegistrySnapshot& registry);
 
 struct ResolvedPreset {
   schema::ClassPresetT table;   // implementations sorted by kind, one per kind implemented on the class
@@ -63,7 +63,7 @@ std::optional<ResolvedPreset> admit_class_preset(std::span<const std::uint8_t> b
 /// has two lines, a line names a kind or group the registry
 /// does not hold, `device_class` is no class the schema names, or the tuning names a field the registry holds no sweep for or names one twice. Each tuning field
 /// takes the preset's value, else the default the facts give.
-std::optional<ResolvedPreset> resolve_preset(const schema::PresetT& preset, const Registry& registry,
+std::optional<ResolvedPreset> resolve_preset(const schema::PresetT& preset, const RegistrySnapshot& registry,
                                              gpu::DeviceClass device_class, const gpu::DeviceFacts& facts,
                                              std::string* error = nullptr);
 

@@ -1,0 +1,368 @@
+{
+ "adapter": "list",
+ "case": {
+  "fps": 10,
+  "id": "v1-69~shrunk",
+  "objects": {
+   "a": {
+    "at": [
+     -3,
+     1
+    ],
+    "cls": "Square"
+   },
+   "b": {
+    "at": [
+     3,
+     1
+    ],
+    "cls": "Circle"
+   },
+   "c": {
+    "at": [
+     0,
+     2
+    ],
+    "cls": "Triangle"
+   },
+   "g": {
+    "cls": "VGroup",
+    "of": [
+     "g0",
+     "g1"
+    ]
+   },
+   "g0": {
+    "at": [
+     1,
+     1
+    ],
+    "cls": "Dot"
+   },
+   "g1": {
+    "at": [
+     1,
+     -1
+    ],
+    "cls": "Dot"
+   },
+   "w": {
+    "at": [
+     0,
+     -2
+    ],
+    "cls": "Dot"
+   },
+   "x": {
+    "at": [
+     0,
+     0
+    ],
+    "cls": "Dot"
+   },
+   "y": {
+    "at": [
+     -2,
+     -1
+    ],
+    "cls": "Dot"
+   },
+   "z": {
+    "at": [
+     2,
+     2
+    ],
+    "cls": "Dot"
+   }
+  },
+  "seed": 69,
+  "setup": [
+   {
+    "objs": [],
+    "op": "add"
+   }
+  ],
+  "tail": 0.0,
+  "timeline": [
+   {
+    "items": [
+     {
+      "args": [],
+      "cls": "TransformMatchingShapes",
+      "k": "leaf",
+      "kw": {},
+      "objs": [
+       "g"
+      ],
+      "target": "z"
+     },
+     {
+      "args": [],
+      "cls": "Wait",
+      "k": "leaf",
+      "kw": {},
+      "objs": [],
+      "target": null
+     }
+    ],
+    "op": "play",
+    "pin": null
+   },
+   {
+    "objs": [
+     "z"
+    ],
+    "op": "remove"
+   }
+  ],
+  "updater": "(m, dt)",
+  "version": "oracle-v1.3",
+  "watched": [
+   "x",
+   "g",
+   "g0",
+   "y",
+   "w"
+  ]
+ },
+ "cases_with_pick_key": 116,
+ "from": "v1-69",
+ "generator": "tests/parity/oracle/run.py",
+ "grammar": "oracle-v1.3",
+ "head": "f6c5ee23c",
+ "id": "v1-69",
+ "key": "failure:engine rejection",
+ "pick_key": "failure:engine rejection | AMBIGUOUS_PREDECESSOR",
+ "release": {
+  "calls": [
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   [],
+   []
+  ],
+  "calls_after": [
+   [
+    "g0",
+    "",
+    "R",
+    0.0
+   ],
+   [
+    "g0",
+    "",
+    "R",
+    0.0
+   ],
+   [
+    "g0",
+    "",
+    "R",
+    0.0
+   ],
+   [
+    "g0",
+    "",
+    "R",
+    0.0
+   ],
+   [
+    "g0",
+    "",
+    "R",
+    0.0
+   ],
+   [
+    "g0",
+    "",
+    "R",
+    0.0
+   ],
+   [
+    "g0",
+    "",
+    "R",
+    0.0
+   ]
+  ],
+  "drawn": [
+   [
+    0,
+    "g0,g1"
+   ]
+  ],
+  "error": null,
+  "events": [
+   [
+    0,
+    "suspend",
+    "0.0",
+    [
+     "g0",
+     "g1"
+    ]
+   ],
+   [
+    0,
+    "suspend",
+    "0.0.0",
+    []
+   ],
+   [
+    10,
+    "resume",
+    "0.0.0",
+    [
+     "g0",
+     "g1"
+    ]
+   ],
+   [
+    10,
+    "resume",
+    "0.0",
+    []
+   ]
+  ],
+  "fg": [
+   [
+    0,
+    ""
+   ]
+  ],
+  "flags": {
+   "g": "..........",
+   "g0": "ssssssssss",
+   "g1": "ssssssssss",
+   "w": "..........",
+   "x": "..........",
+   "y": ".........."
+  },
+  "fps": 10,
+  "frames": 10,
+  "frozen": [],
+  "id": "v1-69~shrunk",
+  "listed": [
+   [
+    0,
+    "Group#1,Mobject#1,VGroup#1"
+   ]
+  ],
+  "shown": [
+   [
+    0,
+    "g0,g1"
+   ]
+  ],
+  "status": "ok",
+  "steps": [
+   [
+    "add",
+    0,
+    0
+   ],
+   [
+    "play",
+    0,
+    10
+   ],
+   [
+    "remove",
+    10,
+    10
+   ]
+  ],
+  "tracked": [
+   "x",
+   "g",
+   "g0",
+   "g1",
+   "y",
+   "w"
+  ],
+  "v3": {
+   "calls": {
+    "g": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "g0": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "w": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "x": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    },
+    "y": {
+     "copies": [],
+     "pass": [],
+     "zero": []
+    }
+   },
+   "flags": {
+    "g": "..........",
+    "g0": "ssssssssss",
+    "w": "..........",
+    "x": "..........",
+    "y": ".........."
+   },
+   "frames": 10,
+   "spans": {
+    "g": [],
+    "g0": [
+     [
+      0,
+      10,
+      "0.0",
+      "0.0.0"
+     ]
+    ],
+    "w": [],
+    "x": [],
+    "y": []
+   }
+  },
+  "version": "oracle-v1.3"
+ },
+ "rounds": 12,
+ "row": {
+  "id": "v1-69~shrunk",
+  "key": "failure:engine rejection",
+  "label": {
+   "fact": null,
+   "stop": null,
+   "writer": "tree (the head has no model arm)"
+  },
+  "msg": "{\"code\":\"AMBIGUOUS_PREDECESSOR\",\"severity\":\"error\",\"message\":\"Dot[z].visible (the node at <v1-69~shrunk>:38): the clip at <v1-69~shrunk>:41 [10, 10) and the clip at python/palladion/timeline/tests/remove_standin.py:29 [10, 10) set the property at the same instant, so the value held from frame 10 has two latest writers.\",\"fix\":\"Order the two writers with a constraint, or give the clip an explicit start value.\",\"node_id\":\"8c0a67216fb2db81\",\"file\":\"python/palladion/timeline/tests/remove_standin.py\",\"line\":29}",
+  "phase": "build",
+  "row": "failure",
+  "type": "engine rejection"
+ },
+ "sdk": {
+  "clock": "exact",
+  "id": "v1-69~shrunk",
+  "label": {
+   "fact": null,
+   "stop": null,
+   "writer": "tree (the head has no model arm)"
+  },
+  "msg": "{\"code\":\"AMBIGUOUS_PREDECESSOR\",\"severity\":\"error\",\"message\":\"Dot[z].visible (the node at <v1-69~shrunk>:38): the clip at <v1-69~shrunk>:41 [10, 10) and the clip at python/palladion/timeline/tests/remove_standin.py:29 [10, 10) set the property at the same instant, so the value held from frame 10 has two latest writers.\",\"fix\":\"Order the two writers with a constraint, or give the clip an explicit start value.\",\"node_id\":\"8c0a67216fb2db81\",\"file\":\"python/palladion/timeline/tests/remove_standin.py\",\"line\":29}",
+  "phase": "build",
+  "sdk": "failure",
+  "type": "engine rejection"
+ }
+}

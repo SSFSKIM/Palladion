@@ -11,6 +11,13 @@ class FrameEdge(object):
     End = 1
 
 
+class StepAnswerKind(object):
+    None_ = 0
+    Writes = 1
+    Rebuild = 2
+    Refusal = 3
+
+
 class RenderSettings(object):
     __slots__ = ['_tab']
 
@@ -3049,6 +3056,256 @@ def SolveReplyAddRateDen(builder, rateDen):
     builder.PrependInt64Slot(4, rateDen, 0)
 
 def SolveReplyEnd(builder):
+    return builder.EndObject()
+
+
+
+class SessionBuildRequest(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = SessionBuildRequest()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsSessionBuildRequest(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    # SessionBuildRequest
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # SessionBuildRequest
+    def JobsSchema(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # SessionBuildRequest
+    def Package(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # SessionBuildRequest
+    def Threads(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # SessionBuildRequest
+    def CallTimeoutMs(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+def SessionBuildRequestStart(builder):
+    builder.StartObject(4)
+
+def SessionBuildRequestAddJobsSchema(builder, jobsSchema):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
+
+def SessionBuildRequestAddPackage(builder, package):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(package), 0)
+
+def SessionBuildRequestAddThreads(builder, threads):
+    builder.PrependUint32Slot(2, threads, 0)
+
+def SessionBuildRequestAddCallTimeoutMs(builder, callTimeoutMs):
+    builder.PrependUint32Slot(3, callTimeoutMs, 0)
+
+def SessionBuildRequestEnd(builder):
+    return builder.EndObject()
+
+
+
+class StepAnswer(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = StepAnswer()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsStepAnswer(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    # StepAnswer
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # StepAnswer
+    def Kind(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # StepAnswer
+    def Bytes(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 1))
+        return 0
+
+    # StepAnswer
+    def BytesAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint8Flags, o)
+        return 0
+
+    # StepAnswer
+    def BytesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # StepAnswer
+    def BytesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
+
+def StepAnswerStart(builder):
+    builder.StartObject(2)
+
+def StepAnswerAddKind(builder, kind):
+    builder.PrependUint8Slot(0, kind, 0)
+
+def StepAnswerAddBytes(builder, bytes):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(bytes), 0)
+
+def StepAnswerStartBytesVector(builder, numElems):
+    return builder.StartVector(1, numElems, 1)
+
+def StepAnswerEnd(builder):
+    return builder.EndObject()
+
+
+
+class SessionBuildReply(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = SessionBuildReply()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsSessionBuildReply(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    # SessionBuildReply
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # SessionBuildReply
+    def Build(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = BuildReply()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # SessionBuildReply
+    def RebuildAsked(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # SessionBuildReply
+    def RebuildMoves(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 1))
+        return 0
+
+    # SessionBuildReply
+    def RebuildMovesAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint8Flags, o)
+        return 0
+
+    # SessionBuildReply
+    def RebuildMovesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SessionBuildReply
+    def RebuildMovesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
+    # SessionBuildReply
+    def QueriesPerCall(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # SessionBuildReply
+    def QueriesPerCallAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # SessionBuildReply
+    def QueriesPerCallLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SessionBuildReply
+    def QueriesPerCallIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
+def SessionBuildReplyStart(builder):
+    builder.StartObject(4)
+
+def SessionBuildReplyAddBuild(builder, build):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(build), 0)
+
+def SessionBuildReplyAddRebuildAsked(builder, rebuildAsked):
+    builder.PrependBoolSlot(1, rebuildAsked, 0)
+
+def SessionBuildReplyAddRebuildMoves(builder, rebuildMoves):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(rebuildMoves), 0)
+
+def SessionBuildReplyStartRebuildMovesVector(builder, numElems):
+    return builder.StartVector(1, numElems, 1)
+
+def SessionBuildReplyAddQueriesPerCall(builder, queriesPerCall):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(queriesPerCall), 0)
+
+def SessionBuildReplyStartQueriesPerCallVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def SessionBuildReplyEnd(builder):
     return builder.EndObject()
 
 

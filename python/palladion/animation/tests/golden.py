@@ -373,7 +373,7 @@ def check_trim_ends(case, member, first: int, ends, at=point_at) -> int:
     return partial
 
 
-def _compare_dashed(case, ev, member, first, count, o, style, tol, dash_tol) -> None:
+def _compare_dashed(case, ev, member, first, count, o, style, tol, dash_tol, shown_before=frozenset()) -> None:
     """A dashed shape's node against Manim's `count` dashes from member `first`: at each
     frame the curves the node draws (its dashes as the trim leaves them) equal the dashes'
     curves in order, each less its degenerate curves, within `tol`; or, given a wider
@@ -390,7 +390,8 @@ def _compare_dashed(case, ev, member, first, count, o, style, tol, dash_tol) -> 
     for when, frame in (("before", o - 1), ("after", o + frames)):
         flags = {present[when][i] for i in idx}
         assert len(flags) == 1, f"{what}: Manim's dashes differ on screen {when} the play"
-        assert ev.visible(key, frame) == flags.pop(), f"{what}: on screen {when} the play"
+        want = flags.pop() or (when == "before" and key in shown_before)
+        assert ev.visible(key, frame) == want, f"{what}: on screen {when} the play"
     stored = [case["points"][i] for i in idx]
     per_dash = [decode(p) if isinstance(p, dict) else [decode(q) for q in p] for p in stored]
     for k in range(frames + 1):
@@ -491,10 +492,17 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, extra: dict
     assert ev.spans["play"] == (o, o + frames) and (o == 1 or prelude), ev.spans
     style = decode(case["style"])
     present = case["present"]
+    # What an animation before the play acts on is on screen from that play on: Manim's play adds
+    # an animation's mobject not in the scene and it stays (C3 AD17's release facts L1 and L6,
+    # docs/doperpowers/ledgers/2026-12-12-p1-c3-v3-lift/), where Manim's recorded program made the
+    # same end state in its steps without adding it.
+    shown_before = frozenset(n.key for a in prelude for m in a.mobject.family_members_with_points()
+                             for n in [m.node] if n.key is not None)
     first = 0
     for u, took in zip(units, slots, strict=True):  # Manim's members from `first` on are `u`'s
         if getattr(u.node, "dash", None) is not None:
-            _compare_dashed(case, ev, u, first, took, o, style, tol, tol if dash_tol is None else dash_tol)
+            _compare_dashed(case, ev, u, first, took, o, style, tol, tol if dash_tol is None else dash_tol,
+                            shown_before)
         first += took
     first = 0
     for u, took in zip(units, slots, strict=True):
@@ -502,7 +510,8 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, extra: dict
         if getattr(u.node, "dash", None) is not None:
             continue
         own, stand_in, what = u.node.key, stand_ins[i], f"{case['name']}: member {i}"
-        assert ev.visible(own, o - 1) == present["before"][i], f"{what}: on screen before the play"
+        assert ev.visible(own, o - 1) == (present["before"][i] or own in shown_before), \
+            f"{what}: on screen before the play"
         assert ev.visible(own, o + frames) == present["after"][i], f"{what}: on screen after the play"
         if stand_in is not None:
             assert not ev.visible(stand_in, o - 1), f"{what}: {stand_in} on screen before the play"

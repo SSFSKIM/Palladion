@@ -127,7 +127,7 @@ def _at(item) -> str:
 
 
 @pytest.mark.parametrize("fade_out_first", [False, True])
-def test_a_begin_pinned_on_a_siblings_end_frame_meets_the_one_frame_check(needs_solver, fade_out_first) -> None:
+def test_a_begin_pinned_on_a_siblings_end_frame_meets_the_one_frame_check(beyond_proved, needs_solver, fade_out_first) -> None:
     """The adversarial read's tie: `FadeIn(b)` pinned at 1 s begins on the frame `FadeOut(b)`
     ends, in two branches the tree cannot time (an anchor). Ordered by the solve, P4's
     one-frame check runs on the solved frames: where the begin is authored first the model
@@ -142,7 +142,7 @@ def test_a_begin_pinned_on_a_siblings_end_frame_meets_the_one_frame_check(needs_
 
 
 @pytest.mark.parametrize("fade_out_first", [False, True])
-def test_on_the_windows_route_the_pinned_begin_has_no_proven_order(windows_route, fade_out_first) -> None:
+def test_on_the_windows_route_the_pinned_begin_has_no_proven_order(beyond_proved, windows_route, fade_out_first) -> None:
     """The same scenes with no solver: the tree times no Parallel with an anchor, so the
     two edits have no proven order and the model stops, either way round."""
     assert (_stop_of(_pinned_on_end(fade_out_first)[0]) or "").startswith("two edits with no proven order")
@@ -391,7 +391,7 @@ def _forced(real):
 
 
 @pytest.mark.parametrize("which", ["decided", "only_the_solve", "remove"])
-def test_b4_a_forced_verdict_leaves_the_timing_table_byte_for_byte(monkeypatch, needs_solver, remove_class,
+def test_b4_a_forced_verdict_leaves_the_timing_table_byte_for_byte(beyond_proved, monkeypatch, needs_solver, remove_class,
                                                                    which) -> None:
     """Main's condition 2: each scene compiled on the model's arm as the model answers it and
     with its verdict forced (a stop, where the model decides) by a hook on
@@ -495,7 +495,7 @@ def _held_merged():
     return s, a, inner, fa
 
 
-def test_b6_a_merged_play_held_past_its_leaves_reads_its_off_edge_at_the_leaves_end(monkeypatch,
+def test_b6_a_merged_play_held_past_its_leaves_reads_its_off_edge_at_the_leaves_end(beyond_proved, monkeypatch,
                                                                                      needs_solver) -> None:
     """`Parallel(FadeOut(a), FadeOut(b))`, all one play, inside the prototype's held group: the
     solve holds that `Parallel` past its leaves' end (frame 30) to frame 120 for the pin after
@@ -509,7 +509,7 @@ def test_b6_a_merged_play_held_past_its_leaves_reads_its_off_edge_at_the_leaves_
     assert comp.solved_frame(span.off.item, "end") == 30
 
 
-def test_b1_the_declaration_pass_on_the_solved_route_reads_the_solved_lists(needs_solver) -> None:
+def test_b1_the_declaration_pass_on_the_solved_route_reads_the_solved_lists(beyond_proved, needs_solver) -> None:
     """B1's step 5: where a solve is read the declaration pass follows it, so a handle's
     `_declare_steps` that asks `on_lists` gets the solved answer (the merged clean-up at the
     leaves' end), the one presence then finds, not the tree's stop."""
@@ -523,7 +523,7 @@ def test_b1_the_declaration_pass_on_the_solved_route_reads_the_solved_lists(need
     assert span.off.item is fa and span.off.at == "end"
 
 
-def test_b6_on_the_windows_route_the_merged_clean_up_sits_on_the_parallel(monkeypatch, windows_route) -> None:
+def test_b6_on_the_windows_route_the_merged_clean_up_sits_on_the_parallel(beyond_proved, monkeypatch, windows_route) -> None:
     """The same scene with no solver: the tree proves no order between the branches (a pin
     follows them), so the model stops before the clean-up and the span ends STOPPED."""
     s, a, inner, fa = _held_merged()
@@ -533,7 +533,7 @@ def test_b6_on_the_windows_route_the_merged_clean_up_sits_on_the_parallel(monkey
     assert span.off is LP.STOPPED and str(on_a.stop).startswith("two edits with no proven order")
 
 
-def test_solved_frame_reads_an_on_lists_edge_inside_an_unordered_parallel(monkeypatch, needs_solver) -> None:
+def test_solved_frame_reads_an_on_lists_edge_inside_an_unordered_parallel(beyond_proved, monkeypatch, needs_solver) -> None:
     """`FadeIn(a)` pinned at 1 s in one branch, `FadeOut(b)` after a 0.5 s wait in the other:
     the tree orders neither edge against the other, and `solved_frame` reads each on_lists
     edge's frame (a begin at its item's start, an end at its item's end)."""
@@ -1224,9 +1224,9 @@ def _off_grid():
     return s, group
 
 
-def _outcome(make):
+def _outcome(make, arm=None):
     try:
-        return ("built", make().to_wire())
+        return ("built", make()._to_wire(arm))
     except Exception as e:  # noqa: BLE001 - a refusal is an outcome
         return (type(e).__name__, str(e))
 
@@ -1257,8 +1257,12 @@ def test_a_play_the_solve_places_out_of_its_own_order_stops_presence_by_name_and
                                "frames: begin 0, ")
     solved = _outcome(lambda: _off_grid()[0])
     assert solved[0] == "built", solved
+    # the stop draws the scene by the tree's presence, so the solved outcome is the tree's
+    # (`listpresence.TREE`) windows-route outcome, byte for byte; on the windows route the model
+    # decides the scene (it sees no contradiction there) and draws it (C3 AD17 stage C)
+    assert solved == _outcome(lambda: _off_grid()[0], LP.TREE)
     monkeypatch.setattr(solve, "tool", lambda: None)
-    assert _outcome(lambda: _off_grid()[0]) == solved
+    assert _outcome(lambda: _off_grid()[0], LP.TREE) == solved
 
 
 def test_a_scene_the_solve_places_in_order_never_takes_the_trees_order(monkeypatch, needs_solver) -> None:

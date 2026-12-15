@@ -1,6 +1,7 @@
 """The owner-set driver's own arithmetic, on rows written here (no scene is run): which
 shapes become a quantity, which frames are worth reading, and where a frame stands in the
 scene's plays. The instrument and the sandbox are exercised by the driver's runs."""
+import os
 import sys
 from pathlib import Path
 
@@ -150,6 +151,24 @@ def test_processor_time_past_the_bound_is_the_time_bound(tmp_path, monkeypatch):
 def test_the_clock_stops_a_waiting_run_as_starved_not_judged(tmp_path, monkeypatch):
     late, _, budget = attend(tmp_path, "import time; time.sleep(30)", 30.0, 0.5, monkeypatch)
     assert late == owner_set.BUSY and budget["processor"] > 25.0
+
+
+def test_the_group_is_signalled_only_before_the_run_is_reaped(tmp_path, monkeypatch):
+    """On a shared host a group may be signalled only while it is known to be this run's: the leader unreaped
+    (alive or a zombie) holds the group's id. A run that ends by itself and one the bound stops are both checked."""
+    real, seen = os.killpg, []
+
+    def killpg(group, sig):
+        try:
+            os.kill(group, 0)  # the leader's pid is still held (alive or a zombie): not reaped
+            seen.append("unreaped")
+        except ProcessLookupError:
+            seen.append("reaped")
+        return real(group, sig)
+    monkeypatch.setattr(owner_set.os, "killpg", killpg)
+    attend(tmp_path, "import sys; sys.exit(0)", 30.0, 30.0, monkeypatch)
+    attend(tmp_path, "while True: pass", 0.3, 30.0, monkeypatch)
+    assert seen == ["unreaped", "unreaped"]
 
 
 def test_processor_time_of_a_helper_that_has_exited_counts(tmp_path, monkeypatch):

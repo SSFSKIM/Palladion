@@ -1,0 +1,61 @@
+Sweep closure census, A2 head c95b023b2 (CurveClip.TheSweepHoldsEveryProperty with
+scripts/sweep-closure-census.probe.patch applied; README.md says how it ran).
+
+Each chord is one two-point polyline cut by clip_curve. Columns, per sweep size:
+  1  chords whose clipped output gains a closing piece (more than two verbs)
+  2  of those, chords the stroker closes uncut (curve::manim_points_equal_2d on the chord's
+     float32-narrowed ends placed by the narrowed scene map, stroke_draw's order)
+  3  of those, chords whose authored piece (trunk's cut piece) the stroker closes by itself
+  4  closed uncut while trunk's piece is open: a real picture difference
+  5  open uncut: an invented closure
+
+size         1        2        3        4    5
+half 1e-16   611612   611612   611528   84   0
+half 0.1     82348    82348    82348    0    0
+half 8       108828   108828   108828   0    0
+default      106698   106698   106698   0    0
+half 3e18    10212    10212    10212    0    0
+
+Authored-piece extraction (points [1..2] when the chord's first end is in the box and the
+pieces are welded, [0..1] when only the last end is, the first run when neither is) matched
+the output's structure and first point in every closing chord: 0 mismatches.
+
+All 84 class-4 chords are under the sweep's "mixed 2^108" matrix (x' = x/2,
+y' = 2^108 (1.5 x - y); it narrows to float32 exactly) at half 1e-16. First example:
+  input, local     (0, -1.5407439555097887e-43) -> (-1.0666666666666667e-15, -1.6e-15)
+  uncut, scene     (0, 5.00222e-11) -> (-5.33333e-16, 0): within atol, closed
+  trunk's piece    local (-1.6666633333307293e-27, -2.4999949999960939e-27)
+                     -> (-1.6666699999973959e-27, -2.5000049999960938e-27)
+                   world, in double: (-8.33332e-28, 0) -> (-8.33335e-28, 0), length zero
+                   scene, through the float32 points: (-8.33332e-28, -0.03125)
+                     -> (-8.33335e-28, 0.03125), 0.0625 apart: open
+The difference is float32 placement under a 2^108 coefficient (about 2^84 of rounding per
+unit of local size), misplacing points by about 1e14 frames at this box: trunk strokes a
+0.0625-long capped segment through a frame 2e-16 tall, the head the same segment retraced
+and closed. Not rendered.
+
+Raw probe lines (second run; the first run's counts are identical):
+PROBE sample: half 1e-16, identity (0, 0) -> (0, 1.0000000000000001e-16) verbs 3 pts 0 9.9999999999999998e-17 0 0 0 9.9999999999999998e-17
+PROBE sample: half 1e-16, identity (0, 0) -> (0, 2e-16) verbs 3 pts 0 9.9999999999999998e-17 0 0 0 9.9999999999999998e-17
+PROBE sample: half 1e-16, identity (0, 0) -> (0, 2.9999999999999999e-16) verbs 3 pts 0 9.9999999999999998e-17 0 0 0 9.9999999999999998e-17
+PROBE class4 first: half 1e-16, mixed 2^108 (0, -1.5407439555097887e-43) -> (-1.0666666666666667e-15, -1.6e-15) piece (-1.6666633333307293e-27, -2.4999949999960939e-27) -> (-1.6666699999973959e-27, -2.5000049999960938e-27); scene uncut (0, 5.00222e-11) -> (-5.33333e-16, 0); scene piece (-8.33332e-28, -0.03125) -> (-8.33335e-28, 0.03125); world piece (-8.33332e-28, 0) -> (-8.33335e-28, 0)
+PROBE class4 by matrix: half 1e-16 / mixed 2^108 84
+PROBE half 1e-16: closing piece added 611612, uncut chord closed 611612, authored piece closed 611528, shape/first mismatches 0, uncut closed but piece open 84, uncut open 0
+PROBE sample: half 0.1, identity (0, 0.10000000000000001) -> (0, 0.10000000000000002) verbs 3 pts 0 0.10000000000000001 0 0.10000000000000001 0 0.10000000000000001
+PROBE sample: half 0.1, identity (0, 0.099999999999999992) -> (0, 0.10000000000000002) verbs 3 pts 0 0.10000000000000001 0 0.099999999999999992 0 0.10000000000000001
+PROBE sample: half 0.1, identity (0, 0.10000000000000002) -> (0, 0.10000000000000001) verbs 3 pts 0 0.10000000000000001 0 0.10000000000000001 0 0.10000000000000001
+PROBE half 0.1: closing piece added 82348, uncut chord closed 82348, authored piece closed 82348, shape/first mismatches 0, uncut closed but piece open 0, uncut open 0
+PROBE sample: half 8, identity (0, 8) -> (0, 8.0000000000000018) verbs 3 pts 0 8 0 8 0 8
+PROBE sample: half 8, identity (0, 7.9999999999999991) -> (0, 8.0000000000000018) verbs 3 pts 0 8 0 7.9999999999999991 0 8
+PROBE sample: half 8, identity (0, 8.0000000000000018) -> (0, 8) verbs 3 pts 0 8 0 8 0 8
+PROBE half 8: closing piece added 108828, uncut chord closed 108828, authored piece closed 108828, shape/first mismatches 0, uncut closed but piece open 0, uncut open 0
+PROBE sample: default, identity (0, 1024) -> (0, 1024.0000000000002) verbs 3 pts 0 1024 0 1024 0 1024
+PROBE sample: default, identity (0, 1023.9999999999999) -> (0, 1024.0000000000002) verbs 3 pts 0 1024 0 1023.9999999999999 0 1024
+PROBE sample: default, identity (0, 1024.0000000000002) -> (0, 1024) verbs 3 pts 0 1024 0 1024 0 1024
+PROBE default: closing piece added 106698, uncut chord closed 106698, authored piece closed 106698, shape/first mismatches 0, uncut closed but piece open 0, uncut open 0
+PROBE sample: half 3e18, identity (0, 3e+18) -> (0, 3.0000000000000005e+18) verbs 3 pts 0 3e+18 0 3e+18 0 3e+18
+PROBE sample: half 3e18, identity (0, 2.9999999999999995e+18) -> (0, 3.0000000000000005e+18) verbs 3 pts 0 3e+18 0 2.9999999999999995e+18 0 3e+18
+PROBE sample: half 3e18, identity (0, 3.0000000000000005e+18) -> (0, 3e+18) verbs 3 pts 0 3e+18 0 3e+18 0 3e+18
+PROBE half 3e18: closing piece added 10212, uncut chord closed 10212, authored piece closed 10212, shape/first mismatches 0, uncut closed but piece open 0, uncut open 0
+[       OK ] CurveClip.TheSweepHoldsEveryProperty (16047 ms)
+[  PASSED  ] 1 test.

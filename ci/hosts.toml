@@ -32,6 +32,9 @@
 #                  other machines get them by hand (tools/on <machine> tools/bootstrap
 #                  --extra <name>), and a job needing one starts with
 #                  `tools/bootstrap --require-extra <name>`
+#   ci_env         variables (PALLADION_* names, plain values) the workflow's gate step
+#                  sets for the hosted runner only: a gate run on the host's own
+#                  machines never sees them
 #
 # A machine's keys:
 #   ssh            how it is reached (the worktree, or with --post the exact commit,
@@ -70,8 +73,10 @@
 #                  cold: 5.8 GB on the mini, 6.5 GB on the L4 (which runs two
 #                  jobs at once)
 #
-# A machine that stops answering mid-run ends its remaining nodes as `lost`, not
-# failed: nothing migrates, and the run is run again (exit 75).
+# A remote node runs detached on its machine and is followed again when a dropped
+# link comes back. A machine that stays silent mid-run for longer than the reconnect
+# budget (15 min, tools/lib/gate.py RECONNECT_BUDGET_S) ends its remaining nodes as
+# `lost`, not failed: nothing migrates, and the run is run again (exit 75).
 #
 # The mini is shared with other projects' CI, and Palladion's jobs come first
 # there (the owner's ruling of 2026-12-08): its gate jobs run at normal priority
@@ -98,6 +103,9 @@ machine = "palladion-cpu"
 gpu = false
 local_platform = "linux-x86_64"
 ci = "ubuntu-22.04"
+# The hosted runner (2 cores) runs the scene corpus reduced under the sanitizer: its value is a
+# clean environment, and palladion-cpu runs the whole corpus (cpp/scene/tests/corpus.h).
+ci_env = { PALLADION_REDUCED_CORPUS = "1" }
 
 # A Linux GPU. l40s joins `prefer` once every job on these roles has passed there
 # (the C1 session reads that run first); until then only --machine l4=l40s reaches it.

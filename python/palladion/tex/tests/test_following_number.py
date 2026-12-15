@@ -1,0 +1,272 @@
+"""A following number as a handle (C3 V6 M2 part 2): its glyph nodes, the value tracker
+that is the one key of its value, and that at every value its nodes draw what a constant
+number of that value draws, where that number draws it.
+
+Values are resolved in Python: every read of a tracker is replaced by the tracker's
+base value, so a node's `Choice` and `Translation` are numbers, and the item it draws and
+where follow. `test_following_built.py` checks the same through the engine."""
+
+from __future__ import annotations
+
+import math
+import random
+
+import numpy as np
+import pytest
+
+from palladion.core import Glyph, Tracker
+from palladion.core.nodes import ReadTarget
+from palladion.expr import Expr, Op, replace_leaves, time
+from palladion.mobject import ValueTracker, VGroup
+from palladion.tex import DecimalNumber, Integer, Variable
+from palladion.tex.digits import NUMBERS, rounded
+from palladion.theme.constants import RIGHT, UP
+
+
+def resolve(e, memo=None):
+    """`e` with every read of a tracker's value replaced by the tracker's base value,
+    recursively, folded to a number."""
+    if not isinstance(e, Expr):
+        return float(e)
+    memo = {} if memo is None else memo
+
+    def leaf(x):
+        if x.op != Op.Read:
+            return None
+        t = x.owner
+        assert isinstance(t, ReadTarget) and t.channel == "property" and isinstance(t.node, Tracker), t
+        key = (id(t.node), t.component)
+        if key not in memo:
+            memo[key] = resolve(t.node.base("value")[t.component], memo)
+        return memo[key]
+
+    out, = replace_leaves([e], leaf)
+    return float(out)
+
+
+def drawn(d, placed: bool = False) -> list[tuple[str, float, float]]:
+    """What each glyph node of `d` draws, as `(text, ink left, ink bottom)` in the
+    number's coordinates (with `placed`, moved by its node's translation), left to right:
+    of a constant, every glyph; of a following number, the item each node's choice
+    selects, none at the empty choice."""
+    em = d.node.style.font_size
+    src = d.node.source.encode()
+    st = d._structure
+    keys = st.keys()
+    by_key = {k: i for i, k in enumerate(keys)}
+    out, memo = [], {}
+    for g in d._glyphs:
+        n: Glyph = g.node
+        c = n.base("choice")
+        c = resolve(c, memo) if c is not None else 0.0
+        choices = [(n.source_range[0], n.source_range[1], n.ordinal), *n.alternates]
+        if not (math.isfinite(c) and c == int(c) and 0 <= c < len(choices)):
+            continue
+        item = st.items[by_key[choices[int(c)]]]
+        if item.ink is None:
+            continue
+        tx, ty, _ = (resolve(v, memo) for v in n.base("translation"))
+        out.append((src[item.source[0]:item.source[1]].decode(), item.ink[0] * em + tx, item.ink[1] * em + ty))
+    if placed:
+        ox, oy, _ = (resolve(c) for c in d.node.base("translation"))
+        out = [(t, x + ox, y + oy) for t, x, y in out]
+    return sorted(out, key=lambda r: (r[1], r[2]))
+
+
+def same(a, b, tol=1e-9) -> None:
+    assert [r[0] for r in a] == [r[0] for r in b], (a, b)
+    for (_, x0, y0), (_, x1, y1) in zip(a, b, strict=True):
+        assert abs(x0 - x1) <= tol and abs(y0 - y1) <= tol, (a, b)
+
+
+VALUES = [0.0, 3.14159, -2.5, 12.345, -0.004, -0.005, 0.005, 999999.994, 1234.5, -987654.321, 0.35, 7.0,
+          100000.0, 99.995, -1.0, 2.675, 1e-12]
+
+
+@pytest.mark.parametrize("make", [
+    lambda v: DecimalNumber(v),
+    lambda v: DecimalNumber(v, num_decimal_places=3, include_sign=True),
+    lambda v: DecimalNumber(v, num_decimal_places=0, group_with_commas=False, unit=r"\\text{m}"),
+    lambda v: DecimalNumber(v, show_ellipsis=True, unit="^\\circ"),
+    lambda v: Integer(v),
+], ids=["default", "signed3", "unit", "dots-raised", "integer"])
+def test_each_value_draws_what_a_constant_draws(fake, make) -> None:
+    """Constructed with an expression, the number lays its value out as Manim's
+    constructor does at every frame: at each value, what its nodes draw and where equals
+    a constant number of that value."""
+    tracker = ValueTracker(0.0)
+    d = make(tracker.get_value())
+    assert d.value_tracker is not None and d._follow is not None
+    rng = random.Random(5)
+    fmt = d._follow.fmt
+    for v in VALUES + [rng.uniform(-1e5, 1e5) for _ in range(20)]:
+        if rounded(NUMBERS, v, fmt.places)[0] >= 10.0 ** (fmt.int_slots + fmt.places):
+            continue  # outside the slots: a mark (test_out_of_range_shows_a_mark)
+        tracker.set_value(v)
+        same(drawn(d), drawn(make(v)))
+
+
+def test_set_value_of_an_expression_keeps_the_edge(fake) -> None:
+    """`set_value(expr)` on a placed constant: at every value the number draws what the
+    constant's own `set_value(v)` draws, the critical point of edge_to_fix kept."""
+    for edge in ((-1, 0, 0), (1, 0, 0), (0, 1, 0), (1, -1, 0)):
+        tracker = ValueTracker(0.0)
+        d = DecimalNumber(-12.5, edge_to_fix=np.array(edge, dtype=float)).shift(2 * RIGHT + UP).scale(1.5)
+        d.set_value(tracker.get_value())
+        for v in VALUES:
+            tracker.set_value(v)
+            c = DecimalNumber(-12.5, edge_to_fix=np.array(edge, dtype=float)).shift(2 * RIGHT + UP).scale(1.5)
+            c.set_value(v)
+            same(drawn(d), drawn(c))
+            assert np.allclose(d.node.base("translation"), c.node.base("translation"))
+
+
+def test_the_value_tracker_is_the_one_key(fake) -> None:
+    """`get_value()` is a read of the value tracker's component 0; `set_value` before the
+    timeline writes its base; every register is reached from it."""
+    d = DecimalNumber(time())
+    v = d.value_tracker
+    got = d.get_value()
+    assert got.op == Op.Read and got.owner.node is v.node and got.owner.component == 0
+    d.set_value(4.25)
+    assert v.node.base("value")[0] == 4.25 and d.get_value().owner.node is v.node
+    same(drawn(d), drawn(DecimalNumber(4.25)))
+    i = Integer(time())
+    assert isinstance(i.get_value(), Expr)
+
+
+def test_default_format_node_count(fake) -> None:
+    """The default format: 12 glyph nodes, 11 registers and the value tracker, and every
+    item of the composed source named once over the nodes, by key or as an alternate."""
+    d = DecimalNumber(time())
+    assert len(d._glyphs) == 12 and len(d._follow.registers) == 11
+    named = []
+    for g in d._glyphs:
+        n = g.node
+        named.append((n.source_range[0], n.source_range[1], n.ordinal))
+        named.extend(n.alternates)
+    assert sorted(named) == sorted(d._structure.keys())
+    assert all(g.node.parent is d.node for g in d._glyphs)
+
+
+def test_out_of_range_shows_a_mark(fake) -> None:
+    tracker = ValueTracker(0.0)
+    d = DecimalNumber(tracker.get_value(), value_range=(0, 99))
+    tracker.set_value(123.0)
+    assert "".join(r[0] for r in drawn(d)) == ">99.99"
+    tracker.set_value(-3.0)
+    assert "".join(r[0] for r in drawn(d)) == "<0.00"
+
+
+def test_set_value_out_of_range_widens(fake) -> None:
+    d = DecimalNumber(time(), value_range=(0, 9))
+    d.set_value(-12345.678)
+    assert d._follow.fmt.int_slots == 5 and d._follow.fmt.negatives
+    same(drawn(d), drawn(DecimalNumber(-12345.678)))
+
+
+def test_variable_follows_its_tracker(fake) -> None:
+    v = Variable(2.5, "x")
+    assert v.value.value_tracker is v.tracker
+    edge = v.value.get_left()
+    for x in (0.0, 13.75, -400.125):
+        v.tracker.set_value(x)
+        c = Variable(x, "x")
+        same(drawn(v.value, placed=True), drawn(c.value, placed=True))
+    assert v.value.get_left() is not None and edge is not None
+
+
+def test_box_reads_follow_the_value(fake) -> None:
+    tracker = ValueTracker(1.0)
+    d = DecimalNumber(tracker.get_value())
+    left = d.get_left()
+    assert any(isinstance(c, Expr) for c in left)
+    for v in (1.0, -123.5, 45678.9):
+        tracker.set_value(v)
+        c = DecimalNumber(v)
+        lx = resolve(left[0]) if isinstance(left[0], Expr) else left[0]
+        assert abs(lx - float(c.get_left()[0])) < 1e-9
+
+
+@pytest.mark.parametrize("what,call,match", [
+    ("select_tex", lambda d: d.select_tex("1"), "select_tex"),
+    ("copy", lambda d: d.copy(), "same value tracker"),
+    ("font_size", lambda d: d.font_size, "font_size"),
+    ("slot read", lambda d: d[2].get_center(), "slot of a number that follows"),
+    ("slot scale", lambda d: d[2].scale(2), "slot of a number that follows"),
+], ids=lambda x: x if isinstance(x, str) else "")
+def test_refused_by_name(fake, what, call, match) -> None:
+    d = DecimalNumber(time())
+    with pytest.raises(NotImplementedError, match=match):
+        call(d)
+
+
+def test_background_rectangle_is_refused(fake) -> None:
+    with pytest.raises(NotImplementedError, match="BackgroundRectangle"):
+        DecimalNumber(time(), include_background_rectangle=True)
+    d = DecimalNumber(2.0, include_background_rectangle=True)
+    with pytest.raises(NotImplementedError, match="include_background_rectangle"):
+        d.set_value(time())
+
+
+def test_more_refusals_and_rollbacks(fake) -> None:
+    import pickle
+
+    from palladion.theme.constants import PI
+    from palladion.tex import MathTex
+    from palladion.tex.structure import Item, RecordedStructure, Structure
+
+    with pytest.raises(NotImplementedError, match="height="):
+        DecimalNumber(time(), height=1)
+    d = DecimalNumber(time())
+    with pytest.raises(NotImplementedError, match="move the whole number"):
+        d[2].shift(RIGHT)
+    with pytest.raises(TypeError, match="not saved"):
+        pickle.dumps(d)
+    d.rotate(PI / 4)
+    with pytest.raises(Exception, match="turn"):
+        d.get_width() if hasattr(d, "get_width") else d.width
+    i = Variable(2.5, "x", var_type=Integer).value
+    i.increment_value(1)
+    assert i.value_tracker.node.base("value")[0] == 3.0  # 2.5 rounds to 2 (ties to even), then 3
+
+
+def test_an_inkless_unit_item_is_named_and_never_drawn(fakes) -> None:
+    """A provider may give a spacing unit an item with no ink: it is named, draws nothing,
+    and takes no place (the review's finding on `encode`)."""
+    import dataclasses
+
+    from palladion.mobject import using_measure_provider
+    from palladion.tex.structure import Structure
+
+    class InklessUnit(fakes):
+        def _get(self, request):
+            st = super()._get(request)
+            src = request.source.encode()
+            items = tuple(dataclasses.replace(it, ink=None) if it.source and src[it.source[0]:it.source[1]] == b"\\,"
+                          else it for it in st.items)
+            return Structure(items, st.syntax)
+
+    tracker = ValueTracker(12.5)
+    with using_measure_provider(InklessUnit()):
+        d = DecimalNumber(tracker.get_value(), unit=r"\,")
+        same(drawn(d), drawn(DecimalNumber(12.5)))
+        unit = [g for g in d._glyphs if g.slot.role == "unit"]
+        assert unit and all(resolve(g.node.base("choice")) == -1.0 for g in unit)
+
+
+def test_variable_leaves_the_label_when_its_value_fails(fakes) -> None:
+    from palladion.mobject import using_measure_provider
+    from palladion.tex import MathTex
+
+    class RefusesComposed(fakes):
+        def structure(self, request):
+            if request.source.startswith("{0}{1}"):
+                raise RuntimeError("no")
+            return super().structure(request)
+
+    with using_measure_provider(RefusesComposed()):
+        label = MathTex("x")
+        with pytest.raises(Exception, match="no"):
+            Variable(1, label)
+        assert len(label.submobjects) == 1

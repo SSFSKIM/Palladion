@@ -5,12 +5,16 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "palladion/eval/reads.h"
+#include "palladion/ir/self_check.h"
+#include "palladion/scene/leaf4.h"
 #include "palladion/scene/frame_program.h"
 #include "palladion/scene/verify.h"
 #include "scene_build.h"
@@ -71,20 +75,22 @@ inline void styled(Package& s, std::uint32_t n, double width = 0.05, double fill
 /// (frames [1, 6) and [9, 12) of 16), every sample moving on. One trail keeps every segment and one
 /// keeps `keep`; a square is placed at their boxes (box reads, so each trail's window is kept).
 /// `clips`, when given, takes the clips' frames. With `far`, the trails are under a view group, in
-/// a group 2,000 units out, so every frame they draw in is past K5.d's switch. The first trail sets
-/// its TrimEnd at its default, which is no trim (and no path operation).
+/// a group 2,000 units out, so every frame they draw in is past K5.d's switch. With `pan`, they are
+/// under a view group that pans over the scene's 16 frames, in view and not past the switch. The
+/// first trail sets its TrimEnd at its default, which is no trim (and no path operation).
 inline std::unique_ptr<Built> trailed(std::uint32_t keep = 3,
                                       std::vector<std::pair<std::int64_t, std::int64_t>>* clips = nullptr,
-                                      bool far = false) {
+                                      bool far = false, bool pan = false) {
   Package s;
   Spans span{s, {}};
   std::uint32_t parent = 0, frame = eval::kWorldFrame;  // the box reads framed at the view group, if any
-  if (far) {
+  if (far || pan) {
     const auto view = s.group();
     s.pkg->composition->view_group = view;
     frame = view;
     parent = s.group(view);
-    s.base(parent, P::Translation, constant({2000, 0, 0}));
+    if (far) s.base(parent, P::Translation, constant({2000, 0, 0}));
+    if (pan) s.tween(view, P::Translation, span(0, 16), constant({0, 0, 0}), constant({1.5, -0.75, 0}));
   }
   auto trail = [&](std::uint32_t k) {
     S::StepTrailT st;
@@ -119,24 +125,124 @@ inline std::unique_ptr<Built> trailed(std::uint32_t keep = 3,
   return build(s);
 }
 
-/// A direct check's bar: ok() (no differing frame, no one-sided refusal, no class split or merged)
-/// and no frame past K5.d's switch, which ok() leaves to its caller.
+/// Whether this build runs under the address sanitizer (the sanitize preset). The sanitize preset
+/// looks for memory and undefined-behaviour faults, which a path shows on its first walk; its build
+/// is Debug, where the self-check (D4) is always on and makes each description cost a full
+/// evaluation per shutter step, production's snapshot and the description's oracle on top of the
+/// comparison itself. So under the sanitizer a few costly cases walk each path at smaller counts or
+/// with the self-check on for one walk rather than for every mode; each says what it still covers.
+/// Release runs every case in full with the self-check on (PALLADION_SELF_CHECK=1, set on these
+/// tests in cpp/scene/CMakeLists.txt as the release test preset also sets it) and is the evidence.
+#if defined(__SANITIZE_ADDRESS__)
+inline constexpr bool kSanitized = true;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+inline constexpr bool kSanitized = true;
+#else
+inline constexpr bool kSanitized = false;
+#endif
+#else
+inline constexpr bool kSanitized = false;
+#endif
+
+/// Whether this run is the reduced corpus: a sanitize build with PALLADION_REDUCED_CORPUS set (to
+/// anything but empty or 0). Only the hosted runner's workflow sets it (ci/hosts.toml, ci_env): a
+/// 2-core runner whose value is a clean environment, where these two tests took 983 and 904 s of
+/// their 1,800 s bound. The gate hosts never set it and run the whole corpus, as does every release
+/// build. Reduced, every case and every fixture still runs, and so does every path kind on some
+/// fixture: each mode of verify, the self-check's walk at 1 and at 8 steps, each worker count, deal
+/// and memo setting. What is cut is how many fixtures each of those runs on (expect_same's turns,
+/// the worker grid's in AnyNumberOfWorkersInAnyOrderGiveTheSameBytes), and the larger size of the
+/// two-size sparse cases (sparse_test.cpp, large). Each cut names itself in the test's output.
+inline bool reduced_corpus() {
+  static const bool on = [] {
+    const char* v = std::getenv("PALLADION_REDUCED_CORPUS");
+    return kSanitized && v && *v && std::string(v) != "0";
+  }();
+  return on;
+}
+
+/// A reduced case's line in the test log: what ran, and what the reduction left out.
+inline void note_reduced(const std::string& what) {
+  std::printf("reduced corpus (PALLADION_REDUCED_CORPUS): %s\n", what.c_str());
+  std::fflush(stdout);
+}
+
+/// The self-check set to `on` for this object's life, then back to what it was.
+struct SelfCheckAs {
+  bool was = ir::self_check();
+  explicit SelfCheckAs(bool on) { ir::set_self_check(on); }
+  ~SelfCheckAs() { ir::set_self_check(was); }
+  SelfCheckAs(const SelfCheckAs&) = delete;
+  SelfCheckAs& operator=(const SelfCheckAs&) = delete;
+};
+
+/// For a run of verify's modes: under the sanitizer the self-check off (the comparison with
+/// production, frame by frame, and the key partitions stay), elsewhere as it is.
+inline bool modes_self_check() { return !kSanitized && ir::self_check(); }
+
+/// The reduced corpus runs a 1/kReducedShare share of what it rotates.
+inline constexpr std::uint32_t kReducedShare = 3;
+
+/// A direct check's bar: ok() (no differing frame, no one-sided refusal, no class split or merged).
 inline ::testing::AssertionResult clean(const VerifyResult& r) {
-  if (r.ok() && r.refused_past_switch == 0) return ::testing::AssertionSuccess();
+  if (r.ok()) return ::testing::AssertionSuccess();
   return ::testing::AssertionFailure() << summary(r);
 }
 
 /// Every mode of `--all-modes` over frames [0, duration + 2): no differing frame, no frame refused
-/// by one side only, no class split or merged, and no frame past K5.d's switch unless the fixture
-/// says it crosses the switch (`past_switch`). Returns the results, for a fixture's own checks.
+/// by one side only, no class split or merged (a split allowed with a view group, D18). Returns the
+/// results, for a fixture's own checks.
 inline std::vector<VerifyResult> expect_same(const std::string& name, const Built& b,
-                                             std::vector<double> inputs = {}, bool past_switch = false) {
+                                             std::vector<double> inputs = {}) {
   std::vector<VerifyResult> out;
   ir::Diagnostics d;
   auto e = eval::SceneEvaluator::create(*b.container, d, inputs);
   EXPECT_TRUE(e) << name << "\n" << messages(d);
   if (!e) return out;
+  // The reduced corpus (reduced_corpus) takes turns over the run's calls: the walk below at 1 step
+  // and at 8 in alternate calls; the first mode (in order at one step, whose result callers read as
+  // results[0]) on every call, and a third of the other nine in turn, so any six calls in a row
+  // walk at both step counts and run all ten modes.
+  static std::uint32_t calls = 0;
+  const std::uint32_t call = calls++;
+  const std::uint32_t walk_steps = call % 2 ? 8u : 1u, turn = call % kReducedShare;
+  // The direct-store encoder (leaf4.h) writes the Encoder's bytes for every record of the fixture:
+  // every overlay and card draw of every frame, at 1 and 8 shutter steps.
+  if (const auto o = OpenedScene::open(b.file, d, OpenOptions{inputs})) {
+    Worker w(o);
+    std::size_t records = 0;
+    for (std::uint32_t steps : {1u, 8u})
+      for (std::int64_t f = 0; f < e->duration() && (!reduced_corpus() || steps == walk_steps); ++f) {
+        ir::Diagnostics x;
+        const auto desc = w.describe(f, steps, x);
+        if (!desc) continue;
+        auto check = [&](const Draw2& r) {
+          std::uint8_t buf[kRecordMax];
+          const std::size_t n = encode_draw2(r, buf);
+          ++records;
+          EXPECT_EQ(Bytes(buf, buf + n), draw2_encoding(r)) << name << ": frame " << f << ", entity " << r.entity;
+        };
+        for (const auto& step : desc->overlay)
+          for (const Draw2* r : step->draws) check(*r);
+        for (const Card& c : desc->scene3->cards)
+          if (c.content)
+            for (const Draw2& r : c.content->draws) check(r);
+      }
+    ::testing::Test::RecordProperty("encoded_records_" + name, std::to_string(records));
+  }
+  // Under the sanitizer the walk above, over every frame at 1 and 8 steps, is the self-check's walk
+  // (every description against a full evaluation per step, production's bytes and the
+  // description's oracle; the paint walk against the sort-everything walk); the ten modes run
+  // with it off. Release runs the ten modes with it on.
+  const SelfCheckAs modes(modes_self_check());
+  std::string ran, left;
+  std::uint32_t index = 0;
   for (const VerifyMode& m : all_modes()) {
+    const bool runs = !reduced_corpus() || index == 0 || (index - 1) % kReducedShare == turn;
+    ++index;
+    (runs ? ran : left) += (runs ? ran : left).empty() ? m.name : " " + m.name;
+    if (!runs) continue;
     ir::Diagnostics x;
     const auto r = verify(b.file, m, 0, e->duration() + 2, x, inputs);
     EXPECT_TRUE(r) << name << " " << m.name << "\n" << messages(x);
@@ -144,9 +250,16 @@ inline std::vector<VerifyResult> expect_same(const std::string& name, const Buil
     std::string why;
     for (const std::string& ex : r->examples) why += "\n  " + ex;
     EXPECT_TRUE(r->ok()) << name << ": " << summary(*r) << why;
-    if (!past_switch) EXPECT_EQ(r->refused_past_switch, 0u) << name << ": " << summary(*r);
+    if (r->composed_values)  // the report's tolerance row: the largest difference over its bound
+      ::testing::Test::RecordProperty("composed_" + name + "_" + m.name,
+                                      std::to_string(r->composed_values) + " values, largest " +
+                                          std::to_string(r->largest_composed_ratio) + " of the bound at " +
+                                          r->largest_composed_at);
     out.push_back(*r);
   }
+  if (reduced_corpus())
+    note_reduced(name + ": the walk at " + std::to_string(walk_steps) + " step(s), modes " + ran +
+                 "; left out the walk at " + std::to_string(9 - walk_steps) + " step(s), modes " + left);
   return out;
 }
 
