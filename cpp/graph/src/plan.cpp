@@ -767,8 +767,12 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     P.context.samples = preset.table.settings->samples_3d;
     P.context.shutter_steps = preset.table.settings->shutter_steps;
   }
+  // Each key once, its value read as every other reader reads it (ResolvedPreset::tuning), so a table holding a key
+  // twice (which admission refuses) cannot lower one value and be read as another.
   if (preset.table.tuning)
-    for (const auto& t : preset.table.tuning->entries) P.context.tuning.emplace_back(t->name, t->value);
+    for (const auto& t : preset.table.tuning->entries)
+      if (std::none_of(P.context.tuning.begin(), P.context.tuning.end(), [&](const auto& x) { return x.first == t->name; }))
+        P.context.tuning.emplace_back(t->name, *preset.tuning(t->name));
   std::sort(P.context.tuning.begin(), P.context.tuning.end());
   const std::uint32_t N = std::uint32_t(s.nodes.size());
   const auto who = [&](std::uint32_t i) { return "node " + std::to_string(i) + " (" + s.nodes[i].kind + ")"; };

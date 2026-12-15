@@ -41,7 +41,8 @@ struct ResolvedPreset {
 
   /// The group resolved for `kind` ("" for a kind the class does not implement).
   std::string_view group(std::string_view kind) const;
-  /// A tuning field's resolved value; none for a name the registry does not hold.
+  /// A tuning field's resolved value; none for a name the registry does not hold. The one reading of an entry: the
+  /// lowering reads each key through it (admission refuses a key given twice).
   std::optional<std::uint64_t> tuning(std::string_view name) const;
 };
 

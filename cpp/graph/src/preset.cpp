@@ -148,6 +148,12 @@ std::optional<ResolvedPreset> admit_class_preset(std::span<const std::uint8_t> b
                                                                         : "is out of order after '" +
                                                                               t.implementations[k - 1]->node + "'"));
   }
+  // One entry for each tuning key, as resolution gives (any other reading would depend on which one a reader takes).
+  if (t.tuning) {
+    std::set<std::string_view> keys;
+    for (const auto& e : t.tuning->entries)
+      if (!keys.insert(e->name).second) return fail(error, name + ": tuning '" + e->name + "' is given twice");
+  }
   // On apple_tile one dispatch is kept short (design 4.6), as resolution holds it: a dispatch_ns that is given is more
   // than 0 and at most kDispatchNsCeiling; one that is absent is the class default (the instance falls back to it).
   if (*gpu_class(t.device_class) == gpu::DeviceClass::AppleTile)
