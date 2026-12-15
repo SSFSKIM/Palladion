@@ -47,6 +47,33 @@ from two frames, not a perceptual ranking. The 21 comparisons include
 neither a timed alternative nor a claim that each mode is an available
 production preset.
 
+## One-thread CPU mechanism trial
+
+`raster_trial.py prepare` emits a JSON bundle of six display lists
+(physics 532 and illustration 138 at 720p, 1080p and 2160p). Use a
+clean commit with the release builder and overlay exporter above. Pipe
+the retained bundle to `tools/measure python3 -B perf/c11/raster_trial.py run`
+inside a booked, isolated CPU checkout synced from that exact commit.
+It needs the release pld-tier0, pld-exact and pld-compare targets there.
+Keep the header, all six rows, the command's status and the booking
+record. A missing row is incomplete, never a smaller winning sample.
+
+Each mode is timed six times per list in rotated, mirrored order. Each
+process builds strips and resolves once on one thread. Add those two
+intervals *within one invocation*, not their separate medians. The clock
+excludes parsing, compositing over the background and writing the file.
+Every measured output must match the bytes compared to the same machine's
+independent exact-area reference. The reported time is the median of the
+three mirrored means. A mode leaves the observed frontier only if another
+is faster in all three and no worse in RGBA PSNR, peak code error, pixel
+count beyond eight codes, mean and maximum CIEDE2000. There is no claim
+of statistical separation or perceptual interchangeability. Keep the
+individual error maps for visual review: regenerate them with
+`render_quality.py` above at each listed position and height, and match
+the PDL, exact reference and each candidate SHA-256 to the trial before
+linking them to these times. Neither CPU cost nor a single position
+predicts a film's GPU or delivery rate.
+
 ## Existing evidence: the five preview scenes
 
 `bench.py quality GATE_RUN --host mac` (or `l4`) reads the completed
