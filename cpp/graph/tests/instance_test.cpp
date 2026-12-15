@@ -940,6 +940,171 @@ TEST(L5, AReservationBelowTheSumIsRefused) {
   EXPECT_NE(e.find("stream"), std::string::npos) << e;
 }
 
+// A pass's uses of one slot are coalesced into one graph use, which records exactly the parts they wrote: it is whole
+// only when one of them was whole or its parts cover the slot exactly. Each t.pool of fill -> t.pool -> t.pool ->
+// encode on apple_tile has pass "halves", which writes the parts `first` of its scratch, each {part, parts}, and reads
+// its input; then, when `later` is not empty, pass "rest", which writes those; then pass "use", which reads the scratch
+// and the input and writes the output.
+struct Coalesced {
+  std::string error;
+  std::vector<std::string> scratch;  // the labels of the unit's slots that hold a scratch
+  bool whole = false;                // the first t.pool's "halves" use of its scratch is a whole Write
+  std::optional<Refusal> refusal;    // Instantiated::refusal
+  std::string refused_kind;          // the kind of the refusal's node, where it names one
+};
+
+using Parts = std::vector<std::pair<std::uint16_t, std::uint16_t>>;
+
+Coalesced coalesced(bool reuse, Parts first, Parts later = {}) {
+  ExecOptions opts;
+  opts.replace = [first, later](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.pool") return std::nullopt;
+    return impl(kind, kind, "", {"t.rgba16", "", {}}, [first, later](std::span<const NodeShape>, const PlanContext&) {
+      const auto parts = [](const Parts& of) {
+        std::vector<UseTemplate> uses;
+        for (const auto& [k, n] : of) uses.push_back(use(SlotRef::own(0), gpu::Access::Write, kC, n, false, k));
+        uses.push_back(use(SlotRef::input(0), gpu::Access::Read, kC));
+        return uses;
+      };
+      Fragment f;
+      f.slots = {bytes("scratch")};
+      f.passes = {pass("halves", gpu::PassKind::Compute, parts(first))};
+      if (!later.empty()) f.passes.push_back(pass("rest", gpu::PassKind::Compute, parts(later)));
+      f.passes.push_back(pass("use", gpu::PassKind::Compute,
+                              {use(SlotRef::own(0), gpu::Access::Read, kC), use(SlotRef::input(0), gpu::Access::Read, kC),
+                               use(SlotRef::output(), gpu::Access::Write, kC)}));
+      return f;
+    });
+  };
+  World w(false, DeviceClass::AppleTile, opts);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.pool", seed(1)}, {"t.pool", seed(2)}});
+  const Planned p = plan_of(g, pr, w.r);
+  Coalesced c;
+  if (!p.plan) {
+    c.error = "lowering: " + p.error;
+    return c;
+  }
+  FixedResolver res(w.td->device(), Answer::Keep);
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  ctx.reuse_scratch = reuse;
+  const Instantiated in = instantiate(ctx);
+  if (!in.instance) {
+    c.error = in.error;
+    c.refusal = in.refusal;
+    if (in.refusal && in.refusal->node < p.plan->nodes.size()) c.refused_kind = p.plan->nodes[in.refusal->node].shape.kind;
+    return c;
+  }
+  for (const Unit& u : in.instance->units) {
+    for (const std::string& l : u.labels.slots)
+      if (l.find(".scratch") != std::string::npos) c.scratch.push_back(l);
+    for (std::size_t p = 0; p < u.graph.passes.size(); ++p) {
+      if (!u.labels.passes[p].ends_with(".halves") || u.labels.passes[p].find("#1.") == std::string::npos) continue;
+      const gpu::PassDecl& pd = u.graph.passes[p];
+      for (std::uint32_t k = pd.firstUse; k < pd.firstUse + pd.useCount; ++k)
+        if (u.labels.slots[u.graph.uses[k].slot].find(".scratch") != std::string::npos)
+          c.whole = u.graph.uses[k].access == gpu::Access::Write && u.parts[k].parts == 0;
+    }
+  }
+  return c;
+}
+
+TEST(L5, CoalescedPartsThatLeaveOneUnwrittenAreNoWholeWrite) {
+  // Parts 0 and 1 of 3 in one pass, then a read of the whole: part 2 was never written, whether or not scratch is
+  // reused (reused, node 2 would read node 1's part 2).
+  for (bool reuse : {false, true}) {
+    const Coalesced c = coalesced(reuse, {{0, 3}, {1, 3}});
+    std::string scratch;
+    for (const std::string& l : c.scratch) scratch += " [" + l + "]";
+    EXPECT_NE(c.error.find("L5.parts"), std::string::npos) << "reuse " << reuse << ": " << c.error << "; scratch" << scratch;
+    EXPECT_NE(c.error.find(".use' reads slot "), std::string::npos) << c.error;
+    EXPECT_NE(c.error.find(".scratch'"), std::string::npos) << c.error;
+    EXPECT_NE(c.error.find("parts {0, 1} of 3 were written"), std::string::npos) << c.error;
+  }
+}
+
+// The refusal of a read of a part never written is a Defect naming the node and the pass template that read it: the
+// first t.pool's "use", template 1 of its fragment (after "halves").
+TEST(L5, AReadOfAnUnwrittenPartIsADefectNamingItsNodeAndPass) {
+  for (bool reuse : {false, true}) {
+    const Coalesced c = coalesced(reuse, {{0, 3}, {1, 3}});
+    ASSERT_NE(c.error.find("parts {0, 1} of 3 were written"), std::string::npos) << c.error;
+    ASSERT_TRUE(c.refusal) << "reuse " << reuse;
+    EXPECT_EQ(c.refusal->kind, Refusal::Kind::Defect);
+    EXPECT_NE(c.refusal->node, Refusal::kUnknown) << "reuse " << reuse << ": the refusal names no node";
+    EXPECT_EQ(c.refused_kind, "t.pool");
+    EXPECT_EQ(c.refusal->pass, 1u) << "reuse " << reuse << ": the pass template that read it, \"use\"";
+  }
+}
+
+TEST(L5, CoalescedPartsCompletedByALaterPassStayOutOfReuse) {
+  // The slot's first use writes parts 0 and 1 of 3, and the next pass part 2: a complete set before the read, so it
+  // instantiates, but its first use is no whole Write, so its scratch is never another node's.
+  for (bool reuse : {false, true}) {
+    const Coalesced c = coalesced(reuse, {{0, 3}, {1, 3}}, {{2, 3}});
+    ASSERT_EQ(c.error, "") << "reuse " << reuse;
+    EXPECT_FALSE(c.whole);
+    EXPECT_EQ(c.scratch.size(), 2u) << "reuse " << reuse;
+    for (const std::string& l : c.scratch) EXPECT_EQ(l.find(" | "), std::string::npos) << l;
+  }
+}
+
+TEST(L5, CoalescedPartsThatCoverTheSlotAreAWholeWrite) {
+  // Parts 2, 0 and 1 of 3 in one pass cover the slot exactly: one whole Write, which reuse may give node 1's scratch to
+  // node 2.
+  for (bool reuse : {false, true}) {
+    const Coalesced c = coalesced(reuse, {{2, 3}, {0, 3}, {1, 3}});
+    ASSERT_EQ(c.error, "") << "reuse " << reuse;
+    EXPECT_TRUE(c.whole) << "reuse " << reuse;
+    if (reuse) {
+      ASSERT_EQ(c.scratch.size(), 1u);
+      EXPECT_EQ(c.scratch[0], "t.pool#1.scratch | t.pool#2.scratch");
+    } else {
+      EXPECT_EQ(c.scratch.size(), 2u);
+    }
+  }
+}
+
+TEST(L5, PartsOfDifferentCountsAreCountedApart) {
+  // Thirds 0, 1 and 2 cover the slot whatever part of 4 is written between them; without third 2, the read of the
+  // whole is still refused.
+  for (bool reuse : {false, true}) {
+    const Coalesced c = coalesced(reuse, {{0, 3}, {3, 4}}, {{1, 3}, {2, 3}});
+    EXPECT_EQ(c.error, "") << "reuse " << reuse;
+    EXPECT_EQ(c.scratch.size(), 2u) << "reuse " << reuse;
+    const Coalesced d = coalesced(reuse, {{0, 3}, {3, 4}}, {{1, 3}});
+    EXPECT_NE(d.error.find("L5.parts"), std::string::npos) << "reuse " << reuse << ": " << d.error;
+    EXPECT_NE(d.error.find("parts {0, 1} of 3, parts {3} of 4 were written"), std::string::npos) << d.error;
+  }
+}
+
+TEST(L5, APartPerRepetitionPastWhatAUseCanNameIsRefused) {
+  // 65,538 bands: band 64's part of an unsplit scratch slot is part 64 of 65,538, which a use's 16 bits cannot hold
+  // (narrowed, it would be part 64 of 2 beside the pass's part 0 of 2).
+  const std::string e = with_tint(
+      [](std::span<const NodeShape>, const PlanContext&) {
+        Fragment f;
+        f.slots = {bytes("scratch")};
+        f.passes = {pass("bands", gpu::PassKind::Compute,
+                         {use(SlotRef::own(0), gpu::Access::Write, kC, 2, false, 0),
+                          use(SlotRef::own(0), gpu::Access::Write, kC, UseTemplate::kPerRepetition),
+                          use(SlotRef::input(0), gpu::Access::Read, kC)},
+                         Axis::Band),
+                    pass("resolve", gpu::PassKind::Compute,
+                         {use(SlotRef::input(0), gpu::Access::Read, kC), use(SlotRef::own(0), gpu::Access::Read, kC),
+                          use(SlotRef::output(), gpu::Access::Write, kC)})};
+        return f;
+      },
+      [](const SizeContext&) {
+        Sizes s;
+        s.bands = 65538;
+        return s;
+      });
+  EXPECT_NE(e.find("L5.parts"), std::string::npos) << e;
+  EXPECT_NE(e.find("bands[0]"), std::string::npos) << e;
+  EXPECT_NE(e.find("part 0 of 65538"), std::string::npos) << e;
+}
+
 // ---- List cuts on a tile GPU ------------------------------------------------------------------------------------
 
 /// Three render passes drawing into the node's output as their one colour attachment (a run on a tile GPU), the first
@@ -2549,8 +2714,8 @@ TEST(Refusals, ADefectFoundAtInstantiationIsTypedDefectAndNamesItsNode) {
   EXPECT_EQ(in.refusal->bound_ps, 0u);
 }
 
-// So is an L5 check's refusal, whose node the check does not name; and a refusal of none of the kinds (a context that
-// lacks a resolver, the loop's own wiring) carries none.
+// So is an L5 check's refusal (here a read of a part never written, which names the reader: L5's other checks name no
+// node); and a refusal of none of the kinds (a context that lacks a resolver, the loop's own wiring) carries none.
 TEST(Refusals, AnL5RefusalIsADefectAndTheCallersOwnWiringIsUntyped) {
   // L5.parts: the output written in one part of two.
   const auto [e, l5] = refused_with_tint(impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>,
