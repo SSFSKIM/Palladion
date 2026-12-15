@@ -7,7 +7,8 @@
 //
 // Fragment (D6): two own Stream slots, `words` and `paints`; one compute pass that reads both and writes the main
 // product whole and, when demanded, the ids whole. The simple and complex dispatches share the pass (they write
-// disjoint pixels); each list is cut into dispatches as D21 says (cost.h). Sizes builds the section's strips once per
+// disjoint pixels); the pass declares its estimate and its cut axis through N3's types (cost.h), and the lowering cuts
+// it into chunks within dispatch_ns, each chunk one pass recording a dispatch per list it reaches. Sizes builds the section's strips once per
 // section per context (FrameData, D3) and sizes the streams exactly; the CPU work packs the strips straight into the
 // two stream regions in today's order; record pushes the 96-byte block (the step's 64 bytes of uniforms, then the
 // addresses of the words, the paints and the records, then the ids texture's handle).
@@ -49,11 +50,10 @@ static_assert(sizeof(PrefillPush) == 24);
 
 /// How the implementation is registered. Production takes the defaults.
 struct Options {
-  /// D21's cut of each list. The harness forces Cut::Finest until N3's `Cost` / `Cut axis` / `dispatch_ns` rows land
-  /// and the layer's own cut takes over; Cut::Bound uses `coefficients` and `bound_ns`.
-  Cut cut = Cut::None;
-  Coefficients coefficients;
-  double bound_ns = 0;
+  /// Test-only: cost rows in place of the node's table (cost_rows()), for a fixture's estimate (a forced cut, the
+  /// lowering's tests, the timed sweep). Empty: the table. A row standing in for a figure is named a stand-in where it
+  /// is made; production never takes one.
+  std::vector<CostRow> costs;
   /// Test-only: the two modules to register in place of the generated ones (the harness's negative controls), with
   /// the same entry points. Null: the production modules.
   std::shared_ptr<const gpu::ShaderModule> plain, ids;
@@ -71,17 +71,8 @@ struct Options {
   std::function<void(bool complex, const ResolvePush& push, std::uint32_t x, std::uint32_t y)> observe;
 };
 
-/// One dispatch of the resolve as `record` makes it: a list (simple or complex), its range of the list's tiles, and
-/// today's grid for it. The pipeline is the list's, with or without ids.
-struct Dispatch {
-  bool complex = false;
-  Range range;
-  Grid grid;
-};
-
-/// The dispatches `record` makes for `section` under `options`' cut, in order (simple, then complex; a list with no
-/// tile makes none). Empty with `error` set when the cut refuses (sizes has refused the node by then).
-std::vector<Dispatch> dispatches(const Section& section, const Options& options, std::string* error = nullptr);
+/// The resolve's pass template, by name (one per work; a cut gives it one pass per chunk).
+inline constexpr char kResolvePass[] = "overlay2d.resolve";
 
 /// The form motion.overlay.v1 exactly as engine.composite registers it (regions::register_composite), registered when
 /// the registry has none; refused, by a throw, when it has another form under that id.

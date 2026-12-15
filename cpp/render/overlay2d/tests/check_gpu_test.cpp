@@ -31,7 +31,7 @@ namespace tk = gpu::testkit;
 /// Runs the corpus on `dev` with `reg`, against the oracle when there is one; returns the totals and prints a line per
 /// entry, then its first mismatches.
 Differences run_corpus(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot> reg, const Reference& ref,
-                       const char* arm, int wide_w = 64) {
+                       const char* arm, int wide_w = 64, std::vector<std::pair<std::string, std::uint64_t>> tuning = {}) {
   Oracle* oracle = ref.oracle.get();
   const bool compared = bool(ref);
   say_validation(dev);
@@ -64,7 +64,7 @@ Differences run_corpus(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot>
       const auto& d = e.frames[i];
       std::string why;
       auto t = Clock::now();
-      const Planes node = run_node(dev, reg, d, e.resources, e.steps, e.width, e.height, why, warmed, wide_w);
+      const Planes node = run_node(dev, reg, d, e.resources, e.steps, e.width, e.height, why, warmed, wide_w, tuning);
       node_s += since(t);
       EXPECT_TRUE(why.empty()) << e.name << " frame " << i << ": " << why;
       if (!why.empty()) continue;
@@ -148,9 +148,8 @@ TEST(Overlay2dCheck, AForcedCutToTheFinestChunkGivesEqualBytes) {
   PLD_GPU_OPEN(d, tk::options());
   say_validation(*d);
   const Reference ref = reference_for(*d);
-  Options o;
-  o.cut = Cut::Finest;
-  const Differences r = run_corpus(*d, harness_registry(o), ref, "finest-cut");
+  // Forced to the finest chunk through N3's lowering: the stand-in row (a test input) and its bound in the preset.
+  const Differences r = run_corpus(*d, harness_registry(finest_stand_in()), ref, "finest-cut", 64, {stand_in_bound()});
   EXPECT_EQ(r.ok(), 0u);
   EXPECT_TRUE(tk::noErrors(*d));
   if (ref.oracle) EXPECT_EQ(ref.oracle->errors(), 0u) << "the oracle's device reported errors";
