@@ -11,6 +11,7 @@ import delivery
 import executor
 import evidence
 import history
+import quality
 import revision
 from pressure import pressure, replication, transfer
 
@@ -93,6 +94,11 @@ def main():
     report.add_argument("directory", type=Path)
     report.add_argument("--strict", action="store_true", help="exit 1 for gaps in the frozen plan")
     commands.add_parser("baseline", help="read C1 historical controls")
+    clips = commands.add_parser("quality", help="read K9's hardware encode-check and K4 scene comparisons")
+    clips.add_argument("directory", type=Path)
+    clips.add_argument("--host", choices=("mac", "l4"), required=True)
+    clip = commands.add_parser("quality-clip", help="reduce one time-aligned K4 YUV record without a new verdict")
+    clip.add_argument("report", type=Path)
     coverage = commands.add_parser("coverage", help="audit preview work actually done before and during encode")
     coverage.add_argument("directory", type=Path)
     coverage.add_argument("--host", choices=("mac", "l4"), required=True)
@@ -163,6 +169,10 @@ def main():
         elif args.command == "report":
             result = _report(args.directory)
             status = int(args.strict and bool(result["gaps"]))
+        elif args.command == "quality":
+            result = quality.quality(args.directory, args.host)
+        elif args.command == "quality-clip":
+            result = quality.reduce_clip(parse(args.report.read_text()))
         elif args.command == "coverage":
             result = delivery.coverage(args.directory, args.host)
         elif args.command == "pressure":
