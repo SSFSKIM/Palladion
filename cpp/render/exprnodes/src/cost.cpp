@@ -17,23 +17,25 @@ Coefficients coefficients(gpu::DeviceClass, Evaluator ev) {
   // Provisional on every class: no sweep has fitted an envelope yet. The figures are apple_tile's, scaled from today's
   // Prepass record on the mini (perf/baselines/c1-recomposition/takes/mini/expr-take{1,2}/expr.jsonl: GPU timestamps
   // per pass, medians of 30 dispatches, E01-E20 and S200 at 2^20 samples and the surfaces at 6,144, Tape and Kernel,
-  // with and without the derivative stream), each about twice what the record needs (provisional_test.cpp checks that
-  // every recorded pass is estimated at or above its time, and prints the largest ratio):
-  //   fixed per dispatch: the 6,144-sample rows, whose time is almost all fixed (fix-up 0.091 ms over its two
-  //     dispatches, flags 0.008 ms, evaluate 0.012 ms Kernel and 0.064 ms Tape over one), doubled;
+  // with and without the derivative stream), each at least about twice what the record needs (provisional_test.cpp
+  // checks that every recorded pass is estimated at or above its time with a margin, and prints the largest ratio):
+  //   fixed, per dispatch: the 6,144-sample rows, whose time is almost all fixed (fix-up 0.091 ms over its two
+  //     dispatches, flags 0.008 ms over two, evaluate 0.012 ms Kernel and 0.064 ms Tape over one), doubled;
   //   per unit: the 2^20-sample rows less the fixed term, over their 16,384 groups and 32 seam groups (fix-up 0.214 ms
-  //     at most, flags 0.063 ms; evaluate's base from the lightest Kernel row, 0.133 ms), doubled;
+  //     at most, flags 0.063 ms; evaluate's base from the lightest Kernel rows, 0.133 ms, and 0.258 ms with the
+  //     derivative stream, which the node does not write), about doubled;
   //   per sample-operation: the evaluate rows less fixed and unit, over samples times the lowered operations (loop
-  //     trips included), the largest over every expression, doubled.
+  //     trips included), the largest over every expression (Tape 342 ps, Kernel 2.4 ps), at least doubled.
+  // The record holds one step and no chunk; the mini's sweep (grid, steps, operations, two chunk sizes) replaces these.
   // vulkan_core holds no bound unless a test sets dispatch_ns; its rows are the same figures.
   Coefficients c;
   c.dispatch_ps[int(Pass::Evaluate)] = ev == Evaluator::Tape ? 130'000'000 : 25'000'000;
   c.dispatch_ps[int(Pass::Fixup)] = 100'000'000;
   c.dispatch_ps[int(Pass::Flags)] = 10'000'000;
-  c.group_ps[int(Pass::Evaluate)] = 16'000;
+  c.group_ps[int(Pass::Evaluate)] = 24'000;
   c.group_ps[int(Pass::Fixup)] = 16'000;
   c.group_ps[int(Pass::Flags)] = 8'000;
-  c.operation_ps = ev == Evaluator::Tape ? 400 : 10;
+  c.operation_ps = ev == Evaluator::Tape ? 700 : 10;
   c.provenance = Coefficients::Provenance::Provisional;
   return c;
 }

@@ -101,6 +101,7 @@ TEST(ExprProvisional, TheTableBoundsTodaysRecordAndEveryFinestChunkFits) {
       EXPECT_LE(estimate_ps(p, c, counts, l, 1), graph::kAppleTileDispatchNs * 1000) << r.expr << " pass " << int(p);
   }
   EXPECT_GT(checked, 300u);
+  for (int ev = 0; ev < 2; ++ev) EXPECT_LE(worst[ev], 0.75) << "a provisional row keeps a margin over the record";
   for (int ev = 0; ev < 2; ++ev)
     std::printf("{\"evaluator\": \"%s\", \"largest_measured_over_estimated\": %.3f, \"op_ps_needed\": %.2f}\n",
                 ev ? "kernel" : "tape", worst[ev], needed_op[ev]);
