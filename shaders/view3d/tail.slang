@@ -5,7 +5,8 @@
 // width is its ticket offset in words. The true width lives in step.
 groupshared uint groupWords[TAIL_LIMIT];
 #if TAIL_LIMIT <= 512
-// At most 12 KiB including the permutation.
+// At most 12 KiB for keys and permutation, 128 bytes for votes.
+groupshared uint inversions[32];
 groupshared uint tailKeys[5 * TAIL_LIMIT];
 #else
 // Only for the largest class: the permutation alone is 16 KiB.
@@ -50,7 +51,11 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
 
     Acc acc = emptyAcc();
     uint layers = 0;
+    // Sample zero is always sorted. Reuse only a proved order, never
+    // the sample's colour or coverage. At 4096 keep the 16 KiB ceiling.
+    uint crossed = 14u;
     for (uint sampleIndex = 0; sampleIndex < 4; ++sampleIndex) {
+        if (sampleIndex != 0 && (crossed & (1u << sampleIndex)) == 0) continue;
         for (uint span = 2; span <= extent; span *= 2) {
             for (uint step = span / 2; step != 0; step /= 2) {
                 for (uint pair = lane; pair < extent / 2; pair += 32)
@@ -58,7 +63,18 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
                 GroupMemoryBarrierWithGroupSync();
             }
         }
-        if (lane == sampleIndex) layers = tailFold(sampleIndex, extent, acc);
+#if TAIL_LIMIT <= 512
+        if (sampleIndex == 0) {
+            inversions[lane] = tailInversions(count, lane);
+            GroupMemoryBarrierWithGroupSync();
+            crossed = 0;
+            for (uint i = 0; i < 32; ++i) crossed |= inversions[i];
+        }
+#endif
+        // All lanes computed the same mask, even on partial subgroups.
+        // Fold all compatible samples before a later sort mutates the list.
+        bool owner = sampleIndex == 0 ? (lane < 4 && (crossed & (1u << lane)) == 0) : lane == sampleIndex;
+        if (owner) layers = tailFold(lane, extent, acc);
         GroupMemoryBarrierWithGroupSync();
     }
 

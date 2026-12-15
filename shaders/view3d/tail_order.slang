@@ -56,6 +56,24 @@ void tailCompare(uint pair, uint span, uint step, uint s) {
     groupWords[j] = a;
 }
 
+// After sorting sample zero, its first count entries are all real.
+// A raw list ordered at another sample stays ordered when that sample's
+// uncovered entries are removed. Depth ties need the full packed order:
+// the winning colour of a coincident layer may depend on coverage.
+uint tailInversions(uint count, uint lane) {
+    uint mask = 0;
+    for (uint i = lane + 1; i < count; i += 32) {
+        uint a = groupWords[i - 1], b = groupWords[i];
+        for (uint s = 1; s < 4; ++s) {
+            float front = asfloat(tailKeys[a + s]), back = asfloat(tailKeys[b + s]);
+            if (front > back) continue;
+            if (front == back && !inFront(tailFrag(b, s), tailFrag(a, s))) continue;
+            mask |= 1u << s;
+        }
+    }
+    return mask;
+}
+
 // Keep the full permutation for the next sample, even entries not
 // covered here. Deduplicate against the last *covered* key only.
 #ifndef TAIL_ACC

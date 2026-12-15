@@ -74,18 +74,32 @@ void check(uint n, uint limit, uint seed, bool coincident) {
     if (i < count) tailDepths(i, n > 512 ? 5 * 4096 : 0);
     else groupWords[i] = 0;
   }
-  for (uint s = 0; s < 4; ++s) {
+  auto sort = [&](uint s) {
     for (uint span = 2; span <= limit; span *= 2) {
       for (uint step = span / 2; step; step /= 2) {
         for (uint pair = 0; pair < limit / 2; ++pair) tailCompare(pair, span, step, s);
       }
     }
-    Acc acc;
-    const auto layers = tailFold(s, limit, acc);
+  };
+  sort(0);
+  uint crossed = 0;
+  for (uint lane = 0; lane < 32; ++lane) crossed |= tailInversions(count, lane);
+  if (coincident) EXPECT_EQ(crossed, 0u);
+  // Reuse must finish before any fallback sort mutates the permutation.
+  std::array<Acc, 4> samples;
+  std::array<uint, 4> layers{};
+  for (uint s = 0; s < 4; ++s)
+    if (!(crossed & (1u << s))) layers[s] = tailFold(s, limit, samples[s]);
+  for (uint s = 0; s < 4; ++s) {
+    if (crossed & (1u << s)) {
+      sort(s);
+      layers[s] = tailFold(s, limit, samples[s]);
+    }
+    const auto& acc = samples[s];
     auto& want = ref[s];
     std::sort(want.begin(), want.end(), inFront);
     want.erase(std::unique(want.begin(), want.end(), sameKey), want.end());
-    ASSERT_EQ(layers, want.size()) << "sample " << s;
+    ASSERT_EQ(layers[s], want.size()) << "sample " << s;
     ASSERT_EQ(acc.seen, want) << "sample " << s;
     ASSERT_EQ(gRes.nodes, before) << "node pool is read-only during resolve";
   }
@@ -98,7 +112,35 @@ TEST(ViewTail, CrossingsMasksAndPackedColourTies) {
   }
   // One key straddles every sort partition. The largest colour may
   // be uncovered at a sample; the first covered colour wins there.
+  check(128, 128, 5, true);
   check(4096, 4096, 7, true);
+}
+
+TEST(ViewTail, OnePermutationUnlessASecondarySampleCrossesOrBreaksATie) {
+  // 66 nodes, distinct depths at sample zero. Include the last pair,
+  // straddling a lane batch, and a packed-colour tie-break at sample 2.
+  gRes.nodes.assign(66 * 8, 0);
+  for (uint i = 0; i < 66; ++i) {
+    groupWords[i] = 5 * i + 1;
+    tailKeys[5 * i] = i + 1;
+    for (uint s = 0; s < 4; ++s)
+      tailKeys[5 * i + s + 1] = asuint(1.f - float(i) / 128 + float(s) / 1024);
+  }
+  auto inversions = [] {
+    uint mask = 0;
+    for (uint lane = 0; lane < 32; ++lane) mask |= tailInversions(66, lane);
+    return mask;
+  };
+  EXPECT_EQ(inversions(), 0u);
+  tailKeys[5 * 65 + 4] = asuint(1.f);
+  EXPECT_EQ(inversions(), 8u);
+  tailKeys[5 * 32 + 3] = tailKeys[5 * 31 + 3];
+  EXPECT_EQ(inversions(), 8u);
+  gRes.nodes[8 * 32 + 6] = 1;
+  EXPECT_EQ(inversions(), 12u);
+  tailKeys[5 * 1 + 2] = asuint(1.f);
+  tailKeys[2] = asuint(.5f);
+  EXPECT_EQ(inversions(), 14u);
 }
 
 TEST(ViewTail, RawLengthsPickAClassBeforeMaskOrCoincidentKeyRemoval) {

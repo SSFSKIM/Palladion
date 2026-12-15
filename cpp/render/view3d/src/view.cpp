@@ -114,7 +114,10 @@ tail::Rates rates(bool apple) {
   constexpr U levels[] = {5, 7, 9, 12};
   for (U k = 0; k < 4; ++k) {
     const U n = levels[k];
-    result.group[k] = visit * (1u << n) * (2 + n * (n + 1) / 2);
+    // Budget two more reads per link for the inversion check even
+    // when every sample crosses and requires its own full sort.
+    const U proof = k < 3 ? 2 : 0;
+    result.group[k] = visit * (1u << n) * (2 + proof + n * (n + 1) / 2);
   }
   return result;
 }
