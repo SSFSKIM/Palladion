@@ -14,6 +14,7 @@ tools/env python3 -B -m pytest -q perf/c11
 b() { tools/env python3 perf/c11/bench.py "$@"; }
 b baseline
 b pressure "$GATE_RUN" --host mac
+b transfer "$FORECAST_GATE" "$CAPACITY_GATE"
 b slice "$N1_ROWS" w_math 8 --arms new merged
 b verify-file "$ENCODE_OUTPUT"
 ```
@@ -28,6 +29,9 @@ b verify-file "$ENCODE_OUTPUT"
   indicate dependence on a burst. The windows overlap. They are not
   independent observations or an estimate of speed. The 4K capacity
   experiment compares IDs and counts, not full color.
+- `transfer` joins [the two Metal pressure records](resolution.md) at the
+  same position and shutter step. It is deliberately limited to two reviewed
+  pins. The matched raw counts are available without either host.
 - `slice` inspects older N1 cost records named by seed, head, workload
   and steps. Supply the actual producer labels, never guess the control.
   Use `--seeds 6` only to read the original deep test. This diagnostic

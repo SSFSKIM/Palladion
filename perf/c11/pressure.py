@@ -55,7 +55,7 @@ def _phase(first, n, frames, totals):
     return dict(first=first, positions=n, pools=pools, comparisons=comparisons)
 
 
-def pressure(root, host):
+def _read(root, host):
     summary = json.loads((root / "summary.json").read_text())
     cases = {"n4-view3d-forecast": (320, 180, [(217, 100), (117, 100)]),
              "n4-view3d-capacity": (3840, 2160, [(195, 16)])}
@@ -66,7 +66,8 @@ def pressure(root, host):
     job = node["job"]
     w, h, phases = cases[job]
     frames, totals = defaultdict(dict), {}
-    for line in (root / host / job / "log.txt").read_text().splitlines():
+    log = _unsplice((root / host / job / "log.txt").read_text())
+    for line in log.splitlines():
         if not line.startswith(("forecast frame=", "forecast final ")):
             continue
         row = _fields(line)
@@ -82,6 +83,68 @@ def pressure(root, host):
     if (set(frames) != {i for f, count in phases for i in range(f, f+count)}
             or set(totals) != {(f, arm) for f, _ in phases for arm in ARMS}):
         raise ValueError("unexpected or incomplete gate range")
-    return dict(provenance="mechanism counts only", job=job, commit=summary["commit"], host=host,
+    reports = accepted(log, frames)
+    return reports, log, dict(provenance="mechanism counts only", job=job, commit=summary["commit"], host=host,
                 extent=[w, h], execution="serial, lag four", independent_scenes=1,
                 phases=[_phase(first, count, frames, totals) for first, count in phases])
+
+
+def _unsplice(log):
+    # Stderr can interrupt a buffered stdout write even between two digits.
+    return re.sub(r"\[gpu\]\[metal\] delivery: \d+ delivered in the last [0-9.]+ s, "
+                  r"through serial \d+; \d+ outstanding\n", "", log)
+
+
+def accepted(log, frames):
+    result = {}
+    for line in _unsplice(log).splitlines():
+        if not line.startswith("accepted frame="):
+            continue
+        frame, raw = line.removeprefix("accepted frame=").split(" steps=")
+        key = int(frame)
+        if key not in frames or key in result:
+            raise ValueError("unexpected or duplicate accepted position")
+        steps = [tuple(map(int, step.removesuffix(",").split(","))) for step in raw.removesuffix(";").split(";")]
+        if len(steps) != 8 or any(len(step) != len(POOLS) or min(step) < 0 for step in steps):
+            raise ValueError("invalid per-step demand")
+        if tuple(map(max, zip(*steps))) != frames[key][0, 0]["pools"]:
+            raise ValueError("accepted demand disagrees with summary")
+        result[key] = steps
+    if result.keys() != frames.keys():
+        raise ValueError("missing accepted demand")
+    return result
+
+
+def pressure(root, host):
+    return _read(root, host)[2]
+
+
+def transfer_counts(small, large):
+    if not large or not large.keys() <= small.keys():
+        raise ValueError("missing lower-resolution counterpart")
+    pairs = [pair for frame in sorted(large) for pair in zip(small[frame], large[frame], strict=True)]
+    pools = {}
+    for k, name in enumerate(POOLS):
+        x, y = zip(*((a[k], b[k]) for a, b in pairs))
+        pools[name] = dict(total_320=sum(x), total_4k=sum(y), peak_320=max(x), peak_4k=max(y),
+                           ratio_of_totals=sum(y)/sum(x) if sum(x) else None,
+                           ratio_to_area_scaling=sum(y)/(144*sum(x)) if sum(x) else None,
+                           only_320=sum(i > 0 and not j for i, j in zip(x, y)),
+                           only_4k=sum(j > 0 and not i for i, j in zip(x, y)))
+    return dict(positions=len(large), paired_views=len(pairs), pools=pools)
+
+
+def transfer(forecast, capacity):
+    """These two pins share producer and generator trees; the test harness and readbacks differ."""
+    small, lo, a = _read(forecast, "mac")
+    large, hi, b = _read(capacity, "mac")
+    if (a["commit"] != "f83064e499f8eb903c4159bad65cf2a4564c45e5" or
+            b["commit"] != "12fd49f40f72fdfa91a7b669b0281cbef2a8282d" or
+            a["extent"] != [320, 180] or b["extent"] != [3840, 2160]):
+        raise ValueError("need the reviewed W-3d movers pins and extents")
+    device, = re.findall(r"^\[gpu-battery\] metal: device .+$", lo, flags=re.MULTILINE)
+    if [device] != re.findall(r"^\[gpu-battery\] metal: device .+$", hi, flags=re.MULTILINE):
+        raise ValueError("different device or driver")
+    return dict(provenance="selected W-3d pressure range, accepted demand only",
+                commits=[a["commit"], b["commit"]], device=device, first=min(large), last=max(large),
+                pixel_ratio=144, **transfer_counts(small, large))
