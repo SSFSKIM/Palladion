@@ -96,6 +96,19 @@ def test_no_leakage_missing_strata_or_duplicate_origin(changed):
         validity.freeze(*training(), spec)
 
 
+def test_equal_forecasts_use_control_even_after_sorted_json_round_trip():
+    from perf.c11 import validity
+    train, costs = training()
+    for row in costs:
+        row["wall_ns"] = 120
+    plan = validity.freeze(train, costs, target())
+    reordered = json.loads(json.dumps(plan, sort_keys=True))
+    assert evidence.digest(reordered) == evidence.digest(plan)
+    scored = validity.score(train, costs, reordered, measured(plan))
+    assert scored["decided"] == 0 and scored["regret_ns"] == 60
+    assert all(r["choice"] == "before" for r in scored["by_project"].values())
+
+
 def test_ties_are_not_wins_and_single_project_has_no_interval():
     from perf.c11 import validity
     spec = target()
