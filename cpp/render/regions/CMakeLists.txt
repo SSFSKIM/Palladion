@@ -26,6 +26,7 @@ pld_library(pld_motion_reference SOURCES tests/reference.cpp PUBLIC_DEPS pld_mot
 pld_test(pld_motion_reference_test SOURCES tests/reference_test.cpp DEPS pld_motion_reference)
 
 # Private CPU-only storage experiment, never part of a render.
+find_package(blake3 CONFIG REQUIRED)
 add_executable(pld-picture-history EXCLUDE_FROM_ALL tests/picture_history.cpp)
-target_link_libraries(pld-picture-history PRIVATE pld_perf_pdl)
+target_link_libraries(pld-picture-history PRIVATE pld_perf_pdl BLAKE3::blake3)
 target_compile_options(pld-picture-history PRIVATE -Wall -Wextra)
