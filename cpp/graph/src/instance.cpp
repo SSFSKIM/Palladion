@@ -162,6 +162,13 @@ struct Pending {
   std::vector<std::uint8_t> whole;
 };
 
+/// #343: until Vulkan widens transfer-only sources, reuse introduces no write after a copy read (the copy need not be
+/// the last of several independent readers), so it keeps a slot so read to itself. A recycled group's check declines
+/// such a slot by the same predicate, before the order or the retention changes.
+bool copy_isolated(gpu::DeviceClass cls, const gpu::UseDecl& use) {
+  return cls == gpu::DeviceClass::VulkanCore && (use.stages & gpu::kStageCopy) && use.access != gpu::Access::Write;
+}
+
 /// The proof that a Write the time rule cut into chunks (CutAxis) is one whole Write: its chunks (each pass's Chunk, in
 /// the order they were emitted) cover the cut axis's `extent` exactly, each after the one before. Reuse's cut-Write arm
 /// and a recycled product's first Write both rest on it.
@@ -241,10 +248,8 @@ void reuse_scratch(Unit& u, gpu::DeviceClass cls, const std::vector<std::uint8_t
       if (cut_group[i] == kNone || (group[s] != kNone && group[s] != cut_group[i])) isolated[s] = true;
       group[s] = cut_group[i];
     }
-    // #343: until Vulkan widens transfer-only sources, do not introduce a write
-    // after a copy read. The copy need not be the last of several independent readers.
-    if (cls == gpu::DeviceClass::VulkanCore && (use.stages & gpu::kStageCopy) && use.access != gpu::Access::Write)
-      isolated[s] = true;
+    if (copy_isolated(cls, use)) isolated[s] = true;  // #343
+
   }
   for (Id s = 0; s < g.slots.size(); ++s) {
     if (isolated[s] || group[s] == kNone) continue;
@@ -2049,7 +2054,10 @@ class Build {
                                    std::to_string(a.sites[pd.uses[j].slot].component) + ", ";
           const std::uint32_t wo = work_of_pass[i];
           const gpu::Access acc = pd.uses[j].access;
-          if (wo == gr.producers[k]) {
+          if (copy_isolated(cls_, pd.uses[j])) {
+            gr.declined.push_back(what + "read by a copy, by " + pd.label + ", on vulkan_core, where reuse keeps a copy's "
+                                  "source to itself (#343)");
+          } else if (wo == gr.producers[k]) {
             if (!seen.insert(pd.uses[j].slot).second) continue;
             const UsePart& part = pd.parts[j];
             if (acc != gpu::Access::Write || part.parts || part.rows || !pd.whole[j]) {
@@ -2610,6 +2618,19 @@ class Build {
     std::vector<std::uint32_t> slot_of;
     std::vector<std::uint8_t> cut_slot;
     if (ctx_.reuse_scratch) reuse_scratch(u, cls_, declared, cut_group, whole, &slot_of, &cut_slot);
+    // Every product of a recycled group shares its group's storage, component by component: reuse and the recycling
+    // check agree. A disagreement is refused as a defect, never reported recycled over separate storage.
+    {
+      std::map<std::pair<std::size_t, std::uint32_t>, std::uint32_t> shared;  // (group, component) -> physical slot
+      for (const auto& [slot, at] : member) {
+        const std::uint32_t physical = slot < slot_of.size() ? slot_of[slot] : slot;
+        const auto [it, fresh] = shared.emplace(std::pair{at.first, a.sites[slot].component}, physical);
+        if (!fresh && it->second != physical)
+          return refuse(Refusal::Kind::Defect, a.sites[slot].node,
+                        "recycle: " + who(a.sites[slot].node) + "'s component " + std::to_string(a.sites[slot].component) +
+                            " was checked recyclable and reuse gave it storage of its own");
+      }
+    }
     if (ctx_.lifetime_fill && !slot_of.empty()) fill_lifetimes(u, slot_of, first_use, ctx_.lifetime_fill);
     // The slots that hold no header: a declared one; and a cut whole Write's that reuse shares with another lifetime,
     // whose later chunks' ReadWrite uses would otherwise let a callback bump what the uncut Write never could.

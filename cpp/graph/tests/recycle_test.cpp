@@ -46,6 +46,7 @@ struct Options {
   bool accumulate = false;   // engine.composite is rv.fold.acc
   std::uint64_t fold_ps = 100'000;   // a fold pass's estimate per texel
   bool reverse = false;      // rv.fold's step k reads element steps-1-k (a reader no recycled order can serve)
+  bool copy_read = false;    // rv.view copies its product's first component out (a copy source, kept apart on vulkan_core)
 };
 
 /// The reason a group declines with when L4's sort stalls on the recycling rule (instance.cpp's backstop): never seen
@@ -72,7 +73,7 @@ void register_world(Registry& r, const Options& o) {
   {
     Implementation i = impl("engine.view3d", "rv.view", "", {kY10, kIds, {}}, [o](std::span<const NodeShape> s, const PlanContext&) {
       Fragment f;
-      f.slots = {bytes("scratch"), bytes("report", gpu::Memory::Readback)};
+      f.slots = {bytes("scratch"), bytes("report", gpu::Memory::Readback), bytes("capture", gpu::Memory::Readback)};
       std::vector<UseTemplate> render{use(SlotRef::own(0), W, kC), use(SlotRef::output(), W, kC)};
       if (s[0].ids) render.push_back(use(SlotRef::output(Port::Ids), W, kC));
       PassTemplate p0 = pass("render", gpu::PassKind::Compute, std::move(render));
@@ -83,6 +84,9 @@ void register_world(Registry& r, const Options& o) {
       PassTemplate p1 = pass("resolve", gpu::PassKind::Compute, std::move(resolve));
       p1.cost = Cost{1'000'000, 0, {}};
       f.passes = {std::move(p0), std::move(p1)};
+      if (o.copy_read)  // an opening pick's capture: a copy out of the product, so its first component is a copy source
+        f.passes.push_back(pass("capture", gpu::PassKind::Copy,
+                                {use(SlotRef::output(Port::Main, 0), R, gpu::kStageCopy), use(SlotRef::own(2), W, gpu::kStageCopy)}));
       if (o.judged) f.judged = {{"store", {1}}};
       f.capacities = {"store"};
       f.recyclable = o.declare;
@@ -94,7 +98,7 @@ void register_world(Registry& r, const Options& o) {
     };
     i.exec.sizes = [](const SizeContext& c) {
       Sizes s;
-      s.slots = {pixels_of(c) * 4, 16};
+      s.slots = {pixels_of(c) * 4, 16, 16};
       s.counts = {{"pixels", pixels_of(c), std::nullopt}};
       return s;
     };
@@ -1207,6 +1211,45 @@ TEST(RecycleDeclined, AReverseReaderDeclinesByALegalityReasonNotAStall) {
       ASSERT_FALSE(a.result.empty());
       EXPECT_TRUE(a.result == b.result);
     }
+}
+
+// A view read at the copy stage is a copy's source, which reuse keeps to itself on vulkan_core (#343): the group
+// declines by name there, before its order or retention changes, with the staged bytes. On apple_tile it is recycled.
+TEST(RecycleDeclined, ACopySourceOnVulkanDeclinesByNameBeforeAnythingChanges) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    SCOPED_TRACE(gpu::className(cls));
+    Options o, so;
+    o.copy_read = so.copy_read = true;
+    o.judged = so.judged = true;
+    so.declare = false;
+    RWorld w(cls, o), sw(cls, so);
+    const std::vector<std::pair<std::string, std::uint64_t>> tuning{{"lists_per_frame", 2}, {"stream_steps", 1}};
+    const auto m = make(w, Shape{}, tuning), staged = make(sw, Shape{}, tuning);
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    ASSERT_TRUE(staged->in.instance) << staged->in.error;
+    const Unit& u = frame_unit(*m->in.instance);
+    const Unit& su = frame_unit(*staged->in.instance);
+    const Plan& p = *m->planned.plan;
+    if (cls == DeviceClass::AppleTile) {
+      EXPECT_EQ(u.recycling.views, 8u) << u.recycling.declined;
+      EXPECT_EQ(view_slots(u, p).size(), 5u);
+      continue;
+    }
+    EXPECT_EQ(u.recycling.views, 0u);
+    EXPECT_NE(u.recycling.declined.find("read by a copy"), std::string::npos) << u.recycling.declined;
+    EXPECT_EQ(u.recycling.declined.find(kStall), std::string::npos);
+    EXPECT_EQ(view_slots(u, p).size(), 40u);
+    // Nothing changed: the staged order, slots and retention, the same reservation.
+    EXPECT_EQ(u.labels.passes, su.labels.passes);
+    ASSERT_EQ(u.graph.slots.size(), su.graph.slots.size());
+    for (std::size_t s = 0; s < u.graph.slots.size(); ++s) EXPECT_EQ(u.graph.slots[s].kept, su.graph.slots[s].kept) << s;
+    EXPECT_EQ(u.reservation.total(), su.reservation.total());
+    Model a, b;
+    a.execute(*m->in.instance, std::uint32_t(m->in.instance->units.size() - 1));
+    b.execute(*staged->in.instance, std::uint32_t(staged->in.instance->units.size() - 1));
+    ASSERT_FALSE(a.result.empty());
+    EXPECT_TRUE(a.result == b.result);
+  }
 }
 
 // Today's stand-in view writes its y10.v1 a band at a time (a Write of part 0 of 1 per band, never a whole Write): declared
