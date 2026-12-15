@@ -4,7 +4,10 @@
 
 namespace palladion::gpu::battery {
 
-bool deviceDetects(const ArmCounts& a) { return a.earlierList ? a.pair + a.seeds + a.constructed > 0 : a.seeds > 0; }
+bool deviceDetects(const ArmCounts& a) {
+    if (!a.trials) return false;
+    return a.earlierList ? a.pair + a.seeds + a.constructed > 0 : a.seeds > 0;
+}
 
 const char* armWitness(const ArmCounts& a) { return a.earlierList ? kEarlierListWitness : kInListWitness; }
 
@@ -15,7 +18,9 @@ Carrier carrier(const ArmCounts& a, bool witnessStood) {
 std::string armLine(const ArmCounts& a, Carrier c, const std::string& executor, const std::string& adapter,
                     const std::string& driver) {
     char counts[160];
-    if (a.earlierList)
+    if (!a.trials)
+        std::snprintf(counts, sizeof counts, "pair -, seeds -, constructed -, fresh -");
+    else if (a.earlierList)
         std::snprintf(counts, sizeof counts, "pair %u of %u, seeds %u of %u, constructed %u of %u, fresh %u of %u",
                       a.pair, a.runs, a.seeds, a.n, a.constructed, a.k, a.fresh, a.n);
     else

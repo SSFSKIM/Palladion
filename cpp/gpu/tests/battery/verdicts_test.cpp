@@ -38,6 +38,19 @@ TEST(MutationArm, TheWitnessCarriesOnlyWhereItRanAndPassed) {
     EXPECT_EQ(carrier(earlierList(0, 0, 1, 0), false), Carrier::Device);
 }
 
+// An executor whose manifest excludes the earlier-list workload (leadingBarrier) runs no device trials: the arm goes
+// through the checked witness, and every count prints "-" (ruled 2026-12-15).
+TEST(MutationArm, AnArmWithNoDeviceTrialsPrintsNoCounts) {
+    ArmCounts a;
+    a.earlierList = true, a.trials = false;
+    EXPECT_FALSE(deviceDetects(a));
+    EXPECT_EQ(carrier(a, true), Carrier::Witness);
+    EXPECT_EQ(carrier(a, false), Carrier::None);
+    EXPECT_EQ(armLine(a, Carrier::Witness, "lavapipe", "llvmpipe (LLVM 17.0.6, 256 bits)", "23.2.1"),
+              "[gpu-battery] mutation-arm earlier-list: carried by witness; pair -, seeds -, constructed -, fresh -; "
+              "lavapipe (llvmpipe (LLVM 17.0.6, 256 bits), driver 23.2.1)");
+}
+
 TEST(MutationArm, EachArmIsDetectedByItsOwnMeasure) {
     // In-list: a fixed seed of the generator, the pair alone not.
     EXPECT_TRUE(deviceDetects(inList(0, 1)));

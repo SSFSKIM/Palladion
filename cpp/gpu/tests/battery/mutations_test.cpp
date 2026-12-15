@@ -324,6 +324,30 @@ bool witnessStands(Mutation m, std::string& why) {
     return why.empty();
 }
 
+// Who carries the arm (verdicts.h, carrier), its fixed line and its properties: the device where it detected the arm;
+// else the witness, run here first and passed; else nothing, and the case fails by name with no fixed line.
+void carry(Mutation m, const ArmCounts& arm, const std::string& adapter, const std::string& driver) {
+    std::string why;
+    const bool device = deviceDetects(arm);
+    const Carrier c = carrier(arm, !device && witnessStands(m, why));
+    if (c == Carrier::None) {
+        ADD_FAILURE() << "mutation " << mutationName(m) << " was detected on the device by no pair of its measure, "
+                      << "and its witness " << armWitness(arm) << " did not pass when run here:\n" << why;
+        ::testing::Test::RecordProperty(std::string(mutationName(m)) + "_carried_by", "none");
+        return;
+    }
+    std::printf("%s\n", armLine(arm, c, testkit::executor(), adapter, driver).c_str());
+    if (c == Carrier::Witness)
+        std::printf("[gpu-battery] %s, mutation %s: not detected on the device by the arm's measure; the symbolic "
+                    "checker's witness %s, run here, passed and carries it\n",
+                    testkit::executor().c_str(), mutationName(m), armWitness(arm));
+    std::fflush(stdout);
+    ::testing::Test::RecordProperty(std::string(mutationName(m)) + "_carried_by",
+                                    c == Carrier::Device ? "device" : "witness");
+    if (c == Carrier::Witness)
+        ::testing::Test::RecordProperty(std::string(mutationName(m)) + "_witness", armWitness(arm));
+}
+
 // Each mutation: the writer-reader pair, against its unmutated baseline (every run right and full-size first), then
 // the generator's fixed seeds against Oracle, the seeds that differ named. The looser form, one rule on every device
 // (the plan's L40S row, ruled 2026-12-15): each arm passes where the device detects it, by the arm's own measure
@@ -348,8 +372,12 @@ TEST(Mutations, InListAndEarlierListShow) {
     }
     for (const auto& [m, twoLists] : {std::pair{Mutation::InList, false}, std::pair{Mutation::EarlierList, true}}) {
         if (twoLists && !oneList.empty()) {
-            std::printf("[gpu-battery] %s, mutation %s: skipped (the manifest's exclusion leadingBarrier: %s)\n",
+            // The device workload stays excluded; the arm goes through the checked witness alone, its counts "-".
+            std::printf("[gpu-battery] %s, mutation %s: no device trials (the manifest's exclusion leadingBarrier: %s)\n",
                         testkit::executor().c_str(), mutationName(m), oneList.c_str());
+            ArmCounts arm;
+            arm.earlierList = true, arm.trials = false;
+            carry(m, arm, adapter, driver);
             continue;
         }
         Captures baseline;
@@ -420,23 +448,7 @@ TEST(Mutations, InListAndEarlierListShow) {
             RecordProperty("EarlierList_seeds_differ_fresh", int(fresh));
             arm.constructed = constructed, arm.k = kConstructedRuns, arm.fresh = fresh;
         }
-        std::string why;
-        const bool device = deviceDetects(arm);
-        const Carrier c = carrier(arm, !device && witnessStands(m, why));
-        if (c == Carrier::None) {
-            ADD_FAILURE() << "mutation " << mutationName(m) << " was detected on the device by no pair of its measure, "
-                          << "and its witness " << armWitness(arm) << " did not pass when run here:\n" << why;
-            RecordProperty(std::string(mutationName(m)) + "_carried_by", "none");
-            continue;
-        }
-        std::printf("%s\n", armLine(arm, c, testkit::executor(), adapter, driver).c_str());
-        if (c == Carrier::Witness)
-            std::printf("[gpu-battery] %s, mutation %s: not detected on the device by the arm's measure; the symbolic "
-                        "checker's witness %s, run here, passed and carries it\n",
-                        testkit::executor().c_str(), mutationName(m), armWitness(arm));
-        std::fflush(stdout);
-        RecordProperty(std::string(mutationName(m)) + "_carried_by", c == Carrier::Device ? "device" : "witness");
-        if (c == Carrier::Witness) RecordProperty(std::string(mutationName(m)) + "_witness", armWitness(arm));
+        carry(m, arm, adapter, driver);
     }
 }
 
