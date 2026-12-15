@@ -667,8 +667,8 @@ TEST_F(Check, WarmCostPerStructure) {
 // flags pass's seam words read) is modelled as d * fixed + k * unit + w * coefficient.
 //   fit:   least squares over the medians of both sweeps, raised until it is at or above every median of every point in
 //          either sweep, then by 10% (the headroom): the row printed, with per point, sweep and pass the largest median
-//          over its fitted and envelope values and the largest single sample over the envelope. The envelope is the
-//          figure a Calibrated row takes; the row's comment in cost.cpp names this job, its sitting and the headroom.
+//          over its fitted and envelope values and the largest single sample over the envelope. Diagnostic only: the
+//          rows come from tools/expr_refit.py over the raw record (sweep_raw lines), which charges N3's form.
 //   judge: N3's ruled judged form, until N3's shared judgement lands (it then replaces this): medians judge, single
 //          samples print; it fails when a Calibrated row's median is over its estimate (PassSite::estimate_ps), or, on a
 //          class that holds the bound, any median is over the bound in force.
@@ -1135,16 +1135,14 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
                       points[pi].name.c_str(), sweep, int(p), med / 1000, fit_v / 1000, env_v / 1000, sample_over);
         }
     }
-    // Calibratable only from eligible timings; a loop term priced at zero (operations, the seam scan) leaves its pass
-    // Provisional (the evaluate pass for operations, flags for the scan).
-    const char* evaluate_row = !eligible ? "not calibratable" : row.operation_ps == 0 ? "Provisional" : "Calibrated";
-    const char* flags_row = !eligible ? "not calibratable" : row.scan_ps == 0 ? "Provisional" : "Calibrated";
-    const char* fixup_row = !eligible ? "not calibratable" : "Calibrated";
-    std::printf("{\"row\": \"%s %s\", \"eligible\": %s, \"provenance\": [\"%s\", \"%s\", \"%s\"], "
+    // Diagnostic only: this fit has no depth term (kDepth) and is not N3's charged form. The rows come from
+    // tools/expr_refit.py over the raw record above; nothing printed here is a calibration.
+    std::printf("{\"row\": \"%s %s\", \"eligible\": %s, \"provenance\": \"diagnostic (rows come from "
+                "tools/expr_refit.py)\", "
                 "\"dispatch_ps\": [%llu, %llu, %llu], \"group_ps\": [%llu, %llu, %llu], "
                 "\"operation_ps\": %llu, \"scan_ps\": %llu, \"headroom\": %.2f, \"largest_median_over_envelope\": %.3f, "
                 "\"largest_sample_over_envelope\": %.3f}\n",
-                gpu::className(cls), name(ev), eligible ? "true" : "false", evaluate_row, fixup_row, flags_row,
+                gpu::className(cls), name(ev), eligible ? "true" : "false",
                 (unsigned long long)row.dispatch_ps[0],
                 (unsigned long long)row.dispatch_ps[1], (unsigned long long)row.dispatch_ps[2],
                 (unsigned long long)row.group_ps[0], (unsigned long long)row.group_ps[1],
