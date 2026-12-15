@@ -365,6 +365,71 @@ def test_an_os_urandom_captured_before_the_call_reads_the_system():
     assert _drawn(lambda: captured(8)) != _drawn(lambda: captured(8))
 
 
+# -- a Do whose callable has no name: keyed the same in every process ------------------------------------
+
+_NAMELESS = '''
+import functools, json, sys
+sys.path.insert(0, sys.argv[1])
+import numpy as np
+from palladion.animation import bake
+from palladion.animation.do import Do
+from palladion.animation.tests.test_bake import dot, scene
+from palladion.theme import constants as C
+from palladion.timeline import Sequential, Wait
+
+got = {"partial": [], "instance": []}
+
+def jitter(into):
+    got[into].append(np.random.default_rng().random())
+
+class Jitter:
+    def __call__(self):
+        jitter("instance")
+
+d = dot("d")
+d.add_updater(lambda m, dt: m.shift(C.RIGHT * dt))
+s = scene(d, timeline=Sequential(Wait(0.1), Do(functools.partial(functools.partial(jitter), "partial")),
+                                 Wait(0.1), Do(Jitter()), Wait(0.1)))
+with bake.forced(s):
+    bake.record(s)
+print(json.dumps(got))
+'''
+
+
+def test_a_partial_and_a_callable_instance_do_draw_the_same_in_two_fresh_processes(pld_ir, tmp_path):
+    """A Do's place names its callable by qualified name (a partial's innermost function's, an
+    instance's class's), never by its repr, whose address differs from process to process."""
+    from pathlib import Path
+
+    script = tmp_path / "nameless.py"
+    script.write_text(_NAMELESS)
+    root = str(Path(__file__).resolve().parents[3])
+    env = {**os.environ, "PALLADION_PLD_IR": pld_ir}
+    runs = []
+    for _ in range(2):
+        out = subprocess.run([sys.executable, str(script), root], capture_output=True, text=True, env=env,
+                             timeout=300)
+        assert out.returncode == 0, out.stderr[-2000:]
+        runs.append(json.loads(out.stdout.strip().splitlines()[-1]))
+    assert len(runs[0]["partial"]) == 1 and len(runs[0]["instance"]) == 1
+    assert runs[0] == runs[1]
+
+
+def test_a_dos_callable_is_named_without_its_address():
+    import functools
+
+    class Jitter:
+        def __call__(self):
+            pass
+
+    def f(x):
+        pass
+
+    assert bake._callable_name(functools.partial(functools.partial(f), 1)) == f.__qualname__
+    assert bake._callable_name(Jitter()) == Jitter.__qualname__
+    assert "0x" not in bake._callable_name(Jitter()) + bake._callable_name(functools.partial(print))
+
+
 # -- concurrency: two threads, each with a call open under its own key -----------------------------------
 
 _THREADS = '''

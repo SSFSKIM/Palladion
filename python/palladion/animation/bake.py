@@ -812,7 +812,7 @@ class Builder:
         timeline). `place` (the loop's: its callable's name and its place among the Dos with
         that name) and `at` (the loop's: "", the place naming the Do; by default `frame`) key
         its entropy stream, as a step's."""
-        key = self._key(frame, place if place is not None else ("do", item._text()), frame if at is None else at)
+        key = self._key(frame, place if place is not None else ("do", _callable_name(item.fn)), frame if at is None else at)
         with _context(self.source, item._text, None, self.watch or _Watch(()), self.carried, key=key) as call:
             _CALL.base = sys._getframe()
             try:
@@ -1880,13 +1880,27 @@ def _run_places(p: _Plan) -> dict:
     return out
 
 
+def _callable_name(fn) -> str:
+    """A Do's callable's qualified name, the same in every process: a partial's innermost
+    function's, else its own, else its class's (a callable instance). Never its repr, which
+    holds the object's address."""
+    import functools
+
+    while isinstance(fn, functools.partial):
+        fn = fn.func
+    name = getattr(fn, "__qualname__", None)
+    if isinstance(name, str):
+        return name
+    return type(fn).__qualname__
+
+
 def _do_places(p: _Plan) -> dict:
     """`id(do)` -> its place in the entropy stream's key: `("do", its callable's qualified
     name, its position among the plan's Dos with that name)`. Not its place on the timeline,
     which a play or a wait inserted before it moves; lambdas share one name."""
     out, seen = {}, {}
     for d in p.dos:
-        name = getattr(d.fn, "__qualname__", None) or d._text()
+        name = _callable_name(d.fn)
         n = seen.get(name, 0)
         seen[name] = n + 1
         out[id(d)] = ("do", name, n)
