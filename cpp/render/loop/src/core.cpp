@@ -29,9 +29,16 @@ const char* name(Mutation m) {
     case Mutation::PrepareBeforeProducer: return "prepare-before-producer";
     case Mutation::IgnoreRetry: return "ignore-retry";
     case Mutation::WinnerWaitsOnParked: return "winner-waits-on-parked";
+    case Mutation::MasterAdmitUnderEdit: return "master-admit-under-edit";
+    case Mutation::MasterSubmitUnderEdit: return "master-submit-under-edit";
+    case Mutation::NoEditDependency: return "no-edit-dependency";
+    case Mutation::NoReclaim: return "no-reclaim";
+    case Mutation::RetryRoundsHeld: return "retry-rounds-held";
   }
   return "?";
 }
+
+const char* name(EditDependency d) { return d == EditDependency::Takeover ? "takeover" : "inherit"; }
 
 const char* name(Failure f) {
   switch (f) {
@@ -136,6 +143,7 @@ const char* name(Effect::Kind k) {
     case Effect::Kind::Flush: return "flush";
     case Effect::Kind::RetireRange: return "retire-range";
     case Effect::Kind::ReturnSurface: return "return-surface";
+    case Effect::Kind::Reclaim: return "reclaim";
     case Effect::Kind::Describe: return "describe";
     case Effect::Kind::Instantiate: return "instantiate";
     case Effect::Kind::Retry: return "retry";
@@ -180,6 +188,7 @@ const char* name(Event::Kind k) {
     case Event::Kind::Flushed: return "flushed";
     case Event::Kind::Revoke: return "revoke";
     case Event::Kind::CancelAttempt: return "cancel-attempt";
+    case Event::Kind::Reclaimed: return "reclaimed";
   }
   return "?";
 }
@@ -192,8 +201,7 @@ bool Ledger::fits(Class c, std::uint64_t estimate) const {
   return backlog == 0 || backlog + estimate <= tq;
 }
 
-void Ledger::grant(Req r, Class c, std::uint64_t estimate, bool debt) {
-  const std::uint64_t charged = c == Class::Master ? estimate : 0;  // an edit's are counted apart, never refused
+void Ledger::grant(Req r, std::uint64_t charged, bool debt) {
   grants[r] = Grant{charged, 0, debt};
   backlog += charged;
 }
@@ -317,10 +325,15 @@ bool Core::revocableAttempt(const Attempt& a) const {
   if (a.death != Death::None) return false;
   if (a.commitReq) return false;  // its commit is out: only its own answer decides
   if (a.phase == Phase::Eligible) return true;
-  if (a.phase == Phase::Final || a.phase >= Phase::Committing || !a.serials.empty()) return false;
+  if (a.phase == Phase::Final || a.phase >= Phase::Committing) return false;
+  // Its submitted work drains first. A retry round whose earlier rounds are final holds only what it took before its
+  // own first submit (the holdings table: an admitted frame and unsubmitted recordings are revocable, only what a
+  // submitted recording uses drains), so it is revocable like a first round.
+  if (!a.outstanding.empty()) return false;
+  if (config_.mutation == Mutation::RetryRoundsHeld && !a.serials.empty()) return false;
   // A submit step between its grant and its submit is still revocable: what it submits then drains (S4).
-  for (const Round& r : a.rounds)
-    for (const Unit& u : r.units)
+  if (!a.rounds.empty())
+    for (const Unit& u : a.rounds.back().units)
       if (u.submitted) return false;
   if (config_.mutation == Mutation::NonWinnerWaitsHolding) return false;
   return true;
@@ -375,7 +388,7 @@ std::vector<AttemptId> Core::priority() const {
   for (const auto& [id, a] : attempts_) {
     if (a.death != Death::None) continue;
     const Stream& st = streams_[a.stream];
-    v.emplace_back(id == w ? 0 : 1, a.cls, a.pos - st.head, jobs_.at(a.job).order, id);
+    v.emplace_back(id == w ? 0 : 1, effClass(a), a.pos - st.head, jobs_.at(a.job).order, id);
   }
   std::sort(v.begin(), v.end());
   std::vector<AttemptId> out;
@@ -495,18 +508,10 @@ void Core::kill(Attempt& a, Death d) {
   guard(a, true);
   abandonClaims(a);
   if (a.phase == Phase::Draining) {
-    for (Round& r : a.rounds)
-      for (std::uint32_t i = 0; i < r.units.size(); ++i) {
-        Unit& u = r.units[i];
-        if (u.recorded && !u.submitting && !u.submitted && !u.dropped) {
-          u.dropped = true;
-          Effect e;
-          e.kind = Effect::Kind::Drop;
-          e.att = a.id;
-          e.unit = i;
-          e.round = std::uint32_t(&r - a.rounds.data());
-          emit(e);
-        }
+    for (std::uint32_t ri = 0; ri < a.rounds.size(); ++ri)
+      for (std::uint32_t i = 0; i < a.rounds[ri].units.size(); ++i) {
+        Unit& u = a.rounds[ri].units[i];
+        if (u.recorded && !u.submitting && !u.submitted && !u.dropped) dropUnit(a, ri, i);
       }
   }
   releaseFrames(a);
@@ -545,6 +550,21 @@ void Core::kill(Attempt& a, Death d) {
   a.pinned.clear();
   if (d == Death::Revoked) ++counters_.revocations;
   maybeGone(a);
+}
+
+// A recording made and never submitted is dropped (Dropped, nothing counted): its recording is the rework the record
+// counts (the edit dependency's forms are chosen on it).
+void Core::dropUnit(Attempt& a, std::uint32_t round, std::uint32_t unit) {
+  Unit& u = a.rounds[round].units[unit];
+  u.dropped = true;
+  ++counters_.droppedUnits;
+  counters_.droppedEstimate += u.spec.estimate;
+  Effect e;
+  e.kind = Effect::Kind::Drop;
+  e.att = a.id;
+  e.unit = unit;
+  e.round = round;
+  emit(e);
 }
 
 // A dead attempt's surface goes back once nothing can still write it: no submit of it in flight, no serial of it
@@ -659,7 +679,7 @@ bool Core::winnerCover(Attempt& w, std::uint64_t need) {
     }
     if (revocableAttempt(a)) {
       const Stream& st = streams_[a.stream];
-      victims.emplace_back(a.cls, std::uint32_t(~0u - (a.pos - st.head)), ~jobs_.at(a.job).order, id);
+      victims.emplace_back(effClass(a), std::uint32_t(~0u - (a.pos - st.head)), ~jobs_.at(a.job).order, id);
     } else {
       draining += 0;  // partly submitted: its frames return with its submitted work
       draining += b;
@@ -690,6 +710,15 @@ bool Core::winnerCover(Attempt& w, std::uint64_t need) {
 void Core::step(const Event& e, std::vector<Effect>& out) {
   out_ = &out;
   ++processed_;
+  // Events after which the frame pool may hold idle memory a reclaim could free, or a refusal is fresh.
+  switch (e.kind) {
+    case Event::Kind::Admitted:
+    case Event::Kind::GrowAnswer:
+    case Event::Kind::Released:
+    case Event::Kind::SerialFinal:
+    case Event::Kind::RecordingDone: reclaimDue_ = true; break;
+    default: break;
+  }
   if (config_.log) {
     LogLine l{processed_, e.ns, e.kind, e.job, e.stream, e.pos, e.att, e.req};
     if (const Attempt* a = attempt(e.att)) {
@@ -728,6 +757,7 @@ void Core::step(const Event& e, std::vector<Effect>& out) {
     case Event::Kind::Flushed: onFlushed(e); break;
     case Event::Kind::Revoke: onRevoke(e); break;
     case Event::Kind::CancelAttempt: onCancelAttempt(e); break;
+    case Event::Kind::Reclaimed: onReclaimed(e); break;
   }
   pump();
   collect();
@@ -944,6 +974,46 @@ void Core::onAdmitted(const Event& e) {
       if (heldBy(*a) > 0) unwindCold(*a);
     }
   }
+  // A "wait" at the frame pool's bound, with only idle chunks of other sizes, is answered by the reclaim step: never
+  // asserted on (the plan's entry item). Without the layer's reclaim thread, the core asks for it.
+  maybeReclaim();
+}
+
+// Nothing of the device is in flight: no submission not yet final, none being made, no flush out.
+bool Core::inFlight() const {
+  if (flushOut_) return true;
+  for (const auto& [s, sub] : submissions_)
+    if (!sub.final) return true;
+  for (const auto& [id, a] : attempts_)
+    for (const Round& r : a.rounds)
+      for (const Unit& u : r.units)
+        if (u.submitting) return true;
+  return false;
+}
+
+// Device::reclaim(), which an owner whose device has no reclaim thread calls when an admission says "wait" and none of
+// its frames is in flight (gpu.h, Budget "Release"). While a frame is in flight its completion returns memory and
+// wakes the waiter, whose retry then asks again.
+void Core::maybeReclaim() {
+  if (config_.reclaimThread || reclaimOut_ || !reclaimDue_ || config_.mutation == Mutation::NoReclaim) return;
+  if (inFlight()) return;
+  reclaimOut_ = true;
+  reclaimDue_ = false;  // asked again only after something could have made idle memory (or a fresh refusal)
+  ++counters_.reclaims;
+  Effect r;
+  r.kind = Effect::Kind::Reclaim;
+  r.req = next();
+  Pending p;
+  p.kind = Effect::Kind::Reclaim;
+  pending_[r.req] = p;
+  emit(r);
+}
+
+void Core::onReclaimed(const Event& e) {
+  if (pending_.erase(e.req) == 0) return;
+  reclaimOut_ = false;
+  // What it freed wakes the waiters (their room events). A wait still unanswered after a reclaim that freed nothing,
+  // with nothing in flight, is one the layer answers as it can: the waiter's retry asks again.
 }
 
 void Core::onRoom(const Event& e) {
@@ -1032,6 +1102,7 @@ void Core::onGrowAnswer(const Event& e) {
   u.wait = Unit::Wait::GrowDone;
   if (isWinner(*a)) {
     if (!winnerCover(*a, u.spec.bytes) && config_.mutation != Mutation::WinnerWaitsOnSelf) unwindCold(*a);
+    else maybeReclaim();
   } else {
     unwindCold(*a);  // only the winner waits to grow (S4)
   }
@@ -1108,15 +1179,7 @@ void Core::onRecorded(const Event& e) {
   }
   if (e.refusal == Refusal::None) u.recorded = true;
   if (a->death != Death::None) {
-    if (u.recorded && !u.dropped) {
-      u.dropped = true;
-      Effect d;
-      d.kind = Effect::Kind::Drop;
-      d.att = a->id;
-      d.unit = pd.unit;
-      d.round = pd.round;
-      emit(d);
-    }
+    if (u.recorded && !u.dropped) dropUnit(*a, pd.round, pd.unit);
     releaseFrames(*a);
     maybeGone(*a);
     return;
@@ -1173,16 +1236,8 @@ void Core::onSubmitted(const Event& e) {
     if (!e.serial) {
       if (u.grant) ledger_.refund(u.grant);  // unused: refunded
       u.grant = 0;
-      if (a->death != Death::None && u.recorded && !u.dropped) {
-        // Never submitted: its recording is dropped (nothing of it ran).
-        u.dropped = true;
-        Effect d;
-        d.kind = Effect::Kind::Drop;
-        d.att = a->id;
-        d.unit = en.unit;
-        d.round = en.round;
-        emit(d);
-      }
+      // Never submitted: its recording is dropped (nothing of it ran).
+      if (a->death != Death::None && u.recorded && !u.dropped) dropUnit(*a, en.round, en.unit);
       continue;
     }
     u.submitted = true;
@@ -1216,7 +1271,6 @@ void Core::onSubmitted(const Event& e) {
           failJob(jobs_.at(a->job), Failure::Incident, "a submission was refused: " + e.text);
         } else if (a->phase == Phase::Submitted) {
           a->phase = Phase::Recorded;
-          if (a->cls == Class::Edit) ++ledger_.editWaiting;
         }
       }
     }
@@ -2073,8 +2127,24 @@ bool Core::takeRanges(Attempt& a, bool winner) {
       case Range::State::Staged: {
         all = false;
         if (r.maker != a.id) break;
-        // The copy's commit is an irreversible master act: a grant, which becomes prepaid debt once queued (S6).
-        if (!ledger_.fits(a.cls, need.estimate)) {
+        // The copy's commit is an irreversible master act: a grant, which becomes prepaid debt once queued (S6). Its
+        // class is the highest among the live attempts whose positions need the range (priority follows dependency):
+        // an edit waiting on a master's copy never waits behind the gate the edit itself holds closed.
+        Class copyCls = effClass(a);
+        for (const auto& [oid, o] : attempts_) {
+          if (o.death != Death::None) continue;
+          for (const RangeNeed& n : streams_[o.stream].positions[o.pos].ranges)
+            if (n.id == need.id) copyCls = std::min(copyCls, effClass(o));
+        }
+        // The backlog carries the copy when master work reads it (the work it runs ahead of an edit is master work).
+        bool masterCharge = a.cls == Class::Master;
+        for (const Stream& st : streams_)
+          if (jobs_.at(st.job).spec.cls == Class::Master)
+            for (const Position& pp : st.positions)
+              for (const RangeNeed& n : pp.ranges) masterCharge |= n.id == need.id;
+        ledger_.editWaiting = editUnsubmitted();
+        if (copyCls == Class::Master && config_.mutation == Mutation::MasterSubmitUnderEdit) ledger_.editWaiting = 0;
+        if (!ledger_.fits(copyCls, need.estimate)) {
           ++counters_.creditWaits;
           if (ledger_.uncarriedDebt() && !flushOut_ && config_.mutation != Mutation::DebtBlocksCarrier) {
             Effect f;
@@ -2090,7 +2160,7 @@ bool Core::takeRanges(Attempt& a, bool winner) {
           break;
         }
         const Req q = next();
-        ledger_.grant(q, a.cls, need.estimate, true);
+        ledger_.grant(q, masterCharge ? need.estimate : 0, true);
         ++counters_.grants;
         r.state = Range::State::Committing;  // in flight; CopyQueued says where it went
         r.debt = q;
@@ -2174,6 +2244,9 @@ bool Core::admitUnits(Attempt& a, bool winner) {
     if (!u.admitted) {
       allRecorded = false;
       if (u.wait != Unit::Wait::None) return changed;
+      // S5: while any edit item is admissible, no master item is admitted.
+      const bool underEdit = effClass(a) == Class::Master && editAdmissible();
+      if (underEdit && config_.mutation != Mutation::MasterAdmitUnderEdit) return changed;
       if (!winner) {
         // Head of the line: while an attempt ahead of this one waits for room, it asks for none.
         for (AttemptId id : priority()) {
@@ -2185,6 +2258,8 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       }
       u.req = next();
       u.wait = Unit::Wait::Admit;
+      if (underEdit) ++counters_.masterAdmitsUnderEdit;
+      ++(effClass(a) == Class::Edit ? counters_.editAdmits : counters_.masterAdmits);
       Effect x;
       x.kind = Effect::Kind::Admit;
       x.att = a.id;
@@ -2204,6 +2279,8 @@ bool Core::admitUnits(Attempt& a, bool winner) {
     if (!u.grownOk) {
       allRecorded = false;
       if (u.wait != Unit::Wait::None) return changed;
+      const bool underEdit = effClass(a) == Class::Master && editAdmissible();
+      if (underEdit && config_.mutation != Mutation::MasterAdmitUnderEdit) return changed;
       const std::uint64_t held = heldBytes();
       const std::uint64_t free = config_.frameLimit > held ? config_.frameLimit - held : 0;
       if (!winner && free < u.spec.bytes) {
@@ -2213,6 +2290,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       }
       u.req = next();
       u.wait = Unit::Wait::Grow;
+      if (underEdit) ++counters_.masterAdmitsUnderEdit;
       Effect x;
       x.kind = Effect::Kind::Grow;
       x.att = a.id;
@@ -2276,6 +2354,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       x.unit = i;
       x.round = ri;
       x.frame = u.frame;
+      x.stream = a.stream;
       x.value = a.surface >= 0 && i + 1 == r.units.size() ? std::uint64_t(a.surface) : ~std::uint64_t(0);
       Pending pd;
       pd.att = a.id;
@@ -2290,7 +2369,6 @@ bool Core::admitUnits(Attempt& a, bool winner) {
   }
   if (allRecorded) {
     a.phase = Phase::Recorded;
-    if (a.cls == Class::Edit) ++ledger_.editWaiting;
     return true;
   }
   return changed;
@@ -2312,7 +2390,14 @@ bool Core::submitUnits(Attempt& a) {
   }
   std::uint64_t est = 0;
   for (const Unit& u : r.units) est += u.spec.estimate;
-  if (!ledger_.fits(a.cls, est)) {
+  // S5 and S6: while any edit attempt is not yet submitted, no master unit is granted; a master an edit depends on is
+  // decided at the edit's class (Inherit).
+  const Class cls = effClass(a);
+  ledger_.editWaiting = editUnsubmitted();
+  if (cls == Class::Edit && ledger_.editWaiting) --ledger_.editWaiting;  // itself (an edit is never refused anyway)
+  const bool underEdit = cls == Class::Master && ledger_.editWaiting > 0;
+  if (config_.mutation == Mutation::MasterSubmitUnderEdit) ledger_.editWaiting = 0;
+  if (!ledger_.fits(cls, est)) {
     ++counters_.creditWaits;
     if (ledger_.uncarriedDebt() && !flushOut_ && config_.mutation != Mutation::DebtBlocksCarrier) {
       // Uncarried debt stops the grant, and its backlog has no serial to complete: flush it (no grant needed).
@@ -2338,12 +2423,14 @@ bool Core::submitUnits(Attempt& a) {
       std::uint64_t oe = 0;
       for (const Unit& u : round(*o).units) oe += u.spec.estimate;
       if (units + round(*o).units.size() > config_.packMax) continue;
-      if (!ledger_.fits(o->cls, est + oe)) continue;
+      if (!ledger_.fits(effClass(*o), est + oe)) continue;
+      if (effClass(*o) == Class::Master && ledger_.editWaiting > 0) ++counters_.masterSubmitsUnderEdit;
       est += oe;
       units += std::uint32_t(round(*o).units.size());
       group.push_back(o);
     }
   }
+  if (underEdit) ++counters_.masterSubmitsUnderEdit;
   Effect x;
   x.kind = Effect::Kind::Submit;
   x.req = next();
@@ -2352,18 +2439,22 @@ bool Core::submitUnits(Attempt& a) {
   for (Attempt* g : group) {
     Round& gr = round(*g);
     const std::uint32_t ri = std::uint32_t(g->rounds.size() - 1);
+    const bool lent = g->cls == Class::Master && effClass(*g) == Class::Edit;
     for (std::uint32_t i = 0; i < gr.units.size(); ++i) {
       Unit& u = gr.units[i];
       u.submitting = true;
       u.grant = next();
-      ledger_.grant(u.grant, g->cls, u.spec.estimate);
+      // The backlog carries a master job's estimate whatever class it was decided at; an edit's is counted apart.
+      ledger_.grant(u.grant, g->cls == Class::Master ? u.spec.estimate : 0);
       ++counters_.grants;
+      if (lent) counters_.inheritedEstimate += u.spec.estimate;
       x.entries.push_back(Effect::Entry{g->id, i, ri});
     }
+    if (lent) ++counters_.inheritedSubmits;
+    ++(g->cls == Class::Edit ? counters_.editSubmits : counters_.masterSubmits);
     ++g->leases;
     liveUp(g->job);
     g->phase = Phase::Submitted;
-    if (g->cls == Class::Edit && ledger_.editWaiting) --ledger_.editWaiting;
   }
   pd.entries = x.entries;
   pending_[x.req] = pd;
@@ -2623,38 +2714,132 @@ void Core::winnerClaims() {
     else ++counters_.parkTakeovers;
     victims.push_back(p->id);
   }
-  for (AttemptId v : victims) {
-    Attempt* p = attempt(v);
-    if (!p || p->death != Death::None) continue;
-    std::vector<Key> keys;
-    for (const auto& [key, gen] : w->reads)
-      if (claims_[key].gen == gen && claims_[key].producer == v) keys.push_back(key);
-    ++counters_.takeovers;
-    cause(*p, Cause::Revoked);
-    kill(*p, Death::Revoked);  // abandons its unsubmitted claims and wakes the winner to re-resolve
-    // The generation moves to the winner's instance at once, so no other attempt claims it first.
-    for (Key key : keys) {
-      Claim& c = claims_[key];
-      if (c.state != ClaimState::Abandoned) continue;
-      pastReaders_.push_back(ReaderCount{key, c.gen, std::uint32_t(c.consumers.size())});
-      ++c.gen;
-      c.state = ClaimState::Claimed;
-      c.producer = w->id;
-      c.consumers.clear();
-      std::erase(c.waiters, w->id);
-      std::erase_if(w->reads, [&](const auto& kg) { return kg.first == key; });
-      w->claims.emplace_back(key, c.gen);
-      w->adopted.insert(key);
+  for (AttemptId v : victims) takeOver(*w, v);
+}
+
+// `w` takes over every claim it reads whose producer is `victim`: the victim's attempt is revoked (S4: its submitted
+// work drains, its effect leases return first, the rest is dropped; its unsubmitted claims are abandoned), and the
+// generation moves to `w`'s instance at once, so no other attempt claims it first; `w` restarts to produce it.
+void Core::takeOver(Attempt& w, AttemptId victim) {
+  Attempt* p = attempt(victim);
+  if (!p || p->death != Death::None) return;
+  std::vector<Key> keys;
+  for (const auto& [key, gen] : w.reads)
+    if (claims_[key].gen == gen && claims_[key].producer == victim) keys.push_back(key);
+  ++counters_.takeovers;
+  cause(*p, Cause::Revoked);
+  kill(*p, Death::Revoked);  // abandons its unsubmitted claims and wakes `w` to re-resolve
+  for (Key key : keys) {
+    Claim& c = claims_[key];
+    if (c.state != ClaimState::Abandoned) continue;
+    pastReaders_.push_back(ReaderCount{key, c.gen, std::uint32_t(c.consumers.size())});
+    ++c.gen;
+    c.state = ClaimState::Claimed;
+    c.producer = w.id;
+    c.consumers.clear();
+    std::erase(c.waiters, w.id);
+    std::erase_if(w.reads, [&](const auto& kg) { return kg.first == key; });
+    w.claims.emplace_back(key, c.gen);
+    w.adopted.insert(key);
+  }
+  // It restarts to produce what it took over, keeping every claim it holds: a restart never hands one back.
+  for (const auto& [key, gen] : w.claims) w.adopted.insert(key);
+  w.reresolve = true;
+}
+
+// ---- Classes (S5) and the edit's dependencies ---------------------------------------------------------------------
+
+// Under Inherit, a master whose claim an edit (or a master lent an edit's class) waits on takes the edit's class for
+// its whole round: it is admitted, ordered and granted as edit work (S3, "Priority follows dependency").
+std::set<AttemptId> Core::lentEdit() const {
+  std::set<AttemptId> lent;
+  if (config_.editDependency != EditDependency::Inherit || config_.mutation == Mutation::NoEditDependency) return lent;
+  for (bool grew = true; grew;) {
+    grew = false;
+    for (const auto& [id, a] : attempts_) {
+      if (a.death != Death::None || !(a.cls == Class::Edit || lent.count(id))) continue;
+      for (const auto& [key, gen] : a.reads) {
+        const auto it = claims_.find(key);
+        if (it == claims_.end() || it->second.gen != gen) continue;
+        const ClaimState st = it->second.state;
+        if (st == ClaimState::Trusted || st == ClaimState::Failed || st == ClaimState::Abandoned) continue;
+        const Attempt* p = attempt(it->second.producer);
+        if (p && p->death == Death::None && p->cls == Class::Master && lent.insert(p->id).second) grew = true;
+      }
     }
-    // It restarts to produce what it took over, keeping every claim it holds: a restart never hands one back.
-    for (const auto& [key, gen] : w->claims) w->adopted.insert(key);
-    w->reresolve = true;
+  }
+  return lent;
+}
+
+Class Core::effClass(const Attempt& a) const {
+  if (a.cls == Class::Edit || config_.editDependency != EditDependency::Inherit) return a.cls;
+  return lentEdit().count(a.id) ? Class::Edit : Class::Master;
+}
+
+// Edit attempts (or masters lent an edit's class) whose current round is not yet submitted: while any is, no master
+// unit is granted (S5, S6).
+std::uint32_t Core::editUnsubmitted() const {
+  const std::set<AttemptId> lent = lentEdit();
+  std::uint32_t n = 0;
+  for (const auto& [id, a] : attempts_) {
+    if (a.death != Death::None || !(a.cls == Class::Edit || lent.count(id))) continue;
+    if (a.phase < Phase::Submitted) ++n;
+  }
+  return n;
+}
+
+// An edit item is admissible: an edit attempt (or one lent an edit's class) with a unit of its current round not yet
+// admitted or grown. While one is, no master unit asks for admission or growth (S5).
+bool Core::editAdmissible() const {
+  const std::set<AttemptId> lent = lentEdit();
+  for (const auto& [id, a] : attempts_) {
+    if (a.death != Death::None || a.phase != Phase::Admitting || a.rounds.empty()) continue;
+    if (!(a.cls == Class::Edit || lent.count(id))) continue;
+    for (const Unit& u : a.rounds.back().units)
+      if (!u.admitted || !u.grownOk) return true;
+  }
+  return false;
+}
+
+// The unit of `p`'s current round that publishes `key` is submitted or being submitted (its last write is on its way).
+bool Core::unitSubmittedOrSubmitting(const Attempt& p, Key key) const {
+  if (p.rounds.empty()) return false;
+  for (const Unit& u : p.rounds.back().units)
+    if (u.spec.publishes && *u.spec.publishes == key) return u.submitted || u.submitting;
+  return false;
+}
+
+// Under Takeover: an edit that reads a claim whose producer is a master that has not submitted the product's last
+// write takes it over (S3's takeover, widened from the winner's to any edit's over a master), so no edit waits on
+// master work that the edit's own gate (S5, S6) holds back. A producer whose last write is submitted or being
+// submitted is waited on (that ends without the edit). The rework is the producer's unsubmitted round, counted.
+void Core::editClaims() {
+  if (config_.editDependency != EditDependency::Takeover || config_.mutation == Mutation::NoEditDependency) return;
+  for (AttemptId id : priority()) {
+    Attempt* e = attempt(id);
+    if (!e || e->death != Death::None || e->cls != Class::Edit) continue;
+    std::vector<AttemptId> victims;
+    for (const auto& [key, gen] : e->reads) {
+      const auto it = claims_.find(key);
+      if (it == claims_.end() || it->second.gen != gen || it->second.producer == e->id) continue;
+      const ClaimState st = it->second.state;
+      if (st != ClaimState::Claimed && st != ClaimState::Admitted && st != ClaimState::Bound) continue;
+      const Attempt* p = attempt(it->second.producer);
+      if (!p || p->death != Death::None || p->cls != Class::Master) continue;
+      if (unitSubmittedOrSubmitting(*p, key)) continue;
+      if (std::find(victims.begin(), victims.end(), p->id) == victims.end()) victims.push_back(p->id);
+    }
+    for (AttemptId v : victims) {
+      ++counters_.editTakeovers;
+      takeOver(*e, v);
+    }
   }
 }
 
 void Core::pump() {
   for (int pass = 0; pass < 256; ++pass) {
     const std::size_t before = out_->size();
+    editClaims();
     winnerClaims();
     finishStreams();
     commitHeads();
@@ -2667,6 +2852,15 @@ void Core::pump() {
       changed |= advance(*a, id == w);
     }
     if (!changed && out_->size() == before) break;
+  }
+  // An admission waiting at the pool's bound with nothing in flight: no completion will call its waiter (the layer calls
+  // it only once its retry gets further), so the reclaim step is asked now (gpu.h, "Release").
+  if (!config_.reclaimThread) {
+    bool waiting = false;
+    for (const auto& [id, a] : attempts_)
+      for (const Round& r : a.rounds)
+        for (const Unit& u : r.units) waiting |= u.wait == Unit::Wait::Room || u.wait == Unit::Wait::GrowDone;
+    if (waiting) maybeReclaim();
   }
   // A queued copy whose debt no attempt will carry (its job stopped or cancelled, nothing left to submit) is drained by
   // a flush, which needs no grant: no debt is left without a serial to retire it (S6).
@@ -2755,6 +2949,25 @@ bool Core::quiescent() const {
          });
 }
 
+std::string Core::describe() const {
+  std::string o;
+  const auto add = [&](const std::string& x) { o += x; };
+  add("held " + std::to_string(heldBytes()) + "/" + std::to_string(config_.frameLimit) + " backlog " +
+      std::to_string(ledger_.backlog) + " winner " + std::to_string(winnerAttempt()) + " reclaimOut " +
+      std::to_string(reclaimOut_) + " inFlight " + std::to_string(inFlight()) + "\n");
+  for (const auto& [id, a] : attempts_) {
+    add("  att " + std::to_string(id) + " job " + std::to_string(a.job) + " pos " + std::to_string(a.pos) + " " +
+        name(a.phase) + (a.death != Death::None ? " dead" : "") + " leases " + std::to_string(a.leases) + " held " +
+        std::to_string(heldBy(a)) + " units:");
+    if (!a.rounds.empty())
+      for (const Unit& u : a.rounds.back().units)
+        add(" [" + std::to_string(u.spec.bytes) + (u.admitted ? " adm" : "") + " wait" +
+            std::to_string(int(u.wait)) + (u.recorded ? " rec" : "") + (u.submitted ? " sub" : "") + "]");
+    add("\n");
+  }
+  return o;
+}
+
 // ---- Digest ------------------------------------------------------------------------------------------------------
 
 namespace {
@@ -2773,6 +2986,8 @@ void Core::digest(std::vector<std::uint64_t>& words) const {
   h(pendingNext_);
   h(countAsked_);
   h(flushOut_);
+  h(reclaimOut_);
+  h(reclaimDue_);
   for (const auto& [id, j] : jobs_) {
     h(id);
     h(j.stopped | j.failed << 1 | j.finished << 2);

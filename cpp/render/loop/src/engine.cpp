@@ -239,6 +239,7 @@ namespace {
 Config configFor(gpu::Device& d, Config c) {
   if (!c.frameLimit) c.frameLimit = d.frameBudget().limit();
   if (!c.residentLimit) c.residentLimit = d.residentBudget().limit();
+  c.reclaimThread = d.options().reclaimThread;  // without one, the core asks for the reclaim step (gpu.h, "Release")
   c.log = true;
   return c;
 }
@@ -888,6 +889,16 @@ void Engine::execSched(const Effect& e) {
       return;
     }
     case Effect::Kind::ReturnSurface: return;  // the ring's state is the core's; nothing was given
+    case Effect::Kind::Reclaim: {
+      // On the scheduler thread, which never records, submits or delivers (the layer refuses a reclaim there). The room
+      // it makes calls every waiter, which posts its event.
+      Event r;
+      r.kind = Event::Kind::Reclaimed;
+      r.req = e.req;
+      r.flag = dev_.reclaim();
+      post(r);
+      return;
+    }
     default: return;
   }
 }

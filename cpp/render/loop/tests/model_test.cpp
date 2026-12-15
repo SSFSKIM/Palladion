@@ -44,7 +44,8 @@ std::uint64_t stateBound() {
 // Worlds that close only above the default bound (they are named below). The long job (ci/jobs.d/n4-loop.toml,
 // n4-loop-model-long) runs them to closure; at the default bound they are explored as far as the bound, must break
 // nothing and must show their witness, and are reported BOUNDED.
-bool longRun() { return stateBound() >= 100'000'000; }
+// PLD_LOOP_MODEL_LONG=1 runs the long worlds at whatever bound is set (a survey of their closure below the long job's).
+bool longRun() { return stateBound() >= 100'000'000 || std::getenv("PLD_LOOP_MODEL_LONG") != nullptr; }
 std::string walk(std::vector<std::uint32_t> firstPositions, Core& core, World& world);
 
 // Such a world explores a million states in the unit runs (their time bound), its full space in the long job.
@@ -1009,6 +1010,276 @@ TEST(NamedCase, FitsOnlyCold) {
   EXPECT_GT(r.witness.colds, 0u);
   EXPECT_TRUE(r.witness.ends.count("none;"));
 }
+
+// ---- M2: several jobs on one device -------------------------------------------------------------------------------
+
+JobPlan editJob(JobId id, std::uint32_t positions, std::uint64_t bytes = 1, bool late = false) {
+  JobPlan j = job(id, positions, bytes);
+  j.spec.cls = Class::Edit;
+  j.late = late;
+  return j;
+}
+
+// Prints a world's rework figures (the edit dependency's forms are chosen on them).
+void reportRework(const char* what, const Result& r) {
+  std::printf("  %s: edit takeovers %llu, recordings dropped %llu (estimate %llu), lent submissions %llu (estimate %llu)\n",
+              what, static_cast<unsigned long long>(r.witness.editTakeovers),
+              static_cast<unsigned long long>(r.witness.droppedUnits),
+              static_cast<unsigned long long>(r.witness.droppedEstimate),
+              static_cast<unsigned long long>(r.witness.inheritedSubmits),
+              static_cast<unsigned long long>(r.witness.inheritedEstimate));
+}
+
+// two-classes: an edit job and a master job on one device under a budget of one frame. Edit before master at admission
+// and at submission (B17: the class check after every step), every head committing in its turn.
+WorldConfig twoClasses(bool editLate) {
+  WorldConfig w = world(editLate ? "two-classes/edit-arrives" : "two-classes", 1);
+  w.jobs.push_back(job(1, 2));
+  w.jobs.push_back(editJob(2, 1, 1, editLate));
+  return w;
+}
+TEST(Classes, EditBeforeMasterUnderOneFrame) {
+  for (bool late : {false, true}) {
+    WorldConfig w = twoClasses(late);
+    const Result r = run(late ? longWorld(w) : w);
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectClosed(r, late);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+    if (late) EXPECT_GT(r.witness.lateJobs, 0u);
+  }
+}
+TEST(Mutant, MasterAdmitUnderEdit) { expectRed(twoClasses(false), Mutation::MasterAdmitUnderEdit, "class"); }
+TEST(Mutant, MasterSubmitUnderEdit) {
+  WorldConfig w = twoClasses(false);
+  w.core.frameLimit = 2;  // room for both: only the credit gate orders the master's submission
+  expectRed(w, Mutation::MasterSubmitUnderEdit, "class");
+}
+
+// two-streams: one job of two streams (shards), each in order, sharing the device.
+TEST(Classes, TwoStreamsOfOneJob) {
+  WorldConfig w = world("two-streams", 2);
+  JobPlan j = job(1, 2);
+  j.spec.streams.push_back(StreamSpec{2, 0});
+  w.jobs.push_back(j);
+  const Result r = run(longWorld(w));
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectClosed(r, true);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+
+// shared-claim-two-classes (the plan's M2 model: two classes, two streams and two jobs sharing a claim): a master job
+// of two streams reading K, and an edit job arriving at any point that reads K too.
+WorldConfig sharedClaimTwoClasses(EditDependency d) {
+  WorldConfig w = world(std::string("shared-claim-two-classes/") + name(d), 3);
+  w.core.editDependency = d;
+  JobPlan m = job(1, 1);
+  m.spec.streams.push_back(StreamSpec{1, 0});
+  m.positions[0].reads = {kK};
+  w.jobs.push_back(m);
+  JobPlan e = editJob(2, 1, 1, true);
+  e.positions[0].reads = {kK};
+  w.jobs.push_back(e);
+  w.products[kK] = UnitPlan{1, 1, 1};
+  return w;
+}
+TEST(Classes, SharedClaimTwoClasses) {
+  for (EditDependency d : {EditDependency::Takeover, EditDependency::Inherit}) {
+    WorldConfig w = sharedClaimTwoClasses(d);
+    const Result r = run(longWorld(w));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectClosed(r, true);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+    EXPECT_GT(r.witness.readerWaits, 0u);
+    reportRework(name(d), r);
+  }
+}
+
+// edit-behind-master-prefix (the core read, finding 6): a master's instance produces U (K2, unrelated to the edit) and
+// then P (K) before its frame; an edit arriving at any point reads K. Under Takeover the edit takes K over while the
+// master has not submitted it (the master's recorded units are the rework); under Inherit the master's whole round is
+// admitted and submitted as edit work ahead of the edit (its estimate is the cost).
+WorldConfig editBehindMasterPrefix(EditDependency d) {
+  WorldConfig w = world(std::string("edit-behind-master-prefix/") + name(d), 6);
+  w.core.editDependency = d;
+  w.core.tq = 100;
+  JobPlan m = job(1, 1);
+  m.positions[0].reads = {kK + 1, kK};  // U (K+1) first, then P (K), then the frame
+  m.positions[0].frame.estimate = 4;    // the master's frame: the heavy part of its round
+  w.jobs.push_back(m);
+  JobPlan e = editJob(2, 1, 1, true);
+  e.positions[0].reads = {kK};
+  w.jobs.push_back(e);
+  w.products[kK] = UnitPlan{1, 1, 1};
+  w.products[kK + 1] = UnitPlan{1, 1, 2};
+  return w;
+}
+TEST(Classes, EditBehindMasterPrefix) {
+  for (EditDependency d : {EditDependency::Takeover, EditDependency::Inherit}) {
+    WorldConfig w = editBehindMasterPrefix(d);
+    const Result r = run(longWorld(w));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectClosed(r, true);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+    if (d == EditDependency::Takeover) EXPECT_GT(r.witness.editTakeovers, 0u);
+    if (d == EditDependency::Inherit) EXPECT_GT(r.witness.inheritedSubmits, 0u);
+    reportRework(name(d), r);
+  }
+}
+TEST(Mutant, NoEditDependency) {
+  WorldConfig w = editBehindMasterPrefix(EditDependency::Takeover);
+  expectRed(w, Mutation::NoEditDependency, "progress");
+}
+
+// edit-needs-parked-master (the core read, finding 6): a master whose first round was submitted and overflowed holds
+// its frame in its retry round and waits for credit, which the edit's own gate withholds; the edit, arriving at any
+// point, needs that memory. A retry round's holdings are revocable (the holdings table: an admitted frame and unsubmitted
+// recordings), so the edit's winner revokes it; with M1's rule (none after a first submit) the edit waits for ever.
+WorldConfig editNeedsParkedMaster() {
+  WorldConfig w = world("edit-needs-parked-master", 4);
+  JobPlan m = job(1, 1);
+  m.positions[0].frame = UnitPlan{2, 1, 1, true, 3};
+  m.positions[0].frame.carryGrowth = 1;
+  w.jobs.push_back(m);
+  w.jobs.push_back(editJob(2, 1, 2, true));
+  return w;
+}
+TEST(Classes, EditNeedsParkedMaster) {
+  const Result r = run(editNeedsParkedMaster());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_GT(r.witness.retries, 0u);
+  EXPECT_GT(r.witness.revocations, 0u);
+}
+TEST(Mutant, RetryRoundsHeld) { expectRed(editNeedsParkedMaster(), Mutation::RetryRoundsHeld, "progress"); }
+
+// master-credit-wait-under-edit (the coordinator's word, 2026-12-14): a master producer P waits for credit behind
+// another master's submitted backlog while the master winner reads its product (P is runnable: S3's credit-only wait);
+// an edit then arrives, at every later point, admitted for its first unit and needing for its second memory the masters
+// hold. The state the case names (a master winner waiting while an edit attempt is unsubmitted) cannot be reached: the
+// winner is the edit's head from the moment the edit arrives (S4), so the master's wait is a non-winner's from then and
+// the edit's own wait is covered by the master's draining submission or by revoking the producer (unsubmitted, so
+// revocable). The edit reads only its own product: the edit's dependency on a master's claim is edit-behind-master-prefix.
+WorldConfig masterCreditWaitUnderEdit(EditDependency d) {
+  WorldConfig w = world(std::string("master-credit-wait-under-edit/") + name(d), 4);
+  w.core.editDependency = d;
+  w.core.tq = 4;
+  JobPlan m = job(1, 2);
+  m.positions[0].reads = {kK};
+  m.positions[1].reads = {kK};
+  for (PositionPlan& pp : m.positions) pp.frame.estimate = 2;
+  w.jobs.push_back(m);
+  JobPlan b = job(2, 1);  // a younger master whose submission fills the backlog
+  b.positions[0].frame.estimate = 3;
+  w.jobs.push_back(b);
+  JobPlan e = editJob(3, 1, 1, true);
+  e.positions[0].reads = {kK + 5};  // produced in its own instance: two units, admitted one after the other
+  w.jobs.push_back(e);
+  w.products[kK] = UnitPlan{1, 1, 2};
+  w.products[kK + 5] = UnitPlan{1, 1, 1};
+  return w;
+}
+// The walk to the case's state: position 1 claims K first (position 0's instantiation waits until K is admitted, so the
+// winner reads it rather than taking it over at its resolve); the younger master is granted before the producer asks
+// for credit, and nothing completes; the edit has not arrived. It ends with the producer recorded and refused credit
+// while the winner waits on it.
+std::optional<std::vector<Action>> toMasterCreditWait(const WorldConfig& w) {
+  const Pick pick = [](const World& world, const Core& core, const std::vector<Action>& acts) -> std::size_t {
+    const AttemptId p = core.current(1, 0, 1), b = core.current(2, 0, 0);
+    for (std::size_t i = 0; i < acts.size(); ++i) {
+      const Action& a = acts[i];
+      switch (a.kind) {
+        case Action::Kind::CoreStep:
+        case Action::Kind::Sched:
+        case Action::Kind::Stream: return i;
+        case Action::Kind::Pool: {
+          const Effect& e = world.pool[a.index];
+          if (e.kind == Effect::Kind::Instantiate && e.job == 1 && e.pos == 0) {
+            const auto it = core.claims().find(kK);
+            if (it == core.claims().end() || it->second.state < ClaimState::Admitted) continue;
+          }
+          if (e.kind == Effect::Kind::Record && e.att == p && (!b || core.phase(b) < Phase::Submitted)) continue;
+          return i;
+        }
+        case Action::Kind::PoolEnd: return i;
+        default: continue;  // nothing completes, nothing is injected, the edit has not arrived
+      }
+    }
+    return acts.size();
+  };
+  const Goal goal = [](const World&, const Core& core) {
+    const AttemptId p = core.current(1, 0, 1);
+    return p && core.phase(p) == Phase::Recorded && core.counters().creditWaits > 0 &&
+           core.counters().runnableWaits > 0;
+  };
+  return steer(w, pick, goal);
+}
+TEST(NamedCase, MasterCreditWaitUnderEdit) {
+  for (EditDependency d : {EditDependency::Takeover}) {
+    WorldConfig w = masterCreditWaitUnderEdit(d);
+    const std::optional<std::vector<Action>> prefix = toMasterCreditWait(w);
+    ASSERT_TRUE(prefix) << "the walk did not reach a producer in credit wait under a waiting winner";
+    w.name += "/from-credit-wait";
+    longWorld(w);
+    const Result r = explore(w, *prefix);
+    std::printf("[model] %-34s states %8llu transitions %9llu finals %6llu depth %4llu %s (after a walk of %zu)\n",
+                w.name.c_str(), static_cast<unsigned long long>(r.unique), static_cast<unsigned long long>(r.states),
+                static_cast<unsigned long long>(r.finals), static_cast<unsigned long long>(r.maxDepth),
+                r.complete ? "closed" : "BOUNDED", prefix->size());
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectClosed(r, true);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;none;"});
+    EXPECT_GT(r.witness.runnableWaits, 0u);  // the master winner waited on its producer in credit wait
+    EXPECT_GT(r.witness.lateJobs, 0u);       // and the edit arrived from there, at every later point
+    reportRework(name(d), r);
+  }
+}
+
+// winner-reads-submitted-sibling/two-jobs (the entry item "the sibling window"): M1's world with a younger job whose
+// submission, made after the producer's, holds the producer's clean product's trust count past the producer's verdict,
+// so the producer is in its retry round (not runnable while its growth is asked) with its other product still
+// submitted. The fifth review's guard (winnerClaims) waits there for the submitted product to settle.
+WorldConfig siblingTwoJobs(std::uint64_t frames) {
+  WorldConfig w = winnerReadsSubmittedSibling(frames);
+  w.name = "winner-reads-submitted-sibling/two-jobs/" + std::to_string(frames);
+  w.jobs.push_back(job(2, 1));
+  return w;
+}
+
+TEST(NamedCase, WinnerReadsSubmittedSiblingTwoJobs) {
+  WorldConfig w = siblingTwoJobs(5);
+  const Result r = run(longWorld(w));
+  ASSERT_TRUE(r.ok) << r.violation;
+  std::printf("  sibling waits %llu\n", static_cast<unsigned long long>(r.witness.siblingWaits));
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+}
+
+// pool-wait-idle-other-size (the entry item "a Wait at the frame pool's bound is reclaimed and readmitted"): the layer
+// holds idle chunks of other sizes at the bound and answers "wait" until a reclaim. Without a reclaim thread, the core
+// calls Device::reclaim() when an admission waits and nothing is in flight; with one, the layer frees them itself.
+WorldConfig poolWaitIdleOtherSize(bool reclaimThread) {
+  WorldConfig w = world(reclaimThread ? "pool-wait-idle-other-size/reclaim-thread" : "pool-wait-idle-other-size", 3);
+  w.poolChunks = true;
+  w.core.reclaimThread = reclaimThread;
+  JobPlan j = job(1, 3, 1, 0, 2);  // a window of two: an admission can wait while another frame is in flight
+  j.positions[0].frame.bytes = 2;
+  j.positions[1].frame.bytes = 1;
+  j.positions[2].frame.bytes = 3;
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(NamedCase, PoolWaitIdleOtherSize) {
+  for (bool thread : {false, true}) {
+    const Result r = run(poolWaitIdleOtherSize(thread));
+    ASSERT_TRUE(r.ok) << r.violation;
+    EXPECT_TRUE(r.complete);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+    EXPECT_GT(r.witness.idleWaits, 0u);
+    if (!thread) EXPECT_GT(r.witness.reclaims, 0u);
+    if (thread) EXPECT_EQ(r.witness.reclaims, 0u);
+  }
+}
+TEST(Mutant, NoReclaim) { expectRed(poolWaitIdleOtherSize(false), Mutation::NoReclaim, "progress"); }
 
 // ---- The mutants (S1's list) -------------------------------------------------------------------------------------
 

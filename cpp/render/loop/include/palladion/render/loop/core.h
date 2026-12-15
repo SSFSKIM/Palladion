@@ -74,6 +74,12 @@ enum class Mutation : std::uint8_t {
   PrepareBeforeProducer,     // a unit prepared before its round's producer unit is recorded      -> order
   IgnoreRetry,               // a frame unit's private overflow verdict lost                       -> clean
   WinnerWaitsOnParked,       // the winner waits on a claim whose producer is parked or waiting   -> progress
+  // M2's (classes and the layer's reclaim):
+  MasterAdmitUnderEdit,      // a master asks a frame admission while an edit item is admissible   -> class
+  MasterSubmitUnderEdit,     // a master unit is granted while an edit attempt is not yet submitted -> class
+  NoEditDependency,          // an edit waiting on a master producer neither takes it over nor lends it its class -> progress
+  NoReclaim,                 // a device with no reclaim thread is never asked to reclaim           -> progress
+  RetryRoundsHeld,           // a retry round's holdings are not revocable (M1's rule)             -> progress
 };
 const char* name(Mutation);
 
@@ -167,6 +173,7 @@ struct Event {
     Flushed,         // req; serial; copies
     Revoke,          // att: revoke its revocable holdings (a test's or another stream's winner's)
     CancelAttempt,   // att: discard the attempt and produce its position again (S8's retry, S10's invalidation)
+    Reclaimed,       // req; flag = the reclaim step freed something
   };
   Kind kind = Kind::AddJob;
   JobId job = 0;
@@ -217,6 +224,7 @@ struct Effect {
     Flush,        // req (flushUploads; answered by Flushed)
     RetireRange,  // range
     ReturnSurface,// stream, value = surface: back to the ring unused
+    Reclaim,      // req: Device::reclaim() on a device with no reclaim thread (answered by Reclaimed)
     // Pool (each holds its attempt's effect lease until answered)
     Describe,     // job, stream, pos
     Instantiate,  // att, req; flag = cold (demands first)
@@ -277,9 +285,13 @@ struct Ledger {
     bool debt = false;  // a queued copy's prepaid debt
   };
   std::map<Req, Grant> grants;
-  std::uint32_t editWaiting = 0;  // edit attempts recorded and waiting to submit
+  // Edit attempts not yet submitted (S5: while any is, no master unit is granted), set by the core before it asks.
+  std::uint32_t editWaiting = 0;
+  // `c` is the class the act is decided at (an edit's, or a master's that an edit depends on, is never refused).
   bool fits(Class c, std::uint64_t estimate) const;
-  void grant(Req r, Class c, std::uint64_t estimate, bool debt = false);
+  // `charged` is what the backlog carries: a master job's estimate, whatever class it was decided at (the backlog an
+  // edit's bound is stated against counts master work that runs ahead of it, lent the edit's class or not).
+  void grant(Req r, std::uint64_t charged, bool debt = false);
   void refund(Req r);
   void bind(Req r, Serial s);
   void retire(Serial s);  // a serial's final completion returns every grant and debt it carried
@@ -345,6 +357,12 @@ struct ReaderCount {
 // to what is still outstanding or is pending-next, and each incident is read with what it names.
 enum class Settlement : std::uint8_t { Interim, Final };
 
+// Takeover: the edit takes the claim over (the master producer's attempt is revoked with its unsubmitted round, the
+// generation moves to the edit's instance; S3's takeover widened from the winner's to any edit's). Inherit: the producer
+// takes the edit's class for its whole round (the prerequisite prefix), admitted and submitted as edit work.
+enum class EditDependency : std::uint8_t { Takeover, Inherit };
+const char* name(EditDependency);
+
 struct Config {
   std::uint64_t frameLimit = 0;     // the frame budget's limit (S4's view of it)
   std::uint64_t residentLimit = 0;  // the resident budget's
@@ -358,6 +376,12 @@ struct Config {
   // with work in such a serial goes cold and the pack's outputs are quarantined.
   bool keepCleanPackSegments = false;
   Settlement settlement = Settlement::Interim;
+  // How an edit's dependency on a master producer that has not submitted its last write is served (the plan's entry
+  // condition "priority must reach the work an edit depends on"; the form is chosen on measured rework, M2).
+  EditDependency editDependency = EditDependency::Takeover;
+  // The layer's reclaim thread (DeviceOptions::reclaimThread). Without one, the core asks Device::reclaim() when an
+  // admission waits and no frame of the device is in flight (gpu.h, Budget "Release").
+  bool reclaimThread = true;
   Mutation mutation = Mutation::None;
   bool log = false;                 // keep the per-event log (the model keeps it off: it is no state)
 };
@@ -428,6 +452,11 @@ class Core {
                   failClosedStops = 0, idleSettled = 0, flushes = 0, drains = 0, grants = 0, creditWaits = 0,
                   trustWithheld = 0, commits = 0, staleCommits = 0, runnableWaits = 0, parkTakeovers = 0,
                   chainTakeovers = 0, siblingWaits = 0;
+    // M2: classes (B17's counts; the first two are the rule's breaches and stay zero), the edit dependency's forms,
+    // and the rework they cost.
+    std::uint64_t masterAdmitsUnderEdit = 0, masterSubmitsUnderEdit = 0, editTakeovers = 0, inheritedSubmits = 0,
+                  inheritedEstimate = 0, droppedUnits = 0, droppedEstimate = 0, reclaims = 0, masterAdmits = 0,
+                  masterSubmits = 0, editAdmits = 0, editSubmits = 0;
   };
   const Counters& counters() const { return counters_; }
 
@@ -442,6 +471,8 @@ class Core {
 
   // A digest of the whole state (the model's visited set).
   void digest(std::vector<std::uint64_t>& words) const;
+  // The live attempts, their phases and their units' waits (a stuck run's report).
+  std::string describe() const;
 
   const Config& config() const { return config_; }
 
@@ -592,6 +623,18 @@ class Core {
   bool refusedPast(Attempt& a);
   bool serialClean(Serial s) const;
   bool producerRunnable(const Attempt& p, Key key) const;
+  // S5 and the edit dependency (M2).
+  Class effClass(const Attempt& a) const;          // its class, or the edit's it is lent (Inherit)
+  std::set<AttemptId> lentEdit() const;             // masters an edit depends on through a claim (Inherit)
+  std::uint32_t editUnsubmitted() const;           // edit attempts whose current round is not yet submitted
+  bool editAdmissible() const;                     // an edit attempt with a unit not yet admitted or grown
+  bool unitSubmittedOrSubmitting(const Attempt& p, Key key) const;
+  void editClaims();                               // Takeover: an edit takes over a master's unsubmitted claim
+  void takeOver(Attempt& w, AttemptId victim);     // the generation of every claim `w` reads from `victim` moves to `w`
+  bool inFlight() const;                           // a submission of the device not yet final, or one being made
+  void maybeReclaim();
+  void onReclaimed(const Event&);
+  void dropUnit(Attempt& a, std::uint32_t round, std::uint32_t unit);
   void winnerClaims();  // S3 (ruled 2026-12-14): the winner's waits on claims  // a refusal past the bound fails the job by name  // final settlement: attribution by what each incident names
   void onTrustCount(const Event&);
   void onCommitted(const Event&);
@@ -679,6 +722,8 @@ class Core {
   std::vector<LogLine> log_;
   std::vector<ReaderCount> pastReaders_;
   bool flushOut_ = false;  // a drain-only flush is out
+  bool reclaimOut_ = false;  // a reclaim is out
+  bool reclaimDue_ = false;  // something since the last reclaim may have made idle memory
   // A position's key names its stream by its index in the job (streams_ is every job's streams).
   std::uint64_t pkey(const Attempt& a) const { return positionKey(a.job, streams_[a.stream].index, a.pos); }
   PositionRecord& prec(const Attempt& a) { return posRecords_[pkey(a)]; }

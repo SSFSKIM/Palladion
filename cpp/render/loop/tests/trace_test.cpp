@@ -12,6 +12,7 @@
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <thread>
 
@@ -223,12 +224,14 @@ struct Rig {
 
   // `derived`: the device's derived budget (0: the default); `graph`: the positions' graph (today's 3D frame at one
   // step when unset).
+  // `device`: the device's options (its budgets and reclaim thread) when they are not the default.
   explicit Rig(std::uint32_t jitterUs = 0, std::uint64_t shuffle = 0, std::uint32_t threads = 3, std::uint64_t derived = 0,
-               std::function<graph::BuildResult(const graph::RegistrySnapshot&)> build = {}, bool transferQueue = false) {
-    if (derived || transferQueue) {
-      gpu::DeviceOptions o;
-      o.budgets.derived = derived;
-      o.transferQueue = transferQueue;
+               std::function<graph::BuildResult(const graph::RegistrySnapshot&)> build = {}, bool transferQueue = false,
+               std::optional<gpu::DeviceOptions> device = {}) {
+    if (derived || transferQueue || device) {
+      gpu::DeviceOptions o = device.value_or(gpu::DeviceOptions{});
+      o.budgets.derived = derived ? derived : o.budgets.derived;
+      o.transferQueue = transferQueue || o.transferQueue;
       gpu::DeviceFacts f = gpu::trace::factsFor(w.cls);
       f.transferQueue = transferQueue;
       w.td = gpu::trace::TraceDevice::create(w.cls, f, o);  // before anything is made on the default one
@@ -614,6 +617,124 @@ TEST(TraceLoop, ImmediateTransferQueueRefusedAtAdd) {
   EXPECT_NE(r.failureText().find("transfer queue"), std::string::npos) << r.failureText();
   EXPECT_TRUE(r.sink->committed().empty());
   EXPECT_TRUE(r.w.td->submitted().empty());
+}
+
+}  // namespace
+}  // namespace palladion::render::loop
+
+namespace palladion::render::loop {
+namespace {
+
+// ---- M2: several jobs on one device -------------------------------------------------------------------------------
+
+// One job of today's frame at a square extent, on the rig's registry and device.
+EngineJob jobAt(Rig& r, JobId id, Class cls, std::uint32_t side, std::uint32_t positions, std::uint32_t window,
+                std::shared_ptr<TestSink> sink) {
+  r.w.width = r.w.height = side;
+  auto preset = std::make_shared<const graph::ResolvedPreset>(r.w.preset());
+  graph::test::Planned p = graph::test::plan_of(*r.g, *preset, r.w.r);
+  EXPECT_TRUE(p.plan) << p.error;
+  EngineJob j;
+  j.spec.id = id;
+  j.spec.cls = cls;
+  j.spec.window = window;
+  j.spec.streams.push_back(StreamSpec{positions, 0});
+  j.source = std::make_shared<TodaySource>(r.g, std::make_shared<const graph::Canonical>(std::move(p.canonical)), p.plan);
+  j.registry = r.w.snapshot();
+  j.preset = preset;
+  j.pipelines = r.w.pipelines();
+  j.sinks.push_back(std::move(sink));
+  return j;
+}
+
+// What one frame of today's graph at `side` charges the frame pool (its chunks, exact below 1 MiB): one position on a
+// device of its own, read from the pool once the job is done.
+std::uint64_t frameBytesAt(std::uint32_t side) {
+  Rig probe;
+  probe.gpu->start();
+  probe.engine->add(jobAt(probe, kJob, Class::Master, side, 1, 1, std::make_shared<TestSink>(0, Consumer::Eager)));
+  EXPECT_TRUE(probe.engine->wait(kJob, 30s));
+  EXPECT_TRUE(probe.engine->settle(10s));
+  const gpu::trace::TraceDevice::FramePool fp = probe.w.td->framePool();
+  return fp.idleBytes ? fp.idleBytes : fp.bytes;
+}
+
+// pool-wait-idle-other-size on the trace device (the plan's entry item "a Wait at the frame pool's bound is reclaimed
+// and readmitted, never asserted on"): a device opened with no reclaim thread and a frame budget that holds the largest
+// frame and a little more; three jobs whose frames are of sizes spread over three doublings (today's frame at 32, 64
+// and 128 pixels square), at once. At the bound with only idle chunks of other sizes the layer answers "wait"; the core
+// asks for the reclaim step when no frame is in flight and admits again, so every job keeps admitting to its end.
+TEST(TraceLoop, PoolWaitIdleOtherSizeKeepsAdmitting) {
+  const char* const kName = "PoolWaitIdleOtherSize";
+  const std::uint32_t sides[3] = {32, 64, 128};
+  std::uint64_t bytes[3];
+  for (int i = 0; i < 3; ++i) bytes[i] = frameBytesAt(sides[i]);
+  std::printf("[trace] %-34s frame bytes %llu %llu %llu\n", kName, (unsigned long long)bytes[0],
+              (unsigned long long)bytes[1], (unsigned long long)bytes[2]);
+  ASSERT_LT(bytes[0], bytes[1]);
+  ASSERT_LT(bytes[1], bytes[2]);
+  gpu::DeviceOptions o;
+  o.reclaimThread = false;
+  o.budgets.frame = bytes[2] + bytes[0];  // the largest frame and the smallest beside it: idle chunks fill the rest
+  Rig r(0, 0, 3, 0, {}, false, o);
+  std::vector<std::shared_ptr<TestSink>> sinks;
+  r.gpu->start();
+  for (int i = 0; i < 3; ++i) {
+    sinks.push_back(std::make_shared<TestSink>(0, Consumer::Eager));
+    r.engine->add(jobAt(r, JobId(10 + i), Class::Master, sides[i], 12, 2, sinks.back()));
+  }
+  for (int i = 0; i < 3; ++i) {
+    if (!r.engine->wait(JobId(10 + i), 60s)) {
+      r.engine->read([&](const Core& c) { std::printf("%s", c.describe().c_str()); });
+      const gpu::trace::TraceDevice::FramePool fp = r.w.td->framePool();
+      std::printf("pool bytes %llu idle %llu limit %llu\n", (unsigned long long)fp.bytes,
+                  (unsigned long long)fp.idleBytes, (unsigned long long)fp.limit);
+      FAIL() << "job at " << sides[i] << " never ended";
+    }
+    EXPECT_EQ(r.engine->failure(JobId(10 + i)), Failure::None) << r.engine->failureText(JobId(10 + i));
+    const std::vector<std::uint32_t> got = sinks[i]->committed();
+    ASSERT_EQ(got.size(), 12u);
+    for (std::uint32_t k = 0; k < got.size(); ++k) EXPECT_EQ(got[k], k);
+  }
+  std::uint64_t reclaims = 0;
+  r.engine->read([&](const Core& c) { reclaims = c.counters().reclaims; });
+  const gpu::trace::TraceDevice::FramePool fp = r.w.td->framePool();
+  std::printf("[trace] %-34s reclaims %llu pool made %llu freed %llu reused %llu limit %llu\n", kName,
+              (unsigned long long)reclaims, (unsigned long long)fp.made, (unsigned long long)fp.freed,
+              (unsigned long long)fp.reused, (unsigned long long)fp.limit);
+  EXPECT_GT(reclaims, 0u) << "the bound was never met with only idle chunks of other sizes";
+  EXPECT_GT(fp.freed, 0u);
+  EXPECT_EQ(r.w.td->device().errorCount(), 0u);
+}
+
+// Two classes on the trace device (S5, B17): a master of 16 positions runs; an edit job of 3 positions arrives while
+// it runs. Every position of both commits in order; no master unit was granted while an edit attempt was not yet
+// submitted, and no master admission was asked while an edit item was admissible (both counted by the core).
+TEST(TraceLoop, EditUnderMaster) {
+  const char* const kName = "EditUnderMaster";
+  Rig r(/*jitterUs=*/200, /*shuffle=*/5, /*threads=*/4);
+  auto master = std::make_shared<TestSink>(0, Consumer::Eager);
+  auto edit = std::make_shared<TestSink>(0, Consumer::Eager);
+  r.gpu->start();
+  r.engine->add(jobAt(r, 20, Class::Master, 64, 16, 4, master));
+  for (int i = 0; i < 2000 && master->committed().size() < 3; ++i) std::this_thread::sleep_for(1ms);
+  r.engine->add(jobAt(r, 21, Class::Edit, 64, 3, 3, edit));
+  for (JobId j : {JobId(20), JobId(21)}) {
+    ASSERT_TRUE(r.engine->wait(j, 60s));
+    EXPECT_EQ(r.engine->failure(j), Failure::None) << r.engine->failureText(j);
+  }
+  EXPECT_EQ(master->committed().size(), 16u);
+  EXPECT_EQ(edit->committed().size(), 3u);
+  r.engine->read([&](const Core& c) {
+    const Core::Counters& k = c.counters();
+    std::printf("[trace] %-34s master admits %llu submits %llu, edit admits %llu submits %llu, edit takeovers %llu\n",
+                kName, (unsigned long long)k.masterAdmits, (unsigned long long)k.masterSubmits,
+                (unsigned long long)k.editAdmits, (unsigned long long)k.editSubmits,
+                (unsigned long long)k.editTakeovers);
+    EXPECT_EQ(k.masterAdmitsUnderEdit, 0u);
+    EXPECT_EQ(k.masterSubmitsUnderEdit, 0u);
+    EXPECT_GT(k.editSubmits, 0u);
+  });
 }
 
 }  // namespace

@@ -55,8 +55,11 @@ enum class Consumer : std::uint8_t { Eager, Withhold, Never };
 
 struct JobPlan {
   JobSpec spec;
-  std::vector<PositionPlan> positions;
+  std::vector<PositionPlan> positions;  // every stream of the job has these positions
   Consumer consumer = Consumer::Eager;
+  // Arrives at any point of a run (an action), not at its start. Late jobs come after the others in `jobs` and arrive
+  // in that order (the core numbers streams as jobs arrive).
+  bool late = false;
 };
 
 struct WorldConfig {
@@ -74,6 +77,11 @@ struct WorldConfig {
   std::uint32_t revokes = 0;           // external revocations (another stream's winner)
   std::uint32_t cancels = 0;           // attempts discarded and their positions produced again
   std::uint32_t uncommittableCopies = 0;  // a Staged::commit() that finds nothing to commit
+  // The frame pool (gpu.h, Budget "Release"): a finished frame's chunk stays idle at its size, counted against the
+  // limit; an admission takes an idle chunk at least its size, else a new one while the limit allows, else waits. Only
+  // the reclaim step frees idle chunks: the layer's reclaim thread at once when an admission waits for memory it could
+  // free (core.reclaimThread), else Device::reclaim() when the core calls it.
+  bool poolChunks = false;
   bool effectsReadMark = true;         // effects skip a revoked attempt's work (an economy: safety must not need it)
   bool impossibleAllowed = false;      // a job may fail by name as impossible
   bool drainFailAllowed = false;       // a job may fail by name when its consumer never releases
@@ -89,7 +97,7 @@ struct WorldConfig {
 struct Action {
   enum class Kind : std::uint8_t {
     CoreStep, Sched, SchedEarlyRoom, Pool, PoolEnd, Stream, Deliver, Finalize, InjectSubmission, InjectLate,
-    InjectRecording, InjectIdle, InjectDone, ConsumerRelease, Revoke, CancelAttempt,
+    InjectRecording, InjectIdle, InjectDone, ConsumerRelease, Revoke, CancelAttempt, AddJob,
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -109,7 +117,11 @@ struct Witness {
                 siblingWaits = 0, dependencyStopFailed = 0,
                 cancelledHoldingSurface = 0,  // an attempt cancelled while it held a ring surface
                 ringRace = 0,  // a death while another kind's dead attempt still held a surface, this one holding one
-                mappedFallbacks = 0;
+                mappedFallbacks = 0,
+                // M2
+                editTakeovers = 0, inheritedSubmits = 0, inheritedEstimate = 0, droppedUnits = 0, droppedEstimate = 0,
+                reclaims = 0, idleWaits = 0, lateJobs = 0, editFirstCommits = 0, masterBehindEdit = 0,
+                editSubmitsWhileMasterRecorded = 0;
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
 };
@@ -235,7 +247,11 @@ class World {
   std::map<FrameId, Frame> frames;
   FrameId nextFrame = 0;
   std::uint64_t frameUsed = 0;
-  std::vector<Req> roomWaiters;      // frame-budget admissions waiting
+  std::multiset<std::uint64_t> idleChunks;  // the frame pool's idle chunks, by size (poolChunks)
+  std::uint32_t lateAdded = 0;              // late jobs that have arrived
+  // Frame-budget admissions waiting, with what each asks. The layer calls a waiter only once its retry gets further
+  // (gpu.h, Budget::whenRoom), never on every return.
+  std::vector<std::pair<Req, std::uint64_t>> roomWaiters;
   std::vector<Req> residentWaiters;  // allocations and stagings waiting
   std::vector<Rec> recs;
   std::vector<Sub> subs;  // by serial - 1
@@ -280,6 +296,8 @@ class World {
   void memoryReturned();
   void residentReturned();
   bool liveAnything() const;
+  std::uint64_t idleBytes() const;
+  void freeIdle();
   bool final_() const { return cfg.core.settlement == Settlement::Final; }
   void fireMarks();
   const JobPlan& jobPlan(JobId j) const;
@@ -289,7 +307,16 @@ class World {
 
 // Runs every sequence of the world's actions to its depth (depth-first, each state expanded once at its smallest depth
 // seen), checking the invariants after every step and progress and no leak at every final state.
-Result explore(const WorldConfig& config);
+// With a prefix: the actions are applied first (each checked), and the exploration runs from the state they reach (a
+// named case whose interleaving lies deep in its world's space: the prefix is a directed walk to it).
+Result explore(const WorldConfig& config, const std::vector<Action>& prefix = {});
+
+// A directed walk: at each step `pick` chooses among the enabled actions (an index into them), until `goal` holds or
+// the run ends. Returns the actions taken, or nothing when the goal was not reached.
+using Pick = std::function<std::size_t(const World&, const Core&, const std::vector<Action>&)>;
+using Goal = std::function<bool(const World&, const Core&)>;
+std::optional<std::vector<Action>> steer(const WorldConfig& config, const Pick& pick, const Goal& goal,
+                                         std::uint32_t maxSteps = 600);
 
 // The trace of one violating run: the actions from the start.
 std::string replay(const WorldConfig& config, const std::vector<Action>& trace);
