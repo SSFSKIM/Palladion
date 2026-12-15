@@ -52,6 +52,7 @@ struct Options {
   bool copy_read = false;    // rv.view copies its product's first component out (a copy source, kept apart on vulkan_core)
   std::uint64_t store_step = 0;  // rv.view's store (component 4) grows by this many bytes per unit of its step parameter
   bool fold2 = false;        // registers rv.fold2: a composite reading two lists of views (frame2)
+  bool halves = false;       // rv.view's render writes its product as parts 0 and 1 of 2, in one pass
 };
 
 /// The reason a group declines with when L4's sort stalls on the recycling rule (instance.cpp's backstop): never seen
@@ -79,7 +80,13 @@ void register_world(Registry& r, const Options& o) {
     Implementation i = impl("engine.view3d", "rv.view", "", {kY10, kIds, {}}, [o](std::span<const NodeShape> s, const PlanContext&) {
       Fragment f;
       f.slots = {bytes("scratch"), bytes("report", gpu::Memory::Readback), bytes("capture", gpu::Memory::Readback)};
-      std::vector<UseTemplate> render{use(SlotRef::own(0), W, kC), use(SlotRef::output(), W, kC)};
+      std::vector<UseTemplate> render{use(SlotRef::own(0), W, kC)};
+      if (o.halves) {
+        render.push_back(use(SlotRef::output(), W, kC, 2, false, 0));
+        render.push_back(use(SlotRef::output(), W, kC, 2, false, 1));
+      } else {
+        render.push_back(use(SlotRef::output(), W, kC));
+      }
       if (s[0].ids) render.push_back(use(SlotRef::output(Port::Ids), W, kC));
       PassTemplate p0 = pass("render", gpu::PassKind::Compute, std::move(render));
       p0.cost = Cost{1'000'000, o.cut ? o.view_ps : 0, {{"pixels", o.cut ? 0 : o.view_ps}}};
@@ -1472,6 +1479,32 @@ TEST(RecycleApplied, TwoGroupsOfOneDescriptorShareReusesPool) {
     EXPECT_EQ(per_component.size(), 5u);
     for (const auto& [c, slots] : per_component) EXPECT_LE(slots.size(), 2u) << "component " << c;
     EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+    Model a, b;
+    a.execute(*m->in.instance, std::uint32_t(m->in.instance->units.size() - 1));
+    b.execute(*staged->in.instance, std::uint32_t(staged->in.instance->units.size() - 1));
+    ASSERT_FALSE(a.result.empty());
+    EXPECT_TRUE(a.result == b.result);
+  }
+}
+
+// A view that writes its product as two halves in one pass (parts 0 and 1 of 2, coalesced into one use whose parts
+// cover each slot exactly: one whole Write, UsePart::more) begins each lifetime as one writing it whole does: recycled,
+// in the last-writer check's order, and its bytes the staged order's.
+TEST(RecycleApplied, AFirstWriteOfPartsThatCoverTheSlotIsAWholeWrite) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    SCOPED_TRACE(gpu::className(cls));
+    Options o, so;
+    o.halves = so.halves = true;
+    so.declare = false;
+    RWorld w(cls, o), sw(cls, so);
+    const auto m = make(w, Shape{}, {}), staged = make(sw, Shape{}, {});
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    ASSERT_TRUE(staged->in.instance) << staged->in.error;
+    const Unit& u = frame_unit(*m->in.instance);
+    EXPECT_EQ(u.recycling.views, 8u) << u.recycling.declined;
+    EXPECT_EQ(u.recycling.declined, "");
+    EXPECT_TRUE(ordered_views(*m->in.instance, *m->planned.plan, 8, false));
+    EXPECT_EQ(view_slots(u, *m->planned.plan).size(), 5u);
     Model a, b;
     a.execute(*m->in.instance, std::uint32_t(m->in.instance->units.size() - 1));
     b.execute(*staged->in.instance, std::uint32_t(staged->in.instance->units.size() - 1));
