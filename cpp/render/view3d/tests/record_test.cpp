@@ -411,6 +411,53 @@ TEST(View3dRecord, NativePressureFitsTimestampStorageIncludingTheComposite) {
   }
 }
 
+TEST(View3dRecord, WholeNodeSweepChangesOnlyResolveCuts) {
+  for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+    auto trace = gpu::trace::TraceDevice::create(cls);
+    std::vector<std::string> fixed;
+    std::uint64_t bytes = 0;
+    U previous = 0;
+    for (U scale : {1u, 2u, 4u}) {
+      testing::with_pressure(trace->device(), 3840, 2160, 1, 64, false, 8'000'000, [&](InstanceContext& ctx) {
+        const auto built = instantiate(ctx);
+        ASSERT_TRUE(built.instance) << built.error;
+        const auto& unit = built.instance->units.at(0);
+        ASSERT_EQ(unit.judged.size(), 1u);
+        std::vector<std::string> other;
+        U chunks = 0, rows = 0, stamps = 0;
+        for (U i = 0; i < unit.passes.size(); ++i) {
+          const auto& p = unit.passes[i];
+          if (p.kind == PassSite::Kind::Timestamp) ++stamps;
+          if (p.kind == PassSite::Kind::Work && p.work == unit.judged[0].work) {
+            ASSERT_EQ(stamps, 1u) << "stamp inside the view";
+            if (built.instance->works[p.work].fragment->passes.at(p.tmpl).name == "resolve") {
+              ASSERT_EQ(p.chunk.begin, rows);
+              ASSERT_GT(p.chunk.end, rows);
+              rows = U(p.chunk.end);
+              ++chunks;
+              continue;
+            }
+          }
+          other.push_back(unit.labels.passes.at(i));
+        }
+        ASSERT_EQ(rows, 2160u);
+        ASSERT_EQ(stamps, 4u);
+        ASSERT_GT(chunks, previous);
+        previous = chunks;
+        if (scale == 1) {
+          fixed = other;
+          bytes = unit.reservation.total();
+        }
+        EXPECT_EQ(other, fixed);
+        EXPECT_EQ(unit.reservation.total(), bytes);
+        std::cout << "node sweep " << gpu::className(cls) << " scale=" << scale
+                  << " chunks=" << chunks << " lists=" << unit.graph.lists.size()
+                  << " stamps=" << stamps << " reservation=" << bytes << "\n";
+      }, false, scale);
+    }
+  }
+}
+
 TEST(View3dRecord, DeepColourChecksTheBackOfTheStackAndEveryOpeningId) {
   constexpr U w = 320, h = 180;
   const auto shot = testing::deep_colour(w, h);

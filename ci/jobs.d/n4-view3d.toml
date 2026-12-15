@@ -33,3 +33,13 @@ needs = ["build"]
 timed = true
 run = 'tools/measure bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" timing'
 timeout = 10
+
+# Validate n4-view3d-pressure (including this sweep) first on the same
+# executor and head. No per-dispatch stamps between the resolve chunks.
+[[job]]
+name = "n4-view3d-chunk-time"
+hosts = ["mac", "l4"]
+needs = ["build"]
+timed = true
+run = 'tools/measure bash cpp/render/view3d/check.sh build/release/bin/pld-view3d-pixels "$PALLADION_ARTIFACTS" slope'
+timeout = 10

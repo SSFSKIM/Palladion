@@ -20,16 +20,16 @@ esac
 suite=ViewControl
 case "${3-pixels}" in
   pixels) cases=(LegacyOverlayAfterOverlayFree FourMoversWithFixedCameraAndCards DeepColourAndOpeningPick) ;;
-  pressure|timing)
+  pressure) cases=(PressureManyDraws PressureOneMesh PressureChunkSweep) ;;
+  timing|slope)
     cases=(PressureManyDraws PressureOneMesh)
-    if [[ $3 == timing ]]; then
-      : "${PALLADION_MEASURE_LOCK_FILE:?timing job must run under tools/measure}"
-      suite=ViewTiming
-      export PALLADION_GPU_EXECUTOR="$PALLADION_BATTERY_EXECUTORS" PALLADION_REQUIRE_GPU=1
-      export VK_LOADER_LAYERS_DISABLE='~implicit~' PALLADION_GPU_NO_VALIDATION=1 PALLADION_VIEW_TIMING=1
-      if [[ $(uname -s) == Linux ]]; then
-        echo "uptime token: $(</proc/sys/kernel/random/boot_id)"
-      fi
+    if [[ $3 == slope ]]; then cases=(PressureChunkSweep); fi
+    : "${PALLADION_MEASURE_LOCK_FILE:?timing job must run under tools/measure}"
+    suite=ViewTiming
+    export PALLADION_GPU_EXECUTOR="$PALLADION_BATTERY_EXECUTORS" PALLADION_REQUIRE_GPU=1
+    export VK_LOADER_LAYERS_DISABLE='~implicit~' PALLADION_GPU_NO_VALIDATION=1 PALLADION_VIEW_TIMING=1
+    if [[ $(uname -s) == Linux ]]; then
+      echo "uptime token: $(</proc/sys/kernel/random/boot_id)"
     fi ;;
   *) echo "n4-view3d: unknown job" >&2; exit 2 ;;
 esac

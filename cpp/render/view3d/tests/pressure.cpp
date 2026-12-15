@@ -21,19 +21,15 @@ using U = std::uint32_t;
 
 enum class Mode { Validate, Timing, Trace };
 
-void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* trace = nullptr) {
+void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* trace = nullptr,
+                  bool sweep = false) {
   ASSERT_EQ(mode == Mode::Trace, trace != nullptr);
   // The trace records the same view in a smaller raster with storage for
   // the patch. No timing or rendered result can come from that device.
   const U width = trace ? 320 : 3840, height = trace ? 180 : 2160;
   ASSERT_TRUE(draws == 64 || draws == 1);
-  testing::with_pressure(d, width, height, draws, 64 / draws, trace != nullptr, 0, [&](InstanceContext& ctx) {
+  auto run = [&](InstanceContext& ctx, const Instance& instance, U scale, int round) {
     std::string why;
-    ctx.pipelines = Pipelines::warm(*ctx.registry, d, nullptr, &why);
-    ASSERT_TRUE(ctx.pipelines) << why;
-    const auto built = instantiate(ctx);
-    ASSERT_TRUE(built.instance) << built.error;
-    const Instance& instance = *built.instance;
     ASSERT_EQ(instance.units.size(), 1u);
     const Unit& u = instance.units.front();
     ASSERT_EQ(u.judged.size(), 1u);
@@ -75,7 +71,11 @@ void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* t
     }
     ASSERT_NE(picking, UINT32_MAX);
     const U stamps = U(std::ranges::count(u.passes, PassSite::Kind::Timestamp, &PassSite::kind));
-    ASSERT_GE(stamps, 2 * dispatches);
+    if (sweep) {
+      ASSERT_EQ(stamps, 4u);  // view and composite
+    } else {
+      ASSERT_GE(stamps, 2 * dispatches);
+    }
     ASSERT_LE(stamps, d.facts().limits.timestampsPerSubmission);
     ASSERT_LE(stamps, d.facts().limits.timestampsInFlight);
     auto a = d.admit(d.frameBudget(), u.reservation);
@@ -132,6 +132,30 @@ void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* t
                 << " layers=" << evidence.layers << " picks=" << width * height << " exact"
                 << " pages=" << pages << " stamps=" << stamps << " " << tk::validationTag(d) << "\n";
     }
+    if (sweep) {
+      // Exactly one bracket over the *entire* 3D node. In particular
+      // no timestamp ends the encoder between consecutive resolve chunks.
+      ASSERT_EQ(u.passes.front().kind, PassSite::Kind::Timestamp);
+      U end = 1;
+      while (end < u.passes.size() && u.passes[end].kind == PassSite::Kind::Work) {
+        ASSERT_EQ(u.passes[end].work, verdict.work);
+        ++end;
+      }
+      ASSERT_LT(end, u.passes.size());
+      ASSERT_EQ(u.passes[end].kind, PassSite::Kind::Timestamp);
+      ASSERT_GT(end, dispatches);
+      auto begin_ns = rec->timestamp(0);
+      auto end_ns = rec->timestamp(end);
+      ASSERT_TRUE(begin_ns && end_ns);
+      ASSERT_NE(*end_ns, gpu::kTimestampNotYet);
+      ASSERT_GT(*end_ns, *begin_ns);
+      if (mode == Mode::Timing && round >= 0)
+        std::cout << "node-sweep round=" << round << " scale=" << scale << " chunks=" << chunks
+                  << " nodes=" << evidence.nodes << " pages=" << pages << " lists=" << u.graph.lists.size()
+                  << " frame_bytes=" << u.reservation.total() << " gpu_ns=" << *end_ns - *begin_ns
+                  << " " << tk::validationTag(d) << "\n";
+      return;
+    }
     if (mode == Mode::Validate) return;
 
     // The trace only tests coverage of the brackets, never device speed.
@@ -146,10 +170,38 @@ void pressure_run(gpu::Device& d, Mode mode, U draws, gpu::trace::TraceDevice* t
     ASSERT_EQ(times.compared, dispatches);
     ASSERT_EQ(times.dispatches.size(), times.compared);
     for (const auto& failure : times.failures) ADD_FAILURE() << failure;
-  });
+  };
+
+  // Keep the three plans, pipelines, meshes and CPU inputs alive in their
+  // with_pressure scopes. Warm each before rotating and reversing triples.
+  std::array<InstanceContext*, 3> contexts{};
+  std::array<const Instance*, 3> instances{};
+  auto build = [&](auto& self, U index) -> void {
+    const U scale = sweep ? 1u << index : 0;
+    testing::with_pressure(d, width, height, draws, 64 / draws, trace != nullptr, sweep ? 8'000'000 : 0,
+                           [&](InstanceContext& ctx) {
+      std::string why;
+      ctx.pipelines = Pipelines::warm(*ctx.registry, d, nullptr, &why);
+      ASSERT_TRUE(ctx.pipelines) << why;
+      const auto built = instantiate(ctx);
+      ASSERT_TRUE(built.instance) << built.error;
+      if (!sweep) return run(ctx, *built.instance, 0, 0);
+      contexts[index] = &ctx;
+      instances[index] = &*built.instance;
+      if (index + 1 < contexts.size()) return self(self, index + 1);
+      for (int round = mode == Mode::Timing ? -3 : 0; round < (mode == Mode::Timing ? 12 : 1); ++round) {
+        for (U j = 0; j < 3; ++j) {
+          const U arm = (U(round + 3) + (round < 6 ? j : 2 - j)) % 3;
+          ASSERT_NO_FATAL_FAILURE(run(*contexts[arm], *instances[arm], 1u << arm, round));
+          ASSERT_EQ(d.errorCount(), 0u);
+        }
+      }
+    }, false, scale);
+  };
+  build(build, 0);
 }
 
-void native_pressure(Mode mode, U draws) {
+void native_pressure(Mode mode, U draws, bool sweep = false) {
   if (mode == Mode::Timing) {
     const char* selected = std::getenv("PALLADION_VIEW_TIMING");
     if (!selected || std::string_view(selected) != "1") GTEST_SKIP() << "requires the separate pressure timing job";
@@ -172,12 +224,15 @@ void native_pressure(Mode mode, U draws) {
     ASSERT_TRUE(d->validationState().api);
     if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
   }
-  ASSERT_NO_FATAL_FAILURE(pressure_run(*d, mode, draws));
+  ASSERT_NO_FATAL_FAILURE(pressure_run(*d, mode, draws, nullptr, sweep));
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
 TEST(ViewControl, PressureManyDraws) { native_pressure(Mode::Validate, 64); }
 TEST(ViewControl, PressureOneMesh) { native_pressure(Mode::Validate, 1); }
+
+TEST(ViewControl, PressureChunkSweep) { native_pressure(Mode::Validate, 1, true); }
+TEST(ViewTiming, PressureChunkSweep) { native_pressure(Mode::Timing, 1, true); }
 
 TEST(ViewTiming, PressureManyDraws) { native_pressure(Mode::Timing, 64); }
 TEST(ViewTiming, PressureOneMesh) { native_pressure(Mode::Timing, 1); }
@@ -186,6 +241,7 @@ TEST(ViewControlTrace, PressureReadsBothJudgementAndOpeningPick) {
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
     auto trace = gpu::trace::TraceDevice::create(cls);
     for (U draws : {64u, 1u}) ASSERT_NO_FATAL_FAILURE(pressure_run(trace->device(), Mode::Trace, draws, trace.get()));
+    ASSERT_NO_FATAL_FAILURE(pressure_run(trace->device(), Mode::Trace, 1, trace.get(), true));
     EXPECT_EQ(trace->device().errorCount(), 0u);
     EXPECT_EQ(trace->lifetimeViolations(), 0u);
   }

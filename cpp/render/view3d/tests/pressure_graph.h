@@ -88,7 +88,7 @@ struct PressureEvidence {
 
 template<class Inspect>
 void with_pressure(gpu::Device& device, std::uint32_t width, std::uint32_t height, std::uint32_t draws,
-                   std::uint32_t sheets, bool learned, std::uint32_t bound_ns, Inspect inspect, bool sparse = false) {
+                   std::uint32_t sheets, bool learned, std::uint32_t bound_ns, Inspect inspect, bool sparse = false, std::uint32_t scale = 0) {
   using namespace graph;
   TestStore store(device);
   const auto shot = pressure(width, height, draws, sheets, sparse);
@@ -99,7 +99,29 @@ void with_pressure(gpu::Device& device, std::uint32_t width, std::uint32_t heigh
   register_today_kinds(r);
   register_engine_forms(r);
   register_graph_tuning(r);
-  register_view3d(r);
+  if (!scale) {
+    register_view3d(r);
+  } else {
+    // The same preset, program and resources in every arm. Make only
+    // resolve's row charge steeper to force smaller (never larger) cuts.
+    // Changing dispatch_ns instead would also resize the ticket pages.
+    ASSERT_TRUE(scale == 1 || scale == 2 || scale == 4);
+    Registry source = r;
+    register_view3d(source);
+    for (const auto& impl : source.implementations()) {
+      if (impl->kind != "engine.view3d") continue;
+      auto copy = *impl;
+      copy.exec.plan = [make = impl->exec.plan, scale](auto shapes, const auto& pc) {
+        auto f = make(shapes, pc);
+        for (auto& pass : f.passes)
+          if (pass.name == "resolve") pass.cost.value().counts.at(0).second *= scale;
+        return f;
+      };
+      std::string error;
+      ASSERT_TRUE(r.add_implementation(copy, &error)) << error;
+      for (auto cls : copy.classes) ASSERT_TRUE(r.prefer(copy.kind, cls, {copy.id}, &error)) << error;
+    }
+  }
   regions::register_composite(r);
   auto registry = r.freeze();
   auto preset = builtin_preset("preview", *registry);
@@ -109,6 +131,12 @@ void with_pressure(gpu::Device& device, std::uint32_t width, std::uint32_t heigh
   s.output_height = height;
   s.shutter_steps = 1;
   s.samples_3d = 4;
+  if (scale) {
+    auto timed = std::make_unique<schema::TuningEntryT>();
+    timed->name = "timed";
+    timed->value = 1;
+    preset->tuning->entries.push_back(std::move(timed));
+  }
   if (bound_ns) {
     auto limit = std::make_unique<schema::TuningEntryT>();
     limit->name = "dispatch_ns";
@@ -140,7 +168,7 @@ void with_pressure(gpu::Device& device, std::uint32_t width, std::uint32_t heigh
   InstanceContext ctx;
   // Validation, the timed job and the CPU trace must use the same cuts
   // and encoder boundaries. Instrumentation never enters the preset key.
-  ctx.time_each_dispatch = true;
+  ctx.time_each_dispatch = !scale;
   ctx.graph = &*built.graph;
   ctx.canonical = &canon;
   ctx.plan = plan.plan.get();
