@@ -233,9 +233,11 @@ void print_recovery(const char* what, const graph::check::PlanRecovery& r) {
                 b.qualified ? "true" : "false");
   for (std::size_t j = 0; j < r.terms.size(); ++j)
     std::printf("{\"recovery\": \"%s\", \"term\": \"%s\", \"truth_ps\": %.6g, \"fitted_ps\": %.6g, \"committed_ps\": %llu, "
-                "\"ratio\": %.5f, \"factor\": %.2f}\n",
+                "\"raised_from_ps\": %s, \"ratio\": %.5f, \"factor\": %.2f}\n",
                 what, r.terms[j].name.c_str(), r.terms[j].truth_ps, c.fit[j].fitted_ps,
-                (unsigned long long)r.terms[j].final_ps, r.terms[j].ratio, kRecoveryFactor.at(r.terms[j].name));
+                (unsigned long long)r.terms[j].final_ps,
+                c.fit[j].raised_from_ps ? std::to_string(*c.fit[j].raised_from_ps).c_str() : "null", r.terms[j].ratio,
+                kRecoveryFactor.at(r.terms[j].name));
 }
 
 // Each term's committed figure at or above its truth and within its stated factor.
