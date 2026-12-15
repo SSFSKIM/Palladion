@@ -324,7 +324,9 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   capacities.learn({"engine.view3d", impl, "edges", resolved->key}, count);
   // Pre-size the comparison, as for nodes and edges. Growth and replay
   // are separate tests. No more than one ticket per pixel.
-  capacities.learn({"engine.view3d", impl, "tail32", resolved->key}, 4096);
+  // The 320px W-3d control needs up to 8,468 tickets on Metal: a raw
+  // link count before masks and deduplication, not the visible layer count.
+  capacities.learn({"engine.view3d", impl, "tail32", resolved->key}, 16'384);
   capacities.learn({"engine.view3d", impl, "tail128", resolved->key}, 512);
   regions::Producers data;
   {
