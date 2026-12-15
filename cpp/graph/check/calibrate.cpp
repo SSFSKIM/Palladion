@@ -430,17 +430,39 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
   if (fitted.empty()) return refuse("no term's column varies over the sweep");
 
   // ---- The envelope -------------------------------------------------------------------------------------------
-  std::vector<std::vector<double>> Xf(m, std::vector<double>(fitted.size()));
+  // Per point, the row's single-figure columns: its first chunk's at one dispatch, per spec term (PassCut::single's).
+  const auto single_row = [&](const SweepPoint& p) {
+    std::vector<double> row(n, 0.0);
+    for (std::size_t i = 0; i < n; ++i)
+      for (std::size_t k = 0; k < p.columns.size(); ++k)
+        if (p.columns[k].first == spec.terms[i]) row[i] = double(p.chunk_columns[0][k]);
+    return row;
+  };
+  // The whole-chunk bound: a K = 1 run recording several dispatches brackets them whole, and a bracket bounds each
+  // dispatch inside it, so the row's single figure must cover the run's target there: one more constraint per point.
+  std::vector<std::size_t> whole;
+  std::vector<std::vector<double>> Xw;
+  for (std::size_t j = 0; j < m; ++j)
+    if (points[j].chunks == 1 && points[j].chunk_dispatches.size() == 1 && points[j].chunk_dispatches[0] > 1)
+      whole.push_back(j), Xw.push_back(single_row(points[j]));
+  std::vector<std::vector<double>> Xf(m + whole.size(), std::vector<double>(fitted.size()));
+  std::vector<double> tf = target;
   for (std::size_t j = 0; j < m; ++j)
     for (std::size_t k = 0; k < fitted.size(); ++k) Xf[j][k] = X[j][fitted[k]];
-  const EnvelopeSolution c = envelope_lp(Xf, target);
+  for (std::size_t w = 0; w < whole.size(); ++w) {
+    for (std::size_t k = 0; k < fitted.size(); ++k) Xf[m + w][k] = Xw[w][fitted[k]];
+    tf.push_back(target[whole[w]]);
+  }
+  const EnvelopeSolution c = envelope_lp(Xf, tf);
   if (c.status == EnvelopeSolution::Status::Numerical)
     return refuse("the envelope's linear program failed numerically (" + c.why + "), not for want of a feasible envelope");
   if (c.status == EnvelopeSolution::Status::Infeasible) {
-    for (std::size_t j = 0; j < m; ++j) {
+    for (std::size_t j = 0; j < Xf.size(); ++j) {
       bool any = false;
       for (double x : Xf[j]) any |= x > 0;
-      if (target[j] > 0 && !any) return refuse(point_name(points[j]) + ": a target no fitted column can cover");
+      if (tf[j] > 0 && !any)
+        return refuse(point_name(points[j < m ? j : whole[j - m]]) + (j < m ? "" : " (its whole-chunk bound)") +
+                      ": a target no fitted column can cover");
     }
     return refuse("the envelope's linear program is infeasible (" + c.why + ")");
   }
@@ -456,9 +478,16 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
     for (std::size_t i = 0; i < n; ++i) e += (long double)out.fit[i].envelope_ps * (long double)X[j][i];
     return e >= (long double)target[j];
   };
+  const auto single_of = [&](const std::vector<double>& row) {
+    long double e = 0;
+    for (std::size_t i = 0; i < n; ++i) e += (long double)out.fit[i].envelope_ps * (long double)row[i];
+    return e;
+  };
   const auto covers_all = [&] {
     for (std::size_t j = 0; j < m; ++j)
       if (!covers(j)) return false;
+    for (std::size_t w = 0; w < whole.size(); ++w)
+      if (single_of(Xw[w]) < (long double)target[whole[w]]) return false;
     return true;
   };
   // A positive term under a thousandth of a picosecond is dropped only where every target stays covered.
@@ -477,6 +506,10 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
       return refuse(point_name(points[j]) + ": the row estimates " + fmt("%.0f", double(e)) + " ps under the target " +
                     fmt("%.0f", target[j]) + " ps");
     }
+  for (std::size_t w = 0; w < whole.size(); ++w)
+    if (single_of(Xw[w]) < (long double)target[whole[w]])
+      return refuse(point_name(points[whole[w]]) + ": the row's single figure " + fmt("%.0f", double(single_of(Xw[w]))) +
+                    " ps is under the target " + fmt("%.0f", target[whole[w]]) + " ps of its whole-chunk bound");
   for (std::size_t i : fitted) {
     TermFit& f = out.fit[i];
     f.calibrated = f.envelope_ps > 0;
@@ -485,36 +518,49 @@ CostCalibration calibrate_cost(std::span<const SweepPoint> points, const Calibra
       provisional.push_back("term '" + f.name + "' " + f.note);
     }
   }
-  // The single check: at every K = 1 run recording one dispatch, the row's single figure covers the run's target;
-  // each pass over the sweep holds one such run, or the per-dispatch terms stay Provisional.
+  // The single check, in either form: at every K = 1 run, the row's single figure covers the run's target. Recording
+  // one dispatch, the run's bracket is that dispatch; recording several, the bracket bounds each of them (the
+  // whole-chunk bound, also a constraint of the envelope above). Each pass over the sweep needs one such run, or the
+  // per-dispatch terms stay Provisional; which form proved each pass is recorded (single_forms).
   {
     const auto per_dispatch = [&](const std::string& t) {
       for (const SweepPoint& p : points)
         if (std::find(p.per_dispatch_columns.begin(), p.per_dispatch_columns.end(), t) != p.per_dispatch_columns.end()) return true;
       return t == "fixed";
     };
-    std::set<std::uint32_t> held;
+    std::map<std::uint32_t, std::string> proved_at;
+    for (std::uint32_t pass : out.passes) out.single_forms[pass] = SingleForm::None;
     for (std::size_t j = 0; j < m; ++j) {
       const SweepPoint& p = points[j];
-      if (p.chunks != 1 || p.chunk_dispatches != std::vector<std::uint32_t>{1}) continue;
-      held.insert(p.pass);
-      long double single = 0;
-      for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t k = 0; k < p.columns.size(); ++k)
-          if (p.columns[k].first == spec.terms[i]) single += (long double)out.fit[i].envelope_ps * (long double)p.chunk_columns[0][k];
+      if (p.chunks != 1 || p.chunk_dispatches.size() != 1) continue;
+      const bool one = p.chunk_dispatches[0] == 1;
+      SingleForm& form = out.single_forms[p.pass];
+      if (one && form != SingleForm::OneDispatchRun) form = SingleForm::OneDispatchRun, proved_at[p.pass] = point_name(p);
+      if (!one && form == SingleForm::None) form = SingleForm::WholeChunkBound, proved_at[p.pass] = point_name(p);
+      const long double single = single_of(single_row(p));
       if (single < (long double)target[j])
-        provisional.push_back("the single check fails at " + point_name(p) + ": the row's single figure " +
-                              fmt("%.0f", double(single)) + " ps is under its one-dispatch run's target " + fmt("%.0f", target[j]) +
-                              " ps");
+        provisional.push_back("the single check fails at " + point_name(p) + " (" +
+                              (one ? "a one-dispatch run" : "the whole-chunk bound over " + std::to_string(p.chunk_dispatches[0]) +
+                                                                " dispatches") +
+                              "): the row's single figure " + fmt("%.0f", double(single)) + " ps is under its target " +
+                              fmt("%.0f", target[j]) + " ps");
     }
     std::string missing;
-    for (std::uint32_t pass : out.passes)
-      if (!held.count(pass)) missing += (missing.empty() ? "" : ", ") + std::to_string(pass);
+    for (const auto& [pass, form] : out.single_forms) {
+      if (form == SingleForm::None) missing += (missing.empty() ? "" : ", ") + std::to_string(pass);
+      out.lines.push_back("calibrate " + spec.run_id + ": single " +
+                          (form == SingleForm::None
+                               ? "not proved in sweep pass " + std::to_string(pass) + ": no K=1 run"
+                               : "proved in sweep pass " + std::to_string(pass) + " by " +
+                                     (form == SingleForm::OneDispatchRun ? "a one-dispatch run" : "the whole-chunk bound") +
+                                     " at " + proved_at[pass]));
+    }
     if (!missing.empty())
       for (TermFit& f : out.fit)
         if (per_dispatch(f.name) && f.calibrated) {
           f.calibrated = false;
-          f.note = "a per-dispatch term with no K=1 one-dispatch run in sweep pass " + missing + " to check its single figure";
+          f.note = "a per-dispatch term with neither form of the single check (a K=1 one-dispatch run, or a K=1 whole-chunk "
+                   "bound) in sweep pass " + missing;
           provisional.push_back("term '" + f.name + "' " + f.note);
         }
   }

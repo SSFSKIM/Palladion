@@ -452,9 +452,72 @@ TEST(Calibrate, NoOneDispatchRunLeavesThePerDispatchTermsProvisional) {
   EXPECT_EQ(c.provenance, Cost::Provenance::Provisional);
   EXPECT_FALSE(term(c, "fixed").calibrated);
   EXPECT_TRUE(term(c, "taps").calibrated);
-  EXPECT_NE(c.refusal.find("term 'fixed' a per-dispatch term with no K=1 one-dispatch run in sweep pass 0, 1"),
+  EXPECT_NE(c.refusal.find("term 'fixed' a per-dispatch term with neither form of the single check (a K=1 one-dispatch run, "
+                           "or a K=1 whole-chunk bound) in sweep pass 0, 1"),
             std::string::npos)
       << c.refusal;
+  EXPECT_EQ(c.single_forms, (std::map<std::uint32_t, SingleForm>{{0, SingleForm::None}, {1, SingleForm::None}}));
+}
+
+// ---- The single check's second form: the whole-chunk bound -------------------------------------------------------
+
+/// The growing design for a template declaring 2 dispatches, its chunks in sweep pass `pass` each recording
+/// `recorded(pass)` (the truth pays the fixed term per recorded dispatch), with a third, small chunk content (80 x 2):
+/// the whole-chunk bound prices the fixed term once in the single figure and twice in a run, so with large chunks
+/// alone the envelope covers it more cheaply through texels and leaves the fixed term zero-priced (Provisional, named).
+std::vector<SweepPoint> two_dispatch_sweep(const std::function<std::uint32_t(std::uint32_t)>& recorded) {
+  std::vector<SweepPoint> out;
+  for (std::uint32_t pass = 0; pass < 2; ++pass)
+    for (std::uint32_t r : kRadii)
+      for (std::uint32_t k : kGrowK)
+        for (const auto [w, h] : {std::pair{1920u, 16u}, std::pair{2560u, 8u}, std::pair{80u, 2u}})
+          out.push_back(make_point("grow." + std::to_string(w) + "x" + std::to_string(h) + ".r" + std::to_string(r), true, pass,
+                                   std::vector<std::vector<std::uint64_t>>(k, chunk_cols(w, h, r)), kTruth, 1.0, kB,
+                                   recorded(pass), 2));
+  return out;
+}
+/// The row's single figure at a K = 1 point's chunk (its columns at one dispatch).
+long double single_at(const CostCalibration& c, const SweepPoint& p) {
+  long double e = 0;
+  for (const TermFit& f : c.fit)
+    for (std::size_t k = 0; k < p.columns.size(); ++k)
+      if (p.columns[k].first == f.name) e += (long double)f.envelope_ps * (long double)p.chunk_columns[0][k];
+  return e;
+}
+
+// A template whose every chunk records 2 dispatches (grid and seam on each record call, no split in production) has
+// no one-dispatch run: its K = 1 whole-chunk bracket bounds each dispatch inside it, so single >= median - B there,
+// entered as a constraint of the envelope, proves `single` in each pass, recorded as that form.
+TEST(Calibrate, ATwoDispatchTemplatesOneChunkRunProvesSingleByTheWholeChunkBound) {
+  CalibrationSpec two = spec();
+  two.dispatches = 2;
+  const std::vector<SweepPoint> points = two_dispatch_sweep([](std::uint32_t) { return 2u; });
+  const CostCalibration c = calibrate_cost(points, two);
+  ASSERT_FALSE(c.refused) << c.refusal;
+  EXPECT_EQ(c.provenance, Cost::Provenance::Calibrated) << c.refusal;
+  EXPECT_EQ(c.single_forms, (std::map<std::uint32_t, SingleForm>{{0, SingleForm::WholeChunkBound}, {1, SingleForm::WholeChunkBound}}));
+  std::size_t ones = 0;
+  for (const SweepPoint& p : points)
+    if (p.chunks == 1) {
+      ++ones;
+      EXPECT_GE(single_at(c, p), target_of(c, p)) << p.shape << " pass " << p.pass;
+    }
+  EXPECT_EQ(ones, 2u * 3 * 3);
+  EXPECT_NE(all_lines(c).find("single proved in sweep pass 0 by the whole-chunk bound"), std::string::npos) << all_lines(c);
+}
+
+// One pass proved each way (its K = 1 runs recording one dispatch in pass 0, two in pass 1): recorded as such.
+TEST(Calibrate, AMixedRowRecordsEachPassesFormOfTheSingleCheck) {
+  CalibrationSpec two = spec();
+  two.dispatches = 2;
+  const std::vector<SweepPoint> points = two_dispatch_sweep([](std::uint32_t pass) { return pass == 0 ? 1u : 2u; });
+  const CostCalibration c = calibrate_cost(points, two);
+  ASSERT_FALSE(c.refused) << c.refusal;
+  EXPECT_EQ(c.provenance, Cost::Provenance::Calibrated) << c.refusal;
+  EXPECT_EQ(c.single_forms, (std::map<std::uint32_t, SingleForm>{{0, SingleForm::OneDispatchRun}, {1, SingleForm::WholeChunkBound}}));
+  const std::string lines = all_lines(c);
+  EXPECT_NE(lines.find("single proved in sweep pass 0 by a one-dispatch run"), std::string::npos) << lines;
+  EXPECT_NE(lines.find("single proved in sweep pass 1 by the whole-chunk bound"), std::string::npos) << lines;
 }
 
 // ---- The input, refused ------------------------------------------------------------------------------------------
