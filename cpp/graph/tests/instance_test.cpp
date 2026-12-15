@@ -392,6 +392,7 @@ struct Coalesced {
   bool whole = false;                // the first t.pool's "halves" use of its scratch is a whole Write
   std::optional<Refusal> refusal;    // Instantiated::refusal
   std::string refused_kind;          // the kind of the refusal's node, where it names one
+  std::uint32_t first_pool = Refusal::kUnknown;  // the first t.pool's canonical node (inputs precede their consumers)
 };
 
 using Parts = std::vector<std::pair<std::uint16_t, std::uint16_t>>;
@@ -430,6 +431,8 @@ Coalesced coalesced(bool reuse, Parts first, Parts later = {}) {
   InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
   ctx.reuse_scratch = reuse;
   const Instantiated in = instantiate(ctx);
+  for (std::uint32_t v = 0; v < p.canonical.shape.nodes.size() && c.first_pool == Refusal::kUnknown; ++v)
+    if (p.canonical.shape.nodes[v].kind == "t.pool") c.first_pool = v;
   if (!in.instance) {
     c.error = in.error;
     c.refusal = in.refusal;
@@ -472,7 +475,8 @@ TEST(L5, AReadOfAnUnwrittenPartIsADefectNamingItsNodeAndPass) {
     ASSERT_NE(c.error.find("parts {0, 1} of 3 were written"), std::string::npos) << c.error;
     ASSERT_TRUE(c.refusal) << "reuse " << reuse;
     EXPECT_EQ(c.refusal->kind, Refusal::Kind::Defect);
-    EXPECT_NE(c.refusal->node, Refusal::kUnknown) << "reuse " << reuse << ": the refusal names no node";
+    ASSERT_NE(c.first_pool, Refusal::kUnknown);
+    EXPECT_EQ(c.refusal->node, c.first_pool) << "reuse " << reuse << ": the first t.pool, whose \"use\" reads";
     EXPECT_EQ(c.refused_kind, "t.pool");
     EXPECT_EQ(c.refusal->pass, 1u) << "reuse " << reuse << ": the pass template that read it, \"use\"";
   }
