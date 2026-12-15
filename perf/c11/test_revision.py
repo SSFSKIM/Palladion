@@ -58,7 +58,7 @@ def test_collect_stops_on_validation_or_output_drift(tmp_path, monkeypatch, scen
                 readbacks=reads, cache_readback_bytes=reads*1920*1080*4,
                 codec="hevc", preset_key="3"*64, render_epoch="4"*64,
                 package_hash=part, decoded_sha256=part, sources={"rendered": rendered, "cached": hits})
-    monkeypatch.setattr(delivery, "verify", lambda p: copy.deepcopy(artifacts[p]))
+    monkeypatch.setattr(delivery, "verify", lambda p, *, decodes: copy.deepcopy(artifacts[p]))
     rows = revision.collect(plan, tmp_path)
     assert [r["actual_route"] for r in rows] == [j["arm"] for j in plan["jobs"]]
     result = evidence.judge(plan, rows)

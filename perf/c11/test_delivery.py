@@ -21,7 +21,7 @@ def test_actual_device_not_requested_settings():
             delivery.device(log)
 
 
-def test_short_duplicate_and_wrong_clock(tmp_path):
+def test_short_duplicate_and_wrong_clock(tmp_path, monkeypatch):
     # CPU-only lossless file; descriptor and job report mirror the existing --encode reply.
     target = tmp_path / "scene.mkv"
     subprocess.run(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pixel_format", "rgb24",
@@ -37,14 +37,29 @@ def test_short_duplicate_and_wrong_clock(tmp_path):
     sidecar = dict(format="palladion.encode/0", sink="readback", frames=entries,
                    width=32, height=18, rate="60/1", preset_key="b"*64, render_epoch="c"*64)
 
+    decodes = {}
     def check():
         (tmp_path / "report.json").write_text(json.dumps(report))
         (tmp_path / "scene.mkv.json").write_text(json.dumps(sidecar))
-        return delivery.verify(tmp_path)
+        return delivery.verify(tmp_path, decodes=decodes)
     verified = check()
     assert verified["committed"] == 6
     assert verified["review_clip_sha256"] == hashlib.sha256(target.read_bytes()).hexdigest()
     assert verified["timeline"] == [[x["render_key"], "rendered"] for x in entries]
+    # A deferred pair may share a decode, never the manifest or an immediate probe.
+    with monkeypatch.context() as patch:
+        patch.setattr(delivery, "_decoded", lambda *args: pytest.fail("decoded identical file twice"))
+        assert check() == verified
+    assert delivery.verify(tmp_path) == verified
+    original = target.read_bytes()
+    target.write_bytes(b"truncated")
+    with pytest.raises(ValueError, match="decode"):
+        check()
+    target.write_bytes(original)
+    sidecar["width"] = encode["size"][0] = 30
+    with pytest.raises(ValueError, match="extent"):
+        check()
+    sidecar["width"] = encode["size"][0] = 32
     report["cache"] = True
     encode.update(readbacks=6, cache_readback_bytes=6*32*18*4)
     encode["diagnostics"] = [{"code": "FRAME_CACHE_WRITE_FAILED", "severity": "warning"}]

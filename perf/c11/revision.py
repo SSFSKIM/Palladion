@@ -79,6 +79,7 @@ def collect(plan, directory, *, validate=False):
     case = _check_plan(plan)
     rows = []
     reference = None
+    decodes = {}
     for job in (plan["jobs"][:2] if validate else plan["jobs"]):
         folder = directory / str(job["index"])
         take = json.loads((folder / "take.json").read_text())
@@ -91,7 +92,7 @@ def collect(plan, directory, *, validate=False):
         for phase in ("first", "edit"):
             (directory / "checking.json").write_text(json.dumps(
                 dict(index=job["index"], arm=job["arm"], phase=phase)))
-            files.append(delivery.verify(folder / phase))
+            files.append(delivery.verify(folder / phase, decodes=decodes))
         first, edit = files
         # report.cache only says reads were enabled. Each written frame must also
         # have been read back from the GPU, including new frames after the edit.
