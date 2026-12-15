@@ -1608,7 +1608,9 @@ class Build {
         UsePart part;
         part.part = std::uint16_t(part_k), part.parts = std::uint16_t(part_n);
         const UsePart by_rows = rows ? rows(ut) : UsePart{};
-        for (const auto& [slot, whole] : resolve(a, w, ut, rep, count)) {
+        const std::vector<std::pair<std::uint32_t, bool>> resolved = resolve(a, w, ut, rep, count);
+        if (!a.error.empty()) return;  // resolve refused: its text and type stand, and no later use is made
+        for (const auto& [slot, whole] : resolved) {
           if (!whole && part_n && (part_n > 0xFFFF || part_k >= part_n)) {
             a.error = "L5.parts: pass '" + pd.label + "' writes part " + std::to_string(part_k) + " of " +
                       std::to_string(part_n) + " of " + a.labels[slot] + ", past the 65,535 parts a use can name";
@@ -1678,9 +1680,11 @@ class Build {
               for (std::uint64_t k = 0; k < n; ++k) {
                 const Chunk ch{k * c.most, std::min(c.extent, (k + 1) * c.most), std::uint32_t(k), std::uint32_t(n)};
                 emit(w, t, rep, count, whole, -1, 0, nullptr, ch, k > 0);
+                if (!a.error.empty()) return;  // refused: walk no further repetition or chunk
               }
             } else {
               emit(w, t, rep, count, whole, -1, 0, nullptr, combines[t].value_or(Chunk{}));
+              if (!a.error.empty()) return;
             }
           }
         i = j;
@@ -1730,8 +1734,10 @@ class Build {
               return p;
             };
             const Region region{0, r0, x.width, r1 - r0};
-            for (std::size_t t = 0; t < work.fragment->passes.size(); ++t)
+            for (std::size_t t = 0; t < work.fragment->passes.size(); ++t) {
               emit(w, t, 0, 1, region, std::int32_t(r), band, rows);
+              if (!a.error.empty()) return;  // refused: walk no further band or rectangle
+            }
           }
           by_rows.insert(work.links.begin(), work.links.end());  // a fused stage's links' ids too
         }
