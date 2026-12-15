@@ -244,10 +244,17 @@ Outcome execute(const Exec& ex, const Run& run) {
   ctx.chooser = &chooser;
   ctx.frame = &frame_data;
   ctx.reuse_scratch = ex.reuse_scratch && run.reuse_scratch;
+  ctx.time_each_dispatch = run.time_each_dispatch;
   Instantiated inst = instantiate(ctx);
-  if (!inst.instance) return fail("not instantiated: " + inst.error);
+  if (!inst.instance) {
+    out.refusal = inst.refusal;
+    if (inst.refusal && inst.refusal->node < plan.nodes.size()) out.refused_kind = plan.nodes[inst.refusal->node].shape.kind;
+    return fail("not instantiated: " + inst.error);
+  }
   const Instance& I = *inst.instance;
   for (std::uint32_t c : I.chains) out.chains.push_back(plan.chains[c].id);
+  for (const Work& w : I.works)
+    for (const PassCut& c : w.cuts) out.time_cuts += c.axis != PassCut::Axis::None && c.most < c.extent;
   for (const Work& w : I.works) {
     out.implementations.push_back(w.implementation);
     out.kinds.push_back(w.chain >= 0 ? std::string() : plan.nodes[w.node].shape.kind);
@@ -275,6 +282,8 @@ Outcome execute(const Exec& ex, const Run& run) {
       f.stages = std::uint32_t(x.works.size());
       f.width = x.width, f.height = x.height, f.band_rows = x.band_rows, f.bands = x.bands;
       f.reaches = x.reaches, f.lags = x.lags;
+      f.cut_rows = x.cut_rows;
+      f.alone = x.run == RunSite::kAlone;
       for (std::uint32_t w : x.works) f.kinds.push_back(plan.nodes[I.works[w].node].shape.kind);
       f.covered.assign(x.works.size(), 0);
       f.rects.resize(x.works.size());
@@ -456,6 +465,43 @@ Outcome execute(const Exec& ex, const Run& run) {
       }
     }
     if (!waited.empty()) return fail(finish(waited));
+    if (run.waited) run.waited(dev, I, ui, *rec);
+    // With `timed`: each bracket's interval, from its two Timestamp passes (gpu.h, Recording::timestamp), and the
+    // estimates of the Work passes between them. A timestamp the device has not answered yet is asked again, briefly.
+    {
+      std::optional<std::size_t> open;
+      TimedNode t;
+      const auto stamp = [&](std::uint32_t p) -> std::optional<std::uint64_t> {
+        for (int tries = 0; tries < 200; ++tries) {
+          const std::optional<std::uint64_t> v = rec->timestamp(p);
+          if (!v || *v != gpu::kTimestampNotYet) return v;
+          std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return std::nullopt;
+      };
+      std::optional<std::uint64_t> began;
+      for (std::uint32_t p = 0; p < u.passes.size(); ++p) {
+        const PassSite& ps = u.passes[p];
+        if (ps.kind == PassSite::Kind::Timestamp) {
+          if (!open) {
+            open = p;
+            t = TimedNode{};
+            t.unit = ui;
+            began = stamp(p);
+          } else {
+            const std::optional<std::uint64_t> ended = stamp(p);
+            if (began && ended && *ended >= *began) t.measured_ns = *ended - *began;
+            out.timed.push_back(t);
+            open.reset();
+          }
+          continue;
+        }
+        if (!open || ps.kind != PassSite::Kind::Work) continue;
+        if (t.label.empty()) t.label = u.labels.passes[p];
+        ++t.passes;
+        if (ps.estimated) ++t.estimated, t.estimate_ps += ps.estimate_ps;
+      }
+    }
     // Each submission's GPU interval (DeviceOptions::submissionTiming) from the Completion its wait returns, by serial:
     // all have completed, so each wait returns at once.
     for (const gpu::Serial sv : serials) {

@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "harness.h"
+#include "kinds.h"
 
 namespace palladion::graph::check {
 
@@ -66,7 +67,15 @@ Run run_of(const RunChain& ch, std::string name, std::uint32_t width, std::uint3
            std::vector<std::pair<std::string, std::uint64_t>> tuning);
 /// The world extended by register_runs, its pipelines warmed over `base`'s (null pipelines, with `error`, when they
 /// cannot be made): the runs stay out of the warmed class graph-cost salts and times, like the shutter's extension.
-Exec runs_exec(const Exec& base, std::string* error);
+/// `costs` Reference is the whole-extent oracle's fixture (kinds.h, RunCosts), for reference_run alone.
+Exec runs_exec(const Exec& base, std::string* error, std::uint64_t texel_ps = 500, RunCosts costs = RunCosts::Taps);
+/// The whole-extent oracle, graph-check's standing oracle: `ch` at `width` x `height` with band_bytes 0 over
+/// `reference` (runs_exec(..., RunCosts::Reference)), each dispatch bracketed on its own. On every class it fails unless
+/// the instance lowered no run and no time cut (no cut arm is compared with a baseline itself cut), and it prints its
+/// longest dispatch; unvalidated, it fails any dispatch above dispatch_ns's ceiling (kDispatchNsCeiling, 25 ms), and
+/// validated it records the figure only. Its picture is the oracle the banded and cut lowerings are compared with.
+Outcome reference_run(const Exec& reference, const RunChain& ch, std::uint32_t width, std::uint32_t height,
+                      const std::string& name);
 /// A banding of a chain: its tuning, the band height it forces and the bands that gives (0: the default's).
 struct RunConfig {
   std::string name;
@@ -83,10 +92,29 @@ std::vector<RunConfig> run_configs(const RunChain& ch, std::uint32_t width, std:
 /// the reaches past a band.
 std::string run_structure(const Outcome& o, const RunChain& ch, const RunConfig& cfg, std::uint32_t width,
                           std::uint32_t height);
-/// The oracle arm at each size, over runs_exec(base): every chain whole, then under each of run_configs (one-row bands
+/// The oracle arm at each size, over runs_exec(base): every chain whole (reference_run), then under each of run_configs (one-row bands
 /// at the first size, and for the first chain at every size), the structure on every device and the bytes where it
-/// runs kernels; at a size some band height cuts into exactly 64 bands, a run of 64 bands.
+/// runs kernels; at a size some band height cuts into exactly 64 bands, a run of 64 bands. run_structure's band height is
+/// the bytes rule clamped by the time rule (each stage's RunFigure::cut_rows), as the instance makes it.
+/// Within it, per chain and size, the bound on one dispatch (runs_cut_arm): over a registry whose regional stages
+/// declare a raised placeholder (20 ns a tap), at a dispatch_ns derived from the estimates (two rows of the chain's
+/// costliest stage, and at least two whole non-regional passes, so g.source and g.encode stay whole; failing by name
+/// above apple_tile's ceiling), the chain with band_bytes 0 (each regional stage a run of one node, cut by rows) and at
+/// the default band_bytes (runs whose bands follow the time rule), each against the same oracle byte for byte, and every
+/// stage's rectangles within its time rule and covering the raster. On apple_tile, at one nanosecond below one row of the
+/// costliest stage (where that row is above a whole non-regional pass), the instance is refused as DispatchBound naming
+/// a g.run.filter node, pass 0, its one-row estimate and the bound.
 void runs_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes);
+void runs_cut_arm(const Exec& ex, const Exec& heavy, const RunChain& ch, std::uint32_t w, std::uint32_t h,
+                  const std::vector<std::uint8_t>* oracle, const std::string& oracle_name);
+/// The timestamps against the estimates (the bound's case f): every run chain whole (band_bytes 0) at each size, each
+/// dispatch bracketed on its own (Run::time_each_dispatch), the job executed kTimingWarmups + kTimingRepeats times and
+/// judged by judge_dispatches (dispatch_timing.h), which prints each dispatch's median, min and max beside its estimate,
+/// estimate/median, its provenance and the bound. On a device that validates it records and judges nothing
+/// (graph-check's cases all validate); unvalidated (graph-cost's timed row) it fails on (a) a Calibrated median above
+/// its estimate and (b) any median above the bound in force. It fails on any bracket the device left unanswered, which
+/// would leave later dispatches uncompared. On a device that reports no timestamps it reports a vacuous compare.
+void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& sizes);
 /// The four-stage chains at the picture's size, whole and in 7 bands, over runs_exec(base): their pictures appended
 /// to `captures` (job_captures, so the oracle and poison passes cover banding too).
 void runs_captures(const Exec& base, std::vector<std::vector<std::uint8_t>>* captures);
