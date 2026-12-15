@@ -5,6 +5,7 @@ committed file is the generator's output; test_gate_lanes.py, what the lanes and
 
 import os
 import re
+import shutil
 import subprocess
 import time
 
@@ -239,6 +240,7 @@ def test_each_lane_runs_its_slice_of_premerge_and_uploads_its_run():
 
 
 def test_a_lane_after_a_builder_starts_from_its_build_directory():
+    gate = gate_module()
     after = {x["name"]: x["after"] for x in lanes() if "after" in x}
     assert after  # the split relies on it: each build runs once, on its own runner
     for name, up in after.items():
@@ -247,20 +249,45 @@ def test_a_lane_after_a_builder_starts_from_its_build_directory():
         order = [s["uses"] or s["run"] for s in st]
         touch = next(i for i, s in enumerate(st) if s["run"].startswith("git ls-files -z | xargs -0 touch"))
         fetch = next(i for i, s in enumerate(st) if s["uses"].startswith("actions/download-artifact"))
-        unpack = next(i for i, s in enumerate(st) if s["run"].startswith("tar -I 'zstd --long=30' -xf"))
+        unpack = next(i for i, s in enumerate(st) if "| zstd --long=30 -d | tar -xf -" in s["run"])
         assert order[0].startswith("actions/checkout") and 0 < touch < fetch < unpack < order.index("tools/bootstrap")
-        assert f"          name: build-linux-{up}" in st[fetch]["lines"]
+        # every part of its own builder's hand-on, and no other lane's (whose name may extend this one's)
+        assert f"          pattern: build-linux-{up}.part*" in st[fetch]["lines"]
+        assert "          merge-multiple: true" in st[fetch]["lines"]
         # it restores its builder's compiler cache, and saves none
         assert f"            sccache-linux-x86_64.{up}." in "\n".join(st[unpack + 2]["lines"])
         assert not any("sccache-restored" in s["run"] for s in st)
     for up in set(after.values()):
         st = steps(f"linux-{up}")
-        gate = next(i for i, s in enumerate(st) if s["id"] == "gate")
-        pack = next(i for i, s in enumerate(st) if "-cf \"$RUNNER_TEMP/build.tar.zst\" build" in s["run"])
-        [hand] = [i for i, s in enumerate(st) if s["uses"].startswith("actions/upload-artifact")
-                  and f"          name: build-linux-{up}" in s["lines"]]
-        assert gate < pack < hand
-        assert st[pack]["if"] == st[hand]["if"] == "steps.gate.outcome == 'success'"
+        gate_i = next(i for i, s in enumerate(st) if s["id"] == "gate")
+        pack = next(i for i, s in enumerate(st) if "split -n" in s["run"])
+        hands = [i for i, s in enumerate(st) if s["uses"].startswith("actions/upload-artifact")
+                 and any(x.startswith(f"          name: build-linux-{up}.part") for x in s["lines"])]
+        assert len(hands) == gate.HANDOFF_PARTS and gate_i < pack < hands[0]
+        assert {st[i]["if"] for i in [pack, *hands]} == {"steps.gate.outcome == 'success'"}
+        paths = sorted(x for i in hands for x in st[i]["lines"] if x.startswith("          path: "))
+        assert paths == [f"          path: ${{{{ runner.temp }}}}/handoff/build.tar.zst.{i:02}"
+                         for i in range(gate.HANDOFF_PARTS)]
+
+
+def test_the_hand_on_round_trips(tmp_path):
+    """The builder's pack and a later lane's unpack, as the workflow runs them."""
+    if shutil.which("zstd") is None:
+        pytest.skip("needs zstd, as the hosted runner has")
+    [pack] = {s["run"] for job in builders() for s in steps(job) if "split -n" in s["run"]}
+    [unpack] = {s["run"] for job in lane_jobs() for s in steps(job) if "| zstd --long=30 -d |" in s["run"]}
+    src, dst, temp = tmp_path / "src", tmp_path / "dst", tmp_path / "temp"
+    for d in (src / "build/x", dst, temp):
+        d.mkdir(parents=True)
+    blob = os.urandom(300000)
+    (src / "build/x/a").write_bytes(blob)
+    (src / "build/x/b").write_bytes(blob)  # far apart in a real build; the window finds them
+    env = {**os.environ, "RUNNER_TEMP": str(temp)}
+    for cwd, cmd in ((src, pack), (dst, unpack)):
+        r = subprocess.run(["bash", "-ec", cmd], cwd=cwd, env=env, capture_output=True, text=True)
+        assert r.returncode == 0, cmd + r.stderr
+    assert (dst / "build/x/a").read_bytes() == (dst / "build/x/b").read_bytes() == blob
+    assert not (temp / "handoff").exists()
 
 
 def test_sources_made_old_leave_a_handed_on_build_up_to_date(tmp_path):

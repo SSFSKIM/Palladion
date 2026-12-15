@@ -3544,7 +3544,11 @@ SCCACHE_MARK = "$RUNNER_TEMP/sccache-restored"
 SCCACHE_KEY = "sccache-linux-x86_64"
 ON_MAIN = "github.ref == 'refs/heads/main'"
 SAVES = f"{ON_MAIN} && !cancelled()"  # not led by `!`, which YAML reads as a tag
-HANDOFF = "$RUNNER_TEMP/build.tar.zst"
+HANDOFF = "$RUNNER_TEMP/handoff"
+# The hand-on goes as this many artifacts, which download-artifact fetches at once: one stream of
+# the sanitizer build's 3.2 GB took a shard 1 to 8 minutes while its siblings took one (runs
+# 49551833973, 49564216692). `.part` keeps one lane's names from matching another's pattern.
+HANDOFF_PARTS = 4
 # A Linux test binary carries the debug information of every library it links, so the sanitizer
 # build repeats the same bytes across a hundred binaries, further apart than zstd's default window:
 # a 1 GiB window (which the reader names too) finds them.
@@ -3635,9 +3639,11 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
             f"      - run: git ls-files -z | xargs -0 touch -h -d {SOURCES_TIME}",
             "      - uses: actions/download-artifact@v8",
             "        with:",
-            f"          name: build-{h}-{after}",
-            "          path: ${{ runner.temp }}",
-            f"      - run: tar -I '{HANDOFF_ZSTD}' -xf \"{HANDOFF}\" && rm \"{HANDOFF}\" && df -h .",
+            f"          pattern: build-{h}-{after}.part*",
+            f"          path: {HANDOFF.replace('$RUNNER_TEMP', '${{ runner.temp }}')}",
+            "          merge-multiple: true",
+            f"      - run: cat \"{HANDOFF}\"/build.tar.zst.* | {HANDOFF_ZSTD} -d | tar -xf - && rm -r \"{HANDOFF}\" "
+            "&& df -h .",
         ]
     first_shard = "matrix.shard == 1" if n > 1 else ""
     out += cache_steps(after or name, saves=not after, only=first_shard)
@@ -3666,16 +3672,21 @@ def lane_job(h: str, spec: dict, lane: dict, first: bool, builder: bool) -> list
         out += [
             "      # the build directory, for the lanes that start after this one",
             "      - if: steps.gate.outcome == 'success'",
-            f"        run: du -sh build && tar -I '{HANDOFF_ZSTD} -T0 -3' -cf \"{HANDOFF}\" build && ls -l \"{HANDOFF}\"",
-            "      - if: steps.gate.outcome == 'success'",
-            "        uses: actions/upload-artifact@v7",
-            "        with:",
-            f"          name: build-{h}-{name}",
-            f"          path: {HANDOFF.replace('$RUNNER_TEMP', '${{ runner.temp }}')}",
-            "          retention-days: 1",
-            "          compression-level: 0",
-            "          overwrite: true",
+            f"        run: du -sh build && mkdir \"{HANDOFF}\" && tar -cf - build | {HANDOFF_ZSTD} -T0 -3 "
+            f"-o \"{HANDOFF}/build.tar.zst\" && split -n {HANDOFF_PARTS} -d \"{HANDOFF}/build.tar.zst\" "
+            f"\"{HANDOFF}/build.tar.zst.\" && rm \"{HANDOFF}/build.tar.zst\" && ls -l \"{HANDOFF}\"",
         ]
+        for i in range(HANDOFF_PARTS):
+            out += [
+                "      - if: steps.gate.outcome == 'success'",
+                "        uses: actions/upload-artifact@v7",
+                "        with:",
+                f"          name: build-{h}-{name}.part{i}",
+                f"          path: {HANDOFF.replace('$RUNNER_TEMP', '${{ runner.temp }}')}/build.tar.zst.{i:02}",
+                "          retention-days: 1",
+                "          compression-level: 0",
+                "          overwrite: true",
+            ]
     out += cache_save_steps(name, deps=first, sccache=not after, only=first_shard)
     return out
 

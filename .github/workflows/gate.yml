@@ -74,12 +74,36 @@ jobs:
           overwrite: true  # a rerun of the job replaces its record, which the judge then reads
       # the build directory, for the lanes that start after this one
       - if: steps.gate.outcome == 'success'
-        run: du -sh build && tar -I 'zstd --long=30 -T0 -3' -cf "$RUNNER_TEMP/build.tar.zst" build && ls -l "$RUNNER_TEMP/build.tar.zst"
+        run: du -sh build && mkdir "$RUNNER_TEMP/handoff" && tar -cf - build | zstd --long=30 -T0 -3 -o "$RUNNER_TEMP/handoff/build.tar.zst" && split -n 4 -d "$RUNNER_TEMP/handoff/build.tar.zst" "$RUNNER_TEMP/handoff/build.tar.zst." && rm "$RUNNER_TEMP/handoff/build.tar.zst" && ls -l "$RUNNER_TEMP/handoff"
       - if: steps.gate.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
-          name: build-linux-build
-          path: ${{ runner.temp }}/build.tar.zst
+          name: build-linux-build.part0
+          path: ${{ runner.temp }}/handoff/build.tar.zst.00
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+      - if: steps.gate.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-linux-build.part1
+          path: ${{ runner.temp }}/handoff/build.tar.zst.01
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+      - if: steps.gate.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-linux-build.part2
+          path: ${{ runner.temp }}/handoff/build.tar.zst.02
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+      - if: steps.gate.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-linux-build.part3
+          path: ${{ runner.temp }}/handoff/build.tar.zst.03
           retention-days: 1
           compression-level: 0
           overwrite: true
@@ -148,12 +172,36 @@ jobs:
           overwrite: true  # a rerun of the job replaces its record, which the judge then reads
       # the build directory, for the lanes that start after this one
       - if: steps.gate.outcome == 'success'
-        run: du -sh build && tar -I 'zstd --long=30 -T0 -3' -cf "$RUNNER_TEMP/build.tar.zst" build && ls -l "$RUNNER_TEMP/build.tar.zst"
+        run: du -sh build && mkdir "$RUNNER_TEMP/handoff" && tar -cf - build | zstd --long=30 -T0 -3 -o "$RUNNER_TEMP/handoff/build.tar.zst" && split -n 4 -d "$RUNNER_TEMP/handoff/build.tar.zst" "$RUNNER_TEMP/handoff/build.tar.zst." && rm "$RUNNER_TEMP/handoff/build.tar.zst" && ls -l "$RUNNER_TEMP/handoff"
       - if: steps.gate.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
-          name: build-linux-build-sanitize
-          path: ${{ runner.temp }}/build.tar.zst
+          name: build-linux-build-sanitize.part0
+          path: ${{ runner.temp }}/handoff/build.tar.zst.00
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+      - if: steps.gate.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-linux-build-sanitize.part1
+          path: ${{ runner.temp }}/handoff/build.tar.zst.01
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+      - if: steps.gate.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-linux-build-sanitize.part2
+          path: ${{ runner.temp }}/handoff/build.tar.zst.02
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+      - if: steps.gate.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-linux-build-sanitize.part3
+          path: ${{ runner.temp }}/handoff/build.tar.zst.03
           retention-days: 1
           compression-level: 0
           overwrite: true
@@ -185,9 +233,10 @@ jobs:
       - run: git ls-files -z | xargs -0 touch -h -d 2000-01-01T00:00:00Z
       - uses: actions/download-artifact@v8
         with:
-          name: build-linux-build
-          path: ${{ runner.temp }}
-      - run: tar -I 'zstd --long=30' -xf "$RUNNER_TEMP/build.tar.zst" && rm "$RUNNER_TEMP/build.tar.zst" && df -h .
+          pattern: build-linux-build.part*
+          path: ${{ runner.temp }}/handoff
+          merge-multiple: true
+      - run: cat "$RUNNER_TEMP/handoff"/build.tar.zst.* | zstd --long=30 -d | tar -xf - && rm -r "$RUNNER_TEMP/handoff" && df -h .
       - id: deps
         uses: actions/cache/restore@v6
         with:
@@ -238,9 +287,10 @@ jobs:
       - run: git ls-files -z | xargs -0 touch -h -d 2000-01-01T00:00:00Z
       - uses: actions/download-artifact@v8
         with:
-          name: build-linux-build-sanitize
-          path: ${{ runner.temp }}
-      - run: tar -I 'zstd --long=30' -xf "$RUNNER_TEMP/build.tar.zst" && rm "$RUNNER_TEMP/build.tar.zst" && df -h .
+          pattern: build-linux-build-sanitize.part*
+          path: ${{ runner.temp }}/handoff
+          merge-multiple: true
+      - run: cat "$RUNNER_TEMP/handoff"/build.tar.zst.* | zstd --long=30 -d | tar -xf - && rm -r "$RUNNER_TEMP/handoff" && df -h .
       - id: deps
         uses: actions/cache/restore@v6
         with:
@@ -287,9 +337,10 @@ jobs:
       - run: git ls-files -z | xargs -0 touch -h -d 2000-01-01T00:00:00Z
       - uses: actions/download-artifact@v8
         with:
-          name: build-linux-build
-          path: ${{ runner.temp }}
-      - run: tar -I 'zstd --long=30' -xf "$RUNNER_TEMP/build.tar.zst" && rm "$RUNNER_TEMP/build.tar.zst" && df -h .
+          pattern: build-linux-build.part*
+          path: ${{ runner.temp }}/handoff
+          merge-multiple: true
+      - run: cat "$RUNNER_TEMP/handoff"/build.tar.zst.* | zstd --long=30 -d | tar -xf - && rm -r "$RUNNER_TEMP/handoff" && df -h .
       - id: deps
         uses: actions/cache/restore@v6
         with:
