@@ -1,0 +1,71 @@
+// pld-exprnodes-refit <artifact directory | artifact>...: the CPU refit of engine.expr_surface's calibration sitting
+// (Check.CalibrateStampFree) from its artifacts (calibrate_fit.h; N3's calibrate_io.h), on N3's exact solver. No device:
+// each artifact's one spec is rebuilt through calibration_spec for the artifact's run and class and refitted
+// (refit_calibration, refused by name where the rebuilt spec is not the recorded one), and the fit printed as the
+// sitting prints it. A directory stands for the six artifacts in it. The only path by which a Calibrated row reaches
+// cost.cpp. Eligibility is N3's: the reader refuses a point that claims eligibility without hardware, no validation and
+// timestamps, and calibrate_cost refuses an ineligible point or one of another class by name, so a validated, trace or
+// non-apple_tile sitting never refits Calibrated.
+// Exit 0 when every fit ran (a fit the solver refuses is a result, printed), 1 when a rebuilt spec is not the recorded
+// one, 2 when an artifact does not read (or a directory lacks one of the six).
+#include <cstdio>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "calibrate_fit.h"
+
+int main(int argc, char** argv) {
+  using namespace palladion::render::exprnodes;
+  namespace check = palladion::graph::check;
+  if (argc < 2) {
+    std::fprintf(stderr, "usage: pld-exprnodes-refit <artifact directory | calibrate-expr-<fit>.txt>...\n");
+    return 2;
+  }
+  std::vector<std::string> paths;
+  for (int i = 1; i < argc; ++i) {
+    const std::filesystem::path a = argv[i];
+    if (!std::filesystem::is_directory(a)) {
+      paths.push_back(a.string());
+      continue;
+    }
+    for (const check::NamedSpec& n : calibration_specs("", std::nullopt)) {
+      const std::filesystem::path f = a / calibration_artifact_file(n.name);
+      if (!std::filesystem::exists(f)) {
+        std::fprintf(stderr, "pld-exprnodes-refit: %s: no %s\n", a.c_str(), f.filename().c_str());
+        return 2;
+      }
+      paths.push_back(f.string());
+    }
+  }
+  int rc = 0;
+  for (const std::string& path : paths) {
+    std::string error;
+    const std::optional<check::CalibrationArtifact> art = check::read_calibration_artifact(path, &error);
+    if (!art) {
+      std::fprintf(stderr, "pld-exprnodes-refit: %s: %s\n", path.c_str(), error.c_str());
+      return 2;
+    }
+    if (art->specs.size() != 1) {
+      std::fprintf(stderr, "pld-exprnodes-refit: %s: %zu specs, not one\n", path.c_str(), art->specs.size());
+      return 2;
+    }
+    const std::string& name = art->specs.front().name;
+    bool known = false;
+    check::CalibrationSpec rebuilt;
+    for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel})
+      for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags})
+        if (calibration_fit_name(ev, p) == name) known = true, rebuilt = calibration_spec(ev, p, art->run_id, art->device_class).spec;
+    std::printf("calibrate-expr refit %s run=%s class=%s points=%zu\n", path.c_str(), art->run_id.c_str(),
+                art->device_class ? palladion::gpu::className(*art->device_class) : "na", art->points.size());
+    if (!known) {
+      std::fprintf(stderr, "pld-exprnodes-refit: %s: no fit of engine.expr_surface is named %s\n", path.c_str(), name.c_str());
+      rc = 1;
+      continue;
+    }
+    const check::CostCalibration c = check::refit_calibration(*art, name, rebuilt);
+    print_calibration_fit(name, art->points.size(), c);
+    if (c.refusal.rfind("refit refused: ", 0) == 0) rc = 1;
+  }
+  return rc;
+}

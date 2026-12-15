@@ -1199,7 +1199,8 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
 // validated cover). calibrate_sweep.h holds the design: growing shapes only, rows for the evaluate pass and steps for
 // fix-up and flags, two passes over the sweep, each run's 8 executions (a warm-up discarded, 7 judged) shared by its
 // templates' points. N3's calibrate_cost fits each evaluator's and pass's row; the lines carry every point, fit and
-// row, for the coordinator's read, and nothing is written to cost.cpp from here. PLD_EXPRNODES_RUN_ID names the run.
+// row, for the coordinator's read, and nothing is written to cost.cpp from here: every point goes to the six artifacts
+// in PLD_EXPRNODES_ARTIFACT_DIR, which pld-exprnodes-refit refits on the CPU. PLD_EXPRNODES_RUN_ID names the run.
 TEST_F(Check, CalibrateStampFree) {
   const char* m = std::getenv("PLD_EXPRNODES_SWEEP");
   if (!m || std::string(m) != "calibrate") GTEST_SKIP() << "the calibration runs only under PLD_EXPRNODES_SWEEP=calibrate";
@@ -1220,8 +1221,24 @@ TEST_F(Check, CalibrateStampFree) {
   for (const std::string& l : d.manifest) std::printf("%s\n", l.c_str());
   std::printf("calibrate-expr runs=%zu\n", d.runs.size());
   std::fflush(stdout);
-  const std::vector<CalPoint> points =
-      measure_design(*dev_, d, 2, [&](const CalRun& r) { return execute_run(*dev_, d, r); });
+  // The six artifacts (calibrate_fit.h), every point written as it is measured: the record a refit reads
+  // (pld-exprnodes-refit), and the only source of a Calibrated row.
+  const char* dir = std::getenv("PLD_EXPRNODES_ARTIFACT_DIR");
+  CalArtifacts artifacts;
+  std::string artifact_error;
+  const bool writing = dir && *dir;
+  if (writing) ASSERT_TRUE(artifacts.open(dir, run_id, cls, &artifact_error)) << artifact_error;
+  std::printf("calibrate-expr artifacts dir=%s\n", writing ? dir : "none (PLD_EXPRNODES_ARTIFACT_DIR unset)");
+  std::size_t unwritten = 0;
+  const std::vector<CalPoint> points = measure_design(
+      *dev_, d, 2, [&](const CalRun& r) { return execute_run(*dev_, d, r); },
+      [&](const CalPoint& p) {
+        if (writing && !artifacts.add(p, &artifact_error)) ++unwritten;
+      });
+  if (writing) {
+    EXPECT_EQ(unwritten, 0u) << artifact_error;
+    EXPECT_TRUE(artifacts.close(&artifact_error)) << artifact_error;
+  }
   std::size_t refused = 0;
   for (const CalPoint& p : points) refused += !p.point.refusal.empty();
   EXPECT_EQ(refused, 0u) << "points not measured (their lines name why)";

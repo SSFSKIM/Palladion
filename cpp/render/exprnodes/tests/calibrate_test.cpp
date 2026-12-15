@@ -12,10 +12,12 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <filesystem>
 #include <cstdio>
 #include <map>
 
 #include "calibrate_sweep.h"
+#include "palladion/graph/check/calibrate_io.h"
 #include "palladion/gpu/trace.h"
 
 namespace palladion::render::exprnodes::test {
@@ -190,8 +192,40 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
       EXPECT_EQ(p.point.refusal, "");
       EXPECT_FALSE(p.point.eligible) << "a trace device's point is never eligible";
       p.point.eligible = true;  // the synthetic times stand in for a hardware device's
+      p.point.executor = "hardware", p.point.validated = false, p.point.timestamps = true;
     }
-    const std::vector<CalFit> fits = fit_design(points, gpu::DeviceClass::AppleTile, std::string("synthetic ") + truth.name);
+    const std::string run_id = std::string("synthetic-") + truth.name;
+    const std::vector<CalFit> fits = fit_design(points, gpu::DeviceClass::AppleTile, run_id);
+    // The refit's path: the six artifacts written as the sitting writes them, read back and refitted through the same
+    // specs, give the same rows.
+    {
+      const std::filesystem::path dir = std::filesystem::path(::testing::TempDir()) / ("exprnodes-artifacts-" + std::string(truth.name));
+      std::filesystem::remove_all(dir);
+      std::filesystem::create_directories(dir);
+      CalArtifacts artifacts;
+      std::string e;
+      ASSERT_TRUE(artifacts.open(dir.string(), run_id, gpu::DeviceClass::AppleTile, &e)) << e;
+      for (const CalPoint& p : points) ASSERT_TRUE(artifacts.add(p, &e)) << e;
+      ASSERT_TRUE(artifacts.close(&e)) << e;
+      for (const CalFit& f : fits) {
+        const std::string name = calibration_fit_name(f.ev, f.pass);
+        const auto art = check::read_calibration_artifact((dir / calibration_artifact_file(name)).string(), &e);
+        ASSERT_TRUE(art) << name << ": " << e;
+        const check::CostCalibration again =
+            check::refit_calibration(*art, name, calibration_spec(f.ev, f.pass, art->run_id, art->device_class).spec);
+        ASSERT_EQ(again.refusal, f.c.refusal) << name;
+        ASSERT_EQ(again.fit.size(), f.c.fit.size()) << name;
+        for (std::size_t i = 0; i < again.fit.size(); ++i)
+          EXPECT_EQ(again.fit[i].envelope_ps, f.c.fit[i].envelope_ps) << name << " " << again.fit[i].name;
+        EXPECT_EQ(again.provenance, f.c.provenance) << name;
+        EXPECT_EQ(again.bracket_ns, f.c.bracket_ns) << name;
+        // A spec rebuilt otherwise is refused by name.
+        check::CalibrationSpec other = calibration_spec(f.ev, f.pass, art->run_id, art->device_class).spec;
+        other.dispatches += 1;
+        EXPECT_EQ(check::refit_calibration(*art, name, other).refusal.rfind("refit refused: ", 0), 0u) << name;
+      }
+      std::filesystem::remove_all(dir);
+    }
     ASSERT_EQ(fits.size(), 6u);
     for (const CalFit& f : fits) {
       SCOPED_TRACE(std::string(evaluator_name(f.ev)) + " " + pass_name(f.pass));
@@ -219,14 +253,17 @@ TEST(ExprCalibrate, ThePlanRecoversKnownRowsWithinStatedFactors) {
         const double want = truth.at(f.ev, f.pass, t.name), fitted = t.fitted_ps / want,
                      ratio = double(t.envelope_ps) / want;
         std::printf("calibrate-expr recovery case=\"%s\" evaluator=%s pass=%s term=%s truth_ps=%.0f fitted_ps=%.3f "
-                    "fitted_ratio=%.7f recovered_ps=%llu ratio=%.4f factor=%.2f%s\n",
+                    "fitted_ratio=%.7f raised_from_ratio=%s recovered_ps=%llu ratio=%.4f factor=%.2f%s\n",
                     truth.name, evaluator_name(f.ev), pass_name(f.pass), t.name.c_str(), want, t.fitted_ps, fitted,
+                    t.raised_from_ps ? std::to_string(*t.raised_from_ps / want).c_str() : "na",
                     (unsigned long long)t.envelope_ps, ratio, stated,
                     whole_chunk_fixed(f.pass, t.name) ? " whole-chunk-fixed" : "");
         if (truth.noise_free) {
           if (whole_chunk_fixed(f.pass, t.name)) {
             EXPECT_GE(fitted, 1.0 - kExact) << t.name;
             EXPECT_LE(fitted, 2.0 + kExact) << t.name;
+            // Where N3's two-stage fit raised it, its stage-1 figure (the LP's own) is the truth exactly.
+            if (t.raised_from_ps) EXPECT_NEAR(*t.raised_from_ps / want, 1.0, kExact) << t.name << ": stage 1 not exact";
           } else {
             EXPECT_NEAR(fitted, 1.0, kExact) << t.name << ": not recovered exactly from noise-free targets";
           }

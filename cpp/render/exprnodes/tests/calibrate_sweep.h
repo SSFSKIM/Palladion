@@ -33,7 +33,9 @@
 #include <string>
 #include <vector>
 
+#include "calibrate_fit.h"
 #include "palladion/graph/check/calibrate.h"
+#include "palladion/graph/check/calibrate_io.h"
 #include "palladion/render/exprnodes/cost.h"
 #include "world.h"
 
@@ -49,9 +51,6 @@ inline constexpr std::uint64_t kChunkCapPs = 6'000'000'000ull;  // 6 ms a chunk 
 inline constexpr std::uint64_t kTinyRunPs = 200'000'000;
 inline constexpr std::uint64_t kNominalDispatchPs = 10'000'000;
 
-/// Why the fix-up and flags rows' single figure is proved by the whole-chunk bound alone, printed beside each row (the
-/// coordinator's words).
-inline constexpr char kNoOneDispatch[] = "no one-dispatch chunk exists for this pass; every grid has seam words";
 
 const char* evaluator_name(Evaluator ev);
 const char* pass_name(Pass p);
@@ -114,8 +113,21 @@ struct CalPoint {
 
 /// Every run's points over `passes` passes of the sweep (interleaved: each pass runs every run), each run's executions
 /// shared by its templates' points. Prints a line per point.
+/// `on_point`, where set, is told each point as it is measured (the sitting's artifact writer).
 std::vector<CalPoint> measure_design(const gpu::Device& dev, const CalDesign& d, std::uint32_t passes,
-                                     const ExecuteRun& execute);
+                                     const ExecuteRun& execute, const std::function<void(const CalPoint&)>& on_point = {});
+
+/// The sitting's six artifacts (calibrate_fit.h), in `dir`: each fit's spec at open, each point as it is measured, the
+/// end at close. Every point is written, a refused or ineligible one included.
+class CalArtifacts {
+ public:
+  bool open(const std::string& dir, const std::string& run_id, std::optional<gpu::DeviceClass> cls, std::string* error);
+  bool add(const CalPoint& p, std::string* error);
+  bool close(std::string* error);
+
+ private:
+  std::vector<std::pair<std::string, std::unique_ptr<graph::check::CalibrationArtifactWriter>>> writers_;
+};
 
 struct CalFit {
   Evaluator ev = Evaluator::Tape;
@@ -125,7 +137,7 @@ struct CalFit {
 };
 
 /// N3's calibrate_cost per evaluator and pass over `points`; prints each fit's lines, its row and its provenance, and
-/// beside the fix-up and flags rows kNoOneDispatch.
+/// beside the fix-up and flags rows kNoOneDispatch (print_calibration_fit). Each fit's spec is calibration_spec's.
 std::vector<CalFit> fit_design(const std::vector<CalPoint>& points, gpu::DeviceClass cls, const std::string& run_id);
 
 }  // namespace palladion::render::exprnodes::test
