@@ -18,13 +18,25 @@ pld_library(pld_exprnodes
 # (cpp/render/overlay2d/link_closure.cmake), failing the configure, naming the path, if pld_rhi is reached.
 set(PLD_OVERLAY2D_PRODUCTION "${PLD_OVERLAY2D_PRODUCTION};pld_exprnodes;pld_exprnodes_layout" CACHE INTERNAL "")
 
+# The six calibration fits apart from any device (tests/calibrate_fit.h): the specs the sitting, the refit and the
+# recovery test share, on N3's calibration artifact. pld-exprnodes-refit <artifact dir | artifact>...: the CPU refit of
+# a sitting (n4-expr-calibrate's calibrate-artifacts/), the only source of a Calibrated row.
+add_library(pld_exprnodes_calibrate_fit STATIC tests/calibrate_fit.cpp)
+target_include_directories(pld_exprnodes_calibrate_fit PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+target_link_libraries(pld_exprnodes_calibrate_fit PUBLIC pld_exprnodes pld_graph_calibrate_io)
+add_executable(pld-exprnodes-refit tests/refit_main.cpp)
+target_compile_options(pld-exprnodes-refit PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+target_link_libraries(pld-exprnodes-refit PRIVATE pld_exprnodes_calibrate_fit)
+set_target_properties(pld-exprnodes-refit PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
 # The CPU and trace-device tests (no GPU): the kind, the form and its layout against today's Prepass, the package, the
 # fragment, sizes, CPU work, pushed blocks and declared uses, the cut, the generated modules and kernels.
 pld_test(pld_exprnodes_test
   SOURCES tests/layout_test.cpp tests/kind_test.cpp tests/cost_test.cpp tests/kernels_test.cpp tests/node_test.cpp
           tests/provisional_test.cpp tests/loops_test.cpp tests/calibrate_test.cpp tests/calibrate_sweep.cpp
   DEPS pld_exprnodes pld_exprnodes_shaders pld_exprnodes_control_shaders pld_render_expr_gpu pld_gpu_trace
-       pld_gpu_testkit pld_eval_testing pld_motion_composite pld_graph_dispatch_timing pld_graph_calibrate)
+       pld_gpu_testkit pld_eval_testing pld_motion_composite pld_graph_dispatch_timing pld_graph_calibrate
+       pld_exprnodes_calibrate_fit)
 target_include_directories(pld_exprnodes_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests"
                                                       "${CMAKE_SOURCE_DIR}/cpp/render/expr/src")
 target_compile_definitions(pld_exprnodes_test PRIVATE "PLD_SPIRV_VAL=\"${PLD_SPIRV_VAL}\""
@@ -36,6 +48,7 @@ add_executable(pld-exprnodes-check tests/check_gpu_test.cpp tests/calibrate_swee
 target_compile_options(pld-exprnodes-check PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 target_include_directories(pld-exprnodes-check PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 target_link_libraries(pld-exprnodes-check PRIVATE pld_exprnodes pld_exprnodes_control_shaders pld_render_expr_gpu
-  pld_gpu_testkit pld_eval_testing pld_motion_composite pld_graph_dispatch_timing pld_graph_calibrate GTest::gtest_main
+  pld_gpu_testkit pld_eval_testing pld_motion_composite pld_graph_dispatch_timing pld_graph_calibrate pld_exprnodes_calibrate_fit
+  GTest::gtest_main
   pld_gpu_test_guard)
 set_target_properties(pld-exprnodes-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

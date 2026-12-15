@@ -1,0 +1,75 @@
+// engine.expr_surface's six calibration fits apart from any device (calibrate_fit.h).
+#include "calibrate_fit.h"
+
+#include <cstdio>
+
+namespace palladion::render::exprnodes {
+
+namespace check = graph::check;
+
+namespace {
+const char* ev_name(Evaluator ev) { return ev == Evaluator::Tape ? "tape" : "kernel"; }
+const char* p_name(Pass p) { return p == Pass::Evaluate ? "evaluate" : p == Pass::Fixup ? "fixup" : "flags"; }
+const char* form_name(check::SingleForm f) {
+  return f == check::SingleForm::OneDispatchRun    ? "one-dispatch-run"
+         : f == check::SingleForm::WholeChunkBound ? "whole-chunk-bound"
+                                                   : "none";
+}
+}  // namespace
+
+std::string calibration_fit_name(Evaluator ev, Pass p) { return std::string(ev_name(ev)) + "." + p_name(p); }
+
+std::string calibration_artifact_file(const std::string& fit_name) { return "calibrate-expr-" + fit_name + ".txt"; }
+
+std::vector<std::string> calibration_terms(Pass p) {
+  if (p == Pass::Evaluate) return {"fixed", "unit", kEvaluations, kDepth};
+  if (p == Pass::Fixup) return {"fixed", "unit"};
+  return {"fixed", "unit", kSeamScan};
+}
+
+check::NamedSpec calibration_spec(Evaluator ev, Pass p, const std::string& run_id, std::optional<gpu::DeviceClass> cls) {
+  check::NamedSpec n;
+  n.name = calibration_fit_name(ev, p);
+  n.spec.terms = calibration_terms(p);
+  n.spec.dispatches = kDispatches[int(p)];
+  n.spec.run_id = run_id;
+  n.spec.device_class = cls;
+  return n;
+}
+
+std::vector<check::NamedSpec> calibration_specs(const std::string& run_id, std::optional<gpu::DeviceClass> cls) {
+  std::vector<check::NamedSpec> out;
+  for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel})
+    for (Pass p : {Pass::Evaluate, Pass::Fixup, Pass::Flags}) out.push_back(calibration_spec(ev, p, run_id, cls));
+  return out;
+}
+
+void print_calibration_fit(const std::string& name, std::size_t points, const check::CostCalibration& c) {
+  for (const std::string& l : c.lines) std::printf("calibrate-expr fit %s %s\n", name.c_str(), l.c_str());
+  std::string row, forms;
+  for (const check::TermFit& t : c.fit) {
+    row += (row.empty() ? "" : " ") + t.name + "=" + std::to_string(t.envelope_ps) + (t.fitted ? "" : "(unfitted)") +
+           (t.calibrated ? "" : "(provisional" + (t.note.empty() ? std::string() : ": " + t.note) + ")");
+    if (t.raised_from_ps)
+      std::printf("calibrate-expr raise %s term=%s from_ps=%.3f to_ps=%.3f\n", name.c_str(), t.name.c_str(),
+                  *t.raised_from_ps, t.fitted_ps);
+  }
+  for (const auto& [sweep, form] : c.single_forms)
+    forms += (forms.empty() ? "" : ",") + std::to_string(sweep) + ":" + form_name(form);
+  for (const check::BracketReading& b : c.intercepts)
+    std::printf("calibrate-expr bracket %s shape=\"%s\" sweep=%u ks=%zu intercept_ns=%.1f se_ns=%.1f qualified=%d%s%s\n",
+                name.c_str(), b.shape.c_str(), b.pass, b.ks, b.intercept_ns, b.se_ns, b.qualified ? 1 : 0,
+                b.why.empty() ? "" : " why=", b.why.c_str());
+  std::printf("calibrate-expr row %s points=%zu %s single_forms=%s provenance=%s B_ns=%llu B_source=\"%s\" empty_ns=%s "
+              "refusal=%s\n",
+              name.c_str(), points, row.c_str(), forms.c_str(),
+              c.provenance == graph::Cost::Provenance::Calibrated ? "calibrated" : "provisional",
+              (unsigned long long)c.bracket_ns, c.bracket_source.c_str(),
+              c.empty_median_ns ? std::to_string(*c.empty_median_ns).c_str() : "na",
+              c.refusal.empty() ? "none" : c.refusal.c_str());
+  if (name.find(".evaluate") == std::string::npos)
+    std::printf("calibrate-expr row %s single check by the whole-chunk bound alone: %s\n", name.c_str(), kNoOneDispatch);
+  std::fflush(stdout);
+}
+
+}  // namespace palladion::render::exprnodes

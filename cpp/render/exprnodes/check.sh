@@ -19,8 +19,10 @@
 #       (graph::check::judge_runs, one bracket a pass template beside the empty one).
 #   `calibrate` (timed; the same): (a), then N3's stamp-free calibration (check_gpu_test.cpp, CalibrateStampFree,
 #       PLD_EXPRNODES_SWEEP=calibrate; calibrate_sweep.h): growing shapes of every pass bracketed once a template, two
-#       passes over the sweep, every point, fit and row printed for the coordinator's read (it writes no row). The run
-#       id the rows name is the artifact directory's name.
+#       passes over the sweep, every point, fit and row printed for the coordinator's read (it writes no row). Every
+#       point goes to six artifacts (calibrate-artifacts/, N3's calibrate_io.h), which pld-exprnodes-refit reads back
+#       (n4-expr-refit.log); a Calibrated row comes only from that refit, offline. The run id is the artifact
+#       directory's name.
 # Executors: mac metal, kosmickrisp; l4 vulkan; linux the lock's lavapipe.
 set -euo pipefail
 out=${1:?missing artifact directory}
@@ -38,7 +40,9 @@ if [[ $mode == sweep || $mode == judge || $mode == calibrate ]]; then
   [[ ${PALLADION_GATE_HOST-} == mac ]] || { echo "n4-expr: the $mode runs on the mac host (apple_tile's rows)" >&2; exit 2; }
   executors=metal
 fi
-for x in "$bin/$exe" "$bin/palladiond" build/release/cpp/ir/pld-ir; do
+needed=("$bin/$exe" "$bin/palladiond" build/release/cpp/ir/pld-ir)
+[[ $mode == calibrate ]] && needed+=("$bin/pld-exprnodes-refit")
+for x in "${needed[@]}"; do
   [[ -x $x ]] || { echo "n4-expr: no $x (build first)" >&2; exit 2; }
 done
 if [[ $executors == lavapipe ]]; then
@@ -132,8 +136,15 @@ for executor in ${executors//,/ }; do
   fi
   [[ $mode == cover ]] && continue
   if [[ $mode == calibrate ]]; then
+    # The six artifacts (every point, written as measured) leave the run under $out; the CPU refit reads them back
+    # here as a check that they are whole, and is the only source of a Calibrated row (offline, from the artifacts).
+    artifacts="$out/calibrate-artifacts"
+    mkdir -p "$artifacts"
     battery "$(unvalidated_bin "$executor")" "$executor" calibrate "$calibrate" PLD_EXPRNODES_SWEEP=calibrate \
-      PLD_EXPRNODES_RUN_ID="$(basename "$out")" PALLADION_GPU_NO_VALIDATION=1 || rc=1
+      PLD_EXPRNODES_RUN_ID="$(basename "$out")" PLD_EXPRNODES_ARTIFACT_DIR="$artifacts" PALLADION_GPU_NO_VALIDATION=1 ||
+      rc=1
+    "$bin/pld-exprnodes-refit" "$artifacts" > "$out/n4-expr-refit.log" 2>&1 ||
+      { echo "n4-expr: the sitting's artifacts do not refit (exit $?; $out/n4-expr-refit.log)"; rc=1; }
     continue
   fi
   if [[ $mode == sweep || $mode == judge ]]; then

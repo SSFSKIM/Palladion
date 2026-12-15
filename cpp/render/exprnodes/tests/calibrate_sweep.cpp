@@ -284,8 +284,44 @@ check::RunExecution execute_run(gpu::Device& dev, const CalDesign& d, const CalR
   return execute_runs(f, "calibrate-expr." + r.name);
 }
 
+bool CalArtifacts::open(const std::string& dir, const std::string& run_id, std::optional<gpu::DeviceClass> cls,
+                        std::string* error) {
+  writers_.clear();
+  for (const check::NamedSpec& n : calibration_specs(run_id, cls)) {
+    auto w = std::make_unique<check::CalibrationArtifactWriter>();
+    std::string e;
+    const std::string path = dir + "/" + calibration_artifact_file(n.name);
+    if (!w->open(path, std::span<const check::NamedSpec>(&n, 1), &e)) {
+      if (error) *error = path + ": " + e;
+      return false;
+    }
+    writers_.emplace_back(n.name, std::move(w));
+  }
+  return true;
+}
+
+bool CalArtifacts::add(const CalPoint& p, std::string* error) {
+  const std::string name = calibration_fit_name(p.ev, p.pass);
+  for (auto& [n, w] : writers_)
+    if (n == name) return w->add(p.point, error);
+  if (error) *error = "no artifact for the fit " + name;
+  return false;
+}
+
+bool CalArtifacts::close(std::string* error) {
+  bool ok = true;
+  for (auto& [n, w] : writers_) {
+    std::string e;
+    if (!w->close(&e)) {
+      ok = false;
+      if (error) *error += n + ": " + e + "; ";
+    }
+  }
+  return ok;
+}
+
 std::vector<CalPoint> measure_design(const gpu::Device& dev, const CalDesign& d, std::uint32_t passes,
-                                     const ExecuteRun& execute) {
+                                     const ExecuteRun& execute, const std::function<void(const CalPoint&)>& on_point) {
   std::vector<CalPoint> out;
   for (std::uint32_t pass = 0; pass < passes; ++pass)
     for (const CalRun& r : d.runs) {
@@ -313,6 +349,7 @@ std::vector<CalPoint> measure_design(const gpu::Device& dev, const CalDesign& d,
                     joined(sp.samples_ns).c_str(), joined(sp.empty_samples_ns).c_str(),
                     joined(std::vector<std::uint64_t>(sp.chunk_dispatches.begin(), sp.chunk_dispatches.end())).c_str(),
                     cols.c_str(), sp.eligible ? 1 : 0, sp.refusal.empty() ? "none" : sp.refusal.c_str());
+        if (on_point) on_point(cp);
         out.push_back(std::move(cp));
       }
     }
@@ -332,37 +369,10 @@ std::vector<CalFit> fit_design(const std::vector<CalPoint>& points, gpu::DeviceC
       if (mine.empty()) continue;
       CalFit f;
       f.ev = ev, f.pass = p;
-      f.terms = p == Pass::Evaluate ? std::vector<std::string>{"fixed", "unit", kEvaluations, kDepth}
-                : p == Pass::Fixup  ? std::vector<std::string>{"fixed", "unit"}
-                                    : std::vector<std::string>{"fixed", "unit", kSeamScan};
-      check::CalibrationSpec spec;
-      spec.terms = f.terms;
-      spec.dispatches = kDispatches[int(p)];
-      spec.run_id = run_id;
-      spec.device_class = cls;
-      f.c = check::calibrate_cost(mine, spec);
-      const char* e = evaluator_name(ev);
-      for (const std::string& l : f.c.lines) std::printf("calibrate-expr fit evaluator=%s pass=%s %s\n", e, pass_name(p), l.c_str());
-      std::string row;
-      for (const check::TermFit& t : f.c.fit)
-        row += (row.empty() ? "" : " ") + t.name + "=" + std::to_string(t.envelope_ps) + (t.fitted ? "" : "(unfitted)") +
-               (t.calibrated ? "" : "(provisional" + (t.note.empty() ? std::string() : ": " + t.note) + ")");
-      std::string forms;
-      for (const auto& [sweep, form] : f.c.single_forms)
-        forms += (forms.empty() ? "" : ",") + std::to_string(sweep) + ":" +
-                 (form == check::SingleForm::OneDispatchRun    ? "one-dispatch-run"
-                  : form == check::SingleForm::WholeChunkBound ? "whole-chunk-bound"
-                                                               : "none");
-      std::printf("calibrate-expr row evaluator=%s pass=%s points=%zu %s single_forms=%s provenance=%s B_ns=%llu empty_ns=%s "
-                  "refusal=%s\n",
-                  e, pass_name(p), mine.size(), row.c_str(), forms.c_str(),
-                  f.c.provenance == graph::Cost::Provenance::Calibrated ? "calibrated" : "provisional",
-                  (unsigned long long)f.c.bracket_ns,
-                  f.c.empty_median_ns ? std::to_string(*f.c.empty_median_ns).c_str() : "na",
-                  f.c.refusal.empty() ? "none" : f.c.refusal.c_str());
-      if (p != Pass::Evaluate)
-        std::printf("calibrate-expr row evaluator=%s pass=%s single check by the whole-chunk bound alone: %s\n", e,
-                    pass_name(p), kNoOneDispatch);
+      const check::NamedSpec spec = calibration_spec(ev, p, run_id, cls);
+      f.terms = spec.spec.terms;
+      f.c = check::calibrate_cost(mine, spec.spec);
+      print_calibration_fit(spec.name, mine.size(), f.c);
       out.push_back(std::move(f));
     }
   std::fflush(stdout);
