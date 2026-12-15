@@ -1352,6 +1352,29 @@ TEST(Relight, FrameAndVisibilityHaveIndependentProductKeys) {
 }  // namespace palladion::render::view3d
 
 namespace palladion::render::view3d {
+TEST(Relight, IndirectCommandsCannotLaunchUnusedPagesOrDropTheFinalHit) {
+  graph::Registry r;
+  graph::register_today_kinds(r);
+  graph::register_engine_forms(r);
+  graph::register_graph_tuning(r);
+  regions::register_composite(r);
+  relight::install(r);
+  const auto* impl = r.implementation(relight::form, "capture");
+  ASSERT_TRUE(impl);
+  gpu::BumpCounterWords count{115201 * 11, 460800 * 11};
+  std::array<std::uint32_t, 12> commands{1800,1,1, 1,1,1, 0,1,1, 0,1,1};
+  std::span<const std::byte> words[] = {std::as_bytes(std::span(&count, 1)), std::as_bytes(std::span(commands))};
+  ASSERT_TRUE(impl->exec.judge(0, words).fits());
+  commands[3] = 0;
+  EXPECT_FALSE(impl->exec.judge(0, words).fits());
+  commands[3] = commands[6] = commands[9] = 1800;
+  EXPECT_FALSE(impl->exec.judge(0, words).fits());
+  count.used = count.capacity;
+  EXPECT_TRUE(impl->exec.judge(0, words).fits());
+  count.restHi = 1;
+  EXPECT_FALSE(impl->exec.judge(0, words).fits());
+}
+
 TEST(Relight, LightingChangesRecordNoDrawsOnBothWorkloads) {
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
     auto trace = gpu::trace::TraceDevice::create(cls);

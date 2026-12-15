@@ -150,13 +150,21 @@ struct Session {
       ASSERT_TRUE(prepare(inst, ui, *a.frame, ctx, &why)) << why;
       auto rec = device.record(a.frame, u.graph, u.bindings, u.labels);
       ASSERT_TRUE(record(inst, ui, *rec, device, ctx, &why)) << why;
+      if (producer) ASSERT_EQ(j.readbacks.size(), 2u) << "require the actual indirect commands beside the GPU count";
       if (trace) {
-        const U header[26] = {refuse ? 11 * hits : 0, producer ? 11 * hits : 8 * hits, refuse ? 11u : 0u, 0, 0, 16};
+        const U cap = producer ? U(kept->component(1).bytes / 4) : 8 * hits;
+        const U header[26] = {refuse ? cap : 0, cap, refuse ? 11u : 0u, 0, 0, 16};
         auto bytes = trace->bytes(*rec, j.readbacks.front());
         ASSERT_EQ(bytes.size(), producer ? 16u : sizeof header);
         std::memcpy(bytes.data(), header, bytes.size());
+        if (producer) {
+          const U empty[] = {0,1,1, 0,1,1, 0,1,1, 0,1,1};
+          auto args = trace->bytes(*rec, j.readbacks[1]);
+          ASSERT_EQ(args.size(), sizeof empty);
+          std::memcpy(args.data(), empty, sizeof empty);
+        }
       }
-      ASSERT_EQ(j.readbacks.size(), producer ? 1u : 2u);
+      ASSERT_EQ(j.readbacks.size(), 2u);
       bool judged = false, rejected = false;
       rec->onSegment([&](gpu::SegmentEvent& event) {
         if (event.completion().outcome != gpu::Outcome::Completed) return;
@@ -262,6 +270,7 @@ inline void edits(Session& session, const scene::FrameDescription& base, const R
     ASSERT_EQ(next.work.view_triangles, cold ? fresh.work.view_triangles : 0u);
     ASSERT_GT(fresh.work.view_triangles, 0u);
     if (cold) captured = next.captured;
+    if (deep) EXPECT_LT(next.retained_bytes, 3 * 1024 * 1024u) << "small stack should not pay a full-screen hit array";
     if (!session.trace) {
       ASSERT_GT(captured, 0u);
       ASSERT_EQ(fresh.report[0], 8 * captured);

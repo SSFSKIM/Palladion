@@ -30,6 +30,26 @@ const FrameData& data(const void* f) {
   return *regions::FrameContext::from(f).producers.view;
 }
 
+// Sizing hint, never visibility evidence. Small stacks of short meshes
+// need not retain a worst-case full-screen pool. Unknown bounds or dense
+// meshes keep the full trial budget. The same guarded grant and refusal
+// path applies regardless of the estimate.
+A capacity(const SizeContext& c) {
+  auto f = regions::FrameContext::from(c.frame).producers.view;
+  const auto project = footprint(f);
+  A n = 0;
+  for (U j : f->view3d.translucent) {
+    auto box = project(j, 0);
+    if (!box) return hits;
+    if (box->empty()) continue;
+    const A area = A(box->x1 - box->x0) * (box->y1 - box->y0);
+    const U triangles = f->mesh(j).index_count / 3;
+    if (triangles > (hits - n) / area) return hits;
+    n += triangles * area;
+  }
+  return std::max<A>(1, n);
+}
+
 Implementation retain(gpu::DeviceClass cls) {
   Implementation i;
   const bool apple = cls == gpu::DeviceClass::AppleTile;
@@ -60,7 +80,8 @@ Implementation retain(gpu::DeviceClass cls) {
     using enum gpu::SlotKind;
     constexpr U copy = gpu::kStageCopy;
     f.slots = {{"step", Bytes, Stream}, {"draws", Bytes, Stream}, {"initial", Bytes, Stream},
-               {"extent", Texture, Scratch, gpu::Format::Depth32Float, extent, 4}, {"report", Bytes, Readback}};
+               {"extent", Texture, Scratch, gpu::Format::Depth32Float, extent, 4}, {"report", Bytes, Readback},
+               {"commands", Bytes, Readback}};
     const auto header = SlotRef::output(Port::Main, 0);
     const auto heads = SlotRef::output(Port::Main, 2);
     f.passes = {
@@ -74,11 +95,15 @@ Implementation retain(gpu::DeviceClass cls) {
       {"launch", gpu::PassKind::Compute, 0, Axis::None,
         {{header, Read, cs}, {SlotRef::output(Port::Main, 3), Write, cs}}, Cost{32'000'000, 0, {}}, {}},
       {"check", gpu::PassKind::Copy, 0, Axis::None,
-        {{header, Read, copy}, {SlotRef::own(4), Write, copy}}, {}, {}}};
-    f.judged = {{"complete hit list", {4}}};
+        {{header, Read, copy}, {SlotRef::own(4), Write, copy}}, {}, {}},
+      {"commands", gpu::PassKind::Copy, 0, Axis::None,
+        {{SlotRef::output(Port::Main, 3), Read, copy}, {SlotRef::own(5), Write, copy}}, {}, {}}};
+    f.judged = {{"complete hit list", {4, 5}}};
     return f;
   };
-  x.outputs = [](const SizeContext&) { return std::vector<std::vector<A>>{{16, bytes, head_bytes, pages * 12}}; };
+  x.outputs = [](const SizeContext& c) {
+    return std::vector<std::vector<A>>{{16, capacity(c) * words * 4, head_bytes, pages * 12}};
+  };
   x.sizes = [](const SizeContext& c) {
     const auto& frame = data(c.frame);
     Sizes sizes;
@@ -88,7 +113,7 @@ Implementation retain(gpu::DeviceClass cls) {
       sizes.error = "visibility probe requires one unsplit 320x180 mesh view";
       return sizes;
     }
-    sizes.slots = {sizeof(StepUniforms), frame.view3d.records.size() * sizeof(DrawRecord), 16, 0, 16};
+    sizes.slots = {sizeof(StepUniforms), frame.view3d.records.size() * sizeof(DrawRecord), 16, 0, 16, pages * 12};
     A triangles = 0;
     for (U j : frame.view3d.translucent) triangles += frame.mesh(j).index_count / 3;
     sizes.counts = {{"triangles", triangles, {}}};
@@ -96,7 +121,7 @@ Implementation retain(gpu::DeviceClass cls) {
   };
   x.cpu = [](const CpuContext& c) {
     const auto& v = data(c.frame).view3d;
-    const gpu::BumpCounterWords header{0, words * hits};
+    const gpu::BumpCounterWords header{0, U(c.sizes.output_bytes[0][1] / 4)};
     std::memcpy(c.stream[0].data(), v.steps.data(), sizeof(StepUniforms));
     std::memcpy(c.stream[1].data(), v.records.data(), c.sizes.slots[1]);
     std::memcpy(c.stream[2].data(), &header, sizeof header);
@@ -113,7 +138,7 @@ Implementation retain(gpu::DeviceClass cls) {
       e->end();
       return;
     }
-    if (c.tmpl.kind == gpu::PassKind::Copy) { c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return; }
+    if (c.tmpl.kind == gpu::PassKind::Copy) { c.list.copy(c.pass, 0, 0, c.tmpl.name == "commands" ? pages * 12 : 16); return; }
     const gpu::Attachment extent{.use = 4, .discard = true, .store = false};
     auto* e = c.list.render(c.pass, {&extent, 1});
     if (!e) return;
@@ -123,7 +148,7 @@ Implementation retain(gpu::DeviceClass cls) {
     push.counter = e->address(2);
     push.nodes = e->address(3);
     push.heads = e->address(5);
-    e->bump({2, 0, hits * words, words, 0, gpu::BumpForm::Guarded});
+    e->bump({2, 0, U(c.sizes.output_bytes[0][1] / 4), words, 0, gpu::BumpForm::Guarded});
     const auto& frame = data(c.frame);
     for (U draw : frame.view3d.translucent) {
       const auto& mesh = frame.mesh(draw);
@@ -144,9 +169,18 @@ Implementation retain(gpu::DeviceClass cls) {
   x.judge = [](U, std::span<const std::span<const std::byte>> raw) {
     Judgement j;
     gpu::BumpCounterWords h{};
-    if (raw.size() == 1 && raw[0].size() == sizeof h) std::memcpy(&h, raw[0].data(), sizeof h);
-    if (h.capacity != hits * words || h.rest() || h.used > h.capacity || h.used % words)
-      j.overflowed(0, UINT64_MAX);  // pre-sized probe; never publish an incomplete capture
+    if (raw.size() == 2 && raw[0].size() == sizeof h) std::memcpy(&h, raw[0].data(), sizeof h);
+    if (!h.capacity || h.capacity > hits * words || h.capacity % words || h.rest() || h.used > h.capacity || h.used % words)
+      j.overflowed(0, UINT64_MAX);  // never publish an incomplete capture
+    // Validation only. A guard in the replay kernel would hide excessive
+    // group counts from the pixel and allocation-report comparisons.
+    std::array<U, pages * 3> args{};
+    if (raw.size() == 2 && raw[1].size() == sizeof args) std::memcpy(args.data(), raw[1].data(), sizeof args);
+    for (U k = 0; k < pages; ++k) {
+      U n = std::clamp(h.used / words, k * page_size, (k + 1) * page_size) - k * page_size;
+      if (args[k * 3] != (n + 63) / 64 || args[k * 3 + 1] != 1 || args[k * 3 + 2] != 1)
+        j.overflowed(0, UINT64_MAX);
+    }
     return j;
   };
   return i;
