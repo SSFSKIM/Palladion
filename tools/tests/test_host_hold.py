@@ -8,12 +8,14 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 import pytest
 from conftest import REPO, run_group, write
 from test_gate_hosts import nodes, run, world  # noqa: F401  (the fixture)
+from test_gate_announce import SlotClock, at, slot_env, timed_entry  # noqa: F401  (the fixture)
 from test_on import machine  # noqa: F401  (the fixture)
 
 sys.path.insert(0, str(REPO / "tools/lib"))
@@ -57,6 +59,7 @@ def test_a_hold_lasts_to_its_end_and_never_past_six_hours_after_it_was_written(t
 
 
 @pytest.mark.parametrize("text", ["{", "[]", '{"token": "x"}', '{"token": "x", "holder": "h", "reason": "r", '
+                                  '"since": 1, "until": NaN}', '{"token": "x", "holder": "h", "reason": "r", '
                                   '"since": "now", "until": 1}', "\udcff"])
 def test_a_file_that_is_not_a_hold_is_unreadable_never_free(tmp_path, text):
     p = tmp_path / "host-hold.json"
@@ -161,17 +164,21 @@ def test_an_unreadable_hold_refuses_and_the_override_goes_on_logged(machine):
 # ------------------------------------------------------------------ the gate
 
 def until_said(cmd, cwd, env, line, then, timeout=240) -> str:
-    """Run `cmd` until it prints a line containing `line`, call `then`, and return all it printed."""
+    """Run `cmd` until it prints a line containing `line`, call `then`, and return all it printed; past
+    `timeout`, its process group is ended (and the test fails on what it printed)."""
     p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                          start_new_session=True)
+    end = threading.Timer(timeout, lambda: os.killpg(p.pid, 9))
+    end.start()
     out = []
     try:
         for x in p.stdout:
             out.append(x)
             if line in x:
                 then()
-        p.wait(timeout=timeout)
+        p.wait()
     finally:
+        end.cancel()
         if p.poll() is None:
             os.killpg(p.pid, 9)
     return "".join(out)
@@ -266,3 +273,38 @@ def test_a_run_meeting_an_unreadable_hold_fails_its_nodes_there_naming_the_fix(w
     assert n["status"] == "fail" and "host hold cannot be read" in n["reason"], r.stdout + r.stderr
     assert "tools/on cpu --hold-release --force" in n["reason"], n["reason"]
     assert not (machines / "cpu/c1").exists() or not any((machines / "cpu/c1").iterdir())  # nothing synced
+
+
+def test_a_hold_taken_while_a_timed_node_settles_refuses_the_measurement(slot_env, monkeypatch):
+    """The settle (and a foreign job's wait) comes after the slot: a hold taken meanwhile stops the node."""
+    gate_lib, path = slot_env
+    monkeypatch.delenv(host_hold.ENV, raising=False)
+    path.parent.mkdir()
+    clock = SlotClock(at("2026-12-08T03:10:00"))
+    slots = Path(os.environ["PALLADION_GATE_SLOTS_DIR"])
+
+    def sleep(s):  # another session takes a hold while the line settles
+        hold_file(slots, holder="c4-lane", reason="timed block T9")
+        clock.sleep(s)
+    with gate_lib.holding_slot({"announce_file": str(path), "slots": 1}, [timed_entry()], "r1", lambda s: None,
+                               now=clock.now, sleep=sleep, foreign=clock.foreign) as held:
+        assert clock.slept == [90.0], clock.slept
+        assert "became held host-alone by c4-lane" in held["refused"] and "nothing ran" in held["refused"], held
+
+
+def test_the_drivers_wait_leaves_a_machine_gone_silent_to_the_reconnect_budget(monkeypatch):
+    """Not the hours its last hold had left: the sync's own contact then says the machine was lost."""
+    import gate as gate_lib
+    monkeypatch.setenv("PALLADION_GATE_RECONNECT_S", "2")
+    monkeypatch.setenv("PALLADION_GATE_HOLD_POLL_S", "1")
+    held = "host-hold " + json.dumps({"state": "held", "holder": "h", "reason": "r", "since": time.time(),
+                                      "until": time.time() + 3600, "mine": False})
+    answers = [subprocess.CompletedProcess([], 0, held + "\n", "")]
+    gone = subprocess.CompletedProcess([], 255, "", "ssh: connect to host m port 22: Connection timed out\n")
+    monkeypatch.setattr(gate_lib, "bounded", lambda cmd, t: answers.pop(0) if answers else gone)
+    said, t0 = [], time.time()
+    assert gate_lib.await_host_hold("m", "m", said.append) == ("", True)
+    assert time.time() - t0 < 10 and "m is held host-alone by h" in said[0], said
+    refused = subprocess.CompletedProcess([], 255, "", "m: Permission denied (publickey).\n")
+    monkeypatch.setattr(gate_lib, "bounded", lambda cmd, t: refused)
+    assert gate_lib.await_host_hold("m", "m", said.append) == ("", False)  # the contact reports the refusal

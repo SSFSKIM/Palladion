@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import math
 import os
 import re
 import secrets
@@ -82,7 +83,7 @@ def read(where: str | None = None, now: float | None = None) -> dict | None:
     except ValueError as e:
         raise Unreadable(f"{shown(where)} is not JSON ({e})") from None
     if not (isinstance(h, dict) and all(isinstance(h.get(k), str) and h[k] for k in ("token", "holder", "reason"))
-            and all(type(h.get(k)) in (int, float) for k in ("since", "until"))):
+            and all(type(h.get(k)) in (int, float) and math.isfinite(h[k]) for k in ("since", "until"))):
         raise Unreadable(f"{shown(where)} is not a host hold (it needs token, holder, reason, since and until)")
     h = dict(h, until=min(h["until"], written + MAX_S))
     return h if h["until"] > (time.time() if now is None else now) else None

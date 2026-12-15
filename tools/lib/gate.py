@@ -1263,7 +1263,8 @@ def holding_slot(spec: dict, entries: list[Entry], run_id: str, say, last: bool 
     runs nothing. The line stays true throughout: it is refreshed while the node waits.
 
     Before all of it, a node waits while another session holds the machine host-alone
-    (take_slot_unheld); a hold that cannot be read refuses it (`held["refused"]`)."""
+    (take_slot_unheld); a hold that cannot be read refuses it (`held["refused"]`), and so does
+    one taken after the slot, while the node settled or waited out a foreign job."""
     now = now or gate_announce.utcnow
     slot, unheld = take_slot_unheld(int(spec.get("slots", 1)), say)
     ann = None
@@ -1302,6 +1303,15 @@ def holding_slot(spec: dict, entries: list[Entry], run_id: str, say, last: bool 
             if timed and not held.get("refused") and not ann.published:  # a refresh failed while it waited
                 held["refused"] = f"the run's line could not be kept in {spec['announce_file']}; nothing was measured"
             ann.deadline = now() + timeouts  # the node's own bound, from when it starts
+        if not held.get("refused"):  # a hold taken while it settled or waited out a foreign job: not alone
+            try:
+                late = foreign_hold()
+            except host_hold.Unreadable as e:
+                held["refused"] = f"this machine's host hold cannot be read ({e}), so nothing ran"
+            else:
+                if late is not None:
+                    held["refused"] = (f"this machine became {host_hold.describe(late)} while the node waited to "
+                                       "start, so nothing ran; run it again once the hold ends")
         yield held
         if ann is not None:
             ann.remove() if last else ann.halt()
@@ -1900,12 +1910,19 @@ def await_host_hold(ssh: str, machine: str, say) -> tuple[str, bool]:
     session, as for a busy slot, looking again every hold_poll_s() and at the hold's end. Returns
     ("", whether it waited) once the machine is free (or the hold is this run's: its token in
     $PALLADION_HOST_HOLD), else (why it cannot be waited out, ...): a hold that cannot be read, or
-    the run stopping. A machine that does not answer is looked at again until the hold it last
-    showed has ended; then the caller's own contact says what became of it."""
-    said, end = "", None
+    the run stopping. A machine that refuses the login, or does not answer for the reconnect budget
+    (or past the hold it last showed), is left to the caller's own contact, which says what became
+    of it; one that answers is waited for however long its holds are renewed."""
+    said, end, heard = "", None, time.time()
     while True:
         r = bounded([*SSH, ssh, on.hold_line("status", machine, "--json")], 120)
         h = parse_hold(r.stdout.splitlines())
+        if h is None and refusal(r.stderr):
+            return "", bool(said)
+        if h is not None:
+            heard = time.time()
+        elif time.time() - heard >= reconnect_budget():
+            return "", bool(said)
         if h is not None and h.get("state") == "unreadable":  # never taken as free
             return (f"{hold_busy(h)}; once nobody holds {machine}, clear it with `tools/on {machine} --hold-release "
                     "--force` (logged)"), bool(said)
