@@ -17,11 +17,12 @@ using U = std::uint32_t;
 constexpr U width = 320, height = 180;
 struct Image {
   regions::ProducerCounts work;
-  std::vector<U> linear, ids;
+  std::vector<U> linear, ids, samples;
   std::vector<std::uint8_t> packed;
   std::array<U, 26> report{};
   std::uint64_t peak_frame_charge = 0, retained_bytes = 0;
   U captured = 0;
+  bool failed_capture = false;
 };
 
 // One open device session. The store can answer Read only for a completed
@@ -47,7 +48,6 @@ struct Session {
     register_today_kinds(r);
     register_engine_forms(r);
     register_graph_tuning(r);
-    register_view3d(r);
     regions::register_composite(r);
     install(r);
     if (sink) sink(r);
@@ -58,7 +58,8 @@ struct Session {
   }
 
   void render(std::shared_ptr<const scene::FrameDescription> desc, ResourceFn resources,
-              Answer expect, Image& image) {
+              Answer expect, Image& image, bool refuse = false) {
+    if (refuse) { ASSERT_TRUE(trace && expect == Answer::Publish); }
     const bool reuse = expect != Answer::Keep;
     ASSERT_FALSE(scene::validate_description(*desc, 1).has_errors());
     auto preset = builtin_preset("preview", *registry);
@@ -134,18 +135,20 @@ struct Session {
       auto rec = device.record(a.frame, u.graph, u.bindings, u.labels);
       ASSERT_TRUE(record(inst, ui, *rec, device, ctx, &why)) << why;
       if (trace) {
-        const U header[26] = {0, producer ? 11 * hits : 8 * hits, 0, 0, 0, 16};
+        const U header[26] = {refuse ? 11 * hits : 0, producer ? 11 * hits : 8 * hits, refuse ? 11u : 0u, 0, 0, 16};
         auto bytes = trace->bytes(*rec, j.readbacks.front());
         ASSERT_EQ(bytes.size(), producer ? 16u : sizeof header);
         std::memcpy(bytes.data(), header, bytes.size());
       }
-      bool judged = false;
+      ASSERT_EQ(j.readbacks.size(), producer ? 1u : 2u);
+      bool judged = false, rejected = false;
       rec->onSegment([&](gpu::SegmentEvent& event) {
         if (event.completion().outcome != gpu::Outcome::Completed) return;
         const U k = event.segment();
         if (k == j.segment) {
           auto v = judge(inst, ui, k, *rec);
           if (v.retry || v.reject) {
+            rejected = true;
             event.reject("probe overflow");
             return;
           }
@@ -157,6 +160,10 @@ struct Session {
             image.captured = header.used / 11;
           } else {
             std::memcpy(image.report.data(), b.data(), b.size());
+            const auto samples = rec->readback(j.readbacks[1]);
+            if (samples.size() != width * height * 64) return;
+            image.samples.resize(samples.size() / 4);
+            std::memcpy(image.samples.data(), samples.data(), samples.size());
           }
           judged = true;
         }
@@ -184,11 +191,20 @@ struct Session {
       auto serial = device.submit(refs);
       ASSERT_NE(serial, 0u) << rec->refusal();
       if (trace) trace->completeAll();
+      if (refuse && producer) {
+        EXPECT_THROW(device.wait(serial), gpu::SubmissionFailed);
+        a.frame->release();
+        ASSERT_TRUE(rejected);
+        ASSERT_EQ(kept->state(), gpu::ProductState::Failed);
+        image.failed_capture = true;
+        return;  // no rendering from failed products
+      }
       const auto done = device.wait(serial);
       a.frame->release();
       ASSERT_EQ(done.outcome, gpu::Outcome::Completed) << done.what;
       ASSERT_TRUE(judged);
     }
+    ASSERT_EQ(image.samples.size(), width * height * 16);
     ASSERT_EQ(image.ids.size(), width * height);
     if (!output.empty()) ASSERT_EQ(image.linear.size(), width * height * 4);
     ASSERT_EQ(image.work.view_draws, expect == Answer::Read ? 0u : desc->scene3->draws.size());
@@ -234,6 +250,7 @@ inline void edits(Session& session, const scene::FrameDescription& base, const R
       ASSERT_GT(captured, 0u);
       ASSERT_EQ(fresh.report[0], 8 * captured);
       ASSERT_EQ(next.report, fresh.report);
+      ASSERT_EQ(next.samples, fresh.samples);
       ASSERT_EQ(next.linear, fresh.linear);
       ASSERT_EQ(next.packed, fresh.packed);
       ASSERT_EQ(next.ids, fresh.ids);
@@ -258,6 +275,67 @@ inline void edits(Session& session, const scene::FrameDescription& base, const R
   session.resolver.forget();
 }
 
+// Same draw and depth. Each singleton is its own visibility oracle. The
+// combined draw must agree with a different singleton after a light flip,
+// independent of the device's winding convention or append order.
+inline void tie(Session& session) {
+  const auto base = testing::pressure(width, height, 1, 1);
+  int old_winner = -1;
+  std::vector<std::uint8_t> old_colour;
+  for (U edit : {0u, 1u}) {
+    std::array<Image, 3> fresh;
+    Image replayed;
+    for (U mask : {1u, 2u, 3u}) {
+      std::vector<double> xyz, normals;
+      std::vector<U> indices;
+      for (U side : {1u, 2u}) {
+        if (!(mask & side)) continue;
+        xyz.insert(xyz.end(), {-32,-32,0, 32,-32,0, 0,32,0});
+        for (U j = 0; j < 3; ++j) {
+          normals.insert(normals.end(), {side == 1 ? .6 : -.6, 0, .8});
+          indices.push_back(U(indices.size()));
+        }
+      }
+      flatbuffers::FlatBufferBuilder fb;
+      fb.Finish(schema::CreateMeshDataDirect(fb, &xyz, &normals, nullptr, &indices));
+      const std::span<const std::uint8_t> mesh(fb.GetBufferPointer(), fb.GetSize());
+      scene::DescriptionBuilder b;
+      b.view(*base.frame->view);
+      b.light({{edit ? -1.f : 1.f, 0, 0}, {1, .5f, .75f}, edit ? 6.f : 2.f});
+      auto draw = base.frame->scene3->draws.front();
+      draw.mesh = ir::blake3(mesh);
+      draw.domain = schema::RadiometricDomain::SceneReferred;
+      draw.material.base_color = {.5f, .5f, .5f, .5f};
+      draw.material.roughness = .7f;
+      b.draw3(draw);
+      b.overlay_step({});
+      auto desc = b.finish();
+      const ResourceFn lookup = [&](const ir::Hash&) { return mesh; };
+      ASSERT_NO_FATAL_FAILURE(session.render(desc, lookup, Answer::Keep, fresh[mask-1]));
+      if (mask == 3)
+        ASSERT_NO_FATAL_FAILURE(session.render(desc, lookup, edit ? Answer::Read : Answer::Publish, replayed));
+    }
+    if (session.trace) continue;
+    const auto& both = fresh[2];
+    ASSERT_NE(fresh[0].samples, fresh[1].samples);
+    const int winner = both.samples == fresh[0].samples ? 0 : 1;
+    ASSERT_EQ(both.samples, fresh[winner].samples);
+    ASSERT_NE(winner, old_winner);
+    ASSERT_EQ(both.report[8], 1u);
+    ASSERT_EQ(both.report[0], fresh[0].report[0] + fresh[1].report[0]);
+    ASSERT_EQ(both.report, replayed.report);
+    ASSERT_EQ(both.samples, replayed.samples);
+    ASSERT_EQ(both.ids, replayed.ids);
+    ASSERT_EQ(both.linear, replayed.linear);
+    ASSERT_EQ(both.packed, replayed.packed);
+    ASSERT_NE(old_colour, replayed.packed);
+    old_colour = replayed.packed;
+    old_winner = winner;
+    std::cout << "relight same-draw tie edit=" << edit << " winner=" << winner << "\n";
+  }
+  session.resolver.forget();
+}
+
 inline void exercise(Session& session) {
   const perf::w3d::Workload w;
   ir::Diagnostics diag;
@@ -268,5 +346,6 @@ inline void exercise(Session& session) {
   auto shot = testing::deep_colour(width, height);
   const ResourceFn sheet = [&](const ir::Hash&) -> std::span<const std::uint8_t> { return shot.mesh; };
   ASSERT_NO_FATAL_FAILURE(edits(session, *shot.frame, sheet, true));
+  ASSERT_NO_FATAL_FAILURE(tie(session));
 }
 }  // namespace palladion::render::view3d::relight

@@ -154,7 +154,7 @@ Implementation replay(Implementation i) {
     s.counts.push_back({"hit capacity", hits, 1});
     return s;
   };
-  x.record = [base = x.record](RecordContext& c) {
+  x.record = [base = x.record, shade = x.pipelines.size() - 1](RecordContext& c) {
     if (c.tmpl.name != "reshade") { base(c); return; }
     auto* e = c.open();
     if (!e) return;
@@ -171,7 +171,48 @@ Implementation replay(Implementation i) {
     push.nodes = addr(5);
     const auto slot = c.graph.uses.at(c.graph.passes[c.pass].firstUse + c.uses[5].front()).slot;
     e->bump({c.uses[4].front(), 0, U(c.graph.slots.at(slot).bytes / 4), 8, 0, gpu::BumpForm::Guarded});
-    e->dispatch(c.pipelines.back(), &push, sizeof push, (push.double_sided - push.draw + 63) / 64);
+    e->dispatch(c.pipelines[shade], &push, sizeof push, (push.double_sided - push.draw + 63) / 64);
+    e->end();
+  };
+  return i;
+}
+
+// This pass belongs to the validation registry only: never charge its
+// dense readback to a delivery or a timing comparison.
+Implementation inspect_samples(Implementation i) {
+  struct Inspect {
+    A store, samples;
+    U width, first_row, rows, capacity;
+    A ow, s, edge;
+  };
+  static_assert(sizeof(Inspect) == shaders::push::inspect_samples::gInspect::size);
+  auto& x = i.exec;
+  x.modules.push_back(shaders::inspect_samples());
+  x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules.back(), "csInspect", "trial.ordered_samples"});
+  x.plan = [base = x.plan](auto nodes, const PlanContext& pc) {
+    auto f = base(nodes, pc);
+    const U index = U(f.slots.size());
+    f.slots.push_back({"ordered samples", gpu::SlotKind::Bytes, gpu::Memory::Readback});
+    f.passes.push_back({"inspect", gpu::PassKind::Compute, 0, Axis::None,
+                        {{SlotRef::output(), Read, cs}, {SlotRef::own(index), Write, cs}},
+                        Cost{8'000'000, 0, {{"pixels", 50'000}}}, CutAxis{"rows", 1, {}}});
+    f.judged.at(0).readbacks.push_back(index);
+    return f;
+  };
+  x.sizes = [base = x.sizes](const SizeContext& c) {
+    auto s = base(c);
+    s.slots.push_back(A(c.width) * c.height * 64);
+    return s;
+  };
+  x.record = [base = x.record](RecordContext& c) {
+    if (c.tmpl.name != "inspect") { base(c); return; }
+    auto* e = c.open();
+    if (!e) return;
+    const auto& y = c.uses[0];
+    Inspect p{e->address(y.at(4)), e->address(c.uses[1].front()), c.width, U(c.chunk.begin),
+              U(c.chunk.end - c.chunk.begin), U(c.sizes.output_bytes[0][4] / 64),
+              e->handle(y.at(0)), e->handle(y.at(1)), e->handle(y.at(2))};
+    e->dispatch(c.pipelines.back(), &p, sizeof p, (p.width + 7) / 8, (p.rows + 7) / 8);
     e->end();
   };
   return i;
@@ -201,11 +242,12 @@ void install(Registry& r) {
   header.record_bytes = 16;
   records.record_bytes = words * 4;
   if (!r.add_form({form, {header, records}, "exact"}, &why)) throw std::logic_error(why);
-  auto source = r.freeze();
-  for (const auto& item : source->implementations()) {
+  auto source = r;
+  register_view3d(source);
+  for (const auto& item : source.implementations()) {
     if (item->kind != "engine.view3d") continue;
     auto cls = item->classes.at(0);
-    for (auto i : {retain(cls), replay(*item)}) {
+    for (auto i : {retain(cls), inspect_samples(*item), inspect_samples(replay(*item))}) {
       if (!r.add_implementation(i, &why) || !r.prefer(i.kind, cls, {i.id}, &why)) throw std::logic_error(why);
     }
   }

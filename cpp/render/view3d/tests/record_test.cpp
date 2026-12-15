@@ -1320,7 +1320,6 @@ TEST(Relight, FrameAndVisibilityHaveIndependentProductKeys) {
   register_today_kinds(r);
   register_engine_forms(r);
   register_graph_tuning(r);
-  register_view3d(r);
   regions::register_composite(r);
   relight::install(r);
   auto registry = r.freeze();
@@ -1382,7 +1381,14 @@ TEST(Relight, OnlyACompletedCaptureCanServeAnEdit) {
       }
       b.overlay_step({});
       relight::Image image;
-      ASSERT_NO_FATAL_FAILURE(session.render(b.finish(), resource, edit % 2 ? Answer::Read : Answer::Publish, image));
+      auto frame = b.finish();
+      if (!edit) {
+        relight::Image refused;
+        ASSERT_NO_FATAL_FAILURE(session.render(frame, resource, Answer::Publish, refused, true));
+        ASSERT_TRUE(refused.failed_capture);
+        ASSERT_TRUE(refused.ids.empty());
+      }
+      ASSERT_NO_FATAL_FAILURE(session.render(frame, resource, edit % 2 ? Answer::Read : Answer::Publish, image));
     }
     EXPECT_EQ(trace->lifetimeViolations(), 0u);
   }
