@@ -219,6 +219,8 @@ class Expr:
             code, varies = (("TIME_VARYING_READ", "varies with time") if self.has_time else
                             ("RUNTIME_INPUT_READ", "depends on a runtime input"))
             reactive = _REACTIVE_FORMS.get(what, _REACTIVE_GENERIC)
+            if callable(reactive):  # a form that depends on what is read (set_reactive_form)
+                reactive = reactive(self)
             raise DiagnosticError(code, f"{what} of a value that {varies} ({self._shown()}): {reactive}.{hint}",
                                   file, line)
         if self.has_param:
@@ -341,17 +343,20 @@ _OP_NAMES = {v: k for k, v in vars(Op).items() if not k.startswith("_")}
 # The sentence a conversion's refusal ends with, by conversion (set_reactive_form).
 _CONVERSIONS = ("float()", "int()", "an integer use", "bool()", "format()", "round()", "complex()")
 _REACTIVE_GENERIC = "keep it an expression (attach it to a property, or use where() for a choice)"
-_REACTIVE_FORMS: dict[str, str] = {}
+_REACTIVE_FORMS: dict[str, object] = {}  # a sentence, or a function of the expression
 
 
-def set_reactive_form(what: str, text: str) -> None:
+def set_reactive_form(what: str, text) -> None:
     """The sentence the core's refusal of conversion `what` (one of `_CONVERSIONS`:
     "float()", "format()", "round()"...) ends with: the reactive form a layer above
     the core offers for it (the SDK's own classes, which the core cannot name).
+    `text` is the sentence, or a function of the expression refused that returns it
+    (a form that depends on what the expression reads); the function runs inside the
+    conversion, so it neither raises nor reads a number (walk it with `leaves()`).
     Without one, the refusal ends with a generic sentence. Setting it again replaces it."""
     if what not in _CONVERSIONS:
         raise ValueError(f"{what!r} is not a conversion the escape rule refuses ({', '.join(_CONVERSIONS)})")
-    _REACTIVE_FORMS[what] = str(text)
+    _REACTIVE_FORMS[what] = text if callable(text) else str(text)
 
 
 # Registered escape cases by code, in registration order (add_escape_case).

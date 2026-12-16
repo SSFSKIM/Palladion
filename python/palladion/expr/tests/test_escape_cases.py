@@ -40,6 +40,19 @@ def test_a_conversion_refusal_ends_with_its_reactive_form() -> None:
         E.set_reactive_form("str()", "x")
 
 
+def test_a_reactive_form_may_depend_on_the_expression() -> None:
+    """A layer above the core gives a function of the refused expression: its sentence ends
+    the refusal, the expression it was given being the one refused."""
+    seen = []
+    E.set_reactive_form("float()", lambda e: seen.append(e) or ("a time form" if e is E.time() else "another form"))
+    with pytest.raises(DiagnosticError) as err:
+        float(E.time())
+    assert ": a time form." in str(err.value) and seen == [E.time()]
+    with pytest.raises(DiagnosticError) as err:
+        float(E.runtime_input(0))
+    assert err.value.code == "RUNTIME_INPUT_READ" and ": another form." in str(err.value)
+
+
 def reads_target(target):
     return lambda e: any(x.op == Op.Read and x.owner == target for x in E.leaves(e))
 

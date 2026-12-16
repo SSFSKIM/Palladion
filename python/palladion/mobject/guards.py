@@ -63,17 +63,64 @@ class Case:
 _POINT = ("pass the point itself where a point is expected (placement and every constructor take "
           "expressions), and choose per component with where()/select() instead of a Python if")
 # What `format()` and `round()` were reached for: a number on screen.
-_SHOWN = ("to show it as a number, use a `DecimalNumber` following the value (V6), whose digits follow it on "
+_SHOWN = ("to show it as a number, use a `DecimalNumber(value)` following the value, whose digits follow it on "
           "every frame; to compute with it, pass it where a value is expected")
 
 # What `bool()` (an `if`, builtin `max()`/`min()` through a comparison, an `==`, or an
 # `in` over a list, which truth-tests each `==`) was reached for: a choice (AD3, "A branch
 # on a value"), in the order authors meet them, or identity.
 _BRANCH = ("for the larger or smaller of two values use `maximum(a, b)` / `minimum(a, b)`; for a value chosen by "
-           "a condition, `where(condition, a, b)`; for a branch that chooses objects, build every alternative once "
-           "and make each one's `visible` an expression of the condition. `==` of an expression builds a condition "
-           "(pass it to `where`); to ask whether two are the same expression use `is`, and for membership in a "
-           "list or tuple `any(x is item for item in seq)`")
+           "a condition, `where(condition, a, b)`; for a choice between objects (`Dot(p) if length < 0.12 else "
+           "Arrow(a, b)`), build each once and show it where its branch holds: `dot.visible = length < 0.12` and "
+           "`arrow.visible = length >= 0.12`; to order objects by a value that varies (a painter's sort, "
+           "`items.sort(key=depth)`), give each its paint order as that value instead, which the engine orders by at "
+           "every frame: `item.set_z_index(band + depth(item))` for each item, `band` a number that places the set "
+           "among the rest. `==` of an expression builds a condition (pass it to `where`); to ask whether two are the "
+           "same expression use `is`, and for membership in a list or tuple `any(x is item for item in seq)`")
+# What `int()` and an integer use (an index) were reached for: a table of numbers read at a
+# value that varies (`values[int(np.floor(x))]`), which a sampled function holds.
+_INDEX = ("to read a table of numbers at a value that varies (`values[int(np.floor(x))]`), make it a table the "
+          "engine reads: `sampled(SampledTable(0, len(values) - 1, values), floor(x))` (from `palladion.expr`), "
+          "linear between samples, `sampled(table, x, c)` for component `c` of a table of rows; otherwise keep it an "
+          "expression (attach it to a property, or use where() for a choice)")
+_KEEP = "keep it an expression (attach it to a property, or use where() for a choice)"
+# A conversion's sentence, by conversion (the core's `set_reactive_form`).
+_FORMS = {"float()": _KEEP, "complex()": _KEEP, "int()": _INDEX, "an integer use": _INDEX, "bool()": _BRANCH,
+          "format()": _SHOWN, "round()": _SHOWN}
+
+
+def _tracker_read(e) -> bool:
+    """Whether every leaf of `e` that varies is a read of a tracker's value (no time, no
+    runtime input, no other read): Manim's `get_value()` before anything plays is then
+    the trackers' numbers. Walks the leaves only: it neither raises nor reads a number."""
+    from palladion.core import Tracker
+
+    found = False
+    for leaf in X.leaves(e):
+        if leaf.op == X.Op.Read:
+            target = leaf.owner
+            if not (isinstance(getattr(target, "node", None), Tracker) and target.channel == "property"
+                    and not target.captured):
+                return False
+            found = True
+        elif leaf.op in (X.Op.Time, X.Op.RuntimeInput):
+            return False
+    return found
+
+
+# A read of a tracker's value as a number: in Manim, before anything plays, its number.
+_BASE = ("the number a tracker holds before the timeline, Manim's `get_value()` before anything plays, is "
+         "`tracker.base`: write it in place of `tracker.get_value()` where Manim's code runs once, before the scene "
+         "plays; it does not follow later changes, so code Manim runs at every frame (an updater, `always_redraw`) "
+         "keeps the expression: ")
+
+
+def _reactive(what: str):
+    """The core's sentence for conversion `what`: its form, led by `tracker.base` where the
+    value read is a tracker's."""
+    form = _FORMS[what]
+    return lambda e: _BASE + form if _tracker_read(e) else form
+
 
 CASES: dict[str, Case] = {
     "TIME_VARYING_READ": Case("TIME_VARYING_READ", lambda c: isinstance(c, Expr) and c.has_time,
@@ -83,12 +130,11 @@ CASES: dict[str, Case] = {
 }
 
 
-# The core cannot name an SDK class: its refusal of `format()` and `round()` of a scalar
-# ends with this sentence (C1's `set_reactive_form`, keyed by conversion), once it has it.
+# The core cannot name an SDK class: its refusal of a conversion of a scalar ends with the
+# SDK's sentence for it (C1's `set_reactive_form`, keyed by conversion), once it has it.
 if hasattr(X, "set_reactive_form"):
-    for _what in ("format()", "round()"):
-        X.set_reactive_form(_what, _SHOWN)
-    X.set_reactive_form("bool()", _BRANCH)
+    for _what in _FORMS:
+        X.set_reactive_form(_what, _reactive(_what))
 
 
 # The SDK's package as this module was imported (`palladion`), and its directory.

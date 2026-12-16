@@ -229,7 +229,7 @@ def test_a_registered_scalar_case_reaches_float_of_an_expr():
 
 def test_format_and_round_of_a_scalar_name_the_decimal_number_form():
     """The core cannot name an SDK class: `guards` gives it the sentence for `format()`
-    and `round()` (a number on screen is a `DecimalNumber` following the value, V6)."""
+    and `round()` (a number on screen is a `DecimalNumber` following the value)."""
     for op in (lambda e: format(e, ".2f"), lambda e: round(e, 2)):
         with pytest.raises(DiagnosticError) as info:
             op(X.time() * 2)
@@ -282,14 +282,14 @@ def test_bool_of_a_moving_point_names_the_three_branch_forms_in_order():
     with pytest.raises(DiagnosticError) as info:
         bool(_moved(X.time()).get_center())
     m = str(info.value)
-    i, j, k = m.find("maximum(a, b)"), m.find("where(condition, a, b)"), m.find("`visible`")
+    i, j, k = m.find("maximum(a, b)"), m.find("where(condition, a, b)"), m.find(".visible = ")
     assert 0 <= i < j < k, m
 
 
 def test_bool_of_a_scalar_names_the_branch_forms():
     with pytest.raises(DiagnosticError) as info:
         max(X.time(), 1.0)
-    assert "maximum(a, b)" in str(info.value) and "`visible`" in str(info.value), str(info.value)
+    assert "maximum(a, b)" in str(info.value) and ".visible = " in str(info.value), str(info.value)
 
 
 def test_the_branch_forms_are_in_the_vocabulary():
