@@ -4,7 +4,8 @@
 // sitting does (calibrate_filter_fit.h). Exit 0 when the fits ran (a fit the solver refuses is a result, printed), 1
 // when a rebuilt spec is not the recorded one (refused by name), 2 when the artifact does not read, 3 when it is a
 // refused run's (version 2's `refused` line: the GPU-quiet guard found another program on the GPU after it measured),
-// naming the rule and what was found; nothing is fitted.
+// naming the rule and what was found; nothing is fitted. A pending, chain-owed or failed row still fits for
+// diagnosis. --status instead reports the checked standing of the artifact, with the codes in calibrate_io.h.
 #include <cstdio>
 #include <string>
 
@@ -13,8 +14,13 @@
 
 int main(int argc, char** argv) {
   using namespace palladion::graph::check;
+  if (argc == 3 && std::string_view(argv[1]) == "--status") {
+    const auto status = calibration_status(argv[2]);
+    std::puts(status.line().c_str());
+    return static_cast<int>(status.state);
+  }
   if (argc != 2) {
-    std::fprintf(stderr, "usage: graph-calibrate-refit <calibrate-filter-points.txt>\n");
+    std::fprintf(stderr, "usage: graph-calibrate-refit [--status] <calibrate-filter-points.txt>\n");
     return 2;
   }
   std::string error;

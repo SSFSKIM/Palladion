@@ -51,21 +51,35 @@ void production_chain_check(const Exec& base, const KeepAwake* awake, CalibrateF
   out.checks = check_filter_candidate(base, candidate, out.points, sizes, awake);
 }
 
-void overcharge_check(const CalibrateFilterConfig&, CalibrateFilterResult& out) {
-  std::printf("calibrate-filter overcharge check\n");
-  for (auto& [name, fit] : out.fits) {
-    if (name == kFilterRowFit) {
-      const auto* plans = fit.provenance == Cost::Provenance::Calibrated ? &out.checks.planned : nullptr;
-      for (const auto& failure : check_filter_row(fit, out.checks.failures, plans)) {
-        ADD_FAILURE() << failure;
-        out.checks.failures.push_back(failure);
-      }
-    }
-    print_filter_fit(name, fit);
-  }
-}
-
 }  // namespace
+
+void finish_filter_checks(CalibrateFilterResult& out, CalibrationArtifactWriter* record) {
+  std::printf("calibrate-filter overcharge check\n");
+  auto& [name, fit] = out.fits.front();
+  const Cost candidate = fit.envelope;  // before check_filter_row can withdraw provenance
+  const bool checked = out.measured && fit.provenance == Cost::Provenance::Calibrated;
+  std::string sweep_failure;
+  if (!out.measured) sweep_failure = "not measured";
+  else if (!checked) sweep_failure = fit.refusal.empty() ? "no calibrated fit" : fit.refusal;
+  std::optional<std::string> chain_failure;
+  if (checked) {
+    if (!out.checks.judged && out.checks.failures.empty()) out.checks.failures.emplace_back("no production filter judged");
+    chain_failure = out.checks.failures.empty() ? "" : out.checks.failures.front();
+  }
+  for (const auto& failure : check_filter_row(fit, out.checks.failures, checked ? &out.checks.planned : nullptr)) {
+    if (sweep_failure.empty()) sweep_failure = failure;
+    ADD_FAILURE() << failure;
+    out.checks.failures.push_back(failure);
+  }
+  for (const auto& [label, result] : out.fits) print_filter_fit(label, result);
+  if (record) {
+    std::string error;
+    if (!record->verdict(name, candidate, sweep_failure, chain_failure, &error))
+      ADD_FAILURE() << "calibrate-filter: " << error;
+  }
+  std::printf("calibrate-filter row verdict: %s\n",
+              !out.measured ? "not measured" : fit.provenance == Cost::Provenance::Calibrated ? "passed" : "failed");
+}
 
 std::string filter_dispatch_refusal(const RunTime& t) {
   if (t.dispatches != 1 || !t.measured_ns || *t.measured_ns <= kDispatchNsCeiling) return {};
@@ -469,7 +483,7 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
   if (!ceiling.empty()) return out;
   // Stage order: no GPU work between the last sweep point and the seal. Everything after the seal
   // appends, so a stop during either check leaves a readable sweep but never an unchecked Calibrated row.
-  note(kFilterPending);
+  std::printf("calibrate-filter row verdict: pending\n");
   if (record.is_open()) {
     std::string e;
     if (out.points.size() != planned || record.failed()) {
@@ -488,10 +502,8 @@ CalibrateFilterResult calibrate_filter_arm(const Exec& base, const CalibrateFilt
   report_handovers();
   out.fits = fit_filter_points(out.points, cfg.run_id, dev.deviceClass(), /*defer_checks=*/true);
   production_chain_check(base, awake ? &*awake : nullptr, out);
-  overcharge_check(cfg, out);
-  for (const auto& failure : out.checks.failures) note(std::string(kFilterFailureNote) + failure);
-  if (!out.measured) note("calibrate-filter row verdict: not measured");
-  else note(out.fits.front().second.provenance == Cost::Provenance::Calibrated ? kFilterPassed : kFilterFailed);
+  finish_filter_checks(out, ended ? &record : nullptr);
+  for (const auto& failure : out.checks.failures) note("calibrate-filter row failed: " + failure);
   if (awake) pairs();
   if (cold_report) cold_report();
   std::printf("calibrate-filter done points=%zu measurement=%s\n", out.points.size(), out.measured ? "yes" : "no");

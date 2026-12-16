@@ -73,14 +73,6 @@ void print_filter_fit(const std::string& name, const CostCalibration& c) {
   std::fflush(stdout);
 }
 
-namespace {
-
-void replace_all(std::string& s, const std::string& from, const std::string& to) {
-  for (std::size_t at = s.find(from); at != std::string::npos; at = s.find(from, at + to.size())) s.replace(at, from.size(), to);
-}
-
-}  // namespace
-
 std::vector<std::string> check_filter_row(CostCalibration& row, std::span<const std::string> failures,
                                           const FilterPlanCharges* planned) {
   std::vector<std::string> errors;
@@ -97,41 +89,14 @@ std::vector<std::string> check_filter_row(CostCalibration& row, std::span<const 
     row.lines.push_back("calibrate " + row.run_id + ": " + line);
     if (!why.empty()) errors.push_back(why);
   }
-  if (failures.empty() && errors.empty()) return errors;
-  for (std::string& l : row.lines) {
-    replace_all(l, ": Calibrated:", ": Provisional:");
-    replace_all(l, ": Calibrated inside", ": Provisional inside");
-  }
-  const auto withhold = [&](const std::string& why) {
-    row.refusal += (row.refusal.empty() ? "" : "; ") + why;
-    row.lines.push_back("calibrate " + row.run_id + ": not Calibrated from this sitting: " + why);
-  };
-  for (const std::string& why : failures) withhold(why);
-  for (const std::string& why : errors) withhold(why);
-  row.provenance = row.envelope.provenance = Cost::Provenance::Provisional;
-  row.varied.clear();
-  for (auto& f : row.fit) f.calibrated = false;
+  for (const auto& why : failures) withhold_calibration(row, why);
+  for (const auto& why : errors) withhold_calibration(row, why);
   return errors;
 }
 
 CostCalibration as_filter_fit(const std::string& name, CostCalibration c) {
   if (name == kFilterRowFit) return c;
-  // Anything else (the comparison) shares the numerical fit and never yields a Cost: no envelope, never Calibrated,
-  // and its lines name no Cost or provenance.
-  const bool was = c.provenance == Cost::Provenance::Calibrated;
-  c.envelope = Cost{};
-  c.envelope.provenance = Cost::Provenance::Provisional;
-  c.provenance = Cost::Provenance::Provisional;
-  c.varied.clear();
-  for (TermFit& f : c.fit) f.calibrated = false;
-  if (c.refusal.empty()) c.refusal = "a comparison, not a Cost";
-  for (std::string& l : c.lines) {
-    replace_all(l, ": the Cost's comment: fitted", ": not a Cost: fitted");
-    if (was) replace_all(l, ": Calibrated: not a Cost", ": comparison: not a Cost");
-    replace_all(l, ": Calibrated inside the swept ranges", ": a comparison inside the swept ranges");
-    replace_all(l, ": Provisional inside the swept ranges", ": a comparison inside the swept ranges");
-  }
-  return c;
+  return as_comparison(std::move(c));
 }
 
 std::vector<std::pair<std::string, CostCalibration>> fit_filter_points(std::span<const SweepPoint> points,
@@ -171,23 +136,7 @@ std::vector<std::pair<std::string, CostCalibration>> refit_filter_artifact(const
       continue;
     }
     CostCalibration c = as_filter_fit(n.name, refit_calibration(a, n.name, n.spec));  // refuses a name recorded twice or not at all
-    if (n.name == kFilterRowFit) {
-      std::vector<std::string> failures;
-      // Version 1/2 artifacts without the pending note predate this check. Once the job has promised a
-      // verdict, only a completed pass can release the row; a partial append cannot look like success.
-      bool pending = false;
-      for (const std::string& note : a.notes) {
-        if (note.starts_with(kFilterFailureNote)) failures.push_back(note.substr(kFilterFailureNote.size()));
-        if (note == kFilterPending) pending = true;
-        if (pending && note == kFilterPassed) pending = false;
-        if (pending && note == kFilterFailed) {
-          pending = false;
-          if (failures.empty()) failures.emplace_back("row verdict: failed");
-        }
-      }
-      if (pending) failures.emplace_back("row verdict: pending");
-      check_filter_row(c, failures);
-    }
+    if (n.name == kFilterRowFit) check_filter_row(c, {});
     print_filter_fit(n.name, c);
     out.emplace_back(n.name, std::move(c));
   }

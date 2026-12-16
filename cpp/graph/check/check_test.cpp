@@ -638,11 +638,19 @@ TEST_P(Trace, FilterCandidateIsPricedByItsOwnPlanAndCheckedOnEveryChainTwice) {
   ::testing::internal::CaptureStdout();
   auto points = calibrate_filter_arm(ex_, cfg).points;
   ::testing::internal::GetCapturedStdout();
-  for (auto& p : points) p.eligible = true;
-  SyntheticSitting s;
-  s.truth_ps = {{"fixed", 8e6}, {"taps", 50}, {"texels", 200}, {"depth", 140e3}};
   const auto spec = calibrate_filter_specs("trace shapes", GetParam()).front().spec;
-  auto row = plan_recovery(points, spec, s, 1.2).fit;
+  for (auto& p : points) {
+    p.eligible = p.timestamps = true;
+    p.validated = false;
+    p.executor = "hardware";
+    const auto ns = 6000 + 8000 * p.chunks + p.columns.at(2).second / 20 + p.columns.at(3).second / 5 +
+                    140 * p.columns.at(4).second;
+    p.samples_ns.assign(kTimingRepeats, ns);
+    p.empty_samples_ns.assign(kTimingRepeats, 6000);
+    p.median_ps = ns * 1000;
+    p.empty_median_ps = 6'000'000;
+  }
+  auto row = calibrate_cost(points, spec);
   ASSERT_EQ(row.provenance, Cost::Provenance::Calibrated) << row.refusal;
   ASSERT_FALSE(row.charges.empty());
   std::optional<KeepAwake> awake;
@@ -661,6 +669,26 @@ TEST_P(Trace, FilterCandidateIsPricedByItsOwnPlanAndCheckedOnEveryChainTwice) {
   EXPECT_EQ(good.judged, filters * cfg.split.size() * 2);
   ASSERT_EQ(good.planned.size(), row.charges.size());
   for (const auto& q : row.charges) EXPECT_EQ(good.planned.at(q.input), q.envelope_fs);
+  // Exercise the sitting's actual publication path: two passing verdicts in one append, not a
+  // pending sweep or a row whose chain check is owed. The sweep timings here are synthetic.
+  const auto path = (std::filesystem::temp_directory_path() /
+                     ("pld-filter-checked-" + std::to_string(::getpid()) + ".txt")).string();
+  CalibrationArtifactWriter writer;
+  ASSERT_TRUE(writer.open(path, calibrate_filter_specs(spec.run_id, GetParam())));
+  for (const auto& point : points) ASSERT_TRUE(writer.add(point));
+  ASSERT_TRUE(writer.close());
+  CalibrateFilterResult sitting;
+  sitting.measured = true;
+  sitting.fits.emplace_back(std::string(kFilterRowFit), row);
+  sitting.checks = good;
+  ::testing::internal::CaptureStdout();
+  finish_filter_checks(sitting, &writer);
+  ::testing::internal::GetCapturedStdout();
+  const auto artifact = read_calibration_artifact(path);
+  std::remove(path.c_str());
+  ASSERT_TRUE(artifact);
+  EXPECT_EQ(artifact->status.state, CalibrationState::Calibrated) << artifact->status.reason;
+  EXPECT_EQ(refit_calibration(*artifact, std::string(kFilterRowFit), spec).provenance, Cost::Provenance::Calibrated);
   // An independently lowered row a femtosecond cheaper per dispatch.
   row.envelope.fixed = Cost::Fs::fs(row.envelope.fixed.value() - 1);
   const auto changed = check(row);
@@ -718,7 +746,8 @@ TEST_P(Trace, CalibrateFilterWritesItsArtifactOnlyWhole) {
     // a complete, readable sweep behind.
     if (td_->pending().size() == 3) {
       const auto written = read_calibration_artifact(path);
-      sealed_at_pair = written && written->points.size() == planned_points(cfg);
+      sealed_at_pair = written && written->points.size() == planned_points(cfg) &&
+                       written->status.state == CalibrationState::Refused;  // a trace can never pass
     }
     td_->completeAll();
   };
