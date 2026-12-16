@@ -1,0 +1,18 @@
+{
+  "project": "ap2-u15c01-blackbody-photoelectric",
+  "scene": "S09_Experiment",
+  "translation_sdk": "b60c79f4b",
+  "translation_sha256": "483a529156d4dcff19adc6840f423fdcd40f1fa055164c5f721de93b20089447",
+  "frames": 1221,
+  "fps": 30,
+  "size": [
+    1920,
+    1080
+  ],
+  "max_reference_pts_offset_frames": 0.0,
+  "reference_sha256": {
+    "scenes.py": "274b267f697d475a58caa9425b442278acea0f2ed110f21b569650d59accda34",
+    "style.py": "959af4f95fc582f9e77a0fd1bba786bc255c5232579e5870059823bfb6d414c5",
+    "media/videos/scenes/1080p30/S09_Experiment.mp4": "96bc067bfc1f0e5ad36717caad5255e613024f7cc9e99dab2ed0ec774f0a27cf"
+  }
+}

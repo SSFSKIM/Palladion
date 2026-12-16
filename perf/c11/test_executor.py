@@ -1,4 +1,7 @@
 """Exercise launch checks without invoking a scene, a GPU or a remote host."""
+import os
+import subprocess
+
 import pytest
 
 from perf.c11 import executor
@@ -38,6 +41,30 @@ def test_gate_binding_and_actual_layer_policy():
     assert actual["VK_LOADER_LAYERS_DISABLE"] == "~implicit~"
 
 
+@pytest.mark.parametrize("host, system", [("mini", "Darwin"), ("palladion-l4", "Linux")])
+def test_take_edge_refuses_palladion_or_unread_processes_but_not_own_load(tmp_path, monkeypatch, host, system):
+    # The real mark.sh over stand-ins for the host's probes; a pause would fail.
+    for name, body in dict(uname=f"echo {system}", sleep="exit 1",
+                           ps='case "$2" in pid=,*) [ -z "$PS_FAIL" ] || exit 1;; esac\n'
+                              'echo " 7 /sbin/launchd"\n[ -z "$APP" ] || echo " 71 /opt/$APP"',
+                           ioreg="""echo '"Device Utilization %"=99'""",
+                           **{"nvidia-smi": 'case "$1" in --query-gpu=*) echo "99, 1";; esac'}).items():
+        (tmp_path/name).write_text(f"#!/bin/sh\n{body}\n")
+        (tmp_path/name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.delenv("APP", raising=False)
+    monkeypatch.delenv("PS_FAIL", raising=False)
+    monkeypatch.delenv("PALLADION_ARTIFACTS", raising=False)
+    line = executor.marker(host)
+    assert " pld none gpu 99" in line  # the sitting's residual load is recorded, never judged
+    for name, value in (("APP", "palladiond"), ("APP", "pld-w3d"), ("PS_FAIL", "1")):
+        with monkeypatch.context() as m:
+            m.setenv(name, value)
+            with pytest.raises(subprocess.CalledProcessError) as refused:
+                executor.marker(host)
+            assert refused.value.returncode == 76
+
+
 def test_evidence_does_not_infer_quiet_from_low_load():
     gate = dict(hosts=["mac"], dirty=False, changed_during_run=False, gate_errors=[], run_id="run1",
                 commit="a"*40, nodes=[dict(host="mac", machine="mini", status="pass", job="c11-revision-time")])
@@ -52,8 +79,9 @@ def test_evidence_does_not_infer_quiet_from_low_load():
     assert rows[0]["alone"] is True
 
 
-def test_validation_job_without_numbers_and_foreign_activity(tmp_path, monkeypatch):
-    from perf.c11 import revision, evidence
+@pytest.fixture
+def validation_host(monkeypatch):
+    from perf.c11 import revision
     import os
     env = dict(PALLADION_GATE_MACHINE="mini", PALLADION_GATE_RUN_ID="window",
                PALLADION_GATE_JOB="c11-revision-check")
@@ -69,9 +97,101 @@ def test_validation_job_without_numbers_and_foreign_activity(tmp_path, monkeypat
     from types import SimpleNamespace
     monkeypatch.setattr(revision.shutil, "disk_usage", lambda p: SimpleNamespace(free=50*2**30))
     monkeypatch.setattr(os, "getloadavg", lambda: (0, 0, 0))
+    ticks = iter([[0, 0, 0, 0], [0, 0, 1000, 0], [0, 0, 1000, 0], [0, 0, 2000, 0]])
+    monkeypatch.setattr(revision, "_mach_ticks", lambda: (range(10), next(ticks)))
+    monkeypatch.setattr(revision.time, "sleep", lambda seconds: None)
     actions = []
     monkeypatch.setattr(revision, "_take", lambda folder, job, env, validate:
                         actions.append((job["arm"], validate)) or {})
+    return actions
+
+
+@pytest.mark.parametrize("loads, expected_index", [([14, 8], 0), ([14, 8, 3, 9], 1)])
+def test_only_initial_load_can_settle(tmp_path, monkeypatch, validation_host, loads, expected_index):
+    import json
+    from perf.c11 import pilot, revision
+
+    monkeypatch.setenv("PALLADION_ARTIFACTS", str(tmp_path))
+    # Simulate a build tail, then either persistent load or a new busy host mid-pair.
+    ticks = iter([[0, 0, 0, 0], [0, 0, 1000, 0], [0, 0, 1000, 0], [800, 0, 1200, 0]])
+    monkeypatch.setattr(revision, "_mach_ticks", lambda: (range(10), next(ticks)))
+    samples = []
+    clock = [0]
+    def sleep(seconds):
+        if seconds == 1:
+            samples.append(len(validation_host))
+            return
+        assert seconds > 0 and not validation_host  # no cooling pauses between takes
+        clock[0] += seconds
+        assert clock[0] <= 180
+
+    readings = iter(loads)
+    monkeypatch.setattr(revision.time, "sleep", sleep)
+    monkeypatch.setattr(revision.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(revision.os, "getloadavg", lambda: (next(readings, loads[-1]), 0, 0))
+    with pytest.raises(ValueError, match="busy"):
+        pilot.main()
+    reason = json.loads((tmp_path / "failure.json").read_text())
+    assert reason["error"] == "host-load" and reason["index"] == expected_index
+    assert len(validation_host) == expected_index
+    assert samples == ([0, 1] if expected_index else [])
+    assert 0 < clock[0] <= 180
+    assert not (tmp_path / "checked.json").exists()
+
+
+def test_stale_ticks_are_not_a_failed_render(tmp_path, monkeypatch, validation_host):
+    import json
+    from perf.c11 import pilot, revision
+
+    monkeypatch.setenv("PALLADION_ARTIFACTS", str(tmp_path))
+    monkeypatch.setattr(revision, "_mach_ticks", lambda: (range(10), [3, 2, 1, 0]))
+    with pytest.raises(ValueError):
+        pilot.main()
+    assert not validation_host
+    assert json.loads((tmp_path / "failure.json").read_text())["error"] == "cpu-sample"
+
+
+def test_mini_samples_current_use_not_the_last_minute(monkeypatch):
+    from perf.c11 import revision
+
+    # Darwin tick order is user, system, idle, nice (not Linux's).
+    readings = iter([[0, 0, 0, 0], [100, 150, 700, 50], [100, 150, 700, 50], [300, 250, 1300, 150]])
+    monkeypatch.setattr(revision, "_mach_ticks", lambda: (range(10), next(readings)))
+    waits = []
+    monkeypatch.setattr(revision.time, "sleep", waits.append)
+    monkeypatch.setattr(revision.os, "getloadavg", lambda: (4.61, 0, 0))
+    sample = revision._quiet_sample("mini", 4, first=False)
+    assert sample == dict(load=4.61, busy_cpus=3, cpu_ticks=[100, 150, 700, 50], cpu_count=10)
+    with pytest.raises(revision.HostLoad):
+        revision._quiet_sample("mini", 4, first=False)
+    assert waits == [1, 1]
+
+
+def test_linux_distinguishes_prior_takes_from_current_contention(monkeypatch):
+    from perf.c11 import revision
+
+    # 16 CPUs, 100 ticks each. Guest ticks are already counted in user.
+    cpus = "".join(f"cpu{i} 0 0 0 0 0 0 0 0\n" for i in range(16))
+    start = "cpu 0 0 0 0 0 0 0 0 0 0\n" + cpus
+    readings = iter([start, "cpu 300 0 0 1300 0 0 0 0 200 0\n" + cpus,
+                     start, "cpu 300 0 0 1200 40 0 0 60 0 0\n" + cpus,
+                     start, start])
+    waits = []
+    monkeypatch.setattr(revision.Path, "read_text", lambda self: next(readings))
+    monkeypatch.setattr(revision.time, "sleep", waits.append)
+    monkeypatch.setattr(revision.os, "getloadavg", lambda: (4.47, 0, 0))
+    sample = revision._quiet_sample("palladion-l4", 4, first=False)
+    assert sample["load"] == 4.47 and sample["busy_cpus"] == 3
+    with pytest.raises(revision.HostLoad):
+        revision._quiet_sample("palladion-l4", 4, first=False)
+    with pytest.raises(ValueError):
+        revision._quiet_sample("palladion-l4", 4, first=False)
+    assert waits == [1, 1, 1]
+
+
+def test_validation_job_without_numbers_and_foreign_activity(tmp_path, validation_host):
+    from perf.c11 import revision, evidence
+    actions = validation_host
     plan = evidence.make_plan(revision.spec("mini", "vertex_form", "preview"))
     revision.run(plan, tmp_path/"caps", "window", 4, validate=True)
     assert actions == [("redraw", True), ("write-cache", True)]
@@ -81,6 +201,35 @@ def test_validation_job_without_numbers_and_foreign_activity(tmp_path, monkeypat
     assert len(actions) == 2
 
 
+def test_only_explicit_standbys_are_eligible_and_use_linux_validation(tmp_path, monkeypatch):
+    host = "standby-gpu"
+    config = tmp_path/"hosts.toml"
+    config.write_text('[host.l4]\nmachine="palladion-l4"\nothers=["other"]\nprefer=["pref"]\n')
+    monkeypatch.setattr(executor, "HOSTS_FILE", config)
+    assert executor.pilot_hosts() == ("mini", "palladion-l4")
+    config.write_text(config.read_text() + 'standby=["standby-gpu"]\n')
+    assert executor.pilot_hosts() == ("mini", "palladion-l4", host)
+    env = dict(PALLADION_GATE_MACHINE=host, PALLADION_GATE_RUN_ID="ticket",
+               PALLADION_GATE_JOB="c11-revision-check")
+    clean = executor.launch(env, host, "ticket", validate=True)
+    assert clean["PALLADION_GPU_VALIDATION"] == "1"
+    with pytest.raises(ValueError):
+        executor.launch(env, "palladion-l4", "ticket", validate=True)
+    with pytest.raises(ValueError):
+        executor.launch(dict(env, PALLADION_GATE_MACHINE="other"), "other", "ticket", validate=True)
+    env.update(PALLADION_GATE_JOB="c11-revision-time", PALLADION_MEASURE_LOCK_FILE="lock")
+    assert executor.launch(env, host, "ticket")["VK_LOADER_LAYERS_DISABLE"] == "~implicit~"
+
+
+def test_standby_cannot_reuse_a_check_after_preemption():
+    host = "standby-gpu"
+    row = dict(host=host, boot="a"*64)
+    executor.check_boot(row, dict(row))
+    for bad in (dict(host=host), dict(row, boot="b"*64)):
+        with pytest.raises(ValueError, match="boot"):
+            executor.check_boot(row, bad)
+
+
 def test_foreign_process_stops_the_run(monkeypatch):
     monkeypatch.setattr(executor.subprocess, "check_output", lambda *a, **kw: "Runner.Worker\n")
     with pytest.raises(ValueError, match="busy"):
@@ -88,3 +237,5 @@ def test_foreign_process_stops_the_run(monkeypatch):
     monkeypatch.setattr(executor.subprocess, "check_output", lambda *a, **kw: "gpu 0,0 apps 122:process:42\n")
     with pytest.raises(ValueError, match="busy"):
         executor.marker("palladion-l4")
+    with pytest.raises(ValueError, match="busy"):
+        executor.marker("standby-gpu")

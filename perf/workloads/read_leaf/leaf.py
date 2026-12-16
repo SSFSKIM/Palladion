@@ -18,7 +18,7 @@ def scene(read: bool) -> Scene:
     nodes = [t, Camera(), Light()]
     for i in range(N):
         k = float(i)
-        nodes.append(Surface(lambda u, v, k=k: (u + k, v, E.sin(u * v + leaf + k)), resolution=(16, 16)))
+        nodes.append(Surface(lambda u, v, k=k: (u + k, v, E.sin(u * v + leaf + k)), samples=(16, 16)))
     s.add(*nodes)
     return s
 

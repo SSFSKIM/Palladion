@@ -63,6 +63,7 @@ from . import constant_points as CP
 from . import manim_math as mm
 from . import stepping as _stepping
 from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward
+from .placement import OWN_READS_LIVE
 from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
 
@@ -1887,7 +1888,8 @@ class Always:
     once, now, on `a` as a base edit, with each handle among its arguments read live
     (`b.live`), so `a` follows `b` at every instant. `a`'s own reads are its base: it
     keeps the offset from `b` that the method gives its base shape (Manim's updater
-    re-reads `a` each frame, which differs only if something else also changes `a`)."""
+    re-reads `a` each frame, which differs only if something else also changes `a`),
+    except a box that follows a value, which is read at each instant (`OWN_READS_LIVE`)."""
 
     def __init__(self, handle):
         self._handle = handle
@@ -1899,7 +1901,11 @@ class Always:
         views = _Views(captured=False)
 
         def update(*args, **kwargs):
-            method(*[views.viewed(a) for a in args], **{k: views.viewed(v) for k, v in kwargs.items()})
+            token = OWN_READS_LIVE.set(True)  # a box that follows a value is read at each instant here
+            try:
+                method(*[views.viewed(a) for a in args], **{k: views.viewed(v) for k, v in kwargs.items()})
+            finally:
+                OWN_READS_LIVE.reset(token)
             return self
 
         return update
@@ -1917,4 +1923,4 @@ def _fmt(components) -> str:
     return "(" + ", ".join(f"{c:g}" for c in components) + ")"
 
 
-__all__ = ["AnimationBuilder", "Always", "FAMILY_METHODS", "at_start", "live"]
+__all__ = ["AnimationBuilder", "Always", "OWN_READS_LIVE", "FAMILY_METHODS", "at_start", "live"]

@@ -1,0 +1,2 @@
+case v1-25 REFUSED not-implemented:palladion/timeline/compile.py {'file': 'palladion/timeline/compile.py', 'line': 704, 'qualname': 'Compiler._check_frame_clock', 'type': 'NotImplementedError', 'code': None} the Sequential at <v1-25>:41 sits below a Parallel (at <v1-25>:41): its later items begin after its root child does, and under Manim's frame clock (Scene(frame_clock="manim")) every animation of a root child runs on Manim's progress from the child's start. Write it as `Succession(FadeOut, AnimationGroup)`.
+clock manim
