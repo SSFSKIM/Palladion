@@ -9,7 +9,7 @@ namespace palladion::render::loop {
 
 namespace {
 constexpr std::uint64_t kNoSurface = ~std::uint64_t(0);
-std::uint64_t pk(JobId j, std::uint32_t s, std::uint32_t p) { return Core::positionKey(j, s, p); }
+Core::PositionKey pk(JobId j, std::uint32_t s, std::uint32_t p) { return Core::positionKey(j, s, p); }
 Outcome outcomeOf(gpu::Outcome o) { return Outcome(std::uint8_t(o)); }  // the same three values, in the same order
 }  // namespace
 
@@ -151,9 +151,9 @@ struct Engine::JobRt {
   // The commit check's state, under the job's lock (S7): written by the scheduler's Guard and Stop effects.
   std::mutex lock;
   bool stopped = false;
-  std::map<std::uint64_t, AttemptId> current;
+  std::map<Core::PositionKey, AttemptId> current;
   std::set<AttemptId> cancelled;
-  std::set<std::uint64_t> committed;
+  std::set<Core::PositionKey> committed;
 };
 
 struct Engine::StreamRt {
@@ -1608,7 +1608,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   }
   {
     std::lock_guard l(j->lock);
-    const std::uint64_t p = pk(e.job, s.local, e.pos);
+    const Core::PositionKey p = pk(e.job, s.local, e.pos);
     auto cur = j->current.find(p);
     if (j->committed.count(p) || cur == j->current.end() || cur->second != e.att || j->cancelled.count(e.att)) {
       c.commit = CommitResult::Stale;

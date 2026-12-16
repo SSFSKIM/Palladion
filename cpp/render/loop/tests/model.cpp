@@ -50,7 +50,12 @@ void Witness::merge(const Witness& o) {
 }
 
 namespace {
-std::uint64_t pk(JobId j, std::uint32_t stream, std::uint32_t pos) { return Core::positionKey(j, stream, pos); }
+Core::PositionKey pk(JobId j, std::uint32_t stream, std::uint32_t pos) { return Core::positionKey(j, stream, pos); }
+// A position key as one digest word (the worlds' job ids and streams are small).
+std::uint64_t hk(const Core::PositionKey& k) {
+  return (std::uint64_t(std::get<0>(k)) << 40 | std::uint64_t(std::get<1>(k)) << 32 | std::get<2>(k)) ^
+         std::uint64_t(std::get<0>(k) >> 24) << 24;  // a job id's top byte, which the shift drops
+}
 constexpr std::uint64_t kNone = ~std::uint64_t(0);
 }  // namespace
 
@@ -249,7 +254,7 @@ World::NeedKey World::ownerOf(AttemptId att, std::uint32_t unit, JobId* job) con
         return {0, p, role};
       }
   if (job) *job = 0;
-  return {0, ~std::uint64_t(att), role};  // no guard written yet: keyed by the attempt
+  return {0, Core::PositionKey{~JobId(0), ~std::uint32_t(0), att}, role};  // no guard written yet: keyed by the attempt
 }
 
 void World::openNeed(const NeedKey& k, JobId job, std::vector<Part> parts, std::uint64_t charge, bool master) {
@@ -296,7 +301,7 @@ void World::planner(const Core& core) {
       const JobId j = it->second.job;
       open = !(j && (core.jobDone(j) || guards[j].committed.count(owner)));
     } else {
-      const auto fit = frames.find(FrameId(owner));
+      const auto fit = frames.find(FrameId(std::get<2>(it->first)));
       open = fit != frames.end() && (type == 1 || fit->second.growReq);
     }
     it = open ? std::next(it) : needs.erase(it);
@@ -855,7 +860,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
         if (auto ap = core.jobOf(e.att)) {
           const auto& g = guards[ap];
           for (const auto& [p, att] : g.current)
-            if (att == e.att && positionPlan(ap, std::uint32_t(p & 0xffffffff)).bindRefusedAfterGrowth)
+            if (att == e.att && positionPlan(ap, std::get<2>(p)).bindRefusedAfterGrowth)
               f.fragmented = true;  // room in aggregate, no contiguous arena of the kind
         }
         post(a);
@@ -865,7 +870,7 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
       f.growBytes = e.value;
       a.answer = Answer::Wait;
       if (third())
-        openNeed({2, e.frame, 0}, 0, {{partsOf(e.att, e.unit, e.value).front().first, e.value}}, e.value, f.master);
+        openNeed({2, {}, e.frame}, 0, {{partsOf(e.att, e.unit, e.value).front().first, e.value}}, e.value, f.master);
       // The circle: every frame holding memory waits to grow; the youngest's growth is refused for good.
       bool all = true;
       FrameId youngest = 0;
@@ -1341,7 +1346,7 @@ void World::execPool(Core& core, const Effect& e) {
         // refused at the pool's bound and its need opens, owned by the frame.
         const Part g{partsOf(e.att, e.unit, 0).front().first, inst.plans[e.unit].bytes};
         if (!place3(it->second, g)) {
-          openNeed({1, e.frame, e.unit}, 0, {g}, 0, it->second.master);  // its growth's charge was granted
+          openNeed({1, {}, e.frame}, 0, {g}, 0, it->second.master);  // its growth's charge was granted
           ++witness_.bindRefusals;
           r.refusal = Refusal::Bind;
           post(r);
@@ -1425,7 +1430,7 @@ void World::execPool(Core& core, const Effect& e) {
         if (frameUsed + lentExtra() + idleBytes() + extra > cfg.core.frameLimit || growthWaits ||
             (it->second.master && masterUsed() + extra > masterLim()) ||
             (third() && (atBound = !place3(it->second, chunk)))) {
-          if (atBound) openNeed({1, e.frame, e.unit}, 0, {chunk}, extra, it->second.master);
+          if (atBound) openNeed({1, {}, e.frame}, 0, {chunk}, extra, it->second.master);
           ++witness_.bindRefusals;  // no room for the new chunk: the slot is refused and the owner grows the frame
           r.refusal = Refusal::Bind;
           post(r);
@@ -1622,7 +1627,7 @@ void World::endPrepare(Core& core, const Effect& e) {
   const JobId j = core.jobOf(e.att);
   std::uint32_t pos = 0;
   for (const auto& [k, att] : guards[j].current)
-    if (att == e.att) pos = std::uint32_t(k & 0xffffffff);
+    if (att == e.att) pos = std::get<2>(k);
   const PositionPlan& pp = positionPlan(j, pos);
   if (pp.refuseBeforeRecordOnce && !refusedPositions.count(pk(j, 0, pos)) && e.unit == 0) {
     refusedPositions.insert(pk(j, 0, pos));
@@ -1637,7 +1642,7 @@ void World::execStream(Core& core, const Effect& e) {
   switch (e.kind) {
     case Effect::Kind::Commit: {
       Guard& g = guards[e.job];
-      const std::uint64_t p = pk(e.job, e.stream, e.pos);
+      const Core::PositionKey p = pk(e.job, e.stream, e.pos);
       Event c;
       c.kind = Event::Kind::Committed;
       c.req = e.req;
@@ -2395,6 +2400,10 @@ std::string World::checkFinal(const Core& core) const {
           const PositionRecord& r = it->second;
           if (r.end != End::Delivered || !r.by) return "record: a committed position does not end delivered";
           if (!core.attemptRecords().count(r.by)) return "record: the committing attempt has no record";
+          if (core.attemptRecords().at(r.by).job != j)
+            return "record: position " + std::to_string(p) + " of job " + std::to_string(j) +
+                   " is recorded as committed by an attempt of job " +
+                   std::to_string(core.attemptRecords().at(r.by).job) + " (position keys collided)";
           if (!r.gpuDoneNs || r.gpuDoneNs > r.commitNs || r.commitNs > r.sinkDoneNs)
             return "record: position " + std::to_string(p) + " of job " + std::to_string(j) +
                    ": its GPU completion, commit and sink completion are out of order (" + std::to_string(r.gpuDoneNs) +
@@ -2519,18 +2528,18 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
       for (std::uint64_t b : f.placed) w.push_back(b);
     }
     for (const auto& [k, n] : needs) {
-      w.insert(w.end(), {std::uint64_t(std::get<0>(k)) ^ 0x1d23000000000000ull, std::get<1>(k), std::get<2>(k),
+      w.insert(w.end(), {std::uint64_t(std::get<0>(k)) ^ 0x1d23000000000000ull, hk(std::get<1>(k)), std::get<2>(k),
                          std::uint64_t(n.master) | std::uint64_t(n.fresh) << 1, n.job, n.charge});
       for (const Part& c : n.parts) w.push_back(part(c, 0x1d24000000000000ull));
     }
     for (const auto& [r, x] : waits3) {
       w.insert(w.end(), {r ^ 0x1d25000000000000ull, std::uint64_t(x.noLoan) | std::uint64_t(x.master) << 1,
-                         std::uint64_t(std::get<0>(x.owner)), std::get<1>(x.owner), std::get<2>(x.owner), x.att});
+                         std::uint64_t(std::get<0>(x.owner)), hk(std::get<1>(x.owner)), std::get<2>(x.owner), x.att});
       for (const Part& c : x.parts) w.push_back(part(c, 0x1d26000000000000ull));
     }
     for (Req r : ready) w.push_back(r ^ 0x1d27000000000000ull);
     for (const NeedKey& k : overtaken)
-      w.insert(w.end(), {std::uint64_t(std::get<0>(k)) ^ 0x1d28000000000000ull, std::get<1>(k), std::get<2>(k)});
+      w.insert(w.end(), {std::uint64_t(std::get<0>(k)) ^ 0x1d28000000000000ull, hk(std::get<1>(k)), std::get<2>(k)});
   }
   w.push_back(masterLimit);
   for (const auto& [f, o] : placing)
@@ -2568,18 +2577,18 @@ void World::digest(std::vector<std::uint64_t>& w, const Core& core) const {
   }
   for (const auto& [j, g] : guards) {
     w.push_back(j << 1 | g.stopped);
-    for (const auto& [p, a] : g.current) w.insert(w.end(), {p, a});
+    for (const auto& [p, a] : g.current) w.insert(w.end(), {hk(p), a});
     for (AttemptId a : g.cancelled) w.push_back(a ^ 0xcc00000000ull);
-    for (std::uint64_t p : g.committed) w.push_back(p ^ 0xdd00000000ull);
+    for (const Core::PositionKey& p : g.committed) w.push_back(hk(p) ^ 0xdd00000000ull);
   }
-  for (const Commit& c : commits) w.push_back(pk(c.job, c.stream, c.pos) ^ std::uint64_t(c.att) << 50);
+  for (const Commit& c : commits) w.push_back(hk(pk(c.job, c.stream, c.pos)) ^ std::uint64_t(c.att) << 50);
   for (const auto& [a, i] : insts) {
     w.push_back(a);
     for (const auto& [k, g] : i.reads) w.push_back(k << 32 | g);
     for (const UnitPlan& p : i.plans) w.push_back(p.bytes | std::uint64_t(p.overflow) << 60);
   }
   for (const auto& [a, r] : roundsOf) w.push_back(std::uint64_t(a) << 32 | r);
-  for (std::uint64_t p : refusedPositions) w.push_back(p);
+  for (const Core::PositionKey& p : refusedPositions) w.push_back(hk(p));
   for (AttemptId a : holdsDiscarded) w.push_back(a ^ 0xee00000000ull);
   for (const auto& [r, s] : markTrusts) w.insert(w.end(), {r, s});
   w.insert(w.end(), {usedSubmissionFaults, usedLateFaults, usedRecordingErrors, usedIdle, usedEarly, usedRevokes,
@@ -2615,7 +2624,7 @@ std::string World::describe(const Core& core) const {
     o << "job " << j << (g.stopped ? " stopped" : "") << " failure " << name(core.failure(j)) << " ("
       << core.failureText(j) << ") committed " << core.committed(j, 0) << " done " << core.jobDone(j) << "\n";
     for (const auto& [p, a] : g.current)
-      o << "  pos " << (p & 0xffffffff) << " current " << a << " phase " << name(core.phase(a)) << " leases "
+      o << "  pos " << std::get<2>(p) << " current " << a << " phase " << name(core.phase(a)) << " leases "
         << core.attemptLeases(a) << (core.attemptDead(a) ? " dead" : "") << "\n";
   }
   for (const auto& [k, c] : core.claims())
@@ -2639,7 +2648,7 @@ std::string World::describe(const Core& core) const {
       o << "\n";
     }
     for (const auto& [k, n] : needs) {
-      o << "  need " << int(std::get<0>(k)) << "/" << (std::get<1>(k) & 0xffffffff) << "/" << std::get<2>(k)
+      o << "  need " << int(std::get<0>(k)) << "/" << (std::get<0>(k) == 0 ? std::get<2>(std::get<1>(k)) : std::get<2>(k)) << "/" << std::get<2>(k)
         << (n.fresh ? " fresh" : "");
       parts(n.parts);
       o << "\n";

@@ -462,7 +462,7 @@ std::vector<AttemptId> Core::priority() const {
 Resolved Core::resolve(AttemptId att, Key key) {
   Attempt* a = attempt(att);
   Claim& c = claims_[key];
-  const std::uint64_t pk = a ? pkey(*a) : 0;
+  const PositionKey pk = a ? pkey(*a) : PositionKey{};
   const auto claim = [&] {
     if (c.gen && c.state != ClaimState::Failed && c.state != ClaimState::Abandoned)
       ;  // a takeover: the generation moves below

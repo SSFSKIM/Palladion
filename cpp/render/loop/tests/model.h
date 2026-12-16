@@ -251,7 +251,8 @@ class World {
   // The third form's open needs, by owner: (0, position key, unit role) an admission's handle (the role: the product
   // the unit publishes, or ~0 for the frame's own), (1, frame, unit) a refused placement's, (2, frame, 0) a waiting
   // growth's.
-  using NeedKey = std::tuple<std::uint8_t, std::uint64_t, std::uint64_t>;
+  // Frame-owned needs carry the frame in the third place and an empty position.
+  using NeedKey = std::tuple<std::uint8_t, Core::PositionKey, std::uint64_t>;
   struct Need {
     JobId job = 0;
     std::vector<Part> parts;
@@ -333,9 +334,9 @@ class World {
   };
   struct Guard {
     bool stopped = false;
-    std::map<std::uint64_t, AttemptId> current;  // position key -> attempt
+    std::map<Core::PositionKey, AttemptId> current;  // position key -> attempt
     std::set<AttemptId> cancelled;
-    std::set<std::uint64_t> committed;
+    std::set<Core::PositionKey> committed;
   };
   struct Commit {
     JobId job = 0;
@@ -393,7 +394,7 @@ class World {
   std::map<AttemptId, Inst> insts;  // the latest round's
   std::map<AttemptId, std::uint32_t> roundsOf;
   std::set<AttemptId> refusedOnce;  // positions whose first prepare was refused (by position key)
-  std::set<std::uint64_t> refusedPositions;
+  std::set<Core::PositionKey> refusedPositions;
   std::set<AttemptId> holdsDiscarded;
   std::vector<std::pair<Req, Serial>> markTrusts;  // onComplete(mark()) waiting: the mark's serial
   std::uint32_t usedSubmissionFaults = 0, usedLateFaults = 0, usedRecordingErrors = 0, usedIdle = 0, usedEarly = 0,

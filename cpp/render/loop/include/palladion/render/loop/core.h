@@ -36,6 +36,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <tuple>
 #include <string>
 #include <vector>
 
@@ -50,6 +51,8 @@ using FrameId = std::uint64_t;    // the world's name for one gpu::Frame
 using RangeId = std::uint64_t;    // a resident range's content id
 
 enum class Class : std::uint8_t { Edit = 0, Master = 1 };  // lower is ahead (S5)
+// A position's key: the whole (job, the stream's index in it, position), none of it truncated.
+using PositionKey = std::tuple<JobId, std::uint32_t, std::uint32_t>;
 
 // The model's mutants (S1's list): each removes one rule, and the model's check named beside it turns red. Off in
 // production; the core reads it only where the rule is.
@@ -345,7 +348,7 @@ struct Claim {
   ClaimState state = ClaimState::Abandoned;
   AttemptId producer = 0;
   std::vector<AttemptId> waiters;  // readers in other instances, waiting for its trust
-  std::set<std::uint64_t> consumers;  // distinct positions that read this generation (the record)
+  std::set<PositionKey> consumers;  // distinct positions that read this generation (the record)
 };
 
 enum class Resolved : std::uint8_t { Read, Publish };
@@ -592,13 +595,12 @@ class Core {
   const Counters& counters() const { return counters_; }
 
   // The record.
-  const std::map<std::uint64_t, PositionRecord>& positionRecords() const { return posRecords_; }
+  using PositionKey = loop::PositionKey;
+  const std::map<PositionKey, PositionRecord>& positionRecords() const { return posRecords_; }
   const std::map<AttemptId, AttemptRecord>& attemptRecords() const { return attRecords_; }
   const std::vector<LogLine>& log() const { return log_; }
   std::vector<ReaderCount> readers() const;
-  static std::uint64_t positionKey(JobId j, std::uint32_t stream, std::uint32_t pos) {
-    return std::uint64_t(j) << 40 | std::uint64_t(stream) << 32 | pos;
-  }
+  static PositionKey positionKey(JobId j, std::uint32_t stream, std::uint32_t pos) { return {j, stream, pos}; }
 
   // A digest of the whole state (the model's visited set).
   void digest(std::vector<std::uint64_t>& words) const;
@@ -912,7 +914,7 @@ class Core {
   bool countAsked_ = false;
   std::vector<Effect>* out_ = nullptr;
   Counters counters_;
-  std::map<std::uint64_t, PositionRecord> posRecords_;
+  std::map<PositionKey, PositionRecord> posRecords_;
   std::map<AttemptId, AttemptRecord> attRecords_;
   std::vector<LogLine> log_;
   std::vector<ReaderCount> pastReaders_;
@@ -924,7 +926,7 @@ class Core {
   bool editLive_ = false;  // an edit job was live at the last reserve step
   std::uint64_t nowNs_ = 0, lastEditNs_ = 0;  // the latest event's time; the last time an edit job was live
   // A position's key names its stream by its index in the job (streams_ is every job's streams).
-  std::uint64_t pkey(const Attempt& a) const { return positionKey(a.job, streams_[a.stream].index, a.pos); }
+  PositionKey pkey(const Attempt& a) const { return positionKey(a.job, streams_[a.stream].index, a.pos); }
   PositionRecord& prec(const Attempt& a) { return posRecords_[pkey(a)]; }
   void note(const Attempt& a, StageNote::Stage s, std::uint32_t unit, bool done, std::string reason = {});
   void cause(const Attempt& a, Cause c);

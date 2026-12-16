@@ -257,6 +257,19 @@ void expectRed(WorldConfig w, Mutation m, const std::string& check) {
 
 // ---- Basic worlds ------------------------------------------------------------------------------------------------
 
+// job-ids-past-24-bits: two jobs whose ids differ only in their top byte. A position's key is the whole (job, stream,
+// position): a key that shifted the job id left by 40 bits dropped that byte, and the two jobs' position records were one
+// (the record check names it).
+TEST(Model, JobIdsPastTwentyFourBits) {
+  WorldConfig w = world("job-ids-past-24-bits", 2);
+  w.jobs.push_back(job(3, 1));
+  w.jobs.push_back(job(3 + (JobId(1) << 24), 1));
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+}
+
 TEST(Model, OnePositionCommits) {
   WorldConfig w = world("one-position", 2);
   w.jobs.push_back(job(1, 1));
